@@ -83,6 +83,7 @@ func v2BuildCall(req V2EvalRequest) (effects.Call, effects.Options, bool) {
 		CWD:         req.CWD,
 		Account:     effects.AccountRecord{Home: req.ActiveHome, Shell: req.ActiveShell},
 		BSDUserland: effectBSDUserland(effectHostGOOS, flavor),
+		MaxEffects:  1280,
 	}
 	if flavor == effects.FlavorWindows && windowsShapedPath(req.ActiveHome) {
 		opts.Env = map[string]string{"USERPROFILE": req.ActiveHome}

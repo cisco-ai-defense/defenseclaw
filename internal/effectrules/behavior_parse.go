@@ -235,7 +235,12 @@ func wordPlainText(w *syntax.Word) string {
 	for _, p := range w.Parts {
 		switch x := p.(type) {
 		case *syntax.Lit:
-			b.WriteString(x.Value)
+			for i := 0; i < len(x.Value); i++ {
+				if x.Value[i] == '\\' && i+1 < len(x.Value) {
+					i++
+				}
+				b.WriteByte(x.Value[i])
+			}
 		case *syntax.SglQuoted:
 			b.WriteString(x.Value)
 		case *syntax.DblQuoted:

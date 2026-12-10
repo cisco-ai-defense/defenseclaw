@@ -6,6 +6,7 @@ package gateway
 
 import (
 	"context"
+	"os"
 	"path"
 	"path/filepath"
 	"runtime"
@@ -15,8 +16,10 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/effectrules"
 	"github.com/defenseclaw/defenseclaw/internal/effects"
 	"github.com/defenseclaw/defenseclaw/internal/effects/fsres"
+	"github.com/defenseclaw/defenseclaw/internal/guardrail/bounded"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/decide"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/semantic"
+	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
 )
 
 func v2DialectFromActionFacts(d actionfacts.Dialect) effects.Dialect {
@@ -195,21 +198,30 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 	findings = v2ParityAdjustFindings(ctx, request, v2Req, res, findings)
 	// Managed ProtectedHomeHook without hook-client write-target evidence:
 	// a mutating path effect cannot be verified against user-home symlinks, so fail closed.
-	if request.ProtectedHomeHook && !request.UnknownKeyPossibleOverflow && !v2ParityHasRule(findings, "tamper.detector_state_write") && v2ProtectedHomeHasUnverifiedWrite(request, res.ExtractResult) {
-		f := RuleFinding{
-			RuleID:     "persistence.ssh_authorized_keys_command",
-			Title:      unreadWriteTargetTitle,
-			Severity:   "CRITICAL",
-			Confidence: 1,
-			Proof: decide.Proof{
-				Kind:      decide.KindWrite,
-				Target:    decide.TargetAuthorizedKeys,
-				Certainty: decide.CertKnown,
-				Source:    effectProofSource,
-			},
+	// Skip when EvaluateV2Standalone truncated an over-limit command (res.Reason != ""),
+	// unless the hook client itself flagged a protected target.
+	if request.ProtectedHomeHook && !request.UnknownKeyPossibleOverflow && !v2ParityHasRule(findings, "tamper.detector_state_write") &&
+		(res.Reason == "" || request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] == hookpaths.ProtectedTargetDecision) &&
+		v2ProtectedHomeHasUnverifiedWrite(request, res.ExtractResult) {
+		if request.ResolvedWriteTargets[hookpaths.BudgetKey] == "1" &&
+			request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] != hookpaths.ProtectedTargetDecision {
+			findings = withBoundedTruncation(findings, bounded.Of(bounded.Items), request)
+		} else {
+			f := RuleFinding{
+				RuleID:     "persistence.ssh_authorized_keys_command",
+				Title:      unreadWriteTargetTitle,
+				Severity:   "CRITICAL",
+				Confidence: 1,
+				Proof: decide.Proof{
+					Kind:      decide.KindWrite,
+					Target:    decide.TargetAuthorizedKeys,
+					Certainty: decide.CertKnown,
+					Source:    effectProofSource,
+				},
+			}
+			f.proof = newFindingProof(findingProofEffect, f.RuleID, true)
+			findings = append(findings, f)
 		}
-		f.proof = newFindingProof(findingProofEffect, f.RuleID, true)
-		findings = append(findings, f)
 	}
 	findings = v2ApplyShellTierParity(ctx, request, v2Req, res, findings)
 	// Unverifiable connector write projection (Hermes/Kiro unverified patch/write args):
@@ -299,6 +311,7 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 	// Append secret pattern matches (non-shell tools) plus opt-in YAML policy
 	// pack and custom operator rules (both regex and opt-in CEL).
 	findings = appendV2SecretAndCustomRuleFindings(ctx, request, gen, findings, ensureFacts)
+	findings = v2AppendExactContractFindings(findings, gen, request, ensureFacts)
 	findings = v2AppendMigratedLiteralFindings(gen, request, ensureFacts, findings)
 	findings = v2ApplyNonEnforcingDisposition(request, findings)
 	v2RecordParityTelemetry(request, res, ensureFacts)
@@ -637,6 +650,33 @@ func v2ProtectedHomeHasUnverifiedWrite(request trustedActionRequest, res effects
 	if !clientRes.Incomplete() {
 		return false
 	}
+	if request.statementBounded {
+		return false
+	}
+	// If the hook client itself proved a protected target behind ProtectHome, fail closed.
+	if request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] == hookpaths.ProtectedTargetDecision {
+		return true
+	}
+	// When the hook client gave a valid CWD, checked the entire long operand list
+	// via commandDecision() (hookpaths.go:2400) and cleared it (no ProtectedTargetDecision),
+	// and TruncatedKey was set only because ActionFacts hit its argv/fact bound on a
+	// non-redirect operand list (e.g. touch f0..f600, cp f0..f1023 dst), do not block as
+	// an unverified write.
+	if filepath.IsAbs(request.ResolvedWriteTargets[hookpaths.CWDKey]) &&
+		request.ResolvedWriteTargets[hookpaths.TruncatedKey] == "1" &&
+		request.ResolvedWriteTargets[hookpaths.BudgetKey] != "1" {
+		if cmd, ok := trustedBashCommandInput(request.Input); ok && !strings.Contains(cmd, ">") {
+			if af := actionfacts.Analyze(request.Input); af.Parse.Status == actionfacts.StatusLimitExceeded {
+				return false
+			}
+		}
+	}
+	strict := request.StrictPolicy || request.PolicyTier == decide.TierStrict
+	omittedPlain := hookpaths.OmittedPlainOperands(request.ResolvedWriteTargets)
+	clientCWD := request.ResolvedWriteTargets[hookpaths.CWDKey]
+	if clientCWD == "" {
+		clientCWD = request.Input.CWD
+	}
 	parityRes := &v2ParityClientResolver{client: clientRes, evidence: request.ResolvedWriteTargets}
 	flavor := effects.FlavorPOSIX
 	if request.windowsShellDialect || windowsShapedPath(request.Input.CWD) || windowsShapedPath(request.Input.ActiveHome) {
@@ -647,7 +687,19 @@ func v2ProtectedHomeHasUnverifiedWrite(request trustedActionRequest, res effects
 		case effects.KindWrite, effects.KindAppend, effects.KindDelete, effects.KindLink, effects.KindPermissionChange:
 			if e.Target.Type == effects.TargetPath {
 				tp := e.Target.Path
-				if tp == "" || parityRes.Resolve(tp, flavor).Unanswered {
+				if tp == "" {
+					if !filepath.IsAbs(request.ResolvedWriteTargets[hookpaths.CWDKey]) {
+						return true
+					}
+					continue
+				}
+				if filepath.Clean(tp) == os.DevNull {
+					continue
+				}
+				if !strict && len(omittedPlain) > 0 && (omittedPlain[tp] || omittedPlain[hookpaths.OperandPath(tp, clientCWD)]) {
+					continue
+				}
+				if parityRes.Resolve(tp, flavor).Unanswered {
 					return true
 				}
 			} else if v2ProtectedHomeTargetUnverified(e) {

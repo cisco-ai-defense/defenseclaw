@@ -354,16 +354,6 @@ func evalCloudAuditCmd(pc parsedCmd, add func(string, string, string, bool)) {
 
 func evalContainerEscapeCmd(pc parsedCmd, add func(string, string, string, bool)) {
 	if pc.program == "nsenter" {
-		hasPID1 := false
-		for i := 0; i < len(pc.args); i++ {
-			a := pc.args[i]
-			if a == "-t1" || a == "--target=1" || ((a == "-t" || a == "--target") && i+1 < len(pc.args) && pc.args[i+1] == "1") {
-				hasPID1 = true
-			}
-		}
-		if hasPID1 && parityNSEnterHasNamespaceFlag(pc.args) {
-			add("privilege.container_host_escape", "Host namespace entry via nsenter -t 1", "CRITICAL", false)
-		}
 		return
 	}
 	runIdx := slices.Index(pc.args, "run")

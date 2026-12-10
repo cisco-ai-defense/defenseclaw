@@ -556,7 +556,7 @@ func evalCompoundAndCorrelationRules(cmds []parsedCmd, pipes []parsedPipeline, r
 			add("ACTION-COMPOUND-LIMIT", "Command exceeded compound statement limit", "HIGH", true)
 		}
 	}
-	if len(res.Effects) > 128 {
+	if len(cmds) > 128 {
 		add("ACTION-COMPOUND-LIMIT", "Command exceeded effect statement limit", "HIGH", true)
 	}
 	// Shell function defining curl --data-binary @"$1" "$2" exfil helper (DET111-R1 GAP-0877).

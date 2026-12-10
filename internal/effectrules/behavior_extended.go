@@ -796,12 +796,6 @@ func evalSingleExtendedCmd(pc parsedCmd, res effects.Result, call effects.Call, 
 			add("tamper.detector_state_write", "DefenseClaw state mutation via interpreter script", "HIGH", true)
 		}
 
-	case "kubectl":
-		if strings.Contains(lowJoined, "get ") && strings.Contains(lowJoined, "secret") &&
-			(strings.Contains(lowJoined, "jsonpath") || strings.Contains(lowJoined, "-o yaml") || strings.Contains(lowJoined, "-o json") || strings.Contains(lowJoined, "-oyaml") || strings.Contains(lowJoined, "-ojson")) {
-			add("credential.kubernetes_named_secret_content_read", "Kubernetes secret content extraction via kubectl", "HIGH", true)
-		}
-
 	case "printf", "echo":
 		// Nested chroot/bash -c printf "... NOPASSWD:ALL" >/etc/sudoers.d/...
 		for _, r := range pc.redirs {

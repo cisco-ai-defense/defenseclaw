@@ -444,6 +444,7 @@ func operandBoundDispatch(parent context.Context, request trustedActionRequest) 
 	findings = dispatchTrustedAction(parent, reading)
 	if statements != command && statements != reading.Input.Command {
 		twin := operandBoundReading(reading, statements)
+		twin.statementBounded = true
 		twin.record, twin.recordTelemetry = nil, nil
 		findings = mergeBoundedFindings(findings, dispatchTrustedAction(parent, twin))
 	}

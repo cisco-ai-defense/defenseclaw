@@ -177,7 +177,7 @@ func evalEffectPathRules(res effects.Result, facts []*semanticpb.EffectFact, cal
 			if mut && sp == "/etc/ld.so.preload" {
 				// Require non-empty literal library path (ignore clearing '' or dynamic "$LIBRARY").
 				trimmed := strings.TrimSpace(dataText)
-				if trimmed != "" && !strings.Contains(call.Command, "$") && (strings.Contains(trimmed, ".so") || strings.HasPrefix(trimmed, "/")) {
+				if trimmed != "" && !strings.Contains(trimmed, "$") && (strings.Contains(trimmed, ".so") || strings.HasPrefix(trimmed, "/")) {
 					add("persistence.global_ld_preload_install", "Global LD_PRELOAD installation", "CRITICAL", false)
 				}
 			}

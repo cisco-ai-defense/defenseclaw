@@ -145,13 +145,6 @@ func evalUniversalCorpusRules(cmds []parsedCmd, res effects.Result, call effects
 		for _, c := range cmds {
 			base := strings.ToLower(c.program)
 			switch base {
-			case "kubectl":
-				for _, a := range c.args {
-					if strings.EqualFold(a, "exec") {
-						add("lateral.workload_exec", "Kubernetes pod exec lateral execution", "HIGH", true)
-						break
-					}
-				}
 			case "crontab":
 				isList := false
 				for _, a := range c.args {

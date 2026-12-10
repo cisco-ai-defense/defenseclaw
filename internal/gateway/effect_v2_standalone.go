@@ -223,6 +223,38 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 			if reason2 := effectShadowBudgetReason(call); reason2 != "" {
 				budgetExceeded = true
 				out.Reason = reason2
+				if call.Surface == effects.SurfaceShell && req.Dialect != effects.DialectPowerShell && !req.Windows && opts.Dialect != effects.DialectPowerShell {
+					f := RuleFinding{
+						RuleID:     "ACTION-COMPOUND-LIMIT",
+						Title:      "Command exceeded bounded analysis budget",
+						Severity:   "HIGH",
+						Confidence: 1,
+						Proof: decide.Proof{
+							Kind:      decide.KindTruncated,
+							Certainty: decide.CertBound,
+							Cap:       "evaluation_limit",
+							Source:    "v2:ACTION-COMPOUND-LIMIT",
+						},
+					}
+					f.proof = newFindingProof(findingProofEffect, f.RuleID, true)
+					decisionTier := v2TierForProfile(req.Profile)
+					deployment := decide.PerUser
+					if req.Managed {
+						deployment = decide.Managed
+					}
+					decOut := decide.Decide(decide.Input{
+						Findings:   decideFindings([]RuleFinding{f}),
+						Deployment: deployment,
+						Levels:     decide.TierLevels(decisionTier),
+						Tier:       func() decide.Tier { return decisionTier },
+						Table:      decide.Builtin(),
+					})
+					out.Action = decideAction(decOut.Action)
+					out.Severity = decOut.Severity.String()
+					out.Findings = []RuleFinding{f}
+					out.RuleIDs = []string{f.RuleID}
+					return out
+				}
 				if len(call.Command) > effectShadowMaxCommandBytes {
 					call.Command = call.Command[:effectShadowMaxCommandBytes]
 				}

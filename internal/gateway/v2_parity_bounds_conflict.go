@@ -226,13 +226,62 @@ func v2DispatchWithParity(
 		defer func() { findings = withBoundedTruncation(findings, subCaps, request) }()
 	}
 
+	// Over-limit content-rule target fail-closed (GAP-0687, GAP-0934, GAP-1003).
+	// Registered before bounded-twin returns so GAP-1003 conditional variable
+	// candidates (OverLimitCommandContentTarget candidatesOnly) and over-limit
+	// combined patches still fire.
+	defer func() {
+		gen := request.generation
+		if gen == nil {
+			gen = snapshotRulePackGenerationFor(parent, request.Connector)
+		}
+		findings = appendOverLimitElidedContentFinding(findings, gen, request, facts)
+	}()
+
+	// Over-limit whitespace/comment-padded command twin (GAP-0934): judge as the unpadded command.
+	if twin, ok := overLimitCommandBoundedTwinRequest(request, facts); ok {
+		twin.record, twin.recordTelemetry = request.record, request.recordTelemetry
+		return dispatchTrustedAction(parent, twin)
+	}
+	// Over-limit whitespace-padded write twin (GAP-0687): judge as the unpadded write.
+	if twin, ok := overLimitWriteBoundedTwinRequest(request, facts); ok {
+		twin.record, twin.recordTelemetry = request.record, request.recordTelemetry
+		return dispatchTrustedAction(parent, twin)
+	}
+
 	// POSIX byte-bound & inline-program truncation (GAP-0382, GAP-0689).
 	if set := posixParseTruncation(request, facts); set.Any() {
 		defer func() { findings = withBoundedTruncation(findings, set, request) }()
 	}
-	if twin, _, dataOnly := posixDataWordTwinRequest(request, facts); dataOnly {
+	if twin, split, dataOnly := posixDataWordTwinRequest(request, facts); dataOnly {
+		if len(twin.ResolvedWriteTargets) > 0 &&
+			twin.ResolvedWriteTargets[hookpaths.TruncatedKey] == "1" &&
+			twin.ResolvedWriteTargets[hookpaths.BudgetKey] != "1" &&
+			twin.ResolvedWriteTargets[hookpaths.ActionDecisionKey] != hookpaths.ProtectedTargetDecision &&
+			strings.HasPrefix(twin.ResolvedWriteTargets[hookpaths.CWDKey], "/") {
+			cloned := make(map[string]string, len(twin.ResolvedWriteTargets))
+			for k, v := range twin.ResolvedWriteTargets {
+				if k != hookpaths.TruncatedKey {
+					cloned[k] = v
+				}
+			}
+			twin.ResolvedWriteTargets = cloned
+		}
+		twin.record, twin.recordTelemetry = request.record, request.recordTelemetry
+		chunks := sqlQueryChunkRequests(request, facts, split)
+		twinFindings := dispatchTrustedAction(parent, twin)
+		for _, chunk := range chunks {
+			twinFindings = withOverLimitTwinFindings(twinFindings, dispatchTrustedAction(parent, chunk))
+		}
+		return twinFindings
+	}
+
+	// Pod exec SQL client reading (GAP-1925).
+	if podTwins := podExecTwinRequests(request, facts); len(podTwins) > 0 {
 		defer func() {
-			findings = withOverLimitTwinFindings(findings, dispatchTrustedAction(parent, twin))
+			for _, twin := range podTwins {
+				findings = withPodExecReadingFindings(findings, dispatchTrustedAction(parent, twin))
+			}
 		}()
 	}
 
@@ -548,6 +597,9 @@ func posixParseTruncation(request trustedActionRequest, facts actionfacts.Facts)
 		if slices.ContainsFunc(facts.Commands, actionfacts.InlineProgramPastBound) {
 			return bounded.Of(bounded.Bytes)
 		}
+		return bounded.CapSet{}
+	}
+	if _, twinRead := overLimitCommandBoundedTwinRequest(request, facts); twinRead {
 		return bounded.CapSet{}
 	}
 	if _, _, dataOnly := posixDataWordTwinRequest(request, facts); dataOnly {
