@@ -92,7 +92,17 @@ async def test_degraded_notice_shows_the_n_key_on_the_80x24_overview(tmp_path, m
             assert ("Runtime DEGRADED" in screen or "Runtime WATCHING" in screen) and "N for details" in screen, screen
 
 
-async def test_stopped_gateway_recovery_is_whole_on_the_80x24_overview(tmp_path) -> None:
+async def test_stopped_gateway_recovery_is_whole_on_the_80x24_overview(tmp_path, monkeypatch) -> None:
+    # The app's background health poll replaces the probe set below with
+    # whatever answers on the snapshot config's fixed API port; under xdist
+    # another worker's gateway can answer there, and the stopped notice
+    # never shows. Keep every poll stopped.
+    from defenseclaw.tui.app import GatewayHealthResult
+
+    monkeypatch.setattr(
+        "defenseclaw.tui.app._fetch_gateway_health",
+        lambda _cfg: GatewayHealthResult("stopped", "gateway is stopped"),
+    )
     app = fixtures.snapshot_app(tmp_path)
     async with app.run_test(size=(80, 24)) as pilot:
         await pilot.pause()
