@@ -73,13 +73,13 @@ Each agent gets an identity of its own, not only the person's. The identities ar
 | Person | `user.id`, `defenseclaw.user.principal` | Verified | From the OS |
 | Machine | `host.id` | Verified | SHA-256 hash of the machine ID. The raw machine ID is never sent |
 | Agent | `defenseclaw.agent.identity.id` | Verified when `defenseclaw.agent.identity.verified` is `true` | `agt-` plus 16 hex digits of a SHA-256 over the machine ID, the verified user, the connector and its default config root in the user's home |
-| Agent | `defenseclaw.agent.identity.verified` | Verified | `true` when the machine ID and the user both came from the OS |
+| Agent | `defenseclaw.agent.identity.verified` | Verified | `true` when every input of the ID is verified: for an agent on the host, the OS machine ID and user |
 | Config root | `defenseclaw.agent.install.root` | Verified | The root the gateway derived the ID from: the default config root (`<home>/.codex`), `openshell-sandbox:<id>` or `trusted-connector:<name>:<account>` |
 | Claimed root | `defenseclaw.agent.install.claimed_root` | Claimed | The config root the agent reports, such as a `CODEX_HOME` or `CLAUDE_CONFIG_DIR` folder. Set only when it differs from `defenseclaw.agent.install.root` |
 | Session | `defenseclaw.agent.instance_id` | Derived | `ais-` plus 16 hex digits over the agent ID and the session ID |
 | Sub-agent | `defenseclaw.agent.instance_id` | Derived | `ais-` over the parent instance and the sub-agent ID. It shares its parent's `agt-` and config root |
 
-These attributes are on hook audit events, logs and spans, never on metrics.
+The rows describe an agent on the host. A [sandbox](/docs/sandboxes) agent's ID is keyed on its sandbox, and an [Agent Substrate](/docs/substrate) actor's on its cluster and verified sign-in. These attributes are on hook audit events, logs and spans, never on metrics.
 
 List the identities the gateway has seen, most recently seen first:
 

@@ -419,8 +419,11 @@ type proxyV8Facts struct {
 	agentName      string
 	agentInstance  string
 	agentIdentity  string
-	policyID       string
-	destination    string
+	// agentFacts are the identity attributes of agentIdentity from the
+	// request's verified identity (absent past a session-only join).
+	agentFacts  agentIdentityV8Facts
+	policyID    string
+	destination string
 	// caller supplies the user fields and correlation.identity from one verified source.
 	caller auditCaller
 }
@@ -439,6 +442,7 @@ func (p *GuardrailProxy) proxyV8Envelope(
 		policyID:      proxyV8StableID(firstNonEmpty(auditEnvelope.PolicyID, p.defaultPolicyID)),
 		destination:   proxyV8StableID(auditEnvelope.DestinationApp),
 		agentIdentity: agentIdentityIDForTraffic(ctx, AgentIdentityFromContext(ctx)),
+		agentFacts:    agentIdentityV8FactsForTraffic(ctx, AgentIdentityFromContext(ctx)),
 		caller:        auditCallerIdentity(ctx),
 	}
 	facts.connectorKnown = facts.connector != "" && facts.connector != "unknown"
@@ -495,7 +499,7 @@ func applyProxyV8FactsToAgent(input *observability.SpanAgentInvokeInput, facts p
 	input.GenAIAgentID = proxyV8OptionalID(facts.agentID)
 	input.GenAIAgentName = proxyV8OptionalID(facts.agentName)
 	input.DefenseClawAgentInstanceID = proxyV8OptionalID(facts.agentInstance)
-	agentIdentityV8FactsFromIdentity(facts.agentIdentity, AgentIdentity{}).applyTo(&input)
+	facts.agentFacts.applyTo(input)
 	if !ManagedEnterpriseActive() {
 		input.UserID = hookV8OptionalIdentifier(facts.caller.ID)
 		input.DefenseClawUserIDKind = v8UserIDKind(facts.caller.IDKind)
@@ -526,7 +530,7 @@ func applyProxyV8FactsToModel(input *observability.SpanModelChatInput, facts pro
 	input.GenAIAgentID = proxyV8OptionalID(facts.agentID)
 	input.GenAIAgentName = proxyV8OptionalID(facts.agentName)
 	input.DefenseClawAgentInstanceID = proxyV8OptionalID(facts.agentInstance)
-	agentIdentityV8FactsFromIdentity(facts.agentIdentity, AgentIdentity{}).applyTo(&input)
+	facts.agentFacts.applyTo(input)
 	if !ManagedEnterpriseActive() {
 		input.UserID = hookV8OptionalIdentifier(facts.caller.ID)
 		input.DefenseClawUserIDKind = v8UserIDKind(facts.caller.IDKind)

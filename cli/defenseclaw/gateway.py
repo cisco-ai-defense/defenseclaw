@@ -959,7 +959,7 @@ class RoutingAPIError(Exception):
         return self.message or f"the gateway answered HTTP {self.status}"
 
 
-def _claimed_root_key(hint: str) -> str:
+def claimed_root_key(hint: str) -> str:
     """The gateway's row key for a claimed config root
     (agentidentity.NormalizeInstallFP): "/" separators, cleaned, no trailing
     separator, and case-folded for a Windows drive or UNC path. A row whose
@@ -1341,7 +1341,7 @@ class OrchestratorClient:
                 if not isinstance(row, dict):
                     continue
                 agent_id = str(row.get("agent_id") or "")
-                row_key = (agent_id, _claimed_root_key(str(row.get("install_hint") or "")))
+                row_key = (agent_id, claimed_root_key(str(row.get("install_hint") or "")))
                 if agent_id and row_key not in listed:
                     listed.add(row_key)
                     rows.append(row)

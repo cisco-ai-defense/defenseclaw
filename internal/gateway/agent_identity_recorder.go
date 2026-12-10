@@ -178,6 +178,19 @@ func (r *agentIdentityRecorder) observe(facts agentIdentityFacts, sessionID stri
 		// started, as Codex's does after /new (GAP-0395).
 		rec.NoteSession(sessionID)
 		rec.LastSessionID = sessionID
+	} else if rootKey != "" && sessionID != "" && rec.NoteNamedSession(sessionID) {
+		// The registry mints a session once per agt-, not per root: a claimed
+		// root first named by a later hook of a session, or recreated after
+		// the window, counts the session too. Its id is named, so the store
+		// counts it once per root.
+		rec.LastSessionID = sessionID
+	}
+	if rootKey != "" && sessionID != "" {
+		// A session first counted under the default root before a hook named
+		// its root is that root's, not the default root's.
+		if def, ok := r.pending[inventory.AgentIdentityKey{AgentID: facts.ID}]; ok && def.HasSession(sessionID) {
+			def.ForgetSession(sessionID)
+		}
 	}
 }
 
@@ -907,7 +920,7 @@ func (a *APIServer) handleAgentIdentities(w http.ResponseWriter, r *http.Request
 	rows, evicted := mergeAgentIdentityRows(stored, pending, droppedRoots, filter)
 	// A claimed root merged past inventory.MaxClaimedRootsPerAgent was counted
 	// in total but is not listed; the next flush evicts it from the store too.
-	total = max(total-evicted, start+len(rows))
+	total = max(total-evicted, 0)
 	sharedAgentIdentities.flushMu.Unlock()
 	from := offset - start
 	page := rows[min(from, len(rows)):min(from+limit, len(rows))]
@@ -989,7 +1002,14 @@ func storedAgentIdentityWindow(
 			total++
 		}
 	}
-	return append(stored, further...), 0, total, nil
+	// Another root of a buffered agent can be a row the filter rejects (an
+	// earlier account's, GAP-0947): only matching rows are merged.
+	for _, rec := range further {
+		if furtherMatched[rec.RowKey()] {
+			stored = append(stored, rec)
+		}
+	}
+	return stored, 0, total, nil
 }
 
 // mergeAgentIdentityRows overlays the rows still buffered on the stored ones
@@ -1081,13 +1101,19 @@ func mergeAgentIdentityRows(
 			extraDrops[agentID]++
 		}
 	}
+	// dropped_roots is the agent's, not the row's: the persisted count (on
+	// stored rows only) plus this window's, the same on every row.
+	persistedDrops := make(map[string]int64)
+	for _, key := range order {
+		persistedDrops[key.AgentID] = max(persistedDrops[key.AgentID], byKey[key].DroppedRoots)
+	}
 	rows := make([]agentIdentityRow, 0, len(order)-len(evictedKeys))
 	for _, key := range order {
 		if evictedKeys[key] {
 			continue
 		}
 		rec := *byKey[key]
-		rec.DroppedRoots += droppedRoots[key.AgentID] + extraDrops[key.AgentID]
+		rec.DroppedRoots = persistedDrops[key.AgentID] + droppedRoots[key.AgentID] + extraDrops[key.AgentID]
 		rows = append(rows, agentIdentityRow{AgentIdentityRecord: rec})
 	}
 	sort.SliceStable(rows, func(i, j int) bool {

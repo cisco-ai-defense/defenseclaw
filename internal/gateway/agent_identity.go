@@ -669,11 +669,12 @@ func agentIdentityV8FactsFromIdentity(id string, identity AgentIdentity) agentId
 }
 
 // agentIdentityHostID is host.id: this machine's hash
-// (agentidentity.HostMachineHash), never the raw machine ID. It is the
-// host's even for an Agent Substrate actor, whose agent ID is keyed on a
-// fixed namespace instead of the machine.
+// (agentidentity.HostMachineHash), never the raw machine ID, and only when it
+// comes from the platform machine ID; the hostname fallback the agent ID uses
+// is not a verified host fact. It is the host's even for an Agent Substrate
+// actor, whose agent ID is keyed on a fixed namespace instead of the machine.
 func agentIdentityHostID() string {
-	if machine, _ := agentidentity.HostMachineHash(); agentIdentityHostIDPattern.MatchString(machine) {
+	if machine, verified := agentidentity.HostMachineHash(); verified && agentIdentityHostIDPattern.MatchString(machine) {
 		return machine
 	}
 	return ""
@@ -718,6 +719,9 @@ func (f agentIdentityV8Facts) applyTo(input any) {
 		return
 	}
 	value := reflect.ValueOf(input)
+	for value.Kind() == reflect.Pointer && !value.IsNil() && value.Elem().Kind() == reflect.Pointer {
+		value = value.Elem()
+	}
 	if value.Kind() != reflect.Pointer || value.IsNil() || value.Elem().Kind() != reflect.Struct {
 		return
 	}

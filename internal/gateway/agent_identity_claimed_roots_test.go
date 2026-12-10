@@ -21,6 +21,8 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/sandboxauth"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+	commonpb "go.opentelemetry.io/proto/otlp/common/v1"
+	logspb "go.opentelemetry.io/proto/otlp/logs/v1"
 )
 
 func TestAgentIdentityClaimedRootsKeepSameIDAndProfile(t *testing.T) {
@@ -463,5 +465,56 @@ func TestAgentIdentityProxyTrafficAddsNoDefaultRootNextToClaimedRoots(t *testing
 	pending, _, _ = r.snapshot()
 	if _, listed := pending[inventory.AgentIdentityKey{AgentID: proxyOnly.ID}]; !listed {
 		t.Fatal("an agent seen only through the proxy has no default-root row")
+	}
+}
+
+// Review of #1555: the proxy agent and model spans carry the identity of the
+// request (the draft passed a pointer to the input pointer, so nothing was set).
+func TestProxySpansCarryTheAgentIdentityFacts(t *testing.T) {
+	const id = "agt-00000000000000f1"
+	facts := proxyV8Facts{agentIdentity: id, agentFacts: agentIdentityV8FactsFromIdentity(id, AgentIdentity{
+		IdentityID: id, IdentityVerified: true, InstallRoot: "/home/a/.codex", ClaimedRoot: "/home/a/codex-work",
+	})}
+	var agent observability.SpanAgentInvokeInput
+	applyProxyV8FactsToAgent(&agent, facts, "")
+	var model observability.SpanModelChatInput
+	applyProxyV8FactsToModel(&model, facts)
+	for name, got := range map[string][3]string{
+		"agent": {optionalText(agent.DefenseClawAgentIdentityID), optionalText(agent.DefenseClawAgentInstallRoot), optionalText(agent.DefenseClawAgentInstallClaimedRoot)},
+		"model": {optionalText(model.DefenseClawAgentIdentityID), optionalText(model.DefenseClawAgentInstallRoot), optionalText(model.DefenseClawAgentInstallClaimedRoot)},
+	} {
+		if got != [3]string{id, "/home/a/.codex", "/home/a/codex-work"} {
+			t.Fatalf("%s span identity = %v", name, got)
+		}
+	}
+	if verified, ok := agent.DefenseClawAgentIdentityVerified.Get(); !ok || !verified {
+		t.Fatalf("agent span identity.verified = %v (%v)", verified, ok)
+	}
+}
+
+func optionalText(o observability.Optional[string]) string {
+	v, _ := o.Get()
+	return v
+}
+
+// Review of #1555: an OTLP sender cannot supply the verified identity
+// attributes; host.id is removed from the leaf like user.id.
+func TestOTLPImportRefusesSenderIdentityAttributes(t *testing.T) {
+	for _, key := range []string{
+		"defenseclaw.agent.identity.verified", "defenseclaw.agent.install.root", "defenseclaw.agent.install.claimed_root",
+	} {
+		index := newOTLPTypedAttributeIndex([]*commonpb.KeyValue{{Key: key, Value: &commonpb.AnyValue{Value: &commonpb.AnyValue_StringValue{StringValue: "x"}}}})
+		if !unverifiedOTLPIdentityClaimV8(index) {
+			t.Fatalf("a sender-supplied %s is accepted", key)
+		}
+	}
+	record := &logspb.LogRecord{Attributes: []*commonpb.KeyValue{
+		{Key: "host.id", Value: &commonpb.AnyValue{Value: &commonpb.AnyValue_StringValue{StringValue: strings.Repeat("a", 64)}}},
+		{Key: "event.name", Value: &commonpb.AnyValue{Value: &commonpb.AnyValue_StringValue{StringValue: "codex.user_prompt"}}},
+	}}
+	leaf := otlpDecodedLeaf{signal: otelSignalLogs, logRecord: record, leafAttributes: newOTLPTypedAttributeIndex(record.Attributes)}
+	leaf = withoutSenderUserIDV8(leaf)
+	if _, state := leaf.attributes().lookup("host.id"); state != otlpTypedAttributeAbsent || len(leaf.logRecord.Attributes) != 1 {
+		t.Fatalf("host.id kept on the imported leaf: %v", leaf.logRecord.Attributes)
 	}
 }

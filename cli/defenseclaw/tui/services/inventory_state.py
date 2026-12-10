@@ -19,6 +19,7 @@ from typing import Any, Literal
 
 from rich.cells import cell_len, set_cell_size
 
+from defenseclaw.gateway import claimed_root_key
 from defenseclaw.tui.services import connector_filter as connector_filter_svc
 from defenseclaw.tui.services.overview_state import friendly_connector_name
 
@@ -661,7 +662,10 @@ def _row_key(row: object) -> tuple[str, ...]:
 
     if isinstance(row, InventoryIDEPlugin):
         return (row.key,)
-    return tuple(str(getattr(row, name, "") or "") for name in ("id", "connector", "user", "identity", "install_hint"))
+    # A claimed root keeps its row (and the cursor) when a later hook spells it
+    # another way: the gateway keys it on the normalized path.
+    key = tuple(str(getattr(row, name, "") or "") for name in ("id", "connector", "user", "identity"))
+    return (*key, claimed_root_key(str(getattr(row, "install_hint", "") or "")))
 
 
 class InventoryPanelModel:

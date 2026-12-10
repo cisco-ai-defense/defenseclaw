@@ -165,6 +165,22 @@ func (r *AgentIdentityRecord) NoteSession(id string) {
 	r.SessionsSeen++
 }
 
+// NoteNamedSession counts id once in this batch when the batch can still name
+// it (so the store dedupes it per row) and reports whether it did; a session
+// it cannot name is left uncounted rather than counted on every hook.
+func (r *AgentIdentityRecord) NoteNamedSession(id string) bool {
+	if id == "" || len(r.SessionIDs) >= agentIdentityBatchSessionCap || slices.Contains(r.SessionIDs, id) {
+		return false
+	}
+	r.NoteSession(id)
+	return true
+}
+
+// HasSession reports whether this batch names id among its counted sessions.
+func (r *AgentIdentityRecord) HasSession(id string) bool {
+	return id != "" && slices.Contains(r.SessionIDs, id)
+}
+
 // ForgetSession takes back a session NoteSession counted in this batch: it
 // turned out to be a sub-agent's, not a chat of the agent. The last session
 // is then the newest one the batch still counts.

@@ -304,6 +304,9 @@ var unverifiedOTLPIdentityKeysV8 = [...]string{
 	"defenseclaw.session.kind",
 	"defenseclaw.session.kerberos_principal",
 	"defenseclaw.agent.identity.id",
+	"defenseclaw.agent.identity.verified",
+	"defenseclaw.agent.install.root",
+	"defenseclaw.agent.install.claimed_root",
 	"defenseclaw.agent.instance_id",
 	"defenseclaw.guardrail.profile.name",
 	"defenseclaw.guardrail.profile.digest",
@@ -320,14 +323,28 @@ func unverifiedOTLPIdentityClaimV8(index otlpTypedAttributeIndex) bool {
 	return false
 }
 
+// senderStrippedOTLPKeysV8 are semantic-convention attributes a sender may
+// set for itself but DefenseClaw also sets from verified facts: user.id, and
+// host.id (the gateway's machine hash next to the agent identity). They are
+// removed from an imported leaf rather than refused, as other OpenTelemetry
+// SDKs set them too.
+var senderStrippedOTLPKeysV8 = [...]string{"user.id", "host.id"}
+
 // Semantic-convention user.id on an OTLP leaf is an identifier of the
 // sender itself: Claude Code puts its anonymous installation id on every log
 // and metric point. That is no DefenseClaw identity claim, so it must not
 // drop the record (every Claude Code batch was dropped, GAP-1229), and it
 // must not reach a canonical record either. Remove it from the leaf so the
-// import never sees it; the local resolver adds the verified user.
+// import never sees it; the local resolver adds the verified user. host.id
+// goes the same way.
 func withoutSenderUserIDV8(leaf otlpDecodedLeaf) otlpDecodedLeaf {
-	const key = "user.id"
+	for _, key := range senderStrippedOTLPKeysV8 {
+		leaf = withoutSenderAttributeV8(leaf, key)
+	}
+	return leaf
+}
+
+func withoutSenderAttributeV8(leaf otlpDecodedLeaf, key string) otlpDecodedLeaf {
 	if _, state := leaf.attributes().lookup(key); state == otlpTypedAttributeAbsent {
 		return leaf
 	}
