@@ -79,6 +79,10 @@ try {
             $script:SmokeRequestOpen = $false
             function script:Get-DefenseClawServiceChecked { param([string]$Name) return $script:SmokeService }
             function script:Get-DefenseClawServiceProcessId { param([string]$Name) return [uint32]4242 }
+            # Stub process-identity lookup so Wait-DefenseClawServiceProcessExit never
+            # inspects or Stop-Process-kills an unrelated host process (such as a pytest
+            # xdist worker) that happens to hold PID 4242 on Windows CI.
+            function script:Get-DefenseClawServiceProcessIdentity { param([string]$Name) return $null }
             function script:Start-DefenseClawServiceStopRequest {
                 param([string]$Name)
                 $request = [pscustomobject]@{ HasExited = -not $script:SmokeRequestOpen }
