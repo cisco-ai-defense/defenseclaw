@@ -34,8 +34,9 @@ type V2EvalRequest struct {
 	Connector            string
 	ToolResourceIdentity string
 	ActiveAgentFiles     []string
-	Dialect              effects.Dialect
-	Windows              bool
+	Dialect                effects.Dialect
+	Windows                bool
+	WindowsPowerShellShell bool
 	Login                string
 	Profile              string // "default" | "permissive" | "strict"
 	Managed              bool

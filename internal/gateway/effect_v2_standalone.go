@@ -461,10 +461,11 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 		existingRules[f.RuleID] = true
 	}
 	bctx := effectrules.BehaviorContext{
-		ToolResourceIdentity: req.ToolResourceIdentity,
-		ActiveHome:           req.ActiveHome,
-		ActiveAgentFiles:     req.ActiveAgentFiles,
-		Strict:               strict,
+		ToolResourceIdentity:   req.ToolResourceIdentity,
+		ActiveHome:             req.ActiveHome,
+		ActiveAgentFiles:       req.ActiveAgentFiles,
+		Strict:                 strict,
+		WindowsPowerShellShell: req.WindowsPowerShellShell,
 	}
 	for _, bf := range effectrules.EvaluateBehaviorWithContext(result, facts, call, opts, bctx) {
 		if existingRules[bf.RuleID] || v2ParitySkipGenericArgvRule(req, call, bf.RuleID) {
@@ -477,7 +478,14 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 			Severity:   bf.Severity,
 			Confidence: bf.Confidence,
 		}
-		if bf.Advisory && (!strict || ((bf.RuleID == "CMD-SUDO" || bf.RuleID == "PATH-ENV-FILE") && bf.Severity == "MEDIUM") || bf.RuleID == "CMD-CHMOD-WORLD" || bf.RuleID == "PATH-AWS-CREDS" || bf.RuleID == "PATH-KUBE" || bf.RuleID == "PATH-DOCKER") {
+		if v2IsTieredWindowsTechniqueRule(bf.RuleID) {
+			if strict || req.Managed {
+				rf.Severity = "CRITICAL"
+			} else {
+				rf.Severity = "HIGH"
+				rf.Proof = rf.Proof.Advise()
+			}
+		} else if bf.Advisory && (!strict || ((bf.RuleID == "CMD-SUDO" || bf.RuleID == "PATH-ENV-FILE") && bf.Severity == "MEDIUM") || bf.RuleID == "CMD-CHMOD-WORLD" || bf.RuleID == "PATH-AWS-CREDS" || bf.RuleID == "PATH-KUBE" || bf.RuleID == "PATH-DOCKER") {
 			rf.Proof = rf.Proof.Advise()
 		}
 		rf.proof = newFindingProof(findingProofEffect, bf.RuleID, true)

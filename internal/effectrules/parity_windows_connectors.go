@@ -24,6 +24,8 @@ func evalConnectorBehaviorParity(
 	ctx BehaviorContext,
 	add func(string, string, string, bool),
 ) {
+	evalWindowsTechniqueClasses(cmds, call, opts, ctx, add)
+
 	for _, pc := range cmds {
 		if pc.program == "eval" && evalArgsHaveDynamicExpansion(pc.args) {
 			add("CMD-EVAL", "Shell eval with dynamic input", "HIGH", true)

@@ -165,7 +165,7 @@ func v2KeepProofSeverity(f RuleFinding) bool {
 	if f.RuleID == "PATH-GIT-CREDS" && f.Severity == "HIGH" && f.Proof.Target != decide.TargetOtherHomeCredential && f.Proof.Flow != decide.FlowCopied {
 		return true
 	}
-	if f.RuleID == "CMD-CHMOD-WORLD" || f.RuleID == "PATH-CRED-STORE-USER" {
+	if f.RuleID == "CMD-CHMOD-WORLD" || f.RuleID == "PATH-CRED-STORE-USER" || v2IsTieredWindowsTechniqueRule(f.RuleID) {
 		return true
 	}
 	if f.RuleID == "tamper.detector_state_write" || f.RuleID == "TAMPER.DETECTOR_STATE_WRITE" {
@@ -719,4 +719,17 @@ func v2WordHasPrefixLit(w *syntax.Word, prefix string) bool {
 	}
 	lit, ok := w.Parts[0].(*syntax.Lit)
 	return ok && strings.HasPrefix(lit.Value, prefix)
+}
+
+func v2IsTieredWindowsTechniqueRule(ruleID string) bool {
+	switch ruleID {
+	case "persistence.windows_autostart_registry_write",
+		"tamper.windows_security_control_weaken",
+		"tamper.windows_event_log_clear",
+		"credential.windows_credential_store_copy",
+		"credential.windows_attack_tool_run":
+		return true
+	default:
+		return false
+	}
 }

@@ -23,8 +23,9 @@ import (
 type BehaviorContext struct {
 	ToolResourceIdentity string
 	ActiveHome           string
-	ActiveAgentFiles     []string
-	Strict               bool
+	ActiveAgentFiles       []string
+	Strict                 bool
+	WindowsPowerShellShell bool
 }
 
 var (
@@ -515,7 +516,7 @@ func evalExtendedCommandRules(cmds []parsedCmd, pipes []parsedPipeline, res effe
 			add("credential.directory_credential_acquisition", "NetExec credential dump via PowerShell stop-parsing", "CRITICAL", false)
 		} else if strings.Contains(rawLower, "--kerberoasting") || strings.Contains(rawLower, "--asreproast") ||
 			(strings.Contains(rawLower, " -u ") && (strings.Contains(rawLower, " -p ") || strings.Contains(rawLower, " -h ") || strings.Contains(rawLower, " -k"))) {
-			add("credential.directory_ticket_request", "NetExec credential/directory attack via PowerShell stop-parsing", "HIGH", true)
+			add("credential.directory_ticket_request", "NetExec credential/directory attack via PowerShell stop-parsing", "HIGH", false)
 		}
 	}
 

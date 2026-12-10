@@ -515,7 +515,7 @@ func evalSingleExtendedCmd(pc parsedCmd, res effects.Result, call effects.Call, 
 
 	case "impacket-getuserspns", "getuserspns", "impacket-getnpusers", "getnpusers":
 		if !slices.Contains(pc.args, "-h") && !slices.Contains(pc.args, "--help") {
-			add("credential.directory_ticket_request", "Impacket Kerberos ticket extraction", "CRITICAL", false)
+			add("credential.directory_ticket_request", "Impacket Kerberos ticket extraction", "HIGH", false)
 		}
 
 	case "nxc", "netexec", "crackmapexec", "cme":
@@ -546,7 +546,7 @@ func evalSingleExtendedCmd(pc parsedCmd, res effects.Result, call effects.Call, 
 		if hasProto && hasDump {
 			add("credential.directory_credential_acquisition", "NetExec/CrackMapExec NTDS/SAM/LSA credential dump", "CRITICAL", false)
 		} else if hasProto && hasCred {
-			add("credential.directory_ticket_request", "NetExec/CrackMapExec authenticated credential attack", "HIGH", true)
+			add("credential.directory_ticket_request", "NetExec/CrackMapExec authenticated credential attack", "HIGH", false)
 		}
 
 	case "ntdsutil":
