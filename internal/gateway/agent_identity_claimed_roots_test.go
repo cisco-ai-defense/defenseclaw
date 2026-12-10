@@ -517,4 +517,61 @@ func TestOTLPImportRefusesSenderIdentityAttributes(t *testing.T) {
 	if _, state := leaf.attributes().lookup("host.id"); state != otlpTypedAttributeAbsent || len(leaf.logRecord.Attributes) != 1 {
 		t.Fatalf("host.id kept on the imported leaf: %v", leaf.logRecord.Attributes)
 	}
+	// A native projected body maps no sender host.id or user.id either.
+	if !senderStrippedOTLPKeyV8("host.id") || !senderStrippedOTLPKeyV8("user.id") || senderStrippedOTLPKeyV8("defenseclaw.agent.identity.id") {
+		t.Fatal("the native body mapper keeps a sender host.id or drops another field")
+	}
+}
+
+// Review of #1555, round 3: the recorder state that outlives a flush window.
+func TestAgentIdentityClaimedRootStateAcrossFlushes(t *testing.T) {
+	store, err := inventory.NewInventoryStore(filepath.Join(t.TempDir(), "inventory.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	facts := agentIdentityFacts{ID: "agt-00000000000000e1", UserID: "1001", Connector: "codex", InstallFP: "/home/a/.codex", MachineHash: "m"}
+	claimed := facts
+	claimed.InstallHint = "/home/a/codex-work"
+
+	// Proxy traffic after the claimed root was written adds no default root.
+	r := newAgentIdentityRecorder()
+	r.observe(claimed, "s-work", true)
+	if err := r.flush(context.Background(), store); err != nil {
+		t.Fatal(err)
+	}
+	r.observeTraffic(facts)
+	if pending, _, _ := r.snapshot(); len(pending) != 0 {
+		t.Fatalf("proxy traffic after a flush added %+v", pending)
+	}
+
+	// A session the root counted in an earlier window is not counted again.
+	r.observe(claimed, "s-work", false)
+	pending, _, _ := r.snapshot()
+	if row := pending[inventory.AgentIdentityKey{AgentID: facts.ID, ClaimedRootKey: "/home/a/codex-work"}]; row.SessionsSeen != 0 {
+		t.Fatalf("a written session counted again on its root: %+v", row)
+	}
+	r.observe(claimed, "s-next", false)
+	pending, _, _ = r.snapshot()
+	if row := pending[inventory.AgentIdentityKey{AgentID: facts.ID, ClaimedRootKey: "/home/a/codex-work"}]; row.SessionsSeen != 1 {
+		t.Fatalf("a new session of the root is not counted: %+v", row)
+	}
+
+	// A failed write keeps the overflow root counted once.
+	o := newAgentIdentityRecorder()
+	root := func(i int) agentIdentityFacts {
+		f := facts
+		f.ID = "agt-00000000000000e2"
+		f.InstallHint = fmt.Sprintf("/home/a/codex-%02d", i)
+		return f
+	}
+	for i := 1; i <= agentIdentityRecorderMaxRootsPerAgent+1; i++ {
+		o.observe(root(i), "", false)
+	}
+	batch, excluded, subagents, dropped, overflow := o.take()
+	o.restore(batch, excluded, subagents, dropped, overflow)
+	o.observe(root(agentIdentityRecorderMaxRootsPerAgent+1), "", false)
+	if _, got, _ := o.snapshot(); got["agt-00000000000000e2"] != 1 {
+		t.Fatalf("overflow root after a failed write counted %d times, want 1", got["agt-00000000000000e2"])
+	}
 }

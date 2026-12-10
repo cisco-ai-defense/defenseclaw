@@ -126,9 +126,9 @@ func TestAgentIdentityRecorderOrdersSubagentsByFirstSighting(t *testing.T) {
 			r.noteSubagentLocked(first)
 			r.noteSubagentLocked(last)
 			if restore {
-				batch, excluded, subagents, dropped := r.take()
+				batch, excluded, subagents, dropped, overflow := r.take()
 				r.noteSubagentLocked(inventory.AgentIdentitySubagent{AgentID: agentID, InstanceID: firstID, FirstSeen: t0.Add(3 * time.Second), LastSeen: t0.Add(3 * time.Second)})
-				r.restore(batch, excluded, subagents, dropped)
+				r.restore(batch, excluded, subagents, dropped, overflow)
 			} else {
 				r.noteSubagentLocked(inventory.AgentIdentitySubagent{AgentID: agentID, InstanceID: firstID, FirstSeen: t0.Add(2 * time.Second), LastSeen: t0.Add(2 * time.Second)})
 			}

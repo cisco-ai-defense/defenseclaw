@@ -96,11 +96,11 @@ func TestAgentIdentityUPNFailedFlushKeepsNewerUnavailableSighting(t *testing.T) 
 	recorder := newAgentIdentityRecorder()
 	facts := agentIdentityFacts{ID: "agt-upn", UserID: "S-1-5-21-1-2-3-1104", Connector: "codex", MachineHash: "m", UserUPN: "carol@corp.example.com"}
 	recorder.observe(facts, "s1", true)
-	batch, _, _, dropped := recorder.take()
+	batch, _, _, dropped, overflow := recorder.take()
 	// The older batch fails to write while a newer hook has no cached UPN.
 	facts.UserUPN, facts.UPNUnavailable = "", true
 	recorder.observe(facts, "s2", true)
-	recorder.restore(batch, nil, nil, dropped)
+	recorder.restore(batch, nil, nil, dropped, overflow)
 	pending, _, _ := recorder.snapshot()
 	if row := pending[inventory.AgentIdentityKey{AgentID: facts.ID}]; row.UPN != "" || !row.UPNUnavailable {
 		t.Fatalf("restored row = %+v; want the newer unavailable UPN", row)

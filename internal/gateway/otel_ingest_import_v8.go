@@ -337,6 +337,18 @@ var senderStrippedOTLPKeysV8 = [...]string{"user.id", "host.id"}
 // must not reach a canonical record either. Remove it from the leaf so the
 // import never sees it; the local resolver adds the verified user. host.id
 // goes the same way.
+// senderStrippedOTLPKeyV8 reports whether a native projected body member is
+// one of senderStrippedOTLPKeysV8: the import leaves it out, and the local
+// resolver adds the verified value.
+func senderStrippedOTLPKeyV8(name string) bool {
+	for _, key := range senderStrippedOTLPKeysV8 {
+		if strings.EqualFold(name, key) {
+			return true
+		}
+	}
+	return false
+}
+
 func withoutSenderUserIDV8(leaf otlpDecodedLeaf) otlpDecodedLeaf {
 	for _, key := range senderStrippedOTLPKeysV8 {
 		leaf = withoutSenderAttributeV8(leaf, key)
@@ -1295,7 +1307,7 @@ func mapInboundNativeLogV8(
 		return observability.InboundImportedLogInput{}, err
 	}
 	for _, field := range target.Fields() {
-		if _, supported := target.MappedValueKind(field); !supported {
+		if _, supported := target.MappedValueKind(field); !supported || senderStrippedOTLPKeyV8(field.FieldRef()) {
 			continue
 		}
 		raw, present := inboundJSONMember(members, field.FieldRef())

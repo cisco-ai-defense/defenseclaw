@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -40,6 +41,11 @@ const agentIdentityRecorderMaxPending = 4096
 // same window is left out (and counted in droppedRoots).
 const agentIdentityRecorderMaxRootsPerAgent = 2 * inventory.MaxClaimedRootsPerAgent
 
+const (
+	rootPresenceDefault uint8 = 1 << iota
+	rootPresenceClaimed
+)
+
 // agentIdentityRecorder buffers agent identities seen on the hook path and
 // upserts them in one batch per flush.
 type agentIdentityRecorder struct {
@@ -56,6 +62,13 @@ type agentIdentityRecorder struct {
 	// roots it evicts itself.
 	droppedRoots  map[string]int64
 	overflowRoots map[string]struct{}
+	// rootPresence remembers, across flushes, whether each agent_id hooked
+	// with the default root (rootPresenceDefault) or a claimed root
+	// (rootPresenceClaimed), so LLM-proxy traffic adds no default-root row
+	// to an agent seen only under claimed roots after its rows are written.
+	// The oldest agent_id is forgotten past agentIdentityRecorderMaxPending.
+	rootPresence      map[string]uint8
+	rootPresenceOrder []string
 	// sessionRoots remembers the claimed config root observed for each
 	// (agent_id, session_id) so a sub-agent or follow-up hook that omits
 	// codex_home/transcript_path inherits its session's or parent session's root.
@@ -131,7 +144,14 @@ func (r *agentIdentityRecorder) observe(facts agentIdentityFacts, sessionID stri
 	if r.pending == nil {
 		r.pending = make(map[inventory.AgentIdentityKey]*inventory.AgentIdentityRecord)
 	}
+	// A session this root counted in an earlier window (written, or put
+	// back after a failed write) is not counted again: the store dedupes it
+	// per row, but the API adds the buffered count to the stored one.
+	countedOnRoot := false
 	if sessionID != "" && facts.InstallHint != "" {
+		if prior, known := r.sessionRoots[subSessionKey(facts.ID, sessionID)]; known {
+			countedOnRoot = prior == facts.InstallHint || agentidentity.NormalizeInstallFP(prior) == rootKey
+		}
 		r.rememberSessionRootLocked(facts.ID, sessionID, facts.InstallHint)
 	}
 	rec, ok := r.pending[key]
@@ -159,6 +179,7 @@ func (r *agentIdentityRecorder) observe(facts agentIdentityFacts, sessionID stri
 		rec.InstallHint = facts.InstallHint
 	}
 	rec.LastSeen = now
+	r.noteRootPresenceLocked(facts.ID, rootKey != "")
 	if facts.UserName != "" {
 		rec.UserName = facts.UserName
 	}
@@ -178,7 +199,7 @@ func (r *agentIdentityRecorder) observe(facts agentIdentityFacts, sessionID stri
 		// started, as Codex's does after /new (GAP-0395).
 		rec.NoteSession(sessionID)
 		rec.LastSessionID = sessionID
-	} else if rootKey != "" && sessionID != "" && rec.NoteNamedSession(sessionID) {
+	} else if rootKey != "" && sessionID != "" && !countedOnRoot && rec.NoteNamedSession(sessionID) {
 		// The registry mints a session once per agt-, not per root: a claimed
 		// root first named by a later hook of a session, or recreated after
 		// the window, counts the session too. Its id is named, so the store
@@ -236,6 +257,25 @@ func (r *agentIdentityRecorder) noteDroppedRootLocked(agentID string, delta int6
 	r.droppedRoots[agentID] += delta
 }
 
+func (r *agentIdentityRecorder) noteRootPresenceLocked(agentID string, claimed bool) {
+	bit := rootPresenceDefault
+	if claimed {
+		bit = rootPresenceClaimed
+	}
+	if r.rootPresence == nil {
+		r.rootPresence = make(map[string]uint8)
+	}
+	seen, known := r.rootPresence[agentID]
+	if !known {
+		for len(r.rootPresenceOrder) >= agentIdentityRecorderMaxPending {
+			delete(r.rootPresence, r.rootPresenceOrder[0])
+			r.rootPresenceOrder = r.rootPresenceOrder[1:]
+		}
+		r.rootPresenceOrder = append(r.rootPresenceOrder, agentID)
+	}
+	r.rootPresence[agentID] = seen | bit
+}
+
 func (r *agentIdentityRecorder) rememberSessionRootLocked(agentID, sessionID, hint string) {
 	if agentID == "" || sessionID == "" || hint == "" {
 		return
@@ -269,17 +309,17 @@ func (r *agentIdentityRecorder) withSessionRoot(facts agentIdentityFacts, sessio
 
 // observeTraffic records LLM-proxy traffic, which names neither a session the
 // ledger counts nor a config root. With no claimed root it refreshes the
-// default-root row, but does not start one while only claimed roots of the
-// agent are buffered: the hooks of a user who runs only another CODEX_HOME
-// record that root, and the proxy must not add a default root never run.
+// default-root row, but does not start one for an agent whose hooks named
+// only claimed roots, in this window or an earlier one: the hooks of a user
+// who runs only another CODEX_HOME record that root, and the proxy must not
+// add a default root never run.
 func (r *agentIdentityRecorder) observeTraffic(facts agentIdentityFacts) {
 	if r == nil || facts.ID == "" {
 		return
 	}
 	if facts.InstallHint == "" {
 		r.mu.Lock()
-		_, buffered := r.pending[inventory.AgentIdentityKey{AgentID: facts.ID}]
-		onlyClaimed := !buffered && len(r.pendingRoots[facts.ID]) > 0
+		onlyClaimed := r.rootPresence[facts.ID] == rootPresenceClaimed
 		r.mu.Unlock()
 		if onlyClaimed {
 			return
@@ -457,8 +497,8 @@ func (r *agentIdentityRecorder) markSubagentSession(agentID, sessionID string) {
 }
 
 // take removes and returns the buffered sightings, child exclusions,
-// sub-agent sightings and dropped-root counts.
-func (r *agentIdentityRecorder) take() ([]inventory.AgentIdentityRecord, []inventory.AgentIdentitySession, []inventory.AgentIdentitySubagent, map[string]int64) {
+// sub-agent sightings, dropped-root counts and the overflow roots they count.
+func (r *agentIdentityRecorder) take() ([]inventory.AgentIdentityRecord, []inventory.AgentIdentitySession, []inventory.AgentIdentitySubagent, map[string]int64, map[string]struct{}) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	batch := make([]inventory.AgentIdentityRecord, 0, len(r.pending))
@@ -473,14 +513,14 @@ func (r *agentIdentityRecorder) take() ([]inventory.AgentIdentityRecord, []inven
 	for _, sub := range r.subagents {
 		subagents = append(subagents, sub)
 	}
-	dropped := r.droppedRoots
+	dropped, overflow := r.droppedRoots, r.overflowRoots
 	r.pending = make(map[inventory.AgentIdentityKey]*inventory.AgentIdentityRecord)
 	r.pendingRoots = nil
 	r.exclusions = nil
 	r.subagents = nil
 	r.droppedRoots = nil
 	r.overflowRoots = nil
-	return batch, excluded, subagents, dropped
+	return batch, excluded, subagents, dropped, overflow
 }
 
 // restore puts back a failed write, merging it with hooks and child links
@@ -490,11 +530,31 @@ func (r *agentIdentityRecorder) restore(
 	excluded []inventory.AgentIdentitySession,
 	subagents []inventory.AgentIdentitySubagent,
 	dropped map[string]int64,
+	overflow map[string]struct{},
 ) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.pending == nil {
 		r.pending = make(map[inventory.AgentIdentityKey]*inventory.AgentIdentityRecord)
+	}
+	// An overflow root the failed window counted is counted once: not again
+	// if it overflowed again during the write, and not at all if it was
+	// buffered since (the store then keeps or evicts it and counts that).
+	dropped = maps.Clone(dropped)
+	for key := range overflow {
+		agentID, rootKey, _ := strings.Cut(key, "\x00")
+		_, recounted := r.overflowRoots[key]
+		_, buffered := r.pendingRoots[agentID][rootKey]
+		if recounted || buffered {
+			dropped[agentID] = max(dropped[agentID]-1, 0)
+			continue
+		}
+		if len(r.overflowRoots) < agentIdentityRecorderMaxPending {
+			if r.overflowRoots == nil {
+				r.overflowRoots = make(map[string]struct{})
+			}
+			r.overflowRoots[key] = struct{}{}
+		}
 	}
 	for agentID, count := range dropped {
 		r.noteDroppedRootLocked(agentID, count)
@@ -598,12 +658,12 @@ func (r *agentIdentityRecorder) flush(ctx context.Context, store *inventory.Inve
 	if store == nil {
 		return nil
 	}
-	batch, excluded, subagents, dropped := r.take()
+	batch, excluded, subagents, dropped, overflow := r.take()
 	if len(batch) == 0 && len(excluded) == 0 && len(subagents) == 0 && len(dropped) == 0 {
 		return nil
 	}
 	if err := store.UpsertAgentIdentityBatch(ctx, batch, excluded, subagents, dropped); err != nil {
-		r.restore(batch, excluded, subagents, dropped)
+		r.restore(batch, excluded, subagents, dropped, overflow)
 		r.notePersist(err)
 		return err
 	}

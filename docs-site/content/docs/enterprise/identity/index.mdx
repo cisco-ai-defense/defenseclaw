@@ -79,7 +79,7 @@ Each agent gets an identity of its own, not only the person's. The identities ar
 | Session | `defenseclaw.agent.instance_id` | Derived | `ais-` plus 16 hex digits over the agent ID and the session ID |
 | Sub-agent | `defenseclaw.agent.instance_id` | Derived | `ais-` over the parent instance and the sub-agent ID. It shares its parent's `agt-` and config root |
 
-The rows describe an agent on the host. A [sandbox](/docs/sandboxes) agent's ID is keyed on its sandbox, and an [Agent Substrate](/docs/substrate) actor's on its cluster and verified sign-in. These attributes are on hook audit events, logs and spans, never on metrics.
+The rows describe an agent on the host. A [sandbox](/docs/sandboxes) agent's ID is keyed on its sandbox, and an [Agent Substrate](/docs/substrate) actor's on the person who started it (their verified sign-in) and the connector, so one person's actors share one ID on every cluster. An actor started with no signed-in person gets one ID per atespace and connector, and is not verified. These attributes are on hook audit events, logs and spans, never on metrics.
 
 List the identities the gateway has seen, most recently seen first:
 

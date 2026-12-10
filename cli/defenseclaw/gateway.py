@@ -973,7 +973,14 @@ def claimed_root_key(hint: str) -> str:
     path = posixpath.normpath(path)
     if unc and not path.startswith("//"):
         path = "/" + path
-    return path.lower() if windows or unc else path
+    return _go_lower(path) if windows or unc else path
+
+
+def _go_lower(text: str) -> str:
+    """Go's strings.ToLower: the simple lowercase of each character.
+    str.lower() uses full mappings (U+0130 becomes "i" plus U+0307) and a
+    word-final sigma, so two roots Go keeps apart would share one key."""
+    return "".join("i" if ch == "\u0130" else ch.lower() for ch in text)
 
 
 class OrchestratorClient:

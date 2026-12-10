@@ -118,11 +118,11 @@ func TestSubagentExclusionsStayBoundedAcrossFailedWrites(t *testing.T) {
 		t.Fatalf("%d exclusions buffered, past the bound %d", n, agentIdentityRecorderMaxPending)
 	}
 	for round := 0; round < 3; round++ {
-		batch, excluded, subagents, dropped := r.take()
+		batch, excluded, subagents, dropped, overflow := r.take()
 		for i := 0; i < 100; i++ {
 			r.markSubagentSession(agent, fmt.Sprintf("child-%d-%d", round, i))
 		}
-		r.restore(batch, excluded, subagents, dropped) // the write failed
+		r.restore(batch, excluded, subagents, dropped, overflow) // the write failed
 	}
 	if n := len(r.exclusions); n > agentIdentityRecorderMaxPending {
 		t.Fatalf("%d exclusions after failed writes, past the bound %d", n, agentIdentityRecorderMaxPending)

@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 from click.testing import CliRunner
 from defenseclaw.commands import cmd_agent
-from defenseclaw.gateway import OrchestratorClient
+from defenseclaw.gateway import OrchestratorClient, claimed_root_key
 from defenseclaw.main import cli
 
 _ROW = {
@@ -299,3 +299,13 @@ def test_identities_paging_keeps_one_row_when_a_claimed_root_is_respelled(monkey
     payload = _Respelled().agent_identities_all()
     assert len(payload["identities"]) == 1, payload
 
+
+
+def test_claimed_root_key_lowercases_like_go() -> None:
+    # Go's strings.ToLower maps U+0130 to "i"; str.lower() gives "i" + U+0307,
+    # which would merge two roots the gateway keeps apart.
+    assert claimed_root_key("C:\\Users\\A\\Codex") == "c:/users/a/codex"
+    assert claimed_root_key("C:/\u0130/codex") == "c:/i/codex"
+    assert claimed_root_key("C:/\u0130/codex") != claimed_root_key("C:/i\u0307/codex")
+    assert claimed_root_key("C:/\u039f\u03a3/codex") == "c:/\u03bf\u03c3/codex"
+    assert claimed_root_key("/home/A/.codex") == "/home/A/.codex"
