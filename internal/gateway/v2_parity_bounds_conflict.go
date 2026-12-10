@@ -145,6 +145,10 @@ func v2DispatchWithParity(
 		defer func() { findings = withCapFloor(parent, floorRequest, findings, analyzedCaps, nestedBodies) }()
 	}
 
+	if textTwin, ok := v2ArgvShellScriptTwin(request); ok {
+		return dispatchTrustedAction(parent, textTwin)
+	}
+
 	bound := trustedActionCommandBound(request.Input)
 	nestedBodies = bound == shellReadingNestedBodies
 	if bound == shellReadingBudget {
@@ -226,15 +230,49 @@ func v2DispatchWithParity(
 		defer func() { findings = withBoundedTruncation(findings, subCaps, request) }()
 	}
 
+	// SQL AST caps, over-limit data words, and SQL query chunks (T20B, T20C, T23 P3-1, GAP-1926).
+	var unreadDataWord, cutSQLQuery, cutSQLDanger bool
+	sqlASTCaps, sqlASTDanger := facts.SQLASTCaps(), facts.SQLUnreadDanger()
+	defer func() {
+		if unreadDataWord {
+			findings = withPosixDataWordRecord(findings)
+		}
+		switch {
+		case cutSQLDanger:
+			findings = withBoundedTruncation(findings, bounded.Of(bounded.Bytes), request)
+		case cutSQLQuery:
+			findings = withSQLQueryCutRecord(findings)
+		}
+		switch {
+		case sqlASTCaps.Any() && sqlASTDanger:
+			findings = withBoundedTruncation(findings, sqlASTCaps, request)
+		case sqlASTCaps.Any():
+			findings = withSQLASTCapRecord(findings, sqlASTCaps)
+		}
+	}()
+
 	// POSIX byte-bound & inline-program truncation (GAP-0382, GAP-0689).
 	if set := posixParseTruncation(request, facts); set.Any() {
 		defer func() { findings = withBoundedTruncation(findings, set, request) }()
 	}
-	if twin, _, dataOnly := posixDataWordTwinRequest(request, facts); dataOnly {
+	outerCutSQLQuery := false
+	if twin, split, dataOnly := posixDataWordTwinRequest(request, facts); dataOnly {
+		chunks := sqlQueryChunkRequests(request, facts, split)
+		outerCutSQLQuery = split.Query > 0
 		defer func() {
+			findings = v2WithoutGenericV2Limit(findings)
 			findings = withOverLimitTwinFindings(findings, dispatchTrustedAction(parent, twin))
+			for _, chunk := range chunks {
+				findings = withOverLimitTwinFindings(findings, dispatchTrustedAction(parent, chunk))
+			}
+			unreadDataWord = split.Data > 0
+			cutSQLQuery = split.Query > 0
+			cutSQLDanger = split.QueryUnreadDanger > 0
 		}()
 	}
+	defer func() {
+		findings = v2ApplySQLParity(request, facts, findings, outerCutSQLQuery)
+	}()
 
 	// Host script twins (PowerShell/CMD launchers) & their caps (s7/winrecall).
 	if twins, caps := hostScriptTwinRequests(request, facts); len(twins) != 0 || caps.Any() {
