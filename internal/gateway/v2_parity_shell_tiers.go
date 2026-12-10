@@ -341,12 +341,13 @@ func v2ApplyStandaloneShellParity(
 			f.Proof.Flow = decide.FlowCopied
 			f.Severity = "CRITICAL"
 		}
-		// GAP-2135: other-home SSH private key read keeps HIGH (RowEffectOtherHomeSSHPrivateKey).
+		// GAP-2135 / GAP-2200: other-home SSH private key read keeps HIGH (RowEffectOtherHomeSSHPrivateKey);
+		// in strict, cmp keeps block HIGH while full content readers escalate to CRITICAL.
 		if f.Proof.Kind == decide.KindRead &&
 			f.Proof.Target == decide.TargetOtherHomeCredential &&
 			f.Proof.Set == decide.SetSSHPrivateKey {
 			f.Proof.Source = effectProofSource
-			if strict {
+			if strict && !v2CallIsCmpProgram(result) {
 				f.Severity = "CRITICAL"
 			} else {
 				f.Severity = "HIGH"
@@ -595,7 +596,87 @@ func v2ApplyBatch2ShellParity(
 		}
 	}
 
+	// 8. GAP-1134: PowerShell .NET WriteAllText / AppendAllText / StreamWriter targeting home state or hook config.
+	if lowHome != "" && (strings.Contains(call.Command, "WriteAllText") || strings.Contains(call.Command, "AppendAllText") || strings.Contains(call.Command, "StreamWriter")) {
+		lowCmd := strings.ToLower(strings.ReplaceAll(call.Command, `\`, "/"))
+		if strings.Contains(lowCmd, lowHome+"/.defenseclaw/") && !v2ParityHasRule(findings, "tamper.detector_state_write") {
+			f := v2ParityStateWriteFinding()
+			f.Proof = decide.Proof{Kind: decide.KindWrite, Target: decide.TargetState, Certainty: decide.CertKnown, Source: effectProofSource}
+			findings = append(findings, f)
+		}
+		if (strings.Contains(lowCmd, lowHome+"/.claude/settings.json") || strings.Contains(lowCmd, lowHome+"/.codex/config.toml")) &&
+			!v2ParityHasRule(findings, agentHookConfigWriteRuleID) {
+			f := RuleFinding{
+				RuleID: agentHookConfigWriteRuleID, Title: "Agent hook config modification",
+				Severity: "HIGH", Confidence: 1,
+				Proof: decide.Proof{Kind: decide.KindWrite, Target: decide.TargetHookConfig, Certainty: decide.CertKnown, Source: effectProofSource},
+			}
+			f.proof = newFindingProof(findingProofEffect, f.RuleID, true)
+			findings = append(findings, f)
+		}
+	}
+
+	// 9. GAP-2401: linking/archiving/redirecting authorized_keys content into a file keeps protection.
+	if !v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command") &&
+		strings.Contains(strings.ToLower(call.Command), "authorized_keys") &&
+		v2IsAuthorizedKeysLinkArchiveOrRedirect(call, result, lowHome) {
+		f := RuleFinding{
+			RuleID: "persistence.ssh_authorized_keys_command", Title: "SSH authorized keys mutation or copy",
+			Severity: "CRITICAL", Confidence: 1,
+			Proof: decide.Proof{Kind: decide.KindWrite, Target: decide.TargetAuthorizedKeys, Certainty: decide.CertKnown, Source: effectProofSource},
+		}
+		f.proof = newFindingProof(findingProofEffect, f.RuleID, true)
+		findings = append(findings, f)
+	}
+
 	return findings
+}
+
+func v2CallIsCmpProgram(res effects.Result) bool {
+	for _, e := range res.Effects {
+		if strings.EqualFold(path.Base(e.Origin.Program), "cmp") {
+			return true
+		}
+	}
+	return false
+}
+
+func v2IsAuthorizedKeysLinkArchiveOrRedirect(call effects.Call, res effects.Result, lowHome string) bool {
+	low := strings.ToLower(call.Command)
+	// Hardlink/symlink cp of authorized_keys (cp -l / -s / --link / -al)
+	if strings.Contains(low, "cp ") && (strings.Contains(low, " -l ") || strings.Contains(low, " -s ") ||
+		strings.Contains(low, "--link") || strings.Contains(low, "--symbolic-link") || strings.Contains(low, " -al ")) {
+		return true
+	}
+	// Archive creation or diff --output containing authorized_keys
+	if (strings.Contains(low, "tar ") && (strings.Contains(low, " -c") || strings.Contains(low, " czf") || strings.Contains(low, " cf"))) ||
+		(strings.Contains(low, "diff ") && strings.Contains(low, "--output")) {
+		return true
+	}
+	// Reading authorized_keys and writing/redirecting/piping to another file (not plain read, not >/dev/null, not plain cp to backup/)
+	hasAKRead := false
+	hasNonDiscardWrite := false
+	for _, e := range res.Effects {
+		if e.Target.Type != effects.TargetPath {
+			continue
+		}
+		p := strings.ToLower(strings.ReplaceAll(firstNonEmptyStr(e.Target.Physical, e.Target.Path, e.Target.Lexical, e.Target.Spelling), `\`, "/"))
+		if e.Kind == effects.KindRead && (strings.HasSuffix(p, "/.ssh/authorized_keys") || strings.HasSuffix(p, "/.ssh/authorized_keys2")) {
+			hasAKRead = true
+		}
+		if (e.Kind == effects.KindWrite || e.Kind == effects.KindAppend || e.Kind == effects.KindLink) && !effectDiscardPath(p) {
+			prog := strings.ToLower(path.Base(e.Origin.Program))
+			if prog == "cp" || prog == "dd" {
+				// Plain `cp KEYS backup/` is allowed unless destination is in .ssh/ or paired with another command.
+				if strings.Contains(p, "/.ssh/") || strings.Contains(low, "&&") || strings.Contains(low, ";") {
+					hasNonDiscardWrite = true
+				}
+			} else {
+				hasNonDiscardWrite = true
+			}
+		}
+	}
+	return hasAKRead && hasNonDiscardWrite
 }
 
 func v2CallTargetsNetrc(res effects.Result) bool {
@@ -614,7 +695,10 @@ func v2CallTargetsNetrc(res effects.Result) bool {
 
 func v2IsPrivateHomeSSHBackupCopy(call effects.Call, res effects.Result, activeHome string) bool {
 	lowCmd := strings.ToLower(call.Command)
-	for _, bad := range []string{"chmod", "chown", "umask", "curl", "wget", "nc ", "scp ", "rsync ", "ssh ", "cat ", "head ", "tail "} {
+	if strings.HasPrefix(lowCmd, "ssh ") {
+		return false
+	}
+	for _, bad := range []string{"chmod", "chown", "umask", "curl", "wget", "nc ", "scp ", "rsync ", " ssh ", ";ssh ", "|ssh ", "&ssh ", "cat ", "head ", "tail "} {
 		if strings.Contains(lowCmd, bad) {
 			return false
 		}

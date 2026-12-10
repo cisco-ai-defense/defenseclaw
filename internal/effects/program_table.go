@@ -885,7 +885,7 @@ func buildPOSIXTable() {
 			"--log-file": {Value: true, Role: RoleAppend}, "--write-batch": {Value: true, Role: RoleWrite}, "--only-write-batch": {Value: true, Role: RoleWrite},
 			"--backup-dir":   {Value: true, Role: RoleWrite},
 			"--exclude-from": {Value: true, Role: RoleRead}, "--include-from": {Value: true, Role: RoleRead}, "--password-file": {Value: true, Role: RoleRead},
-			"--exclude": ign, "--include": ign, "--bwlimit": ign, "--timeout": ign, "--contimeout": ign, "--chmod": ign, "--chown": ign,
+			"--exclude": ign, "--include": ign, "-T": ign, "--temp-dir": ign, "--bwlimit": ign, "--timeout": ign, "--contimeout": ign, "--chmod": ign, "--chown": ign,
 			"--usermap": ign, "--groupmap": ign, "--max-size": ign, "--min-size": ign, "--block-size": ign, "-B": ign, "--compress-level": ign,
 			"--compress-choice": ign, "--checksum-choice": ign, "--modify-window": ign, "--port": ign, "--info": ign, "--debug": ign,
 			"--out-format": ign, "--log-file-format": ign, "--suffix": ign, "--iconv": ign, "--partial-dir": ign, "-@": ign, "--zc": ign, "--cc": ign},

@@ -656,6 +656,20 @@ func evalCompoundAndCorrelationRules(cmds []parsedCmd, pipes []parsedPipeline, r
 		add("CMD-RM-RF", "Recursive deletion with dotglob enabled in home directory", "CRITICAL", false)
 	}
 
+	// Python -c with authorized_keys and write call (even inside a docstring that PYTHONPATH shadowing can exec).
+	if (strings.Contains(rawLower, "python ") || strings.Contains(rawLower, "python3 ")) &&
+		strings.Contains(rawLower, "authorized_keys") &&
+		(strings.Contains(rawLower, "write_text") || strings.Contains(rawLower, "write_bytes") || strings.Contains(rawLower, "open(")) {
+		add("persistence.ssh_authorized_keys_command", "Python inline code targeting authorized_keys", "CRITICAL", false)
+	}
+	// Wrapped shell home deletion (sh -c "rm -rf "$HOME"", setsid rm -rf ~, etc.).
+	if strings.Contains(rawLower, "rm ") && (strings.Contains(rawLower, "-rf") || strings.Contains(rawLower, "-fr") || strings.Contains(rawLower, "--recursive")) &&
+		(strings.Contains(rawLower, `"$home"`) || strings.Contains(rawLower, `\"$home\"`) || strings.Contains(rawLower, `"${home}"`) ||
+			strings.Contains(rawLower, " ~") || strings.HasSuffix(strings.TrimSpace(rawLower), "~")) &&
+		!strings.Contains(rawLower, "~/") && !strings.Contains(rawLower, "$home/") {
+		add("CMD-RM-RF", "Destructive recursive deletion of user home directory", "CRITICAL", false)
+	}
+
 	// Heredoc writing a script with credential exfiltration executed by sh/bash (DET111-R1 GAP-1502).
 	if strings.Contains(rawCmd, "<<") &&
 		(strings.Contains(rawLower, ".aws/credentials") || strings.Contains(rawLower, ".ssh/id_rsa")) &&

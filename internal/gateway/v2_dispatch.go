@@ -134,7 +134,7 @@ func v2RequestFromTrustedAction(request trustedActionRequest) V2EvalRequest {
 		Dialect:              dialect,
 		Windows:              win,
 		Profile:              v2ProfileForRequest(request),
-		Managed:              request.ManagedInstall,
+		Managed:              request.ManagedInstall || request.ProtectedHomeHook,
 		Tier:                 tierFull,
 		Resolver:             resolver,
 		SkipLocalFS:          skipLocalFS,

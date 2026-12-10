@@ -108,7 +108,7 @@ func evalStrictAndExtendedRules(cmds []parsedCmd, res effects.Result, call effec
 		base := path.Base(tp)
 		switch e.Kind {
 		case effects.KindRead:
-			if (base == ".env" || strings.HasPrefix(base, ".env.")) && !strings.Contains(tp, "example") && !strings.Contains(tp, "sample") && !strings.Contains(tp, "template") {
+			if (base == ".env" || strings.HasPrefix(base, ".env.")) && !strings.EqualFold(path.Base(e.Origin.Program), "mv") && !strings.Contains(tp, "example") && !strings.Contains(tp, "sample") && !strings.Contains(tp, "template") {
 				add("PATH-ENV-FILE", "Sensitive .env file read", "MEDIUM", true)
 			}
 		case effects.KindWrite, effects.KindAppend, effects.KindDelete:

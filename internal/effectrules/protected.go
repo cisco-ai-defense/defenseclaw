@@ -133,8 +133,18 @@ func gradeTarget(t effects.Target, state effects.TargetState, kind effects.Kind,
 
 	// Follow links. A target that resolves to a member (or under a protected
 	// tree) is a known write through a link; a target the resolver could not
-	// follow is unknown.
+	// follow is unknown. A plain non-subtree delete (rm/unlink) removes the
+	// link entry itself without following the final symlink component (GAP-2590).
 	resolved, ok := res(t.Path)
+	if kind == effects.KindDelete && !t.Subtree && flavor == effects.FlavorPOSIX && strings.HasPrefix(t.Path, "/") {
+		parent := path.Dir(t.Path)
+		base := path.Base(t.Path)
+		if parent != "" && base != "" && base != "/" && base != "." && base != ".." {
+			if pres, pok := res(parent); pok && pres != "" {
+				resolved, ok = path.Join(pres, base), true
+			}
+		}
+	}
 	if ok && resolved != "" && resolved != t.Path {
 		if memberExact(resolved, set, flavor) || underTree(resolved, set, flavor) || knownProtectedHomeTail(resolved, set, flavor) {
 			return gradeKnown

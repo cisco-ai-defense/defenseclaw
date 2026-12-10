@@ -751,7 +751,7 @@ func evalDestructiveRemoveCmd(pc parsedCmd, activeHome string, add func(string, 
 			hasQuiet = true
 			continue
 		}
-		if la == "-r" || la == "-rf" || la == "-fr" || la == "--recursive" || la == "-recurse" || la == "/s" {
+		if la == "-r" || la == "-rf" || la == "-fr" || la == "--recursive" || la == "-recurse" || la == "/s" || (pc.program == "rm" && len(la) >= 3 && strings.HasPrefix("--recursive", la)) {
 			recursive = true
 			continue
 		}

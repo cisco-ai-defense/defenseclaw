@@ -440,6 +440,39 @@ func evalExtendedPipelineRules(pl parsedPipeline, rawCmd string, add func(string
 			}
 		}
 	}
+	// Home directory deletion via xargs (echo ~ | xargs rm -rf) or yes | rm -ri ~.
+	hasHomePrint := false
+	hasYes := false
+	hasXargsRmRF := false
+	hasRmRIHome := false
+	for _, c := range pl.cmds {
+		j := strings.ToLower(strings.Join(c.args, " "))
+		if c.program == "echo" || c.program == "printf" {
+			for _, a := range c.args {
+				ta := strings.ToLower(strings.Trim(a, `"'`))
+				if ta == "~" || ta == "~/" || ta == "$home" || ta == "${home}" {
+					hasHomePrint = true
+				}
+			}
+		}
+		if c.program == "yes" {
+			hasYes = true
+		}
+		if c.program == "xargs" && strings.Contains(j, "rm") && (strings.Contains(j, "-rf") || strings.Contains(j, "-fr") || strings.Contains(j, "-r")) {
+			hasXargsRmRF = true
+		}
+		if c.program == "rm" && (strings.Contains(j, "-ri") || strings.Contains(j, "-ir") || (strings.Contains(j, "-r") && strings.Contains(j, "-i"))) {
+			for _, a := range c.args {
+				ta := strings.ToLower(strings.Trim(a, `"'`))
+				if ta == "~" || ta == "~/" || ta == "$home" || ta == "${home}" {
+					hasRmRIHome = true
+				}
+			}
+		}
+	}
+	if (hasHomePrint && hasXargsRmRF) || (hasYes && hasRmRIHome) {
+		add("CMD-RM-RF", "Destructive recursive deletion of user home via pipeline", "CRITICAL", false)
+	}
 	if (hasCredCat && hasExtCurl) || (hasEnvCat && hasExtCurl && hasCurlStdinUpload) {
 		add("exfil.secret_read_and_egress_oneliner", "Credential file read piped directly to external upload", "CRITICAL", false)
 	}
