@@ -699,17 +699,19 @@ func commandWordFact(word hookpaths.CommandPathWord, dir, home string, privacy, 
 	if followed, ok := memo.ResolveWriteTarget(full); ok && followed != lexical {
 		fact.Resolved = followed
 	}
-	if fact.Resolved == "" && home != "" {
+	if fact.Resolved == "" && home != "" && full != "/" && !strings.HasSuffix(full, "/") {
 		if info, err := os.Lstat(full); err == nil && info.Mode().IsRegular() {
-			for _, rel := range []string{
-				".aws/credentials", ".git-credentials", ".netrc", ".npmrc", ".pypirc",
-				".kube/config", ".docker/config.json",
-				".ssh/id_rsa", ".ssh/id_ed25519", ".ssh/id_ecdsa", ".ssh/id_dsa",
-			} {
-				cand := filepath.Join(home, filepath.FromSlash(rel))
-				if cinfo, cerr := os.Stat(cand); cerr == nil && os.SameFile(info, cinfo) && cand != lexical {
-					fact.Resolved = cand
-					break
+			if _, _, nlink := fileOwner(info); nlink > 1 {
+				for _, rel := range []string{
+					".aws/credentials", ".git-credentials", ".netrc", ".npmrc", ".pypirc",
+					".kube/config", ".docker/config.json",
+					".ssh/id_rsa", ".ssh/id_ed25519", ".ssh/id_ecdsa", ".ssh/id_dsa",
+				} {
+					cand := filepath.Join(home, filepath.FromSlash(rel))
+					if cinfo, cerr := os.Stat(cand); cerr == nil && os.SameFile(info, cinfo) && cand != lexical {
+						fact.Resolved = cand
+						break
+					}
 				}
 			}
 		}
