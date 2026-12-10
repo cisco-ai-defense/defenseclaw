@@ -271,6 +271,7 @@ func v2DispatchWithParity(
 		}()
 	}
 	defer func() {
+		findings = v2ApplyInlineAndArchiveStateParity(parent, request, facts, findings)
 		findings = v2ApplySQLParity(request, facts, findings, outerCutSQLQuery)
 	}()
 

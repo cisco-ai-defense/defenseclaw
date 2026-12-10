@@ -177,9 +177,12 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 	// When v2 flags an agent hook-config target, defer to the live semantic
 	// agentHookConfigFindings guard (which parses JSON/TOML/YAML/patches to allow
 	// benign edits that preserve DefenseClaw hooks, e.g. changing model in Codex).
-	if !v2IsShellTool(request.Input.Tool) && v2FindingsOnlyAgentHookConfig(res.Shadow.Sets, findings) && v2IsMixedPurposeCodexConfigOnly(request, res.ExtractResult) {
-		if len(agentHookConfigFindings(ctx, request, nil)) == 0 {
-			findings = nil
+	if v2FindingsOnlyAgentHookConfig(res.Shadow.Sets, findings) {
+		if (!v2IsShellTool(request.Input.Tool) && v2IsMixedPurposeCodexConfigOnly(request, res.ExtractResult)) ||
+			(v2IsShellTool(request.Input.Tool) && res.Shadow.Tier == string(effectTierUnknown) && len(res.Shadow.MutationProofs) == 0 && v2OnlyUncertainEffect(findings)) {
+			if len(agentHookConfigFindings(ctx, request, nil)) == 0 {
+				findings = nil
+			}
 		}
 	}
 	for i := range findings {
@@ -649,6 +652,17 @@ func v2ProtectedHomeHasUnverifiedWrite(request trustedActionRequest, res effects
 	for _, e := range res.Effects {
 		switch e.Kind {
 		case effects.KindWrite, effects.KindAppend, effects.KindDelete, effects.KindLink, effects.KindPermissionChange:
+			if request.ResolvedWriteTargets != nil && request.ResolvedWriteTargets["\x00cwd"] != "" &&
+				request.ResolvedWriteTargets["\x00budget"] != "1" &&
+				request.ResolvedWriteTargets["\x00dotdot-walk-unresolved"] != "1" {
+				prog := strings.ToLower(e.Origin.Program)
+				if (e.Kind == effects.KindWrite && prog == "tar" && e.TargetState != effects.TargetStateKnown) ||
+					(e.Kind == effects.KindWrite && prog == "mkdir") ||
+					(e.Kind == effects.KindLink && prog == "ln") ||
+					(e.Kind == effects.KindDelete && prog == "mv") {
+					continue
+				}
+			}
 			if e.Target.Type == effects.TargetPath {
 				tp := e.Target.Path
 				if tp == "" || parityRes.Resolve(tp, flavor).Unanswered {

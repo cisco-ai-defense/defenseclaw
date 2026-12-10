@@ -411,7 +411,9 @@ func v2ClassifyEffects(result effects.Result, facts []*semanticpb.EffectFact, ca
 		if len(known) == 0 && len(maybe) == 0 {
 			continue
 		}
-		if v2NonFollowingCallLinkOp(result, f, call) {
+		if v2NonFollowingCallLinkOp(result, f, call) ||
+			v2SedNoFollowOnDiskSymlink(f, call, flavor, res) ||
+			v2ManagedUnlistedTarOrSedBackup(result, f, res) {
 			continue
 		}
 		// Preserve benign mixed-purpose agent hook config writes that keep DefenseClaw hooks intact.

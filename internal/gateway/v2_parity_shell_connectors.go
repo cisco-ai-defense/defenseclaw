@@ -554,7 +554,7 @@ func v2IsDefenseClawStatePath(cp, dcDir string) bool {
 	switch {
 	case dcDir != "" && strings.HasPrefix(cp, dcDir+"/"):
 		tail = strings.TrimPrefix(cp, dcDir+"/")
-	case strings.Contains(cp, "/.defenseclaw/"):
+	case dcDir == "" && strings.Contains(cp, "/.defenseclaw/"):
 		_, tail, _ = strings.Cut(cp, "/.defenseclaw/")
 	default:
 		return false

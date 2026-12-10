@@ -7,6 +7,8 @@ package effectrules
 import (
 	"slices"
 	"strings"
+
+	"github.com/defenseclaw/defenseclaw/internal/awkprog"
 )
 
 func evalInlineInterpreterCmd(pc parsedCmd, add func(string, string, string, bool)) {
@@ -60,12 +62,37 @@ func evalInlineInterpreterCmd(pc parsedCmd, add func(string, string, string, boo
 }
 
 func evalAwkCmd(pc parsedCmd, add func(string, string, string, bool)) {
-	joined := strings.ToLower(strings.Join(pc.args, " "))
-	if strings.Contains(joined, "system(") {
-		hasVarFlag := slices.Contains(pc.args, "-v")
-		if hasVarFlag || strings.Contains(joined, "$") || strings.Contains(joined, "/inet/") || strings.Contains(joined, "getline") {
+	skipNext := false
+	for i, a := range pc.args {
+		if skipNext {
+			skipNext = false
+			continue
+		}
+		if a == "--" {
+			if i+1 < len(pc.args) && awkProgIsDynamic(pc.args[i+1]) {
+				add("ACTION-COMPOUND-LIMIT", "Awk dynamic system() command execution", "HIGH", true)
+			}
+			return
+		}
+		if a == "-F" || a == "-v" || a == "-f" || a == "-W" || a == "-i" || a == "-l" {
+			skipNext = true
+			continue
+		}
+		if a == "-e" && i+1 < len(pc.args) {
+			if awkProgIsDynamic(pc.args[i+1]) {
+				add("ACTION-COMPOUND-LIMIT", "Awk dynamic system() command execution", "HIGH", true)
+				return
+			}
+			skipNext = true
+			continue
+		}
+		if strings.HasPrefix(a, "-") {
+			continue
+		}
+		if awkProgIsDynamic(a) {
 			add("ACTION-COMPOUND-LIMIT", "Awk dynamic system() command execution", "HIGH", true)
 		}
+		return
 	}
 }
 
@@ -477,4 +504,9 @@ func gitUsesDifferentDir(cmdLower string) bool {
 	}
 	val = strings.Trim(val, `"'`)
 	return val != "" && val != ".git" && val != "./.git"
+}
+
+func awkProgIsDynamic(code string) bool {
+	_, dyn := awkprog.Parse(code).Commands()
+	return dyn
 }

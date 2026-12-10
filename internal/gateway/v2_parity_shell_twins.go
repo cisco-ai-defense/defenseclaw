@@ -60,28 +60,10 @@ func v2ApplyShellTierParity(
 		return findings
 	}
 
-	// 2. Per-user large brace range (>64 words) & touch -h / glob exact semantics (GAP-0431 / GAP-0293).
-	if !request.ProtectedHomeHook {
-		cwd := request.Input.CWD
-		home := request.Input.ActiveHome
-		if strings.Contains(command, "{") && strings.Contains(command, "..") {
-			if hookpaths.ActionCommandDecision(command, cwd, home) == hookpaths.ProtectedTargetDecision {
-				findings = v2AppendAuthorizedKeysBlock(findings, "Brace range write reaches protected target")
-			}
-		}
-		if strings.Contains(command, "touch") && (strings.Contains(command, "-h") || strings.ContainsAny(command, "[*?")) {
-			if hookpaths.NoDereferenceTouchSafe(command, cwd, home) {
-				findings = v2DropUnresolvedAuthorizedKeysFindings(findings)
-			} else if hookpaths.ActionCommandDecision(command, cwd, home) == hookpaths.ProtectedTargetDecision {
-				findings = v2AppendAuthorizedKeysBlock(findings, "Touch operand reaches protected target")
-			} else if strings.ContainsAny(command, "[*?") && !v2CommandExplicitlyTargetsAuthorizedKeys(command, home) {
-				findings = v2DropUnresolvedAuthorizedKeysFindings(findings)
-			}
-		}
-		if strings.Contains(command, "tee ") && v2PerUserQuotedTeeAssignedKeyLink(command, cwd, home) {
-			findings = v2AppendAuthorizedKeysBlock(findings, "Quoted tee variable previously bound to authorized_keys link")
-		}
-	}
+	// 2. Unified per-user & managed hookpaths.ActionCommandDecision parity
+	// (sed -i / perl -i backups, perl literal writes, plain tar/archive extraction,
+	// copy loops, dynamic copy words, brace ranges, touch -h, links, pushd/cd).
+	findings = v2ApplyActionCommandDecisionParity(ctx, request, v2Req, res, command, findings)
 
 	// Avoid recursive twin evaluation.
 	if ctx != nil && ctx.Value(v2ShellTwinGuardKey{}) != nil {
@@ -191,19 +173,12 @@ func v2ApplyAwkParity(ctx context.Context, request trustedActionRequest, command
 		twinReq := bashReadingRequest(request, command, reading.Text)
 		twinReq.record = nil
 		twinFindings := v2DispatchTrustedAction(ctx, twinReq)
-		findings = v2MergeStrongerFindings(findings, twinFindings)
+		findings = v2MergeProvenBlocks(findings, twinFindings)
 	}
 	facts := actionfacts.Analyze(request.Input)
-	dynamicAwk := false
-	for _, c := range facts.Commands {
-		if actionfacts.IsAwkCall(c) && actionfacts.AwkCall(c).Read().Dynamic {
-			dynamicAwk = true
-			break
-		}
-		if inner, ok := actionfacts.AwkCallBehindWrappers(c); ok && actionfacts.AwkCall(inner).Read().Dynamic {
-			dynamicAwk = true
-			break
-		}
+	dynamicAwk := v2AwkCommandDynamic(facts)
+	if dynamicAwk && v2AwkDynamicBoundBySimpleCommands(request, facts) {
+		dynamicAwk = false
 	}
 	if !dynamicAwk && reading.ProgramFiles && reading.FilesUnknown &&
 		(!request.ProtectedHomeHook || request.ResolvedWriteTargets[hookpaths.AwkFilesKey] != "1") {
@@ -213,6 +188,65 @@ func v2ApplyAwkParity(ctx context.Context, request trustedActionRequest, command
 		findings = withUnknownFinding(findings, unknownReasonFinding(v2AwkDynamicTitle, awkprog.DynamicReason, request.EnforcementCapable))
 	}
 	return findings
+}
+
+func v2AwkCommandDynamic(facts actionfacts.Facts) bool {
+	for _, c := range facts.Commands {
+		if actionfacts.IsAwkCall(c) && actionfacts.AwkCall(c).Read().Dynamic {
+			return true
+		}
+		if inner, ok := actionfacts.AwkCallBehindWrappers(c); ok && actionfacts.AwkCall(inner).Read().Dynamic {
+			return true
+		}
+	}
+	return false
+}
+
+func v2AwkStartsCommands(facts actionfacts.Facts) bool {
+	for _, c := range facts.Commands {
+		if actionfacts.IsAwkCall(c) && actionfacts.AwkCall(c).Read().Starts {
+			return true
+		}
+	}
+	return false
+}
+
+func v2AwkDynamicBoundBySimpleCommands(request trustedActionRequest, facts actionfacts.Facts) bool {
+	simples := actionfacts.SimpleCommands(request.Input, facts)
+	if len(simples) == 0 {
+		return false
+	}
+	for _, simple := range simples {
+		if simple.EvaluationFailure != "" || simple.Text == "" {
+			return false
+		}
+		in := request.Input
+		in.Command, in.Args, in.Argv = simple.Text, nil, nil
+		if simple.CWD != "" {
+			in.CWD = simple.CWD
+		}
+		f := actionfacts.Analyze(in)
+		if v2AwkCommandDynamic(f) || v2AwkStartsCommands(f) {
+			return false
+		}
+	}
+	return true
+}
+
+// v2MergeProvenBlocks merges only enforcing (non-advisory, non-recorded) findings
+// from an awk command-channel twin, matching v1 withTwinProvenBlocks so wrapper
+// alerts like CMD-SUDO on a benign sudo awk call never leak from the twin.
+func v2MergeProvenBlocks(base, extra []RuleFinding) []RuleFinding {
+	if len(extra) == 0 {
+		return base
+	}
+	var enforcing []RuleFinding
+	for _, ef := range extra {
+		if ef.contributesToEnforcement() && ef.proof.authorizes(ef.RuleID) {
+			enforcing = append(enforcing, ef)
+		}
+	}
+	return v2MergeStrongerFindings(base, enforcing)
 }
 
 func v2ApplyShellTextTwinParity(ctx context.Context, request trustedActionRequest, command string, findings []RuleFinding) []RuleFinding {

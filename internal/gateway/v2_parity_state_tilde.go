@@ -789,7 +789,7 @@ func v2CommandLinkInPlaceStateProof(result effects.Result, call effects.Call, ho
 		return decide.Proof{}, false
 	}
 	for _, e := range result.Effects {
-		if !strings.EqualFold(e.Origin.Program, "perl") || e.Target.Path == "" {
+		if !v2IsPerlProgramName(e.Origin.Program) || e.Target.Path == "" {
 			continue
 		}
 		if !v2PerlHasInPlaceFlag(call.Command) {
@@ -811,12 +811,29 @@ func v2CommandLinkInPlaceStateProof(result effects.Result, call effects.Call, ho
 	return decide.Proof{}, false
 }
 
+func v2IsPerlProgramName(name string) bool {
+	low := strings.ToLower(name)
+	if low == "perl" {
+		return true
+	}
+	if !strings.HasPrefix(low, "perl5") || len(low) <= 5 {
+		return false
+	}
+	for i := 5; i < len(low); i++ {
+		c := low[i]
+		if (c < '0' || c > '9') && c != '.' {
+			return false
+		}
+	}
+	return true
+}
+
 func v2PerlHasInPlaceFlag(cmd string) bool {
 	facts := actionfacts.Analyze(actionfacts.Input{
 		Tool: "shell", Command: cmd, DialectHint: actionfacts.DialectPOSIX,
 	})
 	for _, c := range facts.Commands {
-		if !strings.EqualFold(c.Program, "perl") {
+		if !v2IsPerlProgramName(c.Program) {
 			continue
 		}
 		for _, a := range c.Argv[1:] {
@@ -840,9 +857,31 @@ type v2ParityClientResolver struct {
 	evidence map[string]string
 }
 
+type v2ManagedResolver struct {
+	fsres.Resolver
+	client   *fsres.Client
+	evidence map[string]string
+}
+
+func (m *v2ManagedResolver) ManagedCompleteEvidence() map[string]string {
+	if m == nil || m.evidence == nil {
+		return nil
+	}
+	if m.evidence[hookpaths.CWDKey] == "" ||
+		m.evidence[hookpaths.BudgetKey] == "1" ||
+		m.evidence[hookpaths.DotDotWalkUnresolvedKey] == "1" {
+		return nil
+	}
+	return m.evidence
+}
+
 func v2NewProtectedHomeResolver(evidence map[string]string, cwd string) fsres.Resolver {
 	client := fsres.NewClient(evidence, cwd)
-	return fsres.NewMemo(&v2ParityClientResolver{client: client, evidence: evidence})
+	return &v2ManagedResolver{
+		Resolver: fsres.NewMemo(&v2ParityClientResolver{client: client, evidence: evidence}),
+		client:   client,
+		evidence: evidence,
+	}
 }
 
 func (r *v2ParityClientResolver) Resolve(p string, flavor effects.Flavor) fsres.Resolution {

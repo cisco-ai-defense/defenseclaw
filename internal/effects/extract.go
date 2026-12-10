@@ -5432,6 +5432,7 @@ func (w *walker) opaqueExec(origin Origin, cond bool) {
 // never reports a silent KNOWN.
 func (w *walker) tarEffects(args []Word, origin Origin, cond bool, depth int) {
 	mode := byte(0) // 'c','x','t'
+	toStdout := false
 	archive := ""
 	cdir := ""
 	var files []Word
@@ -5502,6 +5503,8 @@ func (w *walker) tarEffects(args []Word, origin Origin, cond bool, depth int) {
 			mode = 'c'
 		case long == "--list":
 			mode = 't'
+		case long == "--to-stdout":
+			toStdout = true
 		case long == "--append" || long == "--update" || long == "--concatenate" || long == "--catenate" || long == "--delete":
 			mode = 'a' // the archive itself is rewritten
 		case v == "-C" || long == "--directory":
@@ -5532,6 +5535,8 @@ func (w *walker) tarEffects(args []Word, origin Origin, cond bool, depth int) {
 					mode = 'x'
 				case 't':
 					mode = 't'
+				case 'O':
+					toStdout = true
 				case 'r', 'u', 'A':
 					mode = 'a' // append / update / concatenate: the archive is rewritten
 				default:
@@ -5604,6 +5609,9 @@ func (w *walker) tarEffects(args []Word, origin Origin, cond bool, depth int) {
 	case 'x':
 		if archive != "" && archive != "-" {
 			mk(KindRead, archive, TargetStateKnown, "")
+		}
+		if toStdout {
+			return
 		}
 		// extraction writes unknown files into the destination directory.
 		dest := cdir
