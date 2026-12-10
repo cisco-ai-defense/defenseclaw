@@ -468,8 +468,13 @@ func TestCodexTranscriptlessThreadIsNotASession(t *testing.T) {
 	if rec := pending[inventory.AgentIdentityKey{AgentID: chat.IdentityID, ClaimedRootKey: "/home/erin/.codex"}]; rec.SessionsSeen != 1 || rec.LastSessionID != "thread-chat" {
 		t.Fatalf("recorded chat root %+v, want only the chat counted", rec)
 	}
-	if helper := pending[inventory.AgentIdentityKey{AgentID: chat.IdentityID}]; helper.SessionsSeen != 0 || helper.LastSessionID != "" {
-		t.Fatalf("recorded helper root %+v, want transcriptless thread not counted as a session", helper)
+	// The helper names no config root: it must not invent a default-root row
+	// next to a chat that runs from another CODEX_HOME.
+	if helper, listed := pending[inventory.AgentIdentityKey{AgentID: chat.IdentityID}]; listed {
+		t.Fatalf("recorded helper thread %+v under the default root, want it left out of the ledger", helper)
+	}
+	if len(pending) != 1 {
+		t.Fatalf("ledger rows %+v, want only the chat's", pending)
 	}
 }
 

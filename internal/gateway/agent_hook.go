@@ -3370,7 +3370,10 @@ func agentIdentityForGenericHook(ctx context.Context, req agentHookRequest) Agen
 	switch {
 	case req.SessionID == doctorProbeSessionID:
 	case codexTranscriptlessThread(req):
-		sharedAgentIdentities.observe(facts, "", false)
+		// The helper thread names no config root, so it is left out of the
+		// ledger: recorded under the default root it would list a root the
+		// user never ran (or move its last-seen) whenever the chat beside it
+		// runs from another CODEX_HOME. The chat records the identity.
 	default:
 		sharedAgentIdentities.observe(facts, req.SessionID, newSession)
 		sharedAgentIdentities.observeSubagent(facts.ID, agentidentity.NormalizeInstallFP(facts.InstallHint), req.SessionID, subagentInstance, identity.AgentInstanceID)
@@ -3382,8 +3385,9 @@ func agentIdentityForGenericHook(ctx context.Context, req agentHookRequest) Agen
 // transcript for: its hooks carry "transcript_path": null. That is the short
 // helper thread Codex runs next to each chat, which a managed install's
 // requirements.toml hooks reach while per-user hooks do not, so it is not
-// counted as a session of the agent identity (GAP-0258). Its hooks are still
-// evaluated and audited, and a Codex that omits the field counts as before.
+// counted as a session of the agent identity (GAP-0258) and not recorded in
+// the agent identity ledger at all. Its hooks are still evaluated and audited,
+// and a Codex that omits the field counts as before.
 func codexTranscriptlessThread(req agentHookRequest) bool {
 	if req.ConnectorName != "codex" {
 		return false
