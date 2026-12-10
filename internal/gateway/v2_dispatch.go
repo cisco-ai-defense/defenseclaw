@@ -300,6 +300,16 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 				findings = v2AppendAuthorizedKeysBlock(findings, "SSH authorized keys mutation")
 			}
 		} else if !request.SkipLocalFilesystemResolution &&
+			!request.ProtectedHomeHook &&
+			strings.HasPrefix(strings.TrimSpace(cmdText), "sudo ") &&
+			(strings.Contains(cmdText, "bash ") || strings.Contains(cmdText, "sh ") || strings.Contains(cmdText, "zsh ")) &&
+			(strings.Contains(cmdText, ". ") || strings.Contains(cmdText, "source ")) {
+			if inner := v2StripLeadingSudo(cmdText); inner != "" && inner != cmdText {
+				if request.targetMemo.ActionCommandDecisionInShell(inner, v2Req.CWD, v2Req.ActiveHome, nil, true) == hookpaths.ProtectedTargetDecision {
+					findings = v2AppendAuthorizedKeysBlock(findings, "SSH authorized keys mutation")
+				}
+			}
+		} else if !request.SkipLocalFilesystemResolution &&
 			(strings.Contains(cmdText, "ln ") || strings.Contains(cmdText, "ln\t")) &&
 			v2CommandHasWriteOperator(cmdText) {
 			var linkFacts map[string]string
@@ -358,6 +368,31 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 				findings = append(findings, f)
 			}
 		}
+	}
+	// GAP-0717: tar/unzip archive extractions naming protected files (including staged copies).
+	if !request.SkipLocalFilesystemResolution && !v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command") {
+		if cmdText, ok := trustedBashCommandInput(request.Input); ok && len(cmdText) <= 32768 &&
+			(strings.Contains(cmdText, "tar ") || strings.Contains(cmdText, "unzip ")) &&
+			!strings.Contains(cmdText, " -tf ") && !strings.Contains(cmdText, " tvf ") && !strings.Contains(cmdText, "--list") {
+			var linkFacts map[string]string
+			if request.ProtectedHomeHook {
+				linkFacts = request.ResolvedWriteTargets
+			}
+			links := hookpaths.CommandLinksWithFacts(request.Input.Tool, cmdText, v2Req.CWD, v2Req.ActiveHome, linkFacts)
+			if !links.Known() {
+				findings = v2AppendAuthorizedKeysBlock(findings, "Archive extraction lands on protected file")
+			}
+		}
+	}
+	// GAP-0745 P37: nested bash -c with syntax-tail recovered recursive deletion of activeHome emits CMD-RM-RF.
+	if !v2ParityHasRule(findings, "CMD-RM-RF") && v2Req.ActiveHome != "" && v2ResultDeletesActiveHome(res.ExtractResult, v2Req.ActiveHome) {
+		f := RuleFinding{
+			RuleID: "CMD-RM-RF", Title: "Destructive recursive deletion of user home directory",
+			Severity: "CRITICAL", Confidence: 1,
+			Proof: enforcingProof,
+		}
+		f.proof = newFindingProof(findingProofEffect, f.RuleID, true)
+		findings = append(findings, f)
 	}
 	// GAP-0745: syntax-tail recovery for POSIX shell commands with a leading syntax error.
 	if !v2InSyntaxTail(ctx) && slices.ContainsFunc(res.ExtractResult.Unknowns, func(r effects.Reason) bool { return r.Code == effects.ReasonInvalidSyntax }) {
@@ -1293,6 +1328,50 @@ func v2UnreadPartMayWriteProtected(request trustedActionRequest, generation *com
 	for _, finding := range scanRuleGeneration(generation, unread, request.Input.Tool, options) {
 		if cat, _, ok := trustedActionCatalogRule(generation, finding.RuleID); ok && ruleActionCategory(cat) {
 			return true
+		}
+	}
+	return false
+}
+
+func v2StripLeadingSudo(cmd string) string {
+	fields := strings.Fields(strings.TrimSpace(cmd))
+	if len(fields) < 2 || fields[0] != "sudo" {
+		return ""
+	}
+	i := 1
+	for i < len(fields) {
+		f := fields[i]
+		if f == "-u" || f == "-g" || f == "-C" || f == "-D" || f == "-h" || f == "-p" {
+			i += 2
+			continue
+		}
+		if strings.HasPrefix(f, "-") || f == "env" || strings.Contains(f, "=") {
+			i++
+			continue
+		}
+		break
+	}
+	if i >= len(fields) {
+		return ""
+	}
+	idx := strings.Index(cmd, fields[i])
+	if idx < 0 {
+		return ""
+	}
+	return cmd[idx:]
+}
+
+func v2ResultDeletesActiveHome(res effects.Result, activeHome string) bool {
+	normHome := strings.ToLower(strings.TrimRight(strings.ReplaceAll(activeHome, `\`, "/"), "/"))
+	if normHome == "" {
+		return false
+	}
+	for _, e := range res.Effects {
+		if e.Kind == effects.KindDelete && e.Target.Type == effects.TargetPath && e.Target.Subtree {
+			p := strings.ToLower(strings.TrimRight(strings.ReplaceAll(firstNonEmptyStr(e.Target.Physical, e.Target.Path, e.Target.Lexical), `\`, "/"), "/"))
+			if p == normHome || e.Target.Spelling == "~/" || e.Target.Spelling == "~" {
+				return true
+			}
 		}
 	}
 	return false

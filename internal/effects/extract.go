@@ -2044,6 +2044,7 @@ func (w *walker) command(c *Cmd, dialect Dialect, depth int, cond bool) {
 	if !prog.Static {
 		if w.funcDepth > 0 {
 			w.setCWDDynamic()
+			w.cdChain = nil
 		}
 		e := Effect{Kind: KindExec, Target: Target{Type: TargetProcess, Link: LinkNotChecked}, TargetState: TargetStateUnknown, RoleState: RoleStateUnknown, Cond: cond,
 			Origin: Origin{Surface: w.res.Surface, Dialect: dialect, Command: cmdNo, Wrappers: wrappers, Depth: depth, Span: c.Span}}

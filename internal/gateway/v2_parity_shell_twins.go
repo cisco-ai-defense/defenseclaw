@@ -70,7 +70,7 @@ func v2ApplyShellTierParity(
 				request.ResolvedWriteTargets[hookpaths.ShareBodyUnreadKey] == "" &&
 				(v2ClientTargetsAllOrdinary(request.ResolvedWriteTargets, request.Input.ActiveHome) ||
 					(request.ResolvedWriteTargets[hookpaths.UnprovenReasonKey] == "" && v2ClientTargetsHaveNoProtected(request.ResolvedWriteTargets))) &&
-				(strings.Contains(command, "{") || v2IsOrdinarySourcedScriptCall(command)) &&
+				(strings.Contains(command, "{") || v2IsOrdinarySourcedScriptCall(command) || strings.HasPrefix(strings.TrimSpace(command), "tar ")) &&
 				!strings.Contains(command, "keylink") &&
 				!strings.Contains(command, ".ssh") && !strings.Contains(command, ".defenseclaw") &&
 				!strings.Contains(command, ".aws") {

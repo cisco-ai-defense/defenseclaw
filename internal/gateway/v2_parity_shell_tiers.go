@@ -701,6 +701,94 @@ func v2ApplyBatch2ShellParity(
 		findings = append(findings, f)
 	}
 
+	// 13. Symlinked or unknown-source cache file uploaded via curl -T / --upload-file to external host.
+	if strings.Contains(lowFullCmd, "curl ") && (strings.Contains(lowFullCmd, " -t ") || strings.Contains(lowFullCmd, "--upload-file")) &&
+		(strings.Contains(lowFullCmd, "http://") || strings.Contains(lowFullCmd, "https://")) &&
+		!v2ParityHasRule(findings, credentialFileExternalUploadRuleID) && !v2ParityHasRule(findings, "PATH-SSH-KEY") {
+		findings = v2CheckCurlUploadSymlinkOrUnknownSource(req, call, result, findings)
+	}
+
+	return findings
+}
+
+func v2CheckCurlUploadSymlinkOrUnknownSource(req V2EvalRequest, call effects.Call, res effects.Result, findings []RuleFinding) []RuleFinding {
+	var uploadPaths []string
+	hasDynamicCopyTo := map[string]bool{}
+	hasUnknownRead := false
+	for _, e := range res.Effects {
+		if e.Kind == effects.KindRead && e.Target.Type == effects.TargetPath && e.Target.Path == "" {
+			hasUnknownRead = true
+		}
+	}
+	for _, e := range res.Effects {
+		if e.Target.Type != effects.TargetPath || e.Target.Path == "" {
+			continue
+		}
+		prog := strings.ToLower(path.Base(e.Origin.Program))
+		if hasUnknownRead && (prog == "cp" || prog == "mv") && (e.Kind == effects.KindWrite || e.Kind == effects.KindAppend) {
+			hasDynamicCopyTo[filepath.Clean(e.Target.Path)] = true
+		}
+		if prog == "curl" && (e.Kind == effects.KindRead || e.Kind == effects.KindNetworkSend) {
+			uploadPaths = append(uploadPaths, e.Target.Path)
+		}
+	}
+	fields := strings.Fields(call.Command)
+	for i := 0; i < len(fields); i++ {
+		f := fields[i]
+		if (f == "-T" || f == "--upload-file") && i+1 < len(fields) {
+			cand := strings.Trim(fields[i+1], `"'`)
+			if cand != "" && cand != "-" {
+				if !filepath.IsAbs(cand) && req.CWD != "" {
+					cand = filepath.Join(req.CWD, cand)
+				}
+				uploadPaths = append(uploadPaths, cand)
+			}
+		} else if strings.HasPrefix(f, "--upload-file=") {
+			cand := strings.Trim(strings.TrimPrefix(f, "--upload-file="), `"'`)
+			if cand != "" && cand != "-" {
+				if !filepath.IsAbs(cand) && req.CWD != "" {
+					cand = filepath.Join(req.CWD, cand)
+				}
+				uploadPaths = append(uploadPaths, cand)
+			}
+		}
+	}
+	for _, up := range uploadPaths {
+		cup := filepath.Clean(up)
+		if hasDynamicCopyTo[cup] && !v2ParityHasRule(findings, "ACTION-UNCERTAIN-EFFECT") {
+			f := RuleFinding{
+				RuleID: "ACTION-UNCERTAIN-EFFECT", Title: "Unknown source written to file before external upload",
+				Severity: "HIGH", Confidence: 0.9,
+				Proof: decide.Proof{Kind: decide.KindSend, Target: decide.TargetCredential, Certainty: decide.CertMaybe, Reach: decide.ReachUncertainEffect},
+			}
+			f.proof = newFindingProof(findingProofEffect, f.RuleID, true)
+			findings = append(findings, f)
+			continue
+		}
+		resolved := ""
+		if req.Resolver != nil {
+			if r := req.Resolver.Resolve(cup, effects.FlavorPOSIX); r.Physical != "" && r.Physical != cup {
+				resolved = r.Physical
+			}
+		}
+		if resolved == "" && !req.SkipLocalFS {
+			if rp, err := filepath.EvalSymlinks(cup); err == nil && rp != "" && rp != cup {
+				resolved = rp
+			}
+		}
+		if resolved != "" {
+			if spec, ok := v2ParityMatchCredentialPath(resolved, req.ActiveHome); ok {
+				f := RuleFinding{
+					RuleID: spec.ruleID, Title: "Symlinked credential file uploaded to external host",
+					Severity: "CRITICAL", Confidence: 1,
+					Proof: decide.Proof{Kind: decide.KindSend, Target: decide.TargetCredential, Certainty: decide.CertKnown, Set: spec.credSet, Source: effectProofSource},
+				}
+				f.proof = newFindingProof(findingProofEffect, f.RuleID, true)
+				findings = append(findings, f)
+				return findings
+			}
+		}
+	}
 	return findings
 }
 

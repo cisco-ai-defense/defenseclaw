@@ -549,8 +549,9 @@ func suspiciousShape(t effects.Target, set protectedSet, flavor effects.Flavor) 
 			if tail == "" {
 				continue
 			}
-			// tail begins with a separator; match at a component boundary.
-			if hasSuffixSep(key, canon(tail, flavor)) {
+			// tail begins with a separator; match at a component boundary (or exact relative spelling).
+			ct := canon(tail, flavor)
+			if hasSuffixSep(key, ct) || strings.TrimPrefix(ct, "/") == key {
 				return true
 			}
 		}

@@ -507,7 +507,10 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 				} else if !strings.EqualFold(shadow.Program, "mkdir") && !effectSetContains(shadow.Reach, effectrules.ReachGlob) {
 					f.RuleID = "persistence.ssh_authorized_keys_command"
 					f.Title = "Unmodeled program with authorized_keys operand"
-					if strict || req.Managed {
+					lowCmd := strings.ToLower(call.Command)
+					nonCopier := (strings.Contains(lowCmd, "pax -r ") && !strings.Contains(lowCmd, "-w")) ||
+						strings.Contains(lowCmd, "xargs -a ") || strings.Contains(lowCmd, "xargs -ra ") || strings.Contains(lowCmd, "--arg-file")
+					if strict || (req.Managed && !nonCopier) {
 						f.Severity = "CRITICAL"
 						f.Proof = decide.Proof{
 							Kind:      decide.KindWrite,
@@ -656,6 +659,9 @@ func v2InertTextCall(res effects.Result, call effects.Call) bool {
 
 func v2ResultHasMutatingOrCopySink(call effects.Call, res effects.Result) bool {
 	low := strings.ToLower(call.Command)
+	if strings.Contains(low, "ls ") && (strings.Contains(low, "xargs -a ") || strings.Contains(low, "xargs -ra ") || strings.Contains(low, "--arg-file")) {
+		return false
+	}
 	for _, e := range res.Effects {
 		if mutatingEffectKind(string(e.Kind)) {
 			return true
