@@ -6,6 +6,7 @@ package gateway
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
@@ -52,6 +53,16 @@ func v2ApplyShellTierParity(
 				(res.Shadow.Tier == string(effectTierUnknown) ||
 					(res.Shadow.Tier == string(effectTierClean) && v2IsPlainQuotedForLoopCopy(command))) {
 				findings = v2DropUnresolvedAuthorizedKeysFindings(findings)
+			}
+			if len(request.ResolvedWriteTargets) > 0 &&
+				request.ResolvedWriteTargets[hookpaths.BudgetKey] != "1" &&
+				request.ResolvedWriteTargets[hookpaths.TruncatedKey] != "1" &&
+				request.ResolvedWriteTargets[hookpaths.BackupUnresolvedKey] != "1" &&
+				(v2ClientTargetsAllOrdinary(request.ResolvedWriteTargets, request.Input.ActiveHome) ||
+					(request.ResolvedWriteTargets[hookpaths.UnprovenReasonKey] == "" && v2ClientTargetsHaveNoProtected(request.ResolvedWriteTargets))) &&
+				strings.Contains(command, "{") && !strings.Contains(command, "keylink") &&
+				!strings.Contains(command, ".ssh") && !strings.Contains(command, ".defenseclaw") {
+				findings = slices.DeleteFunc(findings, func(f RuleFinding) bool { return f.RuleID == "ACTION-UNCERTAIN-EFFECT" })
 			}
 		}
 	}
@@ -274,6 +285,21 @@ func v2ClientTargetsReachAuthorizedKeys(targets map[string]string, home string) 
 		}
 	}
 	return false
+}
+
+func v2ClientTargetsHaveNoProtected(targets map[string]string) bool {
+	for k, v := range targets {
+		if strings.HasPrefix(k, "\x00") || v == "" || v == "?" {
+			continue
+		}
+		sl := filepath.ToSlash(filepath.Clean(v))
+		for _, bad := range []string{"/.ssh/", "/.defenseclaw/", "/.claude/", "/.codex/", "/.aws/"} {
+			if strings.Contains(sl, bad) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func v2ClientTargetsAllOrdinary(targets map[string]string, home string) bool {

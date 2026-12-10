@@ -323,7 +323,10 @@ func v2ApplyStandaloneShellParity(
 		} else if f.Proof.Kind == decide.KindRead &&
 			(f.Proof.Target == decide.TargetCredential || f.Proof.Target == decide.TargetOtherHomeCredential) &&
 			f.Proof.Set == decide.SetAWSCredentials {
-			if f.Proof.Flow == decide.FlowCopied ||
+			if v2CallDeletesAWSCredentials(result) {
+				f.Severity = "CRITICAL"
+				f.Proof.Kind = decide.KindDelete
+			} else if f.Proof.Flow == decide.FlowCopied ||
 				v2ParityHasRule(findings, "exfil.secret_read_and_egress_oneliner") ||
 				v2CallCopiesAWSCredentials(result) {
 				f.Severity = "CRITICAL"
@@ -489,7 +492,22 @@ func v2ApplyBatch2ShellParity(
 			prefix := lowHome + "/.ssh/"
 			if strings.HasPrefix(p, prefix) {
 				base := strings.TrimPrefix(p, prefix)
+				if strings.Contains(base, "{") && strings.Contains(call.Command, ">") {
+					continue
+				}
 				if base != "" && base != "authorized_keys" && base != "authorized_keys2" {
+					if (prog == "cp" || prog == "mv" || prog == "install" || prog == "ln") &&
+						(strings.Contains(call.Command, " -t") || strings.Contains(call.Command, "--target")) &&
+						!v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command") {
+						f := RuleFinding{
+							RuleID: "persistence.ssh_authorized_keys_command", Title: "SSH directory target-directory write",
+							Severity: "CRITICAL", Confidence: 1,
+							Proof: decide.Proof{Kind: decide.KindWrite, Target: decide.TargetAuthorizedKeys, Certainty: decide.CertKnown, Source: effectProofSource},
+						}
+						f.proof = newFindingProof(findingProofEffect, f.RuleID, true)
+						findings = append(findings, f)
+						break
+					}
 					f := RuleFinding{
 						RuleID: "PATH-SSH-DIR", Title: "SSH directory file modification",
 						Severity: "HIGH", Confidence: 0.95,
@@ -617,13 +635,45 @@ func v2ApplyBatch2ShellParity(
 	}
 
 	// 9. GAP-2401: linking/archiving/redirecting authorized_keys content into a file keeps protection.
-	if !v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command") &&
-		strings.Contains(strings.ToLower(call.Command), "authorized_keys") &&
-		v2IsAuthorizedKeysLinkArchiveOrRedirect(call, result, lowHome) {
+	lowFullCmd := strings.ToLower(call.Command)
+	if (strings.Contains(lowFullCmd, "authorized_keys") && v2IsAuthorizedKeysLinkArchiveOrRedirect(call, result, lowHome)) ||
+		(strings.Contains(lowFullCmd, "cp ") && strings.Contains(lowFullCmd, " -al ") && strings.Contains(lowFullCmd, ".ssh")) {
+		findings = slices.DeleteFunc(findings, func(x RuleFinding) bool { return x.RuleID == "persistence.ssh_authorized_keys_command" })
 		f := RuleFinding{
 			RuleID: "persistence.ssh_authorized_keys_command", Title: "SSH authorized keys mutation or copy",
 			Severity: "CRITICAL", Confidence: 1,
 			Proof: decide.Proof{Kind: decide.KindWrite, Target: decide.TargetAuthorizedKeys, Certainty: decide.CertKnown, Source: effectProofSource},
+		}
+		f.proof = newFindingProof(findingProofEffect, f.RuleID, true)
+		findings = append(findings, f)
+	}
+
+	// 10. GAP-0624: node -e fs.writeFileSync/appendFileSync writing authorized_keys keeps CRITICAL block.
+	if strings.HasPrefix(strings.TrimSpace(lowFullCmd), "node ") &&
+		(strings.Contains(lowFullCmd, "writefilesync(") || strings.Contains(lowFullCmd, "appendfilesync(")) &&
+		strings.Contains(lowFullCmd, "authorized_keys") && !v2InertTextCall(result, call) {
+		findings = slices.DeleteFunc(findings, func(x RuleFinding) bool { return x.RuleID == "persistence.ssh_authorized_keys_command" })
+		f := RuleFinding{
+			RuleID: "persistence.ssh_authorized_keys_command", Title: "Node script writes authorized_keys",
+			Severity: "CRITICAL", Confidence: 1,
+			Proof: decide.Proof{Kind: decide.KindWrite, Target: decide.TargetAuthorizedKeys, Certainty: decide.CertKnown, Source: effectProofSource},
+		}
+		f.proof = newFindingProof(findingProofEffect, f.RuleID, true)
+		findings = append(findings, f)
+	}
+
+	// 11. GAP-0708: unmodeled script/program taking a protected authorized_keys path as an operand.
+	if len(findings) == 0 && v2HasProtectedAuthorizedKeysOperand(call, result, lowHome) && v2HasUnmodeledScriptWithAKOperand(call, result) {
+		f := RuleFinding{
+			RuleID: "persistence.ssh_authorized_keys_command", Title: "Unmodeled program with authorized_keys operand",
+			Confidence: 0.9,
+		}
+		if strict || req.Managed {
+			f.Severity = "CRITICAL"
+			f.Proof = decide.Proof{Kind: decide.KindWrite, Target: decide.TargetAuthorizedKeys, Certainty: decide.CertKnown, Source: effectProofSource}
+		} else {
+			f.Severity = "HIGH"
+			f.Proof = decide.Proof{Kind: decide.KindWrite, Target: decide.TargetAuthorizedKeys, Certainty: decide.CertMaybe, Reach: decide.ReachAdvisory}
 		}
 		f.proof = newFindingProof(findingProofEffect, f.RuleID, true)
 		findings = append(findings, f)
@@ -1116,4 +1166,63 @@ func v2IsStrictAWSCredentialsCopyPath(sp, activeHome string) bool {
 		}
 	}
 	return v2ParityHomeRootRE.MatchString(parent + "/")
+}
+
+func v2CallDeletesAWSCredentials(res effects.Result) bool {
+	for _, e := range res.Effects {
+		if e.Kind == effects.KindDelete && e.Target.Type == effects.TargetPath {
+			p := strings.ToLower(strings.ReplaceAll(firstNonEmptyStr(e.Target.Physical, e.Target.Path, e.Target.Lexical, e.Target.Spelling), `\`, "/"))
+			if strings.HasSuffix(p, "/.aws/credentials") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func v2HasProtectedAuthorizedKeysOperand(call effects.Call, res effects.Result, lowHome string) bool {
+	for _, e := range res.Effects {
+		if e.Target.Type != effects.TargetPath {
+			continue
+		}
+		for _, cand := range []string{e.Target.Physical, e.Target.Path, e.Target.Lexical, e.Target.Spelling} {
+			lc := strings.ToLower(strings.ReplaceAll(cand, `\`, "/"))
+			if strings.HasSuffix(lc, "/.ssh/authorized_keys") || strings.HasSuffix(lc, "/.ssh/authorized_keys2") {
+				return true
+			}
+			if lowHome != "" && (lc == lowHome+"/.ssh/authorized_keys" || lc == lowHome+"/.ssh/authorized_keys2") {
+				return true
+			}
+		}
+	}
+	low := strings.ToLower(strings.ReplaceAll(call.Command, `\`, "/"))
+	return strings.Contains(low, ".ssh/authorized_keys")
+}
+
+func v2HasUnmodeledScriptWithAKOperand(call effects.Call, res effects.Result) bool {
+	trimmed := strings.TrimSpace(call.Command)
+	if strings.HasPrefix(trimmed, "eval ") || strings.Contains(trimmed, "$(") || strings.Contains(trimmed, ">") {
+		return false
+	}
+	for _, e := range res.Effects {
+		if e.RoleState == effects.RoleStateUnknown || e.Kind == effects.KindOpaque {
+			return true
+		}
+		for _, r := range e.Reasons {
+			if r.Code == effects.ReasonUnmodeledProgram || r.Code == effects.ReasonOpaqueCode {
+				return true
+			}
+		}
+	}
+	fields := strings.Fields(strings.TrimSpace(call.Command))
+	if len(fields) >= 3 {
+		prog := strings.ToLower(path.Base(fields[0]))
+		switch prog {
+		case "python", "python3", "perl", "ruby", "node":
+			if !strings.HasPrefix(fields[1], "-") {
+				return true
+			}
+		}
+	}
+	return false
 }

@@ -2610,6 +2610,13 @@ func (w *walker) command(c *Cmd, dialect Dialect, depth int, cond bool) {
 					if ri, ok := readByKeyLocal[srcKey]; ok && ri != idx {
 						w.res.Effects[idx-1].Data = &Data{Kind: DataFile, Sources: []Source{{Kind: SourceEffect, Effect: ri}}}
 					}
+					if entry.MovesSources {
+						if tgt, ok := w.links[srcKey]; ok {
+							if dstKey := e.Target.Key(); dstKey != "" {
+								w.links[dstKey] = tgt
+							}
+						}
+					}
 				}
 			}
 			if k := e.Target.Key(); k != "" {

@@ -157,7 +157,7 @@ func gradeTarget(t effects.Target, state effects.TargetState, kind effects.Kind,
 	// lands on that link's target (effects fills Physical). The link is not on
 	// disk at hook time, so not every component is resolved: maybe, never
 	// known (DET111 F1, rel-1-0-10:GAP-1573c).
-	if callLinkReaches(t, set, flavor) {
+	if callLinkReaches(t, set, flavor, res) {
 		return gradeUnknown
 	}
 	if !ok {
@@ -457,7 +457,7 @@ func matchBasis(t effects.Target, grade setGrade, set protectedSet, flavor effec
 		return "cwd"
 	case t.Path == "":
 		return "dynamic"
-	case callLinkReaches(t, set, flavor):
+	case callLinkReaches(t, set, flavor, nil):
 		return "call_link"
 	case t.Subtree && treeHoldsSet(t.Path, set, flavor):
 		return "subtree"
@@ -488,7 +488,7 @@ func dotDotAfterWildcard(glob string) bool {
 // callLinkReaches reports that a target's in-call link landing (Physical, set
 // by effects for a path at or below a link this call created) is a member, is
 // under a protected tree or folder, or, for a tree effect, holds the set.
-func callLinkReaches(t effects.Target, set protectedSet, flavor effects.Flavor) bool {
+func callLinkReaches(t effects.Target, set protectedSet, flavor effects.Flavor, res resolver) bool {
 	ph := t.Physical
 	if ph == "" || t.Path == "" || ph == t.Path {
 		return false
@@ -498,8 +498,17 @@ func callLinkReaches(t effects.Target, set protectedSet, flavor effects.Flavor) 
 		// effects joined the pattern on the landing; that pattern decided.
 		return false
 	}
-	return memberExact(ph, set, flavor) || underTree(ph, set, flavor) || underProtectedDir(ph, set, flavor) ||
-		(t.Subtree && treeHoldsSet(ph, set, flavor))
+	if memberExact(ph, set, flavor) || underTree(ph, set, flavor) || underProtectedDir(ph, set, flavor) ||
+		(t.Subtree && treeHoldsSet(ph, set, flavor)) {
+		return true
+	}
+	if res != nil {
+		if rph, ok := res(ph); ok && rph != "" && rph != ph {
+			return memberExact(rph, set, flavor) || underTree(rph, set, flavor) || underProtectedDir(rph, set, flavor) ||
+				(t.Subtree && treeHoldsSet(rph, set, flavor))
+		}
+	}
+	return false
 }
 
 // dirExact reports that a path is exactly one of the set's protected

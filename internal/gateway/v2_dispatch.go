@@ -22,6 +22,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/bounded"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/decide"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/semantic"
+	"github.com/defenseclaw/defenseclaw/internal/fixturefs"
 	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
 )
 
@@ -244,23 +245,78 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 		}
 	}
 	findings = v2ApplyShellTierParity(ctx, request, v2Req, res, findings)
-	// GAP-0482 share-budget parity: when a POSIX shell command sources a script
-	// (`.` / `source`) and the local filesystem is reachable, consult hookpaths
-	// TargetMemo so network share budgets and sourced-script protected writes match v1 parity.
+	// Bounded hookpaths protected-write walk (sourced scripts, brace expansion,
+	// printed redirect targets, symlink/rename chains, tar/cp -t, sed backup,
+	// GAP-0482 share budgets): consult ActionCommandDecisionInShell when local FS
+	// is reachable and the call is not a private home SSH backup copy or plain link rm.
 	if cmdText, ok := trustedBashCommandInput(request.Input); ok &&
-		(!request.ProtectedHomeHook || len(request.ResolvedWriteTargets) == 0) &&
-		!request.SkipLocalFilesystemResolution &&
-		request.targetMemo != nil &&
-		(strings.HasPrefix(strings.TrimSpace(cmdText), ". ") ||
-			strings.Contains(cmdText, "source ") ||
-			strings.Contains(cmdText, "; . ") ||
-			strings.Contains(cmdText, "&& . ")) {
-		dec := request.targetMemo.ActionCommandDecisionInShell(cmdText, v2Req.CWD, v2Req.ActiveHome, nil, true)
-		if dec == "" && !hookpaths.ShareBodyUnread() && request.Input.DialectHint != "" {
-			dec = hookpaths.NewTargetMemo().ActionCommandDecisionWithDialectAndGlobFacts(cmdText, v2Req.CWD, v2Req.ActiveHome, request.Input.DialectHint, nil)
+		len(cmdText) <= 32768 &&
+		v2ShouldConsultHookpathsWriteDecision(cmdText) &&
+		!v2HasAdvisoryUnmodeledAKFinding(findings, cmdText) &&
+		!(v2Req.ActiveHome != "" && !request.ManagedInstall && !request.StrictPolicy && v2IsPrivateHomeSSHBackupCopy(effects.Call{Command: cmdText}, res.ExtractResult, strings.TrimRight(strings.ReplaceAll(v2Req.ActiveHome, `\`, "/"), "/"))) {
+		var dec string
+		if request.SkipLocalFilesystemResolution {
+			guestCWD := request.byNameGuestCWD
+			if guestCWD == "" {
+				guestCWD = v2Req.CWD
+			}
+			if guestCWD != "" {
+				fixturefs.Unread(func() {
+					dec = request.targetMemo.UnreadCommandDecision(cmdText, guestCWD, v2Req.ActiveHome, request.Input.DialectHint, nil, true)
+				})
+			}
+		} else if request.ProtectedHomeHook {
+			if request.ResolvedWriteTargets[hookpaths.BudgetKey] != "1" &&
+				request.ResolvedWriteTargets[hookpaths.TruncatedKey] != "1" {
+				facts := request.ResolvedWriteTargets
+				dec = request.targetMemo.ActionCommandDecisionInShell(cmdText, v2Req.CWD, v2Req.ActiveHome, facts, true)
+				if dec == "" && !hookpaths.ShareBodyUnread() && request.Input.DialectHint != "" {
+					dec = request.targetMemo.ActionCommandDecisionWithDialectAndGlobFacts(cmdText, v2Req.CWD, v2Req.ActiveHome, request.Input.DialectHint, facts)
+				}
+			}
+		} else {
+			dec = request.targetMemo.ActionCommandDecisionInShell(cmdText, v2Req.CWD, v2Req.ActiveHome, nil, true)
+			if dec == "" && !hookpaths.ShareBodyUnread() && request.Input.DialectHint != "" {
+				dec = request.targetMemo.ActionCommandDecisionWithDialectAndGlobFacts(cmdText, v2Req.CWD, v2Req.ActiveHome, request.Input.DialectHint, nil)
+			}
 		}
 		if dec == hookpaths.ProtectedTargetDecision {
-			findings = v2AppendAuthorizedKeysBlock(findings, "SSH authorized keys mutation")
+			if !v2ParityHasRule(findings, "tamper.detector_state_write") ||
+				strings.Contains(cmdText, "ln ") || strings.Contains(cmdText, "mv ") {
+				findings = v2AppendAuthorizedKeysBlock(findings, "SSH authorized keys mutation")
+			}
+		} else if !request.SkipLocalFilesystemResolution &&
+			(strings.Contains(cmdText, "ln ") || strings.Contains(cmdText, "ln\t")) &&
+			v2CommandHasWriteOperator(cmdText) {
+			var linkFacts map[string]string
+			if request.ProtectedHomeHook {
+				linkFacts = request.ResolvedWriteTargets
+			}
+			links := hookpaths.CommandLinksWithFacts(request.Input.Tool, cmdText, v2Req.CWD, v2Req.ActiveHome, linkFacts)
+			if !links.Known() {
+				findings = v2AppendAuthorizedKeysBlock(findings, "Unverified symlink write chain")
+			} else if links.HasAliases() && !request.ProtectedHomeHook && strings.Contains(cmdText, "cd ") {
+				ops, unknown := hookpaths.ShellDirectoryWriteOperands(cmdText, v2Req.CWD, v2Req.ActiveHome, nil, false, false)
+				blocked := unknown
+				lowHome := strings.ToLower(strings.TrimRight(strings.ReplaceAll(v2Req.ActiveHome, `\`, "/"), "/"))
+				for _, op := range ops {
+					if blocked {
+						break
+					}
+					resolved, ok := links.Target(op.Path)
+					if !ok {
+						blocked = true
+						break
+					}
+					lr := strings.ToLower(strings.ReplaceAll(resolved, `\`, "/"))
+					if lowHome != "" && (lr == lowHome+"/.ssh/authorized_keys" || lr == lowHome+"/.ssh/authorized_keys2" || strings.HasPrefix(lr, lowHome+"/.defenseclaw/")) {
+						blocked = true
+					}
+				}
+				if blocked {
+					findings = v2AppendAuthorizedKeysBlock(findings, "Symlink directory write reaches protected target")
+				}
+			}
 		}
 	}
 	// GAP-0146 / GAP-0943: when a managed hook client filled its bounded write-target
@@ -1045,6 +1101,52 @@ func v2ProtectedHomeHasUnverifiedWrite(request trustedActionRequest, res effects
 			} else if v2ProtectedHomeTargetUnverified(e) {
 				return true
 			}
+		}
+	}
+	return false
+}
+
+func v2ShouldConsultHookpathsWriteDecision(cmd string) bool {
+	trimmed := strings.TrimSpace(cmd)
+	if trimmed == "" {
+		return false
+	}
+	if strings.HasPrefix(trimmed, ". ") || strings.Contains(cmd, "source ") ||
+		strings.Contains(cmd, "; . ") || strings.Contains(cmd, "&& . ") ||
+		strings.Contains(cmd, "|| . ") || strings.Contains(cmd, "\n. ") {
+		return true
+	}
+	if strings.HasPrefix(trimmed, "sh ") || strings.Contains(cmd, " sh ") ||
+		strings.Contains(cmd, ";sh ") || strings.Contains(cmd, "|sh ") || strings.Contains(cmd, "&sh ") {
+		return true
+	}
+	for _, tok := range []string{"ln ", "mv ", "cp ", "rsync", "tar ", "tee ", "dd ", "install ", "touch ", "truncate ", "sed ", "rm ", "xargs", "bash ", "eval ", ">", "{", "$("} {
+		if strings.Contains(cmd, tok) {
+			return true
+		}
+	}
+	return false
+}
+
+func v2CommandHasWriteOperator(cmd string) bool {
+	for _, tok := range []string{">", "cp ", "mv ", "tee ", "sed ", "touch ", "truncate ", "dd ", "install ", "rm ", "rsync", "tar "} {
+		if strings.Contains(cmd, tok) {
+			return true
+		}
+	}
+	return false
+}
+
+func v2HasAdvisoryUnmodeledAKFinding(findings []RuleFinding, cmd string) bool {
+	trimmed := strings.TrimSpace(cmd)
+	if strings.HasPrefix(trimmed, "eval ") || strings.Contains(trimmed, "$(") || strings.Contains(trimmed, ">") {
+		return false
+	}
+	for _, f := range findings {
+		if f.RuleID == "persistence.ssh_authorized_keys_command" &&
+			f.Title == "Unmodeled program with authorized_keys operand" &&
+			f.Proof.Reach == decide.ReachAdvisory {
+			return true
 		}
 	}
 	return false

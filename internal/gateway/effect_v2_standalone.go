@@ -623,6 +623,9 @@ func v2InertTextCall(res effects.Result, call effects.Call) bool {
 			comma := strings.IndexByte(rest, ',')
 			if comma > 0 {
 				destArg := strings.ToLower(rest[:comma])
+				if !strings.ContainsAny(destArg, "'\"`") {
+					continue
+				}
 				cleanedDest := strings.ReplaceAll(destArg, "process.env", "")
 				if !strings.Contains(cleanedDest, ".ssh") && !strings.Contains(cleanedDest, ".aws") &&
 					!strings.Contains(cleanedDest, ".defenseclaw") && !strings.Contains(cleanedDest, ".claude") &&
