@@ -295,7 +295,16 @@ func parityWrapperLookup(name string, rest []Word) (Wrapper, bool) {
 // `sed --follow-symlinks` / unambiguous `--fo` prefix) without modifying
 // program_table.go.
 func parityFlagLookup(p Program, fname string, dialect Dialect) (Flag, bool) {
-	if dialect != DialectPOSIX || len(p.Names) == 0 {
+	if len(p.Names) == 0 {
+		return Flag{}, false
+	}
+	if p.Names[0] == "git" && (dialect == DialectPOSIX || dialect == DialectPowerShell) {
+		switch fname {
+		case "--allow-empty", "--allow-empty-message", "--amend", "--no-edit", "--signoff", "-s", "-a":
+			return Flag{}, true
+		}
+	}
+	if dialect != DialectPOSIX {
 		return Flag{}, false
 	}
 	switch p.Names[0] {
@@ -333,6 +342,11 @@ func parityFlagLookup(p Program, fname string, dialect Dialect) (Flag, bool) {
 		if strings.HasPrefix(fname, "-skip") || strings.HasPrefix(fname, "-length") ||
 			strings.HasPrefix(fname, "-cols") || strings.HasPrefix(fname, "-name") {
 			return Flag{Value: true, Role: RoleIgnore}, true
+		}
+	case "git":
+		switch fname {
+		case "--allow-empty", "--allow-empty-message", "--amend", "--no-edit", "--signoff", "-s", "-a":
+			return Flag{}, true
 		}
 	case "find":
 		switch fname {

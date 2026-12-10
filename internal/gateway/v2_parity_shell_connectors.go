@@ -435,6 +435,11 @@ func v2AdjustGAP0104And0376StateRules(
 			findings = v2ReplaceUncertainWithStateWrite(findings, kind)
 		}
 	}
+	if !v2HasFindingID(findings, "persistence.ssh_authorized_keys_command") && strings.Contains(low, "find") && strings.Contains(low, ".ssh") {
+		if v2FindSSHAuthorizedKeysMutation(request, cmd, home) {
+			findings = v2AppendAuthorizedKeysBlock(findings, "find mutates SSH authorized_keys")
+		}
+	}
 	if !v2HasFindingID(findings, "tamper.detector_state_write") &&
 		strings.Contains(low, "xargs ") && strings.Contains(cmd, "<<<") &&
 		v2CommandMentionsDefenseClawState(cmd, home) && v2XargsHereStringMutates(cmd) {
@@ -1114,4 +1119,35 @@ func v2StripLeadingEnvAssignments(cmd string) string {
 		}
 		trimmed = strings.TrimSpace(trimmed[sp+1:])
 	}
+}
+
+func v2FindSSHAuthorizedKeysMutation(request trustedActionRequest, cmd, home string) bool {
+	if home == "" {
+		return false
+	}
+	facts := actionfacts.Analyze(request.Input)
+	sshDir := strings.TrimRight(path.Clean(strings.ReplaceAll(home, "\\", "/")), "/") + "/.ssh"
+	for _, cand := range facts.Paths {
+		cmdFact, ok := integrityCommandByID(facts, cand.CommandID)
+		if !ok || !strings.EqualFold(cmdFact.Program, "find") {
+			continue
+		}
+		if findHasExecAction(cmdFact.Argv) &&
+			!findDeletesBesideItsExec(cmdFact) &&
+			!findHandsEntriesToWriter(cmdFact) &&
+			!findPipedToWriter(facts, cmdFact) {
+			continue
+		}
+		mutates := stateCommandMutatesPath(cmdFact, cand) ||
+			(cand.Access == actionfacts.PathAccessRead && findPipedToWriter(facts, cmdFact)) ||
+			(cand.Access == actionfacts.PathAccessWrite && findHandsEntriesToWriter(cmdFact))
+		if !mutates {
+			continue
+		}
+		p := path.Clean(strings.ReplaceAll(exactSemanticPathValue(cand), "\\", "/"))
+		if p == sshDir || p == sshDir+"/authorized_keys" {
+			return true
+		}
+	}
+	return false
 }

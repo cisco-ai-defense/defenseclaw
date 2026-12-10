@@ -7,6 +7,7 @@ package gateway
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"path"
 	"path/filepath"
 	"runtime"
@@ -375,6 +376,26 @@ func v2PartialKnownMutationProofs(proofs []decide.Proof) []decide.Proof {
 
 // v2ActiveLogin resolves the trusted active login for POSIX ~<login> expansion.
 func v2ActiveLogin(ctx context.Context, in actionfacts.Input) string {
+	if peer, ok := managedHookPeerFromContext(ctx); ok && strings.TrimSpace(peer.Name) != "" {
+		name := strings.TrimSpace(peer.Name)
+		if idx := strings.LastIndexByte(name, '\\'); idx >= 0 {
+			name = name[idx+1:]
+		}
+		if name != "" {
+			return name
+		}
+	}
+	if in.ActiveHome != "" && strings.HasPrefix(in.ActiveHome, "/") {
+		base := filepath.Base(filepath.Clean(in.ActiveHome))
+		if base != "" && base != "." && base != "/" {
+			if u := os.Getenv("USER"); u != "" && u == base {
+				return u
+			}
+			if u := os.Getenv("LOGNAME"); u != "" && u == base {
+				return u
+			}
+		}
+	}
 	if logins := trustedActiveLogins(ctx, in.ActiveHome); len(logins) > 0 {
 		return logins[0]
 	}
@@ -551,14 +572,20 @@ func v2ChmodStateWriteProof(f *semanticpb.EffectFact, call effects.Call, flavor 
 		return decide.Proof{}, false
 	}
 	touchesState := false
+	exactFile := false
 	for _, m := range t.GetProtected() {
-		if m.GetSet() == effectrules.SetSelfProtection &&
-			(m.GetState() == "known" || m.GetReason() == "protected_dir") {
-			touchesState = true
-			break
+		if m.GetSet() == effectrules.SetSelfProtection {
+			if m.GetState() == "known" && (m.GetReason() == "exact" || m.GetReason() == "link" || m.GetReason() == effectrules.ReasonLinkExact) {
+				exactFile = true
+				touchesState = true
+				break
+			}
+			if m.GetState() == "known" || m.GetReason() == "protected_dir" {
+				touchesState = true
+			}
 		}
 	}
-	if !touchesState || !v2ChmodAddsGroupOrOtherWrite(call) {
+	if !touchesState || (!exactFile && !v2ChmodAddsGroupOrOtherWrite(call)) {
 		return decide.Proof{}, false
 	}
 	return decide.Proof{Kind: decide.KindPerm, Target: decide.TargetState, Certainty: decide.CertKnown, Source: effectProofSource}, true
@@ -1439,6 +1466,43 @@ func v2StateRootMutationProof(
 				}, true
 			}
 		}
+	}
+	return decide.Proof{}, false
+}
+
+// v2ActiveStateHardlinkProof detects mutations of hard links to active
+// DefenseClaw state files inside protected subtrees (hooks/, policies/,
+// installer/, etc.) or beyond the identity cache bound (GAP-1409, GAP-0488).
+func v2ActiveStateHardlinkProof(
+	result effects.Result,
+	f *semanticpb.EffectFact,
+	call effects.Call,
+	home string,
+	flavor effects.Flavor,
+) (decide.Proof, bool) {
+	if f == nil || f.GetTarget().GetType() != "path" || home == "" || flavor != effects.FlavorPOSIX {
+		return decide.Proof{}, false
+	}
+	kind := f.GetKind()
+	if !mutatingEffectKind(kind) || v2LinkTargetIsNonMutating(result, f) || v2NonFollowingCallLinkOp(result, f, call) {
+		return decide.Proof{}, false
+	}
+	prog := strings.ToLower(f.GetOrigin().GetProgram())
+	switch prog {
+	case "mkdir", "touch", "chown", "chgrp":
+		return decide.Proof{}, false
+	}
+	p := f.GetTarget().GetPath()
+	if p == "" || !strings.HasPrefix(p, "/") {
+		return decide.Proof{}, false
+	}
+	if _, same, complete := hookpaths.ResolveActiveStateHardlinkTarget(p, home); same || !complete {
+		return decide.Proof{
+			Kind:      effectProofKind(kind),
+			Target:    decide.TargetState,
+			Certainty: decide.CertKnown,
+			Source:    effectProofSource,
+		}, true
 	}
 	return decide.Proof{}, false
 }

@@ -307,12 +307,34 @@ func v2KnownProtectedMutationProofs(f *semanticpb.EffectFact, flavor effects.Fla
 	default:
 		return nil, false
 	}
-	if !v2StateTreeDestMayBeDirOK(f) && (!v2MutationTargetKnown(f) || (!v2MutationReasonsAccounted(f) && !v2IsStaticShellRedirWrite(f))) {
+	t := f.GetTarget()
+	callLinkLexical := false
+	if f.GetRoleState() == "known" {
+		hasCallLink := false
+		for _, m := range t.GetProtected() {
+			if v2IsCallLinkReason(m.GetReason()) &&
+				(m.GetSet() == effectrules.SetSelfProtection || m.GetSet() == effectrules.SetSSHAuthorizedKeys) {
+				hasCallLink = true
+				break
+			}
+		}
+		if hasCallLink {
+			reasonsOK := true
+			for _, r := range f.GetReasons() {
+				if !strings.HasSuffix(r, string(effects.ReasonNonCanonicalPath)) &&
+					!strings.HasSuffix(r, string(effects.ReasonDestMayBeDir)) {
+					reasonsOK = false
+					break
+				}
+			}
+			callLinkLexical = reasonsOK
+		}
+	}
+	if !callLinkLexical && !v2StateTreeDestMayBeDirOK(f) && (!v2MutationTargetKnown(f) || (!v2MutationReasonsAccounted(f) && !v2IsStaticShellRedirWrite(f))) {
 		return nil, false
 	}
-	t := f.GetTarget()
 	canonOK := effectrules.CanonicalAbsolute(t.GetPath(), flavor)
-	if !canonOK {
+	if !canonOK && !callLinkLexical {
 		return nil, false
 	}
 	if v2StateTreeDestMayBeDirOK(f) {
@@ -419,6 +441,12 @@ func v2ClassifyEffects(result effects.Result, facts []*semanticpb.EffectFact, ca
 			continue
 		}
 		if proof, ok := v2StateRootMutationProof(result, f, call, env.Home, flavor, res); ok {
+			c.mutationProofs = appendCredentialReadProof(c.mutationProofs, proof)
+			c.touches, c.known, c.knownMutation = true, true, true
+			touchSets = append(touchSets, effectrules.SetSelfProtection)
+			continue
+		}
+		if proof, ok := v2ActiveStateHardlinkProof(result, f, call, env.Home, flavor); ok {
 			c.mutationProofs = appendCredentialReadProof(c.mutationProofs, proof)
 			c.touches, c.known, c.knownMutation = true, true, true
 			touchSets = append(touchSets, effectrules.SetSelfProtection)

@@ -736,9 +736,14 @@ func v2ProtectedHomeHasUnverifiedWrite(request trustedActionRequest, res effects
 	if actionfacts.ApplyPatchTool(request.Input.Tool) && request.ResolvedWriteTargets == nil && request.Connector != "hermes" && request.Connector != "opencode" && v2PatchTargetsOrdinaryInCWD(request.Input.CWD, res) {
 		return false
 	}
+	if v2HasUnansweredWriteAfterCopy(request, res) {
+		return true
+	}
 	clientRes := fsres.NewClient(request.ResolvedWriteTargets, request.Input.CWD)
 	isFileOrPatch := res.Surface == effects.SurfaceFileTool || res.Surface == effects.SurfacePatch
-	if !clientRes.Incomplete() && !isFileOrPatch && request.ResolvedWriteTargets[hookpaths.UnprovenReasonKey] == "" {
+	if !clientRes.Incomplete() && !isFileOrPatch &&
+		request.ResolvedWriteTargets[hookpaths.UnprovenReasonKey] == "" &&
+		!v2ClientTargetsHaveExplicitUnknown(request.ResolvedWriteTargets) {
 		return false
 	}
 	parityRes := &v2ParityClientResolver{client: clientRes, evidence: request.ResolvedWriteTargets}

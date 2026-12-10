@@ -118,6 +118,7 @@ func v2OnlyDestMayBeDirOnExactFile(f *semanticpb.EffectFact) bool {
 	for _, m := range f.GetTarget().GetProtected() {
 		r := m.GetReason()
 		if (m.GetState() == "known" && v2IsExactOrLinkReason(r)) || r == "exact" ||
+			(v2IsCallLinkReason(r) && (m.GetSet() == effectrules.SetSelfProtection || m.GetSet() == effectrules.SetSSHAuthorizedKeys)) ||
 			(r == "call_maybe" && m.GetSet() == effectrules.SetCredentials && effectCredentialMemberTail(f.GetTarget().GetPath()) != "") {
 			return true
 		}

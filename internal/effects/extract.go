@@ -2131,6 +2131,8 @@ func (w *walker) command(c *Cmd, dialect Dialect, depth int, cond bool) {
 	if !known && w.o.TrackDirStack {
 		if alias := parityProgramAlias(program, dialect); alias != "" {
 			entry, known = lookupProgram(alias, w.o.flavor(), dialect, bsdHost)
+		} else if dialect == DialectPowerShell && strings.EqualFold(program, "git") {
+			entry, known = lookupPOSIX("git", w.o.flavor(), bsdHost)
 		}
 	}
 	// A flag the BSD tool rejects (GAP-0219): /bin/cp and the rest are the BSD
@@ -4543,6 +4545,8 @@ func (w *walker) effectForOperand(op operand, p Program, origin Origin, cond, fo
 		if w.onAliasedDrive(abs) {
 			e.addReason(ReasonNonCanonicalPath, ScopeTarget)
 		}
+	} else if w.o.TrackDirStack && e.Target.Lexical != "" {
+		e.Target.Physical = w.callLinkPhysical(e.Target)
 	}
 	// a destination that may be a directory: the real target is dir/basename,
 	// so the known path alone is not trusted (review R3-2).
@@ -4826,6 +4830,8 @@ func (w *walker) fillRedirTarget(e *Effect, t Word) {
 		if w.onAliasedDrive(e.Target.Path) {
 			e.addReason(ReasonNonCanonicalPath, ScopeTarget)
 		}
+	} else if w.o.TrackDirStack && e.Target.Lexical != "" {
+		e.Target.Physical = w.callLinkPhysical(e.Target)
 	}
 }
 
@@ -5038,9 +5044,14 @@ func (w *walker) recordLink(op operand, ops []operand) {
 	maybeDir := false
 	for _, o2 := range ops {
 		if o2.role == RoleLink && o2.static {
-			if abs, ok, _ := placePath(o2.value, w.opts()); ok {
+			if abs, ok, reason := placePath(o2.value, w.opts()); ok {
 				linkPath = abs
 				maybeDir = o2.destMaybeDir
+			} else if w.o.TrackDirStack && reason == ReasonNonCanonicalPath {
+				if lex := lexicalCandidate(o2.value, w.opts()); lex != "" {
+					linkPath = lex
+					maybeDir = o2.destMaybeDir
+				}
 			}
 		}
 		if o2.role == RoleLinkTarget && o2.static {
@@ -5056,8 +5067,12 @@ func (w *walker) recordLink(op operand, ops []operand) {
 	lo := w.opts()
 	lo.CWD = linkDir
 	targetAbs := targetSpelling
-	if abs, ok, _ := placePath(targetSpelling, lo); ok {
+	if abs, ok, reason := placePath(targetSpelling, lo); ok {
 		targetAbs = abs
+	} else if w.o.TrackDirStack && reason == ReasonNonCanonicalPath {
+		if lex := lexicalCandidate(targetSpelling, lo); lex != "" {
+			targetAbs = lex
+		}
 	}
 	t := Target{Path: linkPath, Flavor: w.o.flavor(), CaseFold: w.o.CaseInsensitive}
 	w.links[t.Key()] = targetAbs
@@ -5078,11 +5093,19 @@ func (w *walker) callLinkPhysical(t Target) string {
 	if len(w.links) == 0 && len(w.copiedDirs) == 0 {
 		return ""
 	}
+	pathVal := t.Path
 	key := t.Key()
+	if pathVal == "" && w.o.TrackDirStack && t.Lexical != "" {
+		pathVal = t.Lexical
+		key = Target{Path: pathVal, Flavor: t.Flavor, CaseFold: t.CaseFold}.Key()
+	}
+	if key == "" {
+		return ""
+	}
 	if tgt, ok := w.links[key]; ok {
 		return tgt
 	}
-	if len(key) != len(t.Path) {
+	if len(key) != len(pathVal) {
 		return "" // a case fold changed the byte length: no prefix split
 	}
 	sep := "/"
@@ -5094,14 +5117,14 @@ func (w *walker) callLinkPhysical(t Target) string {
 			continue
 		}
 		if tgt, ok := w.links[key[:i]]; ok {
-			rest := t.Path[i:]
+			rest := pathVal[i:]
 			if t.Flavor == FlavorWindows {
 				rest = strings.ReplaceAll(rest, "/", `\`)
 			}
 			return strings.TrimRight(tgt, `/\`) + rest
 		}
 		if srcDir, ok := w.copiedDirs[key[:i]]; ok && w.o.LinkNameResolved != nil {
-			rest := t.Path[i:]
+			rest := pathVal[i:]
 			orig := strings.TrimRight(srcDir, `/\`) + rest
 			if phys, ok := w.o.LinkNameResolved(orig); ok && phys != "" && phys != orig {
 				return phys
@@ -7393,7 +7416,11 @@ func (w *walker) trackCopyMoveLinks(program string, args []Word, ops []operand) 
 	}
 	opts := w.opts()
 	for _, d := range dsts {
-		dstAbs, ok, _ := placePath(d.value, opts)
+		dstAbs, ok, r := placePath(d.value, opts)
+		if (!ok || dstAbs == "") && r == ReasonNonCanonicalPath {
+			dstAbs = lexicalCandidate(d.value, opts)
+			ok = dstAbs != ""
+		}
 		if !ok || dstAbs == "" {
 			continue
 		}
@@ -7404,7 +7431,11 @@ func (w *walker) trackCopyMoveLinks(program string, args []Word, ops []operand) 
 		if srcVal == "" {
 			continue
 		}
-		srcAbs, ok, _ := placePath(srcVal, opts)
+		srcAbs, ok, r := placePath(srcVal, opts)
+		if (!ok || srcAbs == "") && r == ReasonNonCanonicalPath {
+			srcAbs = lexicalCandidate(srcVal, opts)
+			ok = srcAbs != ""
+		}
 		if !ok || srcAbs == "" {
 			continue
 		}

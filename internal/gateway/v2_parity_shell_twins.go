@@ -5,6 +5,8 @@ package gateway
 
 import (
 	"context"
+	"encoding/json"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -45,7 +47,9 @@ func v2ApplyShellTierParity(
 		} else if v2HasUnverifiedNestedLoopWriteInProtectedHome(request, command, res.ExtractResult) {
 			findings = v2AppendAuthorizedKeysBlock(findings, unreadWriteTargetTitle)
 		} else if !v2CommandExplicitlyTargetsAuthorizedKeys(command, request.Input.ActiveHome) {
-			if !clientRes.Incomplete() && res.Shadow.Tier == string(effectTierUnknown) &&
+			if !clientRes.Incomplete() && !v2ClientTargetsHaveExplicitUnknown(request.ResolvedWriteTargets) &&
+				!v2HasUnansweredWriteAfterCopy(request, res.ExtractResult) &&
+				res.Shadow.Tier == string(effectTierUnknown) &&
 				!v2HasExplicitlyUnresolvedNativePatch(request, res.ExtractResult) {
 				findings = v2DropUnresolvedAuthorizedKeysFindings(findings)
 			} else if request.ResolvedWriteTargets[hookpaths.UnprovenReasonKey] == "dynamic-argument" &&
@@ -81,6 +85,15 @@ func v2ApplyShellTierParity(
 		}
 		if strings.Contains(command, "tee ") && v2PerUserQuotedTeeAssignedKeyLink(command, cwd, home) {
 			findings = v2AppendAuthorizedKeysBlock(findings, "Quoted tee variable previously bound to authorized_keys link")
+		}
+		if !v2ParityHasRule(findings, "tamper.detector_state_write") && v2ExtractHasLinkOrOpaqueGit(res.ExtractResult, command) {
+			if v2ExtractHasOpaqueGitExecMentioningKeys(res.ExtractResult, command) {
+				findings = v2AppendAuthorizedKeysBlock(findings, "Git config executes external command with authorized_keys target")
+			} else if hookpaths.ActionCommandDecision(command, cwd, home) == hookpaths.ProtectedTargetDecision ||
+				hookpaths.UnprovenProtectedWrite(command, cwd, home) != "" ||
+				v2PerUserLinkResolveBlocks(request, command, cwd, home, res.ExtractResult) {
+				findings = v2AppendAuthorizedKeysBlock(findings, "Link or directory move reaches protected target")
+			}
 		}
 	}
 
@@ -261,12 +274,132 @@ func v2ClientTargetsReachAuthorizedKeys(targets map[string]string, home string) 
 		wantKeys = filepath.Clean(filepath.Join(home, ".ssh", "authorized_keys"))
 	}
 	for k, v := range targets {
-		if strings.HasPrefix(k, "\x00") || v == "" || v == "?" {
+		if (strings.HasPrefix(k, "\x00") && !strings.HasPrefix(k, hookpaths.ReadingTargetPrefix)) || v == "" || v == "?" {
 			continue
 		}
 		cv := filepath.Clean(v)
 		if (wantKeys != "" && cv == wantKeys) || strings.HasSuffix(filepath.ToSlash(cv), "/.ssh/authorized_keys") {
 			return true
+		}
+	}
+	return false
+}
+
+func v2ClientTargetsHaveExplicitUnknown(targets map[string]string) bool {
+	for k, v := range targets {
+		if strings.HasPrefix(k, "\x00") {
+			continue
+		}
+		if v == "" || v == "?" {
+			return true
+		}
+	}
+	return false
+}
+
+func v2ExtractHasOpaqueGitExecMentioningKeys(res effects.Result, cmd string) bool {
+	if !strings.Contains(cmd, "authorized_keys") {
+		return false
+	}
+	for _, e := range res.Effects {
+		if e.Kind == effects.KindExec && strings.EqualFold(e.Origin.Program, "git") {
+			for _, r := range e.Reasons {
+				if r.Code == effects.ReasonOpaqueCode {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func v2ExtractHasLinkOrOpaqueGit(res effects.Result, cmd string) bool {
+	if v2ExtractHasOpaqueGitExecMentioningKeys(res, cmd) {
+		return true
+	}
+	if strings.Contains(strings.ToLower(cmd), "mklink") || strings.Contains(cmd, "ln ") {
+		return true
+	}
+	for _, e := range res.Effects {
+		if e.Kind == effects.KindLink {
+			return true
+		}
+	}
+	return false
+}
+
+func v2PerUserLinkResolveBlocks(request trustedActionRequest, command, cwd, home string, res effects.Result) bool {
+	envHome := os.Getenv("HOME")
+	if home != "" && envHome != "" && filepath.Clean(home) != filepath.Clean(envHome) {
+		return false
+	}
+	payload, err := json.Marshal(map[string]any{
+		"tool_name":  "Bash",
+		"cwd":        cwd,
+		"tool_input": map[string]string{"command": command},
+	})
+	if err != nil {
+		return false
+	}
+	header := hookpaths.Resolve(payload)
+	if header == "" {
+		return false
+	}
+	targets, ok := hookpaths.Decode(header)
+	if !ok || len(targets) == 0 {
+		return false
+	}
+	if targets[hookpaths.ActionDecisionKey] == hookpaths.ProtectedTargetDecision ||
+		v2ClientTargetsReachAuthorizedKeys(targets, home) {
+		return true
+	}
+	synReq := request
+	synReq.ProtectedHomeHook = true
+	synReq.ResolvedWriteTargets = targets
+	return v2ProtectedHomeHasUnverifiedWrite(synReq, res)
+}
+
+// v2HasUnansweredWriteAfterCopy detects managed-mode commands that copy a
+// directory or symlink (cp) and then write at or below that copied destination
+// without hook-client link-stability clearance (e.g. GAP-2579 E01/E05).
+func v2HasUnansweredWriteAfterCopy(request trustedActionRequest, res effects.Result) bool {
+	if !request.ProtectedHomeHook || request.ResolvedWriteTargets == nil {
+		return false
+	}
+	if request.ResolvedWriteTargets[hookpaths.LinksStableKey] == "1" {
+		return false
+	}
+	type copyDest struct {
+		idx int
+		cmd int
+		dst string
+	}
+	var copies []copyDest
+	for i, e := range res.Effects {
+		if e.Kind == effects.KindWrite && strings.EqualFold(e.Origin.Program, "cp") &&
+			e.Target.Type == effects.TargetPath && e.Target.Path != "" {
+			copies = append(copies, copyDest{
+				idx: i,
+				cmd: e.Origin.Command,
+				dst: strings.TrimRight(filepath.ToSlash(filepath.Clean(e.Target.Path)), "/"),
+			})
+		}
+	}
+	if len(copies) == 0 {
+		return false
+	}
+	for i, e := range res.Effects {
+		if e.Kind != effects.KindWrite && e.Kind != effects.KindAppend {
+			continue
+		}
+		if e.Target.Type != effects.TargetPath || e.Target.Path == "" || e.Target.Path == "/dev/null" {
+			continue
+		}
+		p := strings.TrimRight(filepath.ToSlash(filepath.Clean(e.Target.Path)), "/")
+		for _, cp := range copies {
+			if i > cp.idx && e.Origin.Command != cp.cmd && (p == cp.dst || strings.HasPrefix(p, cp.dst+"/")) {
+				return true
+			}
 		}
 	}
 	return false

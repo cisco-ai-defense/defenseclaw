@@ -113,6 +113,9 @@ func gradeTargetWithHome(t effects.Target, state effects.TargetState, kind effec
 				return gradeUnknown
 			}
 		}
+		if callLinkReaches(t, set, flavor) {
+			return gradeUnknown
+		}
 		if lexicalReachesSet(t.Lexical, set, flavor) {
 			return gradeUnknown
 		}
@@ -488,14 +491,14 @@ func matchBasis(t effects.Target, grade setGrade, set protectedSet, flavor effec
 		return "cwd"
 	case t.Glob != "":
 		return "glob"
+	case callLinkReaches(t, set, flavor):
+		return "call_link"
 	case t.Path == "" && t.Lexical != "" && lexicalReachesSet(t.Lexical, set, flavor):
 		return "lexical"
 	case t.Path == "" && t.Lexical == "" && !suspiciousShape(t, set, flavor) && t.Spelling != "":
 		return "cwd"
 	case t.Path == "":
 		return "dynamic"
-	case callLinkReaches(t, set, flavor):
-		return "call_link"
 	case t.Subtree && treeHoldsSet(t.Path, set, flavor):
 		return "subtree"
 	case underProtectedDir(t.Path, set, flavor):
