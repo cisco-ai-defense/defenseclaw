@@ -281,12 +281,10 @@ func (p Proof) String() string {
 	return b.String()
 }
 
-// ParseKind, ParseTarget and ParseCertainty read the names String gives.
+// ParseKind and ParseTarget read the names String gives.
 func ParseKind(s string) (ProofKind, bool) { return parseName[ProofKind](kindNames[:], s) }
 
 func ParseTarget(s string) (TargetClass, bool) { return parseName[TargetClass](targetNames[:], s) }
-
-func ParseCertainty(s string) (Certainty, bool) { return parseName[Certainty](certNames[:], s) }
 
 func parseName[T ~uint8](names []string, s string) (T, bool) {
 	s = strings.ToLower(strings.TrimSpace(s))

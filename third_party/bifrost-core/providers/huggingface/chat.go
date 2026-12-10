@@ -2,9 +2,8 @@
 package huggingface
 
 import (
+	"encoding/json"
 	"fmt"
-
-	"github.com/bytedance/sonic"
 
 	providerUtils "github.com/maximhq/bifrost/core/providers/utils"
 	schemas "github.com/maximhq/bifrost/core/schemas"
@@ -91,7 +90,7 @@ func ToHuggingFaceChatCompletionRequest(bifrostReq *schemas.BifrostChatRequest) 
 						return nil, fmt.Errorf("failed to marshal json_schema: %w", err)
 					}
 					var hfSchema HuggingFaceJSONSchema
-					if err := sonic.Unmarshal(jsBytes, &hfSchema); err != nil {
+					if err := json.Unmarshal(jsBytes, &hfSchema); err != nil {
 						return nil, fmt.Errorf("failed to unmarshal json_schema: %w", err)
 					}
 					hfRF.JSONSchema = &hfSchema

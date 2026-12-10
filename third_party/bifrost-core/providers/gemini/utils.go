@@ -6,17 +6,15 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"net/http"
-	"sort"
-	"strings"
-	"time"
-
-	"github.com/bytedance/sonic"
 	providerUtils "github.com/maximhq/bifrost/core/providers/utils"
 	"github.com/maximhq/bifrost/core/schemas"
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 	"github.com/valyala/fasthttp"
+	"net/http"
+	"sort"
+	"strings"
+	"time"
 )
 
 var defaultGeminiImageURLSchemes = []string{"http", "https"}
@@ -582,7 +580,7 @@ func convertSchemaToMap(schema *Schema) *schemas.OrderedMap {
 	}
 
 	var properties map[string]interface{}
-	if err := sonic.Unmarshal(data, &properties); err != nil {
+	if err := json.Unmarshal(data, &properties); err != nil {
 		return schemas.NewOrderedMap()
 	}
 
@@ -2515,7 +2513,7 @@ func buildOpenAIResponseFormat(responseJsonSchema interface{}, responseSchema *S
 		}
 
 		var rawMap map[string]interface{}
-		if err := sonic.Unmarshal(data, &rawMap); err != nil {
+		if err := json.Unmarshal(data, &rawMap); err != nil {
 			// If unmarshaling fails, fall back to json_object mode
 			return &schemas.ResponsesTextConfig{
 				Format: &schemas.ResponsesTextConfigFormat{
@@ -2793,10 +2791,10 @@ func extractFunctionResponseOutput(funcResp *FunctionResponse) string {
 
 	// Try to extract "output" field first
 	var respMap map[string]json.RawMessage
-	if err := sonic.Unmarshal(funcResp.Response, &respMap); err == nil {
+	if err := json.Unmarshal(funcResp.Response, &respMap); err == nil {
 		if outputVal, ok := respMap["output"]; ok {
 			var outputStr string
-			if err := sonic.Unmarshal(outputVal, &outputStr); err == nil {
+			if err := json.Unmarshal(outputVal, &outputStr); err == nil {
 				return outputStr
 			}
 			return string(outputVal)

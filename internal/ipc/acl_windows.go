@@ -33,16 +33,8 @@ func applyBaselineIPCACLEntries(path string, entries []windows.EXPLICIT_ACCESS) 
 	return securedlisten.ApplyBaselineIPCACLEntries(path, entries)
 }
 
-func applyGatewayOnlyIPCACL(path string, class aclObjectClass) error {
-	return securedlisten.ApplyGatewayOnlyIPCACL(path, class)
-}
-
 func gatewayOnlyIPCACEsForGatewaySID(gatewaySID *windows.SID) ([]windows.EXPLICIT_ACCESS, error) {
 	return securedlisten.GatewayOnlyIPCACEsForGatewaySID(gatewaySID)
-}
-
-func baselineIPCACEs(class aclObjectClass) ([]windows.EXPLICIT_ACCESS, error) {
-	return securedlisten.BaselineIPCACEs(class)
 }
 
 func baselineIPCACEsForGatewaySID(class aclObjectClass, gatewaySID *windows.SID) ([]windows.EXPLICIT_ACCESS, error) {

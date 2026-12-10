@@ -16,9 +16,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/mark3labs/mcp-go/client"
-	"github.com/mark3labs/mcp-go/server"
 )
 
 // OAuth-related errors
@@ -318,10 +315,10 @@ type MCPClientConfig struct {
 	// utils.StaticConfigHeaders so admin-set values in `Headers` with the
 	// same name cannot leak through the plugin gate. Required (non-empty)
 	// when AuthType == per_user_headers; ignored otherwise.
-	PerUserHeaderKeys   []string          `json:"per_user_header_keys,omitempty"`
-	AllowedExtraHeaders WhiteList         `json:"allowed_extra_headers,omitempty"` // Allowlist of request-level headers that callers may forward to this MCP server at execution time
-	InProcessServer     *server.MCPServer `json:"-"`                               // MCP server instance for in-process connections (Go package only)
-	ToolsToExecute      WhiteList         `json:"tools_to_execute,omitempty"`      // Include-only list.
+	PerUserHeaderKeys   []string  `json:"per_user_header_keys,omitempty"`
+	AllowedExtraHeaders WhiteList `json:"allowed_extra_headers,omitempty"` // Allowlist of request-level headers that callers may forward to this MCP server at execution time
+	InProcessServer     any       `json:"-"`                               // MCP server instance for in-process connections (Go package only)
+	ToolsToExecute      WhiteList `json:"tools_to_execute,omitempty"`      // Include-only list.
 	// ToolsToExecute semantics:
 	// - ["*"] => all tools are included
 	// - []    => no tools are included (deny-by-default)
@@ -590,7 +587,7 @@ const (
 // It is used internally by the MCP manager to track the state of a connected MCP client.
 type MCPClientState struct {
 	Name            string                   // Unique name for this client
-	Conn            *client.Client           // Active MCP client connection
+	Conn            any                      // Active MCP client connection
 	ExecutionConfig *MCPClientConfig         // Tool filtering settings
 	ToolMap         map[string]ChatTool      // Available tools mapped by name
 	ToolNameMapping map[string]string        // Maps sanitized_name -> original_mcp_name (e.g., "notion_search" -> "notion-search")

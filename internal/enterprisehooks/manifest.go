@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"github.com/defenseclaw/defenseclaw/internal/enterprisehooks/ehmanifest"
 	"io"
 	"os"
 	"path/filepath"
@@ -21,42 +22,13 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/winpath"
 )
 
-type Manifest struct {
-	Version int              `json:"version" yaml:"version"`
-	Targets []ManifestTarget `json:"targets" yaml:"targets"`
-	// Skipped lists rows left out because they were invalid, where the
-	// platform isolates a bad row instead of rejecting the whole manifest.
-	Skipped []ManifestRowSkip `json:"-" yaml:"-"`
-}
+type Manifest = ehmanifest.Manifest
 
 // ManifestRowSkip is one manifest row that was left out, by its index in
 // the file.
-type ManifestRowSkip struct {
-	Index  int
-	Reason string
-}
+type ManifestRowSkip = ehmanifest.ManifestRowSkip
 
-type ManifestTarget struct {
-	User         string `json:"user,omitempty" yaml:"user,omitempty"`
-	UserHome     string `json:"user_home,omitempty" yaml:"user_home,omitempty"`
-	UID          *int   `json:"uid,omitempty" yaml:"uid,omitempty"`
-	GID          *int   `json:"gid,omitempty" yaml:"gid,omitempty"`
-	SID          string `json:"sid,omitempty" yaml:"sid,omitempty"`
-	Connector    string `json:"connector,omitempty" yaml:"connector,omitempty"`
-	DataDir      string `json:"data_dir,omitempty" yaml:"data_dir,omitempty"`
-	AgentVersion string `json:"agent_version,omitempty" yaml:"agent_version,omitempty"`
-	Enabled      *bool  `json:"enabled,omitempty" yaml:"enabled,omitempty"`
-	// Deferred authorizes the Windows Guardian to leave this otherwise-enabled
-	// target pending while no exact WTSActive token exists for its manifest SID.
-	// The bit lives in the administrator-owned, digest-bound manifest so an
-	// ordinary disabled row can never be mistaken for automatic enrollment.
-	Deferred bool `json:"deferred,omitempty" yaml:"deferred,omitempty"`
-	// HomeInode binds a standalone Unix row to the home directory the
-	// enumerator observed. A reused uid or a recreated home gets a new
-	// inode, so the row is treated as a new enrollment with no prior
-	// repair rights. Zero (absent) on every other platform and profile.
-	HomeInode uint64 `json:"home_inode,omitempty" yaml:"home_inode,omitempty"`
-}
+type ManifestTarget = ehmanifest.ManifestTarget
 
 const enterpriseHookManifestMaxBytes int64 = 4 << 20
 
@@ -312,12 +284,4 @@ func manifestTargetKey(target ManifestTarget) string {
 		return connectorName + "\x00user\x00" + userName
 	}
 	return connectorName + "\x00home\x00" + filepath.Clean(strings.TrimSpace(target.UserHome))
-}
-
-func (t ManifestTarget) IsEnabled() bool {
-	return t.Enabled == nil || *t.Enabled
-}
-
-func (t ManifestTarget) IsDeferred() bool {
-	return t.Deferred
 }

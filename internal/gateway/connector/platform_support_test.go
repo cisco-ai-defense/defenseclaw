@@ -20,6 +20,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/defenseclaw/defenseclaw/internal/gateway/connector/connectormeta"
 )
 
 var windowsSupportedConnectorNames = []string{
@@ -61,13 +63,13 @@ func TestWindowsConnectorSupportTaxonomy(t *testing.T) {
 		want[name] = PlatformUnsupported
 	}
 
-	if len(windowsConnectorSupport) != len(want) {
-		t.Fatalf("windowsConnectorSupport has %d entries, want %d", len(windowsConnectorSupport), len(want))
+	if len(connectormeta.WindowsConnectorSupport()) != len(want) {
+		t.Fatalf("connectormeta.WindowsConnectorSupport() has %d entries, want %d", len(connectormeta.WindowsConnectorSupport()), len(want))
 	}
 	for name, wantStatus := range want {
-		support, ok := windowsConnectorSupport[name]
+		support, ok := connectormeta.WindowsConnectorSupport()[name]
 		if !ok {
-			t.Errorf("windowsConnectorSupport missing %q", name)
+			t.Errorf("connectormeta.WindowsConnectorSupport() missing %q", name)
 			continue
 		}
 		if support.Status != wantStatus {
@@ -80,15 +82,15 @@ func TestWindowsConnectorSupportTaxonomy(t *testing.T) {
 }
 
 func TestProxyConnectorsRemainTopologyOnly(t *testing.T) {
-	got := make([]string, 0, len(proxyConnectors))
-	for name := range proxyConnectors {
+	got := make([]string, 0, len(connectormeta.ProxyConnectors()))
+	for name := range connectormeta.ProxyConnectors() {
 		got = append(got, name)
 	}
 	sort.Strings(got)
 	want := append([]string(nil), proxyConnectorNames...)
 	sort.Strings(want)
 	if strings.Join(got, ",") != strings.Join(want, ",") {
-		t.Fatalf("proxyConnectors=%v, want %v", got, want)
+		t.Fatalf("connectormeta.ProxyConnectors()=%v, want %v", got, want)
 	}
 	for _, name := range []string{"hermes"} {
 		if IsProxyConnector(name) {
@@ -195,7 +197,7 @@ func TestCheckPlatformSupportPreservesOperatorWording(t *testing.T) {
 	if warning != "" {
 		t.Fatalf("unsupported warning = %q, want empty", warning)
 	}
-	wantError := "connector \"zeptoclaw\" is not supported on windows: " + windowsConnectorSupport["zeptoclaw"].Reason
+	wantError := "connector \"zeptoclaw\" is not supported on windows: " + connectormeta.WindowsConnectorSupport()["zeptoclaw"].Reason
 	if err == nil || err.Error() != wantError {
 		t.Fatalf("unsupported error = %v, want %q", err, wantError)
 	}

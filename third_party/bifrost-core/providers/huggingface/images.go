@@ -2,15 +2,14 @@ package huggingface
 
 import (
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
-	"net/http"
-	"strconv"
-	"strings"
-
-	"github.com/bytedance/sonic"
 	nebiusProvider "github.com/maximhq/bifrost/core/providers/nebius"
 	providerUtils "github.com/maximhq/bifrost/core/providers/utils"
 	schemas "github.com/maximhq/bifrost/core/schemas"
+	"net/http"
+	"strconv"
+	"strings"
 )
 
 // Models that support multiple images (image_urls)
@@ -356,7 +355,7 @@ func UnmarshalHuggingFaceImageGenerationResponse(data []byte, model string) (*sc
 	case nebius:
 		// Unmarshal into Nebius response format
 		var nebiusResponse nebiusProvider.NebiusImageGenerationResponse
-		if err := sonic.Unmarshal(data, &nebiusResponse); err != nil {
+		if err := json.Unmarshal(data, &nebiusResponse); err != nil {
 			return nil, fmt.Errorf("failed to unmarshal Nebius response: %w", err)
 		}
 
@@ -389,7 +388,7 @@ func UnmarshalHuggingFaceImageGenerationResponse(data []byte, model string) (*sc
 	case falAI:
 		// Handle fal-ai JSON response
 		var falResponse HuggingFaceFalAIImageGenerationResponse
-		if err := sonic.Unmarshal(data, &falResponse); err != nil {
+		if err := json.Unmarshal(data, &falResponse); err != nil {
 			return nil, fmt.Errorf("failed to unmarshal fal-ai response: %w", err)
 		}
 
@@ -411,7 +410,7 @@ func UnmarshalHuggingFaceImageGenerationResponse(data []byte, model string) (*sc
 	case together:
 		// Handle together JSON response
 		var togetherResponse HuggingFaceTogetherImageGenerationResponse
-		if err := sonic.Unmarshal(data, &togetherResponse); err != nil {
+		if err := json.Unmarshal(data, &togetherResponse); err != nil {
 			return nil, fmt.Errorf("failed to unmarshal together response: %w", err)
 		}
 

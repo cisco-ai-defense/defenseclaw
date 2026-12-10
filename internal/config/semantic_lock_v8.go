@@ -18,7 +18,6 @@ import (
 	"sync"
 
 	"github.com/defenseclaw/defenseclaw/internal/observability/taxonomy"
-	publicschemas "github.com/defenseclaw/defenseclaw/schemas"
 	"gopkg.in/yaml.v3"
 )
 
@@ -70,9 +69,14 @@ type observabilityV8SemconvLockStructuralInput struct {
 
 func resolveObservabilityV8SemanticLock() (ObservabilityV8SemanticProfileLock, error) {
 	observabilityV8SemanticLockOnce.Do(func() {
+		assets, err := v8SchemaAssetsLoaded()
+		if err != nil {
+			observabilityV8SemanticLockErr = err
+			return
+		}
 		observabilityV8SemanticLock, observabilityV8SemanticLockErr = resolveObservabilityV8SemanticLockDocuments(
-			publicschemas.TelemetryV8Registry(),
-			publicschemas.TelemetryV8SemconvLock(),
+			assets.TelemetryV8Registry(),
+			assets.TelemetryV8Semconv(),
 		)
 	})
 	return observabilityV8SemanticLock, observabilityV8SemanticLockErr

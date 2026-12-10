@@ -4,14 +4,12 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	providerUtils "github.com/maximhq/bifrost/core/providers/utils"
+	"github.com/maximhq/bifrost/core/schemas"
 	"net/url"
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/bytedance/sonic"
-	providerUtils "github.com/maximhq/bifrost/core/providers/utils"
-	"github.com/maximhq/bifrost/core/schemas"
 )
 
 const defaultVideoContentType = "video/mp4"
@@ -68,7 +66,7 @@ func videoImageDataFromExtraParam(value any) (*VideoImageData, bool) {
 	default:
 		if data, err := providerUtils.MarshalSorted(value); err == nil {
 			var image VideoImageData
-			if sonic.Unmarshal(data, &image) == nil && videoImageDataHasValue(&image) {
+			if json.Unmarshal(data, &image) == nil && videoImageDataHasValue(&image) {
 				return &image, true
 			}
 		}
@@ -105,7 +103,7 @@ func fileDataFromExtraParam(value any) (*FileData, bool) {
 	default:
 		if data, err := providerUtils.MarshalSorted(value); err == nil {
 			var fileData FileData
-			if sonic.Unmarshal(data, &fileData) == nil && fileDataHasValue(&fileData) {
+			if json.Unmarshal(data, &fileData) == nil && fileDataHasValue(&fileData) {
 				return &fileData, true
 			}
 		}
@@ -136,7 +134,7 @@ func videoReferenceImagesFromExtraParam(value any) ([]VideoReferenceImage, bool)
 	default:
 		if data, err := providerUtils.MarshalSorted(value); err == nil {
 			var referenceImages []VideoReferenceImage
-			if sonic.Unmarshal(data, &referenceImages) == nil {
+			if json.Unmarshal(data, &referenceImages) == nil {
 				return referenceImages, true
 			}
 		}
@@ -165,7 +163,7 @@ func videoReferenceImageFromExtraParam(value any) (VideoReferenceImage, bool) {
 	default:
 		if data, err := providerUtils.MarshalSorted(value); err == nil {
 			var referenceImage VideoReferenceImage
-			if sonic.Unmarshal(data, &referenceImage) == nil && videoReferenceImageHasValue(referenceImage) {
+			if json.Unmarshal(data, &referenceImage) == nil && videoReferenceImageHasValue(referenceImage) {
 				return referenceImage, true
 			}
 		}

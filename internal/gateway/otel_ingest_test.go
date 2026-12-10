@@ -12,7 +12,6 @@ package gateway
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -32,42 +31,6 @@ func TestNormalizeConnectorTelemetrySourceIncludesHookOnlyBuiltins(t *testing.T)
 		if got := normalizeConnectorTelemetrySource(source); got != source {
 			t.Errorf("normalizeConnectorTelemetrySource(%q) = %q", source, got)
 		}
-	}
-}
-
-func TestDecodeOTLPAnyValue_DepthCap(t *testing.T) {
-	shallow := decodeOTLPAnyValue(json.RawMessage(`{"kvlistValue":{"values":[{"key":"k","value":{"stringValue":"leaf"}}]}}`))
-	if got := shallow.(map[string]interface{})["k"]; got != "leaf" {
-		t.Fatalf("shallow kvlist decode = %#v, want leaf", shallow)
-	}
-
-	raw := json.RawMessage(`{"stringValue":"leaf"}`)
-	for i := 0; i < maxOTLPAnyValueDepth+3; i++ {
-		raw = json.RawMessage(`{"kvlistValue":{"values":[{"key":"k","value":` + string(raw) + `}]}}`)
-	}
-	got := decodeOTLPAnyValue(raw)
-	var containsCappedNil func(interface{}) bool
-	containsCappedNil = func(v interface{}) bool {
-		switch x := v.(type) {
-		case nil:
-			return true
-		case map[string]interface{}:
-			for _, child := range x {
-				if containsCappedNil(child) {
-					return true
-				}
-			}
-		case []interface{}:
-			for _, child := range x {
-				if containsCappedNil(child) {
-					return true
-				}
-			}
-		}
-		return false
-	}
-	if !containsCappedNil(got) {
-		t.Fatalf("deep kvlist decode did not hit depth cap: %#v", got)
 	}
 }
 

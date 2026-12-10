@@ -2,12 +2,11 @@ package schemas
 
 import (
 	"database/sql/driver"
+	"encoding/json"
 	"fmt"
 	"os"
 	"strconv"
 	"strings"
-
-	"github.com/bytedance/sonic"
 )
 
 // SecretType identifies the source of a SecretVar's value.
@@ -48,16 +47,8 @@ func parseSecretRef(value string) *SecretVar {
 	if unquoted, err := strconv.Unquote(value); err == nil {
 		val = unquoted
 	}
-	if sonic.Valid([]byte(value)) {
-		valueNode, _ := sonic.Get([]byte(val), "value")
-		refNode, _ := sonic.Get([]byte(val), "ref")
-		typeNode, _ := sonic.Get([]byte(val), "type")
-		envVarNode, _ := sonic.Get([]byte(val), "env_var")
-		fromEnvNode, _ := sonic.Get([]byte(val), "from_env")
-		isSecretVarJSON := valueNode.Exists() ||
-			(refNode.Exists() && typeNode.Exists()) ||
-			(envVarNode.Exists() && fromEnvNode.Exists())
-		if isSecretVarJSON {
+	if json.Valid([]byte(value)) {
+		if isSecretVarJSONObject([]byte(val)) {
 			type secretVarCompat struct {
 				Val        string     `json:"value"`
 				Ref        string     `json:"ref"`
@@ -67,7 +58,7 @@ func parseSecretRef(value string) *SecretVar {
 				FromEnv bool   `json:"from_env"`
 			}
 			var raw secretVarCompat
-			if err := sonic.Unmarshal([]byte(value), &raw); err == nil {
+			if err := json.Unmarshal([]byte(value), &raw); err == nil {
 				e := &SecretVar{Val: raw.Val}
 				if raw.SecretType != "" {
 					// New format: explicit type field
@@ -304,16 +295,8 @@ func (e *SecretVar) UnmarshalJSON(data []byte) error {
 	if unquoted, err := strconv.Unquote(val); err == nil {
 		val = unquoted
 	}
-	if sonic.Valid(data) {
-		valueNode, _ := sonic.Get(data, "value")
-		refNode, _ := sonic.Get(data, "ref")
-		typeNode, _ := sonic.Get(data, "type")
-		envVarNode, _ := sonic.Get(data, "env_var")
-		fromEnvNode, _ := sonic.Get(data, "from_env")
-		isSecretVarJSON := valueNode.Exists() ||
-			(refNode.Exists() && typeNode.Exists()) ||
-			(envVarNode.Exists() && fromEnvNode.Exists())
-		if isSecretVarJSON {
+	if json.Valid(data) {
+		if isSecretVarJSONObject(data) {
 			type secretVarCompat struct {
 				Val        string     `json:"value"`
 				Ref        string     `json:"ref"`
@@ -323,7 +306,7 @@ func (e *SecretVar) UnmarshalJSON(data []byte) error {
 				FromEnv bool   `json:"from_env"`
 			}
 			var raw secretVarCompat
-			if err := sonic.Unmarshal(data, &raw); err == nil {
+			if err := json.Unmarshal(data, &raw); err == nil {
 				e.Val = raw.Val
 				if raw.SecretType != "" {
 					// New format: explicit type field
@@ -534,4 +517,17 @@ func (e *SecretVar) CoerceBool(defaultValue bool) bool {
 		return defaultValue
 	}
 	return val
+}
+
+func isSecretVarJSONObject(data []byte) bool {
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(data, &obj); err != nil || obj == nil {
+		return false
+	}
+	_, hasVal := obj["value"]
+	_, hasRef := obj["ref"]
+	_, hasType := obj["type"]
+	_, hasEnvVar := obj["env_var"]
+	_, hasFromEnv := obj["from_env"]
+	return hasVal || (hasRef && hasType) || (hasEnvVar && hasFromEnv)
 }

@@ -918,17 +918,6 @@ func HookScriptRenderDrift(conn Connector, opts SetupOpts) (string, error) {
 	return hookScriptRenderDrift(conn, opts, nil)
 }
 
-// HookScriptRenderDriftWithMetadata also checks the file protection expected
-// by a caller that owns the installed runtime. The standalone Unix guardian
-// supplies this check; other profiles retain HookScriptRenderDrift's byte
-// comparison.
-func HookScriptRenderDriftWithMetadata(
-	conn Connector, opts SetupOpts,
-	check func(string, os.FileMode) (bool, error),
-) (string, error) {
-	return hookScriptRenderDrift(conn, opts, check)
-}
-
 func hookScriptRenderDrift(
 	conn Connector, opts SetupOpts,
 	check func(string, os.FileMode) (bool, error),
@@ -947,11 +936,10 @@ type HookRuntimeFileDrift struct {
 	Err  error
 }
 
-// HookScriptRenderDrifts is HookScriptRenderDriftWithMetadata for a caller
-// that must know every file that drifted, not the first: the guardian counts a
-// restore per file, and a pass that puts one script back while another stays
-// broken has restored the one (GAP-0754). The first entry is the file
-// HookScriptRenderDriftWithMetadata returns.
+// HookScriptRenderDrifts reports every hook runtime file that drifted or
+// carries wrong protection, not only the first: the guardian counts a restore
+// per file, and a pass that puts one script back while another stays broken
+// has restored the one (GAP-0754).
 func HookScriptRenderDrifts(
 	conn Connector, opts SetupOpts,
 	check func(string, os.FileMode) (bool, error),

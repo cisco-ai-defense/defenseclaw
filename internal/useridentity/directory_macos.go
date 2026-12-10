@@ -4,7 +4,7 @@
 package useridentity
 
 import (
-	"regexp"
+	"github.com/defenseclaw/defenseclaw/internal/lazyregexp"
 	"strconv"
 	"strings"
 	"time"
@@ -166,7 +166,7 @@ func MacOSGeneratedUIDs(output string) []string {
 
 // macOSDomainSID is a domain account SID: S-1-5-21, three sub-authorities
 // and the RID, in decimal.
-var macOSDomainSID = regexp.MustCompile(`^S-1-5-21-[0-9]{1,10}-[0-9]{1,10}-[0-9]{1,10}-[0-9]{1,10}$`)
+var macOSDomainSID = lazyregexp.New(`^S-1-5-21-[0-9]{1,10}-[0-9]{1,10}-[0-9]{1,10}-[0-9]{1,10}$`)
 
 // MacOSDirectorySID is the SMBSID (the account's objectSid) of a
 // `dscl <Active Directory node> -read /Users/<name> UniqueID SMBSID`, and
