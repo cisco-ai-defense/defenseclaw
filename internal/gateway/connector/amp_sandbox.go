@@ -31,10 +31,6 @@ var ampSandboxStartupEnv = map[string]string{
 	"AMP_SKIP_UPDATE_CHECK": "1",
 }
 
-func init() {
-	registerHookOnlySandboxRenderer("amp", renderAmpSandboxArtifacts)
-}
-
 // renderAmpSandboxArtifacts renders the Amp overlay: the sandbox bridge
 // plugin, owned by the sandbox user.
 func renderAmpSandboxArtifacts(c *hookOnlyConnector, rt resolvedSandboxTarget) (SandboxArtifacts, error) {

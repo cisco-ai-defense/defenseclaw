@@ -14,6 +14,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"github.com/defenseclaw/defenseclaw/internal/connectorsurface"
 	"io"
 	"strconv"
 	"strings"
@@ -29,7 +30,7 @@ var hookSidecarJSONFields = [...]string{"version", "gateway_addr", "fail_modes",
 
 // HookSidecarMaxBytes bounds a hooks/.hookcfg document. Setup writes a few
 // hundred bytes; a larger file is malformed state.
-const HookSidecarMaxBytes = 64 << 10
+const HookSidecarMaxBytes = connectorsurface.HookSidecarMaxBytes
 
 // hookSidecarMaxDepth bounds the nesting of a JSON sidecar. Setup writes two
 // levels; a deeper document is malformed state.

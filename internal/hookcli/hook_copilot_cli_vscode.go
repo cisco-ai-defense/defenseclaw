@@ -21,7 +21,7 @@ import (
 	"golang.org/x/mod/semver"
 
 	"github.com/defenseclaw/defenseclaw/internal/agentprocess"
-	"github.com/defenseclaw/defenseclaw/internal/gateway/connector"
+	"github.com/defenseclaw/defenseclaw/internal/connectorsurface"
 )
 
 // hookCopilotCLIMachinePolicyInForce is replaceable in tests.
@@ -73,7 +73,7 @@ var (
 // each event twice. Any doubt about the engine or its version evaluates.
 func copilotCLIRunsVSCodeLocalHook(connectorName, surface string, enterpriseManaged bool) bool {
 	if !enterpriseManaged || strings.ToLower(strings.TrimSpace(connectorName)) != "copilot" ||
-		strings.TrimSpace(surface) != connector.CopilotHookSurfaceVSCodeLocal {
+		strings.TrimSpace(surface) != connectorsurface.CopilotHookSurfaceVSCodeLocal {
 		return false
 	}
 	if !copilotCLIEngineRunsMachinePolicy(hookCopilotRunningEngine()) {

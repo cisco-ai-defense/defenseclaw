@@ -28,18 +28,38 @@ const EmptyRulePackFilesDigest = "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e
 // the loader the gateway itself uses.
 type RulePackValidator func(dir string) (digest, posture string, err error)
 
-var customRulePackValidator RulePackValidator
+var (
+	customRulePackValidator         RulePackValidator
+	fallbackCustomRulePackValidator RulePackValidator
+)
 
 // RegisterCustomRulePackValidator supplies the rule loader's validator. A
-// binary without it checks an entry's path and pin shape only, and keeps a
+// binary without it falls back to RegisterFallbackCustomRulePackValidator if
+// registered, else checks an entry's path and pin shape only and keeps a
 // standalone pinned selection strict (HookPolicyTierForConnector).
 func RegisterCustomRulePackValidator(validate RulePackValidator) {
 	customRulePackValidator = validate
 }
 
-// CustomRulePackValidatorRegistered reports whether this binary links the
-// rule loader validator; the slim hook binary tests that it does.
-func CustomRulePackValidatorRegistered() bool { return customRulePackValidator != nil }
+// RegisterFallbackCustomRulePackValidator supplies a lightweight custom rule
+// pack validator (internal/rulepackcheck) used by slim binaries such as
+// defenseclaw-hook that do not link internal/guardrail (CEL/ANTLR/protobuf).
+// Whenever RegisterCustomRulePackValidator is registered (e.g. by
+// internal/guardrail in the gateway/CLI), it takes precedence.
+func RegisterFallbackCustomRulePackValidator(validate RulePackValidator) {
+	fallbackCustomRulePackValidator = validate
+}
+
+func activeCustomRulePackValidator() RulePackValidator {
+	if customRulePackValidator != nil {
+		return customRulePackValidator
+	}
+	return fallbackCustomRulePackValidator
+}
+
+// CustomRulePackValidatorRegistered reports whether this binary links a
+// custom rule pack validator; the slim hook binary tests that it does.
+func CustomRulePackValidatorRegistered() bool { return activeCustomRulePackValidator() != nil }
 
 // StalePinError is the config error of a custom_packs entry whose folder is a
 // valid rule pack but whose files no longer hash to the pin of the entry. It
@@ -108,10 +128,11 @@ func checkCustomRulePack(name string, pack CustomRulePack, dir string) customRul
 		out.err = fmt.Errorf("%s.path cannot be read: %w", key, err)
 		return out
 	}
-	if customRulePackValidator == nil {
+	validate := activeCustomRulePackValidator()
+	if validate == nil {
 		return out
 	}
-	digest, posture, err := customRulePackValidator(dir)
+	digest, posture, err := validate(dir)
 	if err != nil {
 		out.err = fmt.Errorf("%s.path %q is not a valid rule pack: %w", key, dir, err)
 		return out

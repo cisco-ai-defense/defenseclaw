@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"github.com/defenseclaw/defenseclaw/cmd/internal/hookpriority"
-	"github.com/defenseclaw/defenseclaw/internal/gateway/connector"
+	"github.com/defenseclaw/defenseclaw/internal/connectorsurface"
 )
 
 // gcCyclesBeforeMain is the number of collections that ran while this
@@ -40,7 +40,7 @@ func TestHookPackageInitRunsAlmostNoCollections(t *testing.T) {
 // The priority package spells the launcher-guard subcommand out because it
 // initializes before the connector package; the two must agree.
 func TestHookPriorityKnowsTheLauncherGuardSubcommand(t *testing.T) {
-	if hookpriority.LauncherGuardSubcommand != connector.ClaudeCodeLauncherGuardSubcommand {
-		t.Fatalf("hookpriority launcher guard %q, connector %q", hookpriority.LauncherGuardSubcommand, connector.ClaudeCodeLauncherGuardSubcommand)
+	if hookpriority.LauncherGuardSubcommand != connectorsurface.ClaudeCodeLauncherGuardSubcommand {
+		t.Fatalf("hookpriority launcher guard %q, connector %q", hookpriority.LauncherGuardSubcommand, connectorsurface.ClaudeCodeLauncherGuardSubcommand)
 	}
 }

@@ -1017,6 +1017,7 @@ func KnownHookContracts(connectorName string) []HookContract {
 }
 
 func hookContractsForOS(connectorName, goos string) []HookContract {
+	ensureBuiltinHookContractsAID()
 	name := normalizeConnectorName(connectorName)
 	contracts := builtinHookContracts[name]
 	out := make([]HookContract, len(contracts))

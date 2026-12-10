@@ -25,6 +25,7 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/agentprocess"
 	"github.com/defenseclaw/defenseclaw/internal/config"
+	"github.com/defenseclaw/defenseclaw/internal/connectorsurface"
 	"github.com/defenseclaw/defenseclaw/internal/enterprisepolicy"
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector"
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector/hookexec"
@@ -124,7 +125,7 @@ func ApplyEnterpriseForeignHookGuard(opts *hookexec.Options) {
 	// Every hook call names its surface so the gateway can refuse an
 	// unverified app or extension under unverified_versions: refuse, next
 	// to the same user's enrolled CLI.
-	opts.AgentSurface = connector.ClassifyAgentSurface(name, hookAgentExecutable(), os.Getenv)
+	opts.AgentSurface = connectorsurface.ClassifyAgentSurface(name, hookAgentExecutable(), os.Getenv)
 	policy, ok := summary.Connectors[name]
 	if !ok || !policy.Guard {
 		return

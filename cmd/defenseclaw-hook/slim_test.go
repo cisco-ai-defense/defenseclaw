@@ -39,7 +39,15 @@ var slimHookForbidden = []string{
 	"github.com/defenseclaw/defenseclaw/internal/gateway/",
 	"github.com/defenseclaw/defenseclaw/internal/sandbox",
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/",
+	"github.com/defenseclaw/defenseclaw/internal/guardrail",
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/",
+	"github.com/defenseclaw/defenseclaw/internal/scanner",
+	"github.com/defenseclaw/defenseclaw/internal/scanner/",
+	"github.com/google/cel-go/",
+	"github.com/antlr4-go/",
+	"google.golang.org/protobuf/",
+	"cel.dev/expr",
+	"cel.dev/expr/",
 	"github.com/defenseclaw/defenseclaw/internal/telemetry",
 	"github.com/defenseclaw/defenseclaw/internal/telemetry/",
 	"go.opentelemetry.io/otel/sdk",
@@ -86,10 +94,8 @@ var slimHookAllowed = []string{
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector",
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/packs",
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/egress",
-	// The rule loader verdict on a custom pack (GAP-0603) and what it uses.
+	// Bounded regex/walk helpers used by effects/actionfacts/hookpaths.
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/bounded",
-	"github.com/defenseclaw/defenseclaw/internal/guardrail/semantic",
-	"github.com/defenseclaw/defenseclaw/internal/guardrail/semanticpb",
 	// The tier column of a pack (tiers.yaml, DET111 D1): the rule loader
 	// parses and checks it with the decide table (internal/guardrail
 	// compose.go and rulepack.go; the outage fail mode reads its column).
@@ -110,13 +116,11 @@ var slimHookAllowed = []string{
 // TestOutageModeGoldenMatchesTheFullCLIHook passing.
 var slimHookKnownHeavy = []string{
 	"github.com/defenseclaw/defenseclaw/internal/config",
-	"github.com/defenseclaw/defenseclaw/internal/guardrail",
-	"github.com/google/cel-go/cel",
 }
 
 // slimHookMaxPackages bounds the package count per OS: 478 to 502 when W1
 // landed, against 1213 to 1237 for the full-CLI main.
-const slimHookMaxPackages = 540
+const slimHookMaxPackages = 410
 
 // goToolOrSkip is the go tool for a go list of this package, or a skip
 // where there is none: no go on PATH, or no module source around the test
@@ -337,7 +341,7 @@ func TestEveryIDEInventoryProgramLinksTheSQLiteDriver(t *testing.T) {
 // embedded the telemetry tables it grew. The 1.0.11 hook does not link them
 // (GAP-1829): with #1485 merged it measures 42,870,784 bytes on Windows,
 // 38,359,202 on Linux and 35,959,906 on darwin/arm64, so 44 MiB stays.
-const slimHookMaxBytes = 44 << 20
+const slimHookMaxBytes = 36 << 20
 
 func TestSlimHookSizeBudget(t *testing.T) {
 	if testing.Short() {
@@ -574,6 +578,97 @@ func TestSlimHookForbiddenEntryWinsOverABroaderAllow(t *testing.T) {
 	} {
 		if got := slimHookForbiddenEntry(dep) != ""; got != want {
 			t.Errorf("slimHookForbiddenEntry(%s) forbidden = %v, want %v", dep, got, want)
+		}
+	}
+}
+
+// TestSlimHookDependencyBoundary locks out regressions that pull
+// internal/guardrail (CEL, ANTLR4, protobuf, scanner) or heavy
+// internal/gateway/connector setup/embed symbols back into defenseclaw-hook.
+func TestSlimHookDependencyBoundary(t *testing.T) {
+	gotool := goToolOrSkip(t)
+
+	// 1. cmd/defenseclaw-hook must not directly import internal/gateway/connector.
+	for _, goos := range []string{"linux", "darwin", "windows"} {
+		cmd := exec.Command(gotool, "list", "-f", `{{join .Imports " "}}`, ".")
+		cmd.Env = append(os.Environ(), "GOOS="+goos, "CGO_ENABLED=0")
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("%s go list imports: %v", goos, err)
+		}
+		for _, imp := range strings.Fields(string(out)) {
+			if imp == linkTestModule+"/internal/gateway/connector" {
+				t.Errorf("%s: cmd/defenseclaw-hook directly imports %s; use internal/connectorsurface instead", goos, imp)
+			}
+		}
+	}
+
+	// 2. cmd/defenseclaw-hook must not transitively import CEL, ANTLR4,
+	// protobuf, internal/guardrail, semantic/semanticpb, or internal/scanner.
+	forbiddenPrefixes := []string{
+		"github.com/google/cel-go/",
+		"github.com/antlr4-go/",
+		"google.golang.org/protobuf/",
+		"cel.dev/expr",
+		linkTestModule + "/internal/guardrail/semantic",
+		linkTestModule + "/internal/scanner",
+	}
+	for _, goos := range []string{"linux", "darwin", "windows"} {
+		cmd := exec.Command(gotool, "list", "-deps", ".")
+		cmd.Env = append(os.Environ(), "GOOS="+goos, "CGO_ENABLED=0")
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("%s go list -deps: %v", goos, err)
+		}
+		for _, dep := range strings.Fields(string(out)) {
+			if dep == linkTestModule+"/internal/guardrail" {
+				t.Errorf("%s: defenseclaw-hook transitively imports %s", goos, dep)
+			}
+			for _, prefix := range forbiddenPrefixes {
+				if dep == prefix || strings.HasPrefix(dep, prefix) {
+					t.Errorf("%s: defenseclaw-hook transitively imports forbidden %s", goos, dep)
+				}
+			}
+		}
+	}
+
+	// 3. Built defenseclaw-hook must not link connector registries, Setup/Teardown,
+	// or embedded hook/shim/openclaw template filesystems.
+	if testing.Short() {
+		return
+	}
+	out := filepath.Join(t.TempDir(), "defenseclaw-hook")
+	build := exec.Command(gotool, "build", "-trimpath", "-buildvcs=false", "-o", out, ".")
+	build.Env = append(os.Environ(), "GOOS=linux", "GOARCH=amd64", "CGO_ENABLED=0")
+	if output, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("go build: %v\n%s", err, output)
+	}
+	symbols, err := exec.Command(gotool, "tool", "nm", out).Output()
+	if err != nil {
+		t.Fatalf("go tool nm: %v", err)
+	}
+	const connPrefix = linkTestModule + "/internal/gateway/connector."
+	forbiddenSyms := []string{
+		connPrefix + "NewDefaultRegistry",
+		connPrefix + "newBuiltinConnectors",
+		connPrefix + "hookFS",
+		connPrefix + "shimFS",
+		connPrefix + "openClawExtensionFS",
+	}
+	for _, line := range strings.Split(string(symbols), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 0 {
+			continue
+		}
+		name := fields[len(fields)-1]
+		for _, bad := range forbiddenSyms {
+			if name == bad {
+				t.Errorf("defenseclaw-hook links heavy connector symbol %s", name)
+			}
+		}
+		if strings.HasPrefix(name, connPrefix+"(*") &&
+			(strings.HasSuffix(name, ").Setup") || strings.HasSuffix(name, ").Teardown")) {
+			t.Errorf("defenseclaw-hook links connector lifecycle method %s", name)
 		}
 	}
 }

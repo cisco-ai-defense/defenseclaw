@@ -17,6 +17,7 @@
 package connector
 
 import (
+	"github.com/defenseclaw/defenseclaw/internal/connectorsurface"
 	"strings"
 
 	"github.com/defenseclaw/defenseclaw/internal/copilotargs"
@@ -45,7 +46,7 @@ import (
 
 // CopilotHookSurfaceVSCodeLocal is the --hook-surface value of a hook command
 // registered for the VS Code Local harness.
-const CopilotHookSurfaceVSCodeLocal = copilotargs.SurfaceVSCodeLocal
+const CopilotHookSurfaceVSCodeLocal = connectorsurface.CopilotHookSurfaceVSCodeLocal
 
 // CopilotVSCodeLocalContractID names the VS Code Local dialect. It is a
 // dialect contract, selected only by the hook command's surface marker:

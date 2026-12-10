@@ -102,6 +102,7 @@ func TestSandboxArtifactsTamperTiers(t *testing.T) {
 // TestRegisterHookOnlySandboxRendererRefusesDuplicates keeps each
 // <name>_sandbox.go the only renderer of its connector.
 func TestRegisterHookOnlySandboxRendererRefusesDuplicates(t *testing.T) {
+	ensureHookOnlySandboxRenderers()
 	for _, name := range []string{"amp", "copilot", "cursor", "devin", "opencode"} {
 		if _, ok := hookOnlySandboxRenderers[name]; !ok {
 			t.Fatalf("%s has no registered sandbox renderer", name)

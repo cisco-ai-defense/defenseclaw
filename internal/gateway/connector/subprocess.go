@@ -22,6 +22,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/defenseclaw/defenseclaw/internal/connectorsurface"
 	"io"
 	"io/fs"
 	"os"
@@ -217,7 +218,7 @@ const secureClientHookFailMode = "open"
 // need it as well as the profile the caller resolved, so a process-level
 // profile alone never opens a hook (main-sync review finding 5). The
 // package default fails closed until the host classifier is linked.
-var SecureClientDeploymentVerified = func() bool { return false }
+var SecureClientDeploymentVerified = func() bool { return connectorsurface.SecureClientDeploymentVerified() }
 
 // windowsHookAdapterTimeoutMS matches the existing 10-second connector request
 // budget for adapters that do not have a larger documented host contract.
