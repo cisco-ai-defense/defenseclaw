@@ -2,12 +2,14 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import json
+import os
 import re
 import sys
 from pathlib import Path
 
 import pytest
 import yaml
+from filelock import FileLock
 
 import scripts.go_test_shards as go_test_shards
 from scripts.go_test_shards import (
@@ -77,22 +79,37 @@ def test_go_race_shard_uses_race_build_files() -> None:
     assert "gap0515_race_off_test.go" not in built
 
 
+def _uses_go_from_go_mod(steps: list[dict], shared_setup_go: dict) -> bool:
+    for step in steps:
+        uses = str(step.get("uses", ""))
+        params = step.get("with") or {}
+        if uses.startswith("actions/setup-go@") and params.get("go-version-file") == "go.mod":
+            return True
+        if uses == "./.github/actions/setup-go":
+            default_file = ((shared_setup_go.get("inputs") or {}).get("go-version-file") or {}).get("default")
+            if params.get("go-version-file", default_file) == "go.mod":
+                return True
+    return False
+
+
 def test_hosted_gateway_plans_use_the_built_file_set() -> None:
     root = Path(__file__).resolve().parents[2]
+    shared_setup_go = yaml.safe_load((root / ".github/actions/setup-go/action.yml").read_text(encoding="utf-8"))
+    assert any(
+        str(step.get("uses", "")).startswith("actions/setup-go@")
+        and (step.get("with") or {}).get("go-version-file") == "${{ inputs.go-version-file }}"
+        for step in (shared_setup_go.get("runs") or {}).get("steps") or []
+    ), "./.github/actions/setup-go must forward go-version-file to actions/setup-go"
     workflow = yaml.safe_load((root / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
     python_steps = workflow["jobs"]["python-test"]["steps"]
-    assert any(
-        step.get("uses", "").startswith("actions/setup-go@")
-        and step.get("with", {}).get("go-version-file") == "go.mod"
-        for step in python_steps
-    ), "Python shard planner tests need the Go toolchain from go.mod"
+    assert _uses_go_from_go_mod(python_steps, shared_setup_go), (
+        "Python shard planner tests need the Go toolchain from go.mod"
+    )
     windows_workflow = yaml.safe_load((root / ".github/workflows/windows-native.yml").read_text(encoding="utf-8"))
     windows_python_steps = windows_workflow["jobs"]["windows-python"]["steps"]
-    assert any(
-        step.get("uses", "").startswith("actions/setup-go@")
-        and step.get("with", {}).get("go-version-file") == "go.mod"
-        for step in windows_python_steps
-    ), "Windows Python shard planner tests need the Go toolchain from go.mod"
+    assert _uses_go_from_go_mod(windows_python_steps, shared_setup_go), (
+        "Windows Python shard planner tests need the Go toolchain from go.mod"
+    )
     for job_name, expected in (
         ("go-test-gateway", "--built-files --race-build"),
         ("go-test-gateway-coverage", "--built-files"),
@@ -394,19 +411,51 @@ def test_connector_matrix_parts_balance_on_the_times_of_the_matrix_run() -> None
 def _gateway_shard_count(root: Path) -> int:
     """The GO_TEST_SHARDS of the Go Gateway Test job, checked against its matrix."""
     job = yaml.safe_load((root / ".github/workflows/ci.yml").read_text(encoding="utf-8"))["jobs"]["go-test-gateway"]
-    shards = int(next(step["env"]["GO_TEST_SHARDS"] for step in job["steps"] if "GO_TEST_SHARDS" in step.get("env", {})))
+    shards = int(
+        next(step["env"]["GO_TEST_SHARDS"] for step in job["steps"] if "GO_TEST_SHARDS" in step.get("env", {}))
+    )
     assert job["strategy"]["matrix"]["shard"] == list(range(shards))
     return shards
 
 
 def _gateway_job_shard_count(root: Path, job_name: str) -> int:
     job = yaml.safe_load((root / ".github/workflows/ci.yml").read_text(encoding="utf-8"))["jobs"][job_name]
-    shards = int(next(step["env"]["GO_TEST_SHARDS"] for step in job["steps"] if "GO_TEST_SHARDS" in step.get("env", {})))
+    shards = int(
+        next(step["env"]["GO_TEST_SHARDS"] for step in job["steps"] if "GO_TEST_SHARDS" in step.get("env", {}))
+    )
     assert job["strategy"]["matrix"]["shard"] == list(range(shards))
     return shards
 
 
-def test_linux_gateway_shards_keep_ordinary_tests_covered() -> None:
+def _shared_gateway_built_files(
+    tmp_path_factory: pytest.TempPathFactory,
+    package: Path,
+    *,
+    race: bool,
+) -> list[tuple[Path, tuple[str, ...]]]:
+    """Share one `go list` per (race, GOOS, GOARCH) across xdist workers in this run."""
+    discovered = discover_test_files(package)
+    base = tmp_path_factory.getbasetemp()
+    if os.environ.get("PYTEST_XDIST_WORKER"):
+        base = base.parent
+    cache_dir = base / "shared-go-test-shards-built-files"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    goos = os.environ.get("GOOS", "") or "host"
+    goarch = os.environ.get("GOARCH", "") or "host"
+    key = f"gateway-race-{int(race)}-{goos}-{goarch}"
+    cache_file = cache_dir / f"{key}.json"
+    with FileLock(str(cache_dir / f".{key}.lock")):
+        if cache_file.is_file():
+            built_names = set(json.loads(cache_file.read_text(encoding="utf-8")))
+        else:
+            built_names = {path.name for path, _ in built_test_files(discovered, package, race=race)}
+            tmp = cache_dir / f"{key}.{os.getpid()}.tmp"
+            tmp.write_text(json.dumps(sorted(built_names)), encoding="utf-8")
+            tmp.replace(cache_file)
+    return [(path, names) for path, names in discovered if path.name in built_names]
+
+
+def test_linux_gateway_shards_keep_ordinary_tests_covered(tmp_path_factory: pytest.TempPathFactory) -> None:
     root = Path(__file__).resolve().parents[2]
     race_seconds = json.loads((root / "scripts/test-timings/go-linux.json").read_text(encoding="utf-8"))["tests"][
         "internal/gateway"
@@ -419,7 +468,7 @@ def test_linux_gateway_shards_keep_ordinary_tests_covered() -> None:
         "internal/gateway",
     )
     package = root / "internal/gateway"
-    all_race = built_test_files(discover_test_files(package), package, race=True)
+    all_race = _shared_gateway_built_files(tmp_path_factory, package, race=True)
     conc_files = go_test_shards.filter_concurrency_tier(all_race, "concurrent")
     stateless_files = go_test_shards.filter_concurrency_tier(all_race, "stateless")
     conc_shards = partition_test_files(conc_files, _gateway_shard_count(root), race_seconds)
@@ -432,7 +481,7 @@ def test_linux_gateway_shards_keep_ordinary_tests_covered() -> None:
     assert sum("TestAgentHookDispatch_BlockFiresOnBlock" in shard for shard in conc_shards) == 1
 
 
-def test_linux_gateway_shard_timeouts_fit_the_job() -> None:
+def test_linux_gateway_shard_timeouts_fit_the_job(tmp_path_factory: pytest.TempPathFactory) -> None:
     root = Path(__file__).resolve().parents[2]
     seconds = json.loads((root / "scripts/test-timings/go-linux.json").read_text(encoding="utf-8"))["tests"][
         "internal/gateway"
@@ -451,12 +500,16 @@ def test_linux_gateway_shard_timeouts_fit_the_job() -> None:
     ):
         assert seconds[name] > 30, name
     package = root / "internal/gateway"
-    all_race = built_test_files(discover_test_files(package), package, race=True)
-    all_plain = built_test_files(discover_test_files(package), package, race=False)
+    all_race = _shared_gateway_built_files(tmp_path_factory, package, race=True)
+    all_plain = _shared_gateway_built_files(tmp_path_factory, package, race=False)
     checks = [
         ("go-test-gateway", go_test_shards.filter_concurrency_tier(all_race, "concurrent"), seconds),
         ("go-test-gateway-stateless", go_test_shards.filter_concurrency_tier(all_plain, "stateless"), plain_seconds),
-        ("go-test-gateway-stateless-nightly-race", go_test_shards.filter_concurrency_tier(all_race, "stateless"), seconds),
+        (
+            "go-test-gateway-stateless-nightly-race",
+            go_test_shards.filter_concurrency_tier(all_race, "stateless"),
+            seconds,
+        ),
     ]
     for job_name, tier_files, tier_seconds in checks:
         weigh = go_test_shards.test_weigher(tier_seconds)
@@ -472,12 +525,16 @@ def _gateway_coverage_shard_count(root: Path) -> int:
     job = yaml.safe_load((root / ".github/workflows/ci.yml").read_text(encoding="utf-8"))["jobs"][
         "go-test-gateway-coverage"
     ]
-    shards = int(next(step["env"]["GO_TEST_SHARDS"] for step in job["steps"] if "GO_TEST_SHARDS" in step.get("env", {})))
+    shards = int(
+        next(step["env"]["GO_TEST_SHARDS"] for step in job["steps"] if "GO_TEST_SHARDS" in step.get("env", {}))
+    )
     assert job["strategy"]["matrix"]["shard"] == list(range(shards))
     return shards
 
 
-def test_linux_gateway_coverage_shards_cover_every_test_inside_the_job() -> None:
+def test_linux_gateway_coverage_shards_cover_every_test_inside_the_job(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> None:
     # The coverage shards plan on the plain -covermode=atomic times
     # (go-linux-cover.json): every gateway test in exactly one shard, and no
     # shard at the cap.
@@ -486,7 +543,7 @@ def test_linux_gateway_coverage_shards_cover_every_test_inside_the_job() -> None
         "internal/gateway"
     ]
     package = root / "internal/gateway"
-    files = built_test_files(discover_test_files(package), package)
+    files = _shared_gateway_built_files(tmp_path_factory, package, race=False)
     shards = partition_test_files(files, _gateway_coverage_shard_count(root), seconds)
     names = [name for _, file_names in files for name in file_names]
     assert check_exact_cover(shards, names) == []

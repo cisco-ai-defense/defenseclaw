@@ -44,10 +44,7 @@ CLI = ROOT / "cli"
 INSTALL_PS1 = ROOT / "scripts" / "install.ps1"
 WAITING = "INFO Waiting for the DefenseClaw command that started this installer to exit"
 
-pytestmark = [
-    pytest.mark.skipif(os.name != "nt", reason="native Windows processes required"),
-    pytest.mark.allow_subprocess,
-]
+_WINDOWS_NATIVE = pytest.mark.skipif(os.name != "nt", reason="native Windows processes required")
 
 # Runs from the test venv: the real shim starts the installer as
 # `defenseclaw upgrade` does (its own console, a hidden recovery watcher).
@@ -152,18 +149,54 @@ catch {{ Add-Content -LiteralPath $Result -Value "REFUSED $($_.Exception.Message
     )
 
 
-def _outcome(result: Path, timeout: float) -> list[str]:
+def _outcome(result: Path, timeout: float, *, poll_interval: float = 0.5) -> list[str]:
     deadline = time.monotonic() + timeout
+    last_error: OSError | None = None
     while time.monotonic() < deadline:
         if result.is_file():
-            lines = result.read_text(encoding="utf-8-sig", errors="replace").splitlines()
-            if any(line == "FREE" or line.startswith("REFUSED ") for line in lines):
-                return lines
-        time.sleep(0.5)
-    found = result.read_text(encoding="utf-8-sig", errors="replace") if result.is_file() else ""
+            try:
+                lines = result.read_text(encoding="utf-8-sig", errors="replace").splitlines()
+            except PermissionError as exc:
+                # PowerShell's Add-Content holds a brief exclusive write handle on Windows.
+                last_error = exc
+            else:
+                last_error = None
+                if any(line == "FREE" or line.startswith("REFUSED ") for line in lines):
+                    return lines
+        time.sleep(poll_interval)
+    if result.is_file():
+        try:
+            found = result.read_text(encoding="utf-8-sig", errors="replace")
+        except OSError as exc:
+            found = f"<unreadable: {exc}>"
+    else:
+        found = f"<unreadable: {last_error}>" if last_error is not None else ""
     raise AssertionError(f"the installer recorded no outcome in {timeout} s: {found}")
 
 
+def test_outcome_retries_transient_windows_sharing_permission_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    result = tmp_path / "result.txt"
+    result.write_text("INFO Waiting\nFREE\n", encoding="utf-8-sig")
+    real_read_text = Path.read_text
+    calls = 0
+
+    def flaky_read_text(self: Path, *args: object, **kwargs: object) -> str:
+        nonlocal calls
+        if self == result:
+            calls += 1
+            if calls == 1:
+                raise PermissionError(13, "Permission denied", str(self))
+        return real_read_text(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", flaky_read_text)
+    assert _outcome(result, 5.0, poll_interval=0.0) == ["INFO Waiting", "FREE"]
+    assert calls == 2
+
+
+@_WINDOWS_NATIVE
+@pytest.mark.allow_subprocess
 @pytest.mark.parametrize("other_holder", [False, True], ids=["cli-only", "another-program-holds-the-venv"])
 def test_upgrade_cli_hands_off_so_the_installer_does_not_wait_on_it(tmp_path: Path, other_holder: bool) -> None:
     venv = tmp_path / "data" / ".venv"
@@ -194,10 +227,18 @@ def test_upgrade_cli_hands_off_so_the_installer_does_not_wait_on_it(tmp_path: Pa
                 stderr=subprocess.DEVNULL,
             )
             holder_pids.append(holder.pid)
+            pid_text = ""
             deadline = time.monotonic() + 60
-            while not (pidfile.is_file() and pidfile.read_text()) and time.monotonic() < deadline:
-                time.sleep(0.2)
-            holder_pids.append(int(pidfile.read_text()))
+            while not pid_text and time.monotonic() < deadline:
+                if pidfile.is_file():
+                    try:
+                        pid_text = pidfile.read_text().strip()
+                    except PermissionError:
+                        pid_text = ""
+                if not pid_text:
+                    time.sleep(0.2)
+            assert pid_text, "holder process did not write its pidfile"
+            holder_pids.append(int(pid_text))
         started = time.monotonic()
         driver = subprocess.run(
             [str(python), "-c", DRIVER, str(installer), str(workdir)],
@@ -231,6 +272,8 @@ def test_upgrade_cli_hands_off_so_the_installer_does_not_wait_on_it(tmp_path: Pa
         assert outcome == "FREE", lines
 
 
+@_WINDOWS_NATIVE
+@pytest.mark.allow_subprocess
 @pytest.mark.parametrize("creation_matches", [True, False], ids=["the-caller", "pid-with-another-creation-time"])
 def test_installer_waits_only_for_the_caller_it_was_handed(tmp_path: Path, creation_matches: bool) -> None:
     kernel32 = _kernel32()

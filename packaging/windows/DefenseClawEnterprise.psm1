@@ -9050,6 +9050,33 @@ function Initialize-DefenseClawTransactionManagedRoot {
     return $true
 }
 
+function Wait-DefenseClawLifecycleLockPurgeDrain {
+    # A concurrent purge that holds lifecycle.lock with FILE_FLAG_DELETE_ON_CLOSE
+    # transitions the file through STATUS_DELETE_PENDING (Win32 ERROR_ACCESS_DENIED,
+    # "Access is denied") while its handle closes before the directory entry
+    # vanishes (GAP-1076). Poll briefly within Deadline so a delete-pending lock
+    # finishes disappearing and can be recreated, while a persistent permission
+    # denial on an existing file is never masked.
+    param(
+        [Parameter(Mandatory)][string]$Path,
+        [Parameter(Mandatory)][DateTime]$Deadline
+    )
+    if (-not (Microsoft.PowerShell.Management\Test-Path -LiteralPath $Path)) {
+        return $true
+    }
+    $drainUntil = [DateTime]::UtcNow.AddSeconds(1)
+    if ($Deadline -lt $drainUntil) {
+        $drainUntil = $Deadline
+    }
+    while ([DateTime]::UtcNow -lt $drainUntil) {
+        Microsoft.PowerShell.Utility\Start-Sleep -Milliseconds 50
+        if (-not (Microsoft.PowerShell.Management\Test-Path -LiteralPath $Path)) {
+            return $true
+        }
+    }
+    return (-not (Microsoft.PowerShell.Management\Test-Path -LiteralPath $Path))
+}
+
 function Enter-DefenseClawLifecycleLock {
     param(
         [Parameter(Mandatory)][hashtable]$Layout,
@@ -9059,138 +9086,161 @@ function Enter-DefenseClawLifecycleLock {
         -Path $Layout.LifecycleLockPath `
         -Root $Layout.LifecycleLockDirectory `
         -Label 'lifecycle lock file'
-    if (-not (Microsoft.PowerShell.Management\Test-Path `
-            -LiteralPath ([string]$Layout.LifecycleLockDirectory) `
-            -PathType Container)) {
-        # A purge that finished while this run started removes the lock and
-        # its empty folder; create the folder again as every run does.
-        Initialize-DefenseClawManagedRoot `
-            -Path $Layout.LifecycleLockDirectory `
-            -Label 'lifecycle lock directory' `
-            -RequiredBase $script:ProgramData
-    }
-    if (-not (Microsoft.PowerShell.Management\Test-Path -LiteralPath $path)) {
-        $createdHere = $false
-        try {
-            $created = [IO.File]::Open(
-                $path,
-                [IO.FileMode]::CreateNew,
-                [IO.FileAccess]::ReadWrite,
-                [IO.FileShare]::None
-            )
-            $created.Dispose()
-            $createdHere = $true
+    $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+    try {
+        if (-not (Microsoft.PowerShell.Management\Test-Path `
+                -LiteralPath ([string]$Layout.LifecycleLockDirectory) `
+                -PathType Container)) {
+            # A purge that finished while this run started removes the lock and
+            # its empty folder; create the folder again as every run does.
+            Initialize-DefenseClawManagedRoot `
+                -Path $Layout.LifecycleLockDirectory `
+                -Label 'lifecycle lock directory' `
+                -RequiredBase $script:ProgramData
         }
-        catch [IO.IOException] {
-            # Another run created it first; it is checked below.
-            if (-not (Microsoft.PowerShell.Management\Test-Path `
-                -LiteralPath $path `
-                -PathType Leaf)) {
-                throw
-            }
-        }
-        if ($createdHere) {
-            # Outside the catch above: a failed stamp of the lock this run
-            # created is reported, never mistaken for a lock another run
-            # created (a lock left between creation and this stamp inherits
-            # its folder, rel-1-0-10:GAP-0028).
-            $security = [Security.AccessControl.FileSecurity]::new()
-            $security.SetSecurityDescriptorSddlForm(
-                'O:BAG:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)',
-                [Security.AccessControl.AccessControlSections]::All
-            )
+        if (-not (Microsoft.PowerShell.Management\Test-Path -LiteralPath $path)) {
+            $createdHere = $false
             try {
-                Microsoft.PowerShell.Security\Set-Acl `
-                    -LiteralPath $path `
-                    -AclObject $security
+                $created = [IO.File]::Open(
+                    $path,
+                    [IO.FileMode]::CreateNew,
+                    [IO.FileAccess]::ReadWrite,
+                    [IO.FileShare]::None
+                )
+                $created.Dispose()
+                $createdHere = $true
             }
             catch [IO.IOException] {
-                # Secure Client repairs the lock in its verdict below, as it
-                # did when this stamp sat inside the catch above.
-                if (Test-DefenseClawStandaloneProfile) {
+                # Another run created it first; it is checked below.
+                if (-not (Microsoft.PowerShell.Management\Test-Path `
+                    -LiteralPath $path `
+                    -PathType Leaf)) {
+                    throw
+                }
+            }
+            if ($createdHere) {
+                # Outside the catch above: a failed stamp of the lock this run
+                # created is reported, never mistaken for a lock another run
+                # created (a lock left between creation and this stamp inherits
+                # its folder, rel-1-0-10:GAP-0028).
+                $security = [Security.AccessControl.FileSecurity]::new()
+                $security.SetSecurityDescriptorSddlForm(
+                    'O:BAG:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)',
+                    [Security.AccessControl.AccessControlSections]::All
+                )
+                try {
+                    Microsoft.PowerShell.Security\Set-Acl `
+                        -LiteralPath $path `
+                        -AclObject $security
+                }
+                catch [IO.IOException] {
+                    # Secure Client repairs the lock in its verdict below, as it
+                    # did when this stamp sat inside the catch above.
+                    if (Test-DefenseClawStandaloneProfile) {
+                        throw
+                    }
+                }
+            }
+        }
+        if (-not (Microsoft.PowerShell.Management\Test-Path -LiteralPath $path -PathType Leaf)) {
+            throw "protected lifecycle lock is not a regular file: $path"
+        }
+        Assert-DefenseClawNoReparsePath -Path $path
+        $item = Microsoft.PowerShell.Management\Get-Item -LiteralPath $path -Force
+        if ([int64]$item.Length -ne 0) {
+            throw "protected lifecycle lock has unexpected content: $path"
+        }
+        # A hardening or cleanup script, or a backup restore, can leave the lock
+        # ReadOnly, Hidden or System; the ReadWrite open below would then fail with
+        # access denied that no retry can fix. Clear them on the exact leaf.
+        [void](Clear-DefenseClawRestrictiveFileAttributes -Path $path)
+        $lockWriters = @($script:SystemSID, $script:AdministratorsSID, $script:TrustedInstallerSID)
+        $adminRights = New-DefenseClawRequiredRights -Kind Admin
+        # A lock left between its creation and its stamp, a Programs and Features
+        # uninstall, a restored folder access list or an icacls /reset leaves the
+        # lock inheriting from its folder. The standalone verdict below never
+        # re-stamps a lost protected flag, so every later Setup /ensure ended 1603
+        # until an administrator fixed the lock by hand (rel-1-0-10:GAP-0028).
+        # The lock holds no data (its length is 0, checked above), so when the
+        # inheritance is its only fault (SYSTEM, Administrators or TrustedInstaller
+        # own it, and every entry it carries is one the verdict accepts), the
+        # canonical protected descriptor is written back here. Any other fault (a
+        # foreign owner, a foreign writer, a deny entry) stays refused below, as
+        # the standalone contract wants (GAP-0603 review M1). Secure Client keeps
+        # its re-stamp in the verdict.
+        if (Test-DefenseClawStandaloneProfile) {
+            $lockVerdicts = @(Get-DefenseClawPathAclVerdicts `
+                -Path $path `
+                -AllowedWriterSIDs $lockWriters `
+                -AllowedReaderSIDs $lockWriters `
+                -RequiredRights $adminRights `
+                -AllowedOwnerSIDs $lockWriters `
+                -RejectUntrustedRead)
+            $onlyInheritance = $lockVerdicts.Count -gt 0 -and @(
+                $lockVerdicts | Microsoft.PowerShell.Core\Where-Object {
+                    -not ($_.Kind -eq 'Access' -and $_.Severity -eq 'Inheritance')
+                }).Count -eq 0
+            if ($onlyInheritance) {
+                Write-DefenseClawAclSelfHealAdvisory `
+                    -Path $path `
+                    -Reason 're-stamping the canonical AdminFile ACL of the lifecycle lock after: managed DACL inherits from an ancestor'
+                Write-DefenseClawResilienceEvent -Marker defenseclaw_repair -Fields @{
+                    path   = $path
+                    kind   = 'AdminFile'
+                    reason = 'managed DACL inherits from an ancestor'
+                }
+                try {
+                    Set-DefenseClawPathAcl `
+                        -Path $path `
+                        -Kind AdminFile `
+                        -GatewayServiceSID $script:AdministratorsSID
+                }
+                catch {
+                    # A lock another program holds open is refused by name, as
+                    # every in-place re-stamp is (GAP-0763).
+                    $held = Get-DefenseClawHeldFileRefusal -ErrorRecord $_
+                    if ($null -ne $held) {
+                        throw $held
+                    }
                     throw
                 }
             }
         }
-    }
-    if (-not (Microsoft.PowerShell.Management\Test-Path -LiteralPath $path -PathType Leaf)) {
-        throw "protected lifecycle lock is not a regular file: $path"
-    }
-    Assert-DefenseClawNoReparsePath -Path $path
-    $item = Microsoft.PowerShell.Management\Get-Item -LiteralPath $path -Force
-    if ([int64]$item.Length -ne 0) {
-        throw "protected lifecycle lock has unexpected content: $path"
-    }
-    # A hardening or cleanup script, or a backup restore, can leave the lock
-    # ReadOnly, Hidden or System; the ReadWrite open below would then fail with
-    # access denied that no retry can fix. Clear them on the exact leaf.
-    [void](Clear-DefenseClawRestrictiveFileAttributes -Path $path)
-    $lockWriters = @($script:SystemSID, $script:AdministratorsSID, $script:TrustedInstallerSID)
-    $adminRights = New-DefenseClawRequiredRights -Kind Admin
-    # A lock left between its creation and its stamp, a Programs and Features
-    # uninstall, a restored folder access list or an icacls /reset leaves the
-    # lock inheriting from its folder. The standalone verdict below never
-    # re-stamps a lost protected flag, so every later Setup /ensure ended 1603
-    # until an administrator fixed the lock by hand (rel-1-0-10:GAP-0028).
-    # The lock holds no data (its length is 0, checked above), so when the
-    # inheritance is its only fault (SYSTEM, Administrators or TrustedInstaller
-    # own it, and every entry it carries is one the verdict accepts), the
-    # canonical protected descriptor is written back here. Any other fault (a
-    # foreign owner, a foreign writer, a deny entry) stays refused below, as
-    # the standalone contract wants (GAP-0603 review M1). Secure Client keeps
-    # its re-stamp in the verdict.
-    if (Test-DefenseClawStandaloneProfile) {
-        $lockVerdicts = @(Get-DefenseClawPathAclVerdicts `
+        # The verdict repairs in place what the profile allows: on Secure Client
+        # an inherited, re-owned or extra-entry descriptor; on standalone only
+        # Contract and Rights faults (an inheriting lock is repaired above). The
+        # identity persists, which keeps cross-run serialization intact.
+        Assert-DefenseClawPathAcl `
             -Path $path `
             -AllowedWriterSIDs $lockWriters `
             -AllowedReaderSIDs $lockWriters `
             -RequiredRights $adminRights `
-            -AllowedOwnerSIDs $lockWriters `
-            -RejectUntrustedRead)
-        $onlyInheritance = $lockVerdicts.Count -gt 0 -and @(
-            $lockVerdicts | Microsoft.PowerShell.Core\Where-Object {
-                -not ($_.Kind -eq 'Access' -and $_.Severity -eq 'Inheritance')
-            }).Count -eq 0
-        if ($onlyInheritance) {
-            Write-DefenseClawAclSelfHealAdvisory `
-                -Path $path `
-                -Reason 're-stamping the canonical AdminFile ACL of the lifecycle lock after: managed DACL inherits from an ancestor'
-            Write-DefenseClawResilienceEvent -Marker defenseclaw_repair -Fields @{
-                path   = $path
-                kind   = 'AdminFile'
-                reason = 'managed DACL inherits from an ancestor'
-            }
-            try {
-                Set-DefenseClawPathAcl `
-                    -Path $path `
-                    -Kind AdminFile `
-                    -GatewayServiceSID $script:AdministratorsSID
-            }
-            catch {
-                # A lock another program holds open is refused by name, as
-                # every in-place re-stamp is (GAP-0763).
-                $held = Get-DefenseClawHeldFileRefusal -ErrorRecord $_
-                if ($null -ne $held) {
-                    throw $held
-                }
-                throw
-            }
-        }
+            -RejectUntrustedRead `
+            -SelfHealKind AdminFile `
+            -SelfHealGatewayServiceSID $script:AdministratorsSID
     }
-    # The verdict repairs in place what the profile allows: on Secure Client
-    # an inherited, re-owned or extra-entry descriptor; on standalone only
-    # Contract and Rights faults (an inheriting lock is repaired above). The
-    # identity persists, which keeps cross-run serialization intact.
-    Assert-DefenseClawPathAcl `
-        -Path $path `
-        -AllowedWriterSIDs $lockWriters `
-        -AllowedReaderSIDs $lockWriters `
-        -RequiredRights $adminRights `
-        -RejectUntrustedRead `
-        -SelfHealKind AdminFile `
-        -SelfHealGatewayServiceSID $script:AdministratorsSID
+    catch {
+        # A concurrent purge closing its delete-on-close handle can remove the
+        # lock or place it in STATUS_DELETE_PENDING ("Access is denied") during
+        # the pre-open checks above (GAP-1076). Recreate and verify a fresh lock
+        # only if the old lock actually disappears; any persistent refusal or
+        # untrusted-ACL error is rethrown unchanged.
+        $purged = (-not (Microsoft.PowerShell.Management\Test-Path -LiteralPath $path)) -or (
+            (Test-DefenseClawAccessDeniedError -ErrorRecord $_) -and
+            (Wait-DefenseClawLifecycleLockPurgeDrain -Path $path -Deadline $deadline)
+        )
+        if ($purged) {
+            if ([DateTime]::UtcNow -ge $deadline) {
+                throw "another DefenseClaw enterprise lifecycle mutation holds the protected file lock for more than $TimeoutSeconds seconds"
+            }
+            $remaining = [int][Math]::Ceiling(($deadline - [DateTime]::UtcNow).TotalSeconds)
+            return Enter-DefenseClawLifecycleLock `
+                -Layout $Layout `
+                -TimeoutSeconds ([Math]::Max(1, $remaining))
+        }
+        throw
+    }
 
-    $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
     Write-DefenseClawLifecyclePhase -Stage 'lifecycle lock wait'
     $attributeRetried = $false
     do {
@@ -9229,8 +9279,19 @@ function Enter-DefenseClawLifecycleLock {
             Microsoft.PowerShell.Utility\Start-Sleep -Milliseconds 100
         }
         catch [UnauthorizedAccessException] {
-            # An attribute re-applied between the repair and the open. Clear
-            # it once more; a second denial is not drift and is reported.
+            # A concurrent purge closing its delete-on-close handle reports
+            # STATUS_DELETE_PENDING as UnauthorizedAccessException until the
+            # file disappears (GAP-1076). Otherwise clear restrictive attributes
+            # once; a second persistent denial is reported.
+            if (Wait-DefenseClawLifecycleLockPurgeDrain -Path $path -Deadline $deadline) {
+                if ([DateTime]::UtcNow -ge $deadline) {
+                    throw "another DefenseClaw enterprise lifecycle mutation holds the protected file lock for more than $TimeoutSeconds seconds"
+                }
+                $remaining = [int][Math]::Ceiling(($deadline - [DateTime]::UtcNow).TotalSeconds)
+                return Enter-DefenseClawLifecycleLock `
+                    -Layout $Layout `
+                    -TimeoutSeconds ([Math]::Max(1, $remaining))
+            }
             if ($attributeRetried) {
                 throw
             }
