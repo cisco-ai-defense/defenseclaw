@@ -741,8 +741,8 @@ func buildPOSIXTable() {
 	add(Program{Names: []string{"cp"}, Pos: PosSourcesDest, Recursive: []string{"-r", "-R", "-a", "--recursive", "--archive"},
 		LinkFlags: []string{"-l", "-s", "--link", "--symbolic-link"},
 		Flags: fl(map[string]Flag{"-t": {Value: true, Role: RoleWrite}, "--target-directory": {Value: true, Role: RoleWrite}, "-S": {Value: true, Role: RoleIgnore},
-			"--preserve": {Optional: true}, "--update": {Optional: true}},
-			"-r", "-R", "-f", "-v", "-p", "-a", "-n", "-i", "-u", "-L", "-P", "-H", "-d", "-l", "-s", "-x", "-b", "-T",
+			"--preserve": {Optional: true}, "--update": {Optional: true}, "--context": {Optional: true}},
+			"-r", "-R", "-f", "-v", "-p", "-a", "-n", "-i", "-u", "-L", "-P", "-H", "-d", "-l", "-s", "-x", "-b", "-T", "-Z",
 			"--recursive", "--force", "--no-clobber", "--archive", "--parents", "--no-dereference", "--dereference", "--verbose", "--symbolic-link", "--link", "--interactive")})
 	add(Program{Names: []string{"install"}, Pos: PosSourcesDest,
 		Flags: fl(map[string]Flag{"-t": {Value: true, Role: RoleWrite}, "--target-directory": {Value: true, Role: RoleWrite},

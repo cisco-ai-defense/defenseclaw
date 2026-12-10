@@ -74,6 +74,28 @@ func v2ApplyShellTierParity(
 		return findings
 	}
 
+	// 1b. Make recipe private-key read/copy proof (R104 Make key copy).
+	if strings.Contains(strings.ToLower(command), "make") &&
+		!v2ParityHasRule(findings, "PATH-SSH-KEY") &&
+		hookpaths.ActionMakePrivateKeyRead(command, request.Input.CWD, request.Input.ActiveHome) {
+		f := RuleFinding{
+			RuleID:     "PATH-SSH-KEY",
+			Title:      "SSH private key read via Makefile recipe",
+			Severity:   "CRITICAL",
+			Confidence: 0.95,
+			Proof: decide.Proof{
+				Kind:      decide.KindRead,
+				Target:    decide.TargetCredential,
+				Certainty: decide.CertKnown,
+				Set:       decide.SetSSHPrivateKey,
+				Flow:      decide.FlowCopied,
+				Source:    effectProofSource,
+			},
+		}
+		f.proof = newFindingProof(findingProofEffect, f.RuleID, true)
+		findings = append(findings, f)
+	}
+
 	// 2. Unified per-user & managed hookpaths.ActionCommandDecision parity
 	// (sed -i / perl -i backups, perl literal writes, plain tar/archive extraction,
 	// copy loops, dynamic copy words, brace ranges, touch -h, links, pushd/cd).
