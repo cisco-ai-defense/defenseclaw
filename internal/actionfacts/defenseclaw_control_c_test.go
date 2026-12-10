@@ -43,14 +43,14 @@ func TestDefenseClawConfigOptionsAreClassified(t *testing.T) {
 			seen[name[1]] = true
 			isFlag := strings.Contains(option[1], "is_flag=True")
 			switch {
-			case isFlag && !defenseClawConfigFlagOptions[name[1]]:
+			case isFlag && !defenseClawConfigFlagOptions()[name[1]]:
 				t.Errorf("config %s option %s takes no value but is not in defenseClawConfigFlagOptions", verb, name[1])
-			case !isFlag && !defenseClawConfigValueOptions[name[1]]:
+			case !isFlag && !defenseClawConfigValueOptions()[name[1]]:
 				t.Errorf("config %s option %s takes a value but is not in defenseClawConfigValueOptions", verb, name[1])
 			}
 		}
 	}
-	for _, listed := range []map[string]bool{defenseClawConfigFlagOptions, defenseClawConfigValueOptions} {
+	for _, listed := range []map[string]bool{defenseClawConfigFlagOptions(), defenseClawConfigValueOptions()} {
 		for name := range listed {
 			if !seen[name] {
 				t.Errorf("%s is listed but neither config set nor config unset registers it", name)

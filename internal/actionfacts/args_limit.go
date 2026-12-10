@@ -150,7 +150,7 @@ func ArgumentValueField(field string, value any) string {
 // bounds keeps the read keys first, so padding members cannot push them out
 // of the projection (substrate-1:GAP-1094).
 func ReadArgumentKeyRank(key string) int {
-	if closedFileToolArgumentKeys[key] {
+	if closedFileToolArgumentKeys()[key] {
 		return 0
 	}
 	if _, ok := canonicalInputFieldName(key); ok {

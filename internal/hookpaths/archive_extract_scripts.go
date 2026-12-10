@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/defenseclaw/defenseclaw/internal/effects"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/bounded"
@@ -268,7 +269,7 @@ type psArchiveParameter struct {
 
 // psExpandArchiveNames maps every name and alias of
 // psExpandArchiveParameterSpec to its entry.
-var psExpandArchiveNames = func() map[string]psArchiveParameter {
+var psExpandArchiveNames = sync.OnceValue(func() map[string]psArchiveParameter {
 	names := map[string]psArchiveParameter{}
 	for entry, field := range strings.Fields(psExpandArchiveParameterSpec) {
 		parameter := psArchiveParameter{entry: entry, valued: !strings.HasPrefix(field, "!")}
@@ -281,7 +282,7 @@ var psExpandArchiveNames = func() map[string]psArchiveParameter {
 		}
 	}
 	return names
-}()
+})
 
 // psExpandArchiveValues binds the path parameters of one Expand-Archive
 // call, by psArchiveParam* entry: path, literalpath and destinationpath
@@ -345,12 +346,12 @@ func psExpandArchiveValues(command *psparse.Command) (values map[int]psparse.Exp
 // psUniqueParameter is the Expand-Archive parameter a name, an alias or a
 // unique prefix of one spells; ok is false when it spells none or several.
 func psUniqueParameter(name string) (psArchiveParameter, bool) {
-	if parameter, ok := psExpandArchiveNames[name]; ok {
+	if parameter, ok := psExpandArchiveNames()[name]; ok {
 		return parameter, true
 	}
 	var found psArchiveParameter
 	matches := 0
-	for known, parameter := range psExpandArchiveNames {
+	for known, parameter := range psExpandArchiveNames() {
 		if strings.HasPrefix(known, name) && (matches == 0 || parameter.entry != found.entry) {
 			found, matches = parameter, matches+1
 		}

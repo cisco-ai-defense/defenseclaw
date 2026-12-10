@@ -7,7 +7,8 @@ package effects
 import (
 	"errors"
 	"fmt"
-	"regexp"
+
+	"github.com/defenseclaw/defenseclaw/internal/lazyregexp"
 	"strings"
 
 	"github.com/defenseclaw/defenseclaw/internal/shellparse"
@@ -106,7 +107,7 @@ func lineStart(text string, n int) int {
 }
 
 // heredocOpener matches a here-document operator and its delimiter word.
-var heredocOpener = regexp.MustCompile(`<<-?[ \t]*(?:'([^'\n]+)'|"([^"\n]+)"|\\?([A-Za-z0-9_.:+-]+))`)
+var heredocOpener = lazyregexp.New(`<<-?[ \t]*(?:'([^'\n]+)'|"([^"\n]+)"|\\?([A-Za-z0-9_.:+-]+))`)
 
 // comsubHeredocClose is bash's reading of a here-document inside a command
 // substitution: a line that starts with the delimiter and goes on to the
@@ -843,7 +844,7 @@ func bodyJumps(body []*syntax.Stmt) bool {
 // that names such a variable nowhere still reads differently per item
 // (CHK-FX12-CANON round 6: `for HOME in DIR; do echo k >> ~/F; done`).
 func loopVarImplicit(name string) bool {
-	return envModeled[name] || shellSpecialVar(name)
+	return envModeled()[name] || shellSpecialVar(name)
 }
 
 // plainLoopWord reports a word made only of literal text, quotes and simple

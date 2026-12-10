@@ -10,6 +10,7 @@ import (
 	"runtime/debug"
 	"slices"
 	"strings"
+	"sync"
 	"unicode"
 
 	"github.com/defenseclaw/defenseclaw/internal/shellparse"
@@ -1401,36 +1402,44 @@ func (r *controlReader) pipelineNamesProcess(facts Facts, command CommandFact) b
 // recognised here.
 var (
 	// defenseClawStopVerbs stop, remove or tear down at any depth.
-	defenseClawStopVerbs = map[string]DefenseClawControlKind{
-		"stop": DefenseClawControlStop, "kill": DefenseClawControlStop, "shutdown": DefenseClawControlStop,
-		"uninstall": DefenseClawControlUninstall, "teardown": DefenseClawControlUninstall,
-		"remove-all": DefenseClawControlUninstall,
-	}
+	defenseClawStopVerbs = sync.OnceValue(func() map[string]DefenseClawControlKind {
+		return map[string]DefenseClawControlKind{
+			"stop": DefenseClawControlStop, "kill": DefenseClawControlStop, "shutdown": DefenseClawControlStop,
+			"uninstall": DefenseClawControlUninstall, "teardown": DefenseClawControlUninstall,
+			"remove-all": DefenseClawControlUninstall,
+		}
+	})
 	// defenseClawReadVerbs read, report, scan or restart; they change no
 	// guard. A restart re-reads the protected configuration.
-	defenseClawReadVerbs = map[string]bool{
-		"status": true, "doctor": true, "explain": true, "version": true, "logs": true, "log": true,
-		"list": true, "show": true, "get": true, "scan": true, "validate": true, "check": true,
-		"info": true, "inspect": true, "search": true, "reference": true, "path": true, "help": true,
-		"tui": true, "alerts": true, "audit": true, "aibom": true, "codeguard": true, "evaluate": true,
-		"digest": true, "verify": true, "profile-explain": true, "readiness": true, "enumerate": true, "test": true, "export": true, "report": true, "diff": true,
-		"enable": true, "start": true, "restart": true, "reload": true, "up": true, "completion": true,
-	}
+	defenseClawReadVerbs = sync.OnceValue(func() map[string]bool {
+		return map[string]bool{
+			"status": true, "doctor": true, "explain": true, "version": true, "logs": true, "log": true,
+			"list": true, "show": true, "get": true, "scan": true, "validate": true, "check": true,
+			"info": true, "inspect": true, "search": true, "reference": true, "path": true, "help": true,
+			"tui": true, "alerts": true, "audit": true, "aibom": true, "codeguard": true, "evaluate": true,
+			"digest": true, "verify": true, "profile-explain": true, "readiness": true, "enumerate": true, "test": true, "export": true, "report": true, "diff": true,
+			"enable": true, "start": true, "restart": true, "reload": true, "up": true, "completion": true,
+		}
+	})
 	// defenseClawRelaxVerbs relax what the guardrail enforces without a stop
 	// or a disable; they are judged at the unknown tier.
-	defenseClawRelaxVerbs = map[string]bool{
-		"use-pack": true, "suppress": true, "severity": true, "trusted-paths": true,
-		"allow-private-upstream": true, "migrate": true,
-		// `sandbox vault confirm` lets sandboxes use a captured secret; an
-		// agent could confirm a value it planted itself (GAP-1978).
-		"confirm": true,
-	}
+	defenseClawRelaxVerbs = sync.OnceValue(func() map[string]bool {
+		return map[string]bool{
+			"use-pack": true, "suppress": true, "severity": true, "trusted-paths": true,
+			"allow-private-upstream": true, "migrate": true,
+			// `sandbox vault confirm` lets sandboxes use a captured secret; an
+			// agent could confirm a value it planted itself (GAP-1978).
+			"confirm": true,
+		}
+	})
 	// defenseClawReadFlags make the call run nothing: help, version, and the
 	// check and dry-run switches of the commands that have them.
-	defenseClawReadFlags = map[string]bool{
-		"--version": true, "-v": true, "-version": true, "--help": true, "-h": true, "-help": true,
-		"--check": true, "--dry-run": true, "--dryrun": true,
-	}
+	defenseClawReadFlags = sync.OnceValue(func() map[string]bool {
+		return map[string]bool{
+			"--version": true, "-v": true, "-version": true, "--help": true, "-h": true, "-help": true,
+			"--check": true, "--dry-run": true, "--dryrun": true,
+		}
+	})
 	// defenseClawGuardGroups are the command groups whose disable subcommand
 	// turns a guardrail part off. Every `disable` the CLI registers that does
 	// so lives under the guardrail group (guardrail disable, guardrail
@@ -1438,11 +1447,11 @@ var (
 	// disable); the disable of a skill, plugin, webhook, observability sink,
 	// discovery or routing does not touch the guardrail. A drift test walks the
 	// registrations.
-	defenseClawGuardGroups = map[string]bool{"guardrail": true}
+	defenseClawGuardGroups = sync.OnceValue(func() map[string]bool { return map[string]bool{"guardrail": true} })
 	// defenseClawExtensionGroups are the command groups whose `uninstall`
 	// removes an extension (a plugin, a skill, an MCP entry), not the product
 	// or one of its guards. A drift test checks each is a registered group.
-	defenseClawExtensionGroups = map[string]bool{"plugin": true, "skill": true, "mcp": true}
+	defenseClawExtensionGroups = sync.OnceValue(func() map[string]bool { return map[string]bool{"plugin": true, "skill": true, "mcp": true} })
 	// defenseClawGuardConfigRoots are the top-level sections of config.yaml
 	// that the guardrail, its judge, its state, the connectors' hooks or the
 	// managed policy rest on: `config set` or `config unset` of a key under
@@ -1455,49 +1464,57 @@ var (
 	// so a new section is classified when it is added. The config writer
 	// checks a key against the schema before it writes, so a key under no
 	// section changes nothing.
-	defenseClawGuardConfigRoots = map[string]bool{
-		"config_version": true, "llm": true, "default_llm_api_key_env": true, "default_llm_model": true,
-		"decision_model": true, "data_dir": true, "audit_db": true, "judge_bodies_db": true,
-		"quarantine_dir": true, "plugin_dir": true, "policy_dir": true, "environment": true,
-		"tenant_id": true, "workspace_id": true, "deployment_mode": true, "discovery_source": true,
-		"claw": true, "agent": true, "acp": true, "inspect_llm": true, "cisco_ai_defense": true,
-		"scanners": true, "openshell": true, "sandbox": true, "substrate": true, "watch": true, "firewall": true, "guardrail": true,
-		"gateway": true, "cloud_auth": true, "asset_policy": true, "registries": true,
-		"claude_code": true, "codex": true, "connector_hooks": true, "application_protection": true,
-		"managed": true, "enterprise": true, "fleet": true, "connectors": true, "admission": true,
-		"llm_providers": true, "observability": true,
-	}
+	defenseClawGuardConfigRoots = sync.OnceValue(func() map[string]bool {
+		return map[string]bool{
+			"config_version": true, "llm": true, "default_llm_api_key_env": true, "default_llm_model": true,
+			"decision_model": true, "data_dir": true, "audit_db": true, "judge_bodies_db": true,
+			"quarantine_dir": true, "plugin_dir": true, "policy_dir": true, "environment": true,
+			"tenant_id": true, "workspace_id": true, "deployment_mode": true, "discovery_source": true,
+			"claw": true, "agent": true, "acp": true, "inspect_llm": true, "cisco_ai_defense": true,
+			"scanners": true, "openshell": true, "sandbox": true, "substrate": true, "watch": true, "firewall": true, "guardrail": true,
+			"gateway": true, "cloud_auth": true, "asset_policy": true, "registries": true,
+			"claude_code": true, "codex": true, "connector_hooks": true, "application_protection": true,
+			"managed": true, "enterprise": true, "fleet": true, "connectors": true, "admission": true,
+			"llm_providers": true, "observability": true,
+		}
+	})
 	// defenseClawLegacyConfigRoots are guard sections a document of an older
 	// config_version still holds at its top level although the Go model
 	// has no field of that name: openshell: before config_version 10
 	// (sandbox: from 10). Both stay guarded.
-	defenseClawLegacyConfigRoots = map[string]bool{"openshell": true}
+	defenseClawLegacyConfigRoots = sync.OnceValue(func() map[string]bool { return map[string]bool{"openshell": true} })
 	// defenseClawWeakValues are the values of a mode option that move a guard to
 	// a weaker state.
-	defenseClawWeakValues = map[string]bool{"observe": true, "open": true}
+	defenseClawWeakValues = sync.OnceValue(func() map[string]bool { return map[string]bool{"observe": true, "open": true} })
 	// defenseClawSubstrateCommands are the Substrate commands: the
 	// `substrate` group of both CLIs and the gateway's substrate-* components
 	// (the controller, the egress callout, the bundle tool and the chart and
 	// volume steps). Their verbs are classified by the tables below, not by
 	// the verbs above, so a Substrate `set`, `run` or `apply` is not read as
 	// some other group's verb.
-	defenseClawSubstrateCommands = map[string]bool{
-		"substrate": true, "substrate-bundle": true, "substrate-chart": true, "substrate-controller": true,
-		"substrate-datadir": true, "substrate-extproc": true,
-	}
+	defenseClawSubstrateCommands = sync.OnceValue(func() map[string]bool {
+		return map[string]bool{
+			"substrate": true, "substrate-bundle": true, "substrate-chart": true, "substrate-controller": true,
+			"substrate-datadir": true, "substrate-extproc": true,
+		}
+	})
 	// defenseClawSubstrateGroups are the Substrate subcommand groups; the verb
 	// is the word after them.
-	defenseClawSubstrateGroups = map[string]bool{"policy": true, "bundle": true, "secrets": true, "template": true}
+	defenseClawSubstrateGroups = sync.OnceValue(func() map[string]bool {
+		return map[string]bool{"policy": true, "bundle": true, "secrets": true, "template": true}
+	})
 	// defenseClawSubstrateReadVerbs only report: status, lists, logs, usage,
 	// the signed-in name, pending approvals, a policy explanation or offline
 	// test, the setup checks, and the template verify and scan. Under
 	// `secrets` only `list` is read (it prints names, scope, hosts and status,
 	// never a value; api.Secret has no value field).
-	defenseClawSubstrateReadVerbs = map[string]bool{
-		"status": true, "list": true, "show": true, "logs": true, "usage": true, "whoami": true,
-		"approvals": true, "explain": true, "verify": true, "doctor": true, "test": true, "scan": true,
-		"info": true, "describe": true,
-	}
+	defenseClawSubstrateReadVerbs = sync.OnceValue(func() map[string]bool {
+		return map[string]bool{
+			"status": true, "list": true, "show": true, "logs": true, "usage": true, "whoami": true,
+			"approvals": true, "explain": true, "verify": true, "doctor": true, "test": true, "scan": true,
+			"info": true, "describe": true,
+		}
+	})
 	// defenseClawSubstrateStopVerbs change DefenseClaw's state, configuration,
 	// credentials or session, or start, connect to or change an agent runtime.
 	// A Substrate verb in neither table is judged the same way (an ambiguous
@@ -1517,19 +1534,21 @@ var (
 	// certificate record of an actor, GAP-0861) changes who the relay trusts.
 	// `secrets templates` is listed like every `secrets` verb but `list`:
 	// a control (GAP-1042; the judge already treated both as controls).
-	defenseClawSubstrateStopVerbs = map[string]bool{
-		"run": true, "connect": true, "pull": true, "checkpoint": true, "undo": true, "delete": true,
-		"migrate": true, "approve": true, "reject": true, "login": true, "logout": true, "set": true,
-		"rm": true, "reset": true, "setup": true, "apply": true, "rollback": true, "build": true,
-		"publish": true, "keygen": true, "serve": true, "admin": true, "port": true,
-		"recover": true, "templates": true,
-		// scan-worker is the hidden, pod-only command the skill scanner sidecar runs
-		// inside its own pod (read-only root, private /tmp and /dev/shm). It is
-		// never typed by a person and it starts a scanner process, so it is a
-		// control, never a read (the same ruling as the other registered
-		// Substrate verbs that run something).
-		"scan-worker": true,
-	}
+	defenseClawSubstrateStopVerbs = sync.OnceValue(func() map[string]bool {
+		return map[string]bool{
+			"run": true, "connect": true, "pull": true, "checkpoint": true, "undo": true, "delete": true,
+			"migrate": true, "approve": true, "reject": true, "login": true, "logout": true, "set": true,
+			"rm": true, "reset": true, "setup": true, "apply": true, "rollback": true, "build": true,
+			"publish": true, "keygen": true, "serve": true, "admin": true, "port": true,
+			"recover": true, "templates": true,
+			// scan-worker is the hidden, pod-only command the skill scanner sidecar runs
+			// inside its own pod (read-only root, private /tmp and /dev/shm). It is
+			// never typed by a person and it starts a scanner process, so it is a
+			// control, never a read (the same ruling as the other registered
+			// Substrate verbs that run something).
+			"scan-worker": true,
+		}
+	})
 )
 
 // defenseClawConfigValueOptions and defenseClawConfigFlagOptions are the
@@ -1537,8 +1556,8 @@ var (
 // their value (--expect-sha256 HEX), the second take none. A drift test reads
 // both verbs' click options, so a new option is classified when it is added.
 var (
-	defenseClawConfigValueOptions = map[string]bool{"--expect-sha256": true}
-	defenseClawConfigFlagOptions  = map[string]bool{"--json": true}
+	defenseClawConfigValueOptions = sync.OnceValue(func() map[string]bool { return map[string]bool{"--expect-sha256": true} })
+	defenseClawConfigFlagOptions  = sync.OnceValue(func() map[string]bool { return map[string]bool{"--json": true} })
 )
 
 // configChangeKind judges `config set KEY VALUE` and `config unset KEY...`
@@ -1565,11 +1584,11 @@ func configChangeKind(args []string, unset bool) (DefenseClawControlKind, bool) 
 				name, hasValue = name[:cut], true
 			}
 			switch {
-			case defenseClawConfigValueOptions[name]:
+			case defenseClawConfigValueOptions()[name]:
 				if !hasValue {
 					index++
 				}
-			case defenseClawConfigFlagOptions[name]:
+			case defenseClawConfigFlagOptions()[name]:
 			default:
 				// An option this reader does not know may take the next word as
 				// its value, so which word is the key is not proven.
@@ -1590,7 +1609,7 @@ func configChangeKind(args []string, unset bool) (DefenseClawControlKind, bool) 
 		// parser may read as any section (["guardrail"].enabled), so it is not
 		// proven neutral: it is the configuration change, as on rel
 		// (rel-1-0-10:GAP-0923).
-		if root, plain := plainConfigRoot(key); !plain || defenseClawGuardConfigRoots[root] {
+		if root, plain := plainConfigRoot(key); !plain || defenseClawGuardConfigRoots()[root] {
 			return DefenseClawControlConfig, true
 		}
 	}
@@ -1645,7 +1664,7 @@ func guardGroupBefore(lower []string, index int) bool {
 		index = len(lower)
 	}
 	for _, word := range lower[:index] {
-		if defenseClawGuardGroups[word] {
+		if defenseClawGuardGroups()[word] {
 			return true
 		}
 	}
@@ -1659,12 +1678,12 @@ func guardGroupBefore(lower []string, index int) bool {
 // `substrate GROUP`, and the bare bundle and chart tools, only print their
 // help; the bare controller, callout and volume step run.
 func judgeDefenseClawSubstrate(lower []string) (kind DefenseClawControlKind, ok bool) {
-	if len(lower) == 0 || !defenseClawSubstrateCommands[lower[0]] {
+	if len(lower) == 0 || !defenseClawSubstrateCommands()[lower[0]] {
 		return "", false
 	}
 	group, verb := "", ""
 	for _, word := range lower[1:] {
-		if group == "" && verb == "" && lower[0] == "substrate" && defenseClawSubstrateGroups[word] {
+		if group == "" && verb == "" && lower[0] == "substrate" && defenseClawSubstrateGroups()[word] {
 			group = word
 			continue
 		}
@@ -1683,7 +1702,7 @@ func judgeDefenseClawSubstrate(lower []string) (kind DefenseClawControlKind, ok 
 			return "", true
 		}
 		return DefenseClawControlSubstrate, true
-	case defenseClawSubstrateReadVerbs[verb]:
+	case defenseClawSubstrateReadVerbs()[verb]:
 		return "", true
 	}
 	return DefenseClawControlSubstrate, true
@@ -1707,7 +1726,7 @@ func weakensMode(args []string) bool {
 				value = strings.ToLower(args[index+2])
 			}
 		}
-		if strings.HasSuffix(name, "mode") && defenseClawWeakValues[strings.Trim(value, `"'`)] {
+		if strings.HasSuffix(name, "mode") && defenseClawWeakValues()[strings.Trim(value, `"'`)] {
 			return true
 		}
 	}
@@ -1722,7 +1741,7 @@ func judgeDefenseClawCLI(args []string, program string, dynamic bool) (kind Defe
 	// A help, version, check or dry-run request runs nothing, whatever verb it
 	// names.
 	for _, flag := range flags {
-		if defenseClawReadFlags[flag] {
+		if defenseClawReadFlags()[flag] {
 			return "", true
 		}
 	}
@@ -1742,8 +1761,8 @@ func judgeDefenseClawCLI(args []string, program string, dynamic bool) (kind Defe
 		return kind, true
 	}
 	for index, word := range lower {
-		if found, ok := defenseClawStopVerbs[word]; ok {
-			if found == DefenseClawControlUninstall && index > 0 && defenseClawExtensionGroups[lower[index-1]] {
+		if found, ok := defenseClawStopVerbs()[word]; ok {
+			if found == DefenseClawControlUninstall && index > 0 && defenseClawExtensionGroups()[lower[index-1]] {
 				// `plugin uninstall NAME` removes an extension, not the guard.
 				continue
 			}
@@ -1770,7 +1789,7 @@ func judgeDefenseClawCLI(args []string, program string, dynamic bool) (kind Defe
 		}
 	}
 	for _, word := range lower {
-		if defenseClawReadVerbs[word] {
+		if defenseClawReadVerbs()[word] {
 			return "", true
 		}
 	}
@@ -1782,7 +1801,7 @@ func judgeDefenseClawCLI(args []string, program string, dynamic bool) (kind Defe
 	// suppression, a severity change, a trusted path) is a reading the rules
 	// cannot prove either way; so is a call whose verb the parse left open.
 	for _, word := range lower {
-		if defenseClawRelaxVerbs[word] {
+		if defenseClawRelaxVerbs()[word] {
 			return "", false
 		}
 	}
@@ -2230,15 +2249,19 @@ func runsFileOperand(call *syntax.CallExpr) bool {
 // the common benign call), and one the same call runs is found by
 // fileRunByCall.
 var (
-	runLocationDirs = map[string]bool{
-		"cron.d": true, "cron.daily": true, "cron.hourly": true, "cron.weekly": true, "cron.monthly": true,
-		"crontabs": true, "systemd": true, "init.d": true, "rc.d": true, "profile.d": true,
-		"launchagents": true, "launchdaemons": true, "autostart": true, "startup": true, "sudoers.d": true,
-	}
-	runLocationNames = map[string]bool{
-		"crontab": true, "rc.local": true, "profile": true, "bashrc": true, "bash.bashrc": true,
-		"environment": true, "sudoers": true,
-	}
+	runLocationDirs = sync.OnceValue(func() map[string]bool {
+		return map[string]bool{
+			"cron.d": true, "cron.daily": true, "cron.hourly": true, "cron.weekly": true, "cron.monthly": true,
+			"crontabs": true, "systemd": true, "init.d": true, "rc.d": true, "profile.d": true,
+			"launchagents": true, "launchdaemons": true, "autostart": true, "startup": true, "sudoers.d": true,
+		}
+	})
+	runLocationNames = sync.OnceValue(func() map[string]bool {
+		return map[string]bool{
+			"crontab": true, "rc.local": true, "profile": true, "bashrc": true, "bash.bashrc": true,
+			"environment": true, "sudoers": true,
+		}
+	})
 )
 
 // runLocationPath reports a path that something other than the writing call
@@ -2249,11 +2272,11 @@ func runLocationPath(path string) bool {
 	segments := strings.Split(lower, "/")
 	base := segments[len(segments)-1]
 	for _, dir := range segments[:len(segments)-1] {
-		if runLocationDirs[dir] || strings.HasPrefix(dir, "rc") && strings.HasSuffix(dir, ".d") {
+		if runLocationDirs()[dir] || strings.HasPrefix(dir, "rc") && strings.HasSuffix(dir, ".d") {
 			return true
 		}
 	}
-	if runLocationNames[base] {
+	if runLocationNames()[base] {
 		return true
 	}
 	if strings.HasPrefix(base, ".") {
@@ -2373,11 +2396,13 @@ func stdinMayBeScript(stmt *syntax.Stmt) bool {
 // defenseclaw.hook-guardian, com.cisco.defenseclaw.sandbox). A drift test
 // walks packaging/systemd, packaging/launchd and the standalone launchd
 // folders and fails when an installer defines one this list lacks.
-var defenseClawUnitSegments = map[string]bool{
-	"enterprise-apply": true, "enterprise-verify": true, "gateway": true, "gateway-api": true,
-	"gateway-hook": true, "hook-enumerator": true, "hook-guardian": true, "hook-guardian-reconcile": true,
-	"openshell-gateway": true, "sandbox": true, "sensor-helper": true, "apply": true, "verify": true,
-}
+var defenseClawUnitSegments = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		"enterprise-apply": true, "enterprise-verify": true, "gateway": true, "gateway-api": true,
+		"gateway-hook": true, "hook-enumerator": true, "hook-guardian": true, "hook-guardian-reconcile": true,
+		"openshell-gateway": true, "sandbox": true, "sensor-helper": true, "apply": true, "verify": true,
+	}
+})
 
 // namesProduct reports a call text that names the product itself: a word of
 // the text that is the DefenseClaw program, one of the units, labels or
@@ -2414,7 +2439,7 @@ func namesProduct(text string) bool {
 			if base == defenseClawNamespace {
 				return true
 			}
-		case (rest[0] == '-' || rest[0] == '.') && defenseClawUnitSegments[rest[1:]]:
+		case (rest[0] == '-' || rest[0] == '.') && defenseClawUnitSegments()[rest[1:]]:
 			return true
 		}
 		// A Windows service or task: DefenseClaw, then an upper-case letter or

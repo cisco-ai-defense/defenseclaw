@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 )
 
@@ -530,23 +531,25 @@ var (
 	// flags and the short options that take a value: in -la nothing is a
 	// value, in -Ifile the file is. A cluster with any other letter, and a
 	// program that is not listed, may take a value at any letter.
-	lateShortOptions = map[string]lateOptions{
-		"ls":    {"lLaAbBcCdDfFgGhHikmnNopqQrRsStuUvxXZ1", "ITw"},
-		"cat":   {"AbeEnstTuv", ""},
-		"wc":    {"clLmw", ""},
-		"head":  {"qvz", "nc"},
-		"tail":  {"fFqrvz", "ncs"},
-		"sort":  {"bcCdfgGhiMmnRrsuVz", "okStT"},
-		"uniq":  {"cdDiuz", "fsw"},
-		"cut":   {"nsz", "bcdf"},
-		"tr":    {"cdst", ""},
-		"grep":  {"EFGPiyvwxcLlonqsHhbaIrRTUzZ", "efmABCdD"},
-		"touch": {"acfhm", "drt"},
-		"mkdir": {"pvZ", "m"},
-		"rm":    {"fFiIrRdv", ""},
-		"cp":    {"abdfHiLlnPpRrsTuvxZ", "St"},
-		"mv":    {"bfinTuvxZ", "St"},
-	}
+	lateShortOptions = sync.OnceValue(func() map[string]lateOptions {
+		return map[string]lateOptions{
+			"ls":    {"lLaAbBcCdDfFgGhHikmnNopqQrRsStuUvxXZ1", "ITw"},
+			"cat":   {"AbeEnstTuv", ""},
+			"wc":    {"clLmw", ""},
+			"head":  {"qvz", "nc"},
+			"tail":  {"fFqrvz", "ncs"},
+			"sort":  {"bcCdfgGhiMmnRrsuVz", "okStT"},
+			"uniq":  {"cdDiuz", "fsw"},
+			"cut":   {"nsz", "bcdf"},
+			"tr":    {"cdst", ""},
+			"grep":  {"EFGPiyvwxcLlonqsHhbaIrRTUzZ", "efmABCdD"},
+			"touch": {"acfhm", "drt"},
+			"mkdir": {"pvZ", "m"},
+			"rm":    {"fFiIrRdv", ""},
+			"cp":    {"abdfHiLlnPpRrsTuvxZ", "St"},
+			"mv":    {"bfinTuvxZ", "St"},
+		}
+	})
 )
 
 // lateOptions are the short flags and the short options with a value of one program.
@@ -886,21 +889,23 @@ type latePatternOptions struct {
 	first             bool
 }
 
-var latePatternPrograms = map[string]latePatternOptions{
-	"grep": {
-		short: "e", file: "f", text: "ABCmdD", first: true,
-		long:  []string{"regexp"},
-		files: []string{"file", "exclude-from"},
-		values: []string{"max-count", "after-context", "before-context", "context", "directories", "devices",
-			"binary-files", "include", "exclude", "exclude-dir", "label", "group-separator"},
-		flags: []string{"basic-regexp", "extended-regexp", "fixed-regexp", "fixed-strings", "perl-regexp", "ignore-case",
-			"no-ignore-case", "invert-match", "word-regexp", "line-regexp", "count", "color", "colour", "files-without-match",
-			"files-with-matches", "only-matching", "quiet", "silent", "no-messages", "byte-offset", "with-filename",
-			"no-filename", "line-number", "initial-tab", "null", "null-data", "text", "recursive", "dereference-recursive",
-			"line-buffered", "binary", "unix-byte-offsets", "no-group-separator", "help", "version"},
-	},
-	"ls": {short: "I", long: []string{"ignore", "hide"}},
-}
+var latePatternPrograms = sync.OnceValue(func() map[string]latePatternOptions {
+	return map[string]latePatternOptions{
+		"grep": {
+			short: "e", file: "f", text: "ABCmdD", first: true,
+			long:  []string{"regexp"},
+			files: []string{"file", "exclude-from"},
+			values: []string{"max-count", "after-context", "before-context", "context", "directories", "devices",
+				"binary-files", "include", "exclude", "exclude-dir", "label", "group-separator"},
+			flags: []string{"basic-regexp", "extended-regexp", "fixed-regexp", "fixed-strings", "perl-regexp", "ignore-case",
+				"no-ignore-case", "invert-match", "word-regexp", "line-regexp", "count", "color", "colour", "files-without-match",
+				"files-with-matches", "only-matching", "quiet", "silent", "no-messages", "byte-offset", "with-filename",
+				"no-filename", "line-number", "initial-tab", "null", "null-data", "text", "recursive", "dereference-recursive",
+				"line-buffered", "binary", "unix-byte-offsets", "no-group-separator", "help", "version"},
+		},
+		"ls": {short: "I", long: []string{"ignore", "hide"}},
+	}
+})
 
 // lateOptionKind is what a long option takes after it.
 type lateOptionKind int
@@ -946,7 +951,7 @@ type latePattern struct {
 // of an option that takes a plain one), or the path value of an option.
 // handled is false for any other word, which the caller reads as a path word.
 func (s *lateScan) patternWord(program string, st *latePattern, text string) (handled, ok bool) {
-	opts, listed := latePatternPrograms[program]
+	opts, listed := latePatternPrograms()[program]
 	if !listed {
 		return false, false
 	}
@@ -977,7 +982,7 @@ func (s *lateScan) patternWord(program string, st *latePattern, text string) (ha
 			}
 		}
 	case strings.HasPrefix(text, "-") && len(text) > 1:
-		known := lateShortOptions[program]
+		known := lateShortOptions()[program]
 		for i := 1; i < len(text); i++ {
 			letter := text[i]
 			switch {
@@ -1060,7 +1065,7 @@ func lateAttached(program, part string) []string {
 	if len(part) < 2 || !strings.HasPrefix(part, "-") || strings.HasPrefix(part, "--") {
 		return nil
 	}
-	if known, listed := lateShortOptions[program]; listed {
+	if known, listed := lateShortOptions()[program]; listed {
 		plain := true
 		for i := 1; i < len(part) && plain; i++ {
 			switch {

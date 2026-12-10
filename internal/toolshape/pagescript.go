@@ -4,10 +4,11 @@
 package toolshape
 
 import (
+	"github.com/defenseclaw/defenseclaw/internal/lazyregexp"
 	"net/url"
-	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 
@@ -352,7 +353,9 @@ func decodeEscape(src string, i int) (string, int) {
 }
 
 // pageGlobals are the names a global may be reached through (window.fetch).
-var pageGlobals = map[string]bool{"window": true, "self": true, "globalThis": true, "top": true, "parent": true, "frames": true}
+var pageGlobals = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{"window": true, "self": true, "globalThis": true, "top": true, "parent": true, "frames": true}
+})
 
 // jsReader is the state of one analysis.
 type jsReader struct {
@@ -416,7 +419,7 @@ func (r *jsReader) freeIdent(i int, name string) bool {
 		return true
 	}
 	g, ok := r.ident(i - 2)
-	return ok && pageGlobals[g]
+	return ok && pageGlobals()[g]
 }
 
 func (r *jsReader) isAssignOp(i int) bool {
@@ -472,7 +475,7 @@ func (r *jsReader) stateRead(i int) bool {
 		// page.cookies(), context.cookies(), context.storageState()
 		return i > 0 && r.isDot(i-1) && r.is(i+1, "(")
 	}
-	if pageGlobals[name] && r.is(i+1, "[") {
+	if pageGlobals()[name] && r.is(i+1, "[") {
 		// window['localStorage']: a global named in brackets.
 		if m, _, ok := r.member(i + 1); ok {
 			switch m {
@@ -719,7 +722,9 @@ func AnalyzePageScript(code string) PageFlow {
 
 // callbackMethods are the methods that hand their receiver's value to the
 // callback they take.
-var callbackMethods = map[string]bool{"then": true, "forEach": true, "map": true, "filter": true, "reduce": true, "flatMap": true, "some": true, "every": true, "find": true}
+var callbackMethods = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{"then": true, "forEach": true, "map": true, "filter": true, "reduce": true, "flatMap": true, "some": true, "every": true, "find": true}
+})
 
 // definitions finds what hands a value to a name: assignments, declarations,
 // function declarations (the body is the value), loop variables, the
@@ -772,7 +777,7 @@ func (r *jsReader) definitions(trunc *bounded.Truncated) []def {
 			}
 		case r.isDot(i):
 			// RECEIVER.then(p => ...): p holds what the receiver yields.
-			if m, next, ok := r.member(i); ok && callbackMethods[m] && r.is(next, "(") {
+			if m, next, ok := r.member(i); ok && callbackMethods()[m] && r.is(next, "(") {
 				if as := r.args(next); len(as) > 0 {
 					if ps, ok := r.functionParams(as[0][0]); ok {
 						lo := r.chainStart(i - 1)
@@ -1172,7 +1177,7 @@ func (r *jsReader) destinationAt(lo, hi, depth int) (DestKind, string) {
 // isLocation reports location.origin and its relatives at token i, with or
 // without a window or document in front.
 func (r *jsReader) isLocation(i int) bool {
-	if n, ok := r.ident(i); ok && (pageGlobals[n] || n == "document") && r.isDot(i+1) {
+	if n, ok := r.ident(i); ok && (pageGlobals()[n] || n == "document") && r.isDot(i+1) {
 		return r.isLocation(i + 2)
 	}
 	if n, ok := r.ident(i); ok && n == "location" {
@@ -1267,4 +1272,4 @@ func classifyLiteral(s string, whole, ended bool) (DestKind, string) {
 	return DestHost, strings.ToLower(u.Hostname())
 }
 
-var reSchemeAuth = regexp.MustCompile(`(?i)^(?:https?|wss?|ftp)://`)
+var reSchemeAuth = lazyregexp.New(`(?i)^(?:https?|wss?|ftp)://`)

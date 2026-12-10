@@ -30,7 +30,7 @@ func perlFlagNumber(name string) (uint64, bool) {
 			return item.value, true
 		}
 	}
-	for _, item := range perlPlatformFlags {
+	for _, item := range getPerlPlatformFlags() {
 		if item.name == name {
 			return item.value, true
 		}

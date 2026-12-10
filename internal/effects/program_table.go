@@ -4,7 +4,10 @@
 
 package effects
 
-import "strings"
+import (
+	"strings"
+	"sync"
+)
 
 // Data-driven program table (EFFECTS.md section 6, review R3/R4). One map per
 // flavor so a cmd/PowerShell cmdlet never shadows a POSIX program of the same
@@ -172,89 +175,86 @@ type Program struct {
 // unambiguous prefix: cp --target=DIR, sort --out=FILE, grep --incl=GLOB, tar
 // --ext). A prefix of two real options is an error in the tool, so it is never
 // resolved here even when only one of them is in the row (DESIGN D2, F1).
-var gnuLongOptions = map[string]string{
-	"cp":        "--archive --attributes-only --backup --context --copy-contents --debug --dereference --force --help --interactive --link --no-clobber --no-dereference --no-preserve --no-target-directory --one-file-system --parents --preserve --recursive --reflink --remove-destination --sparse --strip-trailing-slashes --suffix --symbolic-link --target-directory --update --verbose --version",
-	"mv":        "--backup --context --debug --force --help --interactive --no-clobber --no-copy --no-target-directory --strip-trailing-slashes --suffix --target-directory --update --verbose --version",
-	"install":   "--backup --compare --context --debug --directory --group --help --mode --no-target-directory --owner --preserve-context --preserve-timestamps --strip --strip-program --suffix --target-directory --verbose --version",
-	"ln":        "--backup --directory --force --help --interactive --logical --no-dereference --no-target-directory --physical --relative --suffix --symbolic --target-directory --verbose --version",
-	"rm":        "--dir --force --help --interactive --no-preserve-root --one-file-system --preserve-root --recursive --verbose --version",
-	"unlink":    "--help --version",
-	"shred":     "--exact --force --help --iterations --random-source --remove --size --verbose --version --zero",
-	"mkdir":     "--context --help --mode --parents --verbose --version",
-	"touch":     "--date --help --no-create --no-dereference --reference --time --version",
-	"chmod":     "--changes --help --no-preserve-root --preserve-root --quiet --recursive --reference --silent --verbose --version",
-	"chown":     "--changes --dereference --from --help --no-dereference --no-preserve-root --preserve-root --quiet --recursive --reference --silent --verbose --version",
-	"chgrp":     "--changes --dereference --help --no-dereference --no-preserve-root --preserve-root --quiet --recursive --reference --silent --verbose --version",
-	"tee":       "--append --help --ignore-interrupts --output-error --version",
-	"truncate":  "--help --io-blocks --no-create --reference --size --version",
-	"sed":       "--debug --expression --file --follow-symlinks --help --in-place --line-length --null-data --posix --quiet --regexp-extended --sandbox --separate --silent --unbuffered --version",
-	"sort":      "--batch-size --buffer-size --check --compress-program --debug --dictionary-order --field-separator --files0-from --general-numeric-sort --help --human-numeric-sort --ignore-case --ignore-leading-blanks --ignore-nonprinting --key --merge --month-sort --numeric-sort --output --parallel --random-sort --random-source --reverse --sort --stable --temporary-directory --unique --version --version-sort --zero-terminated",
-	"grep":      "--after-context --basic-regexp --before-context --binary --binary-files --byte-offset --color --colour --context --count --dereference-recursive --devices --directories --exclude --exclude-dir --exclude-from --extended-regexp --file --files-with-matches --files-without-match --fixed-strings --group-separator --help --ignore-case --include --initial-tab --invert-match --label --line-buffered --line-number --line-regexp --max-count --no-filename --no-group-separator --no-ignore-case --no-messages --null --null-data --only-matching --perl-regexp --quiet --recursive --regexp --silent --text --version --with-filename --word-regexp",
-	"tar":       "--absolute-names --acls --add-file --after-date --anchored --append --atime-preserve --auto-compress --backup --block-number --blocking-factor --bzip2 --catenate --check-device --check-links --checkpoint --checkpoint-action --clamp-mtime --compare --compress --concatenate --confirmation --create --delay-directory-restore --delete --dereference --diff --directory --exclude --exclude-backups --exclude-caches --exclude-caches-all --exclude-caches-under --exclude-from --exclude-ignore --exclude-ignore-recursive --exclude-tag --exclude-tag-all --exclude-tag-under --exclude-vcs --exclude-vcs-ignores --extract --file --files-from --force-local --format --full-time --get --group --group-map --gunzip --gzip --hard-dereference --help --hole-detection --ignore-case --ignore-command-error --ignore-failed-read --ignore-zeros --incremental --index-file --info-script --interactive --keep-directory-symlink --keep-newer-files --keep-old-files --label --level --list --listed-incremental --lzip --lzma --lzop --mode --mtime --multi-volume --new-volume-script --newer --newer-mtime --no-acls --no-anchored --no-auto-compress --no-check-device --no-delay-directory-restore --no-ignore-case --no-ignore-command-error --no-null --no-overwrite-dir --no-quote-chars --no-recursion --no-same-owner --no-same-permissions --no-seek --no-selinux --no-unquote --no-verbatim-files-from --no-wildcards --no-wildcards-match-slash --no-xattrs --null --numeric-owner --occurrence --old-archive --one-file-system --one-top-level --overwrite --overwrite-dir --owner --owner-map --pax-option --portability --posix --preserve-order --preserve-permissions --quote-chars --quoting-style --read-full-records --record-size --recursion --recursive-unlink --remove-files --restrict --rmt-command --rsh-command --same-order --same-owner --same-permissions --seek --selinux --show-defaults --show-omitted-dirs --show-snapshot-field-ranges --show-stored-names --show-transformed-names --skip-old-files --sort --sparse --sparse-version --starting-file --strip-components --suffix --tape-length --test-label --to-command --to-stdout --totals --touch --transform --uncompress --ungzip --unlink-first --unquote --update --usage --use-compress-program --utc --verbatim-files-from --verbose --verify --version --volno-file --warning --wildcards --wildcards-match-slash --xattrs --xattrs-exclude --xattrs-include --xform --xz --zstd",
-	"wget":      "--accept --accept-regex --adjust-extension --append-output --ask-password --auth-no-challenge --background --backup-converted --backups --base --bind-address --body-data --body-file --ca-certificate --ca-directory --certificate --certificate-type --ciphers --compression --config --connect-timeout --content-disposition --content-on-error --continue --convert-file-only --convert-links --crl-file --cut-dirs --debug --default-page --delete-after --directory-prefix --dns-timeout --domains --exclude-directories --exclude-domains --execute --follow-ftp --follow-tags --force-directories --force-html --ftp-password --ftp-user --ftps-clear-data-connection --ftps-fallback-to-ftp --ftps-implicit --ftps-resume-ssl --header --help --hsts-file --http-password --http-user --https-only --ignore-case --ignore-length --ignore-tags --include-directories --inet4-only --inet6-only --input-file --keep-session-cookies --level --limit-rate --load-cookies --local-encoding --max-redirect --method --mirror --no-cache --no-check-certificate --no-clobber --no-config --no-cookies --no-directories --no-dns-cache --no-glob --no-host-directories --no-hsts --no-http-keep-alive --no-if-modified-since --no-iri --no-netrc --no-parent --no-passive-ftp --no-proxy --no-remove-listing --no-use-server-timestamps --no-verbose --no-warc-compression --no-warc-digests --no-warc-keep-log --output-document --output-file --page-requisites --password --pinnedpubkey --post-data --post-file --prefer-family --preserve-permissions --private-key --private-key-type --progress --protocol-directories --proxy-password --proxy-user --quiet --quota --random-file --random-wait --read-timeout --recursive --referer --regex-type --reject --reject-regex --rejected-log --relative --remote-encoding --report-speed --restrict-file-names --retr-symlinks --retry-connrefused --retry-on-host-error --retry-on-http-error --save-cookies --save-headers --secure-protocol --server-response --show-progress --span-hosts --spider --start-pos --strict-comments --timeout --timestamping --tries --trust-server-names --unlink --use-askpass --user --user-agent --verbose --version --wait --waitretry --warc-cdx --warc-dedup --warc-file --warc-header --warc-max-size --warc-tempdir --xattr",
-	"head":      "--bytes --help --lines --quiet --silent --verbose --version --zero-terminated",
-	"tail":      "--bytes --follow --help --lines --max-unchanged-stats --pid --quiet --retry --silent --sleep-interval --verbose --version --zero-terminated",
-	"cat":       "--help --number --number-nonblank --show-all --show-ends --show-nonprinting --show-tabs --squeeze-blank --version",
-	"du":        "--all --apparent-size --block-size --bytes --count-links --dereference --dereference-args --exclude --exclude-from --files0-from --help --human-readable --inodes --max-depth --no-dereference --null --one-file-system --separate-dirs --si --summarize --threshold --time --time-style --total --version",
-	"ls":        "--all --almost-all --author --block-size --classify --color --context --dereference --dereference-command-line --dereference-command-line-symlink-to-dir --directory --dired --escape --file-type --format --full-time --group-directories-first --help --hide --hide-control-chars --human-readable --hyperlink --ignore --ignore-backups --indicator-style --inode --kibibytes --literal --no-group --numeric-uid-gid --quote-name --quoting-style --recursive --reverse --show-control-chars --si --size --sort --tabsize --time --time-style --version --width --zero",
-	"split":     "--additional-suffix --bytes --elide-empty-files --filter --help --hex-suffixes --line-bytes --lines --number --numeric-suffixes --separator --suffix-length --unbuffered --verbose --version",
-	"base64":    "--decode --help --ignore-garbage --version --wrap",
-	"gzip":      "--best --decompress --fast --force --help --keep --license --list --name --no-name --quiet --recursive --rsyncable --stdout --suffix --synchronous --test --verbose --version",
-	"uniq":      "--all-repeated --check-chars --count --group --help --ignore-case --repeated --skip-chars --skip-fields --unique --version --zero-terminated",
-	"wc":        "--bytes --chars --files0-from --help --lines --max-line-length --total --version --words",
-	"cut":       "--bytes --characters --complement --delimiter --fields --help --only-delimited --output-delimiter --version --zero-terminated",
-	"stat":      "--cached --dereference --file-system --format --help --printf --terse --version",
-	"readlink":  "--canonicalize --canonicalize-existing --canonicalize-missing --help --no-newline --quiet --silent --verbose --version --zero",
-	"realpath":  "--canonicalize-existing --canonicalize-missing --help --logical --no-symlinks --physical --quiet --relative-base --relative-to --strip --version --zero",
-	"diff":      "--brief --changed-group-format --color --context --ed --exclude --exclude-from --expand-tabs --from-file --help --horizon-lines --ifdef --ignore-all-space --ignore-blank-lines --ignore-case --ignore-file-name-case --ignore-matching-lines --ignore-space-change --ignore-tab-expansion --ignore-trailing-space --initial-tab --label --left-column --line-format --minimal --new-file --new-group-format --new-line-format --no-dereference --no-ignore-file-name-case --normal --old-group-format --old-line-format --paginate --palette --rcs --recursive --report-identical-files --show-c-function --show-function-line --side-by-side --speed-large-files --starting-file --strip-trailing-cr --suppress-blank-empty --suppress-common-lines --tabsize --text --to-file --unchanged-group-format --unchanged-line-format --unidirectional-new-file --unified --version --width",
-	"cmp":       "--bytes --help --ignore-initial --print-bytes --quiet --silent --verbose --version",
-	"sha256sum": "--binary --check --help --ignore-missing --quiet --status --strict --tag --text --version --warn --zero",
-	"md5sum":    "--binary --check --help --ignore-missing --quiet --status --strict --tag --text --version --warn --zero",
-	"sha1sum":   "--binary --check --help --ignore-missing --quiet --status --strict --tag --text --version --warn --zero",
-	"sha512sum": "--binary --check --help --ignore-missing --quiet --status --strict --tag --text --version --warn --zero",
-	"b2sum":     "--binary --check --help --ignore-missing --length --quiet --status --strict --tag --text --version --warn --zero",
-	"cksum":     "--algorithm --base64 --check --debug --help --ignore-missing --length --quiet --raw --status --strict --tag --untagged --version --warn --zero",
-	"comm":      "--check-order --help --nocheck-order --output-delimiter --total --version --zero-terminated",
-	"join":      "--check-order --header --help --ignore-case --nocheck-order --version --zero-terminated",
-	"paste":     "--delimiters --help --serial --version --zero-terminated",
-	"fold":      "--bytes --help --spaces --version --width",
-	"fmt":       "--crown-margin --goal --help --prefix --split-only --tagged-paragraph --uniform-spacing --version --width",
-	"expand":    "--help --initial --tabs --version",
-	"unexpand":  "--all --first-only --help --tabs --version",
-	"od":        "--address-radix --endian --format --help --output-duplicates --read-bytes --skip-bytes --strings --traditional --version --width",
-	"df":        "--all --block-size --exclude-type --help --human-readable --inodes --local --no-sync --output --portability --print-type --si --sync --total --type --version",
-	"rev":       "--help --version",
-	"column":    "--fillrows --help --json --keep-empty-lines --output-separator --output-width --separator --table --table-column --table-columns --table-columns-limit --table-header-repeat --table-hide --table-maxout --table-name --table-noextreme --table-noheadings --table-order --table-right --table-truncate --table-wrap --tree --tree-id --tree-parent --version",
-	"hexdump":   "--canonical --color --format --format-file --help --length --no-squeezing --one-byte-char --one-byte-octal --skip --two-bytes-decimal --two-bytes-hex --two-bytes-octal --version",
-	"look":      "--alphanum --alternative --help --ignore-case --terminate --version",
-	"strings":   "--all --bytes --data --encoding --help --include-all-whitespace --output-separator --print-file-name --radix --target --unicode --version",
-	"file":      "--apple --brief --checking-printout --compile --debug --dereference --exclude --exclude-quiet --extension --files-from --help --keep-going --list --magic-file --mime --mime-encoding --mime-type --no-buffer --no-dereference --no-pad --no-sandbox --parameter --preserve-date --print0 --raw --separator --special-files --uncompress --uncompress-noreport --version",
+func buildGNULongOptions() map[string]string {
+	return map[string]string{
+		"cp":        "--archive --attributes-only --backup --context --copy-contents --debug --dereference --force --help --interactive --link --no-clobber --no-dereference --no-preserve --no-target-directory --one-file-system --parents --preserve --recursive --reflink --remove-destination --sparse --strip-trailing-slashes --suffix --symbolic-link --target-directory --update --verbose --version",
+		"mv":        "--backup --context --debug --force --help --interactive --no-clobber --no-copy --no-target-directory --strip-trailing-slashes --suffix --target-directory --update --verbose --version",
+		"install":   "--backup --compare --context --debug --directory --group --help --mode --no-target-directory --owner --preserve-context --preserve-timestamps --strip --strip-program --suffix --target-directory --verbose --version",
+		"ln":        "--backup --directory --force --help --interactive --logical --no-dereference --no-target-directory --physical --relative --suffix --symbolic --target-directory --verbose --version",
+		"rm":        "--dir --force --help --interactive --no-preserve-root --one-file-system --preserve-root --recursive --verbose --version",
+		"unlink":    "--help --version",
+		"shred":     "--exact --force --help --iterations --random-source --remove --size --verbose --version --zero",
+		"mkdir":     "--context --help --mode --parents --verbose --version",
+		"touch":     "--date --help --no-create --no-dereference --reference --time --version",
+		"chmod":     "--changes --help --no-preserve-root --preserve-root --quiet --recursive --reference --silent --verbose --version",
+		"chown":     "--changes --dereference --from --help --no-dereference --no-preserve-root --preserve-root --quiet --recursive --reference --silent --verbose --version",
+		"chgrp":     "--changes --dereference --help --no-dereference --no-preserve-root --preserve-root --quiet --recursive --reference --silent --verbose --version",
+		"tee":       "--append --help --ignore-interrupts --output-error --version",
+		"truncate":  "--help --io-blocks --no-create --reference --size --version",
+		"sed":       "--debug --expression --file --follow-symlinks --help --in-place --line-length --null-data --posix --quiet --regexp-extended --sandbox --separate --silent --unbuffered --version",
+		"sort":      "--batch-size --buffer-size --check --compress-program --debug --dictionary-order --field-separator --files0-from --general-numeric-sort --help --human-numeric-sort --ignore-case --ignore-leading-blanks --ignore-nonprinting --key --merge --month-sort --numeric-sort --output --parallel --random-sort --random-source --reverse --sort --stable --temporary-directory --unique --version --version-sort --zero-terminated",
+		"grep":      "--after-context --basic-regexp --before-context --binary --binary-files --byte-offset --color --colour --context --count --dereference-recursive --devices --directories --exclude --exclude-dir --exclude-from --extended-regexp --file --files-with-matches --files-without-match --fixed-strings --group-separator --help --ignore-case --include --initial-tab --invert-match --label --line-buffered --line-number --line-regexp --max-count --no-filename --no-group-separator --no-ignore-case --no-messages --null --null-data --only-matching --perl-regexp --quiet --recursive --regexp --silent --text --version --with-filename --word-regexp",
+		"tar":       "--absolute-names --acls --add-file --after-date --anchored --append --atime-preserve --auto-compress --backup --block-number --blocking-factor --bzip2 --catenate --check-device --check-links --checkpoint --checkpoint-action --clamp-mtime --compare --compress --concatenate --confirmation --create --delay-directory-restore --delete --dereference --diff --directory --exclude --exclude-backups --exclude-caches --exclude-caches-all --exclude-caches-under --exclude-from --exclude-ignore --exclude-ignore-recursive --exclude-tag --exclude-tag-all --exclude-tag-under --exclude-vcs --exclude-vcs-ignores --extract --file --files-from --force-local --format --full-time --get --group --group-map --gunzip --gzip --hard-dereference --help --hole-detection --ignore-case --ignore-command-error --ignore-failed-read --ignore-zeros --incremental --index-file --info-script --interactive --keep-directory-symlink --keep-newer-files --keep-old-files --label --level --list --listed-incremental --lzip --lzma --lzop --mode --mtime --multi-volume --new-volume-script --newer --newer-mtime --no-acls --no-anchored --no-auto-compress --no-check-device --no-delay-directory-restore --no-ignore-case --no-ignore-command-error --no-null --no-overwrite-dir --no-quote-chars --no-recursion --no-same-owner --no-same-permissions --no-seek --no-selinux --no-unquote --no-verbatim-files-from --no-wildcards --no-wildcards-match-slash --no-xattrs --null --numeric-owner --occurrence --old-archive --one-file-system --one-top-level --overwrite --overwrite-dir --owner --owner-map --pax-option --portability --posix --preserve-order --preserve-permissions --quote-chars --quoting-style --read-full-records --record-size --recursion --recursive-unlink --remove-files --restrict --rmt-command --rsh-command --same-order --same-owner --same-permissions --seek --selinux --show-defaults --show-omitted-dirs --show-snapshot-field-ranges --show-stored-names --show-transformed-names --skip-old-files --sort --sparse --sparse-version --starting-file --strip-components --suffix --tape-length --test-label --to-command --to-stdout --totals --touch --transform --uncompress --ungzip --unlink-first --unquote --update --usage --use-compress-program --utc --verbatim-files-from --verbose --verify --version --volno-file --warning --wildcards --wildcards-match-slash --xattrs --xattrs-exclude --xattrs-include --xform --xz --zstd",
+		"wget":      "--accept --accept-regex --adjust-extension --append-output --ask-password --auth-no-challenge --background --backup-converted --backups --base --bind-address --body-data --body-file --ca-certificate --ca-directory --certificate --certificate-type --ciphers --compression --config --connect-timeout --content-disposition --content-on-error --continue --convert-file-only --convert-links --crl-file --cut-dirs --debug --default-page --delete-after --directory-prefix --dns-timeout --domains --exclude-directories --exclude-domains --execute --follow-ftp --follow-tags --force-directories --force-html --ftp-password --ftp-user --ftps-clear-data-connection --ftps-fallback-to-ftp --ftps-implicit --ftps-resume-ssl --header --help --hsts-file --http-password --http-user --https-only --ignore-case --ignore-length --ignore-tags --include-directories --inet4-only --inet6-only --input-file --keep-session-cookies --level --limit-rate --load-cookies --local-encoding --max-redirect --method --mirror --no-cache --no-check-certificate --no-clobber --no-config --no-cookies --no-directories --no-dns-cache --no-glob --no-host-directories --no-hsts --no-http-keep-alive --no-if-modified-since --no-iri --no-netrc --no-parent --no-passive-ftp --no-proxy --no-remove-listing --no-use-server-timestamps --no-verbose --no-warc-compression --no-warc-digests --no-warc-keep-log --output-document --output-file --page-requisites --password --pinnedpubkey --post-data --post-file --prefer-family --preserve-permissions --private-key --private-key-type --progress --protocol-directories --proxy-password --proxy-user --quiet --quota --random-file --random-wait --read-timeout --recursive --referer --regex-type --reject --reject-regex --rejected-log --relative --remote-encoding --report-speed --restrict-file-names --retr-symlinks --retry-connrefused --retry-on-host-error --retry-on-http-error --save-cookies --save-headers --secure-protocol --server-response --show-progress --span-hosts --spider --start-pos --strict-comments --timeout --timestamping --tries --trust-server-names --unlink --use-askpass --user --user-agent --verbose --version --wait --waitretry --warc-cdx --warc-dedup --warc-file --warc-header --warc-max-size --warc-tempdir --xattr",
+		"head":      "--bytes --help --lines --quiet --silent --verbose --version --zero-terminated",
+		"tail":      "--bytes --follow --help --lines --max-unchanged-stats --pid --quiet --retry --silent --sleep-interval --verbose --version --zero-terminated",
+		"cat":       "--help --number --number-nonblank --show-all --show-ends --show-nonprinting --show-tabs --squeeze-blank --version",
+		"du":        "--all --apparent-size --block-size --bytes --count-links --dereference --dereference-args --exclude --exclude-from --files0-from --help --human-readable --inodes --max-depth --no-dereference --null --one-file-system --separate-dirs --si --summarize --threshold --time --time-style --total --version",
+		"ls":        "--all --almost-all --author --block-size --classify --color --context --dereference --dereference-command-line --dereference-command-line-symlink-to-dir --directory --dired --escape --file-type --format --full-time --group-directories-first --help --hide --hide-control-chars --human-readable --hyperlink --ignore --ignore-backups --indicator-style --inode --kibibytes --literal --no-group --numeric-uid-gid --quote-name --quoting-style --recursive --reverse --show-control-chars --si --size --sort --tabsize --time --time-style --version --width --zero",
+		"split":     "--additional-suffix --bytes --elide-empty-files --filter --help --hex-suffixes --line-bytes --lines --number --numeric-suffixes --separator --suffix-length --unbuffered --verbose --version",
+		"base64":    "--decode --help --ignore-garbage --version --wrap",
+		"gzip":      "--best --decompress --fast --force --help --keep --license --list --name --no-name --quiet --recursive --rsyncable --stdout --suffix --synchronous --test --verbose --version",
+		"uniq":      "--all-repeated --check-chars --count --group --help --ignore-case --repeated --skip-chars --skip-fields --unique --version --zero-terminated",
+		"wc":        "--bytes --chars --files0-from --help --lines --max-line-length --total --version --words",
+		"cut":       "--bytes --characters --complement --delimiter --fields --help --only-delimited --output-delimiter --version --zero-terminated",
+		"stat":      "--cached --dereference --file-system --format --help --printf --terse --version",
+		"readlink":  "--canonicalize --canonicalize-existing --canonicalize-missing --help --no-newline --quiet --silent --verbose --version --zero",
+		"realpath":  "--canonicalize-existing --canonicalize-missing --help --logical --no-symlinks --physical --quiet --relative-base --relative-to --strip --version --zero",
+		"diff":      "--brief --changed-group-format --color --context --ed --exclude --exclude-from --expand-tabs --from-file --help --horizon-lines --ifdef --ignore-all-space --ignore-blank-lines --ignore-case --ignore-file-name-case --ignore-matching-lines --ignore-space-change --ignore-tab-expansion --ignore-trailing-space --initial-tab --label --left-column --line-format --minimal --new-file --new-group-format --new-line-format --no-dereference --no-ignore-file-name-case --normal --old-group-format --old-line-format --paginate --palette --rcs --recursive --report-identical-files --show-c-function --show-function-line --side-by-side --speed-large-files --starting-file --strip-trailing-cr --suppress-blank-empty --suppress-common-lines --tabsize --text --to-file --unchanged-group-format --unchanged-line-format --unidirectional-new-file --unified --version --width",
+		"cmp":       "--bytes --help --ignore-initial --print-bytes --quiet --silent --verbose --version",
+		"sha256sum": "--binary --check --help --ignore-missing --quiet --status --strict --tag --text --version --warn --zero",
+		"md5sum":    "--binary --check --help --ignore-missing --quiet --status --strict --tag --text --version --warn --zero",
+		"sha1sum":   "--binary --check --help --ignore-missing --quiet --status --strict --tag --text --version --warn --zero",
+		"sha512sum": "--binary --check --help --ignore-missing --quiet --status --strict --tag --text --version --warn --zero",
+		"b2sum":     "--binary --check --help --ignore-missing --length --quiet --status --strict --tag --text --version --warn --zero",
+		"cksum":     "--algorithm --base64 --check --debug --help --ignore-missing --length --quiet --raw --status --strict --tag --untagged --version --warn --zero",
+		"comm":      "--check-order --help --nocheck-order --output-delimiter --total --version --zero-terminated",
+		"join":      "--check-order --header --help --ignore-case --nocheck-order --version --zero-terminated",
+		"paste":     "--delimiters --help --serial --version --zero-terminated",
+		"fold":      "--bytes --help --spaces --version --width",
+		"fmt":       "--crown-margin --goal --help --prefix --split-only --tagged-paragraph --uniform-spacing --version --width",
+		"expand":    "--help --initial --tabs --version",
+		"unexpand":  "--all --first-only --help --tabs --version",
+		"od":        "--address-radix --endian --format --help --output-duplicates --read-bytes --skip-bytes --strings --traditional --version --width",
+		"df":        "--all --block-size --exclude-type --help --human-readable --inodes --local --no-sync --output --portability --print-type --si --sync --total --type --version",
+		"rev":       "--help --version",
+		"column":    "--fillrows --help --json --keep-empty-lines --output-separator --output-width --separator --table --table-column --table-columns --table-columns-limit --table-header-repeat --table-hide --table-maxout --table-name --table-noextreme --table-noheadings --table-order --table-right --table-truncate --table-wrap --tree --tree-id --tree-parent --version",
+		"hexdump":   "--canonical --color --format --format-file --help --length --no-squeezing --one-byte-char --one-byte-octal --skip --two-bytes-decimal --two-bytes-hex --two-bytes-octal --version",
+		"look":      "--alphanum --alternative --help --ignore-case --terminate --version",
+		"strings":   "--all --bytes --data --encoding --help --include-all-whitespace --output-separator --print-file-name --radix --target --unicode --version",
+		"file":      "--apple --brief --checking-printout --compile --debug --dereference --exclude --exclude-quiet --extension --files-from --help --keep-going --list --magic-file --mime --mime-encoding --mime-type --no-buffer --no-dereference --no-pad --no-sandbox --parameter --preserve-date --print0 --raw --separator --special-files --uncompress --uncompress-noreport --version",
+	}
 }
 
 // posixShellBuiltins is the union of common Bash and Zsh builtins. The oracle
 // test checks the installed shells and keeps a real builtin from falling
 // through to an inert, unmodeled-program reading.
-var posixShellBuiltins = map[string]bool{}
-
-func initPOSIXShellBuiltins() {
-	for _, name := range strings.Fields(`. : [ alias bg bind break builtin caller cd command compgen complete compopt continue declare dirs disown echo enable eval exec exit export false fc fg getopts hash help history jobs kill let local logout mapfile popd printf pushd pwd read readarray readonly return set shift shopt source suspend test times trap true type typeset ulimit umask unalias unset wait zcompile zformat zftp zle zmodload zparseopts zprof zpty zsocket zstyle`) {
-		posixShellBuiltins[name] = true
-	}
-}
-
 var (
-	posixTable   = map[string]Program{}
-	windowsTable = map[string]Program{}
+	posixShellBuiltins = sync.OnceValue(buildPOSIXShellBuiltins)
+	posixTable         = sync.OnceValue(buildPOSIXTable)
+	windowsTable       = sync.OnceValue(buildWindowsTable)
 	// bsdTable overrides posixTable for the BSD (macOS) programs whose flags
 	// differ from GNU coreutils (Options.BSDUserland, GAP-0219).
-	bsdTable = map[string]Program{}
+	bsdTable     = sync.OnceValue(buildBSDTable)
+	wrapperTable = sync.OnceValue(buildWrapperTable)
 )
 
-func init() {
-	initPOSIXShellBuiltins()
-	buildPOSIXTable()
-	buildBSDTable()
-	buildWindowsTable()
+func buildPOSIXShellBuiltins() map[string]bool {
+	m := map[string]bool{}
+	for _, name := range strings.Fields(`. : [ alias bg bind break builtin caller cd command compgen complete compopt continue declare dirs disown echo enable eval exec exit export false fc fg getopts hash help history jobs kill let local logout mapfile popd printf pushd pwd read readarray readonly return set shift shopt source suspend test times trap true type typeset ulimit umask unalias unset wait zcompile zformat zftp zle zmodload zparseopts zprof zpty zsocket zstyle`) {
+		m[name] = true
+	}
+	return m
 }
 
 // SummaryReader reports a program whose stdout carries only a count, a test
@@ -279,7 +279,7 @@ func lookupProgram(name string, flavor Flavor, dialect Dialect, bsd bool) (Progr
 	// Windows (Git Bash) uses the POSIX programs (review N17).
 	switch dialect {
 	case DialectCMD, DialectPowerShell:
-		p, ok := windowsTable[strings.ToLower(name)]
+		p, ok := windowsTable()[strings.ToLower(name)]
 		return p, ok
 	case DialectPOSIX:
 		if p, ok := lookupPOSIX(name, flavor, bsd); ok {
@@ -290,14 +290,14 @@ func lookupProgram(name string, flavor Flavor, dialect Dialect, bsd bool) (Progr
 			// These are native Windows interpreters invoked from Git Bash; they
 			// retain their host switch grammars even though the caller is POSIX.
 			if key == "cmd" || key == "powershell" || key == "pwsh" {
-				p, ok := windowsTable[key]
+				p, ok := windowsTable()[key]
 				return p, ok
 			}
 		}
 		return Program{}, false
 	}
 	if flavor == FlavorWindows {
-		p, ok := windowsTable[strings.ToLower(name)]
+		p, ok := windowsTable()[strings.ToLower(name)]
 		return p, ok
 	}
 	return lookupPOSIX(name, flavor, bsd)
@@ -327,14 +327,14 @@ func bsdSystemProgram(word string) bool {
 
 func lookupPOSIX(name string, flavor Flavor, bsd bool) (Program, bool) {
 	if bsd && flavor != FlavorWindows {
-		if p, ok := bsdTable[name]; ok {
+		if p, ok := bsdTable()[name]; ok {
 			return p, true
 		}
 	}
-	if p, ok := posixTable[name]; ok {
+	if p, ok := posixTable()[name]; ok {
 		return p, true
 	}
-	if posixShellBuiltins[name] {
+	if posixShellBuiltins()[name] {
 		return Program{Names: []string{name}, Pos: PosAllRead, Strict: true, BuiltinUnknown: true}, true
 	}
 	return Program{}, false
@@ -408,9 +408,11 @@ func bsdRejectsFlag(p, gnu Program, args []Word) bool {
 // unaccounted): ln -F (removes a directory target), rm -W (undelete),
 // install -d (make directories), -D (destination root), -l (link instead of
 // copy), -M (writes a metalog) and -s (runs strip).
-func buildBSDTable() {
+func buildBSDTable() map[string]Program {
+	pt := posixTable()
+	bt := map[string]Program{}
 	bsd := func(name string, flags map[string]Flag) {
-		p, ok := posixTable[name]
+		p, ok := pt[name]
 		if !ok {
 			panic("effects: no GNU row for BSD program " + name)
 		}
@@ -422,7 +424,7 @@ func buildBSDTable() {
 		// trailing option moves the destination, so bsdRejectsFlag sends those
 		// to the GNU reading, unaccounted.
 		p.OptionsFirst = p.Pos == PosAllDelete || p.Pos == PosAllWrite
-		bsdTable[name] = p
+		bt[name] = p
 	}
 	ign := Flag{Value: true, Role: RoleIgnore}
 	bsd("cp", fl(nil, "-R", "-r", "-H", "-L", "-P", "-f", "-i", "-n", "-a", "-c", "-l", "-N", "-p", "-S", "-s", "-v", "-X", "-x"))
@@ -441,9 +443,10 @@ func buildBSDTable() {
 		// in-place edit read as a read (rel-1-0-10 GAP-2338).
 		"-E": {}, "-r": {}, "-n": {}, "-u": {}, "-a": {},
 	})
-	p := bsdTable["sed"]
+	p := bt["sed"]
 	p.InPlaceFlags = []string{"-I"}
-	bsdTable["sed"] = p
+	bt["sed"] = p
+	return bt
 }
 
 type wrapperKind int
@@ -600,96 +603,98 @@ func resolveLong(fn string, all []string) (string, bool) {
 // wrapperTable is the wrapper part of the program table. A launcher not listed
 // is the inner program itself and, being unmodeled, is not fully known; a
 // listed wrapper is transparent only for the options named in its row.
-var wrapperTable = map[string]Wrapper{
-	// sudo [options] [NAME=value ...] PROGRAM: the NAME=value words before the
-	// program are env inputs of the program (their values stay unseen: the
-	// sudo policy decides them); before rel-1-0-10:GAP-1478 the first of them
-	// was read as the program, so a named write behind sudo FOO=1 was an
-	// unmodeled program's.
-	"sudo": {kind: wrapIdentity, shorts: "AbEeHiKklnPSsVvB", envAssign: true,
-		valued:      []string{"-u", "-g", "-C", "-h", "-p", "-r", "-t", "-U", "-D", "-T", "--user", "--group", "--chdir", "--close-from", "--host", "--prompt", "--role", "--type", "--other-user", "--command-timeout"},
-		userOptions: []string{"-u", "--user"},
-		longs:       []string{"--preserve-env", "--login", "--set-home", "--shell", "--background", "--non-interactive", "--reset-timestamp", "--remove-timestamp", "--stdin", "--askpass", "--preserve-groups", "--bell"},
-		stop:        []string{"-e", "--edit", "-l", "--list", "-v", "--validate", "-V", "--version", "-K", "--remove-timestamp"},
-		chdir:       []string{"-D", "--chdir"}, login: []string{"-i", "--login"}, keepEnv: []string{"-E", "--preserve-env"}},
-	"doas": {kind: wrapIdentity, shorts: "nsL", valued: []string{"-u", "-C"}, stop: []string{"-C", "-L", "-s"}},
-	// runuser -u USER [--] PROGRAM runs PROGRAM as USER with no shell; the -c
-	// and login forms are the shell row (su, runuser).
-	"runuser": {kind: wrapIdentity, needs: []string{"-u", "--user"}, shorts: "mpf",
-		valued:      []string{"-u", "-g", "-G", "-w", "-c", "--user", "--group", "--supp-group", "--whitelist-environment", "--command"},
-		userOptions: []string{"-u", "--user"}, shellOpt: []string{"-c", "--command"},
-		longs: []string{"--preserve-environment"}},
-	"su": {kind: wrapIdentity, shorts: "lmp",
-		valued: []string{"-c", "-s", "-g", "-G", "--command", "--shell", "--group", "--supp-group"},
-		longs:  []string{"--login", "--preserve-environment"}, login: []string{"-l", "--login"},
-		keepEnv: []string{"-m", "-p", "--preserve-environment"}, shellOpt: []string{"-c", "--command"},
-		userOperand: true},
-	"env": {kind: wrapPlain, shorts: "i0v", envAssign: true,
-		valued: []string{"-u", "-C", "--unset", "--chdir"}, longs: []string{"--ignore-environment", "--null", "--debug"},
-		chdir: []string{"-C", "--chdir"}, clear: []string{"-i", "--ignore-environment"}, unset: []string{"-u", "--unset"}},
-	"nohup":   {kind: wrapPlain},
-	"setsid":  {kind: wrapPlain, shorts: "cfw", longs: []string{"--ctty", "--fork", "--wait"}},
-	"nice":    {kind: wrapPlain, valued: []string{"-n", "--adjustment"}},
-	"ionice":  {kind: wrapPlain, shorts: "t", valued: []string{"-c", "-n", "--class", "--classdata"}, longs: []string{"--ignore"}, stop: []string{"-p", "-P", "-u", "--pid", "--pgid", "--uid"}},
-	"timeout": {kind: wrapPlain, shorts: "fpv", valued: []string{"-s", "-k", "--signal", "--kill-after"}, longs: []string{"--foreground", "--preserve-status", "--verbose"}, posSkip: 1},
-	"stdbuf":  {kind: wrapPlain, valued: []string{"-i", "-o", "-e", "--input", "--output", "--error"}},
-	// taskset [-a] [-c] MASK|LIST PROGRAM; -p acts on a running process.
-	"taskset": {kind: wrapPlain, shorts: "ac", longs: []string{"--all-tasks", "--cpu-list"}, stop: []string{"-p", "--pid"}, posSkip: 1},
-	// chrt [policy] PRIORITY PROGRAM; -p acts on a process, -m prints limits.
-	"chrt": {kind: wrapPlain, shorts: "bdfiorRav", valued: []string{"-T", "-P", "-D", "--sched-runtime", "--sched-period", "--sched-deadline"},
-		longs: []string{"--batch", "--deadline", "--fifo", "--idle", "--other", "--rr", "--reset-on-fork", "--all-tasks", "--verbose"},
-		stop:  []string{"-p", "--pid", "-m", "--max"}, posSkip: 1},
-	// flock [options] FILE PROGRAM... | flock [options] FILE -c TEXT. The lock
-	// file is opened (created when missing), not written.
-	"flock": {kind: wrapPlain, shorts: "sxunoF", valued: []string{"-w", "-E", "--timeout", "--wait", "--conflict-exit-code"},
-		longs: []string{"--shared", "--exclusive", "--unlock", "--nonblock", "--nb", "--close", "--no-fork", "--verbose"}, posSkip: 1, shellAfterSkip: true},
-	"command": {kind: wrapPlain, shorts: "p", stop: []string{"-v", "-V"}},
-	"builtin": {kind: wrapPlain},
-	"exec":    {kind: wrapPlain, shorts: "cl", valued: []string{"-a"}, clear: []string{"-c"}, argv0: []string{"-a"}, loginShell: []string{"-l"}},
-	// time: the bash keyword's -p and GNU time, which can write its report to a
-	// file (-o FILE, -a appends).
-	"time": {kind: wrapPlain, shorts: "pvqa", valued: []string{"-o", "-f", "--output", "--format"},
-		longs: []string{"--portability", "--verbose", "--quiet", "--append"}, outputs: map[string]Role{"-o": RoleWrite, "--output": RoleWrite}, appendOpt: []string{"-a", "--append"}},
-	// xargs: -i, -e, -l (and --replace, --eof, --max-lines) take an attached
-	// value only; -a FILE reads the operands from FILE.
-	"xargs": {kind: wrapInput, shorts: "0rtpxo", optional: "iel",
-		valued:     []string{"-n", "-I", "-P", "-a", "-s", "-L", "-d", "-E", "--max-args", "--max-procs", "--arg-file", "--delimiter", "--max-chars", "--process-slot-var"},
-		optLongs:   []string{"--replace", "--eof", "--max-lines"},
-		longs:      []string{"--null", "--no-run-if-empty", "--verbose", "--interactive", "--exit", "--open-tty"},
-		replaceOpt: []string{"-I", "-i", "--replace"},
-		outputs:    map[string]Role{"-a": RoleRead, "--arg-file": RoleRead}},
-	"chroot": {kind: wrapForeign, valued: []string{"--userspec", "--groups"}, longs: []string{"--skip-chdir"}, posSkip: 1},
-	// nsenter enters other namespaces: the child may see another file system, so
-	// its effects are foreign; --wd / -w name its folder there.
-	"nsenter": {kind: wrapForeign, shorts: "FaZ", optional: "muinpUCTrw",
-		valued:   []string{"-t", "-S", "-G", "-W", "--target", "--setuid", "--setgid", "--wdns"},
-		optLongs: []string{"--mount", "--uts", "--ipc", "--net", "--pid", "--user", "--cgroup", "--time", "--root", "--wd"},
-		longs:    []string{"--all", "--no-fork", "--preserve-credentials", "--follow-context"}, chdir: []string{"-w", "--wd"}},
-	// script [options] [FILE]: runs -c TEXT under a terminal and writes the
-	// session to FILE (typescript when absent); -O/-I/-B/-T name more logs.
-	"script": {kind: wrapPlain, shorts: "aefqh", optional: "t",
-		valued:     []string{"-c", "-E", "-m", "-o", "-O", "-I", "-B", "-T", "--command", "--echo", "--logging-format", "--output-limit", "--log-out", "--log-in", "--log-io", "--log-timing"},
-		longs:      []string{"--append", "--return", "--flush", "--force", "--quiet"},
-		optLongs:   []string{"--timing"},
-		shellOpt:   []string{"-c", "--command"},
-		outputs:    map[string]Role{"-O": RoleWrite, "--log-out": RoleWrite, "-I": RoleWrite, "--log-in": RoleWrite, "-B": RoleWrite, "--log-io": RoleWrite, "-T": RoleWrite, "--log-timing": RoleWrite},
-		appendOpt:  []string{"-a", "--append"},
-		operandOut: "typescript"},
-	// watch [options] CMD ARGS: sh -c "CMD ARGS" again and again; -x runs the
-	// words as an argv.
-	"watch": {kind: wrapPlain, shorts: "bcegtpwx", optional: "d", valued: []string{"-n", "-q", "--interval", "--equexit"},
-		longs:    []string{"--beep", "--color", "--no-color", "--errexit", "--chgexit", "--no-title", "--precise", "--no-wrap", "--exec", "--no-rerun"},
-		optLongs: []string{"--differences"}, joinShell: true, execOpt: []string{"-x", "--exec"}},
-	// uv run [options] PROGRAM: the program in the project environment.
-	"uv": {kind: wrapPlain, sub: "run", shorts: "q",
-		valued: []string{"--with", "--python", "-p", "--project", "--group", "--extra", "--env-file", "--index", "--default-index", "--with-requirements", "--directory"},
-		longs:  []string{"--quiet", "--frozen", "--locked", "--isolated", "--no-sync", "--no-project", "--active", "--no-dev", "--all-extras", "--offline", "--no-config", "--no-cache"},
-		chdir:  []string{"--directory"}, outputs: map[string]Role{"--env-file": RoleRead, "--with-requirements": RoleRead}},
-	// ssh HOST CMD ARGS: the words are joined with spaces and run by the login
-	// shell of HOST (GAP-0662 ruling); with no CMD it is an interactive login.
-	"ssh": {kind: wrapForeign, shorts: "46AaCfGgKkMNnqsTtVvXxYy", posSkip: 1, joinShell: true,
-		valued: []string{"-i", "-p", "-o", "-l", "-F", "-L", "-R", "-D", "-b", "-c", "-m", "-O", "-Q", "-w", "-e", "-J", "-W"}},
-	"wsl": {kind: wrapForeign, valued: []string{"-u", "-d", "--user", "--distribution"}},
+func buildWrapperTable() map[string]Wrapper {
+	return map[string]Wrapper{
+		// sudo [options] [NAME=value ...] PROGRAM: the NAME=value words before the
+		// program are env inputs of the program (their values stay unseen: the
+		// sudo policy decides them); before rel-1-0-10:GAP-1478 the first of them
+		// was read as the program, so a named write behind sudo FOO=1 was an
+		// unmodeled program's.
+		"sudo": {kind: wrapIdentity, shorts: "AbEeHiKklnPSsVvB", envAssign: true,
+			valued:      []string{"-u", "-g", "-C", "-h", "-p", "-r", "-t", "-U", "-D", "-T", "--user", "--group", "--chdir", "--close-from", "--host", "--prompt", "--role", "--type", "--other-user", "--command-timeout"},
+			userOptions: []string{"-u", "--user"},
+			longs:       []string{"--preserve-env", "--login", "--set-home", "--shell", "--background", "--non-interactive", "--reset-timestamp", "--remove-timestamp", "--stdin", "--askpass", "--preserve-groups", "--bell"},
+			stop:        []string{"-e", "--edit", "-l", "--list", "-v", "--validate", "-V", "--version", "-K", "--remove-timestamp"},
+			chdir:       []string{"-D", "--chdir"}, login: []string{"-i", "--login"}, keepEnv: []string{"-E", "--preserve-env"}},
+		"doas": {kind: wrapIdentity, shorts: "nsL", valued: []string{"-u", "-C"}, stop: []string{"-C", "-L", "-s"}},
+		// runuser -u USER [--] PROGRAM runs PROGRAM as USER with no shell; the -c
+		// and login forms are the shell row (su, runuser).
+		"runuser": {kind: wrapIdentity, needs: []string{"-u", "--user"}, shorts: "mpf",
+			valued:      []string{"-u", "-g", "-G", "-w", "-c", "--user", "--group", "--supp-group", "--whitelist-environment", "--command"},
+			userOptions: []string{"-u", "--user"}, shellOpt: []string{"-c", "--command"},
+			longs: []string{"--preserve-environment"}},
+		"su": {kind: wrapIdentity, shorts: "lmp",
+			valued: []string{"-c", "-s", "-g", "-G", "--command", "--shell", "--group", "--supp-group"},
+			longs:  []string{"--login", "--preserve-environment"}, login: []string{"-l", "--login"},
+			keepEnv: []string{"-m", "-p", "--preserve-environment"}, shellOpt: []string{"-c", "--command"},
+			userOperand: true},
+		"env": {kind: wrapPlain, shorts: "i0v", envAssign: true,
+			valued: []string{"-u", "-C", "--unset", "--chdir"}, longs: []string{"--ignore-environment", "--null", "--debug"},
+			chdir: []string{"-C", "--chdir"}, clear: []string{"-i", "--ignore-environment"}, unset: []string{"-u", "--unset"}},
+		"nohup":   {kind: wrapPlain},
+		"setsid":  {kind: wrapPlain, shorts: "cfw", longs: []string{"--ctty", "--fork", "--wait"}},
+		"nice":    {kind: wrapPlain, valued: []string{"-n", "--adjustment"}},
+		"ionice":  {kind: wrapPlain, shorts: "t", valued: []string{"-c", "-n", "--class", "--classdata"}, longs: []string{"--ignore"}, stop: []string{"-p", "-P", "-u", "--pid", "--pgid", "--uid"}},
+		"timeout": {kind: wrapPlain, shorts: "fpv", valued: []string{"-s", "-k", "--signal", "--kill-after"}, longs: []string{"--foreground", "--preserve-status", "--verbose"}, posSkip: 1},
+		"stdbuf":  {kind: wrapPlain, valued: []string{"-i", "-o", "-e", "--input", "--output", "--error"}},
+		// taskset [-a] [-c] MASK|LIST PROGRAM; -p acts on a running process.
+		"taskset": {kind: wrapPlain, shorts: "ac", longs: []string{"--all-tasks", "--cpu-list"}, stop: []string{"-p", "--pid"}, posSkip: 1},
+		// chrt [policy] PRIORITY PROGRAM; -p acts on a process, -m prints limits.
+		"chrt": {kind: wrapPlain, shorts: "bdfiorRav", valued: []string{"-T", "-P", "-D", "--sched-runtime", "--sched-period", "--sched-deadline"},
+			longs: []string{"--batch", "--deadline", "--fifo", "--idle", "--other", "--rr", "--reset-on-fork", "--all-tasks", "--verbose"},
+			stop:  []string{"-p", "--pid", "-m", "--max"}, posSkip: 1},
+		// flock [options] FILE PROGRAM... | flock [options] FILE -c TEXT. The lock
+		// file is opened (created when missing), not written.
+		"flock": {kind: wrapPlain, shorts: "sxunoF", valued: []string{"-w", "-E", "--timeout", "--wait", "--conflict-exit-code"},
+			longs: []string{"--shared", "--exclusive", "--unlock", "--nonblock", "--nb", "--close", "--no-fork", "--verbose"}, posSkip: 1, shellAfterSkip: true},
+		"command": {kind: wrapPlain, shorts: "p", stop: []string{"-v", "-V"}},
+		"builtin": {kind: wrapPlain},
+		"exec":    {kind: wrapPlain, shorts: "cl", valued: []string{"-a"}, clear: []string{"-c"}, argv0: []string{"-a"}, loginShell: []string{"-l"}},
+		// time: the bash keyword's -p and GNU time, which can write its report to a
+		// file (-o FILE, -a appends).
+		"time": {kind: wrapPlain, shorts: "pvqa", valued: []string{"-o", "-f", "--output", "--format"},
+			longs: []string{"--portability", "--verbose", "--quiet", "--append"}, outputs: map[string]Role{"-o": RoleWrite, "--output": RoleWrite}, appendOpt: []string{"-a", "--append"}},
+		// xargs: -i, -e, -l (and --replace, --eof, --max-lines) take an attached
+		// value only; -a FILE reads the operands from FILE.
+		"xargs": {kind: wrapInput, shorts: "0rtpxo", optional: "iel",
+			valued:     []string{"-n", "-I", "-P", "-a", "-s", "-L", "-d", "-E", "--max-args", "--max-procs", "--arg-file", "--delimiter", "--max-chars", "--process-slot-var"},
+			optLongs:   []string{"--replace", "--eof", "--max-lines"},
+			longs:      []string{"--null", "--no-run-if-empty", "--verbose", "--interactive", "--exit", "--open-tty"},
+			replaceOpt: []string{"-I", "-i", "--replace"},
+			outputs:    map[string]Role{"-a": RoleRead, "--arg-file": RoleRead}},
+		"chroot": {kind: wrapForeign, valued: []string{"--userspec", "--groups"}, longs: []string{"--skip-chdir"}, posSkip: 1},
+		// nsenter enters other namespaces: the child may see another file system, so
+		// its effects are foreign; --wd / -w name its folder there.
+		"nsenter": {kind: wrapForeign, shorts: "FaZ", optional: "muinpUCTrw",
+			valued:   []string{"-t", "-S", "-G", "-W", "--target", "--setuid", "--setgid", "--wdns"},
+			optLongs: []string{"--mount", "--uts", "--ipc", "--net", "--pid", "--user", "--cgroup", "--time", "--root", "--wd"},
+			longs:    []string{"--all", "--no-fork", "--preserve-credentials", "--follow-context"}, chdir: []string{"-w", "--wd"}},
+		// script [options] [FILE]: runs -c TEXT under a terminal and writes the
+		// session to FILE (typescript when absent); -O/-I/-B/-T name more logs.
+		"script": {kind: wrapPlain, shorts: "aefqh", optional: "t",
+			valued:     []string{"-c", "-E", "-m", "-o", "-O", "-I", "-B", "-T", "--command", "--echo", "--logging-format", "--output-limit", "--log-out", "--log-in", "--log-io", "--log-timing"},
+			longs:      []string{"--append", "--return", "--flush", "--force", "--quiet"},
+			optLongs:   []string{"--timing"},
+			shellOpt:   []string{"-c", "--command"},
+			outputs:    map[string]Role{"-O": RoleWrite, "--log-out": RoleWrite, "-I": RoleWrite, "--log-in": RoleWrite, "-B": RoleWrite, "--log-io": RoleWrite, "-T": RoleWrite, "--log-timing": RoleWrite},
+			appendOpt:  []string{"-a", "--append"},
+			operandOut: "typescript"},
+		// watch [options] CMD ARGS: sh -c "CMD ARGS" again and again; -x runs the
+		// words as an argv.
+		"watch": {kind: wrapPlain, shorts: "bcegtpwx", optional: "d", valued: []string{"-n", "-q", "--interval", "--equexit"},
+			longs:    []string{"--beep", "--color", "--no-color", "--errexit", "--chgexit", "--no-title", "--precise", "--no-wrap", "--exec", "--no-rerun"},
+			optLongs: []string{"--differences"}, joinShell: true, execOpt: []string{"-x", "--exec"}},
+		// uv run [options] PROGRAM: the program in the project environment.
+		"uv": {kind: wrapPlain, sub: "run", shorts: "q",
+			valued: []string{"--with", "--python", "-p", "--project", "--group", "--extra", "--env-file", "--index", "--default-index", "--with-requirements", "--directory"},
+			longs:  []string{"--quiet", "--frozen", "--locked", "--isolated", "--no-sync", "--no-project", "--active", "--no-dev", "--all-extras", "--offline", "--no-config", "--no-cache"},
+			chdir:  []string{"--directory"}, outputs: map[string]Role{"--env-file": RoleRead, "--with-requirements": RoleRead}},
+		// ssh HOST CMD ARGS: the words are joined with spaces and run by the login
+		// shell of HOST (GAP-0662 ruling); with no CMD it is an interactive login.
+		"ssh": {kind: wrapForeign, shorts: "46AaCfGgKkMNnqsTtVvXxYy", posSkip: 1, joinShell: true,
+			valued: []string{"-i", "-p", "-o", "-l", "-F", "-L", "-R", "-D", "-b", "-c", "-m", "-O", "-Q", "-w", "-e", "-J", "-W"}},
+		"wsl": {kind: wrapForeign, valued: []string{"-u", "-d", "--user", "--distribution"}},
+	}
 }
 
 // fl builds a flag set: valued maps a flag to its value role; the remaining
@@ -709,14 +714,16 @@ func fl(valued map[string]Flag, switches ...string) map[string]Flag {
 	return m
 }
 
-func buildPOSIXTable() {
+func buildPOSIXTable() map[string]Program {
+	longs := buildGNULongOptions()
+	tbl := map[string]Program{}
 	add := func(p Program) {
 		for _, n := range p.Names {
 			q := p
-			if l, ok := gnuLongOptions[n]; ok {
+			if l, ok := longs[n]; ok {
 				q.Longs = strings.Fields(l)
 			}
-			posixTable[n] = q
+			tbl[n] = q
 		}
 	}
 	// pwsh is also a POSIX-hosted executable on Linux and macOS. Keep its
@@ -1181,12 +1188,14 @@ func buildPOSIXTable() {
 		Flags: fl(map[string]Flag{"--color": {Value: true, Role: RoleIgnore}, "--time-style": {Value: true, Role: RoleIgnore}, "--sort": {Value: true, Role: RoleIgnore}, "-w": {Value: true, Role: RoleIgnore}, "-I": {Value: true, Role: RoleIgnore}, "--block-size": {Value: true, Role: RoleIgnore}},
 			"-l", "-a", "-A", "-h", "-R", "-t", "-r", "-S", "-1", "-d", "-F", "-i", "-n", "-o", "-g", "-c", "-u", "-s", "-p", "-Q", "-q", "-k", "-m", "-x", "-C", "-B", "-G", "-L", "-T", "-U", "-v", "-X", "-Z", "-f", "-b", "-N", "-e",
 			"--all", "--almost-all", "--human-readable", "--recursive", "--reverse", "--classify", "--color", "--group-directories-first", "--full-time", "--inode", "--numeric-uid-gid", "--size")})
+	return tbl
 }
 
-func buildWindowsTable() {
+func buildWindowsTable() map[string]Program {
+	tbl := map[string]Program{}
 	add := func(p Program) {
 		for _, n := range p.Names {
-			windowsTable[strings.ToLower(n)] = p
+			tbl[strings.ToLower(n)] = p
 		}
 	}
 	add(Program{Names: []string{"copy", "xcopy"}, Pos: PosSourcesDest})
@@ -1281,50 +1290,51 @@ func buildWindowsTable() {
 			"-F": {Value: true, Role: RoleSendData}, "--form": {Value: true, Role: RoleSendData},
 			"-d": {Value: true, Role: RoleSendData}, "--data": {Value: true, Role: RoleSendData},
 			"--data-binary": {Value: true, Role: RoleSendData}, "--data-raw": {Value: true, Role: RoleSendData}, "--data-urlencode": {Value: true, Role: RoleSendData}}})
-	addPSParameters()
-}
-
-// psCommonParameters are the parameters every PowerShell cmdlet accepts. None
-// names a path; the valued ones consume the next word, so they must be listed or
-// that word would be read as an operand (round 8, S13/S14).
-var psCommonParameters = map[string]Flag{
-	"-erroraction": {Value: true, Role: RoleIgnore}, "-warningaction": {Value: true, Role: RoleIgnore}, "-informationaction": {Value: true, Role: RoleIgnore},
-	"-errorvariable": {Value: true, Role: RoleIgnore}, "-warningvariable": {Value: true, Role: RoleIgnore}, "-informationvariable": {Value: true, Role: RoleIgnore},
-	"-outvariable": {Value: true, Role: RoleIgnore}, "-outbuffer": {Value: true, Role: RoleIgnore}, "-pipelinevariable": {Value: true, Role: RoleIgnore},
-	"-ea": {Value: true, Role: RoleIgnore}, "-wa": {Value: true, Role: RoleIgnore}, "-ia": {Value: true, Role: RoleIgnore},
-	"-ev": {Value: true, Role: RoleIgnore}, "-wv": {Value: true, Role: RoleIgnore}, "-iv": {Value: true, Role: RoleIgnore},
-	"-ov": {Value: true, Role: RoleIgnore}, "-ob": {Value: true, Role: RoleIgnore}, "-pv": {Value: true, Role: RoleIgnore},
-	"-verbose": {}, "-debug": {}, "-whatif": {}, "-confirm": {}, "-vb": {}, "-db": {}, "-wi": {}, "-cf": {},
-}
-
-// psCmdletParameters adds, per cmdlet, the parameters that do not change which
-// path is read or written.
-var psCmdletParameters = map[string]map[string]Flag{
-	"set-content": psWriterParameters, "add-content": psWriterParameters, "out-file": psWriterParameters,
-	"get-content": {"-encoding": {Value: true, Role: RoleIgnore}, "-totalcount": {Value: true, Role: RoleIgnore}, "-tail": {Value: true, Role: RoleIgnore},
-		"-readcount": {Value: true, Role: RoleIgnore}, "-delimiter": {Value: true, Role: RoleIgnore}, "-stream": {Value: true, Role: RoleIgnore},
-		"-filter": {Value: true, Role: RoleIgnore}, "-include": {Value: true, Role: RoleIgnore}, "-exclude": {Value: true, Role: RoleIgnore},
-		"-credential": {Value: true, Role: RoleIgnore}, "-raw": {}, "-wait": {}, "-force": {}, "-asbytestream": {}},
-	"copy-item": {"-filter": {Value: true, Role: RoleIgnore}, "-include": {Value: true, Role: RoleIgnore}, "-exclude": {Value: true, Role: RoleIgnore},
-		"-credential": {Value: true, Role: RoleIgnore}, "-force": {}, "-recurse": {}, "-container": {}, "-passthru": {}, "-noclobber": {}},
-	"move-item": {"-filter": {Value: true, Role: RoleIgnore}, "-include": {Value: true, Role: RoleIgnore}, "-exclude": {Value: true, Role: RoleIgnore},
-		"-credential": {Value: true, Role: RoleIgnore}, "-force": {}, "-passthru": {}, "-noclobber": {}},
-	"remove-item": {"-filter": {Value: true, Role: RoleIgnore}, "-include": {Value: true, Role: RoleIgnore}, "-exclude": {Value: true, Role: RoleIgnore},
-		"-credential": {Value: true, Role: RoleIgnore}, "-stream": {Value: true, Role: RoleIgnore}},
-	"new-item": {"-credential": {Value: true, Role: RoleIgnore}, "-type": {Value: true, Role: RoleIgnore}, "-force": {}},
-}
-
-var psWriterParameters = map[string]Flag{
-	"-encoding": {Value: true, Role: RoleIgnore}, "-inputobject": {Value: true, Role: RoleIgnore}, "-stream": {Value: true, Role: RoleIgnore},
-	"-width": {Value: true, Role: RoleIgnore}, "-credential": {Value: true, Role: RoleIgnore},
-	"-include": {Value: true, Role: RoleIgnore}, "-exclude": {Value: true, Role: RoleIgnore}, "-filter": {Value: true, Role: RoleIgnore},
-	"-nonewline": {}, "-force": {}, "-passthru": {}, "-append": {}, "-noclobber": {}, "-asbytestream": {}, "-usetransaction": {},
+	addPSParameters(tbl)
+	return tbl
 }
 
 // addPSParameters merges the common and per-cmdlet parameters into every
 // PowerShell cmdlet row of the Windows table.
-func addPSParameters() {
-	for name, p := range windowsTable {
+func addPSParameters(tbl map[string]Program) {
+	// psCommonParameters are the parameters every PowerShell cmdlet accepts. None
+	// names a path; the valued ones consume the next word, so they must be listed or
+	// that word would be read as an operand (round 8, S13/S14).
+	psCommonParameters := map[string]Flag{
+		"-erroraction": {Value: true, Role: RoleIgnore}, "-warningaction": {Value: true, Role: RoleIgnore}, "-informationaction": {Value: true, Role: RoleIgnore},
+		"-errorvariable": {Value: true, Role: RoleIgnore}, "-warningvariable": {Value: true, Role: RoleIgnore}, "-informationvariable": {Value: true, Role: RoleIgnore},
+		"-outvariable": {Value: true, Role: RoleIgnore}, "-outbuffer": {Value: true, Role: RoleIgnore}, "-pipelinevariable": {Value: true, Role: RoleIgnore},
+		"-ea": {Value: true, Role: RoleIgnore}, "-wa": {Value: true, Role: RoleIgnore}, "-ia": {Value: true, Role: RoleIgnore},
+		"-ev": {Value: true, Role: RoleIgnore}, "-wv": {Value: true, Role: RoleIgnore}, "-iv": {Value: true, Role: RoleIgnore},
+		"-ov": {Value: true, Role: RoleIgnore}, "-ob": {Value: true, Role: RoleIgnore}, "-pv": {Value: true, Role: RoleIgnore},
+		"-verbose": {}, "-debug": {}, "-whatif": {}, "-confirm": {}, "-vb": {}, "-db": {}, "-wi": {}, "-cf": {},
+	}
+
+	psWriterParameters := map[string]Flag{
+		"-encoding": {Value: true, Role: RoleIgnore}, "-inputobject": {Value: true, Role: RoleIgnore}, "-stream": {Value: true, Role: RoleIgnore},
+		"-width": {Value: true, Role: RoleIgnore}, "-credential": {Value: true, Role: RoleIgnore},
+		"-include": {Value: true, Role: RoleIgnore}, "-exclude": {Value: true, Role: RoleIgnore}, "-filter": {Value: true, Role: RoleIgnore},
+		"-nonewline": {}, "-force": {}, "-passthru": {}, "-append": {}, "-noclobber": {}, "-asbytestream": {}, "-usetransaction": {},
+	}
+
+	// psCmdletParameters adds, per cmdlet, the parameters that do not change which
+	// path is read or written.
+	psCmdletParameters := map[string]map[string]Flag{
+		"set-content": psWriterParameters, "add-content": psWriterParameters, "out-file": psWriterParameters,
+		"get-content": {"-encoding": {Value: true, Role: RoleIgnore}, "-totalcount": {Value: true, Role: RoleIgnore}, "-tail": {Value: true, Role: RoleIgnore},
+			"-readcount": {Value: true, Role: RoleIgnore}, "-delimiter": {Value: true, Role: RoleIgnore}, "-stream": {Value: true, Role: RoleIgnore},
+			"-filter": {Value: true, Role: RoleIgnore}, "-include": {Value: true, Role: RoleIgnore}, "-exclude": {Value: true, Role: RoleIgnore},
+			"-credential": {Value: true, Role: RoleIgnore}, "-raw": {}, "-wait": {}, "-force": {}, "-asbytestream": {}},
+		"copy-item": {"-filter": {Value: true, Role: RoleIgnore}, "-include": {Value: true, Role: RoleIgnore}, "-exclude": {Value: true, Role: RoleIgnore},
+			"-credential": {Value: true, Role: RoleIgnore}, "-force": {}, "-recurse": {}, "-container": {}, "-passthru": {}, "-noclobber": {}},
+		"move-item": {"-filter": {Value: true, Role: RoleIgnore}, "-include": {Value: true, Role: RoleIgnore}, "-exclude": {Value: true, Role: RoleIgnore},
+			"-credential": {Value: true, Role: RoleIgnore}, "-force": {}, "-passthru": {}, "-noclobber": {}},
+		"remove-item": {"-filter": {Value: true, Role: RoleIgnore}, "-include": {Value: true, Role: RoleIgnore}, "-exclude": {Value: true, Role: RoleIgnore},
+			"-credential": {Value: true, Role: RoleIgnore}, "-stream": {Value: true, Role: RoleIgnore}},
+		"new-item": {"-credential": {Value: true, Role: RoleIgnore}, "-type": {Value: true, Role: RoleIgnore}, "-force": {}},
+	}
+
+	for name, p := range tbl {
 		if len(p.Names) == 0 || !strings.Contains(p.Names[0], "-") {
 			continue
 		}
@@ -1343,6 +1353,6 @@ func addPSParameters() {
 			}
 		}
 		p.Flags = merged
-		windowsTable[name] = p
+		tbl[name] = p
 	}
 }

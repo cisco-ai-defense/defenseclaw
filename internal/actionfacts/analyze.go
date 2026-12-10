@@ -751,7 +751,7 @@ func staticPOSIXNeutralRun(nested []string) ([]string, []WrapperFact) {
 	var run []WrapperFact
 	for len(nested) >= 2 {
 		program := commandProgram(nested[0])
-		if _, neutral := posixContextNeutralWrappers[program]; !neutral {
+		if _, neutral := posixContextNeutralWrappers()[program]; !neutral {
 			break
 		}
 		deeper, ok, uncertain := staticPOSIXWrapperArgv(nested, program)

@@ -23,6 +23,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"github.com/defenseclaw/defenseclaw/internal/awkprog"
@@ -1722,33 +1723,43 @@ func exactRootSuCommand(command CommandFact) (string, bool) {
 }
 
 var (
-	posixEnvWrapperValueOptions = map[string]struct{}{
-		"-u": {}, "--unset": {},
-	}
-	posixEnvWrapperSwitchOptions = map[string]struct{}{
-		"-i": {}, "--ignore-environment": {}, "-0": {}, "--null": {},
-		"-v": {}, "--debug": {},
-	}
-	posixSudoWrapperValueOptions = map[string]struct{}{
-		"-u": {}, "--user": {}, "-g": {}, "--group": {},
-		"-h": {}, "--host": {}, "-p": {}, "--prompt": {},
-		"-C": {}, "--close-from": {}, "-T": {}, "--command-timeout": {},
-		"-r": {}, "--role": {}, "-t": {}, "--type": {},
-	}
-	posixSudoWrapperSwitchOptions = map[string]struct{}{
-		"-n": {}, "--non-interactive": {}, "-E": {}, "--preserve-env": {},
-		"-H": {}, "--set-home": {}, "-S": {}, "--stdin": {},
-		"-k": {}, "--reset-timestamp": {}, "-K": {}, "--remove-timestamp": {},
-		"-b": {}, "--background": {},
-	}
+	posixEnvWrapperValueOptions = sync.OnceValue(func() map[string]struct{} {
+		return map[string]struct{}{
+			"-u": {}, "--unset": {},
+		}
+	})
+	posixEnvWrapperSwitchOptions = sync.OnceValue(func() map[string]struct{} {
+		return map[string]struct{}{
+			"-i": {}, "--ignore-environment": {}, "-0": {}, "--null": {},
+			"-v": {}, "--debug": {},
+		}
+	})
+	posixSudoWrapperValueOptions = sync.OnceValue(func() map[string]struct{} {
+		return map[string]struct{}{
+			"-u": {}, "--user": {}, "-g": {}, "--group": {},
+			"-h": {}, "--host": {}, "-p": {}, "--prompt": {},
+			"-C": {}, "--close-from": {}, "-T": {}, "--command-timeout": {},
+			"-r": {}, "--role": {}, "-t": {}, "--type": {},
+		}
+	})
+	posixSudoWrapperSwitchOptions = sync.OnceValue(func() map[string]struct{} {
+		return map[string]struct{}{
+			"-n": {}, "--non-interactive": {}, "-E": {}, "--preserve-env": {},
+			"-H": {}, "--set-home": {}, "-S": {}, "--stdin": {},
+			"-k": {}, "--reset-timestamp": {}, "-K": {}, "--remove-timestamp": {},
+			"-b": {}, "--background": {},
+		}
+	})
 )
 
 // posixContextNeutralWrappers are the static wrappers that change only how
 // long, how nicely or how detached the program they run runs (nice, time,
 // timeout, nohup): not who runs it, where, or with which environment.
-var posixContextNeutralWrappers = map[string]struct{}{
-	"nice": {}, "time": {}, "timeout": {}, "nohup": {},
-}
+var posixContextNeutralWrappers = sync.OnceValue(func() map[string]struct{} {
+	return map[string]struct{}{
+		"nice": {}, "time": {}, "timeout": {}, "nohup": {},
+	}
+})
 
 // staticPOSIXWrapperDepthCost is the wrapper depth the static wrapper at
 // argv[0] spends. A run of context-neutral wrappers is unwrapped linearly and
@@ -1765,7 +1776,7 @@ func staticPOSIXWrapperDepthCost(argv []string) int {
 	run := 0
 	for len(argv) >= 2 {
 		program := commandProgram(argv[0])
-		if _, neutral := posixContextNeutralWrappers[program]; !neutral {
+		if _, neutral := posixContextNeutralWrappers()[program]; !neutral {
 			break
 		}
 		if run++; run > InlineChainWrappers {
@@ -1787,10 +1798,12 @@ func staticPOSIXWrapperDepthCost(argv []string) int {
 // the one list of the pass-through wrappers, read by both places that
 // expand them (expandStaticPOSIXWrappers and analyzeStructuredArgv) through
 // posixStaticWrapperSwitchKey.
-var staticPOSIXWrapperPrograms = map[string]struct{}{
-	"env": {}, "sudo": {}, "command": {}, "builtin": {}, "exec": {},
-	"nsenter": {}, "chroot": {}, "nice": {}, "time": {}, "timeout": {}, "nohup": {},
-}
+var staticPOSIXWrapperPrograms = sync.OnceValue(func() map[string]struct{} {
+	return map[string]struct{}{
+		"env": {}, "sudo": {}, "command": {}, "builtin": {}, "exec": {},
+		"nsenter": {}, "chroot": {}, "nice": {}, "time": {}, "timeout": {}, "nohup": {},
+	}
+})
 
 // posixStaticWrapperKey is the switch key of a program in
 // staticPOSIXWrapperPrograms.
@@ -1799,7 +1812,7 @@ const posixStaticWrapperKey = "\x00static-posix-wrapper"
 // posixStaticWrapperSwitchKey maps a pass-through wrapper to
 // posixStaticWrapperKey and any other program to itself.
 func posixStaticWrapperSwitchKey(program string) string {
-	if _, ok := staticPOSIXWrapperPrograms[program]; ok {
+	if _, ok := staticPOSIXWrapperPrograms()[program]; ok {
 		return posixStaticWrapperKey
 	}
 	return program
@@ -1850,14 +1863,14 @@ func staticPOSIXWrapperArgv(argv []string, program string) ([]string, bool, bool
 			if posixEnvChangesDirectory(arg) {
 				return nil, false, true
 			}
-			if _, ok := posixEnvWrapperValueOptions[arg]; ok {
+			if _, ok := posixEnvWrapperValueOptions()[arg]; ok {
 				i++
 				if i >= len(argv) {
 					return nil, false, true
 				}
 				continue
 			}
-			if _, ok := posixEnvWrapperSwitchOptions[arg]; ok {
+			if _, ok := posixEnvWrapperSwitchOptions()[arg]; ok {
 				continue
 			}
 			if strings.HasPrefix(arg, "--unset=") {
@@ -2020,14 +2033,14 @@ func staticPOSIXWrapperArgv(argv []string, program string) ([]string, bool, bool
 			if posixSudoChangesExecutionRoot(arg) {
 				return nil, false, true
 			}
-			if _, ok := posixSudoWrapperValueOptions[arg]; ok {
+			if _, ok := posixSudoWrapperValueOptions()[arg]; ok {
 				i++
 				if i >= len(argv) {
 					return nil, false, true
 				}
 				continue
 			}
-			if _, ok := posixSudoWrapperSwitchOptions[arg]; ok {
+			if _, ok := posixSudoWrapperSwitchOptions()[arg]; ok {
 				continue
 			}
 			if strings.HasPrefix(arg, "--user=") || strings.HasPrefix(arg, "--group=") ||
@@ -2173,11 +2186,11 @@ func posixEnvChdir(command CommandFact) (argv []string, target string, ok bool) 
 			ok = true
 			continue
 		}
-		if _, valued := posixEnvWrapperValueOptions[arg]; valued {
+		if _, valued := posixEnvWrapperValueOptions()[arg]; valued {
 			i++
 			continue
 		}
-		if _, flag := posixEnvWrapperSwitchOptions[arg]; flag || strings.HasPrefix(arg, "--unset=") {
+		if _, flag := posixEnvWrapperSwitchOptions()[arg]; flag || strings.HasPrefix(arg, "--unset=") {
 			continue
 		}
 		break

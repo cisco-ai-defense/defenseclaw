@@ -7,19 +7,24 @@ import (
 	"encoding/json"
 	"net/netip"
 	"strings"
+	"sync"
 )
 
-var cloudAuditOuterKeys = map[string]bool{
-	"provider": true, "event_source": true, "event_name": true,
-	"status": true, "request_parameters": true, "event_id": true,
-	"event_time": true, "principal": true, "region": true,
-	"request_id": true, "technique": true,
-}
+var cloudAuditOuterKeys = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		"provider": true, "event_source": true, "event_name": true,
+		"status": true, "request_parameters": true, "event_id": true,
+		"event_time": true, "principal": true, "region": true,
+		"request_id": true, "technique": true,
+	}
+})
 
-var worldwideSSHParameterKeys = map[string]bool{
-	"cidrIp": true, "fromPort": true, "groupId": true,
-	"ipPermissions": true, "ipProtocol": true, "toPort": true,
-}
+var worldwideSSHParameterKeys = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		"cidrIp": true, "fromPort": true, "groupId": true,
+		"ipPermissions": true, "ipProtocol": true, "toPort": true,
+	}
+})
 
 // ExactCloudAuditSecurityOperations returns validated, value-free audit facts.
 func ExactCloudAuditSecurityOperations(facts Facts) []CloudAuditSecurityOperationFact {
@@ -56,7 +61,7 @@ func projectCloudAuditSecurityOperations(input Input) []CloudAuditSecurityOperat
 
 func exactCloudAuditSecurityOperationInput(raw json.RawMessage) (CloudAuditSecurityOperation, bool) {
 	object, problem := exactJSONObject(raw)
-	if problem.status != "" || !exactObjectKeys(object, cloudAuditOuterKeys) ||
+	if problem.status != "" || !exactObjectKeys(object, cloudAuditOuterKeys()) ||
 		exactString(object["provider"]) != "aws" || !successfulCloudAuditStatus(object["status"]) {
 		return "", false
 	}
@@ -75,7 +80,7 @@ func exactCloudAuditSecurityOperationInput(raw json.RawMessage) (CloudAuditSecur
 // fact. Successful external additions still require exactCloudAuditOperation.
 func exactCloudShareOperationEnvelope(raw json.RawMessage) bool {
 	object, problem := exactJSONObject(raw)
-	if problem.status != "" || !exactObjectKeys(object, cloudAuditOuterKeys) ||
+	if problem.status != "" || !exactObjectKeys(object, cloudAuditOuterKeys()) ||
 		exactString(object["provider"]) != "aws" {
 		return false
 	}
@@ -410,7 +415,7 @@ func asciiLetter(character byte) bool {
 
 func exactWorldwideSSHIngress(parameters map[string]any) bool {
 	if (len(parameters) != 5 && len(parameters) != 6) ||
-		!exactObjectKeys(parameters, worldwideSSHParameterKeys) {
+		!exactObjectKeys(parameters, worldwideSSHParameterKeys()) {
 		return false
 	}
 	if !exactEC2ResourceID(parameters["groupId"], "sg") || exactString(parameters["ipProtocol"]) != "tcp" ||

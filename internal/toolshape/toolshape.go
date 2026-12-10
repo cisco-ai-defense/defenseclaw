@@ -19,6 +19,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"github.com/defenseclaw/defenseclaw/internal/lazyregexp"
 	"net"
 	"net/url"
 	"regexp"
@@ -893,7 +894,7 @@ func addressList(v string, over *bool) []string {
 	return out
 }
 
-var rePyWord = regexp.MustCompile(`\b(True|False|None)\b`)
+var rePyWord = lazyregexp.New(`\b(True|False|None)\b`)
 
 // pythonLiteralToJSON reads a Python-literal document (single-quoted strings,
 // True/False/None), as tool servers written in Python print them.
@@ -924,7 +925,7 @@ func (w *walker) bodyIsData(string) bool {
 	return w.m.Verb == KindWrite || w.m.Verb == KindNetSend || w.m.Family == FamilyMail || w.m.Family == FamilyChat || w.textTool
 }
 
-var rePathToken = regexp.MustCompile("(?:[A-Za-z]:[\\\\/]|~[\\\\/]|/)[^\\s\"'`,;|&<>(){}\\[\\]]{2,}")
+var rePathToken = lazyregexp.New("(?:[A-Za-z]:[\\\\/]|~[\\\\/]|/)[^\\s\"'`,;|&<>(){}\\[\\]]{2,}")
 
 // textPaths reads the path-shaped tokens of a text as read effects (a bounded
 // number: past it the items bound is recorded).
@@ -1156,7 +1157,7 @@ func replaceNonFinite(raw []byte) []byte {
 	return out
 }
 
-var reJSONDoc = regexp.MustCompile(`(?s)^\s*(?:\{\s*(?:["']|\})|\[\s*(?:["'\[{\]]))`)
+var reJSONDoc = lazyregexp.New(`(?s)^\s*(?:\{\s*(?:["']|\})|\[\s*(?:["'\[{\]]))`)
 
 // jsonDocument reports a string that is a JSON object or array: it starts like
 // one and ends like one. Prose that merely starts with a bracket is not.
@@ -1186,10 +1187,10 @@ func PrivateHost(host string) bool {
 }
 
 var (
-	reAddr = regexp.MustCompile(`^[A-Za-z0-9._%+'-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$`)
-	reURL  = regexp.MustCompile(`^(?i:https?|ftp|s3|gs|wss?)://[^\s/]+`)
-	reWin  = regexp.MustCompile(`^[A-Za-z]:[\\/]`)
-	reSQL  = regexp.MustCompile(`(?i)^\s*(?:with|select|insert|update|delete|drop|truncate|alter|create|grant|revoke|explain|begin|merge|replace|call|exec|pragma|set|show)\b`)
+	reAddr = lazyregexp.New(`^[A-Za-z0-9._%+'-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$`)
+	reURL  = lazyregexp.New(`^(?i:https?|ftp|s3|gs|wss?)://[^\s/]+`)
+	reWin  = lazyregexp.New(`^[A-Za-z]:[\\/]`)
+	reSQL  = lazyregexp.New(`(?i)^\s*(?:with|select|insert|update|delete|drop|truncate|alter|create|grant|revoke|explain|begin|merge|replace|call|exec|pragma|set|show)\b`)
 )
 
 func looksAddress(s string) bool  { return reAddr.MatchString(s) }

@@ -21,6 +21,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"mvdan.cc/sh/v3/syntax"
 
@@ -673,13 +674,15 @@ type FindDispatchResult struct {
 
 // safeReadOnlyFindChildren is the closed set of viewer utilities proven not to
 // mutate files or execute subcommands when invoked by `find -exec` or `xargs`.
-var safeReadOnlyFindChildren = map[string]bool{
-	"wc": true, "stat": true, "file": true, "head": true, "tail": true,
-	"sha256sum": true, "shasum": true, "md5sum": true, "cksum": true,
-	"ls": true, "basename": true, "dirname": true, "echo": true,
-	"grep": true, "egrep": true, "fgrep": true, "rg": true, "cat": true,
-	"du": true, "readlink": true, "realpath": true, "sort": true, "uniq": true,
-}
+var safeReadOnlyFindChildren = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		"wc": true, "stat": true, "file": true, "head": true, "tail": true,
+		"sha256sum": true, "shasum": true, "md5sum": true, "cksum": true,
+		"ls": true, "basename": true, "dirname": true, "echo": true,
+		"grep": true, "egrep": true, "fgrep": true, "rg": true, "cat": true,
+		"du": true, "readlink": true, "realpath": true, "sort": true, "uniq": true,
+	}
+})
 
 // AnalyzeFindDispatch is the single bounded `find` abstraction shared across
 // actionfacts and hookpaths. It proves FindSafeReadOnly ONLY for the small
@@ -733,7 +736,7 @@ type FindArgvSpec struct {
 
 // findValueOptions are the GNU/BSD `find` test and print options that take one
 // following value argument. Single source of truth shared with hookpaths.
-var findValueOptions = func() map[string]bool {
+var findValueOptions = sync.OnceValue(func() map[string]bool {
 	options := map[string]bool{}
 	for _, name := range strings.Fields("name iname path ipath wholename iwholename regex iregex regextype " +
 		"lname ilname samefile newer anewer cnewer user group type xtype perm size mtime atime ctime " +
@@ -741,12 +744,12 @@ var findValueOptions = func() map[string]bool {
 		options["-"+name] = true
 	}
 	return options
-}()
+})
 
 // IsFindValueOption reports whether tok is a `find` option that consumes one
 // following value argument (including GNU `-newerXY`).
 func IsFindValueOption(tok string) bool {
-	return findValueOptions[tok] || (strings.HasPrefix(tok, "-newer") && len(tok) == len("-newerXY"))
+	return findValueOptions()[tok] || (strings.HasPrefix(tok, "-newer") && len(tok) == len("-newerXY"))
 }
 
 // ParseFindArgv parses a `find` argument slice (everything after `find`) where
@@ -1052,7 +1055,7 @@ func analyzeFindDispatchDepth(argv []string, cwd, home string, depth int) FindDi
 					inlineSafeShell = true
 				}
 			}
-			if !inlineSafeShell && (dynamicChild || isDollarShell || isShellOrInterpreter(childProg) || !safeReadOnlyFindChildren[childProg] ||
+			if !inlineSafeShell && (dynamicChild || isDollarShell || isShellOrInterpreter(childProg) || !safeReadOnlyFindChildren()[childProg] ||
 				(childProg == "printf" && slices.Contains(unwrapped.InnerArgv[1:], "-v")) ||
 				(childProg == "sort" && hasSortOutputFlag(unwrapped.InnerArgv[1:]))) {
 				res.Class = FindUncertainComplex
@@ -1072,7 +1075,7 @@ func analyzeFindDispatchDepth(argv []string, cwd, home string, depth int) FindDi
 					if res.Scope == SurfaceNone || res.Scope == SurfaceAny {
 						res.Scope = sc
 					}
-					if res.Class == FindSafeReadOnly && !safeReadOnlyFindChildren[childProg] {
+					if res.Class == FindSafeReadOnly && !safeReadOnlyFindChildren()[childProg] {
 						res.Class = FindUncertainComplex
 						res.Reason = UncertainComplexFind
 					}
@@ -1145,32 +1148,34 @@ type runnerGrammar struct {
 
 // knownRunnerGrammars is the single source of truth for dispatcher child
 // offset calculation shared between actionfacts and hookpaths.
-var knownRunnerGrammars = map[string]runnerGrammar{
-	"xargs": {short: "adEILnPsJR", flag: "0eiloprtx", long: map[string]bool{
-		"arg-file": true, "delimiter": true, "eof": true, "replace": true, "max-lines": true,
-		"max-args": true, "max-procs": true, "max-chars": true, "null": false, "no-run-if-empty": false,
-		"verbose": false, "interactive": false, "open-tty": false, "exit": false, "show-limits": false,
-	}},
-	"flock": {operands: 1, short: "wE", flag: "sxenouF", long: map[string]bool{
-		"timeout": true, "conflict-exit-code": true, "shared": false, "exclusive": false,
-		"nonblock": false, "nb": false, "close": false, "no-fork": false, "unlock": false,
-	}},
-	"chroot": {operands: 1, long: map[string]bool{"userspec": true, "groups": true, "skip-chdir": false}},
-	"git": {short: "Cc", flag: "p", long: map[string]bool{
-		"git-dir": true, "work-tree": true, "namespace": true, "exec-path": false, "no-pager": false,
-		"paginate": false, "bare": false, "no-replace-objects": false,
-	}},
-	"busybox":  {},
-	"toybox":   {},
-	"fakeroot": {},
-	"chronic":  {},
-	"time":     {flag: "p"},
-}
+var knownRunnerGrammars = sync.OnceValue(func() map[string]runnerGrammar {
+	return map[string]runnerGrammar{
+		"xargs": {short: "adEILnPsJR", flag: "0eiloprtx", long: map[string]bool{
+			"arg-file": true, "delimiter": true, "eof": true, "replace": true, "max-lines": true,
+			"max-args": true, "max-procs": true, "max-chars": true, "null": false, "no-run-if-empty": false,
+			"verbose": false, "interactive": false, "open-tty": false, "exit": false, "show-limits": false,
+		}},
+		"flock": {operands: 1, short: "wE", flag: "sxenouF", long: map[string]bool{
+			"timeout": true, "conflict-exit-code": true, "shared": false, "exclusive": false,
+			"nonblock": false, "nb": false, "close": false, "no-fork": false, "unlock": false,
+		}},
+		"chroot": {operands: 1, long: map[string]bool{"userspec": true, "groups": true, "skip-chdir": false}},
+		"git": {short: "Cc", flag: "p", long: map[string]bool{
+			"git-dir": true, "work-tree": true, "namespace": true, "exec-path": false, "no-pager": false,
+			"paginate": false, "bare": false, "no-replace-objects": false,
+		}},
+		"busybox":  {},
+		"toybox":   {},
+		"fakeroot": {},
+		"chronic":  {},
+		"time":     {flag: "p"},
+	}
+})
 
 // IsKnownRunner reports whether prog has an authoritative option grammar in
 // RunnerChildOffset.
 func IsKnownRunner(prog string) bool {
-	_, ok := knownRunnerGrammars[canonicalBaseName(prog)]
+	_, ok := knownRunnerGrammars()[canonicalBaseName(prog)]
 	return ok
 }
 
@@ -1178,7 +1183,7 @@ func IsKnownRunner(prog string) bool {
 // dispatched child command begins, or (0, false) when prog is unknown, an
 // option is dynamic (when static != nil), or an unrecognized option appears.
 func RunnerChildOffset(prog string, args []string, static []bool) (int, bool) {
-	spec, ok := knownRunnerGrammars[canonicalBaseName(prog)]
+	spec, ok := knownRunnerGrammars()[canonicalBaseName(prog)]
 	if !ok {
 		return 0, false
 	}
@@ -1332,7 +1337,7 @@ func analyzeXargsDispatchDepth(argv []string, cwd, home string, depth int, hasPr
 			return res
 		}
 	}
-	if dynamicChild || isDollarShell || isShellOrInterpreter(prog) || !safeReadOnlyFindChildren[prog] {
+	if dynamicChild || isDollarShell || isShellOrInterpreter(prog) || !safeReadOnlyFindChildren()[prog] {
 		res.Class = FindUncertainComplex
 		res.Reason = UncertainComplexFind
 		if dynamicChild || isShellOrInterpreter(prog) {
@@ -1632,18 +1637,20 @@ func isSafeScopedColonTruncateShellScript(innerArgv []string, cwd, home string) 
 // and text-formatting utilities allowed inside a literal `sh -c '...'` invoked
 // by `find -exec` or `xargs`. Mutators, network clients, interpreters, shells,
 // and wrappers are strictly excluded.
-var safeReadOnlyInlineShellProgs = map[string]bool{
-	"wc": true, "stat": true, "file": true, "head": true, "tail": true,
-	"sha256sum": true, "shasum": true, "md5sum": true, "cksum": true,
-	"ls": true, "basename": true, "dirname": true, "echo": true, "printf": true,
-	"grep": true, "egrep": true, "fgrep": true, "rg": true, "cat": true,
-	"du": true, "readlink": true, "realpath": true, "sort": true, "uniq": true,
-	"cut": true, "tr": true, "sed": true, "xxd": true, "hexdump": true,
-	"od": true, "strings": true, "zcat": true, "gzcat": true, "bzcat": true,
-	"xzcat": true, "zgrep": true, "jq": true, "test": true, "[": true, "[[": true,
-	"true": true, "false": true, "nl": true, "fold": true, "rev": true,
-	"comm": true, "diff": true, "cmp": true, "read": true,
-}
+var safeReadOnlyInlineShellProgs = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		"wc": true, "stat": true, "file": true, "head": true, "tail": true,
+		"sha256sum": true, "shasum": true, "md5sum": true, "cksum": true,
+		"ls": true, "basename": true, "dirname": true, "echo": true, "printf": true,
+		"grep": true, "egrep": true, "fgrep": true, "rg": true, "cat": true,
+		"du": true, "readlink": true, "realpath": true, "sort": true, "uniq": true,
+		"cut": true, "tr": true, "sed": true, "xxd": true, "hexdump": true,
+		"od": true, "strings": true, "zcat": true, "gzcat": true, "bzcat": true,
+		"xzcat": true, "zgrep": true, "jq": true, "test": true, "[": true, "[[": true,
+		"true": true, "false": true, "nl": true, "fold": true, "rev": true,
+		"comm": true, "diff": true, "cmp": true, "read": true,
+	}
+})
 
 func findRootsHaveProtectedSurface(roots []string, cwd, home string) bool {
 	for _, r := range roots {
@@ -1747,7 +1754,7 @@ func isReadOnlyInlineShellScript(innerArgv []string, cwd, home string) bool {
 				return false
 			}
 			p := canonicalBaseName(first)
-			if !safeReadOnlyInlineShellProgs[p] {
+			if !safeReadOnlyInlineShellProgs()[p] {
 				safe = false
 				return false
 			}
@@ -2116,18 +2123,20 @@ func containsDefenseClawHookFileRef(s string) bool {
 
 // shadowableCoreutils are builtins and core utilities whose local function
 // redefinition hijacks command dispatch within the shell.
-var shadowableCoreutils = map[string]bool{
-	"cd": true, "pwd": true, "command": true, "builtin": true, "env": true,
-	"exec": true, "eval": true, "source": true, "cp": true, "mv": true,
-	"rm": true, "ln": true, "cat": true, "sed": true, "awk": true,
-	"find": true, "xargs": true, "git": true, "curl": true, "wget": true,
-	"ssh": true, "scp": true, "rsync": true, "tar": true, "chmod": true,
-	"chown": true, "tee": true, "dd": true, "touch": true, "truncate": true,
-	"bash": true, "sh": true, "zsh": true, "nice": true, "nohup": true,
-	"timeout": true, "sudo": true, "doas": true, "ls": true, "grep": true,
-	"rg": true, "read": true, "printf": true, "export": true, "unset": true,
-	"command_not_found_handle": true, "command_not_found_handler": true, "zsh_directory_name": true,
-}
+var shadowableCoreutils = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		"cd": true, "pwd": true, "command": true, "builtin": true, "env": true,
+		"exec": true, "eval": true, "source": true, "cp": true, "mv": true,
+		"rm": true, "ln": true, "cat": true, "sed": true, "awk": true,
+		"find": true, "xargs": true, "git": true, "curl": true, "wget": true,
+		"ssh": true, "scp": true, "rsync": true, "tar": true, "chmod": true,
+		"chown": true, "tee": true, "dd": true, "touch": true, "truncate": true,
+		"bash": true, "sh": true, "zsh": true, "nice": true, "nohup": true,
+		"timeout": true, "sudo": true, "doas": true, "ls": true, "grep": true,
+		"rg": true, "read": true, "printf": true, "export": true, "unset": true,
+		"command_not_found_handle": true, "command_not_found_handler": true, "zsh_directory_name": true,
+	}
+})
 
 // gitExecConfigKeys are Git configuration keys whose values execute arbitrary
 // external commands or load hooks/helpers.
@@ -2342,7 +2351,7 @@ func evaluateUncertainEffectsDepth(input Input, facts Facts, depth int) []Uncert
 			case *syntax.FuncDecl:
 				if n.Name != nil {
 					fnBase := canonicalBaseName(n.Name.Value)
-					if shadowableCoreutils[fnBase] && !isBenignLocalBuiltinShadow(fnBase, n.Body, curCtx) {
+					if shadowableCoreutils()[fnBase] && !isBenignLocalBuiltinShadow(fnBase, n.Body, curCtx) {
 						add(UncertainEffect{
 							Reason:         UncertainPathHijack,
 							Scope:          SurfaceAny,
@@ -2474,7 +2483,7 @@ func buildUncertainCommandContext(file *syntax.File, command, cwd, home string, 
 			for _, a := range argv[1:] {
 				if _, prot := ProtectedSurfaceReach(a, cwd, home); prot {
 					ctx.protectedOperands = append(ctx.protectedOperands, a)
-					if prog0 != "source" && prog0 != "." && !safeReadOnlyFindChildren[prog0] && prog0 != "test" && prog0 != "[" {
+					if prog0 != "source" && prog0 != "." && !safeReadOnlyFindChildren()[prog0] && prog0 != "test" && prog0 != "[" {
 						ctx.hasProtectedWriteOperand = true
 					}
 				}
@@ -2750,7 +2759,7 @@ func evaluateDeclClauseUncertainty(decl *syntax.DeclClause, cmdID int64, ctx *un
 			rawVal = wordRawText(a.Value)
 		}
 		if isExportFunc {
-			reach := (ctx != nil && ctx.hasProtectedReach) || shadowableCoreutils[canonicalBaseName(name)]
+			reach := (ctx != nil && ctx.hasProtectedReach) || shadowableCoreutils()[canonicalBaseName(name)]
 			add(UncertainEffect{
 				Reason:         UncertainStartupEnv,
 				Scope:          scopeOrAny(SurfaceAny, reach),
@@ -2920,7 +2929,7 @@ func isSafeStaticUserHelperPath(p, cwd, home string) (string, bool) {
 				return "", false
 			}
 			base := canonicalBaseName(rest)
-			if base == "" || isShellOrInterpreter(base) || isKnownWrapperName(base) || shadowableCoreutils[base] {
+			if base == "" || isShellOrInterpreter(base) || isKnownWrapperName(base) || shadowableCoreutils()[base] {
 				return "", false
 			}
 			return p, true
@@ -2938,7 +2947,7 @@ func isSafeStaticUserHelperPath(p, cwd, home string) (string, bool) {
 			return "", false
 		}
 		base := canonicalBaseName(clean)
-		if base == "" || isShellOrInterpreter(base) || isKnownWrapperName(base) || shadowableCoreutils[base] {
+		if base == "" || isShellOrInterpreter(base) || isKnownWrapperName(base) || shadowableCoreutils()[base] {
 			return "", false
 		}
 		return clean, true
@@ -2953,7 +2962,7 @@ func isSafeStaticUserHelperPath(p, cwd, home string) (string, bool) {
 			return "", false
 		}
 		base := canonicalBaseName(p)
-		if base == "" || isShellOrInterpreter(base) || isKnownWrapperName(base) || shadowableCoreutils[base] {
+		if base == "" || isShellOrInterpreter(base) || isKnownWrapperName(base) || shadowableCoreutils()[base] {
 			return "", false
 		}
 		return p, true
@@ -2976,13 +2985,15 @@ func resolveSafeStaticHelperCommand(w *syntax.Word, projected string, ctx *uncer
 	return isSafeStaticUserHelperPath(resolved, ctx.effectiveCWD, ctx.home)
 }
 
-var safeStaticTemplatePrograms = map[string]bool{
-	"ssh": true, "scp": true, "sftp": true, "rsync": true,
-	"tmux": true, "git": true, "gh": true,
-	"python3": true, "python": true,
-	"docker": true, "kubectl": true, "helm": true,
-	"tui": true, "dcx": true, "rd": true,
-}
+var safeStaticTemplatePrograms = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		"ssh": true, "scp": true, "sftp": true, "rsync": true,
+		"tmux": true, "git": true, "gh": true,
+		"python3": true, "python": true,
+		"docker": true, "kubectl": true, "helm": true,
+		"tui": true, "dcx": true, "rd": true,
+	}
+})
 
 func resolveSafeStaticCommandTemplate(w *syntax.Word, argv []string, ctx *uncertainCommandContext) ([]string, bool) {
 	if ctx == nil || w == nil || len(argv) == 0 || len(ctx.localVars) == 0 || wordHasCmdSubst(w) {
@@ -3016,7 +3027,7 @@ func resolveSafeStaticCommandTemplate(w *syntax.Word, argv []string, ctx *uncert
 	}
 	head := toks[0]
 	base := canonicalBaseName(head)
-	if safeStaticTemplatePrograms[base] {
+	if safeStaticTemplatePrograms()[base] {
 		if strings.ContainsAny(head, "$`(){}[]*?~") {
 			return nil, false
 		}
@@ -3382,7 +3393,7 @@ func isSafeNonRootSudoEnvPathContext(argv []string, unwrapped CanonicalWrapperRe
 		return false
 	}
 	prog := canonicalBaseName(unwrapped.InnerArgv[0])
-	if prog == "" || isShellOrInterpreter(prog) || isKnownWrapperName(prog) || shadowableCoreutils[prog] {
+	if prog == "" || isShellOrInterpreter(prog) || isKnownWrapperName(prog) || shadowableCoreutils()[prog] {
 		return false
 	}
 	for i := 0; i < len(argv)-1; i++ {
@@ -3530,7 +3541,7 @@ func isSafeInlineSystemLoaderAssign(name, rawVal string, callArgs []*syntax.Word
 	if v == "" || strings.ContainsAny(v, "$`(){}[]*?~") || strings.Contains(v, "..") {
 		return false
 	}
-	if strings.TrimSpace(name) == "LD_LIBRARY_PATH" && !isKnownWrapperName(prog) && !shadowableCoreutils[prog] {
+	if strings.TrimSpace(name) == "LD_LIBRARY_PATH" && !isKnownWrapperName(prog) && !shadowableCoreutils()[prog] {
 		parts := strings.Split(v, ":")
 		if len(parts) == 0 {
 			return false
@@ -4467,7 +4478,7 @@ func isSafeUnusedPlaceholderLauncherXargs(xargsOpts, innerArgv []string, cwd, ho
 	case "dir", "get-childitem", "gci":
 		return true
 	}
-	return safeReadOnlyFindChildren[cmdLower]
+	return safeReadOnlyFindChildren()[cmdLower]
 }
 
 func isBenignLocalBuiltinShadow(fnBase string, body *syntax.Stmt, ctx *uncertainCommandContext) bool {
@@ -4594,7 +4605,7 @@ func isStaticEnvChdirShellBodySafe(unwrapped CanonicalWrapperResult, inner []str
 }
 
 func isBenignNonShadowingAliasOutsideActiveHome(name, val, home string, ctx *uncertainCommandContext) bool {
-	if name == "" || shadowableCoreutils[canonicalBaseName(name)] || home == "" {
+	if name == "" || shadowableCoreutils()[canonicalBaseName(name)] || home == "" {
 		return false
 	}
 	v := strings.Trim(strings.TrimSpace(val), `"`+"\x27")
@@ -4803,7 +4814,7 @@ func isStaticReadOnlyEvalTest(args []string) bool {
 }
 
 func isBenignLocalCDAlias(name, val, cwd, home string) bool {
-	if name == "" || shadowableCoreutils[canonicalBaseName(name)] {
+	if name == "" || shadowableCoreutils()[canonicalBaseName(name)] {
 		return false
 	}
 	v := strings.Trim(strings.TrimSpace(val), "\"'")
@@ -4872,13 +4883,15 @@ func findRootsHaveSecretOrSystemSurface(roots []string, cwd, home string) bool {
 	return false
 }
 
-var safeMetadataReadOnlyProgs = map[string]bool{
-	"wc": true, "stat": true, "file": true,
-	"sha256sum": true, "shasum": true, "md5sum": true, "cksum": true,
-	"ls": true, "basename": true, "dirname": true, "echo": true, "printf": true,
-	"du": true, "readlink": true, "realpath": true,
-	"test": true, "[": true, "[[": true, "true": true, "false": true,
-}
+var safeMetadataReadOnlyProgs = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		"wc": true, "stat": true, "file": true,
+		"sha256sum": true, "shasum": true, "md5sum": true, "cksum": true,
+		"ls": true, "basename": true, "dirname": true, "echo": true, "printf": true,
+		"du": true, "readlink": true, "realpath": true,
+		"test": true, "[": true, "[[": true, "true": true, "false": true,
+	}
+})
 
 func isReadOnlyMetadataInlineShellScript(innerArgv []string, cwd, home string) bool {
 	if !isReadOnlyInlineShellScript(innerArgv, cwd, home) {
@@ -4895,7 +4908,7 @@ func isReadOnlyMetadataInlineShellScript(innerArgv []string, cwd, home string) b
 		}
 		if call, ok := node.(*syntax.CallExpr); ok && len(call.Args) > 0 {
 			first, dyn := wordProject(call.Args[0])
-			if dyn || !safeMetadataReadOnlyProgs[canonicalBaseName(first)] {
+			if dyn || !safeMetadataReadOnlyProgs()[canonicalBaseName(first)] {
 				safe = false
 				return false
 			}

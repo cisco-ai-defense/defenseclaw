@@ -6,6 +6,6 @@
 package hookpaths
 
 // The Windows reading of sysopen flags (literal_write_perl_flags_wintable.go).
-var perlPlatformFlags = perlWindowsFlags
+func getPerlPlatformFlags() []perlFlagConstant { return perlWindowsFlags() }
 
 const perlPlatformWriteBits uint64 = perlWindowsWriteBits

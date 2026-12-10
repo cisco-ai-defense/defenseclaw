@@ -6,6 +6,7 @@ package hookpaths
 import (
 	"slices"
 	"strings"
+	"sync"
 
 	"mvdan.cc/sh/v3/syntax"
 )
@@ -21,18 +22,20 @@ import (
 // and option names the archive sweep of the tests reads from the source
 // literals stay where they were.
 var (
-	actionBodyShells         = strings.Fields("bash sh zsh dash ksh")
-	actionSSHFlags           = strings.Fields("-n -T -t -q -v -4 -6 -x -a")
-	actionSSHValueFlags      = strings.Fields("-F -i -p -l")
-	actionSSHSettingFlag     = strings.Fields("-o")[0]
-	actionSSHSafeSettings    = strings.Fields("batchmode connecttimeout stricthostkeychecking serveraliveinterval serveralivecountmax loglevel numberofpasswordprompts passwordauthentication preferredauthentications connectionattempts forwardagent requesttty port user")
-	actionShellOptionLetters = strings.Join(strings.Fields("l i c"), "")
-	actionSedOptionLetters   = strings.Join(strings.Fields("n E r s"), "")
+	actionBodyShells      = sync.OnceValue(func() []string { return strings.Fields("bash sh zsh dash ksh") })
+	actionSSHFlags        = sync.OnceValue(func() []string { return strings.Fields("-n -T -t -q -v -4 -6 -x -a") })
+	actionSSHValueFlags   = sync.OnceValue(func() []string { return strings.Fields("-F -i -p -l") })
+	actionSSHSettingFlag  = sync.OnceValue(func() string { return strings.Fields("-o")[0] })
+	actionSSHSafeSettings = sync.OnceValue(func() []string {
+		return strings.Fields("batchmode connecttimeout stricthostkeychecking serveraliveinterval serveralivecountmax loglevel numberofpasswordprompts passwordauthentication preferredauthentications connectionattempts forwardagent requesttty port user")
+	})
+	actionShellOptionLetters = sync.OnceValue(func() string { return strings.Join(strings.Fields("l i c"), "") })
+	actionSedOptionLetters   = sync.OnceValue(func() string { return strings.Join(strings.Fields("n E r s"), "") })
 	// Programs that only report the state of a file, and the search program
 	// whose options run a helper program.
-	actionStateProbePrograms = strings.Fields("test [ true false")
-	actionSearchProgram      = strings.Fields("rg ")[0]
-	actionSearchHelperFlags  = strings.Fields("--pre --hostname-bin")
+	actionStateProbePrograms = sync.OnceValue(func() []string { return strings.Fields("test [ true false") })
+	actionSearchProgram      = sync.OnceValue(func() string { return strings.Fields("rg ")[0] })
+	actionSearchHelperFlags  = sync.OnceValue(func() []string { return strings.Fields("--pre --hostname-bin") })
 )
 
 // actionShellBodyOfCall returns the literal command line a shell is given
@@ -49,7 +52,7 @@ func actionShellBodyOfCall(call *syntax.CallExpr, home string) (string, bool) {
 	if !known {
 		return "", false
 	}
-	if !slices.Contains(actionBodyShells, programBase(program)) {
+	if !slices.Contains(actionBodyShells(), programBase(program)) {
 		return "", false
 	}
 	if len(call.Args) != 3 {
@@ -57,7 +60,7 @@ func actionShellBodyOfCall(call *syntax.CallExpr, home string) (string, bool) {
 	}
 	option, known := StaticWord(call.Args[1], home)
 	if !known || !strings.HasPrefix(option, "-") || !strings.HasSuffix(option, "c") ||
-		strings.Trim(strings.TrimPrefix(option, "-"), actionShellOptionLetters) != "" {
+		strings.Trim(strings.TrimPrefix(option, "-"), actionShellOptionLetters()) != "" {
 		return "", false
 	}
 	body, known := StaticWord(call.Args[2], home)
@@ -102,13 +105,13 @@ func actionSSHRemoteBody(call *syntax.CallExpr, home string) (string, bool) {
 			continue
 		}
 		switch {
-		case slices.Contains(actionSSHFlags, word):
-		case slices.Contains(actionSSHValueFlags, word):
+		case slices.Contains(actionSSHFlags(), word):
+		case slices.Contains(actionSSHValueFlags(), word):
 			i++
 			if i >= len(call.Args) {
 				return "", false
 			}
-		case word == actionSSHSettingFlag:
+		case word == actionSSHSettingFlag():
 			i++
 			if i >= len(call.Args) {
 				return "", false
@@ -132,7 +135,7 @@ func actionSSHRemoteBody(call *syntax.CallExpr, home string) (string, bool) {
 // UserKnownHostsFile, ControlPath, IdentityAgent and the like stay refused).
 func actionSSHSafeOption(setting string) bool {
 	name, _, _ := strings.Cut(strings.ReplaceAll(setting, " ", "="), "=")
-	return slices.Contains(actionSSHSafeSettings, strings.ToLower(name))
+	return slices.Contains(actionSSHSafeSettings(), strings.ToLower(name))
 }
 
 // actionSedPrintsOnly reports a sed call that only prints lines: -n (and the
@@ -150,10 +153,10 @@ func actionSedPrintsOnly(call *syntax.CallExpr, home string) bool {
 			return false
 		}
 		if strings.HasPrefix(word, "-") && len(word) > 1 {
-			if strings.Trim(word[1:], actionSedOptionLetters) != "" {
+			if strings.Trim(word[1:], actionSedOptionLetters()) != "" {
 				return false
 			}
-			quiet = quiet || strings.Contains(word, actionSedOptionLetters[:1])
+			quiet = quiet || strings.Contains(word, actionSedOptionLetters()[:1])
 			continue
 		}
 		if script == "" {

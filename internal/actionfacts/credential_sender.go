@@ -6,6 +6,7 @@ package actionfacts
 import (
 	"path"
 	"strings"
+	"sync"
 )
 
 // CredentialSenderReason names why a call hands credential material to a
@@ -911,7 +912,7 @@ func relativeCredentialLeaf(word string) bool {
 		return false
 	}
 	candidates := []string{"/" + word}
-	for _, dir := range credentialDirectoryNames {
+	for _, dir := range credentialDirectoryNames() {
 		candidates = append(candidates, "/"+dir+"/"+word)
 	}
 	for _, candidate := range candidates {
@@ -1107,7 +1108,7 @@ func senderOperandPath(word, cwd, home string) (string, bool) {
 // credentialDirectoryNames are the folder names the credentials-file table
 // names: the parent of each trailing relative path (.aws, .kube,
 // .config/gcloud) and each row's dir (.ssh, .azure).
-var credentialDirectoryNames = func() []string {
+var credentialDirectoryNames = sync.OnceValue(func() []string {
 	seen := map[string]bool{}
 	var names []string
 	add := func(name string) {
@@ -1123,7 +1124,7 @@ var credentialDirectoryNames = func() []string {
 		add(row.dir)
 	}
 	return names
-}()
+})
 
 // credentialMayHold reports a directory or a glob operand that may hold a
 // credentials file: a credentials folder or anything below one, the active
@@ -1145,7 +1146,7 @@ func credentialMayHoldIn(word, cwd, home string, roots bool) bool {
 		return false
 	}
 	inCredentialDirectory := func(dir string) bool {
-		for _, name := range credentialDirectoryNames {
+		for _, name := range credentialDirectoryNames() {
 			if dir == name || strings.HasSuffix(dir, "/"+name) || strings.Contains(dir, "/"+name+"/") ||
 				strings.HasPrefix(dir, name+"/") {
 				return true

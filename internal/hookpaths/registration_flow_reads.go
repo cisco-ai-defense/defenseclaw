@@ -4,12 +4,13 @@
 package hookpaths
 
 import (
+	"github.com/defenseclaw/defenseclaw/internal/lazyregexp"
 	"path"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 
 	"mvdan.cc/sh/v3/syntax"
 
@@ -147,21 +148,23 @@ func registrationPlainWord(word *syntax.Word) bool {
 // on (xargs, read, an interpreter, patch, git, an archive extractor) or that
 // run text: in a call that holds one, a name a reader prints may become an
 // operand, so no word is left out.
-var registrationDataRunners = map[string]bool{
-	"xargs": true, "parallel": true, "eval": true, "source": true, ".": true, "exec": true,
-	"read": true, "mapfile": true, "readarray": true, "sh": true, "bash": true, "zsh": true,
-	"dash": true, "ksh": true, "fish": true, "csh": true, "tcsh": true, "pwsh": true, "powershell": true,
-	"busybox": true, "node": true, "ruby": true, "perl": true, "php": true, "lua": true,
-	"awk": true, "gawk": true, "mawk": true, "nawk": true, "sed": true, "gsed": true, "tclsh": true,
-	"osascript": true, "patch": true, "git": true, "unzip": true, "cpio": true, "bsdtar": true,
-	"7z": true, "7za": true, "find": true, "gfind": true, "make": true, "ssh": true, "scp": true,
-	"su": true, "script": true, "watch": true, "trap": true, "alias": true, "command": true,
-	"builtin": true, "enable": true, "set": true, "shopt": true, "declare": true, "typeset": true,
-	"local": true, "export": true, "readonly": true, "unset": true, "hash": true,
-}
+var registrationDataRunners = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		"xargs": true, "parallel": true, "eval": true, "source": true, ".": true, "exec": true,
+		"read": true, "mapfile": true, "readarray": true, "sh": true, "bash": true, "zsh": true,
+		"dash": true, "ksh": true, "fish": true, "csh": true, "tcsh": true, "pwsh": true, "powershell": true,
+		"busybox": true, "node": true, "ruby": true, "perl": true, "php": true, "lua": true,
+		"awk": true, "gawk": true, "mawk": true, "nawk": true, "sed": true, "gsed": true, "tclsh": true,
+		"osascript": true, "patch": true, "git": true, "unzip": true, "cpio": true, "bsdtar": true,
+		"7z": true, "7za": true, "find": true, "gfind": true, "make": true, "ssh": true, "scp": true,
+		"su": true, "script": true, "watch": true, "trap": true, "alias": true, "command": true,
+		"builtin": true, "enable": true, "set": true, "shopt": true, "declare": true, "typeset": true,
+		"local": true, "export": true, "readonly": true, "unset": true, "hash": true,
+	}
+})
 
 // registrationPythonProgram matches a Python interpreter name.
-var registrationPythonProgram = regexp.MustCompile(`^python[0-9.]*$`)
+var registrationPythonProgram = lazyregexp.New(`^python[0-9.]*$`)
 
 // registrationFlowDataRunner reports a call in which no word may be left
 // out: it holds a data runner word (in any position, so a wrapper in front
@@ -208,7 +211,7 @@ func registrationFlowDataRunner(file *syntax.File, home string, provenPython map
 				}
 				base := programBase(value)
 				switch {
-				case registrationDataRunners[base]:
+				case registrationDataRunners()[base]:
 					runner = true
 				case index > 0 && (base == "tar" || base == "gtar"):
 					// A wrapped tar (sudo tar -x) is not read here.
@@ -327,7 +330,9 @@ func registrationCallReadWords(call *syntax.CallExpr, home string, protected pro
 // source: no recursion or no-dereference (a link would be copied as a link
 // to the registered file), no hard or symbolic link, no target option, no
 // backup of the destination.
-var registrationCopyFlags = map[byte]bool{'p': true, 'f': true, 'v': true, 'i': true, 'n': true, 'u': true, 'L': true}
+var registrationCopyFlags = sync.OnceValue(func() map[byte]bool {
+	return map[byte]bool{'p': true, 'f': true, 'v': true, 'i': true, 'n': true, 'u': true, 'L': true}
+})
 
 // registrationCopySources are the sources of cp [OPTION]... SOURCE... DEST
 // when every option is in registrationCopyFlags (or --preserve[=...],
@@ -423,7 +428,7 @@ func registrationCopyOption(option string) bool {
 		return false
 	}
 	for index := 1; index < len(option); index++ {
-		if !registrationCopyFlags[option[index]] {
+		if !registrationCopyFlags()[option[index]] {
 			return false
 		}
 	}

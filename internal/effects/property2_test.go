@@ -73,7 +73,7 @@ func loadFlagSpec(t *testing.T) map[string]map[string]specFlag {
 func TestFlagSpecMatchesTable(t *testing.T) {
 	spec := loadFlagSpec(t)
 	for prog, flags := range spec {
-		p, ok := posixTable[prog]
+		p, ok := posixTable()[prog]
 		if !ok {
 			t.Errorf("%s: in the spec but not in the table", prog)
 			continue
@@ -579,7 +579,7 @@ func TestPropertyPlacement(t *testing.T) {
 // no-mutation check below.
 func TestPropertyReadersAndInertNeverMutate(t *testing.T) {
 	n := 0
-	for ti, tbl := range []map[string]Program{posixTable, windowsTable} {
+	for ti, tbl := range []map[string]Program{posixTable(), windowsTable()} {
 		isWin := ti == 1
 		for name := range tbl {
 			class := refClass[strings.ToLower(name)]
@@ -637,7 +637,7 @@ func TestPropertyTemplateCoverage(t *testing.T) {
 		}
 	}
 	var missing []string
-	for _, tbl := range []map[string]Program{posixTable, windowsTable} {
+	for _, tbl := range []map[string]Program{posixTable(), windowsTable()} {
 		for name := range tbl {
 			l := strings.ToLower(name)
 			if c := refClass[l]; c == "reads" || c == "inert" {

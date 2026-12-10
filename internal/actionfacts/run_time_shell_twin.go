@@ -173,7 +173,7 @@ func (r *shellWordReader) expand(word *syntax.Word, zeroIsShell bool, lastShell 
 	}
 	tail(word.Parts, false)
 	if strings.Contains(suffix, "/") {
-		if name := wrapperProgramName(suffix); wrappedShellPrograms[name] {
+		if name := wrapperProgramName(suffix); wrappedShellPrograms()[name] {
 			return name, true
 		}
 	}
@@ -250,7 +250,7 @@ func (r *shellWordReader) expand(word *syntax.Word, zeroIsShell bool, lastShell 
 							continue
 						}
 					}
-					if !wrappedShellPrograms[name] {
+					if !wrappedShellPrograms()[name] {
 						valid = false
 						continue
 					}
@@ -278,7 +278,7 @@ func (r *shellWordReader) expand(word *syntax.Word, zeroIsShell bool, lastShell 
 			return "bash", true
 		}
 		name := wrapperProgramName(value)
-		if wrappedShellPrograms[name] {
+		if wrappedShellPrograms()[name] {
 			return name, true
 		}
 	}
@@ -668,7 +668,7 @@ func runTimeShellTwin(command string, depth int, zeroIsShell bool, reader *shell
 			}
 			lastShell = ""
 			last := projectPOSIXWord(prior.Args[len(prior.Args)-1])
-			if !last.Expands && wrappedShellPrograms[wrapperProgramName(last.Value)] {
+			if !last.Expands && wrappedShellPrograms()[wrapperProgramName(last.Value)] {
 				lastShell = wrapperProgramName(last.Value)
 			}
 		}
@@ -887,7 +887,7 @@ func runTimeShellTwin(command string, depth int, zeroIsShell bool, reader *shell
 			return true
 		}
 		// $0 of the STRING is its first operand after the STRING, if any.
-		if body, changed := runTimeShellTwin(value.Value, depth+1, text+1 >= len(call.Args) || wrappedShellPrograms[wrapperProgramName(projectPOSIXWord(call.Args[text+1]).Value)], reader); changed && body != value.Value {
+		if body, changed := runTimeShellTwin(value.Value, depth+1, text+1 >= len(call.Args) || wrappedShellPrograms()[wrapperProgramName(projectPOSIXWord(call.Args[text+1]).Value)], reader); changed && body != value.Value {
 			replace(call.Args[text], posixSingleQuoted(body))
 		}
 		return true
@@ -1241,7 +1241,7 @@ func shebangRunsPOSIXShell(text string) bool {
 			break
 		}
 	}
-	return wrappedShellPrograms[name] || posixShellProgram(name)
+	return wrappedShellPrograms()[name] || posixShellProgram(name)
 }
 
 // sourcedStdinCall reports source FILE or . FILE (args[at] is the program
@@ -1386,7 +1386,7 @@ func shellCallProgram(reader *shellWordReader, args []*syntax.Word, zeroIsShell 
 			return 0, "", false
 		}
 		name := wrapperProgramName(word)
-		if wrappedShellPrograms[name] {
+		if wrappedShellPrograms()[name] {
 			return index, "", true
 		}
 		if name == "xargs" {
@@ -1630,7 +1630,7 @@ func substitutedScript(args []*syntax.Word, program string, shell bool) (script 
 	case program == "eval":
 		script, known = substitutionOutput(args[1])
 		return script, known, false
-	case program == "source" || program == ".", shell && wrappedShellPrograms[program]:
+	case program == "source" || program == ".", shell && wrappedShellPrograms()[program]:
 		script, known = procSubstOutput(args[1])
 		return script, known, true
 	}

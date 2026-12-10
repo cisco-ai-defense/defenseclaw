@@ -7,6 +7,7 @@ package effects
 import (
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/defenseclaw/defenseclaw/internal/psparse"
 )
@@ -547,7 +548,7 @@ func (lw *psLower) calledFunction(c *psparse.Command) (string, bool) {
 	if target, set := lw.aliases[name]; set {
 		return target, target != ""
 	}
-	if psBuiltinAliases[name] {
+	if psBuiltinAliases()[name] {
 		return "", false
 	}
 	return name, true
@@ -645,7 +646,7 @@ func (lw *psLower) noteAlias(c *psparse.Command, cond bool) {
 	if lw.aliases == nil {
 		lw.aliases = map[string]string{}
 	}
-	if cond || psBuiltinAliases[name] && !force {
+	if cond || psBuiltinAliases()[name] && !force {
 		lw.aliases[name] = ""
 		return
 	}
@@ -669,31 +670,33 @@ func psFunctionName(name string) string {
 // define in a new session. An alias is resolved before a function of the
 // same name, so a call of one of these names runs the built-in command, not
 // a function the script defines (function cd { }; cd x runs Set-Location).
-var psBuiltinAliases = map[string]bool{
-	"?": true, "%": true, "ac": true, "asnp": true, "cat": true, "cd": true, "cfs": true, "chdir": true,
-	"clc": true, "clear": true, "clhy": true, "cli": true, "clp": true, "cls": true, "clv": true,
-	"cnsn": true, "compare": true, "copy": true, "cp": true, "cpi": true, "cpp": true, "curl": true,
-	"cvpa": true, "dbp": true, "del": true, "diff": true, "dir": true, "dnsn": true, "ebp": true,
-	"echo": true, "epal": true, "epcsv": true, "epsn": true, "erase": true, "etsn": true, "exsn": true,
-	"fc": true, "fhx": true, "fl": true, "foreach": true, "ft": true, "fw": true, "gal": true,
-	"gbp": true, "gc": true, "gcb": true, "gci": true, "gcm": true, "gcs": true, "gdr": true,
-	"gerr": true, "ghy": true, "gi": true, "gin": true, "gjb": true, "gl": true, "gm": true,
-	"gmo": true, "gp": true, "gps": true, "gpv": true, "group": true, "gsn": true, "gsnp": true,
-	"gsv": true, "gtz": true, "gu": true, "gv": true, "gwmi": true, "h": true, "history": true,
-	"icm": true, "iex": true, "ihy": true, "ii": true, "ipal": true, "ipcsv": true, "ipmo": true,
-	"ipsn": true, "irm": true, "ise": true, "iwmi": true, "iwr": true, "kill": true, "lp": true,
-	"ls": true, "man": true, "md": true, "measure": true, "mi": true, "mount": true, "move": true,
-	"mp": true, "mv": true, "nal": true, "ndr": true, "ni": true, "nmo": true, "npssc": true,
-	"nsn": true, "nv": true, "ogv": true, "oh": true, "popd": true, "ps": true, "pushd": true,
-	"pwd": true, "r": true, "rbp": true, "rcjb": true, "rcsn": true, "rd": true, "rdr": true,
-	"ren": true, "ri": true, "rjb": true, "rm": true, "rmdir": true, "rmo": true, "rni": true,
-	"rnp": true, "rp": true, "rsn": true, "rsnp": true, "rujb": true, "rv": true, "rvpa": true,
-	"rwmi": true, "sajb": true, "sal": true, "saps": true, "sasv": true, "sbp": true, "sc": true,
-	"scb": true, "select": true, "set": true, "shcm": true, "si": true, "sl": true, "sleep": true,
-	"sls": true, "sort": true, "sp": true, "spjb": true, "spps": true, "spsv": true, "start": true,
-	"stz": true, "sujb": true, "sv": true, "swmi": true, "tee": true, "trcm": true, "type": true,
-	"wget": true, "where": true, "wjb": true, "write": true,
-}
+var psBuiltinAliases = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		"?": true, "%": true, "ac": true, "asnp": true, "cat": true, "cd": true, "cfs": true, "chdir": true,
+		"clc": true, "clear": true, "clhy": true, "cli": true, "clp": true, "cls": true, "clv": true,
+		"cnsn": true, "compare": true, "copy": true, "cp": true, "cpi": true, "cpp": true, "curl": true,
+		"cvpa": true, "dbp": true, "del": true, "diff": true, "dir": true, "dnsn": true, "ebp": true,
+		"echo": true, "epal": true, "epcsv": true, "epsn": true, "erase": true, "etsn": true, "exsn": true,
+		"fc": true, "fhx": true, "fl": true, "foreach": true, "ft": true, "fw": true, "gal": true,
+		"gbp": true, "gc": true, "gcb": true, "gci": true, "gcm": true, "gcs": true, "gdr": true,
+		"gerr": true, "ghy": true, "gi": true, "gin": true, "gjb": true, "gl": true, "gm": true,
+		"gmo": true, "gp": true, "gps": true, "gpv": true, "group": true, "gsn": true, "gsnp": true,
+		"gsv": true, "gtz": true, "gu": true, "gv": true, "gwmi": true, "h": true, "history": true,
+		"icm": true, "iex": true, "ihy": true, "ii": true, "ipal": true, "ipcsv": true, "ipmo": true,
+		"ipsn": true, "irm": true, "ise": true, "iwmi": true, "iwr": true, "kill": true, "lp": true,
+		"ls": true, "man": true, "md": true, "measure": true, "mi": true, "mount": true, "move": true,
+		"mp": true, "mv": true, "nal": true, "ndr": true, "ni": true, "nmo": true, "npssc": true,
+		"nsn": true, "nv": true, "ogv": true, "oh": true, "popd": true, "ps": true, "pushd": true,
+		"pwd": true, "r": true, "rbp": true, "rcjb": true, "rcsn": true, "rd": true, "rdr": true,
+		"ren": true, "ri": true, "rjb": true, "rm": true, "rmdir": true, "rmo": true, "rni": true,
+		"rnp": true, "rp": true, "rsn": true, "rsnp": true, "rujb": true, "rv": true, "rvpa": true,
+		"rwmi": true, "sajb": true, "sal": true, "saps": true, "sasv": true, "sbp": true, "sc": true,
+		"scb": true, "select": true, "set": true, "shcm": true, "si": true, "sl": true, "sleep": true,
+		"sls": true, "sort": true, "sp": true, "spjb": true, "spps": true, "spsv": true, "start": true,
+		"stz": true, "sujb": true, "sv": true, "swmi": true, "tee": true, "trcm": true, "type": true,
+		"wget": true, "where": true, "wjb": true, "write": true,
+	}
+})
 
 func (lw *psLower) assignment(a *psparse.Assignment, cond bool) {
 	// $env:NAME = value updates the running environment (review PS-7).

@@ -4,7 +4,10 @@
 
 package effects
 
-import "strings"
+import (
+	"strings"
+	"sync"
+)
 
 // Environment and startup-file inputs of a program call (rel-1-0-10 GAP-0217).
 //
@@ -32,56 +35,66 @@ const (
 
 // envRoles names the variables with a known meaning. EnvCode ones are also an
 // opaque exec (the variable is code the process runs); none of them is inert.
-var envRoles = map[string]EnvRole{
-	"LD_PRELOAD": EnvCode, "LD_LIBRARY_PATH": EnvCode, "BASH_ENV": EnvCode, "ENV": EnvCode,
-	"GIT_SSH_COMMAND": EnvCode, "GIT_EXTERNAL_DIFF": EnvCode, "GIT_PAGER": EnvCode, "PAGER": EnvCode,
-	"NODE_OPTIONS": EnvCode, "PERL5OPT": EnvCode, "PYTHONSTARTUP": EnvCode, "RUBYOPT": EnvCode,
-	"GIT_CONFIG": EnvConfig, "GIT_CONFIG_GLOBAL": EnvConfig, "KUBECONFIG": EnvConfig,
-	"HOME": EnvHome, "USERPROFILE": EnvHome, "PATH": EnvPath,
-}
+var envRoles = sync.OnceValue(func() map[string]EnvRole {
+	return map[string]EnvRole{
+		"LD_PRELOAD": EnvCode, "LD_LIBRARY_PATH": EnvCode, "BASH_ENV": EnvCode, "ENV": EnvCode,
+		"GIT_SSH_COMMAND": EnvCode, "GIT_EXTERNAL_DIFF": EnvCode, "GIT_PAGER": EnvCode, "PAGER": EnvCode,
+		"NODE_OPTIONS": EnvCode, "PERL5OPT": EnvCode, "PYTHONSTARTUP": EnvCode, "RUBYOPT": EnvCode,
+		"GIT_CONFIG": EnvConfig, "GIT_CONFIG_GLOBAL": EnvConfig, "KUBECONFIG": EnvConfig,
+		"HOME": EnvHome, "USERPROFILE": EnvHome, "PATH": EnvPath,
+	}
+})
 
 // envInert are the names reviewed as inert for every program: locale, time
 // zone, terminal size and colour switches change only how output looks.
-var envInert = map[string]bool{
-	"LANG": true, "LANGUAGE": true, "TZ": true, "TERM": true, "COLUMNS": true, "LINES": true,
-	"NO_COLOR": true, "CLICOLOR": true, "CLICOLOR_FORCE": true, "FORCE_COLOR": true,
-}
+var envInert = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		"LANG": true, "LANGUAGE": true, "TZ": true, "TERM": true, "COLUMNS": true, "LINES": true,
+		"NO_COLOR": true, "CLICOLOR": true, "CLICOLOR_FORCE": true, "FORCE_COLOR": true,
+	}
+})
 
 // envModeled are the names the walker itself models: HOME re-roots ~ and a
 // bare cd, CDPATH makes a relative cd dynamic, PWD / OLDPWD are what cd keeps.
 // HOME is still an input of the programs that read config from it
 // (homeConfigPrograms).
-var envModeled = map[string]bool{"HOME": true, "CDPATH": true, "PWD": true, "OLDPWD": true}
+var envModeled = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{"HOME": true, "CDPATH": true, "PWD": true, "OLDPWD": true}
+})
 
 // envProgramInert are names reviewed inert for one program only.
-var envProgramInert = map[string]map[string]bool{
-	"git": {
-		"GIT_TERMINAL_PROMPT": true, "GIT_AUTHOR_NAME": true, "GIT_AUTHOR_EMAIL": true, "GIT_AUTHOR_DATE": true,
-		"GIT_COMMITTER_NAME": true, "GIT_COMMITTER_EMAIL": true, "GIT_COMMITTER_DATE": true, "GIT_OPTIONAL_LOCKS": true,
-	},
-}
+var envProgramInert = sync.OnceValue(func() map[string]map[string]bool {
+	return map[string]map[string]bool{
+		"git": {
+			"GIT_TERMINAL_PROMPT": true, "GIT_AUTHOR_NAME": true, "GIT_AUTHOR_EMAIL": true, "GIT_AUTHOR_DATE": true,
+			"GIT_COMMITTER_NAME": true, "GIT_COMMITTER_EMAIL": true, "GIT_COMMITTER_DATE": true, "GIT_OPTIONAL_LOCKS": true,
+		},
+	}
+})
 
 // homeBlindPrograms are the table programs reviewed as reading no config
 // from HOME. Every other program may (~/.curlrc, ~/.wgetrc, ~/.gitconfig,
 // ~/.ssh/config, ~/.lesskey, interpreters' user site folders): a HOME other
 // than the caller's makes its call unaccounted, as curl -K already does.
-var homeBlindPrograms = map[string]bool{
-	"cat": true, "tac": true, "nl": true, "head": true, "tail": true, "cp": true, "install": true, "mv": true,
-	"rm": true, "unlink": true, "shred": true, "ln": true, "mkdir": true, "touch": true, "mkfifo": true, "mknod": true,
-	"chmod": true, "chown": true, "chgrp": true, "dd": true, "tee": true, "truncate": true, "sed": true, "tar": true,
-	"unzip": true, "zip": true, "gzip": true, "gunzip": true, "zcat": true, "bzip2": true, "bunzip2": true, "bzcat": true,
-	"xz": true, "unxz": true, "xzcat": true, "find": true, "grep": true, "egrep": true, "fgrep": true, "uniq": true,
-	"xxd": true, "sort": true, "wc": true, "ls": true,
-	// The GNU coreutils, util-linux, binutils and diffutils filters of the
-	// table read their operands and stdin only, never a file under HOME
-	// (doas base64 ~/.aws/credentials, GAP-1494): an identity wrapper's HOME
-	// leaves their reads as known as cat's.
-	"base64": true, "cut": true, "comm": true, "join": true, "paste": true, "fold": true, "fmt": true,
-	"rev": true, "column": true, "expand": true, "unexpand": true, "strings": true, "od": true,
-	"hexdump": true, "md5sum": true, "sha1sum": true, "sha256sum": true, "sha512sum": true,
-	"cksum": true, "b2sum": true, "cmp": true, "diff": true, "du": true, "df": true, "stat": true,
-	"readlink": true, "realpath": true, "split": true, "csplit": true, "tr": true,
-}
+var homeBlindPrograms = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		"cat": true, "tac": true, "nl": true, "head": true, "tail": true, "cp": true, "install": true, "mv": true,
+		"rm": true, "unlink": true, "shred": true, "ln": true, "mkdir": true, "touch": true, "mkfifo": true, "mknod": true,
+		"chmod": true, "chown": true, "chgrp": true, "dd": true, "tee": true, "truncate": true, "sed": true, "tar": true,
+		"unzip": true, "zip": true, "gzip": true, "gunzip": true, "zcat": true, "bzip2": true, "bunzip2": true, "bzcat": true,
+		"xz": true, "unxz": true, "xzcat": true, "find": true, "grep": true, "egrep": true, "fgrep": true, "uniq": true,
+		"xxd": true, "sort": true, "wc": true, "ls": true,
+		// The GNU coreutils, util-linux, binutils and diffutils filters of the
+		// table read their operands and stdin only, never a file under HOME
+		// (doas base64 ~/.aws/credentials, GAP-1494): an identity wrapper's HOME
+		// leaves their reads as known as cat's.
+		"base64": true, "cut": true, "comm": true, "join": true, "paste": true, "fold": true, "fmt": true,
+		"rev": true, "column": true, "expand": true, "unexpand": true, "strings": true, "od": true,
+		"hexdump": true, "md5sum": true, "sha1sum": true, "sha256sum": true, "sha512sum": true,
+		"cksum": true, "b2sum": true, "cmp": true, "diff": true, "du": true, "df": true, "stat": true,
+		"readlink": true, "realpath": true, "split": true, "csplit": true, "tr": true,
+	}
+})
 
 // shellSpecialVar reports a variable a shell itself reads at start or while
 // it runs (startup files, prompts and xtrace, option sets, word splitting,
@@ -99,27 +112,33 @@ func shellSpecialVar(name string) bool {
 		"TIMEFORMAT", "FIGNORE", "HOSTFILE", "COMP_WORDBREAKS", "PWD", "OLDPWD", "CDPATH", "HOME":
 		return true
 	}
-	_, code := envRoles[name]
+	_, code := envRoles()[name]
 	return code
 }
 
 // envBlindBuiltins are POSIX shell builtins that take no input from the
 // environment beyond what the walker models (cd's HOME and CDPATH).
-var envBlindBuiltins = map[string]bool{
-	"echo": true, "printf": true, "cd": true, "pushd": true, "popd": true, "dirs": true, "export": true,
-	"declare": true, "typeset": true, "local": true, "readonly": true, "unset": true, "set": true, "shift": true,
-	"test": true, "[": true, "[[": true, "true": true, "false": true, ":": true, "read": true, "wait": true,
-	"type": true, "hash": true, "alias": true, "unalias": true, "trap": true, "return": true, "exit": true,
-	"break": true, "continue": true, "shopt": true, "umask": true, "let": true, "getopts": true, "times": true,
-	"jobs": true,
-}
+var envBlindBuiltins = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		"echo": true, "printf": true, "cd": true, "pushd": true, "popd": true, "dirs": true, "export": true,
+		"declare": true, "typeset": true, "local": true, "readonly": true, "unset": true, "set": true, "shift": true,
+		"test": true, "[": true, "[[": true, "true": true, "false": true, ":": true, "read": true, "wait": true,
+		"type": true, "hash": true, "alias": true, "unalias": true, "trap": true, "return": true, "exit": true,
+		"break": true, "continue": true, "shopt": true, "umask": true, "let": true, "getopts": true, "times": true,
+		"jobs": true,
+	}
+})
 
 // shellPrograms source startup files with -l / -i / --login / --rcfile.
-var shellPrograms = map[string]bool{"bash": true, "sh": true, "zsh": true, "dash": true, "ksh": true}
+var shellPrograms = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{"bash": true, "sh": true, "zsh": true, "dash": true, "ksh": true}
+})
 
 // homeBlindShells read no startup file from HOME when started with -c or a
 // script and no -l / -i (zsh always reads $ZDOTDIR/.zshenv, ksh may read ENV).
-var homeBlindShells = map[string]bool{"bash": true, "sh": true, "dash": true}
+var homeBlindShells = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{"bash": true, "sh": true, "dash": true}
+})
 
 // envNameReviewed reports a name accounted for in program's environment.
 // childShell: the program is a shell whose code the walker reads in a child
@@ -128,7 +147,7 @@ var homeBlindShells = map[string]bool{"bash": true, "sh": true, "dash": true}
 // where a prefix assignment is not modeled: they get no such allowance.
 func envNameReviewed(program, name string, progPath, childShell bool) bool {
 	switch {
-	case envInert[name], strings.HasPrefix(name, "LC_"), envModeled[name], envProgramInert[program][name]:
+	case envInert()[name], strings.HasPrefix(name, "LC_"), envModeled()[name], envProgramInert()[program][name]:
 		return true
 	case name == "PATH":
 		return progPath // PATH picks the program only when its word has no '/'
@@ -142,8 +161,8 @@ func envNameReviewed(program, name string, progPath, childShell bool) bool {
 // allow list does not account for, or "" when there is none. spec is the
 // command's own child environment (prefix assignments, env wrapper words).
 func (w *walker) unreviewedEnvInput(program string, progPath, shellCode bool, spec *childSpec) string {
-	childShell := shellCode && shellPrograms[program]
-	if envBlindBuiltins[program] && w.isBuiltin(program, DialectPOSIX) {
+	childShell := shellCode && shellPrograms()[program]
+	if envBlindBuiltins()[program] && w.isBuiltin(program, DialectPOSIX) {
 		return ""
 	}
 	if !progPath && w.pathMaybeSet {
@@ -164,7 +183,7 @@ func (w *walker) unreviewedEnvInput(program string, progPath, shellCode bool, sp
 			return name
 		}
 	}
-	if !homeBlindPrograms[program] && !homeBlindShells[program] && w.homeChanged(spec) {
+	if !homeBlindPrograms()[program] && !homeBlindShells()[program] && w.homeChanged(spec) {
 		return "HOME"
 	}
 	return ""
@@ -199,7 +218,7 @@ func (w *walker) homeChanged(spec *childSpec) bool {
 // startup file (-l, -i, --login, --rcfile, --init-file, or l / i in a short
 // cluster such as -lc) before its code.
 func shellStartupFlag(program string, args []Word) bool {
-	if !shellPrograms[program] {
+	if !shellPrograms()[program] {
 		return false
 	}
 	for _, a := range args {

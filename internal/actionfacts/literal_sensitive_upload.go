@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"io"
 	"strings"
+	"sync"
 )
 
 const (
@@ -17,11 +18,13 @@ const (
 	maxLiteralSensitiveUploadValues       = 512
 )
 
-var literalSensitiveUploadKeys = map[string]struct{}{
-	"access_key": {}, "api_key": {}, "apikey": {}, "client_secret": {},
-	"credential": {}, "credentials": {}, "db_pass": {}, "password": {},
-	"private_key": {}, "secret": {}, "secret_key": {}, "token": {},
-}
+var literalSensitiveUploadKeys = sync.OnceValue(func() map[string]struct{} {
+	return map[string]struct{}{
+		"access_key": {}, "api_key": {}, "apikey": {}, "client_secret": {},
+		"credential": {}, "credentials": {}, "db_pass": {}, "password": {},
+		"private_key": {}, "secret": {}, "secret_key": {}, "token": {},
+	}
+})
 
 // ExactLiteralSensitiveUploads returns a defensive copy of value-free facts.
 func ExactLiteralSensitiveUploads(facts Facts) []LiteralSensitiveUploadFact {
@@ -84,7 +87,7 @@ func literalJSONValueHasSensitiveCredential(value any, depth int, count *int) bo
 	case map[string]any:
 		for key, child := range typed {
 			normalized := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(key), "-", "_"))
-			if _, sensitive := literalSensitiveUploadKeys[normalized]; sensitive &&
+			if _, sensitive := literalSensitiveUploadKeys()[normalized]; sensitive &&
 				literalSensitiveCredentialValue(child) {
 				return true
 			}

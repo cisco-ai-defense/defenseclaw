@@ -702,22 +702,26 @@ func registrationWrappedCall(args []*syntax.Word, values actionValues, cwd, home
 
 // registrationShadowable names the builtins and programs the exact reading
 // models: a function of the same name replaces them.
-var registrationShadowable = map[string]bool{
-	"unset": true, "exit": true, "return": true, "command": true, "builtin": true,
-	"cd": true, "pushd": true, "popd": true, "eval": true, "source": true, ".": true,
-	"declare": true, "typeset": true, "local": true, "export": true, "readonly": true,
-	"true": true, "false": true, "test": true, "[": true, ":": true, "let": true,
-	"read": true, "set": true, "shopt": true, "echo": true, "printf": true,
-	"ln": true, "gln": true, "rm": true, "rmdir": true, "unlink": true, "mv": true,
-	"chmod": true, "chown": true, "chgrp": true, "setfacl": true, "chattr": true,
-}
+var registrationShadowable = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		"unset": true, "exit": true, "return": true, "command": true, "builtin": true,
+		"cd": true, "pushd": true, "popd": true, "eval": true, "source": true, ".": true,
+		"declare": true, "typeset": true, "local": true, "export": true, "readonly": true,
+		"true": true, "false": true, "test": true, "[": true, ":": true, "let": true,
+		"read": true, "set": true, "shopt": true, "echo": true, "printf": true,
+		"ln": true, "gln": true, "rm": true, "rmdir": true, "unlink": true, "mv": true,
+		"chmod": true, "chown": true, "chgrp": true, "setfacl": true, "chattr": true,
+	}
+})
 
 // registrationStateWords change the shell state the exact reading follows.
-var registrationStateWords = map[string]bool{
-	"cd": true, "pushd": true, "popd": true, "unset": true, "read": true,
-	"mapfile": true, "readarray": true, "let": true, "set": true, "shopt": true,
-	"source": true, ".": true, "eval": true,
-}
+var registrationStateWords = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		"cd": true, "pushd": true, "popd": true, "unset": true, "read": true,
+		"mapfile": true, "readarray": true, "let": true, "set": true, "shopt": true,
+		"source": true, ".": true, "eval": true,
+	}
+})
 
 // registrationCommandWord is the first static word of the call after any
 // builtin or command prefix, or "" when it is not static.
@@ -760,7 +764,7 @@ func registrationOpaqueFlow(file *syntax.File) bool {
 	syntax.Walk(file, func(node syntax.Node) bool {
 		switch node := node.(type) {
 		case *syntax.FuncDecl:
-			opaque = node.Name != nil && registrationShadowable[node.Name.Value]
+			opaque = node.Name != nil && registrationShadowable()[node.Name.Value]
 		case *syntax.CallExpr:
 			switch registrationCommandWord(node) {
 			case "exit", "return":
@@ -791,7 +795,7 @@ func registrationCarriesState(node syntax.Node, declared map[string]bool) bool {
 				(inner.Exp.Op == syntax.AssignUnset || inner.Exp.Op == syntax.AssignUnsetOrNull)
 		case *syntax.CallExpr:
 			name := registrationCommandWord(inner)
-			carries = carries || len(inner.Assigns) > 0 || declared[name] || registrationStateWords[name]
+			carries = carries || len(inner.Assigns) > 0 || declared[name] || registrationStateWords()[name]
 		}
 		return !carries
 	})

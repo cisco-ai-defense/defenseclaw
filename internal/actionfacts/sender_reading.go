@@ -7,7 +7,6 @@ import (
 	"errors"
 	"net/url"
 	"path"
-	"regexp"
 	"strings"
 
 	"mvdan.cc/sh/v3/syntax"
@@ -179,7 +178,7 @@ func NetworkRoleProgram(word string) bool {
 	if name == "" || strings.ContainsAny(name, " \t\r\n\x00") {
 		return false
 	}
-	if mailSenderPrograms[name] {
+	if mailSenderPrograms()[name] {
 		return true
 	}
 	probe := Analyze(Input{Tool: "bash", Argv: []string{name, "user@probe.invalid:/x", "https://probe.invalid/x"}})
@@ -897,8 +896,8 @@ func unescapeShellLiteral(value string, quoted bool) string {
 }
 
 var (
-	senderRemoteOperand = regexp.MustCompile(`^(?:[^@\s/:]+@)?(\[[0-9A-Fa-f:]+\]|[A-Za-z0-9][A-Za-z0-9._-]*):`)
-	senderURLOperand    = regexp.MustCompile(`(?i)^[a-z][a-z0-9+.-]*://`)
+	senderRemoteOperand = lazyMustCompile(`^(?:[^@\s/:]+@)?(\[[0-9A-Fa-f:]+\]|[A-Za-z0-9][A-Za-z0-9._-]*):`)
+	senderURLOperand    = lazyMustCompile(`(?i)^[a-z][a-z0-9+.-]*://`)
 )
 
 func remoteCopyProgram(name string) bool {

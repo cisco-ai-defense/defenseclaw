@@ -29,9 +29,9 @@ func TestCredentialSenderClaudeFolderIsNotACredentialsFolder(t *testing.T) {
 			t.Errorf("%q in %s: reason %q, want %q", c.command, c.cwd, got, c.want)
 		}
 	}
-	for _, name := range credentialDirectoryNames {
+	for _, name := range credentialDirectoryNames() {
 		if name == ".claude" {
-			t.Errorf("credentialDirectoryNames has .claude: %v", credentialDirectoryNames)
+			t.Errorf("credentialDirectoryNames has .claude: %v", credentialDirectoryNames())
 		}
 	}
 }

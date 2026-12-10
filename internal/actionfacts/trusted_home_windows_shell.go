@@ -5,6 +5,7 @@ package actionfacts
 
 import (
 	"strings"
+	"sync"
 
 	"github.com/defenseclaw/defenseclaw/internal/asciifold"
 )
@@ -26,10 +27,12 @@ var trustedUnixPowerShellHome = lazyMustCompile(`^/[\p{L}\p{M}\p{N}._+ /-]*$`)
 // or cmd word may start with, lower-cased. PowerShell's $HOME is a constant
 // automatic variable; USERPROFILE and the FileSystem provider home could be
 // changed by the action itself, which the caller declines.
-var windowsShellHomeAnchors = map[Dialect][]string{
-	DialectPowerShell: {"${home}", "$home", "${env:userprofile}", "$env:userprofile", "~"},
-	DialectCMD:        {"%userprofile%"},
-}
+var windowsShellHomeAnchors = sync.OnceValue(func() map[Dialect][]string {
+	return map[Dialect][]string{
+		DialectPowerShell: {"${home}", "$home", "${env:userprofile}", "$env:userprofile", "~"},
+		DialectCMD:        {"%userprofile%"},
+	}
+})
 
 // posixPowerShellHomeAnchors are the home spellings of pwsh on Linux and
 // macOS: $HOME and the FileSystem provider home ~ (USERPROFILE is not set
@@ -78,7 +81,7 @@ func posixPowerShellScript(input Input) bool {
 // single quotes (PowerShell) or any other mention of HOME or USERPROFILE,
 // which could change what the anchors name before they are expanded.
 func rewriteTrustedShellHome(source, activeHome string, dialect Dialect, posixScript bool) (string, bool) {
-	anchors := windowsShellHomeAnchors[dialect]
+	anchors := windowsShellHomeAnchors()[dialect]
 	// Written with backslashes, as cmd would otherwise read /Users as a
 	// switch; PowerShell reads both separators.
 	home := strings.ReplaceAll(activeHome, "/", `\`)

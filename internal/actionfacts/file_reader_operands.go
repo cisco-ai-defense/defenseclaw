@@ -3,7 +3,10 @@
 
 package actionfacts
 
-import "strings"
+import (
+	"strings"
+	"sync"
+)
 
 // fileOptionRole says what an option's value is.
 type fileOptionRole int
@@ -61,80 +64,82 @@ func longFileOptions(role fileOptionRole, into map[string]fileOptionRole, names 
 // program. A row is the program's own option grammar from its manual page
 // (GNU coreutils, util-linux hexdump, GNU binutils strings, GNU findutils
 // xargs); an option not listed is a switch.
-var posixFileReaderSpecs = map[string]fileReaderSpec{
-	"tac": {
-		short:            fileOptions("s", fileOptionValue, nil),
-		long:             longFileOptions(fileOptionValue, nil, "separator"),
-		operandsAreFiles: true,
-	},
-	"nl": {
-		short: fileOptions("bdfhilnsvw", fileOptionValue, nil),
-		long: longFileOptions(fileOptionValue, nil,
-			"body-numbering", "section-delimiter", "footer-numbering",
-			"header-numbering", "line-increment", "join-blank-lines",
-			"number-format", "number-separator", "starting-line-number",
-			"number-width"),
-		operandsAreFiles: true,
-	},
-	"od": {
-		short: fileOptions("AjNSt", fileOptionValue, nil),
-		long: longFileOptions(fileOptionValue, nil,
-			"address-radix", "skip-bytes", "read-bytes", "format"),
-		operandsAreFiles: true,
-	},
-	"strings": {
-		short: fileOptions("ntesT", fileOptionValue, nil),
-		long: longFileOptions(fileOptionValue, nil,
-			"bytes", "radix", "encoding", "target", "output-separator"),
-		operandsAreFiles: true,
-	},
-	"cut": {
-		short: fileOptions("bcdf", fileOptionValue, nil),
-		long: longFileOptions(fileOptionValue, nil,
-			"bytes", "characters", "delimiter", "fields", "output-delimiter"),
-		operandsAreFiles: true,
-	},
-	"sort": {
-		short: fileOptions("o", fileOptionWritesFile, fileOptions("ktST", fileOptionValue, nil)),
-		long: longFileOptions(fileOptionValue,
-			longFileOptions(fileOptionWritesFile,
-				longFileOptions(fileOptionReadsFile,
-					longFileOptions(fileOptionRunsProgram, nil, "compress-program"),
-					"random-source", "files0-from"),
-				"output"),
-			"key", "field-separator", "buffer-size", "temporary-directory",
-			"parallel", "batch-size", "sort"),
-		operandsAreFiles: true,
-	},
-	"hexdump": {
-		short: fileOptions("f", fileOptionReadsFile, fileOptions("ens", fileOptionValue, nil)),
-		long: longFileOptions(fileOptionReadsFile,
-			longFileOptions(fileOptionValue, nil, "format", "length", "skip"),
-			"format-file"),
-		operandsAreFiles: true,
-	},
-	"xargs": {
-		short: fileOptions("a", fileOptionReadsFile,
-			fileOptions("dEILnPs", fileOptionValue, nil)),
-		long: longFileOptions(fileOptionReadsFile,
-			longFileOptions(fileOptionValue, nil,
-				"delimiter", "max-args", "max-procs", "max-chars",
-				"process-slot-var"),
-			"arg-file"),
-		startsProgram: true,
-	},
-	// diff (GNU diffutils): both operands are read, as are the files its
-	// -S, -X and --from-file/--to-file options name.
-	"diff": {
-		short: fileOptions("SX", fileOptionReadsFile,
-			fileOptions("xILUCWFD", fileOptionValue, nil)),
-		long: longFileOptions(fileOptionReadsFile,
-			longFileOptions(fileOptionValue, nil,
-				"exclude", "label", "ignore-matching-lines", "show-function-line", "width"),
-			"starting-file", "exclude-from", "from-file", "to-file"),
-		operandsAreFiles: true,
-	},
-}
+var posixFileReaderSpecs = sync.OnceValue(func() map[string]fileReaderSpec {
+	return map[string]fileReaderSpec{
+		"tac": {
+			short:            fileOptions("s", fileOptionValue, nil),
+			long:             longFileOptions(fileOptionValue, nil, "separator"),
+			operandsAreFiles: true,
+		},
+		"nl": {
+			short: fileOptions("bdfhilnsvw", fileOptionValue, nil),
+			long: longFileOptions(fileOptionValue, nil,
+				"body-numbering", "section-delimiter", "footer-numbering",
+				"header-numbering", "line-increment", "join-blank-lines",
+				"number-format", "number-separator", "starting-line-number",
+				"number-width"),
+			operandsAreFiles: true,
+		},
+		"od": {
+			short: fileOptions("AjNSt", fileOptionValue, nil),
+			long: longFileOptions(fileOptionValue, nil,
+				"address-radix", "skip-bytes", "read-bytes", "format"),
+			operandsAreFiles: true,
+		},
+		"strings": {
+			short: fileOptions("ntesT", fileOptionValue, nil),
+			long: longFileOptions(fileOptionValue, nil,
+				"bytes", "radix", "encoding", "target", "output-separator"),
+			operandsAreFiles: true,
+		},
+		"cut": {
+			short: fileOptions("bcdf", fileOptionValue, nil),
+			long: longFileOptions(fileOptionValue, nil,
+				"bytes", "characters", "delimiter", "fields", "output-delimiter"),
+			operandsAreFiles: true,
+		},
+		"sort": {
+			short: fileOptions("o", fileOptionWritesFile, fileOptions("ktST", fileOptionValue, nil)),
+			long: longFileOptions(fileOptionValue,
+				longFileOptions(fileOptionWritesFile,
+					longFileOptions(fileOptionReadsFile,
+						longFileOptions(fileOptionRunsProgram, nil, "compress-program"),
+						"random-source", "files0-from"),
+					"output"),
+				"key", "field-separator", "buffer-size", "temporary-directory",
+				"parallel", "batch-size", "sort"),
+			operandsAreFiles: true,
+		},
+		"hexdump": {
+			short: fileOptions("f", fileOptionReadsFile, fileOptions("ens", fileOptionValue, nil)),
+			long: longFileOptions(fileOptionReadsFile,
+				longFileOptions(fileOptionValue, nil, "format", "length", "skip"),
+				"format-file"),
+			operandsAreFiles: true,
+		},
+		"xargs": {
+			short: fileOptions("a", fileOptionReadsFile,
+				fileOptions("dEILnPs", fileOptionValue, nil)),
+			long: longFileOptions(fileOptionReadsFile,
+				longFileOptions(fileOptionValue, nil,
+					"delimiter", "max-args", "max-procs", "max-chars",
+					"process-slot-var"),
+				"arg-file"),
+			startsProgram: true,
+		},
+		// diff (GNU diffutils): both operands are read, as are the files its
+		// -S, -X and --from-file/--to-file options name.
+		"diff": {
+			short: fileOptions("SX", fileOptionReadsFile,
+				fileOptions("xILUCWFD", fileOptionValue, nil)),
+			long: longFileOptions(fileOptionReadsFile,
+				longFileOptions(fileOptionValue, nil,
+					"exclude", "label", "ignore-matching-lines", "show-function-line", "width"),
+				"starting-file", "exclude-from", "from-file", "to-file"),
+			operandsAreFiles: true,
+		},
+	}
+})
 
 // classifyPOSIXFileReader records the files a standard reader program reads
 // (its file operands and the files its options name) and the file its
@@ -229,6 +234,6 @@ func (spec fileReaderSpec) longOption(key string) (string, bool) {
 // (posixFileReaderSpecs): a standard program that reads the files named in its
 // arguments.
 func StandardFileReaderProgram(program string) bool {
-	_, ok := posixFileReaderSpecs[program]
+	_, ok := posixFileReaderSpecs()[program]
 	return ok
 }
