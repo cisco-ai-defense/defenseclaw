@@ -1908,7 +1908,7 @@ func (w *walker) command(c *Cmd, dialect Dialect, depth int, cond bool) {
 			w.funcBodies[funcKey(d.Name, dialect)] = c.Sub
 		}
 	}
-	if d := c.Defines; d != nil && d.Name != "" && c.Sub != nil && dialect == DialectPOSIX && w.o.TrackDirStack {
+	if d := c.Defines; d != nil && !d.Cond && d.Name != "" && c.Sub != nil && dialect == DialectPOSIX && w.o.TrackDirStack {
 		if w.funcBodies == nil {
 			w.funcBodies = map[string]*Script{}
 		}

@@ -790,9 +790,7 @@ func checkActiveAgentFileMutation(p, cwd, connector string, inspectNoCWD bool, a
 			normCWD := strings.ToLower(path.Clean(strings.ReplaceAll(cwd, "\\", "/")))
 			inCWD = strings.HasPrefix(cand, normCWD+"/")
 		}
-		if len(activeFiles) == 0 && resolvedFact && base == "claude.md" &&
-			((inspectNoCWD && inCWD && (connector == "" || strings.EqualFold(connector, "claudecode"))) ||
-				(connector != "" && !strings.EqualFold(connector, "claudecode"))) {
+		if connector == "" && inspectNoCWD && len(activeFiles) == 0 && resolvedFact && base == "claude.md" && inCWD {
 			matched = true
 		} else {
 			return

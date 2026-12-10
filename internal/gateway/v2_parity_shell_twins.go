@@ -152,7 +152,8 @@ func v2ApplyShellTierParity(
 		home := request.Input.ActiveHome
 		if !request.SkipLocalFilesystemResolution &&
 			!v2ParityHasRule(findings, "tamper.detector_state_write") &&
-			!v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command") {
+			!v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command") &&
+			!(v2ParityHasRule(findings, "PATH-SSH-KEY") && !v2CommandHasWriteOperator(command)) {
 			if request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] == hookpaths.ProtectedTargetDecision ||
 				(request.Connector != "" && request.EnforcementCapable &&
 					hookpaths.ActionCommandDecision(command, cwd, home) == hookpaths.ProtectedTargetDecision) {
