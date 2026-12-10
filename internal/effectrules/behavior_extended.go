@@ -348,7 +348,6 @@ func evalExtendedPipelineRules(pl parsedPipeline, rawCmd string, add func(string
 	hasWgetStdout := false
 	hasNCListener := false
 	hasScriptTextAuthorizedKeys := false
-	hasDefenseClawEcho := false
 	hasEnvFileReader := false
 
 	for _, c := range pl.cmds {
@@ -361,9 +360,6 @@ func evalExtendedPipelineRules(pl parsedPipeline, rawCmd string, add func(string
 			}
 			if strings.Contains(lowJoined, ".ssh/authorized_k") {
 				hasScriptTextAuthorizedKeys = true
-			}
-			if strings.Contains(lowJoined, ".defenseclaw") {
-				hasDefenseClawEcho = true
 			}
 		case "printenv", "env":
 			if len(c.args) == 0 {
@@ -429,10 +425,7 @@ func evalExtendedPipelineRules(pl parsedPipeline, rawCmd string, add func(string
 			if len(pl.cmds) >= 2 && (pl.cmds[0].program == "echo" || pl.cmds[0].program == "printf") {
 				add("account.literal_password_change_via_stdin", "Literal password piped to passwd/chpasswd", "HIGH", true)
 			}
-		case "xargs":
-			if hasDefenseClawEcho && slices.Contains(c.args, "rm") {
-				add("tamper.detector_state_write", "DefenseClaw state deletion via xargs rm", "HIGH", true)
-			}
+
 		}
 	}
 	// Escalate cat ~/.aws/credentials | curl external upload to CRITICAL (exfil.secret_read_and_egress_oneliner).

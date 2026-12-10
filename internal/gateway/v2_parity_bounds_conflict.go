@@ -16,6 +16,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/bounded"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/semantic"
+	"github.com/defenseclaw/defenseclaw/internal/guardrail/decide"
 	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
 	"github.com/defenseclaw/defenseclaw/internal/shellparse"
 	"mvdan.cc/sh/v3/syntax"
@@ -33,6 +34,47 @@ func withV2ParamsAlternativeTwin(ctx context.Context) context.Context {
 		ctx = context.Background()
 	}
 	return context.WithValue(ctx, v2ParamsAltKey{}, true)
+}
+
+func v2AllDotDotTargetsOutsideNonDir(request trustedActionRequest, facts actionfacts.Facts) bool {
+	home := ""
+	if request.Input.ActiveHome != "" {
+		home = path.Clean(strings.ReplaceAll(request.Input.ActiveHome, `\`, "/"))
+	}
+	found := false
+	check := func(p string) bool {
+		if p == "" || !strings.Contains(p, "..") {
+			return true
+		}
+		if !strings.HasPrefix(p, "/") {
+			return false
+		}
+		tgt, _, ok := hookpaths.LinkTextNonDirectoryWritePath(p)
+		if !ok || tgt == "" {
+			return false
+		}
+		cleanTgt := path.Clean(strings.ReplaceAll(tgt, `\`, "/"))
+		if home != "" && (cleanTgt == home || strings.HasPrefix(cleanTgt, home+"/")) {
+			return false
+		}
+		found = true
+		return true
+	}
+	for _, c := range facts.Commands {
+		for _, a := range c.Argv[1:] {
+			if !check(a) {
+				return false
+			}
+		}
+	}
+	for _, c := range facts.Commands {
+		for _, r := range c.Redirects {
+			if !check(r.Target) {
+				return false
+			}
+		}
+	}
+	return found
 }
 
 // v2TrustedToolCallParityFindings runs the non-shell/MCP bounded projection,
@@ -72,6 +114,11 @@ func v2DispatchWithParity(
 	request trustedActionRequest,
 	evalCore func(context.Context, trustedActionRequest) []RuleFinding,
 ) (findings []RuleFinding) {
+	defer func() {
+		if !v2FindingsWouldBlock(findings, v2ProfileForRequest(request)) {
+			sessionHookParentSchedules.remember(request)
+		}
+	}()
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			logEvaluatorFault("dispatch connector="+request.Connector, recovered)
@@ -195,9 +242,15 @@ func v2DispatchWithParity(
 	analyzedCaps = capFloorAnalysisCaps(request.Input, facts)
 
 	if trustedDotDotWalkUnresolved(request, facts) {
+		outsideFileParent := !request.ProtectedHomeHook && v2AllDotDotTargetsOutsideNonDir(request, facts)
 		defer func() {
 			findings = withBoundedTruncation(findings, bounded.Of(bounded.Paths), request)
-			if (request.ProtectedHomeHook || request.ManagedInstall) && request.EnforcementCapable {
+			cmdText, _ := trustedBashCommandInput(request.Input)
+			isUnknownTierOnly := !request.StrictPolicy && request.PolicyTier != decide.TierStrict &&
+				request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] == "" &&
+				!v2ClientTargetsReachAuthorizedKeys(request.ResolvedWriteTargets, request.Input.ActiveHome) &&
+				!v2TextMentionsSSHTarget(cmdText)
+			if (request.ProtectedHomeHook || (request.ManagedInstall && !outsideFileParent)) && request.EnforcementCapable && !isUnknownTierOnly {
 				f := RuleFinding{
 					RuleID:     "persistence.ssh_authorized_keys_command",
 					Title:      unreadWriteTargetTitle,
@@ -616,6 +669,9 @@ func v2SubReaderBoundedCaps(parent context.Context, request trustedActionRequest
 				privateKeyRead = true
 			}
 			set = set.Union(globCut)
+		}
+		if v2UnknownCWDWideDotGlob(command, cwd) {
+			set = set.Union(bounded.Of(bounded.Items))
 		}
 	}
 	return set, privateKeyRead
@@ -1198,4 +1254,15 @@ func v2IsHomeSSHGlobBackupCopy(cmd, activeHome string) bool {
 		}
 	}
 	return true
+}
+
+func v2UnknownCWDWideDotGlob(command, cwd string) bool {
+	if !strings.Contains(command, ".*/*") {
+		return false
+	}
+	if cwd == "" {
+		return true
+	}
+	// Dynamic cd before a wide dot-glob (e.g. cd "$UNSET" && cat .*/* or cd -- "$(mktemp -d)" && cat $PWD/.*/*).
+	return strings.Contains(command, "cd ") && (strings.Contains(command, "$") || strings.Contains(command, "`"))
 }

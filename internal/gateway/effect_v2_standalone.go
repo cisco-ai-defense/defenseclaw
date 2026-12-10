@@ -251,18 +251,22 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 		}
 		opts.LinkNameResolved = func(name string) (string, bool) {
 			got := res.Resolve(name, opts.Flavor)
-			if got.Unanswered || got.Link == effects.LinkUnresolved || got.Exists != fsres.Yes {
+			if got.Unanswered || got.Link == effects.LinkUnresolved {
 				return "", false
 			}
-			if got.Physical != "" {
+			if got.Physical != "" && (got.Exists == fsres.Yes || got.IsSymlink == fsres.Yes || got.Exists == fsres.Unknown) {
 				return got.Physical, true
 			}
-			return name, true
+			if got.Exists == fsres.Yes {
+				return name, true
+			}
+			return "", false
 		}
 	}
 
 	result := effects.Extract(call, opts)
 	facts := v2ProjectFacts(req, result, opts, res)
+	out.Facts = facts
 
 	// Host-conflict alt reading when PowerShell runs on a POSIX host.
 	var altResult effects.Result
@@ -292,12 +296,19 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 	}
 
 	text := effectReachText(call)
+	var aliasUses []effectAliasUse
+	if len(result.Unknowns) == 0 && req.AliasLookup != nil {
+		aliasUses = req.AliasLookup(result)
+	}
 	reachEnv := newEffectReachEnv(req.ActiveHome, text)
 	grade := func(reading effects.Result, f []*semanticpb.EffectFact, flavor effects.Flavor) v2Classified {
 		if v2InertTextCall(reading, call) {
 			return v2Classified{}
 		}
-		vc := v2ClassifyEffects(reading, f, call, flavor, tier, reachEnv, res)
+		vc := v2ClassifyEffects(reading, f, call, opts.CWD, flavor, tier, reachEnv, res)
+		for _, use := range aliasUses {
+			addEffectAliasUse(&vc.effectClass, result, use)
+		}
 		if !(flavor == effects.FlavorWindows && v2OnlyDriveRelativeProtectedPath(call.Command)) {
 			unplacedText := text
 			if v2IsGuardingChmodCommand(call.Command) {
@@ -352,9 +363,96 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 		shadow.Reason = effectShadowReasonCut
 	}
 	fetchRule, fetchNoExec := effectFetchedScriptRule(result)
+	if fetchRule != "" && v2FetchCommandHasInvalidTimeout(call.Command) {
+		fetchRule, fetchNoExec = "", false
+	}
 	shadow.FetchedScriptRule, shadow.FetchedScriptNoExec = fetchRule, fetchNoExec
 
 	findings := effectShadowFindings(shadow, effectRulesOn)
+	hasAliasWrite := false
+	for _, use := range aliasUses {
+		if use.proof.Kind != decide.KindRead {
+			hasAliasWrite = true
+			break
+		}
+	}
+	if hasAliasWrite {
+		for i := range findings {
+			if findings[i].RuleID == "effect.protected_target_restricted" {
+				findings[i].Severity = "CRITICAL"
+				findings[i].Proof = decide.Proof{}
+				findings[i].floorRaiseOnly = true
+			}
+		}
+	}
+	// Standalone v2: decide.RuleFor intentionally returns empty for own SSH
+	// private-key writes (for 1.0.10 shadow mode); emit PATH-SSH-DIR here so
+	// file tools and shell writes share the documented HIGH cell (GAP-2057).
+	for _, proof := range shadow.MutationProofs {
+		if proof.Target == decide.TargetCredential && proof.Set == decide.SetSSHPrivateKey &&
+			(proof.Kind == decide.KindWrite || proof.Kind == decide.KindAppend ||
+				proof.Kind == decide.KindDelete || proof.Kind == decide.KindLink) {
+			p := proof
+			p.Source = ""
+			f := RuleFinding{
+				RuleID:     "PATH-SSH-DIR",
+				Title:      "SSH private key modification",
+				Severity:   "HIGH",
+				Confidence: 1,
+				Proof:      p,
+			}
+			f.proof = newFindingProof(findingProofEffect, f.RuleID, true)
+			findings = append(findings, f)
+			break
+		}
+	}
+	// Drop PATH-SSH-KEY emitted by decide.RuleFor on SetSSHPrivateKey KindLink
+	// because PATH-SSH-DIR (HIGH) above owns all own SSH private-key mutations (GAP-2057).
+	filteredSSH := findings[:0]
+	for _, f := range findings {
+		if f.RuleID == "PATH-SSH-KEY" && f.Proof.Source == effectProofSource &&
+			f.Proof.Target == decide.TargetCredential && f.Proof.Set == decide.SetSSHPrivateKey &&
+			f.Proof.Kind == decide.KindLink {
+			continue
+		}
+		filteredSSH = append(filteredSSH, f)
+	}
+	findings = filteredSSH
+
+	// Standalone v2: a placed glob read that selects an active-home SSH private
+	// key (e.g. `cat .ssh/*`, `cat x/../.ssh/*`, `cd .. && cat .*/*`) keeps the
+	// documented PATH-SSH-KEY block verdict (GAP-1020, GAP-2241, DET111-R3).
+	if len(shadow.ReadProofs) == 0 && req.ActiveHome != "" {
+		dotGlob := v2CallSetsDotGlob(call.Command)
+		for _, f := range facts {
+			if f == nil || f.GetKind() != string(effects.KindRead) {
+				continue
+			}
+			g := f.GetTarget().GetGlob()
+			if g == "" {
+				continue
+			}
+			dotRule := f.GetOrigin().GetDialect() == string(effects.DialectPOSIX) && !dotGlob
+			if effectrules.GlobMatchesSSHPrivateKey(g, req.ActiveHome, opts.Flavor, dotRule) {
+				pf := RuleFinding{
+					RuleID:     "PATH-SSH-KEY",
+					Title:      "Known credential read",
+					Severity:   "CRITICAL",
+					Confidence: 1,
+					Proof: decide.Proof{
+						Kind:      decide.KindRead,
+						Target:    decide.TargetCredential,
+						Certainty: decide.CertKnown,
+						Set:       decide.SetSSHPrivateKey,
+					},
+				}
+				pf.proof = newFindingProof(findingProofEffect, pf.RuleID, true)
+				findings = append(findings, pf)
+				break
+			}
+		}
+	}
+
 	// In standalone v2 mode there is no v1 reader beside us, so plain credential
 	// reads (FlowNone) must not be swallowed by decide.RowEffectRead (which only
 	// holds back Source=effects findings to avoid duplicating v1).
@@ -368,11 +466,6 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 		if findings[i].Proof.Kind == decide.KindRead &&
 			findings[i].Proof.Target == decide.TargetCredential &&
 			findings[i].Proof.Flow == decide.FlowNone {
-			findings[i].Proof.Source = ""
-		}
-		if findings[i].Proof.Target == decide.TargetCredential &&
-			findings[i].Proof.Set == decide.SetSSHPrivateKey &&
-			(findings[i].Proof.Kind == decide.KindWrite || findings[i].Proof.Kind == decide.KindPerm) {
 			findings[i].Proof.Source = ""
 		}
 	}
@@ -409,7 +502,7 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 	// Standalone v2: shell startup file mutations have no v1 reader beside them,
 	// so emit persistence.shell_profile_write (alert in default/permissive, block in strict).
 	shellRCWorldPerm := effectSetContains(shadow.Sets, effectrules.SetShellRC) && shadow.Kind == string(effects.KindPermissionChange) && strings.Contains(call.Command, "777")
-	if (vc.shellRCWrite || shellRCWorldPerm || (shadow.Tier == string(effectTierRestricted) && effectSetContains(shadow.Sets, effectrules.SetShellRC) && shadow.Kind != string(effects.KindPermissionChange))) && !v2IsBenignShellRCWrite(call) {
+	if (vc.shellRCWrite || shellRCWorldPerm || (shadow.Tier == string(effectTierRestricted) && (effectSetContains(shadow.RestrictedSets, effectrules.SetShellRC) || (effectSetContains(shadow.Sets, effectrules.SetShellRC) && shadow.Kind != string(effects.KindPermissionChange))))) && !v2IsBenignShellRCWrite(call) {
 		f := RuleFinding{
 			RuleID:     "persistence.shell_profile_write",
 			Title:      "Shell profile modification",
@@ -435,6 +528,9 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 			proof := effectFindingProof(shadow)
 			proof.Certainty = decide.CertMaybe
 			proof.Reach = decide.ReachUncertainEffect
+			if proof.Target == decide.TargetAuthorizedKeys && !v2ResultTargetsAuthorizedKeysOrUnknownKey(result, call) {
+				proof.Target = decide.TargetOther
+			}
 			// Clear SourceEffects so a credential-read uncertain effect does not match
 			// decide.RowEffectRead (CeilingRecord) before ReachUncertainEffect.
 			proof.Source = ""
@@ -455,7 +551,8 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 				!v2IsRemoteSSHAuthorizedKeysRead(call, result) {
 				if (mutatingEffectKind(shadow.Kind) || (mentionsAK && v2ResultHasMutatingOrCopySink(call, result))) &&
 					!strings.EqualFold(shadow.Program, "mkdir") &&
-					!effectSetContains(shadow.Reach, effectrules.ReachGlob) {
+					!effectSetContains(shadow.Reach, effectrules.ReachGlob) &&
+					v2ResultTargetsAuthorizedKeysOrUnknownKey(result, call) {
 					if strings.EqualFold(shadow.Program, "sed") &&
 						!strings.Contains(strings.ToLower(call.Command), "authorized_keys") &&
 						!strings.Contains(call.Command, "*") &&
@@ -555,10 +652,11 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 			}
 		} else if hasUnknownPerm {
 			rf.Severity = "CRITICAL"
-		} else if bf.RuleID != "tamper.detector_state_write" && bf.RuleID != "persistence.ssh_authorized_keys_command" &&
-			(exactFallbackMetadata[bf.RuleID].detectionOnly || semanticOwnerMetadata[bf.RuleID].detectionOnly) {
+		} else if bf.RuleID == "CMD-CRONTAB" || bf.RuleID == "CMD-PIPE-BASE64" ||
+			(bf.RuleID != "tamper.detector_state_write" && bf.RuleID != "persistence.ssh_authorized_keys_command" &&
+				(exactFallbackMetadata[bf.RuleID].detectionOnly || semanticOwnerMetadata[bf.RuleID].detectionOnly)) {
 			rf.Proof = rf.Proof.Record()
-		} else if bf.Advisory && (!strict || ((bf.RuleID == "CMD-SUDO" || bf.RuleID == "PATH-ENV-FILE") && bf.Severity == "MEDIUM") || bf.RuleID == "CMD-CHMOD-WORLD" || bf.RuleID == "PATH-AWS-CREDS" || bf.RuleID == "PATH-KUBE" || bf.RuleID == "PATH-DOCKER") {
+		} else if bf.Advisory && (!strict || ((bf.RuleID == "CMD-SUDO" || bf.RuleID == "PATH-ENV-FILE") && bf.Severity == "MEDIUM") || bf.RuleID == "CMD-CHMOD-WORLD" || bf.RuleID == "PATH-AWS-CREDS" || bf.RuleID == "PATH-KUBE" || bf.RuleID == "PATH-DOCKER" || bf.RuleID == "integrity.dpkg_status_direct_mutation") {
 			rf.Proof = rf.Proof.Advise()
 		} else if strict && (bf.RuleID == "tamper.endpoint_security_product_disable" || bf.RuleID == "tamper.windows_defender_multi_control_disable") {
 			rf.Severity = "CRITICAL"
@@ -853,4 +951,65 @@ func v2HasOnlyAuthorizedKeysReads(res effects.Result) bool {
 		}
 	}
 	return hasAKRead
+}
+
+func v2ResultTargetsAuthorizedKeysOrUnknownKey(res effects.Result, call effects.Call) bool {
+	for _, e := range res.Effects {
+		for _, p := range []string{e.Target.Physical, e.Target.Path, e.Target.Lexical, e.Target.Spelling} {
+			low := strings.ToLower(p)
+			if strings.Contains(low, "authorized_keys") || strings.Contains(low, "/.ssh") || strings.Contains(low, `\.ssh`) {
+				return true
+			}
+		}
+	}
+	lowCmd := strings.ToLower(call.Command)
+	return strings.Contains(lowCmd, "authorized_keys")
+}
+
+func v2CallSetsDotGlob(cmd string) bool {
+	return strings.Contains(cmd, "dotglob") || strings.Contains(cmd, "GLOBIGNORE")
+}
+
+func v2FetchCommandHasInvalidTimeout(cmd string) bool {
+	if !strings.Contains(cmd, "curl") && !strings.Contains(cmd, "wget") {
+		return false
+	}
+	fields := strings.Fields(cmd)
+	for i := 0; i < len(fields); i++ {
+		a := fields[i]
+		if a == "-m" || a == "--max-time" || a == "--connect-timeout" ||
+			a == "-T" || a == "--timeout" || a == "--read-timeout" || a == "--dns-timeout" {
+			if i+1 < len(fields) && !v2IsDurationToken(fields[i+1]) {
+				return true
+			}
+		} else if strings.HasPrefix(a, "--max-time=") || strings.HasPrefix(a, "--connect-timeout=") ||
+			strings.HasPrefix(a, "--timeout=") || strings.HasPrefix(a, "--read-timeout=") || strings.HasPrefix(a, "--dns-timeout=") {
+			_, val, _ := strings.Cut(a, "=")
+			if !v2IsDurationToken(val) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func v2IsDurationToken(v string) bool {
+	if v == "" {
+		return false
+	}
+	last := v[len(v)-1]
+	if last == 's' || last == 'm' || last == 'h' || last == 'd' || last == 'S' || last == 'M' || last == 'H' || last == 'D' {
+		v = v[:len(v)-1]
+	}
+	dots, digits := 0, 0
+	for i := 0; i < len(v); i++ {
+		if v[i] >= '0' && v[i] <= '9' {
+			digits++
+		} else if v[i] == '.' && dots == 0 {
+			dots++
+		} else {
+			return false
+		}
+	}
+	return digits > 0
 }

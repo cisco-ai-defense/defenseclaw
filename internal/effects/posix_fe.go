@@ -524,15 +524,30 @@ func (w *posixWalker) declClause(st *syntax.Stmt, cmd *syntax.DeclClause, cond, 
 	c := &Cmd{Cond: cond, PipeIn: pipeIn, Pipeline: w.pipeDepth > 0, PipeLast: w.pipeDepth > 0 && w.pipeLast, Span: span(cmd)}
 	// Only `export` (or declare/typeset -x) puts a variable in the environment of
 	// the commands that follow; a plain declare/local/readonly does not (round 8 E).
-	isExport := cmd.Variant != nil && cmd.Variant.Value == "export"
+	variant := ""
+	if cmd.Variant != nil {
+		variant = cmd.Variant.Value
+	}
+	isExport := variant == "export"
 	exported := isExport
-	unexport, attr, nameref := false, false, false
+	unexport, attr, nameref, globalFlag, printFlag := false, false, false, false, false
+	optsEnded := false
 	for _, a := range cmd.Args {
-		if a.Name == nil && a.Value != nil {
+		if a.Name != nil {
+			optsEnded = true
+			continue
+		}
+		if a.Value != nil {
 			lit := a.Value.Lit()
+			if optsEnded {
+				continue
+			}
+			if lit == "--" {
+				optsEnded = true
+				continue
+			}
 			if lit == "" || (lit[0] != '-' && lit[0] != '+') {
-				// an operand that is not a plain NAME[=value] (a quoted or computed
-				// name): what it declares is not known.
+				optsEnded = true
 				w.unknown(ReasonOpaqueCode, cmd)
 				continue
 			}
@@ -544,16 +559,24 @@ func (w *posixWalker) declClause(st *syntax.Stmt, cmd *syntax.DeclClause, cond, 
 			case isExport && strings.HasPrefix(lit, "-") && strings.Contains(lit, "n"):
 				unexport, exported = true, false // export -n NAME
 			}
+			if lit[0] == '-' && (variant == "declare" || variant == "typeset") {
+				if strings.Contains(lit[1:], "g") {
+					globalFlag = true
+				}
+				if strings.ContainsAny(lit[1:], "pfF") {
+					printFlag = true
+				}
+			}
 			if !isExport && strings.ContainsAny(lit[1:], "n") && lit[0] == '-' {
 				nameref = true
 			}
-			// any attribute other than export / global / readonly / print changes
-			// what the variable holds or is.
 			if strings.ContainsAny(lit[1:], "luciaAnftC") && (!isExport || lit != "-n") {
 				attr = true
 			}
 		}
 	}
+	isLocalOnly := variant == "local"
+	isLocal := isLocalOnly || ((variant == "declare" || variant == "typeset") && !globalFlag)
 	for _, a := range cmd.Args {
 		if a.Name == nil {
 			continue
@@ -561,7 +584,7 @@ func (w *posixWalker) declClause(st *syntax.Stmt, cmd *syntax.DeclClause, cond, 
 		if a.Index != nil || a.Array != nil {
 			w.unknown(ReasonOpaqueCode, cmd) // a subscript or array body is evaluated
 		}
-		as := Assign{Name: a.Name.Value, Exported: exported && !unexport, Unexport: unexport, Append: a.Append, Attr: attr, NameRef: nameref}
+		as := Assign{Name: a.Name.Value, Exported: exported && !unexport, Unexport: unexport, Append: a.Append, Attr: attr, NameRef: nameref, Local: isLocal, LocalOnly: isLocalOnly, NoAssign: printFlag}
 		if a.Value != nil {
 			as.ValueWord = w.word(a.Value)
 			w.scanCmdSubsts(a.Value, c)

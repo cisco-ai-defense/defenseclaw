@@ -251,7 +251,7 @@ func stripElidableSourcesDest(ps []Word, destDir string, track bool) []Word {
 // `ln src existingDir` when TrackDirStack is enabled so landing paths inside
 // existing protected directories (e.g. `ln -sf /tmp/config.yaml ~/.defenseclaw`)
 // are emitted accurately.
-func (w *walker) linkOperandsParity(ps []Word, mk func(Word, Role) operand) ([]operand, bool) {
+func (w *walker) linkOperandsParity(ps []Word, mk func(Word, Role) operand, noDeref bool) ([]operand, bool) {
 	if !w.o.TrackDirStack || len(ps) < 2 {
 		return nil, false
 	}
@@ -270,14 +270,21 @@ func (w *walker) linkOperandsParity(ps []Word, mk func(Word, Role) operand) ([]o
 		}
 		return out, true
 	}
-	// len(ps) == 2: check if ps[1] is an existing directory on disk (without trailing slash)
-	// and no -T/-n/-h flag prevented descending into it.
+	// len(ps) == 2: check if ps[1] is an existing directory on disk (without trailing slash).
+	// -n/-h/--no-dereference stops ln from descending into a symlink to a directory,
+	// but POSIX ln still descends into an existing real directory (not a symlink).
 	if ps[0].Static && ps[1].Static && !looksDir(ps[1]) && w.o.LinkNameIsDir != nil {
 		if placed, ok, _ := placePath(ps[1].Value, w.opts()); ok && w.o.LinkNameIsDir(placed) {
+			isSym := w.o.LinkNameIsSymlink != nil && w.o.LinkNameIsSymlink(placed)
+			if noDeref && isSym {
+				return nil, false
+			}
 			out := []operand{mk(ps[0], RoleLinkTarget)}
-			lo := mk(ps[1], RoleLink)
-			lo.destMaybeDir = true
-			out = append(out, lo)
+			if w.o.LinkNameIsSymlink == nil || isSym {
+				lo := mk(ps[1], RoleLink)
+				lo.destMaybeDir = true
+				out = append(out, lo)
+			}
 			landing := Word{Value: joinDir(ps[1].Value, baseName2(ps[0].Value)), Static: true}
 			out = append(out, mk(landing, RoleLink))
 			return out, true
@@ -292,6 +299,9 @@ func parityWrapperLookup(name string, rest []Word) (Wrapper, bool) {
 	if name == "busybox" && len(rest) > 0 && rest[0].Static && !strings.HasPrefix(rest[0].Value, "-") {
 		return Wrapper{kind: wrapPlain}, true
 	}
+	if name == "caffeinate" && len(rest) > 0 {
+		return Wrapper{kind: wrapPlain, shorts: "dimsu", valued: []string{"-t", "-w"}}, true
+	}
 	return Wrapper{}, false
 }
 
@@ -300,7 +310,16 @@ func parityWrapperLookup(name string, rest []Word) (Wrapper, bool) {
 // `sed --follow-symlinks` / unambiguous `--fo` prefix) without modifying
 // program_table.go.
 func parityFlagLookup(p Program, fname string, dialect Dialect) (Flag, bool) {
-	if dialect != DialectPOSIX || len(p.Names) == 0 {
+	if len(p.Names) == 0 {
+		return Flag{}, false
+	}
+	if p.Names[0] == "git" && (dialect == DialectPOSIX || dialect == DialectPowerShell) {
+		switch fname {
+		case "--allow-empty", "--allow-empty-message", "--amend", "--no-edit", "--signoff", "-s", "-a":
+			return Flag{}, true
+		}
+	}
+	if dialect != DialectPOSIX {
 		return Flag{}, false
 	}
 	switch p.Names[0] {
@@ -315,6 +334,44 @@ func parityFlagLookup(p Program, fname string, dialect Dialect) (Flag, bool) {
 		if strings.HasPrefix(fname, "--fo") && strings.HasPrefix("--follow-symlinks", fname) {
 			return Flag{}, true
 		}
+	case "rsync":
+		switch fname {
+		case "-T", "--temp-dir", "--link-dest", "--filter", "--compare-dest", "--copy-dest", "--partial-dir":
+			return Flag{Value: true, Role: RoleIgnore}, true
+		case "--delay-updates", "--delete", "--delete-before", "--delete-during", "--delete-after", "--delete-excluded", "--progress":
+			return Flag{}, true
+		}
+	case "unzip":
+		if fname == "-d" {
+			return Flag{Value: true, Role: RoleWrite, Subtree: true}, true
+		}
+	case "bash", "sh", "zsh", "dash", "ksh":
+		switch fname {
+		case "--norc", "--noprofile", "--login", "--posix", "--verbose", "--debugger", "--noediting", "--restricted",
+			"-e", "-u", "-x", "-n", "+n", "+e", "+u", "+x", "-v", "-f", "-a", "-m", "-b", "-h", "-B", "-H", "-P":
+			return Flag{}, true
+		case "-o", "+o", "-O", "+O", "--rcfile", "--init-file":
+			return Flag{Value: true, Role: RoleIgnore}, true
+		}
+	case "xxd":
+		if strings.HasPrefix(fname, "-skip") || strings.HasPrefix(fname, "-length") ||
+			strings.HasPrefix(fname, "-cols") || strings.HasPrefix(fname, "-name") {
+			return Flag{Value: true, Role: RoleIgnore}, true
+		}
+	case "git":
+		switch fname {
+		case "--allow-empty", "--allow-empty-message", "--amend", "--no-edit", "--signoff", "-s", "-a":
+			return Flag{}, true
+		}
+	case "find":
+		switch fname {
+		case "-D":
+			return Flag{Value: true, Role: RoleIgnore}, true
+		case "-f":
+			return Flag{Value: true, Role: RoleRead}, true
+		case "-O0", "-O1", "-O2", "-O3", "-x", "-E", "-s", "-X", "-d":
+			return Flag{}, true
+		}
 	}
 	return Flag{}, false
 }
@@ -324,6 +381,32 @@ func parityFlagLookup(p Program, fname string, dialect Dialect) (Flag, bool) {
 func parityProgramAlias(program string, dialect Dialect) string {
 	if dialect == DialectPOSIX && program == "gsed" {
 		return "sed"
+	}
+	return ""
+}
+
+func xargsReplacePlaceholder(prefix []Word) string {
+	for i := 0; i < len(prefix); i++ {
+		if !prefix[i].Static {
+			continue
+		}
+		v := prefix[i].Value
+		if v == "-I" || v == "--replace" {
+			if i+1 < len(prefix) && prefix[i+1].Static && prefix[i+1].Value != "" {
+				return prefix[i+1].Value
+			}
+			return "{}"
+		}
+		if strings.HasPrefix(v, "-I") && len(v) > 2 {
+			return v[2:]
+		}
+		if strings.HasPrefix(v, "--replace=") {
+			val := v[len("--replace="):]
+			if val == "" {
+				return "{}"
+			}
+			return val
+		}
 	}
 	return ""
 }

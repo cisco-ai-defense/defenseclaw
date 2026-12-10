@@ -1236,6 +1236,9 @@ func (a *APIServer) toolBlockListVerdict(ctx context.Context, req *ToolInspectRe
 // a block in every pack (evaluation_fault.go). It never reaches the hook's
 // fail-mode answer, an allow in a fail-open profile (GAP-1914).
 func trustedToolCallFindingsOf(ctx context.Context, action trustedActionRequest, mcpServer string, secureClient bool) (findings []RuleFinding) {
+	if action.preservedHookConfigTargets == nil {
+		action.preservedHookConfigTargets = &effectKnownHookConfigTargets{}
+	}
 	findings = inspectDispatchTrustedAction(ctx, action)
 	if trustedToolLaneFaultHook != nil {
 		trustedToolLaneFaultHook(action)

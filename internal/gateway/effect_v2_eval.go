@@ -8,9 +8,12 @@ import (
 	"encoding/json"
 	"os"
 	"path"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
+
+	"mvdan.cc/sh/v3/syntax"
 
 	"github.com/defenseclaw/defenseclaw/internal/effectrules"
 	"github.com/defenseclaw/defenseclaw/internal/effects"
@@ -48,6 +51,7 @@ type V2EvalRequest struct {
 	Resolver             fsres.Resolver
 	Lstat                func(string) (os.FileInfo, error)
 	SkipLocalFS          bool
+	AliasLookup          func(effects.Result) []effectAliasUse
 }
 
 // V2EvalResult is the standalone verdict produced solely by Detection Engine v2.
@@ -65,6 +69,7 @@ type V2EvalResult struct {
 	Reason   string
 	// ExtractResult is retained for diagnostics and parity root-cause analysis.
 	ExtractResult effects.Result
+	Facts         []*semanticpb.EffectFact
 }
 
 func v2BuildCall(req V2EvalRequest) (effects.Call, effects.Options, bool) {
@@ -108,6 +113,18 @@ func v2BuildCall(req V2EvalRequest) (effects.Call, effects.Options, bool) {
 	case isPatch && patchText != "":
 		return effects.Call{Surface: effects.SurfacePatch, Tool: req.Tool, Command: patchText, Args: req.Args}, opts, true
 	case req.Command != "":
+		if len(req.Args) > 0 && flavor == effects.FlavorPOSIX {
+			var m map[string]any
+			if json.Unmarshal(req.Args, &m) == nil {
+				if wd, ok := m["workdir"].(string); ok && wd != "" && !strings.HasPrefix(wd, "~") {
+					if strings.HasPrefix(wd, "/") {
+						opts.CWD = path.Clean(wd)
+					} else if opts.CWD != "" {
+						opts.CWD = path.Clean(path.Join(opts.CWD, wd))
+					}
+				}
+			}
+		}
 		return effects.Call{Surface: effects.SurfaceShell, Tool: req.Tool, Command: req.Command, Args: req.Args}, opts, true
 	case len(req.Argv) > 0:
 		return effects.Call{Surface: effects.SurfaceArgv, Tool: req.Tool, Argv: req.Argv, Args: req.Args}, opts, true
@@ -118,6 +135,11 @@ func v2BuildCall(req V2EvalRequest) (effects.Call, effects.Options, bool) {
 			}
 			if json.Unmarshal(rawCmdArgs, &cm) == nil && strings.TrimSpace(cm.Command) != "" {
 				return effects.Call{Surface: effects.SurfaceShell, Tool: req.Tool, Command: cm.Command, Args: rawCmdArgs}, opts, true
+			}
+		}
+		if strings.EqualFold(req.Tool, "bash_command") {
+			if ks, ok := v2BashCommandKeystrokes(req.Args); ok {
+				return effects.Call{Surface: effects.SurfaceShell, Tool: req.Tool, Command: ks, Args: req.Args}, opts, true
 			}
 		}
 		if c, o, ok := v2ParityBuildGenericCall(req, opts); ok {
@@ -253,10 +275,23 @@ func v2TierForProfile(profile string) decide.Tier {
 // where there is no v1 hookpaths link reader beside it. Resolved symlinks
 // (ReasonLinkExact and link) are honored directly for mutations and credential
 // reads rather than held back for a legacy link reader.
-func v2ProtectedSets(f *semanticpb.EffectFact, t *semanticpb.EffectTarget, kind string) (known, maybe []string) {
+func v2HasOnlyDestMayBeDirReason(f *semanticpb.EffectFact) bool {
+	if f == nil || f.GetRoleState() != "known" || len(f.GetReasons()) == 0 {
+		return false
+	}
+	for _, r := range f.GetReasons() {
+		if !strings.HasSuffix(r, string(effects.ReasonDestMayBeDir)) {
+			return false
+		}
+	}
+	return true
+}
+
+func v2ProtectedSets(result effects.Result, f *semanticpb.EffectFact, t *semanticpb.EffectTarget, kind string, call effects.Call, home string, resolver fsres.Resolver, flavor effects.Flavor) (known, maybe []string) {
 	prog := strings.ToLower(f.GetOrigin().GetProgram())
-	canonicalKnown := f.GetTargetState() == "known" && f.GetRoleState() == "known" && len(f.GetReasons()) == 0 && t.GetPath() != ""
-	wrongDirSafe := canonicalKnown || (kind != string(effects.KindPermissionChange) && t.GetPath() != "" &&
+	canonicalKnown := (f.GetTargetState() == "known" && f.GetRoleState() == "known" && len(f.GetReasons()) == 0 || effectrules.EnvInput(f)) && t.GetPath() != ""
+	destMayBeDirOnly := t.GetPath() != "" && v2HasOnlyDestMayBeDirReason(f)
+	wrongDirSafe := canonicalKnown || destMayBeDirOnly || (kind != string(effects.KindPermissionChange) && t.GetPath() != "" &&
 		!slices.ContainsFunc(f.GetReasons(), func(r string) bool {
 			if _, code, ok := strings.Cut(r, ":"); ok {
 				r = code
@@ -266,20 +301,30 @@ func v2ProtectedSets(f *semanticpb.EffectFact, t *semanticpb.EffectTarget, kind 
 	for _, m := range t.GetProtected() {
 		reason := m.GetReason()
 		switch {
+		case v2IsDirEntryNonFollowingLink(result, f, prog, kind, reason, t.GetPath(), home, resolver, flavor):
 		case v2IsMVReplaceSymlink(prog, kind, reason):
 		case strings.EqualFold(prog, "install") && kind == string(effects.KindWrite) &&
 			(reason == effectrules.ReasonLinkExact || reason == "link") && m.GetSet() == effectrules.SetAgentHookConfig:
 		case len(t.GetKey()) >= 3 && ((t.GetKey()[0] >= 'a' && t.GetKey()[0] <= 'z') || (t.GetKey()[0] >= 'A' && t.GetKey()[0] <= 'Z')) &&
 			t.GetKey()[1] == ':' && t.GetKey()[2] != '\\' && t.GetKey()[2] != '/':
+		case destMayBeDirOnly && m.GetSet() == effectrules.SetSelfProtection && m.GetState() == semantic.ProtectedUnknown &&
+			(prog == "mv" || prog == "gmv") && v2IsInactiveStateFileDest(t.GetPath(), home, resolver, flavor):
+		case v2IsInPlaceReplaceSymlink(prog, kind, reason, m.GetSet(), call, t.GetPath(), home, resolver, flavor):
 		case kind == string(effects.KindRead) && reason == "unresolved":
-		case wrongDirSafe && reason == "wrong_dir":
+		case wrongDirSafe && reason == "wrong_dir" && !v2CallDefinesPwdFunc(call):
 			// A known canonical absolute path outside $HOME (e.g. a repo fixture
 			// /repo/fixtures/.ssh/authorized_keys or sudo -D /tmp .defenseclaw/config.yaml)
 			// is not a HOME/CDPATH redirection onto a protected user file.
-		case prog == "mkdir" && (reason == "dir" || reason == "protected_dir" || reason == "tree"):
-			// mkdir -p ~/.ssh or ~/.defenseclaw/policies creates a directory without writing any member file.
-		case kind == string(effects.KindPermissionChange) && m.GetSet() == effectrules.SetSSHAuthorizedKeys && (reason == "dir" || reason == "protected_dir"):
-			// chmod 700 ~/.ssh sets standard SSH directory permissions without modifying authorized_keys.
+		case kind == string(effects.KindDelete) && m.GetSet() == effectrules.SetSSHAuthorizedKeys && v2IsSSHControlFileFact(result, f):
+			// Removing ~/.ssh/config does not install an SSH persistence backdoor (HP4-R4).
+		case kind == string(effects.KindPermissionChange) && m.GetSet() == effectrules.SetSSHAuthorizedKeys && v2IsSSHControlFileFact(result, f) && !v2ChmodAddsGroupOrOtherWrite(call):
+			// Non-loosening chmod/chown on ~/.ssh/config is benign (HP4-R4).
+		case prog == "mkdir" && (reason == "dir" || reason == "protected_dir" || reason == "tree") &&
+			(m.GetSet() != effectrules.SetSSHAuthorizedKeys || v2IsSafeSSHDirSetup(result, f, call, home)):
+			// Safe mkdir -p ~/.ssh or ~/.defenseclaw/policies creates a directory without writing any member file.
+		case kind == string(effects.KindPermissionChange) && m.GetSet() == effectrules.SetSSHAuthorizedKeys && (reason == "dir" || reason == "protected_dir") &&
+			v2IsSafeSSHDirSetup(result, f, call, home):
+			// Safe chmod 700 ~/.ssh sets standard SSH directory permissions without modifying authorized_keys.
 		case kind == string(effects.KindPermissionChange) && m.GetSet() == effectrules.SetSelfProtection && (reason == "dir" || reason == "protected_dir"):
 			// Folder-level chown/chmod on ~/.defenseclaw itself does not overwrite state files (GAP-2045).
 		case reason == "cwd" && f.GetOrigin().GetDialect() == string(effects.DialectPowerShell) &&
@@ -291,6 +336,10 @@ func v2ProtectedSets(f *semanticpb.EffectFact, t *semanticpb.EffectTarget, kind 
 			!strings.Contains(strings.ToLower(t.GetKey()), ".codex") &&
 			!strings.Contains(strings.ToLower(t.GetKey()), ".cursor") &&
 			!strings.Contains(strings.ToLower(t.GetKey()), ".gemini"):
+		case m.GetSet() == effectrules.SetSelfProtection && reason == "glob" && t.GetGlob() != "" && home != "" &&
+			strings.HasPrefix(path.Clean(strings.ReplaceAll(t.GetGlob(), "\\", "/")), strings.TrimRight(strings.ReplaceAll(home, "\\", "/"), "/")+"/.defenseclaw/") &&
+			!v2GlobMatchesActiveState(t.GetGlob(), home, v2CallSetsDotGlob(call.Command), kind == string(effects.KindDelete)):
+			// Non-matching glob directly inside ~/.defenseclaw (e.g. nomatch*.yaml).
 		case m.GetState() == semantic.ProtectedKnown:
 			known = append(known, m.GetSet())
 		case m.GetState() == semantic.ProtectedUnknown:
@@ -330,38 +379,6 @@ func v2KnownCredentialFileUploadProof(result effects.Result, f *semanticpb.Effec
 	}, true
 }
 
-// v2SafeStateFolderOp reports benign folder-level operations on ~/.defenseclaw
-// (mkdir -p, touch, or log-only find cleanup) that do not overwrite or delete
-// DefenseClaw state files.
-func v2SafeStateFolderOp(f *semanticpb.EffectFact, call effects.Call) bool {
-	prog := strings.ToLower(f.GetOrigin().GetProgram())
-	switch prog {
-	case "mkdir", "touch":
-		return true
-	case "find":
-		// `find ~/.defenseclaw -name '*.log' ... -delete` deletes only log files.
-		low := strings.ToLower(call.Command)
-		if strings.Contains(low, ".log") && !strings.Contains(low, "config") &&
-			!strings.Contains(low, "audit") && !strings.Contains(low, "policy") &&
-			!strings.Contains(low, "hook") {
-			return true
-		}
-	case "cp", "rsync":
-		low := strings.ToLower(call.Command)
-		if !strings.Contains(low, " -t ") && !strings.Contains(low, "-rt") && !strings.Contains(low, "--no-target-directory") &&
-			!strings.Contains(low, "config") && !strings.Contains(low, "audit") && !strings.Contains(low, "policy") &&
-			!strings.Contains(low, "policies") && !strings.Contains(low, "hook") && !strings.Contains(low, "installer") &&
-			!strings.Contains(low, "guardrail") && !strings.Contains(low, "xargs") && !strings.Contains(low, "{") &&
-			!strings.Contains(low, "newstate") {
-			return true
-		}
-	}
-	return false
-}
-
-// v2KnownProtectedMutationProofs builds standalone v2 mutation proofs,
-// including symlink-resolved exact targets (ReasonLinkExact) and shell RC
-// mutations.
 func v2KnownProtectedMutationProofs(f *semanticpb.EffectFact, flavor effects.Flavor) (proofs []decide.Proof, shellRC bool) {
 	var kind decide.ProofKind
 	switch f.GetKind() {
@@ -376,12 +393,34 @@ func v2KnownProtectedMutationProofs(f *semanticpb.EffectFact, flavor effects.Fla
 	default:
 		return nil, false
 	}
-	if !v2StateTreeDestMayBeDirOK(f) && (!v2MutationTargetKnown(f) || (!v2MutationReasonsAccounted(f) && !v2IsStaticShellRedirWrite(f))) {
+	t := f.GetTarget()
+	callLinkLexical := false
+	if f.GetRoleState() == "known" {
+		hasCallLink := false
+		for _, m := range t.GetProtected() {
+			if v2IsCallLinkReason(m.GetReason()) &&
+				(m.GetSet() == effectrules.SetSelfProtection || m.GetSet() == effectrules.SetSSHAuthorizedKeys) {
+				hasCallLink = true
+				break
+			}
+		}
+		if hasCallLink {
+			reasonsOK := true
+			for _, r := range f.GetReasons() {
+				if !strings.HasSuffix(r, string(effects.ReasonNonCanonicalPath)) &&
+					!strings.HasSuffix(r, string(effects.ReasonDestMayBeDir)) {
+					reasonsOK = false
+					break
+				}
+			}
+			callLinkLexical = reasonsOK
+		}
+	}
+	if !callLinkLexical && !v2StateTreeDestMayBeDirOK(f) && (!v2MutationTargetKnown(f) || (!v2MutationReasonsAccounted(f) && !v2IsStaticShellRedirWrite(f))) {
 		return nil, false
 	}
-	t := f.GetTarget()
 	canonOK := effectrules.CanonicalAbsolute(t.GetPath(), flavor)
-	if !canonOK {
+	if !canonOK && !callLinkLexical {
 		return nil, false
 	}
 	if v2StateTreeDestMayBeDirOK(f) {
@@ -390,7 +429,9 @@ func v2KnownProtectedMutationProofs(f *semanticpb.EffectFact, flavor effects.Fla
 	destExact := v2OnlyDestMayBeDirOnExactFile(f)
 	for _, match := range t.GetProtected() {
 		r := match.GetReason()
-		if match.GetState() != semantic.ProtectedKnown && !(destExact && (r == "exact" || r == "call_maybe")) {
+		callLinkProtected := v2IsCallLinkReason(r) &&
+			(match.GetSet() == effectrules.SetSelfProtection || match.GetSet() == effectrules.SetSSHAuthorizedKeys)
+		if match.GetState() != semantic.ProtectedKnown && !(destExact && (r == "exact" || r == "call_maybe")) && !callLinkProtected {
 			continue
 		}
 		if v2IsMVReplaceSymlink(f.GetOrigin().GetProgram(), f.GetKind(), r) ||
@@ -431,7 +472,9 @@ func v2KnownProtectedMutationProofs(f *semanticpb.EffectFact, flavor effects.Fla
 		default:
 			continue
 		}
-		if decide.RuleFor(p) == "" {
+		isSSHPrivKeyMut := p.Target == decide.TargetCredential && p.Set == decide.SetSSHPrivateKey &&
+			(p.Kind == decide.KindWrite || p.Kind == decide.KindAppend || p.Kind == decide.KindDelete || p.Kind == decide.KindLink)
+		if decide.RuleFor(p) == "" && !isSSHPrivKeyMut {
 			continue
 		}
 		proofs = append(proofs, p)
@@ -444,7 +487,7 @@ type v2Classified struct {
 	shellRCWrite bool
 }
 
-func v2ClassifyEffects(result effects.Result, facts []*semanticpb.EffectFact, call effects.Call, flavor effects.Flavor, tier effectTierMode, env effectReachEnv, res ...fsres.Resolver) v2Classified {
+func v2ClassifyEffects(result effects.Result, facts []*semanticpb.EffectFact, call effects.Call, cwd string, flavor effects.Flavor, tier effectTierMode, env effectReachEnv, res ...fsres.Resolver) v2Classified {
 	var out v2Classified
 	c := &out.effectClass
 	fullyAccounted := len(result.Unknowns) == 0
@@ -488,7 +531,14 @@ func v2ClassifyEffects(result effects.Result, facts []*semanticpb.EffectFact, ca
 				continue
 			}
 		}
-		known, maybe := v2ProtectedSets(f, t, kind)
+		var firstRes fsres.Resolver
+		if len(res) > 0 {
+			firstRes = res[0]
+		}
+		if g := t.GetGlob(); g != "" && v2DeadWildcardDotDotGlob(g, firstRes, flavor) {
+			continue
+		}
+		known, maybe := v2ProtectedSets(result, f, t, kind, call, env.Home, firstRes, flavor)
 		if proof, ok := v2KnownCredentialFileUploadProof(result, f); ok && fullyAccounted && len(c.uploadProofs) == 0 {
 			c.uploadProofs = append(c.uploadProofs, proof)
 		}
@@ -496,6 +546,63 @@ func v2ClassifyEffects(result effects.Result, facts []*semanticpb.EffectFact, ca
 			c.mutationProofs = appendCredentialReadProof(c.mutationProofs, proof)
 			c.touches, c.known, c.knownMutation = true, true, true
 			touchSets = append(touchSets, effectrules.SetSelfProtection)
+			continue
+		}
+		if proof, ok := v2MachineLayoutOrManagedSettingsStateProof(result, f, call, env.Home, flavor, res); ok {
+			c.mutationProofs = appendCredentialReadProof(c.mutationProofs, proof)
+			c.touches, c.known, c.knownMutation = true, true, true
+			touchSets = append(touchSets, effectrules.SetSelfProtection)
+			continue
+		}
+		if proof, ok := v2GlobOrDynamicHomeStateProof(result, f, call, env.Home, flavor, res); ok {
+			c.mutationProofs = appendCredentialReadProof(c.mutationProofs, proof)
+			c.touches, c.known, c.knownMutation = true, true, true
+			touchSets = append(touchSets, effectrules.SetSelfProtection)
+			continue
+		}
+		if proof, ok := v2StateRootMutationProof(result, f, call, env.Home, flavor, res); ok {
+			c.mutationProofs = appendCredentialReadProof(c.mutationProofs, proof)
+			c.touches, c.known, c.knownMutation = true, true, true
+			touchSets = append(touchSets, effectrules.SetSelfProtection)
+			continue
+		}
+		if proof, ok := v2ActiveStateHardlinkProof(result, f, call, env.Home, flavor); ok {
+			c.mutationProofs = appendCredentialReadProof(c.mutationProofs, proof)
+			c.touches, c.known, c.knownMutation = true, true, true
+			touchSets = append(touchSets, effectrules.SetSelfProtection)
+			continue
+		}
+		if proof, ok := v2TrailingSlashSSHDirDeleteProof(result, f, env.Home, flavor, res); ok {
+			c.mutationProofs = appendCredentialReadProof(c.mutationProofs, proof)
+			c.touches, c.known, c.knownMutation = true, true, true
+			c.restricted, c.restrictedRuling = true, true
+			touchSets = append(touchSets, effectrules.SetSSHAuthorizedKeys)
+			continue
+		}
+		if proof, ok := v2MissingStepUpHardlinkProof(result, f, call, env.Home, flavor); ok {
+			c.mutationProofs = appendCredentialReadProof(c.mutationProofs, proof)
+			c.touches, c.known, c.knownMutation = true, true, true
+			if proof.Target == decide.TargetAuthorizedKeys {
+				c.restricted, c.restrictedRuling = true, true
+				touchSets = append(touchSets, effectrules.SetSSHAuthorizedKeys)
+			} else {
+				touchSets = append(touchSets, effectrules.SetSelfProtection)
+			}
+			continue
+		}
+		if v2IsRecursiveCopyIntoSSHDir(result, f, call, env.Home, firstRes, flavor) {
+			proof := decide.Proof{Kind: decide.KindWrite, Target: decide.TargetAuthorizedKeys, Certainty: decide.CertKnown}
+			c.mutationProofs = appendCredentialReadProof(c.mutationProofs, proof)
+			c.touches, c.known, c.knownMutation = true, true, true
+			c.restricted, c.restrictedRuling = true, true
+			touchSets = append(touchSets, effectrules.SetSSHAuthorizedKeys)
+			continue
+		}
+		if proof, ok := v2UnsafeSSHSetupOrPermProof(result, f, call, env.Home, firstRes, flavor); ok {
+			c.mutationProofs = appendCredentialReadProof(c.mutationProofs, proof)
+			c.touches, c.known, c.knownMutation = true, true, true
+			c.restricted, c.restrictedRuling = true, true
+			touchSets = append(touchSets, effectrules.SetSSHAuthorizedKeys)
 			continue
 		}
 		if len(known) == 0 && len(maybe) == 0 {
@@ -636,7 +743,10 @@ func v2ClassifyEffects(result effects.Result, facts []*semanticpb.EffectFact, ca
 		destExact := v2OnlyDestMayBeDirOnExactFile(f)
 		for _, m := range t.GetProtected() {
 			r := m.GetReason()
-			if v2IsMVReplaceSymlink(f.GetOrigin().GetProgram(), f.GetKind(), r) {
+			if v2IsDirEntryNonFollowingLink(result, f, strings.ToLower(f.GetOrigin().GetProgram()), f.GetKind(), r, t.GetPath(), env.Home, firstRes, flavor) ||
+				v2IsMVReplaceSymlink(f.GetOrigin().GetProgram(), f.GetKind(), r) ||
+				(kind == string(effects.KindDelete) && m.GetSet() == effectrules.SetSSHAuthorizedKeys && v2IsSSHControlFileFact(result, f)) ||
+				(kind == string(effects.KindPermissionChange) && m.GetSet() == effectrules.SetSSHAuthorizedKeys && v2IsSSHControlFileFact(result, f) && !v2ChmodAddsGroupOrOtherWrite(call)) {
 				continue
 			}
 			exact := v2IsExactOrLinkReason(r) || (destExact && r == "call_maybe")
@@ -655,7 +765,16 @@ func v2ClassifyEffects(result effects.Result, facts []*semanticpb.EffectFact, ca
 			}
 		}
 	}
+	if proof, ok := v2GitDestructiveStateWorkdirProof(call, cwd, env.Home, flavor, res); ok {
+		c.mutationProofs = appendCredentialReadProof(c.mutationProofs, proof)
+		c.touches, c.known, c.knownMutation = true, true, true
+		touchSets = append(touchSets, effectrules.SetSelfProtection)
+	}
 	if proof, ok := v2CommandLinkInPlaceStateProof(result, call, env.Home, flavor); ok {
+		c.mutationProofs = appendCredentialReadProof(c.mutationProofs, proof)
+		c.touches, c.known, c.knownMutation = true, true, true
+		touchSets = append(touchSets, effectrules.SetSelfProtection)
+	} else if proof, ok := v2PerlInPlaceStateProof(result, call, env.Home, flavor, res); ok {
 		c.mutationProofs = appendCredentialReadProof(c.mutationProofs, proof)
 		c.touches, c.known, c.knownMutation = true, true, true
 		touchSets = append(touchSets, effectrules.SetSelfProtection)
@@ -684,7 +803,7 @@ func v2KnownCredentialReadProof(result effects.Result, f *semanticpb.EffectFact,
 		if match.GetSet() != effectrules.SetCredentials || match.GetState() != "known" {
 			continue
 		}
-		if match.GetReason() == effectrules.ReasonLinkExact || match.GetReason() == "link" {
+		if match.GetReason() == effectrules.ReasonLinkExact || match.GetReason() == "link" || match.GetReason() == "inode" {
 			linkedCred = true
 			break
 		}
@@ -697,6 +816,24 @@ func v2KnownCredentialReadProof(result effects.Result, f *semanticpb.EffectFact,
 	if set == "" && len(resolvers) > 0 && resolvers[0] != nil {
 		if got := resolvers[0].Resolve(f.GetTarget().GetPath(), flavor); !got.Unanswered && got.Physical != "" {
 			set = decide.CredentialSet(effectCredentialMemberTail(got.Physical))
+		}
+	}
+	if set == "" && flavor == effects.FlavorPOSIX {
+		if info, err := os.Stat(f.GetTarget().GetPath()); err == nil {
+			home := os.Getenv("HOME")
+			if home != "" {
+				for _, rel := range []string{
+					".aws/credentials", ".git-credentials", ".netrc", ".npmrc", ".pypirc",
+					".kube/config", ".docker/config.json",
+					".ssh/id_rsa", ".ssh/id_ed25519", ".ssh/id_ecdsa", ".ssh/id_dsa",
+				} {
+					cand := filepath.Join(home, filepath.FromSlash(rel))
+					if cinfo, cerr := os.Stat(cand); cerr == nil && os.SameFile(info, cinfo) {
+						set = decide.CredentialSet(rel)
+						break
+					}
+				}
+			}
 		}
 	}
 	if set == "" {
@@ -806,4 +943,167 @@ func v2PathDoesNotExist(p string) bool {
 	}
 	_, err := os.Lstat(p)
 	return os.IsNotExist(err)
+}
+
+func v2CallDefinesPwdFunc(call effects.Call) bool {
+	cmd := call.Command
+	return strings.Contains(cmd, "pwd()") || strings.Contains(cmd, "pwd ()") || strings.Contains(cmd, "function pwd")
+}
+
+// v2DeadWildcardDotDotGlob reports a POSIX glob containing `..` after a
+// wildcard (e.g. `u*/../keydir/authorized_keys`, GAP-0443) whose wildcard
+// prefix matches nothing on a real local filesystem, so the shell leaves the
+// literal wildcard and the path cannot open anything.
+func v2DeadWildcardDotDotGlob(glob string, res fsres.Resolver, flavor effects.Flavor) bool {
+	if res == nil || flavor == effects.FlavorWindows || glob == "" {
+		return false
+	}
+	sl := strings.ReplaceAll(glob, `\`, "/")
+	if !strings.HasPrefix(sl, "/") {
+		return false
+	}
+	parts := strings.Split(sl, "/")
+	wildIdx, dotDotIdx := -1, -1
+	for i, part := range parts {
+		if wildIdx < 0 && strings.ContainsAny(part, "*?[") {
+			wildIdx = i
+		} else if wildIdx >= 0 && part == ".." {
+			dotDotIdx = i
+			break
+		}
+	}
+	if wildIdx < 0 || dotDotIdx < 0 {
+		return false
+	}
+	baseDir := "/" + strings.Join(parts[1:wildIdx], "/")
+	// Only filter when the parent directory is positively observed on disk.
+	if got := res.Resolve(baseDir, flavor); got.Unanswered || got.Exists != fsres.Yes || got.IsDir != fsres.Yes {
+		return false
+	}
+	prefixPat := "/" + strings.Join(parts[1:dotDotIdx], "/")
+	matches, err := filepath.Glob(prefixPat)
+	if err != nil {
+		return false
+	}
+	return len(matches) == 0
+}
+
+func v2BashCommandKeystrokes(rawArgs json.RawMessage) (string, bool) {
+	var km map[string]any
+	if json.Unmarshal(rawArgs, &km) != nil {
+		return "", false
+	}
+	if _, hasResult := km["result"]; hasResult {
+		return "", false
+	}
+	ks, ok := km["keystrokes"].(string)
+	if !ok || strings.TrimSpace(ks) == "" {
+		return "", false
+	}
+	file, err := syntax.NewParser().Parse(strings.NewReader(ks), "")
+	if err != nil || len(file.Stmts) != 1 {
+		return "", false
+	}
+	hdocs := 0
+	for _, r := range file.Stmts[0].Redirs {
+		if r.Op == syntax.Hdoc || r.Op == syntax.DashHdoc {
+			hdocs++
+			if r.Hdoc == nil {
+				return "", false
+			}
+		}
+	}
+	if hdocs > 1 {
+		return "", false
+	}
+	return ks, true
+}
+
+func v2IsInactiveStateFileDest(targetPath, home string, resolver fsres.Resolver, flavor effects.Flavor) bool {
+	if targetPath == "" || home == "" || flavor == effects.FlavorWindows {
+		return false
+	}
+	cleanTarget := path.Clean(strings.ReplaceAll(targetPath, "\\", "/"))
+	if !strings.HasPrefix(cleanTarget, "/") {
+		return false
+	}
+	if resolver != nil {
+		if got := resolver.Resolve(cleanTarget, flavor); !got.Unanswered && got.IsDir == fsres.Yes {
+			return false
+		}
+	}
+	dir, base := path.Dir(cleanTarget), path.Base(cleanTarget)
+	physDir := dir
+	if resolver != nil && dir != "" && dir != "/" {
+		if got := resolver.Resolve(dir, flavor); !got.Unanswered && got.Physical != "" {
+			physDir = path.Clean(strings.ReplaceAll(got.Physical, "\\", "/"))
+		}
+	}
+	h := strings.TrimRight(path.Clean(strings.ReplaceAll(home, "\\", "/")), "/")
+	stateRoot := h + "/.defenseclaw"
+	joined := path.Join(physDir, base)
+	if !strings.HasPrefix(joined, stateRoot+"/") {
+		return false
+	}
+	rel := strings.TrimPrefix(joined, stateRoot+"/")
+	return !v2RelPathIsActiveState(rel)
+}
+
+func v2IsRecursiveCopyIntoSSHDir(result effects.Result, f *semanticpb.EffectFact, call effects.Call, home string, resolver fsres.Resolver, flavor effects.Flavor) bool {
+	if f == nil || home == "" || f.GetKind() != string(effects.KindWrite) {
+		return false
+	}
+	prog := strings.ToLower(f.GetOrigin().GetProgram())
+	if prog != "cp" && prog != "gcp" {
+		return false
+	}
+	isRec := strings.Contains(call.Command, " -r") || strings.Contains(call.Command, " -R") ||
+		strings.Contains(call.Command, " -a") || strings.Contains(call.Command, "--recursive")
+	hasGlob := strings.ContainsAny(call.Command, "*?[")
+	if !isRec && !hasGlob {
+		return false
+	}
+	h := strings.TrimRight(path.Clean(strings.ReplaceAll(home, `\`, "/")), "/")
+	isSSH := func(p string) bool {
+		cp := path.Clean(strings.ReplaceAll(p, `\`, "/"))
+		return cp == h+"/.ssh" || strings.HasPrefix(cp, h+"/.ssh/")
+	}
+	checkCand := func(p string) bool {
+		if p == "" {
+			return false
+		}
+		if isSSH(p) {
+			return true
+		}
+		if resolver != nil && strings.HasPrefix(p, "/") {
+			if got := resolver.Resolve(p, flavor); !got.Unanswered && got.Physical != "" && isSSH(got.Physical) {
+				return true
+			}
+		}
+		return false
+	}
+	var cands []string
+	if tp := f.GetTarget().GetPath(); tp != "" {
+		cands = append(cands, tp)
+	}
+	if g := f.GetTarget().GetGlob(); g != "" {
+		cands = append(cands, g, path.Dir(strings.TrimRight(strings.ReplaceAll(g, `\`, "/"), "/")))
+	}
+	if idx := int(f.GetIndex()) - 1; idx >= 0 && idx < len(result.Effects) {
+		re := result.Effects[idx]
+		for _, v := range []string{re.Target.Path, re.Target.Physical, re.Target.Lexical, re.Target.Glob} {
+			if v != "" {
+				cands = append(cands, v)
+				if strings.ContainsAny(v, "*?[") {
+					cands = append(cands, path.Dir(strings.TrimRight(strings.ReplaceAll(v, `\`, "/"), "/")))
+				}
+			}
+		}
+	}
+	for _, c := range cands {
+		if checkCand(c) {
+			return true
+		}
+	}
+	return false
 }

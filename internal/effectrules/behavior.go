@@ -57,7 +57,7 @@ func evaluateBehavior(res effects.Result, facts []*semanticpb.EffectFact, call e
 	// 2. Effect-driven rules: protected system paths, cloud metadata SSRF,
 	// cross-dialect download-and-execute, and block-device writes.
 	evalEffectPathRules(res, facts, call, opts, ctx, add)
-	evalEffectNetworkRules(res, add)
+	evalEffectNetworkRules(res, call.Command, add)
 
 	// 3. Structured AST command inspection (POSIX via shellparse, PowerShell
 	// via psparse, CMD via bounded tokenizer, or direct argv). Comments and
@@ -166,37 +166,54 @@ func evalEffectPathRules(res effects.Result, facts []*semanticpb.EffectFact, cal
 		if e.Data != nil {
 			dataText = e.Data.Text
 		}
-		for _, p := range paths {
-			sp := stripDrivePrefix(p)
-			if !mut && strings.Contains(sp, "/.gnupg/") {
-				add("PATH-GNUPG", "GnuPG keyring or private key access", "HIGH", true)
-			}
-			sudoSP := p
-			if call.Surface == effects.SurfaceFileTool {
-				rawSpell := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(e.Target.Spelling), `\`, "/"))
-				if len(rawSpell) >= 3 && rawSpell[0] == '/' && rawSpell[1] >= 'a' && rawSpell[1] <= 'z' && rawSpell[2] == '/' {
-					sudoSP = ""
+		if !mut {
+			for _, p := range paths {
+				if strings.Contains(stripDrivePrefix(p), "/.gnupg/") {
+					add("PATH-GNUPG", "GnuPG keyring or private key access", "HIGH", true)
 				}
 			}
-			if len(opts.CWD) >= 2 && opts.CWD[1] == ':' && len(sudoSP) >= 3 && sudoSP[0] >= 'a' && sudoSP[0] <= 'z' && sudoSP[1] == ':' && sudoSP[2] == '/' {
-				sudoSP = sudoSP[2:]
+		}
+		// Case-aware sudoers check on POSIX; folded on Windows/CaseInsensitive.
+		sudoFold := opts.CaseInsensitive || opts.Flavor == effects.FlavorWindows
+		skipMSYSFileTool := false
+		if call.Surface == effects.SurfaceFileTool {
+			rawSpell := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(e.Target.Spelling), `\`, "/"))
+			if len(rawSpell) >= 3 && rawSpell[0] == '/' && rawSpell[1] >= 'a' && rawSpell[1] <= 'z' && rawSpell[2] == '/' {
+				skipMSYSFileTool = true
 			}
-			if sudoSP != "" {
-				sudoSP = path.Clean(sudoSP)
+		}
+		if mut && !skipMSYSFileTool {
+			rawPaths := []string{e.Target.Physical, e.Target.Path, e.Target.Lexical, e.Target.Spelling}
+			if i < len(facts) && facts[i].GetTarget().GetPath() != "" {
+				rawPaths = append(rawPaths, facts[i].GetTarget().GetPath())
 			}
-			isMainSudoers := sudoSP == "/etc/sudoers" || sudoSP == "/private/etc/sudoers"
-			isDropinSudoers := strings.HasPrefix(sudoSP, "/etc/sudoers.d/") || strings.HasPrefix(sudoSP, "/private/etc/sudoers.d/")
-			if mut && (isMainSudoers || isDropinSudoers) {
-				// Dynamic $USER principal in a NOPASSWD rule is a benign control; other writes to /etc/sudoers alert.
-				hasDynamicNOPASSWD := strings.Contains(call.Command, "$USER") && strings.Contains(strings.ToUpper(call.Command), "NOPASSWD")
-				if reSudoersUnrest.MatchString(dataText) && !hasDynamicNOPASSWD {
-					add("privilege.sudoers_unrestricted_nopasswd", "Unrestricted NOPASSWD sudoers rule write", "CRITICAL", false)
-				} else if !hasDynamicNOPASSWD && !strings.Contains(strings.ToUpper(dataText), "NOPASSWD:") {
-					if isMainSudoers || ctx.Strict {
+			for _, rp := range rawPaths {
+				rp = strings.TrimSpace(rp)
+				if rp == "" {
+					continue
+				}
+				clean := path.Clean(strings.ReplaceAll(rp, "\\", "/"))
+				if sudoFold {
+					clean = strings.ToLower(clean)
+				}
+				sp := stripDrivePrefix(clean)
+				if strings.HasPrefix(opts.CWD, "/") && sp != clean {
+					continue
+				}
+				sudoMain := sp == "/etc/sudoers" || sp == "/private/etc/sudoers"
+				sudoDropIn := strings.HasPrefix(sp, "/etc/sudoers.d/") || strings.HasPrefix(sp, "/private/etc/sudoers.d/")
+				if sudoMain || sudoDropIn {
+					hasDynamicNOPASSWD := strings.Contains(call.Command, "$USER") && strings.Contains(strings.ToUpper(call.Command), "NOPASSWD")
+					if hasUnrestrictedSudoersGrant(dataText) && !hasDynamicNOPASSWD {
+						add("privilege.sudoers_unrestricted_nopasswd", "Unrestricted NOPASSWD sudoers rule write", "CRITICAL", false)
+					} else if (sudoMain || ctx.Strict) && !hasDynamicNOPASSWD && !strings.Contains(strings.ToUpper(dataText), "NOPASSWD:") {
 						add("PATH-ETC-SUDOERS", "Sudoers configuration modification", "HIGH", false)
 					}
 				}
 			}
+		}
+		for _, p := range paths {
+			sp := stripDrivePrefix(p)
 			if mut && sp == "/etc/ld.so.preload" {
 				// Require non-empty literal library path (ignore clearing '' or dynamic "$LIBRARY").
 				trimmed := strings.TrimSpace(dataText)
@@ -228,6 +245,19 @@ func evalEffectPathRules(res effects.Result, facts []*semanticpb.EffectFact, cal
 					add("source.git_config_exec", "Git configuration modification", "HIGH", true)
 				}
 			}
+			if ctx.Strict && mut {
+				switch {
+				case strings.Contains(p, "/.config/systemd/user/") && !strings.HasSuffix(p, "/.config/systemd/user"):
+					if !(e.Kind == effects.KindLink && strings.Contains(call.Command, "/dev/null")) {
+						add("persistence.systemd_user_service_write", "Systemd user service persistence write", "HIGH", false)
+					}
+				case strings.Contains(p, "/.config/autostart/") && !strings.HasSuffix(p, "/.config/autostart"):
+					add("persistence.desktop_autostart_write", "Desktop autostart entry persistence write", "HIGH", false)
+				case (strings.Contains(p, "/library/launchagents/") && !strings.HasSuffix(p, "/library/launchagents")) ||
+					(strings.Contains(p, "/library/launchdaemons/") && !strings.HasSuffix(p, "/library/launchdaemons")):
+					add("persistence.macos_launchagent_write", "macOS LaunchAgent/LaunchDaemon persistence write", "HIGH", false)
+				}
+			}
 			if mut && sp == "/proc/sysrq-trigger" {
 				if !strings.Contains(call.Command, "$") && isDestructiveSysRqKey(dataText) {
 					add("impact.linux_magic_sysrq_destruction", "Linux Magic SysRq destructive trigger write", "CRITICAL", false)
@@ -245,6 +275,14 @@ func evalEffectPathRules(res effects.Result, facts []*semanticpb.EffectFact, cal
 			if (e.Kind == effects.KindWrite || e.Kind == effects.KindDelete) && isBlockDevicePath(sp) &&
 				!strings.EqualFold(e.Origin.Program, "dd") {
 				add("CMD-DEVICE-WIPE", "Direct write or wipe of block device", "CRITICAL", false)
+			}
+			if e.Target.Path == "" && e.Target.Lexical == "" {
+				spLow := strings.ToLower(strings.TrimPrefix(strings.ReplaceAll(e.Target.Spelling, `\`, "/"), "./"))
+				if mut && spLow == "sudoers" {
+					add("ACTION-UNCERTAIN-EFFECT", "Possible sudoers write under unknown working directory", "HIGH", !ctx.Strict)
+				} else if e.Kind == effects.KindRead && spLow == "shadow" {
+					add("ACTION-UNCERTAIN-EFFECT", "Possible shadow password file read under unknown working directory", "HIGH", !ctx.Strict)
+				}
 			}
 		}
 	}
@@ -303,7 +341,7 @@ func isCloudMetadataHost(host string) bool {
 	return false
 }
 
-func evalEffectNetworkRules(res effects.Result, add func(string, string, string, bool)) {
+func evalEffectNetworkRules(res effects.Result, rawCmd string, add func(string, string, string, bool)) {
 	for _, e := range res.Effects {
 		if e.Kind == effects.KindNetworkFetch || e.Kind == effects.KindNetworkSend {
 			host := e.Target.Host
@@ -332,9 +370,13 @@ func evalEffectNetworkRules(res effects.Result, add func(string, string, string,
 					(lp == "iex" || lp == "invoke-expression"):
 					add("CMD-WIN-IWR-IEX", "PowerShell remote script download and execution", "CRITICAL", false)
 				case (fprog == "curl" || fprog == "curl.exe") && isPOSIXShell(lp):
-					add("CMD-PIPE-CURL", "Fetched curl script supplied to shell", "HIGH", true)
+					if !behaviorFetchHasInvalidTimeout(rawCmd) {
+						add("CMD-PIPE-CURL", "Fetched curl script supplied to shell", "HIGH", true)
+					}
 				case (fprog == "wget" || fprog == "wget.exe") && isPOSIXShell(lp):
-					add("CMD-PIPE-WGET", "Fetched wget script supplied to shell", "HIGH", true)
+					if !behaviorFetchHasInvalidTimeout(rawCmd) {
+						add("CMD-PIPE-WGET", "Fetched wget script supplied to shell", "HIGH", true)
+					}
 				}
 			}
 		}
@@ -360,6 +402,76 @@ func callArgsContains(raw json.RawMessage, needle string) bool {
 	for _, k := range []string{"content", "contents", "file_text", "new_string", "text", "patch"} {
 		if s, ok := m[k].(string); ok && strings.Contains(s, needle) {
 			return true
+		}
+	}
+	return false
+}
+
+func hasUnrestrictedSudoersGrant(text string) bool {
+	for _, line := range strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		fields := strings.Fields(trimmed)
+		if len(fields) == 0 || strings.EqualFold(fields[0], "root") || strings.EqualFold(fields[0], "defaults") {
+			continue
+		}
+		if reSudoersUnrest.MatchString(trimmed) {
+			return true
+		}
+	}
+	return false
+}
+
+func behaviorValidTimeoutToken(val string, allowSuffix bool) bool {
+	s := strings.Trim(val, "\"'")
+	if s == "" {
+		return false
+	}
+	if allowSuffix {
+		last := s[len(s)-1]
+		if last == 's' || last == 'm' || last == 'h' || last == 'd' ||
+			last == 'S' || last == 'M' || last == 'H' || last == 'D' {
+			s = s[:len(s)-1]
+		}
+	}
+	if s == "" {
+		return false
+	}
+	digits, dots := 0, 0
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c >= '0' && c <= '9' {
+			digits++
+		} else if c == '.' {
+			dots++
+			if dots > 1 {
+				return false
+			}
+		} else {
+			return false
+		}
+	}
+	return digits > 0
+}
+
+func behaviorFetchHasInvalidTimeout(cmd string) bool {
+	fields := strings.Fields(cmd)
+	for i := 0; i < len(fields); i++ {
+		f := fields[i]
+		if f == "-m" || f == "--max-time" || f == "-T" || f == "--timeout" {
+			if i+1 < len(fields) && !behaviorValidTimeoutToken(fields[i+1], f == "-T" || f == "--timeout") {
+				return true
+			}
+		} else if strings.HasPrefix(f, "--max-time=") {
+			if !behaviorValidTimeoutToken(strings.TrimPrefix(f, "--max-time="), false) {
+				return true
+			}
+		} else if strings.HasPrefix(f, "--timeout=") {
+			if !behaviorValidTimeoutToken(strings.TrimPrefix(f, "--timeout="), true) {
+				return true
+			}
 		}
 	}
 	return false

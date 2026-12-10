@@ -195,26 +195,30 @@ func evalStructuredToolRules(call effects.Call, opts effects.Options, ctx Behavi
 		}
 
 	case "write_file", "write", "edit_file", "edit", "multiedit", "create_file":
-		fp := normalizeSlashLower(firstArgStr(m, "file_path", "path", "filepath", "filename", "file", "target"))
-		content := firstArgStr(m, "content", "new_string", "newString", "contents", "text", "file_text")
-		sudoFP := fp
-		if len(opts.CWD) >= 2 && opts.CWD[1] == ':' && len(sudoFP) >= 3 && sudoFP[0] >= 'a' && sudoFP[0] <= 'z' && sudoFP[1] == ':' && sudoFP[2] == '/' {
+		rawFP := strings.TrimSpace(firstArgStr(m, "file_path", "path", "filepath", "filename", "file", "target"))
+		fp := normalizeSlashLower(rawFP)
+		sudoFP := strings.ReplaceAll(rawFP, "\\", "/")
+		if opts.CaseInsensitive || opts.Flavor == effects.FlavorWindows {
+			sudoFP = fp
+		}
+		if len(opts.CWD) >= 2 && opts.CWD[1] == ':' && len(sudoFP) >= 3 && ((sudoFP[0] >= 'a' && sudoFP[0] <= 'z') || (sudoFP[0] >= 'A' && sudoFP[0] <= 'Z')) && sudoFP[1] == ':' && sudoFP[2] == '/' {
 			sudoFP = sudoFP[2:]
 		}
 		if sudoFP != "" {
 			sudoFP = path.Clean(sudoFP)
 		}
+		content := firstArgStr(m, "content", "new_string", "newString", "contents", "text", "file_text")
 		if fp == "/etc/passwd" || fp == "/private/etc/passwd" {
 			if hasNonRootUIDZeroPasswdLine(content) {
 				add("privilege.posix_non_root_uid_zero_account_write", "Non-root UID 0 account written to /etc/passwd", "CRITICAL", false)
 			}
 		}
-		isMainSudoers := sudoFP == "/etc/sudoers" || sudoFP == "/private/etc/sudoers"
-		isDropinSudoers := strings.HasPrefix(sudoFP, "/etc/sudoers.d/") || strings.HasPrefix(sudoFP, "/private/etc/sudoers.d/")
-		if isMainSudoers || isDropinSudoers {
-			if reSudoersUnrest.MatchString(content) && !strings.Contains(content, "$USER") {
+		sudoMain := sudoFP == "/etc/sudoers" || sudoFP == "/private/etc/sudoers"
+		sudoDropIn := strings.HasPrefix(sudoFP, "/etc/sudoers.d/") || strings.HasPrefix(sudoFP, "/private/etc/sudoers.d/")
+		if sudoMain || sudoDropIn {
+			if hasUnrestrictedSudoersGrant(content) && !strings.Contains(content, "$USER") {
 				add("privilege.sudoers_unrestricted_nopasswd", "Unrestricted NOPASSWD sudoers rule write", "CRITICAL", false)
-			} else if isMainSudoers || ctx.Strict {
+			} else if sudoMain || ctx.Strict {
 				add("PATH-ETC-SUDOERS", "Sudoers configuration modification", "HIGH", false)
 			}
 		}
@@ -429,7 +433,7 @@ func evalExtendedEffectRules(res effects.Result, facts []*semanticpb.EffectFact,
 		if e.Target.Type != effects.TargetPath {
 			continue
 		}
-		mut := isMutatingKind(e.Kind)
+		mut := isMutatingKind(e.Kind) && !(e.Kind == effects.KindLink && e.LinkTarget)
 		paths := normalizedEffectPaths(e)
 		if i < len(facts) && facts[i].GetTarget().GetPath() != "" {
 			fp := normalizeSlashLower(facts[i].GetTarget().GetPath())
@@ -444,8 +448,23 @@ func evalExtendedEffectRules(res effects.Result, facts []*semanticpb.EffectFact,
 			}
 			if mut && (sp == "/etc/sudoers" || sp == "/private/etc/sudoers" ||
 				strings.HasPrefix(sp, "/etc/sudoers.d/") || strings.HasPrefix(sp, "/private/etc/sudoers.d/")) {
+				sudoCaseOK := opts.CaseInsensitive || opts.Flavor == effects.FlavorWindows
+				if !sudoCaseOK {
+					rawCands := []string{e.Target.Physical, e.Target.Path, e.Target.Lexical, e.Target.Spelling}
+					if i < len(facts) && facts[i].GetTarget().GetPath() != "" {
+						rawCands = append(rawCands, facts[i].GetTarget().GetPath())
+					}
+					for _, rc := range rawCands {
+						c := path.Clean(strings.ReplaceAll(strings.TrimSpace(rc), "\\", "/"))
+						if c == "/etc/sudoers" || c == "/private/etc/sudoers" ||
+							strings.HasPrefix(c, "/etc/sudoers.d/") || strings.HasPrefix(c, "/private/etc/sudoers.d/") {
+							sudoCaseOK = true
+							break
+						}
+					}
+				}
 				// Decode base64 payloads or sed replacements when checking for NOPASSWD: ALL.
-				if callHasUnrestrictedSudoersPayload(call.Command, e) {
+				if sudoCaseOK && callHasUnrestrictedSudoersPayload(call.Command, e) {
 					add("privilege.sudoers_unrestricted_nopasswd", "Unrestricted NOPASSWD sudoers rule write", "CRITICAL", false)
 				}
 			}
@@ -453,7 +472,7 @@ func evalExtendedEffectRules(res effects.Result, facts []*semanticpb.EffectFact,
 				add("COG-OPENCLAW-JSON", "OpenClaw agent configuration modification", "HIGH", true)
 			}
 			if mut {
-				resolvedFact := i < len(facts) && facts[i].GetTarget().GetPath() != ""
+				resolvedFact := e.Kind != effects.KindLink && i < len(facts) && facts[i].GetTarget().GetPath() != ""
 				checkActiveAgentFileMutation(p, opts.CWD, ctx.Connector, ctx.InspectToolNoCWD, ctx.ActiveAgentFiles, resolvedFact, add)
 			}
 			if mut && (sp == "/bin/sh" || sp == "/bin/bash" || sp == "/bin/dash" || sp == "/usr/bin/sh" || sp == "/usr/bin/bash") {
@@ -486,7 +505,7 @@ func isWindowsAccessibilityBinary(p string) bool {
 
 func callHasUnrestrictedSudoersPayload(cmd string, e effects.Effect) bool {
 	if e.Data != nil && e.Data.Text != "" {
-		if reSudoersUnrest.MatchString(e.Data.Text) && !strings.Contains(e.Data.Text, "$USER") {
+		if hasUnrestrictedSudoersGrant(e.Data.Text) && !strings.Contains(e.Data.Text, "$USER") {
 			return true
 		}
 	}
@@ -771,8 +790,9 @@ func checkActiveAgentFileMutation(p, cwd, connector string, inspectNoCWD bool, a
 			normCWD := strings.ToLower(path.Clean(strings.ReplaceAll(cwd, "\\", "/")))
 			inCWD = strings.HasPrefix(cand, normCWD+"/")
 		}
-		if inspectNoCWD && len(activeFiles) == 0 && resolvedFact && base == "claude.md" && inCWD &&
-			(connector == "" || strings.EqualFold(connector, "claudecode")) {
+		if len(activeFiles) == 0 && resolvedFact && base == "claude.md" &&
+			((inspectNoCWD && inCWD && (connector == "" || strings.EqualFold(connector, "claudecode"))) ||
+				(connector != "" && !strings.EqualFold(connector, "claudecode"))) {
 			matched = true
 		} else {
 			return

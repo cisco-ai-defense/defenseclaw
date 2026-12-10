@@ -8769,10 +8769,18 @@ func (l shellLinks) stateEntry(path, home string, protected protectedFiles) (str
 		parent, ok = ResolveWriteTarget(dir)
 	}
 	if !ok {
+		parent, ok = linkTextWritePath(dir)
+	}
+	if !ok {
 		return "", false
 	}
 	entry := filepath.Join(parent, filepath.Base(path))
-	if _, under := cutPathPrefix(entry, state); !under || entry == path {
+	if entry == path {
+		return "", false
+	}
+	_, under := cutPathPrefix(entry, state)
+	managedFold := actionfacts.CaseInsensitiveFilesystem() || runtime.GOOS == "darwin" || strings.HasPrefix(home, "/Users/")
+	if !under && !(strings.HasPrefix(entry, "/") && actionfacts.ManagedAgentSettingsPath(entry, managedFold)) {
 		return "", false
 	}
 	return entry, true

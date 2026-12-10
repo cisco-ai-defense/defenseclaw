@@ -231,7 +231,10 @@ type Assign struct {
 	// variable's type (-l -u -c -i -a -A): the value is no longer what was written.
 	Attr bool
 	// NameRef marks `declare -n`: the name is a reference to another variable.
-	NameRef bool
+	NameRef   bool
+	Local     bool // local, or declare/typeset without -g (scoped to function frame)
+	LocalOnly bool // local builtin (error/no-op outside a function)
+	NoAssign  bool // declare/typeset -p/-f/-F before operands (prints, does not assign)
 }
 
 // RedirOp is the kind of a redirection.

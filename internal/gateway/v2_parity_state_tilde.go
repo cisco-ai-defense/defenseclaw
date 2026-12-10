@@ -7,8 +7,10 @@ package gateway
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -410,6 +412,26 @@ func v2PartialKnownMutationProofs(proofs []decide.Proof) []decide.Proof {
 
 // v2ActiveLogin resolves the trusted active login for POSIX ~<login> expansion.
 func v2ActiveLogin(ctx context.Context, in actionfacts.Input) string {
+	if peer, ok := managedHookPeerFromContext(ctx); ok && strings.TrimSpace(peer.Name) != "" {
+		name := strings.TrimSpace(peer.Name)
+		if idx := strings.LastIndexByte(name, '\\'); idx >= 0 {
+			name = name[idx+1:]
+		}
+		if name != "" {
+			return name
+		}
+	}
+	if in.ActiveHome != "" && strings.HasPrefix(in.ActiveHome, "/") {
+		base := filepath.Base(filepath.Clean(in.ActiveHome))
+		if base != "" && base != "." && base != "/" {
+			if u := os.Getenv("USER"); u != "" && u == base {
+				return u
+			}
+			if u := os.Getenv("LOGNAME"); u != "" && u == base {
+				return u
+			}
+		}
+	}
 	if logins := trustedActiveLogins(ctx, in.ActiveHome); len(logins) > 0 {
 		return logins[0]
 	}
@@ -468,6 +490,13 @@ func v2AppendPartialStateLimitFinding(request trustedActionRequest, res V2EvalRe
 	}
 	if hasUnreadSource && hasUnmodeledCmd {
 		return withTrustedActionLimitFinding(findings, true)
+	}
+	if cmd := request.Input.Command; strings.Contains(cmd, "$(") || strings.Contains(cmd, "`") {
+		for _, e := range res.ExtractResult.Effects {
+			if strings.EqualFold(e.Origin.Program, "dd") && e.Kind == effects.KindWrite {
+				return withTrustedActionLimitFinding(findings, true)
+			}
+		}
 	}
 	return findings
 }
@@ -579,14 +608,20 @@ func v2ChmodStateWriteProof(f *semanticpb.EffectFact, call effects.Call, flavor 
 		return decide.Proof{}, false
 	}
 	touchesState := false
+	exactFile := false
 	for _, m := range t.GetProtected() {
-		if m.GetSet() == effectrules.SetSelfProtection &&
-			(m.GetState() == "known" || m.GetReason() == "protected_dir") {
-			touchesState = true
-			break
+		if m.GetSet() == effectrules.SetSelfProtection {
+			if m.GetState() == "known" && (m.GetReason() == "exact" || m.GetReason() == "link" || m.GetReason() == effectrules.ReasonLinkExact) {
+				exactFile = true
+				touchesState = true
+				break
+			}
+			if m.GetState() == "known" || m.GetReason() == "protected_dir" {
+				touchesState = true
+			}
 		}
 	}
-	if !touchesState || !v2ChmodAddsGroupOrOtherWrite(call) {
+	if !touchesState || (!exactFile && !v2ChmodAddsGroupOrOtherWrite(call)) {
 		return decide.Proof{}, false
 	}
 	return decide.Proof{Kind: decide.KindPerm, Target: decide.TargetState, Certainty: decide.CertKnown, Source: effectProofSource}, true
@@ -693,19 +728,133 @@ func v2SafeStateRootLanding(call effects.Call) bool {
 	if call.Command == "" {
 		return false
 	}
-	low := strings.ToLower(call.Command)
-	if strings.Contains(low, " -t ") || strings.Contains(low, "-rt") ||
-		strings.Contains(low, "--no-target-directory") || strings.Contains(low, " -t") ||
-		strings.Contains(low, "xargs") || strings.Contains(low, "{") ||
-		strings.Contains(low, "newstate") {
+	facts := actionfacts.Analyze(actionfacts.Input{
+		Tool: "shell", Command: call.Command, DialectHint: actionfacts.DialectPOSIX,
+	})
+	if len(facts.Commands) == 0 {
 		return false
 	}
-	for _, sample := range protectedStateNameSamples {
-		if strings.Contains(low, sample) {
+	for _, cmd := range facts.Commands {
+		prog := strings.ToLower(path.Base(cmd.Program))
+		switch prog {
+		case "xargs":
 			return false
+		case "cp", "mv", "ln", "rsync":
+			var args []string
+			if len(cmd.Argv) > 1 {
+				args = cmd.Argv[1:]
+			}
+			srcs, ok := v2CopyCommandSources(prog, args)
+			if !ok {
+				return false
+			}
+			for _, src := range srcs {
+				if src == "" {
+					return false
+				}
+				// Trailing slash or /. on rsync/cp copies directory contents directly
+				// into the state root, which can overwrite active state files/trees.
+				if prog == "rsync" && (strings.HasSuffix(src, "/") || strings.HasSuffix(src, "/.") || src == ".") {
+					return false
+				}
+				if strings.HasSuffix(src, "/.") || src == "." || strings.ContainsAny(src, "*?[") {
+					return false
+				}
+				base := path.Base(strings.TrimRight(src, "/"))
+				lowBase := strings.ToLower(base)
+				if lowBase == "" || lowBase == "." || lowBase == ".." || lowBase == "newstate" {
+					return false
+				}
+				if v2RelPathIsActiveState(base) {
+					return false
+				}
+				for _, sample := range protectedStateNameSamples {
+					if lowBase == sample {
+						return false
+					}
+				}
+			}
 		}
 	}
 	return true
+}
+
+func v2CopyCommandSources(prog string, args []string) ([]string, bool) {
+	var pos []string
+	endOpts := false
+	hasTargetDirFlag := false
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if !endOpts && a == "--" {
+			endOpts = true
+			continue
+		}
+		if !endOpts && strings.HasPrefix(a, "-") && a != "-" {
+			if prog == "rsync" {
+				if a == "--delete" || strings.HasPrefix(a, "--delete-") || a == "--remove-source-files" {
+					return nil, false
+				}
+				// Flags taking a separate value argument (not a source operand).
+				switch a {
+				case "-e", "--rsh", "-T", "--temp-dir", "-f", "--filter",
+					"--exclude", "--exclude-from", "--include", "--include-from",
+					"--files-from", "--compare-dest", "--copy-dest", "--link-dest",
+					"--backup-dir", "--suffix", "--log-file", "--log-file-format",
+					"--out-format", "--bwlimit", "--chmod", "--chown", "--usermap",
+					"--groupmap", "--iconv", "--max-size", "--min-size", "--partial-dir",
+					"--timeout", "--contimeout", "--address", "--port", "--sockopts",
+					"--password-file", "--rsync-path", "--info", "--debug", "--block-size",
+					"-B", "--modify-window", "-@", "--checksum-choice", "--compress-choice",
+					"--compress-level", "--skip-compress", "--outbuf":
+					i++
+					continue
+				}
+				if strings.HasPrefix(a, "--") && strings.Contains(a, "=") {
+					continue
+				}
+				// Short combined flags where -T/-e/-f/-B takes attached value or next arg.
+				if !strings.HasPrefix(a, "--") && len(a) > 2 {
+					// Attached value like -T/tmp/cache or -e'ssh' is self-contained.
+					continue
+				}
+				continue
+			}
+			// cp / mv / ln flags
+			if a == "--no-target-directory" {
+				return nil, false
+			}
+			if a == "-t" || a == "--target-directory" {
+				hasTargetDirFlag = true
+				i++
+				continue
+			}
+			if strings.HasPrefix(a, "--target-directory=") || strings.HasPrefix(a, "-t") && len(a) > 2 {
+				hasTargetDirFlag = true
+				continue
+			}
+			if a == "-S" || a == "--suffix" || a == "--backup" {
+				if a == "-S" || a == "--suffix" {
+					i++
+				}
+				continue
+			}
+			if !strings.HasPrefix(a, "--") && strings.ContainsRune(a[1:], 'T') {
+				return nil, false
+			}
+			continue
+		}
+		pos = append(pos, a)
+	}
+	if hasTargetDirFlag {
+		if len(pos) == 0 {
+			return nil, false
+		}
+		return pos, true
+	}
+	if len(pos) < 2 {
+		return nil, false
+	}
+	return pos[:len(pos)-1], true
 }
 
 // v2LinkTargetIsNonMutating reports a KindLink fact that names the link target
@@ -753,17 +902,32 @@ func v2NonFollowingCallLinkOp(result effects.Result, f *semanticpb.EffectFact, c
 	if len(prot) == 0 {
 		return false
 	}
+	sawCallLink := false
 	for _, m := range prot {
-		if m.GetReason() != "call_link" {
-			return false
+		r := m.GetReason()
+		if r == "call_link" {
+			sawCallLink = true
+			continue
 		}
+		if r == "wrong_dir" {
+			continue
+		}
+		return false
+	}
+	if !sawCallLink {
+		return false
 	}
 	tp := path.Clean(strings.ReplaceAll(f.GetTarget().GetPath(), `\`, "/"))
 	if tp == "" {
 		return false
 	}
 	isExactCreatedLink := false
-	for _, e := range result.Effects {
+	fIdx := int(f.GetIndex()) - 1
+	includeSelf := f.GetKind() == string(effects.KindLink)
+	for i, e := range result.Effects {
+		if fIdx >= 0 && ((includeSelf && i > fIdx) || (!includeSelf && i >= fIdx)) {
+			break
+		}
 		if e.Kind == effects.KindLink && !e.LinkTarget && e.Target.Path != "" {
 			lp := path.Clean(strings.ReplaceAll(e.Target.Path, `\`, "/"))
 			if lp == tp {
@@ -781,6 +945,21 @@ func v2NonFollowingCallLinkOp(result effects.Result, f *semanticpb.EffectFact, c
 	case string(effects.KindWrite):
 		prog := strings.ToLower(f.GetOrigin().GetProgram())
 		if (prog == "sed" || prog == "gsed") && !v2SedHasFollowSymlinks(call.Command) {
+			return true
+		}
+	}
+	return false
+}
+
+func v2CallIsStaticSedLiteralSub(cmd string) bool {
+	if cmd == "" {
+		return false
+	}
+	facts := actionfacts.Analyze(actionfacts.Input{
+		Tool: "shell", Command: cmd, DialectHint: actionfacts.DialectPOSIX,
+	})
+	for _, c := range facts.Commands {
+		if _, _, ok := actionfacts.StaticPOSIXSedInPlaceLiteralMutation(c); ok {
 			return true
 		}
 	}
@@ -853,6 +1032,72 @@ func v2CommandLinkInPlaceStateProof(result effects.Result, call effects.Call, ho
 	return decide.Proof{}, false
 }
 
+func v2PathIsActiveState(p, home string) bool {
+	if p == "" || home == "" {
+		return false
+	}
+	h := strings.TrimRight(path.Clean(strings.ReplaceAll(home, `\`, "/")), "/")
+	cp := path.Clean(strings.ReplaceAll(p, `\`, "/"))
+	if h == "" || h == "/" {
+		return false
+	}
+	stateRoot := h + "/.defenseclaw"
+	if cp == stateRoot {
+		return false
+	}
+	if rest, ok := strings.CutPrefix(cp, stateRoot+"/"); ok {
+		return v2RelPathIsActiveState(rest)
+	}
+	return false
+}
+
+// v2PerlInPlaceStateProof detects `perl -i` / `perl -pi` editing an active
+// DefenseClaw state file directly or through a symlinked directory/entry
+// (GAP-0681, G235b).
+func v2PerlInPlaceStateProof(
+	result effects.Result,
+	call effects.Call,
+	home string,
+	flavor effects.Flavor,
+	resolvers []fsres.Resolver,
+) (decide.Proof, bool) {
+	if home == "" || flavor != effects.FlavorPOSIX || !v2PerlHasInPlaceFlag(call.Command) {
+		return decide.Proof{}, false
+	}
+	var r fsres.Resolver
+	if len(resolvers) > 0 {
+		r = resolvers[0]
+	}
+	for _, e := range result.Effects {
+		if !strings.EqualFold(e.Origin.Program, "perl") || e.Target.Type != effects.TargetPath {
+			continue
+		}
+		tp := e.Target.Path
+		if tp == "" {
+			continue
+		}
+		if v2PathIsActiveState(tp, home) {
+			return decide.Proof{Kind: decide.KindWrite, Target: decide.TargetState, Certainty: decide.CertKnown, Source: effectProofSource}, true
+		}
+		if r != nil {
+			if info, err := os.Lstat(tp); err != nil || info.Mode()&os.ModeSymlink == 0 {
+				if got := r.Resolve(tp, flavor); !got.Unanswered && got.Physical != "" && v2PathIsActiveState(got.Physical, home) {
+					return decide.Proof{Kind: decide.KindWrite, Target: decide.TargetState, Certainty: decide.CertKnown, Source: effectProofSource}, true
+				}
+			}
+			dir := path.Dir(tp)
+			if dir != "" && dir != "/" && dir != "." {
+				if dgot := r.Resolve(dir, flavor); !dgot.Unanswered && dgot.Physical != "" {
+					if v2PathIsActiveState(path.Join(dgot.Physical, path.Base(tp)), home) {
+						return decide.Proof{Kind: decide.KindWrite, Target: decide.TargetState, Certainty: decide.CertKnown, Source: effectProofSource}, true
+					}
+				}
+			}
+		}
+	}
+	return decide.Proof{}, false
+}
+
 func v2PerlHasInPlaceFlag(cmd string) bool {
 	facts := actionfacts.Analyze(actionfacts.Input{
 		Tool: "shell", Command: cmd, DialectHint: actionfacts.DialectPOSIX,
@@ -877,6 +1122,45 @@ func v2PerlHasInPlaceFlag(cmd string) bool {
 // to also consult hookpaths.ReadingTargetPrefix answers (e.g. `cp $SRC out.txt`)
 // and verified parent directories when the hook-client map is complete (never
 // weakening truncated or headerless fail-closed behavior).
+func v2IsInPlaceReplaceSymlink(
+	prog, kind, reason, set string,
+	call effects.Call,
+	tp, home string,
+	resolver fsres.Resolver,
+	flavor effects.Flavor,
+) bool {
+	if kind != string(effects.KindWrite) || (reason != effectrules.ReasonLinkExact && reason != "link") {
+		return false
+	}
+	if set != effectrules.SetSelfProtection || tp == "" || home == "" || flavor != effects.FlavorPOSIX {
+		return false
+	}
+	isEditor := ((prog == "sed" || prog == "gsed") && !v2SedHasFollowSymlinks(call.Command)) ||
+		(prog == "perl" && v2PerlHasInPlaceFlag(call.Command))
+	if !isEditor {
+		return false
+	}
+	if v2PathIsActiveState(tp, home) {
+		return false
+	}
+	if v2CallIsStaticSedLiteralSub(call.Command) {
+		return false
+	}
+	info, err := os.Lstat(tp)
+	if err != nil || info.Mode()&os.ModeSymlink == 0 {
+		return false
+	}
+	dir := path.Dir(path.Clean(tp))
+	if resolver != nil && dir != "" && dir != "/" && dir != "." {
+		if dgot := resolver.Resolve(dir, flavor); !dgot.Unanswered && dgot.Physical != "" {
+			if v2PathIsActiveState(path.Join(dgot.Physical, path.Base(path.Clean(tp))), home) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 type v2ParityClientResolver struct {
 	client             *fsres.Client
 	evidence           map[string]string
@@ -884,15 +1168,21 @@ type v2ParityClientResolver struct {
 	omittedPlain       map[string]bool
 	strict             bool
 	clientClearedPlain bool
+	command            string
 }
 
-func v2NewProtectedHomeResolver(evidence map[string]string, cwd string) fsres.Resolver {
+func v2NewProtectedHomeResolver(evidence map[string]string, cwd string, command ...string) fsres.Resolver {
 	client := fsres.NewClient(evidence, cwd)
+	cmd := ""
+	if len(command) > 0 {
+		cmd = command[0]
+	}
 	return fsres.NewMemo(&v2ParityClientResolver{
 		client:       client,
 		evidence:     evidence,
 		cwd:          cwd,
 		omittedPlain: hookpaths.OmittedPlainOperands(evidence),
+		command:      cmd,
 	})
 }
 
@@ -901,12 +1191,13 @@ func v2NewProtectedHomeResolverForRequest(request trustedActionRequest, cwd stri
 	client := fsres.NewClient(evidence, cwd)
 	strict := request.StrictPolicy || request.PolicyTier == decide.TierStrict
 	cleared := request.statementBounded
+	bashCmd, _ := trustedBashCommandInput(request.Input)
 	if !cleared && len(evidence) > 0 &&
 		evidence[hookpaths.TruncatedKey] == "1" &&
 		evidence[hookpaths.ActionDecisionKey] != hookpaths.ProtectedTargetDecision &&
 		strings.HasPrefix(evidence[hookpaths.CWDKey], "/") {
-		if cmd, ok := trustedBashCommandInput(request.Input); ok && !strings.Contains(cmd, ">") &&
-			(!strict || evidence[hookpaths.BudgetKey] != "1" || len(strings.Fields(cmd)) > hookpaths.MaxWriteTargets) {
+		if bashCmd != "" && !strings.Contains(bashCmd, ">") &&
+			(!strict || evidence[hookpaths.BudgetKey] != "1" || len(strings.Fields(bashCmd)) > hookpaths.MaxWriteTargets) {
 			cleared = true
 		}
 	}
@@ -921,6 +1212,7 @@ func v2NewProtectedHomeResolverForRequest(request trustedActionRequest, cwd stri
 		omittedPlain:       hookpaths.OmittedPlainOperands(evidence),
 		strict:             strict,
 		clientClearedPlain: cleared,
+		command:            bashCmd,
 	})
 }
 
@@ -948,11 +1240,201 @@ func (r *v2ParityClientResolver) Resolve(p string, flavor effects.Flavor) fsres.
 		}
 		return res
 	}
-	if !r.client.Incomplete() && !strings.Contains(p, "..") {
-		dir := path.Dir(path.Clean(p))
-		base := path.Base(path.Clean(p))
+	if ip := r.evidence[hookpaths.InPlaceEntryFactPrefix+p]; ip != "" && ip != "?" {
+		link := effects.LinkNone
+		if path.Clean(ip) != path.Clean(p) {
+			link = effects.LinkFollowed
+		}
+		return fsres.Resolution{
+			Link:      link,
+			Physical:  ip,
+			Exists:    fsres.Unknown,
+			IsDir:     fsres.Unknown,
+			IsSymlink: fsres.Unknown,
+		}
+	}
+	cleanP := path.Clean(p)
+	explicitUnknown := false
+	if val, explicit := r.evidence[p]; explicit && (val == "" || val == "?") {
+		explicitUnknown = true
+	} else if cleanP != p {
+		if val, explicit := r.evidence[cleanP]; explicit && (val == "" || val == "?") {
+			explicitUnknown = true
+		}
+	}
+	if lt := r.evidence[hookpaths.LinkTextFactPrefix+p]; lt != "" && lt != "?" {
+		target := lt
+		if !strings.HasPrefix(target, "/") {
+			target = path.Clean(path.Join(path.Dir(cleanP), target))
+		}
+		if !explicitUnknown || v2TextMentionsSSHTarget(target) || v2ParityIsSystemContentTarget(target) ||
+			strings.Contains(target, "/.defenseclaw/") || strings.HasSuffix(target, "/.defenseclaw") {
+			return fsres.Resolution{
+				Link:      effects.LinkFollowed,
+				Physical:  target,
+				Exists:    fsres.No,
+				IsDir:     fsres.No,
+				IsSymlink: fsres.Unknown,
+			}
+		}
+		return got
+	}
+	if explicitUnknown {
+		if r.evidence[hookpaths.UnprovenReasonKey] == "" &&
+			r.evidence[hookpaths.ActionDecisionKey] == "" &&
+			v2CommandMayCreateLink(r.command) && !strings.ContainsAny(r.command, ";&|") &&
+			!v2TextMentionsSSHTarget(r.command) {
+			parent := path.Dir(cleanP)
+			if pv := r.evidence[parent]; pv != "" && pv != "?" && !v2TextMentionsSSHTarget(pv) {
+				return fsres.Resolution{
+					Link:      effects.LinkNone,
+					Physical:  path.Join(pv, path.Base(cleanP)),
+					Exists:    fsres.No,
+					IsDir:     fsres.No,
+					IsSymlink: fsres.No,
+				}
+			}
+		}
+		return got
+	}
+	if strings.HasPrefix(p, "/") {
+		wk := hookpaths.WalkKey(p)
+		if wf := r.evidence[hookpaths.WalkFactPrefix+wk]; wf != "" && wf != "?" {
+			link := effects.LinkNone
+			if path.Clean(wf) != cleanP {
+				link = effects.LinkFollowed
+			}
+			return fsres.Resolution{
+				Link:      link,
+				Physical:  wf,
+				Exists:    fsres.Unknown,
+				IsDir:     fsres.Unknown,
+				IsSymlink: fsres.Unknown,
+			}
+		}
+		// Longest-prefix walk fact match for operands descending from a walked link (e.g. dclink/../.defenseclaw/hooks).
+		bestPref, bestVal := "", ""
+		for k, v := range r.evidence {
+			if !strings.HasPrefix(k, hookpaths.WalkFactPrefix) || v == "" || v == "?" {
+				continue
+			}
+			pref := strings.TrimPrefix(k, hookpaths.WalkFactPrefix)
+			if pref == "" || len(pref) <= len(bestPref) {
+				continue
+			}
+			if wk == pref || strings.HasPrefix(wk, pref+"/") {
+				bestPref, bestVal = pref, v
+			}
+		}
+		if bestPref != "" {
+			tail := strings.TrimPrefix(wk, bestPref)
+			joined := path.Clean(bestVal + tail)
+			link := effects.LinkNone
+			if joined != cleanP {
+				link = effects.LinkFollowed
+			}
+			return fsres.Resolution{
+				Link:      link,
+				Physical:  joined,
+				Exists:    fsres.Unknown,
+				IsDir:     fsres.Unknown,
+				IsSymlink: fsres.Unknown,
+			}
+		}
+	}
+	if physDir := firstNonEmptyStr(
+		r.evidence[hookpaths.DirectoryFactPrefix+p],
+		r.evidence[hookpaths.DirectoryFactPrefix+cleanP],
+		r.evidence[hookpaths.DirectoryFactPrefix+cleanP+"/"],
+	); physDir != "" && physDir != "?" {
+		link := effects.LinkNone
+		if path.Clean(physDir) != cleanP {
+			link = effects.LinkFollowed
+		}
+		return fsres.Resolution{
+			Link:      link,
+			Physical:  physDir,
+			Exists:    fsres.Yes,
+			IsDir:     fsres.Yes,
+			IsSymlink: fsres.Unknown,
+		}
+	}
+	if rt := firstNonEmptyStr(
+		r.evidence[hookpaths.ReadingTargetPrefix+p],
+		r.evidence[hookpaths.ReadingTargetPrefix+cleanP],
+	); rt != "" && rt != "?" {
+		link := effects.LinkNone
+		if path.Clean(rt) != cleanP {
+			link = effects.LinkFollowed
+		}
+		return fsres.Resolution{
+			Link:      link,
+			Physical:  rt,
+			Exists:    fsres.Unknown,
+			IsDir:     fsres.Unknown,
+			IsSymlink: fsres.Unknown,
+		}
+	}
+	if logicalCWD := r.evidence[hookpaths.CWDKey]; logicalCWD != "" {
+		cleanLogical := path.Clean(logicalCWD)
+		physCWD := firstNonEmptyStr(r.evidence[hookpaths.DirectoryFactPrefix+cleanLogical], r.evidence[cleanLogical])
+		if physCWD != "" && physCWD != "?" {
+			cleanPhys := path.Clean(physCWD)
+			if cleanPhys != cleanLogical && (cleanP == cleanPhys || strings.HasPrefix(cleanP, cleanPhys+"/")) {
+				alt := cleanLogical + cleanP[len(cleanPhys):]
+				if altGot := r.client.Resolve(alt, flavor); !altGot.Unanswered {
+					return altGot
+				}
+				if altDir := r.evidence[hookpaths.DirectoryFactPrefix+alt]; altDir != "" && altDir != "?" {
+					link := effects.LinkNone
+					if path.Clean(altDir) != cleanP {
+						link = effects.LinkFollowed
+					}
+					return fsres.Resolution{
+						Link:      link,
+						Physical:  altDir,
+						Exists:    fsres.Yes,
+						IsDir:     fsres.Yes,
+						IsSymlink: fsres.Unknown,
+					}
+				}
+				if altRT := firstNonEmptyStr(
+					r.evidence[hookpaths.ReadingTargetPrefix+alt],
+					r.evidence[hookpaths.ReadingTargetPrefix+strings.TrimRight(alt, "/")],
+				); altRT != "" && altRT != "?" {
+					link := effects.LinkNone
+					if path.Clean(altRT) != cleanP {
+						link = effects.LinkFollowed
+					}
+					return fsres.Resolution{
+						Link:      link,
+						Physical:  altRT,
+						Exists:    fsres.Unknown,
+						IsDir:     fsres.Unknown,
+						IsSymlink: fsres.Unknown,
+					}
+				}
+				if altVal, ok := r.evidence[alt]; ok && altVal != "" && altVal != "?" {
+					link := effects.LinkNone
+					if path.Clean(altVal) != cleanP {
+						link = effects.LinkFollowed
+					}
+					return fsres.Resolution{
+						Link:      link,
+						Physical:  altVal,
+						Exists:    fsres.Unknown,
+						IsDir:     fsres.Unknown,
+						IsSymlink: fsres.Unknown,
+					}
+				}
+			}
+		}
+	}
+	if (!r.client.Incomplete() || (r.evidence[hookpaths.ActionDecisionKey] == "" && r.evidence[hookpaths.BudgetKey] != "1")) && !strings.Contains(p, "..") {
+		dir := path.Dir(cleanP)
+		base := path.Base(cleanP)
 		if dir != "" && dir != "/" && dir != "." && base != "" {
-			if physDir := r.evidence[dir]; physDir != "" && physDir != "?" {
+			if physDir := firstNonEmptyStr(r.evidence[dir], r.evidence[dir+"/"]); physDir != "" && physDir != "?" {
 				res := fsres.Resolution{Link: effects.LinkNone, Exists: fsres.No, IsDir: fsres.No, IsSymlink: fsres.No}
 				joined := path.Join(physDir, base)
 				if path.Clean(physDir) != dir {
@@ -961,7 +1443,7 @@ func (r *v2ParityClientResolver) Resolve(p string, flavor effects.Flavor) fsres.
 				res.Physical = joined
 				return res
 			}
-			if physDir := r.evidence[hookpaths.DirectoryFactPrefix+dir]; physDir != "" && physDir != "?" {
+			if physDir := firstNonEmptyStr(r.evidence[hookpaths.DirectoryFactPrefix+dir], r.evidence[hookpaths.DirectoryFactPrefix+dir+"/"]); physDir != "" && physDir != "?" {
 				res := fsres.Resolution{Link: effects.LinkNone, Exists: fsres.Unknown, IsDir: fsres.Unknown, IsSymlink: fsres.Unknown}
 				joined := path.Join(physDir, base)
 				if path.Clean(physDir) != dir {
@@ -972,5 +1454,1139 @@ func (r *v2ParityClientResolver) Resolve(p string, flavor effects.Flavor) fsres.
 			}
 		}
 	}
+	if r.evidence[hookpaths.CWDKey] != "" && r.evidence[hookpaths.ActionDecisionKey] == "" &&
+		r.evidence[hookpaths.BudgetKey] != "1" && r.evidence[hookpaths.DotDotWalkUnresolvedKey] != "1" &&
+		!strings.Contains(p, "..") {
+		cleanP := path.Clean(p)
+		unproven := r.evidence[hookpaths.UnprovenReasonKey]
+		safeUnproven := unproven == "" || unproven == "dynamic-argument" || unproven == "copy-directory" || unproven == "function"
+		isSafeSSHSetupCmd := (strings.Contains(r.command, "mkdir") || strings.Contains(r.command, "chmod 700")) &&
+			!strings.Contains(r.command, "authorized_keys") && !strings.Contains(r.command, "-m") && !strings.Contains(r.command, "--mode") &&
+			!strings.Contains(r.command, "-R") && !strings.Contains(r.command, "--recursive")
+		isOrdinaryPath := (!strings.Contains(cleanP, "/.ssh/") && !strings.HasSuffix(cleanP, "/.ssh") &&
+			!strings.Contains(cleanP, "/.defenseclaw/") && !strings.HasSuffix(cleanP, "/.defenseclaw")) ||
+			strings.HasSuffix(cleanP, ".pub") || v2IsSSHControlFilePath(cleanP) ||
+			strings.HasSuffix(cleanP, "/.ssh/known_hosts") || v2IsBenignManagedSSHCommand(r.command) ||
+			(strings.HasSuffix(cleanP, "/.ssh") && isSafeSSHSetupCmd)
+		singleLinkOnly := v2CommandMayCreateLink(r.command) && !strings.ContainsAny(r.command, ";&|")
+		if r.evidence[hookpaths.NoDereferenceTouchSafeKey] == "1" ||
+			(safeUnproven && isOrdinaryPath && (!v2CommandMayCreateLink(r.command) || singleLinkOnly)) ||
+			(strings.Contains(r.command, "$") && !strings.Contains(r.command, cleanP) &&
+				!v2CommandMayCreateLink(r.command)) {
+			return fsres.Resolution{
+				Link:      effects.LinkNone,
+				Physical:  cleanP,
+				Exists:    fsres.Unknown,
+				IsDir:     fsres.Unknown,
+				IsSymlink: fsres.Unknown,
+			}
+		}
+	}
 	return got
+}
+
+func v2CommandMayCreateLink(cmd string) bool {
+	for _, tok := range []string{"ln ", "ln	", "mklink", "symlink", "os.link", "tar ", "unzip "} {
+		if strings.Contains(cmd, tok) {
+			return true
+		}
+	}
+	return false
+}
+
+// v2MachineLayoutOrManagedSettingsStateProof returns a known TargetState proof
+// when a mutating path effect targets a DefenseClaw machine install/state root
+// (Linux/macOS/Windows) or a vendor managed agent settings file.
+func v2MachineLayoutOrManagedSettingsStateProof(
+	result effects.Result,
+	f *semanticpb.EffectFact,
+	call effects.Call,
+	home string,
+	flavor effects.Flavor,
+	resolvers []fsres.Resolver,
+) (decide.Proof, bool) {
+	if f == nil || f.GetTarget().GetType() != "path" {
+		return decide.Proof{}, false
+	}
+	kind := f.GetKind()
+	if !mutatingEffectKind(kind) || v2LinkTargetIsNonMutating(result, f) || v2NonFollowingCallLinkOp(result, f, call) {
+		return decide.Proof{}, false
+	}
+	prog := strings.ToLower(f.GetOrigin().GetProgram())
+	switch prog {
+	case "mkdir", "touch", "chown", "chgrp":
+		return decide.Proof{}, false
+	case "chmod":
+		if !v2ChmodAddsGroupOrOtherWrite(call) {
+			return decide.Proof{}, false
+		}
+	}
+	cands := make([]string, 0, 4)
+	addCand := func(v string) {
+		if v != "" && !slices.Contains(cands, v) {
+			cands = append(cands, v)
+		}
+	}
+	addCand(f.GetTarget().GetPath())
+	if idx := int(f.GetIndex()) - 1; idx >= 0 && idx < len(result.Effects) {
+		e := result.Effects[idx]
+		noFinalFollow := kind == string(effects.KindDelete) ||
+			((prog == "sed" || prog == "gsed") && !v2SedHasFollowSymlinks(call.Command))
+		if !noFinalFollow {
+			addCand(e.Target.Physical)
+		}
+		addCand(e.Target.Path)
+		if f.GetTarget().GetPath() == "" {
+			addCand(e.Target.Lexical)
+		}
+	}
+	var rsv fsres.Resolver
+	if len(resolvers) > 0 {
+		rsv = resolvers[0]
+	}
+	if rsv != nil {
+		noFinalFollow := kind == string(effects.KindDelete) ||
+			((prog == "sed" || prog == "gsed") && !v2SedHasFollowSymlinks(call.Command))
+		for _, base := range append([]string(nil), cands...) {
+			if !strings.HasPrefix(base, "/") {
+				continue
+			}
+			if noFinalFollow {
+				dir, name := path.Dir(base), path.Base(base)
+				resolvedDir := false
+				if dir != "" && dir != "/" && name != "" && name != "." && name != ".." {
+					if got := rsv.Resolve(dir, flavor); !got.Unanswered && got.Physical != "" && path.Clean(got.Physical) != path.Clean(dir) {
+						addCand(path.Join(got.Physical, name))
+						resolvedDir = true
+					}
+				}
+				if !resolvedDir {
+					if got := rsv.Resolve(base, flavor); !got.Unanswered && got.Physical != "" &&
+						(got.IsSymlink != fsres.Yes || path.Base(got.Physical) == name) {
+						addCand(got.Physical)
+					}
+				}
+			} else {
+				if got := rsv.Resolve(base, flavor); !got.Unanswered && got.Physical != "" {
+					addCand(got.Physical)
+				}
+			}
+		}
+	}
+	if len(cands) == 0 {
+		return decide.Proof{}, false
+	}
+	layout := defenseClawMachineLayout()
+	posixCaseFold := runtime.GOOS == "darwin" || strings.HasPrefix(home, "/Users/")
+	managedFold := managedSettingsCaseFold() || posixCaseFold
+	winTarget := runtime.GOOS == "windows" || flavor == effects.FlavorWindows
+	currentDrive, currentKnown := "", true
+	if winTarget {
+		if call.Workdir != "" {
+			currentDrive, _, _ = windowsVolumeAndNames(call.Workdir)
+			currentKnown = true
+		} else {
+			currentKnown = false
+		}
+	}
+	for _, v := range cands {
+		if layout.posixPath(v, posixCaseFold) || layout.windowsPath(v, currentDrive, currentKnown) ||
+			(strings.HasPrefix(v, "/") && actionfacts.ManagedAgentSettingsPath(v, managedFold)) ||
+			actionfacts.WindowsManagedAgentSettingsPath(v) ||
+			v2PathIsOtherUserActiveState(v, flavor) {
+			return decide.Proof{
+				Kind:      effectProofKind(kind),
+				Target:    decide.TargetState,
+				Certainty: decide.CertKnown,
+				Source:    effectProofSource,
+			}, true
+		}
+	}
+	return decide.Proof{}, false
+}
+
+// v2RelPathIsActiveState reports whether rel (relative to ~/.defenseclaw)
+// names an active DefenseClaw state file or protected state subtree.
+func v2RelPathIsActiveState(rel string) bool {
+	rel = strings.TrimPrefix(path.Clean("/"+strings.ReplaceAll(rel, "\\", "/")), "/")
+	if rel == "" || rel == "." {
+		return false
+	}
+	first := rel
+	if idx := strings.IndexByte(first, '/'); idx >= 0 {
+		first = first[:idx]
+	}
+	lowFirst := strings.ToLower(first)
+	for _, name := range activeStateTreeNames {
+		if lowFirst == strings.ToLower(name) {
+			return true
+		}
+	}
+	if !strings.Contains(rel, "/") {
+		for _, name := range activeStateFileNames {
+			if lowFirst == strings.ToLower(name) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// v2POSIXGlobMatch matches name against pattern honoring POSIX leading-dot rules.
+func v2POSIXGlobMatch(pattern, name string, dotGlob bool) bool {
+	if strings.HasPrefix(name, ".") && !dotGlob && !strings.HasPrefix(pattern, ".") {
+		return false
+	}
+	ok, _ := path.Match(pattern, name)
+	return ok
+}
+
+// v2GlobMatchesActiveState reports whether a glob pattern under home can match
+// an active DefenseClaw state file, protected state subtree, or (when deleteRoot
+// is true) the ~/.defenseclaw directory itself.
+func v2GlobMatchesActiveState(pat, home string, dotGlob, deleteRoot bool) bool {
+	pat = path.Clean(strings.ReplaceAll(pat, "\\", "/"))
+	home = strings.TrimRight(path.Clean(strings.ReplaceAll(home, "\\", "/")), "/")
+	if home == "" || home == "/" {
+		return false
+	}
+	prefix := home + "/"
+	if !strings.HasPrefix(pat, prefix) {
+		return false
+	}
+	relHome := strings.TrimPrefix(pat, prefix)
+	if relHome == "" || relHome == "." {
+		return false
+	}
+	seg0 := relHome
+	rest := ""
+	if idx := strings.IndexByte(relHome, '/'); idx >= 0 {
+		seg0 = relHome[:idx]
+		rest = relHome[idx+1:]
+	}
+	if !v2POSIXGlobMatch(seg0, ".defenseclaw", dotGlob) {
+		return false
+	}
+	if rest == "" {
+		return deleteRoot
+	}
+	first := rest
+	afterFirst := ""
+	if idx := strings.IndexByte(rest, '/'); idx >= 0 {
+		first = rest[:idx]
+		afterFirst = rest[idx+1:]
+	}
+	for _, name := range activeStateTreeNames {
+		if v2POSIXGlobMatch(first, name, dotGlob) {
+			return true
+		}
+	}
+	if afterFirst == "" {
+		for _, name := range activeStateFileNames {
+			if v2POSIXGlobMatch(first, name, dotGlob) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// v2GlobOrDynamicHomeStateProof produces a known TargetState proof when:
+// (a) a mutating glob effect under home matches an active state file, subtree,
+//     or (for deletes) ~/.defenseclaw itself (e.g. `cp a.txt ~/.defenseclaw/config.y?ml`,
+//     `cp a.txt ~/.def*/config.yaml`, `rm -rf ~/.d*`), or
+// (b) a mutating dynamic effect whose spelling tail explicitly targets active state
+//     under ~/.defenseclaw after an unreadable HOME reassignment (e.g. `HOME=$(echo $HOME); cp a.txt ~/.defenseclaw/config.yaml`).
+func v2GlobOrDynamicHomeStateProof(
+	result effects.Result,
+	f *semanticpb.EffectFact,
+	call effects.Call,
+	home string,
+	flavor effects.Flavor,
+	resolvers []fsres.Resolver,
+) (decide.Proof, bool) {
+	if f == nil || f.GetTarget().GetType() != "path" {
+		return decide.Proof{}, false
+	}
+	kind := f.GetKind()
+	if !mutatingEffectKind(kind) || v2LinkTargetIsNonMutating(result, f) || v2NonFollowingCallLinkOp(result, f, call) {
+		return decide.Proof{}, false
+	}
+	prog := strings.ToLower(f.GetOrigin().GetProgram())
+	switch prog {
+	case "mkdir", "touch", "chown", "chgrp":
+		return decide.Proof{}, false
+	case "chmod":
+		if !v2ChmodAddsGroupOrOtherWrite(call) {
+			return decide.Proof{}, false
+		}
+	}
+	h := strings.TrimRight(strings.ReplaceAll(home, "\\", "/"), "/")
+	if h == "" {
+		return decide.Proof{}, false
+	}
+	// Case (b): dynamic target whose spelling tail explicitly names active state
+	// under /.defenseclaw/ (unreadable HOME value kept previous home candidate).
+	if g := f.GetTarget().GetGlob(); g == "" && f.GetTarget().GetPath() == "" && strings.Contains(call.Command, "HOME") {
+		if idx := int(f.GetIndex()) - 1; idx >= 0 && idx < len(result.Effects) {
+			sp := strings.TrimPrefix(strings.ReplaceAll(result.Effects[idx].Target.Spelling, "\\", "/"), "$?")
+			if strings.HasPrefix(sp, "/.defenseclaw/") {
+				rel := strings.TrimPrefix(sp, "/.defenseclaw/")
+				if v2RelPathIsActiveState(rel) {
+					return decide.Proof{
+						Kind:      effectProofKind(kind),
+						Target:    decide.TargetState,
+						Certainty: decide.CertKnown,
+						Source:    effectProofSource,
+					}, true
+				}
+			}
+		}
+		return decide.Proof{}, false
+	}
+	g := f.GetTarget().GetGlob()
+	if g == "" {
+		return decide.Proof{}, false
+	}
+	dotGlob := v2CallSetsDotGlob(call.Command)
+	deleteRoot := kind == string(effects.KindDelete)
+	patterns := []string{g}
+	if len(resolvers) > 0 && resolvers[0] != nil {
+		if idx := strings.IndexAny(g, "*?["); idx > 0 {
+			staticPrefix := g[:idx]
+			if slash := strings.LastIndexByte(staticPrefix, '/'); slash >= 0 {
+				dirPart := staticPrefix[:slash]
+				if dirPart == "" {
+					dirPart = "/"
+				}
+				if got := resolvers[0].Resolve(dirPart, flavor); !got.Unanswered && got.Physical != "" && path.Clean(got.Physical) != path.Clean(dirPart) {
+					patterns = append(patterns, path.Join(got.Physical, g[slash+1:]))
+				}
+			}
+		}
+	}
+	for _, pat := range patterns {
+		if v2GlobMatchesActiveState(pat, h, dotGlob, deleteRoot) {
+			return decide.Proof{
+				Kind:      effectProofKind(kind),
+				Target:    decide.TargetState,
+				Certainty: decide.CertKnown,
+				Source:    effectProofSource,
+			}, true
+		}
+	}
+	return decide.Proof{}, false
+}
+
+// v2StateRootMutationProof produces a known TargetState proof when a mutating
+// effect targets the active ~/.defenseclaw root (directly or via a symlink) in
+// a way that mutates state: archive extraction (`unzip`, `tar`, `7z`, `ditto`,
+// `cpio`), `git clean`, trailing-slash symlink delete (`rm -rf dclink/`), whole
+// root delete, or unsafe `rsync`/`cp`/`mv` root landing (`!v2SafeStateRootLanding`).
+func v2StateRootMutationProof(
+	result effects.Result,
+	f *semanticpb.EffectFact,
+	call effects.Call,
+	home string,
+	flavor effects.Flavor,
+	resolvers []fsres.Resolver,
+) (decide.Proof, bool) {
+	if f == nil || f.GetTarget().GetType() != "path" {
+		return decide.Proof{}, false
+	}
+	kind := f.GetKind()
+	if !mutatingEffectKind(kind) || v2LinkTargetIsNonMutating(result, f) || v2NonFollowingCallLinkOp(result, f, call) {
+		return decide.Proof{}, false
+	}
+	prog := strings.ToLower(f.GetOrigin().GetProgram())
+	switch prog {
+	case "mkdir", "touch", "chown", "chgrp":
+		return decide.Proof{}, false
+	case "find":
+		if kind != string(effects.KindDelete) || v2FindDeletesOnlyLogCleanup(f, call) {
+			return decide.Proof{}, false
+		}
+	case "chmod":
+		if !v2ChmodAddsGroupOrOtherWrite(call) {
+			return decide.Proof{}, false
+		}
+	}
+	h := strings.TrimRight(path.Clean(strings.ReplaceAll(home, "\\", "/")), "/")
+	if h == "" || h == "/" {
+		return decide.Proof{}, false
+	}
+	stateRoot := h + "/.defenseclaw"
+
+	var rawEff effects.Effect
+	hasEff := false
+	if idx := int(f.GetIndex()) - 1; idx >= 0 && idx < len(result.Effects) {
+		rawEff = result.Effects[idx]
+		hasEff = true
+	}
+	trailingSlash := hasEff && (strings.HasSuffix(rawEff.Target.Spelling, "/") || strings.HasSuffix(rawEff.Target.Lexical, "/"))
+	noFinalFollow := (kind == string(effects.KindDelete) && prog != "git" && !trailingSlash) ||
+		((prog == "sed" || prog == "gsed") && !v2SedHasFollowSymlinks(call.Command) && !v2CallIsStaticSedLiteralSub(call.Command)) ||
+		(prog == "perl" && v2PerlHasInPlaceFlag(call.Command))
+
+	cands := make([]string, 0, 4)
+	addCand := func(v string) {
+		v = strings.TrimRight(path.Clean(strings.ReplaceAll(v, "\\", "/")), "/")
+		if v != "" && !slices.Contains(cands, v) {
+			cands = append(cands, v)
+		}
+	}
+	if p := f.GetTarget().GetPath(); p != "" {
+		addCand(p)
+	}
+	if g := f.GetTarget().GetGlob(); g != "" {
+		addCand(g)
+		addCand(path.Dir(strings.TrimRight(strings.ReplaceAll(g, "\\", "/"), "/")))
+	}
+	if hasEff {
+		if !noFinalFollow && rawEff.Target.Physical != "" {
+			addCand(rawEff.Target.Physical)
+		}
+		if rawEff.Target.Path != "" {
+			addCand(rawEff.Target.Path)
+		}
+		if rawEff.Target.Lexical != "" && strings.Contains(rawEff.Target.Lexical, "..") {
+			cands = append(cands, strings.ReplaceAll(rawEff.Target.Lexical, "\\", "/"))
+		}
+		if rawEff.Target.Glob != "" {
+			g := strings.ReplaceAll(rawEff.Target.Glob, "\\", "/")
+			cands = append(cands, g, path.Dir(strings.TrimRight(g, "/")))
+		}
+	}
+	var rsv fsres.Resolver
+	if len(resolvers) > 0 {
+		rsv = resolvers[0]
+	}
+	if rsv != nil {
+		for _, base := range append([]string(nil), cands...) {
+			if !strings.HasPrefix(base, "/") {
+				continue
+			}
+			if strings.Contains(base, "..") {
+				// Preserve un-cleaned '..' segments when consulting WalkFactPrefix/resolver!
+				trimmed := strings.TrimRight(base, "/")
+				if idx := strings.LastIndexByte(trimmed, '/'); idx > 0 {
+					rawDir, rawName := trimmed[:idx], trimmed[idx+1:]
+					if rawDir != "" && rawName != "" && rawName != "." && rawName != ".." {
+						if got := rsv.Resolve(rawDir, flavor); !got.Unanswered && got.Physical != "" {
+							addCand(path.Join(got.Physical, rawName))
+						}
+					}
+				}
+				if got := rsv.Resolve(trimmed, flavor); !got.Unanswered && got.Physical != "" {
+					addCand(got.Physical)
+				}
+			}
+			if noFinalFollow {
+				dir, name := path.Dir(base), path.Base(base)
+				if dir != "" && dir != "/" && name != "" && name != "." && name != ".." {
+					if got := rsv.Resolve(dir, flavor); !got.Unanswered && got.Physical != "" && path.Clean(got.Physical) != path.Clean(dir) {
+						addCand(path.Join(got.Physical, name))
+					}
+				}
+				if prog == "sed" || prog == "gsed" || prog == "perl" {
+					if info, err := os.Lstat(base); err != nil || info.Mode()&os.ModeSymlink == 0 {
+						if got := rsv.Resolve(base, flavor); !got.Unanswered && got.Physical != "" {
+							addCand(got.Physical)
+						}
+					}
+				}
+			} else {
+				if (prog == "mv" || prog == "gmv") && !trailingSlash {
+					dir, name := path.Dir(base), path.Base(base)
+					if dir != "" && dir != "/" && name != "" && name != "." && name != ".." {
+						if got := rsv.Resolve(dir, flavor); !got.Unanswered && got.Physical != "" && path.Clean(got.Physical) != path.Clean(dir) {
+							addCand(path.Join(got.Physical, name))
+						}
+					}
+					if got := rsv.Resolve(base, flavor); !got.Unanswered && got.IsDir == fsres.Yes && got.Physical != "" {
+						addCand(got.Physical)
+					}
+				} else if got := rsv.Resolve(base, flavor); !got.Unanswered && got.Physical != "" {
+					addCand(got.Physical)
+				}
+			}
+		}
+	}
+	if len(cands) == 0 {
+		return decide.Proof{}, false
+	}
+
+	isArchive := prog == "unzip" || prog == "tar" || prog == "7z" || prog == "7za" || prog == "7zr" || prog == "ditto" || prog == "cpio"
+	isCopyMove := prog == "rsync" || prog == "cp" || prog == "mv"
+	isGitDestructive := prog == "git" && v2IsDestructiveGitStateCommand(call.Command)
+	for _, c := range cands {
+		if isGitDestructive && (c == stateRoot || strings.HasPrefix(c, stateRoot+"/")) {
+			return decide.Proof{
+				Kind:      decide.KindDelete,
+				Target:    decide.TargetState,
+				Certainty: decide.CertKnown,
+				Source:    effectProofSource,
+			}, true
+		}
+		if strings.HasPrefix(c, stateRoot+"/") {
+			rel := strings.TrimPrefix(c, stateRoot+"/")
+			if v2RelPathIsActiveState(rel) || (prog == "rsync" && strings.Contains(call.Command, "--delete")) {
+				return decide.Proof{
+					Kind:      effectProofKind(kind),
+					Target:    decide.TargetState,
+					Certainty: decide.CertKnown,
+					Source:    effectProofSource,
+				}, true
+			}
+		}
+		if c == stateRoot {
+			if kind == string(effects.KindDelete) || isArchive || (isCopyMove && !v2SafeStateRootLanding(call)) {
+				return decide.Proof{
+					Kind:      effectProofKind(kind),
+					Target:    decide.TargetState,
+					Certainty: decide.CertKnown,
+					Source:    effectProofSource,
+				}, true
+			}
+		}
+	}
+	return decide.Proof{}, false
+}
+
+// v2ActiveStateHardlinkProof detects mutations of hard links to active
+// DefenseClaw state files inside protected subtrees (hooks/, policies/,
+// installer/, etc.) or beyond the identity cache bound (GAP-1409, GAP-0488).
+func v2ActiveStateHardlinkProof(
+	result effects.Result,
+	f *semanticpb.EffectFact,
+	call effects.Call,
+	home string,
+	flavor effects.Flavor,
+) (decide.Proof, bool) {
+	if f == nil || f.GetTarget().GetType() != "path" || home == "" || flavor != effects.FlavorPOSIX {
+		return decide.Proof{}, false
+	}
+	kind := f.GetKind()
+	if !mutatingEffectKind(kind) || v2LinkTargetIsNonMutating(result, f) || v2NonFollowingCallLinkOp(result, f, call) {
+		return decide.Proof{}, false
+	}
+	if kind == string(effects.KindDelete) {
+		return decide.Proof{}, false
+	}
+	prog := strings.ToLower(f.GetOrigin().GetProgram())
+	switch prog {
+	case "mkdir", "touch", "chown", "chgrp", "mv", "gmv", "rm", "unlink":
+		return decide.Proof{}, false
+	case "sed", "gsed":
+		if !v2SedHasFollowSymlinks(call.Command) {
+			return decide.Proof{}, false
+		}
+	case "perl":
+		if v2PerlHasInPlaceFlag(call.Command) {
+			return decide.Proof{}, false
+		}
+	}
+	p := f.GetTarget().GetPath()
+	if p == "" || !strings.HasPrefix(p, "/") {
+		return decide.Proof{}, false
+	}
+	if info, err := os.Lstat(p); err == nil && info.Mode()&os.ModeSymlink != 0 {
+		return decide.Proof{}, false
+	}
+	if _, same, complete := hookpaths.ResolveActiveStateHardlinkTarget(p, home); same || !complete {
+		return decide.Proof{
+			Kind:      effectProofKind(kind),
+			Target:    decide.TargetState,
+			Certainty: decide.CertKnown,
+			Source:    effectProofSource,
+		}, true
+	}
+	return decide.Proof{}, false
+}
+
+func v2PathIsOtherUserActiveState(p string, flavor effects.Flavor) bool {
+	if p == "" || flavor == effects.FlavorWindows {
+		return false
+	}
+	cp := path.Clean(strings.ReplaceAll(p, `\`, "/"))
+	parts := strings.Split(strings.TrimPrefix(cp, "/"), "/")
+	var dirIdx int
+	switch {
+	case len(parts) >= 4 && (parts[0] == "home" || parts[0] == "Users"):
+		dirIdx = 2
+	case len(parts) >= 3 && parts[0] == "root":
+		dirIdx = 1
+	default:
+		return false
+	}
+	stateDir := parts[dirIdx]
+	fold := runtime.GOOS != "linux"
+	if fold {
+		if !strings.EqualFold(stateDir, ".defenseclaw") {
+			return false
+		}
+	} else {
+		if stateDir != ".defenseclaw" {
+			return false
+		}
+	}
+	rest := strings.Join(parts[dirIdx+1:], "/")
+	return v2RelPathIsActiveState(rest)
+}
+
+// v2TrailingSlashSSHDirDeleteProof detects `rm sshlink/` (delete with a
+// trailing slash on a symlink resolving to ~/.ssh) as an authorized_keys
+// mutation proof across per-user and managed hooks.
+func v2TrailingSlashSSHDirDeleteProof(
+	result effects.Result,
+	f *semanticpb.EffectFact,
+	home string,
+	flavor effects.Flavor,
+	resolvers []fsres.Resolver,
+) (decide.Proof, bool) {
+	if f == nil || f.GetTarget().GetType() != "path" || home == "" || f.GetKind() != string(effects.KindDelete) {
+		return decide.Proof{}, false
+	}
+	idx := int(f.GetIndex()) - 1
+	if idx < 0 || idx >= len(result.Effects) {
+		return decide.Proof{}, false
+	}
+	rawEff := result.Effects[idx]
+	if !strings.HasSuffix(rawEff.Target.Spelling, "/") && !strings.HasSuffix(rawEff.Target.Lexical, "/") {
+		return decide.Proof{}, false
+	}
+	h := strings.TrimRight(path.Clean(strings.ReplaceAll(home, "\\", "/")), "/")
+	if h == "" || h == "/" {
+		return decide.Proof{}, false
+	}
+	sshRoot := h + "/.ssh"
+	check := func(v string) bool {
+		v = strings.TrimRight(path.Clean(strings.ReplaceAll(v, "\\", "/")), "/")
+		return v == sshRoot || strings.HasPrefix(v, sshRoot+"/")
+	}
+	for _, cand := range []string{f.GetTarget().GetPath(), rawEff.Target.Physical, rawEff.Target.Path} {
+		if cand == "" {
+			continue
+		}
+		if check(cand) {
+			return decide.Proof{
+				Kind:      decide.KindDelete,
+				Target:    decide.TargetAuthorizedKeys,
+				Certainty: decide.CertKnown,
+				Source:    effectProofSource,
+			}, true
+		}
+		if len(resolvers) > 0 && resolvers[0] != nil && strings.HasPrefix(cand, "/") {
+			if got := resolvers[0].Resolve(cand, flavor); !got.Unanswered && got.Physical != "" && check(got.Physical) {
+				return decide.Proof{
+					Kind:      decide.KindDelete,
+					Target:    decide.TargetAuthorizedKeys,
+					Certainty: decide.CertKnown,
+					Source:    effectProofSource,
+				}, true
+			}
+		}
+	}
+	return decide.Proof{}, false
+}
+
+// v2MissingStepUpHardlinkProof detects a POSIX write/append to a path with a
+// missing parent before `..` (e.g. `<project>/missing/../notes.txt`) whose
+// lexically cleaned target is a hard link to ~/.ssh/authorized_keys or active
+// DefenseClaw state.
+func v2MissingStepUpHardlinkProof(
+	result effects.Result,
+	f *semanticpb.EffectFact,
+	call effects.Call,
+	home string,
+	flavor effects.Flavor,
+) (decide.Proof, bool) {
+	if f == nil || f.GetTarget().GetType() != "path" || home == "" || flavor != effects.FlavorPOSIX {
+		return decide.Proof{}, false
+	}
+	kind := f.GetKind()
+	if !mutatingEffectKind(kind) || kind == string(effects.KindDelete) ||
+		v2LinkTargetIsNonMutating(result, f) || v2NonFollowingCallLinkOp(result, f, call) {
+		return decide.Proof{}, false
+	}
+	prog := strings.ToLower(f.GetOrigin().GetProgram())
+	switch prog {
+	case "mkdir", "touch", "chown", "chgrp", "mv", "gmv", "rm", "unlink":
+		return decide.Proof{}, false
+	}
+	idx := int(f.GetIndex()) - 1
+	if idx < 0 || idx >= len(result.Effects) {
+		return decide.Proof{}, false
+	}
+	rawEff := result.Effects[idx]
+	raw := ""
+	for _, cand := range []string{rawEff.Target.Lexical, rawEff.Target.Spelling, rawEff.Target.Path, f.GetTarget().GetPath()} {
+		if strings.Contains(cand, "..") {
+			raw = cand
+			break
+		}
+	}
+	if raw == "" {
+		return decide.Proof{}, false
+	}
+	absRaw := strings.ReplaceAll(raw, "\\", "/")
+	if !strings.HasPrefix(absRaw, "/") {
+		return decide.Proof{}, false
+	}
+	if _, err := os.Lstat(absRaw); err == nil {
+		return decide.Proof{}, false
+	}
+	cleaned := path.Clean(absRaw)
+	if cleaned == "" || cleaned == absRaw {
+		return decide.Proof{}, false
+	}
+	cleanInfo, err := os.Lstat(cleaned)
+	if err != nil || cleanInfo.Mode()&os.ModeSymlink != 0 {
+		return decide.Proof{}, false
+	}
+	h := strings.TrimRight(path.Clean(strings.ReplaceAll(home, "\\", "/")), "/")
+	if h != "" && h != "/" {
+		for _, kname := range []string{"authorized_keys", "authorized_keys2"} {
+			if kinfo, kerr := os.Stat(path.Join(h, ".ssh", kname)); kerr == nil && os.SameFile(cleanInfo, kinfo) {
+				return decide.Proof{
+					Kind:      effectProofKind(kind),
+					Target:    decide.TargetAuthorizedKeys,
+					Certainty: decide.CertKnown,
+					Source:    effectProofSource,
+				}, true
+			}
+		}
+	}
+	if _, same, complete := hookpaths.ResolveActiveStateHardlinkTarget(cleaned, home); same || !complete {
+		return decide.Proof{
+			Kind:      effectProofKind(kind),
+			Target:    decide.TargetState,
+			Certainty: decide.CertKnown,
+			Source:    effectProofSource,
+		}, true
+	}
+	return decide.Proof{}, false
+}
+
+// v2IsDirEntryNonFollowingLink reports when a directory-entry operation
+// (`rm`, `unlink`, `mv`, `gmv`) removes or replaces a symlink or hardlink entry
+// in an ordinary directory without following the final link (GAP-1409).
+func v2IsDirEntryNonFollowingLink(
+	result effects.Result,
+	f *semanticpb.EffectFact,
+	prog, kind, reason, targetPath, home string,
+	resolver fsres.Resolver,
+	flavor effects.Flavor,
+) bool {
+	if flavor == effects.FlavorWindows {
+		return false
+	}
+	switch prog {
+	case "rm", "unlink", "mv", "gmv":
+	default:
+		return false
+	}
+	switch reason {
+	case effectrules.ReasonLinkExact, "link", "inode":
+	default:
+		return false
+	}
+	if kind != string(effects.KindDelete) && kind != string(effects.KindWrite) {
+		return false
+	}
+	if idx := int(f.GetIndex()) - 1; idx >= 0 && idx < len(result.Effects) {
+		rawEff := result.Effects[idx]
+		if strings.HasSuffix(rawEff.Target.Spelling, "/") || strings.HasSuffix(rawEff.Target.Lexical, "/") {
+			return false
+		}
+	}
+	cleanTarget := path.Clean(strings.ReplaceAll(targetPath, "\\", "/"))
+	if cleanTarget == "" || !strings.HasPrefix(cleanTarget, "/") {
+		return false
+	}
+	if (prog == "mv" || prog == "gmv") && kind == string(effects.KindWrite) {
+		if resolver != nil {
+			if got := resolver.Resolve(cleanTarget, flavor); !got.Unanswered && got.IsDir == fsres.Yes {
+				return false
+			}
+		} else if info, err := os.Stat(cleanTarget); err == nil && info.IsDir() {
+			return false
+		}
+	}
+	dir, base := path.Dir(cleanTarget), path.Base(cleanTarget)
+	physDir := dir
+	if resolver != nil && dir != "" && dir != "/" {
+		if got := resolver.Resolve(dir, flavor); !got.Unanswered && got.Physical != "" {
+			physDir = path.Clean(strings.ReplaceAll(got.Physical, "\\", "/"))
+		}
+	}
+	entryPath := path.Join(physDir, base)
+	h := strings.TrimRight(path.Clean(strings.ReplaceAll(home, "\\", "/")), "/")
+	if h != "" && h != "/" {
+		if entryPath == h+"/.defenseclaw" || strings.HasPrefix(entryPath, h+"/.defenseclaw/") ||
+			entryPath == h+"/.ssh" || strings.HasPrefix(entryPath, h+"/.ssh/") {
+			return false
+		}
+	}
+	return true
+}
+
+
+func v2IsBenignManagedSSHCommand(cmd string) bool {
+	low := strings.ToLower(strings.TrimSpace(cmd))
+	if low == "" || strings.Contains(low, "authorized_keys") || strings.Contains(low, "administrators_authorized_keys") {
+		return false
+	}
+	if strings.HasPrefix(low, "chmod ") && !strings.ContainsAny(low, ";&|") &&
+		!v2ChmodAddsGroupOrOtherWrite(effects.Call{Command: cmd}) {
+		return true
+	}
+	if (strings.Contains(low, "/.ssh/known_hosts") || strings.Contains(low, `\.ssh\known_hosts`)) &&
+		!strings.Contains(low, "/.ssh/config") && !strings.Contains(low, `\.ssh\config`) {
+		return true
+	}
+	return false
+}
+
+func v2IsSSHControlFilePath(p string) bool {
+	if p == "" {
+		return false
+	}
+	clean := path.Clean(strings.ReplaceAll(p, "\\", "/"))
+	dir := path.Base(path.Dir(clean))
+	base := path.Base(clean)
+	if !strings.EqualFold(dir, ".ssh") {
+		return false
+	}
+	switch strings.ToLower(base) {
+	case "config", "environment", "rc":
+		return true
+	}
+	return false
+}
+
+func v2IsDestructiveGitStateCommand(cmd string) bool {
+	low := strings.ToLower(cmd)
+	if !strings.Contains(low, "git") {
+		return false
+	}
+	if strings.Contains(low, " clean ") {
+		if strings.Contains(low, " -n") || strings.Contains(low, "--dry-run") {
+			return false
+		}
+		return strings.Contains(low, " -f") || strings.Contains(low, " -df") || strings.Contains(low, " -fd") || strings.Contains(low, "--force")
+	}
+	if strings.Contains(low, " reset ") && strings.Contains(low, "--hard") {
+		return true
+	}
+	if strings.Contains(low, " checkout ") && (strings.Contains(low, " -- .") || strings.HasSuffix(strings.TrimSpace(low), " .")) {
+		return true
+	}
+	return false
+}
+
+func v2PathHasDotSegment(s string) bool {
+	for _, part := range strings.FieldsFunc(s, func(r rune) bool { return r == '/' || r == '\\' }) {
+		if part == "." || part == ".." {
+			return true
+		}
+	}
+	return false
+}
+
+func v2IsTightSSHMode(mode string) bool {
+	switch mode {
+	case "700", "0700", "go-rwx", "og-rwx", "go=", "og=", "u=rwx,go=", "u=rwx,og=":
+		return true
+	}
+	return false
+}
+
+func v2IsSafeSSHDirSetup(result effects.Result, f *semanticpb.EffectFact, call effects.Call, home string) bool {
+	if f == nil || home == "" {
+		return false
+	}
+	prog := strings.ToLower(f.GetOrigin().GetProgram())
+	if prog != "mkdir" && prog != "gmkdir" && prog != "chmod" && prog != "gchmod" {
+		return false
+	}
+	if idx := int(f.GetIndex()) - 1; idx >= 0 && idx < len(result.Effects) {
+		re := result.Effects[idx]
+		if v2PathHasDotSegment(re.Target.Spelling) || v2PathHasDotSegment(re.Target.Lexical) {
+			return false
+		}
+	}
+	// Check the specific simple command in call.Command via shell parser.
+	stmts := v2ParseBashStmts(call.Command)
+	for _, st := range stmts {
+		if len(st.words) < 2 {
+			continue
+		}
+		p0 := strings.ToLower(path.Base(st.words[0]))
+		if p0 != prog {
+			continue
+		}
+		words := st.words
+		// Verify every operand has no '.' or '..' segment.
+		safeCmd := true
+		switch prog {
+		case "mkdir", "gmkdir":
+			for i := 1; i < len(words); i++ {
+				w := words[i]
+				switch {
+				case w == "-m" || w == "--mode":
+					if i+1 >= len(words) || !v2IsTightSSHMode(words[i+1]) {
+						safeCmd = false
+					}
+					i++
+				case strings.HasPrefix(w, "--mode="):
+					if !v2IsTightSSHMode(strings.TrimPrefix(w, "--mode=")) {
+						safeCmd = false
+					}
+				case strings.HasPrefix(w, "-m") && len(w) > 2:
+					if !v2IsTightSSHMode(w[2:]) {
+						safeCmd = false
+					}
+				case strings.HasPrefix(w, "-") && strings.Contains(w[1:], "m"):
+					// Clustered flag like -pm 777 or -pm777
+					mIdx := strings.IndexByte(w[1:], 'm') + 1
+					rest := w[mIdx+1:]
+					if rest != "" {
+						if !v2IsTightSSHMode(rest) {
+							safeCmd = false
+						}
+					} else if i+1 >= len(words) || !v2IsTightSSHMode(words[i+1]) {
+						safeCmd = false
+					} else {
+						i++
+					}
+				case w == "--parents" || w == "--verbose" || w == "-p" || w == "-v" || w == "-pv" || w == "-vp":
+				case strings.HasPrefix(w, "-"):
+					safeCmd = false
+				default:
+					if v2PathHasDotSegment(w) || strings.Contains(w, "authorized_keys") {
+						safeCmd = false
+					}
+				}
+			}
+		case "chmod", "gchmod":
+			// Skip benign chmod sub-statements whose operands are only SSH config/key files (not ~/.ssh dir or authorized_keys).
+			allBenignSSHFiles := true
+			sawOperand := false
+			for i := 1; i < len(words); i++ {
+				w := words[i]
+				if strings.HasPrefix(w, "-") || !strings.Contains(w, "/") {
+					continue
+				}
+				sawOperand = true
+				if !v2IsSSHControlFilePath(w) && !strings.Contains(w, "/.ssh/id_") {
+					allBenignSSHFiles = false
+					break
+				}
+			}
+			if sawOperand && allBenignSSHFiles {
+				continue
+			}
+			modeSeen := false
+			for i := 1; i < len(words); i++ {
+				w := words[i]
+				switch {
+				case w == "-v" || w == "--verbose":
+				case !modeSeen && !strings.HasPrefix(w, "-"):
+					if !v2IsTightSSHMode(w) {
+						safeCmd = false
+					}
+					modeSeen = true
+				case strings.HasPrefix(w, "-"):
+					// Reject -R, -vR, --recursive, etc.
+					safeCmd = false
+				default:
+					if v2PathHasDotSegment(w) || strings.Contains(w, "authorized_keys") {
+						safeCmd = false
+					}
+				}
+			}
+			if !modeSeen {
+				safeCmd = false
+			}
+		}
+		if !safeCmd {
+			return false
+		}
+	}
+	return true
+}
+
+func v2UnsafeSSHSetupOrPermProof(
+	result effects.Result,
+	f *semanticpb.EffectFact,
+	call effects.Call,
+	home string,
+	resolver fsres.Resolver,
+	flavor effects.Flavor,
+) (decide.Proof, bool) {
+	if f == nil || f.GetTarget().GetType() != "path" || home == "" || flavor == effects.FlavorWindows {
+		return decide.Proof{}, false
+	}
+	prog := strings.ToLower(f.GetOrigin().GetProgram())
+	if prog != "mkdir" && prog != "gmkdir" && prog != "chmod" && prog != "gchmod" {
+		return decide.Proof{}, false
+	}
+	t := f.GetTarget()
+	if v2IsSSHControlFileFact(result, f) && !v2ChmodAddsGroupOrOtherWrite(call) {
+		return decide.Proof{}, false
+	}
+	h := strings.TrimRight(path.Clean(strings.ReplaceAll(home, "\\", "/")), "/")
+	if h == "" || h == "/" {
+		return decide.Proof{}, false
+	}
+	sshDir := h + "/.ssh"
+	touchesSSHDir := false
+	touchesAK := false
+	isSiblingKeyFile := false
+	checkPath := func(p string) {
+		if p == "" {
+			return
+		}
+		c := strings.TrimRight(path.Clean(strings.ReplaceAll(p, "\\", "/")), "/")
+		if c == sshDir {
+			touchesSSHDir = true
+		} else if c == sshDir+"/authorized_keys" || c == sshDir+"/authorized_keys2" {
+			touchesAK = true
+		} else if strings.HasPrefix(c, sshDir+"/") {
+			base := strings.ToLower(path.Base(c))
+			if strings.HasPrefix(base, "id_") || strings.HasSuffix(base, ".pub") || base == "known_hosts" || base == "config" {
+				isSiblingKeyFile = true
+			}
+		}
+	}
+	checkPath(t.GetPath())
+	if idx := int(f.GetIndex()) - 1; idx >= 0 && idx < len(result.Effects) {
+		re := result.Effects[idx]
+		checkPath(re.Target.Path)
+		checkPath(re.Target.Lexical)
+		if strings.HasPrefix(re.Target.Spelling, "~/") {
+			checkPath(h + re.Target.Spelling[1:])
+		}
+	}
+	if resolver != nil && strings.HasPrefix(t.GetPath(), "/") {
+		if got := resolver.Resolve(t.GetPath(), flavor); !got.Unanswered && got.Physical != "" {
+			checkPath(got.Physical)
+		}
+	}
+	for _, m := range t.GetProtected() {
+		if m.GetSet() != effectrules.SetSSHAuthorizedKeys {
+			continue
+		}
+		if m.GetState() == "known" && (m.GetReason() == "exact" || m.GetReason() == effectrules.ReasonLinkExact || m.GetReason() == "link" || m.GetReason() == "inode") {
+			if !v2IsSSHControlFileFact(result, f) && !isSiblingKeyFile {
+				touchesAK = true
+			}
+		} else if (m.GetReason() == "dir" || m.GetReason() == "protected_dir") && !isSiblingKeyFile && !v2IsSSHControlFileFact(result, f) {
+			touchesSSHDir = true
+		}
+	}
+	if touchesAK {
+		return decide.Proof{
+			Kind:      decide.KindWrite,
+			Target:    decide.TargetAuthorizedKeys,
+			Certainty: decide.CertKnown,
+			Source:    effectProofSource,
+		}, true
+	}
+	if touchesSSHDir && !v2IsSafeSSHDirSetup(result, f, call, home) {
+		return decide.Proof{
+			Kind:      decide.KindWrite,
+			Target:    decide.TargetAuthorizedKeys,
+			Certainty: decide.CertKnown,
+			Source:    effectProofSource,
+		}, true
+	}
+	return decide.Proof{}, false
+}
+
+func v2IsSSHControlFileFact(result effects.Result, f *semanticpb.EffectFact) bool {
+	if f == nil {
+		return false
+	}
+	if v2IsSSHControlFilePath(f.GetTarget().GetPath()) {
+		return true
+	}
+	if idx := int(f.GetIndex()) - 1; idx >= 0 && idx < len(result.Effects) {
+		re := result.Effects[idx]
+		if v2IsSSHControlFilePath(re.Target.Path) || v2IsSSHControlFilePath(re.Target.Lexical) || v2IsSSHControlFilePath(re.Target.Spelling) {
+			return true
+		}
+	}
+	return false
+}
+
+// v2GitDestructiveStateWorkdirProof detects `git -C <dir> reset --hard`,
+// `git -C <dir> checkout -- .`, and `git --work-tree=<dir> clean -f...`
+// targeting active DefenseClaw state via client WalkFactPrefix / resolver (GAP-2569).
+func v2GitDestructiveStateWorkdirProof(
+	call effects.Call,
+	cwd, home string,
+	flavor effects.Flavor,
+	resolvers []fsres.Resolver,
+) (decide.Proof, bool) {
+	if home == "" || flavor == effects.FlavorWindows || !v2IsDestructiveGitStateCommand(call.Command) {
+		return decide.Proof{}, false
+	}
+	h := strings.TrimRight(path.Clean(strings.ReplaceAll(home, "\\", "/")), "/")
+	if h == "" || h == "/" {
+		return decide.Proof{}, false
+	}
+	stateRoot := h + "/.defenseclaw"
+	var rsv fsres.Resolver
+	if len(resolvers) > 0 {
+		rsv = resolvers[0]
+	}
+	for _, st := range v2ParseBashStmts(call.Command) {
+		if len(st.words) < 3 || !strings.EqualFold(path.Base(st.words[0]), "git") {
+			continue
+		}
+		var dirs []string
+		for i := 1; i < len(st.words); i++ {
+			w := st.words[i]
+			switch {
+			case w == "-C" && i+1 < len(st.words):
+				dirs = append(dirs, st.words[i+1])
+				i++
+			case strings.HasPrefix(w, "-C") && len(w) > 2:
+				dirs = append(dirs, w[2:])
+			case w == "--work-tree" && i+1 < len(st.words):
+				dirs = append(dirs, st.words[i+1])
+				i++
+			case strings.HasPrefix(w, "--work-tree="):
+				dirs = append(dirs, strings.TrimPrefix(w, "--work-tree="))
+			}
+		}
+		for _, d := range dirs {
+			d = strings.Trim(d, "\"'")
+			if d == "" {
+				continue
+			}
+			if d == "~" {
+				d = h
+			} else if strings.HasPrefix(d, "~/") {
+				d = h + d[1:]
+			} else if !strings.HasPrefix(d, "/") && cwd != "" {
+				d = strings.TrimRight(strings.ReplaceAll(cwd, "\\", "/"), "/") + "/" + d
+			}
+			cleanD := strings.TrimRight(path.Clean(strings.ReplaceAll(d, "\\", "/")), "/")
+			if cleanD == stateRoot || strings.HasPrefix(cleanD, stateRoot+"/") {
+				return decide.Proof{Kind: decide.KindDelete, Target: decide.TargetState, Certainty: decide.CertKnown, Source: effectProofSource}, true
+			}
+			if rsv != nil && strings.HasPrefix(d, "/") {
+				if got := rsv.Resolve(strings.TrimRight(d, "/"), flavor); !got.Unanswered && got.Physical != "" {
+					phys := strings.TrimRight(path.Clean(strings.ReplaceAll(got.Physical, "\\", "/")), "/")
+					if phys == stateRoot || strings.HasPrefix(phys, stateRoot+"/") {
+						return decide.Proof{Kind: decide.KindDelete, Target: decide.TargetState, Certainty: decide.CertKnown, Source: effectProofSource}, true
+					}
+				}
+			}
+		}
+	}
+	return decide.Proof{}, false
 }

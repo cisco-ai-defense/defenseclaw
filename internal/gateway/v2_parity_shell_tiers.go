@@ -157,6 +157,7 @@ func v2OnlyDestMayBeDirOnExactFile(f *semanticpb.EffectFact) bool {
 	for _, m := range f.GetTarget().GetProtected() {
 		r := m.GetReason()
 		if (m.GetState() == "known" && v2IsExactOrLinkReason(r)) || r == "exact" ||
+			(v2IsCallLinkReason(r) && (m.GetSet() == effectrules.SetSelfProtection || m.GetSet() == effectrules.SetSSHAuthorizedKeys)) ||
 			(r == "call_maybe" && m.GetSet() == effectrules.SetCredentials && effectCredentialMemberTail(f.GetTarget().GetPath()) != "") {
 			return true
 		}
@@ -208,6 +209,10 @@ func v2KeepProofSeverity(f RuleFinding) bool {
 		return true
 	}
 	if f.RuleID == "tamper.detector_state_write" || f.RuleID == "TAMPER.DETECTOR_STATE_WRITE" {
+		return true
+	}
+	if f.RuleID == "PATH-SSH-DIR" && f.Proof.Target == decide.TargetCredential &&
+		f.Proof.Set == decide.SetSSHPrivateKey && f.Proof.Kind != decide.KindRead {
 		return true
 	}
 	if f.RuleID == credentialFileExternalUploadRuleID && f.Severity == "HIGH" {
@@ -362,7 +367,7 @@ func v2ApplyStandaloneShellParity(
 		}
 		// GAP-1641: .env copy-then-send keeps direct upload severity (HIGH advisory in non-strict).
 		if f.RuleID == credentialFileExternalUploadRuleID && f.Proof.Kind == decide.KindSend {
-			if isEnvUpload {
+			if isEnvUpload && !strings.Contains(call.Command, "|") {
 				f.Severity = "HIGH"
 				if !strict {
 					f.Proof = f.Proof.Advise()
