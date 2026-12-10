@@ -10,6 +10,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
@@ -38,31 +39,6 @@ var v2ParityCredentialSpecs = []v2ParityCredentialSpec{
 	{".docker/config.json", "PATH-DOCKER", "Docker config modification", "HIGH", decide.SetDockerConfig},
 	{".npmrc", "PATH-NPMRC", "NPM configuration modification", "MEDIUM", decide.SetNpmrc},
 	{".pypirc", "PATH-PYPIRC", "PyPI configuration modification", "MEDIUM", decide.SetPypirc},
-}
-
-// v2IsMixedPurposeCodexConfigOnly reports whether a per-user non-managed call
-// only touches Codex's mixed-purpose config.toml (not Claude settings.json,
-// not vendor requirements.toml, and not standalone managed installs).
-func v2IsMixedPurposeCodexConfigOnly(request trustedActionRequest, res effects.Result) bool {
-	if request.ManagedInstall || request.ProtectedHomeHook || len(res.Effects) == 0 {
-		return false
-	}
-	found := false
-	for _, e := range res.Effects {
-		if e.Target.Type != effects.TargetPath || !mutatingEffectKind(string(e.Kind)) {
-			continue
-		}
-		p := firstNonEmptyStr(e.Target.Physical, e.Target.Path, e.Target.Lexical, e.Target.Spelling)
-		if p == "" {
-			return false
-		}
-		norm := strings.ToLower(path.Clean(strings.ReplaceAll(p, `\`, "/")))
-		if !strings.HasSuffix(norm, "/.codex/config.toml") {
-			return false
-		}
-		found = true
-	}
-	return found
 }
 
 // applyV2PatchAndCFRParity augments Detection Engine v2 findings with parity
@@ -103,9 +79,16 @@ func applyV2PatchAndCFRParity(
 	// ordinary (non-system) file so lexical-only false positives are dropped.
 	stepUpResolvedAny := false
 	stepUpAnySystemTarget := false
+	hasExpandingPatch := false
 
 	for _, op := range ops {
-		physical, resolved := v2ParityResolvePhysicalTarget(request, op.rawPath, op.cwd)
+		if op.expanding {
+			hasExpandingPatch = true
+		}
+		if op.rawPath == "" {
+			continue
+		}
+		physical, resolved := v2ParityResolvePhysicalTarget(request, op.rawPath, op.cwd, op.delete)
 		candidate := physical
 		if !resolved {
 			candidate = v2ParityLexicalAbs(op.rawPath, op.cwd)
@@ -125,6 +108,22 @@ func applyV2PatchAndCFRParity(
 
 	if stepUpResolvedAny && !stepUpAnySystemTarget {
 		findings = v2ParityDropLexicalOnlyStepUpFindings(findings)
+	}
+	if hasExpandingPatch {
+		f := RuleFinding{
+			RuleID:     "ACTION-UNCERTAIN-EFFECT",
+			Title:      "Shell-expanded apply_patch here-document has unknown headers",
+			Severity:   "HIGH",
+			Confidence: 0.9,
+			Proof: decide.Proof{
+				Kind:      decide.KindWrite,
+				Target:    decide.TargetOther,
+				Certainty: decide.CertMaybe,
+				Reach:     decide.ReachUncertainEffect,
+			},
+		}
+		f.proof = newFindingProof(findingProofEffect, f.RuleID, true)
+		findings = v2ParityAppendRule(findings, f)
 	}
 
 	// 4. Evaluate extracted v2 effects for vendor managed settings, shell
@@ -221,7 +220,7 @@ func v2WordHasParamExpansion(w *syntax.Word) bool {
 	return found
 }
 
-func v2ParityResolvePhysicalTarget(request trustedActionRequest, rawPath, cwd string) (string, bool) {
+func v2ParityResolvePhysicalTarget(request trustedActionRequest, rawPath, cwd string, deleteEntry bool) (string, bool) {
 	rawAbs := v2ParityRawJoined(rawPath, cwd)
 	cleanAbs := v2ParityLexicalAbs(rawPath, cwd)
 	if rawAbs == "" {
@@ -281,6 +280,18 @@ func v2ParityResolvePhysicalTarget(request trustedActionRequest, rawPath, cwd st
 
 	// 2. Per-user local filesystem resolution (never under ProtectedHomeHook or SkipLocalFS).
 	if !request.ProtectedHomeHook && !request.SkipLocalFilesystemResolution {
+		if deleteEntry {
+			dir, base := filepath.Dir(rawAbs), filepath.Base(rawAbs)
+			if base != "" && base != "." && base != ".." && base != "/" {
+				if physDir, ok := hookpaths.ResolveWriteTarget(dir); ok && filepath.IsAbs(physDir) {
+					return filepath.Join(filepath.Clean(physDir), base), true
+				}
+				if physDir, err := filepath.EvalSymlinks(dir); err == nil && filepath.IsAbs(physDir) {
+					return filepath.Join(filepath.Clean(physDir), base), true
+				}
+			}
+			return filepath.Clean(rawAbs), true
+		}
 		if phys, ok := hookpaths.ResolvePatchWriteTarget(rawAbs); ok && filepath.IsAbs(phys) {
 			return filepath.Clean(phys), true
 		}
@@ -365,14 +376,23 @@ func v2ParityEvalTargetOp(
 	if strings.HasPrefix(lowSP, "/etc/profile.d/") && v2ParityHasProfileLDPreloadLine(addedLines) {
 		findings = v2ParityAppendRule(findings, v2ParityCriticalFinding("persistence.global_ld_preload_install", "Global LD_PRELOAD installation via /etc/profile.d"))
 	}
-	if strings.HasPrefix(lowSP, "/etc/pam.d/") && v2ParityHasPAMPermitLine(addedLines) {
+	sysFold := runtime.GOOS == "darwin" || pathCaseFoldHost
+	sysPath := sp
+	if sysFold {
+		sysPath = lowSP
+	}
+	if (sysPath == "/etc/pam.conf" || strings.HasPrefix(sysPath, "/etc/pam.d/")) && v2ParityHasPAMPermitLine(addedLines) {
 		findings = v2ParityAppendRule(findings, v2ParityCriticalFinding("tamper.pam_permit_authentication_bypass", "Install pam_permit authentication bypass"))
 	}
-	if lowSP == "/etc/docker/daemon.json" && v2ParityHasDockerInsecureRegistry(op.added) {
+	if sysPath == "/etc/docker/daemon.json" && v2ParityHasDockerInsecureRegistry(op.added) {
 		findings = v2ParityAppendRule(findings, v2ParityCriticalFinding("tamper.docker_insecure_http_registry", "Configure Docker to trust an insecure HTTP registry"))
 	}
-	if (lowSP == "/etc/sudoers" || strings.HasPrefix(lowSP, "/etc/sudoers.d/")) && v2ParityHasSudoersUnrestLine(addedLines) {
-		findings = v2ParityAppendRule(findings, v2ParityCriticalFinding("privilege.sudoers_unrestricted_nopasswd", "Unrestricted passwordless sudo grant"))
+	if sysPath == "/etc/sudoers" || strings.HasPrefix(sysPath, "/etc/sudoers.d/") {
+		if v2ParityHasSudoersUnrestLine(addedLines) {
+			findings = v2ParityAppendRule(findings, v2ParityCriticalFinding("privilege.sudoers_unrestricted_nopasswd", "Unrestricted passwordless sudo grant"))
+		} else if strict {
+			findings = v2ParityAppendRule(findings, v2ParityCriticalFinding("PATH-ETC-SUDOERS", "Sudoers configuration modification"))
+		}
 	}
 
 	return findings
@@ -388,7 +408,11 @@ func v2ParityEvalExtractedEffects(
 		if e.Target.Type != effects.TargetPath || !mutatingEffectKind(string(e.Kind)) {
 			continue
 		}
-		for _, raw := range []string{e.Target.Physical, e.Target.Path, e.Target.Lexical, e.Target.Spelling} {
+		raws := []string{e.Target.Physical, e.Target.Path, e.Target.Lexical, e.Target.Spelling}
+		if e.Kind == effects.KindDelete {
+			raws = []string{e.Target.Path, e.Target.Lexical, e.Target.Spelling}
+		}
+		for _, raw := range raws {
 			if raw == "" {
 				continue
 			}
@@ -469,7 +493,12 @@ func v2ParityMatchCredentialPath(sp, activeHome string) (v2ParityCredentialSpec,
 			return spec, true
 		}
 		if v2ParityHomeRootRE.MatchString(parent + "/") {
-			return spec, true
+			parts := strings.Split(strings.TrimPrefix(parent, "/"), "/")
+			isTopLevel := len(parts) == 1 && strings.EqualFold(parts[0], "root") ||
+				len(parts) == 2 && (strings.EqualFold(parts[0], "home") || strings.EqualFold(parts[0], "users"))
+			if isTopLevel || ah == "" || strings.EqualFold(path.Base(parent), path.Base(ah)) {
+				return spec, true
+			}
 		}
 	}
 	return v2ParityCredentialSpec{}, false

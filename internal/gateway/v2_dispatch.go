@@ -174,12 +174,15 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 	}
 	res := EvaluateV2Standalone(v2Req)
 	findings = cloneRuleFindings(res.Findings)
-	// When v2 flags an agent hook-config target, defer to the live semantic
-	// agentHookConfigFindings guard (which parses JSON/TOML/YAML/patches to allow
-	// benign edits that preserve DefenseClaw hooks, e.g. changing model in Codex).
-	if !v2IsShellTool(request.Input.Tool) && v2FindingsOnlyAgentHookConfig(res.Shadow.Sets, findings) && v2IsMixedPurposeCodexConfigOnly(request, res.ExtractResult) {
-		if len(agentHookConfigFindings(ctx, request, nil)) == 0 {
-			findings = nil
+	// When v2 flags an agent hook-config target on a native file/patch tool,
+	// defer to the live semantic agentHookConfigFindings guard (which parses
+	// JSON/TOML/YAML/patches to allow benign edits that preserve DefenseClaw
+	// hooks and emits tamper.agent_hook_config_disable when hooks are removed).
+	if !v2IsShellTool(request.Input.Tool) && v2FindingsOnlyAgentHookConfig(res.Shadow.Sets, findings) &&
+		request.EnforcementCapable && !request.ProtectedHomeHook && snapshotRulePackGenerationFor(ctx, request.Connector) != nil {
+		_, nativeHC := agentHookConfigFileChanges(request.Input.Tool, request.Input.Args)
+		if isSandboxHookRequest(ctx) || (!request.SkipLocalFilesystemResolution && nativeHC) {
+			findings = agentHookConfigFindings(ctx, request, nil)
 		}
 	}
 	for i := range findings {
@@ -196,14 +199,22 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 	// Managed ProtectedHomeHook without hook-client write-target evidence:
 	// a mutating path effect cannot be verified against user-home symlinks, so fail closed.
 	if request.ProtectedHomeHook && !request.UnknownKeyPossibleOverflow && !v2ParityHasRule(findings, "tamper.detector_state_write") && v2ProtectedHomeHasUnverifiedWrite(request, res.ExtractResult) {
+		ruleID := "persistence.ssh_authorized_keys_command"
+		title := unreadWriteTargetTitle
+		target := decide.TargetAuthorizedKeys
+		if v2UnverifiedWritesAllSudoers(res.ExtractResult) {
+			ruleID = "PATH-ETC-SUDOERS"
+			title = "Sudoers configuration modification"
+			target = decide.TargetOther
+		}
 		f := RuleFinding{
-			RuleID:     "persistence.ssh_authorized_keys_command",
-			Title:      unreadWriteTargetTitle,
+			RuleID:     ruleID,
+			Title:      title,
 			Severity:   "CRITICAL",
 			Confidence: 1,
 			Proof: decide.Proof{
 				Kind:      decide.KindWrite,
-				Target:    decide.TargetAuthorizedKeys,
+				Target:    target,
 				Certainty: decide.CertKnown,
 				Source:    effectProofSource,
 			},
@@ -235,6 +246,15 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 	findings = v2AppendActiveAgentInstructionFindings(ctx, request, res, findings)
 	findings = v2AppendPartialStateLimitFinding(request, res, findings)
 	findings = applyV2PatchAndCFRParity(ctx, request, v2Req, res, findings)
+	if request.StrictPolicy || request.PolicyTier == decide.TierStrict {
+		for i := range findings {
+			if strings.EqualFold(findings[i].RuleID, "tamper.detector_state_write") &&
+				findings[i].Proof.Target == decide.TargetState &&
+				severityRank[findings[i].Severity] < severityRank["CRITICAL"] {
+				findings[i].Severity = "CRITICAL"
+			}
+		}
+	}
 
 	// Respect enforcement capability boundary on non-enforcing surfaces.
 	if !request.EnforcementCapable {
@@ -246,6 +266,9 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 	}
 
 	gen := request.generation
+	if gen == nil && (resolvedGuardrailProfileFrom(ctx) != nil || pinnedProfileSet(ctx) != nil) {
+		gen = snapshotRulePackGenerationFor(ctx, request.Connector)
+	}
 	if gen == nil && request.Connector != "" {
 		gen = connectorRuleGenerationFor(request.Connector)
 	}
@@ -453,14 +476,34 @@ func appendV2SecretAndCustomRuleFindings(
 
 	// 3. Opt-in YAML policy packs & custom operator CEL semantic rules:
 	// zero cost when no non-builtin CEL rules are loaded in the active pack.
-	var optInSemantic []compiledSemanticRule
-	for _, cand := range gen.semanticRules {
-		expr := strings.TrimSpace(cand.rule.Expression)
-		if cand.program == nil || expr == "" || expr == "true" || expr == "false" ||
-			seen[cand.rule.ID] || v2IsBuiltinRuleID(cand.rule.ID) {
-			continue
+	type scopedSemanticCand struct {
+		cand    compiledSemanticRule
+		profile string
+	}
+	var optInSemantic []scopedSemanticCand
+	if len(gen.members) > 0 && len(gen.memberNames) >= len(gen.members) {
+		for mi, member := range gen.members {
+			if member == nil {
+				continue
+			}
+			for _, cand := range member.semanticRules {
+				expr := strings.TrimSpace(cand.rule.Expression)
+				if cand.program == nil || expr == "" || expr == "true" || expr == "false" ||
+					v2IsBuiltinRuleID(cand.rule.ID) {
+					continue
+				}
+				optInSemantic = append(optInSemantic, scopedSemanticCand{cand: cand, profile: gen.memberNames[mi]})
+			}
 		}
-		optInSemantic = append(optInSemantic, cand)
+	} else {
+		for _, cand := range gen.semanticRules {
+			expr := strings.TrimSpace(cand.rule.Expression)
+			if cand.program == nil || expr == "" || expr == "true" || expr == "false" ||
+				seen[cand.rule.ID] || v2IsBuiltinRuleID(cand.rule.ID) {
+				continue
+			}
+			optInSemantic = append(optInSemantic, scopedSemanticCand{cand: cand})
+		}
 	}
 	if len(optInSemantic) > 0 {
 		evalCtx := ctx
@@ -476,11 +519,17 @@ func appendV2SecretAndCustomRuleFindings(
 		if facts.EnforcementEligible() {
 			if proj, code := semantic.Project(facts); code == semantic.ProjectionOK {
 				var consumed uint64
-				for _, cand := range optInSemantic {
+				seenScoped := map[string]bool{}
+				for _, sc := range optInSemantic {
+					cand := sc.cand
 					if evalCtx.Err() != nil || consumed >= trustedActionDispatchMaxCost {
 						break
 					}
-					if seen[cand.rule.ID] {
+					if sc.profile == "" {
+						if seen[cand.rule.ID] {
+							continue
+						}
+					} else if seenScoped[sc.profile+"\x00"+cand.rule.ID] {
 						continue
 					}
 					owner, hasOwner := semanticProtectiveProfileOwners[cand.rule.ID]
@@ -490,12 +539,17 @@ func appendV2SecretAndCustomRuleFindings(
 					res, evalCode := cand.program.EvalBool(evalCtx, proj)
 					consumed += res.Cost
 					if evalCode == semantic.EvalOK && res.Matched && consumed <= trustedActionDispatchMaxCost {
-						seen[cand.rule.ID] = true
+						if sc.profile == "" {
+							seen[cand.rule.ID] = true
+						} else {
+							seenScoped[sc.profile+"\x00"+cand.rule.ID] = true
+						}
 						rf := RuleFinding{
 							RuleID:     cand.rule.ID,
 							Title:      cand.rule.Title,
 							Severity:   strings.ToUpper(strings.TrimSpace(cand.rule.Severity)),
 							Confidence: cand.rule.Confidence,
+							profile:    sc.profile,
 						}
 						if rf.Confidence == 0 {
 							rf.Confidence = 1
@@ -645,6 +699,9 @@ func v2ProtectedHomeHasUnverifiedWrite(request trustedActionRequest, res effects
 	for _, e := range res.Effects {
 		switch e.Kind {
 		case effects.KindWrite, effects.KindAppend, effects.KindDelete, effects.KindLink, effects.KindPermissionChange:
+			if e.Kind == effects.KindLink && e.LinkTarget {
+				continue
+			}
 			if e.Target.Type == effects.TargetPath {
 				tp := e.Target.Path
 				if tp == "" || parityRes.Resolve(tp, flavor).Unanswered {
@@ -656,4 +713,29 @@ func v2ProtectedHomeHasUnverifiedWrite(request trustedActionRequest, res effects
 		}
 	}
 	return false
+}
+
+func v2UnverifiedWritesAllSudoers(res effects.Result) bool {
+	found := false
+	sysFold := runtime.GOOS == "darwin" || pathCaseFoldHost
+	for _, e := range res.Effects {
+		switch e.Kind {
+		case effects.KindWrite, effects.KindAppend, effects.KindDelete, effects.KindLink, effects.KindPermissionChange:
+			if e.Kind == effects.KindLink && e.LinkTarget {
+				continue
+			}
+			if e.Target.Type != effects.TargetPath {
+				return false
+			}
+			tp := v2ParityNormalizeSystemPath(firstNonEmptyStr(e.Target.Path, e.Target.Lexical, e.Target.Spelling))
+			if sysFold {
+				tp = strings.ToLower(tp)
+			}
+			if tp != "/etc/sudoers" && !strings.HasPrefix(tp, "/etc/sudoers.d/") {
+				return false
+			}
+			found = true
+		}
+	}
+	return found
 }

@@ -312,7 +312,7 @@ func globReachesSet(glob string, set protectedSet, flavor effects.Flavor) bool {
 	}
 	for _, d := range set.dirs {
 		cd := canon(d, flavor)
-		if gdir == cd || atOrUnder(gdir, cd) {
+		if gdir == cd || (strings.Contains(toSlash(g), "**") && atOrUnder(gdir, cd)) {
 			return true
 		}
 	}

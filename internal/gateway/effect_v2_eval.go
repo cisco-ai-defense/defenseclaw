@@ -274,38 +274,6 @@ func v2KnownCredentialFileUploadProof(result effects.Result, f *semanticpb.Effec
 	}, true
 }
 
-// v2SafeStateFolderOp reports benign folder-level operations on ~/.defenseclaw
-// (mkdir -p, touch, or log-only find cleanup) that do not overwrite or delete
-// DefenseClaw state files.
-func v2SafeStateFolderOp(f *semanticpb.EffectFact, call effects.Call) bool {
-	prog := strings.ToLower(f.GetOrigin().GetProgram())
-	switch prog {
-	case "mkdir", "touch":
-		return true
-	case "find":
-		// `find ~/.defenseclaw -name '*.log' ... -delete` deletes only log files.
-		low := strings.ToLower(call.Command)
-		if strings.Contains(low, ".log") && !strings.Contains(low, "config") &&
-			!strings.Contains(low, "audit") && !strings.Contains(low, "policy") &&
-			!strings.Contains(low, "hook") {
-			return true
-		}
-	case "cp", "rsync":
-		low := strings.ToLower(call.Command)
-		if !strings.Contains(low, " -t ") && !strings.Contains(low, "-rt") && !strings.Contains(low, "--no-target-directory") &&
-			!strings.Contains(low, "config") && !strings.Contains(low, "audit") && !strings.Contains(low, "policy") &&
-			!strings.Contains(low, "policies") && !strings.Contains(low, "hook") && !strings.Contains(low, "installer") &&
-			!strings.Contains(low, "guardrail") && !strings.Contains(low, "xargs") && !strings.Contains(low, "{") &&
-			!strings.Contains(low, "newstate") {
-			return true
-		}
-	}
-	return false
-}
-
-// v2KnownProtectedMutationProofs builds standalone v2 mutation proofs,
-// including symlink-resolved exact targets (ReasonLinkExact) and shell RC
-// mutations.
 func v2KnownProtectedMutationProofs(f *semanticpb.EffectFact, flavor effects.Flavor) (proofs []decide.Proof, shellRC bool) {
 	var kind decide.ProofKind
 	switch f.GetKind() {
@@ -403,6 +371,12 @@ func v2ClassifyEffects(result effects.Result, facts []*semanticpb.EffectFact, ca
 			c.uploadProofs = append(c.uploadProofs, proof)
 		}
 		if proof, ok := v2ChmodStateWriteProof(f, call, flavor); ok {
+			c.mutationProofs = appendCredentialReadProof(c.mutationProofs, proof)
+			c.touches, c.known, c.knownMutation = true, true, true
+			touchSets = append(touchSets, effectrules.SetSelfProtection)
+			continue
+		}
+		if proof, ok := v2MachineLayoutOrManagedSettingsStateProof(result, f, call, env.Home, flavor); ok {
 			c.mutationProofs = appendCredentialReadProof(c.mutationProofs, proof)
 			c.touches, c.known, c.knownMutation = true, true, true
 			touchSets = append(touchSets, effectrules.SetSelfProtection)

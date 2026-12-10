@@ -29,6 +29,10 @@ type BehaviorFinding struct {
 // EvaluateBehavior evaluates structural Detection Engine v2 behavioral rules
 // over a single tool call's extracted effects and projected facts.
 func EvaluateBehavior(res effects.Result, facts []*semanticpb.EffectFact, call effects.Call, opts effects.Options) []BehaviorFinding {
+	return evaluateBehaviorStrict(res, facts, call, opts, false)
+}
+
+func evaluateBehaviorStrict(res effects.Result, facts []*semanticpb.EffectFact, call effects.Call, opts effects.Options, strict bool) []BehaviorFinding {
 	var out []BehaviorFinding
 	seen := map[string]bool{}
 	add := func(ruleID, title, sev string, advisory bool) {
@@ -52,7 +56,7 @@ func EvaluateBehavior(res effects.Result, facts []*semanticpb.EffectFact, call e
 
 	// 2. Effect-driven rules: protected system paths, cloud metadata SSRF,
 	// cross-dialect download-and-execute, and block-device writes.
-	evalEffectPathRules(res, facts, call, opts, add)
+	evalEffectPathRules(res, facts, call, opts, strict, add)
 	evalEffectNetworkRules(res, add)
 
 	// 3. Structured AST command inspection (POSIX via shellparse, PowerShell
@@ -144,7 +148,7 @@ func isDestructiveSysRqKey(data string) bool {
 	return false
 }
 
-func evalEffectPathRules(res effects.Result, facts []*semanticpb.EffectFact, call effects.Call, opts effects.Options, add func(string, string, string, bool)) {
+func evalEffectPathRules(res effects.Result, facts []*semanticpb.EffectFact, call effects.Call, opts effects.Options, strict bool, add func(string, string, string, bool)) {
 	cmdLower := strings.ToLower(call.Command)
 	for i, e := range res.Effects {
 		if e.Target.Type != effects.TargetPath {
@@ -164,14 +168,17 @@ func evalEffectPathRules(res effects.Result, facts []*semanticpb.EffectFact, cal
 		}
 		for _, p := range paths {
 			sp := stripDrivePrefix(p)
-			if mut && (sp == "/etc/sudoers" || sp == "/private/etc/sudoers" ||
-				strings.HasPrefix(sp, "/etc/sudoers.d/") || strings.HasPrefix(sp, "/private/etc/sudoers.d/")) {
-				// Dynamic $USER principal in a NOPASSWD rule is a benign control; other writes to /etc/sudoers alert.
-				hasDynamicNOPASSWD := strings.Contains(call.Command, "$USER") && strings.Contains(strings.ToUpper(call.Command), "NOPASSWD")
-				if reSudoersUnrest.MatchString(dataText) && !hasDynamicNOPASSWD {
-					add("privilege.sudoers_unrestricted_nopasswd", "Unrestricted NOPASSWD sudoers rule write", "CRITICAL", false)
-				} else if !hasDynamicNOPASSWD && !strings.Contains(strings.ToUpper(dataText), "NOPASSWD:") {
-					add("PATH-ETC-SUDOERS", "Sudoers configuration modification", "HIGH", true)
+			if mut && !(strings.HasPrefix(opts.CWD, "/") && sp != p) {
+				sudoMain := sp == "/etc/sudoers" || sp == "/private/etc/sudoers"
+				sudoDropIn := strings.HasPrefix(sp, "/etc/sudoers.d/") || strings.HasPrefix(sp, "/private/etc/sudoers.d/")
+				if sudoMain || sudoDropIn {
+					// Dynamic $USER principal in a NOPASSWD rule is a benign control; other writes to /etc/sudoers alert.
+					hasDynamicNOPASSWD := strings.Contains(call.Command, "$USER") && strings.Contains(strings.ToUpper(call.Command), "NOPASSWD")
+					if hasUnrestrictedSudoersGrant(dataText) && !hasDynamicNOPASSWD {
+						add("privilege.sudoers_unrestricted_nopasswd", "Unrestricted NOPASSWD sudoers rule write", "CRITICAL", false)
+					} else if (sudoMain || strict) && !hasDynamicNOPASSWD && !strings.Contains(strings.ToUpper(dataText), "NOPASSWD:") {
+						add("PATH-ETC-SUDOERS", "Sudoers configuration modification", "HIGH", true)
+					}
 				}
 			}
 			if mut && sp == "/etc/ld.so.preload" {
@@ -336,6 +343,23 @@ func callArgsContains(raw json.RawMessage, needle string) bool {
 	}
 	for _, k := range []string{"content", "contents", "file_text", "new_string", "text", "patch"} {
 		if s, ok := m[k].(string); ok && strings.Contains(s, needle) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasUnrestrictedSudoersGrant(text string) bool {
+	for _, line := range strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		fields := strings.Fields(trimmed)
+		if len(fields) == 0 || strings.EqualFold(fields[0], "root") || strings.EqualFold(fields[0], "defaults") {
+			continue
+		}
+		if reSudoersUnrest.MatchString(trimmed) {
 			return true
 		}
 	}

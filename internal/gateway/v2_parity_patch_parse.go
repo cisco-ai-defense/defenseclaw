@@ -26,7 +26,9 @@ type v2ParityFileOp struct {
 	rawPath  string
 	cwd      string
 	mutating bool
-	read     bool
+	delete    bool
+	expanding bool
+	read      bool
 	added    string
 	replaced string
 	whole    bool
@@ -36,6 +38,7 @@ type v2ParityPatchSection struct {
 	path     string
 	moveTo   string
 	mutating bool
+	delete   bool
 	added    string
 	whole    bool
 }
@@ -64,12 +67,12 @@ func v2ParityCollectFileAndPatchOps(request trustedActionRequest, strict bool) [
 				switch tool {
 				case "read", "read_file", "view", "view_file":
 					ops = append(ops, v2ParityFileOp{rawPath: p, cwd: cwd, read: true})
-				case "write", "write_file", "create", "create_file":
-					content := v2ParityFirstString(m, "content", "contents", "file_text", "text")
+				case "write", "write_file", "write_to_file", "create", "create_file", "fs_write":
+					content := v2ParityFirstString(m, "content", "contents", "file_text", "text", "new_str", "newStr")
 					ops = append(ops, v2ParityFileOp{rawPath: p, cwd: cwd, mutating: true, added: content, whole: true})
-				case "edit", "edit_file", "patch", "replace_file_content":
-					oldStr := v2ParityFirstString(m, "old_string", "old_str", "old_text", "target_content")
-					newStr := v2ParityFirstString(m, "new_string", "new_str", "new_text", "replacement_content", "content")
+				case "edit", "edit_file", "patch", "replace_file_content", "str_replace", "str_replace_editor", "replace":
+					oldStr := v2ParityFirstString(m, "old_string", "old_str", "oldStr", "oldString", "old_text", "old", "target_content")
+					newStr := v2ParityFirstString(m, "new_string", "new_str", "newStr", "newString", "new_text", "new", "replacement_content", "content")
 					ops = append(ops, v2ParityFileOp{rawPath: p, cwd: cwd, mutating: true, added: newStr, replaced: oldStr})
 				case "multiedit", "multi_edit":
 					var addedBuf, oldBuf strings.Builder
@@ -109,6 +112,7 @@ func v2ParityPatchSectionsToOps(sections []v2ParityPatchSection, cwd string) []v
 				rawPath:  s.path,
 				cwd:      cwd,
 				mutating: s.mutating,
+				delete:   s.delete,
 				added:    s.added,
 				whole:    s.whole,
 			})
@@ -219,8 +223,29 @@ func v2ParityWalkStmtForPatch(stmt *syntax.Stmt, cwd *string, home string, stric
 			if hdoc := v2ParityFinalStdinHeredoc(stmt.Redirs); hdoc != nil && hdoc.Hdoc != nil {
 				var buf bytes.Buffer
 				if syntax.NewPrinter().Print(&buf, hdoc.Hdoc) == nil {
-					sections := v2ParityParsePatchSections(buf.String())
-					*ops = append(*ops, v2ParityPatchSectionsToOps(sections, *cwd)...)
+					body := buf.String()
+					if hdoc.Op == syntax.DashHdoc {
+						lines := strings.Split(body, "\n")
+						for i := range lines {
+							lines[i] = strings.TrimLeft(lines[i], "\t")
+						}
+						body = strings.Join(lines, "\n")
+					}
+					expanding := v2ParityHeredocExpands(hdoc)
+					sections := v2ParityParsePatchSections(body)
+					sectionOps := v2ParityPatchSectionsToOps(sections, *cwd)
+					if expanding {
+						for i := range sectionOps {
+							sectionOps[i].expanding = true
+							if home != "" {
+								sectionOps[i].rawPath = v2ParityExpandHomeHeader(sectionOps[i].rawPath, home)
+							}
+						}
+						if len(sectionOps) == 0 && strings.Contains(body, "*** Begin Patch") {
+							sectionOps = append(sectionOps, v2ParityFileOp{cwd: *cwd, mutating: true, expanding: true})
+						}
+					}
+					*ops = append(*ops, sectionOps...)
 				}
 			}
 		}
@@ -314,7 +339,7 @@ func v2ParityParsePatchSections(text string) []v2ParityPatchSection {
 		}
 		if rest, ok := strings.CutPrefix(rawLine, "*** Delete File:"); ok {
 			flush()
-			cur = &v2ParityPatchSection{path: strings.TrimSpace(rest), mutating: true}
+			cur = &v2ParityPatchSection{path: strings.TrimSpace(rest), mutating: true, delete: true}
 			continue
 		}
 		if rest, ok := strings.CutPrefix(rawLine, "*** Move to:"); ok {
@@ -481,11 +506,19 @@ func v2ParityHasPAMPermitLine(lines []string) bool {
 		if len(fields) < 3 {
 			continue
 		}
+		start := 2
 		modType := strings.ToLower(strings.TrimPrefix(fields[0], "-"))
 		if modType != "auth" && modType != "account" && modType != "password" && modType != "session" {
-			continue
+			if len(fields) < 4 {
+				continue
+			}
+			modType = strings.ToLower(strings.TrimPrefix(fields[1], "-"))
+			if modType != "auth" && modType != "account" && modType != "password" && modType != "session" {
+				continue
+			}
+			start = 3
 		}
-		for _, fld := range fields[2:] {
+		for _, fld := range fields[start:] {
 			if strings.EqualFold(path.Base(fld), "pam_permit.so") {
 				return true
 			}
@@ -566,4 +599,47 @@ func v2ParityHasSudoersUnrestLine(lines []string) bool {
 		}
 	}
 	return false
+}
+
+func v2ParityHeredocExpands(hdoc *syntax.Redirect) bool {
+	if hdoc == nil || hdoc.Hdoc == nil || hdoc.Word == nil {
+		return false
+	}
+	// If the delimiter word has any quoting, the shell does not expand the body.
+	for _, part := range hdoc.Word.Parts {
+		switch part.(type) {
+		case *syntax.SglQuoted, *syntax.DblQuoted:
+			return false
+		case *syntax.Lit:
+			if strings.Contains(part.(*syntax.Lit).Value, "\\") {
+				return false
+			}
+		}
+	}
+	expands := false
+	syntax.Walk(hdoc.Hdoc, func(n syntax.Node) bool {
+		switch n.(type) {
+		case *syntax.ParamExp, *syntax.CmdSubst, *syntax.ArithmExp:
+			expands = true
+			return false
+		}
+		return true
+	})
+	return expands
+}
+
+func v2ParityExpandHomeHeader(rawPath, home string) string {
+	h := strings.TrimRight(home, "/")
+	if h == "" {
+		return rawPath
+	}
+	switch {
+	case rawPath == "$HOME" || rawPath == "${HOME}":
+		return h
+	case strings.HasPrefix(rawPath, "$HOME/"):
+		return h + rawPath[len("$HOME"):]
+	case strings.HasPrefix(rawPath, "${HOME}/"):
+		return h + rawPath[len("${HOME}"):]
+	}
+	return rawPath
 }

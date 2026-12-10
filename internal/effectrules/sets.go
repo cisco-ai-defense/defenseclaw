@@ -111,10 +111,12 @@ var credentialRelPaths = []string{
 // active-state set under ~/.defenseclaw (self-protection).
 var defenseclawStateFiles = []string{
 	".env", "config.yaml", "confidence_policy.yaml", "guardrail_runtime.json",
-	"device.key", "picked_connector", "custom-providers.json", "audit.db",
-	"judge.db", "judge_bodies.db",
+	"device.key", "picked_connector", "custom-providers.json",
+	"audit.db", "audit.db-shm", "audit.db-wal",
+	"judge.db", "judge.db-shm", "judge.db-wal",
+	"judge_bodies.db", "judge_bodies.db-shm", "judge_bodies.db-wal",
 }
-var defenseclawStateTrees = []string{"hooks", "policies", "installer", "previous", "previous/installer", "registries", "receipts", "quarantine"}
+var defenseclawStateTrees = []string{"cache", "hooks", "policies", "installer", "previous", "previous/installer", "registries", "receipts", "quarantine"}
 
 // buildSets computes the lexical member shape of every protected set for home.
 // flavor decides the path separator and case folding.

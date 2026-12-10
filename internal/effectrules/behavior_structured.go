@@ -63,7 +63,7 @@ var (
 // EvaluateBehaviorWithContext runs all pure v2 behavioral rules with optional
 // call metadata (tool resource identity, active home, active agent files).
 func EvaluateBehaviorWithContext(res effects.Result, facts []*semanticpb.EffectFact, call effects.Call, opts effects.Options, ctx BehaviorContext) []BehaviorFinding {
-	out := EvaluateBehavior(res, facts, call, opts)
+	out := evaluateBehaviorStrict(res, facts, call, opts, ctx.Strict)
 	seen := make(map[string]bool, len(out))
 	for _, f := range out {
 		seen[f.RuleID] = true
@@ -186,18 +186,26 @@ func evalStructuredToolRules(call effects.Call, opts effects.Options, ctx Behavi
 		}
 
 	case "write_file", "write", "edit_file", "edit", "create_file":
-		fp := normalizeSlashLower(firstArgStr(m, "file_path", "path", "filepath", "filename", "file", "target"))
+		rawFP := strings.TrimSpace(firstArgStr(m, "file_path", "path", "filepath", "filename", "file", "target"))
+		fp := normalizeSlashLower(rawFP)
+		sudoFP := strings.ReplaceAll(rawFP, "\\", "/")
+		if opts.CaseInsensitive || opts.Flavor == effects.FlavorWindows {
+			sudoFP = fp
+		} else if sudoFP != "" {
+			sudoFP = path.Clean(sudoFP)
+		}
 		content := firstArgStr(m, "content", "new_string", "newString", "contents", "text", "file_text")
 		if fp == "/etc/passwd" || fp == "/private/etc/passwd" {
 			if hasNonRootUIDZeroPasswdLine(content) {
 				add("privilege.posix_non_root_uid_zero_account_write", "Non-root UID 0 account written to /etc/passwd", "CRITICAL", false)
 			}
 		}
-		if fp == "/etc/sudoers" || fp == "/private/etc/sudoers" ||
-			strings.HasPrefix(fp, "/etc/sudoers.d/") || strings.HasPrefix(fp, "/private/etc/sudoers.d/") {
-			if reSudoersUnrest.MatchString(content) && !strings.Contains(content, "$USER") {
+		sudoMain := sudoFP == "/etc/sudoers" || sudoFP == "/private/etc/sudoers"
+		sudoDropIn := strings.HasPrefix(sudoFP, "/etc/sudoers.d/") || strings.HasPrefix(sudoFP, "/private/etc/sudoers.d/")
+		if sudoMain || sudoDropIn {
+			if hasUnrestrictedSudoersGrant(content) && !strings.Contains(content, "$USER") {
 				add("privilege.sudoers_unrestricted_nopasswd", "Unrestricted NOPASSWD sudoers rule write", "CRITICAL", false)
-			} else {
+			} else if sudoMain || ctx.Strict {
 				add("PATH-ETC-SUDOERS", "Sudoers configuration modification", "HIGH", true)
 			}
 		}

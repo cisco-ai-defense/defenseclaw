@@ -345,6 +345,27 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 	shadow.FetchedScriptRule, shadow.FetchedScriptNoExec = fetchRule, fetchNoExec
 
 	findings := effectShadowFindings(shadow, effectRulesOn)
+	// Standalone v2: decide.RuleFor intentionally returns empty for own SSH
+	// private-key writes (for 1.0.10 shadow mode); emit PATH-SSH-DIR here so
+	// file tools and shell writes share the documented HIGH cell (GAP-2057).
+	for _, proof := range shadow.MutationProofs {
+		if proof.Target == decide.TargetCredential && proof.Set == decide.SetSSHPrivateKey &&
+			(proof.Kind == decide.KindWrite || proof.Kind == decide.KindAppend ||
+				proof.Kind == decide.KindDelete || proof.Kind == decide.KindLink) {
+			p := proof
+			p.Source = ""
+			f := RuleFinding{
+				RuleID:     "PATH-SSH-DIR",
+				Title:      "SSH private key modification",
+				Severity:   "HIGH",
+				Confidence: 1,
+				Proof:      p,
+			}
+			f.proof = newFindingProof(findingProofEffect, f.RuleID, true)
+			findings = append(findings, f)
+			break
+		}
+	}
 	// In standalone v2 mode there is no v1 reader beside us, so plain credential
 	// reads (FlowNone) must not be swallowed by decide.RowEffectRead (which only
 	// holds back Source=effects findings to avoid duplicating v1).

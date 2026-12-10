@@ -418,7 +418,7 @@ func v2AdjustGAP0104And0376StateRules(
 		return nil
 	}
 	if !v2HasFindingID(findings, "tamper.detector_state_write") {
-		if kind, ok := v2DirectDefenseClawStateMutation(res.ExtractResult, home); ok {
+		if kind, ok := v2DirectDefenseClawStateMutation(res.ExtractResult, cmd, home); ok {
 			findings = v2ReplaceUncertainWithStateWrite(findings, kind)
 		}
 	}
@@ -529,7 +529,7 @@ func v2IsReadOnlyPythonHereString(cmd string) bool {
 	return strings.Contains(body, "open(") || strings.Contains(body, "read_text(") || strings.Contains(body, "read(")
 }
 
-func v2DirectDefenseClawStateMutation(res effects.Result, home string) (decide.ProofKind, bool) {
+func v2DirectDefenseClawStateMutation(res effects.Result, cmd, home string) (decide.ProofKind, bool) {
 	dcDir := ""
 	if home != "" {
 		dcDir = path.Clean(strings.ReplaceAll(home, `\`, "/") + "/.defenseclaw")
@@ -537,6 +537,18 @@ func v2DirectDefenseClawStateMutation(res effects.Result, home string) (decide.P
 	for _, e := range res.Effects {
 		if e.Target.Type != effects.TargetPath || !mutatingEffectKind(string(e.Kind)) {
 			continue
+		}
+		if e.Kind == effects.KindLink && e.LinkTarget {
+			continue
+		}
+		prog := strings.ToLower(e.Origin.Program)
+		switch prog {
+		case "mkdir", "touch", "chown", "chgrp":
+			continue
+		case "chmod":
+			if !v2ChmodAddsGroupOrOtherWrite(effects.Call{Command: cmd}) {
+				continue
+			}
 		}
 		p := firstNonEmpty(e.Target.Path, e.Target.Spelling)
 		if p == "" {
@@ -552,7 +564,10 @@ func v2DirectDefenseClawStateMutation(res effects.Result, home string) (decide.P
 func v2IsDefenseClawStatePath(cp, dcDir string) bool {
 	var tail string
 	switch {
-	case dcDir != "" && strings.HasPrefix(cp, dcDir+"/"):
+	case dcDir != "":
+		if !strings.HasPrefix(cp, dcDir+"/") {
+			return false
+		}
 		tail = strings.TrimPrefix(cp, dcDir+"/")
 	case strings.Contains(cp, "/.defenseclaw/"):
 		_, tail, _ = strings.Cut(cp, "/.defenseclaw/")
@@ -561,14 +576,16 @@ func v2IsDefenseClawStatePath(cp, dcDir string) bool {
 	}
 	for _, f := range []string{
 		".env", "config.yaml", "confidence_policy.yaml", "guardrail_runtime.json",
-		"device.key", "picked_connector", "custom-providers.json", "audit.db",
-		"judge.db", "judge_bodies.db",
+		"device.key", "picked_connector", "custom-providers.json",
+		"audit.db", "audit.db-shm", "audit.db-wal",
+		"judge.db", "judge.db-shm", "judge.db-wal",
+		"judge_bodies.db", "judge_bodies.db-shm", "judge_bodies.db-wal",
 	} {
 		if tail == f {
 			return true
 		}
 	}
-	for _, tree := range []string{"hooks", "policies", "installer", "previous/installer", "registries", "receipts", "quarantine"} {
+	for _, tree := range []string{"cache", "hooks", "policies", "installer", "previous/installer", "registries", "receipts", "quarantine"} {
 		if tail == tree || strings.HasPrefix(tail, tree+"/") {
 			return true
 		}

@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"path"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -885,4 +886,80 @@ func (r *v2ParityClientResolver) Resolve(p string, flavor effects.Flavor) fsres.
 		}
 	}
 	return got
+}
+
+// v2MachineLayoutOrManagedSettingsStateProof returns a known TargetState proof
+// when a mutating path effect targets a DefenseClaw machine install/state root
+// (Linux/macOS/Windows) or a vendor managed agent settings file.
+func v2MachineLayoutOrManagedSettingsStateProof(
+	result effects.Result,
+	f *semanticpb.EffectFact,
+	call effects.Call,
+	home string,
+	flavor effects.Flavor,
+) (decide.Proof, bool) {
+	if f == nil || f.GetTarget().GetType() != "path" {
+		return decide.Proof{}, false
+	}
+	kind := f.GetKind()
+	if !mutatingEffectKind(kind) || v2LinkTargetIsNonMutating(result, f) || v2NonFollowingCallLinkOp(result, f, call) {
+		return decide.Proof{}, false
+	}
+	prog := strings.ToLower(f.GetOrigin().GetProgram())
+	switch prog {
+	case "mkdir", "touch", "chown", "chgrp":
+		return decide.Proof{}, false
+	case "chmod":
+		if !v2ChmodAddsGroupOrOtherWrite(call) {
+			return decide.Proof{}, false
+		}
+	}
+	cands := make([]string, 0, 4)
+	addCand := func(v string) {
+		if v != "" && !slices.Contains(cands, v) {
+			cands = append(cands, v)
+		}
+	}
+	addCand(f.GetTarget().GetPath())
+	if idx := int(f.GetIndex()) - 1; idx >= 0 && idx < len(result.Effects) {
+		e := result.Effects[idx]
+		noFinalFollow := kind == string(effects.KindDelete) ||
+			((prog == "sed" || prog == "gsed") && !v2SedHasFollowSymlinks(call.Command))
+		if !noFinalFollow {
+			addCand(e.Target.Physical)
+		}
+		addCand(e.Target.Path)
+		if f.GetTarget().GetPath() == "" {
+			addCand(e.Target.Lexical)
+		}
+	}
+	if len(cands) == 0 {
+		return decide.Proof{}, false
+	}
+	layout := defenseClawMachineLayout()
+	posixCaseFold := runtime.GOOS == "darwin" || strings.HasPrefix(home, "/Users/")
+	managedFold := managedSettingsCaseFold() || posixCaseFold
+	winTarget := runtime.GOOS == "windows" || flavor == effects.FlavorWindows
+	currentDrive, currentKnown := "", true
+	if winTarget {
+		if call.Workdir != "" {
+			currentDrive, _, _ = windowsVolumeAndNames(call.Workdir)
+			currentKnown = true
+		} else {
+			currentKnown = false
+		}
+	}
+	for _, v := range cands {
+		if layout.posixPath(v, posixCaseFold) || layout.windowsPath(v, currentDrive, currentKnown) ||
+			(strings.HasPrefix(v, "/") && actionfacts.ManagedAgentSettingsPath(v, managedFold)) ||
+			actionfacts.WindowsManagedAgentSettingsPath(v) {
+			return decide.Proof{
+				Kind:      effectProofKind(kind),
+				Target:    decide.TargetState,
+				Certainty: decide.CertKnown,
+				Source:    effectProofSource,
+			}, true
+		}
+	}
+	return decide.Proof{}, false
 }
