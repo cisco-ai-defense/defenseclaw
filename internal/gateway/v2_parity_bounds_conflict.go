@@ -152,9 +152,6 @@ func v2DispatchWithParity(
 	bound := trustedActionCommandBound(request.Input)
 	nestedBodies = bound == shellReadingNestedBodies
 	if bound == shellReadingBudget {
-		if twin, ok := overLimitCommandBoundedTwinRequest(request, actionfacts.Analyze(request.Input)); ok {
-			return dispatchTrustedAction(parent, twin)
-		}
 		return v2WithPowerShellCapPieces(parent, request,
 			v2WithOverBudgetKitProofs(parent, request, nil,
 				withBudgetStateBlock(request, trustedActionBudgetFindings(request.EnforcementCapable))))
@@ -187,11 +184,6 @@ func v2DispatchWithParity(
 	}
 
 	facts := request.guestMemo.analyze(request.Input)
-	if facts.Parse.Status == actionfacts.StatusLimitExceeded && slices.Contains(facts.Parse.Issues, actionfacts.IssueInputLimit) {
-		if twin, ok := overLimitCommandBoundedTwinRequest(request, facts); ok {
-			return dispatchTrustedAction(parent, twin)
-		}
-	}
 	analyzedCaps = capFloorAnalysisCaps(request.Input, facts)
 
 	if trustedDotDotWalkUnresolved(request, facts) {

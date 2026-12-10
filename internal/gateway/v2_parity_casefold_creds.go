@@ -113,7 +113,7 @@ func v2AdjustCaseFoldAndWindowsCredentialWrites(
 		if e.Target.Type != effects.TargetPath {
 			continue
 		}
-		if !mutatingEffectKind(string(e.Kind)) {
+		if !mutatingEffectKind(string(e.Kind)) || (!isWinHost && e.Kind == effects.KindPermissionChange) {
 			if e.Kind == effects.KindRead {
 				for _, raw := range []string{e.Target.Spelling, e.Target.Path, e.Target.Physical} {
 					base := strings.ToLower(path.Base(strings.ReplaceAll(strings.TrimSpace(raw), `\`, "/")))
@@ -162,7 +162,9 @@ func v2AdjustCaseFoldAndWindowsCredentialWrites(
 					} else if spec.ruleID == "PATH-GIT-CREDS" {
 						wroteGitCreds = true
 					}
-					findings = v2UpsertCredSpecFinding(findings, spec, e.Kind)
+					if !v2HasFindingID(findings, spec.ruleID) {
+						findings = v2UpsertCredSpecFinding(findings, spec, e.Kind)
+					}
 					provenMut++
 					break
 				}
@@ -170,7 +172,7 @@ func v2AdjustCaseFoldAndWindowsCredentialWrites(
 		}
 	}
 
-	if (wroteNetrc || readNetrc) && !(wroteGitCreds || readGitCreds) {
+	if (wroteNetrc && !wroteGitCreds) || (request.Input.SpawnApart && readNetrc && !readGitCreds) {
 		findings = v2ReplaceGitCredsWithNetrc(findings)
 	}
 	if (surf == effects.SurfaceFileTool || surf == effects.SurfacePatch) && totalMut > 0 && provenMut == totalMut {

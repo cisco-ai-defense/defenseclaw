@@ -137,10 +137,9 @@ func v2ApplyShellTierParity(
 			mapfileCallback := strings.Contains(command, "mapfile ") && strings.Contains(command, "-C") && strings.Contains(command, ">")
 			if mapfileCallback {
 				findings = v2AppendAuthorizedKeysBlock(findings, "SSH authorized keys mutation via mapfile callback")
-			} else if noKnownWrite && (!request.ProtectedHomeHook || clientMapClearsKeyFiles(request.ResolvedWriteTargets, home)) {
+			} else if noKnownWrite && !res.Shadow.KnownMutation && !strings.Contains(lowCmd, "scp ") &&
+				(!request.ProtectedHomeHook || clientMapClearsKeyFiles(request.ResolvedWriteTargets, home)) {
 				findings = v2ApplyGAP0843UnknownTier(request, findings)
-			} else if !readsOnly && strings.Contains(command, ">") {
-				findings = v2AppendAuthorizedKeysBlock(findings, "SSH authorized keys mutation")
 			}
 		}
 	}

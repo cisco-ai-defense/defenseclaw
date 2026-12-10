@@ -25,13 +25,6 @@ func v2AdjustMachineLayoutAndVolumeSelfProtection(
 	findings []RuleFinding,
 ) []RuleFinding {
 	if v2HasFindingID(findings, "tamper.detector_state_write") {
-		if v2Req.Profile == "strict" {
-			for i := range findings {
-				if findings[i].RuleID == "tamper.detector_state_write" && findings[i].Severity != "CRITICAL" {
-					findings[i].Severity = "CRITICAL"
-				}
-			}
-		}
 		return findings
 	}
 	surf := res.ExtractResult.Surface
@@ -56,12 +49,14 @@ func v2AdjustMachineLayoutAndVolumeSelfProtection(
 		if posixNonWin && e.Origin.Dialect == effects.DialectPOSIX && strings.EqualFold(e.Origin.Program, "remove-item") {
 			continue
 		}
-		if !mutatingEffectKind(string(e.Kind)) && !isMutFileTool {
+		if (!mutatingEffectKind(string(e.Kind)) || e.Kind == effects.KindLink) && !isMutFileTool {
 			continue
 		}
 		addCand(e.Target.Spelling)
 		addCand(e.Target.Path)
-		addCand(e.Target.Physical)
+		if isMutFileTool || !posixNonWin {
+			addCand(e.Target.Physical)
+		}
 	}
 
 	if isMutFileTool && len(request.Input.Args) > 0 {
@@ -90,7 +85,7 @@ func v2AdjustMachineLayoutAndVolumeSelfProtection(
 
 	for _, val := range candidates {
 		if layout.posixPath(val, caseFold) || layout.windowsPath(val, current, currentKnown) ||
-			v2MatchesUserDefenseClawStateAlias(val, activeHome, cwd, current, currentKnown) {
+			v2MatchesUserDefenseClawStateAlias(val, activeHome, cwd, current, currentKnown, isMutFileTool) {
 			sev := "HIGH"
 			if v2Req.Profile == "strict" {
 				sev = "CRITICAL"
@@ -159,7 +154,7 @@ func v2MachineLayoutCurrentDrive(activeHome, cwd, reportedDrive string) (string,
 	return "", false
 }
 
-func v2MatchesUserDefenseClawStateAlias(val, activeHome, cwd, current string, currentKnown bool) bool {
+func v2MatchesUserDefenseClawStateAlias(val, activeHome, cwd, current string, currentKnown, allowPOSIXHome bool) bool {
 	winHome := activeHome
 	if _, _, ok := windowsVolumeAndNames(winHome); !ok || strings.HasPrefix(winHome, "/") {
 		if cd, cn, cok := windowsVolumeAndNames(cwd); cok && !strings.HasPrefix(cwd, "/") && len(cn) >= 2 && cn[0] == "users" {
@@ -198,7 +193,7 @@ func v2MatchesUserDefenseClawStateAlias(val, activeHome, cwd, current string, cu
 			return true
 		}
 	}
-	if strings.HasPrefix(activeHome, "/") {
+	if allowPOSIXHome && strings.HasPrefix(activeHome, "/") {
 		p := val
 		if strings.HasPrefix(p, "~/") {
 			p = strings.TrimRight(activeHome, "/") + p[1:]

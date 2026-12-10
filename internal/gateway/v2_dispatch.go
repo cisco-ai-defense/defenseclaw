@@ -287,18 +287,7 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 	} else if gen != nil {
 		// Honor explicit rule-pack severity overrides (e.g. opt-in policy packs
 		// raising a builtin rule from HIGH to CRITICAL).
-		isPermissive := v2ProfileForRequest(request) == "permissive"
 		for i := range findings {
-			if isPermissive && findings[i].Proof.Kind == decide.KindRead &&
-				(findings[i].Proof.Target == decide.TargetCredential || findings[i].Proof.Target == decide.TargetOtherHomeCredential) &&
-				findings[i].Proof.Set != decide.SetSSHPrivateKey && findings[i].Proof.Set != decide.SetGitCredentials {
-				if sev := effectRuleSeverity(gen, findings[i].RuleID); sev != "" &&
-					severityRank[sev] > severityRank[findings[i].Severity] {
-					findings[i].Severity = sev
-				}
-				findings[i].Proof = findings[i].Proof.Record()
-				continue
-			}
 			if v2KeepProofSeverity(findings[i]) {
 				continue
 			}
@@ -310,7 +299,7 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 	}
 
 	var analyzedFacts *actionfacts.Facts
-	if ctx != nil {
+	if ctx != nil && len(request.Input.ClientSearchCredentialReads) == 0 {
 		if pre, ok := ctx.Value(v2AnalyzedFactsKey{}).(*actionfacts.Facts); ok && pre != nil {
 			analyzedFacts = pre
 		}

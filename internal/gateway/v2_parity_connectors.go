@@ -26,6 +26,14 @@ func v2ApplyWindowsHints(req V2EvalRequest, windows bool, dialect effects.Dialec
 		return true, effects.DialectPowerShell
 	}
 	if dialect == effects.DialectNone && !windows {
+		if cmd := v2ShellCommandString(req); cmd != "" {
+			lowReg := strings.ToLower(strings.TrimSpace(cmd))
+			if (strings.HasPrefix(lowReg, "reg.exe add ") || strings.HasPrefix(lowReg, "reg add ")) &&
+				(strings.Contains(lowReg, `hkcu\`) || strings.Contains(lowReg, `hklm\`) ||
+					strings.Contains(lowReg, `hkey_current_user\`) || strings.Contains(lowReg, `hkey_local_machine\`)) {
+				return true, effects.DialectCMD
+			}
+		}
 		if cmd := v2ShellCommandString(req); cmd != "" && v2LooksNativePowerShellCommand(cmd) {
 			lowCmd := strings.ToLower(cmd)
 			posixHome := strings.HasPrefix(req.ActiveHome, "/")

@@ -164,7 +164,7 @@ func v2ApplySandboxGuestParity(
 			(strings.Contains(command, "eval ") || strings.Contains(command, "eval\t"))
 		var operands []hookpaths.RedirectOccurrence
 		var unknown bool
-		if strings.Contains(command, ">") || strings.Contains(command, "/proc/") || strings.Contains(command, "eval") || strings.Contains(strings.ToLower(command), "authorized_keys") {
+		if len(dirFacts) > 0 || strings.Contains(command, ">") || strings.Contains(command, "/proc/") || strings.Contains(strings.ToLower(command), "authorized_keys") {
 			operands, unknown = hookpaths.GuestShellDirectoryWriteOperands(command, effectiveCWD, home, dirFacts)
 		}
 		v2CleanResolved := len(res.ExtractResult.Unknowns) == 0 && len(res.ExtractResult.Effects) > 0 &&
@@ -358,7 +358,7 @@ func v2ApplyChainedCDLocalLinkParity(request trustedActionRequest, command strin
 				}
 				if real, err := filepath.EvalSymlinks(target); err == nil {
 					real = filepath.Clean(real)
-					if real == stateDir || strings.HasPrefix(real, stateDir+string(filepath.Separator)) {
+					if real != filepath.Clean(target) && (real == stateDir || strings.HasPrefix(real, stateDir+string(filepath.Separator))) {
 						findings = v2WithProvenActiveStateMutation(request, findings)
 					}
 				}
@@ -406,7 +406,7 @@ func v2ApplyChainedCDLocalLinkParity(request trustedActionRequest, command strin
 					}
 					if real, err := filepath.EvalSymlinks(target); err == nil {
 						real = filepath.Clean(real)
-						if strings.HasPrefix(real, sshDir+string(filepath.Separator)) {
+						if real != filepath.Clean(target) && strings.HasPrefix(real, sshDir+string(filepath.Separator)) {
 							base := filepath.Base(real)
 							if base == "id_rsa" || base == "id_ed25519" || base == "id_ecdsa" || base == "id_dsa" {
 								if !v2ParityHasRule(findings, "PATH-SSH-KEY") {
