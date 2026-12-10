@@ -439,12 +439,17 @@ func v2OnlyUncertainEffect(findings []RuleFinding) bool {
 	if len(findings) == 0 {
 		return false
 	}
+	hasUncertain := false
 	for _, f := range findings {
-		if f.RuleID != "ACTION-UNCERTAIN-EFFECT" {
+		switch f.RuleID {
+		case "ACTION-UNCERTAIN-EFFECT":
+			hasUncertain = true
+		case decide.RuleEffectUnknown:
+		default:
 			return false
 		}
 	}
-	return true
+	return hasUncertain
 }
 
 func v2HasFindingID(findings []RuleFinding, id string) bool {

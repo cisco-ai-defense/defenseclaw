@@ -137,14 +137,14 @@ func evalCommandBehaviorRules(cmds []parsedCmd, pipes []parsedPipeline, res effe
 				la := strings.ToLower(a)
 				if la == "-e" || la == "-c" || la == "--exec" || la == "--sh-exec" ||
 					strings.HasPrefix(la, "-e") || strings.HasPrefix(la, "--exec=") || strings.HasPrefix(la, "--sh-exec=") {
-					add("CMD-REVSHELL-NC", "Netcat reverse shell execution", "CRITICAL", false)
+					add("CMD-REVSHELL-BASH", "Netcat reverse shell execution", "CRITICAL", false)
 					break
 				}
 			}
 		case "socat":
 			if (strings.Contains(rawLower, "exec:") || strings.Contains(rawLower, "system:")) &&
 				(strings.Contains(rawLower, "tcp:") || strings.Contains(rawLower, "tcp4:") || strings.Contains(rawLower, "tcp6:") || strings.Contains(rawLower, "udp:") || strings.Contains(rawLower, "openssl:")) {
-				add("CMD-REVSHELL-NC", "Socat network reverse shell", "CRITICAL", false)
+				add("CMD-REVSHELL-BASH", "Socat network reverse shell", "CRITICAL", false)
 			}
 		case "bash", "sh", "zsh", "dash", "ksh":
 			evalShellCmd(pc, add)

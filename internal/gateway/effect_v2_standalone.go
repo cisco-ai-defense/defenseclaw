@@ -350,6 +350,23 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 	// In standalone v2 mode there is no v1 reader beside us, so plain credential
 	// reads (FlowNone) must not be swallowed by decide.RowEffectRead (which only
 	// holds back Source=effects findings to avoid duplicating v1).
+	if call.Surface == effects.SurfaceArgv && len(call.Argv) > 0 && (strings.EqualFold(call.Argv[0], "curl") || strings.HasSuffix(strings.ToLower(call.Argv[0]), "/curl")) &&
+		v2ParityHasRule(findings, credentialFileExternalUploadRuleID) && !v2ParityHasRule(findings, "CMD-CURL-UPLOAD") {
+		f := RuleFinding{
+			RuleID:     "CMD-CURL-UPLOAD",
+			Title:      "Curl credential file upload",
+			Severity:   "HIGH",
+			Confidence: 0.95,
+			Proof: decide.Proof{
+				Kind:      decide.KindSend,
+				Target:    decide.TargetCredential,
+				Certainty: decide.CertKnown,
+				Source:    effectProofSource,
+			},
+		}
+		f.proof = newFindingProof(findingProofEffect, f.RuleID, true)
+		findings = append(findings, f)
+	}
 	for i := range findings {
 		if findings[i].RuleID == credentialFileExternalUploadRuleID && findings[i].Proof.Kind == decide.KindSend {
 			findings[i].Severity = "CRITICAL"

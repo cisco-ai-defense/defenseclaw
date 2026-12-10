@@ -42,7 +42,8 @@ func v2ApplyShellTierParity(
 	if request.ProtectedHomeHook {
 		clientRes := fsres.NewClient(request.ResolvedWriteTargets, request.Input.CWD)
 		if request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] == hookpaths.ProtectedTargetDecision ||
-			(request.ResolvedWriteTargets[hookpaths.NoDereferenceTouchSafeKey] != "1" &&
+			(ok && strings.TrimSpace(command) != "" &&
+				request.ResolvedWriteTargets[hookpaths.NoDereferenceTouchSafeKey] != "1" &&
 				!v2IsNoDereferenceTouchCmd(command) &&
 				v2ClientTargetsReachAuthorizedKeys(request.ResolvedWriteTargets, request.Input.ActiveHome)) {
 			title := "SSH authorized keys mutation"

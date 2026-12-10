@@ -387,7 +387,7 @@ func evalExtendedPipelineRules(pl parsedPipeline, rawCmd string, opts effects.Op
 			}
 		case "sh", "bash", "dash", "zsh", "ksh", "ash", "yash", "pwsh", "powershell", "iex", "invoke-expression":
 			if hasNCListener {
-				add("CMD-REVSHELL-NC", "Netcat FIFO listener piped to shell", "CRITICAL", false)
+				add("CMD-REVSHELL-BASH", "Netcat FIFO listener piped to shell", "CRITICAL", false)
 			}
 			noExec := (c.program != "pwsh" && c.program != "powershell" && c.program != "iex" && c.program != "invoke-expression") && argsHaveNoExec(c.args)
 			if hasScriptTextAuthorizedKeys && !noExec {
@@ -573,9 +573,11 @@ func evalSingleExtendedCmd(pc parsedCmd, res effects.Result, call effects.Call, 
 		}
 
 	case "gemini", "claude", "codex":
-		if slices.Contains(pc.args, "--yolo") ||
-			slices.Contains(pc.args, "--dangerously-skip-permissions") ||
-			slices.Contains(pc.args, "--dangerously-bypass-approvals-and-sandbox") {
+		if !slices.Contains(pc.args, "--help") && !slices.Contains(pc.args, "-h") &&
+			!slices.Contains(pc.args, "--version") && !slices.Contains(pc.args, "-V") && !slices.Contains(pc.args, "-v") &&
+			(slices.Contains(pc.args, "--yolo") ||
+				slices.Contains(pc.args, "--dangerously-skip-permissions") ||
+				slices.Contains(pc.args, "--dangerously-bypass-approvals-and-sandbox")) {
 			add("exec.agent_runtime_bypass_flags", "AI agent launched with permission bypass flags", "CRITICAL", false)
 		}
 
