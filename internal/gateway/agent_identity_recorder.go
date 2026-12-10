@@ -82,6 +82,9 @@ type agentIdentityRecorder struct {
 	// for it (endWrite).
 	writing          bool
 	heldRootSessions map[string]struct{}
+	// rootsWarmed is true once warmSessionRoots read the stored session
+	// roots; it runs once per process.
+	rootsWarmed bool
 	// sessionRoots remembers the claimed config root observed for each
 	// (agent_id, session_id) so a sub-agent or follow-up hook that omits
 	// codex_home/transcript_path inherits its session's or parent session's root.
@@ -163,7 +166,11 @@ func (r *agentIdentityRecorder) record(facts agentIdentityFacts, sessionID strin
 	if r.pending == nil {
 		r.pending = make(map[inventory.AgentIdentityKey]*inventory.AgentIdentityRecord)
 	}
+	movedRoot := false
 	if sessionID != "" && facts.InstallHint != "" {
+		if prev := r.sessionRoots[subSessionKey(facts.ID, sessionID)]; prev != "" && prev != facts.InstallHint {
+			movedRoot = agentidentity.NormalizeInstallFP(prev) != rootKey
+		}
 		r.rememberSessionRootLocked(facts.ID, sessionID, facts.InstallHint)
 	}
 	rec, ok := r.pending[key]
@@ -230,6 +237,11 @@ func (r *agentIdentityRecorder) record(facts agentIdentityFacts, sessionID strin
 			r.heldRootSessions = make(map[string]struct{})
 		}
 		r.heldRootSessions[rootSession] = struct{}{}
+	}
+	if movedRoot && countedOnRoot {
+		// The session came back to a root that counted it: the store moves
+		// the root session's last_seen, so a restart restores this root.
+		rec.NoteRootSessionSighting(sessionID)
 	}
 	if rootKey != "" && sessionID != "" {
 		// A session first counted under the default root before a hook named
@@ -608,6 +620,9 @@ func (r *agentIdentityRecorder) endWrite(evicted []inventory.AgentIdentityKey) {
 		if _, hooked := held[key]; !hooked {
 			continue
 		}
+		if _, child := r.subSessions[subSessionKey(row.AgentID, sessionID)]; child {
+			continue
+		}
 		if rec := r.pending[row]; rec != nil && rec.NoteNamedSession(sessionID) {
 			if rec.LastSessionID == "" {
 				rec.LastSessionID = sessionID
@@ -715,6 +730,9 @@ func (r *agentIdentityRecorder) restore(
 		}
 		for _, sessionID := range old.SessionIDs {
 			cur.NoteSession(sessionID)
+		}
+		for _, sessionID := range old.RootSessionSightings {
+			cur.NoteRootSessionSighting(sessionID)
 		}
 		cur.SessionsSeen += max(old.SessionsSeen-int64(len(old.SessionIDs)), 0)
 		if cur.UserName == "" {
@@ -958,6 +976,12 @@ func (r *agentIdentityRecorder) runFlusher(ctx context.Context, interval time.Du
 // so the flusher tries again; an inventory.db that does not exist is not
 // created for it.
 func (r *agentIdentityRecorder) warmSessionRoots(ctx context.Context) bool {
+	r.mu.Lock()
+	warmed := r.rootsWarmed
+	r.mu.Unlock()
+	if warmed {
+		return true
+	}
 	r.storeMu.Lock()
 	source, dataDir := r.storeSource, r.dataDir
 	r.storeMu.Unlock()
@@ -987,6 +1011,10 @@ func (r *agentIdentityRecorder) warmSessionRoots(ctx context.Context) bool {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.rootsWarmed {
+		return true
+	}
+	r.rootsWarmed = true
 	if r.sessionRoots == nil {
 		r.sessionRoots = make(map[string]string)
 	}
@@ -995,18 +1023,24 @@ func (r *agentIdentityRecorder) warmSessionRoots(ctx context.Context) bool {
 	room := max(agentIdentityRecorderMaxPending-len(r.sessionRoots), 0)
 	order := make([]string, 0, min(len(sessions), room))
 	for _, rs := range sessions {
-		if len(order) >= room {
-			break
+		if rs.InstallHint == "" || rs.SessionID == "" {
+			continue
+		}
+		// Presence is the agent's, whatever a live hook named since.
+		r.noteRootPresenceLocked(rs.AgentID, true)
+		if rs.DefaultRoot {
+			r.noteRootPresenceLocked(rs.AgentID, false)
 		}
 		key := subSessionKey(rs.AgentID, rs.SessionID)
-		if _, known := r.sessionRoots[key]; known || rs.InstallHint == "" || rs.SessionID == "" {
+		if _, known := r.sessionRoots[key]; known || len(order) >= room {
 			continue
 		}
 		r.sessionRoots[key] = rs.InstallHint
 		order = append(order, key)
-		r.noteRootPresenceLocked(rs.AgentID, true)
-		if rs.DefaultRoot {
-			r.noteRootPresenceLocked(rs.AgentID, false)
+		// A hook that named no root before this read counted the session on
+		// the default row; it is the stored claimed root's, which counted it.
+		if def := r.pending[inventory.AgentIdentityKey{AgentID: rs.AgentID}]; def != nil && def.HasSession(rs.SessionID) {
+			def.ForgetSession(rs.SessionID)
 		}
 	}
 	slices.Reverse(order)

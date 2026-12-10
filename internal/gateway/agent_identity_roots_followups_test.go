@@ -232,3 +232,106 @@ func TestAgentIdentityWarmSessionRootsBounds(t *testing.T) {
 		t.Fatal("no store configured yet, but the restore reports done")
 	}
 }
+
+// Review of #1557: a session that went from root A to B and back to A is
+// restored on A after a restart, its newest root.
+func TestAgentIdentityRestartRestoresTheNewestRootOfAMovedSession(t *testing.T) {
+	ctx := context.Background()
+	store := openRootsTestStore(t)
+	facts := agentIdentityFacts{ID: "agt-00000000000000f5", UserID: "1001", Connector: "codex", InstallFP: "/home/a/.codex", MachineHash: "m"}
+	a, b := facts, facts
+	a.InstallHint, b.InstallHint = "/home/a/codex-a", "/home/a/codex-b"
+	r := newAgentIdentityRecorder()
+	for i, f := range []agentIdentityFacts{a, b, a} {
+		r.observe(f, "s-1", i == 0)
+		if err := r.flush(ctx, store); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	if row, rows := claimedRootRow(t, store, facts.ID, a.InstallHint); row.SessionsSeen != 1 {
+		t.Fatalf("root A counted s-1 %d times: %+v", row.SessionsSeen, rows)
+	}
+	after := newAgentIdentityRecorder()
+	after.setStoreSource(func() *inventory.InventoryStore { return store }, nil, nil)
+	if !after.warmSessionRoots(ctx) {
+		t.Fatal("restore not done")
+	}
+	if got := after.sessionClaimedRoot(facts.ID, "s-1", ""); got != a.InstallHint {
+		t.Fatalf("after a restart s-1 is on %q, want its newest root %q", got, a.InstallHint)
+	}
+}
+
+// Review of #1557: the restore runs before the API serves hooks, but if a
+// rootless hook still counted a restored session on the default row first,
+// the restore takes that count back; and it restores the agent's root
+// presence even when a live hook already named the session's root.
+func TestAgentIdentityWarmRepairsEarlyRootlessHookAndPresence(t *testing.T) {
+	ctx := context.Background()
+	store := openRootsTestStore(t)
+	facts := agentIdentityFacts{ID: "agt-00000000000000f6", UserID: "1001", Connector: "codex", InstallFP: "/home/a/.codex", MachineHash: "m"}
+	claimed := facts
+	claimed.InstallHint = "/home/a/codex-work"
+	w := newAgentIdentityRecorder()
+	w.observe(claimed, "s-work", true)
+	w.observe(facts, "s-default", true)
+	if err := w.flush(ctx, store); err != nil {
+		t.Fatal(err)
+	}
+
+	early := newAgentIdentityRecorder()
+	early.observe(facts, "s-work", true) // rootless, before the restore
+	early.setStoreSource(func() *inventory.InventoryStore { return store }, nil, nil)
+	if !early.warmSessionRoots(ctx) {
+		t.Fatal("restore not done")
+	}
+	pending, _, _ := early.snapshot()
+	if def := pending[inventory.AgentIdentityKey{AgentID: facts.ID}]; def.SessionsSeen != 0 || def.HasSession("s-work") {
+		t.Fatalf("the default row keeps the claimed root's session after the restore: %+v", def)
+	}
+	if !early.warmSessionRoots(ctx) || len(early.sessionRootOrder) != 1 {
+		t.Fatalf("a second restore ran again: %q", early.sessionRootOrder)
+	}
+
+	live := newAgentIdentityRecorder()
+	live.observe(claimed, "s-work", false)
+	live.setStoreSource(func() *inventory.InventoryStore { return store }, nil, nil)
+	live.warmSessionRoots(ctx)
+	if live.rootPresence[facts.ID] != rootPresenceDefault|rootPresenceClaimed {
+		t.Fatalf("presence %b after the restore, want the stored default root too", live.rootPresence[facts.ID])
+	}
+}
+
+// Review of #1557: a session held during an evicting write that turns out to
+// be a sub-agent's is not counted on the recreated root.
+func TestAgentIdentityEvictedRootDoesNotRecountAHeldChildSession(t *testing.T) {
+	ctx := context.Background()
+	store := openRootsTestStore(t)
+	facts := agentIdentityFacts{ID: "agt-00000000000000f7", UserID: "1001", Connector: "codex", InstallFP: "/home/a/.codex", MachineHash: "m"}
+	rootOf := func(i int) agentIdentityFacts {
+		f := facts
+		f.InstallHint = fmt.Sprintf("/home/a/codex-%02d", i)
+		return f
+	}
+	r := newAgentIdentityRecorder()
+	r.observe(rootOf(0), "s-child", true)
+	if err := r.flush(ctx, store); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(2 * time.Millisecond)
+	for i := 1; i <= inventory.MaxClaimedRootsPerAgent; i++ {
+		r.observe(rootOf(i), "", false)
+	}
+	batch, excluded, subagents, dropped, _ := r.take()
+	r.observe(rootOf(0), "s-child", false)
+	r.markSubagentSession(facts.ID, "s-child")
+	evicted, err := store.UpsertAgentIdentityBatch(ctx, batch, excluded, subagents, dropped)
+	if err != nil || len(evicted) != 1 {
+		t.Fatalf("evicted %+v, %v", evicted, err)
+	}
+	r.endWrite(evicted)
+	pending, _, _ := r.snapshot()
+	if row := pending[evicted[0]]; row.SessionsSeen != 0 || row.LastSessionID != "" {
+		t.Fatalf("a child session was counted on the recreated root: %+v", row)
+	}
+}

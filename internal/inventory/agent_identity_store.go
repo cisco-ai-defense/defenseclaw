@@ -111,6 +111,11 @@ type AgentIdentityRecord struct {
 	// so a session resumed after a gateway restart is new to it; the upsert
 	// counts only ids the store has not retained for this agent.
 	SessionIDs []string `json:"-"`
+	// RootSessionSightings is, in a batch of a claimed root, the ids of
+	// sessions it counted before that came back to it from another root
+	// (up to agentIdentityBatchSessionCap). The upsert moves their
+	// root-session last_seen, so a restart restores a session's newest root.
+	RootSessionSightings []string `json:"-"`
 	// SubagentsSeen counts the sub-agent instances (ais-) the agent ran, in
 	// its own sessions or in child sessions, and LastSubagentID is the
 	// newest of them (inventory.db v9). They are not counted as sessions.
@@ -174,6 +179,17 @@ func (r *AgentIdentityRecord) NoteNamedSession(id string) bool {
 	}
 	r.NoteSession(id)
 	return true
+}
+
+// NoteRootSessionSighting names id, a session this claimed root counted in an
+// earlier batch, as seen on the root again after another root (once per
+// batch, and not when the batch counts it).
+func (r *AgentIdentityRecord) NoteRootSessionSighting(id string) {
+	if id == "" || len(r.RootSessionSightings) >= agentIdentityBatchSessionCap ||
+		slices.Contains(r.SessionIDs, id) || slices.Contains(r.RootSessionSightings, id) {
+		return
+	}
+	r.RootSessionSightings = append(r.RootSessionSightings, id)
 }
 
 // HasSession reports whether this batch names id among its counted sessions.
@@ -456,6 +472,19 @@ func (s *InventoryStore) UpsertAgentIdentityBatch(
 				}
 				if sessionID == rec.LastSessionID {
 					lastSessionWasNamed = true
+				}
+			}
+			if rootKey != "" {
+				for i, sessionID := range rec.RootSessionSightings {
+					if sessionID == "" || slices.Contains(rec.SessionIDs, sessionID) {
+						continue
+					}
+					seen := formatAgentIdentityTime(last.Add(time.Duration(len(rec.SessionIDs)+i) * time.Nanosecond))
+					if _, err := tx.ExecContext(ctx, `UPDATE agent_identity_root_sessions
+						SET last_seen = max(last_seen, ?) WHERE agent_id = ? AND claimed_root_key = ? AND session_id = ?`,
+						seen, rec.AgentID, rootKey, sessionID); err != nil {
+						return err
+					}
 				}
 			}
 			// A resumed older session was already counted. Its later hook
