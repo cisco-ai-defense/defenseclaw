@@ -277,7 +277,7 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 		// Honor explicit rule-pack severity overrides (e.g. opt-in policy packs
 		// raising a builtin rule from HIGH to CRITICAL).
 		for i := range findings {
-			if v2KeepProofSeverity(findings[i]) {
+			if v2KeepProofSeverity(findings[i]) || findings[i].Proof.Recorded() {
 				continue
 			}
 			if sev := effectRuleSeverity(gen, findings[i].RuleID); sev != "" &&
@@ -444,7 +444,11 @@ func appendV2SecretAndCustomRuleFindings(
 					if rf.Confidence == 0 {
 						rf.Confidence = 1
 					}
-					rf.proof = newFindingProof(findingProofEffect, rule.ID, request.EnforcementCapable)
+					// Raw regex matches without an authoritative semantic or effect proof
+					// remain detection-only at the trusted-action proof boundary (so
+					// CRITICAL pattern findings escalate to the LLM judge instead of
+					// blocking synchronously).
+					rf.Proof = recordProof
 					findings = append(findings, rf)
 				}
 			}

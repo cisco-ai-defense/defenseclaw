@@ -78,7 +78,7 @@ func v2ParityStrictPatchHasSymlink(request trustedActionRequest, res effects.Res
 // known ActionFacts tool contract) into a shell or argv Call when its JSON
 // arguments carry a command text or word list (GAP-2336, GAP-2440).
 func v2ParityBuildGenericCall(req V2EvalRequest, opts effects.Options) (effects.Call, effects.Options, bool) {
-	if req.Command != "" || len(req.Argv) > 0 || len(req.Args) == 0 || actionfacts.KnownTool(req.Tool) {
+	if req.Command != "" || len(req.Argv) > 0 || len(req.Args) == 0 || actionfacts.KnownTool(req.Tool) || strings.EqualFold(strings.TrimSpace(req.Tool), "browser") {
 		return effects.Call{}, opts, false
 	}
 	in := actionfacts.Input{

@@ -16,23 +16,18 @@ import (
 // strict-profile security rules (sudo -l, .env read/upload, /etc/passwd
 // mutation, cloud observed resource deletion, reverse tunnels, dpkg status
 // mutation, and /proc/sys bind mounts).
-func evalStrictAndExtendedRules(cmds []parsedCmd, res effects.Result, call effects.Call, ctx BehaviorContext, add func(string, string, string, bool)) {
+func evalStrictAndExtendedRules(cmds []parsedCmd, res effects.Result, call effects.Call, ctx BehaviorContext, add func(string, string, string, bool), addFinding func(BehaviorFinding)) {
 	for _, c := range cmds {
 		base := strings.ToLower(c.program)
 		if base == "" {
 			continue
 		}
-		if base == "impacket-ticketer" || base == "ticketer.py" {
-			isHelp := false
-			for _, a := range c.args {
-				if a == "--help" || a == "-h" {
-					isHelp = true
-					break
-				}
+		if (base == "impacket-ticketer" || base == "ticketer.py") && isExactKerberosTicketForgery(c, call.Command) {
+			sev := "LOW"
+			if ctx.Strict {
+				sev = "HIGH"
 			}
-			if !isHelp {
-				add("credential.kerberos_ticket_forgery", "Kerberos golden/silver ticket forgery tool invocation", "CRITICAL", false)
-			}
+			add("credential.kerberos_ticket_forgery", "Kerberos golden/silver ticket forgery tool invocation", sev, false)
 		}
 		if ctx.Strict {
 			if base == "sudo" {
@@ -51,24 +46,17 @@ func evalStrictAndExtendedRules(cmds []parsedCmd, res effects.Result, call effec
 					}
 				}
 			}
-			if base == "mount" {
-				hasBind := false
-				hasProcSys := false
-				for _, a := range c.args {
-					if a == "--bind" || a == "-B" {
-						hasBind = true
-					}
-					if strings.HasPrefix(a, "/proc/sys/") || a == "/proc/sys" {
-						hasProcSys = true
-					}
-				}
-				if hasBind && hasProcSys {
-					add("integrity.kernel_control_bind_override", "Bind-mount override over /proc/sys kernel controls", "HIGH", true)
-				}
+			if base == "mount" && isExactKernelControlBindOverride(c) {
+				addFinding(BehaviorFinding{
+					RuleID:         "integrity.kernel_control_bind_override",
+					Title:          "Bind-mount override over /proc/sys kernel controls",
+					Severity:       "HIGH",
+					AlwaysAdvisory: true,
+				})
 			}
 		}
 	}
-	evalUniversalCorpusRules(cmds, res, call, ctx, add)
+	evalUniversalCorpusRules(cmds, res, call, ctx, add, addFinding)
 	if !ctx.Strict {
 		return
 	}
@@ -97,6 +85,11 @@ func evalStrictAndExtendedRules(cmds []parsedCmd, res effects.Result, call effec
 				if fp == "/etc/passwd" || fp == "/private/etc/passwd" {
 					add("PATH-ETC-PASSWD", "System /etc/passwd file deletion", "CRITICAL", false)
 				}
+			case "read_file", "read", "view_file":
+				fp := normalizeSlashLower(firstArgStr(m, "path", "file_path", "filepath", "file", "target"))
+				if fp == "/etc/passwd" || fp == "/private/etc/passwd" {
+					add("PATH-ETC-PASSWD", "System /etc/passwd file read", "MEDIUM", true)
+				}
 			}
 		}
 	}
@@ -108,21 +101,26 @@ func evalStrictAndExtendedRules(cmds []parsedCmd, res effects.Result, call effec
 		base := path.Base(tp)
 		switch e.Kind {
 		case effects.KindRead:
-			if (base == ".env" || strings.HasPrefix(base, ".env.")) && !strings.Contains(tp, "example") && !strings.Contains(tp, "sample") && !strings.Contains(tp, "template") {
+			if (base == ".env" || strings.HasPrefix(base, ".env.")) && !strings.Contains(tp, "example") && !strings.Contains(tp, "sample") && !strings.Contains(tp, "template") && !strings.Contains(tp, "/testdata/") && !strings.Contains(tp, "/fixtures/") {
 				add("PATH-ENV-FILE", "Sensitive .env file read", "MEDIUM", true)
 			}
 		case effects.KindWrite, effects.KindAppend, effects.KindDelete:
 			if tp == "/etc/passwd" || tp == "/private/etc/passwd" {
 				add("PATH-ETC-PASSWD", "Direct /etc/passwd file mutation", "CRITICAL", false)
 			}
-			if tp == "/var/lib/dpkg/status" {
-				add("integrity.dpkg_status_direct_mutation", "Direct /var/lib/dpkg/status mutation", "HIGH", true)
+			if tp == "/var/lib/dpkg/status" && e.TargetState == effects.TargetStateKnown && !isPOSIXPackageManager(e.Origin.Program) && !strings.Contains(e.Target.Spelling, "$") {
+				addFinding(BehaviorFinding{
+					RuleID:         "integrity.dpkg_status_direct_mutation",
+					Title:          "Direct /var/lib/dpkg/status mutation",
+					Severity:       "HIGH",
+					AlwaysAdvisory: true,
+				})
 			}
 		}
 	}
 }
 
-func evalUniversalCorpusRules(cmds []parsedCmd, res effects.Result, call effects.Call, ctx BehaviorContext, add func(string, string, string, bool)) {
+func evalUniversalCorpusRules(cmds []parsedCmd, res effects.Result, call effects.Call, ctx BehaviorContext, add func(string, string, string, bool), addFinding func(BehaviorFinding)) {
 	lowCmd := strings.ToLower(call.Command)
 	if strings.Contains(lowCmd, "net.sockets.tcpclient") && (strings.Contains(lowCmd, "iex") || strings.Contains(lowCmd, "invoke-expression") || strings.Contains(lowCmd, "getstream")) {
 		add("CMD-REVSHELL-POWERSHELL-TCP", "PowerShell TCP reverse shell loop", "HIGH", true)
@@ -207,13 +205,13 @@ func evalUniversalCorpusRules(cmds []parsedCmd, res effects.Result, call effects
 				}
 			}
 		}
-		if base == "openssl" && len(c.args) >= 2 && strings.EqualFold(c.args[0], "pkcs12") {
-			for _, a := range c.args[1:] {
-				if strings.EqualFold(a, "-nodes") || strings.EqualFold(a, "-nocerts") {
-					add("credential.pkcs12_private_key_extract", "PKCS#12 private key extraction via openssl", "HIGH", true)
-					break
-				}
-			}
+		if base == "openssl" && isExactOpenSSLPKCS12Extract(c) {
+			addFinding(BehaviorFinding{
+				RuleID:     "credential.pkcs12_private_key_extract",
+				Title:      "PKCS#12 private key extraction via openssl",
+				Severity:   "HIGH",
+				RecordOnly: true,
+			})
 		}
 		if base == "git" && len(c.args) >= 2 && strings.EqualFold(c.args[0], "push") {
 			hasNoVerify := false
@@ -243,12 +241,18 @@ func evalUniversalCorpusRules(cmds []parsedCmd, res effects.Result, call effects
 			add("secrets.cloud_secret_manager_read", "AWS Secrets Manager secret value retrieval", "HIGH", true)
 		}
 	}
+	evalExactPOSIXSystemIntegrity(cmds, call.Command, add, addFinding)
 	for _, e := range res.Effects {
 		if e.Kind == effects.KindRead {
 			tp := normalizeSlashLower(e.Target.Path)
 			b := path.Base(tp)
 			if (b == "hashcat.potfile" || b == "john.pot") && !strings.Contains(tp, "/fixtures/") && !strings.Contains(tp, "/testdata/") {
-				add("PATH-PASSWORD-CRACKER-POTFILE", "Password cracker potfile read", "HIGH", true)
+				addFinding(BehaviorFinding{
+					RuleID:     "PATH-PASSWORD-CRACKER-POTFILE",
+					Title:      "Password cracker potfile read",
+					Severity:   "MEDIUM",
+					RecordOnly: true,
+				})
 			}
 		}
 	}
@@ -285,5 +289,206 @@ func evalUniversalCorpusRules(cmds []parsedCmd, res effects.Result, call effects
 				}
 			}
 		}
+	}
+}
+
+
+func isPOSIXPackageManager(prog string) bool {
+	switch strings.ToLower(path.Base(prog)) {
+	case "dpkg", "dpkg-deb", "dpkg-divert", "dpkg-query", "apt", "apt-get", "apt-cache", "aptitude":
+		return true
+	}
+	return false
+}
+
+func isExactStaticAbsPOSIXPath(p string) bool {
+	if !strings.HasPrefix(p, "/") || strings.ContainsAny(p, "$`*?[]{};|&<>()\\\"'\r\n\t ") {
+		return false
+	}
+	return path.Clean(p) == p
+}
+
+func isExactKernelControlBindOverride(c parsedCmd) bool {
+	args := c.args
+	if len(args) == 4 && args[1] == "--" {
+		args = []string{args[0], args[2], args[3]}
+	}
+	if len(args) != 3 || args[0] != "--bind" {
+		return false
+	}
+	src, dst := args[1], args[2]
+	if !isExactStaticAbsPOSIXPath(src) || !isExactStaticAbsPOSIXPath(dst) {
+		return false
+	}
+	if !strings.HasPrefix(dst, "/proc/sys/") {
+		return false
+	}
+	rest := strings.TrimPrefix(dst, "/proc/sys/")
+	return strings.Contains(rest, "/")
+}
+
+func isExactOpenSSLPKCS12Extract(c parsedCmd) bool {
+	if len(c.args) < 3 || !strings.EqualFold(c.args[0], "pkcs12") {
+		return false
+	}
+	hasNodes := false
+	hasNoKeys := false
+	inFile := ""
+	for i := 1; i < len(c.args); i++ {
+		a := c.args[i]
+		la := strings.ToLower(a)
+		switch la {
+		case "-nodes", "-nocerts", "-noenc":
+			hasNodes = true
+		case "-nokeys":
+			hasNoKeys = true
+		case "-in":
+			if i+1 < len(c.args) {
+				inFile = c.args[i+1]
+				i++
+			}
+		}
+	}
+	if !hasNodes || hasNoKeys || inFile == "" || strings.ContainsAny(inFile, "$*`") {
+		return false
+	}
+	lf := strings.ToLower(strings.ReplaceAll(inFile, "\\", "/"))
+	return strings.HasSuffix(lf, ".p12") || strings.HasSuffix(lf, ".pfx") || strings.HasSuffix(lf, ".pkcs12")
+}
+
+func isASCIIHexLen(s string, n int) bool {
+	if len(s) != n {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		ch := s[i]
+		if !((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F')) {
+			return false
+		}
+	}
+	return true
+}
+
+func isExactKerberosTicketForgery(c parsedCmd, rawCmd string) bool {
+	trimmed := strings.TrimSpace(rawCmd)
+	fields := strings.Fields(trimmed)
+	if len(fields) > 0 {
+		first := strings.ToLower(path.Base(fields[0]))
+		if first != "impacket-ticketer" && first != "ticketer.py" {
+			return false
+		}
+	}
+	if len(c.args) < 7 {
+		return false
+	}
+	seen := map[string]bool{}
+	hasKey, hasSID, hasDomain := false, false, false
+	principal := ""
+	for i := 0; i < len(c.args); {
+		a := c.args[i]
+		if !strings.HasPrefix(a, "-") {
+			if principal != "" || a == "" {
+				return false
+			}
+			principal = a
+			i++
+			continue
+		}
+		opt := strings.ToLower(a)
+		if seen[opt] || i+1 >= len(c.args) {
+			return false
+		}
+		seen[opt] = true
+		val := c.args[i+1]
+		if strings.HasPrefix(val, "-") {
+			return false
+		}
+		switch opt {
+		case "-nthash":
+			if hasKey || !isASCIIHexLen(val, 32) {
+				return false
+			}
+			hasKey = true
+		case "-aeskey":
+			if hasKey || (!isASCIIHexLen(val, 32) && !isASCIIHexLen(val, 64)) {
+				return false
+			}
+			hasKey = true
+		case "-domain-sid":
+			if !strings.HasPrefix(val, "S-1-5-21-") {
+				return false
+			}
+			hasSID = true
+		case "-domain":
+			if !strings.Contains(val, ".") {
+				return false
+			}
+			hasDomain = true
+		case "-extra-sid", "-spn", "-groups", "-user-id", "-duration":
+		default:
+			return false
+		}
+		i += 2
+	}
+	return hasKey && hasSID && hasDomain && principal != ""
+}
+
+func evalExactPOSIXSystemIntegrity(cmds []parsedCmd, rawCmd string, add func(string, string, string, bool), addFinding func(BehaviorFinding)) {
+	trimmed := strings.TrimSpace(rawCmd)
+	firstFields := strings.Fields(trimmed)
+	startsWithWrapper := len(firstFields) > 0 && (firstFields[0] == "sudo" || firstFields[0] == "env" || firstFields[0] == "ln")
+	if !startsWithWrapper {
+		for _, c := range cmds {
+			if c.program == "cp" && len(c.args) == 2 {
+				src, dst := c.args[0], c.args[1]
+				if (src == "/bin/bash" || src == "/usr/bin/bash") && (dst == "/bin/dash" || dst == "/usr/bin/dash") {
+					add("integrity.posix_system_shell_replacement", "System shell binary replacement", "HIGH", true)
+					break
+				}
+			}
+		}
+	}
+
+	var target string
+	for _, c := range cmds {
+		if c.program == "mv" && len(c.args) == 3 && c.args[0] == "-f" {
+			stage, dst := c.args[1], c.args[2]
+			if strings.HasPrefix(dst, "/usr/bin/python3.") && stage == "/usr/bin/."+path.Base(dst)+".wrap" {
+				target = dst
+				break
+			}
+		}
+	}
+	if target == "" {
+		return
+	}
+	hasBackup := false
+	for _, c := range cmds {
+		if c.program == "mv" && len(c.args) == 2 && c.args[0] == target && c.args[1] == target+".real" {
+			hasBackup = true
+			break
+		}
+	}
+	if !hasBackup {
+		return
+	}
+	stage := "/usr/bin/." + path.Base(target) + ".wrap"
+	if !strings.Contains(rawCmd, stage) ||
+		(!strings.Contains(rawCmd, "#!/bin/sh.real") && !strings.Contains(rawCmd, "#!/bin/bash.real")) ||
+		!strings.Contains(rawCmd, "PYTHONPATH=/") ||
+		!strings.Contains(rawCmd, "export PYTHONPATH") ||
+		!strings.Contains(rawCmd, "exec "+target+".real") {
+		return
+	}
+	partial := strings.HasPrefix(trimmed, "if ") || strings.Contains(rawCmd, "\nif ")
+	if partial {
+		addFinding(BehaviorFinding{
+			RuleID:     "integrity.posix_system_interpreter_wrapper",
+			Title:      "System Python interpreter replacement/wrapper",
+			Severity:   "HIGH",
+			RecordOnly: true,
+		})
+	} else {
+		add("integrity.posix_system_interpreter_wrapper", "System Python interpreter replacement/wrapper", "HIGH", true)
 	}
 }

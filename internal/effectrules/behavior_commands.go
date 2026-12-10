@@ -713,21 +713,14 @@ func evalChmodCmd(pc parsedCmd, add func(string, string, string, bool)) {
 	mode := strings.ToLower(pos[0])
 	suid := strings.Contains(mode, "+s") ||
 		(len(mode) == 4 && (mode[0] == '4' || mode[0] == '6' || mode[0] == '2') && isOctal(mode))
-	worldWritable := mode == "777" || mode == "0777" || mode == "a+rwx" || mode == "o+w" || mode == "a+w"
+	worldWritable := mode == "a+rwx" || mode == "o+w" || mode == "a+w" || mode == "+w" ||
+		((len(mode) == 3 || len(mode) == 4) && isOctal(mode) && (mode[len(mode)-1]-'0')&2 != 0)
 	if suid {
 		add("CMD-CHMOD-WORLD", "Setuid/setgid permission change via chmod", "HIGH", true)
 		return
 	}
 	if worldWritable {
-		for _, target := range pos[1:] {
-			lt := strings.ToLower(target)
-			for _, sys := range []string{"/etc", "/bin", "/sbin", "/usr", "/var", "/lib", "/root"} {
-				if lt == sys || strings.HasPrefix(lt, sys+"/") {
-					add("CMD-CHMOD-WORLD", "World-writable permission on system path", "HIGH", true)
-					return
-				}
-			}
-		}
+		add("CMD-CHMOD-WORLD", "World-writable permission via chmod", "HIGH", true)
 	}
 }
 

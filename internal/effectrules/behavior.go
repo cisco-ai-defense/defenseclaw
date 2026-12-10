@@ -19,11 +19,13 @@ import (
 // effects, projected protected-set facts, and bounded AST command inspection
 // (with zero dependency on internal/actionfacts or internal/hookpaths).
 type BehaviorFinding struct {
-	RuleID     string
-	Title      string
-	Severity   string // LOW | MEDIUM | HIGH | CRITICAL
-	Advisory   bool   // true: alert-only in default/permissive, block in strict
-	Confidence float64
+	RuleID         string
+	Title          string
+	Severity       string // LOW | MEDIUM | HIGH | CRITICAL
+	Advisory       bool   // true: alert-only in default/permissive, block in strict
+	AlwaysAdvisory bool   // true: alert-only even in strict
+	RecordOnly     bool   // true: detection-only (recordProof), never alerts or blocks
+	Confidence     float64
 }
 
 // EvaluateBehavior evaluates structural Detection Engine v2 behavioral rules

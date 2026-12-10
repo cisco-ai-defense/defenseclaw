@@ -1734,6 +1734,7 @@ func lookupToolArgumentSemantics(tool string) (toolArgumentSemantics, bool) {
 		"removefile", "remove_file", "remove-file":
 		return pathToolSemantics(PathAccessDelete, OperationDelete), true
 	case "listfiles", "list_files", "list-files",
+		"listdir", "list_dir", "list-dir",
 		"listdirectory", "list_directory", "list-directory":
 		return pathToolSemantics(PathAccessList, OperationList), true
 	case "get_file_info":

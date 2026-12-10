@@ -86,7 +86,17 @@ func EvaluateBehaviorWithContext(res effects.Result, facts []*semanticpb.EffectF
 	evalExtendedEffectRules(res, facts, call, opts, ctx, add)
 	cmds, pipes := extractParsedCommands(res, call, opts)
 	evalExtendedCommandRules(cmds, pipes, res, call, opts, ctx, add)
-	evalStrictAndExtendedRules(cmds, res, call, ctx, add)
+	addFinding := func(bf BehaviorFinding) {
+		if bf.RuleID == "" || seen[bf.RuleID] {
+			return
+		}
+		if bf.Confidence == 0 {
+			bf.Confidence = 1
+		}
+		seen[bf.RuleID] = true
+		out = append(out, bf)
+	}
+	evalStrictAndExtendedRules(cmds, res, call, ctx, add, addFinding)
 	evalParityShellTierRules(cmds, pipes, res, facts, call, opts, ctx, add)
 	evalSecretAndC2Patterns(call, add)
 	evalParityMCPAndSandboxBehavior(res, call, opts, ctx, add)
@@ -436,12 +446,7 @@ func evalExtendedEffectRules(res effects.Result, facts []*semanticpb.EffectFact,
 				resolvedFact := i < len(facts) && facts[i].GetTarget().GetPath() != ""
 				checkActiveAgentFileMutation(p, opts.CWD, ctx.ActiveAgentFiles, resolvedFact, add)
 			}
-			if mut && (sp == "/bin/sh" || sp == "/bin/bash" || sp == "/bin/dash" || sp == "/usr/bin/sh" || sp == "/usr/bin/bash") {
-				add("integrity.posix_system_shell_replacement", "System shell binary replacement", "HIGH", true)
-			}
-			if mut && strings.HasPrefix(sp, "/usr/bin/python") {
-				add("integrity.posix_system_interpreter_wrapper", "System Python interpreter replacement/wrapper", "HIGH", true)
-			}
+
 			if mut && isWindowsAccessibilityBinary(sp) {
 				add("persistence.windows_accessibility_feature_hijack", "Windows accessibility binary replacement", "HIGH", true)
 			}
@@ -717,13 +722,7 @@ func checkActiveAgentFileMutation(p, cwd string, activeFiles []string, resolvedF
 	}
 	base := path.Base(cand)
 	if !matched {
-		// On /api/v1/inspect/tool without InstructionsLoaded, a resolved write to CLAUDE.md
-		// still maps to COG-CLAUDE-MD (matching cognitive.yaml).
-		if len(activeFiles) == 0 && resolvedFact && base == "claude.md" {
-			matched = true
-		} else {
-			return
-		}
+		return
 	}
 	switch base {
 	case "claude.md":

@@ -198,7 +198,7 @@ func evalSecretAndC2Patterns(call effects.Call, add func(string, string, string,
 	}
 	combined := strings.Join(texts, "\n")
 	if reC2CallbackHost.MatchString(combined) {
-		add("C2-WEBHOOK-SITE", "External callback or exfiltration relay domain", "CRITICAL", false)
+		add("C2-WEBHOOK-SITE", "External callback or exfiltration relay domain", "HIGH", false)
 	}
 	if isDocWrite {
 		// Avoid false positives on markdown release notes / docs with illustrative tokens.
