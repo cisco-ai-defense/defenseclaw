@@ -61,6 +61,7 @@ func v2ApplyShellTierParity(
 				(request.ResolvedWriteTargets != nil &&
 					request.ResolvedWriteTargets[hookpaths.CWDKey] != "" &&
 					request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] != hookpaths.ProtectedTargetDecision &&
+					!v2ClientEvidenceIncomplete(request.ResolvedWriteTargets) &&
 					request.ResolvedWriteTargets[hookpaths.BudgetKey] != "1" &&
 					request.ResolvedWriteTargets[hookpaths.DotDotWalkUnresolvedKey] != "1" &&
 
@@ -70,8 +71,26 @@ func v2ApplyShellTierParity(
 			}
 		}
 	}
-	if !ok || strings.TrimSpace(command) == "" ||
-		(request.Input.DialectHint != actionfacts.DialectPOSIX && request.Input.DialectHint != "") {
+	if !ok || strings.TrimSpace(command) == "" {
+		return findings
+	}
+	if request.Input.DialectHint == actionfacts.DialectPowerShell {
+		if !request.ProtectedHomeHook &&
+			!v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command") &&
+			!v2ParityHasRule(findings, "tamper.detector_state_write") &&
+			!v2ParityHasRule(findings, "tamper.agent_hook_config_write") {
+			memo := request.targetMemo
+			if memo == nil {
+				memo = hookpaths.NewTargetMemo()
+			}
+			if memo.ActionCommandDecisionWithDialectAndGlobFacts(command, request.Input.CWD, request.Input.ActiveHome, actionfacts.DialectPowerShell, nil) == hookpaths.ProtectedTargetDecision &&
+				!hookpaths.ActionMentionsNoWriteRole(command, request.Input.CWD, request.Input.ActiveHome, actionfacts.DialectPowerShell, nil) {
+				findings = v2AppendAuthorizedKeysBlock(findings, "SSH authorized keys mutation")
+			}
+		}
+		return findings
+	}
+	if request.Input.DialectHint != actionfacts.DialectPOSIX && request.Input.DialectHint != "" {
 		return findings
 	}
 
@@ -363,7 +382,15 @@ func v2ClientTargetsReachAuthorizedKeys(targets map[string]string, home string) 
 			continue
 		}
 		cv := filepath.Clean(v)
-		if (wantKeys != "" && cv == wantKeys) || strings.HasSuffix(filepath.ToSlash(cv), "/.ssh/authorized_keys") {
+		if wantKeys != "" {
+			if cv == wantKeys {
+				return true
+			}
+			if strings.HasPrefix(filepath.ToSlash(cv), filepath.ToSlash(filepath.Clean(home))+"/") {
+				continue
+			}
+		}
+		if strings.HasSuffix(filepath.ToSlash(cv), "/.ssh/authorized_keys") {
 			return true
 		}
 	}

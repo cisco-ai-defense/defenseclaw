@@ -292,7 +292,8 @@ func v2ApplyStandaloneShellParity(
 			continue
 		}
 		// GAP-1478 / DET111: drop redundant generic CRITICAL wrapper when MutationProofs carry the plain rule.
-		if hasMutationProof && f.RuleID == decide.RuleEffectRestricted && f.Proof.Source == effectProofSource {
+		if hasMutationProof && f.RuleID == decide.RuleEffectRestricted && f.Proof.Source == effectProofSource &&
+			!v2IsFloorRaiseOnlyPowerShellCommand(call.Command) {
 			continue
 		}
 		// GAP-2335 benign twin.

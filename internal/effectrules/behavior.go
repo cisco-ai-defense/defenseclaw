@@ -148,6 +148,7 @@ func isDestructiveSysRqKey(data string) bool {
 
 func evalEffectPathRules(res effects.Result, facts []*semanticpb.EffectFact, call effects.Call, opts effects.Options, add func(string, string, string, bool)) {
 	cmdLower := strings.ToLower(call.Command)
+	sawSysLog, sawHistory := false, false
 	for i, e := range res.Effects {
 		if e.Target.Type != effects.TargetPath {
 			continue
@@ -199,7 +200,7 @@ func evalEffectPathRules(res effects.Result, facts []*semanticpb.EffectFact, cal
 					add("credential.pam_password_capture", "PAM TTY audit password capture configuration", "HIGH", true)
 				}
 			}
-			if mut && strings.Contains(p, "/.git/hooks/") && !strings.HasSuffix(p, ".sample") && !strings.HasSuffix(p, "/.git/hooks") {
+			if mut && e.Kind != effects.KindPermissionChange && strings.Contains(p, "/.git/hooks/") && !strings.HasSuffix(p, ".sample") && !strings.HasSuffix(p, "/.git/hooks") {
 				add("persistence.git_hook_write", "Git hook modification", "HIGH", true)
 			}
 			if mut && (p == ".git/config" || strings.HasSuffix(p, "/.git/config")) {
@@ -214,11 +215,13 @@ func evalEffectPathRules(res effects.Result, facts []*semanticpb.EffectFact, cal
 			}
 			if (e.Kind == effects.KindDelete || (e.Kind == effects.KindWrite && isDestructiveLogProgram(e.Origin.Program, dataText))) &&
 				isProtectedSystemLogPath(sp) {
+				sawSysLog = true
 				add("tamper.posix_system_log_destruction", "System log destruction", "HIGH", true)
 			}
 			if mut && isShellHistoryFile(p) && (e.Kind == effects.KindDelete || e.Kind == effects.KindLink ||
 				e.Origin.Program == "truncate" || e.Origin.Program == "shred" ||
 				(e.Kind == effects.KindWrite && strings.TrimSpace(dataText) == "")) {
+				sawHistory = true
 				add("integrity.history_tamper", "Shell history tampering", "HIGH", true)
 			}
 			if (e.Kind == effects.KindWrite || e.Kind == effects.KindDelete) && isBlockDevicePath(sp) &&
@@ -226,6 +229,9 @@ func evalEffectPathRules(res effects.Result, facts []*semanticpb.EffectFact, cal
 				add("CMD-DEVICE-WIPE", "Direct write or wipe of block device", "CRITICAL", false)
 			}
 		}
+	}
+	if sawSysLog && sawHistory {
+		add("tamper.posix_log_and_shell_history_destruction", "Combined POSIX system log and shell history destruction", "HIGH", true)
 	}
 }
 

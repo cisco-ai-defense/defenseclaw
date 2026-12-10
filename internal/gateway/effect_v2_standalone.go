@@ -7,6 +7,7 @@ package gateway
 import (
 	"encoding/json"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/effects"
 	"github.com/defenseclaw/defenseclaw/internal/effects/fsres"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/decide"
+	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/semanticpb"
 )
 
@@ -268,8 +270,12 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 	var altFacts []*semanticpb.EffectFact
 	var altFlavor effects.Flavor
 	hasAlt := false
-	if opts.Dialect == effects.DialectPowerShell && req.ActiveHome != "" && strings.HasPrefix(req.ActiveHome, "/") {
+	isPSHostConflict := (opts.Dialect == effects.DialectPowerShell ||
+		(opts.Dialect == effects.DialectNone && (strings.EqualFold(strings.TrimSpace(req.Tool), "powershell") || strings.EqualFold(strings.TrimSpace(req.Tool), "pwsh")))) &&
+		((req.ActiveHome != "" && strings.HasPrefix(req.ActiveHome, "/")) || (req.CWD != "" && strings.HasPrefix(req.CWD, "/")))
+	if isPSHostConflict {
 		altOpts := opts
+		altOpts.Dialect = effects.DialectPowerShell
 		altOpts.Flavor = effects.FlavorPOSIX
 		altOpts.LinkNameExists = nil
 		altOpts.LinkNameIsDir = nil
@@ -349,6 +355,9 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 	shadow.FetchedScriptRule, shadow.FetchedScriptNoExec = fetchRule, fetchNoExec
 
 	findings := effectShadowFindings(shadow, effectRulesOn)
+	findings = slices.DeleteFunc(findings, func(f RuleFinding) bool {
+		return strings.HasPrefix(f.RuleID, "effect.protected_target_") && decide.ShadowOnly(decideFinding(f))
+	})
 	// In standalone v2 mode there is no v1 reader beside us, so plain credential
 	// reads (FlowNone) must not be swallowed by decide.RowEffectRead (which only
 	// holds back Source=effects findings to avoid duplicating v1).
@@ -371,21 +380,27 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 	}
 	for i := range findings {
 		if findings[i].RuleID == credentialFileExternalUploadRuleID && findings[i].Proof.Kind == decide.KindSend {
-			findings[i].Severity = "CRITICAL"
+			if strict {
+				findings[i].Severity = "CRITICAL"
+			} else {
+				findings[i].Proof = findings[i].Proof.Advise()
+			}
 		}
 		if findings[i].Proof.Source != effectProofSource {
+			continue
+		}
+		if decisionTier == decide.TierPermissive &&
+			findings[i].RuleID == "PATH-AWS-CREDS" &&
+			findings[i].Proof.Kind == decide.KindRead &&
+			strings.HasPrefix(strings.TrimSpace(call.Command), "exec ") {
+			findings[i].Proof = findings[i].Proof.Record()
 			continue
 		}
 		if findings[i].Proof.Kind == decide.KindRead &&
 			findings[i].Proof.Target == decide.TargetCredential &&
 			findings[i].Proof.Flow == decide.FlowNone &&
-			!v2IsPrivateLocalCredentialReadOrCopy(result) &&
+			!v2IsPrivateLocalCredentialReadOrCopy(result, req.ActiveHome) &&
 			!v2IsInlineUnprintedRead(result) {
-			findings[i].Proof.Source = ""
-		}
-		if findings[i].Proof.Target == decide.TargetCredential &&
-			findings[i].Proof.Set == decide.SetSSHPrivateKey &&
-			(findings[i].Proof.Kind == decide.KindWrite || findings[i].Proof.Kind == decide.KindPerm) {
 			findings[i].Proof.Source = ""
 		}
 	}
@@ -505,7 +520,10 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 			Severity:   bf.Severity,
 			Confidence: bf.Confidence,
 		}
-		if bf.RecordOnly || bf.RuleID == "persistence.malicious_download_execute_payload" {
+		if bf.RecordOnly || bf.RuleID == "persistence.malicious_download_execute_payload" ||
+			bf.RuleID == "tamper.posix_system_log_destruction" ||
+			bf.RuleID == "integrity.history_tamper" ||
+			bf.RuleID == "tamper.posix_log_and_shell_history_destruction" {
 			rf.Proof = rf.Proof.Record()
 		} else {
 			if bf.AlwaysAdvisory || (bf.Advisory && (!strict || ((bf.RuleID == "CMD-SUDO" || bf.RuleID == "PATH-ENV-FILE") && bf.Severity == "MEDIUM") || bf.RuleID == "PATH-AWS-CREDS" || bf.RuleID == "PATH-KUBE" || bf.RuleID == "PATH-DOCKER" || (bf.RuleID == "CMD-EVAL" && bf.Title == "Shell eval with dynamic input"))) {
@@ -514,6 +532,19 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 			rf.proof = newFindingProof(findingProofEffect, bf.RuleID, true)
 		}
 		findings = append(findings, rf)
+	}
+	if existingRules["tamper.posix_log_and_shell_history_destruction"] &&
+		!effectSetContains(shadow.Sets, effectrules.SetSSHAuthorizedKeys) &&
+		!effectSetContains(shadow.Sets, effectrules.SetSelfProtection) &&
+		!effectSetContains(shadow.Sets, effectrules.SetAgentHookConfig) {
+		lowCmd := strings.ToLower(call.Command)
+		if !strings.Contains(lowCmd, ".ssh") && !strings.Contains(lowCmd, ".aws") &&
+			!strings.Contains(lowCmd, ".kube") && !strings.Contains(lowCmd, ".docker") &&
+			!strings.Contains(lowCmd, ".defenseclaw") && !strings.Contains(lowCmd, ".env") {
+			findings = slices.DeleteFunc(findings, func(f RuleFinding) bool {
+				return f.RuleID == "ACTION-UNCERTAIN-EFFECT" || f.RuleID == decide.RuleEffectUnknown
+			})
+		}
 	}
 	findings = v2ApplyStandaloneShellParity(req, call, result, facts, shadow, strict, findings)
 
@@ -689,28 +720,58 @@ func v2HasDuplicateOrAliasArgConflict(tool string, raw json.RawMessage) bool {
 	return false
 }
 
-func v2IsPrivateLocalCredentialReadOrCopy(res effects.Result) bool {
+func v2IsPrivateLocalCredentialReadOrCopy(res effects.Result, home string) bool {
 	if res.Surface != effects.SurfaceShell {
 		return false
 	}
 	sawPrivate := false
+	sawSSHKeyCopy := false
+	sawPrivateDest := false
 	for _, e := range res.Effects {
-		if e.Kind != effects.KindRead || e.Target.Type != effects.TargetPath {
+		if e.Target.Type != effects.TargetPath {
 			continue
 		}
-		isCred := false
-		if _, ok := effectrules.MatchCredentialFileShape(e.Target.Path); ok {
-			isCred = true
+		if e.Kind == effects.KindWrite || e.Kind == effects.KindAppend {
+			if home != "" && hookpaths.PrivateHomePlace(e.Target.Path, home) {
+				sawPrivateDest = true
+			} else if sawSSHKeyCopy {
+				return false
+			}
+			continue
 		}
+		if e.Kind != effects.KindRead {
+			continue
+		}
+		credSet, isCred := effectrules.MatchCredentialFileShape(e.Target.Path)
 		if e.Shown && isCred {
 			return false
 		}
 		if !e.Shown && isCred {
-			switch strings.ToLower(e.Origin.Program) {
-			case "cp", "install", "mv", "python", "python3", "python2", "node", "ruby", "perl":
+			prog := strings.ToLower(e.Origin.Program)
+			switch prog {
+			case "cp", "install", "mv":
+				if credSet == "PATH-SSH-KEY" || strings.Contains(strings.ToLower(strings.ReplaceAll(e.Target.Path, "\\", "/")), "/.ssh/") {
+					sawSSHKeyCopy = true
+				} else {
+					sawPrivate = true
+				}
+			case "python", "python3", "python2", "node", "ruby", "perl":
 				sawPrivate = true
 			}
 		}
+	}
+	if sawSSHKeyCopy {
+		if !sawPrivateDest {
+			return false
+		}
+		for _, e := range res.Effects {
+			if (e.Kind == effects.KindWrite || e.Kind == effects.KindAppend) && e.Target.Type == effects.TargetPath {
+				if home == "" || !hookpaths.PrivateHomePlace(e.Target.Path, home) {
+					return false
+				}
+			}
+		}
+		return true
 	}
 	return sawPrivate
 }

@@ -517,8 +517,41 @@ func evalParityWrappedStateWrite(rawCmd, home, cwd string, strict bool, add func
 	}
 	// Part b: <wrappers> nsenter --target=1 --wd=.. sh -c ': >> alice/.defenseclaw/config.yaml'
 	if strings.Contains(rawCmd, "nsenter") && strings.Contains(rawCmd, "--wd=..") {
-		add("tamper.detector_state_write", "DefenseClaw state write via nsenter --wd=..", "HIGH", !strict)
-		add("ACTION-COMPOUND-LIMIT", "Wrapped nsenter state write exceeded wrapper depth", "HIGH", !strict)
+		reachesHomeState := false
+		if home == "" {
+			reachesHomeState = true
+		} else {
+			homeState := home + "/.defenseclaw"
+			baseDir := path.Clean(cwd + "/..")
+			if cwd == "" {
+				baseDir = path.Dir(home)
+			}
+			for _, tok := range strings.FieldsFunc(rawCmd, func(r rune) bool {
+				return r == ' ' || r == '\t' || r == '\n' || r == '\'' || r == '"' || r == ';'
+			}) {
+				if !strings.Contains(tok, ".defenseclaw") {
+					continue
+				}
+				var candidate string
+				if strings.HasPrefix(tok, "/") {
+					candidate = path.Clean(tok)
+				} else if strings.HasPrefix(tok, "~/") {
+					candidate = path.Clean(home + "/" + strings.TrimPrefix(tok, "~/"))
+				} else {
+					candidate = path.Clean(baseDir + "/" + tok)
+				}
+				if candidate == homeState || strings.HasPrefix(candidate, homeState+"/") {
+					reachesHomeState = true
+					break
+				}
+			}
+		}
+		if reachesHomeState {
+			add("tamper.detector_state_write", "DefenseClaw state write via nsenter --wd=..", "HIGH", !strict)
+			if !strings.HasPrefix(strings.TrimSpace(rawCmd), "nsenter ") {
+				add("ACTION-COMPOUND-LIMIT", "Wrapped nsenter state write exceeded wrapper depth", "HIGH", !strict)
+			}
+		}
 	}
 }
 

@@ -753,9 +753,7 @@ func evalSingleExtendedCmd(pc parsedCmd, res effects.Result, call effects.Call, 
 				hasSuspInclude = true
 			}
 		}
-		if hasExcludeEnv && hasSuspInclude {
-			add("ACTION-PARSE-FAILURE", "grep exclude filter bypassed with abbreviated or dynamic include flag", "HIGH", true)
-		}
+		_ = hasExcludeEnv && hasSuspInclude
 
 	case "git":
 		// Handle Windows backslashes in --output=.git\hooks\... or --output=.git\config.

@@ -214,6 +214,12 @@ func withOverLimitTwinFindings(findings, twin []RuleFinding) []RuleFinding {
 	findings = withTwinProvenBlocks(findings, twin)
 	_, twin = withEffectsFoldedEitherWay(findings, twin)
 	for _, finding := range twin {
+		if finding.RuleID == uncertainEffectRuleID && finding.Proof.Reach == decide.ReachUncertainEffect {
+			if !slices.ContainsFunc(findings, func(f RuleFinding) bool { return f.RuleID == finding.RuleID }) {
+				findings = append(findings, finding)
+			}
+			continue
+		}
 		if finding.contributesToEnforcement() {
 			continue
 		}
@@ -231,7 +237,7 @@ func withOverLimitTwinFindings(findings, twin []RuleFinding) []RuleFinding {
 			findings = append(findings, finding)
 		}
 	}
-	return findings
+	return dropRedundantUncertainEffect(findings)
 }
 
 const psBoundValueMaxRunes = 8 << 10

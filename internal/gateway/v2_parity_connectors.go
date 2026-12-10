@@ -117,7 +117,15 @@ func v2PatchTextWithRaw(tool, command string, rawArgs json.RawMessage) (string, 
 // replaces or renames a final-component symlink rather than writing through it,
 // whereas it ALWAYS follows an intermediate directory symlink (e.g. `mv a sdlink/config.yaml`).
 func v2IsMVReplaceSymlink(prog, kind, reason, targetPath string, flavor effects.Flavor, res ...fsres.Resolver) bool {
-	if !strings.EqualFold(prog, "mv") || kind != string(effects.KindWrite) ||
+	if (reason == "inode" || reason == "inode_glob") &&
+		(kind == string(effects.KindWrite) || (kind == string(effects.KindPermissionChange) && strings.EqualFold(prog, "install"))) &&
+		(strings.EqualFold(prog, "mv") || strings.EqualFold(prog, "install") || strings.EqualFold(prog, "sed")) {
+		return true
+	}
+	if kind != string(effects.KindWrite) {
+		return false
+	}
+	if !strings.EqualFold(prog, "mv") ||
 		(reason != effectrules.ReasonLinkExact && reason != "link") {
 		return false
 	}

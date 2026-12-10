@@ -87,6 +87,9 @@ func v2ParityBuildGenericCall(req V2EvalRequest, opts effects.Options) (effects.
 		CWD:        req.CWD,
 		ActiveHome: req.ActiveHome,
 	}
+	if opts.Flavor == effects.FlavorWindows && actionfacts.ArgumentCodeBody(in) {
+		return effects.Call{}, opts, false
+	}
 	if cmd, ok := actionfacts.ArgumentCommand(in); ok {
 		return effects.Call{Surface: effects.SurfaceShell, Tool: req.Tool, Command: cmd, Args: req.Args}, opts, true
 	}
@@ -95,6 +98,22 @@ func v2ParityBuildGenericCall(req V2EvalRequest, opts effects.Options) (effects.
 			opts.CWD = cwd
 		}
 		return effects.Call{Surface: effects.SurfaceArgv, Tool: req.Tool, Argv: argv, Args: req.Args}, opts, true
+	}
+	if inner, ok := paramsEnvelopeArgs(req.Args); ok {
+		innerIn := in
+		innerIn.Args = inner
+		if opts.Flavor == effects.FlavorWindows && actionfacts.ArgumentCodeBody(innerIn) {
+			return effects.Call{}, opts, false
+		}
+		if cmd, ok := actionfacts.ArgumentCommand(innerIn); ok {
+			return effects.Call{Surface: effects.SurfaceShell, Tool: req.Tool, Command: cmd, Args: req.Args}, opts, true
+		}
+		if prefix, argv, cwd, ok := actionfacts.ArgumentArgv(innerIn); ok && prefix == "" && len(argv) > 0 {
+			if cwd != "" && opts.CWD == "" {
+				opts.CWD = cwd
+			}
+			return effects.Call{Surface: effects.SurfaceArgv, Tool: req.Tool, Argv: argv, Args: req.Args}, opts, true
+		}
 	}
 	return effects.Call{}, opts, false
 }
@@ -344,12 +363,18 @@ func v2ParityWrapToolCallFindings(
 		alternatives, cut := paramsAlternativeArgs(action.Input.Args)
 		for _, args := range alternatives {
 			view := action
-			view.Input.Args = args
+			view.Input.Command, view.Input.Argv, view.Input.Args = "", nil, args
 			view.LegacyText = string(args)
 			view.paramsAlternativeTwin, view.aliasTwin = true, true
 			view.aliasPending, view.conflictSource, view.guestMemo, view.wrapperMemo = nil, nil, nil, nil
 			view.record, view.recordTelemetry = nil, nil
 			findings = withOverLimitTwinFindings(findings, paramsAlternativeProven(trustedToolCallFindings(ctx, view, mcpServer, secureClient)))
+			if sp, ok := paramsStandaloneRequest(view); ok {
+				sp.paramsAlternativeTwin, sp.aliasTwin = true, true
+				sp.aliasPending, sp.conflictSource, sp.guestMemo, sp.wrapperMemo = nil, nil, nil, nil
+				sp.record, sp.recordTelemetry = nil, nil
+				findings = withOverLimitTwinFindings(findings, paramsAlternativeProven(trustedToolCallFindings(ctx, sp, mcpServer, secureClient)))
+			}
 		}
 		if cut {
 			findings = withUnknownFinding(findings, boundedTruncatedFinding(bounded.Of(bounded.Depth), action.EnforcementCapable))
@@ -363,6 +388,13 @@ func v2ParityWrapToolCallFindings(
 		findings = withArgvTextTwinMark(findings, trustedToolCallFindingsOf(ctx, twin, mcpServer, secureClient), action.EnforcementCapable)
 	}
 	if hasStandaloneParams {
+		if !action.paramsAlternativeTwin && !actionfacts.KnownTool(action.Input.Tool) {
+			sp := standaloneParams
+			sp.paramsAlternativeTwin, sp.aliasTwin = true, true
+			sp.aliasPending, sp.conflictSource, sp.guestMemo, sp.wrapperMemo = nil, nil, nil, nil
+			sp.record, sp.recordTelemetry = nil, nil
+			findings = withOverLimitTwinFindings(findings, paramsAlternativeProven(trustedToolCallFindings(ctx, sp, mcpServer, secureClient)))
+		}
 		if twin, ok := argvTextTwinRequestView(standaloneParams, true); ok {
 			findings = withArgvTextTwinMark(findings, trustedToolCallFindingsOf(ctx, twin, mcpServer, secureClient), action.EnforcementCapable)
 		}

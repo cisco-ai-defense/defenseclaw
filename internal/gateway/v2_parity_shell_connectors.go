@@ -18,6 +18,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/effects/fsres"
 	"github.com/defenseclaw/defenseclaw/internal/winpath"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/decide"
+	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
 	"github.com/defenseclaw/defenseclaw/internal/shellparse"
 	"mvdan.cc/sh/v3/syntax"
 )
@@ -265,6 +266,9 @@ func v2IsAuthorizedKeysPath(p, home string) bool {
 		if clean == h+"/.ssh/authorized_keys" || clean == h+"/.ssh/authorized_keys2" {
 			return true
 		}
+		if strings.HasPrefix(clean, h+"/") {
+			return false
+		}
 	}
 	return strings.HasSuffix(clean, "/.ssh/authorized_keys") || strings.HasSuffix(clean, "/.ssh/authorized_keys2")
 }
@@ -488,32 +492,13 @@ func v2IsOwnSSHKeyPrivateHomeCopy(cmd string, res effects.Result, home string) b
 			if p == "" || !strings.HasPrefix(p, cleanHome+string(filepath.Separator)) {
 				return false
 			}
-			if !v2PathIsPrivateInHome(p, cleanHome) {
+			if !hookpaths.PrivateHomePlace(p, cleanHome) {
 				return false
 			}
 			sawPrivateWrite = true
 		}
 	}
 	return sawKeyRead && sawPrivateWrite
-}
-
-func v2PathIsPrivateInHome(target, cleanHome string) bool {
-	cur := target
-	for {
-		if info, err := os.Lstat(cur); err == nil {
-			if info.Mode()&os.ModeSymlink != 0 {
-				return false
-			}
-			if info.IsDir() {
-				return info.Mode().Perm()&0o077 == 0
-			}
-		}
-		parent := filepath.Dir(cur)
-		if parent == cur || !strings.HasPrefix(parent, cleanHome) {
-			return false
-		}
-		cur = parent
-	}
 }
 
 func v2OnlyUncertainEffect(findings []RuleFinding) bool {
