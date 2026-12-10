@@ -48,12 +48,12 @@ func ValidateTelemetryStructuredGenAIToolCallResult(input TelemetryStructuredGen
 }
 
 func validateGeneratedModelChatField(encoded familyFieldValue) error {
-	contract := generatedSpanModelChatDescriptor{}.familyDescriptorContract()
+	contract := generatedFamilyBaseContracts()[TelemetryFamilyModelChat]
 	return validateGeneratedContractField(contract, encoded)
 }
 
 func validateGeneratedToolExecuteField(encoded familyFieldValue) error {
-	contract := generatedSpanToolExecuteDescriptor{}.familyDescriptorContract()
+	contract := generatedFamilyBaseContracts()[TelemetryFamilyToolExecute]
 	return validateGeneratedContractField(contract, encoded)
 }
 
