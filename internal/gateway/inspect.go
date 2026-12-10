@@ -210,13 +210,6 @@ func (a *APIServer) localDetectorsOff() bool {
 	return a.managedAIDOnly() || a.aidOnly()
 }
 
-// hasInspectableContent returns true if content is non-empty and not just
-// whitespace or semantically empty JSON (e.g. {}, []).
-func hasInspectableContent(content string) bool {
-	trimmed := strings.TrimSpace(content)
-	return trimmed != "" && trimmed != "{}" && trimmed != "[]"
-}
-
 // inspectManagedAIDOnly is the managed_enterprise and aid_only hook-lane
 // inspection path: Cisco AI Defense is the only scanner that can block.
 // In managed_enterprise mode, static block/allow lists and MCP-server blocks
@@ -225,26 +218,42 @@ func hasInspectableContent(content string) bool {
 // hookAIDInspect returns nil):
 //   - managed_enterprise: always fails open (allow verdict)
 //   - aid_only + hook_fail_mode=closed: fails closed (block verdict + diagnostic)
-//   - aid_only + hook_fail_mode=open: fails open (allow verdict)
+//   - aid_only + hook_fail_mode=open: fails open (allow verdict + diagnostic)
 func (a *APIServer) inspectManagedAIDOnly(toolName, content string) *ToolInspectVerdict {
 	aid := a.hookAIDInspect(toolName, content)
 	if aid == nil {
 		// AID unavailable: check fail mode
-		// Only fail closed if there's actual content to inspect.
-		if a.aidOnly() && a.scannerCfg.Guardrail.AIDFailClosed() && hasInspectableContent(content) {
+		// Only fail closed if there's actual content to inspect (not empty string).
+		if a.aidOnly() && a.scannerCfg.Guardrail.AIDFailClosed() && content != "" {
 			// Determine reason: unwired vs unavailable
 			reason := aidFailOpenUnavailable
 			if a.ciscoInspector == nil || a.scannerCfg == nil || !a.scannerCfg.CiscoAIDefense.HookSurfaceEnabled() {
 				reason = aidFailOpenUnwired
 			}
-			recordAIDFailClosed(context.Background(), reason, "tool_call")
+			direction := "tool_call"
+			if toolName == "message" {
+				direction = "prompt"
+			}
+			recordAIDFailClosed(context.Background(), reason, direction)
 			v := aidFailClosedVerdict()
 			return &ToolInspectVerdict{
 				Action:   v.Action,
-				Severity:   v.Severity,
+				Severity: v.Severity,
 				Reason:   v.Reason,
 				Findings: []string{"AID-FAIL-CLOSED"},
 			}
+		}
+		// aid_only fail-open: emit diagnostic (managed_enterprise already emits via proxy lane)
+		if a.aidOnly() {
+			reason := aidFailOpenUnavailable
+			if a.ciscoInspector == nil || a.scannerCfg == nil || !a.scannerCfg.CiscoAIDefense.HookSurfaceEnabled() {
+				reason = aidFailOpenUnwired
+			}
+			direction := "tool_call"
+			if toolName == "message" {
+				direction = "prompt"
+			}
+			recordManagedAIDFailOpen(context.Background(), reason, direction)
 		}
 		// managed_enterprise or aid_only fail-open, or no content to inspect
 		return &ToolInspectVerdict{Action: "allow", Severity: "NONE", Findings: []string{}}
@@ -259,8 +268,7 @@ func (a *APIServer) hookAIDInspect(toolName string, content string) *ScanVerdict
 	if a.scannerCfg == nil || !a.scannerCfg.CiscoAIDefense.HookSurfaceEnabled() {
 		return nil
 	}
-	// Treat empty strings and semantically empty JSON as no content.
-	if !hasInspectableContent(content) {
+	if content == "" {
 		return nil
 	}
 	// Prepend the tool name to the content so AID classifiers that
@@ -828,6 +836,10 @@ func (a *APIServer) hookJudgeInspect(ctx context.Context, req *ToolInspectReques
 // substitutes a clean pass.
 func (a *APIServer) runHookJudge(ctx context.Context, strategyDirection, judgeDirection, connector, content, toolName string, current *ToolInspectVerdict) *ScanVerdict {
 	if a == nil || a.hookJudge == nil || a.scannerCfg == nil || content == "" {
+		return nil
+	}
+	// managed_enterprise / aid_only: local detectors (including LLM judge) are disabled.
+	if a.localDetectorsOff() {
 		return nil
 	}
 	jcfg := &a.scannerCfg.Guardrail.Judge
