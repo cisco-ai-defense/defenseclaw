@@ -38,6 +38,10 @@ type parsedPipeline struct {
 }
 
 func extractParsedCommands(res effects.Result, call effects.Call, opts effects.Options) ([]parsedCmd, []parsedPipeline) {
+	return extractParsedCommandsWithContext(res, call, opts, BehaviorContext{})
+}
+
+func extractParsedCommandsWithContext(res effects.Result, call effects.Call, opts effects.Options, ctx BehaviorContext) ([]parsedCmd, []parsedPipeline) {
 	switch call.Surface {
 	case effects.SurfaceArgv:
 		if len(call.Argv) == 0 {
@@ -67,20 +71,21 @@ func extractParsedCommands(res effects.Result, call effects.Call, opts effects.O
 				dialect = effects.DialectPOSIX
 			}
 		}
+		allowHostLauncher := !ctx.HostScriptTwinOff
 		switch dialect {
 		case effects.DialectPowerShell:
-			cs, ps := parsePSCommands(call.Command)
+			cs, ps := parsePSCommandsWith(call.Command, allowHostLauncher)
 			if strings.Contains(call.Command, "<<") && (strings.Contains(call.Command, "; Write-Output ") || strings.Contains(call.Command, "; echo ")) {
-				if pcs, pps := parsePOSIXCommands(call.Command); len(pcs) > 0 {
+				if pcs, pps := parsePOSIXCommandsWith(call.Command, allowHostLauncher); len(pcs) > 0 {
 					cs = append(cs, pcs...)
 					ps = append(ps, pps...)
 				}
 			}
 			return cs, ps
 		case effects.DialectCMD:
-			return parseCMDCommands(call.Command)
+			return parseCMDCommandsWith(call.Command, allowHostLauncher)
 		default:
-			return parsePOSIXCommands(call.Command)
+			return parsePOSIXCommandsWith(call.Command, allowHostLauncher)
 		}
 	default:
 		return nil, nil
@@ -99,6 +104,10 @@ func normProgName(s string) string {
 }
 
 func parsePOSIXCommands(command string) ([]parsedCmd, []parsedPipeline) {
+	return parsePOSIXCommandsWith(command, true)
+}
+
+func parsePOSIXCommandsWith(command string, allowHostLauncher bool) ([]parsedCmd, []parsedPipeline) {
 	file, ok := shellparse.Parse(command)
 	if !ok || file == nil {
 		trimmed := command
@@ -245,7 +254,7 @@ func parsePOSIXCommands(command string) ([]parsedCmd, []parsedPipeline) {
 	}
 
 	walkNode(file, 0, 0)
-	cmds, subPipes := expandSubCommands(cmds, 0)
+	cmds, subPipes := expandSubCommandsWith(cmds, 0, allowHostLauncher)
 	pipes = append(pipes, subPipes...)
 	return cmds, pipes
 }
@@ -287,6 +296,10 @@ func wordPlainText(w *syntax.Word) string {
 }
 
 func parsePSCommands(command string) ([]parsedCmd, []parsedPipeline) {
+	return parsePSCommandsWith(command, true)
+}
+
+func parsePSCommandsWith(command string, allowHostLauncher bool) ([]parsedCmd, []parsedPipeline) {
 	sc, _, err := psparse.ParseEffects(command, psparse.Options{Dialect: psparse.DialectUnknown})
 	if err != nil || sc == nil {
 		return nil, nil
@@ -464,12 +477,16 @@ func parsePSCommands(command string) ([]parsedCmd, []parsedPipeline) {
 	}
 
 	walkStmts(sc.Statements)
-	cmds, subPipes := expandSubCommands(cmds, 0)
+	cmds, subPipes := expandSubCommandsWith(cmds, 0, allowHostLauncher)
 	pipes = append(pipes, subPipes...)
 	return cmds, pipes
 }
 
 func parseCMDCommands(command string) ([]parsedCmd, []parsedPipeline) {
+	return parseCMDCommandsWith(command, true)
+}
+
+func parseCMDCommandsWith(command string, allowHostLauncher bool) ([]parsedCmd, []parsedPipeline) {
 	var segments []string
 	var cur strings.Builder
 	inQuote := false
@@ -510,7 +527,7 @@ func parseCMDCommands(command string) ([]parsedCmd, []parsedPipeline) {
 		})
 		cmds = append(cmds, pc)
 	}
-	return expandSubCommands(cmds, 0)
+	return expandSubCommandsWith(cmds, 0, allowHostLauncher)
 }
 
 func splitSimpleWords(s string) []string {
@@ -734,6 +751,10 @@ func skipWrapperOpts(prog string, args []string) int {
 }
 
 func expandSubCommands(cmds []parsedCmd, depth int) ([]parsedCmd, []parsedPipeline) {
+	return expandSubCommandsWith(cmds, depth, true)
+}
+
+func expandSubCommandsWith(cmds []parsedCmd, depth int, allowHostLauncher bool) ([]parsedCmd, []parsedPipeline) {
 	if depth >= 3 || len(cmds) > 256 {
 		return cmds, nil
 	}
@@ -771,6 +792,9 @@ func expandSubCommands(cmds []parsedCmd, depth int) ([]parsedCmd, []parsedPipeli
 				}
 			}
 		case "powershell", "pwsh":
+			if !allowHostLauncher {
+				continue
+			}
 			for i := 0; i+1 < len(pc.args); i++ {
 				la := strings.ToLower(pc.args[i])
 				if la == "-c" || la == "-command" {

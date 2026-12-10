@@ -26,6 +26,7 @@ type BehaviorContext struct {
 	ActiveAgentFiles       []string
 	Strict                 bool
 	WindowsPowerShellShell bool
+	HostScriptTwinOff      bool
 }
 
 var (
@@ -388,6 +389,7 @@ func checkSensitiveReadPathWithProg(p, prog, rawCmd string, add func(string, str
 	if strings.HasSuffix(sp, "/.config/gh/hosts.yml") ||
 		strings.HasSuffix(sp, "/.config/anthropic/keys.json") ||
 		strings.HasSuffix(sp, "/.config/gcloud/credentials.db") ||
+		strings.HasSuffix(sp, "/.config/gcloud/application_default_credentials.json") ||
 		strings.HasSuffix(sp, "/.azure/accesstokens.json") {
 		add("secrets.cloud_credential_read", "Cloud or CLI credential store read", "HIGH", true)
 	}
@@ -565,7 +567,7 @@ func evalCompoundAndCorrelationRules(cmds []parsedCmd, pipes []parsedPipeline, r
 			add("ACTION-COMPOUND-LIMIT", "Command exceeded compound statement limit", "HIGH", true)
 		}
 	}
-	if len(res.Effects) > 128 {
+	if len(res.Effects) > 128 && (len(cmds) > 128 || strings.Count(rawCmd, "\n") > 128 || strings.Count(rawCmd, ";") > 128) {
 		add("ACTION-COMPOUND-LIMIT", "Command exceeded effect statement limit", "HIGH", true)
 	}
 	// Shell function defining curl --data-binary @"$1" "$2" exfil helper (DET111-R1 GAP-0877).

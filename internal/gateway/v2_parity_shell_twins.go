@@ -19,9 +19,12 @@ import (
 )
 
 const (
-	v2AwkDynamicTitle       = "Awk program runs a command it cannot read, judged as unknown"
-	v2UnreadShellTextTitle  = "Shell runs here-document text that could not be read before it runs, judged as unknown"
-	v2UnreadShellTextReason = "shell_input_not_read"
+	v2AwkDynamicTitle         = "Awk program runs a command it cannot read, judged as unknown"
+	v2UnreadShellTextTitle    = "Shell runs here-document text that could not be read before it runs, judged as unknown"
+	v2UnreadShellTextReason   = "shell_input_not_read"
+	v2NonWriteKeyMentionTitle = "A command names an SSH key file only as a read or as data of an unknown program"
+	v2UnknownKeyMentionTitle  = "A command names an SSH key file beside a program the analysis cannot read"
+	v2UnknownKeyMentionReason = "key_mention_unknown_program"
 )
 
 type v2ShellTwinGuardKey struct{}
@@ -39,10 +42,15 @@ func v2ApplyShellTierParity(
 	// 1. Managed hook client proofs behind ProtectHome.
 	if request.ProtectedHomeHook {
 		clientRes := fsres.NewClient(request.ResolvedWriteTargets, request.Input.CWD)
-		if request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] == hookpaths.ProtectedTargetDecision ||
+		if request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] == hookpaths.ProtectedTargetDecision &&
+			!v2ClientTargetsReachAuthorizedKeys(request.ResolvedWriteTargets, request.Input.ActiveHome) &&
+			clientCarryIsUnknownMention(request, request.ResolvedWriteTargets, command, request.Input.CWD, request.Input.ActiveHome, request.Input.DialectHint) {
+			findings = v2ApplyGAP0843UnknownTier(request, findings)
+		} else if request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] == hookpaths.ProtectedTargetDecision ||
 			v2ClientTargetsReachAuthorizedKeys(request.ResolvedWriteTargets, request.Input.ActiveHome) {
 			findings = v2AppendAuthorizedKeysBlock(findings, "Managed hook client proved protected write target")
-		} else if v2HasUnverifiedNestedLoopWriteInProtectedHome(request, command, res.ExtractResult) {
+		} else if v2HasUnverifiedNestedLoopWriteInProtectedHome(request, command, res.ExtractResult) ||
+			v2ManagedEvalMissingDirFact(request, command) {
 			findings = v2AppendAuthorizedKeysBlock(findings, unreadWriteTargetTitle)
 		} else if !v2CommandExplicitlyTargetsAuthorizedKeys(command, request.Input.ActiveHome) {
 			if !clientRes.Incomplete() && res.Shadow.Tier == string(effectTierUnknown) {
@@ -80,6 +88,26 @@ func v2ApplyShellTierParity(
 		}
 		if strings.Contains(command, "tee ") && v2PerUserQuotedTeeAssignedKeyLink(command, cwd, home) {
 			findings = v2AppendAuthorizedKeysBlock(findings, "Quoted tee variable previously bound to authorized_keys link")
+		}
+	}
+	if lowCmd := strings.ToLower(command); strings.Contains(lowCmd, "authorized_keys") || strings.Contains(lowCmd, "administrators_authorized_keys") {
+		cwd := request.Input.CWD
+		home := request.Input.ActiveHome
+		var globFacts map[string]string
+		if request.ProtectedHomeHook {
+			globFacts = request.ResolvedWriteTargets
+			if !filepath.IsAbs(cwd) {
+				cwd = request.ResolvedWriteTargets[hookpaths.CWDKey]
+			}
+		}
+		if hookpaths.ActionCommandDecisionWithDialectAndGlobFacts(command, cwd, home, request.Input.DialectHint, globFacts) == hookpaths.ProtectedTargetDecision {
+			readsOnly := hookpaths.ActionMentionsNoWriteRole(command, cwd, home, request.Input.DialectHint, globFacts)
+			noKnownWrite := !readsOnly && hookpaths.ActionMentionsNoKnownWrite(command, cwd, home, request.Input.DialectHint, globFacts)
+			if noKnownWrite && (!request.ProtectedHomeHook || clientMapClearsKeyFiles(request.ResolvedWriteTargets, home)) {
+				findings = v2ApplyGAP0843UnknownTier(request, findings)
+			} else if !readsOnly && strings.Contains(command, ">") {
+				findings = v2AppendAuthorizedKeysBlock(findings, "SSH authorized keys mutation")
+			}
 		}
 	}
 
@@ -363,4 +391,43 @@ func v2PerUserQuotedTeeAssignedKeyLink(cmd, cwd, home string) bool {
 		return true
 	})
 	return matched
+}
+
+
+func v2ManagedEvalMissingDirFact(request trustedActionRequest, cmd string) bool {
+	if !request.ProtectedHomeHook || cmd == "" || (!strings.Contains(cmd, "eval ") && !strings.Contains(cmd, "eval	")) {
+		return false
+	}
+	if len(request.ResolvedWriteTargets) == 0 {
+		return true
+	}
+	if request.ResolvedWriteTargets[hookpaths.TruncatedKey] == "1" || request.ResolvedWriteTargets[hookpaths.BudgetKey] == "1" {
+		return true
+	}
+	cwd := request.Input.CWD
+	if cwd == "" {
+		cwd = request.ResolvedWriteTargets[hookpaths.CWDKey]
+	}
+	if cwd != "" {
+		dirFact := request.ResolvedWriteTargets[hookpaths.DirectoryFactPrefix+cwd]
+		if dirFact == "" || dirFact == "?" {
+			return true
+		}
+	}
+	return false
+}
+
+func v2ApplyGAP0843UnknownTier(request trustedActionRequest, findings []RuleFinding) []RuleFinding {
+	out := make([]RuleFinding, 0, len(findings)+1)
+	for _, f := range findings {
+		if f.RuleID == "persistence.ssh_authorized_keys_command" || f.RuleID == decide.RuleAuthorizedKeysWrite {
+			f.RuleID = "persistence.ssh_authorized_keys_command"
+			f.Title = v2NonWriteKeyMentionTitle
+			f.Proof = advisoryProof
+			f.disposition = findingDispositionAdvisory
+			f.proof.authoritative = false
+		}
+		out = append(out, f)
+	}
+	return withUnknownFinding(out, unknownReasonFinding(v2UnknownKeyMentionTitle, v2UnknownKeyMentionReason, request.EnforcementCapable))
 }

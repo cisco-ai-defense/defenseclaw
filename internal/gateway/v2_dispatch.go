@@ -122,6 +122,7 @@ func v2RequestFromTrustedAction(request trustedActionRequest) V2EvalRequest {
 		Dialect:                v2DialectFromActionFacts(in.DialectHint),
 		Windows:                win,
 		WindowsPowerShellShell: in.WindowsPowerShellShell,
+		HostScriptTwinOff:      request.hostScriptTwinOff,
 		Profile:                v2ProfileForRequest(request),
 		Managed:                request.ManagedInstall,
 		Tier:                   tierFull,
@@ -196,6 +197,7 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 	}
 	findings = v2ParityAdjustFindings(ctx, request, v2Req, res, findings)
 	findings = v2ApplyPowerShellStateWriteParity(request, findings)
+	findings = v2ApplyPowerShellDotNetAuthorizedKeysParity(request, findings)
 	findings = v2ApplyPowerShellScriptBlockTwin(ctx, request, findings)
 	findings = v2ApplyIndirectWindowsKeyReadParity(request, findings)
 	// Managed ProtectedHomeHook without hook-client write-target evidence:
@@ -668,6 +670,9 @@ func v2ProtectedHomeHasUnverifiedWrite(request trustedActionRequest, res effects
 	}
 	if (actionfacts.ApplyPatchTool(request.Input.Tool) || request.Connector == "openclaw") && request.ResolvedWriteTargets == nil && v2PatchTargetsOrdinaryInCWD(request.Input.CWD, res) {
 		return false
+	}
+	if cmd, ok := trustedBashCommandInput(request.Input); ok && v2ManagedEvalMissingDirFact(request, cmd) {
+		return true
 	}
 	clientRes := fsres.NewClient(request.ResolvedWriteTargets, request.Input.CWD)
 	if !clientRes.Incomplete() {

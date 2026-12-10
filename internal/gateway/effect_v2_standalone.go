@@ -466,6 +466,7 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 		ActiveAgentFiles:       req.ActiveAgentFiles,
 		Strict:                 strict,
 		WindowsPowerShellShell: req.WindowsPowerShellShell,
+		HostScriptTwinOff:      req.HostScriptTwinOff,
 	}
 	for _, bf := range effectrules.EvaluateBehaviorWithContext(result, facts, call, opts, bctx) {
 		if existingRules[bf.RuleID] || v2ParitySkipGenericArgvRule(req, call, bf.RuleID) {

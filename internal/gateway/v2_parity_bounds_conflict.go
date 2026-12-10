@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"path"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
@@ -238,6 +239,11 @@ func v2DispatchWithParity(
 			findings = withOverLimitTwinFindings(findings, dispatchTrustedAction(parent, twin))
 		}()
 	}
+	if twin, ok := overLimitCommandBoundedTwinRequest(request, facts); ok {
+		defer func() {
+			findings = withOverLimitTwinFindings(findings, dispatchTrustedAction(parent, twin))
+		}()
+	}
 
 	// Host script twins (PowerShell/CMD launchers) & their caps (s7/winrecall).
 	if twins, caps := hostScriptTwinRequests(request, facts); len(twins) != 0 || caps.Any() {
@@ -403,7 +409,9 @@ func v2PowerShellLimitCaps(request trustedActionRequest, facts actionfacts.Facts
 			request.Input.DialectHint == actionfacts.DialectCMD
 		if slices.Contains(facts.Parse.Issues, actionfacts.IssueInputLimit) &&
 			(isWin || actionfacts.TruncatedHostCall(request.Input)) {
-			set = set.Union(bounded.Of(bounded.Bytes))
+			if _, twinRead := overLimitCommandBoundedTwinRequest(request, facts); !twinRead {
+				set = set.Union(bounded.Of(bounded.Bytes))
+			}
 		}
 		if isWin {
 			for _, issue := range facts.Parse.Issues {
@@ -551,6 +559,9 @@ func posixParseTruncation(request trustedActionRequest, facts actionfacts.Facts)
 		if slices.ContainsFunc(facts.Commands, actionfacts.InlineProgramPastBound) {
 			return bounded.Of(bounded.Bytes)
 		}
+		return bounded.CapSet{}
+	}
+	if _, twinRead := overLimitCommandBoundedTwinRequest(request, facts); twinRead {
 		return bounded.CapSet{}
 	}
 	if _, _, dataOnly := posixDataWordTwinRequest(request, facts); dataOnly {
@@ -808,12 +819,69 @@ func v2WithOverBudgetKitProofs(parent context.Context, request trustedActionRequ
 
 // clientCarryIsUnknownMention checks whether hook-client action evidence was
 // only an unknown mention (used by capFloorTwin).
-func clientCarryIsUnknownMention(request trustedActionRequest, targets map[string]string, command, cwd, home string, dialect actionfacts.Dialect) bool {
-	if len(targets) == 0 {
+func overLimitCommandBoundedTwinRequest(request trustedActionRequest, facts actionfacts.Facts) (trustedActionRequest, bool) {
+	input, ok := actionfacts.OverLimitCommandBoundedTwin(request.Input, facts)
+	if !ok {
+		return trustedActionRequest{}, false
+	}
+	twin := request
+	twin.Input = input
+	twin.Input.DialectHint = overLimitTwinDialect(request, input)
+	twin.LegacyText = string(input.Args)
+	if len(input.Args) == 0 {
+		twin.LegacyText = input.Command
+	}
+	twin.conflictSource = nil
+	twin.record, twin.recordTelemetry = nil, nil
+	return twin, true
+}
+
+func overLimitTwinDialect(request trustedActionRequest, input actionfacts.Input) actionfacts.Dialect {
+	if input.DialectHint != "" || !request.windowsDialectReadings {
+		return input.DialectHint
+	}
+	if request.Connector == "claudecode" {
+		return claudeCodeWindowsShellDialect(input)
+	}
+	if len(input.Args) == 0 {
+		dialect, _ := selectWindowsShellDialectReading(input.Tool, input.Command, input)
+		return dialect
+	}
+	if cmd, ok := trustedBashCommandInput(input); ok {
+		dialect, _ := selectWindowsShellDialectReading(input.Tool, cmd, input)
+		return dialect
+	}
+	return input.DialectHint
+}
+
+func clientMapClearsKeyFiles(targets map[string]string, home string) bool {
+	if targets == nil || !filepath.IsAbs(home) ||
+		targets[hookpaths.TruncatedKey] == "1" || targets[hookpaths.BudgetKey] == "1" {
 		return false
 	}
-	val, ok := targets[hookpaths.ActionDecisionKey]
-	return ok && val != "" && !strings.Contains(val, "known")
+	protected := hookpaths.ProtectedAuthorizedKeysPaths(home)
+	for k, physical := range targets {
+		if strings.HasPrefix(k, "\x00") || physical == "" || physical == "?" {
+			continue
+		}
+		if pathWithin(physical, filepath.Join(home, ".ssh")) || pathWithin(physical, filepath.Join(home, ".defenseclaw")) ||
+			slices.Contains(protected, physical) {
+			return false
+		}
+	}
+	return true
+}
+
+func clientCarryIsUnknownMention(request trustedActionRequest, targets map[string]string, command, cwd, home string, dialect actionfacts.Dialect) bool {
+	if !request.ProtectedHomeHook || command == "" || targets[hookpaths.ActionDecisionKey] != hookpaths.ProtectedTargetDecision ||
+		!v2IsShellTool(request.Input.Tool) || !clientMapClearsKeyFiles(targets, home) {
+		return false
+	}
+	if !filepath.IsAbs(cwd) {
+		cwd = targets[hookpaths.CWDKey]
+	}
+	return !hookpaths.ActionMentionsNoWriteRole(command, cwd, home, dialect, targets) &&
+		hookpaths.ActionMentionsNoKnownWrite(command, cwd, home, dialect, targets)
 }
 
 func v2ParserFaultSiblingFindings(parent context.Context, request trustedActionRequest, findings []RuleFinding) []RuleFinding {

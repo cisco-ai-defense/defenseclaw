@@ -107,8 +107,23 @@ func v2AdjustCaseFoldAndWindowsCredentialWrites(
 		}
 	}
 
+	readNetrc := false
+	readGitCreds := false
 	for _, e := range allEffects {
-		if e.Target.Type != effects.TargetPath || !mutatingEffectKind(string(e.Kind)) {
+		if e.Target.Type != effects.TargetPath {
+			continue
+		}
+		if !mutatingEffectKind(string(e.Kind)) {
+			if e.Kind == effects.KindRead {
+				for _, raw := range []string{e.Target.Spelling, e.Target.Path, e.Target.Physical} {
+					base := strings.ToLower(path.Base(strings.ReplaceAll(strings.TrimSpace(raw), `\`, "/")))
+					if base == ".netrc" || base == "_netrc" {
+						readNetrc = true
+					} else if base == ".git-credentials" {
+						readGitCreds = true
+					}
+				}
+			}
 			continue
 		}
 		totalMut++
@@ -150,7 +165,7 @@ func v2AdjustCaseFoldAndWindowsCredentialWrites(
 		}
 	}
 
-	if wroteNetrc && !wroteGitCreds {
+	if (wroteNetrc || readNetrc) && !(wroteGitCreds || readGitCreds) {
 		findings = v2ReplaceGitCredsWithNetrc(findings)
 	}
 	if (surf == effects.SurfaceFileTool || surf == effects.SurfacePatch) && totalMut > 0 && provenMut == totalMut {

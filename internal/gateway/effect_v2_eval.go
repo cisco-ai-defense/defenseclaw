@@ -38,6 +38,7 @@ type V2EvalRequest struct {
 	Dialect                effects.Dialect
 	Windows                bool
 	WindowsPowerShellShell bool
+	HostScriptTwinOff      bool
 	Login                string
 	Profile              string // "default" | "permissive" | "strict"
 	Managed              bool
@@ -408,6 +409,15 @@ func v2ClassifyEffects(result effects.Result, facts []*semanticpb.EffectFact, ca
 			continue
 		}
 		kind := f.GetKind()
+		if kind == string(effects.KindRead) && !windowsShapedPath(env.Home) && f.GetTargetState() != "known" {
+			key := strings.ToLower(strings.TrimSpace(t.GetKey()))
+			lowCmd := strings.ToLower(call.Command)
+			if strings.HasPrefix(key, "$env:") || strings.HasPrefix(key, "%") ||
+				(effectSetContains(f.GetReasons(), string(effects.ReasonDynamicExpansion)) &&
+					(strings.Contains(lowCmd, "$env:") || strings.Contains(lowCmd, "%"))) {
+				continue
+			}
+		}
 		known, maybe := v2ProtectedSets(f, t, kind)
 		if proof, ok := v2KnownCredentialFileUploadProof(result, f); ok && fullyAccounted && len(c.uploadProofs) == 0 {
 			c.uploadProofs = append(c.uploadProofs, proof)

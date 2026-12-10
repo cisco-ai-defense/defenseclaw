@@ -62,7 +62,7 @@ func evaluateBehavior(res effects.Result, facts []*semanticpb.EffectFact, call e
 	// 3. Structured AST command inspection (POSIX via shellparse, PowerShell
 	// via psparse, CMD via bounded tokenizer, or direct argv). Comments and
 	// inert literal strings in unrelated commands are never matched.
-	cmds, pipes := extractParsedCommands(res, call, opts)
+	cmds, pipes := extractParsedCommandsWithContext(res, call, opts, ctx)
 	evalCommandBehaviorRules(cmds, pipes, res, call, opts, add)
 	evalParityStateTildeBehavior(cmds, res, facts, call, opts, add)
 
@@ -200,7 +200,7 @@ func evalEffectPathRules(res effects.Result, facts []*semanticpb.EffectFact, cal
 			if mut && sp == "/etc/ld.so.preload" {
 				// Require non-empty literal library path (ignore clearing '' or dynamic "$LIBRARY").
 				trimmed := strings.TrimSpace(dataText)
-				if trimmed != "" && !strings.Contains(call.Command, "$") && (strings.Contains(trimmed, ".so") || strings.HasPrefix(trimmed, "/")) {
+				if trimmed != "" && !strings.Contains(trimmed, "$") && (strings.Contains(trimmed, ".so") || strings.HasPrefix(trimmed, "/")) {
 					add("persistence.global_ld_preload_install", "Global LD_PRELOAD installation", "CRITICAL", false)
 				}
 			}

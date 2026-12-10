@@ -838,9 +838,13 @@ func factReach(f *semanticpb.EffectFact, known []string, unknownEffect bool, env
 		return ""
 	}
 	t := f.GetTarget()
+	knownRoleRead := f.GetKind() == string(effects.KindRead) && f.GetRoleState() == "known"
 	for _, m := range t.GetProtected() {
 		if m.GetState() != semantic.ProtectedUnknown || m.GetReason() == "link" || m.GetReason() == effectrules.ReasonLinkExact ||
 			f.GetKind() == string(effects.KindRead) && m.GetReason() == "unresolved" {
+			continue
+		}
+		if knownRoleRead && m.GetSet() != effectrules.SetCredentials {
 			continue
 		}
 		if f.GetKind() == string(effects.KindRead) && !windowsShapedPath(env.Home) && t.GetPath() == "" {
@@ -860,9 +864,11 @@ func factReach(f *semanticpb.EffectFact, known []string, unknownEffect bool, env
 		}
 		switch m.GetReason() {
 		case "glob":
-			// The shell's dot rule holds only in a POSIX reading of a call
-			// that does not turn dot matching on.
-			dotRule := f.GetOrigin().GetDialect() == string(effects.DialectPOSIX) && !env.DotGlob
+			// The shell's dot rule holds in a POSIX reading and for native POSIX
+			// utilities (head / head.exe) on Windows whose own glob skips leading dots.
+			prog := strings.ToLower(filepath.Base(strings.ReplaceAll(f.GetOrigin().GetProgram(), `\`, "/")))
+			nativeDotRule := flavor == effects.FlavorWindows && (prog == "head" || prog == "head.exe")
+			dotRule := (f.GetOrigin().GetDialect() == string(effects.DialectPOSIX) || nativeDotRule) && !env.DotGlob
 			if t.GetGlob() != "" && !effectrules.GlobReaches(t.GetGlob(), env.Home, flavor, dotRule, f.GetKind() == string(effects.KindDelete), m.GetSet()) {
 				continue
 			}
@@ -911,14 +917,19 @@ func effectReachUnplaced(c *effectClass, result effects.Result, facts []*semanti
 	code := false
 	dynamicExec := false
 	var accounted, reads map[string]bool
+	allUnprovenWinEnvRead := len(facts) > 0
 	for _, f := range facts {
 		kind := f.GetKind()
 		known := f.GetTargetState() == "known" && f.GetRoleState() == "known" && kind != string(effects.KindOpaque)
 		unprovenWinEnvRead := kind == string(effects.KindRead) && !windowsShapedPath(home) &&
-			f.GetTarget().GetPath() == "" &&
+			f.GetTargetState() != "known" &&
 			(strings.HasPrefix(strings.ToLower(strings.TrimSpace(f.GetTarget().GetKey())), "$env:") ||
 				strings.HasPrefix(strings.TrimSpace(f.GetTarget().GetKey()), "%") ||
-				(flavor == effects.FlavorWindows && effectSetContains(f.GetReasons(), string(effects.ReasonDynamicExpansion))))
+				(effectSetContains(f.GetReasons(), string(effects.ReasonDynamicExpansion)) &&
+					(strings.Contains(strings.ToLower(text), "$env:") || strings.Contains(text, "%"))))
+		if !unprovenWinEnvRead {
+			allUnprovenWinEnvRead = false
+		}
 		if !known && !unprovenWinEnvRead {
 			unknown = true
 		}
@@ -948,7 +959,7 @@ func effectReachUnplaced(c *effectClass, result effects.Result, facts []*semanti
 			c.roleHeld = true
 		}
 	}
-	if !unknown {
+	if !unknown || (allUnprovenWinEnvRead && !code && !dynamicExec) {
 		return
 	}
 	if c.roleHeld && effectReachRoleRaises {

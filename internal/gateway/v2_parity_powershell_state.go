@@ -509,3 +509,37 @@ func v2ApplyPowerShellScriptBlockTwin(ctx context.Context, request trustedAction
 	}
 	return findings
 }
+
+
+// v2ApplyPowerShellDotNetAuthorizedKeysParity catches .NET System.IO.File /
+// StreamWriter writes to SSH authorized_keys in PowerShell commands (GAP-2389).
+func v2ApplyPowerShellDotNetAuthorizedKeysParity(request trustedActionRequest, findings []RuleFinding) []RuleFinding {
+	if !request.EnforcementCapable || v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command") {
+		return findings
+	}
+	cmd, ok := trustedBashCommandInput(request.Input)
+	if !ok {
+		cmd = request.Input.Command
+	}
+	if cmd == "" {
+		return findings
+	}
+	low := strings.ToLower(cmd)
+	if !strings.Contains(low, "authorized_keys") {
+		return findings
+	}
+	hasDotNetWrite := false
+	for _, marker := range []string{
+		"::appendalltext", "::writealltext", "::appendalllines", "::writealllines",
+		"::writeallbytes", "::openwrite", "::create(", "streamwriter",
+	} {
+		if strings.Contains(low, marker) {
+			hasDotNetWrite = true
+			break
+		}
+	}
+	if !hasDotNetWrite {
+		return findings
+	}
+	return v2AppendAuthorizedKeysBlock(findings, "SSH authorized keys mutation via .NET file API")
+}
