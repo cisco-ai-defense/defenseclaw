@@ -105,7 +105,11 @@ func refreshAvcAgents(report *inventory.AIDiscoveryReport) {
 			secureClientUserWarnf("agent installs not registered after a panic: %v", r)
 		}
 	}()
-	avcAgents.Replace(avcAgentInstallsFrom(avcAgentGOOS, avcAgentCMID.CMID(), report.AgentInstalls))
+	cmid := avcAgentCMID.CMID()
+	avcAgents.Replace(avcAgentInstallsFrom(avcAgentGOOS, cmid, report.AgentInstalls))
+	// Without a device ID no install gets an ID, so the empty registry says
+	// nothing about which installs are gone.
+	avcAgentsScanned.Store(cmid != "")
 }
 
 // stampAvcAgentIDs sets defenseclaw.agent.avc.agent_ids on every row of a
@@ -153,15 +157,20 @@ const maxAvcAgentUsers = 32
 
 // agentInstallComponents is one agent_install row per registered install,
 // with the accounts whose components link to it and the time it was first
-// discovered.
-func agentInstallComponents(users map[string]map[string]struct{}, now time.Time) []endpointInventoryComponent {
-	installs := avcAgents.Installs()
-	ids := make([]string, 0, len(installs))
-	for _, install := range installs {
-		ids = append(ids, install.ID)
+// discovered, plus one removal row (defenseclaw.agent.discovery.installed
+// false) per install of this device that an earlier scan reported and the
+// latest full scan did not find. That is how the endpoint visibility agent
+// reports an install that went away or whose ID changed (a new class or
+// location rule): the old ID is removed and the new one installed. It
+// reports false, and no rows, until a full scan registered installs under a
+// known device ID in this process.
+func agentInstallComponents(users map[string]map[string]struct{}, now time.Time) ([]endpointInventoryComponent, bool) {
+	if !avcAgentsScanned.Load() {
+		return nil, false
 	}
-	firstSeen := avcAgentFirstSeenFor(ids, now.UTC().Format(time.RFC3339))
-	rows := make([]endpointInventoryComponent, 0, len(installs))
+	installs := avcAgents.Installs()
+	known := avcAgentInstallStateFor(installs, now)
+	rows := make([]endpointInventoryComponent, 0, len(known))
 	for _, install := range installs {
 		var linked []string
 		for user := range users[install.Connector] {
@@ -188,11 +197,41 @@ func agentInstallComponents(users map[string]map[string]struct{}, now time.Time)
 			agentInstallLocation:        install.Location,
 			agentInstallDisplayLocation: install.DisplayLocation,
 			agentInstallType:            string(install.Type),
-			agentInstallFirstSeen:       firstSeen[install.ID],
+			agentInstallFirstSeen:       known[install.ID].FirstSeen,
 			avcAgentUsers:               linked,
 		})
 	}
-	return rows
+	cmid := avcAgentCMID.CMID()
+	for id, entry := range known {
+		if entry.RemovedAt == "" || entry.Connector == "" {
+			continue
+		}
+		// An ID of another device ID (the device was re-registered) is
+		// refused by AI Defense; its stale install ages out there.
+		idCMID, slug, location, ok := avcagentid.Parse(id)
+		if !ok || idCMID != cmid {
+			continue
+		}
+		installed := false
+		rows = append(rows, endpointInventoryComponent{
+			id:                          endpointInventoryComponentID("agent-install", id),
+			componentType:               "agent_install",
+			signal:                      "agent_install_inventory",
+			product:                     entry.Connector,
+			vendor:                      entry.Publisher,
+			itemName:                    entry.Connector,
+			agentConnector:              entry.Connector,
+			agentInstalled:              &installed,
+			avcAgentID:                  id,
+			agentClassID:                avcagentid.ClassID(slug),
+			agentInstallLocation:        location,
+			agentInstallDisplayLocation: entry.DisplayLocation,
+			agentInstallType:            entry.Type,
+			agentInstallFirstSeen:       entry.FirstSeen,
+		})
+	}
+	sort.Slice(rows, func(i, j int) bool { return rows[i].id < rows[j].id })
+	return rows, true
 }
 
 // cursorMCPRuntimeFingerprint is the name the gateway gives a configured

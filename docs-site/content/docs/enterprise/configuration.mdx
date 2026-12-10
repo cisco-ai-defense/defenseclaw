@@ -95,7 +95,7 @@ urn:cisco:avc:v1:cmid:<device>:agent_class_id:<class>:install_location:<encoded 
 
 How the ID is used:
 
-- **Discovery.** Each full scan sends one `agent_install` record per install. Skill, plugin, MCP server and MCP tool records list the installs of their agent in `defenseclaw.agent.avc.agent_ids`.
+- **Discovery.** Each full scan sends one `agent_install` record per install. An install a later full scan no longer finds, or whose ID changed (a new class or location rule), is sent once more under its old ID with `defenseclaw.agent.discovery.installed` set to `false`, as the endpoint visibility agent reports a removal; the gateway keeps it for seven days in `avc_agent_id_state.json`. Skill, plugin, MCP server and MCP tool records list the installs of their agent in `defenseclaw.agent.avc.agent_ids`.
 - **Inspections.** Each inspection carries `dc_metadata.agent` with `agent_id`, `agent_class_id`, `agent_type` (`cli`, `app` or `ide_extension`) and `agent_id_resolution`. AI Defense versions that reject it get the request again without it, together with the user block.
 - **Events.** Hook decisions, guardrail evaluations, tool and model records, and scan and finding records carry `defenseclaw.agent.avc.agent_id`, `defenseclaw.agent.avc.resolution` and `defenseclaw.agent.class.id`.
 

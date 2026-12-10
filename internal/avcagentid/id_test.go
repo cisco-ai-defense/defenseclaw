@@ -363,3 +363,21 @@ func TestRegistryIsRaceFree(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestParseRoundTrips(t *testing.T) {
+	for _, location := range []string{"/Applications/Cursor.app", `C:\製品\Agent-1`, "/Users/a b/.local/share/claude", "/x+y"} {
+		id, ok := ID(strings.ToUpper(testCMID), "cursor", location)
+		if !ok {
+			t.Fatalf("no ID for %q", location)
+		}
+		cmid, slug, got, ok := Parse(id)
+		if !ok || cmid != strings.ToUpper(testCMID) || slug != "cursor" || got != location {
+			t.Errorf("Parse(%q) = %q, %q, %q, %v", id, cmid, slug, got, ok)
+		}
+	}
+	for _, id := range []string{"", "urn:x", URNPrefix + "d:agent_class_id:cursor:install_location:%ZZ", URNPrefix + "d:agent_class_id:cursor:install_location:%0A"} {
+		if _, _, _, ok := Parse(id); ok {
+			t.Errorf("Parse(%q) accepted", id)
+		}
+	}
+}

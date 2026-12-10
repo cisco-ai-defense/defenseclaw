@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/avcagentid"
 	"github.com/defenseclaw/defenseclaw/internal/config"
@@ -61,25 +62,55 @@ var (
 )
 
 // avcAgentStateFile is the gateway state file that keeps the device ID
-// and the first time each install was discovered. It is its own file, so no
-// state file an older release decodes changes.
+// and the installs the gateway reported. It is its own file, so no state
+// file an older release decodes changes.
 const avcAgentStateFile = "avc_agent_id_state.json"
 
-// maxAvcAgentFirstSeen bounds the first-seen times kept.
-const maxAvcAgentFirstSeen = 256
+// maxAvcAgentKnown bounds the installs kept in the state.
+const maxAvcAgentKnown = 256
+
+// avcAgentRemovedRetention is how long an install that is no longer found
+// stays in the state. Its removal is part of every install snapshot until
+// then, so a removal whose first send was lost is sent with the next
+// changed snapshot.
+const avcAgentRemovedRetention = 7 * 24 * time.Hour
+
+// avcAgentKnown is one install the gateway reported: what is needed to
+// report its removal once it is no longer found.
+type avcAgentKnown struct {
+	FirstSeen       string `json:"first_seen"`
+	Connector       string `json:"connector,omitempty"`
+	Type            string `json:"type,omitempty"`
+	DisplayLocation string `json:"display_location,omitempty"`
+	Publisher       string `json:"publisher,omitempty"`
+	// RemovedAt is when a full scan first did not find the install.
+	RemovedAt string `json:"removed_at,omitempty"`
+}
 
 type avcAgentState struct {
-	Version   int               `json:"version"`
-	CMID      string            `json:"cmid,omitempty"`
-	FirstSeen map[string]string `json:"first_seen,omitempty"`
+	Version  int                      `json:"version"`
+	CMID     string                   `json:"cmid,omitempty"`
+	Installs map[string]avcAgentKnown `json:"installs,omitempty"`
+}
+
+// validAvcAgentKnown bounds an entry read from the state file.
+func validAvcAgentKnown(id string, known avcAgentKnown) bool {
+	return avcagentid.ValidID(id) && len(known.FirstSeen) <= 64 && len(known.RemovedAt) <= 64 &&
+		len(known.Connector) <= 64 && len(known.Type) <= 32 && len(known.DisplayLocation) <= avcagentid.MaxIDBytes &&
+		len(known.Publisher) <= 256
 }
 
 // avcAgentSaves counts the background state saves (tests wait on it).
 var avcAgentSaves sync.WaitGroup
 
-// avcAgentFirstSeen maps an AVC agent ID to the RFC3339 time discovery
-// first found it; guarded by avcAgentStateMu.
-var avcAgentFirstSeen map[string]string
+// avcAgentKnownInstalls are the installs the gateway reported, by AVC agent
+// ID; guarded by avcAgentStateMu.
+var avcAgentKnownInstalls map[string]avcAgentKnown
+
+// avcAgentsScanned reports that a full scan registered installs under a
+// known device ID in this process. Until then the registry is not a full
+// picture, so no install is treated as removed.
+var avcAgentsScanned atomic.Bool
 
 // setAvcAgentPosture applies the gate of a committed config. Turning it
 // on loads the state an earlier run kept; turning it off forgets the
@@ -89,6 +120,7 @@ func setAvcAgentPosture(cfg *config.Config) {
 	avcAgentOn.Store(on)
 	if !on {
 		avcAgents.Replace(nil)
+		avcAgentsScanned.Store(false)
 		return
 	}
 	path := ""
@@ -101,7 +133,7 @@ func setAvcAgentPosture(cfg *config.Config) {
 		return
 	}
 	avcAgentStatePath = path
-	avcAgentFirstSeen = nil
+	avcAgentKnownInstalls = nil
 	if path == "" {
 		return
 	}
@@ -114,15 +146,15 @@ func setAvcAgentPosture(cfg *config.Config) {
 		return
 	}
 	avcAgentCMID.Seed(state.CMID)
-	for id, at := range state.FirstSeen {
-		if len(avcAgentFirstSeen) >= maxAvcAgentFirstSeen {
+	for id, known := range state.Installs {
+		if len(avcAgentKnownInstalls) >= maxAvcAgentKnown {
 			break
 		}
-		if avcagentid.ValidID(id) && len(at) <= 64 {
-			if avcAgentFirstSeen == nil {
-				avcAgentFirstSeen = make(map[string]string)
+		if validAvcAgentKnown(id, known) {
+			if avcAgentKnownInstalls == nil {
+				avcAgentKnownInstalls = make(map[string]avcAgentKnown)
 			}
-			avcAgentFirstSeen[id] = at
+			avcAgentKnownInstalls[id] = known
 		}
 	}
 }
@@ -148,26 +180,54 @@ func observeAvcAgentToken(token string) {
 	}
 }
 
-// avcAgentFirstSeenFor returns the first-seen time of each of ids,
-// recording now for an ID seen for the first time, and keeps only ids. It
-// saves the state when it changed. Called by the discovery cycle only.
-func avcAgentFirstSeenFor(ids []string, now string) map[string]string {
+// avcAgentInstallStateFor records the installs of a full scan: the
+// first-seen time of a new install, and the time a known install stopped
+// being found. A removed install is kept for avcAgentRemovedRetention, then
+// forgotten; one found again is current again. It returns every install the
+// state keeps (current and removed) and saves the state when it changed.
+// Called by the discovery cycle only.
+func avcAgentInstallStateFor(installs []avcagentid.Install, now time.Time) map[string]avcAgentKnown {
+	at := now.UTC().Format(time.RFC3339)
 	avcAgentStateMu.Lock()
-	next := make(map[string]string, len(ids))
-	changed := len(ids) != len(avcAgentFirstSeen)
-	for _, id := range ids {
-		at, ok := avcAgentFirstSeen[id]
-		if !ok {
-			at, changed = now, true
+	next := make(map[string]avcAgentKnown, len(installs))
+	changed := false
+	for _, install := range installs {
+		prior, ok := avcAgentKnownInstalls[install.ID]
+		known := avcAgentKnown{
+			FirstSeen: prior.FirstSeen, Connector: install.Connector, Type: string(install.Type),
+			DisplayLocation: install.DisplayLocation, Publisher: install.Publisher,
 		}
-		if len(next) < maxAvcAgentFirstSeen {
-			next[id] = at
+		if known.FirstSeen == "" {
+			known.FirstSeen = at
+		}
+		if !ok || known != prior {
+			changed = true
+		}
+		if len(next) < maxAvcAgentKnown {
+			next[install.ID] = known
 		}
 	}
-	avcAgentFirstSeen = next
-	out := make(map[string]string, len(next))
-	for id, at := range next {
-		out[id] = at
+	for id, prior := range avcAgentKnownInstalls {
+		if _, current := next[id]; current {
+			continue
+		}
+		if prior.RemovedAt == "" {
+			prior.RemovedAt = at
+			changed = true
+		} else if removed, err := time.Parse(time.RFC3339, prior.RemovedAt); err != nil || now.Sub(removed) >= avcAgentRemovedRetention {
+			changed = true
+			continue
+		}
+		if len(next) >= maxAvcAgentKnown {
+			changed = true
+			continue
+		}
+		next[id] = prior
+	}
+	avcAgentKnownInstalls = next
+	out := make(map[string]avcAgentKnown, len(next))
+	for id, known := range next {
+		out[id] = known
 	}
 	avcAgentStateMu.Unlock()
 	if changed {
@@ -187,9 +247,9 @@ func saveAvcAgentState() {
 	defer avcAgentSaveMu.Unlock()
 	avcAgentStateMu.Lock()
 	path := avcAgentStatePath
-	state := avcAgentState{Version: 1, CMID: avcAgentCMID.CMID(), FirstSeen: make(map[string]string, len(avcAgentFirstSeen))}
-	for id, at := range avcAgentFirstSeen {
-		state.FirstSeen[id] = at
+	state := avcAgentState{Version: 1, CMID: avcAgentCMID.CMID(), Installs: make(map[string]avcAgentKnown, len(avcAgentKnownInstalls))}
+	for id, known := range avcAgentKnownInstalls {
+		state.Installs[id] = known
 	}
 	avcAgentStateMu.Unlock()
 	if path == "" {

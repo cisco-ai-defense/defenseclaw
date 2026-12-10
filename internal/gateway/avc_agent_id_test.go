@@ -48,7 +48,8 @@ func withAvcAgentGate(t *testing.T, on bool) string {
 		avcAgents.Replace(nil)
 		avcAgentCMID = avcagentid.CMIDCache{}
 		avcAgentStateMu.Lock()
-		avcAgentStatePath, avcAgentFirstSeen = "", nil
+		avcAgentStatePath, avcAgentKnownInstalls = "", nil
+		avcAgentsScanned.Store(false)
 		avcAgentStateMu.Unlock()
 		avcAgentGOOS = "darwin"
 	}
@@ -279,8 +280,8 @@ func TestAgentInstallRecordsAndComponentAvcAgentIDs(t *testing.T) {
 		{agentConnector: "codex", userID: "503"},
 	})
 	now := time.Date(2026, 12, 1, 9, 30, 0, 0, time.UTC)
-	rows := agentInstallComponents(users, now)
-	if len(rows) != 2 {
+	rows, ok := agentInstallComponents(users, now)
+	if !ok || len(rows) != 2 {
 		t.Fatalf("install rows = %d", len(rows))
 	}
 	var cursor, claude endpointInventoryComponent
@@ -301,7 +302,7 @@ func TestAgentInstallRecordsAndComponentAvcAgentIDs(t *testing.T) {
 		t.Fatalf("claude install row = %+v", claude)
 	}
 	// The first-seen time is kept across cycles.
-	if again := agentInstallComponents(users, now.Add(time.Hour)); again[0].agentInstallFirstSeen != "2026-12-01T09:30:00Z" {
+	if again, _ := agentInstallComponents(users, now.Add(time.Hour)); again[0].agentInstallFirstSeen != "2026-12-01T09:30:00Z" {
 		t.Fatalf("first seen moved: %q", again[0].agentInstallFirstSeen)
 	}
 	if raw, err := os.ReadFile(filepath.Join(dataDir, avcAgentStateFile)); err != nil || !strings.Contains(string(raw), cursor.avcAgentID) {
@@ -359,4 +360,136 @@ func TestCursorObservedMCPToolBindsByRuntimeFingerprint(t *testing.T) {
 	if got := bindObservedMCPToolParents(rows[:1:1], servers); &got[0] != &rows[0] {
 		t.Fatal("rows rebound off the gate")
 	}
+}
+
+// An install a later full scan does not find, or whose ID changed with a
+// new class or location rule, is reported removed once under its old ID,
+// as the endpoint visibility agent reports it, and forgotten after the
+// retention; one found again is current again.
+func TestAgentInstallRemovalsAreReportedUnderTheOldID(t *testing.T) {
+	dataDir := withAvcAgentGate(t, true)
+	cursorApp := inventory.AgentInstall{Connector: "cursor", Kind: "application", Path: "/Applications/Cursor.app", Display: "/Applications/Cursor.app", Vendor: "Anysphere"}
+	claude := inventory.AgentInstall{Connector: "claudecode", Path: "/opt/homebrew/bin/claude", Display: "/opt/homebrew/bin/claude"}
+	registerTestInstalls(t, cursorApp, claude)
+	now := time.Date(2026, 12, 1, 9, 30, 0, 0, time.UTC)
+	first, ok := agentInstallComponents(nil, now)
+	if !ok || len(first) != 2 {
+		t.Fatalf("first scan rows = %d, %v", len(first), ok)
+	}
+	var claudeID string
+	for _, row := range first {
+		if row.agentConnector == "claudecode" {
+			claudeID = row.avcAgentID
+		}
+	}
+
+	// Claude Code is uninstalled.
+	registerTestInstalls(t, cursorApp)
+	later := now.Add(time.Hour)
+	rows, _ := agentInstallComponents(nil, later)
+	removed := removedInstallRows(rows)
+	if len(rows) != 2 || len(removed) != 1 {
+		t.Fatalf("rows after removal = %+v", rows)
+	}
+	gone := removed[0]
+	if gone.avcAgentID != claudeID || gone.agentClassID != "urn:cisco:avc:agent-class:claude-code" ||
+		gone.agentInstallLocation != "/opt/homebrew/bin/claude" || gone.agentInstallType != "cli" ||
+		gone.agentConnector != "claudecode" || gone.active || gone.agentInstallFirstSeen != "2026-12-01T09:30:00Z" ||
+		len(gone.avcAgentUsers) != 0 {
+		t.Fatalf("removal row = %+v", gone)
+	}
+	var input observability.LogAIComponentObservedInput
+	applyAvcAgentComponentFields(&input, gone)
+	if id, _ := input.DefenseClawAgentAvcAgentID.Get(); id != claudeID {
+		t.Fatalf("removal record ID = %q", id)
+	}
+	if eligible := managedInventorySnapshotEligible(endpointAgentInstallSource, config.ObservabilityV8ManagedAgentInventoryAction, rows); !eligible {
+		t.Fatal("snapshot with a removal not eligible for the managed route")
+	}
+	// The removal survives a restart.
+	avcAgentSaves.Wait()
+	if raw, err := os.ReadFile(filepath.Join(dataDir, avcAgentStateFile)); err != nil || !strings.Contains(string(raw), `"removed_at":"2026-12-01T10:30:00Z"`) {
+		t.Fatalf("state file = %s, %v", raw, err)
+	}
+	// It stays in every snapshot until the retention ends, so the snapshot
+	// is unchanged and is not sent again.
+	if again, _ := agentInstallComponents(nil, later.Add(time.Hour)); !reflect.DeepEqual(again, rows) {
+		t.Fatalf("snapshot changed while the removal is kept: %+v", again)
+	}
+	if expired, _ := agentInstallComponents(nil, later.Add(avcAgentRemovedRetention)); len(expired) != 1 || len(removedInstallRows(expired)) != 0 {
+		t.Fatalf("rows after the retention = %+v", expired)
+	}
+
+	// Reinstalled: current again under the same ID.
+	registerTestInstalls(t, cursorApp, claude)
+	registerTestInstalls(t, cursorApp)
+	agentInstallComponents(nil, later)
+	registerTestInstalls(t, cursorApp, claude)
+	back, _ := agentInstallComponents(nil, later.Add(2*time.Hour))
+	if len(back) != 2 || len(removedInstallRows(back)) != 0 {
+		t.Fatalf("rows after reinstall = %+v", back)
+	}
+}
+
+// A changed ID for the same install (here Claude.app, which an earlier
+// class table named claude-code) removes the old ID and adds the new one.
+func TestAgentInstallIDChangeRemovesTheOldID(t *testing.T) {
+	withAvcAgentGate(t, true)
+	oldID, ok := avcagentid.ID(testAvcAgentCMID, "claude-code", "/Applications/Claude.app")
+	if !ok {
+		t.Fatal("no old ID")
+	}
+	avcAgentStateMu.Lock()
+	avcAgentKnownInstalls = map[string]avcAgentKnown{oldID: {
+		FirstSeen: "2026-11-01T00:00:00Z", Connector: "claudecode", Type: "app", DisplayLocation: "/Applications/Claude.app",
+	}}
+	avcAgentStateMu.Unlock()
+	registerTestInstalls(t, inventory.AgentInstall{Connector: "claudecode", Kind: "application", Path: "/Applications/Claude.app"})
+	rows, _ := agentInstallComponents(nil, time.Date(2026, 12, 1, 9, 30, 0, 0, time.UTC))
+	if len(rows) != 2 {
+		t.Fatalf("rows = %+v", rows)
+	}
+	removed := removedInstallRows(rows)
+	if len(removed) != 1 || removed[0].avcAgentID != oldID {
+		t.Fatalf("removed = %+v", removed)
+	}
+	for _, row := range rows {
+		if row.active && row.agentClassID != "urn:cisco:avc:agent-class:claude-desktop" {
+			t.Fatalf("current row class = %q", row.agentClassID)
+		}
+	}
+}
+
+// Before a full scan registered installs under a known device ID, the
+// registry says nothing about removals: no install rows are sent and no
+// known install is marked removed.
+func TestAgentInstallsWaitForAFullScan(t *testing.T) {
+	withAvcAgentGate(t, true)
+	oldID, _ := avcagentid.ID(testAvcAgentCMID, "cursor", "/Applications/Cursor.app")
+	avcAgentStateMu.Lock()
+	avcAgentKnownInstalls = map[string]avcAgentKnown{oldID: {FirstSeen: "2026-11-01T00:00:00Z", Connector: "cursor", Type: "app"}}
+	avcAgentStateMu.Unlock()
+	if rows, ok := agentInstallComponents(nil, time.Now()); ok || rows != nil {
+		t.Fatalf("rows before a scan = %+v, %v", rows, ok)
+	}
+	// A scan without a device ID registers nothing and is no full picture.
+	refreshAvcAgents(&inventory.AIDiscoveryReport{AgentInstalls: []inventory.AgentInstall{{Connector: "cursor", Path: "/Applications/Cursor.app"}}, AgentInstallsCollected: true})
+	if _, ok := agentInstallComponents(nil, time.Now()); ok {
+		t.Fatal("rows after a scan without a device ID")
+	}
+	avcAgentStateMu.Lock()
+	defer avcAgentStateMu.Unlock()
+	if avcAgentKnownInstalls[oldID].RemovedAt != "" {
+		t.Fatal("known install marked removed before a full scan")
+	}
+}
+
+func removedInstallRows(rows []endpointInventoryComponent) []endpointInventoryComponent {
+	var removed []endpointInventoryComponent
+	for _, row := range rows {
+		if row.agentInstalled != nil && !*row.agentInstalled {
+			removed = append(removed, row)
+		}
+	}
+	return removed
 }

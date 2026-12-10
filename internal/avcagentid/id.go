@@ -23,7 +23,11 @@
 // verified token and rejects an ID that names another device.
 package avcagentid
 
-import "strings"
+import (
+	"net/url"
+	"strings"
+	"unicode/utf8"
+)
 
 const (
 	// URNPrefix starts every AVC agent ID.
@@ -116,6 +120,23 @@ func ValidID(id string) bool {
 		}
 	}
 	return true
+}
+
+// Parse splits a valid AVC agent ID into its device segment, class slug and
+// decoded install location. It reports false for an ID ValidID rejects or
+// whose location does not decode to UTF-8 text.
+func Parse(id string) (cmid, slug, location string, ok bool) {
+	if !ValidID(id) {
+		return "", "", "", false
+	}
+	rest := strings.TrimPrefix(id, URNPrefix)
+	cmid, rest, _ = strings.Cut(rest, ":agent_class_id:")
+	slug, encoded, _ := strings.Cut(rest, ":install_location:")
+	decoded, err := url.PathUnescape(encoded)
+	if err != nil || !utf8.ValidString(decoded) || !validLocationText(decoded) {
+		return "", "", "", false
+	}
+	return cmid, slug, decoded, true
 }
 
 // NormalizeCMID trims a device ID and returns "" unless it is a non-empty

@@ -478,10 +478,11 @@ func emitEndpointInventory(
 				discoveredEntriesFromReport(*discoveryReport, inventory.SignalPlugin, "plugin"),
 				discoveredMCPEntriesFromReport(*discoveryReport))
 		}
-		installs := agentInstallComponents(avcAgentUsersOf(linked...), time.Now())
-		if err := emitEndpointInventorySnapshot(ctx, emitter, endpointAgentInstallSource, installs, false,
-			inventoryAction(config.ObservabilityV8ManagedAgentInventoryAction), publish); err != nil && firstErr == nil {
-			firstErr = err
+		if installs, ok := agentInstallComponents(avcAgentUsersOf(linked...), time.Now()); ok {
+			if err := emitEndpointInventorySnapshot(ctx, emitter, endpointAgentInstallSource, installs, false,
+				inventoryAction(config.ObservabilityV8ManagedAgentInventoryAction), publish); err != nil && firstErr == nil {
+				firstErr = err
+			}
 		}
 	}
 	return firstErr
