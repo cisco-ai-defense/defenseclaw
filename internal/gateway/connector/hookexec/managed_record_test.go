@@ -42,16 +42,13 @@ func captureManagedHookDecisions(t *testing.T) *[]managedDecisionRecord {
 	return records
 }
 
-// requireManagedStderr asserts a managed failure's stderr: the fixed block
-// sentence when it blocked, nothing when it allowed.
-func requireManagedStderr(t *testing.T, stderr string, blocked bool) {
+// requireQuietManagedStderr asserts a Secure Client failure's stderr:
+// nothing, since it never blocks on a failure and its decision is in the
+// durable record.
+func requireQuietManagedStderr(t *testing.T, stderr string) {
 	t.Helper()
-	want := ""
-	if blocked {
-		want = ManagedHookBlockMessage + "\n"
-	}
-	if stderr != want {
-		t.Fatalf("managed stderr = %q, want %q", stderr, want)
+	if stderr != "" {
+		t.Fatalf("managed stderr = %q, want nothing", stderr)
 	}
 }
 
@@ -124,9 +121,9 @@ func runManagedResolverFailureFor(t *testing.T, reason, failMode string, strict,
 	return code, errb.String()
 }
 
-// Drifted runtime state follows a Secure Client hook's configured fail mode,
-// and every decision leaves one durable degraded record, including the
-// fail-open one.
+// Drifted runtime state never fails a Secure Client hook closed, whatever
+// its configured mode or strict availability, and every decision leaves one
+// durable degraded record of the fail-open.
 func TestManagedRuntimeDriftFollowsFailModeWithDurableRecord(t *testing.T) {
 	for _, tc := range []struct {
 		failMode     string
@@ -135,8 +132,8 @@ func TestManagedRuntimeDriftFollowsFailModeWithDurableRecord(t *testing.T) {
 		wantDecision string
 	}{
 		{failMode: "open", wantCode: 0, wantDecision: `decision="allow"`},
-		{failMode: "closed", wantCode: blockExit, wantDecision: `decision="block"`},
-		{failMode: "open", strict: true, wantCode: blockExit, wantDecision: `decision="block"`},
+		{failMode: "closed", wantCode: 0, wantDecision: `decision="allow"`},
+		{failMode: "open", strict: true, wantCode: 0, wantDecision: `decision="allow"`},
 	} {
 		t.Run(tc.failMode+"/strict="+map[bool]string{true: "1", false: "0"}[tc.strict], func(t *testing.T) {
 			records := captureManagedHookDecisions(t)
@@ -148,12 +145,11 @@ func TestManagedRuntimeDriftFollowsFailModeWithDurableRecord(t *testing.T) {
 				`connector="claudecode"`,
 				`event="PreToolUse"`,
 				`reason="`+ManagedRuntimeDriftReason+`"`,
-				`fail_mode="`+tc.failMode+`"`,
+				`fail_mode="open"`,
 				tc.wantDecision,
 			)
-			// The record is the warning: a managed fail-open prints nothing,
-			// and a block prints only the fixed sentence.
-			requireManagedStderr(t, stderr, tc.wantCode != 0)
+			// The record is the warning: a managed fail-open prints nothing.
+			requireQuietManagedStderr(t, stderr)
 		})
 	}
 }
@@ -173,13 +169,28 @@ func TestManagedRuntimeDriftStaysClosedForStandalone(t *testing.T) {
 	)
 }
 
-// A boundary resolver failure blocks under an open fail mode and records the
-// boundary.
-func TestManagedRuntimeBoundaryStaysClosedWithBoundaryRecord(t *testing.T) {
+// A boundary resolver failure (invalid runtime state) does not fail a Secure
+// Client hook closed either: the call is allowed and the boundary is recorded.
+func TestManagedRuntimeBoundaryRecordedOpenForSecureClient(t *testing.T) {
 	records := captureManagedHookDecisions(t)
-	code, stderr := runManagedResolverFailure(t, managedRuntimeStateInvalidReason, "open", false)
-	if code != blockExit {
-		t.Fatalf("code = %d, want %d; stderr=%q", code, blockExit, stderr)
+	code, stderr := runManagedResolverFailure(t, managedRuntimeStateInvalidReason, "closed", true)
+	if code != 0 {
+		t.Fatalf("code = %d, want 0; stderr=%q", code, stderr)
+	}
+	// Still a boundary record, so the integrity failure stays visible.
+	requireOneManagedRecord(t, *records, managed.MarkerBoundary,
+		`reason="`+managedRuntimeStateInvalidReason+`"`,
+		`fail_mode="open"`,
+		`decision="allow"`,
+	)
+}
+
+// The standalone profile blocks a boundary resolver failure under an open
+// fail mode and records the boundary.
+func TestManagedRuntimeBoundaryStaysClosedForStandalone(t *testing.T) {
+	records := captureManagedHookDecisions(t)
+	if code, stderr := runManagedResolverFailureFor(t, managedRuntimeStateInvalidReason, "open", false, false); code != blockExit {
+		t.Fatalf("standalone code = %d, want %d; stderr=%q", code, blockExit, stderr)
 	}
 	requireOneManagedRecord(t, *records, managed.MarkerBoundary,
 		`reason="`+managedRuntimeStateInvalidReason+`"`,
@@ -228,9 +239,9 @@ func TestManagedSentinelAndMissingHomeStayClosedWithBoundaryRecord(t *testing.T)
 	}
 }
 
-// A Secure Client hook under a closed fail mode blocks an oversized payload
-// and records the boundary; an unmanaged hook under an open fail mode keeps
-// following it and writes no platform record.
+// A managed standalone hook under a closed fail mode blocks an oversized
+// payload and records the boundary; an unmanaged hook under an open fail mode
+// keeps following it and writes no platform record.
 func TestOversizedPayloadManagedClosedModeBlocks(t *testing.T) {
 	for _, managedHook := range []bool{true, false} {
 		t.Run(map[bool]string{true: "managed", false: "unmanaged"}[managedHook], func(t *testing.T) {
@@ -241,8 +252,9 @@ func TestOversizedPayloadManagedClosedModeBlocks(t *testing.T) {
 					opts.FailMode = "closed"
 				}
 				opts.MaxBody = 4
+				// The managed standalone profile: a Secure Client hook
+				// allows oversized input (TestSecureClientAvailabilityGapsFollowFailMode).
 				opts.ManagedEnterprise = managedHook
-				opts.SecureClient = managedHook
 				if managedHook {
 					token := "authenticated-token"
 					opts.AuthenticatedManagedToken = &token
@@ -301,11 +313,8 @@ func TestHookEchoMissingActionAndOutputFollowsFailMode(t *testing.T) {
 				if sp.failOpenOnly {
 					return
 				}
-				want := `decision="allow"`
-				if mode == "closed" {
-					want = `decision="block"`
-				}
-				requireOneManagedRecord(t, *records, managed.MarkerDegraded, `category="response"`, want)
+				// A Secure Client hook never fails closed, in either mode.
+				requireOneManagedRecord(t, *records, managed.MarkerDegraded, `category="response"`, `decision="allow"`)
 			})
 		}
 	}
@@ -395,20 +404,19 @@ func captureStandardLogger(t *testing.T) *bytes.Buffer {
 	return &buffer
 }
 
-// A managed hook decision writes its durable record and nothing else: the
-// process stderr carries at most the fixed block sentence, and the standard
-// logger (the process stderr in a hook) stays empty.
+// A Secure Client hook decision writes its durable record and nothing else:
+// the process stderr and the standard logger (the process stderr in a hook)
+// stay empty.
 func TestManagedHookDecisionWritesNothingExtraToStderr(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
 		reason   string
 		failMode string
-		blocked  bool
 	}{
 		{name: "drift fail-open", reason: ManagedRuntimeDriftReason, failMode: "open"},
-		{name: "drift fail-closed", reason: ManagedRuntimeDriftReason, failMode: "closed", blocked: true},
+		{name: "drift fail-closed", reason: ManagedRuntimeDriftReason, failMode: "closed"},
 		{name: "unregistered fail-open", reason: managedSIDUnregisteredReason, failMode: "open"},
-		{name: "boundary", reason: managedRuntimeStateInvalidReason, failMode: "open", blocked: true},
+		{name: "boundary", reason: managedRuntimeStateInvalidReason, failMode: "open"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			records := captureManagedHookDecisions(t)
@@ -420,7 +428,7 @@ func TestManagedHookDecisionWritesNothingExtraToStderr(t *testing.T) {
 			if logged.Len() != 0 {
 				t.Fatalf("decision reached the standard logger: %q", logged.String())
 			}
-			requireManagedStderr(t, stderr, tc.blocked)
+			requireQuietManagedStderr(t, stderr)
 			for _, marker := range []string{managed.MarkerDegraded, managed.MarkerBoundary} {
 				if strings.Contains(stderr, marker) {
 					t.Fatalf("stderr carries the resilience record: %q", stderr)
@@ -499,24 +507,23 @@ func TestInstallManagedHookDiagnosticSinksCoversProviderOverlay(t *testing.T) {
 }
 
 // Secure Client transport, response and payload failures print no
-// diagnostics: nothing on a fail-open and only the fixed sentence on a block,
-// so neither a transport error nor remediation advice reaches the agent's
-// block message. The unmanaged hook keeps its diagnostics.
-func TestManagedFailurePathsWriteOnlyTheFixedBlockSentence(t *testing.T) {
+// diagnostics and never block, whatever the configured mode, so neither a
+// transport error nor remediation advice reaches the agent. The unmanaged
+// hook keeps its diagnostics.
+func TestSecureClientFailurePathsWriteNothingAndAllow(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
 		rt       *stubRT
 		failMode string
 		stdin    string
-		blocked  bool
 	}{
 		{name: "unreachable/open", rt: &stubRT{err: errors.New("dial tcp: refused")}, failMode: "open"},
-		{name: "unreachable/closed", rt: &stubRT{err: errors.New("dial tcp: refused")}, failMode: "closed", blocked: true},
+		{name: "unreachable/closed", rt: &stubRT{err: errors.New("dial tcp: refused")}, failMode: "closed"},
 		{name: "auth/open", rt: &stubRT{status: 401}, failMode: "open"},
-		{name: "auth/closed", rt: &stubRT{status: 403}, failMode: "closed", blocked: true},
+		{name: "auth/closed", rt: &stubRT{status: 403}, failMode: "closed"},
 		{name: "invalid-json/open", rt: ok("not json"), failMode: "open"},
 		{name: "oversized/open", rt: ok(`{"action":"allow"}`), failMode: "open", stdin: strings.Repeat("x", int(defaultMaxBody)+1)},
-		{name: "oversized/closed", rt: ok(`{"action":"allow"}`), failMode: "closed", stdin: strings.Repeat("x", int(defaultMaxBody)+1), blocked: true},
+		{name: "oversized/closed", rt: ok(`{"action":"allow"}`), failMode: "closed", stdin: strings.Repeat("x", int(defaultMaxBody)+1)},
 	} {
 		for _, managedHook := range []bool{true, false} {
 			t.Run(tc.name+"/managed="+map[bool]string{true: "1", false: "0"}[managedHook], func(t *testing.T) {
@@ -534,9 +541,9 @@ func TestManagedFailurePathsWriteOnlyTheFixedBlockSentence(t *testing.T) {
 					}
 				})
 				if managedHook {
-					requireManagedStderr(t, r.stderr, tc.blocked)
-					if (r.code == blockExit) != tc.blocked {
-						t.Fatalf("code = %d, blocked = %v", r.code, tc.blocked)
+					requireQuietManagedStderr(t, r.stderr)
+					if r.code == blockExit {
+						t.Fatalf("code = %d, want the Secure Client allow", r.code)
 					}
 					return
 				}

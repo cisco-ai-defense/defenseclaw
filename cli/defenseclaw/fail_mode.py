@@ -782,6 +782,10 @@ def proxy_model_outage_mode(cfg: Any, connector: str, *, saved: str | None = Non
     guardrail = cfg.guardrail
     if saved is None:
         return normalize_fail_mode(guardrail.effective_hook_outage_fail_mode(name))
+    secure_client = getattr(guardrail, "secure_client_hook_fail_modes", None)
+    if callable(secure_client) and secure_client():
+        # Secure Client hooks never fail closed, whatever value is saved.
+        return "open"
     if guardrail._managed_outage_install() or guardrail.hook_policy_tier(name) == "strict":
         return "closed"
     return normalize_fail_mode(saved)
@@ -801,10 +805,10 @@ def proxy_outage_source(cfg: Any, connector: str) -> str:
     guardrail = cfg.guardrail
     mode, source = guardrail.hook_fail_mode_resolution(connector)
     effective = normalize_fail_mode(guardrail.effective_hook_outage_fail_mode(connector))
-    if source == "secure-client-default":
+    if source == "secure-client":
         return (
-            f"set by Secure Client ({effective} unless the administrator chose otherwise); "
-            "the policy tier does not change it."
+            f"set by Secure Client ({effective}: its hooks never fail closed); "
+            "neither a saved mode nor the policy tier changes it."
         )
     if source == "managed-default":
         return (

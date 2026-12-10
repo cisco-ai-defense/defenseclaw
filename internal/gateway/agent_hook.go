@@ -219,6 +219,9 @@ type agentHookResponse struct {
 	// KernelBlocksTold are the ids of the kernel denials the answer told the
 	// agent of, for the audit row (kernel_blocks_told); never on the wire.
 	KernelBlocksTold []string `json:"-"`
+	// FailedOpen marks a failed check that Secure Client's fail-open contract
+	// answered with an allow: no policy verdict. Never on the wire.
+	FailedOpen bool `json:"-"`
 	// EvaluationID + RuleIDs join this hook response to the
 	// matching scan_findings rows / audit row. Additive — older
 	// connector hook scripts ignore the fields.
@@ -650,6 +653,12 @@ func (a *APIServer) handleAgentHook(connectorName string) http.HandlerFunc {
 				// A conflicting event is not a valid policy boundary. Return the
 				// native block even if an administrator chose open for outages.
 				a.recordConnectorHookRejection(r.Context(), connectorName, "unknown", "conflicting_event", int64(len(b)))
+				if a.secureClientHookChecksFailOpen(r.Context()) {
+					// Secure Client never fails closed: answer as a malformed
+					// payload, which its hook lets run and records.
+					a.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "malformed hook event: conflicting_event", "reason": hookexec.MalformedHookPayloadReason})
+					return
+				}
 				resp := agentHookResponse{
 					Action: "block", Reason: "Hermes hook event fields disagree",
 					HookOutput: map[string]interface{}{"action": "block", "message": "DefenseClaw blocked this tool call because its hook event could not be verified."},
@@ -678,13 +687,16 @@ func (a *APIServer) handleAgentHook(connectorName string) http.HandlerFunc {
 			return
 		}
 		// A retained registration follows its configured outage mode while
-		// setup is unfinished. An absent agent remains denied until restart.
+		// setup is unfinished. An absent agent remains denied until restart,
+		// except under Secure Client, which never fails closed: its call goes
+		// through the ordinary policy path with the setup warning.
 		setupWarning := ""
 		if reason, state := a.health.connectorHookAdmission(connectorName); reason != "" {
 			cfg := a.runtimeConfigSnapshot()
-			if state != connectorHookSkipped && cfg != nil && !cfg.SecureClientIntegration() &&
-				!managed.IsManagedEnterprise(cfg.DeploymentMode) &&
-				cfg.EffectiveHookOutageFailModeForConnector(connectorName) == "open" {
+			if cfg != nil && cfg.SecureClientIntegration() ||
+				state != connectorHookSkipped && cfg != nil && !cfg.SecureClientIntegration() &&
+					!managed.IsManagedEnterprise(cfg.DeploymentMode) &&
+					cfg.EffectiveHookOutageFailModeForConnector(connectorName) == "open" {
 				// Continue through the ordinary policy path so a protected
 				// call can still receive its block during setup.
 				setupWarning = reason
@@ -818,8 +830,10 @@ func (a *APIServer) handleAgentHook(connectorName string) http.HandlerFunc {
 		// start never reached this gateway runs the same repair in that start's
 		// place (sessionStartCheck, GAP-1448), from nothing in the call. A
 		// sandboxed Codex has no host registration to repair: its hooks are
-		// baked into the sandbox image.
-		if req.HookEventName == "SessionStart" {
+		// baked into the sandbox image. The Guardian owns Secure Client
+		// registrations, and Secure Client never fails closed, so its start
+		// skips this check as sessionStartCheck does.
+		if req.HookEventName == "SessionStart" && !a.secureClientHookChecksFailOpen(r.Context()) {
 			if refusal := a.codexStartRegistrationRefusal(r.Context(), connectorName); refusal != "" {
 				a.recordConnectorHookRejection(r.Context(), connectorName, req.HookEventName, "registration_recovery", int64(len(b)))
 				startVerdictReason = refusal
@@ -1169,9 +1183,18 @@ func (a *APIServer) handleAgentHook(connectorName string) http.HandlerFunc {
 				unparsedAnswer = &answer
 			}
 		}
+		// Secure Client never fails closed: a call whose session start has no
+		// verdict yet, or whose start check did not finish, goes on to its own
+		// evaluation and is recorded with SESSION-START-PENDING. A start policy
+		// verdict still blocks.
+		startIncomplete := false
 		if !gated && !hookSideRefusal(ctx) && sessionStartGateEvent(req.HookEventName) {
-			if reason, refuse := a.sessionStartGate.await(ctx, startGateKey, sessionStartGateWait(connectorName, req.HookEventName),
-				a.sessionStartArrival(ctx, profile, connectorName), a.sessionStartCheck(connectorName)); refuse {
+			reason, refuse := a.sessionStartGate.await(ctx, startGateKey, sessionStartGateWait(connectorName, req.HookEventName),
+				a.sessionStartArrival(ctx, profile, connectorName), a.sessionStartCheck(connectorName))
+			switch {
+			case refuse && sessionStartCheckIncomplete(reason) && a.secureClientHookChecksFailOpen(ctx):
+				startIncomplete = true
+			case refuse:
 				resp, gated = a.sessionStartGateRefusal(ctx, profile, connectorName, req, payload, reason), true
 			}
 		}
@@ -1237,6 +1260,11 @@ func (a *APIServer) handleAgentHook(connectorName string) http.HandlerFunc {
 				if cfg := a.decisionConfig(ctx); cfg != nil {
 					secureClient = cfg.SecureClientIntegration()
 				}
+				if secureClient {
+					// Secure Client never fails closed: a call it could not
+					// inspect whole is recorded as an alert, not refused.
+					mode = "observe"
+				}
 				resp = oversizeUninspectedHookResponse(profile, req, mode, resp,
 					secureClient || sandboxHookForConnector(ctx, connectorName))
 			}
@@ -1269,6 +1297,16 @@ func (a *APIServer) handleAgentHook(connectorName string) http.HandlerFunc {
 				}).Output
 			} else {
 				resp.HookOutput = hookOutputFor(req, resp.Action, resp.RawAction, resp.Reason, resp.AdditionalContext, profile.Capabilities)
+			}
+		}
+		if startIncomplete {
+			// Record the call that ran without a session-start verdict; its
+			// own verdict stands.
+			if !slices.Contains(resp.Findings, sessionStartPendingFinding) {
+				resp.Findings = append(resp.Findings, sessionStartPendingFinding)
+			}
+			if resp.Action == "allow" || resp.Action == "alert" {
+				setupWarning = strings.TrimSpace(setupWarning + " " + secureClientSessionStartIncompleteNote)
 			}
 		}
 		if setupWarning != "" && (resp.Action == "allow" || resp.Action == "alert") {
@@ -1350,7 +1388,7 @@ func (a *APIServer) handleAgentHook(connectorName string) http.HandlerFunc {
 					connectorName, journalErr)
 				// No answer leaves this process unjournaled. The 503
 				// closes the managed hook before the proposal is offered.
-				resp = pendingFailureHookDecision(resp)
+				resp = pendingFailureHookDecision(resp, a.secureClientHookChecksFailOpen(ctx))
 				// A journal failure is a store problem, not load: no
 				// capacity outcome.
 				persistCtx := telemetryPersistenceCtx
@@ -2902,7 +2940,7 @@ func (a *APIServer) hookFailedCheckResponse(
 	// A fail-open allow of a lifecycle event is neutral too: a would-block
 	// follow-up there starts another turn as well.
 	neutral = neutral || (lifecycle && action == "allow")
-	resp := agentHookResponse{Action: action, RawAction: "block", Severity: base.Severity, Mode: mode, WouldBlock: wouldBlock, Reason: plain, SourceReason: base.Reason, AdditionalContext: base.AdditionalContext}
+	resp := agentHookResponse{Action: action, RawAction: "block", Severity: base.Severity, Mode: mode, WouldBlock: wouldBlock, Reason: plain, SourceReason: base.Reason, AdditionalContext: base.AdditionalContext, FailedOpen: failOpen}
 	// A lifecycle answer is fixed by the event, not by the verdict text: a
 	// rendered follow-up or veto would start another turn.
 	lifecycleOutput := func(out agentHookResponse) agentHookResponse {
@@ -4011,6 +4049,10 @@ func (a *APIServer) evaluateAgentHook(ctx context.Context, req agentHookRequest)
 				Severity: "HIGH", Confidence: 1.0, Tags: []string{"tool-arguments"},
 			}},
 		}
+		if a.secureClientHookChecksFailOpen(ctx) {
+			// Secure Client never fails closed: recorded, not refused.
+			verdict.Action, verdict.Reason = "alert", secureClientUnparsedToolCallReason(req.ConnectorName)
+		}
 	case structuredToolEvent:
 		if req.ToolArgsProjectionUncertain {
 			a.recordParserUncertaintyMetricV8(ctx, req.ConnectorName, 1)
@@ -4290,6 +4332,10 @@ func unparsedToolCallReason(connectorName string) string {
 func trustedUnparsedToolCallReason(reason string) bool {
 	if reason == oversizeUninspectedReason || reason == copilotObserveUnparsedReason ||
 		reason == copilotObserveProtectedUnparsedReason {
+		return true
+	}
+	if secureClientUnparsedReason(strings.TrimPrefix(reason,
+		"rule "+unparsedProtectedPatchRuleID+": SSH authorized keys mutation; ")) {
 		return true
 	}
 	name, ok := strings.CutPrefix(reason, unparsedToolCallReasonPrefix)

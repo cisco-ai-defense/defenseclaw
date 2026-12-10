@@ -60,6 +60,19 @@ func managedAIDFailOpenAvailabilityDecisionCount() uint64 {
 	return managedAIDFailOpenAvailabilityDecisions.Load()
 }
 
+// managedAIDInspectionAttempts counts, for the life of the process, the
+// managed hook-lane inspections with content to inspect: every one either got
+// an AI Defense verdict or failed open, so the fail-open count above is a
+// share of it. The benign no-content skip is not counted. The endpoint health
+// report takes the difference between two reads as the attempts since its
+// previous report.
+var managedAIDInspectionAttempts atomic.Uint64
+
+// managedAIDInspectionAttemptCount is the running total above.
+func managedAIDInspectionAttemptCount() uint64 {
+	return managedAIDInspectionAttempts.Load()
+}
+
 // recordManagedAIDFailOpenMetricV8 records exactly one decision counter for
 // every managed AID fail-open branch. The reason is normalized to a closed
 // four-value set before it reaches the generated bounded label contract.

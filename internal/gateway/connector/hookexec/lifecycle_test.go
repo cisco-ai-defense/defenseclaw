@@ -125,10 +125,10 @@ func TestInvalidActionOnLifecycleEventsAllowsBothStandaloneShapes(t *testing.T) 
 	}
 }
 
-// The Secure Client bytes remain pinned to the historical golden, except
-// that a Secure Client failure writes only ManagedHookBlockMessage to stderr
-// (writeFailureDiagnostic). Other profiles keep lifecycle events neutral
-// when a gateway action is unusable.
+// Every profile keeps lifecycle events neutral when a gateway action is
+// unusable. A Secure Client hook never fails closed, so its rows no longer
+// match the historical closed bytes in the golden and get the neutral check
+// too; the golden still pins which rows exist.
 func TestInvalidActionOnLifecycleEventsKeepsPerUserAndSecureClientBytes(t *testing.T) {
 	f, err := os.Open("testdata/lifecycle_invalid_action_6210dbcee.jsonl")
 	if err != nil {
@@ -136,8 +136,7 @@ func TestInvalidActionOnLifecycleEventsKeepsPerUserAndSecureClientBytes(t *testi
 	}
 	defer f.Close()
 	type row struct {
-		Connector, Event, Profile, Body, Stdout, Stderr string
-		Code                                            int
+		Connector, Event, Profile, Body string
 	}
 	covered := map[[3]string]int{}
 	scanner := bufio.NewScanner(f)
@@ -163,23 +162,12 @@ func TestInvalidActionOnLifecycleEventsKeepsPerUserAndSecureClientBytes(t *testi
 			t.Fatalf("unknown golden profile %q", want.Profile)
 		}
 		code := sp.decide(opts, []byte(want.Body))
-		if want.Profile != "secure-client" {
-			if code != 0 || strings.Contains(stdout.String(), `"deny"`) || strings.Contains(stdout.String(), `"block"`) {
-				t.Errorf("%s/%s %s body=%s: lifecycle event not neutral: code=%d stdout=%q stderr=%q",
-					want.Connector, want.Event, want.Profile, want.Body, code, stdout.String(), stderr.String())
-			}
-			covered[[3]string{want.Connector, want.Event, want.Profile}]++
-			continue
-		}
-		gotStderr := stderr.String()
-		if strings.HasPrefix(want.Stderr, "defenseclaw: ") {
-			// The golden predates the quiet Secure Client failure stderr.
-			want.Stderr = ManagedHookBlockMessage + "\n"
-		}
-		if code != want.Code || stdout.String() != want.Stdout || gotStderr != want.Stderr {
-			t.Errorf("%s/%s %s body=%s:\n got code=%d stdout=%q stderr=%q\nwant code=%d stdout=%q stderr=%q",
-				want.Connector, want.Event, want.Profile, want.Body,
-				code, stdout.String(), gotStderr, want.Code, want.Stdout, want.Stderr)
+		// A follow-up message (Cursor's stop answer) starts another prompt,
+		// so it is no neutral answer either.
+		if code != 0 || strings.Contains(stdout.String(), `"deny"`) || strings.Contains(stdout.String(), `"block"`) ||
+			strings.Contains(stdout.String(), `"followup_message"`) {
+			t.Errorf("%s/%s %s body=%s: lifecycle event not neutral: code=%d stdout=%q stderr=%q",
+				want.Connector, want.Event, want.Profile, want.Body, code, stdout.String(), stderr.String())
 		}
 		covered[[3]string{want.Connector, want.Event, want.Profile}]++
 	}

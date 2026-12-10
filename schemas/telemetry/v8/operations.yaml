@@ -4997,6 +4997,22 @@ attributes:
       max: 9223372036854775807
     notes: Nonnegative count
   introduced_in: telemetry-registry-v3
+- id: defenseclaw.health.inspection.attempted_since_last
+  type: int64
+  brief: Managed hook-lane inspections started since the previous report; context for fail_open_since_last, which also counts proxy-lane fail-opens, so it is not a strict share of this count
+  examples: [42]
+  stability: stable
+  owner: defenseclaw
+  field_class: metadata
+  sensitivity: safe
+  cardinality: bounded
+  normalization:
+    id: numeric-range-v1
+    overrides:
+      min: 0
+      max: 9223372036854775807
+    notes: Nonnegative count
+  introduced_in: telemetry-registry-v4
 - id: defenseclaw.health.cloud_delivery.state
   type: string
   brief: Health state of the managed AI Defense delivery destination
@@ -8481,6 +8497,8 @@ groups:
   - ref: defenseclaw.health.inspection.cmid_last_success_at
     requirement_level: recommended
   - ref: defenseclaw.health.inspection.fail_open_since_last
+    requirement_level: recommended
+  - ref: defenseclaw.health.inspection.attempted_since_last
     requirement_level: recommended
   - ref: defenseclaw.health.cloud_delivery.state
     requirement_level: recommended

@@ -347,13 +347,14 @@ def test_first_run_choice_replaces_the_connectors_own_saved_mode(saved, choice) 
 
 # Owner decision 2026-10-23, written out on its own so the table below checks
 # the real writers and the real resolver against the rule, not against code.
+# Secure Client hooks never fail closed, so a saved mode does not apply there.
 def _rule(tier: str, install: str, saved: str) -> str:
+    if install == "secure_client":
+        return "open"
     if saved in ("open", "closed"):
         return saved
     if install == "managed":
         return "closed"
-    if install == "secure_client":
-        return "open"
     return TIERS[tier]
 
 

@@ -89,6 +89,10 @@ const (
 	sessionStartPendingReason = "DefenseClaw has not finished checking this agent session's start, so it blocks this call. Try again in a moment; if this repeats, restart the agent."
 	// sessionStartUnfinishedReason is a start that ended without a verdict.
 	sessionStartUnfinishedReason = "the session start check did not finish"
+	// sessionStartVerdictNoReason is a start policy block without a reason.
+	// It differs from sessionStartUnfinishedReason so the block is never
+	// read as an incomplete check.
+	sessionStartVerdictNoReason = "a start policy verdict"
 )
 
 // sessionStartGateMaxWait bounds how long a call waits for its session's
@@ -529,6 +533,12 @@ func registrationRepairStep(err error) string {
 // It cannot judge a start payload it never received.
 func (a *APIServer) sessionStartCheck(connectorName string) func(context.Context) (bool, string) {
 	return func(ctx context.Context) (bool, string) {
+		if a.secureClientHookChecksFailOpen(ctx) {
+			// The Guardian owns Secure Client registrations, and Secure
+			// Client never fails closed: a failed registration check never
+			// blocks the session.
+			return false, ""
+		}
 		if refusal := a.codexStartRegistrationRefusal(ctx, connectorName); refusal != "" {
 			return true, refusal
 		}
@@ -555,7 +565,7 @@ func sessionStartBlockedReason(reason string) string {
 		reason = reason[:400]
 	}
 	if reason == "" {
-		reason = sessionStartUnfinishedReason
+		reason = sessionStartVerdictNoReason
 	}
 	return sessionStartBlockedPrefix + reason + sessionStartBlockedSuffix
 }
@@ -580,7 +590,7 @@ func trustedSessionStartGateReason(reason string) bool {
 	if inner, ok = strings.CutSuffix(inner, sessionStartBlockedSuffix); !ok {
 		return false
 	}
-	return inner == sessionStartUnfinishedReason || trustedRefusalReason(inner)
+	return inner == sessionStartUnfinishedReason || inner == sessionStartVerdictNoReason || trustedRefusalReason(inner)
 }
 
 // trustedCodexStartRegistrationRefusal reports the two refusals
@@ -592,10 +602,28 @@ func trustedCodexStartRegistrationRefusal(reason string) bool {
 }
 
 // sessionStartVerdictBlocks reports a start verdict that blocks the session:
-// an enforced block, whether or not the agent's start event can stop it.
+// an enforced block, whether or not the agent's start event can stop it. A
+// failed start check that Secure Client let run is no verdict and does not
+// block the session's later calls.
 func sessionStartVerdictBlocks(resp agentHookResponse) bool {
-	return strings.EqualFold(resp.RawAction, guardrailActionBlock) && resp.Mode == "action"
+	return !resp.FailedOpen && strings.EqualFold(resp.RawAction, guardrailActionBlock) && resp.Mode == "action"
 }
+
+// sessionStartCheckIncomplete reports a gate refusal that is no start policy
+// verdict: the start's verdict did not arrive in the call's window, or its
+// check did not finish.
+func sessionStartCheckIncomplete(reason string) bool {
+	return reason == sessionStartPendingReason || reason == sessionStartBlockedReason(sessionStartUnfinishedReason)
+}
+
+const (
+	// sessionStartPendingFinding marks a call refused, or under Secure Client
+	// recorded, while its session start had no verdict.
+	sessionStartPendingFinding = "SESSION-START-PENDING"
+	// secureClientSessionStartIncompleteNote is the note on a Secure Client
+	// call that ran without a session-start verdict.
+	secureClientSessionStartIncompleteNote = "DefenseClaw had no verdict for this agent session's start; the call was checked on its own and recorded for review."
+)
 
 // sessionStartGateRefusal answers a call the gate refuses, in the
 // connector's verdict shape and mode.
@@ -609,7 +637,7 @@ func (a *APIServer) sessionStartGateRefusal(
 ) agentHookResponse {
 	finding := "SESSION-START-BLOCKED"
 	if reason == sessionStartPendingReason {
-		finding = "SESSION-START-PENDING"
+		finding = sessionStartPendingFinding
 	}
 	mode := sandboxHookMode(ctx, connectorName, a.agentHookMode(ctx, connectorName))
 	action, wouldBlock := mapHookActionForProfile("block", mode, req.HookEventName, profile.Capabilities, profile, payload)

@@ -46,8 +46,9 @@ func TestNativeHookFailModeWithoutAnExplicitOpenIsClosed(t *testing.T) {
 	}
 }
 
-// A managed hook ignores an explicit open; Secure Client's hook command is
-// unchanged (its native runtime is closed).
+// A standalone managed hook ignores an explicit open on its command line. A
+// Secure Client hook never fails closed, so it is open whatever its runtime
+// records.
 func TestManagedNativeHookIgnoresAnOpenFailMode(t *testing.T) {
 	for _, secureClient := range []bool{false, true} {
 		home := t.TempDir()
@@ -58,8 +59,12 @@ func TestManagedNativeHookIgnoresAnOpenFailMode(t *testing.T) {
 		SecureClientHost = func() bool { return secureClient }
 		opts := BuildHookOptionsForRuntime("codex", "PreToolUse", "", "open", true)
 		SecureClientHost = previous
-		if opts.FailMode != "closed" || !opts.ManagedEnterprise {
-			t.Fatalf("secure client %v: managed hook fail mode = %q (managed %v), want closed", secureClient, opts.FailMode, opts.ManagedEnterprise)
+		want := "closed"
+		if secureClient {
+			want = "open"
+		}
+		if opts.FailMode != want || !opts.ManagedEnterprise {
+			t.Fatalf("secure client %v: managed hook fail mode = %q (managed %v), want %s", secureClient, opts.FailMode, opts.ManagedEnterprise, want)
 		}
 	}
 }

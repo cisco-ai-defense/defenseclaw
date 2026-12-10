@@ -64,10 +64,9 @@ func TestManagedHookFailModeIsTheRenderedValue(t *testing.T) {
 	}
 }
 
-// Under Secure Client (#1163) an unset hook fail mode resolves open for every
-// connector, Codex and Claude Code included, an explicit closed stays closed
-// except for an agent that cannot fail closed (Hermes, Copilot: status must
-// not say closed, GAP-0001), and an explicit open stays open.
+// Under Secure Client hooks never fail closed: every connector resolves open,
+// Codex and Claude Code included, whether its fail mode is unset, an explicit
+// closed or an explicit open.
 func TestSecureClientManagedHookFailModeFollowsTheConfig(t *testing.T) {
 	useSecureClientHookDelivery(t)
 	cfg := managedConfigForProfile(t, managed.ProfileSecureClient)
@@ -79,12 +78,12 @@ func TestSecureClientManagedHookFailModeFollowsTheConfig(t *testing.T) {
 		"claudecode": closed, "hermes": closed, "copilot": closed, "amp": {HookFailMode: "open"},
 	}
 	want := map[string]string{
-		"codex":      "open",   // unset
-		"opencode":   "open",   // unset
-		"claudecode": "closed", // explicit closed is kept
-		"hermes":     "open",   // explicit closed, but the agent cannot fail closed
-		"copilot":    "open",   // explicit closed, but the agent cannot fail closed
-		"amp":        "open",   // explicit open
+		"codex":      "open", // unset
+		"opencode":   "open", // unset
+		"claudecode": "open", // explicit closed is not honored
+		"hermes":     "open", // explicit closed, but the agent cannot fail closed
+		"copilot":    "open", // explicit closed, but the agent cannot fail closed
+		"amp":        "open", // explicit open
 	}
 	for name, mode := range want {
 		if got := ManagedHookFailMode(cfg, name); got != mode {
