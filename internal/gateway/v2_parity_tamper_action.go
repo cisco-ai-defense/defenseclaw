@@ -401,6 +401,12 @@ func v2ApplyActionCommandDecisionParity(
 	}
 	if decision == hookpaths.ProtectedTargetDecision {
 		readsOnly := !request.ProtectedHomeHook && hookpaths.ActionMentionsNoWriteRole(command, cwd, home, request.Input.DialectHint, globFacts)
+		if readsOnly && !request.windowsShellDialect &&
+			request.Input.DialectHint != actionfacts.DialectCMD &&
+			request.Input.DialectHint != actionfacts.DialectPowerShell &&
+			v2HasPOSIXNulRedirect(command) {
+			readsOnly = false
+		}
 		noKnownWrite := !readsOnly && hookpaths.ActionMentionsNoKnownWrite(command, cwd, home, request.Input.DialectHint, globFacts)
 		switch {
 		case readsOnly:
@@ -1197,6 +1203,36 @@ func v2ShellInvokesFileFedApplyPatch(cmd string) bool {
 		for _, arg := range call.Args {
 			w := strings.TrimSpace(arg.Lit())
 			if w == "apply_patch" || strings.HasSuffix(w, "/apply_patch") {
+				found = true
+				return false
+			}
+		}
+		return true
+	})
+	return found
+}
+
+func v2HasPOSIXNulRedirect(cmd string) bool {
+	low := strings.ToLower(cmd)
+	if !strings.Contains(low, "nul") || !strings.Contains(low, ">") {
+		return false
+	}
+	f, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(cmd), "")
+	if err != nil {
+		return false
+	}
+	found := false
+	syntax.Walk(f, func(n syntax.Node) bool {
+		if found {
+			return false
+		}
+		r, ok := n.(*syntax.Redirect)
+		if !ok || r.Word == nil {
+			return true
+		}
+		switch r.Op {
+		case syntax.RdrOut, syntax.AppOut, syntax.RdrAll, syntax.AppAll, syntax.RdrInOut, syntax.ClbOut:
+			if strings.EqualFold(strings.TrimSpace(r.Word.Lit()), "nul") {
 				found = true
 				return false
 			}

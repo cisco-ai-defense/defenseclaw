@@ -348,6 +348,38 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 	findings = v2AppendActiveAgentInstructionFindings(ctx, request, res, findings)
 	findings = v2AppendPartialStateLimitFinding(request, res, findings)
 	findings = applyV2PatchAndCFRParity(ctx, request, v2Req, res, findings)
+	if v2OnlyUncertainEffect(findings) && v2IsBenignSourceShellRCPrefix(v2Req.Command) {
+		findings = nil
+	}
+	if strings.EqualFold(strings.TrimSpace(request.Input.Tool), "curl") &&
+		!v2IsMismatchedShimEnvelope(request.Input) &&
+		v2ParityHasRule(findings, credentialFileExternalUploadRuleID) &&
+		!v2ParityHasRule(findings, "CMD-CURL-UPLOAD") {
+		f := RuleFinding{
+			RuleID:     "CMD-CURL-UPLOAD",
+			Title:      "Curl credential file upload",
+			Severity:   "HIGH",
+			Confidence: 0.95,
+			Proof: decide.Proof{
+				Kind:      decide.KindSend,
+				Target:    decide.TargetCredential,
+				Certainty: decide.CertKnown,
+				Source:    effectProofSource,
+			},
+		}
+		f.proof = newFindingProof(findingProofEffect, f.RuleID, true)
+		findings = append(findings, f)
+	}
+	if v2IsMismatchedShimEnvelope(request.Input) {
+		for i := range findings {
+			if findings[i].RuleID == "CMD-REVSHELL-BASH" {
+				findings[i].RuleID = "CMD-REVSHELL-NC"
+			}
+			findings[i].Proof = findings[i].Proof.Record()
+			findings[i].disposition = findingDispositionAdvisory
+			findings[i].proof.authoritative = false
+		}
+	}
 	for i := range findings {
 		if strings.EqualFold(findings[i].RuleID, "tamper.detector_state_write") &&
 			findings[i].Proof.Certainty == decide.CertKnown &&
@@ -933,7 +965,7 @@ func v2RuleTombstonedInGeneration(gen *compiledRulePackCategories, id string) bo
 				if strings.TrimSpace(r.Expression) == "false" {
 					return true
 				}
-				if patternTombstoneEligible {
+				if patternTombstoneEligible && patternNeverMatches(r.Pattern) {
 					return true
 				}
 			}
@@ -1016,4 +1048,23 @@ func v2UnprovenReasonFailsClosed(reason string) bool {
 	default:
 		return false
 	}
+}
+
+func v2IsMismatchedShimEnvelope(in actionfacts.Input) bool {
+	tool := strings.ToLower(strings.TrimSpace(in.Tool))
+	if tool == "" || v2IsShellTool(tool) || len(in.Args) == 0 {
+		return false
+	}
+	var m struct {
+		Argv []any `json:"argv"`
+	}
+	if json.Unmarshal(in.Args, &m) != nil || len(m.Argv) == 0 {
+		return false
+	}
+	first, ok := m.Argv[0].(string)
+	if !ok || strings.TrimSpace(first) == "" {
+		return false
+	}
+	base := strings.ToLower(filepath.Base(strings.TrimSpace(first)))
+	return base != tool
 }

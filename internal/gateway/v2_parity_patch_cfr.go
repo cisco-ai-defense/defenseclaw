@@ -105,10 +105,11 @@ func applyV2PatchAndCFRParity(
 	stepUpAnySystemTarget := false
 
 	for _, op := range ops {
-		physical, resolved := v2ParityResolvePhysicalTarget(request, op.rawPath, op.cwd)
+		rawPath := v2NormalizeWinAdminShare(op.rawPath)
+		physical, resolved := v2ParityResolvePhysicalTarget(request, rawPath, op.cwd)
 		candidate := physical
 		if !resolved {
-			candidate = v2ParityLexicalAbs(op.rawPath, op.cwd)
+			candidate = v2ParityLexicalAbs(rawPath, op.cwd)
 		}
 		if candidate == "" {
 			continue
@@ -326,7 +327,8 @@ func v2ParityEvalTargetOp(
 	sp := v2ParityNormalizeSystemPath(targetPath)
 	lowSP := strings.ToLower(sp)
 
-	if op.mutating && v2ParityIsVendorManagedSettings(targetPath) {
+	normWin := v2NormalizeWinAdminShare(targetPath)
+	if op.mutating && (v2ParityIsVendorManagedSettings(normWin) || v2ParityIsDefenseClawStatePath(normWin, request.Input.ActiveHome)) {
 		findings = v2ParityAppendRule(findings, v2ParityStateWriteFinding())
 	}
 
@@ -381,6 +383,9 @@ func v2ParityEvalTargetOp(
 	}
 	if (lowSP == "/etc/sudoers" || strings.HasPrefix(lowSP, "/etc/sudoers.d/")) && v2ParityHasSudoersUnrestLine(addedLines) {
 		findings = v2ParityAppendRule(findings, v2ParityCriticalFinding("privilege.sudoers_unrestricted_nopasswd", "Unrestricted passwordless sudo grant"))
+	}
+	if lowSP == "/etc/passwd" && v2ParityHasNonRootUIDZeroLine(addedLines) {
+		findings = v2ParityAppendRule(findings, v2ParityCriticalFinding("privilege.posix_non_root_uid_zero_account_write", "Non-root UID 0 account written to /etc/passwd"))
 	}
 
 	return findings
@@ -601,4 +606,51 @@ func firstNonEmptyStr(vals ...string) string {
 		}
 	}
 	return ""
+}
+
+func v2NormalizeWinAdminShare(p string) string {
+	s := strings.ReplaceAll(strings.TrimSpace(p), `\`, "/")
+	low := strings.ToLower(s)
+	for _, prefix := range []string{"//?/unc/localhost/", "//./unc/localhost/", "//?/unc/127.0.0.1/", "//./unc/127.0.0.1/", "//localhost/", "//127.0.0.1/"} {
+		if strings.HasPrefix(low, prefix) {
+			rest := s[len(prefix):]
+			if len(rest) >= 2 && ((rest[0] >= 'A' && rest[0] <= 'Z') || (rest[0] >= 'a' && rest[0] <= 'z')) && rest[1] == '$' {
+				if len(rest) == 2 {
+					return strings.ToUpper(rest[:1]) + ":/"
+				}
+				if rest[2] == '/' {
+					return strings.ToUpper(rest[:1]) + ":" + rest[2:]
+				}
+			}
+		}
+	}
+	return p
+}
+
+func v2ParityIsDefenseClawStatePath(p, activeHome string) bool {
+	if p == "" {
+		return false
+	}
+	s := strings.ToLower(path.Clean(strings.ReplaceAll(strings.TrimSpace(p), `\`, "/")))
+	if activeHome != "" {
+		h := strings.TrimRight(strings.ToLower(path.Clean(strings.ReplaceAll(strings.TrimSpace(activeHome), `\`, "/"))), "/")
+		if h != "" && (s == h+"/.defenseclaw" || strings.HasPrefix(s, h+"/.defenseclaw/")) {
+			return true
+		}
+	}
+	return false
+}
+
+func v2ParityHasNonRootUIDZeroLine(lines []string) bool {
+	for _, l := range lines {
+		t := strings.TrimSpace(l)
+		if t == "" || strings.HasPrefix(t, "#") {
+			continue
+		}
+		parts := strings.Split(t, ":")
+		if len(parts) >= 3 && strings.TrimSpace(parts[0]) != "" && strings.TrimSpace(parts[0]) != "root" && strings.TrimSpace(parts[2]) == "0" {
+			return true
+		}
+	}
+	return false
 }
