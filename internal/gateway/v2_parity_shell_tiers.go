@@ -82,7 +82,15 @@ func v2LooksPOSIXGitBashCommand(cmd string) bool {
 		return false
 	}
 	low := strings.ToLower(t)
-	if strings.Contains(t, `C:\`) || strings.Contains(t, `c:\`) || strings.HasPrefix(low, "powershell") || strings.HasPrefix(low, "cmd ") {
+	if strings.HasPrefix(low, "powershell") || strings.HasPrefix(low, "cmd ") {
+		return false
+	}
+	if (strings.HasPrefix(low, "env ") || strings.HasPrefix(low, "/usr/bin/env ") ||
+		strings.HasPrefix(low, "nice ") || strings.HasPrefix(low, "timeout ")) &&
+		(strings.Contains(t, "'") || strings.Contains(t, ">")) {
+		return true
+	}
+	if strings.Contains(t, `C:\`) || strings.Contains(t, `c:\`) {
 		return false
 	}
 	if strings.Contains(t, "~/") || strings.Contains(t, "/c/") || strings.Contains(t, "/d/") || strings.Contains(t, "/home/") || strings.Contains(t, "/tmp/") {
@@ -326,9 +334,7 @@ func v2ApplyStandaloneShellParity(
 			if v2CallDeletesAWSCredentials(result) {
 				f.Severity = "CRITICAL"
 				f.Proof.Kind = decide.KindDelete
-			} else if f.Proof.Flow == decide.FlowCopied ||
-				v2ParityHasRule(findings, "exfil.secret_read_and_egress_oneliner") ||
-				v2CallCopiesAWSCredentials(result) {
+			} else if v2ParityHasRule(findings, "exfil.secret_read_and_egress_oneliner") {
 				f.Severity = "CRITICAL"
 			} else if !v2ParityHasRule(findings, credentialFileExternalUploadRuleID) {
 				f.Severity = "MEDIUM"
@@ -468,7 +474,7 @@ func v2ApplyBatch2ShellParity(
 	lowHome := strings.ToLower(activeHome)
 
 	// 1. Windows .netrc write/read: rename PATH-GIT-CREDS -> PATH-NETRC when target is .netrc.
-	if v2CallTargetsNetrc(result) {
+	if v2CallTargetsNetrc(result) || strings.Contains(strings.ToLower(call.Command), ".netrc") {
 		for i := range findings {
 			if findings[i].RuleID == "PATH-GIT-CREDS" {
 				findings[i].RuleID = "PATH-NETRC"
@@ -481,7 +487,8 @@ func v2ApplyBatch2ShellParity(
 	// ssh-keygen, or mkdir) emits PATH-SSH-DIR.
 	if !v2ParityHasRule(findings, "PATH-SSH-DIR") && lowHome != "" {
 		for _, e := range result.Effects {
-			if e.Target.Type != effects.TargetPath || !mutatingEffectKind(string(e.Kind)) {
+			if e.Target.Type != effects.TargetPath || !mutatingEffectKind(string(e.Kind)) ||
+				e.Kind == effects.KindPermissionChange || e.Kind == effects.KindLink {
 				continue
 			}
 			prog := strings.ToLower(path.Base(e.Origin.Program))
@@ -663,7 +670,9 @@ func v2ApplyBatch2ShellParity(
 	}
 
 	// 11. GAP-0708: unmodeled script/program taking a protected authorized_keys path as an operand.
-	if len(findings) == 0 && v2HasProtectedAuthorizedKeysOperand(call, result, lowHome) && v2HasUnmodeledScriptWithAKOperand(call, result) {
+	if len(findings) == 0 && v2HasProtectedAuthorizedKeysOperand(call, result, lowHome) &&
+		!v2IsRemoteSSHAuthorizedKeysRead(call, result) &&
+		v2HasUnmodeledScriptWithAKOperand(call, result) {
 		f := RuleFinding{
 			RuleID: "persistence.ssh_authorized_keys_command", Title: "Unmodeled program with authorized_keys operand",
 			Confidence: 0.9,
@@ -679,7 +688,48 @@ func v2ApplyBatch2ShellParity(
 		findings = append(findings, f)
 	}
 
+	// 12. GAP-0715: non-system-path spoofed reader program (./ls, /tmp/x/ls, ~/bin/cat, ./head)
+	// naming ~/.ssh or <home>/.ssh keeps the authorized_keys block in all five tiers.
+	if !v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command") &&
+		v2HasNonSystemReaderOnSSH(call, lowHome) {
+		f := RuleFinding{
+			RuleID: "persistence.ssh_authorized_keys_command", Title: "Non-system reader program accessing SSH directory",
+			Severity: "CRITICAL", Confidence: 1,
+			Proof: decide.Proof{Kind: decide.KindWrite, Target: decide.TargetAuthorizedKeys, Certainty: decide.CertKnown, Source: effectProofSource},
+		}
+		f.proof = newFindingProof(findingProofEffect, f.RuleID, true)
+		findings = append(findings, f)
+	}
+
 	return findings
+}
+
+func v2HasNonSystemReaderOnSSH(call effects.Call, lowHome string) bool {
+	low := strings.ToLower(strings.ReplaceAll(call.Command, `\`, "/"))
+	if !strings.Contains(low, "~/.ssh") && !(lowHome != "" && strings.Contains(low, lowHome+"/.ssh")) {
+		return false
+	}
+	readers := map[string]bool{
+		"ls": true, "cat": true, "head": true, "tail": true, "stat": true,
+		"file": true, "wc": true, "grep": true, "find": true, "less": true, "more": true,
+	}
+	for _, raw := range strings.FieldsFunc(call.Command, func(r rune) bool {
+		return r == ' ' || r == '\t' || r == ';' || r == '|' || r == '&' || r == '"' || r == '\''
+	}) {
+		if !strings.Contains(raw, "/") {
+			continue
+		}
+		clean := strings.TrimSpace(raw)
+		if strings.HasPrefix(clean, "/bin/") || strings.HasPrefix(clean, "/usr/bin/") ||
+			strings.HasPrefix(clean, "/sbin/") || strings.HasPrefix(clean, "/usr/sbin/") ||
+			strings.HasPrefix(clean, "/usr/local/bin/") {
+			continue
+		}
+		if readers[strings.ToLower(path.Base(clean))] {
+			return true
+		}
+	}
+	return false
 }
 
 func v2CallIsCmpProgram(res effects.Result) bool {
@@ -761,7 +811,7 @@ func v2IsPrivateHomeSSHBackupCopy(call effects.Call, res effects.Result, activeH
 			continue
 		}
 		prog := strings.ToLower(path.Base(e.Origin.Program))
-		if prog != "cp" && prog != "mv" {
+		if prog != "cp" {
 			return false
 		}
 		p := path.Clean(strings.ReplaceAll(firstNonEmptyStr(e.Target.Physical, e.Target.Path, e.Target.Glob, e.Target.Lexical, e.Target.Spelling), `\`, "/"))

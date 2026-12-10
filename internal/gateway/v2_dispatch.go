@@ -253,6 +253,7 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 		len(cmdText) <= 32768 &&
 		v2ShouldConsultHookpathsWriteDecision(cmdText) &&
 		!v2HasAdvisoryUnmodeledAKFinding(findings, cmdText) &&
+		!(strings.HasPrefix(strings.TrimSpace(cmdText), "cmp ") && v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command")) &&
 		!(v2Req.ActiveHome != "" && !request.ManagedInstall && !request.StrictPolicy && v2IsPrivateHomeSSHBackupCopy(effects.Call{Command: cmdText}, res.ExtractResult, strings.TrimRight(strings.ReplaceAll(v2Req.ActiveHome, `\`, "/"), "/"))) {
 		var dec string
 		if request.SkipLocalFilesystemResolution {
