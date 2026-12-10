@@ -512,6 +512,18 @@ func (p *GuardrailProxy) SetAIDOnly(failClosed bool) {
 	g.SetAIDFailClosed(failClosed)
 }
 
+// inspectsMessagesOnly reports whether the inspector decides on the request
+// messages alone and ignores the content argument (managed_enterprise or
+// aid_only: the AID-only lane). Re-inspecting different content with the
+// same messages then sends AI Defense an identical request.
+func (p *GuardrailProxy) inspectsMessagesOnly() bool {
+	if p == nil {
+		return false
+	}
+	g, ok := p.inspector.(*GuardrailInspector)
+	return ok && g.managedMode
+}
+
 // HasCiscoClient reports whether the proxy's inspector has a wired Cisco AI
 // Defense client. Used to detect misconfigured aid_only installations where
 // the cisco_ai_defense config block is incomplete.
@@ -1131,7 +1143,10 @@ func (p *GuardrailProxy) handlePassthrough(w http.ResponseWriter, r *http.Reques
 		// any client can forge, so we additionally inspect the RAW user text
 		// when the strip actually changed the content. Either path can
 		// trigger a block; we keep the stricter verdict.
-		if inspectionText != userText {
+		// Skipped when the inspector decides on the messages alone (managed
+		// or aid_only): both calls would send AI Defense the identical
+		// messages, doubling AID calls and the fail-closed latency.
+		if inspectionText != userText && !p.inspectsMessagesOnly() {
 			rawVerdict := p.inspector.Inspect(r.Context(), "prompt", userText, partial.Messages, label, mode)
 			verdict = mergePromptVerdicts(verdict, rawVerdict)
 		}
@@ -2729,7 +2744,10 @@ func (p *GuardrailProxy) handleChatCompletion(w http.ResponseWriter, r *http.Req
 		// any client can forge, so we additionally inspect the RAW user text
 		// when the strip actually changed the content. Either path can
 		// trigger a block; we keep the stricter verdict.
-		if inspectionText != userText {
+		// Skipped when the inspector decides on the messages alone (managed
+		// or aid_only): both calls would send AI Defense the identical
+		// messages, doubling AID calls and the fail-closed latency.
+		if inspectionText != userText && !p.inspectsMessagesOnly() {
 			rawVerdict := p.inspector.Inspect(r.Context(), "prompt", userText, req.Messages, req.Model, mode)
 			verdict = mergePromptVerdicts(verdict, rawVerdict)
 		}
