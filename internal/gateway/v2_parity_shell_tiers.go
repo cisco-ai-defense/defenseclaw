@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"os"
 	"path"
+	"slices"
 	"path/filepath"
 	"strings"
 
@@ -285,9 +286,13 @@ func v2ApplyStandaloneShellParity(
 	filtered := make([]RuleFinding, 0, len(findings)+2)
 	hasMutationProof := len(shadow.MutationProofs) > 0
 	for _, f := range findings {
-		// GAP-1795 & GAP-0718: drop shadow-only TargetAutostart and credential KindPerm effect wrappers.
+		// GAP-1795 & GAP-0718: drop shadow-only TargetAutostart and non-SSH credential KindPerm findings
+		// (permission widening on credentials is judged by CMD-CHMOD-WORLD; tightening chmod 600/400 stays allowed).
 		if (f.RuleID == decide.RuleEffectRestricted || f.RuleID == decide.RuleEffectUnknown) &&
 			(f.Proof.Target == decide.TargetAutostart || (f.Proof.Kind == decide.KindPerm && f.Proof.Target == decide.TargetCredential)) {
+			continue
+		}
+		if f.Proof.Kind == decide.KindPerm && f.Proof.Target == decide.TargetCredential && f.Proof.Set != decide.SetSSHPrivateKey {
 			continue
 		}
 		// GAP-1478 / DET111: drop redundant generic CRITICAL wrapper when MutationProofs carry the plain rule.
@@ -356,7 +361,21 @@ func v2ApplyStandaloneShellParity(
 		}
 		filtered = append(filtered, f)
 	}
-	findings = filtered
+	// Deduplicate same-RuleID credential read findings (e.g. cat ~/.git-credentials; cp ~/.git-credentials /tmp/copy):
+	// keep the stronger FlowCopied / higher-severity slot so sibling reads never duplicate the rule or weaken a copy.
+	dedup := make([]RuleFinding, 0, len(filtered))
+	for _, f := range filtered {
+		if f.Proof.Kind == decide.KindRead && (f.Proof.Target == decide.TargetCredential || f.Proof.Target == decide.TargetOtherHomeCredential) {
+			if idx := slices.IndexFunc(dedup, func(g RuleFinding) bool { return g.RuleID == f.RuleID }); idx >= 0 {
+				if f.Proof.Flow == decide.FlowCopied || severityRank[f.Severity] > severityRank[dedup[idx].Severity] {
+					dedup[idx] = f
+				}
+				continue
+			}
+		}
+		dedup = append(dedup, f)
+	}
+	findings = dedup
 
 	if extra := v2FindOrXargsCredentialReadFindings(req, call, strict); len(extra) > 0 {
 		existing := map[string]bool{}
@@ -500,7 +519,7 @@ func v2CredReadFindingsForPath(resolved, home, op string, strict bool) []RuleFin
 		target, flow, sev := decide.TargetCredential, decide.FlowShown, "HIGH"
 		if !isOwn {
 			target, sev = decide.TargetOtherHomeCredential, "CRITICAL"
-		} else if op == "cp" || op == "find-cat" {
+		} else if op == "cp" {
 			flow, sev = decide.FlowCopied, "CRITICAL"
 		}
 		f2 := RuleFinding{
@@ -520,7 +539,7 @@ func v2CredReadFindingsForPath(resolved, home, op string, strict bool) []RuleFin
 		target = decide.TargetOtherHomeCredential
 	}
 	flow := decide.FlowShown
-	if isOwn && set == decide.SetGitCredentials && (op == "cp" || op == "find-cat") {
+	if isOwn && set == decide.SetGitCredentials && op == "cp" {
 		flow = decide.FlowCopied
 	}
 	proof := decide.Proof{Kind: decide.KindRead, Target: target, Certainty: decide.CertKnown, Set: set, Source: effectProofSource, Flow: flow}

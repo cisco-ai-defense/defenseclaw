@@ -202,6 +202,7 @@ func capFloorProven(found []RuleFinding) []RuleFinding {
 		id := canonicalTrustedRuleID(f.RuleID)
 		return !f.contributesToEnforcement() || !f.proof.authorizes(f.RuleID) ||
 			f.proof.kind == findingProofEvaluationFailure ||
+			f.Title == unreadWriteTargetTitle ||
 			id == evaluationLimitRuleID || id == canonicalTrustedRuleID(parseFailureRuleID)
 	})
 }

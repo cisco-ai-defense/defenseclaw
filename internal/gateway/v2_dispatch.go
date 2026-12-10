@@ -92,7 +92,7 @@ func v2RequestFromTrustedAction(request trustedActionRequest) V2EvalRequest {
 			}
 		}
 		if request.ProtectedHomeHook && !(actionfacts.ApplyPatchTool(in.Tool) && request.ResolvedWriteTargets == nil) {
-			resolver = v2NewProtectedHomeResolver(request.ResolvedWriteTargets, effectiveCWD)
+			resolver = v2NewProtectedHomeResolverForRequest(request, effectiveCWD)
 		} else if len(request.ResolvedWriteTargets) > 0 {
 			clientRes := fsres.NewClient(request.ResolvedWriteTargets, effectiveCWD)
 			resolver = fsres.NewMemo(&v2ClientThenOSResolver{client: clientRes, osRes: baseOS})
@@ -100,7 +100,7 @@ func v2RequestFromTrustedAction(request trustedActionRequest) V2EvalRequest {
 			resolver = fsres.NewMemo(baseOS)
 		}
 	} else if sameHostOS && request.ProtectedHomeHook && !(actionfacts.ApplyPatchTool(in.Tool) && request.ResolvedWriteTargets == nil) {
-		resolver = v2NewProtectedHomeResolver(request.ResolvedWriteTargets, effectiveCWD)
+		resolver = v2NewProtectedHomeResolverForRequest(request, effectiveCWD)
 	}
 	skipLocalFS := request.SkipLocalFilesystemResolution
 	if request.sandboxGuest && request.SandboxGuestCWD != "" {
@@ -224,6 +224,25 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 		}
 	}
 	findings = v2ApplyShellTierParity(ctx, request, v2Req, res, findings)
+	// GAP-0146 / GAP-0943: when a managed hook client filled its bounded write-target
+	// map (BudgetKey == "1") without finding any protected target (ActionDecisionKey !=
+	// ProtectedTargetDecision) and the command does not explicitly name authorized_keys,
+	// an unknown-tier authorized_keys hold from omitted map entries is judged by the
+	// evaluation budget (ACTION-COMPOUND-LIMIT), never named as persistence.ssh_authorized_keys_command.
+	if request.ProtectedHomeHook &&
+		request.ResolvedWriteTargets[hookpaths.BudgetKey] == "1" &&
+		request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] != hookpaths.ProtectedTargetDecision &&
+		!v2ClientTargetsReachAuthorizedKeys(request.ResolvedWriteTargets, request.Input.ActiveHome) &&
+		res.Shadow.Tier == string(effectTierUnknown) {
+		cmdText, _ := trustedBashCommandInput(request.Input)
+		if !v2CommandExplicitlyTargetsAuthorizedKeys(cmdText, request.Input.ActiveHome) {
+			before := len(findings)
+			findings = v2DropUnresolvedAuthorizedKeysFindings(findings)
+			if len(findings) < before {
+				findings = withBoundedTruncation(findings, bounded.Of(bounded.Items), request)
+			}
+		}
+	}
 	// Unverifiable connector write projection (Hermes/Kiro unverified patch/write args):
 	// projected onto apply_patch with empty {} args so unknown targets fail closed.
 	if actionfacts.ApplyPatchTool(request.Input.Tool) && request.Input.Command == "" &&
@@ -657,18 +676,17 @@ func v2ProtectedHomeHasUnverifiedWrite(request trustedActionRequest, res effects
 	if request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] == hookpaths.ProtectedTargetDecision {
 		return true
 	}
+	if request.capFloorDepth > 0 {
+		return false
+	}
 	// When the hook client gave a valid CWD, checked the entire long operand list
-	// via commandDecision() (hookpaths.go:2400) and cleared it (no ProtectedTargetDecision),
-	// and TruncatedKey was set only because ActionFacts hit its argv/fact bound on a
-	// non-redirect operand list (e.g. touch f0..f600, cp f0..f1023 dst), do not block as
+	// via commandDecision() (hookpaths.go:2400) and cleared it (no ProtectedTargetDecision)
+	// on a non-redirect operand list (e.g. touch f0..f600, cp f0..f1023 dst), do not block as
 	// an unverified write.
 	if filepath.IsAbs(request.ResolvedWriteTargets[hookpaths.CWDKey]) &&
-		request.ResolvedWriteTargets[hookpaths.TruncatedKey] == "1" &&
-		request.ResolvedWriteTargets[hookpaths.BudgetKey] != "1" {
+		request.ResolvedWriteTargets[hookpaths.TruncatedKey] == "1" {
 		if cmd, ok := trustedBashCommandInput(request.Input); ok && !strings.Contains(cmd, ">") {
-			if af := actionfacts.Analyze(request.Input); af.Parse.Status == actionfacts.StatusLimitExceeded {
-				return false
-			}
+			return false
 		}
 	}
 	strict := request.StrictPolicy || request.PolicyTier == decide.TierStrict

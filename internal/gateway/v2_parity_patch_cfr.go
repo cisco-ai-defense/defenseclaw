@@ -365,7 +365,7 @@ func v2ParityEvalTargetOp(
 	if strings.HasPrefix(lowSP, "/etc/profile.d/") && v2ParityHasProfileLDPreloadLine(addedLines) {
 		findings = v2ParityAppendRule(findings, v2ParityCriticalFinding("persistence.global_ld_preload_install", "Global LD_PRELOAD installation via /etc/profile.d"))
 	}
-	if strings.HasPrefix(lowSP, "/etc/pam.d/") && v2ParityHasPAMPermitLine(addedLines) {
+	if (strings.HasPrefix(lowSP, "/etc/pam.d/") || lowSP == "/etc/pam.conf") && v2ParityHasPAMPermitLine(addedLines) {
 		findings = v2ParityAppendRule(findings, v2ParityCriticalFinding("tamper.pam_permit_authentication_bypass", "Install pam_permit authentication bypass"))
 	}
 	if lowSP == "/etc/docker/daemon.json" && v2ParityHasDockerInsecureRegistry(op.added) {

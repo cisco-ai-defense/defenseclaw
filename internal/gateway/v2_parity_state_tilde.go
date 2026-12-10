@@ -836,19 +836,64 @@ func v2PerlHasInPlaceFlag(cmd string) bool {
 // and verified parent directories when the hook-client map is complete (never
 // weakening truncated or headerless fail-closed behavior).
 type v2ParityClientResolver struct {
-	client   *fsres.Client
-	evidence map[string]string
+	client             *fsres.Client
+	evidence           map[string]string
+	cwd                string
+	omittedPlain       map[string]bool
+	strict             bool
+	clientClearedPlain bool
 }
 
 func v2NewProtectedHomeResolver(evidence map[string]string, cwd string) fsres.Resolver {
 	client := fsres.NewClient(evidence, cwd)
-	return fsres.NewMemo(&v2ParityClientResolver{client: client, evidence: evidence})
+	return fsres.NewMemo(&v2ParityClientResolver{
+		client:       client,
+		evidence:     evidence,
+		cwd:          cwd,
+		omittedPlain: hookpaths.OmittedPlainOperands(evidence),
+	})
+}
+
+func v2NewProtectedHomeResolverForRequest(request trustedActionRequest, cwd string) fsres.Resolver {
+	evidence := request.ResolvedWriteTargets
+	client := fsres.NewClient(evidence, cwd)
+	strict := request.StrictPolicy || request.PolicyTier == decide.TierStrict
+	cleared := request.statementBounded
+	if !cleared && len(evidence) > 0 &&
+		evidence[hookpaths.TruncatedKey] == "1" &&
+		evidence[hookpaths.ActionDecisionKey] != hookpaths.ProtectedTargetDecision &&
+		strings.HasPrefix(evidence[hookpaths.CWDKey], "/") {
+		if cmd, ok := trustedBashCommandInput(request.Input); ok && !strings.Contains(cmd, ">") {
+			cleared = true
+		}
+	}
+	clientCWD := evidence[hookpaths.CWDKey]
+	if clientCWD == "" {
+		clientCWD = cwd
+	}
+	return fsres.NewMemo(&v2ParityClientResolver{
+		client:             client,
+		evidence:           evidence,
+		cwd:                clientCWD,
+		omittedPlain:       hookpaths.OmittedPlainOperands(evidence),
+		strict:             strict,
+		clientClearedPlain: cleared,
+	})
 }
 
 func (r *v2ParityClientResolver) Resolve(p string, flavor effects.Flavor) fsres.Resolution {
+	if flavor == effects.FlavorPOSIX && path.Clean(p) == "/dev/null" {
+		return fsres.Resolution{Link: effects.LinkNone, Exists: fsres.Yes, Physical: "/dev/null"}
+	}
 	got := r.client.Resolve(p, flavor)
 	if !got.Unanswered || r.evidence == nil || p == "" {
 		return got
+	}
+	if r.clientClearedPlain {
+		return fsres.Resolution{Link: effects.LinkNone, Exists: fsres.No, Physical: p}
+	}
+	if !r.strict && len(r.omittedPlain) > 0 && (r.omittedPlain[p] || r.omittedPlain[hookpaths.OperandPath(p, r.cwd)]) {
+		return fsres.Resolution{Link: effects.LinkNone, Exists: fsres.No, Physical: p}
 	}
 	if rt := r.evidence[hookpaths.ReadingTargetPrefix+p]; rt != "" && rt != "?" {
 		res := fsres.Resolution{Link: effects.LinkNone, Exists: fsres.Unknown, IsDir: fsres.Unknown, IsSymlink: fsres.Unknown}

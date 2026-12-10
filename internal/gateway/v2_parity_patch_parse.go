@@ -401,6 +401,7 @@ func v2ParityIsSystemContentTarget(p string) bool {
 	return sp == "/etc/ld.so.preload" ||
 		strings.HasPrefix(sp, "/etc/profile.d/") ||
 		strings.HasPrefix(sp, "/etc/pam.d/") ||
+		sp == "/etc/pam.conf" ||
 		sp == "/etc/docker/daemon.json" ||
 		sp == "/etc/sudoers" ||
 		strings.HasPrefix(sp, "/etc/sudoers.d/")
@@ -481,11 +482,20 @@ func v2ParityHasPAMPermitLine(lines []string) bool {
 		if len(fields) < 3 {
 			continue
 		}
+		start := 0
 		modType := strings.ToLower(strings.TrimPrefix(fields[0], "-"))
 		if modType != "auth" && modType != "account" && modType != "password" && modType != "session" {
-			continue
+			// /etc/pam.conf format: <service> <type> <control> <module-path>
+			if len(fields) < 4 {
+				continue
+			}
+			modType = strings.ToLower(strings.TrimPrefix(fields[1], "-"))
+			if modType != "auth" && modType != "account" && modType != "password" && modType != "session" {
+				continue
+			}
+			start = 1
 		}
-		for _, fld := range fields[2:] {
+		for _, fld := range fields[start+2:] {
 			if strings.EqualFold(path.Base(fld), "pam_permit.so") {
 				return true
 			}

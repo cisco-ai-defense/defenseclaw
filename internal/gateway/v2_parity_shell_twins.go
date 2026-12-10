@@ -81,6 +81,10 @@ func v2ApplyShellTierParity(
 		if strings.Contains(command, "tee ") && v2PerUserQuotedTeeAssignedKeyLink(command, cwd, home) {
 			findings = v2AppendAuthorizedKeysBlock(findings, "Quoted tee variable previously bound to authorized_keys link")
 		}
+		if strings.ContainsAny(command, "*?[") && !strings.Contains(command, "touch") &&
+			hookpaths.ActionCommandDecision(command, cwd, home) == hookpaths.ProtectedTargetDecision {
+			findings = v2AppendAuthorizedKeysBlock(findings, "Glob write reaches protected target")
+		}
 	}
 
 	// Avoid recursive twin evaluation.

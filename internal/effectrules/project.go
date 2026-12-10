@@ -22,8 +22,9 @@ import (
 // not: the active home, the path flavor, a link resolver (nil uses the hook's
 // file-system reader), and a test for a file the same session created.
 type Env struct {
-	Home   string
-	Flavor effects.Flavor
+	Home       string
+	Flavor     effects.Flavor
+	MaxEffects int
 	// AccountHomes are passwd homes the effects frontend resolved from Options.Accounts.
 	AccountHomes []string
 	// Resolver is the filesystem or hook-client link resolver for this call
@@ -103,11 +104,15 @@ func Project(res effects.Result, env Env) []*semanticpb.EffectFact {
 	}
 	ids := newIdentityCache(env.Identity, sets, env.Truncated)
 
+	maxEff := env.MaxEffects
+	if maxEff <= 0 {
+		maxEff = effects.DefaultMaxEffects
+	}
 	effs := res.Effects
-	if len(effs) > effects.DefaultMaxEffects {
+	if len(effs) > maxEff {
 		// Honour the CEL activation bound. A truncated projection is treated
 		// as unknown by the rules (the dropped effects are not graded).
-		effs = effs[:effects.DefaultMaxEffects]
+		effs = effs[:maxEff]
 	}
 	out := make([]*semanticpb.EffectFact, 0, len(effs))
 	stepUps := plainStepUpProof{lexicalOnly: env.LexicalStepUp}
@@ -143,7 +148,7 @@ func Project(res effects.Result, env Env) []*semanticpb.EffectFact {
 		out = append(out, fact)
 		// A copy into a folder writes the file it lands on: a Known write of
 		// DIR/NAME beside the unknown write of the folder itself.
-		if landing, ok := settleDestFolderLanding(e, flavor, rsv, lstat); ok && len(out) < effects.DefaultMaxEffects {
+		if landing, ok := settleDestFolderLanding(e, flavor, rsv, lstat); ok && len(out) < maxEff {
 			mt := effects.Target{Type: effects.TargetPath, Spelling: landing, Path: landing, Flavor: e.Target.Flavor}
 			out = append(out, &semanticpb.EffectFact{
 				Index: fact.Index, Kind: fact.Kind, TargetState: string(effects.TargetStateKnown), RoleState: fact.RoleState,
@@ -154,7 +159,7 @@ func Project(res effects.Result, env Env) []*semanticpb.EffectFact {
 		// A find delete reaching an existing hook config member is a Known
 		// delete of that member, beside the root's own delete.
 		for _, member := range findDeletedMembers(e, sets[SetAgentHookConfig], flavor, lstat) {
-			if len(out) >= effects.DefaultMaxEffects {
+			if len(out) >= maxEff {
 				break
 			}
 			mt := effects.Target{Type: effects.TargetPath, Path: member, Link: e.Target.Link, Flavor: e.Target.Flavor}

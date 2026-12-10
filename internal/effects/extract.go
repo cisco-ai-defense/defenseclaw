@@ -5860,6 +5860,13 @@ func sourcesDestOperands(ps []Word, destDir string, p Program, noTarget bool) []
 		return out
 	}
 	if dirDest {
+		if destDir == "" && len(sources) > 1 && !looksDir(dest) {
+			b := strings.ToLower(baseName2(dest.Value))
+			if b != "" && b != "." && b != ".." && b != "~" &&
+				b != ".ssh" && b != ".aws" && b != ".kube" && b != ".docker" && b != ".gnupg" {
+				out = append(out, operand{value: dest.Value, static: true, role: RoleWrite})
+			}
+		}
 		for _, s := range sources {
 			if !s.Static {
 				out = append(out, operand{role: RoleWrite})

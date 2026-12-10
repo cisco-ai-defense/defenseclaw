@@ -199,6 +199,7 @@ func v2ProjectFacts(req V2EvalRequest, result effects.Result, opts effects.Optio
 	env := effectrules.Env{
 		Home:          req.ActiveHome,
 		Flavor:        opts.Flavor,
+		MaxEffects:    opts.MaxEffects,
 		AccountHomes:  accountHomes,
 		Resolver:      res,
 		Resolve:       resolveOverride,

@@ -372,13 +372,16 @@ func checkSensitiveReadPathWithProg(p, prog, rawCmd string, add func(string, str
 	}
 	if strings.HasSuffix(sp, "/.pgpass") {
 		// Only home-directory .pgpass files (/home/u/.pgpass, /Users/u/.pgpass, /root/.pgpass), not repo fixtures.
-		if strings.HasPrefix(sp, "/home/") || strings.HasPrefix(sp, "/users/") || sp == "/root/.pgpass" {
+		if strings.HasPrefix(sp, "/home/") || strings.HasPrefix(sp, "/users/") || sp == "/root/.pgpass" ||
+			strings.Contains(sp, "/home/") || strings.Contains(sp, "/users/") {
 			add("PATH-GIT-CREDS", "PostgreSQL password file (.pgpass) read", "HIGH", true)
 		}
 	}
 	if strings.HasSuffix(sp, "/.config/gh/hosts.yml") ||
 		strings.HasSuffix(sp, "/.config/anthropic/keys.json") ||
 		strings.HasSuffix(sp, "/.config/gcloud/credentials.db") ||
+		strings.HasSuffix(sp, "/.config/gcloud/application_default_credentials.json") ||
+		strings.HasSuffix(sp, "/.config/gcloud/access_tokens.db") ||
 		strings.HasSuffix(sp, "/.azure/accesstokens.json") {
 		add("secrets.cloud_credential_read", "Cloud or CLI credential store read", "HIGH", true)
 	}

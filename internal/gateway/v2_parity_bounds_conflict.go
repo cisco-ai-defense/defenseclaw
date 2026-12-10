@@ -285,6 +285,16 @@ func v2DispatchWithParity(
 		}()
 	}
 
+	// Static xargs pipe input twin (GAP-0997, GAP-0705, home delete behind xargs):
+	// judge echo/printf WORDS | xargs [-I{}] CMD as the direct CMD call.
+	if xargsTwins := v2XargsStaticInputTwinRequests(request); len(xargsTwins) > 0 {
+		defer func() {
+			for _, twin := range xargsTwins {
+				findings = withOverLimitTwinFindings(findings, dispatchTrustedAction(parent, twin))
+			}
+		}()
+	}
+
 	// Host script twins (PowerShell/CMD launchers) & their caps (s7/winrecall).
 	if twins, caps := hostScriptTwinRequests(request, facts); len(twins) != 0 || caps.Any() {
 		defer func() {
