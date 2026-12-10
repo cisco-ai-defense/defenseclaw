@@ -12,6 +12,7 @@ package gateway
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 
 	"github.com/defenseclaw/defenseclaw/internal/gatewaylog"
@@ -32,6 +33,19 @@ func aidFailClosedSignal(events []gatewaylog.Event) (reason, severity, decision 
 		return r, s, d, true
 	}
 	return "", "", "", false
+}
+
+// countAIDFailClosedEvents counts how many aid_fail_closed diagnostic events
+// are present in the captured event list.
+func countAIDFailClosedEvents(events []gatewaylog.Event) int {
+	count := 0
+	for _, e := range events {
+		if e.EventType == gatewaylog.EventDiagnostic && e.Diagnostic != nil &&
+			e.Diagnostic.Component == "aid_fail_closed" {
+			count++
+		}
+	}
+	return count
 }
 
 func TestAIDOnly_LocalHighRegexAIDAllow_Allows(t *testing.T) {
@@ -125,7 +139,10 @@ func TestAIDOnly_NilVerdict_FailClosedBlocks(t *testing.T) {
 		t.Fatalf("expected AID consulted once, got %d calls", stub.calls)
 	}
 
-	// Should emit aid_fail_closed, NOT managed_aid_fail_open
+	// Should emit exactly one aid_fail_closed, NOT managed_aid_fail_open
+	if count := countAIDFailClosedEvents(*events); count != 1 {
+		t.Errorf("expected exactly 1 aid_fail_closed event, got %d", count)
+	}
 	reason, severity, decision, ok := aidFailClosedSignal(*events)
 	if !ok {
 		t.Fatalf("no aid_fail_closed signal emitted; events=%+v", *events)
@@ -163,7 +180,10 @@ func TestAIDOnly_NilClient_FailClosedBlocks(t *testing.T) {
 		t.Errorf("fail-closed nil client scanner: got %q, want %q", v.Scanner, "ai-defense")
 	}
 
-	// Should emit aid_fail_closed with reason=inspector_unwired
+	// Should emit exactly one aid_fail_closed with reason=inspector_unwired
+	if count := countAIDFailClosedEvents(*events); count != 1 {
+		t.Errorf("expected exactly 1 aid_fail_closed event, got %d", count)
+	}
 	reason, severity, decision, ok := aidFailClosedSignal(*events)
 	if !ok {
 		t.Fatalf("no aid_fail_closed signal emitted; events=%+v", *events)
@@ -255,66 +275,82 @@ func TestAIDOnly_MidStreamPassesThrough(t *testing.T) {
 }
 
 func TestAIDOnly_ObserveModeNeverBlocks(t *testing.T) {
-	// Test that observe mode does not enforce blocks even when fail-closed.
-	// We test the enforcement logic directly by checking that a block verdict
-	// in observe mode would not stop the request (the enforcement check is:
-	// verdict.Action == "block" && mode == "action").
+	// Test that observe mode forwards the request upstream even when AID is
+	// unavailable and fail-closed mode would otherwise block. We build a real
+	// GuardrailInspector with SetAIDOnly(true), configure it to return a block
+	// verdict (AID unavailable), and send a chat completion request through the
+	// proxy's handleChatCompletion. In observe mode, the upstream provider
+	// should be called and return its response (not a block message).
 
+	prov := &mockProvider{}
 	g := NewGuardrailInspector("remote", nil, nil, "")
-	stub := &stubAIDInspector{verdict: nil}
+	stub := &stubAIDInspector{verdict: nil} // AID unavailable
 	g.SetCiscoInspector(stub)
 
-	// Simulate SetAIDOnly(true) on a proxy with mode="observe"
-	g.SetManagedMode(true)
-	g.SetAIDFailClosed(true)
+	proxy := newTestProxy(t, prov, g, "observe")
+	proxy.SetAIDOnly(true) // fail-closed
 
-	v := g.Inspect(context.Background(), "prompt", "hello", []ChatMessage{{Role: "user", Content: "hello"}}, "gpt", "observe")
-	// The verdict should be block (fail-closed)
-	if v == nil || v.Action != "block" {
-		t.Fatalf("fail-closed should return block verdict, got %+v", v)
+	reqBody := mustJSON(t, map[string]interface{}{
+		"model":    "gpt-4",
+		"messages": []map[string]interface{}{{"role": "user", "content": "hello"}},
+	})
+
+	rec := postChat(t, proxy, reqBody)
+
+	// In observe mode, even with fail-closed block verdict, the request is
+	// forwarded to the upstream provider.
+	if prov.getLastReq() == nil {
+		t.Fatal("observe mode should forward request to provider, but provider was not called")
+	}
+	if rec.Code != 200 {
+		t.Errorf("observe mode response code = %d, want 200", rec.Code)
 	}
 
-	// In observe mode, the proxy would NOT enforce this block.
-	// The enforcement logic in proxy.go is: if verdict.Action == "block" && mode == "action"
-	// Since this is mode "observe", the block is logged but not enforced.
-	// We verify this by confirming the inspector returns block, but acknowledging
-	// that the proxy's handleChatCompletion would skip enforcement for observe mode.
-	mode := "observe"
-	if v.Action == "block" && mode == "action" {
-		t.Error("this should NOT trigger because mode is observe")
+	// Response should be the provider's normal completion, not a block message
+	var resp ChatResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode response: %v", err)
 	}
-	// In production, observe mode + block verdict = request forwarded upstream.
-	// This test proves the inspector returns block, and the enforcement gate
-	// (mode == "action") would prevent blocking in observe mode.
+	if resp.ID == "chatcmpl-blocked" {
+		t.Error("observe mode should NOT return blocked response ID")
+	}
 }
 
 func TestAIDOnly_ActionModeBlocks(t *testing.T) {
-	// Twin test: action mode + fail-closed + nil verdict should trigger block enforcement.
+	// Twin test: action mode + fail-closed + AID unavailable should block WITHOUT
+	// forwarding to the upstream provider. The response should be a block message.
 
+	prov := &mockProvider{}
 	g := NewGuardrailInspector("remote", nil, nil, "")
-	stub := &stubAIDInspector{verdict: nil}
+	stub := &stubAIDInspector{verdict: nil} // AID unavailable
 	g.SetCiscoInspector(stub)
 
-	// Simulate SetAIDOnly(true) on a proxy with mode="action"
-	g.SetManagedMode(true)
-	g.SetAIDFailClosed(true)
+	proxy := newTestProxy(t, prov, g, "action")
+	proxy.SetAIDOnly(true) // fail-closed
 
-	v := g.Inspect(context.Background(), "prompt", "hello", []ChatMessage{{Role: "user", Content: "hello"}}, "gpt", "action")
-	// The verdict should be block (fail-closed)
-	if v == nil || v.Action != "block" {
-		t.Fatalf("fail-closed should return block verdict, got %+v", v)
+	reqBody := mustJSON(t, map[string]interface{}{
+		"model":    "gpt-4",
+		"messages": []map[string]interface{}{{"role": "user", "content": "hello"}},
+	})
+
+	rec := postChat(t, proxy, reqBody)
+
+	// In action mode + fail-closed, block verdict prevents upstream call
+	if prov.getLastReq() != nil {
+		t.Error("action mode + fail-closed should NOT forward request to provider")
+	}
+	if rec.Code != 200 {
+		t.Errorf("action mode response code = %d, want 200 (blocked response is still 200)", rec.Code)
 	}
 
-	// In action mode, the proxy WOULD enforce this block.
-	// The enforcement logic is: if verdict.Action == "block" && mode == "action"
-	mode := "action"
-	if v.Action == "block" && mode == "action" {
-		// This is the enforcement path - block would be applied
-	} else {
-		t.Error("action mode + block verdict should trigger enforcement")
+	// Response should be a blocked response (ID = "chatcmpl-blocked")
+	var resp ChatResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode response: %v", err)
 	}
-	// This test proves that action mode + fail-closed block verdict satisfies
-	// the enforcement condition, confirming the proxy would block the request.
+	if resp.ID != "chatcmpl-blocked" {
+		t.Errorf("action mode + fail-closed should return blocked response ID, got %q", resp.ID)
+	}
 }
 
 func TestManaged_NilVerdictStillFailsOpen(t *testing.T) {
