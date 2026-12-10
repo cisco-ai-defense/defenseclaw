@@ -484,7 +484,8 @@ func v2KnownProtectedMutationProofs(f *semanticpb.EffectFact, flavor effects.Fla
 
 type v2Classified struct {
 	effectClass
-	shellRCWrite bool
+	shellRCWrite      bool
+	chrootStateEscape bool
 }
 
 func v2ClassifyEffects(result effects.Result, facts []*semanticpb.EffectFact, call effects.Call, cwd string, flavor effects.Flavor, tier effectTierMode, env effectReachEnv, res ...fsres.Resolver) v2Classified {
@@ -563,6 +564,11 @@ func v2ClassifyEffects(result effects.Result, facts []*semanticpb.EffectFact, ca
 		if proof, ok := v2StateRootMutationProof(result, f, call, env.Home, flavor, res); ok {
 			c.mutationProofs = appendCredentialReadProof(c.mutationProofs, proof)
 			c.touches, c.known, c.knownMutation = true, true, true
+			if fullyAccounted && v2IsChrootRelativeStateEscape(result, f, call, flavor) {
+				c.restricted = true
+				c.restrictedSets = append(c.restrictedSets, effectrules.SetSelfProtection)
+				out.chrootStateEscape = true
+			}
 			touchSets = append(touchSets, effectrules.SetSelfProtection)
 			continue
 		}

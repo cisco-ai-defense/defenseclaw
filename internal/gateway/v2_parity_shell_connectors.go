@@ -13,12 +13,12 @@ import (
 	"unicode"
 
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
-	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
 	"github.com/defenseclaw/defenseclaw/internal/effects"
 	"github.com/defenseclaw/defenseclaw/internal/effects/fsres"
-	"github.com/defenseclaw/defenseclaw/internal/winpath"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/decide"
+	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
 	"github.com/defenseclaw/defenseclaw/internal/shellparse"
+	"github.com/defenseclaw/defenseclaw/internal/winpath"
 	"mvdan.cc/sh/v3/syntax"
 )
 
@@ -1128,8 +1128,10 @@ func v2IsLinkHeldStateWrite(res effects.Result, cmd, home string) bool {
 			}
 		}
 	}
-	if hasCallLink && strings.Contains(cmd, "cd ") {
-		return true
+	if hasCallLink {
+		if lnIdx := strings.Index(cmd, "ln "); lnIdx >= 0 && strings.LastIndex(cmd, "cd ") > lnIdx {
+			return true
+		}
 	}
 	return false
 }

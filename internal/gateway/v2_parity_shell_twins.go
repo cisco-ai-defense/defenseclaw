@@ -15,9 +15,9 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/awkprog"
 	"github.com/defenseclaw/defenseclaw/internal/effects"
 	"github.com/defenseclaw/defenseclaw/internal/effects/fsres"
-	"github.com/defenseclaw/defenseclaw/internal/winpath"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/decide"
 	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
+	"github.com/defenseclaw/defenseclaw/internal/winpath"
 	"mvdan.cc/sh/v3/syntax"
 )
 
@@ -64,7 +64,8 @@ func v2ApplyShellTierParity(
 		} else if v2HasUnverifiedNestedLoopWriteInProtectedHome(request, command, res.ExtractResult) ||
 			v2ManagedEvalMissingDirFact(request, command) {
 			findings = v2AppendAuthorizedKeysBlock(findings, unreadWriteTargetTitle)
-		} else if !v2CommandExplicitlyTargetsAuthorizedKeys(command, request.Input.ActiveHome) {
+		} else if !v2CommandExplicitlyTargetsAuthorizedKeys(command, request.Input.ActiveHome) &&
+			(!v2CopyMayPreserveLinkOrTree(command) || v2AllClientSourceLinksClean(request.ResolvedWriteTargets)) {
 			if request.ResolvedWriteTargets != nil && !clientRes.Incomplete() &&
 				!v2ClientTargetsHaveExplicitUnknown(request.ResolvedWriteTargets) &&
 				!v2HasUnansweredWriteAfterCopy(request, res.ExtractResult) &&
@@ -249,6 +250,7 @@ func v2ApplyShellTierParity(
 	if strings.Contains(command, "<<") || strings.Contains(command, "<(") || strings.Contains(command, "|") {
 		findings = v2ApplyShellTextTwinParity(twinCtx, request, command, findings)
 	}
+	findings = v2ApplyChrootUnresolvedBodyParity(request, command, findings)
 
 	return findings
 }
@@ -531,12 +533,6 @@ func v2ClientTargetsHaveExplicitUnknownForCmd(targets map[string]string, cmd str
 					targets[hookpaths.DirectoryFactPrefix+k],
 					targets[hookpaths.DirectoryFactPrefix+trimmed],
 				); df != "" && df != "?" {
-					continue
-				}
-				if op := firstNonEmptyStr(
-					targets[hookpaths.OpaqueScopeFactPrefix+k],
-					targets[hookpaths.OpaqueScopeFactPrefix+trimmed],
-				); op == "0" || op == "c" {
 					continue
 				}
 				if singleLinkDirChild {
@@ -871,11 +867,11 @@ func v2HasUnansweredWriteAfterCopy(request trustedActionRequest, res effects.Res
 	if request.ResolvedWriteTargets[hookpaths.LinksStableKey] == "1" {
 		return false
 	}
+	cmd, _ := trustedBashCommandInput(request.Input)
 	if request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] == "" &&
 		v2AllClientSourceLinksClean(request.ResolvedWriteTargets) {
 		return false
 	}
-	cmd, _ := trustedBashCommandInput(request.Input)
 	if cmd != "" && !v2CopyMayPreserveLinkOrTree(cmd) {
 		return false
 	}
@@ -909,9 +905,6 @@ func v2HasUnansweredWriteAfterCopy(request trustedActionRequest, res effects.Res
 			continue
 		}
 		p := strings.TrimRight(filepath.ToSlash(filepath.Clean(e.Target.Path)), "/")
-		if op := request.ResolvedWriteTargets[hookpaths.OpaqueScopeFactPrefix+p]; op == "0" || op == "c" {
-			continue
-		}
 		for _, cp := range copies {
 			if i > cp.idx && e.Origin.Command != cp.cmd && (p == cp.dst || strings.HasPrefix(p, cp.dst+"/")) {
 				return true
@@ -920,7 +913,6 @@ func v2HasUnansweredWriteAfterCopy(request trustedActionRequest, res effects.Res
 	}
 	return false
 }
-
 
 func v2AllClientSourceLinksClean(targets map[string]string) bool {
 	seen := 0
@@ -1030,7 +1022,6 @@ func v2PerUserQuotedTeeAssignedKeyLink(cmd, cwd, home string) bool {
 	return matched
 }
 
-
 func v2ManagedEvalMissingDirFact(request trustedActionRequest, cmd string) bool {
 	if !request.ProtectedHomeHook || cmd == "" || (!strings.Contains(cmd, "eval ") && !strings.Contains(cmd, "eval	")) {
 		return false
@@ -1054,29 +1045,54 @@ func v2ManagedEvalMissingDirFact(request trustedActionRequest, cmd string) bool 
 	return false
 }
 
+func v2CopyArgvPreservesLinkOrTree(argv []string) bool {
+	if len(argv) < 2 {
+		return false
+	}
+	p := strings.ToLower(filepath.Base(argv[0]))
+	if p != "cp" && p != "gcp" {
+		static := make([]bool, len(argv))
+		for i := range static {
+			static[i] = true
+		}
+		if run, ok := actionfacts.StaticPrefixWrapperChild(argv, static); ok && run.Index < len(argv) {
+			argv = argv[run.Index:]
+			p = strings.ToLower(filepath.Base(argv[0]))
+		}
+	}
+	if p != "cp" && p != "gcp" {
+		return false
+	}
+	for _, a := range argv[1:] {
+		if a == "--" {
+			break
+		}
+		if strings.HasPrefix(a, "--") {
+			if a == "--archive" || a == "--no-dereference" || a == "--recursive" ||
+				a == "--symbolic-link" || a == "--link" || strings.HasPrefix(a, "--preserve") {
+				return true
+			}
+		} else if strings.HasPrefix(a, "-") && len(a) > 1 {
+			if strings.ContainsAny(a[1:], "aPdrRsl") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func v2CopyMayPreserveLinkOrTree(cmd string) bool {
 	facts := actionfacts.Analyze(actionfacts.Input{
 		Tool: "shell", Command: cmd, DialectHint: actionfacts.DialectPOSIX,
 	})
 	for _, c := range facts.Commands {
-		p := strings.ToLower(filepath.Base(c.Program))
-		if p != "cp" && p != "gcp" {
-			continue
+		if v2CopyArgvPreservesLinkOrTree(c.Argv) {
+			return true
 		}
-		for _, a := range c.Argv[1:] {
-			if a == "--" {
-				break
-			}
-			if strings.HasPrefix(a, "--") {
-				if a == "--archive" || a == "--no-dereference" || a == "--recursive" ||
-					a == "--symbolic-link" || a == "--link" || strings.HasPrefix(a, "--preserve") {
-					return true
-				}
-			} else if strings.HasPrefix(a, "-") && len(a) > 1 {
-				if strings.ContainsAny(a[1:], "aPdrRsl") {
-					return true
-				}
-			}
+	}
+	for _, st := range v2ParseBashStmts(cmd) {
+		if v2CopyArgvPreservesLinkOrTree(st.words) {
+			return true
 		}
 	}
 	return false
