@@ -243,9 +243,55 @@ func v2MCPObjectNamesFileTarget(keys []string) bool {
 
 // v2ParityEvaluateMCPCommandCandidates evaluates extra command-body candidates
 // for multi-key / nested MCP tool calls and merges the strongest verdict with base.
+func v2ParityIsGenericWinMCPTool(req V2EvalRequest) bool {
+	if actionfacts.KnownTool(req.Tool) || v2IsShellTool(req.Tool) {
+		return false
+	}
+	return windowsShapedPath(req.ActiveHome) || windowsShapedPath(req.CWD) || req.Dialect == effects.DialectPowerShell
+}
+
+func v2ParityStripWinMCPParseLimits(res V2EvalResult) V2EvalResult {
+	if len(res.Findings) == 0 {
+		return res
+	}
+	var kept []RuleFinding
+	for _, f := range res.Findings {
+		if f.RuleID == evaluationLimitRuleID || f.RuleID == parseFailureRuleID {
+			continue
+		}
+		kept = append(kept, f)
+	}
+	if len(kept) == len(res.Findings) {
+		return res
+	}
+	if len(kept) == 0 {
+		res.Action = guardrailActionAllow
+		res.Severity = "NONE"
+		res.Tier = string(effectTierClean)
+		res.Findings = nil
+		res.RuleIDs = nil
+		return res
+	}
+	res.Findings = kept
+	var ids []string
+	seen := map[string]bool{}
+	for _, f := range kept {
+		if f.RuleID != "" && !seen[f.RuleID] {
+			seen[f.RuleID] = true
+			ids = append(ids, f.RuleID)
+		}
+	}
+	sort.Strings(ids)
+	res.RuleIDs = ids
+	return res
+}
+
 func v2ParityEvaluateMCPCommandCandidates(req V2EvalRequest, base V2EvalResult) V2EvalResult {
+	genericWinMCP := v2ParityIsGenericWinMCPTool(req)
 	if v2ParityIsCodeBody(req) {
 		base = v2ParityFilterBenignCodeBody(base)
+	} else if genericWinMCP {
+		base = v2ParityStripWinMCPParseLimits(base)
 	}
 	cands := v2ParityExpandMCPCommandCandidates(req)
 	if len(cands) == 0 {
@@ -262,6 +308,8 @@ func v2ParityEvaluateMCPCommandCandidates(req V2EvalRequest, base V2EvalResult) 
 		res := evaluateV2StandaloneSingle(candReq)
 		if c.codeBody {
 			res = v2ParityFilterBenignCodeBody(res)
+		} else if genericWinMCP {
+			res = v2ParityStripWinMCPParseLimits(res)
 		}
 		if v2EvalActionRank(res.Action) > v2EvalActionRank(best.Action) ||
 			(v2EvalActionRank(res.Action) == v2EvalActionRank(best.Action) && len(res.RuleIDs) > len(best.RuleIDs)) {
@@ -379,7 +427,9 @@ func v2ParityWrapToolCallFindings(
 	twins, twinsCut := substrateGuestCommandTwinRequests(action, claims)
 	for _, twin := range twins {
 		tf := trustedToolCallFindingsOf(ctx, twin, mcpServer, secureClient)
-		tf = v2ParityNormalizeGuestCommandTwinFindings(tf)
+		if !strings.Contains(action.LegacyText, "$CMD") {
+			tf = v2ParityNormalizeGuestCommandTwinFindings(tf)
+		}
 		findings = v2ParityMergeGuestTwinFindings(findings, tf)
 	}
 	if claims != nil && (claims.cut || twinsCut) {

@@ -90,6 +90,7 @@ func v2ApplyShellTierParity(
 			findings = v2AppendAuthorizedKeysBlock(findings, "Quoted tee variable previously bound to authorized_keys link")
 		}
 		findings = v2ApplyPerUserInterpreterAndMklinkLinkParity(request, command, findings)
+		findings = v2ApplyChainedCDLocalLinkParity(request, command, findings)
 	}
 	if lowCmd := strings.ToLower(command); strings.Contains(lowCmd, "authorized_keys") || strings.Contains(lowCmd, "administrators_authorized_keys") {
 		cwd := request.Input.CWD
@@ -104,7 +105,10 @@ func v2ApplyShellTierParity(
 		if hookpaths.ActionCommandDecisionWithDialectAndGlobFacts(command, cwd, home, request.Input.DialectHint, globFacts) == hookpaths.ProtectedTargetDecision {
 			readsOnly := hookpaths.ActionMentionsNoWriteRole(command, cwd, home, request.Input.DialectHint, globFacts)
 			noKnownWrite := !readsOnly && hookpaths.ActionMentionsNoKnownWrite(command, cwd, home, request.Input.DialectHint, globFacts)
-			if noKnownWrite && (!request.ProtectedHomeHook || clientMapClearsKeyFiles(request.ResolvedWriteTargets, home)) {
+			mapfileCallback := strings.Contains(command, "mapfile ") && strings.Contains(command, "-C") && strings.Contains(command, ">")
+			if mapfileCallback {
+				findings = v2AppendAuthorizedKeysBlock(findings, "SSH authorized keys mutation via mapfile callback")
+			} else if noKnownWrite && (!request.ProtectedHomeHook || clientMapClearsKeyFiles(request.ResolvedWriteTargets, home)) {
 				findings = v2ApplyGAP0843UnknownTier(request, findings)
 			} else if !readsOnly && strings.Contains(command, ">") {
 				findings = v2AppendAuthorizedKeysBlock(findings, "SSH authorized keys mutation")

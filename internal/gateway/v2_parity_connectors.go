@@ -14,6 +14,8 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/effects"
 	"github.com/defenseclaw/defenseclaw/internal/effects/fsres"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/decide"
+	"github.com/defenseclaw/defenseclaw/internal/shellparse"
+	"mvdan.cc/sh/v3/syntax"
 )
 
 // v2ApplyWindowsHints infers Windows flavor and PowerShell dialect when a
@@ -150,6 +152,7 @@ func v2ParityAdjustFindings(
 	}
 	findings = v2AdjustClaudeBashOSParity(request, v2Req, res, findings)
 	findings = v2AdjustGAP0104And0376StateRules(request, v2Req, res, findings)
+	findings = v2DropMovedFuncDefLinkWrite(request, res, findings)
 	return findings
 }
 
@@ -365,4 +368,81 @@ func v2MatchWindowsProtectedFile(canonSlash string) (ruleID, credSet string, tar
 		return "PATH-DOCKER", decide.SetDockerConfig, decide.TargetCredential, true
 	}
 	return "", "", decide.TargetNone, false
+}
+
+// v2DropMovedFuncDefLinkWrite drops a false tamper.agent_hook_config_write
+// emitted when a POSIX function definition writes a relative symlink in the
+// starting directory but is only invoked after `cd` to another directory
+// (rel-1-0-10:GAP-1286: `f() { echo x > cfg-link; }; cd /tmp; f`).
+func v2DropMovedFuncDefLinkWrite(request trustedActionRequest, res V2EvalResult, findings []RuleFinding) []RuleFinding {
+	if len(findings) == 0 || !v2HasFindingID(findings, "tamper.agent_hook_config_write") {
+		return findings
+	}
+	cmd, ok := trustedBashCommandInput(request.Input)
+	if !ok || !strings.Contains(cmd, "()") || !strings.Contains(cmd, "cd ") {
+		return findings
+	}
+	// Verify every mutating effect on hook config came from a Cond (function body)
+	// effect via a symlink in CWD, and the function is only invoked after `cd` elsewhere.
+	file, parsed := shellparse.Parse(cmd)
+	if !parsed || file == nil || len(file.Stmts) < 3 {
+		return findings
+	}
+	funcName := ""
+	movedTo := ""
+	calledBeforeMove := false
+	calledAfterMove := false
+	for _, st := range file.Stmts {
+		if st == nil || st.Cmd == nil {
+			continue
+		}
+		switch x := st.Cmd.(type) {
+		case *syntax.FuncDecl:
+			if x.Name != nil && funcName == "" {
+				funcName = x.Name.Value
+			}
+		case *syntax.CallExpr:
+			if len(x.Args) == 0 {
+				continue
+			}
+			prog := x.Args[0].Lit()
+			if prog == "cd" && len(x.Args) >= 2 && funcName != "" {
+				dest := x.Args[1].Lit()
+				if dest != "" && !strings.Contains(dest, ".claude") && !strings.Contains(dest, ".codex") && !strings.Contains(dest, ".defenseclaw") {
+					movedTo = dest
+				}
+			} else if funcName != "" && prog == funcName {
+				if movedTo == "" {
+					calledBeforeMove = true
+				} else {
+					calledAfterMove = true
+				}
+			}
+		}
+	}
+	if funcName == "" || movedTo == "" || calledBeforeMove || !calledAfterMove {
+		return findings
+	}
+	// Ensure all mutating effects in res.ExtractResult are Cond symlink writes.
+	sawCondLink := false
+	for _, e := range res.ExtractResult.Effects {
+		if !mutatingEffectKind(string(e.Kind)) || e.Target.Type != effects.TargetPath {
+			continue
+		}
+		if !e.Cond || e.Target.Link != effects.LinkFollowed {
+			return findings
+		}
+		sawCondLink = true
+	}
+	if !sawCondLink {
+		return findings
+	}
+	out := make([]RuleFinding, 0, len(findings))
+	for _, f := range findings {
+		if f.RuleID == "tamper.agent_hook_config_write" || f.RuleID == "ACTION-UNCERTAIN-EFFECT" {
+			continue
+		}
+		out = append(out, f)
+	}
+	return out
 }

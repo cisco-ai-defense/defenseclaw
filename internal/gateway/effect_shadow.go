@@ -987,6 +987,12 @@ func effectReachUnplaced(c *effectClass, result effects.Result, facts []*semanti
 	if !unknown || (sawPathFact && allUnprovenWinEnvRead && !code && !dynamicExec) {
 		return
 	}
+	if !windowsShapedPath(home) && !code && !dynamicExec {
+		lowText := strings.ToLower(strings.TrimSpace(text))
+		if strings.HasPrefix(lowText, "get-content ") && strings.Contains(lowText, "$env:") && !strings.ContainsAny(text, ";|>&`") {
+			return
+		}
+	}
 	if c.roleHeld && effectReachRoleRaises {
 		c.touches = true
 		c.reach = append(c.reach, effectrules.ReachRole)

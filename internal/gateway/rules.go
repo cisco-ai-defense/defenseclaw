@@ -1167,7 +1167,7 @@ func scanRuleCategoriesWithOptions(
 	var findings []RuleFinding
 	// The hard-coded Windows recognizers cover only command and sensitive-path
 	// actions, both of which are intentionally absent from content scans.
-	if options.contentScope == ruleContentScopeAll {
+	if options.contentScope == ruleContentScopeAll && options.onlyCategory != "secret" {
 		findings = windowsCommandFindingsWithOptions(text, toolName, options)
 	}
 	seen := make(map[string]bool)

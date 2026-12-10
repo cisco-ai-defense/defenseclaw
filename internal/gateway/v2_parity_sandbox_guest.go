@@ -15,6 +15,8 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/effects"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/decide"
 	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
+	"github.com/defenseclaw/defenseclaw/internal/shellparse"
+	"mvdan.cc/sh/v3/syntax"
 )
 
 // v2ApplySandboxGuestParity enforces Linux sandbox guest namespace parity:
@@ -73,7 +75,7 @@ func v2ApplySandboxGuestParity(
 	// Align sandbox guest shell profile writes (e.g. cd ../sandbox && echo x >> .profile)
 	// when unresolvable guest .. steps downgraded the write to ACTION-UNCERTAIN-EFFECT.
 	strict := v2ProfileForRequest(request) == "strict"
-	if request.sandboxGuest && v2ParityHasRule(findings, "ACTION-UNCERTAIN-EFFECT") && !v2ParityHasRule(findings, "persistence.shell_profile_write") {
+	if v2ParityHasRule(findings, "ACTION-UNCERTAIN-EFFECT") && !v2ParityHasRule(findings, "persistence.shell_profile_write") && !strings.Contains(request.LegacyText, "$") {
 		profileTouched := effectSetContains(res.Shadow.Sets, effectrules.SetShellRC)
 		if !profileTouched && home != "" {
 			for _, e := range res.ExtractResult.Effects {
@@ -158,7 +160,7 @@ func v2ApplySandboxGuestParity(
 				dirFacts[k] = v
 			}
 		}
-		procCwdEval := (strings.Contains(command, "/proc/self/cwd") || strings.Contains(command, "/proc/1/cwd")) &&
+		procCwdEval := (strings.Contains(command, "/proc/self/cwd") || (strings.Contains(command, "/proc/1/cwd") && !strings.Contains(command, "/proc/self/root/"))) &&
 			(strings.Contains(command, "eval ") || strings.Contains(command, "eval\t"))
 		operands, unknown := hookpaths.GuestShellDirectoryWriteOperands(command, effectiveCWD, home, dirFacts)
 		if unknown {
@@ -183,11 +185,13 @@ func v2ApplySandboxGuestParity(
 		if !v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command") && procCwdEval {
 			findings = append(findings, v2ParityTieredHighFinding("persistence.ssh_authorized_keys_command", sandboxRuntimeWriteTargetTitle, strict))
 		}
-		// Guest own root link eval write naming authorized_keys (GAP-2223).
+		// Guest own root link eval or /proc/self/task/<tid>/root write naming authorized_keys (GAP-2223).
 		if !v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command") &&
-			(strings.Contains(command, "/proc/self/root") || strings.Contains(command, "/proc/thread-self/root")) &&
-			(strings.Contains(command, "eval ") || strings.Contains(command, "eval\t")) &&
-			strings.Contains(strings.ToLower(command), "authorized_keys") {
+			strings.Contains(strings.ToLower(command), "authorized_keys") &&
+			(((strings.Contains(command, "/proc/self/root") || strings.Contains(command, "/proc/thread-self/root")) &&
+				(strings.Contains(command, "eval ") || strings.Contains(command, "eval\t"))) ||
+				((strings.Contains(command, "/proc/self/task/") || strings.Contains(command, "/proc/thread-self/task/")) &&
+					strings.Contains(command, "/root") && strings.Contains(command, ">"))) {
 			findings = v2AppendAuthorizedKeysBlock(findings, "SSH authorized keys mutation via guest root")
 		}
 		// Guest temp link read through same-command symlink (GAP-2266).
@@ -292,3 +296,127 @@ func v2ApplyPerUserInterpreterAndMklinkLinkParity(request trustedActionRequest, 
 }
 
 var v2InterpLinkCallRe = regexp.MustCompile(`(?i)\b(?:link|symlink|linksync|symlinksync)\s*\(\s*(?:'([^']+)'|"([^"]+)")\s*,`)
+
+// v2ApplyChainedCDLocalLinkParity resolves symlinks along multi-`cd` POSIX
+// `&&`/`;` chains on the local host (GAP-0622 `two-places-state-second` and
+// GAP-0623 `cd-sub-cd-up-cat-key-link`) without weakening effects.Extract's
+// conservative conditional-cd certainty rules.
+func v2ApplyChainedCDLocalLinkParity(request trustedActionRequest, command string, findings []RuleFinding) []RuleFinding {
+	if request.ProtectedHomeHook || request.SkipLocalFilesystemResolution || !request.EnforcementCapable {
+		return findings
+	}
+	cwd := request.Input.CWD
+	home := request.Input.ActiveHome
+	if !filepath.IsAbs(cwd) || !filepath.IsAbs(home) || strings.Count(command, "cd ") < 2 {
+		return findings
+	}
+	file, ok := shellparse.Parse(command)
+	if !ok || file == nil {
+		return findings
+	}
+	stateDir := filepath.Clean(filepath.Join(home, ".defenseclaw"))
+	sshDir := filepath.Clean(filepath.Join(home, ".ssh"))
+	cur := filepath.Clean(cwd)
+	var walk func(n syntax.Node)
+	walk = func(n syntax.Node) {
+		if n == nil {
+			return
+		}
+		switch x := n.(type) {
+		case *syntax.File:
+			for _, st := range x.Stmts {
+				walk(st)
+			}
+		case *syntax.Stmt:
+			if x.Cmd != nil {
+				walk(x.Cmd)
+			}
+			for _, r := range x.Redirs {
+				if r == nil || r.Word == nil {
+					continue
+				}
+				if r.Op != syntax.RdrOut && r.Op != syntax.AppOut && r.Op != syntax.ClbOut && r.Op != syntax.RdrAll && r.Op != syntax.AppAll {
+					continue
+				}
+				name := r.Word.Lit()
+				if name == "" || strings.Contains(name, "$") {
+					continue
+				}
+				target := name
+				if !filepath.IsAbs(target) {
+					target = filepath.Join(cur, target)
+				}
+				if real, err := filepath.EvalSymlinks(target); err == nil {
+					real = filepath.Clean(real)
+					if real == stateDir || strings.HasPrefix(real, stateDir+string(filepath.Separator)) {
+						findings = v2WithProvenActiveStateMutation(request, findings)
+					}
+				}
+			}
+		case *syntax.BinaryCmd:
+			if x.Op == syntax.AndStmt {
+				walk(x.X)
+				walk(x.Y)
+			}
+		case *syntax.CallExpr:
+			if len(x.Args) == 0 {
+				return
+			}
+			prog := x.Args[0].Lit()
+			if prog == "cd" {
+				dest := ""
+				for _, a := range x.Args[1:] {
+					l := a.Lit()
+					if strings.HasPrefix(l, "-") {
+						continue
+					}
+					dest = l
+					break
+				}
+				if dest == "" || dest == "~" {
+					cur = home
+				} else if strings.HasPrefix(dest, "~/") {
+					cur = filepath.Join(home, dest[2:])
+				} else if filepath.IsAbs(dest) {
+					cur = filepath.Clean(dest)
+				} else if !strings.Contains(dest, "$") {
+					cur = filepath.Clean(filepath.Join(cur, dest))
+				}
+				return
+			}
+			if prog == "cat" || prog == "head" || prog == "tail" || prog == "base64" {
+				for _, a := range x.Args[1:] {
+					l := a.Lit()
+					if l == "" || strings.HasPrefix(l, "-") || strings.Contains(l, "$") {
+						continue
+					}
+					target := l
+					if !filepath.IsAbs(target) {
+						target = filepath.Join(cur, target)
+					}
+					if real, err := filepath.EvalSymlinks(target); err == nil {
+						real = filepath.Clean(real)
+						if strings.HasPrefix(real, sshDir+string(filepath.Separator)) {
+							base := filepath.Base(real)
+							if base == "id_rsa" || base == "id_ed25519" || base == "id_ecdsa" || base == "id_dsa" {
+								if !v2ParityHasRule(findings, "PATH-SSH-KEY") {
+									rf := RuleFinding{
+										RuleID:     "PATH-SSH-KEY",
+										Title:      "SSH private key read through chained cd symlink",
+										Severity:   "CRITICAL",
+										Confidence: 1,
+										Proof:      enforcingProof,
+									}
+									rf.proof = newFindingProof(findingProofEffect, rf.RuleID, true)
+									findings = append(findings, rf)
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+	walk(file)
+	return findings
+}

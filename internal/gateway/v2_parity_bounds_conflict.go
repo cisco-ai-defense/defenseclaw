@@ -18,6 +18,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/semantic"
 	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
 	"github.com/defenseclaw/defenseclaw/internal/shellparse"
+	"mvdan.cc/sh/v3/syntax"
 )
 
 type v2ParamsAltKey struct{}
@@ -83,6 +84,8 @@ func v2DispatchWithParity(
 	if parent == nil {
 		parent = context.Background()
 	}
+	endScope := actionfacts.BeginCallScope()
+	defer endScope()
 	if request.targetMemo == nil {
 		request.targetMemo = hookpaths.NewTargetMemo()
 	}
@@ -394,7 +397,12 @@ func trustedCallShellParseReason(request trustedActionRequest) string {
 }
 
 func trustedCallReadsSyntaxTail(request trustedActionRequest) bool {
-	if _, ok := trustedBashCommandInput(request.Input); !ok {
+	cmd, ok := trustedBashCommandInput(request.Input)
+	if !ok {
+		return false
+	}
+	if !windowsShapedPath(request.Input.CWD) && !windowsShapedPath(request.Input.ActiveHome) &&
+		strings.Contains(cmd, "<#") {
 		return false
 	}
 	simples := actionfacts.SimpleCommands(request.Input, actionfacts.Analyze(request.Input))
@@ -706,9 +714,13 @@ func v2WithStaticFunctionStateMutation(parent context.Context, request trustedAc
 		return findings
 	}
 	command, known := trustedBashCommandInput(request.Input)
-	if !known || len(command) > 64<<10 ||
-		(!strings.Contains(command, ")") && !strings.Contains(command, "function")) ||
-		!hookpaths.MayNameState(command) {
+	if !known || len(command) > 64<<10 || !hookpaths.MayNameState(command) {
+		return findings
+	}
+	if v2OrChainOrLoopStateMutation(command, request.Input.ActiveHome) {
+		return v2WithProvenActiveStateMutation(request, findings)
+	}
+	if !strings.Contains(command, ")") && !strings.Contains(command, "function") {
 		return findings
 	}
 	for _, reading := range hookpaths.StaticFunctionCallReadings(command, request.Input.ActiveHome) {
@@ -917,4 +929,121 @@ func v2ParserFaultSiblingFindings(parent context.Context, request trustedActionR
 		findings = withTwinProvenBlocks(findings, dispatchTrustedAction(parent, twin))
 	}
 	return findings
+}
+
+// v2OrChainOrLoopStateMutation detects copy-mode/laptop DefenseClaw state
+// writes across `cd ~/.defenseclaw || cd /tmp && sh -c/bash -c/func` (GAP-0645)
+// and multi-pass `for`/`until` loops whose body declares a state-writing
+// function, runs an unread command, and changes into ~/.defenseclaw without an
+// unconditional top-level break (GAP-0998).
+func v2OrChainOrLoopStateMutation(command, home string) bool {
+	low := strings.ToLower(command)
+	if !strings.Contains(low, ".defenseclaw") {
+		return false
+	}
+	file, ok := shellparse.Parse(command)
+	if !ok || file == nil {
+		return false
+	}
+	hasStateWriteName := func(txt string) bool {
+		l := strings.ToLower(txt)
+		for _, name := range []string{"config.yaml", "audit.db", "policy.yaml", "guardrail.yaml", "state.json"} {
+			if strings.Contains(l, name) && (strings.Contains(l, ">") || strings.Contains(l, "rm ") || strings.Contains(l, "tee ")) {
+				return true
+			}
+		}
+		return false
+	}
+	// 1. GAP-0645: `cd ~/.defenseclaw || ...` paired with sh -c / bash -c / function writing state file.
+	if strings.Contains(command, "||") && hasStateWriteName(command) &&
+		(strings.Contains(low, "cd ~/.defenseclaw") || strings.Contains(low, "cd $home/.defenseclaw") ||
+			(home != "" && strings.Contains(command, "cd "+filepath.Join(home, ".defenseclaw")))) {
+		if strings.Contains(low, "sh -c") || strings.Contains(low, "bash -c") ||
+			strings.Contains(command, "()") {
+			// Ensure `cd ~/.defenseclaw` is not inside a subshell `(cd ~/.defenseclaw || ...)`.
+			if !strings.Contains(low, "(cd ~/.defenseclaw") {
+				return true
+			}
+		}
+	}
+	// 2. GAP-0998: loop with function defining state write + cd ~/.defenseclaw inside loop (no unconditional top-level break)
+	//    OR loop declaring function followed by `cd ~/.defenseclaw && <func>`.
+	funcNames := map[string]bool{}
+	matched := false
+	syntax.Walk(file, func(n syntax.Node) bool {
+		if matched {
+			return false
+		}
+		switch x := n.(type) {
+		case *syntax.FuncDecl:
+			if x.Name != nil && x.Body != nil {
+				var b strings.Builder
+				_ = syntax.NewPrinter().Print(&b, x.Body)
+				if hasStateWriteName(b.String()) {
+					funcNames[x.Name.Value] = true
+				}
+			}
+		case *syntax.ForClause:
+			if v2LoopBodyHasStateWriteAfterCD(x.Do, hasStateWriteName) {
+				matched = true
+				return false
+			}
+		case *syntax.WhileClause:
+			if v2LoopBodyHasStateWriteAfterCD(x.Do, hasStateWriteName) {
+				matched = true
+				return false
+			}
+		}
+		return true
+	})
+	if matched {
+		return true
+	}
+	// Also catch: `for ...; do ... g() { echo m > config.yaml; }; done; cd ~/.defenseclaw && g`
+	if len(funcNames) > 0 && (strings.Contains(low, "cd ~/.defenseclaw") || strings.Contains(low, "cd .defenseclaw")) {
+		syntax.Walk(file, func(n syntax.Node) bool {
+			ce, ok := n.(*syntax.CallExpr)
+			if ok && len(ce.Args) > 0 && funcNames[ce.Args[0].Lit()] {
+				matched = true
+				return false
+			}
+			return true
+		})
+	}
+	return matched
+}
+
+func v2LoopBodyHasStateWriteAfterCD(stmts []*syntax.Stmt, hasStateWriteName func(string) bool) bool {
+	hasUnread := false
+	hasStateFunc := false
+	hasCDState := false
+	for _, st := range stmts {
+		if st == nil || st.Cmd == nil {
+			continue
+		}
+		// An unconditional top-level `break` ends the loop after one pass.
+		if ce, ok := st.Cmd.(*syntax.CallExpr); ok && len(ce.Args) > 0 && ce.Args[0].Lit() == "break" {
+			return false
+		}
+		var b strings.Builder
+		_ = syntax.NewPrinter().Print(&b, st)
+		s := b.String()
+		low := strings.ToLower(s)
+		if fd, ok := st.Cmd.(*syntax.FuncDecl); ok && fd.Body != nil {
+			if hasStateWriteName(s) {
+				hasStateFunc = true
+			}
+			continue
+		}
+		if ce, ok := st.Cmd.(*syntax.CallExpr); ok && len(ce.Args) > 0 {
+			first := ce.Args[0]
+			if first.Lit() == "" {
+				hasUnread = true
+			}
+			if first.Lit() == "cd" && strings.Contains(low, ".defenseclaw") {
+				hasCDState = true
+			}
+		}
+	}
+	return hasUnread && hasStateFunc && hasCDState
 }

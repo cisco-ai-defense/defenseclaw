@@ -266,7 +266,8 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 	var altFacts []*semanticpb.EffectFact
 	var altFlavor effects.Flavor
 	hasAlt := false
-	if opts.Dialect == effects.DialectPowerShell && req.ActiveHome != "" && strings.HasPrefix(req.ActiveHome, "/") {
+	plainWinEnvRead := strings.HasPrefix(strings.ToLower(strings.TrimSpace(call.Command)), "get-content ") && strings.Contains(strings.ToLower(call.Command), "$env:") && !strings.ContainsAny(call.Command, ";|>&`")
+	if opts.Dialect == effects.DialectPowerShell && req.ActiveHome != "" && strings.HasPrefix(req.ActiveHome, "/") && !plainWinEnvRead {
 		altOpts := opts
 		altOpts.Flavor = effects.FlavorPOSIX
 		altOpts.LinkNameExists = nil

@@ -97,6 +97,7 @@ func EvaluateBehaviorWithContext(res effects.Result, facts []*semanticpb.EffectF
 	evalConnectorBehaviorParity(cmds, res, facts, call, opts, ctx, add)
 	evalSFTPBatchCredUpload(call, opts, add)
 	evalShellHistoryCDChain(cmds, opts, add)
+	evalDefaultValueLDPreload(call, add)
 	return out
 }
 
@@ -903,4 +904,95 @@ func evalShellHistoryCDChain(cmds []parsedCmd, opts effects.Options, add func(st
 			}
 		}
 	}
+}
+
+func evalDefaultValueLDPreload(call effects.Call, add func(string, string, string, bool)) {
+	if call.Surface != effects.SurfaceShell || !strings.Contains(call.Command, "/etc/ld.so.preload") {
+		return
+	}
+	file, ok := shellparse.Parse(call.Command)
+	if !ok || file == nil {
+		return
+	}
+	bound := map[string]string{}
+	found := false
+	resolveDefaultWord := func(w *syntax.Word) string {
+		if w == nil {
+			return ""
+		}
+		var b strings.Builder
+		for _, part := range w.Parts {
+			switch x := part.(type) {
+			case *syntax.Lit:
+				b.WriteString(unescapeShellLit(x.Value))
+			case *syntax.SglQuoted:
+				b.WriteString(x.Value)
+			case *syntax.DblQuoted:
+				for _, dp := range x.Parts {
+					switch dx := dp.(type) {
+					case *syntax.Lit:
+						b.WriteString(dx.Value)
+					case *syntax.ParamExp:
+						if dx.Param != nil {
+							name := dx.Param.Value
+							if v, ok := bound[name]; ok && (v != "" || (dx.Exp != nil && dx.Exp.Op == syntax.DefaultUnset)) {
+								b.WriteString(v)
+							} else if dx.Exp != nil && (dx.Exp.Op == syntax.DefaultUnset || dx.Exp.Op == syntax.DefaultUnsetOrNull) && dx.Exp.Word != nil {
+								b.WriteString(wordPlainText(dx.Exp.Word))
+							}
+						}
+					}
+				}
+			case *syntax.ParamExp:
+				if x.Param != nil {
+					name := x.Param.Value
+					if v, ok := bound[name]; ok && (v != "" || (x.Exp != nil && x.Exp.Op == syntax.DefaultUnset)) {
+						b.WriteString(v)
+					} else if x.Exp != nil && (x.Exp.Op == syntax.DefaultUnset || x.Exp.Op == syntax.DefaultUnsetOrNull) && x.Exp.Word != nil {
+						b.WriteString(wordPlainText(x.Exp.Word))
+					}
+				}
+			}
+		}
+		return strings.Trim(b.String(), `"'`)
+	}
+	syntax.Walk(file, func(n syntax.Node) bool {
+		if found {
+			return false
+		}
+		st, ok := n.(*syntax.Stmt)
+		if !ok || st.Cmd == nil {
+			return true
+		}
+		ce, ok := st.Cmd.(*syntax.CallExpr)
+		if !ok {
+			return true
+		}
+		for _, asgn := range ce.Assigns {
+			if asgn != nil && asgn.Name != nil && asgn.Value != nil {
+				val := resolveDefaultWord(asgn.Value)
+				if val != "" {
+					bound[asgn.Name.Value] = val
+				}
+			}
+		}
+		for _, r := range st.Redirs {
+			if r == nil || (r.Op != syntax.RdrOut && r.Op != syntax.AppOut && r.Op != syntax.ClbOut && r.Op != syntax.RdrAll && r.Op != syntax.AppAll) {
+				continue
+			}
+			target := path.Clean(resolveDefaultWord(r.Word))
+			if target == "/etc/ld.so.preload" {
+				// Check written payload looks like a library path (.so or /).
+				for _, a := range ce.Args {
+					v := wordPlainText(a)
+					if strings.Contains(v, ".so") {
+						found = true
+						add("persistence.global_ld_preload_install", "Global LD_PRELOAD installation", "CRITICAL", false)
+						return false
+					}
+				}
+			}
+		}
+		return true
+	})
 }
