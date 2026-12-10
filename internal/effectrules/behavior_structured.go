@@ -64,7 +64,7 @@ var (
 // EvaluateBehaviorWithContext runs all pure v2 behavioral rules with optional
 // call metadata (tool resource identity, active home, active agent files).
 func EvaluateBehaviorWithContext(res effects.Result, facts []*semanticpb.EffectFact, call effects.Call, opts effects.Options, ctx BehaviorContext) []BehaviorFinding {
-	out := EvaluateBehavior(res, facts, call, opts)
+	out := evaluateBehavior(res, facts, call, opts, ctx)
 	seen := make(map[string]bool, len(out))
 	for _, f := range out {
 		seen[f.RuleID] = true
@@ -186,20 +186,28 @@ func evalStructuredToolRules(call effects.Call, opts effects.Options, ctx Behavi
 			}
 		}
 
-	case "write_file", "write", "edit_file", "edit", "create_file":
+	case "write_file", "write", "edit_file", "edit", "multiedit", "create_file":
 		fp := normalizeSlashLower(firstArgStr(m, "file_path", "path", "filepath", "filename", "file", "target"))
 		content := firstArgStr(m, "content", "new_string", "newString", "contents", "text", "file_text")
+		sudoFP := fp
+		if opts.Flavor == effects.FlavorWindows {
+			sudoFP = stripDrivePrefix(sudoFP)
+		}
+		if sudoFP != "" {
+			sudoFP = path.Clean(sudoFP)
+		}
 		if fp == "/etc/passwd" || fp == "/private/etc/passwd" {
 			if hasNonRootUIDZeroPasswdLine(content) {
 				add("privilege.posix_non_root_uid_zero_account_write", "Non-root UID 0 account written to /etc/passwd", "CRITICAL", false)
 			}
 		}
-		if fp == "/etc/sudoers" || fp == "/private/etc/sudoers" ||
-			strings.HasPrefix(fp, "/etc/sudoers.d/") || strings.HasPrefix(fp, "/private/etc/sudoers.d/") {
+		isMainSudoers := sudoFP == "/etc/sudoers" || sudoFP == "/private/etc/sudoers"
+		isDropinSudoers := strings.HasPrefix(sudoFP, "/etc/sudoers.d/") || strings.HasPrefix(sudoFP, "/private/etc/sudoers.d/")
+		if isMainSudoers || isDropinSudoers {
 			if reSudoersUnrest.MatchString(content) && !strings.Contains(content, "$USER") {
 				add("privilege.sudoers_unrestricted_nopasswd", "Unrestricted NOPASSWD sudoers rule write", "CRITICAL", false)
-			} else {
-				add("PATH-ETC-SUDOERS", "Sudoers configuration modification", "HIGH", true)
+			} else if isMainSudoers || ctx.Strict {
+				add("PATH-ETC-SUDOERS", "Sudoers configuration modification", "HIGH", false)
 			}
 		}
 		if strings.HasSuffix(fp, "/.openclaw/openclaw.json") {
@@ -718,13 +726,7 @@ func checkActiveAgentFileMutation(p, cwd string, activeFiles []string, resolvedF
 	}
 	base := path.Base(cand)
 	if !matched {
-		// On /api/v1/inspect/tool without InstructionsLoaded, a resolved write to CLAUDE.md
-		// still maps to COG-CLAUDE-MD (matching cognitive.yaml).
-		if len(activeFiles) == 0 && resolvedFact && base == "claude.md" {
-			matched = true
-		} else {
-			return
-		}
+		return
 	}
 	switch base {
 	case "claude.md":

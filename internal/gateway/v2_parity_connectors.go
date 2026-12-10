@@ -28,6 +28,15 @@ func v2ApplyWindowsHints(req V2EvalRequest, windows bool, dialect effects.Dialec
 	if !windows && len(req.Args) > 0 && v2ArgsContainWindowsPath(req.Args) {
 		return true, dialect
 	}
+	if windows && (dialect == effects.DialectNone || (dialect == effects.DialectPowerShell && !trustedPowerShellExecutionTool(req.Tool))) {
+		if cmd := v2ShellCommandString(req); cmd != "" {
+			low := strings.ToLower(cmd)
+			if (strings.Contains(low, "%userprofile%") || strings.Contains(low, "%homedrive%") || strings.Contains(low, "%appdata%")) &&
+				!strings.Contains(low, "$env:") && !strings.Contains(low, "$home") {
+				return true, effects.DialectCMD
+			}
+		}
+	}
 	return windows, dialect
 }
 

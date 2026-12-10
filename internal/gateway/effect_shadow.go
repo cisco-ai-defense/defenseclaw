@@ -901,7 +901,10 @@ func effectReachUnplaced(c *effectClass, result effects.Result, facts []*semanti
 		if !known {
 			unknown = true
 		}
-		if kind == string(effects.KindOpaque) || effectSetContains(f.GetReasons(), string(effects.ReasonOpaqueCode)) || f.GetDataKind() == string(effects.DataCode) {
+		if kind == string(effects.KindOpaque) ||
+			(kind == string(effects.KindExec) && f.GetTargetState() != "known") ||
+			effectSetContains(f.GetReasons(), string(effects.ReasonOpaqueCode)) ||
+			f.GetDataKind() == string(effects.DataCode) {
 			code = true
 		}
 		t := f.GetTarget()

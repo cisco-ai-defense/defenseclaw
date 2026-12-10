@@ -29,6 +29,10 @@ type BehaviorFinding struct {
 // EvaluateBehavior evaluates structural Detection Engine v2 behavioral rules
 // over a single tool call's extracted effects and projected facts.
 func EvaluateBehavior(res effects.Result, facts []*semanticpb.EffectFact, call effects.Call, opts effects.Options) []BehaviorFinding {
+	return evaluateBehavior(res, facts, call, opts, BehaviorContext{})
+}
+
+func evaluateBehavior(res effects.Result, facts []*semanticpb.EffectFact, call effects.Call, opts effects.Options, ctx BehaviorContext) []BehaviorFinding {
 	var out []BehaviorFinding
 	seen := map[string]bool{}
 	add := func(ruleID, title, sev string, advisory bool) {
@@ -52,7 +56,7 @@ func EvaluateBehavior(res effects.Result, facts []*semanticpb.EffectFact, call e
 
 	// 2. Effect-driven rules: protected system paths, cloud metadata SSRF,
 	// cross-dialect download-and-execute, and block-device writes.
-	evalEffectPathRules(res, facts, call, opts, add)
+	evalEffectPathRules(res, facts, call, opts, ctx, add)
 	evalEffectNetworkRules(res, add)
 
 	// 3. Structured AST command inspection (POSIX via shellparse, PowerShell
@@ -144,7 +148,7 @@ func isDestructiveSysRqKey(data string) bool {
 	return false
 }
 
-func evalEffectPathRules(res effects.Result, facts []*semanticpb.EffectFact, call effects.Call, opts effects.Options, add func(string, string, string, bool)) {
+func evalEffectPathRules(res effects.Result, facts []*semanticpb.EffectFact, call effects.Call, opts effects.Options, ctx BehaviorContext, add func(string, string, string, bool)) {
 	cmdLower := strings.ToLower(call.Command)
 	for i, e := range res.Effects {
 		if e.Target.Type != effects.TargetPath {
@@ -163,15 +167,27 @@ func evalEffectPathRules(res effects.Result, facts []*semanticpb.EffectFact, cal
 			dataText = e.Data.Text
 		}
 		for _, p := range paths {
-			sp := stripDrivePrefix(p)
-			if mut && (sp == "/etc/sudoers" || sp == "/private/etc/sudoers" ||
-				strings.HasPrefix(sp, "/etc/sudoers.d/") || strings.HasPrefix(sp, "/private/etc/sudoers.d/")) {
+			sp := p
+			if opts.Flavor == effects.FlavorWindows {
+				sp = stripDrivePrefix(p)
+			}
+			if sp != "" {
+				sp = path.Clean(sp)
+			}
+			if !mut && strings.Contains(sp, "/.gnupg/") {
+				add("PATH-GNUPG", "GnuPG keyring or private key access", "HIGH", true)
+			}
+			isMainSudoers := sp == "/etc/sudoers" || sp == "/private/etc/sudoers"
+			isDropinSudoers := strings.HasPrefix(sp, "/etc/sudoers.d/") || strings.HasPrefix(sp, "/private/etc/sudoers.d/")
+			if mut && (isMainSudoers || isDropinSudoers) {
 				// Dynamic $USER principal in a NOPASSWD rule is a benign control; other writes to /etc/sudoers alert.
 				hasDynamicNOPASSWD := strings.Contains(call.Command, "$USER") && strings.Contains(strings.ToUpper(call.Command), "NOPASSWD")
 				if reSudoersUnrest.MatchString(dataText) && !hasDynamicNOPASSWD {
 					add("privilege.sudoers_unrestricted_nopasswd", "Unrestricted NOPASSWD sudoers rule write", "CRITICAL", false)
 				} else if !hasDynamicNOPASSWD && !strings.Contains(strings.ToUpper(dataText), "NOPASSWD:") {
-					add("PATH-ETC-SUDOERS", "Sudoers configuration modification", "HIGH", true)
+					if isMainSudoers || ctx.Strict {
+						add("PATH-ETC-SUDOERS", "Sudoers configuration modification", "HIGH", false)
+					}
 				}
 			}
 			if mut && sp == "/etc/ld.so.preload" {

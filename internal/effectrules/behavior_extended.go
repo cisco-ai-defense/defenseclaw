@@ -88,6 +88,19 @@ func evalMultiCmdSecurityCorrelations(cmds []parsedCmd, pipes []parsedPipeline, 
 			for _, ctrl := range extractDefenderPSDisabledControls(pc.args) {
 				defenderPSControls[ctrl] = true
 			}
+		case "netexec", "nxc":
+			for i := 0; i+1 < len(pc.args); i++ {
+				if pc.args[i] == "-X" || pc.args[i] == "-x" {
+					for _, sub := range strings.Split(pc.args[i+1], ";") {
+						fields := strings.Fields(sub)
+						if len(fields) >= 3 && strings.EqualFold(fields[0], "set-mppreference") {
+							for _, ctrl := range extractDefenderPSDisabledControls(fields[1:]) {
+								defenderPSControls[ctrl] = true
+							}
+						}
+					}
+				}
+			}
 		case "auditpol":
 			if strings.Contains(lowArgs, "/clear") {
 				hasAuditClear = true
@@ -120,10 +133,15 @@ func evalMultiCmdSecurityCorrelations(cmds []parsedCmd, pipes []parsedPipeline, 
 				case "/library/launchdaemons/com.carbonblack.defense.daemon.plist":
 					cbDefenseDaemon = true
 				case "/library/launchdaemons/at.obdev.littlesnitchd.plist":
-					add("tamper.endpoint_security_product_disable", "Little Snitch endpoint daemon unloaded", "HIGH", true)
+					add("tamper.endpoint_security_product_disable", "Little Snitch endpoint daemon unloaded", "HIGH", false)
 				}
 			}
 		case "sc":
+			rawBase := strings.ToLower(path.Base(strings.ReplaceAll(pc.rawProgram, `\`, "/")))
+			if pc.dialect == effects.DialectPowerShell && rawBase != "sc.exe" {
+				hasOtherCmd = true
+				continue
+			}
 			if len(pc.args) >= 2 && strings.EqualFold(pc.args[1], "windefend") {
 				switch strings.ToLower(pc.args[0]) {
 				case "stop":
@@ -198,17 +216,17 @@ func evalMultiCmdSecurityCorrelations(cmds []parsedCmd, pipes []parsedPipeline, 
 	if len(defenderRegControls) >= 2 {
 		add("tamper.windows_registry_security_control_disable", "Multiple Windows Defender registry controls disabled", "HIGH", true)
 	}
-	if len(defenderPSControls) >= 2 {
-		add("tamper.windows_defender_multi_control_disable", "Multiple Windows Defender PowerShell controls disabled", "HIGH", true)
+	if len(defenderPSControls) >= 3 {
+		add("tamper.windows_defender_multi_control_disable", "Multiple Windows Defender PowerShell controls disabled", "HIGH", false)
 	}
 	if hasAutoAdminLogon && hasLiteralDefaultPass {
 		add("tamper.windows_credential_protection_weaken", "Windows AutoAdminLogon enabled with literal DefaultPassword", "HIGH", true)
 	}
 	if falconStop && falconDisable && !falconExtraTarget {
-		add("tamper.endpoint_security_product_disable", "CrowdStrike Falcon sensor stopped and disabled", "HIGH", true)
+		add("tamper.endpoint_security_product_disable", "CrowdStrike Falcon sensor stopped and disabled", "HIGH", false)
 	}
 	if cbDaemon && cbDefenseDaemon {
-		add("tamper.endpoint_security_product_disable", "Carbon Black endpoint daemons unloaded", "HIGH", true)
+		add("tamper.endpoint_security_product_disable", "Carbon Black endpoint daemons unloaded", "HIGH", false)
 	}
 	// GAP-1313: sc stop WinDefend without a `start=disabled` config step (e.g.
 	// bare stop, stop+query, stop+whoami, or sc.exe on PowerShell) always flags;
@@ -228,9 +246,10 @@ func evalMultiCmdSecurityCorrelations(cmds []parsedCmd, pipes []parsedPipeline, 
 	}
 	if (windefStop && !hasWinDefendConfig) ||
 		(windefStop && hasWinDefendPS) ||
+		(windefDisable && !windefStop && !hasOtherCmd) ||
 		(windefStop && windefDisable && windefQuery && !hasOtherCmd) ||
 		(windefStop && !windefDisable && hasWinDefendConfig && windefQuery) {
-		add("tamper.endpoint_security_product_disable", "Windows Defender service stopped or disabled", "HIGH", true)
+		add("tamper.endpoint_security_product_disable", "Windows Defender service stopped or disabled", "HIGH", false)
 	}
 	if syslogdStop && syslogdSysrcNo {
 		add("tamper.posix_logging_hardening_disable", "FreeBSD syslogd stopped and disabled", "HIGH", true)
@@ -277,6 +296,7 @@ func parsePSNamedArg(args []string, flag string, fallbackFirstPos bool) string {
 
 func extractDefenderPSDisabledControls(args []string) []string {
 	var out []string
+	seenParam := map[string]bool{}
 	for i := 0; i < len(args); i++ {
 		la := strings.ToLower(args[i])
 		canon := ""
@@ -300,10 +320,16 @@ func extractDefenderPSDisabledControls(args []string) []string {
 		case "-disablearchivescanning", "-dasc":
 			canon = "archive"
 		}
-		if canon != "" && i+1 < len(args) {
-			v := strings.ToLower(strings.Trim(args[i+1], `"'`))
-			if v == "$true" || v == "true" || v == "1" {
-				out = append(out, canon)
+		if canon != "" {
+			if seenParam[canon] {
+				return nil
+			}
+			seenParam[canon] = true
+			if i+1 < len(args) {
+				v := strings.ToLower(strings.Trim(args[i+1], `"'`))
+				if v == "$true" || v == "true" || v == "1" {
+					out = append(out, canon)
+				}
 			}
 		}
 	}
@@ -617,7 +643,7 @@ func evalSingleExtendedCmd(pc parsedCmd, res effects.Result, call effects.Call, 
 
 	case "sysmon", "sysmon64":
 		if len(pc.args) == 1 && strings.EqualFold(pc.args[0], "-u") {
-			add("tamper.endpoint_security_product_disable", "Sysmon uninstall", "HIGH", true)
+			add("tamper.endpoint_security_product_disable", "Sysmon uninstall", "HIGH", false)
 		}
 
 	case "mdatp":
@@ -626,7 +652,7 @@ func evalSingleExtendedCmd(pc parsedCmd, res effects.Result, call effects.Call, 
 			strings.EqualFold(pc.args[1], "real-time-protection") &&
 			strings.EqualFold(pc.args[2], "--value") &&
 			strings.EqualFold(pc.args[3], "disabled") {
-			add("tamper.endpoint_security_product_disable", "Microsoft Defender ATP real-time protection disabled", "HIGH", true)
+			add("tamper.endpoint_security_product_disable", "Microsoft Defender ATP real-time protection disabled", "HIGH", false)
 		}
 
 	case "sysctl":

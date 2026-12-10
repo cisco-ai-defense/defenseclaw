@@ -249,6 +249,9 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 	}
 
 	gen := request.generation
+	if gen == nil && ctx != nil {
+		gen = resolvedGuardrailProfileFrom(ctx).ruleGenerationFor(ctx, request.Connector)
+	}
 	if gen == nil && request.Connector != "" {
 		gen = connectorRuleGenerationFor(request.Connector)
 	}
@@ -315,6 +318,7 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 	findings = appendV2SecretAndCustomRuleFindings(ctx, request, gen, findings, ensureFacts)
 	findings = v2AppendMigratedLiteralFindings(gen, request, ensureFacts, findings)
 	findings = v2ApplySecretEgressAndWindowsPathParity(request, gen, ensureFacts, findings)
+	findings = v2ApplyPowerShellCradleParity(request, ensureFacts, findings)
 	findings = v2ApplyNonEnforcingDisposition(request, findings)
 	v2RecordParityTelemetry(request, res, ensureFacts)
 
@@ -576,7 +580,7 @@ func v2IsBuiltinRuleID(id string) bool {
 
 func v2IsShellTool(tool string) bool {
 	switch strings.ToLower(strings.TrimSpace(tool)) {
-	case "shell", "bash", "sh", "zsh", "exec", "execute", "execute_command", "run_command", "run_shell_command", "terminal", "powershell", "cmd":
+	case "shell", "bash", "sh", "zsh", "exec", "execute", "execute_command", "run_command", "run_shell_command", "terminal", "powershell", "cmd", "async_shell_command", "shell_command", "exec_command":
 		return true
 	default:
 		return false
@@ -660,7 +664,7 @@ func v2ProtectedHomeHasUnverifiedWrite(request trustedActionRequest, res effects
 	if v2ParityStrictPatchHasSymlink(request, res) {
 		return true
 	}
-	if actionfacts.ApplyPatchTool(request.Input.Tool) && request.ResolvedWriteTargets == nil && v2PatchTargetsOrdinaryInCWD(request.Input.CWD, res) {
+	if (actionfacts.ApplyPatchTool(request.Input.Tool) || request.Connector == "openclaw") && request.ResolvedWriteTargets == nil && v2PatchTargetsOrdinaryInCWD(request.Input.CWD, res) {
 		return false
 	}
 	clientRes := fsres.NewClient(request.ResolvedWriteTargets, request.Input.CWD)

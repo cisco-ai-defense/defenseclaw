@@ -14,6 +14,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/effectrules"
 	"github.com/defenseclaw/defenseclaw/internal/effects"
 	"github.com/defenseclaw/defenseclaw/internal/effects/fsres"
+	"github.com/defenseclaw/defenseclaw/internal/gateway/connector"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/decide"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/semantic"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/semanticpb"
@@ -107,6 +108,14 @@ func v2BuildCall(req V2EvalRequest) (effects.Call, effects.Options, bool) {
 	case len(req.Argv) > 0:
 		return effects.Call{Surface: effects.SurfaceArgv, Tool: req.Tool, Argv: req.Argv, Args: req.Args}, opts, true
 	case len(req.Args) > 0:
+		if rawCmdArgs, ok := connector.ShellCommandArgs(req.Connector, req.Tool, req.Args); ok {
+			var cm struct {
+				Command string `json:"command"`
+			}
+			if json.Unmarshal(rawCmdArgs, &cm) == nil && strings.TrimSpace(cm.Command) != "" {
+				return effects.Call{Surface: effects.SurfaceShell, Tool: req.Tool, Command: cm.Command, Args: rawCmdArgs}, opts, true
+			}
+		}
 		if c, o, ok := v2ParityBuildGenericCall(req, opts); ok {
 			return c, o, true
 		}

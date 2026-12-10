@@ -485,8 +485,12 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 				rf.Severity = "HIGH"
 				rf.Proof = rf.Proof.Advise()
 			}
+		} else if exactFallbackMetadata[bf.RuleID].detectionOnly || semanticOwnerMetadata[bf.RuleID].detectionOnly {
+			rf.Proof = rf.Proof.Record()
 		} else if bf.Advisory && (!strict || ((bf.RuleID == "CMD-SUDO" || bf.RuleID == "PATH-ENV-FILE") && bf.Severity == "MEDIUM") || bf.RuleID == "CMD-CHMOD-WORLD" || bf.RuleID == "PATH-AWS-CREDS" || bf.RuleID == "PATH-KUBE" || bf.RuleID == "PATH-DOCKER") {
 			rf.Proof = rf.Proof.Advise()
+		} else if strict && (bf.RuleID == "tamper.endpoint_security_product_disable" || bf.RuleID == "tamper.windows_defender_multi_control_disable") {
+			rf.Severity = "CRITICAL"
 		}
 		rf.proof = newFindingProof(findingProofEffect, bf.RuleID, true)
 		findings = append(findings, rf)

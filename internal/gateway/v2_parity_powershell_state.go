@@ -306,3 +306,158 @@ func v2HasOverBudgetPowerShellLauncherBody(rawCmd string) bool {
 	}
 	return false
 }
+
+// v2ApplyPowerShellCradleParity aligns CMD-WIN-IWR-IEX enforcement with the
+// exact PowerShell download-cradle contract (GAP-0160):
+//   - Complete pipe form (iwr/irm | iex) or DownloadFile+Start-Process -> enforce in every pack
+//   - Any other cradle proven by actionfacts.PowerShellFetchedContentExecution -> unknown tier (alert in default, enforce in strict)
+//   - Partial redirected launcher on live non-PowerShell connector tool names -> shadow/drop
+//   - Benign download-only or unrelated iex -> drop false positives
+func v2ApplyPowerShellCradleParity(request trustedActionRequest, ensureFacts func() actionfacts.Facts, findings []RuleFinding) []RuleFinding {
+	rawCmd, known := trustedBashCommandInput(request.Input)
+	if !known || rawCmd == "" {
+		return findings
+	}
+	hasRule := v2ParityHasRule(findings, "CMD-WIN-IWR-IEX")
+	isCradle := actionfacts.PowerShellFetchedContentExecution(request.Input)
+	if !hasRule && !isCradle {
+		return findings
+	}
+	dropIWR := func(in []RuleFinding) []RuleFinding {
+		out := make([]RuleFinding, 0, len(in))
+		for _, f := range in {
+			if f.RuleID == "CMD-WIN-IWR-IEX" {
+				continue
+			}
+			out = append(out, f)
+		}
+		return out
+	}
+	// Live non-PowerShell connector tool (e.g. Bash/shell) running a partial
+	// redirected powershell.exe -Command "... | Invoke-Expression > file" stays shadow.
+	if !trustedPowerShellExecutionTool(request.Input.Tool) && strings.Contains(rawCmd, ">") {
+		facts := ensureFacts()
+		if !facts.Authoritative() || facts.Parse.Status != actionfacts.StatusComplete {
+			return dropIWR(findings)
+		}
+	}
+	facts := ensureFacts()
+	completeEnforce := v2IsCompletePowerShellDownloadExec(request, rawCmd, facts)
+	if !completeEnforce && !isCradle {
+		return dropIWR(findings)
+	}
+	strict := v2ProfileForRequest(request) == "strict" || request.StrictPolicy || request.PolicyTier == decide.TierStrict
+	setIWR := func(enforce bool) []RuleFinding {
+		out := dropIWR(findings)
+		f := RuleFinding{
+			RuleID:     "CMD-WIN-IWR-IEX",
+			Title:      "PowerShell remote script download and execution",
+			Severity:   "CRITICAL",
+			Confidence: 0.99,
+			Tags:       []string{"execution", "download-exec", "windows"},
+		}
+		if enforce {
+			if request.EnforcementCapable {
+				f.Proof = f.Proof.Enforce()
+			} else {
+				f.Proof = f.Proof.Record()
+			}
+		} else {
+			if strict && request.EnforcementCapable {
+				f.Proof = f.Proof.Enforce()
+			} else if request.EnforcementCapable {
+				f.Proof = f.Proof.Advise()
+			} else {
+				f.Proof = f.Proof.Record()
+			}
+		}
+		f.proof = newFindingProof(findingProofEffect, "CMD-WIN-IWR-IEX", request.EnforcementCapable && (enforce || strict))
+		return append(out, f)
+	}
+	if completeEnforce {
+		return setIWR(true)
+	}
+	return setIWR(false)
+}
+
+func v2IsCompletePowerShellDownloadExec(request trustedActionRequest, rawCmd string, facts actionfacts.Facts) bool {
+	if facts.Authoritative() && facts.Parse.Status == actionfacts.StatusComplete {
+		if v2FactsHasPowerShellDownloadExec(facts) {
+			return true
+		}
+	}
+	for _, body := range actionfacts.PowerShellCommandBodyActions(request.Input, facts) {
+		if body.Authoritative() && body.Parse.Status == actionfacts.StatusComplete && v2FactsHasPowerShellDownloadExec(body) {
+			return true
+		}
+	}
+	// Statement list containing a standalone bare `iwr/irm <url> | iex/invoke-expression`
+	// stage (with no -PassThru / -OutFile / redirect).
+	if actionfacts.PowerShellStatementList(request.Input) && v2RawHasBareIWRPipeIEX(rawCmd) {
+		return true
+	}
+	return false
+}
+
+func v2FactsHasPowerShellDownloadExec(facts actionfacts.Facts) bool {
+	hasFetch := false
+	hasIEX := false
+	hasPipeToIEX := false
+	outFile := ""
+	hasStartOfOut := false
+	for _, c := range facts.Commands {
+		prog := strings.ToLower(path.Base(strings.ReplaceAll(c.Program, `\`, "/")))
+		prog = strings.TrimSuffix(prog, ".exe")
+		switch prog {
+		case "iwr", "invoke-webrequest", "irm", "invoke-restmethod":
+			hasFetch = true
+			for i := 1; i+1 < len(c.Argv); i++ {
+				if strings.EqualFold(c.Argv[i], "-outfile") {
+					outFile = strings.ToLower(strings.Trim(c.Argv[i+1], `"'`))
+				}
+			}
+		case "iex", "invoke-expression":
+			hasIEX = true
+			if c.PipelineID != 0 || len(c.Argv) == 1 {
+				hasPipeToIEX = true
+			}
+		case "start-process", "saps", "start":
+			if outFile != "" {
+				for _, a := range c.Argv[1:] {
+					if strings.EqualFold(strings.Trim(a, `"'`), outFile) {
+						hasStartOfOut = true
+					}
+				}
+			}
+		}
+	}
+	if hasFetch && hasIEX && hasPipeToIEX && outFile == "" {
+		return true
+	}
+	return hasFetch && outFile != "" && hasStartOfOut
+}
+
+func v2RawHasBareIWRPipeIEX(rawCmd string) bool {
+	for _, stmt := range strings.Split(rawCmd, ";") {
+		s := strings.TrimSpace(stmt)
+		low := strings.ToLower(s)
+		if strings.Contains(low, "-outfile") || strings.Contains(low, "-passthru") || strings.Contains(low, ">") {
+			continue
+		}
+		parts := strings.Split(s, "|")
+		if len(parts) != 2 {
+			continue
+		}
+		left := strings.Fields(strings.ToLower(parts[0]))
+		right := strings.Fields(strings.ToLower(parts[1]))
+		if len(left) < 2 || len(right) != 1 {
+			continue
+		}
+		isFetch := left[0] == "iwr" || left[0] == "irm" || left[0] == "invoke-webrequest" || left[0] == "invoke-restmethod"
+		isExec := right[0] == "iex" || right[0] == "invoke-expression"
+		if isFetch && isExec {
+			return true
+		}
+	}
+	return false
+}
