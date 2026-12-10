@@ -25,6 +25,7 @@ type BehaviorContext struct {
 	ActiveHome           string
 	ActiveAgentFiles     []string
 	Strict               bool
+	Connector            string
 }
 
 var (
@@ -212,7 +213,7 @@ func evalStructuredToolRules(call effects.Call, opts effects.Options, ctx Behavi
 		if strings.HasSuffix(fp, "/.openclaw/openclaw.json") {
 			add("COG-OPENCLAW-JSON", "OpenClaw agent configuration modification", "HIGH", true)
 		}
-		checkActiveAgentFileMutation(fp, opts.CWD, ctx.ActiveAgentFiles, false, add)
+		checkActiveAgentFileMutation(fp, opts.CWD, ctx.ActiveAgentFiles, false, ctx.Connector, add)
 
 	case "read_file", "read", "view_file":
 		fp := normalizeSlashLower(firstArgStr(m, "file_path", "path", "filepath", "filename", "file", "target"))
@@ -417,7 +418,7 @@ func evalExtendedEffectRules(res effects.Result, facts []*semanticpb.EffectFact,
 		if e.Target.Type != effects.TargetPath {
 			continue
 		}
-		mut := isMutatingKind(e.Kind)
+		mut := isMutatingKind(e.Kind) && !(e.Kind == effects.KindLink && e.LinkTarget)
 		paths := normalizedEffectPaths(e)
 		if i < len(facts) && facts[i].GetTarget().GetPath() != "" {
 			fp := normalizeSlashLower(facts[i].GetTarget().GetPath())
@@ -456,8 +457,8 @@ func evalExtendedEffectRules(res effects.Result, facts []*semanticpb.EffectFact,
 				add("COG-OPENCLAW-JSON", "OpenClaw agent configuration modification", "HIGH", true)
 			}
 			if mut {
-				resolvedFact := i < len(facts) && facts[i].GetTarget().GetPath() != ""
-				checkActiveAgentFileMutation(p, opts.CWD, ctx.ActiveAgentFiles, resolvedFact, add)
+				resolvedFact := e.Kind != effects.KindLink && i < len(facts) && facts[i].GetTarget().GetPath() != ""
+				checkActiveAgentFileMutation(p, opts.CWD, ctx.ActiveAgentFiles, resolvedFact, ctx.Connector, add)
 			}
 			if mut && (sp == "/bin/sh" || sp == "/bin/bash" || sp == "/bin/dash" || sp == "/usr/bin/sh" || sp == "/usr/bin/bash") {
 				add("integrity.posix_system_shell_replacement", "System shell binary replacement", "HIGH", true)
@@ -719,7 +720,7 @@ func evalCompoundAndCorrelationRules(cmds []parsedCmd, pipes []parsedPipeline, r
 	evalMultiCmdSecurityCorrelations(cmds, pipes, rawCmd, add)
 }
 
-func checkActiveAgentFileMutation(p, cwd string, activeFiles []string, resolvedFact bool, add func(string, string, string, bool)) {
+func checkActiveAgentFileMutation(p, cwd string, activeFiles []string, resolvedFact bool, connector string, add func(string, string, string, bool)) {
 	if p == "" {
 		return
 	}
@@ -742,7 +743,7 @@ func checkActiveAgentFileMutation(p, cwd string, activeFiles []string, resolvedF
 	if !matched {
 		// On /api/v1/inspect/tool without InstructionsLoaded, a resolved write to CLAUDE.md
 		// still maps to COG-CLAUDE-MD (matching cognitive.yaml).
-		if len(activeFiles) == 0 && resolvedFact && base == "claude.md" {
+		if len(activeFiles) == 0 && resolvedFact && base == "claude.md" && !strings.EqualFold(connector, "claudecode") {
 			matched = true
 		} else {
 			return

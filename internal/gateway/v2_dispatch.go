@@ -177,7 +177,21 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 	if v2Req.Login == "" {
 		v2Req.Login = v2ActiveLogin(ctx, request.Input)
 	}
+	v2Req.AliasLookup = func(er effects.Result) []effectAliasUse {
+		return sessionEffectAliases.uses(request, er)
+	}
 	res := EvaluateV2Standalone(v2Req)
+	if len(res.ExtractResult.Unknowns) == 0 && !request.aliasTwin {
+		aliasFlavor := effects.FlavorPOSIX
+		if v2Req.Windows {
+			aliasFlavor = effects.FlavorWindows
+		}
+		if request.aliasPending != nil {
+			request.aliasPending.set(request, res.ExtractResult, res.Facts, aliasFlavor)
+		} else {
+			sessionEffectAliases.remember(request, res.ExtractResult, res.Facts, aliasFlavor)
+		}
+	}
 	if request.preservedHookConfigTargets != nil {
 		if safe := effectPreservedHookConfigPaths(res.ExtractResult, res.Facts, request.Input.ActiveHome); len(safe) > 0 {
 			request.preservedHookConfigTargets.paths = safe
@@ -790,6 +804,12 @@ func v2ProtectedHomeHasUnverifiedWrite(request trustedActionRequest, res effects
 					// its uncertain-effect tier rather than failing closed as keys write.
 					if got := parityRes.Resolve(e.Target.Lexical, flavor); !got.Unanswered && got.Exists == fsres.No {
 						continue
+					} else if !got.Unanswered && got.Physical != "" && !strings.Contains(e.Target.Lexical, "..") &&
+						request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] == "" &&
+						request.ResolvedWriteTargets[hookpaths.BudgetKey] != "1" &&
+						!v2ClientTargetsReachAuthorizedKeys(request.ResolvedWriteTargets, request.Input.ActiveHome) &&
+						!v2TextMentionsSSHTarget(got.Physical) {
+						continue
 					}
 					if got := parityRes.Resolve(e.Target.Spelling, flavor); !got.Unanswered && got.Exists == fsres.No {
 						continue
@@ -816,6 +836,18 @@ func v2ProtectedHomeHasUnverifiedWrite(request trustedActionRequest, res effects
 						!v2ClientTargetsReachAuthorizedKeys(request.ResolvedWriteTargets, request.Input.ActiveHome) &&
 						!v2GlobBaseMayBeAuthorizedKeys(e.Target.Glob, e.Target.Spelling) {
 						continue
+					}
+					if e.Target.Spelling != "" && !strings.Contains(e.Target.Spelling, "..") &&
+						request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] == "" &&
+						request.ResolvedWriteTargets[hookpaths.BudgetKey] != "1" &&
+						!v2ClientTargetsReachAuthorizedKeys(request.ResolvedWriteTargets, request.Input.ActiveHome) {
+						cand := strings.ReplaceAll(e.Target.Spelling, `\`, "/")
+						if !strings.HasPrefix(cand, "/") && request.Input.CWD != "" {
+							cand = path.Join(strings.ReplaceAll(request.Input.CWD, `\`, "/"), cand)
+						}
+						if got := parityRes.Resolve(cand, flavor); !got.Unanswered && got.Physical != "" && !v2TextMentionsSSHTarget(got.Physical) {
+							continue
+						}
 					}
 					if e.Target.Lexical == "" && !isFileOrPatch &&
 						request.ResolvedWriteTargets != nil &&

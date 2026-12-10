@@ -292,12 +292,19 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 	}
 
 	text := effectReachText(call)
+	var aliasUses []effectAliasUse
+	if len(result.Unknowns) == 0 && req.AliasLookup != nil {
+		aliasUses = req.AliasLookup(result)
+	}
 	reachEnv := newEffectReachEnv(req.ActiveHome, text)
 	grade := func(reading effects.Result, f []*semanticpb.EffectFact, flavor effects.Flavor) v2Classified {
 		if v2InertTextCall(reading, call) {
 			return v2Classified{}
 		}
 		vc := v2ClassifyEffects(reading, f, call, flavor, tier, reachEnv, res)
+		for _, use := range aliasUses {
+			addEffectAliasUse(&vc.effectClass, result, use)
+		}
 		effectReachUnplaced(&vc.effectClass, reading, f, text, req.ActiveHome, flavor)
 		return vc
 	}
@@ -352,6 +359,22 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 	shadow.FetchedScriptRule, shadow.FetchedScriptNoExec = fetchRule, fetchNoExec
 
 	findings := effectShadowFindings(shadow, effectRulesOn)
+	hasAliasWrite := false
+	for _, use := range aliasUses {
+		if use.proof.Kind != decide.KindRead {
+			hasAliasWrite = true
+			break
+		}
+	}
+	if hasAliasWrite {
+		for i := range findings {
+			if findings[i].RuleID == "effect.protected_target_restricted" {
+				findings[i].Severity = "CRITICAL"
+				findings[i].Proof = decide.Proof{}
+				findings[i].floorRaiseOnly = true
+			}
+		}
+	}
 	// Standalone v2: decide.RuleFor intentionally returns empty for own SSH
 	// private-key writes (for 1.0.10 shadow mode); emit PATH-SSH-DIR here so
 	// file tools and shell writes share the documented HIGH cell (GAP-2057).
@@ -539,6 +562,7 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 		ActiveHome:           req.ActiveHome,
 		ActiveAgentFiles:     req.ActiveAgentFiles,
 		Strict:               strict,
+		Connector:            req.Connector,
 	}
 	for _, bf := range effectrules.EvaluateBehaviorWithContext(result, facts, call, opts, bctx) {
 		if existingRules[bf.RuleID] || v2ParitySkipGenericArgvRule(req, call, bf.RuleID) {

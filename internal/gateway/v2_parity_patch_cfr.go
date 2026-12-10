@@ -477,7 +477,8 @@ func v2ParityEvalExtractedEffects(
 	strict bool,
 ) []RuleFinding {
 	for _, e := range res.Effects {
-		if e.Target.Type != effects.TargetPath || !mutatingEffectKind(string(e.Kind)) {
+		if e.Target.Type != effects.TargetPath || !mutatingEffectKind(string(e.Kind)) ||
+			(e.Kind == effects.KindLink && e.LinkTarget) {
 			continue
 		}
 		raws := []string{e.Target.Physical, e.Target.Path, e.Target.Lexical, e.Target.Spelling}
