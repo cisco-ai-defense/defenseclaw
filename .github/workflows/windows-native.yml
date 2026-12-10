@@ -63,7 +63,7 @@ jobs:
     if: ${{ !cancelled() && needs.changes.outputs.windows_go != 'false' }}
     runs-on: windows-latest
     timeout-minutes: 20
-    # Each part has its own runner: gwN runs shard N of 32 of the gateway
+    # Each part has its own runner: gwN runs shard N of 36 of the gateway
     # package and cnN shard N of 18 of the connector package, both balanced
     # on recorded Windows test times (scripts/test-timings/go-windows.json).
     # The two packages ran one after the other on each gw runner (a compile
@@ -119,6 +119,10 @@ jobs:
           - { shard: gw29, kind: gateway, index: 29 }
           - { shard: gw30, kind: gateway, index: 30 }
           - { shard: gw31, kind: gateway, index: 31 }
+          - { shard: gw32, kind: gateway, index: 32 }
+          - { shard: gw33, kind: gateway, index: 33 }
+          - { shard: gw34, kind: gateway, index: 34 }
+          - { shard: gw35, kind: gateway, index: 35 }
           - { shard: cn0, kind: connector, index: 0 }
           - { shard: cn1, kind: connector, index: 1 }
           - { shard: cn2, kind: connector, index: 2 }
@@ -384,7 +388,7 @@ jobs:
           # and selector-compilation memory.
           $suiteKind = [string]$env:GO_SUITE_KIND
           $matrixShard = [int]$env:GO_SUITE_INDEX
-          $nativeTestShardCount = 32
+          $nativeTestShardCount = 36
           $connectorTestShardCount = 18
           $remainingPackageShardCount = 17
           $hookexecTestShardCount = 6
