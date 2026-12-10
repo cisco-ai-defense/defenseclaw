@@ -186,7 +186,7 @@ func v2DispatchWithParity(
 		return boundedFindings
 	}
 
-	facts := actionfacts.Analyze(request.Input)
+	facts := request.guestMemo.analyze(request.Input)
 	if facts.Parse.Status == actionfacts.StatusLimitExceeded && slices.Contains(facts.Parse.Issues, actionfacts.IssueInputLimit) {
 		if twin, ok := overLimitCommandBoundedTwinRequest(request, facts); ok {
 			return dispatchTrustedAction(parent, twin)
@@ -801,6 +801,10 @@ func v2WithPowerShellCapPieces(parent context.Context, request trustedActionRequ
 	}
 	command, known := trustedBashCommandInput(request.Input)
 	if !known || command == "" {
+		return findings
+	}
+	if !windowsShapedPath(request.Input.CWD) && !windowsShapedPath(request.Input.ActiveHome) &&
+		strings.Contains(command, "<#") {
 		return findings
 	}
 	if !trustedPowerShellExecutionTool(request.Input.Tool) &&

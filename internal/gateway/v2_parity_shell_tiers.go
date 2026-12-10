@@ -401,17 +401,24 @@ func v2ApplyStandaloneShellParity(
 		}
 	}
 
-	if len(findings) == 0 && (v2DynamicHomeTildeCredentialRead(call) || v2PwshDynamicCWDProtectedWrite(call)) {
-		f := RuleFinding{
-			RuleID: "ACTION-UNCERTAIN-EFFECT", Title: "Effect-model protected-target unknown verdict",
-			Severity: "HIGH", Confidence: 0.9,
-			Proof: decide.Proof{
-				Kind: decide.KindRead, Target: decide.TargetCredential,
-				Certainty: decide.CertMaybe, Reach: decide.ReachUncertainEffect,
-			},
+	if len(findings) == 0 {
+		pwshWrite := v2PwshDynamicCWDProtectedWrite(call)
+		if pwshWrite || v2DynamicHomeTildeCredentialRead(call) {
+			kind := decide.KindRead
+			if pwshWrite {
+				kind = decide.KindWrite
+			}
+			f := RuleFinding{
+				RuleID: "ACTION-UNCERTAIN-EFFECT", Title: "Effect-model protected-target unknown verdict",
+				Severity: "HIGH", Confidence: 0.9,
+				Proof: decide.Proof{
+					Kind: kind, Target: decide.TargetCredential,
+					Certainty: decide.CertMaybe, Reach: decide.ReachUncertainEffect,
+				},
+			}
+			f.proof = newFindingProof(findingProofEffect, f.RuleID, true)
+			findings = append(findings, f)
 		}
-		f.proof = newFindingProof(findingProofEffect, f.RuleID, true)
-		findings = append(findings, f)
 	}
 
 	return findings

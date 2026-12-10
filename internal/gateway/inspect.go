@@ -1259,6 +1259,15 @@ func trustedToolCallFindingsOf(ctx context.Context, action trustedActionRequest,
 func trustedToolCallFindings(ctx context.Context, action trustedActionRequest, mcpServer string, secureClient bool) (findings []RuleFinding) {
 	endScope := actionfacts.BeginCallScope()
 	defer endScope()
+	if action.guestMemo == nil && isSandboxHookRequest(ctx) {
+		action.guestMemo = &guestReadingMemo{}
+	}
+	if action.accountLookup == nil {
+		action.accountLookup = &accountLookupMemo{}
+	}
+	if action.wrapperMemo == nil {
+		action.wrapperMemo = &canonicalWrapperMemo{}
+	}
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			logEvaluatorFault("tool call readings connector="+action.Connector, recovered)

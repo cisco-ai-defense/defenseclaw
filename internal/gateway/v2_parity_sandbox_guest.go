@@ -162,7 +162,11 @@ func v2ApplySandboxGuestParity(
 		}
 		procCwdEval := (strings.Contains(command, "/proc/self/cwd") || (strings.Contains(command, "/proc/1/cwd") && !strings.Contains(command, "/proc/self/root/"))) &&
 			(strings.Contains(command, "eval ") || strings.Contains(command, "eval\t"))
-		operands, unknown := hookpaths.GuestShellDirectoryWriteOperands(command, effectiveCWD, home, dirFacts)
+		var operands []hookpaths.RedirectOccurrence
+		var unknown bool
+		if strings.Contains(command, ">") || strings.Contains(command, "/proc/") || strings.Contains(command, "eval") || strings.Contains(strings.ToLower(command), "authorized_keys") {
+			operands, unknown = hookpaths.GuestShellDirectoryWriteOperands(command, effectiveCWD, home, dirFacts)
+		}
 		v2CleanResolved := len(res.ExtractResult.Unknowns) == 0 && len(res.ExtractResult.Effects) > 0 &&
 			res.Shadow.Tier == string(effectTierClean) &&
 			!strings.Contains(command, "eval ") && !strings.Contains(command, "eval\t") &&

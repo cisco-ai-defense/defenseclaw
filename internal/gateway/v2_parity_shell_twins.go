@@ -83,7 +83,7 @@ func v2ApplyShellTierParity(
 			strings.Contains(lowWin, " -e ") ||
 			strings.Contains(lowWin, "python") ||
 			strings.Contains(lowWin, "node ")
-		if mayHit {
+		if mayHit && !v2OnlyDriveRelativeProtectedPath(command) {
 			dec := hookpaths.ActionCommandDecisionWithDialectAndGlobFacts(command, request.Input.CWD, request.Input.ActiveHome, request.Input.DialectHint, nil)
 			if dec == hookpaths.ProtectedTargetDecision {
 				readsOnly := hookpaths.ActionMentionsNoWriteRole(command, request.Input.CWD, request.Input.ActiveHome, request.Input.DialectHint, nil)
@@ -464,4 +464,26 @@ func v2ApplyGAP0843UnknownTier(request trustedActionRequest, findings []RuleFind
 		out = append(out, f)
 	}
 	return withUnknownFinding(out, unknownReasonFinding(v2UnknownKeyMentionTitle, v2UnknownKeyMentionReason, request.EnforcementCapable))
+}
+
+// v2OnlyDriveRelativeProtectedPath reports a Windows CMD command whose only
+// protected path mention is a drive-relative spelling like C:Users\... (drive
+// letter + colon with no backslash or slash after the colon).
+func v2OnlyDriveRelativeProtectedPath(cmd string) bool {
+	sawDriveRel := false
+	for _, tok := range strings.FieldsFunc(cmd, func(r rune) bool {
+		return r == ' ' || r == '\t' || r == '"' || r == '\'' || r == ';' || r == '>' || r == '<'
+	}) {
+		low := strings.ToLower(tok)
+		if !strings.Contains(low, "authorized_keys") && !strings.Contains(low, ".ssh") {
+			continue
+		}
+		if len(tok) >= 3 && ((tok[0] >= 'a' && tok[0] <= 'z') || (tok[0] >= 'A' && tok[0] <= 'Z')) &&
+			tok[1] == ':' && tok[2] != '\\' && tok[2] != '/' {
+			sawDriveRel = true
+			continue
+		}
+		return false
+	}
+	return sawDriveRel
 }
