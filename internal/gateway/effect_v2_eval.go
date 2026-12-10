@@ -252,6 +252,15 @@ func v2ProtectedSets(f *semanticpb.EffectFact, t *semanticpb.EffectTarget, kind 
 			// chmod 700 ~/.ssh sets standard SSH directory permissions without modifying authorized_keys.
 		case kind == string(effects.KindPermissionChange) && m.GetSet() == effectrules.SetSelfProtection && (reason == "dir" || reason == "protected_dir"):
 			// Folder-level chown/chmod on ~/.defenseclaw itself does not overwrite state files (GAP-2045).
+		case reason == "cwd" && f.GetOrigin().GetDialect() == string(effects.DialectPowerShell) &&
+			m.GetSet() == effectrules.SetSelfProtection && !strings.Contains(strings.ToLower(t.GetKey()), ".defenseclaw"):
+			// Documented GAP-1556/GAP-2259 limit: bare config.yaml under dynamic/moved PowerShell CWD stays allow.
+		case reason == "cwd" && f.GetOrigin().GetDialect() == string(effects.DialectPowerShell) &&
+			m.GetSet() == effectrules.SetAgentHookConfig &&
+			!strings.Contains(strings.ToLower(t.GetKey()), ".claude") &&
+			!strings.Contains(strings.ToLower(t.GetKey()), ".codex") &&
+			!strings.Contains(strings.ToLower(t.GetKey()), ".cursor") &&
+			!strings.Contains(strings.ToLower(t.GetKey()), ".gemini"):
 		case m.GetState() == semantic.ProtectedKnown:
 			known = append(known, m.GetSet())
 		case m.GetState() == semantic.ProtectedUnknown:

@@ -246,6 +246,9 @@ func buildSetsWithResolver(home string, flavor effects.Flavor, rsv resolver) map
 		ps.tails = tails
 		if home != "" {
 			ps.bases = append([]string{home}, ps.dirs...)
+			if name == SetCredentials && ssh != "" {
+				ps.bases = append(ps.bases, ssh)
+			}
 		}
 		sets[name] = ps
 	}

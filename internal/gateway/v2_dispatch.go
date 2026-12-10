@@ -310,6 +310,11 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 	}
 
 	var analyzedFacts *actionfacts.Facts
+	if ctx != nil {
+		if pre, ok := ctx.Value(v2AnalyzedFactsKey{}).(*actionfacts.Facts); ok && pre != nil {
+			analyzedFacts = pre
+		}
+	}
 	ensureFacts := func() actionfacts.Facts {
 		if analyzedFacts == nil {
 			f := actionfacts.Analyze(request.Input)
@@ -563,6 +568,10 @@ var v2BuiltinRuleIDs = func() map[string]bool {
 	}
 	// Builtin strict-profile rules owned by Detection Engine v2.
 	for _, id := range []string{
+		"ENT-BULK-SSN-NOHYPHEN",
+		"ENT-PASSPORT-US",
+		"ENT-DL-CA",
+		"ENT-NHS-NUMBER",
 		"defense_evasion.windows_defender_drive_root_exclusion",
 		"defense_evasion.windows_defender_executable_exclusion",
 		"exfil.credential_archive_external_upload",

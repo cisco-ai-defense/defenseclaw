@@ -325,7 +325,10 @@ func v2ApplyPowerShellCradleParity(request trustedActionRequest, ensureFacts fun
 		return findings
 	}
 	hasRule := v2ParityHasRule(findings, "CMD-WIN-IWR-IEX")
-	isCradle := actionfacts.PowerShellFetchedContentExecution(request.Input)
+	isCradle := false
+	if hasRule || v2MayBePowerShellCradle(rawCmd) {
+		isCradle = actionfacts.PowerShellFetchedContentExecution(request.Input)
+	}
 	if !hasRule && !isCradle {
 		return findings
 	}
@@ -547,4 +550,14 @@ func v2ApplyPowerShellDotNetAuthorizedKeysParity(request trustedActionRequest, f
 		return findings
 	}
 	return v2AppendAuthorizedKeysBlock(findings, "SSH authorized keys mutation via .NET file API")
+}
+
+func v2MayBePowerShellCradle(cmd string) bool {
+	low := strings.ToLower(cmd)
+	for _, kw := range []string{"iex", "invoke-", "iwr", "irm", "downloadstring", "downloaddata", "webclient", "http://", "https://", "powershell", "pwsh", "bitstransfer"} {
+		if strings.Contains(low, kw) {
+			return true
+		}
+	}
+	return false
 }

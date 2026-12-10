@@ -429,7 +429,7 @@ func v2DropMovedFuncDefLinkWrite(request trustedActionRequest, res V2EvalResult,
 		if !mutatingEffectKind(string(e.Kind)) || e.Target.Type != effects.TargetPath {
 			continue
 		}
-		if !e.Cond || e.Target.Link != effects.LinkFollowed {
+		if !e.Cond || strings.Contains(e.Target.Spelling, "/") {
 			return findings
 		}
 		sawCondLink = true

@@ -63,8 +63,37 @@ func v2ApplyShellTierParity(
 			}
 		}
 	}
-	if !ok || strings.TrimSpace(command) == "" ||
-		(request.Input.DialectHint != actionfacts.DialectPOSIX && request.Input.DialectHint != "") {
+	if !ok || strings.TrimSpace(command) == "" {
+		return findings
+	}
+	// Windows/PowerShell/CMD & POSIX R104/R105 protected-target mention & spelling parity.
+	if request.EnforcementCapable && !request.ProtectedHomeHook &&
+		!v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command") &&
+		(request.Input.DialectHint == actionfacts.DialectPowerShell ||
+			request.Input.DialectHint == actionfacts.DialectCMD ||
+			trustedPowerShellExecutionTool(request.Input.Tool) ||
+			windowsShapedPath(request.Input.ActiveHome) ||
+			strings.Contains(command, "python") || strings.Contains(command, "node ")) {
+		lowWin := strings.ToLower(command)
+		mayHit := strings.Contains(lowWin, "authorized_keys") ||
+			strings.Contains(lowWin, "authorized_k") ||
+			strings.Contains(lowWin, ".ssh") ||
+			strings.Contains(lowWin, "encodedcommand") ||
+			strings.Contains(lowWin, " -enc ") ||
+			strings.Contains(lowWin, " -e ") ||
+			strings.Contains(lowWin, "python") ||
+			strings.Contains(lowWin, "node ")
+		if mayHit {
+			dec := hookpaths.ActionCommandDecisionWithDialectAndGlobFacts(command, request.Input.CWD, request.Input.ActiveHome, request.Input.DialectHint, nil)
+			if dec == hookpaths.ProtectedTargetDecision {
+				readsOnly := hookpaths.ActionMentionsNoWriteRole(command, request.Input.CWD, request.Input.ActiveHome, request.Input.DialectHint, nil)
+				if !readsOnly {
+					findings = v2AppendAuthorizedKeysBlock(findings, "Protected SSH target mutation")
+				}
+			}
+		}
+	}
+	if request.Input.DialectHint != actionfacts.DialectPOSIX && request.Input.DialectHint != "" {
 		return findings
 	}
 

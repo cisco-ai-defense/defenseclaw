@@ -66,7 +66,7 @@ func v2ApplySecretEgressAndWindowsPathParity(
 		}
 	}
 	var secretScanned []RuleFinding
-	if gen != nil && !ManagedEnterpriseActive() {
+	if gen != nil && !ManagedEnterpriseActive() && v2TextMayContainSecret(text) {
 		rawScanned := scanContentRuleCategoryWithGeneration(gen, text, request.Input.Tool, ruleContentScopeAll, "secret")
 		for _, sf := range rawScanned {
 			if strings.HasPrefix(sf.RuleID, "SEC-") {
@@ -1022,6 +1022,49 @@ func v2SecretEgressProven(input actionfacts.Input, rawFacts, ef actionfacts.Fact
 		}
 		sf := actionfacts.Analyze(sub).EnforcementProjection()
 		if trustedActionContentFindingHasRiskPair(sf, rule) {
+			return true
+		}
+	}
+	return false
+}
+
+// v2TextMayContainSecret is a fast, zero-allocation conservative prefilter
+// before invoking the parallel secret regex scanner on every shell call.
+func v2TextMayContainSecret(text string) bool {
+	if len(text) < 12 {
+		return false
+	}
+	// Fast check for common secret markers or long opaque tokens (>=16 contiguous non-space token chars with mixed classes or =/_/-).
+	low := strings.ToLower(text)
+	for _, kw := range []string{
+		"sk-", "pk_", "rk_", "ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_",
+		"akia", "asia", "aiza", "xox", "bearer ", "private key", "://", "eyj",
+		"npm_", "pypi-", "glpat-", "sg.", "hf_", "whsec_", "token", "secret",
+		"password", "passwd", "apikey", "api_key", "auth", "pwd=", "key=",
+		"credential", "slack.com", "webhook", "smtp", "ftp", "curl ", "wget ",
+		"base64", "authorization",
+	} {
+		if strings.Contains(low, kw) {
+			return true
+		}
+	}
+	// Check for any contiguous non-whitespace run >= 24 chars containing both letters and digits.
+	runLen := 0
+	hasAlpha, hasDigit := false, false
+	for i := 0; i < len(text); i++ {
+		c := text[i]
+		if c <= ' ' || c == '"' || c == '\'' || c == ';' || c == '|' || c == '&' {
+			runLen = 0
+			hasAlpha, hasDigit = false, false
+			continue
+		}
+		runLen++
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') {
+			hasAlpha = true
+		} else if c >= '0' && c <= '9' {
+			hasDigit = true
+		}
+		if runLen >= 24 && hasAlpha && hasDigit {
 			return true
 		}
 	}

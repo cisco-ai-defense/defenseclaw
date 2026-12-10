@@ -300,7 +300,7 @@ func v2DispatchWithParity(
 		}()
 	}
 
-	return evalCore(parent, request)
+	return evalCore(context.WithValue(parent, v2AnalyzedFactsKey{}, &facts), request)
 }
 
 type v2HookCallKey struct{}
@@ -386,6 +386,11 @@ func trustedCallShellParseReason(request trustedActionRequest) string {
 	if reason := request.ResolvedWriteTargets[hookpaths.UnprovenReasonKey]; reason != "" || request.ProtectedHomeHook {
 		if reason == "shell-parse-bound" || reason == hookpaths.UnprovenParserFault {
 			return reason
+		}
+		if command, ok := trustedBashCommandInput(request.Input); ok &&
+			!windowsShapedPath(request.Input.CWD) && !windowsShapedPath(request.Input.ActiveHome) &&
+			strings.Contains(command, "<#") {
+			return "shell-parse-bound"
 		}
 		return ""
 	}
@@ -1017,18 +1022,25 @@ func v2LoopBodyHasStateWriteAfterCD(stmts []*syntax.Stmt, hasStateWriteName func
 	hasUnread := false
 	hasStateFunc := false
 	hasCDState := false
+	sawContinue := false
 	for _, st := range stmts {
 		if st == nil || st.Cmd == nil {
 			continue
 		}
-		// An unconditional top-level `break` ends the loop after one pass.
+		// An unconditional top-level `break` ends the loop after one pass unless an earlier continue can skip it.
 		if ce, ok := st.Cmd.(*syntax.CallExpr); ok && len(ce.Args) > 0 && ce.Args[0].Lit() == "break" {
-			return false
+			if !sawContinue {
+				return false
+			}
+			continue
 		}
 		var b strings.Builder
 		_ = syntax.NewPrinter().Print(&b, st)
 		s := b.String()
 		low := strings.ToLower(s)
+		if strings.Contains(low, "continue") {
+			sawContinue = true
+		}
 		if fd, ok := st.Cmd.(*syntax.FuncDecl); ok && fd.Body != nil {
 			if hasStateWriteName(s) {
 				hasStateFunc = true
@@ -1047,3 +1059,5 @@ func v2LoopBodyHasStateWriteAfterCD(stmts []*syntax.Stmt, hasStateWriteName func
 	}
 	return hasUnread && hasStateFunc && hasCDState
 }
+
+type v2AnalyzedFactsKey struct{}

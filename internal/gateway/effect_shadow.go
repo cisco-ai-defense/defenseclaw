@@ -989,7 +989,7 @@ func effectReachUnplaced(c *effectClass, result effects.Result, facts []*semanti
 	}
 	if !windowsShapedPath(home) && !code && !dynamicExec {
 		lowText := strings.ToLower(strings.TrimSpace(text))
-		if strings.HasPrefix(lowText, "get-content ") && strings.Contains(lowText, "$env:") && !strings.ContainsAny(text, ";|>&`") {
+		if strings.Contains(lowText, "get-content ") && strings.Contains(lowText, "$env:") && !strings.ContainsAny(text, ";|>&`") {
 			return
 		}
 	}
