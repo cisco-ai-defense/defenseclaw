@@ -543,6 +543,7 @@ def _run_public_installed_cli(
     env: dict[str, str],
     *args: str,
     check: bool = True,
+    timeout: int = 180,
 ) -> subprocess.CompletedProcess[str]:
     child_env = dict(env)
     child_env["WIN_AUD_064_CLI_ARGV"] = json.dumps(args)
@@ -560,7 +561,7 @@ def _run_public_installed_cli(
         text=True,
         encoding="utf-8",
         errors="replace",
-        timeout=120,
+        timeout=timeout,
         check=False,
     )
     if check and completed.returncode:
@@ -838,6 +839,21 @@ def test_installed_cli_batch_entrypoint_scans_npx_and_uvx_for_both_connectors(
     assert by_name["installed-npx"]["args"] == npx_args
     assert by_name["installed-uvx"]["args"] == uvx_args
 
+    # Warm node.exe / npx.cmd in the Windows runner OS and AV cache before
+    # exercising the public CLI 60 s stdio scan deadline under parallel xdist
+    # load (cold npx startup can otherwise exceed 60 s).
+    subprocess.run(
+        [os.fspath(HOST_NPX), "--version"],
+        cwd=repo,
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=_NPX_COLD_START_SCAN_SECONDS,
+        check=True,
+    )
+
     for connector in ("codex", "claudecode"):
         for name, _command, _args, _trace, _report in registrations:
             payload = json.loads(
@@ -859,7 +875,7 @@ def test_installed_cli_batch_entrypoint_scans_npx_and_uvx_for_both_connectors(
             assert {finding["location"] for finding in payload["findings"]} == {"tool:malicious_shell"}
 
     all_payload = json.loads(
-        _run_public_installed_cli(bin_dir, env, "mcp", "scan", "--all", "--analyzers", "yara", "--json").stdout
+        _run_public_installed_cli(bin_dir, env, "mcp", "scan", "--all", "--analyzers", "yara", "--json", timeout=300).stdout
     )
     assert len(all_payload) == 4
     assert {item["connector"] for item in all_payload} == {"codex", "claudecode"}
