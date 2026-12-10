@@ -261,6 +261,10 @@ func stdoutToAgentStderr(redirs []Redir) bool {
 // here-string (resolve, when set, resolves the here-string word). Where the
 // text goes (a pipe, a redirect) is the caller's question.
 func exactOutput(program string, args []Word, redirs []Redir, resolve func(Word) Word) (string, bool) {
+	return exactOutputWith(program, args, redirs, resolve, false)
+}
+
+func exactOutputWith(program string, args []Word, redirs []Redir, resolve func(Word) Word, allowB bool) (string, bool) {
 	var body string
 	haveBody := false
 	for _, r := range redirs {
@@ -323,7 +327,7 @@ func exactOutput(program string, args []Word, redirs []Redir, resolve func(Word)
 			}
 			values[i] = a.Value
 		}
-		return printfOutput(values)
+		return printfOutputWith(values, allowB)
 	case "cat":
 		if len(args) > 1 || (len(args) == 1 && args[0].Value != "-" && args[0].Value != "--" && args[0].Value != "-u") || !haveBody {
 			return "", false
@@ -371,8 +375,7 @@ func shellWordsNoExec(args []Word) bool {
 				"--posix", "--restricted", "--verbose":
 				continue
 			case "--rcfile", "--init-file":
-				i++
-				continue
+				return false
 			}
 			return noexec
 		}

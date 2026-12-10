@@ -2016,7 +2016,7 @@ func (w *walker) command(c *Cmd, dialect Dialect, depth int, cond bool) {
 	origin := Origin{Surface: w.res.Surface, Dialect: dialect, Command: cmdNo, Program: program, Wrappers: wrappers, Depth: depth, Span: c.Span}
 	w.literalOut = literalPrinted(program, inner[1:], dialect)
 	if dialect == DialectPOSIX {
-		if text, ok := exactOutput(program, inner[1:], c.Redirs, w.resolveWord); ok {
+		if text, ok := exactOutputWith(program, inner[1:], c.Redirs, w.resolveWord, w.o.TrackDirStack); ok {
 			w.exactOK, w.exactText = true, text
 			if w.literalOut == "" && text != "" {
 				w.literalOut, w.literalKind = cap8k(text), DataHeredoc
@@ -2694,7 +2694,7 @@ func (w *walker) command(c *Cmd, dialect Dialect, depth int, cond bool) {
 				w.writeByKey[k] = idx
 			}
 		case KindLink:
-			if op.role == RoleLink {
+			if !w.o.TrackDirStack || op.role == RoleLink {
 				w.recordLink(op, ops)
 			}
 		}
@@ -2919,7 +2919,7 @@ func (w *walker) applyCWDChange(program string, args []Word, dialect Dialect, co
 	// entered folder and the prior folder stay in the candidate set; when its
 	// target is unknown, the cwd becomes unknown (review N2, GAP-0327).
 	if cond {
-		if succ.cwd != "" {
+		if w.o.TrackDirStack && succ.cwd != "" {
 			mayFail = true
 		} else {
 			succ = cwdState{}
@@ -2928,7 +2928,7 @@ func (w *walker) applyCWDChange(program string, args []Word, dialect Dialect, co
 	}
 	w.trackDirStackUpdate(program, args, old.cwd, stackTarget)
 	failState := old
-	if w.narrowedOther != nil {
+	if w.o.TrackDirStack && w.narrowedOther != nil {
 		failState = joinCWD(old, *w.narrowedOther)
 	}
 	joined := succ
@@ -2936,7 +2936,7 @@ func (w *walker) applyCWDChange(program string, args []Word, dialect Dialect, co
 		joined = joinCWD(succ, failState)
 	}
 	w.setCWDState(joined)
-	if joined.cwd == "" && mayFail && old.cwd != "" {
+	if w.o.TrackDirStack && joined.cwd == "" && mayFail && old.cwd != "" {
 		w.cwdUnknownMayStay = old.cwd
 		w.cdChain = &cdChain{succ: cwdState{}, fail: failState, joined: cwdState{}, andOK: true, orOK: true}
 		w.narrowed, w.narrowedOther = nil, nil
@@ -6125,7 +6125,7 @@ func (w *walker) gitWorktreeEffects(args []Word, origin Origin, cond bool) {
 				rawWorktree = a.Value[len("--work-tree="):]
 				continue
 			}
-			if (a.Value == "-c" || a.Value == "--git-dir" || a.Value == "--namespace") && i+1 < len(args) {
+			if w.o.TrackDirStack && (a.Value == "-c" || a.Value == "--git-dir" || a.Value == "--namespace") && i+1 < len(args) {
 				i++
 				continue
 			}
