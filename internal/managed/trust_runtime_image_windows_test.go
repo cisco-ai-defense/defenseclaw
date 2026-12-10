@@ -251,3 +251,65 @@ func TestValidateTrustedInstallMarkerDirAcceptsSystemOwnedLeaf(t *testing.T) {
 		t.Fatalf("SYSTEM-owned marker refused: %v", err)
 	}
 }
+
+// GAP-2416: ValidateTrustedRuntimeCodeTree fans out NTFS descriptor checks
+// across bounded workers while preserving deterministic walk-order error
+// reporting and rejecting every untrusted file in the tree.
+func TestValidateTrustedRuntimeCodeTreeParallelWorkersMatchSerialContract(t *testing.T) {
+	cisco, root := testenv.CiscoRuntimeTree(t, "DefenseClaw-ScannerRuntime")
+	t.Cleanup(AddTrustedMachineInstallBaseForTest(filepath.Dir(cisco)))
+
+	var files []string
+	for _, sub := range []string{"a", "b", "c", "d"} {
+		dir := filepath.Join(root, sub)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range []string{"01.py", "02.py", "03.py", "04.py"} {
+			file := filepath.Join(dir, name)
+			if err := os.WriteFile(file, []byte("# ok\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			files = append(files, file)
+		}
+	}
+	if err := ValidateTrustedRuntimeCodeTree(root, "scanner runtime"); err != nil {
+		t.Fatalf("clean tree refused: %v", err)
+	}
+
+	// Make two files writable by Users and confirm parallel workers report the
+	// first failing entry in deterministic walk order, matching serial runs.
+	badFirst := files[2]
+	badSecond := files[len(files)-1]
+	const writableSDDL = "D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;0x1201bf;;;BU)"
+	for _, bad := range []string{badFirst, badSecond} {
+		sd, err := windows.SecurityDescriptorFromString(writableSDDL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dacl, _, err := sd.DACL()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := windows.SetNamedSecurityInfo(
+			bad,
+			windows.SE_FILE_OBJECT,
+			windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION,
+			nil, nil, dacl, nil,
+		); err != nil {
+			t.Fatal(err)
+		}
+	}
+	prevWorkers := runtimeCodeTreeWorkers
+	t.Cleanup(func() { runtimeCodeTreeWorkers = prevWorkers })
+	runtimeCodeTreeWorkers = func() int { return 1 }
+	serialErr := ValidateTrustedRuntimeCodeTree(root, "scanner runtime")
+	if serialErr == nil || !strings.Contains(serialErr.Error(), badFirst) {
+		t.Fatalf("serial check = %v, want error naming %s", serialErr, badFirst)
+	}
+	runtimeCodeTreeWorkers = func() int { return 8 }
+	parallelErr := ValidateTrustedRuntimeCodeTree(root, "scanner runtime")
+	if parallelErr == nil || parallelErr.Error() != serialErr.Error() {
+		t.Fatalf("parallel check = %v, want deterministic serial error %v", parallelErr, serialErr)
+	}
+}

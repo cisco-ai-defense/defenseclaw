@@ -281,3 +281,75 @@ func TestValidateServiceCanWriteFileChecksMissingFolderParent(t *testing.T) {
 		t.Fatalf("service may create the missing folder: %v", err)
 	}
 }
+
+// GAP-2416: ValidateServiceCanReadTree fans out NTFS DACL checks across bounded
+// workers while preserving deterministic walk-order error reporting and
+// rejecting every unreadable file in the tree.
+func TestValidateServiceCanReadTreeParallelWorkersMatchSerialContract(t *testing.T) {
+	parent := t.TempDir()
+	root := filepath.Join(parent, "runtime")
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	setDACL := func(sddl string, targets ...string) {
+		t.Helper()
+		descriptor, err := windows.SecurityDescriptorFromString(sddl)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dacl, _, err := descriptor.DACL()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, target := range targets {
+			if err := windows.SetNamedSecurityInfo(target, windows.SE_FILE_OBJECT,
+				windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, dacl, nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	const readable = "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)"
+	setDACL(readable, parent, root)
+	var files []string
+	for _, sub := range []string{"a", "b", "c", "d"} {
+		dir := filepath.Join(root, sub)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		setDACL(readable, dir)
+		for _, name := range []string{"01.py", "02.py", "03.py", "04.py"} {
+			file := filepath.Join(dir, name)
+			if err := os.WriteFile(file, []byte("# ok\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			setDACL(readable, file)
+			files = append(files, file)
+		}
+	}
+	previousParents := serviceReadParents
+	serviceReadParents = func(string) []string { return []string{parent} }
+	t.Cleanup(func() { serviceReadParents = previousParents })
+
+	const account = `NT SERVICE\TrustedInstaller`
+	if err := ValidateServiceCanReadTree(root, "scanner runtime", account); err != nil {
+		t.Fatalf("clean tree refused: %v", err)
+	}
+
+	badFirst := files[2]
+	badSecond := files[len(files)-1]
+	setDACL("D:P", badFirst, badSecond)
+	t.Cleanup(func() { setDACL(readable, badFirst, badSecond) })
+
+	prevWorkers := runtimeCodeTreeWorkers
+	t.Cleanup(func() { runtimeCodeTreeWorkers = prevWorkers })
+	runtimeCodeTreeWorkers = func() int { return 1 }
+	serialErr := ValidateServiceCanReadTree(root, "scanner runtime", account)
+	if serialErr == nil || !strings.Contains(serialErr.Error(), "cannot read "+badFirst) {
+		t.Fatalf("serial check = %v, want error naming %s", serialErr, badFirst)
+	}
+	runtimeCodeTreeWorkers = func() int { return 8 }
+	parallelErr := ValidateServiceCanReadTree(root, "scanner runtime", account)
+	if parallelErr == nil || parallelErr.Error() != serialErr.Error() {
+		t.Fatalf("parallel check = %v, want deterministic serial error %v", parallelErr, serialErr)
+	}
+}

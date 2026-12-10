@@ -8,6 +8,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/defenseclaw/defenseclaw/internal/hookguard"
 )
@@ -184,6 +185,80 @@ func windowsCodexPerUserHookCommands(event, contractID, launcher string) []strin
 	return uniqueNonEmptyStrings(commands)
 }
 
+// windowsAntigravityDirectPath reports whether path can be passed directly as
+// the first token of an Antigravity Windows hook command without a PowerShell
+// wrapper (issue #1553). Antigravity splits the command on whitespace and runs
+// the binary directly without a shell, so path must be a Windows absolute path
+// containing no whitespace, quotes, control characters or shell redirection
+// characters.
+func windowsAntigravityDirectPath(path string) bool {
+	if path == "" || !hookguard.IsWindowsAbsolutePath(path) {
+		return false
+	}
+	for _, r := range path {
+		if r < 0x20 || r == 0x7f || unicode.IsSpace(r) {
+			return false
+		}
+		if strings.ContainsRune(`"'|<>`, r) {
+			return false
+		}
+	}
+	return true
+}
+
+// windowsAntigravityDirectHookCommand renders Antigravity's direct native
+// Windows command without PowerShell:
+//
+//	<launcher> hook --connector antigravity --event <Event>
+//
+// ok is false when launcher cannot be passed directly (for example a profile
+// path with a space) or event is not a bare token.
+func windowsAntigravityDirectHookCommand(hookBinary, event string) (string, bool) {
+	if !windowsAntigravityDirectPath(hookBinary) || event == "" || strings.IndexFunc(event, unicode.IsSpace) >= 0 {
+		return "", false
+	}
+	return hookBinary + " " + strings.Join(nativeHookBridgeArguments("antigravity", event, "", nil), " "), true
+}
+
+// windowsAntigravityGuardedHookCommand renders Antigravity's direct native
+// Windows guard command for PreToolUse without PowerShell (issue #1553,
+// rel-1-0-6 GAP-0676):
+//
+//	<guard> launcher-guard-antigravity PreToolUse hook --connector antigravity --event PreToolUse
+//
+// ok is false for non-block events or a guard path that cannot be tokenized
+// directly without whitespace.
+func windowsAntigravityGuardedHookCommand(guard, event string) (string, bool) {
+	if !hookguard.AntigravityBlockEvent(event) || !windowsAntigravityDirectPath(guard) {
+		return "", false
+	}
+	return guard + " " + hookguard.AntigravitySubcommand + " " + event + " " +
+		strings.Join(nativeHookBridgeArguments("antigravity", event, "", nil), " "), true
+}
+
+// windowsAntigravityPerUserHookCommand is the per-user Windows Antigravity
+// hook command for event. When hookBinary is a whitespace-free Windows
+// absolute path (the common per-user install), it runs native executables
+// directly instead of wrapping every hook call in powershell.exe
+// -EncodedCommand (issue #1553): PreToolUse runs defenseclaw-hook-guard.exe
+// when present beside hookBinary (preserving GAP-0676 fail-closed deny), and
+// non-blocking events run defenseclaw-hook.exe directly. Paths with whitespace
+// (or guardless PreToolUse) fall back to the encoded system PowerShell bridge.
+func windowsAntigravityPerUserHookCommand(event, hookBinary string) string {
+	if hookguard.AntigravityBlockEvent(event) {
+		if guard := windowsSiblingLauncherGuard(hookBinary); guard != "" {
+			if command, ok := windowsAntigravityGuardedHookCommand(guard, event); ok {
+				return command
+			}
+		}
+		return windowsAnsweringPowerShellHookCommand("antigravity", event, "", hookBinary, antigravityLauncherStartAnswer(event))
+	}
+	if command, ok := windowsAntigravityDirectHookCommand(hookBinary, event); ok {
+		return command
+	}
+	return windowsAnsweringPowerShellHookCommand("antigravity", event, "", hookBinary, nil)
+}
+
 // launcherStartAnswerHookForms are the per-user Windows hook commands of
 // launcher, by connector, that this release writes to answer a launcher that
 // cannot start (rel-1-0-6 GAP-0676) and that no release before 1.0.9 owns:
@@ -204,6 +279,11 @@ func launcherStartAnswerHookForms(launcher string) map[string][]string {
 		},
 	}
 	guard := windowsSiblingGuardPath(launcher)
+	if guard != "" {
+		if guarded, ok := windowsAntigravityGuardedHookCommand(guard, "PreToolUse"); ok {
+			forms["antigravity"] = append(forms["antigravity"], guarded)
+		}
+	}
 	for _, contract := range builtinHookContracts["codex"] {
 		for _, event := range contract.Events {
 			if codexLauncherStartAnswer(event, contract.ContractID) == nil {

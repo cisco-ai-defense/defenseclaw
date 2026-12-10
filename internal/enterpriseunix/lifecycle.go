@@ -583,13 +583,22 @@ func (l *lifecycle) run(ctx context.Context) (failure int) {
 	for {
 		lockCtx, stopLockWait := l.untilInterrupted(ctx)
 		var err error
-		lock, err = env.acquireLock(lockCtx)
+		stillApplying := false
+		if l.opts.Action == ActionUninstall {
+			lock, stillApplying, err = env.acquireLockSettlingApplyTrigger(lockCtx, max(env.LockTimeout, env.ApplyTriggerSettle))
+		} else {
+			lock, err = env.acquireLock(lockCtx)
+		}
 		stopLockWait()
 		if err != nil && l.interrupted() {
 			r.AddError(codeInterrupted, "the run got a stop signal (SIGTERM or an interrupt) while it waited for the lifecycle lock; nothing was changed")
 			return 0
 		}
 		if err != nil {
+			if stillApplying {
+				r.AddError(codeBusy, applyingConfigChange(ActionUninstall))
+				return enterprisestatus.BusyExitCode(env.GOOS)
+			}
 			if errors.Is(err, errLockBusy) {
 				r.AddError(codeBusy, err.Error()+"; "+lockBusyNextStep(env.LockTimeout))
 				return enterprisestatus.BusyExitCode(env.GOOS)

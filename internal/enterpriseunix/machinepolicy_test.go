@@ -1589,3 +1589,57 @@ func TestStatusWarnsForAnEnabledConnectorWithMachinePolicyOwnershipOff(t *testin
 		t.Fatalf("verify does not warn about ownership off: %+v", verify.Warnings)
 	}
 }
+
+// GAP-2387: /etc/defenseclaw/machine-policy.json deleted, edited or chmod 0666
+// was never detected by the hook guardian (TamperedFiles) and never healed
+// automatically, leaving every managed hook call denied until an administrator
+// ran ensure or repair. The guardian now lists it and ensure --reason path puts
+// it back root-owned 0644 without restarting services.
+func TestGAP2387GuardianPutsBackTamperedPublicPolicySummary(t *testing.T) {
+	for _, goos := range []string{"linux", "darwin"} {
+		t.Run(goos, func(t *testing.T) {
+			h := newTestHost(t, goos)
+			requireOK(t, h.run(Options{
+				Action:     ActionInstall,
+				PayloadDir: h.payload("1.0.0"),
+				ConfigFile: machinePolicyConfig(t, h, "claudecode"),
+			}))
+			summary := enterprisepolicy.PublicPolicyPathFor(h.env.Layout)
+			want := h.read(summary)
+			if got := h.env.TamperedFiles(); len(got) != 0 {
+				t.Fatalf("fresh install reports tampered files: %v", got)
+			}
+			for _, tc := range []struct {
+				name  string
+				apply func() error
+			}{
+				{"edited", func() error { return os.WriteFile(h.env.P(summary), []byte(`{"connectors":{}}`), 0o644) }},
+				{"deleted", func() error { return os.Remove(h.env.P(summary)) }},
+			} {
+				if err := tc.apply(); err != nil {
+					t.Fatal(err)
+				}
+				if got := h.env.TamperedFiles(); !reflect.DeepEqual(got, []string{summary}) {
+					t.Fatalf("%s: TamperedFiles = %v, want [%s]", tc.name, got, summary)
+				}
+				calls := len(h.services.calls)
+				ensure := h.run(Options{Action: ActionEnsure, Reason: "path"})
+				requireOK(t, ensure)
+				if ensure.Noop || h.read(summary) != want {
+					t.Fatalf("%s: ensure did not restore machine-policy.json (noop=%v changes=%v)", tc.name, ensure.Noop, ensure.Changes)
+				}
+				if mode := h.mode(summary); mode != 0o644 {
+					t.Fatalf("%s: mode after restore = %04o, want 0644", tc.name, mode)
+				}
+				for _, call := range h.services.calls[calls:] {
+					if strings.HasPrefix(call, "stop ") || strings.HasPrefix(call, "restart ") {
+						t.Fatalf("%s: restore ran a service-restarting transaction (%s)", tc.name, call)
+					}
+				}
+				if left := h.env.TamperedFiles(); len(left) != 0 {
+					t.Fatalf("%s: still tampered after restore: %v", tc.name, left)
+				}
+			}
+		})
+	}
+}

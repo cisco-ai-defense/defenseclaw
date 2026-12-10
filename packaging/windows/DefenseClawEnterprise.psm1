@@ -42579,7 +42579,11 @@ function Get-DefenseClawLifecycleStatus {
         # The result of an activation that accepted a completed reconcile
         # with failed user targets: those targets are logged as
         # defenseclaw_degraded instead of failing the result.
-        [switch]$AcceptDegradedTargets
+        [switch]$AcceptDegradedTargets,
+        # Standalone Verify only (GAP-2416): Assert-DefenseClawEnterpriseDeployment
+        # already ran Assert-DefenseClawInstalledArtifacts in this same Verify
+        # call, so do not re-hash every binary a second time here.
+        [switch]$SkipVerifiedArtifacts
     )
     $errors = [Collections.Generic.List[string]]::new()
     $metadata = $null
@@ -42723,13 +42727,15 @@ function Get-DefenseClawLifecycleStatus {
         catch {
             $errors.Add($_.Exception.Message)
         }
-        # Status said ok while verify failed on a missing payload file such
-        # as a quarantined bin\defenseclaw.exe (GAP-0665).
-        try {
-            Assert-DefenseClawInstalledArtifacts -Layout $Layout -Metadata $metadata
-        }
-        catch {
-            $errors.Add($_.Exception.Message)
+        if (-not $SkipVerifiedArtifacts) {
+            # Status said ok while verify failed on a missing payload file such
+            # as a quarantined bin\defenseclaw.exe (GAP-0665).
+            try {
+                Assert-DefenseClawInstalledArtifacts -Layout $Layout -Metadata $metadata
+            }
+            catch {
+                $errors.Add($_.Exception.Message)
+            }
         }
     }
     $brokerHealthyInstalled = (-not $brokerEnabled) -or $brokerState -eq 'running'
@@ -57972,7 +57978,8 @@ function Invoke-DefenseClawEnterpriseLifecycle {
             -Layout $layout `
             -GatewayServiceName $GatewayServiceName `
             -GuardianServiceName $GuardianServiceName `
-            -AcceptDegradedTargets:$AcceptDegradedTargets
+            -AcceptDegradedTargets:$AcceptDegradedTargets `
+            -SkipVerifiedArtifacts:(Test-DefenseClawStandaloneProfile)
     }
 
     Assert-DefenseClawAdministrator

@@ -76,8 +76,13 @@ _POWERSHELL_QUOTES = "'\u2018\u2019\u201a\u201b"
 # doctor and status check the guard itself.
 HOOK_GUARD_NAME = "defenseclaw-hook-guard.exe"
 LAUNCHER_NAME = "defenseclaw-hook.exe"
-_HOOK_GUARD_AGENTS = {"codex": "Codex", "devin": "Devin"}
+_HOOK_GUARD_AGENTS = {"antigravity": "Antigravity", "codex": "Codex", "devin": "Devin"}
 _HOOK_GUARD_COMMANDS = {
+    # hookguard/antigravity.go: <guard> launcher-guard-antigravity <Event> hook --connector antigravity --event <Event>
+    "antigravity": re.compile(
+        r"^([^\s\"'\r\n]*[\\/](?i:defenseclaw-hook-guard\.exe)) "
+        r"launcher-guard-antigravity ([A-Za-z0-9._-]+) hook --connector antigravity --event \2$"
+    ),
     # windowsCodexGuardedHookCommand: <system>\cmd.exe /d /v:off /c "<guard>" launcher-guard-sibling hook ...
     "codex": re.compile(
         r'/d /v:off /c "([^"\r\n]*[\\/](?i:defenseclaw-hook-guard\.exe))" '

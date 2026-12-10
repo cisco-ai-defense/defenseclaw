@@ -413,3 +413,88 @@ func TestApplyTriggerLateRetryReportsCompletedDirFlagRepair(t *testing.T) {
 		t.Fatalf("completed directory repair: clears=%d waits=%d noop=%t reason=%q changes=%q", clears, waits, result.Noop, result.NoopReason, result.Changes)
 	}
 }
+
+type countingPolicyDigestRunner struct {
+	*policyDigestRunner
+	calls int
+}
+
+func (r *countingPolicyDigestRunner) Run(ctx context.Context, name string, args ...string) (CommandResult, error) {
+	if strings.Join(args, " ") == "policy digest --json" {
+		r.calls++
+	}
+	return r.policyDigestRunner.Run(ctx, name, args...)
+}
+
+type gatewayReloadServices struct {
+	ServiceManager
+	onGatewayStart func()
+}
+
+func (s *gatewayReloadServices) Start(ctx context.Context, unit Unit) error {
+	err := s.ServiceManager.Start(ctx, unit)
+	if err == nil && unit.Kind == "gateway" && s.onGatewayStart != nil {
+		s.onGatewayStart()
+	}
+	return err
+}
+
+// An already-applied path event (such as launchd WatchPaths firing right after
+// ensure --config or repair, #1512) must not run a duplicate full ensureNoop
+// probe before ensureInstalled, while real policy-asset or secret drift must
+// still debounce with an open quiet window and reconcile.
+func TestApplyTriggerUnchangedPathAvoidsDuplicateNoopCheck(t *testing.T) {
+	const initialDigest = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+	const editedDigest = "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+	for _, goos := range []string{"linux", "darwin"} {
+		t.Run(goos, func(t *testing.T) {
+			h := newTestHost(t, goos)
+			runner := &countingPolicyDigestRunner{
+				policyDigestRunner: &policyDigestRunner{fakeRunner: h.runner, digest: initialDigest},
+			}
+			h.env.Runner = runner
+			reported, reloadError := initialDigest, ""
+			h.env.Services = &gatewayReloadServices{
+				ServiceManager: h.services,
+				onGatewayStart: func() { reported = runner.digest },
+			}
+			servePolicyHealth(h, &reported, &reloadError)
+			requireOK(t, h.run(Options{Action: ActionInstall, PayloadDir: h.payload("1.0.0")}))
+			waits := 0
+			h.env.ApplyTriggerDebounce = func(ctx context.Context, _ string) error {
+				requireOpenQuietWindow(t, h, ctx)
+				waits++
+				return nil
+			}
+			runner.calls = 0
+			noop := h.run(Options{Action: ActionEnsure, Reason: ApplyTriggerReason})
+			requireOK(t, noop)
+			if waits != 0 || !noop.Noop || noop.NoopReason != "up_to_date" {
+				t.Fatalf("already-applied path event: waits=%d result=%+v", waits, noop)
+			}
+			if runner.calls != 1 {
+				t.Fatalf("already-applied path event ran policy digest %d times, want 1", runner.calls)
+			}
+
+			// In-place policy asset drift (config.yaml and secrets unchanged) must
+			// still trigger the open quiet window via pathTriggerLateWait and apply.
+			runner.digest = editedDigest
+			drift := h.run(Options{Action: ActionEnsure, Reason: ApplyTriggerReason})
+			requireOK(t, drift)
+			if waits != 1 || drift.Noop || reported != editedDigest {
+				t.Fatalf("policy asset drift: waits=%d noop=%t reported=%q result=%+v", waits, drift.Noop, reported, drift)
+			}
+
+			// Out-of-band secret drift must debounce immediately before the marker.
+			secretPath := filepath.Join(h.env.P(h.env.Layout.SecretsDir), "ai-defense-api-key")
+			if err := os.WriteFile(secretPath, []byte("rotated-secret"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			secretApply := h.run(Options{Action: ActionEnsure, Reason: ApplyTriggerReason})
+			requireOK(t, secretApply)
+			if waits != 2 || secretApply.Noop {
+				t.Fatalf("secret drift: waits=%d noop=%t result=%+v", waits, secretApply.Noop, secretApply)
+			}
+		})
+	}
+}

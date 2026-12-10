@@ -213,8 +213,10 @@ def test_status_quickstart_and_doctor_all_see_removed_hooks(tmp_path, monkeypatc
 
 @pytest.mark.parametrize("case", [c for c in _CASES if c["os"] == "windows" and c["connector"] == "antigravity"], ids=_case_id)
 def test_the_windows_render_is_registered_until_its_entries_are_removed(tmp_path, monkeypatch, case):
-    # Per-user Windows names the launcher only inside each PowerShell
-    # -EncodedCommand; status and quickstart decode it.
+    # Per-user Windows Antigravity runs defenseclaw-hook.exe directly on
+    # non-PreToolUse events (issue #1553) and uses the PowerShell answering
+    # bridge when no sibling guard binary is installed for PreToolUse; status
+    # and quickstart inspect both forms.
     monkeypatch.setattr(hook_integrity, "_is_windows", lambda: True)
     # The launcher the Windows commands name is on the Windows host, not here.
     real_isfile = os.path.isfile
@@ -222,7 +224,9 @@ def test_the_windows_render_is_registered_until_its_entries_are_removed(tmp_path
     monkeypatch.setattr(hook_integrity, "_launcher_health", lambda launcher, data_dir="": hook_integrity.LauncherHealth())
     connector = case["connector"]
     cfg, paths = _install(tmp_path, monkeypatch, case)
-    assert "defenseclaw-hook.exe" not in Path(paths[0]).read_text(encoding="utf-8")
+    rendered_text = Path(paths[0]).read_text(encoding="utf-8")
+    assert "defenseclaw-hook.exe" in rendered_text
+    assert "-EncodedCommand" in rendered_text
     assert hook_integrity.hook_registration_problems(cfg, connector) == []
     assert _quickstart_problem(cfg, connector) == ""
     cfg, paths = _install(tmp_path / "removed", monkeypatch, case, removed=True)
