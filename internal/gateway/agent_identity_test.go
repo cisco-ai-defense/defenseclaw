@@ -75,7 +75,7 @@ func TestAgentIdentityUPNClearsAfterUnavailableHook(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rows := mergeAgentIdentityRows(stored, pending, hints, inventory.AgentIdentityFilter{}); len(rows) != 1 || rows[0].UPN != "" {
+	if rows, _ := mergeAgentIdentityRows(stored, pending, hints, inventory.AgentIdentityFilter{}); len(rows) != 1 || rows[0].UPN != "" {
 		t.Fatalf("buffered API rows = %+v; want no stale UPN", rows)
 	}
 	if row := listedAgentIdentityRows(t)[facts.ID]; row == nil {
@@ -135,7 +135,7 @@ func TestHookAgentIdentityKeepsQualifiedAccountName(t *testing.T) {
 	// GAP-0103: a row an older build stored with the bare name reads with
 	// the host's name for its uid.
 	stored := []inventory.AgentIdentityRecord{{AgentID: "agt-00000000000000b0", UserID: "4646", UserName: "dcad-bob", Connector: "claudecode"}}
-	rows := mergeAgentIdentityRows(stored, nil, nil, inventory.AgentIdentityFilter{})
+	rows, _ := mergeAgentIdentityRows(stored, nil, nil, inventory.AgentIdentityFilter{})
 	if nameAgentIdentityRows(rows); len(rows) != 1 || rows[0].UserName != "dcad-bob@dclab.test" {
 		t.Fatalf("listed rows = %+v, want the host's account name", rows)
 	}
@@ -176,7 +176,7 @@ func TestAgentIdentityDoesNotCrossAUIDReassignment(t *testing.T) {
 			Connector: facts.Connector, InstallFP: facts.InstallFP, MachineHash: facts.MachineHash}
 	}
 	for _, name := range []string{"o3x", ""} {
-		rows := mergeAgentIdentityRows([]inventory.AgentIdentityRecord{record(removed, name), record(reused, "o3y")},
+		rows, _ := mergeAgentIdentityRows([]inventory.AgentIdentityRecord{record(removed, name), record(reused, "o3y")},
 			nil, nil, inventory.AgentIdentityFilter{})
 		nameAgentIdentityRows(rows)
 		for _, row := range rows {
@@ -206,7 +206,7 @@ func TestAgentIdentityDoesNotCrossAUIDReassignment(t *testing.T) {
 		t.Fatalf("re-hired account's agent identity = %q, deleted account's %q; want a new one", rehired.ID, removed.ID)
 	}
 	list := func() []agentIdentityRow {
-		rows := mergeAgentIdentityRows([]inventory.AgentIdentityRecord{record(removed, "o3x"), record(rehired, "o3x")},
+		rows, _ := mergeAgentIdentityRows([]inventory.AgentIdentityRecord{record(removed, "o3x"), record(rehired, "o3x")},
 			nil, nil, inventory.AgentIdentityFilter{})
 		nameAgentIdentityRows(rows)
 		return rows

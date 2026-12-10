@@ -71,7 +71,7 @@ func TestAgentIdentitiesClaimedRootsAcrossTheV10Upgrade(t *testing.T) {
 		FirstSeen:      t1,
 		LastSeen:       t1,
 	}
-	if err := st.UpsertAgentIdentityBatch(ctx, []AgentIdentityRecord{alt}, nil, []AgentIdentitySubagent{sub}); err != nil {
+	if err := st.UpsertAgentIdentityBatch(ctx, []AgentIdentityRecord{alt}, nil, []AgentIdentitySubagent{sub}, nil); err != nil {
 		t.Fatal(err)
 	}
 	rows, total, err = st.ListAgentIdentities(ctx, AgentIdentityFilter{})
@@ -199,7 +199,7 @@ func TestAgentIdentitiesClaimedRootWindowsBackslashesAndChildExclusion(t *testin
 		t.Fatal(err)
 	}
 	// Late child-session exclusion must decrement sessions_seen on the claimed-root row.
-	if err := st.UpsertAgentIdentityBatch(ctx, nil, []AgentIdentitySession{{AgentID: agentID, SessionID: "sess-child"}}, nil); err != nil {
+	if err := st.UpsertAgentIdentityBatch(ctx, nil, []AgentIdentitySession{{AgentID: agentID, SessionID: "sess-child"}}, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	rows, total, err := st.ListAgentIdentities(ctx, AgentIdentityFilter{})
@@ -211,5 +211,72 @@ func TestAgentIdentitiesClaimedRootWindowsBackslashesAndChildExclusion(t *testin
 	}
 	if rows[0].InstallHint != `c:\users\alice\codex-work\` && rows[0].InstallHint != `C:\Users\Alice\codex-work` {
 		t.Fatalf("windows backslashes lost: %q", rows[0].InstallHint)
+	}
+}
+
+// Review of #1555: a batch can hold the default and a claimed root of one
+// agent_id. A claimed root of another account (same name, uid and home, so the
+// same agt-, GAP-0947) still restarts the agent's rows.
+func TestAgentIdentitiesClaimedRootOfAnotherAccountRestartsInOneBatch(t *testing.T) {
+	st, err := NewInventoryStore(filepath.Join(t.TempDir(), "inventory.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	ctx := context.Background()
+	t0 := time.Date(2026, 10, 7, 10, 0, 0, 0, time.UTC)
+	a := AgentIdentityRecord{
+		AgentID: "agt-00000000000000e9", UserID: "1001", UserName: "alice", Connector: "codex",
+		InstallFP: "/home/alice/.codex", MachineHash: "m", FirstSeen: t0, LastSeen: t0, UserIncarnation: "account-a",
+		LastSessionID: "s-a", SessionsSeen: 1, SessionIDs: []string{"s-a"},
+	}
+	if err := st.UpsertAgentIdentities(ctx, []AgentIdentityRecord{a}); err != nil {
+		t.Fatal(err)
+	}
+	b := a
+	b.UserIncarnation, b.InstallHint = "account-b", "/home/alice/codex-work"
+	b.FirstSeen, b.LastSeen = t0.Add(time.Minute), t0.Add(time.Minute)
+	b.LastSessionID, b.SessionIDs = "s-b", []string{"s-b"}
+	if err := st.UpsertAgentIdentities(ctx, []AgentIdentityRecord{a, b}); err != nil {
+		t.Fatal(err)
+	}
+	rows, total, err := st.ListAgentIdentities(ctx, AgentIdentityFilter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if total != 1 || rows[0].UserIncarnation != "account-b" || rows[0].InstallHint != b.InstallHint || rows[0].SessionsSeen != 1 {
+		t.Fatalf("rows %+v; want only account-b's claimed root, restarted", rows)
+	}
+}
+
+// Review of #1555: the rows of one agt- are one person's, so a new UPN
+// reaches the default-root row too when only a claimed root hooks.
+func TestAgentIdentitiesUPNReachesEveryRootOfTheAgent(t *testing.T) {
+	st, err := NewInventoryStore(filepath.Join(t.TempDir(), "inventory.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	ctx := context.Background()
+	t0 := time.Date(2026, 10, 8, 10, 0, 0, 0, time.UTC)
+	def := AgentIdentityRecord{
+		AgentID: "agt-00000000000000ea", UserID: "1001", UserName: "alice", Connector: "codex",
+		InstallFP: "/home/alice/.codex", MachineHash: "m", FirstSeen: t0, LastSeen: t0, UPN: "alice@old.example",
+	}
+	if err := st.UpsertAgentIdentities(ctx, []AgentIdentityRecord{def}); err != nil {
+		t.Fatal(err)
+	}
+	claimed := def
+	claimed.InstallHint, claimed.UPN = "/home/alice/codex-work", "alice@new.example"
+	claimed.FirstSeen, claimed.LastSeen = t0.Add(time.Hour), t0.Add(time.Hour)
+	if err := st.UpsertAgentIdentities(ctx, []AgentIdentityRecord{claimed}); err != nil {
+		t.Fatal(err)
+	}
+	rows, _, err := st.ListAgentIdentities(ctx, AgentIdentityFilter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 2 || rows[0].UPN != "alice@new.example" || rows[1].UPN != "alice@new.example" {
+		t.Fatalf("rows %+v; want the new UPN on both roots", rows)
 	}
 }

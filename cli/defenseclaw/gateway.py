@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import json
 import os
+import posixpath
 import shutil
 import socket
 import stat
@@ -958,6 +959,23 @@ class RoutingAPIError(Exception):
         return self.message or f"the gateway answered HTTP {self.status}"
 
 
+def _claimed_root_key(hint: str) -> str:
+    """The gateway's row key for a claimed config root
+    (agentidentity.NormalizeInstallFP): "/" separators, cleaned, no trailing
+    separator, and case-folded for a Windows drive or UNC path. A row whose
+    hint is spelled another way on a later page is still the same row."""
+    hint = hint.strip()
+    if not hint:
+        return ""
+    windows = "\\" in hint or (len(hint) >= 2 and hint[1] == ":" and hint[0].isascii() and hint[0].isalpha())
+    path = hint.replace("\\", "/")
+    unc = path.startswith("//")
+    path = posixpath.normpath(path)
+    if unc and not path.startswith("//"):
+        path = "/" + path
+    return path.lower() if windows or unc else path
+
+
 class OrchestratorClient:
     def __init__(
         self,
@@ -1323,7 +1341,7 @@ class OrchestratorClient:
                 if not isinstance(row, dict):
                     continue
                 agent_id = str(row.get("agent_id") or "")
-                row_key = (agent_id, str(row.get("install_hint") or ""))
+                row_key = (agent_id, _claimed_root_key(str(row.get("install_hint") or "")))
                 if agent_id and row_key not in listed:
                     listed.add(row_key)
                     rows.append(row)

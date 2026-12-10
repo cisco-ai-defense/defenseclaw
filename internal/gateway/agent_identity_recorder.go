@@ -33,19 +33,29 @@ const agentIdentityFlushInterval = 30 * time.Second
 // window.
 const agentIdentityRecorderMaxPending = 4096
 
+// agentIdentityRecorderMaxRootsPerAgent bounds the claimed roots of one
+// agent_id buffered in a flush window. It is twice the stored bound, so the
+// store, not arrival order, picks the newest inventory.MaxClaimedRootsPerAgent
+// roots of a window and counts the ones it drops; only a root past it in the
+// same window is left out (and counted in droppedRoots).
+const agentIdentityRecorderMaxRootsPerAgent = 2 * inventory.MaxClaimedRootsPerAgent
+
 // agentIdentityRecorder buffers agent identities seen on the hook path and
 // upserts them in one batch per flush.
 type agentIdentityRecorder struct {
 	flushMu sync.Mutex // serialize API, ticker and final writes
 	mu      sync.Mutex
 	pending map[inventory.AgentIdentityKey]*inventory.AgentIdentityRecord
-	// pendingRoots indexes buffered claimed-root entries per agent_id so
-	// capping claimed roots to inventory.MaxClaimedRootsPerAgent (8) stays O(8)
-	// on the hook path.
+	// pendingRoots indexes the buffered claimed-root rows per agent_id, so the
+	// per-agent buffer bound is one map length on the hook path.
 	pendingRoots map[string]map[string]*inventory.AgentIdentityRecord
-	// droppedRoots counts claimed roots evicted past inventory.MaxClaimedRootsPerAgent
-	// before the next flush.
-	droppedRoots map[string]int64
+	// droppedRoots counts, per agent_id, the claimed roots this window that
+	// came past agentIdentityRecorderMaxRootsPerAgent buffered roots and were
+	// not recorded; overflowRoots dedupes them (agent_id NUL claimed_root_key), so
+	// a root that hooks again in the window counts once. The store counts the
+	// roots it evicts itself.
+	droppedRoots  map[string]int64
+	overflowRoots map[string]struct{}
 	// sessionRoots remembers the claimed config root observed for each
 	// (agent_id, session_id) so a sub-agent or follow-up hook that omits
 	// codex_home/transcript_path inherits its session's or parent session's root.
@@ -126,11 +136,14 @@ func (r *agentIdentityRecorder) observe(facts agentIdentityFacts, sessionID stri
 	}
 	rec, ok := r.pending[key]
 	if !ok {
-		evicted := false
-		if rootKey != "" {
-			evicted = r.evictClaimedRootLocked(facts.ID)
+		if rootKey != "" && len(r.pendingRoots[facts.ID]) >= agentIdentityRecorderMaxRootsPerAgent {
+			// The agent picks its roots: one past the buffer bound is not
+			// buffered, so it can neither push out another root's sessions
+			// nor fill the pending map for other users.
+			r.noteOverflowRootLocked(facts.ID, rootKey)
+			return
 		}
-		if !evicted && len(r.pending) >= agentIdentityRecorderMaxPending {
+		if len(r.pending) >= agentIdentityRecorderMaxPending {
 			return
 		}
 		rec = &inventory.AgentIdentityRecord{
@@ -180,34 +193,21 @@ func (r *agentIdentityRecorder) indexPendingRootLocked(agentID, rootKey string, 
 	roots[rootKey] = rec
 }
 
-// evictClaimedRootLocked evicts the oldest buffered claimed root for agentID
-// when it already holds inventory.MaxClaimedRootsPerAgent claimed roots,
-// incrementing droppedRoots. Returns true when an entry was evicted.
-func (r *agentIdentityRecorder) evictClaimedRootLocked(agentID string) bool {
-	roots := r.pendingRoots[agentID]
-	if len(roots) < inventory.MaxClaimedRootsPerAgent {
-		return false
+// noteOverflowRootLocked counts rootKey of agentID once per window as a
+// claimed root left out past agentIdentityRecorderMaxRootsPerAgent.
+func (r *agentIdentityRecorder) noteOverflowRootLocked(agentID, rootKey string) {
+	key := agentID + "\x00" + rootKey
+	if _, counted := r.overflowRoots[key]; counted {
+		return
 	}
-	oldestKey := ""
-	var oldestAt time.Time
-	for rk, rec := range roots {
-		if oldestKey == "" || rec.LastSeen.Before(oldestAt) || (rec.LastSeen.Equal(oldestAt) && rk < oldestKey) {
-			oldestKey, oldestAt = rk, rec.LastSeen
-		}
+	if len(r.overflowRoots) >= agentIdentityRecorderMaxPending {
+		return
 	}
-	if oldestKey == "" {
-		return false
+	if r.overflowRoots == nil {
+		r.overflowRoots = make(map[string]struct{})
 	}
-	delete(roots, oldestKey)
-	delete(r.pending, inventory.AgentIdentityKey{AgentID: agentID, ClaimedRootKey: oldestKey})
-	prefix := subagentRootPrefix(agentID, oldestKey)
-	for k := range r.subagents {
-		if strings.HasPrefix(k, prefix) {
-			delete(r.subagents, k)
-		}
-	}
+	r.overflowRoots[key] = struct{}{}
 	r.noteDroppedRootLocked(agentID, 1)
-	return true
 }
 
 func (r *agentIdentityRecorder) noteDroppedRootLocked(agentID string, delta int64) {
@@ -239,6 +239,40 @@ func (r *agentIdentityRecorder) rememberSessionRootLocked(agentID, sessionID, hi
 		r.sessionRootOrder = append(r.sessionRootOrder, key)
 	}
 	r.sessionRoots[key] = hint
+}
+
+// withSessionRoot gives facts that name no config root the claimed root that
+// sessionID, or else parentSessionID, of the same agent reported. Sandbox and
+// trusted-connector roots never take one.
+func (r *agentIdentityRecorder) withSessionRoot(facts agentIdentityFacts, sessionID, parentSessionID string) agentIdentityFacts {
+	if facts.ID == "" || facts.InstallHint != "" || !installRootTakesClaims(facts.InstallFP) {
+		return facts
+	}
+	if hint := r.sessionClaimedRoot(facts.ID, sessionID, parentSessionID); hint != "" {
+		facts.InstallHint = hint
+	}
+	return facts
+}
+
+// observeTraffic records LLM-proxy traffic, which names neither a session the
+// ledger counts nor a config root. With no claimed root it refreshes the
+// default-root row, but does not start one while only claimed roots of the
+// agent are buffered: the hooks of a user who runs only another CODEX_HOME
+// record that root, and the proxy must not add a default root never run.
+func (r *agentIdentityRecorder) observeTraffic(facts agentIdentityFacts) {
+	if r == nil || facts.ID == "" {
+		return
+	}
+	if facts.InstallHint == "" {
+		r.mu.Lock()
+		_, buffered := r.pending[inventory.AgentIdentityKey{AgentID: facts.ID}]
+		onlyClaimed := !buffered && len(r.pendingRoots[facts.ID]) > 0
+		r.mu.Unlock()
+		if onlyClaimed {
+			return
+		}
+	}
+	r.observe(facts, "", false)
 }
 
 // sessionClaimedRoot returns the claimed root remembered for sessionID, or
@@ -432,6 +466,7 @@ func (r *agentIdentityRecorder) take() ([]inventory.AgentIdentityRecord, []inven
 	r.exclusions = nil
 	r.subagents = nil
 	r.droppedRoots = nil
+	r.overflowRoots = nil
 	return batch, excluded, subagents, dropped
 }
 
@@ -474,11 +509,9 @@ func (r *agentIdentityRecorder) restore(
 		old.ClaimedRootKey = rowKey.ClaimedRootKey
 		cur, ok := r.pending[rowKey]
 		if !ok {
-			evicted := false
-			if rowKey.ClaimedRootKey != "" {
-				evicted = r.evictClaimedRootLocked(old.AgentID)
-			}
-			if !evicted && len(r.pending) >= agentIdentityRecorderMaxPending {
+			// A failed write comes back whole, even past the per-agent bound:
+			// the store keeps the newest roots and counts the ones it drops.
+			if len(r.pending) >= agentIdentityRecorderMaxPending {
 				continue
 			}
 			copied := old
@@ -556,7 +589,7 @@ func (r *agentIdentityRecorder) flush(ctx context.Context, store *inventory.Inve
 	if len(batch) == 0 && len(excluded) == 0 && len(subagents) == 0 && len(dropped) == 0 {
 		return nil
 	}
-	if err := store.UpsertAgentIdentityBatchWithDrops(ctx, batch, excluded, subagents, dropped); err != nil {
+	if err := store.UpsertAgentIdentityBatch(ctx, batch, excluded, subagents, dropped); err != nil {
 		r.restore(batch, excluded, subagents, dropped)
 		r.notePersist(err)
 		return err
@@ -871,7 +904,7 @@ func (a *APIServer) handleAgentIdentities(w http.ResponseWriter, r *http.Request
 		}
 	}
 	// rows begins at merged row start.
-	rows, evicted := mergeAgentIdentityRowsCounted(stored, pending, droppedRoots, filter)
+	rows, evicted := mergeAgentIdentityRows(stored, pending, droppedRoots, filter)
 	// A claimed root merged past inventory.MaxClaimedRootsPerAgent was counted
 	// in total but is not listed; the next flush evicts it from the store too.
 	total = max(total-evicted, start+len(rows))
@@ -961,21 +994,10 @@ func storedAgentIdentityWindow(
 
 // mergeAgentIdentityRows overlays the rows still buffered on the stored ones
 // (all of them when there is no store, the unwritten ones after a failed
-// flush), most recently seen first, enforcing inventory.MaxClaimedRootsPerAgent
-// per agent_id.
+// flush), most recently seen first, keeping the newest
+// inventory.MaxClaimedRootsPerAgent claimed roots per agent_id as the next
+// flush will. It also returns how many merged rows it left out for that bound.
 func mergeAgentIdentityRows(
-	stored []inventory.AgentIdentityRecord,
-	pending map[inventory.AgentIdentityKey]inventory.AgentIdentityRecord,
-	droppedRoots map[string]int64,
-	filter inventory.AgentIdentityFilter,
-) []agentIdentityRow {
-	rows, _ := mergeAgentIdentityRowsCounted(stored, pending, droppedRoots, filter)
-	return rows
-}
-
-// mergeAgentIdentityRowsCounted is mergeAgentIdentityRows that also returns
-// how many merged claimed-root rows it left out past the per-agent bound.
-func mergeAgentIdentityRowsCounted(
 	stored []inventory.AgentIdentityRecord,
 	pending map[inventory.AgentIdentityKey]inventory.AgentIdentityRecord,
 	droppedRoots map[string]int64,

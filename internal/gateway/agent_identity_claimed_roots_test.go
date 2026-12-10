@@ -383,3 +383,85 @@ func TestAgentIdentityOTelAttributesAndSecureClientInvariance(t *testing.T) {
 		t.Fatalf("Secure Client hook log must omit all agent identity attributes: %+v", scLog)
 	}
 }
+
+// Review of #1555: a round-robin over more roots than the stored bound must not
+// count a drop per hook, and a root past the window buffer counts once.
+func TestAgentIdentityClaimedRootBufferCountsEachDropOnce(t *testing.T) {
+	store, err := inventory.NewInventoryStore(filepath.Join(t.TempDir(), "inventory.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	r := newAgentIdentityRecorder()
+	facts := agentIdentityFacts{ID: "agt-00000000000000d1", UserID: "1001", Connector: "codex", InstallFP: "/home/a/.codex", MachineHash: "m"}
+	root := func(i int) agentIdentityFacts {
+		f := facts
+		f.InstallHint = fmt.Sprintf("/home/a/codex-%02d", i)
+		return f
+	}
+	for round := 0; round < 5; round++ {
+		for i := 1; i <= inventory.MaxClaimedRootsPerAgent+1; i++ {
+			r.observe(root(i), fmt.Sprintf("s-%02d", i), round == 0)
+		}
+	}
+	pending, dropped, _ := r.snapshot()
+	if len(pending) != inventory.MaxClaimedRootsPerAgent+1 || dropped[facts.ID] != 0 {
+		t.Fatalf("round-robin over %d roots: %d buffered, %d dropped; want all buffered, none dropped yet",
+			inventory.MaxClaimedRootsPerAgent+1, len(pending), dropped[facts.ID])
+	}
+	for round := 0; round < 3; round++ {
+		for i := inventory.MaxClaimedRootsPerAgent + 2; i <= agentIdentityRecorderMaxRootsPerAgent+3; i++ {
+			r.observe(root(i), "", false)
+		}
+	}
+	pending, dropped, _ = r.snapshot()
+	if len(pending) != agentIdentityRecorderMaxRootsPerAgent || dropped[facts.ID] != 3 {
+		t.Fatalf("past the buffer: %d buffered, %d dropped; want %d buffered and each of the 3 extra roots counted once",
+			len(pending), dropped[facts.ID], agentIdentityRecorderMaxRootsPerAgent)
+	}
+	if err := r.flush(context.Background(), store); err != nil {
+		t.Fatal(err)
+	}
+	rows, total, err := store.ListAgentIdentities(context.Background(), inventory.AgentIdentityFilter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := int64(3 + agentIdentityRecorderMaxRootsPerAgent - inventory.MaxClaimedRootsPerAgent)
+	if total != inventory.MaxClaimedRootsPerAgent || rows[0].DroppedRoots != want {
+		t.Fatalf("stored %d rows, dropped_roots %d; want the %d newest roots and %d dropped", total, rows[0].DroppedRoots,
+			inventory.MaxClaimedRootsPerAgent, want)
+	}
+}
+
+// Review of #1555: LLM-proxy traffic names no config root. It joins its
+// session's claimed root and adds no default-root row next to claimed roots.
+func TestAgentIdentityProxyTrafficAddsNoDefaultRootNextToClaimedRoots(t *testing.T) {
+	r := newAgentIdentityRecorder()
+	facts := agentIdentityFacts{ID: "agt-00000000000000d2", UserID: "1001", Connector: "codex", InstallFP: "/home/a/.codex", MachineHash: "m"}
+	claimed := facts
+	claimed.InstallHint = "/home/a/codex-work"
+	r.observe(claimed, "s-work", true)
+	r.observeTraffic(facts)
+	pending, _, _ := r.snapshot()
+	if row, listed := pending[inventory.AgentIdentityKey{AgentID: facts.ID}]; listed {
+		t.Fatalf("proxy traffic added a default-root row %+v next to the claimed root", row)
+	}
+	if got := r.withSessionRoot(facts, "s-work", ""); got.InstallHint != claimed.InstallHint {
+		t.Fatalf("traffic of session s-work joined root %q, want %q", got.InstallHint, claimed.InstallHint)
+	}
+	if got := r.withSessionRoot(facts, "", "s-work"); got.InstallHint != claimed.InstallHint {
+		t.Fatalf("a child of s-work joined root %q, want %q", got.InstallHint, claimed.InstallHint)
+	}
+	sandbox := facts
+	sandbox.InstallFP = "openshell-sandbox:sbx-1"
+	if got := r.withSessionRoot(sandbox, "s-work", ""); got.InstallHint != "" {
+		t.Fatalf("a sandbox root took the claimed root %q", got.InstallHint)
+	}
+	proxyOnly := facts
+	proxyOnly.ID = "agt-00000000000000d3"
+	r.observeTraffic(proxyOnly)
+	pending, _, _ = r.snapshot()
+	if _, listed := pending[inventory.AgentIdentityKey{AgentID: proxyOnly.ID}]; !listed {
+		t.Fatal("an agent seen only through the proxy has no default-root row")
+	}
+}

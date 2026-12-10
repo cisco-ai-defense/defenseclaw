@@ -203,7 +203,7 @@ func TestAgentIdentityAPIReconcilesBufferedSubagentsAfterFailedWrite(t *testing.
 				{AgentID: agentID, InstanceID: firstID, FirstSeen: tc.storedFirst, LastSeen: tc.storedFirst},
 				{AgentID: agentID, InstanceID: lastID, FirstSeen: t0.Add(time.Second), LastSeen: t0.Add(time.Second)},
 			}
-			if err := store.UpsertAgentIdentityBatch(ctx, []inventory.AgentIdentityRecord{identity}, nil, stored); err != nil {
+			if err := store.UpsertAgentIdentityBatch(ctx, []inventory.AgentIdentityRecord{identity}, nil, stored, nil); err != nil {
 				t.Fatal(err)
 			}
 			if _, err := store.PruneAgentIdentitySessions(ctx, t0.Add(500*time.Millisecond)); err != nil {

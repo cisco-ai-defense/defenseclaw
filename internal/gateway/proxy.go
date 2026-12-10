@@ -663,9 +663,11 @@ func (p *GuardrailProxy) withProxyAgent(r *http.Request) *http.Request {
 	}
 	if identity := AgentIdentityFromContext(ctx); identity.IdentityID == "" {
 		if facts := resolveHookAgentIdentity(ctx, agentHookRequest{ConnectorName: connectorName}); facts.ID != "" {
+			facts = sharedAgentIdentities.withSessionRoot(facts, SessionIDFromContext(ctx), "")
 			identity.IdentityID, identity.IdentityVerified = facts.ID, facts.Verified
+			identity.InstallRoot, identity.ClaimedRoot = agentRootText(facts.InstallFP), facts.InstallHint
 			ctx = ContextWithAgentIdentity(ctx, identity)
-			sharedAgentIdentities.observe(facts, "", false)
+			sharedAgentIdentities.observeTraffic(facts)
 		}
 	}
 	// The proxy decides by the inspect mode.

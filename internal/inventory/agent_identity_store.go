@@ -294,24 +294,16 @@ type AgentIdentitySession struct {
 
 // UpsertAgentIdentities writes one batch in a single transaction.
 func (s *InventoryStore) UpsertAgentIdentities(ctx context.Context, batch []AgentIdentityRecord) error {
-	return s.UpsertAgentIdentityBatchWithDrops(ctx, batch, nil, nil, nil)
+	return s.UpsertAgentIdentityBatch(ctx, batch, nil, nil, nil)
 }
 
-// UpsertAgentIdentityBatch writes sightings, late child-session exclusions
-// and sub-agent sightings atomically.
-func (s *InventoryStore) UpsertAgentIdentityBatch(
-	ctx context.Context, batch []AgentIdentityRecord, excluded []AgentIdentitySession, subagents []AgentIdentitySubagent,
-) error {
-	return s.UpsertAgentIdentityBatchWithDrops(ctx, batch, excluded, subagents, nil)
-}
-
-// UpsertAgentIdentityBatchWithDrops writes sightings, late child-session
+// UpsertAgentIdentityBatch writes sightings, late child-session
 // exclusions, sub-agent sightings and buffered dropped-root counts atomically.
 // A known (agent_id, claimed_root_key) keeps its first_seen, moves last_seen
 // forward, and counts each named session and each sub-agent instance only once.
 // Claimed roots per agent_id are bounded to MaxClaimedRootsPerAgent (oldest
 // last_seen evicted, incrementing dropped_roots).
-func (s *InventoryStore) UpsertAgentIdentityBatchWithDrops(
+func (s *InventoryStore) UpsertAgentIdentityBatch(
 	ctx context.Context,
 	batch []AgentIdentityRecord,
 	excluded []AgentIdentitySession,
@@ -379,7 +371,13 @@ func (s *InventoryStore) UpsertAgentIdentityBatchWithDrops(
 		defer rootSessionStmt.Close()
 
 		touchedClaimedAgents := make(map[string]struct{})
-		restarted := make(map[string]struct{})
+		// The newest UPN of each agent_id goes on all its rows: they are one
+		// person's (GAP-0947 restarts the rows of another account).
+		type upnSighting struct {
+			at  time.Time
+			upn any
+		}
+		newestUPN := make(map[string]upnSighting)
 		for _, rec := range batch {
 			if strings.TrimSpace(rec.AgentID) == "" {
 				continue
@@ -391,11 +389,10 @@ func (s *InventoryStore) UpsertAgentIdentityBatchWithDrops(
 			if first.IsZero() || first.After(last) {
 				first = last
 			}
-			if _, checked := restarted[rec.AgentID]; !checked {
-				if err := restartAnotherAccountsAgentIdentity(ctx, tx, rec); err != nil {
-					return err
-				}
-				restarted[rec.AgentID] = struct{}{}
+			// Every row is checked: a batch can hold the default and claimed
+			// roots of one agent_id, and one of them can be another account's.
+			if err := restartAnotherAccountsAgentIdentity(ctx, tx, rec); err != nil {
+				return err
 			}
 			rootKey := rec.RowKey().ClaimedRootKey
 			// Sightings the batch holds no id for count as they are; each
@@ -451,6 +448,9 @@ func (s *InventoryStore) UpsertAgentIdentityBatchWithDrops(
 			if rec.UPNUnavailable {
 				upn = nil
 			}
+			if seen, ok := newestUPN[rec.AgentID]; !ok || last.After(seen.at) {
+				newestUPN[rec.AgentID] = upnSighting{at: last, upn: upn}
+			}
 			if rootKey == "" {
 				if _, err := stmt.ExecContext(ctx, rec.AgentID, rec.UserID, rec.UserName, rec.Connector,
 					rec.InstallFP, rec.MachineHash, formatAgentIdentityTime(first), formatAgentIdentityTime(last),
@@ -470,6 +470,14 @@ func (s *InventoryStore) UpsertAgentIdentityBatchWithDrops(
 					return err
 				}
 				touchedClaimedAgents[rec.AgentID] = struct{}{}
+			}
+		}
+
+		for agentID, seen := range newestUPN {
+			for _, table := range []string{"agent_identities", "agent_identity_claimed_roots"} {
+				if _, err := tx.ExecContext(ctx, `UPDATE `+table+` SET user_upn = ? WHERE agent_id = ?`, seen.upn, agentID); err != nil {
+					return err
+				}
 			}
 		}
 

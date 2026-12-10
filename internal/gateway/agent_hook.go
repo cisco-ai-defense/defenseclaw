@@ -3328,15 +3328,12 @@ func agentIdentityForGenericHook(ctx context.Context, req agentHookRequest) Agen
 	// A hook that names no config root (a sub-agent's, or a later hook of a
 	// session) stays on the claimed root its session, or its parent session,
 	// reported.
-	if facts.ID != "" && facts.InstallHint == "" && claimedInstallHint(req.Payload) == "" &&
-		installRootTakesClaims(facts.InstallFP) {
+	if claimedInstallHint(req.Payload) == "" {
 		parentSession := firstNonEmpty(
 			firstString(req.Payload, "parent_session_id", "parentSessionId", "parentSessionID"),
 			firstString(objectAt(req.Payload, "extra"), "parent_session_id", "parentSessionId", "parentSessionID"),
 		)
-		if inherited := sharedAgentIdentities.sessionClaimedRoot(facts.ID, req.SessionID, parentSession); inherited != "" {
-			facts.InstallHint = inherited
-		}
+		facts = sharedAgentIdentities.withSessionRoot(facts, req.SessionID, parentSession)
 	}
 	identity.IdentityID, identity.IdentityVerified = facts.ID, facts.Verified
 	identity.InstallRoot = agentRootText(facts.InstallFP)

@@ -924,7 +924,8 @@ func TestAgentIdentityRowsFollowTheirAccountDomain(t *testing.T) {
 	for _, user := range []string{"alice@other.example", `OTHER\alice`} {
 		filter := inventory.AgentIdentityFilter{User: user, UserIDs: []string{id}, UserDomains: adminViewAccountDomains([]string{id})}
 		var listed []string
-		for _, r := range mergeAgentIdentityRows(nil, pending, nil, filter) {
+		merged, _ := mergeAgentIdentityRows(nil, pending, nil, filter)
+		for _, r := range merged {
 			listed = append(listed, r.AgentID)
 		}
 		slices.Sort(listed)

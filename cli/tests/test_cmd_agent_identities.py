@@ -280,3 +280,22 @@ def test_identities_preserves_multiple_claimed_roots_for_same_agent_id(monkeypat
     limited = runner.invoke(cli, ["agent", "identities", "--limit", "1", "--json"])
     assert limited.exit_code == 0, limited.output
     assert len(json.loads(limited.output[limited.output.index("{"):])["identities"]) == 1
+
+
+def test_identities_paging_keeps_one_row_when_a_claimed_root_is_respelled(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The gateway keys a claimed root on its normalized path; a later hook can
+    # change the stored spelling between two pages.
+    first = {**_ROW, "connector": "codex", "install_hint": "C:\\Users\\A\\Codex", "last_seen": "2026-10-05T12:00:00Z"}
+    again = {**first, "install_hint": "c:\\users\\a\\codex\\", "last_seen": "2026-10-05T12:05:00Z"}
+
+    class _Respelled:
+        agent_identities_all = OrchestratorClient.agent_identities_all
+
+        def agent_identities(self, *, user=None, connector=None, cursor: str = "", limit: int = 0) -> dict[str, Any]:
+            if cursor:
+                return {"enabled": True, "identities": [again], "total": 1, "next_cursor": ""}
+            return {"enabled": True, "identities": [first], "total": 1, "next_cursor": "1"}
+
+    payload = _Respelled().agent_identities_all()
+    assert len(payload["identities"]) == 1, payload
+

@@ -63,7 +63,7 @@ func TestAgentIdentitiesRecordUPNAndSubagentsAcrossTheV9Upgrade(t *testing.T) {
 		// An identity the store has no row for gets none.
 		{AgentID: "agt-0000000000000099", InstanceID: "ais-0000000000000099", FirstSeen: t0, LastSeen: t0},
 	}
-	if err := st.UpsertAgentIdentityBatch(ctx, []AgentIdentityRecord{carol}, nil, subagents); err != nil {
+	if err := st.UpsertAgentIdentityBatch(ctx, []AgentIdentityRecord{carol}, nil, subagents, nil); err != nil {
 		t.Fatal(err)
 	}
 	// After a gateway restart the same sub-agent hooks again: counted once.
@@ -71,7 +71,7 @@ func TestAgentIdentitiesRecordUPNAndSubagentsAcrossTheV9Upgrade(t *testing.T) {
 	again := carol
 	again.UPN, again.SessionIDs, again.SessionsSeen, again.LastSeen = "", nil, 0, t0.Add(time.Hour)
 	if err := st.UpsertAgentIdentityBatch(ctx, []AgentIdentityRecord{again}, nil,
-		[]AgentIdentitySubagent{{AgentID: carol.AgentID, InstanceID: "ais-00000000000000a1", FirstSeen: t0.Add(time.Hour), LastSeen: t0.Add(time.Hour)}}); err != nil {
+		[]AgentIdentitySubagent{{AgentID: carol.AgentID, InstanceID: "ais-00000000000000a1", FirstSeen: t0.Add(time.Hour), LastSeen: t0.Add(time.Hour)}}, nil); err != nil {
 		t.Fatal(err)
 	}
 	rows, _, err = st.ListAgentIdentities(ctx, AgentIdentityFilter{})
@@ -131,7 +131,7 @@ func TestAgentIdentitySubagentsOrderByFirstSeenAndRetainByLastSeen(t *testing.T)
 		{AgentID: agentID, InstanceID: firstID, FirstSeen: t0, LastSeen: t0.Add(3 * time.Second)},
 		{AgentID: agentID, InstanceID: lastID, FirstSeen: t0.Add(time.Second), LastSeen: t0.Add(time.Second)},
 	}
-	if err := st.UpsertAgentIdentityBatch(ctx, []AgentIdentityRecord{identity}, nil, subagents); err != nil {
+	if err := st.UpsertAgentIdentityBatch(ctx, []AgentIdentityRecord{identity}, nil, subagents, nil); err != nil {
 		t.Fatal(err)
 	}
 	rows, _, err := st.ListAgentIdentities(ctx, AgentIdentityFilter{})
@@ -164,7 +164,7 @@ func TestAgentIdentitySubagentRetentionPreservesDistinctOrder(t *testing.T) {
 	identity := AgentIdentityRecord{AgentID: agentID, UserID: "u1", Connector: "codex", MachineHash: "m", FirstSeen: t0, LastSeen: t0.Add(time.Hour)}
 	first := AgentIdentitySubagent{AgentID: agentID, InstanceID: firstID, FirstSeen: t0, LastSeen: t0}
 	last := AgentIdentitySubagent{AgentID: agentID, InstanceID: lastID, FirstSeen: t0.Add(time.Hour), LastSeen: t0.Add(time.Hour)}
-	if err := st.UpsertAgentIdentityBatch(ctx, []AgentIdentityRecord{identity}, nil, []AgentIdentitySubagent{first, last}); err != nil {
+	if err := st.UpsertAgentIdentityBatch(ctx, []AgentIdentityRecord{identity}, nil, []AgentIdentitySubagent{first, last}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if removed, err := st.PruneAgentIdentitySessions(ctx, t0.Add(30*time.Minute)); err != nil || removed != 0 {
@@ -173,7 +173,7 @@ func TestAgentIdentitySubagentRetentionPreservesDistinctOrder(t *testing.T) {
 	first.LastSeen = t0.Add(2 * time.Hour)
 	first.FirstSeen = first.LastSeen // a resumed hook has no memory of the original first sighting
 	identity.LastSeen = first.LastSeen
-	if err := st.UpsertAgentIdentityBatch(ctx, []AgentIdentityRecord{identity}, nil, []AgentIdentitySubagent{first}); err != nil {
+	if err := st.UpsertAgentIdentityBatch(ctx, []AgentIdentityRecord{identity}, nil, []AgentIdentitySubagent{first}, nil); err != nil {
 		t.Fatal(err)
 	}
 	rows, _, err := st.ListAgentIdentities(ctx, AgentIdentityFilter{})
@@ -208,11 +208,11 @@ func TestAgentIdentitySubagentDelayedFirstSightingKeepsNewest(t *testing.T) {
 	identity := AgentIdentityRecord{AgentID: agentID, UserID: "u1", Connector: "codex", MachineHash: "m", FirstSeen: t0, LastSeen: t0}
 	first := AgentIdentitySubagent{AgentID: agentID, InstanceID: firstID, FirstSeen: t0, LastSeen: t0}
 	last := AgentIdentitySubagent{AgentID: agentID, InstanceID: lastID, FirstSeen: t0.Add(time.Second), LastSeen: t0.Add(time.Second)}
-	if err := st.UpsertAgentIdentityBatch(ctx, []AgentIdentityRecord{identity}, nil, []AgentIdentitySubagent{last}); err != nil {
+	if err := st.UpsertAgentIdentityBatch(ctx, []AgentIdentityRecord{identity}, nil, []AgentIdentitySubagent{last}, nil); err != nil {
 		t.Fatal(err)
 	}
 	// A delayed older first sighting can be written after the newer one.
-	if err := st.UpsertAgentIdentityBatch(ctx, nil, nil, []AgentIdentitySubagent{first}); err != nil {
+	if err := st.UpsertAgentIdentityBatch(ctx, nil, nil, []AgentIdentitySubagent{first}, nil); err != nil {
 		t.Fatal(err)
 	}
 	rows, _, err := st.ListAgentIdentities(ctx, AgentIdentityFilter{})
