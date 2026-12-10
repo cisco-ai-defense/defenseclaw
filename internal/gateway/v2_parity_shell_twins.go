@@ -45,7 +45,8 @@ func v2ApplyShellTierParity(
 		} else if v2HasUnverifiedNestedLoopWriteInProtectedHome(request, command, res.ExtractResult) {
 			findings = v2AppendAuthorizedKeysBlock(findings, unreadWriteTargetTitle)
 		} else if !v2CommandExplicitlyTargetsAuthorizedKeys(command, request.Input.ActiveHome) {
-			if !clientRes.Incomplete() && res.Shadow.Tier == string(effectTierUnknown) {
+			if !clientRes.Incomplete() && res.Shadow.Tier == string(effectTierUnknown) &&
+				!v2HasExplicitlyUnresolvedNativePatch(request, res.ExtractResult) {
 				findings = v2DropUnresolvedAuthorizedKeysFindings(findings)
 			} else if request.ResolvedWriteTargets[hookpaths.UnprovenReasonKey] == "dynamic-argument" &&
 				v2ClientTargetsAllOrdinary(request.ResolvedWriteTargets, request.Input.ActiveHome) &&

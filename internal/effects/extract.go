@@ -409,7 +409,8 @@ type walker struct {
 	// directory possible, so a relative target is placed under every candidate
 	// (the alternatives are cond effects) and an overflowing set is dynamic. An
 	// empty curCWD is "unknown", and then cwdAlt is empty.
-	cwdAlt []string
+	cwdAlt            []string
+	cwdUnknownMayStay string
 	// cdChain narrows the candidate set for the `&&` / `||` tail that directly
 	// depends on the status of a plain cd (see enterStmt).
 	cdChain *cdChain
@@ -721,7 +722,7 @@ func (w *walker) loopCopies(st *Stmt, d Dialect, depth int) {
 	cw.env, cw.exported, cw.captured = cloneEnv(w.env), cloneBools(w.exported), cloneCaptured(w.captured)
 	cw.varsOwned = true
 	cw.capturedOut, cw.redirOut = slices.Clone(w.capturedOut), slices.Clone(w.redirOut)
-	cw.cwdStack, cw.cwdAlt = slices.Clone(w.cwdStack), slices.Clone(w.cwdAlt)
+	cw.cwdStack, cw.cwdAlt, cw.cwdUnknownMayStay = slices.Clone(w.cwdStack), slices.Clone(w.cwdAlt), w.cwdUnknownMayStay
 	cw.dirStack = slices.Clone(w.dirStack)
 	cw.stageIn, cw.stageOut = w.stageIn.clone(), w.stageOut.clone()
 	cw.positional = slices.Clone(w.positional)
@@ -1118,6 +1119,9 @@ func (w *walker) enterStmt(st *Stmt) {
 	}
 	if w.narrowed != nil {
 		w.setCWDState(*w.narrowed)
+		if st.Link == OpAnd {
+			w.cwdUnknownMayStay = ""
+		}
 	}
 }
 
@@ -1186,6 +1190,11 @@ func (w *walker) resolveWord(wd Word) Word {
 	glob := false
 	quoted := false
 	for i, s := range wd.Segs {
+		leadCWD := i == 0
+		if !leadCWD && b.Len() > 0 {
+			prev := b.String()[b.Len()-1]
+			leadCWD = prev == ' ' || prev == '\t' || prev == '\n' || prev == ';' || prev == '&' || prev == '|' || prev == '\'' || prev == '"' || prev == '('
+		}
 		if s.Subst == "pwd" {
 			// $(pwd) prints the working folder unless pwd is a function, an
 			// alias or disabled; a pwd function whose definition the walk read
@@ -1193,7 +1202,7 @@ func (w *walker) resolveWord(wd Word) Word {
 			v, ok := "", false
 			switch {
 			case w.isBuiltin("pwd", DialectPOSIX):
-				v, ok = w.cwdWord(i == 0)
+				v, ok = w.cwdWord(leadCWD)
 			case w.pwdFunc != nil && w.aliases["pwd"] == "" && w.isBuiltin("echo", DialectPOSIX):
 				v, ok = *w.pwdFunc, true
 			}
@@ -1212,7 +1221,7 @@ func (w *walker) resolveWord(wd Word) Word {
 				v, ok = w.o.Account.Shell, true
 			}
 			if s.Var == "PWD" && !w.pwdOwn && !w.namerefSeen {
-				v, ok = w.cwdWord(i == 0)
+				v, ok = w.cwdWord(leadCWD)
 			}
 			if ok && s.Op != nil {
 				if v == "." && s.Var == "PWD" {
@@ -2796,19 +2805,37 @@ func (w *walker) applyCWDChange(program string, args []Word, dialect Dialect, co
 	}
 	stackTarget := succ.cwd
 	// A conditional cd (in an if/case/loop/&&-tail/function) cannot be proven to
-	// run, so afterwards the cwd is unknown (review N2).
+	// run: when its target is known, join it with the prior cwd so both the
+	// entered folder and the prior folder stay in the candidate set; when its
+	// target is unknown, the cwd becomes unknown (review N2, GAP-0327).
 	if cond {
-		succ = cwdState{}
-		mayFail = false
+		if succ.cwd != "" {
+			mayFail = true
+		} else {
+			succ = cwdState{}
+			mayFail = false
+		}
 	}
 	w.trackDirStackUpdate(program, args, old.cwd, stackTarget)
+	failState := old
+	if w.narrowedOther != nil {
+		failState = joinCWD(old, *w.narrowedOther)
+	}
 	joined := succ
 	if mayFail {
-		joined = joinCWD(succ, old)
+		joined = joinCWD(succ, failState)
 	}
 	w.setCWDState(joined)
-	if mayFail && succ.cwd != "" {
-		w.cdChain = &cdChain{succ: succ, fail: old, joined: joined, andOK: true, orOK: true}
+	if joined.cwd == "" && mayFail && old.cwd != "" {
+		w.cwdUnknownMayStay = old.cwd
+		w.cdChain = &cdChain{succ: cwdState{}, fail: failState, joined: cwdState{}, andOK: true, orOK: true}
+		w.narrowed, w.narrowedOther = nil, nil
+	} else {
+		w.cwdUnknownMayStay = ""
+		if mayFail && succ.cwd != "" {
+			w.cdChain = &cdChain{succ: succ, fail: failState, joined: joined, andOK: true, orOK: true}
+			w.narrowed, w.narrowedOther = nil, nil
+		}
 	}
 	return true
 }
@@ -2904,7 +2931,26 @@ func cwdDependent(spelling string, o Options) bool {
 // a rule that blocks any protected target sees every directory the command may
 // run in (round 8 F). build recomputes the effect under the swapped cwd.
 func (w *walker) emitCWDAlternatives(primary *Effect, build func() *Effect) {
-	if len(w.cwdAlt) == 0 || primary.Target.Type != TargetPath {
+	if primary.Target.Type != TargetPath {
+		return
+	}
+	if w.curCWD == "" && w.cwdUnknownMayStay != "" {
+		saved := w.cwdNow()
+		savedStay := w.cwdUnknownMayStay
+		defer func() {
+			w.setCWDState(saved)
+			w.cwdUnknownMayStay = savedStay
+		}()
+		w.curCWD, w.cwdAlt, w.cwdUnknownMayStay = savedStay, nil, ""
+		if e2 := build(); e2 != nil && e2.Target.Type == TargetPath {
+			if e2.Target.Path != primary.Target.Path || e2.Target.Glob != primary.Target.Glob || e2.TargetState != primary.TargetState {
+				e2.Cond = true
+				w.emit(*e2)
+			}
+		}
+		return
+	}
+	if len(w.cwdAlt) == 0 {
 		return
 	}
 	saved := w.cwdNow()
@@ -4099,8 +4145,9 @@ func (w *walker) positionalOperands(ps []Word, p Program, ctx posCtx) []operand 
 		}
 		out = append(out, operands...)
 	case PosLinkTargetLink:
-		if len(ps) > 2 || (len(ps) == 2 && !hasRowFlag(ctx.words, p, []string{"-T", "-n", "-h", "--no-target-directory", "--no-dereference"})) {
-			if lops, ok := w.linkOperandsParity(ps, mk); ok {
+		if len(ps) > 2 || (len(ps) == 2 && !hasRowFlag(ctx.words, p, []string{"-T", "--no-target-directory"})) {
+			noDeref := hasRowFlag(ctx.words, p, []string{"-n", "-h", "--no-dereference"})
+			if lops, ok := w.linkOperandsParity(ps, mk, noDeref); ok {
 				out = append(out, lops...)
 				break
 			}
@@ -5049,8 +5096,9 @@ func gitOperands(ps []Word) []operand {
 // pipeline stage, background command, command substitution, unwrapped code).
 type scopeState struct {
 	cwd, home     string
-	alt           []string
-	stack         []string
+	alt            []string
+	unknownMayStay string
+	stack          []string
 	env           map[string]string
 	captured      map[string][]int
 	exported      map[string]bool
@@ -5069,7 +5117,7 @@ type scopeState struct {
 // mutable parts (env, exported set, cwd candidates), so nothing the child does
 // to them can leak into the parent when restoreScope puts the originals back.
 func (w *walker) saveScope() scopeState {
-	s := scopeState{cwd: w.curCWD, home: w.curHome, alt: w.cwdAlt, stack: w.cwdStack, env: w.env, captured: w.captured,
+	s := scopeState{cwd: w.curCWD, home: w.curHome, alt: w.cwdAlt, unknownMayStay: w.cwdUnknownMayStay, stack: w.cwdStack, env: w.env, captured: w.captured,
 		exported: w.exported, chain: w.cdChain, narrowed: w.narrowed, narrowedOther: w.narrowedOther,
 		execState: w.execState, debugTrap: w.debugTrap, pwdOwn: w.pwdOwn, pwdFunc: w.pwdFunc}
 	w.debugTrap = false // a subshell does not inherit a DEBUG trap
@@ -5097,7 +5145,7 @@ func (w *walker) ownVars() {
 }
 
 func (w *walker) restoreScope(s scopeState) {
-	w.curCWD, w.curHome, w.cwdAlt, w.cwdStack, w.env = s.cwd, s.home, s.alt, s.stack, s.env
+	w.curCWD, w.curHome, w.cwdAlt, w.cwdUnknownMayStay, w.cwdStack, w.env = s.cwd, s.home, s.alt, s.unknownMayStay, s.stack, s.env
 	w.captured = s.captured
 	w.exported, w.cdChain, w.narrowed, w.narrowedOther = s.exported, s.chain, s.narrowed, s.narrowedOther
 	w.varsOwned = s.varsOwned

@@ -861,6 +861,36 @@ func (r *v2ParityClientResolver) Resolve(p string, flavor effects.Flavor) fsres.
 		}
 		return res
 	}
+	if ip := r.evidence[hookpaths.InPlaceEntryFactPrefix+p]; ip != "" && ip != "?" {
+		return fsres.Resolution{
+			Link:      effects.LinkFollowed,
+			Physical:  ip,
+			Exists:    fsres.Unknown,
+			IsDir:     fsres.Unknown,
+			IsSymlink: fsres.Unknown,
+		}
+	}
+	if lt := r.evidence[hookpaths.LinkTextFactPrefix+p]; lt != "" && lt != "?" {
+		target := lt
+		if !strings.HasPrefix(target, "/") {
+			target = path.Clean(path.Join(path.Dir(path.Clean(p)), target))
+		}
+		return fsres.Resolution{
+			Link:      effects.LinkFollowed,
+			Physical:  target,
+			Exists:    fsres.No,
+			IsDir:     fsres.No,
+			IsSymlink: fsres.Unknown,
+		}
+	}
+	if val, explicit := r.evidence[p]; explicit && (val == "" || val == "?") {
+		return got
+	}
+	if cleanP := path.Clean(p); cleanP != p {
+		if val, explicit := r.evidence[cleanP]; explicit && (val == "" || val == "?") {
+			return got
+		}
+	}
 	if !r.client.Incomplete() && !strings.Contains(p, "..") {
 		dir := path.Dir(path.Clean(p))
 		base := path.Base(path.Clean(p))
@@ -949,13 +979,14 @@ func v2MachineLayoutOrManagedSettingsStateProof(
 				dir, name := path.Dir(base), path.Base(base)
 				resolvedDir := false
 				if dir != "" && dir != "/" && name != "" && name != "." && name != ".." {
-					if got := rsv.Resolve(dir, flavor); !got.Unanswered && got.Physical != "" {
+					if got := rsv.Resolve(dir, flavor); !got.Unanswered && got.Physical != "" && path.Clean(got.Physical) != path.Clean(dir) {
 						addCand(path.Join(got.Physical, name))
 						resolvedDir = true
 					}
 				}
 				if !resolvedDir {
-					if got := rsv.Resolve(base, flavor); !got.Unanswered && got.Physical != "" && got.IsSymlink != fsres.Yes {
+					if got := rsv.Resolve(base, flavor); !got.Unanswered && got.Physical != "" &&
+						(got.IsSymlink != fsres.Yes || path.Base(got.Physical) == name) {
 						addCand(got.Physical)
 					}
 				}

@@ -236,7 +236,7 @@ func stripElidableSourcesDest(ps []Word, destDir string, track bool) []Word {
 // `ln src existingDir` when TrackDirStack is enabled so landing paths inside
 // existing protected directories (e.g. `ln -sf /tmp/config.yaml ~/.defenseclaw`)
 // are emitted accurately.
-func (w *walker) linkOperandsParity(ps []Word, mk func(Word, Role) operand) ([]operand, bool) {
+func (w *walker) linkOperandsParity(ps []Word, mk func(Word, Role) operand, noDeref bool) ([]operand, bool) {
 	if !w.o.TrackDirStack || len(ps) < 2 {
 		return nil, false
 	}
@@ -255,14 +255,21 @@ func (w *walker) linkOperandsParity(ps []Word, mk func(Word, Role) operand) ([]o
 		}
 		return out, true
 	}
-	// len(ps) == 2: check if ps[1] is an existing directory on disk (without trailing slash)
-	// and no -T/-n/-h flag prevented descending into it.
+	// len(ps) == 2: check if ps[1] is an existing directory on disk (without trailing slash).
+	// -n/-h/--no-dereference stops ln from descending into a symlink to a directory,
+	// but POSIX ln still descends into an existing real directory (not a symlink).
 	if ps[0].Static && ps[1].Static && !looksDir(ps[1]) && w.o.LinkNameIsDir != nil {
 		if placed, ok, _ := placePath(ps[1].Value, w.opts()); ok && w.o.LinkNameIsDir(placed) {
+			isSym := w.o.LinkNameIsSymlink != nil && w.o.LinkNameIsSymlink(placed)
+			if noDeref && isSym {
+				return nil, false
+			}
 			out := []operand{mk(ps[0], RoleLinkTarget)}
-			lo := mk(ps[1], RoleLink)
-			lo.destMaybeDir = true
-			out = append(out, lo)
+			if w.o.LinkNameIsSymlink == nil || isSym {
+				lo := mk(ps[1], RoleLink)
+				lo.destMaybeDir = true
+				out = append(out, lo)
+			}
 			landing := Word{Value: joinDir(ps[1].Value, baseName2(ps[0].Value)), Static: true}
 			out = append(out, mk(landing, RoleLink))
 			return out, true

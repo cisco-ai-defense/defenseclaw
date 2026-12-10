@@ -459,6 +459,9 @@ func v2SubReaderBoundedCaps(parent context.Context, request trustedActionRequest
 			_, globCut := hookpaths.ActionPrivateKeyReadBoundedIn(hookpaths.CurrentHookCall(), command, request.Input.CWD, request.Input.ActiveHome, facts.Parse.Dialect)
 			set = set.Union(globCut)
 		}
+		if v2UnknownCWDWideDotGlob(command, cwd) {
+			set = set.Union(bounded.Of(bounded.Items))
+		}
 	}
 	return set
 }
@@ -833,4 +836,15 @@ func v2ParserFaultSiblingFindings(parent context.Context, request trustedActionR
 		findings = withTwinProvenBlocks(findings, dispatchTrustedAction(parent, twin))
 	}
 	return findings
+}
+
+func v2UnknownCWDWideDotGlob(command, cwd string) bool {
+	if !strings.Contains(command, ".*/*") {
+		return false
+	}
+	if cwd == "" {
+		return true
+	}
+	// Dynamic cd before a wide dot-glob (e.g. cd "$UNSET" && cat .*/* or cd -- "$(mktemp -d)" && cat $PWD/.*/*).
+	return strings.Contains(command, "cd ") && (strings.Contains(command, "$") || strings.Contains(command, "`"))
 }

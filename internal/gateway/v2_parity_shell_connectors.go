@@ -895,18 +895,72 @@ func v2IsReadOnlyPythonInline(cmd string) bool {
 	if !strings.HasPrefix(low, "python ") && !strings.HasPrefix(low, "python3 ") {
 		return false
 	}
-	if !strings.Contains(low, " -c ") || strings.ContainsAny(trimmed, "|>;`") {
+	f, err := syntax.NewParser().Parse(strings.NewReader(trimmed), "")
+	if err != nil || len(f.Stmts) != 1 || len(f.Stmts[0].Redirs) > 0 {
 		return false
 	}
+	call, ok := f.Stmts[0].Cmd.(*syntax.CallExpr)
+	if !ok || len(call.Args) < 3 {
+		return false
+	}
+	words := make([]string, 0, len(call.Args))
+	for _, arg := range call.Args {
+		s, static := v2StaticShellWord(arg)
+		if !static {
+			return false
+		}
+		words = append(words, s)
+	}
+	prog := strings.ToLower(path.Base(words[0]))
+	if prog != "python" && prog != "python3" {
+		return false
+	}
+	code := ""
+	for i := 1; i < len(words)-1; i++ {
+		if words[i] == "-c" {
+			code = words[i+1]
+			break
+		}
+	}
+	if code == "" {
+		return false
+	}
+	codeLow := strings.ToLower(code)
 	for _, bad := range []string{
 		"'w'", `"w"`, "'a'", `"a"`, "'x'", `"x"`, "'r+'", `"r+"`, "'w+'", `"w+"`, "'a+'", `"a+"`,
 		"wb", "ab", "xb", ".write(", ".write_text(", ".write_bytes(", ".unlink(", ".rmdir(",
 		"os.remove", "os.unlink", "os.rename", "os.replace", "os.chmod", "os.truncate", "os.system",
 		"shutil.", "subprocess.", "exec(", "eval(", "path.unlink", "truncate(",
 	} {
-		if strings.Contains(low, bad) {
+		if strings.Contains(codeLow, bad) {
 			return false
 		}
 	}
-	return strings.Contains(low, "open(") || strings.Contains(low, "read_text(") || strings.Contains(low, "read(")
+	return strings.Contains(codeLow, "open(") || strings.Contains(codeLow, "read_text(") || strings.Contains(codeLow, "read(")
+}
+
+func v2StaticShellWord(w *syntax.Word) (string, bool) {
+	if w == nil {
+		return "", false
+	}
+	var b strings.Builder
+	for _, part := range w.Parts {
+		switch p := part.(type) {
+		case *syntax.Lit:
+			b.WriteString(p.Value)
+		case *syntax.SglQuoted:
+			b.WriteString(p.Value)
+		case *syntax.DblQuoted:
+			for _, dp := range p.Parts {
+				lit, ok := dp.(*syntax.Lit)
+				if !ok {
+					return "", false
+				}
+				b.WriteString(lit.Value)
+			}
+		default:
+			return "", false
+		}
+	}
+	return b.String(), true
 }

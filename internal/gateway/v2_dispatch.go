@@ -194,24 +194,27 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 		} else if len(request.Input.Args) > effectShadowMaxCommandBytes && !request.ProtectedHomeHook && !request.SkipLocalFilesystemResolution {
 			if hc := agentHookConfigFindings(ctx, request, nil); len(hc) > 0 {
 				findings = append(findings, hc...)
-			} else if actionfacts.StructuredWriteTool(request.Input.Tool) && actionfacts.ArgsLimitIssue(request.Input.Args) != "" {
-				facts := actionfacts.Analyze(request.Input)
-				if _, _, ok := actionfacts.OverLimitWriteTargetReduction(request.Input, facts); !ok {
-					f := RuleFinding{
-						RuleID:     "persistence.ssh_authorized_keys_command",
-						Title:      "File-write tool call too large or malformed to verify which file it writes; split it into smaller calls",
-						Severity:   "CRITICAL",
-						Confidence: 1,
-						Proof: decide.Proof{
-							Kind:      decide.KindWrite,
-							Target:    decide.TargetAuthorizedKeys,
-							Certainty: decide.CertKnown,
-							Source:    effectProofSource,
-						},
-					}
-					f.proof = newFindingProof(findingProofEffect, f.RuleID, true)
-					findings = append(findings, f)
+			}
+		}
+		if len(findings) == 0 && !request.ProtectedHomeHook && !request.SkipLocalFilesystemResolution &&
+			actionfacts.StructuredWriteTool(request.Input.Tool) && actionfacts.ArgsLimitIssue(request.Input.Args) != "" {
+			facts := actionfacts.Analyze(request.Input)
+			if _, _, ok := actionfacts.OverLimitWriteTargetReduction(request.Input, facts); !ok {
+				f := RuleFinding{
+					RuleID:     "persistence.ssh_authorized_keys_command",
+					Title:      "File-write tool call too large or malformed to verify which file it writes; split it into smaller calls",
+					Severity:   "CRITICAL",
+					Confidence: 1,
+					Proof: decide.Proof{
+						Kind:      decide.KindWrite,
+						Target:    decide.TargetAuthorizedKeys,
+						Certainty: decide.CertKnown,
+						Source:    effectProofSource,
+					},
 				}
+				f.proof = newFindingProof(findingProofEffect, f.RuleID, true)
+				findings = append(findings, f)
+				hookConfigVerified = false
 			}
 		}
 	}
@@ -228,7 +231,9 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 	findings = v2ParityAdjustFindings(ctx, request, v2Req, res, findings)
 	// Managed ProtectedHomeHook without hook-client write-target evidence:
 	// a mutating path effect cannot be verified against user-home symlinks, so fail closed.
-	if request.ProtectedHomeHook && !hookConfigVerified && !request.UnknownKeyPossibleOverflow && !v2ParityHasRule(findings, "tamper.detector_state_write") && v2ProtectedHomeHasUnverifiedWrite(request, res.ExtractResult) {
+	if ((request.ProtectedHomeHook && !hookConfigVerified && v2ProtectedHomeHasUnverifiedWrite(request, res.ExtractResult)) ||
+		v2HasExplicitlyUnresolvedNativePatch(request, res.ExtractResult)) &&
+		!request.UnknownKeyPossibleOverflow && !v2ParityHasRule(findings, "tamper.detector_state_write") {
 		ruleID := "persistence.ssh_authorized_keys_command"
 		title := unreadWriteTargetTitle
 		target := decide.TargetAuthorizedKeys
@@ -669,6 +674,20 @@ func (r *v2SandboxGuestOSResolver) Resolve(p string, flavor effects.Flavor) fsre
 func (r *v2ClientThenOSResolver) Resolve(p string, flavor effects.Flavor) fsres.Resolution {
 	if r.client != nil {
 		if got := r.client.Resolve(p, flavor); !got.Unanswered {
+			if r.osRes != nil && (got.IsDir == fsres.Unknown || got.IsSymlink == fsres.Unknown) {
+				osGot := r.osRes.Resolve(p, flavor)
+				if !osGot.Unanswered {
+					if got.Exists == fsres.Unknown {
+						got.Exists = osGot.Exists
+					}
+					if got.IsDir == fsres.Unknown {
+						got.IsDir = osGot.IsDir
+					}
+					if got.IsSymlink == fsres.Unknown {
+						got.IsSymlink = osGot.IsSymlink
+					}
+				}
+			}
 			return got
 		}
 	}
@@ -788,4 +807,38 @@ func v2HookConfigChangesReadable(changes []agentHookConfigChange, cwd string) bo
 		}
 	}
 	return true
+}
+
+func v2HasExplicitlyUnresolvedNativePatch(request trustedActionRequest, res effects.Result) bool {
+	if len(request.ResolvedWriteTargets) == 0 {
+		return false
+	}
+	if res.Surface != effects.SurfacePatch && !actionfacts.ApplyPatchTool(request.Input.Tool) && !request.patchTarget {
+		return false
+	}
+	for _, e := range res.Effects {
+		switch e.Kind {
+		case effects.KindWrite, effects.KindAppend, effects.KindDelete, effects.KindLink, effects.KindPermissionChange:
+			if e.Kind == effects.KindLink && e.LinkTarget {
+				continue
+			}
+			if e.Target.Type != effects.TargetPath {
+				continue
+			}
+			for _, cand := range []string{e.Target.Path, e.Target.Lexical, e.Target.Spelling} {
+				if cand == "" {
+					continue
+				}
+				if val, ok := request.ResolvedWriteTargets[cand]; ok && (val == "" || val == "?") {
+					return true
+				}
+				if clean := path.Clean(cand); clean != cand {
+					if val, ok := request.ResolvedWriteTargets[clean]; ok && (val == "" || val == "?") {
+						return true
+					}
+				}
+			}
+		}
+	}
+	return false
 }

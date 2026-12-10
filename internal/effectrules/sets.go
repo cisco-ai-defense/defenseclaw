@@ -248,6 +248,14 @@ func buildSetsWithResolver(home string, flavor effects.Flavor, rsv resolver) map
 		ps.tails = tails
 		if home != "" {
 			ps.bases = append([]string{home}, ps.dirs...)
+			if name == SetCredentials {
+				for _, f := range ps.files {
+					dir := parentOf(f, flavor)
+					if dir != "" && dir != home && !slices.Contains(ps.bases, dir) {
+						ps.bases = append(ps.bases, dir)
+					}
+				}
+			}
 		}
 		sets[name] = ps
 	}

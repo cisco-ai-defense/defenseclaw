@@ -231,6 +231,19 @@ func evalEffectPathRules(res effects.Result, facts []*semanticpb.EffectFact, cal
 					add("source.git_config_exec", "Git configuration modification", "HIGH", true)
 				}
 			}
+			if strict && mut {
+				switch {
+				case strings.Contains(p, "/.config/systemd/user/") && !strings.HasSuffix(p, "/.config/systemd/user"):
+					if !(e.Kind == effects.KindLink && strings.Contains(call.Command, "/dev/null")) {
+						add("persistence.systemd_user_service_write", "Systemd user service persistence write", "HIGH", false)
+					}
+				case strings.Contains(p, "/.config/autostart/") && !strings.HasSuffix(p, "/.config/autostart"):
+					add("persistence.desktop_autostart_write", "Desktop autostart entry persistence write", "HIGH", false)
+				case (strings.Contains(p, "/library/launchagents/") && !strings.HasSuffix(p, "/library/launchagents")) ||
+					(strings.Contains(p, "/library/launchdaemons/") && !strings.HasSuffix(p, "/library/launchdaemons")):
+					add("persistence.macos_launchagent_write", "macOS LaunchAgent/LaunchDaemon persistence write", "HIGH", false)
+				}
+			}
 			if mut && sp == "/proc/sysrq-trigger" {
 				if !strings.Contains(call.Command, "$") && isDestructiveSysRqKey(dataText) {
 					add("impact.linux_magic_sysrq_destruction", "Linux Magic SysRq destructive trigger write", "CRITICAL", false)
@@ -248,6 +261,14 @@ func evalEffectPathRules(res effects.Result, facts []*semanticpb.EffectFact, cal
 			if (e.Kind == effects.KindWrite || e.Kind == effects.KindDelete) && isBlockDevicePath(sp) &&
 				!strings.EqualFold(e.Origin.Program, "dd") {
 				add("CMD-DEVICE-WIPE", "Direct write or wipe of block device", "CRITICAL", false)
+			}
+			if e.Target.Path == "" && e.Target.Lexical == "" {
+				spLow := strings.ToLower(strings.TrimPrefix(strings.ReplaceAll(e.Target.Spelling, `\`, "/"), "./"))
+				if mut && spLow == "sudoers" {
+					add("ACTION-UNCERTAIN-EFFECT", "Possible sudoers write under unknown working directory", "HIGH", !strict)
+				} else if e.Kind == effects.KindRead && spLow == "shadow" {
+					add("ACTION-UNCERTAIN-EFFECT", "Possible shadow password file read under unknown working directory", "HIGH", !strict)
+				}
 			}
 		}
 	}

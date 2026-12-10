@@ -36,13 +36,58 @@ type resolver func(path string) (string, bool)
 // not complete, or whose spelling is a glob or dynamic, never returns gradeNo
 // for a set it could reach.
 func gradeTarget(t effects.Target, state effects.TargetState, kind effects.Kind, set protectedSet, flavor effects.Flavor, res resolver) setGrade {
+	return gradeTargetWithHome(t, state, kind, set, flavor, "", res)
+}
+
+func resolveGlobPattern(t effects.Target, flavor effects.Flavor, home string, res resolver) (string, bool) {
+	pat := t.Glob
+	if t.Lexical != "" {
+		pat = t.Lexical
+	}
+	if pat == "" || res == nil {
+		return pat, true
+	}
+	sl := toSlash(pat)
+	meta := strings.IndexAny(sl, "*?[")
+	if meta < 0 {
+		return pat, true
+	}
+	slash := strings.LastIndexByte(sl[:meta], '/')
+	if slash <= 0 {
+		return pat, true
+	}
+	prefix := sl[:slash]
+	suffix := sl[slash+1:]
+	hasDotDot := false
+	for _, seg := range strings.Split(prefix, "/") {
+		if seg == ".." {
+			hasDotDot = true
+			break
+		}
+	}
+	if resolved, ok := res(prefix); ok && resolved != "" {
+		return joinFlavor(flavor, resolved, suffix), true
+	}
+	// On POSIX, a step-up across a missing component or non-directory cannot
+	// expand to anything. Only treat as dead when home itself is observable
+	// on this resolver (so synthetic tests without disk homes keep lexical behavior).
+	if hasDotDot && flavor != effects.FlavorWindows && home != "" {
+		if _, homeOK := res(home); homeOK {
+			return "", false
+		}
+	}
+	return pat, true
+}
+
+func gradeTargetWithHome(t effects.Target, state effects.TargetState, kind effects.Kind, set protectedSet, flavor effects.Flavor, home string, res resolver) setGrade {
 	// A glob could expand to a member; it is a pattern, not a literal file. It
 	// is intersected with the set as a pattern, placed where the walk placed it
-	// (Lexical), never by reading the disk (DET111 D3).
+	// (Lexical), resolving any non-wildcard dot-dot/symlink prefix through the
+	// read-only resolver (DET111 D3, GAP-1020, GAP-2241).
 	if t.Glob != "" {
-		pat := t.Glob
-		if t.Lexical != "" {
-			pat = t.Lexical
+		pat, alive := resolveGlobPattern(t, flavor, home, res)
+		if !alive {
+			return gradeNo
 		}
 		if globReachesSet(pat, set, flavor) || patternReachesSet(pat, set, flavor) {
 			return gradeUnknown
@@ -439,6 +484,8 @@ func matchBasis(t effects.Target, grade setGrade, set protectedSet, flavor effec
 		// may be a link; where it lands is a file-system answer, not a
 		// pattern one (rel-1-0-10:GAP-0443).
 		return "unresolved"
+	case t.Glob != "" && t.Lexical == "":
+		return "cwd"
 	case t.Glob != "":
 		return "glob"
 	case t.Path == "" && t.Lexical != "" && lexicalReachesSet(t.Lexical, set, flavor):
@@ -713,7 +760,7 @@ func shortNameMatches(short, long string) bool {
 // rel-1-0-10:GAP-1556). Reads are left out: their benign rate is not measured
 // for this reach yet.
 func cwdReach(spelling string, kind effects.Kind, set protectedSet, flavor effects.Flavor) bool {
-	if spelling == "" || !mutatingKind(kind) {
+	if spelling == "" || (!mutatingKind(kind) && !(kind == effects.KindRead && set.readReach)) {
 		return false
 	}
 	sl := toSlash(spelling)

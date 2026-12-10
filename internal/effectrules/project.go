@@ -425,10 +425,16 @@ func projectTarget(
 	agentCreated func(string) bool,
 	ids *identityCache,
 ) *semanticpb.EffectTarget {
+	globVal := t.Glob
+	if t.Type == effects.TargetPath && t.Glob != "" {
+		if placed, alive := resolveGlobPattern(t, flavor, home, rsv); alive && placed != "" {
+			globVal = placed
+		}
+	}
 	pt := &semanticpb.EffectTarget{
 		Type:   string(t.Type),
 		Path:   t.Path,
-		Glob:   t.Glob,
+		Glob:   globVal,
 		Url:    t.URL,
 		Scheme: t.Scheme,
 		Host:   t.Host,
@@ -446,7 +452,7 @@ func projectTarget(
 		return pt
 	}
 	for _, name := range AllSets {
-		grade := gradeTarget(t, state, kind, sets[name], flavor, rsv)
+		grade := gradeTargetWithHome(t, state, kind, sets[name], flavor, home, rsv)
 		if grade == gradeNo {
 			continue // absence folds to "no" in protected(); keep the list bounded
 		}

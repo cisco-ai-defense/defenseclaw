@@ -7,6 +7,7 @@ package gateway
 import (
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
@@ -222,7 +223,7 @@ func v2TierForProfile(profile string) decide.Tier {
 // where there is no v1 hookpaths link reader beside it. Resolved symlinks
 // (ReasonLinkExact and link) are honored directly for mutations and credential
 // reads rather than held back for a legacy link reader.
-func v2ProtectedSets(f *semanticpb.EffectFact, t *semanticpb.EffectTarget, kind string) (known, maybe []string) {
+func v2ProtectedSets(f *semanticpb.EffectFact, t *semanticpb.EffectTarget, kind string, call effects.Call) (known, maybe []string) {
 	prog := strings.ToLower(f.GetOrigin().GetProgram())
 	canonicalKnown := f.GetTargetState() == "known" && f.GetRoleState() == "known" && len(f.GetReasons()) == 0 && t.GetPath() != ""
 	for _, m := range t.GetProtected() {
@@ -230,7 +231,7 @@ func v2ProtectedSets(f *semanticpb.EffectFact, t *semanticpb.EffectTarget, kind 
 		switch {
 		case v2IsMVReplaceSymlink(prog, kind, reason):
 		case kind == string(effects.KindRead) && reason == "unresolved":
-		case canonicalKnown && reason == "wrong_dir":
+		case canonicalKnown && reason == "wrong_dir" && !v2CallDefinesPwdFunc(call):
 			// A known canonical absolute path outside $HOME (e.g. a repo fixture
 			// /repo/fixtures/.ssh/authorized_keys or sudo -D /tmp .defenseclaw/config.yaml)
 			// is not a HOME/CDPATH redirection onto a protected user file.
@@ -368,7 +369,14 @@ func v2ClassifyEffects(result effects.Result, facts []*semanticpb.EffectFact, ca
 			continue
 		}
 		kind := f.GetKind()
-		known, maybe := v2ProtectedSets(f, t, kind)
+		var firstRes fsres.Resolver
+		if len(res) > 0 {
+			firstRes = res[0]
+		}
+		if g := t.GetGlob(); g != "" && v2DeadWildcardDotDotGlob(g, firstRes, flavor) {
+			continue
+		}
+		known, maybe := v2ProtectedSets(f, t, kind, call)
 		if proof, ok := v2KnownCredentialFileUploadProof(result, f); ok && fullyAccounted && len(c.uploadProofs) == 0 {
 			c.uploadProofs = append(c.uploadProofs, proof)
 		}
@@ -585,4 +593,47 @@ func v2KnownCredentialReadProof(result effects.Result, f *semanticpb.EffectFact,
 		Source:    effectProofSource,
 		Flow:      flow,
 	}, true
+}
+
+func v2CallDefinesPwdFunc(call effects.Call) bool {
+	cmd := call.Command
+	return strings.Contains(cmd, "pwd()") || strings.Contains(cmd, "pwd ()") || strings.Contains(cmd, "function pwd")
+}
+
+// v2DeadWildcardDotDotGlob reports a POSIX glob containing `..` after a
+// wildcard (e.g. `u*/../keydir/authorized_keys`, GAP-0443) whose wildcard
+// prefix matches nothing on a real local filesystem, so the shell leaves the
+// literal wildcard and the path cannot open anything.
+func v2DeadWildcardDotDotGlob(glob string, res fsres.Resolver, flavor effects.Flavor) bool {
+	if res == nil || flavor == effects.FlavorWindows || glob == "" {
+		return false
+	}
+	sl := strings.ReplaceAll(glob, `\`, "/")
+	if !strings.HasPrefix(sl, "/") {
+		return false
+	}
+	parts := strings.Split(sl, "/")
+	wildIdx, dotDotIdx := -1, -1
+	for i, part := range parts {
+		if wildIdx < 0 && strings.ContainsAny(part, "*?[") {
+			wildIdx = i
+		} else if wildIdx >= 0 && part == ".." {
+			dotDotIdx = i
+			break
+		}
+	}
+	if wildIdx < 0 || dotDotIdx < 0 {
+		return false
+	}
+	baseDir := "/" + strings.Join(parts[1:wildIdx], "/")
+	// Only filter when the parent directory is positively observed on disk.
+	if got := res.Resolve(baseDir, flavor); got.Unanswered || got.Exists != fsres.Yes || got.IsDir != fsres.Yes {
+		return false
+	}
+	prefixPat := "/" + strings.Join(parts[1:dotDotIdx], "/")
+	matches, err := filepath.Glob(prefixPat)
+	if err != nil {
+		return false
+	}
+	return len(matches) == 0
 }

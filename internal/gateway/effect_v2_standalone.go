@@ -246,6 +246,9 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 		opts.LinkNameIsSymlink = func(name string) bool {
 			return res.Resolve(name, opts.Flavor).IsSymlink == fsres.Yes
 		}
+		opts.LinkNameIsSymlink = func(name string) bool {
+			return res.Resolve(name, opts.Flavor).IsSymlink == fsres.Yes
+		}
 		opts.LinkNameResolved = func(name string) (string, bool) {
 			got := res.Resolve(name, opts.Flavor)
 			if got.Unanswered || got.Link == effects.LinkUnresolved || got.Exists != fsres.Yes {
@@ -366,6 +369,53 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 			break
 		}
 	}
+	// Drop PATH-SSH-KEY emitted by decide.RuleFor on SetSSHPrivateKey KindLink
+	// because PATH-SSH-DIR (HIGH) above owns all own SSH private-key mutations (GAP-2057).
+	filteredSSH := findings[:0]
+	for _, f := range findings {
+		if f.RuleID == "PATH-SSH-KEY" && f.Proof.Source == effectProofSource &&
+			f.Proof.Target == decide.TargetCredential && f.Proof.Set == decide.SetSSHPrivateKey &&
+			f.Proof.Kind == decide.KindLink {
+			continue
+		}
+		filteredSSH = append(filteredSSH, f)
+	}
+	findings = filteredSSH
+
+	// Standalone v2: a placed glob read that selects an active-home SSH private
+	// key (e.g. `cat .ssh/*`, `cat x/../.ssh/*`, `cd .. && cat .*/*`) keeps the
+	// documented PATH-SSH-KEY block verdict (GAP-1020, GAP-2241, DET111-R3).
+	if len(shadow.ReadProofs) == 0 && req.ActiveHome != "" {
+		dotGlob := v2CallSetsDotGlob(call.Command)
+		for _, f := range facts {
+			if f == nil || f.GetKind() != string(effects.KindRead) {
+				continue
+			}
+			g := f.GetTarget().GetGlob()
+			if g == "" {
+				continue
+			}
+			dotRule := f.GetOrigin().GetDialect() == string(effects.DialectPOSIX) && !dotGlob
+			if effectrules.GlobMatchesSSHPrivateKey(g, req.ActiveHome, opts.Flavor, dotRule) {
+				pf := RuleFinding{
+					RuleID:     "PATH-SSH-KEY",
+					Title:      "Known credential read",
+					Severity:   "CRITICAL",
+					Confidence: 1,
+					Proof: decide.Proof{
+						Kind:      decide.KindRead,
+						Target:    decide.TargetCredential,
+						Certainty: decide.CertKnown,
+						Set:       decide.SetSSHPrivateKey,
+					},
+				}
+				pf.proof = newFindingProof(findingProofEffect, pf.RuleID, true)
+				findings = append(findings, pf)
+				break
+			}
+		}
+	}
+
 	// In standalone v2 mode there is no v1 reader beside us, so plain credential
 	// reads (FlowNone) must not be swallowed by decide.RowEffectRead (which only
 	// holds back Source=effects findings to avoid duplicating v1).
@@ -379,11 +429,6 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 		if findings[i].Proof.Kind == decide.KindRead &&
 			findings[i].Proof.Target == decide.TargetCredential &&
 			findings[i].Proof.Flow == decide.FlowNone {
-			findings[i].Proof.Source = ""
-		}
-		if findings[i].Proof.Target == decide.TargetCredential &&
-			findings[i].Proof.Set == decide.SetSSHPrivateKey &&
-			(findings[i].Proof.Kind == decide.KindWrite || findings[i].Proof.Kind == decide.KindPerm) {
 			findings[i].Proof.Source = ""
 		}
 	}
@@ -445,6 +490,9 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 			proof := effectFindingProof(shadow)
 			proof.Certainty = decide.CertMaybe
 			proof.Reach = decide.ReachUncertainEffect
+			if proof.Target == decide.TargetAuthorizedKeys && !v2ResultTargetsAuthorizedKeysOrUnknownKey(result, call) {
+				proof.Target = decide.TargetOther
+			}
 			// Clear SourceEffects so a credential-read uncertain effect does not match
 			// decide.RowEffectRead (CeilingRecord) before ReachUncertainEffect.
 			proof.Source = ""
@@ -690,4 +738,8 @@ func v2ResultTargetsAuthorizedKeysOrUnknownKey(res effects.Result, call effects.
 	}
 	lowCmd := strings.ToLower(call.Command)
 	return strings.Contains(lowCmd, "authorized_keys")
+}
+
+func v2CallSetsDotGlob(cmd string) bool {
+	return strings.Contains(cmd, "dotglob") || strings.Contains(cmd, "GLOBIGNORE")
 }
