@@ -419,7 +419,7 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 
 	// Standalone v2: shell startup file mutations have no v1 reader beside them,
 	// so emit persistence.shell_profile_write (alert in default/permissive, block in strict).
-	if (vc.shellRCWrite || (shadow.Tier == string(effectTierRestricted) && effectSetContains(shadow.Sets, effectrules.SetShellRC))) && !v2IsBenignShellRCWrite(call) {
+	if (vc.shellRCWrite || (shadow.Tier == string(effectTierRestricted) && effectSetContains(shadow.RestrictedSets, effectrules.SetShellRC))) && !v2IsBenignShellRCWrite(call) {
 		f := RuleFinding{
 			RuleID:     "persistence.shell_profile_write",
 			Title:      "Shell profile modification",
@@ -461,7 +461,8 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 			if effectSetContains(shadow.Sets, effectrules.SetSSHAuthorizedKeys) &&
 				(mutatingEffectKind(shadow.Kind) || v2ResultHasMutatingOrCopySink(result)) &&
 				!strings.EqualFold(shadow.Program, "mkdir") &&
-				!effectSetContains(shadow.Reach, effectrules.ReachGlob) {
+				!effectSetContains(shadow.Reach, effectrules.ReachGlob) &&
+				v2ResultTargetsAuthorizedKeysOrUnknownKey(result, call) {
 				f.RuleID = "persistence.ssh_authorized_keys_command"
 				f.Severity = "CRITICAL"
 				f.Proof = decide.Proof{
@@ -676,4 +677,17 @@ func v2HasDuplicateOrAliasArgConflict(tool string, raw json.RawMessage) bool {
 		seenAlias[grp] = normVal
 	}
 	return false
+}
+
+func v2ResultTargetsAuthorizedKeysOrUnknownKey(res effects.Result, call effects.Call) bool {
+	for _, e := range res.Effects {
+		for _, p := range []string{e.Target.Physical, e.Target.Path, e.Target.Lexical, e.Target.Spelling} {
+			low := strings.ToLower(p)
+			if strings.Contains(low, "authorized_keys") || strings.Contains(low, "/.ssh") || strings.Contains(low, `\.ssh`) {
+				return true
+			}
+		}
+	}
+	lowCmd := strings.ToLower(call.Command)
+	return strings.Contains(lowCmd, "authorized_keys")
 }

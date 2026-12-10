@@ -897,6 +897,7 @@ func v2MachineLayoutOrManagedSettingsStateProof(
 	call effects.Call,
 	home string,
 	flavor effects.Flavor,
+	resolvers []fsres.Resolver,
 ) (decide.Proof, bool) {
 	if f == nil || f.GetTarget().GetType() != "path" {
 		return decide.Proof{}, false
@@ -931,6 +932,31 @@ func v2MachineLayoutOrManagedSettingsStateProof(
 		addCand(e.Target.Path)
 		if f.GetTarget().GetPath() == "" {
 			addCand(e.Target.Lexical)
+		}
+	}
+	var rsv fsres.Resolver
+	if len(resolvers) > 0 {
+		rsv = resolvers[0]
+	}
+	if rsv != nil {
+		noFinalFollow := kind == string(effects.KindDelete) ||
+			((prog == "sed" || prog == "gsed") && !v2SedHasFollowSymlinks(call.Command))
+		for _, base := range append([]string(nil), cands...) {
+			if !strings.HasPrefix(base, "/") {
+				continue
+			}
+			if noFinalFollow {
+				dir, name := path.Dir(base), path.Base(base)
+				if dir != "" && dir != "/" && name != "" && name != "." && name != ".." {
+					if got := rsv.Resolve(dir, flavor); !got.Unanswered && got.Physical != "" {
+						addCand(path.Join(got.Physical, name))
+					}
+				}
+			} else {
+				if got := rsv.Resolve(base, flavor); !got.Unanswered && got.Physical != "" {
+					addCand(got.Physical)
+				}
+			}
 		}
 	}
 	if len(cands) == 0 {

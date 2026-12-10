@@ -543,8 +543,8 @@ func agentHookConfigFileChanges(tool string, args json.RawMessage) (changes []ag
 		}}, true
 	case "edit", "edit_file", "str_replace":
 		path, pathOK := agentHookConfigString(object, pathKeys...)
-		old, oldOK := agentHookConfigString(object, "old_string", "oldString", "old_str")
-		replacement, newOK := agentHookConfigString(object, "new_string", "newString", "new_str")
+		old, oldOK := agentHookConfigString(object, "old_string", "oldString", "old_str", "oldStr")
+		replacement, newOK := agentHookConfigString(object, "new_string", "newString", "new_str", "newStr")
 		if !pathOK || !oldOK || !newOK {
 			return nil, false
 		}

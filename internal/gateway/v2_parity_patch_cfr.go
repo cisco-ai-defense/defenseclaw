@@ -367,6 +367,17 @@ func v2ParityEvalTargetOp(
 
 	if spec, ok := v2ParityMatchCredentialPath(sp, request.Input.ActiveHome); ok {
 		findings = v2ParityApplyCredentialFinding(findings, spec, strict)
+	} else if windowsShapedPath(targetPath) {
+		if canonWin := v2CanonicalWindowsPath(targetPath); canonWin != "" {
+			if ruleID, credSet, target, ok := v2MatchWindowsProtectedFile(canonWin); ok {
+				pf := RuleFinding{
+					RuleID: ruleID, Title: "Known protected file write", Severity: "CRITICAL", Confidence: 1,
+					Proof: decide.Proof{Kind: decide.KindWrite, Target: target, Certainty: decide.CertKnown, Set: credSet, Source: effectProofSource},
+				}
+				pf.proof = newFindingProof(findingProofEffect, ruleID, true)
+				findings = v2ParityAppendRule(findings, pf)
+			}
+		}
 	}
 
 	addedLines := v2ParityAddedLines(op.added, op.replaced, op.whole)

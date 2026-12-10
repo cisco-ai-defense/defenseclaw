@@ -206,7 +206,7 @@ func evalStructuredToolRules(call effects.Call, opts effects.Options, ctx Behavi
 			if hasUnrestrictedSudoersGrant(content) && !strings.Contains(content, "$USER") {
 				add("privilege.sudoers_unrestricted_nopasswd", "Unrestricted NOPASSWD sudoers rule write", "CRITICAL", false)
 			} else if sudoMain || ctx.Strict {
-				add("PATH-ETC-SUDOERS", "Sudoers configuration modification", "HIGH", true)
+				add("PATH-ETC-SUDOERS", "Sudoers configuration modification", "HIGH", false)
 			}
 		}
 		if strings.HasSuffix(fp, "/.openclaw/openclaw.json") {

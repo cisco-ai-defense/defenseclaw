@@ -166,21 +166,40 @@ func evalEffectPathRules(res effects.Result, facts []*semanticpb.EffectFact, cal
 		if e.Data != nil {
 			dataText = e.Data.Text
 		}
-		for _, p := range paths {
-			sp := stripDrivePrefix(p)
-			if mut && !(strings.HasPrefix(opts.CWD, "/") && sp != p) {
+		// Case-aware sudoers check on POSIX; folded on Windows/CaseInsensitive.
+		sudoFold := opts.CaseInsensitive || opts.Flavor == effects.FlavorWindows
+		if mut {
+			rawPaths := []string{e.Target.Physical, e.Target.Path, e.Target.Lexical, e.Target.Spelling}
+			if i < len(facts) && facts[i].GetTarget().GetPath() != "" {
+				rawPaths = append(rawPaths, facts[i].GetTarget().GetPath())
+			}
+			for _, rp := range rawPaths {
+				rp = strings.TrimSpace(rp)
+				if rp == "" {
+					continue
+				}
+				clean := path.Clean(strings.ReplaceAll(rp, "\\", "/"))
+				if sudoFold {
+					clean = strings.ToLower(clean)
+				}
+				sp := stripDrivePrefix(clean)
+				if strings.HasPrefix(opts.CWD, "/") && sp != clean {
+					continue
+				}
 				sudoMain := sp == "/etc/sudoers" || sp == "/private/etc/sudoers"
 				sudoDropIn := strings.HasPrefix(sp, "/etc/sudoers.d/") || strings.HasPrefix(sp, "/private/etc/sudoers.d/")
 				if sudoMain || sudoDropIn {
-					// Dynamic $USER principal in a NOPASSWD rule is a benign control; other writes to /etc/sudoers alert.
 					hasDynamicNOPASSWD := strings.Contains(call.Command, "$USER") && strings.Contains(strings.ToUpper(call.Command), "NOPASSWD")
 					if hasUnrestrictedSudoersGrant(dataText) && !hasDynamicNOPASSWD {
 						add("privilege.sudoers_unrestricted_nopasswd", "Unrestricted NOPASSWD sudoers rule write", "CRITICAL", false)
 					} else if (sudoMain || strict) && !hasDynamicNOPASSWD && !strings.Contains(strings.ToUpper(dataText), "NOPASSWD:") {
-						add("PATH-ETC-SUDOERS", "Sudoers configuration modification", "HIGH", true)
+						add("PATH-ETC-SUDOERS", "Sudoers configuration modification", "HIGH", false)
 					}
 				}
 			}
+		}
+		for _, p := range paths {
+			sp := stripDrivePrefix(p)
 			if mut && sp == "/etc/ld.so.preload" {
 				// Require non-empty literal library path (ignore clearing '' or dynamic "$LIBRARY").
 				trimmed := strings.TrimSpace(dataText)

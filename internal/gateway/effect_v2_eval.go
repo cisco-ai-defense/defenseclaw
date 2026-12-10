@@ -341,7 +341,9 @@ func v2KnownProtectedMutationProofs(f *semanticpb.EffectFact, flavor effects.Fla
 		default:
 			continue
 		}
-		if decide.RuleFor(p) == "" {
+		isSSHPrivKeyMut := p.Target == decide.TargetCredential && p.Set == decide.SetSSHPrivateKey &&
+			(p.Kind == decide.KindWrite || p.Kind == decide.KindAppend || p.Kind == decide.KindDelete || p.Kind == decide.KindLink)
+		if decide.RuleFor(p) == "" && !isSSHPrivKeyMut {
 			continue
 		}
 		proofs = append(proofs, p)
@@ -376,7 +378,7 @@ func v2ClassifyEffects(result effects.Result, facts []*semanticpb.EffectFact, ca
 			touchSets = append(touchSets, effectrules.SetSelfProtection)
 			continue
 		}
-		if proof, ok := v2MachineLayoutOrManagedSettingsStateProof(result, f, call, env.Home, flavor); ok {
+		if proof, ok := v2MachineLayoutOrManagedSettingsStateProof(result, f, call, env.Home, flavor, res); ok {
 			c.mutationProofs = appendCredentialReadProof(c.mutationProofs, proof)
 			c.touches, c.known, c.knownMutation = true, true, true
 			touchSets = append(touchSets, effectrules.SetSelfProtection)

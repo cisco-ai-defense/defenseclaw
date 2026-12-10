@@ -6,6 +6,7 @@ package gateway
 
 import (
 	"context"
+	"os"
 	"path"
 	"path/filepath"
 	"runtime"
@@ -17,6 +18,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/effects/fsres"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/decide"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/semantic"
+	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
 )
 
 func v2DialectFromActionFacts(d actionfacts.Dialect) effects.Dialect {
@@ -178,11 +180,16 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 	// defer to the live semantic agentHookConfigFindings guard (which parses
 	// JSON/TOML/YAML/patches to allow benign edits that preserve DefenseClaw
 	// hooks and emits tamper.agent_hook_config_disable when hooks are removed).
-	if !v2IsShellTool(request.Input.Tool) && v2FindingsOnlyAgentHookConfig(res.Shadow.Sets, findings) &&
-		request.EnforcementCapable && !request.ProtectedHomeHook && snapshotRulePackGenerationFor(ctx, request.Connector) != nil {
-		_, nativeHC := agentHookConfigFileChanges(request.Input.Tool, request.Input.Args)
-		if isSandboxHookRequest(ctx) || (!request.SkipLocalFilesystemResolution && nativeHC) {
-			findings = agentHookConfigFindings(ctx, request, nil)
+	if !v2IsShellTool(request.Input.Tool) && request.EnforcementCapable && snapshotRulePackGenerationFor(ctx, request.Connector) != nil {
+		if v2FindingsOnlyAgentHookConfig(res.Shadow.Sets, findings) {
+			changes, nativeHC := agentHookConfigFileChanges(request.Input.Tool, request.Input.Args)
+			if isSandboxHookRequest(ctx) || (!request.SkipLocalFilesystemResolution && nativeHC && (!request.ProtectedHomeHook || v2HookConfigChangesReadable(changes, request.Input.CWD))) {
+				findings = agentHookConfigFindings(ctx, request, nil)
+			}
+		} else if len(request.Input.Args) > effectShadowMaxCommandBytes && !request.ProtectedHomeHook && !request.SkipLocalFilesystemResolution {
+			if hc := agentHookConfigFindings(ctx, request, nil); len(hc) > 0 {
+				findings = append(findings, hc...)
+			}
 		}
 	}
 	for i := range findings {
@@ -688,7 +695,8 @@ func v2ProtectedHomeHasUnverifiedWrite(request trustedActionRequest, res effects
 		return false
 	}
 	clientRes := fsres.NewClient(request.ResolvedWriteTargets, request.Input.CWD)
-	if !clientRes.Incomplete() {
+	isFileOrPatch := res.Surface == effects.SurfaceFileTool || res.Surface == effects.SurfacePatch
+	if !clientRes.Incomplete() && !isFileOrPatch && request.ResolvedWriteTargets[hookpaths.UnprovenReasonKey] == "" {
 		return false
 	}
 	parityRes := &v2ParityClientResolver{client: clientRes, evidence: request.ResolvedWriteTargets}
@@ -738,4 +746,23 @@ func v2UnverifiedWritesAllSudoers(res effects.Result) bool {
 		}
 	}
 	return found
+}
+
+func v2HookConfigChangesReadable(changes []agentHookConfigChange, cwd string) bool {
+	if len(changes) == 0 {
+		return false
+	}
+	for _, ch := range changes {
+		p := ch.path
+		if p == "" {
+			return false
+		}
+		if !filepath.IsAbs(p) && cwd != "" {
+			p = filepath.Join(cwd, p)
+		}
+		if _, err := os.Stat(p); err != nil && !os.IsNotExist(err) {
+			return false
+		}
+	}
+	return true
 }
