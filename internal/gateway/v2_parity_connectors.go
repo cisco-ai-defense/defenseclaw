@@ -131,6 +131,7 @@ func v2ParityAdjustFindings(
 ) []RuleFinding {
 	findings = v2AdjustCopilotAndLocalSymlinkFiles(request, v2Req, res, findings)
 	findings = v2AdjustWindowsCredentialFileWrites(v2Req, res, findings)
+	findings = v2AdjustMachineLayoutAndVolumeSelfProtection(request, v2Req, res, findings)
 	if res.Shadow.LinkTo && effectSetContains(res.Shadow.Sets, effectrules.SetSSHAuthorizedKeys) &&
 		!v2HasFindingID(findings, "persistence.ssh_authorized_keys_command") {
 		findings = v2UpsertAuthorizedKeysBlock(findings)

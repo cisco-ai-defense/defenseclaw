@@ -576,6 +576,12 @@ func v2ChmodAddsGroupOrOtherWrite(call effects.Call) bool {
 // order-aware, primary-arity-aware `findDeletesOnlyUnprotectedNames` validator
 // and delegates `chmod` to `chmodAddsGroupOrOtherWrite`.
 func v2SafeStateFolderOpParity(f *semanticpb.EffectFact, call effects.Call) bool {
+	if call.Surface == effects.SurfaceFileTool && f.GetKind() == string(effects.KindWrite) {
+		norm := strings.ToLower(strings.TrimRight(strings.ReplaceAll(f.GetTarget().GetPath(), "\\", "/"), "/"))
+		if strings.HasSuffix(norm, "/.defenseclaw") {
+			return true
+		}
+	}
 	prog := strings.ToLower(f.GetOrigin().GetProgram())
 	switch prog {
 	case "mkdir", "touch", "chown", "chgrp":
