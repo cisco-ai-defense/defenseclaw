@@ -3,9 +3,8 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
-
-	"github.com/stretchr/testify/require"
 )
 
 // TestAIDOnly_DefaultFalse verifies that aid_only defaults to false when
@@ -19,33 +18,61 @@ guardrail:
   enabled: true
   mode: observe
 `
-	require.NoError(t, os.WriteFile(cfgPath, []byte(minimalConfig), 0644))
+	if err := os.WriteFile(cfgPath, []byte(minimalConfig), 0644); err != nil {
+		t.Fatalf("failed to write config: %v", err)
+	}
 
 	cfg, err := LoadFromFile(cfgPath)
-	require.NoError(t, err)
-	require.NotNil(t, cfg)
-	require.False(t, cfg.Guardrail.AIDOnly, "aid_only should default to false")
+	if err != nil {
+		t.Fatalf("LoadFromFile failed: %v", err)
+	}
+	if cfg == nil {
+		t.Fatal("LoadFromFile returned nil config")
+	}
+	if cfg.Guardrail.AIDOnly {
+		t.Errorf("aid_only = true, want false (should default to false)")
+	}
 }
 
 // TestAIDOnly_LoadsFromYAML verifies that aid_only: true loads correctly
-// when scanner_mode is remote.
+// when scanner_mode is remote or both.
 func TestAIDOnly_LoadsFromYAML(t *testing.T) {
-	dir := t.TempDir()
-	cfgPath := filepath.Join(dir, "config.yaml")
+	tests := []struct {
+		name        string
+		scannerMode string
+	}{
+		{"scanner_mode: remote", "remote"},
+		{"scanner_mode: both", "both"},
+	}
 
-	configWithAIDOnly := `
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			cfgPath := filepath.Join(dir, "config.yaml")
+
+			configWithAIDOnly := `
 guardrail:
   enabled: true
   mode: observe
-  scanner_mode: remote
+  scanner_mode: ` + tt.scannerMode + `
   aid_only: true
 `
-	require.NoError(t, os.WriteFile(cfgPath, []byte(configWithAIDOnly), 0644))
+			if err := os.WriteFile(cfgPath, []byte(configWithAIDOnly), 0644); err != nil {
+				t.Fatalf("failed to write config: %v", err)
+			}
 
-	cfg, err := LoadFromFile(cfgPath)
-	require.NoError(t, err)
-	require.NotNil(t, cfg)
-	require.True(t, cfg.Guardrail.AIDOnly, "aid_only should be true")
+			cfg, err := LoadFromFile(cfgPath)
+			if err != nil {
+				t.Fatalf("LoadFromFile failed: %v", err)
+			}
+			if cfg == nil {
+				t.Fatal("LoadFromFile returned nil config")
+			}
+			if !cfg.Guardrail.AIDOnly {
+				t.Errorf("aid_only = false, want true")
+			}
+		})
+	}
 }
 
 // TestAIDOnly_RequiresRemoteScanner verifies that aid_only: true with
@@ -61,26 +88,33 @@ guardrail:
   scanner_mode: local
   aid_only: true
 `
-	require.NoError(t, os.WriteFile(cfgPath, []byte(invalidConfig), 0644))
+	if err := os.WriteFile(cfgPath, []byte(invalidConfig), 0644); err != nil {
+		t.Fatalf("failed to write config: %v", err)
+	}
 
 	_, err := LoadFromFile(cfgPath)
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "aid_only requires scanner_mode remote or both",
-		"validation error should mention scanner_mode requirement")
+	if err == nil {
+		t.Fatal("LoadFromFile succeeded, want validation error")
+	}
+	if !strings.Contains(err.Error(), "aid_only requires scanner_mode remote or both") {
+		t.Errorf("error = %q, want error containing %q", err.Error(), "aid_only requires scanner_mode remote or both")
+	}
 }
 
 // TestHookFailMode_CloseAlias verifies that "close" is accepted as an alias
 // for "closed" in hook_fail_mode.
 func TestHookFailMode_CloseAlias(t *testing.T) {
 	// Test validation accepts "close"
-	err := validateGuardrailHookFailMode("close")
-	require.NoError(t, err, `validateGuardrailHookFailMode("close") should return nil`)
+	if err := validateGuardrailHookFailMode("close"); err != nil {
+		t.Errorf("validateGuardrailHookFailMode(\"close\") = %v, want nil", err)
+	}
 
 	// Test EffectiveHookFailMode normalizes "close" to "closed"
 	gc := &GuardrailConfig{HookFailMode: "close"}
 	effective := gc.EffectiveHookFailMode()
-	require.Equal(t, "closed", effective,
-		`EffectiveHookFailMode() should normalize "close" to "closed"`)
+	if effective != "closed" {
+		t.Errorf("EffectiveHookFailMode() = %q, want \"closed\" (should normalize \"close\" to \"closed\")", effective)
+	}
 }
 
 // TestAIDFailClosed verifies the AIDFailClosed helper method returns the
@@ -106,9 +140,10 @@ func TestAIDFailClosed(t *testing.T) {
 				HookFailMode: tt.hookFailMode,
 			}
 			got := gc.AIDFailClosed()
-			require.Equal(t, tt.want, got,
-				"AIDFailClosed() = %v, want %v for aid_only=%v, hook_fail_mode=%q",
-				got, tt.want, tt.aidOnly, tt.hookFailMode)
+			if got != tt.want {
+				t.Errorf("AIDFailClosed() = %v, want %v (aid_only=%v, hook_fail_mode=%q)",
+					got, tt.want, tt.aidOnly, tt.hookFailMode)
+			}
 		})
 	}
 }
