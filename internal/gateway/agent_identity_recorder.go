@@ -69,6 +69,13 @@ type agentIdentityRecorder struct {
 	// The oldest agent_id is forgotten past agentIdentityRecorderMaxPending.
 	rootPresence      map[string]uint8
 	rootPresenceOrder []string
+	// rootSessions are the (agent_id, claimed root key, session_id) triples a
+	// buffered row counted, kept across flushes so a session that hooks again
+	// in a later window is not counted twice (the store dedupes it per row,
+	// but the API adds the buffered count to the stored one). The oldest is
+	// forgotten past agentIdentityRecorderMaxPending, and then counts again.
+	rootSessions     map[string]struct{}
+	rootSessionOrder []string
 	// sessionRoots remembers the claimed config root observed for each
 	// (agent_id, session_id) so a sub-agent or follow-up hook that omits
 	// codex_home/transcript_path inherits its session's or parent session's root.
@@ -132,6 +139,12 @@ var sharedAgentIdentities = newAgentIdentityRecorder()
 // row. newSession is true when the hook started a session the registry had not
 // seen.
 func (r *agentIdentityRecorder) observe(facts agentIdentityFacts, sessionID string, newSession bool) {
+	r.record(facts, sessionID, newSession, true)
+}
+
+// record buffers one sighting. hook is false for LLM-proxy traffic, which
+// does not say which root the agent runs, so it marks no root presence.
+func (r *agentIdentityRecorder) record(facts agentIdentityFacts, sessionID string, newSession, hook bool) {
 	if r == nil || facts.ID == "" {
 		return
 	}
@@ -144,14 +157,7 @@ func (r *agentIdentityRecorder) observe(facts agentIdentityFacts, sessionID stri
 	if r.pending == nil {
 		r.pending = make(map[inventory.AgentIdentityKey]*inventory.AgentIdentityRecord)
 	}
-	// A session this root counted in an earlier window (written, or put
-	// back after a failed write) is not counted again: the store dedupes it
-	// per row, but the API adds the buffered count to the stored one.
-	countedOnRoot := false
 	if sessionID != "" && facts.InstallHint != "" {
-		if prior, known := r.sessionRoots[subSessionKey(facts.ID, sessionID)]; known {
-			countedOnRoot = prior == facts.InstallHint || agentidentity.NormalizeInstallFP(prior) == rootKey
-		}
 		r.rememberSessionRootLocked(facts.ID, sessionID, facts.InstallHint)
 	}
 	rec, ok := r.pending[key]
@@ -179,7 +185,9 @@ func (r *agentIdentityRecorder) observe(facts agentIdentityFacts, sessionID stri
 		rec.InstallHint = facts.InstallHint
 	}
 	rec.LastSeen = now
-	r.noteRootPresenceLocked(facts.ID, rootKey != "")
+	if hook {
+		r.noteRootPresenceLocked(facts.ID, rootKey != "")
+	}
 	if facts.UserName != "" {
 		rec.UserName = facts.UserName
 	}
@@ -193,18 +201,24 @@ func (r *agentIdentityRecorder) observe(facts agentIdentityFacts, sessionID stri
 	if _, sub := r.subSessions[subSessionKey(facts.ID, sessionID)]; sub {
 		sessionID = ""
 	}
+	rootSession := ""
+	if rootKey != "" && sessionID != "" {
+		rootSession = facts.ID + "\x00" + rootKey + "\x00" + sessionID
+	}
+	_, countedOnRoot := r.rootSessions[rootSession]
 	if newSession && sessionID != "" {
 		// The last session is the newest one counted, not the one that
 		// hooked last: the previous chat can hook once more after a new one
 		// started, as Codex's does after /new (GAP-0395).
 		rec.NoteSession(sessionID)
 		rec.LastSessionID = sessionID
-	} else if rootKey != "" && sessionID != "" && !countedOnRoot && rec.NoteNamedSession(sessionID) {
+		r.noteRootSessionLocked(rootSession)
+	} else if rootSession != "" && !countedOnRoot && rec.NoteNamedSession(sessionID) {
 		// The registry mints a session once per agt-, not per root: a claimed
-		// root first named by a later hook of a session, or recreated after
-		// the window, counts the session too. Its id is named, so the store
-		// counts it once per root.
+		// root first named by a later hook of a session counts the session
+		// too, once per root. Its id is named, so the store counts it once.
 		rec.LastSessionID = sessionID
+		r.noteRootSessionLocked(rootSession)
 	}
 	if rootKey != "" && sessionID != "" {
 		// A session first counted under the default root before a hook named
@@ -255,6 +269,24 @@ func (r *agentIdentityRecorder) noteDroppedRootLocked(agentID string, delta int6
 		return
 	}
 	r.droppedRoots[agentID] += delta
+}
+
+func (r *agentIdentityRecorder) noteRootSessionLocked(key string) {
+	if key == "" {
+		return
+	}
+	if r.rootSessions == nil {
+		r.rootSessions = make(map[string]struct{})
+	}
+	if _, known := r.rootSessions[key]; known {
+		return
+	}
+	for len(r.rootSessionOrder) >= agentIdentityRecorderMaxPending {
+		delete(r.rootSessions, r.rootSessionOrder[0])
+		r.rootSessionOrder = r.rootSessionOrder[1:]
+	}
+	r.rootSessionOrder = append(r.rootSessionOrder, key)
+	r.rootSessions[key] = struct{}{}
 }
 
 func (r *agentIdentityRecorder) noteRootPresenceLocked(agentID string, claimed bool) {
@@ -325,7 +357,7 @@ func (r *agentIdentityRecorder) observeTraffic(facts agentIdentityFacts) {
 			return
 		}
 	}
-	r.observe(facts, "", false)
+	r.record(facts, "", false, false)
 }
 
 // sessionClaimedRoot returns the claimed root remembered for sessionID, or
@@ -541,6 +573,9 @@ func (r *agentIdentityRecorder) restore(
 	// if it overflowed again during the write, and not at all if it was
 	// buffered since (the store then keeps or evicts it and counts that).
 	dropped = maps.Clone(dropped)
+	if dropped == nil {
+		dropped = make(map[string]int64)
+	}
 	for key := range overflow {
 		agentID, rootKey, _ := strings.Cut(key, "\x00")
 		_, recounted := r.overflowRoots[key]

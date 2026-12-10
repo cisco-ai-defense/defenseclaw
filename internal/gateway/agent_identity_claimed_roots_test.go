@@ -557,6 +557,42 @@ func TestAgentIdentityClaimedRootStateAcrossFlushes(t *testing.T) {
 		t.Fatalf("a new session of the root is not counted: %+v", row)
 	}
 
+	// A session whose root overflowed the buffer was not counted, so it
+	// counts once its root is buffered in a later window.
+	full := newAgentIdentityRecorder()
+	rootOf := func(i int) agentIdentityFacts {
+		f := facts
+		f.ID = "agt-00000000000000e3"
+		f.InstallHint = fmt.Sprintf("/home/a/codex-%02d", i)
+		return f
+	}
+	for i := 1; i <= agentIdentityRecorderMaxRootsPerAgent; i++ {
+		full.observe(rootOf(i), "", false)
+	}
+	late := rootOf(agentIdentityRecorderMaxRootsPerAgent + 1)
+	full.observe(late, "s-late", true)
+	full.take()
+	full.observe(late, "s-late", false)
+	pending, _, _ = full.snapshot()
+	if row := pending[inventory.AgentIdentityKey{AgentID: late.ID, ClaimedRootKey: agentidentity.NormalizeInstallFP(late.InstallHint)}]; row.SessionsSeen != 1 {
+		t.Fatalf("a session first seen past the buffer bound is not counted on its root: %+v", row)
+	}
+
+	// Proxy traffic first, then only claimed-root hooks: the proxy's default
+	// row is not refreshed again after the window.
+	p := newAgentIdentityRecorder()
+	proxyFirst := facts
+	proxyFirst.ID = "agt-00000000000000e4"
+	p.observeTraffic(proxyFirst)
+	viaHook := claimed
+	viaHook.ID = proxyFirst.ID
+	p.observe(viaHook, "s-hook", true)
+	p.take()
+	p.observeTraffic(proxyFirst)
+	if pending, _, _ := p.snapshot(); len(pending) != 0 {
+		t.Fatalf("proxy traffic marked a default root the hooks never ran: %+v", pending)
+	}
+
 	// A failed write keeps the overflow root counted once.
 	o := newAgentIdentityRecorder()
 	root := func(i int) agentIdentityFacts {
