@@ -5,7 +5,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/bytedance/sonic"
+	"github.com/tidwall/gjson"
 	"github.com/valyala/fasthttp"
 
 	providerUtils "github.com/maximhq/bifrost/core/providers/utils"
@@ -144,12 +144,8 @@ func finalizeOpenAIResponse(
 // extractOpenAIUsageFromBytes extracts usage metadata from OpenAI response bytes using sonic.Get.
 // OpenAI responses have "usage" at the top level with prompt_tokens, completion_tokens, total_tokens.
 func extractOpenAIUsageFromBytes(data []byte) *schemas.BifrostLLMUsage {
-	node, err := sonic.Get(data, "usage")
-	if err != nil {
-		return nil
-	}
-	raw, err := node.Raw()
-	if err != nil || raw == "" {
+	raw := gjson.GetBytes(data, "usage").Raw
+	if raw == "" {
 		return nil
 	}
 	return providerUtils.ParseOpenAIUsageFromBytes([]byte(raw))

@@ -31,3 +31,13 @@ stream then fails with a status of its own or a later attempt is refused.
 prediction is created, before its stream URL is read.
 `TestTranslatedChatStreamAcceptedRequestIsUnknownCost` covers it.
 The copied Go sources are formatted with the pinned toolchain.
+
+DefenseClaw also slims this vendored copy to keep the gateway binary lean and
+avoid JIT executable-memory mappings at package init:
+- `github.com/bytedance/sonic` is replaced with Go stdlib `encoding/json` and
+  `github.com/tidwall/gjson` (already imported by `providers/utils`).
+- The unused `mcp/` subsystem (`go.starlark.net`, `github.com/mark3labs/mcp-go`)
+  and 10 LLM providers unreachable from `internal/gateway/provider_bifrost.go`
+  (`bedrockmantle`, `deepseek` [routed via OpenAI], `elevenlabs`, `opencode`,
+  `parasail`, `runware`, `runway`, `sarvam`, `sgl`, `wafer`) are omitted;
+  `TestDefenseClawNoHeavyBifrostBloat` pins this boundary.

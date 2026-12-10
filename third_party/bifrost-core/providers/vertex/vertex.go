@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"mime/multipart"
@@ -18,11 +19,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/valyala/fasthttp"
-	"golang.org/x/oauth2"
-	"golang.org/x/oauth2/google"
-
-	"github.com/bytedance/sonic"
 	"github.com/google/uuid"
 	"github.com/maximhq/bifrost/core/providers/anthropic"
 	"github.com/maximhq/bifrost/core/providers/gemini"
@@ -30,6 +26,9 @@ import (
 	providerUtils "github.com/maximhq/bifrost/core/providers/utils"
 	schemas "github.com/maximhq/bifrost/core/schemas"
 	"github.com/tidwall/gjson"
+	"github.com/valyala/fasthttp"
+	"golang.org/x/oauth2"
+	"golang.org/x/oauth2/google"
 )
 
 type VertexError struct {
@@ -161,7 +160,7 @@ func getAuthTokenSource(key schemas.Key) (oauth2.TokenSource, error) {
 		var meta struct {
 			Type string `json:"type"`
 		}
-		if err := sonic.Unmarshal(jsonData, &meta); err != nil {
+		if err := json.Unmarshal(jsonData, &meta); err != nil {
 			return nil, fmt.Errorf("failed to parse auth credentials JSON: %w", err)
 		}
 
@@ -306,7 +305,7 @@ func (provider *VertexProvider) listModelsByKey(ctx *schemas.BifrostContext, key
 				fasthttp.ReleaseResponse(resp)
 
 				var errorResp VertexError
-				if err := sonic.Unmarshal(respBody, &errorResp); err != nil {
+				if err := json.Unmarshal(respBody, &errorResp); err != nil {
 					return nil, providerUtils.EnrichError(ctx, providerUtils.NewBifrostOperationError(schemas.ErrProviderResponseUnmarshal, err), nil, respBody, provider.sendBackRawRequest, provider.sendBackRawResponse, latency)
 				}
 				return nil, providerUtils.EnrichError(ctx, providerUtils.NewProviderAPIError(errorResp.Error.Message, nil, statusCode, nil, nil), nil, respBody, provider.sendBackRawRequest, provider.sendBackRawResponse, latency)
@@ -1628,7 +1627,7 @@ func (provider *VertexProvider) Embedding(ctx *schemas.BifrostContext, key schem
 		if len(errBody) > 0 {
 			// Try to parse Vertex's error format
 			var vertexError map[string]interface{}
-			if err := sonic.Unmarshal(errBody, &vertexError); err != nil {
+			if err := json.Unmarshal(errBody, &vertexError); err != nil {
 				return nil, providerUtils.EnrichError(ctx, providerUtils.NewBifrostOperationError(schemas.ErrProviderResponseUnmarshal, err), jsonBody, errBody, provider.sendBackRawRequest, provider.sendBackRawResponse, latency)
 			}
 
@@ -1662,7 +1661,7 @@ func (provider *VertexProvider) Embedding(ctx *schemas.BifrostContext, key schem
 
 	// Parse Vertex's native embedding response using typed response
 	var vertexResponse VertexEmbeddingResponse
-	if err := sonic.Unmarshal(responseBody, &vertexResponse); err != nil {
+	if err := json.Unmarshal(responseBody, &vertexResponse); err != nil {
 		return nil, providerUtils.EnrichError(ctx, providerUtils.NewBifrostOperationError(schemas.ErrProviderResponseUnmarshal, err), jsonBody, responseBody, provider.sendBackRawRequest, provider.sendBackRawResponse)
 	}
 
@@ -1676,7 +1675,7 @@ func (provider *VertexProvider) Embedding(ctx *schemas.BifrostContext, key schem
 	// Set raw response if enabled
 	if providerUtils.ShouldSendBackRawResponse(ctx, provider.sendBackRawResponse) {
 		var rawResponseMap map[string]interface{}
-		if err := sonic.Unmarshal(resp.Body(), &rawResponseMap); err != nil {
+		if err := json.Unmarshal(resp.Body(), &rawResponseMap); err != nil {
 			return nil, providerUtils.EnrichError(ctx, providerUtils.NewBifrostOperationError(schemas.ErrProviderRawResponseUnmarshal, err), jsonBody, resp.Body(), provider.sendBackRawRequest, provider.sendBackRawResponse)
 		}
 		bifrostResponse.ExtraFields.RawResponse = rawResponseMap
@@ -3272,7 +3271,7 @@ func (provider *VertexProvider) batchResultsByKey(ctx *schemas.BifrostContext, k
 				continue
 			}
 			var line VertexBatchOutputLine
-			if err := sonic.Unmarshal(rawLine, &line); err != nil {
+			if err := json.Unmarshal(rawLine, &line); err != nil {
 				continue // skip malformed lines rather than failing the whole result set
 			}
 			item := schemas.BatchResultItem{
@@ -3331,7 +3330,7 @@ func (provider *VertexProvider) gcsListAllObjects(ctx *schemas.BifrostContext, a
 		var listResp gcsObjectListResponse
 		var unmarshalErr error
 		if statusCode == fasthttp.StatusOK {
-			unmarshalErr = sonic.Unmarshal(resp.Body(), &listResp)
+			unmarshalErr = json.Unmarshal(resp.Body(), &listResp)
 		}
 		var apiErr *schemas.BifrostError
 		if statusCode != fasthttp.StatusOK {
@@ -3470,7 +3469,7 @@ func gcsGetAuthHeader(key schemas.Key) (string, error) {
 
 func parseGCSAPIError(body []byte, statusCode int, op string) *schemas.BifrostError {
 	var gcsErr gcsErrorBody
-	_ = sonic.Unmarshal(body, &gcsErr)
+	_ = json.Unmarshal(body, &gcsErr)
 	msg := gcsErr.Error.Message
 	if msg == "" {
 		msg = fmt.Sprintf("GCS %s failed with HTTP %d", op, statusCode)
@@ -3520,7 +3519,7 @@ func (provider *VertexProvider) FileUpload(ctx *schemas.BifrostContext, key sche
 
 	// GCS object metadata JSON, shared by both upload modes (multipart part 1
 	// for direct uploads, session body for resumable uploads).
-	metaJSON, err := sonic.Marshal(map[string]interface{}{
+	metaJSON, err := json.Marshal(map[string]interface{}{
 		"name":        objectKey,
 		"contentType": contentType,
 		"metadata":    gcsMeta,
@@ -3771,7 +3770,7 @@ func (provider *VertexProvider) FileList(ctx *schemas.BifrostContext, keys []sch
 	}
 
 	var listResp gcsObjectListResponse
-	if err := sonic.Unmarshal(resp.Body(), &listResp); err != nil {
+	if err := json.Unmarshal(resp.Body(), &listResp); err != nil {
 		return nil, providerUtils.NewBifrostOperationError("failed to parse GCS list response", err)
 	}
 
@@ -3854,7 +3853,7 @@ func (provider *VertexProvider) fileRetrieveByKey(ctx *schemas.BifrostContext, k
 	}
 
 	var obj gcsObjectMetadata
-	if err := sonic.Unmarshal(resp.Body(), &obj); err != nil {
+	if err := json.Unmarshal(resp.Body(), &obj); err != nil {
 		return nil, providerUtils.NewBifrostOperationError("failed to parse GCS object metadata", err)
 	}
 

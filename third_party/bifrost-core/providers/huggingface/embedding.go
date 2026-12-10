@@ -1,9 +1,8 @@
 package huggingface
 
 import (
+	"encoding/json"
 	"fmt"
-
-	"github.com/bytedance/sonic"
 	"github.com/maximhq/bifrost/core/schemas"
 )
 
@@ -96,7 +95,7 @@ func UnmarshalHuggingFaceEmbeddingResponse(data []byte, model string) (*schemas.
 		Usage *schemas.BifrostLLMUsage `json:"usage,omitempty"`
 	}
 	var obj tempResponse
-	if err := sonic.Unmarshal(data, &obj); err == nil {
+	if err := json.Unmarshal(data, &obj); err == nil {
 		if obj.Data != nil || obj.Model != nil || obj.Usage != nil {
 			bifrostResponse := &schemas.BifrostEmbeddingResponse{
 				Data:   obj.Data,
@@ -121,7 +120,7 @@ func UnmarshalHuggingFaceEmbeddingResponse(data []byte, model string) (*schemas.
 
 	// Try 2D array: [[num, ...], ...]
 	var arr2D [][]float64
-	if err := sonic.Unmarshal(data, &arr2D); err == nil {
+	if err := json.Unmarshal(data, &arr2D); err == nil {
 		embeddings := make([]schemas.EmbeddingData, len(arr2D))
 		for idx, embedding := range arr2D {
 			embeddings[idx] = schemas.EmbeddingData{
@@ -144,7 +143,7 @@ func UnmarshalHuggingFaceEmbeddingResponse(data []byte, model string) (*schemas.
 
 	// Try 1D array: [num, ...]
 	var arr1D []float64
-	if err := sonic.Unmarshal(data, &arr1D); err == nil {
+	if err := json.Unmarshal(data, &arr1D); err == nil {
 		return &schemas.BifrostEmbeddingResponse{
 			Data: []schemas.EmbeddingData{{
 				Embedding: schemas.EmbeddingStruct{EmbeddingArray: append([]float64(nil), arr1D...)},

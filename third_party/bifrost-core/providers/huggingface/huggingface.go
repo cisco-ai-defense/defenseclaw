@@ -2,6 +2,7 @@ package huggingface
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -11,10 +12,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/bytedance/sonic"
 	"github.com/maximhq/bifrost/core/providers/openai"
 	providerUtils "github.com/maximhq/bifrost/core/providers/utils"
 	schemas "github.com/maximhq/bifrost/core/schemas"
+	"github.com/tidwall/gjson"
 	"github.com/valyala/fasthttp"
 )
 
@@ -666,12 +667,12 @@ func (provider *HuggingFaceProvider) Embedding(ctx *schemas.BifrostContext, key 
 	var rawResponse interface{}
 	var rawRequest interface{}
 	if providerUtils.ShouldSendBackRawRequest(ctx, provider.sendBackRawRequest) {
-		if err := sonic.Unmarshal(jsonBody, &rawRequest); err != nil {
+		if err := json.Unmarshal(jsonBody, &rawRequest); err != nil {
 			rawRequest = string(jsonBody)
 		}
 	}
 	if providerUtils.ShouldSendBackRawResponse(ctx, provider.sendBackRawResponse) {
-		if err := sonic.Unmarshal(responseBody, &rawResponse); err != nil {
+		if err := json.Unmarshal(responseBody, &rawResponse); err != nil {
 			rawResponse = string(responseBody)
 		}
 	}
@@ -948,12 +949,12 @@ func (provider *HuggingFaceProvider) ImageGeneration(ctx *schemas.BifrostContext
 	var rawResponse interface{}
 	var rawRequest interface{}
 	if providerUtils.ShouldSendBackRawRequest(ctx, provider.sendBackRawRequest) {
-		if err := sonic.Unmarshal(jsonBody, &rawRequest); err != nil {
+		if err := json.Unmarshal(jsonBody, &rawRequest); err != nil {
 			rawRequest = string(jsonBody)
 		}
 	}
 	if providerUtils.ShouldSendBackRawResponse(ctx, provider.sendBackRawResponse) {
-		if err := sonic.Unmarshal(responseBody, &rawResponse); err != nil {
+		if err := json.Unmarshal(responseBody, &rawResponse); err != nil {
 			rawResponse = string(responseBody)
 		}
 	}
@@ -1163,12 +1164,10 @@ func (provider *HuggingFaceProvider) ImageGenerationStream(ctx *schemas.BifrostC
 			jsonData := string(data)
 
 			// Quick check for error/message fields (allocation-free using sonic.GetFromString)
-			errorNode, _ := sonic.GetFromString(jsonData, "error")
-			messageNode, _ := sonic.GetFromString(jsonData, "message")
-			if errorNode.Exists() || messageNode.Exists() {
+			if gjson.Get(jsonData, "error").Exists() || gjson.Get(jsonData, "message").Exists() {
 				// Only unmarshal when we know there might be an error
 				var errorResp HuggingFaceResponseError
-				if err := sonic.UnmarshalString(jsonData, &errorResp); err == nil {
+				if err := json.Unmarshal([]byte(jsonData), &errorResp); err == nil {
 					if errorResp.Error != "" || errorResp.Message != "" {
 						bifrostErr := &schemas.BifrostError{
 							IsBifrostError: false,
@@ -1188,7 +1187,7 @@ func (provider *HuggingFaceProvider) ImageGenerationStream(ctx *schemas.BifrostC
 
 			// Parse fal-ai response
 			var response HuggingFaceFalAIImageStreamResponse
-			if err := sonic.UnmarshalString(jsonData, &response); err != nil {
+			if err := json.Unmarshal([]byte(jsonData), &response); err != nil {
 				provider.logger.Warn(fmt.Sprintf("Failed to parse fal-ai stream response: %v", err))
 				continue
 			}
@@ -1323,12 +1322,12 @@ func (provider *HuggingFaceProvider) ImageEdit(ctx *schemas.BifrostContext, key 
 	var rawResponse interface{}
 	var rawRequest interface{}
 	if providerUtils.ShouldSendBackRawRequest(ctx, provider.sendBackRawRequest) {
-		if err := sonic.Unmarshal(jsonBody, &rawRequest); err != nil {
+		if err := json.Unmarshal(jsonBody, &rawRequest); err != nil {
 			rawRequest = string(jsonBody)
 		}
 	}
 	if providerUtils.ShouldSendBackRawResponse(ctx, provider.sendBackRawResponse) {
-		if err := sonic.Unmarshal(responseBody, &rawResponse); err != nil {
+		if err := json.Unmarshal(responseBody, &rawResponse); err != nil {
 			rawResponse = string(responseBody)
 		}
 	}
@@ -1547,12 +1546,10 @@ func (provider *HuggingFaceProvider) ImageEditStream(ctx *schemas.BifrostContext
 			jsonData := string(data)
 
 			// Quick check for error/message fields (allocation-free using sonic.GetFromString)
-			errorNode, _ := sonic.GetFromString(jsonData, "error")
-			messageNode, _ := sonic.GetFromString(jsonData, "message")
-			if errorNode.Exists() || messageNode.Exists() {
+			if gjson.Get(jsonData, "error").Exists() || gjson.Get(jsonData, "message").Exists() {
 				// Only unmarshal when we know there might be an error
 				var errorResp HuggingFaceResponseError
-				if err := sonic.UnmarshalString(jsonData, &errorResp); err == nil {
+				if err := json.Unmarshal([]byte(jsonData), &errorResp); err == nil {
 					if errorResp.Error != "" || errorResp.Message != "" {
 						bifrostErr := &schemas.BifrostError{
 							IsBifrostError: false,
@@ -1572,7 +1569,7 @@ func (provider *HuggingFaceProvider) ImageEditStream(ctx *schemas.BifrostContext
 
 			// Parse fal-ai response
 			var response HuggingFaceFalAIImageStreamResponse
-			if err := sonic.UnmarshalString(jsonData, &response); err != nil {
+			if err := json.Unmarshal([]byte(jsonData), &response); err != nil {
 				provider.logger.Warn(fmt.Sprintf("Failed to parse fal-ai stream response: %v", err))
 				continue
 			}

@@ -15,7 +15,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/maximhq/bifrost/core/mcp"
 	"github.com/maximhq/bifrost/core/network"
 	"github.com/maximhq/bifrost/core/schemas"
 )
@@ -647,7 +646,7 @@ func sanitizeSpanName(name string) string {
 
 // IsCodemodeTool returns true if the given tool name is a codemode tool.
 func IsCodemodeTool(toolName string) bool {
-	return mcp.IsCodeModeTool(toolName)
+	return false
 }
 
 // hashSHA256 returns a deterministic hex-encoded SHA-256 hash of the input.

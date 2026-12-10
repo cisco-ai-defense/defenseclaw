@@ -5,14 +5,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"slices"
-	"sort"
-	"strings"
-
-	"github.com/bytedance/sonic"
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 	"github.com/valyala/fasthttp"
+	"slices"
+	"sort"
+	"strings"
 
 	providerUtils "github.com/maximhq/bifrost/core/providers/utils"
 	"github.com/maximhq/bifrost/core/schemas"
@@ -3234,7 +3232,7 @@ func convertAnthropicOutputFormatToResponsesTextConfig(outputFormat json.RawMess
 	// Unmarshal into an OrderedMap so nested schema objects keep the client's
 	// key order (a plain map would lose it before it can be preserved).
 	var formatOrdered schemas.OrderedMap
-	if err := sonic.Unmarshal(outputFormat, &formatOrdered); err != nil {
+	if err := json.Unmarshal(outputFormat, &formatOrdered); err != nil {
 		return nil
 	}
 	formatMap := formatOrdered.ToMap() // shallow: nested values stay ordered
@@ -3443,7 +3441,7 @@ func convertAnthropicOutputFormatToResponsesTextConfig(outputFormat json.RawMess
 // - If both arrays are empty, delete blocked_domains
 func sanitizeWebSearchArguments(argumentsJSON string) string {
 	var toolArgs map[string]interface{}
-	if err := sonic.Unmarshal([]byte(argumentsJSON), &toolArgs); err != nil {
+	if err := json.Unmarshal([]byte(argumentsJSON), &toolArgs); err != nil {
 		return argumentsJSON // Return original if parse fails
 	}
 

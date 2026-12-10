@@ -2,10 +2,8 @@ package openai
 
 import (
 	"encoding/json"
-	"sort"
-
-	"github.com/bytedance/sonic"
 	"github.com/maximhq/bifrost/core/schemas"
+	"sort"
 )
 
 // ToOpenAIRerankRequest converts a Bifrost rerank request to OpenAI-compatible format
@@ -83,12 +81,12 @@ func parseOpenAIRerankDocument(raw json.RawMessage) *schemas.RerankDocument {
 		return nil
 	}
 	var text string
-	if err := sonic.Unmarshal(raw, &text); err == nil {
+	if err := json.Unmarshal(raw, &text); err == nil {
 		return &schemas.RerankDocument{Text: text}
 	}
 
 	var docMap map[string]interface{}
-	if err := sonic.Unmarshal(raw, &docMap); err != nil {
+	if err := json.Unmarshal(raw, &docMap); err != nil {
 		return nil
 	}
 	doc := &schemas.RerankDocument{}
