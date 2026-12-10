@@ -258,6 +258,22 @@ func (r *agentIdentityRecorder) noteOverflowRootLocked(agentID, rootKey string) 
 	r.noteDroppedRootLocked(agentID, 1)
 }
 
+// forgetOverflowRootLocked takes back the overflow count of rootKey when a
+// failed write puts the root back in the buffer: a hook of it during the write
+// came past the bound of the in-flight window, but the root is recorded now.
+func (r *agentIdentityRecorder) forgetOverflowRootLocked(agentID, rootKey string) {
+	key := agentID + "\x00" + rootKey
+	if _, counted := r.overflowRoots[key]; !counted {
+		return
+	}
+	delete(r.overflowRoots, key)
+	if n := r.droppedRoots[agentID]; n > 1 {
+		r.droppedRoots[agentID] = n - 1
+	} else {
+		delete(r.droppedRoots, agentID)
+	}
+}
+
 func (r *agentIdentityRecorder) noteDroppedRootLocked(agentID string, delta int64) {
 	if agentID == "" || delta <= 0 {
 		return
@@ -626,6 +642,7 @@ func (r *agentIdentityRecorder) restore(
 			r.pending[rowKey] = &copied
 			if rowKey.ClaimedRootKey != "" {
 				r.indexPendingRootLocked(old.AgentID, rowKey.ClaimedRootKey, &copied)
+				r.forgetOverflowRootLocked(old.AgentID, rowKey.ClaimedRootKey)
 			}
 			continue
 		}

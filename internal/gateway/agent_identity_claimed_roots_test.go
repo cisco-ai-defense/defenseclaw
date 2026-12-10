@@ -593,6 +593,31 @@ func TestAgentIdentityClaimedRootStateAcrossFlushes(t *testing.T) {
 		t.Fatalf("proxy traffic marked a default root the hooks never ran: %+v", pending)
 	}
 
+	// A root that overflowed the in-flight window is no drop once the failed
+	// write puts it back.
+	f := newAgentIdentityRecorder()
+	rootF := func(prefix string, i int) agentIdentityFacts {
+		x := facts
+		x.ID = "agt-00000000000000e5"
+		x.InstallHint = fmt.Sprintf("/home/a/%s-%02d", prefix, i)
+		return x
+	}
+	for i := 1; i <= agentIdentityRecorderMaxRootsPerAgent; i++ {
+		f.observe(rootF("a", i), "", false)
+	}
+	fb, fe, fs, fd, fo := f.take()
+	for i := 1; i <= agentIdentityRecorderMaxRootsPerAgent; i++ {
+		f.observe(rootF("b", i), "", false)
+	}
+	f.observe(rootF("a", 1), "", false)
+	if _, got, _ := f.snapshot(); got["agt-00000000000000e5"] != 1 {
+		t.Fatalf("in-flight overflow counted %d, want 1", got["agt-00000000000000e5"])
+	}
+	f.restore(fb, fe, fs, fd, fo)
+	if _, got, _ := f.snapshot(); got["agt-00000000000000e5"] != 0 {
+		t.Fatalf("a root the failed write put back still counts as dropped: %d", got["agt-00000000000000e5"])
+	}
+
 	// A failed write keeps the overflow root counted once.
 	o := newAgentIdentityRecorder()
 	root := func(i int) agentIdentityFacts {
