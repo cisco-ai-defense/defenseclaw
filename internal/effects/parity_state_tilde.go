@@ -284,6 +284,9 @@ func parityWrapperLookup(name string, rest []Word) (Wrapper, bool) {
 	if name == "busybox" && len(rest) > 0 && rest[0].Static && !strings.HasPrefix(rest[0].Value, "-") {
 		return Wrapper{kind: wrapPlain}, true
 	}
+	if name == "caffeinate" && len(rest) > 0 {
+		return Wrapper{kind: wrapPlain, shorts: "dimsu", valued: []string{"-t", "-w"}}, true
+	}
 	return Wrapper{}, false
 }
 
@@ -307,6 +310,39 @@ func parityFlagLookup(p Program, fname string, dialect Dialect) (Flag, bool) {
 		if strings.HasPrefix(fname, "--fo") && strings.HasPrefix("--follow-symlinks", fname) {
 			return Flag{}, true
 		}
+	case "rsync":
+		switch fname {
+		case "-T", "--temp-dir", "--link-dest", "--filter", "--compare-dest", "--copy-dest", "--partial-dir":
+			return Flag{Value: true, Role: RoleIgnore}, true
+		case "--delay-updates", "--delete", "--delete-before", "--delete-during", "--delete-after", "--delete-excluded", "--progress":
+			return Flag{}, true
+		}
+	case "unzip":
+		if fname == "-d" {
+			return Flag{Value: true, Role: RoleWrite, Subtree: true}, true
+		}
+	case "bash", "sh", "zsh", "dash", "ksh":
+		switch fname {
+		case "--norc", "--noprofile", "--login", "--posix", "--verbose", "--debugger", "--noediting", "--restricted",
+			"-e", "-u", "-x", "-n", "+n", "+e", "+u", "+x", "-v", "-f", "-a", "-m", "-b", "-h", "-B", "-H", "-P":
+			return Flag{}, true
+		case "-o", "+o", "-O", "+O", "--rcfile", "--init-file":
+			return Flag{Value: true, Role: RoleIgnore}, true
+		}
+	case "xxd":
+		if strings.HasPrefix(fname, "-skip") || strings.HasPrefix(fname, "-length") ||
+			strings.HasPrefix(fname, "-cols") || strings.HasPrefix(fname, "-name") {
+			return Flag{Value: true, Role: RoleIgnore}, true
+		}
+	case "find":
+		switch fname {
+		case "-D":
+			return Flag{Value: true, Role: RoleIgnore}, true
+		case "-f":
+			return Flag{Value: true, Role: RoleRead}, true
+		case "-O0", "-O1", "-O2", "-O3", "-x", "-E", "-s", "-X", "-d":
+			return Flag{}, true
+		}
 	}
 	return Flag{}, false
 }
@@ -316,6 +352,32 @@ func parityFlagLookup(p Program, fname string, dialect Dialect) (Flag, bool) {
 func parityProgramAlias(program string, dialect Dialect) string {
 	if dialect == DialectPOSIX && program == "gsed" {
 		return "sed"
+	}
+	return ""
+}
+
+func xargsReplacePlaceholder(prefix []Word) string {
+	for i := 0; i < len(prefix); i++ {
+		if !prefix[i].Static {
+			continue
+		}
+		v := prefix[i].Value
+		if v == "-I" || v == "--replace" {
+			if i+1 < len(prefix) && prefix[i+1].Static && prefix[i+1].Value != "" {
+				return prefix[i+1].Value
+			}
+			return "{}"
+		}
+		if strings.HasPrefix(v, "-I") && len(v) > 2 {
+			return v[2:]
+		}
+		if strings.HasPrefix(v, "--replace=") {
+			val := v[len("--replace="):]
+			if val == "" {
+				return "{}"
+			}
+			return val
+		}
 	}
 	return ""
 }

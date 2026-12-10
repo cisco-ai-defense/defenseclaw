@@ -325,7 +325,7 @@ func exactOutput(program string, args []Word, redirs []Redir, resolve func(Word)
 		}
 		return printfOutput(values)
 	case "cat":
-		if len(args) > 1 || (len(args) == 1 && args[0].Value != "-") || !haveBody {
+		if len(args) > 1 || (len(args) == 1 && args[0].Value != "-" && args[0].Value != "--" && args[0].Value != "-u") || !haveBody {
 			return "", false
 		}
 		return body, true
@@ -356,37 +356,41 @@ type shellArgv struct {
 // (bash --init-file -n runs the script); they and a long option this reader
 // does not know end the options, and the shell is taken to run.
 func shellWordsNoExec(args []Word) bool {
+	noexec := false
 	for i := 0; i < len(args); i++ {
 		if !args[i].Static {
-			return false
+			return noexec
 		}
 		word := args[i].Value
 		if word == "--" || word == "-" || len(word) < 2 || (word[0] != '-' && word[0] != '+') {
-			return false
+			return noexec
 		}
 		if strings.HasPrefix(word, "--") {
 			switch word {
 			case "--debugger", "--login", "--noediting", "--noprofile", "--norc",
 				"--posix", "--restricted", "--verbose":
 				continue
+			case "--rcfile", "--init-file":
+				i++
+				continue
 			}
-			return false
+			return noexec
 		}
 		letters := word[1:]
-		if word[0] == '-' && strings.ContainsRune(letters, 'n') {
-			return true
+		if strings.ContainsRune(letters, 'n') {
+			noexec = word[0] == '-'
 		}
 		for named := strings.Count(letters, "o"); named > 0 && i+1 < len(args); named-- {
 			i++
-			if word[0] == '-' && args[i].Static && args[i].Value == "noexec" {
-				return true
+			if args[i].Static && args[i].Value == "noexec" {
+				noexec = word[0] == '-'
 			}
 		}
-		if strings.ContainsRune(letters, 'c') {
-			return false
+		for named := strings.Count(letters, "O"); named > 0 && i+1 < len(args); named-- {
+			i++
 		}
 	}
-	return false
+	return noexec
 }
 
 func shellInvocation(args []Word) shellArgv {

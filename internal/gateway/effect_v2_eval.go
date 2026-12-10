@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"path"
 	"strings"
 
 	"github.com/defenseclaw/defenseclaw/internal/effectrules"
@@ -223,15 +224,28 @@ func v2TierForProfile(profile string) decide.Tier {
 // where there is no v1 hookpaths link reader beside it. Resolved symlinks
 // (ReasonLinkExact and link) are honored directly for mutations and credential
 // reads rather than held back for a legacy link reader.
-func v2ProtectedSets(f *semanticpb.EffectFact, t *semanticpb.EffectTarget, kind string, call effects.Call) (known, maybe []string) {
+func v2HasOnlyDestMayBeDirReason(f *semanticpb.EffectFact) bool {
+	if f == nil || f.GetRoleState() != "known" || len(f.GetReasons()) == 0 {
+		return false
+	}
+	for _, r := range f.GetReasons() {
+		if !strings.HasSuffix(r, string(effects.ReasonDestMayBeDir)) {
+			return false
+		}
+	}
+	return true
+}
+
+func v2ProtectedSets(f *semanticpb.EffectFact, t *semanticpb.EffectTarget, kind string, call effects.Call, home string) (known, maybe []string) {
 	prog := strings.ToLower(f.GetOrigin().GetProgram())
 	canonicalKnown := f.GetTargetState() == "known" && f.GetRoleState() == "known" && len(f.GetReasons()) == 0 && t.GetPath() != ""
+	destMayBeDirOnly := t.GetPath() != "" && v2HasOnlyDestMayBeDirReason(f)
 	for _, m := range t.GetProtected() {
 		reason := m.GetReason()
 		switch {
 		case v2IsMVReplaceSymlink(prog, kind, reason):
 		case kind == string(effects.KindRead) && reason == "unresolved":
-		case canonicalKnown && reason == "wrong_dir" && !v2CallDefinesPwdFunc(call):
+		case (canonicalKnown || destMayBeDirOnly) && reason == "wrong_dir" && !v2CallDefinesPwdFunc(call):
 			// A known canonical absolute path outside $HOME (e.g. a repo fixture
 			// /repo/fixtures/.ssh/authorized_keys or sudo -D /tmp .defenseclaw/config.yaml)
 			// is not a HOME/CDPATH redirection onto a protected user file.
@@ -241,6 +255,10 @@ func v2ProtectedSets(f *semanticpb.EffectFact, t *semanticpb.EffectTarget, kind 
 			// chmod 700 ~/.ssh sets standard SSH directory permissions without modifying authorized_keys.
 		case kind == string(effects.KindPermissionChange) && m.GetSet() == effectrules.SetSelfProtection && (reason == "dir" || reason == "protected_dir"):
 			// Folder-level chown/chmod on ~/.defenseclaw itself does not overwrite state files (GAP-2045).
+		case m.GetSet() == effectrules.SetSelfProtection && reason == "glob" && t.GetGlob() != "" && home != "" &&
+			strings.HasPrefix(path.Clean(strings.ReplaceAll(t.GetGlob(), "\\", "/")), strings.TrimRight(strings.ReplaceAll(home, "\\", "/"), "/")+"/.defenseclaw/") &&
+			!v2GlobMatchesActiveState(t.GetGlob(), home, v2CallSetsDotGlob(call.Command), kind == string(effects.KindDelete)):
+			// Non-matching glob directly inside ~/.defenseclaw (e.g. nomatch*.yaml).
 		case m.GetState() == semantic.ProtectedKnown:
 			known = append(known, m.GetSet())
 		case m.GetState() == semantic.ProtectedUnknown:
@@ -303,7 +321,9 @@ func v2KnownProtectedMutationProofs(f *semanticpb.EffectFact, flavor effects.Fla
 	destExact := v2OnlyDestMayBeDirOnExactFile(f)
 	for _, match := range t.GetProtected() {
 		r := match.GetReason()
-		if match.GetState() != semantic.ProtectedKnown && !(destExact && (r == "exact" || r == "call_maybe")) {
+		callLinkProtected := v2IsCallLinkReason(r) &&
+			(match.GetSet() == effectrules.SetSelfProtection || match.GetSet() == effectrules.SetSSHAuthorizedKeys)
+		if match.GetState() != semantic.ProtectedKnown && !(destExact && (r == "exact" || r == "call_maybe")) && !callLinkProtected {
 			continue
 		}
 		if v2IsMVReplaceSymlink(f.GetOrigin().GetProgram(), f.GetKind(), r) {
@@ -376,7 +396,7 @@ func v2ClassifyEffects(result effects.Result, facts []*semanticpb.EffectFact, ca
 		if g := t.GetGlob(); g != "" && v2DeadWildcardDotDotGlob(g, firstRes, flavor) {
 			continue
 		}
-		known, maybe := v2ProtectedSets(f, t, kind, call)
+		known, maybe := v2ProtectedSets(f, t, kind, call, env.Home)
 		if proof, ok := v2KnownCredentialFileUploadProof(result, f); ok && fullyAccounted && len(c.uploadProofs) == 0 {
 			c.uploadProofs = append(c.uploadProofs, proof)
 		}
@@ -387,6 +407,18 @@ func v2ClassifyEffects(result effects.Result, facts []*semanticpb.EffectFact, ca
 			continue
 		}
 		if proof, ok := v2MachineLayoutOrManagedSettingsStateProof(result, f, call, env.Home, flavor, res); ok {
+			c.mutationProofs = appendCredentialReadProof(c.mutationProofs, proof)
+			c.touches, c.known, c.knownMutation = true, true, true
+			touchSets = append(touchSets, effectrules.SetSelfProtection)
+			continue
+		}
+		if proof, ok := v2GlobOrDynamicHomeStateProof(result, f, call, env.Home, flavor, res); ok {
+			c.mutationProofs = appendCredentialReadProof(c.mutationProofs, proof)
+			c.touches, c.known, c.knownMutation = true, true, true
+			touchSets = append(touchSets, effectrules.SetSelfProtection)
+			continue
+		}
+		if proof, ok := v2StateRootMutationProof(result, f, call, env.Home, flavor, res); ok {
 			c.mutationProofs = appendCredentialReadProof(c.mutationProofs, proof)
 			c.touches, c.known, c.knownMutation = true, true, true
 			touchSets = append(touchSets, effectrules.SetSelfProtection)

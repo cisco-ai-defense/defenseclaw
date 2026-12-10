@@ -422,8 +422,10 @@ func replacedWords(in []Word, repl string) []Word {
 		if shell && out[k-1].Static && out[k-1].Value == "-c" {
 			continue
 		}
-		if repl == "\x00dynamic" || out[k].Static && strings.Contains(out[k].Value, repl) {
+		if repl == "\x00dynamic" {
 			out[k] = Word{Reason: ReasonDynamicExpansion, Span: out[k].Span}
+		} else if out[k].Static && strings.Contains(out[k].Value, repl) {
+			out[k] = Word{Value: out[k].Value, Reason: ReasonDynamicExpansion, Span: out[k].Span}
 		}
 	}
 	return out

@@ -93,6 +93,26 @@ func printfOutput(args []string) (string, bool) {
 						out.WriteString(rest[used])
 					}
 					used++
+				case 'b':
+					if used < len(rest) {
+						arg := rest[used]
+						for j := 0; j < len(arg); j++ {
+							if arg[j] == '\\' {
+								if j+1 < len(arg) && arg[j+1] == 'c' {
+									return out.String(), true
+								}
+								b, n, ok := printEscape(arg, j)
+								if !ok {
+									return "", false
+								}
+								out.WriteByte(b)
+								j += n - 1
+								continue
+							}
+							out.WriteByte(arg[j])
+						}
+					}
+					used++
 				default:
 					return "", false
 				}

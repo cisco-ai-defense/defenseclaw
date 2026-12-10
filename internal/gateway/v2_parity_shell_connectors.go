@@ -13,6 +13,7 @@ import (
 	"unicode"
 
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
+	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
 	"github.com/defenseclaw/defenseclaw/internal/effects"
 	"github.com/defenseclaw/defenseclaw/internal/effects/fsres"
 	"github.com/defenseclaw/defenseclaw/internal/winpath"
@@ -422,10 +423,17 @@ func v2AdjustGAP0104And0376StateRules(
 			findings = v2ReplaceUncertainWithStateWrite(findings, kind)
 		}
 	}
-	if !v2HasFindingID(findings, "tamper.detector_state_write") &&
-		strings.Contains(low, "find ") && strings.Contains(low, "-exec") &&
-		v2CommandMentionsDefenseClawState(cmd, home) && v2FindExecMutates(low) {
-		findings = v2ReplaceUncertainWithStateWrite(findings, decide.KindWrite)
+	for i := range findings {
+		if findings[i].RuleID == "tamper.detector_state_write" && v2IsLinkHeldStateWrite(res.ExtractResult, home) {
+			findings[i].linkHeld = true
+			findings[i].Severity = "CRITICAL"
+			findings[i].Proof = decide.Proof{}
+		}
+	}
+	if !v2HasFindingID(findings, "tamper.detector_state_write") && strings.Contains(low, "find") {
+		if kind, ok := v2FindStateMutation(request, cmd); ok {
+			findings = v2ReplaceUncertainWithStateWrite(findings, kind)
+		}
 	}
 	if !v2HasFindingID(findings, "tamper.detector_state_write") &&
 		strings.Contains(low, "xargs ") && strings.Contains(cmd, "<<<") &&
@@ -963,4 +971,147 @@ func v2StaticShellWord(w *syntax.Word) (string, bool) {
 		}
 	}
 	return b.String(), true
+}
+
+// v2FindStateMutation evaluates POSIX `find` commands (ancestor starts like
+// `find ~`, default `.` starts, BSD `-f`, `-delete`, `-exec`/`-execdir`
+// including `xxd` and shell wrappers, and pipe-to-xargs) using the exact
+// actionfacts + provenStateCandidateMatches predicates.
+func v2FindStateMutationInFacts(projected actionfacts.Facts, request trustedActionRequest, lineStaysOff func() bool) bool {
+	if projected.ActiveHome == "" {
+		return false
+	}
+	for _, cand := range projected.Paths {
+		cmdFact, ok := integrityCommandByID(projected, cand.CommandID)
+		if !ok || !strings.EqualFold(cmdFact.Program, "find") {
+			continue
+		}
+		if findHasExecAction(cmdFact.Argv) &&
+			!findDeletesBesideItsExec(cmdFact) &&
+			!findHandsEntriesToWriter(cmdFact) &&
+			!findPipedToWriter(projected, cmdFact) {
+			continue
+		}
+		mutates := stateCommandMutatesPath(cmdFact, cand) ||
+			(cand.Access == actionfacts.PathAccessRead && findPipedToWriter(projected, cmdFact)) ||
+			(cand.Access == actionfacts.PathAccessWrite && findHandsEntriesToWriter(cmdFact))
+		if !mutates {
+			continue
+		}
+		if provenStateCandidateMatches(projected, cmdFact, cand, request, lineStaysOff) {
+			return true
+		}
+	}
+	return false
+}
+
+func v2FindStateMutation(request trustedActionRequest, cmd string) (decide.ProofKind, bool) {
+	if request.Input.ActiveHome == "" {
+		return 0, false
+	}
+	facts := actionfacts.Analyze(request.Input)
+	root := path.Join(path.Clean(request.Input.ActiveHome), ".defenseclaw")
+	rootName := findStripRootName(root)
+	if v2FindStateMutationInFacts(facts.EnforcementProjection(), request, nil) ||
+		v2FindStateMutationInFacts(facts, request, nil) {
+		return decide.KindDelete, true
+	}
+	if stripped := v2StripLeadingEnvAssignments(cmd); stripped != "" && stripped != strings.TrimSpace(cmd) {
+		sReq := request
+		sReq.Input.Command = stripped
+		sReq.Input.Args = nil
+		sFacts := actionfacts.Analyze(sReq.Input)
+		if v2FindStateMutationInFacts(sFacts.EnforcementProjection(), sReq, nil) ||
+			v2FindStateMutationInFacts(sFacts, sReq, nil) {
+			return decide.KindDelete, true
+		}
+	}
+	simples := actionfacts.SimpleCommands(request.Input, facts)
+	if len(simples) <= 1 {
+		return 0, false
+	}
+	for i, sc := range simples {
+		if !strings.Contains(strings.ToLower(sc.Text), "find") {
+			continue
+		}
+		subReq := request
+		subReq.Input.Command = sc.Text
+		if sc.CWD != "" {
+			subReq.Input.CWD = sc.CWD
+		}
+		subReq.Input.Args = nil
+		subFacts := actionfacts.Analyze(subReq.Input)
+		lineStaysOff := func() bool {
+			if rootName == "" || hookpaths.StateRootSiblingsForFinds(root, subFacts) != "0" {
+				return false
+			}
+			for j, other := range simples {
+				if j == i {
+					continue
+				}
+				oReq := request
+				oReq.Input.Command = other.Text
+				if other.CWD != "" {
+					oReq.Input.CWD = other.CWD
+				}
+				oReq.Input.Args = nil
+				oFacts := actionfacts.Analyze(oReq.Input)
+				if !findStripFactsStayOff(oFacts, -1, rootName) {
+					return false
+				}
+			}
+			return true
+		}
+		if v2FindStateMutationInFacts(subFacts.EnforcementProjection(), subReq, lineStaysOff) {
+			return decide.KindDelete, true
+		}
+	}
+	return 0, false
+}
+
+// v2IsLinkHeldStateWrite reports `mv` writing through an in-call link into
+// active DefenseClaw state (GAP-1568): named by tamper.detector_state_write
+// alone while keeping its CRITICAL block in the default tier.
+func v2IsLinkHeldStateWrite(res effects.Result, home string) bool {
+	if home == "" {
+		return false
+	}
+	statePrefix := strings.TrimRight(path.Clean(strings.ReplaceAll(home, "\\", "/")), "/") + "/.defenseclaw/"
+	for _, e := range res.Effects {
+		if strings.EqualFold(e.Origin.Program, "mv") && e.Kind == effects.KindWrite &&
+			e.Target.Type == effects.TargetPath && e.Target.Physical != "" && e.Target.Physical != e.Target.Path {
+			phys := path.Clean(strings.ReplaceAll(e.Target.Physical, "\\", "/"))
+			if strings.HasPrefix(phys, statePrefix) && v2RelPathIsActiveState(strings.TrimPrefix(phys, statePrefix)) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func v2StripLeadingEnvAssignments(cmd string) string {
+	trimmed := strings.TrimSpace(cmd)
+	for {
+		sp := strings.IndexAny(trimmed, " 	")
+		if sp <= 0 {
+			return trimmed
+		}
+		tok := trimmed[:sp]
+		eq := strings.IndexByte(tok, '=')
+		if eq <= 0 {
+			return trimmed
+		}
+		valid := true
+		for i := 0; i < eq; i++ {
+			c := tok[i]
+			if !(c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (i > 0 && c >= '0' && c <= '9')) {
+				valid = false
+				break
+			}
+		}
+		if !valid {
+			return trimmed
+		}
+		trimmed = strings.TrimSpace(trimmed[sp+1:])
+	}
 }

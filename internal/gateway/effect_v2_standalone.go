@@ -246,18 +246,18 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 		opts.LinkNameIsSymlink = func(name string) bool {
 			return res.Resolve(name, opts.Flavor).IsSymlink == fsres.Yes
 		}
-		opts.LinkNameIsSymlink = func(name string) bool {
-			return res.Resolve(name, opts.Flavor).IsSymlink == fsres.Yes
-		}
 		opts.LinkNameResolved = func(name string) (string, bool) {
 			got := res.Resolve(name, opts.Flavor)
-			if got.Unanswered || got.Link == effects.LinkUnresolved || got.Exists != fsres.Yes {
+			if got.Unanswered || got.Link == effects.LinkUnresolved {
 				return "", false
 			}
-			if got.Physical != "" {
+			if got.Physical != "" && (got.Exists == fsres.Yes || got.IsSymlink == fsres.Yes || got.Exists == fsres.Unknown) {
 				return got.Physical, true
 			}
-			return name, true
+			if got.Exists == fsres.Yes {
+				return name, true
+			}
+			return "", false
 		}
 	}
 
