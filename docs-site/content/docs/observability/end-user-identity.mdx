@@ -29,7 +29,11 @@ An absent field means DefenseClaw could not establish it safely. Do not infer `i
 | `defenseclaw.session.kind` | `local`, `ssh`, `rdp` or `console`. Reported only when it has the same assurance as the directory facts. Only Linux verifies a session, so Windows and macOS records omit it. |
 | `client.address` | Client address of an SSH or remote session, reported with the session kind. |
 | `defenseclaw.session.kerberos_principal` | Principal of the session's Kerberos ticket cache. Always claimed. Sent only with `ai_discovery.include_user_principal`. |
-| `defenseclaw.agent.identity.id` | The agent's stable identity (`agt-`), one per connector install, user and machine. |
+| `defenseclaw.agent.identity.id` | The agent's stable identity (`agt-`), one per connector, user and machine. Verified when `defenseclaw.agent.identity.verified` is `true`. |
+| `defenseclaw.agent.identity.verified` | `true` when the machine ID and the user behind `defenseclaw.agent.identity.id` both came from the OS. Verified. |
+| `defenseclaw.agent.install.root` | The root the gateway derived the agent identity from: the connector's default config root (`<home>/.codex`), `openshell-sandbox:<id>` or `trusted-connector:<name>:<account>`. Verified. |
+| `defenseclaw.agent.install.claimed_root` | The config root the agent reports, such as a `CODEX_HOME` or `CLAUDE_CONFIG_DIR` folder, when it differs from `defenseclaw.agent.install.root`. It never changes the agent identity or the guardrail profile. Claimed. |
+| `host.id` | Hash of the machine ID. Never the raw `/etc/machine-id`, `MachineGuid` or `IOPlatformUUID`. Verified. |
 | `defenseclaw.guardrail.profile.name`, `.digest`, `.match`, `.matched_group` | The [guardrail profile](/docs/guardrail/user-and-group-policies) that decided the request, its policy digest, why it was chosen, and the matching group. |
 | `defenseclaw.user.group_count` | On the `identity.observed` record only: how many groups the user has, never their names. |
 

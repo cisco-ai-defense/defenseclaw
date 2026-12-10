@@ -68,12 +68,18 @@ What differs between installs and platforms:
 
 Each agent gets an identity of its own, not only the person's. The identities are digests of facts the gateway already holds, so they need no credential and stay the same across sessions and gateway restarts.
 
-| Level | Attribute | How the ID is made |
-| --- | --- | --- |
-| Person | `user.id`, `defenseclaw.user.principal` | From the OS |
-| Agent | `defenseclaw.agent.identity.id` | `agt-` plus 16 hex digits of a SHA-256 over the machine ID, the verified user, the connector and its config root in the user's home |
-| Session | `defenseclaw.agent.instance_id` | `ais-` plus 16 hex digits over the agent ID and the session ID |
-| Sub-agent | `defenseclaw.agent.instance_id` | `ais-` over the parent instance and the sub-agent ID. It shares its parent's `agt-` |
+| Level | Attribute | Assurance | How it is made |
+| --- | --- | --- | --- |
+| Person | `user.id`, `defenseclaw.user.principal` | Verified | From the OS |
+| Machine | `host.id` | Verified | SHA-256 hash of the machine ID. The raw machine ID is never sent |
+| Agent | `defenseclaw.agent.identity.id` | Verified when `defenseclaw.agent.identity.verified` is `true` | `agt-` plus 16 hex digits of a SHA-256 over the machine ID, the verified user, the connector and its default config root in the user's home |
+| Agent | `defenseclaw.agent.identity.verified` | Verified | `true` when the machine ID and the user both came from the OS |
+| Config root | `defenseclaw.agent.install.root` | Verified | The root the gateway derived the ID from: the default config root (`<home>/.codex`), `openshell-sandbox:<id>` or `trusted-connector:<name>:<account>` |
+| Claimed root | `defenseclaw.agent.install.claimed_root` | Claimed | The config root the agent reports, such as a `CODEX_HOME` or `CLAUDE_CONFIG_DIR` folder. Set only when it differs from `defenseclaw.agent.install.root` |
+| Session | `defenseclaw.agent.instance_id` | Derived | `ais-` plus 16 hex digits over the agent ID and the session ID |
+| Sub-agent | `defenseclaw.agent.instance_id` | Derived | `ais-` over the parent instance and the sub-agent ID. It shares its parent's `agt-` and config root |
+
+These attributes are on hook audit events, logs and spans, never on metrics.
 
 List the identities the gateway has seen, most recently seen first:
 
@@ -85,6 +91,7 @@ defenseclaw agent identities --user alice --connector codex --json
 ```text
 User                    Connector  Agent identity        Sessions  Last seen  Config root
 alice@corp.example.com  codex      agt-3f9c0a1b2c3d4e5f  4         2m ago     /home/alice@corp.example.com/.codex
+alice@corp.example.com  codex      agt-3f9c0a1b2c3d4e5f  2         1m ago     /home/alice@corp.example.com/.codex (agent claims /home/alice@corp.example.com/codex-work)
 ```
 
 `--limit N` lists only the `N` most recent and says on stderr how many there are in all. The gateway API returns 1000 identities a page (`limit` and `cursor`). The TUI **Agents** tab shows the 1000 most recent as `Agents (1000+)`.
@@ -93,7 +100,12 @@ alice@corp.example.com  codex      agt-3f9c0a1b2c3d4e5f  4         2m ago     /h
 
 <Accordions>
 <Accordion title="Machine ID and config root">
-The machine ID comes from `/etc/machine-id`, the Windows `MachineGuid` or the macOS `IOPlatformUUID`. A config root the agent claims, such as a `CLAUDE_CONFIG_DIR` override, is recorded as a hint and never changes the ID.
+- The machine ID comes from `/etc/machine-id`, the Windows `MachineGuid` or the macOS `IOPlatformUUID`. Telemetry carries only its hash, in `host.id`.
+- One user can run a connector from more than one config root, each with its own login, such as `~/.codex` and `CODEX_HOME=~/codex-work`. All of them share one `agt-` ID and one guardrail profile, so a root the agent picks never escapes an `agents` assignment.
+- Each other root is listed and logged on its own as a claimed root: `install_hint` in `defenseclaw agent identities`, and `defenseclaw.agent.install.claimed_root` on hook records. Each root has its own session count, last-seen time and sub-agent count.
+- The agent chooses the path, so each `agt-` keeps at most 8 claimed roots. A ninth replaces the one seen longest ago, and `dropped_roots` counts the ones replaced.
+- Sandbox (`openshell-sandbox:`) and trusted-connector roots are never split by a claimed root.
+- DefenseClaw uses only the path of a config root. It never reads what is in the folder, logins included.
 </Accordion>
 <Accordion title="Removed and renamed accounts">
 - Linux and macOS give a removed account's uid to the next new account, so the account name is part of the ID. The new account gets its own agent IDs, and an `agents` assignment of the removed account never applies to it.
