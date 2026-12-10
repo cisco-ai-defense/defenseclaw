@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -20,8 +21,14 @@ func TestWindowsNextStartReclaimsKilledUploadStage(t *testing.T) {
 		if err != nil || prepared.host == nil {
 			os.Exit(3)
 		}
-		if err := os.WriteFile(ready, []byte(prepared.host.dir), 0o600); err != nil {
+		// Publish atomically so the parent cannot observe a freshly created
+		// zero-byte ready file before WriteFile flushes the directory path.
+		tmp := ready + ".tmp"
+		if err := os.WriteFile(tmp, []byte(prepared.host.dir), 0o600); err != nil {
 			os.Exit(4)
+		}
+		if err := os.Rename(tmp, ready); err != nil {
+			os.Exit(5)
 		}
 		for {
 			time.Sleep(time.Hour) // the parent kills this process, bypassing Close
@@ -43,8 +50,10 @@ func TestWindowsNextStartReclaimsKilledUploadStage(t *testing.T) {
 	for time.Now().Before(deadline) {
 		b, err := os.ReadFile(ready)
 		if err == nil {
-			old = string(b)
-			break
+			if dir := strings.TrimSpace(string(b)); dir != "" {
+				old = dir
+				break
+			}
 		}
 		time.Sleep(20 * time.Millisecond)
 	}

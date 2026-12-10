@@ -456,6 +456,40 @@ func TestGAP0523ThirteenAccountWatchRepairsDuringSlowInterval(t *testing.T) {
 // never come).
 const gap0523HangBound = 30 * time.Second
 
+// writeTokenAtomically replaces path via temp-file+rename in the same directory
+// so a concurrent fsnotify watch pass never observes an O_TRUNC 0-byte window
+// or interleaves partial byte ranges with a concurrent repair write.
+func writeTokenAtomically(path string, content string) error {
+	dir := filepath.Dir(path)
+	tmp, err := os.CreateTemp(dir, ".token-tmp-*")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if _, err := tmp.WriteString(content); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpPath, path); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
+}
+
 func testGAP0523ThirteenAccountWatchRepairsDuringSlowPass(t *testing.T, interval bool) {
 	if os.Getuid() == 0 {
 		t.Skip("the watched fixture home needs a non-root owner")
@@ -553,7 +587,7 @@ func testGAP0523ThirteenAccountWatchRepairsDuringSlowPass(t *testing.T, interval
 				result.OK, result.Repaired, result.RestoredElements = true, true, entryElement
 				result.Result = &enterprisehooks.InstallResult{Connector: target.Options.ConnectorName, UserHome: target.Options.UserHome}
 				if account.User == "account12" {
-					if err := os.WriteFile(token, []byte(issued), 0o600); err != nil {
+					if err := writeTokenAtomically(token, issued); err != nil {
 						return response, err
 					}
 				}
@@ -605,7 +639,7 @@ func testGAP0523ThirteenAccountWatchRepairsDuringSlowPass(t *testing.T, interval
 			time.Sleep(time.Millisecond)
 		}
 	}
-	if err := os.WriteFile(token, []byte("overwritten\n"), 0o600); err != nil {
+	if err := writeTokenAtomically(token, "overwritten\n"); err != nil {
 		t.Fatal(err)
 	}
 	select {
