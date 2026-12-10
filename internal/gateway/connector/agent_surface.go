@@ -13,7 +13,7 @@ package connector
 import (
 	"strings"
 
-	"github.com/defenseclaw/defenseclaw/internal/claudedesktop"
+	"github.com/defenseclaw/defenseclaw/internal/connectorsurface"
 )
 
 // An agent reaches DefenseClaw through one of several host surfaces: its
@@ -38,9 +38,9 @@ import (
 
 // Host surfaces.
 const (
-	HostSurfaceCLI       = "cli"
-	HostSurfaceDesktop   = "desktop"
-	HostSurfaceExtension = "extension"
+	HostSurfaceCLI       = connectorsurface.HostSurfaceCLI
+	HostSurfaceDesktop   = connectorsurface.HostSurfaceDesktop
+	HostSurfaceExtension = connectorsurface.HostSurfaceExtension
 )
 
 // Unverified-version policies (enterprise.enrollment.unverified_versions).
@@ -155,123 +155,20 @@ func (r SurfaceResolution) Admitted(policy string) (bool, string) {
 // A caller neither signal names is unclassified ("") and never refused on
 // its surface.
 
-// agentSurfaceMarkers are lower-case, slash-separated path fragments of an
-// agent engine's executable, per connector and surface.
-var agentSurfaceMarkers = map[string]map[string][]string{
-	"claudecode": {
-		HostSurfaceExtension: {"/anthropic.claude-code-", "/jetbrains/"},
-		// The engine Claude Desktop keeps in its data folders
-		// (claude-code/<version>/..., every deployment) is
-		// agentSurfaceDesktopPaths.
-		HostSurfaceDesktop: {"/claude.app/", "/windowsapps/claude_", "/packages/claude_"},
-	},
-	"codex": {
-		HostSurfaceExtension: {"/openai.chatgpt-", "/jetbrains/"},
-		HostSurfaceDesktop:   {"/codex.app/", "/windowsapps/openai.codex_", "/opt/chatgpt/", "/chatgpt.app/"},
-	},
-	"antigravity": {
-		HostSurfaceDesktop: {"/antigravity.app/", "/usr/share/antigravity/", "/opt/antigravity/", "/programs/antigravity/"},
-	},
-	"cursor": {
-		HostSurfaceDesktop: {"/cursor.app/", "/usr/share/cursor/", "/opt/cursor/", "/programs/cursor/"},
-	},
-}
-
-// agentSurfaceDesktopPaths recognize a desktop app's engine by a path rule
-// that a fixed fragment cannot express, per connector.
-var agentSurfaceDesktopPaths = map[string]func(string) bool{
-	"claudecode": claudedesktop.EngineBuildPath,
-}
-
 // ClaudeDesktopEngineCaseSH is the case pattern the per-user Claude Code
-// shell hook (claude-code-hook.sh, defenseclaw_cowork_engine) matches the
-// lower-cased executable of an ancestor against, so the shell names the same
-// Claude Desktop engines as the native runner (ClassifyAgentSurface): the
-// claudecode desktop markers of agentSurfaceMarkers, and an engine folder
-// (<name>/claude-code/...) under every data folder name of the
-// claudedesktop table (roots.json). It is rendered from those tables, so a
-// new data folder needs no shell change (GAP-0029: a hand-written pattern
-// missed Linux ~/.config/Claude-3p). A "*" in a folder name (an MSIX id)
-// also matches "/" in a shell pattern, so the shell can tag a path the
-// native runner does not; the tag is attribution, never a policy input.
-func (templateData) ClaudeDesktopEngineCaseSH() string { return claudeDesktopEngineCaseSH }
-
-var claudeDesktopEngineCaseSH = func() string {
-	var alternatives []string
-	for _, marker := range agentSurfaceMarkers["claudecode"][HostSurfaceDesktop] {
-		alternatives = append(alternatives, "*"+marker+"*")
-	}
-	for _, name := range claudedesktop.EngineFolderNames() {
-		alternatives = append(alternatives, "*/"+name+"/"+claudedesktop.EngineFolder+"/*")
-	}
-	for _, alternative := range alternatives {
-		// Rendered unquoted into the hook: only characters that are literal
-		// in a shell pattern, plus "*".
-		if strings.Trim(alternative, "abcdefghijklmnopqrstuvwxyz0123456789._-/*") != "" {
-			panic("connector: Claude Desktop engine pattern " + alternative + " is not shell-safe")
-		}
-	}
-	return strings.Join(alternatives, "|")
-}()
-
-// agentSurfaceCLINames are engine executables that are always the CLI
-// surface, even where a desktop app's bundle carries them.
-var agentSurfaceCLINames = map[string]map[string]bool{
-	"antigravity": {"agy": true, "agy.exe": true},
-	"cursor":      {"cursor-agent": true, "cursor-agent.exe": true},
+// shell hook matches the lower-cased executable of an ancestor against.
+func (templateData) ClaudeDesktopEngineCaseSH() string {
+	return connectorsurface.ClaudeDesktopEngineCaseSH()
 }
 
-// agentSurfaceVariables maps a vendor surface variable's value (lower
-// case) to a surface, per connector.
-var agentSurfaceVariables = map[string]struct {
-	name   string
-	values map[string]string
-}{
-	"claudecode": {"CLAUDE_CODE_ENTRYPOINT", map[string]string{
-		"cli": HostSurfaceCLI, "claude-vscode": HostSurfaceExtension, "claude-desktop": HostSurfaceDesktop,
-	}},
-	"codex": {"CODEX_INTERNAL_ORIGINATOR_OVERRIDE", map[string]string{
-		"codex_cli_rs": HostSurfaceCLI, "codex_vscode": HostSurfaceExtension, "codex desktop": HostSurfaceDesktop,
-		"codex_desktop": HostSurfaceDesktop,
-	}},
-}
-
-// ClassifyAgentSurface names the surface (HostSurfaceCLI, ...Desktop or
-// ...Extension) of a hook call of connectorName whose agent engine runs
-// executable with the environment getenv reads, or "" when neither names
-// one.
+// ClassifyAgentSurface delegates to connectorsurface.ClassifyAgentSurface.
 func ClassifyAgentSurface(connectorName, executable string, getenv func(string) string) string {
-	name := normalizeConnectorName(connectorName)
-	if path := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(executable), `\`, "/")); path != "" {
-		if agentSurfaceCLINames[name][path[strings.LastIndex(path, "/")+1:]] {
-			return HostSurfaceCLI
-		}
-		for _, surface := range []string{HostSurfaceExtension, HostSurfaceDesktop} {
-			for _, marker := range agentSurfaceMarkers[name][surface] {
-				if strings.Contains(path, marker) {
-					return surface
-				}
-			}
-		}
-		if match := agentSurfaceDesktopPaths[name]; match != nil && match(path) {
-			return HostSurfaceDesktop
-		}
-	}
-	if variable, ok := agentSurfaceVariables[name]; ok && getenv != nil {
-		if surface, ok := variable.values[strings.ToLower(strings.TrimSpace(getenv(variable.name)))]; ok {
-			return surface
-		}
-	}
-	return ""
+	return connectorsurface.ClassifyAgentSurface(connectorName, executable, getenv)
 }
 
-// ValidHostSurface returns surface when it names a host surface, else "".
+// ValidHostSurface delegates to connectorsurface.ValidHostSurface.
 func ValidHostSurface(surface string) string {
-	switch surface = strings.ToLower(strings.TrimSpace(surface)); surface {
-	case HostSurfaceCLI, HostSurfaceDesktop, HostSurfaceExtension:
-		return surface
-	}
-	return ""
+	return connectorsurface.ValidHostSurface(surface)
 }
 
 // SurfaceRefused reports whether a hook call of connectorName from surface

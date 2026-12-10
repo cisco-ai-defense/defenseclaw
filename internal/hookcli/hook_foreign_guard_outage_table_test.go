@@ -22,8 +22,8 @@ import (
 	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
+	"github.com/defenseclaw/defenseclaw/internal/connectorsurface"
 	"github.com/defenseclaw/defenseclaw/internal/enterprisepolicy"
-	"github.com/defenseclaw/defenseclaw/internal/gateway/connector"
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector/hookexec"
 )
 
@@ -175,7 +175,7 @@ func TestOutageTableManagedOpenMatchesAFullManagedCall(t *testing.T) {
 			}
 			summary := enterprisepolicy.BuildPublicPolicy(enterprisepolicy.Options{GOOS: goos, HookBinary: foreignGuardHookBinary, Policies: policies}, ids)
 			for _, row := range rows {
-				if connector.IsProxyConnector(row.ID) {
+				if connectorsurface.IsProxyConnector(row.ID) {
 					continue // no hooks: a proxy connector's requests are blocked while the gateway is down
 				}
 				t.Run(goos+"/"+variant.name+"/"+row.ID, func(t *testing.T) {

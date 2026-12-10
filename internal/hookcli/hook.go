@@ -35,8 +35,8 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/cliusage"
 	"github.com/defenseclaw/defenseclaw/internal/config"
+	"github.com/defenseclaw/defenseclaw/internal/connectorsurface"
 	"github.com/defenseclaw/defenseclaw/internal/envvars"
-	gwconnector "github.com/defenseclaw/defenseclaw/internal/gateway/connector"
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector/hookexec"
 	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
 	"github.com/defenseclaw/defenseclaw/internal/pathidentity"
@@ -747,12 +747,12 @@ func ReadHookSidecar(path string) map[string]string {
 	err := safefile.RetryOptionalRead(func() error {
 		data = nil
 		// A link, another file type or a file past the writers' bound
-		// (gwconnector.HookSidecarMaxBytes) supplies no address.
+		// (connectorsurface.HookSidecarMaxBytes) supplies no address.
 		info, err := pathidentity.LstatPinned(path)
 		if err != nil {
 			return err
 		}
-		if !info.Mode().IsRegular() || info.Size() > gwconnector.HookSidecarMaxBytes {
+		if !info.Mode().IsRegular() || info.Size() > connectorsurface.HookSidecarMaxBytes {
 			data = nil
 			return nil
 		}
@@ -768,7 +768,7 @@ func ReadHookSidecar(path string) map[string]string {
 		if !os.SameFile(info, opened) {
 			return safefile.ErrReadIdentityChanged
 		}
-		data, err = io.ReadAll(io.LimitReader(file, gwconnector.HookSidecarMaxBytes+1))
+		data, err = io.ReadAll(io.LimitReader(file, connectorsurface.HookSidecarMaxBytes+1))
 		if err != nil {
 			return err
 		}
@@ -785,7 +785,7 @@ func ReadHookSidecar(path string) map[string]string {
 		}
 		return nil
 	})
-	if err != nil || len(data) > gwconnector.HookSidecarMaxBytes {
+	if err != nil || len(data) > connectorsurface.HookSidecarMaxBytes {
 		return out
 	}
 	var current struct {

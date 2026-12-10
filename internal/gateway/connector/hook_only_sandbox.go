@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"path"
+	"sync"
 )
 
 // hookOnlySandboxRenderer renders the OpenShell overlay artifacts of one
@@ -30,7 +31,25 @@ type hookOnlySandboxRenderer func(c *hookOnlyConnector, rt resolvedSandboxTarget
 
 // hookOnlySandboxRenderers holds the hook-only connectors that have an
 // OpenShell sandbox variant. Each registers from its own <name>_sandbox.go.
-var hookOnlySandboxRenderers = map[string]hookOnlySandboxRenderer{}
+var (
+	hookOnlySandboxRenderersOnce sync.Once
+	hookOnlySandboxRenderers     = map[string]hookOnlySandboxRenderer{}
+)
+
+// ensureHookOnlySandboxRenderers populates hookOnlySandboxRenderers lazily so
+// binaries such as defenseclaw-hook that never render OpenShell sandbox
+// overlays do not retain the sandbox renderers or embedded hookFS at link time.
+func ensureHookOnlySandboxRenderers() {
+	hookOnlySandboxRenderersOnce.Do(func() {
+		registerHookOnlySandboxRenderer("amp", renderAmpSandboxArtifacts)
+		registerHookOnlySandboxRenderer("antigravity", renderAntigravitySandboxArtifacts)
+		registerHookOnlySandboxRenderer("copilot", renderCopilotSandboxArtifacts)
+		registerHookOnlySandboxRenderer("cursor", renderCursorSandboxArtifacts)
+		registerHookOnlySandboxRenderer("devin", renderDevinSandboxArtifacts)
+		registerHookOnlySandboxRenderer("hermes", renderHermesSandboxArtifacts)
+		registerHookOnlySandboxRenderer("opencode", renderOpenCodeSandboxArtifacts)
+	})
+}
 
 func registerHookOnlySandboxRenderer(name string, render hookOnlySandboxRenderer) {
 	if _, dup := hookOnlySandboxRenderers[name]; dup {
@@ -42,6 +61,7 @@ func registerHookOnlySandboxRenderer(name string, render hookOnlySandboxRenderer
 // SandboxArtifacts renders the connector's OpenShell overlay artifacts, or
 // refuses a hook-only connector that has no reviewed sandbox variant.
 func (c *hookOnlyConnector) SandboxArtifacts(target SandboxRenderTarget) (SandboxArtifacts, error) {
+	ensureHookOnlySandboxRenderers()
 	render, ok := hookOnlySandboxRenderers[c.name]
 	if !ok {
 		return SandboxArtifacts{}, fmt.Errorf("connector %s has no OpenShell sandbox variant", c.name)
@@ -69,6 +89,7 @@ type sandboxArtifactsGate interface {
 }
 
 func (c *hookOnlyConnector) sandboxArtifactsSupported() bool {
+	ensureHookOnlySandboxRenderers()
 	_, ok := hookOnlySandboxRenderers[c.name]
 	return ok
 }

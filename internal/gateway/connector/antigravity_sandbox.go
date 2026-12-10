@@ -75,10 +75,6 @@ func renderAntigravitySandboxOnboarding() ([]byte, error) {
 	return body, nil
 }
 
-func init() {
-	registerHookOnlySandboxRenderer("antigravity", renderAntigravitySandboxArtifacts)
-}
-
 func renderAntigravitySandboxArtifacts(c *hookOnlyConnector, rt resolvedSandboxTarget) (SandboxArtifacts, error) {
 	hookFiles, err := renderSandboxHookFiles(c.name, rt)
 	if err != nil {

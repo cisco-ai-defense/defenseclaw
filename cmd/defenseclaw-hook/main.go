@@ -41,7 +41,7 @@ import (
 	_ "github.com/defenseclaw/defenseclaw/cmd/internal/hookpriority"
 	// Its init keeps the collector off until main starts (GAP-0050).
 	"github.com/defenseclaw/defenseclaw/cmd/internal/initgc"
-	"github.com/defenseclaw/defenseclaw/internal/gateway/connector"
+	"github.com/defenseclaw/defenseclaw/internal/connectorsurface"
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector/hookexec"
 	"github.com/defenseclaw/defenseclaw/internal/hookcli"
 	"github.com/defenseclaw/defenseclaw/internal/hookguard"
@@ -110,13 +110,13 @@ func main() {
 		// Claude Code builds before exec-form args invoke the Unix managed
 		// command without its configured arguments. Route their event through
 		// the same managed hook command used by newer builds.
-		if runtime.GOOS != "windows" && len(os.Args) == 1 && connector.StdinIsPiped(os.Stdin) {
+		if runtime.GOOS != "windows" && len(os.Args) == 1 && connectorsurface.StdinIsPiped(os.Stdin) {
 			payload, err := io.ReadAll(io.LimitReader(os.Stdin, hookexec.DefaultMaxBody+1))
 			if err == nil {
 				if int64(len(payload)) > hookexec.DefaultMaxBody {
 					// Cursor imports can carry larger tool inputs. Check the full
 					// event as a stream without enlarging the managed hook body.
-					if connector.IsCursorHookEvent(io.MultiReader(bytes.NewReader(payload), os.Stdin)) {
+					if connectorsurface.IsCursorHookEvent(io.MultiReader(bytes.NewReader(payload), os.Stdin)) {
 						os.Exit(0)
 					}
 				} else {
@@ -150,7 +150,7 @@ const (
 )
 
 func classifyNoArgHook(payload []byte) noArgHookKind {
-	if connector.IsCursorHookEvent(bytes.NewReader(payload)) {
+	if connectorsurface.IsCursorHookEvent(bytes.NewReader(payload)) {
 		return noArgCursor
 	}
 	var event struct {
@@ -188,7 +188,7 @@ func replayHookInput(payload []byte) (*os.File, error) {
 // a subcommand is refused with exit 2 unless it is a Unix Claude Code event,
 // which main routes through the managed hook command before this function.
 func nonHookInvocationExit(args []string, stdin *os.File, stderr io.Writer) int {
-	if len(args) == 0 && connector.StdinIsPiped(stdin) && connector.IsCursorHookEvent(stdin) {
+	if len(args) == 0 && connectorsurface.StdinIsPiped(stdin) && connectorsurface.IsCursorHookEvent(stdin) {
 		return 0
 	}
 	fmt.Fprintln(stderr, "defenseclaw-hook: expected hook, hook-post or notify subcommand")

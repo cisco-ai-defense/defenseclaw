@@ -106,6 +106,6 @@ func TestSlimHookRegistersTheConfigLoadChecks(t *testing.T) {
 		t.Error("config.SandboxMachinePolicyRoute is not registered: internal/enterprisepolicy is not linked")
 	}
 	if !config.CustomRulePackValidatorRegistered() {
-		t.Error("the custom rule pack validator is not registered: internal/guardrail is not linked")
+		t.Error("the custom rule pack validator is not registered: neither internal/rulepackcheck nor internal/guardrail is linked")
 	}
 }
