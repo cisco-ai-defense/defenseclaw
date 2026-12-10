@@ -20,6 +20,9 @@ import (
 // generic shell or file tool carries Windows-shaped paths or PowerShell
 // cmdlet syntax without an explicit DialectHint or Windows CWD/ActiveHome.
 func v2ApplyWindowsHints(req V2EvalRequest, windows bool, dialect effects.Dialect) (bool, effects.Dialect) {
+	if dialect == effects.DialectNone && !windows && trustedPowerShellExecutionTool(req.Tool) {
+		return true, effects.DialectPowerShell
+	}
 	if dialect == effects.DialectNone && !windows {
 		if cmd := v2ShellCommandString(req); cmd != "" && v2LooksNativePowerShellCommand(cmd) {
 			return true, effects.DialectPowerShell

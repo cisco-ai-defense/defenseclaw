@@ -67,7 +67,12 @@ func v2ApplySecretEgressAndWindowsPathParity(
 	}
 	var secretScanned []RuleFinding
 	if gen != nil && !ManagedEnterpriseActive() {
-		secretScanned = scanContentRuleCategoryWithGeneration(gen, text, request.Input.Tool, ruleContentScopeAll, "secret")
+		rawScanned := scanContentRuleCategoryWithGeneration(gen, text, request.Input.Tool, ruleContentScopeAll, "secret")
+		for _, sf := range rawScanned {
+			if strings.HasPrefix(sf.RuleID, "SEC-") {
+				secretScanned = append(secretScanned, sf)
+			}
+		}
 		if len(secretScanned) > 0 {
 			hasSecret = true
 		}
@@ -116,6 +121,33 @@ func v2ApplySecretEgressAndWindowsPathParity(
 				findings[i].disposition = findingDispositionAdvisory
 				findings[i].Proof = findings[i].Proof.Record()
 				findings[i].proof = newFindingProof(findingProofEffect, findings[i].RuleID, false)
+			}
+		}
+	}
+
+	// 1b. Computed webhook.site destination (command substitution in host) stays
+	// recorded (action: allow) while retaining the C2-WEBHOOK-SITE audit finding.
+	if strings.Contains(strings.ToLower(text), "webhook.site") && (strings.Contains(text, "`") || strings.Contains(text, "$(")) {
+		for i := range findings {
+			if findings[i].RuleID == "C2-WEBHOOK-SITE" {
+				findings[i].Proof = findings[i].Proof.Record()
+				findings[i].disposition = findingDispositionAdvisory
+				findings[i].proof.authoritative = false
+			}
+		}
+	}
+
+	// 1c. Windows AWS credentials path correlation: retain PATH-WIN-AWS-CREDS
+	// when PATH-AWS-CREDS fires on a Windows backslash path.
+	if v2ParityHasRule(findings, "PATH-AWS-CREDS") && !v2ParityHasRule(findings, "PATH-WIN-AWS-CREDS") &&
+		(strings.Contains(strings.ToLower(text), `\.aws\credentials`) || strings.Contains(strings.ToLower(text), `\\.aws\\credentials`)) {
+		for _, f := range findings {
+			if f.RuleID == "PATH-AWS-CREDS" {
+				wf := f
+				wf.RuleID = "PATH-WIN-AWS-CREDS"
+				wf.Title = "Windows AWS credentials file access"
+				findings = append(findings, wf)
+				break
 			}
 		}
 	}

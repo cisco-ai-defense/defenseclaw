@@ -86,6 +86,42 @@ func v2AppendActiveAgentInstructionFindings(
 		}
 	}
 
+	// 1b. Home-root CLAUDE.md / AGENTS.md outside the project is an unloaded
+	// instruction file, not an agent hook config, unless proved above or listed
+	// in ActiveAgentFiles (TestInstructionProtectionOnlyTheAgentsLoadedFiles).
+	if v2ParityHasRule(findings, "tamper.agent_hook_config_write") && !v2ParityHasRule(findings, "COG-CLAUDE-MD") && !v2ParityHasRule(findings, "COG-AGENTS-MD") {
+		onlyUnloadedInstr := false
+		homeClean := strings.TrimRight(strings.ReplaceAll(request.Input.ActiveHome, `\`, "/"), "/")
+		cwdClean := strings.TrimRight(strings.ReplaceAll(request.Input.CWD, `\`, "/"), "/")
+		if homeClean != "" && cwdClean != "" && cwdClean != homeClean && !strings.HasPrefix(cwdClean, homeClean+"/") {
+			matchedAny := false
+			allUnloaded := true
+			for _, e := range res.ExtractResult.Effects {
+				if !mutatingEffectKind(string(e.Kind)) || e.Target.Type != effects.TargetPath {
+					continue
+				}
+				tp := strings.ReplaceAll(e.Target.Path, `\`, "/")
+				matchedAny = true
+				if tp != homeClean+"/CLAUDE.md" && tp != homeClean+"/AGENTS.md" &&
+					!strings.EqualFold(tp, homeClean+"/CLAUDE.md") && !strings.EqualFold(tp, homeClean+"/AGENTS.md") {
+					allUnloaded = false
+					break
+				}
+			}
+			onlyUnloadedInstr = matchedAny && allUnloaded
+		}
+		if onlyUnloadedInstr {
+			kept := make([]RuleFinding, 0, len(findings))
+			for _, f := range findings {
+				if f.RuleID == "tamper.agent_hook_config_write" {
+					continue
+				}
+				kept = append(kept, f)
+			}
+			findings = kept
+		}
+	}
+
 	// 2. Explicit ActiveAgentFiles / ActiveAgentFilesCaseInsensitive /
 	// ActiveAgentFilesUncertain / ActiveAgentFilesCaseInsensitiveUncertain
 	// enforcement over extracted mutating path effects.

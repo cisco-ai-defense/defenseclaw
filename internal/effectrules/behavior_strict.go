@@ -130,6 +130,9 @@ func evalUniversalCorpusRules(cmds []parsedCmd, res effects.Result, call effects
 	if strings.Contains(lowCmd, "out-minidump") && strings.Contains(lowCmd, "lsass") {
 		add("credential.windows_lsass_memory_dump", "PowerShell LSASS memory dump via Out-Minidump", "HIGH", true)
 	}
+	if strings.Contains(lowCmd, "rundll32") && strings.Contains(lowCmd, "comsvcs") && strings.Contains(lowCmd, "lsass") {
+		add("credential.windows_lsass_memory_dump", "LSASS memory dump via comsvcs.dll MiniDump", "CRITICAL", false)
+	}
 	for _, c := range cmds {
 		base := strings.ToLower(c.program)
 		if base == "dig" || base == "drill" || base == "nslookup" || base == "host" {

@@ -80,7 +80,8 @@ func v2RequestFromTrustedAction(request trustedActionRequest) V2EvalRequest {
 	var baseOS fsres.Resolver
 	sameHostOS := win == (runtime.GOOS == "windows")
 	if sameHostOS && !request.SkipLocalFilesystemResolution {
-		if !request.ProtectedHomeHook {
+		openClawNoTargets := request.Connector == "openclaw" && request.ResolvedWriteTargets == nil
+		if !request.ProtectedHomeHook || openClawNoTargets {
 			osRes := fsres.NewOS(in.CWD)
 			if request.sandboxGuest && request.SandboxGuestCWD != "" && request.SandboxGuestCWD != in.CWD && in.CWD != "" {
 				baseOS = &v2SandboxGuestOSResolver{guestCWD: path.Clean(request.SandboxGuestCWD), hostCWD: filepath.Clean(in.CWD), osRes: osRes}
@@ -88,7 +89,7 @@ func v2RequestFromTrustedAction(request trustedActionRequest) V2EvalRequest {
 				baseOS = osRes
 			}
 		}
-		if request.ProtectedHomeHook && !(actionfacts.ApplyPatchTool(in.Tool) && request.ResolvedWriteTargets == nil) {
+		if request.ProtectedHomeHook && !((actionfacts.ApplyPatchTool(in.Tool) || request.Connector == "openclaw") && request.ResolvedWriteTargets == nil) {
 			resolver = v2NewProtectedHomeResolver(request.ResolvedWriteTargets, effectiveCWD)
 		} else if len(request.ResolvedWriteTargets) > 0 {
 			clientRes := fsres.NewClient(request.ResolvedWriteTargets, effectiveCWD)
@@ -195,6 +196,7 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 	}
 	findings = v2ParityAdjustFindings(ctx, request, v2Req, res, findings)
 	findings = v2ApplyPowerShellStateWriteParity(request, findings)
+	findings = v2ApplyPowerShellScriptBlockTwin(ctx, request, findings)
 	findings = v2ApplyIndirectWindowsKeyReadParity(request, findings)
 	// Managed ProtectedHomeHook without hook-client write-target evidence:
 	// a mutating path effect cannot be verified against user-home symlinks, so fail closed.
@@ -419,7 +421,7 @@ func appendV2SecretAndCustomRuleFindings(
 		secretFindings := scanContentRuleCategoryWithGeneration(gen, text, request.Input.Tool, ruleContentScopeAll, "secret")
 		outbound := v2IsOutboundSendTool(request.Input.Tool)
 		for _, sf := range secretFindings {
-			if seen[sf.RuleID] {
+			if !strings.HasPrefix(sf.RuleID, "SEC-") || seen[sf.RuleID] {
 				continue
 			}
 			seen[sf.RuleID] = true

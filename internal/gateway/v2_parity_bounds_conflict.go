@@ -156,7 +156,10 @@ func v2DispatchWithParity(
 		return v2WithPowerShellCapPieces(parent, request, trustedActionLimitFindings(request.EnforcementCapable))
 	}
 	if request.EnforcementCapable && shellReason == "shell-parse-bound" {
-		if !trustedCallReadsSyntaxTail(request) {
+		wrappedWinHeredoc := (request.windowsDialectReadings || request.windowsShellDialect || windowsShapedPath(request.Input.CWD)) &&
+			strings.Contains(request.LegacyText, "<<") &&
+			(strings.Contains(request.LegacyText, "; Write-Output ") || strings.Contains(request.LegacyText, "; echo "))
+		if !trustedCallReadsSyntaxTail(request) && !wrappedWinHeredoc {
 			return v2WithPowerShellCapPieces(parent, request, trustedActionLimitFindings(true))
 		}
 		defer func() { findings = withTrustedActionLimitFinding(findings, true) }()

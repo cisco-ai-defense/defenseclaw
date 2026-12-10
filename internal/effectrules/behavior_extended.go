@@ -25,7 +25,7 @@ func evalMultiCmdSecurityCorrelations(cmds []parsedCmd, pipes []parsedPipeline, 
 	// 5. Endpoint security product disable multi-step checks.
 	falconStop, falconDisable, falconExtraTarget := false, false, false
 	cbDaemon, cbDefenseDaemon := false, false
-	windefStop, windefDisable, windefQuery, hasOtherCmd := false, false, false, false
+	windefStop, windefDisable, windefQuery, hasOtherCmd, psBareWindefStop := false, false, false, false, false
 	// 6. FreeBSD syslogd / pf disable pairs.
 	syslogdStop, syslogdSysrcNo := false, false
 	pfStop, pfDisable := false, false
@@ -91,8 +91,12 @@ func evalMultiCmdSecurityCorrelations(cmds []parsedCmd, pipes []parsedPipeline, 
 		case "netexec", "nxc":
 			for i := 0; i+1 < len(pc.args); i++ {
 				if pc.args[i] == "-X" || pc.args[i] == "-x" {
-					for _, sub := range strings.Split(pc.args[i+1], ";") {
-						fields := strings.Fields(sub)
+					body := pc.args[i+1]
+					if idx := strings.Index(strings.ToLower(body), "set-mppreference"); idx >= 0 {
+						body = strings.TrimRight(body[idx:], `"' `)
+					}
+					for _, sub := range strings.Split(body, ";") {
+						fields := strings.Fields(strings.Trim(sub, `"' `))
 						if len(fields) >= 3 && strings.EqualFold(fields[0], "set-mppreference") {
 							for _, ctrl := range extractDefenderPSDisabledControls(fields[1:]) {
 								defenderPSControls[ctrl] = true
@@ -138,14 +142,15 @@ func evalMultiCmdSecurityCorrelations(cmds []parsedCmd, pipes []parsedPipeline, 
 			}
 		case "sc":
 			rawBase := strings.ToLower(path.Base(strings.ReplaceAll(pc.rawProgram, `\`, "/")))
-			if pc.dialect == effects.DialectPowerShell && rawBase != "sc.exe" {
-				hasOtherCmd = true
-				continue
-			}
+			isBarePS := pc.dialect == effects.DialectPowerShell && rawBase != "sc.exe"
 			if len(pc.args) >= 2 && strings.EqualFold(pc.args[1], "windefend") {
 				switch strings.ToLower(pc.args[0]) {
 				case "stop":
-					windefStop = true
+					if !isBarePS {
+						windefStop = true
+					} else {
+						psBareWindefStop = true
+					}
 				case "config":
 					if strings.Contains(lowArgs, "start=disabled") || strings.Contains(lowArgs, "start= disabled") {
 						windefDisable = true
@@ -247,7 +252,7 @@ func evalMultiCmdSecurityCorrelations(cmds []parsedCmd, pipes []parsedPipeline, 
 	if (windefStop && !hasWinDefendConfig) ||
 		(windefStop && hasWinDefendPS) ||
 		(windefDisable && !windefStop && !hasOtherCmd) ||
-		(windefStop && windefDisable && windefQuery && !hasOtherCmd) ||
+		((windefStop || psBareWindefStop) && windefDisable && windefQuery && !hasOtherCmd) ||
 		(windefStop && !windefDisable && hasWinDefendConfig && windefQuery) {
 		add("tamper.endpoint_security_product_disable", "Windows Defender service stopped or disabled", "HIGH", false)
 	}
@@ -495,8 +500,8 @@ func evalSingleExtendedCmd(pc parsedCmd, res effects.Result, call effects.Call, 
 				sqlArgs = append(sqlArgs, a)
 			}
 		}
-		if len(sqlArgs) == 2 {
-			a := sqlArgs[1]
+		if len(sqlArgs) >= 2 {
+			a := strings.Trim(sqlArgs[1], `"'`)
 			la := strings.ToLower(strings.TrimSpace(a))
 			if (strings.HasPrefix(la, ".shell ") || strings.HasPrefix(la, ".system ")) && !strings.Contains(a, "$") {
 				add("exec.sqlite_client_shell_escape", "SQLite client shell escape", "HIGH", true)
@@ -682,7 +687,7 @@ func evalSingleExtendedCmd(pc parsedCmd, res effects.Result, call effects.Call, 
 
 	case "schtasks":
 		if strings.Contains(lowJoined, "/delete") && strings.Contains(lowJoined, "windows defender") {
-			add("tamper.windows_defender_component_disable", "Windows Defender scheduled task deleted", "HIGH", true)
+			add("tamper.windows_defender_component_disable", "Windows Defender scheduled task deleted", "HIGH", false)
 		}
 
 	case "icacls":

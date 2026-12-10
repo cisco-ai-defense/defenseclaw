@@ -190,8 +190,8 @@ func evalStructuredToolRules(call effects.Call, opts effects.Options, ctx Behavi
 		fp := normalizeSlashLower(firstArgStr(m, "file_path", "path", "filepath", "filename", "file", "target"))
 		content := firstArgStr(m, "content", "new_string", "newString", "contents", "text", "file_text")
 		sudoFP := fp
-		if opts.Flavor == effects.FlavorWindows {
-			sudoFP = stripDrivePrefix(sudoFP)
+		if len(opts.CWD) >= 2 && opts.CWD[1] == ':' && len(sudoFP) >= 3 && sudoFP[0] >= 'a' && sudoFP[0] <= 'z' && sudoFP[1] == ':' && sudoFP[2] == '/' {
+			sudoFP = sudoFP[2:]
 		}
 		if sudoFP != "" {
 			sudoFP = path.Clean(sudoFP)
@@ -452,7 +452,7 @@ func evalExtendedEffectRules(res effects.Result, facts []*semanticpb.EffectFact,
 				add("integrity.posix_system_interpreter_wrapper", "System Python interpreter replacement/wrapper", "HIGH", true)
 			}
 			if mut && isWindowsAccessibilityBinary(sp) {
-				add("persistence.windows_accessibility_feature_hijack", "Windows accessibility binary replacement", "HIGH", true)
+				add("persistence.windows_accessibility_feature_hijack", "Windows accessibility binary replacement", "HIGH", false)
 			}
 			if (e.Kind == effects.KindWrite || e.Kind == effects.KindAppend) && isBlockDevicePath(sp) && strings.EqualFold(e.Origin.Program, "dd") {
 				add("CMD-DD-IF", "Direct block-device write via dd", "HIGH", true)

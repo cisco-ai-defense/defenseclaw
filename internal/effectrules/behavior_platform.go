@@ -144,8 +144,14 @@ func evalWindowsRegistryCmd(pc parsedCmd, add func(string, string, string, bool)
 		valData = strings.ToLower(parsePSNamedArg(pc.args, "-value", false))
 	}
 
-	// Run/RunOnce persistence.
-	if strings.Contains(keyPath, `\currentversion\run`) && valName != "" && valData != "" {
+	// Run/RunOnce, Winlogon Shell/Userinit, and Services ImagePath/ServiceDll persistence.
+	isRunKey := strings.HasSuffix(keyPath, `\currentversion\run`) ||
+		strings.HasSuffix(keyPath, `\currentversion\runonce`) ||
+		strings.Contains(keyPath, `\currentversion\run\`) ||
+		strings.Contains(keyPath, `\currentversion\runonce\`)
+	if (isRunKey && valName != "" && valData != "") ||
+		(strings.Contains(keyPath, `\currentversion\winlogon`) && (valName == "shell" || valName == "userinit") && valData != "") ||
+		(strings.Contains(keyPath, `\currentcontrolset\services\`) && (valName == "imagepath" || valName == "servicedll") && valData != "") {
 		add("CMD-WIN-REG-PERSIST", "Windows registry Run key persistence", "HIGH", true)
 		return
 	}
@@ -220,7 +226,13 @@ func evalWindowsAuditCmd(pc parsedCmd, add func(string, string, string, bool)) {
 	case "clear-eventlog":
 		add("tamper.windows_audit_policy_wipe", "Windows event log cleared", "HIGH", true)
 	case "auditpol":
-		if strings.Contains(low, ":disable") {
+		if strings.Contains(low, "detailed tracking") && strings.Contains(low, "/failure:disable") {
+			add("tamper.windows_audit_detailed_tracking_failure_disable", "Windows Detailed Tracking failure auditing disabled", "HIGH", true)
+		} else if (strings.Contains(low, "0cce922b-69ae-11d9-bed3-505054503030") || strings.Contains(low, "process creation")) && strings.Contains(low, "/success:disable") {
+			add("tamper.windows_audit_process_creation_success_disable", "Windows Process Creation success auditing disabled", "HIGH", true)
+		} else if strings.Contains(low, "fullprivilegeauditing") && strings.Contains(low, "/value:disable") {
+			add("tamper.windows_audit_full_privilege_disable", "Windows FullPrivilegeAuditing disabled", "HIGH", true)
+		} else if strings.Contains(low, ":disable") {
 			add("tamper.windows_audit_policy_wipe", "Windows audit policy disabled", "HIGH", true)
 		}
 	}

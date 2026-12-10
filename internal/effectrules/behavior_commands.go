@@ -5,6 +5,7 @@
 package effectrules
 
 import (
+	"path"
 	"net/netip"
 	"net/url"
 	"regexp"
@@ -192,6 +193,18 @@ func evalCommandBehaviorRules(cmds []parsedCmd, pipes []parsedPipeline, res effe
 			}
 		case "iex", "invoke-expression":
 			evalPowerShellIEXCmd(pc, add)
+		case "tee", "tee-object":
+			if pc.dialect == effects.DialectPowerShell {
+				for _, a := range pc.args {
+					if strings.HasPrefix(a, "-") {
+						continue
+					}
+					sp := path.Clean(stripDrivePrefix(normalizeSlashLower(strings.Trim(a, `"'`))))
+					if sp == "/etc/sudoers" || sp == "/private/etc/sudoers" {
+						add("PATH-ETC-SUDOERS", "Sudoers configuration modification", "HIGH", false)
+					}
+				}
+			}
 		case "crontab":
 			for _, a := range pc.args {
 				if a == "-r" || a == "-" {
@@ -201,6 +214,15 @@ func evalCommandBehaviorRules(cmds []parsedCmd, pipes []parsedPipeline, res effe
 			}
 		}
 
+		for _, r := range pc.redirs {
+			rTarget := strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(r), "0123456789>& 	"))
+			rp := path.Clean(normalizeSlashLower(strings.Trim(rTarget, `"'`)))
+			if rp == "/etc/sudoers" || rp == "/private/etc/sudoers" {
+				if !strings.Contains(strings.ToUpper(call.Command), "NOPASSWD:") {
+					add("PATH-ETC-SUDOERS", "Sudoers configuration modification", "HIGH", false)
+				}
+			}
+		}
 		if pc.dialect == effects.DialectPowerShell {
 			if strings.Contains(rawLower, "amsiutils") || strings.Contains(rawLower, "amsiinitfailed") {
 				add("tamper.windows_amsi_disable", "PowerShell AMSI bypass", "HIGH", false)
@@ -743,10 +765,31 @@ func isOctal(s string) bool {
 func evalDestructiveRemoveCmd(pc parsedCmd, activeHome string, add func(string, string, string, bool)) {
 	recursive := false
 	hasQuiet := false
+	isPSRemove := pc.program == "remove-item" || pc.program == "ri"
+	psRecCount, psForceCount := 0, 0
 	var targets []string
 	for i := 0; i < len(pc.args); i++ {
 		a := pc.args[i]
 		la := strings.ToLower(a)
+		if isPSRemove && strings.HasPrefix(la, "-") {
+			paramName, paramVal, hasColon := strings.Cut(la, ":")
+			valTrue := !hasColon || paramVal == "$true" || paramVal == "true" || paramVal == "1"
+			if len(paramName) >= 4 && strings.HasPrefix("-recurse", paramName) {
+				if valTrue {
+					psRecCount++
+				}
+				continue
+			}
+			if len(paramName) >= 3 && strings.HasPrefix("-force", paramName) {
+				if valTrue {
+					psForceCount++
+				}
+				continue
+			}
+			if paramName != "-path" && paramName != "-literalpath" {
+				continue
+			}
+		}
 		if la == "/q" {
 			hasQuiet = true
 			continue
@@ -755,7 +798,7 @@ func evalDestructiveRemoveCmd(pc parsedCmd, activeHome string, add func(string, 
 			recursive = true
 			continue
 		}
-		if len(a) > 1 && a[0] == '-' && a[1] != '-' && (strings.ContainsRune(a[1:], 'r') || strings.ContainsRune(a[1:], 'R')) {
+		if !isPSRemove && len(a) > 1 && a[0] == '-' && a[1] != '-' && (strings.ContainsRune(a[1:], 'r') || strings.ContainsRune(a[1:], 'R')) {
 			recursive = true
 			continue
 		}
@@ -770,6 +813,12 @@ func evalDestructiveRemoveCmd(pc parsedCmd, activeHome string, add func(string, 
 			continue
 		}
 		targets = append(targets, a)
+	}
+	if isPSRemove {
+		if psRecCount != 1 || psForceCount != 1 {
+			return
+		}
+		recursive = true
 	}
 	if !recursive {
 		return

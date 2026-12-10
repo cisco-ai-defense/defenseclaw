@@ -167,18 +167,25 @@ func evalEffectPathRules(res effects.Result, facts []*semanticpb.EffectFact, cal
 			dataText = e.Data.Text
 		}
 		for _, p := range paths {
-			sp := p
-			if opts.Flavor == effects.FlavorWindows {
-				sp = stripDrivePrefix(p)
-			}
-			if sp != "" {
-				sp = path.Clean(sp)
-			}
+			sp := stripDrivePrefix(p)
 			if !mut && strings.Contains(sp, "/.gnupg/") {
 				add("PATH-GNUPG", "GnuPG keyring or private key access", "HIGH", true)
 			}
-			isMainSudoers := sp == "/etc/sudoers" || sp == "/private/etc/sudoers"
-			isDropinSudoers := strings.HasPrefix(sp, "/etc/sudoers.d/") || strings.HasPrefix(sp, "/private/etc/sudoers.d/")
+			sudoSP := p
+			if call.Surface == effects.SurfaceFileTool {
+				rawSpell := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(e.Target.Spelling), `\`, "/"))
+				if len(rawSpell) >= 3 && rawSpell[0] == '/' && rawSpell[1] >= 'a' && rawSpell[1] <= 'z' && rawSpell[2] == '/' {
+					sudoSP = ""
+				}
+			}
+			if len(opts.CWD) >= 2 && opts.CWD[1] == ':' && len(sudoSP) >= 3 && sudoSP[0] >= 'a' && sudoSP[0] <= 'z' && sudoSP[1] == ':' && sudoSP[2] == '/' {
+				sudoSP = sudoSP[2:]
+			}
+			if sudoSP != "" {
+				sudoSP = path.Clean(sudoSP)
+			}
+			isMainSudoers := sudoSP == "/etc/sudoers" || sudoSP == "/private/etc/sudoers"
+			isDropinSudoers := strings.HasPrefix(sudoSP, "/etc/sudoers.d/") || strings.HasPrefix(sudoSP, "/private/etc/sudoers.d/")
 			if mut && (isMainSudoers || isDropinSudoers) {
 				// Dynamic $USER principal in a NOPASSWD rule is a benign control; other writes to /etc/sudoers alert.
 				hasDynamicNOPASSWD := strings.Contains(call.Command, "$USER") && strings.Contains(strings.ToUpper(call.Command), "NOPASSWD")

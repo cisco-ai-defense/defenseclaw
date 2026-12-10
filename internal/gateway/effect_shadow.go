@@ -843,6 +843,21 @@ func factReach(f *semanticpb.EffectFact, known []string, unknownEffect bool, env
 			f.GetKind() == string(effects.KindRead) && m.GetReason() == "unresolved" {
 			continue
 		}
+		if f.GetKind() == string(effects.KindRead) && !windowsShapedPath(env.Home) && t.GetPath() == "" {
+			key := strings.ToLower(strings.TrimSpace(t.GetKey()))
+			dynEnv := strings.HasPrefix(key, "$env:") || strings.HasPrefix(key, "%")
+			if !dynEnv && flavor == effects.FlavorWindows {
+				for _, r := range f.GetReasons() {
+					if r == string(effects.ReasonDynamicExpansion) {
+						dynEnv = true
+						break
+					}
+				}
+			}
+			if dynEnv {
+				continue
+			}
+		}
 		switch m.GetReason() {
 		case "glob":
 			// The shell's dot rule holds only in a POSIX reading of a call
@@ -894,18 +909,26 @@ func effectReachUnplaced(c *effectClass, result effects.Result, facts []*semanti
 	}
 	unknown := len(result.Unknowns) > 0
 	code := false
+	dynamicExec := false
 	var accounted, reads map[string]bool
 	for _, f := range facts {
 		kind := f.GetKind()
 		known := f.GetTargetState() == "known" && f.GetRoleState() == "known" && kind != string(effects.KindOpaque)
-		if !known {
+		unprovenWinEnvRead := kind == string(effects.KindRead) && !windowsShapedPath(home) &&
+			f.GetTarget().GetPath() == "" &&
+			(strings.HasPrefix(strings.ToLower(strings.TrimSpace(f.GetTarget().GetKey())), "$env:") ||
+				strings.HasPrefix(strings.TrimSpace(f.GetTarget().GetKey()), "%") ||
+				(flavor == effects.FlavorWindows && effectSetContains(f.GetReasons(), string(effects.ReasonDynamicExpansion))))
+		if !known && !unprovenWinEnvRead {
 			unknown = true
 		}
 		if kind == string(effects.KindOpaque) ||
-			(kind == string(effects.KindExec) && f.GetTargetState() != "known") ||
 			effectSetContains(f.GetReasons(), string(effects.ReasonOpaqueCode)) ||
 			f.GetDataKind() == string(effects.DataCode) {
 			code = true
+		}
+		if kind == string(effects.KindExec) && f.GetTargetState() != "known" {
+			dynamicExec = true
 		}
 		t := f.GetTarget()
 		if t.GetType() == "path" && f.GetTargetState() == "known" && t.GetPath() != "" {
@@ -934,7 +957,7 @@ func effectReachUnplaced(c *effectClass, result effects.Result, facts []*semanti
 	}
 	// A known read accounts for its name, unless the unread part is code that
 	// may write what the call read (cat ~/.bashrc | python -c ...).
-	if !code {
+	if !code && !dynamicExec {
 		for p := range reads {
 			accounted[p] = true
 		}

@@ -84,34 +84,39 @@ func isPowerShellRemoveProgram(prog string) bool {
 }
 
 func psRemoveTargetsCriticalRoot(args []string) bool {
-	recursive := false
+	recCount := 0
+	forceCount := 0
 	var targets []string
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		la := strings.ToLower(strings.TrimSpace(a))
-		switch {
-		case la == "-recurse" || la == "-r" || la == "-rf" || la == "-fr" || la == "--recursive":
-			recursive = true
-			continue
-		case strings.HasPrefix(la, "-recurse:"):
-			val := strings.TrimPrefix(la, "-recurse:")
-			if val == "$true" || val == "true" || val == "1" {
-				recursive = true
+		if strings.HasPrefix(la, "-") {
+			paramName, paramVal, hasColon := strings.Cut(la, ":")
+			valTrue := !hasColon || paramVal == "$true" || paramVal == "true" || paramVal == "1"
+			if len(paramName) >= 4 && strings.HasPrefix("-recurse", paramName) {
+				if valTrue {
+					recCount++
+				}
+				continue
+			}
+			if len(paramName) >= 3 && strings.HasPrefix("-force", paramName) {
+				if valTrue {
+					forceCount++
+				}
+				continue
+			}
+			if paramName == "-path" || paramName == "-literalpath" {
+				if i+1 < len(args) {
+					targets = append(targets, args[i+1])
+					i++
+				}
+				continue
 			}
 			continue
-		case la == "-path" || la == "-literalpath":
-			if i+1 < len(args) {
-				targets = append(targets, args[i+1])
-				i++
-			}
-			continue
-		case strings.HasPrefix(la, "-"):
-			continue
-		default:
-			targets = append(targets, a)
 		}
+		targets = append(targets, a)
 	}
-	if !recursive {
+	if recCount != 1 || forceCount != 1 {
 		return false
 	}
 	for _, t := range targets {

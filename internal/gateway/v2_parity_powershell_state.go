@@ -4,6 +4,7 @@
 package gateway
 
 import (
+	"context"
 	"path"
 	"path/filepath"
 	"strings"
@@ -460,4 +461,51 @@ func v2RawHasBareIWRPipeIEX(rawCmd string) bool {
 		}
 	}
 	return false
+}
+
+// v2ApplyPowerShellScriptBlockTwin evaluates a literal PowerShell script passed
+// to [scriptblock]::Create('...').Invoke() so embedded protected writes (e.g.
+// Add-Content authorized_keys) keep their exact rule (GAP-0348).
+func v2ApplyPowerShellScriptBlockTwin(ctx context.Context, request trustedActionRequest, findings []RuleFinding) []RuleFinding {
+	if v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command") {
+		return findings
+	}
+	rawCmd, known := trustedBashCommandInput(request.Input)
+	if !known || rawCmd == "" {
+		return findings
+	}
+	low := strings.ToLower(rawCmd)
+	idx := strings.Index(low, "[scriptblock]::create(")
+	if idx < 0 {
+		return findings
+	}
+	rest := strings.TrimSpace(rawCmd[idx+len("[scriptblock]::create("):])
+	if len(rest) < 2 || (rest[0] != 39 && rest[0] != '"') {
+		return findings
+	}
+	q := rest[0]
+	var body strings.Builder
+	for i := 1; i < len(rest); i++ {
+		if rest[i] == q {
+			if q == 39 && i+1 < len(rest) && rest[i+1] == 39 {
+				body.WriteByte(39)
+				i++
+				continue
+			}
+			break
+		}
+		body.WriteByte(rest[i])
+	}
+	inner := strings.TrimSpace(body.String())
+	if inner == "" || inner == rawCmd {
+		return findings
+	}
+	twin := bashReadingRequest(request, rawCmd, inner)
+	twin.Input.DialectHint = actionfacts.DialectPowerShell
+	for _, tf := range dispatchTrustedAction(ctx, twin) {
+		if tf.RuleID == "persistence.ssh_authorized_keys_command" && !v2ParityHasRule(findings, tf.RuleID) {
+			findings = append(findings, tf)
+		}
+	}
+	return findings
 }

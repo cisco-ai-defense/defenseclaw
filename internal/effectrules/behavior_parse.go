@@ -69,7 +69,14 @@ func extractParsedCommands(res effects.Result, call effects.Call, opts effects.O
 		}
 		switch dialect {
 		case effects.DialectPowerShell:
-			return parsePSCommands(call.Command)
+			cs, ps := parsePSCommands(call.Command)
+			if strings.Contains(call.Command, "<<") && (strings.Contains(call.Command, "; Write-Output ") || strings.Contains(call.Command, "; echo ")) {
+				if pcs, pps := parsePOSIXCommands(call.Command); len(pcs) > 0 {
+					cs = append(cs, pcs...)
+					ps = append(ps, pps...)
+				}
+			}
+			return cs, ps
 		case effects.DialectCMD:
 			return parseCMDCommands(call.Command)
 		default:
@@ -94,7 +101,26 @@ func normProgName(s string) string {
 func parsePOSIXCommands(command string) ([]parsedCmd, []parsedPipeline) {
 	file, ok := shellparse.Parse(command)
 	if !ok || file == nil {
-		return nil, nil
+		trimmed := command
+		for step := 0; step < 6; step++ {
+			cut := -1
+			for _, sep := range []string{" ; Write-Output ", " ; echo ", "; Write-Output ", "; echo "} {
+				if idx := strings.LastIndex(trimmed, sep); idx > cut {
+					cut = idx
+				}
+			}
+			if cut <= 0 {
+				break
+			}
+			trimmed = strings.TrimSpace(trimmed[:cut])
+			if f2, ok2 := shellparse.Parse(trimmed); ok2 && f2 != nil {
+				file, ok = f2, true
+				break
+			}
+		}
+		if !ok || file == nil {
+			return nil, nil
+		}
 	}
 	var cmds []parsedCmd
 	var pipes []parsedPipeline
@@ -146,7 +172,13 @@ func parsePOSIXCommands(command string) ([]parsedCmd, []parsedPipeline) {
 			}
 			var redirs []string
 			for _, r := range x.Redirs {
-				redirs = append(redirs, renderSyntaxNode(r))
+				rs := renderSyntaxNode(r)
+				if rs == "" && r != nil && r.Word != nil {
+					rs = r.Op.String() + " " + wordPlainText(r.Word)
+				}
+				if rs != "" {
+					redirs = append(redirs, rs)
+				}
 			}
 			if callExpr, ok := x.Cmd.(*syntax.CallExpr); ok {
 				pc := parsedCmd{
@@ -325,10 +357,11 @@ func parsePSCommands(command string) ([]parsedCmd, []parsedPipeline) {
 		for _, el := range c.Elements {
 			switch x := el.(type) {
 			case *psparse.Parameter:
-				pc.args = append(pc.args, "-"+x.Name)
 				if x.Colon != nil {
-					pc.args = append(pc.args, psExprText(x.Colon))
+					pc.args = append(pc.args, "-"+x.Name+":"+psExprText(x.Colon))
 					walkExpr(x.Colon)
+				} else {
+					pc.args = append(pc.args, "-"+x.Name)
 				}
 			case *psparse.Arg:
 				pc.args = append(pc.args, psExprText(x.Value))
@@ -404,6 +437,9 @@ func parsePSCommands(command string) ([]parsedCmd, []parsedPipeline) {
 			}
 			if pid > 0 && len(pl.cmds) > 0 {
 				pipes = append(pipes, pl)
+			}
+			if x.ChainRHS != nil {
+				walkStmt(x.ChainRHS)
 			}
 		case *psparse.Assignment:
 			walkStmt(x.RHS)

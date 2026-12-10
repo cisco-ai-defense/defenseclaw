@@ -73,7 +73,13 @@ func v2ApplyGitBashDialect(req V2EvalRequest, flavor effects.Flavor, dialect eff
 			strings.Contains(lowCmd, "clear-content") || strings.Contains(lowCmd, "add-content") ||
 			strings.Contains(lowCmd, "remove-item") || strings.Contains(lowCmd, "rename-item") ||
 			strings.Contains(lowCmd, "move-item") || strings.Contains(lowCmd, "copy-item") ||
-			strings.Contains(lowCmd, "start-process") {
+			strings.Contains(lowCmd, "start-process") ||
+			strings.Contains(lowCmd, "$env:") ||
+			strings.Contains(lowCmd, "get-process") ||
+			strings.Contains(lowCmd, "set-mppreference") ||
+			strings.Contains(lowCmd, "add-mppreference") ||
+			((strings.Contains(cmd, `C:\`) || strings.Contains(cmd, `c:\`)) &&
+				!strings.Contains(cmd, `'C:\`) && !strings.Contains(cmd, `'c:\`)) {
 			return effects.DialectPowerShell
 		}
 		return effects.DialectPOSIX
