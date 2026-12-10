@@ -10,7 +10,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/defenseclaw/defenseclaw/internal/shellparse"
 
 	"github.com/defenseclaw/defenseclaw/internal/awkprog"
 	"github.com/defenseclaw/defenseclaw/internal/psparse"
@@ -661,14 +660,30 @@ func scriptUsesFuncParams(s *Script) bool {
 // condition rather than the definition-time conditional marker, and preserves
 // any resulting cdChain back to the caller so `f cd .aws && rm credentials`
 // narrows the cwd just like an inline `cd .aws && ...` (GAP-0686/0705/0713/1158).
+func canInlinePOSIXFunc(name string, sub *Script) bool {
+	if name == "" || sub == nil || !scriptUsesFuncParams(sub) {
+		return false
+	}
+	fk := funcKey(name, DialectPOSIX)
+	if isCDName(fk) || fk == "command" {
+		return true
+	}
+	_, known := posixTable[fk]
+	return !known
+}
+
 func (w *walker) walkFuncBody(s *Script, depth int, callCond bool) {
 	if s == nil {
 		return
 	}
-	prevDialect, prevNarrowed, prevOther, prevLink, prevChained := w.curDialect, w.narrowed, w.narrowedOther, w.narrowedLink, w.chainedCD
+	prevDialect, prevNarrowed, prevOther, prevLink, prevChained, prevChain := w.curDialect, w.narrowed, w.narrowedOther, w.narrowedLink, w.chainedCD, w.cdChain
+	startCWD := w.cwdNow()
 	w.curDialect, w.narrowed, w.narrowedOther, w.narrowedLink, w.chainedCD, w.cdChain = s.Dialect, nil, nil, OpNone, nil, nil
 	defer func() {
 		w.curDialect, w.narrowed, w.narrowedOther, w.narrowedLink, w.chainedCD = prevDialect, prevNarrowed, prevOther, prevLink, prevChained
+		if w.cdChain == nil && w.cwdNow().equal(startCWD) {
+			w.cdChain = prevChain
+		}
 	}()
 	for _, st := range s.Stmts {
 		if w.deadStatement(st, s.Dialect) {
@@ -1870,7 +1885,7 @@ func (w *walker) command(c *Cmd, dialect Dialect, depth int, cond bool) {
 				w.pwdFunc = &out
 			}
 		}
-		if d.Name != "" && c.Sub != nil && !d.Cond {
+		if !d.Cond && canInlinePOSIXFunc(d.Name, c.Sub) {
 			if w.funcBodies == nil {
 				w.funcBodies = map[string]*Script{}
 			}
@@ -1879,7 +1894,7 @@ func (w *walker) command(c *Cmd, dialect Dialect, depth int, cond bool) {
 	}
 	// Subshell: runs in a child shell; save/restore cwd/home/env.
 	if c.Sub != nil {
-		if c.Defines != nil && dialect == DialectPOSIX && !c.Defines.Cond && scriptUsesFuncParams(c.Sub) {
+		if c.Defines != nil && dialect == DialectPOSIX && !c.Defines.Cond && canInlinePOSIXFunc(c.Defines.Name, c.Sub) {
 			w.handleRedirs(c, dialect, w.cmdNo, depth, cond, nil)
 			return
 		}
@@ -4902,21 +4917,6 @@ func (w *walker) unwrapCodeScopedInput(code string, static bool, dialect Dialect
 		sub = parsePowerShell(code, w.o)
 	default:
 		sub = parsePOSIX(code, w.o)
-		if sub != nil && slices.ContainsFunc(sub.Unknowns, func(r UnknownNode) bool { return r.Reason == ReasonInvalidSyntax }) {
-			if tail, ok := shellparse.ReadSyntaxTail(code); ok && len(tail.Statements) > 0 {
-				var kept []string
-				for _, st := range tail.Statements {
-					if strings.TrimSpace(st) != ":" {
-						kept = append(kept, st)
-					}
-				}
-				if len(kept) > 0 {
-					if recovered := parsePOSIX(strings.Join(kept, "\n"), w.o); recovered != nil {
-						sub = recovered
-					}
-				}
-			}
-		}
 	}
 	if scriptOnStdin && dialect == DialectPOSIX {
 		bindStdinScriptTail(sub, code)

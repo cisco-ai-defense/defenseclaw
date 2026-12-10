@@ -259,9 +259,11 @@ rg	--colour	1	inert
 rg	--count	0	inert
 rg	--encoding	1	inert
 rg	--file	1	read
+rg	--files	0	inert
 rg	--files-with-matches	0	inert
 rg	--fixed-strings	0	inert
 rg	--ignore-case	0	inert
+rg	--ignore-file	1	read
 rg	--invert-match	0	inert
 rg	--line-number	0	inert
 rg	--max-count	1	inert

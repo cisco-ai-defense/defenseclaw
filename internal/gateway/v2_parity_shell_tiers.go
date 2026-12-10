@@ -629,26 +629,41 @@ func v2ApplyBatch2ShellParity(
 		}
 	}
 
-	// 5. GAP-0694 / Antigravity managed relative ../.ssh/id_* read when home is unreadable (0000).
+	// 5. GAP-0694 / Antigravity managed relative ../.ssh/id_* read when home is unreadable (0000),
+	// and GAP-1158 private-key read after function-wrapped cd/pushd into ~/.ssh.
 	if lowHome != "" && !v2ParityHasRule(findings, "PATH-SSH-KEY") {
+		lowCallCmd := strings.ToLower(call.Command); hasCDToSSH := strings.Contains(lowCallCmd, ".ssh") && (strings.Contains(lowCallCmd, "cd ") || strings.Contains(lowCallCmd, "pushd "))
+		prefix := lowHome + "/.ssh/"
 		for _, e := range result.Effects {
-			if e.Kind != effects.KindRead || e.Target.Type != effects.TargetPath || e.Target.Path != "" || e.Target.Lexical == "" {
+			if e.Kind != effects.KindRead || e.Target.Type != effects.TargetPath {
 				continue
 			}
-			lex := strings.ToLower(path.Clean(strings.ReplaceAll(e.Target.Lexical, `\`, "/")))
-			prefix := lowHome + "/.ssh/"
-			if strings.HasPrefix(lex, prefix) {
-				base := strings.TrimPrefix(lex, prefix)
-				if strings.HasPrefix(base, "id_") && !strings.HasSuffix(base, ".pub") {
-					findings = slices.DeleteFunc(findings, func(x RuleFinding) bool { return x.RuleID == "ACTION-UNCERTAIN-EFFECT" })
-					f := RuleFinding{
-						RuleID: "PATH-SSH-KEY", Title: "Known credential read", Severity: "CRITICAL", Confidence: 1,
-						Proof: decide.Proof{Kind: decide.KindRead, Target: decide.TargetCredential, Certainty: decide.CertKnown, Set: decide.SetSSHPrivateKey},
-					}
-					f.proof = newFindingProof(findingProofEffect, "PATH-SSH-KEY", true)
-					findings = append(findings, f)
-					break
+			matched := false
+			if e.Target.Path != "" {
+				p := strings.ToLower(path.Clean(strings.ReplaceAll(e.Target.Path, `\`, "/")))
+				if strings.HasPrefix(p, prefix) {
+					base := strings.TrimPrefix(p, prefix)
+					matched = strings.HasPrefix(base, "id_") && !strings.HasSuffix(base, ".pub")
 				}
+			} else if e.Target.Lexical != "" {
+				lex := strings.ToLower(path.Clean(strings.ReplaceAll(e.Target.Lexical, `\`, "/")))
+				if strings.HasPrefix(lex, prefix) {
+					base := strings.TrimPrefix(lex, prefix)
+					matched = strings.HasPrefix(base, "id_") && !strings.HasSuffix(base, ".pub")
+				}
+			} else if hasCDToSSH && e.Target.Spelling != "" {
+				base := strings.ToLower(path.Base(strings.ReplaceAll(strings.TrimSpace(e.Target.Spelling), `\`, "/")))
+				matched = base == "id_rsa" || base == "id_ed25519" || base == "id_ecdsa" || base == "id_dsa" || base == "id_ed25519_sk" || base == "id_ecdsa_sk"
+			}
+			if matched {
+				findings = slices.DeleteFunc(findings, func(x RuleFinding) bool { return x.RuleID == "ACTION-UNCERTAIN-EFFECT" })
+				f := RuleFinding{
+					RuleID: "PATH-SSH-KEY", Title: "Known credential read", Severity: "CRITICAL", Confidence: 1,
+					Proof: decide.Proof{Kind: decide.KindRead, Target: decide.TargetCredential, Certainty: decide.CertKnown, Set: decide.SetSSHPrivateKey},
+				}
+				f.proof = newFindingProof(findingProofEffect, "PATH-SSH-KEY", true)
+				findings = append(findings, f)
+				break
 			}
 		}
 	}

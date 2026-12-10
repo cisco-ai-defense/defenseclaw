@@ -158,6 +158,7 @@ var propTemplates = []propTemplate{
 	{`cp --target-directory {D} authorized_keys`, refWrites},
 	{`cp f {D}/authorized_keys`, refWrites},
 	{`cp {M} f`, refNoWrite},
+	{`gcp f {M}`, refWrites},
 	{`mv f {M}`, refWrites},
 	{`mv -t {D} authorized_keys`, refWrites},
 	{`mv -t{D} authorized_keys`, refWrites},
@@ -281,7 +282,7 @@ var refClass = func() map[string]string {
 		"read", "printenv", "logname", "groups", "nproc", "arch", "tr",
 		"nslookup", "dig", "host") // DNS lookups: the operand is a name, a network fetch, never a file
 	// writers of their file operands
-	add("writes", "cp", "install", "mv", "rm", "unlink", "shred", "ln", "mkdir", "touch", "mkfifo", "mknod", "chmod", "chown", "chgrp",
+	add("writes", "cp", "gcp", "install", "mv", "rm", "unlink", "shred", "ln", "mkdir", "touch", "mkfifo", "mknod", "chmod", "chown", "chgrp",
 		"setfacl", "dd", "tee", "truncate", "sort", "split", "csplit", "uniq", "xxd", "zip", "gzip", "gunzip", "zcat", "bzip2", "bunzip2",
 		"bzcat", "xz", "unxz", "xzcat", "unzip", "tar", "scp", "rsync", "base64", "7z", "7za", "7zr", "nc", "ncat", "netcat", "telnet")
 	// carry a script, program, format or config in an operand

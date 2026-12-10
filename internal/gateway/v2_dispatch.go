@@ -500,10 +500,9 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 		f.proof = newFindingProof(findingProofEffect, f.RuleID, true)
 		findings = append(findings, f)
 	}
-	findings = v2ApplyShellTierParity(ctx, request, v2Req, res, findings)
 	findings = v2ApplySandboxGuestParity(request, v2Req, res, findings)
 	// GAP-0745 P37: nested `bash -c`/`sh -c` whose static string body has a leading syntax error.
-	if !v2InSyntaxTail(ctx) && len(findings) == 0 {
+	if !v2InSyntaxTail(ctx) && !v2ParityHasRule(findings, "CMD-RM-RF") {
 		if cmdText, ok := trustedBashCommandInput(request.Input); ok && len(cmdText) <= 32768 &&
 			(strings.Contains(cmdText, "bash -c ") || strings.Contains(cmdText, "sh -c ")) {
 			if body, bok := v2ExtractNestedShellCBody(cmdText); bok {

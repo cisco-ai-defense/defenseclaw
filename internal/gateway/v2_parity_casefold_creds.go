@@ -133,6 +133,16 @@ func v2AdjustCaseFoldAndWindowsCredentialWrites(
 			continue
 		}
 		totalMut++
+		effCWD := cwd
+		if e.Target.Path != "" {
+			if isWinHost || windowsRootedSpelling(e.Target.Path) {
+				if idx := strings.LastIndexAny(e.Target.Path, `\/`); idx > 0 {
+					effCWD = e.Target.Path[:idx]
+				}
+			} else if strings.HasPrefix(e.Target.Path, "/") {
+				effCWD = path.Dir(e.Target.Path)
+			}
+		}
 		rawCandidates := []string{e.Target.Spelling, e.Target.Path, e.Target.Physical}
 		for _, raw := range rawCandidates {
 			raw = strings.TrimLeftFunc(raw, unicode.IsSpace)
@@ -144,7 +154,7 @@ func v2AdjustCaseFoldAndWindowsCredentialWrites(
 			}
 			// 1. Windows-rooted or Windows-home target spelling.
 			if windowsRootedSpelling(raw) || (isWinHost && !strings.HasPrefix(raw, "/")) {
-				if spec, ok := v2MatchWindowsCredTarget(raw, activeHome, cwd); ok {
+				if spec, ok := v2MatchWindowsCredTarget(raw, activeHome, effCWD); ok {
 					if spec.ruleID == "PATH-NETRC" {
 						wroteNetrc = true
 					} else if spec.ruleID == "PATH-GIT-CREDS" {
@@ -157,7 +167,7 @@ func v2AdjustCaseFoldAndWindowsCredentialWrites(
 			}
 			// 2. POSIX case-folding / NFD / nested-home target spelling.
 			if !isWinHost {
-				if spec, ok := v2MatchPOSIXCredTarget(raw, activeHome, cwd, pathCaseFoldHost); ok {
+				if spec, ok := v2MatchPOSIXCredTarget(raw, activeHome, effCWD, pathCaseFoldHost); ok {
 					if spec.ruleID == "PATH-NETRC" {
 						wroteNetrc = true
 					} else if spec.ruleID == "PATH-GIT-CREDS" {
