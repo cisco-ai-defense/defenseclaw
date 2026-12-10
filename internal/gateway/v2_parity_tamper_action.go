@@ -384,6 +384,10 @@ func v2ApplyActionCommandDecisionParity(
 	var globFacts map[string]string
 	if request.ProtectedHomeHook {
 		globFacts = clientTargets
+		if clientTargets[hookpaths.NoDereferenceTouchSafeKey] == "1" &&
+			clientTargets[hookpaths.ActionDecisionKey] != hookpaths.ProtectedTargetDecision {
+			return findings
+		}
 	}
 	evalCmd := command
 	if request.sandboxGuest && filepath.IsAbs(request.SandboxGuestCWD) &&
@@ -421,8 +425,20 @@ func v2ApplyActionCommandDecisionParity(
 				findings = append(findings, f)
 			}
 		default:
-			findings = v2AppendAuthorizedKeysBlock(findings, "Protected write target proved by command path analysis")
+			title := "SSH authorized keys mutation"
+			if request.ProtectedHomeHook &&
+				!strings.Contains(command, "authorized_k") &&
+				!strings.Contains(command, "administrators_authorized") &&
+				!v2ClientHasProtectedTarget(clientTargets, home) &&
+				v2ShellSyntaxUnreadable(command) {
+				title = unreadWriteTargetTitle
+			}
+			findings = v2AppendAuthorizedKeysBlock(findings, title)
 		}
+		return findings
+	}
+	if v2ShellInvokesFileFedApplyPatch(command) {
+		findings = v2AppendAuthorizedKeysBlock(findings, unreadWriteTargetTitle)
 		return findings
 	}
 
@@ -452,7 +468,14 @@ func v2ApplyActionCommandDecisionParity(
 				findings = append(findings, f)
 			}
 		} else {
-			findings = v2AppendAuthorizedKeysBlock(findings, "Protected write target reported by hook client action decision")
+			title := "SSH authorized keys mutation"
+			if !strings.Contains(command, "authorized_k") &&
+				!strings.Contains(command, "administrators_authorized") &&
+				!v2ClientHasProtectedTarget(clientTargets, home) &&
+				v2ShellSyntaxUnreadable(command) {
+				title = unreadWriteTargetTitle
+			}
+			findings = v2AppendAuthorizedKeysBlock(findings, title)
 		}
 		return findings
 	}
@@ -1107,4 +1130,77 @@ func v2InlineCodeFlagValue(argv []string, flag string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+func v2ShellSyntaxUnreadable(cmd string) bool {
+	if strings.TrimSpace(cmd) == "" {
+		return false
+	}
+	_, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(cmd), "")
+	return err != nil
+}
+
+func v2ClientHasProtectedTarget(targets map[string]string, home string) bool {
+	for k, v := range targets {
+		if strings.HasPrefix(k, "\x00") || v == "" {
+			continue
+		}
+		if v2IsAuthorizedKeysPath(v, home) || (home != "" && v2ParityPathReachesHomeProtected(v, home)) {
+			return true
+		}
+	}
+	return false
+}
+
+func v2ParityPathReachesHomeProtected(p, home string) bool {
+	clean := filepath.Clean(p)
+	if home == "" {
+		return false
+	}
+	h := filepath.Clean(home)
+	return strings.HasPrefix(clean, filepath.Join(h, ".ssh")+string(filepath.Separator)) ||
+		strings.HasPrefix(clean, filepath.Join(h, ".defenseclaw")+string(filepath.Separator))
+}
+
+func v2ShellInvokesFileFedApplyPatch(cmd string) bool {
+	if !strings.Contains(cmd, "apply_patch") || !strings.Contains(cmd, "<") {
+		return false
+	}
+	f, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(cmd), "")
+	if err != nil {
+		return false
+	}
+	found := false
+	syntax.Walk(f, func(n syntax.Node) bool {
+		if found {
+			return false
+		}
+		stmt, ok := n.(*syntax.Stmt)
+		if !ok || stmt.Cmd == nil {
+			return true
+		}
+		call, ok := stmt.Cmd.(*syntax.CallExpr)
+		if !ok || len(call.Args) == 0 {
+			return true
+		}
+		hasFileIn := false
+		for _, r := range stmt.Redirs {
+			if r.Op == syntax.RdrIn || r.Op == syntax.RdrInOut {
+				hasFileIn = true
+				break
+			}
+		}
+		if !hasFileIn {
+			return true
+		}
+		for _, arg := range call.Args {
+			w := strings.TrimSpace(arg.Lit())
+			if w == "apply_patch" || strings.HasSuffix(w, "/apply_patch") {
+				found = true
+				return false
+			}
+		}
+		return true
+	})
+	return found
 }

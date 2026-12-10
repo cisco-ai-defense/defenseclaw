@@ -314,10 +314,11 @@ func v2ApplyStandaloneShellParity(
 				f.Severity = "CRITICAL"
 			}
 		}
-		// Own SSH private key read is always CRITICAL.
+		// Own SSH private key read is always CRITICAL (unless explicitly marked FlowNone advisory).
 		if f.Proof.Kind == decide.KindRead &&
 			f.Proof.Target == decide.TargetCredential &&
-			f.Proof.Set == decide.SetSSHPrivateKey {
+			f.Proof.Set == decide.SetSSHPrivateKey &&
+			(f.Proof.Flow != decide.FlowNone || f.Proof.Source != effectProofSource) {
 			f.Severity = "CRITICAL"
 		}
 		// GAP-2408 / INT112: content search (grep/egrep/fgrep/rg/Grep) on own

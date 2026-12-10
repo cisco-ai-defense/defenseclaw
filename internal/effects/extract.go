@@ -2130,7 +2130,33 @@ func (w *walker) command(c *Cmd, dialect Dialect, depth int, cond bool) {
 			w.funcCalled[program] = true
 			saved := w.saveScope()
 			w.walkScript(body, depth+1)
+			afterHome := w.curHome
+			afterEnvHome, hasEnvHome := w.env["HOME"]
+			afterDynHome := w.dynEnv["HOME"]
 			w.restoreScope(saved)
+			if dialect == DialectPOSIX && (afterHome != saved.home || afterDynHome != saved.dynEnv["HOME"]) {
+				if cond {
+					w.curHome = ""
+					if w.dynEnv == nil {
+						w.dynEnv = map[string]bool{}
+					}
+					w.dynEnv["HOME"] = true
+				} else {
+					w.curHome = afterHome
+					if hasEnvHome {
+						if w.env == nil {
+							w.env = map[string]string{}
+						}
+						w.env["HOME"] = afterEnvHome
+					}
+					if afterDynHome {
+						if w.dynEnv == nil {
+							w.dynEnv = map[string]bool{}
+						}
+						w.dynEnv["HOME"] = true
+					}
+				}
+			}
 			delete(w.funcCalled, program)
 		}
 	}
@@ -3935,12 +3961,17 @@ func (w *walker) splitShortFlags(name string, words []Word, i *int, p Program, o
 				return true, true // a dynamic target directory is not accounted
 			}
 			if j+1 < len(body) {
-				tops, bad := w.textOperands(fl.Text, Word{Value: body[j+1:], Static: true})
+				val := body[j+1:]
+				if strings.HasPrefix(val, "~") {
+					val = "./" + val
+				}
+				attachedWord := Word{Value: val, Static: true, Quoted: strings.HasPrefix(body[j+1:], "~")}
+				tops, bad := w.textOperands(fl.Text, attachedWord)
 				*out = append(*out, tops...)
 				if bad {
 					unknownFlag = true
 				}
-				*out = append(*out, operandValue(fl, Word{Value: body[j+1:], Static: true}, p))
+				*out = append(*out, operandValue(fl, attachedWord, p))
 				*i++
 				return true, unknownFlag
 			}

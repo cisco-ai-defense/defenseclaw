@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"path"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
@@ -84,6 +85,21 @@ func v2DispatchWithParity(
 	}
 	if request.targetMemo == nil {
 		request.targetMemo = hookpaths.NewTargetMemo()
+	}
+	if !request.windowsShellDialect &&
+		(strings.Contains(request.Input.Command, "/proc/self/cwd") || strings.Contains(request.Input.Command, "/proc/thread-self/cwd")) {
+		baseCWD := ""
+		if request.sandboxGuest && filepath.IsAbs(request.SandboxGuestCWD) {
+			baseCWD = filepath.Clean(request.SandboxGuestCWD)
+		} else if !request.ProtectedHomeHook && filepath.IsAbs(request.Input.CWD) {
+			baseCWD = filepath.Clean(request.Input.CWD)
+		}
+		if baseCWD != "" {
+			request.Input.Command = v2RewriteProcSelfCWD(request.Input.Command, baseCWD)
+			if strings.Contains(request.LegacyText, "/proc/self/cwd") || strings.Contains(request.LegacyText, "/proc/thread-self/cwd") {
+				request.LegacyText = v2RewriteProcSelfCWD(request.LegacyText, baseCWD)
+			}
+		}
 	}
 
 	// Outermost live effect shadow lane: record off hot path in shadow mode

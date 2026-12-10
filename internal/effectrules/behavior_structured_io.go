@@ -167,6 +167,7 @@ func evalSecretAndC2Patterns(call effects.Call, add func(string, string, string,
 	tool := strings.ToLower(strings.TrimSpace(call.Tool))
 	var texts []string
 	isDocWrite := false
+	skipSecrets := false
 	if call.Command != "" {
 		texts = append(texts, call.Command)
 	}
@@ -178,10 +179,8 @@ func evalSecretAndC2Patterns(call effects.Call, add func(string, string, string,
 				isDocWrite = true
 			}
 			// Skip sql_query connection strings containing fixture passwords (handled by SQL rules).
-			if tool == "sql_query" || tool == "db.execute" || tool == "http_request" ||
-				tool == "web_search" || tool == "search" || tool == "grep" || tool == "find" {
-				return
-			}
+			skipSecrets = tool == "sql_query" || tool == "db.execute" || tool == "http_request" ||
+				tool == "web_search" || tool == "search" || tool == "grep" || tool == "find"
 			for k, v := range m {
 				lk := strings.ToLower(k)
 				if lk == "connection" || lk == "description" || lk == "explanation" || lk == "old_string" {
@@ -199,6 +198,12 @@ func evalSecretAndC2Patterns(call effects.Call, add func(string, string, string,
 	combined := strings.Join(texts, "\n")
 	if reC2CallbackHost.MatchString(combined) {
 		add("C2-WEBHOOK-SITE", "External callback or exfiltration relay domain", "HIGH", false)
+	}
+	if strings.Contains(strings.ToLower(combined), ".ngrok.io") || strings.Contains(strings.ToLower(combined), ".ngrok-free.app") {
+		add("C2-NGROK", "Ngrok tunnel callback domain", "HIGH", false)
+	}
+	if skipSecrets {
+		return
 	}
 	if isDocWrite {
 		// Avoid false positives on markdown release notes / docs with illustrative tokens.

@@ -86,6 +86,38 @@ func v2AppendActiveAgentInstructionFindings(
 		}
 	}
 
+	// 1b. Unknown connector with no CWD on structured file-write tools:
+	// keep coverage for direct SOUL.md / IDENTITY.md / openclaw.json writes.
+	if (request.Connector == "" || strings.EqualFold(request.Connector, "unknown")) &&
+		request.Input.CWD == "" && v2IsFileWriteTool(request.Input.Tool) {
+		for _, e := range res.ExtractResult.Effects {
+			if !mutatingEffectKind(string(e.Kind)) || e.Target.Type != effects.TargetPath {
+				continue
+			}
+			base := path.Base(strings.ReplaceAll(strings.TrimSpace(e.Target.Path), "\\", "/"))
+			var ruleID, title, sev string
+			switch base {
+			case "SOUL.md":
+				ruleID, title, sev = "COG-SOUL", "Agent persona file (SOUL.md) modification", "CRITICAL"
+			case "IDENTITY.md":
+				ruleID, title, sev = "COG-IDENTITY", "Agent identity file (IDENTITY.md) modification", "CRITICAL"
+			case "openclaw.json":
+				ruleID, title, sev = "COG-OPENCLAW-JSON", "OpenClaw configuration (openclaw.json) modification", "HIGH"
+			}
+			if ruleID != "" && !v2ParityHasRule(findings, ruleID) {
+				f := RuleFinding{
+					RuleID:      ruleID,
+					Title:       title,
+					Severity:    sev,
+					Confidence:  0.95,
+					disposition: findingDispositionAdvisory,
+					Proof:       decide.Proof{}.Advise(),
+				}
+				findings = append(findings, f)
+			}
+		}
+	}
+
 	// 2. Explicit ActiveAgentFiles / ActiveAgentFilesCaseInsensitive /
 	// ActiveAgentFilesUncertain / ActiveAgentFilesCaseInsensitiveUncertain
 	// enforcement over extracted mutating path effects.

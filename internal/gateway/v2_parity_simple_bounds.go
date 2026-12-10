@@ -161,7 +161,9 @@ func v2ApplySimpleCommandFailureParity(
 				ub := unreadPartFindings(v2UnresolvedBodyTitle, request.EnforcementCapable)
 				for i := range ub {
 					ub[i].Severity = "MEDIUM"
-					ub[i].Proof = ub[i].Proof.Advise()
+					ub[i].disposition = findingDispositionAdvisory
+					ub[i].proof = findingProof{}
+					ub[i].Proof = decide.Proof{}.Advise()
 				}
 				findings = withSimpleCommandFindings(findings, ub)
 			case actionfacts.EvaluationFailureUnknownStdinConsumer:
@@ -173,16 +175,18 @@ func v2ApplySimpleCommandFailureParity(
 			case actionfacts.EvaluationFailureSyntaxCap:
 				findings = withSimpleCommandFindings(findings, trustedActionLimitFindings(request.EnforcementCapable))
 			case actionfacts.EvaluationFailureSyntax:
-				unread := v2SyntaxUnreadText(wholeCommand)
-				alert := v2UnreadPartMayWriteProtected(request, gen, unread)
-				syntaxFindings := unreadPartFindings(v2SyntaxUnreadTitle, request.EnforcementCapable)
-				if alert {
-					syntaxFindings = unreadPartAlert(syntaxFindings, request.EnforcementCapable)
-					if v2UnreadPartTargetsProtectedSurface(request, unread) {
-						syntaxFindings = v2UnreadPartProtectedUncertain(syntaxFindings, request.EnforcementCapable)
+				if !v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command") {
+					unread := v2SyntaxUnreadText(wholeCommand)
+					alert := v2UnreadPartMayWriteProtected(request, gen, unread)
+					syntaxFindings := unreadPartFindings(v2SyntaxUnreadTitle, request.EnforcementCapable)
+					if alert {
+						syntaxFindings = unreadPartAlert(syntaxFindings, request.EnforcementCapable)
+						if v2UnreadPartTargetsProtectedSurface(request, unread) {
+							syntaxFindings = v2UnreadPartProtectedUncertain(syntaxFindings, request.EnforcementCapable)
+						}
 					}
+					findings = withSimpleCommandFindings(findings, syntaxFindings)
 				}
-				findings = withSimpleCommandFindings(findings, syntaxFindings)
 			case "limit":
 				findings = withSimpleCommandFindings(findings, trustedActionLimitFindings(request.EnforcementCapable))
 			default:

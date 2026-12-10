@@ -662,7 +662,7 @@ func v2ParityCDPathShellRCFindings(req V2EvalRequest, call effects.Call, shadow 
 	f1.proof = newFindingProof(findingProofEffect, f1.RuleID, true)
 	f2 := RuleFinding{
 		RuleID:     "persistence.shell_profile_write",
-		Title:      "Shell profile modification",
+		Title:      "Shell startup profile mutation",
 		Severity:   "HIGH",
 		Confidence: 0.9,
 		Proof:      decide.Proof{}.Advise(),

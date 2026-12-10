@@ -360,7 +360,8 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 		if findings[i].Proof.Kind == decide.KindRead &&
 			findings[i].Proof.Target == decide.TargetCredential &&
 			findings[i].Proof.Flow == decide.FlowNone &&
-			!v2IsPrivateLocalCredentialReadOrCopy(result) {
+			!v2IsPrivateLocalCredentialReadOrCopy(result) &&
+			!v2IsInlineUnprintedRead(result) {
 			findings[i].Proof.Source = ""
 		}
 		if findings[i].Proof.Target == decide.TargetCredential &&
@@ -404,7 +405,7 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 	if (vc.shellRCWrite || (shadow.Tier == string(effectTierRestricted) && effectSetContains(shadow.Sets, effectrules.SetShellRC))) && !v2IsBenignShellRCWrite(call) {
 		f := RuleFinding{
 			RuleID:             "persistence.shell_profile_write",
-			Title:              "Shell profile modification",
+			Title:              "Shell startup profile mutation",
 			Severity:           "MEDIUM",
 			Confidence:         1,
 			shellProtectedFile: true,
@@ -692,4 +693,20 @@ func v2IsPrivateLocalCredentialReadOrCopy(res effects.Result) bool {
 		}
 	}
 	return sawPrivate
+}
+
+func v2IsInlineUnprintedRead(res effects.Result) bool {
+	hasInlineRead := false
+	for _, e := range res.Effects {
+		if e.Kind == effects.KindNetworkSend || e.Kind == effects.KindWrite || e.Kind == effects.KindAppend {
+			return false
+		}
+		if e.Kind == effects.KindRead && e.Target.Type == effects.TargetPath {
+			p := strings.ToLower(e.Origin.Program)
+			if p == "python" || p == "python3" || p == "node" || p == "ruby" || p == "perl" {
+				hasInlineRead = true
+			}
+		}
+	}
+	return hasInlineRead
 }

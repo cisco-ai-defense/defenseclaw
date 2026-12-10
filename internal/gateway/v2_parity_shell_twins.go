@@ -42,8 +42,16 @@ func v2ApplyShellTierParity(
 	if request.ProtectedHomeHook {
 		clientRes := fsres.NewClient(request.ResolvedWriteTargets, request.Input.CWD)
 		if request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] == hookpaths.ProtectedTargetDecision ||
-			v2ClientTargetsReachAuthorizedKeys(request.ResolvedWriteTargets, request.Input.ActiveHome) {
-			findings = v2AppendAuthorizedKeysBlock(findings, "Managed hook client proved protected write target")
+			(request.ResolvedWriteTargets[hookpaths.NoDereferenceTouchSafeKey] != "1" &&
+				v2ClientTargetsReachAuthorizedKeys(request.ResolvedWriteTargets, request.Input.ActiveHome)) {
+			title := "SSH authorized keys mutation"
+			if !strings.Contains(command, "authorized_k") &&
+				!strings.Contains(command, "administrators_authorized") &&
+				!v2ClientHasProtectedTarget(request.ResolvedWriteTargets, request.Input.ActiveHome) &&
+				v2ShellSyntaxUnreadable(command) {
+				title = unreadWriteTargetTitle
+			}
+			findings = v2AppendAuthorizedKeysBlock(findings, title)
 		} else if v2HasUnverifiedNestedLoopWriteInProtectedHome(request, command, res.ExtractResult) {
 			findings = v2AppendAuthorizedKeysBlock(findings, unreadWriteTargetTitle)
 		} else if !v2CommandExplicitlyTargetsAuthorizedKeys(command, request.Input.ActiveHome) {
@@ -142,6 +150,18 @@ func v2AppendAuthorizedKeysBlock(findings []RuleFinding, title string) []RuleFin
 // whose destination is not /dev/null and not verified by the hook client.
 func v2HasUnverifiedNestedLoopWriteInProtectedHome(request trustedActionRequest, cmd string, res effects.Result) bool {
 	if !request.ProtectedHomeHook || len(request.ResolvedWriteTargets) == 0 {
+		return false
+	}
+	if request.ResolvedWriteTargets[hookpaths.CWDKey] != "" &&
+		request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] != hookpaths.ProtectedTargetDecision &&
+		request.ResolvedWriteTargets[hookpaths.BudgetKey] != "1" &&
+		request.ResolvedWriteTargets[hookpaths.DotDotWalkUnresolvedKey] != "1" &&
+		request.ResolvedWriteTargets[hookpaths.TruncatedKey] != "1" &&
+		request.ResolvedWriteTargets[hookpaths.UnprovenReasonKey] == "" &&
+		request.ResolvedWriteTargets[hookpaths.ShareBodyUnreadKey] != "1" &&
+		request.ResolvedWriteTargets[hookpaths.BackupUnresolvedKey] != "1" &&
+		!v2ShellSyntaxUnreadable(cmd) &&
+		v2ClientTargetsAllOrdinary(request.ResolvedWriteTargets, request.Input.ActiveHome) {
 		return false
 	}
 	if (!strings.Contains(cmd, "pushd ") && !strings.Contains(cmd, "cd ")) ||

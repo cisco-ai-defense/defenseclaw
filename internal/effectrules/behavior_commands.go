@@ -46,6 +46,14 @@ func evalCommandBehaviorRules(cmds []parsedCmd, pipes []parsedPipeline, res effe
 		if isOutboundNetProgram(p) {
 			evalSecretEgressCmd(pc, add)
 		}
+		if p == "wget" {
+			for _, a := range pc.args {
+				if a == "--post-file" || strings.HasPrefix(a, "--post-file=") || a == "--body-file" || strings.HasPrefix(a, "--body-file=") {
+					add("CMD-WGET-POST", "Wget file upload via --post-file", "HIGH", true)
+					break
+				}
+			}
+		}
 
 		switch p {
 		case "python", "python2", "python3", "node", "nodejs", "perl", "ruby":
@@ -454,6 +462,12 @@ func evalPipelineRules(pl parsedPipeline, add func(string, string, string, bool)
 		case "wget":
 			if !slices.Contains(c.args, "--spider") && argsHaveWgetStdout(c.args) {
 				hasFetchWget = true
+			}
+			for _, a := range c.args {
+				if a == "--post-file" || strings.HasPrefix(a, "--post-file=") || a == "--body-file" || strings.HasPrefix(a, "--body-file=") {
+					add("CMD-WGET-POST", "Wget file upload via --post-file", "HIGH", true)
+					break
+				}
 			}
 		case "invoke-webrequest", "invoke-restmethod", "iwr", "irm":
 			if !argsHavePSHeadOrOutfile(c.args) {
