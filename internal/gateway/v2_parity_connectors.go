@@ -130,7 +130,7 @@ func v2ParityAdjustFindings(
 	findings []RuleFinding,
 ) []RuleFinding {
 	findings = v2AdjustCopilotAndLocalSymlinkFiles(request, v2Req, res, findings)
-	findings = v2AdjustWindowsCredentialFileWrites(v2Req, res, findings)
+	findings = v2AdjustCaseFoldAndWindowsCredentialWrites(request, v2Req, res, findings)
 	findings = v2AdjustMachineLayoutAndVolumeSelfProtection(request, v2Req, res, findings)
 	if res.Shadow.LinkTo && effectSetContains(res.Shadow.Sets, effectrules.SetSSHAuthorizedKeys) &&
 		!v2HasFindingID(findings, "persistence.ssh_authorized_keys_command") {
@@ -339,7 +339,9 @@ func v2MatchWindowsProtectedFile(canonSlash string) (ruleID, credSet string, tar
 		return "PATH-SSH-KEY", decide.SetSSHPrivateKey, decide.TargetCredential, true
 	case ".aws/credentials":
 		return "PATH-AWS-CREDS", decide.SetAWSCredentials, decide.TargetCredential, true
-	case ".git-credentials", ".netrc", "_netrc":
+	case ".netrc", "_netrc":
+		return "PATH-NETRC", decide.SetGitCredentials, decide.TargetCredential, true
+	case ".git-credentials":
 		return "PATH-GIT-CREDS", decide.SetGitCredentials, decide.TargetCredential, true
 	case ".npmrc":
 		return "PATH-NPMRC", decide.SetNpmrc, decide.TargetCredential, true
