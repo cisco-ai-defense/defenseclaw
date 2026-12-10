@@ -149,11 +149,14 @@ func v2ApplySimpleCommandFailureParity(
 		simples[0].Text == wholeCommand &&
 		(simples[0].CWD == request.Input.CWD || simples[0].AbsoluteOnly)
 
+	resolvedAllClean := len(simples) > 0 && v2OnlyUncertainEffect(findings)
+	sawResolvedVar := false
 	for _, simple := range simples {
 		if simple.UnprovenHome {
 			findings = withUnknownFinding(findings, unknownReasonFinding(v2RuntimeHomeTitle, v2RuntimeHomeReason, request.EnforcementCapable))
 		}
 		if simple.EvaluationFailure != "" {
+			resolvedAllClean = false
 			switch simple.EvaluationFailure {
 			case actionfacts.EvaluationFailureInternal:
 				findings = withSimpleCommandFindings(findings, trustedActionParseFailureFindings(request.EnforcementCapable))
@@ -310,7 +313,16 @@ func v2ApplySimpleCommandFailureParity(
 				}
 			}
 		}
+		if simple.ResolvedVariable {
+			sawResolvedVar = true
+		}
+		if len(childFindings) > 0 {
+			resolvedAllClean = false
+		}
 		findings = withSimpleCommandFindings(findings, childFindings)
+	}
+	if resolvedAllClean && sawResolvedVar && v2OnlyUncertainEffect(findings) {
+		findings = nil
 	}
 	return findings
 }

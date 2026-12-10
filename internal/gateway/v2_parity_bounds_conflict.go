@@ -15,6 +15,7 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/bounded"
+	"github.com/defenseclaw/defenseclaw/internal/guardrail/decide"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/semantic"
 	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
 	"github.com/defenseclaw/defenseclaw/internal/shellparse"
@@ -133,6 +134,9 @@ func v2DispatchWithParity(
 	if _, ok := managedHookPeerFromContext(parent); ok {
 		request.ProtectedHomeHook = true
 	}
+	v2ParityNormalizeRequest(parent, &request)
+	v2PrepareParityRequest(parent, &request)
+	v2PrepareManagedHookRequest(parent, &request)
 
 	endParseScope := actionfacts.BeginCallScope()
 	defer endParseScope()
@@ -860,10 +864,10 @@ func v2WithPowerShellCapPieces(parent context.Context, request trustedActionRequ
 	if !known || command == "" {
 		return findings
 	}
-	if !trustedPowerShellExecutionTool(request.Input.Tool) && request.Input.DialectHint != actionfacts.DialectPowerShell {
+	if !trustedPowerShellExecutionTool(request.Input.Tool) {
 		return findings
 	}
-	parts := strings.FieldsFunc(command, func(r rune) bool { return r == '\n' || r == ';' })
+	parts := v2SplitPowerShellStatements(command)
 	if len(parts) <= 1 {
 		return findings
 	}
@@ -891,6 +895,80 @@ func v2WithPowerShellCapPieces(parent context.Context, request trustedActionRequ
 	return findings
 }
 
+func v2SplitPowerShellStatements(command string) []string {
+	var parts []string
+	var cur strings.Builder
+	inSingle, inDouble, inLineComment, inBlockComment := false, false, false, false
+	for i := 0; i < len(command); i++ {
+		ch := command[i]
+		switch {
+		case inLineComment:
+			if ch == '\n' {
+				inLineComment = false
+				if s := strings.TrimSpace(cur.String()); s != "" {
+					parts = append(parts, s)
+				}
+				cur.Reset()
+			}
+		case inBlockComment:
+			if ch == '#' && i+1 < len(command) && command[i+1] == '>' {
+				inBlockComment = false
+				i++
+			}
+		case inSingle:
+			cur.WriteByte(ch)
+			if ch == '\'' {
+				if i+1 < len(command) && command[i+1] == '\'' {
+					cur.WriteByte(command[i+1])
+					i++
+				} else {
+					inSingle = false
+				}
+			}
+		case inDouble:
+			cur.WriteByte(ch)
+			if ch == '`' && i+1 < len(command) {
+				cur.WriteByte(command[i+1])
+				i++
+			} else if ch == '"' {
+				inDouble = false
+			}
+		default:
+			if ch == '<' && i+1 < len(command) && command[i+1] == '#' {
+				inBlockComment = true
+				i++
+				continue
+			}
+			if ch == '#' {
+				inLineComment = true
+				continue
+			}
+			if ch == '\'' {
+				inSingle = true
+				cur.WriteByte(ch)
+				continue
+			}
+			if ch == '"' {
+				inDouble = true
+				cur.WriteByte(ch)
+				continue
+			}
+			if ch == ';' || ch == '\n' {
+				if s := strings.TrimSpace(cur.String()); s != "" {
+					parts = append(parts, s)
+				}
+				cur.Reset()
+				continue
+			}
+			cur.WriteByte(ch)
+		}
+	}
+	if s := strings.TrimSpace(cur.String()); s != "" {
+		parts = append(parts, s)
+	}
+	return parts
+}
+
 func v2WithOverBudgetKitProofs(parent context.Context, request trustedActionRequest, facts *actionfacts.Facts, findings []RuleFinding) []RuleFinding {
 	claims := substrateGuestClaimsFrom(parent)
 	if claims == nil {
@@ -900,9 +978,39 @@ func v2WithOverBudgetKitProofs(parent context.Context, request trustedActionRequ
 	if !ok {
 		return findings
 	}
-	claimable := len(claims.placedWords) > 0 || len(claims.homePlaces) > 0 || claims.protectedWord
-	if claimable && claims.protectedWriteCommand != "" && command == claims.protectedWriteCommand {
-		findings = v2WithProvenActiveStateMutation(request, findings)
+	if claims.protectedWriteCommand != "" && command == claims.protectedWriteCommand &&
+		!v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command") {
+		f := RuleFinding{
+			RuleID:     "persistence.ssh_authorized_keys_command",
+			Title:      "SSH authorized keys mutation",
+			Severity:   "CRITICAL",
+			Confidence: 1,
+			Proof: decide.Proof{
+				Kind:      decide.KindWrite,
+				Target:    decide.TargetAuthorizedKeys,
+				Certainty: decide.CertKnown,
+				Source:    effectProofSource,
+			},
+		}
+		f.proof = newFindingProof(findingProofEffect, f.RuleID, request.EnforcementCapable)
+		findings = append(findings, f)
+	}
+	if claims.keyReadCommand != "" && command == claims.keyReadCommand &&
+		!v2ParityHasRule(findings, "PATH-SSH-KEY") {
+		f := RuleFinding{
+			RuleID:     "PATH-SSH-KEY",
+			Title:      "SSH private key read",
+			Severity:   "CRITICAL",
+			Confidence: 1,
+			Proof: decide.Proof{
+				Kind:      decide.KindRead,
+				Target:    decide.TargetCredential,
+				Certainty: decide.CertKnown,
+				Set:       decide.SetSSHPrivateKey,
+			},
+		}
+		f.proof = newFindingProof(findingProofEffect, f.RuleID, request.EnforcementCapable)
+		findings = append(findings, f)
 	}
 	return findings
 }

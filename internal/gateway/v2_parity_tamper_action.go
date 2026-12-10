@@ -411,7 +411,7 @@ func v2ApplyActionCommandDecisionParity(
 		switch {
 		case readsOnly:
 			// GAP-0018: key readers are not key writes.
-		case noKnownWrite && (!request.ProtectedHomeHook || v2ClientTargetsAllOrdinary(clientTargets, home)):
+		case noKnownWrite && !request.ManagedInstall && (!request.ProtectedHomeHook || v2ClientTargetsAllOrdinary(clientTargets, home)):
 			// GAP-0843: unknown role gets the unknown tier, not a block outside strict.
 			if !v2ParityHasRule(findings, "ACTION-UNCERTAIN-EFFECT") &&
 				!v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command") &&
@@ -846,6 +846,19 @@ func v2FindOrXargsHandsStateToWriter(request trustedActionRequest, facts actionf
 	judge, ok := v2NewStateJudge(home, request)
 	if !ok {
 		return false
+	}
+	// Check ancestor-root find commands (find ~ / find / ...) using the full
+	// state-tree name index and archive-strip sibling rules (GAP-0018, GAP-1847, GAP-2404).
+	if home != "" {
+		projected := facts
+		if projected.ActiveHome == "" {
+			projected.ActiveHome = home
+		}
+		for _, candidate := range projected.Paths {
+			if findAncestorStartChangesState(projected, candidate, nil, request.ResolvedWriteTargets) {
+				return true
+			}
+		}
 	}
 	findTouchesState := func(argv []string) bool {
 		for i := 1; i < len(argv); i++ {

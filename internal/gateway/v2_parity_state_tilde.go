@@ -704,6 +704,7 @@ func v2SafeStateRootLanding(call effects.Call) bool {
 	}
 	low := strings.ToLower(call.Command)
 	if strings.Contains(low, " -t ") || strings.Contains(low, "-rt") ||
+		strings.Contains(low, "--target-directory") ||
 		strings.Contains(low, "--no-target-directory") || strings.Contains(low, " -t") ||
 		strings.Contains(low, "xargs") || strings.Contains(low, "{") ||
 		strings.Contains(low, "newstate") {
@@ -712,6 +713,17 @@ func v2SafeStateRootLanding(call effects.Call) bool {
 	for _, sample := range protectedStateNameSamples {
 		if strings.Contains(low, sample) {
 			return false
+		}
+	}
+	for _, tok := range strings.Fields(low) {
+		base := path.Base(strings.Trim(tok, `"'`))
+		if !strings.ContainsAny(base, "*?[") {
+			continue
+		}
+		for _, sample := range protectedStateNameSamples {
+			if matched, err := path.Match(base, sample); err == nil && matched {
+				return false
+			}
 		}
 	}
 	return true

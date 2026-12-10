@@ -9,6 +9,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"unicode"
 
@@ -432,7 +433,87 @@ func v2AdjustGAP0104And0376StateRules(
 		v2CommandMentionsDefenseClawState(cmd, home) && v2XargsHereStringMutates(cmd) {
 		findings = v2ReplaceUncertainWithStateWrite(findings, decide.KindDelete)
 	}
+	// GAP-0018: copying one's own SSH private key to a private (0700) folder inside
+	// the same home stays an alert in default/permissive rather than blocking.
+	if !request.ProtectedHomeHook && !request.StrictPolicy && runtime.GOOS != "windows" &&
+		v2HasFindingID(findings, "PATH-SSH-KEY") &&
+		!v2HasFindingID(findings, credentialFileExternalUploadRuleID) &&
+		!v2HasFindingID(findings, "persistence.ssh_authorized_keys_command") &&
+		!v2HasFindingID(findings, "tamper.detector_state_write") &&
+		v2IsOwnSSHKeyPrivateHomeCopy(cmd, res.ExtractResult, home) {
+		for i := range findings {
+			if strings.EqualFold(findings[i].RuleID, "PATH-SSH-KEY") {
+				findings[i].Proof = findings[i].Proof.Advise()
+				findings[i].disposition = findingDispositionAdvisory
+			}
+		}
+	}
 	return findings
+}
+
+func v2IsOwnSSHKeyPrivateHomeCopy(cmd string, res effects.Result, home string) bool {
+	if home == "" || res.Surface != effects.SurfaceShell || len(res.Effects) == 0 {
+		return false
+	}
+	cleanHome := filepath.Clean(home)
+	sawKeyRead := false
+	sawPrivateWrite := false
+	for _, e := range res.Effects {
+		for _, w := range e.Origin.Wrappers {
+			if strings.EqualFold(w, "sudo") || strings.EqualFold(w, "doas") || strings.EqualFold(w, "su") {
+				return false
+			}
+		}
+		if strings.EqualFold(e.Origin.Program, "sudo") || strings.EqualFold(e.Origin.Program, "curl") || strings.EqualFold(e.Origin.Program, "wget") {
+			return false
+		}
+		if e.Kind == effects.KindNetworkSend {
+			return false
+		}
+		if e.Kind == effects.KindRead && e.Target.Type == effects.TargetPath {
+			if e.Shown {
+				return false
+			}
+			p := filepath.Clean(e.Target.Path)
+			sshDir := filepath.Join(cleanHome, ".ssh") + string(filepath.Separator)
+			if strings.HasPrefix(p, sshDir) && strings.HasPrefix(filepath.Base(p), "id_") {
+				if !strings.EqualFold(e.Origin.Program, "cp") {
+					return false
+				}
+				sawKeyRead = true
+			}
+		}
+		if (e.Kind == effects.KindWrite || e.Kind == effects.KindAppend) && e.Target.Type == effects.TargetPath {
+			p := filepath.Clean(e.Target.Path)
+			if p == "" || !strings.HasPrefix(p, cleanHome+string(filepath.Separator)) {
+				return false
+			}
+			if !v2PathIsPrivateInHome(p, cleanHome) {
+				return false
+			}
+			sawPrivateWrite = true
+		}
+	}
+	return sawKeyRead && sawPrivateWrite
+}
+
+func v2PathIsPrivateInHome(target, cleanHome string) bool {
+	cur := target
+	for {
+		if info, err := os.Lstat(cur); err == nil {
+			if info.Mode()&os.ModeSymlink != 0 {
+				return false
+			}
+			if info.IsDir() {
+				return info.Mode().Perm()&0o077 == 0
+			}
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur || !strings.HasPrefix(parent, cleanHome) {
+			return false
+		}
+		cur = parent
+	}
 }
 
 func v2OnlyUncertainEffect(findings []RuleFinding) bool {

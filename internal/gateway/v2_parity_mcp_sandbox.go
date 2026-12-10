@@ -508,7 +508,7 @@ func v2ParityApplySubstrateClaims(ctx context.Context, request *trustedActionReq
 			findings = append(findings, f)
 		}
 		if cmd != "" && reqCopy.guestProtectedWriteCommand != "" && cmd == reqCopy.guestProtectedWriteCommand &&
-			len(claims.words) > 0 && !v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command") {
+			!v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command") {
 			f := RuleFinding{
 				RuleID:     "persistence.ssh_authorized_keys_command",
 				Title:      "SSH authorized_keys modification",
