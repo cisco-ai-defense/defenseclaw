@@ -125,7 +125,8 @@ func capFloorJudge(parent context.Context, request trustedActionRequest, finding
 		head, tail = slices.DeleteFunc(head, capFloorPiece.isBody), slices.DeleteFunc(tail, capFloorPiece.isBody)
 	}
 	if !capped {
-		if strings.Contains(command, "chroot") || strings.Contains(command, "nsenter") {
+		if strings.Contains(command, "nsenter") ||
+			(strings.Contains(command, "chroot") && (v2OrdinaryChrootBodyWrites(request) || v2CommandHasUnresolvedChrootBody(request, command))) {
 			return findings
 		}
 		// No cap: only a here-document fed to a shell is judged as the

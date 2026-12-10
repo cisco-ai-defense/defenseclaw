@@ -798,6 +798,8 @@ func v2ProtectedHomeHasUnverifiedWrite(request trustedActionRequest, res effects
 		(unproven == "" || unproven == "dynamic-argument" || unproven == "copy-directory" || unproven == "function") &&
 		!v2ClientTargetsHaveExplicitUnknownForCmd(request.ResolvedWriteTargets, bashCmd) &&
 		!v2ClientTargetsReachAuthorizedKeys(request.ResolvedWriteTargets, request.Input.ActiveHome) &&
+		(!v2CopyMayPreserveLinkOrTree(bashCmd) || v2AllClientSourceLinksClean(request.ResolvedWriteTargets)) &&
+		(!v2CommandMayCreateLink(bashCmd) || !strings.ContainsAny(bashCmd, ";&|") || request.ResolvedWriteTargets[hookpaths.LinksStableKey] == "1") &&
 		(!v2TextMentionsSSHTarget(bashCmd) || v2IsBenignManagedSSHCommand(bashCmd)) {
 		return false
 	}

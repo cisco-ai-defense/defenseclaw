@@ -366,11 +366,15 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 			break
 		}
 	}
-	if hasAliasWrite {
+	if hasAliasWrite || vc.chrootStateEscape {
 		for i := range findings {
 			if findings[i].RuleID == "effect.protected_target_restricted" {
 				findings[i].Severity = "CRITICAL"
-				findings[i].Proof = decide.Proof{}
+				if hasAliasWrite {
+					findings[i].Proof = decide.Proof{}
+				} else {
+					findings[i].Proof.Source = ""
+				}
 				findings[i].floorRaiseOnly = true
 			}
 		}

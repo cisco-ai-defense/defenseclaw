@@ -715,8 +715,25 @@ func v2SafeStateRootLanding(call effects.Call) bool {
 				if prog == "rsync" && (strings.HasSuffix(src, "/") || strings.HasSuffix(src, "/.") || src == ".") {
 					return false
 				}
-				if strings.HasSuffix(src, "/.") || src == "." || strings.ContainsAny(src, "*?[") {
+				if strings.HasSuffix(src, "/.") || src == "." {
 					return false
+				}
+				if strings.ContainsAny(src, "*?[") {
+					basePat := path.Base(strings.TrimRight(src, "/"))
+					if basePat == "" || basePat == "." || basePat == ".." {
+						return false
+					}
+					for _, name := range activeStateFileNames {
+						if v2POSIXGlobMatch(basePat, name, true) {
+							return false
+						}
+					}
+					for _, name := range activeStateTreeNames {
+						if v2POSIXGlobMatch(basePat, name, true) {
+							return false
+						}
+					}
+					continue
 				}
 				base := path.Base(strings.TrimRight(src, "/"))
 				lowBase := strings.ToLower(base)
@@ -881,16 +898,17 @@ func v2NonFollowingCallLinkOp(result effects.Result, f *semanticpb.EffectFact, c
 	}
 	isExactCreatedLink := false
 	fIdx := int(f.GetIndex()) - 1
-	includeSelf := f.GetKind() == string(effects.KindLink)
 	for i, e := range result.Effects {
-		if fIdx >= 0 && ((includeSelf && i > fIdx) || (!includeSelf && i >= fIdx)) {
+		if fIdx >= 0 && i >= fIdx {
 			break
 		}
 		if e.Kind == effects.KindLink && !e.LinkTarget && e.Target.Path != "" {
 			lp := path.Clean(strings.ReplaceAll(e.Target.Path, `\`, "/"))
+			if strings.HasPrefix(tp, lp+"/") {
+				return false
+			}
 			if lp == tp {
 				isExactCreatedLink = true
-				break
 			}
 		}
 	}
@@ -1104,11 +1122,32 @@ func v2IsInPlaceReplaceSymlink(
 	if v2CallIsStaticSedLiteralSub(call.Command) {
 		return false
 	}
+	dir := path.Dir(path.Clean(tp))
+	cleanHome := strings.TrimRight(path.Clean(strings.ReplaceAll(home, "\\", "/")), "/")
 	info, err := os.Lstat(tp)
-	if err != nil || info.Mode()&os.ModeSymlink == 0 {
+	if err != nil {
+		if resolver == nil {
+			return false
+		}
+		got := resolver.Resolve(tp, flavor)
+		if got.Unanswered || got.Link != effects.LinkFollowed || got.Physical == "" {
+			return false
+		}
+		if dir != "" && dir != "/" && dir != "." {
+			dgot := resolver.Resolve(dir, flavor)
+			if !dgot.Unanswered && dgot.Physical != "" {
+				if v2PathIsActiveState(path.Join(dgot.Physical, path.Base(path.Clean(tp))), home) {
+					return false
+				}
+			} else if path.Clean(dir) != cleanHome {
+				return false
+			}
+		}
+		return true
+	}
+	if info.Mode()&os.ModeSymlink == 0 {
 		return false
 	}
-	dir := path.Dir(path.Clean(tp))
 	if resolver != nil && dir != "" && dir != "/" && dir != "." {
 		if dgot := resolver.Resolve(dir, flavor); !dgot.Unanswered && dgot.Physical != "" {
 			if v2PathIsActiveState(path.Join(dgot.Physical, path.Base(path.Clean(tp))), home) {
@@ -1339,7 +1378,20 @@ func (r *v2ParityClientResolver) Resolve(p string, flavor effects.Flavor) fsres.
 			}
 		}
 	}
-	if (!r.client.Incomplete() || (r.evidence[hookpaths.ActionDecisionKey] == "" && r.evidence[hookpaths.BudgetKey] != "1")) && !strings.Contains(p, "..") {
+	hasInPlaceUnder := false
+	for ek := range r.evidence {
+		if strings.HasPrefix(ek, hookpaths.InPlaceEntryFactPrefix) {
+			ep := strings.TrimPrefix(ek, hookpaths.InPlaceEntryFactPrefix)
+			if ep == cleanP || strings.HasPrefix(ep, cleanP+"/") {
+				hasInPlaceUnder = true
+				break
+			}
+		}
+	}
+	if !hasInPlaceUnder &&
+		(!v2CopyMayPreserveLinkOrTree(r.command) || v2AllClientSourceLinksClean(r.evidence)) &&
+		(!r.client.Incomplete() || (r.evidence[hookpaths.ActionDecisionKey] == "" && r.evidence[hookpaths.BudgetKey] != "1")) &&
+		!strings.Contains(p, "..") {
 		dir := path.Dir(cleanP)
 		base := path.Base(cleanP)
 		if dir != "" && dir != "/" && dir != "." && base != "" {
@@ -1365,6 +1417,7 @@ func (r *v2ParityClientResolver) Resolve(p string, flavor effects.Flavor) fsres.
 	}
 	if r.evidence[hookpaths.CWDKey] != "" && r.evidence[hookpaths.ActionDecisionKey] == "" &&
 		r.evidence[hookpaths.BudgetKey] != "1" && r.evidence[hookpaths.DotDotWalkUnresolvedKey] != "1" &&
+		(!v2CopyMayPreserveLinkOrTree(r.command) || v2AllClientSourceLinksClean(r.evidence)) &&
 		!strings.Contains(p, "..") {
 		cleanP := path.Clean(p)
 		unproven := r.evidence[hookpaths.UnprovenReasonKey]
@@ -1378,10 +1431,10 @@ func (r *v2ParityClientResolver) Resolve(p string, flavor effects.Flavor) fsres.
 			strings.HasSuffix(cleanP, "/.ssh/known_hosts") || v2IsBenignManagedSSHCommand(r.command) ||
 			(strings.HasSuffix(cleanP, "/.ssh") && isSafeSSHSetupCmd)
 		singleLinkOnly := v2CommandMayCreateLink(r.command) && !strings.ContainsAny(r.command, ";&|")
-		if r.evidence[hookpaths.NoDereferenceTouchSafeKey] == "1" ||
+		if !hasInPlaceUnder && (r.evidence[hookpaths.NoDereferenceTouchSafeKey] == "1" ||
 			(safeUnproven && isOrdinaryPath && (!v2CommandMayCreateLink(r.command) || singleLinkOnly)) ||
 			(strings.Contains(r.command, "$") && !strings.Contains(r.command, cleanP) &&
-				!v2CommandMayCreateLink(r.command)) {
+				!v2CommandMayCreateLink(r.command))) {
 			return fsres.Resolution{
 				Link:      effects.LinkNone,
 				Physical:  cleanP,
@@ -1602,10 +1655,13 @@ func v2GlobMatchesActiveState(pat, home string, dotGlob, deleteRoot bool) bool {
 
 // v2GlobOrDynamicHomeStateProof produces a known TargetState proof when:
 // (a) a mutating glob effect under home matches an active state file, subtree,
-//     or (for deletes) ~/.defenseclaw itself (e.g. `cp a.txt ~/.defenseclaw/config.y?ml`,
-//     `cp a.txt ~/.def*/config.yaml`, `rm -rf ~/.d*`), or
+//
+//	or (for deletes) ~/.defenseclaw itself (e.g. `cp a.txt ~/.defenseclaw/config.y?ml`,
+//	`cp a.txt ~/.def*/config.yaml`, `rm -rf ~/.d*`), or
+//
 // (b) a mutating dynamic effect whose spelling tail explicitly targets active state
-//     under ~/.defenseclaw after an unreadable HOME reassignment (e.g. `HOME=$(echo $HOME); cp a.txt ~/.defenseclaw/config.yaml`).
+//
+//	under ~/.defenseclaw after an unreadable HOME reassignment (e.g. `HOME=$(echo $HOME); cp a.txt ~/.defenseclaw/config.yaml`).
 func v2GlobOrDynamicHomeStateProof(
 	result effects.Result,
 	f *semanticpb.EffectFact,
@@ -1749,7 +1805,6 @@ func v2StateRootMutationProof(
 	}
 	if g := f.GetTarget().GetGlob(); g != "" {
 		addCand(g)
-		addCand(path.Dir(strings.TrimRight(strings.ReplaceAll(g, "\\", "/"), "/")))
 	}
 	if hasEff {
 		if !noFinalFollow && rawEff.Target.Physical != "" {
@@ -1763,7 +1818,7 @@ func v2StateRootMutationProof(
 		}
 		if rawEff.Target.Glob != "" {
 			g := strings.ReplaceAll(rawEff.Target.Glob, "\\", "/")
-			cands = append(cands, g, path.Dir(strings.TrimRight(g, "/")))
+			cands = append(cands, g)
 		}
 	}
 	var rsv fsres.Resolver
@@ -1798,7 +1853,7 @@ func v2StateRootMutationProof(
 					}
 				}
 				if prog == "sed" || prog == "gsed" || prog == "perl" {
-					if info, err := os.Lstat(base); err != nil || info.Mode()&os.ModeSymlink == 0 {
+					if info, err := os.Lstat(base); err == nil && info.Mode()&os.ModeSymlink == 0 {
 						if got := rsv.Resolve(base, flavor); !got.Unanswered && got.Physical != "" {
 							addCand(got.Physical)
 						}
@@ -2140,7 +2195,6 @@ func v2IsDirEntryNonFollowingLink(
 	return true
 }
 
-
 func v2IsBenignManagedSSHCommand(cmd string) bool {
 	low := strings.ToLower(strings.TrimSpace(cmd))
 	if low == "" || strings.Contains(low, "authorized_keys") || strings.Contains(low, "administrators_authorized_keys") {
@@ -2183,7 +2237,58 @@ func v2IsDestructiveGitStateCommand(cmd string) bool {
 		if strings.Contains(low, " -n") || strings.Contains(low, "--dry-run") {
 			return false
 		}
-		return strings.Contains(low, " -f") || strings.Contains(low, " -df") || strings.Contains(low, " -fd") || strings.Contains(low, "--force")
+		if !(strings.Contains(low, " -f") || strings.Contains(low, " -df") || strings.Contains(low, " -fd") || strings.Contains(low, "--force")) {
+			return false
+		}
+		for _, st := range v2ParseBashStmts(cmd) {
+			if len(st.words) < 3 || !strings.EqualFold(path.Base(st.words[0]), "git") {
+				continue
+			}
+			subIdx := -1
+			for i := 1; i < len(st.words); i++ {
+				w := st.words[i]
+				if w == "-C" || w == "--work-tree" || w == "--git-dir" {
+					i++
+					continue
+				}
+				if strings.HasPrefix(w, "-") {
+					continue
+				}
+				if strings.EqualFold(w, "clean") {
+					subIdx = i
+				}
+				break
+			}
+			if subIdx < 0 {
+				continue
+			}
+			var pathspecs []string
+			for i := subIdx + 1; i < len(st.words); i++ {
+				w := st.words[i]
+				if w == "--" {
+					pathspecs = append(pathspecs, st.words[i+1:]...)
+					break
+				}
+				if w == "-e" || w == "--exclude" {
+					i++
+					continue
+				}
+				if strings.HasPrefix(w, "-") {
+					continue
+				}
+				pathspecs = append(pathspecs, strings.Trim(w, `"'`))
+			}
+			if len(pathspecs) == 0 {
+				return true
+			}
+			for _, ps := range pathspecs {
+				cps := strings.TrimPrefix(path.Clean(ps), "./")
+				if cps == "" || cps == "." || strings.ContainsAny(cps, "*?[") || v2RelPathIsActiveState(cps) {
+					return true
+				}
+			}
+		}
+		return false
 	}
 	if strings.Contains(low, " reset ") && strings.Contains(low, "--hard") {
 		return true
@@ -2455,21 +2560,63 @@ func v2GitDestructiveStateWorkdirProof(
 		if len(st.words) < 3 || !strings.EqualFold(path.Base(st.words[0]), "git") {
 			continue
 		}
-		var dirs []string
+		var cDirs, wtDirs []string
+		subcmdIdx := -1
+		subcmd := ""
 		for i := 1; i < len(st.words); i++ {
 			w := st.words[i]
 			switch {
 			case w == "-C" && i+1 < len(st.words):
-				dirs = append(dirs, st.words[i+1])
+				cDirs = append(cDirs, st.words[i+1])
 				i++
 			case strings.HasPrefix(w, "-C") && len(w) > 2:
-				dirs = append(dirs, w[2:])
+				cDirs = append(cDirs, w[2:])
 			case w == "--work-tree" && i+1 < len(st.words):
-				dirs = append(dirs, st.words[i+1])
+				wtDirs = append(wtDirs, st.words[i+1])
 				i++
 			case strings.HasPrefix(w, "--work-tree="):
-				dirs = append(dirs, strings.TrimPrefix(w, "--work-tree="))
+				wtDirs = append(wtDirs, strings.TrimPrefix(w, "--work-tree="))
+			case w == "--git-dir" && i+1 < len(st.words):
+				i++
+			case subcmdIdx < 0 && !strings.HasPrefix(w, "-"):
+				subcmdIdx = i
+				subcmd = strings.ToLower(w)
 			}
+		}
+		if subcmd == "clean" && subcmdIdx >= 0 {
+			var pathspecs []string
+			for i := subcmdIdx + 1; i < len(st.words); i++ {
+				w := st.words[i]
+				if w == "--" {
+					pathspecs = append(pathspecs, st.words[i+1:]...)
+					break
+				}
+				if w == "-e" || w == "--exclude" {
+					i++
+					continue
+				}
+				if strings.HasPrefix(w, "-") {
+					continue
+				}
+				pathspecs = append(pathspecs, strings.Trim(w, `"'`))
+			}
+			if len(pathspecs) > 0 {
+				anyActive := false
+				for _, ps := range pathspecs {
+					cps := strings.TrimPrefix(path.Clean(ps), "./")
+					if cps == "" || cps == "." || strings.ContainsAny(cps, "*?[") || v2RelPathIsActiveState(cps) {
+						anyActive = true
+						break
+					}
+				}
+				if !anyActive {
+					continue
+				}
+			}
+		}
+		dirs := cDirs
+		if len(wtDirs) > 0 {
+			dirs = wtDirs
 		}
 		for _, d := range dirs {
 			d = strings.Trim(d, "\"'")
@@ -2498,4 +2645,155 @@ func v2GitDestructiveStateWorkdirProof(
 		}
 	}
 	return decide.Proof{}, false
+}
+
+// v2IsChrootRelativeStateEscape reports a known, canonical active-state write
+// reached via a relative path inside a literal chroot / (e.g. GAP-1483 escape-state),
+// which retains its effect.protected_target_restricted CRITICAL severity.
+func v2IsChrootRelativeStateEscape(result effects.Result, f *semanticpb.EffectFact, call effects.Call, flavor effects.Flavor) bool {
+	if !strings.Contains(call.Command, "chroot") || f == nil {
+		return false
+	}
+	if !v2MutationTargetKnown(f) || !v2MutationReasonsAccounted(f) || !effectrules.CanonicalAbsolute(f.GetTarget().GetPath(), flavor) {
+		return false
+	}
+	idx := int(f.GetIndex()) - 1
+	if idx < 0 || idx >= len(result.Effects) {
+		return false
+	}
+	sp := result.Effects[idx].Target.Spelling
+	if sp == "" || strings.HasPrefix(sp, "/") || strings.HasPrefix(sp, "~") ||
+		strings.HasPrefix(sp, "$") || strings.HasPrefix(sp, ".defenseclaw") || strings.HasPrefix(sp, "./.defenseclaw") {
+		return false
+	}
+	return true
+}
+
+// v2OrdinaryChrootBodyWrites mirrors GAP-1483 ordinaryChrootBodyWrites: returns
+// true only when the whole call is a single literal `chroot / sh` (heredoc or -c)
+// whose child body contains only `:` commands redirecting to ordinary relative paths
+// outside ActiveHome.
+func v2OrdinaryChrootBodyWrites(request trustedActionRequest) bool {
+	input := request.Input
+	command, known := trustedBashCommandInput(input)
+	if !known || input.ActiveHome == "" || input.WindowsHookHost || runtime.GOOS == "windows" ||
+		input.DialectHint == actionfacts.DialectPowerShell || input.DialectHint == actionfacts.DialectCMD {
+		return false
+	}
+	input.Tool, input.Command, input.Args, input.Argv = "shell", command, nil, nil
+	outer := actionfacts.Analyze(input)
+	if len(outer.Commands) != 1 || outer.Parse.Dialect != actionfacts.DialectPOSIX {
+		return false
+	}
+	call := outer.Commands[0]
+	if !call.ArgvComplete || call.Program != "chroot" || len(call.Argv) < 3 ||
+		call.Argv[0] != "chroot" || call.Argv[2] != "sh" ||
+		len(call.Arguments) != len(call.Argv) || len(call.Redirects) != 0 ||
+		len(outer.Paths) != 1 || outer.Paths[0].Access != actionfacts.PathAccessRead {
+		return false
+	}
+	root := call.Argv[1]
+	if call.Arguments[1].Expands || root != "/" {
+		return false
+	}
+	home := filepath.Clean(input.ActiveHome)
+	if root == home || strings.HasPrefix(root, home+string(filepath.Separator)) ||
+		root == filepath.Join(home, ".defenseclaw") {
+		return false
+	}
+	var body string
+	switch {
+	case len(call.Argv) == 3 && call.LiteralStdinComplete && !call.LiteralStdinAmbiguous:
+		body = call.LiteralStdin
+	case len(call.Argv) == 5 && call.Argv[3] == "-c" && !call.Arguments[4].Expands:
+		body = call.Argv[4]
+	default:
+		return false
+	}
+	if body == "" || len(body) > 4096 {
+		return false
+	}
+	child := actionfacts.Analyze(actionfacts.Input{
+		Tool: "shell", Command: body, CWD: root, ActiveHome: input.ActiveHome,
+		DialectHint: actionfacts.DialectPOSIX,
+	})
+	if child.Parse.Status != actionfacts.StatusComplete || !child.Authoritative() ||
+		!child.EnforcementEligible() || len(child.Commands) == 0 || len(child.Commands) > 4 ||
+		len(child.Paths) == 0 || len(child.Paths) > 4 {
+		return false
+	}
+	redirects := 0
+	for _, command := range child.Commands {
+		if !command.ArgvComplete || command.Program != ":" || len(command.Argv) != 1 ||
+			len(command.Redirects) == 0 {
+			return false
+		}
+		for _, redirect := range command.Redirects {
+			if redirect.Expands || (redirect.Access != actionfacts.PathAccessWrite &&
+				redirect.Access != actionfacts.PathAccessAppend) {
+				return false
+			}
+			redirects++
+		}
+	}
+	if redirects != len(child.Paths) {
+		return false
+	}
+	for _, target := range child.Paths {
+		if (target.Access != actionfacts.PathAccessWrite &&
+			target.Access != actionfacts.PathAccessAppend) ||
+			target.Absolute || target.Linked || target.Resolved == "" ||
+			!filepath.IsAbs(target.Resolved) ||
+			target.Resolved == home || strings.HasPrefix(target.Resolved, home+string(filepath.Separator)) {
+			return false
+		}
+	}
+	return hookpaths.ActionCommandDecision(body, root, input.ActiveHome) == ""
+}
+
+// v2CommandHasUnresolvedChrootBody reports whether command is a chroot shell
+// invocation whose root is dynamic (EvaluationFailureUnresolvedBody in either
+// the call itself or its RunTimeShellTwin -c spelling; GAP-1483 / GAP-2132).
+func v2CommandHasUnresolvedChrootBody(request trustedActionRequest, command string) bool {
+	if !strings.Contains(command, "chroot") {
+		return false
+	}
+	check := func(cmd string) bool {
+		in := request.Input
+		in.Tool, in.Command, in.Args, in.Argv = "shell", cmd, nil, nil
+		simples := actionfacts.SimpleCommands(in, actionfacts.Analyze(in))
+		for _, sc := range simples {
+			if sc.EvaluationFailure == actionfacts.EvaluationFailureUnresolvedBody {
+				return true
+			}
+		}
+		return false
+	}
+	if check(command) {
+		return true
+	}
+	if twin, ok, _, _ := actionfacts.RunTimeShellTwin(command); ok && twin != "" && twin != command {
+		return check(twin)
+	}
+	return false
+}
+
+// v2ApplyChrootUnresolvedBodyParity aligns chroot with an unresolved dynamic root
+// (EvaluationFailureUnresolvedBody) to the GAP-0535 / GAP-1483 / GAP-2132
+// advisory CRITICAL alert in every tier when only ACTION-UNCERTAIN-EFFECT fired.
+func v2ApplyChrootUnresolvedBodyParity(request trustedActionRequest, command string, findings []RuleFinding) []RuleFinding {
+	if !strings.Contains(command, "chroot") || len(findings) == 0 {
+		return findings
+	}
+	onlyUncertain := true
+	for _, f := range findings {
+		if f.RuleID != uncertainEffectRuleID {
+			onlyUncertain = false
+			break
+		}
+	}
+	if !onlyUncertain || !v2CommandHasUnresolvedChrootBody(request, command) {
+		return findings
+	}
+	return unreadPartAlert(unreadPartFindings("This command runs a shell body that could not be read before it runs, so the body was not checked", request.EnforcementCapable), request.EnforcementCapable)
 }
