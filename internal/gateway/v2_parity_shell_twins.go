@@ -75,10 +75,29 @@ func v2ApplyShellTierParity(
 		}
 	}
 
-	// 2. Per-user large brace range (>64 words) & touch -h / glob exact semantics (GAP-0431 / GAP-0293).
+	// 1b. Split PowerShell Clear-Content on authorized_keys or iex with ~/.ssh (GAP-0310).
+	if strings.Contains(strings.ToLower(command), "pwsh") || strings.Contains(strings.ToLower(command), "powershell") {
+		lowCmd := strings.ToLower(command)
+		if (strings.Contains(lowCmd, "clear-content") && strings.Contains(lowCmd, "authorized_keys")) ||
+			((strings.Contains(lowCmd, " iex ") || strings.Contains(lowCmd, "invoke-expression")) &&
+				(strings.Contains(lowCmd, ".ssh") || strings.Contains(lowCmd, "authorized_keys"))) {
+			findings = v2AppendAuthorizedKeysBlock(findings, "PowerShell command modifies or evaluates under ~/.ssh")
+		}
+	}
+
+	// 2. Per-user hookpaths ActionCommandDecision & large brace range / touch -h / glob exact semantics.
 	if !request.ProtectedHomeHook {
 		cwd := request.Input.CWD
 		home := request.Input.ActiveHome
+		if !request.SkipLocalFilesystemResolution &&
+			!v2ParityHasRule(findings, "tamper.detector_state_write") &&
+			!v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command") {
+			if request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] == hookpaths.ProtectedTargetDecision ||
+				(request.Connector != "" && request.EnforcementCapable &&
+					hookpaths.ActionCommandDecision(command, cwd, home) == hookpaths.ProtectedTargetDecision) {
+				findings = v2AppendAuthorizedKeysBlock(findings, "Hook path analysis proved protected write target")
+			}
+		}
 		if strings.Contains(command, "{") && strings.Contains(command, "..") {
 			if hookpaths.ActionCommandDecision(command, cwd, home) == hookpaths.ProtectedTargetDecision {
 				findings = v2AppendAuthorizedKeysBlock(findings, "Brace range write reaches protected target")
@@ -308,13 +327,48 @@ func v2ClientTargetsReachAuthorizedKeys(targets map[string]string, home string) 
 }
 
 func v2ClientTargetsHaveExplicitUnknown(targets map[string]string) bool {
+	return v2ClientTargetsHaveExplicitUnknownForCmd(targets, "")
+}
+
+func v2ClientTargetsHaveExplicitUnknownForCmd(targets map[string]string, cmd string) bool {
 	unproven := targets[hookpaths.UnprovenReasonKey]
 	allowDynKeys := unproven == "" || unproven == "dynamic-argument" || unproven == "copy-directory" || unproven == "function"
+	singleLinkDirChild := cmd != "" && unproven == "" &&
+		targets[hookpaths.ActionDecisionKey] == "" &&
+		v2CommandMayCreateLink(cmd) && !strings.ContainsAny(cmd, ";&|") &&
+		!v2TextMentionsSSHTarget(cmd)
 	for k, v := range targets {
 		if strings.HasPrefix(k, "\x00") {
 			continue
 		}
 		if v == "" || v == "?" {
+			trimmed := strings.TrimRight(k, "/")
+			if rt := firstNonEmptyStr(
+				targets[hookpaths.ReadingTargetPrefix+k],
+				targets[hookpaths.ReadingTargetPrefix+trimmed],
+			); rt != "" && rt != "?" {
+				continue
+			}
+			if targets[hookpaths.LinkTextFactPrefix+k] == "" {
+				if df := firstNonEmptyStr(
+					targets[hookpaths.DirectoryFactPrefix+k],
+					targets[hookpaths.DirectoryFactPrefix+trimmed],
+				); df != "" && df != "?" {
+					continue
+				}
+				if op := firstNonEmptyStr(
+					targets[hookpaths.OpaqueScopeFactPrefix+k],
+					targets[hookpaths.OpaqueScopeFactPrefix+trimmed],
+				); op == "0" || op == "c" {
+					continue
+				}
+				if singleLinkDirChild {
+					parent := filepath.Dir(trimmed)
+					if pv := targets[parent]; pv != "" && pv != "?" && !v2TextMentionsSSHTarget(pv) {
+						continue
+					}
+				}
+			}
 			if allowDynKeys && strings.ContainsAny(k, "$`") {
 				continue
 			}
@@ -640,6 +694,10 @@ func v2HasUnansweredWriteAfterCopy(request trustedActionRequest, res effects.Res
 	if request.ResolvedWriteTargets[hookpaths.LinksStableKey] == "1" {
 		return false
 	}
+	if request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] == "" &&
+		v2AllClientSourceLinksClean(request.ResolvedWriteTargets) {
+		return false
+	}
 	cmd, _ := trustedBashCommandInput(request.Input)
 	if cmd != "" && !v2CopyMayPreserveLinkOrTree(cmd) {
 		return false
@@ -667,10 +725,16 @@ func v2HasUnansweredWriteAfterCopy(request trustedActionRequest, res effects.Res
 		if e.Kind != effects.KindWrite && e.Kind != effects.KindAppend {
 			continue
 		}
+		if strings.EqualFold(e.Origin.Program, "mkdir") {
+			continue
+		}
 		if e.Target.Type != effects.TargetPath || e.Target.Path == "" || e.Target.Path == "/dev/null" {
 			continue
 		}
 		p := strings.TrimRight(filepath.ToSlash(filepath.Clean(e.Target.Path)), "/")
+		if op := request.ResolvedWriteTargets[hookpaths.OpaqueScopeFactPrefix+p]; op == "0" || op == "c" {
+			continue
+		}
 		for _, cp := range copies {
 			if i > cp.idx && e.Origin.Command != cp.cmd && (p == cp.dst || strings.HasPrefix(p, cp.dst+"/")) {
 				return true
@@ -678,6 +742,21 @@ func v2HasUnansweredWriteAfterCopy(request trustedActionRequest, res effects.Res
 		}
 	}
 	return false
+}
+
+
+func v2AllClientSourceLinksClean(targets map[string]string) bool {
+	seen := 0
+	for k, v := range targets {
+		if !strings.HasPrefix(k, hookpaths.SourceLinkFactPrefix) {
+			continue
+		}
+		if v != "0" {
+			return false
+		}
+		seen++
+	}
+	return seen > 0
 }
 
 func v2ClientTargetsAllOrdinary(targets map[string]string, home string) bool {

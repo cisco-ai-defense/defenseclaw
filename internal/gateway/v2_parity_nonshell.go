@@ -448,6 +448,16 @@ func operandBoundDispatch(parent context.Context, request trustedActionRequest) 
 		findings = mergeBoundedFindings(findings, dispatchTrustedAction(parent, twin))
 	}
 	if over {
+		onlyUncertain := len(findings) > 0
+		for _, f := range findings {
+			if f.RuleID != "ACTION-UNCERTAIN-EFFECT" && f.RuleID != "ACTION-COMPOUND-LIMIT" {
+				onlyUncertain = false
+				break
+			}
+		}
+		if onlyUncertain {
+			findings = nil
+		}
 		findings = withBoundedTruncation(findings, bounded.Of(bounded.Items), request)
 	}
 	return findings, true

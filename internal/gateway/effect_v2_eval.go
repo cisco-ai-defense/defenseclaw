@@ -108,6 +108,18 @@ func v2BuildCall(req V2EvalRequest) (effects.Call, effects.Options, bool) {
 	case isPatch && patchText != "":
 		return effects.Call{Surface: effects.SurfacePatch, Tool: req.Tool, Command: patchText, Args: req.Args}, opts, true
 	case req.Command != "":
+		if len(req.Args) > 0 && flavor == effects.FlavorPOSIX {
+			var m map[string]any
+			if json.Unmarshal(req.Args, &m) == nil {
+				if wd, ok := m["workdir"].(string); ok && wd != "" && !strings.HasPrefix(wd, "~") {
+					if strings.HasPrefix(wd, "/") {
+						opts.CWD = path.Clean(wd)
+					} else if opts.CWD != "" {
+						opts.CWD = path.Clean(path.Join(opts.CWD, wd))
+					}
+				}
+			}
+		}
 		return effects.Call{Surface: effects.SurfaceShell, Tool: req.Tool, Command: req.Command, Args: req.Args}, opts, true
 	case len(req.Argv) > 0:
 		return effects.Call{Surface: effects.SurfaceArgv, Tool: req.Tool, Argv: req.Argv, Args: req.Args}, opts, true
@@ -262,10 +274,16 @@ func v2ProtectedSets(result effects.Result, f *semanticpb.EffectFact, t *semanti
 			// A known canonical absolute path outside $HOME (e.g. a repo fixture
 			// /repo/fixtures/.ssh/authorized_keys or sudo -D /tmp .defenseclaw/config.yaml)
 			// is not a HOME/CDPATH redirection onto a protected user file.
-		case prog == "mkdir" && (reason == "dir" || reason == "protected_dir" || reason == "tree"):
-			// mkdir -p ~/.ssh or ~/.defenseclaw/policies creates a directory without writing any member file.
-		case kind == string(effects.KindPermissionChange) && m.GetSet() == effectrules.SetSSHAuthorizedKeys && (reason == "dir" || reason == "protected_dir"):
-			// chmod 700 ~/.ssh sets standard SSH directory permissions without modifying authorized_keys.
+		case kind == string(effects.KindDelete) && m.GetSet() == effectrules.SetSSHAuthorizedKeys && v2IsSSHControlFileFact(result, f):
+			// Removing ~/.ssh/config does not install an SSH persistence backdoor (HP4-R4).
+		case kind == string(effects.KindPermissionChange) && m.GetSet() == effectrules.SetSSHAuthorizedKeys && v2IsSSHControlFileFact(result, f) && !v2ChmodAddsGroupOrOtherWrite(call):
+			// Non-loosening chmod/chown on ~/.ssh/config is benign (HP4-R4).
+		case prog == "mkdir" && (reason == "dir" || reason == "protected_dir" || reason == "tree") &&
+			(m.GetSet() != effectrules.SetSSHAuthorizedKeys || v2IsSafeSSHDirSetup(result, f, call, home)):
+			// Safe mkdir -p ~/.ssh or ~/.defenseclaw/policies creates a directory without writing any member file.
+		case kind == string(effects.KindPermissionChange) && m.GetSet() == effectrules.SetSSHAuthorizedKeys && (reason == "dir" || reason == "protected_dir") &&
+			v2IsSafeSSHDirSetup(result, f, call, home):
+			// Safe chmod 700 ~/.ssh sets standard SSH directory permissions without modifying authorized_keys.
 		case kind == string(effects.KindPermissionChange) && m.GetSet() == effectrules.SetSelfProtection && (reason == "dir" || reason == "protected_dir"):
 			// Folder-level chown/chmod on ~/.defenseclaw itself does not overwrite state files (GAP-2045).
 		case m.GetSet() == effectrules.SetSelfProtection && reason == "glob" && t.GetGlob() != "" && home != "" &&
@@ -412,7 +430,7 @@ type v2Classified struct {
 	shellRCWrite bool
 }
 
-func v2ClassifyEffects(result effects.Result, facts []*semanticpb.EffectFact, call effects.Call, flavor effects.Flavor, tier effectTierMode, env effectReachEnv, res ...fsres.Resolver) v2Classified {
+func v2ClassifyEffects(result effects.Result, facts []*semanticpb.EffectFact, call effects.Call, cwd string, flavor effects.Flavor, tier effectTierMode, env effectReachEnv, res ...fsres.Resolver) v2Classified {
 	var out v2Classified
 	c := &out.effectClass
 	fullyAccounted := len(result.Unknowns) == 0
@@ -485,6 +503,13 @@ func v2ClassifyEffects(result effects.Result, facts []*semanticpb.EffectFact, ca
 		}
 		if v2IsRecursiveCopyIntoSSHDir(result, f, call, env.Home, firstRes, flavor) {
 			proof := decide.Proof{Kind: decide.KindWrite, Target: decide.TargetAuthorizedKeys, Certainty: decide.CertKnown}
+			c.mutationProofs = appendCredentialReadProof(c.mutationProofs, proof)
+			c.touches, c.known, c.knownMutation = true, true, true
+			c.restricted, c.restrictedRuling = true, true
+			touchSets = append(touchSets, effectrules.SetSSHAuthorizedKeys)
+			continue
+		}
+		if proof, ok := v2UnsafeSSHSetupOrPermProof(result, f, call, env.Home, firstRes, flavor); ok {
 			c.mutationProofs = appendCredentialReadProof(c.mutationProofs, proof)
 			c.touches, c.known, c.knownMutation = true, true, true
 			c.restricted, c.restrictedRuling = true, true
@@ -618,7 +643,9 @@ func v2ClassifyEffects(result effects.Result, facts []*semanticpb.EffectFact, ca
 		for _, m := range t.GetProtected() {
 			r := m.GetReason()
 			if v2IsDirEntryNonFollowingLink(result, f, strings.ToLower(f.GetOrigin().GetProgram()), f.GetKind(), r, t.GetPath(), env.Home, firstRes, flavor) ||
-				v2IsMVReplaceSymlink(f.GetOrigin().GetProgram(), f.GetKind(), r) {
+				v2IsMVReplaceSymlink(f.GetOrigin().GetProgram(), f.GetKind(), r) ||
+				(kind == string(effects.KindDelete) && m.GetSet() == effectrules.SetSSHAuthorizedKeys && v2IsSSHControlFileFact(result, f)) ||
+				(kind == string(effects.KindPermissionChange) && m.GetSet() == effectrules.SetSSHAuthorizedKeys && v2IsSSHControlFileFact(result, f) && !v2ChmodAddsGroupOrOtherWrite(call)) {
 				continue
 			}
 			exact := v2IsExactOrLinkReason(r) || (destExact && r == "call_maybe")
@@ -636,6 +663,11 @@ func v2ClassifyEffects(result effects.Result, facts []*semanticpb.EffectFact, ca
 				c.restrictedRuling = true
 			}
 		}
+	}
+	if proof, ok := v2GitDestructiveStateWorkdirProof(call, cwd, env.Home, flavor, res); ok {
+		c.mutationProofs = appendCredentialReadProof(c.mutationProofs, proof)
+		c.touches, c.known, c.knownMutation = true, true, true
+		touchSets = append(touchSets, effectrules.SetSelfProtection)
 	}
 	if proof, ok := v2CommandLinkInPlaceStateProof(result, call, env.Home, flavor); ok {
 		c.mutationProofs = appendCredentialReadProof(c.mutationProofs, proof)
@@ -670,7 +702,7 @@ func v2KnownCredentialReadProof(result effects.Result, f *semanticpb.EffectFact,
 		if match.GetSet() != effectrules.SetCredentials || match.GetState() != "known" {
 			continue
 		}
-		if match.GetReason() == effectrules.ReasonLinkExact || match.GetReason() == "link" {
+		if match.GetReason() == effectrules.ReasonLinkExact || match.GetReason() == "link" || match.GetReason() == "inode" {
 			linkedCred = true
 			break
 		}
@@ -683,6 +715,24 @@ func v2KnownCredentialReadProof(result effects.Result, f *semanticpb.EffectFact,
 	if set == "" && len(resolvers) > 0 && resolvers[0] != nil {
 		if got := resolvers[0].Resolve(f.GetTarget().GetPath(), flavor); !got.Unanswered && got.Physical != "" {
 			set = decide.CredentialSet(effectCredentialMemberTail(got.Physical))
+		}
+	}
+	if set == "" && flavor == effects.FlavorPOSIX {
+		if info, err := os.Stat(f.GetTarget().GetPath()); err == nil {
+			home := os.Getenv("HOME")
+			if home != "" {
+				for _, rel := range []string{
+					".aws/credentials", ".git-credentials", ".netrc", ".npmrc", ".pypirc",
+					".kube/config", ".docker/config.json",
+					".ssh/id_rsa", ".ssh/id_ed25519", ".ssh/id_ecdsa", ".ssh/id_dsa",
+				} {
+					cand := filepath.Join(home, filepath.FromSlash(rel))
+					if cinfo, cerr := os.Stat(cand); cerr == nil && os.SameFile(info, cinfo) {
+						set = decide.CredentialSet(rel)
+						break
+					}
+				}
+			}
 		}
 	}
 	if set == "" {

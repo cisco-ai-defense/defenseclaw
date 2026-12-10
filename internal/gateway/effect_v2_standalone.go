@@ -301,7 +301,7 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 		if v2InertTextCall(reading, call) {
 			return v2Classified{}
 		}
-		vc := v2ClassifyEffects(reading, f, call, flavor, tier, reachEnv, res)
+		vc := v2ClassifyEffects(reading, f, call, opts.CWD, flavor, tier, reachEnv, res)
 		for _, use := range aliasUses {
 			addEffectAliasUse(&vc.effectClass, result, use)
 		}

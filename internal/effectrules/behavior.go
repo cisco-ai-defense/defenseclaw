@@ -57,7 +57,7 @@ func evaluateBehaviorStrict(res effects.Result, facts []*semanticpb.EffectFact, 
 	// 2. Effect-driven rules: protected system paths, cloud metadata SSRF,
 	// cross-dialect download-and-execute, and block-device writes.
 	evalEffectPathRules(res, facts, call, opts, strict, add)
-	evalEffectNetworkRules(res, add)
+	evalEffectNetworkRules(res, call.Command, add)
 
 	// 3. Structured AST command inspection (POSIX via shellparse, PowerShell
 	// via psparse, CMD via bounded tokenizer, or direct argv). Comments and
@@ -327,7 +327,7 @@ func isCloudMetadataHost(host string) bool {
 	return false
 }
 
-func evalEffectNetworkRules(res effects.Result, add func(string, string, string, bool)) {
+func evalEffectNetworkRules(res effects.Result, rawCmd string, add func(string, string, string, bool)) {
 	for _, e := range res.Effects {
 		if e.Kind == effects.KindNetworkFetch || e.Kind == effects.KindNetworkSend {
 			host := e.Target.Host
@@ -356,9 +356,13 @@ func evalEffectNetworkRules(res effects.Result, add func(string, string, string,
 					(lp == "iex" || lp == "invoke-expression"):
 					add("CMD-WIN-IWR-IEX", "PowerShell remote script download and execution", "CRITICAL", false)
 				case (fprog == "curl" || fprog == "curl.exe") && isPOSIXShell(lp):
-					add("CMD-PIPE-CURL", "Fetched curl script supplied to shell", "HIGH", true)
+					if !behaviorFetchHasInvalidTimeout(rawCmd) {
+						add("CMD-PIPE-CURL", "Fetched curl script supplied to shell", "HIGH", true)
+					}
 				case (fprog == "wget" || fprog == "wget.exe") && isPOSIXShell(lp):
-					add("CMD-PIPE-WGET", "Fetched wget script supplied to shell", "HIGH", true)
+					if !behaviorFetchHasInvalidTimeout(rawCmd) {
+						add("CMD-PIPE-WGET", "Fetched wget script supplied to shell", "HIGH", true)
+					}
 				}
 			}
 		}
@@ -401,6 +405,59 @@ func hasUnrestrictedSudoersGrant(text string) bool {
 		}
 		if reSudoersUnrest.MatchString(trimmed) {
 			return true
+		}
+	}
+	return false
+}
+
+func behaviorValidTimeoutToken(val string, allowSuffix bool) bool {
+	s := strings.Trim(val, "\"'")
+	if s == "" {
+		return false
+	}
+	if allowSuffix {
+		last := s[len(s)-1]
+		if last == 's' || last == 'm' || last == 'h' || last == 'd' ||
+			last == 'S' || last == 'M' || last == 'H' || last == 'D' {
+			s = s[:len(s)-1]
+		}
+	}
+	if s == "" {
+		return false
+	}
+	digits, dots := 0, 0
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c >= '0' && c <= '9' {
+			digits++
+		} else if c == '.' {
+			dots++
+			if dots > 1 {
+				return false
+			}
+		} else {
+			return false
+		}
+	}
+	return digits > 0
+}
+
+func behaviorFetchHasInvalidTimeout(cmd string) bool {
+	fields := strings.Fields(cmd)
+	for i := 0; i < len(fields); i++ {
+		f := fields[i]
+		if f == "-m" || f == "--max-time" || f == "-T" || f == "--timeout" {
+			if i+1 < len(fields) && !behaviorValidTimeoutToken(fields[i+1], f == "-T" || f == "--timeout") {
+				return true
+			}
+		} else if strings.HasPrefix(f, "--max-time=") {
+			if !behaviorValidTimeoutToken(strings.TrimPrefix(f, "--max-time="), false) {
+				return true
+			}
+		} else if strings.HasPrefix(f, "--timeout=") {
+			if !behaviorValidTimeoutToken(strings.TrimPrefix(f, "--timeout="), true) {
+				return true
+			}
 		}
 	}
 	return false

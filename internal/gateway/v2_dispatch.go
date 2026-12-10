@@ -253,7 +253,10 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 	findings = v2ParityAdjustFindings(ctx, request, v2Req, res, findings)
 	// Managed ProtectedHomeHook without hook-client write-target evidence:
 	// a mutating path effect cannot be verified against user-home symlinks, so fail closed.
-	if ((request.ProtectedHomeHook && !hookConfigVerified && v2ProtectedHomeHasUnverifiedWrite(request, res.ExtractResult)) ||
+	clientBudgetOnly := request.ResolvedWriteTargets[hookpaths.BudgetKey] == "1" &&
+		request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] == "" &&
+		!v2ClientTargetsReachAuthorizedKeys(request.ResolvedWriteTargets, request.Input.ActiveHome)
+	if ((request.ProtectedHomeHook && !hookConfigVerified && !clientBudgetOnly && v2ProtectedHomeHasUnverifiedWrite(request, res.ExtractResult)) ||
 		v2HasExplicitlyUnresolvedNativePatch(request, res.ExtractResult)) &&
 		!request.UnknownKeyPossibleOverflow && !v2ParityHasRule(findings, "tamper.detector_state_write") {
 		ruleID := "persistence.ssh_authorized_keys_command"
@@ -309,6 +312,12 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 				findings[i].Proof.Target == decide.TargetState &&
 				severityRank[findings[i].Severity] < severityRank["CRITICAL"] {
 				findings[i].Severity = "CRITICAL"
+			}
+		}
+	} else {
+		for i := range findings {
+			if findings[i].RuleID == "CMD-PIPE-CURL" || findings[i].RuleID == "CMD-PIPE-WGET" {
+				findings[i].Proof = findings[i].Proof.Advise()
 			}
 		}
 	}
@@ -779,12 +788,19 @@ func v2ProtectedHomeHasUnverifiedWrite(request trustedActionRequest, res effects
 	clientRes := fsres.NewClient(request.ResolvedWriteTargets, request.Input.CWD)
 	isFileOrPatch := res.Surface == effects.SurfaceFileTool || res.Surface == effects.SurfacePatch
 	unproven := request.ResolvedWriteTargets[hookpaths.UnprovenReasonKey]
-	if !clientRes.Incomplete() && !isFileOrPatch &&
+	bashCmd, _ := trustedBashCommandInput(request.Input)
+	if !isFileOrPatch &&
+		request.ResolvedWriteTargets != nil &&
+		request.ResolvedWriteTargets[hookpaths.CWDKey] != "" &&
+		request.ResolvedWriteTargets[hookpaths.BudgetKey] != "1" &&
+		request.ResolvedWriteTargets[hookpaths.DotDotWalkUnresolvedKey] != "1" &&
+		request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] == "" &&
 		(unproven == "" || unproven == "dynamic-argument" || unproven == "copy-directory" || unproven == "function") &&
-		!v2ClientTargetsHaveExplicitUnknown(request.ResolvedWriteTargets) {
+		!v2ClientTargetsHaveExplicitUnknownForCmd(request.ResolvedWriteTargets, bashCmd) &&
+		!v2ClientTargetsReachAuthorizedKeys(request.ResolvedWriteTargets, request.Input.ActiveHome) &&
+		(!v2TextMentionsSSHTarget(bashCmd) || v2IsBenignManagedSSHCommand(bashCmd)) {
 		return false
 	}
-	bashCmd, _ := trustedBashCommandInput(request.Input)
 	parityRes := &v2ParityClientResolver{client: clientRes, evidence: request.ResolvedWriteTargets, command: bashCmd}
 	flavor := effects.FlavorPOSIX
 	if request.windowsShellDialect || windowsShapedPath(request.Input.CWD) || windowsShapedPath(request.Input.ActiveHome) {

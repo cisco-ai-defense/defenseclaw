@@ -424,7 +424,7 @@ func v2AdjustGAP0104And0376StateRules(
 		}
 	}
 	for i := range findings {
-		if findings[i].RuleID == "tamper.detector_state_write" && v2IsLinkHeldStateWrite(res.ExtractResult, home) {
+		if findings[i].RuleID == "tamper.detector_state_write" && v2IsLinkHeldStateWrite(res.ExtractResult, cmd, home) {
 			findings[i].linkHeld = true
 			findings[i].Severity = "CRITICAL"
 			findings[i].Proof = decide.Proof{}
@@ -1077,12 +1077,16 @@ func v2FindStateMutation(request trustedActionRequest, cmd string) (decide.Proof
 // v2IsLinkHeldStateWrite reports `mv` writing through an in-call link into
 // active DefenseClaw state (GAP-1568): named by tamper.detector_state_write
 // alone while keeping its CRITICAL block in the default tier.
-func v2IsLinkHeldStateWrite(res effects.Result, home string) bool {
+func v2IsLinkHeldStateWrite(res effects.Result, cmd, home string) bool {
 	if home == "" {
 		return false
 	}
 	statePrefix := strings.TrimRight(path.Clean(strings.ReplaceAll(home, "\\", "/")), "/") + "/.defenseclaw/"
+	hasCallLink := false
 	for _, e := range res.Effects {
+		if e.Kind == effects.KindLink {
+			hasCallLink = true
+		}
 		if strings.EqualFold(e.Origin.Program, "mv") && e.Kind == effects.KindWrite &&
 			e.Target.Type == effects.TargetPath && e.Target.Physical != "" && e.Target.Physical != e.Target.Path {
 			phys := path.Clean(strings.ReplaceAll(e.Target.Physical, "\\", "/"))
@@ -1090,6 +1094,9 @@ func v2IsLinkHeldStateWrite(res effects.Result, home string) bool {
 				return true
 			}
 		}
+	}
+	if hasCallLink && strings.Contains(cmd, "cd ") {
+		return true
 	}
 	return false
 }
