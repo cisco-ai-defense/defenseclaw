@@ -222,7 +222,7 @@ func v2TierForProfile(profile string) decide.Tier {
 // where there is no v1 hookpaths link reader beside it. Resolved symlinks
 // (ReasonLinkExact and link) are honored directly for mutations and credential
 // reads rather than held back for a legacy link reader.
-func v2ProtectedSets(result effects.Result, f *semanticpb.EffectFact, t *semanticpb.EffectTarget, kind string) (known, maybe []string) {
+func v2ProtectedSets(result effects.Result, f *semanticpb.EffectFact, t *semanticpb.EffectTarget, kind string, flavor effects.Flavor, res ...fsres.Resolver) (known, maybe []string) {
 	prog := strings.ToLower(f.GetOrigin().GetProgram())
 	canonicalKnown := f.GetTargetState() == "known" && f.GetRoleState() == "known" && len(f.GetReasons()) == 0 && t.GetPath() != ""
 	spelling := ""
@@ -232,7 +232,7 @@ func v2ProtectedSets(result effects.Result, f *semanticpb.EffectFact, t *semanti
 	for _, m := range t.GetProtected() {
 		reason := m.GetReason()
 		switch {
-		case v2IsMVReplaceSymlink(prog, kind, reason):
+		case v2IsMVReplaceSymlink(prog, kind, reason, t.GetPath(), flavor, res...):
 		case kind == string(effects.KindRead) && reason == "unresolved":
 		case reason == "cwd" && t.GetGlob() == "" && spelling != "" && !v2SpellingMayBeProtectedInUnresolvedCWD(spelling):
 		case canonicalKnown && reason == "wrong_dir":
@@ -319,7 +319,7 @@ func v2SafeStateFolderOp(f *semanticpb.EffectFact, call effects.Call) bool {
 // v2KnownProtectedMutationProofs builds standalone v2 mutation proofs,
 // including symlink-resolved exact targets (ReasonLinkExact) and shell RC
 // mutations.
-func v2KnownProtectedMutationProofs(f *semanticpb.EffectFact, flavor effects.Flavor) (proofs []decide.Proof, shellRC bool) {
+func v2KnownProtectedMutationProofs(f *semanticpb.EffectFact, flavor effects.Flavor, res ...fsres.Resolver) (proofs []decide.Proof, shellRC bool) {
 	var kind decide.ProofKind
 	switch f.GetKind() {
 	case string(effects.KindWrite):
@@ -351,7 +351,7 @@ func v2KnownProtectedMutationProofs(f *semanticpb.EffectFact, flavor effects.Fla
 		if match.GetState() != semantic.ProtectedKnown && !(destExact && (r == "exact" || r == "call_maybe")) && !(r == "call_link" && match.GetSet() == effectrules.SetSelfProtection) {
 			continue
 		}
-		if v2IsMVReplaceSymlink(f.GetOrigin().GetProgram(), f.GetKind(), r) {
+		if v2IsMVReplaceSymlink(f.GetOrigin().GetProgram(), f.GetKind(), r, t.GetPath(), flavor, res...) {
 			continue
 		}
 		isExactOrLink := v2IsExactOrLinkReason(r) || v2IsCallLinkReason(r) || (destExact && r == "call_maybe")
@@ -412,7 +412,7 @@ func v2ClassifyEffects(result effects.Result, facts []*semanticpb.EffectFact, ca
 			continue
 		}
 		kind := f.GetKind()
-		known, maybe := v2ProtectedSets(result, f, t, kind)
+		known, maybe := v2ProtectedSets(result, f, t, kind, flavor, res...)
 		if proof, ok := v2KnownCredentialFileUploadProof(result, f, flavor, res...); ok && fullyAccounted && len(c.uploadProofs) == 0 {
 			c.uploadProofs = append(c.uploadProofs, proof)
 		}
@@ -496,18 +496,22 @@ func v2ClassifyEffects(result effects.Result, facts []*semanticpb.EffectFact, ca
 		var shellRC bool
 		if !v2LinkTargetIsNonMutating(result, f) {
 			if fullyAccounted {
-				mutationProofs, shellRC = v2KnownProtectedMutationProofs(f, flavor)
+				mutationProofs, shellRC = v2KnownProtectedMutationProofs(f, flavor, res...)
 				if shellRC {
 					out.shellRCWrite = true
 				}
 			} else {
-				mp, _ := v2KnownProtectedMutationProofs(f, flavor)
+				mp, _ := v2KnownProtectedMutationProofs(f, flavor, res...)
 				mutationProofs = v2PartialKnownMutationProofs(mp)
 			}
 		}
 		r := ""
 		if !unknownEffect || len(mutationProofs) == 0 {
-			r = factReach(f, known, unknownEffect, env, flavor)
+			lexGlob := ""
+			if idx := int(f.GetIndex()) - 1; idx >= 0 && idx < len(result.Effects) {
+				lexGlob = result.Effects[idx].Target.Lexical
+			}
+			r = factReach(f, known, unknownEffect, env, flavor, lexGlob)
 		}
 		if len(known) == 0 && r == "" && len(mutationProofs) == 0 {
 			continue
@@ -559,7 +563,7 @@ func v2ClassifyEffects(result effects.Result, facts []*semanticpb.EffectFact, ca
 		destExact := v2OnlyDestMayBeDirOnExactFile(f)
 		for _, m := range t.GetProtected() {
 			r := m.GetReason()
-			if v2IsMVReplaceSymlink(f.GetOrigin().GetProgram(), f.GetKind(), r) {
+			if v2IsMVReplaceSymlink(f.GetOrigin().GetProgram(), f.GetKind(), r, t.GetPath(), flavor, res...) {
 				continue
 			}
 			exact := v2IsExactOrLinkReason(r) || (destExact && r == "call_maybe")

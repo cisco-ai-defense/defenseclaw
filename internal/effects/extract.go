@@ -424,7 +424,9 @@ type walker struct {
 	// exported records which shell variables a child process inherits (POSIX
 	// frontends only; cmd and PowerShell variables are all environment).
 	exported   map[string]bool
-	curDialect Dialect
+	curDialect    Dialect
+	inControlCond bool
+	inLinkedChain bool
 	// aliasDrive: drive letters that subst / net use / New-PSDrive may have bound
 	// to another directory; a path on one is not what its letter says. aliasAll
 	// is set when the letter could not be read (round 8, K43/S34).
@@ -699,7 +701,15 @@ func (w *walker) walkScript(s *Script, depth int) {
 				w.hidden++
 			}
 			start := len(w.res.Effects)
+			prevCtrl, prevLinked := w.inControlCond, w.inLinkedChain
+			w.inControlCond = prevCtrl || st.ControlCond
+			w.inLinkedChain = st.Link != OpNone
+			chainBefore := w.cdChain
 			w.commandStage(c, s.Dialect, depth, st.Cond || c.Cond)
+			w.inControlCond, w.inLinkedChain = prevCtrl, prevLinked
+			if w.cdChain != chainBefore && w.cdChain != nil {
+				w.narrowed, w.narrowedOther = nil, nil
+			}
 			if st.ControlCond {
 				for j := start; j < len(w.res.Effects); j++ {
 					w.res.Effects[j].ControlCond = true
@@ -2810,11 +2820,19 @@ func (w *walker) applyCWDChange(program string, args []Word, dialect Dialect, co
 		return false
 	}
 	if popd {
-		if !cond && len(args) == 0 && len(w.cwdStack) > 0 && w.cwdStack[len(w.cwdStack)-1] != "" {
+		if (!cond || !w.inControlCond || w.inLinkedChain) && len(args) == 0 && len(w.cwdStack) > 0 && w.cwdStack[len(w.cwdStack)-1] != "" {
+			old := w.cwdNow()
 			n := len(w.cwdStack)
 			prev := w.cwdStack[n-1]
 			w.cwdStack = w.cwdStack[:n-1]
-			w.setCWDState(cwdState{cwd: prev})
+			if !cond {
+				w.setCWDState(cwdState{cwd: prev})
+			} else {
+				succ := cwdState{cwd: prev}
+				joined := joinCWD(succ, old)
+				w.setCWDState(joined)
+				w.cdChain = &cdChain{succ: succ, fail: old, joined: joined, andOK: true, orOK: true}
+			}
 			w.trackDirStackUpdate("popd", args, prev, "")
 			return true
 		}
@@ -2895,11 +2913,17 @@ func (w *walker) applyCWDChange(program string, args []Word, dialect Dialect, co
 		}
 	}
 	stackTarget := succ.cwd
-	// A conditional cd (in an if/case/loop/&&-tail/function) cannot be proven to
-	// run, so afterwards the cwd is unknown (review N2).
+	// A conditional cd (in an if/case/loop/function) cannot be proven to
+	// run, so afterwards the cwd is unknown (review N2). In an &&/|| chain
+	// outside control flow, preserve succ/old as a cdChain so later && stages
+	// narrow cleanly (e.g. `pushd ./src && popd && cd ~ && ...`).
 	if cond {
-		succ = cwdState{}
-		mayFail = false
+		if (!w.inControlCond || w.inLinkedChain) && succ.cwd != "" && old.cwd != "" {
+			mayFail = true
+		} else {
+			succ = cwdState{}
+			mayFail = false
+		}
 	}
 	w.trackDirStackUpdate(program, args, old.cwd, stackTarget)
 	joined := succ
@@ -5029,6 +5053,8 @@ func (w *walker) recordLink(op operand, ops []operand) {
 		targetAbs := targetSpelling
 		if abs, ok, _ := placePath(targetSpelling, lo); ok {
 			targetAbs = abs
+		} else if lex := lexicalCandidate(targetSpelling, lo); lex != "" {
+			targetAbs = lex
 		}
 		t := Target{Path: linkPath, Flavor: w.o.flavor(), CaseFold: w.o.CaseInsensitive}
 		w.links[t.Key()] = targetAbs

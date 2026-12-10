@@ -296,7 +296,9 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 			return v2Classified{}
 		}
 		vc := v2ClassifyEffects(reading, f, call, flavor, tier, reachEnv, res)
-		effectReachUnplaced(&vc.effectClass, reading, f, text, req.ActiveHome, flavor)
+		if !v2AllEffectsAccountedOrDestMayBeDir(reading, f) {
+			effectReachUnplaced(&vc.effectClass, reading, f, text, req.ActiveHome, flavor)
+		}
 		return vc
 	}
 	vc := grade(result, facts, opts.Flavor)
@@ -463,6 +465,7 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 			// COVER112 argkey) still names authorized_keys and blocks in all tiers,
 			// provided the command actually targets authorized_keys (not just mkdir on ~/.ssh).
 			if effectSetContains(shadow.Sets, effectrules.SetSSHAuthorizedKeys) &&
+				v2FactsDirectlyReachAuthorizedKeys(facts, shadow) &&
 				(mutatingEffectKind(shadow.Kind) || v2ResultHasLocalMutatingPathEffect(result)) &&
 				!strings.EqualFold(shadow.Program, "mkdir") &&
 				!effectSetContains(shadow.Reach, effectrules.ReachGlob) {
@@ -710,6 +713,49 @@ func v2IsPrivateLocalCredentialReadOrCopy(res effects.Result) bool {
 		}
 	}
 	return sawPrivate
+}
+
+func v2AllEffectsAccountedOrDestMayBeDir(result effects.Result, facts []*semanticpb.EffectFact) bool {
+	if len(result.Unknowns) > 0 || len(facts) == 0 {
+		return false
+	}
+	for _, f := range facts {
+		kind := f.GetKind()
+		if kind == string(effects.KindOpaque) || f.GetRoleState() != "known" {
+			return false
+		}
+		if f.GetTargetState() == "known" {
+			continue
+		}
+		if f.GetTarget().GetPath() != "" && len(f.GetReasons()) > 0 {
+			onlyDestDir := true
+			for _, r := range f.GetReasons() {
+				if !strings.HasSuffix(r, string(effects.ReasonDestMayBeDir)) {
+					onlyDestDir = false
+					break
+				}
+			}
+			if onlyDestDir {
+				continue
+			}
+		}
+		return false
+	}
+	return true
+}
+
+func v2FactsDirectlyReachAuthorizedKeys(facts []*semanticpb.EffectFact, shadow EffectShadowResult) bool {
+	if effectSetContains(shadow.Reach, effectrules.ReachName) || effectSetContains(shadow.Reach, effectrules.ReachCode) {
+		return true
+	}
+	for _, f := range facts {
+		for _, m := range f.GetTarget().GetProtected() {
+			if m.GetSet() == effectrules.SetSSHAuthorizedKeys && m.GetReason() != "unresolved" {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func v2IsInlineUnprintedRead(res effects.Result) bool {

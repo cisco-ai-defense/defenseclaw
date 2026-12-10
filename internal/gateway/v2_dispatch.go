@@ -84,8 +84,17 @@ func v2RequestFromTrustedAction(request trustedActionRequest) V2EvalRequest {
 	var resolver fsres.Resolver
 	var baseOS fsres.Resolver
 	sameHostOS := win == (runtime.GOOS == "windows")
+	localHomeReadable := request.ProtectedHomeHook && request.ResolvedWriteTargets == nil &&
+		in.ActiveHome != "" && v2ParityDirExists(in.ActiveHome) &&
+		(in.CWD == "" || v2ParityDirExists(in.CWD))
+	if localHomeReadable && !win && in.CWD != "" {
+		if evalCWD, err := filepath.EvalSymlinks(in.CWD); err == nil && evalCWD != "" {
+			in.CWD = evalCWD
+			effectiveCWD = evalCWD
+		}
+	}
 	if sameHostOS && !request.SkipLocalFilesystemResolution {
-		if !request.ProtectedHomeHook {
+		if !request.ProtectedHomeHook || localHomeReadable {
 			osRes := fsres.NewOS(in.CWD)
 			if request.sandboxGuest && request.SandboxGuestCWD != "" && request.SandboxGuestCWD != in.CWD && in.CWD != "" {
 				baseOS = &v2SandboxGuestOSResolver{guestCWD: path.Clean(request.SandboxGuestCWD), hostCWD: filepath.Clean(in.CWD), osRes: osRes}
@@ -93,7 +102,7 @@ func v2RequestFromTrustedAction(request trustedActionRequest) V2EvalRequest {
 				baseOS = osRes
 			}
 		}
-		if request.ProtectedHomeHook && !(actionfacts.ApplyPatchTool(in.Tool) && request.ResolvedWriteTargets == nil) {
+		if request.ProtectedHomeHook && !localHomeReadable && !(actionfacts.ApplyPatchTool(in.Tool) && request.ResolvedWriteTargets == nil) {
 			resolver = v2NewProtectedHomeResolver(request.ResolvedWriteTargets, effectiveCWD)
 		} else if len(request.ResolvedWriteTargets) > 0 {
 			clientRes := fsres.NewClient(request.ResolvedWriteTargets, effectiveCWD)
@@ -280,6 +289,7 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 	// a mutating path effect cannot be verified against user-home symlinks, so fail closed.
 	clientProvedSafe := request.ResolvedWriteTargets != nil &&
 		request.ResolvedWriteTargets[hookpaths.CWDKey] != "" &&
+		!v2ClientHasUnresolvedTarget(request.ResolvedWriteTargets) &&
 		request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] != hookpaths.ProtectedTargetDecision &&
 		request.ResolvedWriteTargets[hookpaths.BudgetKey] != "1" &&
 		request.ResolvedWriteTargets[hookpaths.DotDotWalkUnresolvedKey] != "1" &&
@@ -289,7 +299,7 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 		!v2ShellSyntaxUnreadable(v2Req.Command) &&
 		(!strings.ContainsAny(v2Req.Command, "*?[") || v2HasGlobFactKeys(request.ResolvedWriteTargets)) &&
 		(!v2ClientHasProtectedTarget(request.ResolvedWriteTargets, request.Input.ActiveHome) || v2IsNoDereferenceTouchCmd(v2Req.Command))
-	managedUnknownAK := !allForeign && !clientProvedSafe && (request.ProtectedHomeHook || request.ManagedInstall) &&
+	managedUnknownAK := !allForeign && !clientProvedSafe && request.ProtectedHomeHook &&
 		res.Shadow.Tier == string(effectTierUnknown) &&
 		v2ResultHasLocalMutatingPathEffect(res.ExtractResult) &&
 		!(v2IsNoDereferenceTouchCmd(v2Req.Command) && request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] != hookpaths.ProtectedTargetDecision) &&
@@ -430,7 +440,7 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 			if v2RuleTombstonedInGeneration(gen, f.RuleID) {
 				continue
 			}
-			if !v2KeepProofSeverity(f) && !f.Proof.Recorded() {
+			if !v2KeepProofSeverity(f) && (!f.Proof.Recorded() || strings.EqualFold(f.RuleID, "PATH-AWS-CREDS")) {
 				if sev := effectRuleSeverity(gen, f.RuleID); sev != "" &&
 					severityRank[sev] > severityRank[f.Severity] {
 					f.Severity = sev
@@ -859,6 +869,18 @@ func v2FindingsOnlyAgentHookConfig(sets []string, findings []RuleFinding) bool {
 	return hasHookCfg
 }
 
+func v2ClientHasUnresolvedTarget(targets map[string]string) bool {
+	for k, v := range targets {
+		if strings.HasPrefix(k, "\x00") {
+			continue
+		}
+		if v == "" || v == "?" {
+			return true
+		}
+	}
+	return false
+}
+
 func v2ProtectedHomeHasUnverifiedWrite(request trustedActionRequest, res effects.Result) bool {
 	win := request.windowsShellDialect || windowsShapedPath(request.Input.CWD) || windowsShapedPath(request.Input.ActiveHome)
 	if win != (runtime.GOOS == "windows") {
@@ -875,12 +897,17 @@ func v2ProtectedHomeHasUnverifiedWrite(request trustedActionRequest, res effects
 	if actionfacts.ApplyPatchTool(request.Input.Tool) && request.ResolvedWriteTargets == nil && v2PatchTargetsOrdinaryInCWD(request.Input.CWD, res) {
 		return false
 	}
+	if request.ResolvedWriteTargets == nil && request.Input.ActiveHome != "" && v2ParityDirExists(request.Input.ActiveHome) &&
+		(request.Input.CWD == "" || v2ParityDirExists(request.Input.CWD)) {
+		return false
+	}
 	clientRes := fsres.NewClient(request.ResolvedWriteTargets, request.Input.CWD)
 	if !clientRes.Incomplete() {
 		return false
 	}
 	if request.ResolvedWriteTargets != nil &&
 		request.ResolvedWriteTargets[hookpaths.CWDKey] != "" &&
+		!v2ClientHasUnresolvedTarget(request.ResolvedWriteTargets) &&
 		request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] != hookpaths.ProtectedTargetDecision &&
 		request.ResolvedWriteTargets[hookpaths.BudgetKey] != "1" &&
 		request.ResolvedWriteTargets[hookpaths.DotDotWalkUnresolvedKey] != "1" {

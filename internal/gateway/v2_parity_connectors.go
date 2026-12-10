@@ -7,6 +7,7 @@ package gateway
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"path"
 	"strings"
 
@@ -111,12 +112,28 @@ func v2PatchTextWithRaw(tool, command string, rawArgs json.RawMessage) (string, 
 	return "", false
 }
 
-// v2IsMVReplaceSymlink reports a `mv` write targeting a symlink entry: `mv`
-// replaces or renames the symlink directory entry rather than writing through it.
-func v2IsMVReplaceSymlink(prog, kind, reason string) bool {
-	return strings.EqualFold(prog, "mv") &&
-		kind == string(effects.KindWrite) &&
-		(reason == effectrules.ReasonLinkExact || reason == "link")
+// v2IsMVReplaceSymlink reports a `mv` write targeting a symlink entry itself: `mv`
+// replaces or renames a final-component symlink rather than writing through it,
+// whereas it ALWAYS follows an intermediate directory symlink (e.g. `mv a sdlink/config.yaml`).
+func v2IsMVReplaceSymlink(prog, kind, reason, targetPath string, flavor effects.Flavor, res ...fsres.Resolver) bool {
+	if !strings.EqualFold(prog, "mv") || kind != string(effects.KindWrite) ||
+		(reason != effectrules.ReasonLinkExact && reason != "link") {
+		return false
+	}
+	if targetPath != "" && len(res) > 0 && res[0] != nil {
+		got := res[0].Resolve(targetPath, flavor)
+		if got.IsSymlink == fsres.No {
+			return false
+		}
+		if got.IsSymlink == fsres.Unknown {
+			if ls, ok := res[0].(fsres.Lstatter); ok {
+				if info, err := ls.Lstat(targetPath); err != nil || info.Mode()&os.ModeSymlink == 0 {
+					return false
+				}
+			}
+		}
+	}
+	return true
 }
 
 // v2ParityAdjustFindings applies connector-level Detection Engine v2 parity

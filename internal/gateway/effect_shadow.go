@@ -825,7 +825,7 @@ func effectKnownHookConfigWritePreservesRegistration(result effects.Result, f *s
 // components can select a member (effectrules.GlobReaches: ~/* does not
 // select ~/.ssh), and a known path beside the members only when it is one or
 // an ancestor of one (effectrules.KnownPathReaches).
-func factReach(f *semanticpb.EffectFact, known []string, unknownEffect bool, env effectReachEnv, flavor effects.Flavor) string {
+func factReach(f *semanticpb.EffectFact, known []string, unknownEffect bool, env effectReachEnv, flavor effects.Flavor, lexicalGlob ...string) string {
 	if len(known) > 0 {
 		if unknownEffect {
 			return effectrules.ReachName
@@ -833,6 +833,10 @@ func factReach(f *semanticpb.EffectFact, known []string, unknownEffect bool, env
 		return ""
 	}
 	t := f.GetTarget()
+	globPat := t.GetGlob()
+	if len(lexicalGlob) > 0 && lexicalGlob[0] != "" {
+		globPat = lexicalGlob[0]
+	}
 	for _, m := range t.GetProtected() {
 		if m.GetState() != semantic.ProtectedUnknown || m.GetReason() == "link" || m.GetReason() == effectrules.ReasonLinkExact ||
 			f.GetKind() == string(effects.KindRead) && m.GetReason() == "unresolved" {
@@ -843,7 +847,7 @@ func factReach(f *semanticpb.EffectFact, known []string, unknownEffect bool, env
 			// The shell's dot rule holds only in a POSIX reading of a call
 			// that does not turn dot matching on.
 			dotRule := f.GetOrigin().GetDialect() == string(effects.DialectPOSIX) && !env.DotGlob
-			if t.GetGlob() != "" && !effectrules.GlobReaches(t.GetGlob(), env.Home, flavor, dotRule, f.GetKind() == string(effects.KindDelete), m.GetSet()) {
+			if globPat != "" && !effectrules.GlobReaches(globPat, env.Home, flavor, dotRule, f.GetKind() == string(effects.KindDelete), m.GetSet()) {
 				continue
 			}
 		case "dir":
@@ -1116,6 +1120,9 @@ func effectShadowFindings(res EffectShadowResult, mode effectRulesMode) []RuleFi
 		if proof.Target == decide.TargetState {
 			// The 1.0.10 tamper.detector_state_write title (GAP-0747, GAP-1261).
 			f.Title = "DefenseClaw security state mutation"
+		}
+		if proof.Target == decide.TargetAuthorizedKeys {
+			f.Title = "SSH authorized keys mutation"
 		}
 		f.proof = newFindingProof(findingProofEffect, ruleID, mode == effectRulesOn)
 		findings = append(findings, f)

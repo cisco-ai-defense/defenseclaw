@@ -540,15 +540,16 @@ func v2DirectDefenseClawStateMutation(res effects.Result, home string) (decide.P
 		dcDir = path.Clean(strings.ReplaceAll(home, `\`, "/") + "/.defenseclaw")
 	}
 	for _, e := range res.Effects {
-		if e.Target.Type != effects.TargetPath || !mutatingEffectKind(string(e.Kind)) {
+		if e.Target.Type != effects.TargetPath || !mutatingEffectKind(string(e.Kind)) || e.Kind == effects.KindLink {
 			continue
 		}
-		p := firstNonEmpty(e.Target.Path, e.Target.Spelling)
-		if p == "" {
-			continue
-		}
-		if v2IsDefenseClawStatePath(path.Clean(strings.ReplaceAll(p, `\`, "/")), dcDir) {
-			return effectProofKind(string(e.Kind)), true
+		for _, cand := range []string{e.Target.Path, e.Target.Physical, e.Target.Spelling} {
+			if cand == "" {
+				continue
+			}
+			if v2IsDefenseClawStatePath(path.Clean(strings.ReplaceAll(cand, `\`, "/")), dcDir) {
+				return effectProofKind(string(e.Kind)), true
+			}
 		}
 	}
 	return 0, false
