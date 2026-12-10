@@ -41,9 +41,13 @@ const correlationGraphBudgetPerDecision = 5200
 // a rollback to 1.0.9, which keeps every block and alert; its hook counters,
 // audit-export connector-hook lines and replay check read connector-hook
 // rows only, so they miss the benign allows 1.0.10 wrote. Pinned at the bytes
-// measured on s8/recset (R4+R5 on rel/1.0.10) plus about 5 percent.
+// measured on s8/recset (R4+R5 on rel/1.0.10) plus about 5 percent. 1.0.13
+// adds the agent identity facts (identity id, verified, config root and the
+// hashed host.id) to each connector-hook audit record: a benign PreToolUse
+// measured 10854 bytes without host.id and 11319 with it on dc-build-1, so the
+// PreToolUse budget is 11319 plus about 2.5 percent.
 const (
-	hookStoreBudgetPerBenignPreToolUse = 11300
+	hookStoreBudgetPerBenignPreToolUse = 11600
 	hookStoreBudgetPerSettledPair      = 33500
 )
 

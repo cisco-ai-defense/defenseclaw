@@ -325,10 +325,13 @@ func TestHookAgentIdentityIgnoresClaimsAndKeysInstances(t *testing.T) {
 	foundDefault, foundClaimed := false, false
 	for _, row := range body.Identities {
 		if row.AgentID == want {
-			if row.UserID == "4242" && row.InstallHint == "" && row.SessionsSeen >= 1 {
+			// The session named a root on a later hook, so it counts on
+			// the claimed row and no longer on the default row.
+			if row.UserID == "4242" && row.InstallHint == "" {
 				foundDefault = true
 			}
-			if row.UserID == "4242" && row.InstallHint == "/srv/elsewhere/.claude" {
+			if row.UserID == "4242" && row.InstallHint == "/srv/elsewhere/.claude" &&
+				row.SessionsSeen == 1 && row.LastSessionID == "sess-shared" {
 				foundClaimed = true
 			}
 		}
