@@ -195,15 +195,58 @@ func (a *APIServer) managedAIDOnly() bool {
 	return a != nil && a.scannerCfg != nil && managed.IsManagedEnterprise(a.scannerCfg.DeploymentMode)
 }
 
-// inspectManagedAIDOnly is the managed_enterprise hook-lane inspection
-// path: Cisco AI Defense is the only thing that can block. Static
-// block/allow lists, MCP-server blocks, connector regex packs, CodeGuard,
-// and the LLM judge are all skipped. When AID returns no verdict (unwired /
-// down / timeout / token failure — hookAIDInspect returns nil), the request
-// fails open with an explicit allow verdict.
+// aidOnly reports whether the guardrail.aid_only config flag is set.
+// In aid_only mode, AID is the sole scanner (local detectors are disabled),
+// but unlike managed_enterprise, admin lists (static blocks/allows, MCP-server
+// blocks) remain enforced.
+func (a *APIServer) aidOnly() bool {
+	return a != nil && a.scannerCfg != nil && a.scannerCfg.Guardrail.AIDOnly
+}
+
+// localDetectorsOff returns true when local content scanners (regex patterns,
+// CodeGuard, YARA rules, LLM judge) should be disabled: either managed_enterprise
+// or aid_only mode is active.
+func (a *APIServer) localDetectorsOff() bool {
+	return a.managedAIDOnly() || a.aidOnly()
+}
+
+// hasInspectableContent returns true if content is non-empty and not just
+// whitespace or semantically empty JSON (e.g. {}, []).
+func hasInspectableContent(content string) bool {
+	trimmed := strings.TrimSpace(content)
+	return trimmed != "" && trimmed != "{}" && trimmed != "[]"
+}
+
+// inspectManagedAIDOnly is the managed_enterprise and aid_only hook-lane
+// inspection path: Cisco AI Defense is the only scanner that can block.
+// In managed_enterprise mode, static block/allow lists and MCP-server blocks
+// are also skipped (AID-only). In aid_only mode, admin lists remain enforced.
+// When AID returns no verdict (unwired / down / timeout / token failure —
+// hookAIDInspect returns nil):
+//   - managed_enterprise: always fails open (allow verdict)
+//   - aid_only + hook_fail_mode=closed: fails closed (block verdict + diagnostic)
+//   - aid_only + hook_fail_mode=open: fails open (allow verdict)
 func (a *APIServer) inspectManagedAIDOnly(toolName, content string) *ToolInspectVerdict {
 	aid := a.hookAIDInspect(toolName, content)
 	if aid == nil {
+		// AID unavailable: check fail mode
+		// Only fail closed if there's actual content to inspect.
+		if a.aidOnly() && a.scannerCfg.Guardrail.AIDFailClosed() && hasInspectableContent(content) {
+			// Determine reason: unwired vs unavailable
+			reason := aidFailOpenUnavailable
+			if a.ciscoInspector == nil || a.scannerCfg == nil || !a.scannerCfg.CiscoAIDefense.HookSurfaceEnabled() {
+				reason = aidFailOpenUnwired
+			}
+			recordAIDFailClosed(context.Background(), reason, "tool_call")
+			v := aidFailClosedVerdict()
+			return &ToolInspectVerdict{
+				Action:   v.Action,
+				Severity:   v.Severity,
+				Reason:   v.Reason,
+				Findings: []string{"AID-FAIL-CLOSED"},
+			}
+		}
+		// managed_enterprise or aid_only fail-open, or no content to inspect
 		return &ToolInspectVerdict{Action: "allow", Severity: "NONE", Findings: []string{}}
 	}
 	return mergeWithAIDVerdict(nil, aid)
@@ -216,7 +259,8 @@ func (a *APIServer) hookAIDInspect(toolName string, content string) *ScanVerdict
 	if a.scannerCfg == nil || !a.scannerCfg.CiscoAIDefense.HookSurfaceEnabled() {
 		return nil
 	}
-	if content == "" {
+	// Treat empty strings and semantically empty JSON as no content.
+	if !hasInspectableContent(content) {
 		return nil
 	}
 	// Prepend the tool name to the content so AID classifiers that
@@ -402,6 +446,13 @@ func (a *APIServer) inspectToolPolicyCtx(ctx context.Context, req *ToolInspectRe
 		}
 	}
 
+	// aid_only: After admin lists (static block/allow, MCP-server block), if
+	// aid_only mode is active, skip local detectors (regex, CodeGuard, judge)
+	// and go straight to AID inspection with fail-closed handling.
+	if a.aidOnly() {
+		return a.inspectManagedAIDOnly(req.Tool, string(req.Args))
+	}
+
 	argsStr := string(req.Args)
 	toolName := req.Tool
 
@@ -539,11 +590,11 @@ func isWriteToolName(tool string) bool {
 // runCodeGuardOnArgs extracts path/content from write_file/edit_file args
 // and runs CodeGuard content scanning.
 func (a *APIServer) runCodeGuardOnArgs(req *ToolInspectRequest) []scanner.Finding {
-	// managed_enterprise: local content scanners (CodeGuard/ClawShield)
+	// managed_enterprise / aid_only: local content scanners (CodeGuard/ClawShield)
 	// are disabled — AID is authoritative. Defense-in-depth: short-circuit
 	// here too so no other caller re-introduces CodeGuard blocking in
-	// managed mode (e.g. the allow-listed write-tool path).
-	if a.managedAIDOnly() {
+	// managed or aid_only modes (e.g. the allow-listed write-tool path).
+	if a.localDetectorsOff() {
 		return nil
 	}
 	// the managed inspect-tool hook serializes
@@ -643,10 +694,14 @@ func (a *APIServer) inspectMessageContent(ctx context.Context, req *ToolInspectR
 		return &ToolInspectVerdict{Action: "allow", Severity: "NONE", Findings: []string{}}
 	}
 
-	// managed_enterprise: Cisco AI Defense is the sole decision-maker.
+	// managed_enterprise / aid_only: Cisco AI Defense is the sole decision-maker.
 	// Skip the connector regex packs and the judge lane; AID inspects the
-	// message content directly and a nil AID verdict fails open.
+	// message content directly. In aid_only mode with fail-closed, a nil AID
+	// verdict blocks; otherwise it fails open.
 	if a.managedAIDOnly() {
+		return a.inspectManagedAIDOnly("message", content)
+	}
+	if a.aidOnly() {
 		return a.inspectManagedAIDOnly("message", content)
 	}
 

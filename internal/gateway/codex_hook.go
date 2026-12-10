@@ -506,6 +506,10 @@ func codexToolResponseString(v interface{}) string {
 }
 
 func (a *APIServer) scanCodexChangedFiles(ctx context.Context, req codexHookRequest) *ToolInspectVerdict {
+	// managed_enterprise / aid_only: local detectors (CodeGuard) are disabled.
+	if LocalDetectorsDisabled() {
+		return nil
+	}
 	targets := a.codexStopTargets(ctx, req)
 	if len(targets) == 0 {
 		return &ToolInspectVerdict{Action: "allow", Severity: "NONE", Findings: []string{}}
@@ -758,6 +762,10 @@ func runGitList(ctx context.Context, cwd string, args ...string) ([]string, erro
 }
 
 func (a *APIServer) scanCodexComponents(ctx context.Context, req codexHookRequest) int {
+	// managed_enterprise / aid_only: local detectors (CodeGuard) are disabled.
+	if LocalDetectorsDisabled() {
+		return 0
+	}
 	if a.scannerCfg == nil {
 		return 0
 	}

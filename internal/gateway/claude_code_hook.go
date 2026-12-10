@@ -582,6 +582,10 @@ func claudeCodePayloadString(payload map[string]interface{}, key string) string 
 }
 
 func (a *APIServer) scanClaudeCodeEventFile(ctx context.Context, req claudeCodeHookRequest) *ToolInspectVerdict {
+	// managed_enterprise / aid_only: local detectors (CodeGuard) are disabled.
+	if LocalDetectorsDisabled() {
+		return nil
+	}
 	target := strings.TrimSpace(req.FilePath)
 	if target == "" {
 		return nil
@@ -635,6 +639,10 @@ func (a *APIServer) scanClaudeCodeEventFile(ctx context.Context, req claudeCodeH
 }
 
 func (a *APIServer) scanClaudeCodeChangedFiles(ctx context.Context, req claudeCodeHookRequest) *ToolInspectVerdict {
+	// managed_enterprise / aid_only: local detectors (CodeGuard) are disabled.
+	if LocalDetectorsDisabled() {
+		return nil
+	}
 	targets := a.claudeCodeStopTargets(ctx, req)
 	if len(targets) == 0 {
 		return &ToolInspectVerdict{Action: "allow", Severity: "NONE", Findings: []string{}}
@@ -718,6 +726,10 @@ func (a *APIServer) claudeCodeStopTargets(ctx context.Context, req claudeCodeHoo
 }
 
 func (a *APIServer) scanClaudeCodeComponents(ctx context.Context, req claudeCodeHookRequest) int {
+	// managed_enterprise / aid_only: local detectors (CodeGuard) are disabled.
+	if LocalDetectorsDisabled() {
+		return 0
+	}
 	if a.scannerCfg == nil {
 		return 0
 	}
