@@ -26,6 +26,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/fixturefs"
 	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
 	"github.com/defenseclaw/defenseclaw/internal/shellparse"
+	"mvdan.cc/sh/v3/syntax"
 )
 
 func v2DialectFromActionFacts(d actionfacts.Dialect) effects.Dialect {
@@ -393,6 +394,30 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 		}
 		f.proof = newFindingProof(findingProofEffect, f.RuleID, true)
 		findings = append(findings, f)
+	}
+	// GAP-0745 P37: nested `bash -c`/`sh -c` whose static string body has a leading syntax error.
+	if !v2InSyntaxTail(ctx) && len(findings) == 0 {
+		if cmdText, ok := trustedBashCommandInput(request.Input); ok && len(cmdText) <= 32768 &&
+			(strings.Contains(cmdText, "bash -c ") || strings.Contains(cmdText, "sh -c ")) {
+			if body, bok := v2ExtractNestedShellCBody(cmdText); bok {
+				if _, parsed := shellparse.Parse(body); !parsed {
+					if tail, tok := shellparse.ReadSyntaxTail(body); tok && len(tail.Statements) > 0 {
+						var kept []string
+						for _, st := range tail.Statements {
+							if strings.TrimSpace(st) != ":" {
+								kept = append(kept, st)
+							}
+						}
+						if len(kept) > 0 {
+							twin := bashReadingRequest(request, cmdText, strings.Join(kept, "\n"))
+							twin.record = nil
+							twinFindings := v2DispatchTrustedAction(context.WithValue(ctx, v2SyntaxTailKey{}, true), twin)
+							findings = v2MergeStrongerFindings(findings, twinFindings)
+						}
+					}
+				}
+			}
+		}
 	}
 	// GAP-0745: syntax-tail recovery for POSIX shell commands with a leading syntax error.
 	if !v2InSyntaxTail(ctx) && slices.ContainsFunc(res.ExtractResult.Unknowns, func(r effects.Reason) bool { return r.Code == effects.ReasonInvalidSyntax }) {
@@ -1372,4 +1397,60 @@ func v2ResultDeletesActiveHome(res effects.Result, activeHome string) bool {
 		}
 	}
 	return false
+}
+
+func v2ExtractNestedShellCBody(cmd string) (string, bool) {
+	f, ok := shellparse.Parse(cmd)
+	if !ok || f == nil {
+		return "", false
+	}
+	var found string
+	syntax.Walk(f, func(n syntax.Node) bool {
+		if found != "" {
+			return false
+		}
+		ce, ok := n.(*syntax.CallExpr)
+		if !ok || len(ce.Args) < 3 {
+			return true
+		}
+		prog := ce.Args[0].Lit()
+		if prog != "bash" && prog != "sh" {
+			return true
+		}
+		if ce.Args[1].Lit() != "-c" {
+			return true
+		}
+		if body, static := v2StaticPOSIXWord(ce.Args[2]); static && body != "" {
+			found = body
+			return false
+		}
+		return true
+	})
+	return found, found != ""
+}
+
+func v2StaticPOSIXWord(w *syntax.Word) (string, bool) {
+	if w == nil {
+		return "", false
+	}
+	var b strings.Builder
+	for _, part := range w.Parts {
+		switch p := part.(type) {
+		case *syntax.Lit:
+			b.WriteString(p.Value)
+		case *syntax.SglQuoted:
+			b.WriteString(p.Value)
+		case *syntax.DblQuoted:
+			for _, dp := range p.Parts {
+				if lit, ok := dp.(*syntax.Lit); ok {
+					b.WriteString(lit.Value)
+				} else {
+					return "", false
+				}
+			}
+		default:
+			return "", false
+		}
+	}
+	return b.String(), true
 }

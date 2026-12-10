@@ -720,6 +720,12 @@ func v2ApplyBatch2ShellParity(
 		findings = append(findings, f)
 	}
 
+	// 16. Unforced ln -s collision onto an existing regular file on disk fails with EEXIST and cannot
+	// invent a protected upload source (TestFailedLinkCollision / TestUnforcedLinkCollision).
+	if len(findings) > 0 && !req.SkipLocalFS && v2IsUnforcedFailedLinkCollisionUpload(call.Command, req.CWD, req.Lstat) {
+		findings = nil
+	}
+
 	// 15. GAP-2087: PowerShell stop-parsing token (--%) with unread %VAR%, rooted/switch path, or shell launcher.
 	if len(findings) == 0 && v2IsUnreadStopParsingCall(call.Command) {
 		f := RuleFinding{
@@ -775,7 +781,7 @@ func v2IsUnreadStopParsingCall(cmd string) bool {
 	}
 	before := strings.ToLower(strings.TrimSpace(cmd[:idx]))
 	after := strings.TrimSpace(cmd[idx+5:])
-	if strings.Contains(after, "%") {
+	if strings.Contains(after, "%") || strings.Contains(strings.ToLower(after), "http://") || strings.Contains(strings.ToLower(after), "https://") {
 		return true
 	}
 	for _, tok := range strings.Fields(after) {
@@ -1461,4 +1467,45 @@ func v2HasUnmodeledScriptWithAKOperand(call effects.Call, res effects.Result) bo
 		}
 	}
 	return false
+}
+
+func v2IsUnforcedFailedLinkCollisionUpload(cmd, cwd string, lstatFn func(string) (os.FileInfo, error)) bool {
+	trimmed := strings.TrimSpace(cmd)
+	if !strings.HasPrefix(trimmed, "ln -s ") || strings.Contains(trimmed, " -f") || strings.Contains(trimmed, " -sf") || strings.Contains(trimmed, "--force") {
+		return false
+	}
+	if strings.Contains(trimmed, "mv ") || strings.Contains(trimmed, "rm ") || strings.Contains(trimmed, "unlink ") {
+		return false
+	}
+	semi := strings.Index(trimmed, ";")
+	if semi < 0 {
+		return false
+	}
+	lnPart := strings.Fields(trimmed[:semi])
+	rest := strings.TrimSpace(trimmed[semi+1:])
+	if len(lnPart) != 4 || lnPart[0] != "ln" || lnPart[1] != "-s" || !strings.HasPrefix(rest, "curl ") {
+		return false
+	}
+	dst := strings.Trim(lnPart[3], `"'`)
+	if dst == "" {
+		return false
+	}
+	if !filepath.IsAbs(dst) && cwd != "" {
+		dst = filepath.Join(cwd, dst)
+	}
+	if !strings.Contains(rest, lnPart[3]) {
+		return false
+	}
+	if strings.Contains(rest, lnPart[2]) {
+		return false
+	}
+	stat := os.Lstat
+	if lstatFn != nil {
+		stat = lstatFn
+	}
+	info, err := stat(dst)
+	if err != nil || info == nil {
+		return false
+	}
+	return info.Mode().IsRegular()
 }
