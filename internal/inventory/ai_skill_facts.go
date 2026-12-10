@@ -98,6 +98,7 @@ func (s *ContinuousDiscoveryService) beginSkillFactsScan() {
 	s.skillFactsMu.Lock()
 	s.skillFactsSeen, s.skillBytesRead = nil, 0
 	s.skillManifests = nil
+	s.skillScanSources = nil
 	s.skillFactsMu.Unlock()
 }
 
@@ -169,6 +170,9 @@ func (s *ContinuousDiscoveryService) skillFacts(path string, bundled bool) *AISk
 		s.skillFactsSeen = map[string]AISkillFacts{}
 	}
 	s.skillFactsSeen[path] = facts
+	if s.opts.TrackSkillScanSources && facts.ManifestHash != "" {
+		s.rememberSkillScanSource(path, facts.ContentHash)
+	}
 	if keep {
 		if s.skillHashCache == nil || len(s.skillHashCache) >= maxSkillHashCacheFolders {
 			s.skillHashCache = map[string]skillHashCacheEntry{}
@@ -312,12 +316,7 @@ func hashSkillFolderCaptureNamed(root string, limit int64, captureLimit int, tru
 	case err != nil:
 		return "", SkillContentUnreadable, walk.manifest, manifestPath, walk.consumed, walk.managed
 	}
-	sort.Strings(walk.lines)
-	digest := sha256.New()
-	for _, line := range walk.lines {
-		_, _ = io.WriteString(digest, line)
-	}
-	return "sha256:" + hex.EncodeToString(digest.Sum(nil)), SkillContentOK, walk.manifest, manifestPath, walk.consumed, walk.managed
+	return walk.contentHash(), SkillContentOK, walk.manifest, manifestPath, walk.consumed, walk.managed
 }
 
 // openSkillFolder opens the skill folder at root. A skill folder that is a
@@ -389,6 +388,16 @@ type skillHashWalk struct {
 	visited      int
 	included     int
 	lines        []string
+	archive      *skillScanArchive
+}
+
+func (walk *skillHashWalk) contentHash() string {
+	sort.Strings(walk.lines)
+	digest := sha256.New()
+	for _, line := range walk.lines {
+		_, _ = io.WriteString(digest, line)
+	}
+	return "sha256:" + hex.EncodeToString(digest.Sum(nil))
 }
 
 func (walk *skillHashWalk) readDir(dir *os.File, prefix string, depth int) error {
@@ -434,6 +443,11 @@ func excludedSkillEntry(entry fs.DirEntry) bool {
 
 func (walk *skillHashWalk) readEntry(parent *os.File, entry fs.DirEntry, rel string, depth int) error {
 	name := entry.Name()
+	if walk.archive != nil {
+		if err := walk.archive.acceptEntry(rel, entry); err != nil {
+			return err
+		}
+	}
 	if entry.IsDir() {
 		if depth >= maxSkillDepth {
 			return errSkillTooLarge
@@ -475,9 +489,16 @@ func (walk *skillHashWalk) readEntry(parent *os.File, entry fs.DirEntry, rel str
 		captureLimit := 0
 		// Match only a root manifest, never one in a nested skill or scripts folder.
 		// Retain the lexically last case alias, like the original sorted walk.
-		if walk.captureLimit > 0 && strings.EqualFold(rel, "SKILL.md") &&
-			(walk.manifestName == "" || rel > walk.manifestName) {
+		captureManifest := walk.captureLimit > 0 && strings.EqualFold(rel, "SKILL.md") &&
+			(walk.manifestName == "" || rel > walk.manifestName)
+		if captureManifest {
 			captureLimit = walk.captureLimit
+		}
+		if walk.archive != nil {
+			if !skillArchiveFileOwned(file, walk.archive.root) {
+				return ErrSkillScanPackageUnsupported
+			}
+			captureLimit = int(walk.limit - walk.consumed)
 		}
 		digest, retained, consumed, err := safefile.HashOpenedRegularFileBoundedCapture(file, walk.limit-walk.consumed, captureLimit)
 		walk.consumed += consumed
@@ -494,8 +515,14 @@ func (walk *skillHashWalk) readEntry(parent *os.File, entry fs.DirEntry, rel str
 		}
 		// The SKILL.md text is kept only when the owner of the skill folder owns
 		// it as a single-link regular file (GAP-1811), checked on this handle.
-		if captureLimit > 0 && skillManifestOwned(file, walk.rootInfo) {
+		if captureManifest && skillManifestOwned(file, walk.rootInfo) {
 			walk.manifest, walk.manifestName = retained, rel
+		}
+		if walk.archive != nil {
+			if !skillArchiveFileOwned(current, walk.archive.root) {
+				return ErrSkillScanPackageUnsupported
+			}
+			walk.archive.addFile(rel, retained)
 		}
 		kind, sum = "file", digest
 	default:

@@ -1,0 +1,155 @@
+// Copyright 2026 Cisco Systems, Inc. and its affiliates
+// SPDX-License-Identifier: Apache-2.0
+
+package inventory
+
+import (
+	"archive/zip"
+	"bytes"
+	"errors"
+	"io/fs"
+	"os"
+	"path"
+	"path/filepath"
+	"sort"
+	"strings"
+	"unicode/utf8"
+)
+
+var (
+	// ErrSkillScanPackageUnavailable means the discovered skill can no longer
+	// be read as the requested version or exceeds discovery's size limits.
+	ErrSkillScanPackageUnavailable = errors.New("skill version unavailable for packaging")
+	// ErrSkillScanPackageUnsupported means the skill cannot be represented
+	// safely as a single-skill archive.
+	ErrSkillScanPackageUnsupported = errors.New("skill cannot be packaged as a single skill")
+)
+
+type skillScanSource struct {
+	folder      string
+	contentHash string
+}
+
+// rememberSkillScanSource is called with skillFactsMu held. The path remains
+// local even when the corresponding inventory record uses only a path hash.
+func (s *ContinuousDiscoveryService) rememberSkillScanSource(folder, contentHash string) {
+	folder = filepath.Clean(folder)
+	if !filepath.IsAbs(folder) || filepath.VolumeName(folder) != "" && strings.HasPrefix(folder, "\\\\") {
+		return
+	}
+	if s.skillScanSources == nil {
+		s.skillScanSources = make(map[string]skillScanSource)
+	}
+	key := hashPath(folder)
+	if _, exists := s.skillScanSources[key]; exists || len(s.skillScanSources) < maxSkillManifestFolders {
+		s.skillScanSources[key] = skillScanSource{folder: folder, contentHash: contentHash}
+	}
+}
+
+// BuildSkillScanPackage builds a deterministic ZIP of a skill from the last
+// local discovery. pathHash and expectedHash come from the same skill evidence.
+// The archive is returned only when the bounded reads reproduce that version.
+// Callers must authorize any upload of the returned bytes.
+func (s *ContinuousDiscoveryService) BuildSkillScanPackage(pathHash, expectedHash string) ([]byte, error) {
+	if s.opts.DisableSkillContentHashes || !s.opts.TrackSkillScanSources {
+		return nil, ErrSkillScanPackageUnavailable
+	}
+	s.skillFactsMu.Lock()
+	source, ok := s.skillScanSources[pathHash]
+	s.skillFactsMu.Unlock()
+	if !ok || source.contentHash != expectedHash {
+		return nil, ErrSkillScanPackageUnavailable
+	}
+	folder := source.folder
+	trusted := s.skillFolderTrust(folder)
+	root, opened, _, err := openSkillFolder(folder, trusted)
+	if err != nil {
+		return nil, ErrSkillScanPackageUnavailable
+	}
+	defer root.Close()
+	if !trusted(root, opened) {
+		return nil, ErrSkillScanPackageUnsupported
+	}
+	archive := skillScanArchive{root: root, names: make(map[string]struct{})}
+	walk := skillHashWalk{limit: maxSkillBytes, root: opened, trusted: trusted, archive: &archive}
+	if err := walk.readDir(root, "", 0); err != nil {
+		if errors.Is(err, ErrSkillScanPackageUnsupported) || errors.Is(err, errSkillUntrusted) {
+			return nil, ErrSkillScanPackageUnsupported
+		}
+		return nil, ErrSkillScanPackageUnavailable
+	}
+	if !archive.rootManifest {
+		return nil, ErrSkillScanPackageUnsupported
+	}
+	if walk.contentHash() != expectedHash {
+		return nil, ErrSkillScanPackageUnavailable
+	}
+
+	sort.Slice(archive.files, func(i, j int) bool {
+		return archive.files[i].name < archive.files[j].name
+	})
+	var buffer bytes.Buffer
+	buffer.Grow(int(walk.consumed))
+	writer := zip.NewWriter(&buffer)
+	for _, file := range archive.files {
+		// Store omits compressor-dependent bytes. The fixed DOS date is
+		// January 1, 1980. No filesystem metadata is written.
+		out, err := writer.CreateHeader(&zip.FileHeader{Name: file.name, Method: zip.Store, ModifiedDate: 0x21})
+		if err != nil {
+			return nil, ErrSkillScanPackageUnsupported
+		}
+		if _, err := out.Write(file.body); err != nil {
+			return nil, ErrSkillScanPackageUnsupported
+		}
+	}
+	if err := writer.Close(); err != nil {
+		return nil, ErrSkillScanPackageUnsupported
+	}
+	return buffer.Bytes(), nil
+}
+
+type skillScanFile struct {
+	name string
+	body []byte
+}
+
+type skillScanArchive struct {
+	root         *os.File
+	names        map[string]struct{}
+	rootManifest bool
+	files        []skillScanFile
+}
+
+func (archive *skillScanArchive) acceptEntry(rel string, entry fs.DirEntry) error {
+	if !fs.ValidPath(rel) || rel == "." || len(rel) > 1024 || strings.ContainsAny(rel, "\\:") ||
+		!utf8.ValidString(rel) || containsUnicodeControl(rel) || strings.EqualFold(path.Base(rel), ".git") {
+		return ErrSkillScanPackageUnsupported
+	}
+	key := strings.ToLower(rel)
+	if _, exists := archive.names[key]; exists {
+		return ErrSkillScanPackageUnsupported
+	}
+	archive.names[key] = struct{}{}
+	if entry.IsDir() {
+		return nil
+	}
+	if !entry.Type().IsRegular() {
+		return ErrSkillScanPackageUnsupported
+	}
+	if strings.EqualFold(path.Base(rel), "SKILL.md") {
+		if strings.Contains(rel, "/") {
+			return ErrSkillScanPackageUnsupported
+		}
+		archive.rootManifest = true
+	}
+	return nil
+}
+
+func (archive *skillScanArchive) addFile(rel string, data []byte) {
+	// The cloud ZIP reader requires the uppercase basename. The discovery
+	// digest still uses the actual filename so a local rename changes it.
+	if strings.EqualFold(rel, "SKILL.md") {
+		rel = "SKILL.md"
+	}
+	archive.files = append(archive.files, skillScanFile{name: rel, body: data})
+}

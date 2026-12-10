@@ -163,6 +163,9 @@ type AIDiscoveryOptions struct {
 	// HomeDir is kept for backward compatibility and continues to
 	// anchor "~" expansion in candidate paths.
 	HomeDirs []string
+	// TrackSkillScanSources retains local folder references for the last skill
+	// discovery. Enable only for a caller authorized to package skills.
+	TrackSkillScanSources bool
 	// ManagedEnterprise mirrors deployment_mode == managed_enterprise at
 	// construction time. It is a static hint, not the live cadence gate:
 	// the sidecar can install/clear the managed endpoint-inventory callback
@@ -642,6 +645,8 @@ type ContinuousDiscoveryService struct {
 	skillFactsSeen map[string]AISkillFacts
 	skillBytesRead int64
 	skillManifests map[string]string // SKILL.md hash -> exact root manifest leaf path
+	// skillScanSources keeps opt-in local references for the last discovery.
+	skillScanSources map[string]skillScanSource
 	// skillHashCache keeps each skill folder's hash across scans while the
 	// folder is unchanged (GAP-1816).
 	skillHashCache map[string]skillHashCacheEntry
