@@ -178,6 +178,11 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 		v2Req.Login = v2ActiveLogin(ctx, request.Input)
 	}
 	res := EvaluateV2Standalone(v2Req)
+	if request.preservedHookConfigTargets != nil {
+		if safe := effectPreservedHookConfigPaths(res.ExtractResult, res.Facts, request.Input.ActiveHome); len(safe) > 0 {
+			request.preservedHookConfigTargets.paths = safe
+		}
+	}
 	findings = cloneRuleFindings(res.Findings)
 	// When v2 flags an agent hook-config target on a native file/patch tool,
 	// defer to the live semantic agentHookConfigFindings guard (which parses
@@ -801,10 +806,11 @@ func v2ProtectedHomeHasUnverifiedWrite(request trustedActionRequest, res effects
 						request.ResolvedWriteTargets[hookpaths.BudgetKey] != "1" &&
 						request.ResolvedWriteTargets[hookpaths.DotDotWalkUnresolvedKey] != "1" &&
 						request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] == "" &&
-						(unproven == "" || unproven == "dynamic-argument" || unproven == "copy-directory" || unproven == "function") &&
+						(unproven == "" || unproven == "dynamic-argument" || unproven == "copy-directory" || unproven == "function" || unproven == "nested-shell") &&
 						!v2ClientTargetsHaveExplicitUnknown(request.ResolvedWriteTargets) &&
 						!v2ExtractHasLinkOrOpaqueGit(res, bashCmd) &&
-						!v2CommandMayCreateLink(bashCmd) {
+						!v2CommandMayCreateLink(bashCmd) &&
+						!v2TextMentionsSSHTarget(bashCmd) {
 						continue
 					}
 					return true

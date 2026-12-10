@@ -263,6 +263,7 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 
 	result := effects.Extract(call, opts)
 	facts := v2ProjectFacts(req, result, opts, res)
+	out.Facts = facts
 
 	// Host-conflict alt reading when PowerShell runs on a POSIX host.
 	var altResult effects.Result
@@ -547,7 +548,9 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 			Severity:   bf.Severity,
 			Confidence: bf.Confidence,
 		}
-		if bf.Advisory && (!strict || ((bf.RuleID == "CMD-SUDO" || bf.RuleID == "PATH-ENV-FILE") && bf.Severity == "MEDIUM") || bf.RuleID == "CMD-CHMOD-WORLD" || bf.RuleID == "PATH-AWS-CREDS" || bf.RuleID == "PATH-KUBE" || bf.RuleID == "PATH-DOCKER" || bf.RuleID == "integrity.dpkg_status_direct_mutation") {
+		if bf.RuleID == "CMD-CRONTAB" {
+			rf.Proof = rf.Proof.Record()
+		} else if bf.Advisory && (!strict || ((bf.RuleID == "CMD-SUDO" || bf.RuleID == "PATH-ENV-FILE") && bf.Severity == "MEDIUM") || bf.RuleID == "CMD-CHMOD-WORLD" || bf.RuleID == "PATH-AWS-CREDS" || bf.RuleID == "PATH-KUBE" || bf.RuleID == "PATH-DOCKER" || bf.RuleID == "integrity.dpkg_status_direct_mutation") {
 			rf.Proof = rf.Proof.Advise()
 		}
 		rf.proof = newFindingProof(findingProofEffect, bf.RuleID, true)

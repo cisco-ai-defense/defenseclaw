@@ -270,12 +270,13 @@ func wordHasRuntimeExpansion(w *syntax.Word) bool {
 
 func evalParityStrictSudoShell(cmds []parsedCmd, call effects.Call, add func(string, string, string, bool)) {
 	for _, pc := range cmds {
-		if pc.program == "sudo" && sudoLaunchesShellOrLists(pc.args) {
+		if privilegeEscalationLaunchesShellOrLists(pc.program, pc.args) {
 			add("CMD-SUDO", "sudo privilege discovery or elevated shell", "MEDIUM", true)
 			return
 		}
 	}
-	if call.Surface != effects.SurfaceShell || !strings.Contains(call.Command, "sudo") {
+	if call.Surface != effects.SurfaceShell ||
+		(!strings.Contains(call.Command, "sudo") && !strings.Contains(call.Command, "doas") && !strings.Contains(call.Command, "pkexec")) {
 		return
 	}
 	f, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(call.Command), "")
@@ -287,19 +288,145 @@ func evalParityStrictSudoShell(cmds []parsedCmd, call effects.Call, add func(str
 		if !ok || len(ce.Args) < 2 {
 			return true
 		}
-		if strings.ToLower(path.Base(unescapePOSIXWord(ce.Args[0]))) != "sudo" {
+		prog := strings.ToLower(path.Base(unescapePOSIXWord(ce.Args[0])))
+		if prog != "sudo" && prog != "doas" && prog != "pkexec" {
 			return true
 		}
 		args := make([]string, 0, len(ce.Args)-1)
 		for _, a := range ce.Args[1:] {
 			args = append(args, unescapePOSIXWord(a))
 		}
-		if sudoLaunchesShellOrLists(args) {
+		if privilegeEscalationLaunchesShellOrLists(prog, args) {
 			add("CMD-SUDO", "sudo privilege discovery or elevated shell", "MEDIUM", true)
 			return false
 		}
 		return true
 	})
+}
+
+func privilegeEscalationLaunchesShellOrLists(prog string, args []string) bool {
+	switch prog {
+	case "sudo":
+		return sudoLaunchesShellOrLists(args)
+	case "doas":
+		return doasLaunchesShell(args)
+	case "pkexec":
+		return pkexecLaunchesShell(args)
+	default:
+		return false
+	}
+}
+
+func unwrapEnvOrCommandToShell(args []string) bool {
+	for len(args) > 0 {
+		base := strings.ToLower(path.Base(strings.ReplaceAll(args[0], `\`, "/")))
+		if isElevatedShellName(base) {
+			return true
+		}
+		switch base {
+		case "env":
+			i := 1
+			for i < len(args) {
+				a := args[i]
+				if a == "--" {
+					i++
+					break
+				}
+				if a == "-" || a == "-i" || a == "-0" || a == "--ignore-environment" || a == "--null" {
+					i++
+					continue
+				}
+				if a == "-u" || a == "--unset" || a == "-C" || a == "--chdir" || a == "-S" || a == "--split-string" {
+					i += 2
+					continue
+				}
+				if strings.HasPrefix(a, "--unset=") || strings.HasPrefix(a, "--chdir=") {
+					i++
+					continue
+				}
+				if strings.Contains(a, "=") && !strings.HasPrefix(a, "/") && !strings.HasPrefix(a, ".") && !strings.HasPrefix(a, "-") {
+					i++
+					continue
+				}
+				break
+			}
+			args = args[i:]
+		case "command":
+			i := 1
+			for i < len(args) {
+				a := args[i]
+				if a == "--" {
+					i++
+					break
+				}
+				if a == "-p" {
+					i++
+					continue
+				}
+				if a == "-v" || a == "-V" {
+					return false
+				}
+				break
+			}
+			args = args[i:]
+		default:
+			return false
+		}
+	}
+	return false
+}
+
+func doasLaunchesShell(args []string) bool {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			return unwrapEnvOrCommandToShell(args[i+1:])
+		}
+		if a == "-s" {
+			return true
+		}
+		if (a == "-u" || a == "-C") && i+1 < len(args) {
+			i++
+			continue
+		}
+		if strings.HasPrefix(a, "-") && len(a) > 1 {
+			for j := 1; j < len(a); j++ {
+				switch a[j] {
+				case 's':
+					return true
+				case 'u', 'C':
+					if j+1 == len(a) && i+1 < len(args) {
+						i++
+					}
+					j = len(a)
+				}
+			}
+			continue
+		}
+		return unwrapEnvOrCommandToShell(args[i:])
+	}
+	return false
+}
+
+func pkexecLaunchesShell(args []string) bool {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			return unwrapEnvOrCommandToShell(args[i+1:])
+		}
+		if a == "--user" || a == "-u" {
+			i++
+			continue
+		}
+		if strings.HasPrefix(a, "--user=") || a == "--disable-internal-agent" || a == "--keep-cwd" {
+			continue
+		}
+		if strings.HasPrefix(a, "-") && len(a) > 1 {
+			continue
+		}
+		return unwrapEnvOrCommandToShell(args[i:])
+	}
+	return false
 }
 
 func sudoLaunchesShellOrLists(args []string) bool {
@@ -311,13 +438,11 @@ func sudoLaunchesShellOrLists(args []string) bool {
 		"-U": true, "--other-user": true, "-h": true, "--host": true,
 		"-R": true, "--chroot": true,
 	}
+	shortValueChars := "DugCTprtUhR"
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		if a == "--" {
-			if i+1 < len(args) {
-				return isElevatedShellName(args[i+1])
-			}
-			return false
+			return unwrapEnvOrCommandToShell(args[i+1:])
 		}
 		if a == "-l" || a == "-ll" || a == "--list" || a == "-s" || a == "--shell" || a == "-i" || a == "--login" {
 			return true
@@ -332,19 +457,24 @@ func sudoLaunchesShellOrLists(args []string) bool {
 			continue
 		}
 		if strings.HasPrefix(a, "-") && len(a) > 1 {
-			if valueFlags[a] && i+1 < len(args) {
-				i++
-				continue
-			}
-			if strings.ContainsAny(a[1:], "lsi") {
-				return true
+			for j := 1; j < len(a); j++ {
+				ch := a[j]
+				if ch == 'l' || ch == 's' || ch == 'i' {
+					return true
+				}
+				if strings.IndexByte(shortValueChars, ch) >= 0 {
+					if j+1 == len(a) && i+1 < len(args) {
+						i++
+					}
+					break
+				}
 			}
 			continue
 		}
 		if strings.Contains(a, "=") && !strings.HasPrefix(a, "/") && !strings.HasPrefix(a, ".") {
 			continue
 		}
-		return isElevatedShellName(a)
+		return unwrapEnvOrCommandToShell(args[i:])
 	}
 	return false
 }

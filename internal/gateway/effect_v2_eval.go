@@ -64,6 +64,7 @@ type V2EvalResult struct {
 	Reason   string
 	// ExtractResult is retained for diagnostics and parity root-cause analysis.
 	ExtractResult effects.Result
+	Facts         []*semanticpb.EffectFact
 }
 
 func v2BuildCall(req V2EvalRequest) (effects.Call, effects.Options, bool) {

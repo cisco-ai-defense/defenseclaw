@@ -114,6 +114,7 @@ type wrapperParse struct {
 	login       bool
 	appendOut   bool
 	foreignUser bool
+	skipChdir   bool
 	shellText   *Word  // the value of a shell-text option (script -c, flock -c)
 	execMode    bool   // watch -x: the child words are an argv, not shell text
 	replace     string // xargs -I STR: the child words holding STR get a name from input
@@ -138,6 +139,18 @@ func (p *wrapperParse) options(words []Word, i int) int {
 					p.w.spec.set(n, "", false)
 					i++
 					continue
+				}
+			}
+			// Dynamic valued long option (e.g. chroot --userspec="$U", nsenter --wd="$D"):
+			// consume it as a valued option rather than treating it as NEWROOT / child.
+			if len(nw.Segs) > 0 && nw.Segs[0].Var == "" && strings.HasPrefix(nw.Segs[0].Lit, "--") {
+				if eq := strings.IndexByte(nw.Segs[0].Lit, '='); eq > 2 {
+					fn := nw.Segs[0].Lit[:eq]
+					if full, ok := row.longName(fn); ok && row.isValued(full) {
+						p.apply(full, Word{Static: false}, true)
+						i++
+						continue
+					}
 				}
 			}
 			break
@@ -198,6 +211,9 @@ func (p *wrapperParse) long(words []Word, i int) int {
 		return i + 1
 	}
 	if !p.row.isValued(fn) {
+		if p.name == "chroot" && fn == "--skip-chdir" {
+			p.skipChdir = true
+		}
 		if hasInline && !p.row.optionalLong(fn) {
 			p.unaccounted = true // a switch given a value
 		}
@@ -326,12 +342,14 @@ func (p *wrapperParse) child(words []Word, i int) ([]Word, int) {
 	}
 	// skip leading positionals (DURATION, host, dir, mask, priority, lock file).
 	for s := 0; s < row.posSkip && i < len(words); s++ {
-		if p.name == "chroot" && s == 0 {
+		if p.name == "chroot" && s == 0 && !p.skipChdir {
 			// chroot NEWROOT starts the command in / of the new root: the real
 			// / when NEWROOT is /, else a folder the walk cannot place
 			// (rel-1-0-10:GAP-1483: chroot / sh <<E wrote in the caller folder).
 			if words[i].Static && cleanPOSIX(words[i].Value) == "/" {
 				p.w.spec.chdir, p.w.spec.chdirSet = "/", true
+			} else if p.w.o.TrackDirStack && words[i].Static && p.w.o.Home != "" && cleanPOSIX(words[i].Value) == cleanPOSIX(p.w.o.Home) {
+				p.w.spec.chdir, p.w.spec.chdirSet = cleanPOSIX(words[i].Value), true
 			} else {
 				p.w.spec.cwdDyn = true
 			}

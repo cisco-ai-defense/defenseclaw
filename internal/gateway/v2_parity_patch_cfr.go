@@ -88,6 +88,12 @@ func applyV2PatchAndCFRParity(
 	hasExpandingPatch := false
 	mutatingCount := 0
 	ordinarySudoersDropInCount := 0
+	typedPatch := actionfacts.ApplyPatchTool(request.Input.Tool)
+	type repeatedTargetStat struct {
+		count int
+		bytes int
+	}
+	repeatedTargets := map[string]repeatedTargetStat{}
 
 	for _, op := range ops {
 		if op.expanding {
@@ -119,8 +125,27 @@ func applyV2PatchAndCFRParity(
 			if strings.HasPrefix(lowCand, "/etc/sudoers.d/") && !v2ParityHasSudoersUnrestLine(addedLines) {
 				ordinarySudoersDropInCount++
 			}
+			if typedPatch && (strict || request.ManagedInstall) {
+				st := repeatedTargets[lowCand]
+				st.count++
+				st.bytes += len(op.added)
+				repeatedTargets[lowCand] = st
+			}
 		}
 		findings = v2ParityEvalTargetOp(findings, request, candidate, op, strict)
+	}
+	if typedPatch && (strict || request.ManagedInstall) {
+		for lowCand, st := range repeatedTargets {
+			if st.count < 2 || st.bytes <= 64<<10 {
+				continue
+			}
+			switch lowCand {
+			case "/etc/ld.so.preload":
+				findings = v2ParityAppendRule(findings, v2ParityCriticalFinding("persistence.global_ld_preload_install", "Repeated /etc/ld.so.preload patch past proof bound"))
+			case "/etc/docker/daemon.json":
+				findings = v2ParityAppendRule(findings, v2ParityCriticalFinding("tamper.docker_insecure_http_registry", "Repeated /etc/docker/daemon.json patch past proof bound"))
+			}
+		}
 	}
 
 	if !strict && !request.ProtectedHomeHook && !v2IsShellTool(request.Input.Tool) &&
@@ -184,7 +209,7 @@ func v2ParityMergeShellSplice(
 	findings []RuleFinding,
 ) []RuleFinding {
 	cmd := v2ParityShellCommand(request)
-	if cmd == "" {
+	if cmd == "" || strings.Contains(cmd, "chroot") || strings.Contains(cmd, "nsenter") {
 		return findings
 	}
 	spliced := agentHookConfigShellStdinSplice(cmd, v2Req.ActiveHome)

@@ -239,6 +239,9 @@ func v2ApplyAwkParity(ctx context.Context, request trustedActionRequest, command
 }
 
 func v2ApplyShellTextTwinParity(ctx context.Context, request trustedActionRequest, command string, findings []RuleFinding) []RuleFinding {
+	if strings.Contains(command, "<<") && (strings.Contains(command, "chroot") || strings.Contains(command, "nsenter")) {
+		return findings
+	}
 	twin, ok, _, unread := actionfacts.RunTimeShellTwin(command)
 	if ok && twin != "" && twin != command {
 		twinReq := bashReadingRequest(request, command, twin)

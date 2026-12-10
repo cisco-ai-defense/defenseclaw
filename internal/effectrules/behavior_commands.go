@@ -192,13 +192,6 @@ func evalCommandBehaviorRules(cmds []parsedCmd, pipes []parsedPipeline, res effe
 			}
 		case "iex", "invoke-expression":
 			evalPowerShellIEXCmd(pc, add)
-		case "crontab":
-			for _, a := range pc.args {
-				if a == "-r" || a == "-" {
-					add("CMD-CRONTAB", "Crontab modification or removal", "HIGH", true)
-					break
-				}
-			}
 		}
 
 		if pc.dialect == effects.DialectPowerShell {

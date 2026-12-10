@@ -1727,6 +1727,11 @@ func literalPrinted(program string, args []Word, dialect Dialect) string {
 		}
 		parts = append(parts, a.Value)
 	}
+	if program == "printf" {
+		if out, ok := printfOutput(parts); ok {
+			return cap8k(out)
+		}
+	}
 	return cap8k(strings.Join(parts, " "))
 }
 
