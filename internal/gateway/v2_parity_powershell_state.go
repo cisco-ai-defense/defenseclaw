@@ -159,7 +159,7 @@ func v2ApplyPowerShellStateWriteParity(request trustedActionRequest, findings []
 	}
 	if !windowsShapedPath(request.Input.CWD) && !windowsShapedPath(request.Input.ActiveHome) &&
 		!trustedPowerShellExecutionTool(request.Input.Tool) &&
-		strings.Contains(rawCmd, "<#") {
+		(strings.Contains(rawCmd, "$(") && strings.Contains(rawCmd, "<#")) {
 		return findings
 	}
 	if !v2ParityHasRule(findings, "tamper.detector_state_write") {

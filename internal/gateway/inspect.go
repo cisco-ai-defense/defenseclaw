@@ -1276,7 +1276,7 @@ func trustedToolCallFindings(ctx context.Context, action trustedActionRequest, m
 	}()
 	findings = trustedToolCallFindingsOf(ctx, action, mcpServer, secureClient)
 	findings = v2ParityWrapToolCallFindings(ctx, action, findings, mcpServer, secureClient)
-	return v2ParityFinalizeFindings(ctx, findings)
+	return v2ParityFinalizeFindings(ctx, action.LegacyText, findings)
 }
 
 func (a *APIServer) inspectTrustedToolPolicyCtx(

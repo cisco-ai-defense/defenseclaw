@@ -389,7 +389,7 @@ func trustedCallShellParseReason(request trustedActionRequest) string {
 		}
 		if command, ok := trustedBashCommandInput(request.Input); ok &&
 			!windowsShapedPath(request.Input.CWD) && !windowsShapedPath(request.Input.ActiveHome) &&
-			strings.Contains(command, "<#") {
+			(strings.Contains(command, "$(") && strings.Contains(command, "<#")) {
 			return "shell-parse-bound"
 		}
 		return ""
@@ -402,7 +402,7 @@ func trustedCallShellParseReason(request trustedActionRequest) string {
 		return reason
 	}
 	if !windowsShapedPath(request.Input.CWD) && !windowsShapedPath(request.Input.ActiveHome) &&
-		strings.Contains(command, "<#") {
+		(strings.Contains(command, "$(") && strings.Contains(command, "<#")) {
 		return "shell-parse-bound"
 	}
 	return ""
@@ -414,7 +414,7 @@ func trustedCallReadsSyntaxTail(request trustedActionRequest) bool {
 		return false
 	}
 	if !windowsShapedPath(request.Input.CWD) && !windowsShapedPath(request.Input.ActiveHome) &&
-		strings.Contains(cmd, "<#") {
+		(strings.Contains(cmd, "$(") && strings.Contains(cmd, "<#")) {
 		return false
 	}
 	simples := actionfacts.SimpleCommands(request.Input, actionfacts.Analyze(request.Input))
@@ -804,7 +804,7 @@ func v2WithPowerShellCapPieces(parent context.Context, request trustedActionRequ
 		return findings
 	}
 	if !windowsShapedPath(request.Input.CWD) && !windowsShapedPath(request.Input.ActiveHome) &&
-		strings.Contains(command, "<#") {
+		(strings.Contains(command, "$(") && strings.Contains(command, "<#")) {
 		return findings
 	}
 	if !trustedPowerShellExecutionTool(request.Input.Tool) &&

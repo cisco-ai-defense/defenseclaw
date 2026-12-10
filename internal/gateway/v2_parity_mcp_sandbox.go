@@ -648,8 +648,11 @@ func substrateGuestLinkTwinRequest(ctx context.Context, request trustedActionReq
 // unless verified Substrate actor claims were attached (where forged or real
 // claims must remain strictly additive and never drop a rule of the no-facts
 // verdict, substrate-1 GAP-0549).
-func v2ParityFinalizeFindings(ctx context.Context, findings []RuleFinding) []RuleFinding {
-	if substrateGuestClaimsFrom(ctx) != nil || isSubstrateActorRequest(ctx) || isSandboxHookRequest(ctx) {
+func v2ParityFinalizeFindings(ctx context.Context, legacyText string, findings []RuleFinding) []RuleFinding {
+	if substrateGuestClaimsFrom(ctx) != nil || isSubstrateActorRequest(ctx) {
+		return findings
+	}
+	if isSandboxHookRequest(ctx) && (strings.Contains(legacyText, "$") || strings.Contains(legacyText, "<<<")) {
 		return findings
 	}
 	return dropRedundantUncertainEffect(findings)
