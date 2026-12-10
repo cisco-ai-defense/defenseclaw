@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -91,10 +92,11 @@ func (s *ContinuousDiscoveryService) BuildSkillScanPackage(pathHash, expectedHas
 	var buffer bytes.Buffer
 	buffer.Grow(int(walk.consumed))
 	writer := zip.NewWriter(&buffer)
+	archiveTime := time.Date(1980, time.January, 1, 0, 0, 0, 0, time.UTC)
 	for _, file := range archive.files {
-		// Store omits compressor-dependent bytes. The fixed DOS date is
-		// January 1, 1980. No filesystem metadata is written.
-		out, err := writer.CreateHeader(&zip.FileHeader{Name: file.name, Method: zip.Store, ModifiedDate: 0x21})
+		// Store omits compressor-dependent bytes. The fixed timestamp
+		// keeps each ZIP header independent of filesystem metadata.
+		out, err := writer.CreateHeader(&zip.FileHeader{Name: file.name, Method: zip.Store, Modified: archiveTime})
 		if err != nil {
 			return nil, ErrSkillScanPackageUnsupported
 		}
