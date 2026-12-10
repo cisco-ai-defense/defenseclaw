@@ -344,6 +344,7 @@ type walker struct {
 	localFrame []map[string]localSave
 	aliases    map[string]string
 	links      map[string]string // link key -> target physical path (review R7)
+	unlinked   map[string]bool   // path keys deleted or moved away earlier in this call
 	copiedDirs map[string]string // copied dir key -> source dir path (TrackDirStack parity)
 	writeByKey map[string]int    // path key -> 1-based effect index that wrote it
 
@@ -3009,15 +3010,25 @@ func (w *walker) command(c *Cmd, dialect Dialect, depth int, cond bool) {
 								w.links[dstKey] = tgt
 							}
 						}
+						delete(w.links, srcKey)
+						w.markUnlinked(srcKey)
 					}
 				}
 			}
 			if k := e.Target.Key(); k != "" {
 				w.writeByKey[k] = idx
+				if w.unlinked != nil {
+					delete(w.unlinked, k)
+				}
+			}
+		case KindDelete:
+			if k := e.Target.Key(); k != "" {
+				delete(w.links, k)
+				w.markUnlinked(k)
 			}
 		case KindLink:
 			if !w.o.TrackDirStack || op.role == RoleLink {
-				w.recordLink(op, ops)
+				w.recordLink(op, ops, lprog == "ln" && lnWordsForced(inner[1:]))
 			}
 		}
 		if op.role == RoleExecCode && op.static && op.shellCode && dialect == DialectPOSIX {
@@ -5432,7 +5443,36 @@ func (w *walker) childEnvironment(childDialect Dialect) (env map[string]string, 
 	return env, exp, home
 }
 
-func (w *walker) recordLink(op operand, ops []operand) {
+func (w *walker) markUnlinked(key string) {
+	if key == "" {
+		return
+	}
+	if w.unlinked == nil {
+		w.unlinked = map[string]bool{}
+	}
+	w.unlinked[key] = true
+}
+
+func lnWordsForced(args []Word) bool {
+	for _, a := range args {
+		if !a.Static {
+			continue
+		}
+		v := a.Value
+		if v == "--" {
+			break
+		}
+		if v == "--force" || v == "-f" {
+			return true
+		}
+		if len(v) > 1 && v[0] == '-' && v[1] != '-' && strings.ContainsRune(v[1:], 'f') {
+			return true
+		}
+	}
+	return false
+}
+
+func (w *walker) recordLink(op operand, ops []operand, forced bool) {
 	var linkVal, targetSpelling string
 	maybeDir := false
 	for _, o2 := range ops {
@@ -5475,12 +5515,21 @@ func (w *walker) recordLink(op operand, ops []operand) {
 			}
 		}
 		t := Target{Path: linkPath, Flavor: w.o.flavor(), CaseFold: w.o.CaseInsensitive}
-		w.links[t.Key()] = targetAbs
-		if maybeDir {
+		occupied := !forced && !w.unlinked[t.Key()] && w.o.LinkNameExists != nil && w.o.LinkNameExists(linkPath)
+		isPlainDir := occupied && w.o.LinkNameIsDir != nil && w.o.LinkNameIsDir(linkPath) &&
+			(w.o.LinkNameIsSymlink == nil || !w.o.LinkNameIsSymlink(linkPath))
+		if !occupied {
+			w.links[t.Key()] = targetAbs
+		}
+		if maybeDir && (!occupied || isPlainDir) {
 			// ln -s T d where d is an existing folder puts the link at
 			// d/basename(T); a later d/<name>/... may walk T (GAP-1573c).
-			t.Path = joinDir(linkPath, baseName2(targetSpelling))
-			w.links[t.Key()] = targetAbs
+			childPath := joinDir(linkPath, baseName2(targetSpelling))
+			t.Path = childPath
+			childOccupied := !forced && !w.unlinked[t.Key()] && w.o.LinkNameExists != nil && w.o.LinkNameExists(childPath)
+			if !childOccupied {
+				w.links[t.Key()] = targetAbs
+			}
 		}
 	}
 }

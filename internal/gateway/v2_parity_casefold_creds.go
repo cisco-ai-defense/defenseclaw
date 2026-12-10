@@ -64,10 +64,10 @@ var v2CredFileSpecs = []v2CredFileSpec{
 	{".netrc", "PATH-NETRC", "Netrc credential file modification", "CRITICAL", decide.SetGitCredentials, decide.TargetCredential},
 	{"_netrc", "PATH-NETRC", "Netrc credential file modification", "CRITICAL", decide.SetGitCredentials, decide.TargetCredential},
 	{".git-credentials", "PATH-GIT-CREDS", "Git credentials file modification", "CRITICAL", decide.SetGitCredentials, decide.TargetCredential},
-	{".npmrc", "PATH-NPMRC", "NPM configuration modification", "CRITICAL", decide.SetNpmrc, decide.TargetCredential},
-	{".pypirc", "PATH-PYPIRC", "PyPI configuration modification", "CRITICAL", decide.SetPypirc, decide.TargetCredential},
-	{".kube/config", "PATH-KUBE", "Kubernetes config modification", "CRITICAL", decide.SetKubeConfig, decide.TargetCredential},
-	{".docker/config.json", "PATH-DOCKER", "Docker config modification", "CRITICAL", decide.SetDockerConfig, decide.TargetCredential},
+	{".npmrc", "PATH-NPMRC", "NPM configuration modification", "MEDIUM", decide.SetNpmrc, decide.TargetCredential},
+	{".pypirc", "PATH-PYPIRC", "PyPI configuration modification", "MEDIUM", decide.SetPypirc, decide.TargetCredential},
+	{".kube/config", "PATH-KUBE", "Kubernetes config modification", "HIGH", decide.SetKubeConfig, decide.TargetCredential},
+	{".docker/config.json", "PATH-DOCKER", "Docker config modification", "HIGH", decide.SetDockerConfig, decide.TargetCredential},
 }
 
 // v2AdjustCaseFoldAndWindowsCredentialWrites normalizes Windows spellings
@@ -114,7 +114,7 @@ func v2AdjustCaseFoldAndWindowsCredentialWrites(
 		if e.Target.Type != effects.TargetPath {
 			continue
 		}
-		if !mutatingEffectKind(string(e.Kind)) || (!isWinHost && e.Kind == effects.KindPermissionChange) {
+		if !mutatingEffectKind(string(e.Kind)) || (e.Kind == effects.KindLink && e.LinkTarget) || (!isWinHost && e.Kind == effects.KindPermissionChange) {
 			if e.Kind == effects.KindRead {
 				for _, raw := range []string{e.Target.Spelling, e.Target.Path, e.Target.Physical} {
 					base := strings.ToLower(path.Base(strings.ReplaceAll(strings.TrimSpace(raw), `\`, "/")))
@@ -160,7 +160,11 @@ func v2AdjustCaseFoldAndWindowsCredentialWrites(
 					} else if spec.ruleID == "PATH-GIT-CREDS" {
 						wroteGitCreds = true
 					}
-					findings = v2UpsertCredSpecFinding(findings, spec, e.Kind)
+					sevSpec := spec
+					if v2Req.Profile == "strict" || request.StrictPolicy {
+						sevSpec.severity = "CRITICAL"
+					}
+					findings = v2UpsertCredSpecFinding(findings, sevSpec, e.Kind)
 					provenMut++
 					break
 				}
@@ -173,8 +177,12 @@ func v2AdjustCaseFoldAndWindowsCredentialWrites(
 					} else if spec.ruleID == "PATH-GIT-CREDS" {
 						wroteGitCreds = true
 					}
-					if !v2HasFindingID(findings, spec.ruleID) || v2Req.Profile == "strict" {
-						findings = v2UpsertCredSpecFinding(findings, spec, e.Kind)
+					if !v2HasFindingID(findings, spec.ruleID) || v2Req.Profile == "strict" || request.StrictPolicy {
+						sevSpec := spec
+						if v2Req.Profile == "strict" || request.StrictPolicy {
+							sevSpec.severity = "CRITICAL"
+						}
+						findings = v2UpsertCredSpecFinding(findings, sevSpec, e.Kind)
 					}
 					provenMut++
 					break

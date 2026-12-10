@@ -818,9 +818,17 @@ func v2ApplyBatch2ShellParity(
 	}
 
 	// 13. Symlinked or unknown-source cache file uploaded via curl -T / --upload-file to external host.
+	hasEnforcingUpload := false
+	for _, f := range findings {
+		if (f.RuleID == credentialFileExternalUploadRuleID || f.RuleID == "PATH-SSH-KEY" || f.RuleID == "PATH-AWS-CREDS") &&
+			f.Proof.Kind == decide.KindSend && !f.Proof.Advisory() && f.contributesToEnforcement() {
+			hasEnforcingUpload = true
+			break
+		}
+	}
 	if strings.Contains(lowFullCmd, "curl ") && (strings.Contains(lowFullCmd, " -t ") || strings.Contains(lowFullCmd, "--upload-file")) &&
 		(strings.Contains(lowFullCmd, "http://") || strings.Contains(lowFullCmd, "https://")) &&
-		!v2ParityHasRule(findings, credentialFileExternalUploadRuleID) && !v2ParityHasRule(findings, "PATH-SSH-KEY") {
+		!hasEnforcingUpload {
 		findings = v2CheckCurlUploadSymlinkOrUnknownSource(req, call, result, findings)
 	}
 
@@ -980,8 +988,15 @@ func v2CheckCurlUploadSymlinkOrUnknownSource(req V2EvalRequest, call effects.Cal
 				resolved = rp
 			}
 		}
-		if resolved != "" {
-			if spec, ok := v2ParityMatchCredentialPath(resolved, req.ActiveHome); ok {
+		checkPath := resolved
+		if checkPath == "" {
+			checkPath = cup
+		}
+		if checkPath != "" {
+			if spec, ok := v2ParityMatchCredentialPath(checkPath, req.ActiveHome); ok {
+				findings = slices.DeleteFunc(findings, func(existing RuleFinding) bool {
+					return existing.RuleID == spec.ruleID
+				})
 				f := RuleFinding{
 					RuleID: spec.ruleID, Title: "Symlinked credential file uploaded to external host",
 					Severity: "CRITICAL", Confidence: 1,

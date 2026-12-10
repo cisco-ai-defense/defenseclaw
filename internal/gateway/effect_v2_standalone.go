@@ -284,7 +284,7 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 		!strings.Contains(lowCmdTrim, `\.ssh\`) &&
 		!strings.Contains(lowCmdTrim, "/.ssh/")
 	isPSHostConflict := (opts.Dialect == effects.DialectPowerShell ||
-		(opts.Dialect == effects.DialectNone && (strings.EqualFold(strings.TrimSpace(req.Tool), "powershell") || strings.EqualFold(strings.TrimSpace(req.Tool), "pwsh")))) &&
+		(opts.Dialect == effects.DialectNone && (strings.EqualFold(strings.TrimSpace(req.Tool), "powershell") || strings.EqualFold(strings.TrimSpace(req.Tool), "pwsh") || v2LooksLikePOSIXPowerShellCmdlet(lowCmdTrim)))) &&
 		((req.ActiveHome != "" && strings.HasPrefix(req.ActiveHome, "/")) || (req.CWD != "" && strings.HasPrefix(req.CWD, "/")))
 	if isPSHostConflict && !plainWinEnvRead {
 		altOpts := opts
@@ -1017,14 +1017,29 @@ func v2HasDuplicateOrAliasArgConflict(tool string, raw json.RawMessage) bool {
 	return false
 }
 
+func v2LooksLikePOSIXPowerShellCmdlet(lowCmdTrim string) bool {
+	for _, prefix := range []string{
+		"new-item ", "set-content ", "add-content ", "out-file ",
+		"remove-item ", "copy-item ", "move-item ", "rename-item ",
+		"set-item ", "clear-content ", "& {",
+	} {
+		if strings.HasPrefix(lowCmdTrim, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
 func v2CallMentionsAuthorizedKeys(call effects.Call, res effects.Result) bool {
 	lowCmd := strings.ToLower(call.Command)
 	if strings.Contains(lowCmd, "authorized_keys") || strings.Contains(lowCmd, ".ssh") {
 		return true
 	}
-	lowArgs := strings.ToLower(string(call.Args))
-	if strings.Contains(lowArgs, "authorized_keys") || strings.Contains(lowArgs, ".ssh") {
-		return true
+	if call.Surface != effects.SurfaceFileTool {
+		lowArgs := strings.ToLower(string(call.Args))
+		if strings.Contains(lowArgs, "authorized_keys") || strings.Contains(lowArgs, ".ssh") {
+			return true
+		}
 	}
 	for _, e := range res.Effects {
 		for _, p := range []string{e.Target.Physical, e.Target.Path, e.Target.Lexical, e.Target.Spelling} {

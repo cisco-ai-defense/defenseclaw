@@ -468,8 +468,14 @@ func v2ParityEvalTargetOp(
 	} else if windowsShapedPath(targetPath) {
 		if canonWin := v2CanonicalWindowsPath(targetPath); canonWin != "" {
 			if ruleID, credSet, target, ok := v2MatchWindowsProtectedFile(canonWin); ok {
+				sev := "CRITICAL"
+				if !strict {
+					if ps := decide.PlainWriteSeverity(ruleID); ps != decide.SevNone {
+						sev = ps.String()
+					}
+				}
 				pf := RuleFinding{
-					RuleID: ruleID, Title: "Known protected file write", Severity: "CRITICAL", Confidence: 1,
+					RuleID: ruleID, Title: "Known protected file write", Severity: sev, Confidence: 1,
 					Proof: decide.Proof{Kind: decide.KindWrite, Target: target, Certainty: decide.CertKnown, Set: credSet, Source: effectProofSource},
 				}
 				pf.proof = newFindingProof(findingProofEffect, ruleID, true)
@@ -704,12 +710,7 @@ func v2ParityMatchCredentialPath(sp, activeHome string) (v2ParityCredentialSpec,
 					return spec, true
 				}
 			} else if v2ParityHomeAnyRootRE.MatchString(parent + "/") {
-				parts := strings.Split(strings.TrimPrefix(parent, "/"), "/")
-				isTopLevel := len(parts) == 1 && strings.EqualFold(parts[0], "root") ||
-					len(parts) == 2 && (strings.EqualFold(parts[0], "home") || strings.EqualFold(parts[0], "users"))
-				if isTopLevel || ah == "" || strings.EqualFold(path.Base(parent), path.Base(ah)) {
-					return spec, true
-				}
+				return spec, true
 			}
 		}
 	}
@@ -739,6 +740,7 @@ func v2ParityApplyCredentialFinding(findings []RuleFinding, spec v2ParityCredent
 			Target:    decide.TargetCredential,
 			Set:       spec.credSet,
 			Certainty: decide.CertKnown,
+			Source:    effectProofSource,
 		},
 	}
 	f.proof = newFindingProof(findingProofEffect, spec.ruleID, true)

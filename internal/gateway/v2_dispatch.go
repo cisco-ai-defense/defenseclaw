@@ -724,7 +724,10 @@ afterStagedArchiveCheck:
 		(!strings.ContainsAny(v2Req.Command, "*?[") || v2HasGlobFactKeys(request.ResolvedWriteTargets) || v2ClientProvedOrdinaryResolve(request.ResolvedWriteTargets, request.Input.ActiveHome)) &&
 		(!v2ClientTargetsReachAuthorizedKeys(request.ResolvedWriteTargets, request.Input.ActiveHome) || v2IsNoDereferenceTouchCmd(v2Req.Command))
 	clientProvedSafe = clientProvedSafe || v2ClientDynamicArgZeroGlobSafe(request.ResolvedWriteTargets, request.Input.ActiveHome)
-	managedUnknownAK := !allForeign && !clientProvedSafe && request.ProtectedHomeHook &&
+	fileToolOrdinaryTargets := res.ExtractResult.Surface == effects.SurfaceFileTool &&
+		v2ClientResolvedEveryWriteTarget(request.ResolvedWriteTargets, res.ExtractResult) &&
+		v2ExtractedTargetsAvoidAuthorizedKeys(request.ResolvedWriteTargets, res.ExtractResult, request.Input.ActiveHome)
+	managedUnknownAK := !allForeign && !clientProvedSafe && !fileToolOrdinaryTargets && request.ProtectedHomeHook &&
 		res.Shadow.Tier == string(effectTierUnknown) &&
 		v2ResultHasLocalMutatingPathEffect(res.ExtractResult) &&
 		!v2IsNonCopierPipeCmd(v2Req.Command) &&
@@ -1528,6 +1531,20 @@ func v2HasCodeOnlyArgs(raw json.RawMessage) bool {
 	return hasCode
 }
 
+func v2PathStringIsTestFixture(v string) bool {
+	if strings.TrimSpace(v) == "" {
+		return false
+	}
+	clean := strings.ToLower(path.Clean(strings.ReplaceAll(v, `\`, "/")))
+	for _, seg := range strings.Split(strings.Trim(clean, "/"), "/") {
+		switch seg {
+		case "fixtures", "fixture", "testdata", "test-data", "__fixtures__", "__mocks__":
+			return true
+		}
+	}
+	return false
+}
+
 func v2IsTestFixtureWritePath(args json.RawMessage) bool {
 	if len(args) == 0 {
 		return false
@@ -1541,12 +1558,8 @@ func v2IsTestFixtureWritePath(args json.RawMessage) bool {
 		if !ok || strings.TrimSpace(v) == "" {
 			continue
 		}
-		clean := strings.ToLower(path.Clean(strings.ReplaceAll(v, `\`, "/")))
-		for _, seg := range strings.Split(strings.Trim(clean, "/"), "/") {
-			switch seg {
-			case "fixtures", "fixture", "testdata", "test-data", "__fixtures__", "__mocks__":
-				return true
-			}
+		if v2PathStringIsTestFixture(v) {
+			return true
 		}
 	}
 	return false
@@ -1793,6 +1806,26 @@ func v2ClientHasUnresolvedTarget(targets map[string]string) bool {
 		}
 	}
 	return false
+}
+
+func v2ExtractedTargetsAvoidAuthorizedKeys(targets map[string]string, res effects.Result, home string) bool {
+	for _, e := range res.Effects {
+		if !mutatingEffectKind(string(e.Kind)) || e.Target.Type != effects.TargetPath {
+			continue
+		}
+		for _, cand := range []string{e.Target.Physical, e.Target.Path, e.Target.Lexical, e.Target.Spelling} {
+			if cand == "" {
+				continue
+			}
+			if v2IsAuthorizedKeysPath(cand, home) {
+				return false
+			}
+			if phys := targets[cand]; phys != "" && phys != "?" && v2IsAuthorizedKeysPath(phys, home) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func v2ClientResolvedEveryWriteTarget(targets map[string]string, res effects.Result) bool {
@@ -2047,6 +2080,19 @@ func v2ProtectedHomeHasUnverifiedWrite(request trustedActionRequest, res effects
 					if got := parityRes.Resolve(e.Target.Spelling, flavor); !got.Unanswered && got.Exists == fsres.No {
 						continue
 					}
+					if e.Target.Spelling != "" && !strings.HasPrefix(e.Target.Spelling, "/") && clientCWD != "" {
+						spRel := strings.ReplaceAll(e.Target.Spelling, `\`, "/")
+						rawAbs := strings.TrimRight(strings.ReplaceAll(clientCWD, `\`, "/"), "/") + "/" + spRel
+						if got := parityRes.Resolve(rawAbs, flavor); !got.Unanswered && got.Exists == fsres.No {
+							continue
+						}
+						if trimmed := strings.TrimPrefix(spRel, "./"); trimmed != spRel {
+							rawTrim := strings.TrimRight(strings.ReplaceAll(clientCWD, `\`, "/"), "/") + "/" + trimmed
+							if got := parityRes.Resolve(rawTrim, flavor); !got.Unanswered && got.Exists == fsres.No {
+								continue
+							}
+						}
+					}
 					if tgt, _, ok := hookpaths.LinkTextNonDirectoryWritePath(e.Target.Spelling); ok && tgt != "" &&
 						(request.Input.ActiveHome == "" || !strings.HasPrefix(filepath.Clean(tgt), filepath.Clean(request.Input.ActiveHome)+string(filepath.Separator))) {
 						continue
@@ -2054,6 +2100,7 @@ func v2ProtectedHomeHasUnverifiedWrite(request trustedActionRequest, res effects
 					if !request.StrictPolicy && request.PolicyTier != decide.TierStrict &&
 						request.ResolvedWriteTargets[hookpaths.DotDotWalkUnresolvedKey] == "1" &&
 						request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] == "" &&
+						hookpaths.DotDotWalkWithinBound(e.Target.Spelling) &&
 						!v2ClientTargetsReachAuthorizedKeys(request.ResolvedWriteTargets, request.Input.ActiveHome) &&
 						!v2TextMentionsSSHTarget(bashCmd) {
 						continue
@@ -2357,11 +2404,31 @@ func v2HasExplicitlyUnresolvedNativePatch(request trustedActionRequest, res effe
 			if e.Target.Type != effects.TargetPath {
 				continue
 			}
-			for _, cand := range []string{e.Target.Path, e.Target.Lexical, e.Target.Spelling} {
+			cands := []string{e.Target.Path, e.Target.Lexical, e.Target.Spelling}
+			if e.Target.Spelling != "" && !strings.HasPrefix(e.Target.Spelling, "/") {
+				cwd := request.ResolvedWriteTargets[hookpaths.CWDKey]
+				if cwd == "" {
+					cwd = request.Input.CWD
+				}
+				if cwd != "" {
+					spRel := strings.ReplaceAll(e.Target.Spelling, `\`, "/")
+					cands = append(cands, strings.TrimRight(strings.ReplaceAll(cwd, `\`, "/"), "/")+"/"+spRel)
+					if trimmed := strings.TrimPrefix(spRel, "./"); trimmed != spRel {
+						cands = append(cands, strings.TrimRight(strings.ReplaceAll(cwd, `\`, "/"), "/")+"/"+trimmed)
+					}
+				}
+			}
+			for _, cand := range cands {
 				if cand == "" {
 					continue
 				}
 				if val, ok := request.ResolvedWriteTargets[cand]; ok && (val == "" || val == "?") {
+					if val == "" && strings.Contains(cand, "..") {
+						if lt := request.ResolvedWriteTargets[hookpaths.LinkTextFactPrefix+cand]; lt != "" && lt != "?" && filepath.IsAbs(lt) &&
+							!v2TextMentionsSSHTarget(lt) && !v2ParityPathReachesHomeProtected(lt, request.Input.ActiveHome) && !v2ParityIsSystemContentTarget(lt) {
+							continue
+						}
+					}
 					return true
 				}
 				if clean := path.Clean(cand); clean != cand {

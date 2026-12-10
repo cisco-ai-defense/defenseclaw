@@ -53,6 +53,7 @@ func v2ApplyShellTierParity(
 		} else if request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] == hookpaths.ProtectedTargetDecision ||
 			(request.ResolvedWriteTargets[hookpaths.NoDereferenceTouchSafeKey] != "1" &&
 				!v2IsNoDereferenceTouchCmd(command) &&
+				!(res.ExtractResult.Surface == effects.SurfaceFileTool && v2ExtractedTargetsAvoidAuthorizedKeys(request.ResolvedWriteTargets, res.ExtractResult, request.Input.ActiveHome)) &&
 				v2ClientTargetsReachAuthorizedKeys(request.ResolvedWriteTargets, request.Input.ActiveHome)) {
 			title := "Managed hook client proved protected write target"
 			if !strings.Contains(command, "authorized_k") &&

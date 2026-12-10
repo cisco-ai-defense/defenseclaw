@@ -408,7 +408,10 @@ func v2ApplyActionCommandDecisionParity(
 			decision = memo.ActionCommandDecisionWithDialectAndGlobFacts(evalCmd, cwd, home, request.Input.DialectHint, globFacts)
 		}
 	}
-	if v2ShellInvokesFileFedApplyPatch(command) {
+	fileFedApplyPatch := v2ShellInvokesFileFedApplyPatch(command)
+	patchNamesProtected := fileFedApplyPatch &&
+		hookpaths.PatchCallNamesProtectedTarget(request.Input.Tool, request.Input.Args, command, cwd, home, clientTargets)
+	if patchNamesProtected {
 		findings = v2AppendAuthorizedKeysBlock(findings, unreadWriteTargetTitle)
 		for i := range findings {
 			if findings[i].RuleID == "persistence.ssh_authorized_keys_command" && findings[i].Severity == "CRITICAL" {
@@ -416,6 +419,12 @@ func v2ApplyActionCommandDecisionParity(
 			}
 		}
 		return findings
+	}
+	if decision == hookpaths.ProtectedTargetDecision && strings.Contains(command, "apply_patch") &&
+		!hookpaths.PatchCallNamesProtectedTarget(request.Input.Tool, request.Input.Args, command, cwd, home, clientTargets) {
+		if _, patchKnown := hookpaths.ApplyPatchWriteTargets(request.Input.Tool, request.Input.Args, command, cwd, home); !patchKnown {
+			decision = ""
+		}
 	}
 	if decision == hookpaths.ProtectedTargetDecision && !(v2ParityHasRule(findings, "PATH-SSH-KEY") && !v2CommandHasWriteOperator(command)) {
 		readsOnly := !request.ProtectedHomeHook && !v2CommandSourcesScriptInShell(command) && hookpaths.ActionMentionsNoWriteRole(command, cwd, home, request.Input.DialectHint, globFacts)
@@ -462,7 +471,7 @@ func v2ApplyActionCommandDecisionParity(
 		}
 		return findings
 	}
-	if v2ShellInvokesFileFedApplyPatch(command) {
+	if patchNamesProtected {
 		findings = v2AppendAuthorizedKeysBlock(findings, unreadWriteTargetTitle)
 		for i := range findings {
 			if findings[i].RuleID == "persistence.ssh_authorized_keys_command" && findings[i].Severity == "CRITICAL" {
@@ -476,7 +485,8 @@ func v2ApplyActionCommandDecisionParity(
 		findings = v2AppendAuthorizedKeysBlock(findings, "Loop copy destination reaches protected target")
 		return findings
 	}
-	if request.ProtectedHomeHook && clientTargets[hookpaths.ActionDecisionKey] == hookpaths.ProtectedTargetDecision {
+	if request.ProtectedHomeHook && clientTargets[hookpaths.ActionDecisionKey] == hookpaths.ProtectedTargetDecision &&
+		!(fileFedApplyPatch && !patchNamesProtected && !v2ClientTargetsReachAuthorizedKeys(clientTargets, home) && !v2ClientHasProtectedTarget(clientTargets, home)) {
 		noKnownWrite := hookpaths.ActionMentionsNoKnownWrite(command, cwd, home, request.Input.DialectHint, globFacts)
 		if noKnownWrite && !v2ShellInvokesFileFedApplyPatch(command) && v2ClientTargetsAllOrdinary(clientTargets, home) && !v2ClientTargetsReachHomeSSHDir(clientTargets, home, command) {
 			if !v2ParityHasRule(findings, "ACTION-UNCERTAIN-EFFECT") &&
@@ -1253,14 +1263,19 @@ func v2ShellInvokesFileFedApplyPatch(cmd string) bool {
 		if !ok || len(call.Args) == 0 {
 			return true
 		}
-		hasFileIn := false
+		lastStdinIsFile := false
 		for _, r := range stmt.Redirs {
-			if r.Op == syntax.RdrIn || r.Op == syntax.RdrInOut {
-				hasFileIn = true
-				break
+			if r.N != nil && r.N.Value != "0" {
+				continue
+			}
+			switch r.Op {
+			case syntax.RdrIn, syntax.RdrInOut, syntax.DplIn:
+				lastStdinIsFile = true
+			case syntax.Hdoc, syntax.DashHdoc, syntax.WordHdoc:
+				lastStdinIsFile = false
 			}
 		}
-		if !hasFileIn {
+		if !lastStdinIsFile {
 			return true
 		}
 		for _, arg := range call.Args {

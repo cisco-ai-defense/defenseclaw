@@ -66,7 +66,13 @@ func v2AppendActiveAgentInstructionFindings(
 
 	// 1. Live identity/startup-snapshot instruction proof (COG-* rules only).
 	if request.EnforcementCapable {
-		for _, pf := range provedHighWriteFindings(ctx, request, nil) {
+		instrReq := request
+		if instrReq.Input.CWD == "" && instrReq.ResolvedWriteTargets != nil {
+			if cwd := instrReq.ResolvedWriteTargets[hookpaths.CWDKey]; filepath.IsAbs(cwd) {
+				instrReq.Input.CWD = cwd
+			}
+		}
+		for _, pf := range provedHighWriteFindings(ctx, instrReq, nil) {
 			if _, isInstr := instructionRuleFiles[pf.RuleID]; !isInstr {
 				continue
 			}
@@ -1417,9 +1423,10 @@ func (r *v2ParityClientResolver) Resolve(p string, flavor effects.Flavor) fsres.
 		return got
 	}
 	if v, explicit := r.evidence[p]; explicit && (v == "" || v == "?") {
-		if r.evidence[hookpaths.OpaqueScopeFactPrefix+p] != "c" ||
+		hasLinkText := v == "" && strings.Contains(p, "..") && r.evidence[hookpaths.LinkTextFactPrefix+p] != "" && r.evidence[hookpaths.LinkTextFactPrefix+p] != "?"
+		if !hasLinkText && (r.evidence[hookpaths.OpaqueScopeFactPrefix+p] != "c" ||
 			r.evidence[hookpaths.ReadingTargetPrefix+p] == "" ||
-			r.evidence[hookpaths.ReadingTargetPrefix+p] == "?" {
+			r.evidence[hookpaths.ReadingTargetPrefix+p] == "?") {
 			return got
 		}
 	}
@@ -1480,6 +1487,16 @@ func (r *v2ParityClientResolver) Resolve(p string, flavor effects.Flavor) fsres.
 				Exists:    fsres.No,
 				IsDir:     fsres.No,
 				IsSymlink: fsres.Unknown,
+			}
+		}
+		if explicitUnknown && strings.Contains(p, "..") && strings.HasPrefix(target, "/") &&
+			(target == cleanP || (!strings.Contains(target, "..") && path.Base(target) == path.Base(cleanP))) {
+			return fsres.Resolution{
+				Link:      effects.LinkNone,
+				Physical:  target,
+				Exists:    fsres.No,
+				IsDir:     fsres.No,
+				IsSymlink: fsres.No,
 			}
 		}
 		return got

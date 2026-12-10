@@ -282,7 +282,18 @@ func v2DispatchWithParity(
 		defer func() {
 			findings = withBoundedTruncation(findings, bounded.Of(bounded.Paths), request)
 			cmdText, _ := trustedBashCommandInput(request.Input)
+			allDotDotWithinBound := true
+			for _, pf := range facts.Paths {
+				if pf.Access != actionfacts.PathAccessWrite && pf.Access != actionfacts.PathAccessAppend {
+					continue
+				}
+				if raw, ok := hookpaths.RawDotDotOperandForFact(pf, request.Input.CWD); ok && !hookpaths.DotDotWalkWithinBound(raw) {
+					allDotDotWithinBound = false
+					break
+				}
+			}
 			isUnknownTierOnly := !request.StrictPolicy && request.PolicyTier != decide.TierStrict &&
+				allDotDotWithinBound &&
 				request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] == "" &&
 				!v2ClientTargetsReachAuthorizedKeys(request.ResolvedWriteTargets, request.Input.ActiveHome) &&
 				!v2TextMentionsSSHTarget(cmdText)
