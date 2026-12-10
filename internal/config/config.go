@@ -1329,6 +1329,8 @@ type GuardrailConfig struct {
 	Enabled     bool   `mapstructure:"enabled"              yaml:"enabled"`
 	Mode        string `mapstructure:"mode"                 yaml:"mode"`
 	ScannerMode string `mapstructure:"scanner_mode"         yaml:"scanner_mode"`
+	Host        string `mapstructure:"host"                 yaml:"host,omitempty"`
+	Port        int    `mapstructure:"port"                 yaml:"port"`
 
 	// AIDOnly, when true, enables AI Defense-only guardrail mode: the
 	// gateway sends every tool/prompt/completion to Cisco AI Defense for
@@ -1339,9 +1341,6 @@ type GuardrailConfig struct {
 	// request (fail-closed). When aid_only is false, the existing
 	// managed_enterprise fail-open behavior is unchanged.
 	AIDOnly bool `mapstructure:"aid_only"             yaml:"aid_only,omitempty"`
-
-	Host        string `mapstructure:"host"                 yaml:"host,omitempty"`
-	Port        int    `mapstructure:"port"                 yaml:"port"`
 
 	// Connector selects the active agent framework adapter. Written by
 	// `defenseclaw setup` and read by the sidecar at boot. When empty,
