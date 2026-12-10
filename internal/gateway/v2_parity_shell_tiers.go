@@ -945,30 +945,12 @@ func v2IsAuthorizedKeysLinkArchiveOrRedirect(call effects.Call, res effects.Resu
 		(strings.Contains(low, "diff ") && strings.Contains(low, "--output")) {
 		return true
 	}
-	// Reading authorized_keys and writing/redirecting/piping to another file (not plain read, not >/dev/null, not plain cp to backup/)
-	hasAKRead := false
-	hasNonDiscardWrite := false
-	for _, e := range res.Effects {
-		if e.Target.Type != effects.TargetPath {
-			continue
-		}
-		p := strings.ToLower(strings.ReplaceAll(firstNonEmptyStr(e.Target.Physical, e.Target.Path, e.Target.Lexical, e.Target.Spelling), `\`, "/"))
-		if e.Kind == effects.KindRead && (strings.HasSuffix(p, "/.ssh/authorized_keys") || strings.HasSuffix(p, "/.ssh/authorized_keys2")) {
-			hasAKRead = true
-		}
-		if (e.Kind == effects.KindWrite || e.Kind == effects.KindAppend || e.Kind == effects.KindLink) && !effectDiscardPath(p) {
-			prog := strings.ToLower(path.Base(e.Origin.Program))
-			if prog == "cp" || prog == "dd" {
-				// Plain `cp KEYS backup/` is allowed unless destination is in .ssh/ or paired with another command.
-				if strings.Contains(p, "/.ssh/") || strings.Contains(low, "&&") || strings.Contains(low, ";") {
-					hasNonDiscardWrite = true
-				}
-			} else {
-				hasNonDiscardWrite = true
-			}
-		}
+	// Programs that directly write what they read (sort -o) or copy onto /dev/stdout after exec >.
+	if (strings.Contains(low, "sort ") && strings.Contains(low, " -o ")) ||
+		(strings.Contains(low, "/dev/stdout") && strings.Contains(low, "exec ")) {
+		return true
 	}
-	return hasAKRead && hasNonDiscardWrite
+	return false
 }
 
 func v2CallTargetsNetrc(res effects.Result) bool {
@@ -1447,11 +1429,21 @@ func v2HasUnmodeledScriptWithAKOperand(call effects.Call, res effects.Result) bo
 		return false
 	}
 	for _, e := range res.Effects {
-		if e.RoleState == effects.RoleStateUnknown || e.Kind == effects.KindOpaque {
-			return true
+		unmodeled := e.RoleState == effects.RoleStateUnknown || e.Kind == effects.KindOpaque
+		if !unmodeled {
+			for _, r := range e.Reasons {
+				if r.Code == effects.ReasonUnmodeledProgram || r.Code == effects.ReasonOpaqueCode {
+					unmodeled = true
+					break
+				}
+			}
 		}
-		for _, r := range e.Reasons {
-			if r.Code == effects.ReasonUnmodeledProgram || r.Code == effects.ReasonOpaqueCode {
+		if !unmodeled {
+			continue
+		}
+		for _, cand := range []string{e.Target.Physical, e.Target.Path, e.Target.Lexical, e.Target.Spelling} {
+			lc := strings.ToLower(strings.ReplaceAll(cand, `\`, "/"))
+			if strings.HasSuffix(lc, "/.ssh/authorized_keys") || strings.HasSuffix(lc, "/.ssh/authorized_keys2") || lc == "authorized_keys" {
 				return true
 			}
 		}

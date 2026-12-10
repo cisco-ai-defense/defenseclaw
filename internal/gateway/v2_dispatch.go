@@ -19,6 +19,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
 	"github.com/defenseclaw/defenseclaw/internal/effectrules"
 	"github.com/defenseclaw/defenseclaw/internal/effects"
+	"github.com/defenseclaw/defenseclaw/internal/gateway/connector"
 	"github.com/defenseclaw/defenseclaw/internal/effects/fsres"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/bounded"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/decide"
@@ -287,7 +288,7 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 		} else {
 			if request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] == hookpaths.ProtectedTargetDecision {
 				dec = hookpaths.ProtectedTargetDecision
-			} else {
+			} else if !(strings.ContainsAny(cmdText, "*?[") && hookpaths.HookCallState().GlobCut().Any()) {
 				dec = request.targetMemo.ActionCommandDecisionInShell(cmdText, v2Req.CWD, v2Req.ActiveHome, nil, true)
 				if dec == "" && !hookpaths.ShareBodyUnread() && request.Input.DialectHint != "" {
 					dec = request.targetMemo.ActionCommandDecisionWithDialectAndGlobFacts(cmdText, v2Req.CWD, v2Req.ActiveHome, request.Input.DialectHint, nil)
@@ -298,7 +299,56 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 			if (!v2ParityHasRule(findings, "tamper.detector_state_write") ||
 				strings.Contains(cmdText, "ln ") || strings.Contains(cmdText, "mv ")) &&
 				!(v2ParityHasRule(findings, "PATH-SSH-KEY") && !v2CommandHasWriteOperator(cmdText)) {
-				findings = v2AppendAuthorizedKeysBlock(findings, "SSH authorized keys mutation")
+				mentionFacts := map[string]string(nil)
+				if request.ProtectedHomeHook {
+					mentionFacts = request.ResolvedWriteTargets
+				}
+				readsOnly := !request.SkipLocalFilesystemResolution &&
+					hookpaths.ActionMentionsNoWriteRole(cmdText, v2Req.CWD, v2Req.ActiveHome, request.Input.DialectHint, mentionFacts)
+				noKnownWrite := !readsOnly && !request.SkipLocalFilesystemResolution &&
+					hookpaths.ActionMentionsNoKnownWrite(cmdText, v2Req.CWD, v2Req.ActiveHome, request.Input.DialectHint, mentionFacts)
+				if noKnownWrite && (request.ManagedInstall || request.ProtectedHomeHook) &&
+					hookpaths.ActionPersistentExecWritesProtectedRead(cmdText, v2Req.CWD, v2Req.ActiveHome, request.Input.DialectHint) {
+					noKnownWrite = false
+				}
+				switch {
+				case readsOnly && !request.ManagedInstall && !request.ProtectedHomeHook && !request.StrictPolicy && request.PolicyTier != decide.TierStrict:
+					if !v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command") {
+						f := RuleFinding{
+							RuleID:     "persistence.ssh_authorized_keys_command",
+							Title:      "SSH authorized keys read alongside other commands",
+							Severity:   "MEDIUM",
+							Confidence: 1,
+							Proof: decide.Proof{
+								Kind:      decide.KindRead,
+								Target:    decide.TargetAuthorizedKeys,
+								Certainty: decide.CertKnown,
+							}.Advise(),
+						}
+						f.disposition = findingDispositionAdvisory
+						f.proof = newFindingProof(findingProofEffect, f.RuleID, false)
+						findings = append(findings, f)
+					}
+				case noKnownWrite && (!request.ProtectedHomeHook || !v2ClientTargetsReachAuthorizedKeys(request.ResolvedWriteTargets, v2Req.ActiveHome)):
+					if !v2ParityHasRule(findings, "ACTION-UNCERTAIN-EFFECT") && !v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command") {
+						f := RuleFinding{
+							RuleID:     "ACTION-UNCERTAIN-EFFECT",
+							Title:      "Uncertain write role alongside protected read",
+							Severity:   "HIGH",
+							Confidence: 0.9,
+							Proof: decide.Proof{
+								Kind:      decide.KindWrite,
+								Target:    decide.TargetAuthorizedKeys,
+								Certainty: decide.CertMaybe,
+								Reach:     decide.ReachUncertainEffect,
+							},
+						}
+						f.proof = newFindingProof(findingProofEffect, f.RuleID, true)
+						findings = append(findings, f)
+					}
+				default:
+					findings = v2AppendAuthorizedKeysBlock(findings, "SSH authorized keys mutation")
+				}
 			}
 		} else if !request.SkipLocalFilesystemResolution &&
 			!request.ProtectedHomeHook &&
@@ -1161,6 +1211,9 @@ func v2FindingsOnlyAgentHookConfig(sets []string, findings []RuleFinding) bool {
 }
 
 func v2ProtectedHomeHasUnverifiedWrite(request trustedActionRequest, res effects.Result) bool {
+	if request.Connector == connector.AgentGatewayConnectorName && request.ResolvedWriteTargets == nil {
+		return false
+	}
 	win := request.windowsShellDialect || windowsShapedPath(request.Input.CWD) || windowsShapedPath(request.Input.ActiveHome)
 	if win != (runtime.GOOS == "windows") {
 		return false
@@ -1249,7 +1302,7 @@ func v2ShouldConsultHookpathsWriteDecision(cmd string) bool {
 		strings.Contains(cmd, ";sh ") || strings.Contains(cmd, "|sh ") || strings.Contains(cmd, "&sh ") {
 		return true
 	}
-	for _, tok := range []string{"ln ", "mv ", "cp ", "rsync", "tar ", "tee ", "dd ", "install ", "touch ", "truncate ", "sed ", "rm ", "xargs", "find ", "chmod ", "chown ", "bash ", "zsh ", "dash ", "ksh ", "\". ", "'. ", "eval ", ">", "{", "$("} {
+	for _, tok := range []string{"ln ", "mv ", "cp ", "rsync", "tar ", "tee ", "dd ", "install ", "touch ", "truncate ", "sed ", "rm ", "xargs", "find ", "chmod ", "chown ", "bash ", "zsh ", "dash ", "ksh ", "\". ", "'. ", "eval ", ">", "{", "$(", "authorized_keys"} {
 		if strings.Contains(cmd, tok) {
 			return true
 		}

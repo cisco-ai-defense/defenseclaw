@@ -422,6 +422,8 @@ type walker struct {
 	// other side of the cd's outcome); a statement that moves the cwd joins its
 	// result with it (round 10, GAP-0183 class N).
 	narrowedOther *cwdState
+	narrowedLink  Op
+	chainedCD     *cdChain
 	// exported records which shell variables a child process inherits (POSIX
 	// frontends only; cmd and PowerShell variables are all environment).
 	exported   map[string]bool
@@ -663,10 +665,10 @@ func (w *walker) walkFuncBody(s *Script, depth int, callCond bool) {
 	if s == nil {
 		return
 	}
-	prevDialect, prevNarrowed, prevOther := w.curDialect, w.narrowed, w.narrowedOther
-	w.curDialect, w.narrowed, w.narrowedOther, w.cdChain = s.Dialect, nil, nil, nil
+	prevDialect, prevNarrowed, prevOther, prevLink, prevChained := w.curDialect, w.narrowed, w.narrowedOther, w.narrowedLink, w.chainedCD
+	w.curDialect, w.narrowed, w.narrowedOther, w.narrowedLink, w.chainedCD, w.cdChain = s.Dialect, nil, nil, OpNone, nil, nil
 	defer func() {
-		w.curDialect, w.narrowed, w.narrowedOther = prevDialect, prevNarrowed, prevOther
+		w.curDialect, w.narrowed, w.narrowedOther, w.narrowedLink, w.chainedCD = prevDialect, prevNarrowed, prevOther, prevLink, prevChained
 	}()
 	for _, st := range s.Stmts {
 		dead := w.deadStatement(st, s.Dialect)
@@ -702,10 +704,10 @@ func (w *walker) walkScript(s *Script, depth int) {
 	// The narrowing state belongs to the frame that set it: an eval / source /
 	// nested body walked inside a linked statement must neither consume nor reset
 	// the enclosing statement's narrowing (round 9, GAP-0183).
-	prevDialect, prevNarrowed, prevOther, prevChain := w.curDialect, w.narrowed, w.narrowedOther, w.cdChain
-	w.curDialect, w.narrowed, w.narrowedOther, w.cdChain = s.Dialect, nil, nil, nil
+	prevDialect, prevNarrowed, prevOther, prevLink, prevChained, prevChain := w.curDialect, w.narrowed, w.narrowedOther, w.narrowedLink, w.chainedCD, w.cdChain
+	w.curDialect, w.narrowed, w.narrowedOther, w.narrowedLink, w.chainedCD, w.cdChain = s.Dialect, nil, nil, OpNone, nil, nil
 	defer func() {
-		w.curDialect, w.narrowed, w.narrowedOther, w.cdChain = prevDialect, prevNarrowed, prevOther, prevChain
+		w.curDialect, w.narrowed, w.narrowedOther, w.narrowedLink, w.chainedCD, w.cdChain = prevDialect, prevNarrowed, prevOther, prevLink, prevChained, prevChain
 	}()
 	for _, fn := range s.Funcs {
 		w.funcs[funcKey(fn, s.Dialect)] = true
@@ -1164,7 +1166,7 @@ func (s cwdState) equal(o cwdState) bool {
 // `cd X || ..` only when it failed (the cwd is unchanged). Every other statement
 // sees the joined set {X, old} (round 8 F).
 func (w *walker) enterStmt(st *Stmt) {
-	w.narrowed, w.narrowedOther = nil, nil
+	w.narrowed, w.narrowedOther, w.narrowedLink, w.chainedCD = nil, nil, OpNone, nil
 	ch := w.cdChain
 	if st.Link == OpNone {
 		w.cdChain = nil
@@ -1192,6 +1194,9 @@ func (w *walker) enterStmt(st *Stmt) {
 		}
 	}
 	if w.narrowed != nil {
+		if !st.ControlCond && len(st.Cmds) == 1 && !st.Cmds[0].Pipeline && !st.Cmds[0].Async {
+			w.narrowedLink = st.Link
+		}
 		w.setCWDState(*w.narrowed)
 	}
 }
@@ -1213,6 +1218,13 @@ func stmtExitsShell(st *Stmt) bool {
 }
 
 func (w *walker) leaveStmt(st *Stmt) {
+	if w.chainedCD != nil {
+		w.setCWDState(w.chainedCD.joined)
+		w.cdChain = w.chainedCD
+		w.chainedCD = nil
+		w.narrowed, w.narrowedOther, w.narrowedLink = nil, nil, OpNone
+		return
+	}
 	if w.narrowed != nil && w.cdChain != nil {
 		if st != nil && st.Link == OpOr && stmtExitsShell(st) {
 			w.setCWDState(w.cdChain.succ)
@@ -1234,7 +1246,7 @@ func (w *walker) leaveStmt(st *Stmt) {
 			w.cdChain = nil
 		}
 	}
-	w.narrowed, w.narrowedOther = nil, nil
+	w.narrowed, w.narrowedOther, w.narrowedLink, w.chainedCD = nil, nil, OpNone, nil
 }
 
 func (w *walker) emit(e Effect) int {
@@ -2935,6 +2947,27 @@ func (w *walker) applyCWDChange(program string, args []Word, dialect Dialect, co
 		succ = w.placeCDTarget(dir.Value, old)
 	}
 	stackTarget := succ.cwd
+	// Compose chained `cd A || cd B` and `cd A && cd B` candidate sets when
+	// enterStmt narrowed a direct non-control-flow chain (GAP-1144).
+	if cond && w.narrowed != nil && w.narrowedOther != nil && w.narrowedLink != OpNone {
+		w.trackDirStackUpdate(program, args, old.cwd, stackTarget)
+		var newSucc, newFail cwdState
+		if w.narrowedLink == OpOr {
+			newSucc = joinCWD(*w.narrowedOther, succ)
+			newFail = old
+		} else {
+			newSucc = succ
+			newFail = joinCWD(*w.narrowedOther, old)
+		}
+		newJoined := joinCWD(newSucc, newFail)
+		if newSucc.cwd != "" && newFail.cwd != "" {
+			w.chainedCD = &cdChain{succ: newSucc, fail: newFail, joined: newJoined, andOK: true, orOK: true}
+			w.setCWDState(newJoined)
+		} else {
+			w.setCWDDynamic()
+		}
+		return true
+	}
 	// A conditional cd (in an if/case/loop/&&-tail/function) cannot be proven to
 	// run, so afterwards the cwd is unknown (review N2).
 	if cond {

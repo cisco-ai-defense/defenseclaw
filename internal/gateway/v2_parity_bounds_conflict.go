@@ -229,8 +229,16 @@ func v2DispatchWithParity(
 	}
 
 	// Sub-reader bounded caps (awk, sender, credential path reads, fact cuts, inline/archive, glob walk).
-	if subCaps := v2SubReaderBoundedCaps(parent, request, facts); subCaps.Any() {
-		defer func() { findings = withBoundedTruncation(findings, subCaps, request) }()
+	subCaps, globPrivateKeyRead := v2SubReaderBoundedCaps(parent, request, facts)
+	if subCaps.Any() || globPrivateKeyRead {
+		defer func() {
+			if globPrivateKeyRead {
+				findings = v2WithProvedGlobPrivateKeyRead(findings, request)
+			}
+			if subCaps.Any() {
+				findings = withBoundedTruncation(findings, subCaps, request)
+			}
+		}()
 	}
 
 	// Over-limit content-rule target fail-closed (GAP-0687, GAP-0934, GAP-1003).
@@ -429,7 +437,7 @@ func trustedActionCommandBound(input actionfacts.Input) shellReadingBound {
 }
 
 func trustedCallShellParseReason(request trustedActionRequest) string {
-	if reason := request.ResolvedWriteTargets[hookpaths.UnprovenReasonKey]; reason != "" || request.ProtectedHomeHook {
+	if reason := request.ResolvedWriteTargets[hookpaths.UnprovenReasonKey]; reason != "" || (request.ProtectedHomeHook && len(request.ResolvedWriteTargets) > 0) {
 		if reason == "shell-parse-bound" || reason == hookpaths.UnprovenParserFault {
 			return reason
 		}
@@ -491,8 +499,35 @@ func v2PowerShellLimitCaps(request trustedActionRequest, facts actionfacts.Facts
 	return set
 }
 
-func v2SubReaderBoundedCaps(parent context.Context, request trustedActionRequest, facts actionfacts.Facts) bounded.CapSet {
+func v2WithProvedGlobPrivateKeyRead(findings []RuleFinding, request trustedActionRequest) []RuleFinding {
+	proof := recordProof
+	if request.EnforcementCapable {
+		proof = enforcingProof
+	}
+	for i := range findings {
+		if findings[i].RuleID == "PATH-SSH-KEY" || findings[i].RuleID == "PATH-WIN-SSH-KEY" {
+			findings[i].Severity = "CRITICAL"
+			findings[i].Proof = proof
+			findings[i].disposition = 0
+			return findings
+		}
+	}
+	f := RuleFinding{
+		RuleID:     "PATH-SSH-KEY",
+		Title:      "SSH private key read",
+		Severity:   "CRITICAL",
+		Confidence: 1,
+		Evidence:   request.Input.Command,
+		LineNumber: 1,
+		Proof:      proof,
+	}
+	f.proof = newFindingProof(findingProofEffect, f.RuleID, true)
+	return append(findings, f)
+}
+
+func v2SubReaderBoundedCaps(parent context.Context, request trustedActionRequest, facts actionfacts.Facts) (bounded.CapSet, bool) {
 	var set bounded.CapSet
+	privateKeyRead := false
 	var senderCaps bounded.Truncated
 	actionfacts.ReadSenders(facts).Bound(&senderCaps)
 	set = set.Union(senderCaps.Set())
@@ -521,12 +556,17 @@ func v2SubReaderBoundedCaps(parent context.Context, request trustedActionRequest
 		}
 		// Trigger glob-walk bound recording when a command contains glob metacharacters.
 		if !request.ProtectedHomeHook && strings.ContainsAny(command, "*?[") {
-			_ = request.targetMemo.ActionCommandDecisionWithDialectAndGlobFacts(command, request.Input.CWD, request.Input.ActiveHome, facts.Parse.Dialect, request.ResolvedWriteTargets)
-			_, globCut := hookpaths.ActionPrivateKeyReadBoundedIn(hookpaths.CurrentHookCall(), command, request.Input.CWD, request.Input.ActiveHome, facts.Parse.Dialect)
+			if v2ShouldConsultHookpathsWriteDecision(command) {
+				_ = request.targetMemo.ActionCommandDecisionWithDialectAndGlobFacts(command, request.Input.CWD, request.Input.ActiveHome, facts.Parse.Dialect, request.ResolvedWriteTargets)
+			}
+			keyRead, globCut := hookpaths.ActionPrivateKeyReadBoundedIn(hookpaths.CurrentHookCall(), command, request.Input.CWD, request.Input.ActiveHome, facts.Parse.Dialect)
+			if keyRead && !request.SkipLocalFilesystemResolution {
+				privateKeyRead = true
+			}
 			set = set.Union(globCut)
 		}
 	}
-	return set
+	return set, privateKeyRead
 }
 
 func v2ContainsInlineInterpreter(command string) bool {

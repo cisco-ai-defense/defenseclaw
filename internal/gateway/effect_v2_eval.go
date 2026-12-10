@@ -242,13 +242,19 @@ func v2TierForProfile(profile string) decide.Tier {
 // reads rather than held back for a legacy link reader.
 func v2ProtectedSets(f *semanticpb.EffectFact, t *semanticpb.EffectTarget, kind string) (known, maybe []string) {
 	prog := strings.ToLower(f.GetOrigin().GetProgram())
-	canonicalKnown := f.GetTargetState() == "known" && f.GetRoleState() == "known" && len(f.GetReasons()) == 0 && t.GetPath() != ""
+	wrongDirSafe := t.GetPath() != "" &&
+		!slices.ContainsFunc(f.GetReasons(), func(r string) bool {
+			if _, code, ok := strings.Cut(r, ":"); ok {
+				r = code
+			}
+			return r != string(effects.ReasonDestMayBeDir) && r != string(effects.ReasonEnvInput) && r != string(effects.ReasonForeignContext)
+		})
 	for _, m := range t.GetProtected() {
 		reason := m.GetReason()
 		switch {
 		case v2IsMVReplaceSymlink(prog, kind, reason):
 		case kind == string(effects.KindRead) && reason == "unresolved":
-		case canonicalKnown && reason == "wrong_dir":
+		case wrongDirSafe && reason == "wrong_dir":
 			// A known canonical absolute path outside $HOME (e.g. a repo fixture
 			// /repo/fixtures/.ssh/authorized_keys or sudo -D /tmp .defenseclaw/config.yaml)
 			// is not a HOME/CDPATH redirection onto a protected user file.

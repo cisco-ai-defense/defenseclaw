@@ -7,6 +7,7 @@ package gateway
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -432,7 +433,8 @@ func v2ParityEvalExtractedEffects(
 			if strict && lowSP == "/etc/passwd" {
 				findings = v2ParityAppendRule(findings, v2ParityCriticalFinding("PATH-ETC-PASSWD", "Direct /etc/passwd file mutation"))
 			}
-			if e.Kind != effects.KindPermissionChange {
+			if e.Kind != effects.KindPermissionChange &&
+				!(e.Kind == effects.KindLink && !request.SkipLocalFilesystemResolution && v2IsUnforcedFailedLinkCollisionUpload(v2ParityShellCommand(request), request.Input.CWD, os.Lstat)) {
 				if spec, ok := v2ParityMatchCredentialPath(sp, request.Input.ActiveHome); ok {
 					findings = v2ParityApplyCredentialFinding(findings, spec, strict)
 				} else if strict && v2IsStrictAWSCredentialsCopyPath(sp, request.Input.ActiveHome) {
