@@ -667,13 +667,25 @@ func v2ReduceCMDWrapperFacts(input actionfacts.Input, facts actionfacts.Facts) (
 		facts = actionfacts.Analyze(reparse)
 	}
 	outer := facts.Parse.Dialect
-	if outer != actionfacts.DialectPowerShell && outer != actionfacts.DialectCMD {
+	outerOK := outer == actionfacts.DialectPowerShell || outer == actionfacts.DialectCMD ||
+		(outer == actionfacts.DialectPOSIX && windowsShapedPath(facts.ActiveHome))
+	if !outerOK {
 		return actionfacts.Facts{}, false
 	}
 	if facts.Parse.Status != actionfacts.StatusPartial || len(facts.Commands) == 0 {
 		return actionfacts.Facts{}, false
 	}
-	if len(facts.Parse.Issues) != 1 || facts.Parse.Issues[0] != actionfacts.IssueUnsupportedConstruct || (callOp && len(facts.Commands) != 1) {
+	issuesOK := len(facts.Parse.Issues) == 1 && facts.Parse.Issues[0] == actionfacts.IssueUnsupportedConstruct
+	if !issuesOK && outer == actionfacts.DialectPOSIX && windowsShapedPath(facts.ActiveHome) && len(facts.Parse.Issues) > 0 {
+		issuesOK = true
+		for _, iss := range facts.Parse.Issues {
+			if iss != actionfacts.IssueUnsupportedConstruct && iss != actionfacts.IssueUnknownOperandGrammar {
+				issuesOK = false
+				break
+			}
+		}
+	}
+	if !issuesOK || (callOp && len(facts.Commands) != 1) {
 		if !callOp {
 			return v2ReduceStaticPowerShellSubset(facts)
 		}
@@ -685,18 +697,30 @@ func v2ReduceCMDWrapperFacts(input actionfacts.Input, facts actionfacts.Facts) (
 	}
 	wrapped := false
 	for _, command := range facts.Commands {
+		isCMD := (command.Program == "cmd" || command.Program == "cmd.exe") &&
+			(command.Executable == "cmd" || command.Executable == "cmd.exe")
+		allowCF := outer == actionfacts.DialectPOSIX && windowsShapedPath(facts.ActiveHome) &&
+			(command.ControlFlowOperator == actionfacts.ControlFlowOperatorAnd ||
+				command.ControlFlowOperator == actionfacts.ControlFlowOperatorOr ||
+				command.ControlFlowOperator == actionfacts.ControlFlowOperatorNone)
+		if !isCMD && command.ControlFlowUncertain && command.ParentCommandID == 0 && command.Dialect == outer {
+			continue
+		}
 		if command.ParentCommandID != 0 || command.Dialect != outer ||
-			command.Background || command.ControlFlowUncertain || !command.ArgvComplete ||
+			command.Background || (command.ControlFlowUncertain && !allowCF) || !command.ArgvComplete ||
 			len(command.Arguments) != len(command.Argv) || len(command.Argv) == 0 {
 			return actionfacts.Facts{}, false
+		}
+		if allowCF {
+			command.ControlFlowUncertain = false
+			command.ControlFlowOperator = actionfacts.ControlFlowOperatorNone
 		}
 		for _, argument := range command.Arguments {
 			if argument.Expands || argument.StaticGlob != "" {
 				return actionfacts.Facts{}, false
 			}
 		}
-		if (command.Program != "cmd" && command.Program != "cmd.exe") ||
-			(command.Executable != "cmd" && command.Executable != "cmd.exe") {
+		if !isCMD {
 			command.Operations, command.Redirects, command.Wrappers = nil, nil, nil
 			command.ID = int64(len(view.Commands) + 1)
 			view.Commands = append(view.Commands, command)

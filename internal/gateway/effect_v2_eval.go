@@ -487,11 +487,13 @@ func v2ClassifyEffects(result effects.Result, facts []*semanticpb.EffectFact, ca
 				mutationProofs = v2PartialKnownMutationProofs(mp)
 			}
 		}
+		readProof, hasReadProof := v2KnownCredentialReadProof(result, f, flavor, res)
+		envReadKnown := hasReadProof && effectrules.EnvInput(f)
 		r := ""
-		if !unknownEffect || len(mutationProofs) == 0 {
+		if !envReadKnown && (!unknownEffect || len(mutationProofs) == 0) {
 			r = factReach(f, known, unknownEffect, env, flavor)
 		}
-		if len(known) == 0 && r == "" && len(mutationProofs) == 0 {
+		if len(known) == 0 && r == "" && len(mutationProofs) == 0 && !envReadKnown {
 			continue
 		}
 		c.touches = true
@@ -508,9 +510,9 @@ func v2ClassifyEffects(result effects.Result, facts []*semanticpb.EffectFact, ca
 		} else if mutating {
 			c.known = true
 			c.knownMutation = true
-		} else if proof, ok := v2KnownCredentialReadProof(result, f, flavor, res); ok {
+		} else if hasReadProof {
 			c.known = true
-			c.readProofs = appendCredentialReadProof(c.readProofs, proof)
+			c.readProofs = appendCredentialReadProof(c.readProofs, readProof)
 		}
 		for _, proof := range mutationProofs {
 			c.mutationProofs = appendCredentialReadProof(c.mutationProofs, proof)
@@ -577,7 +579,7 @@ func v2KnownCredentialReadProof(result effects.Result, f *semanticpb.EffectFact,
 		return proof, true
 	}
 	if f == nil || f.GetKind() != string(effects.KindRead) ||
-		f.GetTargetState() != "known" || f.GetRoleState() != "known" {
+		f.GetTargetState() != "known" || (f.GetRoleState() != "known" && !effectrules.EnvInput(f)) {
 		return decide.Proof{}, false
 	}
 	linkedCred := false

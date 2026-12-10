@@ -67,6 +67,15 @@ func v2ApplyGitBashDialect(req V2EvalRequest, flavor effects.Flavor, dialect eff
 		}
 	}
 	if strings.EqualFold(req.Tool, "Bash") && dialect == effects.DialectNone {
+		lowCmd := strings.ToLower(cmd)
+		if strings.Contains(lowCmd, "| iex") || strings.Contains(lowCmd, "| invoke-expression") ||
+			strings.Contains(lowCmd, "get-content") || strings.Contains(lowCmd, "set-content") ||
+			strings.Contains(lowCmd, "clear-content") || strings.Contains(lowCmd, "add-content") ||
+			strings.Contains(lowCmd, "remove-item") || strings.Contains(lowCmd, "rename-item") ||
+			strings.Contains(lowCmd, "move-item") || strings.Contains(lowCmd, "copy-item") ||
+			strings.Contains(lowCmd, "start-process") {
+			return effects.DialectPowerShell
+		}
 		return effects.DialectPOSIX
 	}
 	if v2IsShellTool(req.Tool) && v2LooksPOSIXGitBashCommand(cmd) {
@@ -81,16 +90,24 @@ func v2LooksPOSIXGitBashCommand(cmd string) bool {
 		return false
 	}
 	low := strings.ToLower(t)
-	if strings.Contains(t, `C:\`) || strings.Contains(t, `c:\`) || strings.HasPrefix(low, "powershell") || strings.HasPrefix(low, "cmd ") {
+	if strings.HasPrefix(low, "powershell") || strings.HasPrefix(low, "pwsh") || strings.HasPrefix(low, "cmd ") || strings.HasPrefix(low, "cmd.exe") {
 		return false
 	}
-	if strings.Contains(t, "~/") || strings.Contains(t, "/c/") || strings.Contains(t, "/d/") || strings.Contains(t, "/home/") || strings.Contains(t, "/tmp/") {
-		fields := strings.Fields(t)
-		if len(fields) == 0 {
-			return false
+	fields := strings.Fields(t)
+	if len(fields) == 0 {
+		return false
+	}
+	prog := strings.ToLower(path.Base(fields[0]))
+	switch prog {
+	case "cat", "grep", "egrep", "fgrep", "rg", "base64", "cp", "sudo", "find", "echo", "printf", "head", "tail", "sed", "awk", "sh", "bash",
+		"env", "command", "nice", "stdbuf", "setsid", "taskset", "ionice", "timeout", "nohup", "exec", "time", "chrt", "curl", "wget":
+		if strings.Contains(t, "~/") || strings.Contains(t, "/c/") || strings.Contains(t, "/d/") ||
+			strings.Contains(t, "/home/") || strings.Contains(t, "/tmp/") || strings.Contains(t, ":/") {
+			return true
 		}
-		switch strings.ToLower(path.Base(fields[0])) {
-		case "cat", "grep", "egrep", "fgrep", "rg", "base64", "cp", "sudo", "find", "echo", "head", "tail", "sed", "awk", "sh", "bash":
+		if (strings.Contains(t, `'C:\`) || strings.Contains(t, `'c:\`) || strings.Contains(t, `:\`)) &&
+			(prog == "rg" || prog == "cat" || prog == "grep" || prog == "egrep" || prog == "fgrep" ||
+				prog == "env" || prog == "nice" || prog == "timeout" || prog == "stdbuf" || prog == "command") {
 			return true
 		}
 	}
@@ -278,7 +295,7 @@ func v2ApplyStandaloneShellParity(
 		return nil
 	}
 	isEnvUpload := v2UploadIsDotEnvOnly(result)
-	isOwnGitSearch := v2IsContentSearchCall(call)
+	isOwnGitSearch := v2IsContentSearchCall(call) || v2EffectsHaveContentSearch(result)
 	isOtherPgpass := v2CallTouchesOtherHomePgpass(result, req.ActiveHome)
 	isOwnPgpassCopy := v2CallCopiesOwnPgpass(call, result, req.ActiveHome)
 
@@ -420,6 +437,20 @@ func v2IsContentSearchCall(call effects.Call) bool {
 	switch strings.ToLower(path.Base(fields[0])) {
 	case "grep", "egrep", "fgrep", "rg", "ripgrep":
 		return true
+	}
+	return false
+}
+
+
+func v2EffectsHaveContentSearch(res effects.Result) bool {
+	for _, e := range res.Effects {
+		if e.Kind != effects.KindRead {
+			continue
+		}
+		switch strings.ToLower(path.Base(e.Origin.Program)) {
+		case "grep", "egrep", "fgrep", "rg", "ripgrep":
+			return true
+		}
 	}
 	return false
 }

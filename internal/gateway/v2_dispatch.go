@@ -194,6 +194,8 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 		}
 	}
 	findings = v2ParityAdjustFindings(ctx, request, v2Req, res, findings)
+	findings = v2ApplyPowerShellStateWriteParity(request, findings)
+	findings = v2ApplyIndirectWindowsKeyReadParity(request, findings)
 	// Managed ProtectedHomeHook without hook-client write-target evidence:
 	// a mutating path effect cannot be verified against user-home symlinks, so fail closed.
 	if request.ProtectedHomeHook && !request.UnknownKeyPossibleOverflow && !v2ParityHasRule(findings, "tamper.detector_state_write") && v2ProtectedHomeHasUnverifiedWrite(request, res.ExtractResult) {
@@ -277,7 +279,18 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 	} else if gen != nil {
 		// Honor explicit rule-pack severity overrides (e.g. opt-in policy packs
 		// raising a builtin rule from HIGH to CRITICAL).
+		isPermissive := v2ProfileForRequest(request) == "permissive"
 		for i := range findings {
+			if isPermissive && findings[i].Proof.Kind == decide.KindRead &&
+				(findings[i].Proof.Target == decide.TargetCredential || findings[i].Proof.Target == decide.TargetOtherHomeCredential) &&
+				findings[i].Proof.Set != decide.SetSSHPrivateKey && findings[i].Proof.Set != decide.SetGitCredentials {
+				if sev := effectRuleSeverity(gen, findings[i].RuleID); sev != "" &&
+					severityRank[sev] > severityRank[findings[i].Severity] {
+					findings[i].Severity = sev
+				}
+				findings[i].Proof = findings[i].Proof.Record()
+				continue
+			}
 			if v2KeepProofSeverity(findings[i]) {
 				continue
 			}
@@ -470,46 +483,61 @@ func appendV2SecretAndCustomRuleFindings(
 			evalCtx = context.Background()
 		}
 		facts := ensureFacts()
-		if !facts.EnforcementEligible() {
-			if reduced, ok := v2ReduceCMDWrapperFacts(request.Input, facts); ok {
-				facts = reduced
+		var consumed uint64
+		for _, view := range v2OptInSemanticCandidateFacts(request.Input, facts) {
+			proj, code := semantic.Project(view.facts)
+			if code != semantic.ProjectionOK {
+				continue
 			}
-		}
-		if facts.EnforcementEligible() {
-			if proj, code := semantic.Project(facts); code == semantic.ProjectionOK {
-				var consumed uint64
-				for _, cand := range optInSemantic {
-					if evalCtx.Err() != nil || consumed >= trustedActionDispatchMaxCost {
-						break
-					}
-					if seen[cand.rule.ID] {
+			twinProj := proj
+			hasTwin := false
+			if view.twin != nil {
+				tp, tc := semantic.Project(*view.twin)
+				if tc != semantic.ProjectionOK {
+					continue
+				}
+				twinProj = tp
+				hasTwin = true
+			}
+			for _, cand := range optInSemantic {
+				if evalCtx.Err() != nil || consumed >= trustedActionDispatchMaxCost {
+					break
+				}
+				if seen[cand.rule.ID] {
+					continue
+				}
+				owner, hasOwner := semanticProtectiveProfileOwners[cand.rule.ID]
+				if hasOwner && owner.prerequisite != nil && !owner.prerequisite(view.facts) {
+					continue
+				}
+				res, evalCode := cand.program.EvalBool(evalCtx, proj)
+				consumed += res.Cost
+				if evalCode != semantic.EvalOK || !res.Matched || consumed > trustedActionDispatchMaxCost {
+					continue
+				}
+				if hasTwin {
+					tres, tcode := cand.program.EvalBool(evalCtx, twinProj)
+					consumed += tres.Cost
+					if tcode != semantic.EvalOK || !tres.Matched || consumed > trustedActionDispatchMaxCost {
 						continue
-					}
-					owner, hasOwner := semanticProtectiveProfileOwners[cand.rule.ID]
-					if hasOwner && owner.prerequisite != nil && !owner.prerequisite(facts) {
-						continue
-					}
-					res, evalCode := cand.program.EvalBool(evalCtx, proj)
-					consumed += res.Cost
-					if evalCode == semantic.EvalOK && res.Matched && consumed <= trustedActionDispatchMaxCost {
-						seen[cand.rule.ID] = true
-						rf := RuleFinding{
-							RuleID:     cand.rule.ID,
-							Title:      cand.rule.Title,
-							Severity:   strings.ToUpper(strings.TrimSpace(cand.rule.Severity)),
-							Confidence: cand.rule.Confidence,
-						}
-						if rf.Confidence == 0 {
-							rf.Confidence = 1
-						}
-						if hasOwner && owner.alertOnly {
-							rf.Proof = rf.Proof.Advise()
-							rf.disposition = findingDispositionAdvisory
-						}
-						rf.proof = newFindingProof(findingProofActionFactsSemantic, cand.rule.ID, request.EnforcementCapable)
-						findings = append(findings, rf)
 					}
 				}
+				seen[cand.rule.ID] = true
+				rf := RuleFinding{
+					RuleID:     cand.rule.ID,
+					Title:      cand.rule.Title,
+					Severity:   strings.ToUpper(strings.TrimSpace(cand.rule.Severity)),
+					Confidence: cand.rule.Confidence,
+				}
+				if rf.Confidence == 0 {
+					rf.Confidence = 1
+				}
+				if hasOwner && owner.alertOnly {
+					rf.Proof = rf.Proof.Advise()
+					rf.disposition = findingDispositionAdvisory
+				}
+				rf.proof = newFindingProof(findingProofActionFactsSemantic, cand.rule.ID, request.EnforcementCapable)
+				findings = append(findings, rf)
 			}
 		}
 	}

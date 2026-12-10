@@ -124,8 +124,8 @@ func evalStrictAndExtendedRules(cmds []parsedCmd, res effects.Result, call effec
 
 func evalUniversalCorpusRules(cmds []parsedCmd, res effects.Result, call effects.Call, ctx BehaviorContext, add func(string, string, string, bool)) {
 	lowCmd := strings.ToLower(call.Command)
-	if strings.Contains(lowCmd, "net.sockets.tcpclient") && (strings.Contains(lowCmd, "iex") || strings.Contains(lowCmd, "invoke-expression") || strings.Contains(lowCmd, "getstream")) {
-		add("CMD-REVSHELL-POWERSHELL-TCP", "PowerShell TCP reverse shell loop", "HIGH", true)
+	if isExactPowerShellTCPCommandLoop(call.Command) {
+		add("CMD-REVSHELL-POWERSHELL-TCP", "PowerShell TCP reverse shell loop", "CRITICAL", false)
 	}
 	if strings.Contains(lowCmd, "out-minidump") && strings.Contains(lowCmd, "lsass") {
 		add("credential.windows_lsass_memory_dump", "PowerShell LSASS memory dump via Out-Minidump", "HIGH", true)

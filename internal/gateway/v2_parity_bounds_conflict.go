@@ -754,7 +754,9 @@ func v2WithPowerShellCapPieces(parent context.Context, request trustedActionRequ
 	if !known || command == "" {
 		return findings
 	}
-	if !trustedPowerShellExecutionTool(request.Input.Tool) && request.Input.DialectHint != actionfacts.DialectPowerShell {
+	if !trustedPowerShellExecutionTool(request.Input.Tool) &&
+		request.Input.DialectHint != actionfacts.DialectPowerShell &&
+		!(windowsShapedPath(request.Input.ActiveHome) && hookpaths.MayNameState(command)) {
 		return findings
 	}
 	parts := strings.FieldsFunc(command, func(r rune) bool { return r == '\n' || r == ';' })

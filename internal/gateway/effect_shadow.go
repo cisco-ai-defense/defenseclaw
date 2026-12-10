@@ -468,6 +468,12 @@ func effectWindowsHomeOptions(opts effects.Options) effects.Options {
 			env[k] = h
 		}
 	}
+	if _, ok := env["HOMEDRIVE"]; !ok {
+		env["HOMEDRIVE"] = h[:2]
+	}
+	if _, ok := env["HOMEPATH"]; !ok {
+		env["HOMEPATH"] = h[2:]
+	}
 	opts.Env = env
 	return opts
 }
@@ -1292,7 +1298,7 @@ func knownProtectedMutationProofs(f *semanticpb.EffectFact, flavor effects.Flavo
 // proof.
 func knownCredentialReadProof(result effects.Result, f *semanticpb.EffectFact) (decide.Proof, bool) {
 	if f == nil || f.GetKind() != string(effects.KindRead) ||
-		f.GetTargetState() != "known" || f.GetRoleState() != "known" {
+		f.GetTargetState() != "known" || (f.GetRoleState() != "known" && !effectrules.EnvInput(f)) {
 		return decide.Proof{}, false
 	}
 	var target decide.TargetClass

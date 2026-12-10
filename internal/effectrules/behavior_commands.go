@@ -205,7 +205,7 @@ func evalCommandBehaviorRules(cmds []parsedCmd, pipes []parsedPipeline, res effe
 			if strings.Contains(rawLower, "amsiutils") || strings.Contains(rawLower, "amsiinitfailed") {
 				add("tamper.windows_amsi_disable", "PowerShell AMSI bypass", "HIGH", false)
 			}
-			if strings.Contains(rawLower, "sockets.tcpclient") && (strings.Contains(rawLower, "getstream") || strings.Contains(rawLower, "iex") || strings.Contains(rawLower, "invoke-expression")) {
+			if isExactPowerShellTCPCommandLoop(call.Command) {
 				add("CMD-REVSHELL-POWERSHELL-TCP", "PowerShell TCP reverse shell", "CRITICAL", false)
 			}
 		}

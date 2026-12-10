@@ -388,8 +388,9 @@ func holdKnownOnNameMaybe(facts []*semanticpb.EffectFact) {
 			// retain it when command role or placement remains uncertain. So
 			// is the exact member a named mutation writes when only an env
 			// input of its program is unaccounted (EnvInputNamedMutation).
+			envCredRead := effects.Kind(fact.GetKind()) == effects.KindRead && EnvInput(fact) && match.GetSet() == SetCredentials
 			keep := match.GetReason() == "inode" ||
-				namedMutation && (match.GetReason() == "exact" || match.GetReason() == "other_home")
+				(namedMutation || envCredRead) && (match.GetReason() == "exact" || match.GetReason() == "other_home")
 			if uncertainEffect && match.GetState() == string(gradeKnown) && !keep {
 				match.State = string(gradeUnknown)
 				match.Reason = "call_maybe"
