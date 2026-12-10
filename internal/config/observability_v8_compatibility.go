@@ -17,7 +17,6 @@ import (
 	"sync"
 
 	"github.com/defenseclaw/defenseclaw/internal/observability/taxonomy"
-	publicschemas "github.com/defenseclaw/defenseclaw/schemas"
 )
 
 type observabilityV8CatalogCompatibilityProfile struct {
@@ -59,7 +58,12 @@ func observabilityV8CatalogCompatibilityProfiles() (map[string]observabilityV8Ca
 				} `json:"compatibility_profiles"`
 			} `json:"families"`
 		}
-		if err := json.Unmarshal(publicschemas.TelemetryV8Catalog(), &catalog); err != nil {
+		assets, err := v8SchemaAssetsLoaded()
+		if err != nil {
+			observabilityV8CatalogCompatibilityCache.err = err
+			return
+		}
+		if err := json.Unmarshal(assets.TelemetryV8Catalog(), &catalog); err != nil {
 			observabilityV8CatalogCompatibilityCache.err = fmt.Errorf("decode generated telemetry compatibility catalog: %w", err)
 			return
 		}

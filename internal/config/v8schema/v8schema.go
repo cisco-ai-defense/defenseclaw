@@ -30,6 +30,12 @@ const configSchemaID = "https://schemas.defenseclaw.dev/config/v9/defenseclaw-co
 
 func init() {
 	config.RegisterV8SchemaCheck(check)
+	config.RegisterV8SchemaAssets(config.V8SchemaAssets{
+		ConfigV8Schema:      publicschemas.DefenseClawConfigV8Schema,
+		TelemetryV8Catalog:  publicschemas.TelemetryV8Catalog,
+		TelemetryV8Registry: publicschemas.TelemetryV8Registry,
+		TelemetryV8Semconv:  publicschemas.TelemetryV8SemconvLock,
+	})
 }
 
 var compiled = sync.OnceValues(func() (*jsonschema.Schema, error) {

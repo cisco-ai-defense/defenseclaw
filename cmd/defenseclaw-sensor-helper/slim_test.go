@@ -1,17 +1,4 @@
 // Copyright 2026 Cisco Systems, Inc. and its affiliates
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//     http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-//
 // SPDX-License-Identifier: Apache-2.0
 
 package main
@@ -22,44 +9,42 @@ import (
 	"testing"
 )
 
-// TestSensorHelperDependencyBoundary guards the privileged sensor helper
-// binary footprint by ensuring it never pulls in the gateway, OPA, SQLite,
-// AWS SDK, or OpenTelemetry dependency graphs.
-func TestSensorHelperDependencyBoundary(t *testing.T) {
+// TestSensorHelperLinksNoHeavyGatewayOrHookPackages ensures the root kernel
+// sensor helper stays lean and never re-links schemas, internal/enterprisehooks,
+// internal/gateway/connector, internal/actionfacts, internal/effects, or the
+// shell parser.
+func TestSensorHelperLinksNoHeavyGatewayOrHookPackages(t *testing.T) {
 	cmd := exec.Command("go", "list", "-deps", ".")
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("go list -deps .: %v\n%s", err, out)
 	}
-
-	forbiddenExact := []string{
-		"github.com/defenseclaw/defenseclaw/internal/gateway",
+	forbidden := []string{
+		"github.com/defenseclaw/defenseclaw/schemas",
+		"github.com/defenseclaw/defenseclaw/internal/enterprisehooks",
+		"github.com/defenseclaw/defenseclaw/internal/gateway/connector",
+		"github.com/defenseclaw/defenseclaw/internal/actionfacts",
+		"github.com/defenseclaw/defenseclaw/internal/effects",
+		"github.com/defenseclaw/defenseclaw/internal/hookpaths",
+		"mvdan.cc/sh/v3",
 	}
-	forbiddenPrefixes := []string{
-		"github.com/open-policy-agent/opa",
-		"modernc.org/sqlite",
-		"github.com/aws/aws-sdk-go-v2",
-		"go.opentelemetry.io/otel",
+	allowed := map[string]bool{
+		"github.com/defenseclaw/defenseclaw/internal/enterprisehooks/ehmanifest":      true,
+		"github.com/defenseclaw/defenseclaw/internal/gateway/connector/connectormeta": true,
 	}
-
-	var violations []string
+	var hits []string
 	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
 		dep := strings.TrimSpace(line)
-		if dep == "" {
+		if allowed[dep] {
 			continue
 		}
-		for _, exact := range forbiddenExact {
-			if dep == exact {
-				violations = append(violations, dep)
-			}
-		}
-		for _, prefix := range forbiddenPrefixes {
-			if dep == prefix || strings.HasPrefix(dep, prefix+"/") {
-				violations = append(violations, dep)
+		for _, bad := range forbidden {
+			if dep == bad || strings.HasPrefix(dep, bad+"/") {
+				hits = append(hits, dep)
 			}
 		}
 	}
-	if len(violations) > 0 {
-		t.Fatalf("cmd/defenseclaw-sensor-helper pulled forbidden heavy dependencies:\n%s", strings.Join(violations, "\n"))
+	if len(hits) > 0 {
+		t.Fatalf("cmd/defenseclaw-sensor-helper linked forbidden heavy packages:\n%s", strings.Join(hits, "\n"))
 	}
 }

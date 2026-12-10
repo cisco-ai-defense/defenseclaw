@@ -55,6 +55,7 @@ var slimHookForbidden = []string{
 	// registers it: TestEveryConfigProgramLinksTheFullConfig).
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector/openclawschema",
 	"github.com/defenseclaw/defenseclaw/internal/config/v8schema",
+	"github.com/defenseclaw/defenseclaw/schemas",
 	"github.com/santhosh-tekuri/jsonschema/",
 	// The v8 to v9 config migration's Rego parser and the SQLite driver it
 	// opens the audit store with: the hook never migrates a config, and

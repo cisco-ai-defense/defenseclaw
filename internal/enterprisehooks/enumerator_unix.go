@@ -18,7 +18,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
+	"github.com/defenseclaw/defenseclaw/internal/enterprisehooks/ehmanifest"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -32,7 +32,6 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector"
-	"github.com/defenseclaw/defenseclaw/internal/managed"
 	"github.com/defenseclaw/defenseclaw/internal/unixidentity"
 )
 
@@ -242,17 +241,7 @@ type UnixEnumerationReport struct {
 
 // UnixEligibleAccount is one enrolled-or-eligible account in the
 // root-only eligible-accounts record next to the manifest.
-type UnixEligibleAccount struct {
-	User      string `json:"user"`
-	UID       int    `json:"uid"`
-	GID       int    `json:"gid"`
-	Home      string `json:"home"`
-	HomeInode uint64 `json:"home_inode,omitempty"`
-	// CreatedDirs, only in the guardian's VS Code Local accounts record,
-	// are the folders below Home the guardian created for DefenseClaw's
-	// Local files there; their removal takes the empty ones out again.
-	CreatedDirs []string `json:"created_dirs,omitempty"`
-}
+type UnixEligibleAccount = ehmanifest.UnixEligibleAccount
 
 type unixCandidate struct {
 	account unixidentity.Account
@@ -1941,30 +1930,7 @@ func WriteUnixTargetsManifestAtomic(path string, m Manifest) (bool, error) {
 // to Cisco Secure Client and is 0775) is an advisory, as in every managed
 // trust walk (AIFW-34262); dir itself stays fatal.
 func validateRootOwnedDirChain(dir string) error {
-	leaf := filepath.Clean(dir)
-	for current := leaf; ; current = filepath.Dir(current) {
-		info, err := os.Lstat(current)
-		if err != nil {
-			return fmt.Errorf("enterprise hooks: inspect manifest directory %s: %w", current, err)
-		}
-		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
-			return fmt.Errorf("enterprise hooks: manifest directory element %s is not a real directory", current)
-		}
-		if info.Mode().Perm()&0o022 != 0 {
-			advisory := current != leaf && managed.PlatformInstallerOwnedPath(current)
-			if err := managed.RelaxAncestorTrustVerdict(advisory, current, "hook guardian manifest",
-				fmt.Errorf("enterprise hooks: manifest directory element %s is group/other writable", current)); err != nil {
-				return err
-			}
-		}
-		st, ok := info.Sys().(*syscall.Stat_t)
-		if !ok || (st.Uid != 0 && !unixManifestTestOwnerAllowed(st.Uid)) {
-			return fmt.Errorf("enterprise hooks: manifest directory element %s is not root-owned", current)
-		}
-		if current == filepath.Dir(current) {
-			return nil
-		}
-	}
+	return ehmanifest.ValidateRootOwnedDirChain(dir)
 }
 
 // unixManifestTestOwnerAllowed lets unprivileged tests publish into their
@@ -1972,19 +1938,7 @@ func validateRootOwnedDirChain(dir string) error {
 var unixManifestTestOwnerAllowed = func(uid uint32) bool { return false }
 
 func readBoundedFile(path string, limit int64) ([]byte, error) {
-	file, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer file.Close()
-	data, err := io.ReadAll(io.LimitReader(file, limit+1))
-	if err != nil {
-		return nil, err
-	}
-	if int64(len(data)) > limit {
-		return nil, fmt.Errorf("%s exceeds %d bytes", path, limit)
-	}
-	return data, nil
+	return ehmanifest.ReadBoundedFile(path, limit)
 }
 
 // LoadUnixEnumeratorState reads the root-only enumerator state; a missing
@@ -2161,4 +2115,8 @@ func (s unixEnrolledSubjectSet) excludedByUID(exclude, exempt map[string]struct{
 		}
 	}
 	return false
+}
+
+func init() {
+	ehmanifest.RegisterTestOwnerAllowed(func(uid uint32) bool { return unixManifestTestOwnerAllowed(uid) })
 }

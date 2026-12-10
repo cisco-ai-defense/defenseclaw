@@ -19,7 +19,7 @@ package config
 import (
 	"encoding/json"
 
-	gatewayconnector "github.com/defenseclaw/defenseclaw/internal/gateway/connector"
+	gatewayconnector "github.com/defenseclaw/defenseclaw/internal/gateway/connector/connectormeta"
 	"github.com/defenseclaw/defenseclaw/internal/jsonc"
 	"gopkg.in/yaml.v3"
 )

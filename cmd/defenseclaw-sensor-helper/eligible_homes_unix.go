@@ -27,7 +27,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
-	"github.com/defenseclaw/defenseclaw/internal/enterprisehooks"
+	enterprisehooks "github.com/defenseclaw/defenseclaw/internal/enterprisehooks/ehmanifest"
 	"github.com/defenseclaw/defenseclaw/internal/managed"
 )
 

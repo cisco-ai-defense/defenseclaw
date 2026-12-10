@@ -35,7 +35,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	gatewayconnector "github.com/defenseclaw/defenseclaw/internal/gateway/connector"
+	gatewayconnector "github.com/defenseclaw/defenseclaw/internal/gateway/connector/connectormeta"
 	"github.com/defenseclaw/defenseclaw/internal/lazyregexp"
 	"github.com/defenseclaw/defenseclaw/internal/managed"
 	sandboxpolicies "github.com/defenseclaw/defenseclaw/policies/sandbox"
