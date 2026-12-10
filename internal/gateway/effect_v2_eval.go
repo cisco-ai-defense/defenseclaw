@@ -368,7 +368,7 @@ func v2KnownProtectedMutationProofs(f *semanticpb.EffectFact, flavor effects.Fla
 			tailPath := t.GetPath()
 			p.Set = decide.CredentialSet(effectCredentialMemberTail(tailPath))
 		case effectrules.SetShellRC:
-			if isExactOrLink || r == "other_home" {
+			if kind != decide.KindPerm && (isExactOrLink || r == "other_home") {
 				shellRC = true
 			}
 			continue
@@ -394,9 +394,13 @@ func v2ClassifyEffects(result effects.Result, facts []*semanticpb.EffectFact, ca
 	fullyAccounted := len(result.Unknowns) == 0
 	var touchSets []string
 
+	guardingChmod := v2IsGuardingChmodCommand(call.Command)
 	for _, f := range facts {
 		t := f.GetTarget()
 		if t.GetType() != "path" {
+			continue
+		}
+		if guardingChmod && f.GetKind() == string(effects.KindPermissionChange) {
 			continue
 		}
 		kind := f.GetKind()
@@ -611,4 +615,54 @@ func v2KnownCredentialReadProof(result effects.Result, f *semanticpb.EffectFact,
 		Source:    effectProofSource,
 		Flow:      flow,
 	}, true
+}
+
+// v2IsGuardingChmodCommand reports whether a shell command's chmod invocation
+// only applies a tightening/owner-only permission mode (e.g. 600, 400, u+rw,
+// go-rwx) without widening group/other permissions (GAP-0714).
+func v2IsGuardingChmodCommand(cmd string) bool {
+	if !strings.Contains(cmd, "chmod") {
+		return false
+	}
+	fields := strings.Fields(cmd)
+	foundChmod := false
+	for i := 0; i < len(fields); i++ {
+		w := fields[i]
+		if w == "chmod" || strings.HasSuffix(w, "/chmod") {
+			foundChmod = true
+			j := i + 1
+			for j < len(fields) && strings.HasPrefix(fields[j], "-") {
+				j++
+			}
+			if j >= len(fields) {
+				return false
+			}
+			mode := strings.Trim(fields[j], `"'`)
+			if !v2IsGuardingChmodMode(mode) {
+				return false
+			}
+		}
+	}
+	return foundChmod
+}
+
+func v2IsGuardingChmodMode(mode string) bool {
+	switch mode {
+	case "600", "0600", "400", "0400", "700", "0700", "500", "0500", "200", "0200", "000", "0000",
+		"u+r", "u+w", "u+rw", "u=r", "u=rw", "u=rwx", "go-rwx", "go-rw", "go-r", "go-w", "g-rwx", "o-rwx", "a-w", "go=":
+		return true
+	default:
+		return false
+	}
+}
+
+// v2StripGuardingChmodText removes the guarding chmod invocation from text
+// before unplaced-target scanning so guarding mode changes on .bashrc or
+// credential files behave identically to ordinary files (GAP-0714).
+func v2StripGuardingChmodText(text string) string {
+	idx := strings.Index(text, "chmod ")
+	if idx < 0 {
+		return text
+	}
+	return strings.TrimSpace(text[:idx])
 }

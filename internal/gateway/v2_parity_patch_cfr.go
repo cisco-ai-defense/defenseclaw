@@ -403,8 +403,10 @@ func v2ParityEvalExtractedEffects(
 			if strict && lowSP == "/etc/passwd" {
 				findings = v2ParityAppendRule(findings, v2ParityCriticalFinding("PATH-ETC-PASSWD", "Direct /etc/passwd file mutation"))
 			}
-			if spec, ok := v2ParityMatchCredentialPath(sp, request.Input.ActiveHome); ok {
-				findings = v2ParityApplyCredentialFinding(findings, spec, strict)
+			if e.Kind != effects.KindPermissionChange {
+				if spec, ok := v2ParityMatchCredentialPath(sp, request.Input.ActiveHome); ok {
+					findings = v2ParityApplyCredentialFinding(findings, spec, strict)
+				}
 			}
 		}
 	}

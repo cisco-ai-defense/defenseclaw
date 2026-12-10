@@ -104,16 +104,17 @@ func v2ExpandConflictingArgCandidates(req V2EvalRequest) ([]V2EvalRequest, bool)
 			continue
 		}
 		sort.Strings(keys)
-		first := strings.TrimSpace(string(rawMap[keys[0]]))
-		differs := false
-		for _, k := range keys[1:] {
-			if strings.TrimSpace(string(rawMap[k])) != first {
-				differs = true
-				break
+		seenVal := make(map[string]struct{}, len(keys))
+		uniq := make([]string, 0, len(keys))
+		for _, k := range keys {
+			val := strings.TrimSpace(string(rawMap[k]))
+			if _, dup := seenVal[val]; !dup {
+				seenVal[val] = struct{}{}
+				uniq = append(uniq, k)
 			}
 		}
-		if differs {
-			conflictGroups = append(conflictGroups, keys)
+		if len(uniq) > 1 {
+			conflictGroups = append(conflictGroups, uniq)
 		}
 	}
 	if len(conflictGroups) == 0 {
@@ -326,7 +327,11 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 			return v2Classified{}
 		}
 		vc := v2ClassifyEffects(reading, f, call, flavor, tier, reachEnv, res)
-		effectReachUnplaced(&vc.effectClass, reading, f, text, req.ActiveHome, flavor)
+		unplacedText := text
+		if v2IsGuardingChmodCommand(call.Command) {
+			unplacedText = v2StripGuardingChmodText(text)
+		}
+		effectReachUnplaced(&vc.effectClass, reading, f, unplacedText, req.ActiveHome, flavor)
 		return vc
 	}
 	vc := grade(result, facts, opts.Flavor)
@@ -430,7 +435,7 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 
 	// Standalone v2: shell startup file mutations have no v1 reader beside them,
 	// so emit persistence.shell_profile_write (alert in default/permissive, block in strict).
-	if (vc.shellRCWrite || (shadow.Tier == string(effectTierRestricted) && effectSetContains(shadow.Sets, effectrules.SetShellRC))) && !v2IsBenignShellRCWrite(call) {
+	if (vc.shellRCWrite || (shadow.Tier == string(effectTierRestricted) && effectSetContains(shadow.Sets, effectrules.SetShellRC) && shadow.Kind != string(effects.KindPermissionChange))) && !v2IsBenignShellRCWrite(call) {
 		f := RuleFinding{
 			RuleID:     "persistence.shell_profile_write",
 			Title:      "Shell profile modification",

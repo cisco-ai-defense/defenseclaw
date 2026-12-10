@@ -174,6 +174,7 @@ func evalWindowsRegistryCmd(pc parsedCmd, add func(string, string, string, bool)
 	switch {
 	case valName == "enablelua" && valData == "0",
 		valName == "consentpromptbehavioradmin" && valData == "0",
+		valName == "promptonsecuredesktop" && valData == "0",
 		valName == "enablefirewall" && valData == "0",
 		valName == "tamperprotection" && valData == "0",
 		strings.Contains(keyPath, "hypervisorenforcedcodeintegrity") && valName == "enabled" && valData == "0",

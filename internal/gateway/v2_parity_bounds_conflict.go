@@ -107,13 +107,20 @@ func v2DispatchWithParity(
 		request.ProtectedHomeHook = true
 	}
 
-	// Track glob walk cuts across hookpaths calls in this dispatch.
+	// Track glob walk cuts and unread share script bodies across hookpaths calls in this dispatch.
 	if parent.Value(v2HookCallKey{}) == nil {
 		parent = context.WithValue(parent, v2HookCallKey{}, true)
-		defer hookpaths.HookCall()()
+		call, endCall := hookpaths.BeginHookCall()
+		defer endCall()
 		defer func() {
 			if cut := hookpaths.HookCallState().GlobCut(); cut.Any() {
 				findings = withBoundedTruncation(findings, cut, request)
+			}
+			budget, linkBound := call.ShareBodyUnreadCauses()
+			clientBudget, clientLinkBound := hookpaths.ClientShareBodyUnread(request.ResolvedWriteTargets)
+			budget, linkBound = budget || clientBudget, linkBound || clientLinkBound
+			if budget || linkBound {
+				findings = shareBodyUnreadFindings(parent, findings, request.EnforcementCapable, budget, linkBound)
 			}
 		}()
 	}
@@ -835,6 +842,9 @@ func v2WithPowerShellCapPieces(parent context.Context, request trustedActionRequ
 			picks = append(picks, t)
 			break
 		}
+	}
+	if len(parts) > len(picks) {
+		findings = withBoundedTruncation(findings, bounded.Of(bounded.Items), request)
 	}
 	for _, piece := range picks {
 		if len(piece) > 4096 || piece == strings.TrimSpace(command) {

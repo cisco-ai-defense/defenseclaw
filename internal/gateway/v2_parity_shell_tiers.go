@@ -288,11 +288,11 @@ func v2ApplyStandaloneShellParity(
 	for _, f := range findings {
 		// GAP-1795 & GAP-0718: drop shadow-only TargetAutostart and non-SSH credential KindPerm findings
 		// (permission widening on credentials is judged by CMD-CHMOD-WORLD; tightening chmod 600/400 stays allowed).
-		if (f.RuleID == decide.RuleEffectRestricted || f.RuleID == decide.RuleEffectUnknown) &&
-			(f.Proof.Target == decide.TargetAutostart || (f.Proof.Kind == decide.KindPerm && f.Proof.Target == decide.TargetCredential)) {
+		if (f.RuleID == decide.RuleEffectRestricted && (f.Proof.Target == decide.TargetAutostart || (f.Proof.Kind == decide.KindPerm && f.Proof.Target == decide.TargetCredential))) ||
+			(f.RuleID == decide.RuleEffectUnknown && f.Proof.Target == decide.TargetAutostart) {
 			continue
 		}
-		if f.Proof.Kind == decide.KindPerm && f.Proof.Target == decide.TargetCredential && f.Proof.Set != decide.SetSSHPrivateKey {
+		if f.RuleID != "ACTION-UNCERTAIN-EFFECT" && f.RuleID != decide.RuleEffectUnknown && f.Proof.Kind == decide.KindPerm && f.Proof.Target == decide.TargetCredential && f.Proof.Set != decide.SetSSHPrivateKey {
 			continue
 		}
 		// GAP-1478 / DET111: drop redundant generic CRITICAL wrapper when MutationProofs carry the plain rule.

@@ -6,6 +6,7 @@ package gateway
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path"
 	"path/filepath"
@@ -75,6 +76,11 @@ func v2RequestFromTrustedAction(request trustedActionRequest) V2EvalRequest {
 		in.DialectHint == actionfacts.DialectCMD ||
 		windowsShapedPath(in.CWD) ||
 		windowsShapedPath(in.ActiveHome)
+	dialect := v2DialectFromActionFacts(in.DialectHint)
+	if win && !actionfacts.KnownTool(in.Tool) && in.DialectHint == "" && (actionfacts.ArgumentCodeBody(in) || v2HasCodeOnlyArgs(in.Args)) {
+		win = false
+		dialect = effects.DialectPOSIX
+	}
 	effectiveCWD := in.CWD
 	if effectiveCWD == "" && request.SandboxGuestCWD != "" {
 		effectiveCWD = request.SandboxGuestCWD
@@ -121,7 +127,7 @@ func v2RequestFromTrustedAction(request trustedActionRequest) V2EvalRequest {
 		Connector:            request.Connector,
 		ToolResourceIdentity: in.ToolResourceIdentity,
 		ActiveAgentFiles:     in.ActiveAgentFiles,
-		Dialect:              v2DialectFromActionFacts(in.DialectHint),
+		Dialect:              dialect,
 		Windows:              win,
 		Profile:              v2ProfileForRequest(request),
 		Managed:              request.ManagedInstall,
@@ -224,6 +230,21 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 		}
 	}
 	findings = v2ApplyShellTierParity(ctx, request, v2Req, res, findings)
+	// Sourced shell scripts (source / .): read via hookpaths TargetMemo so
+	// network share budgets (GAP-0482) and protected targets inside sourced bodies are honored.
+	if cmdText, ok := trustedBashCommandInput(request.Input); ok &&
+		(!request.ProtectedHomeHook || len(request.ResolvedWriteTargets) == 0) &&
+		!request.SkipLocalFilesystemResolution &&
+		request.targetMemo != nil &&
+		(strings.Contains(cmdText, "source ") || strings.HasPrefix(strings.TrimSpace(cmdText), ". ") || strings.Contains(cmdText, "; . ") || strings.Contains(cmdText, "&& . ")) {
+		dec := request.targetMemo.ActionCommandDecisionInShell(cmdText, v2Req.CWD, v2Req.ActiveHome, nil, true)
+		if dec == "" && !hookpaths.ShareBodyUnread() && request.Input.DialectHint != "" {
+			dec = hookpaths.NewTargetMemo().ActionCommandDecisionWithDialectAndGlobFacts(cmdText, v2Req.CWD, v2Req.ActiveHome, request.Input.DialectHint, nil)
+		}
+		if dec == hookpaths.ProtectedTargetDecision {
+			findings = v2AppendAuthorizedKeysBlock(findings, "SSH authorized keys mutation")
+		}
+	}
 	// GAP-0146 / GAP-0943: when a managed hook client filled its bounded write-target
 	// map (BudgetKey == "1") without finding any protected target (ActionDecisionKey !=
 	// ProtectedTargetDecision) and the command does not explicitly name authorized_keys,
@@ -277,6 +298,9 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 	}
 
 	gen := request.generation
+	if gen == nil {
+		gen = snapshotRulePackGenerationFor(ctx, request.Connector)
+	}
 	if gen == nil && request.Connector != "" {
 		gen = connectorRuleGenerationFor(request.Connector)
 	}
@@ -327,6 +351,8 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 		return *analyzedFacts
 	}
 
+	// Honor customized builtin CMD-SUDO expression in active custom rule packs (GAP-0419).
+	findings = v2FilterCustomSudoRule(ctx, request, gen, findings, ensureFacts)
 	// Append secret pattern matches (non-shell tools) plus opt-in YAML policy
 	// pack and custom operator rules (both regex and opt-in CEL).
 	findings = appendV2SecretAndCustomRuleFindings(ctx, request, gen, findings, ensureFacts)
@@ -452,92 +478,123 @@ func appendV2SecretAndCustomRuleFindings(
 		return findings
 	}
 
+	evalPacks := []*compiledRulePackCategories{gen}
+	evalProfiles := []string{""}
+	if len(gen.members) > 0 && len(gen.memberNames) >= len(gen.members) {
+		evalPacks = gen.members
+		evalProfiles = gen.memberNames[:len(gen.members)]
+	}
+	isMeet := len(gen.members) > 0
+
 	// 2. Opt-in YAML policy packs & custom operator regex rules: only skip exact
 	// builtin rule IDs owned by v2 (never skip arbitrary . / CMD- / PATH- / NET- IDs).
-	if text != "" {
-		for _, cat := range gen.categories {
-			for _, rule := range cat.Rules {
-				expr := strings.TrimSpace(rule.Expression)
-				if rule.Pattern == nil || (expr != "" && expr != "true") ||
-					patternNeverMatches(rule.Pattern) || seen[rule.ID] {
-					continue
-				}
-				if v2IsBuiltinRuleID(rule.ID) || v2IsMigratedLiteralRule(gen, rule.ID) {
-					continue
-				}
-				if rule.Pattern.MatchString(text) {
-					seen[rule.ID] = true
-					rf := RuleFinding{
-						RuleID:     rule.ID,
-						Title:      rule.Title,
-						Severity:   strings.ToUpper(strings.TrimSpace(rule.Severity)),
-						Confidence: rule.Confidence,
-					}
-					if rf.Confidence == 0 {
-						rf.Confidence = 1
-					}
-					rf.proof = newFindingProof(findingProofEffect, rule.ID, request.EnforcementCapable)
-					findings = append(findings, rf)
-				}
-			}
-		}
-	}
-
-	// 3. Opt-in YAML policy packs & custom operator CEL semantic rules:
-	// zero cost when no non-builtin CEL rules are loaded in the active pack.
-	var optInSemantic []compiledSemanticRule
-	for _, cand := range gen.semanticRules {
-		expr := strings.TrimSpace(cand.rule.Expression)
-		if cand.program == nil || expr == "" || expr == "true" || expr == "false" ||
-			seen[cand.rule.ID] || v2IsBuiltinRuleID(cand.rule.ID) {
+	for pi, pack := range evalPacks {
+		if pack == nil {
 			continue
 		}
-		optInSemantic = append(optInSemantic, cand)
-	}
-	if len(optInSemantic) > 0 {
-		evalCtx := ctx
-		if evalCtx == nil {
-			evalCtx = context.Background()
-		}
-		facts := ensureFacts()
-		if !facts.EnforcementEligible() {
-			if reduced, ok := v2ReduceCMDWrapperFacts(request.Input, facts); ok {
-				facts = reduced
+		profileName := evalProfiles[pi]
+		packSeen := seen
+		if isMeet {
+			packSeen = make(map[string]bool)
+			for _, f := range findings {
+				if f.profile == profileName {
+					packSeen[f.RuleID] = true
+				}
 			}
 		}
-		if facts.EnforcementEligible() {
-			if proj, code := semantic.Project(facts); code == semantic.ProjectionOK {
-				var consumed uint64
-				for _, cand := range optInSemantic {
-					if evalCtx.Err() != nil || consumed >= trustedActionDispatchMaxCost {
-						break
-					}
-					if seen[cand.rule.ID] {
+		if text != "" {
+			for _, cat := range pack.categories {
+				for _, rule := range cat.Rules {
+					expr := strings.TrimSpace(rule.Expression)
+					if rule.Pattern == nil || (expr != "" && expr != "true") ||
+						patternNeverMatches(rule.Pattern) || packSeen[rule.ID] {
 						continue
 					}
-					owner, hasOwner := semanticProtectiveProfileOwners[cand.rule.ID]
-					if hasOwner && owner.prerequisite != nil && !owner.prerequisite(facts) {
+					if v2IsBuiltinRuleID(rule.ID) || v2IsMigratedLiteralRule(pack, rule.ID) {
 						continue
 					}
-					res, evalCode := cand.program.EvalBool(evalCtx, proj)
-					consumed += res.Cost
-					if evalCode == semantic.EvalOK && res.Matched && consumed <= trustedActionDispatchMaxCost {
-						seen[cand.rule.ID] = true
+					if rule.Pattern.MatchString(text) {
+						packSeen[rule.ID] = true
 						rf := RuleFinding{
-							RuleID:     cand.rule.ID,
-							Title:      cand.rule.Title,
-							Severity:   strings.ToUpper(strings.TrimSpace(cand.rule.Severity)),
-							Confidence: cand.rule.Confidence,
+							RuleID:     rule.ID,
+							Title:      rule.Title,
+							Severity:   strings.ToUpper(strings.TrimSpace(rule.Severity)),
+							Confidence: rule.Confidence,
+							profile:    profileName,
 						}
 						if rf.Confidence == 0 {
 							rf.Confidence = 1
 						}
-						if hasOwner && owner.alertOnly {
-							rf.Proof = rf.Proof.Advise()
-							rf.disposition = findingDispositionAdvisory
+						if isMeet && expr == "" && rule.ToolCallOnly {
+							rf.Proof = rf.Proof.Record()
+							rf.disposition = findingDispositionAudit
+							rf.proof = newFindingProof(findingProofEffect, rule.ID, false)
+						} else {
+							rf.proof = newFindingProof(findingProofEffect, rule.ID, request.EnforcementCapable)
 						}
-						rf.proof = newFindingProof(findingProofActionFactsSemantic, cand.rule.ID, request.EnforcementCapable)
 						findings = append(findings, rf)
+					}
+				}
+			}
+		}
+
+		// 3. Opt-in YAML policy packs & custom operator CEL semantic rules:
+		// zero cost when no non-builtin CEL rules are loaded in the active pack.
+		var optInSemantic []compiledSemanticRule
+		for _, cand := range pack.semanticRules {
+			expr := strings.TrimSpace(cand.rule.Expression)
+			if cand.program == nil || expr == "" || expr == "true" || expr == "false" ||
+				packSeen[cand.rule.ID] || v2IsBuiltinRuleID(cand.rule.ID) {
+				continue
+			}
+			optInSemantic = append(optInSemantic, cand)
+		}
+		if len(optInSemantic) > 0 {
+			evalCtx := ctx
+			if evalCtx == nil {
+				evalCtx = context.Background()
+			}
+			facts := ensureFacts()
+			if !facts.EnforcementEligible() {
+				if reduced, ok := v2ReduceCMDWrapperFacts(request.Input, facts); ok {
+					facts = reduced
+				}
+			}
+			if facts.EnforcementEligible() {
+				if proj, code := semantic.Project(facts); code == semantic.ProjectionOK {
+					var consumed uint64
+					for _, cand := range optInSemantic {
+						if evalCtx.Err() != nil || consumed >= trustedActionDispatchMaxCost {
+							break
+						}
+						if packSeen[cand.rule.ID] {
+							continue
+						}
+						owner, hasOwner := semanticProtectiveProfileOwners[cand.rule.ID]
+						if hasOwner && owner.prerequisite != nil && !owner.prerequisite(facts) {
+							continue
+						}
+						res, evalCode := cand.program.EvalBool(evalCtx, proj)
+						consumed += res.Cost
+						if evalCode == semantic.EvalOK && res.Matched && consumed <= trustedActionDispatchMaxCost {
+							packSeen[cand.rule.ID] = true
+							rf := RuleFinding{
+								RuleID:     cand.rule.ID,
+								Title:      cand.rule.Title,
+								Severity:   strings.ToUpper(strings.TrimSpace(cand.rule.Severity)),
+								Confidence: cand.rule.Confidence,
+								profile:    profileName,
+							}
+							if rf.Confidence == 0 {
+								rf.Confidence = 1
+							}
+							if hasOwner && owner.alertOnly {
+								rf.Proof = rf.Proof.Advise()
+								rf.disposition = findingDispositionAdvisory
+							}
+							rf.proof = newFindingProof(findingProofActionFactsSemantic, cand.rule.ID, request.EnforcementCapable)
+							findings = append(findings, rf)
+						}
 					}
 				}
 			}
@@ -571,6 +628,93 @@ var v2BuiltinRuleIDs = func() map[string]bool {
 	}
 	return m
 }()
+
+// v2FilterCustomSudoRule honors an admin's customized CMD-SUDO CEL expression
+// in a custom rule pack (e.g. narrowed to sudo -l or turned off with a non-false
+// expression, GAP-0419). When the active pack uses stock expression 'true' or
+// has no custom CMD-SUDO CEL program, builtin CMD-SUDO findings stay untouched.
+func v2FilterCustomSudoRule(
+	ctx context.Context,
+	request trustedActionRequest,
+	gen *compiledRulePackCategories,
+	findings []RuleFinding,
+	ensureFacts func() actionfacts.Facts,
+) []RuleFinding {
+	if gen == nil || len(gen.members) > 0 {
+		return findings
+	}
+	var customSudo *compiledSemanticRule
+	for i := range gen.semanticRules {
+		c := &gen.semanticRules[i]
+		if c.rule.ID != "CMD-SUDO" {
+			continue
+		}
+		expr := strings.TrimSpace(c.rule.Expression)
+		if expr != "" && expr != "true" && expr != "false" && c.program != nil {
+			customSudo = c
+			break
+		}
+	}
+	if customSudo == nil {
+		return findings
+	}
+	matched := false
+	facts := ensureFacts()
+	if !facts.EnforcementEligible() {
+		if reduced, ok := v2ReduceCMDWrapperFacts(request.Input, facts); ok {
+			facts = reduced
+		}
+	}
+	if facts.EnforcementEligible() {
+		if proj, code := semantic.Project(facts); code == semantic.ProjectionOK {
+			evalCtx := ctx
+			if evalCtx == nil {
+				evalCtx = context.Background()
+			}
+			if res, evalCode := customSudo.program.EvalBool(evalCtx, proj); evalCode == semantic.EvalOK && res.Matched {
+				matched = true
+			}
+		}
+	}
+	if matched {
+		return findings
+	}
+	out := make([]RuleFinding, 0, len(findings))
+	for _, f := range findings {
+		if f.RuleID == "CMD-SUDO" {
+			continue
+		}
+		out = append(out, f)
+	}
+	return out
+}
+
+// v2HasCodeOnlyArgs reports whether raw JSON args carry a top-level "code"
+// string without any shell command key or file-target key (works past the
+// 64 KiB ActionFacts args bound for generic tools, GAP-2336).
+func v2HasCodeOnlyArgs(raw json.RawMessage) bool {
+	if len(raw) == 0 {
+		return false
+	}
+	var m map[string]any
+	if json.Unmarshal(raw, &m) != nil || len(m) == 0 {
+		return false
+	}
+	hasCode := false
+	for k, v := range m {
+		lk := strings.ToLower(strings.TrimSpace(k))
+		switch lk {
+		case "code":
+			if s, ok := v.(string); ok && strings.TrimSpace(s) != "" {
+				hasCode = true
+			}
+		case "command", "cmd", "script", "commandline", "shellcommand", "commands",
+			"path", "file_path", "filepath", "filename", "file", "target", "target_file", "destination", "source", "url":
+			return false
+		}
+	}
+	return hasCode
+}
 
 func v2IsBuiltinRuleID(id string) bool {
 	return v2BuiltinRuleIDs[id]
@@ -683,13 +827,14 @@ func v2ProtectedHomeHasUnverifiedWrite(request trustedActionRequest, res effects
 	// via commandDecision() (hookpaths.go:2400) and cleared it (no ProtectedTargetDecision)
 	// on a non-redirect operand list (e.g. touch f0..f600, cp f0..f1023 dst), do not block as
 	// an unverified write.
+	strict := request.StrictPolicy || request.PolicyTier == decide.TierStrict
 	if filepath.IsAbs(request.ResolvedWriteTargets[hookpaths.CWDKey]) &&
 		request.ResolvedWriteTargets[hookpaths.TruncatedKey] == "1" {
-		if cmd, ok := trustedBashCommandInput(request.Input); ok && !strings.Contains(cmd, ">") {
+		if cmd, ok := trustedBashCommandInput(request.Input); ok && !strings.Contains(cmd, ">") &&
+			(!strict || request.ResolvedWriteTargets[hookpaths.BudgetKey] != "1" || len(strings.Fields(cmd)) > hookpaths.MaxWriteTargets) {
 			return false
 		}
 	}
-	strict := request.StrictPolicy || request.PolicyTier == decide.TierStrict
 	omittedPlain := hookpaths.OmittedPlainOperands(request.ResolvedWriteTargets)
 	clientCWD := request.ResolvedWriteTargets[hookpaths.CWDKey]
 	if clientCWD == "" {

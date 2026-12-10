@@ -863,7 +863,8 @@ func v2NewProtectedHomeResolverForRequest(request trustedActionRequest, cwd stri
 		evidence[hookpaths.TruncatedKey] == "1" &&
 		evidence[hookpaths.ActionDecisionKey] != hookpaths.ProtectedTargetDecision &&
 		strings.HasPrefix(evidence[hookpaths.CWDKey], "/") {
-		if cmd, ok := trustedBashCommandInput(request.Input); ok && !strings.Contains(cmd, ">") {
+		if cmd, ok := trustedBashCommandInput(request.Input); ok && !strings.Contains(cmd, ">") &&
+			(!strict || evidence[hookpaths.BudgetKey] != "1" || len(strings.Fields(cmd)) > hookpaths.MaxWriteTargets) {
 			cleared = true
 		}
 	}
