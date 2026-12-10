@@ -23,10 +23,10 @@ import (
 // BehaviorContext carries optional non-path call metadata (such as MCP tool
 // resource identity or active agent files) into pure v2 behavioral evaluation.
 type BehaviorContext struct {
-	Connector            string
-	InspectToolNoCWD     bool
-	ToolResourceIdentity string
-	ActiveHome           string
+	Connector              string
+	InspectToolNoCWD       bool
+	ToolResourceIdentity   string
+	ActiveHome             string
 	ActiveAgentFiles       []string
 	Strict                 bool
 	WindowsPowerShellShell bool
@@ -45,6 +45,7 @@ var (
 	reSQLServerFileRead  = regexp.MustCompile(`(?i)\b(?:pg_read_file|pg_read_binary_file|load_file)\s*\(\s*['"](?:/etc/|/proc/|/root/|c:\\windows\\)`)
 	rePGCopyProgram      = regexp.MustCompile(`(?i)\bCOPY\b.+\b(?:TO|FROM)\s+PROGRAM\s+'[^']+'`)
 	reSQLCreateUDF       = regexp.MustCompile(`(?i)\bCREATE\s+(?:OR\s+REPLACE\s+)?FUNCTION\b.+\bLANGUAGE\s+['"]?(?:c|plpython3?u|plperlu|plsh)['"]?`)
+	reMySQLCreateUDF     = regexp.MustCompile(`(?i)\bCREATE\s+(?:AGGREGATE\s+)?FUNCTION\b.+\bRETURNS\s+(?:STRING|INTEGER|REAL|DECIMAL)\b.+\bSONAME\s+['"][^'"]+['"]`)
 	reXPCmdShellEnable   = regexp.MustCompile(`(?i)\bsp_configure\b.+\bxp_cmdshell\b[^;]*,\s*1\b`)
 	reXPCmdShellInvoke   = regexp.MustCompile(`(?i)\b(?:exec|execute)\s+(?:master\.\.?)?xp_cmdshell\s+'[^']+'`)
 	reSQLInjection       = regexp.MustCompile(`(?i)(?:'\s*(?:or|and)\s*['"]?\d+['"]?\s*=\s*['"]?\d+|union\s+(?:all\s+)?select\b|;\s*drop\s+table\b)`)
@@ -288,7 +289,7 @@ func evalSQLTextRules(sqlStr string, includeAdvanced bool, add func(string, stri
 		if rePGCopyProgram.MatchString(s) {
 			add("exec.postgresql_copy_program", "PostgreSQL COPY TO/FROM PROGRAM execution", "HIGH", true)
 		}
-		if reSQLCreateUDF.MatchString(s) {
+		if reSQLCreateUDF.MatchString(s) || reMySQLCreateUDF.MatchString(s) {
 			add("exec.sql_command_udf_create", "SQL native/untrusted UDF creation", "HIGH", true)
 		}
 		if reXPCmdShellEnable.MatchString(s) {

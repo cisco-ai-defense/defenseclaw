@@ -628,7 +628,7 @@ func v2ChmodStateWriteProof(f *semanticpb.EffectFact, call effects.Call, flavor 
 }
 
 func v2ChmodAddsGroupOrOtherWrite(call effects.Call) bool {
-	if call.Command == "" {
+	if !v2ContainsFoldASCII(call.Command, "chmod") {
 		return false
 	}
 	facts := actionfacts.Analyze(actionfacts.Input{
@@ -970,7 +970,7 @@ func v2NonFollowingCallLinkOp(result effects.Result, f *semanticpb.EffectFact, c
 }
 
 func v2CallIsStaticSedLiteralSub(cmd string) bool {
-	if cmd == "" {
+	if !v2ContainsFoldASCII(cmd, "sed") {
 		return false
 	}
 	facts := actionfacts.Analyze(actionfacts.Input{
@@ -985,7 +985,7 @@ func v2CallIsStaticSedLiteralSub(cmd string) bool {
 }
 
 func v2SedHasFollowSymlinks(cmd string) bool {
-	if cmd == "" {
+	if !v2ContainsFoldASCII(cmd, "sed") {
 		return false
 	}
 	facts := actionfacts.Analyze(actionfacts.Input{
@@ -1116,7 +1116,47 @@ func v2PerlInPlaceStateProof(
 	return decide.Proof{}, false
 }
 
+func v2ContainsFoldASCII(s, lowerNeedle string) bool {
+	n := len(lowerNeedle)
+	if n == 0 {
+		return true
+	}
+	if len(s) < n {
+		return false
+	}
+	first := lowerNeedle[0]
+	firstUpper := first
+	if first >= 'a' && first <= 'z' {
+		firstUpper = first - 32
+	}
+	limit := len(s) - n
+	for i := 0; i <= limit; i++ {
+		b := s[i]
+		if b != first && b != firstUpper {
+			continue
+		}
+		match := true
+		for j := 1; j < n; j++ {
+			c := s[i+j]
+			if c >= 'A' && c <= 'Z' {
+				c += 32
+			}
+			if c != lowerNeedle[j] {
+				match = false
+				break
+			}
+		}
+		if match {
+			return true
+		}
+	}
+	return false
+}
+
 func v2PerlHasInPlaceFlag(cmd string) bool {
+	if !v2ContainsFoldASCII(cmd, "perl") {
+		return false
+	}
 	facts := actionfacts.Analyze(actionfacts.Input{
 		Tool: "shell", Command: cmd, DialectHint: actionfacts.DialectPOSIX,
 	})

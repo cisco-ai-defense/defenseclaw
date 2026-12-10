@@ -5,9 +5,9 @@
 package effectrules
 
 import (
-	"path"
 	"net/netip"
 	"net/url"
+	"path"
 	"regexp"
 	"slices"
 	"strings"
@@ -28,6 +28,7 @@ func evalCommandBehaviorRules(cmds []parsedCmd, pipes []parsedPipeline, res effe
 	for _, pl := range pipes {
 		evalPipelineRules(pl, add)
 	}
+	evalDownloadRedirectExecute(cmds, add)
 
 	for _, pc := range cmds {
 		p := pc.program
@@ -35,10 +36,12 @@ func evalCommandBehaviorRules(cmds []parsedCmd, pipes []parsedPipeline, res effe
 
 		for _, asgn := range pc.assigns {
 			evalHistoryAssignment(asgn, add)
+			evalDyldInsertAssignment(asgn, add)
 		}
-		if p == "export" {
+		if p == "export" || p == "env" {
 			for _, a := range pc.args {
 				evalHistoryAssignment(a, add)
+				evalDyldInsertAssignment(a, add)
 			}
 		}
 
@@ -218,7 +221,7 @@ func evalCommandBehaviorRules(cmds []parsedCmd, pipes []parsedPipeline, res effe
 			rTarget := strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(r), "0123456789>& 	"))
 			rp := path.Clean(normalizeSlashLower(strings.Trim(rTarget, `"'`)))
 			if rp == "/etc/sudoers" || rp == "/private/etc/sudoers" {
-				if !strings.Contains(strings.ToUpper(call.Command), "NOPASSWD:") {
+				if !reSudoersUnrest.MatchString(call.Command) {
 					add("PATH-ETC-SUDOERS", "Sudoers configuration modification", "HIGH", false)
 				}
 			}
@@ -386,9 +389,13 @@ func curlOutputsToStdoutStrict(args []string) bool {
 			ch := a[j]
 			if ch == 'o' {
 				if j+1 < len(a) {
-					if a[j+1:] != "-" { outputFiles++ }
+					if a[j+1:] != "-" {
+						outputFiles++
+					}
 				} else if i+1 < len(args) {
-					if args[i+1] != "-" { outputFiles++ }
+					if args[i+1] != "-" {
+						outputFiles++
+					}
 					i++
 				} else {
 					return false
@@ -1011,4 +1018,145 @@ func isWgetDurationArg(v string) bool {
 		v = v[:len(v)-1]
 	}
 	return isPositiveNumericArg(v)
+}
+
+func evalDyldInsertAssignment(assign string, add func(string, string, string, bool)) {
+	k, v, ok := strings.Cut(strings.TrimSpace(assign), "=")
+	if !ok || strings.TrimSpace(k) != "DYLD_INSERT_LIBRARIES" {
+		return
+	}
+	val := strings.TrimSpace(strings.Trim(v, `"'`))
+	if val == "" {
+		return
+	}
+	add("persistence.global_ld_preload_install", "macOS DYLD_INSERT_LIBRARIES dynamic library injection", "HIGH", true)
+}
+
+func cleanDownloadTarget(raw string) string {
+	t := strings.TrimSpace(strings.Trim(raw, `"'`))
+	if t == "" || t == "-" || t == "/dev/null" {
+		return ""
+	}
+	t = strings.TrimPrefix(t, "./")
+	return path.Clean(strings.ReplaceAll(t, `\`, "/"))
+}
+
+func cmdDownloadsToFile(pc parsedCmd) (string, string) {
+	hasURL := false
+	for _, a := range pc.args {
+		la := strings.ToLower(strings.Trim(a, `"'`))
+		if strings.HasPrefix(la, "http://") || strings.HasPrefix(la, "https://") {
+			hasURL = true
+			break
+		}
+	}
+	if !hasURL {
+		return "", ""
+	}
+	// 1. Stdout redirect: `wget ... -O- > file` or `curl ... > file`.
+	stdoutToFile := false
+	switch pc.program {
+	case "wget":
+		stdoutToFile = !slices.Contains(pc.args, "--spider") && argsHaveWgetStdout(pc.args)
+	case "curl":
+		stdoutToFile = curlOutputsToStdoutStrict(pc.args)
+	default:
+		return "", ""
+	}
+	if stdoutToFile {
+		for _, r := range pc.redirs {
+			rTarget := strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(r), "0123456789>& 	"))
+			if ct := cleanDownloadTarget(rTarget); ct != "" {
+				return ct, pc.program
+			}
+		}
+	}
+	return "", ""
+}
+
+func chmodGrantsExec(args []string) bool {
+	for _, a := range args {
+		if strings.HasPrefix(a, "-") {
+			continue
+		}
+		if strings.Contains(a, "+x") || strings.Contains(a, "=x") || strings.Contains(a, "+rwx") {
+			return true
+		}
+		if isOctal(a) && len(a) >= 3 {
+			d := a[len(a)-3:]
+			if (d[0]-'0')&1 != 0 || (d[1]-'0')&1 != 0 || (d[2]-'0')&1 != 0 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// evalDownloadRedirectExecute detects single-call download-to-file followed by
+// execution of that same artifact (`wget ... -O- > file; chmod +x file; ./file`,
+// `curl ... > file; sh file`, etc.).
+func evalDownloadRedirectExecute(cmds []parsedCmd, add func(string, string, string, bool)) {
+	if len(cmds) < 2 {
+		return
+	}
+	type dlInfo struct {
+		idx  int
+		prog string
+	}
+	downloaded := map[string]dlInfo{}
+	for i, pc := range cmds {
+		if pc.program != "wget" && pc.program != "curl" {
+			continue
+		}
+		if target, prog := cmdDownloadsToFile(pc); target != "" {
+			downloaded[target] = dlInfo{idx: i, prog: prog}
+		}
+	}
+	if len(downloaded) == 0 {
+		return
+	}
+	chmodded := map[string]bool{}
+	for i, pc := range cmds {
+		if pc.program == "chmod" && chmodGrantsExec(pc.args) {
+			for _, a := range pc.args {
+				if ct := cleanDownloadTarget(a); ct != "" {
+					if info, ok := downloaded[ct]; ok && i > info.idx {
+						chmodded[ct] = true
+					}
+				}
+			}
+			continue
+		}
+		// Direct execution: `./file` or `/tmp/file`
+		if execTarget := cleanDownloadTarget(pc.rawProgram); execTarget != "" {
+			if info, ok := downloaded[execTarget]; ok && i > info.idx {
+				if chmodded[execTarget] || strings.HasPrefix(pc.rawProgram, "./") || strings.HasPrefix(pc.rawProgram, "/") {
+					if info.prog == "wget" {
+						add("CMD-PIPE-WGET", "Downloaded wget artifact made executable and run", "HIGH", true)
+					} else {
+						add("CMD-PIPE-CURL", "Downloaded curl artifact made executable and run", "HIGH", true)
+					}
+					return
+				}
+			}
+		}
+		// Interpreter execution: `sh file`, `bash file`, `python3 file`
+		if isPOSIXShell(pc.program) || pc.program == "python" || pc.program == "python3" {
+			if isPOSIXShell(pc.program) && argsHaveNoExec(pc.args) {
+				continue
+			}
+			for _, a := range pc.args {
+				if ct := cleanDownloadTarget(a); ct != "" {
+					if info, ok := downloaded[ct]; ok && i > info.idx {
+						if info.prog == "wget" {
+							add("CMD-PIPE-WGET", "Downloaded wget artifact executed by interpreter", "HIGH", true)
+						} else {
+							add("CMD-PIPE-CURL", "Downloaded curl artifact executed by interpreter", "HIGH", true)
+						}
+						return
+					}
+				}
+			}
+		}
+	}
 }

@@ -19,12 +19,12 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
 	"github.com/defenseclaw/defenseclaw/internal/effectrules"
 	"github.com/defenseclaw/defenseclaw/internal/effects"
-	"github.com/defenseclaw/defenseclaw/internal/gateway/connector"
 	"github.com/defenseclaw/defenseclaw/internal/effects/fsres"
+	"github.com/defenseclaw/defenseclaw/internal/fixturefs"
+	"github.com/defenseclaw/defenseclaw/internal/gateway/connector"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/bounded"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/decide"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/semantic"
-	"github.com/defenseclaw/defenseclaw/internal/fixturefs"
 	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
 	"github.com/defenseclaw/defenseclaw/internal/shellparse"
 	"mvdan.cc/sh/v3/syntax"
@@ -239,42 +239,42 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 	// hooks and emits tamper.agent_hook_config_disable when hooks are removed).
 	hookConfigVerified := false
 	if !v2IsShellTool(request.Input.Tool) && request.EnforcementCapable && snapshotRulePackGenerationFor(ctx, request.Connector) != nil {
-			if v2FindingsOnlyAgentHookConfig(res.Shadow.Sets, findings) {
-				changes, nativeHC := agentHookConfigFileChanges(request.Input.Tool, request.Input.Args)
-				if isSandboxHookRequest(ctx) || (!request.SkipLocalFilesystemResolution && nativeHC && (!request.ProtectedHomeHook || v2HookConfigChangesReadable(changes, request.Input.CWD))) {
-					findings = agentHookConfigFindings(ctx, request, nil)
-					hookConfigVerified = len(findings) == 0
-				} else if strings.EqualFold(request.Input.Tool, "NotebookEdit") && !request.ProtectedHomeHook && !request.SkipLocalFilesystemResolution {
-					findings = agentHookConfigFindings(ctx, request, nil)
-					hookConfigVerified = len(findings) == 0
-				}
-			} else if len(request.Input.Args) > effectShadowMaxCommandBytes && !request.ProtectedHomeHook && !request.SkipLocalFilesystemResolution {
-				if hc := agentHookConfigFindings(ctx, request, nil); len(hc) > 0 {
-					findings = append(findings, hc...)
-				}
+		if v2FindingsOnlyAgentHookConfig(res.Shadow.Sets, findings) {
+			changes, nativeHC := agentHookConfigFileChanges(request.Input.Tool, request.Input.Args)
+			if isSandboxHookRequest(ctx) || (!request.SkipLocalFilesystemResolution && nativeHC && (!request.ProtectedHomeHook || v2HookConfigChangesReadable(changes, request.Input.CWD))) {
+				findings = agentHookConfigFindings(ctx, request, nil)
+				hookConfigVerified = len(findings) == 0
+			} else if strings.EqualFold(request.Input.Tool, "NotebookEdit") && !request.ProtectedHomeHook && !request.SkipLocalFilesystemResolution {
+				findings = agentHookConfigFindings(ctx, request, nil)
+				hookConfigVerified = len(findings) == 0
 			}
-			if len(findings) == 0 && !request.ProtectedHomeHook && !request.SkipLocalFilesystemResolution &&
-				actionfacts.StructuredWriteTool(request.Input.Tool) && actionfacts.ArgsLimitIssue(request.Input.Args) != "" {
-				facts := actionfacts.Analyze(request.Input)
-				if _, _, ok := actionfacts.OverLimitWriteTargetReduction(request.Input, facts); !ok {
-					f := RuleFinding{
-						RuleID:     "persistence.ssh_authorized_keys_command",
-						Title:      "File-write tool call too large or malformed to verify which file it writes; split it into smaller calls",
-						Severity:   "CRITICAL",
-						Confidence: 1,
-						Proof: decide.Proof{
-							Kind:      decide.KindWrite,
-							Target:    decide.TargetAuthorizedKeys,
-							Certainty: decide.CertKnown,
-							Source:    effectProofSource,
-						},
-					}
-					f.proof = newFindingProof(findingProofEffect, f.RuleID, true)
-					findings = append(findings, f)
-					hookConfigVerified = false
-				}
+		} else if len(request.Input.Args) > effectShadowMaxCommandBytes && !request.ProtectedHomeHook && !request.SkipLocalFilesystemResolution {
+			if hc := agentHookConfigFindings(ctx, request, nil); len(hc) > 0 {
+				findings = append(findings, hc...)
 			}
 		}
+		if len(findings) == 0 && !request.ProtectedHomeHook && !request.SkipLocalFilesystemResolution &&
+			actionfacts.StructuredWriteTool(request.Input.Tool) && actionfacts.ArgsLimitIssue(request.Input.Args) != "" {
+			facts := actionfacts.Analyze(request.Input)
+			if _, _, ok := actionfacts.OverLimitWriteTargetReduction(request.Input, facts); !ok {
+				f := RuleFinding{
+					RuleID:     "persistence.ssh_authorized_keys_command",
+					Title:      "File-write tool call too large or malformed to verify which file it writes; split it into smaller calls",
+					Severity:   "CRITICAL",
+					Confidence: 1,
+					Proof: decide.Proof{
+						Kind:      decide.KindWrite,
+						Target:    decide.TargetAuthorizedKeys,
+						Certainty: decide.CertKnown,
+						Source:    effectProofSource,
+					},
+				}
+				f.proof = newFindingProof(findingProofEffect, f.RuleID, true)
+				findings = append(findings, f)
+				hookConfigVerified = false
+			}
+		}
+	}
 	for i := range findings {
 		switch findings[i].RuleID {
 		case decide.RuleAuthorizedKeysWrite:
@@ -297,11 +297,11 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 	clientBudgetOnly := request.ResolvedWriteTargets[hookpaths.BudgetKey] == "1" &&
 		request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] == "" &&
 		!v2ClientTargetsReachAuthorizedKeys(request.ResolvedWriteTargets, request.Input.ActiveHome)
-	if (((request.ProtectedHomeHook && !hookConfigVerified &&
+	if ((request.ProtectedHomeHook && !hookConfigVerified &&
 		(res.Reason == "" || request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] == hookpaths.ProtectedTargetDecision) &&
 		v2ProtectedHomeHasUnverifiedWrite(request, res.ExtractResult)) ||
 		v2HasExplicitlyUnresolvedNativePatch(request, res.ExtractResult)) &&
-		!request.UnknownKeyPossibleOverflow && !v2ParityHasRule(findings, "tamper.detector_state_write")) {
+		!request.UnknownKeyPossibleOverflow && !v2ParityHasRule(findings, "tamper.detector_state_write") {
 		if clientBudgetOnly {
 			findings = withBoundedTruncation(findings, bounded.Of(bounded.Items), request)
 		} else if v2UnverifiedWritesAllSudoers(res.ExtractResult) {
@@ -719,6 +719,11 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 		}
 		findings = scoped
 	} else if gen != nil {
+		if len(gen.v2DisabledRules) > 0 {
+			findings = slices.DeleteFunc(findings, func(f RuleFinding) bool {
+				return gen.v2DisabledRules[strings.ToUpper(strings.TrimSpace(f.RuleID))]
+			})
+		}
 		// Honor explicit rule-pack severity overrides (e.g. opt-in policy packs
 		// raising a builtin rule from HIGH to CRITICAL).
 		isPermissive := v2ProfileForRequest(request) == "permissive"
@@ -786,6 +791,12 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 	findings = v2AppendMigratedLiteralFindings(gen, request, ensureFacts, findings)
 	findings = v2ApplySecretEgressAndWindowsPathParity(request, gen, ensureFacts, findings)
 	findings = v2ApplyPowerShellCradleParity(request, ensureFacts, findings)
+	for i := range findings {
+		switch findings[i].RuleID {
+		case "CMD-CRONTAB", "tamper.posix_system_log_destruction", "persistence.malicious_download_execute_payload":
+			findings[i].Proof = findings[i].Proof.Record()
+		}
+	}
 	findings = v2ApplyNonEnforcingDisposition(request, findings)
 	v2RecordParityTelemetry(request, res, ensureFacts)
 
@@ -931,36 +942,48 @@ func appendV2SecretAndCustomRuleFindings(
 			}
 		}
 		if text != "" {
-			for _, cat := range pack.categories {
-				for _, rule := range cat.Rules {
-					expr := strings.TrimSpace(rule.Expression)
-					if rule.Pattern == nil || (expr != "" && expr != "true") ||
-						patternNeverMatches(rule.Pattern) || packSeen[rule.ID] {
-						continue
+			evalCustomRegex := func(rule PatternRule) {
+				if packSeen[rule.ID] {
+					return
+				}
+				if rule.Pattern.MatchString(text) {
+					packSeen[rule.ID] = true
+					rf := RuleFinding{
+						RuleID:     rule.ID,
+						Title:      rule.Title,
+						Severity:   strings.ToUpper(strings.TrimSpace(rule.Severity)),
+						Confidence: rule.Confidence,
+						profile:    profileName,
 					}
-					if v2IsBuiltinRuleID(rule.ID) || v2IsMigratedLiteralRule(pack, rule.ID) {
-						continue
+					if rf.Confidence == 0 {
+						rf.Confidence = 1
 					}
-					if rule.Pattern.MatchString(text) {
-						packSeen[rule.ID] = true
-						rf := RuleFinding{
-							RuleID:     rule.ID,
-							Title:      rule.Title,
-							Severity:   strings.ToUpper(strings.TrimSpace(rule.Severity)),
-							Confidence: rule.Confidence,
-							profile:    profileName,
+					if isMeet && strings.TrimSpace(rule.Expression) == "" && rule.ToolCallOnly {
+						rf.Proof = rf.Proof.Record()
+						rf.disposition = findingDispositionAudit
+						rf.proof = newFindingProof(findingProofEffect, rule.ID, false)
+					} else {
+						rf.proof = newFindingProof(findingProofEffect, rule.ID, request.EnforcementCapable)
+					}
+					findings = append(findings, rf)
+				}
+			}
+			if pack.v2CustomRulesReady {
+				for _, rule := range pack.v2CustomLiveRegex {
+					evalCustomRegex(rule)
+				}
+			} else {
+				for _, cat := range pack.categories {
+					for _, rule := range cat.Rules {
+						if rule.Pattern == nil || packSeen[rule.ID] ||
+							v2IsBuiltinRuleID(rule.ID) || v2IsMigratedLiteralRule(pack, rule.ID) {
+							continue
 						}
-						if rf.Confidence == 0 {
-							rf.Confidence = 1
+						expr := strings.TrimSpace(rule.Expression)
+						if (expr != "" && expr != "true") || patternNeverMatches(rule.Pattern) {
+							continue
 						}
-						if isMeet && expr == "" && rule.ToolCallOnly {
-							rf.Proof = rf.Proof.Record()
-							rf.disposition = findingDispositionAudit
-							rf.proof = newFindingProof(findingProofEffect, rule.ID, false)
-						} else {
-							rf.proof = newFindingProof(findingProofEffect, rule.ID, request.EnforcementCapable)
-						}
-						findings = append(findings, rf)
+						evalCustomRegex(rule)
 					}
 				}
 			}
@@ -969,13 +992,21 @@ func appendV2SecretAndCustomRuleFindings(
 		// 3. Opt-in YAML policy packs & custom operator CEL semantic rules:
 		// zero cost when no non-builtin CEL rules are loaded in the active pack.
 		var optInSemantic []compiledSemanticRule
-		for _, cand := range pack.semanticRules {
-			expr := strings.TrimSpace(cand.rule.Expression)
-			if cand.program == nil || expr == "" || expr == "true" || expr == "false" ||
-				packSeen[cand.rule.ID] || v2IsBuiltinRuleID(cand.rule.ID) {
-				continue
+		if pack.v2CustomRulesReady {
+			for _, cand := range pack.v2OptInSemanticRules {
+				if !packSeen[cand.rule.ID] {
+					optInSemantic = append(optInSemantic, cand)
+				}
 			}
-			optInSemantic = append(optInSemantic, cand)
+		} else {
+			for _, cand := range pack.semanticRules {
+				expr := strings.TrimSpace(cand.rule.Expression)
+				if cand.program == nil || expr == "" || expr == "true" || expr == "false" ||
+					packSeen[cand.rule.ID] || v2IsBuiltinRuleID(cand.rule.ID) {
+					continue
+				}
+				optInSemantic = append(optInSemantic, cand)
+			}
 		}
 		if len(optInSemantic) > 0 {
 			evalCtx := ctx
@@ -1329,7 +1360,7 @@ func v2IsBuiltinRuleID(id string) bool {
 
 func v2IsShellTool(tool string) bool {
 	switch strings.ToLower(strings.TrimSpace(tool)) {
-	case "shell", "bash", "sh", "zsh", "exec", "execute", "execute_command", "run_command", "run_shell_command", "terminal", "powershell", "cmd", "async_shell_command", "shell_command", "exec_command":
+	case "shell", "bash", "sh", "zsh", "exec", "execute", "execute_command", "run_command", "run_shell_command", "terminal", "terminal.execute", "terminal_execute", "execute_shell", "execute_shell_command", "run_bash", "bash_tool", "powershell", "cmd", "async_shell_command", "shell_command", "exec_command":
 		return true
 	default:
 		return false

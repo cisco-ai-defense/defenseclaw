@@ -237,6 +237,25 @@ func parsePOSIXCommandsWith(command string, allowHostLauncher bool) ([]parsedCmd
 				cmds = append(cmds, pc)
 				return
 			}
+			if decl, ok := x.Cmd.(*syntax.DeclClause); ok {
+				variant := strings.ToLower(decl.Variant.Value)
+				if variant == "export" || variant == "declare" || variant == "typeset" {
+					pc := parsedCmd{
+						rawProgram: decl.Variant.Value,
+						program:    variant,
+						redirs:     redirs,
+						raw:        renderSyntaxNode(x),
+						dialect:    effects.DialectPOSIX,
+						pipeID:     pipeID,
+						pipePos:    pipePos,
+					}
+					for _, a := range decl.Args {
+						pc.args = append(pc.args, renderSyntaxNode(a))
+					}
+					cmds = append(cmds, pc)
+					return
+				}
+			}
 			if x.Cmd == nil {
 				return
 			}

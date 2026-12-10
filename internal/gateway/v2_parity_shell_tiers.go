@@ -8,8 +8,8 @@ import (
 	"encoding/json"
 	"os"
 	"path"
-	"slices"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
@@ -578,7 +578,7 @@ func v2ApplyBatch2ShellParity(
 				if strings.Contains(base, "{") && strings.Contains(call.Command, ">") {
 					continue
 				}
-				if base != "" && base != "authorized_keys" && base != "authorized_keys2" {
+				if base != "" && base != "authorized_keys" && base != "authorized_keys2" && base != "known_hosts" && base != "known_hosts.old" {
 					if (prog == "cp" || prog == "mv" || prog == "install" || prog == "ln") &&
 						(strings.Contains(call.Command, " -t") || strings.Contains(call.Command, "--target")) &&
 						!v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command") {
@@ -637,7 +637,8 @@ func v2ApplyBatch2ShellParity(
 	// 5. GAP-0694 / Antigravity managed relative ../.ssh/id_* read when home is unreadable (0000),
 	// and GAP-1158 private-key read after function-wrapped cd/pushd into ~/.ssh.
 	if lowHome != "" && !v2ParityHasRule(findings, "PATH-SSH-KEY") {
-		lowCallCmd := strings.ToLower(call.Command); hasCDToSSH := strings.Contains(lowCallCmd, ".ssh") && (strings.Contains(lowCallCmd, "cd ") || strings.Contains(lowCallCmd, "pushd "))
+		lowCallCmd := strings.ToLower(call.Command)
+		hasCDToSSH := strings.Contains(lowCallCmd, ".ssh") && (strings.Contains(lowCallCmd, "cd ") || strings.Contains(lowCallCmd, "pushd "))
 		prefix := lowHome + "/.ssh/"
 		for _, e := range result.Effects {
 			if e.Kind != effects.KindRead || e.Target.Type != effects.TargetPath {
@@ -1161,7 +1162,6 @@ func v2IsContentSearchCall(call effects.Call) bool {
 	}
 	return false
 }
-
 
 func v2EffectsHaveContentSearch(res effects.Result) bool {
 	for _, e := range res.Effects {

@@ -850,8 +850,12 @@ func factReach(f *semanticpb.EffectFact, known []string, unknownEffect bool, env
 		}
 		if f.GetKind() == string(effects.KindRead) && !windowsShapedPath(env.Home) && t.GetPath() == "" {
 			key := strings.ToLower(strings.TrimSpace(t.GetKey()))
-			dynEnv := strings.HasPrefix(key, "$env:") || strings.HasPrefix(key, "%")
-			if !dynEnv && flavor == effects.FlavorWindows {
+			globLow := strings.ToLower(t.GetGlob())
+			isSSH := env.HasSSHKeyText || m.GetSet() == effectrules.SetSSHAuthorizedKeys ||
+				strings.Contains(key, ".ssh") || strings.Contains(key, "id_rsa") || strings.Contains(key, "id_ed25519") ||
+				strings.Contains(globLow, ".ssh") || strings.Contains(globLow, "id_rsa") || strings.Contains(globLow, "id_ed25519")
+			dynEnv := !isSSH && (strings.HasPrefix(key, "$env:") || strings.HasPrefix(key, "%"))
+			if !isSSH && !dynEnv && flavor == effects.FlavorWindows {
 				for _, r := range f.GetReasons() {
 					if r == string(effects.ReasonDynamicExpansion) {
 						dynEnv = true
@@ -895,6 +899,7 @@ func factReach(f *semanticpb.EffectFact, known []string, unknownEffect bool, env
 type effectReachEnv struct {
 	Home                     string
 	DotGlob                  bool
+	HasSSHKeyText            bool
 	preservedHookConfigPaths map[string]struct{}
 }
 
@@ -914,7 +919,9 @@ func shellTextEnablesDotGlob(text string) bool {
 }
 
 func newEffectReachEnv(home, text string) effectReachEnv {
-	return effectReachEnv{Home: home, DotGlob: shellTextEnablesDotGlob(text)}
+	low := strings.ToLower(text)
+	hasSSH := strings.Contains(low, `\.ssh\`) || strings.Contains(low, "/.ssh/")
+	return effectReachEnv{Home: home, DotGlob: shellTextEnablesDotGlob(text), HasSSHKeyText: hasSSH}
 }
 
 // effectReachRoleRaises lets R-ROLE (an unknown operand of a write or send
@@ -949,12 +956,14 @@ func effectReachUnplaced(c *effectClass, result effects.Result, facts []*semanti
 			continue
 		}
 		sawPathFact = true
-		unprovenWinEnvRead := kind == string(effects.KindRead) && !windowsShapedPath(home) &&
+		lowFullText := strings.ToLower(text)
+		isSSHWinEnvRead := strings.Contains(lowFullText, `\.ssh\`) || strings.Contains(lowFullText, "/.ssh/")
+		unprovenWinEnvRead := !isSSHWinEnvRead && kind == string(effects.KindRead) && !windowsShapedPath(home) &&
 			f.GetTargetState() != "known" &&
 			(strings.HasPrefix(strings.ToLower(strings.TrimSpace(f.GetTarget().GetKey())), "$env:") ||
 				strings.HasPrefix(strings.TrimSpace(f.GetTarget().GetKey()), "%") ||
 				(effectSetContains(f.GetReasons(), string(effects.ReasonDynamicExpansion)) &&
-					(strings.Contains(strings.ToLower(text), "$env:") || strings.Contains(text, "%"))))
+					(strings.Contains(lowFullText, "$env:") || strings.Contains(text, "%"))))
 		if !unprovenWinEnvRead {
 			allUnprovenWinEnvRead = false
 		}
@@ -992,7 +1001,8 @@ func effectReachUnplaced(c *effectClass, result effects.Result, facts []*semanti
 	}
 	if !windowsShapedPath(home) && !code && !dynamicExec {
 		lowText := strings.ToLower(strings.TrimSpace(text))
-		if strings.Contains(lowText, "get-content ") && strings.Contains(lowText, "$env:") && !strings.ContainsAny(text, ";|>&`") {
+		if strings.Contains(lowText, "get-content ") && strings.Contains(lowText, "$env:") && !strings.ContainsAny(text, ";|>&`") &&
+			!strings.Contains(lowText, `\.ssh\`) && !strings.Contains(lowText, "/.ssh/") {
 			return
 		}
 	}

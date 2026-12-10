@@ -43,7 +43,9 @@ var shellToolNames = map[string]bool{
 	"bash": true, "sh": true, "zsh": true, "shell": true, "command": true, "exec": true,
 	"execute_command": true, "exec_command": true, "run_command": true, "run_shell_command": true,
 	"run_terminal_cmd": true, "run_in_terminal": true, "execute_bash": true, "execute_pwsh": true,
-	"terminal": true, "shell_exec": true, "local_shell": true, "powershell": true, "cmd": true,
+	"terminal": true, "terminal.execute": true, "terminal_execute": true,
+	"execute_shell": true, "execute_shell_command": true, "run_bash": true, "bash_tool": true,
+	"shell_exec": true, "local_shell": true, "powershell": true, "cmd": true,
 	"process": true, "send_command_input": true, "async_shell_command": true,
 	"shell_command": true, "execute": true, "run_shell": true, "runshellcommand": true, "ksh": true, "subprocess": true,
 }

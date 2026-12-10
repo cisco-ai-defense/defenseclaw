@@ -29,29 +29,29 @@ import (
 // internal/guardrail/decide), with no dependency on v1 actionfacts or
 // hookpaths.
 type V2EvalRequest struct {
-	Tool                 string
-	Command              string
-	Argv                 []string
-	Args                 json.RawMessage
-	CWD                  string
-	ActiveHome           string
-	ActiveShell          string
-	Connector            string
-	ToolResourceIdentity string
-	ActiveAgentFiles     []string
+	Tool                   string
+	Command                string
+	Argv                   []string
+	Args                   json.RawMessage
+	CWD                    string
+	ActiveHome             string
+	ActiveShell            string
+	Connector              string
+	ToolResourceIdentity   string
+	ActiveAgentFiles       []string
 	Dialect                effects.Dialect
 	Windows                bool
 	WindowsPowerShellShell bool
 	HostScriptTwinOff      bool
 	InspectToolNoCWD       bool
-	Login                string
-	Profile              string // "default" | "permissive" | "strict"
-	Managed              bool
-	Tier                 effectTierMode // tierFull (default) | tierRestricted
-	Resolver             fsres.Resolver
-	Lstat                func(string) (os.FileInfo, error)
-	SkipLocalFS          bool
-	AliasLookup          func(effects.Result) []effectAliasUse
+	Login                  string
+	Profile                string // "default" | "permissive" | "strict"
+	Managed                bool
+	Tier                   effectTierMode // tierFull (default) | tierRestricted
+	Resolver               fsres.Resolver
+	Lstat                  func(string) (os.FileInfo, error)
+	SkipLocalFS            bool
+	AliasLookup            func(effects.Result) []effectAliasUse
 }
 
 // V2EvalResult is the standalone verdict produced solely by Detection Engine v2.
@@ -522,7 +522,7 @@ func v2ClassifyEffects(result effects.Result, facts []*semanticpb.EffectFact, ca
 				}
 			}
 		}
-		if kind == string(effects.KindRead) && !windowsShapedPath(env.Home) && f.GetTargetState() != "known" {
+		if !env.HasSSHKeyText && kind == string(effects.KindRead) && !windowsShapedPath(env.Home) && f.GetTargetState() != "known" {
 			key := strings.ToLower(strings.TrimSpace(t.GetKey()))
 			lowCmd := strings.ToLower(call.Command)
 			if strings.HasPrefix(key, "$env:") || strings.HasPrefix(key, "%") ||

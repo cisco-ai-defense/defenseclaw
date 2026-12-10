@@ -300,6 +300,15 @@ func v2ParityStripWinMCPParseLimits(res V2EvalResult) V2EvalResult {
 }
 
 func v2ParityEvaluateMCPCommandCandidates(req V2EvalRequest, base V2EvalResult) V2EvalResult {
+	if actionfacts.KnownTool(req.Tool) || v2IsShellTool(req.Tool) {
+		return base
+	}
+	if req.Command != "" || len(req.Argv) > 0 || len(req.Args) == 0 {
+		if v2ParityIsGenericWinMCPTool(req) {
+			return v2ParityStripWinMCPParseLimits(base)
+		}
+		return base
+	}
 	genericWinMCP := v2ParityIsGenericWinMCPTool(req)
 	if v2ParityIsCodeBody(req) {
 		base = v2ParityFilterBenignCodeBody(base)

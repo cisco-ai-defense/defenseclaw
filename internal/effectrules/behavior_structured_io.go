@@ -23,13 +23,19 @@ func evalSQLQueryStructured(sqlStr, conn string, add func(string, string, string
 	// Basic destructive/server-file rules.
 	evalSQLTextRules(s, false, add)
 
-	isPostgres := strings.HasPrefix(conn, "postgres://") || strings.HasPrefix(conn, "postgresql://")
-	// PostgreSQL COPY ... TO/FROM PROGRAM: require PostgreSQL connection and single statement starting with COPY.
+	isPostgres := conn == "" || strings.HasPrefix(conn, "postgres://") || strings.HasPrefix(conn, "postgresql://")
+	// PostgreSQL COPY ... TO/FROM PROGRAM: allow empty/default connection or explicit PostgreSQL connection,
+	// reject explicit non-PostgreSQL connections (e.g. mysql://, ambiguous connection names), and require single COPY statement.
 	if isPostgres && rePGCopyProgram.MatchString(s) {
 		trimmedNoTrail := strings.TrimRight(s, "; \t\r\n")
 		if strings.HasPrefix(strings.ToUpper(trimmedNoTrail), "COPY ") && !strings.Contains(trimmedNoTrail, ";") {
 			add("exec.postgresql_copy_program", "PostgreSQL COPY TO/FROM PROGRAM execution", "HIGH", true)
 		}
+	}
+
+	// MySQL UDF shared-library load: CREATE [AGGREGATE] FUNCTION ... RETURNS ... SONAME '...'
+	if reMySQLCreateUDF.MatchString(s) {
+		add("exec.sql_command_udf_create", "MySQL UDF shared library creation via SONAME", "HIGH", true)
 	}
 
 	// SQL UDF command execution: require untrusted procedural language (plpython/plperl/plsh)

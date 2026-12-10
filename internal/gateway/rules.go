@@ -348,6 +348,74 @@ type compiledRulePackCategories struct {
 	// rule (indexEffectRuleSeverity, GAP-2208). Empty for a meet: each
 	// member has its own.
 	effectSeverity map[string]string
+	// Precomputed non-builtin live regex and opt-in CEL rules for v2 dispatch
+	// so appendV2SecretAndCustomRuleFindings avoids scanning ~150 builtin rules
+	// and running patternNeverMatches on every hook call.
+	v2CustomRulesReady   bool
+	v2CustomLiveRegex    []PatternRule
+	v2OptInSemanticRules []compiledSemanticRule
+	v2DisabledRules      map[string]bool
+}
+
+func (c *compiledRulePackCategories) initV2CustomRules() {
+	if c == nil || c.v2CustomRulesReady {
+		return
+	}
+	var migrated map[string]bool
+	for _, cand := range c.semanticRules {
+		if cand.migratedLiteral {
+			if migrated == nil {
+				migrated = make(map[string]bool)
+			}
+			migrated[cand.rule.ID] = true
+		}
+		expr := strings.TrimSpace(cand.rule.Expression)
+		if cand.program != nil && expr != "" && expr != "true" && expr != "false" && !v2IsBuiltinRuleID(cand.rule.ID) {
+			c.v2OptInSemanticRules = append(c.v2OptInSemanticRules, cand)
+		}
+	}
+	for _, cat := range c.categories {
+		for _, rule := range cat.Rules {
+			if rule.Pattern == nil || v2IsBuiltinRuleID(rule.ID) || migrated[rule.ID] {
+				continue
+			}
+			expr := strings.TrimSpace(rule.Expression)
+			if expr != "" && expr != "true" {
+				continue
+			}
+			if patternNeverMatches(rule.Pattern) {
+				continue
+			}
+			c.v2CustomLiveRegex = append(c.v2CustomLiveRegex, rule)
+		}
+	}
+	// Track rules explicitly disabled in this profile pack (expression: false)
+	// so v2_dispatch drops builtin findings disabled by the active profile.
+	hasActive := make(map[string]bool)
+	hasDisabled := make(map[string]bool)
+	for _, cat := range c.categories {
+		for _, rule := range cat.Rules {
+			id := strings.ToUpper(strings.TrimSpace(rule.ID))
+			if id == "" {
+				continue
+			}
+			expr := strings.TrimSpace(rule.Expression)
+			if expr == "false" {
+				hasDisabled[id] = true
+			} else {
+				hasActive[id] = true
+			}
+		}
+	}
+	for id := range hasDisabled {
+		if !hasActive[id] {
+			if c.v2DisabledRules == nil {
+				c.v2DisabledRules = make(map[string]bool)
+			}
+			c.v2DisabledRules[id] = true
+		}
+	}
+	c.v2CustomRulesReady = true
 }
 
 const (
@@ -460,7 +528,7 @@ func compileRulePackGenerationWithCompiler(
 			if staticCost > maxGenerationSemanticStaticCost {
 				return nil, errors.New("effective semantic rule cost exceeds limit")
 			}
-			owner := semanticOwnerMetadata[rule.ID]
+			owner := semanticOwnerMetaForRule(rule.ID)
 			for _, claimedID := range owner.claimedIDs(true) {
 				if previous, exists := claimed[claimedID]; exists && previous != rule.ID {
 					return nil, fmt.Errorf(
@@ -490,6 +558,7 @@ func compileRulePackGenerationWithCompiler(
 		}
 	}
 	compiled.effectSeverity = indexEffectRuleSeverity(ownedCategories, compiler)
+	compiled.initV2CustomRules()
 	return compiled, nil
 }
 

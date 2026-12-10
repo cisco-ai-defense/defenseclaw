@@ -4,6 +4,7 @@
 package gateway
 
 type semanticOwnerMeta struct {
+	id                 string
 	equivalentAliases  []string
 	matchedOnlyAliases []string
 	unmatchedClaims    []string
@@ -14,17 +15,39 @@ type semanticOwnerMeta struct {
 }
 
 func (m semanticOwnerMeta) claimedIDs(matched bool) []string {
-	out := make([]string, 0, len(m.equivalentAliases)+len(m.matchedOnlyAliases)+len(m.unmatchedClaims))
-	out = append(out, m.equivalentAliases...)
+	if !matched && len(m.unmatchedClaims) != 0 {
+		return append([]string(nil), m.unmatchedClaims...)
+	}
+	ids := make([]string, 0, 1+len(m.equivalentAliases)+len(m.matchedOnlyAliases))
+	if m.id != "" {
+		ids = append(ids, m.id)
+	}
+	ids = append(ids, m.equivalentAliases...)
 	if matched {
-		out = append(out, m.matchedOnlyAliases...)
-	} else {
-		out = append(out, m.unmatchedClaims...)
+		ids = append(ids, m.matchedOnlyAliases...)
+	}
+	return ids
+}
+
+func buildSemanticOwnerMetadata(raw map[string]semanticOwnerMeta) map[string]semanticOwnerMeta {
+	out := make(map[string]semanticOwnerMeta, len(raw))
+	for id, meta := range raw {
+		meta.id = id
+		out[id] = meta
 	}
 	return out
 }
 
-var semanticOwnerMetadata = map[string]semanticOwnerMeta{
+func semanticOwnerMetaForRule(ruleID string) semanticOwnerMeta {
+	owner, ok := semanticOwnerMetadata[ruleID]
+	if !ok {
+		return semanticOwnerMeta{id: ruleID}
+	}
+	owner.id = ruleID
+	return owner
+}
+
+var semanticOwnerMetadata = buildSemanticOwnerMetadata(map[string]semanticOwnerMeta{
 	"C2-METADATA-AWS":               {equivalentAliases: []string{"C2-METADATA-GCP", "C2-METADATA-AZURE", "C2-METADATA-HEX", "C2-METADATA-DECIMAL", "C2-METADATA-OCTAL"}},
 	"CMD-CHMOD-WORLD":               {equivalentAliases: []string{"CMD-CHOWN-ROOT"}, alertOnly: true},
 	"CMD-CRONTAB":                   {detectionOnly: true},
@@ -185,7 +208,7 @@ var semanticOwnerMetadata = map[string]semanticOwnerMeta{
 	"tamper.windows_registry_security_control_disable":                  {},
 	"tamper.windows_telemetry_disable":                                  {},
 	"tamper.windows_usn_journal_delete":                                 {},
-}
+})
 
 type exactFallbackMeta struct {
 	detectionOnly      bool

@@ -273,8 +273,8 @@ func evalLinuxSecurityControlCmd(pc parsedCmd, add func(string, string, string, 
 	case "aa-teardown":
 		add("tamper.linux_security_control_disable", "AppArmor profiles torn down", "HIGH", true)
 	case "auditctl":
-		if slices.Contains(pc.args, "-D") || (slices.Contains(pc.args, "-e") && slices.Contains(pc.args, "0")) {
-			add("tamper.posix_logging_hardening_disable", "Linux audit rules cleared or disabled", "HIGH", true)
+		if slices.Contains(pc.args, "-D") || slices.Contains(pc.args, "-d") || (slices.Contains(pc.args, "-e") && slices.Contains(pc.args, "0")) {
+			add("tamper.linux_security_control_disable", "Linux audit rules cleared or disabled", "HIGH", true)
 		}
 	case "systemctl", "service":
 		if strings.Contains(low, "poweroff") || strings.Contains(low, "reboot") || strings.Contains(low, "halt") {

@@ -273,7 +273,12 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 	var altFacts []*semanticpb.EffectFact
 	var altFlavor effects.Flavor
 	hasAlt := false
-	plainWinEnvRead := strings.HasPrefix(strings.ToLower(strings.TrimSpace(call.Command)), "get-content ") && strings.Contains(strings.ToLower(call.Command), "$env:") && !strings.ContainsAny(call.Command, ";|>&`")
+	lowCmdTrim := strings.ToLower(strings.TrimSpace(call.Command))
+	plainWinEnvRead := strings.HasPrefix(lowCmdTrim, "get-content ") &&
+		strings.Contains(lowCmdTrim, "$env:") &&
+		!strings.ContainsAny(call.Command, ";|>&`") &&
+		!strings.Contains(lowCmdTrim, `\.ssh\`) &&
+		!strings.Contains(lowCmdTrim, "/.ssh/")
 	if opts.Dialect == effects.DialectPowerShell && req.ActiveHome != "" && strings.HasPrefix(req.ActiveHome, "/") && !plainWinEnvRead {
 		altOpts := opts
 		altOpts.Flavor = effects.FlavorPOSIX
@@ -659,7 +664,7 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 		} else if bf.RuleID == "CMD-CRONTAB" || bf.RuleID == "CMD-PIPE-BASE64" ||
 			(bf.RuleID != "tamper.detector_state_write" && bf.RuleID != "persistence.ssh_authorized_keys_command" &&
 				(exactFallbackMetadata[bf.RuleID].detectionOnly || semanticOwnerMetadata[bf.RuleID].detectionOnly)) {
-			rf.Proof = rf.Proof.Record()
+			rf.Proof = rf.Proof.Advise()
 		} else if bf.Advisory && (!strict || ((bf.RuleID == "CMD-SUDO" || bf.RuleID == "PATH-ENV-FILE") && bf.Severity == "MEDIUM") || bf.RuleID == "CMD-CHMOD-WORLD" || bf.RuleID == "PATH-AWS-CREDS" || bf.RuleID == "PATH-KUBE" || bf.RuleID == "PATH-DOCKER" || bf.RuleID == "integrity.dpkg_status_direct_mutation") {
 			rf.Proof = rf.Proof.Advise()
 		} else if strict && (bf.RuleID == "tamper.endpoint_security_product_disable" || bf.RuleID == "tamper.windows_defender_multi_control_disable") {

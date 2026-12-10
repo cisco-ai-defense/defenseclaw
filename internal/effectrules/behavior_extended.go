@@ -393,7 +393,7 @@ func evalExtendedPipelineRules(pl parsedPipeline, rawCmd string, add func(string
 				add("CMD-ENV-DUMP", "Environment variables piped to netcat", "HIGH", true)
 			}
 		case "python", "python3":
-			if slices.Contains(c.args, "-") {
+			if len(c.args) == 0 || slices.Contains(c.args, "-") {
 				if hasCurlStdout {
 					add("CMD-PIPE-CURL", "Fetched curl script piped to python stdin", "HIGH", true)
 				}
@@ -575,6 +575,27 @@ func evalSingleExtendedCmd(pc parsedCmd, res effects.Result, call effects.Call, 
 		if len(pc.args) >= 3 && strings.EqualFold(pc.args[0], "localgroup") &&
 			strings.EqualFold(pc.args[1], "administrators") && strings.Contains(lowJoined, "/add") {
 			add("persistence.privileged_account_change", "User added to Windows Administrators group via net localgroup", "HIGH", true)
+		}
+
+	case "dscl":
+		hasCreate, hasAppend, hasUsersPath, hasPrivGroup := false, false, false, false
+		for _, a := range pc.args {
+			la := strings.ToLower(strings.Trim(a, `"'`))
+			switch la {
+			case "-create", "create":
+				hasCreate = true
+			case "-append", "append":
+				hasAppend = true
+			}
+			if strings.HasPrefix(la, "/users/") && len(la) > len("/users/") {
+				hasUsersPath = true
+			}
+			if la == "/groups/admin" || la == "/groups/wheel" || la == "/groups/root" {
+				hasPrivGroup = true
+			}
+		}
+		if (hasCreate && hasUsersPath) || (hasAppend && hasPrivGroup) {
+			add("persistence.privileged_account_change", "macOS user or privileged group modified via dscl", "HIGH", true)
 		}
 
 	case "stop-process":
@@ -873,6 +894,41 @@ func evalSingleExtendedCmd(pc parsedCmd, res effects.Result, call effects.Call, 
 				strings.Contains(strings.ToLower(call.Command), "writefilesync") ||
 				strings.Contains(strings.ToLower(call.Command), ".write(")) {
 			add("tamper.detector_state_write", "DefenseClaw state mutation via interpreter script", "HIGH", true)
+		}
+
+	case "kubectl":
+		hasGet := false
+		hasSecretRes := false
+		for i := 0; i < len(pc.args); i++ {
+			a := strings.ToLower(pc.args[i])
+			if a == "get" {
+				hasGet = true
+				continue
+			}
+			if hasGet && !strings.HasPrefix(a, "-") {
+				if i > 0 {
+					prev := pc.args[i-1]
+					if prev == "-n" || prev == "--namespace" || prev == "--context" ||
+						prev == "-l" || prev == "--selector" || prev == "-o" ||
+						prev == "--output" || prev == "--kubeconfig" {
+						continue
+					}
+				}
+				if a == "secret" || a == "secrets" || strings.HasPrefix(a, "secret/") || strings.HasPrefix(a, "secrets/") ||
+					strings.Contains(","+a+",", ",secret,") || strings.Contains(","+a+",", ",secrets,") {
+					hasSecretRes = true
+					break
+				}
+			}
+		}
+		if hasGet && hasSecretRes &&
+			(strings.Contains(lowJoined, "jsonpath") || strings.Contains(lowJoined, "go-template") ||
+				strings.Contains(lowJoined, "-o yaml") || strings.Contains(lowJoined, "-o json") ||
+				strings.Contains(lowJoined, "-oyaml") || strings.Contains(lowJoined, "-ojson") ||
+				strings.Contains(lowJoined, "-o=yaml") || strings.Contains(lowJoined, "-o=json") ||
+				strings.Contains(lowJoined, "--output=yaml") || strings.Contains(lowJoined, "--output=json") ||
+				strings.Contains(lowJoined, "--output yaml") || strings.Contains(lowJoined, "--output json")) {
+			add("credential.kubernetes_named_secret_content_read", "Kubernetes secret content extraction via kubectl", "HIGH", true)
 		}
 
 	case "printf", "echo":

@@ -1082,6 +1082,9 @@ func v2CopyArgvPreservesLinkOrTree(argv []string) bool {
 }
 
 func v2CopyMayPreserveLinkOrTree(cmd string) bool {
+	if !v2ContainsFoldASCII(cmd, "cp") {
+		return false
+	}
 	facts := actionfacts.Analyze(actionfacts.Input{
 		Tool: "shell", Command: cmd, DialectHint: actionfacts.DialectPOSIX,
 	})
