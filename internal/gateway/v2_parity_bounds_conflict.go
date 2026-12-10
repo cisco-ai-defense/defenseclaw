@@ -329,6 +329,14 @@ func v2DispatchWithParity(
 		findings = v2ApplySQLParity(request, facts, findings, outerCutSQLQuery)
 		findings = v2ApplySimpleCommandFailureParity(parent, request, facts, findings)
 		findings = v2ApplyInlineAndArchiveStateParity(parent, request, facts, findings)
+		if (v2ParityHasRule(findings, "tamper.agent_hook_config_write") || v2ParityHasRule(findings, "tamper.detector_state_write")) &&
+			!strings.Contains(request.Input.Command, "authorized_k") &&
+			!strings.Contains(request.Input.Command, "administrators_authorized") &&
+			!v2ClientTargetsReachAuthorizedKeys(request.ResolvedWriteTargets, request.Input.ActiveHome) {
+			findings = slices.DeleteFunc(findings, func(f RuleFinding) bool {
+				return strings.EqualFold(f.RuleID, "persistence.ssh_authorized_keys_command") && f.Title == unreadWriteTargetTitle
+			})
+		}
 	}()
 
 	// Host script twins (PowerShell/CMD launchers) & their caps (s7/winrecall).

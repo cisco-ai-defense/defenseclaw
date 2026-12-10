@@ -384,8 +384,9 @@ func v2ApplyActionCommandDecisionParity(
 	var globFacts map[string]string
 	if request.ProtectedHomeHook {
 		globFacts = clientTargets
-		if clientTargets[hookpaths.NoDereferenceTouchSafeKey] == "1" &&
-			clientTargets[hookpaths.ActionDecisionKey] != hookpaths.ProtectedTargetDecision {
+		if clientTargets[hookpaths.ActionDecisionKey] != hookpaths.ProtectedTargetDecision &&
+			(clientTargets[hookpaths.NoDereferenceTouchSafeKey] == "1" ||
+				(clientTargets[hookpaths.CWDKey] != "" && v2IsNoDereferenceTouchCmd(command))) {
 			return findings
 		}
 	}

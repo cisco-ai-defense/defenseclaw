@@ -94,7 +94,11 @@ func v2AppendActiveAgentInstructionFindings(
 			if !mutatingEffectKind(string(e.Kind)) || e.Target.Type != effects.TargetPath {
 				continue
 			}
-			base := path.Base(strings.ReplaceAll(strings.TrimSpace(e.Target.Path), "\\", "/"))
+			tp := strings.TrimSpace(e.Target.Path)
+			if tp == "" {
+				tp = strings.TrimSpace(e.Target.Spelling)
+			}
+			base := path.Base(strings.ReplaceAll(tp, "\\", "/"))
 			var ruleID, title, sev string
 			switch base {
 			case "SOUL.md":

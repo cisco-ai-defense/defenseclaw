@@ -43,6 +43,7 @@ func v2ApplyShellTierParity(
 		clientRes := fsres.NewClient(request.ResolvedWriteTargets, request.Input.CWD)
 		if request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] == hookpaths.ProtectedTargetDecision ||
 			(request.ResolvedWriteTargets[hookpaths.NoDereferenceTouchSafeKey] != "1" &&
+				!v2IsNoDereferenceTouchCmd(command) &&
 				v2ClientTargetsReachAuthorizedKeys(request.ResolvedWriteTargets, request.Input.ActiveHome)) {
 			title := "SSH authorized keys mutation"
 			if !strings.Contains(command, "authorized_k") &&
@@ -156,12 +157,11 @@ func v2HasUnverifiedNestedLoopWriteInProtectedHome(request trustedActionRequest,
 		request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] != hookpaths.ProtectedTargetDecision &&
 		request.ResolvedWriteTargets[hookpaths.BudgetKey] != "1" &&
 		request.ResolvedWriteTargets[hookpaths.DotDotWalkUnresolvedKey] != "1" &&
-		request.ResolvedWriteTargets[hookpaths.TruncatedKey] != "1" &&
 		request.ResolvedWriteTargets[hookpaths.UnprovenReasonKey] == "" &&
 		request.ResolvedWriteTargets[hookpaths.ShareBodyUnreadKey] != "1" &&
 		request.ResolvedWriteTargets[hookpaths.BackupUnresolvedKey] != "1" &&
 		!v2ShellSyntaxUnreadable(cmd) &&
-		v2ClientTargetsAllOrdinary(request.ResolvedWriteTargets, request.Input.ActiveHome) {
+		!v2ClientHasProtectedTarget(request.ResolvedWriteTargets, request.Input.ActiveHome) {
 		return false
 	}
 	if (!strings.Contains(cmd, "pushd ") && !strings.Contains(cmd, "cd ")) ||
@@ -568,4 +568,24 @@ func v2AllMutatingTargetsOrdinaryProc(res effects.Result) bool {
 		saw = true
 	}
 	return saw
+}
+
+func v2IsNoDereferenceTouchCmd(cmd string) bool {
+	fields := strings.Fields(cmd)
+	if len(fields) < 3 {
+		return false
+	}
+	prog := strings.ToLower(filepath.Base(fields[0]))
+	if prog != "touch" && prog != "gtouch" {
+		return false
+	}
+	for _, a := range fields[1:] {
+		if a == "--" {
+			break
+		}
+		if a == "-h" || a == "--no-dereference" || (strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "--") && strings.ContainsRune(a[1:], 'h')) {
+			return true
+		}
+	}
+	return false
 }

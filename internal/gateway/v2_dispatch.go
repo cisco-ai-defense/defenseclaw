@@ -228,6 +228,15 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 	}
 	res := EvaluateV2Standalone(v2Req)
 	findings = cloneRuleFindings(res.Findings)
+	if request.ProtectedHomeHook &&
+		v2IsNoDereferenceTouchCmd(v2Req.Command) &&
+		request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] != hookpaths.ProtectedTargetDecision &&
+		!strings.Contains(v2Req.Command, "authorized_k") {
+		findings = slices.DeleteFunc(findings, func(f RuleFinding) bool {
+			return strings.EqualFold(f.RuleID, "persistence.ssh_authorized_keys_command") ||
+				strings.HasPrefix(f.RuleID, "effect.protected_target_")
+		})
+	}
 	// When v2 flags an agent hook-config target, defer to the live semantic
 	// agentHookConfigFindings guard (which parses JSON/TOML/YAML/patches to allow
 	// benign edits that preserve DefenseClaw hooks, e.g. changing model in Codex).
@@ -269,9 +278,21 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 	}
 	// Managed ProtectedHomeHook without hook-client write-target evidence:
 	// a mutating path effect cannot be verified against user-home symlinks, so fail closed.
-	managedUnknownAK := !allForeign && (request.ProtectedHomeHook || request.ManagedInstall) &&
+	clientProvedSafe := request.ResolvedWriteTargets != nil &&
+		request.ResolvedWriteTargets[hookpaths.CWDKey] != "" &&
+		request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] != hookpaths.ProtectedTargetDecision &&
+		request.ResolvedWriteTargets[hookpaths.BudgetKey] != "1" &&
+		request.ResolvedWriteTargets[hookpaths.DotDotWalkUnresolvedKey] != "1" &&
+		request.ResolvedWriteTargets[hookpaths.UnprovenReasonKey] == "" &&
+		request.ResolvedWriteTargets[hookpaths.ShareBodyUnreadKey] != "1" &&
+		request.ResolvedWriteTargets[hookpaths.BackupUnresolvedKey] != "1" &&
+		!v2ShellSyntaxUnreadable(v2Req.Command) &&
+		(!strings.ContainsAny(v2Req.Command, "*?[") || v2HasGlobFactKeys(request.ResolvedWriteTargets)) &&
+		(!v2ClientHasProtectedTarget(request.ResolvedWriteTargets, request.Input.ActiveHome) || v2IsNoDereferenceTouchCmd(v2Req.Command))
+	managedUnknownAK := !allForeign && !clientProvedSafe && (request.ProtectedHomeHook || request.ManagedInstall) &&
 		res.Shadow.Tier == string(effectTierUnknown) &&
 		v2ResultHasLocalMutatingPathEffect(res.ExtractResult) &&
+		!(v2IsNoDereferenceTouchCmd(v2Req.Command) && request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] != hookpaths.ProtectedTargetDecision) &&
 		!v2ClientTargetsAllOrdinary(request.ResolvedWriteTargets, request.Input.ActiveHome) &&
 		(effectSetContains(res.Shadow.Sets, effectrules.SetSSHAuthorizedKeys) ||
 			strings.Contains(v2Req.Command, "authorized_keys") || strings.Contains(string(v2Req.Args), "authorized_keys"))
@@ -299,8 +320,7 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 	if (v2ParityHasRule(findings, "tamper.agent_hook_config_write") || v2ParityHasRule(findings, "tamper.detector_state_write")) &&
 		!strings.Contains(v2Req.Command, "authorized_k") &&
 		!strings.Contains(v2Req.Command, "administrators_authorized") &&
-		!v2ClientHasProtectedTarget(request.ResolvedWriteTargets, request.Input.ActiveHome) &&
-		request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] != hookpaths.ProtectedTargetDecision {
+		!v2ClientTargetsReachAuthorizedKeys(request.ResolvedWriteTargets, request.Input.ActiveHome) {
 		findings = slices.DeleteFunc(findings, func(f RuleFinding) bool {
 			return strings.EqualFold(f.RuleID, "persistence.ssh_authorized_keys_command") && f.Title == unreadWriteTargetTitle
 		})
@@ -837,13 +857,12 @@ func v2ProtectedHomeHasUnverifiedWrite(request trustedActionRequest, res effects
 		}
 		if cmd, ok := trustedBashCommandInput(request.Input); ok && strings.TrimSpace(cmd) != "" &&
 			(request.Input.DialectHint == actionfacts.DialectPOSIX || request.Input.DialectHint == "") {
-			if request.ResolvedWriteTargets[hookpaths.TruncatedKey] != "1" &&
-				request.ResolvedWriteTargets[hookpaths.UnprovenReasonKey] == "" &&
+			if request.ResolvedWriteTargets[hookpaths.UnprovenReasonKey] == "" &&
 				request.ResolvedWriteTargets[hookpaths.ShareBodyUnreadKey] != "1" &&
 				request.ResolvedWriteTargets[hookpaths.BackupUnresolvedKey] != "1" &&
 				!v2ShellSyntaxUnreadable(cmd) &&
 				(!strings.ContainsAny(cmd, "*?[") || v2HasGlobFactKeys(request.ResolvedWriteTargets)) &&
-				v2ClientTargetsAllOrdinary(request.ResolvedWriteTargets, request.Input.ActiveHome) {
+				(!v2ClientHasProtectedTarget(request.ResolvedWriteTargets, request.Input.ActiveHome) || v2IsNoDereferenceTouchCmd(cmd)) {
 				return false
 			}
 			clientCWD := request.Input.CWD
@@ -874,7 +893,7 @@ func v2ProtectedHomeHasUnverifiedWrite(request trustedActionRequest, res effects
 				request.ResolvedWriteTargets["\x00budget"] != "1" &&
 				request.ResolvedWriteTargets["\x00dotdot-walk-unresolved"] != "1" {
 				prog := strings.ToLower(e.Origin.Program)
-				if (e.Kind == effects.KindWrite && (prog == "tar" || prog == "7z" || prog == "7za" || prog == "7zz") && e.TargetState != effects.TargetStateKnown) ||
+				if (e.Kind == effects.KindWrite && (prog == "tar" || prog == "7z" || prog == "7za" || prog == "7zz") && request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] != hookpaths.ProtectedTargetDecision && !v2ClientTargetsReachAuthorizedKeys(request.ResolvedWriteTargets, request.Input.ActiveHome)) ||
 					(e.Kind == effects.KindWrite && prog == "mkdir") ||
 					(e.Kind == effects.KindLink && prog == "ln") ||
 					(e.Kind == effects.KindDelete && prog == "mv") {

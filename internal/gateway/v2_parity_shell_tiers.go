@@ -155,7 +155,8 @@ func v2MutationReasonsAccounted(f *semanticpb.EffectFact) bool {
 // higher YAML catalog severity.
 func v2KeepProofSeverity(f RuleFinding) bool {
 	if f.Proof.Kind == decide.KindRead {
-		if f.Proof.Target == decide.TargetCredential && f.Proof.Set == decide.SetSSHPrivateKey {
+		if f.Proof.Target == decide.TargetCredential && f.Proof.Set == decide.SetSSHPrivateKey &&
+			(f.Proof.Flow != decide.FlowNone || f.Proof.Source != effectProofSource) {
 			return false
 		}
 		if f.Proof.Target == decide.TargetCredential || f.Proof.Target == decide.TargetOtherHomeCredential {

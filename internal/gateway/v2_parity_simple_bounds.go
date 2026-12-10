@@ -158,12 +158,13 @@ func v2ApplySimpleCommandFailureParity(
 			case actionfacts.EvaluationFailureInternal:
 				findings = withSimpleCommandFindings(findings, trustedActionParseFailureFindings(request.EnforcementCapable))
 			case actionfacts.EvaluationFailureUnresolvedBody:
-				ub := unreadPartFindings(v2UnresolvedBodyTitle, request.EnforcementCapable)
+				ub := unreadPartAlert(unreadPartFindings(v2UnresolvedBodyTitle, request.EnforcementCapable), request.EnforcementCapable)
 				for i := range ub {
-					ub[i].Severity = "MEDIUM"
 					ub[i].disposition = findingDispositionAdvisory
-					ub[i].proof = findingProof{}
 					ub[i].Proof = decide.Proof{}.Advise()
+				}
+				if wholeCommandKnown && (strings.Contains(wholeCommand, "grep") || strings.Contains(wholeCommand, "rg")) {
+					findings = v2DropUncertainEffectFindings(findings)
 				}
 				findings = withSimpleCommandFindings(findings, ub)
 			case actionfacts.EvaluationFailureUnknownStdinConsumer:
@@ -272,8 +273,18 @@ func v2ApplySimpleCommandFailureParity(
 						request.ResolvedWriteTargets[hookpaths.BudgetKey] != "1" &&
 						request.ResolvedWriteTargets[hookpaths.DotDotWalkUnresolvedKey] != "1")
 				if clientOK {
-					wholeWriteSafe = memo.ActionCommandDecisionWithDialectAndGlobFacts(wholeCommand,
-						checkCWD, request.Input.ActiveHome, request.Input.DialectHint, globFacts) == ""
+					if request.ProtectedHomeHook &&
+						request.ResolvedWriteTargets[hookpaths.UnprovenReasonKey] == "" &&
+						request.ResolvedWriteTargets[hookpaths.ShareBodyUnreadKey] != "1" &&
+						request.ResolvedWriteTargets[hookpaths.BackupUnresolvedKey] != "1" &&
+						!v2ShellSyntaxUnreadable(wholeCommand) &&
+						(!strings.ContainsAny(wholeCommand, "*?[") || v2HasGlobFactKeys(request.ResolvedWriteTargets)) &&
+						!v2ClientHasProtectedTarget(request.ResolvedWriteTargets, request.Input.ActiveHome) {
+						wholeWriteSafe = true
+					} else {
+						wholeWriteSafe = memo.ActionCommandDecisionWithDialectAndGlobFacts(wholeCommand,
+							checkCWD, request.Input.ActiveHome, request.Input.DialectHint, globFacts) == ""
+					}
 				}
 				if !wholeWriteSafe && !request.ProtectedHomeHook &&
 					(request.Connector == "claudecode" || request.Connector == "codex") &&
