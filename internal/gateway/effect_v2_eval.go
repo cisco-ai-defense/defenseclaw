@@ -428,6 +428,8 @@ func v2ClassifyEffects(result effects.Result, facts []*semanticpb.EffectFact, ca
 		switch {
 		case mutating:
 			relevant = true
+		case kind == string(effects.KindLink) && effectFactIsLinkTarget(result, f) && effectLinkAliasUsed(result, int(f.GetIndex())-1):
+			relevant = true
 		case knownRead:
 			// A known-role read (e.g. cp ~/.defenseclaw/conf*.yaml, shasum hooks/*.sh,
 			// ls -l ~/.zshrc) is only security-relevant when reading credentials.

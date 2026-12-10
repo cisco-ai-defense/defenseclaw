@@ -413,6 +413,8 @@ func evalExtendedPipelineRules(pl parsedPipeline, rawCmd string, add func(string
 				la := strings.ToLower(a)
 				if strings.Contains(la, ".aws/credentials") || (strings.Contains(la, ".ssh/id_") && !strings.HasSuffix(la, ".pub")) {
 					hasCredCat = true
+				} else if _, ok := MatchCredentialFileShape(a); ok {
+					hasCredCat = true
 				}
 			}
 		}
