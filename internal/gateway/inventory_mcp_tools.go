@@ -12,8 +12,10 @@ import (
 	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/audit"
+	"github.com/defenseclaw/defenseclaw/internal/avcagentid"
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/managed"
+	"github.com/defenseclaw/defenseclaw/internal/useridentity"
 )
 
 const (
@@ -55,13 +57,17 @@ type mcpObservedToolStore interface {
 // so they survive a restart. It never retains arguments, descriptions, schemas,
 // results, or the scanner's target URL.
 type mcpToolInventory struct {
-	reconcileMu                 sync.Mutex
-	mu                          sync.Mutex
-	metric                      func(context.Context, string, string, string)
-	store                       mcpObservedToolStore
-	advertised                  map[string][]mcpToolObservation
-	advertisedListedAt          map[string]time.Time
-	observed                    map[string]map[string]time.Time
+	reconcileMu        sync.Mutex
+	mu                 sync.Mutex
+	metric             func(context.Context, string, string, string)
+	store              mcpObservedToolStore
+	advertised         map[string][]mcpToolObservation
+	advertisedListedAt map[string]time.Time
+	observed           map[string]map[string]time.Time
+	// observedAvcAgentIDs holds, per observation key, the AI Defense 2.0
+	// AVC agent IDs the calls resolved to (in memory only; empty off that
+	// gate).
+	observedAvcAgentIDs         map[string]map[string]struct{}
 	observedOwners              map[string]llmEventUser
 	partial                     map[string]bool
 	advertisedVersion           map[string]uint64
@@ -83,7 +89,88 @@ type mcpToolInventory struct {
 	// partial (rel-1-0-10:GAP-1857).
 	parentSince        map[string]time.Time
 	listingSourceSince time.Time
-	now                func() time.Time
+	// sharedParents holds, per alias, the configured servers that share one
+	// alias and one definition (sharedMCPToolParents); the alias's parent is
+	// then the group's canonical server.
+	sharedParents map[string]sharedMCPToolParent
+	now           func() time.Time
+}
+
+// sharedMCPToolParent is a group of configured servers, of different users,
+// that one listing describes.
+type sharedMCPToolParent struct {
+	canonical string
+	members   map[string]struct{}
+}
+
+func (g sharedMCPToolParent) has(id string) bool {
+	_, ok := g.members[id]
+	return ok
+}
+
+// sharedMCPToolParents finds, under the AI Defense 2.0 contracts, the
+// aliases whose configured servers collide only because several users of
+// one device configured the same server: every server of the alias is
+// owned by a different user and all have the same definition (transport,
+// command and argument fingerprints, URL). The watcher's admission scan
+// lists a server per connector and alias, so such a listing describes each
+// user's server alike, and is no reason to withhold it from all of them.
+// Any other collision (one user listing an alias twice, or two definitions)
+// stays withheld. Every other deployment, Secure Client with AI Defense 1.0
+// included, keeps withholding every colliding alias.
+func sharedMCPToolParents(servers []endpointInventoryComponent, counts map[string]int) map[string]sharedMCPToolParent {
+	if !avcAgentActive() {
+		return nil
+	}
+	type candidate struct {
+		definition string
+		users      map[string]struct{}
+		group      sharedMCPToolParent
+		broken     bool
+	}
+	candidates := make(map[string]*candidate)
+	for _, server := range servers {
+		key := mcpToolServerKey(server.agentConnector, server.itemName)
+		if counts[key] < 2 {
+			continue
+		}
+		c := candidates[key]
+		if c == nil {
+			c = &candidate{users: map[string]struct{}{}, group: sharedMCPToolParent{members: map[string]struct{}{}}}
+			candidates[key] = c
+		}
+		definition := mcpToolServerDefinition(server)
+		_, sameUser := c.users[server.userID]
+		if c.broken || definition == "" || server.userID == "" || sameUser ||
+			(c.definition != "" && c.definition != definition) {
+			c.broken = true
+			continue
+		}
+		c.definition = definition
+		c.users[server.userID] = struct{}{}
+		c.group.members[server.id] = struct{}{}
+		if c.group.canonical == "" || server.id < c.group.canonical {
+			c.group.canonical = server.id
+		}
+	}
+	shared := make(map[string]sharedMCPToolParent)
+	for key, c := range candidates {
+		if !c.broken && len(c.group.members) == counts[key] {
+			shared[key] = c.group
+		}
+	}
+	return shared
+}
+
+// mcpToolServerDefinition is what makes two configured servers one server
+// to a listing, or "" when the row says too little to tell.
+func mcpToolServerDefinition(server endpointInventoryComponent) string {
+	if server.mcpCommandFingerprint == "" && server.mcpServerURL == "" {
+		return ""
+	}
+	return strings.Join([]string{
+		server.mcpTransport, server.mcpCommandFingerprint, server.mcpArgumentsFingerprint, server.mcpServerURL,
+	}, "\x00")
 }
 
 // mcpToolFirstListingWindow is how long a current parent with no listing
@@ -155,9 +242,13 @@ func (m *mcpToolInventory) refreshCompleteParents(servers []endpointInventoryCom
 		counts[key]++
 		next[key] = server.id
 	}
+	shared := sharedMCPToolParents(servers, counts)
 	for key, count := range counts {
 		if count != 1 {
 			delete(next, key)
+			if group, ok := shared[key]; ok {
+				next[key] = group.canonical
+			}
 		}
 	}
 	m.mu.Lock()
@@ -165,6 +256,7 @@ func (m *mcpToolInventory) refreshCompleteParents(servers []endpointInventoryCom
 	if m.blockedAdvertised == nil {
 		m.blockedAdvertised = make(map[string]bool)
 	}
+	m.sharedParents = shared
 	// Advertised tools/list data remains tied to a configured server. An
 	// incomplete read may retain that last-known parent, but a visible collision
 	// prevents a new listing from being attributed to either server.
@@ -175,6 +267,9 @@ func (m *mcpToolInventory) refreshCompleteParents(servers []endpointInventoryCom
 		}
 	}
 	for key, count := range counts {
+		if _, ok := shared[key]; ok {
+			continue
+		}
 		if count != 1 {
 			m.blockedAdvertised[key] = true
 			// Retain the last complete identity and evidence while refusing new
@@ -261,7 +356,7 @@ func (m *mcpToolInventory) refreshCompleteParents(servers []endpointInventoryCom
 		if _, incomplete := incompleteConnectors[connector]; incomplete {
 			continue
 		}
-		if counts[key] > 1 {
+		if _, ok := shared[key]; counts[key] > 1 && !ok {
 			continue
 		}
 		current := m.parents[key]
@@ -332,21 +427,14 @@ func (a *APIServer) recordObservedMCPTool(ctx context.Context, req agentHookRequ
 	if a == nil || ctx == nil {
 		return
 	}
-	projection, ok := ctx.Value(trustedToolResourceContextKey{}).(trustedToolResourceProjection)
-	if !ok || projection.connector != canonicalConnectorRulePackKey(req.ConnectorName) || projection.nativeTool != req.ToolName {
-		return
-	}
-	server, tool, valid := exactMCPToolResource(req.ToolName, payloadString(req.Payload, "mcp_server_name"))
+	connectorName, server, tool, valid := observedMCPToolResource(ctx, req)
 	if valid {
-		user := resolveHookUser(ctx, req.Payload)
-		if user.IDKind == "" {
-			// Payload-only identity is not sufficient for a multi-user inventory
-			// join. The connector and runtime server remain useful without it,
-			// but must not be attributed to a claimed account.
-			user = llmEventUser{}
+		user := observedMCPToolOwner(ctx, req.Payload)
+		if result, ok := avcAgentForRequest(ctx); ok && result.Resolution == avcagentid.Resolved {
+			a.mcpTools.noteObservedAvcAgentID(connectorName, server, user, result.ID)
 		}
 		if a.mcpTools.store != nil {
-			pending, recorded, queued, collectionOverflow := a.mcpTools.recordObservedAndBeginWrite(projection.connector, server, tool, at, user)
+			pending, recorded, queued, collectionOverflow := a.mcpTools.recordObservedAndBeginWrite(connectorName, server, tool, at, user)
 			if collectionOverflow {
 				err := a.mcpTools.store.UpsertMCPObservedToolIf(ctx, audit.MCPObservedTool{
 					ObservationGroupID: pending.groupID,
@@ -394,10 +482,83 @@ func (a *APIServer) recordObservedMCPTool(ctx context.Context, req agentHookRequ
 			if report == nil || !report.Deferred() {
 				a.mcpTools.settleObservedWrite(pending, err, attempted.Load())
 			}
-		} else if _, recorded := a.mcpTools.recordObserved(projection.connector, server, tool, at, user); !recorded {
+		} else if _, recorded := a.mcpTools.recordObserved(connectorName, server, tool, at, user); !recorded {
 			a.mcpTools.recordMetric(ctx, "observe", "partial", "incomplete")
 		}
 	}
+}
+
+// observedMCPToolResource names the connector, MCP server and tool of an
+// authenticated hook's MCP tool call. A call whose tool name names its
+// server (mcp__<server>__<tool>) needs the trusted projection the hook
+// boundary attached for the exact native tool name.
+//
+// Cursor's beforeMCPExecution names no server: it carries the URL or
+// command of the server it calls, which the gateway reduces to the
+// endpoint-sha256 / command-sha256 name cursorMCPProbeFromPayload derives.
+// That name is not an exact tool resource component (it holds a colon), so
+// under the AI Defense 2.0 contracts a Cursor call is recorded with that
+// derived name instead, recomputed here from the payload's URL or command
+// rather than read from any server name the payload carries; the configured
+// Cursor server carries the same name as its runtime fingerprint
+// (cursorMCPRuntimeFingerprint). Every other deployment records no such
+// call.
+func observedMCPToolResource(ctx context.Context, req agentHookRequest) (connectorName, server, tool string, ok bool) {
+	connectorName = canonicalConnectorRulePackKey(req.ConnectorName)
+	if projection, found := ctx.Value(trustedToolResourceContextKey{}).(trustedToolResourceProjection); found {
+		if projection.connector != connectorName || projection.nativeTool != req.ToolName {
+			return "", "", "", false
+		}
+		server, tool, ok = exactMCPToolResource(req.ToolName, payloadString(req.Payload, "mcp_server_name"))
+		return projection.connector, server, tool, ok
+	}
+	if !avcAgentActive() || connectorName != "cursor" || authenticatedHookConnector(ctx) != connectorName ||
+		canonicalEvent(req.HookEventName) != "beforemcpexecution" {
+		return "", "", "", false
+	}
+	probe := cursorMCPProbeFromPayload(req.Payload, req.ToolName)
+	if !probe.Matched || !cursorMCPProbeServerName(probe.ServerName) || !exactToolResourceComponent(probe.ToolName) {
+		return "", "", "", false
+	}
+	return connectorName, probe.ServerName, probe.ToolName, true
+}
+
+// cursorMCPProbeServerName reports the exact form cursorMCPProbeFromPayload
+// gives a server: its kind, "-sha256:" and 64 lowercase hex digits.
+func cursorMCPProbeServerName(name string) bool {
+	kind, digest, found := strings.Cut(name, "-sha256:")
+	if !found || len(digest) != 64 {
+		return false
+	}
+	switch kind {
+	case "endpoint", "command", "endpoint-command":
+	default:
+		return false
+	}
+	for index := 0; index < len(digest); index++ {
+		if c := digest[index]; (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+// observedMCPToolOwner is the account an observed MCP tool call is recorded
+// for. Under the AI Defense 2.0 contracts the account the kernel named as
+// the hook's caller wins over the hook's own header, which may name another
+// one. Otherwise the hook header's account; a payload-only
+// identity is not sufficient for a multi-user inventory join, so the
+// connector and runtime server are kept without it rather than attributed
+// to a claimed account.
+func observedMCPToolOwner(ctx context.Context, payload map[string]interface{}) llmEventUser {
+	if user, ok := secureClientUserFromContext(ctx); ok && avcAgentActive() && user.Assurance == useridentity.AssuranceVerified {
+		return llmEventUser{ID: user.ID, IDKind: user.IDKind, Name: user.Name}
+	}
+	user := resolveHookUser(ctx, payload)
+	if user.IDKind == "" {
+		return llmEventUser{}
+	}
+	return user
 }
 
 func (m *mcpToolInventory) beginObservedWrite(connector, server, tool string, at time.Time, owners ...llmEventUser) (pendingMCPObservedTool, bool) {
@@ -786,6 +947,30 @@ func (m *mcpToolInventory) recordObservedAndBeginWrite(connector, server, rawNam
 	return pending, recorded, true, false
 }
 
+// maxObservedAvcAgentIDs bounds the AVC agent IDs kept per observation key.
+const maxObservedAvcAgentIDs = 16
+
+// noteObservedAvcAgentID records the install an observed call resolved to.
+func (m *mcpToolInventory) noteObservedAvcAgentID(connector, server string, user llmEventUser, id string) {
+	if m == nil || connector == "" || server == "" || !avcagentid.ValidID(id) {
+		return
+	}
+	key := mcpObservedToolKey(connector, user.ID, server)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.observedAvcAgentIDs == nil {
+		m.observedAvcAgentIDs = make(map[string]map[string]struct{})
+	}
+	ids := m.observedAvcAgentIDs[key]
+	if ids == nil {
+		ids = make(map[string]struct{})
+		m.observedAvcAgentIDs[key] = ids
+	}
+	if len(ids) < maxObservedAvcAgentIDs {
+		ids[id] = struct{}{}
+	}
+}
+
 func firstObservedOwner(owners []llmEventUser) llmEventUser {
 	if len(owners) == 0 {
 		return llmEventUser{}
@@ -989,11 +1174,12 @@ func (m *mcpToolInventory) advertisedComponents(servers []endpointInventoryCompo
 			continue
 		}
 		key := mcpToolServerKey(server.agentConnector, server.itemName)
-		if counts[key] != 1 {
+		group, sharedKey := m.sharedParents[key]
+		if counts[key] != 1 && (!sharedKey || !group.has(server.id)) {
 			partial = true
 			continue
 		}
-		if m.parents[key] != server.id {
+		if parent := m.parents[key]; parent != server.id && (!sharedKey || parent != group.canonical || !group.has(server.id)) {
 			if len(m.advertised[key]) > 0 || m.partial[key] {
 				partial = true
 			}
@@ -1064,6 +1250,11 @@ func (m *mcpToolInventory) observedComponents() ([]endpointInventoryComponent, b
 			names = append(names, name)
 		}
 		sort.Strings(names)
+		var avcAgentIDList []string
+		for id := range m.observedAvcAgentIDs[key] {
+			avcAgentIDList = append(avcAgentIDList, id)
+		}
+		sort.Strings(avcAgentIDList)
 		for _, name := range names {
 			if len(rows) >= maxMCPToolCollection {
 				partial = true
@@ -1076,8 +1267,51 @@ func (m *mcpToolInventory) observedComponents() ([]endpointInventoryComponent, b
 				mcpRuntimeServerName: serverName, mcpToolSource: "observed",
 				mcpToolObservedAt: m.observed[key][name].UTC().Format(time.RFC3339Nano),
 				userID:            owner.ID, userIDKind: owner.IDKind, userName: owner.Name,
+				avcAgentIDs: avcAgentIDList,
 			})
 		}
 	}
 	return rows, partial
+}
+
+// bindObservedMCPToolParents names, under the AI Defense 2.0 contracts, the
+// configured server each observed tool row belongs to: among the servers of
+// the row's connector and user, the only one whose runtime server name, or
+// for Cursor whose runtime fingerprint, is the server name the call
+// carried. A row that matches no server or several keeps no parent; AI
+// Defense can still join it by runtime server name. Every other deployment
+// keeps parentless observed rows.
+func bindObservedMCPToolParents(rows, servers []endpointInventoryComponent) []endpointInventoryComponent {
+	if !avcAgentActive() || len(rows) == 0 || len(servers) == 0 {
+		return rows
+	}
+	type ownerKey struct{ connector, user string }
+	byOwner := make(map[ownerKey][]endpointInventoryComponent)
+	for _, server := range servers {
+		if server.componentType != "mcp_server" || server.id == "" {
+			continue
+		}
+		key := ownerKey{canonicalConnectorRulePackKey(server.agentConnector), server.userID}
+		byOwner[key] = append(byOwner[key], server)
+	}
+	out := make([]endpointInventoryComponent, len(rows))
+	copy(out, rows)
+	for index, row := range out {
+		if row.mcpToolSource != "observed" || row.mcpToolParentID != "" || row.mcpRuntimeServerName == "" {
+			continue
+		}
+		found := ""
+		for _, server := range byOwner[ownerKey{canonicalConnectorRulePackKey(row.agentConnector), row.userID}] {
+			if server.mcpRuntimeServerName != row.mcpRuntimeServerName && server.mcpRuntimeFingerprint != row.mcpRuntimeServerName {
+				continue
+			}
+			if found != "" && found != server.id {
+				found = ""
+				break
+			}
+			found = server.id
+		}
+		out[index].mcpToolParentID = found
+	}
+	return out
 }

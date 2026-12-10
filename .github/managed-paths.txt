@@ -33,6 +33,11 @@ internal/posixacl/
 internal/build-repro/
 internal/observability/destinations/managedaid/
 internal/gateway/agent_hook_pending.go
+# AI Defense 2.0 AVC agent IDs (Secure Client only).
+internal/avcagentid/
+internal/gateway/avc_agent_id.go
+internal/gateway/inventory_avc_agent_ids.go
+internal/inventory/ai_agent_install_list.go
 internal/audit/hook_delivery_journal.go
 cmd/defenseclaw-enterprise-setup/
 cmd/defenseclaw-cmid-broker/
@@ -124,6 +129,10 @@ internal/gateway/sandbox_daemon_runtime.go
 internal/gateway/sandbox_authority_routes.go
 internal/gateway/sandbox_availability.go
 internal/gateway/inventory_events.go
+internal/gateway/inventory_mcp_tools.go
+internal/gateway/cisco_inspect_defense_claw_user.go
+internal/config/env_config.go
+internal/hookcli/hook.go
 internal/gateway/connector/hookexec/
 internal/gateway/connector/user_state_ownership.go
 internal/gateway/connector/user_state_purge.go

@@ -3237,6 +3237,114 @@ attributes:
       pattern: '^sha256:[0-9a-f]{64}$'
     notes: Validated digest only; the raw binary path is never accepted or retained
   introduced_in: telemetry-registry-v1
+- id: defenseclaw.agent.avc.agent_ids
+  type: string[]
+  brief: AVC agent IDs of the agent installations a discovered component belongs to
+  examples:
+  - ['urn:cisco:avc:v1:cmid:c7a1e4f2-3b9d-4e8a-bf15-6d2c0a9e7b34:agent_class_id:cursor:install_location:%2FApplications%2FCursor.app']
+  stability: stable
+  owner: defenseclaw
+  field_class: identifier
+  sensitivity: internal
+  cardinality: high
+  normalization:
+    id: bounded-v1
+    overrides: {max_utf8_bytes: 16400, max_item_utf8_bytes: 1024, max_items: 16}
+    notes: Sorted AVC agent IDs (defenseclaw.agent.avc.agent_id) of every discovered install of the component's connector on the device, or, for an observed MCP tool call, the install the call resolved to. A user-scoped component belongs to every install of its connector because neither discovery nor the visibility agent can prove which binary reads a user's configuration. Set only under the AI Defense 2.0 contracts
+  introduced_in: telemetry-registry-v4
+- id: defenseclaw.agent.install.location
+  type: string
+  brief: Literal filesystem path of one discovered agent installation
+  examples: [/opt/homebrew/bin/claude, /Applications/Cursor.app]
+  stability: stable
+  owner: defenseclaw
+  field_class: metadata
+  sensitivity: internal
+  cardinality: high
+  normalization:
+    id: bounded-v1
+    overrides:
+      max_utf8_bytes: 1024
+    notes: The install location the AVC agent ID encodes, never resolved through links or case-folded; a user-scoped install's path names the user's home. Set only under the AI Defense 2.0 contracts
+  introduced_in: telemetry-registry-v4
+- id: defenseclaw.agent.install.display_location
+  type: string
+  brief: Privacy-reduced display form of one discovered agent installation's location
+  examples: ['~/.local/share/claude', /opt/homebrew/bin/claude]
+  stability: stable
+  owner: defenseclaw
+  field_class: metadata
+  sensitivity: internal
+  cardinality: high
+  normalization:
+    id: bounded-v1
+    overrides:
+      max_utf8_bytes: 1024
+    notes: Home-relative ("~/...") under a scanned home, else the absolute path; for display only, never a key. Set only under the AI Defense 2.0 contracts
+  introduced_in: telemetry-registry-v4
+- id: defenseclaw.agent.install.type
+  type: string
+  brief: Form factor of one discovered agent installation
+  examples: [cli]
+  stability: stable
+  owner: defenseclaw
+  field_class: metadata
+  sensitivity: safe
+  cardinality: low
+  normalization:
+    id: enum-v1
+    overrides:
+      enum:
+      - cli
+      - app
+      - ide_extension
+    notes: The visibility agent's agent_type of the install. Distinct from defenseclaw.agent.type, the connector-reported runtime type. Set only under the AI Defense 2.0 contracts
+  introduced_in: telemetry-registry-v4
+- id: defenseclaw.agent.install.first_seen
+  type: string
+  brief: RFC3339 time this endpoint first discovered one agent installation
+  examples: ['2026-11-11T09:30:00Z']
+  stability: stable
+  owner: defenseclaw
+  field_class: metadata
+  sensitivity: safe
+  cardinality: high
+  normalization:
+    id: bounded-v1
+    overrides: {max_utf8_bytes: 64}
+    notes: UTC RFC3339 kept per AVC agent ID in the gateway's state; optional. Set only under the AI Defense 2.0 contracts
+  introduced_in: telemetry-registry-v4
+- id: defenseclaw.agent.install.users
+  type: string[]
+  brief: Accounts whose discovered components link to one agent installation
+  examples:
+  - ['posix_uid:501', 'windows_sid:S-1-5-21-1-2-3-1001']
+  stability: stable
+  owner: defenseclaw
+  field_class: identifier
+  sensitivity: internal
+  cardinality: high
+  normalization:
+    id: bounded-v1
+    overrides: {max_utf8_bytes: 8400, max_item_utf8_bytes: 280, max_items: 32}
+    notes: Sorted "<id kind>:<id>" entries (defenseclaw.user.id_kind and user.id) of the homes whose user-scoped components belong to the install; attribution, never part of the AVC agent ID. Set only under the AI Defense 2.0 contracts
+  introduced_in: telemetry-registry-v4
+- id: defenseclaw.inventory.mcp.runtime_fingerprint
+  type: string
+  brief: Digest a hook names an MCP server by when its call carries only the server's URL or command
+  examples: [endpoint-sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef]
+  stability: stable
+  owner: defenseclaw
+  field_class: identifier
+  sensitivity: internal
+  cardinality: high
+  normalization:
+    id: identifier-v1
+    overrides:
+      max_utf8_bytes: 88
+      pattern: '^(endpoint|command|endpoint-command)-sha256:[0-9a-f]{64}$'
+    notes: The SHA-256 of the configured server's URL and command line, framed as the gateway frames a Cursor beforeMCPExecution call, so an observed tool call binds to its configured server. Set only under the AI Defense 2.0 contracts
+  introduced_in: telemetry-registry-v4
 - id: defenseclaw.agent.discovery.version
   type: string
   brief: Conservative version label reported by the trusted connector probe
@@ -7927,6 +8035,24 @@ groups:
   - ref: defenseclaw.agent.discovery.probe_status
     requirement_level: recommended
   - ref: defenseclaw.agent.discovery.scanned_at
+    requirement_level: recommended
+  - ref: defenseclaw.agent.avc.agent_id
+    requirement_level: recommended
+  - ref: defenseclaw.agent.avc.agent_ids
+    requirement_level: recommended
+  - ref: defenseclaw.agent.class.id
+    requirement_level: recommended
+  - ref: defenseclaw.agent.install.location
+    requirement_level: recommended
+  - ref: defenseclaw.agent.install.display_location
+    requirement_level: recommended
+  - ref: defenseclaw.agent.install.type
+    requirement_level: recommended
+  - ref: defenseclaw.agent.install.first_seen
+    requirement_level: recommended
+  - ref: defenseclaw.agent.install.users
+    requirement_level: recommended
+  - ref: defenseclaw.inventory.mcp.runtime_fingerprint
     requirement_level: recommended
 - id: body.ide.plugin
   type: body_group

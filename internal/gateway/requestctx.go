@@ -458,7 +458,7 @@ func ScanCorrelationFromContext(ctx context.Context) audit.ScanCorrelation {
 	if !ManagedEnterpriseActive() {
 		caller = auditCallerIdentity(ctx)
 	}
-	return audit.ScanCorrelation{
+	correlation := audit.ScanCorrelation{
 		RunID:           envelope.RunID,
 		RequestID:       firstNonEmpty(RequestIDFromContext(ctx), envelope.RequestID),
 		SessionID:       firstNonEmpty(SessionIDFromContext(ctx), envelope.SessionID),
@@ -472,4 +472,10 @@ func ScanCorrelationFromContext(ctx context.Context) audit.ScanCorrelation {
 		UserIDKind:      caller.IDKind,
 		UserName:        caller.Name,
 	}
+	// The agent install of the request under the AI Defense 2.0 contracts.
+	avc := avcAgentFieldsFor(ctx)
+	correlation.AvcAgentID, _ = avc.ID.Get()
+	correlation.AvcAgentResolution, _ = avc.Resolution.Get()
+	correlation.AgentClassID, _ = avc.ClassID.Get()
+	return correlation
 }

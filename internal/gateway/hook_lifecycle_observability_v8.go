@@ -232,6 +232,7 @@ func buildHookLifecycleV8Record(
 	base.DefenseClawSandboxID, base.DefenseClawSandboxName = hookV8Sandbox(audit.EnvelopeFromContext(ctx))
 	meta.applyAgentIdentityTo(&base)
 	meta.Identity.applyTo(&base)
+	meta.AvcAgent.applyTo(&base)
 
 	switch meta.LifecycleEvent {
 	case observability.TelemetryEventSessionStart:
@@ -368,6 +369,7 @@ func buildHookToolLifecycleV8Record(
 	// and the tool invocation records of the same hook (GAP-0202).
 	base.DefenseClawSandboxID, base.DefenseClawSandboxName = hookV8Sandbox(audit.EnvelopeFromContext(ctx))
 	meta.Identity.applyTo(&base)
+	meta.AvcAgent.applyTo(&base)
 	if meta.LifecycleEvent == observability.TelemetryEventToolEnd {
 		return builder.BuildLogCompatToolEnd(observability.LogCompatToolEndInput(base))
 	}

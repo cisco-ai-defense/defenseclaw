@@ -538,6 +538,12 @@ type AIDiscoveryReport struct {
 	// scan (nil when ai_discovery.ide_inventory is off, on the Secure
 	// Client profile, and in snapshots: read it with IDEInventory()).
 	IDEInventory *IDEInventory `json:"ide_inventory,omitempty"`
+	// AgentInstalls lists the agent installs of a full managed scan when
+	// SetAgentInstallCollection's gate is on; AgentInstallsCollected tells
+	// an empty list from one not collected. Never serialized: the paths can
+	// name a user's home.
+	AgentInstalls          []AgentInstall `json:"-"`
+	AgentInstallsCollected bool           `json:"-"`
 }
 
 // AIDiscoveryReportObserver receives a clone of each completed discovery
@@ -629,7 +635,10 @@ type ContinuousDiscoveryService struct {
 	// It is kept independent from canonical discovery telemetry so the v8
 	// runtime remains the sole owner of signal records.
 	managedInventoryEmitMu sync.RWMutex
-	managedInventoryEmit   func(context.Context)
+	// agentInstallsOn gates AIDiscoveryReport.AgentInstalls
+	// (SetAgentInstallCollection); guarded by managedInventoryEmitMu.
+	agentInstallsOn      func() bool
+	managedInventoryEmit func(context.Context)
 	// skillInventoryEmit publishes the endpoint inventory after each full
 	// scan where managedInventoryEmit is not installed (a gateway outside
 	// managed_enterprise).
@@ -1448,6 +1457,9 @@ func (s *ContinuousDiscoveryService) runScanOnce(ctx context.Context, full bool,
 		stats.Errors++
 	}
 	report := s.classifyAndPersist(scanID, source, start, signals, stats, prev, full)
+	if full && s.agentInstallCollectionOn() {
+		report.AgentInstalls, report.AgentInstallsCollected = s.collectAgentInstalls(), true
+	}
 
 	// The IDE inventory is published on its own (IDEInventory) so the
 	// snapshot every API call clones stays the size it was.
@@ -5605,5 +5617,8 @@ func cloneAIDiscoveryReport(in AIDiscoveryReport) AIDiscoveryReport {
 	if err := json.Unmarshal(raw, &out); err != nil {
 		return in
 	}
+	// The agent installs are never serialized; copy them as they are.
+	out.AgentInstalls = append([]AgentInstall(nil), in.AgentInstalls...)
+	out.AgentInstallsCollected = in.AgentInstallsCollected
 	return out
 }

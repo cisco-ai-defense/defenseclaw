@@ -250,6 +250,9 @@ func scanFindingV8Operation(
 			UserID:                                optionalScanV8Identifier(correlation.UserID),
 			DefenseClawUserIDKind:                 optionalNetworkUserIDKind(correlation.UserIDKind),
 			DefenseClawUserName:                   observability.UserName(correlation.UserName, optionalScanV8Identifier),
+			DefenseClawAgentAvcAgentID:            optionalScanV8AvcAgent(correlation.AvcAgentID),
+			DefenseClawAgentAvcResolution:         optionalScanV8AvcAgent(correlation.AvcAgentResolution),
+			DefenseClawAgentClassID:               optionalScanV8AvcAgent(correlation.AgentClassID),
 		})
 		return verifyRuntimeV8Record(record, buildErr, event, false)
 	}
@@ -378,23 +381,26 @@ func scanSummaryV8Operation(
 			Envelope: envelope, Severity: severity, LogLevel: logLevel, Outcome: outcome,
 			DefenseClawEvaluationID: optionalScanV8Identifier(correlation.EvaluationID),
 			DefenseClawScanID:       scanID, DefenseClawScanScanner: result.Scanner,
-			DefenseClawScanTargetRef:     scanV8ResultTargetRef(result),
-			DefenseClawScanTargetType:    optionalScanV8Text(scanner.NormalizeTargetTypeEnum(result.EffectiveTargetType())),
-			DefenseClawScanDurationMs:    observability.Present(result.Duration.Milliseconds()),
-			DefenseClawScanFindingCount:  observability.Present(int64(len(result.Findings))),
-			DefenseClawScanCriticalCount: observability.Present(counts[scanner.SeverityCritical]),
-			DefenseClawScanHighCount:     observability.Present(counts[scanner.SeverityHigh]),
-			DefenseClawScanMediumCount:   observability.Present(counts[scanner.SeverityMedium]),
-			DefenseClawScanLowCount:      observability.Present(counts[scanner.SeverityLow]),
-			DefenseClawScanInfoCount:     observability.Present(counts[scanner.SeverityInfo]),
-			DefenseClawScanSeverityMax:   optionalScanV8Text(string(result.MaxSeverity())),
-			DefenseClawScanVerdict:       scanV8VerdictEnum(verdict),
-			DefenseClawScanExitCode:      observability.Present(int64(result.ExitCode)),
-			DefenseClawScanErrorSummary:  optionalScanV8Text(scanner.ScanErrorForAudit(result.ScanError)),
-			GenAIRequestModel:            optionalScanV8Identifier(correlation.JudgeModel),
-			UserID:                       optionalScanV8Identifier(correlation.UserID),
-			DefenseClawUserIDKind:        optionalNetworkUserIDKind(correlation.UserIDKind),
-			DefenseClawUserName:          observability.UserName(correlation.UserName, optionalScanV8Identifier),
+			DefenseClawScanTargetRef:      scanV8ResultTargetRef(result),
+			DefenseClawScanTargetType:     optionalScanV8Text(scanner.NormalizeTargetTypeEnum(result.EffectiveTargetType())),
+			DefenseClawScanDurationMs:     observability.Present(result.Duration.Milliseconds()),
+			DefenseClawScanFindingCount:   observability.Present(int64(len(result.Findings))),
+			DefenseClawScanCriticalCount:  observability.Present(counts[scanner.SeverityCritical]),
+			DefenseClawScanHighCount:      observability.Present(counts[scanner.SeverityHigh]),
+			DefenseClawScanMediumCount:    observability.Present(counts[scanner.SeverityMedium]),
+			DefenseClawScanLowCount:       observability.Present(counts[scanner.SeverityLow]),
+			DefenseClawScanInfoCount:      observability.Present(counts[scanner.SeverityInfo]),
+			DefenseClawScanSeverityMax:    optionalScanV8Text(string(result.MaxSeverity())),
+			DefenseClawScanVerdict:        scanV8VerdictEnum(verdict),
+			DefenseClawScanExitCode:       observability.Present(int64(result.ExitCode)),
+			DefenseClawScanErrorSummary:   optionalScanV8Text(scanner.ScanErrorForAudit(result.ScanError)),
+			GenAIRequestModel:             optionalScanV8Identifier(correlation.JudgeModel),
+			UserID:                        optionalScanV8Identifier(correlation.UserID),
+			DefenseClawUserIDKind:         optionalNetworkUserIDKind(correlation.UserIDKind),
+			DefenseClawUserName:           observability.UserName(correlation.UserName, optionalScanV8Identifier),
+			DefenseClawAgentAvcAgentID:    optionalScanV8AvcAgent(correlation.AvcAgentID),
+			DefenseClawAgentAvcResolution: optionalScanV8AvcAgent(correlation.AvcAgentResolution),
+			DefenseClawAgentClassID:       optionalScanV8AvcAgent(correlation.AgentClassID),
 		}
 		var record observability.Record
 		if eventName == observability.EventName(observability.TelemetryEventScanFailed) {
@@ -741,4 +747,14 @@ func optionalScanV8DecisionPath(value json.RawMessage) observability.Optional[st
 		return observability.Absent[string]()
 	}
 	return observability.Present(string(value))
+}
+
+// optionalScanV8AvcAgent is an AVC agent ID field of a scan or finding row:
+// the gateway validated it (internal/avcagentid), so only an empty or
+// oversized value is left out.
+func optionalScanV8AvcAgent(value string) observability.Optional[string] {
+	if value == "" || len(value) > 1024 || !utf8.ValidString(value) {
+		return observability.Absent[string]()
+	}
+	return observability.Present(value)
 }

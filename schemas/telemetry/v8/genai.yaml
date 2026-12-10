@@ -437,6 +437,59 @@ attributes:
       pattern: "^[0-9a-f]{64}$"
     notes: Verified machine hash from agentidentity.HostMachineHash; never the raw /etc/machine-id, MachineGuid, or IOPlatformUUID; never a metric label
   introduced_in: telemetry-registry-v2
+- id: defenseclaw.agent.avc.agent_id
+  type: string
+  brief: AVC agent ID of the agent installation a record is about, for one install of one agent product on one device
+  examples:
+  - 'urn:cisco:avc:v1:cmid:c7a1e4f2-3b9d-4e8a-bf15-6d2c0a9e7b34:agent_class_id:claude-code:install_location:%2Fopt%2Fhomebrew%2Fbin%2Fclaude'
+  stability: stable
+  owner: defenseclaw
+  field_class: identifier
+  sensitivity: internal
+  cardinality: high
+  normalization:
+    id: identifier-v1
+    overrides:
+      max_utf8_bytes: 1024
+      pattern: '^urn:cisco:avc:v1:cmid:[A-Za-z0-9._~-]+:agent_class_id:[a-z0-9-]+:install_location:[A-Za-z0-9._~%-]+$'
+    notes: The device ID of the gateway's own cloud management token, the agent class slug and the percent-encoded literal install location, in the endpoint visibility agent's known-agent grammar. Set only under the AI Defense 2.0 contracts and only for an install discovery found; the encoded location can name a user's home. Attribution, never a credential, a policy subject or a metric label
+  introduced_in: telemetry-registry-v4
+- id: defenseclaw.agent.avc.resolution
+  type: string
+  brief: How far a runtime record's agent installation is known
+  examples:
+  - resolved
+  stability: stable
+  owner: defenseclaw
+  field_class: metadata
+  sensitivity: safe
+  cardinality: low
+  normalization:
+    id: enum-v1
+    overrides:
+      enum:
+      - resolved
+      - ambiguous
+      - unresolved
+    notes: resolved when the hook's claimed executable, or the connector's only install, names one discovered install; ambiguous for several installs and no deciding claim; unresolved before discovery, without a device ID, for an unknown class or for a claim no discovered install matches. Set only under the AI Defense 2.0 contracts
+  introduced_in: telemetry-registry-v4
+- id: defenseclaw.agent.class.id
+  type: string
+  brief: Agent class of the product a record is about
+  examples:
+  - 'urn:cisco:avc:agent-class:claude-code'
+  stability: stable
+  owner: defenseclaw
+  field_class: identifier
+  sensitivity: safe
+  cardinality: low
+  normalization:
+    id: identifier-v1
+    overrides:
+      max_utf8_bytes: 90
+      pattern: '^urn:cisco:avc:agent-class:[a-z0-9-]+$'
+    notes: The endpoint visibility agent's class URN for the connector's product; every form factor of a product shares it. Set only under the AI Defense 2.0 contracts
+  introduced_in: telemetry-registry-v4
 - id: defenseclaw.agent.root.id
   type: string
   brief: Logical root agent
@@ -2935,6 +2988,12 @@ groups:
   - ref: defenseclaw.agent.install.claimed_root
     requirement_level: recommended
   - ref: host.id
+    requirement_level: recommended
+  - ref: defenseclaw.agent.avc.agent_id
+    requirement_level: recommended
+  - ref: defenseclaw.agent.avc.resolution
+    requirement_level: recommended
+  - ref: defenseclaw.agent.class.id
     requirement_level: recommended
   body_fields: []
 - id: correlation.model.identity

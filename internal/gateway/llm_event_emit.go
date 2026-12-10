@@ -113,6 +113,10 @@ type llmEventMeta struct {
 	// companion verified/install-root/claimed-root/host.id attributes for
 	// OTel logs and spans (never metrics).
 	AgentIdentityFacts agentIdentityV8Facts
+	// AvcAgent is the AI Defense 2.0 agent install of the request
+	// (avc_agent_id.go); absent off that gate. Only the records' AVC agent ID
+	// attributes read it; lineage never does.
+	AvcAgent avcAgentFields
 }
 
 func (m llmEventMeta) applyAgentIdentityTo(input any) {
@@ -1123,6 +1127,7 @@ func hookLLMEventMeta(ctx context.Context, source, sessionID, turnID, model, hoo
 		UserEmail:           user.Email,
 		AgentIdentityID:     agentIdentityID,
 		AgentIdentityFacts:  agentIdentityV8FactsFromIdentity(agentIdentityID, AgentIdentityFromContext(ctx)),
+		AvcAgent:            avcAgentFieldsFor(ctx),
 		Identity:            user.Identity,
 		Profile:             guardrailProfileTelemetryFor(ctx),
 	}

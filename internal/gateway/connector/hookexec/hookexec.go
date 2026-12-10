@@ -47,6 +47,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/defenseclaw/defenseclaw/internal/assetfacts"
 	"github.com/defenseclaw/defenseclaw/internal/copilotargs"
@@ -191,6 +192,32 @@ const HookDialectHeader = "X-DefenseClaw-Hook-Dialect"
 // Local under Devin Desktop) is told apart from the same agent run in a
 // terminal. The user can influence it: it is attribution, never policy.
 const AgentHostHeader = "X-DefenseClaw-Agent-Host"
+
+// AgentExecutableHeader carries the full path of the agent process's
+// executable (agentprocess.Executable), sent only by a Secure Client hook.
+// Under the AI Defense 2.0 contracts the gateway maps it to one of the
+// agent installs discovery found on the device, to name the install a
+// request comes from. The user can influence it: it is a claim, matched
+// only against discovered installs and never a policy input.
+const AgentExecutableHeader = "X-DefenseClaw-Agent-Executable"
+
+// maxAgentExecutableLength bounds AgentExecutableHeaderValue.
+const maxAgentExecutableLength = 1024
+
+// AgentExecutableHeaderValue returns path when it is a non-empty UTF-8 path
+// of at most 1024 bytes with no control character, else "".
+func AgentExecutableHeaderValue(path string) string {
+	path = strings.TrimSpace(path)
+	if path == "" || len(path) > maxAgentExecutableLength || !utf8.ValidString(path) {
+		return ""
+	}
+	for _, r := range path {
+		if r < 0x20 || r == 0x7f {
+			return ""
+		}
+	}
+	return path
+}
 
 // AgentSurfaceHeader carries the surface (cli, desktop or extension) a
 // standalone enterprise hook classified its caller as
@@ -494,6 +521,9 @@ type Options struct {
 	// AgentSurface is the surface the hook classified its caller as
 	// (AgentSurfaceHeader); "" when unclassified.
 	AgentSurface string
+	// AgentExecutable is the agent's executable path; it is sent
+	// (AgentExecutableHeader) only with ManagedEnterprise and SecureClient.
+	AgentExecutable string
 	// Cowork is the Claude Cowork context of a claudecode call (CoworkHeader);
 	// nil outside Cowork.
 	Cowork *CoworkContext
@@ -1883,6 +1913,11 @@ func sendHookRequest(
 	}
 	if surface := AgentSurfaceHeaderValue(opts.AgentSurface); surface != "" {
 		req.Header.Set(AgentSurfaceHeader, surface)
+	}
+	if opts.ManagedEnterprise && opts.SecureClient {
+		if executable := AgentExecutableHeaderValue(opts.AgentExecutable); executable != "" {
+			req.Header.Set(AgentExecutableHeader, executable)
+		}
 	}
 	if opts.Cowork != nil && sp.connector == "claudecode" {
 		req.Header.Set(CoworkHeader, opts.Cowork.HeaderValue())

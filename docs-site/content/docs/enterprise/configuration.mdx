@@ -77,6 +77,38 @@ AI Defense uses an enabled policy attached to the matching class connection when
 
 The existing inspection controls continue to govern when remote inspection runs. OSS and API-key inspection do not send this managed class field.
 
+## Agent installs under AI Defense 2.0
+
+A Secure Client endpoint whose tenant runs AI Defense 2.0 names each agent install it discovers with an **AVC agent ID**: the `agent_id` of the Secure Client endpoint visibility agent (AVC). Secure Client's `env_config.json` turns this on with `"ai_defense_generation": "2"`. When the key is absent, or has any other value, the endpoint keeps the AI Defense 1.0 behavior exactly. OSS and standalone installs never read the key.
+
+DefenseClaw builds it the same way AVC does, so both send the same ID for one install:
+
+```text
+urn:cisco:avc:v1:cmid:<device>:agent_class_id:<class>:install_location:<encoded path>
+```
+
+| Part | Value |
+| --- | --- |
+| Device | The device ID in the gateway's own Cisco cloud management token, exactly as the token gives it. |
+| Class | The AVC knowledge-base slug of the product: `claude-code`, `claude-desktop` (`Claude.app`), `cursor`, `github-copilot`, `github-copilot-chat` (the Copilot Chat extension), `openai-codex`, `devin`, `sourcegraph-amp`, `antigravity`, `hermes`, `kiro`, `openclaw`, `opencode` or `zeptoclaw`. Other agents and editor extensions get no AVC agent ID. |
+| Location | The literal path of the install, percent-encoded. A CLI is the path discovery found, such as `/opt/homebrew/bin/claude`. A macOS app is its `.app` bundle. A version-managed install, such as `~/.local/share/claude`, is the folder above its versions, so an agent upgrade keeps its ID. An editor extension is its folder without the version. |
+
+How the ID is used:
+
+- **Discovery.** Each full scan sends one `agent_install` record per install. Skill, plugin, MCP server and MCP tool records list the installs of their agent in `defenseclaw.agent.avc.agent_ids`.
+- **Inspections.** Each inspection carries `dc_metadata.agent` with `agent_id`, `agent_class_id`, `agent_type` (`cli`, `app` or `ide_extension`) and `agent_id_resolution`. AI Defense versions that reject it get the request again without it, together with the user block.
+- **Events.** Hook decisions, guardrail evaluations, tool and model records, and scan and finding records carry `defenseclaw.agent.avc.agent_id`, `defenseclaw.agent.avc.resolution` and `defenseclaw.agent.class.id`.
+
+The hook names the agent's executable. The gateway accepts that name only when it matches an install discovery found, so `agent_id_resolution` is:
+
+| Value | When |
+| --- | --- |
+| `resolved` | The executable matches one discovered install, or the agent has only one install and the hook named no executable. |
+| `ambiguous` | The agent has several installs and the hook named no executable that tells them apart (for example a CLI that runs as `node`). The class is still sent. |
+| `unresolved` | Discovery has not found the agent yet, the device ID is not known yet, or the executable matches no discovered install. No AVC agent ID is sent. |
+
+AVC agent IDs are compared byte for byte, and are attribution only. They never select a policy and never change a hook decision. The location can include a user's home folder; the records also carry a `~/` display form for showing to people.
+
 ## Choose the agents to protect
 
 List each agent under `guardrail.connectors`. The key is the connector name. An empty value (`{}`) enables it with the defaults, and only `enabled: false` turns a listed agent off. A config without this map protects nothing, and `verify` fails on it (`no_connectors_enabled`).

@@ -1158,6 +1158,9 @@ func (s *Sidecar) Run(ctx context.Context) (runErr error) {
 		)
 		if discovery != nil {
 			s.inventoryPublish.SetSkillManifestReader(discovery.SkillManifest)
+			// Full scans list the agent installs only under the AI Defense
+			// 2.0 contracts (avc_agent_id.go).
+			discovery.SetAgentInstallCollection(avcAgentActive)
 			discovery.SetManagedInventoryEmitHook(inventoryEmit)
 		}
 		initialInventoryEmit = inventoryEmit
@@ -2790,6 +2793,7 @@ func (s *Sidecar) applyConfigReloadSnapshot(
 		if svc != nil {
 			s.inventoryPublish.SetSkillManifestReader(svc.SkillManifest)
 			svc.SetSkillInventoryEmitHook(nil)
+			svc.SetAgentInstallCollection(avcAgentActive)
 			svc.SetManagedInventoryEmitHook(inventoryEmit)
 		}
 		inventoryEmit(ctx)
@@ -2799,6 +2803,7 @@ func (s *Sidecar) applyConfigReloadSnapshot(
 		// retain managed endpoint inventory behavior, and publish the
 		// endpoint inventory the OSS way from the just-published config.
 		svc.SetManagedInventoryEmitHook(nil)
+		svc.SetAgentInstallCollection(nil)
 		s.inventoryPublish.SetSkillManifestReader(svc.SkillManifest)
 		svc.SetSkillInventoryEmitHook(makeEndpointInventoryEmitter(
 			s.currentConfig(), s.observabilityV8Emitter(), svc.Snapshot, s.inventoryPublish, &s.mcpTools,
@@ -3596,7 +3601,9 @@ func (s *Sidecar) ensureCMIDProvider(ctx context.Context) (cloudreg.Provider, er
 	// 401-retry path in doInspectHTTP and from managedaid.remint)
 	// drops the cache immediately, so a stale-token retry loop cannot
 	// form.
-	s.cmidProviderInst = cloudreg.WithTokenCache(prov, cmidProviderTokenCacheTTL)
+	// The AI Defense 2.0 AVC agent IDs read the device ID from the tokens
+	// this provider returns (avc_agent_id.go); a no-op off that gate.
+	s.cmidProviderInst = withAvcAgentTokens(cloudreg.WithTokenCache(prov, cmidProviderTokenCacheTTL))
 	return s.cmidProviderInst, buildErr
 }
 

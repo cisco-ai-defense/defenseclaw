@@ -894,6 +894,10 @@ func (a *APIServer) handleAgentHook(connectorName string) http.HandlerFunc {
 		// identity. The request-scoped projection is re-bound to the exact
 		// native tool name by each typed evaluator below.
 		ctx = withAuthenticatedToolResource(ctx, req, rawBody)
+		// The agent install the call comes from, under the AI Defense 2.0
+		// contracts only (avc_agent_id.go): attribution, never a decision
+		// input. The observed MCP tool below records it.
+		ctx = withAvcAgent(ctx, connectorName, r.Header)
 		a.recordObservedMCPToolIfInventoryOn(ctx, req)
 		// Capture trusted ActionFacts even when correlation persistence is
 		// degraded. Durable cross-call joins require correlation, but the
