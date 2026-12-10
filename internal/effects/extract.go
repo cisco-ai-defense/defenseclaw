@@ -447,6 +447,9 @@ type walker struct {
 	// static word; nil when no such definition is the current one
 	// (rel-1-0-10:GAP-1043).
 	pwdFunc *string
+	funcBodies map[string]*Script
+	funcCalled map[string]bool
+	scriptRoot *Script
 	// pwdOwn: the call assigned PWD after its last cd, so $PWD is that value
 	// and not the tracked folder.
 	pwdOwn bool
@@ -621,7 +624,30 @@ func (w *walker) opts() Options {
 	return o
 }
 
+func scriptHasCallTo(s *Script, name string) bool {
+	if s == nil || name == "" {
+		return false
+	}
+	for _, st := range s.Stmts {
+		for _, c := range st.Cmds {
+			if c.Defines != nil && c.Defines.Name == name {
+				continue
+			}
+			if len(c.Words) > 0 && c.Words[0].Static && c.Words[0].Value == name {
+				return true
+			}
+			if c.Sub != nil && scriptHasCallTo(c.Sub, name) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (w *walker) walkScript(s *Script, depth int) {
+	if depth == 0 && w.scriptRoot == nil {
+		w.scriptRoot = s
+	}
 	if s == nil {
 		return
 	}
@@ -1763,8 +1789,19 @@ func (w *walker) command(c *Cmd, dialect Dialect, depth int, cond bool) {
 			w.pwdFunc = &out
 		}
 	}
-	// Subshell: runs in a child shell; save/restore cwd/home/env.
+	// Subshell / function definition: if a function is called later in this
+	// script, walk its body at the call site so it sees the call-site CWD (e.g.
+	// `f() { echo x > cfg-link; }; cd /tmp; f`, GAP-1286/1308).
 	if c.Sub != nil {
+		if c.Defines != nil && c.Defines.Name != "" && dialect == DialectPOSIX {
+			if w.funcBodies == nil {
+				w.funcBodies = map[string]*Script{}
+			}
+			w.funcBodies[c.Defines.Name] = c.Sub
+			if scriptHasCallTo(w.scriptRoot, c.Defines.Name) {
+				return
+			}
+		}
 		saved := w.saveScope() // installs a copy of the env and cwd set
 		w.walkScript(c.Sub, depth)
 		w.restoreScope(saved)
@@ -2084,7 +2121,19 @@ func (w *walker) command(c *Cmd, dialect Dialect, depth int, cond bool) {
 		}
 	}
 
-	// 4. Shadowing.
+	// 4. Shadowing (walk deferred function body at call site with current CWD).
+	if body := w.funcBodies[program]; body != nil && depth < 4 {
+		if w.funcCalled == nil {
+			w.funcCalled = map[string]bool{}
+		}
+		if !w.funcCalled[program] {
+			w.funcCalled[program] = true
+			saved := w.saveScope()
+			w.walkScript(body, depth+1)
+			w.restoreScope(saved)
+			delete(w.funcCalled, program)
+		}
+	}
 	shadowed := w.funcs[lprog] || w.aliases[program] != ""
 	if program == "alias" {
 		for _, wd := range inner[1:] {

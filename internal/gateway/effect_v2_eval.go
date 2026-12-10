@@ -202,7 +202,7 @@ func v2ProjectFacts(req V2EvalRequest, result effects.Result, opts effects.Optio
 		Resolver:      res,
 		Resolve:       resolveOverride,
 		Lstat:         lstat,
-		LexicalStepUp: req.SkipLocalFS,
+		LexicalStepUp: req.SkipLocalFS || (res == nil && effectResolverOverride != nil),
 	}
 	return effectrules.Project(result, env)
 }
@@ -333,12 +333,13 @@ func v2KnownProtectedMutationProofs(f *semanticpb.EffectFact, flavor effects.Fla
 	default:
 		return nil, false
 	}
-	if !v2StateTreeDestMayBeDirOK(f) && (!v2MutationTargetKnown(f) || (!v2MutationReasonsAccounted(f) && !v2IsStaticShellRedirWrite(f))) {
+	hasCallLinkState := v2HasCallLinkSelfProtection(f)
+	if !hasCallLinkState && !v2StateTreeDestMayBeDirOK(f) && (!v2MutationTargetKnown(f) || (!v2MutationReasonsAccounted(f) && !v2IsStaticShellRedirWrite(f))) {
 		return nil, false
 	}
 	t := f.GetTarget()
 	canonOK := effectrules.CanonicalAbsolute(t.GetPath(), flavor)
-	if !canonOK {
+	if !canonOK && !hasCallLinkState {
 		return nil, false
 	}
 	if v2StateTreeDestMayBeDirOK(f) {
@@ -662,6 +663,9 @@ func v2SpellingMayBeProtectedInUnresolvedCWD(spelling string) bool {
 		return true
 	}
 	low := strings.ToLower(strings.TrimPrefix(s, "./"))
+	if strings.HasPrefix(low, ".git/hooks/") {
+		return false
+	}
 	if v2CommandMentionsProtectedKeyword(low) {
 		return true
 	}
@@ -678,6 +682,18 @@ func v2SpellingMayBeProtectedInUnresolvedCWD(spelling string) bool {
 		"authorized_keys", "authorized_keys2", "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519",
 		"id_ecdsa_sk", "id_ed25519_sk":
 		return true
+	}
+	return false
+}
+
+func v2HasCallLinkSelfProtection(f *semanticpb.EffectFact) bool {
+	if f == nil || f.GetRoleState() != "known" {
+		return false
+	}
+	for _, m := range f.GetTarget().GetProtected() {
+		if m.GetSet() == effectrules.SetSelfProtection && m.GetReason() == "call_link" {
+			return true
+		}
 	}
 	return false
 }

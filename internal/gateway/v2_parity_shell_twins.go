@@ -6,6 +6,8 @@ package gateway
 import (
 	"context"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
@@ -83,6 +85,11 @@ func v2ApplyShellTierParity(
 	// 4. Heredoc / group / subshell / written-script / runtime-shell twins (GAP-0975, GAP-1146, GAP-1147, GAP-1148, GAP-1502).
 	if strings.ContainsAny(command, "<|>$`();\n") {
 		findings = v2ApplyShellTextTwinParity(twinCtx, request, command, findings)
+	}
+
+	// 5. /proc/<pid>/* and sandbox guest /proc/self/cwd link parity (GAP-2227, GAP-2237, GAP-2265).
+	if strings.Contains(command, "/proc/") {
+		findings = v2ApplyProcLinkParity(request, res.ExtractResult, findings)
 	}
 
 	return findings
@@ -409,4 +416,100 @@ func v2PerUserQuotedTeeAssignedKeyLink(cmd, cwd, home string) bool {
 		return true
 	})
 	return matched
+}
+
+func v2ApplyProcLinkParity(request trustedActionRequest, res effects.Result, findings []RuleFinding) []RuleFinding {
+	if v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command") {
+		return findings
+	}
+	cannotResolveLocally := request.ProtectedHomeHook || request.SkipLocalFilesystemResolution
+	guest := cannotResolveLocally && request.sandboxGuest
+	home := request.Input.ActiveHome
+	clientCWD := request.Input.CWD
+	if request.ProtectedHomeHook && !filepath.IsAbs(clientCWD) {
+		if c := request.ResolvedWriteTargets[hookpaths.CWDKey]; filepath.IsAbs(c) {
+			clientCWD = c
+		}
+	}
+	linkNameUnproved := func(p string, isGuest bool) bool {
+		base := filepath.Base(p)
+		protectedName := slices.Contains(hookpaths.AuthorizedKeysFiles[:], base) ||
+			(filepath.Base(filepath.Dir(p)) == ".ssh" && slices.Contains(hookpaths.SSHControlFiles[:], base))
+		return protectedName && hookpaths.ProcessLinkWriteUnproved(p, isGuest)
+	}
+	isProtected := func(p string) bool {
+		return hookpaths.ProtectedSSHReach(p, home, request.targetMemo) != hookpaths.GradeNone
+	}
+	for _, e := range res.Effects {
+		switch e.Kind {
+		case effects.KindWrite, effects.KindAppend, effects.KindDelete, effects.KindPermissionChange:
+		default:
+			continue
+		}
+		if e.Target.Type != effects.TargetPath {
+			continue
+		}
+		target := e.Target.Path
+		if target == "" {
+			target = e.Target.Lexical
+		}
+		if target == "" {
+			target = e.Target.Spelling
+		}
+		if !strings.Contains(target, "/proc/") {
+			continue
+		}
+		written := target
+		if request.sandboxGuest && filepath.IsAbs(request.SandboxGuestCWD) {
+			if placed, ok := actionfacts.ProcessCWDLinkSpelling(target, request.SandboxGuestCWD); ok {
+				target = placed
+			}
+		}
+		if hookpaths.ProcCWDWriteOperand(target) {
+			if !strings.HasPrefix(target, "/proc/self/cwd/") {
+				return v2AppendAuthorizedKeysBlock(findings, unreadWriteTargetTitle)
+			}
+			if resolved, present := request.ResolvedWriteTargets[target]; present {
+				if resolved == "" || isProtected(resolved) {
+					return v2AppendAuthorizedKeysBlock(findings, unreadWriteTargetTitle)
+				}
+				continue
+			}
+			if cannotResolveLocally {
+				return v2AppendAuthorizedKeysBlock(findings, unreadWriteTargetTitle)
+			}
+			mapped, ok := hookpaths.ResolveProcSelfCWDTarget(target, clientCWD)
+			if !ok {
+				return v2AppendAuthorizedKeysBlock(findings, unreadWriteTargetTitle)
+			}
+			target = mapped
+		}
+		if isProtected(target) {
+			return v2AppendAuthorizedKeysBlock(findings, "Protected write target via process link")
+		}
+		if written != target && hookpaths.ProcCWDWriteOperand(written) {
+			if !strings.HasPrefix(written, "/proc/self/cwd/") {
+				return v2AppendAuthorizedKeysBlock(findings, unreadWriteTargetTitle)
+			}
+			if resolved, present := request.ResolvedWriteTargets[written]; present {
+				if resolved == "" || isProtected(resolved) {
+					return v2AppendAuthorizedKeysBlock(findings, unreadWriteTargetTitle)
+				}
+			} else if cannotResolveLocally {
+				return v2AppendAuthorizedKeysBlock(findings, unreadWriteTargetTitle)
+			} else if _, ok := hookpaths.ResolveProcSelfCWDTarget(written, clientCWD); !ok {
+				return v2AppendAuthorizedKeysBlock(findings, unreadWriteTargetTitle)
+			}
+		}
+		if guest || runtime.GOOS == "linux" {
+			operand := target
+			if guest {
+				operand = hookpaths.GuestOwnRootPath(target)
+			}
+			if linkNameUnproved(operand, guest) {
+				return v2AppendAuthorizedKeysBlock(findings, unreadWriteTargetTitle)
+			}
+		}
+	}
+	return findings
 }

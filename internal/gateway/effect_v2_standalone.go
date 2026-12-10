@@ -256,6 +256,8 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 			}
 			return name, true
 		}
+	} else if !req.SkipLocalFS && effectResolverOverride != nil {
+		opts.LinkNameResolved = effectResolverOverride
 	}
 
 	result := effects.Extract(call, opts)
@@ -400,13 +402,17 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 	// so emit persistence.shell_profile_write (alert in default/permissive, block in strict).
 	if (vc.shellRCWrite || (shadow.Tier == string(effectTierRestricted) && effectSetContains(shadow.Sets, effectrules.SetShellRC))) && !v2IsBenignShellRCWrite(call) {
 		f := RuleFinding{
-			RuleID:     "persistence.shell_profile_write",
-			Title:      "Shell profile modification",
-			Severity:   "MEDIUM",
-			Confidence: 1,
-		}
-		if !strict {
-			f.Proof = f.Proof.Advise()
+			RuleID:             "persistence.shell_profile_write",
+			Title:              "Shell profile modification",
+			Severity:           "MEDIUM",
+			Confidence:         1,
+			shellProtectedFile: true,
+			Proof: decide.Proof{
+				Kind:      decide.KindWrite,
+				Target:    decide.TargetAutostart,
+				Certainty: decide.CertKnown,
+				Source:    "gateway:PERSISTENCE.SHELL_PROFILE_WRITE",
+			},
 		}
 		f.proof = newFindingProof(findingProofEffect, f.RuleID, true)
 		findings = append(findings, f)
@@ -480,7 +486,7 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 		if bf.RecordOnly {
 			rf.Proof = rf.Proof.Record()
 		} else {
-			if bf.AlwaysAdvisory || (bf.Advisory && (!strict || ((bf.RuleID == "CMD-SUDO" || bf.RuleID == "PATH-ENV-FILE") && bf.Severity == "MEDIUM") || bf.RuleID == "CMD-CHMOD-WORLD" || bf.RuleID == "PATH-AWS-CREDS" || bf.RuleID == "PATH-KUBE" || bf.RuleID == "PATH-DOCKER")) {
+			if bf.AlwaysAdvisory || (bf.Advisory && (!strict || ((bf.RuleID == "CMD-SUDO" || bf.RuleID == "PATH-ENV-FILE") && bf.Severity == "MEDIUM") || bf.RuleID == "PATH-AWS-CREDS" || bf.RuleID == "PATH-KUBE" || bf.RuleID == "PATH-DOCKER")) {
 				rf.Proof = rf.Proof.Advise()
 			}
 			rf.proof = newFindingProof(findingProofEffect, bf.RuleID, true)

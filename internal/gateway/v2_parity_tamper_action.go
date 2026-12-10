@@ -628,10 +628,14 @@ func v2CpRemoveDestOnDiskSymlink(f *semanticpb.EffectFact, call effects.Call, fl
 		return false
 	}
 	prog := strings.ToLower(f.GetOrigin().GetProgram())
-	if prog != "cp" && prog != "gcp" {
-		return false
-	}
-	if !strings.Contains(call.Command, "--remove-destination") {
+	switch prog {
+	case "cp", "gcp":
+		if !strings.Contains(call.Command, "--remove-destination") {
+			return false
+		}
+	case "install", "ginstall":
+		// GNU/BSD install unlinks an existing destination symlink before creating a new file.
+	default:
 		return false
 	}
 	prot := f.GetTarget().GetProtected()

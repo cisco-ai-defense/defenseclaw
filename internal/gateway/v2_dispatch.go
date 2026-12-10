@@ -209,6 +209,7 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 	// a mutating path effect cannot be verified against user-home symlinks, so fail closed.
 	managedUnknownAK := (request.ProtectedHomeHook || request.ManagedInstall) &&
 		res.Shadow.Tier == string(effectTierUnknown) &&
+		(mutatingEffectKind(res.Shadow.Kind) || v2ResultHasMutatingOrCopySink(res.ExtractResult)) &&
 		!v2ClientTargetsAllOrdinary(request.ResolvedWriteTargets, request.Input.ActiveHome) &&
 		(effectSetContains(res.Shadow.Sets, effectrules.SetSSHAuthorizedKeys) ||
 			strings.Contains(v2Req.Command, "authorized_keys") || strings.Contains(string(v2Req.Args), "authorized_keys"))

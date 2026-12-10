@@ -209,6 +209,9 @@ func isExternalDevTCPPath(s string) bool {
 // ---------------------------------------------------------------------------
 
 func evalParityDynamicEval(cmds []parsedCmd, call effects.Call, add func(string, string, string, bool)) {
+	if isEvalOnlyInInlineFuncBody(call.Command) {
+		return
+	}
 	for _, pc := range cmds {
 		if pc.program != "eval" || len(pc.args) == 0 {
 			continue
