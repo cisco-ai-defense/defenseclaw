@@ -622,7 +622,7 @@ func v2InertTextCall(res effects.Result, call effects.Call) bool {
 			return true
 		}
 		if strings.HasPrefix(low, "git commit ") && (strings.Contains(low, " -m ") || strings.Contains(low, " --message")) &&
-			!strings.Contains(low, " -f ") && !strings.Contains(low, " --file") && !v2ResultHasMutatingOrCopySink(res) {
+			!strings.Contains(low, " -f ") && !strings.Contains(low, " --file") && !v2ResultHasMutatingOrCopySink(call, res) {
 			return true
 		}
 		if strings.HasPrefix(low, "test-path ") && !strings.ContainsAny(trimmed, "()") {
