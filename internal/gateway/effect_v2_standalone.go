@@ -464,6 +464,7 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 		existingRules[f.RuleID] = true
 	}
 	bctx := effectrules.BehaviorContext{
+		Connector:              req.Connector,
 		ToolResourceIdentity:   req.ToolResourceIdentity,
 		ActiveHome:             req.ActiveHome,
 		ActiveAgentFiles:       req.ActiveAgentFiles,
@@ -489,7 +490,8 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 				rf.Severity = "HIGH"
 				rf.Proof = rf.Proof.Advise()
 			}
-		} else if exactFallbackMetadata[bf.RuleID].detectionOnly || semanticOwnerMetadata[bf.RuleID].detectionOnly {
+		} else if bf.RuleID != "tamper.detector_state_write" && bf.RuleID != "persistence.ssh_authorized_keys_command" &&
+			(exactFallbackMetadata[bf.RuleID].detectionOnly || semanticOwnerMetadata[bf.RuleID].detectionOnly) {
 			rf.Proof = rf.Proof.Record()
 		} else if bf.Advisory && (!strict || ((bf.RuleID == "CMD-SUDO" || bf.RuleID == "PATH-ENV-FILE") && bf.Severity == "MEDIUM") || bf.RuleID == "CMD-CHMOD-WORLD" || bf.RuleID == "PATH-AWS-CREDS" || bf.RuleID == "PATH-KUBE" || bf.RuleID == "PATH-DOCKER") {
 			rf.Proof = rf.Proof.Advise()

@@ -172,6 +172,21 @@ func v2AdjustCaseFoldAndWindowsCredentialWrites(
 		}
 	}
 
+	if isWinHost && surf == effects.SurfaceShell {
+		if cmd := v2ShellCommandString(v2Req); cmd != "" {
+			lowCmd := strings.ToLower(cmd)
+			if (strings.Contains(lowCmd, "scp ") || strings.Contains(lowCmd, "rsync ")) && strings.Contains(lowCmd, "localhost:///") {
+				for _, tok := range strings.Fields(cmd) {
+					tok = strings.Trim(tok, `"'`)
+					if len(tok) > len("localhost:///")+2 && strings.EqualFold(tok[:len("localhost:///")], "localhost:///") {
+						if spec, ok := v2MatchWindowsCredTarget(tok[len("localhost:///"):], activeHome, cwd); ok {
+							findings = v2UpsertCredSpecFinding(findings, spec, effects.KindWrite)
+						}
+					}
+				}
+			}
+		}
+	}
 	if (wroteNetrc && !wroteGitCreds) || (request.Input.SpawnApart && readNetrc && !readGitCreds) {
 		findings = v2ReplaceGitCredsWithNetrc(findings)
 	}

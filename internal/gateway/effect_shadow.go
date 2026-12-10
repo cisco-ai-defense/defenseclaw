@@ -941,11 +941,14 @@ func effectReachUnplaced(c *effectClass, result effects.Result, facts []*semanti
 	sawPathFact := false
 	for _, f := range facts {
 		kind := f.GetKind()
+		known := f.GetTargetState() == "known" && f.GetRoleState() == "known" && kind != string(effects.KindOpaque)
 		if f.GetTarget().GetType() != "path" && kind != string(effects.KindOpaque) && kind != string(effects.KindExec) {
+			if !known {
+				unknown = true
+			}
 			continue
 		}
 		sawPathFact = true
-		known := f.GetTargetState() == "known" && f.GetRoleState() == "known" && kind != string(effects.KindOpaque)
 		unprovenWinEnvRead := kind == string(effects.KindRead) && !windowsShapedPath(home) &&
 			f.GetTargetState() != "known" &&
 			(strings.HasPrefix(strings.ToLower(strings.TrimSpace(f.GetTarget().GetKey())), "$env:") ||

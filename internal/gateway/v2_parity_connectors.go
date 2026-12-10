@@ -142,7 +142,7 @@ func v2PatchTextWithRaw(tool, command string, rawArgs json.RawMessage) (string, 
 // v2IsMVReplaceSymlink reports a `mv` write targeting a symlink entry: `mv`
 // replaces or renames the symlink directory entry rather than writing through it.
 func v2IsMVReplaceSymlink(prog, kind, reason string) bool {
-	return (strings.EqualFold(prog, "mv") || strings.EqualFold(prog, "install")) &&
+	return strings.EqualFold(prog, "mv") &&
 		kind == string(effects.KindWrite) &&
 		(reason == effectrules.ReasonLinkExact || reason == "link")
 }

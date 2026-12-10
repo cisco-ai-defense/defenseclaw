@@ -432,9 +432,7 @@ func v2PowerShellLimitCaps(request trustedActionRequest, facts actionfacts.Facts
 			request.Input.DialectHint == actionfacts.DialectCMD
 		if slices.Contains(facts.Parse.Issues, actionfacts.IssueInputLimit) &&
 			(isWin || actionfacts.TruncatedHostCall(request.Input)) {
-			if _, twinRead := overLimitCommandBoundedTwinRequest(request, facts); !twinRead {
-				set = set.Union(bounded.Of(bounded.Bytes))
-			}
+			set = set.Union(bounded.Of(bounded.Bytes))
 		}
 		if isWin {
 			for _, issue := range facts.Parse.Issues {
@@ -582,9 +580,6 @@ func posixParseTruncation(request trustedActionRequest, facts actionfacts.Facts)
 		if slices.ContainsFunc(facts.Commands, actionfacts.InlineProgramPastBound) {
 			return bounded.Of(bounded.Bytes)
 		}
-		return bounded.CapSet{}
-	}
-	if _, twinRead := overLimitCommandBoundedTwinRequest(request, facts); twinRead {
 		return bounded.CapSet{}
 	}
 	if _, _, dataOnly := posixDataWordTwinRequest(request, facts); dataOnly {
@@ -904,8 +899,10 @@ func clientMapClearsKeyFiles(targets map[string]string, home string) bool {
 }
 
 func clientCarryIsUnknownMention(request trustedActionRequest, targets map[string]string, command, cwd, home string, dialect actionfacts.Dialect) bool {
+	lowCmd := strings.ToLower(command)
 	if !request.ProtectedHomeHook || command == "" || targets[hookpaths.ActionDecisionKey] != hookpaths.ProtectedTargetDecision ||
-		!v2IsShellTool(request.Input.Tool) || !clientMapClearsKeyFiles(targets, home) {
+		!v2IsShellTool(request.Input.Tool) || !clientMapClearsKeyFiles(targets, home) ||
+		strings.Contains(lowCmd, "scp ") || strings.Contains(lowCmd, "rsync ") {
 		return false
 	}
 	if !filepath.IsAbs(cwd) {

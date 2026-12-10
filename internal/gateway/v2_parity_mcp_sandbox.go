@@ -652,7 +652,8 @@ func v2ParityFinalizeFindings(ctx context.Context, legacyText string, findings [
 	if substrateGuestClaimsFrom(ctx) != nil {
 		return findings
 	}
-	if isSandboxHookRequest(ctx) && strings.Contains(legacyText, "$CMD") {
+	if isSandboxHookRequest(ctx) && strings.Contains(legacyText, "$CMD") &&
+		strings.Contains(legacyText, ".claude") && !strings.Contains(legacyText, "popd") && !strings.Contains(legacyText, "CDPATH") {
 		return findings
 	}
 	return dropRedundantUncertainEffect(findings)

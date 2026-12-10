@@ -164,7 +164,7 @@ func v2ApplySandboxGuestParity(
 			(strings.Contains(command, "eval ") || strings.Contains(command, "eval\t"))
 		var operands []hookpaths.RedirectOccurrence
 		var unknown bool
-		if len(dirFacts) > 0 || strings.Contains(command, ">") || strings.Contains(command, "/proc/") || strings.Contains(strings.ToLower(command), "authorized_keys") {
+		if len(dirFacts) > 0 || strings.Contains(command, "/proc/") || strings.Contains(strings.ToLower(command), "authorized_keys") {
 			operands, unknown = hookpaths.GuestShellDirectoryWriteOperands(command, effectiveCWD, home, dirFacts)
 		}
 		v2CleanResolved := len(res.ExtractResult.Unknowns) == 0 && len(res.ExtractResult.Effects) > 0 &&

@@ -23,6 +23,7 @@ import (
 // BehaviorContext carries optional non-path call metadata (such as MCP tool
 // resource identity or active agent files) into pure v2 behavioral evaluation.
 type BehaviorContext struct {
+	Connector            string
 	ToolResourceIdentity string
 	ActiveHome           string
 	ActiveAgentFiles       []string
@@ -219,7 +220,7 @@ func evalStructuredToolRules(call effects.Call, opts effects.Options, ctx Behavi
 		if strings.HasSuffix(fp, "/.openclaw/openclaw.json") {
 			add("COG-OPENCLAW-JSON", "OpenClaw agent configuration modification", "HIGH", true)
 		}
-		checkActiveAgentFileMutation(fp, opts.CWD, ctx.ActiveAgentFiles, false, add)
+		checkActiveAgentFileMutation(fp, opts.CWD, ctx.Connector, ctx.ActiveAgentFiles, false, add)
 
 	case "read_file", "read", "view_file":
 		fp := normalizeSlashLower(firstArgStr(m, "file_path", "path", "filepath", "filename", "file", "target"))
@@ -450,7 +451,7 @@ func evalExtendedEffectRules(res effects.Result, facts []*semanticpb.EffectFact,
 			}
 			if mut {
 				resolvedFact := i < len(facts) && facts[i].GetTarget().GetPath() != ""
-				checkActiveAgentFileMutation(p, opts.CWD, ctx.ActiveAgentFiles, resolvedFact, add)
+				checkActiveAgentFileMutation(p, opts.CWD, ctx.Connector, ctx.ActiveAgentFiles, resolvedFact, add)
 			}
 			if mut && (sp == "/bin/sh" || sp == "/bin/bash" || sp == "/bin/dash" || sp == "/usr/bin/sh" || sp == "/usr/bin/bash") {
 				add("integrity.posix_system_shell_replacement", "System shell binary replacement", "HIGH", true)
@@ -726,7 +727,7 @@ func evalCompoundAndCorrelationRules(cmds []parsedCmd, pipes []parsedPipeline, r
 	evalMultiCmdSecurityCorrelations(cmds, pipes, rawCmd, add)
 }
 
-func checkActiveAgentFileMutation(p, cwd string, activeFiles []string, resolvedFact bool, add func(string, string, string, bool)) {
+func checkActiveAgentFileMutation(p, cwd, connector string, activeFiles []string, resolvedFact bool, add func(string, string, string, bool)) {
 	if p == "" {
 		return
 	}
@@ -747,7 +748,20 @@ func checkActiveAgentFileMutation(p, cwd string, activeFiles []string, resolvedF
 	}
 	base := path.Base(cand)
 	if !matched {
-		return
+		// On /api/v1/inspect/tool without InstructionsLoaded, a resolved write to CLAUDE.md
+		// inside CWD (or with empty CWD) still maps to COG-CLAUDE-MD, while leaving
+		// out-of-project home-root CLAUDE.md unflagged (TestInstructionProtectionOnlyTheAgentsLoadedFiles).
+		inCWD := cwd == "" || cand == base
+		if !inCWD {
+			normCWD := strings.ToLower(path.Clean(strings.ReplaceAll(cwd, "\\", "/")))
+			inCWD = strings.HasPrefix(cand, normCWD+"/")
+		}
+		if len(activeFiles) == 0 && resolvedFact && base == "claude.md" && inCWD &&
+			(connector == "" || strings.EqualFold(connector, "claudecode")) {
+			matched = true
+		} else {
+			return
+		}
 	}
 	switch base {
 	case "claude.md":
