@@ -71,7 +71,7 @@ func TestAgentIdentitiesClaimedRootsAcrossTheV10Upgrade(t *testing.T) {
 		FirstSeen:      t1,
 		LastSeen:       t1,
 	}
-	if err := st.UpsertAgentIdentityBatch(ctx, []AgentIdentityRecord{alt}, nil, []AgentIdentitySubagent{sub}, nil); err != nil {
+	if _, err := st.UpsertAgentIdentityBatch(ctx, []AgentIdentityRecord{alt}, nil, []AgentIdentitySubagent{sub}, nil); err != nil {
 		t.Fatal(err)
 	}
 	rows, total, err = st.ListAgentIdentities(ctx, AgentIdentityFilter{})
@@ -199,7 +199,7 @@ func TestAgentIdentitiesClaimedRootWindowsBackslashesAndChildExclusion(t *testin
 		t.Fatal(err)
 	}
 	// Late child-session exclusion must decrement sessions_seen on the claimed-root row.
-	if err := st.UpsertAgentIdentityBatch(ctx, nil, []AgentIdentitySession{{AgentID: agentID, SessionID: "sess-child"}}, nil, nil); err != nil {
+	if _, err := st.UpsertAgentIdentityBatch(ctx, nil, []AgentIdentitySession{{AgentID: agentID, SessionID: "sess-child"}}, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	rows, total, err := st.ListAgentIdentities(ctx, AgentIdentityFilter{})
