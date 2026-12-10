@@ -7,6 +7,7 @@ package gateway
 
 import (
 	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
@@ -289,4 +290,100 @@ func withUnreadPowerShellFloor(findings []RuleFinding, request trustedActionRequ
 	}
 	return withUnknownFinding(findings, unknownReasonFinding("PowerShell call is only partly read",
 		"powershell_unread", request.EnforcementCapable))
+}
+
+// grammarPlacementTwinRequest returns the unhinted reading a Windows hook call
+// had before PowerShellGrammarOnly placed it in PowerShell, so rule proofs,
+// parse-failure alerts (GAP-1986), and detections from that reading are never
+// lost while unproven POSIX false blocks on PowerShell syntax (GAP-2394) are
+// dropped.
+func grammarPlacementTwinRequest(request trustedActionRequest) (trustedActionRequest, bool) {
+	if !request.grammarPlacementTwin || request.readingTwin || request.simpleCommandPass ||
+		request.Input.DialectHint != actionfacts.DialectPowerShell {
+		return trustedActionRequest{}, false
+	}
+	twin := windowsReadingTwin(request)
+	twin.Input.DialectHint = ""
+	twin.windowsShellDialect, twin.windowsPowerShellReading = false, nil
+	twin.posixReadingTwin, twin.grammarPlacementTwin = false, false
+	return twin, true
+}
+
+func withTwinRuleProofs(findings, twin []RuleFinding) []RuleFinding {
+	proven := make([]RuleFinding, 0, len(twin))
+	for _, finding := range twin {
+		if finding.contributesToEnforcement() && finding.proof.authorizes(finding.RuleID) &&
+			finding.proof.kind != findingProofEvaluationFailure {
+			proven = append(proven, finding)
+		}
+	}
+	return withTwinProvenBlocks(findings, proven)
+}
+
+func withTwinAlerts(findings, twin []RuleFinding) []RuleFinding {
+	parseFailure := trustedActionFindingKey(parseFailureRuleID)
+	rank := func(finding RuleFinding) int {
+		switch {
+		case finding.contributesToEnforcement():
+			return 3
+		case finding.contributesToAlertOnly():
+			return 2
+		default:
+			return 1
+		}
+	}
+	for _, alert := range twin {
+		key := trustedActionFindingKey(alert.RuleID)
+		if alert.contributesToEnforcement() || key != parseFailure && (!alert.contributesToAlertOnly() ||
+			!alert.proof.authorizes(alert.RuleID) || alert.proof.kind == findingProofEvaluationFailure) {
+			continue
+		}
+		index := slices.IndexFunc(findings, func(finding RuleFinding) bool {
+			return trustedActionFindingKey(finding.RuleID) == key
+		})
+		switch {
+		case index < 0:
+			findings = append(findings, alert)
+		case rank(alert) > rank(findings[index]):
+			findings[index] = withFloorRaiseOnlyOf(alert, findings[index])
+		}
+	}
+	return findings
+}
+
+func withTwinDetections(findings, twin []RuleFinding) []RuleFinding {
+	parseFailure := trustedActionFindingKey(parseFailureRuleID)
+	rank := func(finding RuleFinding) (int, int) {
+		class := 1
+		if finding.contributesToAlertOnly() {
+			class = 2
+		}
+		return class, guardrailSeverityRank(finding.Severity)
+	}
+	for _, detection := range twin {
+		key := trustedActionFindingKey(detection.RuleID)
+		if key == parseFailure || detection.proof.kind == findingProofEvaluationFailure {
+			continue
+		}
+		if detection.contributesToEnforcement() {
+			continue
+		}
+		rule := canonicalTrustedRuleID(detection.RuleID)
+		index := slices.IndexFunc(findings, func(finding RuleFinding) bool {
+			return canonicalTrustedRuleID(finding.RuleID) == rule
+		})
+		if index < 0 {
+			findings = append(findings, detection)
+			continue
+		}
+		if findings[index].contributesToEnforcement() {
+			continue
+		}
+		twinClass, twinSeverity := rank(detection)
+		ownClass, ownSeverity := rank(findings[index])
+		if twinClass > ownClass || twinClass == ownClass && twinSeverity > ownSeverity {
+			findings[index] = withFloorRaiseOnlyOf(detection, findings[index])
+		}
+	}
+	return findings
 }

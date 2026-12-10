@@ -9,6 +9,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"unicode"
 )
 
 // extractFileTool models a native file-write / edit / read tool call. The tool
@@ -199,8 +200,8 @@ func parsePatchEnvelope(text string) ([]patchTarget, bool) {
 		// DET111 R1), so an indented header is read there too.
 		l := strings.TrimRight(line, "\r")
 		if !strings.HasPrefix(l, "*** ") {
-			t := strings.TrimLeft(l, " \t")
-			if inUpdate || !strings.HasPrefix(t, "*** ") {
+			t := strings.TrimLeftFunc(l, unicode.IsSpace)
+			if !strings.HasPrefix(t, "*** ") || (inUpdate && strings.HasPrefix(l, " ")) {
 				continue
 			}
 			l = t

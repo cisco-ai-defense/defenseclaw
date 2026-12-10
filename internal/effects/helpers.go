@@ -602,7 +602,7 @@ func cap8k(s string) string {
 // inferDialect picks a grammar when none is forced.
 func inferDialect(call Call, o Options) Dialect {
 	if o.flavor() == FlavorWindows {
-		if looksPowerShell(call.Command) {
+		if looksPowerShell(call.Command) || PowerShellGrammarOnly(call.Command) {
 			return DialectPowerShell
 		}
 		return DialectCMD

@@ -19,6 +19,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
+	"github.com/defenseclaw/defenseclaw/internal/effects"
 	"github.com/defenseclaw/defenseclaw/internal/workcount"
 )
 
@@ -30,6 +31,9 @@ func windowsCommandFindingsWithOptions(
 	command, dialect, ok := windowsCommandText(text, toolName)
 	if !ok {
 		return windowsSensitivePathFindingsWithOptions(text, toolName, false, options)
+	}
+	if dialect == windowsDialectUnknown && windowsHookHost() && effects.PowerShellGrammarOnly(command) {
+		dialect = windowsDialectPowerShell
 	}
 
 	pipeline, dialect := unwrapWindowsCommand(command, dialect, 0)
@@ -445,6 +449,7 @@ func stripPowerShellComments(command string, dialect windowsShellDialect) string
 	var out strings.Builder
 	var quote rune
 	escaped := false
+	noBlockClose := false
 	for i := 0; i < len(runes); i++ {
 		r := runes[i]
 		if escaped {
@@ -468,6 +473,24 @@ func stripPowerShellComments(command string, dialect windowsShellDialect) string
 			quote = r
 			out.WriteRune(r)
 			continue
+		}
+		// A block comment <# ... #> ends at its #>, not at the line end: the
+		// statement after it on the same line runs. An unclosed block comment
+		// is kept so readers still see the text.
+		if !noBlockClose && r == '<' && i+1 < len(runes) && runes[i+1] == '#' {
+			closed := -1
+			for j := i + 2; j+1 < len(runes); j++ {
+				if runes[j] == '#' && runes[j+1] == '>' {
+					closed = j + 1
+					break
+				}
+			}
+			if closed >= 0 {
+				i = closed
+				out.WriteRune(' ')
+				continue
+			}
+			noBlockClose = true
 		}
 		if r == '#' && (i == 0 || unicode.IsSpace(runes[i-1])) {
 			for i < len(runes) && runes[i] != '\n' && runes[i] != '\r' {

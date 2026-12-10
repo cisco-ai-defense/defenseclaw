@@ -522,22 +522,30 @@ jobs:
             $uv = (Get-Command uv.exe -ErrorAction Stop).Source
             $connectorSkip = '^(' + (($windowsInapplicableTests + $connectorIsolatedTests) -join '|') + ')$'
             foreach ($part in @(
-              @{ Kind = 'gateway'; Dir = 'internal/gateway'; Skip = $windowsInapplicable; Extra = @('-parallel=1'); Count = $nativeTestShardCount },
-              @{ Kind = 'connector'; Dir = 'internal/gateway/connector'; Skip = $connectorSkip; Extra = @(); Count = $connectorTestShardCount }
+              @{ Kind = 'gateway'; Dir = 'internal/gateway'; Skip = $windowsInapplicable; Extra = @('-parallel=1'); Count = $nativeTestShardCount; Timings = @('scripts/test-timings/go-windows.json', 'scripts/test-timings/go-linux.json') },
+              @{ Kind = 'connector'; Dir = 'internal/gateway/connector'; Skip = $connectorSkip; Extra = @(); Count = $connectorTestShardCount; Timings = @('scripts/test-timings/go-windows.json') }
             ) | Where-Object { $_.Kind -eq $suiteKind }) {
               $leaf = ($part.Dir -replace '^internal/', '') -replace '/', '-'
               # --bounded: the shard comes as -run regexes of at most 16,000
               # characters, one per line (a Windows command line holds 32,767;
               # gw6 of 43331326436 could not start go.exe on a 34,028-character
               # pattern). Each line is its own go test run of the package.
-              $selection = Invoke-WindowsNativeProcess $uv @(
+              # Gateway falls back to go-linux.json (scaled via GAP-1547) so
+              # slow tests not yet refreshed into go-windows.json do not pile
+              # into one shard and trip the 840 s process timeout.
+              $shardSelectArgs = @(
                 'run', '--no-project', '--python', '3.12', 'python', 'scripts/go_test_shards.py',
-                '--package-dir', $part.Dir,
-                '--timings', 'scripts/test-timings/go-windows.json',
+                '--package-dir', $part.Dir
+              )
+              foreach ($timingsFile in $part.Timings) {
+                $shardSelectArgs += @('--timings', $timingsFile)
+              }
+              $shardSelectArgs += @(
                 '--shard-count', [string]$part.Count,
                 '--shard-index', [string]$matrixShard,
                 '--bounded'
-              ) -TimeoutSeconds 300 -LogPath (Join-Path $env:DC_STATE_ROOT ("go-$leaf-shard-select.log"))
+              )
+              $selection = Invoke-WindowsNativeProcess $uv $shardSelectArgs -TimeoutSeconds 300 -LogPath (Join-Path $env:DC_STATE_ROOT ("go-$leaf-shard-select.log"))
               $shardPatterns = @(
                 [regex]::Split(([string]$selection.StdOut).Trim(), '\r?\n') |
                   ForEach-Object { $_.Trim() } | Where-Object { $_ }

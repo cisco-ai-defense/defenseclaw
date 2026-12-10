@@ -123,6 +123,10 @@ func v2PatchText(command string, rawArgs json.RawMessage) string {
 		}
 	}
 	add(command)
+	var rawStr string
+	if json.Unmarshal(rawArgs, &rawStr) == nil {
+		add(rawStr)
+	}
 	var args map[string]any
 	if json.Unmarshal(rawArgs, &args) == nil {
 		for _, k := range []string{"input", "patch", "patchText", "patch_text", "command", "content"} {

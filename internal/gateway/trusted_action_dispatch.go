@@ -463,6 +463,10 @@ type trustedActionRequest struct {
 	// reading it had before the Windows dialect, and what that reading
 	// proves is kept (posixReadingTwinRequest, rel-1-0-10:GAP-0850).
 	posixReadingTwin bool
+	// grammarPlacementTwin marks a Windows hook call placed in PowerShell only
+	// by PowerShellGrammarOnly so rule proofs and alerts of the unhinted reading
+	// are kept (grammarPlacementTwinRequest, GAP-1986).
+	grammarPlacementTwin bool
 	// launcherDepth is the number of shell launchers whose body this request
 	// reads (launcherBodyTwinRequest), bounded by maxLauncherBodyDepth.
 	launcherDepth int
@@ -738,6 +742,13 @@ func dispatchTrustedActionOnceIn(
 		}()
 	}
 	request.posixReadingTwin = false
+	if twin, ok := grammarPlacementTwinRequest(request); ok {
+		defer func() {
+			twinFindings := dispatchTrustedAction(parent, twin)
+			findings = withTwinDetections(withTwinAlerts(withTwinRuleProofs(findings, twinFindings), twinFindings), twinFindings)
+		}()
+	}
+	request.grammarPlacementTwin = false
 	if request.byNameGuestCWD == "" {
 		request.byNameGuestCWD = copyModeByNameGuestCWD(parent, request)
 	}
@@ -13467,6 +13478,7 @@ func posixReadingTwinRequest(request trustedActionRequest) (trustedActionRequest
 	twin := windowsReadingTwin(request)
 	twin.Input.DialectHint = ""
 	twin.windowsShellDialect, twin.windowsPowerShellReading, twin.posixReadingTwin = false, nil, false
+	twin.grammarPlacementTwin = false
 	return twin, true
 }
 
