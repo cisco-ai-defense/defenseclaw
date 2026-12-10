@@ -2856,6 +2856,9 @@ func (w *walker) applyCWDChange(program string, args []Word, dialect Dialect, co
 			break // CDPATH may resolve a bare name elsewhere (review R3-6 / review 6 B)
 		}
 		succ = w.placeCDTarget(dir.Value, old)
+		if succ.cwd != "" && len(succ.alt) == 0 && w.o.LinkNameIsDir != nil && w.o.LinkNameIsDir(succ.cwd) {
+			mayFail = false
+		}
 	}
 	stackTarget := succ.cwd
 	// A conditional cd (in an if/case/loop/&&-tail/function) cannot be proven to

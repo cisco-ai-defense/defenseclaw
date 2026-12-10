@@ -47,12 +47,15 @@ func v2ApplyShellTierParity(
 		} else if v2HasUnverifiedNestedLoopWriteInProtectedHome(request, command, res.ExtractResult) {
 			findings = v2AppendAuthorizedKeysBlock(findings, unreadWriteTargetTitle)
 		} else if !v2CommandExplicitlyTargetsAuthorizedKeys(command, request.Input.ActiveHome) {
-			if !clientRes.Incomplete() && res.Shadow.Tier == string(effectTierUnknown) {
-				findings = v2DropUnresolvedAuthorizedKeysFindings(findings)
-			} else if request.ResolvedWriteTargets[hookpaths.UnprovenReasonKey] == "dynamic-argument" &&
-				v2ClientTargetsAllOrdinary(request.ResolvedWriteTargets, request.Input.ActiveHome) &&
-				(res.Shadow.Tier == string(effectTierUnknown) ||
-					(res.Shadow.Tier == string(effectTierClean) && v2IsPlainQuotedForLoopCopy(command))) {
+			if (!clientRes.Incomplete() && res.Shadow.Tier == string(effectTierUnknown)) ||
+				(request.ResolvedWriteTargets != nil &&
+					request.ResolvedWriteTargets[hookpaths.CWDKey] != "" &&
+					request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] != hookpaths.ProtectedTargetDecision &&
+					request.ResolvedWriteTargets[hookpaths.BudgetKey] != "1" &&
+					request.ResolvedWriteTargets[hookpaths.DotDotWalkUnresolvedKey] != "1" &&
+					v2ClientTargetsNoProtectedOrUnresolved(request.ResolvedWriteTargets, request.Input.ActiveHome) &&
+					(res.Shadow.Tier == string(effectTierUnknown) ||
+						(res.Shadow.Tier == string(effectTierClean) && v2IsPlainQuotedForLoopCopy(command)))) {
 				findings = v2DropUnresolvedAuthorizedKeysFindings(findings)
 			}
 		}
@@ -438,7 +441,7 @@ func v2ApplyProcLinkParity(request trustedActionRequest, res effects.Result, fin
 		return protectedName && hookpaths.ProcessLinkWriteUnproved(p, isGuest)
 	}
 	isProtected := func(p string) bool {
-		return hookpaths.ProtectedSSHReach(p, home, request.targetMemo) != hookpaths.GradeNone
+		return v2IsAuthorizedKeysPath(p, home)
 	}
 	for _, e := range res.Effects {
 		switch e.Kind {

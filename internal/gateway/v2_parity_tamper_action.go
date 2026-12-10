@@ -352,7 +352,9 @@ func v2ApplyActionCommandDecisionParity(
 ) []RuleFinding {
 	cwd := request.Input.CWD
 	if request.ProtectedHomeHook && !filepath.IsAbs(cwd) {
-		if c := request.ResolvedWriteTargets[hookpaths.CWDKey]; filepath.IsAbs(c) {
+		if filepath.IsAbs(request.evidenceCWD) {
+			cwd = request.evidenceCWD
+		} else if c := request.ResolvedWriteTargets[hookpaths.CWDKey]; filepath.IsAbs(c) {
 			cwd = c
 		}
 	}

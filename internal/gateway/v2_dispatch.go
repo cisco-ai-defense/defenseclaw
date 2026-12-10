@@ -16,6 +16,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/effects"
 	"github.com/defenseclaw/defenseclaw/internal/effects/fsres"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/decide"
+	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/semantic"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/semanticpb"
 )
@@ -108,9 +109,21 @@ func v2RequestFromTrustedAction(request trustedActionRequest) V2EvalRequest {
 			skipLocalFS = true
 		}
 	}
+	cmd := in.Command
+	if !win && (strings.Contains(cmd, "/proc/self/cwd") || strings.Contains(cmd, "/proc/thread-self/cwd")) {
+		baseCWD := ""
+		if request.sandboxGuest && filepath.IsAbs(request.SandboxGuestCWD) {
+			baseCWD = filepath.Clean(request.SandboxGuestCWD)
+		} else if !request.ProtectedHomeHook && filepath.IsAbs(in.CWD) {
+			baseCWD = filepath.Clean(in.CWD)
+		}
+		if baseCWD != "" {
+			cmd = v2RewriteProcSelfCWD(cmd, baseCWD)
+		}
+	}
 	return V2EvalRequest{
 		Tool:                 in.Tool,
-		Command:              in.Command,
+		Command:              cmd,
 		Argv:                 in.Argv,
 		Args:                 in.Args,
 		CWD:                  effectiveCWD,
@@ -209,7 +222,7 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 	// a mutating path effect cannot be verified against user-home symlinks, so fail closed.
 	managedUnknownAK := (request.ProtectedHomeHook || request.ManagedInstall) &&
 		res.Shadow.Tier == string(effectTierUnknown) &&
-		(mutatingEffectKind(res.Shadow.Kind) || v2ResultHasMutatingOrCopySink(res.ExtractResult)) &&
+		v2ResultHasLocalMutatingPathEffect(res.ExtractResult) &&
 		!v2ClientTargetsAllOrdinary(request.ResolvedWriteTargets, request.Input.ActiveHome) &&
 		(effectSetContains(res.Shadow.Sets, effectrules.SetSSHAuthorizedKeys) ||
 			strings.Contains(v2Req.Command, "authorized_keys") || strings.Contains(string(v2Req.Args), "authorized_keys"))
@@ -716,6 +729,30 @@ func v2ProtectedHomeHasUnverifiedWrite(request trustedActionRequest, res effects
 	if !clientRes.Incomplete() {
 		return false
 	}
+	if request.ResolvedWriteTargets != nil &&
+		request.ResolvedWriteTargets[hookpaths.CWDKey] != "" &&
+		request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] != hookpaths.ProtectedTargetDecision &&
+		request.ResolvedWriteTargets[hookpaths.BudgetKey] != "1" &&
+		request.ResolvedWriteTargets[hookpaths.DotDotWalkUnresolvedKey] != "1" &&
+		v2ClientTargetsNoProtectedOrUnresolved(request.ResolvedWriteTargets, request.Input.ActiveHome) {
+		if cmd, ok := trustedBashCommandInput(request.Input); ok && strings.TrimSpace(cmd) != "" &&
+			(request.Input.DialectHint == actionfacts.DialectPOSIX || request.Input.DialectHint == "") {
+			clientCWD := request.Input.CWD
+			if !filepath.IsAbs(clientCWD) && filepath.IsAbs(request.evidenceCWD) {
+				clientCWD = request.evidenceCWD
+			}
+			if !filepath.IsAbs(clientCWD) {
+				clientCWD = request.ResolvedWriteTargets[hookpaths.CWDKey]
+			}
+			memo := request.targetMemo
+			if memo == nil {
+				memo = hookpaths.NewTargetMemo()
+			}
+			if memo.ActionCommandDecisionInShell(cmd, clientCWD, request.Input.ActiveHome, request.ResolvedWriteTargets, true) != hookpaths.ProtectedTargetDecision {
+				return false
+			}
+		}
+	}
 	parityRes := &v2ParityClientResolver{client: clientRes, evidence: request.ResolvedWriteTargets}
 	flavor := effects.FlavorPOSIX
 	if request.windowsShellDialect || windowsShapedPath(request.Input.CWD) || windowsShapedPath(request.Input.ActiveHome) {
@@ -775,4 +812,43 @@ func v2RuleTombstonedInGeneration(gen *compiledRulePackCategories, id string) bo
 		}
 	}
 	return false
+}
+
+func v2ResultHasLocalMutatingPathEffect(res effects.Result) bool {
+	for _, e := range res.Effects {
+		if e.Target.Type == effects.TargetPath && mutatingEffectKind(string(e.Kind)) {
+			return true
+		}
+	}
+	return false
+}
+
+func v2ClientTargetsNoProtectedOrUnresolved(targets map[string]string, home string) bool {
+	for k, v := range targets {
+		if strings.HasPrefix(k, "\x00") {
+			continue
+		}
+		if v == "" || v == "?" {
+			return false
+		}
+		sl := filepath.ToSlash(filepath.Clean(v))
+		for _, bad := range []string{"/.ssh/authorized_keys", "/.defenseclaw/", "/.claude/settings.json", "/.codex/hooks.json"} {
+			if strings.Contains(sl, bad) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func v2RewriteProcSelfCWD(cmd, baseCWD string) string {
+	base := path.Clean(filepath.ToSlash(baseCWD))
+	parent := path.Dir(base)
+	r := strings.NewReplacer(
+		"/proc/self/cwd/..", parent,
+		"/proc/thread-self/cwd/..", parent,
+		"/proc/self/cwd", base,
+		"/proc/thread-self/cwd", base,
+	)
+	return r.Replace(cmd)
 }

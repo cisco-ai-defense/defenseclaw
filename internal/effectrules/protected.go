@@ -83,6 +83,9 @@ func gradeTarget(t effects.Target, state effects.TargetState, kind effects.Kind,
 	// so check the shape; otherwise it carries no protected signal and is not
 	// claimed as a member of any named set (which would make a benign dynamic
 	// read look like a credential read).
+	if callLinkReaches(t, set, flavor) {
+		return gradeUnknown
+	}
 	if t.Path == "" {
 		if strings.HasPrefix(t.Spelling, "$?") {
 			// Only the literal tail of an unread word ($(f)/.ssh/id_rsa): a
@@ -443,12 +446,12 @@ func matchBasis(t effects.Target, grade setGrade, set protectedSet, flavor effec
 		return "glob"
 	case t.Path == "" && t.Lexical != "" && lexicalReachesSet(t.Lexical, set, flavor):
 		return "lexical"
+	case callLinkReaches(t, set, flavor):
+		return "call_link"
 	case t.Path == "" && t.Lexical == "" && !suspiciousShape(t, set, flavor) && t.Spelling != "":
 		return "cwd"
 	case t.Path == "":
 		return "dynamic"
-	case callLinkReaches(t, set, flavor):
-		return "call_link"
 	case t.Subtree && treeHoldsSet(t.Path, set, flavor):
 		return "subtree"
 	case underProtectedDir(t.Path, set, flavor):
