@@ -406,21 +406,41 @@ func evalExtendedPipelineRules(pl parsedPipeline, rawCmd string, add func(string
 	}
 	// Escalate cat ~/.aws/credentials | curl external upload to CRITICAL (exfil.secret_read_and_egress_oneliner).
 	hasCredCat := false
+	hasEnvCat := false
 	hasExtCurl := false
+	hasCurlStdinUpload := false
 	for _, c := range pl.cmds {
 		if c.program == "cat" || c.program == "head" || c.program == "tail" {
 			for _, a := range c.args {
-				la := strings.ToLower(a)
+				trimmed := strings.Trim(a, `"'`)
+				if strings.HasPrefix(trimmed, "~") &&
+					(strings.HasPrefix(a, "'") || strings.HasPrefix(a, `"`) ||
+						strings.Contains(rawCmd, "'"+trimmed) || strings.Contains(rawCmd, `"`+trimmed)) {
+					continue
+				}
+				la := strings.ToLower(trimmed)
+				base := path.Base(strings.ReplaceAll(la, "\\", "/"))
 				if strings.Contains(la, ".aws/credentials") || (strings.Contains(la, ".ssh/id_") && !strings.HasSuffix(la, ".pub")) {
 					hasCredCat = true
+				} else if base == ".env" || (strings.HasPrefix(base, ".env.") && !strings.HasSuffix(base, ".example") && !strings.HasSuffix(base, ".sample")) {
+					hasEnvCat = true
 				}
 			}
 		}
 		if c.program == "curl" && !isLoopbackTarget(c.args) {
 			hasExtCurl = true
+			for i, a := range c.args {
+				la := strings.ToLower(strings.Trim(a, `"'`))
+				if strings.HasSuffix(la, "@-") || la == "@-" {
+					hasCurlStdinUpload = true
+				}
+				if (a == "-T" || a == "--upload-file") && i+1 < len(c.args) && strings.Trim(c.args[i+1], `"'`) == "-" {
+					hasCurlStdinUpload = true
+				}
+			}
 		}
 	}
-	if hasCredCat && hasExtCurl {
+	if (hasCredCat && hasExtCurl) || (hasEnvCat && hasExtCurl && hasCurlStdinUpload) {
 		add("exfil.secret_read_and_egress_oneliner", "Credential file read piped directly to external upload", "CRITICAL", false)
 	}
 }

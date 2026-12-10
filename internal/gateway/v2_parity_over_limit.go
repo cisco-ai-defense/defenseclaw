@@ -258,6 +258,9 @@ func v2AppendExactContractFindings(
 		v2SSHPrivateKeyWriteProof(request.Input, facts) {
 		addContract("PATH-SSH-DIR", true, false)
 	}
+	if len(actionfacts.ExactSourceArchiveUploads(facts)) > 0 {
+		addContract("exfil.source_archive_external_transfer", false, true)
+	}
 	return findings
 }
 

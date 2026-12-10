@@ -20,7 +20,10 @@ import (
 	"mvdan.cc/sh/v3/syntax"
 )
 
-var v2ParityHomeRootRE = regexp.MustCompile(`(?:^|/)(?:home|Users)/[^/\s]+/|^/root/`)
+var (
+	v2ParityHomeRootRE   = regexp.MustCompile(`^/(?:home|Users)/[^/\s]+/$|^/root/$`)
+	v2ParityHomePrefixRE = regexp.MustCompile(`^/(?:home|Users)/[^/\s]+/|^/root/`)
+)
 
 type v2ParityCredentialSpec struct {
 	rel      string
@@ -406,6 +409,12 @@ func v2ParityEvalExtractedEffects(
 			if e.Kind != effects.KindPermissionChange {
 				if spec, ok := v2ParityMatchCredentialPath(sp, request.Input.ActiveHome); ok {
 					findings = v2ParityApplyCredentialFinding(findings, spec, strict)
+				} else if strict && v2IsStrictAWSCredentialsCopyPath(sp, request.Input.ActiveHome) {
+					findings = v2ParityApplyCredentialFinding(findings, v2ParityCredentialSpec{
+						rel: ".aws/credentials", ruleID: "PATH-AWS-CREDS",
+						title: "AWS credentials copy modification", severity: "CRITICAL",
+						credSet: decide.SetAWSCredentials,
+					}, strict)
 				}
 			}
 		}
@@ -438,7 +447,7 @@ func v2ParityIsAuthorizedKeysPath(sp, activeHome string) bool {
 			return true
 		}
 	}
-	return v2ParityHomeRootRE.MatchString(sp)
+	return v2ParityHomePrefixRE.MatchString(sp)
 }
 
 func v2ParityIsShellHistoryPath(lowSP string) bool {

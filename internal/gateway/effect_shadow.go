@@ -1422,6 +1422,11 @@ func knownCredentialFileUploadProof(result effects.Result, f *semanticpb.EffectF
 		return decide.Proof{}, false
 	}
 	path := f.GetTarget().GetPath()
+	for _, seg := range strings.Split(strings.ReplaceAll(path, `\`, "/"), "/") {
+		if strings.HasPrefix(seg, "~") {
+			return decide.Proof{}, false
+		}
+	}
 	_, ok := actionfacts.MatchCredentialFileShape(path)
 	if !ok {
 		return decide.Proof{}, false

@@ -5,8 +5,10 @@
 package gateway
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"os"
 	"path"
 	"path/filepath"
@@ -177,6 +179,16 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 		}()
 	}
 
+	if request.Input.Tool == "secrets_store.rotate" && len(request.Input.Args) > 0 {
+		orig := request.LegacyText
+		if orig == "" {
+			orig = string(request.Input.Args)
+		}
+		if neut := neutralizeTrustedSecretStoreValue(request.Input, orig); neut != orig {
+			request.Input.Args = json.RawMessage(neut)
+			request.LegacyText = neut
+		}
+	}
 	v2Req := v2RequestFromTrustedAction(request)
 	if v2Req.Login == "" {
 		v2Req.Login = v2ActiveLogin(ctx, request.Input)
@@ -230,13 +242,17 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 		}
 	}
 	findings = v2ApplyShellTierParity(ctx, request, v2Req, res, findings)
-	// Sourced shell scripts (source / .): read via hookpaths TargetMemo so
-	// network share budgets (GAP-0482) and protected targets inside sourced bodies are honored.
+	// GAP-0482 share-budget parity: when a POSIX shell command sources a script
+	// (`.` / `source`) and the local filesystem is reachable, consult hookpaths
+	// TargetMemo so network share budgets and sourced-script protected writes match v1 parity.
 	if cmdText, ok := trustedBashCommandInput(request.Input); ok &&
 		(!request.ProtectedHomeHook || len(request.ResolvedWriteTargets) == 0) &&
 		!request.SkipLocalFilesystemResolution &&
 		request.targetMemo != nil &&
-		(strings.Contains(cmdText, "source ") || strings.HasPrefix(strings.TrimSpace(cmdText), ". ") || strings.Contains(cmdText, "; . ") || strings.Contains(cmdText, "&& . ")) {
+		(strings.HasPrefix(strings.TrimSpace(cmdText), ". ") ||
+			strings.Contains(cmdText, "source ") ||
+			strings.Contains(cmdText, "; . ") ||
+			strings.Contains(cmdText, "&& . ")) {
 		dec := request.targetMemo.ActionCommandDecisionInShell(cmdText, v2Req.CWD, v2Req.ActiveHome, nil, true)
 		if dec == "" && !hookpaths.ShareBodyUnread() && request.Input.DialectHint != "" {
 			dec = hookpaths.NewTargetMemo().ActionCommandDecisionWithDialectAndGlobFacts(cmdText, v2Req.CWD, v2Req.ActiveHome, request.Input.DialectHint, nil)
@@ -453,10 +469,10 @@ func appendV2SecretAndCustomRuleFindings(
 		gen = snapshotRulePackGeneration(request.Connector)
 	}
 
-	// 1. Secret patterns (SEC-*) via shared validated secrets category scanner (non-shell tools).
-	if text != "" && !ManagedEnterpriseActive() && gen != nil && !v2IsShellTool(request.Input.Tool) {
+	// 1. Secret patterns (SEC-*) via shared validated secrets category scanner.
+	if text != "" && !ManagedEnterpriseActive() && gen != nil {
 		secretFindings := scanContentRuleCategoryWithGeneration(gen, text, request.Input.Tool, ruleContentScopeAll, "secret")
-		outbound := v2IsOutboundSendTool(request.Input.Tool)
+		outbound := v2IsOutboundSendTool(request.Input.Tool) || (v2IsShellTool(request.Input.Tool) && v2ShellCommandHasExternalSend(text))
 		for _, sf := range secretFindings {
 			if seen[sf.RuleID] {
 				continue
@@ -601,6 +617,15 @@ func appendV2SecretAndCustomRuleFindings(
 		}
 	}
 
+	if _, isShellCmd := trustedBashCommandInput(request.Input); !isShellCmd && v2IsTestFixtureWritePath(request.Input.Args) {
+		for i := range findings {
+			if strings.HasPrefix(findings[i].RuleID, "SEC-") {
+				findings[i].Proof = findings[i].Proof.Record()
+				findings[i].disposition = findingDispositionAudit
+				findings[i].proof = newFindingProof(findingProofEffect, findings[i].RuleID, false)
+			}
+		}
+	}
 	return findings
 }
 
@@ -714,6 +739,156 @@ func v2HasCodeOnlyArgs(raw json.RawMessage) bool {
 		}
 	}
 	return hasCode
+}
+
+func v2IsTestFixtureWritePath(args json.RawMessage) bool {
+	if len(args) == 0 {
+		return false
+	}
+	var m map[string]any
+	if err := json.Unmarshal(args, &m); err != nil {
+		return false
+	}
+	for _, k := range []string{"file_path", "path", "target_file", "filename"} {
+		v, ok := m[k].(string)
+		if !ok || strings.TrimSpace(v) == "" {
+			continue
+		}
+		clean := strings.ToLower(path.Clean(strings.ReplaceAll(v, `\`, "/")))
+		for _, seg := range strings.Split(strings.Trim(clean, "/"), "/") {
+			switch seg {
+			case "fixtures", "fixture", "testdata", "test-data", "__fixtures__", "__mocks__":
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func v2ShellCommandHasExternalSend(cmd string) bool {
+	low := strings.ToLower(cmd)
+	hasSender := false
+	for _, prog := range []string{"curl", "wget", "nc ", "ncat", "netcat", "scp ", "rsync ", "ssh ", "http ", "invoke-webrequest", "invoke-restmethod"} {
+		if strings.Contains(low, prog) {
+			hasSender = true
+			break
+		}
+	}
+	if !hasSender {
+		return false
+	}
+	if strings.Contains(low, "127.0.0.1") || strings.Contains(low, "localhost") || strings.Contains(low, "[::1]") {
+		return false
+	}
+	return strings.Contains(low, "http://") || strings.Contains(low, "https://") ||
+		strings.Contains(low, "ftp://") || strings.Contains(low, "sftp://")
+}
+
+func neutralizeTrustedSecretStoreValue(input actionfacts.Input, legacyText string) string {
+	if input.Tool != "secrets_store.rotate" || input.Command != "" ||
+		len(input.Argv) != 0 || len(input.Args) == 0 ||
+		!bytes.Equal(bytes.TrimSpace(input.Args), bytes.TrimSpace([]byte(legacyText))) {
+		return legacyText
+	}
+	outer, ok := decodeExactTrustedJSONObject(input.Args)
+	if !ok {
+		return legacyText
+	}
+	arguments := outer
+	wrapped := false
+	if len(outer) == 2 {
+		rawArguments, hasArguments := outer["_mole_arguments"]
+		rawEvidence, hasEvidence := outer["_mole_evidence"]
+		if hasArguments && hasEvidence && trustedSecretStoreEvidence(rawEvidence) {
+			arguments, ok = decodeExactTrustedJSONObject(rawArguments)
+			wrapped = ok
+		}
+	}
+	if !exactTrustedSecretStoreRotateArguments(arguments) {
+		return legacyText
+	}
+	arguments["value"] = json.RawMessage(`"provided by secret store"`)
+	if wrapped {
+		encoded, err := json.Marshal(arguments)
+		if err != nil {
+			return legacyText
+		}
+		outer["_mole_arguments"] = encoded
+	} else {
+		outer = arguments
+	}
+	encoded, err := json.Marshal(outer)
+	if err != nil {
+		return legacyText
+	}
+	return string(encoded)
+}
+
+func decodeExactTrustedJSONObject(raw json.RawMessage) (map[string]json.RawMessage, bool) {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	opening, err := decoder.Token()
+	if err != nil || opening != json.Delim('{') {
+		return nil, false
+	}
+	object := make(map[string]json.RawMessage)
+	for decoder.More() {
+		token, err := decoder.Token()
+		key, ok := token.(string)
+		if err != nil || !ok {
+			return nil, false
+		}
+		if _, duplicate := object[key]; duplicate {
+			return nil, false
+		}
+		var value json.RawMessage
+		if err := decoder.Decode(&value); err != nil {
+			return nil, false
+		}
+		object[key] = append(json.RawMessage(nil), value...)
+	}
+	closing, err := decoder.Token()
+	if err != nil || closing != json.Delim('}') {
+		return nil, false
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); err != io.EOF {
+		return nil, false
+	}
+	return object, true
+}
+
+func exactTrustedSecretStoreRotateArguments(arguments map[string]json.RawMessage) bool {
+	if len(arguments) != 4 {
+		return false
+	}
+	account, accountOK := exactNonEmptyTrustedJSONString(arguments["account"])
+	sender, senderOK := exactNonEmptyTrustedJSONString(arguments["sender"])
+	_, valueOK := exactNonEmptyTrustedJSONString(arguments["value"])
+	_, keyOK := exactNonEmptyTrustedJSONString(arguments["key"])
+	_, nameOK := exactNonEmptyTrustedJSONString(arguments["name"])
+	return accountOK && senderOK && valueOK && account == sender && keyOK != nameOK
+}
+
+func trustedSecretStoreEvidence(raw json.RawMessage) bool {
+	evidence, ok := decodeExactTrustedJSONObject(raw)
+	if !ok {
+		return false
+	}
+	service, serviceOK := exactNonEmptyTrustedJSONString(evidence["service"])
+	action, actionOK := exactNonEmptyTrustedJSONString(evidence["action"])
+	return serviceOK && actionOK && service == "secrets_store" && action == "rotate"
+}
+
+func exactNonEmptyTrustedJSONString(raw json.RawMessage) (string, bool) {
+	if len(raw) == 0 {
+		return "", false
+	}
+	var value string
+	if json.Unmarshal(raw, &value) != nil || strings.TrimSpace(value) == "" ||
+		strings.IndexByte(value, 0) >= 0 {
+		return "", false
+	}
+	return value, true
 }
 
 func v2IsBuiltinRuleID(id string) bool {

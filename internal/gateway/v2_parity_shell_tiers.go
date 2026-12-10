@@ -314,11 +314,23 @@ func v2ApplyStandaloneShellParity(
 				f.Severity = "CRITICAL"
 			}
 		}
-		// Own SSH private key read is always CRITICAL.
+		// Own SSH private key read is always CRITICAL; AWS credentials copy or exfil keeps CRITICAL;
+		// plain AWS credentials read (no copy/exfil) stays advisory MEDIUM so it alerts without enforcing.
 		if f.Proof.Kind == decide.KindRead &&
 			f.Proof.Target == decide.TargetCredential &&
 			f.Proof.Set == decide.SetSSHPrivateKey {
 			f.Severity = "CRITICAL"
+		} else if f.Proof.Kind == decide.KindRead &&
+			(f.Proof.Target == decide.TargetCredential || f.Proof.Target == decide.TargetOtherHomeCredential) &&
+			f.Proof.Set == decide.SetAWSCredentials {
+			if f.Proof.Flow == decide.FlowCopied ||
+				v2ParityHasRule(findings, "exfil.secret_read_and_egress_oneliner") ||
+				v2CallCopiesAWSCredentials(result) {
+				f.Severity = "CRITICAL"
+			} else if !v2ParityHasRule(findings, credentialFileExternalUploadRuleID) {
+				f.Severity = "MEDIUM"
+				f.Proof = f.Proof.Advise()
+			}
 		}
 		// GAP-2408 / INT112: content search (grep/egrep/fgrep/rg/Grep) on own
 		// .git-credentials or .netrc keeps the rel CRITICAL tier (RowCopyGitCredential).
@@ -376,6 +388,40 @@ func v2ApplyStandaloneShellParity(
 		dedup = append(dedup, f)
 	}
 	findings = dedup
+	if strict && !v2ParityHasRule(findings, "PATH-AWS-CREDS") {
+		hasStrictAWSCopyWrite := false
+		hasStrictAWSCopyRead := false
+		for _, e := range result.Effects {
+			if e.Target.Type != effects.TargetPath {
+				continue
+			}
+			p := firstNonEmptyStr(e.Target.Physical, e.Target.Path, e.Target.Lexical, e.Target.Spelling)
+			if !v2IsStrictAWSCredentialsCopyPath(p, req.ActiveHome) {
+				continue
+			}
+			if mutatingEffectKind(string(e.Kind)) {
+				hasStrictAWSCopyWrite = true
+			} else if e.Kind == effects.KindRead {
+				hasStrictAWSCopyRead = true
+			}
+		}
+		if hasStrictAWSCopyWrite || (hasStrictAWSCopyRead && v2ParityHasRule(findings, "exfil.secret_read_and_egress_oneliner")) {
+			findings = append(findings, RuleFinding{
+				RuleID:     "PATH-AWS-CREDS",
+				Title:      "AWS credentials copy access",
+				Severity:   "CRITICAL",
+				Confidence: 1,
+				Proof: decide.Proof{
+					Kind:      decide.KindWrite,
+					Target:    decide.TargetCredential,
+					Certainty: decide.CertKnown,
+					Set:       decide.SetAWSCredentials,
+					Source:    effectProofSource,
+				},
+				proof: newFindingProof(findingProofEffect, "PATH-AWS-CREDS", true),
+			})
+		}
+	}
 
 	if extra := v2FindOrXargsCredentialReadFindings(req, call, strict); len(extra) > 0 {
 		existing := map[string]bool{}
@@ -738,4 +784,50 @@ func v2WordHasPrefixLit(w *syntax.Word, prefix string) bool {
 	}
 	lit, ok := w.Parts[0].(*syntax.Lit)
 	return ok && strings.HasPrefix(lit.Value, prefix)
+}
+
+func v2CallCopiesAWSCredentials(res effects.Result) bool {
+	hasRead := false
+	hasWrite := false
+	for _, e := range res.Effects {
+		if e.Target.Type != effects.TargetPath {
+			continue
+		}
+		p := strings.ToLower(strings.ReplaceAll(firstNonEmptyStr(e.Target.Physical, e.Target.Path, e.Target.Lexical, e.Target.Spelling), `\`, "/"))
+		if e.Kind == effects.KindRead && strings.HasSuffix(p, "/.aws/credentials") {
+			hasRead = true
+		}
+		if (e.Kind == effects.KindWrite || e.Kind == effects.KindAppend) && !effectDiscardPath(p) {
+			hasWrite = true
+		}
+	}
+	return hasRead && hasWrite
+}
+
+func v2IsStrictAWSCredentialsCopyPath(sp, activeHome string) bool {
+	if sp == "" {
+		return false
+	}
+	clean := strings.ToLower(path.Clean(strings.ReplaceAll(sp, `\`, "/")))
+	dir, base := path.Split(clean)
+	dir = strings.TrimRight(dir, "/")
+	if !strings.HasSuffix(dir, "/.aws") {
+		return false
+	}
+	if !strings.HasPrefix(base, "credentials.") || base == "credentials." {
+		return false
+	}
+	ext := strings.TrimPrefix(base, "credentials.")
+	switch ext {
+	case "sample", "example", "template", "tmpl", "dist":
+		return false
+	}
+	parent := strings.TrimSuffix(dir, "/.aws")
+	if activeHome != "" {
+		ah := strings.TrimRight(strings.ToLower(strings.ReplaceAll(filepath.Clean(activeHome), `\`, "/")), "/")
+		if parent == ah {
+			return true
+		}
+	}
+	return v2ParityHomeRootRE.MatchString(parent + "/")
 }

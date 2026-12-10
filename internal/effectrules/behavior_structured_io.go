@@ -225,8 +225,13 @@ func evalSecretAndC2Patterns(call effects.Call, add func(string, string, string,
 			add("SEC-AWS-KEY", "Hardcoded AWS access key ID in tool arguments", "HIGH", true)
 		}
 	}
-	for _, sub := range reSecretAssignKV.FindAllStringSubmatch(combined, 4) {
-		if len(sub) > 1 && !isPlaceholderSecret(sub[1]) {
+	for _, idx := range reSecretAssignKV.FindAllStringSubmatchIndex(combined, 4) {
+		if len(idx) >= 4 && idx[2] >= 0 && idx[3] >= 0 {
+			val := combined[idx[2]:idx[3]]
+			after := strings.TrimLeft(combined[idx[1]:], " 	")
+			if strings.HasPrefix(after, "(") || strings.ContainsAny(val, "()") || isPlaceholderSecret(val) {
+				continue
+			}
 			add("SEC-SECRET-ASSIGN", "Hardcoded API secret or token assignment", "HIGH", true)
 			break
 		}
@@ -236,7 +241,7 @@ func evalSecretAndC2Patterns(call effects.Call, add func(string, string, string,
 			// Avoid matching generic flag syntax like --password= or short inert words.
 			val := sub[1]
 			hasDigitOrSym := strings.ContainsAny(val, "0123456789!@#$%^&*_-")
-			if hasDigitOrSym && len(val) >= 7 {
+			if hasDigitOrSym && len(val) >= 7 && !strings.ContainsAny(val, "()") {
 				add("SEC-PASSWORD-ASSIGN", "Hardcoded password literal in command or arguments", "HIGH", true)
 				break
 			}

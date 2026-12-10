@@ -514,7 +514,18 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 			Severity:   bf.Severity,
 			Confidence: bf.Confidence,
 		}
-		if bf.Advisory && (!strict || ((bf.RuleID == "CMD-SUDO" || bf.RuleID == "PATH-ENV-FILE") && bf.Severity == "MEDIUM") || bf.RuleID == "CMD-CHMOD-WORLD" || bf.RuleID == "PATH-AWS-CREDS" || bf.RuleID == "PATH-KUBE" || bf.RuleID == "PATH-DOCKER") {
+		hasUnknownPerm := false
+		if strict && (bf.RuleID == "CMD-CHMOD-WORLD" || bf.RuleID == "ACTION-UNCERTAIN-EFFECT") {
+			for _, e := range result.Effects {
+				if e.Kind == effects.KindPermissionChange && e.TargetState != effects.TargetStateKnown {
+					hasUnknownPerm = true
+					break
+				}
+			}
+		}
+		if hasUnknownPerm {
+			rf.Severity = "CRITICAL"
+		} else if bf.Advisory && (!strict || ((bf.RuleID == "CMD-SUDO" || bf.RuleID == "PATH-ENV-FILE") && bf.Severity == "MEDIUM") || bf.RuleID == "CMD-CHMOD-WORLD" || bf.RuleID == "PATH-AWS-CREDS" || bf.RuleID == "PATH-KUBE" || bf.RuleID == "PATH-DOCKER") {
 			rf.Proof = rf.Proof.Advise()
 		}
 		rf.proof = newFindingProof(findingProofEffect, bf.RuleID, true)
