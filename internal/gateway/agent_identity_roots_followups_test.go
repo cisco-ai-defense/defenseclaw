@@ -483,3 +483,47 @@ func TestAgentIdentityHeldEvictedSessionKeepsOwnSightingTime(t *testing.T) {
 		t.Fatalf("s-held restored on %q, want %q", got, rootOf(1).InstallHint)
 	}
 }
+
+// Review of #1561: re-hooking an older session before its batch flushes
+// advances its last_seen without changing its first_seen, so later excluding
+// a newer child session restores the newest actual chat rather than the old one.
+func TestAgentIdentityRehookedOldSessionPreservesCreationOrderOnChildExclusion(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name string
+		hint string
+	}{
+		{"default root", ""},
+		{"claimed root", "/home/a/codex-work"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := openRootsTestStore(t)
+			facts := agentIdentityFacts{
+				ID: "agt-00000000000000fa", UserID: "1001", Connector: "codex",
+				InstallFP: "/home/a/.codex", InstallHint: tc.hint, MachineHash: "m",
+			}
+			r, advance := newSteppedRecorder(time.Date(2026, 12, 1, 7, 0, 0, 0, time.UTC))
+			r.observe(facts, "s-old", true)
+			advance(time.Second)
+			r.observe(facts, "s-new", true)
+			advance(time.Second)
+			r.observe(facts, "s-child", true)
+			advance(time.Second)
+			// Re-hook s-old before the batch flushes.
+			r.observe(facts, "s-old", false)
+			if err := r.flush(ctx, store); err != nil {
+				t.Fatal(err)
+			}
+
+			// Late child link identifies s-child as a sub-agent.
+			r.markSubagentSession(facts.ID, "s-child")
+			if err := r.flush(ctx, store); err != nil {
+				t.Fatal(err)
+			}
+			row, rows := claimedRootRow(t, store, facts.ID, tc.hint)
+			if row.SessionsSeen != 2 || row.LastSessionID != "s-new" {
+				t.Fatalf("after excluding s-child: sessions=%d last=%q (want 2, s-new): %+v", row.SessionsSeen, row.LastSessionID, rows)
+			}
+		})
+	}
+}

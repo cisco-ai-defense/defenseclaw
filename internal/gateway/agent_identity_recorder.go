@@ -756,6 +756,7 @@ func (r *agentIdentityRecorder) restore(
 			copied := old
 			copied.SessionIDs = slices.Clone(old.SessionIDs)
 			copied.RootSessionSightings = slices.Clone(old.RootSessionSightings)
+			copied.SessionFirstSeenAt = maps.Clone(old.SessionFirstSeenAt)
 			copied.SessionSeenAt = maps.Clone(old.SessionSeenAt)
 			r.pending[rowKey] = &copied
 			if rowKey.ClaimedRootKey != "" {
@@ -771,7 +772,7 @@ func (r *agentIdentityRecorder) restore(
 			cur.LastSeen = old.LastSeen
 		}
 		for _, sessionID := range old.SessionIDs {
-			cur.NoteSessionAt(sessionID, old.SessionSeenTime(sessionID))
+			cur.NoteSessionTimes(sessionID, old.SessionFirstSeenTime(sessionID), old.SessionSeenTime(sessionID))
 		}
 		for _, sessionID := range old.RootSessionSightings {
 			cur.NoteRootSessionSightingAt(sessionID, old.SessionSeenTime(sessionID))
@@ -804,6 +805,7 @@ func (r *agentIdentityRecorder) snapshot() (
 		copied.ClaimedRootKey = key.ClaimedRootKey
 		copied.SessionIDs = slices.Clone(rec.SessionIDs)
 		copied.RootSessionSightings = slices.Clone(rec.RootSessionSightings)
+		copied.SessionFirstSeenAt = maps.Clone(rec.SessionFirstSeenAt)
 		copied.SessionSeenAt = maps.Clone(rec.SessionSeenAt)
 		pending[key] = copied
 	}

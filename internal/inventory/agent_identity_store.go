@@ -116,6 +116,12 @@ type AgentIdentityRecord struct {
 	// (up to agentIdentityBatchSessionCap). The upsert moves their
 	// root-session last_seen, so a restart restores a session's newest root.
 	RootSessionSightings []string `json:"-"`
+	// SessionFirstSeenAt records, in a batch, the earliest sighting timestamp
+	// of each newly counted session in SessionIDs, kept separate from
+	// SessionSeenAt so re-hooking an older session before flush does not alter
+	// session creation order (used when late sub-agent exclusion picks the
+	// replacement last_session_id).
+	SessionFirstSeenAt map[string]time.Time `json:"-"`
 	// SessionSeenAt records, in a batch, the latest sighting timestamp of each
 	// named session in SessionIDs or RootSessionSightings. Persisting each
 	// session's own timestamp prevents unrelated sessions that advance the
@@ -161,6 +167,19 @@ func (s AgentIdentitySubagent) RowKey() AgentIdentityKey {
 // session past it is counted without its id.
 const agentIdentityBatchSessionCap = 1024
 
+func (r *AgentIdentityRecord) noteSessionFirstSeenAt(id string, at time.Time) {
+	if id == "" || at.IsZero() {
+		return
+	}
+	at = at.UTC()
+	if r.SessionFirstSeenAt == nil {
+		r.SessionFirstSeenAt = make(map[string]time.Time)
+	}
+	if prev := r.SessionFirstSeenAt[id]; prev.IsZero() || at.Before(prev) {
+		r.SessionFirstSeenAt[id] = at
+	}
+}
+
 func (r *AgentIdentityRecord) noteSessionSeenAt(id string, at time.Time) {
 	if id == "" || at.IsZero() {
 		return
@@ -174,8 +193,17 @@ func (r *AgentIdentityRecord) noteSessionSeenAt(id string, at time.Time) {
 	}
 }
 
-// SessionSeenTime returns the per-session sighting timestamp recorded for id
-// in r, falling back to r.LastSeen when callers populated SessionIDs or
+// SessionFirstSeenTime returns the earliest sighting timestamp recorded for id
+// in r, falling back to SessionSeenTime (and then r.LastSeen).
+func (r AgentIdentityRecord) SessionFirstSeenTime(id string) time.Time {
+	if t := r.SessionFirstSeenAt[id]; !t.IsZero() {
+		return t
+	}
+	return r.SessionSeenTime(id)
+}
+
+// SessionSeenTime returns the per-session latest sighting timestamp recorded
+// for id in r, falling back to r.LastSeen when callers populated SessionIDs or
 // RootSessionSightings directly without per-session timestamps.
 func (r AgentIdentityRecord) SessionSeenTime(id string) time.Time {
 	if t := r.SessionSeenAt[id]; !t.IsZero() {
@@ -201,15 +229,23 @@ func (r *AgentIdentityRecord) NoteSession(id string) {
 	r.NoteSessionAt(id, time.Time{})
 }
 
-// NoteSessionAt counts a session like NoteSession and records at as its
-// sighting time when id is named in this batch. If id is already named in
-// SessionIDs, its sighting time advances to at without counting it again.
+// NoteSessionAt counts a session like NoteSession and records at as both its
+// initial and latest sighting time when id is named in this batch.
 func (r *AgentIdentityRecord) NoteSessionAt(id string, at time.Time) {
+	r.NoteSessionTimes(id, at, at)
+}
+
+// NoteSessionTimes counts a session like NoteSession and merges its earliest
+// (firstAt) and latest (lastAt) sighting times when id is named in this batch.
+// If id is already named in SessionIDs, its timestamps merge without counting
+// it again.
+func (r *AgentIdentityRecord) NoteSessionTimes(id string, firstAt, lastAt time.Time) {
 	if id == "" {
 		return
 	}
 	if slices.Contains(r.SessionIDs, id) {
-		r.noteSessionSeenAt(id, at)
+		r.noteSessionFirstSeenAt(id, firstAt)
+		r.noteSessionSeenAt(id, lastAt)
 		return
 	}
 	if len(r.SessionIDs) < agentIdentityBatchSessionCap {
@@ -217,7 +253,8 @@ func (r *AgentIdentityRecord) NoteSessionAt(id string, at time.Time) {
 		if i := slices.Index(r.RootSessionSightings, id); i >= 0 {
 			r.RootSessionSightings = slices.Delete(r.RootSessionSightings, i, i+1)
 		}
-		r.noteSessionSeenAt(id, at)
+		r.noteSessionFirstSeenAt(id, firstAt)
+		r.noteSessionSeenAt(id, lastAt)
 	}
 	r.SessionsSeen++
 }
@@ -280,6 +317,7 @@ func (r *AgentIdentityRecord) ForgetSession(id string) {
 	if i := slices.Index(r.RootSessionSightings, id); i >= 0 {
 		r.RootSessionSightings = slices.Delete(r.RootSessionSightings, i, i+1)
 	}
+	delete(r.SessionFirstSeenAt, id)
 	delete(r.SessionSeenAt, id)
 	if r.LastSessionID == id {
 		r.LastSessionID = ""
@@ -509,6 +547,15 @@ func (s *InventoryStore) UpsertAgentIdentityBatch(
 			rootKey := rec.RowKey().ClaimedRootKey
 			// Sightings the batch holds no id for count as they are; each
 			// named session counts once while its deduplication row is retained.
+			sessionFirstSeen := func(sessionID string, fallbackOffset int) string {
+				if at := rec.SessionFirstSeenAt[sessionID]; !at.IsZero() {
+					return formatAgentIdentityTime(at)
+				}
+				if at := rec.SessionSeenAt[sessionID]; !at.IsZero() {
+					return formatAgentIdentityTime(at)
+				}
+				return formatAgentIdentityTime(last.Add(time.Duration(fallbackOffset) * time.Nanosecond))
+			}
 			sessionSeen := func(sessionID string, fallbackOffset int) string {
 				if at := rec.SessionSeenAt[sessionID]; !at.IsZero() {
 					return formatAgentIdentityTime(at)
@@ -522,12 +569,16 @@ func (s *InventoryStore) UpsertAgentIdentityBatch(
 				if sessionID == "" {
 					continue
 				}
+				firstSeen := sessionFirstSeen(sessionID, i)
 				seen := sessionSeen(sessionID, i)
+				if firstSeen > seen {
+					seen = firstSeen
+				}
 				var inserted sql.Result
 				if rootKey == "" {
-					inserted, err = sessionStmt.ExecContext(ctx, rec.AgentID, sessionID, seen, seen)
+					inserted, err = sessionStmt.ExecContext(ctx, rec.AgentID, sessionID, firstSeen, seen)
 				} else {
-					inserted, err = rootSessionStmt.ExecContext(ctx, rec.AgentID, rootKey, sessionID, seen, seen)
+					inserted, err = rootSessionStmt.ExecContext(ctx, rec.AgentID, rootKey, sessionID, firstSeen, seen)
 				}
 				if err != nil {
 					return err
