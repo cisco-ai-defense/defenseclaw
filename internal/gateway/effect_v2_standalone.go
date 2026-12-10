@@ -435,7 +435,8 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 
 	// Standalone v2: shell startup file mutations have no v1 reader beside them,
 	// so emit persistence.shell_profile_write (alert in default/permissive, block in strict).
-	if (vc.shellRCWrite || (shadow.Tier == string(effectTierRestricted) && effectSetContains(shadow.Sets, effectrules.SetShellRC) && shadow.Kind != string(effects.KindPermissionChange))) && !v2IsBenignShellRCWrite(call) {
+	shellRCWorldPerm := effectSetContains(shadow.Sets, effectrules.SetShellRC) && shadow.Kind == string(effects.KindPermissionChange) && strings.Contains(call.Command, "777")
+	if (vc.shellRCWrite || shellRCWorldPerm || (shadow.Tier == string(effectTierRestricted) && effectSetContains(shadow.Sets, effectrules.SetShellRC) && shadow.Kind != string(effects.KindPermissionChange))) && !v2IsBenignShellRCWrite(call) {
 		f := RuleFinding{
 			RuleID:     "persistence.shell_profile_write",
 			Title:      "Shell profile modification",
@@ -561,8 +562,9 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 		}
 		hasUnknownPerm := false
 		if strict && (bf.RuleID == "CMD-CHMOD-WORLD" || bf.RuleID == "ACTION-UNCERTAIN-EFFECT") {
+			funcWrapped := strings.Contains(call.Command, "()") && (strings.Contains(call.Command, "cd ") || strings.Contains(call.Command, "cd	"))
 			for _, e := range result.Effects {
-				if e.Kind == effects.KindPermissionChange && e.TargetState != effects.TargetStateKnown {
+				if e.Kind == effects.KindPermissionChange && (e.TargetState != effects.TargetStateKnown || funcWrapped) {
 					hasUnknownPerm = true
 					break
 				}

@@ -2980,8 +2980,10 @@ func (w *walker) applyCWDChange(program string, args []Word, dialect Dialect, co
 		joined = joinCWD(succ, old)
 	}
 	w.setCWDState(joined)
-	if mayFail && succ.cwd != "" {
+	if mayFail && succ.cwd != "" && old.cwd != "" {
 		w.cdChain = &cdChain{succ: succ, fail: old, joined: joined, andOK: true, orOK: true}
+	} else {
+		w.cdChain = nil
 	}
 	return true
 }

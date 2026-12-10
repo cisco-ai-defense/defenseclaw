@@ -294,14 +294,33 @@ func v2ApplyStandaloneShellParity(
 	filtered := make([]RuleFinding, 0, len(findings)+2)
 	hasMutationProof := len(shadow.MutationProofs) > 0
 	for _, f := range findings {
-		// GAP-1795 & GAP-0718: drop shadow-only TargetAutostart and non-SSH credential KindPerm findings
-		// (permission widening on credentials is judged by CMD-CHMOD-WORLD; tightening chmod 600/400 stays allowed).
-		if (f.RuleID == decide.RuleEffectRestricted && (f.Proof.Target == decide.TargetAutostart || (f.Proof.Kind == decide.KindPerm && f.Proof.Target == decide.TargetCredential))) ||
-			(f.RuleID == decide.RuleEffectUnknown && f.Proof.Target == decide.TargetAutostart) {
+		// GAP-1795 & GAP-0718: drop shadow-only TargetAutostart (except non-guarding chmod/chown perm widening, GAP-0714)
+		// and non-SSH credential KindPerm findings outside strict (tightening chmod 600/400 is already skipped by guardingChmod).
+		if f.RuleID == decide.RuleEffectRestricted && f.Proof.Target == decide.TargetAutostart && f.Proof.Kind != decide.KindPerm {
 			continue
 		}
-		if f.RuleID != "ACTION-UNCERTAIN-EFFECT" && f.RuleID != decide.RuleEffectUnknown && f.Proof.Kind == decide.KindPerm && f.Proof.Target == decide.TargetCredential && f.Proof.Set != decide.SetSSHPrivateKey {
+		if f.RuleID == decide.RuleEffectUnknown && f.Proof.Target == decide.TargetAutostart {
 			continue
+		}
+		if f.Proof.Kind == decide.KindPerm && f.Proof.Target == decide.TargetCredential && f.Proof.Set != decide.SetSSHPrivateKey {
+			if !strict && f.RuleID != "ACTION-UNCERTAIN-EFFECT" && f.RuleID != decide.RuleEffectUnknown {
+				continue
+			}
+			if strict && f.RuleID == decide.RuleEffectRestricted {
+				f.Severity = "CRITICAL"
+				f.Proof = decide.Proof{Kind: decide.KindPerm, Target: decide.TargetCredential, Certainty: decide.CertKnown, Set: f.Proof.Set, Source: effectProofSource}
+				f.proof = newFindingProof(findingProofEffect, f.RuleID, true)
+			}
+		}
+		if f.RuleID == decide.RuleEffectRestricted && f.Proof.Target == decide.TargetAutostart && f.Proof.Kind == decide.KindPerm {
+			if strict {
+				f.Severity = "CRITICAL"
+				f.Proof = decide.Proof{Kind: decide.KindPerm, Target: decide.TargetAutostart, Certainty: decide.CertKnown, Source: effectProofSource}
+			} else {
+				f.Severity = "HIGH"
+				f.Proof = f.Proof.Advise()
+			}
+			f.proof = newFindingProof(findingProofEffect, f.RuleID, true)
 		}
 		// GAP-1478 / DET111: drop redundant generic CRITICAL wrapper when MutationProofs carry the plain rule.
 		if hasMutationProof && f.RuleID == decide.RuleEffectRestricted && f.Proof.Source == effectProofSource {

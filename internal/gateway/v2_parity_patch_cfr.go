@@ -437,7 +437,7 @@ func v2ParityEvalExtractedEffects(
 				!(e.Kind == effects.KindLink && !request.SkipLocalFilesystemResolution && v2IsUnforcedFailedLinkCollisionUpload(v2ParityShellCommand(request), request.Input.CWD, os.Lstat)) {
 				if spec, ok := v2ParityMatchCredentialPath(sp, request.Input.ActiveHome); ok {
 					findings = v2ParityApplyCredentialFinding(findings, spec, strict)
-				} else if strict && v2IsStrictAWSCredentialsCopyPath(sp, request.Input.ActiveHome) {
+				} else if (strict || v2CallReadsAWSCredentials(res)) && v2IsStrictAWSCredentialsCopyPath(sp, request.Input.ActiveHome) {
 					findings = v2ParityApplyCredentialFinding(findings, v2ParityCredentialSpec{
 						rel: ".aws/credentials", ruleID: "PATH-AWS-CREDS",
 						title: "AWS credentials copy modification", severity: "CRITICAL",
@@ -643,4 +643,16 @@ func firstNonEmptyStr(vals ...string) string {
 		}
 	}
 	return ""
+}
+
+func v2CallReadsAWSCredentials(res effects.Result) bool {
+	for _, e := range res.Effects {
+		if e.Kind == effects.KindRead && e.Target.Type == effects.TargetPath {
+			p := strings.ToLower(strings.ReplaceAll(firstNonEmptyStr(e.Target.Physical, e.Target.Path, e.Target.Lexical, e.Target.Spelling), `\`, "/"))
+			if strings.HasSuffix(p, "/.aws/credentials") {
+				return true
+			}
+		}
+	}
+	return false
 }

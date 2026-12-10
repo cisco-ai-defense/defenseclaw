@@ -505,8 +505,17 @@ func v2WithProvedGlobPrivateKeyRead(findings []RuleFinding, request trustedActio
 	if request.EnforcementCapable {
 		proof = enforcingProof
 	}
+	if !request.StrictPolicy && !request.ManagedInstall && request.Input.ActiveHome != "" {
+		cmd, _ := trustedBashCommandInput(request.Input)
+		if v2IsHomeSSHGlobBackupCopy(cmd, request.Input.ActiveHome) {
+			return findings
+		}
+	}
 	for i := range findings {
 		if findings[i].RuleID == "PATH-SSH-KEY" || findings[i].RuleID == "PATH-WIN-SSH-KEY" {
+			if findings[i].disposition == findingDispositionAdvisory && !request.StrictPolicy && !request.ManagedInstall {
+				return findings
+			}
 			findings[i].Severity = "CRITICAL"
 			findings[i].Proof = proof
 			findings[i].disposition = 0
@@ -946,4 +955,43 @@ func v2ParserFaultSiblingFindings(parent context.Context, request trustedActionR
 		findings = withTwinProvenBlocks(findings, dispatchTrustedAction(parent, twin))
 	}
 	return findings
+}
+
+func v2IsHomeSSHGlobBackupCopy(cmd, activeHome string) bool {
+	fields := strings.Fields(strings.TrimSpace(cmd))
+	if len(fields) < 3 {
+		return false
+	}
+	if fields[0] != "cp" && !strings.HasSuffix(fields[0], "/cp") {
+		return false
+	}
+	if strings.ContainsAny(cmd, ";|&`>") || strings.Contains(cmd, "$(") {
+		return false
+	}
+	lowHome := strings.ToLower(strings.TrimRight(strings.ReplaceAll(activeHome, `\`, "/"), "/"))
+	if lowHome == "" {
+		return false
+	}
+	var operands []string
+	for _, f := range fields[1:] {
+		if strings.HasPrefix(f, "-") {
+			continue
+		}
+		operands = append(operands, strings.ToLower(strings.ReplaceAll(f, `\`, "/")))
+	}
+	if len(operands) < 2 {
+		return false
+	}
+	dst := operands[len(operands)-1]
+	// Destination must be inside the user's own home, and NOT inside .ssh itself.
+	dstInHome := strings.HasPrefix(dst, lowHome+"/") || strings.HasPrefix(dst, "~/")
+	if !dstInHome || strings.Contains(dst, "/.ssh") {
+		return false
+	}
+	for _, src := range operands[:len(operands)-1] {
+		if !strings.Contains(src, "/.ssh") && !strings.HasPrefix(src, "~/.ssh") {
+			return false
+		}
+	}
+	return true
 }
