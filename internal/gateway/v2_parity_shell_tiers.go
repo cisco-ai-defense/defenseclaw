@@ -1056,8 +1056,8 @@ func v2IsAuthorizedKeysLinkArchiveOrRedirect(call effects.Call, res effects.Resu
 		strings.Contains(low, "--link") || strings.Contains(low, "--symbolic-link") || strings.Contains(low, " -al ")) {
 		return true
 	}
-	// Archive creation or diff --output containing authorized_keys
-	if (strings.Contains(low, "tar ") && (strings.Contains(low, " -c") || strings.Contains(low, " czf") || strings.Contains(low, " cf"))) ||
+	// Archive creation or diff --output containing authorized_keys (case-sensitive for -c vs -C dir flag)
+	if (strings.Contains(low, "tar ") && (strings.Contains(call.Command, " -c") || strings.Contains(call.Command, " czf") || strings.Contains(call.Command, " cf"))) ||
 		(strings.Contains(low, "diff ") && strings.Contains(low, "--output")) {
 		return true
 	}

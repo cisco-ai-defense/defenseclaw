@@ -1556,6 +1556,20 @@ func effectSendExternal(t effects.Target) bool {
 			host = u.Hostname()
 		}
 	}
+	if host == "" && t.Type == effects.TargetRemote && t.Spelling != "" {
+		sp := strings.TrimSpace(t.Spelling)
+		if at := strings.LastIndex(sp, "@"); at >= 0 {
+			sp = sp[at+1:]
+		}
+		if strings.HasPrefix(sp, "[") {
+			if end := strings.IndexByte(sp, ']'); end > 1 {
+				sp = sp[1:end]
+			}
+		} else if colon := strings.IndexByte(sp, ':'); colon >= 0 {
+			sp = sp[:colon]
+		}
+		host = sp
+	}
 	if at := strings.LastIndex(host, "@"); at >= 0 {
 		host = host[at+1:]
 	}

@@ -82,6 +82,32 @@ func v2ParityStrictPatchHasSymlink(request trustedActionRequest, res effects.Res
 // v2ParityBuildGenericCall translates a generic/MCP tool call (one without a
 // known ActionFacts tool contract) into a shell or argv Call when its JSON
 // arguments carry a command text or word list (GAP-2336, GAP-2440).
+func v2IsBareParamsArgvEnvelope(raw json.RawMessage) bool {
+	if inner, ok := paramsEnvelopeArgs(raw); ok && v2IsBareArgvOnlyJSON(inner) {
+		return true
+	}
+	if rawParams, ok := paramsValueArgs(raw); ok && v2IsBareArgvOnlyJSON(rawParams) {
+		return true
+	}
+	return false
+}
+
+func v2IsBareArgvOnlyJSON(raw json.RawMessage) bool {
+	var m map[string]json.RawMessage
+	if json.Unmarshal(raw, &m) != nil || len(m) == 0 {
+		return false
+	}
+	if _, hasArgv := m["argv"]; !hasArgv {
+		return false
+	}
+	for _, k := range []string{"command", "cmd", "file", "executable", "program"} {
+		if _, ok := m[k]; ok {
+			return false
+		}
+	}
+	return true
+}
+
 func v2ParityBuildGenericCall(req V2EvalRequest, opts effects.Options) (effects.Call, effects.Options, bool) {
 	if req.Command != "" || len(req.Argv) > 0 || len(req.Args) == 0 || actionfacts.KnownTool(req.Tool) || strings.EqualFold(strings.TrimSpace(req.Tool), "browser") {
 		return effects.Call{}, opts, false
@@ -113,7 +139,7 @@ func v2ParityBuildGenericCall(req V2EvalRequest, opts effects.Options) (effects.
 		if cmd, ok := actionfacts.ArgumentCommand(innerIn); ok {
 			return effects.Call{Surface: effects.SurfaceShell, Tool: req.Tool, Command: cmd, Args: inner}, opts, true
 		}
-		if prefix, argv, cwd, ok := actionfacts.ArgumentArgv(innerIn); ok && prefix == "" && len(argv) > 0 {
+		if prefix, argv, cwd, ok := actionfacts.ArgumentArgv(innerIn); ok && prefix == "" && len(argv) > 0 && !v2IsBareArgvOnlyJSON(inner) {
 			if cwd != "" && opts.CWD == "" {
 				opts.CWD = cwd
 			}
@@ -129,7 +155,7 @@ func v2ParityBuildGenericCall(req V2EvalRequest, opts effects.Options) (effects.
 		if cmd, ok := actionfacts.ArgumentCommand(pin); ok {
 			return effects.Call{Surface: effects.SurfaceShell, Tool: req.Tool, Command: cmd, Args: rawParams}, opts, true
 		}
-		if prefix, argv, cwd, ok := actionfacts.ArgumentArgv(pin); ok && prefix == "" && len(argv) > 0 {
+		if prefix, argv, cwd, ok := actionfacts.ArgumentArgv(pin); ok && prefix == "" && len(argv) > 0 && !v2IsBareArgvOnlyJSON(rawParams) {
 			if cwd != "" && opts.CWD == "" {
 				opts.CWD = cwd
 			}
@@ -339,7 +365,7 @@ func v2ParityEvaluateMCPCommandCandidates(req V2EvalRequest, base V2EvalResult) 
 	}
 	best := base
 	if req.Command == "" && len(req.Argv) == 0 && len(req.Args) > 0 && !actionfacts.KnownTool(req.Tool) {
-		if rawParams, ok := paramsValueArgs(req.Args); ok && len(rawParams) > 0 && !bytes.Equal(bytes.TrimSpace(rawParams), bytes.TrimSpace(req.Args)) {
+		if rawParams, ok := paramsValueArgs(req.Args); ok && len(rawParams) > 0 && !bytes.Equal(bytes.TrimSpace(rawParams), bytes.TrimSpace(req.Args)) && !v2IsBareArgvOnlyJSON(rawParams) {
 			paramReq := req
 			paramReq.Args = rawParams
 			paramRes := evaluateV2StandaloneSingle(paramReq)

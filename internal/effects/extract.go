@@ -3790,10 +3790,6 @@ func (w *walker) classifyOperands(words []Word, p Program, dialect Dialect) ([]o
 			inlineVal = value.Value
 		} else {
 			fname, inlineVal, hasInline = splitInlineFlagValue(name, dialect)
-			if dialect == DialectPOSIX && hasInline && strings.HasPrefix(inlineVal, "~") {
-				// POSIX shells do not tilde-expand after '=' in a long option (--flag=~/...).
-				inlineVal = "./" + inlineVal
-			}
 			inlineWord = Word{Value: inlineVal, Static: true}
 		}
 		if dynamicInline {
@@ -3803,6 +3799,11 @@ func (w *walker) classifyOperands(words []Word, p Program, dialect Dialect) ([]o
 		fl, ok := flagLookup(p, fname, dialect)
 		if !ok && w.o.TrackDirStack {
 			fl, ok = parityFlagLookup(p, fname, dialect)
+		}
+		if dialect == DialectPOSIX && hasInline && !dynamicInline && strings.HasPrefix(inlineVal, "~") && (!ok || fl.Role != RoleWrite) {
+			// POSIX shells do not tilde-expand after '=' in non-write long options (e.g. rg --ignore-file=~/...).
+			inlineVal = "./" + inlineVal
+			inlineWord = Word{Value: inlineVal, Static: true}
 		}
 		if !ok && !dynamicInline && dialect != DialectPOSIX {
 			// A PowerShell or cmd word whose colon is the value's own (7z

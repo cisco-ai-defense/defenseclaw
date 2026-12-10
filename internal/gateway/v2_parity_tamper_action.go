@@ -399,6 +399,9 @@ func v2ApplyActionCommandDecisionParity(
 		clientTargets[hookpaths.ActionDecisionKey] != hookpaths.ProtectedTargetDecision &&
 		!v2ParityDirExists(home) &&
 		(!strings.ContainsAny(command, "*?[") || v2HasGlobFactKeys(clientTargets))
+	if v2IsNonCopierPipeCmd(command) {
+		return findings
+	}
 	if !skipGatewayFSWalk {
 		decision = memo.ActionCommandDecisionInShell(evalCmd, cwd, home, globFacts, true)
 		if request.Input.DialectHint != "" {
@@ -414,7 +417,7 @@ func v2ApplyActionCommandDecisionParity(
 		}
 		return findings
 	}
-	if decision == hookpaths.ProtectedTargetDecision {
+	if decision == hookpaths.ProtectedTargetDecision && !(v2ParityHasRule(findings, "PATH-SSH-KEY") && !v2CommandHasWriteOperator(command)) {
 		readsOnly := !request.ProtectedHomeHook && !v2CommandSourcesScriptInShell(command) && hookpaths.ActionMentionsNoWriteRole(command, cwd, home, request.Input.DialectHint, globFacts)
 		if readsOnly && !request.windowsShellDialect &&
 			request.Input.DialectHint != actionfacts.DialectCMD &&
@@ -677,7 +680,7 @@ func v2CommandLinksOrOpaqueScopeBlocks(
 		if target == "" {
 			continue
 		}
-		if moved := hookpaths.PlainMovePath(target); movedOntoLinks[moved] {
+		if moved := hookpaths.PlainMovePath(target); movedOntoLinks[moved] && !request.SkipLocalFilesystemResolution {
 			parent, pok := hookpaths.ResolveWriteTarget(filepath.Dir(moved))
 			if !pok {
 				return true

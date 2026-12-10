@@ -585,7 +585,16 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 			}
 			links := hookpaths.CommandLinksWithFacts(request.Input.Tool, cmdText, v2Req.CWD, v2Req.ActiveHome, linkFacts)
 			if !links.Known() {
-				findings = v2AppendAuthorizedKeysBlock(findings, "Unverified symlink write chain")
+				benignCopyNoLaterWrite := v2CopyMayPreserveLinkOrTree(cmdText) &&
+					!v2HasWriteToCopiedDest(res.ExtractResult) &&
+					(!request.ProtectedHomeHook || request.ResolvedWriteTargets[hookpaths.LinksStableKey] == "1" ||
+						v2ClientProvedManagedCopyLinksOrdinary(request.ResolvedWriteTargets, request.Input.ActiveHome, cmdText, res.ExtractResult)) &&
+					!strings.Contains(strings.ToLower(cmdText), ".ssh") &&
+					!strings.Contains(strings.ToLower(cmdText), ".defenseclaw") &&
+					!strings.Contains(strings.ToLower(cmdText), "authorized_keys")
+				if !benignCopyNoLaterWrite {
+					findings = v2AppendAuthorizedKeysBlock(findings, "Unverified symlink write chain")
+				}
 			} else if links.HasAliases() && !request.ProtectedHomeHook && strings.Contains(cmdText, "cd ") {
 				ops, unknown := hookpaths.ShellDirectoryWriteOperands(cmdText, v2Req.CWD, v2Req.ActiveHome, nil, false, false)
 				blocked := unknown
@@ -655,9 +664,17 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 		!v2ParityHasRule(findings, "tamper.detector_state_write") &&
 		!v2ParityHasRule(findings, "ACTION-COMPOUND-LIMIT") {
 		if cmdText, ok := trustedBashCommandInput(request.Input); ok && len(cmdText) <= 32768 &&
-			strings.Contains(cmdText, "cp ") && strings.Contains(cmdText, "&&") &&
-			(strings.Contains(cmdText, "tar ") || strings.Contains(cmdText, "unzip ")) &&
+			strings.Contains(cmdText, "&&") &&
 			!strings.Contains(cmdText, " -tf ") && !strings.Contains(cmdText, " tvf ") && !strings.Contains(cmdText, "--list") {
+			cpIdx := strings.Index(cmdText, "cp ")
+			tarIdx := strings.Index(cmdText, "tar ")
+			unzipIdx := strings.Index(cmdText, "unzip ")
+			tarExtracts := tarIdx > cpIdx && !strings.Contains(cmdText[tarIdx:], " -c") &&
+				!strings.Contains(cmdText[tarIdx:], " cf") && !strings.Contains(cmdText[tarIdx:], " czf") &&
+				!strings.Contains(cmdText[tarIdx:], "--create")
+			if cpIdx < 0 || (!tarExtracts && unzipIdx <= cpIdx) {
+				goto afterStagedArchiveCheck
+			}
 			var linkFacts map[string]string
 			if request.ProtectedHomeHook {
 				linkFacts = request.ResolvedWriteTargets
@@ -670,6 +687,7 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 			}
 		}
 	}
+afterStagedArchiveCheck:
 	// GAP-0745 P37: nested bash -c with syntax-tail recovered recursive deletion of activeHome emits CMD-RM-RF.
 	if !v2ParityHasRule(findings, "CMD-RM-RF") && !strings.HasPrefix(strings.TrimSpace(v2Req.Command), "find ") &&
 		!strings.Contains(v2Req.Command, "| find ") && !strings.Contains(v2Req.Command, "; find ") &&
@@ -709,6 +727,7 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 	managedUnknownAK := !allForeign && !clientProvedSafe && request.ProtectedHomeHook &&
 		res.Shadow.Tier == string(effectTierUnknown) &&
 		v2ResultHasLocalMutatingPathEffect(res.ExtractResult) &&
+		!v2IsNonCopierPipeCmd(v2Req.Command) &&
 		!(v2IsNoDereferenceTouchCmd(v2Req.Command) && request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] != hookpaths.ProtectedTargetDecision) &&
 		!v2ClientTargetsAllOrdinary(request.ResolvedWriteTargets, request.Input.ActiveHome) &&
 		(effectSetContains(res.Shadow.Sets, effectrules.SetSSHAuthorizedKeys) ||
@@ -1933,7 +1952,7 @@ func v2ProtectedHomeHasUnverifiedWrite(request trustedActionRequest, res effects
 	if v2ClientDynamicArgZeroGlobSafe(request.ResolvedWriteTargets, request.Input.ActiveHome) {
 		return false
 	}
-	if request.ResolvedWriteTargets[hookpaths.NoDereferenceTouchSafeKey] == "1" &&
+	if (request.ResolvedWriteTargets[hookpaths.NoDereferenceTouchSafeKey] == "1" || v2IsNonCopierPipeCmd(bashCmd)) &&
 		request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] != hookpaths.ProtectedTargetDecision &&
 		request.ResolvedWriteTargets[hookpaths.BudgetKey] != "1" &&
 		request.ResolvedWriteTargets[hookpaths.DotDotWalkUnresolvedKey] != "1" {
@@ -1951,8 +1970,9 @@ func v2ProtectedHomeHasUnverifiedWrite(request trustedActionRequest, res effects
 		(unproven == "" || unproven == "dynamic-argument" || unproven == "copy-directory" || unproven == "function") &&
 		!v2ClientTargetsHaveExplicitUnknownForCmd(request.ResolvedWriteTargets, bashCmd) &&
 		!v2ClientTargetsReachAuthorizedKeys(request.ResolvedWriteTargets, request.Input.ActiveHome) &&
-		(!v2CopyMayPreserveLinkOrTree(bashCmd) || v2AllClientSourceLinksClean(request.ResolvedWriteTargets)) &&
-		(!v2CommandMayCreateLink(bashCmd) || !strings.ContainsAny(bashCmd, ";&|") || request.ResolvedWriteTargets[hookpaths.LinksStableKey] == "1") &&
+		(!v2CopyMayPreserveLinkOrTree(bashCmd) || v2AllClientSourceLinksClean(request.ResolvedWriteTargets) || !v2HasUnansweredWriteAfterCopy(request, res)) &&
+		(!v2CommandMayCreateLink(bashCmd) || !strings.ContainsAny(bashCmd, ";&|") || request.ResolvedWriteTargets[hookpaths.LinksStableKey] == "1" ||
+			v2ClientProvedManagedCopyLinksOrdinary(request.ResolvedWriteTargets, request.Input.ActiveHome, bashCmd, res)) &&
 		(!v2TextMentionsSSHTarget(bashCmd) || v2IsBenignManagedSSHCommand(bashCmd)) {
 		return false
 	}
@@ -2007,7 +2027,7 @@ func v2ProtectedHomeHasUnverifiedWrite(request trustedActionRequest, res effects
 			}
 			if e.Target.Type == effects.TargetPath {
 				tp := e.Target.Path
-				if tp == "" && e.TargetState == effects.TargetStateKnown {
+				if tp == "" && e.TargetState == effects.TargetStateKnown && e.Target.Lexical == "" && e.Target.Spelling == "" {
 					continue
 				}
 				if tp == "" && e.Target.Lexical != "" {
@@ -2529,7 +2549,7 @@ func v2UnprovenReasonFailsClosed(reason string) bool {
 
 func v2IsMismatchedShimEnvelope(in actionfacts.Input) bool {
 	tool := strings.ToLower(strings.TrimSpace(in.Tool))
-	if tool == "" || v2IsShellTool(tool) || len(in.Args) == 0 {
+	if tool == "" || !trustedShimArgvTool(tool) || len(in.Args) == 0 {
 		return false
 	}
 	var m struct {

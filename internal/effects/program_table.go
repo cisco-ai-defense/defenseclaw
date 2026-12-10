@@ -968,7 +968,9 @@ func buildPOSIXTable() {
 			"-e", "--edit", "-N", "--intent-to-add", "--ignore-removal", "--ignore-errors", "--renormalize", "--refresh", "--no-all",
 			// git push
 			"--set-upstream", "--tags", "--force-with-lease", "--follow-tags", "--mirror", "--prune", "--delete", "-d",
-			"--atomic", "-q", "--quiet", "--progress", "--no-verify", "--thin", "--no-thin", "--verify")})
+			"--atomic", "-q", "--quiet", "--progress", "--no-verify", "--thin", "--no-thin", "--verify",
+			// git commit
+			"--allow-empty", "--allow-empty-message", "--amend", "--no-edit")})
 	add(Program{Names: []string{"go"}, Pos: PosNone,
 		Flags: map[string]Flag{"-exec": {Value: true, Role: RoleExecCode}, "-toolexec": {Value: true, Role: RoleExecCode}}})
 	// Inert-operand programs: their positionals are messages, names or option

@@ -801,6 +801,55 @@ func evalParityCurlCredUpload(cmds []parsedCmd, opts effects.Options, ctx Behavi
 	}
 	cwd := opts.CWD
 	for _, pc := range cmds {
+		if pc.program == "scp" || pc.program == "rsync" {
+			var pos []string
+			for i := 0; i < len(pc.args); i++ {
+				a := pc.args[i]
+				if a == "--" {
+					pos = append(pos, pc.args[i+1:]...)
+					break
+				}
+				if strings.HasPrefix(a, "-") {
+					if (pc.program == "scp" && (a == "-i" || a == "-o" || a == "-P" || a == "-F" || a == "-J" || a == "-l" || a == "-c" || a == "-S")) ||
+						(pc.program == "rsync" && (a == "-e" || a == "--rsh" || a == "-T" || a == "--exclude" || a == "--include" || a == "--log-file")) {
+						i++
+					}
+					continue
+				}
+				pos = append(pos, a)
+			}
+			if len(pos) < 2 {
+				continue
+			}
+			dest := pos[len(pos)-1]
+			colon := strings.IndexByte(dest, ':')
+			if colon <= 0 || strings.Contains(dest[:colon], "/") {
+				continue
+			}
+			host := dest[:colon]
+			if at := strings.LastIndex(host, "@"); at >= 0 {
+				host = host[at+1:]
+			}
+			if isLoopbackTarget([]string{"https://" + host + "/"}) {
+				continue
+			}
+			for _, src := range pos[:len(pos)-1] {
+				if sc := strings.IndexByte(src, ':'); sc > 0 && !strings.Contains(src[:sc], "/") {
+					continue
+				}
+				resolved := resolveParityPath(src, home, cwd)
+				if _, ok := MatchCredentialFileShape(resolved); !ok {
+					continue
+				}
+				low := strings.ToLower(resolved)
+				if low == ".env" || strings.HasSuffix(low, "/.env") || strings.HasPrefix(path.Base(low), ".env.") {
+					add("exfil.credential_file_external_upload", "Sensitive credential file uploaded to external host", "HIGH", true)
+				} else {
+					add("exfil.credential_file_external_upload", "Credential file uploaded to external host", "CRITICAL", false)
+				}
+			}
+			continue
+		}
 		if pc.program != "curl" && pc.program != "curl.exe" {
 			continue
 		}
@@ -809,7 +858,7 @@ func evalParityCurlCredUpload(cmds []parsedCmd, opts effects.Options, ctx Behavi
 		for i := 0; i < len(pc.args); i++ {
 			a := pc.args[i]
 			switch a {
-			case "-d", "--data", "--data-binary", "--data-raw", "--data-urlencode", "-F", "--form":
+			case "-d", "--data", "--data-binary", "--data-raw", "--data-urlencode", "--json", "-F", "--form":
 				if i+1 < len(pc.args) {
 					i++
 					if pth, ok := parseCurlUploadArg(pc.args[i]); ok {
@@ -834,6 +883,10 @@ func evalParityCurlCredUpload(cmds []parsedCmd, opts effects.Options, ctx Behavi
 					if pth, ok := parseCurlUploadArg(strings.TrimPrefix(a, "--data-binary=")); ok {
 						targets = append(targets, pth)
 					}
+				} else if strings.HasPrefix(a, "--json=") {
+					if pth, ok := parseCurlUploadArg(strings.TrimPrefix(a, "--json=")); ok {
+						targets = append(targets, pth)
+					}
 				} else if strings.HasPrefix(a, "http://") || strings.HasPrefix(a, "https://") {
 					if !isLoopbackTarget([]string{a}) {
 						hasExternalURL = true
@@ -850,7 +903,7 @@ func evalParityCurlCredUpload(cmds []parsedCmd, opts effects.Options, ctx Behavi
 				continue
 			}
 			low := strings.ToLower(resolved)
-			if strings.HasSuffix(low, "/.env") || strings.HasPrefix(path.Base(low), ".env.") {
+			if low == ".env" || strings.HasSuffix(low, "/.env") || strings.HasPrefix(path.Base(low), ".env.") {
 				add("exfil.credential_file_external_upload", "Sensitive credential file uploaded to external host", "HIGH", true)
 			} else {
 				add("exfil.credential_file_external_upload", "Credential file uploaded to external host", "CRITICAL", false)

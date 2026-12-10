@@ -615,6 +615,7 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 				!v2HasOnlyAuthorizedKeysReads(result) &&
 				!v2IsRemoteSSHAuthorizedKeysRead(call, result) {
 				if (mutatingEffectKind(shadow.Kind) || (mentionsAK && (v2ResultHasMutatingOrCopySink(call, result) || v2ResultHasLocalMutatingPathEffect(result)))) &&
+					!v2IsNonCopierPipeCmd(call.Command) &&
 					!strings.EqualFold(shadow.Program, "mkdir") &&
 					!effectSetContains(shadow.Reach, effectrules.ReachGlob) &&
 					v2ResultTargetsAuthorizedKeysOrUnknownKey(result, call) &&
@@ -641,7 +642,8 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 							Source:    effectProofSource,
 						}
 					}
-				} else if mentionsAK && !strings.EqualFold(shadow.Program, "mkdir") && !effectSetContains(shadow.Reach, effectrules.ReachGlob) {
+				} else if mentionsAK && !strings.EqualFold(shadow.Program, "mkdir") && !effectSetContains(shadow.Reach, effectrules.ReachGlob) &&
+					!(call.Surface != effects.SurfaceShell && v2IsBareParamsArgvEnvelope(call.Args)) {
 					f.RuleID = "persistence.ssh_authorized_keys_command"
 					f.Title = "Unmodeled program with authorized_keys operand"
 					lowCmd := strings.ToLower(call.Command)
@@ -825,7 +827,7 @@ func v2InertTextCall(res effects.Result, call effects.Call) bool {
 			strings.HasPrefix(trimmed, "$") && strings.Contains(trimmed, "=") && len(res.Effects) == 0 {
 			return true
 		}
-		if strings.HasPrefix(low, "git commit ") && (strings.Contains(low, " -m ") || strings.Contains(low, " --message")) &&
+		if v2IsInertGitCommitCall(low) && (strings.Contains(low, " -m ") || strings.Contains(low, " --message")) &&
 			!strings.Contains(low, " -f ") && !strings.Contains(low, " --file") && !v2ResultHasMutatingOrCopySink(call, res) {
 			return true
 		}
@@ -858,6 +860,44 @@ func v2InertTextCall(res effects.Result, call effects.Call) bool {
 		}
 	}
 	return false
+}
+
+func v2IsInertGitCommitCall(low string) bool {
+	if !strings.HasPrefix(low, "git ") {
+		return false
+	}
+	rest := strings.TrimSpace(low[len("git "):])
+	for {
+		if strings.HasPrefix(rest, "commit ") {
+			return true
+		}
+		if !strings.HasPrefix(rest, "-c ") {
+			return false
+		}
+		rest = strings.TrimSpace(rest[len("-c "):])
+		sp := strings.IndexAny(rest, " \t")
+		if sp <= 0 {
+			return false
+		}
+		setting := strings.Trim(rest[:sp], "\"\x27")
+		key, _, ok := strings.Cut(setting, "=")
+		if !ok {
+			return false
+		}
+		switch key {
+		case "user.name", "user.email", "author.name", "author.email", "committer.name", "committer.email",
+			"color.ui", "core.quotepath", "init.defaultbranch", "advice.detachedhead":
+		default:
+			return false
+		}
+		rest = strings.TrimSpace(rest[sp:])
+	}
+}
+
+func v2IsNonCopierPipeCmd(cmd string) bool {
+	low := strings.ToLower(cmd)
+	return (strings.Contains(low, "pax -r ") && !strings.Contains(low, "-w")) ||
+		strings.Contains(low, "xargs -a ") || strings.Contains(low, "xargs -ra ") || strings.Contains(low, "--arg-file")
 }
 
 func v2ResultHasMutatingOrCopySink(call effects.Call, res effects.Result) bool {

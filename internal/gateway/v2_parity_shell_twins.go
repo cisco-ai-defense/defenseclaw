@@ -75,7 +75,7 @@ func v2ApplyShellTierParity(
 			v2ManagedEvalMissingDirFact(request, command) {
 			findings = v2AppendAuthorizedKeysBlock(findings, unreadWriteTargetTitle)
 		} else if !v2ClientHasUnresolvedTarget(request.ResolvedWriteTargets) && !v2CommandExplicitlyTargetsAuthorizedKeys(command, request.Input.ActiveHome) &&
-			(!v2CopyMayPreserveLinkOrTree(command) || v2AllClientSourceLinksClean(request.ResolvedWriteTargets)) {
+			(!v2CopyMayPreserveLinkOrTree(command) || v2AllClientSourceLinksClean(request.ResolvedWriteTargets) || !v2HasUnansweredWriteAfterCopy(request, res.ExtractResult)) {
 			if request.ResolvedWriteTargets != nil && !clientRes.Incomplete() &&
 				!v2ClientTargetsHaveExplicitUnknown(request.ResolvedWriteTargets) &&
 				!v2HasUnansweredWriteAfterCopy(request, res.ExtractResult) &&
@@ -188,6 +188,7 @@ func v2ApplyShellTierParity(
 		cwd := request.Input.CWD
 		home := request.Input.ActiveHome
 		if !request.SkipLocalFilesystemResolution &&
+			!v2IsNonCopierPipeCmd(command) &&
 			!v2ParityHasRule(findings, "tamper.detector_state_write") &&
 			!v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command") &&
 			!(v2ParityHasRule(findings, "PATH-SSH-KEY") && !v2CommandHasWriteOperator(command)) {
@@ -758,7 +759,7 @@ func v2ApplyLoopAndLoginStateParity(
 
 	// A. LoopWriterReachesState (handles for / while read / IFS / uncalled functions / delimiters / links;
 	// in managed mode it still matches literal active state paths).
-	if cwd != "" && hookpaths.LoopWriterReachesState(command, cwd, home, strict) {
+	if cwd != "" && !request.SkipLocalFilesystemResolution && hookpaths.LoopWriterReachesState(command, cwd, home, strict) {
 		if alreadyState {
 			return findings
 		}
@@ -1016,6 +1017,46 @@ func v2PerUserLinkResolveBlocks(request trustedActionRequest, command, cwd, home
 // v2HasUnansweredWriteAfterCopy detects managed-mode commands that copy a
 // directory or symlink (cp) and then write at or below that copied destination
 // without hook-client link-stability clearance (e.g. GAP-2579 E01/E05).
+func v2HasWriteToCopiedDest(res effects.Result) bool {
+	type copyDest struct {
+		idx int
+		cmd int
+		dst string
+	}
+	var copies []copyDest
+	for i, e := range res.Effects {
+		if e.Kind == effects.KindWrite && strings.EqualFold(e.Origin.Program, "cp") &&
+			e.Target.Type == effects.TargetPath && e.Target.Path != "" {
+			copies = append(copies, copyDest{
+				idx: i,
+				cmd: e.Origin.Command,
+				dst: strings.TrimRight(filepath.ToSlash(filepath.Clean(e.Target.Path)), "/"),
+			})
+		}
+	}
+	if len(copies) == 0 {
+		return false
+	}
+	for i, e := range res.Effects {
+		if e.Kind != effects.KindWrite && e.Kind != effects.KindAppend {
+			continue
+		}
+		if strings.EqualFold(e.Origin.Program, "mkdir") {
+			continue
+		}
+		if e.Target.Type != effects.TargetPath || e.Target.Path == "" || e.Target.Path == "/dev/null" {
+			continue
+		}
+		p := strings.TrimRight(filepath.ToSlash(filepath.Clean(e.Target.Path)), "/")
+		for _, cp := range copies {
+			if i > cp.idx && e.Origin.Command != cp.cmd && (p == cp.dst || strings.HasPrefix(p, cp.dst+"/")) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func v2HasUnansweredWriteAfterCopy(request trustedActionRequest, res effects.Result) bool {
 	if !request.ProtectedHomeHook || request.ResolvedWriteTargets == nil {
 		return false
@@ -1070,16 +1111,79 @@ func v2HasUnansweredWriteAfterCopy(request trustedActionRequest, res effects.Res
 	return false
 }
 
+func v2ClientProvedManagedCopyLinksOrdinary(targets map[string]string, home, cmd string, res effects.Result) bool {
+	if targets == nil || targets[hookpaths.CWDKey] == "" ||
+		targets[hookpaths.ActionDecisionKey] != "" ||
+		targets[hookpaths.BudgetKey] == "1" ||
+		targets[hookpaths.DotDotWalkUnresolvedKey] == "1" ||
+		v2ClientEvidenceIncomplete(targets) ||
+		!v2CopyMayPreserveLinkOrTree(cmd) ||
+		v2HasWriteToCopiedDest(res) ||
+		v2ClientTargetsReachAuthorizedKeys(targets, home) ||
+		v2ClientHasProtectedTarget(targets, home) {
+		return false
+	}
+	sawSourceLink := false
+	for k := range targets {
+		if strings.HasPrefix(k, hookpaths.SourceLinkFactPrefix) {
+			sawSourceLink = true
+			break
+		}
+	}
+	if sawSourceLink && !v2AllClientSourceLinksClean(targets) {
+		return false
+	}
+	for k, v := range targets {
+		if strings.HasPrefix(k, hookpaths.OpaqueScopeFactPrefix) && v != "0" && v != "c" {
+			return false
+		}
+	}
+	return v2ClientTargetsAllOrdinary(targets, home)
+}
+
 func v2AllClientSourceLinksClean(targets map[string]string) bool {
 	seen := 0
 	for k, v := range targets {
 		if !strings.HasPrefix(k, hookpaths.SourceLinkFactPrefix) {
 			continue
 		}
-		if v != "0" {
-			return false
+		if v == "0" {
+			seen++
+			continue
 		}
-		seen++
+		if v == "1" {
+			src := strings.TrimPrefix(k, hookpaths.SourceLinkFactPrefix)
+			raw, ok := targets[hookpaths.SourceLinksFactPrefix+src]
+			if !ok || raw == "" {
+				return false
+			}
+			var pairs [][]string
+			if json.Unmarshal([]byte(raw), &pairs) != nil || len(pairs) == 0 {
+				return false
+			}
+			for _, pair := range pairs {
+				if len(pair) != 2 || pair[1] == "" {
+					return false
+				}
+				tgt := pair[1]
+				if !filepath.IsAbs(tgt) {
+					linkDir := filepath.Dir(src)
+					if pair[0] != "" {
+						linkDir = filepath.Dir(filepath.Join(src, pair[0]))
+					}
+					tgt = filepath.Clean(filepath.Join(linkDir, tgt))
+				}
+				sl := strings.ToLower(filepath.ToSlash(filepath.Clean(tgt)))
+				for _, bad := range []string{"/.ssh", "authorized_keys", "/.defenseclaw", "/.claude/", "/.codex/", "/etc/sudoers"} {
+					if strings.Contains(sl, bad) {
+						return false
+					}
+				}
+			}
+			seen++
+			continue
+		}
+		return false
 	}
 	return seen > 0
 }

@@ -115,6 +115,7 @@ func v2ApplySimpleCommandFailureParity(
 	findings []RuleFinding,
 ) []RuleFinding {
 	findings = withUnresolvedFolderTier(findings, request, facts, false)
+	findings = withSandboxGuestFolderTier(findings, request, facts)
 
 	wholeCommand, wholeCommandKnown := trustedBashCommandInput(request.Input)
 	if !wholeCommandKnown && facts.Parse.Dialect != actionfacts.DialectPOSIX &&
@@ -224,7 +225,9 @@ func v2ApplySimpleCommandFailureParity(
 			default:
 				if splitGapUnreadPart(simple) && wholeCommandKnown && !request.simpleCommandPass && !checkedSplitGapEffects {
 					checkedSplitGapEffects = true
-					findings, _ = withSplitGapEffects(parent, request, gen, budget, facts, wholeCommand, findings, nil)
+					var judged *splitGapJudged
+					findings, judged = withSplitGapEffects(parent, request, gen, budget, facts, wholeCommand, findings, nil)
+					findings = withSandboxGuestSplitGapEffects(parent, request, gen, budget, facts, wholeCommand, findings, judged)
 				}
 			}
 			continue
@@ -271,7 +274,7 @@ func v2ApplySimpleCommandFailureParity(
 		child.generation, child.budget = gen, budget
 
 		childFindings := withFloorRaiseOnlyMark(child, dispatchTrustedAction(parent, child), 0)
-		if simple.UnresolvedFolder {
+		if simple.UnresolvedFolder && !guestWalkPlacesStatement(request, facts, simple) {
 			childFindings = withUnresolvedFolderTier(childFindings, child, actionfacts.Analyze(child.Input), true)
 		}
 		if simple.LoginGuess {

@@ -986,9 +986,9 @@ func v2WithOverBudgetStateMutation(parent context.Context, request trustedAction
 		strings.Contains(command, "function ") || strings.Contains(command, "alias ") ||
 		strings.Contains(command, "nsenter")
 	if hookpaths.MayNameState(command) {
-		if v2FactsProvenStateWrite(facts) {
+		if !request.SkipLocalFilesystemResolution && v2FactsProvenStateWrite(facts) {
 			findings = v2WithProvenActiveStateMutation(request, findings)
-		} else if !isPS && !request.ProtectedHomeHook && !hasFuncOrAlias &&
+		} else if !isPS && !request.ProtectedHomeHook && !request.SkipLocalFilesystemResolution && !hasFuncOrAlias &&
 			request.targetMemo.ActionStateTargetMention(command, request.Input.CWD, request.Input.ActiveHome) {
 			findings = v2WithProvenActiveStateMutation(request, findings)
 		}
@@ -1541,7 +1541,7 @@ func v2WithStateGlobAndLoopMutation(request trustedActionRequest, facts actionfa
 	if client, placed := protectedHomeReportedDirectory(request); placed {
 		loopCWD = client
 	}
-	if hookpaths.LoopWriterReachesState(command, loopCWD, request.Input.ActiveHome, request.StrictPolicy) {
+	if !request.SkipLocalFilesystemResolution && hookpaths.LoopWriterReachesState(command, loopCWD, request.Input.ActiveHome, request.StrictPolicy) {
 		findings = v2DropUncertainEffectFindings(findings)
 		return v2WithProvenActiveStateMutation(request, findings)
 	}

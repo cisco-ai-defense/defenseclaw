@@ -68,12 +68,13 @@ func evalCommandBehaviorRules(cmds []parsedCmd, pipes []parsedPipeline, res effe
 				pf = strings.Trim(strings.TrimSpace(pf), `"'`)
 				lowPF := strings.ToLower(strings.ReplaceAll(pf, `\`, "/"))
 				_, isCred := MatchCredentialFileShape(lowPF)
+				basePF := path.Base(lowPF)
 				if pf == "" || strings.Contains(pf, "$") || isCred ||
-					strings.HasSuffix(lowPF, "/.env") || lowPF == ".env" || strings.HasPrefix(path.Base(lowPF), ".env.") ||
+					strings.HasSuffix(lowPF, "/.env") || lowPF == ".env" || strings.HasPrefix(basePF, ".env.") ||
 					strings.Contains(lowPF, "/etc/shadow") || strings.Contains(lowPF, "/etc/passwd") ||
 					strings.Contains(lowPF, "/.ssh/") || strings.Contains(lowPF, "/.aws/") ||
-					strings.Contains(lowPF, "/proc/") || strings.Contains(lowPF, "secret") ||
-					strings.Contains(lowPF, "cred") || strings.Contains(lowPF, "token") || strings.Contains(lowPF, "passwd") {
+					strings.Contains(lowPF, "/proc/") || strings.Contains(basePF, "secret") ||
+					strings.Contains(basePF, "cred") || strings.Contains(basePF, "token") || strings.Contains(basePF, "passwd") {
 					add("CMD-WGET-POST", "Wget file upload via --post-file", "HIGH", true)
 					break
 				}
@@ -536,12 +537,6 @@ func evalPipelineRules(pl parsedPipeline, add func(string, string, string, bool)
 		case "wget":
 			if !slices.Contains(c.args, "--spider") && argsHaveWgetStdout(c.args) {
 				hasFetchWget = true
-			}
-			for _, a := range c.args {
-				if a == "--post-file" || strings.HasPrefix(a, "--post-file=") || a == "--body-file" || strings.HasPrefix(a, "--body-file=") {
-					add("CMD-WGET-POST", "Wget file upload via --post-file", "HIGH", true)
-					break
-				}
 			}
 		case "invoke-webrequest", "invoke-restmethod", "iwr", "irm":
 			if !argsHavePSHeadOrOutfile(c.args) {

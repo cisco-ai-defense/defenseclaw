@@ -527,6 +527,64 @@ func splitGapEnforcedFinding(finding RuleFinding) bool {
 	return finding.Severity == "MEDIUM" || finding.Severity == "HIGH" || finding.Severity == "CRITICAL"
 }
 
+func withSandboxGuestFolderTier(findings []RuleFinding, request trustedActionRequest, facts actionfacts.Facts) []RuleFinding {
+	if request.simpleCommandPass || request.hostTwinDepth != 0 || request.stateProofOnly {
+		return findings
+	}
+	guest, ok := sandboxGuestPlacedInput(request, facts)
+	if !ok {
+		return findings
+	}
+	guestFacts := request.guestMemo.analyze(guest)
+	if !guestFacts.MayRunInUnresolvedFolder() {
+		return findings
+	}
+	placed := request
+	placed.Input, placed.SandboxGuestCWD = guest, ""
+	return withSimpleCommandFindings(findings, withUnresolvedFolderTier(nil, placed, guestFacts, false))
+}
+
+func withSandboxGuestSplitGapEffects(ctx context.Context, request trustedActionRequest, generation *compiledRulePackCategories,
+	budget *trustedActionBudget, facts actionfacts.Facts, wholeCommand string, findings []RuleFinding, judged *splitGapJudged) []RuleFinding {
+	guest, ok := sandboxGuestPlacedInput(request, facts)
+	if !ok {
+		return findings
+	}
+	guestFacts := request.guestMemo.analyze(guest)
+	if !slices.ContainsFunc(request.guestMemo.simpleCommands(guest, guestFacts), splitGapUnreadPart) {
+		return findings
+	}
+	placed := request
+	placed.Input = guest
+	placed.SkipLocalFilesystemResolution = true
+	findings, _ = withSplitGapEffects(ctx, placed, generation, budget, guestFacts, wholeCommand, findings, judged)
+	return findings
+}
+
+func guestWalkPlacesStatement(request trustedActionRequest, facts actionfacts.Facts, simple actionfacts.SimpleCommand) bool {
+	if path.IsAbs(request.Input.CWD) || request.guestKeyReadCommand != "" || request.guestProtectedWriteCommand != "" {
+		return false
+	}
+	guest, ok := sandboxGuestPlacedInput(request, facts)
+	if !ok {
+		return false
+	}
+	placed := false
+	for _, statement := range request.guestMemo.simpleCommands(guest, request.guestMemo.analyze(guest)) {
+		if statement.EvaluationFailure != "" {
+			return false
+		}
+		if statement.Text != simple.Text {
+			continue
+		}
+		if statement.UnresolvedFolder || guestPlacementSkips(statement) {
+			return false
+		}
+		placed = true
+	}
+	return placed
+}
+
 func shellLiteralRune(r rune, punct string) bool {
 	return r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune(punct, r)
 }

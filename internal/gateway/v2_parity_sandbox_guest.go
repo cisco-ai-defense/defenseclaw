@@ -340,7 +340,7 @@ func v2ApplyChainedCDLocalLinkParity(request trustedActionRequest, command strin
 	}
 	cwd := request.Input.CWD
 	home := request.Input.ActiveHome
-	if !filepath.IsAbs(cwd) || !filepath.IsAbs(home) || strings.Count(command, "cd ") < 2 {
+	if request.SkipLocalFilesystemResolution || !filepath.IsAbs(cwd) || !filepath.IsAbs(home) || strings.Count(command, "cd ") < 2 {
 		return findings
 	}
 	file, ok := shellparse.Parse(command)
