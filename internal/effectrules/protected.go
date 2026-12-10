@@ -44,6 +44,19 @@ func gradeTarget(t effects.Target, state effects.TargetState, kind effects.Kind,
 		if t.Lexical != "" {
 			pat = t.Lexical
 		}
+		if flavor == effects.FlavorPOSIX && res != nil && strings.HasPrefix(pat, "/") && strings.Contains(pat, "/..") {
+			if wild := strings.IndexAny(pat, "*?["); wild > 0 {
+				if slash := strings.LastIndexByte(pat[:wild], '/'); slash > 0 {
+					prefix := pat[:slash]
+					suffix := pat[slash:]
+					if strings.Contains(prefix, "/..") {
+						if resolved, ok := res(prefix); ok && resolved != "" {
+							pat = resolved + suffix
+						}
+					}
+				}
+			}
+		}
 		if flavor == effects.FlavorPOSIX && kind == effects.KindRead &&
 			!strings.Contains(pat, "/.") && !strings.HasPrefix(pat, ".") &&
 			!patternReachesSetNoDot(pat, set, flavor) {

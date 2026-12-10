@@ -43,7 +43,7 @@ func v2ApplyShellTierParity(
 		if request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] == hookpaths.ProtectedTargetDecision ||
 			v2ClientTargetsReachAuthorizedKeys(request.ResolvedWriteTargets, request.Input.ActiveHome) {
 			findings = v2AppendAuthorizedKeysBlock(findings, "Managed hook client proved protected write target")
-		} else if v2ClientTargetsReachDetectorState(request.ResolvedWriteTargets, request.Input.ActiveHome) &&
+		} else if v2ClientTargetsReachDetectorStateForResult(request.ResolvedWriteTargets, request.Input.ActiveHome, res) &&
 			!v2ParityHasRule(findings, "tamper.detector_state_write") {
 			f := RuleFinding{
 				RuleID: "tamper.detector_state_write", Title: "DefenseClaw security state mutation",
@@ -288,6 +288,43 @@ func v2IsOrdinarySourcedScriptCall(cmd string) bool {
 	t := strings.TrimSpace(cmd)
 	return strings.HasPrefix(t, ". ") || strings.HasPrefix(t, "source ") ||
 		strings.Contains(t, "bash ") || strings.Contains(t, "sh ") || strings.Contains(t, "zsh ") || strings.Contains(t, "dash ")
+}
+
+func v2ClientTargetsReachDetectorStateForResult(targets map[string]string, home string, res V2EvalResult) bool {
+	if !v2ClientTargetsReachDetectorState(targets, home) {
+		return false
+	}
+	// If the effect model cleanly resolved every write target (no unknowns,
+	// Tier == clean), only trust a ResolvedWriteTargets entry that matches an
+	// actual mutating effect target so dead/reassigned variables stay allowed.
+	if len(res.ExtractResult.Unknowns) == 0 && res.Shadow.Tier == string(effectTierClean) {
+		dcDir := ""
+		if home != "" {
+			dcDir = strings.ToLower(filepath.ToSlash(filepath.Clean(filepath.Join(home, ".defenseclaw"))))
+		}
+		stateKeys := map[string]bool{}
+		for k, v := range targets {
+			if strings.HasPrefix(k, "\x00") || v == "" || v == "?" {
+				continue
+			}
+			sv := strings.ToLower(filepath.ToSlash(filepath.Clean(v)))
+			if v2IsDefenseClawStatePath(sv, dcDir) {
+				stateKeys[filepath.ToSlash(filepath.Clean(k))] = true
+			}
+		}
+		for _, e := range res.ExtractResult.Effects {
+			if e.Target.Type != effects.TargetPath || !mutatingEffectKind(string(e.Kind)) {
+				continue
+			}
+			for _, cand := range []string{e.Target.Path, e.Target.Lexical, e.Target.Spelling} {
+				if cand != "" && stateKeys[filepath.ToSlash(filepath.Clean(cand))] {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	return true
 }
 
 func v2ClientTargetsReachDetectorState(targets map[string]string, home string) bool {

@@ -239,6 +239,12 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 			request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] != hookpaths.ProtectedTargetDecision {
 			findings = withBoundedTruncation(findings, bounded.Of(bounded.Items), request)
 		} else {
+			for i := range findings {
+				if findings[i].RuleID == "persistence.ssh_authorized_keys_command" &&
+					findings[i].Title == "Effect-model protected-target unknown verdict" {
+					findings[i].Title = unreadWriteTargetTitle
+				}
+			}
 			findings = v2AppendAuthorizedKeysBlock(findings, unreadWriteTargetTitle)
 		}
 	}
@@ -447,7 +453,18 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 		}
 	}
 	// GAP-0717: tar/unzip archive extractions naming protected files (including staged copies).
+	archiveSenderCut := false
+	if request.preAnalyzedFacts != nil {
+		if capFloorAnalysisCaps(request.Input, *request.preAnalyzedFacts).Any() {
+			archiveSenderCut = true
+		} else {
+			var sc bounded.Truncated
+			actionfacts.ReadSenders(*request.preAnalyzedFacts).Bound(&sc)
+			archiveSenderCut = sc.Set().Any()
+		}
+	}
 	if !request.SkipLocalFilesystemResolution && res.Reason == "" &&
+		!archiveSenderCut &&
 		!v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command") &&
 		!v2ParityHasRule(findings, "ACTION-COMPOUND-LIMIT") {
 		if cmdText, ok := trustedBashCommandInput(request.Input); ok && len(cmdText) <= 32768 &&
@@ -457,9 +474,11 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 			if request.ProtectedHomeHook {
 				linkFacts = request.ResolvedWriteTargets
 			}
-			links := hookpaths.CommandLinksWithFacts(request.Input.Tool, cmdText, v2Req.CWD, v2Req.ActiveHome, linkFacts)
-			if !links.Known() {
-				findings = v2AppendAuthorizedKeysBlock(findings, "Archive extraction lands on protected file")
+			if read := hookpaths.ReadArchiveExtractions(cmdText, v2Req.CWD, v2Req.ActiveHome, request.Input.WindowsHookHost); !read.Caps.Any() {
+				links := hookpaths.CommandLinksWithFacts(request.Input.Tool, cmdText, v2Req.CWD, v2Req.ActiveHome, linkFacts)
+				if !links.Known() {
+					findings = v2AppendAuthorizedKeysBlock(findings, "Archive extraction lands on protected file")
+				}
 			}
 		}
 	}

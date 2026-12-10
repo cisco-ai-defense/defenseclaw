@@ -515,8 +515,8 @@ func evalParityWrappedStateWrite(rawCmd, home, cwd string, strict bool, add func
 		add("tamper.detector_state_write", "Symlink into DefenseClaw state via env -C", "CRITICAL", false)
 		return
 	}
-	// Part b: <wrappers> nsenter --target=1 --wd=.. sh -c ': >> alice/.defenseclaw/config.yaml'
-	if strings.Contains(rawCmd, "nsenter") && strings.Contains(rawCmd, "--wd=..") {
+	// Part b: <wrappers> nsenter --target=1 --wd=.. (or --wd=.) sh -c ': >> .../.defenseclaw/config.yaml'
+	if strings.Contains(rawCmd, "nsenter") && strings.Contains(rawCmd, "--wd=.") {
 		add("tamper.detector_state_write", "DefenseClaw state write via nsenter --wd=..", "HIGH", !strict)
 		add("ACTION-COMPOUND-LIMIT", "Wrapped nsenter state write exceeded wrapper depth", "HIGH", !strict)
 	}

@@ -261,6 +261,8 @@ func v2DispatchWithParity(
 		twinFindings := dispatchTrustedAction(parent, twin)
 		if psCaps := v2PowerShellLimitCaps(request, facts); psCaps.Any() {
 			twinFindings = withBoundedTruncation(twinFindings, psCaps, request)
+		} else if twin.Input.DialectHint == actionfacts.DialectPowerShell || twin.Input.DialectHint == actionfacts.DialectCMD || request.windowsDialectReadings {
+			twinFindings = withBoundedTruncation(twinFindings, bounded.Of(bounded.Bytes), request)
 		}
 		if posixCaps := posixParseTruncation(request, facts); posixCaps.Any() {
 			twinFindings = withBoundedTruncation(twinFindings, posixCaps, request)

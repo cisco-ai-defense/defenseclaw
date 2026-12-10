@@ -478,10 +478,13 @@ func v2ClassifyEffects(result effects.Result, facts []*semanticpb.EffectFact, ca
 				relevant = true
 			}
 		case unknownEffect:
-			// Ignore non-mutating metadata listing commands (ls, stat, file) on non-credential paths.
+			// Ignore non-mutating metadata listing commands (ls, stat, file) on non-credential paths,
+			// and non-mutating symlink targets whose alias is never used later in the call.
 			prog := strings.ToLower(f.GetOrigin().GetProgram())
 			if (prog == "ls" || prog == "dir" || prog == "stat" || prog == "file") &&
 				!effectSetContains(known, effectrules.SetCredentials) && !effectSetContains(maybe, effectrules.SetCredentials) {
+				relevant = false
+			} else if v2LinkTargetIsNonMutating(result, f) && !effectLinkAliasUsed(result, int(f.GetIndex())-1) {
 				relevant = false
 			} else {
 				relevant = true

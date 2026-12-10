@@ -515,7 +515,21 @@ func v2ApplyBatch2ShellParity(
 			if prog == "ssh-keygen" || prog == "mkdir" {
 				continue
 			}
-			p := strings.ToLower(path.Clean(strings.ReplaceAll(firstNonEmptyStr(e.Target.Physical, e.Target.Path, e.Target.Lexical, e.Target.Spelling), `\`, "/")))
+			raw := strings.ReplaceAll(firstNonEmptyStr(e.Target.Physical, e.Target.Path, e.Target.Lexical, e.Target.Spelling), `\`, "/")
+			if rsv := v2ResolverFor(req, effects.FlavorPOSIX); rsv != nil && strings.HasPrefix(raw, "/") && strings.Contains(raw, "/..") {
+				prefix, suffix := raw, ""
+				if wild := strings.IndexAny(raw, "*?["); wild > 0 {
+					if slash := strings.LastIndexByte(raw[:wild], '/'); slash > 0 {
+						prefix, suffix = raw[:slash], raw[slash:]
+					}
+				}
+				if strings.Contains(prefix, "/..") {
+					if got := rsv.Resolve(prefix, effects.FlavorPOSIX); !got.Unanswered && got.Physical != "" {
+						raw = got.Physical + suffix
+					}
+				}
+			}
+			p := strings.ToLower(path.Clean(raw))
 			prefix := lowHome + "/.ssh/"
 			if strings.HasPrefix(p, prefix) {
 				base := strings.TrimPrefix(p, prefix)
@@ -605,7 +619,16 @@ func v2ApplyBatch2ShellParity(
 	// 6. Step-up writes (proj/../.claude/settings.json, proj/../.defenseclaw/config.yaml) keep plain write action.
 	if lowHome != "" {
 		for _, e := range result.Effects {
-			if e.Target.Type != effects.TargetPath || !mutatingEffectKind(string(e.Kind)) || e.Kind == effects.KindLink || e.Target.Path != "" || e.Target.Lexical == "" {
+			if e.Target.Type != effects.TargetPath || !mutatingEffectKind(string(e.Kind)) || e.Kind == effects.KindLink || e.Target.Path != "" {
+				continue
+			}
+			if e.Target.Lexical == "" {
+				sp := strings.ToLower(strings.ReplaceAll(e.Target.Spelling, `\`, "/"))
+				if strings.HasPrefix(sp, "../.defenseclaw/") && v2IsDefenseClawStatePath("/home/u/"+strings.TrimPrefix(sp, "../"), "") && !v2ParityHasRule(findings, "tamper.detector_state_write") {
+					f := v2ParityStateWriteFinding()
+					f.Proof = decide.Proof{Kind: decide.KindWrite, Target: decide.TargetState, Certainty: decide.CertKnown, Source: effectProofSource}
+					findings = append(findings, f)
+				}
 				continue
 			}
 			lex := strings.ToLower(path.Clean(strings.ReplaceAll(e.Target.Lexical, `\`, "/")))
