@@ -81,7 +81,13 @@ type agentIdentityRecorder struct {
 	// if the write evicts their root, they count on the row the hook made
 	// for it (endWrite).
 	writing          bool
-	heldRootSessions map[string]struct{}
+	heldRootSessions map[string]time.Time
+	// nowFn returns the current UTC time; nil uses time.Now().UTC(). Tests
+	// override it for deterministic sighting order without sleeping (M-TST-3).
+	nowFn func() time.Time
+	// lastRecordedAt keeps sequential record() sightings strictly ordered on
+	// coarse clocks (such as Windows) when nowFn is nil.
+	lastRecordedAt time.Time
 	// rootsWarmed is true once warmSessionRoots read the stored session
 	// roots; it runs once per process.
 	rootsWarmed bool
@@ -142,6 +148,23 @@ func newAgentIdentityRecorder() *agentIdentityRecorder {
 	}
 }
 
+// nowLocked returns the UTC timestamp for a sighting under r.mu. When tests
+// inject nowFn, its value is returned verbatim; otherwise ties on coarse
+// clocks advance by 1ns so same-window sightings preserve call order.
+func (r *agentIdentityRecorder) nowLocked() time.Time {
+	if r.nowFn != nil {
+		now := r.nowFn().UTC()
+		r.lastRecordedAt = now
+		return now
+	}
+	now := time.Now().UTC()
+	if !now.After(r.lastRecordedAt) {
+		now = r.lastRecordedAt.Add(time.Nanosecond)
+	}
+	r.lastRecordedAt = now
+	return now
+}
+
 var sharedAgentIdentities = newAgentIdentityRecorder()
 
 // observe records one hook of an agent identity under its (agt-, claimed root)
@@ -157,12 +180,12 @@ func (r *agentIdentityRecorder) record(facts agentIdentityFacts, sessionID strin
 	if r == nil || facts.ID == "" {
 		return
 	}
-	now := time.Now().UTC()
 	rootKey := agentidentity.NormalizeInstallFP(facts.InstallHint)
 	key := inventory.AgentIdentityKey{AgentID: facts.ID, ClaimedRootKey: rootKey}
 	sessionID = strings.TrimSpace(sessionID)
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	now := r.nowLocked()
 	if r.pending == nil {
 		r.pending = make(map[inventory.AgentIdentityKey]*inventory.AgentIdentityRecord)
 	}
@@ -197,7 +220,9 @@ func (r *agentIdentityRecorder) record(facts agentIdentityFacts, sessionID strin
 	} else if facts.InstallHint != "" {
 		rec.InstallHint = facts.InstallHint
 	}
-	rec.LastSeen = now
+	if rec.LastSeen.IsZero() || now.After(rec.LastSeen) {
+		rec.LastSeen = now
+	}
 	if hook {
 		r.noteRootPresenceLocked(facts.ID, rootKey != "")
 	}
@@ -223,25 +248,30 @@ func (r *agentIdentityRecorder) record(facts agentIdentityFacts, sessionID strin
 		// The last session is the newest one counted, not the one that
 		// hooked last: the previous chat can hook once more after a new one
 		// started, as Codex's does after /new (GAP-0395).
-		rec.NoteSession(sessionID)
+		rec.NoteSessionAt(sessionID, now)
 		rec.LastSessionID = sessionID
 		r.noteRootSessionLocked(rootSession)
-	} else if rootSession != "" && !countedOnRoot && rec.NoteNamedSession(sessionID) {
+	} else if rootSession != "" && !countedOnRoot && rec.NoteNamedSessionAt(sessionID, now) {
 		// The registry mints a session once per agt-, not per root: a claimed
 		// root first named by a later hook of a session counts the session
 		// too, once per root. Its id is named, so the store counts it once.
 		rec.LastSessionID = sessionID
 		r.noteRootSessionLocked(rootSession)
-	} else if countedOnRoot && r.writing && len(r.heldRootSessions) < agentIdentityRecorderMaxPending {
-		if r.heldRootSessions == nil {
-			r.heldRootSessions = make(map[string]struct{})
+	} else if countedOnRoot && r.writing {
+		if _, held := r.heldRootSessions[rootSession]; held || len(r.heldRootSessions) < agentIdentityRecorderMaxPending {
+			if r.heldRootSessions == nil {
+				r.heldRootSessions = make(map[string]time.Time)
+			}
+			r.heldRootSessions[rootSession] = now
 		}
-		r.heldRootSessions[rootSession] = struct{}{}
 	}
 	if movedRoot && countedOnRoot {
 		// The session came back to a root that counted it: the store moves
-		// the root session's last_seen, so a restart restores this root.
-		rec.NoteRootSessionSighting(sessionID)
+		// the root session's last_seen to this sighting's time, so a restart
+		// restores this root even if another session later hooks the row.
+		rec.NoteRootSessionSightingAt(sessionID, now)
+	} else if sessionID != "" {
+		rec.TouchSessionSeenAt(sessionID, now)
 	}
 	if rootKey != "" && sessionID != "" {
 		// A session first counted under the default root before a hook named
@@ -617,13 +647,14 @@ func (r *agentIdentityRecorder) endWrite(evicted []inventory.AgentIdentityKey) {
 			continue
 		}
 		delete(r.rootSessions, key)
-		if _, hooked := held[key]; !hooked {
+		heldAt, hooked := held[key]
+		if !hooked {
 			continue
 		}
 		if _, child := r.subSessions[subSessionKey(row.AgentID, sessionID)]; child {
 			continue
 		}
-		if rec := r.pending[row]; rec != nil && rec.NoteNamedSession(sessionID) {
+		if rec := r.pending[row]; rec != nil && rec.NoteNamedSessionAt(sessionID, heldAt) {
 			if rec.LastSessionID == "" {
 				rec.LastSessionID = sessionID
 			}
@@ -708,6 +739,11 @@ func (r *agentIdentityRecorder) restore(
 				old.ForgetSession(sessionID)
 			}
 		}
+		for _, sessionID := range append([]string(nil), old.RootSessionSightings...) {
+			if _, child := r.subSessions[subSessionKey(old.AgentID, sessionID)]; child {
+				old.ForgetSession(sessionID)
+			}
+		}
 		rowKey := old.RowKey()
 		old.ClaimedRootKey = rowKey.ClaimedRootKey
 		cur, ok := r.pending[rowKey]
@@ -718,6 +754,9 @@ func (r *agentIdentityRecorder) restore(
 				continue
 			}
 			copied := old
+			copied.SessionIDs = slices.Clone(old.SessionIDs)
+			copied.RootSessionSightings = slices.Clone(old.RootSessionSightings)
+			copied.SessionSeenAt = maps.Clone(old.SessionSeenAt)
 			r.pending[rowKey] = &copied
 			if rowKey.ClaimedRootKey != "" {
 				r.indexPendingRootLocked(old.AgentID, rowKey.ClaimedRootKey, &copied)
@@ -728,11 +767,14 @@ func (r *agentIdentityRecorder) restore(
 		if old.FirstSeen.Before(cur.FirstSeen) {
 			cur.FirstSeen = old.FirstSeen
 		}
+		if old.LastSeen.After(cur.LastSeen) {
+			cur.LastSeen = old.LastSeen
+		}
 		for _, sessionID := range old.SessionIDs {
-			cur.NoteSession(sessionID)
+			cur.NoteSessionAt(sessionID, old.SessionSeenTime(sessionID))
 		}
 		for _, sessionID := range old.RootSessionSightings {
-			cur.NoteRootSessionSighting(sessionID)
+			cur.NoteRootSessionSightingAt(sessionID, old.SessionSeenTime(sessionID))
 		}
 		cur.SessionsSeen += max(old.SessionsSeen-int64(len(old.SessionIDs)), 0)
 		if cur.UserName == "" {
@@ -760,6 +802,9 @@ func (r *agentIdentityRecorder) snapshot() (
 	for key, rec := range r.pending {
 		copied := *rec
 		copied.ClaimedRootKey = key.ClaimedRootKey
+		copied.SessionIDs = slices.Clone(rec.SessionIDs)
+		copied.RootSessionSightings = slices.Clone(rec.RootSessionSightings)
+		copied.SessionSeenAt = maps.Clone(rec.SessionSeenAt)
 		pending[key] = copied
 	}
 	newest := map[inventory.AgentIdentityKey]time.Time{}
