@@ -538,6 +538,9 @@ func v2DirectDefenseClawStateMutation(res effects.Result, home string) (decide.P
 		if e.Target.Type != effects.TargetPath || !mutatingEffectKind(string(e.Kind)) {
 			continue
 		}
+		if !windowsShapedPath(home) && e.Origin.Dialect == effects.DialectPOSIX && strings.EqualFold(e.Origin.Program, "remove-item") {
+			continue
+		}
 		p := firstNonEmpty(e.Target.Path, e.Target.Spelling)
 		if p == "" {
 			continue

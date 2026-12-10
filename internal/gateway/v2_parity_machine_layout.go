@@ -48,8 +48,12 @@ func v2AdjustMachineLayoutAndVolumeSelfProtection(
 		candidates = append(candidates, v)
 	}
 
+	posixNonWin := !v2Req.Windows && !windowsShapedPath(v2Req.ActiveHome) && !windowsShapedPath(request.Input.ActiveHome)
 	for _, e := range res.ExtractResult.Effects {
 		if e.Target.Type != effects.TargetPath {
+			continue
+		}
+		if posixNonWin && e.Origin.Dialect == effects.DialectPOSIX && strings.EqualFold(e.Origin.Program, "remove-item") {
 			continue
 		}
 		if !mutatingEffectKind(string(e.Kind)) && !isMutFileTool {

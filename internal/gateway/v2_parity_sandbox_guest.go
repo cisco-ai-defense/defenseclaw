@@ -203,7 +203,9 @@ func v2ApplySandboxGuestParity(
 			findings = v2AppendAuthorizedKeysBlock(findings, "SSH authorized keys mutation via guest root")
 		}
 		// Guest temp link read through same-command symlink (GAP-2266).
-		if !v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command") && filepath.IsAbs(effectiveCWD) {
+		lowGuestCmd := strings.ToLower(command)
+		if !v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command") && filepath.IsAbs(effectiveCWD) &&
+			(strings.Contains(lowGuestCmd, "ln ") || strings.Contains(lowGuestCmd, "ln	") || strings.Contains(lowGuestCmd, "link")) {
 			links := hookpaths.GuestCommandLinksWithFacts(request.Input.Tool, command, effectiveCWD, home, request.ResolvedWriteTargets)
 			if links.HasAliases() {
 				for _, e := range res.ExtractResult.Effects {

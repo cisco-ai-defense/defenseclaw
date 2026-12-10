@@ -126,6 +126,11 @@ func v2AdjustCaseFoldAndWindowsCredentialWrites(
 			}
 			continue
 		}
+		if sp := strings.Trim(strings.TrimSpace(e.Target.Spelling), `"'`); len(sp) >= 3 &&
+			((sp[0] >= 'a' && sp[0] <= 'z') || (sp[0] >= 'A' && sp[0] <= 'Z')) &&
+			sp[1] == ':' && sp[2] != '\\' && sp[2] != '/' {
+			continue
+		}
 		totalMut++
 		rawCandidates := []string{e.Target.Spelling, e.Target.Path, e.Target.Physical}
 		for _, raw := range rawCandidates {

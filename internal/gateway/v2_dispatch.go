@@ -454,9 +454,11 @@ func appendV2SecretAndCustomRuleFindings(
 	if text != "" {
 		for _, cat := range gen.categories {
 			for _, rule := range cat.Rules {
+				if rule.Pattern == nil || seen[rule.ID] {
+					continue
+				}
 				expr := strings.TrimSpace(rule.Expression)
-				if rule.Pattern == nil || (expr != "" && expr != "true") ||
-					patternNeverMatches(rule.Pattern) || seen[rule.ID] {
+				if expr != "" && expr != "true" {
 					continue
 				}
 				if v2IsBuiltinRuleID(rule.ID) || v2IsMigratedLiteralRule(gen, rule.ID) {

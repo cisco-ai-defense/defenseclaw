@@ -27,7 +27,13 @@ func v2ApplyWindowsHints(req V2EvalRequest, windows bool, dialect effects.Dialec
 	}
 	if dialect == effects.DialectNone && !windows {
 		if cmd := v2ShellCommandString(req); cmd != "" && v2LooksNativePowerShellCommand(cmd) {
-			return true, effects.DialectPowerShell
+			lowCmd := strings.ToLower(cmd)
+			posixHome := strings.HasPrefix(req.ActiveHome, "/")
+			hasWinCue := strings.Contains(cmd, `:\`) || strings.Contains(cmd, `\`) ||
+				strings.Contains(lowCmd, "$env:") || strings.Contains(lowCmd, "${env:")
+			if !posixHome || hasWinCue {
+				return true, effects.DialectPowerShell
+			}
 		}
 	}
 	if !windows && len(req.Args) > 0 && v2ArgsContainWindowsPath(req.Args) {

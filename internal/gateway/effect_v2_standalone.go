@@ -295,7 +295,9 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 			return v2Classified{}
 		}
 		vc := v2ClassifyEffects(reading, f, call, flavor, tier, reachEnv, res)
-		effectReachUnplaced(&vc.effectClass, reading, f, text, req.ActiveHome, flavor)
+		if !(flavor == effects.FlavorWindows && v2OnlyDriveRelativeProtectedPath(call.Command)) {
+			effectReachUnplaced(&vc.effectClass, reading, f, text, req.ActiveHome, flavor)
+		}
 		return vc
 	}
 	vc := grade(result, facts, opts.Flavor)

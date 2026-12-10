@@ -421,6 +421,19 @@ func v2ClassifyEffects(result effects.Result, facts []*semanticpb.EffectFact, ca
 			continue
 		}
 		kind := f.GetKind()
+		if flavor == effects.FlavorPOSIX && f.GetOrigin().GetDialect() == string(effects.DialectPOSIX) &&
+			strings.EqualFold(f.GetOrigin().GetProgram(), "remove-item") {
+			continue
+		}
+		if flavor == effects.FlavorWindows {
+			if idx := int(f.GetIndex()) - 1; idx >= 0 && idx < len(result.Effects) {
+				sp := strings.Trim(strings.TrimSpace(result.Effects[idx].Target.Spelling), `"'`)
+				if len(sp) >= 3 && ((sp[0] >= 'a' && sp[0] <= 'z') || (sp[0] >= 'A' && sp[0] <= 'Z')) &&
+					sp[1] == ':' && sp[2] != '\\' && sp[2] != '/' {
+					continue
+				}
+			}
+		}
 		if kind == string(effects.KindRead) && !windowsShapedPath(env.Home) && f.GetTargetState() != "known" {
 			key := strings.ToLower(strings.TrimSpace(t.GetKey()))
 			lowCmd := strings.ToLower(call.Command)
