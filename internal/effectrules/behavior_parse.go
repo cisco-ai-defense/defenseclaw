@@ -265,18 +265,33 @@ func renderSyntaxNode(n syntax.Node) string {
 	return b.String()
 }
 
+func unescapeShellLit(v string) string {
+	if !strings.ContainsRune(v, '\\') {
+		return v
+	}
+	var b strings.Builder
+	b.Grow(len(v))
+	for i := 0; i < len(v); i++ {
+		if v[i] == '\\' && i+1 < len(v) {
+			i++
+		}
+		b.WriteByte(v[i])
+	}
+	return b.String()
+}
+
 func wordPlainText(w *syntax.Word) string {
 	if w == nil {
 		return ""
 	}
-	if lit := w.Lit(); lit != "" {
+	if lit := w.Lit(); lit != "" && !strings.ContainsRune(lit, '\\') {
 		return lit
 	}
 	var b strings.Builder
 	for _, p := range w.Parts {
 		switch x := p.(type) {
 		case *syntax.Lit:
-			b.WriteString(x.Value)
+			b.WriteString(unescapeShellLit(x.Value))
 		case *syntax.SglQuoted:
 			b.WriteString(x.Value)
 		case *syntax.DblQuoted:
@@ -798,6 +813,10 @@ func expandSubCommandsWith(cmds []parsedCmd, depth int, allowHostLauncher bool) 
 			for i := 0; i+1 < len(pc.args); i++ {
 				la := strings.ToLower(pc.args[i])
 				if la == "-c" || la == "-command" {
+					firstArg := strings.TrimSpace(pc.args[i+1])
+					if firstArg == "--%" || strings.HasPrefix(firstArg, "--%") {
+						break
+					}
 					sub := strings.Trim(strings.Join(pc.args[i+1:], " "), `"'`)
 					subCmds, subPipes := parsePSCommands(sub)
 					expCmds, expPipes := expandSubCommands(subCmds, depth+1)

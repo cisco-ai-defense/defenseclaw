@@ -219,6 +219,7 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 		findings = append(findings, f)
 	}
 	findings = v2ApplyShellTierParity(ctx, request, v2Req, res, findings)
+	findings = v2ApplySandboxGuestParity(request, v2Req, res, findings)
 	// Unverifiable connector write projection (Hermes/Kiro unverified patch/write args):
 	// projected onto apply_patch with empty {} args so unknown targets fail closed.
 	if actionfacts.ApplyPatchTool(request.Input.Tool) && request.Input.Command == "" &&

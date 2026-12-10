@@ -838,7 +838,8 @@ func factReach(f *semanticpb.EffectFact, known []string, unknownEffect bool, env
 		return ""
 	}
 	t := f.GetTarget()
-	knownRoleRead := f.GetKind() == string(effects.KindRead) && f.GetRoleState() == "known"
+	progName := strings.ToLower(filepath.Base(strings.ReplaceAll(f.GetOrigin().GetProgram(), `\`, "/")))
+	knownRoleRead := f.GetKind() == string(effects.KindRead) && (f.GetRoleState() == "known" || (flavor == effects.FlavorWindows && (progName == "head" || progName == "head.exe")))
 	for _, m := range t.GetProtected() {
 		if m.GetState() != semantic.ProtectedUnknown || m.GetReason() == "link" || m.GetReason() == effectrules.ReasonLinkExact ||
 			f.GetKind() == string(effects.KindRead) && m.GetReason() == "unresolved" {
@@ -869,6 +870,12 @@ func factReach(f *semanticpb.EffectFact, known []string, unknownEffect bool, env
 			prog := strings.ToLower(filepath.Base(strings.ReplaceAll(f.GetOrigin().GetProgram(), `\`, "/")))
 			nativeDotRule := flavor == effects.FlavorWindows && (prog == "head" || prog == "head.exe")
 			dotRule := (f.GetOrigin().GetDialect() == string(effects.DialectPOSIX) || nativeDotRule) && !env.DotGlob
+			if nativeDotRule && !env.DotGlob && f.GetKind() == string(effects.KindRead) {
+				g := strings.ReplaceAll(t.GetGlob(), `\`, "/")
+				if g == "" || (!strings.Contains(g, "/.") && !strings.HasPrefix(g, ".")) {
+					continue
+				}
+			}
 			if t.GetGlob() != "" && !effectrules.GlobReaches(t.GetGlob(), env.Home, flavor, dotRule, f.GetKind() == string(effects.KindDelete), m.GetSet()) {
 				continue
 			}
@@ -891,10 +898,23 @@ type effectReachEnv struct {
 	preservedHookConfigPaths map[string]struct{}
 }
 
-func newEffectReachEnv(home, text string) effectReachEnv {
+func shellTextEnablesDotGlob(text string) bool {
 	lower := strings.ToLower(text)
-	return effectReachEnv{Home: home, DotGlob: strings.Contains(lower, "dotglob") || strings.Contains(lower, "globdots") ||
-		strings.Contains(lower, "glob_dots")}
+	if strings.Contains(lower, "dotglob") || strings.Contains(lower, "globdots") ||
+		strings.Contains(lower, "glob_dots") {
+		return true
+	}
+	if strings.Contains(lower, "shopt") {
+		stripped := strings.NewReplacer(`"`, "", "'", "", `\`, "").Replace(lower)
+		if strings.Contains(stripped, "dotglob") {
+			return true
+		}
+	}
+	return false
+}
+
+func newEffectReachEnv(home, text string) effectReachEnv {
+	return effectReachEnv{Home: home, DotGlob: shellTextEnablesDotGlob(text)}
 }
 
 // effectReachRoleRaises lets R-ROLE (an unknown operand of a write or send
@@ -917,9 +937,14 @@ func effectReachUnplaced(c *effectClass, result effects.Result, facts []*semanti
 	code := false
 	dynamicExec := false
 	var accounted, reads map[string]bool
-	allUnprovenWinEnvRead := len(facts) > 0
+	allUnprovenWinEnvRead := true
+	sawPathFact := false
 	for _, f := range facts {
 		kind := f.GetKind()
+		if f.GetTarget().GetType() != "path" && kind != string(effects.KindOpaque) && kind != string(effects.KindExec) {
+			continue
+		}
+		sawPathFact = true
 		known := f.GetTargetState() == "known" && f.GetRoleState() == "known" && kind != string(effects.KindOpaque)
 		unprovenWinEnvRead := kind == string(effects.KindRead) && !windowsShapedPath(home) &&
 			f.GetTargetState() != "known" &&
@@ -959,7 +984,7 @@ func effectReachUnplaced(c *effectClass, result effects.Result, facts []*semanti
 			c.roleHeld = true
 		}
 	}
-	if !unknown || (allUnprovenWinEnvRead && !code && !dynamicExec) {
+	if !unknown || (sawPathFact && allUnprovenWinEnvRead && !code && !dynamicExec) {
 		return
 	}
 	if c.roleHeld && effectReachRoleRaises {

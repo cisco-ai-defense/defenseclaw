@@ -149,6 +149,9 @@ func v2DispatchWithParity(
 	bound := trustedActionCommandBound(request.Input)
 	nestedBodies = bound == shellReadingNestedBodies
 	if bound == shellReadingBudget {
+		if twin, ok := overLimitCommandBoundedTwinRequest(request, actionfacts.Analyze(request.Input)); ok {
+			return dispatchTrustedAction(parent, twin)
+		}
 		return v2WithPowerShellCapPieces(parent, request,
 			v2WithOverBudgetKitProofs(parent, request, nil,
 				withBudgetStateBlock(request, trustedActionBudgetFindings(request.EnforcementCapable))))
@@ -181,6 +184,11 @@ func v2DispatchWithParity(
 	}
 
 	facts := actionfacts.Analyze(request.Input)
+	if facts.Parse.Status == actionfacts.StatusLimitExceeded && slices.Contains(facts.Parse.Issues, actionfacts.IssueInputLimit) {
+		if twin, ok := overLimitCommandBoundedTwinRequest(request, facts); ok {
+			return dispatchTrustedAction(parent, twin)
+		}
+	}
 	analyzedCaps = capFloorAnalysisCaps(request.Input, facts)
 
 	if trustedDotDotWalkUnresolved(request, facts) {
@@ -401,6 +409,9 @@ func trustedCallReadsSyntaxTail(request trustedActionRequest) bool {
 
 func v2PowerShellLimitCaps(request trustedActionRequest, facts actionfacts.Facts) bounded.CapSet {
 	var set bounded.CapSet
+	if !actionfacts.KnownTool(request.Input.Tool) && !v2IsShellTool(request.Input.Tool) {
+		return set
+	}
 	if facts.Parse.Status == actionfacts.StatusLimitExceeded {
 		isWin := facts.Parse.Dialect == actionfacts.DialectPowerShell ||
 			facts.Parse.Dialect == actionfacts.DialectCMD ||

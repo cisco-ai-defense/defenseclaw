@@ -7,6 +7,7 @@ package gateway
 import (
 	"encoding/json"
 	"os"
+	"path"
 	"runtime"
 	"slices"
 	"strings"
@@ -443,7 +444,8 @@ func v2ClassifyEffects(result effects.Result, facts []*semanticpb.EffectFact, ca
 		}
 		mutating := mutatingEffectKind(kind) && !v2LinkTargetIsNonMutating(result, f)
 		unknownEffect := f.GetTargetState() != "known" || f.GetRoleState() != "known" || kind == string(effects.KindOpaque)
-		knownRead := kind == string(effects.KindRead) && f.GetRoleState() == "known"
+		baseProg := strings.ToLower(path.Base(strings.ReplaceAll(f.GetOrigin().GetProgram(), `\`, "/")))
+		knownRead := kind == string(effects.KindRead) && (f.GetRoleState() == "known" || (flavor == effects.FlavorWindows && (baseProg == "head" || baseProg == "head.exe")))
 		relevant := false
 		switch {
 		case mutating:

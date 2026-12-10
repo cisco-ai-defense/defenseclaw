@@ -635,13 +635,14 @@ func v2ParityNormalizeGuestCommandTwinFindings(findings []RuleFinding) []RuleFin
 	if !v2ParityHasRule(findings, "tamper.agent_hook_config_write") {
 		return findings
 	}
-	for i := range findings {
-		if findings[i].RuleID == "ACTION-UNCERTAIN-EFFECT" {
-			findings[i].RuleID = "effect.protected_target_unknown"
-			findings[i].proof.ruleID = "effect.protected_target_unknown"
+	out := make([]RuleFinding, 0, len(findings))
+	for _, f := range findings {
+		if f.RuleID == "ACTION-UNCERTAIN-EFFECT" || f.RuleID == "effect.protected_target_unknown" {
+			continue
 		}
+		out = append(out, f)
 	}
-	return findings
+	return out
 }
 
 // v2ParityCDPathShellRCFindings matches the Linux guest answer for inline

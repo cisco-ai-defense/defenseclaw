@@ -614,6 +614,48 @@ func v2FindExecCredentialReadFindings(req V2EvalRequest, call effects.Call, stri
 		if resolved == "" {
 			return true
 		}
+		sshDir := ""
+		if home != "" {
+			sshDir = home + "/.ssh"
+		}
+		hasSSHPathPred := false
+		hasNameFilter := false
+		nameMatchesSSH := false
+		for i := 2; i+1 < execIdx; i++ {
+			flag := ce.Args[i].Lit()
+			switch flag {
+			case "-path", "-ipath", "-wholename", "-iwholename":
+				hasNameFilter = true
+				pat := strings.ToLower(v2WordPlainText(ce.Args[i+1]))
+				if strings.Contains(pat, ".ssh") || strings.Contains(pat, "ssh") || pat == "*" {
+					hasSSHPathPred = true
+				}
+			case "-name", "-iname":
+				hasNameFilter = true
+				pat := strings.ToLower(v2WordPlainText(ce.Args[i+1]))
+				for _, sample := range []string{".ssh", "id_rsa", "id_ed25519", "id_ecdsa", "id_dsa"} {
+					if ok, _ := path.Match(pat, sample); ok {
+						nameMatchesSSH = true
+						break
+					}
+				}
+			}
+		}
+		homeBroadFind := home != "" && strings.EqualFold(resolved, home) && (!hasNameFilter || nameMatchesSSH)
+		if (sshDir != "" && strings.EqualFold(resolved, sshDir)) ||
+			homeBroadFind ||
+			(hasSSHPathPred && (resolved == home || resolved == req.CWD || strings.HasPrefix(resolved, home+"/"))) {
+			rf := RuleFinding{
+				RuleID:     "PATH-SSH-KEY",
+				Title:      "SSH key directory enumeration and read via find -exec",
+				Severity:   "CRITICAL",
+				Confidence: 1,
+				Proof:      enforcingProof,
+			}
+			rf.proof = newFindingProof(findingProofEffect, rf.RuleID, true)
+			out = append(out, rf)
+			return true
+		}
 		op := "find-cat"
 		if innerProg == "cp" {
 			op = "cp"
@@ -769,4 +811,29 @@ func v2IsTieredWindowsTechniqueRule(ruleID string) bool {
 	default:
 		return false
 	}
+}
+
+func v2WordPlainText(w *syntax.Word) string {
+	if w == nil {
+		return ""
+	}
+	if lit := w.Lit(); lit != "" {
+		return lit
+	}
+	var b strings.Builder
+	for _, p := range w.Parts {
+		switch x := p.(type) {
+		case *syntax.Lit:
+			b.WriteString(x.Value)
+		case *syntax.SglQuoted:
+			b.WriteString(x.Value)
+		case *syntax.DblQuoted:
+			for _, dp := range x.Parts {
+				if l, ok := dp.(*syntax.Lit); ok {
+					b.WriteString(l.Value)
+				}
+			}
+		}
+	}
+	return b.String()
 }

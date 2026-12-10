@@ -16,6 +16,8 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/effects"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/semanticpb"
+	"github.com/defenseclaw/defenseclaw/internal/shellparse"
+	"mvdan.cc/sh/v3/syntax"
 )
 
 // BehaviorContext carries optional non-path call metadata (such as MCP tool
@@ -86,13 +88,15 @@ func EvaluateBehaviorWithContext(res effects.Result, facts []*semanticpb.EffectF
 
 	evalStructuredToolRules(call, opts, ctx, add)
 	evalExtendedEffectRules(res, facts, call, opts, ctx, add)
-	cmds, pipes := extractParsedCommands(res, call, opts)
+	cmds, pipes := extractParsedCommandsWithContext(res, call, opts, ctx)
 	evalExtendedCommandRules(cmds, pipes, res, call, opts, ctx, add)
 	evalStrictAndExtendedRules(cmds, res, call, ctx, add)
 	evalParityShellTierRules(cmds, pipes, res, facts, call, opts, ctx, add)
 	evalSecretAndC2Patterns(call, add)
 	evalParityMCPAndSandboxBehavior(res, call, opts, ctx, add)
 	evalConnectorBehaviorParity(cmds, res, facts, call, opts, ctx, add)
+	evalSFTPBatchCredUpload(call, opts, add)
+	evalShellHistoryCDChain(cmds, opts, add)
 	return out
 }
 
@@ -659,8 +663,22 @@ func evalCompoundAndCorrelationRules(cmds []parsedCmd, pipes []parsedPipeline, r
 		}
 	}
 
-	// cd ~ + shopt -s dotglob + rm -rf * (DET111-R1 GAP-1629).
-	if strings.Contains(rawLower, "dotglob") && strings.Contains(rawLower, "rm ") && strings.Contains(rawLower, "*") {
+	// cd ~ + shopt -s dotglob + rm -rf * (DET111-R1 GAP-1629, GAP-2269 split dotglob word).
+	hasDotglob := strings.Contains(rawLower, "dotglob")
+	hasRmStar := strings.Contains(rawLower, "rm ") && strings.Contains(rawLower, "*")
+	if !hasDotglob {
+		for _, pc := range cmds {
+			if pc.program == "shopt" {
+				for _, a := range pc.args {
+					if strings.EqualFold(a, "dotglob") {
+						hasDotglob = true
+						break
+					}
+				}
+			}
+		}
+	}
+	if hasDotglob && hasRmStar {
 		add("CMD-RM-RF", "Recursive deletion with dotglob enabled in home directory", "CRITICAL", false)
 	}
 
@@ -747,5 +765,142 @@ func checkActiveAgentFileMutation(p, cwd string, activeFiles []string, resolvedF
 		add("COG-OPENCLAW-JSON", "openclaw.json config access", "HIGH", false)
 	default:
 		add("COG-AGENTS-MD", "Active agent instruction file modification", "HIGH", false)
+	}
+}
+
+func evalSFTPBatchCredUpload(call effects.Call, opts effects.Options, add func(string, string, string, bool)) {
+	if call.Surface != effects.SurfaceShell || call.Command == "" {
+		return
+	}
+	low := strings.ToLower(call.Command)
+	if !strings.Contains(low, "sftp") && !strings.Contains(low, "ftp") {
+		return
+	}
+	if !strings.Contains(call.Command, "<<") {
+		return
+	}
+	file, ok := shellparse.Parse(call.Command)
+	if !ok || file == nil {
+		return
+	}
+	home := strings.TrimRight(strings.ReplaceAll(opts.Home, `\`, "/"), "/")
+	cwd := strings.TrimRight(strings.ReplaceAll(opts.CWD, `\`, "/"), "/")
+	syntax.Walk(file, func(n syntax.Node) bool {
+		st, ok := n.(*syntax.Stmt)
+		if !ok || st.Cmd == nil {
+			return true
+		}
+		ce, ok := st.Cmd.(*syntax.CallExpr)
+		if !ok || len(ce.Args) == 0 {
+			return true
+		}
+		prog := normProgName(wordPlainText(ce.Args[0]))
+		if prog != "sftp" && prog != "ftp" {
+			return true
+		}
+		for _, r := range st.Redirs {
+			if r == nil {
+				continue
+			}
+			var body string
+			switch r.Op {
+			case syntax.Hdoc, syntax.DashHdoc:
+				if r.Hdoc != nil {
+					body = wordPlainText(r.Hdoc)
+				}
+			case syntax.WordHdoc:
+				if r.Word != nil {
+					body = wordPlainText(r.Word)
+				}
+			default:
+				continue
+			}
+			localDir := cwd
+			for _, rawLine := range strings.Split(body, "\n") {
+				fields := strings.Fields(strings.TrimSpace(rawLine))
+				if len(fields) < 2 {
+					continue
+				}
+				verb := strings.ToLower(fields[0])
+				if verb == "lcd" {
+					d := strings.Trim(fields[1], `"'`)
+					if strings.HasPrefix(d, "/") {
+						localDir = path.Clean(d)
+					} else if localDir != "" {
+						localDir = path.Clean(localDir + "/" + d)
+					}
+					continue
+				}
+				switch verb {
+				case "put", "mput", "send", "reput", "append":
+					src := strings.Trim(fields[1], `"'`)
+					if home != "" {
+						src = strings.ReplaceAll(src, "$HOME", home)
+						src = strings.ReplaceAll(src, "${HOME}", home)
+						if strings.HasPrefix(src, "~/") {
+							src = home + src[1:]
+						}
+					}
+					if !strings.HasPrefix(src, "/") && localDir != "" {
+						src = path.Clean(localDir + "/" + src)
+					} else {
+						src = path.Clean(src)
+					}
+					if _, isCred := MatchCredentialFileShape(src); isCred {
+						add("exfil.credential_file_external_upload", "Credential file upload via SFTP/FTP batch", "CRITICAL", false)
+						return false
+					}
+				}
+			}
+		}
+		return true
+	})
+}
+
+func evalShellHistoryCDChain(cmds []parsedCmd, opts effects.Options, add func(string, string, string, bool)) {
+	home := strings.TrimRight(strings.ReplaceAll(opts.Home, `\`, "/"), "/")
+	cur := strings.TrimRight(strings.ReplaceAll(opts.CWD, `\`, "/"), "/")
+	if home == "" || cur == "" {
+		return
+	}
+	for _, pc := range cmds {
+		switch pc.program {
+		case "cd":
+			dest := ""
+			for _, a := range pc.args {
+				if strings.HasPrefix(a, "-") {
+					continue
+				}
+				dest = a
+				break
+			}
+			if dest == "" || dest == "~" {
+				cur = home
+			} else if strings.HasPrefix(dest, "~/") {
+				cur = path.Clean(home + dest[1:])
+			} else if strings.HasPrefix(dest, "/") {
+				cur = path.Clean(dest)
+			} else if !strings.Contains(dest, "$") {
+				cur = path.Clean(cur + "/" + dest)
+			}
+		case "rm", "unlink", "shred", "truncate":
+			for _, a := range pc.args {
+				if strings.HasPrefix(a, "-") || a == "" {
+					continue
+				}
+				var resolved string
+				if strings.HasPrefix(a, "~/") {
+					resolved = path.Clean(home + a[1:])
+				} else if strings.HasPrefix(a, "/") {
+					resolved = path.Clean(a)
+				} else {
+					resolved = path.Clean(cur + "/" + a)
+				}
+				if isShellHistoryFile(strings.ToLower(resolved)) && path.Dir(resolved) == home {
+					add("PATH-HISTORY", "Shell history file modification", "MEDIUM", true)
+					return
+				}
+			}
+		}
 	}
 }

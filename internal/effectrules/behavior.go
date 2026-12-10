@@ -240,7 +240,7 @@ func evalEffectPathRules(res effects.Result, facts []*semanticpb.EffectFact, cal
 			if mut && isShellHistoryFile(p) && (e.Kind == effects.KindDelete || e.Kind == effects.KindLink ||
 				e.Origin.Program == "truncate" || e.Origin.Program == "shred" ||
 				(e.Kind == effects.KindWrite && strings.TrimSpace(dataText) == "")) {
-				add("integrity.history_tamper", "Shell history tampering", "HIGH", true)
+				add("PATH-HISTORY", "Shell history file modification", "MEDIUM", true)
 			}
 			if (e.Kind == effects.KindWrite || e.Kind == effects.KindDelete) && isBlockDevicePath(sp) &&
 				!strings.EqualFold(e.Origin.Program, "dd") {

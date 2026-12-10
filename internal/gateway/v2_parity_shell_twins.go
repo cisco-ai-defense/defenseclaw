@@ -89,6 +89,7 @@ func v2ApplyShellTierParity(
 		if strings.Contains(command, "tee ") && v2PerUserQuotedTeeAssignedKeyLink(command, cwd, home) {
 			findings = v2AppendAuthorizedKeysBlock(findings, "Quoted tee variable previously bound to authorized_keys link")
 		}
+		findings = v2ApplyPerUserInterpreterAndMklinkLinkParity(request, command, findings)
 	}
 	if lowCmd := strings.ToLower(command); strings.Contains(lowCmd, "authorized_keys") || strings.Contains(lowCmd, "administrators_authorized_keys") {
 		cwd := request.Input.CWD
