@@ -19,6 +19,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
+	"github.com/defenseclaw/defenseclaw/internal/effects"
 	"github.com/defenseclaw/defenseclaw/internal/workcount"
 )
 
@@ -30,6 +31,9 @@ func windowsCommandFindingsWithOptions(
 	command, dialect, ok := windowsCommandText(text, toolName)
 	if !ok {
 		return windowsSensitivePathFindingsWithOptions(text, toolName, false, options)
+	}
+	if dialect == windowsDialectUnknown && windowsHookHost() && effects.PowerShellGrammarOnly(command) {
+		dialect = windowsDialectPowerShell
 	}
 
 	pipeline, dialect := unwrapWindowsCommand(command, dialect, 0)
@@ -468,6 +472,16 @@ func stripPowerShellComments(command string, dialect windowsShellDialect) string
 			quote = r
 			out.WriteRune(r)
 			continue
+		}
+		// A block comment <# ... #> ends at its #>, not at the line end: the
+		// statement after it on the same line runs. An unclosed block comment
+		// is kept so readers still see the text.
+		if r == '<' && i+1 < len(runes) && runes[i+1] == '#' {
+			if end := strings.Index(string(runes[i+2:]), "#>"); end >= 0 {
+				i += 2 + len([]rune(string(runes[i+2:])[:end])) + 1
+				out.WriteRune(' ')
+				continue
+			}
 		}
 		if r == '#' && (i == 0 || unicode.IsSpace(runes[i-1])) {
 			for i < len(runes) && runes[i] != '\n' && runes[i] != '\r' {

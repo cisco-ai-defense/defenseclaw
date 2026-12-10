@@ -295,6 +295,11 @@ type hostWord struct {
 	// value reads it: the host decoder (Convert.FromBase64String) skips those
 	// blanks wherever they stand and runs the script (rel-1-0-10:GAP-1199).
 	enc string
+	// script is the value of a quoted literal word that is outside the static
+	// class only because it holds a CR or LF: a launcher's -Command script
+	// over several lines. Only the word after a -Command switch of a tested
+	// host shape reads it (matchPSHostShape, scriptWords).
+	script string
 }
 
 // encodedText is the word an -EncodedCommand value hands the host decoder: a
@@ -321,6 +326,40 @@ func encodedWord(e Expr) string {
 		return ""
 	}
 	return v.Value
+}
+
+// scriptWord returns the value of a quoted literal that is outside the static
+// class only because of a CR or LF. A -Command "a<newline>b" is one argv word,
+// and the host runs it as a script of two statements; the script is read
+// again as its own source, so a line break in it is no hidden text. The
+// quoted-literal gate refused every control rune, which made every launcher
+// script over several lines opaque, and the Windows tamper and persistence
+// rules that read the script's statements never saw them
+// (rel-1-0-10:GAP-2398). A tab, a backtick, a variable or any other rune
+// outside the class still leaves the word unread.
+func scriptWord(e Expr) string {
+	v, ok := e.(*StringLit)
+	if !ok || !v.Static || v.Fused || v.Bare || v.Kind == StrBare || v.Kind == StrHereSingle || v.Kind == StrHereDouble {
+		return ""
+	}
+	flat := strings.NewReplacer("\r", " ", "\n", " ")
+	if !strings.ContainsAny(v.Value, "\r\n") || !safeQuotedLiteral(flat.Replace(v.Raw)) || !safeQuotedLiteral(flat.Replace(v.Value)) {
+		return ""
+	}
+	return v.Value
+}
+
+// scriptWords is words with each script word (scriptWord) read as the static
+// word the host hands the script.
+func scriptWords(words []hostWord) []hostWord {
+	out := make([]hostWord, len(words))
+	for i, w := range words {
+		out[i] = w
+		if !w.static && w.script != "" {
+			out[i].text, out[i].static = w.script, true
+		}
+	}
+	return out
 }
 
 func hostWords(c *Command) []hostWord {
@@ -351,14 +390,14 @@ func hostWords(c *Command) []hostWord {
 			v, ok := nativeWord(e.Value)
 			w := hostWord{text: v, static: ok}
 			if !ok {
-				w.folder, w.enc = folderValueWord(e.Value), encodedWord(e.Value)
+				w.folder, w.enc, w.script = folderValueWord(e.Value), encodedWord(e.Value), scriptWord(e.Value)
 			}
 			out = append(out, w)
 		case Expr:
 			v, ok := nativeWord(e)
 			w := hostWord{text: v, static: ok}
 			if !ok {
-				w.enc = encodedWord(e)
+				w.enc, w.script = encodedWord(e), scriptWord(e)
 			}
 			out = append(out, w)
 		}
@@ -367,7 +406,7 @@ func hostWords(c *Command) []hostWord {
 		// word is certain (review 9 R9-4).
 		if prevEnd >= 0 && s0 == prevEnd {
 			for k := prevStart; k < len(out); k++ {
-				out[k].static, out[k].folder, out[k].enc = false, false, ""
+				out[k].static, out[k].folder, out[k].enc, out[k].script = false, false, "", ""
 			}
 		}
 		prevStart, prevEnd = start, s1

@@ -868,6 +868,11 @@ func (lw *psLower) addRedir(c *Cmd, r *psparse.Redirection) {
 	if r == nil || r.Merge != "" || r.Target == nil {
 		return // a stream merge (2>&1) is not a file write
 	}
+	if r.Op != "<" && isPSNullRedirectTarget(r.Target) {
+		// >$null, 2>$null, *>$null: PowerShell discards output redirected to the
+		// unquoted $null/${null} automatic variable (rel-1-0-10:GAP-2394).
+		return
+	}
 	red := Redir{FD: 1, Target: lw.exprWord(r.Target)}
 	switch r.Op {
 	case ">", "*>", "1>":
@@ -880,6 +885,14 @@ func (lw *psLower) addRedir(c *Cmd, r *psparse.Redirection) {
 		red.Op = RedirWrite
 	}
 	c.Redirs = append(c.Redirs, red)
+}
+
+// isPSNullRedirectTarget reports an unquoted PowerShell $null / ${null}
+// automatic variable. Quoted "$null" / '$null' parse as *psparse.StringLit and
+// remain file targets.
+func isPSNullRedirectTarget(e psparse.Expr) bool {
+	v, ok := e.(*psparse.Variable)
+	return ok && v != nil && !v.Splat && v.Scope == "" && strings.EqualFold(v.Name, "null")
 }
 
 // argWords lowers a command argument to one or more Words. A comma list

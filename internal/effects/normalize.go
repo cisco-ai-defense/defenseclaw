@@ -191,6 +191,10 @@ func baseName(p string) string {
 // field order: the tool may apply any of them, so none is left unread (S3-PRE
 // security review, DET111 R1).
 func patchEnvelopeArg(args json.RawMessage) string {
+	var rawStr string
+	if json.Unmarshal(args, &rawStr) == nil && strings.Contains(rawStr, "*** Begin Patch") {
+		return rawStr
+	}
 	m := decodeArgs(args)
 	var parts []string
 	seen := map[string]bool{}

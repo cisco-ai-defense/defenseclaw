@@ -41,6 +41,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/audit"
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/copilotargs"
+	"github.com/defenseclaw/defenseclaw/internal/effects"
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector"
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector/hookexec"
 	"github.com/defenseclaw/defenseclaw/internal/gateway/notifier"
@@ -4344,6 +4345,12 @@ func selectWindowsShellDialectReading(tool, command string, input actionfacts.In
 		}
 	}
 	if cappedPowerShellReading(powerShell) {
+		return actionfacts.DialectPowerShell, nil
+	}
+	// Straight-line text that only the PowerShell grammar reads (or that
+	// assigns a PowerShell variable/member) is PowerShell code even when the
+	// legacy model leaves it partial (rel-1-0-10:GAP-2411, GAP-2394).
+	if effects.PowerShellGrammarOnly(command) {
 		return actionfacts.DialectPowerShell, nil
 	}
 	return "", &windowsHintedReading{input: powerShellInput, facts: powerShell}
