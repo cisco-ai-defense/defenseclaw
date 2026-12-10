@@ -964,16 +964,11 @@ func (c *Config) SecureClientIntegration() bool {
 	return managed.IsSecureClientProfile(c.EnterpriseProfile())
 }
 
-// resolvesToSecureClient reports whether a config the loader has just
-// decoded resolves to the Secure Client profile, from the inputs
+// resolvesToSecureClientOn reports whether a config the loader has just
+// decoded resolves to the Secure Client profile on host, from the inputs
 // resolveEnterpriseConfig reads later in the same load: the deployment mode
 // and its pin, the profile pin, enterprise.profile and the OS default. A
 // config whose profile does not resolve fails there.
-func resolvesToSecureClient(cfg *Config, pinnedDeploymentMode string) bool {
-	return resolvesToSecureClientOn(runningV8ProfileHost(), cfg, pinnedDeploymentMode)
-}
-
-// resolvesToSecureClientOn is resolvesToSecureClient on host.
 func resolvesToSecureClientOn(host v8ProfileHost, cfg *Config, pinnedDeploymentMode string) bool {
 	mode := normalizeDeploymentMode(cfg.DeploymentMode)
 	if pinnedDeploymentMode != "" {

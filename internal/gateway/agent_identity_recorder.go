@@ -76,6 +76,15 @@ type agentIdentityRecorder struct {
 	// forgotten past agentIdentityRecorderMaxPending, and then counts again.
 	rootSessions     map[string]struct{}
 	rootSessionOrder []string
+	// writing is true while flush writes a taken batch. heldRootSessions are
+	// the rootSessions a hook named meanwhile that were not counted again:
+	// if the write evicts their root, they count on the row the hook made
+	// for it (endWrite).
+	writing          bool
+	heldRootSessions map[string]struct{}
+	// rootsWarmed is true once warmSessionRoots read the stored session
+	// roots; it runs once per process.
+	rootsWarmed bool
 	// sessionRoots remembers the claimed config root observed for each
 	// (agent_id, session_id) so a sub-agent or follow-up hook that omits
 	// codex_home/transcript_path inherits its session's or parent session's root.
@@ -157,7 +166,11 @@ func (r *agentIdentityRecorder) record(facts agentIdentityFacts, sessionID strin
 	if r.pending == nil {
 		r.pending = make(map[inventory.AgentIdentityKey]*inventory.AgentIdentityRecord)
 	}
+	movedRoot := false
 	if sessionID != "" && facts.InstallHint != "" {
+		if prev := r.sessionRoots[subSessionKey(facts.ID, sessionID)]; prev != "" && prev != facts.InstallHint {
+			movedRoot = agentidentity.NormalizeInstallFP(prev) != rootKey
+		}
 		r.rememberSessionRootLocked(facts.ID, sessionID, facts.InstallHint)
 	}
 	rec, ok := r.pending[key]
@@ -219,6 +232,16 @@ func (r *agentIdentityRecorder) record(facts agentIdentityFacts, sessionID strin
 		// too, once per root. Its id is named, so the store counts it once.
 		rec.LastSessionID = sessionID
 		r.noteRootSessionLocked(rootSession)
+	} else if countedOnRoot && r.writing && len(r.heldRootSessions) < agentIdentityRecorderMaxPending {
+		if r.heldRootSessions == nil {
+			r.heldRootSessions = make(map[string]struct{})
+		}
+		r.heldRootSessions[rootSession] = struct{}{}
+	}
+	if movedRoot && countedOnRoot {
+		// The session came back to a root that counted it: the store moves
+		// the root session's last_seen, so a restart restores this root.
+		rec.NoteRootSessionSighting(sessionID)
 	}
 	if rootKey != "" && sessionID != "" {
 		// A session first counted under the default root before a hook named
@@ -568,7 +591,63 @@ func (r *agentIdentityRecorder) take() ([]inventory.AgentIdentityRecord, []inven
 	r.subagents = nil
 	r.droppedRoots = nil
 	r.overflowRoots = nil
+	r.writing = true
 	return batch, excluded, subagents, dropped, overflow
+}
+
+// endWrite ends the write of a taken batch. evicted are the claimed roots
+// the store evicted in it, with the sessions it counted on them: a session
+// rootSessions remembers on one of them counts again when it brings the
+// root back, and one that hooked during the write counts on the row that
+// hook made for the root.
+func (r *agentIdentityRecorder) endWrite(evicted []inventory.AgentIdentityKey) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	held := r.heldRootSessions
+	r.writing, r.heldRootSessions = false, nil
+	if len(evicted) == 0 || len(r.rootSessions) == 0 {
+		return
+	}
+	kept := r.rootSessionOrder[:0]
+	var recount []string
+	for _, key := range r.rootSessionOrder {
+		row, sessionID, gone := evictedRootSession(evicted, key)
+		if !gone {
+			kept = append(kept, key)
+			continue
+		}
+		delete(r.rootSessions, key)
+		if _, hooked := held[key]; !hooked {
+			continue
+		}
+		if _, child := r.subSessions[subSessionKey(row.AgentID, sessionID)]; child {
+			continue
+		}
+		if rec := r.pending[row]; rec != nil && rec.NoteNamedSession(sessionID) {
+			if rec.LastSessionID == "" {
+				rec.LastSessionID = sessionID
+			}
+			recount = append(recount, key)
+		}
+	}
+	clear(r.rootSessionOrder[len(kept):])
+	r.rootSessionOrder = kept
+	for _, key := range recount {
+		r.noteRootSessionLocked(key)
+	}
+}
+
+// evictedRootSession reports whether the rootSessions key (agent_id NUL
+// claimed root key NUL session_id) is a session of one of the evicted rows,
+// and which row and session.
+func evictedRootSession(evicted []inventory.AgentIdentityKey, key string) (inventory.AgentIdentityKey, string, bool) {
+	for _, row := range evicted {
+		prefix := row.AgentID + "\x00" + row.ClaimedRootKey + "\x00"
+		if sessionID, ok := strings.CutPrefix(key, prefix); ok {
+			return row, sessionID, true
+		}
+	}
+	return inventory.AgentIdentityKey{}, "", false
 }
 
 // restore puts back a failed write, merging it with hooks and child links
@@ -652,6 +731,9 @@ func (r *agentIdentityRecorder) restore(
 		for _, sessionID := range old.SessionIDs {
 			cur.NoteSession(sessionID)
 		}
+		for _, sessionID := range old.RootSessionSightings {
+			cur.NoteRootSessionSighting(sessionID)
+		}
 		cur.SessionsSeen += max(old.SessionsSeen-int64(len(old.SessionIDs)), 0)
 		if cur.UserName == "" {
 			cur.UserName = old.UserName
@@ -712,13 +794,17 @@ func (r *agentIdentityRecorder) flush(ctx context.Context, store *inventory.Inve
 	}
 	batch, excluded, subagents, dropped, overflow := r.take()
 	if len(batch) == 0 && len(excluded) == 0 && len(subagents) == 0 && len(dropped) == 0 {
+		r.endWrite(nil)
 		return nil
 	}
-	if err := store.UpsertAgentIdentityBatch(ctx, batch, excluded, subagents, dropped); err != nil {
+	evicted, err := store.UpsertAgentIdentityBatch(ctx, batch, excluded, subagents, dropped)
+	if err != nil {
 		r.restore(batch, excluded, subagents, dropped, overflow)
+		r.endWrite(nil)
 		r.notePersist(err)
 		return err
 	}
+	r.endWrite(evicted)
 	r.notePersist(nil)
 	return nil
 }
@@ -848,6 +934,7 @@ func (r *agentIdentityRecorder) runFlusher(ctx context.Context, interval time.Du
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	defer r.clearStoreSource(token)
+	warmed := ManagedEnterpriseActive() || r.warmSessionRoots(ctx)
 	flush := func(ctx context.Context) {
 		if ManagedEnterpriseActive() || r.pendingCount() == 0 {
 			return
@@ -868,12 +955,97 @@ func (r *agentIdentityRecorder) runFlusher(ctx context.Context, interval time.Du
 			cancel()
 			return
 		case <-ticker.C:
+			if !warmed {
+				warmed = ManagedEnterpriseActive() || r.warmSessionRoots(ctx)
+			}
 			flush(ctx)
 			if !ManagedEnterpriseActive() {
 				r.sweepOwnStore(ctx)
 			}
 		}
 	}
+}
+
+// warmSessionRoots loads, once per process, the claimed roots of the sessions
+// inventory.db counted most recently (as many as sessionRoots has room for),
+// and marks their agents' root presence: after a gateway restart a resumed
+// session's hooks that name no config root then stay on its claimed root, and
+// LLM-proxy traffic adds no default root to an agent that ran only claimed
+// roots, with no store read on the hook path. A root a hook named since the
+// start is newer and kept. It reports false while no store can be read yet,
+// so the flusher tries again; an inventory.db that does not exist is not
+// created for it.
+func (r *agentIdentityRecorder) warmSessionRoots(ctx context.Context) bool {
+	r.mu.Lock()
+	warmed := r.rootsWarmed
+	r.mu.Unlock()
+	if warmed {
+		return true
+	}
+	r.storeMu.Lock()
+	source, dataDir := r.storeSource, r.dataDir
+	r.storeMu.Unlock()
+	var store *inventory.InventoryStore
+	if source != nil {
+		store = source()
+	}
+	if store == nil {
+		dir := ""
+		if dataDir != nil {
+			dir = strings.TrimSpace(dataDir())
+		}
+		if dir == "" {
+			return false
+		}
+		if _, err := os.Stat(filepath.Join(dir, "inventory.db")); errors.Is(err, os.ErrNotExist) {
+			return true
+		}
+		if store = r.store(); store == nil {
+			return false
+		}
+	}
+	sessions, err := store.RecentAgentIdentityRootSessions(ctx, agentIdentityRecorderMaxPending)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "[sidecar] agent identity session roots not restored: %v\n", err)
+		return false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.rootsWarmed {
+		return true
+	}
+	r.rootsWarmed = true
+	if r.sessionRoots == nil {
+		r.sessionRoots = make(map[string]string)
+	}
+	// The newest stored root of a session wins, and the oldest sessions go
+	// first in the order, so they are forgotten first.
+	room := max(agentIdentityRecorderMaxPending-len(r.sessionRoots), 0)
+	order := make([]string, 0, min(len(sessions), room))
+	for _, rs := range sessions {
+		if rs.InstallHint == "" || rs.SessionID == "" {
+			continue
+		}
+		// Presence is the agent's, whatever a live hook named since.
+		r.noteRootPresenceLocked(rs.AgentID, true)
+		if rs.DefaultRoot {
+			r.noteRootPresenceLocked(rs.AgentID, false)
+		}
+		key := subSessionKey(rs.AgentID, rs.SessionID)
+		if _, known := r.sessionRoots[key]; known || len(order) >= room {
+			continue
+		}
+		r.sessionRoots[key] = rs.InstallHint
+		order = append(order, key)
+		// A hook that named no root before this read counted the session on
+		// the default row; it is the stored claimed root's, which counted it.
+		if def := r.pending[inventory.AgentIdentityKey{AgentID: rs.AgentID}]; def != nil && def.HasSession(rs.SessionID) {
+			def.ForgetSession(rs.SessionID)
+		}
+	}
+	slices.Reverse(order)
+	r.sessionRootOrder = append(order, r.sessionRootOrder...)
+	return true
 }
 
 // sweepOwnStore prunes agent identities and sessions past the retention

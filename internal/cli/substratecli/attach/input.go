@@ -33,12 +33,6 @@ type inputHub struct {
 	host *conhost
 }
 
-func newInputHub(f *os.File, guard func()) *inputHub {
-	h := newIdleInputHub(f, guard)
-	h.start()
-	return h
-}
-
 // newIdleInputHub is a hub whose reader starts with start.
 func newIdleInputHub(f *os.File, guard func()) *inputHub {
 	return &inputHub{f: f, ch: make(chan []byte), quit: make(chan struct{}), eof: make(chan struct{}), done: make(chan struct{}), guard: guard}

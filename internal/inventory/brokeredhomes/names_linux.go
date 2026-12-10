@@ -30,7 +30,7 @@ const (
 	// MiB of tiny keys takes tens of seconds of the helper's one CPU, and 128
 	// KiB under a second. MaxBrokeredClaudeStateBytes bounds
 	// ~/.claude.json, which carries Claude Code's conversation state; it is
-	// walked for names, not decoded (parseClaudeDiscoveryStateNames).
+	// walked for names, not decoded (ParseClaudeDiscoveryStateNames).
 	// MaxBrokeredHomeReadBytes bounds what one home reads, so one account's
 	// files cannot leave the homes after it unread, and MaxBrokeredReadBytes
 	// what one request reads in all.
@@ -52,7 +52,7 @@ const (
 // readMCPServerNamesWithErr's blank-file rule, for a config the caller
 // already read: the sensor helper reads it without following links
 // (brokered_homes_read_linux.go). ~/.claude.json (MCPShapeClaudeState), up to
-// MaxBrokeredClaudeStateBytes, is walked by parseClaudeDiscoveryStateNames,
+// MaxBrokeredClaudeStateBytes, is walked by ParseClaudeDiscoveryStateNames,
 // which keeps at most limit names and reports truncated past them; the other
 // shapes, up to MaxBrokeredFileBytes, give every name. source names the file
 // for the OpenCode resolver; nothing is opened.
@@ -100,7 +100,7 @@ func ParseMCPConfigBytesForNames(shape, source string, data []byte, limit int) (
 	return names, false, nil
 }
 
-// parseClaudeDiscoveryStateNames is parseClaudeDiscoveryState's server names
+// ParseClaudeDiscoveryStateNames is parseClaudeDiscoveryState's server names
 // for the sensor helper, which parses another account's ~/.claude.json as
 // root under MemoryMax (cowork-1-0-8 GAP-0008). It walks the document token
 // by token with a json.Decoder, takes only the member names of mcpServers and

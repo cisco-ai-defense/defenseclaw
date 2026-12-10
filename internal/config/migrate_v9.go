@@ -4249,12 +4249,6 @@ func SecureClientSource(raw []byte) bool {
 	return root != nil && root.Kind == yaml.MappingNode && v9SecureClientDocument(root)
 }
 
-// v9DocumentDeploymentMode is the document's deployment_mode, or its pin
-// (managed.DeploymentModeEnv) when one is set.
-func v9DocumentDeploymentMode(root *yaml.Node) string {
-	return runningV8ProfileHost().deploymentMode(root)
-}
-
 // v9ManagedDocument reports whether the document is a managed deployment,
 // on either profile.
 func v9ManagedDocument(root *yaml.Node) bool {

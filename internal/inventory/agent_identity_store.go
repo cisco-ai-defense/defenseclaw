@@ -111,6 +111,11 @@ type AgentIdentityRecord struct {
 	// so a session resumed after a gateway restart is new to it; the upsert
 	// counts only ids the store has not retained for this agent.
 	SessionIDs []string `json:"-"`
+	// RootSessionSightings is, in a batch of a claimed root, the ids of
+	// sessions it counted before that came back to it from another root
+	// (up to agentIdentityBatchSessionCap). The upsert moves their
+	// root-session last_seen, so a restart restores a session's newest root.
+	RootSessionSightings []string `json:"-"`
 	// SubagentsSeen counts the sub-agent instances (ais-) the agent ran, in
 	// its own sessions or in child sessions, and LastSubagentID is the
 	// newest of them (inventory.db v9). They are not counted as sessions.
@@ -174,6 +179,17 @@ func (r *AgentIdentityRecord) NoteNamedSession(id string) bool {
 	}
 	r.NoteSession(id)
 	return true
+}
+
+// NoteRootSessionSighting names id, a session this claimed root counted in an
+// earlier batch, as seen on the root again after another root (once per
+// batch, and not when the batch counts it).
+func (r *AgentIdentityRecord) NoteRootSessionSighting(id string) {
+	if id == "" || len(r.RootSessionSightings) >= agentIdentityBatchSessionCap ||
+		slices.Contains(r.SessionIDs, id) || slices.Contains(r.RootSessionSightings, id) {
+		return
+	}
+	r.RootSessionSightings = append(r.RootSessionSightings, id)
 }
 
 // HasSession reports whether this batch names id among its counted sessions.
@@ -310,7 +326,8 @@ type AgentIdentitySession struct {
 
 // UpsertAgentIdentities writes one batch in a single transaction.
 func (s *InventoryStore) UpsertAgentIdentities(ctx context.Context, batch []AgentIdentityRecord) error {
-	return s.UpsertAgentIdentityBatch(ctx, batch, nil, nil, nil)
+	_, err := s.UpsertAgentIdentityBatch(ctx, batch, nil, nil, nil)
+	return err
 }
 
 // UpsertAgentIdentityBatch writes sightings, late child-session
@@ -318,21 +335,24 @@ func (s *InventoryStore) UpsertAgentIdentities(ctx context.Context, batch []Agen
 // A known (agent_id, claimed_root_key) keeps its first_seen, moves last_seen
 // forward, and counts each named session and each sub-agent instance only once.
 // Claimed roots per agent_id are bounded to MaxClaimedRootsPerAgent (oldest
-// last_seen evicted, incrementing dropped_roots).
+// last_seen evicted, incrementing dropped_roots); the rows it evicted are
+// returned, so the caller can forget the sessions it counted on them.
 func (s *InventoryStore) UpsertAgentIdentityBatch(
 	ctx context.Context,
 	batch []AgentIdentityRecord,
 	excluded []AgentIdentitySession,
 	subagents []AgentIdentitySubagent,
 	droppedRoots map[string]int64,
-) error {
+) ([]AgentIdentityKey, error) {
 	if s == nil || s.db == nil {
-		return errors.New("inventory store: not open")
+		return nil, errors.New("inventory store: not open")
 	}
 	if len(batch) == 0 && len(excluded) == 0 && len(subagents) == 0 && len(droppedRoots) == 0 || s.legacySchema {
-		return nil
+		return nil, nil
 	}
-	return s.runInTx(ctx, "agent_identities.upsert", func(tx *sql.Tx) error {
+	var evictedRows []AgentIdentityKey
+	err := s.runInTx(ctx, "agent_identities.upsert", func(tx *sql.Tx) error {
+		evictedRows = evictedRows[:0] // a busy retry runs the transaction again
 		if err := ensureAgentIdentitiesTable(ctx, tx); err != nil {
 			return err
 		}
@@ -454,6 +474,19 @@ func (s *InventoryStore) UpsertAgentIdentityBatch(
 					lastSessionWasNamed = true
 				}
 			}
+			if rootKey != "" {
+				for i, sessionID := range rec.RootSessionSightings {
+					if sessionID == "" || slices.Contains(rec.SessionIDs, sessionID) {
+						continue
+					}
+					seen := formatAgentIdentityTime(last.Add(time.Duration(len(rec.SessionIDs)+i) * time.Nanosecond))
+					if _, err := tx.ExecContext(ctx, `UPDATE agent_identity_root_sessions
+						SET last_seen = max(last_seen, ?) WHERE agent_id = ? AND claimed_root_key = ? AND session_id = ?`,
+						seen, rec.AgentID, rootKey, sessionID); err != nil {
+						return err
+					}
+				}
+			}
 			// A resumed older session was already counted. Its later hook
 			// must not replace the last genuinely new session.
 			lastSessionID := rec.LastSessionID
@@ -510,8 +543,11 @@ func (s *InventoryStore) UpsertAgentIdentityBatch(
 			if err != nil {
 				return err
 			}
-			if evicted > 0 {
-				totalDropped[agentID] += evicted
+			if len(evicted) > 0 {
+				totalDropped[agentID] += int64(len(evicted))
+				for _, rootKey := range evicted {
+					evictedRows = append(evictedRows, AgentIdentityKey{AgentID: agentID, ClaimedRootKey: rootKey})
+				}
 			}
 		}
 		for agentID, count := range totalDropped {
@@ -597,30 +633,37 @@ func (s *InventoryStore) UpsertAgentIdentityBatch(
 		}
 		return upsertAgentIdentitySubagents(ctx, tx, subagents)
 	})
+	if err != nil {
+		return nil, err
+	}
+	return evictedRows, nil
 }
 
-func evictExcessClaimedRoots(ctx context.Context, tx *sql.Tx, agentID string) (int64, error) {
+// evictExcessClaimedRoots deletes the claimed roots of agentID past
+// MaxClaimedRootsPerAgent, the least recently seen first, with the sessions
+// and sub-agents they counted, and returns their claimed root keys.
+func evictExcessClaimedRoots(ctx context.Context, tx *sql.Tx, agentID string) ([]string, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT claimed_root_key FROM agent_identity_claimed_roots
 		WHERE agent_id = ? ORDER BY last_seen DESC, claimed_root_key DESC LIMIT -1 OFFSET ?`,
 		agentID, MaxClaimedRootsPerAgent)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
 	var toEvict []string
 	for rows.Next() {
 		var rk string
 		if err := rows.Scan(&rk); err != nil {
 			_ = rows.Close()
-			return 0, err
+			return nil, err
 		}
 		toEvict = append(toEvict, rk)
 	}
 	if err := rows.Err(); err != nil {
 		_ = rows.Close()
-		return 0, err
+		return nil, err
 	}
 	if err := rows.Close(); err != nil {
-		return 0, err
+		return nil, err
 	}
 	for _, rk := range toEvict {
 		for _, table := range []string{
@@ -629,11 +672,11 @@ func evictExcessClaimedRoots(ctx context.Context, tx *sql.Tx, agentID string) (i
 			"agent_identity_claimed_roots",
 		} {
 			if _, err := tx.ExecContext(ctx, `DELETE FROM `+table+` WHERE agent_id = ? AND claimed_root_key = ?`, agentID, rk); err != nil {
-				return 0, err
+				return nil, err
 			}
 		}
 	}
-	return int64(len(toEvict)), nil
+	return toEvict, nil
 }
 
 // upsertAgentIdentitySubagents counts each sub-agent instance of a stored
@@ -1061,6 +1104,52 @@ func (s *InventoryStore) ListAgentIdentities(ctx context.Context, filter AgentId
 		total = matched
 	}
 	return out, total, rows.Err()
+}
+
+// AgentIdentityRootSession is one session a claimed config root counted.
+type AgentIdentityRootSession struct {
+	AgentID        string
+	ClaimedRootKey string
+	InstallHint    string
+	SessionID      string
+	// DefaultRoot reports that the agent also has a default-root row.
+	DefaultRoot bool
+}
+
+// RecentAgentIdentityRootSessions returns up to limit sessions counted under
+// claimed config roots, the most recently seen first, with the root each
+// one claimed. The gateway reads them once at start, so a session that
+// resumes after a restart stays on its claimed root without a read on the
+// hook path.
+func (s *InventoryStore) RecentAgentIdentityRootSessions(ctx context.Context, limit int) ([]AgentIdentityRootSession, error) {
+	if s == nil || s.db == nil {
+		return nil, errors.New("inventory store: not open")
+	}
+	if s.legacySchema || limit <= 0 {
+		return nil, nil
+	}
+	if err := ensureAgentIdentitiesTable(ctx, s.db); err != nil {
+		return nil, err
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT rs.agent_id, rs.claimed_root_key, cr.install_hint, rs.session_id,
+			EXISTS (SELECT 1 FROM agent_identities d WHERE d.agent_id = rs.agent_id)
+		FROM agent_identity_root_sessions rs
+		JOIN agent_identity_claimed_roots cr ON cr.agent_id = rs.agent_id AND cr.claimed_root_key = rs.claimed_root_key
+		ORDER BY rs.last_seen DESC, rs.agent_id, rs.claimed_root_key, rs.session_id
+		LIMIT ?`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []AgentIdentityRootSession
+	for rows.Next() {
+		var rec AgentIdentityRootSession
+		if err := rows.Scan(&rec.AgentID, &rec.ClaimedRootKey, &rec.InstallHint, &rec.SessionID, &rec.DefaultRoot); err != nil {
+			return nil, err
+		}
+		out = append(out, rec)
+	}
+	return out, rows.Err()
 }
 
 func formatAgentIdentityTime(t time.Time) string {
