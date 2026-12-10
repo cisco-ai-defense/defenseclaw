@@ -834,10 +834,10 @@ func TestGAP0370EarlierPerUserGatewayStillAllowsBenignCall(t *testing.T) {
 // An earlier gateway needs the body to finish before it can deliver its
 // ordinary answer. The receipt probe must preserve that answer's budget.
 func TestGAP0370LegacyAnswerNearBudget(t *testing.T) {
-	// Match the 4 s Codex answer window with a 3 s gateway verdict so the
+	// Use the 4 s Codex answer window with a 3 s gateway verdict so the
 	// 100-continue release path keeps 1 s of scheduling slack on loaded CI
-	// runners (instead of 310 ms). Both /health rows remain as regression
-	// guards against reintroducing a blocking /health probe on the POST path.
+	// runners (instead of 310 ms), while still exercising a legacy answer near
+	// the budget across both /health timings.
 	shortAnswerBudget(t, 4*time.Second)
 	for _, row := range []struct {
 		name        string

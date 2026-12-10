@@ -9112,9 +9112,16 @@ function Enter-DefenseClawLifecycleLock {
             }
             catch [IO.DirectoryNotFoundException] {
                 # A concurrent purge removed the empty lock directory between
-                # the container check and CreateNew (GAP-1076). Only retry when
-                # the directory actually disappeared; rethrow otherwise.
-                if (-not (Microsoft.PowerShell.Management\Test-Path `
+                # the container check and CreateNew (GAP-1076). If another run
+                # already recreated the directory and published a replacement
+                # leaf, fall through to normal validation; if the directory is
+                # still gone, retry within the deadline; otherwise rethrow.
+                if (Microsoft.PowerShell.Management\Test-Path `
+                        -LiteralPath $path `
+                        -PathType Leaf) {
+                    # Replacement leaf exists; validated below.
+                }
+                elseif (-not (Microsoft.PowerShell.Management\Test-Path `
                         -LiteralPath ([string]$Layout.LifecycleLockDirectory))) {
                     if ([DateTime]::UtcNow -ge $deadline) {
                         throw "another DefenseClaw enterprise lifecycle mutation holds the protected file lock for more than $TimeoutSeconds seconds"
@@ -9122,7 +9129,9 @@ function Enter-DefenseClawLifecycleLock {
                     Microsoft.PowerShell.Utility\Start-Sleep -Milliseconds 50
                     continue
                 }
-                throw
+                else {
+                    throw
+                }
             }
             catch [IO.IOException] {
                 # Another run created it first; it is checked below.
@@ -9162,6 +9171,12 @@ function Enter-DefenseClawLifecycleLock {
         $retryAfterPurge = $false
         try {
             if (-not (Microsoft.PowerShell.Management\Test-Path -LiteralPath $path -PathType Leaf)) {
+                if (-not (Microsoft.PowerShell.Management\Test-Path -LiteralPath $path)) {
+                    throw [IO.FileNotFoundException]::new(
+                        "protected lifecycle lock disappeared before validation: $path",
+                        $path
+                    )
+                }
                 throw "protected lifecycle lock is not a regular file: $path"
             }
             Assert-DefenseClawNoReparsePath -Path $path
@@ -9244,10 +9259,11 @@ function Enter-DefenseClawLifecycleLock {
             # the inspection checks above (GAP-1076). Recreate and verify a fresh
             # lock only if the existing lock actually disappears; any persistent
             # refusal or untrusted-ACL error is rethrown unchanged.
-            $purged = (-not (Microsoft.PowerShell.Management\Test-Path -LiteralPath $path)) -or (
-                (Test-DefenseClawAccessDeniedError -ErrorRecord $_) -and
-                (Wait-DefenseClawLifecycleLockPurgeDrain -Path $path -Deadline $deadline)
-            )
+            $purged = ($_.Exception -is [IO.FileNotFoundException] -or $_.Exception -is [IO.DirectoryNotFoundException]) -or
+                (-not (Microsoft.PowerShell.Management\Test-Path -LiteralPath $path)) -or (
+                    (Test-DefenseClawAccessDeniedError -ErrorRecord $_) -and
+                    (Wait-DefenseClawLifecycleLockPurgeDrain -Path $path -Deadline $deadline)
+                )
             if (-not $purged) {
                 throw
             }
@@ -9295,30 +9311,28 @@ function Enter-DefenseClawLifecycleLock {
             }
             catch [UnauthorizedAccessException] {
                 $openError = $_
-                # First try clearing ReadOnly/Hidden/System drift once without
-                # sleeping. If no restrictive attribute was set, clearing failed,
-                # or a second denial happens, wait briefly for a concurrent
-                # DeleteOnClose purge (STATUS_DELETE_PENDING) to finish removing
-                # the file (GAP-1076). A persistent permission denial on a file
-                # that stays on disk is rethrown unchanged.
-                $clearedRestrictive = $false
+                # On the first denial, probe and clear ReadOnly/Hidden/System
+                # drift once without sleeping. If the attribute probe succeeds
+                # on the regular file (even when another process cleared
+                # ReadOnly moments earlier), retry the open immediately within
+                # the deadline. On a second denial or an uninspectable probe
+                # (such as STATUS_DELETE_PENDING), wait briefly for a concurrent
+                # DeleteOnClose purge to finish removing the file (GAP-1076); a
+                # persistent permission denial on a file that stays on disk is
+                # rethrown unchanged.
                 if (-not $attributeRetried) {
                     $attributeRetried = $true
+                    $probeSucceeded = $false
                     try {
                         $priorAttributes = Clear-DefenseClawRestrictiveFileAttributes -Path $path
-                        if ($null -ne $priorAttributes) {
-                            $restrictive = [IO.FileAttributes]::ReadOnly -bor
-                                [IO.FileAttributes]::Hidden -bor
-                                [IO.FileAttributes]::System
-                            $clearedRestrictive = (([int]$priorAttributes -band [int]$restrictive) -ne 0)
-                        }
+                        $probeSucceeded = ($null -ne $priorAttributes)
                     }
                     catch {
-                        $clearedRestrictive = $false
+                        $probeSucceeded = $false
                     }
-                }
-                if ($clearedRestrictive) {
-                    continue
+                    if ($probeSucceeded) {
+                        continue
+                    }
                 }
                 if (Wait-DefenseClawLifecycleLockPurgeDrain -Path $path -Deadline $deadline) {
                     if ([DateTime]::UtcNow -ge $deadline) {
