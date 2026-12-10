@@ -1415,6 +1415,13 @@ func (s *Sidecar) Run(ctx context.Context) (runErr error) {
 		}
 		return config.ObservabilityV8DefaultRetentionDays
 	})
+	// Restore the claimed roots of resumed sessions before the API serves
+	// hooks; the flusher tries again while no store can be read.
+	if !ManagedEnterpriseActive() {
+		warmCtx, cancelWarm := context.WithTimeout(runCtx, 5*time.Second)
+		sharedAgentIdentities.warmSessionRoots(warmCtx)
+		cancelWarm()
+	}
 	wg.Add(1)
 	go func() {
 		defer wg.Done()

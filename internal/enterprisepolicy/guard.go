@@ -562,18 +562,14 @@ func connectorSources(req GuardRequest, home string, addUser func(home string, o
 	}
 }
 
-// ownedCommand reports whether command is one of the exact admin-binary
-// registrations DefenseClaw renders or, for a per-user connector only,
-// DefenseClaw's own per-user registration; anything else is foreign.
-// Per-user scripts are user-owned code: on a machine-policy connector the
-// guardian never repairs them, so a user could put any content behind the
-// path (and an unmanaged install's leftover registration would run twice).
-func (r GuardRequest) ownedCommand(command string) bool {
-	return r.ownedCommandFor(command, r.HookBinary)
-}
-
-// ownedCommandFor is ownedCommand for one administrator hook binary of the
-// request's family (ownedHookBinaries).
+// ownedCommandFor reports whether command is one of the exact admin-binary
+// registrations DefenseClaw renders for hookBinary, one administrator hook
+// binary of the request's family (ownedHookBinaries), or, for a per-user
+// connector only, DefenseClaw's own per-user registration; anything else is
+// foreign. Per-user scripts are user-owned code: on a machine-policy
+// connector the guardian never repairs them, so a user could put any content
+// behind the path (and an unmanaged install's leftover registration would
+// run twice).
 func (r GuardRequest) ownedCommandFor(command, hookBinary string) bool {
 	command = strings.TrimSpace(command)
 	if r.Policy.Route == RoutePerUser {

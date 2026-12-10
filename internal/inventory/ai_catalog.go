@@ -557,14 +557,6 @@ func normalizedSignatureIDSet(ids []string) map[string]bool {
 	return out
 }
 
-func normalizeAISignature(sig *AISignature) {
-	aicatalog.NormalizeAISignature(sig)
-}
-
-func validateAISignature(sig AISignature) error {
-	return aicatalog.ValidateAISignature(sig)
-}
-
 func normalizeAIID(value string) string {
 	return aicatalog.NormalizeAIID(value)
 }

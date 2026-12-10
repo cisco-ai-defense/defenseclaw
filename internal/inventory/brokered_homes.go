@@ -69,8 +69,6 @@ const (
 	// maxBrokeredChildren bounds the child names of one folder, enough for
 	// the detectors' own cap of maxEvidencePerSignal rows after filtering.
 	maxBrokeredChildren = 2 * maxEvidencePerSignal
-	// maxBrokeredPathElements bounds an allowlisted path's depth.
-	maxBrokeredPathElements = 8
 	// maxBrokeredEntries and maxBrokeredMCPShapes bound one home's answer
 	// whatever catalog the helper was built with; the gateway uses only the
 	// entries and shapes its own catalog names.
