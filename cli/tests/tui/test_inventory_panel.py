@@ -801,3 +801,94 @@ async def test_inventory_tables_fit_80x24_without_scrolling_sideways(tmp_path) -
         header = next(i for i, line in enumerate(text) if "Verdict" in line)
         chips = next(i for i, line in enumerate(text) if "Eligible" in line)
         assert header - chips == 1, text
+
+
+def test_inventory_agents_renders_per_claimed_root_rows_and_preserves_cursor() -> None:
+    panel = InventoryPanelModel(connector="codex")
+    panel.apply_loaded(_inventory())
+    default_row = {
+        "agent_id": "agt-0123456789abcdef",
+        "user_id": "1001",
+        "user_name": "alice",
+        "connector": "codex",
+        "install_fp": "/home/alice/.codex",
+        "first_seen": "2026-10-01T00:00:00Z",
+        "last_seen": "2026-10-05T12:00:00Z",
+        "sessions_seen": 2,
+        "subagents_seen": 0,
+    }
+    claimed_row = {
+        **default_row,
+        "install_hint": "/home/alice/codex-work",
+        "last_seen": "2026-10-05T12:30:00Z",
+        "sessions_seen": 4,
+        "subagents_seen": 3,
+        "dropped_roots": 2,
+    }
+    panel.apply_agent_identities(json.dumps({"enabled": True, "identities": [claimed_row, default_row]}))
+    panel.set_active_subtab("agents")
+    rows = panel.data_table_rows()
+    # Row 0 is the inventory agent; rows 1 & 2 are the two per-root identity rows.
+    assert len(rows) == 3
+    assert rows[1][0] == "agt-0123456789abcdef"
+    assert rows[1][3] == "(agent claims /home/alice/codex-work)"
+    assert rows[2][0] == "agt-0123456789abcdef"
+    assert rows[2][3] == "/home/alice/.codex"
+
+    # Select the default-root row (index 2), then re-apply with reversed order:
+    # cursor must follow the default-root row by (id, ..., install_hint) key.
+    panel.set_cursor(2)
+    assert dict(panel.detail_info().fields)["Config root"] == "/home/alice/.codex"
+    assert "Claimed root" not in dict(panel.detail_info().fields)
+
+    panel.apply_agent_identities(json.dumps({"enabled": True, "identities": [default_row, claimed_row]}))
+    assert panel.cursor == 1
+    assert "Claimed root" not in dict(panel.detail_info().fields)
+
+    # Selecting the claimed-root row shows Claimed root, Sub-agents, and Dropped roots.
+    panel.set_cursor(2)
+    detail = dict(panel.detail_info().fields)
+    assert detail["Config root"] == "/home/alice/.codex"
+    assert detail["Claimed root"] == "/home/alice/codex-work"
+    assert detail["Sessions"] == "4"
+    assert detail["Sub-agents"] == "3"
+    assert detail["Dropped roots"] == "2"
+
+
+@pytest.mark.asyncio
+async def test_inventory_agents_tab_with_claimed_roots_fits_80x24(tmp_path) -> None:
+    # One agent identity run from two config roots lists two rows with the same
+    # agt- ID; the long claimed root ends in an ellipsis instead of scrolling.
+    import sys
+    from pathlib import Path
+
+    from textual.widgets import DataTable
+
+    sys.path.insert(0, str(Path(__file__).parent))
+    from fixtures import screen_text, snapshot_app
+
+    app = snapshot_app(tmp_path)
+    app.inventory_model.apply_merged([("codex", json.dumps({"connector": "codex"}))])
+    base = {
+        "agent_id": "agt-0123456789abcdef", "user_id": "1001", "user_name": "alice", "connector": "codex",
+        "install_fp": "/home/alice/.codex", "first_seen": "2026-10-01T00:00:00Z",
+    }
+    app.inventory_model.apply_agent_identities(json.dumps({"enabled": True, "identities": [
+        {**base, "install_hint": "/home/alice/" + "w" * 60 + "/codex-work", "last_seen": "2026-10-05T12:30:00Z",
+         "sessions_seen": 4},
+        {**base, "last_seen": "2026-10-05T12:00:00Z", "sessions_seen": 2},
+    ]}))
+    async with app.run_test(size=(80, 24)) as pilot:
+        app.action_switch_panel("inventory")
+        await pilot.pause()
+        for _ in range(4):
+            await pilot.press("l")
+            await pilot.pause()
+        await pilot.pause()
+        assert app.inventory_model.active_sub == "agents"
+        table = app.query_one("#panel-table", DataTable)
+        assert not table.show_horizontal_scrollbar
+        text = screen_text(app)
+        assert text.count("agt-0123456789ab") == 2, text
+        assert "(agent claims" in text and "/home/alice/.codex" in text, text
+

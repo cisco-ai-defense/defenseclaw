@@ -1309,7 +1309,7 @@ class OrchestratorClient:
         rows were left out, and ``total`` says how many there are.
         """
         rows: list[dict[str, Any]] = []
-        listed: set[str] = set()
+        listed: set[tuple[str, str]] = set()
         seen: set[str] = set()
         cursor = ""
         pages = 0
@@ -1320,9 +1320,12 @@ class OrchestratorClient:
             payload = self.agent_identities(user=user, connector=connector, **extra)
             pages += 1
             for row in payload.get("identities") or []:
-                agent_id = str(row.get("agent_id") or "") if isinstance(row, dict) else ""
-                if agent_id and agent_id not in listed:
-                    listed.add(agent_id)
+                if not isinstance(row, dict):
+                    continue
+                agent_id = str(row.get("agent_id") or "")
+                row_key = (agent_id, str(row.get("install_hint") or ""))
+                if agent_id and row_key not in listed:
+                    listed.add(row_key)
                     rows.append(row)
             seen.add(cursor)
             cursor = str(payload.get("next_cursor") or "")

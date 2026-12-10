@@ -470,6 +470,10 @@ func inheritProxyV8AgentIdentity(
 	}
 	model.DefenseClawAgentInstanceID = agent.DefenseClawAgentInstanceID
 	model.DefenseClawAgentIdentityID = agent.DefenseClawAgentIdentityID
+	model.DefenseClawAgentIdentityVerified = agent.DefenseClawAgentIdentityVerified
+	model.DefenseClawAgentInstallRoot = agent.DefenseClawAgentInstallRoot
+	model.DefenseClawAgentInstallClaimedRoot = agent.DefenseClawAgentInstallClaimedRoot
+	model.HostID = agent.HostID
 	model.DefenseClawAgentRootID = agent.DefenseClawAgentRootID
 	model.DefenseClawAgentParentID = agent.DefenseClawAgentParentID
 	model.DefenseClawAgentLineageProvenance = agent.DefenseClawAgentLineageProvenance
@@ -491,7 +495,7 @@ func applyProxyV8FactsToAgent(input *observability.SpanAgentInvokeInput, facts p
 	input.GenAIAgentID = proxyV8OptionalID(facts.agentID)
 	input.GenAIAgentName = proxyV8OptionalID(facts.agentName)
 	input.DefenseClawAgentInstanceID = proxyV8OptionalID(facts.agentInstance)
-	input.DefenseClawAgentIdentityID = agentIdentityV8(facts.agentIdentity)
+	agentIdentityV8FactsFromIdentity(facts.agentIdentity, AgentIdentity{}).applyTo(&input)
 	if !ManagedEnterpriseActive() {
 		input.UserID = hookV8OptionalIdentifier(facts.caller.ID)
 		input.DefenseClawUserIDKind = v8UserIDKind(facts.caller.IDKind)
@@ -522,7 +526,7 @@ func applyProxyV8FactsToModel(input *observability.SpanModelChatInput, facts pro
 	input.GenAIAgentID = proxyV8OptionalID(facts.agentID)
 	input.GenAIAgentName = proxyV8OptionalID(facts.agentName)
 	input.DefenseClawAgentInstanceID = proxyV8OptionalID(facts.agentInstance)
-	input.DefenseClawAgentIdentityID = agentIdentityV8(facts.agentIdentity)
+	agentIdentityV8FactsFromIdentity(facts.agentIdentity, AgentIdentity{}).applyTo(&input)
 	if !ManagedEnterpriseActive() {
 		input.UserID = hookV8OptionalIdentifier(facts.caller.ID)
 		input.DefenseClawUserIDKind = v8UserIDKind(facts.caller.IDKind)

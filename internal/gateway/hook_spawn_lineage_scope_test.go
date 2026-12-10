@@ -6,6 +6,8 @@ package gateway
 import (
 	"context"
 	"testing"
+
+	"github.com/defenseclaw/defenseclaw/internal/inventory"
 	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/audit"
@@ -59,8 +61,8 @@ func TestCodexThreadSpawnLinksOnlyTheReturnedThread(t *testing.T) {
 	if got := lineage(thread); got.AgentDepth != 1 || got.ParentAgentID != parentAgent || got.ParentSessionID != parentSession {
 		t.Fatalf("the returned thread = %+v, want depth 1 under %s", got, parentAgent)
 	}
-	if pending, _, _ := sharedAgentIdentities.snapshot(); pending[identity].SessionsSeen != 2 {
-		t.Fatalf("agent identity counted %+v, want the parent and the chat, not the thread", pending[identity])
+	if pending, _, _ := sharedAgentIdentities.snapshot(); pending[inventory.AgentIdentityKey{AgentID: identity}].SessionsSeen != 2 {
+		t.Fatalf("agent identity counted %+v, want the parent and the chat, not the thread", pending[inventory.AgentIdentityKey{AgentID: identity}])
 	}
 }
 

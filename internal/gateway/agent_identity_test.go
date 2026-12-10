@@ -41,10 +41,7 @@ func agentIdentityTestSetup(t *testing.T) {
 func freshAgentIdentityLedger(t *testing.T) {
 	t.Helper()
 	previous := sharedAgentIdentities
-	sharedAgentIdentities = &agentIdentityRecorder{
-		pending: make(map[string]*inventory.AgentIdentityRecord),
-		hints:   make(map[string]string),
-	}
+	sharedAgentIdentities = newAgentIdentityRecorder()
 	t.Cleanup(func() { sharedAgentIdentities = previous })
 }
 
@@ -58,7 +55,7 @@ func TestAgentIdentityUPNClearsAfterUnavailableHook(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	ctx := context.Background()
-	recorder := &agentIdentityRecorder{pending: map[string]*inventory.AgentIdentityRecord{}}
+	recorder := newAgentIdentityRecorder()
 	facts := agentIdentityFacts{ID: "agt-upn", UserID: "S-1-5-21-1-2-3-1104", Connector: "codex", MachineHash: "m", UserUPN: "carol@corp.example.com"}
 	recorder.observe(facts, "s1", true)
 	if err := recorder.flush(ctx, store); err != nil {
@@ -66,7 +63,7 @@ func TestAgentIdentityUPNClearsAfterUnavailableHook(t *testing.T) {
 	}
 
 	// A second recorder models the gateway restarting with no UPN cached.
-	recorder = &agentIdentityRecorder{pending: map[string]*inventory.AgentIdentityRecord{}}
+	recorder = newAgentIdentityRecorder()
 	previous := sharedAgentIdentities
 	sharedAgentIdentities = recorder
 	recorder.setStoreSource(func() *inventory.InventoryStore { return store }, nil, nil)
@@ -96,16 +93,16 @@ func TestAgentIdentityUPNClearsAfterUnavailableHook(t *testing.T) {
 }
 
 func TestAgentIdentityUPNFailedFlushKeepsNewerUnavailableSighting(t *testing.T) {
-	recorder := &agentIdentityRecorder{pending: map[string]*inventory.AgentIdentityRecord{}}
+	recorder := newAgentIdentityRecorder()
 	facts := agentIdentityFacts{ID: "agt-upn", UserID: "S-1-5-21-1-2-3-1104", Connector: "codex", MachineHash: "m", UserUPN: "carol@corp.example.com"}
 	recorder.observe(facts, "s1", true)
-	batch, _, _ := recorder.take()
+	batch, _, _, dropped := recorder.take()
 	// The older batch fails to write while a newer hook has no cached UPN.
 	facts.UserUPN, facts.UPNUnavailable = "", true
 	recorder.observe(facts, "s2", true)
-	recorder.restore(batch, nil, nil)
+	recorder.restore(batch, nil, nil, dropped)
 	pending, _, _ := recorder.snapshot()
-	if row := pending[facts.ID]; row.UPN != "" || !row.UPNUnavailable {
+	if row := pending[inventory.AgentIdentityKey{AgentID: facts.ID}]; row.UPN != "" || !row.UPNUnavailable {
 		t.Fatalf("restored row = %+v; want the newer unavailable UPN", row)
 	}
 }
@@ -269,8 +266,8 @@ func TestHookAgentIdentityIgnoresClaimsAndKeysInstances(t *testing.T) {
 	if again.IdentityID != want || again.AgentInstanceID != first.AgentInstanceID {
 		t.Fatalf("claims moved the identity: %q/%q, want %q/%q", again.IdentityID, again.AgentInstanceID, want, first.AgentInstanceID)
 	}
-	if _, hints, _ := sharedAgentIdentities.snapshot(); hints[want] != "/srv/elsewhere/.claude" {
-		t.Fatalf("install hint = %q", hints[want])
+	if pending, _, _ := sharedAgentIdentities.snapshot(); pending[inventory.AgentIdentityKey{AgentID: want, ClaimedRootKey: "/srv/elsewhere/.claude"}].InstallHint != "/srv/elsewhere/.claude" {
+		t.Fatalf("claimed root row = %+v", pending[inventory.AgentIdentityKey{AgentID: want, ClaimedRootKey: "/srv/elsewhere/.claude"}])
 	}
 
 	// Another user sending the same session id gets another instance.
@@ -325,17 +322,22 @@ func TestHookAgentIdentityIgnoresClaimsAndKeysInstances(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || !body.Enabled {
 		t.Fatalf("identities response %d %s", rec.Code, rec.Body.String())
 	}
-	found := false
+	foundDefault, foundClaimed := false, false
 	for _, row := range body.Identities {
 		if row.AgentID == want {
-			found = row.UserID == "4242" && row.InstallHint == "/srv/elsewhere/.claude" && row.SessionsSeen >= 1
+			if row.UserID == "4242" && row.InstallHint == "" && row.SessionsSeen >= 1 {
+				foundDefault = true
+			}
+			if row.UserID == "4242" && row.InstallHint == "/srv/elsewhere/.claude" {
+				foundClaimed = true
+			}
 		}
 		if row.UserID != "4242" {
 			t.Fatalf("user filter returned %+v", row)
 		}
 	}
-	if !found {
-		t.Fatalf("identity %s missing from %+v", want, body.Identities)
+	if !foundDefault || !foundClaimed {
+		t.Fatalf("identity %s missing default (%v) or claimed (%v) row in %+v", want, foundDefault, foundClaimed, body.Identities)
 	}
 }
 
@@ -383,7 +385,7 @@ func TestAgentIdentitySessionsSurviveRestartAndSkipDoctorProbe(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	ctx := context.Background()
-	recorder := &agentIdentityRecorder{pending: map[string]*inventory.AgentIdentityRecord{}, hints: map[string]string{}}
+	recorder := newAgentIdentityRecorder()
 	facts := agentIdentityFacts{ID: "agt-00000000000000c1", UserID: "4545", Connector: "claudecode", MachineHash: "m"}
 	// Two sessions are open when the gateway restarts (GAP-0139).
 	recorder.observe(facts, "sess-a", true)
@@ -412,8 +414,8 @@ func TestAgentIdentitySessionsSurviveRestartAndSkipDoctorProbe(t *testing.T) {
 		ConnectorName: "claudecode", SessionID: doctorProbeSessionID, HookEventName: "SessionStart",
 		Payload: map[string]interface{}{},
 	})
-	if pending, _, _ := sharedAgentIdentities.snapshot(); probe.IdentityID == "" || pending[probe.IdentityID].AgentID != "" {
-		t.Fatalf("doctor probe recorded identity %q: %+v", probe.IdentityID, pending[probe.IdentityID])
+	if pending, _, _ := sharedAgentIdentities.snapshot(); probe.IdentityID == "" || pending[inventory.AgentIdentityKey{AgentID: probe.IdentityID}].AgentID != "" {
+		t.Fatalf("doctor probe recorded identity %q: %+v", probe.IdentityID, pending[inventory.AgentIdentityKey{AgentID: probe.IdentityID}])
 	}
 }
 
@@ -426,7 +428,7 @@ func TestAgentIdentityLateChildLinkCorrectsFlushedSession(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	ctx := context.Background()
-	recorder := &agentIdentityRecorder{pending: map[string]*inventory.AgentIdentityRecord{}, hints: map[string]string{}}
+	recorder := newAgentIdentityRecorder()
 	facts := agentIdentityFacts{ID: "agt-late-child", UserID: "1001", Connector: "codex", MachineHash: "m"}
 	recorder.observe(facts, "a-parent", true)
 	recorder.observe(facts, "b-parent", true)
@@ -451,7 +453,7 @@ func TestAgentIdentityLateChildLinkCorrectsFlushedSession(t *testing.T) {
 func TestCodexTranscriptlessThreadIsNotASession(t *testing.T) {
 	agentIdentityTestSetup(t)
 	prev := sharedAgentIdentities
-	sharedAgentIdentities = &agentIdentityRecorder{pending: map[string]*inventory.AgentIdentityRecord{}, hints: map[string]string{}}
+	sharedAgentIdentities = newAgentIdentityRecorder()
 	t.Cleanup(func() { sharedAgentIdentities = prev })
 	peer := withManagedHookPeer(context.Background(), managedHookPeer{UID: 4747, Name: "erin", Home: t.TempDir()})
 	hook := func(session string, transcript any) AgentIdentity {
@@ -463,8 +465,11 @@ func TestCodexTranscriptlessThreadIsNotASession(t *testing.T) {
 	chat := hook("thread-chat", "/home/erin/.codex/sessions/rollout.jsonl")
 	hook("thread-helper", nil)
 	pending, _, _ := sharedAgentIdentities.snapshot()
-	if rec := pending[chat.IdentityID]; rec.SessionsSeen != 1 || rec.LastSessionID != "thread-chat" {
-		t.Fatalf("recorded %+v, want only the chat counted", rec)
+	if rec := pending[inventory.AgentIdentityKey{AgentID: chat.IdentityID, ClaimedRootKey: "/home/erin/.codex"}]; rec.SessionsSeen != 1 || rec.LastSessionID != "thread-chat" {
+		t.Fatalf("recorded chat root %+v, want only the chat counted", rec)
+	}
+	if helper := pending[inventory.AgentIdentityKey{AgentID: chat.IdentityID}]; helper.SessionsSeen != 0 || helper.LastSessionID != "" {
+		t.Fatalf("recorded helper root %+v, want transcriptless thread not counted as a session", helper)
 	}
 }
 
@@ -476,7 +481,7 @@ func TestAgentIdentityFinalFlushAfterDiscoveryStoreCloses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	recorder := &agentIdentityRecorder{pending: map[string]*inventory.AgentIdentityRecord{}, hints: map[string]string{}}
+	recorder := newAgentIdentityRecorder()
 	token := recorder.setStoreSource(func() *inventory.InventoryStore { return store }, func() string { return dir }, func() int { return 7 })
 	recorder.observe(agentIdentityFacts{ID: "agt-final-flush", UserID: "1001", Connector: "codex", MachineHash: "m"}, "s-1", true)
 	if err := store.Close(); err != nil {
@@ -503,7 +508,7 @@ func TestAgentIdentityLedgerPrunedWithDiscoveryOff(t *testing.T) {
 	agentIdentityTestSetup(t)
 	dir := t.TempDir()
 	ctx := context.Background()
-	recorder := &agentIdentityRecorder{pending: map[string]*inventory.AgentIdentityRecord{}, hints: map[string]string{}}
+	recorder := newAgentIdentityRecorder()
 	token := recorder.setStoreSource(func() *inventory.InventoryStore { return nil },
 		func() string { return dir }, func() int { return 1 })
 	t.Cleanup(func() { recorder.clearStoreSource(token) })
@@ -540,7 +545,7 @@ func TestAgentIdentitiesRoutePages(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	prev := sharedAgentIdentities
-	sharedAgentIdentities = &agentIdentityRecorder{pending: map[string]*inventory.AgentIdentityRecord{}, hints: map[string]string{}}
+	sharedAgentIdentities = newAgentIdentityRecorder()
 	sharedAgentIdentities.setStoreSource(func() *inventory.InventoryStore { return store }, nil, nil)
 	t.Cleanup(func() { sharedAgentIdentities = prev })
 	base := time.Now().Add(-48 * time.Hour)
@@ -622,7 +627,7 @@ func TestAgentIdentityLedgerWriteFailureIsReported(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.Chmod(dir, 0o755); _ = os.Chmod(path, 0o644) })
 	prev := sharedAgentIdentities
-	sharedAgentIdentities = &agentIdentityRecorder{pending: map[string]*inventory.AgentIdentityRecord{}, hints: map[string]string{}}
+	sharedAgentIdentities = newAgentIdentityRecorder()
 	token := sharedAgentIdentities.setStoreSource(func() *inventory.InventoryStore { return nil },
 		func() string { return dir }, func() int { return 1 })
 	t.Cleanup(func() { sharedAgentIdentities.clearStoreSource(token); sharedAgentIdentities = prev })

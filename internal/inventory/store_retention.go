@@ -151,6 +151,17 @@ func (s *InventoryStore) PruneAgentIdentities(ctx context.Context, cutoff time.T
 		}
 		n, _ := res.RowsAffected()
 		removed = int(n)
+		rootRes, err := tx.ExecContext(ctx, `DELETE FROM agent_identity_claimed_roots WHERE last_seen < ?`, stale)
+		if err != nil {
+			return err
+		}
+		rn, _ := rootRes.RowsAffected()
+		removed += int(rn)
+		if _, err := tx.ExecContext(ctx, `DELETE FROM agent_identity_dropped_roots
+			WHERE NOT EXISTS (SELECT 1 FROM agent_identities WHERE agent_identities.agent_id = agent_identity_dropped_roots.agent_id)
+			AND NOT EXISTS (SELECT 1 FROM agent_identity_claimed_roots WHERE agent_identity_claimed_roots.agent_id = agent_identity_dropped_roots.agent_id)`); err != nil {
+			return err
+		}
 		return nil
 	})
 	if err != nil {

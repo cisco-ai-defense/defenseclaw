@@ -27,7 +27,11 @@ func TestAgentIdentitiesRecordUPNAndSubagentsAcrossTheV9Upgrade(t *testing.T) {
 		`ALTER TABLE agent_identities DROP COLUMN user_upn`,
 		`ALTER TABLE agent_identities DROP COLUMN subagents_seen`,
 		`ALTER TABLE agent_identities DROP COLUMN last_subagent_id`,
-		`DELETE FROM schema_version WHERE version = 9`,
+		`DROP TABLE IF EXISTS agent_identity_claimed_roots`,
+		`DROP TABLE IF EXISTS agent_identity_root_sessions`,
+		`DROP TABLE IF EXISTS agent_identity_root_subagents`,
+		`DROP TABLE IF EXISTS agent_identity_dropped_roots`,
+		`DELETE FROM schema_version WHERE version >= 9`,
 		`INSERT INTO agent_identities (agent_id, user_id, user_name, connector, install_fp, machine_hash, first_seen, last_seen, last_session_id, sessions_seen)
 			VALUES ('agt-00000000000000c1', 'S-1-5-21-1-2-3-1104', 'carol', 'codex', '', 'm', '2026-10-01T00:00:00.000000000Z', '2026-10-01T00:00:00.000000000Z', 's0', 4)`,
 	} {

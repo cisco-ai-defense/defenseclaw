@@ -217,11 +217,22 @@ class InventoryAgent:
     first_seen: str = ""
     last_seen: str = ""
     sessions_seen: int = 0
+    subagents_seen: int = 0
+    install_fp: str = ""
+    install_hint: str = ""
+    dropped_roots: int = 0
 
     @classmethod
     def from_identity(cls, raw: Mapping[str, Any]) -> InventoryAgent:
+        install_fp = str(raw.get("install_fp") or "")
+        install_hint = str(raw.get("install_hint") or "")
+        # A claimed root leads its cell: at 80 columns the shared default root
+        # would hide the only part that tells the two rows apart. The detail
+        # view shows both.
+        workspace = f"(agent claims {install_hint})" if install_hint else install_fp
         return cls(
             id=str(raw.get("agent_id") or ""),
+            workspace=workspace,
             source="agent identity",
             connector=str(raw.get("connector") or ""),
             user=_user_of(raw),
@@ -229,6 +240,10 @@ class InventoryAgent:
             first_seen=str(raw.get("first_seen") or ""),
             last_seen=str(raw.get("last_seen") or ""),
             sessions_seen=_safe_int(raw.get("sessions_seen")),
+            subagents_seen=_safe_int(raw.get("subagents_seen")),
+            install_fp=install_fp,
+            install_hint=install_hint,
+            dropped_roots=_safe_int(raw.get("dropped_roots")),
         )
 
     @classmethod
@@ -646,7 +661,7 @@ def _row_key(row: object) -> tuple[str, ...]:
 
     if isinstance(row, InventoryIDEPlugin):
         return (row.key,)
-    return tuple(str(getattr(row, name, "") or "") for name in ("id", "connector", "user", "identity"))
+    return tuple(str(getattr(row, name, "") or "") for name in ("id", "connector", "user", "identity", "install_hint"))
 
 
 class InventoryPanelModel:
@@ -1360,16 +1375,23 @@ class InventoryPanelModel:
                     return None
                 agent = agent_rows[self.cursor]
                 if agent.identity:
-                    return InventoryDetailInfo(
-                        f"AGENT: {agent.id}",
-                        (
-                            ("User", agent.user),
-                            ("Connector", agent.connector),
-                            ("First seen", agent.first_seen),
-                            ("Last seen", agent.last_seen),
-                            ("Sessions", str(agent.sessions_seen)),
-                        ),
-                    )
+                    fields: list[tuple[str, str]] = [
+                        ("User", agent.user),
+                        ("Connector", agent.connector),
+                    ]
+                    if agent.install_fp:
+                        fields.append(("Config root", agent.install_fp))
+                    if agent.install_hint:
+                        fields.append(("Claimed root", agent.install_hint))
+                    fields.extend((
+                        ("First seen", agent.first_seen),
+                        ("Last seen", agent.last_seen),
+                        ("Sessions", str(agent.sessions_seen)),
+                        ("Sub-agents", str(agent.subagents_seen)),
+                    ))
+                    if agent.dropped_roots > 0:
+                        fields.append(("Dropped roots", str(agent.dropped_roots)))
+                    return InventoryDetailInfo(f"AGENT: {agent.id}", tuple(fields))
                 return InventoryDetailInfo(
                     f"AGENT: {agent.id}",
                     (

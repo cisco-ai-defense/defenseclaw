@@ -447,6 +447,8 @@ func acpEvaluationContext(ctx context.Context, req acp.Evaluation, connector str
 	if identity.IdentityID == "" {
 		if facts = resolveHookAgentIdentity(ctx, agentHookRequest{ConnectorName: connector}); facts.ID != "" {
 			identity.IdentityID, identity.IdentityVerified = facts.ID, facts.Verified
+			identity.InstallRoot = agentRootText(facts.InstallFP)
+			identity.ClaimedRoot = facts.InstallHint
 			updated = true
 		}
 	}
@@ -616,7 +618,7 @@ func acpAgentInvokeInputV8(
 	input.UserID = hookV8OptionalIdentifier(caller.ID)
 	input.DefenseClawUserIDKind = v8UserIDKind(caller.IDKind)
 	input.DefenseClawUserName = v8UserName(caller.Name, hookV8OptionalIdentifier)
-	input.DefenseClawAgentIdentityID = agentIdentityV8(agentIdentityIDForTraffic(ctx, AgentIdentityFromContext(ctx)))
+	agentIdentityV8FactsForTraffic(ctx, AgentIdentityFromContext(ctx)).applyTo(&input)
 	caller.Identity.applyTo(&input)
 	return input
 }

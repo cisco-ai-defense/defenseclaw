@@ -198,7 +198,6 @@ func (a *APIServer) emitHookDecisionLogV8(
 			DefenseClawUserIDKind:               v8UserIDKind(meta.UserIDKind),
 			DefenseClawUserName:                 v8UserName(meta.UserName, hookV8OptionalIdentifier),
 			DefenseClawUserEmail:                v8UserEmail(meta.UserEmail),
-			DefenseClawAgentIdentityID:          agentIdentityV8FromContext(ctx),
 			DefenseClawAgentInstanceID:          agentInstanceID,
 			DefenseClawPolicyID:                 hookV8OptionalIdentifier(meta.PolicyID),
 			DefenseClawDestinationApp:           hookV8OptionalIdentifier(meta.DestinationApp),
@@ -256,6 +255,7 @@ func (a *APIServer) emitHookDecisionLogV8(
 			DefenseClawOpenshellInstallMode:     managed.InstallMode,
 			DefenseClawSubjectKey:               managed.SubjectKey,
 		}
+		agentIdentityV8FactsFromContext(ctx).applyTo(&identityInput)
 		if sub := hookV8Substrate(ctx); sub.ActorUID.IsPresent() {
 			identityInput.DefenseClawSandboxRuntime = sub.Runtime
 			if sub.Driver.IsPresent() {

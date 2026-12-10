@@ -373,6 +373,70 @@ attributes:
       pattern: '^agt-[0-9a-f]{16}$'
     notes: derived by the gateway from the machine id, the verified user, the connector and the config root; never a credential and never a metric label. For an Agent Substrate actor it is derived from the string substrate/v1, the cluster UID, the verified person subject (or atespace:<name> for an unattended workload) and the connector, so a fork is a new sandbox under the same agent identity
   introduced_in: telemetry-registry-v2
+- id: defenseclaw.agent.identity.verified
+  type: boolean
+  brief: Whether defenseclaw.agent.identity.id came from both a verified platform machine ID and a verified user
+  examples:
+  - true
+  stability: stable
+  owner: defenseclaw
+  field_class: metadata
+  sensitivity: safe
+  cardinality: low
+  normalization:
+    id: identity-v1
+    notes: verified boolean from agentIdentityFacts.Verified; never a metric label
+  introduced_in: telemetry-registry-v2
+- id: defenseclaw.agent.install.root
+  type: string
+  brief: Gateway-resolved config root or runtime scope the agent identity was derived from
+  examples:
+  - /home/alice/.codex
+  - openshell-sandbox:sbx-01
+  stability: stable
+  owner: defenseclaw
+  field_class: path
+  sensitivity: sensitive
+  cardinality: high
+  normalization:
+    id: path-v1
+    overrides:
+      max_utf8_bytes: 512
+    notes: Gateway-resolved verified root (default connector config root in the verified user home, openshell-sandbox:<id>, or trusted-connector:<name>:<account>); display-safe and bounded to 512 bytes; redacted as a path by each destination profile; never a metric label
+  introduced_in: telemetry-registry-v2
+- id: defenseclaw.agent.install.claimed_root
+  type: string
+  brief: Config root path claimed by the agent payload when it differs from the default config root
+  examples:
+  - /home/alice/codex-work
+  stability: stable
+  owner: defenseclaw
+  field_class: path
+  sensitivity: sensitive
+  cardinality: high
+  normalization:
+    id: path-v1
+    overrides:
+      max_utf8_bytes: 512
+    notes: Agent-claimed config root path (such as CODEX_HOME or CLAUDE_CONFIG_DIR) emitted only when it differs from defenseclaw.agent.install.root; display-safe and bounded to 512 bytes; never changes defenseclaw.agent.identity.id or guardrail profile selection, and never a metric label. Redacted as a path by each destination profile
+  introduced_in: telemetry-registry-v2
+- id: host.id
+  type: string
+  brief: Namespaced SHA-256 hash of the host machine ID
+  examples:
+  - 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+  stability: stable
+  owner: defenseclaw
+  field_class: identifier
+  sensitivity: internal
+  cardinality: high
+  normalization:
+    id: identifier-v1
+    overrides:
+      max_utf8_bytes: 64
+      pattern: "^[0-9a-f]{64}$"
+    notes: Verified machine hash from agentidentity.HostMachineHash; never the raw /etc/machine-id, MachineGuid, or IOPlatformUUID; never a metric label
+  introduced_in: telemetry-registry-v2
 - id: defenseclaw.agent.root.id
   type: string
   brief: Logical root agent
@@ -2863,6 +2927,14 @@ groups:
   - ref: client.address
     requirement_level: recommended
   - ref: defenseclaw.agent.identity.id
+    requirement_level: recommended
+  - ref: defenseclaw.agent.identity.verified
+    requirement_level: recommended
+  - ref: defenseclaw.agent.install.root
+    requirement_level: recommended
+  - ref: defenseclaw.agent.install.claimed_root
+    requirement_level: recommended
+  - ref: host.id
     requirement_level: recommended
   body_fields: []
 - id: correlation.model.identity

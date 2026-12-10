@@ -160,6 +160,19 @@ type Event struct {
 	// field, so a profile that hashes or removes paths reaches them.
 	WorkspaceHostPaths []string `json:"-"`
 
+	// AgentIdentityID, AgentIdentityVerified, AgentInstallRoot,
+	// AgentClaimedRoot, and AgentHostID attribute a connector-hook audit row
+	// to its resolved agent identity, verified config root, optional claimed
+	// config root, and hashed host ID. InstallRoot and ClaimedRoot travel in
+	// the v8 compatibility body as path-class fields so each destination
+	// redaction profile governs them. Empty under Secure Client.
+	AgentIdentityID        string `json:"-"`
+	AgentIdentityVerified  bool   `json:"-"`
+	AgentIdentityHasVerify bool   `json:"-"`
+	AgentInstallRoot       string `json:"-"`
+	AgentClaimedRoot       string `json:"-"`
+	AgentHostID            string `json:"-"`
+
 	// SandboxID and SandboxName attribute an event to the OpenShell
 	// sandbox whose request produced it. They are filled from the
 	// correlation envelope, which takes them only from the authenticated

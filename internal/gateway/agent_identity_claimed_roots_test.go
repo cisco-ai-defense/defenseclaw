@@ -1,0 +1,385 @@
+// Copyright 2026 Cisco Systems, Inc. and its affiliates
+// SPDX-License-Identifier: Apache-2.0
+
+package gateway
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/defenseclaw/defenseclaw/internal/agentidentity"
+	"github.com/defenseclaw/defenseclaw/internal/config"
+	"github.com/defenseclaw/defenseclaw/internal/inventory"
+	"github.com/defenseclaw/defenseclaw/internal/observability"
+	"github.com/defenseclaw/defenseclaw/internal/sandboxauth"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+)
+
+func TestAgentIdentityClaimedRootsKeepSameIDAndProfile(t *testing.T) {
+	agentIdentityTestSetup(t)
+	prev := sharedAgentIdentities
+	sharedAgentIdentities = newAgentIdentityRecorder()
+	t.Cleanup(func() { sharedAgentIdentities = prev })
+
+	home := t.TempDir()
+	peer := withManagedHookPeer(context.Background(), managedHookPeer{UID: 5151, Name: "alice", Home: home})
+	defaultReq := agentHookRequest{
+		ConnectorName: "codex",
+		SessionID:     "sess-default",
+		HookEventName: "PreToolUse",
+		Payload: map[string]interface{}{
+			"codex_home": filepath.Join(home, ".codex"),
+		},
+	}
+	altRoot := filepath.Join(home, "codex-work")
+	altReq := agentHookRequest{
+		ConnectorName: "codex",
+		SessionID:     "sess-work",
+		HookEventName: "PreToolUse",
+		Payload: map[string]interface{}{
+			"codex_home": altRoot,
+		},
+	}
+
+	defIdentity := agentIdentityForGenericHook(peer, defaultReq)
+	altIdentity := agentIdentityForGenericHook(peer, altReq)
+	if defIdentity.IdentityID == "" || defIdentity.IdentityID != altIdentity.IdentityID {
+		t.Fatalf("agt- changed across config roots: default=%q alt=%q", defIdentity.IdentityID, altIdentity.IdentityID)
+	}
+	if !defIdentity.IdentityVerified || !altIdentity.IdentityVerified {
+		t.Fatalf("expected both hooks verified: def=%v alt=%v", defIdentity.IdentityVerified, altIdentity.IdentityVerified)
+	}
+	if defIdentity.ClaimedRoot != "" {
+		t.Fatalf("default root must not carry ClaimedRoot, got %q", defIdentity.ClaimedRoot)
+	}
+	if altIdentity.ClaimedRoot != altRoot {
+		t.Fatalf("alt ClaimedRoot = %q, want %q", altIdentity.ClaimedRoot, altRoot)
+	}
+	if defIdentity.InstallRoot != filepath.Join(home, ".codex") || altIdentity.InstallRoot != defIdentity.InstallRoot {
+		t.Fatalf("InstallRoot mismatch: def=%q alt=%q", defIdentity.InstallRoot, altIdentity.InstallRoot)
+	}
+
+	// Pin guardrail profile selection: both roots resolve to the SAME match.agents profile.
+	cfg := config.DefaultConfig()
+	cfg.Guardrail.Profiles = map[string]config.GuardrailProfile{
+		"codex-strict": {Mode: "action", BlockAt: "LOW"},
+		"fallback":     {Mode: "observe"},
+	}
+	cfg.Guardrail.DefaultProfile = "fallback"
+	cfg.Guardrail.ProfileAssignments = []config.ProfileAssignment{
+		{
+			Profile: "codex-strict",
+			Match:   config.ProfileMatch{Agents: []string{defIdentity.IdentityID}},
+		},
+	}
+	set, err := newGuardrailProfileSet(cfg, nil, false)
+	if err != nil {
+		t.Fatalf("compile profiles: %v", err)
+	}
+	ctxDef := ContextWithAgentIdentity(peer, defIdentity)
+	ctxAlt := ContextWithAgentIdentity(peer, altIdentity)
+	resDef := resolveGuardrailProfileFor(ctxDef, set)
+	resAlt := resolveGuardrailProfileFor(ctxAlt, set)
+	if resDef == nil || resDef.decision.Name != "codex-strict" || resDef.decision.Match != "agent" {
+		t.Fatalf("default root profile = %+v, want codex-strict/agent", resDef)
+	}
+	if resAlt == nil || resAlt.decision.Name != resDef.decision.Name || resAlt.decision.Match != resDef.decision.Match {
+		t.Fatalf("alt root profile = %+v, want same as default %+v", resAlt, resDef)
+	}
+}
+
+func TestAgentIdentityClaimedRootPathFormsAndSandboxTrustedExclusions(t *testing.T) {
+	agentIdentityTestSetup(t)
+	cases := []struct {
+		name      string
+		installFP string
+		payload   map[string]interface{}
+		wantHint  string
+	}{
+		{
+			name:      "linux alternate codex_home",
+			installFP: "/home/alice/.codex",
+			payload:   map[string]interface{}{"codex_home": "/home/alice/codex-work"},
+			wantHint:  "/home/alice/codex-work",
+		},
+		{
+			name:      "macos alternate transcript_path",
+			installFP: "/Users/alice/.codex",
+			payload:   map[string]interface{}{"transcript_path": "/Users/alice/codex-work/sessions/2026/rollout.jsonl"},
+			wantHint:  "/Users/alice/codex-work",
+		},
+		{
+			name:      "windows alternate keeps backslashes",
+			installFP: `C:\Users\alice\.codex`,
+			payload:   map[string]interface{}{"transcript_path": `C:\Users\alice\codex-work\sessions\rollout.jsonl`},
+			wantHint:  `C:\Users\alice\codex-work`,
+		},
+		{
+			name:      "windows default root case-folded no hint",
+			installFP: `C:\Users\Alice\.codex`,
+			payload:   map[string]interface{}{"codex_home": `c:\users\alice\.codex\`},
+			wantHint:  "",
+		},
+		{
+			name:      "sandbox root never splits on claimed root",
+			installFP: "openshell-sandbox:sbx-01",
+			payload:   map[string]interface{}{"codex_home": "/sandbox/codex-work"},
+			wantHint:  "",
+		},
+		{
+			name:      "trusted-connector root never splits on claimed root",
+			installFP: "trusted-connector:gas:2001",
+			payload:   map[string]interface{}{"codex_home": "/srv/work/.codex"},
+			wantHint:  "",
+		},
+		{
+			name:      "over 512 bytes dropped",
+			installFP: "/home/alice/.codex",
+			payload:   map[string]interface{}{"codex_home": "/home/alice/" + strings.Repeat("a", 520)},
+			wantHint:  "",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			facts := agentIdentityFacts{InstallFP: tc.installFP}.withInstallHint(tc.payload)
+			if facts.InstallHint != tc.wantHint {
+				t.Fatalf("InstallHint = %q, want %q", facts.InstallHint, tc.wantHint)
+			}
+		})
+	}
+
+	// Verify sandbox context produces openshell-sandbox:<id> install.root and empty ClaimedRoot.
+	sbxCtx := sandboxauth.WithRequest(context.Background(), sandboxauth.Binding{
+		ID: "sbx-bind-1", SandboxID: "sbx-42", HostUser: sandboxauth.HostUser{UID: "1001", Name: "alice"}, Connector: "codex",
+	}, nil)
+	sbxFacts := resolveHookAgentIdentity(sbxCtx, agentHookRequest{
+		ConnectorName: "codex",
+		Payload:       map[string]interface{}{"codex_home": "/sandbox/alt"},
+	})
+	if sbxFacts.InstallFP != "openshell-sandbox:sbx-42" || sbxFacts.InstallHint != "" {
+		t.Fatalf("sandbox facts = %+v, want openshell-sandbox:sbx-42 and empty InstallHint", sbxFacts)
+	}
+}
+
+func TestAgentIdentityClaimedRootsPerRowListingCapAndSubagentInheritance(t *testing.T) {
+	agentIdentityTestSetup(t)
+	store, err := inventory.NewInventoryStore(filepath.Join(t.TempDir(), "inventory.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	prev := sharedAgentIdentities
+	sharedAgentIdentities = newAgentIdentityRecorder()
+	sharedAgentIdentities.setStoreSource(func() *inventory.InventoryStore { return store }, nil, nil)
+	t.Cleanup(func() { sharedAgentIdentities = prev })
+	InstallSharedAgentRegistry("", "")
+
+	home := t.TempDir()
+	peer := withManagedHookPeer(context.Background(), managedHookPeer{UID: 5252, Name: "bob", Home: home})
+
+	defReq := agentHookRequest{
+		ConnectorName: "codex",
+		SessionID:     "sess-default",
+		HookEventName: "PreToolUse",
+		Payload:       map[string]interface{}{},
+	}
+	defID := agentIdentityForGenericHook(peer, defReq)
+
+	workRoot := filepath.Join(home, "codex-work")
+	workReq := agentHookRequest{
+		ConnectorName: "codex",
+		SessionID:     "sess-work",
+		HookEventName: "PreToolUse",
+		Payload:       map[string]interface{}{"codex_home": workRoot},
+	}
+	workID := agentIdentityForGenericHook(peer, workReq)
+	if workID.IdentityID != defID.IdentityID {
+		t.Fatalf("different agt-: %q vs %q", workID.IdentityID, defID.IdentityID)
+	}
+	subReq := agentHookRequest{
+		ConnectorName: "codex",
+		SessionID:     "sess-work",
+		AgentID:       "sub-1",
+		HookEventName: "PreToolUse",
+		Payload:       map[string]interface{}{"agent_id": "sub-1"},
+	}
+	subID := agentIdentityForGenericHook(peer, subReq)
+	if subID.ClaimedRoot != workRoot {
+		t.Fatalf("sub-agent did not inherit parent session claimed root: got %q want %q", subID.ClaimedRoot, workRoot)
+	}
+
+	queryRows := func() []map[string]any {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		(&APIServer{}).handleAgentIdentities(rec, httptest.NewRequest(http.MethodGet, "/api/v1/agents/identities", nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+		}
+		var body struct {
+			Identities []map[string]any `json:"identities"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatal(err)
+		}
+		return body.Identities
+	}
+
+	rows := queryRows()
+	if len(rows) != 2 {
+		t.Fatalf("want 2 rows (default + work), got %d: %+v", len(rows), rows)
+	}
+	byHint := map[string]map[string]any{}
+	for _, r := range rows {
+		if r["agent_id"] != defID.IdentityID {
+			t.Fatalf("unexpected agent_id %v", r["agent_id"])
+		}
+		hint, _ := r["install_hint"].(string)
+		byHint[hint] = r
+	}
+	if byHint[""] == nil || byHint[workRoot] == nil {
+		t.Fatalf("missing expected rows: %+v", byHint)
+	}
+	if byHint[""]["sessions_seen"] != float64(1) || byHint[""]["subagents_seen"] != float64(0) {
+		t.Fatalf("default row counts wrong: %+v", byHint[""])
+	}
+	if byHint[workRoot]["sessions_seen"] != float64(1) || byHint[workRoot]["subagents_seen"] != float64(1) {
+		t.Fatalf("work row counts wrong (sub-agent should belong to work root): %+v", byHint[workRoot])
+	}
+
+	// Send 9 more distinct claimed roots (total 10 claimed roots) -> capped at 8 + default = 9 rows, dropped_roots == 2.
+	for i := 1; i <= 9; i++ {
+		time.Sleep(2 * time.Millisecond)
+		extraRoot := filepath.Join(home, fmt.Sprintf("codex-extra-%02d", i))
+		agentIdentityForGenericHook(peer, agentHookRequest{
+			ConnectorName: "codex",
+			SessionID:     fmt.Sprintf("sess-extra-%02d", i),
+			HookEventName: "PreToolUse",
+			Payload:       map[string]interface{}{"codex_home": extraRoot},
+		})
+	}
+	rows = queryRows()
+	if len(rows) != 9 {
+		t.Fatalf("after 10 claimed roots + default: got %d rows, want 9 (1 default + 8 claimed)", len(rows))
+	}
+	foundDefault := false
+	for _, r := range rows {
+		if r["dropped_roots"] != float64(2) {
+			t.Fatalf("dropped_roots = %v, want 2 on row %+v", r["dropped_roots"], r)
+		}
+		if hint, _ := r["install_hint"].(string); hint == "" {
+			foundDefault = true
+		} else if hint == workRoot || hint == filepath.Join(home, "codex-extra-01") {
+			t.Fatalf("oldest claimed root %q was not evicted", hint)
+		}
+	}
+	if !foundDefault {
+		t.Fatal("default root row was evicted by claimed roots")
+	}
+}
+
+func TestAgentIdentityOTelAttributesAndSecureClientInvariance(t *testing.T) {
+	agentIdentityTestSetup(t)
+	home := t.TempDir()
+	workRoot := filepath.Join(home, "codex-work")
+	peer := withManagedHookPeer(context.Background(), managedHookPeer{UID: 5353, Name: "carol", Home: home})
+
+	defID := agentIdentityForGenericHook(peer, agentHookRequest{
+		ConnectorName: "codex", SessionID: "s-def", HookEventName: "PreToolUse", Payload: map[string]interface{}{},
+	})
+	workID := agentIdentityForGenericHook(peer, agentHookRequest{
+		ConnectorName: "codex", SessionID: "s-work", HookEventName: "PreToolUse",
+		Payload: map[string]interface{}{"codex_home": workRoot},
+	})
+	machineHash, _ := agentidentity.HostMachineHash()
+
+	// 1. Check OTel span enrichment (enrichAgentHookSpan) for default vs claimed root.
+	recorder := tracetest.NewSpanRecorder()
+	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
+	t.Cleanup(func() { _ = tp.Shutdown(context.Background()) })
+	tracer := tp.Tracer("test")
+
+	for _, tc := range []struct {
+		name     string
+		identity AgentIdentity
+	}{
+		{"default root", defID},
+		{"claimed root", workID},
+	} {
+		ctx, span := tracer.Start(ContextWithAgentIdentity(peer, tc.identity), tc.name)
+		enrichAgentHookSpan(ctx, agentHookRequest{ConnectorName: "codex", SessionID: "s", HookEventName: "PreToolUse"}, agentHookResponse{Action: "allow"}, time.Millisecond)
+		span.End()
+	}
+	ended := recorder.Ended()
+	if len(ended) != 2 {
+		t.Fatalf("ended spans = %d, want 2", len(ended))
+	}
+	spanAttrs := func(idx int) map[string]any {
+		out := map[string]any{}
+		for _, kv := range ended[idx].Attributes() {
+			out[string(kv.Key)] = kv.Value.AsInterface()
+		}
+		return out
+	}
+	defAttrs, workAttrs := spanAttrs(0), spanAttrs(1)
+	if defAttrs["defenseclaw.agent.identity.id"] != defID.IdentityID ||
+		defAttrs["defenseclaw.agent.identity.verified"] != true ||
+		defAttrs["defenseclaw.agent.install.root"] != filepath.Join(home, ".codex") ||
+		defAttrs["host.id"] != machineHash {
+		t.Fatalf("default span attrs = %+v", defAttrs)
+	}
+	if _, present := defAttrs["defenseclaw.agent.install.claimed_root"]; present {
+		t.Fatalf("default span must omit claimed_root, got %+v", defAttrs)
+	}
+	if workAttrs["defenseclaw.agent.identity.id"] != defID.IdentityID ||
+		workAttrs["defenseclaw.agent.identity.verified"] != true ||
+		workAttrs["defenseclaw.agent.install.root"] != filepath.Join(home, ".codex") ||
+		workAttrs["defenseclaw.agent.install.claimed_root"] != workRoot ||
+		workAttrs["host.id"] != machineHash {
+		t.Fatalf("work span attrs = %+v", workAttrs)
+	}
+
+	// 2. Check v8 LogCompatHookDecisionInput carries all 4 attributes on claimed root, omits claimed_root on default.
+	var hookLog observability.LogCompatHookDecisionInput
+	agentIdentityV8FactsFromContext(ContextWithAgentIdentity(peer, workID)).applyTo(&hookLog)
+	if gotID, _ := hookLog.DefenseClawAgentIdentityID.Get(); gotID != workID.IdentityID {
+		t.Fatalf("hook log identity.id = %q", gotID)
+	}
+	if gotVer, ok := hookLog.DefenseClawAgentIdentityVerified.Get(); !ok || !gotVer {
+		t.Fatalf("hook log identity.verified = %v (ok=%v)", gotVer, ok)
+	}
+	if gotRoot, _ := hookLog.DefenseClawAgentInstallRoot.Get(); gotRoot != filepath.Join(home, ".codex") {
+		t.Fatalf("hook log install.root = %q", gotRoot)
+	}
+	if gotClaimed, _ := hookLog.DefenseClawAgentInstallClaimedRoot.Get(); gotClaimed != workRoot {
+		t.Fatalf("hook log install.claimed_root = %q", gotClaimed)
+	}
+	if gotHost, _ := hookLog.HostID.Get(); gotHost != machineHash {
+		t.Fatalf("hook log host.id = %q, want %q", gotHost, machineHash)
+	}
+
+	// 3. Verify Secure Client emits NONE of the 4 attributes (byte-for-byte invariance).
+	prevME := managedEnterpriseActive.Swap(true)
+	t.Cleanup(func() { managedEnterpriseActive.Store(prevME) })
+	scID := agentIdentityForGenericHook(peer, agentHookRequest{
+		ConnectorName: "codex", SessionID: "s-sc", HookEventName: "PreToolUse",
+		Payload: map[string]interface{}{"codex_home": workRoot},
+	})
+	if scID.IdentityID != "" || scID.InstallRoot != "" || scID.ClaimedRoot != "" {
+		t.Fatalf("Secure Client must produce zero agent identity facts, got %+v", scID)
+	}
+	var scLog observability.LogCompatHookDecisionInput
+	agentIdentityV8FactsFromContext(ContextWithAgentIdentity(peer, scID)).applyTo(&scLog)
+	if scLog.DefenseClawAgentIdentityID.IsPresent() || scLog.DefenseClawAgentIdentityVerified.IsPresent() ||
+		scLog.DefenseClawAgentInstallRoot.IsPresent() || scLog.DefenseClawAgentInstallClaimedRoot.IsPresent() ||
+		scLog.HostID.IsPresent() {
+		t.Fatalf("Secure Client hook log must omit all agent identity attributes: %+v", scLog)
+	}
+}

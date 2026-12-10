@@ -25,6 +25,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/acp"
 	"github.com/defenseclaw/defenseclaw/internal/audit"
 	"github.com/defenseclaw/defenseclaw/internal/config"
+	"github.com/defenseclaw/defenseclaw/internal/inventory"
 	"github.com/defenseclaw/defenseclaw/internal/safefile"
 	"github.com/defenseclaw/defenseclaw/internal/testenv"
 	"github.com/defenseclaw/defenseclaw/internal/useridentity"
@@ -688,14 +689,14 @@ func TestACPEvaluationContextNamesTheSessionInstance(t *testing.T) {
 	// hook session is (GAP-0315).
 	if agent := resolveHookAgentIdentity(t.Context(), agentHookRequest{ConnectorName: "kiro"}).ID; agent != "" {
 		pending, _, _ := sharedAgentIdentities.snapshot()
-		before := pending[agent].SessionsSeen
+		before := pending[inventory.AgentIdentityKey{AgentID: agent}].SessionsSeen
 		// The ledger is process-wide: a session ID of its own per run, so a
 		// second -count iteration sees a new session too (GAP-1133).
 		session := fmt.Sprintf("acp-session-ledger-%d", time.Now().UnixNano())
 		instance(`{"sessionId":"` + session + `"}`)
 		instance(`{"sessionId":"` + session + `"}`)
 		pending, _, _ = sharedAgentIdentities.snapshot()
-		if got := pending[agent]; got.AgentID != agent || got.SessionsSeen != before+1 || got.LastSessionID != session {
+		if got := pending[inventory.AgentIdentityKey{AgentID: agent}]; got.AgentID != agent || got.SessionsSeen != before+1 || got.LastSessionID != session {
 			t.Fatalf("agent identity ledger row = %+v, want %s with one more session (%s)", got, agent, session)
 		}
 	}

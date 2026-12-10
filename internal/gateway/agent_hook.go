@@ -3325,7 +3325,22 @@ func agentIdentityForGenericHook(ctx context.Context, req agentHookRequest) Agen
 	// resolveHookAgentIdentity); it keys the session instance, so two users
 	// who send the same session id get different instances.
 	facts := resolveHookAgentIdentity(ctx, req)
+	// A hook that names no config root (a sub-agent's, or a later hook of a
+	// session) stays on the claimed root its session, or its parent session,
+	// reported.
+	if facts.ID != "" && facts.InstallHint == "" && claimedInstallHint(req.Payload) == "" &&
+		installRootTakesClaims(facts.InstallFP) {
+		parentSession := firstNonEmpty(
+			firstString(req.Payload, "parent_session_id", "parentSessionId", "parentSessionID"),
+			firstString(objectAt(req.Payload, "extra"), "parent_session_id", "parentSessionId", "parentSessionID"),
+		)
+		if inherited := sharedAgentIdentities.sessionClaimedRoot(facts.ID, req.SessionID, parentSession); inherited != "" {
+			facts.InstallHint = inherited
+		}
+	}
 	identity.IdentityID, identity.IdentityVerified = facts.ID, facts.Verified
+	identity.InstallRoot = agentRootText(facts.InstallFP)
+	identity.ClaimedRoot = facts.InstallHint
 	newSession, subagentInstance := false, ""
 	if reg := SharedAgentRegistry(); reg != nil {
 		resolved, minted := reg.ResolveForAgentIdentity(ctx, facts.ID, req.SessionID, identity.AgentID)
@@ -3358,7 +3373,7 @@ func agentIdentityForGenericHook(ctx context.Context, req agentHookRequest) Agen
 		sharedAgentIdentities.observe(facts, "", false)
 	default:
 		sharedAgentIdentities.observe(facts, req.SessionID, newSession)
-		sharedAgentIdentities.observeSubagent(facts.ID, req.SessionID, subagentInstance, identity.AgentInstanceID)
+		sharedAgentIdentities.observeSubagent(facts.ID, agentidentity.NormalizeInstallFP(facts.InstallHint), req.SessionID, subagentInstance, identity.AgentInstanceID)
 	}
 	return identity
 }
@@ -3431,6 +3446,21 @@ func enrichAgentHookSpan(ctx context.Context, req agentHookRequest, resp agentHo
 	}
 	if identity.AgentID != "" {
 		attrs = append(attrs, attribute.String("gen_ai.agent.id", identity.AgentID))
+	}
+	if agentIdentityIDPattern.MatchString(identity.IdentityID) {
+		attrs = append(attrs,
+			attribute.String("defenseclaw.agent.identity.id", identity.IdentityID),
+			attribute.Bool("defenseclaw.agent.identity.verified", identity.IdentityVerified),
+		)
+		if root := agentRootText(identity.InstallRoot); root != "" {
+			attrs = append(attrs, attribute.String("defenseclaw.agent.install.root", root))
+		}
+		if claimed := agentRootText(identity.ClaimedRoot); claimed != "" {
+			attrs = append(attrs, attribute.String("defenseclaw.agent.install.claimed_root", claimed))
+		}
+		if host := agentIdentityHostID(); host != "" {
+			attrs = append(attrs, attribute.String("host.id", host))
+		}
 	}
 	if req.TurnID != "" {
 		attrs = append(attrs, attribute.String("gen_ai.operation.id", req.TurnID))

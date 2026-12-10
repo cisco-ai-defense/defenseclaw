@@ -6364,6 +6364,18 @@ def identities(
             )
         return
     click.echo(_render_agent_identities(rows))
+    dropped_by_agent: dict[str, int] = {}
+    for row in rows:
+        agent_id = str(row.get("agent_id") or "")
+        raw_dropped = row.get("dropped_roots")
+        if agent_id and isinstance(raw_dropped, int) and raw_dropped > 0:
+            dropped_by_agent[agent_id] = max(dropped_by_agent.get(agent_id, 0), raw_dropped)
+    for agent_id, count in dropped_by_agent.items():
+        noun = "root" if count == 1 else "roots"
+        click.echo(
+            f"Note: {count} older claimed config {noun} dropped past the 8-root limit for {agent_id}.",
+            err=True,
+        )
 
 
 def _render_agent_identities(rows: list[Mapping[str, Any]]) -> str:
@@ -6374,7 +6386,7 @@ def _render_agent_identities(rows: list[Mapping[str, Any]]) -> str:
         root = str(row.get("install_fp") or "")
         hint = str(row.get("install_hint") or "")
         if hint:
-            root = f"{root} (agent claims {hint})"
+            root = f"{root} (agent claims {hint})" if root else f"(agent claims {hint})"
         table.append((
             # A retired identity's account no longer holds its uid (GAP-0947).
             _bounded(user, 32) + (" (retired)" if row.get("retired") else ""),
