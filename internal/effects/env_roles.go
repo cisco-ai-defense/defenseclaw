@@ -150,7 +150,10 @@ func (w *walker) unreviewedEnvInput(program string, progPath, shellCode bool, sp
 		return "PATH" // the shell's own PATH was assigned: lookup may differ
 	}
 	if spec != nil {
-		for name := range spec.assigns {
+		for name, a := range spec.assigns {
+			if a.unset && name != "HOME" && name != "PATH" && name != "CDPATH" {
+				continue
+			}
 			if !envNameReviewed(program, name, progPath, childShell) {
 				return name
 			}

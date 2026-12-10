@@ -274,7 +274,7 @@ func (p *wrapperParse) apply(fn string, val Word, has bool) {
 		p.w.spec.dropHome = true
 	case has && hasName(row.unset, fn):
 		if val.Static {
-			p.w.spec.set(val.Value, "", false)
+			p.w.spec.unsetVar(val.Value)
 		}
 	case has && hasName(row.argv0, fn):
 		if !val.Static || strings.HasPrefix(val.Value, "-") {

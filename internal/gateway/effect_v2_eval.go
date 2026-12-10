@@ -183,6 +183,22 @@ func v2ProjectFacts(req V2EvalRequest, result effects.Result, opts effects.Optio
 	}
 	if opts.Flavor == effects.FlavorPOSIX {
 		accountHomes = append(accountHomes, effectMountedAccountHomes(result, req.ActiveHome, opts.Login, accountHomes)...)
+		if res != nil {
+			var resolvedEffs []effects.Effect
+			for _, e := range result.Effects {
+				if e.Target.Type != effects.TargetPath || e.Target.Path == "" {
+					continue
+				}
+				if got := res.Resolve(e.Target.Path, opts.Flavor); got.Physical != "" && got.Physical != e.Target.Path {
+					e2 := e
+					e2.Target.Path = got.Physical
+					resolvedEffs = append(resolvedEffs, e2)
+				}
+			}
+			if len(resolvedEffs) > 0 {
+				accountHomes = append(accountHomes, effectMountedAccountHomes(effects.Result{Effects: resolvedEffs}, req.ActiveHome, opts.Login, accountHomes)...)
+			}
+		}
 	}
 	lstat := req.Lstat
 	if lstat == nil {
@@ -403,6 +419,11 @@ func v2ClassifyEffects(result effects.Result, facts []*semanticpb.EffectFact, ca
 	for _, f := range facts {
 		t := f.GetTarget()
 		if t.GetType() != "path" {
+			if f.GetKind() == string(effects.KindNetworkSend) && fullyAccounted && len(c.uploadProofs) == 0 {
+				if proof, ok := v2DirectSendUploadProof(result, f); ok {
+					c.uploadProofs = append(c.uploadProofs, proof)
+				}
+			}
 			continue
 		}
 		if guardingChmod && f.GetKind() == string(effects.KindPermissionChange) {
@@ -433,7 +454,11 @@ func v2ClassifyEffects(result effects.Result, facts []*semanticpb.EffectFact, ca
 			}
 		}
 		mutating := mutatingEffectKind(kind) && !v2LinkTargetIsNonMutating(result, f)
-		unknownEffect := f.GetTargetState() != "known" || f.GetRoleState() != "known" || kind == string(effects.KindOpaque)
+		onlyMissingDestDir := len(known) == 0 && f.GetRoleState() == "known" &&
+			(kind == string(effects.KindWrite) || kind == string(effects.KindAppend)) &&
+			len(f.GetReasons()) == 1 && strings.HasSuffix(f.GetReasons()[0], string(effects.ReasonDestMayBeDir)) &&
+			t.GetPath() != "" && v2PathDoesNotExist(t.GetPath())
+		unknownEffect := (f.GetTargetState() != "known" && !onlyMissingDestDir) || f.GetRoleState() != "known" || kind == string(effects.KindOpaque)
 		knownRead := kind == string(effects.KindRead) && f.GetRoleState() == "known"
 		relevant := false
 		switch {
@@ -670,4 +695,49 @@ func v2StripGuardingChmodText(text string) string {
 		return text
 	}
 	return strings.TrimSpace(text[:idx])
+}
+
+func v2DirectSendUploadProof(result effects.Result, f *semanticpb.EffectFact) (decide.Proof, bool) {
+	idx := int(f.GetIndex()) - 1
+	if idx < 0 || idx >= len(result.Effects) {
+		return decide.Proof{}, false
+	}
+	e := result.Effects[idx]
+	if e.Kind != effects.KindNetworkSend || e.Data == nil || e.Data.Kind != effects.DataFile || !effectSendExternal(e.Target) {
+		return decide.Proof{}, false
+	}
+	for _, src := range e.Data.Sources {
+		if src.Kind != effects.SourcePath || src.Path == "" {
+			continue
+		}
+		p := strings.ReplaceAll(src.Path, `\`, "/")
+		bad := false
+		for _, seg := range strings.Split(p, "/") {
+			if strings.HasPrefix(seg, "~") {
+				bad = true
+				break
+			}
+		}
+		if bad {
+			continue
+		}
+		if _, ok := effectrules.MatchCredentialFileShape(p); ok {
+			return decide.Proof{
+				Kind:      decide.KindSend,
+				Target:    decide.TargetOther,
+				Certainty: decide.CertKnown,
+				Source:    effectProofSource,
+				Flow:      decide.FlowSent,
+			}, true
+		}
+	}
+	return decide.Proof{}, false
+}
+
+func v2PathDoesNotExist(p string) bool {
+	if !strings.HasPrefix(p, "/") {
+		return false
+	}
+	_, err := os.Lstat(p)
+	return os.IsNotExist(err)
 }

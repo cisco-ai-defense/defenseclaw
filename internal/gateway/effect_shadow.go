@@ -1449,6 +1449,9 @@ func effectSendExternal(t effects.Target) bool {
 			host = u.Hostname()
 		}
 	}
+	if at := strings.LastIndex(host, "@"); at >= 0 {
+		host = host[at+1:]
+	}
 	host = strings.Trim(strings.ToLower(strings.TrimSpace(host)), "[]")
 	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
 		return false

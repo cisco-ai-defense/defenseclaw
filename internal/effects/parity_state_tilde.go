@@ -169,7 +169,10 @@ func (w *walker) tildeDirStack(lit, name, rest string) (string, bool, bool) {
 // placeParentCD resolves `cd ..` safely when TrackDirStack is enabled and the
 // current working directory is a clean POSIX absolute path that is not a symlink.
 func placeParentCD(dir, base string, o Options) (string, bool) {
-	if !o.TrackDirStack || o.flavor() != FlavorPOSIX || dir != ".." {
+	if !o.TrackDirStack || o.flavor() != FlavorPOSIX {
+		return "", false
+	}
+	if dir != ".." && !strings.HasPrefix(dir, "../") {
 		return "", false
 	}
 	if base == "" || !strings.HasPrefix(base, "/") {
@@ -179,7 +182,19 @@ func placeParentCD(dir, base string, o Options) (string, bool) {
 	if o.LinkNameIsSymlink != nil && o.LinkNameIsSymlink(clean) {
 		return "", false
 	}
-	return path.Dir(clean), true
+	parent := path.Dir(clean)
+	if dir == ".." {
+		return parent, true
+	}
+	rest := strings.TrimPrefix(dir, "../")
+	if rest == "" || strings.Contains(rest, "..") {
+		return "", false
+	}
+	target := path.Clean(path.Join(parent, rest))
+	if o.LinkNameIsSymlink != nil && o.LinkNameIsSymlink(target) {
+		return "", false
+	}
+	return target, true
 }
 
 // isElidableDynamicWord reports an unquoted dynamic POSIX word (such as

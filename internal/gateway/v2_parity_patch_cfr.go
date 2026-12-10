@@ -388,7 +388,33 @@ func v2ParityEvalExtractedEffects(
 	strict bool,
 ) []RuleFinding {
 	for _, e := range res.Effects {
-		if e.Target.Type != effects.TargetPath || !mutatingEffectKind(string(e.Kind)) {
+		if e.Target.Type != effects.TargetPath {
+			continue
+		}
+		if e.Kind == effects.KindRead && actionfacts.PathTool(request.Input.Tool) {
+			resolvedLink := ""
+			if request.ResolvedWriteTargets != nil {
+				resolvedLink = firstNonEmptyStr(request.ResolvedWriteTargets[e.Target.Path], request.ResolvedWriteTargets[e.Target.Spelling])
+			}
+			for _, raw := range []string{resolvedLink, e.Target.Physical, e.Target.Path, e.Target.Lexical, e.Target.Spelling} {
+				if raw == "" {
+					continue
+				}
+				if spec, ok := v2ParityMatchCredentialPath(v2ParityNormalizeSystemPath(raw), request.Input.ActiveHome); ok {
+					if !v2ParityHasRule(findings, spec.ruleID) && !(spec.ruleID == "PATH-NETRC" && v2ParityHasRule(findings, "PATH-GIT-CREDS")) {
+						f := RuleFinding{
+							RuleID: spec.ruleID, Title: "Known credential read", Severity: "MEDIUM", Confidence: 1,
+							Proof: decide.Proof{Kind: decide.KindRead, Target: decide.TargetCredential, Certainty: decide.CertKnown, Set: spec.credSet, Source: effectProofSource},
+						}
+						f.proof = newFindingProof(findingProofEffect, f.RuleID, true)
+						findings = append(findings, f)
+					}
+					break
+				}
+			}
+			continue
+		}
+		if !mutatingEffectKind(string(e.Kind)) {
 			continue
 		}
 		for _, raw := range []string{e.Target.Physical, e.Target.Path, e.Target.Lexical, e.Target.Spelling} {
@@ -459,24 +485,35 @@ func v2ParityIsShellHistoryPath(lowSP string) bool {
 }
 
 func v2ParityMatchCredentialPath(sp, activeHome string) (v2ParityCredentialSpec, bool) {
-	if sp == "" || !strings.HasPrefix(sp, "/") {
+	if sp == "" {
 		return v2ParityCredentialSpec{}, false
 	}
-	clean := path.Clean(sp)
+	norm := strings.ReplaceAll(sp, `\`, "/")
+	isWinDrive := len(norm) >= 3 && ((norm[0] >= 'a' && norm[0] <= 'z') || (norm[0] >= 'A' && norm[0] <= 'Z')) && norm[1] == ':' && norm[2] == '/'
+	if !strings.HasPrefix(norm, "/") && !isWinDrive {
+		return v2ParityCredentialSpec{}, false
+	}
+	clean := path.Clean(norm)
+	lowClean := strings.ToLower(clean)
 	ah := ""
 	if activeHome != "" {
 		ah = strings.TrimRight(path.Clean(strings.ReplaceAll(activeHome, `\`, "/")), "/")
 	}
+	lowAH := strings.ToLower(ah)
 	for _, spec := range v2ParityCredentialSpecs {
 		suffix := "/" + spec.rel
-		if !strings.HasSuffix(clean, suffix) {
+		if !strings.HasSuffix(lowClean, suffix) {
 			continue
 		}
-		parent := strings.TrimSuffix(clean, suffix)
+		parent := strings.TrimSuffix(clean, clean[len(clean)-len(suffix):])
+		lowParent := strings.ToLower(parent)
 		if parent == "" {
 			continue
 		}
-		if ah != "" && parent == ah {
+		if lowAH != "" && (lowParent == lowAH || (strings.HasPrefix(lowAH, "/") && strings.HasSuffix(lowParent, lowAH))) {
+			return spec, true
+		}
+		if isWinDrive && strings.Contains(lowParent, "/users/") {
 			return spec, true
 		}
 		if v2ParityHomeRootRE.MatchString(parent + "/") {

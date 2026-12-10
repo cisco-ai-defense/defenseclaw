@@ -531,8 +531,9 @@ type childSpec struct {
 }
 
 type childAssign struct {
-	val string
-	ok  bool // false: the value is dynamic (the variable is unknown)
+	val   string
+	ok    bool // false: the value is dynamic (the variable is unknown)
+	unset bool // true: env -u NAME (removes variable rather than injecting a value)
 }
 
 func (s *childSpec) set(name, val string, ok bool) {
@@ -540,6 +541,13 @@ func (s *childSpec) set(name, val string, ok bool) {
 		s.assigns = map[string]childAssign{}
 	}
 	s.assigns[name] = childAssign{val: val, ok: ok}
+}
+
+func (s *childSpec) unsetVar(name string) {
+	if s.assigns == nil {
+		s.assigns = map[string]childAssign{}
+	}
+	s.assigns[name] = childAssign{unset: true}
 }
 
 const walkWorkBudget = 20000
@@ -685,7 +693,7 @@ func (w *walker) walkScript(s *Script, depth int) {
 				w.markShown(w.stageOut.agentContent)
 			}
 		}
-		w.leaveStmt()
+		w.leaveStmt(st)
 		if dead {
 			w.dead--
 		}
@@ -1123,8 +1131,28 @@ func (w *walker) enterStmt(st *Stmt) {
 
 // leaveStmt restores the joined set after a narrowed statement, unless the
 // statement itself changed the cwd (then its own result stands).
-func (w *walker) leaveStmt() {
+func stmtExitsShell(st *Stmt) bool {
+	if st == nil || len(st.Cmds) == 0 {
+		return false
+	}
+	last := st.Cmds[len(st.Cmds)-1]
+	if last.Sub != nil && len(last.Sub.Stmts) > 0 {
+		return stmtExitsShell(last.Sub.Stmts[len(last.Sub.Stmts)-1])
+	}
+	if len(last.Words) > 0 && last.Words[0].Static {
+		return last.Words[0].Value == "exit" || last.Words[0].Value == "return"
+	}
+	return false
+}
+
+func (w *walker) leaveStmt(st *Stmt) {
 	if w.narrowed != nil && w.cdChain != nil {
+		if st != nil && st.Link == OpOr && stmtExitsShell(st) {
+			w.setCWDState(w.cdChain.succ)
+			w.cdChain = nil
+			w.narrowed, w.narrowedOther = nil, nil
+			return
+		}
 		if w.cwdNow().equal(*w.narrowed) {
 			w.setCWDState(w.cdChain.joined)
 		} else {

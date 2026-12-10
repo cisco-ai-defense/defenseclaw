@@ -136,7 +136,7 @@ func gradeTarget(t effects.Target, state effects.TargetState, kind effects.Kind,
 	// follow is unknown.
 	resolved, ok := res(t.Path)
 	if ok && resolved != "" && resolved != t.Path {
-		if memberExact(resolved, set, flavor) || underTree(resolved, set, flavor) {
+		if memberExact(resolved, set, flavor) || underTree(resolved, set, flavor) || knownProtectedHomeTail(resolved, set, flavor) {
 			return gradeKnown
 		}
 		if underProtectedDir(resolved, set, flavor) {

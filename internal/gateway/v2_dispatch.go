@@ -109,6 +109,8 @@ func v2RequestFromTrustedAction(request trustedActionRequest) V2EvalRequest {
 		}
 	} else if sameHostOS && request.ProtectedHomeHook && !(actionfacts.ApplyPatchTool(in.Tool) && request.ResolvedWriteTargets == nil) {
 		resolver = v2NewProtectedHomeResolverForRequest(request, effectiveCWD)
+	} else if sameHostOS && len(request.ResolvedWriteTargets) > 0 {
+		resolver = fsres.NewMemo(fsres.NewClient(request.ResolvedWriteTargets, effectiveCWD))
 	}
 	skipLocalFS := request.SkipLocalFilesystemResolution
 	if request.sandboxGuest && request.SandboxGuestCWD != "" {
