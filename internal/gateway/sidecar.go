@@ -1250,6 +1250,8 @@ func (s *Sidecar) applyConfigReload(ctx context.Context, oldCfg, newCfg *config.
 	// Keep the cloud-controlled per-inspection redaction gate consistent
 	// across hot reloads too.
 	SetManagedEnterpriseActive(nextManagedEnterprise)
+	// Keep the guardrail.aid_only flag consistent across hot reloads too.
+	SetAIDOnlyActive(next.Guardrail.AIDOnly)
 	appliedCfg := current
 	if !onlyConfigReloadModeChanged(oldCfg, newCfg) {
 		appliedCfg = s.publishConfig(&next)

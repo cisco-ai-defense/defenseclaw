@@ -1392,10 +1392,10 @@ var bulkAccessRegex = regexp.MustCompile(
 	`(?i)\b(?:users_list|contacts_list|mail_search|delegated_email_list_principals)\b.*\btop\s+\d{2,}\b`)
 
 func scanLocalPatterns(direction, content string) *ScanVerdict {
-	// managed_enterprise: local regex detection is disabled — Cisco AI
-	// Defense is authoritative. Return an allow verdict so any residual
-	// call site (router lane, etc.) produces no local signal.
-	if ManagedEnterpriseActive() {
+	// managed_enterprise or aid_only: local regex detection is disabled —
+	// Cisco AI Defense is authoritative. Return an allow verdict so any
+	// residual call site (router lane, etc.) produces no local signal.
+	if LocalDetectorsDisabled() {
 		return allowVerdict("local-pattern")
 	}
 	// Snapshot the pattern set once per call under the read mutex so a
@@ -1587,10 +1587,10 @@ var bare9DigitRegex = regexp.MustCompile(`\b\d{9}\b`)
 var creditCardRegex = regexp.MustCompile(`(?:\b(?:4\d{3}|5[1-5]\d{2}|6(?:011|5\d{2}))[- ]?\d{4}[- ]?\d{4}[- ]?\d{4}\b|\b3[47]\d{2}[- ]?\d{6}[- ]?\d{5}\b)`)
 
 func triagePatterns(direction, content string) []TriageSignal {
-	// managed_enterprise: local regex detection is disabled — Cisco AI
-	// Defense is authoritative. Emit no triage signals so the judge/router
-	// paths see nothing to escalate.
-	if ManagedEnterpriseActive() {
+	// managed_enterprise or aid_only: local regex detection is disabled —
+	// Cisco AI Defense is authoritative. Emit no triage signals so the
+	// judge/router paths see nothing to escalate.
+	if LocalDetectorsDisabled() {
 		return nil
 	}
 	// Snapshot the overridable pattern sets once for the lifetime of
