@@ -313,6 +313,7 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 				}
 				switch {
 				case readsOnly && !request.ManagedInstall && !request.ProtectedHomeHook && !request.StrictPolicy && request.PolicyTier != decide.TierStrict:
+					findings = slices.DeleteFunc(findings, func(f RuleFinding) bool { return f.RuleID == "ACTION-UNCERTAIN-EFFECT" })
 					if !v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command") {
 						f := RuleFinding{
 							RuleID:     "persistence.ssh_authorized_keys_command",
@@ -350,6 +351,10 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 					findings = v2AppendAuthorizedKeysBlock(findings, "SSH authorized keys mutation")
 				}
 			}
+		} else if dec == "" && !request.SkipLocalFilesystemResolution &&
+			strings.Contains(strings.ToLower(cmdText), "authorized_keys") &&
+			v2HasOnlyAuthorizedKeysReads(res.ExtractResult) {
+			findings = slices.DeleteFunc(findings, func(f RuleFinding) bool { return f.RuleID == "ACTION-UNCERTAIN-EFFECT" })
 		} else if !request.SkipLocalFilesystemResolution &&
 			!request.ProtectedHomeHook &&
 			strings.HasPrefix(strings.TrimSpace(cmdText), "sudo ") &&

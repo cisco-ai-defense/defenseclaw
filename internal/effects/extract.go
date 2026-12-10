@@ -1194,7 +1194,7 @@ func (w *walker) enterStmt(st *Stmt) {
 		}
 	}
 	if w.narrowed != nil {
-		if !st.ControlCond && len(st.Cmds) == 1 && !st.Cmds[0].Pipeline && !st.Cmds[0].Async {
+		if len(st.Cmds) == 1 && !st.Cmds[0].Pipeline && !st.Cmds[0].Async {
 			w.narrowedLink = st.Link
 		}
 		w.setCWDState(*w.narrowed)

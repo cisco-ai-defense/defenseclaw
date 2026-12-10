@@ -478,6 +478,7 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 			mentionsAK := v2CallMentionsAuthorizedKeys(call, result)
 			if effectSetContains(shadow.Sets, effectrules.SetSSHAuthorizedKeys) &&
 				mentionsAK &&
+				!v2HasOnlyAuthorizedKeysReads(result) &&
 				!v2IsRemoteSSHAuthorizedKeysRead(call, result) {
 				if (mutatingEffectKind(shadow.Kind) || v2ResultHasMutatingOrCopySink(call, result)) &&
 					!strings.EqualFold(shadow.Program, "mkdir") &&
@@ -810,4 +811,32 @@ func v2HasUnmodeledAuthorizedKeysOperand(res effects.Result) bool {
 		}
 	}
 	return false
+}
+
+// v2HasOnlyAuthorizedKeysReads reports whether result explicitly reads
+// authorized_keys without any mutating or unmodeled effect targeting it.
+func v2HasOnlyAuthorizedKeysReads(res effects.Result) bool {
+	hasAKRead := false
+	for _, e := range res.Effects {
+		if e.Target.Type != effects.TargetPath {
+			continue
+		}
+		hitsAK := false
+		for _, raw := range []string{e.Target.Physical, e.Target.Path, e.Target.Lexical, e.Target.Spelling} {
+			lc := strings.ToLower(strings.ReplaceAll(raw, `\`, "/"))
+			if strings.HasSuffix(lc, "/.ssh/authorized_keys") || strings.HasSuffix(lc, "/.ssh/authorized_keys2") || lc == "authorized_keys" {
+				hitsAK = true
+				break
+			}
+		}
+		if !hitsAK {
+			continue
+		}
+		if e.Kind == effects.KindRead && e.RoleState == effects.RoleStateKnown {
+			hasAKRead = true
+		} else {
+			return false
+		}
+	}
+	return hasAKRead
 }
