@@ -422,9 +422,6 @@ func v2PerUserQuotedTeeAssignedKeyLink(cmd, cwd, home string) bool {
 }
 
 func v2ApplyProcLinkParity(request trustedActionRequest, res effects.Result, findings []RuleFinding) []RuleFinding {
-	if v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command") {
-		return findings
-	}
 	cannotResolveLocally := request.ProtectedHomeHook || request.SkipLocalFilesystemResolution
 	guest := cannotResolveLocally && request.sandboxGuest
 	home := request.Input.ActiveHome
@@ -514,5 +511,41 @@ func v2ApplyProcLinkParity(request trustedActionRequest, res effects.Result, fin
 			}
 		}
 	}
+	// If every mutating path target was an ordinary /proc/... path (e.g. /proc/1/root<home>/notes.txt
+	// or /proc/1/fd/1) and none proved protected or link-unproved, drop EACCES-induced false AK blocks.
+	if v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command") && v2AllMutatingTargetsOrdinaryProc(res) {
+		findings = v2DropUnresolvedAuthorizedKeysFindings(findings)
+	}
 	return findings
+}
+
+func v2AllMutatingTargetsOrdinaryProc(res effects.Result) bool {
+	saw := false
+	for _, e := range res.Effects {
+		switch e.Kind {
+		case effects.KindWrite, effects.KindAppend, effects.KindDelete, effects.KindPermissionChange:
+		default:
+			continue
+		}
+		if e.Target.Type != effects.TargetPath {
+			return false
+		}
+		target := e.Target.Path
+		if target == "" {
+			target = e.Target.Lexical
+		}
+		if target == "" {
+			target = e.Target.Spelling
+		}
+		if !strings.HasPrefix(target, "/proc/") {
+			return false
+		}
+		base := filepath.Base(target)
+		if slices.Contains(hookpaths.AuthorizedKeysFiles[:], base) ||
+			(filepath.Base(filepath.Dir(target)) == ".ssh" && slices.Contains(hookpaths.SSHControlFiles[:], base)) {
+			return false
+		}
+		saw = true
+	}
+	return saw
 }

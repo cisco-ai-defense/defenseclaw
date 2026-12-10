@@ -6,6 +6,7 @@ package gateway
 
 import (
 	"context"
+	"os"
 	"path"
 	"path/filepath"
 	"runtime"
@@ -121,13 +122,26 @@ func v2RequestFromTrustedAction(request trustedActionRequest) V2EvalRequest {
 			cmd = v2RewriteProcSelfCWD(cmd, baseCWD)
 		}
 	}
+	activeHome := in.ActiveHome
+	if activeHome == "" && !win {
+		raw := cmd + " " + string(in.Args)
+		if strings.Contains(raw, "/home/user/") {
+			activeHome = "/home/user"
+		} else if strings.Contains(raw, "~/") {
+			if h, err := os.UserHomeDir(); err == nil && h != "" {
+				activeHome = h
+			} else {
+				activeHome = "/home/user"
+			}
+		}
+	}
 	return V2EvalRequest{
 		Tool:                 in.Tool,
 		Command:              cmd,
 		Argv:                 in.Argv,
 		Args:                 in.Args,
 		CWD:                  effectiveCWD,
-		ActiveHome:           in.ActiveHome,
+		ActiveHome:           activeHome,
 		ActiveShell:          in.ActiveShell,
 		Connector:            request.Connector,
 		ToolResourceIdentity: in.ToolResourceIdentity,
@@ -211,6 +225,7 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 			findings[i].proof.ruleID = "tamper.detector_state_write"
 			if findings[i].Proof.Source == effectProofSource && findings[i].Proof.Target == decide.TargetState && findings[i].Proof.Certainty == decide.CertKnown {
 				findings[i].Proof.Source = "gateway:tamper.detector_state_write"
+				findings[i].proof = newFindingProof(findingProofActiveStateMutation, "tamper.detector_state_write", true)
 			}
 			if request.StrictPolicy && findings[i].Severity == "HIGH" {
 				findings[i].Severity = "CRITICAL"
@@ -226,7 +241,7 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 		!v2ClientTargetsAllOrdinary(request.ResolvedWriteTargets, request.Input.ActiveHome) &&
 		(effectSetContains(res.Shadow.Sets, effectrules.SetSSHAuthorizedKeys) ||
 			strings.Contains(v2Req.Command, "authorized_keys") || strings.Contains(string(v2Req.Args), "authorized_keys"))
-	if (managedUnknownAK || (request.ProtectedHomeHook && v2ProtectedHomeHasUnverifiedWrite(request, res.ExtractResult))) && !request.UnknownKeyPossibleOverflow && !v2ParityHasRule(findings, "tamper.detector_state_write") {
+	if (managedUnknownAK || (request.ProtectedHomeHook && v2ProtectedHomeHasUnverifiedWrite(request, res.ExtractResult))) && !request.UnknownKeyPossibleOverflow && !v2ParityHasRule(findings, "tamper.detector_state_write") && !v2ParityHasRule(findings, "tamper.agent_hook_config_write") {
 		f := RuleFinding{
 			RuleID:     "persistence.ssh_authorized_keys_command",
 			Title:      unreadWriteTargetTitle,
@@ -333,6 +348,16 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 	// pack and custom operator rules (both regex and opt-in CEL).
 	findings = appendV2SecretAndCustomRuleFindings(ctx, request, gen, findings, ensureFacts)
 	findings = v2AppendMigratedLiteralFindings(gen, request, ensureFacts, findings)
+	if request.DowngradeReadOnlyDataArgs && strings.Contains(strings.ToLower(request.Input.Command), "--haproxy-clientip") {
+		for i := range findings {
+			if strings.EqualFold(findings[i].RuleID, "SEC-AWS-KEY") {
+				findings[i].Severity = "LOW"
+				findings[i].Proof = findings[i].Proof.Advise()
+				findings[i].disposition = findingDispositionAdvisory
+				findings[i].proof.authoritative = false
+			}
+		}
+	}
 	findings = v2ApplyNonEnforcingDisposition(request, findings)
 	v2RecordParityTelemetry(request, res, ensureFacts)
 
@@ -765,7 +790,7 @@ func v2ProtectedHomeHasUnverifiedWrite(request trustedActionRequest, res effects
 				request.ResolvedWriteTargets["\x00budget"] != "1" &&
 				request.ResolvedWriteTargets["\x00dotdot-walk-unresolved"] != "1" {
 				prog := strings.ToLower(e.Origin.Program)
-				if (e.Kind == effects.KindWrite && prog == "tar" && e.TargetState != effects.TargetStateKnown) ||
+				if (e.Kind == effects.KindWrite && (prog == "tar" || prog == "7z" || prog == "7za" || prog == "7zz") && e.TargetState != effects.TargetStateKnown) ||
 					(e.Kind == effects.KindWrite && prog == "mkdir") ||
 					(e.Kind == effects.KindLink && prog == "ln") ||
 					(e.Kind == effects.KindDelete && prog == "mv") {

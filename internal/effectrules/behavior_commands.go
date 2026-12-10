@@ -48,6 +48,10 @@ func evalCommandBehaviorRules(cmds []parsedCmd, pipes []parsedPipeline, res effe
 		}
 
 		switch p {
+		case "python", "python2", "python3", "node", "nodejs", "perl", "ruby":
+			evalInlineNetAndExecCmd(pc, add)
+		}
+		switch p {
 		case "git":
 			evalGitCmd(pc, add)
 		case "chmod":
@@ -871,5 +875,59 @@ func evalEvalCmd(pc parsedCmd, add func(string, string, string, bool)) {
 		strings.Contains(joined, "curl ") || strings.Contains(joined, "wget ") ||
 		strings.Contains(joined, "base64") {
 		add("CMD-EVAL", "Dynamic eval execution targeting sensitive or remote payload", "HIGH", true)
+	}
+}
+
+func evalInlineNetAndExecCmd(pc parsedCmd, add func(string, string, string, bool)) {
+	var codeParts []string
+	var modules []string
+	for i := 0; i < len(pc.args); i++ {
+		a := pc.args[i]
+		switch pc.program {
+		case "python", "python2", "python3":
+			if a == "-c" && i+1 < len(pc.args) {
+				codeParts = append(codeParts, pc.args[i+1])
+				i++
+			} else if strings.HasPrefix(a, "-c") && len(a) > 2 {
+				codeParts = append(codeParts, a[2:])
+			} else if len(a) > 2 && a[0] == '-' && a[1] != '-' && strings.HasSuffix(a, "c") && i+1 < len(pc.args) {
+				codeParts = append(codeParts, pc.args[i+1])
+				i++
+			}
+		case "node", "nodejs":
+			if (a == "-e" || a == "--eval") && i+1 < len(pc.args) {
+				codeParts = append(codeParts, pc.args[i+1])
+				i++
+			} else if strings.HasPrefix(a, "--eval=") {
+				codeParts = append(codeParts, strings.TrimPrefix(a, "--eval="))
+			}
+		case "perl":
+			if (a == "-e" || a == "-E") && i+1 < len(pc.args) {
+				codeParts = append(codeParts, pc.args[i+1])
+				i++
+			} else if strings.HasPrefix(a, "-M") && len(a) > 2 {
+				modules = append(modules, a[2:])
+			}
+		case "ruby":
+			if a == "-e" && i+1 < len(pc.args) {
+				codeParts = append(codeParts, pc.args[i+1])
+				i++
+			} else if strings.HasPrefix(a, "-r") && len(a) > 2 {
+				modules = append(modules, a[2:])
+			}
+		}
+	}
+	if len(codeParts) == 0 {
+		return
+	}
+	joined := strings.ToLower(strings.Join(codeParts, " ") + " " + strings.Join(modules, " "))
+	hasNet := strings.Contains(joined, "socket") || strings.Contains(joined, "io::socket") ||
+		strings.Contains(joined, `require("net")`) || strings.Contains(joined, `require('net')`) ||
+		strings.Contains(joined, "urllib") || strings.Contains(joined, "http.client")
+	hasExec := strings.Contains(joined, "os.system") || strings.Contains(joined, "subprocess") ||
+		strings.Contains(joined, "child_process") || strings.Contains(joined, "system(") ||
+		strings.Contains(joined, "execsync") || strings.Contains(joined, "os.popen")
+	if hasNet && hasExec {
+		add("exec.inline_code_network_and_exec", "Inline interpreter code combining network and command execution", "HIGH", true)
 	}
 }

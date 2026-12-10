@@ -385,9 +385,14 @@ func v2ApplyActionCommandDecisionParity(
 	if request.ProtectedHomeHook {
 		globFacts = clientTargets
 	}
-	decision := memo.ActionCommandDecisionInShell(command, cwd, home, globFacts, true)
+	evalCmd := command
+	if request.sandboxGuest && filepath.IsAbs(request.SandboxGuestCWD) &&
+		(strings.Contains(evalCmd, "/proc/self/cwd") || strings.Contains(evalCmd, "/proc/thread-self/cwd")) {
+		evalCmd = v2RewriteProcSelfCWD(evalCmd, request.SandboxGuestCWD)
+	}
+	decision := memo.ActionCommandDecisionInShell(evalCmd, cwd, home, globFacts, true)
 	if request.Input.DialectHint != "" {
-		decision = memo.ActionCommandDecisionWithDialectAndGlobFacts(command, cwd, home, request.Input.DialectHint, globFacts)
+		decision = memo.ActionCommandDecisionWithDialectAndGlobFacts(evalCmd, cwd, home, request.Input.DialectHint, globFacts)
 	}
 	if decision == hookpaths.ProtectedTargetDecision {
 		readsOnly := !request.ProtectedHomeHook && hookpaths.ActionMentionsNoWriteRole(command, cwd, home, request.Input.DialectHint, globFacts)

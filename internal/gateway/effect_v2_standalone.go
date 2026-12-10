@@ -359,7 +359,8 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 		}
 		if findings[i].Proof.Kind == decide.KindRead &&
 			findings[i].Proof.Target == decide.TargetCredential &&
-			findings[i].Proof.Flow == decide.FlowNone {
+			findings[i].Proof.Flow == decide.FlowNone &&
+			!v2IsPrivateLocalCredentialReadOrCopy(result) {
 			findings[i].Proof.Source = ""
 		}
 		if findings[i].Proof.Target == decide.TargetCredential &&
@@ -444,7 +445,7 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 			// COVER112 argkey) still names authorized_keys and blocks in all tiers,
 			// provided the command actually targets authorized_keys (not just mkdir on ~/.ssh).
 			if effectSetContains(shadow.Sets, effectrules.SetSSHAuthorizedKeys) &&
-				(mutatingEffectKind(shadow.Kind) || v2ResultHasMutatingOrCopySink(result)) &&
+				(mutatingEffectKind(shadow.Kind) || v2ResultHasLocalMutatingPathEffect(result)) &&
 				!strings.EqualFold(shadow.Program, "mkdir") &&
 				!effectSetContains(shadow.Reach, effectrules.ReachGlob) {
 				f.RuleID = "persistence.ssh_authorized_keys_command"
@@ -483,7 +484,7 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 			Severity:   bf.Severity,
 			Confidence: bf.Confidence,
 		}
-		if bf.RecordOnly {
+		if bf.RecordOnly || bf.RuleID == "persistence.malicious_download_execute_payload" {
 			rf.Proof = rf.Proof.Record()
 		} else {
 			if bf.AlwaysAdvisory || (bf.Advisory && (!strict || ((bf.RuleID == "CMD-SUDO" || bf.RuleID == "PATH-ENV-FILE") && bf.Severity == "MEDIUM") || bf.RuleID == "PATH-AWS-CREDS" || bf.RuleID == "PATH-KUBE" || bf.RuleID == "PATH-DOCKER")) {
@@ -665,4 +666,24 @@ func v2HasDuplicateOrAliasArgConflict(tool string, raw json.RawMessage) bool {
 		seenAlias[grp] = normVal
 	}
 	return false
+}
+
+func v2IsPrivateLocalCredentialReadOrCopy(res effects.Result) bool {
+	if res.Surface != effects.SurfaceShell {
+		return false
+	}
+	sawPrivate := false
+	for _, e := range res.Effects {
+		if e.Kind != effects.KindRead || e.Target.Type != effects.TargetPath {
+			continue
+		}
+		if e.Shown {
+			return false
+		}
+		switch strings.ToLower(e.Origin.Program) {
+		case "cp", "install", "mv", "python", "python3", "python2", "node", "ruby", "perl":
+			sawPrivate = true
+		}
+	}
+	return sawPrivate
 }

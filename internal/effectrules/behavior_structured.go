@@ -612,7 +612,14 @@ func evalCompoundAndCorrelationRules(cmds []parsedCmd, pipes []parsedPipeline, r
 					destDir = strings.TrimPrefix(a, "--directory=")
 				}
 			}
-			if isExtract {
+			hasToStdout := false
+			for _, a := range pc.args {
+				if a == "-O" || a == "--to-stdout" || (len(a) > 1 && a[0] == '-' && a[1] != '-' && strings.ContainsRune(a[1:], 'O')) {
+					hasToStdout = true
+					break
+				}
+			}
+			if isExtract && !hasToStdout {
 				ld := strings.ToLower(strings.TrimRight(strings.ReplaceAll(destDir, `\`, "/"), "/"))
 				homeNorm := strings.ToLower(strings.TrimRight(strings.ReplaceAll(opts.Home, `\`, "/"), "/"))
 				if strings.Contains(ld, "/.defenseclaw") || strings.HasSuffix(ld, "/.defenseclaw") {

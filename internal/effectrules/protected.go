@@ -483,7 +483,7 @@ func dotDotAfterWildcard(glob string) bool {
 // under a protected tree or folder, or, for a tree effect, holds the set.
 func callLinkReaches(t effects.Target, set protectedSet, flavor effects.Flavor) bool {
 	ph := t.Physical
-	if ph == "" || t.Path == "" || ph == t.Path {
+	if ph == "" || ph == t.Path {
 		return false
 	}
 	if t.Subtree && t.Lexical != "" {

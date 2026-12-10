@@ -197,6 +197,9 @@ func v2ApplySimpleCommandFailureParity(
 		child := request
 		child.Input.Command = simple.Text
 		child.Input.CWD = simple.CWD
+		if simple.CWD != "" {
+			child.evidenceCWD = simple.CWD
+		}
 		if simple.AbsoluteOnly {
 			child.Input.CWD = request.Input.CWD
 		}
@@ -232,17 +235,38 @@ func v2ApplySimpleCommandFailureParity(
 				return f.RuleID == "integrity.history_tamper"
 			})
 		}
-		if simple.UnresolvedBoundVariable {
+		hasChildAK := slices.ContainsFunc(childFindings, func(f RuleFinding) bool {
+			return f.RuleID == "persistence.ssh_authorized_keys_command"
+		})
+		if hasChildAK && wholeCommandKnown {
 			if !checkedWholeWrite {
 				checkedWholeWrite = true
 				var globFacts map[string]string
+				checkCWD := request.Input.CWD
 				if request.ProtectedHomeHook {
 					globFacts = request.ResolvedWriteTargets
+					if !filepath.IsAbs(checkCWD) && filepath.IsAbs(request.evidenceCWD) {
+						checkCWD = request.evidenceCWD
+					}
+					if !filepath.IsAbs(checkCWD) && request.ResolvedWriteTargets != nil {
+						checkCWD = request.ResolvedWriteTargets[hookpaths.CWDKey]
+					}
 				}
-				wholeWriteSafe = wholeCommandKnown && request.targetMemo != nil &&
-					request.targetMemo.ActionCommandDecisionWithDialectAndGlobFacts(wholeCommand,
-						request.Input.CWD, request.Input.ActiveHome, request.Input.DialectHint, globFacts) == ""
-				if !wholeWriteSafe && wholeCommandKnown && !request.ProtectedHomeHook &&
+				memo := request.targetMemo
+				if memo == nil {
+					memo = hookpaths.NewTargetMemo()
+				}
+				clientOK := !request.ProtectedHomeHook ||
+					(request.ResolvedWriteTargets != nil &&
+						request.ResolvedWriteTargets[hookpaths.CWDKey] != "" &&
+						request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] != hookpaths.ProtectedTargetDecision &&
+						request.ResolvedWriteTargets[hookpaths.BudgetKey] != "1" &&
+						request.ResolvedWriteTargets[hookpaths.DotDotWalkUnresolvedKey] != "1")
+				if clientOK {
+					wholeWriteSafe = memo.ActionCommandDecisionWithDialectAndGlobFacts(wholeCommand,
+						checkCWD, request.Input.ActiveHome, request.Input.DialectHint, globFacts) == ""
+				}
+				if !wholeWriteSafe && !request.ProtectedHomeHook &&
 					(request.Connector == "claudecode" || request.Connector == "codex") &&
 					facts.Parse.Dialect == actionfacts.DialectPOSIX {
 					wholeWriteSafe = hookpaths.ProvedOrdinaryVariableTargets(wholeCommand, request.Input.CWD, request.Input.ActiveHome)
@@ -252,22 +276,18 @@ func v2ApplySimpleCommandFailureParity(
 				childFindings = slices.DeleteFunc(childFindings, func(f RuleFinding) bool {
 					return f.RuleID == "persistence.ssh_authorized_keys_command"
 				})
-			}
-		}
-		if !simple.UnresolvedBoundVariable && wholeCommandKnown && !request.ProtectedHomeHook &&
-			(request.Connector == "claudecode" || request.Connector == "codex") &&
-			facts.Parse.Dialect == actionfacts.DialectPOSIX &&
-			slices.ContainsFunc(childFindings, func(f RuleFinding) bool {
-				return f.RuleID == "persistence.ssh_authorized_keys_command"
-			}) {
-			if !checkedLocalOrdinary {
-				checkedLocalOrdinary = true
-				localOrdinary = hookpaths.ProvedOrdinaryVariableTargets(wholeCommand, request.Input.CWD, request.Input.ActiveHome)
-			}
-			if localOrdinary {
-				childFindings = slices.DeleteFunc(childFindings, func(f RuleFinding) bool {
-					return f.RuleID == "persistence.ssh_authorized_keys_command"
-				})
+			} else if !request.ProtectedHomeHook &&
+				(request.Connector == "claudecode" || request.Connector == "codex") &&
+				facts.Parse.Dialect == actionfacts.DialectPOSIX {
+				if !checkedLocalOrdinary {
+					checkedLocalOrdinary = true
+					localOrdinary = hookpaths.ProvedOrdinaryVariableTargets(wholeCommand, request.Input.CWD, request.Input.ActiveHome)
+				}
+				if localOrdinary {
+					childFindings = slices.DeleteFunc(childFindings, func(f RuleFinding) bool {
+						return f.RuleID == "persistence.ssh_authorized_keys_command"
+					})
+				}
 			}
 		}
 		findings = withSimpleCommandFindings(findings, childFindings)
