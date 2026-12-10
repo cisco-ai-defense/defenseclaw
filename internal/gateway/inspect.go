@@ -225,15 +225,7 @@ func (a *APIServer) inspectManagedAIDOnly(toolName, content string) *ToolInspect
 		// AID unavailable: check fail mode
 		// Only fail closed if there's actual content to inspect (not empty string).
 		if a.aidOnly() && a.scannerCfg.Guardrail.AIDFailClosed() && content != "" {
-			// Determine reason: unwired vs unavailable
-			reason := aidFailOpenUnavailable
-			if a.ciscoInspector == nil || a.scannerCfg == nil || !a.scannerCfg.CiscoAIDefense.HookSurfaceEnabled() {
-				reason = aidFailOpenUnwired
-			}
-			direction := "tool_call"
-			if toolName == "message" {
-				direction = "prompt"
-			}
+			reason, direction := a.aidUnavailableReasonDirection(toolName)
 			recordAIDFailClosed(context.Background(), reason, direction)
 			v := aidFailClosedVerdict()
 			return &ToolInspectVerdict{
@@ -245,20 +237,28 @@ func (a *APIServer) inspectManagedAIDOnly(toolName, content string) *ToolInspect
 		}
 		// aid_only fail-open: emit diagnostic (managed_enterprise already emits via proxy lane)
 		if a.aidOnly() {
-			reason := aidFailOpenUnavailable
-			if a.ciscoInspector == nil || a.scannerCfg == nil || !a.scannerCfg.CiscoAIDefense.HookSurfaceEnabled() {
-				reason = aidFailOpenUnwired
-			}
-			direction := "tool_call"
-			if toolName == "message" {
-				direction = "prompt"
-			}
+			reason, direction := a.aidUnavailableReasonDirection(toolName)
 			recordManagedAIDFailOpen(context.Background(), reason, direction)
 		}
 		// managed_enterprise or aid_only fail-open, or no content to inspect
 		return &ToolInspectVerdict{Action: "allow", Severity: "NONE", Findings: []string{}}
 	}
 	return mergeWithAIDVerdict(nil, aid)
+}
+
+// aidUnavailableReasonDirection derives the diagnostic reason and
+// direction for an AID-unavailable hook verdict. Only called on the
+// aid_only branches, where aidOnly() already guarantees scannerCfg != nil.
+func (a *APIServer) aidUnavailableReasonDirection(toolName string) (reason, direction string) {
+	reason = aidFailOpenUnavailable
+	if a.ciscoInspector == nil || !a.scannerCfg.CiscoAIDefense.HookSurfaceEnabled() {
+		reason = aidFailOpenUnwired
+	}
+	direction = "tool_call"
+	if toolName == "message" {
+		direction = "prompt"
+	}
+	return reason, direction
 }
 
 func (a *APIServer) hookAIDInspect(toolName string, content string) *ScanVerdict {
@@ -838,8 +838,9 @@ func (a *APIServer) runHookJudge(ctx context.Context, strategyDirection, judgeDi
 	if a == nil || a.hookJudge == nil || a.scannerCfg == nil || content == "" {
 		return nil
 	}
-	// managed_enterprise / aid_only: local detectors (including LLM judge) are disabled.
-	if a.localDetectorsOff() {
+	// aid_only: local detectors (including LLM judge) are disabled.
+	// managed_enterprise behaviour unchanged: judge still runs (inspect_hooks.go:302 path).
+	if a.aidOnly() {
 		return nil
 	}
 	jcfg := &a.scannerCfg.Guardrail.Judge

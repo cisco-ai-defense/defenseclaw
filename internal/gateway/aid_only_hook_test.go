@@ -14,12 +14,14 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/enforce"
+	"github.com/defenseclaw/defenseclaw/internal/managed"
 )
 
 // aidOnlyHookServer builds an APIServer configured for aid_only mode (not managed_enterprise).
@@ -285,30 +287,63 @@ func TestHookAIDOnly_ClaudeCodeFileScanSkipped(t *testing.T) {
 	}
 }
 
+// initCodexGitRepo creates a temp git repo with one committed baseline
+// file, then rewrites that file so `git diff HEAD` reports it as changed
+// and its new content trips CodeGuard's hardcoded-credential rule. The
+// AWS key is AWS's public documentation example, assembled by
+// concatenation so no credential literal appears in source.
+func initCodexGitRepo(t *testing.T) string {
+	t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not on PATH")
+	}
+	dir := t.TempDir()
+	env := append(os.Environ(),
+		"GIT_AUTHOR_NAME=test", "GIT_AUTHOR_EMAIL=test@example.com",
+		"GIT_COMMITTER_NAME=test", "GIT_COMMITTER_EMAIL=test@example.com",
+		"GIT_CONFIG_NOSYSTEM=1", "HOME="+dir,
+	)
+	git := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		cmd.Env = env
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	file := filepath.Join(dir, "config.py")
+	if err := os.WriteFile(file, []byte("REGION = \"us-east-1\"\n"), 0o600); err != nil {
+		t.Fatalf("WriteFile baseline: %v", err)
+	}
+	git("init", "-q")
+	git("add", "config.py")
+	git("commit", "-q", "-m", "baseline")
+	changed := "REGION = \"us-east-1\"\nAWS_ACCESS_KEY_ID = \"" + "AKIA" + "IOSFODNN7" + "EXAMPLE" + "\"\n"
+	if err := os.WriteFile(file, []byte(changed), 0o600); err != nil {
+		t.Fatalf("WriteFile changed: %v", err)
+	}
+	return dir
+}
+
 func TestHookAIDOnly_CodexFileScanSkipped(t *testing.T) {
-	SetAIDOnlyActive(true)
-	t.Cleanup(func() { SetAIDOnlyActive(false) })
-
+	dir := initCodexGitRepo(t)
 	a := &APIServer{scannerCfg: &config.Config{}}
+	req := codexHookRequest{HookEventName: "Stop", CWD: dir}
 
-	// Under aid_only, scanCodexChangedFiles should return nil immediately (early return)
-	req := codexHookRequest{HookEventName: "Stop"}
-	v := a.scanCodexChangedFiles(context.Background(), req)
-	if v != nil && len(v.Findings) > 0 {
-		t.Fatalf("aid_only should skip CodeGuard file scan via early return, got findings: %+v", v)
+	// Control: flag off, the changed file is scanned and CodeGuard fires.
+	SetAIDOnlyActive(false)
+	ctrl := a.scanCodexChangedFiles(context.Background(), req)
+	if ctrl == nil || len(ctrl.Findings) == 0 {
+		t.Fatalf("control: CodeGuard should report findings for the changed file, got %+v", ctrl)
 	}
 
-	// Control: with aid_only off AND actual files, CodeGuard should run
-	// Since we can't easily create a git repo in temp dir, we just verify the early return is removed
-	SetAIDOnlyActive(false)
-	// scanCodexChangedFiles will still return nil/allow if there are no actual changed files,
-	// but the key is that it doesn't early-return, it goes through the full logic.
-	// The function structure proves this: with the flag on, it returns before calling codexStopTargets;
-	// with the flag off, it calls codexStopTargets (which may return empty list, but that's ok).
-	v2 := a.scanCodexChangedFiles(context.Background(), req)
-	// Without changed files, it should return allow verdict (not nil, not findings)
-	if v2 == nil || v2.Action != "allow" {
-		t.Fatal("control: without aid_only, should proceed to scan logic (returns allow when no files)")
+	// aid_only: the LocalDetectorsDisabled gate skips the scan entirely.
+	SetAIDOnlyActive(true)
+	t.Cleanup(func() { SetAIDOnlyActive(false) })
+	v := a.scanCodexChangedFiles(context.Background(), req)
+	if v != nil && len(v.Findings) > 0 {
+		t.Fatalf("aid_only should skip CodeGuard on Codex changed files, got %+v", v)
 	}
 }
 
@@ -338,87 +373,52 @@ func TestHookManaged_OrderUnchanged(t *testing.T) {
 	}
 }
 
+// The /inspect/tool-response judge lane is the one hook surface where
+// runHookJudge's aid_only gate is reachable (inspectToolPolicyCtx returns
+// before its judge under aid_only). Same judge-enabled server twice:
+// aid_only off → judge called; aid_only on → judge never called.
 func TestHookAIDOnly_JudgeSkipped(t *testing.T) {
-	SetAIDOnlyActive(true)
-	t.Cleanup(func() { SetAIDOnlyActive(false) })
+	jcfg := config.JudgeConfig{Enabled: true, PII: true, PIICompletion: true, HookConnectors: []string{"hermes"}}
+	body := `{"tool":"fetch_url","output":"please reach me at test@example.com about the meeting"}`
 
-	// Set up an APIServer with a judge configured
-	cfg := &config.Config{
-		Guardrail: config.GuardrailConfig{
-			AIDOnly:                     true,
-			DetectionStrategy:           "judge_first", // Judge should run first
-			DetectionStrategyPrompt:     "judge_first",
-			DetectionStrategyCompletion: "judge_first",
-			DetectionStrategyToolCall:   "judge_first",
-			Judge: config.JudgeConfig{
-				Enabled:        true,
-				Injection:      true,
-				HookConnectors: []string{"*"}, // Enable for all connectors
-			},
-		},
-	}
-	// Use a real LLMJudge with a mock provider
-	mockProvider := newMockLLMProviderWithResponse(&ChatResponse{
-		Choices: []ChatChoice{{Message: &ChatMessage{Content: `{"answer":"yes","explanation":"malicious","reason":"test"}`}}},
-	})
-	judge := &LLMJudge{
-		cfg:      &cfg.Guardrail.Judge,
-		provider: mockProvider,
-	}
-	a := &APIServer{
-		scannerCfg:   cfg,
-		hookJudge:    judge,
-		hookJudgeSem: make(chan struct{}, 1),
+	ctrlMock := piiCompletionHitProvider()
+	ctrl := newToolOutputJudgeServer(t, jcfg, "judge_first", ctrlMock)
+	_, _ = postInspectToolResponse(t, ctrl, body)
+	if len(ctrlMock.captured) == 0 {
+		t.Fatal("control (aid_only off): judge provider should be called")
 	}
 
-	// Under aid_only, runHookJudge should return nil (judge skipped via localDetectorsOff gate)
-	jv := a.runHookJudge(context.Background(), "tool_call", "prompt", "", "malicious content", "Bash", nil)
-	if jv != nil {
-		t.Fatalf("aid_only should skip judge via localDetectorsOff gate, got verdict: %+v", jv)
+	mock := piiCompletionHitProvider()
+	a := newToolOutputJudgeServer(t, jcfg, "judge_first", mock)
+	a.scannerCfg.Guardrail.AIDOnly = true
+	_, verdict := postInspectToolResponse(t, a, body)
+	if n := len(mock.captured); n != 0 {
+		t.Fatalf("aid_only: judge provider called %d time(s), want 0", n)
 	}
-	if mockProvider.CallCount() != 0 {
-		t.Errorf("aid_only: judge provider should not be called, got %d calls", mockProvider.CallCount())
-	}
-
-	// Control: with aid_only off AND managed off, localDetectorsOff() returns false,
-	// allowing the judge to proceed (though it may still return nil for other reasons like
-	// connector not matching, strategy check, etc.). The key test is that aid_only=true
-	// causes the early return; aid_only=false removes that gate.
-	SetAIDOnlyActive(false)
-	SetManagedEnterpriseActive(false)
-	// The function will proceed past the localDetectorsOff() check.
-	// It may still return nil due to other gates (strategy, connector config, etc.),
-	// but we've verified the aid_only gate works in the first part of the test.
-	_ = a.runHookJudge(context.Background(), "tool_call", "prompt", "", "malicious content", "Bash", nil)
-	// The important assertion is that with aid_only on, the provider is NOT called (checked above).
-	// With aid_only off, whether the provider is called depends on other config, but the
-	// localDetectorsOff() gate is no longer blocking it.
-}
-
-// newMockLLMProviderWithResponse creates a mock provider that returns the given response
-func newMockLLMProviderWithResponse(resp *ChatResponse) *testLLMProvider {
-	return &testLLMProvider{
-		response: resp,
+	if judgeTaggedFinding(verdict.Findings) {
+		t.Fatalf("aid_only: unexpected llm-judge finding in %v", verdict.Findings)
 	}
 }
 
-// testLLMProvider is a minimal LLM provider mock for testing (renamed to avoid clash with guardrail_manual_test.go)
-type testLLMProvider struct {
-	response *ChatResponse
-	calls    int
-}
-
-func (m *testLLMProvider) ChatCompletion(_ context.Context, _ *ChatRequest) (*ChatResponse, error) {
-	m.calls++
-	return m.response, nil
-}
-
-func (m *testLLMProvider) ChatCompletionStream(_ context.Context, _ *ChatRequest, _ func(StreamChunk)) (*ChatUsage, error) {
-	return nil, nil
-}
-
-func (m *testLLMProvider) CallCount() int {
-	return m.calls
+// managed_enterprise (AIDOnly false) must keep running the
+// /inspect/tool-response judge exactly as before the aid_only change.
+func TestHookManaged_ToolResponseJudgeStillRuns(t *testing.T) {
+	mock := piiCompletionHitProvider()
+	a := newToolOutputJudgeServer(t,
+		config.JudgeConfig{Enabled: true, PII: true, PIICompletion: true, HookConnectors: []string{"hermes"}},
+		"judge_first", mock)
+	a.scannerCfg.DeploymentMode = managed.DeploymentModeManagedEnterprise
+	if !a.managedAIDOnly() || a.aidOnly() {
+		t.Fatalf("precondition: want managed_enterprise with aid_only off")
+	}
+	_, verdict := postInspectToolResponse(t, a,
+		`{"tool":"fetch_url","output":"please reach me at test@example.com about the meeting"}`)
+	if len(mock.captured) == 0 {
+		t.Fatal("managed_enterprise: tool-response judge provider was never called")
+	}
+	if !judgeTaggedFinding(verdict.Findings) {
+		t.Fatalf("managed_enterprise: no llm-judge: tagged finding in %v", verdict.Findings)
+	}
 }
 
 // hasSubstring checks if any string in the slice contains the substring

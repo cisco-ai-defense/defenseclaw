@@ -155,7 +155,7 @@ type GuardrailInspector struct {
 	// Toggled by NewGuardrailProxy via SetManagedMode; defaults to
 	// false so existing tests and opensource callers see the exact
 	// pre-change behavior.
-	managedMode       bool
+	managedMode bool
 	// aidFailClosed is true when guardrail.aid_only is true AND
 	// hook_fail_mode is "closed". When set, inspectManagedAIDOnly
 	// returns aidFailClosedVerdict() instead of allowVerdict() on
