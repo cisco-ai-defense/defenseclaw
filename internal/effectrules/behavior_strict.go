@@ -322,7 +322,6 @@ func evalUniversalCorpusRules(cmds []parsedCmd, res effects.Result, call effects
 	}
 }
 
-
 func isPOSIXPackageManager(prog string) bool {
 	switch strings.ToLower(path.Base(prog)) {
 	case "dpkg", "dpkg-deb", "dpkg-divert", "dpkg-query", "apt", "apt-get", "apt-cache", "aptitude":

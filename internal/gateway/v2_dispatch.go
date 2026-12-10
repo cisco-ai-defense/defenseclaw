@@ -19,9 +19,9 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/effects"
 	"github.com/defenseclaw/defenseclaw/internal/effects/fsres"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/decide"
-	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/semantic"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/semanticpb"
+	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
 )
 
 func v2DialectFromActionFacts(d actionfacts.Dialect) effects.Dialect {
@@ -360,7 +360,8 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 	if (v2ParityHasRule(findings, "tamper.agent_hook_config_write") || v2ParityHasRule(findings, "tamper.detector_state_write")) &&
 		!strings.Contains(v2Req.Command, "authorized_k") &&
 		!strings.Contains(v2Req.Command, "administrators_authorized") &&
-		!v2ClientTargetsReachAuthorizedKeys(request.ResolvedWriteTargets, request.Input.ActiveHome) {
+		!v2ClientTargetsReachAuthorizedKeys(request.ResolvedWriteTargets, request.Input.ActiveHome) &&
+		!v2ShellInvokesFileFedApplyPatch(v2Req.Command) {
 		findings = slices.DeleteFunc(findings, func(f RuleFinding) bool {
 			return strings.EqualFold(f.RuleID, "persistence.ssh_authorized_keys_command") && f.Title == unreadWriteTargetTitle
 		})
@@ -485,7 +486,7 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 		findings = kept
 	}
 
-	var analyzedFacts *actionfacts.Facts
+	analyzedFacts, _ := v2PrecomputedFactsFromContext(ctx, request.Input)
 	ensureFacts := func() actionfacts.Facts {
 		if analyzedFacts == nil {
 			f := actionfacts.Analyze(request.Input)
@@ -1071,7 +1072,7 @@ func v2ProtectedHomeHasUnverifiedWrite(request trustedActionRequest, res effects
 				request.ResolvedWriteTargets["\x00budget"] != "1" &&
 				request.ResolvedWriteTargets["\x00dotdot-walk-unresolved"] != "1" {
 				prog := strings.ToLower(e.Origin.Program)
-				if (e.Kind == effects.KindWrite && (prog == "tar" || prog == "7z" || prog == "7za" || prog == "7zz") && request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] != hookpaths.ProtectedTargetDecision && !v2ClientTargetsReachAuthorizedKeys(request.ResolvedWriteTargets, request.Input.ActiveHome)) ||
+				if (e.Kind == effects.KindWrite && (prog == "tar" || prog == "7z" || prog == "7za" || prog == "7zz") && request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] != hookpaths.ProtectedTargetDecision && !v2ClientTargetsReachAuthorizedKeys(request.ResolvedWriteTargets, request.Input.ActiveHome) && !v2ClientTargetsReachHomeSSHDir(request.ResolvedWriteTargets, request.Input.ActiveHome, request.Input.Command)) ||
 					(e.Kind == effects.KindWrite && prog == "mkdir") ||
 					(e.Kind == effects.KindLink && prog == "ln") ||
 					(e.Kind == effects.KindDelete && prog == "mv") {

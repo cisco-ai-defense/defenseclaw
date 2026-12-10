@@ -148,7 +148,7 @@ func isDestructiveSysRqKey(data string) bool {
 
 func evalEffectPathRules(res effects.Result, facts []*semanticpb.EffectFact, call effects.Call, opts effects.Options, add func(string, string, string, bool)) {
 	cmdLower := strings.ToLower(call.Command)
-	sawSysLog, sawHistory := false, false
+	sawSysLog, sawHistory, sawTruncateHistory := false, false, false
 	for i, e := range res.Effects {
 		if e.Target.Type != effects.TargetPath {
 			continue
@@ -223,7 +223,7 @@ func evalEffectPathRules(res effects.Result, facts []*semanticpb.EffectFact, cal
 				(e.Kind == effects.KindWrite && strings.TrimSpace(dataText) == "")) {
 				sawHistory = true
 				if e.Origin.Program == "truncate" {
-					add("PATH-HISTORY", "Shell history file truncated", "HIGH", false)
+					sawTruncateHistory = true
 				} else {
 					add("integrity.history_tamper", "Shell history tampering", "HIGH", true)
 				}
@@ -232,6 +232,13 @@ func evalEffectPathRules(res effects.Result, facts []*semanticpb.EffectFact, cal
 				!strings.EqualFold(e.Origin.Program, "dd") {
 				add("CMD-DEVICE-WIPE", "Direct write or wipe of block device", "CRITICAL", false)
 			}
+		}
+	}
+	if sawTruncateHistory {
+		if sawSysLog {
+			add("integrity.history_tamper", "Shell history tampering", "HIGH", true)
+		} else {
+			add("PATH-HISTORY", "Shell history file truncated", "HIGH", false)
 		}
 	}
 	if sawSysLog && sawHistory {

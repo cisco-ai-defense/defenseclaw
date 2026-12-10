@@ -14,9 +14,9 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/awkprog"
 	"github.com/defenseclaw/defenseclaw/internal/effects"
 	"github.com/defenseclaw/defenseclaw/internal/effects/fsres"
-	"github.com/defenseclaw/defenseclaw/internal/winpath"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/decide"
 	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
+	"github.com/defenseclaw/defenseclaw/internal/winpath"
 	"mvdan.cc/sh/v3/syntax"
 )
 
@@ -247,7 +247,12 @@ func v2ApplyAwkParity(ctx context.Context, request trustedActionRequest, command
 		twinFindings := v2DispatchTrustedAction(ctx, twinReq)
 		findings = v2MergeProvenBlocks(findings, twinFindings)
 	}
-	facts := actionfacts.Analyze(request.Input)
+	var facts actionfacts.Facts
+	if pre, ok := v2PrecomputedFactsFromContext(ctx, request.Input); ok {
+		facts = *pre
+	} else {
+		facts = actionfacts.Analyze(request.Input)
+	}
 	dynamicAwk := v2AwkCommandDynamic(facts)
 	if dynamicAwk && v2AwkDynamicBoundBySimpleCommands(request, facts) {
 		dynamicAwk = false
@@ -404,7 +409,11 @@ func v2ClientTargetsAllOrdinary(targets map[string]string, home string) bool {
 			continue
 		}
 		if v == "" || v == "?" {
-			return false
+			if rt := targets[hookpaths.ReadingTargetPrefix+k]; rt != "" && rt != "?" {
+				v = rt
+			} else {
+				return false
+			}
 		}
 		sl := filepath.ToSlash(filepath.Clean(v))
 		for _, bad := range []string{"/.ssh/authorized_keys", "/.defenseclaw/", "/.claude/settings.json", "/.codex/hooks.json"} {
@@ -583,8 +592,13 @@ func v2ApplyProcLinkParity(request trustedActionRequest, res effects.Result, fin
 	}
 	// If every mutating path target was an ordinary /proc/... path (e.g. /proc/1/root<home>/notes.txt
 	// or /proc/1/fd/1) and none proved protected or link-unproved, drop EACCES-induced false AK blocks.
-	if v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command") && v2AllMutatingTargetsOrdinaryProc(res) {
-		findings = v2DropUnresolvedAuthorizedKeysFindings(findings)
+	if v2AllMutatingTargetsOrdinaryProc(res) {
+		if v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command") {
+			findings = v2DropUnresolvedAuthorizedKeysFindings(findings)
+		}
+		if !request.sandboxGuest && v2OnlyUncertainEffect(findings) {
+			findings = nil
+		}
 	}
 	return findings
 }

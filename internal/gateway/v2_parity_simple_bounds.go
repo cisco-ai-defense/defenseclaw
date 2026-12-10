@@ -111,6 +111,7 @@ func v2ApplySimpleCommandFailureParity(
 	parent context.Context,
 	request trustedActionRequest,
 	facts actionfacts.Facts,
+	simples []actionfacts.SimpleCommand,
 	findings []RuleFinding,
 ) []RuleFinding {
 	findings = withUnresolvedFolderTier(findings, request, facts, false)
@@ -124,10 +125,10 @@ func v2ApplySimpleCommandFailureParity(
 	if (len(findings) == 0 || v2OnlyUncertainEffect(findings)) && wholeCommandKnown && v2IsOpaqueWrapperPathBashCall(wholeCommand) {
 		return nil
 	}
-	simples := actionfacts.SimpleCommands(request.Input, facts)
 	if len(simples) == 0 {
 		if v2OnlyUncertainEffect(findings) && wholeCommandKnown &&
 			(v2IsNoExecShellCheck(wholeCommand) || v2IsUncalledFunctionOnly(wholeCommand, facts) ||
+				v2ManagedDynamicArgOrdinaryOnly(request, wholeCommand) ||
 				(hookpaths.MayNameState(wholeCommand) && (strings.Contains(wholeCommand, "=(") || strings.Contains(wholeCommand, "]=")))) {
 			return nil
 		}
@@ -162,7 +163,7 @@ func v2ApplySimpleCommandFailureParity(
 	sawUnresolvedBound := false
 	sawUnresolvedFolder := false
 	primaryExistingDir := map[string]bool{}
-	if !request.ProtectedHomeHook && !request.SkipLocalFilesystemResolution {
+	if !request.ProtectedHomeHook && !request.SkipLocalFilesystemResolution && !(wholeCommandKnown && strings.Contains(wholeCommand, "return")) {
 		for _, s := range simples {
 			if s.EvaluationFailure == "" && !s.OtherFolder && s.CWD != "" && s.CWD != request.Input.CWD && v2ParityDirExists(s.CWD) {
 				primaryExistingDir[s.Text] = true
@@ -234,7 +235,7 @@ func v2ApplySimpleCommandFailureParity(
 		if simple.OtherFolder && simple.CWD == request.Input.CWD && primaryExistingDir[simple.Text] {
 			continue
 		}
-		if strings.TrimSpace(simple.Text) == "" {
+		if strings.TrimSpace(simple.Text) == "" || v2IsBareDirectoryChangeSimple(simple.Text) {
 			continue
 		}
 		child := request
@@ -376,7 +377,9 @@ func v2ApplySimpleCommandFailureParity(
 				(!request.ProtectedHomeHook && wholeCommandKnown && (hookpaths.ProvedOrdinaryVariableTargets(wholeCommand, request.Input.CWD, request.Input.ActiveHome) ||
 					(!hookpaths.MayNameState(wholeCommand) &&
 						v2NoProtectedSurfaceReach(wholeCommand, request.Input.CWD, request.Input.ActiveHome) &&
-						request.targetMemo.ActionCommandDecisionInShell(wholeCommand, request.Input.CWD, request.Input.ActiveHome, nil, true) == ""))))) ||
+						request.targetMemo.ActionCommandDecisionInShell(wholeCommand, request.Input.CWD, request.Input.ActiveHome, nil, true) == ""))) ||
+				false)) ||
+			(wholeCommandKnown && v2ManagedDynamicArgOrdinaryOnly(request, wholeCommand)) ||
 			(!sawUnresolvedFolder && wholeCommandKnown && hookpaths.MayNameState(wholeCommand) &&
 				(strings.Contains(wholeCommand, "=(") || strings.Contains(wholeCommand, "]=")) &&
 				!slices.ContainsFunc(simples, func(s actionfacts.SimpleCommand) bool {
@@ -578,4 +581,39 @@ func v2IsUncalledFunctionOnly(command string, facts actionfacts.Facts) bool {
 func v2NoProtectedSurfaceReach(command, cwd, home string) bool {
 	_, reach := actionfacts.ProtectedSurfaceReach(command, cwd, home)
 	return !reach
+}
+
+func v2IsBareDirectoryChangeSimple(text string) bool {
+	t := strings.TrimSpace(text)
+	if !strings.HasPrefix(t, "cd ") || strings.ContainsAny(t, ";|&><$`\n") {
+		return false
+	}
+	fields := strings.Fields(t)
+	return len(fields) == 2 && fields[0] == "cd"
+}
+
+func v2ManagedDynamicArgOrdinaryOnly(request trustedActionRequest, command string) bool {
+	if !request.ProtectedHomeHook || request.StrictPolicy || request.ResolvedWriteTargets == nil {
+		return false
+	}
+	if hookpaths.MayNameState(command) || strings.ContainsAny(command, "*?[") {
+		return false
+	}
+	t := request.ResolvedWriteTargets
+	if t[hookpaths.CWDKey] == "" ||
+		t[hookpaths.ActionDecisionKey] == hookpaths.ProtectedTargetDecision ||
+		t[hookpaths.BudgetKey] == "1" ||
+		t[hookpaths.DotDotWalkUnresolvedKey] == "1" ||
+		t[hookpaths.ShareBodyUnreadKey] == "1" ||
+		t[hookpaths.BackupUnresolvedKey] == "1" ||
+		t[hookpaths.UnprovenReasonKey] != "dynamic-argument" {
+		return false
+	}
+	home := request.Input.ActiveHome
+	if v2ClientTargetsReachAuthorizedKeys(t, home) ||
+		v2ClientTargetsReachHomeSSHDir(t, home, command) ||
+		!v2ClientTargetsAllOrdinary(t, home) {
+		return false
+	}
+	return v2NoProtectedSurfaceReach(command, t[hookpaths.CWDKey], home)
 }

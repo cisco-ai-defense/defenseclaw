@@ -90,7 +90,8 @@ func hereStringReadingTwinRequest(request trustedActionRequest, facts actionfact
 	if !ok || mixed || hereStringTwinPipesIntoReader(text) {
 		return trustedActionRequest{}, false
 	}
-	twin := request; twin.record, twin.recordTelemetry = nil, nil
+	twin := request
+	twin.record, twin.recordTelemetry = nil, nil
 	twin.Input.Tool, twin.Input.Command, twin.Input.Argv = "Bash", text, nil
 	twin.Input.Args = nil
 	if len(bytes.TrimSpace(request.Input.Args)) != 0 {

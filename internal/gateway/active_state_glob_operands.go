@@ -643,4 +643,3 @@ func shellComponentMatches(pattern, name string) bool {
 	matched, err := path.Match(pattern, name)
 	return matched || err != nil
 }
-

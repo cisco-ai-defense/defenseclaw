@@ -14,8 +14,8 @@ import (
 )
 
 const (
-	posixDataWordTitle  = "Shell word past the analysis bound is data to the local shell, not read (bounded_truncated cap=bytes, operand)"
-	sqlQueryCutTitle    = "SQL client inline query past the shell word bound, judged on its statements within the bound (bounded_truncated cap=bytes, query)"
+	posixDataWordTitle   = "Shell word past the analysis bound is data to the local shell, not read (bounded_truncated cap=bytes, operand)"
+	sqlQueryCutTitle     = "SQL client inline query past the shell word bound, judged on its statements within the bound (bounded_truncated cap=bytes, query)"
 	sqlASTCapRecordTitle = "SQL text past the SQL facts bound, judged by the SQL rules only"
 )
 

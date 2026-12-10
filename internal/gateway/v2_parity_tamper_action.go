@@ -24,7 +24,6 @@ import (
 
 const v2InlineUnknownStateTitle = "Inline code that may write DefenseClaw security state"
 
-
 type v2TamperGuardKey struct{}
 type v2FindExecGuardKey struct{}
 
@@ -36,7 +35,6 @@ func v2ContainsInlineInterpreterName(command string) bool {
 	}
 	return false
 }
-
 
 type v2StateJudge struct {
 	reaches func(string) bool
@@ -368,7 +366,6 @@ func v2ApplyActionCommandDecisionParity(
 	}
 	clientTargets := request.ResolvedWriteTargets
 
-
 	// Quoted tee assigned key link (GAP-0293).
 	if !request.ProtectedHomeHook && strings.Contains(command, "tee ") && v2PerUserQuotedTeeAssignedKeyLink(command, cwd, home) {
 		findings = v2AppendAuthorizedKeysBlock(findings, "Quoted tee variable previously bound to authorized_keys link")
@@ -396,11 +393,26 @@ func v2ApplyActionCommandDecisionParity(
 		evalCmd = v2RewriteProcSelfCWD(evalCmd, request.SandboxGuestCWD)
 	}
 	decision := ""
-	if !request.ProtectedHomeHook || clientTargets == nil || clientTargets[hookpaths.CWDKey] == "" {
+	skipGatewayFSWalk := request.ProtectedHomeHook &&
+		clientTargets != nil &&
+		clientTargets[hookpaths.CWDKey] != "" &&
+		clientTargets[hookpaths.ActionDecisionKey] != hookpaths.ProtectedTargetDecision &&
+		!v2ParityDirExists(home) &&
+		(!strings.ContainsAny(command, "*?[") || v2HasGlobFactKeys(clientTargets))
+	if !skipGatewayFSWalk {
 		decision = memo.ActionCommandDecisionInShell(evalCmd, cwd, home, globFacts, true)
 		if request.Input.DialectHint != "" {
 			decision = memo.ActionCommandDecisionWithDialectAndGlobFacts(evalCmd, cwd, home, request.Input.DialectHint, globFacts)
 		}
+	}
+	if v2ShellInvokesFileFedApplyPatch(command) {
+		findings = v2AppendAuthorizedKeysBlock(findings, unreadWriteTargetTitle)
+		for i := range findings {
+			if findings[i].RuleID == "persistence.ssh_authorized_keys_command" && findings[i].Severity == "CRITICAL" {
+				findings[i].legacyCopySlot = true
+			}
+		}
+		return findings
 	}
 	if decision == hookpaths.ProtectedTargetDecision {
 		readsOnly := !request.ProtectedHomeHook && !v2CommandSourcesScriptInShell(command) && hookpaths.ActionMentionsNoWriteRole(command, cwd, home, request.Input.DialectHint, globFacts)
@@ -414,7 +426,7 @@ func v2ApplyActionCommandDecisionParity(
 		switch {
 		case readsOnly:
 			// GAP-0018: key readers are not key writes.
-		case noKnownWrite && !request.ManagedInstall && !v2CommandSourcesScriptInShell(command) && (!request.ProtectedHomeHook || v2ClientTargetsAllOrdinary(clientTargets, home)):
+		case noKnownWrite && !request.ManagedInstall && !v2CommandSourcesScriptInShell(command) && !v2ShellInvokesFileFedApplyPatch(command) && (!request.ProtectedHomeHook || (v2ClientTargetsAllOrdinary(clientTargets, home) && !v2ClientTargetsReachHomeSSHDir(clientTargets, home, command))):
 			// GAP-0843: unknown role gets the unknown tier, not a block outside strict.
 			if !v2ParityHasRule(findings, "ACTION-UNCERTAIN-EFFECT") &&
 				!v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command") &&
@@ -449,6 +461,11 @@ func v2ApplyActionCommandDecisionParity(
 	}
 	if v2ShellInvokesFileFedApplyPatch(command) {
 		findings = v2AppendAuthorizedKeysBlock(findings, unreadWriteTargetTitle)
+		for i := range findings {
+			if findings[i].RuleID == "persistence.ssh_authorized_keys_command" && findings[i].Severity == "CRITICAL" {
+				findings[i].legacyCopySlot = true
+			}
+		}
 		return findings
 	}
 
@@ -458,7 +475,7 @@ func v2ApplyActionCommandDecisionParity(
 	}
 	if request.ProtectedHomeHook && clientTargets[hookpaths.ActionDecisionKey] == hookpaths.ProtectedTargetDecision {
 		noKnownWrite := hookpaths.ActionMentionsNoKnownWrite(command, cwd, home, request.Input.DialectHint, globFacts)
-		if noKnownWrite && v2ClientTargetsAllOrdinary(clientTargets, home) {
+		if noKnownWrite && !v2ShellInvokesFileFedApplyPatch(command) && v2ClientTargetsAllOrdinary(clientTargets, home) && !v2ClientTargetsReachHomeSSHDir(clientTargets, home, command) {
 			if !v2ParityHasRule(findings, "ACTION-UNCERTAIN-EFFECT") &&
 				!v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command") &&
 				!v2ParityHasRule(findings, "tamper.detector_state_write") {
@@ -523,6 +540,23 @@ func v2ApplyActionCommandDecisionParity(
 		if linksBlocked && !v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command") {
 			findings = v2AppendAuthorizedKeysBlock(findings, "Write operand enters opaque archive or link scope")
 		}
+	}
+	if request.ProtectedHomeHook && strings.Contains(command, "tar ") &&
+		v2ClientTargetsReachHomeSSHDir(clientTargets, home, command) {
+		linksBlocked = true
+		findings = v2AppendAuthorizedKeysBlock(findings, "SSH authorized keys mutation")
+	} else if !linksBlocked && request.ProtectedHomeHook && !request.StrictPolicy &&
+		strings.Contains(command, "tar ") && v2OnlyUncertainEffect(findings) &&
+		clientTargets != nil &&
+		clientTargets[hookpaths.CWDKey] != "" &&
+		clientTargets[hookpaths.ActionDecisionKey] != hookpaths.ProtectedTargetDecision &&
+		clientTargets[hookpaths.BudgetKey] != "1" &&
+		clientTargets[hookpaths.DotDotWalkUnresolvedKey] != "1" &&
+		!v2UnprovenReasonFailsClosed(clientTargets[hookpaths.UnprovenReasonKey]) &&
+		!v2ClientTargetsReachAuthorizedKeys(clientTargets, home) &&
+		!v2ClientTargetsReachHomeSSHDir(clientTargets, home, command) &&
+		v2ClientWalkTargetsAllOrdinary(clientTargets, home) {
+		findings = v2DropUncertainEffectFindings(findings)
 	}
 	if !linksBlocked &&
 		(!request.ProtectedHomeHook || clientTargets[hookpaths.ActionDecisionKey] != hookpaths.ProtectedTargetDecision) &&
@@ -1294,4 +1328,49 @@ func v2ResultDirectlyMutatesAuthorizedKeys(res effects.Result, home string) bool
 		}
 	}
 	return false
+}
+
+func v2ClientTargetsReachHomeSSHDir(targets map[string]string, home, command string) bool {
+	if len(targets) == 0 || home == "" || !strings.Contains(strings.ToLower(command), "authorized_k") {
+		return false
+	}
+	sshDir := strings.TrimRight(filepath.ToSlash(filepath.Clean(home)), "/") + "/.ssh"
+	for k, v := range targets {
+		if strings.HasPrefix(k, "\x00") && !strings.HasPrefix(k, hookpaths.WalkFactPrefix) {
+			continue
+		}
+		if v == "" || v == "?" {
+			continue
+		}
+		clean := strings.TrimRight(filepath.ToSlash(filepath.Clean(v)), "/")
+		if clean == sshDir || strings.HasPrefix(clean, sshDir+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+func v2ClientWalkTargetsAllOrdinary(targets map[string]string, home string) bool {
+	sshDir := ""
+	if home != "" {
+		sshDir = strings.TrimRight(filepath.ToSlash(filepath.Clean(home)), "/") + "/.ssh"
+	}
+	for k, v := range targets {
+		if strings.HasPrefix(k, "\x00") && !strings.HasPrefix(k, hookpaths.WalkFactPrefix) {
+			continue
+		}
+		if v == "" || v == "?" {
+			return false
+		}
+		sl := strings.TrimRight(filepath.ToSlash(filepath.Clean(v)), "/")
+		if sshDir != "" && (sl == sshDir || strings.HasPrefix(sl, sshDir+"/")) {
+			return false
+		}
+		for _, bad := range []string{"/.ssh/authorized_keys", "/.defenseclaw/", "/.claude/settings.json", "/.codex/hooks.json"} {
+			if strings.Contains(sl, bad) {
+				return false
+			}
+		}
+	}
+	return targets[hookpaths.CWDKey] != ""
 }

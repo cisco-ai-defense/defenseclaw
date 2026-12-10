@@ -15,8 +15,8 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/effects"
 	"github.com/defenseclaw/defenseclaw/internal/effects/fsres"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/decide"
-	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/semanticpb"
+	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
 )
 
 // EvaluateV2Standalone evaluates a single tool call purely with Detection
@@ -532,13 +532,14 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 		isDetOnly := bf.RecordOnly ||
 			(hasSem && semOwner.detectionOnly) ||
 			(!hasSem && hasFb && fbOwner.detectionOnly) ||
+			bf.RuleID == "tamper.posix_system_log_destruction" ||
 			bf.RuleID == "tamper.posix_log_and_shell_history_destruction"
 		isAlertOnly := (hasSem && semOwner.alertOnly) || (!hasSem && hasFb && fbOwner.alertOnly)
 		strictBlocksAlert := (hasSem && semOwner.strictBlocksProven) || (!hasSem && hasFb && fbOwner.strictBlocksProven)
 		isStrictOnlyEnf := hasSem && semOwner.strictEnforced
 		isEnforceableOwner := (hasSem && !semOwner.detectionOnly && !semOwner.alertOnly && !semOwner.strictEnforced) ||
 			(!hasSem && hasFb && !fbOwner.detectionOnly && !fbOwner.alertOnly)
-		isLocalReadAdvisory := (bf.RuleID == "PATH-ENV-FILE" && bf.Severity == "MEDIUM") ||
+		isLocalReadAdvisory := ((bf.RuleID == "PATH-ENV-FILE" || (bf.RuleID == "CMD-SUDO" && bf.Title != "Sudo privilege enumeration")) && bf.Severity == "MEDIUM") ||
 			bf.RuleID == "PATH-AWS-CREDS" || bf.RuleID == "PATH-KUBE" || bf.RuleID == "PATH-DOCKER" ||
 			bf.RuleID == "PATH-GIT-CREDS" || bf.RuleID == "PATH-PROC-ENVIRON" ||
 			(bf.RuleID == "PATH-ETC-SHADOW" && bf.Advisory) ||
@@ -546,8 +547,9 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 		if isDetOnly {
 			rf.Proof = rf.Proof.Record()
 		} else {
+			_ = strictBlocksAlert
 			if bf.AlwaysAdvisory ||
-				(isAlertOnly && !(strictBlocksAlert && req.StrictPolicy)) ||
+				(isAlertOnly && !req.StrictPolicy) ||
 				(isStrictOnlyEnf && !strict) ||
 				(bf.Advisory && (isLocalReadAdvisory || (!isEnforceableOwner && !strict))) {
 				rf.Proof = rf.Proof.Advise()

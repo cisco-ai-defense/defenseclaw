@@ -85,7 +85,8 @@ func xargsStaticInputTwinRequests(request trustedActionRequest) []trustedActionR
 	}
 	var twins []trustedActionRequest
 	for _, reading := range xargsStaticInputReadings(command, request.Input.ActiveHome) {
-		twin := request; twin.record, twin.recordTelemetry = nil, nil
+		twin := request
+		twin.record, twin.recordTelemetry = nil, nil
 		twin.Input.Command, twin.Input.Args, twin.Input.Argv = reading, nil, nil
 		if len(bytes.TrimSpace(request.Input.Args)) != 0 {
 			// The rules that read the tool input read the twin's command

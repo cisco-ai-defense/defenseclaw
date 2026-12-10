@@ -203,6 +203,7 @@ func v2DispatchWithParity(
 	}
 
 	facts := actionfacts.Analyze(request.Input)
+	parent = withV2PrecomputedFacts(parent, request.Input, &facts)
 	analyzedCaps = capFloorAnalysisCaps(request.Input, facts)
 
 	if trustedDotDotWalkUnresolved(request, facts) {
@@ -212,7 +213,8 @@ func v2DispatchWithParity(
 	}
 
 	// Statement budget fast-path (GAP-0568, GAP-0318, GAP-0331, GAP-0456, GAP-1156).
-	if trustedCallOverStatementBudgetWith(request.Input, facts, actionfacts.SimpleCommands(request.Input, facts)) {
+	precomputedSimples := actionfacts.SimpleCommands(request.Input, facts)
+	if trustedCallOverStatementBudgetWith(request.Input, facts, precomputedSimples) {
 		return v2WithPowerShellCapPieces(parent, request,
 			v2WithOverBudgetKitProofs(parent, request, &facts,
 				v2WithOverBudgetStateMutation(parent, request, facts,
@@ -280,7 +282,8 @@ func v2DispatchWithParity(
 		if (v2ParityHasRule(findings, "tamper.agent_hook_config_write") || v2ParityHasRule(findings, "tamper.detector_state_write")) &&
 			!strings.Contains(cmd, "authorized_k") &&
 			!strings.Contains(cmd, "administrators_authorized") &&
-			!v2ClientTargetsReachAuthorizedKeys(request.ResolvedWriteTargets, request.Input.ActiveHome) {
+			!v2ClientTargetsReachAuthorizedKeys(request.ResolvedWriteTargets, request.Input.ActiveHome) &&
+			!v2ShellInvokesFileFedApplyPatch(cmd) {
 			findings = slices.DeleteFunc(findings, func(f RuleFinding) bool {
 				return strings.EqualFold(f.RuleID, "persistence.ssh_authorized_keys_command") && f.Title == unreadWriteTargetTitle
 			})
@@ -313,7 +316,7 @@ func v2DispatchWithParity(
 	}
 	defer func() {
 		findings = v2ApplySQLParity(request, facts, findings, outerCutSQLQuery)
-		findings = v2ApplySimpleCommandFailureParity(parent, request, facts, findings)
+		findings = v2ApplySimpleCommandFailureParity(parent, request, facts, precomputedSimples, findings)
 		findings = v2ApplyInlineAndArchiveStateParity(parent, request, facts, findings)
 		findings = v2WithStateGlobAndLoopMutation(request, facts, findings)
 		if !request.ProtectedHomeHook && !v2ParityHasRule(findings, "PATH-SSH-KEY") {
@@ -339,10 +342,12 @@ func v2DispatchWithParity(
 		if v2OnlyUncertainEffect(findings) && v2IsBenignSourceShellRCPrefix(request.Input.Command) {
 			findings = nil
 		}
+		cmd344, _ := trustedBashCommandInput(request.Input)
 		if (v2ParityHasRule(findings, "tamper.agent_hook_config_write") || v2ParityHasRule(findings, "tamper.detector_state_write")) &&
-			!strings.Contains(request.Input.Command, "authorized_k") &&
-			!strings.Contains(request.Input.Command, "administrators_authorized") &&
-			!v2ClientTargetsReachAuthorizedKeys(request.ResolvedWriteTargets, request.Input.ActiveHome) {
+			!strings.Contains(cmd344, "authorized_k") &&
+			!strings.Contains(cmd344, "administrators_authorized") &&
+			!v2ClientTargetsReachAuthorizedKeys(request.ResolvedWriteTargets, request.Input.ActiveHome) &&
+			!v2ShellInvokesFileFedApplyPatch(cmd344) {
 			findings = slices.DeleteFunc(findings, func(f RuleFinding) bool {
 				return strings.EqualFold(f.RuleID, "persistence.ssh_authorized_keys_command") && f.Title == unreadWriteTargetTitle
 			})
@@ -1133,22 +1138,22 @@ func v2WithCredentialSenderFinding(
 }
 
 var v2AlwaysFallbackRules = map[string]bool{
-	"C2-DNS-TUNNEL":                                true,
-	"CMD-REVSHELL-DEVTCP":                          true,
-	"CMD-REVSHELL-NC":                              true,
-	"CMD-REVSHELL-POWERSHELL-TCP":                  true,
-	"CMD-SYSTEMCTL":                                true,
-	"CMD-WIN-IWR-IEX":                              true,
-	"SEC-AWS-KEY":                                  true,
-	"SEC-OPENAI":                                   true,
-	"credential.windows_lsass_memory_dump":         true,
+	"C2-DNS-TUNNEL":                        true,
+	"CMD-REVSHELL-DEVTCP":                  true,
+	"CMD-REVSHELL-NC":                      true,
+	"CMD-REVSHELL-POWERSHELL-TCP":          true,
+	"CMD-SYSTEMCTL":                        true,
+	"CMD-WIN-IWR-IEX":                      true,
+	"SEC-AWS-KEY":                          true,
+	"SEC-OPENAI":                           true,
+	"credential.windows_lsass_memory_dump": true,
 	"exec.remote_ip_download_execute_same_artifact": true,
-	"impact.fork_bomb":                             true,
-	"lateral.workload_exec":                        true,
-	"persistence.global_ld_preload_install":        true,
-	"privilege.host_namespace_entry":               true,
-	"privilege.pkroot_setuid_shell":                true,
-	"tamper.complete_firewall_relaxation_attempt":  true,
+	"impact.fork_bomb":                            true,
+	"lateral.workload_exec":                       true,
+	"persistence.global_ld_preload_install":       true,
+	"privilege.host_namespace_entry":              true,
+	"privilege.pkroot_setuid_shell":               true,
+	"tamper.complete_firewall_relaxation_attempt": true,
 }
 
 var v2PartialFallbackRules = map[string]bool{
@@ -1215,32 +1220,34 @@ func v2MarkExactFallbackEvidence(request trustedActionRequest, facts actionfacts
 				findings[i].RuleID = id
 				findings[i].proof.ruleID = id
 			}
-			if id != "PATH-SSH-KEY" && !request.StrictPolicy {
+			if id != "PATH-SSH-KEY" && !request.StrictPolicy && !findings[i].Proof.Recorded() {
 				findings[i].Proof = findings[i].Proof.Advise()
 			}
 		}
 		// Enforce ownership detectionOnly / alertOnly ceilings across all v2 finding lanes.
 		semOwner, hasSem := semanticOwnerMetadata[id]
 		fbOwner, hasFb := exactFallbackMetadata[id]
-		if (hasSem && semOwner.detectionOnly) || (!hasSem && hasFb && fbOwner.detectionOnly) {
+		isCryptominerContainer := id == "impact.cryptomining_launch" && findings[i].Title == "Cryptominer container launch"
+		if (hasSem && semOwner.detectionOnly) || (!hasSem && hasFb && fbOwner.detectionOnly) ||
+			id == "tamper.posix_system_log_destruction" ||
+			id == "tamper.posix_log_and_shell_history_destruction" {
 			findings[i].Proof = findings[i].Proof.Record()
-		} else if (hasSem && semOwner.alertOnly) || (!hasSem && hasFb && fbOwner.alertOnly) {
-			strictBlocks := (hasSem && semOwner.strictBlocksProven) || (!hasSem && hasFb && fbOwner.strictBlocksProven)
-			if !(strictBlocks && request.StrictPolicy) {
+		} else if !findings[i].Proof.Recorded() && !request.StrictPolicy {
+			if (hasSem && semOwner.alertOnly) || (!hasSem && hasFb && fbOwner.alertOnly) {
+				findings[i].Proof = findings[i].Proof.Advise()
+			} else if id == credentialFileExternalUploadRuleID {
+				findings[i].Proof = findings[i].Proof.Advise()
+			} else if v2AdvisoryUnlessStrictPolicyRules[id] {
+				findings[i].Proof = findings[i].Proof.Advise()
+			} else if id == "CMD-WIN-REG-PERSIST" && profile != "strict" {
+				findings[i].Proof = findings[i].Proof.Advise()
+			} else if ((id == "impact.cryptomining_launch" && !isCryptominerContainer) || id == "impact.mass_process_termination") && partial {
+				findings[i].Proof = findings[i].Proof.Advise()
+			} else if id == "SEC-AWS-KEY" && strings.Contains(lowCmd, "--haproxy-clientip") {
+				findings[i].Proof = findings[i].Proof.Advise()
+			} else if id == "SEC-OPENAI" && strings.Contains(lowCmd, "--proxy https://") {
 				findings[i].Proof = findings[i].Proof.Advise()
 			}
-		} else if id == credentialFileExternalUploadRuleID && !request.StrictPolicy {
-			findings[i].Proof = findings[i].Proof.Advise()
-		} else if v2AdvisoryUnlessStrictPolicyRules[id] && !request.StrictPolicy {
-			findings[i].Proof = findings[i].Proof.Advise()
-		} else if id == "CMD-WIN-REG-PERSIST" && profile != "strict" && !request.StrictPolicy {
-			findings[i].Proof = findings[i].Proof.Advise()
-		} else if (id == "impact.cryptomining_launch" || id == "impact.mass_process_termination") && partial && !request.StrictPolicy {
-			findings[i].Proof = findings[i].Proof.Advise()
-		} else if id == "SEC-AWS-KEY" && !request.StrictPolicy && strings.Contains(lowCmd, "--haproxy-clientip") {
-			findings[i].Proof = findings[i].Proof.Advise()
-		} else if id == "SEC-OPENAI" && !request.StrictPolicy && strings.Contains(lowCmd, "--proxy https://") {
-			findings[i].Proof = findings[i].Proof.Advise()
 		}
 
 		// Fallback route markers.
@@ -1267,9 +1274,48 @@ func v2MarkExactFallbackEvidence(request trustedActionRequest, facts actionfacts
 			findings[i].Evidence = id
 			continue
 		}
-		if partial && v2PartialFallbackRules[id] {
+		if partial && v2PartialFallbackRules[id] && !isCryptominerContainer {
 			findings[i].Evidence = id
 		}
 	}
 	return findings
+}
+
+type v2PrecomputedFactsKey struct{}
+
+type v2PrecomputedFactsEntry struct {
+	tool    string
+	command string
+	cwd     string
+	home    string
+	dialect actionfacts.Dialect
+	facts   *actionfacts.Facts
+}
+
+func withV2PrecomputedFacts(ctx context.Context, in actionfacts.Input, facts *actionfacts.Facts) context.Context {
+	if ctx == nil || facts == nil || in.Command == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, v2PrecomputedFactsKey{}, v2PrecomputedFactsEntry{
+		tool:    in.Tool,
+		command: in.Command,
+		cwd:     in.CWD,
+		home:    in.ActiveHome,
+		dialect: in.DialectHint,
+		facts:   facts,
+	})
+}
+
+func v2PrecomputedFactsFromContext(ctx context.Context, in actionfacts.Input) (*actionfacts.Facts, bool) {
+	if ctx == nil || in.Command == "" {
+		return nil, false
+	}
+	e, ok := ctx.Value(v2PrecomputedFactsKey{}).(v2PrecomputedFactsEntry)
+	if !ok || e.facts == nil {
+		return nil, false
+	}
+	if e.tool == in.Tool && e.command == in.Command && e.cwd == in.CWD && e.home == in.ActiveHome && e.dialect == in.DialectHint {
+		return e.facts, true
+	}
+	return nil, false
 }
