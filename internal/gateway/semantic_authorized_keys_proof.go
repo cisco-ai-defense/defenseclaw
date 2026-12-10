@@ -2512,6 +2512,19 @@ func trustedExistingAuthorizedKeysSymlinkWrite(request trustedActionRequest, fac
 			}
 		}
 	}
+	// The shell operand readers below read POSIX shell text. A call the
+	// Windows dialect choice placed in PowerShell or cmd is not such text: read
+	// as POSIX, a PowerShell assignment ($x = 1) is a computed program and
+	// $null an unknown file, so an ordinary call was a write to an unknown
+	// target, judged a write to the keys file (rel-1-0-10:GAP-2394).
+	// On such a call the readers still judge each operand they place (a link an
+	// argument's tar extraction may plant at a redirect target, GAP-0988), but
+	// their unknown target is no answer: the call's own reading judges its
+	// writes below.
+	// Only the placement decides: a call placed in no dialect may run in a
+	// POSIX shell (Git Bash, a POSIX host) however its text looks, so its
+	// readers' unknown target stays an answer.
+	foreignShellReading := input.DialectHint == actionfacts.DialectPowerShell || input.DialectHint == actionfacts.DialectCMD
 	var operands []string
 	if input.Command != "" {
 		var dynamic bool
@@ -2527,7 +2540,7 @@ func trustedExistingAuthorizedKeysSymlinkWrite(request trustedActionRequest, fac
 			_, unknown := hookpaths.ShellDirectoryWriteOperands(
 				input.Command, input.CWD, input.ActiveHome, startDirectoryFacts, false, cannotResolveLocally,
 			)
-			if unknown {
+			if unknown && !foreignShellReading {
 				return unproven(hookpaths.UnprovenTargetUnresolved, "")
 			}
 		}
@@ -2613,7 +2626,7 @@ func trustedExistingAuthorizedKeysSymlinkWrite(request trustedActionRequest, fac
 				input.Command, input.CWD, input.ActiveHome, directoryFacts, false, cannotResolveLocally,
 			)
 		}
-		if directoryUnknown {
+		if directoryUnknown && !foreignShellReading {
 			return unproven(hookpaths.UnprovenTargetUnresolved, "")
 		}
 		for _, operand := range directoryOperands {
@@ -2644,6 +2657,15 @@ func trustedExistingAuthorizedKeysSymlinkWrite(request trustedActionRequest, fac
 	for _, candidate := range view.Paths {
 		if candidate.Access != actionfacts.PathAccessWrite &&
 			candidate.Access != actionfacts.PathAccessAppend {
+			continue
+		}
+		// The null device (> /dev/null, read as a device path) is no file on
+		// any host: Git Bash maps it to the Windows null device. Placed on
+		// the drive of a Windows working folder (C:\dev\null), the host stat
+		// below found no device there, so in a call that may make a link
+		// (a pwsh -Command New-Item) it was an unread link target and the
+		// call blocked as a keys write (rel-1-0-10:GAP-2402).
+		if candidate.Flavor == actionfacts.PathFlavorDevice && candidate.Value == "/dev/null" {
 			continue
 		}
 		// A fact for the file a link reaches is no further operand: the

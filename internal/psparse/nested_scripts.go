@@ -217,7 +217,11 @@ func hasLegacyTrailingBackslash(n Node) bool {
 		return false
 	}
 	for _, w := range hostWords(c) {
-		if w.static && strings.HasSuffix(w.text, `\`) && strings.ContainsAny(w.text, " \t") {
+		text := w.text
+		if !w.static {
+			text = w.script
+		}
+		if (w.static || w.script != "") && strings.HasSuffix(text, `\`) && strings.ContainsAny(text, " \t") {
 			return true
 		}
 	}

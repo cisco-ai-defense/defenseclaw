@@ -164,7 +164,6 @@ The image is **unverified**, so `defenseclaw sandbox run devin` refuses it. Devi
 - Only exit code 2 blocks. Restricted Mode turns hooks off entirely.
 - On Windows the prompt, tool and permission events start the guard program `defenseclaw-hook-guard.exe`, which starts the launcher beside it. The other events, `Stop` included, start the launcher directly, so Devin runs them when it is missing. If the guard program itself is missing or damaged, Devin runs the call; `defenseclaw doctor` and `defenseclaw status` report it.
 - Cloud Devin sessions run no local hooks and are not covered.
-- On Windows, creating a new file with Devin's patch tool can be blocked in action mode with a wrong reason (an SSH key write). Use observe mode for Devin on Windows if this blocks your work.
 - Some PowerShell command shapes are not fully read on Windows; the LLM judge is the second layer.
 - Devin Desktop before 3.9.19 runs the legacy Cascade agent, which DefenseClaw does not inspect.
 - Devin Desktop coverage rests on vendor documentation and is **Preview**.

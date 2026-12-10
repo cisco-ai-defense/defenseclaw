@@ -34,3 +34,17 @@ func TestLauncherScriptOverSeveralLines(t *testing.T) {
 		})
 	}
 }
+
+// TestLauncherMultiLineLegacyTrailingBackslashStaysOpaque pins that a multiline
+// -Command body with whitespace ending in a trailing backslash stays opaque
+// under legacy/unknown PowerShell dialects (Windows PowerShell 5.1 quoting).
+func TestLauncherMultiLineLegacyTrailingBackslashStaysOpaque(t *testing.T) {
+	src := "powershell -NoProfile -Command \"Get-Date\nWrite-Output foo \\\""
+	for _, dialect := range []Dialect{DialectUnknown, DialectWindowsPS51} {
+		script, _ := Parse(src, Options{Dialect: dialect})
+		nested := ExtractNestedScripts(script)
+		if len(nested) != 1 || nested[0].Static || nested[0].Reason != ReasonLegacyQuoting {
+			t.Fatalf("%v: got %+v, want opaque ReasonLegacyQuoting", dialect, nested)
+		}
+	}
+}

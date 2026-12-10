@@ -314,6 +314,10 @@ func effectPatchText(in actionfacts.Input) string {
 		}
 	}
 	add(in.Command)
+	var rawStr string
+	if json.Unmarshal(in.Args, &rawStr) == nil {
+		add(rawStr)
+	}
 	var args map[string]any
 	if json.Unmarshal(in.Args, &args) == nil {
 		for _, k := range []string{"input", "patch", "patchText", "patch_text", "command", "content"} {

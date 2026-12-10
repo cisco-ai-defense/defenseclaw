@@ -646,6 +646,19 @@ func agentAssetPolicySubject(reason string) string {
 		if values["asset_type"] == "plugin" {
 			return kind + " " + name + " was blocked by install admission"
 		}
+	case "skill-links-unproven":
+		// The call was refused for a path it names, not for a skill: say
+		// what could not be read and why, not the audit record
+		// (rel-1-0-10:GAP-2356). Secure Client never reaches this function.
+		if values["asset_type"] == "skill" {
+			return "a path in this call could not be placed (a network share did not answer in time, or a drive-relative path names another drive), " +
+				"so it cannot be shown not to lead into a skill folder that security policy holds or denies"
+		}
+	case "skill-links-truncated":
+		if values["asset_type"] == "skill" {
+			return "this call reaches more skill folders through links than are read, so a skill folder that security policy holds or denies " +
+				"cannot be ruled out; name fewer skill folders in one call"
+		}
 	case "runtime-disable":
 		// A disabled or quarantined asset: say so in words, not with the
 		// registry fields of the record (GAP-0362).

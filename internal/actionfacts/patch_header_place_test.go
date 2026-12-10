@@ -197,3 +197,25 @@ func TestPatchHeaderOffWindowsIsARelativeName(t *testing.T) {
 		}
 	}
 }
+
+// TestPatchNamesUnplacedTargetRawString pins that a raw top-level JSON string
+// apply_patch envelope (Devin CLI shape, GAP-2390) still reports unplaced
+// targets such as ~/decoy.txt instead of silently returning false.
+func TestPatchNamesUnplacedTargetRawString(t *testing.T) {
+	unplacedEnv := "*** Begin Patch\n*** Add File: notes.txt\n+ok\n*** Update File: ~/decoy.txt\n@@\n-a\n+b\n*** End Patch\n"
+	rawUnplaced, err := json.Marshal(unplacedEnv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !PatchNamesUnplacedTarget(Input{Tool: "apply_patch", Args: rawUnplaced, CWD: "/srv/app"}) {
+		t.Fatalf("raw string envelope with ~/decoy.txt not reported unplaced")
+	}
+	placedEnv := "*** Begin Patch\n*** Add File: notes.txt\n+ok\n*** End Patch\n"
+	rawPlaced, err := json.Marshal(placedEnv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if PatchNamesUnplacedTarget(Input{Tool: "apply_patch", Args: rawPlaced, CWD: "/srv/app"}) {
+		t.Fatalf("raw string envelope with relative notes.txt unexpectedly reported unplaced")
+	}
+}

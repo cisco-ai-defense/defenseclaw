@@ -449,6 +449,7 @@ func stripPowerShellComments(command string, dialect windowsShellDialect) string
 	var out strings.Builder
 	var quote rune
 	escaped := false
+	noBlockClose := false
 	for i := 0; i < len(runes); i++ {
 		r := runes[i]
 		if escaped {
@@ -476,12 +477,20 @@ func stripPowerShellComments(command string, dialect windowsShellDialect) string
 		// A block comment <# ... #> ends at its #>, not at the line end: the
 		// statement after it on the same line runs. An unclosed block comment
 		// is kept so readers still see the text.
-		if r == '<' && i+1 < len(runes) && runes[i+1] == '#' {
-			if end := strings.Index(string(runes[i+2:]), "#>"); end >= 0 {
-				i += 2 + len([]rune(string(runes[i+2:])[:end])) + 1
+		if !noBlockClose && r == '<' && i+1 < len(runes) && runes[i+1] == '#' {
+			closed := -1
+			for j := i + 2; j+1 < len(runes); j++ {
+				if runes[j] == '#' && runes[j+1] == '>' {
+					closed = j + 1
+					break
+				}
+			}
+			if closed >= 0 {
+				i = closed
 				out.WriteRune(' ')
 				continue
 			}
+			noBlockClose = true
 		}
 		if r == '#' && (i == 0 || unicode.IsSpace(runes[i-1])) {
 			for i < len(runes) && runes[i] != '\n' && runes[i] != '\r' {

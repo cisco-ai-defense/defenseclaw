@@ -6,6 +6,7 @@ package effects
 import (
 	"strings"
 
+	"github.com/defenseclaw/defenseclaw/internal/psparse"
 	"github.com/defenseclaw/defenseclaw/internal/pwshparse"
 	"github.com/defenseclaw/defenseclaw/internal/shellparse"
 )
@@ -54,11 +55,24 @@ func isCMDLauncherPrefix(command string) bool {
 		return false
 	}
 	prog := strings.ToLower(fields[0])
+	if idx := strings.LastIndexAny(prog, `/\`); idx >= 0 {
+		prog = prog[idx+1:]
+	}
 	if prog != "cmd" && prog != "cmd.exe" {
 		return false
 	}
-	sw := strings.ToLower(fields[1])
-	return sw == "/c" || sw == "/k" || sw == "/d"
+	for _, flag := range fields[1:] {
+		lower := strings.ToLower(flag)
+		switch lower {
+		case "/c", "/k", "/r", "//c", "//k", "//r":
+			return true
+		}
+		if psparse.CmdStartupSwitch(lower) {
+			continue
+		}
+		return false
+	}
+	return false
 }
 
 // powerShellStraightLine reports a script whose own blocks hold only
