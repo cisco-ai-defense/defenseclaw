@@ -157,7 +157,7 @@ func v2HasUnverifiedNestedLoopWriteInProtectedHome(request trustedActionRequest,
 		request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] != hookpaths.ProtectedTargetDecision &&
 		request.ResolvedWriteTargets[hookpaths.BudgetKey] != "1" &&
 		request.ResolvedWriteTargets[hookpaths.DotDotWalkUnresolvedKey] != "1" &&
-		request.ResolvedWriteTargets[hookpaths.UnprovenReasonKey] == "" &&
+		!v2UnprovenReasonFailsClosed(request.ResolvedWriteTargets[hookpaths.UnprovenReasonKey]) &&
 		request.ResolvedWriteTargets[hookpaths.ShareBodyUnreadKey] != "1" &&
 		request.ResolvedWriteTargets[hookpaths.BackupUnresolvedKey] != "1" &&
 		!v2ShellSyntaxUnreadable(cmd) &&

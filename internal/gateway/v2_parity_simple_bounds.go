@@ -274,7 +274,7 @@ func v2ApplySimpleCommandFailureParity(
 						request.ResolvedWriteTargets[hookpaths.DotDotWalkUnresolvedKey] != "1")
 				if clientOK {
 					if request.ProtectedHomeHook &&
-						request.ResolvedWriteTargets[hookpaths.UnprovenReasonKey] == "" &&
+						!v2UnprovenReasonFailsClosed(request.ResolvedWriteTargets[hookpaths.UnprovenReasonKey]) &&
 						request.ResolvedWriteTargets[hookpaths.ShareBodyUnreadKey] != "1" &&
 						request.ResolvedWriteTargets[hookpaths.BackupUnresolvedKey] != "1" &&
 						!v2ShellSyntaxUnreadable(wholeCommand) &&

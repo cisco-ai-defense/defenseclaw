@@ -283,7 +283,7 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 		request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] != hookpaths.ProtectedTargetDecision &&
 		request.ResolvedWriteTargets[hookpaths.BudgetKey] != "1" &&
 		request.ResolvedWriteTargets[hookpaths.DotDotWalkUnresolvedKey] != "1" &&
-		request.ResolvedWriteTargets[hookpaths.UnprovenReasonKey] == "" &&
+		!v2UnprovenReasonFailsClosed(request.ResolvedWriteTargets[hookpaths.UnprovenReasonKey]) &&
 		request.ResolvedWriteTargets[hookpaths.ShareBodyUnreadKey] != "1" &&
 		request.ResolvedWriteTargets[hookpaths.BackupUnresolvedKey] != "1" &&
 		!v2ShellSyntaxUnreadable(v2Req.Command) &&
@@ -857,7 +857,7 @@ func v2ProtectedHomeHasUnverifiedWrite(request trustedActionRequest, res effects
 		}
 		if cmd, ok := trustedBashCommandInput(request.Input); ok && strings.TrimSpace(cmd) != "" &&
 			(request.Input.DialectHint == actionfacts.DialectPOSIX || request.Input.DialectHint == "") {
-			if request.ResolvedWriteTargets[hookpaths.UnprovenReasonKey] == "" &&
+			if !v2UnprovenReasonFailsClosed(request.ResolvedWriteTargets[hookpaths.UnprovenReasonKey]) &&
 				request.ResolvedWriteTargets[hookpaths.ShareBodyUnreadKey] != "1" &&
 				request.ResolvedWriteTargets[hookpaths.BackupUnresolvedKey] != "1" &&
 				!v2ShellSyntaxUnreadable(cmd) &&
@@ -1007,4 +1007,13 @@ func v2HasGlobFactKeys(targets map[string]string) bool {
 		}
 	}
 	return false
+}
+
+func v2UnprovenReasonFailsClosed(reason string) bool {
+	switch reason {
+	case hookpaths.UnprovenParserFault, hookpaths.UnprovenBoundedPaths, hookpaths.UnprovenLinkUnread, "shell-parse", "shell-parse-bound":
+		return true
+	default:
+		return false
+	}
 }

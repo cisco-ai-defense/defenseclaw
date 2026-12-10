@@ -2810,6 +2810,14 @@ func (w *walker) applyCWDChange(program string, args []Word, dialect Dialect, co
 		return false
 	}
 	if popd {
+		if !cond && len(args) == 0 && len(w.cwdStack) > 0 && w.cwdStack[len(w.cwdStack)-1] != "" {
+			n := len(w.cwdStack)
+			prev := w.cwdStack[n-1]
+			w.cwdStack = w.cwdStack[:n-1]
+			w.setCWDState(cwdState{cwd: prev})
+			w.trackDirStackUpdate("popd", args, prev, "")
+			return true
+		}
 		// popd -n pops a stack entry without changing directory; a plain popd
 		// rotates to the next. Either way the exact result is not modeled
 		// cheaply: go dynamic (review N4-2).
@@ -2896,7 +2904,11 @@ func (w *walker) applyCWDChange(program string, args []Word, dialect Dialect, co
 	w.trackDirStackUpdate(program, args, old.cwd, stackTarget)
 	joined := succ
 	if mayFail {
-		joined = joinCWD(succ, old)
+		if old.cwd != "" && succ.cwd != "" && w.o.LinkNameIsDir != nil && !w.o.LinkNameIsDir(succ.cwd) {
+			joined = joinCWD(old, succ)
+		} else {
+			joined = joinCWD(succ, old)
+		}
 	}
 	w.setCWDState(joined)
 	if mayFail && succ.cwd != "" {
