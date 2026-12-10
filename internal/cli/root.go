@@ -178,6 +178,9 @@ func applyPrivacyConfig(c *config.Config) {
 	// (Cisco AI Defense is_redaction_enabled) on managed_enterprise so
 	// the gateway emit choke points only honor it in that mode.
 	gateway.SetManagedEnterpriseActive(managedEnterprise)
+	// Record the guardrail.aid_only flag so local detectors can gate on
+	// "managed OR aid_only".
+	gateway.SetAIDOnlyActive(c.Guardrail.AIDOnly)
 }
 
 func initOTelProvider() {

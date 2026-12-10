@@ -273,35 +273,69 @@ func (a *APIServer) handleInspectToolResponse(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	outputStr := truncateInspectContent(string(req.Output), maxInspectContentLen)
-
 	fmt.Fprintf(os.Stderr, "[inspect] >>> post-tool tool=%q output_len=%d exit_code=%d\n",
-		req.Tool, len(outputStr), req.ExitCode)
+		req.Tool, len(req.Output), req.ExitCode)
 
 	t0 := time.Now()
 
-	ruleFindings, err := scanWithTimeout(r.Context(), outputStr, req.Tool+"-response", inspectScanTimeout)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "[inspect] post-tool scan timeout after %s\n", time.Since(t0))
-		a.writeJSON(w, http.StatusGatewayTimeout, map[string]string{"error": "scan timeout"})
-		return
-	}
-	verdict := a.buildVerdict(ruleFindings, "tool_response", false)
+	var verdict *ToolInspectVerdict
 
-	// Judge lane (J3-3c/J3-3d): the generic /inspect/tool-response
-	// endpoint was regex-only. Forward the tool output to the LLM judge
-	// for connectors opted into the completion direction via
-	// guardrail.judge.hook_connectors + EffectiveStrategy("completion").
-	// Tool output is completion-shaped (matches the proxy lane's
-	// inspectToolResult). This is the J3-3c timeout split: the regex
-	// scan above keeps the 200ms inspectScanTimeout cap, while the judge
-	// runs on a deadline-free context.Background() bounded only by its
-	// own HookTimeout. The shipped default (regex_only) ⇒ no judge call.
-	// ToolResponseInspectRequest carries no connector field, so the gate
-	// resolves the process connector via connectorName().
-	if jv := a.runHookJudge(context.Background(), "completion", "completion",
-		a.connectorName(), outputStr, req.Tool, verdict); jv != nil {
-		verdict = mergeWithJudgeVerdict(verdict, jv)
+	// AID-only lane: under guardrail.aid_only (but not managed_enterprise),
+	// route tool response content to Cisco AI Defense the same way the native
+	// Claude Code and Codex PostToolUse hooks do. This unifies tool-result
+	// inspection across subprocess-style connectors (inspect-tool-response.sh)
+	// and the natively integrated proxies.
+	if a.aidOnly() && !a.managedAIDOnly() {
+		// Unmarshal the JSON RawMessage to get the actual output string.
+		// req.Output is JSON-encoded (e.g., `""` for empty string, `"content"` for "content").
+		var outputStr string
+		if len(req.Output) > 0 {
+			if err := json.Unmarshal(req.Output, &outputStr); err != nil {
+				// Fallback: treat as plain string if unmarshal fails
+				outputStr = string(req.Output)
+			}
+		}
+		outputStr = truncateInspectContent(outputStr, maxInspectContentLen)
+
+		// Empty output allows without consulting AID (matches proxy lane).
+		if outputStr == "" {
+			verdict = &ToolInspectVerdict{Action: "allow", Severity: "NONE", Findings: []string{}}
+		} else {
+			// Forward to AID as "tool_result" direction, using the generic "message"
+			// tool name (matches the proxy PostToolUse / inspectToolResult path).
+			verdict = a.inspectMessageContent(r.Context(), &ToolInspectRequest{
+				Tool:      "message",
+				Content:   outputStr,
+				Direction: "tool_result",
+				Connector: a.connectorName(),
+			})
+		}
+	} else {
+		// Non-aid_only: existing regex + judge path (unchanged from 1f786ca0f8).
+		outputStr := truncateInspectContent(string(req.Output), maxInspectContentLen)
+		ruleFindings, err := scanWithTimeout(r.Context(), outputStr, req.Tool+"-response", inspectScanTimeout)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "[inspect] post-tool scan timeout after %s\n", time.Since(t0))
+			a.writeJSON(w, http.StatusGatewayTimeout, map[string]string{"error": "scan timeout"})
+			return
+		}
+		verdict = a.buildVerdict(ruleFindings, "tool_response", false)
+
+		// Judge lane (J3-3c/J3-3d): the generic /inspect/tool-response
+		// endpoint was regex-only. Forward the tool output to the LLM judge
+		// for connectors opted into the completion direction via
+		// guardrail.judge.hook_connectors + EffectiveStrategy("completion").
+		// Tool output is completion-shaped (matches the proxy lane's
+		// inspectToolResult). This is the J3-3c timeout split: the regex
+		// scan above keeps the 200ms inspectScanTimeout cap, while the judge
+		// runs on a deadline-free context.Background() bounded only by its
+		// own HookTimeout. The shipped default (regex_only) ⇒ no judge call.
+		// ToolResponseInspectRequest carries no connector field, so the gate
+		// resolves the process connector via connectorName().
+		if jv := a.runHookJudge(context.Background(), "completion", "completion",
+			a.connectorName(), outputStr, req.Tool, verdict); jv != nil {
+			verdict = mergeWithJudgeVerdict(verdict, jv)
+		}
 	}
 
 	verdict.applyMode(inspectMode(a.scannerCfg))

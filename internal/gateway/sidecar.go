@@ -1250,6 +1250,8 @@ func (s *Sidecar) applyConfigReload(ctx context.Context, oldCfg, newCfg *config.
 	// Keep the cloud-controlled per-inspection redaction gate consistent
 	// across hot reloads too.
 	SetManagedEnterpriseActive(nextManagedEnterprise)
+	// Keep the guardrail.aid_only flag consistent across hot reloads too.
+	SetAIDOnlyActive(next.Guardrail.AIDOnly)
 	appliedCfg := current
 	if !onlyConfigReloadModeChanged(oldCfg, newCfg) {
 		appliedCfg = s.publishConfig(&next)
@@ -2543,6 +2545,24 @@ func (s *Sidecar) runGuardrail(ctx context.Context) error {
 			// (AID down/timeout/unwired) fail open. Log once at boot so
 			// operators see the posture in the sidecar log.
 			fmt.Fprintln(os.Stderr, "[guardrail] managed_enterprise: local detections disabled; Cisco AI Defense authoritative (fail-open on AID unavailable)")
+		} else if s.currentConfig().Guardrail.AIDOnly {
+			// aid_only without managed_enterprise: use the API-key-based
+			// AID client (already wired by NewGuardrailProxy), enable
+			// managed mode (AID-authoritative merge), and set fail-closed
+			// based on hook_fail_mode. The cisco_ai_defense config block
+			// must be populated with either an inline key or api_key_env.
+			aidFailClosed := s.currentConfig().Guardrail.AIDFailClosed()
+			proxy.SetAIDOnly(aidFailClosed)
+			SetAIDOnlyActive(true)
+			failMode := "open"
+			if aidFailClosed {
+				failMode = "closed"
+			}
+			fmt.Fprintf(os.Stderr, "[guardrail] aid_only: local detections disabled; Cisco AI Defense authoritative (fail-%s on AID unavailable)\n", failMode)
+			if !proxy.HasCiscoClient() {
+				fmt.Fprintln(os.Stderr, "[guardrail] WARNING: aid_only enabled but cisco_ai_defense client unwired; all requests will fail-"+failMode)
+				EmitCiscoError(ctx, tel, gatewaylog.ErrCodeConfigLoadFailed, "aid_only mode enabled but no AID client configured")
+			}
 		}
 		// Start connector hook self-heal before the observability-only
 		// short-circuit below. Hook-native connectors (codex, claudecode,

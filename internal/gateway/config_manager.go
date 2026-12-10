@@ -340,6 +340,9 @@ func diffConfigs(oldCfg, newCfg *config.Config) ConfigDiff {
 		!reflect.DeepEqual(oldCfg.Guardrail.Connectors, newCfg.Guardrail.Connectors) {
 		restart = append(restart, "guardrail.connectors")
 	}
+	if oldCfg.Guardrail.AIDOnly != newCfg.Guardrail.AIDOnly {
+		restart = append(restart, "guardrail.aid_only")
+	}
 	if oldCfg.DeploymentMode != newCfg.DeploymentMode {
 		restart = append(restart, "deployment_mode")
 	}

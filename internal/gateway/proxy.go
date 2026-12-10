@@ -121,6 +121,10 @@ type GuardrailProxy struct {
 	rtMu         sync.RWMutex
 	mode         string
 	blockMessage string
+	// aidOnlyLane is set by SetAIDOnly: the guardrail.aid_only lane (not
+	// managed_enterprise) is armed, so a reload re-applies the AID fail
+	// mode from hook_fail_mode.
+	aidOnlyLane bool
 
 	// registry + setupOpts enable runtime connector hot-swap when the
 	// active connector changes in config.yaml.
@@ -493,6 +497,54 @@ func (p *GuardrailProxy) SetManagedInspection(managed bool, replacement Inspecto
 	}
 }
 
+// SetAIDOnly configures the proxy for guardrail.aid_only mode. It enables
+// managed mode (SetManagedMode) so the inspector uses the AID-only lane, and
+// sets the fail-closed flag based on hook_fail_mode. The existing ciscoClient
+// (the API-key-based opensource AID client wired by NewGuardrailProxy from
+// config.yaml's cisco_ai_defense block) is kept unchanged — this method does
+// NOT replace it, unlike SetManagedInspection which wires a new CMID-auth
+// client for managed_enterprise.
+func (p *GuardrailProxy) SetAIDOnly(failClosed bool) {
+	if p == nil {
+		return
+	}
+	g, ok := p.inspector.(*GuardrailInspector)
+	if !ok {
+		return
+	}
+	g.SetManagedMode(true)
+	g.SetAIDFailClosed(failClosed)
+	p.rtMu.Lock()
+	p.aidOnlyLane = true
+	p.rtMu.Unlock()
+}
+
+// inspectsMessagesOnly reports whether the inspector decides on the request
+// messages alone and ignores the content argument (managed_enterprise or
+// aid_only: the AID-only lane). Re-inspecting different content with the
+// same messages then sends AI Defense an identical request.
+func (p *GuardrailProxy) inspectsMessagesOnly() bool {
+	if p == nil {
+		return false
+	}
+	g, ok := p.inspector.(*GuardrailInspector)
+	return ok && g.managedMode
+}
+
+// HasCiscoClient reports whether the proxy's inspector has a wired Cisco AI
+// Defense client. Used to detect misconfigured aid_only installations where
+// the cisco_ai_defense config block is incomplete.
+func (p *GuardrailProxy) HasCiscoClient() bool {
+	if p == nil {
+		return false
+	}
+	g, ok := p.inspector.(*GuardrailInspector)
+	if !ok {
+		return false
+	}
+	return g.ciscoClient != nil
+}
+
 // ApplyGuardrailConfig applies a validated config.yaml guardrail snapshot to
 // the live proxy without rereading any side files.
 func (p *GuardrailProxy) ApplyGuardrailConfig(cfg *config.GuardrailConfig) {
@@ -507,6 +559,13 @@ func (p *GuardrailProxy) ApplyGuardrailConfig(cfg *config.GuardrailConfig) {
 		p.inspector.SetScannerMode(cfg.ScannerMode)
 	}
 	p.inspector.SetHILTConfig(cfg.HILT.Enabled, cfg.HILT.MinSeverity)
+	if p.aidOnlyLane {
+		// SetAIDOnly only runs at boot; re-apply the fail mode so a
+		// hot-reloaded hook_fail_mode reaches the proxy lane.
+		if g, ok := p.inspector.(*GuardrailInspector); ok {
+			g.SetAIDFailClosed(cfg.AIDFailClosed())
+		}
+	}
 	if strategySetter, ok := p.inspector.(interface {
 		SetDetectionStrategy(global, prompt, completion, toolCall string, sweep bool)
 	}); ok {
@@ -1098,7 +1157,10 @@ func (p *GuardrailProxy) handlePassthrough(w http.ResponseWriter, r *http.Reques
 		// any client can forge, so we additionally inspect the RAW user text
 		// when the strip actually changed the content. Either path can
 		// trigger a block; we keep the stricter verdict.
-		if inspectionText != userText {
+		// Skipped when the inspector decides on the messages alone (managed
+		// or aid_only): both calls would send AI Defense the identical
+		// messages, doubling AID calls and the fail-closed latency.
+		if inspectionText != userText && !p.inspectsMessagesOnly() {
 			rawVerdict := p.inspector.Inspect(r.Context(), "prompt", userText, partial.Messages, label, mode)
 			verdict = mergePromptVerdicts(verdict, rawVerdict)
 		}
@@ -2696,7 +2758,10 @@ func (p *GuardrailProxy) handleChatCompletion(w http.ResponseWriter, r *http.Req
 		// any client can forge, so we additionally inspect the RAW user text
 		// when the strip actually changed the content. Either path can
 		// trigger a block; we keep the stricter verdict.
-		if inspectionText != userText {
+		// Skipped when the inspector decides on the messages alone (managed
+		// or aid_only): both calls would send AI Defense the identical
+		// messages, doubling AID calls and the fail-closed latency.
+		if inspectionText != userText && !p.inspectsMessagesOnly() {
 			rawVerdict := p.inspector.Inspect(r.Context(), "prompt", userText, req.Messages, req.Model, mode)
 			verdict = mergePromptVerdicts(verdict, rawVerdict)
 		}

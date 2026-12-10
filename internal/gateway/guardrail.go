@@ -155,7 +155,14 @@ type GuardrailInspector struct {
 	// Toggled by NewGuardrailProxy via SetManagedMode; defaults to
 	// false so existing tests and opensource callers see the exact
 	// pre-change behavior.
-	managedMode       bool
+	managedMode bool
+	// aidFailClosed is true when guardrail.aid_only is true AND
+	// hook_fail_mode is "closed". When set, inspectManagedAIDOnly
+	// returns aidFailClosedVerdict() instead of allowVerdict() on
+	// AID unavailable / unwired. Defaults to false (fail-open), and
+	// is set via GuardrailProxy.SetAIDOnly at boot and re-applied by
+	// GuardrailProxy.ApplyGuardrailConfig on reload, hence atomic.
+	aidFailClosed     atomic.Bool
 	judge             *LLMJudge
 	policyDir         string
 	detectionStrategy string
@@ -239,6 +246,17 @@ func (g *GuardrailInspector) SetManagedMode(on bool) {
 		return
 	}
 	g.managedMode = on
+}
+
+// SetAIDFailClosed toggles the AID fail-closed mode. When true,
+// inspectManagedAIDOnly returns a block verdict (aidFailClosedVerdict)
+// instead of allowing when AI Defense is unavailable or unwired. Set via
+// GuardrailProxy.SetAIDOnly based on guardrail.aid_only + hook_fail_mode.
+func (g *GuardrailInspector) SetAIDFailClosed(on bool) {
+	if g == nil {
+		return
+	}
+	g.aidFailClosed.Store(on)
 }
 
 // mergeVerdict is the single choke point for combining local and cloud
@@ -570,16 +588,22 @@ func (g *GuardrailInspector) Inspect(ctx context.Context, direction, content str
 func (g *GuardrailInspector) inspectManagedAIDOnly(ctx context.Context, direction string, messages []ChatMessage) *ScanVerdict {
 	if g.ciscoClient == nil {
 		// Managed mode with no wired inspector = no decision-maker at all.
-		// Fail open, but surface it loudly so operators can alert on a
-		// misconfigured managed install rather than silently running with
-		// no enforcement.
+		// In fail-closed mode (aid_only + hook_fail_mode=closed), block.
+		// Otherwise fail open, but surface it loudly so operators can alert
+		// on a misconfigured managed install rather than silently running
+		// with no enforcement.
+		if g.aidFailClosed.Load() {
+			recordAIDFailClosed(ctx, aidFailOpenUnwired, direction)
+			return aidFailClosedVerdict()
+		}
 		recordManagedAIDFailOpen(ctx, aidFailOpenUnwired, direction)
 		return allowVerdict("ai-defense")
 	}
 	if len(messages) == 0 {
 		// Nothing to inspect (e.g. an empty completion). This is a benign
-		// skipped scan, not an availability failure — record it at info
-		// level with a distinct reason so it stays out of AID-outage alerts.
+		// skipped scan, not an availability failure — always allow, even
+		// when fail-closed. Record it at info level with a distinct reason
+		// so it stays out of AID-outage alerts.
 		recordManagedAIDFailOpen(ctx, aidFailOpenNoContent, direction)
 		return allowVerdict("ai-defense")
 	}
@@ -589,10 +613,15 @@ func (g *GuardrailInspector) inspectManagedAIDOnly(ctx context.Context, directio
 	elapsed := float64(time.Since(t0).Milliseconds())
 	endCisco(phaseAction(v), phaseSeverity(v), int64(elapsed))
 	if v == nil {
-		// AID down / timeout / token failure → fail open. The client
-		// already emitted EmitCiscoError for the underlying transport
-		// failure; this records the decision-level fail-open so operators
-		// can alert on sustained AID unavailability driving allow decisions.
+		// AID down / timeout / token failure. In fail-closed mode (aid_only
+		// + hook_fail_mode=closed), block. Otherwise fail open. The client
+		// already emitted EmitCiscoError for the underlying transport failure;
+		// this records the decision-level outcome so operators can alert on
+		// sustained AID unavailability.
+		if g.aidFailClosed.Load() {
+			recordAIDFailClosed(ctx, aidFailOpenUnavailable, direction)
+			return aidFailClosedVerdict()
+		}
 		recordManagedAIDFailOpen(ctx, aidFailOpenUnavailable, direction)
 		return allowVerdict("ai-defense")
 	}
@@ -649,6 +678,34 @@ func recordManagedAIDFailOpen(ctx context.Context, reason, direction string) {
 			"severity_hint": severityHint,
 			"direction":     direction,
 			"decision":      "allow",
+		})
+}
+
+// aidFailClosedVerdict returns the standard block verdict for fail-closed
+// mode when AI Defense is unavailable or unwired. Used by inspectManagedAIDOnly
+// when guardrail.aid_only=true and hook_fail_mode=closed.
+func aidFailClosedVerdict() *ScanVerdict {
+	return &ScanVerdict{
+		Action:   "block",
+		Severity: "HIGH",
+		Scanner:  "ai-defense",
+		Reason:   "AI Defense unavailable (fail-closed)",
+	}
+}
+
+// recordAIDFailClosed emits an observable signal for an AID fail-closed
+// block decision. Similar to recordManagedAIDFailOpen, but with decision=block
+// and component=aid_fail_closed. The reason parameter is one of the constants
+// aidFailOpenUnwired or aidFailOpenUnavailable. (aidFailOpenNoContent never
+// reaches here — inspectManagedAIDOnly always allows empty messages.)
+func recordAIDFailClosed(ctx context.Context, reason, direction string) {
+	emitDiagnostic(ctx, "aid_fail_closed",
+		"AID-only inspection failed closed",
+		map[string]string{
+			"reason":        reason,
+			"severity_hint": "high",
+			"direction":     direction,
+			"decision":      "block",
 		})
 }
 
@@ -1392,10 +1449,10 @@ var bulkAccessRegex = regexp.MustCompile(
 	`(?i)\b(?:users_list|contacts_list|mail_search|delegated_email_list_principals)\b.*\btop\s+\d{2,}\b`)
 
 func scanLocalPatterns(direction, content string) *ScanVerdict {
-	// managed_enterprise: local regex detection is disabled — Cisco AI
-	// Defense is authoritative. Return an allow verdict so any residual
-	// call site (router lane, etc.) produces no local signal.
-	if ManagedEnterpriseActive() {
+	// managed_enterprise or aid_only: local regex detection is disabled —
+	// Cisco AI Defense is authoritative. Return an allow verdict so any
+	// residual call site (router lane, etc.) produces no local signal.
+	if LocalDetectorsDisabled() {
 		return allowVerdict("local-pattern")
 	}
 	// Snapshot the pattern set once per call under the read mutex so a
@@ -1587,10 +1644,10 @@ var bare9DigitRegex = regexp.MustCompile(`\b\d{9}\b`)
 var creditCardRegex = regexp.MustCompile(`(?:\b(?:4\d{3}|5[1-5]\d{2}|6(?:011|5\d{2}))[- ]?\d{4}[- ]?\d{4}[- ]?\d{4}\b|\b3[47]\d{2}[- ]?\d{6}[- ]?\d{5}\b)`)
 
 func triagePatterns(direction, content string) []TriageSignal {
-	// managed_enterprise: local regex detection is disabled — Cisco AI
-	// Defense is authoritative. Emit no triage signals so the judge/router
-	// paths see nothing to escalate.
-	if ManagedEnterpriseActive() {
+	// managed_enterprise or aid_only: local regex detection is disabled —
+	// Cisco AI Defense is authoritative. Emit no triage signals so the
+	// judge/router paths see nothing to escalate.
+	if LocalDetectorsDisabled() {
 		return nil
 	}
 	// Snapshot the overridable pattern sets once for the lifetime of

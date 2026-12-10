@@ -1332,6 +1332,16 @@ type GuardrailConfig struct {
 	Host        string `mapstructure:"host"                 yaml:"host,omitempty"`
 	Port        int    `mapstructure:"port"                 yaml:"port"`
 
+	// AIDOnly, when true, enables AI Defense-only guardrail mode: the
+	// gateway sends every tool/prompt/completion to Cisco AI Defense for
+	// inspection but skips local CodeGuard scans. This mode requires
+	// scanner_mode to be "remote" or "both" (validated at config load).
+	// When aid_only is true and hook_fail_mode is "closed" (or "close"),
+	// an unavailable AI Defense service causes the hook to block the
+	// request (fail-closed). When aid_only is false, the existing
+	// managed_enterprise fail-open behavior is unchanged.
+	AIDOnly bool `mapstructure:"aid_only"             yaml:"aid_only,omitempty"`
+
 	// Connector selects the active agent framework adapter. Written by
 	// `defenseclaw setup` and read by the sidecar at boot. When empty,
 	// defaults to "openclaw" for backward compatibility.
@@ -1689,6 +1699,13 @@ func (g *GuardrailConfig) Validate() error {
 	if g == nil {
 		return nil
 	}
+	// Validate aid_only requires scanner_mode to be "remote" or "both"
+	if g.AIDOnly {
+		scannerMode := strings.TrimSpace(strings.ToLower(g.ScannerMode))
+		if scannerMode != "remote" && scannerMode != "both" {
+			return fmt.Errorf("aid_only requires scanner_mode remote or both (got %q)", g.ScannerMode)
+		}
+	}
 	// Per-connector overrides, in sorted order for deterministic errors.
 	names := make([]string, 0, len(g.Connectors))
 	for name := range g.Connectors {
@@ -1746,13 +1763,14 @@ func validateGuardrailMode(mode string) error {
 }
 
 // validateGuardrailHookFailMode accepts the empty string (inherit/
-// default) plus the two canonical hook fail-mode sentinels.
+// default) plus the two canonical hook fail-mode sentinels. The alias
+// "close" is also accepted and normalized to "closed" by EffectiveHookFailMode().
 func validateGuardrailHookFailMode(mode string) error {
 	switch strings.TrimSpace(strings.ToLower(mode)) {
-	case "", "open", "closed":
+	case "", "open", "closed", "close":
 		return nil
 	default:
-		return fmt.Errorf("invalid hook_fail_mode %q (want \"open\" or \"closed\")", mode)
+		return fmt.Errorf("invalid hook_fail_mode %q (want \"open\", \"closed\", or \"close\")", mode)
 	}
 }
 
@@ -1810,17 +1828,33 @@ func validateAllowPrivateUpstreams(ips []string) error {
 //
 // Backwards compatibility: existing operators on v3 are protected by
 // the _migrate_0_4_0_seed_hook_fail_mode migration in
-// cli/defenseclaw/migrations.py, which writes “hook_fail_mode: open“
+// cli/defenseclaw/migrations.py, which writes "hook_fail_mode: open"
 // into config.yaml on first upgrade. New installs and explicit-empty
-// values get the safer default.
+// values get the safer default. The alias "close" is normalized to
+// "closed" for convenience.
 func (g *GuardrailConfig) EffectiveHookFailMode() string {
 	if g == nil {
 		return "closed"
 	}
-	if g.HookFailMode == "open" {
+	normalized := strings.TrimSpace(strings.ToLower(g.HookFailMode))
+	if normalized == "open" {
 		return "open"
 	}
+	// "close", "closed", empty string, or any other value collapses to "closed"
 	return "closed"
+}
+
+// AIDFailClosed returns true when AI Defense-only mode is enabled AND
+// the effective hook fail mode is "closed" (including the "close" alias).
+// This helper gates the fail-closed branch in the AI Defense unavailable
+// path: when true, an unreachable or erroring AI Defense service causes
+// the hook to block the request with Action: "block", Severity: "HIGH",
+// and Reason: "AI Defense unavailable (fail-closed)".
+func (g *GuardrailConfig) AIDFailClosed() bool {
+	if g == nil {
+		return false
+	}
+	return g.AIDOnly && g.EffectiveHookFailMode() == "closed"
 }
 
 // EffectiveHookFailModeFor returns the hook fail mode for the named
@@ -3352,6 +3386,7 @@ func setDefaults(dataDir string) {
 	viper.SetDefault("guardrail.hook_self_heal", true)
 	viper.SetDefault("guardrail.hook_self_heal_debounce_ms", 500)
 	viper.SetDefault("guardrail.scanner_mode", "both")
+	viper.SetDefault("guardrail.aid_only", false)
 	viper.SetDefault("guardrail.connector", "")
 	viper.SetDefault("guardrail.connectors", map[string]any{})
 	viper.SetDefault("guardrail.host", "")
