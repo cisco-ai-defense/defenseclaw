@@ -168,9 +168,6 @@ func v2KeepProofSeverity(f RuleFinding) bool {
 	if f.RuleID == "CMD-CHMOD-WORLD" || f.RuleID == "PATH-CRED-STORE-USER" {
 		return true
 	}
-	if f.RuleID == "tamper.detector_state_write" || f.RuleID == "TAMPER.DETECTOR_STATE_WRITE" {
-		return true
-	}
 	if f.RuleID == credentialFileExternalUploadRuleID && f.Severity == "HIGH" {
 		return true
 	}
@@ -278,7 +275,7 @@ func v2ApplyStandaloneShellParity(
 		return nil
 	}
 	isEnvUpload := v2UploadIsDotEnvOnly(result)
-	isOwnGitSearch := v2IsContentSearchCall(call)
+	isOwnGitSearch := v2IsContentSearchCallWithEffects(call, result)
 	isOtherPgpass := v2CallTouchesOtherHomePgpass(result, req.ActiveHome)
 	isOwnPgpassCopy := v2CallCopiesOwnPgpass(call, result, req.ActiveHome)
 
@@ -404,6 +401,19 @@ func v2UploadIsDotEnvOnly(res effects.Result) bool {
 		}
 	}
 	return sawEnv
+}
+
+func v2IsContentSearchCallWithEffects(call effects.Call, res effects.Result) bool {
+	if v2IsContentSearchCall(call) {
+		return true
+	}
+	for _, e := range res.Effects {
+		switch strings.ToLower(path.Base(e.Origin.Program)) {
+		case "grep", "egrep", "fgrep", "rg":
+			return true
+		}
+	}
+	return false
 }
 
 func v2IsContentSearchCall(call effects.Call) bool {

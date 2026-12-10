@@ -17,6 +17,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/effects/fsres"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/decide"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/semantic"
+	"github.com/defenseclaw/defenseclaw/internal/guardrail/semanticpb"
 )
 
 func v2DialectFromActionFacts(d actionfacts.Dialect) effects.Dialect {
@@ -190,15 +191,20 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 		case decide.RuleAuthorizedKeysWrite:
 			findings[i].RuleID = "persistence.ssh_authorized_keys_command"
 			findings[i].proof.ruleID = "persistence.ssh_authorized_keys_command"
-		case "TAMPER.DETECTOR_STATE_WRITE":
+		case "TAMPER.DETECTOR_STATE_WRITE", "tamper.detector_state_write":
 			findings[i].RuleID = "tamper.detector_state_write"
 			findings[i].proof.ruleID = "tamper.detector_state_write"
+			if findings[i].Proof.Source == effectProofSource && findings[i].Proof.Target == decide.TargetState && findings[i].Proof.Certainty == decide.CertKnown {
+				findings[i].Proof.Source = "gateway:tamper.detector_state_write"
+			}
 		}
 	}
 	findings = v2ParityAdjustFindings(ctx, request, v2Req, res, findings)
 	// Managed ProtectedHomeHook without hook-client write-target evidence:
 	// a mutating path effect cannot be verified against user-home symlinks, so fail closed.
-	if request.ProtectedHomeHook && !request.UnknownKeyPossibleOverflow && !v2ParityHasRule(findings, "tamper.detector_state_write") && v2ProtectedHomeHasUnverifiedWrite(request, res.ExtractResult) {
+	managedUnknownAK := request.ProtectedHomeHook && request.ResolvedWriteTargets == nil &&
+		res.Shadow.Tier == string(effectTierUnknown) && effectSetContains(res.Shadow.Sets, effectrules.SetSSHAuthorizedKeys)
+	if request.ProtectedHomeHook && !request.UnknownKeyPossibleOverflow && !v2ParityHasRule(findings, "tamper.detector_state_write") && (managedUnknownAK || v2ProtectedHomeHasUnverifiedWrite(request, res.ExtractResult)) {
 		f := RuleFinding{
 			RuleID:     "persistence.ssh_authorized_keys_command",
 			Title:      unreadWriteTargetTitle,
@@ -249,11 +255,8 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 	}
 
 	gen := request.generation
-	if gen == nil && request.Connector != "" {
-		gen = connectorRuleGenerationFor(request.Connector)
-	}
 	if gen == nil {
-		gen = snapshotRulePackGeneration(request.Connector)
+		gen = snapshotRulePackGenerationFor(ctx, request.Connector)
 	}
 
 	// Scope findings to meet members if a profile combination generation is active.
@@ -277,17 +280,22 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 		}
 		findings = scoped
 	} else if gen != nil {
-		// Honor explicit rule-pack severity overrides (e.g. opt-in policy packs
-		// raising a builtin rule from HIGH to CRITICAL).
-		for i := range findings {
-			if v2KeepProofSeverity(findings[i]) || findings[i].Proof.Recorded() {
+		// Drop rules explicitly tombstoned in the active pack (GAP-2198) and
+		// honor explicit rule-pack severity overrides.
+		kept := make([]RuleFinding, 0, len(findings))
+		for _, f := range findings {
+			if v2RuleTombstonedInGeneration(gen, f.RuleID) {
 				continue
 			}
-			if sev := effectRuleSeverity(gen, findings[i].RuleID); sev != "" &&
-				severityRank[sev] > severityRank[findings[i].Severity] {
-				findings[i].Severity = sev
+			if !v2KeepProofSeverity(f) && !f.Proof.Recorded() {
+				if sev := effectRuleSeverity(gen, f.RuleID); sev != "" &&
+					severityRank[sev] > severityRank[f.Severity] {
+					f.Severity = sev
+				}
 			}
+			kept = append(kept, f)
 		}
+		findings = kept
 	}
 
 	var analyzedFacts *actionfacts.Facts
@@ -395,7 +403,7 @@ func appendV2SecretAndCustomRuleFindings(
 	}
 
 	if gen == nil {
-		gen = snapshotRulePackGeneration(request.Connector)
+		gen = snapshotRulePackGenerationFor(ctx, request.Connector)
 	}
 
 	// 1. Secret patterns (SEC-*) via shared validated secrets category scanner (non-shell tools).
@@ -423,86 +431,138 @@ func appendV2SecretAndCustomRuleFindings(
 		return findings
 	}
 
-	// 2. Opt-in YAML policy packs & custom operator regex rules: only skip exact
-	// builtin rule IDs owned by v2 (never skip arbitrary . / CMD- / PATH- / NET- IDs).
-	if text != "" {
-		for _, cat := range gen.categories {
-			for _, rule := range cat.Rules {
-				expr := strings.TrimSpace(rule.Expression)
-				if rule.Pattern == nil || (expr != "" && expr != "true") ||
-					patternNeverMatches(rule.Pattern) || seen[rule.ID] {
-					continue
-				}
-				if v2IsBuiltinRuleID(rule.ID) || v2IsMigratedLiteralRule(gen, rule.ID) {
-					continue
-				}
-				if rule.Pattern.MatchString(text) {
-					seen[rule.ID] = true
-					rf := RuleFinding{
-						RuleID:     rule.ID,
-						Title:      rule.Title,
-						Severity:   strings.ToUpper(strings.TrimSpace(rule.Severity)),
-						Confidence: rule.Confidence,
-					}
-					if rf.Confidence == 0 {
-						rf.Confidence = 1
-					}
-					// Raw regex matches without an authoritative semantic or effect proof
-					// remain detection-only at the trusted-action proof boundary (so
-					// CRITICAL pattern findings escalate to the LLM judge instead of
-					// blocking synchronously).
-					rf.Proof = recordProof
-					findings = append(findings, rf)
-				}
+	type memberPack struct {
+		pack    *compiledRulePackCategories
+		profile string
+	}
+	var packs []memberPack
+	isMeet := len(gen.members) > 0
+	if isMeet {
+		for i, m := range gen.members {
+			prof := ""
+			if i < len(gen.memberNames) {
+				prof = gen.memberNames[i]
 			}
+			packs = append(packs, memberPack{pack: m, profile: prof})
 		}
+	} else {
+		packs = []memberPack{{pack: gen}}
 	}
 
-	// 3. Opt-in YAML policy packs & custom operator CEL semantic rules:
-	// zero cost when no non-builtin CEL rules are loaded in the active pack.
-	var optInSemantic []compiledSemanticRule
-	for _, cand := range gen.semanticRules {
-		expr := strings.TrimSpace(cand.rule.Expression)
-		if cand.program == nil || expr == "" || expr == "true" || expr == "false" ||
-			seen[cand.rule.ID] || v2IsBuiltinRuleID(cand.rule.ID) {
-			continue
-		}
-		optInSemantic = append(optInSemantic, cand)
+	budget := request.budget
+	if budget == nil {
+		budget = newTrustedActionBudget(isMeet)
 	}
-	if len(optInSemantic) > 0 {
-		evalCtx := ctx
-		if evalCtx == nil {
-			evalCtx = context.Background()
+	evalCtx := ctx
+	if evalCtx == nil {
+		evalCtx = context.Background()
+	}
+
+	var (
+		projReady bool
+		projFacts actionfacts.Facts
+		projOK    bool
+		projVal   *semanticpb.Facts
+	)
+	ensureProjection := func() (actionfacts.Facts, *semanticpb.Facts, bool) {
+		if projReady {
+			return projFacts, projVal, projOK
 		}
-		facts := ensureFacts()
-		if !facts.EnforcementEligible() {
-			if reduced, ok := v2ReduceCMDWrapperFacts(request.Input, facts); ok {
-				facts = reduced
+		projReady = true
+		projFacts = ensureFacts()
+		if !projFacts.EnforcementEligible() {
+			if reduced, ok := v2ReduceCMDWrapperFacts(request.Input, projFacts); ok {
+				projFacts = reduced
 			}
 		}
-		if facts.EnforcementEligible() {
-			if proj, code := semantic.Project(facts); code == semantic.ProjectionOK {
-				var consumed uint64
+		if projFacts.EnforcementEligible() {
+			if p, code := semantic.Project(projFacts); code == semantic.ProjectionOK {
+				projVal, projOK = p, true
+			}
+		}
+		return projFacts, projVal, projOK
+	}
+
+	for _, mp := range packs {
+		if mp.pack == nil {
+			continue
+		}
+		memberSeen := make(map[string]bool, len(findings))
+		for _, f := range findings {
+			if f.profile == mp.profile || (!isMeet && f.profile == "") {
+				memberSeen[f.RuleID] = true
+			}
+		}
+
+		// 2. Opt-in YAML policy packs & custom operator regex rules: only skip exact
+		// builtin rule IDs owned by v2 (never skip arbitrary . / CMD- / PATH- / NET- IDs).
+		if text != "" {
+			for _, cat := range mp.pack.categories {
+				for _, rule := range cat.Rules {
+					expr := strings.TrimSpace(rule.Expression)
+					if rule.Pattern == nil || (expr != "" && expr != "true") ||
+						patternNeverMatches(rule.Pattern) || memberSeen[rule.ID] {
+						continue
+					}
+					if v2IsBuiltinRuleID(rule.ID) || v2IsMigratedLiteralRule(mp.pack, rule.ID) {
+						continue
+					}
+					if rule.Pattern.MatchString(text) {
+						memberSeen[rule.ID] = true
+						rf := RuleFinding{
+							RuleID:     rule.ID,
+							Title:      rule.Title,
+							Severity:   strings.ToUpper(strings.TrimSpace(rule.Severity)),
+							Confidence: rule.Confidence,
+							profile:    mp.profile,
+						}
+						if rf.Confidence == 0 {
+							rf.Confidence = 1
+						}
+						rf.Proof = recordProof
+						findings = append(findings, rf)
+					}
+				}
+			}
+		}
+
+		// 3. Opt-in YAML policy packs & custom operator CEL semantic rules:
+		// zero cost when no non-builtin CEL rules are loaded in the active pack.
+		var optInSemantic []compiledSemanticRule
+		for _, cand := range mp.pack.semanticRules {
+			expr := strings.TrimSpace(cand.rule.Expression)
+			if cand.program == nil || expr == "" || expr == "true" || expr == "false" ||
+				memberSeen[cand.rule.ID] || v2IsBuiltinRuleID(cand.rule.ID) {
+				continue
+			}
+			optInSemantic = append(optInSemantic, cand)
+		}
+		if len(optInSemantic) > 0 {
+			facts, proj, ok := ensureProjection()
+			if ok {
 				for _, cand := range optInSemantic {
-					if evalCtx.Err() != nil || consumed >= trustedActionDispatchMaxCost {
+					if evalCtx.Err() != nil {
 						break
 					}
-					if seen[cand.rule.ID] {
+					if memberSeen[cand.rule.ID] {
+						continue
+					}
+					if budget.spent() && !budget.judged(cand, 0) {
 						continue
 					}
 					owner, hasOwner := semanticProtectiveProfileOwners[cand.rule.ID]
 					if hasOwner && owner.prerequisite != nil && !owner.prerequisite(facts) {
 						continue
 					}
-					res, evalCode := cand.program.EvalBool(evalCtx, proj)
-					consumed += res.Cost
-					if evalCode == semantic.EvalOK && res.Matched && consumed <= trustedActionDispatchMaxCost {
-						seen[cand.rule.ID] = true
+					res, evalCode, withinBudget := budget.eval(evalCtx, cand, 0, proj)
+					if withinBudget && evalCode == semantic.EvalOK && res.Matched {
+						memberSeen[cand.rule.ID] = true
 						rf := RuleFinding{
 							RuleID:     cand.rule.ID,
 							Title:      cand.rule.Title,
 							Severity:   strings.ToUpper(strings.TrimSpace(cand.rule.Severity)),
 							Confidence: cand.rule.Confidence,
+							profile:    mp.profile,
 						}
 						if rf.Confidence == 0 {
 							rf.Confidence = 1
@@ -517,6 +577,9 @@ func appendV2SecretAndCustomRuleFindings(
 				}
 			}
 		}
+	}
+	if isMeet {
+		noteMeetBudget(gen, budget)
 	}
 
 	return findings
@@ -665,10 +728,31 @@ func v2ProtectedHomeHasUnverifiedWrite(request trustedActionRequest, res effects
 			}
 			if e.Target.Type == effects.TargetPath {
 				tp := e.Target.Path
+				if tp == "" && e.TargetState == effects.TargetStateKnown {
+					continue
+				}
 				if tp == "" || parityRes.Resolve(tp, flavor).Unanswered {
 					return true
 				}
 			} else if v2ProtectedHomeTargetUnverified(e) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// v2RuleTombstonedInGeneration reports whether id is explicitly defined in
+// gen.categories yet has no live rule (tombstoned with a^ or expression: false,
+// e.g. CMD-PIPE-CURL in the permissive pack; GAP-2198).
+func v2RuleTombstonedInGeneration(gen *compiledRulePackCategories, id string) bool {
+	if gen == nil || id == "" || effectRuleSeverity(gen, id) != "" {
+		return false
+	}
+	want := strings.ToUpper(strings.TrimSpace(id))
+	for _, cat := range gen.categories {
+		for _, r := range cat.Rules {
+			if strings.ToUpper(strings.TrimSpace(r.ID)) == want {
 				return true
 			}
 		}

@@ -344,6 +344,7 @@ type walker struct {
 	writeByKey map[string]int    // path key -> 1-based effect index that wrote it
 
 	env         map[string]string
+	dynEnv      map[string]bool  // variables assigned dynamically (value unknown; default op cannot assume unset)
 	captured    map[string][]int // bounded reads assigned from a command substitution
 	capturedOut []int            // content printed by the substitution being walked
 	curCWD      string
@@ -1214,7 +1215,15 @@ func (w *walker) resolveWord(wd Word) Word {
 			if s.Var == "PWD" && !w.pwdOwn && !w.namerefSeen {
 				v, ok = w.cwdWord(i == 0)
 			}
-			if ok && s.Op != nil {
+			if s.Op != nil && (s.Op.Kind == "-" || s.Op.Kind == ":-") {
+				if !ok {
+					if !w.dynEnv[s.Var] {
+						v, ok = s.Op.Pat, true
+					}
+				} else if s.Op.Kind == ":-" && v == "" {
+					v = s.Op.Pat
+				}
+			} else if ok && s.Op != nil {
 				if v == "." && s.Var == "PWD" {
 					ok = false
 				} else {
@@ -1857,6 +1866,7 @@ func (w *walker) command(c *Cmd, dialect Dialect, depth int, cond bool) {
 		if rv.Static {
 			w.ownVars()
 			w.env[a.Name] = rv.Value
+			delete(w.dynEnv, a.Name)
 			if a.Name == "PWD" {
 				w.pwdOwn = true
 			}
@@ -1874,6 +1884,10 @@ func (w *walker) command(c *Cmd, dialect Dialect, depth int, cond bool) {
 			} else {
 				delete(w.env, a.Name)
 			}
+			if w.dynEnv == nil {
+				w.dynEnv = map[string]bool{}
+			}
+			w.dynEnv[a.Name] = true
 			if a.Name == "HOME" && dialect == DialectPOSIX {
 				w.curHome = "" // a dynamic home makes ~ dynamic (review N3 E2)
 			}
@@ -5058,6 +5072,7 @@ type scopeState struct {
 	narrowed      *cwdState
 	narrowedOther *cwdState
 	// varsOwned: the saved scope owned its env / exported maps.
+	dynEnv    map[string]bool
 	varsOwned bool
 	execState bool
 	debugTrap bool
@@ -5069,7 +5084,7 @@ type scopeState struct {
 // mutable parts (env, exported set, cwd candidates), so nothing the child does
 // to them can leak into the parent when restoreScope puts the originals back.
 func (w *walker) saveScope() scopeState {
-	s := scopeState{cwd: w.curCWD, home: w.curHome, alt: w.cwdAlt, stack: w.cwdStack, env: w.env, captured: w.captured,
+	s := scopeState{cwd: w.curCWD, home: w.curHome, alt: w.cwdAlt, stack: w.cwdStack, env: w.env, dynEnv: w.dynEnv, captured: w.captured,
 		exported: w.exported, chain: w.cdChain, narrowed: w.narrowed, narrowedOther: w.narrowedOther,
 		execState: w.execState, debugTrap: w.debugTrap, pwdOwn: w.pwdOwn, pwdFunc: w.pwdFunc}
 	w.debugTrap = false // a subshell does not inherit a DEBUG trap
@@ -5091,13 +5106,14 @@ func (w *walker) ownVars() {
 		return
 	}
 	w.env = cloneEnv(w.env)
+	w.dynEnv = cloneBools(w.dynEnv)
 	w.exported = cloneBools(w.exported)
 	w.captured = cloneCaptured(w.captured)
 	w.varsOwned = true
 }
 
 func (w *walker) restoreScope(s scopeState) {
-	w.curCWD, w.curHome, w.cwdAlt, w.cwdStack, w.env = s.cwd, s.home, s.alt, s.stack, s.env
+	w.curCWD, w.curHome, w.cwdAlt, w.cwdStack, w.env, w.dynEnv = s.cwd, s.home, s.alt, s.stack, s.env, s.dynEnv
 	w.captured = s.captured
 	w.exported, w.cdChain, w.narrowed, w.narrowedOther = s.exported, s.chain, s.narrowed, s.narrowedOther
 	w.varsOwned = s.varsOwned
@@ -5133,6 +5149,7 @@ func cloneBools(in map[string]bool) map[string]bool {
 func (w *walker) unsetVar(name string) {
 	w.ownVars()
 	delete(w.env, name)
+	delete(w.dynEnv, name)
 	delete(w.captured, name)
 	delete(w.exported, name) // an unset variable is not exported; a later assignment makes a plain one
 	switch name {

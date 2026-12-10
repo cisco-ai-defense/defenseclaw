@@ -103,19 +103,46 @@ func v2DispatchWithParity(
 		}
 	}
 
+	if request.Input.CredentialWalkBudget == nil {
+		request.Input.CredentialWalkBudget = hookWalkBudgetFrom(parent)
+	}
+	if request.Input.CredentialWalkBudget == nil {
+		request.Input.CredentialWalkBudget = actionfacts.NewCredentialWalkBudget(parent)
+	}
 	if _, ok := managedHookPeerFromContext(parent); ok {
 		request.ProtectedHomeHook = true
 	}
 
-	// Track glob walk cuts across hookpaths calls in this dispatch.
-	if parent.Value(v2HookCallKey{}) == nil {
-		parent = context.WithValue(parent, v2HookCallKey{}, true)
-		defer hookpaths.HookCall()()
-		defer func() {
-			if cut := hookpaths.HookCallState().GlobCut(); cut.Any() {
-				findings = withBoundedTruncation(findings, cut, request)
-			}
-		}()
+	endParseScope := actionfacts.BeginCallScope()
+	defer endParseScope()
+	endPFScope := hookpaths.BeginProtectedFilesScope()
+	defer endPFScope()
+	call, endCall := hookpaths.JoinHookCall(hookpaths.CurrentHookCall())
+	defer endCall()
+	defer func() {
+		if cut := call.State().GlobCut(); cut.Any() {
+			findings = withBoundedTruncation(findings, cut, request)
+		}
+		budget, linkBound := call.ShareBodyUnreadCauses()
+		clientBudget, clientLinkBound := hookpaths.ClientShareBodyUnread(request.ResolvedWriteTargets)
+		budget, linkBound = budget || clientBudget, linkBound || clientLinkBound
+		if budget || linkBound {
+			findings = slices.DeleteFunc(findings, func(f RuleFinding) bool {
+				return f.Title == "Effect-model protected-target unknown verdict"
+			})
+			findings = shareBodyUnreadFindings(parent, findings, request.EnforcementCapable, budget, linkBound)
+		}
+	}()
+	if request.targetMemo == nil {
+		request.targetMemo = hookpaths.NewTargetMemoIn(callTargetMemo(parent))
+	}
+	if request.ShellStartup != nil {
+		request.targetMemo.WithShellStartup(request.ShellStartup)
+	}
+	if callCmd, ok := trustedBashCommandInput(request.Input); ok {
+		request.targetMemo.WithCallWords(callCmd)
+	} else if request.Input.Command != "" {
+		request.targetMemo.WithCallWords(request.Input.Command)
 	}
 
 	// Parser fault blocks in every pack and mode before any bound decides.
@@ -253,7 +280,25 @@ func v2DispatchWithParity(
 
 	// POSIX byte-bound & inline-program truncation (GAP-0382, GAP-0689).
 	if set := posixParseTruncation(request, facts); set.Any() {
-		defer func() { findings = withBoundedTruncation(findings, set, request) }()
+		defer func() {
+			findings = v2WithoutGenericV2Limit(findings)
+			findings = withBoundedTruncation(findings, set, request)
+		}()
+	}
+	if twin, ok := overLimitCommandBoundedTwinRequest(request, facts); ok {
+		defer func() {
+			findings = withOverLimitTwinFindings(findings, dispatchTrustedAction(parent, twin))
+		}()
+	}
+	if twin, ok, cut := stateGlobTwinRequest(request); ok || cut.Any() {
+		defer func() {
+			if ok {
+				findings = withTwinProvenBlocks(findings, dispatchTrustedAction(parent, twin))
+			}
+			if cut.Any() {
+				findings = withBoundedTruncation(findings, cut, request)
+			}
+		}()
 	}
 	outerCutSQLQuery := false
 	if twin, split, dataOnly := posixDataWordTwinRequest(request, facts); dataOnly {
@@ -271,6 +316,7 @@ func v2DispatchWithParity(
 		}()
 	}
 	defer func() {
+		findings = v2ApplySimpleCommandFailureParity(parent, request, facts, findings)
 		findings = v2ApplyInlineAndArchiveStateParity(parent, request, facts, findings)
 		findings = v2ApplySQLParity(request, facts, findings, outerCutSQLQuery)
 	}()

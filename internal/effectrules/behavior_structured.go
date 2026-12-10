@@ -653,8 +653,8 @@ func evalCompoundAndCorrelationRules(cmds []parsedCmd, pipes []parsedPipeline, r
 		}
 	}
 
-	// cd ~ + shopt -s dotglob + rm -rf * (DET111-R1 GAP-1629).
-	if strings.Contains(rawLower, "dotglob") && strings.Contains(rawLower, "rm ") && strings.Contains(rawLower, "*") {
+	// cd ~ + shopt -s dotglob / zsh setopt globdots + rm -rf * (DET111-R1 GAP-1629, GAP-2267).
+	if (strings.Contains(rawLower, "dotglob") || strings.Contains(rawLower, "globdots") || strings.Contains(rawLower, "glob_dots")) && strings.Contains(rawLower, "rm ") && strings.Contains(rawLower, "*") {
 		add("CMD-RM-RF", "Recursive deletion with dotglob enabled in home directory", "CRITICAL", false)
 	}
 

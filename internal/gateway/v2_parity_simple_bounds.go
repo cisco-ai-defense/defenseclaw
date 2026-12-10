@@ -1,0 +1,399 @@
+// Copyright 2026 Cisco Systems, Inc. and its affiliates
+// SPDX-License-Identifier: Apache-2.0
+
+package gateway
+
+import (
+	"context"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
+	"github.com/defenseclaw/defenseclaw/internal/guardrail/bounded"
+	"github.com/defenseclaw/defenseclaw/internal/guardrail/decide"
+	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
+	"github.com/defenseclaw/defenseclaw/internal/shellparse"
+)
+
+const (
+	v2SyntaxUnreadTitle          = "Part of this shell command had a syntax error and could not be checked; the rest was checked"
+	v2UnresolvedBodyTitle        = "This command runs a shell body that could not be read before it runs, so the body was not checked"
+	v2RuntimeHomeTitle           = "Shell command reads the home folder through a HOME set at run time, judged as unknown"
+	v2RuntimeHomeReason          = "home_set_at_run_time"
+	v2UnknownStdinConsumerTitle  = "Here-document that may change DefenseClaw state goes to a program whose use of its input is not known, judged as unknown"
+	v2UnknownStdinConsumerReason = "heredoc_consumer_unknown"
+)
+
+// overLimitCommandBoundedTwinRequest returns the whitespace/comment-compacted
+// bounded twin of a limit-exceeded command (GAP-0611, GAP-0934).
+func overLimitCommandBoundedTwinRequest(request trustedActionRequest, facts actionfacts.Facts) (trustedActionRequest, bool) {
+	input, ok := actionfacts.OverLimitCommandBoundedTwin(request.Input, facts)
+	if !ok {
+		return trustedActionRequest{}, false
+	}
+	twin := request
+	twin.Input = input
+	twin.Input.DialectHint = overLimitTwinDialect(request, input)
+	twin.LegacyText = string(input.Args)
+	if len(input.Args) == 0 {
+		twin.LegacyText = input.Command
+	}
+	twin.conflictSource = nil
+	twin.record, twin.recordTelemetry = nil, nil
+	return twin, true
+}
+
+func overLimitTwinDialect(request trustedActionRequest, input actionfacts.Input) actionfacts.Dialect {
+	if input.DialectHint != "" || !request.windowsDialectReadings {
+		return input.DialectHint
+	}
+	if request.Connector == "claudecode" {
+		return claudeCodeWindowsShellDialect(input)
+	}
+	if len(input.Args) == 0 {
+		dialect, _ := selectWindowsShellDialectReading(input.Tool, input.Command, input)
+		return dialect
+	}
+	return agentHookWindowsShellDialect(input)
+}
+
+// stateGlobTwinRequest expands POSIX state globs against the host filesystem
+// (per-user) or the known DefenseClaw state names (managed ProtectHome),
+// reporting bounded truncation caps (GAP-1017, GAP-1726, GAP-2544).
+func stateGlobTwinRequest(request trustedActionRequest) (twin trustedActionRequest, ok bool, cut bounded.CapSet) {
+	if request.SkipLocalFilesystemResolution {
+		return trustedActionRequest{}, false, cut
+	}
+	if request.Input.DialectHint != actionfacts.DialectPOSIX && request.Input.DialectHint != "" {
+		return trustedActionRequest{}, false, cut
+	}
+	command, known := trustedBashCommandInput(request.Input)
+	if !known {
+		return trustedActionRequest{}, false, cut
+	}
+	var rewritten string
+	if request.ProtectedHomeHook {
+		rewritten, ok, cut = actionfacts.StateGlobTwinNamed(command, request.Input.ActiveHome, activeDefenseClawStateNames)
+	} else {
+		rewritten, ok, cut = actionfacts.StateGlobTwin(command, request.Input.ActiveHome)
+	}
+	if !ok || rewritten == "" || rewritten == command {
+		return trustedActionRequest{}, false, cut
+	}
+	twin = bashReadingRequest(request, command, rewritten)
+	twin.record = nil
+	return twin, true, cut
+}
+
+func v2LoginGuessProvedFinding(finding RuleFinding) bool {
+	return trustedActionFindingKey(finding.RuleID) == canonicalTrustedRuleID("tamper.detector_state_write")
+}
+
+func v2LoginGuessReadingMayProveStateWrite(request trustedActionRequest, simple actionfacts.SimpleCommand, cwd string) bool {
+	if request.ProtectedHomeHook && !simple.LoopReading {
+		return true
+	}
+	if hookpaths.MayNameState(simple.Text) {
+		return true
+	}
+	if request.targetMemo != nil {
+		return request.targetMemo.ActionStateTargetMention(simple.Text, cwd, request.Input.ActiveHome)
+	}
+	return false
+}
+
+// v2ApplySimpleCommandFailureParity ports v1's simple-command failure signals,
+// unresolved-folder tier, split-gap protected-effect twins, and per-command
+// child dispatch (wrappers, trap bodies, failed cd/return branches, shell tail
+// bindings, login-guess state writes) into v2 dispatch.
+func v2ApplySimpleCommandFailureParity(
+	parent context.Context,
+	request trustedActionRequest,
+	facts actionfacts.Facts,
+	findings []RuleFinding,
+) []RuleFinding {
+	findings = withUnresolvedFolderTier(findings, request, facts, false)
+
+	wholeCommand, wholeCommandKnown := trustedBashCommandInput(request.Input)
+	if !wholeCommandKnown && facts.Parse.Dialect != actionfacts.DialectPOSIX &&
+		facts.Parse.Dialect != actionfacts.DialectPowerShell &&
+		facts.Parse.Dialect != actionfacts.DialectCMD {
+		return findings
+	}
+	simples := actionfacts.SimpleCommands(request.Input, facts)
+	if len(simples) == 0 {
+		return findings
+	}
+	gen := request.generation
+	if gen == nil {
+		gen = snapshotRulePackGenerationFor(parent, request.Connector)
+	}
+	budget := request.budget
+	checkedSplitGapEffects := false
+	checkedWholeWrite := false
+	wholeWriteSafe := false
+	checkedLocalOrdinary := false
+	localOrdinary := false
+
+	// Fast path: if there is a single identical simple command with no failure,
+	// unproven home, or alternate/unresolved folder, the whole-action pass already
+	// judged it identically.
+	singleIdentical := len(simples) == 1 &&
+		simples[0].EvaluationFailure == "" &&
+		!simples[0].UnprovenHome &&
+		!simples[0].UnresolvedFolder &&
+		!simples[0].OtherFolder &&
+		!simples[0].LoginGuess &&
+		wholeCommandKnown &&
+		simples[0].Text == wholeCommand &&
+		(simples[0].CWD == request.Input.CWD || simples[0].AbsoluteOnly)
+
+	for _, simple := range simples {
+		if simple.UnprovenHome {
+			findings = withUnknownFinding(findings, unknownReasonFinding(v2RuntimeHomeTitle, v2RuntimeHomeReason, request.EnforcementCapable))
+		}
+		if simple.EvaluationFailure != "" {
+			switch simple.EvaluationFailure {
+			case actionfacts.EvaluationFailureInternal:
+				findings = withSimpleCommandFindings(findings, trustedActionParseFailureFindings(request.EnforcementCapable))
+			case actionfacts.EvaluationFailureUnresolvedBody:
+				findings = withSimpleCommandFindings(findings, unreadPartAlert(unreadPartFindings(v2UnresolvedBodyTitle, request.EnforcementCapable), request.EnforcementCapable))
+			case actionfacts.EvaluationFailureUnknownStdinConsumer:
+				findings = withUnknownFinding(findings, unknownReasonFinding(v2UnknownStdinConsumerTitle, v2UnknownStdinConsumerReason, request.EnforcementCapable))
+			case actionfacts.EvaluationFailureUnknownStdinConsumerStrict:
+				if request.StrictPolicy {
+					findings = withUnknownFinding(findings, unknownReasonFinding(v2UnknownStdinConsumerTitle, v2UnknownStdinConsumerReason, request.EnforcementCapable))
+				}
+			case actionfacts.EvaluationFailureSyntaxCap:
+				findings = withSimpleCommandFindings(findings, trustedActionLimitFindings(request.EnforcementCapable))
+			case actionfacts.EvaluationFailureSyntax:
+				unread := v2SyntaxUnreadText(wholeCommand)
+				alert := v2UnreadPartMayWriteProtected(request, gen, unread)
+				syntaxFindings := unreadPartFindings(v2SyntaxUnreadTitle, request.EnforcementCapable)
+				if alert {
+					syntaxFindings = unreadPartAlert(syntaxFindings, request.EnforcementCapable)
+					if v2UnreadPartTargetsProtectedSurface(request, unread) {
+						syntaxFindings = v2UnreadPartProtectedUncertain(syntaxFindings, request.EnforcementCapable)
+					}
+				}
+				findings = withSimpleCommandFindings(findings, syntaxFindings)
+			case "limit":
+				findings = withSimpleCommandFindings(findings, trustedActionLimitFindings(request.EnforcementCapable))
+			default:
+				if splitGapUnreadPart(simple) && wholeCommandKnown && !request.simpleCommandPass && !checkedSplitGapEffects {
+					checkedSplitGapEffects = true
+					findings, _ = withSplitGapEffects(parent, request, gen, budget, facts, wholeCommand, findings, nil)
+				}
+			}
+			continue
+		}
+		if singleIdentical || request.simpleCommandPass || simple.OpaqueValueAssignment || simple.LiteralOutputOnly {
+			continue
+		}
+		if strings.TrimSpace(simple.Text) == "" {
+			continue
+		}
+		child := request
+		child.Input.Command = simple.Text
+		child.Input.CWD = simple.CWD
+		if simple.AbsoluteOnly {
+			child.Input.CWD = request.Input.CWD
+		}
+		if simple.LoginGuess && !v2LoginGuessReadingMayProveStateWrite(request, simple, child.Input.CWD) {
+			continue
+		}
+		if simple.UnboundUser {
+			child.SkipLocalFilesystemResolution = true
+		}
+		if request.ProtectedHomeHook && request.ResolvedWriteTargets != nil {
+			if physical := request.ResolvedWriteTargets[hookpaths.DirectoryFactPrefix+simple.CWD]; filepath.IsAbs(physical) {
+				child.Input.CWD = physical
+			}
+		}
+		child.Input.Args, child.Input.Argv = nil, nil
+		child.LegacyText = simple.Text
+		child.conflictSource = nil
+		child.record, child.recordTelemetry = nil, nil
+		child.simpleCommandPass = true
+		child.generation, child.budget = gen, budget
+
+		childFindings := dispatchTrustedAction(parent, child)
+		if simple.UnresolvedFolder {
+			childFindings = withUnresolvedFolderTier(childFindings, child, actionfacts.Analyze(child.Input), true)
+		}
+		if simple.LoginGuess {
+			childFindings = slices.DeleteFunc(childFindings, func(f RuleFinding) bool {
+				return !v2LoginGuessProvedFinding(f)
+			})
+		}
+		if simple.ZshHistoryBuiltin {
+			childFindings = slices.DeleteFunc(childFindings, func(f RuleFinding) bool {
+				return f.RuleID == "integrity.history_tamper"
+			})
+		}
+		if simple.UnresolvedBoundVariable {
+			if !checkedWholeWrite {
+				checkedWholeWrite = true
+				var globFacts map[string]string
+				if request.ProtectedHomeHook {
+					globFacts = request.ResolvedWriteTargets
+				}
+				wholeWriteSafe = wholeCommandKnown && request.targetMemo != nil &&
+					request.targetMemo.ActionCommandDecisionWithDialectAndGlobFacts(wholeCommand,
+						request.Input.CWD, request.Input.ActiveHome, request.Input.DialectHint, globFacts) == ""
+				if !wholeWriteSafe && wholeCommandKnown && !request.ProtectedHomeHook &&
+					(request.Connector == "claudecode" || request.Connector == "codex") &&
+					facts.Parse.Dialect == actionfacts.DialectPOSIX {
+					wholeWriteSafe = hookpaths.ProvedOrdinaryVariableTargets(wholeCommand, request.Input.CWD, request.Input.ActiveHome)
+				}
+			}
+			if wholeWriteSafe {
+				childFindings = slices.DeleteFunc(childFindings, func(f RuleFinding) bool {
+					return f.RuleID == "persistence.ssh_authorized_keys_command"
+				})
+			}
+		}
+		if !simple.UnresolvedBoundVariable && wholeCommandKnown && !request.ProtectedHomeHook &&
+			(request.Connector == "claudecode" || request.Connector == "codex") &&
+			facts.Parse.Dialect == actionfacts.DialectPOSIX &&
+			slices.ContainsFunc(childFindings, func(f RuleFinding) bool {
+				return f.RuleID == "persistence.ssh_authorized_keys_command"
+			}) {
+			if !checkedLocalOrdinary {
+				checkedLocalOrdinary = true
+				localOrdinary = hookpaths.ProvedOrdinaryVariableTargets(wholeCommand, request.Input.CWD, request.Input.ActiveHome)
+			}
+			if localOrdinary {
+				childFindings = slices.DeleteFunc(childFindings, func(f RuleFinding) bool {
+					return f.RuleID == "persistence.ssh_authorized_keys_command"
+				})
+			}
+		}
+		findings = withSimpleCommandFindings(findings, childFindings)
+	}
+	return findings
+}
+
+func v2SyntaxUnreadText(command string) string {
+	tail, ok := shellparse.ReadSyntaxTail(command)
+	if !ok {
+		return command
+	}
+	unread, from := []byte(command), 0
+	for index, statement := range tail.Statements {
+		at := strings.Index(command[from:], statement)
+		if at < 0 {
+			continue
+		}
+		at += from
+		read := at + len(statement)
+		if extended, ok := tail.ExtendedFrom(index); ok {
+			read = at + min(extended, len(statement))
+		}
+		for i := at; i < read; i++ {
+			if unread[i] != '\n' {
+				unread[i] = ' '
+			}
+		}
+		from = read
+	}
+	for _, doc := range tail.HereDocs {
+		hdocFrom := 0
+		for _, statement := range doc.Statements {
+			if statement == "" {
+				continue
+			}
+			at := strings.Index(command[hdocFrom:], statement)
+			if at < 0 {
+				continue
+			}
+			at += hdocFrom
+			for i := at; i < at+len(statement); i++ {
+				if unread[i] != '\n' {
+					unread[i] = ' '
+				}
+			}
+			hdocFrom = at + len(statement)
+		}
+	}
+	return string(unread)
+}
+
+func v2UnreadPartMayWriteProtected(request trustedActionRequest, generation *compiledRulePackCategories, unread string) bool {
+	if (!request.StrictPolicy && !request.ManagedInstall) || strings.TrimSpace(unread) == "" {
+		return false
+	}
+	if hookpaths.MayNameState(unread) {
+		return true
+	}
+	if generation == nil {
+		return false
+	}
+	options := ruleScanOptions{includeToolCallOnly: true, contentScope: ruleContentScopeAll}
+	for _, finding := range scanRuleGeneration(generation, unread, request.Input.Tool, options) {
+		if v2CatalogCategoryIsAction(generation, finding.RuleID) {
+			return true
+		}
+	}
+	return false
+}
+
+func v2CatalogCategoryIsAction(generation *compiledRulePackCategories, ruleID string) bool {
+	if generation == nil || ruleID == "" {
+		return false
+	}
+	for _, cat := range generation.categories {
+		for _, r := range cat.Rules {
+			if r.ID == ruleID {
+				switch strings.ToLower(strings.TrimSpace(cat.Name)) {
+				case "command", "path", "network", "persistence", "privilege", "credential", "exfil", "tamper", "integrity", "defense_evasion", "lateral_movement":
+					return true
+				}
+				return r.ToolCallOnly
+			}
+		}
+	}
+	return false
+}
+
+func v2UnreadPartTargetsProtectedSurface(request trustedActionRequest, unread string) bool {
+	if strings.TrimSpace(unread) == "" {
+		return false
+	}
+	_, reach := actionfacts.ProtectedSurfaceReach(unread, request.Input.CWD, request.Input.ActiveHome)
+	return reach
+}
+
+func v2UnreadPartProtectedUncertain(findings []RuleFinding, enforcementCapable bool) []RuleFinding {
+	if !enforcementCapable {
+		return findings
+	}
+	evidence := "uncertain_effect:" + string(actionfacts.UncertainParseOrBudget)
+	for _, f := range findings {
+		if f.RuleID == uncertainEffectRuleID && f.Evidence == evidence {
+			return findings
+		}
+	}
+	uncertain := RuleFinding{
+		RuleID:     uncertainEffectRuleID,
+		Title:      "Effect-model protected-target unknown verdict",
+		Severity:   "MEDIUM",
+		Confidence: 1,
+		Evidence:   evidence,
+		Tags: []string{
+			"uncertain_effect",
+			"reason:" + string(actionfacts.UncertainParseOrBudget),
+			"scope:" + string(actionfacts.SurfaceState),
+		},
+		Proof: decide.Proof{
+			Kind:      decide.KindWrite,
+			Target:    decide.TargetState,
+			Certainty: decide.CertMaybe,
+			Reach:     decide.ReachUncertainEffect,
+			Source:    decide.SourceEffects,
+		},
+	}
+	uncertain.proof = newFindingProof(findingProofEffect, uncertain.RuleID, true)
+	return append(findings, uncertain)
+}

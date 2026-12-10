@@ -80,8 +80,8 @@ func v2ApplyShellTierParity(
 		findings = v2ApplyAwkParity(twinCtx, request, command, findings)
 	}
 
-	// 4. Heredoc / group / subshell / unescaped shell text twins (GAP-1146, GAP-1147, GAP-1148).
-	if strings.Contains(command, "<<") || strings.Contains(command, "<(") || strings.Contains(command, "|") {
+	// 4. Heredoc / group / subshell / written-script / runtime-shell twins (GAP-0975, GAP-1146, GAP-1147, GAP-1148, GAP-1502).
+	if strings.ContainsAny(command, "<|>$`();\n") {
 		findings = v2ApplyShellTextTwinParity(twinCtx, request, command, findings)
 	}
 
@@ -250,12 +250,24 @@ func v2MergeProvenBlocks(base, extra []RuleFinding) []RuleFinding {
 }
 
 func v2ApplyShellTextTwinParity(ctx context.Context, request trustedActionRequest, command string, findings []RuleFinding) []RuleFinding {
-	twin, ok, _, unread := actionfacts.RunTimeShellTwin(command)
+	twin, ok, caps, unread, rootWrapper, newReading := actionfacts.RunTimeShellTwinReading(command)
 	if ok && twin != "" && twin != command {
 		twinReq := bashReadingRequest(request, command, twin)
+		twinReq.Input.FloorRaiseOnly = twinReq.Input.FloorRaiseOnly || rootWrapper || newReading
 		twinReq.record = nil
 		twinFindings := v2DispatchTrustedAction(ctx, twinReq)
 		findings = v2MergeStrongerFindings(findings, twinFindings)
+		if newReading {
+			if relText, relOK, _, _, relRoot := actionfacts.RunTimeShellRelTwin(command); relOK && relText != "" && relText != command && relText != twin {
+				relReq := bashReadingRequest(request, command, relText)
+				relReq.Input.FloorRaiseOnly = relReq.Input.FloorRaiseOnly || relRoot
+				relReq.record = nil
+				findings = v2MergeStrongerFindings(findings, v2DispatchTrustedAction(ctx, relReq))
+			}
+		}
+	}
+	if caps.Any() {
+		findings = withBoundedTruncation(findings, caps, request)
 	}
 	if unread {
 		findings = withUnknownFinding(findings, unknownReasonFinding(v2UnreadShellTextTitle, v2UnreadShellTextReason, request.EnforcementCapable))

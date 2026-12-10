@@ -1017,21 +1017,34 @@ func paramSeg(p *syntax.ParamExp, quoted bool) (WordSeg, bool) {
 	seg := WordSeg{Var: p.Param.Value, Quoted: quoted}
 	switch {
 	case p.Exp != nil && p.Repl == nil && p.Slice == nil:
-		pat, ok := staticWordText(p.Exp.Word)
-		if !ok {
-			return WordSeg{}, false
-		}
 		switch p.Exp.Op {
-		case syntax.RemSmallPrefix:
-			seg.Op = &ParamOp{Kind: "#", Pat: pat}
-		case syntax.RemLargePrefix:
-			seg.Op = &ParamOp{Kind: "##", Pat: pat}
-		case syntax.RemSmallSuffix:
-			seg.Op = &ParamOp{Kind: "%", Pat: pat}
-		case syntax.RemLargeSuffix:
-			seg.Op = &ParamOp{Kind: "%%", Pat: pat}
+		case syntax.DefaultUnset, syntax.DefaultUnsetOrNull:
+			pat, ok := staticDefaultText(p.Exp.Word)
+			if !ok {
+				return WordSeg{}, false
+			}
+			kind := "-"
+			if p.Exp.Op == syntax.DefaultUnsetOrNull {
+				kind = ":-"
+			}
+			seg.Op = &ParamOp{Kind: kind, Pat: pat}
 		default:
-			return WordSeg{}, false
+			pat, ok := staticWordText(p.Exp.Word)
+			if !ok {
+				return WordSeg{}, false
+			}
+			switch p.Exp.Op {
+			case syntax.RemSmallPrefix:
+				seg.Op = &ParamOp{Kind: "#", Pat: pat}
+			case syntax.RemLargePrefix:
+				seg.Op = &ParamOp{Kind: "##", Pat: pat}
+			case syntax.RemSmallSuffix:
+				seg.Op = &ParamOp{Kind: "%", Pat: pat}
+			case syntax.RemLargeSuffix:
+				seg.Op = &ParamOp{Kind: "%%", Pat: pat}
+			default:
+				return WordSeg{}, false
+			}
 		}
 	case p.Repl != nil && p.Exp == nil && p.Slice == nil:
 		// A literal pattern, optionally anchored at the start (/#) or the
@@ -1083,6 +1096,35 @@ func paramSeg(p *syntax.ParamExp, quoted bool) (WordSeg, bool) {
 // staticWordText is the text of a word of literals only (nil is ""). A
 // pattern word keeps its glob metacharacters; a quoted one is literal, which
 // a pattern matcher would read differently, so quoting is refused.
+func staticDefaultText(w *syntax.Word) (string, bool) {
+	if w == nil {
+		return "", true
+	}
+	var b strings.Builder
+	for _, part := range w.Parts {
+		switch p := part.(type) {
+		case *syntax.Lit:
+			if strings.ContainsAny(p.Value, `\$`+"`") {
+				return "", false
+			}
+			b.WriteString(p.Value)
+		case *syntax.SglQuoted:
+			b.WriteString(p.Value)
+		case *syntax.DblQuoted:
+			for _, dp := range p.Parts {
+				lit, ok := dp.(*syntax.Lit)
+				if !ok || strings.ContainsAny(lit.Value, `\$`+"`") {
+					return "", false
+				}
+				b.WriteString(lit.Value)
+			}
+		default:
+			return "", false
+		}
+	}
+	return b.String(), true
+}
+
 func staticWordText(w *syntax.Word) (string, bool) {
 	if w == nil {
 		return "", true

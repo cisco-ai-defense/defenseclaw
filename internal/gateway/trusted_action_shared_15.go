@@ -474,7 +474,8 @@ type trustedActionRequest struct {
 	// statement budget and again for the pass of every profile member over the
 	// same input and facts. dispatchTrustedAction makes it; a copy of the
 	// request shares it, and a child command with another input reads its own.
-	simpleMemo *trustedSimpleMemo
+	simpleMemo        *trustedSimpleMemo
+	simpleCommandPass bool
 	// guestMemo keeps the guest placement of the call (guestReadingMemo):
 	// the placed children, the split-gap reading and the sandbox hook-config
 	// guard read the same guest input. A copy of the request shares it.

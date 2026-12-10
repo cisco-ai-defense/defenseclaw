@@ -366,12 +366,6 @@ func v2ApplyActionCommandDecisionParity(
 	}
 	clientTargets := request.ResolvedWriteTargets
 
-	// Touch -h / no-dereference safe check (GAP-0431).
-	if !request.ProtectedHomeHook && strings.Contains(command, "touch") && (strings.Contains(command, "-h") || strings.ContainsAny(command, "[*?")) {
-		if hookpaths.NoDereferenceTouchSafe(command, cwd, home) {
-			return v2DropUnresolvedAuthorizedKeysFindings(findings)
-		}
-	}
 
 	// Quoted tee assigned key link (GAP-0293).
 	if !request.ProtectedHomeHook && strings.Contains(command, "tee ") && v2PerUserQuotedTeeAssignedKeyLink(command, cwd, home) {
@@ -460,6 +454,27 @@ func v2ApplyActionCommandDecisionParity(
 		return findings
 	}
 
+	// Touch -h / no-dereference safe check after memo decision (GAP-0293, GAP-0380, GAP-0431).
+	if !request.ProtectedHomeHook && request.ShellStartup == nil && strings.Contains(command, "touch") && (strings.Contains(command, "-h") || strings.ContainsAny(command, "[*?")) {
+		if hookpaths.NoDereferenceTouchSafe(command, cwd, home) {
+			return v2DropUnresolvedAuthorizedKeysFindings(findings)
+		}
+	}
+	// Managed hook client already read sourced script cleanly (no ShareBodyUnreadKey,
+	// no ActionCommandDecision block, valid CWD/budget): drop spurious gateway exec
+	// ACTION-UNCERTAIN-EFFECT caused by ProtectHome blocking local script open.
+	if request.ProtectedHomeHook && clientTargets != nil &&
+		clientTargets[hookpaths.CWDKey] != "" &&
+		clientTargets[hookpaths.BudgetKey] != "1" &&
+		clientTargets[hookpaths.DotDotWalkUnresolvedKey] != "1" &&
+		clientTargets[hookpaths.ShareBodyUnreadKey] == "" &&
+		clientTargets[hookpaths.ActionDecisionKey] == "" {
+		findings = slices.DeleteFunc(findings, func(f RuleFinding) bool {
+			return f.RuleID == "ACTION-UNCERTAIN-EFFECT" &&
+				f.Title == "Effect-model protected-target unknown verdict" &&
+				f.Proof.Kind == decide.KindExec
+		})
+	}
 	// Same-command links, archive extraction scopes, and copies of extraction
 	// directories (R103B36 / R107 / GAP-0278 / GAP-0283 / GAP-0339 / GAP-1505).
 	if !v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command") && !request.SkipLocalFilesystemResolution {
