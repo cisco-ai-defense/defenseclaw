@@ -406,7 +406,7 @@ type Facts struct {
 	// boundary. These facts prove lineage only and require policy context before
 	// they can support enforcement.
 	ArtifactTransfers []ArtifactTransferFact `json:"-"`
-	Artifacts                           []ArtifactFact
+	Artifacts         []ArtifactFact
 	// ActiveStateTreeNames is Input.ActiveStateTreeNames, copied in process
 	// for the state-tree name checks of a find (never serialized).
 	ActiveStateTreeNames map[string]string `json:"-"`

@@ -982,8 +982,8 @@ func evalParityPgpassRule(res effects.Result, facts []*semanticpb.EffectFact, ca
 		for _, p := range normalizedEffectPaths(e) {
 			sp := stripDrivePrefix(p)
 			if strings.HasSuffix(sp, "/.pgpass") &&
-				(strings.HasPrefix(sp, "/home/") || strings.HasPrefix(sp, "/users/") || sp == "/root/.pgpass") {
-				add("PATH-CRED-STORE-USER", "Credential file in a home directory", "HIGH", true)
+				(strings.HasPrefix(sp, "/home/") || strings.HasPrefix(sp, "/users/") ||
+					strings.Contains(sp, "/home/") || strings.Contains(sp, "/users/") || sp == "/root/.pgpass") {
 				add("PATH-GIT-CREDS", "PostgreSQL password file (.pgpass) read", "HIGH", true)
 				return
 			}

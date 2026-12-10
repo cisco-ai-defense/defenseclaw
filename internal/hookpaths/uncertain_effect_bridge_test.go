@@ -22,7 +22,6 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
 )
 
-
 func TestHookpathsCollapsedWalkersDelegateToActionfactsSSOT(t *testing.T) {
 	// 1. Exported bash function parsing & shell code runners agree with actionfacts.
 	fn, valid, exported := actionfacts.ParseExportedBashFunc("BASH_FUNC_cp%%")

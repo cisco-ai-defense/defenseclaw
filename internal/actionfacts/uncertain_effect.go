@@ -19,8 +19,6 @@ package actionfacts
 import (
 	"strconv"
 	"strings"
-
-
 )
 
 // EffectCertainty is the 3-point sound over-approximation lattice for a

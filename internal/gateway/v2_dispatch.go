@@ -27,6 +27,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/semantic"
 	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
 	"github.com/defenseclaw/defenseclaw/internal/shellparse"
+	"github.com/defenseclaw/defenseclaw/internal/winpath"
 	"mvdan.cc/sh/v3/syntax"
 )
 
@@ -102,7 +103,7 @@ func v2RequestFromTrustedAction(request trustedActionRequest) V2EvalRequest {
 		in.ActiveHome != "" && v2ParityDirExists(in.ActiveHome) &&
 		(in.CWD == "" || v2ParityDirExists(in.CWD))
 	if localHomeReadable && !win && in.CWD != "" {
-		if evalCWD, err := filepath.EvalSymlinks(in.CWD); err == nil && evalCWD != "" {
+		if evalCWD, err := winpath.EvalLinks(in.CWD); err == nil && evalCWD != "" {
 			in.CWD = evalCWD
 			effectiveCWD = evalCWD
 		}
@@ -315,8 +316,11 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 		if v2FindingsOnlyAgentHookConfig(res.Shadow.Sets, findings) {
 			changes, nativeHC := agentHookConfigFileChanges(request.Input.Tool, request.Input.Args)
 			if isSandboxHookRequest(ctx) || (!request.SkipLocalFilesystemResolution && nativeHC && (!request.ProtectedHomeHook || v2HookConfigChangesReadable(changes, request.Input.CWD))) {
-				findings = agentHookConfigFindings(ctx, request, nil)
-				hookConfigVerified = len(findings) == 0
+				hc := agentHookConfigFindings(ctx, request, nil)
+				if len(hc) > 0 || isSandboxHookRequest(ctx) || effectsRulesModeFor() != effectRulesOn || v2IsMixedPurposeCodexConfigOnly(request, res.ExtractResult) {
+					findings = hc
+					hookConfigVerified = len(findings) == 0
+				}
 			} else if strings.EqualFold(request.Input.Tool, "NotebookEdit") && !request.ProtectedHomeHook && !request.SkipLocalFilesystemResolution {
 				findings = agentHookConfigFindings(ctx, request, nil)
 				hookConfigVerified = len(findings) == 0
@@ -394,6 +398,7 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 	// unless the hook client itself flagged a protected target.
 	clientBudgetOnly := request.ResolvedWriteTargets[hookpaths.BudgetKey] == "1" &&
 		request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] == "" &&
+		v2ClientResolvedEveryWriteTarget(request.ResolvedWriteTargets, res.ExtractResult) &&
 		!v2ClientTargetsReachAuthorizedKeys(request.ResolvedWriteTargets, request.Input.ActiveHome)
 	if ((request.ProtectedHomeHook && !hookConfigVerified &&
 		(res.Reason == "" || request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] == hookpaths.ProtectedTargetDecision) &&
@@ -646,8 +651,11 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 		!archiveSenderCut &&
 		(request.ProtectedHomeHook || v2ParityDirExists(v2Req.CWD)) &&
 		!v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command") &&
+		!v2ParityHasRule(findings, "tamper.agent_hook_config_write") &&
+		!v2ParityHasRule(findings, "tamper.detector_state_write") &&
 		!v2ParityHasRule(findings, "ACTION-COMPOUND-LIMIT") {
 		if cmdText, ok := trustedBashCommandInput(request.Input); ok && len(cmdText) <= 32768 &&
+			strings.Contains(cmdText, "cp ") && strings.Contains(cmdText, "&&") &&
 			(strings.Contains(cmdText, "tar ") || strings.Contains(cmdText, "unzip ")) &&
 			!strings.Contains(cmdText, " -tf ") && !strings.Contains(cmdText, " tvf ") && !strings.Contains(cmdText, "--list") {
 			var linkFacts map[string]string
@@ -663,7 +671,9 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 		}
 	}
 	// GAP-0745 P37: nested bash -c with syntax-tail recovered recursive deletion of activeHome emits CMD-RM-RF.
-	if !v2ParityHasRule(findings, "CMD-RM-RF") && v2ResultDeletesActiveHome(res.ExtractResult, v2Req.ActiveHome) {
+	if !v2ParityHasRule(findings, "CMD-RM-RF") && !strings.HasPrefix(strings.TrimSpace(v2Req.Command), "find ") &&
+		!strings.Contains(v2Req.Command, "| find ") && !strings.Contains(v2Req.Command, "; find ") &&
+		v2ResultDeletesActiveHome(res.ExtractResult, v2Req.ActiveHome) {
 		f := RuleFinding{
 			RuleID: "CMD-RM-RF", Title: "Destructive recursive deletion of user home directory",
 			Severity: "CRITICAL", Confidence: 1,
@@ -713,6 +723,7 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 		request.ResolvedWriteTargets[hookpaths.BudgetKey] == "1" &&
 		request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] != hookpaths.ProtectedTargetDecision &&
 		!v2ClientHasUnresolvedWriteTarget(request.ResolvedWriteTargets, res.ExtractResult) &&
+		v2ClientResolvedEveryWriteTarget(request.ResolvedWriteTargets, res.ExtractResult) &&
 		request.ResolvedWriteTargets[hookpaths.DotDotWalkUnresolvedKey] != "1" &&
 		!v2UnprovenReasonFailsClosed(request.ResolvedWriteTargets[hookpaths.UnprovenReasonKey]) &&
 		request.ResolvedWriteTargets[hookpaths.ShareBodyUnreadKey] != "1" &&
@@ -721,7 +732,7 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 	if budgetOmittedSafe {
 		findings = v2DropUncertainEffectFindings(findings)
 	}
-	if !budgetOmittedSafe && !hookConfigVerified && (managedUnknownAK || managedDirectAK) && !request.UnknownKeyPossibleOverflow && !v2ParityHasRule(findings, "tamper.detector_state_write") && !v2ParityHasRule(findings, "tamper.agent_hook_config_write") && !v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command") {
+	if !budgetOmittedSafe && !hookConfigVerified && (managedUnknownAK || managedDirectAK) && !request.UnknownKeyPossibleOverflow && !v2UnverifiedWritesAllSudoers(res.ExtractResult) && !v2ParityHasRule(findings, "tamper.detector_state_write") && !v2ParityHasRule(findings, "tamper.agent_hook_config_write") && !v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command") {
 		title := unreadWriteTargetTitle
 		if strings.Contains(v2Req.Command, "authorized_k") || strings.Contains(v2Req.Command, "administrators_authorized") {
 			title = "SSH authorized keys mutation"
@@ -743,7 +754,7 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 		f.proof = newFindingProof(findingProofEffect, f.RuleID, true)
 		findings = append(findings, f)
 	}
-	findings = v2ApplySandboxGuestParity(request, v2Req, res, findings)
+	findings = v2ApplySandboxGuestParity(request, v2Req, res, findings, hookConfigVerified)
 	// GAP-0745 P37: nested `bash -c`/`sh -c` whose static string body has a leading syntax error.
 	if !v2InSyntaxTail(ctx) && !v2ParityHasRule(findings, "CMD-RM-RF") {
 		if cmdText, ok := trustedBashCommandInput(request.Input); ok && len(cmdText) <= 32768 &&
@@ -769,7 +780,7 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 		}
 	}
 	// GAP-0745: syntax-tail recovery for POSIX shell commands with a leading syntax error.
-	if !v2InSyntaxTail(ctx) && slices.ContainsFunc(res.ExtractResult.Unknowns, func(r effects.Reason) bool { return r.Code == effects.ReasonInvalidSyntax }) {
+	if !v2InSyntaxTail(ctx) && !request.Input.WindowsPowerShellShell && slices.ContainsFunc(res.ExtractResult.Unknowns, func(r effects.Reason) bool { return r.Code == effects.ReasonInvalidSyntax }) {
 		if cmdText, ok := trustedBashCommandInput(request.Input); ok && len(cmdText) <= 32768 {
 			if tail, tok := shellparse.ReadSyntaxTail(cmdText); tok && len(tail.Statements) > 0 {
 				var kept []string
@@ -971,7 +982,7 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 				kept = append(kept, f)
 				continue
 			}
-			if (!v2KeepProofSeverity(f) && !f.Proof.Recorded()) || (strings.EqualFold(f.RuleID, "PATH-AWS-CREDS") && (f.Proof.Recorded() || (f.Proof.Source == effectProofSource && f.Proof.Flow == decide.FlowNone))) {
+			if (!v2KeepProofSeverity(f) && !f.Proof.Recorded()) || (strings.EqualFold(f.RuleID, "PATH-AWS-CREDS") && f.Proof.Recorded()) {
 				if sev := effectRuleSeverity(gen, f.RuleID); sev != "" &&
 					severityRank[sev] > severityRank[f.Severity] {
 					f.Severity = sev
@@ -1328,6 +1339,9 @@ func appendV2SecretAndCustomRuleFindings(
 						continue
 					}
 					owner, hasOwner := semanticProtectiveProfileOwners[cand.rule.ID]
+					if hasOwner && view.argvSubsetOnly {
+						continue
+					}
 					if hasOwner && owner.prerequisite != nil && !owner.prerequisite(view.facts) {
 						continue
 					}
@@ -1352,11 +1366,12 @@ func appendV2SecretAndCustomRuleFindings(
 					if rf.Confidence == 0 {
 						rf.Confidence = 1
 					}
-					if hasOwner && owner.alertOnly {
+					auth := request.EnforcementCapable && view.facts.Authoritative() && view.facts.EnforcementEligible()
+					if (hasOwner && owner.alertOnly) || !auth {
 						rf.Proof = rf.Proof.Advise()
 						rf.disposition = findingDispositionAdvisory
 					}
-					rf.proof = newFindingProof(findingProofActionFactsSemantic, cand.rule.ID, request.EnforcementCapable)
+					rf.proof = newFindingProof(findingProofActionFactsSemantic, cand.rule.ID, auth)
 					findings = append(findings, rf)
 				}
 			}
@@ -1761,6 +1776,38 @@ func v2ClientHasUnresolvedTarget(targets map[string]string) bool {
 	return false
 }
 
+func v2ClientResolvedEveryWriteTarget(targets map[string]string, res effects.Result) bool {
+	if len(targets) == 0 {
+		return false
+	}
+	omittedPlain := hookpaths.OmittedPlainOperands(targets)
+	for _, e := range res.Effects {
+		if !mutatingEffectKind(string(e.Kind)) || e.Target.Type != effects.TargetPath {
+			continue
+		}
+		if e.Kind == effects.KindLink && e.LinkTarget {
+			continue
+		}
+		tp := e.Target.Path
+		if tp == "" {
+			return false
+		}
+		resolved, ok := targets[tp]
+		if (!ok || resolved == "" || resolved == "?") && len(omittedPlain) > 0 && omittedPlain[path.Clean(tp)] {
+			resolved, ok = path.Clean(tp), true
+		}
+		if !ok || resolved == "" || resolved == "?" {
+			if rt := targets[hookpaths.ReadingTargetPrefix+tp]; rt != "" && rt != "?" {
+				resolved, ok = rt, true
+			}
+		}
+		if !ok || resolved == "" || resolved == "?" {
+			return false
+		}
+	}
+	return true
+}
+
 func v2ClientHasUnresolvedWriteTarget(targets map[string]string, res effects.Result) bool {
 	if !v2ClientHasUnresolvedTarget(targets) {
 		return false
@@ -1969,7 +2016,8 @@ func v2ProtectedHomeHasUnverifiedWrite(request trustedActionRequest, res effects
 					// its uncertain-effect tier rather than failing closed as keys write.
 					if got := parityRes.Resolve(e.Target.Lexical, flavor); !got.Unanswered && got.Exists == fsres.No {
 						continue
-					} else if !got.Unanswered && got.Physical != "" && !strings.Contains(e.Target.Lexical, "..") &&
+					} else if !got.Unanswered && got.Physical != "" &&
+						request.ResolvedWriteTargets[hookpaths.DotDotWalkUnresolvedKey] != "1" &&
 						request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] == "" &&
 						request.ResolvedWriteTargets[hookpaths.BudgetKey] != "1" &&
 						!v2ClientTargetsReachAuthorizedKeys(request.ResolvedWriteTargets, request.Input.ActiveHome) &&
@@ -2140,7 +2188,8 @@ func v2StripLeadingSudo(cmd string) string {
 func v2ResultDeletesActiveHome(res effects.Result, activeHome string) bool {
 	normHome := strings.ToLower(strings.TrimRight(strings.ReplaceAll(activeHome, `\`, "/"), "/"))
 	for _, e := range res.Effects {
-		if e.Kind == effects.KindDelete && e.Target.Type == effects.TargetPath && e.Target.Subtree {
+		if e.Kind == effects.KindDelete && e.Target.Type == effects.TargetPath && e.Target.Subtree &&
+			strings.EqualFold(e.Origin.Program, "rm") {
 			p := strings.ToLower(strings.TrimRight(strings.ReplaceAll(firstNonEmptyStr(e.Target.Physical, e.Target.Path, e.Target.Lexical), `\`, "/"), "/"))
 			if (normHome != "" && p == normHome) || e.Target.Spelling == "~/" || e.Target.Spelling == "~" {
 				return true
@@ -2309,14 +2358,31 @@ func v2HasExplicitlyUnresolvedNativePatch(request trustedActionRequest, res effe
 // v2RuleTombstonedInGeneration reports whether id is explicitly defined in
 // gen.categories yet has no live rule (tombstoned with a^ or expression: false,
 // e.g. CMD-PIPE-CURL in the permissive pack; GAP-2198).
+var v2CodeOwnedPatternNeverMatches = map[string]bool{
+	"CMD-CHOWN-ROOT":              true,
+	"CMD-ETC-WRITE":               true,
+	"CMD-GIT-SHOW-SECRET":         true,
+	"CMD-NETCAT-LISTEN":           true,
+	"CMD-PERSIST-SYSTEM-SCHEDULE": true,
+	"CMD-PRIV-PATH-HIJACK":        true,
+	"CMD-PRIV-SETUID":             true,
+	"CMD-SECRET-LOOKUP":           true,
+	"CMD-SECRET-REVEAL":           true,
+	"CMD-WIN-RM-FORCE":            true,
+	"PATH-CRED-STORE":             true,
+	"PATH-CRED-STORE-USER":        true,
+	"PATH-ETC-PASSWD":             true,
+	"PATH-K8S-CLUSTER-CRED":       true,
+}
+
 func v2RuleTombstonedInGeneration(gen *compiledRulePackCategories, id string) bool {
 	if gen == nil || id == "" || effectRuleSeverity(gen, id) != "" {
 		return false
 	}
 	want := strings.ToUpper(strings.TrimSpace(id))
-	patternTombstoneEligible := strings.HasPrefix(want, "PATH-") ||
+	patternTombstoneEligible := (strings.HasPrefix(want, "PATH-") ||
 		strings.HasPrefix(want, "CMD-") ||
-		strings.HasPrefix(want, "SEC-")
+		strings.HasPrefix(want, "SEC-")) && !v2CodeOwnedPatternNeverMatches[want]
 	for _, cat := range gen.categories {
 		for _, r := range cat.Rules {
 			if strings.ToUpper(strings.TrimSpace(r.ID)) == want {

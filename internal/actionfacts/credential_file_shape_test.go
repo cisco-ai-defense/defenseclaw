@@ -110,7 +110,6 @@ func TestMatchCredentialFileShapeExclusions(t *testing.T) {
 	}
 }
 
-
 // TestCredentialFileShapeProbePathsCoverEveryRow keeps the probe list the
 // table tests walk in step with the table: one probe per row, and each probe
 // is matched by the table, in every spelling (rel-1-0-10:GAP-0550).

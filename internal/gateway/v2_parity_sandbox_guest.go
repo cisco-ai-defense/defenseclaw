@@ -16,6 +16,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/decide"
 	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
 	"github.com/defenseclaw/defenseclaw/internal/shellparse"
+	"github.com/defenseclaw/defenseclaw/internal/winpath"
 	"mvdan.cc/sh/v3/syntax"
 )
 
@@ -30,6 +31,7 @@ func v2ApplySandboxGuestParity(
 	v2Req V2EvalRequest,
 	res V2EvalResult,
 	findings []RuleFinding,
+	hookConfigVerified bool,
 ) []RuleFinding {
 	if !request.EnforcementCapable {
 		return findings
@@ -55,8 +57,13 @@ func v2ApplySandboxGuestParity(
 				"COG-CLAUDE-MD",
 				"COG-AGENTS-MD",
 				"tamper.detector_state_write",
-				"tamper.agent_hook_config_write",
-				"PATH-ETC-SUDOERS",
+				"tamper.agent_hook_config_write":
+				if gf.RuleID == "tamper.agent_hook_config_write" && !v2IsShellTool(request.Input.Tool) &&
+					(hookConfigVerified || v2ParityHasRule(findings, agentHookConfigDisableRuleID)) {
+					continue
+				}
+				fallthrough
+			case "PATH-ETC-SUDOERS",
 				"PATH-HISTORY",
 				"PATH-SSH-KEY",
 				"PATH-AWS-CREDS",
@@ -177,12 +184,23 @@ func v2ApplySandboxGuestParity(
 			!strings.Contains(command, "eval ") && !strings.Contains(command, "eval\t") &&
 			!strings.Contains(command, "/proc/")
 		if unknown && !v2CleanResolved {
-			if !v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command") {
-				if procCwdEval {
-					findings = append(findings, v2ParityTieredHighFinding("persistence.ssh_authorized_keys_command", sandboxRuntimeWriteTargetTitle, strict))
-				} else {
-					findings = v2AppendAuthorizedKeysBlock(findings, sandboxRuntimeWriteTargetTitle)
+			if procCwdEval && !strings.Contains(strings.ToLower(command), "authorized_keys") {
+				f := v2ParityTieredHighFinding("persistence.ssh_authorized_keys_command", sandboxRuntimeWriteTargetTitle, strict)
+				if !strict {
+					f.disposition = findingDispositionAdvisory
 				}
+				replaced := false
+				for i := range findings {
+					if findings[i].RuleID == "persistence.ssh_authorized_keys_command" {
+						findings[i] = f
+						replaced = true
+					}
+				}
+				if !replaced {
+					findings = append(findings, f)
+				}
+			} else if !v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command") {
+				findings = v2AppendAuthorizedKeysBlock(findings, sandboxRuntimeWriteTargetTitle)
 			}
 		} else {
 			for _, op := range operands {
@@ -270,7 +288,7 @@ func v2ApplyPerUserInterpreterAndMklinkLinkParity(request trustedActionRequest, 
 		if slices.Contains(protected, clean) {
 			return true
 		}
-		if real, err := filepath.EvalSymlinks(clean); err == nil {
+		if real, err := winpath.EvalLinks(clean); err == nil {
 			if slices.Contains(protected, filepath.Clean(real)) {
 				return true
 			}
@@ -361,7 +379,7 @@ func v2ApplyChainedCDLocalLinkParity(request trustedActionRequest, command strin
 				if !filepath.IsAbs(target) {
 					target = filepath.Join(cur, target)
 				}
-				if real, err := filepath.EvalSymlinks(target); err == nil {
+				if real, err := winpath.EvalLinks(target); err == nil {
 					real = filepath.Clean(real)
 					if real != filepath.Clean(target) && (real == stateDir || strings.HasPrefix(real, stateDir+string(filepath.Separator))) {
 						findings = v2WithProvenActiveStateMutation(request, findings)
@@ -409,7 +427,7 @@ func v2ApplyChainedCDLocalLinkParity(request trustedActionRequest, command strin
 					if !filepath.IsAbs(target) {
 						target = filepath.Join(cur, target)
 					}
-					if real, err := filepath.EvalSymlinks(target); err == nil {
+					if real, err := winpath.EvalLinks(target); err == nil {
 						real = filepath.Clean(real)
 						if real != filepath.Clean(target) && strings.HasPrefix(real, sshDir+string(filepath.Separator)) {
 							base := filepath.Base(real)

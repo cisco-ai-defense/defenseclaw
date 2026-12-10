@@ -168,6 +168,9 @@ func evalCommandHasOnlySingleQuotedArgs(cmd string) bool {
 	if end < 0 {
 		return false
 	}
+	if strings.ContainsAny(rest[:end], "$`") {
+		return false
+	}
 	tail := strings.TrimSpace(rest[end+1:])
 	return tail == "" || strings.HasPrefix(tail, ";") || strings.HasPrefix(tail, "&") || strings.HasPrefix(tail, "|")
 }

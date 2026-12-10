@@ -93,8 +93,6 @@ func TestGAP1914AzureRoleAssignmentGrowingLetterDoesNotPanic(t *testing.T) {
 	})
 }
 
-
-
 // ASCII text reads as before (the fold is the same byte for byte).
 func TestGAP1914ASCIIParity(t *testing.T) {
 	for text, want := range map[string]bool{

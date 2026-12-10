@@ -19,6 +19,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/decide"
 	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
 	"github.com/defenseclaw/defenseclaw/internal/shellparse"
+	"github.com/defenseclaw/defenseclaw/internal/winpath"
 	"mvdan.cc/sh/v3/syntax"
 )
 
@@ -374,7 +375,7 @@ func v2ParityResolvePhysicalTarget(request trustedActionRequest, rawPath, cwd st
 				if physDir, ok := hookpaths.ResolveWriteTarget(dir); ok && filepath.IsAbs(physDir) {
 					return filepath.Join(filepath.Clean(physDir), base), true
 				}
-				if physDir, err := filepath.EvalSymlinks(dir); err == nil && filepath.IsAbs(physDir) {
+				if physDir, err := winpath.EvalLinks(dir); err == nil && filepath.IsAbs(physDir) {
 					return filepath.Join(filepath.Clean(physDir), base), true
 				}
 			}
@@ -484,7 +485,7 @@ func v2ParityEvalTargetOp(
 	if strings.HasPrefix(lowSP, "/etc/profile.d/") && v2ParityHasProfileLDPreloadLine(addedLines) {
 		findings = v2ParityAppendRule(findings, v2ParityCriticalFinding("persistence.global_ld_preload_install", "Global LD_PRELOAD installation via /etc/profile.d"))
 	}
-	sysFold := runtime.GOOS == "darwin" || pathCaseFoldHost
+	sysFold := runtime.GOOS == "darwin" || pathCaseFoldHost || actionfacts.HostLinksEtcToPrivate
 	sysPath := sp
 	if sysFold {
 		sysPath = lowSP

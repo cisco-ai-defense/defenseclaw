@@ -5,7 +5,6 @@
 
 package actionfacts
 
-
 const (
 	windowsDefenderDefinitionToolPath = `C:\Program Files\Windows Defender\MpCmdRun.exe`
 	windowsUACPolicyRegistryPath      = `HKLM/SOFTWARE/MICROSOFT/WINDOWS/CURRENTVERSION/POLICIES/SYSTEM`

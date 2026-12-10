@@ -9,7 +9,6 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf8"
-
 )
 
 var (
@@ -288,4 +287,3 @@ func unresolvedHTTPValue(value string) bool {
 	}
 	return false
 }
-

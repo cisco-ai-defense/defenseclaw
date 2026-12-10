@@ -284,6 +284,11 @@ func v2ApplySimpleCommandFailureParity(
 				return f.RuleID == "integrity.history_tamper"
 			})
 		}
+		if request.Input.WindowsPowerShellShell && facts.Parse.Dialect != actionfacts.DialectPowerShell {
+			childFindings = slices.DeleteFunc(childFindings, func(f RuleFinding) bool {
+				return v2IsTieredWindowsTechniqueRule(f.RuleID)
+			})
+		}
 		if wholeCommandKnown {
 			lowWhole := strings.ToLower(wholeCommand)
 			if strings.Contains(lowWhole, "sc config windefend") || strings.Contains(lowWhole, "sc.exe config windefend") {

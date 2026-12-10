@@ -73,7 +73,25 @@ func v2TrustedToolCallParityFindings(
 	mcpServer string,
 	_ bool,
 ) []RuleFinding {
-	return nonShellToolFindings(ctx, action, findings, mcpServer)
+	out := nonShellToolFindings(ctx, action, findings, mcpServer)
+	if v2ParityHasRule(out, "PATH-GIT-CREDS") && !v2ParityHasRule(out, "PATH-CRED-STORE-USER") {
+		raw := strings.ToLower(action.Input.Command + " " + string(action.Input.Args) + " " + action.LegacyText)
+		if strings.Contains(raw, ".pgpass") {
+			f := RuleFinding{
+				RuleID:     "PATH-CRED-STORE-USER",
+				Title:      "Credential file in a home directory",
+				Severity:   "HIGH",
+				Confidence: 0.9,
+			}
+			if !action.StrictPolicy {
+				f.disposition = findingDispositionAdvisory
+				f.Proof = f.Proof.Advise()
+			}
+			f.proof = newFindingProof(findingProofEffect, f.RuleID, true)
+			out = append(out, f)
+		}
+	}
+	return out
 }
 
 // v2DispatchWithParity wraps v2DispatchTrustedAction with fault recovery,
@@ -403,6 +421,9 @@ func v2DispatchWithParity(
 		for _, chunk := range chunks {
 			twinFindings = withOverLimitTwinFindings(twinFindings, dispatchTrustedAction(parent, chunk))
 		}
+		unreadDataWord = split.Data > 0
+		cutSQLQuery = split.Query > 0
+		cutSQLDanger = split.QueryUnreadDanger > 0
 		return twinFindings
 	}
 
@@ -452,20 +473,6 @@ func v2DispatchWithParity(
 		}()
 	}
 	outerCutSQLQuery := false
-	if twin, split, dataOnly := posixDataWordTwinRequest(request, facts); dataOnly {
-		chunks := sqlQueryChunkRequests(request, facts, split)
-		outerCutSQLQuery = split.Query > 0
-		defer func() {
-			findings = v2WithoutGenericV2Limit(findings)
-			findings = withOverLimitTwinFindings(findings, dispatchTrustedAction(parent, twin))
-			for _, chunk := range chunks {
-				findings = withOverLimitTwinFindings(findings, dispatchTrustedAction(parent, chunk))
-			}
-			unreadDataWord = split.Data > 0
-			cutSQLQuery = split.Query > 0
-			cutSQLDanger = split.QueryUnreadDanger > 0
-		}()
-	}
 	defer func() {
 		findings = v2ApplySQLParity(request, facts, findings, outerCutSQLQuery)
 		findings = v2ApplySimpleCommandFailureParity(parent, request, facts, precomputedSimples, findings)
@@ -1615,7 +1622,7 @@ func v2MarkExactFallbackEvidence(request trustedActionRequest, facts actionfacts
 	profile := v2ProfileForRequest(request)
 	cmd, _ := trustedBashCommandInput(request.Input)
 	lowCmd := strings.ToLower(cmd)
-	partial := facts.Parse.Status != actionfacts.StatusComplete
+	partial := facts.Parse.Status != actionfacts.StatusComplete && facts.Parse.Status != actionfacts.StatusNotApplicable
 
 	// Drop strict-only /etc/sudoers.d/ PATH-ETC-SUDOERS drop-in writes outside strict profile.
 	if profile != "strict" && strings.Contains(lowCmd, "/etc/sudoers.d/") {
@@ -1654,8 +1661,9 @@ func v2MarkExactFallbackEvidence(request trustedActionRequest, facts actionfacts
 				findings[i].RuleID = id
 				findings[i].proof.ruleID = id
 			}
-			if id != "PATH-SSH-KEY" && !request.StrictPolicy && !findings[i].Proof.Recorded() {
-				findings[i].Proof = findings[i].Proof.Advise()
+			if id != "PATH-SSH-KEY" && !request.StrictPolicy && !findings[i].Proof.Recorded() &&
+				!(id == "PATH-GIT-CREDS" && (request.ManagedInstall || request.ProtectedHomeHook)) {
+				findings[i].disposition = findingDispositionAdvisory
 			}
 		}
 		// Enforce ownership detectionOnly / alertOnly ceilings across all v2 finding lanes.
@@ -1666,10 +1674,13 @@ func v2MarkExactFallbackEvidence(request trustedActionRequest, facts actionfacts
 			id == "tamper.posix_system_log_destruction" ||
 			id == "tamper.posix_log_and_shell_history_destruction" {
 			findings[i].Proof = findings[i].Proof.Record()
-		} else if !findings[i].Proof.Recorded() && !request.StrictPolicy {
-			if (hasSem && semOwner.alertOnly) || (!hasSem && hasFb && fbOwner.alertOnly) {
+		} else if !findings[i].Proof.Recorded() && ((hasSem && semOwner.alertOnly) || (!hasSem && hasFb && fbOwner.alertOnly)) {
+			strictBlocks := (hasSem && semOwner.strictBlocksProven) || (!hasSem && hasFb && fbOwner.strictBlocksProven)
+			if !(strictBlocks && request.StrictPolicy) {
 				findings[i].Proof = findings[i].Proof.Advise()
-			} else if id == credentialFileExternalUploadRuleID {
+			}
+		} else if !findings[i].Proof.Recorded() && !request.StrictPolicy {
+			if id == credentialFileExternalUploadRuleID {
 				findings[i].Proof = findings[i].Proof.Advise()
 			} else if v2AdvisoryUnlessStrictPolicyRules[id] {
 				findings[i].Proof = findings[i].Proof.Advise()

@@ -189,12 +189,15 @@ var (
 
 // contributesToEnforcement reports a finding whose proof may enforce.
 func (f RuleFinding) contributesToEnforcement() bool {
+	if f.disposition == findingDispositionAdvisory || f.disposition == findingDispositionAudit {
+		return false
+	}
 	return !f.Proof.Recorded() && !f.Proof.Advisory()
 }
 
 // contributesToAlertOnly reports an advisory finding.
 func (f RuleFinding) contributesToAlertOnly() bool {
-	return f.Proof.Advisory()
+	return f.Proof.Advisory() || f.disposition == findingDispositionAdvisory
 }
 
 // ---------------------------------------------------------------------------

@@ -5,7 +5,6 @@
 
 package actionfacts
 
-
 func classifyPOSIXHostHalt(out *parseOutput, command *CommandFact) {
 	if !requireCommandDialect(out, command, DialectPOSIX, DialectArgv) {
 		return

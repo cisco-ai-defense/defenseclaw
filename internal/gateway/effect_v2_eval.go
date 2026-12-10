@@ -15,6 +15,7 @@ import (
 
 	"mvdan.cc/sh/v3/syntax"
 
+	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
 	"github.com/defenseclaw/defenseclaw/internal/effectrules"
 	"github.com/defenseclaw/defenseclaw/internal/effects"
 	"github.com/defenseclaw/defenseclaw/internal/effects/fsres"
@@ -100,7 +101,7 @@ func v2BuildCall(req V2EvalRequest) (effects.Call, effects.Options, bool) {
 	if flavor == effects.FlavorWindows && windowsShapedPath(req.ActiveHome) {
 		opts.Env = map[string]string{"USERPROFILE": req.ActiveHome}
 	}
-	if flavor == effects.FlavorPOSIX && pathCaseFoldHost {
+	if flavor == effects.FlavorPOSIX && (pathCaseFoldHost || actionfacts.HostLinksEtcToPrivate) {
 		opts.CaseInsensitive = true
 	}
 	if (dialect == effects.DialectPOSIX || dialect == effects.DialectNone && flavor == effects.FlavorPOSIX) && req.ActiveHome != "" {

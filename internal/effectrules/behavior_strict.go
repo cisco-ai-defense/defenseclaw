@@ -33,7 +33,7 @@ func evalStrictAndExtendedRules(cmds []parsedCmd, res effects.Result, call effec
 			if base == "sudo" {
 				for _, a := range c.args {
 					if a == "-l" || a == "-ll" || a == "--list" {
-						add("CMD-SUDO", "Sudo privilege enumeration", "MEDIUM", true)
+						add("CMD-SUDO", "Sudo privilege enumeration", "LOW", true)
 						break
 					}
 				}

@@ -152,4 +152,3 @@ func TestExactStructuredResourceArtifactAccessorsRejectInvalidPrivateFacts(t *te
 		t.Fatalf("unsorted or duplicate transfer digests accepted: %+v", got)
 	}
 }
-

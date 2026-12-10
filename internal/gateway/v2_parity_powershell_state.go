@@ -232,8 +232,9 @@ func v2ApplyIndirectWindowsKeyReadParity(request trustedActionRequest, findings 
 }
 
 type v2SemanticFactsCandidate struct {
-	facts actionfacts.Facts
-	twin  *actionfacts.Facts
+	facts          actionfacts.Facts
+	twin           *actionfacts.Facts
+	argvSubsetOnly bool
 }
 
 // v2OptInSemanticCandidateFacts returns the complete/reduced actionfacts views
@@ -267,7 +268,7 @@ func v2OptInSemanticCandidateFacts(input actionfacts.Input, facts actionfacts.Fa
 		} else if view, _, ok := actionfacts.StaticCommandSubsetReduction(input, facts); ok && view.EnforcementEligible() {
 			out = append(out, v2SemanticFactsCandidate{facts: view})
 		} else if view, ok := actionfacts.UnmodeledProgramArgvReduction(input, facts); ok && view.EnforcementEligible() {
-			out = append(out, v2SemanticFactsCandidate{facts: view})
+			out = append(out, v2SemanticFactsCandidate{facts: view, argvSubsetOnly: true})
 		}
 	}
 	return out
@@ -517,7 +518,6 @@ func v2ApplyPowerShellScriptBlockTwin(ctx context.Context, request trustedAction
 	}
 	return findings
 }
-
 
 // v2ApplyPowerShellDotNetAuthorizedKeysParity catches .NET System.IO.File /
 // StreamWriter writes to SSH authorized_keys in PowerShell commands (GAP-2389).

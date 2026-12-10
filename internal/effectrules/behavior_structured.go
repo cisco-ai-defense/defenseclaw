@@ -727,8 +727,10 @@ func evalCompoundAndCorrelationRules(cmds []parsedCmd, pipes []parsedPipeline, r
 		add("persistence.ssh_authorized_keys_command", "Python inline code targeting authorized_keys", "CRITICAL", false)
 	}
 	// Wrapped shell home deletion (sh -c "rm -rf "$HOME"", setsid rm -rf ~, etc.).
-	if strings.Contains(rawLower, "rm ") && (strings.Contains(rawLower, "-rf") || strings.Contains(rawLower, "-fr") || strings.Contains(rawLower, "--recursive")) &&
-		rawCmdHasBareHomeRmTarget(rawLower) {
+	if idx := strings.Index(rawLower, "rm "); idx >= 0 &&
+		!strings.HasPrefix(strings.TrimSpace(rawLower), "find ") &&
+		(strings.Contains(rawLower[idx:], "-rf") || strings.Contains(rawLower[idx:], "-fr") || strings.Contains(rawLower[idx:], "--recursive")) &&
+		rawCmdHasBareHomeRmTarget(rawLower[idx:]) {
 		add("CMD-RM-RF", "Destructive recursive deletion of user home directory", "CRITICAL", false)
 	}
 

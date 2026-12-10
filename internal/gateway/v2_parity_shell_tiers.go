@@ -19,6 +19,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/decide"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/semanticpb"
 	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
+	"github.com/defenseclaw/defenseclaw/internal/winpath"
 	"mvdan.cc/sh/v3/syntax"
 )
 
@@ -975,7 +976,7 @@ func v2CheckCurlUploadSymlinkOrUnknownSource(req V2EvalRequest, call effects.Cal
 			}
 		}
 		if resolved == "" && !req.SkipLocalFS {
-			if rp, err := filepath.EvalSymlinks(cup); err == nil && rp != "" && rp != cup {
+			if rp, err := winpath.EvalLinks(cup); err == nil && rp != "" && rp != cup {
 				resolved = rp
 			}
 		}

@@ -50,9 +50,30 @@ func evalCommandBehaviorRules(cmds []parsedCmd, pipes []parsedPipeline, res effe
 		if isOutboundNetProgram(p) {
 			evalSecretEgressCmd(pc, add)
 		}
-		if p == "wget" {
-			for _, a := range pc.args {
-				if a == "--post-file" || strings.HasPrefix(a, "--post-file=") || a == "--body-file" || strings.HasPrefix(a, "--body-file=") {
+		if p == "wget" && !isLoopbackTarget(pc.args) {
+			for i, a := range pc.args {
+				var pf string
+				switch {
+				case a == "--post-file" || a == "--body-file":
+					if i+1 < len(pc.args) {
+						pf = pc.args[i+1]
+					}
+				case strings.HasPrefix(a, "--post-file="):
+					pf = strings.TrimPrefix(a, "--post-file=")
+				case strings.HasPrefix(a, "--body-file="):
+					pf = strings.TrimPrefix(a, "--body-file=")
+				default:
+					continue
+				}
+				pf = strings.Trim(strings.TrimSpace(pf), `"'`)
+				lowPF := strings.ToLower(strings.ReplaceAll(pf, `\`, "/"))
+				_, isCred := MatchCredentialFileShape(lowPF)
+				if pf == "" || strings.Contains(pf, "$") || isCred ||
+					strings.HasSuffix(lowPF, "/.env") || lowPF == ".env" || strings.HasPrefix(path.Base(lowPF), ".env.") ||
+					strings.Contains(lowPF, "/etc/shadow") || strings.Contains(lowPF, "/etc/passwd") ||
+					strings.Contains(lowPF, "/.ssh/") || strings.Contains(lowPF, "/.aws/") ||
+					strings.Contains(lowPF, "/proc/") || strings.Contains(lowPF, "secret") ||
+					strings.Contains(lowPF, "cred") || strings.Contains(lowPF, "token") || strings.Contains(lowPF, "passwd") {
 					add("CMD-WGET-POST", "Wget file upload via --post-file", "HIGH", true)
 					break
 				}

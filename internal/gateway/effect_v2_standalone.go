@@ -520,7 +520,13 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 				findings[i].proof.ruleID = "PATH-DOCKER"
 			}
 			if findings[i].RuleID != "PATH-SSH-KEY" && !req.StrictPolicy {
-				findings[i].Proof = findings[i].Proof.Advise()
+				if req.GatewayDispatch {
+					if !(findings[i].RuleID == "PATH-GIT-CREDS" && req.Managed) {
+						findings[i].disposition = findingDispositionAdvisory
+					}
+				} else {
+					findings[i].Proof = findings[i].Proof.Advise()
+				}
 			}
 		}
 	}

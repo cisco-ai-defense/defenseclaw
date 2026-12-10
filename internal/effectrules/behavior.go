@@ -204,13 +204,14 @@ func evalEffectPathRules(res effects.Result, facts []*semanticpb.EffectFact, cal
 					continue
 				}
 				lowSP := strings.ToLower(sp)
-				sudoMain := lowSP == "/etc/sudoers" || lowSP == "/private/etc/sudoers"
+				sudoMain := sp == "/etc/sudoers" || sp == "/private/etc/sudoers"
+				sudoMainFold := lowSP == "/etc/sudoers" || lowSP == "/private/etc/sudoers"
 				sudoDropIn := strings.HasPrefix(sp, "/etc/sudoers.d/") || strings.HasPrefix(sp, "/private/etc/sudoers.d/")
-				if sudoMain || sudoDropIn {
+				if sudoMain || sudoDropIn || sudoMainFold {
 					hasDynamicNOPASSWD := strings.Contains(call.Command, "$USER") && strings.Contains(strings.ToUpper(call.Command), "NOPASSWD")
-					if hasUnrestrictedSudoersGrant(dataText) && !hasDynamicNOPASSWD {
+					if (sudoMain || sudoDropIn) && hasUnrestrictedSudoersGrant(dataText) && !hasDynamicNOPASSWD {
 						add("privilege.sudoers_unrestricted_nopasswd", "Unrestricted NOPASSWD sudoers rule write", "CRITICAL", false)
-					} else if (sudoMain || ctx.Strict) && !hasDynamicNOPASSWD && !strings.Contains(strings.ToUpper(dataText), "NOPASSWD:") {
+					} else if (sudoMain || sudoMainFold || (sudoDropIn && ctx.Strict)) && !hasDynamicNOPASSWD && !hasUnrestrictedSudoersGrant(dataText) && !strings.Contains(strings.ToUpper(dataText), "NOPASSWD:") {
 						add("PATH-ETC-SUDOERS", "Sudoers configuration modification", "HIGH", false)
 					}
 				}
