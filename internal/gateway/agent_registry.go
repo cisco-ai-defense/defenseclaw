@@ -602,4 +602,12 @@ type AgentIdentity struct {
 	// IdentityVerified is true when every component of IdentityID came from
 	// a verified source. See agentIdentityFromContext.
 	IdentityVerified bool
+	// InstallRoot is defenseclaw.agent.install.root: the gateway-resolved
+	// config root or runtime scope IdentityID was derived from (display-safe,
+	// <=512 bytes). Empty under Secure Client or off the identity path.
+	InstallRoot string
+	// ClaimedRoot is defenseclaw.agent.install.claimed_root: a config root the
+	// agent payload claimed that differs from InstallRoot (display-safe,
+	// <=512 bytes). Never affects IdentityID, IdentityVerified, or profiles.
+	ClaimedRoot string
 }

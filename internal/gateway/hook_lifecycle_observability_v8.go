@@ -230,6 +230,7 @@ func buildHookLifecycleV8Record(
 		DefenseClawAgentIdentityID:          agentIdentityV8(meta.AgentIdentityID),
 	}
 	base.DefenseClawSandboxID, base.DefenseClawSandboxName = hookV8Sandbox(audit.EnvelopeFromContext(ctx))
+	meta.applyAgentIdentityTo(&base)
 	meta.Identity.applyTo(&base)
 
 	switch meta.LifecycleEvent {
@@ -305,6 +306,10 @@ func hookLifecycleV8EventInput(base observability.LogCompatSessionStartInput) ob
 		DefenseClawSessionKerberosPrincipal: base.DefenseClawSessionKerberosPrincipal,
 		ClientAddress:                       base.ClientAddress,
 		DefenseClawAgentIdentityID:          base.DefenseClawAgentIdentityID,
+		DefenseClawAgentIdentityVerified:    base.DefenseClawAgentIdentityVerified,
+		DefenseClawAgentInstallRoot:         base.DefenseClawAgentInstallRoot,
+		DefenseClawAgentInstallClaimedRoot:  base.DefenseClawAgentInstallClaimedRoot,
+		HostID:                              base.HostID,
 		DefenseClawSandboxID:                base.DefenseClawSandboxID,
 		DefenseClawSandboxName:              base.DefenseClawSandboxName,
 	}
@@ -328,6 +333,10 @@ func buildHookToolLifecycleV8Record(
 		DefenseClawUserName:                v8UserName(meta.UserName, hookV8OptionalIdentifier),
 		DefenseClawUserEmail:               v8UserEmail(meta.UserEmail),
 		DefenseClawAgentIdentityID:         agentIdentityV8(meta.AgentIdentityID),
+		DefenseClawAgentIdentityVerified:   meta.AgentIdentityFacts.Verified,
+		DefenseClawAgentInstallRoot:        meta.AgentIdentityFacts.InstallRoot,
+		DefenseClawAgentInstallClaimedRoot: meta.AgentIdentityFacts.ClaimedRoot,
+		HostID:                             meta.AgentIdentityFacts.HostID,
 		DefenseClawPolicyID:                hookV8OptionalIdentifier(meta.PolicyID),
 		DefenseClawDestinationApp:          hookV8OptionalIdentifier(meta.DestinationApp),
 		GenAIConversationID:                hookV8OptionalIdentifier(meta.SessionID),

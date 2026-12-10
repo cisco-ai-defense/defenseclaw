@@ -73,8 +73,8 @@ func AgentLedgerSightingBound(hooks map[int]int64, uid int, now time.Time, windo
 	return now.Add(-window).UnixNano()
 }
 
-// ReadAgentLastHooks is AgentLastHooksByUID of every row, live and retired,
-// of the agent ledger at dbPath, read without writing to it: the root
+// ReadAgentLastHooks is AgentLastHooksByUID of every row (live, retired and
+// claimed-root) of the agent ledger at dbPath, read without writing to it: the root
 // guardian reads the gateway's ledger this way, so it never creates,
 // migrates or takes over the file.
 func ReadAgentLastHooks(ctx context.Context, dbPath string) (map[int]int64, error) {
@@ -101,7 +101,7 @@ func ReadAgentLastHooks(ctx context.Context, dbPath string) (map[int]int64, erro
 	defer db.Close() //nolint:errcheck
 	db.SetMaxOpenConns(1)
 	var records []AgentIdentityRecord
-	for _, table := range []string{"agent_identities", "agent_identities_retired"} {
+	for _, table := range []string{"agent_identities", "agent_identities_retired", "agent_identity_claimed_roots"} {
 		var name string
 		switch err := db.QueryRowContext(ctx, `SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?`, table).Scan(&name); {
 		case errors.Is(err, sql.ErrNoRows):

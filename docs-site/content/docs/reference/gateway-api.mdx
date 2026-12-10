@@ -627,14 +627,31 @@ that lacks `cache.refused`.
       "sessions_seen": 4,
       "subagents_seen": 2,
       "last_subagent_id": "ais-8c41d07e2b9f3a65"
+    },
+    {
+      "agent_id": "agt-3f9c0a1b2c3d4e5f",
+      "user_id": "94401103",
+      "user_name": "alice@corp.example.com",
+      "connector": "codex",
+      "install_hint": "/home/alice@corp.example.com/codex-work",
+      "first_seen": "2026-10-06T09:02:44Z",
+      "last_seen": "2026-10-06T10:31:02Z",
+      "sessions_seen": 1,
+      "subagents_seen": 0
     }
   ],
-  "total": 1,
+  "total": 2,
   "next_cursor": ""
 }
 ```
 
-Rows are most recently seen first. `user_name` is the account as the host
+Rows are most recently seen first. An agent run from more than one config
+root has one row per root, all with the same `agent_id`: the default root has
+no `install_hint`, and each other root names the folder the agent reported in
+`install_hint`. Each row has its own `sessions_seen`, `last_seen`,
+`subagents_seen` and `last_subagent_id`. An `agent_id` keeps at most 8 claimed
+roots; when it has replaced older ones, `dropped_roots` says how many.
+`user_name` is the account as the host
 names its uid or SID now. A row whose uid another account holds now (the
 account was removed and the uid reused, or renamed) keeps the name it was
 recorded with and has `"retired": true`; the account that holds the uid has

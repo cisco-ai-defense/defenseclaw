@@ -9,6 +9,7 @@ import (
 	"os"
 	osuser "os/user"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strconv"
 	"strings"
@@ -182,6 +183,9 @@ func resolveHookAgentIdentity(ctx context.Context, req agentHookRequest) agentId
 
 func (facts agentIdentityFacts) withInstallHint(payload map[string]interface{}) agentIdentityFacts {
 	facts.InstallHint = ""
+	if !installRootTakesClaims(facts.InstallFP) {
+		return facts
+	}
 	if hint := claimedInstallHint(payload); hint != "" &&
 		agentidentity.NormalizeInstallFP(hint) != agentidentity.NormalizeInstallFP(facts.InstallFP) {
 		facts.InstallHint = hint
@@ -425,6 +429,20 @@ func gatewaySelfUser() agentIdentityUser {
 	return gatewaySelf.user
 }
 
+// The install roots of a sandbox and of a trusted connector name a runtime
+// scope, not a folder in a home, so a root the agent claims never splits them.
+const (
+	sandboxInstallRootPrefix          = "openshell-sandbox:"
+	trustedConnectorInstallRootPrefix = "trusted-connector:"
+)
+
+// installRootTakesClaims reports whether an agent's claimed config root is
+// recorded beside installFP: only for a config root in a user's home.
+func installRootTakesClaims(installFP string) bool {
+	return !strings.HasPrefix(installFP, sandboxInstallRootPrefix) &&
+		!strings.HasPrefix(installFP, trustedConnectorInstallRootPrefix)
+}
+
 // agentIdentityInstallFP is the connector's config root for user, as the
 // gateway resolves it. Both per-user and service-account gateways use a
 // stable root under the verified user's home; the gateway startup environment
@@ -432,10 +450,10 @@ func gatewaySelfUser() agentIdentityUser {
 // are recorded only as install hints. A sandbox names its own install.
 func agentIdentityInstallFP(connectorName string, user agentIdentityUser) string {
 	if user.Sandbox != "" {
-		return "openshell-sandbox:" + user.Sandbox
+		return sandboxInstallRootPrefix + user.Sandbox
 	}
 	if user.Connector != "" {
-		return "trusted-connector:" + user.Connector
+		return trustedConnectorInstallRootPrefix + user.Connector
 	}
 	cfg := agentIdentityConfig.Load()
 	if user.Self {
@@ -585,7 +603,23 @@ func payloadNamesSubagent(source, agentID string, payload map[string]interface{}
 	return strings.TrimSpace(reported) == agentID
 }
 
-var agentIdentityIDPattern = lazyregexp.New(`^agt-[0-9a-f]{16}$`)
+var (
+	agentIdentityIDPattern     = lazyregexp.New(`^agt-[0-9a-f]{16}$`)
+	agentIdentityHostIDPattern = lazyregexp.New(`^[0-9a-f]{64}$`)
+)
+
+// agentRootText is a config root (defenseclaw.agent.install.root or
+// .claimed_root) as it may be emitted: display safe and at most
+// maxInstallHintBytes, or "" when longer, so no cut path is ever reported
+// (claimedInstallHint drops a longer hint the same way). Windows backslashes
+// are kept.
+func agentRootText(s string) string {
+	s = strings.TrimSpace(displaySafeText(s))
+	if len(s) > maxInstallHintBytes {
+		return ""
+	}
+	return s
+}
 
 // agentIdentityV8 is defenseclaw.agent.identity.id for a generated record,
 // absent unless id has the registered shape.
@@ -600,6 +634,118 @@ func agentIdentityV8(id string) observability.Optional[string] {
 func agentIdentityV8FromContext(ctx context.Context) observability.Optional[string] {
 	id, _ := agentIdentityFromContext(ctx)
 	return agentIdentityV8(id)
+}
+
+// agentIdentityV8Facts holds the generated v8 correlation attributes that
+// accompany defenseclaw.agent.identity.id on logs and spans (never metric
+// labels). All five are absent under Secure Client or when ID is absent.
+type agentIdentityV8Facts struct {
+	ID          observability.Optional[string]
+	Verified    observability.Optional[bool]
+	InstallRoot observability.Optional[string]
+	ClaimedRoot observability.Optional[string]
+	HostID      observability.Optional[string]
+}
+
+func agentIdentityV8FactsFromIdentity(id string, identity AgentIdentity) agentIdentityV8Facts {
+	idOpt := agentIdentityV8(id)
+	if !idOpt.IsPresent() {
+		return agentIdentityV8Facts{}
+	}
+	out := agentIdentityV8Facts{ID: idOpt}
+	if identity.IdentityID == id {
+		out.Verified = observability.Present(identity.IdentityVerified)
+		if root := agentRootText(identity.InstallRoot); root != "" {
+			out.InstallRoot = observability.Present(root)
+		}
+		if claimed := agentRootText(identity.ClaimedRoot); claimed != "" {
+			out.ClaimedRoot = observability.Present(claimed)
+		}
+	}
+	if host := agentIdentityHostID(); host != "" {
+		out.HostID = observability.Present(host)
+	}
+	return out
+}
+
+// agentIdentityHostID is host.id: this machine's hash
+// (agentidentity.HostMachineHash), never the raw machine ID, and only when it
+// comes from the platform machine ID; the hostname fallback the agent ID uses
+// is not a verified host fact. It is the host's even for an Agent Substrate
+// actor, whose agent ID is keyed on a fixed namespace instead of the machine.
+func agentIdentityHostID() string {
+	if machine, verified := agentidentity.HostMachineHash(); verified && agentIdentityHostIDPattern.MatchString(machine) {
+		return machine
+	}
+	return ""
+}
+
+func agentIdentityV8FactsFromContext(ctx context.Context) agentIdentityV8Facts {
+	identity := AgentIdentityFromContext(ctx)
+	return agentIdentityV8FactsFromIdentity(identity.IdentityID, identity)
+}
+
+func agentIdentityV8FactsForTraffic(ctx context.Context, identity AgentIdentity) agentIdentityV8Facts {
+	return agentIdentityV8FactsFromIdentity(agentIdentityIDForTraffic(ctx, identity), identity)
+}
+
+var v8AgentIdentityFieldNames = [...]string{
+	"DefenseClawAgentIdentityID",
+	"DefenseClawAgentIdentityVerified",
+	"DefenseClawAgentInstallRoot",
+	"DefenseClawAgentInstallClaimedRoot",
+	"HostID",
+}
+
+var v8AgentIdentityFieldIndex sync.Map // reflect.Type -> [5]int
+
+func v8AgentIdentityIndexes(t reflect.Type) [len(v8AgentIdentityFieldNames)]int {
+	if cached, ok := v8AgentIdentityFieldIndex.Load(t); ok {
+		return cached.([len(v8AgentIdentityFieldNames)]int)
+	}
+	var indexes [len(v8AgentIdentityFieldNames)]int
+	for i, name := range v8AgentIdentityFieldNames {
+		indexes[i] = -1
+		if field, ok := t.FieldByName(name); ok && len(field.Index) == 1 {
+			indexes[i] = field.Index[0]
+		}
+	}
+	v8AgentIdentityFieldIndex.Store(t, indexes)
+	return indexes
+}
+
+func (f agentIdentityV8Facts) applyTo(input any) {
+	if !f.ID.IsPresent() {
+		return
+	}
+	value := reflect.ValueOf(input)
+	for value.Kind() == reflect.Pointer && !value.IsNil() && value.Elem().Kind() == reflect.Pointer {
+		value = value.Elem()
+	}
+	if value.Kind() != reflect.Pointer || value.IsNil() || value.Elem().Kind() != reflect.Struct {
+		return
+	}
+	target := value.Elem()
+	indexes := v8AgentIdentityIndexes(target.Type())
+	setStr := func(idx int, opt observability.Optional[string]) {
+		if idx < 0 || !opt.IsPresent() {
+			return
+		}
+		field := target.Field(idx)
+		if field.CanSet() && field.Type() == reflect.TypeOf(opt) {
+			field.Set(reflect.ValueOf(opt))
+		}
+	}
+	setStr(indexes[0], f.ID)
+	if indexes[1] >= 0 && f.Verified.IsPresent() {
+		field := target.Field(indexes[1])
+		if field.CanSet() && field.Type() == reflect.TypeOf(f.Verified) {
+			field.Set(reflect.ValueOf(f.Verified))
+		}
+	}
+	setStr(indexes[2], f.InstallRoot)
+	setStr(indexes[3], f.ClaimedRoot)
+	setStr(indexes[4], f.HostID)
 }
 
 // inventoryAgentIdentityID is the agent identity of the install of
@@ -647,6 +793,8 @@ func openClawInspectIdentity(ctx context.Context, connectorName string) context.
 	}
 	identity := AgentIdentityFromContext(ctx)
 	identity.IdentityID, identity.IdentityVerified = facts.ID, true
+	identity.InstallRoot = agentRootText(facts.InstallFP)
+	identity.ClaimedRoot = facts.InstallHint
 	// The session's agent instance (ais-) is assigned here from the verified
 	// identity and the session, as on the hook path, so the inspect audit row
 	// and the findings it raises carry one key that a later request cannot

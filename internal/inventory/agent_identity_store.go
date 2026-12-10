@@ -11,13 +11,20 @@ import (
 	"strings"
 	"time"
 
+	"github.com/defenseclaw/defenseclaw/internal/agentidentity"
 	"github.com/defenseclaw/defenseclaw/internal/useridentity"
 )
 
-// agentIdentitiesDDL is the agent_identities table of inventory.db v4. The
-// v4 migration creates the same table; both statements are IF NOT EXISTS, so
-// whichever runs first wins and the other is a no-op. The last_seen index
-// serves the listing's order and its pages.
+// MaxClaimedRootsPerAgent bounds how many distinct agent-claimed non-default
+// config roots (such as CODEX_HOME or CLAUDE_CONFIG_DIR) are retained per
+// verified agent_id. Because the value is agent-controlled, older roots past
+// this cap are evicted by oldest last_seen and counted in dropped_roots. The
+// default root row is never evicted by claimed roots.
+const MaxClaimedRootsPerAgent = 8
+
+// agentIdentitiesDDL is the agent_identities schema of inventory.db (v4..v10).
+// Every statement is IF NOT EXISTS, so whichever migration or ensure path runs
+// first wins and the other is a no-op.
 var agentIdentitiesDDL = []string{
 	`CREATE TABLE IF NOT EXISTS agent_identities (agent_id TEXT PRIMARY KEY, user_id TEXT NOT NULL, user_name TEXT, connector TEXT NOT NULL, install_fp TEXT, machine_hash TEXT NOT NULL, first_seen TEXT NOT NULL, last_seen TEXT NOT NULL, last_session_id TEXT, sessions_seen INTEGER NOT NULL DEFAULT 0, user_domain TEXT, user_incarnation TEXT, user_upn TEXT, subagents_seen INTEGER NOT NULL DEFAULT 0, last_subagent_id TEXT)`,
 	`CREATE INDEX IF NOT EXISTS idx_agent_identities_last_seen ON agent_identities(last_seen DESC, agent_id)`,
@@ -35,6 +42,16 @@ var agentIdentitiesDDL = []string{
 	// The records a prune keeps aside for the gateway's 1.0.3 assignment
 	// bridge (retireLegacyAgentIdentities); never listed.
 	`CREATE TABLE IF NOT EXISTS agent_identities_retired (agent_id TEXT PRIMARY KEY, user_id TEXT NOT NULL, user_name TEXT, connector TEXT NOT NULL, install_fp TEXT, machine_hash TEXT NOT NULL, first_seen TEXT NOT NULL, last_seen TEXT NOT NULL, last_session_id TEXT, sessions_seen INTEGER NOT NULL DEFAULT 0)`,
+	// v10: per-claimed-root rows, sessions, sub-agents and dropped-root counts.
+	`CREATE TABLE IF NOT EXISTS agent_identity_claimed_roots (agent_id TEXT NOT NULL, claimed_root_key TEXT NOT NULL, install_hint TEXT NOT NULL, user_id TEXT NOT NULL, user_name TEXT, connector TEXT NOT NULL, install_fp TEXT, machine_hash TEXT NOT NULL, first_seen TEXT NOT NULL, last_seen TEXT NOT NULL, last_session_id TEXT, sessions_seen INTEGER NOT NULL DEFAULT 0, user_domain TEXT, user_incarnation TEXT, user_upn TEXT, subagents_seen INTEGER NOT NULL DEFAULT 0, last_subagent_id TEXT, PRIMARY KEY (agent_id, claimed_root_key))`,
+	`CREATE INDEX IF NOT EXISTS idx_agent_identity_claimed_roots_last_seen ON agent_identity_claimed_roots(last_seen DESC, agent_id, claimed_root_key)`,
+	`CREATE INDEX IF NOT EXISTS idx_agent_identity_claimed_roots_connector ON agent_identity_claimed_roots(connector)`,
+	`CREATE TABLE IF NOT EXISTS agent_identity_root_sessions (agent_id TEXT NOT NULL, claimed_root_key TEXT NOT NULL, session_id TEXT NOT NULL, first_seen TEXT NOT NULL, last_seen TEXT NOT NULL, PRIMARY KEY (agent_id, claimed_root_key, session_id)) WITHOUT ROWID`,
+	`CREATE INDEX IF NOT EXISTS idx_agent_identity_root_sessions_first_seen ON agent_identity_root_sessions(first_seen)`,
+	`CREATE INDEX IF NOT EXISTS idx_agent_identity_root_sessions_last_seen ON agent_identity_root_sessions(last_seen)`,
+	`CREATE TABLE IF NOT EXISTS agent_identity_root_subagents (agent_id TEXT NOT NULL, claimed_root_key TEXT NOT NULL, instance_id TEXT NOT NULL, first_seen TEXT NOT NULL, last_seen TEXT NOT NULL, PRIMARY KEY (agent_id, claimed_root_key, instance_id)) WITHOUT ROWID`,
+	`CREATE INDEX IF NOT EXISTS idx_agent_identity_root_subagents_first_seen ON agent_identity_root_subagents(agent_id, claimed_root_key, first_seen DESC, instance_id DESC)`,
+	`CREATE TABLE IF NOT EXISTS agent_identity_dropped_roots (agent_id TEXT PRIMARY KEY, dropped_roots INTEGER NOT NULL DEFAULT 0) WITHOUT ROWID`,
 }
 
 // agentIdentityColumns are the stored columns of agent_identities and
@@ -45,12 +62,23 @@ const agentIdentityColumns = `agent_id, user_id, user_name, connector, install_f
 // same way the times do, which the upsert's min/max rely on.
 const agentIdentityTimeLayout = "2006-01-02T15:04:05.000000000Z"
 
-// AgentIdentityRecord is one agent identity: one harness install for one
-// user on one machine.
+// AgentIdentityKey uniquely identifies one listed agent identity row: the
+// verified agt- ID plus the normalized claimed config root ("" for the default
+// root).
+type AgentIdentityKey struct {
+	AgentID        string
+	ClaimedRootKey string
+}
+
+// AgentIdentityRecord is one listed row of the agent identities ledger: one
+// (agt-, claimed root) pair for one harness install of one user on one machine.
 type AgentIdentityRecord struct {
-	AgentID  string `json:"agent_id"`
-	UserID   string `json:"user_id"`
-	UserName string `json:"user_name,omitempty"`
+	AgentID string `json:"agent_id"`
+	// ClaimedRootKey is the normalized form of InstallHint
+	// (agentidentity.NormalizeInstallFP), empty for the verified default root.
+	ClaimedRootKey string `json:"-"`
+	UserID         string `json:"user_id"`
+	UserName       string `json:"user_name,omitempty"`
 	// UserDomain is the useridentity.AccountDomains of the account the
 	// agent ran as when it was last seen: the domains a qualified --user
 	// filter must name to select the row by its uid (inventory.db v7).
@@ -69,6 +97,7 @@ type AgentIdentityRecord struct {
 	UPNUnavailable bool      `json:"-"`
 	Connector      string    `json:"connector"`
 	InstallFP      string    `json:"install_fp,omitempty"`
+	InstallHint    string    `json:"install_hint,omitempty"`
 	MachineHash    string    `json:"machine_hash"`
 	FirstSeen      time.Time `json:"first_seen"`
 	LastSeen       time.Time `json:"last_seen"`
@@ -87,16 +116,34 @@ type AgentIdentityRecord struct {
 	// newest of them (inventory.db v9). They are not counted as sessions.
 	SubagentsSeen  int64  `json:"subagents_seen"`
 	LastSubagentID string `json:"last_subagent_id,omitempty"`
+	// DroppedRoots counts distinct claimed config roots evicted past
+	// MaxClaimedRootsPerAgent for this AgentID.
+	DroppedRoots int64 `json:"dropped_roots,omitempty"`
+}
+
+// RowKey returns the canonical (AgentID, ClaimedRootKey) identity of r.
+func (r AgentIdentityRecord) RowKey() AgentIdentityKey {
+	key := r.ClaimedRootKey
+	if key == "" && r.InstallHint != "" {
+		key = agentidentity.NormalizeInstallFP(r.InstallHint)
+	}
+	return AgentIdentityKey{AgentID: r.AgentID, ClaimedRootKey: key}
 }
 
 // AgentIdentitySubagent is the first and last sightings of a sub-agent
 // instance in a batch. FirstSeen orders distinct instances; LastSeen records
 // their latest activity. Both remain stored while their agent identity exists.
 type AgentIdentitySubagent struct {
-	AgentID    string
-	InstanceID string
-	FirstSeen  time.Time
-	LastSeen   time.Time
+	AgentID        string
+	ClaimedRootKey string
+	InstanceID     string
+	FirstSeen      time.Time
+	LastSeen       time.Time
+}
+
+// RowKey returns the (AgentID, ClaimedRootKey) row this sub-agent belongs to.
+func (s AgentIdentitySubagent) RowKey() AgentIdentityKey {
+	return AgentIdentityKey{AgentID: s.AgentID, ClaimedRootKey: s.ClaimedRootKey}
 }
 
 // agentIdentityBatchSessionCap bounds the session ids a batch names. A
@@ -116,6 +163,22 @@ func (r *AgentIdentityRecord) NoteSession(id string) {
 		r.SessionIDs = append(r.SessionIDs, id)
 	}
 	r.SessionsSeen++
+}
+
+// NoteNamedSession counts id once in this batch when the batch can still name
+// it (so the store dedupes it per row) and reports whether it did; a session
+// it cannot name is left uncounted rather than counted on every hook.
+func (r *AgentIdentityRecord) NoteNamedSession(id string) bool {
+	if id == "" || len(r.SessionIDs) >= agentIdentityBatchSessionCap || slices.Contains(r.SessionIDs, id) {
+		return false
+	}
+	r.NoteSession(id)
+	return true
+}
+
+// HasSession reports whether this batch names id among its counted sessions.
+func (r *AgentIdentityRecord) HasSession(id string) bool {
+	return id != "" && slices.Contains(r.SessionIDs, id)
 }
 
 // ForgetSession takes back a session NoteSession counted in this batch: it
@@ -151,17 +214,15 @@ type AgentIdentityFilter struct {
 	UserDomains string
 	// UserIncarnation is the account token of the account UserIDs name, and
 	// HolderChanged reports that another account is known to have held its
-	// uid, so a row that names no token is not taken for its own
-	// (useridentity.AccountFilter.WithAccountIncarnation).
+	// uid, so a row that names no token is not taken for the current account.
 	UserIncarnation string
 	HolderChanged   bool
-	// RemovedAccount reports whether no account holds a row's user id now
-	// and the domain of a qualified User could have held it: such a User
-	// that resolves to no account (a deleted one) still selects its rows
-	// recorded with the bare name (GAP-1221).
+	// RemovedAccount reports that a row's id is an account no account holds
+	// now, so a qualified User filter still lists a deleted account's bare-name
+	// rows (GAP-1221).
 	RemovedAccount func(id string) bool
 	Connector      string
-	// AgentIDs, when set, selects only these agents.
+	// AgentIDs restricts the listing to rows with one of these agent IDs.
 	AgentIDs []string
 	// Retired also lists the records a prune kept aside for the gateway's
 	// 1.0.3 assignment bridge (retireLegacyAgentIdentities). Only the bridge
@@ -191,14 +252,10 @@ func ensureAgentIdentitiesTable(ctx context.Context, exec interface {
 	return nil
 }
 
-// restartAnotherAccountsAgentIdentity drops the stored row of rec's agent ID,
-// and the sessions it counted, when the row was recorded for another account
-// than rec: one of another account token, or, where a side names none, of
-// other domains. Accounts of one bare name, uid and home that nothing else
-// tells apart derive one agent ID, and the upsert gave the second account
-// the first one's first_seen, last session and session count (review of
-// GAP-0947). The row then starts again from rec. A side that names neither
-// (a row written before v7) proves nothing.
+// restartAnotherAccountsAgentIdentity drops the stored rows of rec's agent ID,
+// and the sessions/sub-agents it counted, when the stored rows were recorded
+// for another account than rec: one of another account token, or, where a side
+// names none, of other domains.
 func restartAnotherAccountsAgentIdentity(ctx context.Context, tx *sql.Tx, rec AgentIdentityRecord) error {
 	domains := strings.Fields(strings.ToLower(rec.UserDomain))
 	incarnation := strings.TrimSpace(rec.UserIncarnation)
@@ -209,7 +266,11 @@ func restartAnotherAccountsAgentIdentity(ctx context.Context, tx *sql.Tx, rec Ag
 	err := tx.QueryRowContext(ctx, `SELECT COALESCE(user_domain, ''), COALESCE(user_incarnation, '') FROM agent_identities WHERE agent_id = ?`,
 		rec.AgentID).Scan(&stored, &storedIncarnation)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil
+		err = tx.QueryRowContext(ctx, `SELECT COALESCE(user_domain, ''), COALESCE(user_incarnation, '') FROM agent_identity_claimed_roots WHERE agent_id = ? ORDER BY last_seen DESC LIMIT 1`,
+			rec.AgentID).Scan(&stored, &storedIncarnation)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
 	}
 	if err != nil {
 		return err
@@ -224,13 +285,20 @@ func restartAnotherAccountsAgentIdentity(ctx context.Context, tx *sql.Tx, rec Ag
 		slices.ContainsFunc(previous, func(domain string) bool { return slices.Contains(domains, domain) }):
 		return nil
 	}
-	for _, table := range []string{"agent_identity_sessions", "agent_identity_subagents"} {
+	for _, table := range []string{
+		"agent_identity_sessions",
+		"agent_identity_subagents",
+		"agent_identity_root_sessions",
+		"agent_identity_root_subagents",
+		"agent_identity_claimed_roots",
+		"agent_identity_dropped_roots",
+		"agent_identities",
+	} {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM `+table+` WHERE agent_id = ?`, rec.AgentID); err != nil {
 			return err
 		}
 	}
-	_, err = tx.ExecContext(ctx, `DELETE FROM agent_identities WHERE agent_id = ?`, rec.AgentID)
-	return err
+	return nil
 }
 
 // AgentIdentitySession identifies a counted session that later proved to
@@ -242,20 +310,26 @@ type AgentIdentitySession struct {
 
 // UpsertAgentIdentities writes one batch in a single transaction.
 func (s *InventoryStore) UpsertAgentIdentities(ctx context.Context, batch []AgentIdentityRecord) error {
-	return s.UpsertAgentIdentityBatch(ctx, batch, nil, nil)
+	return s.UpsertAgentIdentityBatch(ctx, batch, nil, nil, nil)
 }
 
-// UpsertAgentIdentityBatch writes sightings, late child-session exclusions
-// and sub-agent sightings atomically. A known agent keeps its first_seen,
-// moves last_seen forward, and counts each named session and each sub-agent
-// instance only once.
+// UpsertAgentIdentityBatch writes sightings, late child-session
+// exclusions, sub-agent sightings and buffered dropped-root counts atomically.
+// A known (agent_id, claimed_root_key) keeps its first_seen, moves last_seen
+// forward, and counts each named session and each sub-agent instance only once.
+// Claimed roots per agent_id are bounded to MaxClaimedRootsPerAgent (oldest
+// last_seen evicted, incrementing dropped_roots).
 func (s *InventoryStore) UpsertAgentIdentityBatch(
-	ctx context.Context, batch []AgentIdentityRecord, excluded []AgentIdentitySession, subagents []AgentIdentitySubagent,
+	ctx context.Context,
+	batch []AgentIdentityRecord,
+	excluded []AgentIdentitySession,
+	subagents []AgentIdentitySubagent,
+	droppedRoots map[string]int64,
 ) error {
 	if s == nil || s.db == nil {
 		return errors.New("inventory store: not open")
 	}
-	if len(batch) == 0 && len(excluded) == 0 && len(subagents) == 0 || s.legacySchema {
+	if len(batch) == 0 && len(excluded) == 0 && len(subagents) == 0 && len(droppedRoots) == 0 || s.legacySchema {
 		return nil
 	}
 	return s.runInTx(ctx, "agent_identities.upsert", func(tx *sql.Tx) error {
@@ -280,12 +354,46 @@ func (s *InventoryStore) UpsertAgentIdentityBatch(
 			return err
 		}
 		defer stmt.Close()
+		rootStmt, err := tx.PrepareContext(ctx, `INSERT INTO agent_identity_claimed_roots
+			(agent_id, claimed_root_key, install_hint, user_id, user_name, connector, install_fp, machine_hash, first_seen, last_seen, last_session_id, sessions_seen, user_domain, user_incarnation, user_upn)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			ON CONFLICT(agent_id, claimed_root_key) DO UPDATE SET
+				install_hint = COALESCE(NULLIF(excluded.install_hint, ''), agent_identity_claimed_roots.install_hint),
+				user_name = COALESCE(NULLIF(excluded.user_name, ''), agent_identity_claimed_roots.user_name),
+				user_upn = excluded.user_upn,
+				user_domain = COALESCE(NULLIF(excluded.user_domain, ''), agent_identity_claimed_roots.user_domain),
+				user_incarnation = COALESCE(NULLIF(excluded.user_incarnation, ''), agent_identity_claimed_roots.user_incarnation),
+				first_seen = min(agent_identity_claimed_roots.first_seen, excluded.first_seen),
+				last_seen = max(agent_identity_claimed_roots.last_seen, excluded.last_seen),
+				last_session_id = CASE
+					WHEN excluded.last_session_id <> '' AND excluded.last_seen >= agent_identity_claimed_roots.last_seen
+					THEN excluded.last_session_id ELSE agent_identity_claimed_roots.last_session_id END,
+				sessions_seen = agent_identity_claimed_roots.sessions_seen + excluded.sessions_seen`)
+		if err != nil {
+			return err
+		}
+		defer rootStmt.Close()
 		sessionStmt, err := tx.PrepareContext(ctx, `INSERT OR IGNORE INTO agent_identity_sessions
 			(agent_id, session_id, first_seen, last_seen) VALUES (?, ?, ?, ?)`)
 		if err != nil {
 			return err
 		}
 		defer sessionStmt.Close()
+		rootSessionStmt, err := tx.PrepareContext(ctx, `INSERT OR IGNORE INTO agent_identity_root_sessions
+			(agent_id, claimed_root_key, session_id, first_seen, last_seen) VALUES (?, ?, ?, ?, ?)`)
+		if err != nil {
+			return err
+		}
+		defer rootSessionStmt.Close()
+
+		touchedClaimedAgents := make(map[string]struct{})
+		// The newest UPN of each agent_id goes on all its rows: they are one
+		// person's (GAP-0947 restarts the rows of another account).
+		type upnSighting struct {
+			at  time.Time
+			upn any
+		}
+		newestUPN := make(map[string]upnSighting)
 		for _, rec := range batch {
 			if strings.TrimSpace(rec.AgentID) == "" {
 				continue
@@ -297,9 +405,12 @@ func (s *InventoryStore) UpsertAgentIdentityBatch(
 			if first.IsZero() || first.After(last) {
 				first = last
 			}
+			// Every row is checked: a batch can hold the default and claimed
+			// roots of one agent_id, and one of them can be another account's.
 			if err := restartAnotherAccountsAgentIdentity(ctx, tx, rec); err != nil {
 				return err
 			}
+			rootKey := rec.RowKey().ClaimedRootKey
 			// Sightings the batch holds no id for count as they are; each
 			// named session counts once while its deduplication row is retained.
 			sessions := max(rec.SessionsSeen-int64(len(rec.SessionIDs)), 0)
@@ -310,7 +421,12 @@ func (s *InventoryStore) UpsertAgentIdentityBatch(
 					continue
 				}
 				seen := formatAgentIdentityTime(last.Add(time.Duration(i) * time.Nanosecond))
-				inserted, err := sessionStmt.ExecContext(ctx, rec.AgentID, sessionID, seen, seen)
+				var inserted sql.Result
+				if rootKey == "" {
+					inserted, err = sessionStmt.ExecContext(ctx, rec.AgentID, sessionID, seen, seen)
+				} else {
+					inserted, err = rootSessionStmt.ExecContext(ctx, rec.AgentID, rootKey, sessionID, seen, seen)
+				}
 				if err != nil {
 					return err
 				}
@@ -321,10 +437,18 @@ func (s *InventoryStore) UpsertAgentIdentityBatch(
 				sessions += added
 				if added > 0 {
 					lastNewSessionID = sessionID
-				} else if _, err := tx.ExecContext(ctx, `UPDATE agent_identity_sessions
-					SET last_seen = max(last_seen, ?) WHERE agent_id = ? AND session_id = ?`,
-					seen, rec.AgentID, sessionID); err != nil {
-					return err
+				} else if rootKey == "" {
+					if _, err := tx.ExecContext(ctx, `UPDATE agent_identity_sessions
+						SET last_seen = max(last_seen, ?) WHERE agent_id = ? AND session_id = ?`,
+						seen, rec.AgentID, sessionID); err != nil {
+						return err
+					}
+				} else {
+					if _, err := tx.ExecContext(ctx, `UPDATE agent_identity_root_sessions
+						SET last_seen = max(last_seen, ?) WHERE agent_id = ? AND claimed_root_key = ? AND session_id = ?`,
+						seen, rec.AgentID, rootKey, sessionID); err != nil {
+						return err
+					}
 				}
 				if sessionID == rec.LastSessionID {
 					lastSessionWasNamed = true
@@ -340,16 +464,70 @@ func (s *InventoryStore) UpsertAgentIdentityBatch(
 			if rec.UPNUnavailable {
 				upn = nil
 			}
-			if _, err := stmt.ExecContext(ctx, rec.AgentID, rec.UserID, rec.UserName, rec.Connector,
-				rec.InstallFP, rec.MachineHash, formatAgentIdentityTime(first), formatAgentIdentityTime(last),
-				lastSessionID, sessions, strings.TrimSpace(rec.UserDomain), strings.TrimSpace(rec.UserIncarnation),
-				upn); err != nil {
+			if seen, ok := newestUPN[rec.AgentID]; !ok || last.After(seen.at) {
+				newestUPN[rec.AgentID] = upnSighting{at: last, upn: upn}
+			}
+			if rootKey == "" {
+				if _, err := stmt.ExecContext(ctx, rec.AgentID, rec.UserID, rec.UserName, rec.Connector,
+					rec.InstallFP, rec.MachineHash, formatAgentIdentityTime(first), formatAgentIdentityTime(last),
+					lastSessionID, sessions, strings.TrimSpace(rec.UserDomain), strings.TrimSpace(rec.UserIncarnation),
+					upn); err != nil {
+					return err
+				}
+			} else {
+				hint := rec.InstallHint
+				if hint == "" {
+					hint = rootKey
+				}
+				if _, err := rootStmt.ExecContext(ctx, rec.AgentID, rootKey, hint, rec.UserID, rec.UserName, rec.Connector,
+					rec.InstallFP, rec.MachineHash, formatAgentIdentityTime(first), formatAgentIdentityTime(last),
+					lastSessionID, sessions, strings.TrimSpace(rec.UserDomain), strings.TrimSpace(rec.UserIncarnation),
+					upn); err != nil {
+					return err
+				}
+				touchedClaimedAgents[rec.AgentID] = struct{}{}
+			}
+		}
+
+		for agentID, seen := range newestUPN {
+			for _, table := range []string{"agent_identities", "agent_identity_claimed_roots"} {
+				if _, err := tx.ExecContext(ctx, `UPDATE `+table+` SET user_upn = ? WHERE agent_id = ?`, seen.upn, agentID); err != nil {
+					return err
+				}
+			}
+		}
+
+		// Bound claimed roots per agent_id to MaxClaimedRootsPerAgent, evicting
+		// the oldest last_seen rows and recording evicted counts.
+		totalDropped := make(map[string]int64, len(droppedRoots))
+		for agentID, count := range droppedRoots {
+			if agentID != "" && count > 0 {
+				totalDropped[agentID] += count
+			}
+		}
+		for agentID := range touchedClaimedAgents {
+			evicted, err := evictExcessClaimedRoots(ctx, tx, agentID)
+			if err != nil {
+				return err
+			}
+			if evicted > 0 {
+				totalDropped[agentID] += evicted
+			}
+		}
+		for agentID, count := range totalDropped {
+			if count <= 0 {
+				continue
+			}
+			if _, err := tx.ExecContext(ctx, `INSERT INTO agent_identity_dropped_roots (agent_id, dropped_roots)
+				VALUES (?, ?)
+				ON CONFLICT(agent_id) DO UPDATE SET dropped_roots = agent_identity_dropped_roots.dropped_roots + excluded.dropped_roots`,
+				agentID, count); err != nil {
 				return err
 			}
 		}
+
 		// A child link can arrive after the batch that first counted its
-		// session. DELETE is idempotent, including when the session was
-		// still only pending or the same link is reported twice.
+		// session. DELETE is idempotent across both default and claimed roots.
 		for _, child := range excluded {
 			if child.AgentID == "" || child.SessionID == "" {
 				continue
@@ -363,30 +541,108 @@ func (s *InventoryStore) UpsertAgentIdentityBatch(
 			if err != nil {
 				return err
 			}
-			if removed == 0 {
-				continue
+			if removed > 0 {
+				if _, err := tx.ExecContext(ctx, `UPDATE agent_identities SET
+					sessions_seen = max(sessions_seen - 1, 0),
+					last_session_id = CASE WHEN last_session_id = ? THEN
+						COALESCE((SELECT session_id FROM agent_identity_sessions
+							WHERE agent_id = ? ORDER BY first_seen DESC, session_id DESC LIMIT 1), '')
+						ELSE last_session_id END
+					WHERE agent_id = ?`, child.SessionID, child.AgentID, child.AgentID); err != nil {
+					return err
+				}
 			}
-			if _, err := tx.ExecContext(ctx, `UPDATE agent_identities SET
-				sessions_seen = max(sessions_seen - 1, 0),
-				last_session_id = CASE WHEN last_session_id = ? THEN
-					COALESCE((SELECT session_id FROM agent_identity_sessions
-						WHERE agent_id = ? ORDER BY first_seen DESC, session_id DESC LIMIT 1), '')
-					ELSE last_session_id END
-				WHERE agent_id = ?`, child.SessionID, child.AgentID, child.AgentID); err != nil {
+			rootRows, err := tx.QueryContext(ctx, `SELECT claimed_root_key FROM agent_identity_root_sessions WHERE agent_id = ? AND session_id = ?`,
+				child.AgentID, child.SessionID)
+			if err != nil {
 				return err
+			}
+			var affectedRoots []string
+			for rootRows.Next() {
+				var rk string
+				if err := rootRows.Scan(&rk); err != nil {
+					_ = rootRows.Close()
+					return err
+				}
+				affectedRoots = append(affectedRoots, rk)
+			}
+			if err := rootRows.Err(); err != nil {
+				_ = rootRows.Close()
+				return err
+			}
+			if err := rootRows.Close(); err != nil {
+				return err
+			}
+			for _, rk := range affectedRoots {
+				res, err := tx.ExecContext(ctx, `DELETE FROM agent_identity_root_sessions WHERE agent_id = ? AND claimed_root_key = ? AND session_id = ?`,
+					child.AgentID, rk, child.SessionID)
+				if err != nil {
+					return err
+				}
+				n, _ := res.RowsAffected()
+				if n == 0 {
+					continue
+				}
+				if _, err := tx.ExecContext(ctx, `UPDATE agent_identity_claimed_roots SET
+					sessions_seen = max(sessions_seen - 1, 0),
+					last_session_id = CASE WHEN last_session_id = ? THEN
+						COALESCE((SELECT session_id FROM agent_identity_root_sessions
+							WHERE agent_id = ? AND claimed_root_key = ? ORDER BY first_seen DESC, session_id DESC LIMIT 1), '')
+						ELSE last_session_id END
+					WHERE agent_id = ? AND claimed_root_key = ?`,
+					child.SessionID, child.AgentID, rk, child.AgentID, rk); err != nil {
+					return err
+				}
 			}
 		}
 		return upsertAgentIdentitySubagents(ctx, tx, subagents)
 	})
 }
 
+func evictExcessClaimedRoots(ctx context.Context, tx *sql.Tx, agentID string) (int64, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT claimed_root_key FROM agent_identity_claimed_roots
+		WHERE agent_id = ? ORDER BY last_seen DESC, claimed_root_key DESC LIMIT -1 OFFSET ?`,
+		agentID, MaxClaimedRootsPerAgent)
+	if err != nil {
+		return 0, err
+	}
+	var toEvict []string
+	for rows.Next() {
+		var rk string
+		if err := rows.Scan(&rk); err != nil {
+			_ = rows.Close()
+			return 0, err
+		}
+		toEvict = append(toEvict, rk)
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return 0, err
+	}
+	if err := rows.Close(); err != nil {
+		return 0, err
+	}
+	for _, rk := range toEvict {
+		for _, table := range []string{
+			"agent_identity_root_sessions",
+			"agent_identity_root_subagents",
+			"agent_identity_claimed_roots",
+		} {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM `+table+` WHERE agent_id = ? AND claimed_root_key = ?`, agentID, rk); err != nil {
+				return 0, err
+			}
+		}
+	}
+	return int64(len(toEvict)), nil
+}
+
 // upsertAgentIdentitySubagents counts each sub-agent instance of a stored
-// agent identity once. The newest is selected from original first sightings,
-// including instances written in earlier batches. A sub-agent of an identity
-// the store has no row for is dropped: its hooks record the identity in the
-// same batch.
+// agent identity row once. The newest is selected from original first
+// sightings, including instances written in earlier batches. A sub-agent of a
+// row the store has no entry for is dropped.
 func upsertAgentIdentitySubagents(ctx context.Context, tx *sql.Tx, subagents []AgentIdentitySubagent) error {
-	updated := make(map[string]struct{})
+	updatedDefault := make(map[string]struct{})
+	updatedRoots := make(map[AgentIdentityKey]struct{})
 	for _, sub := range subagents {
 		if sub.AgentID == "" || sub.InstanceID == "" {
 			continue
@@ -402,34 +658,69 @@ func upsertAgentIdentitySubagents(ctx context.Context, tx *sql.Tx, subagents []A
 			first = last
 		}
 		firstAt, lastAt := formatAgentIdentityTime(first), formatAgentIdentityTime(last)
-		inserted, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO agent_identity_subagents (agent_id, instance_id, first_seen, last_seen)
-			SELECT ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM agent_identities WHERE agent_id = ?)`,
-			sub.AgentID, sub.InstanceID, firstAt, lastAt, sub.AgentID)
-		if err != nil {
-			return err
-		}
-		added, err := inserted.RowsAffected()
-		if err != nil {
-			return err
-		}
-		if added == 0 {
-			if _, err := tx.ExecContext(ctx, `UPDATE agent_identity_subagents SET first_seen = min(first_seen, ?), last_seen = max(last_seen, ?)
-				WHERE agent_id = ? AND instance_id = ?`, firstAt, lastAt, sub.AgentID, sub.InstanceID); err != nil {
+		if sub.ClaimedRootKey == "" {
+			inserted, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO agent_identity_subagents (agent_id, instance_id, first_seen, last_seen)
+				SELECT ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM agent_identities WHERE agent_id = ?)`,
+				sub.AgentID, sub.InstanceID, firstAt, lastAt, sub.AgentID)
+			if err != nil {
 				return err
 			}
+			added, err := inserted.RowsAffected()
+			if err != nil {
+				return err
+			}
+			if added == 0 {
+				if _, err := tx.ExecContext(ctx, `UPDATE agent_identity_subagents SET first_seen = min(first_seen, ?), last_seen = max(last_seen, ?)
+					WHERE agent_id = ? AND instance_id = ?`, firstAt, lastAt, sub.AgentID, sub.InstanceID); err != nil {
+					return err
+				}
+			} else {
+				if _, err := tx.ExecContext(ctx, `UPDATE agent_identities SET subagents_seen = subagents_seen + 1
+					WHERE agent_id = ?`, sub.AgentID); err != nil {
+					return err
+				}
+			}
+			updatedDefault[sub.AgentID] = struct{}{}
 		} else {
-			if _, err := tx.ExecContext(ctx, `UPDATE agent_identities SET subagents_seen = subagents_seen + 1
-				WHERE agent_id = ?`, sub.AgentID); err != nil {
+			inserted, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO agent_identity_root_subagents (agent_id, claimed_root_key, instance_id, first_seen, last_seen)
+				SELECT ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM agent_identity_claimed_roots WHERE agent_id = ? AND claimed_root_key = ?)`,
+				sub.AgentID, sub.ClaimedRootKey, sub.InstanceID, firstAt, lastAt, sub.AgentID, sub.ClaimedRootKey)
+			if err != nil {
 				return err
 			}
+			added, err := inserted.RowsAffected()
+			if err != nil {
+				return err
+			}
+			if added == 0 {
+				if _, err := tx.ExecContext(ctx, `UPDATE agent_identity_root_subagents SET first_seen = min(first_seen, ?), last_seen = max(last_seen, ?)
+					WHERE agent_id = ? AND claimed_root_key = ? AND instance_id = ?`,
+					firstAt, lastAt, sub.AgentID, sub.ClaimedRootKey, sub.InstanceID); err != nil {
+					return err
+				}
+			} else {
+				if _, err := tx.ExecContext(ctx, `UPDATE agent_identity_claimed_roots SET subagents_seen = subagents_seen + 1
+					WHERE agent_id = ? AND claimed_root_key = ?`, sub.AgentID, sub.ClaimedRootKey); err != nil {
+					return err
+				}
+			}
+			updatedRoots[sub.RowKey()] = struct{}{}
 		}
-		updated[sub.AgentID] = struct{}{}
 	}
-	for agentID := range updated {
+	for agentID := range updatedDefault {
 		if _, err := tx.ExecContext(ctx, `UPDATE agent_identities SET last_subagent_id =
 			(SELECT instance_id FROM agent_identity_subagents WHERE agent_id = ?
 				ORDER BY first_seen DESC, instance_id DESC LIMIT 1)
 			WHERE agent_id = ?`, agentID, agentID); err != nil {
+			return err
+		}
+	}
+	for key := range updatedRoots {
+		if _, err := tx.ExecContext(ctx, `UPDATE agent_identity_claimed_roots SET last_subagent_id =
+			(SELECT instance_id FROM agent_identity_root_subagents WHERE agent_id = ? AND claimed_root_key = ?
+				ORDER BY first_seen DESC, instance_id DESC LIMIT 1)
+			WHERE agent_id = ? AND claimed_root_key = ?`,
+			key.AgentID, key.ClaimedRootKey, key.AgentID, key.ClaimedRootKey); err != nil {
 			return err
 		}
 	}
@@ -446,11 +737,12 @@ type AgentIdentitySubagentOverlay struct {
 
 // ReconcileAgentIdentitySubagents compares a failed write's buffered
 // instances with their retained keys. It looks up only the buffered keys and
-// the newest other stored key per identity, so a long-lived identity does not
-// make an API read scan its entire sub-agent history.
+// the newest other stored key per (agent_id, claimed_root_key), so a
+// long-lived identity does not make an API read scan its entire sub-agent
+// history.
 func (s *InventoryStore) ReconcileAgentIdentitySubagents(
 	ctx context.Context, buffered []AgentIdentitySubagent,
-) (map[string]AgentIdentitySubagentOverlay, error) {
+) (map[AgentIdentityKey]AgentIdentitySubagentOverlay, error) {
 	if s == nil || s.db == nil {
 		return nil, errors.New("inventory store: not open")
 	}
@@ -464,8 +756,8 @@ func (s *InventoryStore) ReconcileAgentIdentitySubagents(
 		first  time.Time
 		stored bool
 	}
-	byAgent := make(map[string]map[string]*sighting)
-	unique := make([]AgentIdentitySubagent, 0, len(buffered))
+	byKey := make(map[AgentIdentityKey]map[string]*sighting)
+	var uniqueDefault, uniqueRoot []AgentIdentitySubagent
 	for _, sub := range buffered {
 		if sub.AgentID == "" || sub.InstanceID == "" {
 			continue
@@ -474,10 +766,11 @@ func (s *InventoryStore) ReconcileAgentIdentitySubagents(
 		if first.IsZero() || !sub.LastSeen.IsZero() && first.After(sub.LastSeen) {
 			first = sub.LastSeen
 		}
-		instances := byAgent[sub.AgentID]
+		rowKey := sub.RowKey()
+		instances := byKey[rowKey]
 		if instances == nil {
 			instances = make(map[string]*sighting)
-			byAgent[sub.AgentID] = instances
+			byKey[rowKey] = instances
 		}
 		if known := instances[sub.InstanceID]; known != nil {
 			if first.Before(known.first) {
@@ -486,12 +779,16 @@ func (s *InventoryStore) ReconcileAgentIdentitySubagents(
 			continue
 		}
 		instances[sub.InstanceID] = &sighting{first: first}
-		unique = append(unique, sub)
+		if sub.ClaimedRootKey == "" {
+			uniqueDefault = append(uniqueDefault, sub)
+		} else {
+			uniqueRoot = append(uniqueRoot, sub)
+		}
 	}
 	// SQLite installations can have a 999-variable limit; each pair uses two.
 	const pairsPerQuery = 400
-	for start := 0; start < len(unique); start += pairsPerQuery {
-		chunk := unique[start:min(start+pairsPerQuery, len(unique))]
+	for start := 0; start < len(uniqueDefault); start += pairsPerQuery {
+		chunk := uniqueDefault[start:min(start+pairsPerQuery, len(uniqueDefault))]
 		args := make([]any, 0, 2*len(chunk))
 		for _, sub := range chunk {
 			args = append(args, sub.AgentID, sub.InstanceID)
@@ -513,7 +810,7 @@ func (s *InventoryStore) ReconcileAgentIdentitySubagents(
 				rows.Close()
 				return nil, err
 			}
-			known := byAgent[agentID][instanceID]
+			known := byKey[AgentIdentityKey{AgentID: agentID}][instanceID]
 			known.stored = true
 			if first.Before(known.first) || known.first.IsZero() {
 				known.first = first
@@ -525,8 +822,44 @@ func (s *InventoryStore) ReconcileAgentIdentitySubagents(
 			return nil, err
 		}
 	}
-	overlays := make(map[string]AgentIdentitySubagentOverlay, len(byAgent))
-	for agentID, instances := range byAgent {
+	const triplesPerQuery = 300
+	for start := 0; start < len(uniqueRoot); start += triplesPerQuery {
+		chunk := uniqueRoot[start:min(start+triplesPerQuery, len(uniqueRoot))]
+		args := make([]any, 0, 3*len(chunk))
+		for _, sub := range chunk {
+			args = append(args, sub.AgentID, sub.ClaimedRootKey, sub.InstanceID)
+		}
+		query := `SELECT agent_id, claimed_root_key, instance_id, first_seen FROM agent_identity_root_subagents
+			WHERE (agent_id, claimed_root_key, instance_id) IN (` + strings.TrimSuffix(strings.Repeat(`(?,?,?),`, len(chunk)), `,`) + `)`
+		rows, err := s.queryDB(ctx, "agent_identities.root_subagents_buffered", query, args...)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var agentID, rootKey, instanceID, firstAt string
+			if err := rows.Scan(&agentID, &rootKey, &instanceID, &firstAt); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			first, err := time.Parse(agentIdentityTimeLayout, firstAt)
+			if err != nil {
+				rows.Close()
+				return nil, err
+			}
+			known := byKey[AgentIdentityKey{AgentID: agentID, ClaimedRootKey: rootKey}][instanceID]
+			known.stored = true
+			if first.Before(known.first) || known.first.IsZero() {
+				known.first = first
+			}
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return nil, err
+		}
+	}
+	overlays := make(map[AgentIdentityKey]AgentIdentitySubagentOverlay, len(byKey))
+	for rowKey, instances := range byKey {
 		var newestID string
 		var newestAt time.Time
 		choose := func(id string, first time.Time) {
@@ -541,11 +874,17 @@ func (s *InventoryStore) ReconcileAgentIdentitySubagents(
 			}
 			choose(id, sub.first)
 		}
-		// At most len(instances) leading stored rows can belong to the
-		// buffered keys. The next one is the newest unaffected instance.
-		rows, err := s.queryDB(ctx, "agent_identities.subagents_newest", `SELECT instance_id, first_seen
-			FROM agent_identity_subagents WHERE agent_id = ? ORDER BY first_seen DESC, instance_id DESC LIMIT ?`,
-			agentID, len(instances)+1)
+		var rows *sql.Rows
+		var err error
+		if rowKey.ClaimedRootKey == "" {
+			rows, err = s.queryDB(ctx, "agent_identities.subagents_newest", `SELECT instance_id, first_seen
+				FROM agent_identity_subagents WHERE agent_id = ? ORDER BY first_seen DESC, instance_id DESC LIMIT ?`,
+				rowKey.AgentID, len(instances)+1)
+		} else {
+			rows, err = s.queryDB(ctx, "agent_identities.root_subagents_newest", `SELECT instance_id, first_seen
+				FROM agent_identity_root_subagents WHERE agent_id = ? AND claimed_root_key = ? ORDER BY first_seen DESC, instance_id DESC LIMIT ?`,
+				rowKey.AgentID, rowKey.ClaimedRootKey, len(instances)+1)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -572,16 +911,14 @@ func (s *InventoryStore) ReconcileAgentIdentitySubagents(
 			return nil, err
 		}
 		overlay.LastSubagentID = newestID
-		overlays[agentID] = overlay
+		overlays[rowKey] = overlay
 	}
 	return overlays, nil
 }
 
 // PruneAgentIdentitySessions deletes expired session deduplication rows and
-// orphaned session and sub-agent rows. An identity keeps every counted
-// sub-agent key and its first sighting until the identity itself is removed;
-// otherwise a resumed older instance would be counted again and become the
-// newest. A zero cutoff deletes only orphaned rows.
+// orphaned session and sub-agent rows across both default and claimed roots.
+// A zero cutoff deletes only orphaned rows.
 func (s *InventoryStore) PruneAgentIdentitySessions(ctx context.Context, cutoff time.Time) (int64, error) {
 	if s == nil || s.db == nil {
 		return 0, errors.New("inventory store: not open")
@@ -594,15 +931,21 @@ func (s *InventoryStore) PruneAgentIdentitySessions(ctx context.Context, cutoff 
 		if err := ensureAgentIdentitiesTable(ctx, tx); err != nil {
 			return err
 		}
+		cutoffStr := formatAgentIdentityTime(cutoff)
 		for _, deletion := range []struct {
 			query string
 			args  []any
 		}{
 			{`DELETE FROM agent_identity_sessions WHERE last_seen < ? OR NOT EXISTS
 				(SELECT 1 FROM agent_identities WHERE agent_identities.agent_id = agent_identity_sessions.agent_id)`,
-				[]any{formatAgentIdentityTime(cutoff)}},
+				[]any{cutoffStr}},
 			{`DELETE FROM agent_identity_subagents WHERE NOT EXISTS
 				(SELECT 1 FROM agent_identities WHERE agent_identities.agent_id = agent_identity_subagents.agent_id)`, nil},
+			{`DELETE FROM agent_identity_root_sessions WHERE last_seen < ? OR NOT EXISTS
+				(SELECT 1 FROM agent_identity_claimed_roots r WHERE r.agent_id = agent_identity_root_sessions.agent_id AND r.claimed_root_key = agent_identity_root_sessions.claimed_root_key)`,
+				[]any{cutoffStr}},
+			{`DELETE FROM agent_identity_root_subagents WHERE NOT EXISTS
+				(SELECT 1 FROM agent_identity_claimed_roots r WHERE r.agent_id = agent_identity_root_subagents.agent_id AND r.claimed_root_key = agent_identity_root_subagents.claimed_root_key)`, nil},
 		} {
 			result, err := tx.ExecContext(ctx, deletion.query, deletion.args...)
 			if err != nil {
@@ -616,8 +959,9 @@ func (s *InventoryStore) PruneAgentIdentitySessions(ctx context.Context, cutoff 
 	return removed, err
 }
 
-// ListAgentIdentities returns the stored identities matching filter, most
-// recently seen first, and how many match in all.
+// ListAgentIdentities returns the stored identity rows (one per (agent_id,
+// claimed_root_key)) matching filter, most recently seen first, and how many
+// match in all.
 func (s *InventoryStore) ListAgentIdentities(ctx context.Context, filter AgentIdentityFilter) ([]AgentIdentityRecord, int, error) {
 	if s == nil || s.db == nil {
 		return nil, 0, errors.New("inventory store: not open")
@@ -631,31 +975,31 @@ func (s *InventoryStore) ListAgentIdentities(ctx context.Context, filter AgentId
 	where := ` WHERE 1=1`
 	var args []any
 	if connector := strings.TrimSpace(filter.Connector); connector != "" {
-		where += ` AND connector = ?`
+		where += ` AND combined.connector = ?`
 		args = append(args, strings.ToLower(connector))
 	}
 	if len(filter.AgentIDs) > 0 {
-		where += ` AND agent_id IN (?` + strings.Repeat(`, ?`, len(filter.AgentIDs)-1) + `)`
+		where += ` AND combined.agent_id IN (?` + strings.Repeat(`, ?`, len(filter.AgentIDs)-1) + `)`
 		for _, id := range filter.AgentIDs {
 			args = append(args, id)
 		}
 	}
-	from := ` FROM agent_identities`
+	union := `SELECT ` + agentIdentityColumns + `, '' AS claimed_root_key, '' AS install_hint, user_domain, user_incarnation, user_upn, subagents_seen, last_subagent_id FROM agent_identities
+		UNION ALL
+		SELECT ` + agentIdentityColumns + `, claimed_root_key, install_hint, user_domain, user_incarnation, user_upn, subagents_seen, last_subagent_id FROM agent_identity_claimed_roots`
 	if filter.Retired {
 		// Retired rows are records 1.0.0 to 1.0.3 wrote, which keep no
 		// account domains (v7) and no account incarnations: they are
 		// selected by their uid.
-		from = ` FROM (SELECT ` + agentIdentityColumns + `, user_domain, user_incarnation, user_upn, subagents_seen, last_subagent_id FROM agent_identities UNION ALL SELECT ` +
-			agentIdentityColumns + `, NULL AS user_domain, NULL AS user_incarnation, NULL AS user_upn, 0 AS subagents_seen, NULL AS last_subagent_id FROM agent_identities_retired)`
+		union += ` UNION ALL SELECT ` + agentIdentityColumns + `, '' AS claimed_root_key, '' AS install_hint, NULL AS user_domain, NULL AS user_incarnation, NULL AS user_upn, 0 AS subagents_seen, NULL AS last_subagent_id FROM agent_identities_retired`
 	}
-	query := `SELECT agent_id, user_id, COALESCE(user_name, ''), connector, COALESCE(install_fp, ''), machine_hash,
-		first_seen, last_seen, COALESCE(last_session_id, ''), sessions_seen, COALESCE(user_domain, ''), COALESCE(user_incarnation, ''),
-		user_upn, subagents_seen, COALESCE(last_subagent_id, '')` + from + where +
-		` ORDER BY last_seen DESC, agent_id`
-	// The user filter runs in Go (useridentity.AccountFilter), so a
-	// bare name selects a row stored as user@realm or DOMAIN\user, and the
-	// loop below counts, skips and limits. Without
-	// it SQLite does.
+	from := ` FROM (` + union + `) AS combined LEFT JOIN agent_identity_dropped_roots d ON d.agent_id = combined.agent_id`
+	query := `SELECT combined.agent_id, combined.claimed_root_key, combined.install_hint, combined.user_id,
+		COALESCE(combined.user_name, ''), combined.connector, COALESCE(combined.install_fp, ''), combined.machine_hash,
+		combined.first_seen, combined.last_seen, COALESCE(combined.last_session_id, ''), combined.sessions_seen,
+		COALESCE(combined.user_domain, ''), COALESCE(combined.user_incarnation, ''), combined.user_upn,
+		combined.subagents_seen, COALESCE(combined.last_subagent_id, ''), COALESCE(d.dropped_roots, 0)` +
+		from + where + ` ORDER BY combined.last_seen DESC, combined.agent_id, combined.claimed_root_key`
 	user := strings.TrimSpace(filter.User)
 	account := filter.Account()
 	total := -1
@@ -696,9 +1040,9 @@ func (s *InventoryStore) ListAgentIdentities(ctx context.Context, filter AgentId
 		var rec AgentIdentityRecord
 		var first, last string
 		var upn sql.NullString
-		if err := rows.Scan(&rec.AgentID, &rec.UserID, &rec.UserName, &rec.Connector, &rec.InstallFP,
-			&rec.MachineHash, &first, &last, &rec.LastSessionID, &rec.SessionsSeen, &rec.UserDomain, &rec.UserIncarnation,
-			&upn, &rec.SubagentsSeen, &rec.LastSubagentID); err != nil {
+		if err := rows.Scan(&rec.AgentID, &rec.ClaimedRootKey, &rec.InstallHint, &rec.UserID, &rec.UserName,
+			&rec.Connector, &rec.InstallFP, &rec.MachineHash, &first, &last, &rec.LastSessionID, &rec.SessionsSeen,
+			&rec.UserDomain, &rec.UserIncarnation, &upn, &rec.SubagentsSeen, &rec.LastSubagentID, &rec.DroppedRoots); err != nil {
 			return nil, 0, err
 		}
 		rec.UPN, rec.UPNUnavailable = upn.String, !upn.Valid

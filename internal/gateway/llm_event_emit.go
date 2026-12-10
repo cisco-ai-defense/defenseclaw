@@ -109,6 +109,20 @@ type llmEventMeta struct {
 	// AgentIdentityID is defenseclaw.agent.identity.id; empty off the hook
 	// path and under the Secure Client integration.
 	AgentIdentityID string
+	// AgentIdentityFacts carries defenseclaw.agent.identity.id plus its
+	// companion verified/install-root/claimed-root/host.id attributes for
+	// OTel logs and spans (never metrics).
+	AgentIdentityFacts agentIdentityV8Facts
+}
+
+func (m llmEventMeta) applyAgentIdentityTo(input any) {
+	if m.AgentIdentityFacts.ID.IsPresent() {
+		m.AgentIdentityFacts.applyTo(input)
+		return
+	}
+	if idOpt := agentIdentityV8(m.AgentIdentityID); idOpt.IsPresent() {
+		agentIdentityV8Facts{ID: idOpt}.applyTo(input)
+	}
 }
 
 func (m llmEventMeta) reportedResponseID() string {
@@ -1108,6 +1122,7 @@ func hookLLMEventMeta(ctx context.Context, source, sessionID, turnID, model, hoo
 		UserName:            user.Name,
 		UserEmail:           user.Email,
 		AgentIdentityID:     agentIdentityID,
+		AgentIdentityFacts:  agentIdentityV8FactsFromIdentity(agentIdentityID, AgentIdentityFromContext(ctx)),
 		Identity:            user.Identity,
 		Profile:             guardrailProfileTelemetryFor(ctx),
 	}

@@ -649,6 +649,34 @@ var inventoryMigrations = []invMigration{
 			return nil
 		},
 	},
+	{
+		// v10 stores claimed non-default config roots (such as CODEX_HOME or
+		// CLAUDE_CONFIG_DIR) as separate rows beside the verified default root in
+		// agent_identities, keeping agent_identities PRIMARY KEY (agent_id) intact
+		// for 1.0.12 compatibility and rollback safety. Each claimed root tracks
+		// its own sessions, last_seen and sub-agents, bounded to 8 per agent_id
+		// with evicted roots counted in agent_identity_dropped_roots.
+		description: "v10: record per-claimed-root agent identity rows and dropped root counts",
+		apply: func(ex invDBExecer) error {
+			stmts := []string{
+				`CREATE TABLE IF NOT EXISTS agent_identity_claimed_roots (agent_id TEXT NOT NULL, claimed_root_key TEXT NOT NULL, install_hint TEXT NOT NULL, user_id TEXT NOT NULL, user_name TEXT, connector TEXT NOT NULL, install_fp TEXT, machine_hash TEXT NOT NULL, first_seen TEXT NOT NULL, last_seen TEXT NOT NULL, last_session_id TEXT, sessions_seen INTEGER NOT NULL DEFAULT 0, user_domain TEXT, user_incarnation TEXT, user_upn TEXT, subagents_seen INTEGER NOT NULL DEFAULT 0, last_subagent_id TEXT, PRIMARY KEY (agent_id, claimed_root_key))`,
+				`CREATE INDEX IF NOT EXISTS idx_agent_identity_claimed_roots_last_seen ON agent_identity_claimed_roots(last_seen DESC, agent_id, claimed_root_key)`,
+				`CREATE INDEX IF NOT EXISTS idx_agent_identity_claimed_roots_connector ON agent_identity_claimed_roots(connector)`,
+				`CREATE TABLE IF NOT EXISTS agent_identity_root_sessions (agent_id TEXT NOT NULL, claimed_root_key TEXT NOT NULL, session_id TEXT NOT NULL, first_seen TEXT NOT NULL, last_seen TEXT NOT NULL, PRIMARY KEY (agent_id, claimed_root_key, session_id)) WITHOUT ROWID`,
+				`CREATE INDEX IF NOT EXISTS idx_agent_identity_root_sessions_first_seen ON agent_identity_root_sessions(first_seen)`,
+				`CREATE INDEX IF NOT EXISTS idx_agent_identity_root_sessions_last_seen ON agent_identity_root_sessions(last_seen)`,
+				`CREATE TABLE IF NOT EXISTS agent_identity_root_subagents (agent_id TEXT NOT NULL, claimed_root_key TEXT NOT NULL, instance_id TEXT NOT NULL, first_seen TEXT NOT NULL, last_seen TEXT NOT NULL, PRIMARY KEY (agent_id, claimed_root_key, instance_id)) WITHOUT ROWID`,
+				`CREATE INDEX IF NOT EXISTS idx_agent_identity_root_subagents_first_seen ON agent_identity_root_subagents(agent_id, claimed_root_key, first_seen DESC, instance_id DESC)`,
+				`CREATE TABLE IF NOT EXISTS agent_identity_dropped_roots (agent_id TEXT PRIMARY KEY, dropped_roots INTEGER NOT NULL DEFAULT 0) WITHOUT ROWID`,
+			}
+			for _, ddl := range stmts {
+				if _, err := ex.Exec(ddl); err != nil {
+					return fmt.Errorf("ai inventory: v10 migration: %w", err)
+				}
+			}
+			return nil
+		},
+	},
 }
 
 type invMigration struct {

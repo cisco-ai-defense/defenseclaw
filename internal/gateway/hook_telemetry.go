@@ -141,16 +141,37 @@ func (a *APIServer) logConnectorHookAuditEnvelope(ctx context.Context, env HookA
 	correlation := audit.EnvelopeFromContext(ctx)
 	correlation.PolicyID = env.PolicyID
 	ctx = audit.ContextWithEnvelope(ctx, correlation)
+	var auditAgentID, auditInstallRoot, auditClaimedRoot, auditHostID string
+	var auditAgentVerified, auditHasVerify bool
+	if !ManagedEnterpriseActive() {
+		identity := AgentIdentityFromContext(ctx)
+		if agentIdentityIDPattern.MatchString(identity.IdentityID) {
+			auditAgentID = identity.IdentityID
+			auditAgentVerified = identity.IdentityVerified
+			auditHasVerify = true
+			auditInstallRoot = agentRootText(identity.InstallRoot)
+			if claimed := agentRootText(identity.ClaimedRoot); claimed != "" {
+				auditClaimedRoot = claimed
+			}
+			auditHostID = agentIdentityHostID()
+		}
+	}
 	return a.logger.LogEventCtx(ctx, audit.Event{
-		ID:          env.occurrenceID,
-		Generation:  env.configGeneration,
-		ContentHash: env.configHash,
-		Action:      auditAction,
-		Target:      env.Event,
-		Actor:       "defenseclaw",
-		Details:     combined,
-		Severity:    auditSeverity,
-		Structured:  structured,
+		ID:                     env.occurrenceID,
+		AgentIdentityID:        auditAgentID,
+		AgentIdentityVerified:  auditAgentVerified,
+		AgentIdentityHasVerify: auditHasVerify,
+		AgentInstallRoot:       auditInstallRoot,
+		AgentClaimedRoot:       auditClaimedRoot,
+		AgentHostID:            auditHostID,
+		Generation:             env.configGeneration,
+		ContentHash:            env.configHash,
+		Action:                 auditAction,
+		Target:                 env.Event,
+		Actor:                  "defenseclaw",
+		Details:                combined,
+		Severity:               auditSeverity,
+		Structured:             structured,
 		// Mirror the structured-envelope identity fields onto the
 		// dedicated SQLite columns (migration 16) so the column data
 		// and structured_json agree. env.Connector is already

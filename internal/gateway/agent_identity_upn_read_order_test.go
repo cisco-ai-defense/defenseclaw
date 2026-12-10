@@ -29,7 +29,7 @@ func TestAgentIdentityUPNReadIsNumberedWhereItIsRead(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	previous := sharedAgentIdentities
-	recorder := &agentIdentityRecorder{pending: map[string]*inventory.AgentIdentityRecord{}, hints: map[string]string{}}
+	recorder := newAgentIdentityRecorder()
 	sharedAgentIdentities = recorder
 	recorder.setStoreSource(func() *inventory.InventoryStore { return store }, nil, nil)
 	t.Cleanup(func() { sharedAgentIdentities = previous })

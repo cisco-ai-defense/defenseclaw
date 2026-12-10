@@ -20,7 +20,7 @@ func TestAgentIdentityUPNOrderHoldsPastTheTrackedCap(t *testing.T) {
 	const id = "aid-past-the-cap"
 	setup := func(t *testing.T) *agentIdentityRecorder {
 		t.Helper()
-		return &agentIdentityRecorder{pending: map[string]*inventory.AgentIdentityRecord{}, hints: map[string]string{}}
+		return newAgentIdentityRecorder()
 	}
 	// fill tracks other identities up to the cap, read from..from+n-1.
 	fill := func(r *agentIdentityRecorder, from uint64) {
@@ -37,7 +37,7 @@ func TestAgentIdentityUPNOrderHoldsPastTheTrackedCap(t *testing.T) {
 	}
 	check := func(t *testing.T, r *agentIdentityRecorder, step, want string) {
 		t.Helper()
-		rec := r.pending[id]
+		rec := r.pending[inventory.AgentIdentityKey{AgentID: id}]
 		if rec == nil {
 			t.Fatalf("%s: no buffered row", step)
 		}

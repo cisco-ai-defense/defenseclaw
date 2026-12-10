@@ -219,6 +219,26 @@ func compatibilityAuditV8Body(event Event) (map[string]any, map[string]observabi
 		body["sandbox_name"] = event.SandboxName
 		classes["/sandbox_name"] = observability.FieldClassIdentifier
 	}
+	if id := strings.TrimSpace(event.AgentIdentityID); id != "" {
+		body["defenseclaw.agent.identity.id"] = id
+		classes["/defenseclaw.agent.identity.id"] = observability.FieldClassIdentifier
+		if event.AgentIdentityHasVerify {
+			body["defenseclaw.agent.identity.verified"] = event.AgentIdentityVerified
+			classes["/defenseclaw.agent.identity.verified"] = observability.FieldClassMetadata
+		}
+		if root := strings.TrimSpace(event.AgentInstallRoot); root != "" {
+			body["defenseclaw.agent.install.root"] = root
+			classes["/defenseclaw.agent.install.root"] = observability.FieldClassPath
+		}
+		if claimed := strings.TrimSpace(event.AgentClaimedRoot); claimed != "" {
+			body["defenseclaw.agent.install.claimed_root"] = claimed
+			classes["/defenseclaw.agent.install.claimed_root"] = observability.FieldClassPath
+		}
+		if hostID := strings.TrimSpace(event.AgentHostID); hostID != "" {
+			body["host.id"] = hostID
+			classes["/host.id"] = observability.FieldClassIdentifier
+		}
+	}
 	return body, classes
 }
 

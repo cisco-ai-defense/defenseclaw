@@ -53,7 +53,7 @@ func TestAgentIdentitiesListTheSubagentsOfEachAgent(t *testing.T) {
 	prev := sharedAgentIdentities
 	t.Cleanup(func() { sharedAgentIdentities = prev })
 	restart := func() {
-		sharedAgentIdentities = &agentIdentityRecorder{pending: map[string]*inventory.AgentIdentityRecord{}, hints: map[string]string{}}
+		sharedAgentIdentities = newAgentIdentityRecorder()
 		sharedAgentIdentities.setStoreSource(func() *inventory.InventoryStore { return store }, nil, nil)
 		InstallSharedAgentRegistry("", "")
 	}
@@ -118,17 +118,17 @@ func TestAgentIdentityRecorderOrdersSubagentsByFirstSighting(t *testing.T) {
 			name = "failed write restored after a newer hook"
 		}
 		t.Run(name, func(t *testing.T) {
-			r := &agentIdentityRecorder{pending: map[string]*inventory.AgentIdentityRecord{
-				agentID: {AgentID: agentID, UserID: "u1", Connector: "codex", MachineHash: "m", FirstSeen: t0, LastSeen: t0},
+			r := &agentIdentityRecorder{pending: map[inventory.AgentIdentityKey]*inventory.AgentIdentityRecord{
+				{AgentID: agentID}: {AgentID: agentID, UserID: "u1", Connector: "codex", MachineHash: "m", FirstSeen: t0, LastSeen: t0},
 			}}
 			first := inventory.AgentIdentitySubagent{AgentID: agentID, InstanceID: firstID, FirstSeen: t0, LastSeen: t0}
 			last := inventory.AgentIdentitySubagent{AgentID: agentID, InstanceID: lastID, FirstSeen: t0.Add(time.Second), LastSeen: t0.Add(time.Second)}
 			r.noteSubagentLocked(first)
 			r.noteSubagentLocked(last)
 			if restore {
-				batch, excluded, subagents := r.take()
+				batch, excluded, subagents, dropped, overflow := r.take()
 				r.noteSubagentLocked(inventory.AgentIdentitySubagent{AgentID: agentID, InstanceID: firstID, FirstSeen: t0.Add(3 * time.Second), LastSeen: t0.Add(3 * time.Second)})
-				r.restore(batch, excluded, subagents)
+				r.restore(batch, excluded, subagents, dropped, overflow)
 			} else {
 				r.noteSubagentLocked(inventory.AgentIdentitySubagent{AgentID: agentID, InstanceID: firstID, FirstSeen: t0.Add(2 * time.Second), LastSeen: t0.Add(2 * time.Second)})
 			}
@@ -136,11 +136,11 @@ func TestAgentIdentityRecorderOrdersSubagentsByFirstSighting(t *testing.T) {
 			if restore {
 				wantLast = t0.Add(3 * time.Second)
 			}
-			if got := r.subagents[subSessionKey(agentID, firstID)]; !got.FirstSeen.Equal(t0) || !got.LastSeen.Equal(wantLast) {
+			if got := r.subagents[subagentEntryKey(agentID, "", firstID)]; !got.FirstSeen.Equal(t0) || !got.LastSeen.Equal(wantLast) {
 				t.Errorf("first sub-agent sightings = %s..%s; want %s..%s", got.FirstSeen, got.LastSeen, t0, wantLast)
 			}
 			pending, _, _ := r.snapshot()
-			if got := pending[agentID]; got.SubagentsSeen != 2 || got.LastSubagentID != lastID {
+			if got := pending[inventory.AgentIdentityKey{AgentID: agentID}]; got.SubagentsSeen != 2 || got.LastSubagentID != lastID {
 				t.Errorf("buffered identity = %+v; want two sub-agents, last %s", got, lastID)
 			}
 			store, err := inventory.NewInventoryStore(filepath.Join(t.TempDir(), "inventory.db"))
@@ -203,7 +203,7 @@ func TestAgentIdentityAPIReconcilesBufferedSubagentsAfterFailedWrite(t *testing.
 				{AgentID: agentID, InstanceID: firstID, FirstSeen: tc.storedFirst, LastSeen: tc.storedFirst},
 				{AgentID: agentID, InstanceID: lastID, FirstSeen: t0.Add(time.Second), LastSeen: t0.Add(time.Second)},
 			}
-			if err := store.UpsertAgentIdentityBatch(ctx, []inventory.AgentIdentityRecord{identity}, nil, stored); err != nil {
+			if err := store.UpsertAgentIdentityBatch(ctx, []inventory.AgentIdentityRecord{identity}, nil, stored, nil); err != nil {
 				t.Fatal(err)
 			}
 			if _, err := store.PruneAgentIdentitySessions(ctx, t0.Add(500*time.Millisecond)); err != nil {
@@ -213,8 +213,8 @@ func TestAgentIdentityAPIReconcilesBufferedSubagentsAfterFailedWrite(t *testing.
 			if tc.clearUPN {
 				currentUPN = ""
 			}
-			r := &agentIdentityRecorder{pending: map[string]*inventory.AgentIdentityRecord{
-				agentID: {AgentID: agentID, UserID: "u1", Connector: "codex", MachineHash: "m", FirstSeen: t0.Add(2 * time.Second), LastSeen: t0.Add(3 * time.Second), UPN: currentUPN},
+			r := &agentIdentityRecorder{pending: map[inventory.AgentIdentityKey]*inventory.AgentIdentityRecord{
+				{AgentID: agentID}: {AgentID: agentID, UserID: "u1", Connector: "codex", MachineHash: "m", FirstSeen: t0.Add(2 * time.Second), LastSeen: t0.Add(3 * time.Second), UPN: currentUPN},
 			}}
 			r.noteSubagentLocked(tc.buffered)
 			for _, sub := range tc.extra {

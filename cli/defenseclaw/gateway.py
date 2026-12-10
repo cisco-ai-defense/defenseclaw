@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import json
 import os
+import posixpath
 import shutil
 import socket
 import stat
@@ -958,6 +959,30 @@ class RoutingAPIError(Exception):
         return self.message or f"the gateway answered HTTP {self.status}"
 
 
+def claimed_root_key(hint: str) -> str:
+    """The gateway's row key for a claimed config root
+    (agentidentity.NormalizeInstallFP): "/" separators, cleaned, no trailing
+    separator, and case-folded for a Windows drive or UNC path. A row whose
+    hint is spelled another way on a later page is still the same row."""
+    hint = hint.strip()
+    if not hint:
+        return ""
+    windows = "\\" in hint or (len(hint) >= 2 and hint[1] == ":" and hint[0].isascii() and hint[0].isalpha())
+    path = hint.replace("\\", "/")
+    unc = path.startswith("//")
+    path = posixpath.normpath(path)
+    if unc and not path.startswith("//"):
+        path = "/" + path
+    return _go_lower(path) if windows or unc else path
+
+
+def _go_lower(text: str) -> str:
+    """Go's strings.ToLower: the simple lowercase of each character.
+    str.lower() uses full mappings (U+0130 becomes "i" plus U+0307) and a
+    word-final sigma, so two roots Go keeps apart would share one key."""
+    return "".join("i" if ch == "\u0130" else ch.lower() for ch in text)
+
+
 class OrchestratorClient:
     def __init__(
         self,
@@ -1309,7 +1334,7 @@ class OrchestratorClient:
         rows were left out, and ``total`` says how many there are.
         """
         rows: list[dict[str, Any]] = []
-        listed: set[str] = set()
+        listed: set[tuple[str, str]] = set()
         seen: set[str] = set()
         cursor = ""
         pages = 0
@@ -1320,9 +1345,12 @@ class OrchestratorClient:
             payload = self.agent_identities(user=user, connector=connector, **extra)
             pages += 1
             for row in payload.get("identities") or []:
-                agent_id = str(row.get("agent_id") or "") if isinstance(row, dict) else ""
-                if agent_id and agent_id not in listed:
-                    listed.add(agent_id)
+                if not isinstance(row, dict):
+                    continue
+                agent_id = str(row.get("agent_id") or "")
+                row_key = (agent_id, claimed_root_key(str(row.get("install_hint") or "")))
+                if agent_id and row_key not in listed:
+                    listed.add(row_key)
                     rows.append(row)
             seen.add(cursor)
             cursor = str(payload.get("next_cursor") or "")

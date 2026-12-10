@@ -209,7 +209,7 @@ func (a *APIServer) guardrailApplyTraceV8Input(
 		// Secure Client keeps its pre-identity record projection.
 		agentID = agentIdentityIDForTraffic(ctx, identity)
 	}
-	input.DefenseClawAgentIdentityID = agentIdentityV8(agentID)
+	agentIdentityV8FactsFromIdentity(agentID, AgentIdentityFromContext(ctx)).applyTo(&input)
 	caller.Identity.applyTo(&input)
 	if outcome, ok := hookGuardrailOutcomeFor(verdict.Action, verdict.Severity, verdict.Reason, evaluation.RuleIDs); ok {
 		applyGuardrailApplyOutcome(&input, outcome, caller, envelopeConnector, finishedAt)

@@ -3874,18 +3874,35 @@ func (a *APIServer) inspectAuditEvent(r *http.Request, route, action, target, de
 		structured["connector"] = connectorName
 	}
 	auditCallerIdentity(ctx).addTo(structured)
+	var auditAgentID, auditInstallRoot, auditClaimedRoot, auditHostID string
+	var auditAgentVerified, auditHasVerify bool
 	if identityFactsEnabled.Load() {
 		if id, verified := agentIdentityFromContext(ctx); verified {
 			structured["defenseclaw.agent.identity.id"] = id
+			identity := AgentIdentityFromContext(ctx)
+			auditAgentID = id
+			auditAgentVerified = verified
+			auditHasVerify = true
+			auditInstallRoot = agentRootText(identity.InstallRoot)
+			if claimed := agentRootText(identity.ClaimedRoot); claimed != "" {
+				auditClaimedRoot = claimed
+			}
+			auditHostID = agentIdentityHostID()
 		}
 	}
 	return audit.Event{
-		Action:     action,
-		Target:     target,
-		Details:    details,
-		Severity:   "INFO",
-		Connector:  connectorName,
-		Structured: structured,
+		Action:                 action,
+		AgentIdentityID:        auditAgentID,
+		AgentIdentityVerified:  auditAgentVerified,
+		AgentIdentityHasVerify: auditHasVerify,
+		AgentInstallRoot:       auditInstallRoot,
+		AgentClaimedRoot:       auditClaimedRoot,
+		AgentHostID:            auditHostID,
+		Target:                 target,
+		Details:                details,
+		Severity:               "INFO",
+		Connector:              connectorName,
+		Structured:             structured,
 	}
 }
 

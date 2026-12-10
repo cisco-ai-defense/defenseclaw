@@ -158,7 +158,7 @@ func (j *LLMJudge) judgeTraceInput(
 	input.UserID = hookV8OptionalIdentifier(caller.ID)
 	input.DefenseClawUserIDKind = v8UserIDKind(caller.IDKind)
 	input.DefenseClawUserName = v8UserName(caller.Name, hookV8OptionalIdentifier)
-	input.DefenseClawAgentIdentityID = agentIdentityV8(agentIdentityIDForTraffic(ctx, AgentIdentityFromContext(ctx)))
+	agentIdentityV8FactsForTraffic(ctx, AgentIdentityFromContext(ctx)).applyTo(&input)
 	caller.Identity.applyTo(&input)
 	providerName := strings.TrimSpace(j.providerName)
 	if providerName == "" {

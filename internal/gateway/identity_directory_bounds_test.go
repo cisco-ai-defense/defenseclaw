@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
-	"github.com/defenseclaw/defenseclaw/internal/inventory"
 	"github.com/defenseclaw/defenseclaw/internal/useridentity"
 )
 
@@ -110,7 +109,7 @@ func TestBareLocalGroupSIDResolvesWhileDirectoryLookupsStall(t *testing.T) {
 // GAP-1128: child-session exclusions stay within the sub-session bound
 // while inventory writes keep failing.
 func TestSubagentExclusionsStayBoundedAcrossFailedWrites(t *testing.T) {
-	r := &agentIdentityRecorder{pending: map[string]*inventory.AgentIdentityRecord{}, hints: map[string]string{}}
+	r := newAgentIdentityRecorder()
 	const agent = "agt-00000000000000a1"
 	for i := 0; i < agentIdentityRecorderMaxPending+100; i++ {
 		r.markSubagentSession(agent, fmt.Sprintf("child-%d", i))
@@ -119,11 +118,11 @@ func TestSubagentExclusionsStayBoundedAcrossFailedWrites(t *testing.T) {
 		t.Fatalf("%d exclusions buffered, past the bound %d", n, agentIdentityRecorderMaxPending)
 	}
 	for round := 0; round < 3; round++ {
-		batch, excluded, subagents := r.take()
+		batch, excluded, subagents, dropped, overflow := r.take()
 		for i := 0; i < 100; i++ {
 			r.markSubagentSession(agent, fmt.Sprintf("child-%d-%d", round, i))
 		}
-		r.restore(batch, excluded, subagents) // the write failed
+		r.restore(batch, excluded, subagents, dropped, overflow) // the write failed
 	}
 	if n := len(r.exclusions); n > agentIdentityRecorderMaxPending {
 		t.Fatalf("%d exclusions after failed writes, past the bound %d", n, agentIdentityRecorderMaxPending)

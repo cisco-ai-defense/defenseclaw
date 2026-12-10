@@ -3325,7 +3325,19 @@ func agentIdentityForGenericHook(ctx context.Context, req agentHookRequest) Agen
 	// resolveHookAgentIdentity); it keys the session instance, so two users
 	// who send the same session id get different instances.
 	facts := resolveHookAgentIdentity(ctx, req)
+	// A hook that names no config root (a sub-agent's, or a later hook of a
+	// session) stays on the claimed root its session, or its parent session,
+	// reported.
+	if claimedInstallHint(req.Payload) == "" {
+		parentSession := firstNonEmpty(
+			firstString(req.Payload, "parent_session_id", "parentSessionId", "parentSessionID"),
+			firstString(objectAt(req.Payload, "extra"), "parent_session_id", "parentSessionId", "parentSessionID"),
+		)
+		facts = sharedAgentIdentities.withSessionRoot(facts, req.SessionID, parentSession)
+	}
 	identity.IdentityID, identity.IdentityVerified = facts.ID, facts.Verified
+	identity.InstallRoot = agentRootText(facts.InstallFP)
+	identity.ClaimedRoot = facts.InstallHint
 	newSession, subagentInstance := false, ""
 	if reg := SharedAgentRegistry(); reg != nil {
 		resolved, minted := reg.ResolveForAgentIdentity(ctx, facts.ID, req.SessionID, identity.AgentID)
@@ -3355,10 +3367,13 @@ func agentIdentityForGenericHook(ctx context.Context, req agentHookRequest) Agen
 	switch {
 	case req.SessionID == doctorProbeSessionID:
 	case codexTranscriptlessThread(req):
-		sharedAgentIdentities.observe(facts, "", false)
+		// The helper thread names no config root, so it is left out of the
+		// ledger: recorded under the default root it would list a root the
+		// user never ran (or move its last-seen) whenever the chat beside it
+		// runs from another CODEX_HOME. The chat records the identity.
 	default:
 		sharedAgentIdentities.observe(facts, req.SessionID, newSession)
-		sharedAgentIdentities.observeSubagent(facts.ID, req.SessionID, subagentInstance, identity.AgentInstanceID)
+		sharedAgentIdentities.observeSubagent(facts.ID, agentidentity.NormalizeInstallFP(facts.InstallHint), req.SessionID, subagentInstance, identity.AgentInstanceID)
 	}
 	return identity
 }
@@ -3367,8 +3382,9 @@ func agentIdentityForGenericHook(ctx context.Context, req agentHookRequest) Agen
 // transcript for: its hooks carry "transcript_path": null. That is the short
 // helper thread Codex runs next to each chat, which a managed install's
 // requirements.toml hooks reach while per-user hooks do not, so it is not
-// counted as a session of the agent identity (GAP-0258). Its hooks are still
-// evaluated and audited, and a Codex that omits the field counts as before.
+// counted as a session of the agent identity (GAP-0258) and not recorded in
+// the agent identity ledger at all. Its hooks are still evaluated and audited,
+// and a Codex that omits the field counts as before.
 func codexTranscriptlessThread(req agentHookRequest) bool {
 	if req.ConnectorName != "codex" {
 		return false
@@ -3431,6 +3447,21 @@ func enrichAgentHookSpan(ctx context.Context, req agentHookRequest, resp agentHo
 	}
 	if identity.AgentID != "" {
 		attrs = append(attrs, attribute.String("gen_ai.agent.id", identity.AgentID))
+	}
+	if agentIdentityIDPattern.MatchString(identity.IdentityID) {
+		attrs = append(attrs,
+			attribute.String("defenseclaw.agent.identity.id", identity.IdentityID),
+			attribute.Bool("defenseclaw.agent.identity.verified", identity.IdentityVerified),
+		)
+		if root := agentRootText(identity.InstallRoot); root != "" {
+			attrs = append(attrs, attribute.String("defenseclaw.agent.install.root", root))
+		}
+		if claimed := agentRootText(identity.ClaimedRoot); claimed != "" {
+			attrs = append(attrs, attribute.String("defenseclaw.agent.install.claimed_root", claimed))
+		}
+		if host := agentIdentityHostID(); host != "" {
+			attrs = append(attrs, attribute.String("host.id", host))
+		}
 	}
 	if req.TurnID != "" {
 		attrs = append(attrs, attribute.String("gen_ai.operation.id", req.TurnID))
