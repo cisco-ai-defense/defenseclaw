@@ -108,24 +108,24 @@ func v2RequestFromTrustedAction(request trustedActionRequest) V2EvalRequest {
 		}
 	}
 	return V2EvalRequest{
-		Tool:                 in.Tool,
-		Command:              in.Command,
-		Argv:                 in.Argv,
-		Args:                 in.Args,
-		CWD:                  effectiveCWD,
-		ActiveHome:           in.ActiveHome,
-		ActiveShell:          in.ActiveShell,
-		Connector:            request.Connector,
-		ToolResourceIdentity: in.ToolResourceIdentity,
-		ActiveAgentFiles:     in.ActiveAgentFiles,
+		Tool:                   in.Tool,
+		Command:                in.Command,
+		Argv:                   in.Argv,
+		Args:                   in.Args,
+		CWD:                    effectiveCWD,
+		ActiveHome:             in.ActiveHome,
+		ActiveShell:            in.ActiveShell,
+		Connector:              request.Connector,
+		ToolResourceIdentity:   in.ToolResourceIdentity,
+		ActiveAgentFiles:       in.ActiveAgentFiles,
 		Dialect:                v2DialectFromActionFacts(in.DialectHint),
 		Windows:                win,
 		WindowsPowerShellShell: in.WindowsPowerShellShell,
-		Profile:              v2ProfileForRequest(request),
-		Managed:              request.ManagedInstall,
-		Tier:                 tierFull,
-		Resolver:             resolver,
-		SkipLocalFS:          skipLocalFS,
+		Profile:                v2ProfileForRequest(request),
+		Managed:                request.ManagedInstall,
+		Tier:                   tierFull,
+		Resolver:               resolver,
+		SkipLocalFS:            skipLocalFS,
 	}
 }
 
@@ -301,6 +301,7 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 	// pack and custom operator rules (both regex and opt-in CEL).
 	findings = appendV2SecretAndCustomRuleFindings(ctx, request, gen, findings, ensureFacts)
 	findings = v2AppendMigratedLiteralFindings(gen, request, ensureFacts, findings)
+	findings = v2ApplySecretEgressAndWindowsPathParity(request, gen, ensureFacts, findings)
 	findings = v2ApplyNonEnforcingDisposition(request, findings)
 	v2RecordParityTelemetry(request, res, ensureFacts)
 
