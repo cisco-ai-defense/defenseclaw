@@ -6,9 +6,11 @@ package gateway
 
 import (
 	"encoding/json"
+	"log"
 	"os"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/defenseclaw/defenseclaw/internal/effectrules"
 	"github.com/defenseclaw/defenseclaw/internal/effects"
@@ -678,24 +680,35 @@ func v2ResultHasMutatingOrCopySink(call effects.Call, res effects.Result) bool {
 	return false
 }
 
-// EnvEffectsStandaloneV2 is the switchable-off feature toggle enabling
-// Detection Engine v2 standalone evaluation (zero cost when unset or off).
+// EnvEffectsStandaloneV2 is the deprecated Wave 5B transition toggle.
+// Detection Engine v1 was retired in 1.0.13 (Wave 5C), so Detection Engine v2
+// is always active; setting this variable to a falsy value ("0", "false",
+// "off", "no") logs a one-time warning and does not disable v2.
 const EnvEffectsStandaloneV2 = "DEFENSECLAW_EFFECTS_STANDALONE_V2"
 
-// V2StandaloneEnabled reports whether standalone Detection Engine v2 evaluation
-// is explicitly enabled via DEFENSECLAW_EFFECTS_STANDALONE_V2 (default: false).
+var v2StandaloneRetiredWarnOnce sync.Once
+
+// V2StandaloneEnabled always returns true now that Detection Engine v1 is
+// retired in 1.0.13. If an operator explicitly sets
+// DEFENSECLAW_EFFECTS_STANDALONE_V2 to a falsy value, it logs a one-time
+// warning so the no-op is never silent.
 func V2StandaloneEnabled() bool {
-	v := strings.ToLower(strings.TrimSpace(os.Getenv(EnvEffectsStandaloneV2)))
-	return v == "1" || v == "true" || v == "on" || v == "yes"
+	if raw, ok := os.LookupEnv(EnvEffectsStandaloneV2); ok {
+		switch strings.ToLower(strings.TrimSpace(raw)) {
+		case "0", "false", "off", "no":
+			v2StandaloneRetiredWarnOnce.Do(func() {
+				log.Printf("[gateway] %s=%q ignored: Detection Engine v1 was retired in 1.0.13; Detection Engine v2 is always active", EnvEffectsStandaloneV2, raw)
+			})
+		}
+	}
+	return true
 }
 
-// EvaluateV2StandaloneIfEnabled runs EvaluateV2Standalone only when
-// DEFENSECLAW_EFFECTS_STANDALONE_V2 is enabled; when off it returns immediately
-// with zero extraction or filesystem cost.
+// EvaluateV2StandaloneIfEnabled evaluates req with Detection Engine v2.
+// Detection Engine v1 was retired in 1.0.13, so v2 always runs (and logs a
+// one-time warning if DEFENSECLAW_EFFECTS_STANDALONE_V2 was explicitly set off).
 func EvaluateV2StandaloneIfEnabled(req V2EvalRequest) (V2EvalResult, bool) {
-	if !V2StandaloneEnabled() {
-		return V2EvalResult{}, false
-	}
+	_ = V2StandaloneEnabled()
 	return EvaluateV2Standalone(req), true
 }
 

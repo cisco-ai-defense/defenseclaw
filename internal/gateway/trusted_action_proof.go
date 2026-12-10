@@ -64,21 +64,6 @@ type actionFactsSemanticProofInput struct {
 	Matched             bool
 }
 
-func newActionFactsSemanticFindingProof(
-	ruleID string,
-	input actionFactsSemanticProofInput,
-) findingProof {
-	return newFindingProof(
-		findingProofActionFactsSemantic,
-		ruleID,
-		input.FactsAuthoritative &&
-			input.EnforcementEligible &&
-			input.ProjectionComplete &&
-			input.EvaluationComplete &&
-			input.Matched,
-	)
-}
-
 // newActionFactsSubgraphFindingProof is for a code-owned bounded proof over
 // individually projected ActionFacts nodes. It may authorize one reviewed
 // subgraph when unrelated outer shell structure is incomplete, but only when
@@ -125,16 +110,6 @@ func newExactFallbackFindingProof(
 		ruleID,
 		factsAuthoritative && enforcementEligible && structureComplete && exactMatch,
 	)
-}
-
-// newResolvedTargetFindingProof records a code-owned target walk that
-// confirmed a protected write target. An unresolved target is not this proof.
-func newResolvedTargetFindingProof(ruleID string, targetConfirmed bool) findingProof {
-	return newFindingProof(findingProofResolvedTarget, ruleID, targetConfirmed)
-}
-
-func newParserShadowFindingProof(ruleID string) findingProof {
-	return newFindingProof(findingProofParserShadow, ruleID, false)
 }
 
 // Only an actual evaluation limit or an internal reader failure can

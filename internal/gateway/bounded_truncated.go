@@ -181,23 +181,6 @@ func boundedCapsOf(findings []RuleFinding) bounded.CapSet {
 	return set
 }
 
-// withCarriedBoundedCaps keeps the truncation of a second reading in the call
-// it was joined to: a join keeps the call's own evaluation-limit finding over
-// the reading's, so the call's finding gains the reading's caps and their
-// reason (rel-1-0-10:GAP-0477). The join already holds a limit finding when
-// the reading had one; without one the findings are returned as they are.
-func withCarriedBoundedCaps(joined, reading []RuleFinding) []RuleFinding {
-	set := boundedCapsOf(reading)
-	index := boundedLimitIndex(joined)
-	if !set.Any() || index < 0 {
-		return joined
-	}
-	out := slices.Clone(joined)
-	withBoundedReason(&out[index], set.Reason())
-	out[index].boundedCaps = out[index].boundedCaps.Union(set)
-	return out
-}
-
 // floorBoundedTruncated raises a verdict a lane decided for an input read up
 // to the caps in set to bounded.Floor: at least the unknown tier of the pack,
 // never below the verdict. An action name in any case is read (and written

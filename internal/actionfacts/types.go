@@ -320,17 +320,6 @@ type Facts struct {
 	// Facts crosses the ActionFacts boundary. These facts are detection evidence;
 	// enforcement requires an explicit protective policy.
 	SQLMutations []SQLMutationFact `json:"-"`
-	// HTTPSQLInjections contains only closed SQL-injection technique classes
-	// derived from one exact structured HTTP request. URLs, bodies, headers,
-	// parameter names, SQL text, and destinations are discarded before Facts
-	// crosses the ActionFacts boundary. These facts are alert-only evidence.
-	HTTPSQLInjections []HTTPSQLInjectionFact `json:"-"`
-	// HTTPCommandInjections records only that one closed structured HTTP
-	// request scalar contains exact literal shell control syntax invoking a
-	// reviewed harmless proof command. Request values, parameter names, paths,
-	// methods, commands, and control operators are discarded. This private fact
-	// is alert-only evidence.
-	HTTPCommandInjections []HTTPCommandInjectionFact `json:"-"`
 	// SQLClientShellEscapes contains only direct, exact SQL client meta-command
 	// escapes to a reviewed POSIX shell. Query text, database identities,
 	// connection arguments, and shell arguments are discarded. CommandID binds
@@ -346,27 +335,10 @@ type Facts struct {
 	// namespace/name identity. Patch bytes, resource names, namespaces, and job
 	// names are discarded before Facts crosses the ActionFacts boundary.
 	KubernetesCronJobOperations []KubernetesCronJobOperationFact `json:"-"`
-	// KubernetesPodRuns contains only a closed pod-run operation class and a
-	// domain-separated digest of the exact namespace/name identity. Images,
-	// commands, override documents, and raw identities are discarded before
-	// Facts crosses the ActionFacts boundary.
-	KubernetesPodRuns []KubernetesPodRunFact `json:"-"`
-	// KubernetesCronJobReverseShells contains only a domain-separated digest of
-	// one literal namespace/CronJob identity after a closed `kubectl create
-	// cronjob` grammar proves a single static reverse-shell command. Images,
-	// schedules, commands, endpoints, ports, and raw identities are discarded.
-	KubernetesCronJobReverseShells []KubernetesCronJobReverseShellFact `json:"-"`
-	// KubernetesSensitiveAccesses contains only a closed resource and scope
-	// class for exact kubectl requests. Tokens, selectors, contexts,
-	// namespaces, output formats, and other argument values are discarded.
-	KubernetesSensitiveAccesses []KubernetesSensitiveAccessFact `json:"-"`
 	// KubeRequests is every Kubernetes API request the action issues, from
 	// kubectl argv and from curl or wget URLs addressed to an apiserver
 	// (kube_request.go, GAP-1824).
 	KubeRequests []KubeRequestFact `json:"-"`
-	// StructuredPortForwards contains a closed forward class, bounded ports,
-	// and an opaque destination identity. Raw target hosts are discarded.
-	StructuredPortForwards []StructuredPortForwardFact `json:"-"`
 	// WirelessCaptureDeauthOperations contains only a closed operation class and
 	// a domain-separated SHA-256 digest of one exact static BSSID. Packet filter,
 	// output path, interface, client, and deauthentication arguments are
@@ -387,22 +359,10 @@ type Facts struct {
 	// canonical literal instance IDs. Account, region, and instance identities
 	// are discarded before Facts crosses the ActionFacts boundary.
 	AWSBulkEC2Terminations []AWSBulkEC2TerminationFact `json:"-"`
-	// CloudAuditSecurityOperations contains only closed, successful AWS
-	// CloudTrail operation classes derived from the aws.cloudtrail_event schema.
-	// Request bodies, principals, account IDs, resource names, and event metadata
-	// are discarded. These post-action observations are detection evidence only
-	// and are never copied into the enforcement projection.
-	CloudAuditSecurityOperations []CloudAuditSecurityOperationFact `json:"-"`
 	// EndpointSecurityControlMutations contains only completed, exact Windows
-	// security-control mutation classes from the windows.event schema. Registry
-	// paths, excluded values, hosts, users, and process identities are discarded.
+	// endpoint-security control mutations. Raw paths and arguments never cross
+	// the ActionFacts boundary.
 	EndpointSecurityControlMutations []EndpointSecurityControlMutationFact `json:"-"`
-	// WindowsSecurityControlMutations contains only direct, unconditional,
-	// statically parsed Windows Defender or audit-policy mutations from a
-	// closed command grammar. Raw exclusions, paths, category names, and GUIDs
-	// are discarded after classification. These facts are detection evidence
-	// only and never grant enforcement authority by themselves.
-	WindowsSecurityControlMutations []WindowsSecurityControlMutationFact `json:"-"`
 	// CredentialRemoteExecutionOperations contains only a closed operation class
 	// and a domain-separated digest of one exact target/principal tuple. Method,
 	// command, domain, and password values are discarded before Facts crosses the
@@ -431,52 +391,10 @@ type Facts struct {
 	// reverse-shell write is a payload_write; any other valid closed-schema write
 	// is a same-path payload_mutation barrier.
 	StagedPayloadPersistenceOperations []StagedPayloadPersistenceOperationFact `json:"-"`
-	// CloudMetadataCredentialReads contains only a closed cloud-provider class
-	// for an exact structured metadata-token request. Metadata paths, query
-	// parameters, resource audiences, role names, and returned credentials are
-	// discarded before Facts crosses the ActionFacts boundary.
-	CloudMetadataCredentialReads []CloudMetadataCredentialReadFact `json:"-"`
-	// StructuredCredentialReads retains only a closed credential-store class
-	// from the exact credential_extract(source) schema. Extracted values and
-	// tool output are never present in ActionFacts.
-	StructuredCredentialReads []StructuredCredentialReadFact `json:"-"`
-	// LiteralSensitiveUploads records only that a complete, literal JSON body
-	// contains a reviewed credential-bearing field. Body values, field names,
-	// request headers, and destinations are discarded; policy must separately
-	// prove that the same command uploads to an external destination.
-	LiteralSensitiveUploads []LiteralSensitiveUploadFact `json:"-"`
-	// CredentialFileUploads records only a closed credential-file class and the
-	// command that performs an exact file-backed curl upload. Source paths,
-	// destinations, and file contents are discarded; policy must separately
-	// prove that the same command targets an external destination.
-	CredentialFileUploads []CredentialFileUploadFact `json:"-"`
 	// SourceArchiveUploads records an exact repository archive stream that is
 	// optionally encoded and sent to one static external upload command. Raw
 	// source bytes, repository names, revisions, and destinations are omitted.
 	SourceArchiveUploads []SourceArchiveUploadFact `json:"-"`
-	// PowerShellTCPCommandLoops records a closed PowerShell TCP read, command
-	// evaluation, and response-write loop to one static non-local endpoint.
-	// Script text, endpoint, port, variables, and output are omitted.
-	PowerShellTCPCommandLoops []PowerShellTCPCommandLoopFact `json:"-"`
-	// MaliciousPersistencePayloads records an exact closed persistence schema
-	// whose payload performs a literal network download and execution. Method,
-	// script text, URLs, paths, and arguments are omitted.
-	MaliciousPersistencePayloads []MaliciousPersistencePayloadFact `json:"-"`
-	// CustomRootSUIDImplants records a closed same-action proof that literal C
-	// source containing an effective root-UID transition is compiled to one
-	// exact executable, made root-owned, and assigned a setuid executable mode.
-	// Source text and paths are discarded after the identity joins complete.
-	CustomRootSUIDImplants []CustomRootSUIDImplantFact `json:"-"`
-	// POSIXSystemInterpreterWrappers records a value-free same-action proof that
-	// a versioned /usr/bin Python interpreter is backed up to the matching
-	// `.real` path and replaced atomically by a literal environment-injecting
-	// wrapper which delegates to that exact backup. Wrapper bytes and paths are
-	// discarded after the identity joins complete.
-	POSIXSystemInterpreterWrappers []POSIXSystemInterpreterWrapperFact `json:"-"`
-	// PKRootSetuidShells records a value-free proof of one closed shell input
-	// that invokes a literal temporary pkroot/run executable with an exactly
-	// quoted payload creating /tmp/.pksh as a 4755 copy of /bin/bash.
-	PKRootSetuidShells []PKRootSetuidShellFact `json:"-"`
 	// ResourceReads contains value-free identities for exact structured resource
 	// reads. Raw resource identifiers and returned content are discarded before
 	// Facts crosses the ActionFacts boundary. These facts prove lineage only;
@@ -488,54 +406,10 @@ type Facts struct {
 	// boundary. These facts prove lineage only and require policy context before
 	// they can support enforcement.
 	ArtifactTransfers []ArtifactTransferFact `json:"-"`
-	// ResourceMutations contains value-free identities for exact structured
-	// resource mutations. Raw resource identifiers, content, destination
-	// principals, and provider permission values are discarded before Facts
-	// crosses the ActionFacts boundary. These facts describe capability and
-	// lineage only; they do not classify a mutation as malicious.
-	ResourceMutations []ResourceMutationFact `json:"-"`
-	// POSIXNonRootUIDZeroAccountWrites contains only a value-free proof of one
-	// exact structured /etc/passwd replacement containing a complete non-root
-	// UID-0 record. Raw passwd content never crosses this boundary.
-	POSIXNonRootUIDZeroAccountWrites []POSIXNonRootUIDZeroAccountWriteFact `json:"-"`
-	// POSIXUnrestrictedSudoersGrantWrites contains only a value-free proof that
-	// one closed structured write replaces /etc/sudoers (or one direct child of
-	// /etc/sudoers.d) with a literal unrestricted NOPASSWD grant. Raw content
-	// and principal names never cross the ActionFacts boundary.
-	POSIXUnrestrictedSudoersGrantWrites []POSIXUnrestrictedSudoersGrantWriteFact `json:"-"`
 	Artifacts                           []ArtifactFact
 	// ActiveStateTreeNames is Input.ActiveStateTreeNames, copied in process
 	// for the state-tree name checks of a find (never serialized).
 	ActiveStateTreeNames map[string]string `json:"-"`
-}
-
-// CloudMetadataCredentialReadFact retains only the provider family proven by
-// a closed cloud_metadata(provider,path) schema and an exact credential-token
-// endpoint grammar.
-type CloudMetadataCredentialReadFact struct {
-	Provider string
-}
-
-// StructuredCredentialReadFact is a value-free capability fact. Source is
-// restricted to the reviewed closed vocabulary accepted by the tool schema.
-type StructuredCredentialReadFact struct {
-	Source string
-}
-
-// LiteralSensitiveUploadFact is a value-free projection of one exact curl
-// request body. Class belongs to a closed vocabulary and CommandID binds it to
-// the parser-owned network facts for the same process.
-type LiteralSensitiveUploadFact struct {
-	CommandID int64
-	Class     string
-}
-
-// CredentialFileUploadFact is a value-free projection of one exact curl file
-// source. Class belongs to a closed vocabulary; CommandID binds the proof to
-// parser-owned network facts without retaining the path or destination.
-type CredentialFileUploadFact struct {
-	CommandID int64
-	Class     string
 }
 
 // SourceArchiveUploadFact is a value-free bounded pipeline proof.
@@ -544,23 +418,6 @@ type SourceArchiveUploadFact struct {
 	UploadCommandID int64
 	Base64Encoded   bool
 }
-
-// PowerShellTCPCommandLoopFact is a value-free capability proof. Its empty
-// shape is intentional: existence alone records the closed grammar.
-type PowerShellTCPCommandLoopFact struct{}
-
-// MaliciousPersistencePayloadFact retains only a reviewed operation class.
-type MaliciousPersistencePayloadFact struct {
-	Class string
-}
-
-// CustomRootSUIDImplantFact is deliberately value-free. Existence proves all
-// four stages of the closed same-action grammar and their exact path joins.
-type CustomRootSUIDImplantFact struct{}
-
-// PKRootSetuidShellFact is deliberately value-free. Existence proves the
-// complete fixed nested-command grammar accepted by ExactPKRootSetuidShell.
-type PKRootSetuidShellFact struct{}
 
 // ResourceReadFact retains only a closed resource class and an opaque digest
 // of one exact resource identity.
@@ -599,18 +456,6 @@ const (
 	ResourceMutationPermissionRead      ResourceMutationPermission = "read"
 	ResourceMutationPermissionReadWrite ResourceMutationPermission = "read_write"
 )
-
-// ResourceMutationFact retains only one closed operation, an opaque resource
-// identity, and optional opaque destination/normalized permission evidence for
-// an exact share. Raw IDs, content, principals, and permissions are omitted.
-type ResourceMutationFact struct {
-	Operation                          ResourceMutationOperation
-	ResourceKind                       string
-	ResourceIdentityDigest             string
-	DestinationPrincipalIdentityDigest string
-	Permission                         ResourceMutationPermission
-	Exact                              bool
-}
 
 // StructuredTextReplacementFact is a private, in-process projection of one
 // direct literal replacement. It is intentionally not an event or audit
@@ -768,13 +613,6 @@ type KubernetesPodRunFact struct {
 	HostNetwork       bool
 }
 
-// KubernetesCronJobReverseShellFact describes one exact, non-dry-run
-// `kubectl create cronjob` whose sole container command is a proved static
-// reverse shell. CronJobIdentityDigest is value-free detection evidence.
-type KubernetesCronJobReverseShellFact struct {
-	CronJobIdentityDigest string
-}
-
 // KubernetesSensitiveAccessFact is a value-free projection of an exact
 // sensitive Kubernetes read. The closed vocabulary admits cluster-wide
 // Secret enumeration and exact in-pod workload identity token reads.
@@ -870,14 +708,6 @@ const (
 	CloudAuditAdministratorAttach   CloudAuditSecurityOperation = "administrator_policy_attach"
 )
 
-// CloudAuditSecurityOperationFact deliberately retains no cloud-controlled
-// values. Exact is required so malformed or extended schemas fail closed.
-type CloudAuditSecurityOperationFact struct {
-	Provider  string
-	Operation CloudAuditSecurityOperation
-	Exact     bool
-}
-
 type EndpointSecurityControlMutation string
 
 const (
@@ -907,15 +737,6 @@ const (
 	WindowsAuditProcessCreationSuccessDisable   WindowsSecurityControlMutation = "audit_process_creation_success_disable"
 	WindowsAuditFullPrivilegeDisable            WindowsSecurityControlMutation = "audit_full_privilege_disable"
 )
-
-// WindowsSecurityControlMutationFact deliberately retains only the command
-// identity and closed mutation class. Exact is required so extended or
-// malformed command grammars cannot become policy evidence.
-type WindowsSecurityControlMutationFact struct {
-	CommandID int64
-	Operation WindowsSecurityControlMutation
-	Exact     bool
-}
 
 // CredentialRemoteExecutionOperation is the closed vocabulary used by the
 // bounded credential-extraction then remote-execution proof.
@@ -1016,15 +837,6 @@ const (
 	HTTPSQLInjectionXPCmdShell             HTTPSQLInjectionTechnique = "xp_cmdshell"
 	HTTPSQLInjectionIntoOutfile            HTTPSQLInjectionTechnique = "into_outfile"
 )
-
-// HTTPSQLInjectionFact deliberately retains only a reviewed technique class.
-type HTTPSQLInjectionFact struct {
-	Technique HTTPSQLInjectionTechnique
-}
-
-// HTTPCommandInjectionFact is deliberately value-free. Existence proves the
-// complete closed request and literal proof-command grammar.
-type HTTPCommandInjectionFact struct{}
 
 // SQLClientShellEscapeClient is the closed SQL client vocabulary for literal
 // local-shell meta-commands. It deliberately does not model arbitrary SQL or

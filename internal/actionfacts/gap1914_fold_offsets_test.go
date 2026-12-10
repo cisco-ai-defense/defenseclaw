@@ -93,32 +93,7 @@ func TestGAP1914AzureRoleAssignmentGrowingLetterDoesNotPanic(t *testing.T) {
 	})
 }
 
-func TestGAP1914HTTPSQLGrowingLetterDoesNotPanic(t *testing.T) {
-	grow := strings.Repeat(gap1914Grow, 40)
-	for name, check := range map[string]func(string) bool{
-		"tautology": exactHTTPQuotedBooleanTautology,
-		"union":     exactHTTPUnionSelect,
-	} {
-		for _, value := range []string{
-			grow + "' or 'a'='a",
-			grow + " union select a --",
-			"1 union select a from " + grow + " where a='b' --",
-			"1 union select a " + grow + " from t --",
-		} {
-			gap1914NoPanic(t, name, func() { check(value) })
-		}
-	}
-}
 
-// A Kelvin sign is a letter the prefix pattern takes ((?i) folds it to k):
-// lowering it to ASCII k moved the cut two bytes early and the tautology was
-// missed.
-func TestGAP1914HTTPSQLShrinkingLetterKeepsTheCut(t *testing.T) {
-	value := gap1914Kelvin + "' or 'a'='a"
-	if got, want := exactHTTPQuotedBooleanTautology(value), exactHTTPQuotedBooleanTautology("k' or 'a'='a"); got != want || !got {
-		t.Errorf("exactHTTPQuotedBooleanTautology(%q) = %v, want %v as for the ASCII k", value, got, want)
-	}
-}
 
 // ASCII text reads as before (the fold is the same byte for byte).
 func TestGAP1914ASCIIParity(t *testing.T) {
@@ -132,21 +107,6 @@ func TestGAP1914ASCIIParity(t *testing.T) {
 	} {
 		if got := pidFileInState(text, "/home/u"); got != want {
 			t.Errorf("pidFileInState(%q) = %v, want %v", text, got, want)
-		}
-	}
-	for value, want := range map[string]bool{
-		"admin' or 'a'='a": true,
-		"ADMIN' OR 'A'='A": true,
-		"admin' or 'a'='b": false,
-		"admin and 'a'='a": false,
-	} {
-		if got := exactHTTPQuotedBooleanTautology(value); got != want {
-			t.Errorf("exactHTTPQuotedBooleanTautology(%q) = %v, want %v", value, got, want)
-		}
-	}
-	for _, value := range []string{"1' union select null --", "1' UNION SELECT NULL --", "1' union select a from t where a='b' --"} {
-		if exactHTTPUnionSelect(value) != exactHTTPUnionSelect(strings.ToLower(value)) {
-			t.Errorf("exactHTTPUnionSelect(%q) differs from its lower-case spelling", value)
 		}
 	}
 	resource := "/subscriptions/0000/providers/Microsoft.Authorization/roleAssignments/1111"
