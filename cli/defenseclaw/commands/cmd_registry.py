@@ -724,6 +724,19 @@ def show_cmd(app: AppContext, source_id: str, emit_json: bool) -> None:
         f"{idx.clean_count} clean, {idx.warning_count} warning, "
         f"{idx.blocked_count} blocked, {idx.error_count} error, {idx.rejected_count} rejected",
     )
+    errors = [v for v in idx.verdicts if v.status == "error"]
+    if errors:
+        # Show the stored scan failure causes so `registry show` names why
+        # entries errored instead of only printing an error count (GAP-2369).
+        click.echo(f"    {ux.dim('Errors:')}")
+        for entry in errors[:5]:
+            detail = " ".join((entry.error or "").split()) or "no error detail recorded"
+            click.echo(f"      - {entry.name} ({entry.type}): {detail}")
+        if len(errors) > 5:
+            click.echo(
+                f"      ... and {len(errors) - 5} more "
+                f"(run 'defenseclaw registry entries {source.id} --status error --json')"
+            )
     click.echo()
 
 
@@ -1562,6 +1575,10 @@ def entries_cmd(
         click.echo(
             f"  {v.name:<{name_w}} {v.type:<6} {v.status:<10} {(v.severity or '-'):<8} {a}{r}",
         )
+        if v.status == "error":
+            err_detail = " ".join((v.error or "").split())
+            if err_detail:
+                click.echo(f"    {ux.dim('error:')} {err_detail}")
     click.echo()
 
 

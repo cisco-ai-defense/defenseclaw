@@ -837,6 +837,9 @@ def entry_detail_info(entry: RegistryEntryRow) -> RegistryDetailInfo:
         fields.append(("Source URL", entry.source_url))
     if entry.location and entry.location != entry.url:
         fields.append(("Location", entry.location))
+    err_detail = " ".join(entry.error.split())
+    if err_detail:
+        fields.append(("Error", err_detail))
     fields.append(("Keys", "a approve | x reject | e require approval | Esc close"))
     return RegistryDetailInfo(f"{entry.type.upper()}: {entry.name}", tuple(fields))
 
