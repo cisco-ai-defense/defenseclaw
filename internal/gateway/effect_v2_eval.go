@@ -13,6 +13,8 @@ import (
 	"path"
 	"strings"
 
+	"mvdan.cc/sh/v3/syntax"
+
 	"github.com/defenseclaw/defenseclaw/internal/effectrules"
 	"github.com/defenseclaw/defenseclaw/internal/effects"
 	"github.com/defenseclaw/defenseclaw/internal/effects/fsres"
@@ -108,6 +110,11 @@ func v2BuildCall(req V2EvalRequest) (effects.Call, effects.Options, bool) {
 	case len(req.Argv) > 0:
 		return effects.Call{Surface: effects.SurfaceArgv, Tool: req.Tool, Argv: req.Argv, Args: req.Args}, opts, true
 	case len(req.Args) > 0:
+		if strings.EqualFold(req.Tool, "bash_command") {
+			if ks, ok := v2BashCommandKeystrokes(req.Args); ok {
+				return effects.Call{Surface: effects.SurfaceShell, Tool: req.Tool, Command: ks, Args: req.Args}, opts, true
+			}
+		}
 		if c, o, ok := v2ParityBuildGenericCall(req, opts); ok {
 			return c, o, true
 		}
@@ -701,4 +708,35 @@ func v2DeadWildcardDotDotGlob(glob string, res fsres.Resolver, flavor effects.Fl
 		return false
 	}
 	return len(matches) == 0
+}
+
+func v2BashCommandKeystrokes(rawArgs json.RawMessage) (string, bool) {
+	var km map[string]any
+	if json.Unmarshal(rawArgs, &km) != nil {
+		return "", false
+	}
+	if _, hasResult := km["result"]; hasResult {
+		return "", false
+	}
+	ks, ok := km["keystrokes"].(string)
+	if !ok || strings.TrimSpace(ks) == "" {
+		return "", false
+	}
+	file, err := syntax.NewParser().Parse(strings.NewReader(ks), "")
+	if err != nil || len(file.Stmts) != 1 {
+		return "", false
+	}
+	hdocs := 0
+	for _, r := range file.Stmts[0].Redirs {
+		if r.Op == syntax.Hdoc || r.Op == syntax.DashHdoc {
+			hdocs++
+			if r.Hdoc == nil {
+				return "", false
+			}
+		}
+	}
+	if hdocs > 1 {
+		return "", false
+	}
+	return ks, true
 }

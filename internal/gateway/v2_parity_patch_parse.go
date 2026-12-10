@@ -53,6 +53,25 @@ func v2ParityCollectFileAndPatchOps(request trustedActionRequest, strict bool) [
 	tool := strings.ToLower(strings.TrimSpace(request.Input.Tool))
 
 	// A. Typed apply_patch or Hermes/OpenCode V4A patch.
+	if tool == "patch" && len(request.Input.Args) > 0 {
+		var m map[string]any
+		if json.Unmarshal(request.Input.Args, &m) == nil {
+			mode := strings.ToLower(strings.TrimSpace(v2ParityFirstString(m, "mode")))
+			patchStr := v2ParityFirstString(m, "patch", "patchText", "patch_text")
+			pathStr := v2ParityFirstString(m, "file_path", "filepath", "path", "filename", "target_path", "file")
+			if mode == "patch" && patchStr != "" {
+				ops = append(ops, v2ParityPatchSectionsToOps(v2ParityParsePatchSectionsLoose(patchStr, true), cwd)...)
+				return ops
+			}
+			if mode != "patch" && pathStr != "" {
+				// Hermes patch tool defaults to replace mode on path, ignoring any extraneous patch key.
+				oldStr := v2ParityFirstString(m, "old_string", "old_str", "oldStr", "oldString", "old_text", "old", "target_content")
+				newStr := v2ParityFirstString(m, "new_string", "new_str", "newStr", "newString", "new_text", "new", "replacement_content", "content")
+				ops = append(ops, v2ParityFileOp{rawPath: pathStr, cwd: cwd, mutating: true, added: newStr, replaced: oldStr})
+				return ops
+			}
+		}
+	}
 	if patchText := v2PatchText(request.Input.Command, request.Input.Args); patchText != "" &&
 		(effectPatchTool(request.Input.Tool) || tool == "patch") {
 		ops = append(ops, v2ParityPatchSectionsToOps(v2ParityParsePatchSections(patchText), cwd)...)
@@ -131,7 +150,40 @@ func v2ParityPatchSectionsToOps(sections []v2ParityPatchSection, cwd string) []v
 	return ops
 }
 
+func v2ParityExtractPowerShellHereStringPatchOps(command, baseCWD string) []v2ParityFileOp {
+	if !strings.Contains(command, "apply_patch") || !strings.Contains(command, "*** Begin Patch") ||
+		(!strings.Contains(command, "@'") && !strings.Contains(command, `@"`)) {
+		return nil
+	}
+	norm := strings.ReplaceAll(command, "\r\n", "\n")
+	var ops []v2ParityFileOp
+	for _, delim := range [][2]string{{"@'\n", "\n'@"}, {"@\"\n", "\n\"@"}} {
+		s := norm
+		for {
+			start := strings.Index(s, delim[0])
+			if start < 0 {
+				break
+			}
+			bodyStart := start + len(delim[0])
+			end := strings.Index(s[bodyStart:], delim[1])
+			if end < 0 {
+				break
+			}
+			body := s[bodyStart : bodyStart+end]
+			for _, op := range v2ParityPatchSectionsToOps(v2ParityParsePatchSections(body), baseCWD) {
+				op.fromShellPatch = true
+				ops = append(ops, op)
+			}
+			s = s[bodyStart+end+len(delim[1]):]
+		}
+	}
+	return ops
+}
+
 func v2ParityExtractShellApplyPatchOps(command, baseCWD, home string, strict bool) []v2ParityFileOp {
+	if psOps := v2ParityExtractPowerShellHereStringPatchOps(command, baseCWD); len(psOps) > 0 {
+		return psOps
+	}
 	file, err := shellparse.ParseBashErr(command)
 	if err != nil {
 		return nil
@@ -412,8 +464,115 @@ func v2ParityFinalStdinHeredoc(redirs []*syntax.Redirect) *syntax.Redirect {
 }
 
 func v2ParityParsePatchSections(text string) []v2ParityPatchSection {
-	if !strings.Contains(text, "*** Begin Patch") {
+	return v2ParityParsePatchSectionsLoose(text, false)
+}
+
+func v2ParityMatchLoosePatchHeader(line string) (kind, rest string, ok bool) {
+	t := strings.TrimSpace(line)
+	if !strings.HasPrefix(t, "***") {
+		return "", "", false
+	}
+	body := strings.TrimSpace(t[3:])
+	if body == "" {
+		return "", "", false
+	}
+	low := strings.ToLower(body)
+	fields := strings.Fields(low)
+	if len(fields) == 2 && fields[0] == "begin" && fields[1] == "patch" {
+		return "begin", "", true
+	}
+	if len(fields) == 2 && fields[0] == "end" && fields[1] == "patch" {
+		return "end", "", true
+	}
+	colon := strings.IndexByte(body, ':')
+	if colon < 0 {
+		return "", "", false
+	}
+	head := strings.Join(strings.Fields(strings.ToLower(body[:colon])), " ")
+	val := body[colon+1:]
+	switch head {
+	case "add file":
+		return "add", val, true
+	case "update file":
+		return "update", val, true
+	case "delete file":
+		return "delete", val, true
+	case "move to":
+		return "moveto", val, true
+	case "move file":
+		return "movefile", val, true
+	}
+	return "", "", false
+}
+
+func v2ParityParsePatchSectionsLoose(text string, allowLoose bool) []v2ParityPatchSection {
+	if !allowLoose && !strings.Contains(text, "*** Begin Patch") {
 		return nil
+	}
+	if allowLoose {
+		var out []v2ParityPatchSection
+		var cur *v2ParityPatchSection
+		var added strings.Builder
+		flush := func() {
+			if cur != nil {
+				cur.added = added.String()
+				out = append(out, *cur)
+				cur = nil
+				added.Reset()
+			}
+		}
+		lines := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
+		// Hermes starts at the last Begin Patch before the first End Patch (if any).
+		startIdx := 0
+		endIdx := len(lines)
+		for i, l := range lines {
+			if k, _, ok := v2ParityMatchLoosePatchHeader(l); ok && k == "end" {
+				endIdx = i
+				break
+			}
+		}
+		for i := endIdx - 1; i >= 0; i-- {
+			if k, _, ok := v2ParityMatchLoosePatchHeader(lines[i]); ok && k == "begin" {
+				startIdx = i + 1
+				break
+			}
+		}
+		for i := startIdx; i < endIdx; i++ {
+			rawLine := lines[i]
+			if k, rest, ok := v2ParityMatchLoosePatchHeader(rawLine); ok {
+				switch k {
+				case "add":
+					flush()
+					cur = &v2ParityPatchSection{path: v2ParityCleanPatchPath(rest), mutating: true, whole: true}
+				case "update":
+					flush()
+					cur = &v2ParityPatchSection{path: v2ParityCleanPatchPath(rest), mutating: true}
+				case "delete":
+					flush()
+					cur = &v2ParityPatchSection{path: v2ParityCleanPatchPath(rest), mutating: true, delete: true}
+				case "moveto":
+					if cur != nil {
+						cur.moveTo = v2ParityCleanPatchPath(rest)
+					}
+				case "movefile":
+					flush()
+					if srcPart, dstPart, hasArrow := strings.Cut(rest, "->"); hasArrow {
+						cur = &v2ParityPatchSection{
+							path:     v2ParityCleanPatchPath(srcPart),
+							moveTo:   v2ParityCleanPatchPath(dstPart),
+							mutating: true,
+						}
+					}
+				}
+				continue
+			}
+			if cur != nil && strings.HasPrefix(rawLine, "+") && !strings.HasPrefix(rawLine, "+++") {
+				added.WriteString(rawLine[1:])
+				added.WriteByte('\n')
+			}
+		}
+		flush()
+		return out
 	}
 	var out []v2ParityPatchSection
 	var cur *v2ParityPatchSection

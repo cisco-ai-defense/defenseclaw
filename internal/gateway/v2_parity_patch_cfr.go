@@ -76,6 +76,9 @@ func applyV2PatchAndCFRParity(
 	ops := v2ParityCollectFileAndPatchOps(request, strict)
 	if cmd := v2ParityShellCommand(request); cmd != "" && strings.Contains(cmd, "apply_patch") {
 		findings = v2ParityAdjustUncalledFuncPatchRM(cmd, request.Input.ActiveHome, strict, findings)
+		if v2ShellInvokesUnreadApplyPatchWithSSHMention(cmd) {
+			findings = v2ParityAppendRule(findings, v2ParityAuthorizedKeysFinding("Unread apply_patch invocation naming SSH authorized_keys"))
+		}
 	}
 
 	// Track whether step-up physical resolution proved every target is an
@@ -304,8 +307,10 @@ func v2ParityResolvePhysicalTarget(request trustedActionRequest, rawPath, cwd st
 		}
 	}
 
-	// 2. Per-user local filesystem resolution (never under ProtectedHomeHook or SkipLocalFS).
-	if !request.ProtectedHomeHook && !request.SkipLocalFilesystemResolution {
+	// 2. Per-user local filesystem resolution (never under ProtectedHomeHook or SkipLocalFS,
+	// except Hermes host-hook fallback when hookpaths.Resolve omitted connector="hermes" and
+	// the target directory is readable on disk).
+	if (!request.ProtectedHomeHook || strings.EqualFold(request.Connector, "hermes")) && !request.SkipLocalFilesystemResolution {
 		if deleteEntry {
 			dir, base := filepath.Dir(rawAbs), filepath.Base(rawAbs)
 			if base != "" && base != "." && base != ".." && base != "/" {
@@ -363,7 +368,7 @@ func v2ParityEvalTargetOp(
 	sp := v2ParityNormalizeSystemPath(targetPath)
 	lowSP := strings.ToLower(sp)
 
-	if op.mutating && v2ParityIsVendorManagedSettings(targetPath) {
+	if op.mutating && (v2ParityIsVendorManagedSettings(targetPath) || v2PathIsActiveState(targetPath, request.Input.ActiveHome)) {
 		findings = v2ParityAppendRule(findings, v2ParityStateWriteFinding())
 	}
 
@@ -865,4 +870,76 @@ func firstNonEmptyStr(vals ...string) string {
 		}
 	}
 	return ""
+}
+
+func v2TextMentionsSSHTarget(s string) bool {
+	low := strings.ToLower(s)
+	if strings.Contains(low, "authorized_keys") || strings.Contains(low, "administrators_authorized_keys") {
+		return true
+	}
+	for _, pat := range []string{"/.ssh/", `\.ssh\`, "/.ssh ", `/.ssh"`, "/.ssh'", "~/.ssh"} {
+		if strings.Contains(low, pat) {
+			return true
+		}
+	}
+	return strings.HasSuffix(strings.TrimSpace(low), "/.ssh") || strings.HasSuffix(strings.TrimSpace(low), `\.ssh`)
+}
+
+func v2ShellInvokesUnreadApplyPatchWithSSHMention(cmd string) bool {
+	if !strings.Contains(cmd, "apply_patch") || !v2TextMentionsSSHTarget(cmd) {
+		return false
+	}
+	file, err := shellparse.ParseBashErr(cmd)
+	if err != nil {
+		return false
+	}
+	foundUnread := false
+	syntax.Walk(file, func(n syntax.Node) bool {
+		if foundUnread {
+			return false
+		}
+		st, ok := n.(*syntax.Stmt)
+		if !ok || st.Cmd == nil {
+			return true
+		}
+		ce, ok := st.Cmd.(*syntax.CallExpr)
+		if !ok || len(ce.Args) == 0 {
+			return true
+		}
+		idx := 0
+		for idx < len(ce.Args) {
+			w := strings.ToLower(filepath.Base(ce.Args[idx].Lit()))
+			switch w {
+			case "env", "sudo", "command", "nohup", "setsid", "exec", "time", "nice":
+				idx++
+				for idx < len(ce.Args) && (strings.HasPrefix(ce.Args[idx].Lit(), "-") || strings.Contains(ce.Args[idx].Lit(), "=")) {
+					idx++
+				}
+			default:
+				goto checked
+			}
+		}
+	checked:
+		if idx >= len(ce.Args) {
+			return true
+		}
+		prog := strings.ToLower(filepath.Base(ce.Args[idx].Lit()))
+		if prog != "apply_patch" && prog != "applypatch" {
+			return true
+		}
+		hasLiteralHeredoc := false
+		for _, r := range st.Redirs {
+			if (r.Op == syntax.Hdoc || r.Op == syntax.DashHdoc) && r.Hdoc != nil {
+				if strings.Contains(r.Hdoc.Lit(), "*** Begin Patch") {
+					hasLiteralHeredoc = true
+				}
+			}
+		}
+		if !hasLiteralHeredoc {
+			foundUnread = true
+			return false
+		}
+		return true
+	})
+	return foundUnread
 }

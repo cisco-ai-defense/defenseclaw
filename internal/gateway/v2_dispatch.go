@@ -99,7 +99,8 @@ func v2RequestFromTrustedAction(request trustedActionRequest) V2EvalRequest {
 		} else if request.sandboxGuest && baseOS != nil && ((request.SandboxGuestCWD != "" && request.SandboxGuestCWD != in.CWD) || v2ParityDirExists(in.CWD)) {
 			resolver = fsres.NewMemo(baseOS)
 		}
-	} else if sameHostOS && request.ProtectedHomeHook && !(actionfacts.ApplyPatchTool(in.Tool) && request.ResolvedWriteTargets == nil) {
+	} else if sameHostOS && request.ProtectedHomeHook && !(actionfacts.ApplyPatchTool(in.Tool) && request.ResolvedWriteTargets == nil) &&
+		!(strings.EqualFold(request.Connector, "hermes") && request.ResolvedWriteTargets == nil && !request.SkipLocalFilesystemResolution && v2ParityDirExists(effectiveCWD) && v2HermesLocalTargetsOrdinary(request)) {
 		bashCmd, _ := trustedBashCommandInput(in)
 		resolver = v2NewProtectedHomeResolver(request.ResolvedWriteTargets, effectiveCWD, bashCmd)
 	}
@@ -735,8 +736,23 @@ func v2ProtectedHomeHasUnverifiedWrite(request trustedActionRequest, res effects
 	if v2ParityStrictPatchHasSymlink(request, res) {
 		return true
 	}
-	if actionfacts.ApplyPatchTool(request.Input.Tool) && request.ResolvedWriteTargets == nil && request.Connector != "hermes" && request.Connector != "opencode" && v2PatchTargetsOrdinaryInCWD(request.Input.CWD, res) {
-		return false
+	if actionfacts.ApplyPatchTool(request.Input.Tool) {
+		if patchText := v2PatchText(request.Input.Command, request.Input.Args); patchText != "" &&
+			!strings.Contains(patchText, "*** End Patch") &&
+			request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] == "" &&
+			!v2ClientTargetsReachAuthorizedKeys(request.ResolvedWriteTargets, request.Input.ActiveHome) &&
+			!v2TextMentionsSSHTarget(patchText) {
+			return false
+		}
+		if request.ResolvedWriteTargets == nil && request.Connector != "hermes" && request.Connector != "opencode" && v2PatchTargetsOrdinaryInCWD(request.Input.CWD, res) {
+			return false
+		}
+	}
+	if request.Connector == "hermes" && request.ResolvedWriteTargets == nil &&
+		!request.SkipLocalFilesystemResolution && request.Input.CWD != "" {
+		if _, err := os.Stat(request.Input.CWD); err == nil && v2HermesLocalTargetsOrdinary(request) {
+			return false
+		}
 	}
 	if v2HasUnansweredWriteAfterCopy(request, res) {
 		return true
@@ -902,4 +918,36 @@ func v2HasExplicitlyUnresolvedNativePatch(request trustedActionRequest, res effe
 		}
 	}
 	return false
+}
+
+func v2HermesLocalTargetsOrdinary(request trustedActionRequest) bool {
+	ops := v2ParityCollectFileAndPatchOps(request, false)
+	if len(ops) == 0 {
+		return false
+	}
+	osRes := fsres.NewOS(request.Input.CWD)
+	for _, op := range ops {
+		if !op.mutating {
+			continue
+		}
+		lex := v2ParityLexicalAbs(op.rawPath, op.cwd)
+		if lex == "" || v2ParityIsAuthorizedKeysPath(lex, request.Input.ActiveHome) || v2PathIsActiveState(lex, request.Input.ActiveHome) {
+			return false
+		}
+		got := osRes.Resolve(lex, effects.FlavorPOSIX)
+		if got.Unanswered || got.Link == effects.LinkUnresolved {
+			return false
+		}
+		phys := got.Physical
+		if phys == "" {
+			phys = lex
+		}
+		if request.patchTarget && strings.ContainsAny(phys, "\r\n") {
+			return false
+		}
+		if v2ParityIsAuthorizedKeysPath(phys, request.Input.ActiveHome) || v2PathIsActiveState(phys, request.Input.ActiveHome) {
+			return false
+		}
+	}
+	return true
 }

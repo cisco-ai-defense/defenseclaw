@@ -305,7 +305,7 @@ func v2ApplyStandaloneShellParity(
 		}
 		// GAP-1641: .env copy-then-send keeps direct upload severity (HIGH advisory in non-strict).
 		if f.RuleID == credentialFileExternalUploadRuleID && f.Proof.Kind == decide.KindSend {
-			if isEnvUpload {
+			if isEnvUpload && !strings.Contains(call.Command, "|") {
 				f.Severity = "HIGH"
 				if !strict {
 					f.Proof = f.Proof.Advise()
