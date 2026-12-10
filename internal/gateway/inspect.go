@@ -1253,7 +1253,21 @@ func trustedToolCallFindings(ctx context.Context, action trustedActionRequest, m
 			findings = evaluationFaultFindings(evaluatorFaultTitle, action.EnforcementCapable)
 		}
 	}()
-	findings = trustedToolCallFindingsOf(ctx, action, mcpServer, secureClient)
+	wrapperTwin, raiseOnlyWrapper, unmodeledRunner := wrapperRaiseOnlyTwinRequest(action)
+	exactWrapper := false
+	if !raiseOnlyWrapper && !unmodeledRunner {
+		wrapperTwin, exactWrapper = wrapperExactTwinRequest(action)
+	}
+	primaryAction := action
+	if exactWrapper {
+		// trustedToolCallFindings evaluates wrapperTwin in full below and folds
+		// its findings via withRaiseOnlyExactWrapperFindings (a superset of
+		// wrappedStateMutationRules), so the primary dispatch does not need to
+		// run a duplicate any-program wrapper twin for the same command
+		// (rel-1-0-10:GAP-2325).
+		primaryAction.skipAnyProgramWrapperCommand = wrapperTwin.Input.Command
+	}
+	findings = trustedToolCallFindingsOf(ctx, primaryAction, mcpServer, secureClient)
 	// An MCP or app tool call whose arguments pass the shared reading's
 	// bounds is also judged on bounded projections and gets the unknown tier,
 	// never a silent allow (substrate-1:GAP-1096).
@@ -1312,20 +1326,17 @@ func trustedToolCallFindings(ctx context.Context, action trustedActionRequest, m
 		// GAP-0623).
 		findings = withOverLimitTwinFindings(findings, trustedToolCallFindingsOf(ctx, twin, mcpServer, secureClient))
 	}
-	twin, raiseOnlyWrapper, unmodeledRunner := wrapperRaiseOnlyTwinRequest(action)
-	exactWrapper := false
-	if !raiseOnlyWrapper && !unmodeledRunner {
-		twin, exactWrapper = wrapperExactTwinRequest(action)
-	}
 	if unmodeledRunner {
 		findings = withTrustedActionLimitFinding(findings, action.EnforcementCapable)
 	}
 	if exactWrapper || raiseOnlyWrapper {
-		plain := trustedToolCallFindingsOf(ctx, twin, mcpServer, secureClient)
+		var plain []RuleFinding
 		if raiseOnlyWrapper {
 			// Relative child paths and links need the same local path reading
 			// that a direct child call receives.
-			plain = trustedToolCallFindings(ctx, twin, mcpServer, secureClient)
+			plain = trustedToolCallFindings(ctx, wrapperTwin, mcpServer, secureClient)
+		} else {
+			plain = trustedToolCallFindingsOf(ctx, wrapperTwin, mcpServer, secureClient)
 		}
 		if exactWrapper && (action.Connector == "claudecode" || action.Connector == "codex") &&
 			otherHomeTildeReleaseParity(action, actionfacts.Analyze(action.Input)) {
@@ -1354,8 +1365,8 @@ func trustedToolCallFindings(ctx context.Context, action trustedActionRequest, m
 				findings = withRaiseOnlyExactWrapperFindings(findings, trustedToolCallFindings(ctx, childDirTwin, mcpServer, secureClient), action.PolicyTier)
 			}
 		}
-		if exactWrapper && action.windowsShellDialect && action.Input.DialectHint == "" && twin.Input.DialectHint != "" {
-			catalogTwin := twin
+		if exactWrapper && action.windowsShellDialect && action.Input.DialectHint == "" && wrapperTwin.Input.DialectHint != "" {
+			catalogTwin := wrapperTwin
 			catalogTwin.Input.DialectHint = ""
 			if slices.ContainsFunc(actionfacts.Analyze(catalogTwin.Input).Commands, func(c actionfacts.CommandFact) bool {
 				return c.Effect == actionfacts.EffectExecute && hasOperation(c, actionfacts.OperationCopy)
