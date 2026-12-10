@@ -832,7 +832,12 @@ func v2HasOnlyAuthorizedKeysReads(res effects.Result) bool {
 		if !hitsAK {
 			continue
 		}
-		if e.Kind == effects.KindRead && e.RoleState == effects.RoleStateKnown {
+		prog := strings.ToLower(e.Origin.Program)
+		if idx := strings.LastIndexAny(prog, "/\\"); idx >= 0 {
+			prog = prog[idx+1:]
+		}
+		if e.Kind == effects.KindRead && (e.RoleState == effects.RoleStateKnown ||
+			prog == "cat" || prog == "head" || prog == "tail" || prog == "cmp" || prog == "wc" || prog == "grep") {
 			hasAKRead = true
 		} else {
 			return false

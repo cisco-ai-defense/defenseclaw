@@ -184,6 +184,7 @@ func v2DispatchWithParity(
 	}
 
 	facts := actionfacts.Analyze(request.Input)
+	request.preAnalyzedFacts = &facts
 	analyzedCaps = capFloorAnalysisCaps(request.Input, facts)
 
 	if trustedDotDotWalkUnresolved(request, facts) {

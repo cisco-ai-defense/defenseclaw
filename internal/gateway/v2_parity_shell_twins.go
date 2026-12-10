@@ -105,6 +105,7 @@ func v2ApplyShellTierParity(
 			findings = v2AppendAuthorizedKeysBlock(findings, "Quoted tee variable previously bound to authorized_keys link")
 		}
 		if strings.ContainsAny(command, "*?[") && !strings.Contains(command, "touch") &&
+			!v2HasOnlyAuthorizedKeysReads(res.ExtractResult) &&
 			!(home != "" && !request.ManagedInstall && !request.StrictPolicy && v2IsPrivateHomeSSHBackupCopy(effects.Call{Command: command}, res.ExtractResult, strings.TrimRight(strings.ReplaceAll(home, `\`, "/"), "/"))) &&
 			hookpaths.ActionCommandDecision(command, cwd, home) == hookpaths.ProtectedTargetDecision {
 			findings = v2AppendAuthorizedKeysBlock(findings, "Glob write reaches protected target")

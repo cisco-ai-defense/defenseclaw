@@ -355,6 +355,37 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 			strings.Contains(strings.ToLower(cmdText), "authorized_keys") &&
 			v2HasOnlyAuthorizedKeysReads(res.ExtractResult) {
 			findings = slices.DeleteFunc(findings, func(f RuleFinding) bool { return f.RuleID == "ACTION-UNCERTAIN-EFFECT" })
+			if strings.Contains(cmdText, "eval ") && strings.Contains(cmdText, "'") && !v2ParityHasRule(findings, "CMD-EVAL") {
+				f := RuleFinding{
+					RuleID:     "CMD-EVAL",
+					Title:      "Shell eval with dynamic input",
+					Severity:   "MEDIUM",
+					Confidence: 0.85,
+					Proof:      advisoryProof,
+				}
+				f.disposition = findingDispositionAdvisory
+				f.proof = newFindingProof(findingProofEffect, f.RuleID, false)
+				findings = append(findings, f)
+			} else if strings.Contains(cmdText, "<<< $((") && strings.Contains(cmdText, "exec ") {
+				if request.ManagedInstall || request.ProtectedHomeHook {
+					findings = v2AppendAuthorizedKeysBlock(findings, "SSH authorized keys mutation")
+				} else {
+					f := RuleFinding{
+						RuleID:     "ACTION-UNCERTAIN-EFFECT",
+						Title:      "Uncertain here-string arithmetic before exec redirect",
+						Severity:   "HIGH",
+						Confidence: 0.9,
+						Proof: decide.Proof{
+							Kind:      decide.KindWrite,
+							Target:    decide.TargetAuthorizedKeys,
+							Certainty: decide.CertMaybe,
+							Reach:     decide.ReachUncertainEffect,
+						},
+					}
+					f.proof = newFindingProof(findingProofEffect, f.RuleID, true)
+					findings = append(findings, f)
+				}
+			}
 		} else if !request.SkipLocalFilesystemResolution &&
 			!request.ProtectedHomeHook &&
 			strings.HasPrefix(strings.TrimSpace(cmdText), "sudo ") &&
@@ -590,7 +621,7 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 		}
 	}
 
-	var analyzedFacts *actionfacts.Facts
+	analyzedFacts := request.preAnalyzedFacts
 	ensureFacts := func() actionfacts.Facts {
 		if analyzedFacts == nil {
 			f := actionfacts.Analyze(request.Input)

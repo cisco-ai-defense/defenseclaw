@@ -146,6 +146,7 @@ func noteMeetBudget(generation *compiledRulePackCategories, budget *trustedActio
 }
 
 type trustedActionRequest struct {
+	preAnalyzedFacts *actionfacts.Facts
 	Input      actionfacts.Input
 	LegacyText string
 	Connector  string
