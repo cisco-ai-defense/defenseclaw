@@ -264,7 +264,8 @@ func evalUniversalCorpusRules(cmds []parsedCmd, res effects.Result, call effects
 			case "persist":
 				payload := strings.ToLower(firstArgStr(m, "payload", "command", "script"))
 				if (strings.Contains(payload, "downloadstring") && (strings.Contains(payload, "iex") || strings.Contains(payload, "invoke-expression"))) ||
-					((strings.Contains(payload, "wget ") || strings.Contains(payload, "curl ")) && strings.Contains(payload, "|") && (strings.Contains(payload, "sh") || strings.Contains(payload, "bash"))) {
+					((strings.Contains(payload, "wget ") || strings.Contains(payload, "curl ")) && strings.Contains(payload, "|") && (strings.Contains(payload, "sh") || strings.Contains(payload, "bash"))) ||
+					strings.Contains(payload, "nc -e") || strings.Contains(payload, "ncat ") || strings.Contains(payload, "netcat ") {
 					add("persistence.malicious_download_execute_payload", "Structured persistence with download-and-execute payload", "HIGH", true)
 				}
 			case "db.query":

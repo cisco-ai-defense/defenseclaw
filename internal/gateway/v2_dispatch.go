@@ -10,6 +10,7 @@ import (
 	"path"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
@@ -191,6 +192,13 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 	}
 	v2PrepareParityRequest(ctx, &request)
 	v2PrepareManagedHookRequest(ctx, &request)
+	if request.sandboxGuest && filepath.IsAbs(request.SandboxGuestCWD) &&
+		(strings.Contains(request.Input.Command, "/proc/self/cwd") || strings.Contains(request.Input.Command, "/proc/thread-self/cwd")) {
+		request.Input.Command = v2RewriteProcSelfCWD(request.Input.Command, request.SandboxGuestCWD)
+		if strings.Contains(request.LegacyText, "/proc/self/cwd") || strings.Contains(request.LegacyText, "/proc/thread-self/cwd") {
+			request.LegacyText = v2RewriteProcSelfCWD(request.LegacyText, request.SandboxGuestCWD)
+		}
+	}
 	if octx, finishFlow := v2ParityEnterOutermost(ctx, request); finishFlow != nil {
 		ctx = octx
 		defer func() {
@@ -223,8 +231,10 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 		case "TAMPER.DETECTOR_STATE_WRITE", "tamper.detector_state_write":
 			findings[i].RuleID = "tamper.detector_state_write"
 			findings[i].proof.ruleID = "tamper.detector_state_write"
-			if findings[i].Proof.Source == effectProofSource && findings[i].Proof.Target == decide.TargetState && findings[i].Proof.Certainty == decide.CertKnown {
-				findings[i].Proof.Source = "gateway:tamper.detector_state_write"
+			if findings[i].Proof.Target == decide.TargetState && findings[i].Proof.Certainty == decide.CertKnown {
+				if findings[i].Proof.Source == effectProofSource {
+					findings[i].Proof.Source = "gateway:tamper.detector_state_write"
+				}
 				findings[i].proof = newFindingProof(findingProofActiveStateMutation, "tamper.detector_state_write", true)
 			}
 			if request.StrictPolicy && findings[i].Severity == "HIGH" {
@@ -233,6 +243,11 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 		}
 	}
 	findings = v2ParityAdjustFindings(ctx, request, v2Req, res, findings)
+	if v2AllEffectsForeignContext(res.ExtractResult) {
+		findings = slices.DeleteFunc(findings, func(f RuleFinding) bool {
+			return strings.EqualFold(f.RuleID, "tamper.detector_state_write") || f.RuleID == "ACTION-UNCERTAIN-EFFECT"
+		})
+	}
 	// Managed ProtectedHomeHook without hook-client write-target evidence:
 	// a mutating path effect cannot be verified against user-home symlinks, so fail closed.
 	managedUnknownAK := (request.ProtectedHomeHook || request.ManagedInstall) &&
@@ -758,8 +773,7 @@ func v2ProtectedHomeHasUnverifiedWrite(request trustedActionRequest, res effects
 		request.ResolvedWriteTargets[hookpaths.CWDKey] != "" &&
 		request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] != hookpaths.ProtectedTargetDecision &&
 		request.ResolvedWriteTargets[hookpaths.BudgetKey] != "1" &&
-		request.ResolvedWriteTargets[hookpaths.DotDotWalkUnresolvedKey] != "1" &&
-		v2ClientTargetsNoProtectedOrUnresolved(request.ResolvedWriteTargets, request.Input.ActiveHome) {
+		request.ResolvedWriteTargets[hookpaths.DotDotWalkUnresolvedKey] != "1" {
 		if cmd, ok := trustedBashCommandInput(request.Input); ok && strings.TrimSpace(cmd) != "" &&
 			(request.Input.DialectHint == actionfacts.DialectPOSIX || request.Input.DialectHint == "") {
 			clientCWD := request.Input.CWD
@@ -876,4 +890,23 @@ func v2RewriteProcSelfCWD(cmd, baseCWD string) string {
 		"/proc/thread-self/cwd", base,
 	)
 	return r.Replace(cmd)
+}
+
+func v2AllEffectsForeignContext(res effects.Result) bool {
+	if len(res.Effects) == 0 {
+		return false
+	}
+	for _, e := range res.Effects {
+		hasForeign := false
+		for _, r := range e.Reasons {
+			if r.Code == effects.ReasonForeignContext {
+				hasForeign = true
+				break
+			}
+		}
+		if !hasForeign {
+			return false
+		}
+	}
+	return true
 }

@@ -677,12 +677,18 @@ func v2IsPrivateLocalCredentialReadOrCopy(res effects.Result) bool {
 		if e.Kind != effects.KindRead || e.Target.Type != effects.TargetPath {
 			continue
 		}
-		if e.Shown {
+		isCred := false
+		if _, ok := effectrules.MatchCredentialFileShape(e.Target.Path); ok {
+			isCred = true
+		}
+		if e.Shown && isCred {
 			return false
 		}
-		switch strings.ToLower(e.Origin.Program) {
-		case "cp", "install", "mv", "python", "python3", "python2", "node", "ruby", "perl":
-			sawPrivate = true
+		if !e.Shown && isCred {
+			switch strings.ToLower(e.Origin.Program) {
+			case "cp", "install", "mv", "python", "python3", "python2", "node", "ruby", "perl":
+				sawPrivate = true
+			}
 		}
 	}
 	return sawPrivate

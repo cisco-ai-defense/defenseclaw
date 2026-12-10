@@ -3323,6 +3323,9 @@ func (w *walker) classifyOperands(words []Word, p Program, dialect Dialect) ([]o
 			inlineWord       Word
 		)
 		if flag, value, attached := splitAttachedNativeValue(name, p, dialect); attached {
+			if dialect == DialectPOSIX && strings.HasPrefix(value.Value, "~") {
+				value.Quoted = true
+			}
 			fname, inlineWord, hasInline = flag, value, true
 			inlineVal = value.Value
 		} else {
@@ -5000,6 +5003,19 @@ func (w *walker) recordLink(op operand, ops []operand) {
 // classifier grades such a target maybe, never known (DET111 F1).
 func (w *walker) callLinkPhysical(t Target) string {
 	if len(w.links) == 0 {
+		return ""
+	}
+	if t.Path == "" && t.Spelling != "" && len(w.cwdAlt) > 0 {
+		for _, cwd := range w.cwdAlt {
+			po := w.opts()
+			po.CWD = cwd
+			if abs, ok, _ := placePath(t.Spelling, po); ok && abs != "" {
+				cand := Target{Path: abs, Flavor: t.Flavor, CaseFold: t.CaseFold}
+				if phys := w.callLinkPhysical(cand); phys != "" {
+					return phys
+				}
+			}
+		}
 		return ""
 	}
 	key := t.Key()

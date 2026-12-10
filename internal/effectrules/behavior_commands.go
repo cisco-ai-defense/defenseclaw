@@ -927,6 +927,9 @@ func evalInlineNetAndExecCmd(pc parsedCmd, add func(string, string, string, bool
 	hasExec := strings.Contains(joined, "os.system") || strings.Contains(joined, "subprocess") ||
 		strings.Contains(joined, "child_process") || strings.Contains(joined, "system(") ||
 		strings.Contains(joined, "execsync") || strings.Contains(joined, "os.popen")
+	if hasNet && (strings.Contains(joined, "pty.spawn") || (strings.Contains(joined, "dup2") && strings.Contains(joined, "connect"))) {
+		add("CMD-REVSHELL-PYTHON", "Python reverse shell execution", "CRITICAL", false)
+	}
 	if hasNet && hasExec {
 		add("exec.inline_code_network_and_exec", "Inline interpreter code combining network and command execution", "HIGH", true)
 	}

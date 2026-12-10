@@ -53,7 +53,7 @@ func v2ApplyShellTierParity(
 					request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] != hookpaths.ProtectedTargetDecision &&
 					request.ResolvedWriteTargets[hookpaths.BudgetKey] != "1" &&
 					request.ResolvedWriteTargets[hookpaths.DotDotWalkUnresolvedKey] != "1" &&
-					v2ClientTargetsNoProtectedOrUnresolved(request.ResolvedWriteTargets, request.Input.ActiveHome) &&
+
 					(res.Shadow.Tier == string(effectTierUnknown) ||
 						(res.Shadow.Tier == string(effectTierClean) && v2IsPlainQuotedForLoopCopy(command)))) {
 				findings = v2DropUnresolvedAuthorizedKeysFindings(findings)

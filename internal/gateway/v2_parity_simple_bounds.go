@@ -158,7 +158,12 @@ func v2ApplySimpleCommandFailureParity(
 			case actionfacts.EvaluationFailureInternal:
 				findings = withSimpleCommandFindings(findings, trustedActionParseFailureFindings(request.EnforcementCapable))
 			case actionfacts.EvaluationFailureUnresolvedBody:
-				findings = withSimpleCommandFindings(findings, unreadPartAlert(unreadPartFindings(v2UnresolvedBodyTitle, request.EnforcementCapable), request.EnforcementCapable))
+				ub := unreadPartFindings(v2UnresolvedBodyTitle, request.EnforcementCapable)
+				for i := range ub {
+					ub[i].Severity = "MEDIUM"
+					ub[i].Proof = ub[i].Proof.Advise()
+				}
+				findings = withSimpleCommandFindings(findings, ub)
 			case actionfacts.EvaluationFailureUnknownStdinConsumer:
 				findings = withUnknownFinding(findings, unknownReasonFinding(v2UnknownStdinConsumerTitle, v2UnknownStdinConsumerReason, request.EnforcementCapable))
 			case actionfacts.EvaluationFailureUnknownStdinConsumerStrict:
