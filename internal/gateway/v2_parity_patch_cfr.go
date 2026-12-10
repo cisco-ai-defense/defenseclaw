@@ -22,8 +22,10 @@ import (
 )
 
 var (
-	v2ParityHomeRootRE   = regexp.MustCompile(`^/(?:home|Users)/[^/\s]+/$|^/root/$`)
-	v2ParityHomePrefixRE = regexp.MustCompile(`^/(?:home|Users)/[^/\s]+/|^/root/`)
+	v2ParityHomeRootRE       = regexp.MustCompile(`^/(?:home|Users)/[^/\s]+/$|^/root/$`)
+	v2ParityHomeAnyRootRE    = regexp.MustCompile(`(?:^|/)(?:home|Users)/[^/\s]+/$|^/root/$`)
+	v2ParityWinTopHomeRootRE = regexp.MustCompile(`^[a-zA-Z]:/[Uu]sers/[^/\s]+/$`)
+	v2ParityHomePrefixRE     = regexp.MustCompile(`^/(?:home|Users)/[^/\s]+/|^/root/`)
 )
 
 type v2ParityCredentialSpec struct {
@@ -502,24 +504,54 @@ func v2ParityMatchCredentialPath(sp, activeHome string) (v2ParityCredentialSpec,
 		ah = strings.TrimRight(path.Clean(strings.ReplaceAll(activeHome, `\`, "/")), "/")
 	}
 	lowAH := strings.ToLower(ah)
+	ahWinDrive := len(ah) >= 3 && ((ah[0] >= 'a' && ah[0] <= 'z') || (ah[0] >= 'A' && ah[0] <= 'Z')) && ah[1] == ':' && ah[2] == '/'
+	caseFold := isWinDrive || ahWinDrive
+	activeUser := ""
+	if ah != "" {
+		if base := path.Base(ah); base != "" && base != "." && base != "/" {
+			activeUser = base
+		}
+	}
+	lowActiveUser := strings.ToLower(activeUser)
 	for _, spec := range v2ParityCredentialSpecs {
 		suffix := "/" + spec.rel
-		if !strings.HasSuffix(lowClean, suffix) {
+		if caseFold {
+			if !strings.HasSuffix(lowClean, suffix) {
+				continue
+			}
+		} else if !strings.HasSuffix(clean, suffix) {
 			continue
 		}
-		parent := strings.TrimSuffix(clean, clean[len(clean)-len(suffix):])
+		parent := clean[:len(clean)-len(suffix)]
 		lowParent := strings.ToLower(parent)
 		if parent == "" {
 			continue
 		}
-		if lowAH != "" && (lowParent == lowAH || (strings.HasPrefix(lowAH, "/") && strings.HasSuffix(lowParent, lowAH))) {
-			return spec, true
+		if ah != "" {
+			if (caseFold && lowParent == lowAH) || (!caseFold && parent == ah) {
+				return spec, true
+			}
+			if activeUser != "" {
+				if caseFold {
+					if strings.HasSuffix(lowParent, "/users/"+lowActiveUser) || strings.HasSuffix(lowParent, "/home/"+lowActiveUser) {
+						return spec, true
+					}
+				} else {
+					if strings.HasSuffix(parent, "/Users/"+activeUser) || strings.HasSuffix(parent, "/home/"+activeUser) {
+						return spec, true
+					}
+				}
+			}
 		}
-		if isWinDrive && strings.Contains(lowParent, "/users/") {
-			return spec, true
-		}
-		if v2ParityHomeRootRE.MatchString(parent + "/") {
-			return spec, true
+		inActiveHome := ah != "" && ((caseFold && strings.HasPrefix(lowParent, lowAH+"/")) || (!caseFold && strings.HasPrefix(parent, ah+"/")))
+		if !inActiveHome {
+			if isWinDrive {
+				if v2ParityWinTopHomeRootRE.MatchString(parent + "/") {
+					return spec, true
+				}
+			} else if v2ParityHomeAnyRootRE.MatchString(parent + "/") {
+				return spec, true
+			}
 		}
 	}
 	return v2ParityCredentialSpec{}, false

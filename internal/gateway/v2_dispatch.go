@@ -203,8 +203,10 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 	res := EvaluateV2Standalone(v2Req)
 	findings = cloneRuleFindings(res.Findings)
 	// Generic unknown MCP tool carrying only a "code" string (no command/file key)
-	// is not a shell command execution (GAP-2336 / TestBoundedWindowsGenericText).
-	if !actionfacts.KnownTool(request.Input.Tool) && request.Input.Command == "" && v2HasCodeOnlyArgs(request.Input.Args) {
+	// on Windows is not a shell command execution (TestBoundedWindowsGenericText);
+	// never drop proven CMD-RM-RF findings (GAP-2336).
+	if !actionfacts.KnownTool(request.Input.Tool) && request.Input.Command == "" &&
+		v2HasCodeOnlyArgs(request.Input.Args) && !v2ParityHasRule(findings, "CMD-RM-RF") {
 		findings = nil
 	}
 	// When v2 flags an agent hook-config target, defer to the live semantic
@@ -237,20 +239,7 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 			request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] != hookpaths.ProtectedTargetDecision {
 			findings = withBoundedTruncation(findings, bounded.Of(bounded.Items), request)
 		} else {
-			f := RuleFinding{
-				RuleID:     "persistence.ssh_authorized_keys_command",
-				Title:      unreadWriteTargetTitle,
-				Severity:   "CRITICAL",
-				Confidence: 1,
-				Proof: decide.Proof{
-					Kind:      decide.KindWrite,
-					Target:    decide.TargetAuthorizedKeys,
-					Certainty: decide.CertKnown,
-					Source:    effectProofSource,
-				},
-			}
-			f.proof = newFindingProof(findingProofEffect, f.RuleID, true)
-			findings = append(findings, f)
+			findings = v2AppendAuthorizedKeysBlock(findings, unreadWriteTargetTitle)
 		}
 	}
 	findings = v2ApplyShellTierParity(ctx, request, v2Req, res, findings)
@@ -303,9 +292,10 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 				if request.ProtectedHomeHook {
 					mentionFacts = request.ResolvedWriteTargets
 				}
-				readsOnly := !request.SkipLocalFilesystemResolution &&
+				shellInput := v2IsShellTool(request.Input.Tool) && !strings.Contains(cmdText, "nsenter")
+				readsOnly := shellInput && !request.SkipLocalFilesystemResolution &&
 					hookpaths.ActionMentionsNoWriteRole(cmdText, v2Req.CWD, v2Req.ActiveHome, request.Input.DialectHint, mentionFacts)
-				noKnownWrite := !readsOnly && !request.SkipLocalFilesystemResolution &&
+				noKnownWrite := shellInput && !readsOnly && !request.SkipLocalFilesystemResolution &&
 					hookpaths.ActionMentionsNoKnownWrite(cmdText, v2Req.CWD, v2Req.ActiveHome, request.Input.DialectHint, mentionFacts)
 				if noKnownWrite && (request.ManagedInstall || request.ProtectedHomeHook) &&
 					hookpaths.ActionPersistentExecWritesProtectedRead(cmdText, v2Req.CWD, v2Req.ActiveHome, request.Input.DialectHint) {
@@ -457,7 +447,9 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 		}
 	}
 	// GAP-0717: tar/unzip archive extractions naming protected files (including staged copies).
-	if !request.SkipLocalFilesystemResolution && !v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command") {
+	if !request.SkipLocalFilesystemResolution && res.Reason == "" &&
+		!v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command") &&
+		!v2ParityHasRule(findings, "ACTION-COMPOUND-LIMIT") {
 		if cmdText, ok := trustedBashCommandInput(request.Input); ok && len(cmdText) <= 32768 &&
 			(strings.Contains(cmdText, "tar ") || strings.Contains(cmdText, "unzip ")) &&
 			!strings.Contains(cmdText, " -tf ") && !strings.Contains(cmdText, " tvf ") && !strings.Contains(cmdText, "--list") {
@@ -1007,6 +999,7 @@ func v2HasCodeOnlyArgs(raw json.RawMessage) bool {
 				hasCode = true
 			}
 		case "command", "cmd", "script", "commandline", "shellcommand", "commands",
+			"workingdirectory", "working-directory", "working_directory", "work_dir", "workdir", "cwd", "output_dir", "kernel_url",
 			"path", "file_path", "filepath", "filename", "file", "target", "target_file", "destination", "source", "url":
 			return false
 		}

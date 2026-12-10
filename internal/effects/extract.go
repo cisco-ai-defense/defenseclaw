@@ -671,9 +671,8 @@ func (w *walker) walkFuncBody(s *Script, depth int, callCond bool) {
 		w.curDialect, w.narrowed, w.narrowedOther, w.narrowedLink, w.chainedCD = prevDialect, prevNarrowed, prevOther, prevLink, prevChained
 	}()
 	for _, st := range s.Stmts {
-		dead := w.deadStatement(st, s.Dialect)
-		if dead {
-			w.dead++
+		if w.deadStatement(st, s.Dialect) {
+			continue
 		}
 		w.enterStmt(st)
 		for i, c := range st.Cmds {
@@ -691,9 +690,6 @@ func (w *walker) walkFuncBody(s *Script, depth int, callCond bool) {
 			}
 		}
 		w.leaveStmt(st)
-		if dead {
-			w.dead--
-		}
 	}
 }
 
@@ -735,6 +731,9 @@ func (w *walker) walkScript(s *Script, depth int) {
 			}
 		}
 		dead := w.deadStatement(st, s.Dialect)
+		if dead && w.funcDepth > 0 {
+			continue
+		}
 		if dead {
 			w.dead++
 		}
@@ -3436,6 +3435,10 @@ func (w *walker) classifyOperands(words []Word, p Program, dialect Dialect) ([]o
 			inlineVal = value.Value
 		} else {
 			fname, inlineVal, hasInline = splitInlineFlagValue(name, dialect)
+			if dialect == DialectPOSIX && hasInline && strings.HasPrefix(inlineVal, "~") {
+				// POSIX shells do not tilde-expand after '=' in a long option (--flag=~/...).
+				inlineVal = "./" + inlineVal
+			}
 			inlineWord = Word{Value: inlineVal, Static: true}
 		}
 		if dynamicInline {

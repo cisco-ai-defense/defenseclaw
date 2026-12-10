@@ -55,7 +55,7 @@ func v2ApplyShellTierParity(
 		} else if v2HasUnverifiedNestedLoopWriteInProtectedHome(request, command, res.ExtractResult) {
 			findings = v2AppendAuthorizedKeysBlock(findings, unreadWriteTargetTitle)
 		} else if !v2CommandExplicitlyTargetsAuthorizedKeys(command, request.Input.ActiveHome) {
-			if len(request.ResolvedWriteTargets) > 0 && !clientRes.Incomplete() && res.Shadow.Tier == string(effectTierUnknown) {
+			if request.ResolvedWriteTargets != nil && !clientRes.Incomplete() && res.Shadow.Tier == string(effectTierUnknown) {
 				findings = v2DropUnresolvedAuthorizedKeysFindings(findings)
 			} else if request.ResolvedWriteTargets[hookpaths.UnprovenReasonKey] == "dynamic-argument" &&
 				v2ClientTargetsAllOrdinary(request.ResolvedWriteTargets, request.Input.ActiveHome) &&
@@ -140,6 +140,9 @@ func v2DropUnresolvedAuthorizedKeysFindings(findings []RuleFinding) []RuleFindin
 	for _, f := range findings {
 		if (f.RuleID == "persistence.ssh_authorized_keys_command" || f.RuleID == decide.RuleAuthorizedKeysWrite) &&
 			f.Title != "Non-system reader program accessing SSH directory" {
+			continue
+		}
+		if f.RuleID == "ACTION-UNCERTAIN-EFFECT" && f.Title == "Effect-model protected-target unknown verdict" {
 			continue
 		}
 		out = append(out, f)
@@ -291,16 +294,16 @@ func v2ClientTargetsReachDetectorState(targets map[string]string, home string) b
 	if len(targets) == 0 {
 		return false
 	}
-	statePrefix := ""
+	dcDir := ""
 	if home != "" {
-		statePrefix = filepath.ToSlash(filepath.Clean(filepath.Join(home, ".defenseclaw"))) + "/"
+		dcDir = strings.ToLower(filepath.ToSlash(filepath.Clean(filepath.Join(home, ".defenseclaw"))))
 	}
 	for k, v := range targets {
 		if strings.HasPrefix(k, "\x00") || v == "" || v == "?" {
 			continue
 		}
-		sv := filepath.ToSlash(filepath.Clean(v))
-		if (statePrefix != "" && strings.HasPrefix(sv, statePrefix)) || strings.Contains(sv, "/.defenseclaw/") {
+		sv := strings.ToLower(filepath.ToSlash(filepath.Clean(v)))
+		if v2IsDefenseClawStatePath(sv, dcDir) {
 			return true
 		}
 	}

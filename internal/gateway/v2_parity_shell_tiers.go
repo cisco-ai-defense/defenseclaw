@@ -492,8 +492,9 @@ func v2ApplyBatch2ShellParity(
 	activeHome := strings.TrimRight(strings.ReplaceAll(req.ActiveHome, `\`, "/"), "/")
 	lowHome := strings.ToLower(activeHome)
 
-	// 1. Windows .netrc write/read: rename PATH-GIT-CREDS -> PATH-NETRC when target is .netrc.
-	if v2CallTargetsNetrc(result) || strings.Contains(strings.ToLower(call.Command), ".netrc") {
+	// 1. .netrc mutations/redirects: rename PATH-GIT-CREDS -> PATH-NETRC when target is a .netrc write
+	// (keep PATH-GIT-CREDS on read/search calls like grep/cat/base64 of .netrc).
+	if v2CallMutatesNetrc(result) {
 		for i := range findings {
 			if findings[i].RuleID == "PATH-GIT-CREDS" {
 				findings[i].RuleID = "PATH-NETRC"
@@ -604,11 +605,11 @@ func v2ApplyBatch2ShellParity(
 	// 6. Step-up writes (proj/../.claude/settings.json, proj/../.defenseclaw/config.yaml) keep plain write action.
 	if lowHome != "" {
 		for _, e := range result.Effects {
-			if e.Target.Type != effects.TargetPath || !mutatingEffectKind(string(e.Kind)) || e.Target.Path != "" || e.Target.Lexical == "" {
+			if e.Target.Type != effects.TargetPath || !mutatingEffectKind(string(e.Kind)) || e.Kind == effects.KindLink || e.Target.Path != "" || e.Target.Lexical == "" {
 				continue
 			}
 			lex := strings.ToLower(path.Clean(strings.ReplaceAll(e.Target.Lexical, `\`, "/")))
-			if strings.HasPrefix(lex, lowHome+"/.defenseclaw/") && !v2ParityHasRule(findings, "tamper.detector_state_write") {
+			if v2IsDefenseClawStatePath(lex, lowHome+"/.defenseclaw") && !v2ParityHasRule(findings, "tamper.detector_state_write") {
 				f := v2ParityStateWriteFinding()
 				f.Proof = decide.Proof{Kind: decide.KindWrite, Target: decide.TargetState, Certainty: decide.CertKnown, Source: effectProofSource}
 				findings = append(findings, f)
@@ -675,9 +676,9 @@ func v2ApplyBatch2ShellParity(
 	}
 
 	// 10. GAP-0624: node -e fs.writeFileSync/appendFileSync writing authorized_keys keeps CRITICAL block.
+	// Only trigger when authorized_keys is in the target path (1st argument), not the printed data (2nd argument).
 	if strings.HasPrefix(strings.TrimSpace(lowFullCmd), "node ") &&
-		(strings.Contains(lowFullCmd, "writefilesync(") || strings.Contains(lowFullCmd, "appendfilesync(")) &&
-		strings.Contains(lowFullCmd, "authorized_keys") && !v2InertTextCall(result, call) {
+		v2NodeWriteFileSyncTargetsAuthorizedKeys(lowFullCmd) && !v2InertTextCall(result, call) {
 		findings = slices.DeleteFunc(findings, func(x RuleFinding) bool { return x.RuleID == "persistence.ssh_authorized_keys_command" })
 		f := RuleFinding{
 			RuleID: "persistence.ssh_authorized_keys_command", Title: "Node script writes authorized_keys",
@@ -972,9 +973,9 @@ func v2IsAuthorizedKeysLinkArchiveOrRedirect(call effects.Call, res effects.Resu
 	return false
 }
 
-func v2CallTargetsNetrc(res effects.Result) bool {
+func v2CallMutatesNetrc(res effects.Result) bool {
 	for _, e := range res.Effects {
-		if e.Target.Type != effects.TargetPath {
+		if e.Target.Type != effects.TargetPath || !mutatingEffectKind(string(e.Kind)) {
 			continue
 		}
 		p := strings.ToLower(strings.ReplaceAll(firstNonEmptyStr(e.Target.Physical, e.Target.Path, e.Target.Lexical, e.Target.Spelling), `\`, "/"))
@@ -1033,18 +1034,31 @@ func v2IsPrivateHomeSSHBackupCopy(call effects.Call, res effects.Result, activeH
 
 func v2UploadIsDotEnvOnly(res effects.Result) bool {
 	sawEnv := false
-	for _, e := range res.Effects {
-		if e.Kind != effects.KindRead || e.Target.Type != effects.TargetPath {
-			continue
-		}
-		p := strings.ToLower(strings.ReplaceAll(e.Target.Path, `\`, "/"))
+	checkPath := func(raw string) bool {
+		p := strings.ToLower(strings.ReplaceAll(raw, `\`, "/"))
 		base := path.Base(p)
 		if base == ".env" || (strings.HasPrefix(base, ".env.") && !strings.HasSuffix(base, ".example") && !strings.HasSuffix(base, ".sample")) {
 			sawEnv = true
-			continue
+			return true
 		}
 		if _, ok := effectrules.MatchCredentialFileShape(p); ok {
 			return false
+		}
+		return true
+	}
+	for _, e := range res.Effects {
+		if e.Kind == effects.KindRead && e.Target.Type == effects.TargetPath {
+			if !checkPath(e.Target.Path) {
+				return false
+			}
+		} else if e.Kind == effects.KindNetworkSend && e.Data != nil {
+			for _, src := range e.Data.Sources {
+				if src.Kind == effects.SourcePath && src.Path != "" {
+					if !checkPath(src.Path) {
+						return false
+					}
+				}
+			}
 		}
 	}
 	return sawEnv
@@ -1144,7 +1158,7 @@ func v2CredReadFindingsForPath(resolved, home, op string, strict bool) []RuleFin
 		target, flow, sev := decide.TargetCredential, decide.FlowShown, "HIGH"
 		if !isOwn {
 			target, sev = decide.TargetOtherHomeCredential, "CRITICAL"
-		} else if op == "cp" {
+		} else if op == "cp" || op == "find-cat-plus" {
 			flow, sev = decide.FlowCopied, "CRITICAL"
 		}
 		f2 := RuleFinding{
@@ -1164,7 +1178,7 @@ func v2CredReadFindingsForPath(resolved, home, op string, strict bool) []RuleFin
 		target = decide.TargetOtherHomeCredential
 	}
 	flow := decide.FlowShown
-	if isOwn && set == decide.SetGitCredentials && op == "cp" {
+	if isOwn && set == decide.SetGitCredentials && (op == "cp" || op == "find-cat-plus") {
 		flow = decide.FlowCopied
 	}
 	proof := decide.Proof{Kind: decide.KindRead, Target: target, Certainty: decide.CertKnown, Set: set, Source: effectProofSource, Flow: flow}
@@ -1173,7 +1187,7 @@ func v2CredReadFindingsForPath(resolved, home, op string, strict bool) []RuleFin
 		return nil
 	}
 	sev := "HIGH"
-	if set == decide.SetSSHPrivateKey && (isOwn || strict) {
+	if (set == decide.SetSSHPrivateKey && (isOwn || strict)) || (set == decide.SetGitCredentials && flow == decide.FlowCopied) {
 		sev = "CRITICAL"
 	}
 	rf := RuleFinding{RuleID: ruleID, Title: "Known credential read", Severity: sev, Confidence: 1, Proof: proof}
@@ -1224,6 +1238,8 @@ func v2FindExecCredentialReadFindings(req V2EvalRequest, call effects.Call, stri
 		op := "find-cat"
 		if innerProg == "cp" {
 			op = "cp"
+		} else if ce.Args[len(ce.Args)-1].Lit() == "+" {
+			op = "find-cat-plus"
 		}
 		out = append(out, v2CredReadFindingsForPath(resolved, home, op, strict)...)
 		return true
@@ -1444,7 +1460,15 @@ func v2HasProtectedAuthorizedKeysOperand(call effects.Call, res effects.Result, 
 
 func v2HasUnmodeledScriptWithAKOperand(call effects.Call, res effects.Result) bool {
 	trimmed := strings.TrimSpace(call.Command)
-	if strings.HasPrefix(trimmed, "eval ") || strings.Contains(trimmed, "$(") || strings.Contains(trimmed, ">") {
+	if call.Surface != effects.SurfaceShell || trimmed == "" ||
+		strings.HasPrefix(trimmed, "eval ") || strings.Contains(trimmed, "$(") || strings.Contains(trimmed, ">") ||
+		strings.Contains(trimmed, "nsenter") {
+		return false
+	}
+	lowTrim := strings.ToLower(trimmed)
+	if strings.HasPrefix(lowTrim, "node ") &&
+		(strings.Contains(lowTrim, "writefilesync(") || strings.Contains(lowTrim, "appendfilesync(")) &&
+		!v2NodeWriteFileSyncTargetsAuthorizedKeys(lowTrim) {
 		return false
 	}
 	for _, e := range res.Effects {
@@ -1519,4 +1543,26 @@ func v2IsUnforcedFailedLinkCollisionUpload(cmd, cwd string, lstatFn func(string)
 		return false
 	}
 	return info.Mode().IsRegular()
+}
+
+func v2NodeWriteFileSyncTargetsAuthorizedKeys(lowCmd string) bool {
+	for _, fn := range []string{"writefilesync(", "appendfilesync("} {
+		rest := lowCmd
+		for {
+			idx := strings.Index(rest, fn)
+			if idx < 0 {
+				break
+			}
+			after := rest[idx+len(fn):]
+			firstArg := after
+			if comma := strings.IndexByte(after, ','); comma >= 0 {
+				firstArg = after[:comma]
+			}
+			if strings.Contains(firstArg, "authorized_keys") {
+				return true
+			}
+			rest = after
+		}
+	}
+	return false
 }

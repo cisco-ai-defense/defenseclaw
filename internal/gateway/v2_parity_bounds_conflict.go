@@ -254,10 +254,18 @@ func v2DispatchWithParity(
 		findings = appendOverLimitElidedContentFinding(findings, gen, request, facts)
 	}()
 
-	// Over-limit whitespace/comment-padded command twin (GAP-0934): judge as the unpadded command.
+	// Over-limit whitespace/comment-padded command twin (GAP-0934): judge as the unpadded command,
+	// preserving the outer input's bounded byte/PowerShell truncation floor (GAP-0611).
 	if twin, ok := overLimitCommandBoundedTwinRequest(request, facts); ok {
 		twin.record, twin.recordTelemetry = request.record, request.recordTelemetry
-		return dispatchTrustedAction(parent, twin)
+		twinFindings := dispatchTrustedAction(parent, twin)
+		if psCaps := v2PowerShellLimitCaps(request, facts); psCaps.Any() {
+			twinFindings = withBoundedTruncation(twinFindings, psCaps, request)
+		}
+		if posixCaps := posixParseTruncation(request, facts); posixCaps.Any() {
+			twinFindings = withBoundedTruncation(twinFindings, posixCaps, request)
+		}
+		return twinFindings
 	}
 	// Over-limit whitespace-padded write twin (GAP-0687): judge as the unpadded write.
 	if twin, ok := overLimitWriteBoundedTwinRequest(request, facts); ok {

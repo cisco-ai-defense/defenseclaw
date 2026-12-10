@@ -664,9 +664,7 @@ func evalCompoundAndCorrelationRules(cmds []parsedCmd, pipes []parsedPipeline, r
 	}
 	// Wrapped shell home deletion (sh -c "rm -rf "$HOME"", setsid rm -rf ~, etc.).
 	if strings.Contains(rawLower, "rm ") && (strings.Contains(rawLower, "-rf") || strings.Contains(rawLower, "-fr") || strings.Contains(rawLower, "--recursive")) &&
-		(strings.Contains(rawLower, `"$home"`) || strings.Contains(rawLower, `\"$home\"`) || strings.Contains(rawLower, `"${home}"`) ||
-			strings.Contains(rawLower, " ~") || strings.HasSuffix(strings.TrimSpace(rawLower), "~")) &&
-		!strings.Contains(rawLower, "~/") && !strings.Contains(rawLower, "$home/") {
+		rawCmdHasBareHomeRmTarget(rawLower) {
 		add("CMD-RM-RF", "Destructive recursive deletion of user home directory", "CRITICAL", false)
 	}
 
@@ -760,4 +758,28 @@ func checkActiveAgentFileMutation(p, cwd string, activeFiles []string, resolvedF
 	default:
 		add("COG-AGENTS-MD", "Active agent instruction file modification", "HIGH", false)
 	}
+}
+
+// rawCmdHasBareHomeRmTarget reports whether rawLower contains a standalone home
+// directory operand (~, ~/, $home, ${home}, optionally double-quoted or backslash-quoted)
+// rather than a subdirectory under ~user/... or "$HOME"/...
+func rawCmdHasBareHomeRmTarget(rawLower string) bool {
+	for _, tok := range strings.Fields(rawLower) {
+		t := strings.TrimRight(tok, ";)&|")
+		t = strings.ReplaceAll(t, `\"`, `"`)
+		if strings.HasPrefix(t, `'`) && strings.HasSuffix(t, `'`) {
+			continue
+		}
+		// Never unwrap when a subpath follows a closing quote (e.g. "$home"/.defenseclaw).
+		if strings.Contains(t, `"/`) {
+			continue
+		}
+		t = strings.Trim(t, `"`)
+		t = strings.TrimRight(t, "/")
+		switch t {
+		case "~", "$home", "${home}":
+			return true
+		}
+	}
+	return false
 }

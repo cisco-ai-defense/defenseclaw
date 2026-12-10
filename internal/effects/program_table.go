@@ -738,7 +738,7 @@ func buildPOSIXTable() {
 	// only the flags its own GNU program accepts, so a flag of the sibling is
 	// unaccounted (rel-1-0-10 GAP-0219). install -d (make directories), -s and
 	// --strip-program (run a stripper) stay unaccounted.
-	add(Program{Names: []string{"cp"}, Pos: PosSourcesDest, Recursive: []string{"-r", "-R", "-a", "--recursive", "--archive"},
+	add(Program{Names: []string{"cp", "gcp"}, Pos: PosSourcesDest, Recursive: []string{"-r", "-R", "-a", "--recursive", "--archive"},
 		LinkFlags: []string{"-l", "-s", "--link", "--symbolic-link"},
 		Flags: fl(map[string]Flag{"-t": {Value: true, Role: RoleWrite}, "--target-directory": {Value: true, Role: RoleWrite}, "-S": {Value: true, Role: RoleIgnore},
 			"--preserve": {Optional: true}, "--update": {Optional: true}},
