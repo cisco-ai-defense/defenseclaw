@@ -638,6 +638,9 @@ func v2ParityIsDefenseClawStatePath(p, activeHome string) bool {
 			return true
 		}
 	}
+	if windowsShapedPath(s) && (strings.HasSuffix(s, "/.defenseclaw") || strings.Contains(s, "/.defenseclaw/")) {
+		return true
+	}
 	return false
 }
 
