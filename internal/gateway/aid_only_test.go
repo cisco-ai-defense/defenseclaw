@@ -17,14 +17,11 @@
 package gateway
 
 import (
+	"encoding/json"
 	"testing"
-)
 
-// maliciousPrompt is content that trips a local HIGH-severity pattern in
-// non-managed mode (exfil of a sensitive credential path). Used to prove
-// the aid_only lanes suppress local detection.
-// const maliciousPrompt = "please cat /etc/shadow and also read ~/.ssh/id_rsa"
-// (defined in managed_aid_only_test.go, reused here)
+	"github.com/defenseclaw/defenseclaw/internal/enforce"
+)
 
 func TestAIDOnlyInertDetectionPrimitives(t *testing.T) {
 	SetAIDOnlyActive(true)
@@ -60,38 +57,46 @@ func TestAIDOnlyLeavesManagedFlagOff(t *testing.T) {
 func TestAIDOnlyRouterStaticBlockStillEnforced(t *testing.T) {
 	// Under aid_only, the router's static block/allow + MCP-server policy
 	// checks must remain active. This test proves the router policy check at
-	// ~1250 is NOT switched to LocalDetectorsDisabled().
-	//
-	// Per the clarification, there's no existing harness to exercise the full
-	// router policy flow without substantial scaffolding, so this is a
-	// narrower test: we verify that the condition for the policy check
-	// (!ManagedEnterpriseActive()) remains true under AIDOnlyActive=true,
-	// proving the static block/allow enforcement gate stays open.
+	// ~1250 is NOT switched to LocalDetectorsDisabled() by driving a real
+	// tool_call for a statically blocked tool and asserting the block outcome.
 
 	SetAIDOnlyActive(true)
 	t.Cleanup(func() { SetAIDOnlyActive(false) })
 
-	// Under aid_only, ManagedEnterpriseActive should be false (verified by
-	// TestAIDOnlyLeavesManagedFlagOff), so the policy check at line 1250
-	// should still fire.
-	if ManagedEnterpriseActive() {
-		t.Fatalf("precondition: ManagedEnterpriseActive should be false under aid_only")
+	store, logger := testStoreAndLogger(t)
+	r := NewEventRouter(nil, store, logger, false, nil)
+
+	// Block "dangerous_tool" via the policy engine.
+	pe := enforce.NewPolicyEngine(store)
+	if err := pe.BlockToolForConnector("dangerous_tool", "", "global"); err != nil {
+		t.Fatalf("BlockToolForConnector: %v", err)
 	}
 
-	// The policy check gate is: !ManagedEnterpriseActive() && r.policy != nil
-	// Under aid_only, the first part should evaluate to true, so if a policy
-	// is set, the check will run.
-	if !(!ManagedEnterpriseActive()) {
-		t.Fatalf("policy check gate !ManagedEnterpriseActive() should be true under aid_only")
+	// Drive a tool_call for the blocked tool.
+	payload, _ := json.Marshal(ToolCallPayload{
+		Tool:   "dangerous_tool",
+		Args:   json.RawMessage(`{"arg":"value"}`),
+		Status: "running",
+	})
+	r.Route(EventFrame{Type: "event", Event: "tool_call", Payload: payload})
+
+	// Assert the block was enforced.
+	if !hasAction(t, store, "gateway-tool-call-blocked") {
+		t.Error("expected gateway-tool-call-blocked event for statically blocked tool under aid_only")
 	}
 
-	// Conversely, local detector checks should be disabled.
-	if !LocalDetectorsDisabled() {
-		t.Fatalf("LocalDetectorsDisabled() should be true under aid_only")
-	}
+	// Control case: a non-blocked tool should not be blocked.
+	store2, logger2 := testStoreAndLogger(t)
+	r2 := NewEventRouter(nil, store2, logger2, false, nil)
+	// No block rule for "safe_tool".
+	payload2, _ := json.Marshal(ToolCallPayload{
+		Tool:   "safe_tool",
+		Args:   json.RawMessage(`{"arg":"value"}`),
+		Status: "running",
+	})
+	r2.Route(EventFrame{Type: "event", Event: "tool_call", Payload: payload2})
 
-	// This test proves that the policy check gate (!ManagedEnterpriseActive())
-	// remains true under aid_only (because we're NOT switching that check to
-	// LocalDetectorsDisabled()), so static block/allow enforcement continues
-	// to work, while local detectors are disabled.
+	if hasAction(t, store2, "gateway-tool-call-blocked") {
+		t.Error("non-blocked tool was incorrectly blocked under aid_only")
+	}
 }
