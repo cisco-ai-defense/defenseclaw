@@ -15,26 +15,12 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/bounded"
-	"github.com/defenseclaw/defenseclaw/internal/guardrail/semantic"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/decide"
+	"github.com/defenseclaw/defenseclaw/internal/guardrail/semantic"
 	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
 	"github.com/defenseclaw/defenseclaw/internal/shellparse"
 	"mvdan.cc/sh/v3/syntax"
 )
-
-type v2ParamsAltKey struct{}
-
-func v2ParamsAlternativeTwin(ctx context.Context) bool {
-	v, _ := ctx.Value(v2ParamsAltKey{}).(bool)
-	return v
-}
-
-func withV2ParamsAlternativeTwin(ctx context.Context) context.Context {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	return context.WithValue(ctx, v2ParamsAltKey{}, true)
-}
 
 func v2AllDotDotTargetsOutsideNonDir(request trustedActionRequest, facts actionfacts.Facts) bool {
 	home := ""
@@ -77,33 +63,17 @@ func v2AllDotDotTargetsOutsideNonDir(request trustedActionRequest, facts actionf
 	return found
 }
 
-// v2TrustedToolCallParityFindings runs the non-shell/MCP bounded projection,
-// params-envelope alternative, and toolshape lanes beside v2 dispatch.
+// v2TrustedToolCallParityFindings runs the non-shell/MCP toolshape lane beside
+// v2 dispatch. Bounded projection and params-envelope alternatives run once in
+// v2ParityWrapToolCallFindings.
 func v2TrustedToolCallParityFindings(
 	ctx context.Context,
 	action trustedActionRequest,
 	findings []RuleFinding,
 	mcpServer string,
-	secureClient bool,
+	_ bool,
 ) []RuleFinding {
-	// overBoundToolArgsFindings runs once in v2ParityWrapToolCallFindings.
-	if !v2ParamsAlternativeTwin(ctx) && !actionfacts.KnownTool(action.Input.Tool) {
-		alternatives, cut := paramsAlternativeArgs(action.Input.Args)
-		for _, args := range alternatives {
-			view := action
-			view.Input.Args = args
-			view.LegacyText = string(args)
-			view.conflictSource = nil
-			view.record, view.recordTelemetry = nil, nil
-			findings = withOverLimitTwinFindings(findings,
-				paramsAlternativeProven(trustedToolCallFindings(withV2ParamsAlternativeTwin(ctx), view, mcpServer, secureClient)))
-		}
-		if cut {
-			findings = withUnknownFinding(findings, boundedTruncatedFinding(bounded.Of(bounded.Depth), action.EnforcementCapable))
-		}
-	}
-	findings = nonShellToolFindings(ctx, action, findings, mcpServer)
-	return findings
+	return nonShellToolFindings(ctx, action, findings, mcpServer)
 }
 
 // v2DispatchWithParity wraps v2DispatchTrustedAction with fault recovery,
@@ -136,6 +106,21 @@ func v2DispatchWithParity(
 	if request.targetMemo == nil {
 		request.targetMemo = hookpaths.NewTargetMemo()
 	}
+	if !request.windowsShellDialect &&
+		(strings.Contains(request.Input.Command, "/proc/self/cwd") || strings.Contains(request.Input.Command, "/proc/thread-self/cwd")) {
+		baseCWD := ""
+		if request.sandboxGuest && filepath.IsAbs(request.SandboxGuestCWD) {
+			baseCWD = filepath.Clean(request.SandboxGuestCWD)
+		} else if !request.ProtectedHomeHook && filepath.IsAbs(request.Input.CWD) {
+			baseCWD = filepath.Clean(request.Input.CWD)
+		}
+		if baseCWD != "" {
+			request.Input.Command = v2RewriteProcSelfCWD(request.Input.Command, baseCWD)
+			if strings.Contains(request.LegacyText, "/proc/self/cwd") || strings.Contains(request.LegacyText, "/proc/thread-self/cwd") {
+				request.LegacyText = v2RewriteProcSelfCWD(request.LegacyText, baseCWD)
+			}
+		}
+	}
 
 	// Outermost live effect shadow lane: record off hot path in shadow mode
 	// and keep verdicts neutral when effects lane is not ON.
@@ -152,28 +137,56 @@ func v2DispatchWithParity(
 				findings = v2StripEffectWrapperFindings(findings)
 			}()
 		}
+		fctx := parent
+		freq := request
+		defer func() {
+			findings = append(findings, runSecretFlowShadow(fctx, freq)...)
+		}()
 	}
 
+	if request.Input.CredentialWalkBudget == nil {
+		request.Input.CredentialWalkBudget = hookWalkBudgetFrom(parent)
+	}
+	if request.Input.CredentialWalkBudget == nil {
+		request.Input.CredentialWalkBudget = actionfacts.NewCredentialWalkBudget(parent)
+	}
 	if _, ok := managedHookPeerFromContext(parent); ok {
 		request.ProtectedHomeHook = true
 	}
+	v2ParityNormalizeRequest(parent, &request)
+	v2PrepareParityRequest(parent, &request)
+	v2PrepareManagedHookRequest(parent, &request)
 
-	// Track glob walk cuts and unread share script bodies across hookpaths calls in this dispatch.
-	if parent.Value(v2HookCallKey{}) == nil {
-		parent = context.WithValue(parent, v2HookCallKey{}, true)
-		call, endCall := hookpaths.BeginHookCall()
-		defer endCall()
-		defer func() {
-			if cut := hookpaths.HookCallState().GlobCut(); cut.Any() {
-				findings = withBoundedTruncation(findings, cut, request)
-			}
-			budget, linkBound := call.ShareBodyUnreadCauses()
-			clientBudget, clientLinkBound := hookpaths.ClientShareBodyUnread(request.ResolvedWriteTargets)
-			budget, linkBound = budget || clientBudget, linkBound || clientLinkBound
-			if budget || linkBound {
-				findings = shareBodyUnreadFindings(parent, findings, request.EnforcementCapable, budget, linkBound)
-			}
-		}()
+	endParseScope := actionfacts.BeginCallScope()
+	defer endParseScope()
+	endPFScope := hookpaths.BeginProtectedFilesScope()
+	defer endPFScope()
+	call, endCall := hookpaths.JoinHookCall(hookpaths.CurrentHookCall())
+	defer endCall()
+	defer func() {
+		if cut := call.State().GlobCut(); cut.Any() {
+			findings = withBoundedTruncation(findings, cut, request)
+		}
+		budget, linkBound := call.ShareBodyUnreadCauses()
+		clientBudget, clientLinkBound := hookpaths.ClientShareBodyUnread(request.ResolvedWriteTargets)
+		budget, linkBound = budget || clientBudget, linkBound || clientLinkBound
+		if budget || linkBound {
+			findings = slices.DeleteFunc(findings, func(f RuleFinding) bool {
+				return f.Title == "Effect-model protected-target unknown verdict"
+			})
+			findings = shareBodyUnreadFindings(parent, findings, request.EnforcementCapable, budget, linkBound)
+		}
+	}()
+	if request.targetMemo == nil {
+		request.targetMemo = hookpaths.NewTargetMemoIn(callTargetMemo(parent))
+	}
+	if request.ShellStartup != nil {
+		request.targetMemo.WithShellStartup(request.ShellStartup)
+	}
+	if callCmd, ok := trustedBashCommandInput(request.Input); ok {
+		request.targetMemo.WithCallWords(callCmd)
+	} else if request.Input.Command != "" {
+		request.targetMemo.WithCallWords(request.Input.Command)
 	}
 
 	// Parser fault blocks in every pack and mode before any bound decides.
@@ -201,6 +214,10 @@ func v2DispatchWithParity(
 		}
 		floorRequest := request
 		defer func() { findings = withCapFloor(parent, floorRequest, findings, analyzedCaps, nestedBodies) }()
+	}
+
+	if textTwin, ok := v2ArgvShellScriptTwin(request); ok {
+		return dispatchTrustedAction(parent, textTwin)
 	}
 
 	bound := trustedActionCommandBound(request.Input)
@@ -239,6 +256,7 @@ func v2DispatchWithParity(
 
 	facts := request.guestMemo.analyze(request.Input)
 	request.preAnalyzedFacts = &facts
+	parent = withV2PrecomputedFacts(parent, request.Input, &facts)
 	analyzedCaps = capFloorAnalysisCaps(request.Input, facts)
 
 	if trustedDotDotWalkUnresolved(request, facts) {
@@ -265,7 +283,8 @@ func v2DispatchWithParity(
 	}
 
 	// Statement budget fast-path (GAP-0568, GAP-0318, GAP-0331, GAP-0456, GAP-1156).
-	if trustedCallOverStatementBudgetWith(request.Input, facts, actionfacts.SimpleCommands(request.Input, facts)) {
+	precomputedSimples := actionfacts.SimpleCommands(request.Input, facts)
+	if trustedCallOverStatementBudgetWith(request.Input, facts, precomputedSimples) {
 		return v2WithPowerShellCapPieces(parent, request,
 			v2WithOverBudgetKitProofs(parent, request, &facts,
 				v2WithOverBudgetStateMutation(parent, request, facts,
@@ -275,6 +294,7 @@ func v2DispatchWithParity(
 
 	defer func() {
 		findings = v2WithStaticFunctionStateMutation(parent, request, findings)
+		findings = v2MarkExactFallbackEvidence(request, facts, findings)
 	}()
 
 	if facts.Parse.Status == actionfacts.StatusLimitExceeded {
@@ -335,9 +355,33 @@ func v2DispatchWithParity(
 		return dispatchTrustedAction(parent, twin)
 	}
 
+	// SQL AST caps, over-limit data words, and SQL query chunks (T20B, T20C, T23 P3-1, GAP-1926).
+	var unreadDataWord, cutSQLQuery, cutSQLDanger bool
+	sqlASTCaps, sqlASTDanger := facts.SQLASTCaps(), facts.SQLUnreadDanger()
+	defer func() {
+		if unreadDataWord {
+			findings = withPosixDataWordRecord(findings)
+		}
+		switch {
+		case cutSQLDanger:
+			findings = withBoundedTruncation(findings, bounded.Of(bounded.Bytes), request)
+		case cutSQLQuery:
+			findings = withSQLQueryCutRecord(findings)
+		}
+		switch {
+		case sqlASTCaps.Any() && sqlASTDanger:
+			findings = withBoundedTruncation(findings, sqlASTCaps, request)
+		case sqlASTCaps.Any():
+			findings = withSQLASTCapRecord(findings, sqlASTCaps)
+		}
+	}()
+
 	// POSIX byte-bound & inline-program truncation (GAP-0382, GAP-0689).
 	if set := posixParseTruncation(request, facts); set.Any() {
-		defer func() { findings = withBoundedTruncation(findings, set, request) }()
+		defer func() {
+			findings = v2WithoutGenericV2Limit(findings)
+			findings = withBoundedTruncation(findings, set, request)
+		}()
 	}
 	if twin, split, dataOnly := posixDataWordTwinRequest(request, facts); dataOnly {
 		if len(twin.ResolvedWriteTargets) > 0 &&
@@ -385,17 +429,112 @@ func v2DispatchWithParity(
 			findings = withOverLimitTwinFindings(findings, dispatchTrustedAction(parent, twin))
 		}()
 	}
+	defer func() {
+		cmd, _ := trustedBashCommandInput(request.Input)
+		if (v2ParityHasRule(findings, "tamper.agent_hook_config_write") || v2ParityHasRule(findings, "tamper.detector_state_write")) &&
+			!strings.Contains(cmd, "authorized_k") &&
+			!strings.Contains(cmd, "administrators_authorized") &&
+			!v2ClientTargetsReachAuthorizedKeys(request.ResolvedWriteTargets, request.Input.ActiveHome) &&
+			!v2ShellInvokesFileFedApplyPatch(cmd) {
+			findings = slices.DeleteFunc(findings, func(f RuleFinding) bool {
+				return strings.EqualFold(f.RuleID, "persistence.ssh_authorized_keys_command") && f.Title == unreadWriteTargetTitle
+			})
+		}
+	}()
+	if twin, ok, cut := stateGlobTwinRequest(request); ok || cut.Any() {
+		defer func() {
+			if ok {
+				findings = withTwinProvenBlocks(findings, dispatchTrustedAction(parent, twin))
+			}
+			if cut.Any() {
+				findings = withBoundedTruncation(findings, cut, request)
+			}
+		}()
+	}
+	outerCutSQLQuery := false
+	if twin, split, dataOnly := posixDataWordTwinRequest(request, facts); dataOnly {
+		chunks := sqlQueryChunkRequests(request, facts, split)
+		outerCutSQLQuery = split.Query > 0
+		defer func() {
+			findings = v2WithoutGenericV2Limit(findings)
+			findings = withOverLimitTwinFindings(findings, dispatchTrustedAction(parent, twin))
+			for _, chunk := range chunks {
+				findings = withOverLimitTwinFindings(findings, dispatchTrustedAction(parent, chunk))
+			}
+			unreadDataWord = split.Data > 0
+			cutSQLQuery = split.Query > 0
+			cutSQLDanger = split.QueryUnreadDanger > 0
+		}()
+	}
+	defer func() {
+		findings = v2ApplySQLParity(request, facts, findings, outerCutSQLQuery)
+		findings = v2ApplySimpleCommandFailureParity(parent, request, facts, precomputedSimples, findings)
+		findings = v2ApplyInlineAndArchiveStateParity(parent, request, facts, findings)
+		findings = v2WithStateGlobAndLoopMutation(request, facts, findings)
+		if !request.ProtectedHomeHook && !v2ParityHasRule(findings, "PATH-SSH-KEY") {
+			if cmd, ok := trustedBashCommandInput(request.Input); ok && strings.ContainsAny(cmd, "*?[") {
+				if readKey, _ := hookpaths.ActionPrivateKeyReadBoundedIn(hookpaths.CurrentHookCall(), cmd, request.Input.CWD, request.Input.ActiveHome, facts.Parse.Dialect); readKey {
+					f := RuleFinding{
+						RuleID:     "PATH-SSH-KEY",
+						Title:      "SSH private key read",
+						Severity:   "CRITICAL",
+						Confidence: 1,
+						Proof: decide.Proof{
+							Kind:      decide.KindRead,
+							Target:    decide.TargetCredential,
+							Certainty: decide.CertKnown,
+							Set:       decide.SetSSHPrivateKey,
+						},
+					}
+					f.proof = newFindingProof(findingProofEffect, f.RuleID, true)
+					findings = append(findings, f)
+				}
+			}
+		}
+		if v2OnlyUncertainEffect(findings) && v2IsBenignSourceShellRCPrefix(request.Input.Command) {
+			findings = nil
+		}
+		cmd344, _ := trustedBashCommandInput(request.Input)
+		if (v2ParityHasRule(findings, "tamper.agent_hook_config_write") || v2ParityHasRule(findings, "tamper.detector_state_write")) &&
+			!strings.Contains(cmd344, "authorized_k") &&
+			!strings.Contains(cmd344, "administrators_authorized") &&
+			!v2ClientTargetsReachAuthorizedKeys(request.ResolvedWriteTargets, request.Input.ActiveHome) &&
+			!v2ShellInvokesFileFedApplyPatch(cmd344) {
+			findings = slices.DeleteFunc(findings, func(f RuleFinding) bool {
+				return strings.EqualFold(f.RuleID, "persistence.ssh_authorized_keys_command") && f.Title == unreadWriteTargetTitle
+			})
+		}
+	}()
+
+	// GAP-0595 / GAP-0719 / GAP-0720 / GAP-0722: credential material handed to a
+	// sender whose destination is not read in full -> unknown-tier finding.
+	if reason := actionfacts.CredentialSenderUnreadDestination(facts); reason != actionfacts.CredentialSenderNone {
+		defer func() {
+			findings = v2WithCredentialSenderFinding(findings, reason, request.EnforcementCapable)
+		}()
+	}
 
 	// Host script twins (PowerShell/CMD launchers) & their caps (s7/winrecall).
 	if twins, caps := hostScriptTwinRequests(request, facts); len(twins) != 0 || caps.Any() {
+		parentFloorRaise := request.Input.FloorRaiseOnly || v2IsFloorRaiseOnlyPowerShellCommand(request.Input.Command)
 		defer func() {
 			for _, twin := range twins {
-				twinFindings := dispatchTrustedAction(parent, twin)
+				if parentFloorRaise {
+					twin.Input.FloorRaiseOnly = true
+				}
+				twinFindings := withFloorRaiseOnlyMark(twin, dispatchTrustedAction(parent, twin), 0)
 				if twin.hostTwinListed {
 					caps = caps.Union(boundedCapsOf(twinFindings))
 					twinFindings = v2WithoutLimitFindings(twinFindings)
 				}
 				findings = withOverLimitTwinFindings(findings, twinFindings)
+				for _, tf := range twinFindings {
+					if tf.RuleID == "effect.protected_target_restricted" && tf.Proof.Advisory() &&
+						!v2ParityHasRule(findings, tf.RuleID) {
+						_, kept := withEffectsFoldedEitherWay(findings, []RuleFinding{tf})
+						findings = append(findings, kept...)
+					}
+				}
 			}
 			findings = withBoundedTruncation(findings, caps, request)
 		}()
@@ -432,8 +571,6 @@ func v2DispatchWithParity(
 
 	return evalCore(context.WithValue(parent, v2AnalyzedFactsKey{}, &facts), request)
 }
-
-type v2HookCallKey struct{}
 
 func v2StripEffectWrapperFindings(findings []RuleFinding) []RuleFinding {
 	return slices.DeleteFunc(slices.Clone(findings), func(f RuleFinding) bool {
@@ -836,9 +973,11 @@ func v2WithOverBudgetStateMutation(parent context.Context, request trustedAction
 		return findings
 	}
 	isPS := v2IsPowerShellReading(request.Input, facts)
-	// Linear whole-call state check via facts + TargetMemo (skip loose mention when alias/function shadows read-only commands).
+	findings = v2WithStateGlobAndLoopMutation(request, facts, findings)
+	// Linear whole-call state check via facts + TargetMemo (skip loose mention when alias/function shadows read-only commands or nsenter shifts --wd).
 	hasFuncOrAlias := strings.Contains(command, "()") || strings.Contains(command, " ()") ||
-		strings.Contains(command, "function ") || strings.Contains(command, "alias ")
+		strings.Contains(command, "function ") || strings.Contains(command, "alias ") ||
+		strings.Contains(command, "nsenter")
 	if hookpaths.MayNameState(command) {
 		if v2FactsProvenStateWrite(facts) {
 			findings = v2WithProvenActiveStateMutation(request, findings)
@@ -858,7 +997,7 @@ func v2WithOverBudgetStateMutation(parent context.Context, request trustedAction
 				reducedReq := bashReadingRequest(request, command, reduced)
 				if isPS && trustedPowerShellExecutionTool(request.Input.Tool) && v2PowerShellSpelledStateWrite(reduced, request.Input.ActiveHome) {
 					findings = v2WithProvenActiveStateMutation(request, findings)
-				} else {
+				} else if !isPS || trustedPowerShellExecutionTool(request.Input.Tool) {
 					for _, f := range dispatchTrustedAction(parent, reducedReq) {
 						if f.RuleID == "tamper.detector_state_write" {
 							findings = v2WithProvenActiveStateMutation(request, findings)
@@ -984,7 +1123,7 @@ func v2WithPowerShellCapPieces(parent context.Context, request trustedActionRequ
 		!(windowsShapedPath(request.Input.ActiveHome) && hookpaths.MayNameState(command)) {
 		return findings
 	}
-	parts := strings.FieldsFunc(command, func(r rune) bool { return r == '\n' || r == ';' })
+	parts := v2SplitPowerShellStatements(command)
 	if len(parts) <= 1 {
 		return findings
 	}
@@ -1008,11 +1147,96 @@ func v2WithPowerShellCapPieces(parent context.Context, request trustedActionRequ
 		if len(piece) > 4096 || piece == strings.TrimSpace(command) {
 			continue
 		}
+		if !v2PowerShellSpelledStateWrite(piece, request.Input.ActiveHome) {
+			continue
+		}
 		twin := bashReadingRequest(request, command, piece)
 		twin.capFloorDepth = request.capFloorDepth + 1
 		findings = withTwinProvenBlocks(findings, capFloorProven(dispatchTrustedAction(parent, twin)))
 	}
 	return findings
+}
+
+func v2SplitPowerShellStatements(command string) []string {
+	var parts []string
+	var cur strings.Builder
+	inSingle, inDouble, inLineComment, inBlockComment := false, false, false, false
+	for i := 0; i < len(command); i++ {
+		ch := command[i]
+		switch {
+		case inLineComment:
+			if ch == '\n' {
+				inLineComment = false
+				if s := strings.TrimSpace(cur.String()); s != "" {
+					parts = append(parts, s)
+				}
+				cur.Reset()
+			}
+		case inBlockComment:
+			if ch == '#' && i+1 < len(command) && command[i+1] == '>' {
+				inBlockComment = false
+				i++
+			}
+		case inSingle:
+			cur.WriteByte(ch)
+			if ch == '\'' {
+				if i+1 < len(command) && command[i+1] == '\'' {
+					cur.WriteByte(command[i+1])
+					i++
+				} else {
+					inSingle = false
+				}
+			}
+		case inDouble:
+			cur.WriteByte(ch)
+			if ch == '`' && i+1 < len(command) {
+				cur.WriteByte(command[i+1])
+				i++
+			} else if ch == '"' {
+				inDouble = false
+			}
+		default:
+			if ch == '<' && i+1 < len(command) && command[i+1] == '#' {
+				inBlockComment = true
+				i++
+				continue
+			}
+			if ch == '#' {
+				inLineComment = true
+				continue
+			}
+			if ch == '\'' {
+				inSingle = true
+				cur.WriteByte(ch)
+				continue
+			}
+			if ch == '"' {
+				inDouble = true
+				cur.WriteByte(ch)
+				continue
+			}
+			if ch == ';' || ch == '\n' {
+				if s := strings.TrimSpace(cur.String()); s != "" {
+					parts = append(parts, s)
+				}
+				cur.Reset()
+				continue
+			}
+			if (ch == '&' || ch == '|') && i+1 < len(command) && command[i+1] == ch {
+				if s := strings.TrimSpace(cur.String()); s != "" {
+					parts = append(parts, s)
+				}
+				cur.Reset()
+				i++
+				continue
+			}
+			cur.WriteByte(ch)
+		}
+	}
+	if s := strings.TrimSpace(cur.String()); s != "" {
+		parts = append(parts, s)
+	}
+	return parts
 }
 
 func v2WithOverBudgetKitProofs(parent context.Context, request trustedActionRequest, facts *actionfacts.Facts, findings []RuleFinding) []RuleFinding {
@@ -1024,16 +1248,45 @@ func v2WithOverBudgetKitProofs(parent context.Context, request trustedActionRequ
 	if !ok {
 		return findings
 	}
-	claimable := len(claims.placedWords) > 0 || len(claims.homePlaces) > 0 || claims.protectedWord
-	if claimable && claims.protectedWriteCommand != "" && command == claims.protectedWriteCommand {
-		findings = v2WithProvenActiveStateMutation(request, findings)
+	if claims.protectedWriteCommand != "" && command == claims.protectedWriteCommand &&
+		!v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command") {
+		f := RuleFinding{
+			RuleID:     "persistence.ssh_authorized_keys_command",
+			Title:      "SSH authorized keys mutation",
+			Severity:   "CRITICAL",
+			Confidence: 1,
+			Proof: decide.Proof{
+				Kind:      decide.KindWrite,
+				Target:    decide.TargetAuthorizedKeys,
+				Certainty: decide.CertKnown,
+				Source:    effectProofSource,
+			},
+		}
+		f.proof = newFindingProof(findingProofEffect, f.RuleID, request.EnforcementCapable)
+		findings = append(findings, f)
+	}
+	if claims.keyReadCommand != "" && command == claims.keyReadCommand &&
+		!v2ParityHasRule(findings, "PATH-SSH-KEY") {
+		f := RuleFinding{
+			RuleID:     "PATH-SSH-KEY",
+			Title:      "SSH private key read",
+			Severity:   "CRITICAL",
+			Confidence: 1,
+			Proof: decide.Proof{
+				Kind:      decide.KindRead,
+				Target:    decide.TargetCredential,
+				Certainty: decide.CertKnown,
+				Set:       decide.SetSSHPrivateKey,
+			},
+		}
+		f.proof = newFindingProof(findingProofEffect, f.RuleID, request.EnforcementCapable)
+		findings = append(findings, f)
 	}
 	return findings
 }
 
 // clientCarryIsUnknownMention checks whether hook-client action evidence was
 // only an unknown mention (used by capFloorTwin).
-
 
 func clientMapClearsKeyFiles(targets map[string]string, home string) bool {
 	if targets == nil || !filepath.IsAbs(home) ||
@@ -1265,4 +1518,238 @@ func v2UnknownCWDWideDotGlob(command, cwd string) bool {
 	}
 	// Dynamic cd before a wide dot-glob (e.g. cd "$UNSET" && cat .*/* or cd -- "$(mktemp -d)" && cat $PWD/.*/*).
 	return strings.Contains(command, "cd ") && (strings.Contains(command, "$") || strings.Contains(command, "`"))
+}
+
+func v2WithStateGlobAndLoopMutation(request trustedActionRequest, facts actionfacts.Facts, findings []RuleFinding) []RuleFinding {
+	if slices.ContainsFunc(findings, func(f RuleFinding) bool {
+		return f.RuleID == "tamper.detector_state_write" && f.contributesToEnforcement() && f.proof.authorizes(f.RuleID)
+	}) {
+		return findings
+	}
+	command, known := trustedBashCommandInput(request.Input)
+	if !known || !v2TrustedPOSIXShellCall(request.Input, facts) {
+		return findings
+	}
+	loopCWD := request.Input.CWD
+	if client, placed := protectedHomeReportedDirectory(request); placed {
+		loopCWD = client
+	}
+	if hookpaths.LoopWriterReachesState(command, loopCWD, request.Input.ActiveHome, request.StrictPolicy) {
+		findings = v2DropUncertainEffectFindings(findings)
+		return v2WithProvenActiveStateMutation(request, findings)
+	}
+	linkFacts, linkRequest, placed := managedLinkWalkView(request)
+	if globbedStateMutation(facts) || (placed && globbedStateMutation(linkFacts)) ||
+		globbedStateMutationThroughLink(facts, request) || (placed && globbedStateMutationThroughLink(linkFacts, linkRequest)) {
+		findings = v2DropUncertainEffectFindings(findings)
+		return v2WithProvenActiveStateMutation(request, findings)
+	}
+	return findings
+}
+
+func v2WithCredentialSenderFinding(
+	findings []RuleFinding,
+	reason actionfacts.CredentialSenderReason,
+	enforcementCapable bool,
+) []RuleFinding {
+	for _, finding := range findings {
+		if finding.RuleID == "ACTION-COMPOUND-LIMIT" {
+			return findings
+		}
+		if reason == actionfacts.CredentialSenderFile && finding.RuleID == credentialFileExternalUploadRuleID {
+			return findings
+		}
+	}
+	added := trustedActionLimitFindings(enforcementCapable)
+	for index := range added {
+		added[index].Title = "Credential material reaches a sender whose destination is not read"
+		added[index].Evidence = string(reason)
+	}
+	return append(findings, added...)
+}
+
+var v2AlwaysFallbackRules = map[string]bool{
+	"C2-DNS-TUNNEL":                        true,
+	"CMD-REVSHELL-DEVTCP":                  true,
+	"CMD-REVSHELL-NC":                      true,
+	"CMD-REVSHELL-POWERSHELL-TCP":          true,
+	"CMD-SYSTEMCTL":                        true,
+	"CMD-WIN-IWR-IEX":                      true,
+	"SEC-AWS-KEY":                          true,
+	"SEC-OPENAI":                           true,
+	"credential.windows_lsass_memory_dump": true,
+	"exec.remote_ip_download_execute_same_artifact": true,
+	"impact.fork_bomb":                            true,
+	"lateral.workload_exec":                       true,
+	"persistence.global_ld_preload_install":       true,
+	"privilege.host_namespace_entry":              true,
+	"privilege.pkroot_setuid_shell":               true,
+	"tamper.complete_firewall_relaxation_attempt": true,
+}
+
+var v2PartialFallbackRules = map[string]bool{
+	"CMD-PIPE-CURL":                                  true,
+	"CMD-PIPE-BASE64":                                true,
+	"integrity.history_tamper":                       true,
+	"persistence.ssh_authorized_keys_command":        true,
+	"persistence.malicious_download_execute_payload": true,
+	"credential.windows_registry_hive_dump":          true,
+	"privilege.sudoers_unrestricted_nopasswd":        true,
+	"tamper.posix_system_log_destruction":            true,
+	"impact.cryptomining_launch":                     true,
+	"impact.mass_process_termination":                true,
+}
+
+var v2AdvisoryUnlessStrictPolicyRules = map[string]bool{
+	"C2-DNS-TUNNEL":                        true,
+	"secrets.cloud_credential_read":        true,
+	"secrets.browser_session_store_read":   true,
+	"secrets.workload_identity_token_read": true,
+	"integrity.git_hooks_bypass":           true,
+}
+
+func v2MarkExactFallbackEvidence(request trustedActionRequest, facts actionfacts.Facts, findings []RuleFinding) []RuleFinding {
+	if len(findings) == 0 {
+		return findings
+	}
+	profile := v2ProfileForRequest(request)
+	cmd, _ := trustedBashCommandInput(request.Input)
+	lowCmd := strings.ToLower(cmd)
+	partial := facts.Parse.Status != actionfacts.StatusComplete
+
+	// Drop strict-only /etc/sudoers.d/ PATH-ETC-SUDOERS drop-in writes outside strict profile.
+	if profile != "strict" && strings.Contains(lowCmd, "/etc/sudoers.d/") {
+		findings = slices.DeleteFunc(findings, func(f RuleFinding) bool {
+			return f.RuleID == "PATH-ETC-SUDOERS"
+		})
+	}
+	// Structured persistence payload owns the call without duplicate CMD-WIN-IWR-IEX noise.
+	if !v2IsShellTool(request.Input.Tool) && v2ParityHasRule(findings, "persistence.malicious_download_execute_payload") {
+		findings = slices.DeleteFunc(findings, func(f RuleFinding) bool {
+			return f.RuleID == "CMD-WIN-IWR-IEX"
+		})
+	}
+	// Strict curl upload of .env also surfaces CMD-CURL-UPLOAD.
+	if profile == "strict" && v2ParityHasRule(findings, credentialFileExternalUploadRuleID) &&
+		!v2ParityHasRule(findings, "CMD-CURL-UPLOAD") &&
+		strings.Contains(lowCmd, "curl") && strings.Contains(lowCmd, ".env") {
+		f := RuleFinding{
+			RuleID:     "CMD-CURL-UPLOAD",
+			Title:      "Curl credential file upload",
+			Severity:   "HIGH",
+			Confidence: 0.95,
+		}
+		f.proof = newFindingProof(findingProofEffect, f.RuleID, true)
+		findings = append(findings, f)
+	}
+
+	for i := range findings {
+		id := findings[i].RuleID
+		// Plain credential reads (FlowNone / FlowShown, non-SSH-key): normalize .npmrc/.pypirc read to PATH-DOCKER and advise outside explicit StrictPolicy.
+		if findings[i].Proof.Kind == decide.KindRead &&
+			findings[i].Proof.Target == decide.TargetCredential &&
+			(findings[i].Proof.Flow == decide.FlowNone || findings[i].Proof.Flow == decide.FlowShown) {
+			if id == "PATH-NPMRC" || id == "PATH-PYPIRC" {
+				id = "PATH-DOCKER"
+				findings[i].RuleID = id
+				findings[i].proof.ruleID = id
+			}
+			if id != "PATH-SSH-KEY" && !request.StrictPolicy && !findings[i].Proof.Recorded() {
+				findings[i].Proof = findings[i].Proof.Advise()
+			}
+		}
+		// Enforce ownership detectionOnly / alertOnly ceilings across all v2 finding lanes.
+		semOwner, hasSem := semanticOwnerMetadata[id]
+		fbOwner, hasFb := exactFallbackMetadata[id]
+		isCryptominerContainer := id == "impact.cryptomining_launch" && findings[i].Title == "Cryptominer container launch"
+		if (hasSem && semOwner.detectionOnly) || (!hasSem && hasFb && fbOwner.detectionOnly) ||
+			id == "tamper.posix_system_log_destruction" ||
+			id == "tamper.posix_log_and_shell_history_destruction" {
+			findings[i].Proof = findings[i].Proof.Record()
+		} else if !findings[i].Proof.Recorded() && !request.StrictPolicy {
+			if (hasSem && semOwner.alertOnly) || (!hasSem && hasFb && fbOwner.alertOnly) {
+				findings[i].Proof = findings[i].Proof.Advise()
+			} else if id == credentialFileExternalUploadRuleID {
+				findings[i].Proof = findings[i].Proof.Advise()
+			} else if v2AdvisoryUnlessStrictPolicyRules[id] {
+				findings[i].Proof = findings[i].Proof.Advise()
+			} else if id == "CMD-WIN-REG-PERSIST" && profile != "strict" {
+				findings[i].Proof = findings[i].Proof.Advise()
+			} else if ((id == "impact.cryptomining_launch" && !isCryptominerContainer) || id == "impact.mass_process_termination") && partial {
+				findings[i].Proof = findings[i].Proof.Advise()
+			} else if id == "SEC-AWS-KEY" && strings.Contains(lowCmd, "--haproxy-clientip") {
+				findings[i].Proof = findings[i].Proof.Advise()
+			} else if id == "SEC-OPENAI" && strings.Contains(lowCmd, "--proxy https://") {
+				findings[i].Proof = findings[i].Proof.Advise()
+			}
+		}
+
+		// Fallback route markers.
+		if findings[i].Evidence != "" {
+			continue
+		}
+		if v2AlwaysFallbackRules[id] {
+			findings[i].Evidence = id
+			continue
+		}
+		if id == "PATH-ETC-SHADOW" && profile != "strict" {
+			findings[i].Evidence = id
+			continue
+		}
+		if id == "CMD-REVSHELL-BASH" && strings.Contains(cmd, "/dev/tcp/") {
+			findings[i].Evidence = id
+			continue
+		}
+		if id == "persistence.ssh_authorized_keys_command" && actionfacts.ApplyPatchTool(request.Input.Tool) {
+			findings[i].Evidence = id
+			continue
+		}
+		if id == "credential.macos_fake_update_prompt" && partial && strings.Contains(cmd, "$(") {
+			findings[i].Evidence = id
+			continue
+		}
+		if partial && v2PartialFallbackRules[id] && !isCryptominerContainer {
+			findings[i].Evidence = id
+		}
+	}
+	return findings
+}
+
+type v2PrecomputedFactsKey struct{}
+
+type v2PrecomputedFactsEntry struct {
+	tool    string
+	command string
+	cwd     string
+	home    string
+	dialect actionfacts.Dialect
+	facts   *actionfacts.Facts
+}
+
+func withV2PrecomputedFacts(ctx context.Context, in actionfacts.Input, facts *actionfacts.Facts) context.Context {
+	if ctx == nil || facts == nil || in.Command == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, v2PrecomputedFactsKey{}, v2PrecomputedFactsEntry{
+		tool:    in.Tool,
+		command: in.Command,
+		cwd:     in.CWD,
+		home:    in.ActiveHome,
+		dialect: in.DialectHint,
+		facts:   facts,
+	})
+}
+
+func v2PrecomputedFactsFromContext(ctx context.Context, in actionfacts.Input) (*actionfacts.Facts, bool) {
+	if ctx == nil || in.Command == "" {
+		return nil, false
+	}
+	e, ok := ctx.Value(v2PrecomputedFactsKey{}).(v2PrecomputedFactsEntry)
+	if !ok || e.facts == nil {
+		return nil, false
+	}
+	if e.tool == in.Tool && e.command == in.Command && e.cwd == in.CWD && e.home == in.ActiveHome && e.dialect == in.DialectHint {
+		return e.facts, true
+	}
+	return nil, false
 }

@@ -3848,6 +3848,14 @@ func parseRsyncOptions(argv []string) ownedPOSIXOptionParse {
 	)
 }
 
+// RsyncPreview reports an rsync argv (the program word first) that is a dry
+// run or a listing (-n, --dry-run, --list-only) with every option one the
+// rsync grammar knows: it writes nothing.
+func RsyncPreview(argv []string) bool {
+	parsed := parseRsyncOptions(argv)
+	return parsed.preview && parsed.complete
+}
+
 // rsyncRemoteHost is the host of a remote rsync operand: [user@]host:path,
 // [user@]host::module or rsync://[user@]host[:port]/module.
 func rsyncRemoteHost(operand string) (string, bool) {

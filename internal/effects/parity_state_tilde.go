@@ -323,6 +323,13 @@ func parityFlagLookup(p Program, fname string, dialect Dialect) (Flag, bool) {
 		return Flag{}, false
 	}
 	switch p.Names[0] {
+	case "cp", "gcp":
+		switch fname {
+		case "-Z":
+			return Flag{}, true
+		case "--context":
+			return Flag{Optional: true}, true
+		}
 	case "ln":
 		switch fname {
 		case "-h", "--no-target-directory":
@@ -379,8 +386,13 @@ func parityFlagLookup(p Program, fname string, dialect Dialect) (Flag, bool) {
 // parityProgramAlias maps audited GNU-prefixed POSIX tool names (such as gsed)
 // to their canonical program table entry when TrackDirStack is enabled.
 func parityProgramAlias(program string, dialect Dialect) string {
-	if dialect == DialectPOSIX && program == "gsed" {
-		return "sed"
+	if dialect == DialectPOSIX {
+		if program == "gsed" {
+			return "sed"
+		}
+		if isVersionedPerlProgram(program) {
+			return "perl"
+		}
 	}
 	return ""
 }
@@ -409,4 +421,17 @@ func xargsReplacePlaceholder(prefix []Word) string {
 		}
 	}
 	return ""
+}
+
+func isVersionedPerlProgram(program string) bool {
+	if !strings.HasPrefix(program, "perl5") || len(program) <= 5 {
+		return false
+	}
+	for i := 5; i < len(program); i++ {
+		c := program[i]
+		if (c < '0' || c > '9') && c != '.' {
+			return false
+		}
+	}
+	return true
 }

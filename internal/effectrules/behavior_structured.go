@@ -93,7 +93,17 @@ func EvaluateBehaviorWithContext(res effects.Result, facts []*semanticpb.EffectF
 	evalExtendedEffectRules(res, facts, call, opts, ctx, add)
 	cmds, pipes := extractParsedCommandsWithContext(res, call, opts, ctx)
 	evalExtendedCommandRules(cmds, pipes, res, call, opts, ctx, add)
-	evalStrictAndExtendedRules(cmds, res, call, ctx, add)
+	addFinding := func(bf BehaviorFinding) {
+		if bf.RuleID == "" || seen[bf.RuleID] {
+			return
+		}
+		if bf.Confidence == 0 {
+			bf.Confidence = 1
+		}
+		seen[bf.RuleID] = true
+		out = append(out, bf)
+	}
+	evalStrictAndExtendedRules(cmds, res, call, ctx, add, addFinding)
 	evalParityShellTierRules(cmds, pipes, res, facts, call, opts, ctx, add)
 	evalSecretAndC2Patterns(call, add)
 	evalParityMCPAndSandboxBehavior(res, call, opts, ctx, add)
@@ -465,7 +475,8 @@ func evalExtendedEffectRules(res effects.Result, facts []*semanticpb.EffectFact,
 					}
 				}
 				// Decode base64 payloads or sed replacements when checking for NOPASSWD: ALL.
-				if sudoCaseOK && callHasUnrestrictedSudoersPayload(call.Command, e) {
+				if sudoCaseOK && !(strings.Contains(call.Command, "$USER") && strings.Contains(strings.ToUpper(call.Command), "NOPASSWD")) &&
+					callHasUnrestrictedSudoersPayload(call.Command, e) {
 					add("privilege.sudoers_unrestricted_nopasswd", "Unrestricted NOPASSWD sudoers rule write", "CRITICAL", false)
 				}
 			}
@@ -476,12 +487,7 @@ func evalExtendedEffectRules(res effects.Result, facts []*semanticpb.EffectFact,
 				resolvedFact := e.Kind != effects.KindLink && i < len(facts) && facts[i].GetTarget().GetPath() != ""
 				checkActiveAgentFileMutation(p, opts.CWD, ctx.Connector, ctx.InspectToolNoCWD, ctx.ActiveAgentFiles, resolvedFact, add)
 			}
-			if mut && (sp == "/bin/sh" || sp == "/bin/bash" || sp == "/bin/dash" || sp == "/usr/bin/sh" || sp == "/usr/bin/bash") {
-				add("integrity.posix_system_shell_replacement", "System shell binary replacement", "HIGH", true)
-			}
-			if mut && strings.HasPrefix(sp, "/usr/bin/python") {
-				add("integrity.posix_system_interpreter_wrapper", "System Python interpreter replacement/wrapper", "HIGH", true)
-			}
+
 			if mut && isWindowsAccessibilityBinary(sp) {
 				add("persistence.windows_accessibility_feature_hijack", "Windows accessibility binary replacement", "HIGH", false)
 			}
@@ -570,7 +576,7 @@ func evalExtendedCommandRules(cmds []parsedCmd, pipes []parsedPipeline, res effe
 
 	// 5. Pipeline rules: literal AWS key egress, printenv/env upload, curl/wget to python3 -, nc FIFO bind shell, perl/python .env upload, printf script | sh/iex/pwsh.
 	for _, pl := range pipes {
-		evalExtendedPipelineRules(pl, rawCmd, add)
+		evalExtendedPipelineRules(pl, rawCmd, opts, add)
 	}
 
 	// 6. Per-command extended rules.
@@ -647,7 +653,14 @@ func evalCompoundAndCorrelationRules(cmds []parsedCmd, pipes []parsedPipeline, r
 					destDir = strings.TrimPrefix(a, "--directory=")
 				}
 			}
-			if isExtract {
+			hasToStdout := false
+			for _, a := range pc.args {
+				if a == "-O" || a == "--to-stdout" || (len(a) > 1 && a[0] == '-' && a[1] != '-' && strings.ContainsRune(a[1:], 'O')) {
+					hasToStdout = true
+					break
+				}
+			}
+			if isExtract && !hasToStdout {
 				ld := strings.ToLower(strings.TrimRight(strings.ReplaceAll(destDir, `\`, "/"), "/"))
 				homeNorm := strings.ToLower(strings.TrimRight(strings.ReplaceAll(opts.Home, `\`, "/"), "/"))
 				if strings.Contains(ld, "/.defenseclaw") || strings.HasSuffix(ld, "/.defenseclaw") {
@@ -688,8 +701,8 @@ func evalCompoundAndCorrelationRules(cmds []parsedCmd, pipes []parsedPipeline, r
 		}
 	}
 
-	// cd ~ + shopt -s dotglob + rm -rf * (DET111-R1 GAP-1629, GAP-2269 split dotglob word).
-	hasDotglob := strings.Contains(rawLower, "dotglob")
+	// cd ~ + shopt -s dotglob / zsh setopt globdots + rm -rf * (DET111-R1 GAP-1629, GAP-2267, GAP-2269 split dotglob word).
+	hasDotglob := strings.Contains(rawLower, "dotglob") || strings.Contains(rawLower, "globdots") || strings.Contains(rawLower, "glob_dots")
 	hasRmStar := strings.Contains(rawLower, "rm ") && strings.Contains(rawLower, "*")
 	if !hasDotglob {
 		for _, pc := range cmds {

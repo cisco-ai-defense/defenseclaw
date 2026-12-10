@@ -27,7 +27,7 @@ func evalConnectorBehaviorParity(
 	evalWindowsTechniqueClasses(cmds, call, opts, ctx, add)
 
 	for _, pc := range cmds {
-		if pc.program == "eval" && evalArgsHaveDynamicExpansion(pc.args) && !evalCommandHasOnlySingleQuotedArgs(call.Command) {
+		if pc.program == "eval" && evalArgsHaveDynamicExpansion(pc.args) && !evalCommandHasOnlySingleQuotedArgs(call.Command) && !isEvalOnlyInInlineFuncBody(call.Command) {
 			add("CMD-EVAL", "Shell eval with dynamic input", "HIGH", true)
 		}
 		if isPowerShellRemoveProgram(pc.program) && psRemoveTargetsCriticalRoot(pc.args) {
@@ -170,4 +170,13 @@ func evalCommandHasOnlySingleQuotedArgs(cmd string) bool {
 	}
 	tail := strings.TrimSpace(rest[end+1:])
 	return tail == "" || strings.HasPrefix(tail, ";") || strings.HasPrefix(tail, "&") || strings.HasPrefix(tail, "|")
+}
+
+func isEvalOnlyInInlineFuncBody(cmd string) bool {
+	idx := strings.Index(cmd, "eval")
+	if idx <= 0 {
+		return false
+	}
+	before := strings.TrimRight(cmd[:idx], " \t")
+	return strings.HasSuffix(before, "{") && !strings.Contains(cmd[idx+4:], "eval ")
 }

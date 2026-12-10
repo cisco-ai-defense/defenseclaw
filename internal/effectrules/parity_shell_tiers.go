@@ -56,7 +56,10 @@ func evalParityDevTCPRevShell(cmds []parsedCmd, call effects.Call, add func(stri
 		for _, redir := range pc.redirs {
 			target := unescapePOSIXPath(redir)
 			if isExternalDevTCPPath(target) {
-				add("CMD-REVSHELL-BASH", "Interactive shell redirected to /dev/tcp or /dev/udp", "CRITICAL", false)
+				add("CMD-REVSHELL-DEVTCP", "Reverse shell via /dev/tcp", "CRITICAL", false)
+				if pc.program == "bash" {
+					add("CMD-REVSHELL-BASH", "Interactive bash reverse shell via /dev/tcp", "CRITICAL", false)
+				}
 				return
 			}
 		}
@@ -100,7 +103,10 @@ func evalParityDevTCPRevShell(cmds []parsedCmd, call effects.Call, add func(stri
 			}
 			target := unescapePOSIXWord(rd.Word)
 			if isExternalDevTCPPath(target) {
-				add("CMD-REVSHELL-BASH", "Interactive shell redirected to /dev/tcp or /dev/udp", "CRITICAL", false)
+				add("CMD-REVSHELL-DEVTCP", "Reverse shell via /dev/tcp", "CRITICAL", false)
+				if prog == "bash" {
+					add("CMD-REVSHELL-BASH", "Interactive bash reverse shell via /dev/tcp", "CRITICAL", false)
+				}
 				return false
 			}
 		}
@@ -209,6 +215,20 @@ func isExternalDevTCPPath(s string) bool {
 // ---------------------------------------------------------------------------
 
 func evalParityDynamicEval(cmds []parsedCmd, call effects.Call, add func(string, string, string, bool)) {
+	if isEvalOnlyInInlineFuncBody(call.Command) || evalCommandHasOnlySingleQuotedArgs(call.Command) {
+		return
+	}
+	for _, pc := range cmds {
+		if pc.program != "eval" || len(pc.args) == 0 {
+			continue
+		}
+		for _, a := range pc.args {
+			if strings.Contains(a, "$(") || strings.Contains(a, "`") || strings.Contains(a, "$") {
+				add("CMD-EVAL", "Dynamic eval execution", "HIGH", true)
+				return
+			}
+		}
+	}
 	if call.Surface != effects.SurfaceShell || !strings.Contains(call.Command, "eval") {
 		return
 	}
@@ -227,6 +247,16 @@ func evalParityDynamicEval(cmds []parsedCmd, call effects.Call, add func(string,
 		for _, a := range ce.Args[1:] {
 			if wordHasRuntimeExpansion(a) {
 				add("CMD-EVAL", "Dynamic eval execution", "HIGH", true)
+				return false
+			}
+			lit := a.Lit()
+			if lit == "" && len(a.Parts) == 1 {
+				if sq, ok := a.Parts[0].(*syntax.SglQuoted); ok {
+					lit = sq.Value
+				}
+			}
+			if strings.Contains(lit, "()") && strings.Contains(lit, "{") {
+				add("CMD-EVAL", "Shell eval with dynamic input", "HIGH", true)
 				return false
 			}
 		}

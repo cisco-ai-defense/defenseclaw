@@ -7,6 +7,7 @@ package gateway
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"path"
 	"strings"
 
@@ -78,7 +79,7 @@ func v2ShellCommandString(req V2EvalRequest) string {
 }
 
 func v2LooksNativePowerShellCommand(cmd string) bool {
-	trimmed := strings.TrimSpace(cmd)
+	trimmed := strings.TrimSpace(v2StripPSComments(cmd))
 	low := strings.ToLower(trimmed)
 	if strings.HasPrefix(low, "pwsh") || strings.HasPrefix(low, "powershell") ||
 		strings.Contains(trimmed, `'\''`) || strings.Contains(trimmed, "<<") || strings.Contains(trimmed, ` \;`) {
@@ -88,7 +89,8 @@ func v2LooksNativePowerShellCommand(cmd string) bool {
 		"remove-item ", "get-content ", "set-content ", "add-content ", "out-file ",
 		"copy-item ", "move-item ", "new-item ", "clear-content ", "rename-item ",
 		"get-childitem ", "invoke-expression ", "invoke-webrequest ", "invoke-restmethod ",
-		"test-path ", "select-object ",
+		"test-path ", "select-object ", "write-output ", "write-host ",
+		"set-location ", "push-location ", "set-alias ", "set-item ",
 	} {
 		if strings.HasPrefix(low, verb) {
 			return true
@@ -139,12 +141,36 @@ func v2PatchTextWithRaw(tool, command string, rawArgs json.RawMessage) (string, 
 	return "", false
 }
 
-// v2IsMVReplaceSymlink reports a `mv` write targeting a symlink entry: `mv`
-// replaces or renames the symlink directory entry rather than writing through it.
-func v2IsMVReplaceSymlink(prog, kind, reason string) bool {
-	return strings.EqualFold(prog, "mv") &&
-		kind == string(effects.KindWrite) &&
-		(reason == effectrules.ReasonLinkExact || reason == "link")
+// v2IsMVReplaceSymlink reports a `mv` write targeting a symlink entry itself: `mv`
+// replaces or renames a final-component symlink rather than writing through it,
+// whereas it ALWAYS follows an intermediate directory symlink (e.g. `mv a sdlink/config.yaml`).
+func v2IsMVReplaceSymlink(prog, kind, reason, targetPath string, flavor effects.Flavor, res ...fsres.Resolver) bool {
+	if (reason == "inode" || reason == "inode_glob") &&
+		(kind == string(effects.KindWrite) || (kind == string(effects.KindPermissionChange) && strings.EqualFold(prog, "install"))) &&
+		(strings.EqualFold(prog, "mv") || strings.EqualFold(prog, "install") || strings.EqualFold(prog, "sed")) {
+		return true
+	}
+	if kind != string(effects.KindWrite) {
+		return false
+	}
+	if !strings.EqualFold(prog, "mv") ||
+		(reason != effectrules.ReasonLinkExact && reason != "link") {
+		return false
+	}
+	if targetPath != "" && len(res) > 0 && res[0] != nil {
+		got := res[0].Resolve(targetPath, flavor)
+		if got.IsSymlink == fsres.No {
+			return false
+		}
+		if got.IsSymlink == fsres.Unknown {
+			if ls, ok := res[0].(fsres.Lstatter); ok {
+				if info, err := ls.Lstat(targetPath); err != nil || info.Mode()&os.ModeSymlink == 0 {
+					return false
+				}
+			}
+		}
+	}
+	return true
 }
 
 // v2ParityAdjustFindings applies connector-level Detection Engine v2 parity

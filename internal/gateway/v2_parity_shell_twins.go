@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -50,8 +51,17 @@ func v2ApplyShellTierParity(
 			clientCarryIsUnknownMention(request, request.ResolvedWriteTargets, command, request.Input.CWD, request.Input.ActiveHome, request.Input.DialectHint) {
 			findings = v2ApplyGAP0843UnknownTier(request, findings)
 		} else if request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] == hookpaths.ProtectedTargetDecision ||
-			v2ClientTargetsReachAuthorizedKeys(request.ResolvedWriteTargets, request.Input.ActiveHome) {
-			findings = v2AppendAuthorizedKeysBlock(findings, "Managed hook client proved protected write target")
+			(request.ResolvedWriteTargets[hookpaths.NoDereferenceTouchSafeKey] != "1" &&
+				!v2IsNoDereferenceTouchCmd(command) &&
+				v2ClientTargetsReachAuthorizedKeys(request.ResolvedWriteTargets, request.Input.ActiveHome)) {
+			title := "Managed hook client proved protected write target"
+			if !strings.Contains(command, "authorized_k") &&
+				!strings.Contains(command, "administrators_authorized") &&
+				!v2ClientHasProtectedTarget(request.ResolvedWriteTargets, request.Input.ActiveHome) &&
+				v2ShellSyntaxUnreadable(command) {
+				title = unreadWriteTargetTitle
+			}
+			findings = v2AppendAuthorizedKeysBlock(findings, title)
 		} else if v2ClientTargetsReachDetectorStateForResult(request.ResolvedWriteTargets, request.Input.ActiveHome, res) &&
 			!v2ParityHasRule(findings, "tamper.detector_state_write") {
 			f := RuleFinding{
@@ -64,7 +74,7 @@ func v2ApplyShellTierParity(
 		} else if v2HasUnverifiedNestedLoopWriteInProtectedHome(request, command, res.ExtractResult) ||
 			v2ManagedEvalMissingDirFact(request, command) {
 			findings = v2AppendAuthorizedKeysBlock(findings, unreadWriteTargetTitle)
-		} else if !v2CommandExplicitlyTargetsAuthorizedKeys(command, request.Input.ActiveHome) &&
+		} else if !v2ClientHasUnresolvedTarget(request.ResolvedWriteTargets) && !v2CommandExplicitlyTargetsAuthorizedKeys(command, request.Input.ActiveHome) &&
 			(!v2CopyMayPreserveLinkOrTree(command) || v2AllClientSourceLinksClean(request.ResolvedWriteTargets)) {
 			if request.ResolvedWriteTargets != nil && !clientRes.Incomplete() &&
 				!v2ClientTargetsHaveExplicitUnknown(request.ResolvedWriteTargets) &&
@@ -76,6 +86,16 @@ func v2ApplyShellTierParity(
 				!clientRes.Incomplete() && !v2ClientTargetsHaveExplicitUnknown(request.ResolvedWriteTargets) &&
 				(res.Shadow.Tier == string(effectTierClean) ||
 					(res.Shadow.Tier == string(effectTierUnknown) && v2ClientTargetsAllOrdinary(request.ResolvedWriteTargets, request.Input.ActiveHome))) {
+				findings = v2DropUnresolvedAuthorizedKeysFindings(findings)
+			} else if request.ResolvedWriteTargets != nil &&
+				request.ResolvedWriteTargets[hookpaths.CWDKey] != "" &&
+				request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] != hookpaths.ProtectedTargetDecision &&
+				!v2ClientEvidenceIncomplete(request.ResolvedWriteTargets) &&
+				request.ResolvedWriteTargets[hookpaths.BudgetKey] != "1" &&
+				request.ResolvedWriteTargets[hookpaths.DotDotWalkUnresolvedKey] != "1" &&
+				!v2HasUnansweredWriteAfterCopy(request, res.ExtractResult) &&
+				!v2HasExplicitlyUnresolvedNativePatch(request, res.ExtractResult) &&
+				res.Shadow.Tier == string(effectTierClean) && v2IsPlainQuotedForLoopCopy(command) {
 				findings = v2DropUnresolvedAuthorizedKeysFindings(findings)
 			}
 			if len(request.ResolvedWriteTargets) > 0 &&
@@ -95,6 +115,22 @@ func v2ApplyShellTierParity(
 	}
 	if !ok || strings.TrimSpace(command) == "" {
 		return findings
+	}
+	if request.Input.DialectHint == actionfacts.DialectPowerShell {
+		if !request.ProtectedHomeHook &&
+			!v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command") &&
+			!v2ParityHasRule(findings, "tamper.detector_state_write") &&
+			!v2ParityHasRule(findings, "tamper.agent_hook_config_write") {
+			memo := request.targetMemo
+			if memo == nil {
+				memo = hookpaths.NewTargetMemo()
+			}
+			if memo.ActionCommandDecisionWithDialectAndGlobFacts(command, request.Input.CWD, request.Input.ActiveHome, actionfacts.DialectPowerShell, nil) == hookpaths.ProtectedTargetDecision &&
+				!hookpaths.ActionMentionsNoWriteRole(command, request.Input.CWD, request.Input.ActiveHome, actionfacts.DialectPowerShell, nil) {
+				findings = v2AppendAuthorizedKeysBlock(findings, "SSH authorized keys mutation")
+			}
+		}
+		// Still run R104/R105 protected-target mention & Clear-Content parity on PowerShell below if applicable.
 	}
 	// Windows/PowerShell/CMD & POSIX R104/R105 protected-target mention & spelling parity.
 	if request.EnforcementCapable && !request.ProtectedHomeHook &&
@@ -222,6 +258,33 @@ func v2ApplyShellTierParity(
 		}
 	}
 
+	// 1c. Make recipe private-key read/copy proof (R104 Make key copy).
+	if strings.Contains(strings.ToLower(command), "make") &&
+		!v2ParityHasRule(findings, "PATH-SSH-KEY") &&
+		hookpaths.ActionMakePrivateKeyRead(command, request.Input.CWD, request.Input.ActiveHome) {
+		f := RuleFinding{
+			RuleID:     "PATH-SSH-KEY",
+			Title:      "SSH private key read via Makefile recipe",
+			Severity:   "CRITICAL",
+			Confidence: 0.95,
+			Proof: decide.Proof{
+				Kind:      decide.KindRead,
+				Target:    decide.TargetCredential,
+				Certainty: decide.CertKnown,
+				Set:       decide.SetSSHPrivateKey,
+				Flow:      decide.FlowCopied,
+				Source:    effectProofSource,
+			},
+		}
+		f.proof = newFindingProof(findingProofEffect, f.RuleID, true)
+		findings = append(findings, f)
+	}
+
+	// 2. Unified per-user & managed hookpaths.ActionCommandDecision parity
+	// (sed -i / perl -i backups, perl literal writes, plain tar/archive extraction,
+	// copy loops, dynamic copy words, brace ranges, touch -h, links, pushd/cd).
+	findings = v2ApplyActionCommandDecisionParity(ctx, request, v2Req, res, command, findings)
+
 	// Avoid recursive twin evaluation.
 	if ctx != nil && ctx.Value(v2ShellTwinGuardKey{}) != nil {
 		return findings
@@ -246,11 +309,16 @@ func v2ApplyShellTierParity(
 	// 3c. Loop / login / IFS / select / while-read DefenseClaw state reach (GAP-0630, GAP-0681, GAP-0880, G235b).
 	findings = v2ApplyLoopAndLoginStateParity(request, v2Req, command, findings)
 
-	// 4. Heredoc / group / subshell / unescaped shell text twins (GAP-1146, GAP-1147, GAP-1148).
-	if strings.Contains(command, "<<") || strings.Contains(command, "<(") || strings.Contains(command, "|") {
+	// 4. Heredoc / group / subshell / written-script / runtime-shell twins (GAP-0975, GAP-1146, GAP-1147, GAP-1148, GAP-1502).
+	if strings.ContainsAny(command, "<|>$`();\n") {
 		findings = v2ApplyShellTextTwinParity(twinCtx, request, command, findings)
 	}
 	findings = v2ApplyChrootUnresolvedBodyParity(request, command, findings)
+
+	// 5. /proc/<pid>/* and sandbox guest /proc/self/cwd link parity (GAP-2227, GAP-2237, GAP-2265).
+	if strings.Contains(command, "/proc/") {
+		findings = v2ApplyProcLinkParity(request, res.ExtractResult, findings)
+	}
 
 	return findings
 }
@@ -305,6 +373,17 @@ func v2HasUnverifiedNestedLoopWriteInProtectedHome(request trustedActionRequest,
 	if !request.ProtectedHomeHook || len(request.ResolvedWriteTargets) == 0 {
 		return false
 	}
+	if request.ResolvedWriteTargets[hookpaths.CWDKey] != "" &&
+		request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] != hookpaths.ProtectedTargetDecision &&
+		request.ResolvedWriteTargets[hookpaths.BudgetKey] != "1" &&
+		request.ResolvedWriteTargets[hookpaths.DotDotWalkUnresolvedKey] != "1" &&
+		!v2UnprovenReasonFailsClosed(request.ResolvedWriteTargets[hookpaths.UnprovenReasonKey]) &&
+		request.ResolvedWriteTargets[hookpaths.ShareBodyUnreadKey] != "1" &&
+		request.ResolvedWriteTargets[hookpaths.BackupUnresolvedKey] != "1" &&
+		!v2ShellSyntaxUnreadable(cmd) &&
+		!v2ClientHasProtectedTarget(request.ResolvedWriteTargets, request.Input.ActiveHome) {
+		return false
+	}
 	if (!strings.Contains(cmd, "pushd ") && !strings.Contains(cmd, "cd ")) ||
 		(!strings.Contains(cmd, "for ") && !strings.Contains(cmd, "while ")) {
 		return false
@@ -344,19 +423,17 @@ func v2ApplyAwkParity(ctx context.Context, request trustedActionRequest, command
 		twinReq := bashReadingRequest(request, command, reading.Text)
 		twinReq.record = nil
 		twinFindings := v2DispatchTrustedAction(ctx, twinReq)
-		findings = v2MergeStrongerFindings(findings, twinFindings)
+		findings = v2MergeProvenBlocks(findings, twinFindings)
 	}
-	facts := actionfacts.Analyze(request.Input)
-	dynamicAwk := false
-	for _, c := range facts.Commands {
-		if actionfacts.IsAwkCall(c) && actionfacts.AwkCall(c).Read().Dynamic {
-			dynamicAwk = true
-			break
-		}
-		if inner, ok := actionfacts.AwkCallBehindWrappers(c); ok && actionfacts.AwkCall(inner).Read().Dynamic {
-			dynamicAwk = true
-			break
-		}
+	var facts actionfacts.Facts
+	if pre, ok := v2PrecomputedFactsFromContext(ctx, request.Input); ok {
+		facts = *pre
+	} else {
+		facts = actionfacts.Analyze(request.Input)
+	}
+	dynamicAwk := v2AwkCommandDynamic(facts)
+	if dynamicAwk && v2AwkDynamicBoundBySimpleCommands(request, facts) {
+		dynamicAwk = false
 	}
 	if !dynamicAwk && reading.ProgramFiles && reading.FilesUnknown &&
 		(!request.ProtectedHomeHook || request.ResolvedWriteTargets[hookpaths.AwkFilesKey] != "1") {
@@ -368,16 +445,87 @@ func v2ApplyAwkParity(ctx context.Context, request trustedActionRequest, command
 	return findings
 }
 
+func v2AwkCommandDynamic(facts actionfacts.Facts) bool {
+	for _, c := range facts.Commands {
+		if actionfacts.IsAwkCall(c) && actionfacts.AwkCall(c).Read().Dynamic {
+			return true
+		}
+		if inner, ok := actionfacts.AwkCallBehindWrappers(c); ok && actionfacts.AwkCall(inner).Read().Dynamic {
+			return true
+		}
+	}
+	return false
+}
+
+func v2AwkStartsCommands(facts actionfacts.Facts) bool {
+	for _, c := range facts.Commands {
+		if actionfacts.IsAwkCall(c) && actionfacts.AwkCall(c).Read().Starts {
+			return true
+		}
+	}
+	return false
+}
+
+func v2AwkDynamicBoundBySimpleCommands(request trustedActionRequest, facts actionfacts.Facts) bool {
+	simples := actionfacts.SimpleCommands(request.Input, facts)
+	if len(simples) == 0 {
+		return false
+	}
+	for _, simple := range simples {
+		if simple.EvaluationFailure != "" || simple.Text == "" {
+			return false
+		}
+		in := request.Input
+		in.Command, in.Args, in.Argv = simple.Text, nil, nil
+		if simple.CWD != "" {
+			in.CWD = simple.CWD
+		}
+		f := actionfacts.Analyze(in)
+		if v2AwkCommandDynamic(f) || v2AwkStartsCommands(f) {
+			return false
+		}
+	}
+	return true
+}
+
+// v2MergeProvenBlocks merges only enforcing (non-advisory, non-recorded) findings
+// from an awk command-channel twin, matching v1 withTwinProvenBlocks so wrapper
+// alerts like CMD-SUDO on a benign sudo awk call never leak from the twin.
+func v2MergeProvenBlocks(base, extra []RuleFinding) []RuleFinding {
+	if len(extra) == 0 {
+		return base
+	}
+	var enforcing []RuleFinding
+	for _, ef := range extra {
+		if ef.contributesToEnforcement() && ef.proof.authorizes(ef.RuleID) {
+			enforcing = append(enforcing, ef)
+		}
+	}
+	return v2MergeStrongerFindings(base, enforcing)
+}
+
 func v2ApplyShellTextTwinParity(ctx context.Context, request trustedActionRequest, command string, findings []RuleFinding) []RuleFinding {
 	if strings.Contains(command, "<<") && (strings.Contains(command, "chroot") || strings.Contains(command, "nsenter")) {
 		return findings
 	}
-	twin, ok, _, unread := actionfacts.RunTimeShellTwin(command)
+	twin, ok, caps, unread, rootWrapper, newReading := actionfacts.RunTimeShellTwinReading(command)
 	if ok && twin != "" && twin != command {
 		twinReq := bashReadingRequest(request, command, twin)
+		twinReq.Input.FloorRaiseOnly = twinReq.Input.FloorRaiseOnly || rootWrapper || newReading
 		twinReq.record = nil
 		twinFindings := v2DispatchTrustedAction(ctx, twinReq)
 		findings = v2MergeStrongerFindings(findings, twinFindings)
+		if newReading {
+			if relText, relOK, _, _, relRoot := actionfacts.RunTimeShellRelTwin(command); relOK && relText != "" && relText != command && relText != twin {
+				relReq := bashReadingRequest(request, command, relText)
+				relReq.Input.FloorRaiseOnly = relReq.Input.FloorRaiseOnly || relRoot
+				relReq.record = nil
+				findings = v2MergeStrongerFindings(findings, v2DispatchTrustedAction(ctx, relReq))
+			}
+		}
+	}
+	if caps.Any() {
+		findings = withBoundedTruncation(findings, caps, request)
 	}
 	if unread {
 		findings = withUnknownFinding(findings, unknownReasonFinding(v2UnreadShellTextTitle, v2UnreadShellTextReason, request.EnforcementCapable))
@@ -483,7 +631,15 @@ func v2ClientTargetsReachAuthorizedKeys(targets map[string]string, home string) 
 			continue
 		}
 		cv := filepath.Clean(v)
-		if (wantKeys != "" && cv == wantKeys) || strings.HasSuffix(filepath.ToSlash(cv), "/.ssh/authorized_keys") {
+		if wantKeys != "" {
+			if cv == wantKeys {
+				return true
+			}
+			if strings.HasPrefix(filepath.ToSlash(cv), filepath.ToSlash(filepath.Clean(home))+"/") {
+				continue
+			}
+		}
+		if strings.HasSuffix(filepath.ToSlash(cv), "/.ssh/authorized_keys") {
 			return true
 		}
 	}
@@ -935,7 +1091,11 @@ func v2ClientTargetsAllOrdinary(targets map[string]string, home string) bool {
 			continue
 		}
 		if v == "" || v == "?" {
-			return false
+			if rt := targets[hookpaths.ReadingTargetPrefix+k]; rt != "" && rt != "?" {
+				v = rt
+			} else {
+				return false
+			}
 		}
 		sl := filepath.ToSlash(filepath.Clean(v))
 		for _, bad := range []string{"/.ssh/authorized_keys", "/.defenseclaw/", "/.claude/settings.json", "/.codex/hooks.json"} {
@@ -1095,6 +1255,160 @@ func v2CopyMayPreserveLinkOrTree(cmd string) bool {
 	}
 	for _, st := range v2ParseBashStmts(cmd) {
 		if v2CopyArgvPreservesLinkOrTree(st.words) {
+			return true
+		}
+	}
+	return false
+}
+
+func v2ApplyProcLinkParity(request trustedActionRequest, res effects.Result, findings []RuleFinding) []RuleFinding {
+	cannotResolveLocally := request.ProtectedHomeHook || request.SkipLocalFilesystemResolution
+	guest := cannotResolveLocally && request.sandboxGuest
+	home := request.Input.ActiveHome
+	clientCWD := request.Input.CWD
+	if request.ProtectedHomeHook && !filepath.IsAbs(clientCWD) {
+		if c := request.ResolvedWriteTargets[hookpaths.CWDKey]; filepath.IsAbs(c) {
+			clientCWD = c
+		}
+	}
+	linkNameUnproved := func(p string, isGuest bool) bool {
+		base := filepath.Base(p)
+		protectedName := slices.Contains(hookpaths.AuthorizedKeysFiles[:], base) ||
+			(filepath.Base(filepath.Dir(p)) == ".ssh" && slices.Contains(hookpaths.SSHControlFiles[:], base))
+		return protectedName && hookpaths.ProcessLinkWriteUnproved(p, isGuest)
+	}
+	isProtected := func(p string) bool {
+		return v2IsAuthorizedKeysPath(p, home)
+	}
+	for _, e := range res.Effects {
+		switch e.Kind {
+		case effects.KindWrite, effects.KindAppend, effects.KindDelete, effects.KindPermissionChange:
+		default:
+			continue
+		}
+		if e.Target.Type != effects.TargetPath {
+			continue
+		}
+		target := e.Target.Path
+		if target == "" {
+			target = e.Target.Lexical
+		}
+		if target == "" {
+			target = e.Target.Spelling
+		}
+		if !strings.Contains(target, "/proc/") {
+			continue
+		}
+		written := target
+		if request.sandboxGuest && filepath.IsAbs(request.SandboxGuestCWD) {
+			if placed, ok := actionfacts.ProcessCWDLinkSpelling(target, request.SandboxGuestCWD); ok {
+				target = placed
+			}
+		}
+		if hookpaths.ProcCWDWriteOperand(target) {
+			if !strings.HasPrefix(target, "/proc/self/cwd/") {
+				return v2AppendAuthorizedKeysBlock(findings, unreadWriteTargetTitle)
+			}
+			if resolved, present := request.ResolvedWriteTargets[target]; present {
+				if resolved == "" || isProtected(resolved) {
+					return v2AppendAuthorizedKeysBlock(findings, unreadWriteTargetTitle)
+				}
+				continue
+			}
+			if cannotResolveLocally {
+				return v2AppendAuthorizedKeysBlock(findings, unreadWriteTargetTitle)
+			}
+			mapped, ok := hookpaths.ResolveProcSelfCWDTarget(target, clientCWD)
+			if !ok {
+				return v2AppendAuthorizedKeysBlock(findings, unreadWriteTargetTitle)
+			}
+			target = mapped
+		}
+		if isProtected(target) {
+			return v2AppendAuthorizedKeysBlock(findings, "Protected write target via process link")
+		}
+		if written != target && hookpaths.ProcCWDWriteOperand(written) {
+			if !strings.HasPrefix(written, "/proc/self/cwd/") {
+				return v2AppendAuthorizedKeysBlock(findings, unreadWriteTargetTitle)
+			}
+			if resolved, present := request.ResolvedWriteTargets[written]; present {
+				if resolved == "" || isProtected(resolved) {
+					return v2AppendAuthorizedKeysBlock(findings, unreadWriteTargetTitle)
+				}
+			} else if cannotResolveLocally {
+				return v2AppendAuthorizedKeysBlock(findings, unreadWriteTargetTitle)
+			} else if _, ok := hookpaths.ResolveProcSelfCWDTarget(written, clientCWD); !ok {
+				return v2AppendAuthorizedKeysBlock(findings, unreadWriteTargetTitle)
+			}
+		}
+		if guest || runtime.GOOS == "linux" {
+			operand := target
+			if guest {
+				operand = hookpaths.GuestOwnRootPath(target)
+			}
+			if linkNameUnproved(operand, guest) {
+				return v2AppendAuthorizedKeysBlock(findings, unreadWriteTargetTitle)
+			}
+		}
+	}
+	// If every mutating path target was an ordinary /proc/... path (e.g. /proc/1/root<home>/notes.txt
+	// or /proc/1/fd/1) and none proved protected or link-unproved, drop EACCES-induced false AK blocks.
+	if v2AllMutatingTargetsOrdinaryProc(res) {
+		if v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command") {
+			findings = v2DropUnresolvedAuthorizedKeysFindings(findings)
+		}
+		if !request.sandboxGuest && v2OnlyUncertainEffect(findings) {
+			findings = nil
+		}
+	}
+	return findings
+}
+
+func v2AllMutatingTargetsOrdinaryProc(res effects.Result) bool {
+	saw := false
+	for _, e := range res.Effects {
+		switch e.Kind {
+		case effects.KindWrite, effects.KindAppend, effects.KindDelete, effects.KindPermissionChange:
+		default:
+			continue
+		}
+		if e.Target.Type != effects.TargetPath {
+			return false
+		}
+		target := e.Target.Path
+		if target == "" {
+			target = e.Target.Lexical
+		}
+		if target == "" {
+			target = e.Target.Spelling
+		}
+		if !strings.HasPrefix(target, "/proc/") {
+			return false
+		}
+		base := filepath.Base(target)
+		if slices.Contains(hookpaths.AuthorizedKeysFiles[:], base) ||
+			(filepath.Base(filepath.Dir(target)) == ".ssh" && slices.Contains(hookpaths.SSHControlFiles[:], base)) {
+			return false
+		}
+		saw = true
+	}
+	return saw
+}
+
+func v2IsNoDereferenceTouchCmd(cmd string) bool {
+	fields := strings.Fields(cmd)
+	if len(fields) < 3 {
+		return false
+	}
+	prog := strings.ToLower(filepath.Base(fields[0]))
+	if prog != "touch" && prog != "gtouch" {
+		return false
+	}
+	for _, a := range fields[1:] {
+		if a == "--" {
+			break
+		}
+		if a == "-h" || a == "--no-dereference" || (strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "--") && strings.ContainsRune(a[1:], 'h')) {
 			return true
 		}
 	}

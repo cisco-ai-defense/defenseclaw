@@ -14,6 +14,7 @@ import (
 	osuser "os/user"
 	pathpkg "path"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -830,7 +831,7 @@ func effectKnownHookConfigWritePreservesRegistration(result effects.Result, f *s
 // components can select a member (effectrules.GlobReaches: ~/* does not
 // select ~/.ssh), and a known path beside the members only when it is one or
 // an ancestor of one (effectrules.KnownPathReaches).
-func factReach(f *semanticpb.EffectFact, known []string, unknownEffect bool, env effectReachEnv, flavor effects.Flavor) string {
+func factReach(f *semanticpb.EffectFact, known []string, unknownEffect bool, env effectReachEnv, flavor effects.Flavor, lexicalGlob ...string) string {
 	if len(known) > 0 {
 		if unknownEffect {
 			return effectrules.ReachName
@@ -840,6 +841,10 @@ func factReach(f *semanticpb.EffectFact, known []string, unknownEffect bool, env
 	t := f.GetTarget()
 	progName := strings.ToLower(filepath.Base(strings.ReplaceAll(f.GetOrigin().GetProgram(), `\`, "/")))
 	knownRoleRead := f.GetKind() == string(effects.KindRead) && (f.GetRoleState() == "known" || (flavor == effects.FlavorWindows && (progName == "head" || progName == "head.exe")))
+	globPat := t.GetGlob()
+	if len(lexicalGlob) > 0 && lexicalGlob[0] != "" {
+		globPat = lexicalGlob[0]
+	}
 	for _, m := range t.GetProtected() {
 		if m.GetState() != semantic.ProtectedUnknown || m.GetReason() == "link" || m.GetReason() == effectrules.ReasonLinkExact ||
 			f.GetKind() == string(effects.KindRead) && m.GetReason() == "unresolved" {
@@ -875,12 +880,12 @@ func factReach(f *semanticpb.EffectFact, known []string, unknownEffect bool, env
 			nativeDotRule := flavor == effects.FlavorWindows && (prog == "head" || prog == "head.exe")
 			dotRule := (f.GetOrigin().GetDialect() == string(effects.DialectPOSIX) || nativeDotRule) && !env.DotGlob
 			if nativeDotRule && !env.DotGlob && f.GetKind() == string(effects.KindRead) {
-				g := strings.ReplaceAll(t.GetGlob(), `\`, "/")
+				g := strings.ReplaceAll(globPat, `\`, "/")
 				if g == "" || (!strings.Contains(g, "/.") && !strings.HasPrefix(g, ".")) {
 					continue
 				}
 			}
-			if t.GetGlob() != "" && !effectrules.GlobReaches(t.GetGlob(), env.Home, flavor, dotRule, f.GetKind() == string(effects.KindDelete), m.GetSet()) {
+			if globPat != "" && !effectrules.GlobReaches(globPat, env.Home, flavor, dotRule, f.GetKind() == string(effects.KindDelete), m.GetSet()) {
 				continue
 			}
 		case "dir":
@@ -993,7 +998,18 @@ func effectReachUnplaced(c *effectClass, result effects.Result, facts []*semanti
 		}
 		if f.GetTargetState() != "known" && f.GetRoleState() == "known" &&
 			(mutatingEffectKind(kind) || kind == string(effects.KindNetworkSend)) {
-			c.roleHeld = true
+			ordinaryDynCWD := false
+			if t.GetType() == "path" && t.GetPath() == "" && t.GetGlob() == "" &&
+				len(f.GetReasons()) == 1 && f.GetReasons()[0] == "target:dynamic_cwd" {
+				if idx := int(f.GetIndex()) - 1; idx >= 0 && idx < len(result.Effects) {
+					if sp := result.Effects[idx].Target.Spelling; sp != "" && !v2SpellingMayBeProtectedInUnresolvedCWD(sp) {
+						ordinaryDynCWD = true
+					}
+				}
+			}
+			if !ordinaryDynCWD {
+				c.roleHeld = true
+			}
 		}
 	}
 	if !unknown || (sawPathFact && allUnprovenWinEnvRead && !code && !dynamicExec) {
@@ -1017,7 +1033,8 @@ func effectReachUnplaced(c *effectClass, result effects.Result, facts []*semanti
 			accounted[p] = true
 		}
 	}
-	if set, ok := effectrules.TextNamesProtected(text, home, flavor, accounted); ok {
+	scanText := v2StripReadOnlyTestPredicates(text)
+	if set, ok := effectrules.TextNamesProtected(scanText, home, flavor, accounted); ok {
 		c.touches = true
 		c.sets = dedupeStrings(append(c.sets, set))
 		r := effectrules.ReachName
@@ -1191,6 +1208,9 @@ func effectShadowFindings(res EffectShadowResult, mode effectRulesMode) []RuleFi
 			// The 1.0.10 tamper.detector_state_write title (GAP-0747, GAP-1261).
 			f.Title = "DefenseClaw security state mutation"
 		}
+		if proof.Target == decide.TargetAuthorizedKeys {
+			f.Title = "SSH authorized keys mutation"
+		}
 		f.proof = newFindingProof(findingProofEffect, ruleID, mode == effectRulesOn)
 		findings = append(findings, f)
 	}
@@ -1267,7 +1287,7 @@ func effectShadowFindings(res EffectShadowResult, mode effectRulesMode) []RuleFi
 // new non-state entry is not state (rel-1-0-10:GAP-1285). The program must
 // write the operand (role known) and the path must be canonical and literal.
 func stateFolderWriteProof(f *semanticpb.EffectFact, flavor effects.Flavor) (decide.Proof, bool) {
-	if f == nil || f.GetRoleState() != "known" {
+	if f == nil || !effectNamedRoleKnown(f) {
 		return decide.Proof{}, false
 	}
 	switch effects.Kind(f.GetKind()) {
@@ -1379,7 +1399,7 @@ func knownProtectedMutationProofs(f *semanticpb.EffectFact, flavor effects.Flavo
 // proof.
 func knownCredentialReadProof(result effects.Result, f *semanticpb.EffectFact) (decide.Proof, bool) {
 	if f == nil || f.GetKind() != string(effects.KindRead) ||
-		f.GetTargetState() != "known" || (f.GetRoleState() != "known" && !effectrules.EnvInput(f)) {
+		f.GetTargetState() != "known" || !effectNamedRoleKnown(f) {
 		return decide.Proof{}, false
 	}
 	var target decide.TargetClass
@@ -1854,4 +1874,18 @@ func effectProofTarget(sets []string) decide.TargetClass {
 		return decide.TargetOther
 	}
 	return decide.TargetNone
+}
+
+var (
+	reReadOnlyBracketTest = regexp.MustCompile(`\[{1,2}\s+-[a-zA-Z]+\s+[^\]]+\]{1,2}`)
+	reReadOnlyTestBuiltin = regexp.MustCompile(`\btest\s+-[a-zA-Z]+\s+[^;&|\n)]+`)
+)
+
+func v2StripReadOnlyTestPredicates(text string) string {
+	if !strings.Contains(text, "[") && !strings.Contains(text, "test ") {
+		return text
+	}
+	out := reReadOnlyBracketTest.ReplaceAllString(text, "[ -e _ ]")
+	out = reReadOnlyTestBuiltin.ReplaceAllString(out, "test -e _")
+	return out
 }

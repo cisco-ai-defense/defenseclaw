@@ -84,56 +84,6 @@ func overLimitWriteBoundedTwinRequest(request trustedActionRequest, facts action
 	return twin, true
 }
 
-func overLimitCommandBoundedTwinRequest(request trustedActionRequest, facts actionfacts.Facts) (trustedActionRequest, bool) {
-	input, ok := actionfacts.OverLimitCommandBoundedTwin(request.Input, facts)
-	if !ok {
-		return trustedActionRequest{}, false
-	}
-	twin := request
-	twin.Input = input
-	twin.Input.DialectHint = overLimitTwinDialect(request, input)
-	twin.LegacyText = string(input.Args)
-	if len(input.Args) == 0 {
-		twin.LegacyText = input.Command
-	}
-	twin.conflictSource = nil
-	twin.record, twin.recordTelemetry = nil, nil
-	return twin, true
-}
-
-func overLimitTwinDialect(request trustedActionRequest, input actionfacts.Input) actionfacts.Dialect {
-	if input.DialectHint != "" || !request.windowsDialectReadings {
-		return input.DialectHint
-	}
-	if request.Connector == "claudecode" {
-		return claudeCodeWindowsShellDialect(input)
-	}
-	if len(input.Args) == 0 {
-		dialect, _ := selectWindowsShellDialectReading(input.Tool, input.Command, input)
-		return dialect
-	}
-	return agentHookWindowsShellDialect(input)
-}
-
-func sqlQueryChunkRequests(request trustedActionRequest, facts actionfacts.Facts, split actionfacts.OverLimitWordSplit) []trustedActionRequest {
-	if len(split.QueryChunks) == 0 {
-		return nil
-	}
-	command := posixInputLimitCommand(request, facts)
-	requests := make([]trustedActionRequest, 0, len(split.QueryChunks))
-	for _, text := range split.QueryChunks {
-		if actionfacts.ShellInputPastByteBound(text, len(request.Input.Args)) {
-			continue
-		}
-		chunk := bashReadingRequest(request, command, text)
-		if !actionfacts.OverLimitTwinWithinBounds(chunk.Input, text) {
-			continue
-		}
-		requests = append(requests, chunk)
-	}
-	return requests
-}
-
 var v2PodExecDatabaseRuleIDs = map[string]bool{
 	"attack.http_command_injection":                                     true,
 	"attack.http_sql_injection":                                         true,
@@ -258,8 +208,14 @@ func v2AppendExactContractFindings(
 		v2SSHPrivateKeyWriteProof(request.Input, facts) {
 		addContract("PATH-SSH-DIR", true, false)
 	}
-	if len(actionfacts.ExactSourceArchiveUploads(facts)) > 0 {
+	if len(actionfacts.ExactSourceArchiveUploads(facts)) > 0 &&
+		!slices.ContainsFunc(findings, func(f RuleFinding) bool { return f.RuleID == "exfil.source_archive_external_transfer" }) {
 		addContract("exfil.source_archive_external_transfer", false, true)
+		for i := range findings {
+			if findings[i].RuleID == "exfil.source_archive_external_transfer" {
+				findings[i].Evidence = ""
+			}
+		}
 	}
 	return findings
 }

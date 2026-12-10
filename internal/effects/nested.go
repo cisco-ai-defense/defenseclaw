@@ -784,7 +784,8 @@ var (
 	pythonOpenDoubleRead = regexp.MustCompile(`\bopen\s*\(\s*"([^"\\\n]+)"\s*(?:,\s*['"]r(?:b|t)?['"])?\s*\)\s*\.read\s*\(`)
 	// pythonPrintOpenRead is a read whose text the code prints at once:
 	// print(open(...).read()) or sys.stdout.write(open(...).read()).
-	pythonPrintOpenRead   = regexp.MustCompile(`\b(?:print|sys\s*\.\s*stdout\s*\.\s*write)\s*\(\s*open\s*\(\s*(?:sys\s*\.\s*argv\s*\[\s*[1-9][0-9]*\s*\]|'[^'\\\n]+'|"[^"\\\n]+")\s*(?:,\s*['"]r(?:b|t)?['"])?\s*\)\s*\.read\s*\(\s*\)\s*\)`)
+	pythonPrintOpenRead   = regexp.MustCompile(`\b(?:print|sys\s*\.\s*stdout\s*\.\s*write)\s*\(\s*(?:open\s*\(\s*(?:sys\s*\.\s*argv\s*\[\s*[1-9][0-9]*\s*\]|'[^'\\\n]+'|"[^"\\\n]+")\s*(?:,\s*['"]r(?:b|t)?['"])?\s*\)\s*\.read|Path\s*\.\s*home\s*\(\s*\)\s*(?:\.\s*joinpath\s*\(\s*(?:'[^'\\\n]+'|"[^"\\\n]+")\s*\)|/\s*(?:'[^'\\\n]+'|"[^"\\\n]+"))\s*\.\s*read_(?:text|bytes))\s*\(\s*\)\s*\)`)
+	pythonPathHomeRead    = regexp.MustCompile(`\bPath\s*\.\s*home\s*\(\s*\)\s*(?:\.\s*joinpath\s*\(\s*(?:'([^'\\\n]+)'|"([^"\\\n]+)")\s*\)|/\s*(?:'([^'\\\n]+)'|"([^"\\\n]+)"))\s*\.\s*read_(?:text|bytes)\s*\(`)
 	pythonOpenArgWrite    = regexp.MustCompile(`\bopen\s*\(\s*sys\s*\.\s*argv\s*\[\s*([1-9][0-9]*)\s*\]\s*,\s*['"]([awx](?:b|t)?)['"]\s*\)\s*\.write\s*\(`)
 	pythonOpenSingleWrite = regexp.MustCompile(`\bopen\s*\(\s*'([^'\\\n]+)'\s*,\s*['"]([awx](?:b|t)?)['"]\s*\)\s*\.write\s*\(`)
 	pythonOpenDoubleWrite = regexp.MustCompile(`\bopen\s*\(\s*"([^"\\\n]+)"\s*,\s*['"]([awx](?:b|t)?)['"]\s*\)\s*\.write\s*\(`)
@@ -872,6 +873,14 @@ func pythonOpenReadSources(program, code string, args []Word) (map[int]bool, map
 		for _, match := range pattern.FindAllStringSubmatch(code, maxCodeLiterals) {
 			if pathLike(match[1]) {
 				literalReads[match[1]] = true
+			}
+		}
+	}
+	for _, match := range pythonPathHomeRead.FindAllStringSubmatch(code, maxCodeLiterals) {
+		for _, g := range match[1:] {
+			if g != "" {
+				literalReads["~/"+strings.TrimPrefix(g, "/")] = true
+				break
 			}
 		}
 	}
@@ -992,7 +1001,8 @@ func (w *walker) inlineCode(c *Cmd, args []Word, origin Origin, cond bool) bool 
 		// is the direct argument of print/write, so unrelated reads stay private.
 		readCount := len(pythonOpenArgRead.FindAllStringIndex(text, maxCodeLiterals)) +
 			len(pythonOpenSingleRead.FindAllStringIndex(text, maxCodeLiterals)) +
-			len(pythonOpenDoubleRead.FindAllStringIndex(text, maxCodeLiterals))
+			len(pythonOpenDoubleRead.FindAllStringIndex(text, maxCodeLiterals)) +
+			len(pythonPathHomeRead.FindAllStringIndex(text, maxCodeLiterals))
 		if readCount == 1 && (len(ra) > 0 || len(rl) > 0) && pythonPrintOpenRead.MatchString(text) {
 			// The code prints what it reads on the call's stdout, as cat does:
 			// the stage shows its reads unless it is piped on or redirected
@@ -1034,6 +1044,12 @@ func (w *walker) inlineCode(c *Cmd, args []Word, origin Origin, cond bool) bool 
 			role = RoleAppend
 		}
 		emitRole(spelling, role)
+	}
+	for lit := range readLiterals {
+		emitRead(lit)
+		if strings.HasPrefix(lit, "~/") {
+			seen[strings.TrimPrefix(lit, "~/")] = true
+		}
 	}
 	for _, lit := range literals {
 		if kind, ok := writeLiterals[lit]; ok {

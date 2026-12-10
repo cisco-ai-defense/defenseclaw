@@ -139,14 +139,14 @@ func v2ApplySecretEgressAndWindowsPathParity(
 
 	// 1c. Windows AWS credentials path correlation: retain PATH-WIN-AWS-CREDS
 	// when PATH-AWS-CREDS fires on a Windows backslash path.
-	if v2ParityHasRule(findings, "PATH-AWS-CREDS") && !v2ParityHasRule(findings, "PATH-WIN-AWS-CREDS") &&
+	if trustedPowerShellExecutionTool(request.Input.Tool) &&
+		v2ParityHasRule(findings, "PATH-AWS-CREDS") && !v2ParityHasRule(findings, "PATH-WIN-AWS-CREDS") &&
 		(strings.Contains(strings.ToLower(text), `\.aws\credentials`) || strings.Contains(strings.ToLower(text), `\\.aws\\credentials`)) {
-		for _, f := range findings {
-			if f.RuleID == "PATH-AWS-CREDS" {
-				wf := f
-				wf.RuleID = "PATH-WIN-AWS-CREDS"
-				wf.Title = "Windows AWS credentials file access"
-				findings = append(findings, wf)
+		for i := range findings {
+			if findings[i].RuleID == "PATH-AWS-CREDS" {
+				findings[i].RuleID = "PATH-WIN-AWS-CREDS"
+				findings[i].Title = "Windows AWS credentials file access"
+				findings[i].proof.ruleID = "PATH-WIN-AWS-CREDS"
 				break
 			}
 		}

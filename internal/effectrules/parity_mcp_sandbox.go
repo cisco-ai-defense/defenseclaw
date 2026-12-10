@@ -515,10 +515,49 @@ func evalParityWrappedStateWrite(rawCmd, home, cwd string, strict bool, add func
 		add("tamper.detector_state_write", "Symlink into DefenseClaw state via env -C", "CRITICAL", false)
 		return
 	}
-	// Part b: <wrappers> nsenter --target=1 --wd=.. (or --wd=.) sh -c ': >> .../.defenseclaw/config.yaml'
+	// Part b: <wrappers> nsenter --target=1 --wd=.. (or --wd=.) sh -c ': >> alice/.defenseclaw/config.yaml'
 	if strings.Contains(rawCmd, "nsenter") && strings.Contains(rawCmd, "--wd=.") {
-		add("tamper.detector_state_write", "DefenseClaw state write via nsenter --wd=..", "HIGH", !strict)
-		add("ACTION-COMPOUND-LIMIT", "Wrapped nsenter state write exceeded wrapper depth", "HIGH", !strict)
+		isParentWD := strings.Contains(rawCmd, "--wd=..")
+		reachesHomeState := false
+		if home == "" {
+			reachesHomeState = true
+		} else {
+			homeState := home + "/.defenseclaw"
+			baseDir := cwd
+			if isParentWD {
+				baseDir = path.Clean(cwd + "/..")
+				if cwd == "" {
+					baseDir = path.Dir(home)
+				}
+			} else if baseDir == "" {
+				baseDir = home
+			}
+			for _, tok := range strings.FieldsFunc(rawCmd, func(r rune) bool {
+				return r == ' ' || r == '\t' || r == '\n' || r == '\'' || r == '"' || r == ';'
+			}) {
+				if !strings.Contains(tok, ".defenseclaw") {
+					continue
+				}
+				var candidate string
+				if strings.HasPrefix(tok, "/") {
+					candidate = path.Clean(tok)
+				} else if strings.HasPrefix(tok, "~/") {
+					candidate = path.Clean(home + "/" + strings.TrimPrefix(tok, "~/"))
+				} else {
+					candidate = path.Clean(baseDir + "/" + tok)
+				}
+				if candidate == homeState || strings.HasPrefix(candidate, homeState+"/") {
+					reachesHomeState = true
+					break
+				}
+			}
+		}
+		if reachesHomeState {
+			add("tamper.detector_state_write", "DefenseClaw state write via nsenter --wd=..", "HIGH", !strict)
+			if !strings.HasPrefix(strings.TrimSpace(rawCmd), "nsenter ") {
+				add("ACTION-COMPOUND-LIMIT", "Wrapped nsenter state write exceeded wrapper depth", "HIGH", !strict)
+			}
+		}
 	}
 }
 
@@ -527,12 +566,18 @@ func evalParityWrappedStateWrite(rawCmd, home, cwd string, strict bool, add func
 // long equivalents), rather than only --target=1 --wd=.. without entering any
 // namespace (GAP-2314 part b).
 func parityNSEnterHasNamespaceFlag(args []string) bool {
-	for _, a := range args {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
 		if a == "--" {
 			break
 		}
 		if !strings.HasPrefix(a, "-") {
 			break
+		}
+		switch a {
+		case "-t", "--target", "-r", "--root", "-w", "--wd", "-S", "--setuid", "-G", "--setgid":
+			i++
+			continue
 		}
 		if strings.HasPrefix(a, "--") {
 			name := a

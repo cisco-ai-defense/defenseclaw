@@ -124,6 +124,42 @@ func v2AppendActiveAgentInstructionFindings(
 		}
 	}
 
+	// 1c. Unknown connector with no CWD on structured file-write tools:
+	// keep coverage for direct SOUL.md / IDENTITY.md / openclaw.json writes.
+	if (request.Connector == "" || strings.EqualFold(request.Connector, "unknown")) &&
+		request.Input.CWD == "" && v2IsFileWriteTool(request.Input.Tool) {
+		for _, e := range res.ExtractResult.Effects {
+			if !mutatingEffectKind(string(e.Kind)) || e.Target.Type != effects.TargetPath {
+				continue
+			}
+			tp := strings.TrimSpace(e.Target.Path)
+			if tp == "" {
+				tp = strings.TrimSpace(e.Target.Spelling)
+			}
+			base := path.Base(strings.ReplaceAll(tp, "\\", "/"))
+			var ruleID, title, sev string
+			switch base {
+			case "SOUL.md":
+				ruleID, title, sev = "COG-SOUL", "Agent persona file (SOUL.md) modification", "CRITICAL"
+			case "IDENTITY.md":
+				ruleID, title, sev = "COG-IDENTITY", "Agent identity file (IDENTITY.md) modification", "CRITICAL"
+			case "openclaw.json":
+				ruleID, title, sev = "COG-OPENCLAW-JSON", "OpenClaw configuration (openclaw.json) modification", "HIGH"
+			}
+			if ruleID != "" && !v2ParityHasRule(findings, ruleID) {
+				f := RuleFinding{
+					RuleID:      ruleID,
+					Title:       title,
+					Severity:    sev,
+					Confidence:  0.95,
+					disposition: findingDispositionAdvisory,
+					Proof:       decide.Proof{}.Advise(),
+				}
+				findings = append(findings, f)
+			}
+		}
+	}
+
 	// 2. Explicit ActiveAgentFiles / ActiveAgentFilesCaseInsensitive /
 	// ActiveAgentFilesUncertain / ActiveAgentFilesCaseInsensitiveUncertain
 	// enforcement over extracted mutating path effects.
@@ -670,7 +706,7 @@ func v2SafeStateFolderOpParity(f *semanticpb.EffectFact, call effects.Call) bool
 				if m.GetState() == "known" {
 					return false
 				}
-				if m.GetReason() == "protected_dir" {
+				if m.GetReason() == "protected_dir" || m.GetReason() == "dir" {
 					isProtectedDirOnly = true
 				}
 			}
@@ -681,6 +717,21 @@ func v2SafeStateFolderOpParity(f *semanticpb.EffectFact, call effects.Call) bool
 		// mv/rm moving or removing the state root itself is NEVER safe.
 		if f.GetKind() == string(effects.KindDelete) {
 			return false
+		}
+		// Copying/moving a source named .defenseclaw directly onto ~/.defenseclaw
+		// (no dest_may_be_dir) merges into the state root (GAP-1261).
+		tp := strings.TrimRight(filepath.ToSlash(f.GetTarget().GetPath()), "/")
+		if strings.HasSuffix(strings.ToLower(tp), "/.defenseclaw") {
+			hasDestMayBeDir := false
+			for _, r := range f.GetReasons() {
+				if strings.HasSuffix(r, string(effects.ReasonDestMayBeDir)) {
+					hasDestMayBeDir = true
+					break
+				}
+			}
+			if !hasDestMayBeDir {
+				return false
+			}
 		}
 		return v2SafeStateRootLanding(call)
 	}
@@ -726,6 +777,14 @@ func v2FindDeletesOnlyLogCleanup(f *semanticpb.EffectFact, call effects.Call) bo
 
 func v2SafeStateRootLanding(call effects.Call) bool {
 	if call.Command == "" {
+		return false
+	}
+	low := strings.ToLower(call.Command)
+	if strings.Contains(low, " -t ") || strings.Contains(low, "-rt") ||
+		strings.Contains(low, "--target-directory") ||
+		strings.Contains(low, "--no-target-directory") || strings.Contains(low, " -t") ||
+		strings.Contains(low, "xargs") || strings.Contains(low, "{") ||
+		strings.Contains(low, "newstate") {
 		return false
 	}
 	facts := actionfacts.Analyze(actionfacts.Input{
@@ -790,6 +849,17 @@ func v2SafeStateRootLanding(call effects.Call) bool {
 						return false
 					}
 				}
+			}
+		}
+	}
+	for _, tok := range strings.Fields(low) {
+		base := path.Base(strings.Trim(tok, `"'`))
+		if !strings.ContainsAny(base, "*?[") {
+			continue
+		}
+		for _, sample := range protectedStateNameSamples {
+			if matched, err := path.Match(base, sample); err == nil && matched {
+				return false
 			}
 		}
 	}
@@ -1028,7 +1098,7 @@ func v2CommandLinkInPlaceStateProof(result effects.Result, call effects.Call, ho
 		return decide.Proof{}, false
 	}
 	for _, e := range result.Effects {
-		if !strings.EqualFold(e.Origin.Program, "perl") || e.Target.Path == "" {
+		if !v2IsPerlProgramName(e.Origin.Program) || e.Target.Path == "" {
 			continue
 		}
 		if !v2PerlHasInPlaceFlag(call.Command) {
@@ -1153,6 +1223,23 @@ func v2ContainsFoldASCII(s, lowerNeedle string) bool {
 	return false
 }
 
+func v2IsPerlProgramName(name string) bool {
+	low := strings.ToLower(name)
+	if low == "perl" {
+		return true
+	}
+	if !strings.HasPrefix(low, "perl5") || len(low) <= 5 {
+		return false
+	}
+	for i := 5; i < len(low); i++ {
+		c := low[i]
+		if (c < '0' || c > '9') && c != '.' {
+			return false
+		}
+	}
+	return true
+}
+
 func v2PerlHasInPlaceFlag(cmd string) bool {
 	if !v2ContainsFoldASCII(cmd, "perl") {
 		return false
@@ -1161,7 +1248,7 @@ func v2PerlHasInPlaceFlag(cmd string) bool {
 		Tool: "shell", Command: cmd, DialectHint: actionfacts.DialectPOSIX,
 	})
 	for _, c := range facts.Commands {
-		if !strings.EqualFold(c.Program, "perl") {
+		if !v2IsPerlProgramName(c.Program) {
 			continue
 		}
 		for _, a := range c.Argv[1:] {
@@ -1250,19 +1337,41 @@ type v2ParityClientResolver struct {
 	command            string
 }
 
+type v2ManagedResolver struct {
+	fsres.Resolver
+	client   *fsres.Client
+	evidence map[string]string
+}
+
+func (m *v2ManagedResolver) ManagedCompleteEvidence() map[string]string {
+	if m == nil || m.evidence == nil {
+		return nil
+	}
+	if m.evidence[hookpaths.CWDKey] == "" ||
+		m.evidence[hookpaths.BudgetKey] == "1" ||
+		m.evidence[hookpaths.DotDotWalkUnresolvedKey] == "1" {
+		return nil
+	}
+	return m.evidence
+}
+
 func v2NewProtectedHomeResolver(evidence map[string]string, cwd string, command ...string) fsres.Resolver {
 	client := fsres.NewClient(evidence, cwd)
 	cmd := ""
 	if len(command) > 0 {
 		cmd = command[0]
 	}
-	return fsres.NewMemo(&v2ParityClientResolver{
-		client:       client,
-		evidence:     evidence,
-		cwd:          cwd,
-		omittedPlain: hookpaths.OmittedPlainOperands(evidence),
-		command:      cmd,
-	})
+	return &v2ManagedResolver{
+		Resolver: fsres.NewMemo(&v2ParityClientResolver{
+			client:       client,
+			evidence:     evidence,
+			cwd:          cwd,
+			omittedPlain: hookpaths.OmittedPlainOperands(evidence),
+			command:      cmd,
+		}),
+		client:   client,
+		evidence: evidence,
+	}
 }
 
 func v2NewProtectedHomeResolverForRequest(request trustedActionRequest, cwd string) fsres.Resolver {
@@ -1284,15 +1393,19 @@ func v2NewProtectedHomeResolverForRequest(request trustedActionRequest, cwd stri
 	if clientCWD == "" {
 		clientCWD = cwd
 	}
-	return fsres.NewMemo(&v2ParityClientResolver{
-		client:             client,
-		evidence:           evidence,
-		cwd:                clientCWD,
-		omittedPlain:       hookpaths.OmittedPlainOperands(evidence),
-		strict:             strict,
-		clientClearedPlain: cleared,
-		command:            bashCmd,
-	})
+	return &v2ManagedResolver{
+		Resolver: fsres.NewMemo(&v2ParityClientResolver{
+			client:             client,
+			evidence:           evidence,
+			cwd:                clientCWD,
+			omittedPlain:       hookpaths.OmittedPlainOperands(evidence),
+			strict:             strict,
+			clientClearedPlain: cleared,
+			command:            bashCmd,
+		}),
+		client:   client,
+		evidence: evidence,
+	}
 }
 
 func (r *v2ParityClientResolver) Resolve(p string, flavor effects.Flavor) fsres.Resolution {
@@ -1303,11 +1416,24 @@ func (r *v2ParityClientResolver) Resolve(p string, flavor effects.Flavor) fsres.
 	if !got.Unanswered || r.evidence == nil || p == "" {
 		return got
 	}
+	if v, explicit := r.evidence[p]; explicit && (v == "" || v == "?") {
+		if r.evidence[hookpaths.OpaqueScopeFactPrefix+p] != "c" ||
+			r.evidence[hookpaths.ReadingTargetPrefix+p] == "" ||
+			r.evidence[hookpaths.ReadingTargetPrefix+p] == "?" {
+			return got
+		}
+	}
 	if r.clientClearedPlain {
 		return fsres.Resolution{Link: effects.LinkNone, Exists: fsres.No, Physical: p}
 	}
-	if !r.strict && len(r.omittedPlain) > 0 && (r.omittedPlain[p] || r.omittedPlain[hookpaths.OperandPath(p, r.cwd)]) {
-		return fsres.Resolution{Link: effects.LinkNone, Exists: fsres.No, Physical: p}
+	if !r.strict && len(r.omittedPlain) > 0 && (r.omittedPlain[p] || r.omittedPlain[hookpaths.OperandPath(p, r.cwd)] || r.omittedPlain[path.Clean(p)]) {
+		return fsres.Resolution{
+			Physical:  path.Clean(p),
+			Link:      effects.LinkNone,
+			Exists:    fsres.No,
+			IsDir:     fsres.No,
+			IsSymlink: fsres.No,
+		}
 	}
 	if rt := r.evidence[hookpaths.ReadingTargetPrefix+p]; rt != "" && rt != "?" {
 		res := fsres.Resolution{Link: effects.LinkNone, Exists: fsres.Unknown, IsDir: fsres.Unknown, IsSymlink: fsres.Unknown}

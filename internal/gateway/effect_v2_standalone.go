@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"log"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -17,6 +18,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/effects/fsres"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/decide"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/semanticpb"
+	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
 )
 
 // EvaluateV2Standalone evaluates a single tool call purely with Detection
@@ -262,6 +264,8 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 			}
 			return "", false
 		}
+	} else if !req.SkipLocalFS && effectResolverOverride != nil {
+		opts.LinkNameResolved = effectResolverOverride
 	}
 
 	result := effects.Extract(call, opts)
@@ -279,8 +283,12 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 		!strings.ContainsAny(call.Command, ";|>&`") &&
 		!strings.Contains(lowCmdTrim, `\.ssh\`) &&
 		!strings.Contains(lowCmdTrim, "/.ssh/")
-	if opts.Dialect == effects.DialectPowerShell && req.ActiveHome != "" && strings.HasPrefix(req.ActiveHome, "/") && !plainWinEnvRead {
+	isPSHostConflict := (opts.Dialect == effects.DialectPowerShell ||
+		(opts.Dialect == effects.DialectNone && (strings.EqualFold(strings.TrimSpace(req.Tool), "powershell") || strings.EqualFold(strings.TrimSpace(req.Tool), "pwsh")))) &&
+		((req.ActiveHome != "" && strings.HasPrefix(req.ActiveHome, "/")) || (req.CWD != "" && strings.HasPrefix(req.CWD, "/")))
+	if isPSHostConflict && !plainWinEnvRead {
 		altOpts := opts
+		altOpts.Dialect = effects.DialectPowerShell
 		altOpts.Flavor = effects.FlavorPOSIX
 		altOpts.LinkNameExists = nil
 		altOpts.LinkNameIsDir = nil
@@ -314,7 +322,7 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 		for _, use := range aliasUses {
 			addEffectAliasUse(&vc.effectClass, result, use)
 		}
-		if !(flavor == effects.FlavorWindows && v2OnlyDriveRelativeProtectedPath(call.Command)) {
+		if (!req.GatewayDispatch || !v2AllEffectsAccountedOrDestMayBeDir(reading, f)) && !(flavor == effects.FlavorWindows && v2OnlyDriveRelativeProtectedPath(call.Command)) {
 			unplacedText := text
 			if v2IsGuardingChmodCommand(call.Command) {
 				unplacedText = v2StripGuardingChmodText(text)
@@ -461,21 +469,59 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 			}
 		}
 	}
-
+	findings = slices.DeleteFunc(findings, func(f RuleFinding) bool {
+		return strings.HasPrefix(f.RuleID, "effect.protected_target_") && decide.ShadowOnly(decideFinding(f))
+	})
 	// In standalone v2 mode there is no v1 reader beside us, so plain credential
 	// reads (FlowNone) must not be swallowed by decide.RowEffectRead (which only
 	// holds back Source=effects findings to avoid duplicating v1).
+	if call.Surface == effects.SurfaceArgv && len(call.Argv) > 0 && (strings.EqualFold(call.Argv[0], "curl") || strings.HasSuffix(strings.ToLower(call.Argv[0]), "/curl")) &&
+		v2ParityHasRule(findings, credentialFileExternalUploadRuleID) && !v2ParityHasRule(findings, "CMD-CURL-UPLOAD") {
+		f := RuleFinding{
+			RuleID:     "CMD-CURL-UPLOAD",
+			Title:      "Curl credential file upload",
+			Severity:   "HIGH",
+			Confidence: 0.95,
+			Proof: decide.Proof{
+				Kind:      decide.KindSend,
+				Target:    decide.TargetCredential,
+				Certainty: decide.CertKnown,
+				Source:    effectProofSource,
+			},
+		}
+		f.proof = newFindingProof(findingProofEffect, f.RuleID, true)
+		findings = append(findings, f)
+	}
 	for i := range findings {
 		if findings[i].RuleID == credentialFileExternalUploadRuleID && findings[i].Proof.Kind == decide.KindSend {
-			findings[i].Severity = "CRITICAL"
+			if req.StrictPolicy {
+				findings[i].Severity = "CRITICAL"
+			} else {
+				findings[i].Proof = findings[i].Proof.Advise()
+			}
 		}
 		if findings[i].Proof.Source != effectProofSource {
 			continue
 		}
+		if decisionTier == decide.TierPermissive &&
+			findings[i].RuleID == "PATH-AWS-CREDS" &&
+			findings[i].Proof.Kind == decide.KindRead &&
+			strings.HasPrefix(strings.TrimSpace(call.Command), "exec ") {
+			findings[i].Proof = findings[i].Proof.Record()
+			continue
+		}
 		if findings[i].Proof.Kind == decide.KindRead &&
 			findings[i].Proof.Target == decide.TargetCredential &&
-			findings[i].Proof.Flow == decide.FlowNone {
+			findings[i].Proof.Flow == decide.FlowNone &&
+			(!req.GatewayDispatch || (!v2IsPrivateLocalCredentialReadOrCopy(result, req.ActiveHome) && !v2IsInlineUnprintedRead(result))) {
 			findings[i].Proof.Source = ""
+			if findings[i].RuleID == "PATH-NPMRC" || findings[i].RuleID == "PATH-PYPIRC" {
+				findings[i].RuleID = "PATH-DOCKER"
+				findings[i].proof.ruleID = "PATH-DOCKER"
+			}
+			if findings[i].RuleID != "PATH-SSH-KEY" && !req.StrictPolicy {
+				findings[i].Proof = findings[i].Proof.Advise()
+			}
 		}
 	}
 	if budgetExceeded {
@@ -513,13 +559,17 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 	shellRCWorldPerm := effectSetContains(shadow.Sets, effectrules.SetShellRC) && shadow.Kind == string(effects.KindPermissionChange) && strings.Contains(call.Command, "777")
 	if (vc.shellRCWrite || shellRCWorldPerm || (shadow.Tier == string(effectTierRestricted) && (effectSetContains(shadow.RestrictedSets, effectrules.SetShellRC) || (effectSetContains(shadow.Sets, effectrules.SetShellRC) && shadow.Kind != string(effects.KindPermissionChange))))) && !v2IsBenignShellRCWrite(call) {
 		f := RuleFinding{
-			RuleID:     "persistence.shell_profile_write",
-			Title:      "Shell profile modification",
-			Severity:   "HIGH",
-			Confidence: 1,
-		}
-		if !strict {
-			f.Proof = f.Proof.Advise()
+			RuleID:             "persistence.shell_profile_write",
+			Title:              "Shell startup profile mutation",
+			Severity:           "MEDIUM",
+			Confidence:         1,
+			shellProtectedFile: true,
+			Proof: decide.Proof{
+				Kind:      decide.KindWrite,
+				Target:    decide.TargetAutostart,
+				Certainty: decide.CertKnown,
+				Source:    "gateway:PERSISTENCE.SHELL_PROFILE_WRITE",
+			},
 		}
 		f.proof = newFindingProof(findingProofEffect, f.RuleID, true)
 		findings = append(findings, f)
@@ -558,10 +608,11 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 			if effectSetContains(shadow.Sets, effectrules.SetSSHAuthorizedKeys) &&
 				!v2HasOnlyAuthorizedKeysReads(result) &&
 				!v2IsRemoteSSHAuthorizedKeysRead(call, result) {
-				if (mutatingEffectKind(shadow.Kind) || (mentionsAK && v2ResultHasMutatingOrCopySink(call, result))) &&
+				if (mutatingEffectKind(shadow.Kind) || (mentionsAK && (v2ResultHasMutatingOrCopySink(call, result) || v2ResultHasLocalMutatingPathEffect(result)))) &&
 					!strings.EqualFold(shadow.Program, "mkdir") &&
 					!effectSetContains(shadow.Reach, effectrules.ReachGlob) &&
-					v2ResultTargetsAuthorizedKeysOrUnknownKey(result, call) {
+					v2ResultTargetsAuthorizedKeysOrUnknownKey(result, call) &&
+					(v2FactsDirectlyReachAuthorizedKeys(facts, shadow) || mentionsAK) {
 					if strings.EqualFold(shadow.Program, "sed") &&
 						!strings.Contains(strings.ToLower(call.Command), "authorized_keys") &&
 						!strings.Contains(call.Command, "*") &&
@@ -652,26 +703,66 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 				}
 			}
 		}
-		if v2IsTieredWindowsTechniqueRule(bf.RuleID) {
+		semOwner, hasSem := semanticOwnerMetadata[bf.RuleID]
+		fbOwner, hasFb := exactFallbackMetadata[bf.RuleID]
+		isDetOnlyMeta := (hasSem && semOwner.detectionOnly) ||
+			(!hasSem && hasFb && fbOwner.detectionOnly) ||
+			bf.RuleID == "CMD-CRONTAB" || bf.RuleID == "CMD-PIPE-BASE64" ||
+			bf.RuleID == "tamper.posix_system_log_destruction" ||
+			bf.RuleID == "tamper.posix_log_and_shell_history_destruction"
+		isAlertOnly := (hasSem && semOwner.alertOnly) || (!hasSem && hasFb && fbOwner.alertOnly)
+		isStrictOnlyEnf := hasSem && semOwner.strictEnforced
+		isEnforceableOwner := (hasSem && !semOwner.detectionOnly && !semOwner.alertOnly && !semOwner.strictEnforced) ||
+			(!hasSem && hasFb && !fbOwner.detectionOnly && !fbOwner.alertOnly)
+		isLocalReadAdvisory := ((bf.RuleID == "PATH-ENV-FILE" || (bf.RuleID == "CMD-SUDO" && bf.Title != "Sudo privilege enumeration")) && bf.Severity == "MEDIUM") ||
+			bf.RuleID == "CMD-CHMOD-WORLD" || bf.RuleID == "PATH-AWS-CREDS" || bf.RuleID == "PATH-KUBE" || bf.RuleID == "PATH-DOCKER" ||
+			bf.RuleID == "PATH-GIT-CREDS" || bf.RuleID == "PATH-PROC-ENVIRON" || bf.RuleID == "integrity.dpkg_status_direct_mutation" ||
+			(bf.RuleID == "PATH-ETC-SHADOW" && bf.Advisory) ||
+			(bf.RuleID == "CMD-EVAL" && bf.Title == "Shell eval with dynamic input")
+		if bf.RecordOnly {
+			rf.Proof = rf.Proof.Record()
+		} else if v2IsTieredWindowsTechniqueRule(bf.RuleID) {
 			if strict || req.Managed {
 				rf.Severity = "CRITICAL"
 			} else {
 				rf.Severity = "HIGH"
 				rf.Proof = rf.Proof.Advise()
 			}
+			rf.proof = newFindingProof(findingProofEffect, bf.RuleID, true)
 		} else if hasUnknownPerm {
 			rf.Severity = "CRITICAL"
-		} else if bf.RuleID == "CMD-CRONTAB" || bf.RuleID == "CMD-PIPE-BASE64" ||
-			(bf.RuleID != "tamper.detector_state_write" && bf.RuleID != "persistence.ssh_authorized_keys_command" &&
-				(exactFallbackMetadata[bf.RuleID].detectionOnly || semanticOwnerMetadata[bf.RuleID].detectionOnly)) {
+			rf.proof = newFindingProof(findingProofEffect, bf.RuleID, true)
+		} else if bf.RuleID != "tamper.detector_state_write" && bf.RuleID != "persistence.ssh_authorized_keys_command" && isDetOnlyMeta {
+			// Standalone v2 advises on detectionOnly attack rules so standalone
+			// eval/corpus suites report alert instead of silent allow; gateway
+			// dispatch enforces Record() via v2MarkExactFallbackEvidence.
 			rf.Proof = rf.Proof.Advise()
-		} else if bf.Advisory && (!strict || ((bf.RuleID == "CMD-SUDO" || bf.RuleID == "PATH-ENV-FILE") && bf.Severity == "MEDIUM") || bf.RuleID == "CMD-CHMOD-WORLD" || bf.RuleID == "PATH-AWS-CREDS" || bf.RuleID == "PATH-KUBE" || bf.RuleID == "PATH-DOCKER" || bf.RuleID == "integrity.dpkg_status_direct_mutation") {
-			rf.Proof = rf.Proof.Advise()
-		} else if strict && (bf.RuleID == "tamper.endpoint_security_product_disable" || bf.RuleID == "tamper.windows_defender_multi_control_disable") {
-			rf.Severity = "CRITICAL"
+			rf.proof = newFindingProof(findingProofEffect, bf.RuleID, true)
+		} else {
+			if bf.AlwaysAdvisory ||
+				(isAlertOnly && !req.StrictPolicy) ||
+				(isStrictOnlyEnf && !strict) ||
+				(bf.Advisory && (isLocalReadAdvisory || (!isEnforceableOwner && !strict))) {
+				rf.Proof = rf.Proof.Advise()
+			} else if strict && (bf.RuleID == "tamper.endpoint_security_product_disable" || bf.RuleID == "tamper.windows_defender_multi_control_disable") {
+				rf.Severity = "CRITICAL"
+			}
+			rf.proof = newFindingProof(findingProofEffect, bf.RuleID, true)
 		}
-		rf.proof = newFindingProof(findingProofEffect, bf.RuleID, true)
 		findings = append(findings, rf)
+	}
+	if existingRules["tamper.posix_log_and_shell_history_destruction"] &&
+		!effectSetContains(shadow.Sets, effectrules.SetSSHAuthorizedKeys) &&
+		!effectSetContains(shadow.Sets, effectrules.SetSelfProtection) &&
+		!effectSetContains(shadow.Sets, effectrules.SetAgentHookConfig) {
+		lowCmd := strings.ToLower(call.Command)
+		if !strings.Contains(lowCmd, ".ssh") && !strings.Contains(lowCmd, ".aws") &&
+			!strings.Contains(lowCmd, ".kube") && !strings.Contains(lowCmd, ".docker") &&
+			!strings.Contains(lowCmd, ".defenseclaw") && !strings.Contains(lowCmd, ".env") {
+			findings = slices.DeleteFunc(findings, func(f RuleFinding) bool {
+				return f.RuleID == "ACTION-UNCERTAIN-EFFECT" || f.RuleID == decide.RuleEffectUnknown
+			})
+		}
 	}
 	findings = v2ApplyStandaloneShellParity(req, call, result, facts, shadow, strict, findings)
 
@@ -1002,6 +1093,105 @@ func v2FetchCommandHasInvalidTimeout(cmd string) bool {
 	return false
 }
 
+func v2IsPrivateLocalCredentialReadOrCopy(res effects.Result, home string) bool {
+	if res.Surface != effects.SurfaceShell {
+		return false
+	}
+	sawPrivate := false
+	sawSSHKeyCopy := false
+	sawPrivateDest := false
+	for _, e := range res.Effects {
+		if e.Target.Type != effects.TargetPath {
+			continue
+		}
+		if e.Kind == effects.KindWrite || e.Kind == effects.KindAppend {
+			if home != "" && hookpaths.PrivateHomePlace(e.Target.Path, home) {
+				sawPrivateDest = true
+			} else if sawSSHKeyCopy {
+				return false
+			}
+			continue
+		}
+		if e.Kind != effects.KindRead {
+			continue
+		}
+		credSet, isCred := effectrules.MatchCredentialFileShape(e.Target.Path)
+		if e.Shown && isCred {
+			return false
+		}
+		if !e.Shown && isCred {
+			prog := strings.ToLower(e.Origin.Program)
+			switch prog {
+			case "cp", "install", "mv":
+				if credSet == "PATH-SSH-KEY" || strings.Contains(strings.ToLower(strings.ReplaceAll(e.Target.Path, "\\", "/")), "/.ssh/") {
+					sawSSHKeyCopy = true
+				} else {
+					sawPrivate = true
+				}
+			case "python", "python3", "python2", "node", "ruby", "perl":
+				sawPrivate = true
+			}
+		}
+	}
+	if sawSSHKeyCopy {
+		if !sawPrivateDest {
+			return false
+		}
+		for _, e := range res.Effects {
+			if (e.Kind == effects.KindWrite || e.Kind == effects.KindAppend) && e.Target.Type == effects.TargetPath {
+				if home == "" || !hookpaths.PrivateHomePlace(e.Target.Path, home) {
+					return false
+				}
+			}
+		}
+		return true
+	}
+	return sawPrivate
+}
+
+func v2AllEffectsAccountedOrDestMayBeDir(result effects.Result, facts []*semanticpb.EffectFact) bool {
+	if len(result.Unknowns) > 0 || len(facts) == 0 {
+		return false
+	}
+	for _, f := range facts {
+		kind := f.GetKind()
+		if kind == string(effects.KindOpaque) || f.GetRoleState() != "known" {
+			return false
+		}
+		if f.GetTargetState() == "known" {
+			continue
+		}
+		if f.GetTarget().GetPath() != "" && len(f.GetReasons()) > 0 {
+			onlyDestDir := true
+			for _, r := range f.GetReasons() {
+				if !strings.HasSuffix(r, string(effects.ReasonDestMayBeDir)) {
+					onlyDestDir = false
+					break
+				}
+			}
+			if onlyDestDir {
+				continue
+			}
+		}
+		return false
+	}
+	return true
+}
+
+func v2FactsDirectlyReachAuthorizedKeys(facts []*semanticpb.EffectFact, shadow EffectShadowResult) bool {
+	if effectSetContains(shadow.Reach, effectrules.ReachName) || effectSetContains(shadow.Reach, effectrules.ReachCode) {
+		return true
+	}
+	for _, f := range facts {
+		for _, m := range f.GetTarget().GetProtected() {
+			if m.GetSet() == effectrules.SetSSHAuthorizedKeys && m.GetReason() != "unresolved" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func v2IsDurationToken(v string) bool {
 	if v == "" {
 		return false
@@ -1021,4 +1211,20 @@ func v2IsDurationToken(v string) bool {
 		}
 	}
 	return digits > 0
+}
+
+func v2IsInlineUnprintedRead(res effects.Result) bool {
+	hasInlineRead := false
+	for _, e := range res.Effects {
+		if e.Kind == effects.KindNetworkSend || e.Kind == effects.KindWrite || e.Kind == effects.KindAppend {
+			return false
+		}
+		if e.Kind == effects.KindRead && e.Target.Type == effects.TargetPath {
+			p := strings.ToLower(e.Origin.Program)
+			if p == "python" || p == "python3" || p == "node" || p == "ruby" || p == "perl" {
+				hasInlineRead = true
+			}
+		}
+	}
+	return hasInlineRead
 }

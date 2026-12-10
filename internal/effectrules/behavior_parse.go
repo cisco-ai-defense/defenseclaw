@@ -134,8 +134,22 @@ func parsePOSIXCommandsWith(command string, allowHostLauncher bool) ([]parsedCmd
 	var cmds []parsedCmd
 	var pipes []parsedPipeline
 	nextPipe := 1
+	funcBodies := map[string]*syntax.Stmt{}
+	exportedFuncs := map[string]bool{}
+	walkedFuncs := map[string]bool{}
 
 	var walkNode func(n syntax.Node, pipeID, pipePos int)
+	walkFunc := func(name string) {
+		if name == "" || walkedFuncs[name] {
+			return
+		}
+		body, ok := funcBodies[name]
+		if !ok || body == nil {
+			return
+		}
+		walkedFuncs[name] = true
+		walkNode(body, 0, 0)
+	}
 	walkNode = func(n syntax.Node, pipeID, pipePos int) {
 		if n == nil || len(cmds) > 256 {
 			return
@@ -235,6 +249,63 @@ func parsePOSIXCommandsWith(command string, allowHostLauncher bool) ([]parsedCmd
 				}
 				pc = unwrapCmd(pc)
 				cmds = append(cmds, pc)
+				walkFunc(pc.program)
+				switch pc.program {
+				case "export", "declare", "typeset":
+					hasF, hasX, hasN, endOpts := false, pc.program == "export", false, false
+					for _, a := range pc.args {
+						if !endOpts && a == "--" {
+							endOpts = true
+							continue
+						}
+						if !endOpts && strings.HasPrefix(a, "-") && len(a) > 1 {
+							if strings.ContainsRune(a[1:], 'f') {
+								hasF = true
+							}
+							if strings.ContainsRune(a[1:], 'x') {
+								hasX = true
+							}
+							if strings.ContainsRune(a[1:], 'n') {
+								hasN = true
+							}
+							continue
+						}
+						if hasF {
+							if hasN {
+								delete(exportedFuncs, a)
+							} else if hasX {
+								exportedFuncs[a] = true
+							}
+						}
+					}
+				case "trap":
+					isPreview, endOpts := false, false
+					var pos []string
+					for _, a := range pc.args {
+						if !endOpts && a == "--" {
+							endOpts = true
+							continue
+						}
+						if !endOpts && strings.HasPrefix(a, "-") {
+							if a == "-p" || a == "-l" {
+								isPreview = true
+							}
+							continue
+						}
+						pos = append(pos, a)
+					}
+					if !isPreview && len(pos) >= 2 && pos[0] != "-" && pos[0] != "" {
+						if tf, ok := shellparse.Parse(pos[0]); ok && tf != nil {
+							walkNode(tf, 0, 0)
+						}
+					}
+				default:
+					if len(exportedFuncs) > 0 && pc.program != "" && mayRunExportedShellFunc(pc.program, pc.rawProgram) {
+						for name := range exportedFuncs {
+							walkFunc(name)
+						}
+					}
+				}
 				return
 			}
 			if decl, ok := x.Cmd.(*syntax.DeclClause); ok {
@@ -257,6 +328,13 @@ func parsePOSIXCommandsWith(command string, allowHostLauncher bool) ([]parsedCmd
 				}
 			}
 			if x.Cmd == nil {
+				return
+			}
+			if fd, ok := x.Cmd.(*syntax.FuncDecl); ok {
+				if fd.Name != nil && fd.Name.Value != "" && fd.Body != nil {
+					funcBodies[fd.Name.Value] = fd.Body
+					delete(walkedFuncs, fd.Name.Value)
+				}
 				return
 			}
 			syntax.Walk(x.Cmd, func(sub syntax.Node) bool {
@@ -491,7 +569,9 @@ func parsePSCommandsWith(command string, allowHostLauncher bool) ([]parsedCmd, [
 		case *psparse.Assignment:
 			walkStmt(x.RHS)
 		case *psparse.ExprStatement:
-			walkExpr(x.Expr)
+			if _, isBareSB := x.Expr.(*psparse.ScriptBlockExpr); !isBareSB {
+				walkExpr(x.Expr)
+			}
 		case *psparse.Block:
 			for _, cond := range x.Conditions {
 				walkStmt(cond)
@@ -863,4 +943,15 @@ func expandSubCommandsWith(cmds []parsedCmd, depth int, allowHostLauncher bool) 
 		}
 	}
 	return out, outPipes
+}
+
+func mayRunExportedShellFunc(prog, rawProg string) bool {
+	if strings.Contains(rawProg, "/") {
+		return true
+	}
+	switch prog {
+	case "sh", "bash", "dash", "zsh", "ksh", "ash", "yash", "xargs", "env", "find", "sudo", "su", "doas", "nohup", "setsid", "timeout", "nice", "ionice", "stdbuf", "exec", "eval", "command":
+		return true
+	}
+	return false
 }

@@ -39,6 +39,12 @@ func (w *walker) stripWrappers(words []Word) (inner []Word, wrappers []string, f
 			break
 		}
 		name := programBasename(wd.Value, w.o.flavor())
+		if strings.ContainsAny(wd.Value, "/\\") {
+			if name == "command" || name == "builtin" || name == "exec" ||
+				(name == "env" && wd.Value != "/usr/bin/env" && wd.Value != "/bin/env") {
+				break
+			}
+		}
 		row, ok := wrapperTable[name]
 		if !ok && w.o.TrackDirStack {
 			row, ok = parityWrapperLookup(name, words[i+1:])

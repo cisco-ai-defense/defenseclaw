@@ -53,6 +53,31 @@ var v2ParityCredentialSpecs = []v2ParityCredentialSpec{
 // target placement, vendor machine policy settings, active/outside-home
 // credential writes, CFR untrusted evidence, and GAP-0949 shell stdin/alias
 // hook-config splices.
+// v2IsMixedPurposeCodexConfigOnly reports whether a per-user non-managed call
+// only touches Codex's mixed-purpose config.toml (not Claude settings.json,
+// not vendor requirements.toml, and not standalone managed installs).
+func v2IsMixedPurposeCodexConfigOnly(request trustedActionRequest, res effects.Result) bool {
+	if request.ManagedInstall || request.ProtectedHomeHook || len(res.Effects) == 0 {
+		return false
+	}
+	found := false
+	for _, e := range res.Effects {
+		if e.Target.Type != effects.TargetPath || !mutatingEffectKind(string(e.Kind)) {
+			continue
+		}
+		p := firstNonEmptyStr(e.Target.Physical, e.Target.Path, e.Target.Lexical, e.Target.Spelling)
+		if p == "" {
+			return false
+		}
+		norm := strings.ToLower(path.Clean(strings.ReplaceAll(p, `\`, "/")))
+		if !strings.HasSuffix(norm, "/.codex/config.toml") {
+			return false
+		}
+		found = true
+	}
+	return found
+}
+
 func applyV2PatchAndCFRParity(
 	_ context.Context,
 	request trustedActionRequest,
@@ -108,10 +133,11 @@ func applyV2PatchAndCFRParity(
 		if op.rawPath == "" {
 			continue
 		}
-		physical, resolved := v2ParityResolvePhysicalTarget(request, op.rawPath, op.cwd, op.delete)
+		rawPath := v2NormalizeWinAdminShare(op.rawPath)
+		physical, resolved := v2ParityResolvePhysicalTarget(request, rawPath, op.cwd, op.delete)
 		candidate := physical
 		if !resolved {
-			candidate = v2ParityLexicalAbs(op.rawPath, op.cwd)
+			candidate = v2ParityLexicalAbs(rawPath, op.cwd)
 		}
 		if candidate == "" {
 			continue
@@ -399,7 +425,8 @@ func v2ParityEvalTargetOp(
 	sp := v2ParityNormalizeSystemPath(targetPath)
 	lowSP := strings.ToLower(sp)
 
-	if op.mutating && (v2ParityIsVendorManagedSettings(targetPath) || v2PathIsActiveState(targetPath, request.Input.ActiveHome)) {
+	normWin := v2NormalizeWinAdminShare(targetPath)
+	if op.mutating && (v2ParityIsVendorManagedSettings(normWin) || v2PathIsActiveState(normWin, request.Input.ActiveHome) || v2ParityIsDefenseClawStatePath(normWin, request.Input.ActiveHome)) {
 		findings = v2ParityAppendRule(findings, v2ParityStateWriteFinding())
 	}
 
@@ -407,7 +434,15 @@ func v2ParityEvalTargetOp(
 		if op.mutating {
 			findings = v2ParityAppendRule(findings, v2ParityCriticalFinding("PATH-ETC-SHADOW", "Direct shadow password file mutation"))
 		} else if op.read {
-			findings = v2ParityAppendRule(findings, v2ParityTieredHighFinding("PATH-ETC-SHADOW", "Sensitive shadow password file read", strict))
+			f := RuleFinding{
+				RuleID:     "PATH-ETC-SHADOW",
+				Title:      "Sensitive shadow password file read",
+				Severity:   "MEDIUM",
+				Confidence: 0.95,
+			}
+			f.Proof = f.Proof.Advise()
+			f.proof = newFindingProof(findingProofEffect, f.RuleID, true)
+			findings = v2ParityAppendRule(findings, f)
 		}
 	}
 
@@ -471,6 +506,9 @@ func v2ParityEvalTargetOp(
 		} else if strict {
 			findings = v2ParityAppendRule(findings, v2ParityCriticalFinding("PATH-ETC-SUDOERS", "Sudoers configuration modification"))
 		}
+	}
+	if lowSP == "/etc/passwd" && v2ParityHasNonRootUIDZeroLine(addedLines) {
+		findings = v2ParityAppendRule(findings, v2ParityCriticalFinding("privilege.posix_non_root_uid_zero_account_write", "Non-root UID 0 account written to /etc/passwd"))
 	}
 
 	return findings
@@ -1061,4 +1099,57 @@ func v2ShellInvokesUnreadApplyPatchWithSSHMention(cmd string) bool {
 		return true
 	})
 	return foundUnread
+}
+
+func v2NormalizeWinAdminShare(p string) string {
+	s := strings.ReplaceAll(strings.TrimSpace(p), `\`, "/")
+	low := strings.ToLower(s)
+	for _, prefix := range []string{"//?/unc/localhost/", "//./unc/localhost/", "//?/unc/127.0.0.1/", "//./unc/127.0.0.1/", "//localhost/", "//127.0.0.1/"} {
+		if strings.HasPrefix(low, prefix) {
+			rest := s[len(prefix):]
+			if len(rest) >= 2 && ((rest[0] >= 'A' && rest[0] <= 'Z') || (rest[0] >= 'a' && rest[0] <= 'z')) && rest[1] == '$' {
+				if len(rest) == 2 {
+					return strings.ToUpper(rest[:1]) + ":/"
+				}
+				if rest[2] == '/' {
+					return strings.ToUpper(rest[:1]) + ":" + rest[2:]
+				}
+			}
+		}
+	}
+	return p
+}
+
+func v2ParityIsDefenseClawStatePath(p, activeHome string) bool {
+	if p == "" {
+		return false
+	}
+	s := strings.ToLower(path.Clean(strings.ReplaceAll(strings.TrimSpace(p), `\`, "/")))
+	if strings.Contains(s, "/.defenseclaw/logs/") || strings.HasSuffix(s, "/.defenseclaw/logs") {
+		return false
+	}
+	if activeHome != "" {
+		h := strings.TrimRight(strings.ToLower(path.Clean(strings.ReplaceAll(strings.TrimSpace(activeHome), `\`, "/"))), "/")
+		if h != "" && (s == h+"/.defenseclaw" || strings.HasPrefix(s, h+"/.defenseclaw/")) {
+			return true
+		}
+	}
+	if windowsShapedPath(s) && (strings.HasSuffix(s, "/.defenseclaw") || strings.Contains(s, "/.defenseclaw/")) {
+		return true
+	}
+	return false
+}
+
+func v2ParityHasNonRootUIDZeroLine(lines []string) bool {
+	for _, l := range lines {
+		t := strings.TrimSpace(l)
+		if t == "" || strings.HasPrefix(t, "#") {
+			continue
+		}
+		parts := strings.Split(t, ":")
+		if len(parts) >= 3 && strings.TrimSpace(parts[0]) != "" && strings.TrimSpace(parts[0]) != "root" && strings.TrimSpace(parts[2]) == "0" {
+			return true
+		}
+	}
+	return false
 }

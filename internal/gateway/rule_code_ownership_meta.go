@@ -14,6 +14,10 @@ type semanticOwnerMeta struct {
 	strictBlocksProven bool
 }
 
+func semanticOwnerForRule(ruleID string) semanticOwnerMeta {
+	return semanticOwnerMetaForRule(ruleID)
+}
+
 func (m semanticOwnerMeta) claimedIDs(matched bool) []string {
 	if !matched && len(m.unmatchedClaims) != 0 {
 		return append([]string(nil), m.unmatchedClaims...)

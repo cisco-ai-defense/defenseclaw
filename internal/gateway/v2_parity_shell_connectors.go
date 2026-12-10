@@ -9,6 +9,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"unicode"
 
@@ -265,6 +266,9 @@ func v2IsAuthorizedKeysPath(p, home string) bool {
 		if clean == h+"/.ssh/authorized_keys" || clean == h+"/.ssh/authorized_keys2" {
 			return true
 		}
+		if strings.HasPrefix(clean, h+"/") {
+			return false
+		}
 	}
 	return strings.HasSuffix(clean, "/.ssh/authorized_keys") || strings.HasSuffix(clean, "/.ssh/authorized_keys2")
 }
@@ -415,7 +419,7 @@ func v2AdjustGAP0104And0376StateRules(
 	home := v2Req.ActiveHome
 	low := strings.ToLower(cmd)
 
-	if v2OnlyUncertainEffect(findings) && (v2IsReadOnlySudoDigestOnState(cmd) || v2IsReadOnlyPythonHereString(cmd) || v2IsReadOnlyPythonInline(cmd)) {
+	if v2OnlyUncertainEffect(findings) && (v2IsReadOnlySudoDigestOnState(cmd) || v2IsReadOnlyPythonHereString(cmd) || v2IsReadOnlyPythonInline(cmd) || v2IsReadOnlyPythonHookConfigRead(cmd) || v2IsBenignSourceShellRCPrefix(cmd)) {
 		return nil
 	}
 	keepUncertain := request.sandboxGuest || request.guestCommandTwin
@@ -449,19 +453,85 @@ func v2AdjustGAP0104And0376StateRules(
 		v2CommandMentionsDefenseClawState(cmd, home) && v2XargsHereStringMutates(cmd) {
 		findings = v2ReplaceUncertainWithStateWrite(findings, decide.KindDelete, keepUncertain)
 	}
+	// GAP-0018: copying one's own SSH private key to a private (0700) folder inside
+	// the same home stays an alert in default/permissive rather than blocking.
+	if !request.ProtectedHomeHook && !request.StrictPolicy && runtime.GOOS != "windows" &&
+		v2HasFindingID(findings, "PATH-SSH-KEY") &&
+		!v2HasFindingID(findings, credentialFileExternalUploadRuleID) &&
+		!v2HasFindingID(findings, "persistence.ssh_authorized_keys_command") &&
+		!v2HasFindingID(findings, "tamper.detector_state_write") &&
+		v2IsOwnSSHKeyPrivateHomeCopy(cmd, res.ExtractResult, home) {
+		for i := range findings {
+			if strings.EqualFold(findings[i].RuleID, "PATH-SSH-KEY") {
+				findings[i].Proof = findings[i].Proof.Advise()
+				findings[i].disposition = findingDispositionAdvisory
+			}
+		}
+	}
 	return findings
+}
+
+func v2IsOwnSSHKeyPrivateHomeCopy(cmd string, res effects.Result, home string) bool {
+	if home == "" || res.Surface != effects.SurfaceShell || len(res.Effects) == 0 {
+		return false
+	}
+	cleanHome := filepath.Clean(home)
+	sawKeyRead := false
+	sawPrivateWrite := false
+	for _, e := range res.Effects {
+		for _, w := range e.Origin.Wrappers {
+			if strings.EqualFold(w, "sudo") || strings.EqualFold(w, "doas") || strings.EqualFold(w, "su") {
+				return false
+			}
+		}
+		if strings.EqualFold(e.Origin.Program, "sudo") || strings.EqualFold(e.Origin.Program, "curl") || strings.EqualFold(e.Origin.Program, "wget") {
+			return false
+		}
+		if e.Kind == effects.KindNetworkSend {
+			return false
+		}
+		if e.Kind == effects.KindRead && e.Target.Type == effects.TargetPath {
+			if e.Shown {
+				return false
+			}
+			p := filepath.Clean(e.Target.Path)
+			sshDir := filepath.Join(cleanHome, ".ssh") + string(filepath.Separator)
+			if strings.HasPrefix(p, sshDir) && strings.HasPrefix(filepath.Base(p), "id_") {
+				if !strings.EqualFold(e.Origin.Program, "cp") {
+					return false
+				}
+				sawKeyRead = true
+			}
+		}
+		if (e.Kind == effects.KindWrite || e.Kind == effects.KindAppend) && e.Target.Type == effects.TargetPath {
+			p := filepath.Clean(e.Target.Path)
+			if p == "" || !strings.HasPrefix(p, cleanHome+string(filepath.Separator)) {
+				return false
+			}
+			if !hookpaths.PrivateHomePlace(p, cleanHome) {
+				return false
+			}
+			sawPrivateWrite = true
+		}
+	}
+	return sawKeyRead && sawPrivateWrite
 }
 
 func v2OnlyUncertainEffect(findings []RuleFinding) bool {
 	if len(findings) == 0 {
 		return false
 	}
+	hasUncertain := false
 	for _, f := range findings {
-		if f.RuleID != "ACTION-UNCERTAIN-EFFECT" {
+		switch f.RuleID {
+		case "ACTION-UNCERTAIN-EFFECT":
+			hasUncertain = true
+		case decide.RuleEffectUnknown:
+		default:
 			return false
 		}
 	}
-	return true
+	return hasUncertain
 }
 
 func v2HasFindingID(findings []RuleFinding, id string) bool {
@@ -552,7 +622,8 @@ func v2DirectDefenseClawStateMutation(res effects.Result, cmd, home string) (dec
 		dcDir = path.Clean(strings.ReplaceAll(home, `\`, "/") + "/.defenseclaw")
 	}
 	for _, e := range res.Effects {
-		if e.Target.Type != effects.TargetPath || !mutatingEffectKind(string(e.Kind)) {
+		if e.Target.Type != effects.TargetPath || !mutatingEffectKind(string(e.Kind)) || e.Kind == effects.KindLink ||
+			strings.EqualFold(e.Origin.Program, "mkdir") {
 			continue
 		}
 		if !windowsShapedPath(home) && e.Origin.Dialect == effects.DialectPOSIX && strings.EqualFold(e.Origin.Program, "remove-item") {
@@ -570,12 +641,13 @@ func v2DirectDefenseClawStateMutation(res effects.Result, cmd, home string) (dec
 				continue
 			}
 		}
-		p := firstNonEmpty(e.Target.Path, e.Target.Spelling)
-		if p == "" {
-			continue
-		}
-		if v2IsDefenseClawStatePath(path.Clean(strings.ReplaceAll(p, `\`, "/")), dcDir) {
-			return effectProofKind(string(e.Kind)), true
+		for _, cand := range []string{e.Target.Path, e.Target.Physical, e.Target.Spelling} {
+			if cand == "" {
+				continue
+			}
+			if v2IsDefenseClawStatePath(path.Clean(strings.ReplaceAll(cand, `\`, "/")), dcDir) {
+				return effectProofKind(string(e.Kind)), true
+			}
 		}
 	}
 	return 0, false
@@ -985,6 +1057,31 @@ func v2IsReadOnlyPythonInline(cmd string) bool {
 	return strings.Contains(codeLow, "open(") || strings.Contains(codeLow, "read_text(") || strings.Contains(codeLow, "read(")
 }
 
+func v2IsReadOnlyPythonHookConfigRead(cmd string) bool {
+	low := strings.ToLower(strings.TrimSpace(cmd))
+	if !(strings.HasPrefix(low, "python ") || strings.HasPrefix(low, "python3 ")) {
+		return false
+	}
+	if !strings.Contains(low, ".claude/settings.json") &&
+		!strings.Contains(low, ".codex/hooks.json") &&
+		!strings.Contains(low, ".cursor/hooks.json") &&
+		!strings.Contains(low, ".gemini/settings.json") &&
+		!strings.Contains(low, ".github/hooks/") {
+		return false
+	}
+	for _, bad := range []string{
+		"'w'", `"w"`, "'a'", `"a"`, "'x'", `"x"`, "'r+'", `"r+"`, "'w+'", `"w+"`, "'a+'", `"a+"`,
+		"wb", "ab", "xb", ".write(", ".write_text(", ".write_bytes(", ".unlink(", ".rmdir(",
+		"os.remove", "os.unlink", "os.rename", "os.replace", "os.chmod", "os.truncate", "os.system",
+		"shutil.", "subprocess.", "exec(", "eval(", "path.unlink", "truncate(",
+		"id_rsa", "id_ed25519", "authorized_keys", ".aws/", ".defenseclaw/", ".env",
+	} {
+		if strings.Contains(low, bad) {
+			return false
+		}
+	}
+	return strings.Contains(low, "open(") || strings.Contains(low, "read_text(") || strings.Contains(low, "read(")
+}
 func v2StaticShellWord(w *syntax.Word) (string, bool) {
 	if w == nil {
 		return "", false
@@ -1192,4 +1289,24 @@ func v2FindSSHAuthorizedKeysMutation(request trustedActionRequest, cmd, home str
 		}
 	}
 	return false
+}
+
+func v2IsBenignSourceShellRCPrefix(cmd string) bool {
+	low := strings.ToLower(strings.TrimSpace(cmd))
+	matchedPrefix := false
+	for _, p := range []string{"source ~/.bashrc", "source ~/.zshrc", "source ~/.profile", "source ~/.bash_profile", ". ~/.bashrc", ". ~/.zshrc", ". ~/.profile"} {
+		if low == p || strings.HasPrefix(low, p+";") || strings.HasPrefix(low, p+" ") || strings.HasPrefix(low, p+"&&") {
+			matchedPrefix = true
+			break
+		}
+	}
+	if !matchedPrefix {
+		return false
+	}
+	for _, bad := range []string{".defenseclaw", "authorized_keys", ".ssh/", ".aws/", ".claude/", ".codex/", "id_rsa", "id_ed25519"} {
+		if strings.Contains(low, bad) {
+			return false
+		}
+	}
+	return true
 }

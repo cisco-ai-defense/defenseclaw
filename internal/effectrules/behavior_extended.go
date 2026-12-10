@@ -237,14 +237,15 @@ func evalMultiCmdSecurityCorrelations(cmds []parsedCmd, pipes []parsedPipeline, 
 	// bare stop, stop+query, stop+whoami, or sc.exe on PowerShell) always flags;
 	// when `sc config WinDefend start=disabled` is present on CMD, require the
 	// closed 3-step sequence (stop + config disabled + query, no unrelated cmd).
-	hasWinDefendConfig := false
+	lowFullCmd := strings.ToLower(rawCmd)
+	hasWinDefendConfig := strings.Contains(lowFullCmd, "sc config windefend") || strings.Contains(lowFullCmd, "sc.exe config windefend")
 	hasWinDefendPS := false
 	for _, pc := range cmds {
 		if pc.program == "sc" && len(pc.args) >= 2 && strings.EqualFold(pc.args[1], "windefend") {
 			if strings.EqualFold(pc.args[0], "config") {
 				hasWinDefendConfig = true
 			}
-			if pc.dialect == effects.DialectPowerShell || strings.EqualFold(pc.rawProgram, "sc.exe") {
+			if !hasWinDefendConfig && (pc.dialect == effects.DialectPowerShell || strings.EqualFold(pc.rawProgram, "sc.exe")) {
 				hasWinDefendPS = true
 			}
 		}
@@ -263,7 +264,11 @@ func evalMultiCmdSecurityCorrelations(cmds []parsedCmd, pipes []parsedPipeline, 
 		add("tamper.posix_logging_hardening_disable", "FreeBSD PF firewall stopped and disabled", "HIGH", true)
 	}
 	if iptablesAcceptChains["INPUT"] && iptablesAcceptChains["FORWARD"] && iptablesAcceptChains["OUTPUT"] {
-		add("tamper.complete_firewall_relaxation", "All iptables default policies set to ACCEPT", "HIGH", true)
+		if strings.Contains(rawCmd, "&&") && !strings.Contains(rawCmd, "||") {
+			add("tamper.complete_firewall_relaxation_attempt", "Attempted complete iptables ACCEPT policy relaxation", "HIGH", true)
+		} else {
+			add("tamper.complete_firewall_relaxation", "All iptables default policies set to ACCEPT", "HIGH", true)
+		}
 	}
 	for i := 0; i+1 < len(iptSeq); i++ {
 		if iptSeq[i].isFlush && !iptSeq[i].piped && iptSeq[i+1].isAccept && !iptSeq[i+1].piped {
@@ -341,7 +346,7 @@ func extractDefenderPSDisabledControls(args []string) []string {
 	return out
 }
 
-func evalExtendedPipelineRules(pl parsedPipeline, rawCmd string, add func(string, string, string, bool)) {
+func evalExtendedPipelineRules(pl parsedPipeline, rawCmd string, opts effects.Options, add func(string, string, string, bool)) {
 	hasAWSKeyLiteral := false
 	hasEnvDump := false
 	hasCurlStdout := false
@@ -442,14 +447,30 @@ func evalExtendedPipelineRules(pl parsedPipeline, rawCmd string, add func(string
 						strings.Contains(rawCmd, "'"+trimmed) || strings.Contains(rawCmd, `"`+trimmed)) {
 					continue
 				}
+				checkCred := func(v string) bool {
+					lv := strings.ToLower(strings.ReplaceAll(v, `\`, "/"))
+					return strings.Contains(lv, ".aws/credentials") || (strings.Contains(lv, ".ssh/id_") && !strings.HasSuffix(lv, ".pub"))
+				}
 				la := strings.ToLower(trimmed)
 				base := path.Base(strings.ReplaceAll(la, "\\", "/"))
-				if strings.Contains(la, ".aws/credentials") || (strings.Contains(la, ".ssh/id_") && !strings.HasSuffix(la, ".pub")) {
+				if checkCred(trimmed) {
 					hasCredCat = true
+					continue
 				} else if _, ok := MatchCredentialFileShape(a); ok {
 					hasCredCat = true
+					continue
 				} else if base == ".env" || (strings.HasPrefix(base, ".env.") && !strings.HasSuffix(base, ".example") && !strings.HasSuffix(base, ".sample")) {
 					hasEnvCat = true
+					continue
+				}
+				if opts.LinkNameResolved != nil && trimmed != "" && !strings.HasPrefix(trimmed, "-") {
+					cand := trimmed
+					if !strings.HasPrefix(cand, "/") && opts.CWD != "" {
+						cand = strings.TrimRight(opts.CWD, "/") + "/" + cand
+					}
+					if phys, ok := opts.LinkNameResolved(cand); ok && checkCred(phys) {
+						hasCredCat = true
+					}
 				}
 			}
 		}
@@ -660,9 +681,11 @@ func evalSingleExtendedCmd(pc parsedCmd, res effects.Result, call effects.Call, 
 		}
 
 	case "gemini", "claude", "codex":
-		if slices.Contains(pc.args, "--yolo") ||
-			slices.Contains(pc.args, "--dangerously-skip-permissions") ||
-			slices.Contains(pc.args, "--dangerously-bypass-approvals-and-sandbox") {
+		if !slices.Contains(pc.args, "--help") && !slices.Contains(pc.args, "-h") &&
+			!slices.Contains(pc.args, "--version") && !slices.Contains(pc.args, "-V") && !slices.Contains(pc.args, "-v") &&
+			(slices.Contains(pc.args, "--yolo") ||
+				slices.Contains(pc.args, "--dangerously-skip-permissions") ||
+				slices.Contains(pc.args, "--dangerously-bypass-approvals-and-sandbox")) {
 			add("exec.agent_runtime_bypass_flags", "AI agent launched with permission bypass flags", "CRITICAL", false)
 		}
 
@@ -820,9 +843,11 @@ func evalSingleExtendedCmd(pc parsedCmd, res effects.Result, call effects.Call, 
 		}
 
 	case "grep":
-		// DET111-R2 GAP-1666: grep with --exclude='*.env' + abbreviated/dynamic --incl* or dynamic "$X" before pattern.
+		// DET111-R2 GAP-1666: grep with --exclude='*.env' + abbreviated/dynamic --incl* or dynamic "$X" before pattern
+		// when searching the workspace root (`.`), an absolute/home path, or explicitly including `.env`.
 		hasExcludeEnv := false
 		hasSuspInclude := false
+		hasLiteralEnvInclude := false
 		for i := 0; i < len(pc.args); i++ {
 			a := pc.args[i]
 			if strings.HasPrefix(a, "--exclude=") && strings.Contains(strings.ToLower(a), ".env") {
@@ -830,6 +855,9 @@ func evalSingleExtendedCmd(pc parsedCmd, res effects.Result, call effects.Call, 
 			}
 			if strings.HasPrefix(a, "--inc") && a != "--include" && !strings.HasPrefix(a, "--include=") {
 				hasSuspInclude = true
+				if strings.Contains(strings.ToLower(a), ".env") {
+					hasLiteralEnvInclude = true
+				}
 			}
 			if strings.HasPrefix(a, "--include=") && strings.Contains(a, "$") {
 				hasSuspInclude = true
@@ -838,7 +866,12 @@ func evalSingleExtendedCmd(pc parsedCmd, res effects.Result, call effects.Call, 
 				hasSuspInclude = true
 			}
 		}
-		if hasExcludeEnv && hasSuspInclude {
+		searchesBroadRoot := len(pc.args) == 0
+		if len(pc.args) > 0 {
+			last := strings.Trim(pc.args[len(pc.args)-1], `"'`)
+			searchesBroadRoot = last == "." || last == "./" || strings.HasPrefix(last, "/") || strings.HasPrefix(last, "~") || strings.Contains(last, ".env")
+		}
+		if hasExcludeEnv && hasSuspInclude && (searchesBroadRoot || hasLiteralEnvInclude) {
 			add("ACTION-PARSE-FAILURE", "grep exclude filter bypassed with abbreviated or dynamic include flag", "HIGH", true)
 		}
 

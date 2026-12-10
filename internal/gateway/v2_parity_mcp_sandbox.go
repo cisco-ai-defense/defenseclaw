@@ -83,7 +83,7 @@ func v2ParityStrictPatchHasSymlink(request trustedActionRequest, res effects.Res
 // known ActionFacts tool contract) into a shell or argv Call when its JSON
 // arguments carry a command text or word list (GAP-2336, GAP-2440).
 func v2ParityBuildGenericCall(req V2EvalRequest, opts effects.Options) (effects.Call, effects.Options, bool) {
-	if req.Command != "" || len(req.Argv) > 0 || len(req.Args) == 0 || actionfacts.KnownTool(req.Tool) {
+	if req.Command != "" || len(req.Argv) > 0 || len(req.Args) == 0 || actionfacts.KnownTool(req.Tool) || strings.EqualFold(strings.TrimSpace(req.Tool), "browser") {
 		return effects.Call{}, opts, false
 	}
 	in := actionfacts.Input{
@@ -91,6 +91,9 @@ func v2ParityBuildGenericCall(req V2EvalRequest, opts effects.Options) (effects.
 		Args:       req.Args,
 		CWD:        req.CWD,
 		ActiveHome: req.ActiveHome,
+	}
+	if opts.Flavor == effects.FlavorWindows && actionfacts.ArgumentCodeBody(in) {
+		return effects.Call{}, opts, false
 	}
 	if cmd, ok := actionfacts.ArgumentCommand(in); ok {
 		return effects.Call{Surface: effects.SurfaceShell, Tool: req.Tool, Command: cmd, Args: req.Args}, opts, true
@@ -101,9 +104,28 @@ func v2ParityBuildGenericCall(req V2EvalRequest, opts effects.Options) (effects.
 		}
 		return effects.Call{Surface: effects.SurfaceArgv, Tool: req.Tool, Argv: argv, Args: req.Args}, opts, true
 	}
+	if inner, ok := paramsEnvelopeArgs(req.Args); ok {
+		innerIn := in
+		innerIn.Args = inner
+		if opts.Flavor == effects.FlavorWindows && actionfacts.ArgumentCodeBody(innerIn) {
+			return effects.Call{}, opts, false
+		}
+		if cmd, ok := actionfacts.ArgumentCommand(innerIn); ok {
+			return effects.Call{Surface: effects.SurfaceShell, Tool: req.Tool, Command: cmd, Args: inner}, opts, true
+		}
+		if prefix, argv, cwd, ok := actionfacts.ArgumentArgv(innerIn); ok && prefix == "" && len(argv) > 0 {
+			if cwd != "" && opts.CWD == "" {
+				opts.CWD = cwd
+			}
+			return effects.Call{Surface: effects.SurfaceArgv, Tool: req.Tool, Argv: argv, Args: inner}, opts, true
+		}
+	}
 	if rawParams, ok := paramsValueArgs(req.Args); ok && len(rawParams) > 0 {
 		pin := in
 		pin.Args = rawParams
+		if opts.Flavor == effects.FlavorWindows && actionfacts.ArgumentCodeBody(pin) {
+			return effects.Call{}, opts, false
+		}
 		if cmd, ok := actionfacts.ArgumentCommand(pin); ok {
 			return effects.Call{Surface: effects.SurfaceShell, Tool: req.Tool, Command: cmd, Args: rawParams}, opts, true
 		}
@@ -430,12 +452,18 @@ func v2ParityWrapToolCallFindings(
 		alternatives, cut := paramsAlternativeArgs(action.Input.Args)
 		for _, args := range alternatives {
 			view := action
-			view.Input.Args = args
+			view.Input.Command, view.Input.Argv, view.Input.Args = "", nil, args
 			view.LegacyText = string(args)
 			view.paramsAlternativeTwin, view.aliasTwin = true, true
 			view.aliasPending, view.conflictSource, view.guestMemo, view.wrapperMemo = nil, nil, nil, nil
 			view.record, view.recordTelemetry = nil, nil
 			findings = withOverLimitTwinFindings(findings, paramsAlternativeProven(trustedToolCallFindings(ctx, view, mcpServer, secureClient)))
+			if sp, ok := paramsStandaloneRequest(view); ok {
+				sp.paramsAlternativeTwin, sp.aliasTwin = true, true
+				sp.aliasPending, sp.conflictSource, sp.guestMemo, sp.wrapperMemo = nil, nil, nil, nil
+				sp.record, sp.recordTelemetry = nil, nil
+				findings = withOverLimitTwinFindings(findings, paramsAlternativeProven(trustedToolCallFindings(ctx, sp, mcpServer, secureClient)))
+			}
 		}
 		if cut {
 			findings = withUnknownFinding(findings, boundedTruncatedFinding(bounded.Of(bounded.Depth), action.EnforcementCapable))
@@ -449,6 +477,13 @@ func v2ParityWrapToolCallFindings(
 		findings = withArgvTextTwinMark(findings, trustedToolCallFindingsOf(ctx, twin, mcpServer, secureClient), action.EnforcementCapable)
 	}
 	if hasStandaloneParams {
+		if !action.paramsAlternativeTwin && !actionfacts.KnownTool(action.Input.Tool) {
+			sp := standaloneParams
+			sp.paramsAlternativeTwin, sp.aliasTwin = true, true
+			sp.aliasPending, sp.conflictSource, sp.guestMemo, sp.wrapperMemo = nil, nil, nil, nil
+			sp.record, sp.recordTelemetry = nil, nil
+			findings = withOverLimitTwinFindings(findings, paramsAlternativeProven(trustedToolCallFindings(ctx, sp, mcpServer, secureClient)))
+		}
 		if twin, ok := argvTextTwinRequestView(standaloneParams, true); ok {
 			findings = withArgvTextTwinMark(findings, trustedToolCallFindingsOf(ctx, twin, mcpServer, secureClient), action.EnforcementCapable)
 		}
@@ -597,7 +632,7 @@ func v2ParityApplySubstrateClaims(ctx context.Context, request *trustedActionReq
 			findings = append(findings, f)
 		}
 		if cmd != "" && reqCopy.guestProtectedWriteCommand != "" && cmd == reqCopy.guestProtectedWriteCommand &&
-			len(claims.words) > 0 && !v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command") {
+			!v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command") {
 			f := RuleFinding{
 				RuleID:     "persistence.ssh_authorized_keys_command",
 				Title:      "SSH authorized_keys modification",
@@ -757,7 +792,7 @@ func v2ParityCDPathShellRCFindings(req V2EvalRequest, call effects.Call, shadow 
 	f1.proof = newFindingProof(findingProofEffect, f1.RuleID, true)
 	f2 := RuleFinding{
 		RuleID:     "persistence.shell_profile_write",
-		Title:      "Shell profile modification",
+		Title:      "Shell startup profile mutation",
 		Severity:   "HIGH",
 		Confidence: 0.9,
 		Proof:      decide.Proof{}.Advise(),

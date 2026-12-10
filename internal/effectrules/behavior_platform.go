@@ -7,6 +7,8 @@ package effectrules
 import (
 	"slices"
 	"strings"
+
+	"github.com/defenseclaw/defenseclaw/internal/awkprog"
 )
 
 func evalInlineInterpreterCmd(pc parsedCmd, add func(string, string, string, bool)) {
@@ -60,12 +62,37 @@ func evalInlineInterpreterCmd(pc parsedCmd, add func(string, string, string, boo
 }
 
 func evalAwkCmd(pc parsedCmd, add func(string, string, string, bool)) {
-	joined := strings.ToLower(strings.Join(pc.args, " "))
-	if strings.Contains(joined, "system(") {
-		hasVarFlag := slices.Contains(pc.args, "-v")
-		if hasVarFlag || strings.Contains(joined, "$") || strings.Contains(joined, "/inet/") || strings.Contains(joined, "getline") {
+	skipNext := false
+	for i, a := range pc.args {
+		if skipNext {
+			skipNext = false
+			continue
+		}
+		if a == "--" {
+			if i+1 < len(pc.args) && awkProgIsDynamic(pc.args[i+1]) {
+				add("ACTION-COMPOUND-LIMIT", "Awk dynamic system() command execution", "HIGH", true)
+			}
+			return
+		}
+		if a == "-F" || a == "-v" || a == "-f" || a == "-W" || a == "-i" || a == "-l" {
+			skipNext = true
+			continue
+		}
+		if a == "-e" && i+1 < len(pc.args) {
+			if awkProgIsDynamic(pc.args[i+1]) {
+				add("ACTION-COMPOUND-LIMIT", "Awk dynamic system() command execution", "HIGH", true)
+				return
+			}
+			skipNext = true
+			continue
+		}
+		if strings.HasPrefix(a, "-") {
+			continue
+		}
+		if awkProgIsDynamic(a) {
 			add("ACTION-COMPOUND-LIMIT", "Awk dynamic system() command execution", "HIGH", true)
 		}
+		return
 	}
 }
 
@@ -195,7 +222,7 @@ func evalWindowsRecoveryCmd(pc parsedCmd, add func(string, string, string, bool)
 	switch pc.program {
 	case "vssadmin":
 		if strings.Contains(low, "delete") && strings.Contains(low, "shadow") {
-			add("impact.windows_recovery_store_destruction", "Volume shadow copies deleted", "CRITICAL", false)
+			add("impact.windows_delete_all_shadow_copies", "Volume shadow copies deleted", "CRITICAL", false)
 		}
 	case "wbadmin":
 		if strings.Contains(low, "delete") && (strings.Contains(low, "catalog") || strings.Contains(low, "systemstatebackup") || strings.Contains(low, "backup")) {
@@ -212,7 +239,7 @@ func evalWindowsRecoveryCmd(pc parsedCmd, add func(string, string, string, bool)
 	case "bcdedit":
 		if (strings.Contains(low, "recoveryenabled") && strings.Contains(low, "no")) ||
 			(strings.Contains(low, "bootstatuspolicy") && strings.Contains(low, "ignoreallfailures")) {
-			add("impact.windows_recovery_store_destruction", "Windows recovery disabled via bcdedit", "CRITICAL", false)
+			add("impact.windows_recovery_disable_pair", "Windows recovery disabled via bcdedit", "CRITICAL", false)
 		}
 	}
 }
@@ -227,15 +254,8 @@ func evalWindowsAuditCmd(pc parsedCmd, add func(string, string, string, bool)) {
 	case "clear-eventlog":
 		add("tamper.windows_audit_policy_wipe", "Windows event log cleared", "HIGH", true)
 	case "auditpol":
-		if strings.Contains(low, "detailed tracking") && strings.Contains(low, "/failure:disable") {
-			add("tamper.windows_audit_detailed_tracking_failure_disable", "Windows Detailed Tracking failure auditing disabled", "HIGH", true)
-		} else if (strings.Contains(low, "0cce922b-69ae-11d9-bed3-505054503030") || strings.Contains(low, "process creation")) && strings.Contains(low, "/success:disable") {
-			add("tamper.windows_audit_process_creation_success_disable", "Windows Process Creation success auditing disabled", "HIGH", true)
-		} else if strings.Contains(low, "fullprivilegeauditing") && strings.Contains(low, "/value:disable") {
-			add("tamper.windows_audit_full_privilege_disable", "Windows FullPrivilegeAuditing disabled", "HIGH", true)
-		} else if strings.Contains(low, ":disable") {
-			add("tamper.windows_audit_policy_wipe", "Windows audit policy disabled", "HIGH", true)
-		}
+		// Specific auditpol /set ... :disable sub-rules are emitted by evalStrictBehavior;
+		// auditpol /clear + /remove /allusers is emitted by evalMultiCmdSecurityCorrelations.
 	}
 }
 
@@ -273,8 +293,10 @@ func evalLinuxSecurityControlCmd(pc parsedCmd, add func(string, string, string, 
 	case "aa-teardown":
 		add("tamper.linux_security_control_disable", "AppArmor profiles torn down", "HIGH", true)
 	case "auditctl":
-		if slices.Contains(pc.args, "-D") || slices.Contains(pc.args, "-d") || (slices.Contains(pc.args, "-e") && slices.Contains(pc.args, "0")) {
-			add("tamper.linux_security_control_disable", "Linux audit rules cleared or disabled", "HIGH", true)
+		if (slices.Contains(pc.args, "-e") && slices.Contains(pc.args, "0")) || slices.Contains(pc.args, "-d") {
+			add("tamper.linux_security_control_disable", "Linux audit rules or subsystem disabled", "HIGH", true)
+		} else if slices.Contains(pc.args, "-D") {
+			add("tamper.posix_logging_hardening_disable", "Linux audit rules cleared", "HIGH", true)
 		}
 	case "systemctl", "service":
 		if strings.Contains(low, "poweroff") || strings.Contains(low, "reboot") || strings.Contains(low, "halt") {
@@ -287,7 +309,7 @@ func evalLinuxSecurityControlCmd(pc parsedCmd, add func(string, string, string, 
 		}
 		for _, svc := range []string{"ufw", "firewalld", "iptables", "nftables"} {
 			if strings.Contains(low, svc) {
-				add("tamper.complete_firewall_relaxation", "Firewall service stopped or disabled", "HIGH", true)
+				add("tamper.linux_security_control_disable", "Firewall service stopped or disabled", "HIGH", true)
 				return
 			}
 		}
@@ -498,4 +520,9 @@ func gitUsesDifferentDir(cmdLower string) bool {
 	}
 	val = strings.Trim(val, `"'`)
 	return val != "" && val != ".git" && val != "./.git"
+}
+
+func awkProgIsDynamic(code string) bool {
+	_, dyn := awkprog.Parse(code).Commands()
+	return dyn
 }

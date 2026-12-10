@@ -46,6 +46,8 @@ type V2EvalRequest struct {
 	InspectToolNoCWD       bool
 	Login                  string
 	Profile                string // "default" | "permissive" | "strict"
+	StrictPolicy           bool
+	GatewayDispatch        bool
 	Managed                bool
 	Tier                   effectTierMode // tierFull (default) | tierRestricted
 	Resolver               fsres.Resolver
@@ -255,7 +257,7 @@ func v2ProjectFacts(req V2EvalRequest, result effects.Result, opts effects.Optio
 		Resolver:      res,
 		Resolve:       resolveOverride,
 		Lstat:         lstat,
-		LexicalStepUp: req.SkipLocalFS,
+		LexicalStepUp: req.SkipLocalFS || (res == nil && effectResolverOverride != nil),
 	}
 	return effectrules.Project(result, env)
 }
@@ -298,11 +300,19 @@ func v2ProtectedSets(result effects.Result, f *semanticpb.EffectFact, t *semanti
 			}
 			return r != string(effects.ReasonDestMayBeDir) && r != string(effects.ReasonEnvInput) && r != string(effects.ReasonForeignContext)
 		}))
+	spelling := ""
+	if idx := int(f.GetIndex()) - 1; idx >= 0 && idx < len(result.Effects) {
+		spelling = result.Effects[idx].Target.Spelling
+	}
+	var resArg []fsres.Resolver
+	if resolver != nil {
+		resArg = []fsres.Resolver{resolver}
+	}
 	for _, m := range t.GetProtected() {
 		reason := m.GetReason()
 		switch {
 		case v2IsDirEntryNonFollowingLink(result, f, prog, kind, reason, t.GetPath(), home, resolver, flavor):
-		case v2IsMVReplaceSymlink(prog, kind, reason):
+		case v2IsMVReplaceSymlink(prog, kind, reason, t.GetPath(), flavor, resArg...):
 		case strings.EqualFold(prog, "install") && kind == string(effects.KindWrite) &&
 			(reason == effectrules.ReasonLinkExact || reason == "link") && m.GetSet() == effectrules.SetAgentHookConfig:
 		case len(t.GetKey()) >= 3 && ((t.GetKey()[0] >= 'a' && t.GetKey()[0] <= 'z') || (t.GetKey()[0] >= 'A' && t.GetKey()[0] <= 'Z')) &&
@@ -311,6 +321,7 @@ func v2ProtectedSets(result effects.Result, f *semanticpb.EffectFact, t *semanti
 			(prog == "mv" || prog == "gmv") && v2IsInactiveStateFileDest(t.GetPath(), home, resolver, flavor):
 		case v2IsInPlaceReplaceSymlink(prog, kind, reason, m.GetSet(), call, t.GetPath(), home, resolver, flavor):
 		case kind == string(effects.KindRead) && reason == "unresolved":
+		case reason == "cwd" && t.GetGlob() == "" && spelling != "" && !v2SpellingMayBeProtectedInUnresolvedCWD(spelling):
 		case wrongDirSafe && reason == "wrong_dir" && !v2CallDefinesPwdFunc(call):
 			// A known canonical absolute path outside $HOME (e.g. a repo fixture
 			// /repo/fixtures/.ssh/authorized_keys or sudo -D /tmp .defenseclaw/config.yaml)
@@ -319,7 +330,7 @@ func v2ProtectedSets(result effects.Result, f *semanticpb.EffectFact, t *semanti
 			// Removing ~/.ssh/config does not install an SSH persistence backdoor (HP4-R4).
 		case kind == string(effects.KindPermissionChange) && m.GetSet() == effectrules.SetSSHAuthorizedKeys && v2IsSSHControlFileFact(result, f) && !v2ChmodAddsGroupOrOtherWrite(call):
 			// Non-loosening chmod/chown on ~/.ssh/config is benign (HP4-R4).
-		case prog == "mkdir" && (reason == "dir" || reason == "protected_dir" || reason == "tree") &&
+		case prog == "mkdir" && (reason == "dir" || reason == "protected_dir" || reason == "tree" || (m.GetSet() == effectrules.SetSelfProtection && reason == "")) &&
 			(m.GetSet() != effectrules.SetSSHAuthorizedKeys || v2IsSafeSSHDirSetup(result, f, call, home)):
 			// Safe mkdir -p ~/.ssh or ~/.defenseclaw/policies creates a directory without writing any member file.
 		case kind == string(effects.KindPermissionChange) && m.GetSet() == effectrules.SetSSHAuthorizedKeys && (reason == "dir" || reason == "protected_dir") &&
@@ -352,7 +363,7 @@ func v2ProtectedSets(result effects.Result, f *semanticpb.EffectFact, t *semanti
 // v2KnownCredentialFileUploadProof checks whether a known read of a credential
 // file shape (pure v2 effectrules.MatchCredentialFileShape) flows to an
 // external network send.
-func v2KnownCredentialFileUploadProof(result effects.Result, f *semanticpb.EffectFact) (decide.Proof, bool) {
+func v2KnownCredentialFileUploadProof(result effects.Result, f *semanticpb.EffectFact, flavor effects.Flavor, res ...fsres.Resolver) (decide.Proof, bool) {
 	if f == nil || f.GetKind() != string(effects.KindRead) || f.GetTargetState() != "known" ||
 		f.GetRoleState() != "known" || len(f.GetReasons()) != 0 {
 		return decide.Proof{}, false
@@ -364,7 +375,15 @@ func v2KnownCredentialFileUploadProof(result effects.Result, f *semanticpb.Effec
 		}
 	}
 	if _, ok := effectrules.MatchCredentialFileShape(path); !ok {
-		return decide.Proof{}, false
+		matched := false
+		if len(res) > 0 && res[0] != nil {
+			if phys := res[0].Resolve(path, flavor).Physical; phys != "" {
+				_, matched = effectrules.MatchCredentialFileShape(phys)
+			}
+		}
+		if !matched {
+			return decide.Proof{}, false
+		}
 	}
 	flow, to := effectReadFlowTo(result, int(f.GetIndex())-1)
 	if flow != decide.FlowSent || !effectSendExternal(to) {
@@ -379,7 +398,10 @@ func v2KnownCredentialFileUploadProof(result effects.Result, f *semanticpb.Effec
 	}, true
 }
 
-func v2KnownProtectedMutationProofs(f *semanticpb.EffectFact, flavor effects.Flavor) (proofs []decide.Proof, shellRC bool) {
+// v2KnownProtectedMutationProofs builds standalone v2 mutation proofs,
+// including symlink-resolved exact targets (ReasonLinkExact) and shell RC
+// mutations.
+func v2KnownProtectedMutationProofs(f *semanticpb.EffectFact, flavor effects.Flavor, res ...fsres.Resolver) (proofs []decide.Proof, shellRC bool) {
 	var kind decide.ProofKind
 	switch f.GetKind() {
 	case string(effects.KindWrite):
@@ -416,11 +438,12 @@ func v2KnownProtectedMutationProofs(f *semanticpb.EffectFact, flavor effects.Fla
 			callLinkLexical = reasonsOK
 		}
 	}
-	if !callLinkLexical && !v2StateTreeDestMayBeDirOK(f) && (!v2MutationTargetKnown(f) || (!v2MutationReasonsAccounted(f) && !v2IsStaticShellRedirWrite(f))) {
+	hasCallLinkState := callLinkLexical || v2HasCallLinkSelfProtection(f)
+	if !hasCallLinkState && !v2StateTreeDestMayBeDirOK(f) && (!v2MutationTargetKnown(f) || (!v2MutationReasonsAccounted(f) && !v2IsStaticShellRedirWrite(f))) {
 		return nil, false
 	}
 	canonOK := effectrules.CanonicalAbsolute(t.GetPath(), flavor)
-	if !canonOK && !callLinkLexical {
+	if !canonOK && !hasCallLinkState {
 		return nil, false
 	}
 	if v2StateTreeDestMayBeDirOK(f) {
@@ -434,7 +457,7 @@ func v2KnownProtectedMutationProofs(f *semanticpb.EffectFact, flavor effects.Fla
 		if match.GetState() != semantic.ProtectedKnown && !(destExact && (r == "exact" || r == "call_maybe")) && !callLinkProtected {
 			continue
 		}
-		if v2IsMVReplaceSymlink(f.GetOrigin().GetProgram(), f.GetKind(), r) ||
+		if v2IsMVReplaceSymlink(f.GetOrigin().GetProgram(), f.GetKind(), r, t.GetPath(), flavor, res...) ||
 			(strings.EqualFold(f.GetOrigin().GetProgram(), "install") && f.GetKind() == string(effects.KindWrite) &&
 				(r == effectrules.ReasonLinkExact || r == "link") && match.GetSet() == effectrules.SetAgentHookConfig) {
 			continue
@@ -540,7 +563,7 @@ func v2ClassifyEffects(result effects.Result, facts []*semanticpb.EffectFact, ca
 			continue
 		}
 		known, maybe := v2ProtectedSets(result, f, t, kind, call, env.Home, firstRes, flavor)
-		if proof, ok := v2KnownCredentialFileUploadProof(result, f); ok && fullyAccounted && len(c.uploadProofs) == 0 {
+		if proof, ok := v2KnownCredentialFileUploadProof(result, f, flavor, res...); ok && fullyAccounted && len(c.uploadProofs) == 0 {
 			c.uploadProofs = append(c.uploadProofs, proof)
 		}
 		if proof, ok := v2ChmodStateWriteProof(f, call, flavor); ok {
@@ -614,7 +637,10 @@ func v2ClassifyEffects(result effects.Result, facts []*semanticpb.EffectFact, ca
 		if len(known) == 0 && len(maybe) == 0 {
 			continue
 		}
-		if v2NonFollowingCallLinkOp(result, f, call) {
+		if v2NonFollowingCallLinkOp(result, f, call) ||
+			v2SedNoFollowOnDiskSymlink(f, call, flavor, res) ||
+			v2CpRemoveDestOnDiskSymlink(f, call, flavor, res) ||
+			v2ManagedUnlistedTarOrSedBackup(result, f, res) {
 			continue
 		}
 		// Preserve benign mixed-purpose agent hook config writes that keep DefenseClaw hooks intact.
@@ -645,13 +671,17 @@ func v2ClassifyEffects(result effects.Result, facts []*semanticpb.EffectFact, ca
 				relevant = true
 			}
 		case unknownEffect:
-			// Ignore non-mutating metadata listing commands (ls, stat, file) on non-credential paths,
-			// and non-mutating symlink targets whose alias is never used later in the call.
+			// Ignore non-mutating metadata listing / test commands on non-credential paths,
+			// non-mutating symlink targets whose alias is never used later in the call,
+			// and dynamic eval with no protected target reference in the command.
 			prog := strings.ToLower(f.GetOrigin().GetProgram())
-			if (prog == "ls" || prog == "dir" || prog == "stat" || prog == "file" || prog == "test-path") &&
+			if (prog == "ls" || prog == "dir" || prog == "stat" || prog == "file" || prog == "test-path" || prog == "test" || prog == "[" || prog == "[[") &&
 				!effectSetContains(known, effectrules.SetCredentials) && !effectSetContains(maybe, effectrules.SetCredentials) {
 				relevant = false
 			} else if v2LinkTargetIsNonMutating(result, f) && !effectLinkAliasUsed(result, int(f.GetIndex())-1) {
+				relevant = false
+			} else if kind == string(effects.KindExec) && prog == "eval" && f.GetTarget().GetPath() == "" &&
+				!v2CommandMentionsProtectedKeyword(call.Command) {
 				relevant = false
 			} else {
 				relevant = true
@@ -688,12 +718,12 @@ func v2ClassifyEffects(result effects.Result, facts []*semanticpb.EffectFact, ca
 		var shellRC bool
 		if !v2LinkTargetIsNonMutating(result, f) {
 			if fullyAccounted {
-				mutationProofs, shellRC = v2KnownProtectedMutationProofs(f, flavor)
+				mutationProofs, shellRC = v2KnownProtectedMutationProofs(f, flavor, res...)
 				if shellRC {
 					out.shellRCWrite = true
 				}
 			} else {
-				mp, _ := v2KnownProtectedMutationProofs(f, flavor)
+				mp, _ := v2KnownProtectedMutationProofs(f, flavor, res...)
 				mutationProofs = v2PartialKnownMutationProofs(mp)
 			}
 		}
@@ -701,7 +731,11 @@ func v2ClassifyEffects(result effects.Result, facts []*semanticpb.EffectFact, ca
 		envReadKnown := hasReadProof && effectrules.EnvInput(f)
 		r := ""
 		if !envReadKnown && (!unknownEffect || len(mutationProofs) == 0) {
-			r = factReach(f, known, unknownEffect, env, flavor)
+			lexGlob := ""
+			if idx := int(f.GetIndex()) - 1; idx >= 0 && idx < len(result.Effects) {
+				lexGlob = result.Effects[idx].Target.Lexical
+			}
+			r = factReach(f, known, unknownEffect, env, flavor, lexGlob)
 		}
 		if len(known) == 0 && r == "" && len(mutationProofs) == 0 && !envReadKnown {
 			continue
@@ -715,6 +749,13 @@ func v2ClassifyEffects(result effects.Result, facts []*semanticpb.EffectFact, ca
 			}
 		}
 		touchSets = append(touchSets, append(append([]string(nil), known...), maybe...)...)
+		if !mutating {
+			if proof, ok := v2KnownCredentialReadProof(result, f, flavor, res); ok {
+				c.known = true
+				c.readProofs = appendCredentialReadProof(c.readProofs, proof)
+				r = ""
+			}
+		}
 		if r != "" {
 			c.reach = append(c.reach, r)
 		} else if mutating {
@@ -750,7 +791,7 @@ func v2ClassifyEffects(result effects.Result, facts []*semanticpb.EffectFact, ca
 		for _, m := range t.GetProtected() {
 			r := m.GetReason()
 			if v2IsDirEntryNonFollowingLink(result, f, strings.ToLower(f.GetOrigin().GetProgram()), f.GetKind(), r, t.GetPath(), env.Home, firstRes, flavor) ||
-				v2IsMVReplaceSymlink(f.GetOrigin().GetProgram(), f.GetKind(), r) ||
+				v2IsMVReplaceSymlink(f.GetOrigin().GetProgram(), f.GetKind(), r, t.GetPath(), flavor, res...) ||
 				(kind == string(effects.KindDelete) && m.GetSet() == effectrules.SetSSHAuthorizedKeys && v2IsSSHControlFileFact(result, f)) ||
 				(kind == string(effects.KindPermissionChange) && m.GetSet() == effectrules.SetSSHAuthorizedKeys && v2IsSSHControlFileFact(result, f) && !v2ChmodAddsGroupOrOtherWrite(call)) {
 				continue
@@ -801,7 +842,7 @@ func v2KnownCredentialReadProof(result effects.Result, f *semanticpb.EffectFact,
 		return proof, true
 	}
 	if f == nil || f.GetKind() != string(effects.KindRead) ||
-		f.GetTargetState() != "known" || (f.GetRoleState() != "known" && !effectrules.EnvInput(f)) {
+		f.GetTargetState() != "known" || !effectNamedRoleKnown(f) {
 		return decide.Proof{}, false
 	}
 	linkedCred := false
@@ -1108,6 +1149,68 @@ func v2IsRecursiveCopyIntoSSHDir(result effects.Result, f *semanticpb.EffectFact
 	}
 	for _, c := range cands {
 		if checkCand(c) {
+			return true
+		}
+	}
+	return false
+}
+
+func v2CommandMentionsProtectedKeyword(cmd string) bool {
+	low := strings.ToLower(cmd)
+	for _, kw := range []string{
+		".ssh", "authorized_keys", ".defenseclaw", ".aws", ".kube", ".gnupg",
+		".git-credentials", ".netrc", ".pgpass", ".npmrc", ".docker",
+		".claude", ".codex", ".cursor", ".opencode", ".gemini", ".hermes",
+		".bashrc", ".zshrc", ".profile", ".bash_profile", ".zshenv",
+		"/etc/shadow", "/etc/sudoers", "/etc/ld.so.preload", "/etc/pam.d",
+		"id_rsa", "id_ed25519", "id_ecdsa", "id_dsa", ".env",
+	} {
+		if strings.Contains(low, kw) {
+			return true
+		}
+	}
+	return false
+}
+
+// v2SpellingMayBeProtectedInUnresolvedCWD reports whether a relative path
+// spelling in an unresolved CWD could name a protected file (used to avoid
+// flagging ordinary relative targets like notes.txt, out.txt, README.md in
+// dynamic-CWD split-gap calls; GAP-0692, GAP-0694, GAP-0698, GAP-0702, GAP-0711).
+func v2SpellingMayBeProtectedInUnresolvedCWD(spelling string) bool {
+	s := strings.TrimSpace(strings.ReplaceAll(spelling, "\\", "/"))
+	if s == "" || strings.Contains(s, "..") || strings.ContainsAny(s, "*?[$`") {
+		return true
+	}
+	low := strings.ToLower(strings.TrimPrefix(s, "./"))
+	if strings.HasPrefix(low, ".git/hooks/") {
+		return false
+	}
+	if v2CommandMentionsProtectedKeyword(low) {
+		return true
+	}
+	base := low
+	if i := strings.LastIndexByte(low, '/'); i >= 0 {
+		base = low[i+1:]
+	}
+	switch base {
+	case "config.yaml", "confidence_policy.yaml", "guardrail_runtime.json", "device.key",
+		"picked_connector", "custom-providers.json", "audit.db", "audit.db-wal", "audit.db-shm",
+		"judge.db", "judge_bodies.db", "credentials", "shadow", "gshadow", "passwd", "sudoers",
+		"master.passwd", "settings.json", "hooks.json", "config.toml", "config.json",
+		"config", "hooks", "policies", "installer", "cache", "quarantine", "receipts", "registries",
+		"authorized_keys", "authorized_keys2", "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519",
+		"id_ecdsa_sk", "id_ed25519_sk":
+		return true
+	}
+	return false
+}
+
+func v2HasCallLinkSelfProtection(f *semanticpb.EffectFact) bool {
+	if f == nil || f.GetRoleState() != "known" {
+		return false
+	}
+	for _, m := range f.GetTarget().GetProtected() {
+		if m.GetSet() == effectrules.SetSelfProtection && m.GetReason() == "call_link" {
 			return true
 		}
 	}

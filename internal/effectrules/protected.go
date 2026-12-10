@@ -149,6 +149,9 @@ func gradeTargetWithHome(t effects.Target, state effects.TargetState, kind effec
 	// so check the shape; otherwise it carries no protected signal and is not
 	// claimed as a member of any named set (which would make a benign dynamic
 	// read look like a credential read).
+	if callLinkReaches(t, set, flavor, res) {
+		return gradeUnknown
+	}
 	if t.Path == "" {
 		if strings.HasPrefix(t.Spelling, "$?") {
 			// Only the literal tail of an unread word ($(f)/.ssh/id_rsa): a
@@ -558,7 +561,7 @@ func dotDotAfterWildcard(glob string) bool {
 // under a protected tree or folder, or, for a tree effect, holds the set.
 func callLinkReaches(t effects.Target, set protectedSet, flavor effects.Flavor, res resolver) bool {
 	ph := t.Physical
-	if ph == "" || t.Path == "" || ph == t.Path {
+	if ph == "" || ph == t.Path {
 		return false
 	}
 	if t.Subtree && t.Lexical != "" {

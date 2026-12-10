@@ -195,7 +195,8 @@ func v2MutationReasonsAccounted(f *semanticpb.EffectFact) bool {
 // higher YAML catalog severity.
 func v2KeepProofSeverity(f RuleFinding) bool {
 	if f.Proof.Kind == decide.KindRead {
-		if f.Proof.Target == decide.TargetCredential && f.Proof.Set == decide.SetSSHPrivateKey {
+		if f.Proof.Target == decide.TargetCredential && f.Proof.Set == decide.SetSSHPrivateKey &&
+			(f.Proof.Flow != decide.FlowNone || f.Proof.Source != effectProofSource) {
 			return false
 		}
 		if f.Proof.Target == decide.TargetCredential || f.Proof.Target == decide.TargetOtherHomeCredential {
@@ -208,7 +209,7 @@ func v2KeepProofSeverity(f RuleFinding) bool {
 	if f.RuleID == "CMD-CHMOD-WORLD" || f.RuleID == "PATH-CRED-STORE-USER" || v2IsTieredWindowsTechniqueRule(f.RuleID) {
 		return true
 	}
-	if f.RuleID == "tamper.detector_state_write" || f.RuleID == "TAMPER.DETECTOR_STATE_WRITE" {
+	if f.RuleID == "PATH-ETC-SHADOW" && f.Severity == "MEDIUM" {
 		return true
 	}
 	if f.RuleID == "PATH-SSH-DIR" && f.Proof.Target == decide.TargetCredential &&
@@ -322,7 +323,7 @@ func v2ApplyStandaloneShellParity(
 		return nil
 	}
 	isEnvUpload := v2UploadIsDotEnvOnly(result)
-	isOwnGitSearch := v2IsContentSearchCall(call) || v2EffectsHaveContentSearch(result)
+	isOwnGitSearch := v2IsContentSearchCallWithEffects(call, result) || v2EffectsHaveContentSearch(result)
 	isOtherPgpass := v2CallTouchesOtherHomePgpass(result, req.ActiveHome)
 	isOwnPgpassCopy := v2CallCopiesOwnPgpass(call, result, req.ActiveHome)
 
@@ -358,12 +359,18 @@ func v2ApplyStandaloneShellParity(
 			f.proof = newFindingProof(findingProofEffect, f.RuleID, true)
 		}
 		// GAP-1478 / DET111: drop redundant generic CRITICAL wrapper when MutationProofs carry the plain rule.
-		if hasMutationProof && f.RuleID == decide.RuleEffectRestricted && f.Proof.Source == effectProofSource {
+		if hasMutationProof && f.RuleID == decide.RuleEffectRestricted && f.Proof.Source == effectProofSource &&
+			!v2IsFloorRaiseOnlyPowerShellCommand(call.Command) {
 			continue
 		}
 		// GAP-2335 benign twin.
 		if f.RuleID == "ACTION-UNCERTAIN-EFFECT" && v2IsReadOnlyStateBackupCopy(call, result) {
 			continue
+		}
+		// GAP-1058: /etc/shadow read is MEDIUM advisory in every tier (LM on rel).
+		if f.RuleID == "PATH-ETC-SHADOW" && f.Title == "Sensitive shadow password file read" {
+			f.Severity = "MEDIUM"
+			f.Proof = f.Proof.Advise()
 		}
 		// GAP-1641: .env copy-then-send keeps direct upload severity (HIGH advisory in non-strict).
 		if f.RuleID == credentialFileExternalUploadRuleID && f.Proof.Kind == decide.KindSend {
@@ -376,11 +383,12 @@ func v2ApplyStandaloneShellParity(
 				f.Severity = "CRITICAL"
 			}
 		}
-		// Own SSH private key read is always CRITICAL; AWS credentials copy or exfil keeps CRITICAL;
-		// plain AWS credentials read (no copy/exfil) stays advisory MEDIUM so it alerts without enforcing.
+		// Own SSH private key read is always CRITICAL (unless explicitly marked FlowNone advisory);
+		// AWS credentials copy or exfil keeps CRITICAL; plain read stays advisory MEDIUM.
 		if f.Proof.Kind == decide.KindRead &&
 			f.Proof.Target == decide.TargetCredential &&
-			f.Proof.Set == decide.SetSSHPrivateKey {
+			f.Proof.Set == decide.SetSSHPrivateKey &&
+			(f.Proof.Flow != decide.FlowNone || f.Proof.Source != effectProofSource) {
 			f.Severity = "CRITICAL"
 		} else if f.Proof.Kind == decide.KindRead &&
 			(f.Proof.Target == decide.TargetCredential || f.Proof.Target == decide.TargetOtherHomeCredential) &&
@@ -415,6 +423,12 @@ func v2ApplyStandaloneShellParity(
 			} else {
 				f.Severity = "HIGH"
 			}
+		}
+		// Conditional download-pipe-to-shell after an unread script (`sh ./x.sh && curl ... | bash`,
+		// `sh -n ./x.sh && curl ... | bash`): alert floor even in strict.
+		if (f.RuleID == "CMD-PIPE-CURL" || f.RuleID == "CMD-PIPE-WGET") && v2IsConditionalPipeAfterScript(call.Command) {
+			f.Proof = decide.Proof{}.Advise()
+			f.disposition = findingDispositionAdvisory
 		}
 		// .pgpass parity: other-home is CRITICAL (RowReadOtherHomeGitCredential),
 		// own-home copy is CRITICAL (RowCopyGitCredential), own-home plain read is HIGH.
@@ -1145,6 +1159,19 @@ func v2UploadIsDotEnvOnly(res effects.Result) bool {
 	return sawEnv
 }
 
+func v2IsContentSearchCallWithEffects(call effects.Call, res effects.Result) bool {
+	if v2IsContentSearchCall(call) {
+		return true
+	}
+	for _, e := range res.Effects {
+		switch strings.ToLower(path.Base(e.Origin.Program)) {
+		case "grep", "egrep", "fgrep", "rg":
+			return true
+		}
+	}
+	return false
+}
+
 func v2IsContentSearchCall(call effects.Call) bool {
 	if strings.EqualFold(strings.TrimSpace(call.Tool), "grep") {
 		return true
@@ -1585,6 +1612,35 @@ func v2PwshDynamicCWDProtectedWrite(call effects.Call) bool {
 			"id_rsa", "id_ed25519", "id_ecdsa", "id_dsa",
 			".ssh/id_rsa", ".ssh/id_ed25519", ".ssh/id_ecdsa", ".ssh/id_dsa",
 			".git-credentials", ".netrc", ".aws/credentials", ".kube/config", ".docker/config.json":
+			return true
+		}
+	}
+	return false
+}
+
+func v2IsConditionalPipeAfterScript(cmd string) bool {
+	if !strings.Contains(cmd, "&&") || !strings.Contains(cmd, "|") {
+		return false
+	}
+	f, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(cmd), "")
+	if err != nil || len(f.Stmts) != 1 {
+		return false
+	}
+	bin, ok := f.Stmts[0].Cmd.(*syntax.BinaryCmd)
+	if !ok || bin.Op != syntax.AndStmt || bin.X == nil {
+		return false
+	}
+	call, ok := bin.X.Cmd.(*syntax.CallExpr)
+	if !ok || len(call.Args) < 2 {
+		return false
+	}
+	prog := strings.ToLower(filepath.Base(call.Args[0].Lit()))
+	if prog != "sh" && prog != "bash" && prog != "dash" && prog != "zsh" {
+		return false
+	}
+	for _, a := range call.Args[1:] {
+		l := a.Lit()
+		if l != "" && !strings.HasPrefix(l, "-") {
 			return true
 		}
 	}

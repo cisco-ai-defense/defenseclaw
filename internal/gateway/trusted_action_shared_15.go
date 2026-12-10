@@ -380,6 +380,7 @@ type trustedActionRequest struct {
 	// only the whole text shows: when every apply_patch of that text reads a
 	// literal envelope (hookpaths.ApplyPatchWriteTargets known), the child is
 	// judged on those directive targets, not as a file-fed patch.
+	parentPatch *actionfacts.Input
 
 	// SandboxGuestCWD is a sandbox call's working directory in the guest's
 	// namespace (sandboxHookGuestCWD); Input.CWD is its host mount. Only
@@ -476,7 +477,8 @@ type trustedActionRequest struct {
 	// statement budget and again for the pass of every profile member over the
 	// same input and facts. dispatchTrustedAction makes it; a copy of the
 	// request shares it, and a child command with another input reads its own.
-	simpleMemo *trustedSimpleMemo
+	simpleMemo        *trustedSimpleMemo
+	simpleCommandPass bool
 	// guestMemo keeps the guest placement of the call (guestReadingMemo):
 	// the placed children, the split-gap reading and the sandbox hook-config
 	// guard read the same guest input. A copy of the request shares it.

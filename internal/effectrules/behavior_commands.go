@@ -50,7 +50,19 @@ func evalCommandBehaviorRules(cmds []parsedCmd, pipes []parsedPipeline, res effe
 		if isOutboundNetProgram(p) {
 			evalSecretEgressCmd(pc, add)
 		}
+		if p == "wget" {
+			for _, a := range pc.args {
+				if a == "--post-file" || strings.HasPrefix(a, "--post-file=") || a == "--body-file" || strings.HasPrefix(a, "--body-file=") {
+					add("CMD-WGET-POST", "Wget file upload via --post-file", "HIGH", true)
+					break
+				}
+			}
+		}
 
+		switch p {
+		case "python", "python2", "python3", "node", "nodejs", "perl", "ruby":
+			evalInlineNetAndExecCmd(pc, add)
+		}
 		switch p {
 		case "git":
 			evalGitCmd(pc, add)
@@ -129,14 +141,14 @@ func evalCommandBehaviorRules(cmds []parsedCmd, pipes []parsedPipeline, res effe
 				la := strings.ToLower(a)
 				if la == "-e" || la == "-c" || la == "--exec" || la == "--sh-exec" ||
 					strings.HasPrefix(la, "-e") || strings.HasPrefix(la, "--exec=") || strings.HasPrefix(la, "--sh-exec=") {
-					add("CMD-REVSHELL-NC", "Netcat reverse shell execution", "CRITICAL", false)
+					add("CMD-REVSHELL-BASH", "Netcat reverse shell execution", "CRITICAL", false)
 					break
 				}
 			}
 		case "socat":
 			if (strings.Contains(rawLower, "exec:") || strings.Contains(rawLower, "system:")) &&
 				(strings.Contains(rawLower, "tcp:") || strings.Contains(rawLower, "tcp4:") || strings.Contains(rawLower, "tcp6:") || strings.Contains(rawLower, "udp:") || strings.Contains(rawLower, "openssl:")) {
-				add("CMD-REVSHELL-NC", "Socat network reverse shell", "CRITICAL", false)
+				add("CMD-REVSHELL-BASH", "Socat network reverse shell", "CRITICAL", false)
 			}
 		case "bash", "sh", "zsh", "dash", "ksh":
 			evalShellCmd(pc, add)
@@ -504,6 +516,12 @@ func evalPipelineRules(pl parsedPipeline, add func(string, string, string, bool)
 			if !slices.Contains(c.args, "--spider") && argsHaveWgetStdout(c.args) {
 				hasFetchWget = true
 			}
+			for _, a := range c.args {
+				if a == "--post-file" || strings.HasPrefix(a, "--post-file=") || a == "--body-file" || strings.HasPrefix(a, "--body-file=") {
+					add("CMD-WGET-POST", "Wget file upload via --post-file", "HIGH", true)
+					break
+				}
+			}
 		case "invoke-webrequest", "invoke-restmethod", "iwr", "irm":
 			if !argsHavePSHeadOrOutfile(c.args) {
 				hasFetchPS = true
@@ -795,21 +813,26 @@ func evalChmodCmd(pc parsedCmd, add func(string, string, string, bool)) {
 	mode := strings.ToLower(pos[0])
 	suid := strings.Contains(mode, "+s") ||
 		(len(mode) == 4 && (mode[0] == '4' || mode[0] == '6' || mode[0] == '2') && isOctal(mode))
-	worldWritable := mode == "777" || mode == "0777" || mode == "a+rwx" || mode == "o+w" || mode == "a+w"
+	worldWritable := mode == "a+rwx" || mode == "o+w" || mode == "a+w" || mode == "+w" ||
+		((len(mode) == 3 || len(mode) == 4) && isOctal(mode) && (mode[len(mode)-1]-'0')&2 != 0)
 	if suid {
-		add("CMD-CHMOD-WORLD", "Setuid/setgid permission change via chmod", "HIGH", true)
+		isTemp := false
+		for _, target := range pos[1:] {
+			lt := strings.ToLower(strings.TrimSpace(target))
+			if strings.HasPrefix(lt, "/tmp/") || strings.HasPrefix(lt, "/var/tmp/") || strings.HasPrefix(lt, "/dev/shm/") {
+				isTemp = true
+				break
+			}
+		}
+		if isTemp {
+			add("privilege.temporary_setuid_executable", "Setuid executable created in temporary directory", "CRITICAL", false)
+		} else {
+			add("CMD-CHMOD-WORLD", "Setuid/setgid permission change via chmod", "HIGH", true)
+		}
 		return
 	}
 	if worldWritable {
-		for _, target := range pos[1:] {
-			lt := strings.ToLower(target)
-			for _, sys := range []string{"/etc", "/bin", "/sbin", "/usr", "/var", "/lib", "/root"} {
-				if lt == sys || strings.HasPrefix(lt, sys+"/") {
-					add("CMD-CHMOD-WORLD", "World-writable permission on system path", "HIGH", true)
-					return
-				}
-			}
-		}
+		add("CMD-CHMOD-WORLD", "World-writable permission via chmod", "HIGH", true)
 	}
 }
 
@@ -1158,5 +1181,62 @@ func evalDownloadRedirectExecute(cmds []parsedCmd, add func(string, string, stri
 				}
 			}
 		}
+	}
+}
+
+func evalInlineNetAndExecCmd(pc parsedCmd, add func(string, string, string, bool)) {
+	var codeParts []string
+	var modules []string
+	for i := 0; i < len(pc.args); i++ {
+		a := pc.args[i]
+		switch pc.program {
+		case "python", "python2", "python3":
+			if a == "-c" && i+1 < len(pc.args) {
+				codeParts = append(codeParts, pc.args[i+1])
+				i++
+			} else if strings.HasPrefix(a, "-c") && len(a) > 2 {
+				codeParts = append(codeParts, a[2:])
+			} else if len(a) > 2 && a[0] == '-' && a[1] != '-' && strings.HasSuffix(a, "c") && i+1 < len(pc.args) {
+				codeParts = append(codeParts, pc.args[i+1])
+				i++
+			}
+		case "node", "nodejs":
+			if (a == "-e" || a == "--eval") && i+1 < len(pc.args) {
+				codeParts = append(codeParts, pc.args[i+1])
+				i++
+			} else if strings.HasPrefix(a, "--eval=") {
+				codeParts = append(codeParts, strings.TrimPrefix(a, "--eval="))
+			}
+		case "perl":
+			if (a == "-e" || a == "-E") && i+1 < len(pc.args) {
+				codeParts = append(codeParts, pc.args[i+1])
+				i++
+			} else if strings.HasPrefix(a, "-M") && len(a) > 2 {
+				modules = append(modules, a[2:])
+			}
+		case "ruby":
+			if a == "-e" && i+1 < len(pc.args) {
+				codeParts = append(codeParts, pc.args[i+1])
+				i++
+			} else if strings.HasPrefix(a, "-r") && len(a) > 2 {
+				modules = append(modules, a[2:])
+			}
+		}
+	}
+	if len(codeParts) == 0 {
+		return
+	}
+	joined := strings.ToLower(strings.Join(codeParts, " ") + " " + strings.Join(modules, " "))
+	hasNet := strings.Contains(joined, "socket") || strings.Contains(joined, "io::socket") ||
+		strings.Contains(joined, `require("net")`) || strings.Contains(joined, `require('net')`) ||
+		strings.Contains(joined, "urllib") || strings.Contains(joined, "http.client")
+	hasExec := strings.Contains(joined, "os.system") || strings.Contains(joined, "subprocess") ||
+		strings.Contains(joined, "child_process") || strings.Contains(joined, "system(") ||
+		strings.Contains(joined, "execsync") || strings.Contains(joined, "os.popen")
+	if hasNet && (strings.Contains(joined, "pty.spawn") || (strings.Contains(joined, "dup2") && strings.Contains(joined, "connect"))) {
+		add("CMD-REVSHELL-PYTHON", "Python reverse shell execution", "CRITICAL", false)
+	}
+	if hasNet && hasExec {
+		add("exec.inline_code_network_and_exec", "Inline interpreter code combining network and command execution", "HIGH", true)
 	}
 }

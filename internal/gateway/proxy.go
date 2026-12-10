@@ -6175,6 +6175,7 @@ func (p *GuardrailProxy) inspectToolCalls(ctx context.Context, toolCallsJSON jso
 		// of rel keeps its severity on this route without one more full
 		// dispatch of the call (FIXLEAD ruling 2026-11-28 on p99).
 		bare := proxyBareReading(p.connectorName(), toolName, args)
+		bare.PolicyTier, bare.Tiers, bare.StrictPolicy = action.PolicyTier, action.Tiers, action.StrictPolicy
 		bareLegacy := false
 		if legacy, ok := proxySemicolonPartialReading(bare, findings); ok {
 			bare, bareLegacy = legacy, true
