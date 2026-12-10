@@ -19,7 +19,7 @@ package config
 import (
 	"errors"
 	"fmt"
-	"regexp"
+	"github.com/defenseclaw/defenseclaw/internal/lazyregexp"
 	"slices"
 	"strings"
 	"time"
@@ -53,7 +53,7 @@ const (
 
 // sandboxActorSecretName is an actor_secrets entry: a key of the callout's
 // actor-secrets Secret, so the callout's file name rule.
-var sandboxActorSecretName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,252}$`)
+var sandboxActorSecretName = lazyregexp.New(`^[A-Za-z0-9][A-Za-z0-9._-]{0,252}$`)
 
 // SandboxSubstrateOnlyKeys are the floor keys only Agent Substrate actors
 // read; sandbox.admin refuses them.

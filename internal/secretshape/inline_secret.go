@@ -7,7 +7,7 @@
 package secretshape
 
 import (
-	"regexp"
+	"github.com/defenseclaw/defenseclaw/internal/lazyregexp"
 	"strings"
 )
 
@@ -25,18 +25,18 @@ type InlineSecret struct {
 // that merely contains the prefix does not match.
 var inlineCredentialShapes = []struct {
 	label string
-	re    *regexp.Regexp
+	re    *lazyregexp.Regexp
 	body  int // index of the submatch that holds the body
 }{
-	{"aws-access-key-id", regexp.MustCompile(`\b(?:AKIA|ASIA)([0-9A-Z]{16})\b`), 1},
-	{"github-token", regexp.MustCompile(`\bgh[pousr]_([0-9A-Za-z]{36})\b`), 1},
-	{"github-fine-grained-token", regexp.MustCompile(`\bgithub_pat_([0-9A-Za-z_]{82})\b`), 1},
-	{"slack-token", regexp.MustCompile(`\bxox[abprs]-([0-9A-Za-z-]{10,})`), 1},
-	{"anthropic-key", regexp.MustCompile(`\bsk-ant-([0-9A-Za-z_-]{32,})`), 1},
-	{"openai-key", regexp.MustCompile(`\bsk-(?:proj-|svcacct-)?([0-9A-Za-z_-]{32,})`), 1},
-	{"google-api-key", regexp.MustCompile(`\bAIza([0-9A-Za-z_-]{35})`), 1},
-	{"stripe-secret-key", regexp.MustCompile(`\b[rs]k_live_([0-9A-Za-z]{24,})`), 1},
-	{"jwt", regexp.MustCompile(`\beyJ([0-9A-Za-z_-]{8,})\.eyJ[0-9A-Za-z_-]{8,}\.[0-9A-Za-z_-]{16,}`), 1},
+	{"aws-access-key-id", lazyregexp.New(`\b(?:AKIA|ASIA)([0-9A-Z]{16})\b`), 1},
+	{"github-token", lazyregexp.New(`\bgh[pousr]_([0-9A-Za-z]{36})\b`), 1},
+	{"github-fine-grained-token", lazyregexp.New(`\bgithub_pat_([0-9A-Za-z_]{82})\b`), 1},
+	{"slack-token", lazyregexp.New(`\bxox[abprs]-([0-9A-Za-z-]{10,})`), 1},
+	{"anthropic-key", lazyregexp.New(`\bsk-ant-([0-9A-Za-z_-]{32,})`), 1},
+	{"openai-key", lazyregexp.New(`\bsk-(?:proj-|svcacct-)?([0-9A-Za-z_-]{32,})`), 1},
+	{"google-api-key", lazyregexp.New(`\bAIza([0-9A-Za-z_-]{35})`), 1},
+	{"stripe-secret-key", lazyregexp.New(`\b[rs]k_live_([0-9A-Za-z]{24,})`), 1},
+	{"jwt", lazyregexp.New(`\beyJ([0-9A-Za-z_-]{8,})\.eyJ[0-9A-Za-z_-]{8,}\.[0-9A-Za-z_-]{16,}`), 1},
 }
 
 // FindInlineSecret returns the first secret value in text: a complete

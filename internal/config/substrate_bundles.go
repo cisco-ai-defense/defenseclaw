@@ -18,8 +18,8 @@ package config
 
 import (
 	"fmt"
+	"github.com/defenseclaw/defenseclaw/internal/lazyregexp"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"time"
 )
@@ -85,9 +85,9 @@ func (o SubstrateBundleOCIConfig) EffectiveTimeout() time.Duration {
 
 var (
 	// SubstrateOCIDigestRe is the only digest form accepted.
-	SubstrateOCIDigestRe = regexp.MustCompile(`^sha256:[a-f0-9]{64}$`)
-	substrateOCIHostRe   = regexp.MustCompile(`^[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?)*(:[0-9]{1,5})?$`)
-	substrateOCIRepoRe   = regexp.MustCompile(`^[a-z0-9]+([._-][a-z0-9]+)*(/[a-z0-9]+([._-][a-z0-9]+)*)*$`)
+	SubstrateOCIDigestRe = lazyregexp.New(`^sha256:[a-f0-9]{64}$`)
+	substrateOCIHostRe   = lazyregexp.New(`^[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?)*(:[0-9]{1,5})?$`)
+	substrateOCIRepoRe   = lazyregexp.New(`^[a-z0-9]+([._-][a-z0-9]+)*(/[a-z0-9]+([._-][a-z0-9]+)*)*$`)
 )
 
 // ParseSubstrateOCIRef splits host/repository@sha256:<hex>. The host is
@@ -121,7 +121,7 @@ const (
 	DefaultSubstrateBundleRefresh = 10 * time.Second
 )
 
-var substrateConfigMapNameRe = regexp.MustCompile(`^[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?$`)
+var substrateConfigMapNameRe = lazyregexp.New(`^[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?$`)
 
 // EffectiveAnchorsFile is AnchorsFile or the chart's mount path.
 func (b SubstrateBundlesConfig) EffectiveAnchorsFile() string {

@@ -170,7 +170,7 @@ type HookAuditEnvelope struct {
 // caller receives a JSON value that has no CR/LF/control runes in
 // any field. Map values flow through the same sanitizer. Booleans
 // and integers are not touched.
-func renderHookAuditEnvelope(env HookAuditEnvelope) string {
+func sanitizeHookAuditEnvelope(env HookAuditEnvelope) HookAuditEnvelope {
 	if env.Schema == "" {
 		env.Schema = HookAuditEnvelopeSchema
 	}
@@ -213,20 +213,36 @@ func renderHookAuditEnvelope(env HookAuditEnvelope) string {
 	env.PolicyID = stripLogInjectionRunes(env.PolicyID)
 	env.PolicyDigest = stripLogInjectionRunes(env.PolicyDigest)
 	for i, id := range env.RawEventIDs {
-		env.RawEventIDs[i] = stripLogInjectionRunes(id)
+		if clean := stripLogInjectionRunes(id); clean != id {
+			env.RawEventIDs[i] = clean
+		}
 	}
 	env.RawPayload = sanitizeEnvelopeFreeForm(env.RawPayload)
 	if env.Extra != nil {
-		clean := make(map[string]string, len(env.Extra))
+		needsCopy := false
 		for k, v := range env.Extra {
-			cleanKey := stripLogInjectionRunes(k)
-			if cleanKey == "" {
-				continue
+			ck := stripLogInjectionRunes(k)
+			if ck == "" || ck != k || sanitizeEnvelopeFreeForm(v) != v {
+				needsCopy = true
+				break
 			}
-			clean[cleanKey] = sanitizeEnvelopeFreeForm(v)
 		}
-		env.Extra = clean
+		if needsCopy {
+			clean := make(map[string]string, len(env.Extra))
+			for k, v := range env.Extra {
+				cleanKey := stripLogInjectionRunes(k)
+				if cleanKey == "" {
+					continue
+				}
+				clean[cleanKey] = sanitizeEnvelopeFreeForm(v)
+			}
+			env.Extra = clean
+		}
 	}
+	return env
+}
+
+func marshalSanitizedHookAuditEnvelope(env HookAuditEnvelope) string {
 	b, err := json.Marshal(env)
 	if err != nil {
 		// JSON marshaling of a string/bool/int map cannot fail in
@@ -238,16 +254,152 @@ func renderHookAuditEnvelope(env HookAuditEnvelope) string {
 	return string(b)
 }
 
+func stringSliceToAny(values []string) []any {
+	out := make([]any, len(values))
+	for i, v := range values {
+		out[i] = v
+	}
+	return out
+}
+
+// hookAuditEnvelopeStructuredMap builds the exact map[string]any shape
+// equivalent to json.Unmarshal of a marshaled sanitized HookAuditEnvelope,
+// avoiding a redundant JSON parse on every hook call.
+func hookAuditEnvelopeStructuredMap(env HookAuditEnvelope) map[string]any {
+	m := make(map[string]any, 20)
+	m["schema"] = env.Schema
+	m["timestamp"] = env.Timestamp
+	m["connector"] = env.Connector
+	m["event"] = env.Event
+	m["result"] = env.Result
+	if env.Action != "" {
+		m["action"] = env.Action
+	}
+	if env.RawAction != "" {
+		m["raw_action"] = env.RawAction
+	}
+	if env.Severity != "" {
+		m["severity"] = env.Severity
+	}
+	if env.Mode != "" {
+		m["mode"] = env.Mode
+	}
+	if env.Reason != "" {
+		m["reason"] = env.Reason
+	}
+	m["would_block"] = env.WouldBlock
+	if env.ElapsedMs != 0 {
+		m["elapsed_ms"] = float64(env.ElapsedMs)
+	}
+	if env.BodyBytes != 0 {
+		m["body_bytes"] = float64(env.BodyBytes)
+	}
+	if env.RawOrigin != "" {
+		m["raw_origin"] = env.RawOrigin
+	}
+	if len(env.RawEventIDs) > 0 {
+		m["raw_event_ids"] = stringSliceToAny(env.RawEventIDs)
+	}
+	if env.RawPayload != "" {
+		m["raw_payload"] = env.RawPayload
+	}
+	if len(env.Extra) > 0 {
+		extra := make(map[string]any, len(env.Extra))
+		for k, v := range env.Extra {
+			extra[k] = v
+		}
+		m["extra"] = extra
+	}
+	if env.EvaluationID != "" {
+		m["evaluation_id"] = env.EvaluationID
+	}
+	if len(env.RuleIDs) > 0 {
+		m["rule_ids"] = stringSliceToAny(env.RuleIDs)
+	}
+	if len(env.RuleNames) > 0 {
+		m["rule_names"] = stringSliceToAny(env.RuleNames)
+	}
+	if env.StepIdx != 0 {
+		m["step_idx"] = float64(env.StepIdx)
+	}
+	if env.Enforced {
+		m["enforced"] = true
+	}
+	if env.SecureClientRulePackDir != "" {
+		m["rule_pack_dir"] = env.SecureClientRulePackDir
+	}
+	if env.AgentPhase != "" {
+		m["agent_phase"] = env.AgentPhase
+	}
+	if env.AgentPreviousPhase != "" {
+		m["agent_previous_phase"] = env.AgentPreviousPhase
+	}
+	if env.AgentSequence != 0 {
+		m["agent_sequence"] = float64(env.AgentSequence)
+	}
+	if env.AgentLifecycleID != "" {
+		m["agent_lifecycle_id"] = env.AgentLifecycleID
+	}
+	if env.AgentExecutionID != "" {
+		m["agent_execution_id"] = env.AgentExecutionID
+	}
+	if env.AgentOperationID != "" {
+		m["agent_operation_id"] = env.AgentOperationID
+	}
+	if env.UserID != "" {
+		m["user.id"] = env.UserID
+	}
+	if env.UserIDKind != "" {
+		m["defenseclaw.user.id_kind"] = env.UserIDKind
+	}
+	if env.UserName != "" {
+		m["defenseclaw.user.name"] = env.UserName
+	}
+	if env.ProfileName != "" {
+		m["defenseclaw.guardrail.profile.name"] = env.ProfileName
+	}
+	if env.ProfileDigest != "" {
+		m["defenseclaw.guardrail.profile.digest"] = env.ProfileDigest
+	}
+	if env.ProfileMatch != "" {
+		m["defenseclaw.guardrail.profile.match"] = env.ProfileMatch
+	}
+	if env.ProfileMatchedGroup != "" {
+		m["defenseclaw.guardrail.profile.matched_group"] = env.ProfileMatchedGroup
+	}
+	if env.PolicyID != "" {
+		m["defenseclaw.policy.id"] = env.PolicyID
+	}
+	if env.PolicyDigest != "" {
+		m["defenseclaw.policy.effective.digest"] = env.PolicyDigest
+	}
+	if env.PolicyGeneration != 0 {
+		m["defenseclaw.policy.generation"] = float64(env.PolicyGeneration)
+	}
+	return m
+}
+
+func renderHookAuditEnvelope(env HookAuditEnvelope) string {
+	return marshalSanitizedHookAuditEnvelope(sanitizeHookAuditEnvelope(env))
+}
+
 func renderHookAuditEnvelopePayload(env HookAuditEnvelope) (string, map[string]any) {
-	rendered := renderHookAuditEnvelope(env)
+	sanitized := sanitizeHookAuditEnvelope(env)
+	rendered := marshalSanitizedHookAuditEnvelope(sanitized)
 	if rendered == "" {
 		return "", nil
 	}
-	var structured map[string]any
-	if err := json.Unmarshal([]byte(rendered), &structured); err != nil {
-		return rendered, nil
+	return rendered, hookAuditEnvelopeStructuredMap(sanitized)
+}
+
+func renderHookAuditEnvelopeParts(env HookAuditEnvelope) (string, map[string]any, string) {
+	sanitized := sanitizeHookAuditEnvelope(env)
+	rendered := marshalSanitizedHookAuditEnvelope(sanitized)
+	legacy := renderHookAuditLegacyDetails(sanitized)
+	if rendered == "" {
+		return "", nil, legacy
 	}
-	return rendered, structured
+	return rendered, hookAuditEnvelopeStructuredMap(sanitized), legacy
 }
 
 // sanitizeEnvelopeFreeForm removes terminal/log injection controls without
@@ -274,18 +426,25 @@ func stripLogInjectionRunes(s string) string {
 	if s == "" {
 		return s
 	}
-	out := make([]byte, 0, len(s))
+	dirty := -1
 	for i := 0; i < len(s); i++ {
 		c := s[i]
-		switch {
-		case c == '\t':
-			out = append(out, c)
-		case c < 0x20:
-			out = append(out, ' ')
-		case c == 0x7F:
-			out = append(out, ' ')
-		default:
-			out = append(out, c)
+		if (c < 0x20 && c != '\t') || c == 0x7F {
+			dirty = i
+			break
+		}
+	}
+	if dirty < 0 {
+		return s
+	}
+	out := make([]byte, len(s))
+	copy(out, s[:dirty])
+	for i := dirty; i < len(s); i++ {
+		c := s[i]
+		if (c < 0x20 && c != '\t') || c == 0x7F {
+			out[i] = ' '
+		} else {
+			out[i] = c
 		}
 	}
 	return string(out)

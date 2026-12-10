@@ -8,7 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"regexp"
+	"github.com/defenseclaw/defenseclaw/internal/lazyregexp"
 	"strings"
 	"time"
 )
@@ -62,8 +62,8 @@ const (
 )
 
 var (
-	configRejectedSHA  = regexp.MustCompile(`^[0-9a-f]{64}$`)
-	configRejectedCode = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
+	configRejectedSHA  = lazyregexp.New(`^[0-9a-f]{64}$`)
+	configRejectedCode = lazyregexp.New(`^[a-z][a-z0-9_]{0,63}$`)
 )
 
 // ConfigRejectedRecord is config-rejected.json.

@@ -23,7 +23,6 @@ package tactics
 
 import (
 	"path/filepath"
-	"regexp"
 	"strings"
 
 	"github.com/defenseclaw/defenseclaw/internal/lazyregexp"
@@ -63,12 +62,12 @@ var agentProcessPattern = lazyregexp.New(
 // mcp-server-x.json or python3 -c ... mcp-server-x became an agent root of
 // its own and opened the lineage gate with no agent above it (GAP-1163).
 var agentCmdlinePatterns = []struct {
-	pattern *regexp.Regexp
+	pattern *lazyregexp.Regexp
 	reason  string
 }{
-	{regexp.MustCompile(`(?i)\b(langchain|langgraph|llama_index|llamaindex|crewai|autogen|` +
+	{lazyregexp.New(`(?i)\b(langchain|langgraph|llama_index|llamaindex|crewai|autogen|` +
 		`pydantic_ai|openai_agents|strands)\b`), "agent framework module"},
-	{regexp.MustCompile(`(?i)\b(openai|anthropic|litellm|ollama)\b\s+\w`), "provider SDK CLI"},
+	{lazyregexp.New(`(?i)\b(openai|anthropic|litellm|ollama)\b\s+\w`), "provider SDK CLI"},
 }
 
 // mcpProcessPattern matches MCP server processes, which are the agent's hands:
