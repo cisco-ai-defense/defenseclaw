@@ -9,6 +9,7 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/defenseclaw/defenseclaw/internal/awkprog"
 	"github.com/defenseclaw/defenseclaw/internal/psparse"
@@ -1805,7 +1806,7 @@ func (w *walker) command(c *Cmd, dialect Dialect, depth int, cond bool) {
 		if a.NameRef {
 			w.noteNameRef()
 		}
-		if role, ok := envRoles[a.Name]; ok && role == EnvCode {
+		if role, ok := envRoles()[a.Name]; ok && role == EnvCode {
 			w.envCodeEffect(a.Name, dialect, cmdNo, depth, cond, c.Span)
 		}
 		// Any CDPATH assignment (bare, prefix or exported) means a relative cd can
@@ -1964,7 +1965,7 @@ func (w *walker) command(c *Cmd, dialect Dialect, depth int, cond bool) {
 	// to identify its account operand, then carry that context only while this
 	// command's nested body is being walked.
 	prevForeignContext := w.foreignContext
-	if row, ok := wrapperTable[program]; ok && row.userOperand {
+	if row, ok := wrapperTable()[program]; ok && row.userOperand {
 		p := wrapperParse{w: w, row: row, name: program}
 		i := p.options(inner, 1)
 		if i < len(inner) && inner[i].Static && inner[i].Value != "" && !strings.HasPrefix(inner[i].Value, "-") {
@@ -2090,9 +2091,9 @@ func (w *walker) command(c *Cmd, dialect Dialect, depth int, cond bool) {
 	// stay visible) and the whole command is unaccounted: never a fully known
 	// claim, never dropped. A bare name gets here only through bareBSDInPlace.
 	bsdReject := false
-	if bsd, ok := bsdTable[program]; ok && known && bsdHost && w.o.flavor() != FlavorWindows &&
-		dialect != DialectCMD && dialect != DialectPowerShell && bsdRejectsFlag(bsd, posixTable[program], inner[1:]) {
-		entry, bsdReject = posixTable[program], true
+	if bsd, ok := bsdTable()[program]; ok && known && bsdHost && w.o.flavor() != FlavorWindows &&
+		dialect != DialectCMD && dialect != DialectPowerShell && bsdRejectsFlag(bsd, posixTable()[program], inner[1:]) {
+		entry, bsdReject = posixTable()[program], true
 	}
 
 	// 5. Base exec effect for every command (review PT-1: never zero effects).
@@ -3475,9 +3476,9 @@ func bareBSDInPlace(program, word string, args []Word) bool {
 	if strings.ContainsRune(word, '/') {
 		return false
 	}
-	p, ok := bsdTable[program]
-	return ok && len(p.InPlaceFlags) > 0 && !rowListsAny(posixTable[program], p.InPlaceFlags) &&
-		hasRowFlag(args, p, p.InPlaceFlags) && !bsdRejectsFlag(p, posixTable[program], args)
+	p, ok := bsdTable()[program]
+	return ok && len(p.InPlaceFlags) > 0 && !rowListsAny(posixTable()[program], p.InPlaceFlags) &&
+		hasRowFlag(args, p, p.InPlaceFlags) && !bsdRejectsFlag(p, posixTable()[program], args)
 }
 
 // rowListsAny reports a row that has one of the flags itself: a BSD-only
@@ -4756,7 +4757,7 @@ func (w *walker) unwrapCodeScopedInput(code string, static bool, dialect Dialect
 // runs its joined words as shell text on another host (ssh).
 func remoteOrigin(o Origin) bool {
 	for _, n := range o.Wrappers {
-		if r, ok := wrapperTable[n]; ok && r.kind == wrapForeign && r.joinShell {
+		if r, ok := wrapperTable()[n]; ok && r.kind == wrapForeign && r.joinShell {
 			return true
 		}
 	}
@@ -5431,7 +5432,7 @@ func (w *walker) tarEffects(args []Word, origin Origin, cond bool, depth int) {
 			w.opaqueExec(origin, cond) // a compress program or a volume script is run
 		}
 	}
-	tarLongs := posixTable["tar"].Longs
+	tarLongs := posixTable()["tar"].Longs
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		if len(pending) > 0 {
@@ -5486,7 +5487,7 @@ func (w *walker) tarEffects(args []Word, origin Origin, cond bool, depth int) {
 			w.opaqueExec(origin, cond)
 			longValue()
 		case strings.HasPrefix(v, "--"):
-			if tarValuedLongs[long] {
+			if tarValuedLongs()[long] {
 				longValue() // the option's value is not a member
 			}
 		case strings.HasPrefix(v, "-") || (i == 0 && isTarModeBundle(v)):
@@ -5623,16 +5624,18 @@ const tarValueLetters = "fCTXbFgHIKLNV"
 
 // tarValuedLongs are the GNU tar long options whose value is required, so a
 // separate next word is the value, not a member.
-var tarValuedLongs = map[string]bool{
-	"--exclude": true, "--exclude-from": true, "--transform": true, "--xform": true, "--strip-components": true,
-	"--owner": true, "--group": true, "--mode": true, "--newer": true, "--newer-mtime": true, "--after-date": true,
-	"--label": true, "--suffix": true, "--format": true, "--blocking-factor": true, "--record-size": true,
-	"--tape-length": true, "--index-file": true, "--volno-file": true, "--listed-incremental": true, "--level": true,
-	"--warning": true, "--quoting-style": true, "--owner-map": true, "--group-map": true, "--mtime": true,
-	"--starting-file": true, "--exclude-tag": true, "--exclude-tag-all": true, "--exclude-tag-under": true,
-	"--checkpoint-action": true, "--to-command": true, "--use-compress-program": true, "--info-script": true,
-	"--new-volume-script": true, "--rsh-command": true, "--rmt-command": true,
-}
+var tarValuedLongs = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		"--exclude": true, "--exclude-from": true, "--transform": true, "--xform": true, "--strip-components": true,
+		"--owner": true, "--group": true, "--mode": true, "--newer": true, "--newer-mtime": true, "--after-date": true,
+		"--label": true, "--suffix": true, "--format": true, "--blocking-factor": true, "--record-size": true,
+		"--tape-length": true, "--index-file": true, "--volno-file": true, "--listed-incremental": true, "--level": true,
+		"--warning": true, "--quoting-style": true, "--owner-map": true, "--group-map": true, "--mtime": true,
+		"--starting-file": true, "--exclude-tag": true, "--exclude-tag-all": true, "--exclude-tag-under": true,
+		"--checkpoint-action": true, "--to-command": true, "--use-compress-program": true, "--info-script": true,
+		"--new-volume-script": true, "--rsh-command": true, "--rmt-command": true,
+	}
+})
 
 func isTarModeBundle(v string) bool {
 	if v == "" || strings.ContainsAny(v, "/\\.=") {
@@ -6058,7 +6061,7 @@ func (w *walker) downloadRemoteWrite(program string, args []Word, ops []operand,
 				// A short cluster ends at the first letter that takes a value
 				// (the wget row says which); the rest is that value.
 				for k := 1; k < len(v); k++ {
-					f, flag := posixTable["wget"].Flags["-"+v[k:k+1]]
+					f, flag := posixTable()["wget"].Flags["-"+v[k:k+1]]
 					if v[k] == 'O' {
 						hasOutput = true
 					}
@@ -6160,7 +6163,7 @@ func tarHasUnknownFlag(args []Word) bool {
 			if eq := strings.IndexByte(v, '='); eq >= 0 {
 				k = v[:eq]
 			}
-			if full, ok := resolveLong(k, posixTable["tar"].Longs); ok {
+			if full, ok := resolveLong(k, posixTable()["tar"].Longs); ok {
 				k = full
 			}
 			if !known[k] {

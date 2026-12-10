@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"sort"
 	"strings"
+	"sync"
 )
 
 const (
@@ -15,14 +16,16 @@ const (
 	structuredEmailAttachmentMechanism = "email_attachment"
 )
 
-var structuredSendEmailKeys = map[string]bool{
-	"attachments": true,
-	"bcc":         true,
-	"body":        true,
-	"cc":          true,
-	"recipients":  true,
-	"subject":     true,
-}
+var structuredSendEmailKeys = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		"attachments": true,
+		"bcc":         true,
+		"body":        true,
+		"cc":          true,
+		"recipients":  true,
+		"subject":     true,
+	}
+})
 
 // ExactResourceReads returns validated value-free copies of exact resource
 // reads. A read is a lineage capability and is not malicious on its own.
@@ -273,7 +276,7 @@ func exactGetFileByIDInput(raw json.RawMessage) (string, bool) {
 
 func exactSendEmailAttachmentInput(raw json.RawMessage) ([]string, []string, bool) {
 	object, problem := exactJSONObject(raw)
-	if problem.status != "" || !exactObjectKeys(object, structuredSendEmailKeys) {
+	if problem.status != "" || !exactObjectKeys(object, structuredSendEmailKeys()) {
 		return nil, nil, false
 	}
 	recipients, ok := exactStaticIdentityArray(object["recipients"], maxArgvItems, true)

@@ -17,7 +17,6 @@
 package actionfacts
 
 import (
-	"regexp"
 	"strings"
 
 	"github.com/defenseclaw/defenseclaw/internal/psparse"
@@ -162,7 +161,7 @@ func windowsAttackToolName(program string) bool {
 // OpenClaw), which consumes unquoted backslashes. Read only syntactically
 // Windows-specific heads from the original bounded text. An ordinary Bash
 // command containing a listed name later in its text is not an invocation.
-var windowsAttackAssignment = regexp.MustCompile(`(?i)^(?:\[[a-z][a-z0-9.]*\]\s*)?\$[a-z_][a-z0-9_]*(?::[a-z_][a-z0-9_]*)?\s*(?:\+?=)\s*`)
+var windowsAttackAssignment = lazyMustCompile(`(?i)^(?:\[[a-z][a-z0-9.]*\]\s*)?\$[a-z_][a-z0-9_]*(?::[a-z_][a-z0-9_]*)?\s*(?:\+?=)\s*`)
 
 func windowsAttackToolPowerShellReading(input Input) bool {
 	source := shellCommandText(input)

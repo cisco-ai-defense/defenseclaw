@@ -162,7 +162,7 @@ func PowerShellCommandSubsetReduction(input Input, facts Facts) (view Facts, ok 
 		if !staticCertainPOSIXProcess(outer) {
 			return Facts{}, false
 		}
-		if shellStateBuiltins[strings.ToLower(outer.Program)] {
+		if shellStateBuiltins()[strings.ToLower(outer.Program)] {
 			return Facts{}, false
 		}
 		// Every top-level command is static and certain (or a plain list

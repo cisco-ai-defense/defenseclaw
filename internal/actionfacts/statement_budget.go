@@ -4,7 +4,6 @@
 package actionfacts
 
 import (
-	"regexp"
 	"strings"
 	"unicode"
 
@@ -547,13 +546,13 @@ func powerShellStatementScan(command string, limit int, cuts *[]int) (int, bool)
 // type brackets), $a, $b (multiple assignment), $x = $y (a chain), and
 // $x + (for +=), $x ?? (for ??=). Review r6 finding 5: the nested types,
 // the list and the chain counted two statements a line.
-var powerShellAssignable = func() *regexp.Regexp {
-	target := `(\[(?:[^\[\]]|\[[^\[\]]*\])+\]\s*)*(\$\{[^}]+\}|\$[A-Za-z_][\w:]*)(\[[^\]]*\]|\.[A-Za-z_]\w*)*`
-	list := target + `(\s*,\s*` + target + `)*`
-	return regexp.MustCompile(`^(` + list + `\s*=\s*)*` + list + `\s*(\?\?|[-+*/%])?$`)
+var powerShellAssignable = func() *lazyRegexp {
+	const target = `(\[(?:[^\[\]]|\[[^\[\]]*\])+\]\s*)*(\$\{[^}]+\}|\$[A-Za-z_][\w:]*)(\[[^\]]*\]|\.[A-Za-z_]\w*)*`
+	const list = target + `(\s*,\s*` + target + `)*`
+	return lazyMustCompile(`^(` + list + `\s*=\s*)*` + list + `\s*(\?\?|[-+*/%])?$`)
 }()
 
-var powerShellBlockComment = regexp.MustCompile(`<#[\s\S]*?#>`)
+var powerShellBlockComment = lazyMustCompile(`<#[\s\S]*?#>`)
 
 // powerShellAssignmentTarget reports that target, the text of a statement
 // before an =, is an assignable expression, so the = is the assignment

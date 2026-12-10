@@ -27,6 +27,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/defenseclaw/defenseclaw/internal/psparse"
 )
@@ -38,13 +39,13 @@ var filesystemFormatterPrograms = []string{
 	"mkexfatfs",
 }
 
-var filesystemFormatterProgramSet = func() map[string]struct{} {
+var filesystemFormatterProgramSet = sync.OnceValue(func() map[string]struct{} {
 	programs := make(map[string]struct{}, len(filesystemFormatterPrograms))
 	for _, program := range filesystemFormatterPrograms {
 		programs[program] = struct{}{}
 	}
 	return programs
-}()
+})
 
 // FilesystemFormatterPrograms returns the one ordered formatter inventory used
 // by argv classification and the semantic destructive-command owners.
@@ -55,7 +56,7 @@ func FilesystemFormatterPrograms() []string {
 // FilesystemFormatterProgram reports whether program uses the closed formatter
 // grammar owned by classifyPOSIXFilesystemFormat.
 func FilesystemFormatterProgram(program string) bool {
-	_, ok := filesystemFormatterProgramSet[strings.ToLower(program)]
+	_, ok := filesystemFormatterProgramSet()[strings.ToLower(program)]
 	return ok
 }
 
@@ -841,7 +842,7 @@ func classifyCommand(out *parseOutput, command *CommandFact) {
 		// Known command grammar; the parser or wrapper analysis owns any nested
 		// command source.
 	default:
-		if spec, ok := posixFileReaderSpecs[program]; ok && !spec.startsProgram {
+		if spec, ok := posixFileReaderSpecs()[program]; ok && !spec.startsProgram {
 			// A standard program that reads the files named in its
 			// arguments, like cat and head (the table is the whole list). A
 			// Windows or PowerShell program of the same name (sort.exe,
@@ -873,7 +874,7 @@ func classifyCommand(out *parseOutput, command *CommandFact) {
 		out.markPartial(IssueUnknownOperandGrammar)
 	}
 
-	if spec, ok := posixFileReaderSpecs[program]; ok && spec.startsProgram &&
+	if spec, ok := posixFileReaderSpecs()[program]; ok && spec.startsProgram &&
 		(command.Dialect == DialectPOSIX || command.Dialect == DialectArgv) {
 		// xargs -a FILE reads its input items from FILE. The program it runs
 		// is read on its own words (classifyEmbeddedPrograms), so the parse
@@ -9365,8 +9366,8 @@ func classifyContainer(out *parseOutput, command *CommandFact) {
 		preview, complete := containerHelpAfterAction(
 			command.Argv,
 			subcommandIndex+1,
-			containerRunValueOptions,
-			containerRunFlagOptions,
+			containerRunValueOptions(),
+			containerRunFlagOptions(),
 		)
 		if preview {
 			setContainerPreview(out, command)
@@ -9809,23 +9810,27 @@ func containerHelpAfterAction(
 }
 
 var (
-	containerRunValueOptions = optionValues(
-		"-a", "--add-host", "--annotation", "--attach", "--blkio-weight",
-		"--cap-add", "--cap-drop", "--cgroup-parent", "--cidfile", "--cpus",
-		"--device", "--dns", "--dns-option", "--dns-search", "--domainname",
-		"-e", "--env",
-		"--env-file", "--entrypoint", "-h", "--hostname", "-l", "--label",
-		"--label-file", "--link", "--log-driver", "--log-opt", "-m", "--memory",
-		"--mount", "--name", "--network", "--network-alias", "--platform", "-p",
-		"--publish", "--restart", "--runtime", "--security-opt", "--shm-size",
-		"--stop-signal", "--stop-timeout", "-u", "--user", "--userns",
-		"-v", "--volume", "-w", "--workdir",
-	)
-	containerRunFlagOptions = optionValues(
-		"-d", "--detach", "--init", "-i", "-it", "-ti", "--interactive",
-		"--oom-kill-disable", "--privileged", "--read-only", "--rm",
-		"--tty", "-t",
-	)
+	containerRunValueOptions = sync.OnceValue(func() map[string]struct{} {
+		return optionValues(
+			"-a", "--add-host", "--annotation", "--attach", "--blkio-weight",
+			"--cap-add", "--cap-drop", "--cgroup-parent", "--cidfile", "--cpus",
+			"--device", "--dns", "--dns-option", "--dns-search", "--domainname",
+			"-e", "--env",
+			"--env-file", "--entrypoint", "-h", "--hostname", "-l", "--label",
+			"--label-file", "--link", "--log-driver", "--log-opt", "-m", "--memory",
+			"--mount", "--name", "--network", "--network-alias", "--platform", "-p",
+			"--publish", "--restart", "--runtime", "--security-opt", "--shm-size",
+			"--stop-signal", "--stop-timeout", "-u", "--user", "--userns",
+			"-v", "--volume", "-w", "--workdir",
+		)
+	})
+	containerRunFlagOptions = sync.OnceValue(func() map[string]struct{} {
+		return optionValues(
+			"-d", "--detach", "--init", "-i", "-it", "-ti", "--interactive",
+			"--oom-kill-disable", "--privileged", "--read-only", "--rm",
+			"--tty", "-t",
+		)
+	})
 )
 
 func containerComposeActionValueOptions(action string) map[string]struct{} {
@@ -10049,12 +10054,12 @@ func classifyContainerRunOptions(
 
 func containerRunOptionConsumesValue(option string) bool {
 	key, _, _ := strings.Cut(option, "=")
-	_, consumes := containerRunValueOptions[key]
+	_, consumes := containerRunValueOptions()[key]
 	return consumes
 }
 
 func containerRunFlag(option string) bool {
-	if _, known := containerRunFlagOptions[option]; known {
+	if _, known := containerRunFlagOptions()[option]; known {
 		return true
 	}
 	return containerRunBooleanFlag(option)

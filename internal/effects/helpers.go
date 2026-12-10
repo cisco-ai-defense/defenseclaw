@@ -39,7 +39,7 @@ func (w *walker) stripWrappers(words []Word) (inner []Word, wrappers []string, f
 			break
 		}
 		name := programBasename(wd.Value, w.o.flavor())
-		row, ok := wrapperTable[name]
+		row, ok := wrapperTable()[name]
 		if !ok || !row.applies(words[i+1:]) {
 			break
 		}
@@ -83,7 +83,7 @@ func (w *walker) stripWrappers(words []Word) (inner []Word, wrappers []string, f
 		var child []Word
 		child, i = p.child(words, i)
 		unaccounted = unaccounted || p.unaccounted
-		if p.login && i < len(words) && words[i].Static && shellPrograms[programBasename(words[i].Value, w.o.flavor())] {
+		if p.login && i < len(words) && words[i].Static && shellPrograms()[programBasename(words[i].Value, w.o.flavor())] {
 			w.spec.cwdDyn = true // a login shell reads profile files that may change its folder
 		}
 		if child != nil {
@@ -414,7 +414,7 @@ func (p *wrapperParse) child(words []Word, i int) ([]Word, int) {
 func replacedWords(in []Word, repl string) []Word {
 	out := make([]Word, len(in))
 	copy(out, in)
-	shell := len(in) > 0 && in[0].Static && shellPrograms[programBasename(in[0].Value, FlavorPOSIX)]
+	shell := len(in) > 0 && in[0].Static && shellPrograms()[programBasename(in[0].Value, FlavorPOSIX)]
 	for k := 1; k < len(out); k++ {
 		if shell && out[k-1].Static && out[k-1].Value == "-c" {
 			continue

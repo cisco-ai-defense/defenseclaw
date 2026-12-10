@@ -6,7 +6,6 @@ package actionfacts
 import (
 	"bytes"
 	"path"
-	"regexp"
 	"sort"
 	"strings"
 
@@ -997,8 +996,8 @@ func findOptionHomeWord(word *syntax.Word) (string, bool) {
 }
 
 var (
-	shortAttachedValueOption = regexp.MustCompile(`^-[A-Za-z]+$`)
-	longAttachedValueOption  = regexp.MustCompile(`^--[A-Za-z][A-Za-z0-9-]*=$`)
+	shortAttachedValueOption = lazyMustCompile(`^-[A-Za-z]+$`)
+	longAttachedValueOption  = lazyMustCompile(`^--[A-Za-z][A-Za-z0-9-]*=$`)
 )
 
 // bareHomeWord reports a word that is the home directory itself through a
@@ -1176,7 +1175,7 @@ func userHomeRewriteWord(word *syntax.Word, activeHome string) (string, bool) {
 
 // trustedPOSIXQuotedHomeText is quoted path text that reads the same
 // unquoted (trustedPOSIXHomeLiteral without its leading slash).
-var trustedPOSIXQuotedHomeText = regexp.MustCompile(`^[A-Za-z0-9._@+/-]*$`)
+var trustedPOSIXQuotedHomeText = lazyMustCompile(`^[A-Za-z0-9._@+/-]*$`)
 
 // homeGlobRewriteWord reports an unquoted $HOME or ${HOME} followed by
 // plain literal text that holds a pathname pattern (`$HOME/.defenseclaw/*`)

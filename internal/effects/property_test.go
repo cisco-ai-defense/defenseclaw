@@ -308,7 +308,7 @@ var refClass = func() map[string]string {
 
 func TestPropertyEveryProgramIsClassified(t *testing.T) {
 	var missing []string
-	for _, tbl := range []map[string]Program{posixTable, windowsTable} {
+	for _, tbl := range []map[string]Program{posixTable(), windowsTable()} {
 		for name := range tbl {
 			if _, ok := refClass[strings.ToLower(name)]; !ok {
 				if _, ok := refClass[name]; !ok {
@@ -330,7 +330,7 @@ func TestPropertyReadersCannotWrite(t *testing.T) {
 		RoleExecProgram: true, RoleExecCode: true, RoleUploadFile: true, RoleSendData: true, RoleURLUpload: true}
 	badPos := map[PosMode]bool{PosAllDelete: true, PosAllWrite: true, PosAllPerm: true, PosSourcesDest: true, PosLinkTargetLink: true, PosReverseLink: true,
 		PosFirstWrite: true, PosInOut: true, PosZip: true, PosCompress: true, PosBits: true, PosRobocopy: true}
-	for _, tbl := range []map[string]Program{posixTable, windowsTable} {
+	for _, tbl := range []map[string]Program{posixTable(), windowsTable()} {
 		for name, p := range tbl {
 			if refClass[strings.ToLower(name)] != "reads" {
 				continue

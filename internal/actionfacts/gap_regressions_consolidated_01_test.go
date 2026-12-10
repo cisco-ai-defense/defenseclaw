@@ -406,7 +406,7 @@ func TestGAP0387GeneratedOptionForms(t *testing.T) {
 	call := func(name string) string { return name + "(1)" }
 	positives := 0
 	for _, lang := range languages {
-		row := inlineCapabilityTable[lang.key]
+		row := inlineCapabilityTable()[lang.key]
 		var bodies []string
 		for i := 0; i < 4; i++ {
 			bodies = append(bodies, call(row.network[i%len(row.network)])+"; "+
@@ -1265,13 +1265,13 @@ func TestGAP1019EveryUnreadBuiltinIsUnknown(t *testing.T) {
 		}
 		got := syntaxTailHereDocConsumerIn(doc, []string{name + " x"})
 		switch {
-		case hereDocInertBuiltins[name] && got != hereDocData:
+		case hereDocInertBuiltins()[name] && got != hereDocData:
 			t.Errorf("inert builtin %s: %d, want hereDocData", name, got)
-		case !hereDocInertBuiltins[name] && got == hereDocData:
+		case !hereDocInertBuiltins()[name] && got == hereDocData:
 			t.Errorf("builtin %s: hereDocData, want the unknown tier", name)
 		}
 	}
-	for name := range hereDocInertBuiltins {
+	for name := range hereDocInertBuiltins() {
 		if !ShellBuiltin(name) || read[name] {
 			t.Errorf("inert %s: not a builtin of the table, or one readCall reads", name)
 		}

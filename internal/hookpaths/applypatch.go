@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
 	"github.com/defenseclaw/defenseclaw/internal/asciifold"
@@ -605,7 +606,7 @@ func patchShellInvocationsKnown(text string) (known bool, calls int, fedBody []b
 // leaving out a name that is part of a file name or a word (applypatch.go,
 // apply_patch.md, my-apply-patch): such a word names a file the line reads,
 // not a call the patch walk must account for (rel-1-0-10:GAP-0018).
-var patchProgramSuffixes = strings.Fields("exe cmd bat ps1 com")
+var patchProgramSuffixes = sync.OnceValue(func() []string { return strings.Fields("exe cmd bat ps1 com") })
 
 func patchProgramWordCount(line string) int {
 	count := 0
@@ -621,7 +622,7 @@ func patchProgramWordCount(line string) int {
 				length++
 			}
 			// A Windows program suffix is still the program.
-			if length > 0 && (line[end] != '.' || !slices.Contains(patchProgramSuffixes, strings.ToLower(rest[:length]))) {
+			if length > 0 && (line[end] != '.' || !slices.Contains(patchProgramSuffixes(), strings.ToLower(rest[:length]))) {
 				continue
 			}
 		}

@@ -20,6 +20,7 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"sync"
 
 	"mvdan.cc/sh/v3/syntax"
 
@@ -60,26 +61,30 @@ const (
 // input preprocessors), stream editors with a command language (sed, awk),
 // and every launcher or shell are not on it (rel-1-0-10:GAP-0902, the 1.0.10
 // lead's ruling: data is a closed allowlist; everything else is unknown).
-var hereDocDataPrograms = map[string]bool{
-	"cat": true, "tac": true, "tee": true, "head": true, "tail": true, "wc": true,
-	"sort": true, "uniq": true, "cut": true, "tr": true, "paste": true, "fold": true,
-	"nl": true, "rev": true, "column": true, "expand": true, "unexpand": true,
-	"grep": true, "egrep": true, "fgrep": true,
-	"base64": true, "base32": true, "od": true, "xxd": true, "hexdump": true,
-	"md5sum": true, "md5": true, "sha1sum": true, "sha224sum": true, "sha256sum": true,
-	"sha384sum": true, "sha512sum": true, "b2sum": true, "shasum": true, "cksum": true, "sum": true,
-	"diff": true, "cmp": true,
-	// Builtins that never read their standard input as code.
-	"read": true, "echo": true, "printf": true, "true": true, "false": true, ":": true,
-}
+var hereDocDataPrograms = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		"cat": true, "tac": true, "tee": true, "head": true, "tail": true, "wc": true,
+		"sort": true, "uniq": true, "cut": true, "tr": true, "paste": true, "fold": true,
+		"nl": true, "rev": true, "column": true, "expand": true, "unexpand": true,
+		"grep": true, "egrep": true, "fgrep": true,
+		"base64": true, "base32": true, "od": true, "xxd": true, "hexdump": true,
+		"md5sum": true, "md5": true, "sha1sum": true, "sha224sum": true, "sha256sum": true,
+		"sha384sum": true, "sha512sum": true, "b2sum": true, "shasum": true, "cksum": true, "sum": true,
+		"diff": true, "cmp": true,
+		// Builtins that never read their standard input as code.
+		"read": true, "echo": true, "printf": true, "true": true, "false": true, ":": true,
+	}
+})
 
 // hereDocExtraShells are POSIX-family shells the shared shell sets
 // (posixShellProgram, layoutShells, shellProgram) do not list. Each reads
 // its script from the standard input when no script operand is given.
-var hereDocExtraShells = map[string]bool{
-	"yash": true, "posh": true, "oksh": true, "loksh": true, "lksh": true,
-	"pdksh": true, "ksh93": true, "bosh": true,
-}
+var hereDocExtraShells = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		"yash": true, "posh": true, "oksh": true, "loksh": true, "lksh": true,
+		"pdksh": true, "ksh93": true, "bosh": true,
+	}
+})
 
 // syntaxTailHereDocConsumer reads the command of a quoted here-document
 // (shellparse.SyntaxTailHereDoc.Consumer). Each simple command of the text is
@@ -196,7 +201,7 @@ func hereDocProgramConsumer(program string, words []string, static []bool, bindi
 	case program == "busybox" || program == "toybox":
 		// busybox APPLET ..., toybox APPLET ...: the applet is the program.
 		return hereDocArgvConsumer(words[1:], static[1:], bindings, depth+1)
-	case posixShellProgram(program) || layoutShells[program] || shellProgram(program) || hereDocExtraShells[program]:
+	case posixShellProgram(program) || layoutShells()[program] || shellProgram(program) || hereDocExtraShells()[program]:
 		return hereDocShellConsumer(words, static, bindings, depth)
 	case program == "source" || program == ".":
 		return hereDocSourceConsumer(words, static)
@@ -210,7 +215,7 @@ func hereDocProgramConsumer(program string, words []string, static []bool, bindi
 		at := len(words) - len(inner)
 		return hereDocArgvConsumer(words[at:], static[at:], bindings, depth+1)
 	}
-	if hereDocDataPrograms[program] && path.Base(strings.ReplaceAll(words[0], `\`, "/")) == program && hereDocDataOptions(program, words) {
+	if hereDocDataPrograms()[program] && path.Base(strings.ReplaceAll(words[0], `\`, "/")) == program && hereDocDataOptions(program, words) {
 		// Named as it is installed: CAT is another file on a case-sensitive
 		// disk.
 		return hereDocData
@@ -309,14 +314,16 @@ func (b *hereDocBindings) renames(word string) bool {
 // path array and the function path, the tables bash keeps of the program
 // and the alias of a name, the corresponding zsh command, alias and function
 // tables, and the zsh startup directory (rel-1-0-10:GAP-0927, GAP-0978).
-var hereDocLookupNames = map[string]bool{
-	"path": true, "fpath": true, "FPATH": true, "ZDOTDIR": true,
-	"BASH_CMDS": true, "BASH_ALIASES": true,
-	"commands": true, "aliases": true, "functions": true,
-}
+var hereDocLookupNames = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		"path": true, "fpath": true, "FPATH": true, "ZDOTDIR": true,
+		"BASH_CMDS": true, "BASH_ALIASES": true,
+		"commands": true, "aliases": true, "functions": true,
+	}
+})
 
 func hereDocResolutionName(name string) bool {
-	return hereDocLookupNames[name] || resolutionVariable(name)
+	return hereDocLookupNames()[name] || resolutionVariable(name)
 }
 
 // hereDocCallBindings reads statements with the parser and the shared
@@ -514,23 +521,25 @@ type hereDocBuiltinOptions struct {
 // hereDocBuiltinOptionTable and hereDocLookupNames drive the rebind reading.
 // These are the union of the bash and zsh builtin spellings; an option with
 // dialect-dependent operand boundaries is ambiguous and uses the unknown tier.
-var hereDocBuiltinOptionTable = map[string]hereDocBuiltinOptions{
-	"read":      {letters: "aAdeniNptursEkclqz", valued: "aAdinNptu", ambiguous: "knpt"},
-	"mapfile":   {letters: "dnOstuCc", valued: "dnOsuCc"},
-	"readarray": {letters: "dnOstuCc", valued: "dnOsuCc"},
-	"hash":      {letters: "dlprtfmvL", valued: "p"},
-	"declare":   {letters: "aAfFgiIlnrtuxEHLRUTZmp", valued: "EFLRZip", ambiguous: "EFLRZipT"},
-	"typeset":   {letters: "aAfFgiIlnrtuxEHLRUTZmp", valued: "EFLRZip", ambiguous: "EFLRZipT"},
-	"local":     {letters: "aAfFgiIlnrtuxEHLRUTZmp", valued: "EFLRZip", ambiguous: "EFLRZipT"},
-	"readonly":  {letters: "aAfFgiIlnrtuxEHLRUTZmp", valued: "EFLRZip", ambiguous: "EFLRZipT"},
-	"export":    {letters: "fnpT", ambiguous: "T"},
-	"printf":    {letters: "v", valued: "v", firstOperandEnds: true},
-	"wait":      {letters: "fnp", valued: "p"},
-	"getopts":   {},
-	"unset":     {letters: "fvnm"},
-	"alias":     {letters: "gLmr"},
-	"enable":    {letters: "adfnps", valued: "f"},
-}
+var hereDocBuiltinOptionTable = sync.OnceValue(func() map[string]hereDocBuiltinOptions {
+	return map[string]hereDocBuiltinOptions{
+		"read":      {letters: "aAdeniNptursEkclqz", valued: "aAdinNptu", ambiguous: "knpt"},
+		"mapfile":   {letters: "dnOstuCc", valued: "dnOsuCc"},
+		"readarray": {letters: "dnOstuCc", valued: "dnOsuCc"},
+		"hash":      {letters: "dlprtfmvL", valued: "p"},
+		"declare":   {letters: "aAfFgiIlnrtuxEHLRUTZmp", valued: "EFLRZip", ambiguous: "EFLRZipT"},
+		"typeset":   {letters: "aAfFgiIlnrtuxEHLRUTZmp", valued: "EFLRZip", ambiguous: "EFLRZipT"},
+		"local":     {letters: "aAfFgiIlnrtuxEHLRUTZmp", valued: "EFLRZip", ambiguous: "EFLRZipT"},
+		"readonly":  {letters: "aAfFgiIlnrtuxEHLRUTZmp", valued: "EFLRZip", ambiguous: "EFLRZipT"},
+		"export":    {letters: "fnpT", ambiguous: "T"},
+		"printf":    {letters: "v", valued: "v", firstOperandEnds: true},
+		"wait":      {letters: "fnp", valued: "p"},
+		"getopts":   {},
+		"unset":     {letters: "fvnm"},
+		"alias":     {letters: "gLmr"},
+		"enable":    {letters: "adfnps", valued: "f"},
+	}
+})
 
 // hereDocParse splits the words of a builtin call from index from into its
 // operands (indexes) and the values of the options in its table, the way the
@@ -540,7 +549,7 @@ var hereDocBuiltinOptionTable = map[string]hereDocBuiltinOptions{
 // at run time is an operand. An unrecognized, incomplete or ambiguous option
 // uses the unknown tier. printf stops at its format operand.
 func hereDocParse(words []string, static []bool, from int, builtin string) (operands []int, options []hereDocOption, groups []string, unknown bool) {
-	spec, exists := hereDocBuiltinOptionTable[builtin]
+	spec, exists := hereDocBuiltinOptionTable()[builtin]
 	if !exists {
 		return nil, nil, nil, true
 	}
@@ -592,17 +601,19 @@ func hereDocParse(words []string, static []bool, from int, builtin string) (oper
 // (rel-1-0-10:GAP-1019, the GAP-0978 follow-up). stat, getcap and setcap are
 // zsh builtins only after a zmodload, which is itself unknown; otherwise
 // they are the programs of that name. log only lists logins.
-var hereDocInertBuiltins = map[string]bool{
-	":": true, "test": true, "echo": true, "true": true, "false": true,
-	"cd": true, "chdir": true, "pwd": true, "pushd": true, "popd": true, "dirs": true,
-	"exit": true, "bye": true, "logout": true, "return": true, "break": true, "continue": true,
-	"shift": true, "times": true, "umask": true, "ulimit": true, "limit": true, "unlimit": true,
-	"bg": true, "fg": true, "jobs": true, "kill": true, "disown": true, "suspend": true,
-	"caller": true, "help": true, "type": true, "whence": true, "where": true, "which": true,
-	"shopt": true, "setopt": true, "unsetopt": true, "unalias": true, "rehash": true, "exec": true,
-	"ttyctl": true, "echotc": true, "echoti": true, "log": true,
-	"stat": true, "getcap": true, "setcap": true,
-}
+var hereDocInertBuiltins = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		":": true, "test": true, "echo": true, "true": true, "false": true,
+		"cd": true, "chdir": true, "pwd": true, "pushd": true, "popd": true, "dirs": true,
+		"exit": true, "bye": true, "logout": true, "return": true, "break": true, "continue": true,
+		"shift": true, "times": true, "umask": true, "ulimit": true, "limit": true, "unlimit": true,
+		"bg": true, "fg": true, "jobs": true, "kill": true, "disown": true, "suspend": true,
+		"caller": true, "help": true, "type": true, "whence": true, "where": true, "which": true,
+		"shopt": true, "setopt": true, "unsetopt": true, "unalias": true, "rehash": true, "exec": true,
+		"ttyctl": true, "echotc": true, "echoti": true, "log": true,
+		"stat": true, "getcap": true, "setcap": true,
+	}
+})
 
 // readCall adds what a call changes: a variable that controls command
 // lookup (printf -v, read, mapfile, getopts, unset, let, wait -p, a
@@ -814,7 +825,7 @@ prefixes:
 		}
 		b.read(file, depth+1)
 	default:
-		if ShellBuiltin(words[at]) && !hereDocInertBuiltins[words[at]] {
+		if ShellBuiltin(words[at]) && !hereDocInertBuiltins()[words[at]] {
 			// A builtin read neither option by option nor known to bind
 			// nothing may write any name or table, or run code: unknown,
 			// never data (rel-1-0-10:GAP-1019).

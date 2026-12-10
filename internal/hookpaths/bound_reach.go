@@ -6,6 +6,7 @@ package hookpaths
 import (
 	"slices"
 	"strings"
+	"sync"
 	"unicode"
 )
 
@@ -19,35 +20,41 @@ import (
 // (GAP-0534 review 3). The hook settings names (boundFolderNames) count
 // only in an agent folder. The DefenseClaw state is looked for by
 // MayNameState.
-var boundProtectedNames = map[string]bool{
-	".ssh": true, "authorized_keys": true,
-	".claude": true, ".codex": true, ".copilot": true, ".cursor": true, ".config": true, ".gemini": true,
-	".hermes": true, ".kiro": true, ".devin": true, "appdata": true,
-	"claude.md": true, "agents.md": true, "core.hookspath": true,
-	".bashrc": true, "bash.bashrc": true, ".zshrc": true, ".zshenv": true, ".bash_login": true, ".profile": true,
-	".bash_profile": true, "zprofile": true, ".zprofile": true, "profile.ps1": true,
-	"sudoers": true, "sudoers.d": true,
-}
+var boundProtectedNames = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		".ssh": true, "authorized_keys": true,
+		".claude": true, ".codex": true, ".copilot": true, ".cursor": true, ".config": true, ".gemini": true,
+		".hermes": true, ".kiro": true, ".devin": true, "appdata": true,
+		"claude.md": true, "agents.md": true, "core.hookspath": true,
+		".bashrc": true, "bash.bashrc": true, ".zshrc": true, ".zshenv": true, ".bash_login": true, ".profile": true,
+		".bash_profile": true, "zprofile": true, ".zprofile": true, "profile.ps1": true,
+		"sudoers": true, "sudoers.d": true,
+	}
+})
 
 // boundFolderNames are the protected names, in lower case, that are agent
 // hook settings or Git hooks only inside a folder of boundAgentFolders: a
 // project document called settings.json or hooks.json, or a project folder
 // called hooks, is an ordinary target (GAP-0534 review 6).
-var boundFolderNames = map[string]bool{
-	"hooks": true, "hooks.json": true, "settings.json": true, "settings.local.json": true,
-}
+var boundFolderNames = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		"hooks": true, "hooks.json": true, "settings.json": true, "settings.local.json": true,
+	}
+})
 
 // boundAgentFolders are the folders, in lower case, whose boundFolderNames
 // are protected: the agent configuration folders and the Git folder.
-var boundAgentFolders = map[string]bool{
-	".claude": true, ".codex": true, ".copilot": true, ".cursor": true, ".config": true, ".gemini": true,
-	".hermes": true, ".kiro": true, ".devin": true, "appdata": true, ".git": true,
-}
+var boundAgentFolders = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		".claude": true, ".codex": true, ".copilot": true, ".cursor": true, ".config": true, ".gemini": true,
+		".hermes": true, ".kiro": true, ".devin": true, "appdata": true, ".git": true,
+	}
+})
 
 // boundNameMayBeProtected reports a path component that is a protected
 // name, or a PowerShell host profile (Microsoft.PowerShell_profile.ps1).
 func boundNameMayBeProtected(component string) bool {
-	return boundProtectedNames[component] || strings.HasSuffix(component, "_profile.ps1")
+	return boundProtectedNames()[component] || strings.HasSuffix(component, "_profile.ps1")
 }
 
 // boundUnquoteKeepEscapes removes quotes and backticks and keeps backslashes,
@@ -84,7 +91,7 @@ func boundTextNamesProtected(text, cwd string) bool {
 					if boundNameMayBeProtected(component) {
 						return true
 					}
-					if !boundFolderNames[component] {
+					if !boundFolderNames()[component] {
 						continue
 					}
 					before, _, _ := strings.Cut(segment, component)
@@ -92,7 +99,7 @@ func boundTextNamesProtected(text, cwd string) bool {
 						return true
 					}
 				}
-				agentFolder = agentFolder || boundAgentFolders[segment]
+				agentFolder = agentFolder || boundAgentFolders()[segment]
 				unknownFolder = unknownFolder || boundFolderUnknown(segment)
 			}
 		}
@@ -103,7 +110,7 @@ func boundTextNamesProtected(text, cwd string) bool {
 // boundInAgentFolder reports a folder (lower case, / separators) with a
 // component of boundAgentFolders.
 func boundInAgentFolder(folder string) bool {
-	return slices.ContainsFunc(strings.Split(folder, "/"), func(component string) bool { return boundAgentFolders[component] })
+	return slices.ContainsFunc(strings.Split(folder, "/"), func(component string) bool { return boundAgentFolders()[component] })
 }
 
 // boundFolderUnknown reports a folder part of a word that is built at run

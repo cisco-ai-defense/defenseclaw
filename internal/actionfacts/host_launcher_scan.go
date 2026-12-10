@@ -69,7 +69,7 @@ func launcherStatement(source string, words []layoutWord, depth int) bool {
 		}
 	}
 	first := 0
-	for first < len(words) && (words[first].assign || words[first].plain && layoutReserved[words[first].literal]) {
+	for first < len(words) && (words[first].assign || words[first].plain && layoutReserved()[words[first].literal]) {
 		first++
 		if words[first-1].plain && words[first-1].literal == "time" {
 			// The time keyword's own options (time -p, time --) are no
@@ -100,7 +100,7 @@ func launcherCommand(source string, words []layoutWord, first, depth int) bool {
 			return true
 		}
 		name := commandBase(word.literal)
-		if layoutShells[name] && shellScriptLauncher(words[index+1:], depth) {
+		if layoutShells()[name] && shellScriptLauncher(words[index+1:], depth) {
 			return true
 		}
 		if name == "eval" && evalLauncher(words[index+1:], depth) {
@@ -173,10 +173,10 @@ func launcherWrapper(name string) bool {
 	case "start", "wsl":
 		return true
 	}
-	if _, ok := staticPOSIXWrapperPrograms[name]; ok {
+	if _, ok := staticPOSIXWrapperPrograms()[name]; ok {
 		return true
 	}
-	return layoutWrappers[name]
+	return layoutWrappers()[name]
 }
 
 // queryOnlyCommand reports command -v and -V, which only print.

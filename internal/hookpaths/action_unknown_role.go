@@ -6,6 +6,7 @@ package hookpaths
 import (
 	"slices"
 	"strings"
+	"sync"
 
 	"mvdan.cc/sh/v3/syntax"
 
@@ -32,7 +33,8 @@ import (
 // (rel-1-0-10:GAP-0925).
 // xxd writes its second operand (xxd [-r] infile outfile), so a protected name
 // there keeps the rel block of the write (rel-1-0-10:GAP-0018 sshfp probe R04).
-var actionRoleKnownWriters = strings.Fields(`rm rmdir unlink shred mkdir mkfifo mknod touch tee dd truncate xxd
+var actionRoleKnownWriters = sync.OnceValue(func() []string {
+	return strings.Fields(`rm rmdir unlink shred mkdir mkfifo mknod touch tee dd truncate xxd
 	sed gsed awk gawk mawk nawk perl ruby node deno bun php lua tclsh expect python python3 pwsh powershell cmd
 	bash sh zsh dash ksh fish csh tcsh eval source exec env sudo doas su nohup timeout nice ionice setsid stdbuf command
 	chroot nsenter unbuffer taskset flock chrt caffeinate xargs find gfind ssh scp sftp rsync git curl wget aria2c patch install chmod chown chgrp chattr setfacl
@@ -41,12 +43,13 @@ var actionRoleKnownWriters = strings.Fields(`rm rmdir unlink shred mkdir mkfifo 
 	set-content sc add-content ac out-file new-item ni copy-item cpi move-item mi remove-item ri rename-item rni clear-content clc
 	set-itemproperty sp tee-object export-csv export-clixml set-acl invoke-expression iex invoke-command icm start-process saps
 	start-job invoke-webrequest iwr invoke-restmethod irm copy move del erase ren rename xcopy robocopy mklink icacls takeown attrib`)
+})
 
 // actionRoleKnownProgram reports a program the scan models: one of its own
 // lists or one of actionRoleKnownWriters.
 func actionRoleKnownProgram(base string) bool {
 	base = strings.ToLower(base)
-	return slices.Contains(actionRoleKnownWriters, base) ||
+	return slices.Contains(actionRoleKnownWriters(), base) ||
 		slices.Contains(linkPrograms, base) || slices.Contains(copyPrograms, base) ||
 		slices.Contains(renamePrograms, base) || slices.Contains(cdPrograms, base) ||
 		slices.Contains(multicallPrograms, base) || slices.Contains(archivePrograms, base) ||
@@ -58,8 +61,8 @@ func actionRoleKnownProgram(base string) bool {
 // actionScriptInterpreters run a script file; actionInterpreterCodeFlags are the
 // options after which the next word is program text (or a module), not a script.
 var (
-	actionScriptInterpreters   = strings.Fields("python python3 ruby node perl php lua deno bun")
-	actionInterpreterCodeFlags = strings.Fields("-c -e -m -r -E -p")
+	actionScriptInterpreters   = sync.OnceValue(func() []string { return strings.Fields("python python3 ruby node perl php lua deno bun") })
+	actionInterpreterCodeFlags = sync.OnceValue(func() []string { return strings.Fields("-c -e -m -r -E -p") })
 )
 
 // actionInterpreterScriptArguments reports a call of an interpreter that runs a
@@ -74,7 +77,7 @@ func actionInterpreterScriptArguments(words []*syntax.Word, home string) bool {
 	if !known {
 		return false
 	}
-	if !slices.Contains(actionScriptInterpreters, programBase(program)) {
+	if !slices.Contains(actionScriptInterpreters(), programBase(program)) {
 		return false
 	}
 	script := false
@@ -84,7 +87,7 @@ func actionInterpreterScriptArguments(words []*syntax.Word, home string) bool {
 			return false
 		}
 		if strings.HasPrefix(value, "-") {
-			if value == "-" || slices.ContainsFunc(actionInterpreterCodeFlags, func(flag string) bool { return strings.HasPrefix(value, flag) }) {
+			if value == "-" || slices.ContainsFunc(actionInterpreterCodeFlags(), func(flag string) bool { return strings.HasPrefix(value, flag) }) {
 				return false
 			}
 			continue

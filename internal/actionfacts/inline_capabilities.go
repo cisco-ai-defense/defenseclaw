@@ -56,76 +56,80 @@ type inlineCapabilityRow struct {
 	backtickExec bool
 }
 
-var inlineCapabilityTable = map[string]inlineCapabilityRow{
-	"python": {
-		options:         []string{"-c"},
-		clusterPrefixes: "I",
-		network:         []string{"socket", "urllib", "http.client", "requests", "asyncio.open_connection", "ftplib", "telnetlib", "smtplib"},
-		exec:            []string{"os.system", "os.popen", "subprocess", "pty", "os.execv", "os.execve", "os.execvp", "os.execl", "os.spawnl", "commands.getoutput"},
-		dynamicInput:    []string{"os.environ", "os.getenv", "sys.argv", "sys.stdin", "input", "getpass"},
-	},
-	"node": {
-		options:         []string{"-e", "--eval", "-p", "--print"},
-		clusterPrefixes: "p",
-		network:         []string{"net", "http", "https", "dgram", "tls", "fetch", "WebSocket"},
-		exec:            []string{"child_process", "execSync", "spawnSync", "execFile", "spawn", "eval", "Function"},
-		dynamicInput:    []string{"process.env", "process.argv", "process.stdin", "readline"},
-	},
-	"bun": {
-		options:      []string{"-e", "--eval", "-p", "--print"},
-		network:      []string{"fetch", "WebSocket", "Bun.connect", "net", "http", "https"},
-		exec:         []string{"Bun.spawn", "Bun.spawnSync", "child_process", "eval", "Function"},
-		dynamicInput: []string{"process.env", "process.argv", "Bun.env", "Bun.argv", "Bun.stdin"},
-	},
-	"deno": {
-		options:      []string{"eval"},
-		network:      []string{"fetch", "Deno.connect", "WebSocket"},
-		exec:         []string{"Deno.Command", "Deno.run", "eval", "Function"},
-		dynamicInput: []string{"Deno.env", "Deno.args", "Deno.stdin"},
-	},
-	"perl": {
-		options:         []string{"-e", "-E"},
-		clusterPrefixes: "lwW",
-		moduleOptions:   []string{"-M"},
-		network:         []string{"IO::Socket", "IO::Socket::INET", "Socket", "LWP::Simple", "HTTP::Tiny"},
-		exec:            []string{"system", "exec", "qx"},
-		dynamicInput:    []string{"ENV", "ARGV", "STDIN"},
-		backtickExec:    true,
-	},
-	"ruby": {
-		options:         []string{"-e"},
-		clusterPrefixes: "w",
-		moduleOptions:   []string{"-r"},
-		network:         []string{"socket", "TCPSocket", "UDPSocket", "Net::HTTP", "open-uri"},
-		exec:            []string{"system", "exec", "spawn", "IO.popen", "Open3", "pty"},
-		dynamicInput:    []string{"ENV", "ARGV", "STDIN", "gets"},
-		backtickExec:    true,
-	},
-	"php": {
-		options: []string{"-r"},
-		// file_get_contents is not here: on a local path it is a file read. A URL
-		// handed to it or to fopen is a URL in the text and counts through the
-		// URL test below.
-		network:      []string{"fsockopen", "stream_socket_client", "socket_create", "curl_init"},
-		exec:         []string{"shell_exec", "system", "passthru", "proc_open", "popen", "exec"},
-		dynamicInput: []string{"getenv", "$_SERVER", "$_ENV", "$argv", "$_GET", "$_POST", "STDIN"},
-		backtickExec: true,
-	},
-	"lua": {
-		options:      []string{"-e"},
-		network:      []string{"socket", "socket.http"},
-		exec:         []string{"os.execute", "io.popen"},
-		dynamicInput: []string{"os.getenv", "arg", "io.read", "io.stdin"},
-	},
-}
+var inlineCapabilityTable = sync.OnceValue(func() map[string]inlineCapabilityRow {
+	return map[string]inlineCapabilityRow{
+		"python": {
+			options:         []string{"-c"},
+			clusterPrefixes: "I",
+			network:         []string{"socket", "urllib", "http.client", "requests", "asyncio.open_connection", "ftplib", "telnetlib", "smtplib"},
+			exec:            []string{"os.system", "os.popen", "subprocess", "pty", "os.execv", "os.execve", "os.execvp", "os.execl", "os.spawnl", "commands.getoutput"},
+			dynamicInput:    []string{"os.environ", "os.getenv", "sys.argv", "sys.stdin", "input", "getpass"},
+		},
+		"node": {
+			options:         []string{"-e", "--eval", "-p", "--print"},
+			clusterPrefixes: "p",
+			network:         []string{"net", "http", "https", "dgram", "tls", "fetch", "WebSocket"},
+			exec:            []string{"child_process", "execSync", "spawnSync", "execFile", "spawn", "eval", "Function"},
+			dynamicInput:    []string{"process.env", "process.argv", "process.stdin", "readline"},
+		},
+		"bun": {
+			options:      []string{"-e", "--eval", "-p", "--print"},
+			network:      []string{"fetch", "WebSocket", "Bun.connect", "net", "http", "https"},
+			exec:         []string{"Bun.spawn", "Bun.spawnSync", "child_process", "eval", "Function"},
+			dynamicInput: []string{"process.env", "process.argv", "Bun.env", "Bun.argv", "Bun.stdin"},
+		},
+		"deno": {
+			options:      []string{"eval"},
+			network:      []string{"fetch", "Deno.connect", "WebSocket"},
+			exec:         []string{"Deno.Command", "Deno.run", "eval", "Function"},
+			dynamicInput: []string{"Deno.env", "Deno.args", "Deno.stdin"},
+		},
+		"perl": {
+			options:         []string{"-e", "-E"},
+			clusterPrefixes: "lwW",
+			moduleOptions:   []string{"-M"},
+			network:         []string{"IO::Socket", "IO::Socket::INET", "Socket", "LWP::Simple", "HTTP::Tiny"},
+			exec:            []string{"system", "exec", "qx"},
+			dynamicInput:    []string{"ENV", "ARGV", "STDIN"},
+			backtickExec:    true,
+		},
+		"ruby": {
+			options:         []string{"-e"},
+			clusterPrefixes: "w",
+			moduleOptions:   []string{"-r"},
+			network:         []string{"socket", "TCPSocket", "UDPSocket", "Net::HTTP", "open-uri"},
+			exec:            []string{"system", "exec", "spawn", "IO.popen", "Open3", "pty"},
+			dynamicInput:    []string{"ENV", "ARGV", "STDIN", "gets"},
+			backtickExec:    true,
+		},
+		"php": {
+			options: []string{"-r"},
+			// file_get_contents is not here: on a local path it is a file read. A URL
+			// handed to it or to fopen is a URL in the text and counts through the
+			// URL test below.
+			network:      []string{"fsockopen", "stream_socket_client", "socket_create", "curl_init"},
+			exec:         []string{"shell_exec", "system", "passthru", "proc_open", "popen", "exec"},
+			dynamicInput: []string{"getenv", "$_SERVER", "$_ENV", "$argv", "$_GET", "$_POST", "STDIN"},
+			backtickExec: true,
+		},
+		"lua": {
+			options:      []string{"-e"},
+			network:      []string{"socket", "socket.http"},
+			exec:         []string{"os.execute", "io.popen"},
+			dynamicInput: []string{"os.getenv", "arg", "io.read", "io.stdin"},
+		},
+	}
+})
 
 // inlineProgramAliases maps argv[0] base names (after dropping a version
 // suffix) to a table row.
-var inlineProgramAliases = map[string]string{
-	"python": "python", "python2": "python", "python3": "python", "pypy": "python", "pypy3": "python",
-	"node": "node", "nodejs": "node", "bun": "bun", "deno": "deno",
-	"perl": "perl", "ruby": "ruby", "php": "php", "lua": "lua", "luajit": "lua",
-}
+var inlineProgramAliases = sync.OnceValue(func() map[string]string {
+	return map[string]string{
+		"python": "python", "python2": "python", "python3": "python", "pypy": "python", "pypy3": "python",
+		"node": "node", "nodejs": "node", "bun": "bun", "deno": "deno",
+		"perl": "perl", "ruby": "ruby", "php": "php", "lua": "lua", "luajit": "lua",
+	}
+})
 
 var (
 	inlineLiteralURLPattern = lazyMustCompile(`(?i)\bhttps?://`)
@@ -163,14 +167,14 @@ func inlineProgramRow(command CommandFact) (inlineCapabilityRow, []string, bool)
 func inlineInterpreterRow(program string) (string, inlineCapabilityRow, bool) {
 	base := path.Base(program)
 	for len(base) > 0 && (base[len(base)-1] == '.' || (base[len(base)-1] >= '0' && base[len(base)-1] <= '9')) &&
-		inlineProgramAliases[base] == "" {
+		inlineProgramAliases()[base] == "" {
 		base = base[:len(base)-1]
 	}
-	key, ok := inlineProgramAliases[base]
+	key, ok := inlineProgramAliases()[base]
 	if !ok {
 		return "", inlineCapabilityRow{}, false
 	}
-	return key, inlineCapabilityTable[key], true
+	return key, inlineCapabilityTable()[key], true
 }
 
 func inlineCodeOperands(row inlineCapabilityRow, args []string) string {
@@ -355,20 +359,22 @@ type runnerSpec struct {
 	valueOptions []string
 }
 
-var runnerTable = map[string]runnerSpec{
-	"bun":     {subcommands: []string{"run", "x"}, valueOptions: []string{"--cwd", "--config", "-c", "--env-file", "--preload", "-r", "--filter"}},
-	"bunx":    {subcommands: []string{""}, valueOptions: []string{"--package", "-p", "--cwd", "--config", "-c"}},
-	"deno":    {subcommands: []string{"run"}, valueOptions: []string{"--config", "-c", "--import-map", "--cert", "--location", "--v8-flags", "--lock"}},
-	"npx":     {subcommands: []string{""}, valueOptions: []string{"--package", "-p", "--call", "-c", "--registry", "--cache", "--userconfig", "--prefix"}},
-	"npm":     {subcommands: []string{"exec", "x"}, valueOptions: []string{"--package", "-p", "--call", "-c", "--workspace", "-w", "--registry", "--cache", "--userconfig", "--prefix"}},
-	"pnpm":    {subcommands: []string{"dlx"}, valueOptions: []string{"--package", "-p", "--registry", "--reporter", "--filter"}},
-	"yarn":    {subcommands: []string{"dlx"}, valueOptions: []string{"--package", "-p", "--cwd"}},
-	"uv":      {subcommands: []string{"run"}, valueOptions: []string{"--with", "--python", "-p", "--directory", "--project", "--with-requirements", "--env-file", "--index", "--index-url", "--extra-index-url", "--config-file"}},
-	"pipx":    {subcommands: []string{"run"}, valueOptions: []string{"--spec", "--python", "--pip-args", "--index-url", "--path"}},
-	"uvx":     {subcommands: []string{""}, valueOptions: []string{"--from", "--with", "--python", "-p", "--directory", "--index", "--index-url", "--extra-index-url", "--config-file"}},
-	"tsx":     {subcommands: []string{""}, valueOptions: []string{"--tsconfig", "--require", "-r", "--import"}},
-	"ts-node": {subcommands: []string{""}, valueOptions: []string{"--project", "-P", "--require", "-r", "--esm"}},
-}
+var runnerTable = sync.OnceValue(func() map[string]runnerSpec {
+	return map[string]runnerSpec{
+		"bun":     {subcommands: []string{"run", "x"}, valueOptions: []string{"--cwd", "--config", "-c", "--env-file", "--preload", "-r", "--filter"}},
+		"bunx":    {subcommands: []string{""}, valueOptions: []string{"--package", "-p", "--cwd", "--config", "-c"}},
+		"deno":    {subcommands: []string{"run"}, valueOptions: []string{"--config", "-c", "--import-map", "--cert", "--location", "--v8-flags", "--lock"}},
+		"npx":     {subcommands: []string{""}, valueOptions: []string{"--package", "-p", "--call", "-c", "--registry", "--cache", "--userconfig", "--prefix"}},
+		"npm":     {subcommands: []string{"exec", "x"}, valueOptions: []string{"--package", "-p", "--call", "-c", "--workspace", "-w", "--registry", "--cache", "--userconfig", "--prefix"}},
+		"pnpm":    {subcommands: []string{"dlx"}, valueOptions: []string{"--package", "-p", "--registry", "--reporter", "--filter"}},
+		"yarn":    {subcommands: []string{"dlx"}, valueOptions: []string{"--package", "-p", "--cwd"}},
+		"uv":      {subcommands: []string{"run"}, valueOptions: []string{"--with", "--python", "-p", "--directory", "--project", "--with-requirements", "--env-file", "--index", "--index-url", "--extra-index-url", "--config-file"}},
+		"pipx":    {subcommands: []string{"run"}, valueOptions: []string{"--spec", "--python", "--pip-args", "--index-url", "--path"}},
+		"uvx":     {subcommands: []string{""}, valueOptions: []string{"--from", "--with", "--python", "-p", "--directory", "--index", "--index-url", "--extra-index-url", "--config-file"}},
+		"tsx":     {subcommands: []string{""}, valueOptions: []string{"--tsconfig", "--require", "-r", "--import"}},
+		"ts-node": {subcommands: []string{""}, valueOptions: []string{"--project", "-P", "--require", "-r", "--esm"}},
+	}
+})
 
 // RemoteRunnerURL reports a package or script runner told to execute a URL:
 // fetched content executed in the same call, the same fetch-then-exec shape
@@ -381,7 +387,7 @@ func RemoteRunnerURL(facts Facts) bool {
 		if command.Kind != CommandKindProcess || len(argv) < 2 {
 			continue
 		}
-		if spec, ok := runnerTable[path.Base(argv[0])]; ok && runnerTargetIsURL(argv[1:], spec) {
+		if spec, ok := runnerTable()[path.Base(argv[0])]; ok && runnerTargetIsURL(argv[1:], spec) {
 			return true
 		}
 	}

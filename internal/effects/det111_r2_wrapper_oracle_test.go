@@ -35,7 +35,7 @@ func TestDET111R2WrapperGrammarOracle(t *testing.T) {
 			t.Fatalf("duplicate wrapper oracle row %q", name)
 		}
 		seen[name] = true
-		row, ok := wrapperTable[name]
+		row, ok := wrapperTable()[name]
 		if !ok {
 			t.Errorf("oracle wrapper %q missing from table", name)
 			continue

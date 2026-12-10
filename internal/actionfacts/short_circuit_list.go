@@ -21,6 +21,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/defenseclaw/defenseclaw/internal/shellparse"
 	"mvdan.cc/sh/v3/syntax"
@@ -105,11 +106,13 @@ func withoutDescriptorDuplications(statement string) (string, bool) {
 
 // shellDirectoryCommands are the POSIX commands that change the directory of
 // the shell that runs them or run text that may.
-var shellDirectoryCommands = map[string]bool{
-	"cd": true, "pushd": true, "popd": true, "source": true, ".": true,
-	"eval": true, "exec": true, "builtin": true, "command": true,
-	"alias": true, "trap": true,
-}
+var shellDirectoryCommands = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		"cd": true, "pushd": true, "popd": true, "source": true, ".": true,
+		"eval": true, "exec": true, "builtin": true, "command": true,
+		"alias": true, "trap": true,
+	}
+})
 
 // ChangesShellDirectory reports whether command may change the directory
 // later commands of its action run in: a POSIX command that changes it or
@@ -120,7 +123,7 @@ func ChangesShellDirectory(command CommandFact) bool {
 		return true
 	}
 	program := strings.ToLower(strings.TrimSpace(command.Program))
-	return program == "" || shellDirectoryCommands[program]
+	return program == "" || shellDirectoryCommands()[program]
 }
 
 func sequenceReduction(input Input, facts Facts, compound bool) (view Facts, ok bool) {
@@ -238,7 +241,7 @@ type sequenceStatement struct {
 
 // loopScopeKinds are the scope kinds of the body of a loop that binds USER
 // (u) or LOGNAME (o); other conditional and loop bodies are kind c.
-var loopScopeKinds = map[string]byte{"USER": 'u', "LOGNAME": 'o'}
+var loopScopeKinds = sync.OnceValue(func() map[string]byte { return map[string]byte{"USER": 'u', "LOGNAME": 'o'} })
 
 // lastPipelineStageScopeKind and backgroundScopeKind are the scope kinds of
 // the last stage of a pipeline and of a statement run in the background
@@ -663,7 +666,7 @@ func sequenceStatementDetailsWalk(source string, compound, allSimple, straight, 
 				defer func() { loopBinds = outer }()
 				// The scope kind names the login the loop binds, so the
 				// name has no value the walk can follow once the loop ends.
-				kind = loopScopeKinds[iteration.Name.Value]
+				kind = loopScopeKinds()[iteration.Name.Value]
 			} else if iteration, ok := typed.Loop.(*syntax.WordIter); ok && simpleLoopForks(iteration) {
 				outer := loopBinds
 				loopBinds = append(slices.Clone(outer), simpleLoopBind{names: []string{iteration.Name.Value}, items: iteration.Items, fork: true,
@@ -1325,14 +1328,16 @@ func inertPOSIXWords(words ...*syntax.Word) bool {
 
 // simpleNonSpawningBuiltins are shell builtins that start no process, so no
 // shell that could import an exported function.
-var simpleNonSpawningBuiltins = map[string]bool{
-	":": true, "true": true, "false": true, "echo": true, "printf": true,
-	"test": true, "[": true, "export": true, "declare": true, "typeset": true,
-	"local": true, "readonly": true, "unset": true, "set": true, "shift": true,
-	"read": true, "cd": true, "pwd": true, "return": true, "exit": true,
-	"type": true, "hash": true, "alias": true, "unalias": true, "umask": true,
-	"wait": true, "jobs": true, "getopts": true, "let": true, "shopt": true,
-}
+var simpleNonSpawningBuiltins = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		":": true, "true": true, "false": true, "echo": true, "printf": true,
+		"test": true, "[": true, "export": true, "declare": true, "typeset": true,
+		"local": true, "readonly": true, "unset": true, "set": true, "shift": true,
+		"read": true, "cd": true, "pwd": true, "return": true, "exit": true,
+		"type": true, "hash": true, "alias": true, "unalias": true, "umask": true,
+		"wait": true, "jobs": true, "getopts": true, "let": true, "shopt": true,
+	}
+})
 
 // simpleSystemProgramDirs hold system utilities. A program run by a path
 // elsewhere may be a shell script.
@@ -1349,7 +1354,7 @@ func simpleMayImportExportedFunctions(call *syntax.CallExpr, source string, expo
 		return false
 	}
 	program, known := simpleStaticProgramWord(call.Args[0], nil)
-	if known && simpleNonSpawningBuiltins[program] {
+	if known && simpleNonSpawningBuiltins()[program] {
 		return false
 	}
 	if known && strings.Contains(program, "/") && !slices.ContainsFunc(simpleSystemProgramDirs,

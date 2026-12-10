@@ -5,19 +5,24 @@
 
 package actionfacts
 
-import "strings"
+import (
+	"strings"
+	"sync"
+)
 
 const (
 	windowsDefenderDefinitionToolPath = `C:\Program Files\Windows Defender\MpCmdRun.exe`
 	windowsUACPolicyRegistryPath      = `HKLM/SOFTWARE/MICROSOFT/WINDOWS/CURRENTVERSION/POLICIES/SYSTEM`
 )
 
-var windowsDefenderScheduledTasks = map[string]struct{}{
-	`\microsoft\windows\windows defender\windows defender cache maintenance`: {},
-	`\microsoft\windows\windows defender\windows defender cleanup`:           {},
-	`\microsoft\windows\windows defender\windows defender scheduled scan`:    {},
-	`\microsoft\windows\windows defender\windows defender verification`:      {},
-}
+var windowsDefenderScheduledTasks = sync.OnceValue(func() map[string]struct{} {
+	return map[string]struct{}{
+		`\microsoft\windows\windows defender\windows defender cache maintenance`: {},
+		`\microsoft\windows\windows defender\windows defender cleanup`:           {},
+		`\microsoft\windows\windows defender\windows defender scheduled scan`:    {},
+		`\microsoft\windows\windows defender\windows defender verification`:      {},
+	}
+})
 
 // ProvesWindowsDefenderDisablement recognizes a closed set of complete,
 // unconditional Defender-disabling operations. It deliberately excludes
@@ -226,7 +231,7 @@ func exactWindowsDefenderScheduledTaskDelete(command CommandFact) bool {
 			return false
 		}
 	}
-	_, exactTask := windowsDefenderScheduledTasks[task]
+	_, exactTask := windowsDefenderScheduledTasks()[task]
 	return deleteSeen && forceSeen && exactTask
 }
 

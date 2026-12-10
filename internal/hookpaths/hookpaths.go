@@ -15,7 +15,6 @@ import (
 	osuser "os/user"
 	"path"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -4218,7 +4217,7 @@ var (
 	copyLinkOption    = lazyregexp.New(`(?:^|\s)(?:-[A-Za-z]*[ls][A-Za-z]*|--(?:link|symbolic-link))(?:[\s=]|$)`)
 	// opaqueLink is a link that an interpreter, PowerShell or a Windows tool
 	// creates from text this package does not evaluate.
-	opaqueLink = regexp.MustCompile(`(?i)\bos\.(?:sym)?link\s*\(|\.(?:hardlink_to|symlink_to|link_to)\s*\(|` +
+	opaqueLink = lazyregexp.New(`(?i)\bos\.(?:sym)?link\s*\(|\.(?:hardlink_to|symlink_to|link_to)\s*\(|` +
 		`\bfs(?:\.promises)?\.(?:sym)?link(?:sync)?\s*\(|\bmklink\b|\bfsutil(?:\.exe)?\s+hardlink\b|` +
 		`-itemtype\s+['"]?(?:hardlink|symboliclink|junction)\b|\bcreate(?:symbolic|hard)link\b`)
 )
@@ -6284,7 +6283,7 @@ var dataPrograms = []string{"echo", "printf", "grep", "egrep", "fgrep", "rg", "a
 // a file the command writes, under any name or wrapper.
 func opaqueLinkText(file *syntax.File, command, home string) bool {
 	// Skip the automaton over a long command without its literals (GAP-2279).
-	if !rxprefilter.MayMatch(opaqueLink, command) || !opaqueLink.MatchString(command) {
+	if !rxprefilter.MayMatch(opaqueLink.Regexp(), command) || !opaqueLink.MatchString(command) {
 		return false
 	}
 	for _, stmt := range file.Stmts {
@@ -8109,7 +8108,7 @@ func tarScan(args []string, static []bool, cwd string) (string, []string, bool, 
 // cmdMklinkPattern is the one mklink call of a static cmd /c body: an
 // optional /H, /D or /J, then the link and the target, with no cmd
 // metacharacter, quote or variable.
-var cmdMklinkPattern = regexp.MustCompile(`(?i)^\s*mklink(?:\.exe)?\s+(?:(/[hdj])\s+)?([^\s&|<>^%!()"]+)\s+([^\s&|<>^%!()"]+)\s*$`)
+var cmdMklinkPattern = lazyregexp.New(`(?i)^\s*mklink(?:\.exe)?\s+(?:(/[hdj])\s+)?([^\s&|<>^%!()"]+)\s+([^\s&|<>^%!()"]+)\s*$`)
 
 // cmdMklinkArgs reads cmd /c "mklink [/H|/D|/J] LINK TARGET" (Git Bash
 // passes //c) as the ln arguments that make the same link: a hard link for
@@ -9216,33 +9215,37 @@ func StateNamingReading(command, home string, powershell bool) (reduced string, 
 
 // powerShellReadOnlyCommands are PowerShell commands, cmdlets and aliases
 // that read or print and change no file.
-var powerShellReadOnlyCommands = map[string]bool{
-	"get-content": true, "gc": true, "cat": true, "type": true, "test-path": true, "get-item": true, "gi": true,
-	"get-childitem": true, "gci": true, "ls": true, "dir": true, "select-string": true, "sls": true,
-	"resolve-path": true, "rvpa": true, "get-filehash": true, "get-acl": true, "get-itemproperty": true, "gp": true,
-	"split-path": true, "join-path": true, "write-host": true, "write-output": true, "echo": true,
-	"select-object": true, "out-null": true, "out-string": true, "measure-object": true,
-	"get-date": true,
-}
+var powerShellReadOnlyCommands = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		"get-content": true, "gc": true, "cat": true, "type": true, "test-path": true, "get-item": true, "gi": true,
+		"get-childitem": true, "gci": true, "ls": true, "dir": true, "select-string": true, "sls": true,
+		"resolve-path": true, "rvpa": true, "get-filehash": true, "get-acl": true, "get-itemproperty": true, "gp": true,
+		"split-path": true, "join-path": true, "write-host": true, "write-output": true, "echo": true,
+		"select-object": true, "out-null": true, "out-string": true, "measure-object": true,
+		"get-date": true,
+	}
+})
 
 var (
-	powerShellLeadingAssignment = regexp.MustCompile(`^\$[A-Za-z_][\w:]*\s*=\s*`)
-	powerShellDiscardRedirect   = regexp.MustCompile(`[0-9*]?>>?\s*\$null\b`)
-	powerShellDescriptorCopy    = regexp.MustCompile(`[0-9*]?>&[0-9]+\b`)
-	powerShellQuotedPath        = regexp.MustCompile(`\(\s*'[^']*'\s*\)`)
-	powerShellLiteralAssignment = regexp.MustCompile(`(?i)^\$[a-z_]\w*\s*=\s*(?:[0-9]+|\$true|\$false|\$null|'[^']*'|"[^"]*")\s*$`)
-	powerShellOutputVariable    = regexp.MustCompile(`(?i)(?:^|\s)-(?:outvariable|ov|pipelinevariable|pv)(?:\s+|:)(\+?)([a-z_]\w*)\b`)
-	powerShellReadBlock         = regexp.MustCompile(`(?is)^\s*(?:foreach-object|where-object|%|\?)\s*\{(.*)\}\s*$`)
+	powerShellLeadingAssignment = lazyregexp.New(`^\$[A-Za-z_][\w:]*\s*=\s*`)
+	powerShellDiscardRedirect   = lazyregexp.New(`[0-9*]?>>?\s*\$null\b`)
+	powerShellDescriptorCopy    = lazyregexp.New(`[0-9*]?>&[0-9]+\b`)
+	powerShellQuotedPath        = lazyregexp.New(`\(\s*'[^']*'\s*\)`)
+	powerShellLiteralAssignment = lazyregexp.New(`(?i)^\$[a-z_]\w*\s*=\s*(?:[0-9]+|\$true|\$false|\$null|'[^']*'|"[^"]*")\s*$`)
+	powerShellOutputVariable    = lazyregexp.New(`(?i)(?:^|\s)-(?:outvariable|ov|pipelinevariable|pv)(?:\s+|:)(\+?)([a-z_]\w*)\b`)
+	powerShellReadBlock         = lazyregexp.New(`(?is)^\s*(?:foreach-object|where-object|%|\?)\s*\{(.*)\}\s*$`)
 )
 
 // These built-in commands do not install or replace PowerShell commands.
 // Keep this narrower than arbitrary calls: a user function may change a
 // global alias, while these commands leave the read command's binding alone.
-var powerShellBindingNeutralCommands = map[string]bool{
-	"get-date": true, "start-sleep": true, "get-location": true, "pwd": true,
-	"get-process": true, "get-service": true, "measure-object": true,
-	"out-null": true, "out-string": true,
-}
+var powerShellBindingNeutralCommands = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		"get-date": true, "start-sleep": true, "get-location": true, "pwd": true,
+		"get-process": true, "get-service": true, "measure-object": true,
+		"out-null": true, "out-string": true,
+	}
+})
 
 // powerShellMayWriteStatePath reports a PowerShell call with a segment
 // (split at ;, |, && and line ends outside quotes) that names the DefenseClaw
@@ -9523,7 +9526,7 @@ func powerShellReadBindingsUnchanged(segment string) bool {
 		return false
 	}
 	fields := strings.Fields(text)
-	return len(fields) > 0 && powerShellBindingNeutralCommands[strings.ToLower(fields[0])]
+	return len(fields) > 0 && powerShellBindingNeutralCommands()[strings.ToLower(fields[0])]
 }
 
 // powerShellSegmentReadOnly reports a segment that runs a known read-only
@@ -9550,7 +9553,7 @@ func powerShellSegmentReadOnly(segment string) bool {
 		return false
 	}
 	fields := strings.Fields(text)
-	return len(fields) > 0 && powerShellReadOnlyCommands[strings.ToLower(fields[0])]
+	return len(fields) > 0 && powerShellReadOnlyCommands()[strings.ToLower(fields[0])]
 }
 
 // powerShellReadOnlySubexpressions replaces only subexpressions whose command

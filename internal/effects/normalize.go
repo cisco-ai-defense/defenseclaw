@@ -7,6 +7,7 @@ package effects
 import (
 	"encoding/json"
 	"strings"
+	"sync"
 )
 
 // Normalize maps one connector's tool call onto a surface-neutral Call so the
@@ -39,15 +40,17 @@ func Normalize(connector, tool string, args json.RawMessage) Call {
 	return Call{Surface: SurfaceMCP, Tool: tool, Args: args}
 }
 
-var shellToolNames = map[string]bool{
-	"bash": true, "sh": true, "zsh": true, "shell": true, "command": true, "exec": true,
-	"execute_command": true, "exec_command": true, "run_command": true, "run_shell_command": true,
-	"run_terminal_cmd": true, "run_in_terminal": true, "execute_bash": true, "execute_pwsh": true,
-	"terminal": true, "shell_exec": true, "local_shell": true, "powershell": true, "cmd": true,
-	"process": true, "send_command_input": true,
-}
+var shellToolNames = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		"bash": true, "sh": true, "zsh": true, "shell": true, "command": true, "exec": true,
+		"execute_command": true, "exec_command": true, "run_command": true, "run_shell_command": true,
+		"run_terminal_cmd": true, "run_in_terminal": true, "execute_bash": true, "execute_pwsh": true,
+		"terminal": true, "shell_exec": true, "local_shell": true, "powershell": true, "cmd": true,
+		"process": true, "send_command_input": true,
+	}
+})
 
-func isShellTool(t string) bool { return shellToolNames[t] }
+func isShellTool(t string) bool { return shellToolNames()[t] }
 
 func isFileTool(t string) bool {
 	switch t {
@@ -59,7 +62,9 @@ func isFileTool(t string) bool {
 	return false
 }
 
-var shellArgv0 = map[string]bool{"bash": true, "sh": true, "zsh": true, "dash": true, "ksh": true}
+var shellArgv0 = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{"bash": true, "sh": true, "zsh": true, "dash": true, "ksh": true}
+})
 
 // shellCall builds a shell Call from the common arg shapes. A string command
 // field is the command; an argv array whose argv[0] is a shell with a -c/-lc
@@ -132,7 +137,7 @@ func shellFromValue(tool string, v any) Call {
 		if len(argv) >= 1 && !looksProgram(argv[0]) {
 			return Call{Surface: SurfaceShell, Tool: tool, Command: strings.Join(argv, "\n")}
 		}
-		if len(argv) >= 2 && shellArgv0[baseName(argv[0])] {
+		if len(argv) >= 2 && shellArgv0()[baseName(argv[0])] {
 			for i := 0; i+1 < len(argv); i++ {
 				if argv[i] == "-c" || argv[i] == "-lc" || argv[i] == "-ec" {
 					return Call{Surface: SurfaceShell, Tool: tool, Command: argv[i+1]}

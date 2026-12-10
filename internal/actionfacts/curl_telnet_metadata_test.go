@@ -1379,7 +1379,7 @@ func TestCurlTelnetValueOptionInventoryIsExplicit(t *testing.T) {
 
 	known := make(map[string]bool)
 	for _, specs := range []map[string]curlOptionSpec{
-		curlLongOptionSpecs,
+		curlLongOptionSpecs(),
 	} {
 		for _, spec := range specs {
 			if spec.arity == curlOptionNoValue {
@@ -1391,7 +1391,7 @@ func TestCurlTelnetValueOptionInventoryIsExplicit(t *testing.T) {
 			}
 		}
 	}
-	for _, spec := range curlShortOptionSpecs {
+	for _, spec := range curlShortOptionSpecs() {
 		if spec.arity == curlOptionNoValue {
 			continue
 		}
@@ -1412,7 +1412,7 @@ func TestCurlTelnetProofParserInventoryAndBlankRules(t *testing.T) {
 
 	flagCanonicals := make(map[string]bool)
 	valueCanonicals := make(map[string]bool)
-	for name, spec := range curlLongOptionSpecs {
+	for name, spec := range curlLongOptionSpecs() {
 		if spec.role != curlOptionTelnetProof {
 			continue
 		}

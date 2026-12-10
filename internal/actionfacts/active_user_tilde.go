@@ -5,7 +5,6 @@ package actionfacts
 
 import (
 	"path"
-	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -17,9 +16,9 @@ import (
 // activeUserTildeName is a login name bash can read as a tilde-prefix:
 // passwd-legal characters, '@' included for directory (AD/sssd) logins
 // such as user@domain (GAP-2378).
-var activeUserTildeName = regexp.MustCompile(`^[A-Za-z0-9._][A-Za-z0-9._@+-]*$`)
+var activeUserTildeName = lazyMustCompile(`^[A-Za-z0-9._][A-Za-z0-9._@+-]*$`)
 
-var assignmentLikePrefix = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
+var assignmentLikePrefix = lazyMustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
 
 // ActiveUserTildeTwin returns command with every tilde-prefix that names
 // the active user (~<user> or ~<user>/..., <user> the base name of
@@ -139,11 +138,11 @@ func ActiveUserTildeTwin(command, activeHome string, logins ...string) (twin str
 	return out.String(), prefixes, true
 }
 
-var msysDrivePrefix = regexp.MustCompile(`^/(?:cygdrive/)?([A-Za-z])(?:/|$)`)
+var msysDrivePrefix = lazyMustCompile(`^/(?:cygdrive/)?([A-Za-z])(?:/|$)`)
 
 // msysOptionKeyPrefix is a literal option or operand key ending at "="
 // (of=, --output=) before an MSYS drive mount path in the same word.
-var msysOptionKeyPrefix = regexp.MustCompile(`^-{0,2}[A-Za-z_][A-Za-z0-9_-]*=`)
+var msysOptionKeyPrefix = lazyMustCompile(`^-{0,2}[A-Za-z_][A-Za-z0-9_-]*=`)
 
 // MSYSDrivePath returns the drive spelling (C:/x) of an MSYS or Cygwin
 // drive mount path (/c/x, /cygdrive/c/x), and value unchanged otherwise.

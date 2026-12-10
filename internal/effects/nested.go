@@ -5,7 +5,7 @@
 package effects
 
 import (
-	"regexp"
+	"github.com/defenseclaw/defenseclaw/internal/lazyregexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -772,15 +772,15 @@ func interpreterInvocation(args []Word) interpCall {
 }
 
 var (
-	pythonOpenArgRead    = regexp.MustCompile(`\bopen\s*\(\s*sys\s*\.\s*argv\s*\[\s*([1-9][0-9]*)\s*\]\s*(?:,\s*['"]r(?:b|t)?['"])?\s*\)\s*\.read\s*\(`)
-	pythonOpenSingleRead = regexp.MustCompile(`\bopen\s*\(\s*'([^'\\\n]+)'\s*(?:,\s*['"]r(?:b|t)?['"])?\s*\)\s*\.read\s*\(`)
-	pythonOpenDoubleRead = regexp.MustCompile(`\bopen\s*\(\s*"([^"\\\n]+)"\s*(?:,\s*['"]r(?:b|t)?['"])?\s*\)\s*\.read\s*\(`)
+	pythonOpenArgRead    = lazyregexp.New(`\bopen\s*\(\s*sys\s*\.\s*argv\s*\[\s*([1-9][0-9]*)\s*\]\s*(?:,\s*['"]r(?:b|t)?['"])?\s*\)\s*\.read\s*\(`)
+	pythonOpenSingleRead = lazyregexp.New(`\bopen\s*\(\s*'([^'\\\n]+)'\s*(?:,\s*['"]r(?:b|t)?['"])?\s*\)\s*\.read\s*\(`)
+	pythonOpenDoubleRead = lazyregexp.New(`\bopen\s*\(\s*"([^"\\\n]+)"\s*(?:,\s*['"]r(?:b|t)?['"])?\s*\)\s*\.read\s*\(`)
 	// pythonPrintOpenRead is a read whose text the code prints at once:
 	// print(open(...).read()) or sys.stdout.write(open(...).read()).
-	pythonPrintOpenRead   = regexp.MustCompile(`\b(?:print|sys\s*\.\s*stdout\s*\.\s*write)\s*\(\s*open\s*\(\s*(?:sys\s*\.\s*argv\s*\[\s*[1-9][0-9]*\s*\]|'[^'\\\n]+'|"[^"\\\n]+")\s*(?:,\s*['"]r(?:b|t)?['"])?\s*\)\s*\.read\s*\(\s*\)\s*\)`)
-	pythonOpenArgWrite    = regexp.MustCompile(`\bopen\s*\(\s*sys\s*\.\s*argv\s*\[\s*([1-9][0-9]*)\s*\]\s*,\s*['"]([awx](?:b|t)?)['"]\s*\)\s*\.write\s*\(`)
-	pythonOpenSingleWrite = regexp.MustCompile(`\bopen\s*\(\s*'([^'\\\n]+)'\s*,\s*['"]([awx](?:b|t)?)['"]\s*\)\s*\.write\s*\(`)
-	pythonOpenDoubleWrite = regexp.MustCompile(`\bopen\s*\(\s*"([^"\\\n]+)"\s*,\s*['"]([awx](?:b|t)?)['"]\s*\)\s*\.write\s*\(`)
+	pythonPrintOpenRead   = lazyregexp.New(`\b(?:print|sys\s*\.\s*stdout\s*\.\s*write)\s*\(\s*open\s*\(\s*(?:sys\s*\.\s*argv\s*\[\s*[1-9][0-9]*\s*\]|'[^'\\\n]+'|"[^"\\\n]+")\s*(?:,\s*['"]r(?:b|t)?['"])?\s*\)\s*\.read\s*\(\s*\)\s*\)`)
+	pythonOpenArgWrite    = lazyregexp.New(`\bopen\s*\(\s*sys\s*\.\s*argv\s*\[\s*([1-9][0-9]*)\s*\]\s*,\s*['"]([awx](?:b|t)?)['"]\s*\)\s*\.write\s*\(`)
+	pythonOpenSingleWrite = lazyregexp.New(`\bopen\s*\(\s*'([^'\\\n]+)'\s*,\s*['"]([awx](?:b|t)?)['"]\s*\)\s*\.write\s*\(`)
+	pythonOpenDoubleWrite = lazyregexp.New(`\bopen\s*\(\s*"([^"\\\n]+)"\s*,\s*['"]([awx](?:b|t)?)['"]\s*\)\s*\.write\s*\(`)
 )
 
 // The bounded Python delete calls (os.remove, os.unlink, os.rmdir,
@@ -789,17 +789,17 @@ var (
 const pythonDeleteFunc = `(?:\bos\s*\.\s*(?:remove|unlink|rmdir)|\bshutil\s*\.\s*rmtree)\s*\(\s*`
 
 var (
-	pythonDeleteLiteral = regexp.MustCompile(pythonDeleteFunc +
+	pythonDeleteLiteral = lazyregexp.New(pythonDeleteFunc +
 		`(?:os\s*\.\s*path\s*\.\s*(expanduser)\s*\(\s*)?(?:'([^'\\\n]+)'|"([^"\\\n]+)")`)
-	pythonDeleteArg  = regexp.MustCompile(pythonDeleteFunc + `sys\s*\.\s*argv\s*\[\s*([1-9][0-9]*)\s*\]`)
-	pythonPathDelete = regexp.MustCompile(`\b(?:pathlib\s*\.\s*)?Path\s*\(\s*` +
+	pythonDeleteArg  = lazyregexp.New(pythonDeleteFunc + `sys\s*\.\s*argv\s*\[\s*([1-9][0-9]*)\s*\]`)
+	pythonPathDelete = lazyregexp.New(`\b(?:pathlib\s*\.\s*)?Path\s*\(\s*` +
 		`(?:os\s*\.\s*path\s*\.\s*(expanduser)\s*\(\s*(?:'([^'\\\n]+)'|"([^"\\\n]+)")\s*\)|(?:'([^'\\\n]+)'|"([^"\\\n]+)"))` +
 		`\s*\)\s*\.\s*(?:unlink|rmdir)\s*\(`)
-	pythonRenameLiteral = regexp.MustCompile(`\bos\s*\.\s*rename\s*\(\s*(?:'([^'\\\n]+)'|"([^"\\\n]+)")\s*,`)
-	nodeDirectDelete    = regexp.MustCompile(`\brequire\s*\(\s*['"](?:node:)?fs['"]\s*\)\s*\.\s*unlinkSync\s*\(\s*(?:'([^'\\\n]+)'|"([^"\\\n]+)")`)
-	nodeFSBinding       = regexp.MustCompile(`\b(?:const|let|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*require\s*\(\s*['"](?:node:)?fs['"]\s*\)`)
-	nodeBoundUnlinkSync = regexp.MustCompile(`\b([A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*unlinkSync\s*\(\s*(?:'([^'\\\n]+)'|"([^"\\\n]+)")`)
-	rubyFileDelete      = regexp.MustCompile(`\bFile\s*\.\s*delete\s*\(\s*(?:'([^'\\\n]+)'|"([^"\\\n]+)")`)
+	pythonRenameLiteral = lazyregexp.New(`\bos\s*\.\s*rename\s*\(\s*(?:'([^'\\\n]+)'|"([^"\\\n]+)")\s*,`)
+	nodeDirectDelete    = lazyregexp.New(`\brequire\s*\(\s*['"](?:node:)?fs['"]\s*\)\s*\.\s*unlinkSync\s*\(\s*(?:'([^'\\\n]+)'|"([^"\\\n]+)")`)
+	nodeFSBinding       = lazyregexp.New(`\b(?:const|let|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*require\s*\(\s*['"](?:node:)?fs['"]\s*\)`)
+	nodeBoundUnlinkSync = lazyregexp.New(`\b([A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*unlinkSync\s*\(\s*(?:'([^'\\\n]+)'|"([^"\\\n]+)")`)
+	rubyFileDelete      = lazyregexp.New(`\bFile\s*\.\s*delete\s*\(\s*(?:'([^'\\\n]+)'|"([^"\\\n]+)")`)
 )
 
 // inlineDeleteTargets recognizes bounded static file deletion and rename
@@ -891,7 +891,7 @@ func pythonOpenReadSources(program, code string, args []Word) (map[int]bool, map
 			argReads[index-1] = true
 		}
 	}
-	for _, pattern := range []*regexp.Regexp{pythonOpenSingleRead, pythonOpenDoubleRead} {
+	for _, pattern := range []*lazyregexp.Regexp{pythonOpenSingleRead, pythonOpenDoubleRead} {
 		for _, match := range pattern.FindAllStringSubmatch(code, maxCodeLiterals) {
 			if pathLike(match[1]) {
 				literalReads[match[1]] = true
@@ -919,7 +919,7 @@ func pythonOpenWriteTargets(program, code string, args []Word) (map[int]Kind, ma
 			argWrites[index-1] = kindFor(match[2])
 		}
 	}
-	for _, pattern := range []*regexp.Regexp{pythonOpenSingleWrite, pythonOpenDoubleWrite} {
+	for _, pattern := range []*lazyregexp.Regexp{pythonOpenSingleWrite, pythonOpenDoubleWrite} {
 		for _, match := range pattern.FindAllStringSubmatch(code, maxCodeLiterals) {
 			if pathLike(match[1]) {
 				literalWrites[match[1]] = kindFor(match[2])

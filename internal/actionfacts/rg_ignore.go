@@ -22,6 +22,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 )
 
 // The ignore files ripgrep 14.1 reads in a walk (substrate-1:GAP-0660,
@@ -389,20 +390,22 @@ func rgWhitelistMayNameHidden(line rgIgnoreLine) bool {
 // rgExcludeSafePrograms are the programs a call may run beside an rg for
 // the rg's ignore lines to remove a read (rgExclude): readers and folder
 // moves that change no file and no option of the rg.
-var rgExcludeSafePrograms = map[string]bool{
-	"rg": true, "ripgrep": true, "grep": true, "egrep": true, "fgrep": true,
-	"cat": true, "head": true, "tail": true, "wc": true, "sort": true, "uniq": true,
-	"cut": true, "tr": true, "less": true, "more": true, "ls": true, "pwd": true,
-	"cd": true, "pushd": true, "popd": true, "echo": true, "printf": true,
-	"true": true, "false": true, "test": true, "[": true,
-}
+var rgExcludeSafePrograms = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		"rg": true, "ripgrep": true, "grep": true, "egrep": true, "fgrep": true,
+		"cat": true, "head": true, "tail": true, "wc": true, "sort": true, "uniq": true,
+		"cut": true, "tr": true, "less": true, "more": true, "ls": true, "pwd": true,
+		"cd": true, "pushd": true, "popd": true, "echo": true, "printf": true,
+		"true": true, "false": true, "test": true, "[": true,
+	}
+})
 
 // rgExclude reports a call whose commands are all in rgExcludeSafePrograms,
 // each with every word known, and that redirects no output to a file: the
 // ignore files are as the hook reads them when its rg runs.
 func rgExclude(commands []CommandFact) bool {
 	for _, command := range commands {
-		if !rgExcludeSafePrograms[command.Program] || !command.ArgvComplete {
+		if !rgExcludeSafePrograms()[command.Program] || !command.ArgvComplete {
 			return false
 		}
 		for _, argument := range command.Arguments {

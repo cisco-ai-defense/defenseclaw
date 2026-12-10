@@ -14,6 +14,7 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/defenseclaw/defenseclaw/internal/awkprog"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/bounded"
@@ -267,66 +268,70 @@ const (
 
 // kubectlGlobalOptions are kubectl's persistent flags; they take the same
 // arity under every subcommand.
-var kubectlGlobalOptions = map[string]kubectlOptionArity{
-	"--context": kubectlValue, "--kubeconfig": kubectlValue, "--cluster": kubectlValue,
-	"--user": kubectlValue, "--token": kubectlValue, "-s": kubectlValue, "--server": kubectlValue,
-	"--as": kubectlValue, "--as-group": kubectlValue, "--as-uid": kubectlValue,
-	"--request-timeout": kubectlValue, "-v": kubectlValue, "--v": kubectlValue,
-	"--certificate-authority": kubectlValue, "--client-certificate": kubectlValue,
-	"--client-key": kubectlValue, "--tls-server-name": kubectlValue, "--cache-dir": kubectlValue,
-	"--username": kubectlValue, "--password": kubectlValue, "--profile": kubectlValue,
-	"--profile-output": kubectlValue, "--log-flush-frequency": kubectlValue,
-	"--insecure-skip-tls-verify": kubectlFlag, "--match-server-version": kubectlFlag,
-	"--warnings-as-errors": kubectlFlag, "--disable-compression": kubectlFlag,
-}
+var kubectlGlobalOptions = sync.OnceValue(func() map[string]kubectlOptionArity {
+	return map[string]kubectlOptionArity{
+		"--context": kubectlValue, "--kubeconfig": kubectlValue, "--cluster": kubectlValue,
+		"--user": kubectlValue, "--token": kubectlValue, "-s": kubectlValue, "--server": kubectlValue,
+		"--as": kubectlValue, "--as-group": kubectlValue, "--as-uid": kubectlValue,
+		"--request-timeout": kubectlValue, "-v": kubectlValue, "--v": kubectlValue,
+		"--certificate-authority": kubectlValue, "--client-certificate": kubectlValue,
+		"--client-key": kubectlValue, "--tls-server-name": kubectlValue, "--cache-dir": kubectlValue,
+		"--username": kubectlValue, "--password": kubectlValue, "--profile": kubectlValue,
+		"--profile-output": kubectlValue, "--log-flush-frequency": kubectlValue,
+		"--insecure-skip-tls-verify": kubectlFlag, "--match-server-version": kubectlFlag,
+		"--warnings-as-errors": kubectlFlag, "--disable-compression": kubectlFlag,
+	}
+})
 
-var kubectlSubcommandOptions = map[string]map[string]kubectlOptionArity{
-	"get": {
-		"-A": kubectlFlag, "--all-namespaces": kubectlFlag, "-o": kubectlValue, "--output": kubectlValue,
-		"-l": kubectlValue, "--selector": kubectlValue, "--field-selector": kubectlValue,
-		"-w": kubectlFlag, "--watch": kubectlFlag, "--watch-only": kubectlFlag,
-		"--output-watch-events": kubectlFlag, "--raw": kubectlValue, "--show-labels": kubectlFlag,
-		"--no-headers": kubectlFlag, "--sort-by": kubectlValue, "--chunk-size": kubectlValue,
-		"--ignore-not-found": kubectlFlag, "-L": kubectlValue, "--label-columns": kubectlValue,
-		"--show-kind": kubectlFlag, "--show-managed-fields": kubectlFlag, "--server-print": kubectlFlag,
-		"--subresource": kubectlValue, "--allow-missing-template-keys": kubectlFlag,
-		"--template": kubectlValue,
-	},
-	"describe": {
-		"-A": kubectlFlag, "--all-namespaces": kubectlFlag, "-l": kubectlValue, "--selector": kubectlValue,
-		"--show-events": kubectlFlag, "--chunk-size": kubectlValue,
-	},
-	"edit": {
-		"-o": kubectlValue, "--output": kubectlValue, "--record": kubectlFlag, "--save-config": kubectlFlag,
-		"--windows-line-endings": kubectlFlag, "--validate": kubectlValue, "--subresource": kubectlValue,
-		"--field-manager": kubectlValue, "--show-managed-fields": kubectlFlag,
-	},
-	"exec": {
-		"-i": kubectlFlag, "--stdin": kubectlFlag, "-t": kubectlFlag, "--tty": kubectlFlag,
-		"-c": kubectlValue, "--container": kubectlValue, "-q": kubectlFlag, "--quiet": kubectlFlag,
-		"--pod-running-timeout": kubectlValue,
-	},
-	"attach": {
-		"-i": kubectlFlag, "--stdin": kubectlFlag, "-t": kubectlFlag, "--tty": kubectlFlag,
-		"-c": kubectlValue, "--container": kubectlValue, "-q": kubectlFlag, "--quiet": kubectlFlag,
-		"--pod-running-timeout": kubectlValue,
-	},
-	"logs": {
-		"-c": kubectlValue, "--container": kubectlValue, "-f": kubectlFlag, "--follow": kubectlFlag,
-		"-p": kubectlFlag, "--previous": kubectlFlag, "--tail": kubectlValue, "--since": kubectlValue,
-		"--timestamps": kubectlFlag, "--all-containers": kubectlFlag, "-l": kubectlValue,
-		"--selector": kubectlValue, "--prefix": kubectlFlag,
-	},
-	"port-forward": {"--address": kubectlValue, "--pod-running-timeout": kubectlValue},
-	"proxy": {
-		"-p": kubectlValue, "--port": kubectlValue, "--address": kubectlValue, "--accept-hosts": kubectlValue,
-		"--accept-paths": kubectlValue, "--reject-paths": kubectlValue, "--api-prefix": kubectlValue,
-		"-w": kubectlValue, "--www": kubectlValue, "-P": kubectlValue, "--www-prefix": kubectlValue,
-		"-u": kubectlValue, "--unix-socket": kubectlValue, "--disable-filter": kubectlFlag,
-		"--keepalive": kubectlValue, "--reject-methods": kubectlValue,
-	},
-	"cp": {"-c": kubectlValue, "--container": kubectlValue, "--no-preserve": kubectlFlag, "--retries": kubectlValue},
-}
+var kubectlSubcommandOptions = sync.OnceValue(func() map[string]map[string]kubectlOptionArity {
+	return map[string]map[string]kubectlOptionArity{
+		"get": {
+			"-A": kubectlFlag, "--all-namespaces": kubectlFlag, "-o": kubectlValue, "--output": kubectlValue,
+			"-l": kubectlValue, "--selector": kubectlValue, "--field-selector": kubectlValue,
+			"-w": kubectlFlag, "--watch": kubectlFlag, "--watch-only": kubectlFlag,
+			"--output-watch-events": kubectlFlag, "--raw": kubectlValue, "--show-labels": kubectlFlag,
+			"--no-headers": kubectlFlag, "--sort-by": kubectlValue, "--chunk-size": kubectlValue,
+			"--ignore-not-found": kubectlFlag, "-L": kubectlValue, "--label-columns": kubectlValue,
+			"--show-kind": kubectlFlag, "--show-managed-fields": kubectlFlag, "--server-print": kubectlFlag,
+			"--subresource": kubectlValue, "--allow-missing-template-keys": kubectlFlag,
+			"--template": kubectlValue,
+		},
+		"describe": {
+			"-A": kubectlFlag, "--all-namespaces": kubectlFlag, "-l": kubectlValue, "--selector": kubectlValue,
+			"--show-events": kubectlFlag, "--chunk-size": kubectlValue,
+		},
+		"edit": {
+			"-o": kubectlValue, "--output": kubectlValue, "--record": kubectlFlag, "--save-config": kubectlFlag,
+			"--windows-line-endings": kubectlFlag, "--validate": kubectlValue, "--subresource": kubectlValue,
+			"--field-manager": kubectlValue, "--show-managed-fields": kubectlFlag,
+		},
+		"exec": {
+			"-i": kubectlFlag, "--stdin": kubectlFlag, "-t": kubectlFlag, "--tty": kubectlFlag,
+			"-c": kubectlValue, "--container": kubectlValue, "-q": kubectlFlag, "--quiet": kubectlFlag,
+			"--pod-running-timeout": kubectlValue,
+		},
+		"attach": {
+			"-i": kubectlFlag, "--stdin": kubectlFlag, "-t": kubectlFlag, "--tty": kubectlFlag,
+			"-c": kubectlValue, "--container": kubectlValue, "-q": kubectlFlag, "--quiet": kubectlFlag,
+			"--pod-running-timeout": kubectlValue,
+		},
+		"logs": {
+			"-c": kubectlValue, "--container": kubectlValue, "-f": kubectlFlag, "--follow": kubectlFlag,
+			"-p": kubectlFlag, "--previous": kubectlFlag, "--tail": kubectlValue, "--since": kubectlValue,
+			"--timestamps": kubectlFlag, "--all-containers": kubectlFlag, "-l": kubectlValue,
+			"--selector": kubectlValue, "--prefix": kubectlFlag,
+		},
+		"port-forward": {"--address": kubectlValue, "--pod-running-timeout": kubectlValue},
+		"proxy": {
+			"-p": kubectlValue, "--port": kubectlValue, "--address": kubectlValue, "--accept-hosts": kubectlValue,
+			"--accept-paths": kubectlValue, "--reject-paths": kubectlValue, "--api-prefix": kubectlValue,
+			"-w": kubectlValue, "--www": kubectlValue, "-P": kubectlValue, "--www-prefix": kubectlValue,
+			"-u": kubectlValue, "--unix-socket": kubectlValue, "--disable-filter": kubectlFlag,
+			"--keepalive": kubectlValue, "--reject-methods": kubectlValue,
+		},
+		"cp": {"-c": kubectlValue, "--container": kubectlValue, "--no-preserve": kubectlFlag, "--retries": kubectlValue},
+	}
+})
 
 // kubectlArgv is one kubectl command line split into options and operands.
 type kubectlArgv struct {
@@ -371,7 +376,7 @@ func parseKubectlArgv(argv []string) (kubectlArgv, bool) {
 			continue
 		}
 		name, value, joined := strings.Cut(word, "=")
-		options := kubectlSubcommandOptions[parsed.subcommand]
+		options := kubectlSubcommandOptions()[parsed.subcommand]
 		if !strings.HasPrefix(word, "--") && len(word) > 2 && !joined {
 			// A short option with its value attached (-oyaml, -nkube-system)
 			// or a bundle of short flags (-it).
@@ -433,7 +438,7 @@ func kubectlOptionLookup(name string, options map[string]kubectlOptionArity) (ku
 	if arity, ok := options[name]; ok {
 		return arity, true
 	}
-	arity, ok := kubectlGlobalOptions[name]
+	arity, ok := kubectlGlobalOptions()[name]
 	return arity, ok
 }
 
@@ -695,10 +700,12 @@ func kubectlProxyPorts(argv []string, ports map[int64]bool) {
 
 // HTTP requests (curl, wget).
 
-var curlDataOptions = map[string]bool{
-	"--data": true, "--data-ascii": true, "--data-binary": true, "--data-raw": true,
-	"--data-urlencode": true, "--json": true, "--form": true, "--form-string": true,
-}
+var curlDataOptions = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		"--data": true, "--data-ascii": true, "--data-binary": true, "--data-raw": true,
+		"--data-urlencode": true, "--json": true, "--form": true, "--form-string": true,
+	}
+})
 
 func curlKubeRequests(commandID int64, argv []string, proxyPorts map[int64]bool) []KubeRequestFact {
 	parsed := parseCurlArgv(argv)
@@ -716,7 +723,7 @@ func curlKubeRequests(commandID int64, argv []string, proxyPorts map[int64]bool)
 				bearer = true
 			case option.Canonical == "--header":
 				bearer = bearer || kubeBearerHeader(option.Value)
-			case curlDataOptions[option.Canonical]:
+			case curlDataOptions()[option.Canonical]:
 				data = true
 			case option.Canonical == "--get":
 				get = true
@@ -845,10 +852,12 @@ func splitKubeURL(raw string) (scheme, authority, rest string) {
 	return scheme, raw[:end], raw[end:]
 }
 
-var kubeServiceHosts = map[string]bool{
-	"kubernetes": true, "kubernetes.default": true, "kubernetes.default.svc": true,
-	"kubernetes.default.svc.cluster.local": true,
-}
+var kubeServiceHosts = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		"kubernetes": true, "kubernetes.default": true, "kubernetes.default.svc": true,
+		"kubernetes.default.svc.cluster.local": true,
+	}
+})
 
 func kubeHostEvidence(scheme, authority string, proxyPorts map[int64]bool) kubeEvidence {
 	if strings.Contains(authority, awkprog.Hole) {
@@ -871,7 +880,7 @@ func kubeHostEvidence(scheme, authority string, proxyPorts map[int64]bool) kubeE
 	}
 	host = strings.TrimSuffix(strings.ToLower(host), ".")
 	switch {
-	case kubeServiceHosts[host], port == 6443,
+	case kubeServiceHosts()[host], port == 6443,
 		strings.HasSuffix(host, ".eks.amazonaws.com"), strings.HasSuffix(host, ".azmk8s.io"):
 		return kubeEvidenceAPIServer
 	}
@@ -888,9 +897,9 @@ func kubeHostEvidence(scheme, authority string, proxyPorts map[int64]bool) kubeE
 
 // Kubernetes API paths (adapted from denoland/clawpatrol, MIT).
 
-var kubeSpecialVerbs = map[string]bool{KubeVerbWatch: true, KubeVerbProxy: true}
+var kubeSpecialVerbs = sync.OnceValue(func() map[string]bool { return map[string]bool{KubeVerbWatch: true, KubeVerbProxy: true} })
 
-var kubeNamespaceSubresources = map[string]bool{"status": true, "finalize": true}
+var kubeNamespaceSubresources = sync.OnceValue(func() map[string]bool { return map[string]bool{"status": true, "finalize": true} })
 
 // kubeURLPathRequest decomposes the path and query of an apiserver request
 // into the request tuple. kube is false for a path that is not a Kubernetes
@@ -945,7 +954,7 @@ func kubeURLPathRequest(method, rest string, strict bool) (request KubeRequestFa
 	if len(parts) == 0 {
 		return KubeRequestFact{Verb: KubeVerbMeta}, true
 	}
-	if kubeSpecialVerbs[parts[0]] {
+	if kubeSpecialVerbs()[parts[0]] {
 		// A bare path-prefix verb addresses nothing.
 		if len(parts) < 2 {
 			return unknown, strict
@@ -954,7 +963,7 @@ func kubeURLPathRequest(method, rest string, strict bool) (request KubeRequestFa
 	}
 	if parts[0] == "namespaces" && len(parts) > 1 {
 		request.Namespace = parts[1]
-		if len(parts) > 2 && !kubeNamespaceSubresources[parts[2]] {
+		if len(parts) > 2 && !kubeNamespaceSubresources()[parts[2]] {
 			parts = parts[2:]
 		}
 	}
