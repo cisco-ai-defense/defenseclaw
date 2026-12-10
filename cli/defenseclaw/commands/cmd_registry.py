@@ -695,6 +695,17 @@ def list_cmd(app: AppContext, emit_json: bool) -> None:
             )
 
 
+def _safe_error_detail(raw: str | None) -> str:
+    """Collapse whitespace and escape terminal control characters for display."""
+    collapsed = " ".join((raw or "").split())
+    if not collapsed:
+        return ""
+    return "".join(
+        f"\\x{ord(ch):02x}" if (ord(ch) < 0x20 or 0x7F <= ord(ch) <= 0x9F) else ch
+        for ch in collapsed
+    )
+
+
 @registry.command("show")
 @click.argument("source_id")
 @click.option("--json", "emit_json", is_flag=True, help="Print the result as JSON.")
@@ -730,7 +741,7 @@ def show_cmd(app: AppContext, source_id: str, emit_json: bool) -> None:
         # entries errored instead of only printing an error count (GAP-2369).
         click.echo(f"    {ux.dim('Errors:')}")
         for entry in errors[:5]:
-            detail = " ".join((entry.error or "").split()) or "no error detail recorded"
+            detail = _safe_error_detail(entry.error) or "no error detail recorded"
             click.echo(f"      - {entry.name} ({entry.type}): {detail}")
         if len(errors) > 5:
             click.echo(
@@ -1576,7 +1587,7 @@ def entries_cmd(
             f"  {v.name:<{name_w}} {v.type:<6} {v.status:<10} {(v.severity or '-'):<8} {a}{r}",
         )
         if v.status == "error":
-            err_detail = " ".join((v.error or "").split())
+            err_detail = _safe_error_detail(v.error)
             if err_detail:
                 click.echo(f"    {ux.dim('error:')} {err_detail}")
     click.echo()

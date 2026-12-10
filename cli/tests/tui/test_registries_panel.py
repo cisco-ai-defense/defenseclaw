@@ -565,3 +565,28 @@ def test_entry_detail_surfaces_stored_scan_error(tmp_path: Path) -> None:
     fields = dict(detail.fields)
     assert fields["Status"] == "error"
     assert fields["Error"] == "skill scan failed for https://example.invalid/s.tgz: sha256 mismatch"
+
+    from types import SimpleNamespace
+
+    from defenseclaw.tui.panels.registries import entry_detail_info
+
+    stub = SimpleNamespace(
+        source_id="corp-skills",
+        type="skill",
+        name="stub-skill",
+        status="clean",
+        severity="",
+        findings=0,
+        approved=False,
+        rejected=False,
+        transport="",
+        command="",
+        args=(),
+        url="",
+        source_url="",
+        location="",
+    )
+    assert "Error" not in dict(entry_detail_info(stub).fields)
+
+    esc_stub = SimpleNamespace(**{**stub.__dict__, "status": "error", "error": "bad \x1b[2J url"})
+    assert dict(entry_detail_info(esc_stub).fields)["Error"] == "bad \\x1b[2J url"

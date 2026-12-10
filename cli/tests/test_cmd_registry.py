@@ -302,6 +302,41 @@ class TestRegistryListShow(RegistryCommandTestBase):
         self.assertNotIn("bad-5 (skill): cause-5", many_res.output)
         self.assertIn("... and 2 more", many_res.output)
 
+    def test_show_and_entries_escape_terminal_control_characters_in_errors(self):
+        idx = SourceIndex(
+            source_id="corp-skills",
+            verdicts=[
+                EntryVerdict(
+                    name="ansi-skill",
+                    type="skill",
+                    status="error",
+                    error="skill scan failed for https://example.invalid/\x1b[2J\x07s.tgz: bad\x9burl",
+                ),
+            ],
+        )
+        idx.recount()
+        save_index(self.app.cfg.data_dir, "corp-skills", idx)
+
+        show_res = self.invoke(["show", "corp-skills"])
+        self.assertEqual(show_res.exit_code, 0, show_res.output)
+        self.assertNotIn("\x1b[2J", show_res.output)
+        self.assertNotIn("\x07", show_res.output)
+        self.assertNotIn("\x9b", show_res.output)
+        self.assertIn("\\x1b[2J\\x07s.tgz: bad\\x9burl", show_res.output)
+
+        entries_res = self.invoke(["entries", "corp-skills", "--status", "error"])
+        self.assertEqual(entries_res.exit_code, 0, entries_res.output)
+        self.assertNotIn("\x1b[2J", entries_res.output)
+        self.assertIn("\\x1b[2J\\x07s.tgz: bad\\x9burl", entries_res.output)
+
+        json_res = self.invoke(["show", "corp-skills", "--json"])
+        self.assertEqual(json_res.exit_code, 0, json_res.output)
+        payload = json.loads(json_res.output)
+        self.assertEqual(
+            payload["index"]["verdicts"][0]["error"],
+            "skill scan failed for https://example.invalid/\x1b[2J\x07s.tgz: bad\x9burl",
+        )
+
     def test_show_unknown_source_errors(self):
         result = self.runner.invoke(
             registry, ["show", "nope"],
