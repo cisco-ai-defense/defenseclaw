@@ -4765,5980 +4765,823 @@ type SpanTelemetryReceiveInput struct {
 }
 
 func (builder *FamilyBuilder) BuildLogAgentDiscoveryCompleted(input LogAgentDiscoveryCompletedInput) (Record, error) {
-	privateInput := familyLogBuildInput{
-		envelope:   input.Envelope,
-		severity:   input.Severity,
-		logLevel:   input.LogLevel,
-		outcome:    Present(input.Outcome),
-		values:     familyFieldValues{{key: "defenseclaw.agent.discovery.source", value: input.DefenseClawAgentDiscoverySource, present: true}, {key: "defenseclaw.agent.discovery.cache_hit", value: input.DefenseClawAgentDiscoveryCacheHit, present: true}, {key: "defenseclaw.agent.discovery.result", value: input.DefenseClawAgentDiscoveryResult, present: true}, {key: "defenseclaw.agent.discovery.duration_ms", value: input.DefenseClawAgentDiscoveryDurationMs, present: true}, {key: "defenseclaw.agent.discovery.agents_total", value: input.DefenseClawAgentDiscoveryAgentsTotal, present: true}, {key: "defenseclaw.agent.discovery.installed_total", value: input.DefenseClawAgentDiscoveryInstalledTotal, present: true}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogAgentDiscoveryCompletedDescriptor{}, resolveGeneratedLogMandatory(false), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 0, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogAgentDiscoveryRejected(input LogAgentDiscoveryRejectedInput) (Record, error) {
-	generatedValue1, generatedPresent1 := input.DefenseClawAgentDiscoveryCacheHit.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawAgentDiscoveryDurationMs.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawAgentDiscoveryAgentsTotal.Get()
-	generatedValue5, generatedPresent5 := input.DefenseClawAgentDiscoveryInstalledTotal.Get()
-	privateInput := familyLogBuildInput{
-		envelope:   input.Envelope,
-		severity:   input.Severity,
-		logLevel:   input.LogLevel,
-		outcome:    Present(input.Outcome),
-		values:     familyFieldValues{{key: "defenseclaw.agent.discovery.source", value: input.DefenseClawAgentDiscoverySource, present: true}, {key: "defenseclaw.agent.discovery.cache_hit", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.agent.discovery.result", value: input.DefenseClawAgentDiscoveryResult, present: true}, {key: "defenseclaw.agent.discovery.duration_ms", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.agent.discovery.agents_total", value: generatedValue4, present: generatedPresent4}, {key: "defenseclaw.agent.discovery.installed_total", value: generatedValue5, present: generatedPresent5}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogAgentDiscoveryRejectedDescriptor{}, resolveGeneratedLogMandatory(false), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 1, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogAgentDiscoverySignal(input LogAgentDiscoverySignalInput) (Record, error) {
-	privateInput := familyLogBuildInput{
-		envelope:   input.Envelope,
-		severity:   input.Severity,
-		logLevel:   input.LogLevel,
-		outcome:    Absent[Outcome](),
-		values:     familyFieldValues{{key: "defenseclaw.agent.discovery.connector", value: input.DefenseClawAgentDiscoveryConnector, present: true}, {key: "defenseclaw.agent.discovery.installed", value: input.DefenseClawAgentDiscoveryInstalled, present: true}, {key: "defenseclaw.agent.discovery.has_config", value: input.DefenseClawAgentDiscoveryHasConfig, present: true}, {key: "defenseclaw.agent.discovery.has_binary", value: input.DefenseClawAgentDiscoveryHasBinary, present: true}, {key: "defenseclaw.agent.discovery.probe_status", value: input.DefenseClawAgentDiscoveryProbeStatus, present: true}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogAgentDiscoverySignalDescriptor{}, resolveGeneratedLogMandatory(false), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 2, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogAgentRunObserved(input LogAgentRunObservedInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.GenAIConversationID.Get()
-	generatedValue1, generatedPresent1 := input.GenAIAgentID.Get()
-	generatedValue2, generatedPresent2 := input.GenAIAgentName.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawAgentType.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawAgentInstanceID.Get()
-	generatedValue5, generatedPresent5 := input.DefenseClawAgentRootID.Get()
-	generatedValue6, generatedPresent6 := input.DefenseClawAgentParentID.Get()
-	generatedValue7, generatedPresent7 := input.DefenseClawAgentLineageProvenance.Get()
-	generatedValue8, generatedPresent8 := input.DefenseClawSessionRootID.Get()
-	generatedValue9, generatedPresent9 := input.DefenseClawSessionParentID.Get()
-	generatedValue10, generatedPresent10 := input.DefenseClawAgentLifecycleID.Get()
-	generatedValue11, generatedPresent11 := input.DefenseClawAgentExecutionID.Get()
-	generatedValue12, generatedPresent12 := input.DefenseClawAgentDepth.Get()
-	generatedValue13, generatedPresent13 := input.DefenseClawAgentLifecycleEvent.Get()
-	generatedValue14, generatedPresent14 := input.DefenseClawAgentLifecycleState.Get()
-	generatedValue15, generatedPresent15 := input.DefenseClawAgentPhase.Get()
-	generatedValue16, generatedPresent16 := input.DefenseClawAgentPhasePrevious.Get()
-	generatedValue17, generatedPresent17 := input.DefenseClawAgentPhaseCode.Get()
-	generatedValue18, generatedPresent18 := input.DefenseClawAgentSequence.Get()
-	generatedValue19, generatedPresent19 := input.DefenseClawSessionSource.Get()
-	generatedValue20, generatedPresent20 := input.DefenseClawSessionResumed.Get()
-	generatedValue24, generatedPresent24 := input.DefenseClawAgentRunStartedAtUnixNano.Get()
-	generatedValue25, generatedPresent25 := input.DefenseClawAgentRunEndedAtUnixNano.Get()
-	generatedValue26, generatedPresent26 := input.DefenseClawAgentRunErrorMessage.Get()
-	privateInput := familyLogBuildInput{
-		envelope:   input.Envelope,
-		severity:   input.Severity,
-		logLevel:   input.LogLevel,
-		outcome:    Absent[Outcome](),
-		values:     familyFieldValues{{key: "gen_ai.conversation.id", value: generatedValue0, present: generatedPresent0}, {key: "gen_ai.agent.id", value: generatedValue1, present: generatedPresent1}, {key: "gen_ai.agent.name", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.agent.type", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.agent.instance_id", value: generatedValue4, present: generatedPresent4}, {key: "defenseclaw.agent.root.id", value: generatedValue5, present: generatedPresent5}, {key: "defenseclaw.agent.parent.id", value: generatedValue6, present: generatedPresent6}, {key: "defenseclaw.agent.lineage.provenance", value: generatedValue7, present: generatedPresent7}, {key: "defenseclaw.session.root.id", value: generatedValue8, present: generatedPresent8}, {key: "defenseclaw.session.parent.id", value: generatedValue9, present: generatedPresent9}, {key: "defenseclaw.agent.lifecycle.id", value: generatedValue10, present: generatedPresent10}, {key: "defenseclaw.agent.execution.id", value: generatedValue11, present: generatedPresent11}, {key: "defenseclaw.agent.depth", value: generatedValue12, present: generatedPresent12}, {key: "defenseclaw.agent.lifecycle.event", value: generatedValue13, present: generatedPresent13}, {key: "defenseclaw.agent.lifecycle.state", value: generatedValue14, present: generatedPresent14}, {key: "defenseclaw.agent.phase", value: generatedValue15, present: generatedPresent15}, {key: "defenseclaw.agent.phase.previous", value: generatedValue16, present: generatedPresent16}, {key: "defenseclaw.agent.phase.code", value: generatedValue17, present: generatedPresent17}, {key: "defenseclaw.agent.sequence", value: generatedValue18, present: generatedPresent18}, {key: "defenseclaw.session.source", value: generatedValue19, present: generatedPresent19}, {key: "defenseclaw.session.resumed", value: generatedValue20, present: generatedPresent20}, {key: "defenseclaw.agent.run.id", value: input.DefenseClawAgentRunID, present: true}, {key: "defenseclaw.agent.run.event", value: input.DefenseClawAgentRunEvent, present: true}, {key: "defenseclaw.agent.run.sequence", value: input.DefenseClawAgentRunSequence, present: true}, {key: "defenseclaw.agent.run.started_at_unix_nano", value: generatedValue24, present: generatedPresent24}, {key: "defenseclaw.agent.run.ended_at_unix_nano", value: generatedValue25, present: generatedPresent25}, {key: "defenseclaw.agent.run.error_message", value: generatedValue26, present: generatedPresent26}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogAgentRunObservedDescriptor{}, resolveGeneratedLogMandatory(false), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 3, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogAIDiscoveryCompleted(input LogAIDiscoveryCompletedInput) (Record, error) {
-	generatedValue13, generatedPresent13 := input.DefenseClawAgentDiscoveryScannedAt.Get()
-	generatedInput14, generatedPresent14 := input.DefenseClawInventoryConnectorIdentifiers.Get()
-	generatedValue14, err := encodeTelemetryStructuredDefenseClawInventoryConnectorIdentifiers("defenseclaw.inventory.connector.identifiers", generatedInput14, generatedPresent14)
-	if err != nil {
-		return Record{}, err
-	}
-	generatedInput15, generatedPresent15 := input.DefenseClawInventoryConnectorMetadata.Get()
-	generatedValue15, err := encodeTelemetryStructuredDefenseClawInventoryConnectorMetadata("defenseclaw.inventory.connector.metadata", generatedInput15, generatedPresent15)
-	if err != nil {
-		return Record{}, err
-	}
-	generatedInput16, generatedPresent16 := input.DefenseClawInventoryConnectorContent.Get()
-	generatedValue16, err := encodeTelemetryStructuredDefenseClawInventoryConnectorContent("defenseclaw.inventory.connector.content", generatedInput16, generatedPresent16)
-	if err != nil {
-		return Record{}, err
-	}
-	generatedInput17, generatedPresent17 := input.DefenseClawInventoryMcpIdentifiers.Get()
-	generatedValue17, err := encodeTelemetryStructuredDefenseClawInventoryMcpIdentifiers("defenseclaw.inventory.mcp.identifiers", generatedInput17, generatedPresent17)
-	if err != nil {
-		return Record{}, err
-	}
-	generatedInput18, generatedPresent18 := input.DefenseClawInventoryMcpMetadata.Get()
-	generatedValue18, err := encodeTelemetryStructuredDefenseClawInventoryMcpMetadata("defenseclaw.inventory.mcp.metadata", generatedInput18, generatedPresent18)
-	if err != nil {
-		return Record{}, err
-	}
-	generatedInput19, generatedPresent19 := input.DefenseClawInventoryAgentIdentifiers.Get()
-	generatedValue19, err := encodeTelemetryStructuredDefenseClawInventoryAgentIdentifiers("defenseclaw.inventory.agent.identifiers", generatedInput19, generatedPresent19)
-	if err != nil {
-		return Record{}, err
-	}
-	generatedInput20, generatedPresent20 := input.DefenseClawInventoryAgentMetadata.Get()
-	generatedValue20, err := encodeTelemetryStructuredDefenseClawInventoryAgentMetadata("defenseclaw.inventory.agent.metadata", generatedInput20, generatedPresent20)
-	if err != nil {
-		return Record{}, err
-	}
-	generatedValue21, generatedPresent21 := input.DefenseClawAIDiscoverySnapshotPublished.Get()
-	generatedValue22, generatedPresent22 := input.DefenseClawAIDiscoveryLocalModelSignals.Get()
-	privateInput := familyLogBuildInput{
-		envelope:   input.Envelope,
-		severity:   input.Severity,
-		logLevel:   input.LogLevel,
-		outcome:    Present(input.Outcome),
-		values:     familyFieldValues{{key: "defenseclaw.ai.discovery.scan_id", value: input.DefenseClawAIDiscoveryScanID, present: true}, {key: "defenseclaw.ai.discovery.source", value: input.DefenseClawAIDiscoverySource, present: true}, {key: "defenseclaw.ai.discovery.privacy_mode", value: input.DefenseClawAIDiscoveryPrivacyMode, present: true}, {key: "defenseclaw.ai.discovery.result", value: input.DefenseClawAIDiscoveryResult, present: true}, {key: "defenseclaw.ai.discovery.duration_ms", value: input.DefenseClawAIDiscoveryDurationMs, present: true}, {key: "defenseclaw.ai.discovery.signals_total", value: input.DefenseClawAIDiscoverySignalsTotal, present: true}, {key: "defenseclaw.ai.discovery.active_signals", value: input.DefenseClawAIDiscoveryActiveSignals, present: true}, {key: "defenseclaw.ai.discovery.new_signals", value: input.DefenseClawAIDiscoveryNewSignals, present: true}, {key: "defenseclaw.ai.discovery.changed_signals", value: input.DefenseClawAIDiscoveryChangedSignals, present: true}, {key: "defenseclaw.ai.discovery.gone_signals", value: input.DefenseClawAIDiscoveryGoneSignals, present: true}, {key: "defenseclaw.ai.discovery.files_scanned", value: input.DefenseClawAIDiscoveryFilesScanned, present: true}, {key: "defenseclaw.ai.discovery.dedupe_suppressed", value: input.DefenseClawAIDiscoveryDedupeSuppressed, present: true}, {key: "defenseclaw.ai.discovery.errors", value: input.DefenseClawAIDiscoveryErrors, present: true}, {key: "defenseclaw.agent.discovery.scanned_at", value: generatedValue13, present: generatedPresent13}, generatedValue14, generatedValue15, generatedValue16, generatedValue17, generatedValue18, generatedValue19, generatedValue20, {key: "defenseclaw.ai.discovery.snapshot_published", value: generatedValue21, present: generatedPresent21}, {key: "defenseclaw.ai.discovery.local_model_signals", value: generatedValue22, present: generatedPresent22}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogAIDiscoveryCompletedDescriptor{}, resolveGeneratedLogMandatory(false), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 4, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogAIRuntimeActivity(input LogAIRuntimeActivityInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.UserID.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawUserIDKind.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawUserName.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawUserLoginID.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawUserPrincipal.Get()
-	generatedValue5, generatedPresent5 := input.DefenseClawUserDomain.Get()
-	generatedValue6, generatedPresent6 := input.DefenseClawUserDirectory.Get()
-	generatedValue7, generatedPresent7 := input.DefenseClawUserPrincipalAssurance.Get()
-	generatedValue8, generatedPresent8 := input.DefenseClawAgentIdentityID.Get()
-	generatedValue9, generatedPresent9 := input.DefenseClawAIRuntimeEventSource.Get()
-	generatedValue10, generatedPresent10 := input.DefenseClawAIRuntimeKernelOutcome.Get()
-	generatedValue11, generatedPresent11 := input.DefenseClawAIRuntimeKernelControl.Get()
-	generatedValue17, generatedPresent17 := input.DefenseClawAIRuntimeProcess.Get()
-	generatedValue18, generatedPresent18 := input.DefenseClawAIRuntimeHookSeen.Get()
-	generatedValue19, generatedPresent19 := input.DefenseClawAIRuntimeHookJoin.Get()
-	generatedValue20, generatedPresent20 := input.DefenseClawAIRuntimeKernelCount.Get()
-	privateInput := familyLogBuildInput{
-		envelope:   input.Envelope,
-		severity:   input.Severity,
-		logLevel:   input.LogLevel,
-		outcome:    Present(input.Outcome),
-		values:     familyFieldValues{{key: "user.id", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.user.id_kind", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.user.name", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.user.login_id", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.user.principal", value: generatedValue4, present: generatedPresent4}, {key: "defenseclaw.user.domain", value: generatedValue5, present: generatedPresent5}, {key: "defenseclaw.user.directory", value: generatedValue6, present: generatedPresent6}, {key: "defenseclaw.user.principal.assurance", value: generatedValue7, present: generatedPresent7}, {key: "defenseclaw.agent.identity.id", value: generatedValue8, present: generatedPresent8}, {key: "defenseclaw.ai.runtime.event_source", value: generatedValue9, present: generatedPresent9}, {key: "defenseclaw.ai.runtime.kernel.outcome", value: generatedValue10, present: generatedPresent10}, {key: "defenseclaw.ai.runtime.kernel.control", value: generatedValue11, present: generatedPresent11}, {key: "defenseclaw.ai.runtime.finding_id", value: input.DefenseClawAIRuntimeFindingID, present: true}, {key: "defenseclaw.ai.runtime.tactic", value: input.DefenseClawAIRuntimeTactic, present: true}, {key: "defenseclaw.ai.runtime.technique", value: input.DefenseClawAIRuntimeTechnique, present: true}, {key: "defenseclaw.ai.runtime.chain_stage", value: input.DefenseClawAIRuntimeChainStage, present: true}, {key: "defenseclaw.ai.runtime.agent", value: input.DefenseClawAIRuntimeAgent, present: true}, {key: "defenseclaw.ai.runtime.process", value: generatedValue17, present: generatedPresent17}, {key: "defenseclaw.ai.runtime.hook_seen", value: generatedValue18, present: generatedPresent18}, {key: "defenseclaw.ai.runtime.hook_join", value: generatedValue19, present: generatedPresent19}, {key: "defenseclaw.ai.runtime.kernel.count", value: generatedValue20, present: generatedPresent20}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogAIRuntimeActivityDescriptor{}, resolveGeneratedLogMandatory(false), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 5, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogAIRuntimeFinding(input LogAIRuntimeFindingInput) (Record, error) {
-	generatedValue6, generatedPresent6 := input.UserID.Get()
-	generatedValue7, generatedPresent7 := input.DefenseClawUserIDKind.Get()
-	generatedValue8, generatedPresent8 := input.DefenseClawUserName.Get()
-	generatedValue9, generatedPresent9 := input.DefenseClawUserLoginID.Get()
-	generatedValue10, generatedPresent10 := input.DefenseClawUserPrincipal.Get()
-	generatedValue11, generatedPresent11 := input.DefenseClawUserDomain.Get()
-	generatedValue12, generatedPresent12 := input.DefenseClawUserDirectory.Get()
-	generatedValue13, generatedPresent13 := input.DefenseClawUserPrincipalAssurance.Get()
-	generatedValue14, generatedPresent14 := input.DefenseClawAgentIdentityID.Get()
-	generatedValue15, generatedPresent15 := input.DefenseClawAIRuntimeEventSource.Get()
-	generatedValue16, generatedPresent16 := input.DefenseClawAIRuntimeKernelOutcome.Get()
-	generatedValue17, generatedPresent17 := input.DefenseClawAIRuntimeKernelControl.Get()
-	generatedValue24, generatedPresent24 := input.DefenseClawAIRuntimeAgent.Get()
-	generatedValue25, generatedPresent25 := input.DefenseClawAIRuntimeCmdline.Get()
-	generatedValue26, generatedPresent26 := input.DefenseClawAIRuntimeSignals.Get()
-	if generatedPresent26 {
-		generatedValue26 = append([]string(nil), generatedValue26...)
-	}
-	generatedValue27, generatedPresent27 := input.DefenseClawAIRuntimeProviders.Get()
-	if generatedPresent27 {
-		generatedValue27 = append([]string(nil), generatedValue27...)
-	}
-	privateInput := familyLogBuildInput{
-		envelope:   input.Envelope,
-		severity:   input.Severity,
-		logLevel:   input.LogLevel,
-		outcome:    Present(input.Outcome),
-		values:     familyFieldValues{{key: "defenseclaw.ai.runtime.processes_observed", value: input.DefenseClawAIRuntimeProcessesObserved, present: true}, {key: "defenseclaw.ai.runtime.processes_skipped", value: input.DefenseClawAIRuntimeProcessesSkipped, present: true}, {key: "defenseclaw.ai.runtime.connections_observed", value: input.DefenseClawAIRuntimeConnectionsObserved, present: true}, {key: "defenseclaw.ai.runtime.connections_unattributed", value: input.DefenseClawAIRuntimeConnectionsUnattributed, present: true}, {key: "defenseclaw.ai.runtime.host_plane_observations", value: input.DefenseClawAIRuntimeHostPlaneObservations, present: true}, {key: "defenseclaw.ai.runtime.host_plane_gated", value: input.DefenseClawAIRuntimeHostPlaneGated, present: true}, {key: "user.id", value: generatedValue6, present: generatedPresent6}, {key: "defenseclaw.user.id_kind", value: generatedValue7, present: generatedPresent7}, {key: "defenseclaw.user.name", value: generatedValue8, present: generatedPresent8}, {key: "defenseclaw.user.login_id", value: generatedValue9, present: generatedPresent9}, {key: "defenseclaw.user.principal", value: generatedValue10, present: generatedPresent10}, {key: "defenseclaw.user.domain", value: generatedValue11, present: generatedPresent11}, {key: "defenseclaw.user.directory", value: generatedValue12, present: generatedPresent12}, {key: "defenseclaw.user.principal.assurance", value: generatedValue13, present: generatedPresent13}, {key: "defenseclaw.agent.identity.id", value: generatedValue14, present: generatedPresent14}, {key: "defenseclaw.ai.runtime.event_source", value: generatedValue15, present: generatedPresent15}, {key: "defenseclaw.ai.runtime.kernel.outcome", value: generatedValue16, present: generatedPresent16}, {key: "defenseclaw.ai.runtime.kernel.control", value: generatedValue17, present: generatedPresent17}, {key: "defenseclaw.ai.runtime.finding_id", value: input.DefenseClawAIRuntimeFindingID, present: true}, {key: "defenseclaw.ai.runtime.score", value: input.DefenseClawAIRuntimeScore, present: true}, {key: "defenseclaw.ai.runtime.severity", value: input.DefenseClawAIRuntimeSeverity, present: true}, {key: "defenseclaw.ai.runtime.process", value: input.DefenseClawAIRuntimeProcess, present: true}, {key: "defenseclaw.ai.runtime.correlation_verdict", value: input.DefenseClawAIRuntimeCorrelationVerdict, present: true}, {key: "defenseclaw.ai.runtime.correlation_reason", value: input.DefenseClawAIRuntimeCorrelationReason, present: true}, {key: "defenseclaw.ai.runtime.agent", value: generatedValue24, present: generatedPresent24}, {key: "defenseclaw.ai.runtime.cmdline", value: generatedValue25, present: generatedPresent25}, {key: "defenseclaw.ai.runtime.signals", value: generatedValue26, present: generatedPresent26}, {key: "defenseclaw.ai.runtime.providers", value: generatedValue27, present: generatedPresent27}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogAIRuntimeFindingDescriptor{}, resolveGeneratedLogMandatory(false), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 6, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogAIRuntimeKernelEvent(input LogAIRuntimeKernelEventInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.UserID.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawUserIDKind.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawUserName.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawUserLoginID.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawUserPrincipal.Get()
-	generatedValue5, generatedPresent5 := input.DefenseClawUserDomain.Get()
-	generatedValue6, generatedPresent6 := input.DefenseClawUserDirectory.Get()
-	generatedValue7, generatedPresent7 := input.DefenseClawUserPrincipalAssurance.Get()
-	generatedValue8, generatedPresent8 := input.DefenseClawAgentIdentityID.Get()
-	generatedValue9, generatedPresent9 := input.DefenseClawAIRuntimeEventSource.Get()
-	generatedValue10, generatedPresent10 := input.DefenseClawAIRuntimeKernelOutcome.Get()
-	generatedValue11, generatedPresent11 := input.DefenseClawAIRuntimeKernelControl.Get()
-	generatedValue15, generatedPresent15 := input.DefenseClawAIRuntimeProcess.Get()
-	generatedValue16, generatedPresent16 := input.DefenseClawAIRuntimeKernelHookType.Get()
-	generatedValue17, generatedPresent17 := input.DefenseClawAIRuntimeKernelFunction.Get()
-	generatedValue18, generatedPresent18 := input.DefenseClawAIRuntimeKernelAction.Get()
-	generatedValue19, generatedPresent19 := input.DefenseClawAIRuntimeKernelPolicyMode.Get()
-	generatedValue20, generatedPresent20 := input.DefenseClawAIRuntimeKernelTags.Get()
-	if generatedPresent20 {
-		generatedValue20 = append([]string(nil), generatedValue20...)
-	}
-	generatedValue21, generatedPresent21 := input.DefenseClawAIRuntimeKernelMessage.Get()
-	generatedValue22, generatedPresent22 := input.DefenseClawAIRuntimeKernelTarget.Get()
-	generatedValue23, generatedPresent23 := input.DefenseClawAIRuntimeKernelCount.Get()
-	generatedValue24, generatedPresent24 := input.DefenseClawAIRuntimeHookSeen.Get()
-	generatedValue25, generatedPresent25 := input.DefenseClawAIRuntimeHookJoin.Get()
-	generatedValue26, generatedPresent26 := input.DefenseClawAIRuntimeHookAction.Get()
-	privateInput := familyLogBuildInput{
-		envelope:   input.Envelope,
-		severity:   input.Severity,
-		logLevel:   input.LogLevel,
-		outcome:    Present(input.Outcome),
-		values:     familyFieldValues{{key: "user.id", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.user.id_kind", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.user.name", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.user.login_id", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.user.principal", value: generatedValue4, present: generatedPresent4}, {key: "defenseclaw.user.domain", value: generatedValue5, present: generatedPresent5}, {key: "defenseclaw.user.directory", value: generatedValue6, present: generatedPresent6}, {key: "defenseclaw.user.principal.assurance", value: generatedValue7, present: generatedPresent7}, {key: "defenseclaw.agent.identity.id", value: generatedValue8, present: generatedPresent8}, {key: "defenseclaw.ai.runtime.event_source", value: generatedValue9, present: generatedPresent9}, {key: "defenseclaw.ai.runtime.kernel.outcome", value: generatedValue10, present: generatedPresent10}, {key: "defenseclaw.ai.runtime.kernel.control", value: generatedValue11, present: generatedPresent11}, {key: "defenseclaw.ai.runtime.agent", value: input.DefenseClawAIRuntimeAgent, present: true}, {key: "defenseclaw.ai.runtime.kernel.policy_owner", value: input.DefenseClawAIRuntimeKernelPolicyOwner, present: true}, {key: "defenseclaw.ai.runtime.kernel.policy_name", value: input.DefenseClawAIRuntimeKernelPolicyName, present: true}, {key: "defenseclaw.ai.runtime.process", value: generatedValue15, present: generatedPresent15}, {key: "defenseclaw.ai.runtime.kernel.hook_type", value: generatedValue16, present: generatedPresent16}, {key: "defenseclaw.ai.runtime.kernel.function", value: generatedValue17, present: generatedPresent17}, {key: "defenseclaw.ai.runtime.kernel.action", value: generatedValue18, present: generatedPresent18}, {key: "defenseclaw.ai.runtime.kernel.policy_mode", value: generatedValue19, present: generatedPresent19}, {key: "defenseclaw.ai.runtime.kernel.tags", value: generatedValue20, present: generatedPresent20}, {key: "defenseclaw.ai.runtime.kernel.message", value: generatedValue21, present: generatedPresent21}, {key: "defenseclaw.ai.runtime.kernel.target", value: generatedValue22, present: generatedPresent22}, {key: "defenseclaw.ai.runtime.kernel.count", value: generatedValue23, present: generatedPresent23}, {key: "defenseclaw.ai.runtime.hook_seen", value: generatedValue24, present: generatedPresent24}, {key: "defenseclaw.ai.runtime.hook_join", value: generatedValue25, present: generatedPresent25}, {key: "defenseclaw.ai.runtime.hook_action", value: generatedValue26, present: generatedPresent26}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogAIRuntimeKernelEventDescriptor{}, resolveGeneratedLogMandatory(false), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 7, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogAIRuntimeKernelPolicy(input LogAIRuntimeKernelPolicyInput) (Record, error) {
-	generatedValue1, generatedPresent1 := input.DefenseClawPolicyID.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawAIRuntimeKernelFamily.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawAIRuntimeKernelMode.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawAIRuntimeKernelState.Get()
-	generatedValue5, generatedPresent5 := input.DefenseClawPolicyVersion.Get()
-	generatedValue6, generatedPresent6 := input.UserID.Get()
-	generatedValue7, generatedPresent7 := input.DefenseClawUserIDKind.Get()
-	generatedValue8, generatedPresent8 := input.DefenseClawAIRuntimeKernelReason.Get()
-	generatedValue9, generatedPresent9 := input.DefenseClawAIRuntimeKernelCoveredHours.Get()
-	generatedValue10, generatedPresent10 := input.DefenseClawAIRuntimeKernelNeededHours.Get()
-	privateInput := familyLogBuildInput{
-		envelope:   input.Envelope,
-		severity:   input.Severity,
-		logLevel:   input.LogLevel,
-		outcome:    Present(input.Outcome),
-		values:     familyFieldValues{{key: "defenseclaw.ai.runtime.kernel.event", value: input.DefenseClawAIRuntimeKernelEvent, present: true}, {key: "defenseclaw.policy.id", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.ai.runtime.kernel.family", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.ai.runtime.kernel.mode", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.ai.runtime.kernel.state", value: generatedValue4, present: generatedPresent4}, {key: "defenseclaw.policy.version", value: generatedValue5, present: generatedPresent5}, {key: "user.id", value: generatedValue6, present: generatedPresent6}, {key: "defenseclaw.user.id_kind", value: generatedValue7, present: generatedPresent7}, {key: "defenseclaw.ai.runtime.kernel.reason", value: generatedValue8, present: generatedPresent8}, {key: "defenseclaw.ai.runtime.kernel.covered_hours", value: generatedValue9, present: generatedPresent9}, {key: "defenseclaw.ai.runtime.kernel.needed_hours", value: generatedValue10, present: generatedPresent10}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogAIRuntimeKernelPolicyDescriptor{}, resolveGeneratedLogMandatory(false), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 8, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogAIRuntimePlaneHealth(input LogAIRuntimePlaneHealthInput) (Record, error) {
-	generatedValue9, generatedPresent9 := input.DefenseClawAIRuntimePlaneReason.Get()
-	generatedValue10, generatedPresent10 := input.DefenseClawAIRuntimePlaneMechanism.Get()
-	generatedValue11, generatedPresent11 := input.DefenseClawAIRuntimePlaneBackend.Get()
-	generatedValue12, generatedPresent12 := input.DefenseClawAIRuntimeEventsLost.Get()
-	generatedValue13, generatedPresent13 := input.DefenseClawAIRuntimeLossKnown.Get()
-	generatedValue14, generatedPresent14 := input.DefenseClawAIRuntimeContainerEvents.Get()
-	generatedValue15, generatedPresent15 := input.DefenseClawAIRuntimeKernelHelperMode.Get()
-	generatedValue16, generatedPresent16 := input.DefenseClawAIRuntimeKernelApproval.Get()
-	generatedValue17, generatedPresent17 := input.DefenseClawPolicyVersion.Get()
-	generatedValue18, generatedPresent18 := input.DefenseClawAIRuntimeKernelUsersEnrolled.Get()
-	generatedValue19, generatedPresent19 := input.DefenseClawAIRuntimeKernelUsersEnforced.Get()
-	generatedValue20, generatedPresent20 := input.DefenseClawAIRuntimeKernelUsersBurnIn.Get()
-	generatedValue21, generatedPresent21 := input.DefenseClawAIRuntimeKernelPaused.Get()
-	generatedValue22, generatedPresent22 := input.DefenseClawAIRuntimeTetragonVersion.Get()
-	generatedValue23, generatedPresent23 := input.DefenseClawAIRuntimeTetragonInstalled.Get()
-	generatedValue24, generatedPresent24 := input.DefenseClawAIRuntimeKernelWouldBlockDelta.Get()
-	generatedValue25, generatedPresent25 := input.DefenseClawAIRuntimeKernelBlockedDelta.Get()
-	generatedValue26, generatedPresent26 := input.DefenseClawAIRuntimeKernelCustomerEventsDelta.Get()
-	privateInput := familyLogBuildInput{
-		envelope:   input.Envelope,
-		severity:   input.Severity,
-		logLevel:   input.LogLevel,
-		outcome:    Present(input.Outcome),
-		values:     familyFieldValues{{key: "defenseclaw.ai.runtime.processes_observed", value: input.DefenseClawAIRuntimeProcessesObserved, present: true}, {key: "defenseclaw.ai.runtime.processes_skipped", value: input.DefenseClawAIRuntimeProcessesSkipped, present: true}, {key: "defenseclaw.ai.runtime.connections_observed", value: input.DefenseClawAIRuntimeConnectionsObserved, present: true}, {key: "defenseclaw.ai.runtime.connections_unattributed", value: input.DefenseClawAIRuntimeConnectionsUnattributed, present: true}, {key: "defenseclaw.ai.runtime.host_plane_observations", value: input.DefenseClawAIRuntimeHostPlaneObservations, present: true}, {key: "defenseclaw.ai.runtime.host_plane_gated", value: input.DefenseClawAIRuntimeHostPlaneGated, present: true}, {key: "defenseclaw.ai.runtime.plane", value: input.DefenseClawAIRuntimePlane, present: true}, {key: "defenseclaw.ai.runtime.plane_available", value: input.DefenseClawAIRuntimePlaneAvailable, present: true}, {key: "defenseclaw.ai.runtime.plane_running", value: input.DefenseClawAIRuntimePlaneRunning, present: true}, {key: "defenseclaw.ai.runtime.plane_reason", value: generatedValue9, present: generatedPresent9}, {key: "defenseclaw.ai.runtime.plane_mechanism", value: generatedValue10, present: generatedPresent10}, {key: "defenseclaw.ai.runtime.plane_backend", value: generatedValue11, present: generatedPresent11}, {key: "defenseclaw.ai.runtime.events_lost", value: generatedValue12, present: generatedPresent12}, {key: "defenseclaw.ai.runtime.loss_known", value: generatedValue13, present: generatedPresent13}, {key: "defenseclaw.ai.runtime.container_events", value: generatedValue14, present: generatedPresent14}, {key: "defenseclaw.ai.runtime.kernel.helper_mode", value: generatedValue15, present: generatedPresent15}, {key: "defenseclaw.ai.runtime.kernel.approval", value: generatedValue16, present: generatedPresent16}, {key: "defenseclaw.policy.version", value: generatedValue17, present: generatedPresent17}, {key: "defenseclaw.ai.runtime.kernel.users_enrolled", value: generatedValue18, present: generatedPresent18}, {key: "defenseclaw.ai.runtime.kernel.users_enforced", value: generatedValue19, present: generatedPresent19}, {key: "defenseclaw.ai.runtime.kernel.users_burn_in", value: generatedValue20, present: generatedPresent20}, {key: "defenseclaw.ai.runtime.kernel.paused", value: generatedValue21, present: generatedPresent21}, {key: "defenseclaw.ai.runtime.tetragon.version", value: generatedValue22, present: generatedPresent22}, {key: "defenseclaw.ai.runtime.tetragon.installed", value: generatedValue23, present: generatedPresent23}, {key: "defenseclaw.ai.runtime.kernel.would_block_delta", value: generatedValue24, present: generatedPresent24}, {key: "defenseclaw.ai.runtime.kernel.blocked_delta", value: generatedValue25, present: generatedPresent25}, {key: "defenseclaw.ai.runtime.kernel.customer_events_delta", value: generatedValue26, present: generatedPresent26}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogAIRuntimePlaneHealthDescriptor{}, resolveGeneratedLogMandatory(false), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 9, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogAIComponentChanged(input LogAIComponentChangedInput) (Record, error) {
-	generatedValue2, generatedPresent2 := input.DefenseClawAIDiscoveryDetector.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawAIDiscoverySignal.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawAIDiscoveryConfidence.Get()
-	generatedValue5, generatedPresent5 := input.DefenseClawAIDiscoveryScanID.Get()
-	generatedValue6, generatedPresent6 := input.DefenseClawAIDiscoverySignalID.Get()
-	generatedValue7, generatedPresent7 := input.DefenseClawAIDiscoverySource.Get()
-	generatedValue8, generatedPresent8 := input.DefenseClawAIComponentVendor.Get()
-	generatedValue9, generatedPresent9 := input.DefenseClawAIComponentProduct.Get()
-	generatedValue10, generatedPresent10 := input.DefenseClawAIComponentLocation.Get()
-	generatedValue11, generatedPresent11 := input.DefenseClawAIComponentIdentityScore.Get()
-	generatedValue12, generatedPresent12 := input.DefenseClawAIComponentIdentityBand.Get()
-	generatedValue13, generatedPresent13 := input.DefenseClawAIComponentPresenceScore.Get()
-	generatedValue14, generatedPresent14 := input.DefenseClawAIComponentPresenceBand.Get()
-	generatedValue15, generatedPresent15 := input.DefenseClawAIComponentInstallCount.Get()
-	generatedValue16, generatedPresent16 := input.DefenseClawAIComponentWorkspaceCount.Get()
-	generatedValue17, generatedPresent17 := input.DefenseClawAIComponentDetectorCount.Get()
-	generatedValue18, generatedPresent18 := input.DefenseClawAIComponentPolicyVersion.Get()
-	generatedValue19, generatedPresent19 := input.DefenseClawAIModelProvenancePublisher.Get()
-	generatedValue20, generatedPresent20 := input.DefenseClawAIModelProvenanceCountryCode.Get()
-	generatedValue21, generatedPresent21 := input.DefenseClawAIModelProvenanceRootModel.Get()
-	generatedValue22, generatedPresent22 := input.DefenseClawAIModelProvenanceBaseModels.Get()
-	if generatedPresent22 {
-		generatedValue22 = append([]string(nil), generatedValue22...)
-	}
-	generatedValue23, generatedPresent23 := input.DefenseClawAIModelProvenanceQuantized.Get()
-	generatedValue24, generatedPresent24 := input.DefenseClawAIModelProvenanceQuantization.Get()
-	generatedValue25, generatedPresent25 := input.DefenseClawAIModelProvenanceDistilled.Get()
-	generatedValue26, generatedPresent26 := input.DefenseClawAIModelProvenanceDerivation.Get()
-	generatedValue27, generatedPresent27 := input.DefenseClawAIModelProvenanceSource.Get()
-	generatedValue28, generatedPresent28 := input.DefenseClawAIModelProvenanceConfidence.Get()
-	generatedValue29, generatedPresent29 := input.DefenseClawAIModelID.Get()
-	generatedValue30, generatedPresent30 := input.DefenseClawAIModelKey.Get()
-	generatedValue31, generatedPresent31 := input.DefenseClawAIModelProvider.Get()
-	generatedValue32, generatedPresent32 := input.DefenseClawAIModelStatus.Get()
-	generatedValue33, generatedPresent33 := input.DefenseClawAIModelFormat.Get()
-	generatedValue34, generatedPresent34 := input.DefenseClawAIModelSizeBytes.Get()
-	generatedValue35, generatedPresent35 := input.DefenseClawAIModelModality.Get()
-	generatedValue36, generatedPresent36 := input.DefenseClawAIModelOwnerApplication.Get()
-	generatedValue37, generatedPresent37 := input.DefenseClawAIModelRelevance.Get()
-	generatedValue38, generatedPresent38 := input.UserID.Get()
-	generatedValue39, generatedPresent39 := input.DefenseClawUserIDKind.Get()
-	generatedValue40, generatedPresent40 := input.DefenseClawUserName.Get()
-	generatedValue41, generatedPresent41 := input.DefenseClawUserPrincipal.Get()
-	generatedValue42, generatedPresent42 := input.DefenseClawUserDomain.Get()
-	generatedValue43, generatedPresent43 := input.DefenseClawUserDirectory.Get()
-	generatedValue44, generatedPresent44 := input.DefenseClawUserPrincipalAssurance.Get()
-	generatedValue45, generatedPresent45 := input.DefenseClawAgentIdentityID.Get()
-	generatedValue46, generatedPresent46 := input.DefenseClawSandboxID.Get()
-	generatedValue47, generatedPresent47 := input.DefenseClawSandboxName.Get()
-	privateInput := familyLogBuildInput{
-		envelope:   input.Envelope,
-		severity:   input.Severity,
-		logLevel:   input.LogLevel,
-		outcome:    Absent[Outcome](),
-		values:     familyFieldValues{{key: "defenseclaw.ai.component.id", value: input.DefenseClawAIComponentID, present: true}, {key: "defenseclaw.ai.component.type", value: input.DefenseClawAIComponentType, present: true}, {key: "defenseclaw.ai.discovery.detector", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.ai.discovery.signal", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.ai.discovery.confidence", value: generatedValue4, present: generatedPresent4}, {key: "defenseclaw.ai.discovery.scan_id", value: generatedValue5, present: generatedPresent5}, {key: "defenseclaw.ai.discovery.signal_id", value: generatedValue6, present: generatedPresent6}, {key: "defenseclaw.ai.discovery.source", value: generatedValue7, present: generatedPresent7}, {key: "defenseclaw.ai.component.vendor", value: generatedValue8, present: generatedPresent8}, {key: "defenseclaw.ai.component.product", value: generatedValue9, present: generatedPresent9}, {key: "defenseclaw.ai.component.location", value: generatedValue10, present: generatedPresent10}, {key: "defenseclaw.ai.component.identity_score", value: generatedValue11, present: generatedPresent11}, {key: "defenseclaw.ai.component.identity_band", value: generatedValue12, present: generatedPresent12}, {key: "defenseclaw.ai.component.presence_score", value: generatedValue13, present: generatedPresent13}, {key: "defenseclaw.ai.component.presence_band", value: generatedValue14, present: generatedPresent14}, {key: "defenseclaw.ai.component.install_count", value: generatedValue15, present: generatedPresent15}, {key: "defenseclaw.ai.component.workspace_count", value: generatedValue16, present: generatedPresent16}, {key: "defenseclaw.ai.component.detector_count", value: generatedValue17, present: generatedPresent17}, {key: "defenseclaw.ai.component.policy_version", value: generatedValue18, present: generatedPresent18}, {key: "defenseclaw.ai.model.provenance.publisher", value: generatedValue19, present: generatedPresent19}, {key: "defenseclaw.ai.model.provenance.country_code", value: generatedValue20, present: generatedPresent20}, {key: "defenseclaw.ai.model.provenance.root_model", value: generatedValue21, present: generatedPresent21}, {key: "defenseclaw.ai.model.provenance.base_models", value: generatedValue22, present: generatedPresent22}, {key: "defenseclaw.ai.model.provenance.quantized", value: generatedValue23, present: generatedPresent23}, {key: "defenseclaw.ai.model.provenance.quantization", value: generatedValue24, present: generatedPresent24}, {key: "defenseclaw.ai.model.provenance.distilled", value: generatedValue25, present: generatedPresent25}, {key: "defenseclaw.ai.model.provenance.derivation", value: generatedValue26, present: generatedPresent26}, {key: "defenseclaw.ai.model.provenance.source", value: generatedValue27, present: generatedPresent27}, {key: "defenseclaw.ai.model.provenance.confidence", value: generatedValue28, present: generatedPresent28}, {key: "defenseclaw.ai.model.id", value: generatedValue29, present: generatedPresent29}, {key: "defenseclaw.ai.model.key", value: generatedValue30, present: generatedPresent30}, {key: "defenseclaw.ai.model.provider", value: generatedValue31, present: generatedPresent31}, {key: "defenseclaw.ai.model.status", value: generatedValue32, present: generatedPresent32}, {key: "defenseclaw.ai.model.format", value: generatedValue33, present: generatedPresent33}, {key: "defenseclaw.ai.model.size_bytes", value: generatedValue34, present: generatedPresent34}, {key: "defenseclaw.ai.model.modality", value: generatedValue35, present: generatedPresent35}, {key: "defenseclaw.ai.model.owner_application", value: generatedValue36, present: generatedPresent36}, {key: "defenseclaw.ai.model.relevance", value: generatedValue37, present: generatedPresent37}, {key: "user.id", value: generatedValue38, present: generatedPresent38}, {key: "defenseclaw.user.id_kind", value: generatedValue39, present: generatedPresent39}, {key: "defenseclaw.user.name", value: generatedValue40, present: generatedPresent40}, {key: "defenseclaw.user.principal", value: generatedValue41, present: generatedPresent41}, {key: "defenseclaw.user.domain", value: generatedValue42, present: generatedPresent42}, {key: "defenseclaw.user.directory", value: generatedValue43, present: generatedPresent43}, {key: "defenseclaw.user.principal.assurance", value: generatedValue44, present: generatedPresent44}, {key: "defenseclaw.agent.identity.id", value: generatedValue45, present: generatedPresent45}, {key: "defenseclaw.sandbox.id", value: generatedValue46, present: generatedPresent46}, {key: "defenseclaw.sandbox.name", value: generatedValue47, present: generatedPresent47}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogAIComponentChangedDescriptor{}, resolveGeneratedLogMandatory(false), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 10, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogAIComponentConfidenceChanged(input LogAIComponentConfidenceChangedInput) (Record, error) {
-	generatedValue2, generatedPresent2 := input.DefenseClawAIDiscoveryDetector.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawAIDiscoverySignal.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawAIDiscoveryConfidence.Get()
-	generatedValue5, generatedPresent5 := input.DefenseClawAIDiscoveryScanID.Get()
-	generatedValue6, generatedPresent6 := input.DefenseClawAIDiscoverySignalID.Get()
-	generatedValue7, generatedPresent7 := input.DefenseClawAIDiscoverySource.Get()
-	generatedValue8, generatedPresent8 := input.DefenseClawAIComponentVendor.Get()
-	generatedValue9, generatedPresent9 := input.DefenseClawAIComponentProduct.Get()
-	generatedValue10, generatedPresent10 := input.DefenseClawAIComponentLocation.Get()
-	generatedValue11, generatedPresent11 := input.DefenseClawAIComponentIdentityScore.Get()
-	generatedValue12, generatedPresent12 := input.DefenseClawAIComponentIdentityBand.Get()
-	generatedValue13, generatedPresent13 := input.DefenseClawAIComponentPresenceScore.Get()
-	generatedValue14, generatedPresent14 := input.DefenseClawAIComponentPresenceBand.Get()
-	generatedValue15, generatedPresent15 := input.DefenseClawAIComponentInstallCount.Get()
-	generatedValue16, generatedPresent16 := input.DefenseClawAIComponentWorkspaceCount.Get()
-	generatedValue17, generatedPresent17 := input.DefenseClawAIComponentDetectorCount.Get()
-	generatedValue18, generatedPresent18 := input.DefenseClawAIComponentPolicyVersion.Get()
-	privateInput := familyLogBuildInput{
-		envelope:   input.Envelope,
-		severity:   input.Severity,
-		logLevel:   input.LogLevel,
-		outcome:    Absent[Outcome](),
-		values:     familyFieldValues{{key: "defenseclaw.ai.component.id", value: input.DefenseClawAIComponentID, present: true}, {key: "defenseclaw.ai.component.type", value: input.DefenseClawAIComponentType, present: true}, {key: "defenseclaw.ai.discovery.detector", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.ai.discovery.signal", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.ai.discovery.confidence", value: generatedValue4, present: generatedPresent4}, {key: "defenseclaw.ai.discovery.scan_id", value: generatedValue5, present: generatedPresent5}, {key: "defenseclaw.ai.discovery.signal_id", value: generatedValue6, present: generatedPresent6}, {key: "defenseclaw.ai.discovery.source", value: generatedValue7, present: generatedPresent7}, {key: "defenseclaw.ai.component.vendor", value: generatedValue8, present: generatedPresent8}, {key: "defenseclaw.ai.component.product", value: generatedValue9, present: generatedPresent9}, {key: "defenseclaw.ai.component.location", value: generatedValue10, present: generatedPresent10}, {key: "defenseclaw.ai.component.identity_score", value: generatedValue11, present: generatedPresent11}, {key: "defenseclaw.ai.component.identity_band", value: generatedValue12, present: generatedPresent12}, {key: "defenseclaw.ai.component.presence_score", value: generatedValue13, present: generatedPresent13}, {key: "defenseclaw.ai.component.presence_band", value: generatedValue14, present: generatedPresent14}, {key: "defenseclaw.ai.component.install_count", value: generatedValue15, present: generatedPresent15}, {key: "defenseclaw.ai.component.workspace_count", value: generatedValue16, present: generatedPresent16}, {key: "defenseclaw.ai.component.detector_count", value: generatedValue17, present: generatedPresent17}, {key: "defenseclaw.ai.component.policy_version", value: generatedValue18, present: generatedPresent18}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogAIComponentConfidenceChangedDescriptor{}, resolveGeneratedLogMandatory(false), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 11, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogAIComponentDiscovered(input LogAIComponentDiscoveredInput) (Record, error) {
-	generatedValue2, generatedPresent2 := input.DefenseClawAIDiscoveryDetector.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawAIDiscoverySignal.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawAIDiscoveryConfidence.Get()
-	generatedValue5, generatedPresent5 := input.DefenseClawAIDiscoveryScanID.Get()
-	generatedValue6, generatedPresent6 := input.DefenseClawAIDiscoverySignalID.Get()
-	generatedValue7, generatedPresent7 := input.DefenseClawAIDiscoverySource.Get()
-	generatedValue8, generatedPresent8 := input.DefenseClawAIComponentVendor.Get()
-	generatedValue9, generatedPresent9 := input.DefenseClawAIComponentProduct.Get()
-	generatedValue10, generatedPresent10 := input.DefenseClawAIComponentLocation.Get()
-	generatedValue11, generatedPresent11 := input.DefenseClawAIComponentIdentityScore.Get()
-	generatedValue12, generatedPresent12 := input.DefenseClawAIComponentIdentityBand.Get()
-	generatedValue13, generatedPresent13 := input.DefenseClawAIComponentPresenceScore.Get()
-	generatedValue14, generatedPresent14 := input.DefenseClawAIComponentPresenceBand.Get()
-	generatedValue15, generatedPresent15 := input.DefenseClawAIComponentInstallCount.Get()
-	generatedValue16, generatedPresent16 := input.DefenseClawAIComponentWorkspaceCount.Get()
-	generatedValue17, generatedPresent17 := input.DefenseClawAIComponentDetectorCount.Get()
-	generatedValue18, generatedPresent18 := input.DefenseClawAIComponentPolicyVersion.Get()
-	generatedValue19, generatedPresent19 := input.DefenseClawAIModelProvenancePublisher.Get()
-	generatedValue20, generatedPresent20 := input.DefenseClawAIModelProvenanceCountryCode.Get()
-	generatedValue21, generatedPresent21 := input.DefenseClawAIModelProvenanceRootModel.Get()
-	generatedValue22, generatedPresent22 := input.DefenseClawAIModelProvenanceBaseModels.Get()
-	if generatedPresent22 {
-		generatedValue22 = append([]string(nil), generatedValue22...)
-	}
-	generatedValue23, generatedPresent23 := input.DefenseClawAIModelProvenanceQuantized.Get()
-	generatedValue24, generatedPresent24 := input.DefenseClawAIModelProvenanceQuantization.Get()
-	generatedValue25, generatedPresent25 := input.DefenseClawAIModelProvenanceDistilled.Get()
-	generatedValue26, generatedPresent26 := input.DefenseClawAIModelProvenanceDerivation.Get()
-	generatedValue27, generatedPresent27 := input.DefenseClawAIModelProvenanceSource.Get()
-	generatedValue28, generatedPresent28 := input.DefenseClawAIModelProvenanceConfidence.Get()
-	generatedValue29, generatedPresent29 := input.DefenseClawAIModelID.Get()
-	generatedValue30, generatedPresent30 := input.DefenseClawAIModelKey.Get()
-	generatedValue31, generatedPresent31 := input.DefenseClawAIModelProvider.Get()
-	generatedValue32, generatedPresent32 := input.DefenseClawAIModelStatus.Get()
-	generatedValue33, generatedPresent33 := input.DefenseClawAIModelFormat.Get()
-	generatedValue34, generatedPresent34 := input.DefenseClawAIModelSizeBytes.Get()
-	generatedValue35, generatedPresent35 := input.DefenseClawAIModelModality.Get()
-	generatedValue36, generatedPresent36 := input.DefenseClawAIModelOwnerApplication.Get()
-	generatedValue37, generatedPresent37 := input.DefenseClawAIModelRelevance.Get()
-	generatedValue38, generatedPresent38 := input.UserID.Get()
-	generatedValue39, generatedPresent39 := input.DefenseClawUserIDKind.Get()
-	generatedValue40, generatedPresent40 := input.DefenseClawUserName.Get()
-	generatedValue41, generatedPresent41 := input.DefenseClawUserPrincipal.Get()
-	generatedValue42, generatedPresent42 := input.DefenseClawUserDomain.Get()
-	generatedValue43, generatedPresent43 := input.DefenseClawUserDirectory.Get()
-	generatedValue44, generatedPresent44 := input.DefenseClawUserPrincipalAssurance.Get()
-	generatedValue45, generatedPresent45 := input.DefenseClawAgentIdentityID.Get()
-	generatedValue46, generatedPresent46 := input.DefenseClawSandboxID.Get()
-	generatedValue47, generatedPresent47 := input.DefenseClawSandboxName.Get()
-	privateInput := familyLogBuildInput{
-		envelope:   input.Envelope,
-		severity:   input.Severity,
-		logLevel:   input.LogLevel,
-		outcome:    Absent[Outcome](),
-		values:     familyFieldValues{{key: "defenseclaw.ai.component.id", value: input.DefenseClawAIComponentID, present: true}, {key: "defenseclaw.ai.component.type", value: input.DefenseClawAIComponentType, present: true}, {key: "defenseclaw.ai.discovery.detector", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.ai.discovery.signal", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.ai.discovery.confidence", value: generatedValue4, present: generatedPresent4}, {key: "defenseclaw.ai.discovery.scan_id", value: generatedValue5, present: generatedPresent5}, {key: "defenseclaw.ai.discovery.signal_id", value: generatedValue6, present: generatedPresent6}, {key: "defenseclaw.ai.discovery.source", value: generatedValue7, present: generatedPresent7}, {key: "defenseclaw.ai.component.vendor", value: generatedValue8, present: generatedPresent8}, {key: "defenseclaw.ai.component.product", value: generatedValue9, present: generatedPresent9}, {key: "defenseclaw.ai.component.location", value: generatedValue10, present: generatedPresent10}, {key: "defenseclaw.ai.component.identity_score", value: generatedValue11, present: generatedPresent11}, {key: "defenseclaw.ai.component.identity_band", value: generatedValue12, present: generatedPresent12}, {key: "defenseclaw.ai.component.presence_score", value: generatedValue13, present: generatedPresent13}, {key: "defenseclaw.ai.component.presence_band", value: generatedValue14, present: generatedPresent14}, {key: "defenseclaw.ai.component.install_count", value: generatedValue15, present: generatedPresent15}, {key: "defenseclaw.ai.component.workspace_count", value: generatedValue16, present: generatedPresent16}, {key: "defenseclaw.ai.component.detector_count", value: generatedValue17, present: generatedPresent17}, {key: "defenseclaw.ai.component.policy_version", value: generatedValue18, present: generatedPresent18}, {key: "defenseclaw.ai.model.provenance.publisher", value: generatedValue19, present: generatedPresent19}, {key: "defenseclaw.ai.model.provenance.country_code", value: generatedValue20, present: generatedPresent20}, {key: "defenseclaw.ai.model.provenance.root_model", value: generatedValue21, present: generatedPresent21}, {key: "defenseclaw.ai.model.provenance.base_models", value: generatedValue22, present: generatedPresent22}, {key: "defenseclaw.ai.model.provenance.quantized", value: generatedValue23, present: generatedPresent23}, {key: "defenseclaw.ai.model.provenance.quantization", value: generatedValue24, present: generatedPresent24}, {key: "defenseclaw.ai.model.provenance.distilled", value: generatedValue25, present: generatedPresent25}, {key: "defenseclaw.ai.model.provenance.derivation", value: generatedValue26, present: generatedPresent26}, {key: "defenseclaw.ai.model.provenance.source", value: generatedValue27, present: generatedPresent27}, {key: "defenseclaw.ai.model.provenance.confidence", value: generatedValue28, present: generatedPresent28}, {key: "defenseclaw.ai.model.id", value: generatedValue29, present: generatedPresent29}, {key: "defenseclaw.ai.model.key", value: generatedValue30, present: generatedPresent30}, {key: "defenseclaw.ai.model.provider", value: generatedValue31, present: generatedPresent31}, {key: "defenseclaw.ai.model.status", value: generatedValue32, present: generatedPresent32}, {key: "defenseclaw.ai.model.format", value: generatedValue33, present: generatedPresent33}, {key: "defenseclaw.ai.model.size_bytes", value: generatedValue34, present: generatedPresent34}, {key: "defenseclaw.ai.model.modality", value: generatedValue35, present: generatedPresent35}, {key: "defenseclaw.ai.model.owner_application", value: generatedValue36, present: generatedPresent36}, {key: "defenseclaw.ai.model.relevance", value: generatedValue37, present: generatedPresent37}, {key: "user.id", value: generatedValue38, present: generatedPresent38}, {key: "defenseclaw.user.id_kind", value: generatedValue39, present: generatedPresent39}, {key: "defenseclaw.user.name", value: generatedValue40, present: generatedPresent40}, {key: "defenseclaw.user.principal", value: generatedValue41, present: generatedPresent41}, {key: "defenseclaw.user.domain", value: generatedValue42, present: generatedPresent42}, {key: "defenseclaw.user.directory", value: generatedValue43, present: generatedPresent43}, {key: "defenseclaw.user.principal.assurance", value: generatedValue44, present: generatedPresent44}, {key: "defenseclaw.agent.identity.id", value: generatedValue45, present: generatedPresent45}, {key: "defenseclaw.sandbox.id", value: generatedValue46, present: generatedPresent46}, {key: "defenseclaw.sandbox.name", value: generatedValue47, present: generatedPresent47}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogAIComponentDiscoveredDescriptor{}, resolveGeneratedLogMandatory(false), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 12, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogAIComponentObserved(input LogAIComponentObservedInput) (Record, error) {
-	generatedValue2, generatedPresent2 := input.DefenseClawAIDiscoveryDetector.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawAIDiscoverySignal.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawAIDiscoveryConfidence.Get()
-	generatedValue5, generatedPresent5 := input.DefenseClawAIDiscoveryScanID.Get()
-	generatedValue6, generatedPresent6 := input.DefenseClawAIDiscoverySignalID.Get()
-	generatedValue7, generatedPresent7 := input.DefenseClawAIDiscoverySource.Get()
-	generatedValue8, generatedPresent8 := input.DefenseClawAIComponentVendor.Get()
-	generatedValue9, generatedPresent9 := input.DefenseClawAIComponentProduct.Get()
-	generatedValue10, generatedPresent10 := input.DefenseClawAIComponentLocation.Get()
-	generatedValue11, generatedPresent11 := input.DefenseClawAIComponentIdentityScore.Get()
-	generatedValue12, generatedPresent12 := input.DefenseClawAIComponentIdentityBand.Get()
-	generatedValue13, generatedPresent13 := input.DefenseClawAIComponentPresenceScore.Get()
-	generatedValue14, generatedPresent14 := input.DefenseClawAIComponentPresenceBand.Get()
-	generatedValue15, generatedPresent15 := input.DefenseClawAIComponentInstallCount.Get()
-	generatedValue16, generatedPresent16 := input.DefenseClawAIComponentWorkspaceCount.Get()
-	generatedValue17, generatedPresent17 := input.DefenseClawAIComponentDetectorCount.Get()
-	generatedValue18, generatedPresent18 := input.DefenseClawAIComponentPolicyVersion.Get()
-	generatedValue19, generatedPresent19 := input.DefenseClawInventoryItemName.Get()
-	generatedValue20, generatedPresent20 := input.DefenseClawInventoryItemDescription.Get()
-	generatedValue21, generatedPresent21 := input.UserID.Get()
-	generatedValue22, generatedPresent22 := input.DefenseClawUserIDKind.Get()
-	generatedValue23, generatedPresent23 := input.DefenseClawUserName.Get()
-	generatedValue24, generatedPresent24 := input.DefenseClawUserPrincipal.Get()
-	generatedValue25, generatedPresent25 := input.DefenseClawUserDomain.Get()
-	generatedValue26, generatedPresent26 := input.DefenseClawUserDirectory.Get()
-	generatedValue27, generatedPresent27 := input.DefenseClawUserPrincipalAssurance.Get()
-	generatedValue28, generatedPresent28 := input.DefenseClawAgentIdentityID.Get()
-	generatedValue29, generatedPresent29 := input.DefenseClawUserEmail.Get()
-	generatedValue30, generatedPresent30 := input.DefenseClawInventoryConnectorSource.Get()
-	generatedValue31, generatedPresent31 := input.DefenseClawInventoryConnectorToolInspectionMode.Get()
-	generatedValue32, generatedPresent32 := input.DefenseClawInventoryConnectorSubprocessPolicy.Get()
-	generatedValue33, generatedPresent33 := input.DefenseClawInventoryMcpTransport.Get()
-	generatedValue34, generatedPresent34 := input.DefenseClawInventoryMcpCommandBasename.Get()
-	generatedValue35, generatedPresent35 := input.DefenseClawInventoryMcpCommandFingerprint.Get()
-	generatedValue36, generatedPresent36 := input.DefenseClawInventoryMcpArgumentsFingerprint.Get()
-	generatedValue37, generatedPresent37 := input.DefenseClawInventoryMcpSourceScope.Get()
-	generatedValue38, generatedPresent38 := input.DefenseClawInventoryMcpURLHost.Get()
-	generatedValue39, generatedPresent39 := input.DefenseClawInventoryMcpServerURL.Get()
-	generatedValue40, generatedPresent40 := input.DefenseClawInventoryMcpToolParentID.Get()
-	generatedValue41, generatedPresent41 := input.DefenseClawInventoryMcpRuntimeServerName.Get()
-	generatedValue42, generatedPresent42 := input.DefenseClawInventoryMcpToolSource.Get()
-	generatedValue43, generatedPresent43 := input.DefenseClawInventoryMcpToolObservedAt.Get()
-	generatedValue44, generatedPresent44 := input.DefenseClawInventoryMcpAuthProviderType.Get()
-	generatedValue45, generatedPresent45 := input.DefenseClawInventoryMcpDisabled.Get()
-	generatedValue46, generatedPresent46 := input.DefenseClawAgentDiscoveryConnector.Get()
-	generatedValue47, generatedPresent47 := input.DefenseClawAgentDiscoveryInstalled.Get()
-	generatedValue48, generatedPresent48 := input.DefenseClawAgentDiscoveryHasConfig.Get()
-	generatedValue49, generatedPresent49 := input.DefenseClawAgentDiscoveryConfigBasename.Get()
-	generatedValue50, generatedPresent50 := input.DefenseClawAgentDiscoveryConfigPathHash.Get()
-	generatedValue51, generatedPresent51 := input.DefenseClawAgentDiscoveryHasBinary.Get()
-	generatedValue52, generatedPresent52 := input.DefenseClawAgentDiscoveryBinaryBasename.Get()
-	generatedValue53, generatedPresent53 := input.DefenseClawAgentDiscoveryBinaryPathHash.Get()
-	generatedValue54, generatedPresent54 := input.DefenseClawAgentDiscoveryVersion.Get()
-	generatedValue55, generatedPresent55 := input.DefenseClawAgentDiscoveryProbeStatus.Get()
-	generatedValue56, generatedPresent56 := input.DefenseClawAgentDiscoveryScannedAt.Get()
-	generatedValue57, generatedPresent57 := input.DefenseClawInventorySkillContentHash.Get()
-	generatedValue58, generatedPresent58 := input.DefenseClawInventorySkillContentStatus.Get()
-	generatedValue59, generatedPresent59 := input.DefenseClawInventorySkillState.Get()
-	generatedValue60, generatedPresent60 := input.DefenseClawInventorySkillFirstSeen.Get()
-	generatedValue61, generatedPresent61 := input.DefenseClawInventorySkillLastSeen.Get()
-	generatedValue62, generatedPresent62 := input.DefenseClawInventorySkillScope.Get()
-	generatedValue63, generatedPresent63 := input.DefenseClawInventorySkillLocation.Get()
-	generatedValue64, generatedPresent64 := input.DefenseClawInventorySkillAgents.Get()
-	if generatedPresent64 {
-		generatedValue64 = append([]string(nil), generatedValue64...)
-	}
-	generatedValue65, generatedPresent65 := input.DefenseClawInventorySkillPublisher.Get()
-	generatedValue66, generatedPresent66 := input.DefenseClawInventorySkillPublisherSource.Get()
-	generatedValue67, generatedPresent67 := input.DefenseClawInventorySkillPlugin.Get()
-	generatedValue68, generatedPresent68 := input.DefenseClawInventorySkillPluginVersion.Get()
-	generatedValue69, generatedPresent69 := input.DefenseClawInventorySkillPluginEnabled.Get()
-	generatedValue70, generatedPresent70 := input.DefenseClawInventorySkillManifest.Get()
-	generatedValue71, generatedPresent71 := input.DefenseClawInventorySkillManifestHash.Get()
-	generatedValue72, generatedPresent72 := input.DefenseClawInventorySkillManifestPart.Get()
-	generatedValue73, generatedPresent73 := input.DefenseClawInventorySkillManifestParts.Get()
-	generatedValue74, generatedPresent74 := input.DefenseClawInventorySkillVersion.Get()
-	generatedValue75, generatedPresent75 := input.DefenseClawInventorySkillManifestSize.Get()
-	generatedValue76, generatedPresent76 := input.DefenseClawAIModelProvenancePublisher.Get()
-	generatedValue77, generatedPresent77 := input.DefenseClawAIModelProvenanceCountryCode.Get()
-	generatedValue78, generatedPresent78 := input.DefenseClawAIModelProvenanceRootModel.Get()
-	generatedValue79, generatedPresent79 := input.DefenseClawAIModelProvenanceBaseModels.Get()
-	if generatedPresent79 {
-		generatedValue79 = append([]string(nil), generatedValue79...)
-	}
-	generatedValue80, generatedPresent80 := input.DefenseClawAIModelProvenanceQuantized.Get()
-	generatedValue81, generatedPresent81 := input.DefenseClawAIModelProvenanceQuantization.Get()
-	generatedValue82, generatedPresent82 := input.DefenseClawAIModelProvenanceDistilled.Get()
-	generatedValue83, generatedPresent83 := input.DefenseClawAIModelProvenanceDerivation.Get()
-	generatedValue84, generatedPresent84 := input.DefenseClawAIModelProvenanceSource.Get()
-	generatedValue85, generatedPresent85 := input.DefenseClawAIModelProvenanceConfidence.Get()
-	generatedValue86, generatedPresent86 := input.DefenseClawAIModelID.Get()
-	generatedValue87, generatedPresent87 := input.DefenseClawAIModelKey.Get()
-	generatedValue88, generatedPresent88 := input.DefenseClawAIModelProvider.Get()
-	generatedValue89, generatedPresent89 := input.DefenseClawAIModelStatus.Get()
-	generatedValue90, generatedPresent90 := input.DefenseClawAIModelFormat.Get()
-	generatedValue91, generatedPresent91 := input.DefenseClawAIModelSizeBytes.Get()
-	generatedValue92, generatedPresent92 := input.DefenseClawAIModelModality.Get()
-	generatedValue93, generatedPresent93 := input.DefenseClawAIModelOwnerApplication.Get()
-	generatedValue94, generatedPresent94 := input.DefenseClawAIModelRelevance.Get()
-	generatedValue95, generatedPresent95 := input.DefenseClawSandboxID.Get()
-	generatedValue96, generatedPresent96 := input.DefenseClawSandboxName.Get()
-	privateInput := familyLogBuildInput{
-		envelope:   input.Envelope,
-		severity:   input.Severity,
-		logLevel:   input.LogLevel,
-		outcome:    Absent[Outcome](),
-		values:     familyFieldValues{{key: "defenseclaw.ai.component.id", value: input.DefenseClawAIComponentID, present: true}, {key: "defenseclaw.ai.component.type", value: input.DefenseClawAIComponentType, present: true}, {key: "defenseclaw.ai.discovery.detector", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.ai.discovery.signal", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.ai.discovery.confidence", value: generatedValue4, present: generatedPresent4}, {key: "defenseclaw.ai.discovery.scan_id", value: generatedValue5, present: generatedPresent5}, {key: "defenseclaw.ai.discovery.signal_id", value: generatedValue6, present: generatedPresent6}, {key: "defenseclaw.ai.discovery.source", value: generatedValue7, present: generatedPresent7}, {key: "defenseclaw.ai.component.vendor", value: generatedValue8, present: generatedPresent8}, {key: "defenseclaw.ai.component.product", value: generatedValue9, present: generatedPresent9}, {key: "defenseclaw.ai.component.location", value: generatedValue10, present: generatedPresent10}, {key: "defenseclaw.ai.component.identity_score", value: generatedValue11, present: generatedPresent11}, {key: "defenseclaw.ai.component.identity_band", value: generatedValue12, present: generatedPresent12}, {key: "defenseclaw.ai.component.presence_score", value: generatedValue13, present: generatedPresent13}, {key: "defenseclaw.ai.component.presence_band", value: generatedValue14, present: generatedPresent14}, {key: "defenseclaw.ai.component.install_count", value: generatedValue15, present: generatedPresent15}, {key: "defenseclaw.ai.component.workspace_count", value: generatedValue16, present: generatedPresent16}, {key: "defenseclaw.ai.component.detector_count", value: generatedValue17, present: generatedPresent17}, {key: "defenseclaw.ai.component.policy_version", value: generatedValue18, present: generatedPresent18}, {key: "defenseclaw.inventory.item.name", value: generatedValue19, present: generatedPresent19}, {key: "defenseclaw.inventory.item.description", value: generatedValue20, present: generatedPresent20}, {key: "user.id", value: generatedValue21, present: generatedPresent21}, {key: "defenseclaw.user.id_kind", value: generatedValue22, present: generatedPresent22}, {key: "defenseclaw.user.name", value: generatedValue23, present: generatedPresent23}, {key: "defenseclaw.user.principal", value: generatedValue24, present: generatedPresent24}, {key: "defenseclaw.user.domain", value: generatedValue25, present: generatedPresent25}, {key: "defenseclaw.user.directory", value: generatedValue26, present: generatedPresent26}, {key: "defenseclaw.user.principal.assurance", value: generatedValue27, present: generatedPresent27}, {key: "defenseclaw.agent.identity.id", value: generatedValue28, present: generatedPresent28}, {key: "defenseclaw.user.email", value: generatedValue29, present: generatedPresent29}, {key: "defenseclaw.inventory.connector.source", value: generatedValue30, present: generatedPresent30}, {key: "defenseclaw.inventory.connector.tool_inspection_mode", value: generatedValue31, present: generatedPresent31}, {key: "defenseclaw.inventory.connector.subprocess_policy", value: generatedValue32, present: generatedPresent32}, {key: "defenseclaw.inventory.mcp.transport", value: generatedValue33, present: generatedPresent33}, {key: "defenseclaw.inventory.mcp.command_basename", value: generatedValue34, present: generatedPresent34}, {key: "defenseclaw.inventory.mcp.command_fingerprint", value: generatedValue35, present: generatedPresent35}, {key: "defenseclaw.inventory.mcp.arguments_fingerprint", value: generatedValue36, present: generatedPresent36}, {key: "defenseclaw.inventory.mcp.source_scope", value: generatedValue37, present: generatedPresent37}, {key: "defenseclaw.inventory.mcp.url_host", value: generatedValue38, present: generatedPresent38}, {key: "defenseclaw.inventory.mcp.server_url", value: generatedValue39, present: generatedPresent39}, {key: "defenseclaw.inventory.mcp.tool_parent_id", value: generatedValue40, present: generatedPresent40}, {key: "defenseclaw.inventory.mcp.runtime_server_name", value: generatedValue41, present: generatedPresent41}, {key: "defenseclaw.inventory.mcp.tool_source", value: generatedValue42, present: generatedPresent42}, {key: "defenseclaw.inventory.mcp.tool_observed_at", value: generatedValue43, present: generatedPresent43}, {key: "defenseclaw.inventory.mcp.auth_provider_type", value: generatedValue44, present: generatedPresent44}, {key: "defenseclaw.inventory.mcp.disabled", value: generatedValue45, present: generatedPresent45}, {key: "defenseclaw.agent.discovery.connector", value: generatedValue46, present: generatedPresent46}, {key: "defenseclaw.agent.discovery.installed", value: generatedValue47, present: generatedPresent47}, {key: "defenseclaw.agent.discovery.has_config", value: generatedValue48, present: generatedPresent48}, {key: "defenseclaw.agent.discovery.config_basename", value: generatedValue49, present: generatedPresent49}, {key: "defenseclaw.agent.discovery.config_path_hash", value: generatedValue50, present: generatedPresent50}, {key: "defenseclaw.agent.discovery.has_binary", value: generatedValue51, present: generatedPresent51}, {key: "defenseclaw.agent.discovery.binary_basename", value: generatedValue52, present: generatedPresent52}, {key: "defenseclaw.agent.discovery.binary_path_hash", value: generatedValue53, present: generatedPresent53}, {key: "defenseclaw.agent.discovery.version", value: generatedValue54, present: generatedPresent54}, {key: "defenseclaw.agent.discovery.probe_status", value: generatedValue55, present: generatedPresent55}, {key: "defenseclaw.agent.discovery.scanned_at", value: generatedValue56, present: generatedPresent56}, {key: "defenseclaw.inventory.skill.content_hash", value: generatedValue57, present: generatedPresent57}, {key: "defenseclaw.inventory.skill.content_status", value: generatedValue58, present: generatedPresent58}, {key: "defenseclaw.inventory.skill.state", value: generatedValue59, present: generatedPresent59}, {key: "defenseclaw.inventory.skill.first_seen", value: generatedValue60, present: generatedPresent60}, {key: "defenseclaw.inventory.skill.last_seen", value: generatedValue61, present: generatedPresent61}, {key: "defenseclaw.inventory.skill.scope", value: generatedValue62, present: generatedPresent62}, {key: "defenseclaw.inventory.skill.location", value: generatedValue63, present: generatedPresent63}, {key: "defenseclaw.inventory.skill.agents", value: generatedValue64, present: generatedPresent64}, {key: "defenseclaw.inventory.skill.publisher", value: generatedValue65, present: generatedPresent65}, {key: "defenseclaw.inventory.skill.publisher_source", value: generatedValue66, present: generatedPresent66}, {key: "defenseclaw.inventory.skill.plugin", value: generatedValue67, present: generatedPresent67}, {key: "defenseclaw.inventory.skill.plugin_version", value: generatedValue68, present: generatedPresent68}, {key: "defenseclaw.inventory.skill.plugin_enabled", value: generatedValue69, present: generatedPresent69}, {key: "defenseclaw.inventory.skill.manifest", value: generatedValue70, present: generatedPresent70}, {key: "defenseclaw.inventory.skill.manifest_hash", value: generatedValue71, present: generatedPresent71}, {key: "defenseclaw.inventory.skill.manifest_part", value: generatedValue72, present: generatedPresent72}, {key: "defenseclaw.inventory.skill.manifest_parts", value: generatedValue73, present: generatedPresent73}, {key: "defenseclaw.inventory.skill.version", value: generatedValue74, present: generatedPresent74}, {key: "defenseclaw.inventory.skill.manifest_size", value: generatedValue75, present: generatedPresent75}, {key: "defenseclaw.ai.model.provenance.publisher", value: generatedValue76, present: generatedPresent76}, {key: "defenseclaw.ai.model.provenance.country_code", value: generatedValue77, present: generatedPresent77}, {key: "defenseclaw.ai.model.provenance.root_model", value: generatedValue78, present: generatedPresent78}, {key: "defenseclaw.ai.model.provenance.base_models", value: generatedValue79, present: generatedPresent79}, {key: "defenseclaw.ai.model.provenance.quantized", value: generatedValue80, present: generatedPresent80}, {key: "defenseclaw.ai.model.provenance.quantization", value: generatedValue81, present: generatedPresent81}, {key: "defenseclaw.ai.model.provenance.distilled", value: generatedValue82, present: generatedPresent82}, {key: "defenseclaw.ai.model.provenance.derivation", value: generatedValue83, present: generatedPresent83}, {key: "defenseclaw.ai.model.provenance.source", value: generatedValue84, present: generatedPresent84}, {key: "defenseclaw.ai.model.provenance.confidence", value: generatedValue85, present: generatedPresent85}, {key: "defenseclaw.ai.model.id", value: generatedValue86, present: generatedPresent86}, {key: "defenseclaw.ai.model.key", value: generatedValue87, present: generatedPresent87}, {key: "defenseclaw.ai.model.provider", value: generatedValue88, present: generatedPresent88}, {key: "defenseclaw.ai.model.status", value: generatedValue89, present: generatedPresent89}, {key: "defenseclaw.ai.model.format", value: generatedValue90, present: generatedPresent90}, {key: "defenseclaw.ai.model.size_bytes", value: generatedValue91, present: generatedPresent91}, {key: "defenseclaw.ai.model.modality", value: generatedValue92, present: generatedPresent92}, {key: "defenseclaw.ai.model.owner_application", value: generatedValue93, present: generatedPresent93}, {key: "defenseclaw.ai.model.relevance", value: generatedValue94, present: generatedPresent94}, {key: "defenseclaw.sandbox.id", value: generatedValue95, present: generatedPresent95}, {key: "defenseclaw.sandbox.name", value: generatedValue96, present: generatedPresent96}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogAIComponentObservedDescriptor{}, resolveGeneratedLogMandatory(false), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 13, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogAIComponentRemoved(input LogAIComponentRemovedInput) (Record, error) {
-	generatedValue2, generatedPresent2 := input.DefenseClawAIDiscoveryDetector.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawAIDiscoverySignal.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawAIDiscoveryConfidence.Get()
-	generatedValue5, generatedPresent5 := input.DefenseClawAIDiscoveryScanID.Get()
-	generatedValue6, generatedPresent6 := input.DefenseClawAIDiscoverySignalID.Get()
-	generatedValue7, generatedPresent7 := input.DefenseClawAIDiscoverySource.Get()
-	generatedValue8, generatedPresent8 := input.DefenseClawAIComponentVendor.Get()
-	generatedValue9, generatedPresent9 := input.DefenseClawAIComponentProduct.Get()
-	generatedValue10, generatedPresent10 := input.DefenseClawAIComponentLocation.Get()
-	generatedValue11, generatedPresent11 := input.DefenseClawAIComponentIdentityScore.Get()
-	generatedValue12, generatedPresent12 := input.DefenseClawAIComponentIdentityBand.Get()
-	generatedValue13, generatedPresent13 := input.DefenseClawAIComponentPresenceScore.Get()
-	generatedValue14, generatedPresent14 := input.DefenseClawAIComponentPresenceBand.Get()
-	generatedValue15, generatedPresent15 := input.DefenseClawAIComponentInstallCount.Get()
-	generatedValue16, generatedPresent16 := input.DefenseClawAIComponentWorkspaceCount.Get()
-	generatedValue17, generatedPresent17 := input.DefenseClawAIComponentDetectorCount.Get()
-	generatedValue18, generatedPresent18 := input.DefenseClawAIComponentPolicyVersion.Get()
-	generatedValue19, generatedPresent19 := input.DefenseClawAIModelProvenancePublisher.Get()
-	generatedValue20, generatedPresent20 := input.DefenseClawAIModelProvenanceCountryCode.Get()
-	generatedValue21, generatedPresent21 := input.DefenseClawAIModelProvenanceRootModel.Get()
-	generatedValue22, generatedPresent22 := input.DefenseClawAIModelProvenanceBaseModels.Get()
-	if generatedPresent22 {
-		generatedValue22 = append([]string(nil), generatedValue22...)
-	}
-	generatedValue23, generatedPresent23 := input.DefenseClawAIModelProvenanceQuantized.Get()
-	generatedValue24, generatedPresent24 := input.DefenseClawAIModelProvenanceQuantization.Get()
-	generatedValue25, generatedPresent25 := input.DefenseClawAIModelProvenanceDistilled.Get()
-	generatedValue26, generatedPresent26 := input.DefenseClawAIModelProvenanceDerivation.Get()
-	generatedValue27, generatedPresent27 := input.DefenseClawAIModelProvenanceSource.Get()
-	generatedValue28, generatedPresent28 := input.DefenseClawAIModelProvenanceConfidence.Get()
-	generatedValue29, generatedPresent29 := input.DefenseClawAIModelID.Get()
-	generatedValue30, generatedPresent30 := input.DefenseClawAIModelKey.Get()
-	generatedValue31, generatedPresent31 := input.DefenseClawAIModelProvider.Get()
-	generatedValue32, generatedPresent32 := input.DefenseClawAIModelStatus.Get()
-	generatedValue33, generatedPresent33 := input.DefenseClawAIModelFormat.Get()
-	generatedValue34, generatedPresent34 := input.DefenseClawAIModelSizeBytes.Get()
-	generatedValue35, generatedPresent35 := input.DefenseClawAIModelModality.Get()
-	generatedValue36, generatedPresent36 := input.DefenseClawAIModelOwnerApplication.Get()
-	generatedValue37, generatedPresent37 := input.DefenseClawAIModelRelevance.Get()
-	generatedValue38, generatedPresent38 := input.UserID.Get()
-	generatedValue39, generatedPresent39 := input.DefenseClawUserIDKind.Get()
-	generatedValue40, generatedPresent40 := input.DefenseClawUserName.Get()
-	generatedValue41, generatedPresent41 := input.DefenseClawUserPrincipal.Get()
-	generatedValue42, generatedPresent42 := input.DefenseClawUserDomain.Get()
-	generatedValue43, generatedPresent43 := input.DefenseClawUserDirectory.Get()
-	generatedValue44, generatedPresent44 := input.DefenseClawUserPrincipalAssurance.Get()
-	generatedValue45, generatedPresent45 := input.DefenseClawAgentIdentityID.Get()
-	generatedValue46, generatedPresent46 := input.DefenseClawSandboxID.Get()
-	generatedValue47, generatedPresent47 := input.DefenseClawSandboxName.Get()
-	privateInput := familyLogBuildInput{
-		envelope:   input.Envelope,
-		severity:   input.Severity,
-		logLevel:   input.LogLevel,
-		outcome:    Absent[Outcome](),
-		values:     familyFieldValues{{key: "defenseclaw.ai.component.id", value: input.DefenseClawAIComponentID, present: true}, {key: "defenseclaw.ai.component.type", value: input.DefenseClawAIComponentType, present: true}, {key: "defenseclaw.ai.discovery.detector", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.ai.discovery.signal", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.ai.discovery.confidence", value: generatedValue4, present: generatedPresent4}, {key: "defenseclaw.ai.discovery.scan_id", value: generatedValue5, present: generatedPresent5}, {key: "defenseclaw.ai.discovery.signal_id", value: generatedValue6, present: generatedPresent6}, {key: "defenseclaw.ai.discovery.source", value: generatedValue7, present: generatedPresent7}, {key: "defenseclaw.ai.component.vendor", value: generatedValue8, present: generatedPresent8}, {key: "defenseclaw.ai.component.product", value: generatedValue9, present: generatedPresent9}, {key: "defenseclaw.ai.component.location", value: generatedValue10, present: generatedPresent10}, {key: "defenseclaw.ai.component.identity_score", value: generatedValue11, present: generatedPresent11}, {key: "defenseclaw.ai.component.identity_band", value: generatedValue12, present: generatedPresent12}, {key: "defenseclaw.ai.component.presence_score", value: generatedValue13, present: generatedPresent13}, {key: "defenseclaw.ai.component.presence_band", value: generatedValue14, present: generatedPresent14}, {key: "defenseclaw.ai.component.install_count", value: generatedValue15, present: generatedPresent15}, {key: "defenseclaw.ai.component.workspace_count", value: generatedValue16, present: generatedPresent16}, {key: "defenseclaw.ai.component.detector_count", value: generatedValue17, present: generatedPresent17}, {key: "defenseclaw.ai.component.policy_version", value: generatedValue18, present: generatedPresent18}, {key: "defenseclaw.ai.model.provenance.publisher", value: generatedValue19, present: generatedPresent19}, {key: "defenseclaw.ai.model.provenance.country_code", value: generatedValue20, present: generatedPresent20}, {key: "defenseclaw.ai.model.provenance.root_model", value: generatedValue21, present: generatedPresent21}, {key: "defenseclaw.ai.model.provenance.base_models", value: generatedValue22, present: generatedPresent22}, {key: "defenseclaw.ai.model.provenance.quantized", value: generatedValue23, present: generatedPresent23}, {key: "defenseclaw.ai.model.provenance.quantization", value: generatedValue24, present: generatedPresent24}, {key: "defenseclaw.ai.model.provenance.distilled", value: generatedValue25, present: generatedPresent25}, {key: "defenseclaw.ai.model.provenance.derivation", value: generatedValue26, present: generatedPresent26}, {key: "defenseclaw.ai.model.provenance.source", value: generatedValue27, present: generatedPresent27}, {key: "defenseclaw.ai.model.provenance.confidence", value: generatedValue28, present: generatedPresent28}, {key: "defenseclaw.ai.model.id", value: generatedValue29, present: generatedPresent29}, {key: "defenseclaw.ai.model.key", value: generatedValue30, present: generatedPresent30}, {key: "defenseclaw.ai.model.provider", value: generatedValue31, present: generatedPresent31}, {key: "defenseclaw.ai.model.status", value: generatedValue32, present: generatedPresent32}, {key: "defenseclaw.ai.model.format", value: generatedValue33, present: generatedPresent33}, {key: "defenseclaw.ai.model.size_bytes", value: generatedValue34, present: generatedPresent34}, {key: "defenseclaw.ai.model.modality", value: generatedValue35, present: generatedPresent35}, {key: "defenseclaw.ai.model.owner_application", value: generatedValue36, present: generatedPresent36}, {key: "defenseclaw.ai.model.relevance", value: generatedValue37, present: generatedPresent37}, {key: "user.id", value: generatedValue38, present: generatedPresent38}, {key: "defenseclaw.user.id_kind", value: generatedValue39, present: generatedPresent39}, {key: "defenseclaw.user.name", value: generatedValue40, present: generatedPresent40}, {key: "defenseclaw.user.principal", value: generatedValue41, present: generatedPresent41}, {key: "defenseclaw.user.domain", value: generatedValue42, present: generatedPresent42}, {key: "defenseclaw.user.directory", value: generatedValue43, present: generatedPresent43}, {key: "defenseclaw.user.principal.assurance", value: generatedValue44, present: generatedPresent44}, {key: "defenseclaw.agent.identity.id", value: generatedValue45, present: generatedPresent45}, {key: "defenseclaw.sandbox.id", value: generatedValue46, present: generatedPresent46}, {key: "defenseclaw.sandbox.name", value: generatedValue47, present: generatedPresent47}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogAIComponentRemovedDescriptor{}, resolveGeneratedLogMandatory(false), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 14, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogAlertAcknowledgementRequested(input LogAlertAcknowledgementRequestedInput) (Record, error) {
-	generatedValue1, generatedPresent1 := input.DefenseClawAdminPrincipalRef.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawAdminAuthnMethod.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawAdminChangeSetHash.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawAdminActorRef.Get()
-	generatedValue5, generatedPresent5 := input.DefenseClawAdminOrigin.Get()
-	generatedValue6, generatedPresent6 := input.DefenseClawAdminTargetRef.Get()
-	generatedValue7, generatedPresent7 := input.DefenseClawAdminTargetTypeDetail.Get()
-	generatedValue8, generatedPresent8 := input.DefenseClawAdminBeforeSummary.Get()
-	generatedValue9, generatedPresent9 := input.DefenseClawAdminAfterSummary.Get()
-	generatedValue10, generatedPresent10 := input.DefenseClawAdminBeforeState.Get()
-	generatedValue11, generatedPresent11 := input.DefenseClawAdminAfterState.Get()
-	generatedValue12, generatedPresent12 := input.DefenseClawAdminDiff.Get()
-	generatedValue13, generatedPresent13 := input.DefenseClawAdminReason.Get()
-	generatedValue14, generatedPresent14 := input.DefenseClawAdminReasonDetail.Get()
-	generatedValue15, generatedPresent15 := input.DefenseClawAdminRevision.Get()
-	generatedValue16, generatedPresent16 := input.DefenseClawAdminCurrentRevision.Get()
-	generatedValue17, generatedPresent17 := input.DefenseClawAdminChangeCount.Get()
-	privateInput := familyLogBuildInput{
-		envelope: input.Envelope,
-		severity: input.Severity,
-		logLevel: input.LogLevel,
-		outcome:  Present(input.Outcome),
-		values:   familyFieldValues{{key: "defenseclaw.admin.operation", value: input.DefenseClawAdminOperation, present: true}, {key: "defenseclaw.admin.principal_ref", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.admin.authn_method", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.admin.change_set_hash", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.admin.actor_ref", value: generatedValue4, present: generatedPresent4}, {key: "defenseclaw.admin.origin", value: generatedValue5, present: generatedPresent5}, {key: "defenseclaw.admin.target_ref", value: generatedValue6, present: generatedPresent6}, {key: "defenseclaw.admin.target_type_detail", value: generatedValue7, present: generatedPresent7}, {key: "defenseclaw.admin.before_summary", value: generatedValue8, present: generatedPresent8}, {key: "defenseclaw.admin.after_summary", value: generatedValue9, present: generatedPresent9}, {key: "defenseclaw.admin.before_state", value: generatedValue10, present: generatedPresent10}, {key: "defenseclaw.admin.after_state", value: generatedValue11, present: generatedPresent11}, {key: "defenseclaw.admin.diff", value: generatedValue12, present: generatedPresent12}, {key: "defenseclaw.admin.reason", value: generatedValue13, present: generatedPresent13}, {key: "defenseclaw.admin.reason_detail", value: generatedValue14, present: generatedPresent14}, {key: "defenseclaw.admin.revision", value: generatedValue15, present: generatedPresent15}, {key: "defenseclaw.admin.current_revision", value: generatedValue16, present: generatedPresent16}, {key: "defenseclaw.admin.change_count", value: generatedValue17, present: generatedPresent17}},
-		conditions: familyConditionFacts{
-			{
-				id: "admin-principal-known-v1",
-				state: func() familyConditionState {
-					if input.ConditionAdminPrincipalKnown {
-						return familyConditionTrue
-					}
-					return familyConditionFalse
-				}(),
-			},
-		},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogAlertAcknowledgementRequestedDescriptor{}, resolveGeneratedLogMandatory(input.MandatoryAlertMutation), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 15, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogAlertDismissalRequested(input LogAlertDismissalRequestedInput) (Record, error) {
-	generatedValue1, generatedPresent1 := input.DefenseClawAdminPrincipalRef.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawAdminAuthnMethod.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawAdminChangeSetHash.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawAdminActorRef.Get()
-	generatedValue5, generatedPresent5 := input.DefenseClawAdminOrigin.Get()
-	generatedValue6, generatedPresent6 := input.DefenseClawAdminTargetRef.Get()
-	generatedValue7, generatedPresent7 := input.DefenseClawAdminTargetTypeDetail.Get()
-	generatedValue8, generatedPresent8 := input.DefenseClawAdminBeforeSummary.Get()
-	generatedValue9, generatedPresent9 := input.DefenseClawAdminAfterSummary.Get()
-	generatedValue10, generatedPresent10 := input.DefenseClawAdminBeforeState.Get()
-	generatedValue11, generatedPresent11 := input.DefenseClawAdminAfterState.Get()
-	generatedValue12, generatedPresent12 := input.DefenseClawAdminDiff.Get()
-	generatedValue13, generatedPresent13 := input.DefenseClawAdminReason.Get()
-	generatedValue14, generatedPresent14 := input.DefenseClawAdminReasonDetail.Get()
-	generatedValue15, generatedPresent15 := input.DefenseClawAdminRevision.Get()
-	generatedValue16, generatedPresent16 := input.DefenseClawAdminCurrentRevision.Get()
-	generatedValue17, generatedPresent17 := input.DefenseClawAdminChangeCount.Get()
-	privateInput := familyLogBuildInput{
-		envelope: input.Envelope,
-		severity: input.Severity,
-		logLevel: input.LogLevel,
-		outcome:  Present(input.Outcome),
-		values:   familyFieldValues{{key: "defenseclaw.admin.operation", value: input.DefenseClawAdminOperation, present: true}, {key: "defenseclaw.admin.principal_ref", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.admin.authn_method", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.admin.change_set_hash", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.admin.actor_ref", value: generatedValue4, present: generatedPresent4}, {key: "defenseclaw.admin.origin", value: generatedValue5, present: generatedPresent5}, {key: "defenseclaw.admin.target_ref", value: generatedValue6, present: generatedPresent6}, {key: "defenseclaw.admin.target_type_detail", value: generatedValue7, present: generatedPresent7}, {key: "defenseclaw.admin.before_summary", value: generatedValue8, present: generatedPresent8}, {key: "defenseclaw.admin.after_summary", value: generatedValue9, present: generatedPresent9}, {key: "defenseclaw.admin.before_state", value: generatedValue10, present: generatedPresent10}, {key: "defenseclaw.admin.after_state", value: generatedValue11, present: generatedPresent11}, {key: "defenseclaw.admin.diff", value: generatedValue12, present: generatedPresent12}, {key: "defenseclaw.admin.reason", value: generatedValue13, present: generatedPresent13}, {key: "defenseclaw.admin.reason_detail", value: generatedValue14, present: generatedPresent14}, {key: "defenseclaw.admin.revision", value: generatedValue15, present: generatedPresent15}, {key: "defenseclaw.admin.current_revision", value: generatedValue16, present: generatedPresent16}, {key: "defenseclaw.admin.change_count", value: generatedValue17, present: generatedPresent17}},
-		conditions: familyConditionFacts{
-			{
-				id: "admin-principal-known-v1",
-				state: func() familyConditionState {
-					if input.ConditionAdminPrincipalKnown {
-						return familyConditionTrue
-					}
-					return familyConditionFalse
-				}(),
-			},
-		},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogAlertDismissalRequestedDescriptor{}, resolveGeneratedLogMandatory(input.MandatoryAlertMutation), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 16, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogAssetActivated(input LogAssetActivatedInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawEvaluationID.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawFindingID.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawScanID.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawPolicyID.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawPolicyVersion.Get()
-	generatedValue5, generatedPresent5 := input.DefenseClawEnforcementID.Get()
-	generatedValue6, generatedPresent6 := input.DefenseClawApprovalID.Get()
-	generatedValue7, generatedPresent7 := input.DefenseClawPolicyEffectiveDigest.Get()
-	generatedValue8, generatedPresent8 := input.DefenseClawPolicyGeneration.Get()
-	generatedValue10, generatedPresent10 := input.DefenseClawAssetType.Get()
-	generatedValue12, generatedPresent12 := input.DefenseClawAssetPreviousState.Get()
-	generatedValue13, generatedPresent13 := input.DefenseClawAssetResultingState.Get()
-	generatedValue14, generatedPresent14 := input.DefenseClawAssetTargetRef.Get()
-	generatedValue15, generatedPresent15 := input.DefenseClawAssetTargetPath.Get()
-	generatedValue16, generatedPresent16 := input.DefenseClawAssetTransitionReason.Get()
-	generatedValue17, generatedPresent17 := input.DefenseClawAssetTransitionCode.Get()
-	generatedValue18, generatedPresent18 := input.DefenseClawAssetTransitionInitiator.Get()
-	generatedValue19, generatedPresent19 := input.DefenseClawAssetInstallAction.Get()
-	generatedValue20, generatedPresent20 := input.DefenseClawAssetFileAction.Get()
-	generatedValue21, generatedPresent21 := input.DefenseClawAssetRuntimeAction.Get()
-	privateInput := familyLogBuildInput{
-		envelope:   input.Envelope,
-		severity:   input.Severity,
-		logLevel:   input.LogLevel,
-		outcome:    Present(input.Outcome),
-		values:     familyFieldValues{{key: "defenseclaw.evaluation.id", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.finding.id", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.scan.id", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.policy.id", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.policy.version", value: generatedValue4, present: generatedPresent4}, {key: "defenseclaw.enforcement.id", value: generatedValue5, present: generatedPresent5}, {key: "defenseclaw.approval.id", value: generatedValue6, present: generatedPresent6}, {key: "defenseclaw.policy.effective_digest", value: generatedValue7, present: generatedPresent7}, {key: "defenseclaw.policy.generation", value: generatedValue8, present: generatedPresent8}, {key: "defenseclaw.asset.id", value: input.DefenseClawAssetID, present: true}, {key: "defenseclaw.asset.type", value: generatedValue10, present: generatedPresent10}, {key: "defenseclaw.asset.transition", value: input.DefenseClawAssetTransition, present: true}, {key: "defenseclaw.asset.previous_state", value: generatedValue12, present: generatedPresent12}, {key: "defenseclaw.asset.resulting_state", value: generatedValue13, present: generatedPresent13}, {key: "defenseclaw.asset.target_ref", value: generatedValue14, present: generatedPresent14}, {key: "defenseclaw.asset.target_path", value: generatedValue15, present: generatedPresent15}, {key: "defenseclaw.asset.transition_reason", value: generatedValue16, present: generatedPresent16}, {key: "defenseclaw.asset.transition_code", value: generatedValue17, present: generatedPresent17}, {key: "defenseclaw.asset.transition_initiator", value: generatedValue18, present: generatedPresent18}, {key: "defenseclaw.asset.install_action", value: generatedValue19, present: generatedPresent19}, {key: "defenseclaw.asset.file_action", value: generatedValue20, present: generatedPresent20}, {key: "defenseclaw.asset.runtime_action", value: generatedValue21, present: generatedPresent21}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogAssetActivatedDescriptor{}, resolveGeneratedLogMandatory(input.MandatoryEnforcementStateChange), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 17, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogAssetAdmitted(input LogAssetAdmittedInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawEvaluationID.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawFindingID.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawScanID.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawPolicyID.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawPolicyVersion.Get()
-	generatedValue5, generatedPresent5 := input.DefenseClawEnforcementID.Get()
-	generatedValue6, generatedPresent6 := input.DefenseClawApprovalID.Get()
-	generatedValue7, generatedPresent7 := input.DefenseClawPolicyEffectiveDigest.Get()
-	generatedValue8, generatedPresent8 := input.DefenseClawPolicyGeneration.Get()
-	generatedValue10, generatedPresent10 := input.DefenseClawAssetType.Get()
-	generatedValue12, generatedPresent12 := input.DefenseClawAssetPreviousState.Get()
-	generatedValue13, generatedPresent13 := input.DefenseClawAssetResultingState.Get()
-	generatedValue14, generatedPresent14 := input.DefenseClawAssetTargetRef.Get()
-	generatedValue15, generatedPresent15 := input.DefenseClawAssetTargetPath.Get()
-	generatedValue16, generatedPresent16 := input.DefenseClawAssetTransitionReason.Get()
-	generatedValue17, generatedPresent17 := input.DefenseClawAssetTransitionCode.Get()
-	generatedValue18, generatedPresent18 := input.DefenseClawAssetTransitionInitiator.Get()
-	generatedValue19, generatedPresent19 := input.DefenseClawAssetInstallAction.Get()
-	generatedValue20, generatedPresent20 := input.DefenseClawAssetFileAction.Get()
-	generatedValue21, generatedPresent21 := input.DefenseClawAssetRuntimeAction.Get()
-	privateInput := familyLogBuildInput{
-		envelope:   input.Envelope,
-		severity:   input.Severity,
-		logLevel:   input.LogLevel,
-		outcome:    Present(input.Outcome),
-		values:     familyFieldValues{{key: "defenseclaw.evaluation.id", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.finding.id", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.scan.id", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.policy.id", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.policy.version", value: generatedValue4, present: generatedPresent4}, {key: "defenseclaw.enforcement.id", value: generatedValue5, present: generatedPresent5}, {key: "defenseclaw.approval.id", value: generatedValue6, present: generatedPresent6}, {key: "defenseclaw.policy.effective_digest", value: generatedValue7, present: generatedPresent7}, {key: "defenseclaw.policy.generation", value: generatedValue8, present: generatedPresent8}, {key: "defenseclaw.asset.id", value: input.DefenseClawAssetID, present: true}, {key: "defenseclaw.asset.type", value: generatedValue10, present: generatedPresent10}, {key: "defenseclaw.asset.transition", value: input.DefenseClawAssetTransition, present: true}, {key: "defenseclaw.asset.previous_state", value: generatedValue12, present: generatedPresent12}, {key: "defenseclaw.asset.resulting_state", value: generatedValue13, present: generatedPresent13}, {key: "defenseclaw.asset.target_ref", value: generatedValue14, present: generatedPresent14}, {key: "defenseclaw.asset.target_path", value: generatedValue15, present: generatedPresent15}, {key: "defenseclaw.asset.transition_reason", value: generatedValue16, present: generatedPresent16}, {key: "defenseclaw.asset.transition_code", value: generatedValue17, present: generatedPresent17}, {key: "defenseclaw.asset.transition_initiator", value: generatedValue18, present: generatedPresent18}, {key: "defenseclaw.asset.install_action", value: generatedValue19, present: generatedPresent19}, {key: "defenseclaw.asset.file_action", value: generatedValue20, present: generatedPresent20}, {key: "defenseclaw.asset.runtime_action", value: generatedValue21, present: generatedPresent21}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogAssetAdmittedDescriptor{}, resolveGeneratedLogMandatory(input.MandatoryEnforcementStateChange), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 18, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogAssetDisabled(input LogAssetDisabledInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawEvaluationID.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawFindingID.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawScanID.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawPolicyID.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawPolicyVersion.Get()
-	generatedValue5, generatedPresent5 := input.DefenseClawEnforcementID.Get()
-	generatedValue6, generatedPresent6 := input.DefenseClawApprovalID.Get()
-	generatedValue7, generatedPresent7 := input.DefenseClawPolicyEffectiveDigest.Get()
-	generatedValue8, generatedPresent8 := input.DefenseClawPolicyGeneration.Get()
-	generatedValue10, generatedPresent10 := input.DefenseClawAssetType.Get()
-	generatedValue12, generatedPresent12 := input.DefenseClawAssetPreviousState.Get()
-	generatedValue13, generatedPresent13 := input.DefenseClawAssetResultingState.Get()
-	generatedValue14, generatedPresent14 := input.DefenseClawAssetTargetRef.Get()
-	generatedValue15, generatedPresent15 := input.DefenseClawAssetTargetPath.Get()
-	generatedValue16, generatedPresent16 := input.DefenseClawAssetTransitionReason.Get()
-	generatedValue17, generatedPresent17 := input.DefenseClawAssetTransitionCode.Get()
-	generatedValue18, generatedPresent18 := input.DefenseClawAssetTransitionInitiator.Get()
-	generatedValue19, generatedPresent19 := input.DefenseClawAssetInstallAction.Get()
-	generatedValue20, generatedPresent20 := input.DefenseClawAssetFileAction.Get()
-	generatedValue21, generatedPresent21 := input.DefenseClawAssetRuntimeAction.Get()
-	privateInput := familyLogBuildInput{
-		envelope:   input.Envelope,
-		severity:   input.Severity,
-		logLevel:   input.LogLevel,
-		outcome:    Present(input.Outcome),
-		values:     familyFieldValues{{key: "defenseclaw.evaluation.id", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.finding.id", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.scan.id", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.policy.id", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.policy.version", value: generatedValue4, present: generatedPresent4}, {key: "defenseclaw.enforcement.id", value: generatedValue5, present: generatedPresent5}, {key: "defenseclaw.approval.id", value: generatedValue6, present: generatedPresent6}, {key: "defenseclaw.policy.effective_digest", value: generatedValue7, present: generatedPresent7}, {key: "defenseclaw.policy.generation", value: generatedValue8, present: generatedPresent8}, {key: "defenseclaw.asset.id", value: input.DefenseClawAssetID, present: true}, {key: "defenseclaw.asset.type", value: generatedValue10, present: generatedPresent10}, {key: "defenseclaw.asset.transition", value: input.DefenseClawAssetTransition, present: true}, {key: "defenseclaw.asset.previous_state", value: generatedValue12, present: generatedPresent12}, {key: "defenseclaw.asset.resulting_state", value: generatedValue13, present: generatedPresent13}, {key: "defenseclaw.asset.target_ref", value: generatedValue14, present: generatedPresent14}, {key: "defenseclaw.asset.target_path", value: generatedValue15, present: generatedPresent15}, {key: "defenseclaw.asset.transition_reason", value: generatedValue16, present: generatedPresent16}, {key: "defenseclaw.asset.transition_code", value: generatedValue17, present: generatedPresent17}, {key: "defenseclaw.asset.transition_initiator", value: generatedValue18, present: generatedPresent18}, {key: "defenseclaw.asset.install_action", value: generatedValue19, present: generatedPresent19}, {key: "defenseclaw.asset.file_action", value: generatedValue20, present: generatedPresent20}, {key: "defenseclaw.asset.runtime_action", value: generatedValue21, present: generatedPresent21}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogAssetDisabledDescriptor{}, resolveGeneratedLogMandatory(input.MandatoryEnforcementStateChange), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 19, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogAssetDiscovered(input LogAssetDiscoveredInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawEvaluationID.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawFindingID.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawScanID.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawPolicyID.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawPolicyVersion.Get()
-	generatedValue5, generatedPresent5 := input.DefenseClawEnforcementID.Get()
-	generatedValue6, generatedPresent6 := input.DefenseClawApprovalID.Get()
-	generatedValue7, generatedPresent7 := input.DefenseClawPolicyEffectiveDigest.Get()
-	generatedValue8, generatedPresent8 := input.DefenseClawPolicyGeneration.Get()
-	generatedValue10, generatedPresent10 := input.DefenseClawAssetType.Get()
-	generatedValue12, generatedPresent12 := input.DefenseClawAssetPreviousState.Get()
-	generatedValue13, generatedPresent13 := input.DefenseClawAssetResultingState.Get()
-	generatedValue14, generatedPresent14 := input.DefenseClawAssetTargetRef.Get()
-	generatedValue15, generatedPresent15 := input.DefenseClawAssetTargetPath.Get()
-	generatedValue16, generatedPresent16 := input.DefenseClawAssetTransitionReason.Get()
-	generatedValue17, generatedPresent17 := input.DefenseClawAssetTransitionCode.Get()
-	generatedValue18, generatedPresent18 := input.DefenseClawAssetTransitionInitiator.Get()
-	generatedValue19, generatedPresent19 := input.DefenseClawAssetInstallAction.Get()
-	generatedValue20, generatedPresent20 := input.DefenseClawAssetFileAction.Get()
-	generatedValue21, generatedPresent21 := input.DefenseClawAssetRuntimeAction.Get()
-	privateInput := familyLogBuildInput{
-		envelope:   input.Envelope,
-		severity:   input.Severity,
-		logLevel:   input.LogLevel,
-		outcome:    Absent[Outcome](),
-		values:     familyFieldValues{{key: "defenseclaw.evaluation.id", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.finding.id", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.scan.id", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.policy.id", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.policy.version", value: generatedValue4, present: generatedPresent4}, {key: "defenseclaw.enforcement.id", value: generatedValue5, present: generatedPresent5}, {key: "defenseclaw.approval.id", value: generatedValue6, present: generatedPresent6}, {key: "defenseclaw.policy.effective_digest", value: generatedValue7, present: generatedPresent7}, {key: "defenseclaw.policy.generation", value: generatedValue8, present: generatedPresent8}, {key: "defenseclaw.asset.id", value: input.DefenseClawAssetID, present: true}, {key: "defenseclaw.asset.type", value: generatedValue10, present: generatedPresent10}, {key: "defenseclaw.asset.transition", value: input.DefenseClawAssetTransition, present: true}, {key: "defenseclaw.asset.previous_state", value: generatedValue12, present: generatedPresent12}, {key: "defenseclaw.asset.resulting_state", value: generatedValue13, present: generatedPresent13}, {key: "defenseclaw.asset.target_ref", value: generatedValue14, present: generatedPresent14}, {key: "defenseclaw.asset.target_path", value: generatedValue15, present: generatedPresent15}, {key: "defenseclaw.asset.transition_reason", value: generatedValue16, present: generatedPresent16}, {key: "defenseclaw.asset.transition_code", value: generatedValue17, present: generatedPresent17}, {key: "defenseclaw.asset.transition_initiator", value: generatedValue18, present: generatedPresent18}, {key: "defenseclaw.asset.install_action", value: generatedValue19, present: generatedPresent19}, {key: "defenseclaw.asset.file_action", value: generatedValue20, present: generatedPresent20}, {key: "defenseclaw.asset.runtime_action", value: generatedValue21, present: generatedPresent21}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogAssetDiscoveredDescriptor{}, resolveGeneratedLogMandatory(input.MandatoryEnforcementStateChange), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 20, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogAssetQuarantined(input LogAssetQuarantinedInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawEvaluationID.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawFindingID.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawScanID.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawPolicyID.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawPolicyVersion.Get()
-	generatedValue5, generatedPresent5 := input.DefenseClawEnforcementID.Get()
-	generatedValue6, generatedPresent6 := input.DefenseClawApprovalID.Get()
-	generatedValue7, generatedPresent7 := input.DefenseClawPolicyEffectiveDigest.Get()
-	generatedValue8, generatedPresent8 := input.DefenseClawPolicyGeneration.Get()
-	generatedValue10, generatedPresent10 := input.DefenseClawAssetType.Get()
-	generatedValue12, generatedPresent12 := input.DefenseClawAssetPreviousState.Get()
-	generatedValue13, generatedPresent13 := input.DefenseClawAssetResultingState.Get()
-	generatedValue14, generatedPresent14 := input.DefenseClawAssetTargetRef.Get()
-	generatedValue15, generatedPresent15 := input.DefenseClawAssetTargetPath.Get()
-	generatedValue16, generatedPresent16 := input.DefenseClawAssetTransitionReason.Get()
-	generatedValue17, generatedPresent17 := input.DefenseClawAssetTransitionCode.Get()
-	generatedValue18, generatedPresent18 := input.DefenseClawAssetTransitionInitiator.Get()
-	generatedValue19, generatedPresent19 := input.DefenseClawAssetInstallAction.Get()
-	generatedValue20, generatedPresent20 := input.DefenseClawAssetFileAction.Get()
-	generatedValue21, generatedPresent21 := input.DefenseClawAssetRuntimeAction.Get()
-	privateInput := familyLogBuildInput{
-		envelope:   input.Envelope,
-		severity:   input.Severity,
-		logLevel:   input.LogLevel,
-		outcome:    Present(input.Outcome),
-		values:     familyFieldValues{{key: "defenseclaw.evaluation.id", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.finding.id", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.scan.id", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.policy.id", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.policy.version", value: generatedValue4, present: generatedPresent4}, {key: "defenseclaw.enforcement.id", value: generatedValue5, present: generatedPresent5}, {key: "defenseclaw.approval.id", value: generatedValue6, present: generatedPresent6}, {key: "defenseclaw.policy.effective_digest", value: generatedValue7, present: generatedPresent7}, {key: "defenseclaw.policy.generation", value: generatedValue8, present: generatedPresent8}, {key: "defenseclaw.asset.id", value: input.DefenseClawAssetID, present: true}, {key: "defenseclaw.asset.type", value: generatedValue10, present: generatedPresent10}, {key: "defenseclaw.asset.transition", value: input.DefenseClawAssetTransition, present: true}, {key: "defenseclaw.asset.previous_state", value: generatedValue12, present: generatedPresent12}, {key: "defenseclaw.asset.resulting_state", value: generatedValue13, present: generatedPresent13}, {key: "defenseclaw.asset.target_ref", value: generatedValue14, present: generatedPresent14}, {key: "defenseclaw.asset.target_path", value: generatedValue15, present: generatedPresent15}, {key: "defenseclaw.asset.transition_reason", value: generatedValue16, present: generatedPresent16}, {key: "defenseclaw.asset.transition_code", value: generatedValue17, present: generatedPresent17}, {key: "defenseclaw.asset.transition_initiator", value: generatedValue18, present: generatedPresent18}, {key: "defenseclaw.asset.install_action", value: generatedValue19, present: generatedPresent19}, {key: "defenseclaw.asset.file_action", value: generatedValue20, present: generatedPresent20}, {key: "defenseclaw.asset.runtime_action", value: generatedValue21, present: generatedPresent21}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogAssetQuarantinedDescriptor{}, resolveGeneratedLogMandatory(input.MandatoryEnforcementStateChange), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 21, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogAssetRegistered(input LogAssetRegisteredInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawEvaluationID.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawFindingID.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawScanID.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawPolicyID.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawPolicyVersion.Get()
-	generatedValue5, generatedPresent5 := input.DefenseClawEnforcementID.Get()
-	generatedValue6, generatedPresent6 := input.DefenseClawApprovalID.Get()
-	generatedValue7, generatedPresent7 := input.DefenseClawPolicyEffectiveDigest.Get()
-	generatedValue8, generatedPresent8 := input.DefenseClawPolicyGeneration.Get()
-	generatedValue10, generatedPresent10 := input.DefenseClawAssetType.Get()
-	generatedValue12, generatedPresent12 := input.DefenseClawAssetPreviousState.Get()
-	generatedValue13, generatedPresent13 := input.DefenseClawAssetResultingState.Get()
-	generatedValue14, generatedPresent14 := input.DefenseClawAssetTargetRef.Get()
-	generatedValue15, generatedPresent15 := input.DefenseClawAssetTargetPath.Get()
-	generatedValue16, generatedPresent16 := input.DefenseClawAssetTransitionReason.Get()
-	generatedValue17, generatedPresent17 := input.DefenseClawAssetTransitionCode.Get()
-	generatedValue18, generatedPresent18 := input.DefenseClawAssetTransitionInitiator.Get()
-	generatedValue19, generatedPresent19 := input.DefenseClawAssetInstallAction.Get()
-	generatedValue20, generatedPresent20 := input.DefenseClawAssetFileAction.Get()
-	generatedValue21, generatedPresent21 := input.DefenseClawAssetRuntimeAction.Get()
-	privateInput := familyLogBuildInput{
-		envelope:   input.Envelope,
-		severity:   input.Severity,
-		logLevel:   input.LogLevel,
-		outcome:    Present(input.Outcome),
-		values:     familyFieldValues{{key: "defenseclaw.evaluation.id", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.finding.id", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.scan.id", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.policy.id", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.policy.version", value: generatedValue4, present: generatedPresent4}, {key: "defenseclaw.enforcement.id", value: generatedValue5, present: generatedPresent5}, {key: "defenseclaw.approval.id", value: generatedValue6, present: generatedPresent6}, {key: "defenseclaw.policy.effective_digest", value: generatedValue7, present: generatedPresent7}, {key: "defenseclaw.policy.generation", value: generatedValue8, present: generatedPresent8}, {key: "defenseclaw.asset.id", value: input.DefenseClawAssetID, present: true}, {key: "defenseclaw.asset.type", value: generatedValue10, present: generatedPresent10}, {key: "defenseclaw.asset.transition", value: input.DefenseClawAssetTransition, present: true}, {key: "defenseclaw.asset.previous_state", value: generatedValue12, present: generatedPresent12}, {key: "defenseclaw.asset.resulting_state", value: generatedValue13, present: generatedPresent13}, {key: "defenseclaw.asset.target_ref", value: generatedValue14, present: generatedPresent14}, {key: "defenseclaw.asset.target_path", value: generatedValue15, present: generatedPresent15}, {key: "defenseclaw.asset.transition_reason", value: generatedValue16, present: generatedPresent16}, {key: "defenseclaw.asset.transition_code", value: generatedValue17, present: generatedPresent17}, {key: "defenseclaw.asset.transition_initiator", value: generatedValue18, present: generatedPresent18}, {key: "defenseclaw.asset.install_action", value: generatedValue19, present: generatedPresent19}, {key: "defenseclaw.asset.file_action", value: generatedValue20, present: generatedPresent20}, {key: "defenseclaw.asset.runtime_action", value: generatedValue21, present: generatedPresent21}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogAssetRegisteredDescriptor{}, resolveGeneratedLogMandatory(input.MandatoryEnforcementStateChange), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 22, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogAssetReleased(input LogAssetReleasedInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawEvaluationID.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawFindingID.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawScanID.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawPolicyID.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawPolicyVersion.Get()
-	generatedValue5, generatedPresent5 := input.DefenseClawEnforcementID.Get()
-	generatedValue6, generatedPresent6 := input.DefenseClawApprovalID.Get()
-	generatedValue7, generatedPresent7 := input.DefenseClawPolicyEffectiveDigest.Get()
-	generatedValue8, generatedPresent8 := input.DefenseClawPolicyGeneration.Get()
-	generatedValue10, generatedPresent10 := input.DefenseClawAssetType.Get()
-	generatedValue12, generatedPresent12 := input.DefenseClawAssetPreviousState.Get()
-	generatedValue13, generatedPresent13 := input.DefenseClawAssetResultingState.Get()
-	generatedValue14, generatedPresent14 := input.DefenseClawAssetTargetRef.Get()
-	generatedValue15, generatedPresent15 := input.DefenseClawAssetTargetPath.Get()
-	generatedValue16, generatedPresent16 := input.DefenseClawAssetTransitionReason.Get()
-	generatedValue17, generatedPresent17 := input.DefenseClawAssetTransitionCode.Get()
-	generatedValue18, generatedPresent18 := input.DefenseClawAssetTransitionInitiator.Get()
-	generatedValue19, generatedPresent19 := input.DefenseClawAssetInstallAction.Get()
-	generatedValue20, generatedPresent20 := input.DefenseClawAssetFileAction.Get()
-	generatedValue21, generatedPresent21 := input.DefenseClawAssetRuntimeAction.Get()
-	privateInput := familyLogBuildInput{
-		envelope:   input.Envelope,
-		severity:   input.Severity,
-		logLevel:   input.LogLevel,
-		outcome:    Present(input.Outcome),
-		values:     familyFieldValues{{key: "defenseclaw.evaluation.id", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.finding.id", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.scan.id", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.policy.id", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.policy.version", value: generatedValue4, present: generatedPresent4}, {key: "defenseclaw.enforcement.id", value: generatedValue5, present: generatedPresent5}, {key: "defenseclaw.approval.id", value: generatedValue6, present: generatedPresent6}, {key: "defenseclaw.policy.effective_digest", value: generatedValue7, present: generatedPresent7}, {key: "defenseclaw.policy.generation", value: generatedValue8, present: generatedPresent8}, {key: "defenseclaw.asset.id", value: input.DefenseClawAssetID, present: true}, {key: "defenseclaw.asset.type", value: generatedValue10, present: generatedPresent10}, {key: "defenseclaw.asset.transition", value: input.DefenseClawAssetTransition, present: true}, {key: "defenseclaw.asset.previous_state", value: generatedValue12, present: generatedPresent12}, {key: "defenseclaw.asset.resulting_state", value: generatedValue13, present: generatedPresent13}, {key: "defenseclaw.asset.target_ref", value: generatedValue14, present: generatedPresent14}, {key: "defenseclaw.asset.target_path", value: generatedValue15, present: generatedPresent15}, {key: "defenseclaw.asset.transition_reason", value: generatedValue16, present: generatedPresent16}, {key: "defenseclaw.asset.transition_code", value: generatedValue17, present: generatedPresent17}, {key: "defenseclaw.asset.transition_initiator", value: generatedValue18, present: generatedPresent18}, {key: "defenseclaw.asset.install_action", value: generatedValue19, present: generatedPresent19}, {key: "defenseclaw.asset.file_action", value: generatedValue20, present: generatedPresent20}, {key: "defenseclaw.asset.runtime_action", value: generatedValue21, present: generatedPresent21}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogAssetReleasedDescriptor{}, resolveGeneratedLogMandatory(input.MandatoryEnforcementStateChange), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 23, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogAssetRemoved(input LogAssetRemovedInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawEvaluationID.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawFindingID.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawScanID.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawPolicyID.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawPolicyVersion.Get()
-	generatedValue5, generatedPresent5 := input.DefenseClawEnforcementID.Get()
-	generatedValue6, generatedPresent6 := input.DefenseClawApprovalID.Get()
-	generatedValue7, generatedPresent7 := input.DefenseClawPolicyEffectiveDigest.Get()
-	generatedValue8, generatedPresent8 := input.DefenseClawPolicyGeneration.Get()
-	generatedValue10, generatedPresent10 := input.DefenseClawAssetType.Get()
-	generatedValue12, generatedPresent12 := input.DefenseClawAssetPreviousState.Get()
-	generatedValue13, generatedPresent13 := input.DefenseClawAssetResultingState.Get()
-	generatedValue14, generatedPresent14 := input.DefenseClawAssetTargetRef.Get()
-	generatedValue15, generatedPresent15 := input.DefenseClawAssetTargetPath.Get()
-	generatedValue16, generatedPresent16 := input.DefenseClawAssetTransitionReason.Get()
-	generatedValue17, generatedPresent17 := input.DefenseClawAssetTransitionCode.Get()
-	generatedValue18, generatedPresent18 := input.DefenseClawAssetTransitionInitiator.Get()
-	generatedValue19, generatedPresent19 := input.DefenseClawAssetInstallAction.Get()
-	generatedValue20, generatedPresent20 := input.DefenseClawAssetFileAction.Get()
-	generatedValue21, generatedPresent21 := input.DefenseClawAssetRuntimeAction.Get()
-	privateInput := familyLogBuildInput{
-		envelope:   input.Envelope,
-		severity:   input.Severity,
-		logLevel:   input.LogLevel,
-		outcome:    Present(input.Outcome),
-		values:     familyFieldValues{{key: "defenseclaw.evaluation.id", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.finding.id", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.scan.id", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.policy.id", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.policy.version", value: generatedValue4, present: generatedPresent4}, {key: "defenseclaw.enforcement.id", value: generatedValue5, present: generatedPresent5}, {key: "defenseclaw.approval.id", value: generatedValue6, present: generatedPresent6}, {key: "defenseclaw.policy.effective_digest", value: generatedValue7, present: generatedPresent7}, {key: "defenseclaw.policy.generation", value: generatedValue8, present: generatedPresent8}, {key: "defenseclaw.asset.id", value: input.DefenseClawAssetID, present: true}, {key: "defenseclaw.asset.type", value: generatedValue10, present: generatedPresent10}, {key: "defenseclaw.asset.transition", value: input.DefenseClawAssetTransition, present: true}, {key: "defenseclaw.asset.previous_state", value: generatedValue12, present: generatedPresent12}, {key: "defenseclaw.asset.resulting_state", value: generatedValue13, present: generatedPresent13}, {key: "defenseclaw.asset.target_ref", value: generatedValue14, present: generatedPresent14}, {key: "defenseclaw.asset.target_path", value: generatedValue15, present: generatedPresent15}, {key: "defenseclaw.asset.transition_reason", value: generatedValue16, present: generatedPresent16}, {key: "defenseclaw.asset.transition_code", value: generatedValue17, present: generatedPresent17}, {key: "defenseclaw.asset.transition_initiator", value: generatedValue18, present: generatedPresent18}, {key: "defenseclaw.asset.install_action", value: generatedValue19, present: generatedPresent19}, {key: "defenseclaw.asset.file_action", value: generatedValue20, present: generatedPresent20}, {key: "defenseclaw.asset.runtime_action", value: generatedValue21, present: generatedPresent21}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogAssetRemovedDescriptor{}, resolveGeneratedLogMandatory(input.MandatoryEnforcementStateChange), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 24, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogAssetUpdated(input LogAssetUpdatedInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawEvaluationID.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawFindingID.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawScanID.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawPolicyID.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawPolicyVersion.Get()
-	generatedValue5, generatedPresent5 := input.DefenseClawEnforcementID.Get()
-	generatedValue6, generatedPresent6 := input.DefenseClawApprovalID.Get()
-	generatedValue7, generatedPresent7 := input.DefenseClawPolicyEffectiveDigest.Get()
-	generatedValue8, generatedPresent8 := input.DefenseClawPolicyGeneration.Get()
-	generatedValue10, generatedPresent10 := input.DefenseClawAssetType.Get()
-	generatedValue12, generatedPresent12 := input.DefenseClawAssetPreviousState.Get()
-	generatedValue13, generatedPresent13 := input.DefenseClawAssetResultingState.Get()
-	generatedValue14, generatedPresent14 := input.DefenseClawAssetTargetRef.Get()
-	generatedValue15, generatedPresent15 := input.DefenseClawAssetTargetPath.Get()
-	generatedValue16, generatedPresent16 := input.DefenseClawAssetTransitionReason.Get()
-	generatedValue17, generatedPresent17 := input.DefenseClawAssetTransitionCode.Get()
-	generatedValue18, generatedPresent18 := input.DefenseClawAssetTransitionInitiator.Get()
-	generatedValue19, generatedPresent19 := input.DefenseClawAssetInstallAction.Get()
-	generatedValue20, generatedPresent20 := input.DefenseClawAssetFileAction.Get()
-	generatedValue21, generatedPresent21 := input.DefenseClawAssetRuntimeAction.Get()
-	privateInput := familyLogBuildInput{
-		envelope:   input.Envelope,
-		severity:   input.Severity,
-		logLevel:   input.LogLevel,
-		outcome:    Present(input.Outcome),
-		values:     familyFieldValues{{key: "defenseclaw.evaluation.id", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.finding.id", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.scan.id", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.policy.id", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.policy.version", value: generatedValue4, present: generatedPresent4}, {key: "defenseclaw.enforcement.id", value: generatedValue5, present: generatedPresent5}, {key: "defenseclaw.approval.id", value: generatedValue6, present: generatedPresent6}, {key: "defenseclaw.policy.effective_digest", value: generatedValue7, present: generatedPresent7}, {key: "defenseclaw.policy.generation", value: generatedValue8, present: generatedPresent8}, {key: "defenseclaw.asset.id", value: input.DefenseClawAssetID, present: true}, {key: "defenseclaw.asset.type", value: generatedValue10, present: generatedPresent10}, {key: "defenseclaw.asset.transition", value: input.DefenseClawAssetTransition, present: true}, {key: "defenseclaw.asset.previous_state", value: generatedValue12, present: generatedPresent12}, {key: "defenseclaw.asset.resulting_state", value: generatedValue13, present: generatedPresent13}, {key: "defenseclaw.asset.target_ref", value: generatedValue14, present: generatedPresent14}, {key: "defenseclaw.asset.target_path", value: generatedValue15, present: generatedPresent15}, {key: "defenseclaw.asset.transition_reason", value: generatedValue16, present: generatedPresent16}, {key: "defenseclaw.asset.transition_code", value: generatedValue17, present: generatedPresent17}, {key: "defenseclaw.asset.transition_initiator", value: generatedValue18, present: generatedPresent18}, {key: "defenseclaw.asset.install_action", value: generatedValue19, present: generatedPresent19}, {key: "defenseclaw.asset.file_action", value: generatedValue20, present: generatedPresent20}, {key: "defenseclaw.asset.runtime_action", value: generatedValue21, present: generatedPresent21}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogAssetUpdatedDescriptor{}, resolveGeneratedLogMandatory(input.MandatoryEnforcementStateChange), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 25, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogAuthenticationFailed(input LogAuthenticationFailedInput) (Record, error) {
-	generatedValue1, generatedPresent1 := input.DefenseClawAdminPrincipalRef.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawAdminAuthnMethod.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawAdminChangeSetHash.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawAdminActorRef.Get()
-	generatedValue5, generatedPresent5 := input.DefenseClawAdminOrigin.Get()
-	generatedValue6, generatedPresent6 := input.DefenseClawAdminTargetRef.Get()
-	generatedValue7, generatedPresent7 := input.DefenseClawAdminTargetTypeDetail.Get()
-	generatedValue8, generatedPresent8 := input.DefenseClawAdminBeforeSummary.Get()
-	generatedValue9, generatedPresent9 := input.DefenseClawAdminAfterSummary.Get()
-	generatedValue10, generatedPresent10 := input.DefenseClawAdminBeforeState.Get()
-	generatedValue11, generatedPresent11 := input.DefenseClawAdminAfterState.Get()
-	generatedValue12, generatedPresent12 := input.DefenseClawAdminDiff.Get()
-	generatedValue13, generatedPresent13 := input.DefenseClawAdminReason.Get()
-	generatedValue14, generatedPresent14 := input.DefenseClawAdminReasonDetail.Get()
-	generatedValue15, generatedPresent15 := input.DefenseClawAdminRevision.Get()
-	generatedValue16, generatedPresent16 := input.DefenseClawAdminCurrentRevision.Get()
-	generatedValue17, generatedPresent17 := input.DefenseClawAdminChangeCount.Get()
-	generatedValue18, generatedPresent18 := input.UserID.Get()
-	generatedValue19, generatedPresent19 := input.DefenseClawUserIDKind.Get()
-	generatedValue20, generatedPresent20 := input.DefenseClawUserName.Get()
-	privateInput := familyLogBuildInput{
-		envelope: input.Envelope,
-		severity: input.Severity,
-		logLevel: input.LogLevel,
-		outcome:  Present(input.Outcome),
-		values:   familyFieldValues{{key: "defenseclaw.admin.operation", value: input.DefenseClawAdminOperation, present: true}, {key: "defenseclaw.admin.principal_ref", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.admin.authn_method", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.admin.change_set_hash", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.admin.actor_ref", value: generatedValue4, present: generatedPresent4}, {key: "defenseclaw.admin.origin", value: generatedValue5, present: generatedPresent5}, {key: "defenseclaw.admin.target_ref", value: generatedValue6, present: generatedPresent6}, {key: "defenseclaw.admin.target_type_detail", value: generatedValue7, present: generatedPresent7}, {key: "defenseclaw.admin.before_summary", value: generatedValue8, present: generatedPresent8}, {key: "defenseclaw.admin.after_summary", value: generatedValue9, present: generatedPresent9}, {key: "defenseclaw.admin.before_state", value: generatedValue10, present: generatedPresent10}, {key: "defenseclaw.admin.after_state", value: generatedValue11, present: generatedPresent11}, {key: "defenseclaw.admin.diff", value: generatedValue12, present: generatedPresent12}, {key: "defenseclaw.admin.reason", value: generatedValue13, present: generatedPresent13}, {key: "defenseclaw.admin.reason_detail", value: generatedValue14, present: generatedPresent14}, {key: "defenseclaw.admin.revision", value: generatedValue15, present: generatedPresent15}, {key: "defenseclaw.admin.current_revision", value: generatedValue16, present: generatedPresent16}, {key: "defenseclaw.admin.change_count", value: generatedValue17, present: generatedPresent17}, {key: "user.id", value: generatedValue18, present: generatedPresent18}, {key: "defenseclaw.user.id_kind", value: generatedValue19, present: generatedPresent19}, {key: "defenseclaw.user.name", value: generatedValue20, present: generatedPresent20}},
-		conditions: familyConditionFacts{
-			{
-				id: "admin-principal-known-v1",
-				state: func() familyConditionState {
-					if input.ConditionAdminPrincipalKnown {
-						return familyConditionTrue
-					}
-					return familyConditionFalse
-				}(),
-			},
-		},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogAuthenticationFailedDescriptor{}, resolveGeneratedLogMandatory(input.MandatoryProtectedBoundaryAuthFailure), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 26, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogAuthorizationDenied(input LogAuthorizationDeniedInput) (Record, error) {
-	generatedValue1, generatedPresent1 := input.DefenseClawAdminPrincipalRef.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawAdminAuthnMethod.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawAdminChangeSetHash.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawAdminActorRef.Get()
-	generatedValue5, generatedPresent5 := input.DefenseClawAdminOrigin.Get()
-	generatedValue6, generatedPresent6 := input.DefenseClawAdminTargetRef.Get()
-	generatedValue7, generatedPresent7 := input.DefenseClawAdminTargetTypeDetail.Get()
-	generatedValue8, generatedPresent8 := input.DefenseClawAdminBeforeSummary.Get()
-	generatedValue9, generatedPresent9 := input.DefenseClawAdminAfterSummary.Get()
-	generatedValue10, generatedPresent10 := input.DefenseClawAdminBeforeState.Get()
-	generatedValue11, generatedPresent11 := input.DefenseClawAdminAfterState.Get()
-	generatedValue12, generatedPresent12 := input.DefenseClawAdminDiff.Get()
-	generatedValue13, generatedPresent13 := input.DefenseClawAdminReason.Get()
-	generatedValue14, generatedPresent14 := input.DefenseClawAdminReasonDetail.Get()
-	generatedValue15, generatedPresent15 := input.DefenseClawAdminRevision.Get()
-	generatedValue16, generatedPresent16 := input.DefenseClawAdminCurrentRevision.Get()
-	generatedValue17, generatedPresent17 := input.DefenseClawAdminChangeCount.Get()
-	privateInput := familyLogBuildInput{
-		envelope: input.Envelope,
-		severity: input.Severity,
-		logLevel: input.LogLevel,
-		outcome:  Present(input.Outcome),
-		values:   familyFieldValues{{key: "defenseclaw.admin.operation", value: input.DefenseClawAdminOperation, present: true}, {key: "defenseclaw.admin.principal_ref", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.admin.authn_method", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.admin.change_set_hash", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.admin.actor_ref", value: generatedValue4, present: generatedPresent4}, {key: "defenseclaw.admin.origin", value: generatedValue5, present: generatedPresent5}, {key: "defenseclaw.admin.target_ref", value: generatedValue6, present: generatedPresent6}, {key: "defenseclaw.admin.target_type_detail", value: generatedValue7, present: generatedPresent7}, {key: "defenseclaw.admin.before_summary", value: generatedValue8, present: generatedPresent8}, {key: "defenseclaw.admin.after_summary", value: generatedValue9, present: generatedPresent9}, {key: "defenseclaw.admin.before_state", value: generatedValue10, present: generatedPresent10}, {key: "defenseclaw.admin.after_state", value: generatedValue11, present: generatedPresent11}, {key: "defenseclaw.admin.diff", value: generatedValue12, present: generatedPresent12}, {key: "defenseclaw.admin.reason", value: generatedValue13, present: generatedPresent13}, {key: "defenseclaw.admin.reason_detail", value: generatedValue14, present: generatedPresent14}, {key: "defenseclaw.admin.revision", value: generatedValue15, present: generatedPresent15}, {key: "defenseclaw.admin.current_revision", value: generatedValue16, present: generatedPresent16}, {key: "defenseclaw.admin.change_count", value: generatedValue17, present: generatedPresent17}},
-		conditions: familyConditionFacts{
-			{
-				id: "admin-principal-known-v1",
-				state: func() familyConditionState {
-					if input.ConditionAdminPrincipalKnown {
-						return familyConditionTrue
-					}
-					return familyConditionFalse
-				}(),
-			},
-		},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogAuthorizationDeniedDescriptor{}, resolveGeneratedLogMandatory(input.MandatoryProtectedBoundaryAuthFailure), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 27, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogConfigBundleReceipt(input LogConfigBundleReceiptInput) (Record, error) {
-	generatedValue1, generatedPresent1 := input.DefenseClawAdminPrincipalRef.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawAdminAuthnMethod.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawAdminChangeSetHash.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawAdminActorRef.Get()
-	generatedValue5, generatedPresent5 := input.DefenseClawAdminOrigin.Get()
-	generatedValue6, generatedPresent6 := input.DefenseClawAdminTargetRef.Get()
-	generatedValue7, generatedPresent7 := input.DefenseClawAdminTargetTypeDetail.Get()
-	generatedValue8, generatedPresent8 := input.DefenseClawAdminBeforeSummary.Get()
-	generatedValue9, generatedPresent9 := input.DefenseClawAdminAfterSummary.Get()
-	generatedValue10, generatedPresent10 := input.DefenseClawAdminBeforeState.Get()
-	generatedValue11, generatedPresent11 := input.DefenseClawAdminAfterState.Get()
-	generatedValue12, generatedPresent12 := input.DefenseClawAdminDiff.Get()
-	generatedValue13, generatedPresent13 := input.DefenseClawAdminReason.Get()
-	generatedValue14, generatedPresent14 := input.DefenseClawAdminReasonDetail.Get()
-	generatedValue15, generatedPresent15 := input.DefenseClawAdminRevision.Get()
-	generatedValue16, generatedPresent16 := input.DefenseClawAdminCurrentRevision.Get()
-	generatedValue17, generatedPresent17 := input.DefenseClawAdminChangeCount.Get()
-	generatedValue20, generatedPresent20 := input.DefenseClawPolicyBundleDeliveryID.Get()
-	generatedValue21, generatedPresent21 := input.DefenseClawPolicyBundleID.Get()
-	generatedValue22, generatedPresent22 := input.DefenseClawPolicyBundleVersion.Get()
-	generatedValue23, generatedPresent23 := input.DefenseClawPolicyBundleSignerKeyID.Get()
-	generatedValue24, generatedPresent24 := input.DefenseClawPolicyBundleChangeSummary.Get()
-	generatedValue25, generatedPresent25 := input.DefenseClawPolicyBundleErrorCode.Get()
-	generatedValue26, generatedPresent26 := input.DefenseClawPolicyBundleRolledBack.Get()
-	generatedValue27, generatedPresent27 := input.DefenseClawPolicyBundleRestart.Get()
-	generatedValue28, generatedPresent28 := input.DefenseClawPolicyBundleEnforcingDigest.Get()
-	generatedValue29, generatedPresent29 := input.DefenseClawPolicyEffectiveDigest.Get()
-	generatedValue30, generatedPresent30 := input.DefenseClawConfigGeneration.Get()
-	privateInput := familyLogBuildInput{
-		envelope: input.Envelope,
-		severity: input.Severity,
-		logLevel: input.LogLevel,
-		outcome:  Present(input.Outcome),
-		values:   familyFieldValues{{key: "defenseclaw.admin.operation", value: input.DefenseClawAdminOperation, present: true}, {key: "defenseclaw.admin.principal_ref", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.admin.authn_method", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.admin.change_set_hash", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.admin.actor_ref", value: generatedValue4, present: generatedPresent4}, {key: "defenseclaw.admin.origin", value: generatedValue5, present: generatedPresent5}, {key: "defenseclaw.admin.target_ref", value: generatedValue6, present: generatedPresent6}, {key: "defenseclaw.admin.target_type_detail", value: generatedValue7, present: generatedPresent7}, {key: "defenseclaw.admin.before_summary", value: generatedValue8, present: generatedPresent8}, {key: "defenseclaw.admin.after_summary", value: generatedValue9, present: generatedPresent9}, {key: "defenseclaw.admin.before_state", value: generatedValue10, present: generatedPresent10}, {key: "defenseclaw.admin.after_state", value: generatedValue11, present: generatedPresent11}, {key: "defenseclaw.admin.diff", value: generatedValue12, present: generatedPresent12}, {key: "defenseclaw.admin.reason", value: generatedValue13, present: generatedPresent13}, {key: "defenseclaw.admin.reason_detail", value: generatedValue14, present: generatedPresent14}, {key: "defenseclaw.admin.revision", value: generatedValue15, present: generatedPresent15}, {key: "defenseclaw.admin.current_revision", value: generatedValue16, present: generatedPresent16}, {key: "defenseclaw.admin.change_count", value: generatedValue17, present: generatedPresent17}, {key: "defenseclaw.policy.bundle.receipt_id", value: input.DefenseClawPolicyBundleReceiptID, present: true}, {key: "defenseclaw.policy.bundle.state", value: input.DefenseClawPolicyBundleState, present: true}, {key: "defenseclaw.policy.bundle.delivery_id", value: generatedValue20, present: generatedPresent20}, {key: "defenseclaw.policy.bundle.id", value: generatedValue21, present: generatedPresent21}, {key: "defenseclaw.policy.bundle.version", value: generatedValue22, present: generatedPresent22}, {key: "defenseclaw.policy.bundle.signer_key_id", value: generatedValue23, present: generatedPresent23}, {key: "defenseclaw.policy.bundle.change_summary", value: generatedValue24, present: generatedPresent24}, {key: "defenseclaw.policy.bundle.error_code", value: generatedValue25, present: generatedPresent25}, {key: "defenseclaw.policy.bundle.rolled_back", value: generatedValue26, present: generatedPresent26}, {key: "defenseclaw.policy.bundle.restart", value: generatedValue27, present: generatedPresent27}, {key: "defenseclaw.policy.bundle.enforcing_digest", value: generatedValue28, present: generatedPresent28}, {key: "defenseclaw.policy.effective_digest", value: generatedValue29, present: generatedPresent29}, {key: "defenseclaw.config.generation", value: generatedValue30, present: generatedPresent30}},
-		conditions: familyConditionFacts{
-			{
-				id: "admin-principal-known-v1",
-				state: func() familyConditionState {
-					if input.ConditionAdminPrincipalKnown {
-						return familyConditionTrue
-					}
-					return familyConditionFalse
-				}(),
-			},
-		},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogConfigBundleReceiptDescriptor{}, resolveGeneratedLogMandatory(input.MandatoryControlPlaneMutation), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 28, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogConfigChangeApplied(input LogConfigChangeAppliedInput) (Record, error) {
-	generatedValue1, generatedPresent1 := input.DefenseClawAdminPrincipalRef.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawAdminAuthnMethod.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawAdminChangeSetHash.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawAdminActorRef.Get()
-	generatedValue5, generatedPresent5 := input.DefenseClawAdminOrigin.Get()
-	generatedValue6, generatedPresent6 := input.DefenseClawAdminTargetRef.Get()
-	generatedValue7, generatedPresent7 := input.DefenseClawAdminTargetTypeDetail.Get()
-	generatedValue8, generatedPresent8 := input.DefenseClawAdminBeforeSummary.Get()
-	generatedValue9, generatedPresent9 := input.DefenseClawAdminAfterSummary.Get()
-	generatedValue10, generatedPresent10 := input.DefenseClawAdminBeforeState.Get()
-	generatedValue11, generatedPresent11 := input.DefenseClawAdminAfterState.Get()
-	generatedValue12, generatedPresent12 := input.DefenseClawAdminDiff.Get()
-	generatedValue13, generatedPresent13 := input.DefenseClawAdminReason.Get()
-	generatedValue14, generatedPresent14 := input.DefenseClawAdminReasonDetail.Get()
-	generatedValue15, generatedPresent15 := input.DefenseClawAdminRevision.Get()
-	generatedValue16, generatedPresent16 := input.DefenseClawAdminCurrentRevision.Get()
-	generatedValue17, generatedPresent17 := input.DefenseClawAdminChangeCount.Get()
-	generatedValue18, generatedPresent18 := input.DefenseClawPolicyBundleID.Get()
-	generatedValue19, generatedPresent19 := input.DefenseClawPolicyBundleVersion.Get()
-	generatedValue20, generatedPresent20 := input.DefenseClawPolicyBundleSignerKeyID.Get()
-	generatedValue21, generatedPresent21 := input.DefenseClawPolicyBundleChangeSummary.Get()
-	privateInput := familyLogBuildInput{
-		envelope: input.Envelope,
-		severity: input.Severity,
-		logLevel: input.LogLevel,
-		outcome:  Present(input.Outcome),
-		values:   familyFieldValues{{key: "defenseclaw.admin.operation", value: input.DefenseClawAdminOperation, present: true}, {key: "defenseclaw.admin.principal_ref", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.admin.authn_method", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.admin.change_set_hash", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.admin.actor_ref", value: generatedValue4, present: generatedPresent4}, {key: "defenseclaw.admin.origin", value: generatedValue5, present: generatedPresent5}, {key: "defenseclaw.admin.target_ref", value: generatedValue6, present: generatedPresent6}, {key: "defenseclaw.admin.target_type_detail", value: generatedValue7, present: generatedPresent7}, {key: "defenseclaw.admin.before_summary", value: generatedValue8, present: generatedPresent8}, {key: "defenseclaw.admin.after_summary", value: generatedValue9, present: generatedPresent9}, {key: "defenseclaw.admin.before_state", value: generatedValue10, present: generatedPresent10}, {key: "defenseclaw.admin.after_state", value: generatedValue11, present: generatedPresent11}, {key: "defenseclaw.admin.diff", value: generatedValue12, present: generatedPresent12}, {key: "defenseclaw.admin.reason", value: generatedValue13, present: generatedPresent13}, {key: "defenseclaw.admin.reason_detail", value: generatedValue14, present: generatedPresent14}, {key: "defenseclaw.admin.revision", value: generatedValue15, present: generatedPresent15}, {key: "defenseclaw.admin.current_revision", value: generatedValue16, present: generatedPresent16}, {key: "defenseclaw.admin.change_count", value: generatedValue17, present: generatedPresent17}, {key: "defenseclaw.policy.bundle.id", value: generatedValue18, present: generatedPresent18}, {key: "defenseclaw.policy.bundle.version", value: generatedValue19, present: generatedPresent19}, {key: "defenseclaw.policy.bundle.signer_key_id", value: generatedValue20, present: generatedPresent20}, {key: "defenseclaw.policy.bundle.change_summary", value: generatedValue21, present: generatedPresent21}},
-		conditions: familyConditionFacts{
-			{
-				id: "admin-principal-known-v1",
-				state: func() familyConditionState {
-					if input.ConditionAdminPrincipalKnown {
-						return familyConditionTrue
-					}
-					return familyConditionFalse
-				}(),
-			},
-		},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogConfigChangeAppliedDescriptor{}, resolveGeneratedLogMandatory(input.MandatoryControlPlaneMutation), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 29, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogConfigChangeAttempted(input LogConfigChangeAttemptedInput) (Record, error) {
-	generatedValue1, generatedPresent1 := input.DefenseClawAdminPrincipalRef.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawAdminAuthnMethod.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawAdminChangeSetHash.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawAdminActorRef.Get()
-	generatedValue5, generatedPresent5 := input.DefenseClawAdminOrigin.Get()
-	generatedValue6, generatedPresent6 := input.DefenseClawAdminTargetRef.Get()
-	generatedValue7, generatedPresent7 := input.DefenseClawAdminTargetTypeDetail.Get()
-	generatedValue8, generatedPresent8 := input.DefenseClawAdminBeforeSummary.Get()
-	generatedValue9, generatedPresent9 := input.DefenseClawAdminAfterSummary.Get()
-	generatedValue10, generatedPresent10 := input.DefenseClawAdminBeforeState.Get()
-	generatedValue11, generatedPresent11 := input.DefenseClawAdminAfterState.Get()
-	generatedValue12, generatedPresent12 := input.DefenseClawAdminDiff.Get()
-	generatedValue13, generatedPresent13 := input.DefenseClawAdminReason.Get()
-	generatedValue14, generatedPresent14 := input.DefenseClawAdminReasonDetail.Get()
-	generatedValue15, generatedPresent15 := input.DefenseClawAdminRevision.Get()
-	generatedValue16, generatedPresent16 := input.DefenseClawAdminCurrentRevision.Get()
-	generatedValue17, generatedPresent17 := input.DefenseClawAdminChangeCount.Get()
-	privateInput := familyLogBuildInput{
-		envelope: input.Envelope,
-		severity: input.Severity,
-		logLevel: input.LogLevel,
-		outcome:  Present(input.Outcome),
-		values:   familyFieldValues{{key: "defenseclaw.admin.operation", value: input.DefenseClawAdminOperation, present: true}, {key: "defenseclaw.admin.principal_ref", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.admin.authn_method", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.admin.change_set_hash", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.admin.actor_ref", value: generatedValue4, present: generatedPresent4}, {key: "defenseclaw.admin.origin", value: generatedValue5, present: generatedPresent5}, {key: "defenseclaw.admin.target_ref", value: generatedValue6, present: generatedPresent6}, {key: "defenseclaw.admin.target_type_detail", value: generatedValue7, present: generatedPresent7}, {key: "defenseclaw.admin.before_summary", value: generatedValue8, present: generatedPresent8}, {key: "defenseclaw.admin.after_summary", value: generatedValue9, present: generatedPresent9}, {key: "defenseclaw.admin.before_state", value: generatedValue10, present: generatedPresent10}, {key: "defenseclaw.admin.after_state", value: generatedValue11, present: generatedPresent11}, {key: "defenseclaw.admin.diff", value: generatedValue12, present: generatedPresent12}, {key: "defenseclaw.admin.reason", value: generatedValue13, present: generatedPresent13}, {key: "defenseclaw.admin.reason_detail", value: generatedValue14, present: generatedPresent14}, {key: "defenseclaw.admin.revision", value: generatedValue15, present: generatedPresent15}, {key: "defenseclaw.admin.current_revision", value: generatedValue16, present: generatedPresent16}, {key: "defenseclaw.admin.change_count", value: generatedValue17, present: generatedPresent17}},
-		conditions: familyConditionFacts{
-			{
-				id: "admin-principal-known-v1",
-				state: func() familyConditionState {
-					if input.ConditionAdminPrincipalKnown {
-						return familyConditionTrue
-					}
-					return familyConditionFalse
-				}(),
-			},
-		},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogConfigChangeAttemptedDescriptor{}, resolveGeneratedLogMandatory(input.MandatoryControlPlaneMutation), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 30, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogConfigMachineOwnerChangeFailed(input LogConfigMachineOwnerChangeFailedInput) (Record, error) {
-	generatedValue1, generatedPresent1 := input.DefenseClawAdminPrincipalRef.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawAdminAuthnMethod.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawAdminChangeSetHash.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawAdminActorRef.Get()
-	generatedValue5, generatedPresent5 := input.DefenseClawAdminOrigin.Get()
-	generatedValue6, generatedPresent6 := input.DefenseClawAdminTargetRef.Get()
-	generatedValue7, generatedPresent7 := input.DefenseClawAdminTargetTypeDetail.Get()
-	generatedValue8, generatedPresent8 := input.DefenseClawAdminBeforeSummary.Get()
-	generatedValue9, generatedPresent9 := input.DefenseClawAdminAfterSummary.Get()
-	generatedValue10, generatedPresent10 := input.DefenseClawAdminBeforeState.Get()
-	generatedValue11, generatedPresent11 := input.DefenseClawAdminAfterState.Get()
-	generatedValue12, generatedPresent12 := input.DefenseClawAdminDiff.Get()
-	generatedValue13, generatedPresent13 := input.DefenseClawAdminReason.Get()
-	generatedValue14, generatedPresent14 := input.DefenseClawAdminReasonDetail.Get()
-	generatedValue15, generatedPresent15 := input.DefenseClawAdminRevision.Get()
-	generatedValue16, generatedPresent16 := input.DefenseClawAdminCurrentRevision.Get()
-	generatedValue17, generatedPresent17 := input.DefenseClawAdminChangeCount.Get()
-	generatedValue19, generatedPresent19 := input.DefenseClawMachineOwnerProfile.Get()
-	generatedValue20, generatedPresent20 := input.DefenseClawMachineOwnerPreviousProfile.Get()
-	generatedValue21, generatedPresent21 := input.DefenseClawMachineOwnerOverlay.Get()
-	privateInput := familyLogBuildInput{
-		envelope: input.Envelope,
-		severity: input.Severity,
-		logLevel: input.LogLevel,
-		outcome:  Present(input.Outcome),
-		values:   familyFieldValues{{key: "defenseclaw.admin.operation", value: input.DefenseClawAdminOperation, present: true}, {key: "defenseclaw.admin.principal_ref", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.admin.authn_method", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.admin.change_set_hash", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.admin.actor_ref", value: generatedValue4, present: generatedPresent4}, {key: "defenseclaw.admin.origin", value: generatedValue5, present: generatedPresent5}, {key: "defenseclaw.admin.target_ref", value: generatedValue6, present: generatedPresent6}, {key: "defenseclaw.admin.target_type_detail", value: generatedValue7, present: generatedPresent7}, {key: "defenseclaw.admin.before_summary", value: generatedValue8, present: generatedPresent8}, {key: "defenseclaw.admin.after_summary", value: generatedValue9, present: generatedPresent9}, {key: "defenseclaw.admin.before_state", value: generatedValue10, present: generatedPresent10}, {key: "defenseclaw.admin.after_state", value: generatedValue11, present: generatedPresent11}, {key: "defenseclaw.admin.diff", value: generatedValue12, present: generatedPresent12}, {key: "defenseclaw.admin.reason", value: generatedValue13, present: generatedPresent13}, {key: "defenseclaw.admin.reason_detail", value: generatedValue14, present: generatedPresent14}, {key: "defenseclaw.admin.revision", value: generatedValue15, present: generatedPresent15}, {key: "defenseclaw.admin.current_revision", value: generatedValue16, present: generatedPresent16}, {key: "defenseclaw.admin.change_count", value: generatedValue17, present: generatedPresent17}, {key: "defenseclaw.config.change.id", value: input.DefenseClawConfigChangeID, present: true}, {key: "defenseclaw.machine_owner.profile", value: generatedValue19, present: generatedPresent19}, {key: "defenseclaw.machine_owner.previous_profile", value: generatedValue20, present: generatedPresent20}, {key: "defenseclaw.machine_owner.overlay", value: generatedValue21, present: generatedPresent21}, {key: "defenseclaw.machine_owner.reason", value: input.DefenseClawMachineOwnerReason, present: true}, {key: "defenseclaw.machine_owner.provisional", value: input.DefenseClawMachineOwnerProvisional, present: true}, {key: "defenseclaw.config.change.reason_code", value: input.DefenseClawConfigChangeReasonCode, present: true}},
-		conditions: familyConditionFacts{
-			{
-				id: "admin-principal-known-v1",
-				state: func() familyConditionState {
-					if input.ConditionAdminPrincipalKnown {
-						return familyConditionTrue
-					}
-					return familyConditionFalse
-				}(),
-			},
-		},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogConfigMachineOwnerChangeFailedDescriptor{}, resolveGeneratedLogMandatory(input.MandatoryControlPlaneMutation), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 31, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogConfigMachineOwnerChanged(input LogConfigMachineOwnerChangedInput) (Record, error) {
-	generatedValue1, generatedPresent1 := input.DefenseClawAdminPrincipalRef.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawAdminAuthnMethod.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawAdminChangeSetHash.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawAdminActorRef.Get()
-	generatedValue5, generatedPresent5 := input.DefenseClawAdminOrigin.Get()
-	generatedValue6, generatedPresent6 := input.DefenseClawAdminTargetRef.Get()
-	generatedValue7, generatedPresent7 := input.DefenseClawAdminTargetTypeDetail.Get()
-	generatedValue8, generatedPresent8 := input.DefenseClawAdminBeforeSummary.Get()
-	generatedValue9, generatedPresent9 := input.DefenseClawAdminAfterSummary.Get()
-	generatedValue10, generatedPresent10 := input.DefenseClawAdminBeforeState.Get()
-	generatedValue11, generatedPresent11 := input.DefenseClawAdminAfterState.Get()
-	generatedValue12, generatedPresent12 := input.DefenseClawAdminDiff.Get()
-	generatedValue13, generatedPresent13 := input.DefenseClawAdminReason.Get()
-	generatedValue14, generatedPresent14 := input.DefenseClawAdminReasonDetail.Get()
-	generatedValue15, generatedPresent15 := input.DefenseClawAdminRevision.Get()
-	generatedValue16, generatedPresent16 := input.DefenseClawAdminCurrentRevision.Get()
-	generatedValue17, generatedPresent17 := input.DefenseClawAdminChangeCount.Get()
-	generatedValue19, generatedPresent19 := input.DefenseClawMachineOwnerProfile.Get()
-	generatedValue20, generatedPresent20 := input.DefenseClawMachineOwnerPreviousProfile.Get()
-	generatedValue21, generatedPresent21 := input.DefenseClawMachineOwnerOverlay.Get()
-	privateInput := familyLogBuildInput{
-		envelope: input.Envelope,
-		severity: input.Severity,
-		logLevel: input.LogLevel,
-		outcome:  Present(input.Outcome),
-		values:   familyFieldValues{{key: "defenseclaw.admin.operation", value: input.DefenseClawAdminOperation, present: true}, {key: "defenseclaw.admin.principal_ref", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.admin.authn_method", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.admin.change_set_hash", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.admin.actor_ref", value: generatedValue4, present: generatedPresent4}, {key: "defenseclaw.admin.origin", value: generatedValue5, present: generatedPresent5}, {key: "defenseclaw.admin.target_ref", value: generatedValue6, present: generatedPresent6}, {key: "defenseclaw.admin.target_type_detail", value: generatedValue7, present: generatedPresent7}, {key: "defenseclaw.admin.before_summary", value: generatedValue8, present: generatedPresent8}, {key: "defenseclaw.admin.after_summary", value: generatedValue9, present: generatedPresent9}, {key: "defenseclaw.admin.before_state", value: generatedValue10, present: generatedPresent10}, {key: "defenseclaw.admin.after_state", value: generatedValue11, present: generatedPresent11}, {key: "defenseclaw.admin.diff", value: generatedValue12, present: generatedPresent12}, {key: "defenseclaw.admin.reason", value: generatedValue13, present: generatedPresent13}, {key: "defenseclaw.admin.reason_detail", value: generatedValue14, present: generatedPresent14}, {key: "defenseclaw.admin.revision", value: generatedValue15, present: generatedPresent15}, {key: "defenseclaw.admin.current_revision", value: generatedValue16, present: generatedPresent16}, {key: "defenseclaw.admin.change_count", value: generatedValue17, present: generatedPresent17}, {key: "defenseclaw.config.change.id", value: input.DefenseClawConfigChangeID, present: true}, {key: "defenseclaw.machine_owner.profile", value: generatedValue19, present: generatedPresent19}, {key: "defenseclaw.machine_owner.previous_profile", value: generatedValue20, present: generatedPresent20}, {key: "defenseclaw.machine_owner.overlay", value: generatedValue21, present: generatedPresent21}, {key: "defenseclaw.machine_owner.reason", value: input.DefenseClawMachineOwnerReason, present: true}, {key: "defenseclaw.machine_owner.provisional", value: input.DefenseClawMachineOwnerProvisional, present: true}},
-		conditions: familyConditionFacts{
-			{
-				id: "admin-principal-known-v1",
-				state: func() familyConditionState {
-					if input.ConditionAdminPrincipalKnown {
-						return familyConditionTrue
-					}
-					return familyConditionFalse
-				}(),
-			},
-		},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogConfigMachineOwnerChangedDescriptor{}, resolveGeneratedLogMandatory(input.MandatoryControlPlaneMutation), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 32, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogConfigMachineOwnerProvisional(input LogConfigMachineOwnerProvisionalInput) (Record, error) {
-	generatedValue1, generatedPresent1 := input.DefenseClawAdminPrincipalRef.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawAdminAuthnMethod.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawAdminChangeSetHash.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawAdminActorRef.Get()
-	generatedValue5, generatedPresent5 := input.DefenseClawAdminOrigin.Get()
-	generatedValue6, generatedPresent6 := input.DefenseClawAdminTargetRef.Get()
-	generatedValue7, generatedPresent7 := input.DefenseClawAdminTargetTypeDetail.Get()
-	generatedValue8, generatedPresent8 := input.DefenseClawAdminBeforeSummary.Get()
-	generatedValue9, generatedPresent9 := input.DefenseClawAdminAfterSummary.Get()
-	generatedValue10, generatedPresent10 := input.DefenseClawAdminBeforeState.Get()
-	generatedValue11, generatedPresent11 := input.DefenseClawAdminAfterState.Get()
-	generatedValue12, generatedPresent12 := input.DefenseClawAdminDiff.Get()
-	generatedValue13, generatedPresent13 := input.DefenseClawAdminReason.Get()
-	generatedValue14, generatedPresent14 := input.DefenseClawAdminReasonDetail.Get()
-	generatedValue15, generatedPresent15 := input.DefenseClawAdminRevision.Get()
-	generatedValue16, generatedPresent16 := input.DefenseClawAdminCurrentRevision.Get()
-	generatedValue17, generatedPresent17 := input.DefenseClawAdminChangeCount.Get()
-	generatedValue19, generatedPresent19 := input.DefenseClawMachineOwnerProfile.Get()
-	generatedValue20, generatedPresent20 := input.DefenseClawMachineOwnerPreviousProfile.Get()
-	generatedValue21, generatedPresent21 := input.DefenseClawMachineOwnerOverlay.Get()
-	privateInput := familyLogBuildInput{
-		envelope: input.Envelope,
-		severity: input.Severity,
-		logLevel: input.LogLevel,
-		outcome:  Present(input.Outcome),
-		values:   familyFieldValues{{key: "defenseclaw.admin.operation", value: input.DefenseClawAdminOperation, present: true}, {key: "defenseclaw.admin.principal_ref", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.admin.authn_method", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.admin.change_set_hash", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.admin.actor_ref", value: generatedValue4, present: generatedPresent4}, {key: "defenseclaw.admin.origin", value: generatedValue5, present: generatedPresent5}, {key: "defenseclaw.admin.target_ref", value: generatedValue6, present: generatedPresent6}, {key: "defenseclaw.admin.target_type_detail", value: generatedValue7, present: generatedPresent7}, {key: "defenseclaw.admin.before_summary", value: generatedValue8, present: generatedPresent8}, {key: "defenseclaw.admin.after_summary", value: generatedValue9, present: generatedPresent9}, {key: "defenseclaw.admin.before_state", value: generatedValue10, present: generatedPresent10}, {key: "defenseclaw.admin.after_state", value: generatedValue11, present: generatedPresent11}, {key: "defenseclaw.admin.diff", value: generatedValue12, present: generatedPresent12}, {key: "defenseclaw.admin.reason", value: generatedValue13, present: generatedPresent13}, {key: "defenseclaw.admin.reason_detail", value: generatedValue14, present: generatedPresent14}, {key: "defenseclaw.admin.revision", value: generatedValue15, present: generatedPresent15}, {key: "defenseclaw.admin.current_revision", value: generatedValue16, present: generatedPresent16}, {key: "defenseclaw.admin.change_count", value: generatedValue17, present: generatedPresent17}, {key: "defenseclaw.config.change.id", value: input.DefenseClawConfigChangeID, present: true}, {key: "defenseclaw.machine_owner.profile", value: generatedValue19, present: generatedPresent19}, {key: "defenseclaw.machine_owner.previous_profile", value: generatedValue20, present: generatedPresent20}, {key: "defenseclaw.machine_owner.overlay", value: generatedValue21, present: generatedPresent21}, {key: "defenseclaw.machine_owner.reason", value: input.DefenseClawMachineOwnerReason, present: true}, {key: "defenseclaw.machine_owner.provisional", value: input.DefenseClawMachineOwnerProvisional, present: true}},
-		conditions: familyConditionFacts{
-			{
-				id: "admin-principal-known-v1",
-				state: func() familyConditionState {
-					if input.ConditionAdminPrincipalKnown {
-						return familyConditionTrue
-					}
-					return familyConditionFalse
-				}(),
-			},
-		},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogConfigMachineOwnerProvisionalDescriptor{}, resolveGeneratedLogMandatory(input.MandatoryControlPlaneMutation), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 33, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogConfigReloadRejected(input LogConfigReloadRejectedInput) (Record, error) {
-	generatedValue1, generatedPresent1 := input.DefenseClawAdminPrincipalRef.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawAdminAuthnMethod.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawAdminChangeSetHash.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawAdminActorRef.Get()
-	generatedValue5, generatedPresent5 := input.DefenseClawAdminOrigin.Get()
-	generatedValue6, generatedPresent6 := input.DefenseClawAdminTargetRef.Get()
-	generatedValue7, generatedPresent7 := input.DefenseClawAdminTargetTypeDetail.Get()
-	generatedValue8, generatedPresent8 := input.DefenseClawAdminBeforeSummary.Get()
-	generatedValue9, generatedPresent9 := input.DefenseClawAdminAfterSummary.Get()
-	generatedValue10, generatedPresent10 := input.DefenseClawAdminBeforeState.Get()
-	generatedValue11, generatedPresent11 := input.DefenseClawAdminAfterState.Get()
-	generatedValue12, generatedPresent12 := input.DefenseClawAdminDiff.Get()
-	generatedValue13, generatedPresent13 := input.DefenseClawAdminReason.Get()
-	generatedValue14, generatedPresent14 := input.DefenseClawAdminReasonDetail.Get()
-	generatedValue15, generatedPresent15 := input.DefenseClawAdminRevision.Get()
-	generatedValue16, generatedPresent16 := input.DefenseClawAdminCurrentRevision.Get()
-	generatedValue17, generatedPresent17 := input.DefenseClawAdminChangeCount.Get()
-	privateInput := familyLogBuildInput{
-		envelope: input.Envelope,
-		severity: input.Severity,
-		logLevel: input.LogLevel,
-		outcome:  Present(input.Outcome),
-		values:   familyFieldValues{{key: "defenseclaw.admin.operation", value: input.DefenseClawAdminOperation, present: true}, {key: "defenseclaw.admin.principal_ref", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.admin.authn_method", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.admin.change_set_hash", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.admin.actor_ref", value: generatedValue4, present: generatedPresent4}, {key: "defenseclaw.admin.origin", value: generatedValue5, present: generatedPresent5}, {key: "defenseclaw.admin.target_ref", value: generatedValue6, present: generatedPresent6}, {key: "defenseclaw.admin.target_type_detail", value: generatedValue7, present: generatedPresent7}, {key: "defenseclaw.admin.before_summary", value: generatedValue8, present: generatedPresent8}, {key: "defenseclaw.admin.after_summary", value: generatedValue9, present: generatedPresent9}, {key: "defenseclaw.admin.before_state", value: generatedValue10, present: generatedPresent10}, {key: "defenseclaw.admin.after_state", value: generatedValue11, present: generatedPresent11}, {key: "defenseclaw.admin.diff", value: generatedValue12, present: generatedPresent12}, {key: "defenseclaw.admin.reason", value: generatedValue13, present: generatedPresent13}, {key: "defenseclaw.admin.reason_detail", value: generatedValue14, present: generatedPresent14}, {key: "defenseclaw.admin.revision", value: generatedValue15, present: generatedPresent15}, {key: "defenseclaw.admin.current_revision", value: generatedValue16, present: generatedPresent16}, {key: "defenseclaw.admin.change_count", value: generatedValue17, present: generatedPresent17}},
-		conditions: familyConditionFacts{
-			{
-				id: "admin-principal-known-v1",
-				state: func() familyConditionState {
-					if input.ConditionAdminPrincipalKnown {
-						return familyConditionTrue
-					}
-					return familyConditionFalse
-				}(),
-			},
-		},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogConfigReloadRejectedDescriptor{}, resolveGeneratedLogMandatory(input.MandatoryControlPlaneMutation), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 34, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogConfigSecretChangeFailed(input LogConfigSecretChangeFailedInput) (Record, error) {
-	generatedValue1, generatedPresent1 := input.DefenseClawAdminPrincipalRef.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawAdminAuthnMethod.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawAdminChangeSetHash.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawAdminActorRef.Get()
-	generatedValue5, generatedPresent5 := input.DefenseClawAdminOrigin.Get()
-	generatedValue6, generatedPresent6 := input.DefenseClawAdminTargetRef.Get()
-	generatedValue7, generatedPresent7 := input.DefenseClawAdminTargetTypeDetail.Get()
-	generatedValue8, generatedPresent8 := input.DefenseClawAdminBeforeSummary.Get()
-	generatedValue9, generatedPresent9 := input.DefenseClawAdminAfterSummary.Get()
-	generatedValue10, generatedPresent10 := input.DefenseClawAdminBeforeState.Get()
-	generatedValue11, generatedPresent11 := input.DefenseClawAdminAfterState.Get()
-	generatedValue12, generatedPresent12 := input.DefenseClawAdminDiff.Get()
-	generatedValue13, generatedPresent13 := input.DefenseClawAdminReason.Get()
-	generatedValue14, generatedPresent14 := input.DefenseClawAdminReasonDetail.Get()
-	generatedValue15, generatedPresent15 := input.DefenseClawAdminRevision.Get()
-	generatedValue16, generatedPresent16 := input.DefenseClawAdminCurrentRevision.Get()
-	generatedValue17, generatedPresent17 := input.DefenseClawAdminChangeCount.Get()
-	generatedValue19, generatedPresent19 := input.DefenseClawSecretName.Get()
-	privateInput := familyLogBuildInput{
-		envelope: input.Envelope,
-		severity: input.Severity,
-		logLevel: input.LogLevel,
-		outcome:  Present(input.Outcome),
-		values:   familyFieldValues{{key: "defenseclaw.admin.operation", value: input.DefenseClawAdminOperation, present: true}, {key: "defenseclaw.admin.principal_ref", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.admin.authn_method", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.admin.change_set_hash", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.admin.actor_ref", value: generatedValue4, present: generatedPresent4}, {key: "defenseclaw.admin.origin", value: generatedValue5, present: generatedPresent5}, {key: "defenseclaw.admin.target_ref", value: generatedValue6, present: generatedPresent6}, {key: "defenseclaw.admin.target_type_detail", value: generatedValue7, present: generatedPresent7}, {key: "defenseclaw.admin.before_summary", value: generatedValue8, present: generatedPresent8}, {key: "defenseclaw.admin.after_summary", value: generatedValue9, present: generatedPresent9}, {key: "defenseclaw.admin.before_state", value: generatedValue10, present: generatedPresent10}, {key: "defenseclaw.admin.after_state", value: generatedValue11, present: generatedPresent11}, {key: "defenseclaw.admin.diff", value: generatedValue12, present: generatedPresent12}, {key: "defenseclaw.admin.reason", value: generatedValue13, present: generatedPresent13}, {key: "defenseclaw.admin.reason_detail", value: generatedValue14, present: generatedPresent14}, {key: "defenseclaw.admin.revision", value: generatedValue15, present: generatedPresent15}, {key: "defenseclaw.admin.current_revision", value: generatedValue16, present: generatedPresent16}, {key: "defenseclaw.admin.change_count", value: generatedValue17, present: generatedPresent17}, {key: "defenseclaw.config.change.id", value: input.DefenseClawConfigChangeID, present: true}, {key: "defenseclaw.secret.name", value: generatedValue19, present: generatedPresent19}, {key: "defenseclaw.secret.action", value: input.DefenseClawSecretAction, present: true}, {key: "defenseclaw.config.change.reason_code", value: input.DefenseClawConfigChangeReasonCode, present: true}},
-		conditions: familyConditionFacts{
-			{
-				id: "admin-principal-known-v1",
-				state: func() familyConditionState {
-					if input.ConditionAdminPrincipalKnown {
-						return familyConditionTrue
-					}
-					return familyConditionFalse
-				}(),
-			},
-		},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogConfigSecretChangeFailedDescriptor{}, resolveGeneratedLogMandatory(input.MandatoryControlPlaneMutation), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 35, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogConfigSecretChanged(input LogConfigSecretChangedInput) (Record, error) {
-	generatedValue1, generatedPresent1 := input.DefenseClawAdminPrincipalRef.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawAdminAuthnMethod.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawAdminChangeSetHash.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawAdminActorRef.Get()
-	generatedValue5, generatedPresent5 := input.DefenseClawAdminOrigin.Get()
-	generatedValue6, generatedPresent6 := input.DefenseClawAdminTargetRef.Get()
-	generatedValue7, generatedPresent7 := input.DefenseClawAdminTargetTypeDetail.Get()
-	generatedValue8, generatedPresent8 := input.DefenseClawAdminBeforeSummary.Get()
-	generatedValue9, generatedPresent9 := input.DefenseClawAdminAfterSummary.Get()
-	generatedValue10, generatedPresent10 := input.DefenseClawAdminBeforeState.Get()
-	generatedValue11, generatedPresent11 := input.DefenseClawAdminAfterState.Get()
-	generatedValue12, generatedPresent12 := input.DefenseClawAdminDiff.Get()
-	generatedValue13, generatedPresent13 := input.DefenseClawAdminReason.Get()
-	generatedValue14, generatedPresent14 := input.DefenseClawAdminReasonDetail.Get()
-	generatedValue15, generatedPresent15 := input.DefenseClawAdminRevision.Get()
-	generatedValue16, generatedPresent16 := input.DefenseClawAdminCurrentRevision.Get()
-	generatedValue17, generatedPresent17 := input.DefenseClawAdminChangeCount.Get()
-	privateInput := familyLogBuildInput{
-		envelope: input.Envelope,
-		severity: input.Severity,
-		logLevel: input.LogLevel,
-		outcome:  Present(input.Outcome),
-		values:   familyFieldValues{{key: "defenseclaw.admin.operation", value: input.DefenseClawAdminOperation, present: true}, {key: "defenseclaw.admin.principal_ref", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.admin.authn_method", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.admin.change_set_hash", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.admin.actor_ref", value: generatedValue4, present: generatedPresent4}, {key: "defenseclaw.admin.origin", value: generatedValue5, present: generatedPresent5}, {key: "defenseclaw.admin.target_ref", value: generatedValue6, present: generatedPresent6}, {key: "defenseclaw.admin.target_type_detail", value: generatedValue7, present: generatedPresent7}, {key: "defenseclaw.admin.before_summary", value: generatedValue8, present: generatedPresent8}, {key: "defenseclaw.admin.after_summary", value: generatedValue9, present: generatedPresent9}, {key: "defenseclaw.admin.before_state", value: generatedValue10, present: generatedPresent10}, {key: "defenseclaw.admin.after_state", value: generatedValue11, present: generatedPresent11}, {key: "defenseclaw.admin.diff", value: generatedValue12, present: generatedPresent12}, {key: "defenseclaw.admin.reason", value: generatedValue13, present: generatedPresent13}, {key: "defenseclaw.admin.reason_detail", value: generatedValue14, present: generatedPresent14}, {key: "defenseclaw.admin.revision", value: generatedValue15, present: generatedPresent15}, {key: "defenseclaw.admin.current_revision", value: generatedValue16, present: generatedPresent16}, {key: "defenseclaw.admin.change_count", value: generatedValue17, present: generatedPresent17}, {key: "defenseclaw.config.change.id", value: input.DefenseClawConfigChangeID, present: true}, {key: "defenseclaw.secret.name", value: input.DefenseClawSecretName, present: true}, {key: "defenseclaw.secret.action", value: input.DefenseClawSecretAction, present: true}},
-		conditions: familyConditionFacts{
-			{
-				id: "admin-principal-known-v1",
-				state: func() familyConditionState {
-					if input.ConditionAdminPrincipalKnown {
-						return familyConditionTrue
-					}
-					return familyConditionFalse
-				}(),
-			},
-		},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogConfigSecretChangedDescriptor{}, resolveGeneratedLogMandatory(input.MandatoryControlPlaneMutation), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 36, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogConfigTrustAnchorsChanged(input LogConfigTrustAnchorsChangedInput) (Record, error) {
-	generatedValue1, generatedPresent1 := input.DefenseClawAdminPrincipalRef.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawAdminAuthnMethod.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawAdminChangeSetHash.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawAdminActorRef.Get()
-	generatedValue5, generatedPresent5 := input.DefenseClawAdminOrigin.Get()
-	generatedValue6, generatedPresent6 := input.DefenseClawAdminTargetRef.Get()
-	generatedValue7, generatedPresent7 := input.DefenseClawAdminTargetTypeDetail.Get()
-	generatedValue8, generatedPresent8 := input.DefenseClawAdminBeforeSummary.Get()
-	generatedValue9, generatedPresent9 := input.DefenseClawAdminAfterSummary.Get()
-	generatedValue10, generatedPresent10 := input.DefenseClawAdminBeforeState.Get()
-	generatedValue11, generatedPresent11 := input.DefenseClawAdminAfterState.Get()
-	generatedValue12, generatedPresent12 := input.DefenseClawAdminDiff.Get()
-	generatedValue13, generatedPresent13 := input.DefenseClawAdminReason.Get()
-	generatedValue14, generatedPresent14 := input.DefenseClawAdminReasonDetail.Get()
-	generatedValue15, generatedPresent15 := input.DefenseClawAdminRevision.Get()
-	generatedValue16, generatedPresent16 := input.DefenseClawAdminCurrentRevision.Get()
-	generatedValue17, generatedPresent17 := input.DefenseClawAdminChangeCount.Get()
-	generatedValue19, generatedPresent19 := input.DefenseClawTrustAnchorsSha256.Get()
-	generatedValue20, generatedPresent20 := input.DefenseClawTrustAnchorsPreviousSha256.Get()
-	generatedValue21, generatedPresent21 := input.DefenseClawTrustAnchorsKeyIdsAdded.Get()
-	if generatedPresent21 {
-		generatedValue21 = append([]string(nil), generatedValue21...)
-	}
-	generatedValue22, generatedPresent22 := input.DefenseClawTrustAnchorsKeyIdsRemoved.Get()
-	if generatedPresent22 {
-		generatedValue22 = append([]string(nil), generatedValue22...)
-	}
-	generatedValue23, generatedPresent23 := input.DefenseClawConfigChangeReasonCode.Get()
-	privateInput := familyLogBuildInput{
-		envelope: input.Envelope,
-		severity: input.Severity,
-		logLevel: input.LogLevel,
-		outcome:  Present(input.Outcome),
-		values:   familyFieldValues{{key: "defenseclaw.admin.operation", value: input.DefenseClawAdminOperation, present: true}, {key: "defenseclaw.admin.principal_ref", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.admin.authn_method", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.admin.change_set_hash", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.admin.actor_ref", value: generatedValue4, present: generatedPresent4}, {key: "defenseclaw.admin.origin", value: generatedValue5, present: generatedPresent5}, {key: "defenseclaw.admin.target_ref", value: generatedValue6, present: generatedPresent6}, {key: "defenseclaw.admin.target_type_detail", value: generatedValue7, present: generatedPresent7}, {key: "defenseclaw.admin.before_summary", value: generatedValue8, present: generatedPresent8}, {key: "defenseclaw.admin.after_summary", value: generatedValue9, present: generatedPresent9}, {key: "defenseclaw.admin.before_state", value: generatedValue10, present: generatedPresent10}, {key: "defenseclaw.admin.after_state", value: generatedValue11, present: generatedPresent11}, {key: "defenseclaw.admin.diff", value: generatedValue12, present: generatedPresent12}, {key: "defenseclaw.admin.reason", value: generatedValue13, present: generatedPresent13}, {key: "defenseclaw.admin.reason_detail", value: generatedValue14, present: generatedPresent14}, {key: "defenseclaw.admin.revision", value: generatedValue15, present: generatedPresent15}, {key: "defenseclaw.admin.current_revision", value: generatedValue16, present: generatedPresent16}, {key: "defenseclaw.admin.change_count", value: generatedValue17, present: generatedPresent17}, {key: "defenseclaw.config.change.id", value: input.DefenseClawConfigChangeID, present: true}, {key: "defenseclaw.trust_anchors.sha256", value: generatedValue19, present: generatedPresent19}, {key: "defenseclaw.trust_anchors.previous_sha256", value: generatedValue20, present: generatedPresent20}, {key: "defenseclaw.trust_anchors.key_ids.added", value: generatedValue21, present: generatedPresent21}, {key: "defenseclaw.trust_anchors.key_ids.removed", value: generatedValue22, present: generatedPresent22}, {key: "defenseclaw.config.change.reason_code", value: generatedValue23, present: generatedPresent23}},
-		conditions: familyConditionFacts{
-			{
-				id: "admin-principal-known-v1",
-				state: func() familyConditionState {
-					if input.ConditionAdminPrincipalKnown {
-						return familyConditionTrue
-					}
-					return familyConditionFalse
-				}(),
-			},
-		},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogConfigTrustAnchorsChangedDescriptor{}, resolveGeneratedLogMandatory(input.MandatoryControlPlaneMutation), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 37, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogCorrelationRelationshipChanged(input LogCorrelationRelationshipChangedInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawSemanticEventID.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawLogicalEventID.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawConnectorInstanceID.Get()
-	generatedValue15, generatedPresent15 := input.DefenseClawCorrelationRelationshipEvidenceRecordID.Get()
-	privateInput := familyLogBuildInput{
-		envelope:   input.Envelope,
-		severity:   input.Severity,
-		logLevel:   input.LogLevel,
-		outcome:    Present(input.Outcome),
-		values:     familyFieldValues{{key: "defenseclaw.semantic_event.id", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.logical_event.id", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.connector.instance.id", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.correlation.relationship.id", value: input.DefenseClawCorrelationRelationshipID, present: true}, {key: "defenseclaw.correlation.relationship.type", value: input.DefenseClawCorrelationRelationshipType, present: true}, {key: "defenseclaw.correlation.relationship.source_kind", value: input.DefenseClawCorrelationRelationshipSourceKind, present: true}, {key: "defenseclaw.correlation.relationship.source_id", value: input.DefenseClawCorrelationRelationshipSourceID, present: true}, {key: "defenseclaw.correlation.relationship.target_kind", value: input.DefenseClawCorrelationRelationshipTargetKind, present: true}, {key: "defenseclaw.correlation.relationship.target_id", value: input.DefenseClawCorrelationRelationshipTargetID, present: true}, {key: "defenseclaw.correlation.relationship.method", value: input.DefenseClawCorrelationRelationshipMethod, present: true}, {key: "defenseclaw.correlation.relationship.status", value: input.DefenseClawCorrelationRelationshipStatus, present: true}, {key: "defenseclaw.correlation.relationship.rule_id", value: input.DefenseClawCorrelationRelationshipRuleID, present: true}, {key: "defenseclaw.correlation.relationship.rule_version", value: input.DefenseClawCorrelationRelationshipRuleVersion, present: true}, {key: "defenseclaw.correlation.relationship.confidence", value: input.DefenseClawCorrelationRelationshipConfidence, present: true}, {key: "defenseclaw.correlation.relationship.evidence_count", value: input.DefenseClawCorrelationRelationshipEvidenceCount, present: true}, {key: "defenseclaw.correlation.relationship.evidence_record_id", value: generatedValue15, present: generatedPresent15}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogCorrelationRelationshipChangedDescriptor{}, resolveGeneratedLogMandatory(false), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 38, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogDestinationAuthenticationFailed(input LogDestinationAuthenticationFailedInput) (Record, error) {
-	generatedValue2, generatedPresent2 := input.DefenseClawHealthErrorSummary.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawSchemaErrorCode.Get()
-	privateInput := familyLogBuildInput{
-		envelope:   input.Envelope,
-		severity:   input.Severity,
-		logLevel:   input.LogLevel,
-		outcome:    Present(input.Outcome),
-		values:     familyFieldValues{{key: "defenseclaw.health.subsystem", value: input.DefenseClawHealthSubsystem, present: true}, {key: "defenseclaw.health.state", value: input.DefenseClawHealthState, present: true}, {key: "defenseclaw.health.error_summary", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.schema.error_code", value: generatedValue3, present: generatedPresent3}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogDestinationAuthenticationFailedDescriptor{}, resolveGeneratedLogMandatory(input.MandatoryProtectedBoundaryAuthFailure), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 39, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogDestinationAuthorizationDenied(input LogDestinationAuthorizationDeniedInput) (Record, error) {
-	generatedValue2, generatedPresent2 := input.DefenseClawHealthErrorSummary.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawSchemaErrorCode.Get()
-	privateInput := familyLogBuildInput{
-		envelope:   input.Envelope,
-		severity:   input.Severity,
-		logLevel:   input.LogLevel,
-		outcome:    Present(input.Outcome),
-		values:     familyFieldValues{{key: "defenseclaw.health.subsystem", value: input.DefenseClawHealthSubsystem, present: true}, {key: "defenseclaw.health.state", value: input.DefenseClawHealthState, present: true}, {key: "defenseclaw.health.error_summary", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.schema.error_code", value: generatedValue3, present: generatedPresent3}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogDestinationAuthorizationDeniedDescriptor{}, resolveGeneratedLogMandatory(input.MandatoryProtectedBoundaryAuthFailure), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 40, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogDestinationExportFailed(input LogDestinationExportFailedInput) (Record, error) {
-	generatedValue2, generatedPresent2 := input.DefenseClawHealthErrorSummary.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawSchemaErrorCode.Get()
-	privateInput := familyLogBuildInput{
-		envelope:   input.Envelope,
-		severity:   input.Severity,
-		logLevel:   input.LogLevel,
-		outcome:    Present(input.Outcome),
-		values:     familyFieldValues{{key: "defenseclaw.health.subsystem", value: input.DefenseClawHealthSubsystem, present: true}, {key: "defenseclaw.health.state", value: input.DefenseClawHealthState, present: true}, {key: "defenseclaw.health.error_summary", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.schema.error_code", value: generatedValue3, present: generatedPresent3}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogDestinationExportFailedDescriptor{}, resolveGeneratedLogMandatory(input.MandatoryDurableHealthTransition || input.MandatoryExporterInitializationFailure), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 41, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogDestinationQueueFull(input LogDestinationQueueFullInput) (Record, error) {
-	generatedValue2, generatedPresent2 := input.DefenseClawHealthErrorSummary.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawSchemaErrorCode.Get()
-	privateInput := familyLogBuildInput{
-		envelope:   input.Envelope,
-		severity:   input.Severity,
-		logLevel:   input.LogLevel,
-		outcome:    Present(input.Outcome),
-		values:     familyFieldValues{{key: "defenseclaw.health.subsystem", value: input.DefenseClawHealthSubsystem, present: true}, {key: "defenseclaw.health.state", value: input.DefenseClawHealthState, present: true}, {key: "defenseclaw.health.error_summary", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.schema.error_code", value: generatedValue3, present: generatedPresent3}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogDestinationQueueFullDescriptor{}, resolveGeneratedLogMandatory(input.MandatoryDurableHealthTransition), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 42, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogDestinationTestAttempted(input LogDestinationTestAttemptedInput) (Record, error) {
-	generatedValue1, generatedPresent1 := input.DefenseClawAdminPrincipalRef.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawAdminAuthnMethod.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawAdminChangeSetHash.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawAdminActorRef.Get()
-	generatedValue5, generatedPresent5 := input.DefenseClawAdminOrigin.Get()
-	generatedValue6, generatedPresent6 := input.DefenseClawAdminTargetRef.Get()
-	generatedValue7, generatedPresent7 := input.DefenseClawAdminTargetTypeDetail.Get()
-	generatedValue8, generatedPresent8 := input.DefenseClawAdminBeforeSummary.Get()
-	generatedValue9, generatedPresent9 := input.DefenseClawAdminAfterSummary.Get()
-	generatedValue10, generatedPresent10 := input.DefenseClawAdminBeforeState.Get()
-	generatedValue11, generatedPresent11 := input.DefenseClawAdminAfterState.Get()
-	generatedValue12, generatedPresent12 := input.DefenseClawAdminDiff.Get()
-	generatedValue13, generatedPresent13 := input.DefenseClawAdminReason.Get()
-	generatedValue14, generatedPresent14 := input.DefenseClawAdminReasonDetail.Get()
-	generatedValue15, generatedPresent15 := input.DefenseClawAdminRevision.Get()
-	generatedValue16, generatedPresent16 := input.DefenseClawAdminCurrentRevision.Get()
-	generatedValue17, generatedPresent17 := input.DefenseClawAdminChangeCount.Get()
-	generatedValue22, generatedPresent22 := input.DefenseClawDestinationTestFailureClass.Get()
-	privateInput := familyLogBuildInput{
-		envelope: input.Envelope,
-		severity: input.Severity,
-		logLevel: input.LogLevel,
-		outcome:  Present(input.Outcome),
-		values:   familyFieldValues{{key: "defenseclaw.admin.operation", value: input.DefenseClawAdminOperation, present: true}, {key: "defenseclaw.admin.principal_ref", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.admin.authn_method", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.admin.change_set_hash", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.admin.actor_ref", value: generatedValue4, present: generatedPresent4}, {key: "defenseclaw.admin.origin", value: generatedValue5, present: generatedPresent5}, {key: "defenseclaw.admin.target_ref", value: generatedValue6, present: generatedPresent6}, {key: "defenseclaw.admin.target_type_detail", value: generatedValue7, present: generatedPresent7}, {key: "defenseclaw.admin.before_summary", value: generatedValue8, present: generatedPresent8}, {key: "defenseclaw.admin.after_summary", value: generatedValue9, present: generatedPresent9}, {key: "defenseclaw.admin.before_state", value: generatedValue10, present: generatedPresent10}, {key: "defenseclaw.admin.after_state", value: generatedValue11, present: generatedPresent11}, {key: "defenseclaw.admin.diff", value: generatedValue12, present: generatedPresent12}, {key: "defenseclaw.admin.reason", value: generatedValue13, present: generatedPresent13}, {key: "defenseclaw.admin.reason_detail", value: generatedValue14, present: generatedPresent14}, {key: "defenseclaw.admin.revision", value: generatedValue15, present: generatedPresent15}, {key: "defenseclaw.admin.current_revision", value: generatedValue16, present: generatedPresent16}, {key: "defenseclaw.admin.change_count", value: generatedValue17, present: generatedPresent17}, {key: "defenseclaw.destination.id", value: input.DefenseClawDestinationID, present: true}, {key: "defenseclaw.destination.test.probe_id", value: input.DefenseClawDestinationTestProbeID, present: true}, {key: "defenseclaw.destination.test.mode", value: input.DefenseClawDestinationTestMode, present: true}, {key: "defenseclaw.destination.test.result", value: input.DefenseClawDestinationTestResult, present: true}, {key: "defenseclaw.destination.test.failure_class", value: generatedValue22, present: generatedPresent22}},
-		conditions: familyConditionFacts{
-			{
-				id: "admin-principal-known-v1",
-				state: func() familyConditionState {
-					if input.ConditionAdminPrincipalKnown {
-						return familyConditionTrue
-					}
-					return familyConditionFalse
-				}(),
-			},
-			{
-				id: "destination-test-failed-v1",
-				state: func() familyConditionState {
-					if input.ConditionDestinationTestFailed {
-						return familyConditionTrue
-					}
-					return familyConditionFalse
-				}(),
-			},
-		},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogDestinationTestAttemptedDescriptor{}, resolveGeneratedLogMandatory(input.MandatoryDestinationTestActivity), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 43, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogDestinationTestCompleted(input LogDestinationTestCompletedInput) (Record, error) {
-	generatedValue1, generatedPresent1 := input.DefenseClawAdminPrincipalRef.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawAdminAuthnMethod.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawAdminChangeSetHash.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawAdminActorRef.Get()
-	generatedValue5, generatedPresent5 := input.DefenseClawAdminOrigin.Get()
-	generatedValue6, generatedPresent6 := input.DefenseClawAdminTargetRef.Get()
-	generatedValue7, generatedPresent7 := input.DefenseClawAdminTargetTypeDetail.Get()
-	generatedValue8, generatedPresent8 := input.DefenseClawAdminBeforeSummary.Get()
-	generatedValue9, generatedPresent9 := input.DefenseClawAdminAfterSummary.Get()
-	generatedValue10, generatedPresent10 := input.DefenseClawAdminBeforeState.Get()
-	generatedValue11, generatedPresent11 := input.DefenseClawAdminAfterState.Get()
-	generatedValue12, generatedPresent12 := input.DefenseClawAdminDiff.Get()
-	generatedValue13, generatedPresent13 := input.DefenseClawAdminReason.Get()
-	generatedValue14, generatedPresent14 := input.DefenseClawAdminReasonDetail.Get()
-	generatedValue15, generatedPresent15 := input.DefenseClawAdminRevision.Get()
-	generatedValue16, generatedPresent16 := input.DefenseClawAdminCurrentRevision.Get()
-	generatedValue17, generatedPresent17 := input.DefenseClawAdminChangeCount.Get()
-	generatedValue22, generatedPresent22 := input.DefenseClawDestinationTestFailureClass.Get()
-	privateInput := familyLogBuildInput{
-		envelope: input.Envelope,
-		severity: input.Severity,
-		logLevel: input.LogLevel,
-		outcome:  Present(input.Outcome),
-		values:   familyFieldValues{{key: "defenseclaw.admin.operation", value: input.DefenseClawAdminOperation, present: true}, {key: "defenseclaw.admin.principal_ref", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.admin.authn_method", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.admin.change_set_hash", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.admin.actor_ref", value: generatedValue4, present: generatedPresent4}, {key: "defenseclaw.admin.origin", value: generatedValue5, present: generatedPresent5}, {key: "defenseclaw.admin.target_ref", value: generatedValue6, present: generatedPresent6}, {key: "defenseclaw.admin.target_type_detail", value: generatedValue7, present: generatedPresent7}, {key: "defenseclaw.admin.before_summary", value: generatedValue8, present: generatedPresent8}, {key: "defenseclaw.admin.after_summary", value: generatedValue9, present: generatedPresent9}, {key: "defenseclaw.admin.before_state", value: generatedValue10, present: generatedPresent10}, {key: "defenseclaw.admin.after_state", value: generatedValue11, present: generatedPresent11}, {key: "defenseclaw.admin.diff", value: generatedValue12, present: generatedPresent12}, {key: "defenseclaw.admin.reason", value: generatedValue13, present: generatedPresent13}, {key: "defenseclaw.admin.reason_detail", value: generatedValue14, present: generatedPresent14}, {key: "defenseclaw.admin.revision", value: generatedValue15, present: generatedPresent15}, {key: "defenseclaw.admin.current_revision", value: generatedValue16, present: generatedPresent16}, {key: "defenseclaw.admin.change_count", value: generatedValue17, present: generatedPresent17}, {key: "defenseclaw.destination.id", value: input.DefenseClawDestinationID, present: true}, {key: "defenseclaw.destination.test.probe_id", value: input.DefenseClawDestinationTestProbeID, present: true}, {key: "defenseclaw.destination.test.mode", value: input.DefenseClawDestinationTestMode, present: true}, {key: "defenseclaw.destination.test.result", value: input.DefenseClawDestinationTestResult, present: true}, {key: "defenseclaw.destination.test.failure_class", value: generatedValue22, present: generatedPresent22}},
-		conditions: familyConditionFacts{
-			{
-				id: "admin-principal-known-v1",
-				state: func() familyConditionState {
-					if input.ConditionAdminPrincipalKnown {
-						return familyConditionTrue
-					}
-					return familyConditionFalse
-				}(),
-			},
-			{
-				id: "destination-test-failed-v1",
-				state: func() familyConditionState {
-					if input.ConditionDestinationTestFailed {
-						return familyConditionTrue
-					}
-					return familyConditionFalse
-				}(),
-			},
-		},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogDestinationTestCompletedDescriptor{}, resolveGeneratedLogMandatory(input.MandatoryDestinationTestActivity), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 44, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogDestinationUpdated(input LogDestinationUpdatedInput) (Record, error) {
-	generatedValue1, generatedPresent1 := input.DefenseClawAdminPrincipalRef.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawAdminAuthnMethod.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawAdminChangeSetHash.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawAdminActorRef.Get()
-	generatedValue5, generatedPresent5 := input.DefenseClawAdminOrigin.Get()
-	generatedValue6, generatedPresent6 := input.DefenseClawAdminTargetRef.Get()
-	generatedValue7, generatedPresent7 := input.DefenseClawAdminTargetTypeDetail.Get()
-	generatedValue8, generatedPresent8 := input.DefenseClawAdminBeforeSummary.Get()
-	generatedValue9, generatedPresent9 := input.DefenseClawAdminAfterSummary.Get()
-	generatedValue10, generatedPresent10 := input.DefenseClawAdminBeforeState.Get()
-	generatedValue11, generatedPresent11 := input.DefenseClawAdminAfterState.Get()
-	generatedValue12, generatedPresent12 := input.DefenseClawAdminDiff.Get()
-	generatedValue13, generatedPresent13 := input.DefenseClawAdminReason.Get()
-	generatedValue14, generatedPresent14 := input.DefenseClawAdminReasonDetail.Get()
-	generatedValue15, generatedPresent15 := input.DefenseClawAdminRevision.Get()
-	generatedValue16, generatedPresent16 := input.DefenseClawAdminCurrentRevision.Get()
-	generatedValue17, generatedPresent17 := input.DefenseClawAdminChangeCount.Get()
-	privateInput := familyLogBuildInput{
-		envelope: input.Envelope,
-		severity: input.Severity,
-		logLevel: input.LogLevel,
-		outcome:  Present(input.Outcome),
-		values:   familyFieldValues{{key: "defenseclaw.admin.operation", value: input.DefenseClawAdminOperation, present: true}, {key: "defenseclaw.admin.principal_ref", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.admin.authn_method", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.admin.change_set_hash", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.admin.actor_ref", value: generatedValue4, present: generatedPresent4}, {key: "defenseclaw.admin.origin", value: generatedValue5, present: generatedPresent5}, {key: "defenseclaw.admin.target_ref", value: generatedValue6, present: generatedPresent6}, {key: "defenseclaw.admin.target_type_detail", value: generatedValue7, present: generatedPresent7}, {key: "defenseclaw.admin.before_summary", value: generatedValue8, present: generatedPresent8}, {key: "defenseclaw.admin.after_summary", value: generatedValue9, present: generatedPresent9}, {key: "defenseclaw.admin.before_state", value: generatedValue10, present: generatedPresent10}, {key: "defenseclaw.admin.after_state", value: generatedValue11, present: generatedPresent11}, {key: "defenseclaw.admin.diff", value: generatedValue12, present: generatedPresent12}, {key: "defenseclaw.admin.reason", value: generatedValue13, present: generatedPresent13}, {key: "defenseclaw.admin.reason_detail", value: generatedValue14, present: generatedPresent14}, {key: "defenseclaw.admin.revision", value: generatedValue15, present: generatedPresent15}, {key: "defenseclaw.admin.current_revision", value: generatedValue16, present: generatedPresent16}, {key: "defenseclaw.admin.change_count", value: generatedValue17, present: generatedPresent17}},
-		conditions: familyConditionFacts{
-			{
-				id: "admin-principal-known-v1",
-				state: func() familyConditionState {
-					if input.ConditionAdminPrincipalKnown {
-						return familyConditionTrue
-					}
-					return familyConditionFalse
-				}(),
-			},
-		},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogDestinationUpdatedDescriptor{}, resolveGeneratedLogMandatory(input.MandatoryControlPlaneMutation), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 45, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogDiagnosticMessage(input LogDiagnosticMessageInput) (Record, error) {
-	generatedValue1, generatedPresent1 := input.DefenseClawDiagnosticMessage.Get()
-	privateInput := familyLogBuildInput{
-		envelope:   input.Envelope,
-		severity:   input.Severity,
-		logLevel:   input.LogLevel,
-		outcome:    Absent[Outcome](),
-		values:     familyFieldValues{{key: "defenseclaw.diagnostic.component", value: input.DefenseClawDiagnosticComponent, present: true}, {key: "defenseclaw.diagnostic.message", value: generatedValue1, present: generatedPresent1}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogDiagnosticMessageDescriptor{}, resolveGeneratedLogMandatory(false), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 46, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogDiagnosticSnapshot(input LogDiagnosticSnapshotInput) (Record, error) {
-	generatedValue1, generatedPresent1 := input.DefenseClawDiagnosticMessage.Get()
-	privateInput := familyLogBuildInput{
-		envelope:   input.Envelope,
-		severity:   input.Severity,
-		logLevel:   input.LogLevel,
-		outcome:    Absent[Outcome](),
-		values:     familyFieldValues{{key: "defenseclaw.diagnostic.component", value: input.DefenseClawDiagnosticComponent, present: true}, {key: "defenseclaw.diagnostic.message", value: generatedValue1, present: generatedPresent1}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogDiagnosticSnapshotDescriptor{}, resolveGeneratedLogMandatory(false), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 47, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogEndpointHealthReported(input LogEndpointHealthReportedInput) (Record, error) {
-	generatedInput6, generatedPresent6 := input.DefenseClawHealthReasons.Get()
-	generatedValue6, err := encodeTelemetryStructuredDefenseClawHealthReasons("defenseclaw.health.reasons", generatedInput6, generatedPresent6)
-	if err != nil {
-		return Record{}, err
-	}
-	generatedValue7, generatedPresent7 := input.DefenseClawHealthReasonsTruncated.Get()
-	generatedValue8, generatedPresent8 := input.DefenseClawHealthVersionProduct.Get()
-	generatedValue9, generatedPresent9 := input.DefenseClawHealthVersionPolicyBundle.Get()
-	generatedValue10, generatedPresent10 := input.DefenseClawHealthVersionAvc.Get()
-	generatedValue11, generatedPresent11 := input.DefenseClawHealthOsVersion.Get()
-	generatedValue12, generatedPresent12 := input.DefenseClawHealthGatewayStartedAt.Get()
-	generatedValue13, generatedPresent13 := input.DefenseClawHealthGatewayUptimeS.Get()
-	generatedValue14, generatedPresent14 := input.DefenseClawHealthGatewayConfiguration.Get()
-	generatedInput15, generatedPresent15 := input.DefenseClawHealthSubsystems.Get()
-	generatedValue15, err := encodeTelemetryStructuredDefenseClawHealthSubsystems("defenseclaw.health.subsystems", generatedInput15, generatedPresent15)
-	if err != nil {
-		return Record{}, err
-	}
-	generatedValue16, generatedPresent16 := input.DefenseClawHealthSubsystemsTruncated.Get()
-	generatedValue17, generatedPresent17 := input.DefenseClawHealthGuardianState.Get()
-	generatedValue18, generatedPresent18 := input.DefenseClawHealthGuardianLastPassAt.Get()
-	generatedValue19, generatedPresent19 := input.DefenseClawHealthHooksTargets.Get()
-	generatedValue20, generatedPresent20 := input.DefenseClawHealthHooksOk.Get()
-	generatedValue21, generatedPresent21 := input.DefenseClawHealthHooksFailed.Get()
-	generatedValue22, generatedPresent22 := input.DefenseClawHealthHooksPending.Get()
-	generatedInput23, generatedPresent23 := input.DefenseClawHealthHooksConnectors.Get()
-	generatedValue23, err := encodeTelemetryStructuredDefenseClawHealthHookConnectors("defenseclaw.health.hooks.connectors", generatedInput23, generatedPresent23)
-	if err != nil {
-		return Record{}, err
-	}
-	generatedValue24, generatedPresent24 := input.DefenseClawHealthHooksConnectorsTruncated.Get()
-	generatedInput25, generatedPresent25 := input.DefenseClawHealthHooksFailingTargets.Get()
-	generatedValue25, err := encodeTelemetryStructuredDefenseClawHealthFailingTargets("defenseclaw.health.hooks.failing_targets", generatedInput25, generatedPresent25)
-	if err != nil {
-		return Record{}, err
-	}
-	generatedValue26, generatedPresent26 := input.DefenseClawHealthHooksFailingTargetsTruncated.Get()
-	generatedValue27, generatedPresent27 := input.DefenseClawHealthInspectionAIDefense.Get()
-	generatedValue28, generatedPresent28 := input.DefenseClawHealthInspectionUnavailableCode.Get()
-	generatedValue29, generatedPresent29 := input.DefenseClawHealthInspectionCmidToken.Get()
-	generatedValue30, generatedPresent30 := input.DefenseClawHealthInspectionCmidLastSuccessAt.Get()
-	generatedValue31, generatedPresent31 := input.DefenseClawHealthInspectionFailOpenSinceLast.Get()
-	generatedValue32, generatedPresent32 := input.DefenseClawHealthCloudDeliveryState.Get()
-	generatedValue33, generatedPresent33 := input.DefenseClawHealthCloudDeliveryCircuit.Get()
-	generatedValue34, generatedPresent34 := input.DefenseClawHealthCloudDeliveryConsecutiveFailures.Get()
-	generatedValue35, generatedPresent35 := input.DefenseClawHealthCloudDeliveryLastSuccessAt.Get()
-	generatedValue36, generatedPresent36 := input.DefenseClawHealthCloudDeliveryLastFailureClass.Get()
-	generatedValue37, generatedPresent37 := input.DefenseClawHealthCloudDeliveryDroppedSinceLast.Get()
-	generatedValue38, generatedPresent38 := input.DefenseClawHealthLocalStoreAuditStore.Get()
-	privateInput := familyLogBuildInput{
-		envelope:   input.Envelope,
-		severity:   input.Severity,
-		logLevel:   input.LogLevel,
-		outcome:    Present(input.Outcome),
-		values:     familyFieldValues{{key: "defenseclaw.health.report_id", value: input.DefenseClawHealthReportID, present: true}, {key: "defenseclaw.health.sequence", value: input.DefenseClawHealthSequence, present: true}, {key: "defenseclaw.health.trigger", value: input.DefenseClawHealthTrigger, present: true}, {key: "defenseclaw.health.observed_at", value: input.DefenseClawHealthObservedAt, present: true}, {key: "defenseclaw.health.report_interval_s", value: input.DefenseClawHealthReportIntervalS, present: true}, {key: "defenseclaw.health.status", value: input.DefenseClawHealthStatus, present: true}, generatedValue6, {key: "defenseclaw.health.reasons_truncated", value: generatedValue7, present: generatedPresent7}, {key: "defenseclaw.health.version.product", value: generatedValue8, present: generatedPresent8}, {key: "defenseclaw.health.version.policy_bundle", value: generatedValue9, present: generatedPresent9}, {key: "defenseclaw.health.version.avc", value: generatedValue10, present: generatedPresent10}, {key: "defenseclaw.health.os.version", value: generatedValue11, present: generatedPresent11}, {key: "defenseclaw.health.gateway.started_at", value: generatedValue12, present: generatedPresent12}, {key: "defenseclaw.health.gateway.uptime_s", value: generatedValue13, present: generatedPresent13}, {key: "defenseclaw.health.gateway.configuration", value: generatedValue14, present: generatedPresent14}, generatedValue15, {key: "defenseclaw.health.subsystems_truncated", value: generatedValue16, present: generatedPresent16}, {key: "defenseclaw.health.guardian.state", value: generatedValue17, present: generatedPresent17}, {key: "defenseclaw.health.guardian.last_pass_at", value: generatedValue18, present: generatedPresent18}, {key: "defenseclaw.health.hooks.targets", value: generatedValue19, present: generatedPresent19}, {key: "defenseclaw.health.hooks.ok", value: generatedValue20, present: generatedPresent20}, {key: "defenseclaw.health.hooks.failed", value: generatedValue21, present: generatedPresent21}, {key: "defenseclaw.health.hooks.pending", value: generatedValue22, present: generatedPresent22}, generatedValue23, {key: "defenseclaw.health.hooks.connectors_truncated", value: generatedValue24, present: generatedPresent24}, generatedValue25, {key: "defenseclaw.health.hooks.failing_targets_truncated", value: generatedValue26, present: generatedPresent26}, {key: "defenseclaw.health.inspection.ai_defense", value: generatedValue27, present: generatedPresent27}, {key: "defenseclaw.health.inspection.unavailable_code", value: generatedValue28, present: generatedPresent28}, {key: "defenseclaw.health.inspection.cmid_token", value: generatedValue29, present: generatedPresent29}, {key: "defenseclaw.health.inspection.cmid_last_success_at", value: generatedValue30, present: generatedPresent30}, {key: "defenseclaw.health.inspection.fail_open_since_last", value: generatedValue31, present: generatedPresent31}, {key: "defenseclaw.health.cloud_delivery.state", value: generatedValue32, present: generatedPresent32}, {key: "defenseclaw.health.cloud_delivery.circuit", value: generatedValue33, present: generatedPresent33}, {key: "defenseclaw.health.cloud_delivery.consecutive_failures", value: generatedValue34, present: generatedPresent34}, {key: "defenseclaw.health.cloud_delivery.last_success_at", value: generatedValue35, present: generatedPresent35}, {key: "defenseclaw.health.cloud_delivery.last_failure_class", value: generatedValue36, present: generatedPresent36}, {key: "defenseclaw.health.cloud_delivery.dropped_since_last", value: generatedValue37, present: generatedPresent37}, {key: "defenseclaw.health.local_store.audit_store", value: generatedValue38, present: generatedPresent38}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogEndpointHealthReportedDescriptor{}, resolveGeneratedLogMandatory(false), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 48, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogFleetAlert(input LogFleetAlertInput) (Record, error) {
-	generatedValue2, generatedPresent2 := input.DefenseClawHealthErrorSummary.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawSchemaErrorCode.Get()
-	privateInput := familyLogBuildInput{
-		envelope:   input.Envelope,
-		severity:   input.Severity,
-		logLevel:   input.LogLevel,
-		outcome:    Present(input.Outcome),
-		values:     familyFieldValues{{key: "defenseclaw.health.subsystem", value: input.DefenseClawHealthSubsystem, present: true}, {key: "defenseclaw.health.state", value: input.DefenseClawHealthState, present: true}, {key: "defenseclaw.health.error_summary", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.schema.error_code", value: generatedValue3, present: generatedPresent3}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogFleetAlertDescriptor{}, resolveGeneratedLogMandatory(input.MandatoryDurableHealthTransition), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 49, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogFleetDeviceCommand(input LogFleetDeviceCommandInput) (Record, error) {
-	generatedValue1, generatedPresent1 := input.DefenseClawAdminPrincipalRef.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawAdminAuthnMethod.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawAdminChangeSetHash.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawAdminActorRef.Get()
-	generatedValue5, generatedPresent5 := input.DefenseClawAdminOrigin.Get()
-	generatedValue6, generatedPresent6 := input.DefenseClawAdminTargetRef.Get()
-	generatedValue7, generatedPresent7 := input.DefenseClawAdminTargetTypeDetail.Get()
-	generatedValue8, generatedPresent8 := input.DefenseClawAdminBeforeSummary.Get()
-	generatedValue9, generatedPresent9 := input.DefenseClawAdminAfterSummary.Get()
-	generatedValue10, generatedPresent10 := input.DefenseClawAdminBeforeState.Get()
-	generatedValue11, generatedPresent11 := input.DefenseClawAdminAfterState.Get()
-	generatedValue12, generatedPresent12 := input.DefenseClawAdminDiff.Get()
-	generatedValue13, generatedPresent13 := input.DefenseClawAdminReason.Get()
-	generatedValue14, generatedPresent14 := input.DefenseClawAdminReasonDetail.Get()
-	generatedValue15, generatedPresent15 := input.DefenseClawAdminRevision.Get()
-	generatedValue16, generatedPresent16 := input.DefenseClawAdminCurrentRevision.Get()
-	generatedValue17, generatedPresent17 := input.DefenseClawAdminChangeCount.Get()
-	privateInput := familyLogBuildInput{
-		envelope: input.Envelope,
-		severity: input.Severity,
-		logLevel: input.LogLevel,
-		outcome:  Present(input.Outcome),
-		values:   familyFieldValues{{key: "defenseclaw.admin.operation", value: input.DefenseClawAdminOperation, present: true}, {key: "defenseclaw.admin.principal_ref", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.admin.authn_method", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.admin.change_set_hash", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.admin.actor_ref", value: generatedValue4, present: generatedPresent4}, {key: "defenseclaw.admin.origin", value: generatedValue5, present: generatedPresent5}, {key: "defenseclaw.admin.target_ref", value: generatedValue6, present: generatedPresent6}, {key: "defenseclaw.admin.target_type_detail", value: generatedValue7, present: generatedPresent7}, {key: "defenseclaw.admin.before_summary", value: generatedValue8, present: generatedPresent8}, {key: "defenseclaw.admin.after_summary", value: generatedValue9, present: generatedPresent9}, {key: "defenseclaw.admin.before_state", value: generatedValue10, present: generatedPresent10}, {key: "defenseclaw.admin.after_state", value: generatedValue11, present: generatedPresent11}, {key: "defenseclaw.admin.diff", value: generatedValue12, present: generatedPresent12}, {key: "defenseclaw.admin.reason", value: generatedValue13, present: generatedPresent13}, {key: "defenseclaw.admin.reason_detail", value: generatedValue14, present: generatedPresent14}, {key: "defenseclaw.admin.revision", value: generatedValue15, present: generatedPresent15}, {key: "defenseclaw.admin.current_revision", value: generatedValue16, present: generatedPresent16}, {key: "defenseclaw.admin.change_count", value: generatedValue17, present: generatedPresent17}},
-		conditions: familyConditionFacts{
-			{
-				id: "admin-principal-known-v1",
-				state: func() familyConditionState {
-					if input.ConditionAdminPrincipalKnown {
-						return familyConditionTrue
-					}
-					return familyConditionFalse
-				}(),
-			},
-		},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogFleetDeviceCommandDescriptor{}, resolveGeneratedLogMandatory(input.MandatoryEnforcedOutcome), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 50, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogFleetDeviceCredentialProvisionAuthorized(input LogFleetDeviceCredentialProvisionAuthorizedInput) (Record, error) {
-	generatedValue1, generatedPresent1 := input.DefenseClawAdminPrincipalRef.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawAdminAuthnMethod.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawAdminChangeSetHash.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawAdminActorRef.Get()
-	generatedValue5, generatedPresent5 := input.DefenseClawAdminOrigin.Get()
-	generatedValue6, generatedPresent6 := input.DefenseClawAdminTargetRef.Get()
-	generatedValue7, generatedPresent7 := input.DefenseClawAdminTargetTypeDetail.Get()
-	generatedValue8, generatedPresent8 := input.DefenseClawAdminBeforeSummary.Get()
-	generatedValue9, generatedPresent9 := input.DefenseClawAdminAfterSummary.Get()
-	generatedValue10, generatedPresent10 := input.DefenseClawAdminBeforeState.Get()
-	generatedValue11, generatedPresent11 := input.DefenseClawAdminAfterState.Get()
-	generatedValue12, generatedPresent12 := input.DefenseClawAdminDiff.Get()
-	generatedValue13, generatedPresent13 := input.DefenseClawAdminReason.Get()
-	generatedValue14, generatedPresent14 := input.DefenseClawAdminReasonDetail.Get()
-	generatedValue15, generatedPresent15 := input.DefenseClawAdminRevision.Get()
-	generatedValue16, generatedPresent16 := input.DefenseClawAdminCurrentRevision.Get()
-	generatedValue17, generatedPresent17 := input.DefenseClawAdminChangeCount.Get()
-	privateInput := familyLogBuildInput{
-		envelope: input.Envelope,
-		severity: input.Severity,
-		logLevel: input.LogLevel,
-		outcome:  Present(input.Outcome),
-		values:   familyFieldValues{{key: "defenseclaw.admin.operation", value: input.DefenseClawAdminOperation, present: true}, {key: "defenseclaw.admin.principal_ref", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.admin.authn_method", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.admin.change_set_hash", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.admin.actor_ref", value: generatedValue4, present: generatedPresent4}, {key: "defenseclaw.admin.origin", value: generatedValue5, present: generatedPresent5}, {key: "defenseclaw.admin.target_ref", value: generatedValue6, present: generatedPresent6}, {key: "defenseclaw.admin.target_type_detail", value: generatedValue7, present: generatedPresent7}, {key: "defenseclaw.admin.before_summary", value: generatedValue8, present: generatedPresent8}, {key: "defenseclaw.admin.after_summary", value: generatedValue9, present: generatedPresent9}, {key: "defenseclaw.admin.before_state", value: generatedValue10, present: generatedPresent10}, {key: "defenseclaw.admin.after_state", value: generatedValue11, present: generatedPresent11}, {key: "defenseclaw.admin.diff", value: generatedValue12, present: generatedPresent12}, {key: "defenseclaw.admin.reason", value: generatedValue13, present: generatedPresent13}, {key: "defenseclaw.admin.reason_detail", value: generatedValue14, present: generatedPresent14}, {key: "defenseclaw.admin.revision", value: generatedValue15, present: generatedPresent15}, {key: "defenseclaw.admin.current_revision", value: generatedValue16, present: generatedPresent16}, {key: "defenseclaw.admin.change_count", value: generatedValue17, present: generatedPresent17}},
-		conditions: familyConditionFacts{
-			{
-				id: "admin-principal-known-v1",
-				state: func() familyConditionState {
-					if input.ConditionAdminPrincipalKnown {
-						return familyConditionTrue
-					}
-					return familyConditionFalse
-				}(),
-			},
-		},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogFleetDeviceCredentialProvisionAuthorizedDescriptor{}, resolveGeneratedLogMandatory(false), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 51, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogFleetDeviceDecommission(input LogFleetDeviceDecommissionInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawEvaluationID.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawFindingID.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawScanID.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawPolicyID.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawPolicyVersion.Get()
-	generatedValue5, generatedPresent5 := input.DefenseClawEnforcementID.Get()
-	generatedValue6, generatedPresent6 := input.DefenseClawApprovalID.Get()
-	generatedValue7, generatedPresent7 := input.DefenseClawPolicyEffectiveDigest.Get()
-	generatedValue8, generatedPresent8 := input.DefenseClawPolicyGeneration.Get()
-	generatedValue10, generatedPresent10 := input.DefenseClawAssetType.Get()
-	generatedValue12, generatedPresent12 := input.DefenseClawAssetPreviousState.Get()
-	generatedValue13, generatedPresent13 := input.DefenseClawAssetResultingState.Get()
-	generatedValue14, generatedPresent14 := input.DefenseClawAssetTargetRef.Get()
-	generatedValue15, generatedPresent15 := input.DefenseClawAssetTargetPath.Get()
-	generatedValue16, generatedPresent16 := input.DefenseClawAssetTransitionReason.Get()
-	generatedValue17, generatedPresent17 := input.DefenseClawAssetTransitionCode.Get()
-	generatedValue18, generatedPresent18 := input.DefenseClawAssetTransitionInitiator.Get()
-	generatedValue19, generatedPresent19 := input.DefenseClawAssetInstallAction.Get()
-	generatedValue20, generatedPresent20 := input.DefenseClawAssetFileAction.Get()
-	generatedValue21, generatedPresent21 := input.DefenseClawAssetRuntimeAction.Get()
-	privateInput := familyLogBuildInput{
-		envelope:   input.Envelope,
-		severity:   input.Severity,
-		logLevel:   input.LogLevel,
-		outcome:    Present(input.Outcome),
-		values:     familyFieldValues{{key: "defenseclaw.evaluation.id", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.finding.id", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.scan.id", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.policy.id", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.policy.version", value: generatedValue4, present: generatedPresent4}, {key: "defenseclaw.enforcement.id", value: generatedValue5, present: generatedPresent5}, {key: "defenseclaw.approval.id", value: generatedValue6, present: generatedPresent6}, {key: "defenseclaw.policy.effective_digest", value: generatedValue7, present: generatedPresent7}, {key: "defenseclaw.policy.generation", value: generatedValue8, present: generatedPresent8}, {key: "defenseclaw.asset.id", value: input.DefenseClawAssetID, present: true}, {key: "defenseclaw.asset.type", value: generatedValue10, present: generatedPresent10}, {key: "defenseclaw.asset.transition", value: input.DefenseClawAssetTransition, present: true}, {key: "defenseclaw.asset.previous_state", value: generatedValue12, present: generatedPresent12}, {key: "defenseclaw.asset.resulting_state", value: generatedValue13, present: generatedPresent13}, {key: "defenseclaw.asset.target_ref", value: generatedValue14, present: generatedPresent14}, {key: "defenseclaw.asset.target_path", value: generatedValue15, present: generatedPresent15}, {key: "defenseclaw.asset.transition_reason", value: generatedValue16, present: generatedPresent16}, {key: "defenseclaw.asset.transition_code", value: generatedValue17, present: generatedPresent17}, {key: "defenseclaw.asset.transition_initiator", value: generatedValue18, present: generatedPresent18}, {key: "defenseclaw.asset.install_action", value: generatedValue19, present: generatedPresent19}, {key: "defenseclaw.asset.file_action", value: generatedValue20, present: generatedPresent20}, {key: "defenseclaw.asset.runtime_action", value: generatedValue21, present: generatedPresent21}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogFleetDeviceDecommissionDescriptor{}, resolveGeneratedLogMandatory(false), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 52, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogFleetDeviceDecommissionAuthorized(input LogFleetDeviceDecommissionAuthorizedInput) (Record, error) {
-	generatedValue1, generatedPresent1 := input.DefenseClawAdminPrincipalRef.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawAdminAuthnMethod.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawAdminChangeSetHash.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawAdminActorRef.Get()
-	generatedValue5, generatedPresent5 := input.DefenseClawAdminOrigin.Get()
-	generatedValue6, generatedPresent6 := input.DefenseClawAdminTargetRef.Get()
-	generatedValue7, generatedPresent7 := input.DefenseClawAdminTargetTypeDetail.Get()
-	generatedValue8, generatedPresent8 := input.DefenseClawAdminBeforeSummary.Get()
-	generatedValue9, generatedPresent9 := input.DefenseClawAdminAfterSummary.Get()
-	generatedValue10, generatedPresent10 := input.DefenseClawAdminBeforeState.Get()
-	generatedValue11, generatedPresent11 := input.DefenseClawAdminAfterState.Get()
-	generatedValue12, generatedPresent12 := input.DefenseClawAdminDiff.Get()
-	generatedValue13, generatedPresent13 := input.DefenseClawAdminReason.Get()
-	generatedValue14, generatedPresent14 := input.DefenseClawAdminReasonDetail.Get()
-	generatedValue15, generatedPresent15 := input.DefenseClawAdminRevision.Get()
-	generatedValue16, generatedPresent16 := input.DefenseClawAdminCurrentRevision.Get()
-	generatedValue17, generatedPresent17 := input.DefenseClawAdminChangeCount.Get()
-	privateInput := familyLogBuildInput{
-		envelope: input.Envelope,
-		severity: input.Severity,
-		logLevel: input.LogLevel,
-		outcome:  Present(input.Outcome),
-		values:   familyFieldValues{{key: "defenseclaw.admin.operation", value: input.DefenseClawAdminOperation, present: true}, {key: "defenseclaw.admin.principal_ref", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.admin.authn_method", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.admin.change_set_hash", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.admin.actor_ref", value: generatedValue4, present: generatedPresent4}, {key: "defenseclaw.admin.origin", value: generatedValue5, present: generatedPresent5}, {key: "defenseclaw.admin.target_ref", value: generatedValue6, present: generatedPresent6}, {key: "defenseclaw.admin.target_type_detail", value: generatedValue7, present: generatedPresent7}, {key: "defenseclaw.admin.before_summary", value: generatedValue8, present: generatedPresent8}, {key: "defenseclaw.admin.after_summary", value: generatedValue9, present: generatedPresent9}, {key: "defenseclaw.admin.before_state", value: generatedValue10, present: generatedPresent10}, {key: "defenseclaw.admin.after_state", value: generatedValue11, present: generatedPresent11}, {key: "defenseclaw.admin.diff", value: generatedValue12, present: generatedPresent12}, {key: "defenseclaw.admin.reason", value: generatedValue13, present: generatedPresent13}, {key: "defenseclaw.admin.reason_detail", value: generatedValue14, present: generatedPresent14}, {key: "defenseclaw.admin.revision", value: generatedValue15, present: generatedPresent15}, {key: "defenseclaw.admin.current_revision", value: generatedValue16, present: generatedPresent16}, {key: "defenseclaw.admin.change_count", value: generatedValue17, present: generatedPresent17}},
-		conditions: familyConditionFacts{
-			{
-				id: "admin-principal-known-v1",
-				state: func() familyConditionState {
-					if input.ConditionAdminPrincipalKnown {
-						return familyConditionTrue
-					}
-					return familyConditionFalse
-				}(),
-			},
-		},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogFleetDeviceDecommissionAuthorizedDescriptor{}, resolveGeneratedLogMandatory(false), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 53, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogFleetDeviceHeartbeat(input LogFleetDeviceHeartbeatInput) (Record, error) {
-	generatedValue2, generatedPresent2 := input.DefenseClawHealthErrorSummary.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawSchemaErrorCode.Get()
-	privateInput := familyLogBuildInput{
-		envelope:   input.Envelope,
-		severity:   input.Severity,
-		logLevel:   input.LogLevel,
-		outcome:    Present(input.Outcome),
-		values:     familyFieldValues{{key: "defenseclaw.health.subsystem", value: input.DefenseClawHealthSubsystem, present: true}, {key: "defenseclaw.health.state", value: input.DefenseClawHealthState, present: true}, {key: "defenseclaw.health.error_summary", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.schema.error_code", value: generatedValue3, present: generatedPresent3}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogFleetDeviceHeartbeatDescriptor{}, resolveGeneratedLogMandatory(false), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 54, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogFleetDeviceOffline(input LogFleetDeviceOfflineInput) (Record, error) {
-	generatedValue2, generatedPresent2 := input.DefenseClawHealthErrorSummary.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawSchemaErrorCode.Get()
-	privateInput := familyLogBuildInput{
-		envelope:   input.Envelope,
-		severity:   input.Severity,
-		logLevel:   input.LogLevel,
-		outcome:    Present(input.Outcome),
-		values:     familyFieldValues{{key: "defenseclaw.health.subsystem", value: input.DefenseClawHealthSubsystem, present: true}, {key: "defenseclaw.health.state", value: input.DefenseClawHealthState, present: true}, {key: "defenseclaw.health.error_summary", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.schema.error_code", value: generatedValue3, present: generatedPresent3}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogFleetDeviceOfflineDescriptor{}, resolveGeneratedLogMandatory(input.MandatoryDurableHealthTransition), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 55, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogFleetDeviceRegistered(input LogFleetDeviceRegisteredInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawEvaluationID.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawFindingID.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawScanID.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawPolicyID.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawPolicyVersion.Get()
-	generatedValue5, generatedPresent5 := input.DefenseClawEnforcementID.Get()
-	generatedValue6, generatedPresent6 := input.DefenseClawApprovalID.Get()
-	generatedValue7, generatedPresent7 := input.DefenseClawPolicyEffectiveDigest.Get()
-	generatedValue8, generatedPresent8 := input.DefenseClawPolicyGeneration.Get()
-	generatedValue10, generatedPresent10 := input.DefenseClawAssetType.Get()
-	generatedValue12, generatedPresent12 := input.DefenseClawAssetPreviousState.Get()
-	generatedValue13, generatedPresent13 := input.DefenseClawAssetResultingState.Get()
-	generatedValue14, generatedPresent14 := input.DefenseClawAssetTargetRef.Get()
-	generatedValue15, generatedPresent15 := input.DefenseClawAssetTargetPath.Get()
-	generatedValue16, generatedPresent16 := input.DefenseClawAssetTransitionReason.Get()
-	generatedValue17, generatedPresent17 := input.DefenseClawAssetTransitionCode.Get()
-	generatedValue18, generatedPresent18 := input.DefenseClawAssetTransitionInitiator.Get()
-	generatedValue19, generatedPresent19 := input.DefenseClawAssetInstallAction.Get()
-	generatedValue20, generatedPresent20 := input.DefenseClawAssetFileAction.Get()
-	generatedValue21, generatedPresent21 := input.DefenseClawAssetRuntimeAction.Get()
-	privateInput := familyLogBuildInput{
-		envelope:   input.Envelope,
-		severity:   input.Severity,
-		logLevel:   input.LogLevel,
-		outcome:    Present(input.Outcome),
-		values:     familyFieldValues{{key: "defenseclaw.evaluation.id", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.finding.id", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.scan.id", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.policy.id", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.policy.version", value: generatedValue4, present: generatedPresent4}, {key: "defenseclaw.enforcement.id", value: generatedValue5, present: generatedPresent5}, {key: "defenseclaw.approval.id", value: generatedValue6, present: generatedPresent6}, {key: "defenseclaw.policy.effective_digest", value: generatedValue7, present: generatedPresent7}, {key: "defenseclaw.policy.generation", value: generatedValue8, present: generatedPresent8}, {key: "defenseclaw.asset.id", value: input.DefenseClawAssetID, present: true}, {key: "defenseclaw.asset.type", value: generatedValue10, present: generatedPresent10}, {key: "defenseclaw.asset.transition", value: input.DefenseClawAssetTransition, present: true}, {key: "defenseclaw.asset.previous_state", value: generatedValue12, present: generatedPresent12}, {key: "defenseclaw.asset.resulting_state", value: generatedValue13, present: generatedPresent13}, {key: "defenseclaw.asset.target_ref", value: generatedValue14, present: generatedPresent14}, {key: "defenseclaw.asset.target_path", value: generatedValue15, present: generatedPresent15}, {key: "defenseclaw.asset.transition_reason", value: generatedValue16, present: generatedPresent16}, {key: "defenseclaw.asset.transition_code", value: generatedValue17, present: generatedPresent17}, {key: "defenseclaw.asset.transition_initiator", value: generatedValue18, present: generatedPresent18}, {key: "defenseclaw.asset.install_action", value: generatedValue19, present: generatedPresent19}, {key: "defenseclaw.asset.file_action", value: generatedValue20, present: generatedPresent20}, {key: "defenseclaw.asset.runtime_action", value: generatedValue21, present: generatedPresent21}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogFleetDeviceRegisteredDescriptor{}, resolveGeneratedLogMandatory(false), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 56, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogFleetPolicyEmergency(input LogFleetPolicyEmergencyInput) (Record, error) {
-	generatedValue1, generatedPresent1 := input.DefenseClawAdminPrincipalRef.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawAdminAuthnMethod.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawAdminChangeSetHash.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawAdminActorRef.Get()
-	generatedValue5, generatedPresent5 := input.DefenseClawAdminOrigin.Get()
-	generatedValue6, generatedPresent6 := input.DefenseClawAdminTargetRef.Get()
-	generatedValue7, generatedPresent7 := input.DefenseClawAdminTargetTypeDetail.Get()
-	generatedValue8, generatedPresent8 := input.DefenseClawAdminBeforeSummary.Get()
-	generatedValue9, generatedPresent9 := input.DefenseClawAdminAfterSummary.Get()
-	generatedValue10, generatedPresent10 := input.DefenseClawAdminBeforeState.Get()
-	generatedValue11, generatedPresent11 := input.DefenseClawAdminAfterState.Get()
-	generatedValue12, generatedPresent12 := input.DefenseClawAdminDiff.Get()
-	generatedValue13, generatedPresent13 := input.DefenseClawAdminReason.Get()
-	generatedValue14, generatedPresent14 := input.DefenseClawAdminReasonDetail.Get()
-	generatedValue15, generatedPresent15 := input.DefenseClawAdminRevision.Get()
-	generatedValue16, generatedPresent16 := input.DefenseClawAdminCurrentRevision.Get()
-	generatedValue17, generatedPresent17 := input.DefenseClawAdminChangeCount.Get()
-	privateInput := familyLogBuildInput{
-		envelope: input.Envelope,
-		severity: input.Severity,
-		logLevel: input.LogLevel,
-		outcome:  Present(input.Outcome),
-		values:   familyFieldValues{{key: "defenseclaw.admin.operation", value: input.DefenseClawAdminOperation, present: true}, {key: "defenseclaw.admin.principal_ref", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.admin.authn_method", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.admin.change_set_hash", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.admin.actor_ref", value: generatedValue4, present: generatedPresent4}, {key: "defenseclaw.admin.origin", value: generatedValue5, present: generatedPresent5}, {key: "defenseclaw.admin.target_ref", value: generatedValue6, present: generatedPresent6}, {key: "defenseclaw.admin.target_type_detail", value: generatedValue7, present: generatedPresent7}, {key: "defenseclaw.admin.before_summary", value: generatedValue8, present: generatedPresent8}, {key: "defenseclaw.admin.after_summary", value: generatedValue9, present: generatedPresent9}, {key: "defenseclaw.admin.before_state", value: generatedValue10, present: generatedPresent10}, {key: "defenseclaw.admin.after_state", value: generatedValue11, present: generatedPresent11}, {key: "defenseclaw.admin.diff", value: generatedValue12, present: generatedPresent12}, {key: "defenseclaw.admin.reason", value: generatedValue13, present: generatedPresent13}, {key: "defenseclaw.admin.reason_detail", value: generatedValue14, present: generatedPresent14}, {key: "defenseclaw.admin.revision", value: generatedValue15, present: generatedPresent15}, {key: "defenseclaw.admin.current_revision", value: generatedValue16, present: generatedPresent16}, {key: "defenseclaw.admin.change_count", value: generatedValue17, present: generatedPresent17}},
-		conditions: familyConditionFacts{
-			{
-				id: "admin-principal-known-v1",
-				state: func() familyConditionState {
-					if input.ConditionAdminPrincipalKnown {
-						return familyConditionTrue
-					}
-					return familyConditionFalse
-				}(),
-			},
-		},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogFleetPolicyEmergencyDescriptor{}, resolveGeneratedLogMandatory(input.MandatoryControlPlaneMutation), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 57, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogFleetPolicyPush(input LogFleetPolicyPushInput) (Record, error) {
-	generatedValue1, generatedPresent1 := input.DefenseClawAdminPrincipalRef.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawAdminAuthnMethod.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawAdminChangeSetHash.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawAdminActorRef.Get()
-	generatedValue5, generatedPresent5 := input.DefenseClawAdminOrigin.Get()
-	generatedValue6, generatedPresent6 := input.DefenseClawAdminTargetRef.Get()
-	generatedValue7, generatedPresent7 := input.DefenseClawAdminTargetTypeDetail.Get()
-	generatedValue8, generatedPresent8 := input.DefenseClawAdminBeforeSummary.Get()
-	generatedValue9, generatedPresent9 := input.DefenseClawAdminAfterSummary.Get()
-	generatedValue10, generatedPresent10 := input.DefenseClawAdminBeforeState.Get()
-	generatedValue11, generatedPresent11 := input.DefenseClawAdminAfterState.Get()
-	generatedValue12, generatedPresent12 := input.DefenseClawAdminDiff.Get()
-	generatedValue13, generatedPresent13 := input.DefenseClawAdminReason.Get()
-	generatedValue14, generatedPresent14 := input.DefenseClawAdminReasonDetail.Get()
-	generatedValue15, generatedPresent15 := input.DefenseClawAdminRevision.Get()
-	generatedValue16, generatedPresent16 := input.DefenseClawAdminCurrentRevision.Get()
-	generatedValue17, generatedPresent17 := input.DefenseClawAdminChangeCount.Get()
-	privateInput := familyLogBuildInput{
-		envelope: input.Envelope,
-		severity: input.Severity,
-		logLevel: input.LogLevel,
-		outcome:  Present(input.Outcome),
-		values:   familyFieldValues{{key: "defenseclaw.admin.operation", value: input.DefenseClawAdminOperation, present: true}, {key: "defenseclaw.admin.principal_ref", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.admin.authn_method", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.admin.change_set_hash", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.admin.actor_ref", value: generatedValue4, present: generatedPresent4}, {key: "defenseclaw.admin.origin", value: generatedValue5, present: generatedPresent5}, {key: "defenseclaw.admin.target_ref", value: generatedValue6, present: generatedPresent6}, {key: "defenseclaw.admin.target_type_detail", value: generatedValue7, present: generatedPresent7}, {key: "defenseclaw.admin.before_summary", value: generatedValue8, present: generatedPresent8}, {key: "defenseclaw.admin.after_summary", value: generatedValue9, present: generatedPresent9}, {key: "defenseclaw.admin.before_state", value: generatedValue10, present: generatedPresent10}, {key: "defenseclaw.admin.after_state", value: generatedValue11, present: generatedPresent11}, {key: "defenseclaw.admin.diff", value: generatedValue12, present: generatedPresent12}, {key: "defenseclaw.admin.reason", value: generatedValue13, present: generatedPresent13}, {key: "defenseclaw.admin.reason_detail", value: generatedValue14, present: generatedPresent14}, {key: "defenseclaw.admin.revision", value: generatedValue15, present: generatedPresent15}, {key: "defenseclaw.admin.current_revision", value: generatedValue16, present: generatedPresent16}, {key: "defenseclaw.admin.change_count", value: generatedValue17, present: generatedPresent17}},
-		conditions: familyConditionFacts{
-			{
-				id: "admin-principal-known-v1",
-				state: func() familyConditionState {
-					if input.ConditionAdminPrincipalKnown {
-						return familyConditionTrue
-					}
-					return familyConditionFalse
-				}(),
-			},
-		},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogFleetPolicyPushDescriptor{}, resolveGeneratedLogMandatory(input.MandatoryControlPlaneMutation), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 58, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogFleetThreatIntelPush(input LogFleetThreatIntelPushInput) (Record, error) {
-	generatedValue6, generatedPresent6 := input.UserID.Get()
-	generatedValue7, generatedPresent7 := input.DefenseClawUserIDKind.Get()
-	generatedValue8, generatedPresent8 := input.DefenseClawUserName.Get()
-	generatedValue9, generatedPresent9 := input.DefenseClawUserLoginID.Get()
-	generatedValue10, generatedPresent10 := input.DefenseClawUserPrincipal.Get()
-	generatedValue11, generatedPresent11 := input.DefenseClawUserDomain.Get()
-	generatedValue12, generatedPresent12 := input.DefenseClawUserDirectory.Get()
-	generatedValue13, generatedPresent13 := input.DefenseClawUserPrincipalAssurance.Get()
-	generatedValue14, generatedPresent14 := input.DefenseClawAgentIdentityID.Get()
-	generatedValue15, generatedPresent15 := input.DefenseClawAIRuntimeEventSource.Get()
-	generatedValue16, generatedPresent16 := input.DefenseClawAIRuntimeKernelOutcome.Get()
-	generatedValue17, generatedPresent17 := input.DefenseClawAIRuntimeKernelControl.Get()
-	generatedValue24, generatedPresent24 := input.DefenseClawAIRuntimeAgent.Get()
-	generatedValue25, generatedPresent25 := input.DefenseClawAIRuntimeCmdline.Get()
-	generatedValue26, generatedPresent26 := input.DefenseClawAIRuntimeSignals.Get()
-	if generatedPresent26 {
-		generatedValue26 = append([]string(nil), generatedValue26...)
-	}
-	generatedValue27, generatedPresent27 := input.DefenseClawAIRuntimeProviders.Get()
-	if generatedPresent27 {
-		generatedValue27 = append([]string(nil), generatedValue27...)
-	}
-	privateInput := familyLogBuildInput{
-		envelope:   input.Envelope,
-		severity:   input.Severity,
-		logLevel:   input.LogLevel,
-		outcome:    Present(input.Outcome),
-		values:     familyFieldValues{{key: "defenseclaw.ai.runtime.processes_observed", value: input.DefenseClawAIRuntimeProcessesObserved, present: true}, {key: "defenseclaw.ai.runtime.processes_skipped", value: input.DefenseClawAIRuntimeProcessesSkipped, present: true}, {key: "defenseclaw.ai.runtime.connections_observed", value: input.DefenseClawAIRuntimeConnectionsObserved, present: true}, {key: "defenseclaw.ai.runtime.connections_unattributed", value: input.DefenseClawAIRuntimeConnectionsUnattributed, present: true}, {key: "defenseclaw.ai.runtime.host_plane_observations", value: input.DefenseClawAIRuntimeHostPlaneObservations, present: true}, {key: "defenseclaw.ai.runtime.host_plane_gated", value: input.DefenseClawAIRuntimeHostPlaneGated, present: true}, {key: "user.id", value: generatedValue6, present: generatedPresent6}, {key: "defenseclaw.user.id_kind", value: generatedValue7, present: generatedPresent7}, {key: "defenseclaw.user.name", value: generatedValue8, present: generatedPresent8}, {key: "defenseclaw.user.login_id", value: generatedValue9, present: generatedPresent9}, {key: "defenseclaw.user.principal", value: generatedValue10, present: generatedPresent10}, {key: "defenseclaw.user.domain", value: generatedValue11, present: generatedPresent11}, {key: "defenseclaw.user.directory", value: generatedValue12, present: generatedPresent12}, {key: "defenseclaw.user.principal.assurance", value: generatedValue13, present: generatedPresent13}, {key: "defenseclaw.agent.identity.id", value: generatedValue14, present: generatedPresent14}, {key: "defenseclaw.ai.runtime.event_source", value: generatedValue15, present: generatedPresent15}, {key: "defenseclaw.ai.runtime.kernel.outcome", value: generatedValue16, present: generatedPresent16}, {key: "defenseclaw.ai.runtime.kernel.control", value: generatedValue17, present: generatedPresent17}, {key: "defenseclaw.ai.runtime.finding_id", value: input.DefenseClawAIRuntimeFindingID, present: true}, {key: "defenseclaw.ai.runtime.score", value: input.DefenseClawAIRuntimeScore, present: true}, {key: "defenseclaw.ai.runtime.severity", value: input.DefenseClawAIRuntimeSeverity, present: true}, {key: "defenseclaw.ai.runtime.process", value: input.DefenseClawAIRuntimeProcess, present: true}, {key: "defenseclaw.ai.runtime.correlation_verdict", value: input.DefenseClawAIRuntimeCorrelationVerdict, present: true}, {key: "defenseclaw.ai.runtime.correlation_reason", value: input.DefenseClawAIRuntimeCorrelationReason, present: true}, {key: "defenseclaw.ai.runtime.agent", value: generatedValue24, present: generatedPresent24}, {key: "defenseclaw.ai.runtime.cmdline", value: generatedValue25, present: generatedPresent25}, {key: "defenseclaw.ai.runtime.signals", value: generatedValue26, present: generatedPresent26}, {key: "defenseclaw.ai.runtime.providers", value: generatedValue27, present: generatedPresent27}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogFleetThreatIntelPushDescriptor{}, resolveGeneratedLogMandatory(false), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 59, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogIdePluginChanged(input LogIdePluginChangedInput) (Record, error) {
-	generatedValue2, generatedPresent2 := input.DefenseClawIdePluginVersion.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawIdePluginEnabled.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawIdePluginAI.Get()
-	generatedValue5, generatedPresent5 := input.DefenseClawAIDiscoveryScanID.Get()
-	generatedValue6, generatedPresent6 := input.UserID.Get()
-	generatedValue7, generatedPresent7 := input.DefenseClawUserIDKind.Get()
-	generatedValue8, generatedPresent8 := input.DefenseClawUserName.Get()
-	generatedValue9, generatedPresent9 := input.DefenseClawUserPrincipal.Get()
-	generatedValue10, generatedPresent10 := input.DefenseClawUserDomain.Get()
-	generatedValue11, generatedPresent11 := input.DefenseClawUserDirectory.Get()
-	generatedValue12, generatedPresent12 := input.DefenseClawUserIdentitySource.Get()
-	generatedValue13, generatedPresent13 := input.DefenseClawUserPrincipalAssurance.Get()
-	privateInput := familyLogBuildInput{
-		envelope:   input.Envelope,
-		severity:   input.Severity,
-		logLevel:   input.LogLevel,
-		outcome:    Absent[Outcome](),
-		values:     familyFieldValues{{key: "defenseclaw.ide.product", value: input.DefenseClawIdeProduct, present: true}, {key: "defenseclaw.ide.plugin.id", value: input.DefenseClawIdePluginID, present: true}, {key: "defenseclaw.ide.plugin.version", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.ide.plugin.enabled", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.ide.plugin.ai", value: generatedValue4, present: generatedPresent4}, {key: "defenseclaw.ai.discovery.scan_id", value: generatedValue5, present: generatedPresent5}, {key: "user.id", value: generatedValue6, present: generatedPresent6}, {key: "defenseclaw.user.id_kind", value: generatedValue7, present: generatedPresent7}, {key: "defenseclaw.user.name", value: generatedValue8, present: generatedPresent8}, {key: "defenseclaw.user.principal", value: generatedValue9, present: generatedPresent9}, {key: "defenseclaw.user.domain", value: generatedValue10, present: generatedPresent10}, {key: "defenseclaw.user.directory", value: generatedValue11, present: generatedPresent11}, {key: "defenseclaw.user.identity.source", value: generatedValue12, present: generatedPresent12}, {key: "defenseclaw.user.principal.assurance", value: generatedValue13, present: generatedPresent13}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogIdePluginChangedDescriptor{}, resolveGeneratedLogMandatory(false), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 60, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogIdePluginDiscovered(input LogIdePluginDiscoveredInput) (Record, error) {
-	generatedValue2, generatedPresent2 := input.DefenseClawIdePluginVersion.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawIdePluginEnabled.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawIdePluginAI.Get()
-	generatedValue5, generatedPresent5 := input.DefenseClawAIDiscoveryScanID.Get()
-	generatedValue6, generatedPresent6 := input.UserID.Get()
-	generatedValue7, generatedPresent7 := input.DefenseClawUserIDKind.Get()
-	generatedValue8, generatedPresent8 := input.DefenseClawUserName.Get()
-	generatedValue9, generatedPresent9 := input.DefenseClawUserPrincipal.Get()
-	generatedValue10, generatedPresent10 := input.DefenseClawUserDomain.Get()
-	generatedValue11, generatedPresent11 := input.DefenseClawUserDirectory.Get()
-	generatedValue12, generatedPresent12 := input.DefenseClawUserIdentitySource.Get()
-	generatedValue13, generatedPresent13 := input.DefenseClawUserPrincipalAssurance.Get()
-	privateInput := familyLogBuildInput{
-		envelope:   input.Envelope,
-		severity:   input.Severity,
-		logLevel:   input.LogLevel,
-		outcome:    Absent[Outcome](),
-		values:     familyFieldValues{{key: "defenseclaw.ide.product", value: input.DefenseClawIdeProduct, present: true}, {key: "defenseclaw.ide.plugin.id", value: input.DefenseClawIdePluginID, present: true}, {key: "defenseclaw.ide.plugin.version", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.ide.plugin.enabled", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.ide.plugin.ai", value: generatedValue4, present: generatedPresent4}, {key: "defenseclaw.ai.discovery.scan_id", value: generatedValue5, present: generatedPresent5}, {key: "user.id", value: generatedValue6, present: generatedPresent6}, {key: "defenseclaw.user.id_kind", value: generatedValue7, present: generatedPresent7}, {key: "defenseclaw.user.name", value: generatedValue8, present: generatedPresent8}, {key: "defenseclaw.user.principal", value: generatedValue9, present: generatedPresent9}, {key: "defenseclaw.user.domain", value: generatedValue10, present: generatedPresent10}, {key: "defenseclaw.user.directory", value: generatedValue11, present: generatedPresent11}, {key: "defenseclaw.user.identity.source", value: generatedValue12, present: generatedPresent12}, {key: "defenseclaw.user.principal.assurance", value: generatedValue13, present: generatedPresent13}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogIdePluginDiscoveredDescriptor{}, resolveGeneratedLogMandatory(false), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 61, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogIdePluginRemoved(input LogIdePluginRemovedInput) (Record, error) {
-	generatedValue2, generatedPresent2 := input.DefenseClawIdePluginVersion.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawIdePluginEnabled.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawIdePluginAI.Get()
-	generatedValue5, generatedPresent5 := input.DefenseClawAIDiscoveryScanID.Get()
-	generatedValue6, generatedPresent6 := input.UserID.Get()
-	generatedValue7, generatedPresent7 := input.DefenseClawUserIDKind.Get()
-	generatedValue8, generatedPresent8 := input.DefenseClawUserName.Get()
-	generatedValue9, generatedPresent9 := input.DefenseClawUserPrincipal.Get()
-	generatedValue10, generatedPresent10 := input.DefenseClawUserDomain.Get()
-	generatedValue11, generatedPresent11 := input.DefenseClawUserDirectory.Get()
-	generatedValue12, generatedPresent12 := input.DefenseClawUserIdentitySource.Get()
-	generatedValue13, generatedPresent13 := input.DefenseClawUserPrincipalAssurance.Get()
-	privateInput := familyLogBuildInput{
-		envelope:   input.Envelope,
-		severity:   input.Severity,
-		logLevel:   input.LogLevel,
-		outcome:    Absent[Outcome](),
-		values:     familyFieldValues{{key: "defenseclaw.ide.product", value: input.DefenseClawIdeProduct, present: true}, {key: "defenseclaw.ide.plugin.id", value: input.DefenseClawIdePluginID, present: true}, {key: "defenseclaw.ide.plugin.version", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.ide.plugin.enabled", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.ide.plugin.ai", value: generatedValue4, present: generatedPresent4}, {key: "defenseclaw.ai.discovery.scan_id", value: generatedValue5, present: generatedPresent5}, {key: "user.id", value: generatedValue6, present: generatedPresent6}, {key: "defenseclaw.user.id_kind", value: generatedValue7, present: generatedPresent7}, {key: "defenseclaw.user.name", value: generatedValue8, present: generatedPresent8}, {key: "defenseclaw.user.principal", value: generatedValue9, present: generatedPresent9}, {key: "defenseclaw.user.domain", value: generatedValue10, present: generatedPresent10}, {key: "defenseclaw.user.directory", value: generatedValue11, present: generatedPresent11}, {key: "defenseclaw.user.identity.source", value: generatedValue12, present: generatedPresent12}, {key: "defenseclaw.user.principal.assurance", value: generatedValue13, present: generatedPresent13}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogIdePluginRemovedDescriptor{}, resolveGeneratedLogMandatory(false), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 62, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogIdentityObserved(input LogIdentityObservedInput) (Record, error) {
-	generatedValue2, generatedPresent2 := input.DefenseClawUserIDKind.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawUserName.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawUserPrincipal.Get()
-	generatedValue5, generatedPresent5 := input.DefenseClawUserDomain.Get()
-	generatedValue6, generatedPresent6 := input.DefenseClawUserDirectory.Get()
-	generatedValue7, generatedPresent7 := input.DefenseClawUserTenantID.Get()
-	generatedValue8, generatedPresent8 := input.DefenseClawUserIdentitySource.Get()
-	generatedValue9, generatedPresent9 := input.DefenseClawUserGroupCount.Get()
-	generatedValue10, generatedPresent10 := input.DefenseClawSessionKind.Get()
-	privateInput := familyLogBuildInput{
-		envelope:   input.Envelope,
-		severity:   input.Severity,
-		logLevel:   input.LogLevel,
-		outcome:    Absent[Outcome](),
-		values:     familyFieldValues{{key: "user.id", value: input.UserID, present: true}, {key: "defenseclaw.user.principal.assurance", value: input.DefenseClawUserPrincipalAssurance, present: true}, {key: "defenseclaw.user.id_kind", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.user.name", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.user.principal", value: generatedValue4, present: generatedPresent4}, {key: "defenseclaw.user.domain", value: generatedValue5, present: generatedPresent5}, {key: "defenseclaw.user.directory", value: generatedValue6, present: generatedPresent6}, {key: "defenseclaw.user.tenant_id", value: generatedValue7, present: generatedPresent7}, {key: "defenseclaw.user.identity.source", value: generatedValue8, present: generatedPresent8}, {key: "defenseclaw.user.group_count", value: generatedValue9, present: generatedPresent9}, {key: "defenseclaw.session.kind", value: generatedValue10, present: generatedPresent10}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogIdentityObservedDescriptor{}, resolveGeneratedLogMandatory(false), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 63, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogObservabilityProfileChanged(input LogObservabilityProfileChangedInput) (Record, error) {
-	generatedValue1, generatedPresent1 := input.DefenseClawAdminPrincipalRef.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawAdminAuthnMethod.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawAdminChangeSetHash.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawAdminActorRef.Get()
-	generatedValue5, generatedPresent5 := input.DefenseClawAdminOrigin.Get()
-	generatedValue6, generatedPresent6 := input.DefenseClawAdminTargetRef.Get()
-	generatedValue7, generatedPresent7 := input.DefenseClawAdminTargetTypeDetail.Get()
-	generatedValue8, generatedPresent8 := input.DefenseClawAdminBeforeSummary.Get()
-	generatedValue9, generatedPresent9 := input.DefenseClawAdminAfterSummary.Get()
-	generatedValue10, generatedPresent10 := input.DefenseClawAdminBeforeState.Get()
-	generatedValue11, generatedPresent11 := input.DefenseClawAdminAfterState.Get()
-	generatedValue12, generatedPresent12 := input.DefenseClawAdminDiff.Get()
-	generatedValue13, generatedPresent13 := input.DefenseClawAdminReason.Get()
-	generatedValue14, generatedPresent14 := input.DefenseClawAdminReasonDetail.Get()
-	generatedValue15, generatedPresent15 := input.DefenseClawAdminRevision.Get()
-	generatedValue16, generatedPresent16 := input.DefenseClawAdminCurrentRevision.Get()
-	generatedValue17, generatedPresent17 := input.DefenseClawAdminChangeCount.Get()
-	privateInput := familyLogBuildInput{
-		envelope: input.Envelope,
-		severity: input.Severity,
-		logLevel: input.LogLevel,
-		outcome:  Present(input.Outcome),
-		values:   familyFieldValues{{key: "defenseclaw.admin.operation", value: input.DefenseClawAdminOperation, present: true}, {key: "defenseclaw.admin.principal_ref", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.admin.authn_method", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.admin.change_set_hash", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.admin.actor_ref", value: generatedValue4, present: generatedPresent4}, {key: "defenseclaw.admin.origin", value: generatedValue5, present: generatedPresent5}, {key: "defenseclaw.admin.target_ref", value: generatedValue6, present: generatedPresent6}, {key: "defenseclaw.admin.target_type_detail", value: generatedValue7, present: generatedPresent7}, {key: "defenseclaw.admin.before_summary", value: generatedValue8, present: generatedPresent8}, {key: "defenseclaw.admin.after_summary", value: generatedValue9, present: generatedPresent9}, {key: "defenseclaw.admin.before_state", value: generatedValue10, present: generatedPresent10}, {key: "defenseclaw.admin.after_state", value: generatedValue11, present: generatedPresent11}, {key: "defenseclaw.admin.diff", value: generatedValue12, present: generatedPresent12}, {key: "defenseclaw.admin.reason", value: generatedValue13, present: generatedPresent13}, {key: "defenseclaw.admin.reason_detail", value: generatedValue14, present: generatedPresent14}, {key: "defenseclaw.admin.revision", value: generatedValue15, present: generatedPresent15}, {key: "defenseclaw.admin.current_revision", value: generatedValue16, present: generatedPresent16}, {key: "defenseclaw.admin.change_count", value: generatedValue17, present: generatedPresent17}},
-		conditions: familyConditionFacts{
-			{
-				id: "admin-principal-known-v1",
-				state: func() familyConditionState {
-					if input.ConditionAdminPrincipalKnown {
-						return familyConditionTrue
-					}
-					return familyConditionFalse
-				}(),
-			},
-		},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogObservabilityProfileChangedDescriptor{}, resolveGeneratedLogMandatory(input.MandatoryControlPlaneMutation), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 64, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogPolicyReloadRejected(input LogPolicyReloadRejectedInput) (Record, error) {
-	generatedValue1, generatedPresent1 := input.DefenseClawAdminPrincipalRef.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawAdminAuthnMethod.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawAdminChangeSetHash.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawAdminActorRef.Get()
-	generatedValue5, generatedPresent5 := input.DefenseClawAdminOrigin.Get()
-	generatedValue6, generatedPresent6 := input.DefenseClawAdminTargetRef.Get()
-	generatedValue7, generatedPresent7 := input.DefenseClawAdminTargetTypeDetail.Get()
-	generatedValue8, generatedPresent8 := input.DefenseClawAdminBeforeSummary.Get()
-	generatedValue9, generatedPresent9 := input.DefenseClawAdminAfterSummary.Get()
-	generatedValue10, generatedPresent10 := input.DefenseClawAdminBeforeState.Get()
-	generatedValue11, generatedPresent11 := input.DefenseClawAdminAfterState.Get()
-	generatedValue12, generatedPresent12 := input.DefenseClawAdminDiff.Get()
-	generatedValue13, generatedPresent13 := input.DefenseClawAdminReason.Get()
-	generatedValue14, generatedPresent14 := input.DefenseClawAdminReasonDetail.Get()
-	generatedValue15, generatedPresent15 := input.DefenseClawAdminRevision.Get()
-	generatedValue16, generatedPresent16 := input.DefenseClawAdminCurrentRevision.Get()
-	generatedValue17, generatedPresent17 := input.DefenseClawAdminChangeCount.Get()
-	privateInput := familyLogBuildInput{
-		envelope: input.Envelope,
-		severity: input.Severity,
-		logLevel: input.LogLevel,
-		outcome:  Present(input.Outcome),
-		values:   familyFieldValues{{key: "defenseclaw.admin.operation", value: input.DefenseClawAdminOperation, present: true}, {key: "defenseclaw.admin.principal_ref", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.admin.authn_method", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.admin.change_set_hash", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.admin.actor_ref", value: generatedValue4, present: generatedPresent4}, {key: "defenseclaw.admin.origin", value: generatedValue5, present: generatedPresent5}, {key: "defenseclaw.admin.target_ref", value: generatedValue6, present: generatedPresent6}, {key: "defenseclaw.admin.target_type_detail", value: generatedValue7, present: generatedPresent7}, {key: "defenseclaw.admin.before_summary", value: generatedValue8, present: generatedPresent8}, {key: "defenseclaw.admin.after_summary", value: generatedValue9, present: generatedPresent9}, {key: "defenseclaw.admin.before_state", value: generatedValue10, present: generatedPresent10}, {key: "defenseclaw.admin.after_state", value: generatedValue11, present: generatedPresent11}, {key: "defenseclaw.admin.diff", value: generatedValue12, present: generatedPresent12}, {key: "defenseclaw.admin.reason", value: generatedValue13, present: generatedPresent13}, {key: "defenseclaw.admin.reason_detail", value: generatedValue14, present: generatedPresent14}, {key: "defenseclaw.admin.revision", value: generatedValue15, present: generatedPresent15}, {key: "defenseclaw.admin.current_revision", value: generatedValue16, present: generatedPresent16}, {key: "defenseclaw.admin.change_count", value: generatedValue17, present: generatedPresent17}},
-		conditions: familyConditionFacts{
-			{
-				id: "admin-principal-known-v1",
-				state: func() familyConditionState {
-					if input.ConditionAdminPrincipalKnown {
-						return familyConditionTrue
-					}
-					return familyConditionFalse
-				}(),
-			},
-		},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogPolicyReloadRejectedDescriptor{}, resolveGeneratedLogMandatory(input.MandatoryControlPlaneMutation), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 65, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogPolicyUpdated(input LogPolicyUpdatedInput) (Record, error) {
-	generatedValue1, generatedPresent1 := input.DefenseClawAdminPrincipalRef.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawAdminAuthnMethod.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawAdminChangeSetHash.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawAdminActorRef.Get()
-	generatedValue5, generatedPresent5 := input.DefenseClawAdminOrigin.Get()
-	generatedValue6, generatedPresent6 := input.DefenseClawAdminTargetRef.Get()
-	generatedValue7, generatedPresent7 := input.DefenseClawAdminTargetTypeDetail.Get()
-	generatedValue8, generatedPresent8 := input.DefenseClawAdminBeforeSummary.Get()
-	generatedValue9, generatedPresent9 := input.DefenseClawAdminAfterSummary.Get()
-	generatedValue10, generatedPresent10 := input.DefenseClawAdminBeforeState.Get()
-	generatedValue11, generatedPresent11 := input.DefenseClawAdminAfterState.Get()
-	generatedValue12, generatedPresent12 := input.DefenseClawAdminDiff.Get()
-	generatedValue13, generatedPresent13 := input.DefenseClawAdminReason.Get()
-	generatedValue14, generatedPresent14 := input.DefenseClawAdminReasonDetail.Get()
-	generatedValue15, generatedPresent15 := input.DefenseClawAdminRevision.Get()
-	generatedValue16, generatedPresent16 := input.DefenseClawAdminCurrentRevision.Get()
-	generatedValue17, generatedPresent17 := input.DefenseClawAdminChangeCount.Get()
-	generatedValue18, generatedPresent18 := input.DefenseClawPolicyEffectiveDigest.Get()
-	generatedValue19, generatedPresent19 := input.DefenseClawPolicyGeneration.Get()
-	generatedValue20, generatedPresent20 := input.DefenseClawGuardrailProfileName.Get()
-	generatedValue21, generatedPresent21 := input.DefenseClawGuardrailProfileDigest.Get()
-	generatedValue22, generatedPresent22 := input.DefenseClawGuardrailProfileMatch.Get()
-	generatedValue23, generatedPresent23 := input.DefenseClawGuardrailProfileMatchedGroup.Get()
-	generatedValue24, generatedPresent24 := input.DefenseClawGuardrailProfileSelection.Get()
-	generatedValue25, generatedPresent25 := input.DefenseClawSandboxID.Get()
-	generatedValue26, generatedPresent26 := input.DefenseClawSandboxName.Get()
-	generatedValue27, generatedPresent27 := input.DefenseClawSandboxRuntime.Get()
-	generatedValue28, generatedPresent28 := input.DefenseClawSandboxDriver.Get()
-	generatedValue29, generatedPresent29 := input.DefenseClawSandboxDriverReason.Get()
-	generatedValue30, generatedPresent30 := input.DefenseClawSandboxImageDigest.Get()
-	generatedValue31, generatedPresent31 := input.DefenseClawSandboxPolicyVersion.Get()
-	generatedValue32, generatedPresent32 := input.DefenseClawSandboxProfile.Get()
-	generatedValue33, generatedPresent33 := input.DefenseClawSandboxPack.Get()
-	generatedValue34, generatedPresent34 := input.DefenseClawSandboxPhase.Get()
-	generatedValue35, generatedPresent35 := input.DefenseClawSandboxWorkdirMode.Get()
-	generatedValue36, generatedPresent36 := input.DefenseClawSandboxBindingID.Get()
-	generatedValue37, generatedPresent37 := input.DefenseClawSandboxRegistrationID.Get()
-	generatedValue38, generatedPresent38 := input.DefenseClawSandboxPolicyDigest.Get()
-	generatedValue39, generatedPresent39 := input.DefenseClawSandboxPolicyGeneration.Get()
-	generatedValue40, generatedPresent40 := input.DefenseClawSandboxPolicyProvisional.Get()
-	generatedValue41, generatedPresent41 := input.DefenseClawOpenshellVersion.Get()
-	generatedValue42, generatedPresent42 := input.DefenseClawOpenshellInstallMode.Get()
-	generatedValue43, generatedPresent43 := input.DefenseClawSubjectKey.Get()
-	generatedValue44, generatedPresent44 := input.DefenseClawSandboxSubstrateAtespace.Get()
-	generatedValue45, generatedPresent45 := input.DefenseClawSandboxSubstrateActor.Get()
-	generatedValue46, generatedPresent46 := input.DefenseClawSandboxSubstrateActorUid.Get()
-	generatedValue47, generatedPresent47 := input.DefenseClawSandboxSubstrateTemplate.Get()
-	generatedValue48, generatedPresent48 := input.DefenseClawSandboxSubstrateWorkerPool.Get()
-	generatedValue49, generatedPresent49 := input.DefenseClawSandboxSubstrateKitVersion.Get()
-	generatedValue50, generatedPresent50 := input.DefenseClawSandboxSubstrateBatchID.Get()
-	generatedValue51, generatedPresent51 := input.DefenseClawSandboxSubstrateParentUid.Get()
-	generatedValue52, generatedPresent52 := input.DefenseClawSandboxSubstrateRunMode.Get()
-	generatedValue53, generatedPresent53 := input.AteActorUid.Get()
-	privateInput := familyLogBuildInput{
-		envelope: input.Envelope,
-		severity: input.Severity,
-		logLevel: input.LogLevel,
-		outcome:  Present(input.Outcome),
-		values:   familyFieldValues{{key: "defenseclaw.admin.operation", value: input.DefenseClawAdminOperation, present: true}, {key: "defenseclaw.admin.principal_ref", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.admin.authn_method", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.admin.change_set_hash", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.admin.actor_ref", value: generatedValue4, present: generatedPresent4}, {key: "defenseclaw.admin.origin", value: generatedValue5, present: generatedPresent5}, {key: "defenseclaw.admin.target_ref", value: generatedValue6, present: generatedPresent6}, {key: "defenseclaw.admin.target_type_detail", value: generatedValue7, present: generatedPresent7}, {key: "defenseclaw.admin.before_summary", value: generatedValue8, present: generatedPresent8}, {key: "defenseclaw.admin.after_summary", value: generatedValue9, present: generatedPresent9}, {key: "defenseclaw.admin.before_state", value: generatedValue10, present: generatedPresent10}, {key: "defenseclaw.admin.after_state", value: generatedValue11, present: generatedPresent11}, {key: "defenseclaw.admin.diff", value: generatedValue12, present: generatedPresent12}, {key: "defenseclaw.admin.reason", value: generatedValue13, present: generatedPresent13}, {key: "defenseclaw.admin.reason_detail", value: generatedValue14, present: generatedPresent14}, {key: "defenseclaw.admin.revision", value: generatedValue15, present: generatedPresent15}, {key: "defenseclaw.admin.current_revision", value: generatedValue16, present: generatedPresent16}, {key: "defenseclaw.admin.change_count", value: generatedValue17, present: generatedPresent17}, {key: "defenseclaw.policy.effective_digest", value: generatedValue18, present: generatedPresent18}, {key: "defenseclaw.policy.generation", value: generatedValue19, present: generatedPresent19}, {key: "defenseclaw.guardrail.profile.name", value: generatedValue20, present: generatedPresent20}, {key: "defenseclaw.guardrail.profile.digest", value: generatedValue21, present: generatedPresent21}, {key: "defenseclaw.guardrail.profile.match", value: generatedValue22, present: generatedPresent22}, {key: "defenseclaw.guardrail.profile.matched_group", value: generatedValue23, present: generatedPresent23}, {key: "defenseclaw.guardrail.profile.selection", value: generatedValue24, present: generatedPresent24}, {key: "defenseclaw.sandbox.id", value: generatedValue25, present: generatedPresent25}, {key: "defenseclaw.sandbox.name", value: generatedValue26, present: generatedPresent26}, {key: "defenseclaw.sandbox.runtime", value: generatedValue27, present: generatedPresent27}, {key: "defenseclaw.sandbox.driver", value: generatedValue28, present: generatedPresent28}, {key: "defenseclaw.sandbox.driver_reason", value: generatedValue29, present: generatedPresent29}, {key: "defenseclaw.sandbox.image.digest", value: generatedValue30, present: generatedPresent30}, {key: "defenseclaw.sandbox.policy.version", value: generatedValue31, present: generatedPresent31}, {key: "defenseclaw.sandbox.profile", value: generatedValue32, present: generatedPresent32}, {key: "defenseclaw.sandbox.pack", value: generatedValue33, present: generatedPresent33}, {key: "defenseclaw.sandbox.phase", value: generatedValue34, present: generatedPresent34}, {key: "defenseclaw.sandbox.workdir.mode", value: generatedValue35, present: generatedPresent35}, {key: "defenseclaw.sandbox.binding.id", value: generatedValue36, present: generatedPresent36}, {key: "defenseclaw.sandbox.registration.id", value: generatedValue37, present: generatedPresent37}, {key: "defenseclaw.sandbox.policy.digest", value: generatedValue38, present: generatedPresent38}, {key: "defenseclaw.sandbox.policy.generation", value: generatedValue39, present: generatedPresent39}, {key: "defenseclaw.sandbox.policy.provisional", value: generatedValue40, present: generatedPresent40}, {key: "defenseclaw.openshell.version", value: generatedValue41, present: generatedPresent41}, {key: "defenseclaw.openshell.install_mode", value: generatedValue42, present: generatedPresent42}, {key: "defenseclaw.subject.key", value: generatedValue43, present: generatedPresent43}, {key: "defenseclaw.sandbox.substrate.atespace", value: generatedValue44, present: generatedPresent44}, {key: "defenseclaw.sandbox.substrate.actor", value: generatedValue45, present: generatedPresent45}, {key: "defenseclaw.sandbox.substrate.actor_uid", value: generatedValue46, present: generatedPresent46}, {key: "defenseclaw.sandbox.substrate.template", value: generatedValue47, present: generatedPresent47}, {key: "defenseclaw.sandbox.substrate.worker_pool", value: generatedValue48, present: generatedPresent48}, {key: "defenseclaw.sandbox.substrate.kit_version", value: generatedValue49, present: generatedPresent49}, {key: "defenseclaw.sandbox.substrate.batch_id", value: generatedValue50, present: generatedPresent50}, {key: "defenseclaw.sandbox.substrate.parent_uid", value: generatedValue51, present: generatedPresent51}, {key: "defenseclaw.sandbox.substrate.run_mode", value: generatedValue52, present: generatedPresent52}, {key: "ate.actor.uid", value: generatedValue53, present: generatedPresent53}},
-		conditions: familyConditionFacts{
-			{
-				id: "admin-principal-known-v1",
-				state: func() familyConditionState {
-					if input.ConditionAdminPrincipalKnown {
-						return familyConditionTrue
-					}
-					return familyConditionFalse
-				}(),
-			},
-		},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogPolicyUpdatedDescriptor{}, resolveGeneratedLogMandatory(input.MandatoryControlPlaneMutation), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 66, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogRedactionFailedClosed(input LogRedactionFailedClosedInput) (Record, error) {
-	generatedValue2, generatedPresent2 := input.DefenseClawHealthErrorSummary.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawSchemaErrorCode.Get()
-	privateInput := familyLogBuildInput{
-		envelope:   input.Envelope,
-		severity:   input.Severity,
-		logLevel:   input.LogLevel,
-		outcome:    Present(input.Outcome),
-		values:     familyFieldValues{{key: "defenseclaw.health.subsystem", value: input.DefenseClawHealthSubsystem, present: true}, {key: "defenseclaw.health.state", value: input.DefenseClawHealthState, present: true}, {key: "defenseclaw.health.error_summary", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.schema.error_code", value: generatedValue3, present: generatedPresent3}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogRedactionFailedClosedDescriptor{}, resolveGeneratedLogMandatory(input.MandatoryDurableHealthTransition), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 67, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogRedactionProfileUpdated(input LogRedactionProfileUpdatedInput) (Record, error) {
-	generatedValue1, generatedPresent1 := input.DefenseClawAdminPrincipalRef.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawAdminAuthnMethod.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawAdminChangeSetHash.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawAdminActorRef.Get()
-	generatedValue5, generatedPresent5 := input.DefenseClawAdminOrigin.Get()
-	generatedValue6, generatedPresent6 := input.DefenseClawAdminTargetRef.Get()
-	generatedValue7, generatedPresent7 := input.DefenseClawAdminTargetTypeDetail.Get()
-	generatedValue8, generatedPresent8 := input.DefenseClawAdminBeforeSummary.Get()
-	generatedValue9, generatedPresent9 := input.DefenseClawAdminAfterSummary.Get()
-	generatedValue10, generatedPresent10 := input.DefenseClawAdminBeforeState.Get()
-	generatedValue11, generatedPresent11 := input.DefenseClawAdminAfterState.Get()
-	generatedValue12, generatedPresent12 := input.DefenseClawAdminDiff.Get()
-	generatedValue13, generatedPresent13 := input.DefenseClawAdminReason.Get()
-	generatedValue14, generatedPresent14 := input.DefenseClawAdminReasonDetail.Get()
-	generatedValue15, generatedPresent15 := input.DefenseClawAdminRevision.Get()
-	generatedValue16, generatedPresent16 := input.DefenseClawAdminCurrentRevision.Get()
-	generatedValue17, generatedPresent17 := input.DefenseClawAdminChangeCount.Get()
-	privateInput := familyLogBuildInput{
-		envelope: input.Envelope,
-		severity: input.Severity,
-		logLevel: input.LogLevel,
-		outcome:  Present(input.Outcome),
-		values:   familyFieldValues{{key: "defenseclaw.admin.operation", value: input.DefenseClawAdminOperation, present: true}, {key: "defenseclaw.admin.principal_ref", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.admin.authn_method", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.admin.change_set_hash", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.admin.actor_ref", value: generatedValue4, present: generatedPresent4}, {key: "defenseclaw.admin.origin", value: generatedValue5, present: generatedPresent5}, {key: "defenseclaw.admin.target_ref", value: generatedValue6, present: generatedPresent6}, {key: "defenseclaw.admin.target_type_detail", value: generatedValue7, present: generatedPresent7}, {key: "defenseclaw.admin.before_summary", value: generatedValue8, present: generatedPresent8}, {key: "defenseclaw.admin.after_summary", value: generatedValue9, present: generatedPresent9}, {key: "defenseclaw.admin.before_state", value: generatedValue10, present: generatedPresent10}, {key: "defenseclaw.admin.after_state", value: generatedValue11, present: generatedPresent11}, {key: "defenseclaw.admin.diff", value: generatedValue12, present: generatedPresent12}, {key: "defenseclaw.admin.reason", value: generatedValue13, present: generatedPresent13}, {key: "defenseclaw.admin.reason_detail", value: generatedValue14, present: generatedPresent14}, {key: "defenseclaw.admin.revision", value: generatedValue15, present: generatedPresent15}, {key: "defenseclaw.admin.current_revision", value: generatedValue16, present: generatedPresent16}, {key: "defenseclaw.admin.change_count", value: generatedValue17, present: generatedPresent17}},
-		conditions: familyConditionFacts{
-			{
-				id: "admin-principal-known-v1",
-				state: func() familyConditionState {
-					if input.ConditionAdminPrincipalKnown {
-						return familyConditionTrue
-					}
-					return familyConditionFalse
-				}(),
-			},
-		},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogRedactionProfileUpdatedDescriptor{}, resolveGeneratedLogMandatory(input.MandatoryControlPlaneMutation), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 68, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogSandboxAccessRefused(input LogSandboxAccessRefusedInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawGuardrailProfileName.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawGuardrailProfileDigest.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawGuardrailProfileMatch.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawGuardrailProfileMatchedGroup.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawGuardrailProfileSelection.Get()
-	generatedValue5, generatedPresent5 := input.DefenseClawSandboxID.Get()
-	generatedValue6, generatedPresent6 := input.DefenseClawSandboxName.Get()
-	generatedValue7, generatedPresent7 := input.DefenseClawSandboxRuntime.Get()
-	generatedValue8, generatedPresent8 := input.DefenseClawSandboxDriver.Get()
-	generatedValue9, generatedPresent9 := input.DefenseClawSandboxDriverReason.Get()
-	generatedValue10, generatedPresent10 := input.DefenseClawSandboxImageDigest.Get()
-	generatedValue11, generatedPresent11 := input.DefenseClawSandboxPolicyVersion.Get()
-	generatedValue12, generatedPresent12 := input.DefenseClawSandboxProfile.Get()
-	generatedValue13, generatedPresent13 := input.DefenseClawSandboxPack.Get()
-	generatedValue14, generatedPresent14 := input.DefenseClawSandboxPhase.Get()
-	generatedValue15, generatedPresent15 := input.DefenseClawSandboxWorkdirMode.Get()
-	generatedValue16, generatedPresent16 := input.DefenseClawSandboxBindingID.Get()
-	generatedValue17, generatedPresent17 := input.DefenseClawSandboxRegistrationID.Get()
-	generatedValue18, generatedPresent18 := input.DefenseClawSandboxPolicyDigest.Get()
-	generatedValue19, generatedPresent19 := input.DefenseClawSandboxPolicyGeneration.Get()
-	generatedValue20, generatedPresent20 := input.DefenseClawSandboxPolicyProvisional.Get()
-	generatedValue21, generatedPresent21 := input.DefenseClawOpenshellVersion.Get()
-	generatedValue22, generatedPresent22 := input.DefenseClawOpenshellInstallMode.Get()
-	generatedValue23, generatedPresent23 := input.DefenseClawSubjectKey.Get()
-	generatedValue24, generatedPresent24 := input.DefenseClawSandboxSubstrateAtespace.Get()
-	generatedValue25, generatedPresent25 := input.DefenseClawSandboxSubstrateActor.Get()
-	generatedValue26, generatedPresent26 := input.DefenseClawSandboxSubstrateActorUid.Get()
-	generatedValue27, generatedPresent27 := input.DefenseClawSandboxSubstrateTemplate.Get()
-	generatedValue28, generatedPresent28 := input.DefenseClawSandboxSubstrateWorkerPool.Get()
-	generatedValue29, generatedPresent29 := input.DefenseClawSandboxSubstrateKitVersion.Get()
-	generatedValue30, generatedPresent30 := input.DefenseClawSandboxSubstrateBatchID.Get()
-	generatedValue31, generatedPresent31 := input.DefenseClawSandboxSubstrateParentUid.Get()
-	generatedValue32, generatedPresent32 := input.DefenseClawSandboxSubstrateRunMode.Get()
-	generatedValue33, generatedPresent33 := input.AteActorUid.Get()
-	generatedValue34, generatedPresent34 := input.DefenseClawPolicyEffectiveDigest.Get()
-	generatedValue35, generatedPresent35 := input.DefenseClawPolicyGeneration.Get()
-	generatedValue36, generatedPresent36 := input.UserID.Get()
-	generatedValue37, generatedPresent37 := input.DefenseClawUserIDKind.Get()
-	generatedValue38, generatedPresent38 := input.DefenseClawUserName.Get()
-	generatedValue39, generatedPresent39 := input.DefenseClawUserPrincipal.Get()
-	generatedValue40, generatedPresent40 := input.ServerAddress.Get()
-	generatedValue41, generatedPresent41 := input.ServerPort.Get()
-	generatedValue42, generatedPresent42 := input.DefenseClawSandboxPolicyRule.Get()
-	generatedValue43, generatedPresent43 := input.DefenseClawSandboxManagedReason.Get()
-	privateInput := familyLogBuildInput{
-		envelope:   input.Envelope,
-		severity:   input.Severity,
-		logLevel:   input.LogLevel,
-		outcome:    Present(input.Outcome),
-		values:     familyFieldValues{{key: "defenseclaw.guardrail.profile.name", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.guardrail.profile.digest", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.guardrail.profile.match", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.guardrail.profile.matched_group", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.guardrail.profile.selection", value: generatedValue4, present: generatedPresent4}, {key: "defenseclaw.sandbox.id", value: generatedValue5, present: generatedPresent5}, {key: "defenseclaw.sandbox.name", value: generatedValue6, present: generatedPresent6}, {key: "defenseclaw.sandbox.runtime", value: generatedValue7, present: generatedPresent7}, {key: "defenseclaw.sandbox.driver", value: generatedValue8, present: generatedPresent8}, {key: "defenseclaw.sandbox.driver_reason", value: generatedValue9, present: generatedPresent9}, {key: "defenseclaw.sandbox.image.digest", value: generatedValue10, present: generatedPresent10}, {key: "defenseclaw.sandbox.policy.version", value: generatedValue11, present: generatedPresent11}, {key: "defenseclaw.sandbox.profile", value: generatedValue12, present: generatedPresent12}, {key: "defenseclaw.sandbox.pack", value: generatedValue13, present: generatedPresent13}, {key: "defenseclaw.sandbox.phase", value: generatedValue14, present: generatedPresent14}, {key: "defenseclaw.sandbox.workdir.mode", value: generatedValue15, present: generatedPresent15}, {key: "defenseclaw.sandbox.binding.id", value: generatedValue16, present: generatedPresent16}, {key: "defenseclaw.sandbox.registration.id", value: generatedValue17, present: generatedPresent17}, {key: "defenseclaw.sandbox.policy.digest", value: generatedValue18, present: generatedPresent18}, {key: "defenseclaw.sandbox.policy.generation", value: generatedValue19, present: generatedPresent19}, {key: "defenseclaw.sandbox.policy.provisional", value: generatedValue20, present: generatedPresent20}, {key: "defenseclaw.openshell.version", value: generatedValue21, present: generatedPresent21}, {key: "defenseclaw.openshell.install_mode", value: generatedValue22, present: generatedPresent22}, {key: "defenseclaw.subject.key", value: generatedValue23, present: generatedPresent23}, {key: "defenseclaw.sandbox.substrate.atespace", value: generatedValue24, present: generatedPresent24}, {key: "defenseclaw.sandbox.substrate.actor", value: generatedValue25, present: generatedPresent25}, {key: "defenseclaw.sandbox.substrate.actor_uid", value: generatedValue26, present: generatedPresent26}, {key: "defenseclaw.sandbox.substrate.template", value: generatedValue27, present: generatedPresent27}, {key: "defenseclaw.sandbox.substrate.worker_pool", value: generatedValue28, present: generatedPresent28}, {key: "defenseclaw.sandbox.substrate.kit_version", value: generatedValue29, present: generatedPresent29}, {key: "defenseclaw.sandbox.substrate.batch_id", value: generatedValue30, present: generatedPresent30}, {key: "defenseclaw.sandbox.substrate.parent_uid", value: generatedValue31, present: generatedPresent31}, {key: "defenseclaw.sandbox.substrate.run_mode", value: generatedValue32, present: generatedPresent32}, {key: "ate.actor.uid", value: generatedValue33, present: generatedPresent33}, {key: "defenseclaw.policy.effective_digest", value: generatedValue34, present: generatedPresent34}, {key: "defenseclaw.policy.generation", value: generatedValue35, present: generatedPresent35}, {key: "user.id", value: generatedValue36, present: generatedPresent36}, {key: "defenseclaw.user.id_kind", value: generatedValue37, present: generatedPresent37}, {key: "defenseclaw.user.name", value: generatedValue38, present: generatedPresent38}, {key: "defenseclaw.user.principal", value: generatedValue39, present: generatedPresent39}, {key: "server.address", value: generatedValue40, present: generatedPresent40}, {key: "server.port", value: generatedValue41, present: generatedPresent41}, {key: "defenseclaw.sandbox.policy.rule", value: generatedValue42, present: generatedPresent42}, {key: "defenseclaw.sandbox.managed.reason", value: generatedValue43, present: generatedPresent43}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogSandboxAccessRefusedDescriptor{}, resolveGeneratedLogMandatory(input.MandatoryEnforcedOutcome), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 69, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogSandboxAskDecided(input LogSandboxAskDecidedInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawGuardrailProfileName.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawGuardrailProfileDigest.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawGuardrailProfileMatch.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawGuardrailProfileMatchedGroup.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawGuardrailProfileSelection.Get()
-	generatedValue5, generatedPresent5 := input.DefenseClawSandboxID.Get()
-	generatedValue6, generatedPresent6 := input.DefenseClawSandboxName.Get()
-	generatedValue7, generatedPresent7 := input.DefenseClawSandboxRuntime.Get()
-	generatedValue8, generatedPresent8 := input.DefenseClawSandboxDriver.Get()
-	generatedValue9, generatedPresent9 := input.DefenseClawSandboxDriverReason.Get()
-	generatedValue10, generatedPresent10 := input.DefenseClawSandboxImageDigest.Get()
-	generatedValue11, generatedPresent11 := input.DefenseClawSandboxPolicyVersion.Get()
-	generatedValue12, generatedPresent12 := input.DefenseClawSandboxProfile.Get()
-	generatedValue13, generatedPresent13 := input.DefenseClawSandboxPack.Get()
-	generatedValue14, generatedPresent14 := input.DefenseClawSandboxPhase.Get()
-	generatedValue15, generatedPresent15 := input.DefenseClawSandboxWorkdirMode.Get()
-	generatedValue16, generatedPresent16 := input.DefenseClawSandboxBindingID.Get()
-	generatedValue17, generatedPresent17 := input.DefenseClawSandboxRegistrationID.Get()
-	generatedValue18, generatedPresent18 := input.DefenseClawSandboxPolicyDigest.Get()
-	generatedValue19, generatedPresent19 := input.DefenseClawSandboxPolicyGeneration.Get()
-	generatedValue20, generatedPresent20 := input.DefenseClawSandboxPolicyProvisional.Get()
-	generatedValue21, generatedPresent21 := input.DefenseClawOpenshellVersion.Get()
-	generatedValue22, generatedPresent22 := input.DefenseClawOpenshellInstallMode.Get()
-	generatedValue23, generatedPresent23 := input.DefenseClawSubjectKey.Get()
-	generatedValue24, generatedPresent24 := input.DefenseClawSandboxSubstrateAtespace.Get()
-	generatedValue25, generatedPresent25 := input.DefenseClawSandboxSubstrateActor.Get()
-	generatedValue26, generatedPresent26 := input.DefenseClawSandboxSubstrateActorUid.Get()
-	generatedValue27, generatedPresent27 := input.DefenseClawSandboxSubstrateTemplate.Get()
-	generatedValue28, generatedPresent28 := input.DefenseClawSandboxSubstrateWorkerPool.Get()
-	generatedValue29, generatedPresent29 := input.DefenseClawSandboxSubstrateKitVersion.Get()
-	generatedValue30, generatedPresent30 := input.DefenseClawSandboxSubstrateBatchID.Get()
-	generatedValue31, generatedPresent31 := input.DefenseClawSandboxSubstrateParentUid.Get()
-	generatedValue32, generatedPresent32 := input.DefenseClawSandboxSubstrateRunMode.Get()
-	generatedValue33, generatedPresent33 := input.AteActorUid.Get()
-	generatedValue34, generatedPresent34 := input.DefenseClawPolicyEffectiveDigest.Get()
-	generatedValue35, generatedPresent35 := input.DefenseClawPolicyGeneration.Get()
-	generatedValue36, generatedPresent36 := input.UserID.Get()
-	generatedValue37, generatedPresent37 := input.DefenseClawUserIDKind.Get()
-	generatedValue38, generatedPresent38 := input.DefenseClawUserName.Get()
-	generatedValue39, generatedPresent39 := input.DefenseClawUserPrincipal.Get()
-	generatedValue40, generatedPresent40 := input.DefenseClawSandboxApprovalKind.Get()
-	generatedValue41, generatedPresent41 := input.DefenseClawSandboxApprovalScope.Get()
-	generatedValue42, generatedPresent42 := input.ServerAddress.Get()
-	generatedValue43, generatedPresent43 := input.ServerPort.Get()
-	generatedValue44, generatedPresent44 := input.DefenseClawApprovalID.Get()
-	generatedValue46, generatedPresent46 := input.DefenseClawSandboxDecisionStored.Get()
-	generatedValue47, generatedPresent47 := input.DefenseClawSandboxManagedReason.Get()
-	privateInput := familyLogBuildInput{
-		envelope:   input.Envelope,
-		severity:   input.Severity,
-		logLevel:   input.LogLevel,
-		outcome:    Present(input.Outcome),
-		values:     familyFieldValues{{key: "defenseclaw.guardrail.profile.name", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.guardrail.profile.digest", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.guardrail.profile.match", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.guardrail.profile.matched_group", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.guardrail.profile.selection", value: generatedValue4, present: generatedPresent4}, {key: "defenseclaw.sandbox.id", value: generatedValue5, present: generatedPresent5}, {key: "defenseclaw.sandbox.name", value: generatedValue6, present: generatedPresent6}, {key: "defenseclaw.sandbox.runtime", value: generatedValue7, present: generatedPresent7}, {key: "defenseclaw.sandbox.driver", value: generatedValue8, present: generatedPresent8}, {key: "defenseclaw.sandbox.driver_reason", value: generatedValue9, present: generatedPresent9}, {key: "defenseclaw.sandbox.image.digest", value: generatedValue10, present: generatedPresent10}, {key: "defenseclaw.sandbox.policy.version", value: generatedValue11, present: generatedPresent11}, {key: "defenseclaw.sandbox.profile", value: generatedValue12, present: generatedPresent12}, {key: "defenseclaw.sandbox.pack", value: generatedValue13, present: generatedPresent13}, {key: "defenseclaw.sandbox.phase", value: generatedValue14, present: generatedPresent14}, {key: "defenseclaw.sandbox.workdir.mode", value: generatedValue15, present: generatedPresent15}, {key: "defenseclaw.sandbox.binding.id", value: generatedValue16, present: generatedPresent16}, {key: "defenseclaw.sandbox.registration.id", value: generatedValue17, present: generatedPresent17}, {key: "defenseclaw.sandbox.policy.digest", value: generatedValue18, present: generatedPresent18}, {key: "defenseclaw.sandbox.policy.generation", value: generatedValue19, present: generatedPresent19}, {key: "defenseclaw.sandbox.policy.provisional", value: generatedValue20, present: generatedPresent20}, {key: "defenseclaw.openshell.version", value: generatedValue21, present: generatedPresent21}, {key: "defenseclaw.openshell.install_mode", value: generatedValue22, present: generatedPresent22}, {key: "defenseclaw.subject.key", value: generatedValue23, present: generatedPresent23}, {key: "defenseclaw.sandbox.substrate.atespace", value: generatedValue24, present: generatedPresent24}, {key: "defenseclaw.sandbox.substrate.actor", value: generatedValue25, present: generatedPresent25}, {key: "defenseclaw.sandbox.substrate.actor_uid", value: generatedValue26, present: generatedPresent26}, {key: "defenseclaw.sandbox.substrate.template", value: generatedValue27, present: generatedPresent27}, {key: "defenseclaw.sandbox.substrate.worker_pool", value: generatedValue28, present: generatedPresent28}, {key: "defenseclaw.sandbox.substrate.kit_version", value: generatedValue29, present: generatedPresent29}, {key: "defenseclaw.sandbox.substrate.batch_id", value: generatedValue30, present: generatedPresent30}, {key: "defenseclaw.sandbox.substrate.parent_uid", value: generatedValue31, present: generatedPresent31}, {key: "defenseclaw.sandbox.substrate.run_mode", value: generatedValue32, present: generatedPresent32}, {key: "ate.actor.uid", value: generatedValue33, present: generatedPresent33}, {key: "defenseclaw.policy.effective_digest", value: generatedValue34, present: generatedPresent34}, {key: "defenseclaw.policy.generation", value: generatedValue35, present: generatedPresent35}, {key: "user.id", value: generatedValue36, present: generatedPresent36}, {key: "defenseclaw.user.id_kind", value: generatedValue37, present: generatedPresent37}, {key: "defenseclaw.user.name", value: generatedValue38, present: generatedPresent38}, {key: "defenseclaw.user.principal", value: generatedValue39, present: generatedPresent39}, {key: "defenseclaw.sandbox.approval.kind", value: generatedValue40, present: generatedPresent40}, {key: "defenseclaw.sandbox.approval.scope", value: generatedValue41, present: generatedPresent41}, {key: "server.address", value: generatedValue42, present: generatedPresent42}, {key: "server.port", value: generatedValue43, present: generatedPresent43}, {key: "defenseclaw.approval.id", value: generatedValue44, present: generatedPresent44}, {key: "defenseclaw.approval.result", value: input.DefenseClawApprovalResult, present: true}, {key: "defenseclaw.sandbox.decision.stored", value: generatedValue46, present: generatedPresent46}, {key: "defenseclaw.sandbox.managed.reason", value: generatedValue47, present: generatedPresent47}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogSandboxAskDecidedDescriptor{}, resolveGeneratedLogMandatory(input.MandatoryApprovalResolution), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 70, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogSandboxForeignContainer(input LogSandboxForeignContainerInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawGuardrailProfileName.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawGuardrailProfileDigest.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawGuardrailProfileMatch.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawGuardrailProfileMatchedGroup.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawGuardrailProfileSelection.Get()
-	generatedValue5, generatedPresent5 := input.DefenseClawSandboxID.Get()
-	generatedValue6, generatedPresent6 := input.DefenseClawSandboxName.Get()
-	generatedValue7, generatedPresent7 := input.DefenseClawSandboxRuntime.Get()
-	generatedValue8, generatedPresent8 := input.DefenseClawSandboxDriver.Get()
-	generatedValue9, generatedPresent9 := input.DefenseClawSandboxDriverReason.Get()
-	generatedValue10, generatedPresent10 := input.DefenseClawSandboxImageDigest.Get()
-	generatedValue11, generatedPresent11 := input.DefenseClawSandboxPolicyVersion.Get()
-	generatedValue12, generatedPresent12 := input.DefenseClawSandboxProfile.Get()
-	generatedValue13, generatedPresent13 := input.DefenseClawSandboxPack.Get()
-	generatedValue14, generatedPresent14 := input.DefenseClawSandboxPhase.Get()
-	generatedValue15, generatedPresent15 := input.DefenseClawSandboxWorkdirMode.Get()
-	generatedValue16, generatedPresent16 := input.DefenseClawSandboxBindingID.Get()
-	generatedValue17, generatedPresent17 := input.DefenseClawSandboxRegistrationID.Get()
-	generatedValue18, generatedPresent18 := input.DefenseClawSandboxPolicyDigest.Get()
-	generatedValue19, generatedPresent19 := input.DefenseClawSandboxPolicyGeneration.Get()
-	generatedValue20, generatedPresent20 := input.DefenseClawSandboxPolicyProvisional.Get()
-	generatedValue21, generatedPresent21 := input.DefenseClawOpenshellVersion.Get()
-	generatedValue22, generatedPresent22 := input.DefenseClawOpenshellInstallMode.Get()
-	generatedValue23, generatedPresent23 := input.DefenseClawSubjectKey.Get()
-	generatedValue24, generatedPresent24 := input.DefenseClawSandboxSubstrateAtespace.Get()
-	generatedValue25, generatedPresent25 := input.DefenseClawSandboxSubstrateActor.Get()
-	generatedValue26, generatedPresent26 := input.DefenseClawSandboxSubstrateActorUid.Get()
-	generatedValue27, generatedPresent27 := input.DefenseClawSandboxSubstrateTemplate.Get()
-	generatedValue28, generatedPresent28 := input.DefenseClawSandboxSubstrateWorkerPool.Get()
-	generatedValue29, generatedPresent29 := input.DefenseClawSandboxSubstrateKitVersion.Get()
-	generatedValue30, generatedPresent30 := input.DefenseClawSandboxSubstrateBatchID.Get()
-	generatedValue31, generatedPresent31 := input.DefenseClawSandboxSubstrateParentUid.Get()
-	generatedValue32, generatedPresent32 := input.DefenseClawSandboxSubstrateRunMode.Get()
-	generatedValue33, generatedPresent33 := input.AteActorUid.Get()
-	generatedValue34, generatedPresent34 := input.DefenseClawPolicyEffectiveDigest.Get()
-	generatedValue35, generatedPresent35 := input.DefenseClawPolicyGeneration.Get()
-	generatedValue36, generatedPresent36 := input.UserID.Get()
-	generatedValue37, generatedPresent37 := input.DefenseClawUserIDKind.Get()
-	generatedValue38, generatedPresent38 := input.DefenseClawUserName.Get()
-	generatedValue39, generatedPresent39 := input.DefenseClawUserPrincipal.Get()
-	generatedValue40, generatedPresent40 := input.DefenseClawSandboxContainerImage.Get()
-	privateInput := familyLogBuildInput{
-		envelope:   input.Envelope,
-		severity:   input.Severity,
-		logLevel:   input.LogLevel,
-		outcome:    Absent[Outcome](),
-		values:     familyFieldValues{{key: "defenseclaw.guardrail.profile.name", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.guardrail.profile.digest", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.guardrail.profile.match", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.guardrail.profile.matched_group", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.guardrail.profile.selection", value: generatedValue4, present: generatedPresent4}, {key: "defenseclaw.sandbox.id", value: generatedValue5, present: generatedPresent5}, {key: "defenseclaw.sandbox.name", value: generatedValue6, present: generatedPresent6}, {key: "defenseclaw.sandbox.runtime", value: generatedValue7, present: generatedPresent7}, {key: "defenseclaw.sandbox.driver", value: generatedValue8, present: generatedPresent8}, {key: "defenseclaw.sandbox.driver_reason", value: generatedValue9, present: generatedPresent9}, {key: "defenseclaw.sandbox.image.digest", value: generatedValue10, present: generatedPresent10}, {key: "defenseclaw.sandbox.policy.version", value: generatedValue11, present: generatedPresent11}, {key: "defenseclaw.sandbox.profile", value: generatedValue12, present: generatedPresent12}, {key: "defenseclaw.sandbox.pack", value: generatedValue13, present: generatedPresent13}, {key: "defenseclaw.sandbox.phase", value: generatedValue14, present: generatedPresent14}, {key: "defenseclaw.sandbox.workdir.mode", value: generatedValue15, present: generatedPresent15}, {key: "defenseclaw.sandbox.binding.id", value: generatedValue16, present: generatedPresent16}, {key: "defenseclaw.sandbox.registration.id", value: generatedValue17, present: generatedPresent17}, {key: "defenseclaw.sandbox.policy.digest", value: generatedValue18, present: generatedPresent18}, {key: "defenseclaw.sandbox.policy.generation", value: generatedValue19, present: generatedPresent19}, {key: "defenseclaw.sandbox.policy.provisional", value: generatedValue20, present: generatedPresent20}, {key: "defenseclaw.openshell.version", value: generatedValue21, present: generatedPresent21}, {key: "defenseclaw.openshell.install_mode", value: generatedValue22, present: generatedPresent22}, {key: "defenseclaw.subject.key", value: generatedValue23, present: generatedPresent23}, {key: "defenseclaw.sandbox.substrate.atespace", value: generatedValue24, present: generatedPresent24}, {key: "defenseclaw.sandbox.substrate.actor", value: generatedValue25, present: generatedPresent25}, {key: "defenseclaw.sandbox.substrate.actor_uid", value: generatedValue26, present: generatedPresent26}, {key: "defenseclaw.sandbox.substrate.template", value: generatedValue27, present: generatedPresent27}, {key: "defenseclaw.sandbox.substrate.worker_pool", value: generatedValue28, present: generatedPresent28}, {key: "defenseclaw.sandbox.substrate.kit_version", value: generatedValue29, present: generatedPresent29}, {key: "defenseclaw.sandbox.substrate.batch_id", value: generatedValue30, present: generatedPresent30}, {key: "defenseclaw.sandbox.substrate.parent_uid", value: generatedValue31, present: generatedPresent31}, {key: "defenseclaw.sandbox.substrate.run_mode", value: generatedValue32, present: generatedPresent32}, {key: "ate.actor.uid", value: generatedValue33, present: generatedPresent33}, {key: "defenseclaw.policy.effective_digest", value: generatedValue34, present: generatedPresent34}, {key: "defenseclaw.policy.generation", value: generatedValue35, present: generatedPresent35}, {key: "user.id", value: generatedValue36, present: generatedPresent36}, {key: "defenseclaw.user.id_kind", value: generatedValue37, present: generatedPresent37}, {key: "defenseclaw.user.name", value: generatedValue38, present: generatedPresent38}, {key: "defenseclaw.user.principal", value: generatedValue39, present: generatedPresent39}, {key: "defenseclaw.sandbox.container.image", value: generatedValue40, present: generatedPresent40}, {key: "defenseclaw.sandbox.managed.action", value: input.DefenseClawSandboxManagedAction, present: true}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogSandboxForeignContainerDescriptor{}, resolveGeneratedLogMandatory(false), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 71, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogSandboxForeignSandbox(input LogSandboxForeignSandboxInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawGuardrailProfileName.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawGuardrailProfileDigest.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawGuardrailProfileMatch.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawGuardrailProfileMatchedGroup.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawGuardrailProfileSelection.Get()
-	generatedValue5, generatedPresent5 := input.DefenseClawSandboxID.Get()
-	generatedValue6, generatedPresent6 := input.DefenseClawSandboxName.Get()
-	generatedValue7, generatedPresent7 := input.DefenseClawSandboxRuntime.Get()
-	generatedValue8, generatedPresent8 := input.DefenseClawSandboxDriver.Get()
-	generatedValue9, generatedPresent9 := input.DefenseClawSandboxDriverReason.Get()
-	generatedValue10, generatedPresent10 := input.DefenseClawSandboxImageDigest.Get()
-	generatedValue11, generatedPresent11 := input.DefenseClawSandboxPolicyVersion.Get()
-	generatedValue12, generatedPresent12 := input.DefenseClawSandboxProfile.Get()
-	generatedValue13, generatedPresent13 := input.DefenseClawSandboxPack.Get()
-	generatedValue14, generatedPresent14 := input.DefenseClawSandboxPhase.Get()
-	generatedValue15, generatedPresent15 := input.DefenseClawSandboxWorkdirMode.Get()
-	generatedValue16, generatedPresent16 := input.DefenseClawSandboxBindingID.Get()
-	generatedValue17, generatedPresent17 := input.DefenseClawSandboxRegistrationID.Get()
-	generatedValue18, generatedPresent18 := input.DefenseClawSandboxPolicyDigest.Get()
-	generatedValue19, generatedPresent19 := input.DefenseClawSandboxPolicyGeneration.Get()
-	generatedValue20, generatedPresent20 := input.DefenseClawSandboxPolicyProvisional.Get()
-	generatedValue21, generatedPresent21 := input.DefenseClawOpenshellVersion.Get()
-	generatedValue22, generatedPresent22 := input.DefenseClawOpenshellInstallMode.Get()
-	generatedValue23, generatedPresent23 := input.DefenseClawSubjectKey.Get()
-	generatedValue24, generatedPresent24 := input.DefenseClawSandboxSubstrateAtespace.Get()
-	generatedValue25, generatedPresent25 := input.DefenseClawSandboxSubstrateActor.Get()
-	generatedValue26, generatedPresent26 := input.DefenseClawSandboxSubstrateActorUid.Get()
-	generatedValue27, generatedPresent27 := input.DefenseClawSandboxSubstrateTemplate.Get()
-	generatedValue28, generatedPresent28 := input.DefenseClawSandboxSubstrateWorkerPool.Get()
-	generatedValue29, generatedPresent29 := input.DefenseClawSandboxSubstrateKitVersion.Get()
-	generatedValue30, generatedPresent30 := input.DefenseClawSandboxSubstrateBatchID.Get()
-	generatedValue31, generatedPresent31 := input.DefenseClawSandboxSubstrateParentUid.Get()
-	generatedValue32, generatedPresent32 := input.DefenseClawSandboxSubstrateRunMode.Get()
-	generatedValue33, generatedPresent33 := input.AteActorUid.Get()
-	generatedValue34, generatedPresent34 := input.DefenseClawPolicyEffectiveDigest.Get()
-	generatedValue35, generatedPresent35 := input.DefenseClawPolicyGeneration.Get()
-	generatedValue36, generatedPresent36 := input.UserID.Get()
-	generatedValue37, generatedPresent37 := input.DefenseClawUserIDKind.Get()
-	generatedValue38, generatedPresent38 := input.DefenseClawUserName.Get()
-	generatedValue39, generatedPresent39 := input.DefenseClawUserPrincipal.Get()
-	privateInput := familyLogBuildInput{
-		envelope:   input.Envelope,
-		severity:   input.Severity,
-		logLevel:   input.LogLevel,
-		outcome:    Present(input.Outcome),
-		values:     familyFieldValues{{key: "defenseclaw.guardrail.profile.name", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.guardrail.profile.digest", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.guardrail.profile.match", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.guardrail.profile.matched_group", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.guardrail.profile.selection", value: generatedValue4, present: generatedPresent4}, {key: "defenseclaw.sandbox.id", value: generatedValue5, present: generatedPresent5}, {key: "defenseclaw.sandbox.name", value: generatedValue6, present: generatedPresent6}, {key: "defenseclaw.sandbox.runtime", value: generatedValue7, present: generatedPresent7}, {key: "defenseclaw.sandbox.driver", value: generatedValue8, present: generatedPresent8}, {key: "defenseclaw.sandbox.driver_reason", value: generatedValue9, present: generatedPresent9}, {key: "defenseclaw.sandbox.image.digest", value: generatedValue10, present: generatedPresent10}, {key: "defenseclaw.sandbox.policy.version", value: generatedValue11, present: generatedPresent11}, {key: "defenseclaw.sandbox.profile", value: generatedValue12, present: generatedPresent12}, {key: "defenseclaw.sandbox.pack", value: generatedValue13, present: generatedPresent13}, {key: "defenseclaw.sandbox.phase", value: generatedValue14, present: generatedPresent14}, {key: "defenseclaw.sandbox.workdir.mode", value: generatedValue15, present: generatedPresent15}, {key: "defenseclaw.sandbox.binding.id", value: generatedValue16, present: generatedPresent16}, {key: "defenseclaw.sandbox.registration.id", value: generatedValue17, present: generatedPresent17}, {key: "defenseclaw.sandbox.policy.digest", value: generatedValue18, present: generatedPresent18}, {key: "defenseclaw.sandbox.policy.generation", value: generatedValue19, present: generatedPresent19}, {key: "defenseclaw.sandbox.policy.provisional", value: generatedValue20, present: generatedPresent20}, {key: "defenseclaw.openshell.version", value: generatedValue21, present: generatedPresent21}, {key: "defenseclaw.openshell.install_mode", value: generatedValue22, present: generatedPresent22}, {key: "defenseclaw.subject.key", value: generatedValue23, present: generatedPresent23}, {key: "defenseclaw.sandbox.substrate.atespace", value: generatedValue24, present: generatedPresent24}, {key: "defenseclaw.sandbox.substrate.actor", value: generatedValue25, present: generatedPresent25}, {key: "defenseclaw.sandbox.substrate.actor_uid", value: generatedValue26, present: generatedPresent26}, {key: "defenseclaw.sandbox.substrate.template", value: generatedValue27, present: generatedPresent27}, {key: "defenseclaw.sandbox.substrate.worker_pool", value: generatedValue28, present: generatedPresent28}, {key: "defenseclaw.sandbox.substrate.kit_version", value: generatedValue29, present: generatedPresent29}, {key: "defenseclaw.sandbox.substrate.batch_id", value: generatedValue30, present: generatedPresent30}, {key: "defenseclaw.sandbox.substrate.parent_uid", value: generatedValue31, present: generatedPresent31}, {key: "defenseclaw.sandbox.substrate.run_mode", value: generatedValue32, present: generatedPresent32}, {key: "ate.actor.uid", value: generatedValue33, present: generatedPresent33}, {key: "defenseclaw.policy.effective_digest", value: generatedValue34, present: generatedPresent34}, {key: "defenseclaw.policy.generation", value: generatedValue35, present: generatedPresent35}, {key: "user.id", value: generatedValue36, present: generatedPresent36}, {key: "defenseclaw.user.id_kind", value: generatedValue37, present: generatedPresent37}, {key: "defenseclaw.user.name", value: generatedValue38, present: generatedPresent38}, {key: "defenseclaw.user.principal", value: generatedValue39, present: generatedPresent39}, {key: "defenseclaw.sandbox.managed.action", value: input.DefenseClawSandboxManagedAction, present: true}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogSandboxForeignSandboxDescriptor{}, resolveGeneratedLogMandatory(input.MandatoryEnforcedOutcome), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 72, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogSandboxHostRunRefused(input LogSandboxHostRunRefusedInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawGuardrailProfileName.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawGuardrailProfileDigest.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawGuardrailProfileMatch.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawGuardrailProfileMatchedGroup.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawGuardrailProfileSelection.Get()
-	generatedValue5, generatedPresent5 := input.DefenseClawSandboxID.Get()
-	generatedValue6, generatedPresent6 := input.DefenseClawSandboxName.Get()
-	generatedValue7, generatedPresent7 := input.DefenseClawSandboxRuntime.Get()
-	generatedValue8, generatedPresent8 := input.DefenseClawSandboxDriver.Get()
-	generatedValue9, generatedPresent9 := input.DefenseClawSandboxDriverReason.Get()
-	generatedValue10, generatedPresent10 := input.DefenseClawSandboxImageDigest.Get()
-	generatedValue11, generatedPresent11 := input.DefenseClawSandboxPolicyVersion.Get()
-	generatedValue12, generatedPresent12 := input.DefenseClawSandboxProfile.Get()
-	generatedValue13, generatedPresent13 := input.DefenseClawSandboxPack.Get()
-	generatedValue14, generatedPresent14 := input.DefenseClawSandboxPhase.Get()
-	generatedValue15, generatedPresent15 := input.DefenseClawSandboxWorkdirMode.Get()
-	generatedValue16, generatedPresent16 := input.DefenseClawSandboxBindingID.Get()
-	generatedValue17, generatedPresent17 := input.DefenseClawSandboxRegistrationID.Get()
-	generatedValue18, generatedPresent18 := input.DefenseClawSandboxPolicyDigest.Get()
-	generatedValue19, generatedPresent19 := input.DefenseClawSandboxPolicyGeneration.Get()
-	generatedValue20, generatedPresent20 := input.DefenseClawSandboxPolicyProvisional.Get()
-	generatedValue21, generatedPresent21 := input.DefenseClawOpenshellVersion.Get()
-	generatedValue22, generatedPresent22 := input.DefenseClawOpenshellInstallMode.Get()
-	generatedValue23, generatedPresent23 := input.DefenseClawSubjectKey.Get()
-	generatedValue24, generatedPresent24 := input.DefenseClawSandboxSubstrateAtespace.Get()
-	generatedValue25, generatedPresent25 := input.DefenseClawSandboxSubstrateActor.Get()
-	generatedValue26, generatedPresent26 := input.DefenseClawSandboxSubstrateActorUid.Get()
-	generatedValue27, generatedPresent27 := input.DefenseClawSandboxSubstrateTemplate.Get()
-	generatedValue28, generatedPresent28 := input.DefenseClawSandboxSubstrateWorkerPool.Get()
-	generatedValue29, generatedPresent29 := input.DefenseClawSandboxSubstrateKitVersion.Get()
-	generatedValue30, generatedPresent30 := input.DefenseClawSandboxSubstrateBatchID.Get()
-	generatedValue31, generatedPresent31 := input.DefenseClawSandboxSubstrateParentUid.Get()
-	generatedValue32, generatedPresent32 := input.DefenseClawSandboxSubstrateRunMode.Get()
-	generatedValue33, generatedPresent33 := input.AteActorUid.Get()
-	generatedValue34, generatedPresent34 := input.DefenseClawPolicyEffectiveDigest.Get()
-	generatedValue35, generatedPresent35 := input.DefenseClawPolicyGeneration.Get()
-	generatedValue36, generatedPresent36 := input.UserID.Get()
-	generatedValue37, generatedPresent37 := input.DefenseClawUserIDKind.Get()
-	generatedValue38, generatedPresent38 := input.DefenseClawUserName.Get()
-	generatedValue39, generatedPresent39 := input.DefenseClawUserPrincipal.Get()
-	generatedValue41, generatedPresent41 := input.DefenseClawSandboxPolicyRule.Get()
-	privateInput := familyLogBuildInput{
-		envelope:   input.Envelope,
-		severity:   input.Severity,
-		logLevel:   input.LogLevel,
-		outcome:    Present(input.Outcome),
-		values:     familyFieldValues{{key: "defenseclaw.guardrail.profile.name", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.guardrail.profile.digest", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.guardrail.profile.match", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.guardrail.profile.matched_group", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.guardrail.profile.selection", value: generatedValue4, present: generatedPresent4}, {key: "defenseclaw.sandbox.id", value: generatedValue5, present: generatedPresent5}, {key: "defenseclaw.sandbox.name", value: generatedValue6, present: generatedPresent6}, {key: "defenseclaw.sandbox.runtime", value: generatedValue7, present: generatedPresent7}, {key: "defenseclaw.sandbox.driver", value: generatedValue8, present: generatedPresent8}, {key: "defenseclaw.sandbox.driver_reason", value: generatedValue9, present: generatedPresent9}, {key: "defenseclaw.sandbox.image.digest", value: generatedValue10, present: generatedPresent10}, {key: "defenseclaw.sandbox.policy.version", value: generatedValue11, present: generatedPresent11}, {key: "defenseclaw.sandbox.profile", value: generatedValue12, present: generatedPresent12}, {key: "defenseclaw.sandbox.pack", value: generatedValue13, present: generatedPresent13}, {key: "defenseclaw.sandbox.phase", value: generatedValue14, present: generatedPresent14}, {key: "defenseclaw.sandbox.workdir.mode", value: generatedValue15, present: generatedPresent15}, {key: "defenseclaw.sandbox.binding.id", value: generatedValue16, present: generatedPresent16}, {key: "defenseclaw.sandbox.registration.id", value: generatedValue17, present: generatedPresent17}, {key: "defenseclaw.sandbox.policy.digest", value: generatedValue18, present: generatedPresent18}, {key: "defenseclaw.sandbox.policy.generation", value: generatedValue19, present: generatedPresent19}, {key: "defenseclaw.sandbox.policy.provisional", value: generatedValue20, present: generatedPresent20}, {key: "defenseclaw.openshell.version", value: generatedValue21, present: generatedPresent21}, {key: "defenseclaw.openshell.install_mode", value: generatedValue22, present: generatedPresent22}, {key: "defenseclaw.subject.key", value: generatedValue23, present: generatedPresent23}, {key: "defenseclaw.sandbox.substrate.atespace", value: generatedValue24, present: generatedPresent24}, {key: "defenseclaw.sandbox.substrate.actor", value: generatedValue25, present: generatedPresent25}, {key: "defenseclaw.sandbox.substrate.actor_uid", value: generatedValue26, present: generatedPresent26}, {key: "defenseclaw.sandbox.substrate.template", value: generatedValue27, present: generatedPresent27}, {key: "defenseclaw.sandbox.substrate.worker_pool", value: generatedValue28, present: generatedPresent28}, {key: "defenseclaw.sandbox.substrate.kit_version", value: generatedValue29, present: generatedPresent29}, {key: "defenseclaw.sandbox.substrate.batch_id", value: generatedValue30, present: generatedPresent30}, {key: "defenseclaw.sandbox.substrate.parent_uid", value: generatedValue31, present: generatedPresent31}, {key: "defenseclaw.sandbox.substrate.run_mode", value: generatedValue32, present: generatedPresent32}, {key: "ate.actor.uid", value: generatedValue33, present: generatedPresent33}, {key: "defenseclaw.policy.effective_digest", value: generatedValue34, present: generatedPresent34}, {key: "defenseclaw.policy.generation", value: generatedValue35, present: generatedPresent35}, {key: "user.id", value: generatedValue36, present: generatedPresent36}, {key: "defenseclaw.user.id_kind", value: generatedValue37, present: generatedPresent37}, {key: "defenseclaw.user.name", value: generatedValue38, present: generatedPresent38}, {key: "defenseclaw.user.principal", value: generatedValue39, present: generatedPresent39}, {key: "defenseclaw.sandbox.managed.reason", value: input.DefenseClawSandboxManagedReason, present: true}, {key: "defenseclaw.sandbox.policy.rule", value: generatedValue41, present: generatedPresent41}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogSandboxHostRunRefusedDescriptor{}, resolveGeneratedLogMandatory(input.MandatoryEnforcedOutcome), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 73, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogSandboxHostRunUnavailable(input LogSandboxHostRunUnavailableInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawGuardrailProfileName.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawGuardrailProfileDigest.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawGuardrailProfileMatch.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawGuardrailProfileMatchedGroup.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawGuardrailProfileSelection.Get()
-	generatedValue5, generatedPresent5 := input.DefenseClawSandboxID.Get()
-	generatedValue6, generatedPresent6 := input.DefenseClawSandboxName.Get()
-	generatedValue7, generatedPresent7 := input.DefenseClawSandboxRuntime.Get()
-	generatedValue8, generatedPresent8 := input.DefenseClawSandboxDriver.Get()
-	generatedValue9, generatedPresent9 := input.DefenseClawSandboxDriverReason.Get()
-	generatedValue10, generatedPresent10 := input.DefenseClawSandboxImageDigest.Get()
-	generatedValue11, generatedPresent11 := input.DefenseClawSandboxPolicyVersion.Get()
-	generatedValue12, generatedPresent12 := input.DefenseClawSandboxProfile.Get()
-	generatedValue13, generatedPresent13 := input.DefenseClawSandboxPack.Get()
-	generatedValue14, generatedPresent14 := input.DefenseClawSandboxPhase.Get()
-	generatedValue15, generatedPresent15 := input.DefenseClawSandboxWorkdirMode.Get()
-	generatedValue16, generatedPresent16 := input.DefenseClawSandboxBindingID.Get()
-	generatedValue17, generatedPresent17 := input.DefenseClawSandboxRegistrationID.Get()
-	generatedValue18, generatedPresent18 := input.DefenseClawSandboxPolicyDigest.Get()
-	generatedValue19, generatedPresent19 := input.DefenseClawSandboxPolicyGeneration.Get()
-	generatedValue20, generatedPresent20 := input.DefenseClawSandboxPolicyProvisional.Get()
-	generatedValue21, generatedPresent21 := input.DefenseClawOpenshellVersion.Get()
-	generatedValue22, generatedPresent22 := input.DefenseClawOpenshellInstallMode.Get()
-	generatedValue23, generatedPresent23 := input.DefenseClawSubjectKey.Get()
-	generatedValue24, generatedPresent24 := input.DefenseClawSandboxSubstrateAtespace.Get()
-	generatedValue25, generatedPresent25 := input.DefenseClawSandboxSubstrateActor.Get()
-	generatedValue26, generatedPresent26 := input.DefenseClawSandboxSubstrateActorUid.Get()
-	generatedValue27, generatedPresent27 := input.DefenseClawSandboxSubstrateTemplate.Get()
-	generatedValue28, generatedPresent28 := input.DefenseClawSandboxSubstrateWorkerPool.Get()
-	generatedValue29, generatedPresent29 := input.DefenseClawSandboxSubstrateKitVersion.Get()
-	generatedValue30, generatedPresent30 := input.DefenseClawSandboxSubstrateBatchID.Get()
-	generatedValue31, generatedPresent31 := input.DefenseClawSandboxSubstrateParentUid.Get()
-	generatedValue32, generatedPresent32 := input.DefenseClawSandboxSubstrateRunMode.Get()
-	generatedValue33, generatedPresent33 := input.AteActorUid.Get()
-	generatedValue34, generatedPresent34 := input.DefenseClawPolicyEffectiveDigest.Get()
-	generatedValue35, generatedPresent35 := input.DefenseClawPolicyGeneration.Get()
-	generatedValue36, generatedPresent36 := input.UserID.Get()
-	generatedValue37, generatedPresent37 := input.DefenseClawUserIDKind.Get()
-	generatedValue38, generatedPresent38 := input.DefenseClawUserName.Get()
-	generatedValue39, generatedPresent39 := input.DefenseClawUserPrincipal.Get()
-	generatedValue42, generatedPresent42 := input.DefenseClawSandboxPolicyRule.Get()
-	generatedValue43, generatedPresent43 := input.DefenseClawSandboxSlotHolderAccount.Get()
-	generatedValue44, generatedPresent44 := input.DefenseClawSandboxSlotRecovery.Get()
-	privateInput := familyLogBuildInput{
-		envelope:   input.Envelope,
-		severity:   input.Severity,
-		logLevel:   input.LogLevel,
-		outcome:    Present(input.Outcome),
-		values:     familyFieldValues{{key: "defenseclaw.guardrail.profile.name", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.guardrail.profile.digest", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.guardrail.profile.match", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.guardrail.profile.matched_group", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.guardrail.profile.selection", value: generatedValue4, present: generatedPresent4}, {key: "defenseclaw.sandbox.id", value: generatedValue5, present: generatedPresent5}, {key: "defenseclaw.sandbox.name", value: generatedValue6, present: generatedPresent6}, {key: "defenseclaw.sandbox.runtime", value: generatedValue7, present: generatedPresent7}, {key: "defenseclaw.sandbox.driver", value: generatedValue8, present: generatedPresent8}, {key: "defenseclaw.sandbox.driver_reason", value: generatedValue9, present: generatedPresent9}, {key: "defenseclaw.sandbox.image.digest", value: generatedValue10, present: generatedPresent10}, {key: "defenseclaw.sandbox.policy.version", value: generatedValue11, present: generatedPresent11}, {key: "defenseclaw.sandbox.profile", value: generatedValue12, present: generatedPresent12}, {key: "defenseclaw.sandbox.pack", value: generatedValue13, present: generatedPresent13}, {key: "defenseclaw.sandbox.phase", value: generatedValue14, present: generatedPresent14}, {key: "defenseclaw.sandbox.workdir.mode", value: generatedValue15, present: generatedPresent15}, {key: "defenseclaw.sandbox.binding.id", value: generatedValue16, present: generatedPresent16}, {key: "defenseclaw.sandbox.registration.id", value: generatedValue17, present: generatedPresent17}, {key: "defenseclaw.sandbox.policy.digest", value: generatedValue18, present: generatedPresent18}, {key: "defenseclaw.sandbox.policy.generation", value: generatedValue19, present: generatedPresent19}, {key: "defenseclaw.sandbox.policy.provisional", value: generatedValue20, present: generatedPresent20}, {key: "defenseclaw.openshell.version", value: generatedValue21, present: generatedPresent21}, {key: "defenseclaw.openshell.install_mode", value: generatedValue22, present: generatedPresent22}, {key: "defenseclaw.subject.key", value: generatedValue23, present: generatedPresent23}, {key: "defenseclaw.sandbox.substrate.atespace", value: generatedValue24, present: generatedPresent24}, {key: "defenseclaw.sandbox.substrate.actor", value: generatedValue25, present: generatedPresent25}, {key: "defenseclaw.sandbox.substrate.actor_uid", value: generatedValue26, present: generatedPresent26}, {key: "defenseclaw.sandbox.substrate.template", value: generatedValue27, present: generatedPresent27}, {key: "defenseclaw.sandbox.substrate.worker_pool", value: generatedValue28, present: generatedPresent28}, {key: "defenseclaw.sandbox.substrate.kit_version", value: generatedValue29, present: generatedPresent29}, {key: "defenseclaw.sandbox.substrate.batch_id", value: generatedValue30, present: generatedPresent30}, {key: "defenseclaw.sandbox.substrate.parent_uid", value: generatedValue31, present: generatedPresent31}, {key: "defenseclaw.sandbox.substrate.run_mode", value: generatedValue32, present: generatedPresent32}, {key: "ate.actor.uid", value: generatedValue33, present: generatedPresent33}, {key: "defenseclaw.policy.effective_digest", value: generatedValue34, present: generatedPresent34}, {key: "defenseclaw.policy.generation", value: generatedValue35, present: generatedPresent35}, {key: "user.id", value: generatedValue36, present: generatedPresent36}, {key: "defenseclaw.user.id_kind", value: generatedValue37, present: generatedPresent37}, {key: "defenseclaw.user.name", value: generatedValue38, present: generatedPresent38}, {key: "defenseclaw.user.principal", value: generatedValue39, present: generatedPresent39}, {key: "defenseclaw.sandbox.managed.reason", value: input.DefenseClawSandboxManagedReason, present: true}, {key: "defenseclaw.sandbox.managed.action", value: input.DefenseClawSandboxManagedAction, present: true}, {key: "defenseclaw.sandbox.policy.rule", value: generatedValue42, present: generatedPresent42}, {key: "defenseclaw.sandbox.slot.holder_account", value: generatedValue43, present: generatedPresent43}, {key: "defenseclaw.sandbox.slot.recovery", value: generatedValue44, present: generatedPresent44}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogSandboxHostRunUnavailableDescriptor{}, resolveGeneratedLogMandatory(input.MandatoryEnforcedOutcome), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 74, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogSandboxInference(input LogSandboxInferenceInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawGuardrailProfileName.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawGuardrailProfileDigest.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawGuardrailProfileMatch.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawGuardrailProfileMatchedGroup.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawGuardrailProfileSelection.Get()
-	generatedValue5, generatedPresent5 := input.DefenseClawSandboxID.Get()
-	generatedValue7, generatedPresent7 := input.DefenseClawSandboxRuntime.Get()
-	generatedValue8, generatedPresent8 := input.DefenseClawSandboxDriver.Get()
-	generatedValue9, generatedPresent9 := input.DefenseClawSandboxDriverReason.Get()
-	generatedValue10, generatedPresent10 := input.DefenseClawSandboxImageDigest.Get()
-	generatedValue11, generatedPresent11 := input.DefenseClawSandboxPolicyVersion.Get()
-	generatedValue12, generatedPresent12 := input.DefenseClawSandboxProfile.Get()
-	generatedValue13, generatedPresent13 := input.DefenseClawSandboxPack.Get()
-	generatedValue14, generatedPresent14 := input.DefenseClawSandboxPhase.Get()
-	generatedValue15, generatedPresent15 := input.DefenseClawSandboxWorkdirMode.Get()
-	generatedValue16, generatedPresent16 := input.DefenseClawSandboxBindingID.Get()
-	generatedValue17, generatedPresent17 := input.DefenseClawSandboxRegistrationID.Get()
-	generatedValue18, generatedPresent18 := input.DefenseClawSandboxPolicyDigest.Get()
-	generatedValue19, generatedPresent19 := input.DefenseClawSandboxPolicyGeneration.Get()
-	generatedValue20, generatedPresent20 := input.DefenseClawSandboxPolicyProvisional.Get()
-	generatedValue21, generatedPresent21 := input.DefenseClawOpenshellVersion.Get()
-	generatedValue22, generatedPresent22 := input.DefenseClawOpenshellInstallMode.Get()
-	generatedValue23, generatedPresent23 := input.DefenseClawSubjectKey.Get()
-	generatedValue24, generatedPresent24 := input.DefenseClawSandboxSubstrateAtespace.Get()
-	generatedValue25, generatedPresent25 := input.DefenseClawSandboxSubstrateActor.Get()
-	generatedValue26, generatedPresent26 := input.DefenseClawSandboxSubstrateActorUid.Get()
-	generatedValue27, generatedPresent27 := input.DefenseClawSandboxSubstrateTemplate.Get()
-	generatedValue28, generatedPresent28 := input.DefenseClawSandboxSubstrateWorkerPool.Get()
-	generatedValue29, generatedPresent29 := input.DefenseClawSandboxSubstrateKitVersion.Get()
-	generatedValue30, generatedPresent30 := input.DefenseClawSandboxSubstrateBatchID.Get()
-	generatedValue31, generatedPresent31 := input.DefenseClawSandboxSubstrateParentUid.Get()
-	generatedValue32, generatedPresent32 := input.DefenseClawSandboxSubstrateRunMode.Get()
-	generatedValue33, generatedPresent33 := input.AteActorUid.Get()
-	generatedValue34, generatedPresent34 := input.GenAIProviderName.Get()
-	generatedValue35, generatedPresent35 := input.GenAIRequestModel.Get()
-	generatedValue36, generatedPresent36 := input.DefenseClawSandboxInferenceStatus.Get()
-	generatedValue37, generatedPresent37 := input.DefenseClawSandboxInferenceLatencyMs.Get()
-	generatedValue38, generatedPresent38 := input.DefenseClawSandboxInferenceOperation.Get()
-	generatedValue39, generatedPresent39 := input.UserID.Get()
-	generatedValue40, generatedPresent40 := input.DefenseClawUserIDKind.Get()
-	generatedValue41, generatedPresent41 := input.DefenseClawUserName.Get()
-	generatedValue42, generatedPresent42 := input.GenAIConversationID.Get()
-	privateInput := familyLogBuildInput{
-		envelope:   input.Envelope,
-		severity:   input.Severity,
-		logLevel:   input.LogLevel,
-		outcome:    Present(input.Outcome),
-		values:     familyFieldValues{{key: "defenseclaw.guardrail.profile.name", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.guardrail.profile.digest", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.guardrail.profile.match", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.guardrail.profile.matched_group", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.guardrail.profile.selection", value: generatedValue4, present: generatedPresent4}, {key: "defenseclaw.sandbox.id", value: generatedValue5, present: generatedPresent5}, {key: "defenseclaw.sandbox.name", value: input.DefenseClawSandboxName, present: true}, {key: "defenseclaw.sandbox.runtime", value: generatedValue7, present: generatedPresent7}, {key: "defenseclaw.sandbox.driver", value: generatedValue8, present: generatedPresent8}, {key: "defenseclaw.sandbox.driver_reason", value: generatedValue9, present: generatedPresent9}, {key: "defenseclaw.sandbox.image.digest", value: generatedValue10, present: generatedPresent10}, {key: "defenseclaw.sandbox.policy.version", value: generatedValue11, present: generatedPresent11}, {key: "defenseclaw.sandbox.profile", value: generatedValue12, present: generatedPresent12}, {key: "defenseclaw.sandbox.pack", value: generatedValue13, present: generatedPresent13}, {key: "defenseclaw.sandbox.phase", value: generatedValue14, present: generatedPresent14}, {key: "defenseclaw.sandbox.workdir.mode", value: generatedValue15, present: generatedPresent15}, {key: "defenseclaw.sandbox.binding.id", value: generatedValue16, present: generatedPresent16}, {key: "defenseclaw.sandbox.registration.id", value: generatedValue17, present: generatedPresent17}, {key: "defenseclaw.sandbox.policy.digest", value: generatedValue18, present: generatedPresent18}, {key: "defenseclaw.sandbox.policy.generation", value: generatedValue19, present: generatedPresent19}, {key: "defenseclaw.sandbox.policy.provisional", value: generatedValue20, present: generatedPresent20}, {key: "defenseclaw.openshell.version", value: generatedValue21, present: generatedPresent21}, {key: "defenseclaw.openshell.install_mode", value: generatedValue22, present: generatedPresent22}, {key: "defenseclaw.subject.key", value: generatedValue23, present: generatedPresent23}, {key: "defenseclaw.sandbox.substrate.atespace", value: generatedValue24, present: generatedPresent24}, {key: "defenseclaw.sandbox.substrate.actor", value: generatedValue25, present: generatedPresent25}, {key: "defenseclaw.sandbox.substrate.actor_uid", value: generatedValue26, present: generatedPresent26}, {key: "defenseclaw.sandbox.substrate.template", value: generatedValue27, present: generatedPresent27}, {key: "defenseclaw.sandbox.substrate.worker_pool", value: generatedValue28, present: generatedPresent28}, {key: "defenseclaw.sandbox.substrate.kit_version", value: generatedValue29, present: generatedPresent29}, {key: "defenseclaw.sandbox.substrate.batch_id", value: generatedValue30, present: generatedPresent30}, {key: "defenseclaw.sandbox.substrate.parent_uid", value: generatedValue31, present: generatedPresent31}, {key: "defenseclaw.sandbox.substrate.run_mode", value: generatedValue32, present: generatedPresent32}, {key: "ate.actor.uid", value: generatedValue33, present: generatedPresent33}, {key: "gen_ai.provider.name", value: generatedValue34, present: generatedPresent34}, {key: "gen_ai.request.model", value: generatedValue35, present: generatedPresent35}, {key: "defenseclaw.sandbox.inference.status", value: generatedValue36, present: generatedPresent36}, {key: "defenseclaw.sandbox.inference.latency_ms", value: generatedValue37, present: generatedPresent37}, {key: "defenseclaw.sandbox.inference.operation", value: generatedValue38, present: generatedPresent38}, {key: "user.id", value: generatedValue39, present: generatedPresent39}, {key: "defenseclaw.user.id_kind", value: generatedValue40, present: generatedPresent40}, {key: "defenseclaw.user.name", value: generatedValue41, present: generatedPresent41}, {key: "gen_ai.conversation.id", value: generatedValue42, present: generatedPresent42}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogSandboxInferenceDescriptor{}, resolveGeneratedLogMandatory(false), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 75, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogSandboxLifecycle(input LogSandboxLifecycleInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawGuardrailProfileName.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawGuardrailProfileDigest.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawGuardrailProfileMatch.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawGuardrailProfileMatchedGroup.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawGuardrailProfileSelection.Get()
-	generatedValue5, generatedPresent5 := input.DefenseClawSandboxID.Get()
-	generatedValue7, generatedPresent7 := input.DefenseClawSandboxRuntime.Get()
-	generatedValue8, generatedPresent8 := input.DefenseClawSandboxDriver.Get()
-	generatedValue9, generatedPresent9 := input.DefenseClawSandboxDriverReason.Get()
-	generatedValue10, generatedPresent10 := input.DefenseClawSandboxImageDigest.Get()
-	generatedValue11, generatedPresent11 := input.DefenseClawSandboxPolicyVersion.Get()
-	generatedValue12, generatedPresent12 := input.DefenseClawSandboxProfile.Get()
-	generatedValue13, generatedPresent13 := input.DefenseClawSandboxPack.Get()
-	generatedValue15, generatedPresent15 := input.DefenseClawSandboxWorkdirMode.Get()
-	generatedValue16, generatedPresent16 := input.DefenseClawSandboxBindingID.Get()
-	generatedValue17, generatedPresent17 := input.DefenseClawSandboxRegistrationID.Get()
-	generatedValue18, generatedPresent18 := input.DefenseClawSandboxPolicyDigest.Get()
-	generatedValue19, generatedPresent19 := input.DefenseClawSandboxPolicyGeneration.Get()
-	generatedValue20, generatedPresent20 := input.DefenseClawSandboxPolicyProvisional.Get()
-	generatedValue21, generatedPresent21 := input.DefenseClawOpenshellVersion.Get()
-	generatedValue22, generatedPresent22 := input.DefenseClawOpenshellInstallMode.Get()
-	generatedValue23, generatedPresent23 := input.DefenseClawSubjectKey.Get()
-	generatedValue24, generatedPresent24 := input.DefenseClawSandboxSubstrateAtespace.Get()
-	generatedValue25, generatedPresent25 := input.DefenseClawSandboxSubstrateActor.Get()
-	generatedValue26, generatedPresent26 := input.DefenseClawSandboxSubstrateActorUid.Get()
-	generatedValue27, generatedPresent27 := input.DefenseClawSandboxSubstrateTemplate.Get()
-	generatedValue28, generatedPresent28 := input.DefenseClawSandboxSubstrateWorkerPool.Get()
-	generatedValue29, generatedPresent29 := input.DefenseClawSandboxSubstrateKitVersion.Get()
-	generatedValue30, generatedPresent30 := input.DefenseClawSandboxSubstrateBatchID.Get()
-	generatedValue31, generatedPresent31 := input.DefenseClawSandboxSubstrateParentUid.Get()
-	generatedValue32, generatedPresent32 := input.DefenseClawSandboxSubstrateRunMode.Get()
-	generatedValue33, generatedPresent33 := input.AteActorUid.Get()
-	generatedValue34, generatedPresent34 := input.UserID.Get()
-	generatedValue35, generatedPresent35 := input.DefenseClawUserIDKind.Get()
-	generatedValue36, generatedPresent36 := input.DefenseClawUserName.Get()
-	generatedValue37, generatedPresent37 := input.DefenseClawSandboxPhasePrevious.Get()
-	generatedValue38, generatedPresent38 := input.DefenseClawSandboxLifecycleTrigger.Get()
-	generatedValue39, generatedPresent39 := input.DefenseClawSandboxExitCode.Get()
-	generatedValue40, generatedPresent40 := input.DefenseClawSandboxConditionType.Get()
-	generatedValue41, generatedPresent41 := input.DefenseClawSandboxConditionStatus.Get()
-	generatedValue42, generatedPresent42 := input.DefenseClawSandboxConditionReason.Get()
-	generatedValue43, generatedPresent43 := input.DefenseClawSandboxConditionMessage.Get()
-	privateInput := familyLogBuildInput{
-		envelope:   input.Envelope,
-		severity:   input.Severity,
-		logLevel:   input.LogLevel,
-		outcome:    Present(input.Outcome),
-		values:     familyFieldValues{{key: "defenseclaw.guardrail.profile.name", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.guardrail.profile.digest", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.guardrail.profile.match", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.guardrail.profile.matched_group", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.guardrail.profile.selection", value: generatedValue4, present: generatedPresent4}, {key: "defenseclaw.sandbox.id", value: generatedValue5, present: generatedPresent5}, {key: "defenseclaw.sandbox.name", value: input.DefenseClawSandboxName, present: true}, {key: "defenseclaw.sandbox.runtime", value: generatedValue7, present: generatedPresent7}, {key: "defenseclaw.sandbox.driver", value: generatedValue8, present: generatedPresent8}, {key: "defenseclaw.sandbox.driver_reason", value: generatedValue9, present: generatedPresent9}, {key: "defenseclaw.sandbox.image.digest", value: generatedValue10, present: generatedPresent10}, {key: "defenseclaw.sandbox.policy.version", value: generatedValue11, present: generatedPresent11}, {key: "defenseclaw.sandbox.profile", value: generatedValue12, present: generatedPresent12}, {key: "defenseclaw.sandbox.pack", value: generatedValue13, present: generatedPresent13}, {key: "defenseclaw.sandbox.phase", value: input.DefenseClawSandboxPhase, present: true}, {key: "defenseclaw.sandbox.workdir.mode", value: generatedValue15, present: generatedPresent15}, {key: "defenseclaw.sandbox.binding.id", value: generatedValue16, present: generatedPresent16}, {key: "defenseclaw.sandbox.registration.id", value: generatedValue17, present: generatedPresent17}, {key: "defenseclaw.sandbox.policy.digest", value: generatedValue18, present: generatedPresent18}, {key: "defenseclaw.sandbox.policy.generation", value: generatedValue19, present: generatedPresent19}, {key: "defenseclaw.sandbox.policy.provisional", value: generatedValue20, present: generatedPresent20}, {key: "defenseclaw.openshell.version", value: generatedValue21, present: generatedPresent21}, {key: "defenseclaw.openshell.install_mode", value: generatedValue22, present: generatedPresent22}, {key: "defenseclaw.subject.key", value: generatedValue23, present: generatedPresent23}, {key: "defenseclaw.sandbox.substrate.atespace", value: generatedValue24, present: generatedPresent24}, {key: "defenseclaw.sandbox.substrate.actor", value: generatedValue25, present: generatedPresent25}, {key: "defenseclaw.sandbox.substrate.actor_uid", value: generatedValue26, present: generatedPresent26}, {key: "defenseclaw.sandbox.substrate.template", value: generatedValue27, present: generatedPresent27}, {key: "defenseclaw.sandbox.substrate.worker_pool", value: generatedValue28, present: generatedPresent28}, {key: "defenseclaw.sandbox.substrate.kit_version", value: generatedValue29, present: generatedPresent29}, {key: "defenseclaw.sandbox.substrate.batch_id", value: generatedValue30, present: generatedPresent30}, {key: "defenseclaw.sandbox.substrate.parent_uid", value: generatedValue31, present: generatedPresent31}, {key: "defenseclaw.sandbox.substrate.run_mode", value: generatedValue32, present: generatedPresent32}, {key: "ate.actor.uid", value: generatedValue33, present: generatedPresent33}, {key: "user.id", value: generatedValue34, present: generatedPresent34}, {key: "defenseclaw.user.id_kind", value: generatedValue35, present: generatedPresent35}, {key: "defenseclaw.user.name", value: generatedValue36, present: generatedPresent36}, {key: "defenseclaw.sandbox.phase.previous", value: generatedValue37, present: generatedPresent37}, {key: "defenseclaw.sandbox.lifecycle.trigger", value: generatedValue38, present: generatedPresent38}, {key: "defenseclaw.sandbox.exit_code", value: generatedValue39, present: generatedPresent39}, {key: "defenseclaw.sandbox.condition.type", value: generatedValue40, present: generatedPresent40}, {key: "defenseclaw.sandbox.condition.status", value: generatedValue41, present: generatedPresent41}, {key: "defenseclaw.sandbox.condition.reason", value: generatedValue42, present: generatedPresent42}, {key: "defenseclaw.sandbox.condition.message", value: generatedValue43, present: generatedPresent43}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogSandboxLifecycleDescriptor{}, resolveGeneratedLogMandatory(false), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 76, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogSandboxPolicyForeignRule(input LogSandboxPolicyForeignRuleInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawGuardrailProfileName.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawGuardrailProfileDigest.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawGuardrailProfileMatch.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawGuardrailProfileMatchedGroup.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawGuardrailProfileSelection.Get()
-	generatedValue5, generatedPresent5 := input.DefenseClawSandboxID.Get()
-	generatedValue7, generatedPresent7 := input.DefenseClawSandboxRuntime.Get()
-	generatedValue8, generatedPresent8 := input.DefenseClawSandboxDriver.Get()
-	generatedValue9, generatedPresent9 := input.DefenseClawSandboxDriverReason.Get()
-	generatedValue10, generatedPresent10 := input.DefenseClawSandboxImageDigest.Get()
-	generatedValue11, generatedPresent11 := input.DefenseClawSandboxPolicyVersion.Get()
-	generatedValue12, generatedPresent12 := input.DefenseClawSandboxProfile.Get()
-	generatedValue13, generatedPresent13 := input.DefenseClawSandboxPack.Get()
-	generatedValue14, generatedPresent14 := input.DefenseClawSandboxPhase.Get()
-	generatedValue15, generatedPresent15 := input.DefenseClawSandboxWorkdirMode.Get()
-	generatedValue16, generatedPresent16 := input.DefenseClawSandboxBindingID.Get()
-	generatedValue17, generatedPresent17 := input.DefenseClawSandboxRegistrationID.Get()
-	generatedValue18, generatedPresent18 := input.DefenseClawSandboxPolicyDigest.Get()
-	generatedValue19, generatedPresent19 := input.DefenseClawSandboxPolicyGeneration.Get()
-	generatedValue20, generatedPresent20 := input.DefenseClawSandboxPolicyProvisional.Get()
-	generatedValue21, generatedPresent21 := input.DefenseClawOpenshellVersion.Get()
-	generatedValue22, generatedPresent22 := input.DefenseClawOpenshellInstallMode.Get()
-	generatedValue23, generatedPresent23 := input.DefenseClawSubjectKey.Get()
-	generatedValue24, generatedPresent24 := input.DefenseClawSandboxSubstrateAtespace.Get()
-	generatedValue25, generatedPresent25 := input.DefenseClawSandboxSubstrateActor.Get()
-	generatedValue26, generatedPresent26 := input.DefenseClawSandboxSubstrateActorUid.Get()
-	generatedValue27, generatedPresent27 := input.DefenseClawSandboxSubstrateTemplate.Get()
-	generatedValue28, generatedPresent28 := input.DefenseClawSandboxSubstrateWorkerPool.Get()
-	generatedValue29, generatedPresent29 := input.DefenseClawSandboxSubstrateKitVersion.Get()
-	generatedValue30, generatedPresent30 := input.DefenseClawSandboxSubstrateBatchID.Get()
-	generatedValue31, generatedPresent31 := input.DefenseClawSandboxSubstrateParentUid.Get()
-	generatedValue32, generatedPresent32 := input.DefenseClawSandboxSubstrateRunMode.Get()
-	generatedValue33, generatedPresent33 := input.AteActorUid.Get()
-	generatedValue34, generatedPresent34 := input.DefenseClawPolicyEffectiveDigest.Get()
-	generatedValue35, generatedPresent35 := input.DefenseClawPolicyGeneration.Get()
-	generatedValue36, generatedPresent36 := input.UserID.Get()
-	generatedValue37, generatedPresent37 := input.DefenseClawUserIDKind.Get()
-	generatedValue38, generatedPresent38 := input.DefenseClawUserName.Get()
-	generatedValue39, generatedPresent39 := input.DefenseClawUserPrincipal.Get()
-	generatedValue40, generatedPresent40 := input.ServerAddress.Get()
-	generatedValue41, generatedPresent41 := input.ServerPort.Get()
-	generatedValue43, generatedPresent43 := input.DefenseClawSandboxPolicyRule.Get()
-	privateInput := familyLogBuildInput{
-		envelope:   input.Envelope,
-		severity:   input.Severity,
-		logLevel:   input.LogLevel,
-		outcome:    Present(input.Outcome),
-		values:     familyFieldValues{{key: "defenseclaw.guardrail.profile.name", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.guardrail.profile.digest", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.guardrail.profile.match", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.guardrail.profile.matched_group", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.guardrail.profile.selection", value: generatedValue4, present: generatedPresent4}, {key: "defenseclaw.sandbox.id", value: generatedValue5, present: generatedPresent5}, {key: "defenseclaw.sandbox.name", value: input.DefenseClawSandboxName, present: true}, {key: "defenseclaw.sandbox.runtime", value: generatedValue7, present: generatedPresent7}, {key: "defenseclaw.sandbox.driver", value: generatedValue8, present: generatedPresent8}, {key: "defenseclaw.sandbox.driver_reason", value: generatedValue9, present: generatedPresent9}, {key: "defenseclaw.sandbox.image.digest", value: generatedValue10, present: generatedPresent10}, {key: "defenseclaw.sandbox.policy.version", value: generatedValue11, present: generatedPresent11}, {key: "defenseclaw.sandbox.profile", value: generatedValue12, present: generatedPresent12}, {key: "defenseclaw.sandbox.pack", value: generatedValue13, present: generatedPresent13}, {key: "defenseclaw.sandbox.phase", value: generatedValue14, present: generatedPresent14}, {key: "defenseclaw.sandbox.workdir.mode", value: generatedValue15, present: generatedPresent15}, {key: "defenseclaw.sandbox.binding.id", value: generatedValue16, present: generatedPresent16}, {key: "defenseclaw.sandbox.registration.id", value: generatedValue17, present: generatedPresent17}, {key: "defenseclaw.sandbox.policy.digest", value: generatedValue18, present: generatedPresent18}, {key: "defenseclaw.sandbox.policy.generation", value: generatedValue19, present: generatedPresent19}, {key: "defenseclaw.sandbox.policy.provisional", value: generatedValue20, present: generatedPresent20}, {key: "defenseclaw.openshell.version", value: generatedValue21, present: generatedPresent21}, {key: "defenseclaw.openshell.install_mode", value: generatedValue22, present: generatedPresent22}, {key: "defenseclaw.subject.key", value: generatedValue23, present: generatedPresent23}, {key: "defenseclaw.sandbox.substrate.atespace", value: generatedValue24, present: generatedPresent24}, {key: "defenseclaw.sandbox.substrate.actor", value: generatedValue25, present: generatedPresent25}, {key: "defenseclaw.sandbox.substrate.actor_uid", value: generatedValue26, present: generatedPresent26}, {key: "defenseclaw.sandbox.substrate.template", value: generatedValue27, present: generatedPresent27}, {key: "defenseclaw.sandbox.substrate.worker_pool", value: generatedValue28, present: generatedPresent28}, {key: "defenseclaw.sandbox.substrate.kit_version", value: generatedValue29, present: generatedPresent29}, {key: "defenseclaw.sandbox.substrate.batch_id", value: generatedValue30, present: generatedPresent30}, {key: "defenseclaw.sandbox.substrate.parent_uid", value: generatedValue31, present: generatedPresent31}, {key: "defenseclaw.sandbox.substrate.run_mode", value: generatedValue32, present: generatedPresent32}, {key: "ate.actor.uid", value: generatedValue33, present: generatedPresent33}, {key: "defenseclaw.policy.effective_digest", value: generatedValue34, present: generatedPresent34}, {key: "defenseclaw.policy.generation", value: generatedValue35, present: generatedPresent35}, {key: "user.id", value: generatedValue36, present: generatedPresent36}, {key: "defenseclaw.user.id_kind", value: generatedValue37, present: generatedPresent37}, {key: "defenseclaw.user.name", value: generatedValue38, present: generatedPresent38}, {key: "defenseclaw.user.principal", value: generatedValue39, present: generatedPresent39}, {key: "server.address", value: generatedValue40, present: generatedPresent40}, {key: "server.port", value: generatedValue41, present: generatedPresent41}, {key: "defenseclaw.sandbox.managed.action", value: input.DefenseClawSandboxManagedAction, present: true}, {key: "defenseclaw.sandbox.policy.rule", value: generatedValue43, present: generatedPresent43}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogSandboxPolicyForeignRuleDescriptor{}, resolveGeneratedLogMandatory(input.MandatoryEnforcedOutcome), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 77, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogSandboxPolicyRematched(input LogSandboxPolicyRematchedInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawGuardrailProfileName.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawGuardrailProfileDigest.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawGuardrailProfileMatch.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawGuardrailProfileMatchedGroup.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawGuardrailProfileSelection.Get()
-	generatedValue5, generatedPresent5 := input.DefenseClawSandboxID.Get()
-	generatedValue6, generatedPresent6 := input.DefenseClawSandboxName.Get()
-	generatedValue7, generatedPresent7 := input.DefenseClawSandboxRuntime.Get()
-	generatedValue8, generatedPresent8 := input.DefenseClawSandboxDriver.Get()
-	generatedValue9, generatedPresent9 := input.DefenseClawSandboxDriverReason.Get()
-	generatedValue10, generatedPresent10 := input.DefenseClawSandboxImageDigest.Get()
-	generatedValue11, generatedPresent11 := input.DefenseClawSandboxPolicyVersion.Get()
-	generatedValue12, generatedPresent12 := input.DefenseClawSandboxProfile.Get()
-	generatedValue13, generatedPresent13 := input.DefenseClawSandboxPack.Get()
-	generatedValue14, generatedPresent14 := input.DefenseClawSandboxPhase.Get()
-	generatedValue15, generatedPresent15 := input.DefenseClawSandboxWorkdirMode.Get()
-	generatedValue16, generatedPresent16 := input.DefenseClawSandboxBindingID.Get()
-	generatedValue17, generatedPresent17 := input.DefenseClawSandboxRegistrationID.Get()
-	generatedValue18, generatedPresent18 := input.DefenseClawSandboxPolicyDigest.Get()
-	generatedValue19, generatedPresent19 := input.DefenseClawSandboxPolicyGeneration.Get()
-	generatedValue20, generatedPresent20 := input.DefenseClawSandboxPolicyProvisional.Get()
-	generatedValue21, generatedPresent21 := input.DefenseClawOpenshellVersion.Get()
-	generatedValue22, generatedPresent22 := input.DefenseClawOpenshellInstallMode.Get()
-	generatedValue23, generatedPresent23 := input.DefenseClawSubjectKey.Get()
-	generatedValue24, generatedPresent24 := input.DefenseClawSandboxSubstrateAtespace.Get()
-	generatedValue25, generatedPresent25 := input.DefenseClawSandboxSubstrateActor.Get()
-	generatedValue26, generatedPresent26 := input.DefenseClawSandboxSubstrateActorUid.Get()
-	generatedValue27, generatedPresent27 := input.DefenseClawSandboxSubstrateTemplate.Get()
-	generatedValue28, generatedPresent28 := input.DefenseClawSandboxSubstrateWorkerPool.Get()
-	generatedValue29, generatedPresent29 := input.DefenseClawSandboxSubstrateKitVersion.Get()
-	generatedValue30, generatedPresent30 := input.DefenseClawSandboxSubstrateBatchID.Get()
-	generatedValue31, generatedPresent31 := input.DefenseClawSandboxSubstrateParentUid.Get()
-	generatedValue32, generatedPresent32 := input.DefenseClawSandboxSubstrateRunMode.Get()
-	generatedValue33, generatedPresent33 := input.AteActorUid.Get()
-	generatedValue34, generatedPresent34 := input.DefenseClawPolicyEffectiveDigest.Get()
-	generatedValue35, generatedPresent35 := input.DefenseClawPolicyGeneration.Get()
-	generatedValue36, generatedPresent36 := input.UserID.Get()
-	generatedValue37, generatedPresent37 := input.DefenseClawUserIDKind.Get()
-	generatedValue38, generatedPresent38 := input.DefenseClawUserName.Get()
-	generatedValue39, generatedPresent39 := input.DefenseClawUserPrincipal.Get()
-	generatedValue41, generatedPresent41 := input.DefenseClawSandboxPolicyPreviousProfile.Get()
-	generatedValue42, generatedPresent42 := input.DefenseClawSandboxPolicyPreviousDigest.Get()
-	privateInput := familyLogBuildInput{
-		envelope:   input.Envelope,
-		severity:   input.Severity,
-		logLevel:   input.LogLevel,
-		outcome:    Present(input.Outcome),
-		values:     familyFieldValues{{key: "defenseclaw.guardrail.profile.name", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.guardrail.profile.digest", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.guardrail.profile.match", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.guardrail.profile.matched_group", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.guardrail.profile.selection", value: generatedValue4, present: generatedPresent4}, {key: "defenseclaw.sandbox.id", value: generatedValue5, present: generatedPresent5}, {key: "defenseclaw.sandbox.name", value: generatedValue6, present: generatedPresent6}, {key: "defenseclaw.sandbox.runtime", value: generatedValue7, present: generatedPresent7}, {key: "defenseclaw.sandbox.driver", value: generatedValue8, present: generatedPresent8}, {key: "defenseclaw.sandbox.driver_reason", value: generatedValue9, present: generatedPresent9}, {key: "defenseclaw.sandbox.image.digest", value: generatedValue10, present: generatedPresent10}, {key: "defenseclaw.sandbox.policy.version", value: generatedValue11, present: generatedPresent11}, {key: "defenseclaw.sandbox.profile", value: generatedValue12, present: generatedPresent12}, {key: "defenseclaw.sandbox.pack", value: generatedValue13, present: generatedPresent13}, {key: "defenseclaw.sandbox.phase", value: generatedValue14, present: generatedPresent14}, {key: "defenseclaw.sandbox.workdir.mode", value: generatedValue15, present: generatedPresent15}, {key: "defenseclaw.sandbox.binding.id", value: generatedValue16, present: generatedPresent16}, {key: "defenseclaw.sandbox.registration.id", value: generatedValue17, present: generatedPresent17}, {key: "defenseclaw.sandbox.policy.digest", value: generatedValue18, present: generatedPresent18}, {key: "defenseclaw.sandbox.policy.generation", value: generatedValue19, present: generatedPresent19}, {key: "defenseclaw.sandbox.policy.provisional", value: generatedValue20, present: generatedPresent20}, {key: "defenseclaw.openshell.version", value: generatedValue21, present: generatedPresent21}, {key: "defenseclaw.openshell.install_mode", value: generatedValue22, present: generatedPresent22}, {key: "defenseclaw.subject.key", value: generatedValue23, present: generatedPresent23}, {key: "defenseclaw.sandbox.substrate.atespace", value: generatedValue24, present: generatedPresent24}, {key: "defenseclaw.sandbox.substrate.actor", value: generatedValue25, present: generatedPresent25}, {key: "defenseclaw.sandbox.substrate.actor_uid", value: generatedValue26, present: generatedPresent26}, {key: "defenseclaw.sandbox.substrate.template", value: generatedValue27, present: generatedPresent27}, {key: "defenseclaw.sandbox.substrate.worker_pool", value: generatedValue28, present: generatedPresent28}, {key: "defenseclaw.sandbox.substrate.kit_version", value: generatedValue29, present: generatedPresent29}, {key: "defenseclaw.sandbox.substrate.batch_id", value: generatedValue30, present: generatedPresent30}, {key: "defenseclaw.sandbox.substrate.parent_uid", value: generatedValue31, present: generatedPresent31}, {key: "defenseclaw.sandbox.substrate.run_mode", value: generatedValue32, present: generatedPresent32}, {key: "ate.actor.uid", value: generatedValue33, present: generatedPresent33}, {key: "defenseclaw.policy.effective_digest", value: generatedValue34, present: generatedPresent34}, {key: "defenseclaw.policy.generation", value: generatedValue35, present: generatedPresent35}, {key: "user.id", value: generatedValue36, present: generatedPresent36}, {key: "defenseclaw.user.id_kind", value: generatedValue37, present: generatedPresent37}, {key: "defenseclaw.user.name", value: generatedValue38, present: generatedPresent38}, {key: "defenseclaw.user.principal", value: generatedValue39, present: generatedPresent39}, {key: "defenseclaw.sandbox.policy.rematch.reason", value: input.DefenseClawSandboxPolicyRematchReason, present: true}, {key: "defenseclaw.sandbox.policy.previous_profile", value: generatedValue41, present: generatedPresent41}, {key: "defenseclaw.sandbox.policy.previous_digest", value: generatedValue42, present: generatedPresent42}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogSandboxPolicyRematchedDescriptor{}, resolveGeneratedLogMandatory(input.MandatoryControlPlaneMutation), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 78, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogSandboxPolicyResolved(input LogSandboxPolicyResolvedInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawGuardrailProfileName.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawGuardrailProfileDigest.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawGuardrailProfileMatch.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawGuardrailProfileMatchedGroup.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawGuardrailProfileSelection.Get()
-	generatedValue5, generatedPresent5 := input.DefenseClawSandboxID.Get()
-	generatedValue6, generatedPresent6 := input.DefenseClawSandboxName.Get()
-	generatedValue7, generatedPresent7 := input.DefenseClawSandboxRuntime.Get()
-	generatedValue8, generatedPresent8 := input.DefenseClawSandboxDriver.Get()
-	generatedValue9, generatedPresent9 := input.DefenseClawSandboxDriverReason.Get()
-	generatedValue10, generatedPresent10 := input.DefenseClawSandboxImageDigest.Get()
-	generatedValue11, generatedPresent11 := input.DefenseClawSandboxPolicyVersion.Get()
-	generatedValue12, generatedPresent12 := input.DefenseClawSandboxProfile.Get()
-	generatedValue13, generatedPresent13 := input.DefenseClawSandboxPack.Get()
-	generatedValue14, generatedPresent14 := input.DefenseClawSandboxPhase.Get()
-	generatedValue15, generatedPresent15 := input.DefenseClawSandboxWorkdirMode.Get()
-	generatedValue16, generatedPresent16 := input.DefenseClawSandboxBindingID.Get()
-	generatedValue17, generatedPresent17 := input.DefenseClawSandboxRegistrationID.Get()
-	generatedValue18, generatedPresent18 := input.DefenseClawSandboxPolicyDigest.Get()
-	generatedValue19, generatedPresent19 := input.DefenseClawSandboxPolicyGeneration.Get()
-	generatedValue20, generatedPresent20 := input.DefenseClawSandboxPolicyProvisional.Get()
-	generatedValue21, generatedPresent21 := input.DefenseClawOpenshellVersion.Get()
-	generatedValue22, generatedPresent22 := input.DefenseClawOpenshellInstallMode.Get()
-	generatedValue23, generatedPresent23 := input.DefenseClawSubjectKey.Get()
-	generatedValue24, generatedPresent24 := input.DefenseClawSandboxSubstrateAtespace.Get()
-	generatedValue25, generatedPresent25 := input.DefenseClawSandboxSubstrateActor.Get()
-	generatedValue26, generatedPresent26 := input.DefenseClawSandboxSubstrateActorUid.Get()
-	generatedValue27, generatedPresent27 := input.DefenseClawSandboxSubstrateTemplate.Get()
-	generatedValue28, generatedPresent28 := input.DefenseClawSandboxSubstrateWorkerPool.Get()
-	generatedValue29, generatedPresent29 := input.DefenseClawSandboxSubstrateKitVersion.Get()
-	generatedValue30, generatedPresent30 := input.DefenseClawSandboxSubstrateBatchID.Get()
-	generatedValue31, generatedPresent31 := input.DefenseClawSandboxSubstrateParentUid.Get()
-	generatedValue32, generatedPresent32 := input.DefenseClawSandboxSubstrateRunMode.Get()
-	generatedValue33, generatedPresent33 := input.AteActorUid.Get()
-	generatedValue34, generatedPresent34 := input.DefenseClawPolicyEffectiveDigest.Get()
-	generatedValue35, generatedPresent35 := input.DefenseClawPolicyGeneration.Get()
-	generatedValue36, generatedPresent36 := input.UserID.Get()
-	generatedValue37, generatedPresent37 := input.DefenseClawUserIDKind.Get()
-	generatedValue38, generatedPresent38 := input.DefenseClawUserName.Get()
-	generatedValue39, generatedPresent39 := input.DefenseClawUserPrincipal.Get()
-	generatedValue40, generatedPresent40 := input.DefenseClawSandboxManagedReason.Get()
-	privateInput := familyLogBuildInput{
-		envelope:   input.Envelope,
-		severity:   input.Severity,
-		logLevel:   input.LogLevel,
-		outcome:    Present(input.Outcome),
-		values:     familyFieldValues{{key: "defenseclaw.guardrail.profile.name", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.guardrail.profile.digest", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.guardrail.profile.match", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.guardrail.profile.matched_group", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.guardrail.profile.selection", value: generatedValue4, present: generatedPresent4}, {key: "defenseclaw.sandbox.id", value: generatedValue5, present: generatedPresent5}, {key: "defenseclaw.sandbox.name", value: generatedValue6, present: generatedPresent6}, {key: "defenseclaw.sandbox.runtime", value: generatedValue7, present: generatedPresent7}, {key: "defenseclaw.sandbox.driver", value: generatedValue8, present: generatedPresent8}, {key: "defenseclaw.sandbox.driver_reason", value: generatedValue9, present: generatedPresent9}, {key: "defenseclaw.sandbox.image.digest", value: generatedValue10, present: generatedPresent10}, {key: "defenseclaw.sandbox.policy.version", value: generatedValue11, present: generatedPresent11}, {key: "defenseclaw.sandbox.profile", value: generatedValue12, present: generatedPresent12}, {key: "defenseclaw.sandbox.pack", value: generatedValue13, present: generatedPresent13}, {key: "defenseclaw.sandbox.phase", value: generatedValue14, present: generatedPresent14}, {key: "defenseclaw.sandbox.workdir.mode", value: generatedValue15, present: generatedPresent15}, {key: "defenseclaw.sandbox.binding.id", value: generatedValue16, present: generatedPresent16}, {key: "defenseclaw.sandbox.registration.id", value: generatedValue17, present: generatedPresent17}, {key: "defenseclaw.sandbox.policy.digest", value: generatedValue18, present: generatedPresent18}, {key: "defenseclaw.sandbox.policy.generation", value: generatedValue19, present: generatedPresent19}, {key: "defenseclaw.sandbox.policy.provisional", value: generatedValue20, present: generatedPresent20}, {key: "defenseclaw.openshell.version", value: generatedValue21, present: generatedPresent21}, {key: "defenseclaw.openshell.install_mode", value: generatedValue22, present: generatedPresent22}, {key: "defenseclaw.subject.key", value: generatedValue23, present: generatedPresent23}, {key: "defenseclaw.sandbox.substrate.atespace", value: generatedValue24, present: generatedPresent24}, {key: "defenseclaw.sandbox.substrate.actor", value: generatedValue25, present: generatedPresent25}, {key: "defenseclaw.sandbox.substrate.actor_uid", value: generatedValue26, present: generatedPresent26}, {key: "defenseclaw.sandbox.substrate.template", value: generatedValue27, present: generatedPresent27}, {key: "defenseclaw.sandbox.substrate.worker_pool", value: generatedValue28, present: generatedPresent28}, {key: "defenseclaw.sandbox.substrate.kit_version", value: generatedValue29, present: generatedPresent29}, {key: "defenseclaw.sandbox.substrate.batch_id", value: generatedValue30, present: generatedPresent30}, {key: "defenseclaw.sandbox.substrate.parent_uid", value: generatedValue31, present: generatedPresent31}, {key: "defenseclaw.sandbox.substrate.run_mode", value: generatedValue32, present: generatedPresent32}, {key: "ate.actor.uid", value: generatedValue33, present: generatedPresent33}, {key: "defenseclaw.policy.effective_digest", value: generatedValue34, present: generatedPresent34}, {key: "defenseclaw.policy.generation", value: generatedValue35, present: generatedPresent35}, {key: "user.id", value: generatedValue36, present: generatedPresent36}, {key: "defenseclaw.user.id_kind", value: generatedValue37, present: generatedPresent37}, {key: "defenseclaw.user.name", value: generatedValue38, present: generatedPresent38}, {key: "defenseclaw.user.principal", value: generatedValue39, present: generatedPresent39}, {key: "defenseclaw.sandbox.managed.reason", value: generatedValue40, present: generatedPresent40}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogSandboxPolicyResolvedDescriptor{}, resolveGeneratedLogMandatory(input.MandatoryEnforcedOutcome), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 79, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogSandboxProcess(input LogSandboxProcessInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawGuardrailProfileName.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawGuardrailProfileDigest.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawGuardrailProfileMatch.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawGuardrailProfileMatchedGroup.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawGuardrailProfileSelection.Get()
-	generatedValue5, generatedPresent5 := input.DefenseClawSandboxID.Get()
-	generatedValue7, generatedPresent7 := input.DefenseClawSandboxRuntime.Get()
-	generatedValue8, generatedPresent8 := input.DefenseClawSandboxDriver.Get()
-	generatedValue9, generatedPresent9 := input.DefenseClawSandboxDriverReason.Get()
-	generatedValue10, generatedPresent10 := input.DefenseClawSandboxImageDigest.Get()
-	generatedValue11, generatedPresent11 := input.DefenseClawSandboxPolicyVersion.Get()
-	generatedValue12, generatedPresent12 := input.DefenseClawSandboxProfile.Get()
-	generatedValue13, generatedPresent13 := input.DefenseClawSandboxPack.Get()
-	generatedValue14, generatedPresent14 := input.DefenseClawSandboxPhase.Get()
-	generatedValue15, generatedPresent15 := input.DefenseClawSandboxWorkdirMode.Get()
-	generatedValue16, generatedPresent16 := input.DefenseClawSandboxBindingID.Get()
-	generatedValue17, generatedPresent17 := input.DefenseClawSandboxRegistrationID.Get()
-	generatedValue18, generatedPresent18 := input.DefenseClawSandboxPolicyDigest.Get()
-	generatedValue19, generatedPresent19 := input.DefenseClawSandboxPolicyGeneration.Get()
-	generatedValue20, generatedPresent20 := input.DefenseClawSandboxPolicyProvisional.Get()
-	generatedValue21, generatedPresent21 := input.DefenseClawOpenshellVersion.Get()
-	generatedValue22, generatedPresent22 := input.DefenseClawOpenshellInstallMode.Get()
-	generatedValue23, generatedPresent23 := input.DefenseClawSubjectKey.Get()
-	generatedValue24, generatedPresent24 := input.DefenseClawSandboxSubstrateAtespace.Get()
-	generatedValue25, generatedPresent25 := input.DefenseClawSandboxSubstrateActor.Get()
-	generatedValue26, generatedPresent26 := input.DefenseClawSandboxSubstrateActorUid.Get()
-	generatedValue27, generatedPresent27 := input.DefenseClawSandboxSubstrateTemplate.Get()
-	generatedValue28, generatedPresent28 := input.DefenseClawSandboxSubstrateWorkerPool.Get()
-	generatedValue29, generatedPresent29 := input.DefenseClawSandboxSubstrateKitVersion.Get()
-	generatedValue30, generatedPresent30 := input.DefenseClawSandboxSubstrateBatchID.Get()
-	generatedValue31, generatedPresent31 := input.DefenseClawSandboxSubstrateParentUid.Get()
-	generatedValue32, generatedPresent32 := input.DefenseClawSandboxSubstrateRunMode.Get()
-	generatedValue33, generatedPresent33 := input.AteActorUid.Get()
-	generatedValue35, generatedPresent35 := input.DefenseClawSandboxProcessSource.Get()
-	generatedValue36, generatedPresent36 := input.DefenseClawSandboxProcessPid.Get()
-	generatedValue37, generatedPresent37 := input.DefenseClawSandboxProcessExecutable.Get()
-	generatedValue38, generatedPresent38 := input.DefenseClawSandboxProcessCommandLine.Get()
-	generatedValue39, generatedPresent39 := input.DefenseClawSandboxProcessExitCode.Get()
-	generatedValue40, generatedPresent40 := input.UserID.Get()
-	generatedValue41, generatedPresent41 := input.DefenseClawUserIDKind.Get()
-	generatedValue42, generatedPresent42 := input.DefenseClawUserName.Get()
-	generatedValue43, generatedPresent43 := input.GenAIConversationID.Get()
-	privateInput := familyLogBuildInput{
-		envelope:   input.Envelope,
-		severity:   input.Severity,
-		logLevel:   input.LogLevel,
-		outcome:    Present(input.Outcome),
-		values:     familyFieldValues{{key: "defenseclaw.guardrail.profile.name", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.guardrail.profile.digest", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.guardrail.profile.match", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.guardrail.profile.matched_group", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.guardrail.profile.selection", value: generatedValue4, present: generatedPresent4}, {key: "defenseclaw.sandbox.id", value: generatedValue5, present: generatedPresent5}, {key: "defenseclaw.sandbox.name", value: input.DefenseClawSandboxName, present: true}, {key: "defenseclaw.sandbox.runtime", value: generatedValue7, present: generatedPresent7}, {key: "defenseclaw.sandbox.driver", value: generatedValue8, present: generatedPresent8}, {key: "defenseclaw.sandbox.driver_reason", value: generatedValue9, present: generatedPresent9}, {key: "defenseclaw.sandbox.image.digest", value: generatedValue10, present: generatedPresent10}, {key: "defenseclaw.sandbox.policy.version", value: generatedValue11, present: generatedPresent11}, {key: "defenseclaw.sandbox.profile", value: generatedValue12, present: generatedPresent12}, {key: "defenseclaw.sandbox.pack", value: generatedValue13, present: generatedPresent13}, {key: "defenseclaw.sandbox.phase", value: generatedValue14, present: generatedPresent14}, {key: "defenseclaw.sandbox.workdir.mode", value: generatedValue15, present: generatedPresent15}, {key: "defenseclaw.sandbox.binding.id", value: generatedValue16, present: generatedPresent16}, {key: "defenseclaw.sandbox.registration.id", value: generatedValue17, present: generatedPresent17}, {key: "defenseclaw.sandbox.policy.digest", value: generatedValue18, present: generatedPresent18}, {key: "defenseclaw.sandbox.policy.generation", value: generatedValue19, present: generatedPresent19}, {key: "defenseclaw.sandbox.policy.provisional", value: generatedValue20, present: generatedPresent20}, {key: "defenseclaw.openshell.version", value: generatedValue21, present: generatedPresent21}, {key: "defenseclaw.openshell.install_mode", value: generatedValue22, present: generatedPresent22}, {key: "defenseclaw.subject.key", value: generatedValue23, present: generatedPresent23}, {key: "defenseclaw.sandbox.substrate.atespace", value: generatedValue24, present: generatedPresent24}, {key: "defenseclaw.sandbox.substrate.actor", value: generatedValue25, present: generatedPresent25}, {key: "defenseclaw.sandbox.substrate.actor_uid", value: generatedValue26, present: generatedPresent26}, {key: "defenseclaw.sandbox.substrate.template", value: generatedValue27, present: generatedPresent27}, {key: "defenseclaw.sandbox.substrate.worker_pool", value: generatedValue28, present: generatedPresent28}, {key: "defenseclaw.sandbox.substrate.kit_version", value: generatedValue29, present: generatedPresent29}, {key: "defenseclaw.sandbox.substrate.batch_id", value: generatedValue30, present: generatedPresent30}, {key: "defenseclaw.sandbox.substrate.parent_uid", value: generatedValue31, present: generatedPresent31}, {key: "defenseclaw.sandbox.substrate.run_mode", value: generatedValue32, present: generatedPresent32}, {key: "ate.actor.uid", value: generatedValue33, present: generatedPresent33}, {key: "defenseclaw.sandbox.process.event", value: input.DefenseClawSandboxProcessEvent, present: true}, {key: "defenseclaw.sandbox.process.source", value: generatedValue35, present: generatedPresent35}, {key: "defenseclaw.sandbox.process.pid", value: generatedValue36, present: generatedPresent36}, {key: "defenseclaw.sandbox.process.executable", value: generatedValue37, present: generatedPresent37}, {key: "defenseclaw.sandbox.process.command_line", value: generatedValue38, present: generatedPresent38}, {key: "defenseclaw.sandbox.process.exit_code", value: generatedValue39, present: generatedPresent39}, {key: "user.id", value: generatedValue40, present: generatedPresent40}, {key: "defenseclaw.user.id_kind", value: generatedValue41, present: generatedPresent41}, {key: "defenseclaw.user.name", value: generatedValue42, present: generatedPresent42}, {key: "gen_ai.conversation.id", value: generatedValue43, present: generatedPresent43}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogSandboxProcessDescriptor{}, resolveGeneratedLogMandatory(false), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 80, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogSandboxProcessTree(input LogSandboxProcessTreeInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawGuardrailProfileName.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawGuardrailProfileDigest.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawGuardrailProfileMatch.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawGuardrailProfileMatchedGroup.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawGuardrailProfileSelection.Get()
-	generatedValue5, generatedPresent5 := input.DefenseClawSandboxID.Get()
-	generatedValue7, generatedPresent7 := input.DefenseClawSandboxRuntime.Get()
-	generatedValue8, generatedPresent8 := input.DefenseClawSandboxDriver.Get()
-	generatedValue9, generatedPresent9 := input.DefenseClawSandboxDriverReason.Get()
-	generatedValue10, generatedPresent10 := input.DefenseClawSandboxImageDigest.Get()
-	generatedValue11, generatedPresent11 := input.DefenseClawSandboxPolicyVersion.Get()
-	generatedValue12, generatedPresent12 := input.DefenseClawSandboxProfile.Get()
-	generatedValue13, generatedPresent13 := input.DefenseClawSandboxPack.Get()
-	generatedValue14, generatedPresent14 := input.DefenseClawSandboxPhase.Get()
-	generatedValue15, generatedPresent15 := input.DefenseClawSandboxWorkdirMode.Get()
-	generatedValue16, generatedPresent16 := input.DefenseClawSandboxBindingID.Get()
-	generatedValue17, generatedPresent17 := input.DefenseClawSandboxRegistrationID.Get()
-	generatedValue18, generatedPresent18 := input.DefenseClawSandboxPolicyDigest.Get()
-	generatedValue19, generatedPresent19 := input.DefenseClawSandboxPolicyGeneration.Get()
-	generatedValue20, generatedPresent20 := input.DefenseClawSandboxPolicyProvisional.Get()
-	generatedValue21, generatedPresent21 := input.DefenseClawOpenshellVersion.Get()
-	generatedValue22, generatedPresent22 := input.DefenseClawOpenshellInstallMode.Get()
-	generatedValue23, generatedPresent23 := input.DefenseClawSubjectKey.Get()
-	generatedValue24, generatedPresent24 := input.DefenseClawSandboxSubstrateAtespace.Get()
-	generatedValue25, generatedPresent25 := input.DefenseClawSandboxSubstrateActor.Get()
-	generatedValue26, generatedPresent26 := input.DefenseClawSandboxSubstrateActorUid.Get()
-	generatedValue27, generatedPresent27 := input.DefenseClawSandboxSubstrateTemplate.Get()
-	generatedValue28, generatedPresent28 := input.DefenseClawSandboxSubstrateWorkerPool.Get()
-	generatedValue29, generatedPresent29 := input.DefenseClawSandboxSubstrateKitVersion.Get()
-	generatedValue30, generatedPresent30 := input.DefenseClawSandboxSubstrateBatchID.Get()
-	generatedValue31, generatedPresent31 := input.DefenseClawSandboxSubstrateParentUid.Get()
-	generatedValue32, generatedPresent32 := input.DefenseClawSandboxSubstrateRunMode.Get()
-	generatedValue33, generatedPresent33 := input.AteActorUid.Get()
-	generatedValue35, generatedPresent35 := input.DefenseClawSandboxProcessPid.Get()
-	generatedValue36, generatedPresent36 := input.DefenseClawSandboxProcessSource.Get()
-	generatedValue37, generatedPresent37 := input.DefenseClawSandboxProcessHostPid.Get()
-	generatedValue38, generatedPresent38 := input.DefenseClawSandboxProcessExecID.Get()
-	generatedValue39, generatedPresent39 := input.DefenseClawSandboxProcessParentPid.Get()
-	generatedValue40, generatedPresent40 := input.DefenseClawSandboxProcessName.Get()
-	generatedValue41, generatedPresent41 := input.DefenseClawSandboxProcessExecutable.Get()
-	generatedValue42, generatedPresent42 := input.DefenseClawSandboxProcessCommandLine.Get()
-	generatedValue43, generatedPresent43 := input.DefenseClawSandboxProcessWorkingDirectory.Get()
-	generatedValue44, generatedPresent44 := input.DefenseClawSandboxProcessExitCode.Get()
-	generatedValue45, generatedPresent45 := input.DefenseClawSandboxProcessLineage.Get()
-	if generatedPresent45 {
-		generatedValue45 = append([]string(nil), generatedValue45...)
-	}
-	generatedValue46, generatedPresent46 := input.UserID.Get()
-	generatedValue47, generatedPresent47 := input.DefenseClawUserIDKind.Get()
-	generatedValue48, generatedPresent48 := input.DefenseClawUserName.Get()
-	generatedValue49, generatedPresent49 := input.GenAIConversationID.Get()
-	privateInput := familyLogBuildInput{
-		envelope:   input.Envelope,
-		severity:   input.Severity,
-		logLevel:   input.LogLevel,
-		outcome:    Absent[Outcome](),
-		values:     familyFieldValues{{key: "defenseclaw.guardrail.profile.name", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.guardrail.profile.digest", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.guardrail.profile.match", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.guardrail.profile.matched_group", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.guardrail.profile.selection", value: generatedValue4, present: generatedPresent4}, {key: "defenseclaw.sandbox.id", value: generatedValue5, present: generatedPresent5}, {key: "defenseclaw.sandbox.name", value: input.DefenseClawSandboxName, present: true}, {key: "defenseclaw.sandbox.runtime", value: generatedValue7, present: generatedPresent7}, {key: "defenseclaw.sandbox.driver", value: generatedValue8, present: generatedPresent8}, {key: "defenseclaw.sandbox.driver_reason", value: generatedValue9, present: generatedPresent9}, {key: "defenseclaw.sandbox.image.digest", value: generatedValue10, present: generatedPresent10}, {key: "defenseclaw.sandbox.policy.version", value: generatedValue11, present: generatedPresent11}, {key: "defenseclaw.sandbox.profile", value: generatedValue12, present: generatedPresent12}, {key: "defenseclaw.sandbox.pack", value: generatedValue13, present: generatedPresent13}, {key: "defenseclaw.sandbox.phase", value: generatedValue14, present: generatedPresent14}, {key: "defenseclaw.sandbox.workdir.mode", value: generatedValue15, present: generatedPresent15}, {key: "defenseclaw.sandbox.binding.id", value: generatedValue16, present: generatedPresent16}, {key: "defenseclaw.sandbox.registration.id", value: generatedValue17, present: generatedPresent17}, {key: "defenseclaw.sandbox.policy.digest", value: generatedValue18, present: generatedPresent18}, {key: "defenseclaw.sandbox.policy.generation", value: generatedValue19, present: generatedPresent19}, {key: "defenseclaw.sandbox.policy.provisional", value: generatedValue20, present: generatedPresent20}, {key: "defenseclaw.openshell.version", value: generatedValue21, present: generatedPresent21}, {key: "defenseclaw.openshell.install_mode", value: generatedValue22, present: generatedPresent22}, {key: "defenseclaw.subject.key", value: generatedValue23, present: generatedPresent23}, {key: "defenseclaw.sandbox.substrate.atespace", value: generatedValue24, present: generatedPresent24}, {key: "defenseclaw.sandbox.substrate.actor", value: generatedValue25, present: generatedPresent25}, {key: "defenseclaw.sandbox.substrate.actor_uid", value: generatedValue26, present: generatedPresent26}, {key: "defenseclaw.sandbox.substrate.template", value: generatedValue27, present: generatedPresent27}, {key: "defenseclaw.sandbox.substrate.worker_pool", value: generatedValue28, present: generatedPresent28}, {key: "defenseclaw.sandbox.substrate.kit_version", value: generatedValue29, present: generatedPresent29}, {key: "defenseclaw.sandbox.substrate.batch_id", value: generatedValue30, present: generatedPresent30}, {key: "defenseclaw.sandbox.substrate.parent_uid", value: generatedValue31, present: generatedPresent31}, {key: "defenseclaw.sandbox.substrate.run_mode", value: generatedValue32, present: generatedPresent32}, {key: "ate.actor.uid", value: generatedValue33, present: generatedPresent33}, {key: "defenseclaw.sandbox.process.event", value: input.DefenseClawSandboxProcessEvent, present: true}, {key: "defenseclaw.sandbox.process.pid", value: generatedValue35, present: generatedPresent35}, {key: "defenseclaw.sandbox.process.source", value: generatedValue36, present: generatedPresent36}, {key: "defenseclaw.sandbox.process.host_pid", value: generatedValue37, present: generatedPresent37}, {key: "defenseclaw.sandbox.process.exec_id", value: generatedValue38, present: generatedPresent38}, {key: "defenseclaw.sandbox.process.parent_pid", value: generatedValue39, present: generatedPresent39}, {key: "defenseclaw.sandbox.process.name", value: generatedValue40, present: generatedPresent40}, {key: "defenseclaw.sandbox.process.executable", value: generatedValue41, present: generatedPresent41}, {key: "defenseclaw.sandbox.process.command_line", value: generatedValue42, present: generatedPresent42}, {key: "defenseclaw.sandbox.process.working_directory", value: generatedValue43, present: generatedPresent43}, {key: "defenseclaw.sandbox.process.exit_code", value: generatedValue44, present: generatedPresent44}, {key: "defenseclaw.sandbox.process.lineage", value: generatedValue45, present: generatedPresent45}, {key: "user.id", value: generatedValue46, present: generatedPresent46}, {key: "defenseclaw.user.id_kind", value: generatedValue47, present: generatedPresent47}, {key: "defenseclaw.user.name", value: generatedValue48, present: generatedPresent48}, {key: "gen_ai.conversation.id", value: generatedValue49, present: generatedPresent49}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogSandboxProcessTreeDescriptor{}, resolveGeneratedLogMandatory(false), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 81, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogSandboxRegistrationWithoutGuest(input LogSandboxRegistrationWithoutGuestInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawGuardrailProfileName.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawGuardrailProfileDigest.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawGuardrailProfileMatch.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawGuardrailProfileMatchedGroup.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawGuardrailProfileSelection.Get()
-	generatedValue5, generatedPresent5 := input.DefenseClawSandboxID.Get()
-	generatedValue6, generatedPresent6 := input.DefenseClawSandboxName.Get()
-	generatedValue7, generatedPresent7 := input.DefenseClawSandboxRuntime.Get()
-	generatedValue8, generatedPresent8 := input.DefenseClawSandboxDriver.Get()
-	generatedValue9, generatedPresent9 := input.DefenseClawSandboxDriverReason.Get()
-	generatedValue10, generatedPresent10 := input.DefenseClawSandboxImageDigest.Get()
-	generatedValue11, generatedPresent11 := input.DefenseClawSandboxPolicyVersion.Get()
-	generatedValue12, generatedPresent12 := input.DefenseClawSandboxProfile.Get()
-	generatedValue13, generatedPresent13 := input.DefenseClawSandboxPack.Get()
-	generatedValue14, generatedPresent14 := input.DefenseClawSandboxPhase.Get()
-	generatedValue15, generatedPresent15 := input.DefenseClawSandboxWorkdirMode.Get()
-	generatedValue16, generatedPresent16 := input.DefenseClawSandboxBindingID.Get()
-	generatedValue17, generatedPresent17 := input.DefenseClawSandboxRegistrationID.Get()
-	generatedValue18, generatedPresent18 := input.DefenseClawSandboxPolicyDigest.Get()
-	generatedValue19, generatedPresent19 := input.DefenseClawSandboxPolicyGeneration.Get()
-	generatedValue20, generatedPresent20 := input.DefenseClawSandboxPolicyProvisional.Get()
-	generatedValue21, generatedPresent21 := input.DefenseClawOpenshellVersion.Get()
-	generatedValue22, generatedPresent22 := input.DefenseClawOpenshellInstallMode.Get()
-	generatedValue23, generatedPresent23 := input.DefenseClawSubjectKey.Get()
-	generatedValue24, generatedPresent24 := input.DefenseClawSandboxSubstrateAtespace.Get()
-	generatedValue25, generatedPresent25 := input.DefenseClawSandboxSubstrateActor.Get()
-	generatedValue26, generatedPresent26 := input.DefenseClawSandboxSubstrateActorUid.Get()
-	generatedValue27, generatedPresent27 := input.DefenseClawSandboxSubstrateTemplate.Get()
-	generatedValue28, generatedPresent28 := input.DefenseClawSandboxSubstrateWorkerPool.Get()
-	generatedValue29, generatedPresent29 := input.DefenseClawSandboxSubstrateKitVersion.Get()
-	generatedValue30, generatedPresent30 := input.DefenseClawSandboxSubstrateBatchID.Get()
-	generatedValue31, generatedPresent31 := input.DefenseClawSandboxSubstrateParentUid.Get()
-	generatedValue32, generatedPresent32 := input.DefenseClawSandboxSubstrateRunMode.Get()
-	generatedValue33, generatedPresent33 := input.AteActorUid.Get()
-	generatedValue34, generatedPresent34 := input.DefenseClawPolicyEffectiveDigest.Get()
-	generatedValue35, generatedPresent35 := input.DefenseClawPolicyGeneration.Get()
-	generatedValue36, generatedPresent36 := input.UserID.Get()
-	generatedValue37, generatedPresent37 := input.DefenseClawUserIDKind.Get()
-	generatedValue38, generatedPresent38 := input.DefenseClawUserName.Get()
-	generatedValue39, generatedPresent39 := input.DefenseClawUserPrincipal.Get()
-	privateInput := familyLogBuildInput{
-		envelope:   input.Envelope,
-		severity:   input.Severity,
-		logLevel:   input.LogLevel,
-		outcome:    Absent[Outcome](),
-		values:     familyFieldValues{{key: "defenseclaw.guardrail.profile.name", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.guardrail.profile.digest", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.guardrail.profile.match", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.guardrail.profile.matched_group", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.guardrail.profile.selection", value: generatedValue4, present: generatedPresent4}, {key: "defenseclaw.sandbox.id", value: generatedValue5, present: generatedPresent5}, {key: "defenseclaw.sandbox.name", value: generatedValue6, present: generatedPresent6}, {key: "defenseclaw.sandbox.runtime", value: generatedValue7, present: generatedPresent7}, {key: "defenseclaw.sandbox.driver", value: generatedValue8, present: generatedPresent8}, {key: "defenseclaw.sandbox.driver_reason", value: generatedValue9, present: generatedPresent9}, {key: "defenseclaw.sandbox.image.digest", value: generatedValue10, present: generatedPresent10}, {key: "defenseclaw.sandbox.policy.version", value: generatedValue11, present: generatedPresent11}, {key: "defenseclaw.sandbox.profile", value: generatedValue12, present: generatedPresent12}, {key: "defenseclaw.sandbox.pack", value: generatedValue13, present: generatedPresent13}, {key: "defenseclaw.sandbox.phase", value: generatedValue14, present: generatedPresent14}, {key: "defenseclaw.sandbox.workdir.mode", value: generatedValue15, present: generatedPresent15}, {key: "defenseclaw.sandbox.binding.id", value: generatedValue16, present: generatedPresent16}, {key: "defenseclaw.sandbox.registration.id", value: generatedValue17, present: generatedPresent17}, {key: "defenseclaw.sandbox.policy.digest", value: generatedValue18, present: generatedPresent18}, {key: "defenseclaw.sandbox.policy.generation", value: generatedValue19, present: generatedPresent19}, {key: "defenseclaw.sandbox.policy.provisional", value: generatedValue20, present: generatedPresent20}, {key: "defenseclaw.openshell.version", value: generatedValue21, present: generatedPresent21}, {key: "defenseclaw.openshell.install_mode", value: generatedValue22, present: generatedPresent22}, {key: "defenseclaw.subject.key", value: generatedValue23, present: generatedPresent23}, {key: "defenseclaw.sandbox.substrate.atespace", value: generatedValue24, present: generatedPresent24}, {key: "defenseclaw.sandbox.substrate.actor", value: generatedValue25, present: generatedPresent25}, {key: "defenseclaw.sandbox.substrate.actor_uid", value: generatedValue26, present: generatedPresent26}, {key: "defenseclaw.sandbox.substrate.template", value: generatedValue27, present: generatedPresent27}, {key: "defenseclaw.sandbox.substrate.worker_pool", value: generatedValue28, present: generatedPresent28}, {key: "defenseclaw.sandbox.substrate.kit_version", value: generatedValue29, present: generatedPresent29}, {key: "defenseclaw.sandbox.substrate.batch_id", value: generatedValue30, present: generatedPresent30}, {key: "defenseclaw.sandbox.substrate.parent_uid", value: generatedValue31, present: generatedPresent31}, {key: "defenseclaw.sandbox.substrate.run_mode", value: generatedValue32, present: generatedPresent32}, {key: "ate.actor.uid", value: generatedValue33, present: generatedPresent33}, {key: "defenseclaw.policy.effective_digest", value: generatedValue34, present: generatedPresent34}, {key: "defenseclaw.policy.generation", value: generatedValue35, present: generatedPresent35}, {key: "user.id", value: generatedValue36, present: generatedPresent36}, {key: "defenseclaw.user.id_kind", value: generatedValue37, present: generatedPresent37}, {key: "defenseclaw.user.name", value: generatedValue38, present: generatedPresent38}, {key: "defenseclaw.user.principal", value: generatedValue39, present: generatedPresent39}, {key: "defenseclaw.sandbox.managed.reason", value: input.DefenseClawSandboxManagedReason, present: true}, {key: "defenseclaw.sandbox.managed.action", value: input.DefenseClawSandboxManagedAction, present: true}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogSandboxRegistrationWithoutGuestDescriptor{}, resolveGeneratedLogMandatory(false), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 82, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogSandboxSettingsDrift(input LogSandboxSettingsDriftInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawGuardrailProfileName.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawGuardrailProfileDigest.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawGuardrailProfileMatch.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawGuardrailProfileMatchedGroup.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawGuardrailProfileSelection.Get()
-	generatedValue5, generatedPresent5 := input.DefenseClawSandboxID.Get()
-	generatedValue6, generatedPresent6 := input.DefenseClawSandboxName.Get()
-	generatedValue7, generatedPresent7 := input.DefenseClawSandboxRuntime.Get()
-	generatedValue8, generatedPresent8 := input.DefenseClawSandboxDriver.Get()
-	generatedValue9, generatedPresent9 := input.DefenseClawSandboxDriverReason.Get()
-	generatedValue10, generatedPresent10 := input.DefenseClawSandboxImageDigest.Get()
-	generatedValue11, generatedPresent11 := input.DefenseClawSandboxPolicyVersion.Get()
-	generatedValue12, generatedPresent12 := input.DefenseClawSandboxProfile.Get()
-	generatedValue13, generatedPresent13 := input.DefenseClawSandboxPack.Get()
-	generatedValue14, generatedPresent14 := input.DefenseClawSandboxPhase.Get()
-	generatedValue15, generatedPresent15 := input.DefenseClawSandboxWorkdirMode.Get()
-	generatedValue16, generatedPresent16 := input.DefenseClawSandboxBindingID.Get()
-	generatedValue17, generatedPresent17 := input.DefenseClawSandboxRegistrationID.Get()
-	generatedValue18, generatedPresent18 := input.DefenseClawSandboxPolicyDigest.Get()
-	generatedValue19, generatedPresent19 := input.DefenseClawSandboxPolicyGeneration.Get()
-	generatedValue20, generatedPresent20 := input.DefenseClawSandboxPolicyProvisional.Get()
-	generatedValue21, generatedPresent21 := input.DefenseClawOpenshellVersion.Get()
-	generatedValue22, generatedPresent22 := input.DefenseClawOpenshellInstallMode.Get()
-	generatedValue23, generatedPresent23 := input.DefenseClawSubjectKey.Get()
-	generatedValue24, generatedPresent24 := input.DefenseClawSandboxSubstrateAtespace.Get()
-	generatedValue25, generatedPresent25 := input.DefenseClawSandboxSubstrateActor.Get()
-	generatedValue26, generatedPresent26 := input.DefenseClawSandboxSubstrateActorUid.Get()
-	generatedValue27, generatedPresent27 := input.DefenseClawSandboxSubstrateTemplate.Get()
-	generatedValue28, generatedPresent28 := input.DefenseClawSandboxSubstrateWorkerPool.Get()
-	generatedValue29, generatedPresent29 := input.DefenseClawSandboxSubstrateKitVersion.Get()
-	generatedValue30, generatedPresent30 := input.DefenseClawSandboxSubstrateBatchID.Get()
-	generatedValue31, generatedPresent31 := input.DefenseClawSandboxSubstrateParentUid.Get()
-	generatedValue32, generatedPresent32 := input.DefenseClawSandboxSubstrateRunMode.Get()
-	generatedValue33, generatedPresent33 := input.AteActorUid.Get()
-	generatedValue34, generatedPresent34 := input.DefenseClawPolicyEffectiveDigest.Get()
-	generatedValue35, generatedPresent35 := input.DefenseClawPolicyGeneration.Get()
-	generatedValue36, generatedPresent36 := input.UserID.Get()
-	generatedValue37, generatedPresent37 := input.DefenseClawUserIDKind.Get()
-	generatedValue38, generatedPresent38 := input.DefenseClawUserName.Get()
-	generatedValue39, generatedPresent39 := input.DefenseClawUserPrincipal.Get()
-	generatedValue41, generatedPresent41 := input.DefenseClawSandboxManagedAction.Get()
-	privateInput := familyLogBuildInput{
-		envelope:   input.Envelope,
-		severity:   input.Severity,
-		logLevel:   input.LogLevel,
-		outcome:    Present(input.Outcome),
-		values:     familyFieldValues{{key: "defenseclaw.guardrail.profile.name", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.guardrail.profile.digest", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.guardrail.profile.match", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.guardrail.profile.matched_group", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.guardrail.profile.selection", value: generatedValue4, present: generatedPresent4}, {key: "defenseclaw.sandbox.id", value: generatedValue5, present: generatedPresent5}, {key: "defenseclaw.sandbox.name", value: generatedValue6, present: generatedPresent6}, {key: "defenseclaw.sandbox.runtime", value: generatedValue7, present: generatedPresent7}, {key: "defenseclaw.sandbox.driver", value: generatedValue8, present: generatedPresent8}, {key: "defenseclaw.sandbox.driver_reason", value: generatedValue9, present: generatedPresent9}, {key: "defenseclaw.sandbox.image.digest", value: generatedValue10, present: generatedPresent10}, {key: "defenseclaw.sandbox.policy.version", value: generatedValue11, present: generatedPresent11}, {key: "defenseclaw.sandbox.profile", value: generatedValue12, present: generatedPresent12}, {key: "defenseclaw.sandbox.pack", value: generatedValue13, present: generatedPresent13}, {key: "defenseclaw.sandbox.phase", value: generatedValue14, present: generatedPresent14}, {key: "defenseclaw.sandbox.workdir.mode", value: generatedValue15, present: generatedPresent15}, {key: "defenseclaw.sandbox.binding.id", value: generatedValue16, present: generatedPresent16}, {key: "defenseclaw.sandbox.registration.id", value: generatedValue17, present: generatedPresent17}, {key: "defenseclaw.sandbox.policy.digest", value: generatedValue18, present: generatedPresent18}, {key: "defenseclaw.sandbox.policy.generation", value: generatedValue19, present: generatedPresent19}, {key: "defenseclaw.sandbox.policy.provisional", value: generatedValue20, present: generatedPresent20}, {key: "defenseclaw.openshell.version", value: generatedValue21, present: generatedPresent21}, {key: "defenseclaw.openshell.install_mode", value: generatedValue22, present: generatedPresent22}, {key: "defenseclaw.subject.key", value: generatedValue23, present: generatedPresent23}, {key: "defenseclaw.sandbox.substrate.atespace", value: generatedValue24, present: generatedPresent24}, {key: "defenseclaw.sandbox.substrate.actor", value: generatedValue25, present: generatedPresent25}, {key: "defenseclaw.sandbox.substrate.actor_uid", value: generatedValue26, present: generatedPresent26}, {key: "defenseclaw.sandbox.substrate.template", value: generatedValue27, present: generatedPresent27}, {key: "defenseclaw.sandbox.substrate.worker_pool", value: generatedValue28, present: generatedPresent28}, {key: "defenseclaw.sandbox.substrate.kit_version", value: generatedValue29, present: generatedPresent29}, {key: "defenseclaw.sandbox.substrate.batch_id", value: generatedValue30, present: generatedPresent30}, {key: "defenseclaw.sandbox.substrate.parent_uid", value: generatedValue31, present: generatedPresent31}, {key: "defenseclaw.sandbox.substrate.run_mode", value: generatedValue32, present: generatedPresent32}, {key: "ate.actor.uid", value: generatedValue33, present: generatedPresent33}, {key: "defenseclaw.policy.effective_digest", value: generatedValue34, present: generatedPresent34}, {key: "defenseclaw.policy.generation", value: generatedValue35, present: generatedPresent35}, {key: "user.id", value: generatedValue36, present: generatedPresent36}, {key: "defenseclaw.user.id_kind", value: generatedValue37, present: generatedPresent37}, {key: "defenseclaw.user.name", value: generatedValue38, present: generatedPresent38}, {key: "defenseclaw.user.principal", value: generatedValue39, present: generatedPresent39}, {key: "defenseclaw.openshell.settings.field", value: input.DefenseClawOpenshellSettingsField, present: true}, {key: "defenseclaw.sandbox.managed.action", value: generatedValue41, present: generatedPresent41}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogSandboxSettingsDriftDescriptor{}, resolveGeneratedLogMandatory(input.MandatoryEnforcedOutcome), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 83, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogSandboxSsh(input LogSandboxSshInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawGuardrailProfileName.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawGuardrailProfileDigest.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawGuardrailProfileMatch.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawGuardrailProfileMatchedGroup.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawGuardrailProfileSelection.Get()
-	generatedValue5, generatedPresent5 := input.DefenseClawSandboxID.Get()
-	generatedValue7, generatedPresent7 := input.DefenseClawSandboxRuntime.Get()
-	generatedValue8, generatedPresent8 := input.DefenseClawSandboxDriver.Get()
-	generatedValue9, generatedPresent9 := input.DefenseClawSandboxDriverReason.Get()
-	generatedValue10, generatedPresent10 := input.DefenseClawSandboxImageDigest.Get()
-	generatedValue11, generatedPresent11 := input.DefenseClawSandboxPolicyVersion.Get()
-	generatedValue12, generatedPresent12 := input.DefenseClawSandboxProfile.Get()
-	generatedValue13, generatedPresent13 := input.DefenseClawSandboxPack.Get()
-	generatedValue14, generatedPresent14 := input.DefenseClawSandboxPhase.Get()
-	generatedValue15, generatedPresent15 := input.DefenseClawSandboxWorkdirMode.Get()
-	generatedValue16, generatedPresent16 := input.DefenseClawSandboxBindingID.Get()
-	generatedValue17, generatedPresent17 := input.DefenseClawSandboxRegistrationID.Get()
-	generatedValue18, generatedPresent18 := input.DefenseClawSandboxPolicyDigest.Get()
-	generatedValue19, generatedPresent19 := input.DefenseClawSandboxPolicyGeneration.Get()
-	generatedValue20, generatedPresent20 := input.DefenseClawSandboxPolicyProvisional.Get()
-	generatedValue21, generatedPresent21 := input.DefenseClawOpenshellVersion.Get()
-	generatedValue22, generatedPresent22 := input.DefenseClawOpenshellInstallMode.Get()
-	generatedValue23, generatedPresent23 := input.DefenseClawSubjectKey.Get()
-	generatedValue24, generatedPresent24 := input.DefenseClawSandboxSubstrateAtespace.Get()
-	generatedValue25, generatedPresent25 := input.DefenseClawSandboxSubstrateActor.Get()
-	generatedValue26, generatedPresent26 := input.DefenseClawSandboxSubstrateActorUid.Get()
-	generatedValue27, generatedPresent27 := input.DefenseClawSandboxSubstrateTemplate.Get()
-	generatedValue28, generatedPresent28 := input.DefenseClawSandboxSubstrateWorkerPool.Get()
-	generatedValue29, generatedPresent29 := input.DefenseClawSandboxSubstrateKitVersion.Get()
-	generatedValue30, generatedPresent30 := input.DefenseClawSandboxSubstrateBatchID.Get()
-	generatedValue31, generatedPresent31 := input.DefenseClawSandboxSubstrateParentUid.Get()
-	generatedValue32, generatedPresent32 := input.DefenseClawSandboxSubstrateRunMode.Get()
-	generatedValue33, generatedPresent33 := input.AteActorUid.Get()
-	generatedValue35, generatedPresent35 := input.DefenseClawSandboxSshAuth.Get()
-	generatedValue36, generatedPresent36 := input.ClientAddress.Get()
-	generatedValue37, generatedPresent37 := input.UserID.Get()
-	generatedValue38, generatedPresent38 := input.DefenseClawUserIDKind.Get()
-	generatedValue39, generatedPresent39 := input.DefenseClawUserName.Get()
-	privateInput := familyLogBuildInput{
-		envelope:   input.Envelope,
-		severity:   input.Severity,
-		logLevel:   input.LogLevel,
-		outcome:    Present(input.Outcome),
-		values:     familyFieldValues{{key: "defenseclaw.guardrail.profile.name", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.guardrail.profile.digest", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.guardrail.profile.match", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.guardrail.profile.matched_group", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.guardrail.profile.selection", value: generatedValue4, present: generatedPresent4}, {key: "defenseclaw.sandbox.id", value: generatedValue5, present: generatedPresent5}, {key: "defenseclaw.sandbox.name", value: input.DefenseClawSandboxName, present: true}, {key: "defenseclaw.sandbox.runtime", value: generatedValue7, present: generatedPresent7}, {key: "defenseclaw.sandbox.driver", value: generatedValue8, present: generatedPresent8}, {key: "defenseclaw.sandbox.driver_reason", value: generatedValue9, present: generatedPresent9}, {key: "defenseclaw.sandbox.image.digest", value: generatedValue10, present: generatedPresent10}, {key: "defenseclaw.sandbox.policy.version", value: generatedValue11, present: generatedPresent11}, {key: "defenseclaw.sandbox.profile", value: generatedValue12, present: generatedPresent12}, {key: "defenseclaw.sandbox.pack", value: generatedValue13, present: generatedPresent13}, {key: "defenseclaw.sandbox.phase", value: generatedValue14, present: generatedPresent14}, {key: "defenseclaw.sandbox.workdir.mode", value: generatedValue15, present: generatedPresent15}, {key: "defenseclaw.sandbox.binding.id", value: generatedValue16, present: generatedPresent16}, {key: "defenseclaw.sandbox.registration.id", value: generatedValue17, present: generatedPresent17}, {key: "defenseclaw.sandbox.policy.digest", value: generatedValue18, present: generatedPresent18}, {key: "defenseclaw.sandbox.policy.generation", value: generatedValue19, present: generatedPresent19}, {key: "defenseclaw.sandbox.policy.provisional", value: generatedValue20, present: generatedPresent20}, {key: "defenseclaw.openshell.version", value: generatedValue21, present: generatedPresent21}, {key: "defenseclaw.openshell.install_mode", value: generatedValue22, present: generatedPresent22}, {key: "defenseclaw.subject.key", value: generatedValue23, present: generatedPresent23}, {key: "defenseclaw.sandbox.substrate.atespace", value: generatedValue24, present: generatedPresent24}, {key: "defenseclaw.sandbox.substrate.actor", value: generatedValue25, present: generatedPresent25}, {key: "defenseclaw.sandbox.substrate.actor_uid", value: generatedValue26, present: generatedPresent26}, {key: "defenseclaw.sandbox.substrate.template", value: generatedValue27, present: generatedPresent27}, {key: "defenseclaw.sandbox.substrate.worker_pool", value: generatedValue28, present: generatedPresent28}, {key: "defenseclaw.sandbox.substrate.kit_version", value: generatedValue29, present: generatedPresent29}, {key: "defenseclaw.sandbox.substrate.batch_id", value: generatedValue30, present: generatedPresent30}, {key: "defenseclaw.sandbox.substrate.parent_uid", value: generatedValue31, present: generatedPresent31}, {key: "defenseclaw.sandbox.substrate.run_mode", value: generatedValue32, present: generatedPresent32}, {key: "ate.actor.uid", value: generatedValue33, present: generatedPresent33}, {key: "defenseclaw.sandbox.ssh.activity", value: input.DefenseClawSandboxSshActivity, present: true}, {key: "defenseclaw.sandbox.ssh.auth", value: generatedValue35, present: generatedPresent35}, {key: "client.address", value: generatedValue36, present: generatedPresent36}, {key: "user.id", value: generatedValue37, present: generatedPresent37}, {key: "defenseclaw.user.id_kind", value: generatedValue38, present: generatedPresent38}, {key: "defenseclaw.user.name", value: generatedValue39, present: generatedPresent39}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogSandboxSshDescriptor{}, resolveGeneratedLogMandatory(false), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 84, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogSandboxWorkspace(input LogSandboxWorkspaceInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawGuardrailProfileName.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawGuardrailProfileDigest.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawGuardrailProfileMatch.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawGuardrailProfileMatchedGroup.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawGuardrailProfileSelection.Get()
-	generatedValue5, generatedPresent5 := input.DefenseClawSandboxID.Get()
-	generatedValue7, generatedPresent7 := input.DefenseClawSandboxRuntime.Get()
-	generatedValue8, generatedPresent8 := input.DefenseClawSandboxDriver.Get()
-	generatedValue9, generatedPresent9 := input.DefenseClawSandboxDriverReason.Get()
-	generatedValue10, generatedPresent10 := input.DefenseClawSandboxImageDigest.Get()
-	generatedValue11, generatedPresent11 := input.DefenseClawSandboxPolicyVersion.Get()
-	generatedValue12, generatedPresent12 := input.DefenseClawSandboxProfile.Get()
-	generatedValue13, generatedPresent13 := input.DefenseClawSandboxPack.Get()
-	generatedValue14, generatedPresent14 := input.DefenseClawSandboxPhase.Get()
-	generatedValue15, generatedPresent15 := input.DefenseClawSandboxWorkdirMode.Get()
-	generatedValue16, generatedPresent16 := input.DefenseClawSandboxBindingID.Get()
-	generatedValue17, generatedPresent17 := input.DefenseClawSandboxRegistrationID.Get()
-	generatedValue18, generatedPresent18 := input.DefenseClawSandboxPolicyDigest.Get()
-	generatedValue19, generatedPresent19 := input.DefenseClawSandboxPolicyGeneration.Get()
-	generatedValue20, generatedPresent20 := input.DefenseClawSandboxPolicyProvisional.Get()
-	generatedValue21, generatedPresent21 := input.DefenseClawOpenshellVersion.Get()
-	generatedValue22, generatedPresent22 := input.DefenseClawOpenshellInstallMode.Get()
-	generatedValue23, generatedPresent23 := input.DefenseClawSubjectKey.Get()
-	generatedValue24, generatedPresent24 := input.DefenseClawSandboxSubstrateAtespace.Get()
-	generatedValue25, generatedPresent25 := input.DefenseClawSandboxSubstrateActor.Get()
-	generatedValue26, generatedPresent26 := input.DefenseClawSandboxSubstrateActorUid.Get()
-	generatedValue27, generatedPresent27 := input.DefenseClawSandboxSubstrateTemplate.Get()
-	generatedValue28, generatedPresent28 := input.DefenseClawSandboxSubstrateWorkerPool.Get()
-	generatedValue29, generatedPresent29 := input.DefenseClawSandboxSubstrateKitVersion.Get()
-	generatedValue30, generatedPresent30 := input.DefenseClawSandboxSubstrateBatchID.Get()
-	generatedValue31, generatedPresent31 := input.DefenseClawSandboxSubstrateParentUid.Get()
-	generatedValue32, generatedPresent32 := input.DefenseClawSandboxSubstrateRunMode.Get()
-	generatedValue33, generatedPresent33 := input.AteActorUid.Get()
-	generatedValue34, generatedPresent34 := input.DefenseClawEvaluationID.Get()
-	generatedValue35, generatedPresent35 := input.DefenseClawFindingID.Get()
-	generatedValue36, generatedPresent36 := input.DefenseClawScanID.Get()
-	generatedValue37, generatedPresent37 := input.DefenseClawPolicyID.Get()
-	generatedValue38, generatedPresent38 := input.DefenseClawPolicyVersion.Get()
-	generatedValue39, generatedPresent39 := input.DefenseClawEnforcementID.Get()
-	generatedValue40, generatedPresent40 := input.DefenseClawApprovalID.Get()
-	generatedValue41, generatedPresent41 := input.DefenseClawEnforcementRequestedAction.Get()
-	generatedValue42, generatedPresent42 := input.DefenseClawEnforcementEffectiveAction.Get()
-	generatedValue43, generatedPresent43 := input.DefenseClawEnforcementInitiator.Get()
-	generatedValue44, generatedPresent44 := input.DefenseClawEnforcementPreviousState.Get()
-	generatedValue45, generatedPresent45 := input.DefenseClawEnforcementResultingState.Get()
-	generatedValue46, generatedPresent46 := input.DefenseClawEnforcementFailureClass.Get()
-	generatedValue48, generatedPresent48 := input.DefenseClawSandboxWorkspaceSnapshotKind.Get()
-	generatedValue49, generatedPresent49 := input.DefenseClawSandboxWorkspaceSnapshotRef.Get()
-	generatedValue50, generatedPresent50 := input.DefenseClawSandboxWorkspacePullMode.Get()
-	generatedValue51, generatedPresent51 := input.DefenseClawSandboxWorkspaceFileCount.Get()
-	generatedValue52, generatedPresent52 := input.DefenseClawSandboxWorkspaceLinesAdded.Get()
-	generatedValue53, generatedPresent53 := input.DefenseClawSandboxWorkspaceLinesRemoved.Get()
-	generatedValue54, generatedPresent54 := input.DefenseClawSandboxWorkspaceFlaggedCount.Get()
-	generatedValue55, generatedPresent55 := input.DefenseClawSandboxWorkspaceByteCount.Get()
-	generatedValue56, generatedPresent56 := input.DefenseClawSandboxWorkspacePaths.Get()
-	if generatedPresent56 {
-		generatedValue56 = append([]string(nil), generatedValue56...)
-	}
-	privateInput := familyLogBuildInput{
-		envelope:   input.Envelope,
-		severity:   input.Severity,
-		logLevel:   input.LogLevel,
-		outcome:    Present(input.Outcome),
-		values:     familyFieldValues{{key: "defenseclaw.guardrail.profile.name", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.guardrail.profile.digest", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.guardrail.profile.match", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.guardrail.profile.matched_group", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.guardrail.profile.selection", value: generatedValue4, present: generatedPresent4}, {key: "defenseclaw.sandbox.id", value: generatedValue5, present: generatedPresent5}, {key: "defenseclaw.sandbox.name", value: input.DefenseClawSandboxName, present: true}, {key: "defenseclaw.sandbox.runtime", value: generatedValue7, present: generatedPresent7}, {key: "defenseclaw.sandbox.driver", value: generatedValue8, present: generatedPresent8}, {key: "defenseclaw.sandbox.driver_reason", value: generatedValue9, present: generatedPresent9}, {key: "defenseclaw.sandbox.image.digest", value: generatedValue10, present: generatedPresent10}, {key: "defenseclaw.sandbox.policy.version", value: generatedValue11, present: generatedPresent11}, {key: "defenseclaw.sandbox.profile", value: generatedValue12, present: generatedPresent12}, {key: "defenseclaw.sandbox.pack", value: generatedValue13, present: generatedPresent13}, {key: "defenseclaw.sandbox.phase", value: generatedValue14, present: generatedPresent14}, {key: "defenseclaw.sandbox.workdir.mode", value: generatedValue15, present: generatedPresent15}, {key: "defenseclaw.sandbox.binding.id", value: generatedValue16, present: generatedPresent16}, {key: "defenseclaw.sandbox.registration.id", value: generatedValue17, present: generatedPresent17}, {key: "defenseclaw.sandbox.policy.digest", value: generatedValue18, present: generatedPresent18}, {key: "defenseclaw.sandbox.policy.generation", value: generatedValue19, present: generatedPresent19}, {key: "defenseclaw.sandbox.policy.provisional", value: generatedValue20, present: generatedPresent20}, {key: "defenseclaw.openshell.version", value: generatedValue21, present: generatedPresent21}, {key: "defenseclaw.openshell.install_mode", value: generatedValue22, present: generatedPresent22}, {key: "defenseclaw.subject.key", value: generatedValue23, present: generatedPresent23}, {key: "defenseclaw.sandbox.substrate.atespace", value: generatedValue24, present: generatedPresent24}, {key: "defenseclaw.sandbox.substrate.actor", value: generatedValue25, present: generatedPresent25}, {key: "defenseclaw.sandbox.substrate.actor_uid", value: generatedValue26, present: generatedPresent26}, {key: "defenseclaw.sandbox.substrate.template", value: generatedValue27, present: generatedPresent27}, {key: "defenseclaw.sandbox.substrate.worker_pool", value: generatedValue28, present: generatedPresent28}, {key: "defenseclaw.sandbox.substrate.kit_version", value: generatedValue29, present: generatedPresent29}, {key: "defenseclaw.sandbox.substrate.batch_id", value: generatedValue30, present: generatedPresent30}, {key: "defenseclaw.sandbox.substrate.parent_uid", value: generatedValue31, present: generatedPresent31}, {key: "defenseclaw.sandbox.substrate.run_mode", value: generatedValue32, present: generatedPresent32}, {key: "ate.actor.uid", value: generatedValue33, present: generatedPresent33}, {key: "defenseclaw.evaluation.id", value: generatedValue34, present: generatedPresent34}, {key: "defenseclaw.finding.id", value: generatedValue35, present: generatedPresent35}, {key: "defenseclaw.scan.id", value: generatedValue36, present: generatedPresent36}, {key: "defenseclaw.policy.id", value: generatedValue37, present: generatedPresent37}, {key: "defenseclaw.policy.version", value: generatedValue38, present: generatedPresent38}, {key: "defenseclaw.enforcement.id", value: generatedValue39, present: generatedPresent39}, {key: "defenseclaw.approval.id", value: generatedValue40, present: generatedPresent40}, {key: "defenseclaw.enforcement.requested_action", value: generatedValue41, present: generatedPresent41}, {key: "defenseclaw.enforcement.effective_action", value: generatedValue42, present: generatedPresent42}, {key: "defenseclaw.enforcement.initiator", value: generatedValue43, present: generatedPresent43}, {key: "defenseclaw.enforcement.previous_state", value: generatedValue44, present: generatedPresent44}, {key: "defenseclaw.enforcement.resulting_state", value: generatedValue45, present: generatedPresent45}, {key: "defenseclaw.enforcement.failure_class", value: generatedValue46, present: generatedPresent46}, {key: "defenseclaw.sandbox.workspace.operation", value: input.DefenseClawSandboxWorkspaceOperation, present: true}, {key: "defenseclaw.sandbox.workspace.snapshot.kind", value: generatedValue48, present: generatedPresent48}, {key: "defenseclaw.sandbox.workspace.snapshot.ref", value: generatedValue49, present: generatedPresent49}, {key: "defenseclaw.sandbox.workspace.pull.mode", value: generatedValue50, present: generatedPresent50}, {key: "defenseclaw.sandbox.workspace.file_count", value: generatedValue51, present: generatedPresent51}, {key: "defenseclaw.sandbox.workspace.lines_added", value: generatedValue52, present: generatedPresent52}, {key: "defenseclaw.sandbox.workspace.lines_removed", value: generatedValue53, present: generatedPresent53}, {key: "defenseclaw.sandbox.workspace.flagged_count", value: generatedValue54, present: generatedPresent54}, {key: "defenseclaw.sandbox.workspace.byte_count", value: generatedValue55, present: generatedPresent55}, {key: "defenseclaw.sandbox.workspace.paths", value: generatedValue56, present: generatedPresent56}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogSandboxWorkspaceDescriptor{}, resolveGeneratedLogMandatory(input.MandatoryEnforcedOutcome || input.MandatoryEnforcementStateChange), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 85, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogSchemaValidationFailed(input LogSchemaValidationFailedInput) (Record, error) {
-	generatedValue2, generatedPresent2 := input.DefenseClawHealthErrorSummary.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawSchemaErrorCode.Get()
-	privateInput := familyLogBuildInput{
-		envelope:   input.Envelope,
-		severity:   input.Severity,
-		logLevel:   input.LogLevel,
-		outcome:    Present(input.Outcome),
-		values:     familyFieldValues{{key: "defenseclaw.health.subsystem", value: input.DefenseClawHealthSubsystem, present: true}, {key: "defenseclaw.health.state", value: input.DefenseClawHealthState, present: true}, {key: "defenseclaw.health.error_summary", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.schema.error_code", value: generatedValue3, present: generatedPresent3}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogSchemaValidationFailedDescriptor{}, resolveGeneratedLogMandatory(input.MandatorySchemaValidationFailure), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 86, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogSecretInjected(input LogSecretInjectedInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawGuardrailProfileName.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawGuardrailProfileDigest.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawGuardrailProfileMatch.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawGuardrailProfileMatchedGroup.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawGuardrailProfileSelection.Get()
-	generatedValue5, generatedPresent5 := input.DefenseClawSandboxID.Get()
-	generatedValue6, generatedPresent6 := input.DefenseClawSandboxName.Get()
-	generatedValue7, generatedPresent7 := input.DefenseClawSandboxRuntime.Get()
-	generatedValue8, generatedPresent8 := input.DefenseClawSandboxDriver.Get()
-	generatedValue9, generatedPresent9 := input.DefenseClawSandboxDriverReason.Get()
-	generatedValue10, generatedPresent10 := input.DefenseClawSandboxImageDigest.Get()
-	generatedValue11, generatedPresent11 := input.DefenseClawSandboxPolicyVersion.Get()
-	generatedValue12, generatedPresent12 := input.DefenseClawSandboxProfile.Get()
-	generatedValue13, generatedPresent13 := input.DefenseClawSandboxPack.Get()
-	generatedValue14, generatedPresent14 := input.DefenseClawSandboxPhase.Get()
-	generatedValue15, generatedPresent15 := input.DefenseClawSandboxWorkdirMode.Get()
-	generatedValue16, generatedPresent16 := input.DefenseClawSandboxBindingID.Get()
-	generatedValue17, generatedPresent17 := input.DefenseClawSandboxRegistrationID.Get()
-	generatedValue18, generatedPresent18 := input.DefenseClawSandboxPolicyDigest.Get()
-	generatedValue19, generatedPresent19 := input.DefenseClawSandboxPolicyGeneration.Get()
-	generatedValue20, generatedPresent20 := input.DefenseClawSandboxPolicyProvisional.Get()
-	generatedValue21, generatedPresent21 := input.DefenseClawOpenshellVersion.Get()
-	generatedValue22, generatedPresent22 := input.DefenseClawOpenshellInstallMode.Get()
-	generatedValue23, generatedPresent23 := input.DefenseClawSubjectKey.Get()
-	generatedValue24, generatedPresent24 := input.DefenseClawSandboxSubstrateAtespace.Get()
-	generatedValue25, generatedPresent25 := input.DefenseClawSandboxSubstrateActor.Get()
-	generatedValue26, generatedPresent26 := input.DefenseClawSandboxSubstrateActorUid.Get()
-	generatedValue27, generatedPresent27 := input.DefenseClawSandboxSubstrateTemplate.Get()
-	generatedValue28, generatedPresent28 := input.DefenseClawSandboxSubstrateWorkerPool.Get()
-	generatedValue29, generatedPresent29 := input.DefenseClawSandboxSubstrateKitVersion.Get()
-	generatedValue30, generatedPresent30 := input.DefenseClawSandboxSubstrateBatchID.Get()
-	generatedValue31, generatedPresent31 := input.DefenseClawSandboxSubstrateParentUid.Get()
-	generatedValue32, generatedPresent32 := input.DefenseClawSandboxSubstrateRunMode.Get()
-	generatedValue33, generatedPresent33 := input.AteActorUid.Get()
-	generatedValue34, generatedPresent34 := input.DefenseClawSemanticEventID.Get()
-	generatedValue35, generatedPresent35 := input.DefenseClawLogicalEventID.Get()
-	generatedValue36, generatedPresent36 := input.DefenseClawConnectorInstanceID.Get()
-	generatedValue37, generatedPresent37 := input.DefenseClawRequestID.Get()
-	generatedValue38, generatedPresent38 := input.DefenseClawTurnID.Get()
-	generatedValue39, generatedPresent39 := input.DefenseClawOperationID.Get()
-	generatedValue40, generatedPresent40 := input.DefenseClawRunID.Get()
-	generatedValue41, generatedPresent41 := input.UserID.Get()
-	generatedValue42, generatedPresent42 := input.DefenseClawUserIDKind.Get()
-	generatedValue43, generatedPresent43 := input.DefenseClawUserName.Get()
-	generatedValue44, generatedPresent44 := input.DefenseClawUserEmail.Get()
-	generatedValue45, generatedPresent45 := input.DefenseClawPolicyID.Get()
-	generatedValue46, generatedPresent46 := input.DefenseClawPolicyVersion.Get()
-	generatedValue47, generatedPresent47 := input.DefenseClawDestinationApp.Get()
-	privateInput := familyLogBuildInput{
-		envelope:   input.Envelope,
-		severity:   input.Severity,
-		logLevel:   input.LogLevel,
-		outcome:    Present(input.Outcome),
-		values:     familyFieldValues{{key: "defenseclaw.guardrail.profile.name", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.guardrail.profile.digest", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.guardrail.profile.match", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.guardrail.profile.matched_group", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.guardrail.profile.selection", value: generatedValue4, present: generatedPresent4}, {key: "defenseclaw.sandbox.id", value: generatedValue5, present: generatedPresent5}, {key: "defenseclaw.sandbox.name", value: generatedValue6, present: generatedPresent6}, {key: "defenseclaw.sandbox.runtime", value: generatedValue7, present: generatedPresent7}, {key: "defenseclaw.sandbox.driver", value: generatedValue8, present: generatedPresent8}, {key: "defenseclaw.sandbox.driver_reason", value: generatedValue9, present: generatedPresent9}, {key: "defenseclaw.sandbox.image.digest", value: generatedValue10, present: generatedPresent10}, {key: "defenseclaw.sandbox.policy.version", value: generatedValue11, present: generatedPresent11}, {key: "defenseclaw.sandbox.profile", value: generatedValue12, present: generatedPresent12}, {key: "defenseclaw.sandbox.pack", value: generatedValue13, present: generatedPresent13}, {key: "defenseclaw.sandbox.phase", value: generatedValue14, present: generatedPresent14}, {key: "defenseclaw.sandbox.workdir.mode", value: generatedValue15, present: generatedPresent15}, {key: "defenseclaw.sandbox.binding.id", value: generatedValue16, present: generatedPresent16}, {key: "defenseclaw.sandbox.registration.id", value: generatedValue17, present: generatedPresent17}, {key: "defenseclaw.sandbox.policy.digest", value: generatedValue18, present: generatedPresent18}, {key: "defenseclaw.sandbox.policy.generation", value: generatedValue19, present: generatedPresent19}, {key: "defenseclaw.sandbox.policy.provisional", value: generatedValue20, present: generatedPresent20}, {key: "defenseclaw.openshell.version", value: generatedValue21, present: generatedPresent21}, {key: "defenseclaw.openshell.install_mode", value: generatedValue22, present: generatedPresent22}, {key: "defenseclaw.subject.key", value: generatedValue23, present: generatedPresent23}, {key: "defenseclaw.sandbox.substrate.atespace", value: generatedValue24, present: generatedPresent24}, {key: "defenseclaw.sandbox.substrate.actor", value: generatedValue25, present: generatedPresent25}, {key: "defenseclaw.sandbox.substrate.actor_uid", value: generatedValue26, present: generatedPresent26}, {key: "defenseclaw.sandbox.substrate.template", value: generatedValue27, present: generatedPresent27}, {key: "defenseclaw.sandbox.substrate.worker_pool", value: generatedValue28, present: generatedPresent28}, {key: "defenseclaw.sandbox.substrate.kit_version", value: generatedValue29, present: generatedPresent29}, {key: "defenseclaw.sandbox.substrate.batch_id", value: generatedValue30, present: generatedPresent30}, {key: "defenseclaw.sandbox.substrate.parent_uid", value: generatedValue31, present: generatedPresent31}, {key: "defenseclaw.sandbox.substrate.run_mode", value: generatedValue32, present: generatedPresent32}, {key: "ate.actor.uid", value: generatedValue33, present: generatedPresent33}, {key: "defenseclaw.semantic_event.id", value: generatedValue34, present: generatedPresent34}, {key: "defenseclaw.logical_event.id", value: generatedValue35, present: generatedPresent35}, {key: "defenseclaw.connector.instance.id", value: generatedValue36, present: generatedPresent36}, {key: "defenseclaw.request.id", value: generatedValue37, present: generatedPresent37}, {key: "defenseclaw.turn.id", value: generatedValue38, present: generatedPresent38}, {key: "defenseclaw.operation.id", value: generatedValue39, present: generatedPresent39}, {key: "defenseclaw.run.id", value: generatedValue40, present: generatedPresent40}, {key: "user.id", value: generatedValue41, present: generatedPresent41}, {key: "defenseclaw.user.id_kind", value: generatedValue42, present: generatedPresent42}, {key: "defenseclaw.user.name", value: generatedValue43, present: generatedPresent43}, {key: "defenseclaw.user.email", value: generatedValue44, present: generatedPresent44}, {key: "defenseclaw.policy.id", value: generatedValue45, present: generatedPresent45}, {key: "defenseclaw.policy.version", value: generatedValue46, present: generatedPresent46}, {key: "defenseclaw.destination.app", value: generatedValue47, present: generatedPresent47}, {key: "defenseclaw.secret.name", value: input.DefenseClawSecretName, present: true}, {key: "defenseclaw.network.target_ref", value: input.DefenseClawNetworkTargetRef, present: true}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogSecretInjectedDescriptor{}, resolveGeneratedLogMandatory(false), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 87, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogSqliteWriteFailed(input LogSqliteWriteFailedInput) (Record, error) {
-	generatedValue2, generatedPresent2 := input.DefenseClawHealthErrorSummary.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawSchemaErrorCode.Get()
-	privateInput := familyLogBuildInput{
-		envelope:   input.Envelope,
-		severity:   input.Severity,
-		logLevel:   input.LogLevel,
-		outcome:    Present(input.Outcome),
-		values:     familyFieldValues{{key: "defenseclaw.health.subsystem", value: input.DefenseClawHealthSubsystem, present: true}, {key: "defenseclaw.health.state", value: input.DefenseClawHealthState, present: true}, {key: "defenseclaw.health.error_summary", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.schema.error_code", value: generatedValue3, present: generatedPresent3}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogSqliteWriteFailedDescriptor{}, resolveGeneratedLogMandatory(input.MandatorySqliteFailure), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 88, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogSubstrateSecretChanged(input LogSubstrateSecretChangedInput) (Record, error) {
-	generatedValue2, generatedPresent2 := input.DefenseClawNetworkTargetRef.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawSubjectKey.Get()
-	privateInput := familyLogBuildInput{
-		envelope:   input.Envelope,
-		severity:   input.Severity,
-		logLevel:   input.LogLevel,
-		outcome:    Present(input.Outcome),
-		values:     familyFieldValues{{key: "defenseclaw.secret.name", value: input.DefenseClawSecretName, present: true}, {key: "defenseclaw.substrate.secret.operation", value: input.DefenseClawSubstrateSecretOperation, present: true}, {key: "defenseclaw.network.target_ref", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.subject.key", value: generatedValue3, present: generatedPresent3}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogSubstrateSecretChangedDescriptor{}, resolveGeneratedLogMandatory(false), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 89, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogSubsystemDegraded(input LogSubsystemDegradedInput) (Record, error) {
-	generatedValue2, generatedPresent2 := input.DefenseClawHealthErrorSummary.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawSchemaErrorCode.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawGuardrailProfileName.Get()
-	generatedValue5, generatedPresent5 := input.DefenseClawGuardrailProfileDigest.Get()
-	generatedValue6, generatedPresent6 := input.DefenseClawGuardrailProfileMatch.Get()
-	generatedValue7, generatedPresent7 := input.DefenseClawGuardrailProfileMatchedGroup.Get()
-	generatedValue8, generatedPresent8 := input.DefenseClawGuardrailProfileSelection.Get()
-	generatedValue9, generatedPresent9 := input.DefenseClawSandboxID.Get()
-	generatedValue10, generatedPresent10 := input.DefenseClawSandboxName.Get()
-	generatedValue11, generatedPresent11 := input.DefenseClawSandboxRuntime.Get()
-	generatedValue12, generatedPresent12 := input.DefenseClawSandboxDriver.Get()
-	generatedValue13, generatedPresent13 := input.DefenseClawSandboxDriverReason.Get()
-	generatedValue14, generatedPresent14 := input.DefenseClawSandboxImageDigest.Get()
-	generatedValue15, generatedPresent15 := input.DefenseClawSandboxPolicyVersion.Get()
-	generatedValue16, generatedPresent16 := input.DefenseClawSandboxProfile.Get()
-	generatedValue17, generatedPresent17 := input.DefenseClawSandboxPack.Get()
-	generatedValue18, generatedPresent18 := input.DefenseClawSandboxPhase.Get()
-	generatedValue19, generatedPresent19 := input.DefenseClawSandboxWorkdirMode.Get()
-	generatedValue20, generatedPresent20 := input.DefenseClawSandboxBindingID.Get()
-	generatedValue21, generatedPresent21 := input.DefenseClawSandboxRegistrationID.Get()
-	generatedValue22, generatedPresent22 := input.DefenseClawSandboxPolicyDigest.Get()
-	generatedValue23, generatedPresent23 := input.DefenseClawSandboxPolicyGeneration.Get()
-	generatedValue24, generatedPresent24 := input.DefenseClawSandboxPolicyProvisional.Get()
-	generatedValue25, generatedPresent25 := input.DefenseClawOpenshellVersion.Get()
-	generatedValue26, generatedPresent26 := input.DefenseClawOpenshellInstallMode.Get()
-	generatedValue27, generatedPresent27 := input.DefenseClawSubjectKey.Get()
-	generatedValue28, generatedPresent28 := input.DefenseClawSandboxSubstrateAtespace.Get()
-	generatedValue29, generatedPresent29 := input.DefenseClawSandboxSubstrateActor.Get()
-	generatedValue30, generatedPresent30 := input.DefenseClawSandboxSubstrateActorUid.Get()
-	generatedValue31, generatedPresent31 := input.DefenseClawSandboxSubstrateTemplate.Get()
-	generatedValue32, generatedPresent32 := input.DefenseClawSandboxSubstrateWorkerPool.Get()
-	generatedValue33, generatedPresent33 := input.DefenseClawSandboxSubstrateKitVersion.Get()
-	generatedValue34, generatedPresent34 := input.DefenseClawSandboxSubstrateBatchID.Get()
-	generatedValue35, generatedPresent35 := input.DefenseClawSandboxSubstrateParentUid.Get()
-	generatedValue36, generatedPresent36 := input.DefenseClawSandboxSubstrateRunMode.Get()
-	generatedValue37, generatedPresent37 := input.AteActorUid.Get()
-	privateInput := familyLogBuildInput{
-		envelope:   input.Envelope,
-		severity:   input.Severity,
-		logLevel:   input.LogLevel,
-		outcome:    Present(input.Outcome),
-		values:     familyFieldValues{{key: "defenseclaw.health.subsystem", value: input.DefenseClawHealthSubsystem, present: true}, {key: "defenseclaw.health.state", value: input.DefenseClawHealthState, present: true}, {key: "defenseclaw.health.error_summary", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.schema.error_code", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.guardrail.profile.name", value: generatedValue4, present: generatedPresent4}, {key: "defenseclaw.guardrail.profile.digest", value: generatedValue5, present: generatedPresent5}, {key: "defenseclaw.guardrail.profile.match", value: generatedValue6, present: generatedPresent6}, {key: "defenseclaw.guardrail.profile.matched_group", value: generatedValue7, present: generatedPresent7}, {key: "defenseclaw.guardrail.profile.selection", value: generatedValue8, present: generatedPresent8}, {key: "defenseclaw.sandbox.id", value: generatedValue9, present: generatedPresent9}, {key: "defenseclaw.sandbox.name", value: generatedValue10, present: generatedPresent10}, {key: "defenseclaw.sandbox.runtime", value: generatedValue11, present: generatedPresent11}, {key: "defenseclaw.sandbox.driver", value: generatedValue12, present: generatedPresent12}, {key: "defenseclaw.sandbox.driver_reason", value: generatedValue13, present: generatedPresent13}, {key: "defenseclaw.sandbox.image.digest", value: generatedValue14, present: generatedPresent14}, {key: "defenseclaw.sandbox.policy.version", value: generatedValue15, present: generatedPresent15}, {key: "defenseclaw.sandbox.profile", value: generatedValue16, present: generatedPresent16}, {key: "defenseclaw.sandbox.pack", value: generatedValue17, present: generatedPresent17}, {key: "defenseclaw.sandbox.phase", value: generatedValue18, present: generatedPresent18}, {key: "defenseclaw.sandbox.workdir.mode", value: generatedValue19, present: generatedPresent19}, {key: "defenseclaw.sandbox.binding.id", value: generatedValue20, present: generatedPresent20}, {key: "defenseclaw.sandbox.registration.id", value: generatedValue21, present: generatedPresent21}, {key: "defenseclaw.sandbox.policy.digest", value: generatedValue22, present: generatedPresent22}, {key: "defenseclaw.sandbox.policy.generation", value: generatedValue23, present: generatedPresent23}, {key: "defenseclaw.sandbox.policy.provisional", value: generatedValue24, present: generatedPresent24}, {key: "defenseclaw.openshell.version", value: generatedValue25, present: generatedPresent25}, {key: "defenseclaw.openshell.install_mode", value: generatedValue26, present: generatedPresent26}, {key: "defenseclaw.subject.key", value: generatedValue27, present: generatedPresent27}, {key: "defenseclaw.sandbox.substrate.atespace", value: generatedValue28, present: generatedPresent28}, {key: "defenseclaw.sandbox.substrate.actor", value: generatedValue29, present: generatedPresent29}, {key: "defenseclaw.sandbox.substrate.actor_uid", value: generatedValue30, present: generatedPresent30}, {key: "defenseclaw.sandbox.substrate.template", value: generatedValue31, present: generatedPresent31}, {key: "defenseclaw.sandbox.substrate.worker_pool", value: generatedValue32, present: generatedPresent32}, {key: "defenseclaw.sandbox.substrate.kit_version", value: generatedValue33, present: generatedPresent33}, {key: "defenseclaw.sandbox.substrate.batch_id", value: generatedValue34, present: generatedPresent34}, {key: "defenseclaw.sandbox.substrate.parent_uid", value: generatedValue35, present: generatedPresent35}, {key: "defenseclaw.sandbox.substrate.run_mode", value: generatedValue36, present: generatedPresent36}, {key: "ate.actor.uid", value: generatedValue37, present: generatedPresent37}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogSubsystemDegradedDescriptor{}, resolveGeneratedLogMandatory(input.MandatoryDurableHealthTransition || input.MandatoryManagedAidFailOpen), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 90, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogSubsystemLifecycle(input LogSubsystemLifecycleInput) (Record, error) {
-	generatedValue2, generatedPresent2 := input.DefenseClawHealthErrorSummary.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawSchemaErrorCode.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawGuardrailProfileName.Get()
-	generatedValue5, generatedPresent5 := input.DefenseClawGuardrailProfileDigest.Get()
-	generatedValue6, generatedPresent6 := input.DefenseClawGuardrailProfileMatch.Get()
-	generatedValue7, generatedPresent7 := input.DefenseClawGuardrailProfileMatchedGroup.Get()
-	generatedValue8, generatedPresent8 := input.DefenseClawGuardrailProfileSelection.Get()
-	generatedValue9, generatedPresent9 := input.DefenseClawSandboxID.Get()
-	generatedValue10, generatedPresent10 := input.DefenseClawSandboxName.Get()
-	generatedValue11, generatedPresent11 := input.DefenseClawSandboxRuntime.Get()
-	generatedValue12, generatedPresent12 := input.DefenseClawSandboxDriver.Get()
-	generatedValue13, generatedPresent13 := input.DefenseClawSandboxDriverReason.Get()
-	generatedValue14, generatedPresent14 := input.DefenseClawSandboxImageDigest.Get()
-	generatedValue15, generatedPresent15 := input.DefenseClawSandboxPolicyVersion.Get()
-	generatedValue16, generatedPresent16 := input.DefenseClawSandboxProfile.Get()
-	generatedValue17, generatedPresent17 := input.DefenseClawSandboxPack.Get()
-	generatedValue18, generatedPresent18 := input.DefenseClawSandboxPhase.Get()
-	generatedValue19, generatedPresent19 := input.DefenseClawSandboxWorkdirMode.Get()
-	generatedValue20, generatedPresent20 := input.DefenseClawSandboxBindingID.Get()
-	generatedValue21, generatedPresent21 := input.DefenseClawSandboxRegistrationID.Get()
-	generatedValue22, generatedPresent22 := input.DefenseClawSandboxPolicyDigest.Get()
-	generatedValue23, generatedPresent23 := input.DefenseClawSandboxPolicyGeneration.Get()
-	generatedValue24, generatedPresent24 := input.DefenseClawSandboxPolicyProvisional.Get()
-	generatedValue25, generatedPresent25 := input.DefenseClawOpenshellVersion.Get()
-	generatedValue26, generatedPresent26 := input.DefenseClawOpenshellInstallMode.Get()
-	generatedValue27, generatedPresent27 := input.DefenseClawSubjectKey.Get()
-	generatedValue28, generatedPresent28 := input.DefenseClawSandboxSubstrateAtespace.Get()
-	generatedValue29, generatedPresent29 := input.DefenseClawSandboxSubstrateActor.Get()
-	generatedValue30, generatedPresent30 := input.DefenseClawSandboxSubstrateActorUid.Get()
-	generatedValue31, generatedPresent31 := input.DefenseClawSandboxSubstrateTemplate.Get()
-	generatedValue32, generatedPresent32 := input.DefenseClawSandboxSubstrateWorkerPool.Get()
-	generatedValue33, generatedPresent33 := input.DefenseClawSandboxSubstrateKitVersion.Get()
-	generatedValue34, generatedPresent34 := input.DefenseClawSandboxSubstrateBatchID.Get()
-	generatedValue35, generatedPresent35 := input.DefenseClawSandboxSubstrateParentUid.Get()
-	generatedValue36, generatedPresent36 := input.DefenseClawSandboxSubstrateRunMode.Get()
-	generatedValue37, generatedPresent37 := input.AteActorUid.Get()
-	privateInput := familyLogBuildInput{
-		envelope:   input.Envelope,
-		severity:   input.Severity,
-		logLevel:   input.LogLevel,
-		outcome:    Present(input.Outcome),
-		values:     familyFieldValues{{key: "defenseclaw.health.subsystem", value: input.DefenseClawHealthSubsystem, present: true}, {key: "defenseclaw.health.state", value: input.DefenseClawHealthState, present: true}, {key: "defenseclaw.health.error_summary", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.schema.error_code", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.guardrail.profile.name", value: generatedValue4, present: generatedPresent4}, {key: "defenseclaw.guardrail.profile.digest", value: generatedValue5, present: generatedPresent5}, {key: "defenseclaw.guardrail.profile.match", value: generatedValue6, present: generatedPresent6}, {key: "defenseclaw.guardrail.profile.matched_group", value: generatedValue7, present: generatedPresent7}, {key: "defenseclaw.guardrail.profile.selection", value: generatedValue8, present: generatedPresent8}, {key: "defenseclaw.sandbox.id", value: generatedValue9, present: generatedPresent9}, {key: "defenseclaw.sandbox.name", value: generatedValue10, present: generatedPresent10}, {key: "defenseclaw.sandbox.runtime", value: generatedValue11, present: generatedPresent11}, {key: "defenseclaw.sandbox.driver", value: generatedValue12, present: generatedPresent12}, {key: "defenseclaw.sandbox.driver_reason", value: generatedValue13, present: generatedPresent13}, {key: "defenseclaw.sandbox.image.digest", value: generatedValue14, present: generatedPresent14}, {key: "defenseclaw.sandbox.policy.version", value: generatedValue15, present: generatedPresent15}, {key: "defenseclaw.sandbox.profile", value: generatedValue16, present: generatedPresent16}, {key: "defenseclaw.sandbox.pack", value: generatedValue17, present: generatedPresent17}, {key: "defenseclaw.sandbox.phase", value: generatedValue18, present: generatedPresent18}, {key: "defenseclaw.sandbox.workdir.mode", value: generatedValue19, present: generatedPresent19}, {key: "defenseclaw.sandbox.binding.id", value: generatedValue20, present: generatedPresent20}, {key: "defenseclaw.sandbox.registration.id", value: generatedValue21, present: generatedPresent21}, {key: "defenseclaw.sandbox.policy.digest", value: generatedValue22, present: generatedPresent22}, {key: "defenseclaw.sandbox.policy.generation", value: generatedValue23, present: generatedPresent23}, {key: "defenseclaw.sandbox.policy.provisional", value: generatedValue24, present: generatedPresent24}, {key: "defenseclaw.openshell.version", value: generatedValue25, present: generatedPresent25}, {key: "defenseclaw.openshell.install_mode", value: generatedValue26, present: generatedPresent26}, {key: "defenseclaw.subject.key", value: generatedValue27, present: generatedPresent27}, {key: "defenseclaw.sandbox.substrate.atespace", value: generatedValue28, present: generatedPresent28}, {key: "defenseclaw.sandbox.substrate.actor", value: generatedValue29, present: generatedPresent29}, {key: "defenseclaw.sandbox.substrate.actor_uid", value: generatedValue30, present: generatedPresent30}, {key: "defenseclaw.sandbox.substrate.template", value: generatedValue31, present: generatedPresent31}, {key: "defenseclaw.sandbox.substrate.worker_pool", value: generatedValue32, present: generatedPresent32}, {key: "defenseclaw.sandbox.substrate.kit_version", value: generatedValue33, present: generatedPresent33}, {key: "defenseclaw.sandbox.substrate.batch_id", value: generatedValue34, present: generatedPresent34}, {key: "defenseclaw.sandbox.substrate.parent_uid", value: generatedValue35, present: generatedPresent35}, {key: "defenseclaw.sandbox.substrate.run_mode", value: generatedValue36, present: generatedPresent36}, {key: "ate.actor.uid", value: generatedValue37, present: generatedPresent37}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogSubsystemLifecycleDescriptor{}, resolveGeneratedLogMandatory(input.MandatoryDurableHealthTransition), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 91, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogSubsystemReady(input LogSubsystemReadyInput) (Record, error) {
-	generatedValue2, generatedPresent2 := input.DefenseClawHealthErrorSummary.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawSchemaErrorCode.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawGuardrailProfileName.Get()
-	generatedValue5, generatedPresent5 := input.DefenseClawGuardrailProfileDigest.Get()
-	generatedValue6, generatedPresent6 := input.DefenseClawGuardrailProfileMatch.Get()
-	generatedValue7, generatedPresent7 := input.DefenseClawGuardrailProfileMatchedGroup.Get()
-	generatedValue8, generatedPresent8 := input.DefenseClawGuardrailProfileSelection.Get()
-	generatedValue9, generatedPresent9 := input.DefenseClawSandboxID.Get()
-	generatedValue10, generatedPresent10 := input.DefenseClawSandboxName.Get()
-	generatedValue11, generatedPresent11 := input.DefenseClawSandboxRuntime.Get()
-	generatedValue12, generatedPresent12 := input.DefenseClawSandboxDriver.Get()
-	generatedValue13, generatedPresent13 := input.DefenseClawSandboxDriverReason.Get()
-	generatedValue14, generatedPresent14 := input.DefenseClawSandboxImageDigest.Get()
-	generatedValue15, generatedPresent15 := input.DefenseClawSandboxPolicyVersion.Get()
-	generatedValue16, generatedPresent16 := input.DefenseClawSandboxProfile.Get()
-	generatedValue17, generatedPresent17 := input.DefenseClawSandboxPack.Get()
-	generatedValue18, generatedPresent18 := input.DefenseClawSandboxPhase.Get()
-	generatedValue19, generatedPresent19 := input.DefenseClawSandboxWorkdirMode.Get()
-	generatedValue20, generatedPresent20 := input.DefenseClawSandboxBindingID.Get()
-	generatedValue21, generatedPresent21 := input.DefenseClawSandboxRegistrationID.Get()
-	generatedValue22, generatedPresent22 := input.DefenseClawSandboxPolicyDigest.Get()
-	generatedValue23, generatedPresent23 := input.DefenseClawSandboxPolicyGeneration.Get()
-	generatedValue24, generatedPresent24 := input.DefenseClawSandboxPolicyProvisional.Get()
-	generatedValue25, generatedPresent25 := input.DefenseClawOpenshellVersion.Get()
-	generatedValue26, generatedPresent26 := input.DefenseClawOpenshellInstallMode.Get()
-	generatedValue27, generatedPresent27 := input.DefenseClawSubjectKey.Get()
-	generatedValue28, generatedPresent28 := input.DefenseClawSandboxSubstrateAtespace.Get()
-	generatedValue29, generatedPresent29 := input.DefenseClawSandboxSubstrateActor.Get()
-	generatedValue30, generatedPresent30 := input.DefenseClawSandboxSubstrateActorUid.Get()
-	generatedValue31, generatedPresent31 := input.DefenseClawSandboxSubstrateTemplate.Get()
-	generatedValue32, generatedPresent32 := input.DefenseClawSandboxSubstrateWorkerPool.Get()
-	generatedValue33, generatedPresent33 := input.DefenseClawSandboxSubstrateKitVersion.Get()
-	generatedValue34, generatedPresent34 := input.DefenseClawSandboxSubstrateBatchID.Get()
-	generatedValue35, generatedPresent35 := input.DefenseClawSandboxSubstrateParentUid.Get()
-	generatedValue36, generatedPresent36 := input.DefenseClawSandboxSubstrateRunMode.Get()
-	generatedValue37, generatedPresent37 := input.AteActorUid.Get()
-	privateInput := familyLogBuildInput{
-		envelope:   input.Envelope,
-		severity:   input.Severity,
-		logLevel:   input.LogLevel,
-		outcome:    Present(input.Outcome),
-		values:     familyFieldValues{{key: "defenseclaw.health.subsystem", value: input.DefenseClawHealthSubsystem, present: true}, {key: "defenseclaw.health.state", value: input.DefenseClawHealthState, present: true}, {key: "defenseclaw.health.error_summary", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.schema.error_code", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.guardrail.profile.name", value: generatedValue4, present: generatedPresent4}, {key: "defenseclaw.guardrail.profile.digest", value: generatedValue5, present: generatedPresent5}, {key: "defenseclaw.guardrail.profile.match", value: generatedValue6, present: generatedPresent6}, {key: "defenseclaw.guardrail.profile.matched_group", value: generatedValue7, present: generatedPresent7}, {key: "defenseclaw.guardrail.profile.selection", value: generatedValue8, present: generatedPresent8}, {key: "defenseclaw.sandbox.id", value: generatedValue9, present: generatedPresent9}, {key: "defenseclaw.sandbox.name", value: generatedValue10, present: generatedPresent10}, {key: "defenseclaw.sandbox.runtime", value: generatedValue11, present: generatedPresent11}, {key: "defenseclaw.sandbox.driver", value: generatedValue12, present: generatedPresent12}, {key: "defenseclaw.sandbox.driver_reason", value: generatedValue13, present: generatedPresent13}, {key: "defenseclaw.sandbox.image.digest", value: generatedValue14, present: generatedPresent14}, {key: "defenseclaw.sandbox.policy.version", value: generatedValue15, present: generatedPresent15}, {key: "defenseclaw.sandbox.profile", value: generatedValue16, present: generatedPresent16}, {key: "defenseclaw.sandbox.pack", value: generatedValue17, present: generatedPresent17}, {key: "defenseclaw.sandbox.phase", value: generatedValue18, present: generatedPresent18}, {key: "defenseclaw.sandbox.workdir.mode", value: generatedValue19, present: generatedPresent19}, {key: "defenseclaw.sandbox.binding.id", value: generatedValue20, present: generatedPresent20}, {key: "defenseclaw.sandbox.registration.id", value: generatedValue21, present: generatedPresent21}, {key: "defenseclaw.sandbox.policy.digest", value: generatedValue22, present: generatedPresent22}, {key: "defenseclaw.sandbox.policy.generation", value: generatedValue23, present: generatedPresent23}, {key: "defenseclaw.sandbox.policy.provisional", value: generatedValue24, present: generatedPresent24}, {key: "defenseclaw.openshell.version", value: generatedValue25, present: generatedPresent25}, {key: "defenseclaw.openshell.install_mode", value: generatedValue26, present: generatedPresent26}, {key: "defenseclaw.subject.key", value: generatedValue27, present: generatedPresent27}, {key: "defenseclaw.sandbox.substrate.atespace", value: generatedValue28, present: generatedPresent28}, {key: "defenseclaw.sandbox.substrate.actor", value: generatedValue29, present: generatedPresent29}, {key: "defenseclaw.sandbox.substrate.actor_uid", value: generatedValue30, present: generatedPresent30}, {key: "defenseclaw.sandbox.substrate.template", value: generatedValue31, present: generatedPresent31}, {key: "defenseclaw.sandbox.substrate.worker_pool", value: generatedValue32, present: generatedPresent32}, {key: "defenseclaw.sandbox.substrate.kit_version", value: generatedValue33, present: generatedPresent33}, {key: "defenseclaw.sandbox.substrate.batch_id", value: generatedValue34, present: generatedPresent34}, {key: "defenseclaw.sandbox.substrate.parent_uid", value: generatedValue35, present: generatedPresent35}, {key: "defenseclaw.sandbox.substrate.run_mode", value: generatedValue36, present: generatedPresent36}, {key: "ate.actor.uid", value: generatedValue37, present: generatedPresent37}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogSubsystemReadyDescriptor{}, resolveGeneratedLogMandatory(input.MandatoryDurableHealthTransition), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 92, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogSubsystemRestored(input LogSubsystemRestoredInput) (Record, error) {
-	generatedValue2, generatedPresent2 := input.DefenseClawHealthErrorSummary.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawSchemaErrorCode.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawGuardrailProfileName.Get()
-	generatedValue5, generatedPresent5 := input.DefenseClawGuardrailProfileDigest.Get()
-	generatedValue6, generatedPresent6 := input.DefenseClawGuardrailProfileMatch.Get()
-	generatedValue7, generatedPresent7 := input.DefenseClawGuardrailProfileMatchedGroup.Get()
-	generatedValue8, generatedPresent8 := input.DefenseClawGuardrailProfileSelection.Get()
-	generatedValue9, generatedPresent9 := input.DefenseClawSandboxID.Get()
-	generatedValue10, generatedPresent10 := input.DefenseClawSandboxName.Get()
-	generatedValue11, generatedPresent11 := input.DefenseClawSandboxRuntime.Get()
-	generatedValue12, generatedPresent12 := input.DefenseClawSandboxDriver.Get()
-	generatedValue13, generatedPresent13 := input.DefenseClawSandboxDriverReason.Get()
-	generatedValue14, generatedPresent14 := input.DefenseClawSandboxImageDigest.Get()
-	generatedValue15, generatedPresent15 := input.DefenseClawSandboxPolicyVersion.Get()
-	generatedValue16, generatedPresent16 := input.DefenseClawSandboxProfile.Get()
-	generatedValue17, generatedPresent17 := input.DefenseClawSandboxPack.Get()
-	generatedValue18, generatedPresent18 := input.DefenseClawSandboxPhase.Get()
-	generatedValue19, generatedPresent19 := input.DefenseClawSandboxWorkdirMode.Get()
-	generatedValue20, generatedPresent20 := input.DefenseClawSandboxBindingID.Get()
-	generatedValue21, generatedPresent21 := input.DefenseClawSandboxRegistrationID.Get()
-	generatedValue22, generatedPresent22 := input.DefenseClawSandboxPolicyDigest.Get()
-	generatedValue23, generatedPresent23 := input.DefenseClawSandboxPolicyGeneration.Get()
-	generatedValue24, generatedPresent24 := input.DefenseClawSandboxPolicyProvisional.Get()
-	generatedValue25, generatedPresent25 := input.DefenseClawOpenshellVersion.Get()
-	generatedValue26, generatedPresent26 := input.DefenseClawOpenshellInstallMode.Get()
-	generatedValue27, generatedPresent27 := input.DefenseClawSubjectKey.Get()
-	generatedValue28, generatedPresent28 := input.DefenseClawSandboxSubstrateAtespace.Get()
-	generatedValue29, generatedPresent29 := input.DefenseClawSandboxSubstrateActor.Get()
-	generatedValue30, generatedPresent30 := input.DefenseClawSandboxSubstrateActorUid.Get()
-	generatedValue31, generatedPresent31 := input.DefenseClawSandboxSubstrateTemplate.Get()
-	generatedValue32, generatedPresent32 := input.DefenseClawSandboxSubstrateWorkerPool.Get()
-	generatedValue33, generatedPresent33 := input.DefenseClawSandboxSubstrateKitVersion.Get()
-	generatedValue34, generatedPresent34 := input.DefenseClawSandboxSubstrateBatchID.Get()
-	generatedValue35, generatedPresent35 := input.DefenseClawSandboxSubstrateParentUid.Get()
-	generatedValue36, generatedPresent36 := input.DefenseClawSandboxSubstrateRunMode.Get()
-	generatedValue37, generatedPresent37 := input.AteActorUid.Get()
-	privateInput := familyLogBuildInput{
-		envelope:   input.Envelope,
-		severity:   input.Severity,
-		logLevel:   input.LogLevel,
-		outcome:    Present(input.Outcome),
-		values:     familyFieldValues{{key: "defenseclaw.health.subsystem", value: input.DefenseClawHealthSubsystem, present: true}, {key: "defenseclaw.health.state", value: input.DefenseClawHealthState, present: true}, {key: "defenseclaw.health.error_summary", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.schema.error_code", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.guardrail.profile.name", value: generatedValue4, present: generatedPresent4}, {key: "defenseclaw.guardrail.profile.digest", value: generatedValue5, present: generatedPresent5}, {key: "defenseclaw.guardrail.profile.match", value: generatedValue6, present: generatedPresent6}, {key: "defenseclaw.guardrail.profile.matched_group", value: generatedValue7, present: generatedPresent7}, {key: "defenseclaw.guardrail.profile.selection", value: generatedValue8, present: generatedPresent8}, {key: "defenseclaw.sandbox.id", value: generatedValue9, present: generatedPresent9}, {key: "defenseclaw.sandbox.name", value: generatedValue10, present: generatedPresent10}, {key: "defenseclaw.sandbox.runtime", value: generatedValue11, present: generatedPresent11}, {key: "defenseclaw.sandbox.driver", value: generatedValue12, present: generatedPresent12}, {key: "defenseclaw.sandbox.driver_reason", value: generatedValue13, present: generatedPresent13}, {key: "defenseclaw.sandbox.image.digest", value: generatedValue14, present: generatedPresent14}, {key: "defenseclaw.sandbox.policy.version", value: generatedValue15, present: generatedPresent15}, {key: "defenseclaw.sandbox.profile", value: generatedValue16, present: generatedPresent16}, {key: "defenseclaw.sandbox.pack", value: generatedValue17, present: generatedPresent17}, {key: "defenseclaw.sandbox.phase", value: generatedValue18, present: generatedPresent18}, {key: "defenseclaw.sandbox.workdir.mode", value: generatedValue19, present: generatedPresent19}, {key: "defenseclaw.sandbox.binding.id", value: generatedValue20, present: generatedPresent20}, {key: "defenseclaw.sandbox.registration.id", value: generatedValue21, present: generatedPresent21}, {key: "defenseclaw.sandbox.policy.digest", value: generatedValue22, present: generatedPresent22}, {key: "defenseclaw.sandbox.policy.generation", value: generatedValue23, present: generatedPresent23}, {key: "defenseclaw.sandbox.policy.provisional", value: generatedValue24, present: generatedPresent24}, {key: "defenseclaw.openshell.version", value: generatedValue25, present: generatedPresent25}, {key: "defenseclaw.openshell.install_mode", value: generatedValue26, present: generatedPresent26}, {key: "defenseclaw.subject.key", value: generatedValue27, present: generatedPresent27}, {key: "defenseclaw.sandbox.substrate.atespace", value: generatedValue28, present: generatedPresent28}, {key: "defenseclaw.sandbox.substrate.actor", value: generatedValue29, present: generatedPresent29}, {key: "defenseclaw.sandbox.substrate.actor_uid", value: generatedValue30, present: generatedPresent30}, {key: "defenseclaw.sandbox.substrate.template", value: generatedValue31, present: generatedPresent31}, {key: "defenseclaw.sandbox.substrate.worker_pool", value: generatedValue32, present: generatedPresent32}, {key: "defenseclaw.sandbox.substrate.kit_version", value: generatedValue33, present: generatedPresent33}, {key: "defenseclaw.sandbox.substrate.batch_id", value: generatedValue34, present: generatedPresent34}, {key: "defenseclaw.sandbox.substrate.parent_uid", value: generatedValue35, present: generatedPresent35}, {key: "defenseclaw.sandbox.substrate.run_mode", value: generatedValue36, present: generatedPresent36}, {key: "ate.actor.uid", value: generatedValue37, present: generatedPresent37}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogSubsystemRestoredDescriptor{}, resolveGeneratedLogMandatory(input.MandatoryDurableHealthTransition), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 93, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogTelemetryAuthenticationFailed(input LogTelemetryAuthenticationFailedInput) (Record, error) {
-	generatedValue3, generatedPresent3 := input.DefenseClawTelemetryRejectionReason.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawTelemetryPayloadFormat.Get()
-	generatedValue5, generatedPresent5 := input.DefenseClawTelemetryResourceCount.Get()
-	generatedValue6, generatedPresent6 := input.DefenseClawTelemetryWireBytes.Get()
-	generatedValue7, generatedPresent7 := input.DefenseClawTelemetryNormalizedBytes.Get()
-	generatedValue8, generatedPresent8 := input.DefenseClawTelemetryLatencyMs.Get()
-	generatedValue9, generatedPresent9 := input.DefenseClawTelemetryRejectionReasonClass.Get()
-	privateInput := familyLogBuildInput{
-		envelope:   input.Envelope,
-		severity:   input.Severity,
-		logLevel:   input.LogLevel,
-		outcome:    Present(input.Outcome),
-		values:     familyFieldValues{{key: "defenseclaw.telemetry.signal", value: input.DefenseClawTelemetrySignal, present: true}, {key: "defenseclaw.telemetry.record_count", value: input.DefenseClawTelemetryRecordCount, present: true}, {key: "defenseclaw.telemetry.byte_count", value: input.DefenseClawTelemetryByteCount, present: true}, {key: "defenseclaw.telemetry.rejection_reason", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.telemetry.payload_format", value: generatedValue4, present: generatedPresent4}, {key: "defenseclaw.telemetry.resource_count", value: generatedValue5, present: generatedPresent5}, {key: "defenseclaw.telemetry.wire_bytes", value: generatedValue6, present: generatedPresent6}, {key: "defenseclaw.telemetry.normalized_bytes", value: generatedValue7, present: generatedPresent7}, {key: "defenseclaw.telemetry.latency_ms", value: generatedValue8, present: generatedPresent8}, {key: "defenseclaw.telemetry.rejection_reason_class", value: generatedValue9, present: generatedPresent9}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogTelemetryAuthenticationFailedDescriptor{}, resolveGeneratedLogMandatory(input.MandatoryProtectedBoundaryAuthFailure), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 94, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogTelemetryAuthorizationDenied(input LogTelemetryAuthorizationDeniedInput) (Record, error) {
-	generatedValue3, generatedPresent3 := input.DefenseClawTelemetryRejectionReason.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawTelemetryPayloadFormat.Get()
-	generatedValue5, generatedPresent5 := input.DefenseClawTelemetryResourceCount.Get()
-	generatedValue6, generatedPresent6 := input.DefenseClawTelemetryWireBytes.Get()
-	generatedValue7, generatedPresent7 := input.DefenseClawTelemetryNormalizedBytes.Get()
-	generatedValue8, generatedPresent8 := input.DefenseClawTelemetryLatencyMs.Get()
-	generatedValue9, generatedPresent9 := input.DefenseClawTelemetryRejectionReasonClass.Get()
-	privateInput := familyLogBuildInput{
-		envelope:   input.Envelope,
-		severity:   input.Severity,
-		logLevel:   input.LogLevel,
-		outcome:    Present(input.Outcome),
-		values:     familyFieldValues{{key: "defenseclaw.telemetry.signal", value: input.DefenseClawTelemetrySignal, present: true}, {key: "defenseclaw.telemetry.record_count", value: input.DefenseClawTelemetryRecordCount, present: true}, {key: "defenseclaw.telemetry.byte_count", value: input.DefenseClawTelemetryByteCount, present: true}, {key: "defenseclaw.telemetry.rejection_reason", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.telemetry.payload_format", value: generatedValue4, present: generatedPresent4}, {key: "defenseclaw.telemetry.resource_count", value: generatedValue5, present: generatedPresent5}, {key: "defenseclaw.telemetry.wire_bytes", value: generatedValue6, present: generatedPresent6}, {key: "defenseclaw.telemetry.normalized_bytes", value: generatedValue7, present: generatedPresent7}, {key: "defenseclaw.telemetry.latency_ms", value: generatedValue8, present: generatedPresent8}, {key: "defenseclaw.telemetry.rejection_reason_class", value: generatedValue9, present: generatedPresent9}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogTelemetryAuthorizationDeniedDescriptor{}, resolveGeneratedLogMandatory(input.MandatoryProtectedBoundaryAuthFailure), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 95, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogTelemetryBatchAccepted(input LogTelemetryBatchAcceptedInput) (Record, error) {
-	generatedValue3, generatedPresent3 := input.DefenseClawTelemetryRejectionReason.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawTelemetryPayloadFormat.Get()
-	generatedValue5, generatedPresent5 := input.DefenseClawTelemetryResourceCount.Get()
-	generatedValue6, generatedPresent6 := input.DefenseClawTelemetryWireBytes.Get()
-	generatedValue7, generatedPresent7 := input.DefenseClawTelemetryNormalizedBytes.Get()
-	generatedValue8, generatedPresent8 := input.DefenseClawTelemetryLatencyMs.Get()
-	generatedValue9, generatedPresent9 := input.DefenseClawTelemetryRejectionReasonClass.Get()
-	privateInput := familyLogBuildInput{
-		envelope:   input.Envelope,
-		severity:   input.Severity,
-		logLevel:   input.LogLevel,
-		outcome:    Present(input.Outcome),
-		values:     familyFieldValues{{key: "defenseclaw.telemetry.signal", value: input.DefenseClawTelemetrySignal, present: true}, {key: "defenseclaw.telemetry.record_count", value: input.DefenseClawTelemetryRecordCount, present: true}, {key: "defenseclaw.telemetry.byte_count", value: input.DefenseClawTelemetryByteCount, present: true}, {key: "defenseclaw.telemetry.rejection_reason", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.telemetry.payload_format", value: generatedValue4, present: generatedPresent4}, {key: "defenseclaw.telemetry.resource_count", value: generatedValue5, present: generatedPresent5}, {key: "defenseclaw.telemetry.wire_bytes", value: generatedValue6, present: generatedPresent6}, {key: "defenseclaw.telemetry.normalized_bytes", value: generatedValue7, present: generatedPresent7}, {key: "defenseclaw.telemetry.latency_ms", value: generatedValue8, present: generatedPresent8}, {key: "defenseclaw.telemetry.rejection_reason_class", value: generatedValue9, present: generatedPresent9}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogTelemetryBatchAcceptedDescriptor{}, resolveGeneratedLogMandatory(false), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 96, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogTelemetryBatchNormalized(input LogTelemetryBatchNormalizedInput) (Record, error) {
-	generatedValue3, generatedPresent3 := input.DefenseClawTelemetryRejectionReason.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawTelemetryPayloadFormat.Get()
-	generatedValue5, generatedPresent5 := input.DefenseClawTelemetryResourceCount.Get()
-	generatedValue6, generatedPresent6 := input.DefenseClawTelemetryWireBytes.Get()
-	generatedValue7, generatedPresent7 := input.DefenseClawTelemetryNormalizedBytes.Get()
-	generatedValue8, generatedPresent8 := input.DefenseClawTelemetryLatencyMs.Get()
-	generatedValue9, generatedPresent9 := input.DefenseClawTelemetryRejectionReasonClass.Get()
-	privateInput := familyLogBuildInput{
-		envelope:   input.Envelope,
-		severity:   input.Severity,
-		logLevel:   input.LogLevel,
-		outcome:    Present(input.Outcome),
-		values:     familyFieldValues{{key: "defenseclaw.telemetry.signal", value: input.DefenseClawTelemetrySignal, present: true}, {key: "defenseclaw.telemetry.record_count", value: input.DefenseClawTelemetryRecordCount, present: true}, {key: "defenseclaw.telemetry.byte_count", value: input.DefenseClawTelemetryByteCount, present: true}, {key: "defenseclaw.telemetry.rejection_reason", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.telemetry.payload_format", value: generatedValue4, present: generatedPresent4}, {key: "defenseclaw.telemetry.resource_count", value: generatedValue5, present: generatedPresent5}, {key: "defenseclaw.telemetry.wire_bytes", value: generatedValue6, present: generatedPresent6}, {key: "defenseclaw.telemetry.normalized_bytes", value: generatedValue7, present: generatedPresent7}, {key: "defenseclaw.telemetry.latency_ms", value: generatedValue8, present: generatedPresent8}, {key: "defenseclaw.telemetry.rejection_reason_class", value: generatedValue9, present: generatedPresent9}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogTelemetryBatchNormalizedDescriptor{}, resolveGeneratedLogMandatory(false), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 97, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogTelemetryBatchRejected(input LogTelemetryBatchRejectedInput) (Record, error) {
-	generatedValue3, generatedPresent3 := input.DefenseClawTelemetryRejectionReason.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawTelemetryPayloadFormat.Get()
-	generatedValue5, generatedPresent5 := input.DefenseClawTelemetryResourceCount.Get()
-	generatedValue6, generatedPresent6 := input.DefenseClawTelemetryWireBytes.Get()
-	generatedValue7, generatedPresent7 := input.DefenseClawTelemetryNormalizedBytes.Get()
-	generatedValue8, generatedPresent8 := input.DefenseClawTelemetryLatencyMs.Get()
-	generatedValue9, generatedPresent9 := input.DefenseClawTelemetryRejectionReasonClass.Get()
-	privateInput := familyLogBuildInput{
-		envelope:   input.Envelope,
-		severity:   input.Severity,
-		logLevel:   input.LogLevel,
-		outcome:    Present(input.Outcome),
-		values:     familyFieldValues{{key: "defenseclaw.telemetry.signal", value: input.DefenseClawTelemetrySignal, present: true}, {key: "defenseclaw.telemetry.record_count", value: input.DefenseClawTelemetryRecordCount, present: true}, {key: "defenseclaw.telemetry.byte_count", value: input.DefenseClawTelemetryByteCount, present: true}, {key: "defenseclaw.telemetry.rejection_reason", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.telemetry.payload_format", value: generatedValue4, present: generatedPresent4}, {key: "defenseclaw.telemetry.resource_count", value: generatedValue5, present: generatedPresent5}, {key: "defenseclaw.telemetry.wire_bytes", value: generatedValue6, present: generatedPresent6}, {key: "defenseclaw.telemetry.normalized_bytes", value: generatedValue7, present: generatedPresent7}, {key: "defenseclaw.telemetry.latency_ms", value: generatedValue8, present: generatedPresent8}, {key: "defenseclaw.telemetry.rejection_reason_class", value: generatedValue9, present: generatedPresent9}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogTelemetryBatchRejectedDescriptor{}, resolveGeneratedLogMandatory(input.MandatorySchemaValidationFailure), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 98, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildLogTelemetryRecordsDropped(input LogTelemetryRecordsDroppedInput) (Record, error) {
-	generatedValue3, generatedPresent3 := input.DefenseClawTelemetryRejectionReason.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawTelemetryPayloadFormat.Get()
-	generatedValue5, generatedPresent5 := input.DefenseClawTelemetryResourceCount.Get()
-	generatedValue6, generatedPresent6 := input.DefenseClawTelemetryWireBytes.Get()
-	generatedValue7, generatedPresent7 := input.DefenseClawTelemetryNormalizedBytes.Get()
-	generatedValue8, generatedPresent8 := input.DefenseClawTelemetryLatencyMs.Get()
-	generatedValue9, generatedPresent9 := input.DefenseClawTelemetryRejectionReasonClass.Get()
-	privateInput := familyLogBuildInput{
-		envelope:   input.Envelope,
-		severity:   input.Severity,
-		logLevel:   input.LogLevel,
-		outcome:    Present(input.Outcome),
-		values:     familyFieldValues{{key: "defenseclaw.telemetry.signal", value: input.DefenseClawTelemetrySignal, present: true}, {key: "defenseclaw.telemetry.record_count", value: input.DefenseClawTelemetryRecordCount, present: true}, {key: "defenseclaw.telemetry.byte_count", value: input.DefenseClawTelemetryByteCount, present: true}, {key: "defenseclaw.telemetry.rejection_reason", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.telemetry.payload_format", value: generatedValue4, present: generatedPresent4}, {key: "defenseclaw.telemetry.resource_count", value: generatedValue5, present: generatedPresent5}, {key: "defenseclaw.telemetry.wire_bytes", value: generatedValue6, present: generatedPresent6}, {key: "defenseclaw.telemetry.normalized_bytes", value: generatedValue7, present: generatedPresent7}, {key: "defenseclaw.telemetry.latency_ms", value: generatedValue8, present: generatedPresent8}, {key: "defenseclaw.telemetry.rejection_reason_class", value: generatedValue9, present: generatedPresent9}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedResolvedLog(generatedLogTelemetryRecordsDroppedDescriptor{}, resolveGeneratedLogMandatory(false), privateInput)
+	return builder.buildGeneratedLogFromSpec(&generatedOperationsBindingPools, 99, input.Envelope, input.Severity, input.LogLevel, &input)
 }
 
 func (builder *FamilyBuilder) BuildMetricDefenseClawActivityDiffEntries(input MetricDefenseClawActivityDiffEntriesInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawMetricAction.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawMetricActor.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawMetricTargetType.Get()
-	privateInput := familyMetricBuildInput{
-		envelope:   input.Envelope,
-		value:      familyInt64MetricNumber(input.Value),
-		labels:     familyFieldValues{{key: "defenseclaw.metric.action", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.metric.actor", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.metric.target_type", value: generatedValue2, present: generatedPresent2}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedMetric(generatedMetricDefenseClawActivityDiffEntriesDescriptor{}, privateInput)
+	return builder.buildGeneratedMetricFromSpec(&generatedOperationsBindingPools, 0, input.Envelope, familyInt64MetricNumber(input.Value), &input)
 }
 
 func (builder *FamilyBuilder) BuildMetricDefenseClawActivityTotal(input MetricDefenseClawActivityTotalInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawMetricAction.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawMetricActor.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawMetricTargetType.Get()
-	privateInput := familyMetricBuildInput{
-		envelope:   input.Envelope,
-		value:      familyInt64MetricNumber(input.Value),
-		labels:     familyFieldValues{{key: "defenseclaw.metric.action", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.metric.actor", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.metric.target_type", value: generatedValue2, present: generatedPresent2}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedMetric(generatedMetricDefenseClawActivityTotalDescriptor{}, privateInput)
+	return builder.buildGeneratedMetricFromSpec(&generatedOperationsBindingPools, 1, input.Envelope, familyInt64MetricNumber(input.Value), &input)
 }
 
 func (builder *FamilyBuilder) BuildMetricDefenseClawAIComponentsInstalls(input MetricDefenseClawAIComponentsInstallsInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawMetricEcosystem.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawMetricName.Get()
-	privateInput := familyMetricBuildInput{
-		envelope:   input.Envelope,
-		value:      familyInt64MetricNumber(input.Value),
-		labels:     familyFieldValues{{key: "defenseclaw.metric.ecosystem", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.metric.name", value: generatedValue1, present: generatedPresent1}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedMetric(generatedMetricDefenseClawAIComponentsInstallsDescriptor{}, privateInput)
+	return builder.buildGeneratedMetricFromSpec(&generatedOperationsBindingPools, 2, input.Envelope, familyInt64MetricNumber(input.Value), &input)
 }
 
 func (builder *FamilyBuilder) BuildMetricDefenseClawAIComponentsObservations(input MetricDefenseClawAIComponentsObservationsInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawMetricEcosystem.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawMetricIdentityBand.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawMetricName.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawMetricPresenceBand.Get()
-	privateInput := familyMetricBuildInput{
-		envelope:   input.Envelope,
-		value:      familyInt64MetricNumber(input.Value),
-		labels:     familyFieldValues{{key: "defenseclaw.metric.ecosystem", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.metric.identity_band", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.metric.name", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.metric.presence_band", value: generatedValue3, present: generatedPresent3}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedMetric(generatedMetricDefenseClawAIComponentsObservationsDescriptor{}, privateInput)
+	return builder.buildGeneratedMetricFromSpec(&generatedOperationsBindingPools, 3, input.Envelope, familyInt64MetricNumber(input.Value), &input)
 }
 
 func (builder *FamilyBuilder) BuildMetricDefenseClawAIComponentsWorkspaces(input MetricDefenseClawAIComponentsWorkspacesInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawMetricEcosystem.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawMetricName.Get()
-	privateInput := familyMetricBuildInput{
-		envelope:   input.Envelope,
-		value:      familyInt64MetricNumber(input.Value),
-		labels:     familyFieldValues{{key: "defenseclaw.metric.ecosystem", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.metric.name", value: generatedValue1, present: generatedPresent1}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedMetric(generatedMetricDefenseClawAIComponentsWorkspacesDescriptor{}, privateInput)
+	return builder.buildGeneratedMetricFromSpec(&generatedOperationsBindingPools, 4, input.Envelope, familyInt64MetricNumber(input.Value), &input)
 }
 
 func (builder *FamilyBuilder) BuildMetricDefenseClawAIConfidenceIdentityScore(input MetricDefenseClawAIConfidenceIdentityScoreInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawMetricEcosystem.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawMetricFramework.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawMetricName.Get()
-	privateInput := familyMetricBuildInput{
-		envelope:   input.Envelope,
-		value:      familyDoubleMetricNumber(input.Value),
-		labels:     familyFieldValues{{key: "defenseclaw.metric.ecosystem", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.metric.framework", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.metric.name", value: generatedValue2, present: generatedPresent2}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedMetric(generatedMetricDefenseClawAIConfidenceIdentityScoreDescriptor{}, privateInput)
+	return builder.buildGeneratedMetricFromSpec(&generatedOperationsBindingPools, 5, input.Envelope, familyDoubleMetricNumber(input.Value), &input)
 }
 
 func (builder *FamilyBuilder) BuildMetricDefenseClawAIConfidencePresenceScore(input MetricDefenseClawAIConfidencePresenceScoreInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawMetricEcosystem.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawMetricFramework.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawMetricName.Get()
-	privateInput := familyMetricBuildInput{
-		envelope:   input.Envelope,
-		value:      familyDoubleMetricNumber(input.Value),
-		labels:     familyFieldValues{{key: "defenseclaw.metric.ecosystem", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.metric.framework", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.metric.name", value: generatedValue2, present: generatedPresent2}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedMetric(generatedMetricDefenseClawAIConfidencePresenceScoreDescriptor{}, privateInput)
+	return builder.buildGeneratedMetricFromSpec(&generatedOperationsBindingPools, 6, input.Envelope, familyDoubleMetricNumber(input.Value), &input)
 }
 
 func (builder *FamilyBuilder) BuildMetricDefenseClawAIDiscoveryActiveSignals(input MetricDefenseClawAIDiscoveryActiveSignalsInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawMetricPrivacyMode.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawMetricSource.Get()
-	privateInput := familyMetricBuildInput{
-		envelope:   input.Envelope,
-		value:      familyInt64MetricNumber(input.Value),
-		labels:     familyFieldValues{{key: "defenseclaw.metric.privacy_mode", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.metric.source", value: generatedValue1, present: generatedPresent1}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedMetric(generatedMetricDefenseClawAIDiscoveryActiveSignalsDescriptor{}, privateInput)
+	return builder.buildGeneratedMetricFromSpec(&generatedOperationsBindingPools, 7, input.Envelope, familyInt64MetricNumber(input.Value), &input)
 }
 
 func (builder *FamilyBuilder) BuildMetricDefenseClawAIDiscoveryDedupeSuppressed(input MetricDefenseClawAIDiscoveryDedupeSuppressedInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawMetricPrivacyMode.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawMetricResult.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawMetricSource.Get()
-	privateInput := familyMetricBuildInput{
-		envelope:   input.Envelope,
-		value:      familyInt64MetricNumber(input.Value),
-		labels:     familyFieldValues{{key: "defenseclaw.metric.privacy_mode", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.metric.result", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.metric.source", value: generatedValue2, present: generatedPresent2}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedMetric(generatedMetricDefenseClawAIDiscoveryDedupeSuppressedDescriptor{}, privateInput)
+	return builder.buildGeneratedMetricFromSpec(&generatedOperationsBindingPools, 8, input.Envelope, familyInt64MetricNumber(input.Value), &input)
 }
 
 func (builder *FamilyBuilder) BuildMetricDefenseClawAIDiscoveryDuration(input MetricDefenseClawAIDiscoveryDurationInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawMetricPrivacyMode.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawMetricResult.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawMetricSource.Get()
-	privateInput := familyMetricBuildInput{
-		envelope:   input.Envelope,
-		value:      familyDoubleMetricNumber(input.Value),
-		labels:     familyFieldValues{{key: "defenseclaw.metric.privacy_mode", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.metric.result", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.metric.source", value: generatedValue2, present: generatedPresent2}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedMetric(generatedMetricDefenseClawAIDiscoveryDurationDescriptor{}, privateInput)
+	return builder.buildGeneratedMetricFromSpec(&generatedOperationsBindingPools, 9, input.Envelope, familyDoubleMetricNumber(input.Value), &input)
 }
 
 func (builder *FamilyBuilder) BuildMetricDefenseClawAIDiscoveryErrors(input MetricDefenseClawAIDiscoveryErrorsInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawMetricDetector.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawMetricReason.Get()
-	privateInput := familyMetricBuildInput{
-		envelope:   input.Envelope,
-		value:      familyInt64MetricNumber(input.Value),
-		labels:     familyFieldValues{{key: "defenseclaw.metric.detector", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.metric.reason", value: generatedValue1, present: generatedPresent1}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedMetric(generatedMetricDefenseClawAIDiscoveryErrorsDescriptor{}, privateInput)
+	return builder.buildGeneratedMetricFromSpec(&generatedOperationsBindingPools, 10, input.Envelope, familyInt64MetricNumber(input.Value), &input)
 }
 
 func (builder *FamilyBuilder) BuildMetricDefenseClawAIDiscoveryFilesScanned(input MetricDefenseClawAIDiscoveryFilesScannedInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawMetricPrivacyMode.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawMetricResult.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawMetricSource.Get()
-	privateInput := familyMetricBuildInput{
-		envelope:   input.Envelope,
-		value:      familyInt64MetricNumber(input.Value),
-		labels:     familyFieldValues{{key: "defenseclaw.metric.privacy_mode", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.metric.result", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.metric.source", value: generatedValue2, present: generatedPresent2}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedMetric(generatedMetricDefenseClawAIDiscoveryFilesScannedDescriptor{}, privateInput)
+	return builder.buildGeneratedMetricFromSpec(&generatedOperationsBindingPools, 11, input.Envelope, familyInt64MetricNumber(input.Value), &input)
 }
 
 func (builder *FamilyBuilder) BuildMetricDefenseClawAIDiscoveryGoneSignals(input MetricDefenseClawAIDiscoveryGoneSignalsInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawMetricAIProduct.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawMetricAIVendor.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawMetricConfidence.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawMetricDetector.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawMetricPrivacyMode.Get()
-	generatedValue5, generatedPresent5 := input.DefenseClawMetricResult.Get()
-	generatedValue6, generatedPresent6 := input.DefenseClawMetricSignalCategory.Get()
-	generatedValue7, generatedPresent7 := input.DefenseClawMetricSource.Get()
-	generatedValue8, generatedPresent8 := input.DefenseClawAIDiscoverySignalState.Get()
-	privateInput := familyMetricBuildInput{
-		envelope:   input.Envelope,
-		value:      familyInt64MetricNumber(input.Value),
-		labels:     familyFieldValues{{key: "defenseclaw.metric.ai.product", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.metric.ai.vendor", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.metric.confidence", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.metric.detector", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.metric.privacy_mode", value: generatedValue4, present: generatedPresent4}, {key: "defenseclaw.metric.result", value: generatedValue5, present: generatedPresent5}, {key: "defenseclaw.metric.signal.category", value: generatedValue6, present: generatedPresent6}, {key: "defenseclaw.metric.source", value: generatedValue7, present: generatedPresent7}, {key: "defenseclaw.ai.discovery.signal.state", value: generatedValue8, present: generatedPresent8}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedMetric(generatedMetricDefenseClawAIDiscoveryGoneSignalsDescriptor{}, privateInput)
+	return builder.buildGeneratedMetricFromSpec(&generatedOperationsBindingPools, 12, input.Envelope, familyInt64MetricNumber(input.Value), &input)
 }
 
 func (builder *FamilyBuilder) BuildMetricDefenseClawAIDiscoveryNewSignals(input MetricDefenseClawAIDiscoveryNewSignalsInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawMetricAIProduct.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawMetricAIVendor.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawMetricConfidence.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawMetricDetector.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawMetricPrivacyMode.Get()
-	generatedValue5, generatedPresent5 := input.DefenseClawMetricResult.Get()
-	generatedValue6, generatedPresent6 := input.DefenseClawMetricSignalCategory.Get()
-	generatedValue7, generatedPresent7 := input.DefenseClawMetricSource.Get()
-	generatedValue8, generatedPresent8 := input.DefenseClawAIDiscoverySignalState.Get()
-	privateInput := familyMetricBuildInput{
-		envelope:   input.Envelope,
-		value:      familyInt64MetricNumber(input.Value),
-		labels:     familyFieldValues{{key: "defenseclaw.metric.ai.product", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.metric.ai.vendor", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.metric.confidence", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.metric.detector", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.metric.privacy_mode", value: generatedValue4, present: generatedPresent4}, {key: "defenseclaw.metric.result", value: generatedValue5, present: generatedPresent5}, {key: "defenseclaw.metric.signal.category", value: generatedValue6, present: generatedPresent6}, {key: "defenseclaw.metric.source", value: generatedValue7, present: generatedPresent7}, {key: "defenseclaw.ai.discovery.signal.state", value: generatedValue8, present: generatedPresent8}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedMetric(generatedMetricDefenseClawAIDiscoveryNewSignalsDescriptor{}, privateInput)
+	return builder.buildGeneratedMetricFromSpec(&generatedOperationsBindingPools, 13, input.Envelope, familyInt64MetricNumber(input.Value), &input)
 }
 
 func (builder *FamilyBuilder) BuildMetricDefenseClawAIDiscoveryRuns(input MetricDefenseClawAIDiscoveryRunsInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawMetricPrivacyMode.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawMetricResult.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawMetricSource.Get()
-	privateInput := familyMetricBuildInput{
-		envelope:   input.Envelope,
-		value:      familyInt64MetricNumber(input.Value),
-		labels:     familyFieldValues{{key: "defenseclaw.metric.privacy_mode", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.metric.result", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.metric.source", value: generatedValue2, present: generatedPresent2}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedMetric(generatedMetricDefenseClawAIDiscoveryRunsDescriptor{}, privateInput)
+	return builder.buildGeneratedMetricFromSpec(&generatedOperationsBindingPools, 14, input.Envelope, familyInt64MetricNumber(input.Value), &input)
 }
 
 func (builder *FamilyBuilder) BuildMetricDefenseClawAIDiscoverySignals(input MetricDefenseClawAIDiscoverySignalsInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawMetricAIProduct.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawMetricAIVendor.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawMetricConfidence.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawMetricDetector.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawMetricSignalCategory.Get()
-	generatedValue5, generatedPresent5 := input.DefenseClawAIDiscoverySignalState.Get()
-	privateInput := familyMetricBuildInput{
-		envelope:   input.Envelope,
-		value:      familyInt64MetricNumber(input.Value),
-		labels:     familyFieldValues{{key: "defenseclaw.metric.ai.product", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.metric.ai.vendor", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.metric.confidence", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.metric.detector", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.metric.signal.category", value: generatedValue4, present: generatedPresent4}, {key: "defenseclaw.ai.discovery.signal.state", value: generatedValue5, present: generatedPresent5}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedMetric(generatedMetricDefenseClawAIDiscoverySignalsDescriptor{}, privateInput)
+	return builder.buildGeneratedMetricFromSpec(&generatedOperationsBindingPools, 15, input.Envelope, familyInt64MetricNumber(input.Value), &input)
 }
 
 func (builder *FamilyBuilder) BuildMetricDefenseClawAuditDBErrors(input MetricDefenseClawAuditDBErrorsInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawMetricOperation.Get()
-	privateInput := familyMetricBuildInput{
-		envelope:   input.Envelope,
-		value:      familyInt64MetricNumber(input.Value),
-		labels:     familyFieldValues{{key: "defenseclaw.metric.operation", value: generatedValue0, present: generatedPresent0}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedMetric(generatedMetricDefenseClawAuditDBErrorsDescriptor{}, privateInput)
+	return builder.buildGeneratedMetricFromSpec(&generatedOperationsBindingPools, 16, input.Envelope, familyInt64MetricNumber(input.Value), &input)
 }
 
 func (builder *FamilyBuilder) BuildMetricDefenseClawAuditEventsTotal(input MetricDefenseClawAuditEventsTotalInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawMetricAction.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawConnectorSource.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawSecuritySeverity.Get()
-	privateInput := familyMetricBuildInput{
-		envelope:   input.Envelope,
-		value:      familyInt64MetricNumber(input.Value),
-		labels:     familyFieldValues{{key: "defenseclaw.metric.action", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.connector.source", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.security.severity", value: generatedValue2, present: generatedPresent2}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedMetric(generatedMetricDefenseClawAuditEventsTotalDescriptor{}, privateInput)
+	return builder.buildGeneratedMetricFromSpec(&generatedOperationsBindingPools, 17, input.Envelope, familyInt64MetricNumber(input.Value), &input)
 }
 
 func (builder *FamilyBuilder) BuildMetricDefenseClawAuditSinkBatchesDelivered(input MetricDefenseClawAuditSinkBatchesDeliveredInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawMetricKind.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawMetricRetryCount.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawMetricSink.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawMetricStatusCode.Get()
-	privateInput := familyMetricBuildInput{
-		envelope:   input.Envelope,
-		value:      familyInt64MetricNumber(input.Value),
-		labels:     familyFieldValues{{key: "defenseclaw.metric.kind", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.metric.retry_count", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.metric.sink", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.metric.status_code", value: generatedValue3, present: generatedPresent3}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedMetric(generatedMetricDefenseClawAuditSinkBatchesDeliveredDescriptor{}, privateInput)
+	return builder.buildGeneratedMetricFromSpec(&generatedOperationsBindingPools, 18, input.Envelope, familyInt64MetricNumber(input.Value), &input)
 }
 
 func (builder *FamilyBuilder) BuildMetricDefenseClawAuditSinkBatchesDropped(input MetricDefenseClawAuditSinkBatchesDroppedInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawMetricKind.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawMetricRetryCount.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawMetricSink.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawMetricStatusCode.Get()
-	privateInput := familyMetricBuildInput{
-		envelope:   input.Envelope,
-		value:      familyInt64MetricNumber(input.Value),
-		labels:     familyFieldValues{{key: "defenseclaw.metric.kind", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.metric.retry_count", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.metric.sink", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.metric.status_code", value: generatedValue3, present: generatedPresent3}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedMetric(generatedMetricDefenseClawAuditSinkBatchesDroppedDescriptor{}, privateInput)
+	return builder.buildGeneratedMetricFromSpec(&generatedOperationsBindingPools, 19, input.Envelope, familyInt64MetricNumber(input.Value), &input)
 }
 
 func (builder *FamilyBuilder) BuildMetricDefenseClawAuditSinkCircuitState(input MetricDefenseClawAuditSinkCircuitStateInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawMetricSinkKind.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawMetricSinkName.Get()
-	privateInput := familyMetricBuildInput{
-		envelope:   input.Envelope,
-		value:      familyInt64MetricNumber(input.Value),
-		labels:     familyFieldValues{{key: "defenseclaw.metric.sink.kind", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.metric.sink.name", value: generatedValue1, present: generatedPresent1}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedMetric(generatedMetricDefenseClawAuditSinkCircuitStateDescriptor{}, privateInput)
+	return builder.buildGeneratedMetricFromSpec(&generatedOperationsBindingPools, 20, input.Envelope, familyInt64MetricNumber(input.Value), &input)
 }
 
 func (builder *FamilyBuilder) BuildMetricDefenseClawAuditSinkDeliveryLatency(input MetricDefenseClawAuditSinkDeliveryLatencyInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawMetricKind.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawMetricRetryCount.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawMetricSink.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawMetricStatusCode.Get()
-	privateInput := familyMetricBuildInput{
-		envelope:   input.Envelope,
-		value:      familyDoubleMetricNumber(input.Value),
-		labels:     familyFieldValues{{key: "defenseclaw.metric.kind", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.metric.retry_count", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.metric.sink", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.metric.status_code", value: generatedValue3, present: generatedPresent3}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedMetric(generatedMetricDefenseClawAuditSinkDeliveryLatencyDescriptor{}, privateInput)
+	return builder.buildGeneratedMetricFromSpec(&generatedOperationsBindingPools, 21, input.Envelope, familyDoubleMetricNumber(input.Value), &input)
 }
 
 func (builder *FamilyBuilder) BuildMetricDefenseClawAuditSinkFailures(input MetricDefenseClawAuditSinkFailuresInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawMetricSinkKind.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawMetricSinkName.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawMetricSinkReason.Get()
-	privateInput := familyMetricBuildInput{
-		envelope:   input.Envelope,
-		value:      familyInt64MetricNumber(input.Value),
-		labels:     familyFieldValues{{key: "defenseclaw.metric.sink.kind", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.metric.sink.name", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.metric.sink.reason", value: generatedValue2, present: generatedPresent2}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedMetric(generatedMetricDefenseClawAuditSinkFailuresDescriptor{}, privateInput)
+	return builder.buildGeneratedMetricFromSpec(&generatedOperationsBindingPools, 22, input.Envelope, familyInt64MetricNumber(input.Value), &input)
 }
 
 func (builder *FamilyBuilder) BuildMetricDefenseClawAuditSinkQueueDepth(input MetricDefenseClawAuditSinkQueueDepthInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawMetricSinkKind.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawMetricSinkName.Get()
-	privateInput := familyMetricBuildInput{
-		envelope:   input.Envelope,
-		value:      familyInt64MetricNumber(input.Value),
-		labels:     familyFieldValues{{key: "defenseclaw.metric.sink.kind", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.metric.sink.name", value: generatedValue1, present: generatedPresent1}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedMetric(generatedMetricDefenseClawAuditSinkQueueDepthDescriptor{}, privateInput)
+	return builder.buildGeneratedMetricFromSpec(&generatedOperationsBindingPools, 23, input.Envelope, familyInt64MetricNumber(input.Value), &input)
 }
 
 func (builder *FamilyBuilder) BuildMetricDefenseClawConfigLoadErrors(input MetricDefenseClawConfigLoadErrorsInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawMetricErrorType.Get()
-	privateInput := familyMetricBuildInput{
-		envelope:   input.Envelope,
-		value:      familyInt64MetricNumber(input.Value),
-		labels:     familyFieldValues{{key: "defenseclaw.metric.error_type", value: generatedValue0, present: generatedPresent0}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedMetric(generatedMetricDefenseClawConfigLoadErrorsDescriptor{}, privateInput)
+	return builder.buildGeneratedMetricFromSpec(&generatedOperationsBindingPools, 24, input.Envelope, familyInt64MetricNumber(input.Value), &input)
 }
 
 func (builder *FamilyBuilder) BuildMetricDefenseClawGatewayErrors(input MetricDefenseClawGatewayErrorsInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawMetricErrorCode.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawMetricErrorSubsystem.Get()
-	privateInput := familyMetricBuildInput{
-		envelope:   input.Envelope,
-		value:      familyInt64MetricNumber(input.Value),
-		labels:     familyFieldValues{{key: "defenseclaw.metric.error.code", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.metric.error.subsystem", value: generatedValue1, present: generatedPresent1}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedMetric(generatedMetricDefenseClawGatewayErrorsDescriptor{}, privateInput)
+	return builder.buildGeneratedMetricFromSpec(&generatedOperationsBindingPools, 25, input.Envelope, familyInt64MetricNumber(input.Value), &input)
 }
 
 func (builder *FamilyBuilder) BuildMetricDefenseClawGatewayEventsEmitted(input MetricDefenseClawGatewayEventsEmittedInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawMetricEventType.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawSecuritySeverity.Get()
-	privateInput := familyMetricBuildInput{
-		envelope:   input.Envelope,
-		value:      familyInt64MetricNumber(input.Value),
-		labels:     familyFieldValues{{key: "defenseclaw.metric.event_type", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.security.severity", value: generatedValue1, present: generatedPresent1}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedMetric(generatedMetricDefenseClawGatewayEventsEmittedDescriptor{}, privateInput)
+	return builder.buildGeneratedMetricFromSpec(&generatedOperationsBindingPools, 26, input.Envelope, familyInt64MetricNumber(input.Value), &input)
 }
 
 func (builder *FamilyBuilder) BuildMetricDefenseClawHookDeadlineOutcomes(input MetricDefenseClawHookDeadlineOutcomesInput) (Record, error) {
-	privateInput := familyMetricBuildInput{
-		envelope:   input.Envelope,
-		value:      familyInt64MetricNumber(input.Value),
-		labels:     familyFieldValues{{key: "defenseclaw.metric.reason", value: input.DefenseClawMetricReason, present: true}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedMetric(generatedMetricDefenseClawHookDeadlineOutcomesDescriptor{}, privateInput)
+	return builder.buildGeneratedMetricFromSpec(&generatedOperationsBindingPools, 27, input.Envelope, familyInt64MetricNumber(input.Value), &input)
 }
 
 func (builder *FamilyBuilder) BuildMetricDefenseClawHTTPAuthFailures(input MetricDefenseClawHTTPAuthFailuresInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.HTTPRoute.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawMetricReason.Get()
-	privateInput := familyMetricBuildInput{
-		envelope:   input.Envelope,
-		value:      familyInt64MetricNumber(input.Value),
-		labels:     familyFieldValues{{key: "http.route", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.metric.reason", value: generatedValue1, present: generatedPresent1}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedMetric(generatedMetricDefenseClawHTTPAuthFailuresDescriptor{}, privateInput)
+	return builder.buildGeneratedMetricFromSpec(&generatedOperationsBindingPools, 28, input.Envelope, familyInt64MetricNumber(input.Value), &input)
 }
 
 func (builder *FamilyBuilder) BuildMetricDefenseClawHTTPRateLimitBreaches(input MetricDefenseClawHTTPRateLimitBreachesInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawMetricClientKind.Get()
-	generatedValue1, generatedPresent1 := input.HTTPRoute.Get()
-	privateInput := familyMetricBuildInput{
-		envelope:   input.Envelope,
-		value:      familyInt64MetricNumber(input.Value),
-		labels:     familyFieldValues{{key: "defenseclaw.metric.client.kind", value: generatedValue0, present: generatedPresent0}, {key: "http.route", value: generatedValue1, present: generatedPresent1}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedMetric(generatedMetricDefenseClawHTTPRateLimitBreachesDescriptor{}, privateInput)
+	return builder.buildGeneratedMetricFromSpec(&generatedOperationsBindingPools, 29, input.Envelope, familyInt64MetricNumber(input.Value), &input)
 }
 
 func (builder *FamilyBuilder) BuildMetricDefenseClawHTTPRequestCount(input MetricDefenseClawHTTPRequestCountInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.HTTPRequestMethod.Get()
-	generatedValue1, generatedPresent1 := input.HTTPRoute.Get()
-	generatedValue2, generatedPresent2 := input.HTTPResponseStatusCode.Get()
-	privateInput := familyMetricBuildInput{
-		envelope:   input.Envelope,
-		value:      familyInt64MetricNumber(input.Value),
-		labels:     familyFieldValues{{key: "http.request.method", value: generatedValue0, present: generatedPresent0}, {key: "http.route", value: generatedValue1, present: generatedPresent1}, {key: "http.response.status_code", value: generatedValue2, present: generatedPresent2}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedMetric(generatedMetricDefenseClawHTTPRequestCountDescriptor{}, privateInput)
+	return builder.buildGeneratedMetricFromSpec(&generatedOperationsBindingPools, 30, input.Envelope, familyInt64MetricNumber(input.Value), &input)
 }
 
 func (builder *FamilyBuilder) BuildMetricDefenseClawHTTPRequestDuration(input MetricDefenseClawHTTPRequestDurationInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.HTTPRequestMethod.Get()
-	generatedValue1, generatedPresent1 := input.HTTPRoute.Get()
-	generatedValue2, generatedPresent2 := input.HTTPResponseStatusCode.Get()
-	privateInput := familyMetricBuildInput{
-		envelope:   input.Envelope,
-		value:      familyDoubleMetricNumber(input.Value),
-		labels:     familyFieldValues{{key: "http.request.method", value: generatedValue0, present: generatedPresent0}, {key: "http.route", value: generatedValue1, present: generatedPresent1}, {key: "http.response.status_code", value: generatedValue2, present: generatedPresent2}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedMetric(generatedMetricDefenseClawHTTPRequestDurationDescriptor{}, privateInput)
+	return builder.buildGeneratedMetricFromSpec(&generatedOperationsBindingPools, 31, input.Envelope, familyDoubleMetricNumber(input.Value), &input)
 }
 
 func (builder *FamilyBuilder) BuildMetricDefenseClawInventoryIdePlugins(input MetricDefenseClawInventoryIdePluginsInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawIdeProduct.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawIdePluginAI.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawIdePluginEnabled.Get()
-	privateInput := familyMetricBuildInput{
-		envelope:   input.Envelope,
-		value:      familyInt64MetricNumber(input.Value),
-		labels:     familyFieldValues{{key: "defenseclaw.ide.product", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.ide.plugin.ai", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.ide.plugin.enabled", value: generatedValue2, present: generatedPresent2}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedMetric(generatedMetricDefenseClawInventoryIdePluginsDescriptor{}, privateInput)
+	return builder.buildGeneratedMetricFromSpec(&generatedOperationsBindingPools, 32, input.Envelope, familyInt64MetricNumber(input.Value), &input)
 }
 
 func (builder *FamilyBuilder) BuildMetricDefenseClawInventoryMcpToolEvents(input MetricDefenseClawInventoryMcpToolEventsInput) (Record, error) {
-	privateInput := familyMetricBuildInput{
-		envelope:   input.Envelope,
-		value:      familyInt64MetricNumber(input.Value),
-		labels:     familyFieldValues{{key: "defenseclaw.inventory.mcp.tool_stage", value: input.DefenseClawInventoryMcpToolStage, present: true}, {key: "defenseclaw.inventory.mcp.tool_outcome", value: input.DefenseClawInventoryMcpToolOutcome, present: true}, {key: "defenseclaw.inventory.mcp.tool_reason", value: input.DefenseClawInventoryMcpToolReason, present: true}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedMetric(generatedMetricDefenseClawInventoryMcpToolEventsDescriptor{}, privateInput)
+	return builder.buildGeneratedMetricFromSpec(&generatedOperationsBindingPools, 33, input.Envelope, familyInt64MetricNumber(input.Value), &input)
 }
 
 func (builder *FamilyBuilder) BuildMetricDefenseClawJudgePersistBatchSize(input MetricDefenseClawJudgePersistBatchSizeInput) (Record, error) {
-	privateInput := familyMetricBuildInput{
-		envelope:   input.Envelope,
-		value:      familyInt64MetricNumber(input.Value),
-		labels:     familyFieldValues{},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedMetric(generatedMetricDefenseClawJudgePersistBatchSizeDescriptor{}, privateInput)
+	return builder.buildGeneratedMetricFromSpec(&generatedOperationsBindingPools, 34, input.Envelope, familyInt64MetricNumber(input.Value), &input)
 }
 
 func (builder *FamilyBuilder) BuildMetricDefenseClawJudgePersistDrops(input MetricDefenseClawJudgePersistDropsInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawMetricReason.Get()
-	privateInput := familyMetricBuildInput{
-		envelope:   input.Envelope,
-		value:      familyInt64MetricNumber(input.Value),
-		labels:     familyFieldValues{{key: "defenseclaw.metric.reason", value: generatedValue0, present: generatedPresent0}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedMetric(generatedMetricDefenseClawJudgePersistDropsDescriptor{}, privateInput)
+	return builder.buildGeneratedMetricFromSpec(&generatedOperationsBindingPools, 35, input.Envelope, familyInt64MetricNumber(input.Value), &input)
 }
 
 func (builder *FamilyBuilder) BuildMetricDefenseClawJudgePersistQueueDepth(input MetricDefenseClawJudgePersistQueueDepthInput) (Record, error) {
-	privateInput := familyMetricBuildInput{
-		envelope:   input.Envelope,
-		value:      familyInt64MetricNumber(input.Value),
-		labels:     familyFieldValues{},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedMetric(generatedMetricDefenseClawJudgePersistQueueDepthDescriptor{}, privateInput)
+	return builder.buildGeneratedMetricFromSpec(&generatedOperationsBindingPools, 36, input.Envelope, familyInt64MetricNumber(input.Value), &input)
 }
 
 func (builder *FamilyBuilder) BuildMetricDefenseClawKernelEvents(input MetricDefenseClawKernelEventsInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawAIRuntimeKernelPolicyOwner.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawAIRuntimeKernelOutcome.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawMetricKernelControl.Get()
-	privateInput := familyMetricBuildInput{
-		envelope:   input.Envelope,
-		value:      familyInt64MetricNumber(input.Value),
-		labels:     familyFieldValues{{key: "defenseclaw.ai.runtime.kernel.policy_owner", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.ai.runtime.kernel.outcome", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.metric.kernel_control", value: generatedValue2, present: generatedPresent2}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedMetric(generatedMetricDefenseClawKernelEventsDescriptor{}, privateInput)
+	return builder.buildGeneratedMetricFromSpec(&generatedOperationsBindingPools, 37, input.Envelope, familyInt64MetricNumber(input.Value), &input)
 }
 
 func (builder *FamilyBuilder) BuildMetricDefenseClawKernelState(input MetricDefenseClawKernelStateInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawAIRuntimeKernelHelperMode.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawAIRuntimeKernelApproval.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawAIRuntimeKernelPaused.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawAIRuntimePlaneBackend.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawAIRuntimeTetragonInstalled.Get()
-	privateInput := familyMetricBuildInput{
-		envelope:   input.Envelope,
-		value:      familyInt64MetricNumber(input.Value),
-		labels:     familyFieldValues{{key: "defenseclaw.ai.runtime.kernel.helper_mode", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.ai.runtime.kernel.approval", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.ai.runtime.kernel.paused", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.ai.runtime.plane_backend", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.ai.runtime.tetragon.installed", value: generatedValue4, present: generatedPresent4}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedMetric(generatedMetricDefenseClawKernelStateDescriptor{}, privateInput)
+	return builder.buildGeneratedMetricFromSpec(&generatedOperationsBindingPools, 38, input.Envelope, familyInt64MetricNumber(input.Value), &input)
 }
 
 func (builder *FamilyBuilder) BuildMetricDefenseClawManagedAidFailOpenDecisions(input MetricDefenseClawManagedAidFailOpenDecisionsInput) (Record, error) {
-	privateInput := familyMetricBuildInput{
-		envelope:   input.Envelope,
-		value:      familyInt64MetricNumber(input.Value),
-		labels:     familyFieldValues{{key: "defenseclaw.metric.reason", value: input.DefenseClawMetricReason, present: true}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedMetric(generatedMetricDefenseClawManagedAidFailOpenDecisionsDescriptor{}, privateInput)
+	return builder.buildGeneratedMetricFromSpec(&generatedOperationsBindingPools, 39, input.Envelope, familyInt64MetricNumber(input.Value), &input)
 }
 
 func (builder *FamilyBuilder) BuildMetricDefenseClawOTelIngestBytes(input MetricDefenseClawOTelIngestBytesInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawConnectorSource.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawTelemetrySignal.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawMetricSource.Get()
-	privateInput := familyMetricBuildInput{
-		envelope:   input.Envelope,
-		value:      familyInt64MetricNumber(input.Value),
-		labels:     familyFieldValues{{key: "defenseclaw.connector.source", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.telemetry.signal", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.metric.source", value: generatedValue2, present: generatedPresent2}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedMetric(generatedMetricDefenseClawOTelIngestBytesDescriptor{}, privateInput)
+	return builder.buildGeneratedMetricFromSpec(&generatedOperationsBindingPools, 40, input.Envelope, familyInt64MetricNumber(input.Value), &input)
 }
 
 func (builder *FamilyBuilder) BuildMetricDefenseClawOTelIngestLastSeenTs(input MetricDefenseClawOTelIngestLastSeenTsInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawConnectorSource.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawTelemetrySignal.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawMetricSource.Get()
-	privateInput := familyMetricBuildInput{
-		envelope:   input.Envelope,
-		value:      familyDoubleMetricNumber(input.Value),
-		labels:     familyFieldValues{{key: "defenseclaw.connector.source", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.telemetry.signal", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.metric.source", value: generatedValue2, present: generatedPresent2}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedMetric(generatedMetricDefenseClawOTelIngestLastSeenTsDescriptor{}, privateInput)
+	return builder.buildGeneratedMetricFromSpec(&generatedOperationsBindingPools, 41, input.Envelope, familyDoubleMetricNumber(input.Value), &input)
 }
 
 func (builder *FamilyBuilder) BuildMetricDefenseClawOTelIngestMalformed(input MetricDefenseClawOTelIngestMalformedInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawConnectorSource.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawTelemetrySignal.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawMetricSource.Get()
-	privateInput := familyMetricBuildInput{
-		envelope:   input.Envelope,
-		value:      familyInt64MetricNumber(input.Value),
-		labels:     familyFieldValues{{key: "defenseclaw.connector.source", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.telemetry.signal", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.metric.source", value: generatedValue2, present: generatedPresent2}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedMetric(generatedMetricDefenseClawOTelIngestMalformedDescriptor{}, privateInput)
+	return builder.buildGeneratedMetricFromSpec(&generatedOperationsBindingPools, 42, input.Envelope, familyInt64MetricNumber(input.Value), &input)
 }
 
 func (builder *FamilyBuilder) BuildMetricDefenseClawOTelIngestRecords(input MetricDefenseClawOTelIngestRecordsInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawConnectorSource.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawTelemetrySignal.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawMetricSource.Get()
-	privateInput := familyMetricBuildInput{
-		envelope:   input.Envelope,
-		value:      familyInt64MetricNumber(input.Value),
-		labels:     familyFieldValues{{key: "defenseclaw.connector.source", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.telemetry.signal", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.metric.source", value: generatedValue2, present: generatedPresent2}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedMetric(generatedMetricDefenseClawOTelIngestRecordsDescriptor{}, privateInput)
+	return builder.buildGeneratedMetricFromSpec(&generatedOperationsBindingPools, 43, input.Envelope, familyInt64MetricNumber(input.Value), &input)
 }
 
 func (builder *FamilyBuilder) BuildMetricDefenseClawOTelIngestRequests(input MetricDefenseClawOTelIngestRequestsInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawConnectorSource.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawMetricResult.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawTelemetrySignal.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawMetricSource.Get()
-	privateInput := familyMetricBuildInput{
-		envelope:   input.Envelope,
-		value:      familyInt64MetricNumber(input.Value),
-		labels:     familyFieldValues{{key: "defenseclaw.connector.source", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.metric.result", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.telemetry.signal", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.metric.source", value: generatedValue3, present: generatedPresent3}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedMetric(generatedMetricDefenseClawOTelIngestRequestsDescriptor{}, privateInput)
+	return builder.buildGeneratedMetricFromSpec(&generatedOperationsBindingPools, 44, input.Envelope, familyInt64MetricNumber(input.Value), &input)
 }
 
 func (builder *FamilyBuilder) BuildMetricDefenseClawPanicsTotal(input MetricDefenseClawPanicsTotalInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawMetricSubsystem.Get()
-	privateInput := familyMetricBuildInput{
-		envelope:   input.Envelope,
-		value:      familyInt64MetricNumber(input.Value),
-		labels:     familyFieldValues{{key: "defenseclaw.metric.subsystem", value: generatedValue0, present: generatedPresent0}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedMetric(generatedMetricDefenseClawPanicsTotalDescriptor{}, privateInput)
+	return builder.buildGeneratedMetricFromSpec(&generatedOperationsBindingPools, 45, input.Envelope, familyInt64MetricNumber(input.Value), &input)
 }
 
 func (builder *FamilyBuilder) BuildMetricDefenseClawPolicyBundleApplies(input MetricDefenseClawPolicyBundleAppliesInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawMetricPolicyBundleResult.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawMetricPolicyBundleErrorCode.Get()
-	privateInput := familyMetricBuildInput{
-		envelope:   input.Envelope,
-		value:      familyInt64MetricNumber(input.Value),
-		labels:     familyFieldValues{{key: "defenseclaw.metric.policy.bundle.result", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.metric.policy.bundle.error_code", value: generatedValue1, present: generatedPresent1}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedMetric(generatedMetricDefenseClawPolicyBundleAppliesDescriptor{}, privateInput)
+	return builder.buildGeneratedMetricFromSpec(&generatedOperationsBindingPools, 46, input.Envelope, familyInt64MetricNumber(input.Value), &input)
 }
 
 func (builder *FamilyBuilder) BuildMetricDefenseClawPolicyBundleVersion(input MetricDefenseClawPolicyBundleVersionInput) (Record, error) {
-	privateInput := familyMetricBuildInput{
-		envelope:   input.Envelope,
-		value:      familyInt64MetricNumber(input.Value),
-		labels:     familyFieldValues{},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedMetric(generatedMetricDefenseClawPolicyBundleVersionDescriptor{}, privateInput)
+	return builder.buildGeneratedMetricFromSpec(&generatedOperationsBindingPools, 47, input.Envelope, familyInt64MetricNumber(input.Value), &input)
 }
 
 func (builder *FamilyBuilder) BuildMetricDefenseClawPolicyReloads(input MetricDefenseClawPolicyReloadsInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawMetricPolicyStatus.Get()
-	privateInput := familyMetricBuildInput{
-		envelope:   input.Envelope,
-		value:      familyInt64MetricNumber(input.Value),
-		labels:     familyFieldValues{{key: "defenseclaw.metric.policy.status", value: generatedValue0, present: generatedPresent0}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedMetric(generatedMetricDefenseClawPolicyReloadsDescriptor{}, privateInput)
+	return builder.buildGeneratedMetricFromSpec(&generatedOperationsBindingPools, 48, input.Envelope, familyInt64MetricNumber(input.Value), &input)
 }
 
 func (builder *FamilyBuilder) BuildMetricDefenseClawProcessUptimeSeconds(input MetricDefenseClawProcessUptimeSecondsInput) (Record, error) {
-	privateInput := familyMetricBuildInput{
-		envelope:   input.Envelope,
-		value:      familyDoubleMetricNumber(input.Value),
-		labels:     familyFieldValues{},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedMetric(generatedMetricDefenseClawProcessUptimeSecondsDescriptor{}, privateInput)
+	return builder.buildGeneratedMetricFromSpec(&generatedOperationsBindingPools, 49, input.Envelope, familyDoubleMetricNumber(input.Value), &input)
 }
 
 func (builder *FamilyBuilder) BuildMetricDefenseClawProvenanceBumps(input MetricDefenseClawProvenanceBumpsInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawMetricReason.Get()
-	privateInput := familyMetricBuildInput{
-		envelope:   input.Envelope,
-		value:      familyInt64MetricNumber(input.Value),
-		labels:     familyFieldValues{{key: "defenseclaw.metric.reason", value: generatedValue0, present: generatedPresent0}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedMetric(generatedMetricDefenseClawProvenanceBumpsDescriptor{}, privateInput)
+	return builder.buildGeneratedMetricFromSpec(&generatedOperationsBindingPools, 50, input.Envelope, familyInt64MetricNumber(input.Value), &input)
 }
 
 func (builder *FamilyBuilder) BuildMetricDefenseClawQueueDepth(input MetricDefenseClawQueueDepthInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawMetricCapacity.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawMetricQueue.Get()
-	privateInput := familyMetricBuildInput{
-		envelope:   input.Envelope,
-		value:      familyInt64MetricNumber(input.Value),
-		labels:     familyFieldValues{{key: "defenseclaw.metric.capacity", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.metric.queue", value: generatedValue1, present: generatedPresent1}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedMetric(generatedMetricDefenseClawQueueDepthDescriptor{}, privateInput)
+	return builder.buildGeneratedMetricFromSpec(&generatedOperationsBindingPools, 51, input.Envelope, familyInt64MetricNumber(input.Value), &input)
 }
 
 func (builder *FamilyBuilder) BuildMetricDefenseClawQueueDrops(input MetricDefenseClawQueueDropsInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawMetricQueue.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawMetricReason.Get()
-	privateInput := familyMetricBuildInput{
-		envelope:   input.Envelope,
-		value:      familyInt64MetricNumber(input.Value),
-		labels:     familyFieldValues{{key: "defenseclaw.metric.queue", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.metric.reason", value: generatedValue1, present: generatedPresent1}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedMetric(generatedMetricDefenseClawQueueDropsDescriptor{}, privateInput)
+	return builder.buildGeneratedMetricFromSpec(&generatedOperationsBindingPools, 52, input.Envelope, familyInt64MetricNumber(input.Value), &input)
 }
 
 func (builder *FamilyBuilder) BuildMetricDefenseClawQueueOldestAge(input MetricDefenseClawQueueOldestAgeInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawMetricQueue.Get()
-	privateInput := familyMetricBuildInput{
-		envelope:   input.Envelope,
-		value:      familyInt64MetricNumber(input.Value),
-		labels:     familyFieldValues{{key: "defenseclaw.metric.queue", value: generatedValue0, present: generatedPresent0}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedMetric(generatedMetricDefenseClawQueueOldestAgeDescriptor{}, privateInput)
+	return builder.buildGeneratedMetricFromSpec(&generatedOperationsBindingPools, 53, input.Envelope, familyInt64MetricNumber(input.Value), &input)
 }
 
 func (builder *FamilyBuilder) BuildMetricDefenseClawRedactionApplied(input MetricDefenseClawRedactionAppliedInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawMetricDetector.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawMetricField.Get()
-	privateInput := familyMetricBuildInput{
-		envelope:   input.Envelope,
-		value:      familyInt64MetricNumber(input.Value),
-		labels:     familyFieldValues{{key: "defenseclaw.metric.detector", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.metric.field", value: generatedValue1, present: generatedPresent1}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedMetric(generatedMetricDefenseClawRedactionAppliedDescriptor{}, privateInput)
+	return builder.buildGeneratedMetricFromSpec(&generatedOperationsBindingPools, 54, input.Envelope, familyInt64MetricNumber(input.Value), &input)
 }
 
 func (builder *FamilyBuilder) BuildMetricDefenseClawRuntimeFdInUse(input MetricDefenseClawRuntimeFdInUseInput) (Record, error) {
-	privateInput := familyMetricBuildInput{
-		envelope:   input.Envelope,
-		value:      familyInt64MetricNumber(input.Value),
-		labels:     familyFieldValues{},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedMetric(generatedMetricDefenseClawRuntimeFdInUseDescriptor{}, privateInput)
+	return builder.buildGeneratedMetricFromSpec(&generatedOperationsBindingPools, 55, input.Envelope, familyInt64MetricNumber(input.Value), &input)
 }
 
 func (builder *FamilyBuilder) BuildMetricDefenseClawRuntimeGcPause(input MetricDefenseClawRuntimeGcPauseInput) (Record, error) {
-	privateInput := familyMetricBuildInput{
-		envelope:   input.Envelope,
-		value:      familyInt64MetricNumber(input.Value),
-		labels:     familyFieldValues{},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedMetric(generatedMetricDefenseClawRuntimeGcPauseDescriptor{}, privateInput)
+	return builder.buildGeneratedMetricFromSpec(&generatedOperationsBindingPools, 56, input.Envelope, familyInt64MetricNumber(input.Value), &input)
 }
 
 func (builder *FamilyBuilder) BuildMetricDefenseClawRuntimeGoroutines(input MetricDefenseClawRuntimeGoroutinesInput) (Record, error) {
-	privateInput := familyMetricBuildInput{
-		envelope:   input.Envelope,
-		value:      familyInt64MetricNumber(input.Value),
-		labels:     familyFieldValues{},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedMetric(generatedMetricDefenseClawRuntimeGoroutinesDescriptor{}, privateInput)
+	return builder.buildGeneratedMetricFromSpec(&generatedOperationsBindingPools, 57, input.Envelope, familyInt64MetricNumber(input.Value), &input)
 }
 
 func (builder *FamilyBuilder) BuildMetricDefenseClawRuntimeHeapAlloc(input MetricDefenseClawRuntimeHeapAllocInput) (Record, error) {
-	privateInput := familyMetricBuildInput{
-		envelope:   input.Envelope,
-		value:      familyInt64MetricNumber(input.Value),
-		labels:     familyFieldValues{},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedMetric(generatedMetricDefenseClawRuntimeHeapAllocDescriptor{}, privateInput)
+	return builder.buildGeneratedMetricFromSpec(&generatedOperationsBindingPools, 58, input.Envelope, familyInt64MetricNumber(input.Value), &input)
 }
 
 func (builder *FamilyBuilder) BuildMetricDefenseClawRuntimeHeapObjects(input MetricDefenseClawRuntimeHeapObjectsInput) (Record, error) {
-	privateInput := familyMetricBuildInput{
-		envelope:   input.Envelope,
-		value:      familyInt64MetricNumber(input.Value),
-		labels:     familyFieldValues{},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedMetric(generatedMetricDefenseClawRuntimeHeapObjectsDescriptor{}, privateInput)
+	return builder.buildGeneratedMetricFromSpec(&generatedOperationsBindingPools, 59, input.Envelope, familyInt64MetricNumber(input.Value), &input)
 }
 
 func (builder *FamilyBuilder) BuildMetricDefenseClawSandboxActive(input MetricDefenseClawSandboxActiveInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawConnectorSource.Get()
-	privateInput := familyMetricBuildInput{
-		envelope:   input.Envelope,
-		value:      familyInt64MetricNumber(input.Value),
-		labels:     familyFieldValues{{key: "defenseclaw.connector.source", value: generatedValue0, present: generatedPresent0}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedMetric(generatedMetricDefenseClawSandboxActiveDescriptor{}, privateInput)
+	return builder.buildGeneratedMetricFromSpec(&generatedOperationsBindingPools, 60, input.Envelope, familyInt64MetricNumber(input.Value), &input)
 }
 
 func (builder *FamilyBuilder) BuildMetricDefenseClawSandboxManagedAsks(input MetricDefenseClawSandboxManagedAsksInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawApprovalResult.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawSandboxManagedReason.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawGuardrailProfileName.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawSandboxDriver.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawConnectorSource.Get()
-	privateInput := familyMetricBuildInput{
-		envelope:   input.Envelope,
-		value:      familyInt64MetricNumber(input.Value),
-		labels:     familyFieldValues{{key: "defenseclaw.approval.result", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.sandbox.managed.reason", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.guardrail.profile.name", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.sandbox.driver", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.connector.source", value: generatedValue4, present: generatedPresent4}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedMetric(generatedMetricDefenseClawSandboxManagedAsksDescriptor{}, privateInput)
+	return builder.buildGeneratedMetricFromSpec(&generatedOperationsBindingPools, 61, input.Envelope, familyInt64MetricNumber(input.Value), &input)
 }
 
 func (builder *FamilyBuilder) BuildMetricDefenseClawSandboxManagedDrift(input MetricDefenseClawSandboxManagedDriftInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawOpenshellSettingsField.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawGuardrailProfileName.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawSandboxDriver.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawConnectorSource.Get()
-	privateInput := familyMetricBuildInput{
-		envelope:   input.Envelope,
-		value:      familyInt64MetricNumber(input.Value),
-		labels:     familyFieldValues{{key: "defenseclaw.openshell.settings.field", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.guardrail.profile.name", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.sandbox.driver", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.connector.source", value: generatedValue3, present: generatedPresent3}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedMetric(generatedMetricDefenseClawSandboxManagedDriftDescriptor{}, privateInput)
+	return builder.buildGeneratedMetricFromSpec(&generatedOperationsBindingPools, 62, input.Envelope, familyInt64MetricNumber(input.Value), &input)
 }
 
 func (builder *FamilyBuilder) BuildMetricDefenseClawSandboxManagedForeignItems(input MetricDefenseClawSandboxManagedForeignItemsInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawMetricKind.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawSandboxManagedAction.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawGuardrailProfileName.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawSandboxDriver.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawConnectorSource.Get()
-	privateInput := familyMetricBuildInput{
-		envelope:   input.Envelope,
-		value:      familyInt64MetricNumber(input.Value),
-		labels:     familyFieldValues{{key: "defenseclaw.metric.kind", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.sandbox.managed.action", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.guardrail.profile.name", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.sandbox.driver", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.connector.source", value: generatedValue4, present: generatedPresent4}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedMetric(generatedMetricDefenseClawSandboxManagedForeignItemsDescriptor{}, privateInput)
+	return builder.buildGeneratedMetricFromSpec(&generatedOperationsBindingPools, 63, input.Envelope, familyInt64MetricNumber(input.Value), &input)
 }
 
 func (builder *FamilyBuilder) BuildMetricDefenseClawSandboxManagedProvisional(input MetricDefenseClawSandboxManagedProvisionalInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawMetricResult.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawGuardrailProfileName.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawSandboxDriver.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawConnectorSource.Get()
-	privateInput := familyMetricBuildInput{
-		envelope:   input.Envelope,
-		value:      familyInt64MetricNumber(input.Value),
-		labels:     familyFieldValues{{key: "defenseclaw.metric.result", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.guardrail.profile.name", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.sandbox.driver", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.connector.source", value: generatedValue3, present: generatedPresent3}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedMetric(generatedMetricDefenseClawSandboxManagedProvisionalDescriptor{}, privateInput)
+	return builder.buildGeneratedMetricFromSpec(&generatedOperationsBindingPools, 64, input.Envelope, familyInt64MetricNumber(input.Value), &input)
 }
 
 func (builder *FamilyBuilder) BuildMetricDefenseClawSandboxManagedRefusals(input MetricDefenseClawSandboxManagedRefusalsInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawSandboxManagedReason.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawGuardrailProfileName.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawSandboxDriver.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawConnectorSource.Get()
-	privateInput := familyMetricBuildInput{
-		envelope:   input.Envelope,
-		value:      familyInt64MetricNumber(input.Value),
-		labels:     familyFieldValues{{key: "defenseclaw.sandbox.managed.reason", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.guardrail.profile.name", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.sandbox.driver", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.connector.source", value: generatedValue3, present: generatedPresent3}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedMetric(generatedMetricDefenseClawSandboxManagedRefusalsDescriptor{}, privateInput)
+	return builder.buildGeneratedMetricFromSpec(&generatedOperationsBindingPools, 65, input.Envelope, familyInt64MetricNumber(input.Value), &input)
 }
 
 func (builder *FamilyBuilder) BuildMetricDefenseClawSandboxTransitions(input MetricDefenseClawSandboxTransitionsInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawConnectorSource.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawSandboxPhaseFrom.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawSandboxPhaseTo.Get()
-	privateInput := familyMetricBuildInput{
-		envelope:   input.Envelope,
-		value:      familyInt64MetricNumber(input.Value),
-		labels:     familyFieldValues{{key: "defenseclaw.connector.source", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.sandbox.phase.from", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.sandbox.phase.to", value: generatedValue2, present: generatedPresent2}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedMetric(generatedMetricDefenseClawSandboxTransitionsDescriptor{}, privateInput)
+	return builder.buildGeneratedMetricFromSpec(&generatedOperationsBindingPools, 66, input.Envelope, familyInt64MetricNumber(input.Value), &input)
 }
 
 func (builder *FamilyBuilder) BuildMetricDefenseClawSchemaViolations(input MetricDefenseClawSchemaViolationsInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawMetricCode.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawMetricEventType.Get()
-	privateInput := familyMetricBuildInput{
-		envelope:   input.Envelope,
-		value:      familyInt64MetricNumber(input.Value),
-		labels:     familyFieldValues{{key: "defenseclaw.metric.code", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.metric.event_type", value: generatedValue1, present: generatedPresent1}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedMetric(generatedMetricDefenseClawSchemaViolationsDescriptor{}, privateInput)
+	return builder.buildGeneratedMetricFromSpec(&generatedOperationsBindingPools, 67, input.Envelope, familyInt64MetricNumber(input.Value), &input)
 }
 
 func (builder *FamilyBuilder) BuildMetricDefenseClawSloBlockLatency(input MetricDefenseClawSloBlockLatencyInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawMetricTargetType.Get()
-	privateInput := familyMetricBuildInput{
-		envelope:   input.Envelope,
-		value:      familyDoubleMetricNumber(input.Value),
-		labels:     familyFieldValues{{key: "defenseclaw.metric.target_type", value: generatedValue0, present: generatedPresent0}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedMetric(generatedMetricDefenseClawSloBlockLatencyDescriptor{}, privateInput)
+	return builder.buildGeneratedMetricFromSpec(&generatedOperationsBindingPools, 68, input.Envelope, familyDoubleMetricNumber(input.Value), &input)
 }
 
 func (builder *FamilyBuilder) BuildMetricDefenseClawSloTuiRefresh(input MetricDefenseClawSloTuiRefreshInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawMetricPanel.Get()
-	privateInput := familyMetricBuildInput{
-		envelope:   input.Envelope,
-		value:      familyDoubleMetricNumber(input.Value),
-		labels:     familyFieldValues{{key: "defenseclaw.metric.panel", value: generatedValue0, present: generatedPresent0}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedMetric(generatedMetricDefenseClawSloTuiRefreshDescriptor{}, privateInput)
+	return builder.buildGeneratedMetricFromSpec(&generatedOperationsBindingPools, 69, input.Envelope, familyDoubleMetricNumber(input.Value), &input)
 }
 
 func (builder *FamilyBuilder) BuildMetricDefenseClawSqliteBusyRetries(input MetricDefenseClawSqliteBusyRetriesInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawMetricOperation.Get()
-	privateInput := familyMetricBuildInput{
-		envelope:   input.Envelope,
-		value:      familyInt64MetricNumber(input.Value),
-		labels:     familyFieldValues{{key: "defenseclaw.metric.operation", value: generatedValue0, present: generatedPresent0}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedMetric(generatedMetricDefenseClawSqliteBusyRetriesDescriptor{}, privateInput)
+	return builder.buildGeneratedMetricFromSpec(&generatedOperationsBindingPools, 70, input.Envelope, familyInt64MetricNumber(input.Value), &input)
 }
 
 func (builder *FamilyBuilder) BuildMetricDefenseClawSqliteCheckpointDuration(input MetricDefenseClawSqliteCheckpointDurationInput) (Record, error) {
-	privateInput := familyMetricBuildInput{
-		envelope:   input.Envelope,
-		value:      familyDoubleMetricNumber(input.Value),
-		labels:     familyFieldValues{},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedMetric(generatedMetricDefenseClawSqliteCheckpointDurationDescriptor{}, privateInput)
+	return builder.buildGeneratedMetricFromSpec(&generatedOperationsBindingPools, 71, input.Envelope, familyDoubleMetricNumber(input.Value), &input)
 }
 
 func (builder *FamilyBuilder) BuildMetricDefenseClawSqliteDBBytes(input MetricDefenseClawSqliteDBBytesInput) (Record, error) {
-	privateInput := familyMetricBuildInput{
-		envelope:   input.Envelope,
-		value:      familyInt64MetricNumber(input.Value),
-		labels:     familyFieldValues{},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedMetric(generatedMetricDefenseClawSqliteDBBytesDescriptor{}, privateInput)
+	return builder.buildGeneratedMetricFromSpec(&generatedOperationsBindingPools, 72, input.Envelope, familyInt64MetricNumber(input.Value), &input)
 }
 
 func (builder *FamilyBuilder) BuildMetricDefenseClawSqliteFreelistCount(input MetricDefenseClawSqliteFreelistCountInput) (Record, error) {
-	privateInput := familyMetricBuildInput{
-		envelope:   input.Envelope,
-		value:      familyInt64MetricNumber(input.Value),
-		labels:     familyFieldValues{},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedMetric(generatedMetricDefenseClawSqliteFreelistCountDescriptor{}, privateInput)
+	return builder.buildGeneratedMetricFromSpec(&generatedOperationsBindingPools, 73, input.Envelope, familyInt64MetricNumber(input.Value), &input)
 }
 
 func (builder *FamilyBuilder) BuildMetricDefenseClawSqlitePageCount(input MetricDefenseClawSqlitePageCountInput) (Record, error) {
-	privateInput := familyMetricBuildInput{
-		envelope:   input.Envelope,
-		value:      familyInt64MetricNumber(input.Value),
-		labels:     familyFieldValues{},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedMetric(generatedMetricDefenseClawSqlitePageCountDescriptor{}, privateInput)
+	return builder.buildGeneratedMetricFromSpec(&generatedOperationsBindingPools, 74, input.Envelope, familyInt64MetricNumber(input.Value), &input)
 }
 
 func (builder *FamilyBuilder) BuildMetricDefenseClawSqliteWalBytes(input MetricDefenseClawSqliteWalBytesInput) (Record, error) {
-	privateInput := familyMetricBuildInput{
-		envelope:   input.Envelope,
-		value:      familyInt64MetricNumber(input.Value),
-		labels:     familyFieldValues{},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedMetric(generatedMetricDefenseClawSqliteWalBytesDescriptor{}, privateInput)
+	return builder.buildGeneratedMetricFromSpec(&generatedOperationsBindingPools, 75, input.Envelope, familyInt64MetricNumber(input.Value), &input)
 }
 
 func (builder *FamilyBuilder) BuildMetricDefenseClawSubstrateFirstHookAfterResume(input MetricDefenseClawSubstrateFirstHookAfterResumeInput) (Record, error) {
-	privateInput := familyMetricBuildInput{
-		envelope:   input.Envelope,
-		value:      familyDoubleMetricNumber(input.Value),
-		labels:     familyFieldValues{},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedMetric(generatedMetricDefenseClawSubstrateFirstHookAfterResumeDescriptor{}, privateInput)
+	return builder.buildGeneratedMetricFromSpec(&generatedOperationsBindingPools, 76, input.Envelope, familyDoubleMetricNumber(input.Value), &input)
 }
 
 func (builder *FamilyBuilder) BuildMetricDefenseClawSubstrateHookRtt(input MetricDefenseClawSubstrateHookRttInput) (Record, error) {
-	privateInput := familyMetricBuildInput{
-		envelope:   input.Envelope,
-		value:      familyDoubleMetricNumber(input.Value),
-		labels:     familyFieldValues{},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedMetric(generatedMetricDefenseClawSubstrateHookRttDescriptor{}, privateInput)
+	return builder.buildGeneratedMetricFromSpec(&generatedOperationsBindingPools, 77, input.Envelope, familyDoubleMetricNumber(input.Value), &input)
 }
 
 func (builder *FamilyBuilder) BuildMetricDefenseClawSubstrateIdleSuspends(input MetricDefenseClawSubstrateIdleSuspendsInput) (Record, error) {
-	privateInput := familyMetricBuildInput{
-		envelope:   input.Envelope,
-		value:      familyInt64MetricNumber(input.Value),
-		labels:     familyFieldValues{},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedMetric(generatedMetricDefenseClawSubstrateIdleSuspendsDescriptor{}, privateInput)
+	return builder.buildGeneratedMetricFromSpec(&generatedOperationsBindingPools, 78, input.Envelope, familyInt64MetricNumber(input.Value), &input)
 }
 
 func (builder *FamilyBuilder) BuildMetricDefenseClawSubstrateLeaderObserveLatency(input MetricDefenseClawSubstrateLeaderObserveLatencyInput) (Record, error) {
-	privateInput := familyMetricBuildInput{
-		envelope:   input.Envelope,
-		value:      familyDoubleMetricNumber(input.Value),
-		labels:     familyFieldValues{},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedMetric(generatedMetricDefenseClawSubstrateLeaderObserveLatencyDescriptor{}, privateInput)
+	return builder.buildGeneratedMetricFromSpec(&generatedOperationsBindingPools, 79, input.Envelope, familyDoubleMetricNumber(input.Value), &input)
 }
 
 func (builder *FamilyBuilder) BuildMetricDefenseClawSubstratePolicyConflicts(input MetricDefenseClawSubstratePolicyConflictsInput) (Record, error) {
-	privateInput := familyMetricBuildInput{
-		envelope:   input.Envelope,
-		value:      familyInt64MetricNumber(input.Value),
-		labels:     familyFieldValues{},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedMetric(generatedMetricDefenseClawSubstratePolicyConflictsDescriptor{}, privateInput)
+	return builder.buildGeneratedMetricFromSpec(&generatedOperationsBindingPools, 80, input.Envelope, familyInt64MetricNumber(input.Value), &input)
 }
 
 func (builder *FamilyBuilder) BuildMetricDefenseClawSubstratePolicyLag(input MetricDefenseClawSubstratePolicyLagInput) (Record, error) {
-	privateInput := familyMetricBuildInput{
-		envelope:   input.Envelope,
-		value:      familyDoubleMetricNumber(input.Value),
-		labels:     familyFieldValues{},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedMetric(generatedMetricDefenseClawSubstratePolicyLagDescriptor{}, privateInput)
+	return builder.buildGeneratedMetricFromSpec(&generatedOperationsBindingPools, 81, input.Envelope, familyDoubleMetricNumber(input.Value), &input)
 }
 
 func (builder *FamilyBuilder) BuildMetricDefenseClawSubstrateRateLimited(input MetricDefenseClawSubstrateRateLimitedInput) (Record, error) {
-	privateInput := familyMetricBuildInput{
-		envelope:   input.Envelope,
-		value:      familyInt64MetricNumber(input.Value),
-		labels:     familyFieldValues{},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedMetric(generatedMetricDefenseClawSubstrateRateLimitedDescriptor{}, privateInput)
+	return builder.buildGeneratedMetricFromSpec(&generatedOperationsBindingPools, 82, input.Envelope, familyInt64MetricNumber(input.Value), &input)
 }
 
 func (builder *FamilyBuilder) BuildMetricDefenseClawSubstrateUnattestedTemplates(input MetricDefenseClawSubstrateUnattestedTemplatesInput) (Record, error) {
-	privateInput := familyMetricBuildInput{
-		envelope:   input.Envelope,
-		value:      familyInt64MetricNumber(input.Value),
-		labels:     familyFieldValues{},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedMetric(generatedMetricDefenseClawSubstrateUnattestedTemplatesDescriptor{}, privateInput)
+	return builder.buildGeneratedMetricFromSpec(&generatedOperationsBindingPools, 83, input.Envelope, familyInt64MetricNumber(input.Value), &input)
 }
 
 func (builder *FamilyBuilder) BuildMetricDefenseClawTelemetryDestinationExports(input MetricDefenseClawTelemetryDestinationExportsInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawDestinationID.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawOutcome.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawTelemetrySignal.Get()
-	privateInput := familyMetricBuildInput{
-		envelope:   input.Envelope,
-		value:      familyInt64MetricNumber(input.Value),
-		labels:     familyFieldValues{{key: "defenseclaw.destination.id", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.outcome", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.telemetry.signal", value: generatedValue2, present: generatedPresent2}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedMetric(generatedMetricDefenseClawTelemetryDestinationExportsDescriptor{}, privateInput)
+	return builder.buildGeneratedMetricFromSpec(&generatedOperationsBindingPools, 84, input.Envelope, familyInt64MetricNumber(input.Value), &input)
 }
 
 func (builder *FamilyBuilder) BuildMetricDefenseClawTelemetryDestinationSpans(input MetricDefenseClawTelemetryDestinationSpansInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawDestinationID.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawOutcome.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawMetricReason.Get()
-	privateInput := familyMetricBuildInput{
-		envelope:   input.Envelope,
-		value:      familyInt64MetricNumber(input.Value),
-		labels:     familyFieldValues{{key: "defenseclaw.destination.id", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.outcome", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.metric.reason", value: generatedValue2, present: generatedPresent2}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedMetric(generatedMetricDefenseClawTelemetryDestinationSpansDescriptor{}, privateInput)
+	return builder.buildGeneratedMetricFromSpec(&generatedOperationsBindingPools, 85, input.Envelope, familyInt64MetricNumber(input.Value), &input)
 }
 
 func (builder *FamilyBuilder) BuildMetricDefenseClawTelemetryExporterErrors(input MetricDefenseClawTelemetryExporterErrorsInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawMetricExporter.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawMetricReason.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawTelemetrySignal.Get()
-	privateInput := familyMetricBuildInput{
-		envelope:   input.Envelope,
-		value:      familyInt64MetricNumber(input.Value),
-		labels:     familyFieldValues{{key: "defenseclaw.metric.exporter", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.metric.reason", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.telemetry.signal", value: generatedValue2, present: generatedPresent2}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedMetric(generatedMetricDefenseClawTelemetryExporterErrorsDescriptor{}, privateInput)
+	return builder.buildGeneratedMetricFromSpec(&generatedOperationsBindingPools, 86, input.Envelope, familyInt64MetricNumber(input.Value), &input)
 }
 
 func (builder *FamilyBuilder) BuildMetricDefenseClawTelemetryExporterLastExportTs(input MetricDefenseClawTelemetryExporterLastExportTsInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawMetricExporter.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawTelemetrySignal.Get()
-	privateInput := familyMetricBuildInput{
-		envelope:   input.Envelope,
-		value:      familyDoubleMetricNumber(input.Value),
-		labels:     familyFieldValues{{key: "defenseclaw.metric.exporter", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.telemetry.signal", value: generatedValue1, present: generatedPresent1}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedMetric(generatedMetricDefenseClawTelemetryExporterLastExportTsDescriptor{}, privateInput)
+	return builder.buildGeneratedMetricFromSpec(&generatedOperationsBindingPools, 87, input.Envelope, familyDoubleMetricNumber(input.Value), &input)
 }
 
 func (builder *FamilyBuilder) BuildMetricDefenseClawTuiFilterApplied(input MetricDefenseClawTuiFilterAppliedInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawMetricFilterType.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawMetricPanel.Get()
-	privateInput := familyMetricBuildInput{
-		envelope:   input.Envelope,
-		value:      familyInt64MetricNumber(input.Value),
-		labels:     familyFieldValues{{key: "defenseclaw.metric.filter_type", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.metric.panel", value: generatedValue1, present: generatedPresent1}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedMetric(generatedMetricDefenseClawTuiFilterAppliedDescriptor{}, privateInput)
+	return builder.buildGeneratedMetricFromSpec(&generatedOperationsBindingPools, 88, input.Envelope, familyInt64MetricNumber(input.Value), &input)
 }
 
 func (builder *FamilyBuilder) BuildMetricDefenseClawWatcherErrors(input MetricDefenseClawWatcherErrorsInput) (Record, error) {
-	privateInput := familyMetricBuildInput{
-		envelope:   input.Envelope,
-		value:      familyInt64MetricNumber(input.Value),
-		labels:     familyFieldValues{},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedMetric(generatedMetricDefenseClawWatcherErrorsDescriptor{}, privateInput)
+	return builder.buildGeneratedMetricFromSpec(&generatedOperationsBindingPools, 89, input.Envelope, familyInt64MetricNumber(input.Value), &input)
 }
 
 func (builder *FamilyBuilder) BuildMetricDefenseClawWatcherEvents(input MetricDefenseClawWatcherEventsInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawConnectorSource.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawMetricEventType.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawMetricTargetType.Get()
-	privateInput := familyMetricBuildInput{
-		envelope:   input.Envelope,
-		value:      familyInt64MetricNumber(input.Value),
-		labels:     familyFieldValues{{key: "defenseclaw.connector.source", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.metric.event_type", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.metric.target_type", value: generatedValue2, present: generatedPresent2}},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedMetric(generatedMetricDefenseClawWatcherEventsDescriptor{}, privateInput)
+	return builder.buildGeneratedMetricFromSpec(&generatedOperationsBindingPools, 90, input.Envelope, familyInt64MetricNumber(input.Value), &input)
 }
 
 func (builder *FamilyBuilder) BuildMetricDefenseClawWatcherRestarts(input MetricDefenseClawWatcherRestartsInput) (Record, error) {
-	privateInput := familyMetricBuildInput{
-		envelope:   input.Envelope,
-		value:      familyInt64MetricNumber(input.Value),
-		labels:     familyFieldValues{},
-		conditions: familyConditionFacts{},
-	}
-	return builder.buildGeneratedMetric(generatedMetricDefenseClawWatcherRestartsDescriptor{}, privateInput)
+	return builder.buildGeneratedMetricFromSpec(&generatedOperationsBindingPools, 91, input.Envelope, familyInt64MetricNumber(input.Value), &input)
 }
 
 func (builder *FamilyBuilder) BuildSpanAdminOperation(input SpanAdminOperationInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawConnectorSource.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawRunID.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawOperationID.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawAdminPrincipalRef.Get()
-	generatedValue5, generatedPresent5 := input.DefenseClawAdminAuthnMethod.Get()
-	generatedValue6, generatedPresent6 := input.DefenseClawAdminChangeSetHash.Get()
-	generatedValue7, generatedPresent7 := input.DefenseClawAdminActorRef.Get()
-	generatedValue8, generatedPresent8 := input.DefenseClawAdminOrigin.Get()
-	generatedValue9, generatedPresent9 := input.DefenseClawAdminTargetRef.Get()
-	generatedValue10, generatedPresent10 := input.DefenseClawAdminTargetTypeDetail.Get()
-	generatedValue11, generatedPresent11 := input.DefenseClawAdminBeforeSummary.Get()
-	generatedValue12, generatedPresent12 := input.DefenseClawAdminAfterSummary.Get()
-	generatedValue13, generatedPresent13 := input.DefenseClawAdminBeforeState.Get()
-	generatedValue14, generatedPresent14 := input.DefenseClawAdminAfterState.Get()
-	generatedValue15, generatedPresent15 := input.DefenseClawAdminDiff.Get()
-	generatedValue16, generatedPresent16 := input.DefenseClawAdminReason.Get()
-	generatedValue17, generatedPresent17 := input.DefenseClawAdminReasonDetail.Get()
-	generatedValue18, generatedPresent18 := input.DefenseClawAdminRevision.Get()
-	generatedValue19, generatedPresent19 := input.DefenseClawAdminCurrentRevision.Get()
-	generatedValue20, generatedPresent20 := input.DefenseClawAdminChangeCount.Get()
-	generatedValue21, generatedPresent21 := input.ErrorType.Get()
-	generatedResourceValue4, generatedResourcePresent4 := input.ResourceHostName.Get()
-	generatedResourceValue5, generatedResourcePresent5 := input.ResourceHostArch.Get()
-	generatedResourceValue6, generatedResourcePresent6 := input.ResourceOsType.Get()
-	generatedResourceValue7, generatedResourcePresent7 := input.ResourceTenantID.Get()
-	generatedResourceValue8, generatedResourcePresent8 := input.ResourceWorkspaceID.Get()
-	generatedResourceValue9, generatedResourcePresent9 := input.ResourceDefenseClawDeploymentMode.Get()
-	generatedResourceValue10, generatedResourcePresent10 := input.ResourceDefenseClawClawMode.Get()
-	generatedResourceValue12, generatedResourcePresent12 := input.ResourceDefenseClawDevicePublicKeyFingerprint.Get()
-	generatedResourceValue13, generatedResourcePresent13 := input.ResourceK8sClusterName.Get()
-	generatedResourceValue14, generatedResourcePresent14 := input.ResourceK8sNamespaceName.Get()
-	resource, dynamicResourceFields, err := mergeFamilyTraceResource(input.Resource, familyFieldValues{{key: "service.name", value: input.ResourceServiceName, present: true}, {key: "service.namespace", value: input.ResourceServiceNamespace, present: true}, {key: "service.instance.id", value: input.ResourceServiceInstanceID, present: true}, {key: "deployment.environment.name", value: input.ResourceDeploymentEnvironmentName, present: true}, {key: "host.name", value: generatedResourceValue4, present: generatedResourcePresent4}, {key: "host.arch", value: generatedResourceValue5, present: generatedResourcePresent5}, {key: "os.type", value: generatedResourceValue6, present: generatedResourcePresent6}, {key: "tenant.id", value: generatedResourceValue7, present: generatedResourcePresent7}, {key: "workspace.id", value: generatedResourceValue8, present: generatedResourcePresent8}, {key: "defenseclaw.deployment.mode", value: generatedResourceValue9, present: generatedResourcePresent9}, {key: "defenseclaw.claw.mode", value: generatedResourceValue10, present: generatedResourcePresent10}, {key: "defenseclaw.instance.id", value: input.ResourceDefenseClawInstanceID, present: true}, {key: "defenseclaw.device.public_key_fingerprint", value: generatedResourceValue12, present: generatedResourcePresent12}, {key: "k8s.cluster.name", value: generatedResourceValue13, present: generatedResourcePresent13}, {key: "k8s.namespace.name", value: generatedResourceValue14, present: generatedResourcePresent14}}, generatedTelemetryResourceContract())
-	if err != nil {
-		return Record{}, err
-	}
-	privateInput := familyTraceBuildInput{
-		envelope:          input.Envelope,
-		outcome:           Present(input.Outcome),
-		kind:              input.Kind,
-		startTimeUnixNano: input.StartTimeUnixNano,
-		endTimeUnixNano:   input.EndTimeUnixNano,
-		parentSpanID:      input.ParentSpanID,
-		traceState:        input.TraceState,
-		flags:             input.Flags,
-		status:            input.Status,
-		resource:          resource,
-		scope:             input.Scope,
-		values:            familyFieldValues{{key: "defenseclaw.connector.source", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.run.id", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.operation.id", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.admin.operation", value: input.DefenseClawAdminOperation, present: true}, {key: "defenseclaw.admin.principal_ref", value: generatedValue4, present: generatedPresent4}, {key: "defenseclaw.admin.authn_method", value: generatedValue5, present: generatedPresent5}, {key: "defenseclaw.admin.change_set_hash", value: generatedValue6, present: generatedPresent6}, {key: "defenseclaw.admin.actor_ref", value: generatedValue7, present: generatedPresent7}, {key: "defenseclaw.admin.origin", value: generatedValue8, present: generatedPresent8}, {key: "defenseclaw.admin.target_ref", value: generatedValue9, present: generatedPresent9}, {key: "defenseclaw.admin.target_type_detail", value: generatedValue10, present: generatedPresent10}, {key: "defenseclaw.admin.before_summary", value: generatedValue11, present: generatedPresent11}, {key: "defenseclaw.admin.after_summary", value: generatedValue12, present: generatedPresent12}, {key: "defenseclaw.admin.before_state", value: generatedValue13, present: generatedPresent13}, {key: "defenseclaw.admin.after_state", value: generatedValue14, present: generatedPresent14}, {key: "defenseclaw.admin.diff", value: generatedValue15, present: generatedPresent15}, {key: "defenseclaw.admin.reason", value: generatedValue16, present: generatedPresent16}, {key: "defenseclaw.admin.reason_detail", value: generatedValue17, present: generatedPresent17}, {key: "defenseclaw.admin.revision", value: generatedValue18, present: generatedPresent18}, {key: "defenseclaw.admin.current_revision", value: generatedValue19, present: generatedPresent19}, {key: "defenseclaw.admin.change_count", value: generatedValue20, present: generatedPresent20}, {key: "error.type", value: generatedValue21, present: generatedPresent21}},
-		conditions: familyConditionFacts{
-			{
-				id: "connector-known-v1",
-				state: func() familyConditionState {
-					if input.ConditionConnectorKnown {
-						return familyConditionTrue
-					}
-					return familyConditionFalse
-				}(),
-			},
-			{
-				id: "operation-terminal-v1",
-				state: func() familyConditionState {
-					if input.ConditionOperationTerminal {
-						return familyConditionTrue
-					}
-					return familyConditionFalse
-				}(),
-			},
-			{
-				id: "technical-failure-v1",
-				state: func() familyConditionState {
-					if input.ConditionTechnicalFailure {
-						return familyConditionTrue
-					}
-					return familyConditionFalse
-				}(),
-			},
-		},
-		events:                 append([]TraceEventInput(nil), input.Events...),
-		droppedEventsCount:     input.DroppedEventsCount,
-		links:                  append([]TraceLinkInput(nil), input.Links...),
-		droppedLinksCount:      input.DroppedLinksCount,
-		droppedAttributesCount: input.DroppedAttributesCount,
-	}
-	return builder.buildGeneratedTrace(generatedSpanAdminOperationDescriptor{dynamicResourceFields: dynamicResourceFields}, privateInput)
+	return builder.buildGeneratedSpanFromSpec(&generatedOperationsBindingPools, 0, &input)
 }
 
 func (builder *FamilyBuilder) BuildSpanAgentTransition(input SpanAgentTransitionInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawConnectorSource.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawRunID.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawOperationID.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawSemanticEventID.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawLogicalEventID.Get()
-	generatedValue5, generatedPresent5 := input.DefenseClawConnectorInstanceID.Get()
-	generatedValue6, generatedPresent6 := input.DefenseClawRequestID.Get()
-	generatedValue7, generatedPresent7 := input.DefenseClawTurnID.Get()
-	generatedValue8, generatedPresent8 := input.UserID.Get()
-	generatedValue9, generatedPresent9 := input.DefenseClawUserIDKind.Get()
-	generatedValue10, generatedPresent10 := input.DefenseClawUserName.Get()
-	generatedValue11, generatedPresent11 := input.DefenseClawUserEmail.Get()
-	generatedValue12, generatedPresent12 := input.DefenseClawPolicyID.Get()
-	generatedValue13, generatedPresent13 := input.DefenseClawPolicyVersion.Get()
-	generatedValue14, generatedPresent14 := input.DefenseClawDestinationApp.Get()
-	generatedValue17, generatedPresent17 := input.GenAIAgentName.Get()
-	generatedValue18, generatedPresent18 := input.DefenseClawAgentType.Get()
-	generatedValue19, generatedPresent19 := input.DefenseClawAgentInstanceID.Get()
-	generatedValue21, generatedPresent21 := input.DefenseClawAgentParentID.Get()
-	generatedValue22, generatedPresent22 := input.DefenseClawAgentLineageProvenance.Get()
-	generatedValue24, generatedPresent24 := input.DefenseClawSessionParentID.Get()
-	generatedValue30, generatedPresent30 := input.DefenseClawAgentPhase.Get()
-	generatedValue31, generatedPresent31 := input.DefenseClawAgentPhasePrevious.Get()
-	generatedValue32, generatedPresent32 := input.DefenseClawAgentPhaseCode.Get()
-	generatedValue33, generatedPresent33 := input.DefenseClawAgentSequence.Get()
-	generatedValue34, generatedPresent34 := input.DefenseClawSessionSource.Get()
-	generatedValue35, generatedPresent35 := input.DefenseClawSessionResumed.Get()
-	generatedValue36, generatedPresent36 := input.GenAIProviderName.Get()
-	generatedValue37, generatedPresent37 := input.GenAIRequestModel.Get()
-	generatedValue38, generatedPresent38 := input.GenAIResponseModel.Get()
-	generatedValue39, generatedPresent39 := input.GenAIResponseID.Get()
-	generatedValue40, generatedPresent40 := input.DefenseClawModelRequestID.Get()
-	generatedValue41, generatedPresent41 := input.DefenseClawModelResponseID.Get()
-	generatedValue42, generatedPresent42 := input.DefenseClawToolID.Get()
-	generatedValue43, generatedPresent43 := input.GenAIToolName.Get()
-	generatedValue44, generatedPresent44 := input.GenAIToolType.Get()
-	generatedValue45, generatedPresent45 := input.GenAIToolCallID.Get()
-	generatedValue46, generatedPresent46 := input.DefenseClawToolInvocationID.Get()
-	generatedValue47, generatedPresent47 := input.DefenseClawToolProvider.Get()
-	generatedValue48, generatedPresent48 := input.DefenseClawToolSkillKey.Get()
-	generatedValue50, generatedPresent50 := input.DefenseClawAgentReportedCostUsd.Get()
-	generatedValue51, generatedPresent51 := input.ErrorType.Get()
-	generatedResourceValue4, generatedResourcePresent4 := input.ResourceHostName.Get()
-	generatedResourceValue5, generatedResourcePresent5 := input.ResourceHostArch.Get()
-	generatedResourceValue6, generatedResourcePresent6 := input.ResourceOsType.Get()
-	generatedResourceValue7, generatedResourcePresent7 := input.ResourceTenantID.Get()
-	generatedResourceValue8, generatedResourcePresent8 := input.ResourceWorkspaceID.Get()
-	generatedResourceValue9, generatedResourcePresent9 := input.ResourceDefenseClawDeploymentMode.Get()
-	generatedResourceValue10, generatedResourcePresent10 := input.ResourceDefenseClawClawMode.Get()
-	generatedResourceValue12, generatedResourcePresent12 := input.ResourceDefenseClawDevicePublicKeyFingerprint.Get()
-	generatedResourceValue13, generatedResourcePresent13 := input.ResourceK8sClusterName.Get()
-	generatedResourceValue14, generatedResourcePresent14 := input.ResourceK8sNamespaceName.Get()
-	resource, dynamicResourceFields, err := mergeFamilyTraceResource(input.Resource, familyFieldValues{{key: "service.name", value: input.ResourceServiceName, present: true}, {key: "service.namespace", value: input.ResourceServiceNamespace, present: true}, {key: "service.instance.id", value: input.ResourceServiceInstanceID, present: true}, {key: "deployment.environment.name", value: input.ResourceDeploymentEnvironmentName, present: true}, {key: "host.name", value: generatedResourceValue4, present: generatedResourcePresent4}, {key: "host.arch", value: generatedResourceValue5, present: generatedResourcePresent5}, {key: "os.type", value: generatedResourceValue6, present: generatedResourcePresent6}, {key: "tenant.id", value: generatedResourceValue7, present: generatedResourcePresent7}, {key: "workspace.id", value: generatedResourceValue8, present: generatedResourcePresent8}, {key: "defenseclaw.deployment.mode", value: generatedResourceValue9, present: generatedResourcePresent9}, {key: "defenseclaw.claw.mode", value: generatedResourceValue10, present: generatedResourcePresent10}, {key: "defenseclaw.instance.id", value: input.ResourceDefenseClawInstanceID, present: true}, {key: "defenseclaw.device.public_key_fingerprint", value: generatedResourceValue12, present: generatedResourcePresent12}, {key: "k8s.cluster.name", value: generatedResourceValue13, present: generatedResourcePresent13}, {key: "k8s.namespace.name", value: generatedResourceValue14, present: generatedResourcePresent14}}, generatedTelemetryResourceContract())
-	if err != nil {
-		return Record{}, err
-	}
-	privateInput := familyTraceBuildInput{
-		envelope:          input.Envelope,
-		outcome:           Present(input.Outcome),
-		kind:              input.Kind,
-		startTimeUnixNano: input.StartTimeUnixNano,
-		endTimeUnixNano:   input.EndTimeUnixNano,
-		parentSpanID:      input.ParentSpanID,
-		traceState:        input.TraceState,
-		flags:             input.Flags,
-		status:            input.Status,
-		resource:          resource,
-		scope:             input.Scope,
-		values:            familyFieldValues{{key: "defenseclaw.connector.source", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.run.id", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.operation.id", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.semantic_event.id", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.logical_event.id", value: generatedValue4, present: generatedPresent4}, {key: "defenseclaw.connector.instance.id", value: generatedValue5, present: generatedPresent5}, {key: "defenseclaw.request.id", value: generatedValue6, present: generatedPresent6}, {key: "defenseclaw.turn.id", value: generatedValue7, present: generatedPresent7}, {key: "user.id", value: generatedValue8, present: generatedPresent8}, {key: "defenseclaw.user.id_kind", value: generatedValue9, present: generatedPresent9}, {key: "defenseclaw.user.name", value: generatedValue10, present: generatedPresent10}, {key: "defenseclaw.user.email", value: generatedValue11, present: generatedPresent11}, {key: "defenseclaw.policy.id", value: generatedValue12, present: generatedPresent12}, {key: "defenseclaw.policy.version", value: generatedValue13, present: generatedPresent13}, {key: "defenseclaw.destination.app", value: generatedValue14, present: generatedPresent14}, {key: "gen_ai.conversation.id", value: input.GenAIConversationID, present: true}, {key: "gen_ai.agent.id", value: input.GenAIAgentID, present: true}, {key: "gen_ai.agent.name", value: generatedValue17, present: generatedPresent17}, {key: "defenseclaw.agent.type", value: generatedValue18, present: generatedPresent18}, {key: "defenseclaw.agent.instance_id", value: generatedValue19, present: generatedPresent19}, {key: "defenseclaw.agent.root.id", value: input.DefenseClawAgentRootID, present: true}, {key: "defenseclaw.agent.parent.id", value: generatedValue21, present: generatedPresent21}, {key: "defenseclaw.agent.lineage.provenance", value: generatedValue22, present: generatedPresent22}, {key: "defenseclaw.session.root.id", value: input.DefenseClawSessionRootID, present: true}, {key: "defenseclaw.session.parent.id", value: generatedValue24, present: generatedPresent24}, {key: "defenseclaw.agent.lifecycle.id", value: input.DefenseClawAgentLifecycleID, present: true}, {key: "defenseclaw.agent.execution.id", value: input.DefenseClawAgentExecutionID, present: true}, {key: "defenseclaw.agent.depth", value: input.DefenseClawAgentDepth, present: true}, {key: "defenseclaw.agent.lifecycle.event", value: input.DefenseClawAgentLifecycleEvent, present: true}, {key: "defenseclaw.agent.lifecycle.state", value: input.DefenseClawAgentLifecycleState, present: true}, {key: "defenseclaw.agent.phase", value: generatedValue30, present: generatedPresent30}, {key: "defenseclaw.agent.phase.previous", value: generatedValue31, present: generatedPresent31}, {key: "defenseclaw.agent.phase.code", value: generatedValue32, present: generatedPresent32}, {key: "defenseclaw.agent.sequence", value: generatedValue33, present: generatedPresent33}, {key: "defenseclaw.session.source", value: generatedValue34, present: generatedPresent34}, {key: "defenseclaw.session.resumed", value: generatedValue35, present: generatedPresent35}, {key: "gen_ai.provider.name", value: generatedValue36, present: generatedPresent36}, {key: "gen_ai.request.model", value: generatedValue37, present: generatedPresent37}, {key: "gen_ai.response.model", value: generatedValue38, present: generatedPresent38}, {key: "gen_ai.response.id", value: generatedValue39, present: generatedPresent39}, {key: "defenseclaw.model.request.id", value: generatedValue40, present: generatedPresent40}, {key: "defenseclaw.model.response.id", value: generatedValue41, present: generatedPresent41}, {key: "defenseclaw.tool.id", value: generatedValue42, present: generatedPresent42}, {key: "gen_ai.tool.name", value: generatedValue43, present: generatedPresent43}, {key: "gen_ai.tool.type", value: generatedValue44, present: generatedPresent44}, {key: "gen_ai.tool.call.id", value: generatedValue45, present: generatedPresent45}, {key: "defenseclaw.tool.invocation.id", value: generatedValue46, present: generatedPresent46}, {key: "defenseclaw.tool.provider", value: generatedValue47, present: generatedPresent47}, {key: "defenseclaw.tool.skill_key", value: generatedValue48, present: generatedPresent48}, {key: "defenseclaw.agent.reported_cost.present", value: input.DefenseClawAgentReportedCostPresent, present: true}, {key: "defenseclaw.agent.reported_cost.usd", value: generatedValue50, present: generatedPresent50}, {key: "error.type", value: generatedValue51, present: generatedPresent51}},
-		conditions: familyConditionFacts{
-			{
-				id: "agent-reported-cost-available-v1",
-				state: func() familyConditionState {
-					if input.DefenseClawAgentReportedCostPresent {
-						return familyConditionTrue
-					}
-					return familyConditionFalse
-				}(),
-			},
-			{
-				id: "connector-known-v1",
-				state: func() familyConditionState {
-					if input.ConditionConnectorKnown {
-						return familyConditionTrue
-					}
-					return familyConditionFalse
-				}(),
-			},
-			{
-				id: "operation-terminal-v1",
-				state: func() familyConditionState {
-					if input.ConditionOperationTerminal {
-						return familyConditionTrue
-					}
-					return familyConditionFalse
-				}(),
-			},
-			{
-				id: "technical-failure-v1",
-				state: func() familyConditionState {
-					if input.ConditionTechnicalFailure {
-						return familyConditionTrue
-					}
-					return familyConditionFalse
-				}(),
-			},
-		},
-		events:                 append([]TraceEventInput(nil), input.Events...),
-		droppedEventsCount:     input.DroppedEventsCount,
-		links:                  append([]TraceLinkInput(nil), input.Links...),
-		droppedLinksCount:      input.DroppedLinksCount,
-		droppedAttributesCount: input.DroppedAttributesCount,
-	}
-	return builder.buildGeneratedTrace(generatedSpanAgentTransitionDescriptor{dynamicResourceFields: dynamicResourceFields}, privateInput)
+	return builder.buildGeneratedSpanFromSpec(&generatedOperationsBindingPools, 1, &input)
 }
 
 func (builder *FamilyBuilder) BuildSpanAIDiscovery(input SpanAIDiscoveryInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawConnectorSource.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawRunID.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawOperationID.Get()
-	generatedValue3, generatedPresent3 := input.ErrorType.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawAIDiscoveryScanID.Get()
-	generatedValue5, generatedPresent5 := input.DefenseClawAIDiscoverySource.Get()
-	generatedValue6, generatedPresent6 := input.DefenseClawAIDiscoveryPrivacyMode.Get()
-	generatedValue7, generatedPresent7 := input.DefenseClawAIDiscoveryResult.Get()
-	generatedValue8, generatedPresent8 := input.DefenseClawAIDiscoveryDurationMs.Get()
-	generatedValue9, generatedPresent9 := input.DefenseClawAIDiscoverySignalsTotal.Get()
-	generatedValue10, generatedPresent10 := input.DefenseClawAIDiscoveryActiveSignals.Get()
-	generatedValue11, generatedPresent11 := input.DefenseClawAIDiscoveryNewSignals.Get()
-	generatedValue12, generatedPresent12 := input.DefenseClawAIDiscoveryChangedSignals.Get()
-	generatedValue13, generatedPresent13 := input.DefenseClawAIDiscoveryGoneSignals.Get()
-	generatedValue14, generatedPresent14 := input.DefenseClawAIDiscoveryFilesScanned.Get()
-	generatedValue15, generatedPresent15 := input.DefenseClawAIDiscoveryDedupeSuppressed.Get()
-	generatedValue16, generatedPresent16 := input.DefenseClawAIDiscoveryErrors.Get()
-	generatedResourceValue4, generatedResourcePresent4 := input.ResourceHostName.Get()
-	generatedResourceValue5, generatedResourcePresent5 := input.ResourceHostArch.Get()
-	generatedResourceValue6, generatedResourcePresent6 := input.ResourceOsType.Get()
-	generatedResourceValue7, generatedResourcePresent7 := input.ResourceTenantID.Get()
-	generatedResourceValue8, generatedResourcePresent8 := input.ResourceWorkspaceID.Get()
-	generatedResourceValue9, generatedResourcePresent9 := input.ResourceDefenseClawDeploymentMode.Get()
-	generatedResourceValue10, generatedResourcePresent10 := input.ResourceDefenseClawClawMode.Get()
-	generatedResourceValue12, generatedResourcePresent12 := input.ResourceDefenseClawDevicePublicKeyFingerprint.Get()
-	generatedResourceValue13, generatedResourcePresent13 := input.ResourceK8sClusterName.Get()
-	generatedResourceValue14, generatedResourcePresent14 := input.ResourceK8sNamespaceName.Get()
-	resource, dynamicResourceFields, err := mergeFamilyTraceResource(input.Resource, familyFieldValues{{key: "service.name", value: input.ResourceServiceName, present: true}, {key: "service.namespace", value: input.ResourceServiceNamespace, present: true}, {key: "service.instance.id", value: input.ResourceServiceInstanceID, present: true}, {key: "deployment.environment.name", value: input.ResourceDeploymentEnvironmentName, present: true}, {key: "host.name", value: generatedResourceValue4, present: generatedResourcePresent4}, {key: "host.arch", value: generatedResourceValue5, present: generatedResourcePresent5}, {key: "os.type", value: generatedResourceValue6, present: generatedResourcePresent6}, {key: "tenant.id", value: generatedResourceValue7, present: generatedResourcePresent7}, {key: "workspace.id", value: generatedResourceValue8, present: generatedResourcePresent8}, {key: "defenseclaw.deployment.mode", value: generatedResourceValue9, present: generatedResourcePresent9}, {key: "defenseclaw.claw.mode", value: generatedResourceValue10, present: generatedResourcePresent10}, {key: "defenseclaw.instance.id", value: input.ResourceDefenseClawInstanceID, present: true}, {key: "defenseclaw.device.public_key_fingerprint", value: generatedResourceValue12, present: generatedResourcePresent12}, {key: "k8s.cluster.name", value: generatedResourceValue13, present: generatedResourcePresent13}, {key: "k8s.namespace.name", value: generatedResourceValue14, present: generatedResourcePresent14}}, generatedTelemetryResourceContract())
-	if err != nil {
-		return Record{}, err
-	}
-	privateInput := familyTraceBuildInput{
-		envelope:          input.Envelope,
-		outcome:           Present(input.Outcome),
-		kind:              input.Kind,
-		startTimeUnixNano: input.StartTimeUnixNano,
-		endTimeUnixNano:   input.EndTimeUnixNano,
-		parentSpanID:      input.ParentSpanID,
-		traceState:        input.TraceState,
-		flags:             input.Flags,
-		status:            input.Status,
-		resource:          resource,
-		scope:             input.Scope,
-		values:            familyFieldValues{{key: "defenseclaw.connector.source", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.run.id", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.operation.id", value: generatedValue2, present: generatedPresent2}, {key: "error.type", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.ai.discovery.scan_id", value: generatedValue4, present: generatedPresent4}, {key: "defenseclaw.ai.discovery.source", value: generatedValue5, present: generatedPresent5}, {key: "defenseclaw.ai.discovery.privacy_mode", value: generatedValue6, present: generatedPresent6}, {key: "defenseclaw.ai.discovery.result", value: generatedValue7, present: generatedPresent7}, {key: "defenseclaw.ai.discovery.duration_ms", value: generatedValue8, present: generatedPresent8}, {key: "defenseclaw.ai.discovery.signals_total", value: generatedValue9, present: generatedPresent9}, {key: "defenseclaw.ai.discovery.active_signals", value: generatedValue10, present: generatedPresent10}, {key: "defenseclaw.ai.discovery.new_signals", value: generatedValue11, present: generatedPresent11}, {key: "defenseclaw.ai.discovery.changed_signals", value: generatedValue12, present: generatedPresent12}, {key: "defenseclaw.ai.discovery.gone_signals", value: generatedValue13, present: generatedPresent13}, {key: "defenseclaw.ai.discovery.files_scanned", value: generatedValue14, present: generatedPresent14}, {key: "defenseclaw.ai.discovery.dedupe_suppressed", value: generatedValue15, present: generatedPresent15}, {key: "defenseclaw.ai.discovery.errors", value: generatedValue16, present: generatedPresent16}},
-		conditions: familyConditionFacts{
-			{
-				id: "connector-known-v1",
-				state: func() familyConditionState {
-					if input.ConditionConnectorKnown {
-						return familyConditionTrue
-					}
-					return familyConditionFalse
-				}(),
-			},
-			{
-				id: "operation-terminal-v1",
-				state: func() familyConditionState {
-					if input.ConditionOperationTerminal {
-						return familyConditionTrue
-					}
-					return familyConditionFalse
-				}(),
-			},
-			{
-				id: "technical-failure-v1",
-				state: func() familyConditionState {
-					if input.ConditionTechnicalFailure {
-						return familyConditionTrue
-					}
-					return familyConditionFalse
-				}(),
-			},
-		},
-		events:                 append([]TraceEventInput(nil), input.Events...),
-		droppedEventsCount:     input.DroppedEventsCount,
-		links:                  append([]TraceLinkInput(nil), input.Links...),
-		droppedLinksCount:      input.DroppedLinksCount,
-		droppedAttributesCount: input.DroppedAttributesCount,
-	}
-	return builder.buildGeneratedTrace(generatedSpanAIDiscoveryDescriptor{dynamicResourceFields: dynamicResourceFields}, privateInput)
+	return builder.buildGeneratedSpanFromSpec(&generatedOperationsBindingPools, 2, &input)
 }
 
 func (builder *FamilyBuilder) BuildSpanAIDiscoveryDetector(input SpanAIDiscoveryDetectorInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawConnectorSource.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawRunID.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawOperationID.Get()
-	generatedValue3, generatedPresent3 := input.ErrorType.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawAIDiscoveryScanID.Get()
-	generatedValue6, generatedPresent6 := input.DefenseClawAIDiscoveryDurationMs.Get()
-	generatedValue7, generatedPresent7 := input.DefenseClawAIDiscoverySignalsTotal.Get()
-	generatedValue8, generatedPresent8 := input.DefenseClawAIDiscoveryFilesScanned.Get()
-	generatedResourceValue4, generatedResourcePresent4 := input.ResourceHostName.Get()
-	generatedResourceValue5, generatedResourcePresent5 := input.ResourceHostArch.Get()
-	generatedResourceValue6, generatedResourcePresent6 := input.ResourceOsType.Get()
-	generatedResourceValue7, generatedResourcePresent7 := input.ResourceTenantID.Get()
-	generatedResourceValue8, generatedResourcePresent8 := input.ResourceWorkspaceID.Get()
-	generatedResourceValue9, generatedResourcePresent9 := input.ResourceDefenseClawDeploymentMode.Get()
-	generatedResourceValue10, generatedResourcePresent10 := input.ResourceDefenseClawClawMode.Get()
-	generatedResourceValue12, generatedResourcePresent12 := input.ResourceDefenseClawDevicePublicKeyFingerprint.Get()
-	generatedResourceValue13, generatedResourcePresent13 := input.ResourceK8sClusterName.Get()
-	generatedResourceValue14, generatedResourcePresent14 := input.ResourceK8sNamespaceName.Get()
-	resource, dynamicResourceFields, err := mergeFamilyTraceResource(input.Resource, familyFieldValues{{key: "service.name", value: input.ResourceServiceName, present: true}, {key: "service.namespace", value: input.ResourceServiceNamespace, present: true}, {key: "service.instance.id", value: input.ResourceServiceInstanceID, present: true}, {key: "deployment.environment.name", value: input.ResourceDeploymentEnvironmentName, present: true}, {key: "host.name", value: generatedResourceValue4, present: generatedResourcePresent4}, {key: "host.arch", value: generatedResourceValue5, present: generatedResourcePresent5}, {key: "os.type", value: generatedResourceValue6, present: generatedResourcePresent6}, {key: "tenant.id", value: generatedResourceValue7, present: generatedResourcePresent7}, {key: "workspace.id", value: generatedResourceValue8, present: generatedResourcePresent8}, {key: "defenseclaw.deployment.mode", value: generatedResourceValue9, present: generatedResourcePresent9}, {key: "defenseclaw.claw.mode", value: generatedResourceValue10, present: generatedResourcePresent10}, {key: "defenseclaw.instance.id", value: input.ResourceDefenseClawInstanceID, present: true}, {key: "defenseclaw.device.public_key_fingerprint", value: generatedResourceValue12, present: generatedResourcePresent12}, {key: "k8s.cluster.name", value: generatedResourceValue13, present: generatedResourcePresent13}, {key: "k8s.namespace.name", value: generatedResourceValue14, present: generatedResourcePresent14}}, generatedTelemetryResourceContract())
-	if err != nil {
-		return Record{}, err
-	}
-	privateInput := familyTraceBuildInput{
-		envelope:          input.Envelope,
-		outcome:           Present(input.Outcome),
-		kind:              input.Kind,
-		startTimeUnixNano: input.StartTimeUnixNano,
-		endTimeUnixNano:   input.EndTimeUnixNano,
-		parentSpanID:      input.ParentSpanID,
-		traceState:        input.TraceState,
-		flags:             input.Flags,
-		status:            input.Status,
-		resource:          resource,
-		scope:             input.Scope,
-		values:            familyFieldValues{{key: "defenseclaw.connector.source", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.run.id", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.operation.id", value: generatedValue2, present: generatedPresent2}, {key: "error.type", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.ai.discovery.scan_id", value: generatedValue4, present: generatedPresent4}, {key: "defenseclaw.ai.discovery.detector", value: input.DefenseClawAIDiscoveryDetector, present: true}, {key: "defenseclaw.ai.discovery.duration_ms", value: generatedValue6, present: generatedPresent6}, {key: "defenseclaw.ai.discovery.signals_total", value: generatedValue7, present: generatedPresent7}, {key: "defenseclaw.ai.discovery.files_scanned", value: generatedValue8, present: generatedPresent8}},
-		conditions: familyConditionFacts{
-			{
-				id: "connector-known-v1",
-				state: func() familyConditionState {
-					if input.ConditionConnectorKnown {
-						return familyConditionTrue
-					}
-					return familyConditionFalse
-				}(),
-			},
-			{
-				id: "operation-terminal-v1",
-				state: func() familyConditionState {
-					if input.ConditionOperationTerminal {
-						return familyConditionTrue
-					}
-					return familyConditionFalse
-				}(),
-			},
-			{
-				id: "technical-failure-v1",
-				state: func() familyConditionState {
-					if input.ConditionTechnicalFailure {
-						return familyConditionTrue
-					}
-					return familyConditionFalse
-				}(),
-			},
-		},
-		events:                 append([]TraceEventInput(nil), input.Events...),
-		droppedEventsCount:     input.DroppedEventsCount,
-		links:                  append([]TraceLinkInput(nil), input.Links...),
-		droppedLinksCount:      input.DroppedLinksCount,
-		droppedAttributesCount: input.DroppedAttributesCount,
-	}
-	return builder.buildGeneratedTrace(generatedSpanAIDiscoveryDetectorDescriptor{dynamicResourceFields: dynamicResourceFields}, privateInput)
+	return builder.buildGeneratedSpanFromSpec(&generatedOperationsBindingPools, 3, &input)
 }
 
 func (builder *FamilyBuilder) BuildSpanAssetScan(input SpanAssetScanInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawConnectorSource.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawRunID.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawOperationID.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawEvaluationID.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawFindingID.Get()
-	generatedValue5, generatedPresent5 := input.DefenseClawScanID.Get()
-	generatedValue6, generatedPresent6 := input.DefenseClawPolicyID.Get()
-	generatedValue7, generatedPresent7 := input.DefenseClawPolicyVersion.Get()
-	generatedValue8, generatedPresent8 := input.DefenseClawEnforcementID.Get()
-	generatedValue9, generatedPresent9 := input.DefenseClawApprovalID.Get()
-	generatedValue10, generatedPresent10 := input.DefenseClawScanScanner.Get()
-	generatedValue11, generatedPresent11 := input.DefenseClawScanPhase.Get()
-	generatedValue12, generatedPresent12 := input.DefenseClawScanTargetRef.Get()
-	generatedValue13, generatedPresent13 := input.DefenseClawScanTargetType.Get()
-	generatedValue14, generatedPresent14 := input.DefenseClawScanDurationMs.Get()
-	generatedValue15, generatedPresent15 := input.DefenseClawScanFindingCount.Get()
-	generatedValue16, generatedPresent16 := input.DefenseClawScanCriticalCount.Get()
-	generatedValue17, generatedPresent17 := input.DefenseClawScanHighCount.Get()
-	generatedValue18, generatedPresent18 := input.DefenseClawScanMediumCount.Get()
-	generatedValue19, generatedPresent19 := input.DefenseClawScanLowCount.Get()
-	generatedValue20, generatedPresent20 := input.DefenseClawScanInfoCount.Get()
-	generatedValue21, generatedPresent21 := input.DefenseClawScanSeverityMax.Get()
-	generatedValue22, generatedPresent22 := input.DefenseClawScanVerdict.Get()
-	generatedValue23, generatedPresent23 := input.DefenseClawScanExitCode.Get()
-	generatedValue24, generatedPresent24 := input.DefenseClawScanErrorSummary.Get()
-	generatedValue25, generatedPresent25 := input.ErrorType.Get()
-	generatedResourceValue4, generatedResourcePresent4 := input.ResourceHostName.Get()
-	generatedResourceValue5, generatedResourcePresent5 := input.ResourceHostArch.Get()
-	generatedResourceValue6, generatedResourcePresent6 := input.ResourceOsType.Get()
-	generatedResourceValue7, generatedResourcePresent7 := input.ResourceTenantID.Get()
-	generatedResourceValue8, generatedResourcePresent8 := input.ResourceWorkspaceID.Get()
-	generatedResourceValue9, generatedResourcePresent9 := input.ResourceDefenseClawDeploymentMode.Get()
-	generatedResourceValue10, generatedResourcePresent10 := input.ResourceDefenseClawClawMode.Get()
-	generatedResourceValue12, generatedResourcePresent12 := input.ResourceDefenseClawDevicePublicKeyFingerprint.Get()
-	generatedResourceValue13, generatedResourcePresent13 := input.ResourceK8sClusterName.Get()
-	generatedResourceValue14, generatedResourcePresent14 := input.ResourceK8sNamespaceName.Get()
-	resource, dynamicResourceFields, err := mergeFamilyTraceResource(input.Resource, familyFieldValues{{key: "service.name", value: input.ResourceServiceName, present: true}, {key: "service.namespace", value: input.ResourceServiceNamespace, present: true}, {key: "service.instance.id", value: input.ResourceServiceInstanceID, present: true}, {key: "deployment.environment.name", value: input.ResourceDeploymentEnvironmentName, present: true}, {key: "host.name", value: generatedResourceValue4, present: generatedResourcePresent4}, {key: "host.arch", value: generatedResourceValue5, present: generatedResourcePresent5}, {key: "os.type", value: generatedResourceValue6, present: generatedResourcePresent6}, {key: "tenant.id", value: generatedResourceValue7, present: generatedResourcePresent7}, {key: "workspace.id", value: generatedResourceValue8, present: generatedResourcePresent8}, {key: "defenseclaw.deployment.mode", value: generatedResourceValue9, present: generatedResourcePresent9}, {key: "defenseclaw.claw.mode", value: generatedResourceValue10, present: generatedResourcePresent10}, {key: "defenseclaw.instance.id", value: input.ResourceDefenseClawInstanceID, present: true}, {key: "defenseclaw.device.public_key_fingerprint", value: generatedResourceValue12, present: generatedResourcePresent12}, {key: "k8s.cluster.name", value: generatedResourceValue13, present: generatedResourcePresent13}, {key: "k8s.namespace.name", value: generatedResourceValue14, present: generatedResourcePresent14}}, generatedTelemetryResourceContract())
-	if err != nil {
-		return Record{}, err
-	}
-	privateInput := familyTraceBuildInput{
-		envelope:          input.Envelope,
-		outcome:           Present(input.Outcome),
-		kind:              input.Kind,
-		startTimeUnixNano: input.StartTimeUnixNano,
-		endTimeUnixNano:   input.EndTimeUnixNano,
-		parentSpanID:      input.ParentSpanID,
-		traceState:        input.TraceState,
-		flags:             input.Flags,
-		status:            input.Status,
-		resource:          resource,
-		scope:             input.Scope,
-		values:            familyFieldValues{{key: "defenseclaw.connector.source", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.run.id", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.operation.id", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.evaluation.id", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.finding.id", value: generatedValue4, present: generatedPresent4}, {key: "defenseclaw.scan.id", value: generatedValue5, present: generatedPresent5}, {key: "defenseclaw.policy.id", value: generatedValue6, present: generatedPresent6}, {key: "defenseclaw.policy.version", value: generatedValue7, present: generatedPresent7}, {key: "defenseclaw.enforcement.id", value: generatedValue8, present: generatedPresent8}, {key: "defenseclaw.approval.id", value: generatedValue9, present: generatedPresent9}, {key: "defenseclaw.scan.scanner", value: generatedValue10, present: generatedPresent10}, {key: "defenseclaw.scan.phase", value: generatedValue11, present: generatedPresent11}, {key: "defenseclaw.scan.target_ref", value: generatedValue12, present: generatedPresent12}, {key: "defenseclaw.scan.target_type", value: generatedValue13, present: generatedPresent13}, {key: "defenseclaw.scan.duration_ms", value: generatedValue14, present: generatedPresent14}, {key: "defenseclaw.scan.finding_count", value: generatedValue15, present: generatedPresent15}, {key: "defenseclaw.scan.critical_count", value: generatedValue16, present: generatedPresent16}, {key: "defenseclaw.scan.high_count", value: generatedValue17, present: generatedPresent17}, {key: "defenseclaw.scan.medium_count", value: generatedValue18, present: generatedPresent18}, {key: "defenseclaw.scan.low_count", value: generatedValue19, present: generatedPresent19}, {key: "defenseclaw.scan.info_count", value: generatedValue20, present: generatedPresent20}, {key: "defenseclaw.scan.severity_max", value: generatedValue21, present: generatedPresent21}, {key: "defenseclaw.scan.verdict", value: generatedValue22, present: generatedPresent22}, {key: "defenseclaw.scan.exit_code", value: generatedValue23, present: generatedPresent23}, {key: "defenseclaw.scan.error_summary", value: generatedValue24, present: generatedPresent24}, {key: "error.type", value: generatedValue25, present: generatedPresent25}},
-		conditions: familyConditionFacts{
-			{
-				id: "connector-known-v1",
-				state: func() familyConditionState {
-					if input.ConditionConnectorKnown {
-						return familyConditionTrue
-					}
-					return familyConditionFalse
-				}(),
-			},
-			{
-				id: "operation-terminal-v1",
-				state: func() familyConditionState {
-					if input.ConditionOperationTerminal {
-						return familyConditionTrue
-					}
-					return familyConditionFalse
-				}(),
-			},
-			{
-				id: "technical-failure-v1",
-				state: func() familyConditionState {
-					if input.ConditionTechnicalFailure {
-						return familyConditionTrue
-					}
-					return familyConditionFalse
-				}(),
-			},
-		},
-		events:                 append([]TraceEventInput(nil), input.Events...),
-		droppedEventsCount:     input.DroppedEventsCount,
-		links:                  append([]TraceLinkInput(nil), input.Links...),
-		droppedLinksCount:      input.DroppedLinksCount,
-		droppedAttributesCount: input.DroppedAttributesCount,
-	}
-	return builder.buildGeneratedTrace(generatedSpanAssetScanDescriptor{dynamicResourceFields: dynamicResourceFields}, privateInput)
+	return builder.buildGeneratedSpanFromSpec(&generatedOperationsBindingPools, 4, &input)
 }
 
 func (builder *FamilyBuilder) BuildSpanAssetScanPhase(input SpanAssetScanPhaseInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawConnectorSource.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawRunID.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawOperationID.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawEvaluationID.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawFindingID.Get()
-	generatedValue5, generatedPresent5 := input.DefenseClawScanID.Get()
-	generatedValue6, generatedPresent6 := input.DefenseClawPolicyID.Get()
-	generatedValue7, generatedPresent7 := input.DefenseClawPolicyVersion.Get()
-	generatedValue8, generatedPresent8 := input.DefenseClawEnforcementID.Get()
-	generatedValue9, generatedPresent9 := input.DefenseClawApprovalID.Get()
-	generatedValue10, generatedPresent10 := input.DefenseClawScanScanner.Get()
-	generatedValue11, generatedPresent11 := input.DefenseClawScanPhase.Get()
-	generatedValue12, generatedPresent12 := input.DefenseClawScanTargetRef.Get()
-	generatedValue13, generatedPresent13 := input.DefenseClawScanTargetType.Get()
-	generatedValue14, generatedPresent14 := input.DefenseClawScanDurationMs.Get()
-	generatedValue15, generatedPresent15 := input.DefenseClawScanFindingCount.Get()
-	generatedValue16, generatedPresent16 := input.DefenseClawScanCriticalCount.Get()
-	generatedValue17, generatedPresent17 := input.DefenseClawScanHighCount.Get()
-	generatedValue18, generatedPresent18 := input.DefenseClawScanMediumCount.Get()
-	generatedValue19, generatedPresent19 := input.DefenseClawScanLowCount.Get()
-	generatedValue20, generatedPresent20 := input.DefenseClawScanInfoCount.Get()
-	generatedValue21, generatedPresent21 := input.DefenseClawScanSeverityMax.Get()
-	generatedValue22, generatedPresent22 := input.DefenseClawScanVerdict.Get()
-	generatedValue23, generatedPresent23 := input.DefenseClawScanExitCode.Get()
-	generatedValue24, generatedPresent24 := input.DefenseClawScanErrorSummary.Get()
-	generatedValue25, generatedPresent25 := input.ErrorType.Get()
-	generatedResourceValue4, generatedResourcePresent4 := input.ResourceHostName.Get()
-	generatedResourceValue5, generatedResourcePresent5 := input.ResourceHostArch.Get()
-	generatedResourceValue6, generatedResourcePresent6 := input.ResourceOsType.Get()
-	generatedResourceValue7, generatedResourcePresent7 := input.ResourceTenantID.Get()
-	generatedResourceValue8, generatedResourcePresent8 := input.ResourceWorkspaceID.Get()
-	generatedResourceValue9, generatedResourcePresent9 := input.ResourceDefenseClawDeploymentMode.Get()
-	generatedResourceValue10, generatedResourcePresent10 := input.ResourceDefenseClawClawMode.Get()
-	generatedResourceValue12, generatedResourcePresent12 := input.ResourceDefenseClawDevicePublicKeyFingerprint.Get()
-	generatedResourceValue13, generatedResourcePresent13 := input.ResourceK8sClusterName.Get()
-	generatedResourceValue14, generatedResourcePresent14 := input.ResourceK8sNamespaceName.Get()
-	resource, dynamicResourceFields, err := mergeFamilyTraceResource(input.Resource, familyFieldValues{{key: "service.name", value: input.ResourceServiceName, present: true}, {key: "service.namespace", value: input.ResourceServiceNamespace, present: true}, {key: "service.instance.id", value: input.ResourceServiceInstanceID, present: true}, {key: "deployment.environment.name", value: input.ResourceDeploymentEnvironmentName, present: true}, {key: "host.name", value: generatedResourceValue4, present: generatedResourcePresent4}, {key: "host.arch", value: generatedResourceValue5, present: generatedResourcePresent5}, {key: "os.type", value: generatedResourceValue6, present: generatedResourcePresent6}, {key: "tenant.id", value: generatedResourceValue7, present: generatedResourcePresent7}, {key: "workspace.id", value: generatedResourceValue8, present: generatedResourcePresent8}, {key: "defenseclaw.deployment.mode", value: generatedResourceValue9, present: generatedResourcePresent9}, {key: "defenseclaw.claw.mode", value: generatedResourceValue10, present: generatedResourcePresent10}, {key: "defenseclaw.instance.id", value: input.ResourceDefenseClawInstanceID, present: true}, {key: "defenseclaw.device.public_key_fingerprint", value: generatedResourceValue12, present: generatedResourcePresent12}, {key: "k8s.cluster.name", value: generatedResourceValue13, present: generatedResourcePresent13}, {key: "k8s.namespace.name", value: generatedResourceValue14, present: generatedResourcePresent14}}, generatedTelemetryResourceContract())
-	if err != nil {
-		return Record{}, err
-	}
-	privateInput := familyTraceBuildInput{
-		envelope:          input.Envelope,
-		outcome:           Present(input.Outcome),
-		kind:              input.Kind,
-		startTimeUnixNano: input.StartTimeUnixNano,
-		endTimeUnixNano:   input.EndTimeUnixNano,
-		parentSpanID:      input.ParentSpanID,
-		traceState:        input.TraceState,
-		flags:             input.Flags,
-		status:            input.Status,
-		resource:          resource,
-		scope:             input.Scope,
-		values:            familyFieldValues{{key: "defenseclaw.connector.source", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.run.id", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.operation.id", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.evaluation.id", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.finding.id", value: generatedValue4, present: generatedPresent4}, {key: "defenseclaw.scan.id", value: generatedValue5, present: generatedPresent5}, {key: "defenseclaw.policy.id", value: generatedValue6, present: generatedPresent6}, {key: "defenseclaw.policy.version", value: generatedValue7, present: generatedPresent7}, {key: "defenseclaw.enforcement.id", value: generatedValue8, present: generatedPresent8}, {key: "defenseclaw.approval.id", value: generatedValue9, present: generatedPresent9}, {key: "defenseclaw.scan.scanner", value: generatedValue10, present: generatedPresent10}, {key: "defenseclaw.scan.phase", value: generatedValue11, present: generatedPresent11}, {key: "defenseclaw.scan.target_ref", value: generatedValue12, present: generatedPresent12}, {key: "defenseclaw.scan.target_type", value: generatedValue13, present: generatedPresent13}, {key: "defenseclaw.scan.duration_ms", value: generatedValue14, present: generatedPresent14}, {key: "defenseclaw.scan.finding_count", value: generatedValue15, present: generatedPresent15}, {key: "defenseclaw.scan.critical_count", value: generatedValue16, present: generatedPresent16}, {key: "defenseclaw.scan.high_count", value: generatedValue17, present: generatedPresent17}, {key: "defenseclaw.scan.medium_count", value: generatedValue18, present: generatedPresent18}, {key: "defenseclaw.scan.low_count", value: generatedValue19, present: generatedPresent19}, {key: "defenseclaw.scan.info_count", value: generatedValue20, present: generatedPresent20}, {key: "defenseclaw.scan.severity_max", value: generatedValue21, present: generatedPresent21}, {key: "defenseclaw.scan.verdict", value: generatedValue22, present: generatedPresent22}, {key: "defenseclaw.scan.exit_code", value: generatedValue23, present: generatedPresent23}, {key: "defenseclaw.scan.error_summary", value: generatedValue24, present: generatedPresent24}, {key: "error.type", value: generatedValue25, present: generatedPresent25}},
-		conditions: familyConditionFacts{
-			{
-				id: "connector-known-v1",
-				state: func() familyConditionState {
-					if input.ConditionConnectorKnown {
-						return familyConditionTrue
-					}
-					return familyConditionFalse
-				}(),
-			},
-			{
-				id: "operation-terminal-v1",
-				state: func() familyConditionState {
-					if input.ConditionOperationTerminal {
-						return familyConditionTrue
-					}
-					return familyConditionFalse
-				}(),
-			},
-			{
-				id: "technical-failure-v1",
-				state: func() familyConditionState {
-					if input.ConditionTechnicalFailure {
-						return familyConditionTrue
-					}
-					return familyConditionFalse
-				}(),
-			},
-		},
-		events:                 append([]TraceEventInput(nil), input.Events...),
-		droppedEventsCount:     input.DroppedEventsCount,
-		links:                  append([]TraceLinkInput(nil), input.Links...),
-		droppedLinksCount:      input.DroppedLinksCount,
-		droppedAttributesCount: input.DroppedAttributesCount,
-	}
-	return builder.buildGeneratedTrace(generatedSpanAssetScanPhaseDescriptor{dynamicResourceFields: dynamicResourceFields}, privateInput)
+	return builder.buildGeneratedSpanFromSpec(&generatedOperationsBindingPools, 5, &input)
 }
 
 func (builder *FamilyBuilder) BuildSpanAssetTransition(input SpanAssetTransitionInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawConnectorSource.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawRunID.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawOperationID.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawEvaluationID.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawFindingID.Get()
-	generatedValue5, generatedPresent5 := input.DefenseClawScanID.Get()
-	generatedValue6, generatedPresent6 := input.DefenseClawPolicyID.Get()
-	generatedValue7, generatedPresent7 := input.DefenseClawPolicyVersion.Get()
-	generatedValue8, generatedPresent8 := input.DefenseClawEnforcementID.Get()
-	generatedValue9, generatedPresent9 := input.DefenseClawApprovalID.Get()
-	generatedValue10, generatedPresent10 := input.DefenseClawPolicyEffectiveDigest.Get()
-	generatedValue11, generatedPresent11 := input.DefenseClawPolicyGeneration.Get()
-	generatedValue13, generatedPresent13 := input.DefenseClawAssetType.Get()
-	generatedValue15, generatedPresent15 := input.DefenseClawAssetPreviousState.Get()
-	generatedValue16, generatedPresent16 := input.DefenseClawAssetResultingState.Get()
-	generatedValue17, generatedPresent17 := input.DefenseClawAssetTargetRef.Get()
-	generatedValue18, generatedPresent18 := input.DefenseClawAssetTargetPath.Get()
-	generatedValue19, generatedPresent19 := input.DefenseClawAssetTransitionReason.Get()
-	generatedValue20, generatedPresent20 := input.DefenseClawAssetTransitionCode.Get()
-	generatedValue21, generatedPresent21 := input.DefenseClawAssetTransitionInitiator.Get()
-	generatedValue22, generatedPresent22 := input.DefenseClawAssetInstallAction.Get()
-	generatedValue23, generatedPresent23 := input.DefenseClawAssetFileAction.Get()
-	generatedValue24, generatedPresent24 := input.DefenseClawAssetRuntimeAction.Get()
-	generatedValue25, generatedPresent25 := input.ErrorType.Get()
-	generatedResourceValue4, generatedResourcePresent4 := input.ResourceHostName.Get()
-	generatedResourceValue5, generatedResourcePresent5 := input.ResourceHostArch.Get()
-	generatedResourceValue6, generatedResourcePresent6 := input.ResourceOsType.Get()
-	generatedResourceValue7, generatedResourcePresent7 := input.ResourceTenantID.Get()
-	generatedResourceValue8, generatedResourcePresent8 := input.ResourceWorkspaceID.Get()
-	generatedResourceValue9, generatedResourcePresent9 := input.ResourceDefenseClawDeploymentMode.Get()
-	generatedResourceValue10, generatedResourcePresent10 := input.ResourceDefenseClawClawMode.Get()
-	generatedResourceValue12, generatedResourcePresent12 := input.ResourceDefenseClawDevicePublicKeyFingerprint.Get()
-	generatedResourceValue13, generatedResourcePresent13 := input.ResourceK8sClusterName.Get()
-	generatedResourceValue14, generatedResourcePresent14 := input.ResourceK8sNamespaceName.Get()
-	resource, dynamicResourceFields, err := mergeFamilyTraceResource(input.Resource, familyFieldValues{{key: "service.name", value: input.ResourceServiceName, present: true}, {key: "service.namespace", value: input.ResourceServiceNamespace, present: true}, {key: "service.instance.id", value: input.ResourceServiceInstanceID, present: true}, {key: "deployment.environment.name", value: input.ResourceDeploymentEnvironmentName, present: true}, {key: "host.name", value: generatedResourceValue4, present: generatedResourcePresent4}, {key: "host.arch", value: generatedResourceValue5, present: generatedResourcePresent5}, {key: "os.type", value: generatedResourceValue6, present: generatedResourcePresent6}, {key: "tenant.id", value: generatedResourceValue7, present: generatedResourcePresent7}, {key: "workspace.id", value: generatedResourceValue8, present: generatedResourcePresent8}, {key: "defenseclaw.deployment.mode", value: generatedResourceValue9, present: generatedResourcePresent9}, {key: "defenseclaw.claw.mode", value: generatedResourceValue10, present: generatedResourcePresent10}, {key: "defenseclaw.instance.id", value: input.ResourceDefenseClawInstanceID, present: true}, {key: "defenseclaw.device.public_key_fingerprint", value: generatedResourceValue12, present: generatedResourcePresent12}, {key: "k8s.cluster.name", value: generatedResourceValue13, present: generatedResourcePresent13}, {key: "k8s.namespace.name", value: generatedResourceValue14, present: generatedResourcePresent14}}, generatedTelemetryResourceContract())
-	if err != nil {
-		return Record{}, err
-	}
-	privateInput := familyTraceBuildInput{
-		envelope:          input.Envelope,
-		outcome:           Present(input.Outcome),
-		kind:              input.Kind,
-		startTimeUnixNano: input.StartTimeUnixNano,
-		endTimeUnixNano:   input.EndTimeUnixNano,
-		parentSpanID:      input.ParentSpanID,
-		traceState:        input.TraceState,
-		flags:             input.Flags,
-		status:            input.Status,
-		resource:          resource,
-		scope:             input.Scope,
-		values:            familyFieldValues{{key: "defenseclaw.connector.source", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.run.id", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.operation.id", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.evaluation.id", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.finding.id", value: generatedValue4, present: generatedPresent4}, {key: "defenseclaw.scan.id", value: generatedValue5, present: generatedPresent5}, {key: "defenseclaw.policy.id", value: generatedValue6, present: generatedPresent6}, {key: "defenseclaw.policy.version", value: generatedValue7, present: generatedPresent7}, {key: "defenseclaw.enforcement.id", value: generatedValue8, present: generatedPresent8}, {key: "defenseclaw.approval.id", value: generatedValue9, present: generatedPresent9}, {key: "defenseclaw.policy.effective_digest", value: generatedValue10, present: generatedPresent10}, {key: "defenseclaw.policy.generation", value: generatedValue11, present: generatedPresent11}, {key: "defenseclaw.asset.id", value: input.DefenseClawAssetID, present: true}, {key: "defenseclaw.asset.type", value: generatedValue13, present: generatedPresent13}, {key: "defenseclaw.asset.transition", value: input.DefenseClawAssetTransition, present: true}, {key: "defenseclaw.asset.previous_state", value: generatedValue15, present: generatedPresent15}, {key: "defenseclaw.asset.resulting_state", value: generatedValue16, present: generatedPresent16}, {key: "defenseclaw.asset.target_ref", value: generatedValue17, present: generatedPresent17}, {key: "defenseclaw.asset.target_path", value: generatedValue18, present: generatedPresent18}, {key: "defenseclaw.asset.transition_reason", value: generatedValue19, present: generatedPresent19}, {key: "defenseclaw.asset.transition_code", value: generatedValue20, present: generatedPresent20}, {key: "defenseclaw.asset.transition_initiator", value: generatedValue21, present: generatedPresent21}, {key: "defenseclaw.asset.install_action", value: generatedValue22, present: generatedPresent22}, {key: "defenseclaw.asset.file_action", value: generatedValue23, present: generatedPresent23}, {key: "defenseclaw.asset.runtime_action", value: generatedValue24, present: generatedPresent24}, {key: "error.type", value: generatedValue25, present: generatedPresent25}},
-		conditions: familyConditionFacts{
-			{
-				id: "connector-known-v1",
-				state: func() familyConditionState {
-					if input.ConditionConnectorKnown {
-						return familyConditionTrue
-					}
-					return familyConditionFalse
-				}(),
-			},
-			{
-				id: "operation-terminal-v1",
-				state: func() familyConditionState {
-					if input.ConditionOperationTerminal {
-						return familyConditionTrue
-					}
-					return familyConditionFalse
-				}(),
-			},
-			{
-				id: "technical-failure-v1",
-				state: func() familyConditionState {
-					if input.ConditionTechnicalFailure {
-						return familyConditionTrue
-					}
-					return familyConditionFalse
-				}(),
-			},
-		},
-		events:                 append([]TraceEventInput(nil), input.Events...),
-		droppedEventsCount:     input.DroppedEventsCount,
-		links:                  append([]TraceLinkInput(nil), input.Links...),
-		droppedLinksCount:      input.DroppedLinksCount,
-		droppedAttributesCount: input.DroppedAttributesCount,
-	}
-	return builder.buildGeneratedTrace(generatedSpanAssetTransitionDescriptor{dynamicResourceFields: dynamicResourceFields}, privateInput)
+	return builder.buildGeneratedSpanFromSpec(&generatedOperationsBindingPools, 6, &input)
 }
 
 func (builder *FamilyBuilder) BuildSpanConfigReload(input SpanConfigReloadInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawConnectorSource.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawRunID.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawOperationID.Get()
-	generatedValue3, generatedPresent3 := input.ErrorType.Get()
-	generatedResourceValue4, generatedResourcePresent4 := input.ResourceHostName.Get()
-	generatedResourceValue5, generatedResourcePresent5 := input.ResourceHostArch.Get()
-	generatedResourceValue6, generatedResourcePresent6 := input.ResourceOsType.Get()
-	generatedResourceValue7, generatedResourcePresent7 := input.ResourceTenantID.Get()
-	generatedResourceValue8, generatedResourcePresent8 := input.ResourceWorkspaceID.Get()
-	generatedResourceValue9, generatedResourcePresent9 := input.ResourceDefenseClawDeploymentMode.Get()
-	generatedResourceValue10, generatedResourcePresent10 := input.ResourceDefenseClawClawMode.Get()
-	generatedResourceValue12, generatedResourcePresent12 := input.ResourceDefenseClawDevicePublicKeyFingerprint.Get()
-	generatedResourceValue13, generatedResourcePresent13 := input.ResourceK8sClusterName.Get()
-	generatedResourceValue14, generatedResourcePresent14 := input.ResourceK8sNamespaceName.Get()
-	resource, dynamicResourceFields, err := mergeFamilyTraceResource(input.Resource, familyFieldValues{{key: "service.name", value: input.ResourceServiceName, present: true}, {key: "service.namespace", value: input.ResourceServiceNamespace, present: true}, {key: "service.instance.id", value: input.ResourceServiceInstanceID, present: true}, {key: "deployment.environment.name", value: input.ResourceDeploymentEnvironmentName, present: true}, {key: "host.name", value: generatedResourceValue4, present: generatedResourcePresent4}, {key: "host.arch", value: generatedResourceValue5, present: generatedResourcePresent5}, {key: "os.type", value: generatedResourceValue6, present: generatedResourcePresent6}, {key: "tenant.id", value: generatedResourceValue7, present: generatedResourcePresent7}, {key: "workspace.id", value: generatedResourceValue8, present: generatedResourcePresent8}, {key: "defenseclaw.deployment.mode", value: generatedResourceValue9, present: generatedResourcePresent9}, {key: "defenseclaw.claw.mode", value: generatedResourceValue10, present: generatedResourcePresent10}, {key: "defenseclaw.instance.id", value: input.ResourceDefenseClawInstanceID, present: true}, {key: "defenseclaw.device.public_key_fingerprint", value: generatedResourceValue12, present: generatedResourcePresent12}, {key: "k8s.cluster.name", value: generatedResourceValue13, present: generatedResourcePresent13}, {key: "k8s.namespace.name", value: generatedResourceValue14, present: generatedResourcePresent14}}, generatedTelemetryResourceContract())
-	if err != nil {
-		return Record{}, err
-	}
-	privateInput := familyTraceBuildInput{
-		envelope:          input.Envelope,
-		outcome:           Present(input.Outcome),
-		kind:              input.Kind,
-		startTimeUnixNano: input.StartTimeUnixNano,
-		endTimeUnixNano:   input.EndTimeUnixNano,
-		parentSpanID:      input.ParentSpanID,
-		traceState:        input.TraceState,
-		flags:             input.Flags,
-		status:            input.Status,
-		resource:          resource,
-		scope:             input.Scope,
-		values:            familyFieldValues{{key: "defenseclaw.connector.source", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.run.id", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.operation.id", value: generatedValue2, present: generatedPresent2}, {key: "error.type", value: generatedValue3, present: generatedPresent3}},
-		conditions: familyConditionFacts{
-			{
-				id: "connector-known-v1",
-				state: func() familyConditionState {
-					if input.ConditionConnectorKnown {
-						return familyConditionTrue
-					}
-					return familyConditionFalse
-				}(),
-			},
-			{
-				id: "operation-terminal-v1",
-				state: func() familyConditionState {
-					if input.ConditionOperationTerminal {
-						return familyConditionTrue
-					}
-					return familyConditionFalse
-				}(),
-			},
-			{
-				id: "technical-failure-v1",
-				state: func() familyConditionState {
-					if input.ConditionTechnicalFailure {
-						return familyConditionTrue
-					}
-					return familyConditionFalse
-				}(),
-			},
-		},
-		events:                 append([]TraceEventInput(nil), input.Events...),
-		droppedEventsCount:     input.DroppedEventsCount,
-		links:                  append([]TraceLinkInput(nil), input.Links...),
-		droppedLinksCount:      input.DroppedLinksCount,
-		droppedAttributesCount: input.DroppedAttributesCount,
-	}
-	return builder.buildGeneratedTrace(generatedSpanConfigReloadDescriptor{dynamicResourceFields: dynamicResourceFields}, privateInput)
+	return builder.buildGeneratedSpanFromSpec(&generatedOperationsBindingPools, 7, &input)
 }
 
 func (builder *FamilyBuilder) BuildSpanDestinationExport(input SpanDestinationExportInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawConnectorSource.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawRunID.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawOperationID.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawDestinationSignal.Get()
-	generatedValue5, generatedPresent5 := input.DefenseClawDestinationDeliveryOutcome.Get()
-	generatedValue6, generatedPresent6 := input.DefenseClawDestinationDeliveredItems.Get()
-	generatedValue7, generatedPresent7 := input.DefenseClawDestinationRejectedItems.Get()
-	generatedValue8, generatedPresent8 := input.ErrorType.Get()
-	generatedResourceValue4, generatedResourcePresent4 := input.ResourceHostName.Get()
-	generatedResourceValue5, generatedResourcePresent5 := input.ResourceHostArch.Get()
-	generatedResourceValue6, generatedResourcePresent6 := input.ResourceOsType.Get()
-	generatedResourceValue7, generatedResourcePresent7 := input.ResourceTenantID.Get()
-	generatedResourceValue8, generatedResourcePresent8 := input.ResourceWorkspaceID.Get()
-	generatedResourceValue9, generatedResourcePresent9 := input.ResourceDefenseClawDeploymentMode.Get()
-	generatedResourceValue10, generatedResourcePresent10 := input.ResourceDefenseClawClawMode.Get()
-	generatedResourceValue12, generatedResourcePresent12 := input.ResourceDefenseClawDevicePublicKeyFingerprint.Get()
-	generatedResourceValue13, generatedResourcePresent13 := input.ResourceK8sClusterName.Get()
-	generatedResourceValue14, generatedResourcePresent14 := input.ResourceK8sNamespaceName.Get()
-	resource, dynamicResourceFields, err := mergeFamilyTraceResource(input.Resource, familyFieldValues{{key: "service.name", value: input.ResourceServiceName, present: true}, {key: "service.namespace", value: input.ResourceServiceNamespace, present: true}, {key: "service.instance.id", value: input.ResourceServiceInstanceID, present: true}, {key: "deployment.environment.name", value: input.ResourceDeploymentEnvironmentName, present: true}, {key: "host.name", value: generatedResourceValue4, present: generatedResourcePresent4}, {key: "host.arch", value: generatedResourceValue5, present: generatedResourcePresent5}, {key: "os.type", value: generatedResourceValue6, present: generatedResourcePresent6}, {key: "tenant.id", value: generatedResourceValue7, present: generatedResourcePresent7}, {key: "workspace.id", value: generatedResourceValue8, present: generatedResourcePresent8}, {key: "defenseclaw.deployment.mode", value: generatedResourceValue9, present: generatedResourcePresent9}, {key: "defenseclaw.claw.mode", value: generatedResourceValue10, present: generatedResourcePresent10}, {key: "defenseclaw.instance.id", value: input.ResourceDefenseClawInstanceID, present: true}, {key: "defenseclaw.device.public_key_fingerprint", value: generatedResourceValue12, present: generatedResourcePresent12}, {key: "k8s.cluster.name", value: generatedResourceValue13, present: generatedResourcePresent13}, {key: "k8s.namespace.name", value: generatedResourceValue14, present: generatedResourcePresent14}}, generatedTelemetryResourceContract())
-	if err != nil {
-		return Record{}, err
-	}
-	privateInput := familyTraceBuildInput{
-		envelope:          input.Envelope,
-		outcome:           Present(input.Outcome),
-		kind:              input.Kind,
-		startTimeUnixNano: input.StartTimeUnixNano,
-		endTimeUnixNano:   input.EndTimeUnixNano,
-		parentSpanID:      input.ParentSpanID,
-		traceState:        input.TraceState,
-		flags:             input.Flags,
-		status:            input.Status,
-		resource:          resource,
-		scope:             input.Scope,
-		values:            familyFieldValues{{key: "defenseclaw.connector.source", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.run.id", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.operation.id", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.destination.id", value: input.DefenseClawDestinationID, present: true}, {key: "defenseclaw.destination.signal", value: generatedValue4, present: generatedPresent4}, {key: "defenseclaw.destination.delivery_outcome", value: generatedValue5, present: generatedPresent5}, {key: "defenseclaw.destination.delivered_items", value: generatedValue6, present: generatedPresent6}, {key: "defenseclaw.destination.rejected_items", value: generatedValue7, present: generatedPresent7}, {key: "error.type", value: generatedValue8, present: generatedPresent8}},
-		conditions: familyConditionFacts{
-			{
-				id: "connector-known-v1",
-				state: func() familyConditionState {
-					if input.ConditionConnectorKnown {
-						return familyConditionTrue
-					}
-					return familyConditionFalse
-				}(),
-			},
-			{
-				id: "operation-terminal-v1",
-				state: func() familyConditionState {
-					if input.ConditionOperationTerminal {
-						return familyConditionTrue
-					}
-					return familyConditionFalse
-				}(),
-			},
-			{
-				id: "technical-failure-v1",
-				state: func() familyConditionState {
-					if input.ConditionTechnicalFailure {
-						return familyConditionTrue
-					}
-					return familyConditionFalse
-				}(),
-			},
-		},
-		events:                 append([]TraceEventInput(nil), input.Events...),
-		droppedEventsCount:     input.DroppedEventsCount,
-		links:                  append([]TraceLinkInput(nil), input.Links...),
-		droppedLinksCount:      input.DroppedLinksCount,
-		droppedAttributesCount: input.DroppedAttributesCount,
-	}
-	return builder.buildGeneratedTrace(generatedSpanDestinationExportDescriptor{dynamicResourceFields: dynamicResourceFields}, privateInput)
+	return builder.buildGeneratedSpanFromSpec(&generatedOperationsBindingPools, 8, &input)
 }
 
 func (builder *FamilyBuilder) BuildSpanDiagnosticCanary(input SpanDiagnosticCanaryInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawConnectorSource.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawRunID.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawOperationID.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawDestinationID.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawDestinationSignal.Get()
-	generatedValue5, generatedPresent5 := input.DefenseClawDestinationDeliveryOutcome.Get()
-	generatedValue6, generatedPresent6 := input.DefenseClawDestinationDeliveredItems.Get()
-	generatedValue7, generatedPresent7 := input.DefenseClawDestinationRejectedItems.Get()
-	generatedValue8, generatedPresent8 := input.ErrorType.Get()
-	generatedResourceValue4, generatedResourcePresent4 := input.ResourceHostName.Get()
-	generatedResourceValue5, generatedResourcePresent5 := input.ResourceHostArch.Get()
-	generatedResourceValue6, generatedResourcePresent6 := input.ResourceOsType.Get()
-	generatedResourceValue7, generatedResourcePresent7 := input.ResourceTenantID.Get()
-	generatedResourceValue8, generatedResourcePresent8 := input.ResourceWorkspaceID.Get()
-	generatedResourceValue9, generatedResourcePresent9 := input.ResourceDefenseClawDeploymentMode.Get()
-	generatedResourceValue10, generatedResourcePresent10 := input.ResourceDefenseClawClawMode.Get()
-	generatedResourceValue12, generatedResourcePresent12 := input.ResourceDefenseClawDevicePublicKeyFingerprint.Get()
-	generatedResourceValue13, generatedResourcePresent13 := input.ResourceK8sClusterName.Get()
-	generatedResourceValue14, generatedResourcePresent14 := input.ResourceK8sNamespaceName.Get()
-	resource, dynamicResourceFields, err := mergeFamilyTraceResource(input.Resource, familyFieldValues{{key: "service.name", value: input.ResourceServiceName, present: true}, {key: "service.namespace", value: input.ResourceServiceNamespace, present: true}, {key: "service.instance.id", value: input.ResourceServiceInstanceID, present: true}, {key: "deployment.environment.name", value: input.ResourceDeploymentEnvironmentName, present: true}, {key: "host.name", value: generatedResourceValue4, present: generatedResourcePresent4}, {key: "host.arch", value: generatedResourceValue5, present: generatedResourcePresent5}, {key: "os.type", value: generatedResourceValue6, present: generatedResourcePresent6}, {key: "tenant.id", value: generatedResourceValue7, present: generatedResourcePresent7}, {key: "workspace.id", value: generatedResourceValue8, present: generatedResourcePresent8}, {key: "defenseclaw.deployment.mode", value: generatedResourceValue9, present: generatedResourcePresent9}, {key: "defenseclaw.claw.mode", value: generatedResourceValue10, present: generatedResourcePresent10}, {key: "defenseclaw.instance.id", value: input.ResourceDefenseClawInstanceID, present: true}, {key: "defenseclaw.device.public_key_fingerprint", value: generatedResourceValue12, present: generatedResourcePresent12}, {key: "k8s.cluster.name", value: generatedResourceValue13, present: generatedResourcePresent13}, {key: "k8s.namespace.name", value: generatedResourceValue14, present: generatedResourcePresent14}}, generatedTelemetryResourceContract())
-	if err != nil {
-		return Record{}, err
-	}
-	privateInput := familyTraceBuildInput{
-		envelope:          input.Envelope,
-		outcome:           Present(input.Outcome),
-		kind:              input.Kind,
-		startTimeUnixNano: input.StartTimeUnixNano,
-		endTimeUnixNano:   input.EndTimeUnixNano,
-		parentSpanID:      input.ParentSpanID,
-		traceState:        input.TraceState,
-		flags:             input.Flags,
-		status:            input.Status,
-		resource:          resource,
-		scope:             input.Scope,
-		values:            familyFieldValues{{key: "defenseclaw.connector.source", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.run.id", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.operation.id", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.destination.id", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.destination.signal", value: generatedValue4, present: generatedPresent4}, {key: "defenseclaw.destination.delivery_outcome", value: generatedValue5, present: generatedPresent5}, {key: "defenseclaw.destination.delivered_items", value: generatedValue6, present: generatedPresent6}, {key: "defenseclaw.destination.rejected_items", value: generatedValue7, present: generatedPresent7}, {key: "error.type", value: generatedValue8, present: generatedPresent8}},
-		conditions: familyConditionFacts{
-			{
-				id: "connector-known-v1",
-				state: func() familyConditionState {
-					if input.ConditionConnectorKnown {
-						return familyConditionTrue
-					}
-					return familyConditionFalse
-				}(),
-			},
-			{
-				id: "operation-terminal-v1",
-				state: func() familyConditionState {
-					if input.ConditionOperationTerminal {
-						return familyConditionTrue
-					}
-					return familyConditionFalse
-				}(),
-			},
-			{
-				id: "technical-failure-v1",
-				state: func() familyConditionState {
-					if input.ConditionTechnicalFailure {
-						return familyConditionTrue
-					}
-					return familyConditionFalse
-				}(),
-			},
-		},
-		events:                 append([]TraceEventInput(nil), input.Events...),
-		droppedEventsCount:     input.DroppedEventsCount,
-		links:                  append([]TraceLinkInput(nil), input.Links...),
-		droppedLinksCount:      input.DroppedLinksCount,
-		droppedAttributesCount: input.DroppedAttributesCount,
-	}
-	return builder.buildGeneratedTrace(generatedSpanDiagnosticCanaryDescriptor{dynamicResourceFields: dynamicResourceFields}, privateInput)
+	return builder.buildGeneratedSpanFromSpec(&generatedOperationsBindingPools, 9, &input)
 }
 
 func (builder *FamilyBuilder) BuildSpanNetworkRequest(input SpanNetworkRequestInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawConnectorSource.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawRunID.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawOperationID.Get()
-	generatedValue4, generatedPresent4 := input.HTTPResponseStatusCode.Get()
-	generatedValue5, generatedPresent5 := input.URLScheme.Get()
-	generatedValue6, generatedPresent6 := input.URLFull.Get()
-	generatedValue7, generatedPresent7 := input.ServerAddress.Get()
-	generatedValue8, generatedPresent8 := input.ServerPort.Get()
-	generatedValue9, generatedPresent9 := input.NetworkProtocolName.Get()
-	generatedValue10, generatedPresent10 := input.NetworkProtocolVersion.Get()
-	generatedValue11, generatedPresent11 := input.DefenseClawEvaluationID.Get()
-	generatedValue12, generatedPresent12 := input.DefenseClawFindingID.Get()
-	generatedValue13, generatedPresent13 := input.DefenseClawScanID.Get()
-	generatedValue14, generatedPresent14 := input.DefenseClawPolicyID.Get()
-	generatedValue15, generatedPresent15 := input.DefenseClawPolicyVersion.Get()
-	generatedValue16, generatedPresent16 := input.DefenseClawEnforcementID.Get()
-	generatedValue17, generatedPresent17 := input.DefenseClawApprovalID.Get()
-	generatedValue18, generatedPresent18 := input.DefenseClawNetworkTargetRef.Get()
-	generatedValue19, generatedPresent19 := input.DefenseClawNetworkTargetPath.Get()
-	generatedValue20, generatedPresent20 := input.DefenseClawNetworkResolvedIp.Get()
-	generatedValue21, generatedPresent21 := input.DefenseClawNetworkPolicyOutcome.Get()
-	generatedValue22, generatedPresent22 := input.DefenseClawNetworkDecision.Get()
-	generatedValue23, generatedPresent23 := input.DefenseClawNetworkDecisionCode.Get()
-	generatedValue24, generatedPresent24 := input.DefenseClawNetworkReason.Get()
-	generatedValue25, generatedPresent25 := input.DefenseClawNetworkBranch.Get()
-	generatedValue26, generatedPresent26 := input.DefenseClawNetworkSource.Get()
-	generatedValue27, generatedPresent27 := input.DefenseClawNetworkBodyShape.Get()
-	generatedValue28, generatedPresent28 := input.DefenseClawNetworkLooksLikeLLM.Get()
-	generatedValue29, generatedPresent29 := input.DefenseClawNetworkBlocked.Get()
-	generatedValue30, generatedPresent30 := input.DefenseClawNetworkBodyInspected.Get()
-	generatedValue31, generatedPresent31 := input.DefenseClawNetworkBodyOverCap.Get()
-	generatedValue32, generatedPresent32 := input.ErrorType.Get()
-	generatedResourceValue4, generatedResourcePresent4 := input.ResourceHostName.Get()
-	generatedResourceValue5, generatedResourcePresent5 := input.ResourceHostArch.Get()
-	generatedResourceValue6, generatedResourcePresent6 := input.ResourceOsType.Get()
-	generatedResourceValue7, generatedResourcePresent7 := input.ResourceTenantID.Get()
-	generatedResourceValue8, generatedResourcePresent8 := input.ResourceWorkspaceID.Get()
-	generatedResourceValue9, generatedResourcePresent9 := input.ResourceDefenseClawDeploymentMode.Get()
-	generatedResourceValue10, generatedResourcePresent10 := input.ResourceDefenseClawClawMode.Get()
-	generatedResourceValue12, generatedResourcePresent12 := input.ResourceDefenseClawDevicePublicKeyFingerprint.Get()
-	generatedResourceValue13, generatedResourcePresent13 := input.ResourceK8sClusterName.Get()
-	generatedResourceValue14, generatedResourcePresent14 := input.ResourceK8sNamespaceName.Get()
-	resource, dynamicResourceFields, err := mergeFamilyTraceResource(input.Resource, familyFieldValues{{key: "service.name", value: input.ResourceServiceName, present: true}, {key: "service.namespace", value: input.ResourceServiceNamespace, present: true}, {key: "service.instance.id", value: input.ResourceServiceInstanceID, present: true}, {key: "deployment.environment.name", value: input.ResourceDeploymentEnvironmentName, present: true}, {key: "host.name", value: generatedResourceValue4, present: generatedResourcePresent4}, {key: "host.arch", value: generatedResourceValue5, present: generatedResourcePresent5}, {key: "os.type", value: generatedResourceValue6, present: generatedResourcePresent6}, {key: "tenant.id", value: generatedResourceValue7, present: generatedResourcePresent7}, {key: "workspace.id", value: generatedResourceValue8, present: generatedResourcePresent8}, {key: "defenseclaw.deployment.mode", value: generatedResourceValue9, present: generatedResourcePresent9}, {key: "defenseclaw.claw.mode", value: generatedResourceValue10, present: generatedResourcePresent10}, {key: "defenseclaw.instance.id", value: input.ResourceDefenseClawInstanceID, present: true}, {key: "defenseclaw.device.public_key_fingerprint", value: generatedResourceValue12, present: generatedResourcePresent12}, {key: "k8s.cluster.name", value: generatedResourceValue13, present: generatedResourcePresent13}, {key: "k8s.namespace.name", value: generatedResourceValue14, present: generatedResourcePresent14}}, generatedTelemetryResourceContract())
-	if err != nil {
-		return Record{}, err
-	}
-	privateInput := familyTraceBuildInput{
-		envelope:          input.Envelope,
-		outcome:           Present(input.Outcome),
-		kind:              input.Kind,
-		startTimeUnixNano: input.StartTimeUnixNano,
-		endTimeUnixNano:   input.EndTimeUnixNano,
-		parentSpanID:      input.ParentSpanID,
-		traceState:        input.TraceState,
-		flags:             input.Flags,
-		status:            input.Status,
-		resource:          resource,
-		scope:             input.Scope,
-		values:            familyFieldValues{{key: "defenseclaw.connector.source", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.run.id", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.operation.id", value: generatedValue2, present: generatedPresent2}, {key: "http.request.method", value: input.HTTPRequestMethod, present: true}, {key: "http.response.status_code", value: generatedValue4, present: generatedPresent4}, {key: "url.scheme", value: generatedValue5, present: generatedPresent5}, {key: "url.full", value: generatedValue6, present: generatedPresent6}, {key: "server.address", value: generatedValue7, present: generatedPresent7}, {key: "server.port", value: generatedValue8, present: generatedPresent8}, {key: "network.protocol.name", value: generatedValue9, present: generatedPresent9}, {key: "network.protocol.version", value: generatedValue10, present: generatedPresent10}, {key: "defenseclaw.evaluation.id", value: generatedValue11, present: generatedPresent11}, {key: "defenseclaw.finding.id", value: generatedValue12, present: generatedPresent12}, {key: "defenseclaw.scan.id", value: generatedValue13, present: generatedPresent13}, {key: "defenseclaw.policy.id", value: generatedValue14, present: generatedPresent14}, {key: "defenseclaw.policy.version", value: generatedValue15, present: generatedPresent15}, {key: "defenseclaw.enforcement.id", value: generatedValue16, present: generatedPresent16}, {key: "defenseclaw.approval.id", value: generatedValue17, present: generatedPresent17}, {key: "defenseclaw.network.target_ref", value: generatedValue18, present: generatedPresent18}, {key: "defenseclaw.network.target_path", value: generatedValue19, present: generatedPresent19}, {key: "defenseclaw.network.resolved_ip", value: generatedValue20, present: generatedPresent20}, {key: "defenseclaw.network.policy_outcome", value: generatedValue21, present: generatedPresent21}, {key: "defenseclaw.network.decision", value: generatedValue22, present: generatedPresent22}, {key: "defenseclaw.network.decision_code", value: generatedValue23, present: generatedPresent23}, {key: "defenseclaw.network.reason", value: generatedValue24, present: generatedPresent24}, {key: "defenseclaw.network.branch", value: generatedValue25, present: generatedPresent25}, {key: "defenseclaw.network.source", value: generatedValue26, present: generatedPresent26}, {key: "defenseclaw.network.body_shape", value: generatedValue27, present: generatedPresent27}, {key: "defenseclaw.network.looks_like_llm", value: generatedValue28, present: generatedPresent28}, {key: "defenseclaw.network.blocked", value: generatedValue29, present: generatedPresent29}, {key: "defenseclaw.network.body_inspected", value: generatedValue30, present: generatedPresent30}, {key: "defenseclaw.network.body_over_cap", value: generatedValue31, present: generatedPresent31}, {key: "error.type", value: generatedValue32, present: generatedPresent32}},
-		conditions: familyConditionFacts{
-			{
-				id: "connector-known-v1",
-				state: func() familyConditionState {
-					if input.ConditionConnectorKnown {
-						return familyConditionTrue
-					}
-					return familyConditionFalse
-				}(),
-			},
-			{
-				id: "operation-terminal-v1",
-				state: func() familyConditionState {
-					if input.ConditionOperationTerminal {
-						return familyConditionTrue
-					}
-					return familyConditionFalse
-				}(),
-			},
-			{
-				id: "technical-failure-v1",
-				state: func() familyConditionState {
-					if input.ConditionTechnicalFailure {
-						return familyConditionTrue
-					}
-					return familyConditionFalse
-				}(),
-			},
-		},
-		events:                 append([]TraceEventInput(nil), input.Events...),
-		droppedEventsCount:     input.DroppedEventsCount,
-		links:                  append([]TraceLinkInput(nil), input.Links...),
-		droppedLinksCount:      input.DroppedLinksCount,
-		droppedAttributesCount: input.DroppedAttributesCount,
-	}
-	return builder.buildGeneratedTrace(generatedSpanNetworkRequestDescriptor{dynamicResourceFields: dynamicResourceFields}, privateInput)
+	return builder.buildGeneratedSpanFromSpec(&generatedOperationsBindingPools, 10, &input)
 }
 
 func (builder *FamilyBuilder) BuildSpanTelemetryNormalize(input SpanTelemetryNormalizeInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawConnectorSource.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawRunID.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawOperationID.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawTelemetryRecordCount.Get()
-	generatedValue5, generatedPresent5 := input.DefenseClawTelemetryByteCount.Get()
-	generatedValue6, generatedPresent6 := input.DefenseClawTelemetryRejectionReason.Get()
-	generatedValue7, generatedPresent7 := input.DefenseClawTelemetryPayloadFormat.Get()
-	generatedValue8, generatedPresent8 := input.DefenseClawTelemetryResourceCount.Get()
-	generatedValue9, generatedPresent9 := input.DefenseClawTelemetryWireBytes.Get()
-	generatedValue10, generatedPresent10 := input.DefenseClawTelemetryNormalizedBytes.Get()
-	generatedValue11, generatedPresent11 := input.DefenseClawTelemetryLatencyMs.Get()
-	generatedValue12, generatedPresent12 := input.DefenseClawTelemetryRejectionReasonClass.Get()
-	generatedValue13, generatedPresent13 := input.ErrorType.Get()
-	generatedResourceValue4, generatedResourcePresent4 := input.ResourceHostName.Get()
-	generatedResourceValue5, generatedResourcePresent5 := input.ResourceHostArch.Get()
-	generatedResourceValue6, generatedResourcePresent6 := input.ResourceOsType.Get()
-	generatedResourceValue7, generatedResourcePresent7 := input.ResourceTenantID.Get()
-	generatedResourceValue8, generatedResourcePresent8 := input.ResourceWorkspaceID.Get()
-	generatedResourceValue9, generatedResourcePresent9 := input.ResourceDefenseClawDeploymentMode.Get()
-	generatedResourceValue10, generatedResourcePresent10 := input.ResourceDefenseClawClawMode.Get()
-	generatedResourceValue12, generatedResourcePresent12 := input.ResourceDefenseClawDevicePublicKeyFingerprint.Get()
-	generatedResourceValue13, generatedResourcePresent13 := input.ResourceK8sClusterName.Get()
-	generatedResourceValue14, generatedResourcePresent14 := input.ResourceK8sNamespaceName.Get()
-	resource, dynamicResourceFields, err := mergeFamilyTraceResource(input.Resource, familyFieldValues{{key: "service.name", value: input.ResourceServiceName, present: true}, {key: "service.namespace", value: input.ResourceServiceNamespace, present: true}, {key: "service.instance.id", value: input.ResourceServiceInstanceID, present: true}, {key: "deployment.environment.name", value: input.ResourceDeploymentEnvironmentName, present: true}, {key: "host.name", value: generatedResourceValue4, present: generatedResourcePresent4}, {key: "host.arch", value: generatedResourceValue5, present: generatedResourcePresent5}, {key: "os.type", value: generatedResourceValue6, present: generatedResourcePresent6}, {key: "tenant.id", value: generatedResourceValue7, present: generatedResourcePresent7}, {key: "workspace.id", value: generatedResourceValue8, present: generatedResourcePresent8}, {key: "defenseclaw.deployment.mode", value: generatedResourceValue9, present: generatedResourcePresent9}, {key: "defenseclaw.claw.mode", value: generatedResourceValue10, present: generatedResourcePresent10}, {key: "defenseclaw.instance.id", value: input.ResourceDefenseClawInstanceID, present: true}, {key: "defenseclaw.device.public_key_fingerprint", value: generatedResourceValue12, present: generatedResourcePresent12}, {key: "k8s.cluster.name", value: generatedResourceValue13, present: generatedResourcePresent13}, {key: "k8s.namespace.name", value: generatedResourceValue14, present: generatedResourcePresent14}}, generatedTelemetryResourceContract())
-	if err != nil {
-		return Record{}, err
-	}
-	privateInput := familyTraceBuildInput{
-		envelope:          input.Envelope,
-		outcome:           Present(input.Outcome),
-		kind:              input.Kind,
-		startTimeUnixNano: input.StartTimeUnixNano,
-		endTimeUnixNano:   input.EndTimeUnixNano,
-		parentSpanID:      input.ParentSpanID,
-		traceState:        input.TraceState,
-		flags:             input.Flags,
-		status:            input.Status,
-		resource:          resource,
-		scope:             input.Scope,
-		values:            familyFieldValues{{key: "defenseclaw.connector.source", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.run.id", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.operation.id", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.telemetry.signal", value: input.DefenseClawTelemetrySignal, present: true}, {key: "defenseclaw.telemetry.record_count", value: generatedValue4, present: generatedPresent4}, {key: "defenseclaw.telemetry.byte_count", value: generatedValue5, present: generatedPresent5}, {key: "defenseclaw.telemetry.rejection_reason", value: generatedValue6, present: generatedPresent6}, {key: "defenseclaw.telemetry.payload_format", value: generatedValue7, present: generatedPresent7}, {key: "defenseclaw.telemetry.resource_count", value: generatedValue8, present: generatedPresent8}, {key: "defenseclaw.telemetry.wire_bytes", value: generatedValue9, present: generatedPresent9}, {key: "defenseclaw.telemetry.normalized_bytes", value: generatedValue10, present: generatedPresent10}, {key: "defenseclaw.telemetry.latency_ms", value: generatedValue11, present: generatedPresent11}, {key: "defenseclaw.telemetry.rejection_reason_class", value: generatedValue12, present: generatedPresent12}, {key: "error.type", value: generatedValue13, present: generatedPresent13}},
-		conditions: familyConditionFacts{
-			{
-				id: "connector-known-v1",
-				state: func() familyConditionState {
-					if input.ConditionConnectorKnown {
-						return familyConditionTrue
-					}
-					return familyConditionFalse
-				}(),
-			},
-			{
-				id: "operation-terminal-v1",
-				state: func() familyConditionState {
-					if input.ConditionOperationTerminal {
-						return familyConditionTrue
-					}
-					return familyConditionFalse
-				}(),
-			},
-			{
-				id: "technical-failure-v1",
-				state: func() familyConditionState {
-					if input.ConditionTechnicalFailure {
-						return familyConditionTrue
-					}
-					return familyConditionFalse
-				}(),
-			},
-		},
-		events:                 append([]TraceEventInput(nil), input.Events...),
-		droppedEventsCount:     input.DroppedEventsCount,
-		links:                  append([]TraceLinkInput(nil), input.Links...),
-		droppedLinksCount:      input.DroppedLinksCount,
-		droppedAttributesCount: input.DroppedAttributesCount,
-	}
-	return builder.buildGeneratedTrace(generatedSpanTelemetryNormalizeDescriptor{dynamicResourceFields: dynamicResourceFields}, privateInput)
+	return builder.buildGeneratedSpanFromSpec(&generatedOperationsBindingPools, 11, &input)
 }
 
 func (builder *FamilyBuilder) BuildSpanTelemetryReceive(input SpanTelemetryReceiveInput) (Record, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawConnectorSource.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawRunID.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawOperationID.Get()
-	generatedValue4, generatedPresent4 := input.HTTPResponseStatusCode.Get()
-	generatedValue5, generatedPresent5 := input.URLScheme.Get()
-	generatedValue6, generatedPresent6 := input.URLFull.Get()
-	generatedValue7, generatedPresent7 := input.ServerAddress.Get()
-	generatedValue8, generatedPresent8 := input.ServerPort.Get()
-	generatedValue9, generatedPresent9 := input.NetworkProtocolName.Get()
-	generatedValue10, generatedPresent10 := input.NetworkProtocolVersion.Get()
-	generatedValue11, generatedPresent11 := input.DefenseClawTelemetrySignal.Get()
-	generatedValue12, generatedPresent12 := input.DefenseClawTelemetryRecordCount.Get()
-	generatedValue13, generatedPresent13 := input.DefenseClawTelemetryByteCount.Get()
-	generatedValue14, generatedPresent14 := input.DefenseClawTelemetryRejectionReason.Get()
-	generatedValue15, generatedPresent15 := input.DefenseClawTelemetryPayloadFormat.Get()
-	generatedValue16, generatedPresent16 := input.DefenseClawTelemetryResourceCount.Get()
-	generatedValue17, generatedPresent17 := input.DefenseClawTelemetryWireBytes.Get()
-	generatedValue18, generatedPresent18 := input.DefenseClawTelemetryNormalizedBytes.Get()
-	generatedValue19, generatedPresent19 := input.DefenseClawTelemetryLatencyMs.Get()
-	generatedValue20, generatedPresent20 := input.DefenseClawTelemetryRejectionReasonClass.Get()
-	generatedValue21, generatedPresent21 := input.ErrorType.Get()
-	generatedResourceValue4, generatedResourcePresent4 := input.ResourceHostName.Get()
-	generatedResourceValue5, generatedResourcePresent5 := input.ResourceHostArch.Get()
-	generatedResourceValue6, generatedResourcePresent6 := input.ResourceOsType.Get()
-	generatedResourceValue7, generatedResourcePresent7 := input.ResourceTenantID.Get()
-	generatedResourceValue8, generatedResourcePresent8 := input.ResourceWorkspaceID.Get()
-	generatedResourceValue9, generatedResourcePresent9 := input.ResourceDefenseClawDeploymentMode.Get()
-	generatedResourceValue10, generatedResourcePresent10 := input.ResourceDefenseClawClawMode.Get()
-	generatedResourceValue12, generatedResourcePresent12 := input.ResourceDefenseClawDevicePublicKeyFingerprint.Get()
-	generatedResourceValue13, generatedResourcePresent13 := input.ResourceK8sClusterName.Get()
-	generatedResourceValue14, generatedResourcePresent14 := input.ResourceK8sNamespaceName.Get()
-	resource, dynamicResourceFields, err := mergeFamilyTraceResource(input.Resource, familyFieldValues{{key: "service.name", value: input.ResourceServiceName, present: true}, {key: "service.namespace", value: input.ResourceServiceNamespace, present: true}, {key: "service.instance.id", value: input.ResourceServiceInstanceID, present: true}, {key: "deployment.environment.name", value: input.ResourceDeploymentEnvironmentName, present: true}, {key: "host.name", value: generatedResourceValue4, present: generatedResourcePresent4}, {key: "host.arch", value: generatedResourceValue5, present: generatedResourcePresent5}, {key: "os.type", value: generatedResourceValue6, present: generatedResourcePresent6}, {key: "tenant.id", value: generatedResourceValue7, present: generatedResourcePresent7}, {key: "workspace.id", value: generatedResourceValue8, present: generatedResourcePresent8}, {key: "defenseclaw.deployment.mode", value: generatedResourceValue9, present: generatedResourcePresent9}, {key: "defenseclaw.claw.mode", value: generatedResourceValue10, present: generatedResourcePresent10}, {key: "defenseclaw.instance.id", value: input.ResourceDefenseClawInstanceID, present: true}, {key: "defenseclaw.device.public_key_fingerprint", value: generatedResourceValue12, present: generatedResourcePresent12}, {key: "k8s.cluster.name", value: generatedResourceValue13, present: generatedResourcePresent13}, {key: "k8s.namespace.name", value: generatedResourceValue14, present: generatedResourcePresent14}}, generatedTelemetryResourceContract())
-	if err != nil {
-		return Record{}, err
-	}
-	privateInput := familyTraceBuildInput{
-		envelope:          input.Envelope,
-		outcome:           Present(input.Outcome),
-		kind:              input.Kind,
-		startTimeUnixNano: input.StartTimeUnixNano,
-		endTimeUnixNano:   input.EndTimeUnixNano,
-		parentSpanID:      input.ParentSpanID,
-		traceState:        input.TraceState,
-		flags:             input.Flags,
-		status:            input.Status,
-		resource:          resource,
-		scope:             input.Scope,
-		values:            familyFieldValues{{key: "defenseclaw.connector.source", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.run.id", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.operation.id", value: generatedValue2, present: generatedPresent2}, {key: "http.request.method", value: input.HTTPRequestMethod, present: true}, {key: "http.response.status_code", value: generatedValue4, present: generatedPresent4}, {key: "url.scheme", value: generatedValue5, present: generatedPresent5}, {key: "url.full", value: generatedValue6, present: generatedPresent6}, {key: "server.address", value: generatedValue7, present: generatedPresent7}, {key: "server.port", value: generatedValue8, present: generatedPresent8}, {key: "network.protocol.name", value: generatedValue9, present: generatedPresent9}, {key: "network.protocol.version", value: generatedValue10, present: generatedPresent10}, {key: "defenseclaw.telemetry.signal", value: generatedValue11, present: generatedPresent11}, {key: "defenseclaw.telemetry.record_count", value: generatedValue12, present: generatedPresent12}, {key: "defenseclaw.telemetry.byte_count", value: generatedValue13, present: generatedPresent13}, {key: "defenseclaw.telemetry.rejection_reason", value: generatedValue14, present: generatedPresent14}, {key: "defenseclaw.telemetry.payload_format", value: generatedValue15, present: generatedPresent15}, {key: "defenseclaw.telemetry.resource_count", value: generatedValue16, present: generatedPresent16}, {key: "defenseclaw.telemetry.wire_bytes", value: generatedValue17, present: generatedPresent17}, {key: "defenseclaw.telemetry.normalized_bytes", value: generatedValue18, present: generatedPresent18}, {key: "defenseclaw.telemetry.latency_ms", value: generatedValue19, present: generatedPresent19}, {key: "defenseclaw.telemetry.rejection_reason_class", value: generatedValue20, present: generatedPresent20}, {key: "error.type", value: generatedValue21, present: generatedPresent21}},
-		conditions: familyConditionFacts{
-			{
-				id: "connector-known-v1",
-				state: func() familyConditionState {
-					if input.ConditionConnectorKnown {
-						return familyConditionTrue
-					}
-					return familyConditionFalse
-				}(),
-			},
-			{
-				id: "operation-terminal-v1",
-				state: func() familyConditionState {
-					if input.ConditionOperationTerminal {
-						return familyConditionTrue
-					}
-					return familyConditionFalse
-				}(),
-			},
-			{
-				id: "technical-failure-v1",
-				state: func() familyConditionState {
-					if input.ConditionTechnicalFailure {
-						return familyConditionTrue
-					}
-					return familyConditionFalse
-				}(),
-			},
-		},
-		events:                 append([]TraceEventInput(nil), input.Events...),
-		droppedEventsCount:     input.DroppedEventsCount,
-		links:                  append([]TraceLinkInput(nil), input.Links...),
-		droppedLinksCount:      input.DroppedLinksCount,
-		droppedAttributesCount: input.DroppedAttributesCount,
-	}
-	return builder.buildGeneratedTrace(generatedSpanTelemetryReceiveDescriptor{dynamicResourceFields: dynamicResourceFields}, privateInput)
+	return builder.buildGeneratedSpanFromSpec(&generatedOperationsBindingPools, 12, &input)
 }
 
 type SpanAdminOperationExceptionEventInput struct {
@@ -10938,306 +5781,67 @@ type SpanTelemetryReceiveTelemetryDroppedEventInput struct {
 }
 
 func NewSpanAdminOperationExceptionEvent(input SpanAdminOperationExceptionEventInput) (TraceEventInput, error) {
-	generatedValue0, generatedPresent0 := input.ErrorType.Get()
-	generatedValue1, generatedPresent1 := input.ExceptionType.Get()
-	generatedValue2, generatedPresent2 := input.ExceptionMessage.Get()
-	generatedValue3, generatedPresent3 := input.ExceptionStacktrace.Get()
-	return TraceEventInput{
-		TimeUnixNano:           input.TimeUnixNano,
-		DroppedAttributesCount: input.DroppedAttributesCount,
-		contract:               generatedSpanAdminOperationExceptionEventContract(),
-		values:                 familyFieldValues{{key: "error.type", value: generatedValue0, present: generatedPresent0}, {key: "exception.type", value: generatedValue1, present: generatedPresent1}, {key: "exception.message", value: generatedValue2, present: generatedPresent2}, {key: "exception.stacktrace", value: generatedValue3, present: generatedPresent3}},
-		conditions: familyConditionFacts{
-			{
-				id: "technical-failure-v1",
-				state: func() familyConditionState {
-					if input.ConditionTechnicalFailure {
-						return familyConditionTrue
-					}
-					return familyConditionFalse
-				}(),
-			},
-		},
-	}, nil
+	return buildGeneratedEventFromSpec(&generatedOperationsBindingPools, 0, input.TimeUnixNano, input.DroppedAttributesCount, &input)
 }
 
 func NewSpanAgentTransitionContentRedactedEvent(input SpanAgentTransitionContentRedactedEventInput) (TraceEventInput, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawBucket.Get()
-	return TraceEventInput{
-		TimeUnixNano:           input.TimeUnixNano,
-		DroppedAttributesCount: input.DroppedAttributesCount,
-		contract:               generatedSpanAgentTransitionContentRedactedEventContract(),
-		values:                 familyFieldValues{{key: "defenseclaw.bucket", value: generatedValue0, present: generatedPresent0}},
-		conditions:             familyConditionFacts{},
-	}, nil
+	return buildGeneratedEventFromSpec(&generatedOperationsBindingPools, 1, input.TimeUnixNano, input.DroppedAttributesCount, &input)
 }
 
 func NewSpanAgentTransitionHookDecisionEvent(input SpanAgentTransitionHookDecisionEventInput) (TraceEventInput, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawGuardrailProfileName.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawEvaluationID.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawGuardrailRawAction.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawGuardrailEffectiveAction.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawSecuritySeverity.Get()
-	generatedValue5, generatedPresent5 := input.DefenseClawGuardrailWouldBlock.Get()
-	generatedValue6, generatedPresent6 := input.DefenseClawGuardrailEnforced.Get()
-	generatedValue7, generatedPresent7 := input.DefenseClawPolicyEffectiveDigest.Get()
-	generatedValue8, generatedPresent8 := input.DefenseClawPolicyGeneration.Get()
-	return TraceEventInput{
-		TimeUnixNano:           input.TimeUnixNano,
-		DroppedAttributesCount: input.DroppedAttributesCount,
-		contract:               generatedSpanAgentTransitionHookDecisionEventContract(),
-		values:                 familyFieldValues{{key: "defenseclaw.guardrail.profile.name", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.evaluation.id", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.guardrail.raw_action", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.guardrail.effective_action", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.security.severity", value: generatedValue4, present: generatedPresent4}, {key: "defenseclaw.guardrail.would_block", value: generatedValue5, present: generatedPresent5}, {key: "defenseclaw.guardrail.enforced", value: generatedValue6, present: generatedPresent6}, {key: "defenseclaw.policy.effective_digest", value: generatedValue7, present: generatedPresent7}, {key: "defenseclaw.policy.generation", value: generatedValue8, present: generatedPresent8}},
-		conditions:             familyConditionFacts{},
-	}, nil
+	return buildGeneratedEventFromSpec(&generatedOperationsBindingPools, 2, input.TimeUnixNano, input.DroppedAttributesCount, &input)
 }
 
 func NewSpanAssetScanEnforcementRequestedEvent(input SpanAssetScanEnforcementRequestedEventInput) (TraceEventInput, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawEnforcementID.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawEnforcementRequestedAction.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawGuardrailMode.Get()
-	return TraceEventInput{
-		TimeUnixNano:           input.TimeUnixNano,
-		DroppedAttributesCount: input.DroppedAttributesCount,
-		contract:               generatedSpanAssetScanEnforcementRequestedEventContract(),
-		values:                 familyFieldValues{{key: "defenseclaw.enforcement.id", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.enforcement.requested_action", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.guardrail.mode", value: generatedValue2, present: generatedPresent2}},
-		conditions:             familyConditionFacts{},
-	}, nil
+	return buildGeneratedEventFromSpec(&generatedOperationsBindingPools, 3, input.TimeUnixNano, input.DroppedAttributesCount, &input)
 }
 
 func NewSpanAssetScanSecurityFindingObservedEvent(input SpanAssetScanSecurityFindingObservedEventInput) (TraceEventInput, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawEvaluationID.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawFindingID.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawScanID.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawPolicyID.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawPolicyVersion.Get()
-	generatedValue5, generatedPresent5 := input.DefenseClawEnforcementID.Get()
-	generatedValue6, generatedPresent6 := input.DefenseClawApprovalID.Get()
-	generatedValue7, generatedPresent7 := input.DefenseClawFindingRuleID.Get()
-	generatedValue8, generatedPresent8 := input.DefenseClawFindingCategory.Get()
-	generatedValue9, generatedPresent9 := input.DefenseClawSecuritySeverity.Get()
-	generatedValue10, generatedPresent10 := input.DefenseClawFindingConfidence.Get()
-	generatedValue11, generatedPresent11 := input.DefenseClawFindingTargetRef.Get()
-	generatedValue12, generatedPresent12 := input.DefenseClawFindingFingerprint.Get()
-	generatedValue13, generatedPresent13 := input.DefenseClawGuardrailEvidenceSummary.Get()
-	generatedValue14, generatedPresent14 := input.DefenseClawFindingRemediation.Get()
-	generatedValue15, generatedPresent15 := input.DefenseClawFindingTitle.Get()
-	generatedValue16, generatedPresent16 := input.DefenseClawFindingDescription.Get()
-	generatedValue17, generatedPresent17 := input.DefenseClawFindingLocation.Get()
-	generatedValue18, generatedPresent18 := input.DefenseClawFindingLineNumber.Get()
-	generatedValue19, generatedPresent19 := input.DefenseClawFindingTags.Get()
-	if generatedPresent19 {
-		generatedValue19 = append([]string(nil), generatedValue19...)
-	}
-	generatedValue20, generatedPresent20 := input.DefenseClawFindingDataAxes.Get()
-	if generatedPresent20 {
-		generatedValue20 = append([]string(nil), generatedValue20...)
-	}
-	generatedValue21, generatedPresent21 := input.DefenseClawFindingToolCapabilityClass.Get()
-	generatedValue22, generatedPresent22 := input.DefenseClawFindingExternalEndpoint.Get()
-	generatedValue23, generatedPresent23 := input.DefenseClawFindingDecisionPath.Get()
-	generatedValue24, generatedPresent24 := input.DefenseClawFindingContentFingerprint.Get()
-	generatedValue25, generatedPresent25 := input.DefenseClawScanScanner.Get()
-	return TraceEventInput{
-		TimeUnixNano:           input.TimeUnixNano,
-		DroppedAttributesCount: input.DroppedAttributesCount,
-		contract:               generatedSpanAssetScanSecurityFindingObservedEventContract(),
-		values:                 familyFieldValues{{key: "defenseclaw.evaluation.id", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.finding.id", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.scan.id", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.policy.id", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.policy.version", value: generatedValue4, present: generatedPresent4}, {key: "defenseclaw.enforcement.id", value: generatedValue5, present: generatedPresent5}, {key: "defenseclaw.approval.id", value: generatedValue6, present: generatedPresent6}, {key: "defenseclaw.finding.rule_id", value: generatedValue7, present: generatedPresent7}, {key: "defenseclaw.finding.category", value: generatedValue8, present: generatedPresent8}, {key: "defenseclaw.security.severity", value: generatedValue9, present: generatedPresent9}, {key: "defenseclaw.finding.confidence", value: generatedValue10, present: generatedPresent10}, {key: "defenseclaw.finding.target_ref", value: generatedValue11, present: generatedPresent11}, {key: "defenseclaw.finding.fingerprint", value: generatedValue12, present: generatedPresent12}, {key: "defenseclaw.guardrail.evidence_summary", value: generatedValue13, present: generatedPresent13}, {key: "defenseclaw.finding.remediation", value: generatedValue14, present: generatedPresent14}, {key: "defenseclaw.finding.title", value: generatedValue15, present: generatedPresent15}, {key: "defenseclaw.finding.description", value: generatedValue16, present: generatedPresent16}, {key: "defenseclaw.finding.location", value: generatedValue17, present: generatedPresent17}, {key: "defenseclaw.finding.line_number", value: generatedValue18, present: generatedPresent18}, {key: "defenseclaw.finding.tags", value: generatedValue19, present: generatedPresent19}, {key: "defenseclaw.finding.data_axes", value: generatedValue20, present: generatedPresent20}, {key: "defenseclaw.finding.tool_capability_class", value: generatedValue21, present: generatedPresent21}, {key: "defenseclaw.finding.external_endpoint", value: generatedValue22, present: generatedPresent22}, {key: "defenseclaw.finding.decision_path", value: generatedValue23, present: generatedPresent23}, {key: "defenseclaw.finding.content_fingerprint", value: generatedValue24, present: generatedPresent24}, {key: "defenseclaw.scan.scanner", value: generatedValue25, present: generatedPresent25}},
-		conditions:             familyConditionFacts{},
-	}, nil
+	return buildGeneratedEventFromSpec(&generatedOperationsBindingPools, 4, input.TimeUnixNano, input.DroppedAttributesCount, &input)
 }
 
 func NewSpanAssetScanPhaseSecurityFindingObservedEvent(input SpanAssetScanPhaseSecurityFindingObservedEventInput) (TraceEventInput, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawEvaluationID.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawFindingID.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawScanID.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawPolicyID.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawPolicyVersion.Get()
-	generatedValue5, generatedPresent5 := input.DefenseClawEnforcementID.Get()
-	generatedValue6, generatedPresent6 := input.DefenseClawApprovalID.Get()
-	generatedValue7, generatedPresent7 := input.DefenseClawFindingRuleID.Get()
-	generatedValue8, generatedPresent8 := input.DefenseClawFindingCategory.Get()
-	generatedValue9, generatedPresent9 := input.DefenseClawSecuritySeverity.Get()
-	generatedValue10, generatedPresent10 := input.DefenseClawFindingConfidence.Get()
-	generatedValue11, generatedPresent11 := input.DefenseClawFindingTargetRef.Get()
-	generatedValue12, generatedPresent12 := input.DefenseClawFindingFingerprint.Get()
-	generatedValue13, generatedPresent13 := input.DefenseClawGuardrailEvidenceSummary.Get()
-	generatedValue14, generatedPresent14 := input.DefenseClawFindingRemediation.Get()
-	generatedValue15, generatedPresent15 := input.DefenseClawFindingTitle.Get()
-	generatedValue16, generatedPresent16 := input.DefenseClawFindingDescription.Get()
-	generatedValue17, generatedPresent17 := input.DefenseClawFindingLocation.Get()
-	generatedValue18, generatedPresent18 := input.DefenseClawFindingLineNumber.Get()
-	generatedValue19, generatedPresent19 := input.DefenseClawFindingTags.Get()
-	if generatedPresent19 {
-		generatedValue19 = append([]string(nil), generatedValue19...)
-	}
-	generatedValue20, generatedPresent20 := input.DefenseClawFindingDataAxes.Get()
-	if generatedPresent20 {
-		generatedValue20 = append([]string(nil), generatedValue20...)
-	}
-	generatedValue21, generatedPresent21 := input.DefenseClawFindingToolCapabilityClass.Get()
-	generatedValue22, generatedPresent22 := input.DefenseClawFindingExternalEndpoint.Get()
-	generatedValue23, generatedPresent23 := input.DefenseClawFindingDecisionPath.Get()
-	generatedValue24, generatedPresent24 := input.DefenseClawFindingContentFingerprint.Get()
-	generatedValue25, generatedPresent25 := input.DefenseClawScanScanner.Get()
-	return TraceEventInput{
-		TimeUnixNano:           input.TimeUnixNano,
-		DroppedAttributesCount: input.DroppedAttributesCount,
-		contract:               generatedSpanAssetScanPhaseSecurityFindingObservedEventContract(),
-		values:                 familyFieldValues{{key: "defenseclaw.evaluation.id", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.finding.id", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.scan.id", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.policy.id", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.policy.version", value: generatedValue4, present: generatedPresent4}, {key: "defenseclaw.enforcement.id", value: generatedValue5, present: generatedPresent5}, {key: "defenseclaw.approval.id", value: generatedValue6, present: generatedPresent6}, {key: "defenseclaw.finding.rule_id", value: generatedValue7, present: generatedPresent7}, {key: "defenseclaw.finding.category", value: generatedValue8, present: generatedPresent8}, {key: "defenseclaw.security.severity", value: generatedValue9, present: generatedPresent9}, {key: "defenseclaw.finding.confidence", value: generatedValue10, present: generatedPresent10}, {key: "defenseclaw.finding.target_ref", value: generatedValue11, present: generatedPresent11}, {key: "defenseclaw.finding.fingerprint", value: generatedValue12, present: generatedPresent12}, {key: "defenseclaw.guardrail.evidence_summary", value: generatedValue13, present: generatedPresent13}, {key: "defenseclaw.finding.remediation", value: generatedValue14, present: generatedPresent14}, {key: "defenseclaw.finding.title", value: generatedValue15, present: generatedPresent15}, {key: "defenseclaw.finding.description", value: generatedValue16, present: generatedPresent16}, {key: "defenseclaw.finding.location", value: generatedValue17, present: generatedPresent17}, {key: "defenseclaw.finding.line_number", value: generatedValue18, present: generatedPresent18}, {key: "defenseclaw.finding.tags", value: generatedValue19, present: generatedPresent19}, {key: "defenseclaw.finding.data_axes", value: generatedValue20, present: generatedPresent20}, {key: "defenseclaw.finding.tool_capability_class", value: generatedValue21, present: generatedPresent21}, {key: "defenseclaw.finding.external_endpoint", value: generatedValue22, present: generatedPresent22}, {key: "defenseclaw.finding.decision_path", value: generatedValue23, present: generatedPresent23}, {key: "defenseclaw.finding.content_fingerprint", value: generatedValue24, present: generatedPresent24}, {key: "defenseclaw.scan.scanner", value: generatedValue25, present: generatedPresent25}},
-		conditions:             familyConditionFacts{},
-	}, nil
+	return buildGeneratedEventFromSpec(&generatedOperationsBindingPools, 5, input.TimeUnixNano, input.DroppedAttributesCount, &input)
 }
 
 func NewSpanAssetTransitionEnforcementAppliedEvent(input SpanAssetTransitionEnforcementAppliedEventInput) (TraceEventInput, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawEnforcementID.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawEnforcementResultingState.Get()
-	return TraceEventInput{
-		TimeUnixNano:           input.TimeUnixNano,
-		DroppedAttributesCount: input.DroppedAttributesCount,
-		contract:               generatedSpanAssetTransitionEnforcementAppliedEventContract(),
-		values:                 familyFieldValues{{key: "defenseclaw.enforcement.id", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.enforcement.resulting_state", value: generatedValue1, present: generatedPresent1}},
-		conditions:             familyConditionFacts{},
-	}, nil
+	return buildGeneratedEventFromSpec(&generatedOperationsBindingPools, 6, input.TimeUnixNano, input.DroppedAttributesCount, &input)
 }
 
 func NewSpanAssetTransitionEnforcementFailedEvent(input SpanAssetTransitionEnforcementFailedEventInput) (TraceEventInput, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawEnforcementID.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawEnforcementFailureClass.Get()
-	return TraceEventInput{
-		TimeUnixNano:           input.TimeUnixNano,
-		DroppedAttributesCount: input.DroppedAttributesCount,
-		contract:               generatedSpanAssetTransitionEnforcementFailedEventContract(),
-		values:                 familyFieldValues{{key: "defenseclaw.enforcement.id", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.enforcement.failure_class", value: generatedValue1, present: generatedPresent1}},
-		conditions:             familyConditionFacts{},
-	}, nil
+	return buildGeneratedEventFromSpec(&generatedOperationsBindingPools, 7, input.TimeUnixNano, input.DroppedAttributesCount, &input)
 }
 
 func NewSpanConfigReloadExceptionEvent(input SpanConfigReloadExceptionEventInput) (TraceEventInput, error) {
-	generatedValue0, generatedPresent0 := input.ErrorType.Get()
-	generatedValue1, generatedPresent1 := input.ExceptionType.Get()
-	generatedValue2, generatedPresent2 := input.ExceptionMessage.Get()
-	generatedValue3, generatedPresent3 := input.ExceptionStacktrace.Get()
-	return TraceEventInput{
-		TimeUnixNano:           input.TimeUnixNano,
-		DroppedAttributesCount: input.DroppedAttributesCount,
-		contract:               generatedSpanConfigReloadExceptionEventContract(),
-		values:                 familyFieldValues{{key: "error.type", value: generatedValue0, present: generatedPresent0}, {key: "exception.type", value: generatedValue1, present: generatedPresent1}, {key: "exception.message", value: generatedValue2, present: generatedPresent2}, {key: "exception.stacktrace", value: generatedValue3, present: generatedPresent3}},
-		conditions: familyConditionFacts{
-			{
-				id: "technical-failure-v1",
-				state: func() familyConditionState {
-					if input.ConditionTechnicalFailure {
-						return familyConditionTrue
-					}
-					return familyConditionFalse
-				}(),
-			},
-		},
-	}, nil
+	return buildGeneratedEventFromSpec(&generatedOperationsBindingPools, 8, input.TimeUnixNano, input.DroppedAttributesCount, &input)
 }
 
 func NewSpanDestinationExportExceptionEvent(input SpanDestinationExportExceptionEventInput) (TraceEventInput, error) {
-	generatedValue0, generatedPresent0 := input.ErrorType.Get()
-	generatedValue1, generatedPresent1 := input.ExceptionType.Get()
-	generatedValue2, generatedPresent2 := input.ExceptionMessage.Get()
-	generatedValue3, generatedPresent3 := input.ExceptionStacktrace.Get()
-	return TraceEventInput{
-		TimeUnixNano:           input.TimeUnixNano,
-		DroppedAttributesCount: input.DroppedAttributesCount,
-		contract:               generatedSpanDestinationExportExceptionEventContract(),
-		values:                 familyFieldValues{{key: "error.type", value: generatedValue0, present: generatedPresent0}, {key: "exception.type", value: generatedValue1, present: generatedPresent1}, {key: "exception.message", value: generatedValue2, present: generatedPresent2}, {key: "exception.stacktrace", value: generatedValue3, present: generatedPresent3}},
-		conditions: familyConditionFacts{
-			{
-				id: "technical-failure-v1",
-				state: func() familyConditionState {
-					if input.ConditionTechnicalFailure {
-						return familyConditionTrue
-					}
-					return familyConditionFalse
-				}(),
-			},
-		},
-	}, nil
+	return buildGeneratedEventFromSpec(&generatedOperationsBindingPools, 9, input.TimeUnixNano, input.DroppedAttributesCount, &input)
 }
 
 func NewSpanDestinationExportTelemetryDroppedEvent(input SpanDestinationExportTelemetryDroppedEventInput) (TraceEventInput, error) {
-	generatedValue2, generatedPresent2 := input.DefenseClawDestinationDeliveryOutcome.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawDestinationDeliveredItems.Get()
-	return TraceEventInput{
-		TimeUnixNano:           input.TimeUnixNano,
-		DroppedAttributesCount: input.DroppedAttributesCount,
-		contract:               generatedSpanDestinationExportTelemetryDroppedEventContract(),
-		values:                 familyFieldValues{{key: "defenseclaw.destination.id", value: input.DefenseClawDestinationID, present: true}, {key: "defenseclaw.destination.signal", value: input.DefenseClawDestinationSignal, present: true}, {key: "defenseclaw.destination.delivery_outcome", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.destination.delivered_items", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.destination.rejected_items", value: input.DefenseClawDestinationRejectedItems, present: true}},
-		conditions:             familyConditionFacts{},
-	}, nil
+	return buildGeneratedEventFromSpec(&generatedOperationsBindingPools, 10, input.TimeUnixNano, input.DroppedAttributesCount, &input)
 }
 
 func NewSpanDiagnosticCanaryTelemetryDroppedEvent(input SpanDiagnosticCanaryTelemetryDroppedEventInput) (TraceEventInput, error) {
-	generatedValue2, generatedPresent2 := input.DefenseClawDestinationDeliveryOutcome.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawDestinationDeliveredItems.Get()
-	return TraceEventInput{
-		TimeUnixNano:           input.TimeUnixNano,
-		DroppedAttributesCount: input.DroppedAttributesCount,
-		contract:               generatedSpanDiagnosticCanaryTelemetryDroppedEventContract(),
-		values:                 familyFieldValues{{key: "defenseclaw.destination.id", value: input.DefenseClawDestinationID, present: true}, {key: "defenseclaw.destination.signal", value: input.DefenseClawDestinationSignal, present: true}, {key: "defenseclaw.destination.delivery_outcome", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.destination.delivered_items", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.destination.rejected_items", value: input.DefenseClawDestinationRejectedItems, present: true}},
-		conditions:             familyConditionFacts{},
-	}, nil
+	return buildGeneratedEventFromSpec(&generatedOperationsBindingPools, 11, input.TimeUnixNano, input.DroppedAttributesCount, &input)
 }
 
 func NewSpanNetworkRequestEnforcementRequestedEvent(input SpanNetworkRequestEnforcementRequestedEventInput) (TraceEventInput, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawEnforcementID.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawEnforcementRequestedAction.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawGuardrailMode.Get()
-	return TraceEventInput{
-		TimeUnixNano:           input.TimeUnixNano,
-		DroppedAttributesCount: input.DroppedAttributesCount,
-		contract:               generatedSpanNetworkRequestEnforcementRequestedEventContract(),
-		values:                 familyFieldValues{{key: "defenseclaw.enforcement.id", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.enforcement.requested_action", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.guardrail.mode", value: generatedValue2, present: generatedPresent2}},
-		conditions:             familyConditionFacts{},
-	}, nil
+	return buildGeneratedEventFromSpec(&generatedOperationsBindingPools, 12, input.TimeUnixNano, input.DroppedAttributesCount, &input)
 }
 
 func NewSpanNetworkRequestGuardrailDecisionEvent(input SpanNetworkRequestGuardrailDecisionEventInput) (TraceEventInput, error) {
-	generatedValue0, generatedPresent0 := input.DefenseClawGuardrailProfileName.Get()
-	generatedValue1, generatedPresent1 := input.DefenseClawEvaluationID.Get()
-	generatedValue2, generatedPresent2 := input.DefenseClawGuardrailDecision.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawGuardrailEffectiveAction.Get()
-	generatedValue4, generatedPresent4 := input.DefenseClawSecuritySeverity.Get()
-	generatedValue5, generatedPresent5 := input.DefenseClawGuardrailWouldBlock.Get()
-	generatedValue6, generatedPresent6 := input.DefenseClawGuardrailEnforced.Get()
-	generatedValue7, generatedPresent7 := input.DefenseClawPolicyEffectiveDigest.Get()
-	generatedValue8, generatedPresent8 := input.DefenseClawPolicyGeneration.Get()
-	return TraceEventInput{
-		TimeUnixNano:           input.TimeUnixNano,
-		DroppedAttributesCount: input.DroppedAttributesCount,
-		contract:               generatedSpanNetworkRequestGuardrailDecisionEventContract(),
-		values:                 familyFieldValues{{key: "defenseclaw.guardrail.profile.name", value: generatedValue0, present: generatedPresent0}, {key: "defenseclaw.evaluation.id", value: generatedValue1, present: generatedPresent1}, {key: "defenseclaw.guardrail.decision", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.guardrail.effective_action", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.security.severity", value: generatedValue4, present: generatedPresent4}, {key: "defenseclaw.guardrail.would_block", value: generatedValue5, present: generatedPresent5}, {key: "defenseclaw.guardrail.enforced", value: generatedValue6, present: generatedPresent6}, {key: "defenseclaw.policy.effective_digest", value: generatedValue7, present: generatedPresent7}, {key: "defenseclaw.policy.generation", value: generatedValue8, present: generatedPresent8}},
-		conditions:             familyConditionFacts{},
-	}, nil
+	return buildGeneratedEventFromSpec(&generatedOperationsBindingPools, 13, input.TimeUnixNano, input.DroppedAttributesCount, &input)
 }
 
 func NewSpanTelemetryNormalizeTelemetryDroppedEvent(input SpanTelemetryNormalizeTelemetryDroppedEventInput) (TraceEventInput, error) {
-	generatedValue2, generatedPresent2 := input.DefenseClawDestinationDeliveryOutcome.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawDestinationDeliveredItems.Get()
-	return TraceEventInput{
-		TimeUnixNano:           input.TimeUnixNano,
-		DroppedAttributesCount: input.DroppedAttributesCount,
-		contract:               generatedSpanTelemetryNormalizeTelemetryDroppedEventContract(),
-		values:                 familyFieldValues{{key: "defenseclaw.destination.id", value: input.DefenseClawDestinationID, present: true}, {key: "defenseclaw.destination.signal", value: input.DefenseClawDestinationSignal, present: true}, {key: "defenseclaw.destination.delivery_outcome", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.destination.delivered_items", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.destination.rejected_items", value: input.DefenseClawDestinationRejectedItems, present: true}},
-		conditions:             familyConditionFacts{},
-	}, nil
+	return buildGeneratedEventFromSpec(&generatedOperationsBindingPools, 14, input.TimeUnixNano, input.DroppedAttributesCount, &input)
 }
 
 func NewSpanTelemetryReceiveTelemetryDroppedEvent(input SpanTelemetryReceiveTelemetryDroppedEventInput) (TraceEventInput, error) {
-	generatedValue2, generatedPresent2 := input.DefenseClawDestinationDeliveryOutcome.Get()
-	generatedValue3, generatedPresent3 := input.DefenseClawDestinationDeliveredItems.Get()
-	return TraceEventInput{
-		TimeUnixNano:           input.TimeUnixNano,
-		DroppedAttributesCount: input.DroppedAttributesCount,
-		contract:               generatedSpanTelemetryReceiveTelemetryDroppedEventContract(),
-		values:                 familyFieldValues{{key: "defenseclaw.destination.id", value: input.DefenseClawDestinationID, present: true}, {key: "defenseclaw.destination.signal", value: input.DefenseClawDestinationSignal, present: true}, {key: "defenseclaw.destination.delivery_outcome", value: generatedValue2, present: generatedPresent2}, {key: "defenseclaw.destination.delivered_items", value: generatedValue3, present: generatedPresent3}, {key: "defenseclaw.destination.rejected_items", value: input.DefenseClawDestinationRejectedItems, present: true}},
-		conditions:             familyConditionFacts{},
-	}, nil
+	return buildGeneratedEventFromSpec(&generatedOperationsBindingPools, 15, input.TimeUnixNano, input.DroppedAttributesCount, &input)
 }
 
 type SpanAdminOperationCausedByLinkInput struct {
@@ -11605,627 +6209,2643 @@ type SpanTelemetryReceiveResumesLinkInput struct {
 }
 
 func NewSpanAdminOperationCausedByLink(input SpanAdminOperationCausedByLinkInput) (TraceLinkInput, error) {
-	return TraceLinkInput{
-		TraceID:                input.TraceID,
-		SpanID:                 input.SpanID,
-		TraceState:             input.TraceState,
-		DroppedAttributesCount: input.DroppedAttributesCount,
-		relation:               string(TelemetryLinkRelationCausedBy),
-		values:                 familyFieldValues{},
-		conditions:             familyConditionFacts{},
-	}, nil
+	return buildGeneratedLinkFromSpec(&generatedOperationsBindingPools, 0, input.TraceID, input.SpanID, input.TraceState, input.DroppedAttributesCount, &input)
 }
 
 func NewSpanAdminOperationCorrelatesWithLink(input SpanAdminOperationCorrelatesWithLinkInput) (TraceLinkInput, error) {
-	return TraceLinkInput{
-		TraceID:                input.TraceID,
-		SpanID:                 input.SpanID,
-		TraceState:             input.TraceState,
-		DroppedAttributesCount: input.DroppedAttributesCount,
-		relation:               string(TelemetryLinkRelationCorrelatesWith),
-		values:                 familyFieldValues{},
-		conditions:             familyConditionFacts{},
-	}, nil
+	return buildGeneratedLinkFromSpec(&generatedOperationsBindingPools, 1, input.TraceID, input.SpanID, input.TraceState, input.DroppedAttributesCount, &input)
 }
 
 func NewSpanAdminOperationDerivedFromLink(input SpanAdminOperationDerivedFromLinkInput) (TraceLinkInput, error) {
-	return TraceLinkInput{
-		TraceID:                input.TraceID,
-		SpanID:                 input.SpanID,
-		TraceState:             input.TraceState,
-		DroppedAttributesCount: input.DroppedAttributesCount,
-		relation:               string(TelemetryLinkRelationDerivedFrom),
-		values:                 familyFieldValues{},
-		conditions:             familyConditionFacts{},
-	}, nil
+	return buildGeneratedLinkFromSpec(&generatedOperationsBindingPools, 2, input.TraceID, input.SpanID, input.TraceState, input.DroppedAttributesCount, &input)
 }
 
 func NewSpanAdminOperationResumesLink(input SpanAdminOperationResumesLinkInput) (TraceLinkInput, error) {
-	return TraceLinkInput{
-		TraceID:                input.TraceID,
-		SpanID:                 input.SpanID,
-		TraceState:             input.TraceState,
-		DroppedAttributesCount: input.DroppedAttributesCount,
-		relation:               string(TelemetryLinkRelationResumes),
-		values:                 familyFieldValues{},
-		conditions:             familyConditionFacts{},
-	}, nil
+	return buildGeneratedLinkFromSpec(&generatedOperationsBindingPools, 3, input.TraceID, input.SpanID, input.TraceState, input.DroppedAttributesCount, &input)
 }
 
 func NewSpanAgentTransitionCausedByLink(input SpanAgentTransitionCausedByLinkInput) (TraceLinkInput, error) {
-	return TraceLinkInput{
-		TraceID:                input.TraceID,
-		SpanID:                 input.SpanID,
-		TraceState:             input.TraceState,
-		DroppedAttributesCount: input.DroppedAttributesCount,
-		relation:               string(TelemetryLinkRelationCausedBy),
-		values:                 familyFieldValues{},
-		conditions:             familyConditionFacts{},
-	}, nil
+	return buildGeneratedLinkFromSpec(&generatedOperationsBindingPools, 4, input.TraceID, input.SpanID, input.TraceState, input.DroppedAttributesCount, &input)
 }
 
 func NewSpanAgentTransitionCorrelatesWithLink(input SpanAgentTransitionCorrelatesWithLinkInput) (TraceLinkInput, error) {
-	return TraceLinkInput{
-		TraceID:                input.TraceID,
-		SpanID:                 input.SpanID,
-		TraceState:             input.TraceState,
-		DroppedAttributesCount: input.DroppedAttributesCount,
-		relation:               string(TelemetryLinkRelationCorrelatesWith),
-		values:                 familyFieldValues{},
-		conditions:             familyConditionFacts{},
-	}, nil
+	return buildGeneratedLinkFromSpec(&generatedOperationsBindingPools, 5, input.TraceID, input.SpanID, input.TraceState, input.DroppedAttributesCount, &input)
 }
 
 func NewSpanAgentTransitionDerivedFromLink(input SpanAgentTransitionDerivedFromLinkInput) (TraceLinkInput, error) {
-	return TraceLinkInput{
-		TraceID:                input.TraceID,
-		SpanID:                 input.SpanID,
-		TraceState:             input.TraceState,
-		DroppedAttributesCount: input.DroppedAttributesCount,
-		relation:               string(TelemetryLinkRelationDerivedFrom),
-		values:                 familyFieldValues{},
-		conditions:             familyConditionFacts{},
-	}, nil
+	return buildGeneratedLinkFromSpec(&generatedOperationsBindingPools, 6, input.TraceID, input.SpanID, input.TraceState, input.DroppedAttributesCount, &input)
 }
 
 func NewSpanAgentTransitionResumesLink(input SpanAgentTransitionResumesLinkInput) (TraceLinkInput, error) {
-	return TraceLinkInput{
-		TraceID:                input.TraceID,
-		SpanID:                 input.SpanID,
-		TraceState:             input.TraceState,
-		DroppedAttributesCount: input.DroppedAttributesCount,
-		relation:               string(TelemetryLinkRelationResumes),
-		values:                 familyFieldValues{},
-		conditions:             familyConditionFacts{},
-	}, nil
+	return buildGeneratedLinkFromSpec(&generatedOperationsBindingPools, 7, input.TraceID, input.SpanID, input.TraceState, input.DroppedAttributesCount, &input)
 }
 
 func NewSpanAIDiscoveryCausedByLink(input SpanAIDiscoveryCausedByLinkInput) (TraceLinkInput, error) {
-	return TraceLinkInput{
-		TraceID:                input.TraceID,
-		SpanID:                 input.SpanID,
-		TraceState:             input.TraceState,
-		DroppedAttributesCount: input.DroppedAttributesCount,
-		relation:               string(TelemetryLinkRelationCausedBy),
-		values:                 familyFieldValues{},
-		conditions:             familyConditionFacts{},
-	}, nil
+	return buildGeneratedLinkFromSpec(&generatedOperationsBindingPools, 8, input.TraceID, input.SpanID, input.TraceState, input.DroppedAttributesCount, &input)
 }
 
 func NewSpanAIDiscoveryCorrelatesWithLink(input SpanAIDiscoveryCorrelatesWithLinkInput) (TraceLinkInput, error) {
-	return TraceLinkInput{
-		TraceID:                input.TraceID,
-		SpanID:                 input.SpanID,
-		TraceState:             input.TraceState,
-		DroppedAttributesCount: input.DroppedAttributesCount,
-		relation:               string(TelemetryLinkRelationCorrelatesWith),
-		values:                 familyFieldValues{},
-		conditions:             familyConditionFacts{},
-	}, nil
+	return buildGeneratedLinkFromSpec(&generatedOperationsBindingPools, 9, input.TraceID, input.SpanID, input.TraceState, input.DroppedAttributesCount, &input)
 }
 
 func NewSpanAIDiscoveryDerivedFromLink(input SpanAIDiscoveryDerivedFromLinkInput) (TraceLinkInput, error) {
-	return TraceLinkInput{
-		TraceID:                input.TraceID,
-		SpanID:                 input.SpanID,
-		TraceState:             input.TraceState,
-		DroppedAttributesCount: input.DroppedAttributesCount,
-		relation:               string(TelemetryLinkRelationDerivedFrom),
-		values:                 familyFieldValues{},
-		conditions:             familyConditionFacts{},
-	}, nil
+	return buildGeneratedLinkFromSpec(&generatedOperationsBindingPools, 10, input.TraceID, input.SpanID, input.TraceState, input.DroppedAttributesCount, &input)
 }
 
 func NewSpanAIDiscoveryResumesLink(input SpanAIDiscoveryResumesLinkInput) (TraceLinkInput, error) {
-	return TraceLinkInput{
-		TraceID:                input.TraceID,
-		SpanID:                 input.SpanID,
-		TraceState:             input.TraceState,
-		DroppedAttributesCount: input.DroppedAttributesCount,
-		relation:               string(TelemetryLinkRelationResumes),
-		values:                 familyFieldValues{},
-		conditions:             familyConditionFacts{},
-	}, nil
+	return buildGeneratedLinkFromSpec(&generatedOperationsBindingPools, 11, input.TraceID, input.SpanID, input.TraceState, input.DroppedAttributesCount, &input)
 }
 
 func NewSpanAIDiscoveryDetectorCausedByLink(input SpanAIDiscoveryDetectorCausedByLinkInput) (TraceLinkInput, error) {
-	return TraceLinkInput{
-		TraceID:                input.TraceID,
-		SpanID:                 input.SpanID,
-		TraceState:             input.TraceState,
-		DroppedAttributesCount: input.DroppedAttributesCount,
-		relation:               string(TelemetryLinkRelationCausedBy),
-		values:                 familyFieldValues{},
-		conditions:             familyConditionFacts{},
-	}, nil
+	return buildGeneratedLinkFromSpec(&generatedOperationsBindingPools, 12, input.TraceID, input.SpanID, input.TraceState, input.DroppedAttributesCount, &input)
 }
 
 func NewSpanAIDiscoveryDetectorCorrelatesWithLink(input SpanAIDiscoveryDetectorCorrelatesWithLinkInput) (TraceLinkInput, error) {
-	return TraceLinkInput{
-		TraceID:                input.TraceID,
-		SpanID:                 input.SpanID,
-		TraceState:             input.TraceState,
-		DroppedAttributesCount: input.DroppedAttributesCount,
-		relation:               string(TelemetryLinkRelationCorrelatesWith),
-		values:                 familyFieldValues{},
-		conditions:             familyConditionFacts{},
-	}, nil
+	return buildGeneratedLinkFromSpec(&generatedOperationsBindingPools, 13, input.TraceID, input.SpanID, input.TraceState, input.DroppedAttributesCount, &input)
 }
 
 func NewSpanAIDiscoveryDetectorDerivedFromLink(input SpanAIDiscoveryDetectorDerivedFromLinkInput) (TraceLinkInput, error) {
-	return TraceLinkInput{
-		TraceID:                input.TraceID,
-		SpanID:                 input.SpanID,
-		TraceState:             input.TraceState,
-		DroppedAttributesCount: input.DroppedAttributesCount,
-		relation:               string(TelemetryLinkRelationDerivedFrom),
-		values:                 familyFieldValues{},
-		conditions:             familyConditionFacts{},
-	}, nil
+	return buildGeneratedLinkFromSpec(&generatedOperationsBindingPools, 14, input.TraceID, input.SpanID, input.TraceState, input.DroppedAttributesCount, &input)
 }
 
 func NewSpanAIDiscoveryDetectorResumesLink(input SpanAIDiscoveryDetectorResumesLinkInput) (TraceLinkInput, error) {
-	return TraceLinkInput{
-		TraceID:                input.TraceID,
-		SpanID:                 input.SpanID,
-		TraceState:             input.TraceState,
-		DroppedAttributesCount: input.DroppedAttributesCount,
-		relation:               string(TelemetryLinkRelationResumes),
-		values:                 familyFieldValues{},
-		conditions:             familyConditionFacts{},
-	}, nil
+	return buildGeneratedLinkFromSpec(&generatedOperationsBindingPools, 15, input.TraceID, input.SpanID, input.TraceState, input.DroppedAttributesCount, &input)
 }
 
 func NewSpanAssetScanCausedByLink(input SpanAssetScanCausedByLinkInput) (TraceLinkInput, error) {
-	return TraceLinkInput{
-		TraceID:                input.TraceID,
-		SpanID:                 input.SpanID,
-		TraceState:             input.TraceState,
-		DroppedAttributesCount: input.DroppedAttributesCount,
-		relation:               string(TelemetryLinkRelationCausedBy),
-		values:                 familyFieldValues{},
-		conditions:             familyConditionFacts{},
-	}, nil
+	return buildGeneratedLinkFromSpec(&generatedOperationsBindingPools, 16, input.TraceID, input.SpanID, input.TraceState, input.DroppedAttributesCount, &input)
 }
 
 func NewSpanAssetScanCorrelatesWithLink(input SpanAssetScanCorrelatesWithLinkInput) (TraceLinkInput, error) {
-	return TraceLinkInput{
-		TraceID:                input.TraceID,
-		SpanID:                 input.SpanID,
-		TraceState:             input.TraceState,
-		DroppedAttributesCount: input.DroppedAttributesCount,
-		relation:               string(TelemetryLinkRelationCorrelatesWith),
-		values:                 familyFieldValues{},
-		conditions:             familyConditionFacts{},
-	}, nil
+	return buildGeneratedLinkFromSpec(&generatedOperationsBindingPools, 17, input.TraceID, input.SpanID, input.TraceState, input.DroppedAttributesCount, &input)
 }
 
 func NewSpanAssetScanDerivedFromLink(input SpanAssetScanDerivedFromLinkInput) (TraceLinkInput, error) {
-	return TraceLinkInput{
-		TraceID:                input.TraceID,
-		SpanID:                 input.SpanID,
-		TraceState:             input.TraceState,
-		DroppedAttributesCount: input.DroppedAttributesCount,
-		relation:               string(TelemetryLinkRelationDerivedFrom),
-		values:                 familyFieldValues{},
-		conditions:             familyConditionFacts{},
-	}, nil
+	return buildGeneratedLinkFromSpec(&generatedOperationsBindingPools, 18, input.TraceID, input.SpanID, input.TraceState, input.DroppedAttributesCount, &input)
 }
 
 func NewSpanAssetScanResumesLink(input SpanAssetScanResumesLinkInput) (TraceLinkInput, error) {
-	return TraceLinkInput{
-		TraceID:                input.TraceID,
-		SpanID:                 input.SpanID,
-		TraceState:             input.TraceState,
-		DroppedAttributesCount: input.DroppedAttributesCount,
-		relation:               string(TelemetryLinkRelationResumes),
-		values:                 familyFieldValues{},
-		conditions:             familyConditionFacts{},
-	}, nil
+	return buildGeneratedLinkFromSpec(&generatedOperationsBindingPools, 19, input.TraceID, input.SpanID, input.TraceState, input.DroppedAttributesCount, &input)
 }
 
 func NewSpanAssetScanPhaseCausedByLink(input SpanAssetScanPhaseCausedByLinkInput) (TraceLinkInput, error) {
-	return TraceLinkInput{
-		TraceID:                input.TraceID,
-		SpanID:                 input.SpanID,
-		TraceState:             input.TraceState,
-		DroppedAttributesCount: input.DroppedAttributesCount,
-		relation:               string(TelemetryLinkRelationCausedBy),
-		values:                 familyFieldValues{},
-		conditions:             familyConditionFacts{},
-	}, nil
+	return buildGeneratedLinkFromSpec(&generatedOperationsBindingPools, 20, input.TraceID, input.SpanID, input.TraceState, input.DroppedAttributesCount, &input)
 }
 
 func NewSpanAssetScanPhaseCorrelatesWithLink(input SpanAssetScanPhaseCorrelatesWithLinkInput) (TraceLinkInput, error) {
-	return TraceLinkInput{
-		TraceID:                input.TraceID,
-		SpanID:                 input.SpanID,
-		TraceState:             input.TraceState,
-		DroppedAttributesCount: input.DroppedAttributesCount,
-		relation:               string(TelemetryLinkRelationCorrelatesWith),
-		values:                 familyFieldValues{},
-		conditions:             familyConditionFacts{},
-	}, nil
+	return buildGeneratedLinkFromSpec(&generatedOperationsBindingPools, 21, input.TraceID, input.SpanID, input.TraceState, input.DroppedAttributesCount, &input)
 }
 
 func NewSpanAssetScanPhaseDerivedFromLink(input SpanAssetScanPhaseDerivedFromLinkInput) (TraceLinkInput, error) {
-	return TraceLinkInput{
-		TraceID:                input.TraceID,
-		SpanID:                 input.SpanID,
-		TraceState:             input.TraceState,
-		DroppedAttributesCount: input.DroppedAttributesCount,
-		relation:               string(TelemetryLinkRelationDerivedFrom),
-		values:                 familyFieldValues{},
-		conditions:             familyConditionFacts{},
-	}, nil
+	return buildGeneratedLinkFromSpec(&generatedOperationsBindingPools, 22, input.TraceID, input.SpanID, input.TraceState, input.DroppedAttributesCount, &input)
 }
 
 func NewSpanAssetScanPhaseResumesLink(input SpanAssetScanPhaseResumesLinkInput) (TraceLinkInput, error) {
-	return TraceLinkInput{
-		TraceID:                input.TraceID,
-		SpanID:                 input.SpanID,
-		TraceState:             input.TraceState,
-		DroppedAttributesCount: input.DroppedAttributesCount,
-		relation:               string(TelemetryLinkRelationResumes),
-		values:                 familyFieldValues{},
-		conditions:             familyConditionFacts{},
-	}, nil
+	return buildGeneratedLinkFromSpec(&generatedOperationsBindingPools, 23, input.TraceID, input.SpanID, input.TraceState, input.DroppedAttributesCount, &input)
 }
 
 func NewSpanAssetTransitionCausedByLink(input SpanAssetTransitionCausedByLinkInput) (TraceLinkInput, error) {
-	return TraceLinkInput{
-		TraceID:                input.TraceID,
-		SpanID:                 input.SpanID,
-		TraceState:             input.TraceState,
-		DroppedAttributesCount: input.DroppedAttributesCount,
-		relation:               string(TelemetryLinkRelationCausedBy),
-		values:                 familyFieldValues{},
-		conditions:             familyConditionFacts{},
-	}, nil
+	return buildGeneratedLinkFromSpec(&generatedOperationsBindingPools, 24, input.TraceID, input.SpanID, input.TraceState, input.DroppedAttributesCount, &input)
 }
 
 func NewSpanAssetTransitionCorrelatesWithLink(input SpanAssetTransitionCorrelatesWithLinkInput) (TraceLinkInput, error) {
-	return TraceLinkInput{
-		TraceID:                input.TraceID,
-		SpanID:                 input.SpanID,
-		TraceState:             input.TraceState,
-		DroppedAttributesCount: input.DroppedAttributesCount,
-		relation:               string(TelemetryLinkRelationCorrelatesWith),
-		values:                 familyFieldValues{},
-		conditions:             familyConditionFacts{},
-	}, nil
+	return buildGeneratedLinkFromSpec(&generatedOperationsBindingPools, 25, input.TraceID, input.SpanID, input.TraceState, input.DroppedAttributesCount, &input)
 }
 
 func NewSpanAssetTransitionDerivedFromLink(input SpanAssetTransitionDerivedFromLinkInput) (TraceLinkInput, error) {
-	return TraceLinkInput{
-		TraceID:                input.TraceID,
-		SpanID:                 input.SpanID,
-		TraceState:             input.TraceState,
-		DroppedAttributesCount: input.DroppedAttributesCount,
-		relation:               string(TelemetryLinkRelationDerivedFrom),
-		values:                 familyFieldValues{},
-		conditions:             familyConditionFacts{},
-	}, nil
+	return buildGeneratedLinkFromSpec(&generatedOperationsBindingPools, 26, input.TraceID, input.SpanID, input.TraceState, input.DroppedAttributesCount, &input)
 }
 
 func NewSpanAssetTransitionResumesLink(input SpanAssetTransitionResumesLinkInput) (TraceLinkInput, error) {
-	return TraceLinkInput{
-		TraceID:                input.TraceID,
-		SpanID:                 input.SpanID,
-		TraceState:             input.TraceState,
-		DroppedAttributesCount: input.DroppedAttributesCount,
-		relation:               string(TelemetryLinkRelationResumes),
-		values:                 familyFieldValues{},
-		conditions:             familyConditionFacts{},
-	}, nil
+	return buildGeneratedLinkFromSpec(&generatedOperationsBindingPools, 27, input.TraceID, input.SpanID, input.TraceState, input.DroppedAttributesCount, &input)
 }
 
 func NewSpanConfigReloadCausedByLink(input SpanConfigReloadCausedByLinkInput) (TraceLinkInput, error) {
-	return TraceLinkInput{
-		TraceID:                input.TraceID,
-		SpanID:                 input.SpanID,
-		TraceState:             input.TraceState,
-		DroppedAttributesCount: input.DroppedAttributesCount,
-		relation:               string(TelemetryLinkRelationCausedBy),
-		values:                 familyFieldValues{},
-		conditions:             familyConditionFacts{},
-	}, nil
+	return buildGeneratedLinkFromSpec(&generatedOperationsBindingPools, 28, input.TraceID, input.SpanID, input.TraceState, input.DroppedAttributesCount, &input)
 }
 
 func NewSpanConfigReloadCorrelatesWithLink(input SpanConfigReloadCorrelatesWithLinkInput) (TraceLinkInput, error) {
-	return TraceLinkInput{
-		TraceID:                input.TraceID,
-		SpanID:                 input.SpanID,
-		TraceState:             input.TraceState,
-		DroppedAttributesCount: input.DroppedAttributesCount,
-		relation:               string(TelemetryLinkRelationCorrelatesWith),
-		values:                 familyFieldValues{},
-		conditions:             familyConditionFacts{},
-	}, nil
+	return buildGeneratedLinkFromSpec(&generatedOperationsBindingPools, 29, input.TraceID, input.SpanID, input.TraceState, input.DroppedAttributesCount, &input)
 }
 
 func NewSpanConfigReloadDerivedFromLink(input SpanConfigReloadDerivedFromLinkInput) (TraceLinkInput, error) {
-	return TraceLinkInput{
-		TraceID:                input.TraceID,
-		SpanID:                 input.SpanID,
-		TraceState:             input.TraceState,
-		DroppedAttributesCount: input.DroppedAttributesCount,
-		relation:               string(TelemetryLinkRelationDerivedFrom),
-		values:                 familyFieldValues{},
-		conditions:             familyConditionFacts{},
-	}, nil
+	return buildGeneratedLinkFromSpec(&generatedOperationsBindingPools, 30, input.TraceID, input.SpanID, input.TraceState, input.DroppedAttributesCount, &input)
 }
 
 func NewSpanConfigReloadResumesLink(input SpanConfigReloadResumesLinkInput) (TraceLinkInput, error) {
-	return TraceLinkInput{
-		TraceID:                input.TraceID,
-		SpanID:                 input.SpanID,
-		TraceState:             input.TraceState,
-		DroppedAttributesCount: input.DroppedAttributesCount,
-		relation:               string(TelemetryLinkRelationResumes),
-		values:                 familyFieldValues{},
-		conditions:             familyConditionFacts{},
-	}, nil
+	return buildGeneratedLinkFromSpec(&generatedOperationsBindingPools, 31, input.TraceID, input.SpanID, input.TraceState, input.DroppedAttributesCount, &input)
 }
 
 func NewSpanDestinationExportCausedByLink(input SpanDestinationExportCausedByLinkInput) (TraceLinkInput, error) {
-	return TraceLinkInput{
-		TraceID:                input.TraceID,
-		SpanID:                 input.SpanID,
-		TraceState:             input.TraceState,
-		DroppedAttributesCount: input.DroppedAttributesCount,
-		relation:               string(TelemetryLinkRelationCausedBy),
-		values:                 familyFieldValues{},
-		conditions:             familyConditionFacts{},
-	}, nil
+	return buildGeneratedLinkFromSpec(&generatedOperationsBindingPools, 32, input.TraceID, input.SpanID, input.TraceState, input.DroppedAttributesCount, &input)
 }
 
 func NewSpanDestinationExportCorrelatesWithLink(input SpanDestinationExportCorrelatesWithLinkInput) (TraceLinkInput, error) {
-	return TraceLinkInput{
-		TraceID:                input.TraceID,
-		SpanID:                 input.SpanID,
-		TraceState:             input.TraceState,
-		DroppedAttributesCount: input.DroppedAttributesCount,
-		relation:               string(TelemetryLinkRelationCorrelatesWith),
-		values:                 familyFieldValues{},
-		conditions:             familyConditionFacts{},
-	}, nil
+	return buildGeneratedLinkFromSpec(&generatedOperationsBindingPools, 33, input.TraceID, input.SpanID, input.TraceState, input.DroppedAttributesCount, &input)
 }
 
 func NewSpanDestinationExportDerivedFromLink(input SpanDestinationExportDerivedFromLinkInput) (TraceLinkInput, error) {
-	return TraceLinkInput{
-		TraceID:                input.TraceID,
-		SpanID:                 input.SpanID,
-		TraceState:             input.TraceState,
-		DroppedAttributesCount: input.DroppedAttributesCount,
-		relation:               string(TelemetryLinkRelationDerivedFrom),
-		values:                 familyFieldValues{},
-		conditions:             familyConditionFacts{},
-	}, nil
+	return buildGeneratedLinkFromSpec(&generatedOperationsBindingPools, 34, input.TraceID, input.SpanID, input.TraceState, input.DroppedAttributesCount, &input)
 }
 
 func NewSpanDestinationExportResumesLink(input SpanDestinationExportResumesLinkInput) (TraceLinkInput, error) {
-	return TraceLinkInput{
-		TraceID:                input.TraceID,
-		SpanID:                 input.SpanID,
-		TraceState:             input.TraceState,
-		DroppedAttributesCount: input.DroppedAttributesCount,
-		relation:               string(TelemetryLinkRelationResumes),
-		values:                 familyFieldValues{},
-		conditions:             familyConditionFacts{},
-	}, nil
+	return buildGeneratedLinkFromSpec(&generatedOperationsBindingPools, 35, input.TraceID, input.SpanID, input.TraceState, input.DroppedAttributesCount, &input)
 }
 
 func NewSpanDiagnosticCanaryCausedByLink(input SpanDiagnosticCanaryCausedByLinkInput) (TraceLinkInput, error) {
-	return TraceLinkInput{
-		TraceID:                input.TraceID,
-		SpanID:                 input.SpanID,
-		TraceState:             input.TraceState,
-		DroppedAttributesCount: input.DroppedAttributesCount,
-		relation:               string(TelemetryLinkRelationCausedBy),
-		values:                 familyFieldValues{},
-		conditions:             familyConditionFacts{},
-	}, nil
+	return buildGeneratedLinkFromSpec(&generatedOperationsBindingPools, 36, input.TraceID, input.SpanID, input.TraceState, input.DroppedAttributesCount, &input)
 }
 
 func NewSpanDiagnosticCanaryCorrelatesWithLink(input SpanDiagnosticCanaryCorrelatesWithLinkInput) (TraceLinkInput, error) {
-	return TraceLinkInput{
-		TraceID:                input.TraceID,
-		SpanID:                 input.SpanID,
-		TraceState:             input.TraceState,
-		DroppedAttributesCount: input.DroppedAttributesCount,
-		relation:               string(TelemetryLinkRelationCorrelatesWith),
-		values:                 familyFieldValues{},
-		conditions:             familyConditionFacts{},
-	}, nil
+	return buildGeneratedLinkFromSpec(&generatedOperationsBindingPools, 37, input.TraceID, input.SpanID, input.TraceState, input.DroppedAttributesCount, &input)
 }
 
 func NewSpanDiagnosticCanaryDerivedFromLink(input SpanDiagnosticCanaryDerivedFromLinkInput) (TraceLinkInput, error) {
-	return TraceLinkInput{
-		TraceID:                input.TraceID,
-		SpanID:                 input.SpanID,
-		TraceState:             input.TraceState,
-		DroppedAttributesCount: input.DroppedAttributesCount,
-		relation:               string(TelemetryLinkRelationDerivedFrom),
-		values:                 familyFieldValues{},
-		conditions:             familyConditionFacts{},
-	}, nil
+	return buildGeneratedLinkFromSpec(&generatedOperationsBindingPools, 38, input.TraceID, input.SpanID, input.TraceState, input.DroppedAttributesCount, &input)
 }
 
 func NewSpanDiagnosticCanaryResumesLink(input SpanDiagnosticCanaryResumesLinkInput) (TraceLinkInput, error) {
-	return TraceLinkInput{
-		TraceID:                input.TraceID,
-		SpanID:                 input.SpanID,
-		TraceState:             input.TraceState,
-		DroppedAttributesCount: input.DroppedAttributesCount,
-		relation:               string(TelemetryLinkRelationResumes),
-		values:                 familyFieldValues{},
-		conditions:             familyConditionFacts{},
-	}, nil
+	return buildGeneratedLinkFromSpec(&generatedOperationsBindingPools, 39, input.TraceID, input.SpanID, input.TraceState, input.DroppedAttributesCount, &input)
 }
 
 func NewSpanNetworkRequestCausedByLink(input SpanNetworkRequestCausedByLinkInput) (TraceLinkInput, error) {
-	return TraceLinkInput{
-		TraceID:                input.TraceID,
-		SpanID:                 input.SpanID,
-		TraceState:             input.TraceState,
-		DroppedAttributesCount: input.DroppedAttributesCount,
-		relation:               string(TelemetryLinkRelationCausedBy),
-		values:                 familyFieldValues{},
-		conditions:             familyConditionFacts{},
-	}, nil
+	return buildGeneratedLinkFromSpec(&generatedOperationsBindingPools, 40, input.TraceID, input.SpanID, input.TraceState, input.DroppedAttributesCount, &input)
 }
 
 func NewSpanNetworkRequestCorrelatesWithLink(input SpanNetworkRequestCorrelatesWithLinkInput) (TraceLinkInput, error) {
-	return TraceLinkInput{
-		TraceID:                input.TraceID,
-		SpanID:                 input.SpanID,
-		TraceState:             input.TraceState,
-		DroppedAttributesCount: input.DroppedAttributesCount,
-		relation:               string(TelemetryLinkRelationCorrelatesWith),
-		values:                 familyFieldValues{},
-		conditions:             familyConditionFacts{},
-	}, nil
+	return buildGeneratedLinkFromSpec(&generatedOperationsBindingPools, 41, input.TraceID, input.SpanID, input.TraceState, input.DroppedAttributesCount, &input)
 }
 
 func NewSpanNetworkRequestDerivedFromLink(input SpanNetworkRequestDerivedFromLinkInput) (TraceLinkInput, error) {
-	return TraceLinkInput{
-		TraceID:                input.TraceID,
-		SpanID:                 input.SpanID,
-		TraceState:             input.TraceState,
-		DroppedAttributesCount: input.DroppedAttributesCount,
-		relation:               string(TelemetryLinkRelationDerivedFrom),
-		values:                 familyFieldValues{},
-		conditions:             familyConditionFacts{},
-	}, nil
+	return buildGeneratedLinkFromSpec(&generatedOperationsBindingPools, 42, input.TraceID, input.SpanID, input.TraceState, input.DroppedAttributesCount, &input)
 }
 
 func NewSpanNetworkRequestResumesLink(input SpanNetworkRequestResumesLinkInput) (TraceLinkInput, error) {
-	return TraceLinkInput{
-		TraceID:                input.TraceID,
-		SpanID:                 input.SpanID,
-		TraceState:             input.TraceState,
-		DroppedAttributesCount: input.DroppedAttributesCount,
-		relation:               string(TelemetryLinkRelationResumes),
-		values:                 familyFieldValues{},
-		conditions:             familyConditionFacts{},
-	}, nil
+	return buildGeneratedLinkFromSpec(&generatedOperationsBindingPools, 43, input.TraceID, input.SpanID, input.TraceState, input.DroppedAttributesCount, &input)
 }
 
 func NewSpanTelemetryNormalizeCausedByLink(input SpanTelemetryNormalizeCausedByLinkInput) (TraceLinkInput, error) {
-	return TraceLinkInput{
-		TraceID:                input.TraceID,
-		SpanID:                 input.SpanID,
-		TraceState:             input.TraceState,
-		DroppedAttributesCount: input.DroppedAttributesCount,
-		relation:               string(TelemetryLinkRelationCausedBy),
-		values:                 familyFieldValues{},
-		conditions:             familyConditionFacts{},
-	}, nil
+	return buildGeneratedLinkFromSpec(&generatedOperationsBindingPools, 44, input.TraceID, input.SpanID, input.TraceState, input.DroppedAttributesCount, &input)
 }
 
 func NewSpanTelemetryNormalizeCorrelatesWithLink(input SpanTelemetryNormalizeCorrelatesWithLinkInput) (TraceLinkInput, error) {
-	return TraceLinkInput{
-		TraceID:                input.TraceID,
-		SpanID:                 input.SpanID,
-		TraceState:             input.TraceState,
-		DroppedAttributesCount: input.DroppedAttributesCount,
-		relation:               string(TelemetryLinkRelationCorrelatesWith),
-		values:                 familyFieldValues{},
-		conditions:             familyConditionFacts{},
-	}, nil
+	return buildGeneratedLinkFromSpec(&generatedOperationsBindingPools, 45, input.TraceID, input.SpanID, input.TraceState, input.DroppedAttributesCount, &input)
 }
 
 func NewSpanTelemetryNormalizeDerivedFromLink(input SpanTelemetryNormalizeDerivedFromLinkInput) (TraceLinkInput, error) {
-	return TraceLinkInput{
-		TraceID:                input.TraceID,
-		SpanID:                 input.SpanID,
-		TraceState:             input.TraceState,
-		DroppedAttributesCount: input.DroppedAttributesCount,
-		relation:               string(TelemetryLinkRelationDerivedFrom),
-		values:                 familyFieldValues{},
-		conditions:             familyConditionFacts{},
-	}, nil
+	return buildGeneratedLinkFromSpec(&generatedOperationsBindingPools, 46, input.TraceID, input.SpanID, input.TraceState, input.DroppedAttributesCount, &input)
 }
 
 func NewSpanTelemetryNormalizeResumesLink(input SpanTelemetryNormalizeResumesLinkInput) (TraceLinkInput, error) {
-	return TraceLinkInput{
-		TraceID:                input.TraceID,
-		SpanID:                 input.SpanID,
-		TraceState:             input.TraceState,
-		DroppedAttributesCount: input.DroppedAttributesCount,
-		relation:               string(TelemetryLinkRelationResumes),
-		values:                 familyFieldValues{},
-		conditions:             familyConditionFacts{},
-	}, nil
+	return buildGeneratedLinkFromSpec(&generatedOperationsBindingPools, 47, input.TraceID, input.SpanID, input.TraceState, input.DroppedAttributesCount, &input)
 }
 
 func NewSpanTelemetryReceiveCausedByLink(input SpanTelemetryReceiveCausedByLinkInput) (TraceLinkInput, error) {
-	return TraceLinkInput{
-		TraceID:                input.TraceID,
-		SpanID:                 input.SpanID,
-		TraceState:             input.TraceState,
-		DroppedAttributesCount: input.DroppedAttributesCount,
-		relation:               string(TelemetryLinkRelationCausedBy),
-		values:                 familyFieldValues{},
-		conditions:             familyConditionFacts{},
-	}, nil
+	return buildGeneratedLinkFromSpec(&generatedOperationsBindingPools, 48, input.TraceID, input.SpanID, input.TraceState, input.DroppedAttributesCount, &input)
 }
 
 func NewSpanTelemetryReceiveCorrelatesWithLink(input SpanTelemetryReceiveCorrelatesWithLinkInput) (TraceLinkInput, error) {
-	return TraceLinkInput{
-		TraceID:                input.TraceID,
-		SpanID:                 input.SpanID,
-		TraceState:             input.TraceState,
-		DroppedAttributesCount: input.DroppedAttributesCount,
-		relation:               string(TelemetryLinkRelationCorrelatesWith),
-		values:                 familyFieldValues{},
-		conditions:             familyConditionFacts{},
-	}, nil
+	return buildGeneratedLinkFromSpec(&generatedOperationsBindingPools, 49, input.TraceID, input.SpanID, input.TraceState, input.DroppedAttributesCount, &input)
 }
 
 func NewSpanTelemetryReceiveDerivedFromLink(input SpanTelemetryReceiveDerivedFromLinkInput) (TraceLinkInput, error) {
-	return TraceLinkInput{
-		TraceID:                input.TraceID,
-		SpanID:                 input.SpanID,
-		TraceState:             input.TraceState,
-		DroppedAttributesCount: input.DroppedAttributesCount,
-		relation:               string(TelemetryLinkRelationDerivedFrom),
-		values:                 familyFieldValues{},
-		conditions:             familyConditionFacts{},
-	}, nil
+	return buildGeneratedLinkFromSpec(&generatedOperationsBindingPools, 50, input.TraceID, input.SpanID, input.TraceState, input.DroppedAttributesCount, &input)
 }
 
 func NewSpanTelemetryReceiveResumesLink(input SpanTelemetryReceiveResumesLinkInput) (TraceLinkInput, error) {
-	return TraceLinkInput{
-		TraceID:                input.TraceID,
-		SpanID:                 input.SpanID,
-		TraceState:             input.TraceState,
-		DroppedAttributesCount: input.DroppedAttributesCount,
-		relation:               string(TelemetryLinkRelationResumes),
-		values:                 familyFieldValues{},
-		conditions:             familyConditionFacts{},
-	}, nil
+	return buildGeneratedLinkFromSpec(&generatedOperationsBindingPools, 51, input.TraceID, input.SpanID, input.TraceState, input.DroppedAttributesCount, &input)
+}
+
+var generatedOperationsBindingPools = generatedDomainBindingPools{
+	fields: []generatedFieldBinding{
+		{key: "defenseclaw.agent.discovery.source", fieldIdx: 4, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.agent.discovery.cache_hit", fieldIdx: 5, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.agent.discovery.result", fieldIdx: 6, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.agent.discovery.duration_ms", fieldIdx: 7, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.agent.discovery.agents_total", fieldIdx: 8, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.agent.discovery.installed_total", fieldIdx: 9, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.agent.discovery.source", fieldIdx: 4, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.agent.discovery.cache_hit", fieldIdx: 5, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.agent.discovery.result", fieldIdx: 6, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.agent.discovery.duration_ms", fieldIdx: 7, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.agent.discovery.agents_total", fieldIdx: 8, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.agent.discovery.installed_total", fieldIdx: 9, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.agent.discovery.connector", fieldIdx: 3, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.agent.discovery.installed", fieldIdx: 4, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.agent.discovery.has_config", fieldIdx: 5, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.agent.discovery.has_binary", fieldIdx: 6, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.agent.discovery.probe_status", fieldIdx: 7, op: generatedFieldRequiredScalar},
+		{key: "gen_ai.conversation.id", fieldIdx: 3, op: generatedFieldOptionalScalar},
+		{key: "gen_ai.agent.id", fieldIdx: 4, op: generatedFieldOptionalScalar},
+		{key: "gen_ai.agent.name", fieldIdx: 5, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.agent.type", fieldIdx: 6, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.agent.instance_id", fieldIdx: 7, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.agent.root.id", fieldIdx: 8, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.agent.parent.id", fieldIdx: 9, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.agent.lineage.provenance", fieldIdx: 10, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.session.root.id", fieldIdx: 11, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.session.parent.id", fieldIdx: 12, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.agent.lifecycle.id", fieldIdx: 13, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.agent.execution.id", fieldIdx: 14, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.agent.depth", fieldIdx: 15, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.agent.lifecycle.event", fieldIdx: 16, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.agent.lifecycle.state", fieldIdx: 17, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.agent.phase", fieldIdx: 18, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.agent.phase.previous", fieldIdx: 19, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.agent.phase.code", fieldIdx: 20, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.agent.sequence", fieldIdx: 21, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.session.source", fieldIdx: 22, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.session.resumed", fieldIdx: 23, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.agent.run.id", fieldIdx: 24, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.agent.run.event", fieldIdx: 25, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.agent.run.sequence", fieldIdx: 26, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.agent.run.started_at_unix_nano", fieldIdx: 27, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.agent.run.ended_at_unix_nano", fieldIdx: 28, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.agent.run.error_message", fieldIdx: 29, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.discovery.scan_id", fieldIdx: 4, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.ai.discovery.source", fieldIdx: 5, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.ai.discovery.privacy_mode", fieldIdx: 6, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.ai.discovery.result", fieldIdx: 7, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.ai.discovery.duration_ms", fieldIdx: 8, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.ai.discovery.signals_total", fieldIdx: 9, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.ai.discovery.active_signals", fieldIdx: 10, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.ai.discovery.new_signals", fieldIdx: 11, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.ai.discovery.changed_signals", fieldIdx: 12, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.ai.discovery.gone_signals", fieldIdx: 13, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.ai.discovery.files_scanned", fieldIdx: 14, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.ai.discovery.dedupe_suppressed", fieldIdx: 15, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.ai.discovery.errors", fieldIdx: 16, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.agent.discovery.scanned_at", fieldIdx: 17, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.inventory.connector.identifiers", fieldIdx: 18, op: generatedFieldOptionalStructured},
+		{key: "defenseclaw.inventory.connector.metadata", fieldIdx: 19, op: generatedFieldOptionalStructured, encoderIdx: 1},
+		{key: "defenseclaw.inventory.connector.content", fieldIdx: 20, op: generatedFieldOptionalStructured, encoderIdx: 2},
+		{key: "defenseclaw.inventory.mcp.identifiers", fieldIdx: 21, op: generatedFieldOptionalStructured, encoderIdx: 3},
+		{key: "defenseclaw.inventory.mcp.metadata", fieldIdx: 22, op: generatedFieldOptionalStructured, encoderIdx: 4},
+		{key: "defenseclaw.inventory.agent.identifiers", fieldIdx: 23, op: generatedFieldOptionalStructured, encoderIdx: 5},
+		{key: "defenseclaw.inventory.agent.metadata", fieldIdx: 24, op: generatedFieldOptionalStructured, encoderIdx: 6},
+		{key: "defenseclaw.ai.discovery.snapshot_published", fieldIdx: 25, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.discovery.local_model_signals", fieldIdx: 26, op: generatedFieldOptionalScalar},
+		{key: "user.id", fieldIdx: 4, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.id_kind", fieldIdx: 5, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.name", fieldIdx: 6, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.login_id", fieldIdx: 7, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.principal", fieldIdx: 8, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.domain", fieldIdx: 9, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.directory", fieldIdx: 10, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.principal.assurance", fieldIdx: 11, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.agent.identity.id", fieldIdx: 12, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.runtime.event_source", fieldIdx: 13, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.runtime.kernel.outcome", fieldIdx: 14, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.runtime.kernel.control", fieldIdx: 15, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.runtime.finding_id", fieldIdx: 16, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.ai.runtime.tactic", fieldIdx: 17, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.ai.runtime.technique", fieldIdx: 18, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.ai.runtime.chain_stage", fieldIdx: 19, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.ai.runtime.agent", fieldIdx: 20, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.ai.runtime.process", fieldIdx: 21, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.runtime.hook_seen", fieldIdx: 22, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.runtime.hook_join", fieldIdx: 23, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.runtime.kernel.count", fieldIdx: 24, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.runtime.processes_observed", fieldIdx: 4, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.ai.runtime.processes_skipped", fieldIdx: 5, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.ai.runtime.connections_observed", fieldIdx: 6, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.ai.runtime.connections_unattributed", fieldIdx: 7, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.ai.runtime.host_plane_observations", fieldIdx: 8, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.ai.runtime.host_plane_gated", fieldIdx: 9, op: generatedFieldRequiredScalar},
+		{key: "user.id", fieldIdx: 10, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.id_kind", fieldIdx: 11, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.name", fieldIdx: 12, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.login_id", fieldIdx: 13, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.principal", fieldIdx: 14, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.domain", fieldIdx: 15, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.directory", fieldIdx: 16, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.principal.assurance", fieldIdx: 17, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.agent.identity.id", fieldIdx: 18, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.runtime.event_source", fieldIdx: 19, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.runtime.kernel.outcome", fieldIdx: 20, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.runtime.kernel.control", fieldIdx: 21, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.runtime.finding_id", fieldIdx: 22, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.ai.runtime.score", fieldIdx: 23, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.ai.runtime.severity", fieldIdx: 24, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.ai.runtime.process", fieldIdx: 25, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.ai.runtime.correlation_verdict", fieldIdx: 26, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.ai.runtime.correlation_reason", fieldIdx: 27, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.ai.runtime.agent", fieldIdx: 28, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.runtime.cmdline", fieldIdx: 29, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.runtime.signals", fieldIdx: 30, op: generatedFieldOptionalStringSlice},
+		{key: "defenseclaw.ai.runtime.providers", fieldIdx: 31, op: generatedFieldOptionalStringSlice},
+		{key: "user.id", fieldIdx: 4, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.id_kind", fieldIdx: 5, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.name", fieldIdx: 6, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.login_id", fieldIdx: 7, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.principal", fieldIdx: 8, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.domain", fieldIdx: 9, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.directory", fieldIdx: 10, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.principal.assurance", fieldIdx: 11, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.agent.identity.id", fieldIdx: 12, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.runtime.event_source", fieldIdx: 13, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.runtime.kernel.outcome", fieldIdx: 14, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.runtime.kernel.control", fieldIdx: 15, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.runtime.agent", fieldIdx: 16, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.ai.runtime.kernel.policy_owner", fieldIdx: 17, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.ai.runtime.kernel.policy_name", fieldIdx: 18, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.ai.runtime.process", fieldIdx: 19, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.runtime.kernel.hook_type", fieldIdx: 20, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.runtime.kernel.function", fieldIdx: 21, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.runtime.kernel.action", fieldIdx: 22, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.runtime.kernel.policy_mode", fieldIdx: 23, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.runtime.kernel.tags", fieldIdx: 24, op: generatedFieldOptionalStringSlice},
+		{key: "defenseclaw.ai.runtime.kernel.message", fieldIdx: 25, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.runtime.kernel.target", fieldIdx: 26, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.runtime.kernel.count", fieldIdx: 27, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.runtime.hook_seen", fieldIdx: 28, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.runtime.hook_join", fieldIdx: 29, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.runtime.hook_action", fieldIdx: 30, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.runtime.kernel.event", fieldIdx: 4, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.policy.id", fieldIdx: 5, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.runtime.kernel.family", fieldIdx: 6, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.runtime.kernel.mode", fieldIdx: 7, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.runtime.kernel.state", fieldIdx: 8, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.policy.version", fieldIdx: 9, op: generatedFieldOptionalScalar},
+		{key: "user.id", fieldIdx: 10, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.id_kind", fieldIdx: 11, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.runtime.kernel.reason", fieldIdx: 12, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.runtime.kernel.covered_hours", fieldIdx: 13, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.runtime.kernel.needed_hours", fieldIdx: 14, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.runtime.processes_observed", fieldIdx: 4, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.ai.runtime.processes_skipped", fieldIdx: 5, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.ai.runtime.connections_observed", fieldIdx: 6, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.ai.runtime.connections_unattributed", fieldIdx: 7, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.ai.runtime.host_plane_observations", fieldIdx: 8, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.ai.runtime.host_plane_gated", fieldIdx: 9, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.ai.runtime.plane", fieldIdx: 10, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.ai.runtime.plane_available", fieldIdx: 11, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.ai.runtime.plane_running", fieldIdx: 12, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.ai.runtime.plane_reason", fieldIdx: 13, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.runtime.plane_mechanism", fieldIdx: 14, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.runtime.plane_backend", fieldIdx: 15, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.runtime.events_lost", fieldIdx: 16, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.runtime.loss_known", fieldIdx: 17, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.runtime.container_events", fieldIdx: 18, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.runtime.kernel.helper_mode", fieldIdx: 19, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.runtime.kernel.approval", fieldIdx: 20, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.policy.version", fieldIdx: 21, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.runtime.kernel.users_enrolled", fieldIdx: 22, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.runtime.kernel.users_enforced", fieldIdx: 23, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.runtime.kernel.users_burn_in", fieldIdx: 24, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.runtime.kernel.paused", fieldIdx: 25, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.runtime.tetragon.version", fieldIdx: 26, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.runtime.tetragon.installed", fieldIdx: 27, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.runtime.kernel.would_block_delta", fieldIdx: 28, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.runtime.kernel.blocked_delta", fieldIdx: 29, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.runtime.kernel.customer_events_delta", fieldIdx: 30, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.component.id", fieldIdx: 3, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.ai.component.type", fieldIdx: 4, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.ai.discovery.detector", fieldIdx: 5, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.discovery.signal", fieldIdx: 6, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.discovery.confidence", fieldIdx: 7, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.discovery.scan_id", fieldIdx: 8, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.discovery.signal_id", fieldIdx: 9, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.discovery.source", fieldIdx: 10, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.component.vendor", fieldIdx: 11, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.component.product", fieldIdx: 12, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.component.location", fieldIdx: 13, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.component.identity_score", fieldIdx: 14, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.component.identity_band", fieldIdx: 15, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.component.presence_score", fieldIdx: 16, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.component.presence_band", fieldIdx: 17, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.component.install_count", fieldIdx: 18, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.component.workspace_count", fieldIdx: 19, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.component.detector_count", fieldIdx: 20, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.component.policy_version", fieldIdx: 21, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.model.provenance.publisher", fieldIdx: 22, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.model.provenance.country_code", fieldIdx: 23, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.model.provenance.root_model", fieldIdx: 24, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.model.provenance.base_models", fieldIdx: 25, op: generatedFieldOptionalStringSlice},
+		{key: "defenseclaw.ai.model.provenance.quantized", fieldIdx: 26, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.model.provenance.quantization", fieldIdx: 27, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.model.provenance.distilled", fieldIdx: 28, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.model.provenance.derivation", fieldIdx: 29, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.model.provenance.source", fieldIdx: 30, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.model.provenance.confidence", fieldIdx: 31, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.model.id", fieldIdx: 32, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.model.key", fieldIdx: 33, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.model.provider", fieldIdx: 34, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.model.status", fieldIdx: 35, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.model.format", fieldIdx: 36, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.model.size_bytes", fieldIdx: 37, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.model.modality", fieldIdx: 38, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.model.owner_application", fieldIdx: 39, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.model.relevance", fieldIdx: 40, op: generatedFieldOptionalScalar},
+		{key: "user.id", fieldIdx: 41, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.id_kind", fieldIdx: 42, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.name", fieldIdx: 43, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.principal", fieldIdx: 44, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.domain", fieldIdx: 45, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.directory", fieldIdx: 46, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.principal.assurance", fieldIdx: 47, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.agent.identity.id", fieldIdx: 48, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.id", fieldIdx: 49, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.name", fieldIdx: 50, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.component.id", fieldIdx: 3, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.ai.component.type", fieldIdx: 4, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.ai.discovery.detector", fieldIdx: 5, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.discovery.signal", fieldIdx: 6, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.discovery.confidence", fieldIdx: 7, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.discovery.scan_id", fieldIdx: 8, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.discovery.signal_id", fieldIdx: 9, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.discovery.source", fieldIdx: 10, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.component.vendor", fieldIdx: 11, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.component.product", fieldIdx: 12, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.component.location", fieldIdx: 13, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.component.identity_score", fieldIdx: 14, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.component.identity_band", fieldIdx: 15, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.component.presence_score", fieldIdx: 16, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.component.presence_band", fieldIdx: 17, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.component.install_count", fieldIdx: 18, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.component.workspace_count", fieldIdx: 19, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.component.detector_count", fieldIdx: 20, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.component.policy_version", fieldIdx: 21, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.component.id", fieldIdx: 3, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.ai.component.type", fieldIdx: 4, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.ai.discovery.detector", fieldIdx: 5, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.discovery.signal", fieldIdx: 6, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.discovery.confidence", fieldIdx: 7, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.discovery.scan_id", fieldIdx: 8, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.discovery.signal_id", fieldIdx: 9, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.discovery.source", fieldIdx: 10, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.component.vendor", fieldIdx: 11, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.component.product", fieldIdx: 12, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.component.location", fieldIdx: 13, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.component.identity_score", fieldIdx: 14, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.component.identity_band", fieldIdx: 15, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.component.presence_score", fieldIdx: 16, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.component.presence_band", fieldIdx: 17, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.component.install_count", fieldIdx: 18, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.component.workspace_count", fieldIdx: 19, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.component.detector_count", fieldIdx: 20, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.component.policy_version", fieldIdx: 21, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.inventory.item.name", fieldIdx: 22, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.inventory.item.description", fieldIdx: 23, op: generatedFieldOptionalScalar},
+		{key: "user.id", fieldIdx: 24, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.id_kind", fieldIdx: 25, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.name", fieldIdx: 26, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.principal", fieldIdx: 27, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.domain", fieldIdx: 28, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.directory", fieldIdx: 29, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.principal.assurance", fieldIdx: 30, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.agent.identity.id", fieldIdx: 31, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.email", fieldIdx: 32, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.inventory.connector.source", fieldIdx: 33, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.inventory.connector.tool_inspection_mode", fieldIdx: 34, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.inventory.connector.subprocess_policy", fieldIdx: 35, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.inventory.mcp.transport", fieldIdx: 36, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.inventory.mcp.command_basename", fieldIdx: 37, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.inventory.mcp.command_fingerprint", fieldIdx: 38, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.inventory.mcp.arguments_fingerprint", fieldIdx: 39, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.inventory.mcp.source_scope", fieldIdx: 40, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.inventory.mcp.url_host", fieldIdx: 41, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.inventory.mcp.server_url", fieldIdx: 42, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.inventory.mcp.tool_parent_id", fieldIdx: 43, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.inventory.mcp.runtime_server_name", fieldIdx: 44, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.inventory.mcp.tool_source", fieldIdx: 45, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.inventory.mcp.tool_observed_at", fieldIdx: 46, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.inventory.mcp.auth_provider_type", fieldIdx: 47, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.inventory.mcp.disabled", fieldIdx: 48, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.agent.discovery.connector", fieldIdx: 49, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.agent.discovery.installed", fieldIdx: 50, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.agent.discovery.has_config", fieldIdx: 51, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.agent.discovery.config_basename", fieldIdx: 52, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.agent.discovery.config_path_hash", fieldIdx: 53, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.agent.discovery.has_binary", fieldIdx: 54, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.agent.discovery.binary_basename", fieldIdx: 55, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.agent.discovery.binary_path_hash", fieldIdx: 56, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.agent.discovery.version", fieldIdx: 57, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.agent.discovery.probe_status", fieldIdx: 58, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.agent.discovery.scanned_at", fieldIdx: 59, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.inventory.skill.content_hash", fieldIdx: 60, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.inventory.skill.content_status", fieldIdx: 61, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.inventory.skill.state", fieldIdx: 62, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.inventory.skill.first_seen", fieldIdx: 63, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.inventory.skill.last_seen", fieldIdx: 64, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.inventory.skill.scope", fieldIdx: 65, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.inventory.skill.location", fieldIdx: 66, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.inventory.skill.agents", fieldIdx: 67, op: generatedFieldOptionalStringSlice},
+		{key: "defenseclaw.inventory.skill.publisher", fieldIdx: 68, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.inventory.skill.publisher_source", fieldIdx: 69, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.inventory.skill.plugin", fieldIdx: 70, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.inventory.skill.plugin_version", fieldIdx: 71, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.inventory.skill.plugin_enabled", fieldIdx: 72, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.inventory.skill.manifest", fieldIdx: 73, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.inventory.skill.manifest_hash", fieldIdx: 74, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.inventory.skill.manifest_part", fieldIdx: 75, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.inventory.skill.manifest_parts", fieldIdx: 76, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.inventory.skill.version", fieldIdx: 77, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.inventory.skill.manifest_size", fieldIdx: 78, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.model.provenance.publisher", fieldIdx: 79, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.model.provenance.country_code", fieldIdx: 80, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.model.provenance.root_model", fieldIdx: 81, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.model.provenance.base_models", fieldIdx: 82, op: generatedFieldOptionalStringSlice},
+		{key: "defenseclaw.ai.model.provenance.quantized", fieldIdx: 83, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.model.provenance.quantization", fieldIdx: 84, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.model.provenance.distilled", fieldIdx: 85, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.model.provenance.derivation", fieldIdx: 86, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.model.provenance.source", fieldIdx: 87, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.model.provenance.confidence", fieldIdx: 88, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.model.id", fieldIdx: 89, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.model.key", fieldIdx: 90, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.model.provider", fieldIdx: 91, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.model.status", fieldIdx: 92, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.model.format", fieldIdx: 93, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.model.size_bytes", fieldIdx: 94, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.model.modality", fieldIdx: 95, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.model.owner_application", fieldIdx: 96, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.model.relevance", fieldIdx: 97, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.id", fieldIdx: 98, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.name", fieldIdx: 99, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.operation", fieldIdx: 4, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.admin.principal_ref", fieldIdx: 5, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.authn_method", fieldIdx: 6, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.change_set_hash", fieldIdx: 7, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.actor_ref", fieldIdx: 8, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.origin", fieldIdx: 9, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.target_ref", fieldIdx: 10, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.target_type_detail", fieldIdx: 11, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.before_summary", fieldIdx: 12, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.after_summary", fieldIdx: 13, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.before_state", fieldIdx: 14, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.after_state", fieldIdx: 15, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.diff", fieldIdx: 16, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.reason", fieldIdx: 17, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.reason_detail", fieldIdx: 18, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.revision", fieldIdx: 19, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.current_revision", fieldIdx: 20, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.change_count", fieldIdx: 21, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.evaluation.id", fieldIdx: 4, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.finding.id", fieldIdx: 5, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.scan.id", fieldIdx: 6, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.policy.id", fieldIdx: 7, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.policy.version", fieldIdx: 8, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.enforcement.id", fieldIdx: 9, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.approval.id", fieldIdx: 10, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.policy.effective_digest", fieldIdx: 11, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.policy.generation", fieldIdx: 12, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.asset.id", fieldIdx: 13, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.asset.type", fieldIdx: 14, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.asset.transition", fieldIdx: 15, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.asset.previous_state", fieldIdx: 16, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.asset.resulting_state", fieldIdx: 17, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.asset.target_ref", fieldIdx: 18, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.asset.target_path", fieldIdx: 19, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.asset.transition_reason", fieldIdx: 20, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.asset.transition_code", fieldIdx: 21, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.asset.transition_initiator", fieldIdx: 22, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.asset.install_action", fieldIdx: 23, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.asset.file_action", fieldIdx: 24, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.asset.runtime_action", fieldIdx: 25, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.evaluation.id", fieldIdx: 3, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.finding.id", fieldIdx: 4, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.scan.id", fieldIdx: 5, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.policy.id", fieldIdx: 6, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.policy.version", fieldIdx: 7, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.enforcement.id", fieldIdx: 8, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.approval.id", fieldIdx: 9, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.policy.effective_digest", fieldIdx: 10, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.policy.generation", fieldIdx: 11, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.asset.id", fieldIdx: 12, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.asset.type", fieldIdx: 13, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.asset.transition", fieldIdx: 14, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.asset.previous_state", fieldIdx: 15, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.asset.resulting_state", fieldIdx: 16, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.asset.target_ref", fieldIdx: 17, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.asset.target_path", fieldIdx: 18, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.asset.transition_reason", fieldIdx: 19, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.asset.transition_code", fieldIdx: 20, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.asset.transition_initiator", fieldIdx: 21, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.asset.install_action", fieldIdx: 22, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.asset.file_action", fieldIdx: 23, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.asset.runtime_action", fieldIdx: 24, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.operation", fieldIdx: 4, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.admin.principal_ref", fieldIdx: 5, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.authn_method", fieldIdx: 6, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.change_set_hash", fieldIdx: 7, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.actor_ref", fieldIdx: 8, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.origin", fieldIdx: 9, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.target_ref", fieldIdx: 10, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.target_type_detail", fieldIdx: 11, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.before_summary", fieldIdx: 12, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.after_summary", fieldIdx: 13, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.before_state", fieldIdx: 14, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.after_state", fieldIdx: 15, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.diff", fieldIdx: 16, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.reason", fieldIdx: 17, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.reason_detail", fieldIdx: 18, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.revision", fieldIdx: 19, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.current_revision", fieldIdx: 20, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.change_count", fieldIdx: 21, op: generatedFieldOptionalScalar},
+		{key: "user.id", fieldIdx: 22, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.id_kind", fieldIdx: 23, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.name", fieldIdx: 24, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.operation", fieldIdx: 4, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.admin.principal_ref", fieldIdx: 5, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.authn_method", fieldIdx: 6, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.change_set_hash", fieldIdx: 7, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.actor_ref", fieldIdx: 8, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.origin", fieldIdx: 9, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.target_ref", fieldIdx: 10, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.target_type_detail", fieldIdx: 11, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.before_summary", fieldIdx: 12, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.after_summary", fieldIdx: 13, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.before_state", fieldIdx: 14, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.after_state", fieldIdx: 15, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.diff", fieldIdx: 16, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.reason", fieldIdx: 17, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.reason_detail", fieldIdx: 18, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.revision", fieldIdx: 19, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.current_revision", fieldIdx: 20, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.change_count", fieldIdx: 21, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.policy.bundle.receipt_id", fieldIdx: 22, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.policy.bundle.state", fieldIdx: 23, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.policy.bundle.delivery_id", fieldIdx: 24, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.policy.bundle.id", fieldIdx: 25, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.policy.bundle.version", fieldIdx: 26, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.policy.bundle.signer_key_id", fieldIdx: 27, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.policy.bundle.change_summary", fieldIdx: 28, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.policy.bundle.error_code", fieldIdx: 29, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.policy.bundle.rolled_back", fieldIdx: 30, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.policy.bundle.restart", fieldIdx: 31, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.policy.bundle.enforcing_digest", fieldIdx: 32, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.policy.effective_digest", fieldIdx: 33, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.config.generation", fieldIdx: 34, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.operation", fieldIdx: 4, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.admin.principal_ref", fieldIdx: 5, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.authn_method", fieldIdx: 6, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.change_set_hash", fieldIdx: 7, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.actor_ref", fieldIdx: 8, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.origin", fieldIdx: 9, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.target_ref", fieldIdx: 10, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.target_type_detail", fieldIdx: 11, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.before_summary", fieldIdx: 12, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.after_summary", fieldIdx: 13, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.before_state", fieldIdx: 14, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.after_state", fieldIdx: 15, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.diff", fieldIdx: 16, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.reason", fieldIdx: 17, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.reason_detail", fieldIdx: 18, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.revision", fieldIdx: 19, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.current_revision", fieldIdx: 20, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.change_count", fieldIdx: 21, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.policy.bundle.id", fieldIdx: 22, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.policy.bundle.version", fieldIdx: 23, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.policy.bundle.signer_key_id", fieldIdx: 24, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.policy.bundle.change_summary", fieldIdx: 25, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.operation", fieldIdx: 4, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.admin.principal_ref", fieldIdx: 5, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.authn_method", fieldIdx: 6, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.change_set_hash", fieldIdx: 7, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.actor_ref", fieldIdx: 8, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.origin", fieldIdx: 9, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.target_ref", fieldIdx: 10, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.target_type_detail", fieldIdx: 11, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.before_summary", fieldIdx: 12, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.after_summary", fieldIdx: 13, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.before_state", fieldIdx: 14, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.after_state", fieldIdx: 15, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.diff", fieldIdx: 16, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.reason", fieldIdx: 17, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.reason_detail", fieldIdx: 18, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.revision", fieldIdx: 19, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.current_revision", fieldIdx: 20, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.change_count", fieldIdx: 21, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.config.change.id", fieldIdx: 22, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.machine_owner.profile", fieldIdx: 23, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.machine_owner.previous_profile", fieldIdx: 24, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.machine_owner.overlay", fieldIdx: 25, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.machine_owner.reason", fieldIdx: 26, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.machine_owner.provisional", fieldIdx: 27, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.config.change.reason_code", fieldIdx: 28, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.admin.operation", fieldIdx: 4, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.admin.principal_ref", fieldIdx: 5, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.authn_method", fieldIdx: 6, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.change_set_hash", fieldIdx: 7, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.actor_ref", fieldIdx: 8, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.origin", fieldIdx: 9, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.target_ref", fieldIdx: 10, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.target_type_detail", fieldIdx: 11, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.before_summary", fieldIdx: 12, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.after_summary", fieldIdx: 13, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.before_state", fieldIdx: 14, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.after_state", fieldIdx: 15, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.diff", fieldIdx: 16, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.reason", fieldIdx: 17, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.reason_detail", fieldIdx: 18, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.revision", fieldIdx: 19, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.current_revision", fieldIdx: 20, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.change_count", fieldIdx: 21, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.config.change.id", fieldIdx: 22, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.machine_owner.profile", fieldIdx: 23, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.machine_owner.previous_profile", fieldIdx: 24, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.machine_owner.overlay", fieldIdx: 25, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.machine_owner.reason", fieldIdx: 26, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.machine_owner.provisional", fieldIdx: 27, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.admin.operation", fieldIdx: 4, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.admin.principal_ref", fieldIdx: 5, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.authn_method", fieldIdx: 6, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.change_set_hash", fieldIdx: 7, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.actor_ref", fieldIdx: 8, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.origin", fieldIdx: 9, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.target_ref", fieldIdx: 10, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.target_type_detail", fieldIdx: 11, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.before_summary", fieldIdx: 12, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.after_summary", fieldIdx: 13, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.before_state", fieldIdx: 14, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.after_state", fieldIdx: 15, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.diff", fieldIdx: 16, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.reason", fieldIdx: 17, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.reason_detail", fieldIdx: 18, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.revision", fieldIdx: 19, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.current_revision", fieldIdx: 20, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.change_count", fieldIdx: 21, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.config.change.id", fieldIdx: 22, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.secret.name", fieldIdx: 23, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.secret.action", fieldIdx: 24, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.config.change.reason_code", fieldIdx: 25, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.admin.operation", fieldIdx: 4, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.admin.principal_ref", fieldIdx: 5, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.authn_method", fieldIdx: 6, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.change_set_hash", fieldIdx: 7, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.actor_ref", fieldIdx: 8, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.origin", fieldIdx: 9, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.target_ref", fieldIdx: 10, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.target_type_detail", fieldIdx: 11, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.before_summary", fieldIdx: 12, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.after_summary", fieldIdx: 13, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.before_state", fieldIdx: 14, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.after_state", fieldIdx: 15, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.diff", fieldIdx: 16, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.reason", fieldIdx: 17, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.reason_detail", fieldIdx: 18, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.revision", fieldIdx: 19, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.current_revision", fieldIdx: 20, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.change_count", fieldIdx: 21, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.config.change.id", fieldIdx: 22, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.secret.name", fieldIdx: 23, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.secret.action", fieldIdx: 24, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.admin.operation", fieldIdx: 4, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.admin.principal_ref", fieldIdx: 5, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.authn_method", fieldIdx: 6, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.change_set_hash", fieldIdx: 7, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.actor_ref", fieldIdx: 8, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.origin", fieldIdx: 9, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.target_ref", fieldIdx: 10, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.target_type_detail", fieldIdx: 11, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.before_summary", fieldIdx: 12, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.after_summary", fieldIdx: 13, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.before_state", fieldIdx: 14, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.after_state", fieldIdx: 15, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.diff", fieldIdx: 16, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.reason", fieldIdx: 17, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.reason_detail", fieldIdx: 18, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.revision", fieldIdx: 19, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.current_revision", fieldIdx: 20, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.change_count", fieldIdx: 21, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.config.change.id", fieldIdx: 22, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.trust_anchors.sha256", fieldIdx: 23, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.trust_anchors.previous_sha256", fieldIdx: 24, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.trust_anchors.key_ids.added", fieldIdx: 25, op: generatedFieldOptionalStringSlice},
+		{key: "defenseclaw.trust_anchors.key_ids.removed", fieldIdx: 26, op: generatedFieldOptionalStringSlice},
+		{key: "defenseclaw.config.change.reason_code", fieldIdx: 27, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.semantic_event.id", fieldIdx: 4, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.logical_event.id", fieldIdx: 5, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.connector.instance.id", fieldIdx: 6, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.correlation.relationship.id", fieldIdx: 7, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.correlation.relationship.type", fieldIdx: 8, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.correlation.relationship.source_kind", fieldIdx: 9, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.correlation.relationship.source_id", fieldIdx: 10, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.correlation.relationship.target_kind", fieldIdx: 11, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.correlation.relationship.target_id", fieldIdx: 12, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.correlation.relationship.method", fieldIdx: 13, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.correlation.relationship.status", fieldIdx: 14, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.correlation.relationship.rule_id", fieldIdx: 15, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.correlation.relationship.rule_version", fieldIdx: 16, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.correlation.relationship.confidence", fieldIdx: 17, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.correlation.relationship.evidence_count", fieldIdx: 18, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.correlation.relationship.evidence_record_id", fieldIdx: 19, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.health.subsystem", fieldIdx: 4, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.health.state", fieldIdx: 5, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.health.error_summary", fieldIdx: 6, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.schema.error_code", fieldIdx: 7, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.operation", fieldIdx: 4, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.admin.principal_ref", fieldIdx: 5, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.authn_method", fieldIdx: 6, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.change_set_hash", fieldIdx: 7, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.actor_ref", fieldIdx: 8, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.origin", fieldIdx: 9, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.target_ref", fieldIdx: 10, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.target_type_detail", fieldIdx: 11, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.before_summary", fieldIdx: 12, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.after_summary", fieldIdx: 13, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.before_state", fieldIdx: 14, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.after_state", fieldIdx: 15, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.diff", fieldIdx: 16, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.reason", fieldIdx: 17, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.reason_detail", fieldIdx: 18, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.revision", fieldIdx: 19, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.current_revision", fieldIdx: 20, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.change_count", fieldIdx: 21, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.destination.id", fieldIdx: 22, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.destination.test.probe_id", fieldIdx: 23, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.destination.test.mode", fieldIdx: 24, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.destination.test.result", fieldIdx: 25, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.destination.test.failure_class", fieldIdx: 26, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.diagnostic.component", fieldIdx: 3, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.diagnostic.message", fieldIdx: 4, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.health.report_id", fieldIdx: 4, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.health.sequence", fieldIdx: 5, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.health.trigger", fieldIdx: 6, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.health.observed_at", fieldIdx: 7, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.health.report_interval_s", fieldIdx: 8, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.health.status", fieldIdx: 9, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.health.reasons", fieldIdx: 10, op: generatedFieldOptionalStructured, encoderIdx: 7},
+		{key: "defenseclaw.health.reasons_truncated", fieldIdx: 11, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.health.version.product", fieldIdx: 12, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.health.version.policy_bundle", fieldIdx: 13, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.health.version.avc", fieldIdx: 14, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.health.os.version", fieldIdx: 15, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.health.gateway.started_at", fieldIdx: 16, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.health.gateway.uptime_s", fieldIdx: 17, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.health.gateway.configuration", fieldIdx: 18, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.health.subsystems", fieldIdx: 19, op: generatedFieldOptionalStructured, encoderIdx: 8},
+		{key: "defenseclaw.health.subsystems_truncated", fieldIdx: 20, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.health.guardian.state", fieldIdx: 21, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.health.guardian.last_pass_at", fieldIdx: 22, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.health.hooks.targets", fieldIdx: 23, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.health.hooks.ok", fieldIdx: 24, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.health.hooks.failed", fieldIdx: 25, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.health.hooks.pending", fieldIdx: 26, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.health.hooks.connectors", fieldIdx: 27, op: generatedFieldOptionalStructured, encoderIdx: 9},
+		{key: "defenseclaw.health.hooks.connectors_truncated", fieldIdx: 28, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.health.hooks.failing_targets", fieldIdx: 29, op: generatedFieldOptionalStructured, encoderIdx: 10},
+		{key: "defenseclaw.health.hooks.failing_targets_truncated", fieldIdx: 30, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.health.inspection.ai_defense", fieldIdx: 31, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.health.inspection.unavailable_code", fieldIdx: 32, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.health.inspection.cmid_token", fieldIdx: 33, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.health.inspection.cmid_last_success_at", fieldIdx: 34, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.health.inspection.fail_open_since_last", fieldIdx: 35, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.health.cloud_delivery.state", fieldIdx: 36, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.health.cloud_delivery.circuit", fieldIdx: 37, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.health.cloud_delivery.consecutive_failures", fieldIdx: 38, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.health.cloud_delivery.last_success_at", fieldIdx: 39, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.health.cloud_delivery.last_failure_class", fieldIdx: 40, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.health.cloud_delivery.dropped_since_last", fieldIdx: 41, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.health.local_store.audit_store", fieldIdx: 42, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ide.product", fieldIdx: 3, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.ide.plugin.id", fieldIdx: 4, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.ide.plugin.version", fieldIdx: 5, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ide.plugin.enabled", fieldIdx: 6, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ide.plugin.ai", fieldIdx: 7, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.discovery.scan_id", fieldIdx: 8, op: generatedFieldOptionalScalar},
+		{key: "user.id", fieldIdx: 9, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.id_kind", fieldIdx: 10, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.name", fieldIdx: 11, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.principal", fieldIdx: 12, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.domain", fieldIdx: 13, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.directory", fieldIdx: 14, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.identity.source", fieldIdx: 15, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.principal.assurance", fieldIdx: 16, op: generatedFieldOptionalScalar},
+		{key: "user.id", fieldIdx: 3, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.user.principal.assurance", fieldIdx: 4, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.user.id_kind", fieldIdx: 5, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.name", fieldIdx: 6, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.principal", fieldIdx: 7, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.domain", fieldIdx: 8, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.directory", fieldIdx: 9, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.tenant_id", fieldIdx: 10, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.identity.source", fieldIdx: 11, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.group_count", fieldIdx: 12, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.session.kind", fieldIdx: 13, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.operation", fieldIdx: 4, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.admin.principal_ref", fieldIdx: 5, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.authn_method", fieldIdx: 6, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.change_set_hash", fieldIdx: 7, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.actor_ref", fieldIdx: 8, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.origin", fieldIdx: 9, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.target_ref", fieldIdx: 10, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.target_type_detail", fieldIdx: 11, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.before_summary", fieldIdx: 12, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.after_summary", fieldIdx: 13, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.before_state", fieldIdx: 14, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.after_state", fieldIdx: 15, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.diff", fieldIdx: 16, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.reason", fieldIdx: 17, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.reason_detail", fieldIdx: 18, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.revision", fieldIdx: 19, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.current_revision", fieldIdx: 20, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.change_count", fieldIdx: 21, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.policy.effective_digest", fieldIdx: 22, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.policy.generation", fieldIdx: 23, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.name", fieldIdx: 24, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.digest", fieldIdx: 25, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.match", fieldIdx: 26, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.matched_group", fieldIdx: 27, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.selection", fieldIdx: 28, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.id", fieldIdx: 29, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.name", fieldIdx: 30, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.runtime", fieldIdx: 31, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.driver", fieldIdx: 32, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.driver_reason", fieldIdx: 33, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.image.digest", fieldIdx: 34, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.policy.version", fieldIdx: 35, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.profile", fieldIdx: 36, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.pack", fieldIdx: 37, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.phase", fieldIdx: 38, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.workdir.mode", fieldIdx: 39, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.binding.id", fieldIdx: 40, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.registration.id", fieldIdx: 41, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.policy.digest", fieldIdx: 42, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.policy.generation", fieldIdx: 43, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.policy.provisional", fieldIdx: 44, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.openshell.version", fieldIdx: 45, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.openshell.install_mode", fieldIdx: 46, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.subject.key", fieldIdx: 47, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.atespace", fieldIdx: 48, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.actor", fieldIdx: 49, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.actor_uid", fieldIdx: 50, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.template", fieldIdx: 51, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.worker_pool", fieldIdx: 52, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.kit_version", fieldIdx: 53, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.batch_id", fieldIdx: 54, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.parent_uid", fieldIdx: 55, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.run_mode", fieldIdx: 56, op: generatedFieldOptionalScalar},
+		{key: "ate.actor.uid", fieldIdx: 57, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.name", fieldIdx: 4, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.digest", fieldIdx: 5, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.match", fieldIdx: 6, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.matched_group", fieldIdx: 7, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.selection", fieldIdx: 8, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.id", fieldIdx: 9, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.name", fieldIdx: 10, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.runtime", fieldIdx: 11, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.driver", fieldIdx: 12, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.driver_reason", fieldIdx: 13, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.image.digest", fieldIdx: 14, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.policy.version", fieldIdx: 15, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.profile", fieldIdx: 16, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.pack", fieldIdx: 17, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.phase", fieldIdx: 18, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.workdir.mode", fieldIdx: 19, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.binding.id", fieldIdx: 20, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.registration.id", fieldIdx: 21, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.policy.digest", fieldIdx: 22, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.policy.generation", fieldIdx: 23, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.policy.provisional", fieldIdx: 24, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.openshell.version", fieldIdx: 25, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.openshell.install_mode", fieldIdx: 26, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.subject.key", fieldIdx: 27, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.atespace", fieldIdx: 28, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.actor", fieldIdx: 29, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.actor_uid", fieldIdx: 30, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.template", fieldIdx: 31, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.worker_pool", fieldIdx: 32, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.kit_version", fieldIdx: 33, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.batch_id", fieldIdx: 34, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.parent_uid", fieldIdx: 35, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.run_mode", fieldIdx: 36, op: generatedFieldOptionalScalar},
+		{key: "ate.actor.uid", fieldIdx: 37, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.policy.effective_digest", fieldIdx: 38, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.policy.generation", fieldIdx: 39, op: generatedFieldOptionalScalar},
+		{key: "user.id", fieldIdx: 40, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.id_kind", fieldIdx: 41, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.name", fieldIdx: 42, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.principal", fieldIdx: 43, op: generatedFieldOptionalScalar},
+		{key: "server.address", fieldIdx: 44, op: generatedFieldOptionalScalar},
+		{key: "server.port", fieldIdx: 45, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.policy.rule", fieldIdx: 46, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.managed.reason", fieldIdx: 47, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.name", fieldIdx: 4, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.digest", fieldIdx: 5, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.match", fieldIdx: 6, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.matched_group", fieldIdx: 7, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.selection", fieldIdx: 8, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.id", fieldIdx: 9, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.name", fieldIdx: 10, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.runtime", fieldIdx: 11, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.driver", fieldIdx: 12, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.driver_reason", fieldIdx: 13, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.image.digest", fieldIdx: 14, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.policy.version", fieldIdx: 15, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.profile", fieldIdx: 16, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.pack", fieldIdx: 17, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.phase", fieldIdx: 18, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.workdir.mode", fieldIdx: 19, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.binding.id", fieldIdx: 20, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.registration.id", fieldIdx: 21, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.policy.digest", fieldIdx: 22, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.policy.generation", fieldIdx: 23, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.policy.provisional", fieldIdx: 24, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.openshell.version", fieldIdx: 25, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.openshell.install_mode", fieldIdx: 26, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.subject.key", fieldIdx: 27, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.atespace", fieldIdx: 28, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.actor", fieldIdx: 29, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.actor_uid", fieldIdx: 30, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.template", fieldIdx: 31, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.worker_pool", fieldIdx: 32, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.kit_version", fieldIdx: 33, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.batch_id", fieldIdx: 34, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.parent_uid", fieldIdx: 35, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.run_mode", fieldIdx: 36, op: generatedFieldOptionalScalar},
+		{key: "ate.actor.uid", fieldIdx: 37, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.policy.effective_digest", fieldIdx: 38, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.policy.generation", fieldIdx: 39, op: generatedFieldOptionalScalar},
+		{key: "user.id", fieldIdx: 40, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.id_kind", fieldIdx: 41, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.name", fieldIdx: 42, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.principal", fieldIdx: 43, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.approval.kind", fieldIdx: 44, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.approval.scope", fieldIdx: 45, op: generatedFieldOptionalScalar},
+		{key: "server.address", fieldIdx: 46, op: generatedFieldOptionalScalar},
+		{key: "server.port", fieldIdx: 47, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.approval.id", fieldIdx: 48, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.approval.result", fieldIdx: 49, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.sandbox.decision.stored", fieldIdx: 50, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.managed.reason", fieldIdx: 51, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.name", fieldIdx: 3, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.digest", fieldIdx: 4, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.match", fieldIdx: 5, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.matched_group", fieldIdx: 6, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.selection", fieldIdx: 7, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.id", fieldIdx: 8, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.name", fieldIdx: 9, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.runtime", fieldIdx: 10, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.driver", fieldIdx: 11, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.driver_reason", fieldIdx: 12, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.image.digest", fieldIdx: 13, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.policy.version", fieldIdx: 14, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.profile", fieldIdx: 15, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.pack", fieldIdx: 16, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.phase", fieldIdx: 17, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.workdir.mode", fieldIdx: 18, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.binding.id", fieldIdx: 19, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.registration.id", fieldIdx: 20, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.policy.digest", fieldIdx: 21, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.policy.generation", fieldIdx: 22, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.policy.provisional", fieldIdx: 23, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.openshell.version", fieldIdx: 24, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.openshell.install_mode", fieldIdx: 25, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.subject.key", fieldIdx: 26, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.atespace", fieldIdx: 27, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.actor", fieldIdx: 28, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.actor_uid", fieldIdx: 29, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.template", fieldIdx: 30, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.worker_pool", fieldIdx: 31, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.kit_version", fieldIdx: 32, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.batch_id", fieldIdx: 33, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.parent_uid", fieldIdx: 34, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.run_mode", fieldIdx: 35, op: generatedFieldOptionalScalar},
+		{key: "ate.actor.uid", fieldIdx: 36, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.policy.effective_digest", fieldIdx: 37, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.policy.generation", fieldIdx: 38, op: generatedFieldOptionalScalar},
+		{key: "user.id", fieldIdx: 39, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.id_kind", fieldIdx: 40, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.name", fieldIdx: 41, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.principal", fieldIdx: 42, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.container.image", fieldIdx: 43, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.managed.action", fieldIdx: 44, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.guardrail.profile.name", fieldIdx: 4, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.digest", fieldIdx: 5, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.match", fieldIdx: 6, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.matched_group", fieldIdx: 7, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.selection", fieldIdx: 8, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.id", fieldIdx: 9, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.name", fieldIdx: 10, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.runtime", fieldIdx: 11, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.driver", fieldIdx: 12, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.driver_reason", fieldIdx: 13, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.image.digest", fieldIdx: 14, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.policy.version", fieldIdx: 15, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.profile", fieldIdx: 16, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.pack", fieldIdx: 17, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.phase", fieldIdx: 18, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.workdir.mode", fieldIdx: 19, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.binding.id", fieldIdx: 20, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.registration.id", fieldIdx: 21, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.policy.digest", fieldIdx: 22, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.policy.generation", fieldIdx: 23, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.policy.provisional", fieldIdx: 24, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.openshell.version", fieldIdx: 25, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.openshell.install_mode", fieldIdx: 26, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.subject.key", fieldIdx: 27, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.atespace", fieldIdx: 28, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.actor", fieldIdx: 29, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.actor_uid", fieldIdx: 30, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.template", fieldIdx: 31, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.worker_pool", fieldIdx: 32, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.kit_version", fieldIdx: 33, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.batch_id", fieldIdx: 34, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.parent_uid", fieldIdx: 35, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.run_mode", fieldIdx: 36, op: generatedFieldOptionalScalar},
+		{key: "ate.actor.uid", fieldIdx: 37, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.policy.effective_digest", fieldIdx: 38, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.policy.generation", fieldIdx: 39, op: generatedFieldOptionalScalar},
+		{key: "user.id", fieldIdx: 40, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.id_kind", fieldIdx: 41, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.name", fieldIdx: 42, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.principal", fieldIdx: 43, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.managed.action", fieldIdx: 44, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.guardrail.profile.name", fieldIdx: 4, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.digest", fieldIdx: 5, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.match", fieldIdx: 6, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.matched_group", fieldIdx: 7, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.selection", fieldIdx: 8, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.id", fieldIdx: 9, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.name", fieldIdx: 10, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.runtime", fieldIdx: 11, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.driver", fieldIdx: 12, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.driver_reason", fieldIdx: 13, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.image.digest", fieldIdx: 14, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.policy.version", fieldIdx: 15, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.profile", fieldIdx: 16, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.pack", fieldIdx: 17, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.phase", fieldIdx: 18, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.workdir.mode", fieldIdx: 19, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.binding.id", fieldIdx: 20, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.registration.id", fieldIdx: 21, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.policy.digest", fieldIdx: 22, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.policy.generation", fieldIdx: 23, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.policy.provisional", fieldIdx: 24, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.openshell.version", fieldIdx: 25, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.openshell.install_mode", fieldIdx: 26, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.subject.key", fieldIdx: 27, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.atespace", fieldIdx: 28, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.actor", fieldIdx: 29, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.actor_uid", fieldIdx: 30, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.template", fieldIdx: 31, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.worker_pool", fieldIdx: 32, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.kit_version", fieldIdx: 33, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.batch_id", fieldIdx: 34, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.parent_uid", fieldIdx: 35, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.run_mode", fieldIdx: 36, op: generatedFieldOptionalScalar},
+		{key: "ate.actor.uid", fieldIdx: 37, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.policy.effective_digest", fieldIdx: 38, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.policy.generation", fieldIdx: 39, op: generatedFieldOptionalScalar},
+		{key: "user.id", fieldIdx: 40, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.id_kind", fieldIdx: 41, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.name", fieldIdx: 42, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.principal", fieldIdx: 43, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.managed.reason", fieldIdx: 44, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.sandbox.policy.rule", fieldIdx: 45, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.name", fieldIdx: 4, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.digest", fieldIdx: 5, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.match", fieldIdx: 6, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.matched_group", fieldIdx: 7, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.selection", fieldIdx: 8, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.id", fieldIdx: 9, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.name", fieldIdx: 10, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.runtime", fieldIdx: 11, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.driver", fieldIdx: 12, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.driver_reason", fieldIdx: 13, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.image.digest", fieldIdx: 14, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.policy.version", fieldIdx: 15, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.profile", fieldIdx: 16, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.pack", fieldIdx: 17, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.phase", fieldIdx: 18, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.workdir.mode", fieldIdx: 19, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.binding.id", fieldIdx: 20, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.registration.id", fieldIdx: 21, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.policy.digest", fieldIdx: 22, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.policy.generation", fieldIdx: 23, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.policy.provisional", fieldIdx: 24, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.openshell.version", fieldIdx: 25, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.openshell.install_mode", fieldIdx: 26, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.subject.key", fieldIdx: 27, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.atespace", fieldIdx: 28, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.actor", fieldIdx: 29, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.actor_uid", fieldIdx: 30, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.template", fieldIdx: 31, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.worker_pool", fieldIdx: 32, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.kit_version", fieldIdx: 33, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.batch_id", fieldIdx: 34, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.parent_uid", fieldIdx: 35, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.run_mode", fieldIdx: 36, op: generatedFieldOptionalScalar},
+		{key: "ate.actor.uid", fieldIdx: 37, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.policy.effective_digest", fieldIdx: 38, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.policy.generation", fieldIdx: 39, op: generatedFieldOptionalScalar},
+		{key: "user.id", fieldIdx: 40, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.id_kind", fieldIdx: 41, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.name", fieldIdx: 42, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.principal", fieldIdx: 43, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.managed.reason", fieldIdx: 44, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.sandbox.managed.action", fieldIdx: 45, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.sandbox.policy.rule", fieldIdx: 46, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.slot.holder_account", fieldIdx: 47, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.slot.recovery", fieldIdx: 48, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.name", fieldIdx: 4, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.digest", fieldIdx: 5, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.match", fieldIdx: 6, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.matched_group", fieldIdx: 7, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.selection", fieldIdx: 8, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.id", fieldIdx: 9, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.name", fieldIdx: 10, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.sandbox.runtime", fieldIdx: 11, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.driver", fieldIdx: 12, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.driver_reason", fieldIdx: 13, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.image.digest", fieldIdx: 14, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.policy.version", fieldIdx: 15, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.profile", fieldIdx: 16, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.pack", fieldIdx: 17, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.phase", fieldIdx: 18, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.workdir.mode", fieldIdx: 19, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.binding.id", fieldIdx: 20, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.registration.id", fieldIdx: 21, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.policy.digest", fieldIdx: 22, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.policy.generation", fieldIdx: 23, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.policy.provisional", fieldIdx: 24, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.openshell.version", fieldIdx: 25, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.openshell.install_mode", fieldIdx: 26, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.subject.key", fieldIdx: 27, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.atespace", fieldIdx: 28, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.actor", fieldIdx: 29, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.actor_uid", fieldIdx: 30, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.template", fieldIdx: 31, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.worker_pool", fieldIdx: 32, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.kit_version", fieldIdx: 33, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.batch_id", fieldIdx: 34, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.parent_uid", fieldIdx: 35, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.run_mode", fieldIdx: 36, op: generatedFieldOptionalScalar},
+		{key: "ate.actor.uid", fieldIdx: 37, op: generatedFieldOptionalScalar},
+		{key: "gen_ai.provider.name", fieldIdx: 38, op: generatedFieldOptionalScalar},
+		{key: "gen_ai.request.model", fieldIdx: 39, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.inference.status", fieldIdx: 40, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.inference.latency_ms", fieldIdx: 41, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.inference.operation", fieldIdx: 42, op: generatedFieldOptionalScalar},
+		{key: "user.id", fieldIdx: 43, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.id_kind", fieldIdx: 44, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.name", fieldIdx: 45, op: generatedFieldOptionalScalar},
+		{key: "gen_ai.conversation.id", fieldIdx: 46, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.name", fieldIdx: 4, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.digest", fieldIdx: 5, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.match", fieldIdx: 6, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.matched_group", fieldIdx: 7, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.selection", fieldIdx: 8, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.id", fieldIdx: 9, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.name", fieldIdx: 10, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.sandbox.runtime", fieldIdx: 11, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.driver", fieldIdx: 12, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.driver_reason", fieldIdx: 13, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.image.digest", fieldIdx: 14, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.policy.version", fieldIdx: 15, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.profile", fieldIdx: 16, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.pack", fieldIdx: 17, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.phase", fieldIdx: 18, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.sandbox.workdir.mode", fieldIdx: 19, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.binding.id", fieldIdx: 20, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.registration.id", fieldIdx: 21, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.policy.digest", fieldIdx: 22, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.policy.generation", fieldIdx: 23, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.policy.provisional", fieldIdx: 24, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.openshell.version", fieldIdx: 25, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.openshell.install_mode", fieldIdx: 26, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.subject.key", fieldIdx: 27, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.atespace", fieldIdx: 28, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.actor", fieldIdx: 29, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.actor_uid", fieldIdx: 30, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.template", fieldIdx: 31, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.worker_pool", fieldIdx: 32, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.kit_version", fieldIdx: 33, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.batch_id", fieldIdx: 34, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.parent_uid", fieldIdx: 35, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.run_mode", fieldIdx: 36, op: generatedFieldOptionalScalar},
+		{key: "ate.actor.uid", fieldIdx: 37, op: generatedFieldOptionalScalar},
+		{key: "user.id", fieldIdx: 38, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.id_kind", fieldIdx: 39, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.name", fieldIdx: 40, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.phase.previous", fieldIdx: 41, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.lifecycle.trigger", fieldIdx: 42, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.exit_code", fieldIdx: 43, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.condition.type", fieldIdx: 44, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.condition.status", fieldIdx: 45, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.condition.reason", fieldIdx: 46, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.condition.message", fieldIdx: 47, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.name", fieldIdx: 4, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.digest", fieldIdx: 5, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.match", fieldIdx: 6, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.matched_group", fieldIdx: 7, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.selection", fieldIdx: 8, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.id", fieldIdx: 9, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.name", fieldIdx: 10, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.sandbox.runtime", fieldIdx: 11, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.driver", fieldIdx: 12, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.driver_reason", fieldIdx: 13, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.image.digest", fieldIdx: 14, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.policy.version", fieldIdx: 15, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.profile", fieldIdx: 16, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.pack", fieldIdx: 17, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.phase", fieldIdx: 18, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.workdir.mode", fieldIdx: 19, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.binding.id", fieldIdx: 20, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.registration.id", fieldIdx: 21, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.policy.digest", fieldIdx: 22, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.policy.generation", fieldIdx: 23, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.policy.provisional", fieldIdx: 24, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.openshell.version", fieldIdx: 25, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.openshell.install_mode", fieldIdx: 26, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.subject.key", fieldIdx: 27, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.atespace", fieldIdx: 28, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.actor", fieldIdx: 29, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.actor_uid", fieldIdx: 30, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.template", fieldIdx: 31, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.worker_pool", fieldIdx: 32, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.kit_version", fieldIdx: 33, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.batch_id", fieldIdx: 34, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.parent_uid", fieldIdx: 35, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.run_mode", fieldIdx: 36, op: generatedFieldOptionalScalar},
+		{key: "ate.actor.uid", fieldIdx: 37, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.policy.effective_digest", fieldIdx: 38, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.policy.generation", fieldIdx: 39, op: generatedFieldOptionalScalar},
+		{key: "user.id", fieldIdx: 40, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.id_kind", fieldIdx: 41, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.name", fieldIdx: 42, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.principal", fieldIdx: 43, op: generatedFieldOptionalScalar},
+		{key: "server.address", fieldIdx: 44, op: generatedFieldOptionalScalar},
+		{key: "server.port", fieldIdx: 45, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.managed.action", fieldIdx: 46, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.sandbox.policy.rule", fieldIdx: 47, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.name", fieldIdx: 4, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.digest", fieldIdx: 5, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.match", fieldIdx: 6, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.matched_group", fieldIdx: 7, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.selection", fieldIdx: 8, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.id", fieldIdx: 9, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.name", fieldIdx: 10, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.runtime", fieldIdx: 11, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.driver", fieldIdx: 12, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.driver_reason", fieldIdx: 13, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.image.digest", fieldIdx: 14, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.policy.version", fieldIdx: 15, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.profile", fieldIdx: 16, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.pack", fieldIdx: 17, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.phase", fieldIdx: 18, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.workdir.mode", fieldIdx: 19, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.binding.id", fieldIdx: 20, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.registration.id", fieldIdx: 21, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.policy.digest", fieldIdx: 22, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.policy.generation", fieldIdx: 23, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.policy.provisional", fieldIdx: 24, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.openshell.version", fieldIdx: 25, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.openshell.install_mode", fieldIdx: 26, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.subject.key", fieldIdx: 27, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.atespace", fieldIdx: 28, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.actor", fieldIdx: 29, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.actor_uid", fieldIdx: 30, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.template", fieldIdx: 31, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.worker_pool", fieldIdx: 32, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.kit_version", fieldIdx: 33, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.batch_id", fieldIdx: 34, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.parent_uid", fieldIdx: 35, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.run_mode", fieldIdx: 36, op: generatedFieldOptionalScalar},
+		{key: "ate.actor.uid", fieldIdx: 37, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.policy.effective_digest", fieldIdx: 38, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.policy.generation", fieldIdx: 39, op: generatedFieldOptionalScalar},
+		{key: "user.id", fieldIdx: 40, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.id_kind", fieldIdx: 41, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.name", fieldIdx: 42, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.principal", fieldIdx: 43, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.policy.rematch.reason", fieldIdx: 44, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.sandbox.policy.previous_profile", fieldIdx: 45, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.policy.previous_digest", fieldIdx: 46, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.name", fieldIdx: 4, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.digest", fieldIdx: 5, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.match", fieldIdx: 6, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.matched_group", fieldIdx: 7, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.selection", fieldIdx: 8, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.id", fieldIdx: 9, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.name", fieldIdx: 10, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.runtime", fieldIdx: 11, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.driver", fieldIdx: 12, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.driver_reason", fieldIdx: 13, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.image.digest", fieldIdx: 14, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.policy.version", fieldIdx: 15, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.profile", fieldIdx: 16, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.pack", fieldIdx: 17, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.phase", fieldIdx: 18, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.workdir.mode", fieldIdx: 19, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.binding.id", fieldIdx: 20, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.registration.id", fieldIdx: 21, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.policy.digest", fieldIdx: 22, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.policy.generation", fieldIdx: 23, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.policy.provisional", fieldIdx: 24, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.openshell.version", fieldIdx: 25, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.openshell.install_mode", fieldIdx: 26, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.subject.key", fieldIdx: 27, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.atespace", fieldIdx: 28, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.actor", fieldIdx: 29, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.actor_uid", fieldIdx: 30, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.template", fieldIdx: 31, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.worker_pool", fieldIdx: 32, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.kit_version", fieldIdx: 33, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.batch_id", fieldIdx: 34, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.parent_uid", fieldIdx: 35, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.run_mode", fieldIdx: 36, op: generatedFieldOptionalScalar},
+		{key: "ate.actor.uid", fieldIdx: 37, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.policy.effective_digest", fieldIdx: 38, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.policy.generation", fieldIdx: 39, op: generatedFieldOptionalScalar},
+		{key: "user.id", fieldIdx: 40, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.id_kind", fieldIdx: 41, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.name", fieldIdx: 42, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.principal", fieldIdx: 43, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.managed.reason", fieldIdx: 44, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.name", fieldIdx: 4, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.digest", fieldIdx: 5, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.match", fieldIdx: 6, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.matched_group", fieldIdx: 7, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.selection", fieldIdx: 8, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.id", fieldIdx: 9, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.name", fieldIdx: 10, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.sandbox.runtime", fieldIdx: 11, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.driver", fieldIdx: 12, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.driver_reason", fieldIdx: 13, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.image.digest", fieldIdx: 14, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.policy.version", fieldIdx: 15, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.profile", fieldIdx: 16, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.pack", fieldIdx: 17, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.phase", fieldIdx: 18, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.workdir.mode", fieldIdx: 19, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.binding.id", fieldIdx: 20, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.registration.id", fieldIdx: 21, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.policy.digest", fieldIdx: 22, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.policy.generation", fieldIdx: 23, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.policy.provisional", fieldIdx: 24, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.openshell.version", fieldIdx: 25, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.openshell.install_mode", fieldIdx: 26, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.subject.key", fieldIdx: 27, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.atespace", fieldIdx: 28, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.actor", fieldIdx: 29, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.actor_uid", fieldIdx: 30, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.template", fieldIdx: 31, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.worker_pool", fieldIdx: 32, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.kit_version", fieldIdx: 33, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.batch_id", fieldIdx: 34, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.parent_uid", fieldIdx: 35, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.run_mode", fieldIdx: 36, op: generatedFieldOptionalScalar},
+		{key: "ate.actor.uid", fieldIdx: 37, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.process.event", fieldIdx: 38, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.sandbox.process.source", fieldIdx: 39, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.process.pid", fieldIdx: 40, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.process.executable", fieldIdx: 41, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.process.command_line", fieldIdx: 42, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.process.exit_code", fieldIdx: 43, op: generatedFieldOptionalScalar},
+		{key: "user.id", fieldIdx: 44, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.id_kind", fieldIdx: 45, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.name", fieldIdx: 46, op: generatedFieldOptionalScalar},
+		{key: "gen_ai.conversation.id", fieldIdx: 47, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.name", fieldIdx: 3, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.digest", fieldIdx: 4, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.match", fieldIdx: 5, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.matched_group", fieldIdx: 6, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.selection", fieldIdx: 7, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.id", fieldIdx: 8, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.name", fieldIdx: 9, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.sandbox.runtime", fieldIdx: 10, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.driver", fieldIdx: 11, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.driver_reason", fieldIdx: 12, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.image.digest", fieldIdx: 13, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.policy.version", fieldIdx: 14, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.profile", fieldIdx: 15, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.pack", fieldIdx: 16, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.phase", fieldIdx: 17, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.workdir.mode", fieldIdx: 18, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.binding.id", fieldIdx: 19, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.registration.id", fieldIdx: 20, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.policy.digest", fieldIdx: 21, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.policy.generation", fieldIdx: 22, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.policy.provisional", fieldIdx: 23, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.openshell.version", fieldIdx: 24, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.openshell.install_mode", fieldIdx: 25, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.subject.key", fieldIdx: 26, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.atespace", fieldIdx: 27, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.actor", fieldIdx: 28, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.actor_uid", fieldIdx: 29, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.template", fieldIdx: 30, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.worker_pool", fieldIdx: 31, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.kit_version", fieldIdx: 32, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.batch_id", fieldIdx: 33, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.parent_uid", fieldIdx: 34, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.run_mode", fieldIdx: 35, op: generatedFieldOptionalScalar},
+		{key: "ate.actor.uid", fieldIdx: 36, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.process.event", fieldIdx: 37, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.sandbox.process.pid", fieldIdx: 38, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.process.source", fieldIdx: 39, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.process.host_pid", fieldIdx: 40, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.process.exec_id", fieldIdx: 41, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.process.parent_pid", fieldIdx: 42, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.process.name", fieldIdx: 43, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.process.executable", fieldIdx: 44, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.process.command_line", fieldIdx: 45, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.process.working_directory", fieldIdx: 46, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.process.exit_code", fieldIdx: 47, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.process.lineage", fieldIdx: 48, op: generatedFieldOptionalStringSlice},
+		{key: "user.id", fieldIdx: 49, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.id_kind", fieldIdx: 50, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.name", fieldIdx: 51, op: generatedFieldOptionalScalar},
+		{key: "gen_ai.conversation.id", fieldIdx: 52, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.name", fieldIdx: 3, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.digest", fieldIdx: 4, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.match", fieldIdx: 5, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.matched_group", fieldIdx: 6, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.selection", fieldIdx: 7, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.id", fieldIdx: 8, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.name", fieldIdx: 9, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.runtime", fieldIdx: 10, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.driver", fieldIdx: 11, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.driver_reason", fieldIdx: 12, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.image.digest", fieldIdx: 13, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.policy.version", fieldIdx: 14, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.profile", fieldIdx: 15, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.pack", fieldIdx: 16, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.phase", fieldIdx: 17, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.workdir.mode", fieldIdx: 18, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.binding.id", fieldIdx: 19, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.registration.id", fieldIdx: 20, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.policy.digest", fieldIdx: 21, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.policy.generation", fieldIdx: 22, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.policy.provisional", fieldIdx: 23, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.openshell.version", fieldIdx: 24, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.openshell.install_mode", fieldIdx: 25, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.subject.key", fieldIdx: 26, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.atespace", fieldIdx: 27, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.actor", fieldIdx: 28, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.actor_uid", fieldIdx: 29, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.template", fieldIdx: 30, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.worker_pool", fieldIdx: 31, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.kit_version", fieldIdx: 32, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.batch_id", fieldIdx: 33, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.parent_uid", fieldIdx: 34, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.run_mode", fieldIdx: 35, op: generatedFieldOptionalScalar},
+		{key: "ate.actor.uid", fieldIdx: 36, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.policy.effective_digest", fieldIdx: 37, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.policy.generation", fieldIdx: 38, op: generatedFieldOptionalScalar},
+		{key: "user.id", fieldIdx: 39, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.id_kind", fieldIdx: 40, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.name", fieldIdx: 41, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.principal", fieldIdx: 42, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.managed.reason", fieldIdx: 43, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.sandbox.managed.action", fieldIdx: 44, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.guardrail.profile.name", fieldIdx: 4, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.digest", fieldIdx: 5, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.match", fieldIdx: 6, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.matched_group", fieldIdx: 7, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.selection", fieldIdx: 8, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.id", fieldIdx: 9, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.name", fieldIdx: 10, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.runtime", fieldIdx: 11, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.driver", fieldIdx: 12, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.driver_reason", fieldIdx: 13, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.image.digest", fieldIdx: 14, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.policy.version", fieldIdx: 15, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.profile", fieldIdx: 16, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.pack", fieldIdx: 17, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.phase", fieldIdx: 18, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.workdir.mode", fieldIdx: 19, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.binding.id", fieldIdx: 20, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.registration.id", fieldIdx: 21, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.policy.digest", fieldIdx: 22, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.policy.generation", fieldIdx: 23, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.policy.provisional", fieldIdx: 24, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.openshell.version", fieldIdx: 25, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.openshell.install_mode", fieldIdx: 26, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.subject.key", fieldIdx: 27, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.atespace", fieldIdx: 28, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.actor", fieldIdx: 29, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.actor_uid", fieldIdx: 30, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.template", fieldIdx: 31, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.worker_pool", fieldIdx: 32, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.kit_version", fieldIdx: 33, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.batch_id", fieldIdx: 34, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.parent_uid", fieldIdx: 35, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.run_mode", fieldIdx: 36, op: generatedFieldOptionalScalar},
+		{key: "ate.actor.uid", fieldIdx: 37, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.policy.effective_digest", fieldIdx: 38, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.policy.generation", fieldIdx: 39, op: generatedFieldOptionalScalar},
+		{key: "user.id", fieldIdx: 40, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.id_kind", fieldIdx: 41, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.name", fieldIdx: 42, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.principal", fieldIdx: 43, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.openshell.settings.field", fieldIdx: 44, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.sandbox.managed.action", fieldIdx: 45, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.name", fieldIdx: 4, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.digest", fieldIdx: 5, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.match", fieldIdx: 6, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.matched_group", fieldIdx: 7, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.selection", fieldIdx: 8, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.id", fieldIdx: 9, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.name", fieldIdx: 10, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.sandbox.runtime", fieldIdx: 11, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.driver", fieldIdx: 12, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.driver_reason", fieldIdx: 13, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.image.digest", fieldIdx: 14, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.policy.version", fieldIdx: 15, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.profile", fieldIdx: 16, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.pack", fieldIdx: 17, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.phase", fieldIdx: 18, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.workdir.mode", fieldIdx: 19, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.binding.id", fieldIdx: 20, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.registration.id", fieldIdx: 21, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.policy.digest", fieldIdx: 22, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.policy.generation", fieldIdx: 23, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.policy.provisional", fieldIdx: 24, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.openshell.version", fieldIdx: 25, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.openshell.install_mode", fieldIdx: 26, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.subject.key", fieldIdx: 27, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.atespace", fieldIdx: 28, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.actor", fieldIdx: 29, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.actor_uid", fieldIdx: 30, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.template", fieldIdx: 31, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.worker_pool", fieldIdx: 32, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.kit_version", fieldIdx: 33, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.batch_id", fieldIdx: 34, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.parent_uid", fieldIdx: 35, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.run_mode", fieldIdx: 36, op: generatedFieldOptionalScalar},
+		{key: "ate.actor.uid", fieldIdx: 37, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.ssh.activity", fieldIdx: 38, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.sandbox.ssh.auth", fieldIdx: 39, op: generatedFieldOptionalScalar},
+		{key: "client.address", fieldIdx: 40, op: generatedFieldOptionalScalar},
+		{key: "user.id", fieldIdx: 41, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.id_kind", fieldIdx: 42, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.name", fieldIdx: 43, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.name", fieldIdx: 4, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.digest", fieldIdx: 5, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.match", fieldIdx: 6, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.matched_group", fieldIdx: 7, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.selection", fieldIdx: 8, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.id", fieldIdx: 9, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.name", fieldIdx: 10, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.sandbox.runtime", fieldIdx: 11, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.driver", fieldIdx: 12, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.driver_reason", fieldIdx: 13, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.image.digest", fieldIdx: 14, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.policy.version", fieldIdx: 15, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.profile", fieldIdx: 16, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.pack", fieldIdx: 17, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.phase", fieldIdx: 18, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.workdir.mode", fieldIdx: 19, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.binding.id", fieldIdx: 20, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.registration.id", fieldIdx: 21, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.policy.digest", fieldIdx: 22, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.policy.generation", fieldIdx: 23, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.policy.provisional", fieldIdx: 24, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.openshell.version", fieldIdx: 25, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.openshell.install_mode", fieldIdx: 26, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.subject.key", fieldIdx: 27, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.atespace", fieldIdx: 28, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.actor", fieldIdx: 29, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.actor_uid", fieldIdx: 30, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.template", fieldIdx: 31, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.worker_pool", fieldIdx: 32, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.kit_version", fieldIdx: 33, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.batch_id", fieldIdx: 34, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.parent_uid", fieldIdx: 35, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.run_mode", fieldIdx: 36, op: generatedFieldOptionalScalar},
+		{key: "ate.actor.uid", fieldIdx: 37, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.evaluation.id", fieldIdx: 38, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.finding.id", fieldIdx: 39, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.scan.id", fieldIdx: 40, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.policy.id", fieldIdx: 41, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.policy.version", fieldIdx: 42, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.enforcement.id", fieldIdx: 43, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.approval.id", fieldIdx: 44, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.enforcement.requested_action", fieldIdx: 45, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.enforcement.effective_action", fieldIdx: 46, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.enforcement.initiator", fieldIdx: 47, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.enforcement.previous_state", fieldIdx: 48, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.enforcement.resulting_state", fieldIdx: 49, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.enforcement.failure_class", fieldIdx: 50, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.workspace.operation", fieldIdx: 51, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.sandbox.workspace.snapshot.kind", fieldIdx: 52, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.workspace.snapshot.ref", fieldIdx: 53, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.workspace.pull.mode", fieldIdx: 54, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.workspace.file_count", fieldIdx: 55, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.workspace.lines_added", fieldIdx: 56, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.workspace.lines_removed", fieldIdx: 57, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.workspace.flagged_count", fieldIdx: 58, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.workspace.byte_count", fieldIdx: 59, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.workspace.paths", fieldIdx: 60, op: generatedFieldOptionalStringSlice},
+		{key: "defenseclaw.guardrail.profile.name", fieldIdx: 4, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.digest", fieldIdx: 5, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.match", fieldIdx: 6, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.matched_group", fieldIdx: 7, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.selection", fieldIdx: 8, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.id", fieldIdx: 9, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.name", fieldIdx: 10, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.runtime", fieldIdx: 11, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.driver", fieldIdx: 12, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.driver_reason", fieldIdx: 13, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.image.digest", fieldIdx: 14, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.policy.version", fieldIdx: 15, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.profile", fieldIdx: 16, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.pack", fieldIdx: 17, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.phase", fieldIdx: 18, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.workdir.mode", fieldIdx: 19, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.binding.id", fieldIdx: 20, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.registration.id", fieldIdx: 21, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.policy.digest", fieldIdx: 22, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.policy.generation", fieldIdx: 23, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.policy.provisional", fieldIdx: 24, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.openshell.version", fieldIdx: 25, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.openshell.install_mode", fieldIdx: 26, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.subject.key", fieldIdx: 27, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.atespace", fieldIdx: 28, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.actor", fieldIdx: 29, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.actor_uid", fieldIdx: 30, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.template", fieldIdx: 31, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.worker_pool", fieldIdx: 32, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.kit_version", fieldIdx: 33, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.batch_id", fieldIdx: 34, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.parent_uid", fieldIdx: 35, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.run_mode", fieldIdx: 36, op: generatedFieldOptionalScalar},
+		{key: "ate.actor.uid", fieldIdx: 37, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.semantic_event.id", fieldIdx: 38, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.logical_event.id", fieldIdx: 39, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.connector.instance.id", fieldIdx: 40, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.request.id", fieldIdx: 41, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.turn.id", fieldIdx: 42, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.operation.id", fieldIdx: 43, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.run.id", fieldIdx: 44, op: generatedFieldOptionalScalar},
+		{key: "user.id", fieldIdx: 45, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.id_kind", fieldIdx: 46, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.name", fieldIdx: 47, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.email", fieldIdx: 48, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.policy.id", fieldIdx: 49, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.policy.version", fieldIdx: 50, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.destination.app", fieldIdx: 51, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.secret.name", fieldIdx: 52, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.network.target_ref", fieldIdx: 53, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.secret.name", fieldIdx: 4, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.substrate.secret.operation", fieldIdx: 5, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.network.target_ref", fieldIdx: 6, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.subject.key", fieldIdx: 7, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.health.subsystem", fieldIdx: 4, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.health.state", fieldIdx: 5, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.health.error_summary", fieldIdx: 6, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.schema.error_code", fieldIdx: 7, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.name", fieldIdx: 8, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.digest", fieldIdx: 9, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.match", fieldIdx: 10, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.matched_group", fieldIdx: 11, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.selection", fieldIdx: 12, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.id", fieldIdx: 13, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.name", fieldIdx: 14, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.runtime", fieldIdx: 15, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.driver", fieldIdx: 16, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.driver_reason", fieldIdx: 17, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.image.digest", fieldIdx: 18, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.policy.version", fieldIdx: 19, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.profile", fieldIdx: 20, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.pack", fieldIdx: 21, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.phase", fieldIdx: 22, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.workdir.mode", fieldIdx: 23, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.binding.id", fieldIdx: 24, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.registration.id", fieldIdx: 25, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.policy.digest", fieldIdx: 26, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.policy.generation", fieldIdx: 27, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.policy.provisional", fieldIdx: 28, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.openshell.version", fieldIdx: 29, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.openshell.install_mode", fieldIdx: 30, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.subject.key", fieldIdx: 31, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.atespace", fieldIdx: 32, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.actor", fieldIdx: 33, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.actor_uid", fieldIdx: 34, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.template", fieldIdx: 35, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.worker_pool", fieldIdx: 36, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.kit_version", fieldIdx: 37, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.batch_id", fieldIdx: 38, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.parent_uid", fieldIdx: 39, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.substrate.run_mode", fieldIdx: 40, op: generatedFieldOptionalScalar},
+		{key: "ate.actor.uid", fieldIdx: 41, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.telemetry.signal", fieldIdx: 4, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.telemetry.record_count", fieldIdx: 5, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.telemetry.byte_count", fieldIdx: 6, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.telemetry.rejection_reason", fieldIdx: 7, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.telemetry.payload_format", fieldIdx: 8, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.telemetry.resource_count", fieldIdx: 9, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.telemetry.wire_bytes", fieldIdx: 10, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.telemetry.normalized_bytes", fieldIdx: 11, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.telemetry.latency_ms", fieldIdx: 12, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.telemetry.rejection_reason_class", fieldIdx: 13, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.metric.action", fieldIdx: 2, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.metric.actor", fieldIdx: 3, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.metric.target_type", fieldIdx: 4, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.metric.ecosystem", fieldIdx: 2, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.metric.name", fieldIdx: 3, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.metric.ecosystem", fieldIdx: 2, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.metric.identity_band", fieldIdx: 3, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.metric.name", fieldIdx: 4, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.metric.presence_band", fieldIdx: 5, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.metric.ecosystem", fieldIdx: 2, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.metric.framework", fieldIdx: 3, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.metric.name", fieldIdx: 4, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.metric.privacy_mode", fieldIdx: 2, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.metric.source", fieldIdx: 3, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.metric.privacy_mode", fieldIdx: 2, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.metric.result", fieldIdx: 3, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.metric.source", fieldIdx: 4, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.metric.detector", fieldIdx: 2, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.metric.reason", fieldIdx: 3, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.metric.ai.product", fieldIdx: 2, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.metric.ai.vendor", fieldIdx: 3, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.metric.confidence", fieldIdx: 4, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.metric.detector", fieldIdx: 5, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.metric.privacy_mode", fieldIdx: 6, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.metric.result", fieldIdx: 7, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.metric.signal.category", fieldIdx: 8, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.metric.source", fieldIdx: 9, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.discovery.signal.state", fieldIdx: 10, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.metric.ai.product", fieldIdx: 2, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.metric.ai.vendor", fieldIdx: 3, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.metric.confidence", fieldIdx: 4, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.metric.detector", fieldIdx: 5, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.metric.signal.category", fieldIdx: 6, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.discovery.signal.state", fieldIdx: 7, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.metric.operation", fieldIdx: 2, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.metric.action", fieldIdx: 2, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.connector.source", fieldIdx: 3, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.security.severity", fieldIdx: 4, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.metric.kind", fieldIdx: 2, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.metric.retry_count", fieldIdx: 3, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.metric.sink", fieldIdx: 4, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.metric.status_code", fieldIdx: 5, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.metric.sink.kind", fieldIdx: 2, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.metric.sink.name", fieldIdx: 3, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.metric.sink.kind", fieldIdx: 2, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.metric.sink.name", fieldIdx: 3, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.metric.sink.reason", fieldIdx: 4, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.metric.error_type", fieldIdx: 2, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.metric.error.code", fieldIdx: 2, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.metric.error.subsystem", fieldIdx: 3, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.metric.event_type", fieldIdx: 2, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.security.severity", fieldIdx: 3, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.metric.reason", fieldIdx: 2, op: generatedFieldRequiredScalar},
+		{key: "http.route", fieldIdx: 2, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.metric.reason", fieldIdx: 3, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.metric.client.kind", fieldIdx: 2, op: generatedFieldOptionalScalar},
+		{key: "http.route", fieldIdx: 3, op: generatedFieldOptionalScalar},
+		{key: "http.request.method", fieldIdx: 2, op: generatedFieldOptionalScalar},
+		{key: "http.route", fieldIdx: 3, op: generatedFieldOptionalScalar},
+		{key: "http.response.status_code", fieldIdx: 4, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ide.product", fieldIdx: 2, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ide.plugin.ai", fieldIdx: 3, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ide.plugin.enabled", fieldIdx: 4, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.inventory.mcp.tool_stage", fieldIdx: 2, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.inventory.mcp.tool_outcome", fieldIdx: 3, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.inventory.mcp.tool_reason", fieldIdx: 4, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.metric.reason", fieldIdx: 2, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.runtime.kernel.policy_owner", fieldIdx: 2, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.runtime.kernel.outcome", fieldIdx: 3, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.metric.kernel_control", fieldIdx: 4, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.runtime.kernel.helper_mode", fieldIdx: 2, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.runtime.kernel.approval", fieldIdx: 3, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.runtime.kernel.paused", fieldIdx: 4, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.runtime.plane_backend", fieldIdx: 5, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.runtime.tetragon.installed", fieldIdx: 6, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.connector.source", fieldIdx: 2, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.telemetry.signal", fieldIdx: 3, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.metric.source", fieldIdx: 4, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.connector.source", fieldIdx: 2, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.metric.result", fieldIdx: 3, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.telemetry.signal", fieldIdx: 4, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.metric.source", fieldIdx: 5, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.metric.subsystem", fieldIdx: 2, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.metric.policy.bundle.result", fieldIdx: 2, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.metric.policy.bundle.error_code", fieldIdx: 3, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.metric.policy.status", fieldIdx: 2, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.metric.capacity", fieldIdx: 2, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.metric.queue", fieldIdx: 3, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.metric.queue", fieldIdx: 2, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.metric.reason", fieldIdx: 3, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.metric.queue", fieldIdx: 2, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.metric.detector", fieldIdx: 2, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.metric.field", fieldIdx: 3, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.connector.source", fieldIdx: 2, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.approval.result", fieldIdx: 2, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.managed.reason", fieldIdx: 3, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.name", fieldIdx: 4, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.driver", fieldIdx: 5, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.connector.source", fieldIdx: 6, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.openshell.settings.field", fieldIdx: 2, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.name", fieldIdx: 3, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.driver", fieldIdx: 4, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.connector.source", fieldIdx: 5, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.metric.kind", fieldIdx: 2, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.managed.action", fieldIdx: 3, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.name", fieldIdx: 4, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.driver", fieldIdx: 5, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.connector.source", fieldIdx: 6, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.metric.result", fieldIdx: 2, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.name", fieldIdx: 3, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.driver", fieldIdx: 4, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.connector.source", fieldIdx: 5, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.managed.reason", fieldIdx: 2, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.name", fieldIdx: 3, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.driver", fieldIdx: 4, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.connector.source", fieldIdx: 5, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.connector.source", fieldIdx: 2, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.phase.from", fieldIdx: 3, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.sandbox.phase.to", fieldIdx: 4, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.metric.code", fieldIdx: 2, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.metric.event_type", fieldIdx: 3, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.metric.target_type", fieldIdx: 2, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.metric.panel", fieldIdx: 2, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.destination.id", fieldIdx: 2, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.outcome", fieldIdx: 3, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.telemetry.signal", fieldIdx: 4, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.destination.id", fieldIdx: 2, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.outcome", fieldIdx: 3, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.metric.reason", fieldIdx: 4, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.metric.exporter", fieldIdx: 2, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.metric.reason", fieldIdx: 3, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.telemetry.signal", fieldIdx: 4, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.metric.exporter", fieldIdx: 2, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.telemetry.signal", fieldIdx: 3, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.metric.filter_type", fieldIdx: 2, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.metric.panel", fieldIdx: 3, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.connector.source", fieldIdx: 2, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.metric.event_type", fieldIdx: 3, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.metric.target_type", fieldIdx: 4, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.connector.source", fieldIdx: 31, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.run.id", fieldIdx: 32, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.operation.id", fieldIdx: 33, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.operation", fieldIdx: 34, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.admin.principal_ref", fieldIdx: 35, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.authn_method", fieldIdx: 36, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.change_set_hash", fieldIdx: 37, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.actor_ref", fieldIdx: 38, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.origin", fieldIdx: 39, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.target_ref", fieldIdx: 40, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.target_type_detail", fieldIdx: 41, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.before_summary", fieldIdx: 42, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.after_summary", fieldIdx: 43, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.before_state", fieldIdx: 44, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.after_state", fieldIdx: 45, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.diff", fieldIdx: 46, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.reason", fieldIdx: 47, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.reason_detail", fieldIdx: 48, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.revision", fieldIdx: 49, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.current_revision", fieldIdx: 50, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.admin.change_count", fieldIdx: 51, op: generatedFieldOptionalScalar},
+		{key: "error.type", fieldIdx: 52, op: generatedFieldOptionalScalar},
+		{key: "service.name", fieldIdx: 16, op: generatedFieldRequiredScalar},
+		{key: "service.namespace", fieldIdx: 17, op: generatedFieldRequiredScalar},
+		{key: "service.instance.id", fieldIdx: 18, op: generatedFieldRequiredScalar},
+		{key: "deployment.environment.name", fieldIdx: 19, op: generatedFieldRequiredScalar},
+		{key: "host.name", fieldIdx: 20, op: generatedFieldOptionalScalar},
+		{key: "host.arch", fieldIdx: 21, op: generatedFieldOptionalScalar},
+		{key: "os.type", fieldIdx: 22, op: generatedFieldOptionalScalar},
+		{key: "tenant.id", fieldIdx: 23, op: generatedFieldOptionalScalar},
+		{key: "workspace.id", fieldIdx: 24, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.deployment.mode", fieldIdx: 25, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.claw.mode", fieldIdx: 26, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.instance.id", fieldIdx: 27, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.device.public_key_fingerprint", fieldIdx: 28, op: generatedFieldOptionalScalar},
+		{key: "k8s.cluster.name", fieldIdx: 29, op: generatedFieldOptionalScalar},
+		{key: "k8s.namespace.name", fieldIdx: 30, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.connector.source", fieldIdx: 31, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.run.id", fieldIdx: 32, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.operation.id", fieldIdx: 33, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.semantic_event.id", fieldIdx: 34, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.logical_event.id", fieldIdx: 35, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.connector.instance.id", fieldIdx: 36, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.request.id", fieldIdx: 37, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.turn.id", fieldIdx: 38, op: generatedFieldOptionalScalar},
+		{key: "user.id", fieldIdx: 39, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.id_kind", fieldIdx: 40, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.name", fieldIdx: 41, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.user.email", fieldIdx: 42, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.policy.id", fieldIdx: 43, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.policy.version", fieldIdx: 44, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.destination.app", fieldIdx: 45, op: generatedFieldOptionalScalar},
+		{key: "gen_ai.conversation.id", fieldIdx: 46, op: generatedFieldRequiredScalar},
+		{key: "gen_ai.agent.id", fieldIdx: 47, op: generatedFieldRequiredScalar},
+		{key: "gen_ai.agent.name", fieldIdx: 48, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.agent.type", fieldIdx: 49, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.agent.instance_id", fieldIdx: 50, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.agent.root.id", fieldIdx: 51, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.agent.parent.id", fieldIdx: 52, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.agent.lineage.provenance", fieldIdx: 53, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.session.root.id", fieldIdx: 54, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.session.parent.id", fieldIdx: 55, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.agent.lifecycle.id", fieldIdx: 56, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.agent.execution.id", fieldIdx: 57, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.agent.depth", fieldIdx: 58, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.agent.lifecycle.event", fieldIdx: 59, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.agent.lifecycle.state", fieldIdx: 60, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.agent.phase", fieldIdx: 61, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.agent.phase.previous", fieldIdx: 62, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.agent.phase.code", fieldIdx: 63, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.agent.sequence", fieldIdx: 64, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.session.source", fieldIdx: 65, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.session.resumed", fieldIdx: 66, op: generatedFieldOptionalScalar},
+		{key: "gen_ai.provider.name", fieldIdx: 67, op: generatedFieldOptionalScalar},
+		{key: "gen_ai.request.model", fieldIdx: 68, op: generatedFieldOptionalScalar},
+		{key: "gen_ai.response.model", fieldIdx: 69, op: generatedFieldOptionalScalar},
+		{key: "gen_ai.response.id", fieldIdx: 70, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.model.request.id", fieldIdx: 71, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.model.response.id", fieldIdx: 72, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.tool.id", fieldIdx: 73, op: generatedFieldOptionalScalar},
+		{key: "gen_ai.tool.name", fieldIdx: 74, op: generatedFieldOptionalScalar},
+		{key: "gen_ai.tool.type", fieldIdx: 75, op: generatedFieldOptionalScalar},
+		{key: "gen_ai.tool.call.id", fieldIdx: 76, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.tool.invocation.id", fieldIdx: 77, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.tool.provider", fieldIdx: 78, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.tool.skill_key", fieldIdx: 79, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.agent.reported_cost.present", fieldIdx: 80, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.agent.reported_cost.usd", fieldIdx: 81, op: generatedFieldOptionalScalar},
+		{key: "error.type", fieldIdx: 82, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.connector.source", fieldIdx: 31, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.run.id", fieldIdx: 32, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.operation.id", fieldIdx: 33, op: generatedFieldOptionalScalar},
+		{key: "error.type", fieldIdx: 34, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.discovery.scan_id", fieldIdx: 35, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.discovery.source", fieldIdx: 36, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.discovery.privacy_mode", fieldIdx: 37, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.discovery.result", fieldIdx: 38, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.discovery.duration_ms", fieldIdx: 39, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.discovery.signals_total", fieldIdx: 40, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.discovery.active_signals", fieldIdx: 41, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.discovery.new_signals", fieldIdx: 42, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.discovery.changed_signals", fieldIdx: 43, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.discovery.gone_signals", fieldIdx: 44, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.discovery.files_scanned", fieldIdx: 45, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.discovery.dedupe_suppressed", fieldIdx: 46, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.discovery.errors", fieldIdx: 47, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.connector.source", fieldIdx: 31, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.run.id", fieldIdx: 32, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.operation.id", fieldIdx: 33, op: generatedFieldOptionalScalar},
+		{key: "error.type", fieldIdx: 34, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.discovery.scan_id", fieldIdx: 35, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.discovery.detector", fieldIdx: 36, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.ai.discovery.duration_ms", fieldIdx: 37, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.discovery.signals_total", fieldIdx: 38, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.ai.discovery.files_scanned", fieldIdx: 39, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.connector.source", fieldIdx: 31, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.run.id", fieldIdx: 32, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.operation.id", fieldIdx: 33, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.evaluation.id", fieldIdx: 34, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.finding.id", fieldIdx: 35, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.scan.id", fieldIdx: 36, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.policy.id", fieldIdx: 37, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.policy.version", fieldIdx: 38, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.enforcement.id", fieldIdx: 39, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.approval.id", fieldIdx: 40, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.scan.scanner", fieldIdx: 41, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.scan.phase", fieldIdx: 42, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.scan.target_ref", fieldIdx: 43, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.scan.target_type", fieldIdx: 44, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.scan.duration_ms", fieldIdx: 45, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.scan.finding_count", fieldIdx: 46, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.scan.critical_count", fieldIdx: 47, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.scan.high_count", fieldIdx: 48, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.scan.medium_count", fieldIdx: 49, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.scan.low_count", fieldIdx: 50, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.scan.info_count", fieldIdx: 51, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.scan.severity_max", fieldIdx: 52, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.scan.verdict", fieldIdx: 53, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.scan.exit_code", fieldIdx: 54, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.scan.error_summary", fieldIdx: 55, op: generatedFieldOptionalScalar},
+		{key: "error.type", fieldIdx: 56, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.connector.source", fieldIdx: 31, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.run.id", fieldIdx: 32, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.operation.id", fieldIdx: 33, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.evaluation.id", fieldIdx: 34, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.finding.id", fieldIdx: 35, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.scan.id", fieldIdx: 36, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.policy.id", fieldIdx: 37, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.policy.version", fieldIdx: 38, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.enforcement.id", fieldIdx: 39, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.approval.id", fieldIdx: 40, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.policy.effective_digest", fieldIdx: 41, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.policy.generation", fieldIdx: 42, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.asset.id", fieldIdx: 43, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.asset.type", fieldIdx: 44, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.asset.transition", fieldIdx: 45, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.asset.previous_state", fieldIdx: 46, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.asset.resulting_state", fieldIdx: 47, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.asset.target_ref", fieldIdx: 48, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.asset.target_path", fieldIdx: 49, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.asset.transition_reason", fieldIdx: 50, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.asset.transition_code", fieldIdx: 51, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.asset.transition_initiator", fieldIdx: 52, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.asset.install_action", fieldIdx: 53, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.asset.file_action", fieldIdx: 54, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.asset.runtime_action", fieldIdx: 55, op: generatedFieldOptionalScalar},
+		{key: "error.type", fieldIdx: 56, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.connector.source", fieldIdx: 31, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.run.id", fieldIdx: 32, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.operation.id", fieldIdx: 33, op: generatedFieldOptionalScalar},
+		{key: "error.type", fieldIdx: 34, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.connector.source", fieldIdx: 31, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.run.id", fieldIdx: 32, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.operation.id", fieldIdx: 33, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.destination.id", fieldIdx: 34, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.destination.signal", fieldIdx: 35, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.destination.delivery_outcome", fieldIdx: 36, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.destination.delivered_items", fieldIdx: 37, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.destination.rejected_items", fieldIdx: 38, op: generatedFieldOptionalScalar},
+		{key: "error.type", fieldIdx: 39, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.connector.source", fieldIdx: 31, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.run.id", fieldIdx: 32, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.operation.id", fieldIdx: 33, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.destination.id", fieldIdx: 34, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.destination.signal", fieldIdx: 35, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.destination.delivery_outcome", fieldIdx: 36, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.destination.delivered_items", fieldIdx: 37, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.destination.rejected_items", fieldIdx: 38, op: generatedFieldOptionalScalar},
+		{key: "error.type", fieldIdx: 39, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.connector.source", fieldIdx: 31, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.run.id", fieldIdx: 32, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.operation.id", fieldIdx: 33, op: generatedFieldOptionalScalar},
+		{key: "http.request.method", fieldIdx: 34, op: generatedFieldRequiredScalar},
+		{key: "http.response.status_code", fieldIdx: 35, op: generatedFieldOptionalScalar},
+		{key: "url.scheme", fieldIdx: 36, op: generatedFieldOptionalScalar},
+		{key: "url.full", fieldIdx: 37, op: generatedFieldOptionalScalar},
+		{key: "server.address", fieldIdx: 38, op: generatedFieldOptionalScalar},
+		{key: "server.port", fieldIdx: 39, op: generatedFieldOptionalScalar},
+		{key: "network.protocol.name", fieldIdx: 40, op: generatedFieldOptionalScalar},
+		{key: "network.protocol.version", fieldIdx: 41, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.evaluation.id", fieldIdx: 42, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.finding.id", fieldIdx: 43, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.scan.id", fieldIdx: 44, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.policy.id", fieldIdx: 45, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.policy.version", fieldIdx: 46, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.enforcement.id", fieldIdx: 47, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.approval.id", fieldIdx: 48, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.network.target_ref", fieldIdx: 49, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.network.target_path", fieldIdx: 50, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.network.resolved_ip", fieldIdx: 51, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.network.policy_outcome", fieldIdx: 52, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.network.decision", fieldIdx: 53, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.network.decision_code", fieldIdx: 54, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.network.reason", fieldIdx: 55, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.network.branch", fieldIdx: 56, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.network.source", fieldIdx: 57, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.network.body_shape", fieldIdx: 58, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.network.looks_like_llm", fieldIdx: 59, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.network.blocked", fieldIdx: 60, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.network.body_inspected", fieldIdx: 61, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.network.body_over_cap", fieldIdx: 62, op: generatedFieldOptionalScalar},
+		{key: "error.type", fieldIdx: 63, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.connector.source", fieldIdx: 31, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.run.id", fieldIdx: 32, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.operation.id", fieldIdx: 33, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.telemetry.signal", fieldIdx: 34, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.telemetry.record_count", fieldIdx: 35, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.telemetry.byte_count", fieldIdx: 36, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.telemetry.rejection_reason", fieldIdx: 37, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.telemetry.payload_format", fieldIdx: 38, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.telemetry.resource_count", fieldIdx: 39, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.telemetry.wire_bytes", fieldIdx: 40, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.telemetry.normalized_bytes", fieldIdx: 41, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.telemetry.latency_ms", fieldIdx: 42, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.telemetry.rejection_reason_class", fieldIdx: 43, op: generatedFieldOptionalScalar},
+		{key: "error.type", fieldIdx: 44, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.connector.source", fieldIdx: 31, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.run.id", fieldIdx: 32, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.operation.id", fieldIdx: 33, op: generatedFieldOptionalScalar},
+		{key: "http.request.method", fieldIdx: 34, op: generatedFieldRequiredScalar},
+		{key: "http.response.status_code", fieldIdx: 35, op: generatedFieldOptionalScalar},
+		{key: "url.scheme", fieldIdx: 36, op: generatedFieldOptionalScalar},
+		{key: "url.full", fieldIdx: 37, op: generatedFieldOptionalScalar},
+		{key: "server.address", fieldIdx: 38, op: generatedFieldOptionalScalar},
+		{key: "server.port", fieldIdx: 39, op: generatedFieldOptionalScalar},
+		{key: "network.protocol.name", fieldIdx: 40, op: generatedFieldOptionalScalar},
+		{key: "network.protocol.version", fieldIdx: 41, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.telemetry.signal", fieldIdx: 42, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.telemetry.record_count", fieldIdx: 43, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.telemetry.byte_count", fieldIdx: 44, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.telemetry.rejection_reason", fieldIdx: 45, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.telemetry.payload_format", fieldIdx: 46, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.telemetry.resource_count", fieldIdx: 47, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.telemetry.wire_bytes", fieldIdx: 48, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.telemetry.normalized_bytes", fieldIdx: 49, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.telemetry.latency_ms", fieldIdx: 50, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.telemetry.rejection_reason_class", fieldIdx: 51, op: generatedFieldOptionalScalar},
+		{key: "error.type", fieldIdx: 52, op: generatedFieldOptionalScalar},
+		{key: "error.type", fieldIdx: 2, op: generatedFieldOptionalScalar},
+		{key: "exception.type", fieldIdx: 3, op: generatedFieldOptionalScalar},
+		{key: "exception.message", fieldIdx: 4, op: generatedFieldOptionalScalar},
+		{key: "exception.stacktrace", fieldIdx: 5, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.bucket", fieldIdx: 2, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.profile.name", fieldIdx: 2, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.evaluation.id", fieldIdx: 3, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.raw_action", fieldIdx: 4, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.effective_action", fieldIdx: 5, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.security.severity", fieldIdx: 6, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.would_block", fieldIdx: 7, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.enforced", fieldIdx: 8, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.policy.effective_digest", fieldIdx: 9, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.policy.generation", fieldIdx: 10, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.enforcement.id", fieldIdx: 2, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.enforcement.requested_action", fieldIdx: 3, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.mode", fieldIdx: 4, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.evaluation.id", fieldIdx: 2, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.finding.id", fieldIdx: 3, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.scan.id", fieldIdx: 4, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.policy.id", fieldIdx: 5, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.policy.version", fieldIdx: 6, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.enforcement.id", fieldIdx: 7, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.approval.id", fieldIdx: 8, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.finding.rule_id", fieldIdx: 9, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.finding.category", fieldIdx: 10, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.security.severity", fieldIdx: 11, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.finding.confidence", fieldIdx: 12, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.finding.target_ref", fieldIdx: 13, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.finding.fingerprint", fieldIdx: 14, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.evidence_summary", fieldIdx: 15, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.finding.remediation", fieldIdx: 16, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.finding.title", fieldIdx: 17, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.finding.description", fieldIdx: 18, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.finding.location", fieldIdx: 19, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.finding.line_number", fieldIdx: 20, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.finding.tags", fieldIdx: 21, op: generatedFieldOptionalStringSlice},
+		{key: "defenseclaw.finding.data_axes", fieldIdx: 22, op: generatedFieldOptionalStringSlice},
+		{key: "defenseclaw.finding.tool_capability_class", fieldIdx: 23, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.finding.external_endpoint", fieldIdx: 24, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.finding.decision_path", fieldIdx: 25, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.finding.content_fingerprint", fieldIdx: 26, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.scan.scanner", fieldIdx: 27, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.enforcement.id", fieldIdx: 2, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.enforcement.resulting_state", fieldIdx: 3, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.enforcement.id", fieldIdx: 2, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.enforcement.failure_class", fieldIdx: 3, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.destination.id", fieldIdx: 2, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.destination.signal", fieldIdx: 3, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.destination.delivery_outcome", fieldIdx: 4, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.destination.delivered_items", fieldIdx: 5, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.destination.rejected_items", fieldIdx: 6, op: generatedFieldRequiredScalar},
+		{key: "defenseclaw.guardrail.profile.name", fieldIdx: 2, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.evaluation.id", fieldIdx: 3, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.decision", fieldIdx: 4, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.effective_action", fieldIdx: 5, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.security.severity", fieldIdx: 6, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.would_block", fieldIdx: 7, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.guardrail.enforced", fieldIdx: 8, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.policy.effective_digest", fieldIdx: 9, op: generatedFieldOptionalScalar},
+		{key: "defenseclaw.policy.generation", fieldIdx: 10, op: generatedFieldOptionalScalar},
+	},
+	conditions: []generatedConditionBinding{
+		{id: "admin-principal-known-v1", fieldIdx: 22},
+		{id: "admin-principal-known-v1", fieldIdx: 25},
+		{id: "admin-principal-known-v1", fieldIdx: 35},
+		{id: "admin-principal-known-v1", fieldIdx: 26},
+		{id: "admin-principal-known-v1", fieldIdx: 29},
+		{id: "admin-principal-known-v1", fieldIdx: 28},
+		{id: "admin-principal-known-v1", fieldIdx: 27},
+		{id: "destination-test-failed-v1", fieldIdx: 28},
+		{id: "admin-principal-known-v1", fieldIdx: 58},
+		{id: "connector-known-v1", fieldIdx: 53},
+		{id: "operation-terminal-v1", fieldIdx: 54},
+		{id: "technical-failure-v1", fieldIdx: 55},
+		{id: "agent-reported-cost-available-v1", fieldIdx: 80},
+		{id: "connector-known-v1", fieldIdx: 83},
+		{id: "operation-terminal-v1", fieldIdx: 84},
+		{id: "technical-failure-v1", fieldIdx: 85},
+		{id: "connector-known-v1", fieldIdx: 48},
+		{id: "operation-terminal-v1", fieldIdx: 49},
+		{id: "technical-failure-v1", fieldIdx: 50},
+		{id: "connector-known-v1", fieldIdx: 40},
+		{id: "operation-terminal-v1", fieldIdx: 41},
+		{id: "technical-failure-v1", fieldIdx: 42},
+		{id: "connector-known-v1", fieldIdx: 57},
+		{id: "operation-terminal-v1", fieldIdx: 58},
+		{id: "technical-failure-v1", fieldIdx: 59},
+		{id: "connector-known-v1", fieldIdx: 35},
+		{id: "operation-terminal-v1", fieldIdx: 36},
+		{id: "technical-failure-v1", fieldIdx: 37},
+		{id: "connector-known-v1", fieldIdx: 64},
+		{id: "operation-terminal-v1", fieldIdx: 65},
+		{id: "technical-failure-v1", fieldIdx: 66},
+		{id: "connector-known-v1", fieldIdx: 45},
+		{id: "operation-terminal-v1", fieldIdx: 46},
+		{id: "technical-failure-v1", fieldIdx: 47},
+		{id: "technical-failure-v1", fieldIdx: 6},
+	},
+	encoders: []generatedStructuredEncoderFn{
+		func(key string, raw any) (familyFieldValue, error) {
+			return encodeTelemetryStructuredDefenseClawInventoryConnectorIdentifiers(key, raw.(TelemetryStructuredDefenseClawInventoryConnectorIdentifiers), true)
+		},
+		func(key string, raw any) (familyFieldValue, error) {
+			return encodeTelemetryStructuredDefenseClawInventoryConnectorMetadata(key, raw.(TelemetryStructuredDefenseClawInventoryConnectorMetadata), true)
+		},
+		func(key string, raw any) (familyFieldValue, error) {
+			return encodeTelemetryStructuredDefenseClawInventoryConnectorContent(key, raw.(TelemetryStructuredDefenseClawInventoryConnectorContent), true)
+		},
+		func(key string, raw any) (familyFieldValue, error) {
+			return encodeTelemetryStructuredDefenseClawInventoryMcpIdentifiers(key, raw.(TelemetryStructuredDefenseClawInventoryMcpIdentifiers), true)
+		},
+		func(key string, raw any) (familyFieldValue, error) {
+			return encodeTelemetryStructuredDefenseClawInventoryMcpMetadata(key, raw.(TelemetryStructuredDefenseClawInventoryMcpMetadata), true)
+		},
+		func(key string, raw any) (familyFieldValue, error) {
+			return encodeTelemetryStructuredDefenseClawInventoryAgentIdentifiers(key, raw.(TelemetryStructuredDefenseClawInventoryAgentIdentifiers), true)
+		},
+		func(key string, raw any) (familyFieldValue, error) {
+			return encodeTelemetryStructuredDefenseClawInventoryAgentMetadata(key, raw.(TelemetryStructuredDefenseClawInventoryAgentMetadata), true)
+		},
+		func(key string, raw any) (familyFieldValue, error) {
+			return encodeTelemetryStructuredDefenseClawHealthReasons(key, raw.(TelemetryStructuredDefenseClawHealthReasons), true)
+		},
+		func(key string, raw any) (familyFieldValue, error) {
+			return encodeTelemetryStructuredDefenseClawHealthSubsystems(key, raw.(TelemetryStructuredDefenseClawHealthSubsystems), true)
+		},
+		func(key string, raw any) (familyFieldValue, error) {
+			return encodeTelemetryStructuredDefenseClawHealthHookConnectors(key, raw.(TelemetryStructuredDefenseClawHealthHookConnectors), true)
+		},
+		func(key string, raw any) (familyFieldValue, error) {
+			return encodeTelemetryStructuredDefenseClawHealthFailingTargets(key, raw.(TelemetryStructuredDefenseClawHealthFailingTargets), true)
+		},
+	},
+	logs: []generatedLogBuildSpec{
+		{familyID: "log.agent.discovery.completed", outcomeMode: generatedOutcomeRequired, outcomeIdx: 3, valStart: 0, valLen: 6},
+		{familyID: "log.agent.discovery.rejected", outcomeMode: generatedOutcomeRequired, outcomeIdx: 3, valStart: 6, valLen: 6},
+		{familyID: "log.agent.discovery.signal", valStart: 12, valLen: 5},
+		{familyID: "log.agent.run.observed", valStart: 17, valLen: 27},
+		{familyID: "log.ai.discovery.completed", outcomeMode: generatedOutcomeRequired, outcomeIdx: 3, valStart: 44, valLen: 23},
+		{familyID: "log.ai.runtime.activity", outcomeMode: generatedOutcomeRequired, outcomeIdx: 3, valStart: 67, valLen: 21},
+		{familyID: "log.ai.runtime.finding", outcomeMode: generatedOutcomeRequired, outcomeIdx: 3, valStart: 88, valLen: 28},
+		{familyID: "log.ai.runtime.kernel_event", outcomeMode: generatedOutcomeRequired, outcomeIdx: 3, valStart: 116, valLen: 27},
+		{familyID: "log.ai.runtime.kernel_policy", outcomeMode: generatedOutcomeRequired, outcomeIdx: 3, valStart: 143, valLen: 11},
+		{familyID: "log.ai.runtime.plane_health", outcomeMode: generatedOutcomeRequired, outcomeIdx: 3, valStart: 154, valLen: 27},
+		{familyID: "log.ai_component.changed", valStart: 181, valLen: 48},
+		{familyID: "log.ai_component.confidence.changed", valStart: 229, valLen: 19},
+		{familyID: "log.ai_component.discovered", valStart: 181, valLen: 48},
+		{familyID: "log.ai_component.observed", valStart: 248, valLen: 97},
+		{familyID: "log.ai_component.removed", valStart: 181, valLen: 48},
+		{familyID: "log.alert.acknowledgement.requested", outcomeMode: generatedOutcomeRequired, outcomeIdx: 3, mandatoryIdx: []uint16{23}, valStart: 345, valLen: 18, condStart: 0, condLen: 1},
+		{familyID: "log.alert.dismissal.requested", outcomeMode: generatedOutcomeRequired, outcomeIdx: 3, mandatoryIdx: []uint16{23}, valStart: 345, valLen: 18, condStart: 0, condLen: 1},
+		{familyID: "log.asset.activated", outcomeMode: generatedOutcomeRequired, outcomeIdx: 3, mandatoryIdx: []uint16{26}, valStart: 363, valLen: 22},
+		{familyID: "log.asset.admitted", outcomeMode: generatedOutcomeRequired, outcomeIdx: 3, mandatoryIdx: []uint16{26}, valStart: 363, valLen: 22},
+		{familyID: "log.asset.disabled", outcomeMode: generatedOutcomeRequired, outcomeIdx: 3, mandatoryIdx: []uint16{26}, valStart: 363, valLen: 22},
+		{familyID: "log.asset.discovered", mandatoryIdx: []uint16{25}, valStart: 385, valLen: 22},
+		{familyID: "log.asset.quarantined", outcomeMode: generatedOutcomeRequired, outcomeIdx: 3, mandatoryIdx: []uint16{26}, valStart: 363, valLen: 22},
+		{familyID: "log.asset.registered", outcomeMode: generatedOutcomeRequired, outcomeIdx: 3, mandatoryIdx: []uint16{26}, valStart: 363, valLen: 22},
+		{familyID: "log.asset.released", outcomeMode: generatedOutcomeRequired, outcomeIdx: 3, mandatoryIdx: []uint16{26}, valStart: 363, valLen: 22},
+		{familyID: "log.asset.removed", outcomeMode: generatedOutcomeRequired, outcomeIdx: 3, mandatoryIdx: []uint16{26}, valStart: 363, valLen: 22},
+		{familyID: "log.asset.updated", outcomeMode: generatedOutcomeRequired, outcomeIdx: 3, mandatoryIdx: []uint16{26}, valStart: 363, valLen: 22},
+		{familyID: "log.authentication.failed", outcomeMode: generatedOutcomeRequired, outcomeIdx: 3, mandatoryIdx: []uint16{26}, valStart: 407, valLen: 21, condStart: 1, condLen: 1},
+		{familyID: "log.authorization.denied", outcomeMode: generatedOutcomeRequired, outcomeIdx: 3, mandatoryIdx: []uint16{23}, valStart: 345, valLen: 18, condStart: 0, condLen: 1},
+		{familyID: "log.config.bundle.receipt", outcomeMode: generatedOutcomeRequired, outcomeIdx: 3, mandatoryIdx: []uint16{36}, valStart: 428, valLen: 31, condStart: 2, condLen: 1},
+		{familyID: "log.config.change.applied", outcomeMode: generatedOutcomeRequired, outcomeIdx: 3, mandatoryIdx: []uint16{27}, valStart: 459, valLen: 22, condStart: 3, condLen: 1},
+		{familyID: "log.config.change.attempted", outcomeMode: generatedOutcomeRequired, outcomeIdx: 3, mandatoryIdx: []uint16{23}, valStart: 345, valLen: 18, condStart: 0, condLen: 1},
+		{familyID: "log.config.machine_owner.change_failed", outcomeMode: generatedOutcomeRequired, outcomeIdx: 3, mandatoryIdx: []uint16{30}, valStart: 481, valLen: 25, condStart: 4, condLen: 1},
+		{familyID: "log.config.machine_owner.changed", outcomeMode: generatedOutcomeRequired, outcomeIdx: 3, mandatoryIdx: []uint16{29}, valStart: 506, valLen: 24, condStart: 5, condLen: 1},
+		{familyID: "log.config.machine_owner.provisional", outcomeMode: generatedOutcomeRequired, outcomeIdx: 3, mandatoryIdx: []uint16{29}, valStart: 506, valLen: 24, condStart: 5, condLen: 1},
+		{familyID: "log.config.reload.rejected", outcomeMode: generatedOutcomeRequired, outcomeIdx: 3, mandatoryIdx: []uint16{23}, valStart: 345, valLen: 18, condStart: 0, condLen: 1},
+		{familyID: "log.config.secret.change_failed", outcomeMode: generatedOutcomeRequired, outcomeIdx: 3, mandatoryIdx: []uint16{27}, valStart: 530, valLen: 22, condStart: 3, condLen: 1},
+		{familyID: "log.config.secret.changed", outcomeMode: generatedOutcomeRequired, outcomeIdx: 3, mandatoryIdx: []uint16{26}, valStart: 552, valLen: 21, condStart: 1, condLen: 1},
+		{familyID: "log.config.trust_anchors.changed", outcomeMode: generatedOutcomeRequired, outcomeIdx: 3, mandatoryIdx: []uint16{29}, valStart: 573, valLen: 24, condStart: 5, condLen: 1},
+		{familyID: "log.correlation.relationship.changed", outcomeMode: generatedOutcomeRequired, outcomeIdx: 3, valStart: 597, valLen: 16},
+		{familyID: "log.destination.authentication.failed", outcomeMode: generatedOutcomeRequired, outcomeIdx: 3, mandatoryIdx: []uint16{8}, valStart: 613, valLen: 4},
+		{familyID: "log.destination.authorization.denied", outcomeMode: generatedOutcomeRequired, outcomeIdx: 3, mandatoryIdx: []uint16{8}, valStart: 613, valLen: 4},
+		{familyID: "log.destination.export_failed", outcomeMode: generatedOutcomeRequired, outcomeIdx: 3, mandatoryIdx: []uint16{8, 9}, valStart: 613, valLen: 4},
+		{familyID: "log.destination.queue_full", outcomeMode: generatedOutcomeRequired, outcomeIdx: 3, mandatoryIdx: []uint16{8}, valStart: 613, valLen: 4},
+		{familyID: "log.destination.test.attempted", outcomeMode: generatedOutcomeRequired, outcomeIdx: 3, mandatoryIdx: []uint16{29}, valStart: 617, valLen: 23, condStart: 6, condLen: 2},
+		{familyID: "log.destination.test.completed", outcomeMode: generatedOutcomeRequired, outcomeIdx: 3, mandatoryIdx: []uint16{29}, valStart: 617, valLen: 23, condStart: 6, condLen: 2},
+		{familyID: "log.destination.updated", outcomeMode: generatedOutcomeRequired, outcomeIdx: 3, mandatoryIdx: []uint16{23}, valStart: 345, valLen: 18, condStart: 0, condLen: 1},
+		{familyID: "log.diagnostic.message", valStart: 640, valLen: 2},
+		{familyID: "log.diagnostic.snapshot", valStart: 640, valLen: 2},
+		{familyID: "log.endpoint.health_reported", outcomeMode: generatedOutcomeRequired, outcomeIdx: 3, valStart: 642, valLen: 39},
+		{familyID: "log.fleet.alert", outcomeMode: generatedOutcomeRequired, outcomeIdx: 3, mandatoryIdx: []uint16{8}, valStart: 613, valLen: 4},
+		{familyID: "log.fleet.device.command", outcomeMode: generatedOutcomeRequired, outcomeIdx: 3, mandatoryIdx: []uint16{23}, valStart: 345, valLen: 18, condStart: 0, condLen: 1},
+		{familyID: "log.fleet.device.credential_provision_authorized", outcomeMode: generatedOutcomeRequired, outcomeIdx: 3, valStart: 345, valLen: 18, condStart: 0, condLen: 1},
+		{familyID: "log.fleet.device.decommission", outcomeMode: generatedOutcomeRequired, outcomeIdx: 3, valStart: 363, valLen: 22},
+		{familyID: "log.fleet.device.decommission_authorized", outcomeMode: generatedOutcomeRequired, outcomeIdx: 3, valStart: 345, valLen: 18, condStart: 0, condLen: 1},
+		{familyID: "log.fleet.device.heartbeat", outcomeMode: generatedOutcomeRequired, outcomeIdx: 3, valStart: 613, valLen: 4},
+		{familyID: "log.fleet.device.offline", outcomeMode: generatedOutcomeRequired, outcomeIdx: 3, mandatoryIdx: []uint16{8}, valStart: 613, valLen: 4},
+		{familyID: "log.fleet.device.registered", outcomeMode: generatedOutcomeRequired, outcomeIdx: 3, valStart: 363, valLen: 22},
+		{familyID: "log.fleet.policy.emergency", outcomeMode: generatedOutcomeRequired, outcomeIdx: 3, mandatoryIdx: []uint16{23}, valStart: 345, valLen: 18, condStart: 0, condLen: 1},
+		{familyID: "log.fleet.policy.push", outcomeMode: generatedOutcomeRequired, outcomeIdx: 3, mandatoryIdx: []uint16{23}, valStart: 345, valLen: 18, condStart: 0, condLen: 1},
+		{familyID: "log.fleet.threat_intel.push", outcomeMode: generatedOutcomeRequired, outcomeIdx: 3, valStart: 88, valLen: 28},
+		{familyID: "log.ide.plugin.changed", valStart: 681, valLen: 14},
+		{familyID: "log.ide.plugin.discovered", valStart: 681, valLen: 14},
+		{familyID: "log.ide.plugin.removed", valStart: 681, valLen: 14},
+		{familyID: "log.identity.observed", valStart: 695, valLen: 11},
+		{familyID: "log.observability.profile.changed", outcomeMode: generatedOutcomeRequired, outcomeIdx: 3, mandatoryIdx: []uint16{23}, valStart: 345, valLen: 18, condStart: 0, condLen: 1},
+		{familyID: "log.policy.reload.rejected", outcomeMode: generatedOutcomeRequired, outcomeIdx: 3, mandatoryIdx: []uint16{23}, valStart: 345, valLen: 18, condStart: 0, condLen: 1},
+		{familyID: "log.policy.updated", outcomeMode: generatedOutcomeRequired, outcomeIdx: 3, mandatoryIdx: []uint16{59}, valStart: 706, valLen: 54, condStart: 8, condLen: 1},
+		{familyID: "log.redaction.failed_closed", outcomeMode: generatedOutcomeRequired, outcomeIdx: 3, mandatoryIdx: []uint16{8}, valStart: 613, valLen: 4},
+		{familyID: "log.redaction.profile.updated", outcomeMode: generatedOutcomeRequired, outcomeIdx: 3, mandatoryIdx: []uint16{23}, valStart: 345, valLen: 18, condStart: 0, condLen: 1},
+		{familyID: "log.sandbox.access_refused", outcomeMode: generatedOutcomeRequired, outcomeIdx: 3, mandatoryIdx: []uint16{48}, valStart: 760, valLen: 44},
+		{familyID: "log.sandbox.ask.decided", outcomeMode: generatedOutcomeRequired, outcomeIdx: 3, mandatoryIdx: []uint16{52}, valStart: 804, valLen: 48},
+		{familyID: "log.sandbox.foreign_container", valStart: 852, valLen: 42},
+		{familyID: "log.sandbox.foreign_sandbox", outcomeMode: generatedOutcomeRequired, outcomeIdx: 3, mandatoryIdx: []uint16{45}, valStart: 894, valLen: 41},
+		{familyID: "log.sandbox.host_run_refused", outcomeMode: generatedOutcomeRequired, outcomeIdx: 3, mandatoryIdx: []uint16{46}, valStart: 935, valLen: 42},
+		{familyID: "log.sandbox.host_run_unavailable", outcomeMode: generatedOutcomeRequired, outcomeIdx: 3, mandatoryIdx: []uint16{49}, valStart: 977, valLen: 45},
+		{familyID: "log.sandbox.inference", outcomeMode: generatedOutcomeRequired, outcomeIdx: 3, valStart: 1022, valLen: 43},
+		{familyID: "log.sandbox.lifecycle", outcomeMode: generatedOutcomeRequired, outcomeIdx: 3, valStart: 1065, valLen: 44},
+		{familyID: "log.sandbox.policy.foreign_rule", outcomeMode: generatedOutcomeRequired, outcomeIdx: 3, mandatoryIdx: []uint16{48}, valStart: 1109, valLen: 44},
+		{familyID: "log.sandbox.policy.rematched", outcomeMode: generatedOutcomeRequired, outcomeIdx: 3, mandatoryIdx: []uint16{47}, valStart: 1153, valLen: 43},
+		{familyID: "log.sandbox.policy.resolved", outcomeMode: generatedOutcomeRequired, outcomeIdx: 3, mandatoryIdx: []uint16{45}, valStart: 1196, valLen: 41},
+		{familyID: "log.sandbox.process", outcomeMode: generatedOutcomeRequired, outcomeIdx: 3, valStart: 1237, valLen: 44},
+		{familyID: "log.sandbox.process_tree", valStart: 1281, valLen: 50},
+		{familyID: "log.sandbox.registration_without_guest", valStart: 1331, valLen: 42},
+		{familyID: "log.sandbox.settings_drift", outcomeMode: generatedOutcomeRequired, outcomeIdx: 3, mandatoryIdx: []uint16{46}, valStart: 1373, valLen: 42},
+		{familyID: "log.sandbox.ssh", outcomeMode: generatedOutcomeRequired, outcomeIdx: 3, valStart: 1415, valLen: 40},
+		{familyID: "log.sandbox.workspace", outcomeMode: generatedOutcomeRequired, outcomeIdx: 3, mandatoryIdx: []uint16{61, 62}, valStart: 1455, valLen: 57},
+		{familyID: "log.schema.validation_failed", outcomeMode: generatedOutcomeRequired, outcomeIdx: 3, mandatoryIdx: []uint16{8}, valStart: 613, valLen: 4},
+		{familyID: "log.secret.injected", outcomeMode: generatedOutcomeRequired, outcomeIdx: 3, valStart: 1512, valLen: 50},
+		{familyID: "log.sqlite.write_failed", outcomeMode: generatedOutcomeRequired, outcomeIdx: 3, mandatoryIdx: []uint16{8}, valStart: 613, valLen: 4},
+		{familyID: "log.substrate.secret.changed", outcomeMode: generatedOutcomeRequired, outcomeIdx: 3, valStart: 1562, valLen: 4},
+		{familyID: "log.subsystem.degraded", outcomeMode: generatedOutcomeRequired, outcomeIdx: 3, mandatoryIdx: []uint16{42, 43}, valStart: 1566, valLen: 38},
+		{familyID: "log.subsystem.lifecycle", outcomeMode: generatedOutcomeRequired, outcomeIdx: 3, mandatoryIdx: []uint16{42}, valStart: 1566, valLen: 38},
+		{familyID: "log.subsystem.ready", outcomeMode: generatedOutcomeRequired, outcomeIdx: 3, mandatoryIdx: []uint16{42}, valStart: 1566, valLen: 38},
+		{familyID: "log.subsystem.restored", outcomeMode: generatedOutcomeRequired, outcomeIdx: 3, mandatoryIdx: []uint16{42}, valStart: 1566, valLen: 38},
+		{familyID: "log.telemetry.authentication.failed", outcomeMode: generatedOutcomeRequired, outcomeIdx: 3, mandatoryIdx: []uint16{14}, valStart: 1604, valLen: 10},
+		{familyID: "log.telemetry.authorization.denied", outcomeMode: generatedOutcomeRequired, outcomeIdx: 3, mandatoryIdx: []uint16{14}, valStart: 1604, valLen: 10},
+		{familyID: "log.telemetry.batch.accepted", outcomeMode: generatedOutcomeRequired, outcomeIdx: 3, valStart: 1604, valLen: 10},
+		{familyID: "log.telemetry.batch.normalized", outcomeMode: generatedOutcomeRequired, outcomeIdx: 3, valStart: 1604, valLen: 10},
+		{familyID: "log.telemetry.batch.rejected", outcomeMode: generatedOutcomeRequired, outcomeIdx: 3, mandatoryIdx: []uint16{14}, valStart: 1604, valLen: 10},
+		{familyID: "log.telemetry.records.dropped", outcomeMode: generatedOutcomeRequired, outcomeIdx: 3, valStart: 1604, valLen: 10},
+	},
+	spans: []generatedSpanBuildSpec{
+		{familyID: "span.admin.operation", valStart: 1753, valLen: 22, resStart: 1775, resLen: 15, condStart: 9, condLen: 3},
+		{familyID: "span.agent.transition", valStart: 1790, valLen: 52, resStart: 1775, resLen: 15, condStart: 12, condLen: 4},
+		{familyID: "span.ai.discovery", valStart: 1842, valLen: 17, resStart: 1775, resLen: 15, condStart: 16, condLen: 3},
+		{familyID: "span.ai.discovery.detector", valStart: 1859, valLen: 9, resStart: 1775, resLen: 15, condStart: 19, condLen: 3},
+		{familyID: "span.asset.scan", valStart: 1868, valLen: 26, resStart: 1775, resLen: 15, condStart: 22, condLen: 3},
+		{familyID: "span.asset.scan.phase", valStart: 1868, valLen: 26, resStart: 1775, resLen: 15, condStart: 22, condLen: 3},
+		{familyID: "span.asset.transition", valStart: 1894, valLen: 26, resStart: 1775, resLen: 15, condStart: 22, condLen: 3},
+		{familyID: "span.config.reload", valStart: 1920, valLen: 4, resStart: 1775, resLen: 15, condStart: 25, condLen: 3},
+		{familyID: "span.destination.export", valStart: 1924, valLen: 9, resStart: 1775, resLen: 15, condStart: 19, condLen: 3},
+		{familyID: "span.diagnostic.canary", valStart: 1933, valLen: 9, resStart: 1775, resLen: 15, condStart: 19, condLen: 3},
+		{familyID: "span.network.request", valStart: 1942, valLen: 33, resStart: 1775, resLen: 15, condStart: 28, condLen: 3},
+		{familyID: "span.telemetry.normalize", valStart: 1975, valLen: 14, resStart: 1775, resLen: 15, condStart: 31, condLen: 3},
+		{familyID: "span.telemetry.receive", valStart: 1989, valLen: 22, resStart: 1775, resLen: 15, condStart: 9, condLen: 3},
+	},
+	metrics: []generatedMetricBuildSpec{
+		{familyID: "metric.defenseclaw.activity.diff_entries", valStart: 1614, valLen: 3},
+		{familyID: "metric.defenseclaw.activity.total", valStart: 1614, valLen: 3},
+		{familyID: "metric.defenseclaw.ai.components.installs", valStart: 1617, valLen: 2},
+		{familyID: "metric.defenseclaw.ai.components.observations", valStart: 1619, valLen: 4},
+		{familyID: "metric.defenseclaw.ai.components.workspaces", valStart: 1617, valLen: 2},
+		{familyID: "metric.defenseclaw.ai.confidence.identity_score", valStart: 1623, valLen: 3},
+		{familyID: "metric.defenseclaw.ai.confidence.presence_score", valStart: 1623, valLen: 3},
+		{familyID: "metric.defenseclaw.ai.discovery.active_signals", valStart: 1626, valLen: 2},
+		{familyID: "metric.defenseclaw.ai.discovery.dedupe_suppressed", valStart: 1628, valLen: 3},
+		{familyID: "metric.defenseclaw.ai.discovery.duration", valStart: 1628, valLen: 3},
+		{familyID: "metric.defenseclaw.ai.discovery.errors", valStart: 1631, valLen: 2},
+		{familyID: "metric.defenseclaw.ai.discovery.files_scanned", valStart: 1628, valLen: 3},
+		{familyID: "metric.defenseclaw.ai.discovery.gone_signals", valStart: 1633, valLen: 9},
+		{familyID: "metric.defenseclaw.ai.discovery.new_signals", valStart: 1633, valLen: 9},
+		{familyID: "metric.defenseclaw.ai.discovery.runs", valStart: 1628, valLen: 3},
+		{familyID: "metric.defenseclaw.ai.discovery.signals", valStart: 1642, valLen: 6},
+		{familyID: "metric.defenseclaw.audit.db.errors", valStart: 1648, valLen: 1},
+		{familyID: "metric.defenseclaw.audit.events.total", valStart: 1649, valLen: 3},
+		{familyID: "metric.defenseclaw.audit.sink.batches.delivered", valStart: 1652, valLen: 4},
+		{familyID: "metric.defenseclaw.audit.sink.batches.dropped", valStart: 1652, valLen: 4},
+		{familyID: "metric.defenseclaw.audit.sink.circuit.state", valStart: 1656, valLen: 2},
+		{familyID: "metric.defenseclaw.audit.sink.delivery.latency", valStart: 1652, valLen: 4},
+		{familyID: "metric.defenseclaw.audit.sink.failures", valStart: 1658, valLen: 3},
+		{familyID: "metric.defenseclaw.audit.sink.queue.depth", valStart: 1656, valLen: 2},
+		{familyID: "metric.defenseclaw.config.load.errors", valStart: 1661, valLen: 1},
+		{familyID: "metric.defenseclaw.gateway.errors", valStart: 1662, valLen: 2},
+		{familyID: "metric.defenseclaw.gateway.events.emitted", valStart: 1664, valLen: 2},
+		{familyID: "metric.defenseclaw.hook.deadline_outcomes", valStart: 1666, valLen: 1},
+		{familyID: "metric.defenseclaw.http.auth.failures", valStart: 1667, valLen: 2},
+		{familyID: "metric.defenseclaw.http.rate_limit.breaches", valStart: 1669, valLen: 2},
+		{familyID: "metric.defenseclaw.http.request.count", valStart: 1671, valLen: 3},
+		{familyID: "metric.defenseclaw.http.request.duration", valStart: 1671, valLen: 3},
+		{familyID: "metric.defenseclaw.inventory.ide_plugins", valStart: 1674, valLen: 3},
+		{familyID: "metric.defenseclaw.inventory.mcp_tool_events", valStart: 1677, valLen: 3},
+		{familyID: "metric.defenseclaw.judge.persist.batch_size"},
+		{familyID: "metric.defenseclaw.judge.persist.drops", valStart: 1680, valLen: 1},
+		{familyID: "metric.defenseclaw.judge.persist.queue_depth"},
+		{familyID: "metric.defenseclaw.kernel.events", valStart: 1681, valLen: 3},
+		{familyID: "metric.defenseclaw.kernel.state", valStart: 1684, valLen: 5},
+		{familyID: "metric.defenseclaw.managed_aid.fail_open.decisions", valStart: 1666, valLen: 1},
+		{familyID: "metric.defenseclaw.otel.ingest.bytes", valStart: 1689, valLen: 3},
+		{familyID: "metric.defenseclaw.otel.ingest.last_seen_ts", valStart: 1689, valLen: 3},
+		{familyID: "metric.defenseclaw.otel.ingest.malformed", valStart: 1689, valLen: 3},
+		{familyID: "metric.defenseclaw.otel.ingest.records", valStart: 1689, valLen: 3},
+		{familyID: "metric.defenseclaw.otel.ingest.requests", valStart: 1692, valLen: 4},
+		{familyID: "metric.defenseclaw.panics.total", valStart: 1696, valLen: 1},
+		{familyID: "metric.defenseclaw.policy.bundle.applies", valStart: 1697, valLen: 2},
+		{familyID: "metric.defenseclaw.policy.bundle.version"},
+		{familyID: "metric.defenseclaw.policy.reloads", valStart: 1699, valLen: 1},
+		{familyID: "metric.defenseclaw.process.uptime_seconds"},
+		{familyID: "metric.defenseclaw.provenance.bumps", valStart: 1680, valLen: 1},
+		{familyID: "metric.defenseclaw.queue.depth", valStart: 1700, valLen: 2},
+		{familyID: "metric.defenseclaw.queue.drops", valStart: 1702, valLen: 2},
+		{familyID: "metric.defenseclaw.queue.oldest_age", valStart: 1704, valLen: 1},
+		{familyID: "metric.defenseclaw.redaction.applied", valStart: 1705, valLen: 2},
+		{familyID: "metric.defenseclaw.runtime.fd.in_use"},
+		{familyID: "metric.defenseclaw.runtime.gc.pause"},
+		{familyID: "metric.defenseclaw.runtime.goroutines"},
+		{familyID: "metric.defenseclaw.runtime.heap.alloc"},
+		{familyID: "metric.defenseclaw.runtime.heap.objects"},
+		{familyID: "metric.defenseclaw.sandbox.active", valStart: 1707, valLen: 1},
+		{familyID: "metric.defenseclaw.sandbox.managed.asks", valStart: 1708, valLen: 5},
+		{familyID: "metric.defenseclaw.sandbox.managed.drift", valStart: 1713, valLen: 4},
+		{familyID: "metric.defenseclaw.sandbox.managed.foreign_items", valStart: 1717, valLen: 5},
+		{familyID: "metric.defenseclaw.sandbox.managed.provisional", valStart: 1722, valLen: 4},
+		{familyID: "metric.defenseclaw.sandbox.managed.refusals", valStart: 1726, valLen: 4},
+		{familyID: "metric.defenseclaw.sandbox.transitions", valStart: 1730, valLen: 3},
+		{familyID: "metric.defenseclaw.schema.violations", valStart: 1733, valLen: 2},
+		{familyID: "metric.defenseclaw.slo.block.latency", valStart: 1735, valLen: 1},
+		{familyID: "metric.defenseclaw.slo.tui.refresh", valStart: 1736, valLen: 1},
+		{familyID: "metric.defenseclaw.sqlite.busy_retries", valStart: 1648, valLen: 1},
+		{familyID: "metric.defenseclaw.sqlite.checkpoint.duration"},
+		{familyID: "metric.defenseclaw.sqlite.db.bytes"},
+		{familyID: "metric.defenseclaw.sqlite.freelist_count"},
+		{familyID: "metric.defenseclaw.sqlite.page_count"},
+		{familyID: "metric.defenseclaw.sqlite.wal.bytes"},
+		{familyID: "metric.defenseclaw.substrate.first_hook_after_resume"},
+		{familyID: "metric.defenseclaw.substrate.hook_rtt"},
+		{familyID: "metric.defenseclaw.substrate.idle_suspends"},
+		{familyID: "metric.defenseclaw.substrate.leader_observe_latency"},
+		{familyID: "metric.defenseclaw.substrate.policy_conflicts"},
+		{familyID: "metric.defenseclaw.substrate.policy_lag"},
+		{familyID: "metric.defenseclaw.substrate.rate_limited"},
+		{familyID: "metric.defenseclaw.substrate.unattested_templates"},
+		{familyID: "metric.defenseclaw.telemetry.destination.exports", valStart: 1737, valLen: 3},
+		{familyID: "metric.defenseclaw.telemetry.destination.spans", valStart: 1740, valLen: 3},
+		{familyID: "metric.defenseclaw.telemetry.exporter.errors", valStart: 1743, valLen: 3},
+		{familyID: "metric.defenseclaw.telemetry.exporter.last_export_ts", valStart: 1746, valLen: 2},
+		{familyID: "metric.defenseclaw.tui.filter.applied", valStart: 1748, valLen: 2},
+		{familyID: "metric.defenseclaw.watcher.errors"},
+		{familyID: "metric.defenseclaw.watcher.events", valStart: 1750, valLen: 3},
+		{familyID: "metric.defenseclaw.watcher.restarts"},
+	},
+	events: []generatedEventBuildSpec{
+		{eventIdx: 0, valStart: 2011, valLen: 4, condStart: 34, condLen: 1},
+		{eventIdx: 5, valStart: 2015, valLen: 1},
+		{eventIdx: 6, valStart: 2016, valLen: 9},
+		{eventIdx: 10, valStart: 2025, valLen: 3},
+		{eventIdx: 11, valStart: 2028, valLen: 26},
+		{eventIdx: 12, valStart: 2028, valLen: 26},
+		{eventIdx: 13, valStart: 2054, valLen: 2},
+		{eventIdx: 14, valStart: 2056, valLen: 2},
+		{eventIdx: 15, valStart: 2011, valLen: 4, condStart: 34, condLen: 1},
+		{eventIdx: 16, valStart: 2011, valLen: 4, condStart: 34, condLen: 1},
+		{eventIdx: 17, valStart: 2058, valLen: 5},
+		{eventIdx: 18, valStart: 2058, valLen: 5},
+		{eventIdx: 47, valStart: 2025, valLen: 3},
+		{eventIdx: 48, valStart: 2063, valLen: 9},
+		{eventIdx: 52, valStart: 2058, valLen: 5},
+		{eventIdx: 53, valStart: 2058, valLen: 5},
+	},
+	links: []generatedLinkBuildSpec{
+		{relation: string(TelemetryLinkRelationCausedBy)},
+		{relation: string(TelemetryLinkRelationCorrelatesWith)},
+		{relation: string(TelemetryLinkRelationDerivedFrom)},
+		{relation: string(TelemetryLinkRelationResumes)},
+		{relation: string(TelemetryLinkRelationCausedBy)},
+		{relation: string(TelemetryLinkRelationCorrelatesWith)},
+		{relation: string(TelemetryLinkRelationDerivedFrom)},
+		{relation: string(TelemetryLinkRelationResumes)},
+		{relation: string(TelemetryLinkRelationCausedBy)},
+		{relation: string(TelemetryLinkRelationCorrelatesWith)},
+		{relation: string(TelemetryLinkRelationDerivedFrom)},
+		{relation: string(TelemetryLinkRelationResumes)},
+		{relation: string(TelemetryLinkRelationCausedBy)},
+		{relation: string(TelemetryLinkRelationCorrelatesWith)},
+		{relation: string(TelemetryLinkRelationDerivedFrom)},
+		{relation: string(TelemetryLinkRelationResumes)},
+		{relation: string(TelemetryLinkRelationCausedBy)},
+		{relation: string(TelemetryLinkRelationCorrelatesWith)},
+		{relation: string(TelemetryLinkRelationDerivedFrom)},
+		{relation: string(TelemetryLinkRelationResumes)},
+		{relation: string(TelemetryLinkRelationCausedBy)},
+		{relation: string(TelemetryLinkRelationCorrelatesWith)},
+		{relation: string(TelemetryLinkRelationDerivedFrom)},
+		{relation: string(TelemetryLinkRelationResumes)},
+		{relation: string(TelemetryLinkRelationCausedBy)},
+		{relation: string(TelemetryLinkRelationCorrelatesWith)},
+		{relation: string(TelemetryLinkRelationDerivedFrom)},
+		{relation: string(TelemetryLinkRelationResumes)},
+		{relation: string(TelemetryLinkRelationCausedBy)},
+		{relation: string(TelemetryLinkRelationCorrelatesWith)},
+		{relation: string(TelemetryLinkRelationDerivedFrom)},
+		{relation: string(TelemetryLinkRelationResumes)},
+		{relation: string(TelemetryLinkRelationCausedBy)},
+		{relation: string(TelemetryLinkRelationCorrelatesWith)},
+		{relation: string(TelemetryLinkRelationDerivedFrom)},
+		{relation: string(TelemetryLinkRelationResumes)},
+		{relation: string(TelemetryLinkRelationCausedBy)},
+		{relation: string(TelemetryLinkRelationCorrelatesWith)},
+		{relation: string(TelemetryLinkRelationDerivedFrom)},
+		{relation: string(TelemetryLinkRelationResumes)},
+		{relation: string(TelemetryLinkRelationCausedBy)},
+		{relation: string(TelemetryLinkRelationCorrelatesWith)},
+		{relation: string(TelemetryLinkRelationDerivedFrom)},
+		{relation: string(TelemetryLinkRelationResumes)},
+		{relation: string(TelemetryLinkRelationCausedBy)},
+		{relation: string(TelemetryLinkRelationCorrelatesWith)},
+		{relation: string(TelemetryLinkRelationDerivedFrom)},
+		{relation: string(TelemetryLinkRelationResumes)},
+		{relation: string(TelemetryLinkRelationCausedBy)},
+		{relation: string(TelemetryLinkRelationCorrelatesWith)},
+		{relation: string(TelemetryLinkRelationDerivedFrom)},
+		{relation: string(TelemetryLinkRelationResumes)},
+	},
 }
 
 func generatedTelemetryResourceExactKeyForbidden(key string) bool {
