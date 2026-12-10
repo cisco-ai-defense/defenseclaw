@@ -1012,7 +1012,7 @@ func (a *APIServer) handleAgentHook(connectorName string) http.HandlerFunc {
 					if finalization.Panicked {
 						enrichAgentHookSpanPanic(ctx)
 					}
-					if finalization.AuditPersisted {
+					if finalization.AuditPersisted && !finalization.ReceiptFinalized {
 						a.finalizeHookCorrelationReceiptBounded(persistCtx, req.CorrelationReceipt, connectorName, req.HookEventName)
 					}
 					a.settlePendingHook(persistCtx, pending, finalization)
@@ -1202,8 +1202,14 @@ func (a *APIServer) handleAgentHook(connectorName string) http.HandlerFunc {
 				resp,
 				time.Since(t0),
 			)
+			chainCtx := ctx
+			if delivery == nil && !isSubstrateActorRequest(ctx) {
+				if cfg := a.decisionConfig(ctx); cfg == nil || !cfg.SecureClientIntegration() {
+					chainCtx = audit.WithDeferToolChainPending(ctx)
+				}
+			}
 			resp, chainFinalization = a.safeApplyAgentHookToolChains(
-				ctx,
+				chainCtx,
 				profile,
 				req,
 				b,
@@ -1389,6 +1395,10 @@ func (a *APIServer) handleAgentHook(connectorName string) http.HandlerFunc {
 			body := a.hookAnswerBody(ctx, profile, connectorName, req,
 				a.hermesWireBlockText(ctx, connectorName, req, wireResp), pending.ID)
 			a.scheduleSandboxHookReceiptRecovery(pending.ID)
+			// Flush any writes queued on the call's batch (such as deferred
+			// tool-chain pending state or scan summaries) before answering the
+			// sandbox relay so commit-before-answer holds.
+			audit.FlushCallWrites(ctx)
 			// The first request is done; a later authenticated receipt owns
 			// this journal row. The bounded recovery pass may now inspect it.
 			pendingHooksInFlight.Delete(pending.ID)
@@ -1504,7 +1514,7 @@ func (a *APIServer) handleAgentHook(connectorName string) http.HandlerFunc {
 			fmt.Fprintf(os.Stderr, "[gateway] tool-call chain finalization failed connector=%s event=%s: %v\n",
 				connectorName, req.HookEventName, err)
 		}
-		if finalization.AuditPersisted {
+		if finalization.AuditPersisted && !finalization.ReceiptFinalized {
 			a.finalizeHookCorrelationReceiptBounded(persistCtx, req.CorrelationReceipt, connectorName, req.HookEventName)
 		}
 		a.settlePendingHook(persistCtx, pending, finalization)
@@ -1700,6 +1710,9 @@ func hookLLMEventExportable(req agentHookRequest) bool {
 
 type hookFinalizationResult struct {
 	AuditPersisted bool
+	// ReceiptFinalized reports whether the correlation receipt acceptance mark
+	// already committed atomically with the call's audit row in CallWriteBatch.
+	ReceiptFinalized bool
 	// DecisionSettled: the hook_decision record is persisted, or no retry
 	// can keep it (its collection is off, or it cannot be built).
 	DecisionSettled      bool
@@ -1926,6 +1939,20 @@ func (a *APIServer) finalizeAgentHookAnswer(
 				audit.AbandonCallWrites(decisionCtx, auditErr)
 				decisionInAudit = false
 			}
+			var deferredReceipt *audit.DeferredReceiptAcceptance
+			if auditErr == nil && req.CorrelationReceipt != nil && a.store != nil {
+				if cfg := a.decisionConfig(ctx); cfg == nil || !cfg.SecureClientIntegration() {
+					if repo, repoErr := a.store.CorrelationRepository(); repoErr == nil {
+						required := []*audit.CallWriteOutcome{auditOutcome}
+						if decisionInAudit && decisionOutcome != nil {
+							required = append(required, decisionOutcome)
+						}
+						deferredReceipt, _ = repo.DeferMarkOccurrenceCanonicalPersisted(
+							ctx, *req.CorrelationReceipt, time.Now().UTC(), required...,
+						)
+					}
+				}
+			}
 			audit.FlushCallWrites(ctx)
 			flushed = true
 			if auditErr == nil {
@@ -1938,6 +1965,7 @@ func (a *APIServer) finalizeAgentHookAnswer(
 				auditErr = decisionOutcome.Err()
 			}
 			result.AuditPersisted = auditErr == nil
+			result.ReceiptFinalized = result.AuditPersisted && deferredReceipt != nil && deferredReceipt.Accepted()
 			result.DecisionSettled = decisionInAudit && result.AuditPersisted
 		})
 		// A call backed by a journaled occurrence (w3-g3-obs; only a

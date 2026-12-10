@@ -230,6 +230,29 @@ func (repo *ToolChainRepository) PreparePending(
 	}
 
 	if !repo.store.secureClientSchema {
+		// When the caller opted into the hook call's CallWriteBatch, queue the
+		// pending-action insert to commit atomically with the call's audit row
+		// before the hook answers (#1384).
+		if deferToolChainPendingFrom(ctx) {
+			if batch := deferringBatch(ctx, repo.store); batch != nil {
+				run := func(runCtx context.Context, tx *sql.Tx) error {
+					_, prepareErr := repo.preparePendingTx(runCtx, tx, input, now)
+					if prepareErr != nil && !errors.Is(prepareErr, ErrToolChainPendingConflict) {
+						return prepareErr
+					}
+					return nil
+				}
+				if batch.add(&deferredCallWrite{
+					ctx: ctx,
+					run: run,
+					alone: func(aloneCtx context.Context) error {
+						return repo.store.callGroupWrite(aloneCtx, run)
+					},
+				}) {
+					return ToolChainPreparePendingResult{Status: ToolChainPendingPrepared}, nil
+				}
+			}
+		}
 		// The hook-call write group: concurrent calls' pending actions share
 		// one commit with their audit rows (r108 SWEEP-100). A conflict still
 		// commits the deletion of the original before it is reported.
