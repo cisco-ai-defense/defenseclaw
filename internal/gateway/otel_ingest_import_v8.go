@@ -1196,7 +1196,9 @@ func (a *APIServer) mapInboundLogV8(
 		Provenance:  localProvenance, Import: provenance,
 	}
 	if match.Shape() == observability.InboundShapeNativeExact {
-		return mapInboundNativeLogV8(leaf, target, input)
+		// Secure Client keeps the pre-1.0 import (issue #1092), sender
+		// host.id and user.id included.
+		return mapInboundNativeLogV8(leaf, target, input, !a.managedAIDOnly())
 	}
 	input.Outcome = inboundFixedOutcome(match.OutcomeRule())
 	input.Severity, input.LogLevel = inboundOTLPLogSeverity(leaf.logRecord)
@@ -1259,6 +1261,7 @@ func mapInboundNativeLogV8(
 	leaf otlpDecodedLeaf,
 	target observability.InboundTarget,
 	input observability.InboundImportedLogInput,
+	stripSender bool,
 ) (observability.InboundImportedLogInput, error) {
 	text, ok := inboundLogBodyString(leaf.logRecord.GetBody())
 	if !ok || validateUniqueOTLPJSONMembers([]byte(text)) != nil {
@@ -1307,7 +1310,7 @@ func mapInboundNativeLogV8(
 		return observability.InboundImportedLogInput{}, err
 	}
 	for _, field := range target.Fields() {
-		if _, supported := target.MappedValueKind(field); !supported || senderStrippedOTLPKeyV8(field.FieldRef()) {
+		if _, supported := target.MappedValueKind(field); !supported || (stripSender && senderStrippedOTLPKeyV8(field.FieldRef())) {
 			continue
 		}
 		raw, present := inboundJSONMember(members, field.FieldRef())
