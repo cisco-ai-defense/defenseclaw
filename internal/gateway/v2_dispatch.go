@@ -91,7 +91,8 @@ func v2RequestFromTrustedAction(request trustedActionRequest) V2EvalRequest {
 			}
 		}
 		if request.ProtectedHomeHook && !(actionfacts.ApplyPatchTool(in.Tool) && request.ResolvedWriteTargets == nil) {
-			resolver = v2NewProtectedHomeResolver(request.ResolvedWriteTargets, effectiveCWD)
+			bashCmd, _ := trustedBashCommandInput(in)
+			resolver = v2NewProtectedHomeResolver(request.ResolvedWriteTargets, effectiveCWD, bashCmd)
 		} else if len(request.ResolvedWriteTargets) > 0 {
 			clientRes := fsres.NewClient(request.ResolvedWriteTargets, effectiveCWD)
 			resolver = fsres.NewMemo(&v2ClientThenOSResolver{client: clientRes, osRes: baseOS})
@@ -99,7 +100,8 @@ func v2RequestFromTrustedAction(request trustedActionRequest) V2EvalRequest {
 			resolver = fsres.NewMemo(baseOS)
 		}
 	} else if sameHostOS && request.ProtectedHomeHook && !(actionfacts.ApplyPatchTool(in.Tool) && request.ResolvedWriteTargets == nil) {
-		resolver = v2NewProtectedHomeResolver(request.ResolvedWriteTargets, effectiveCWD)
+		bashCmd, _ := trustedBashCommandInput(in)
+		resolver = v2NewProtectedHomeResolver(request.ResolvedWriteTargets, effectiveCWD, bashCmd)
 	}
 	skipLocalFS := request.SkipLocalFilesystemResolution
 	if request.sandboxGuest && request.SandboxGuestCWD != "" {
@@ -741,12 +743,14 @@ func v2ProtectedHomeHasUnverifiedWrite(request trustedActionRequest, res effects
 	}
 	clientRes := fsres.NewClient(request.ResolvedWriteTargets, request.Input.CWD)
 	isFileOrPatch := res.Surface == effects.SurfaceFileTool || res.Surface == effects.SurfacePatch
+	unproven := request.ResolvedWriteTargets[hookpaths.UnprovenReasonKey]
 	if !clientRes.Incomplete() && !isFileOrPatch &&
-		request.ResolvedWriteTargets[hookpaths.UnprovenReasonKey] == "" &&
+		(unproven == "" || unproven == "dynamic-argument" || unproven == "copy-directory" || unproven == "function") &&
 		!v2ClientTargetsHaveExplicitUnknown(request.ResolvedWriteTargets) {
 		return false
 	}
-	parityRes := &v2ParityClientResolver{client: clientRes, evidence: request.ResolvedWriteTargets}
+	bashCmd, _ := trustedBashCommandInput(request.Input)
+	parityRes := &v2ParityClientResolver{client: clientRes, evidence: request.ResolvedWriteTargets, command: bashCmd}
 	flavor := effects.FlavorPOSIX
 	if request.windowsShellDialect || windowsShapedPath(request.Input.CWD) || windowsShapedPath(request.Input.ActiveHome) {
 		flavor = effects.FlavorWindows
@@ -774,7 +778,22 @@ func v2ProtectedHomeHasUnverifiedWrite(request trustedActionRequest, res effects
 						continue
 					}
 				}
-				if tp == "" || parityRes.Resolve(tp, flavor).Unanswered {
+				if tp == "" {
+					if e.Target.Lexical == "" && !isFileOrPatch &&
+						request.ResolvedWriteTargets != nil &&
+						request.ResolvedWriteTargets[hookpaths.CWDKey] != "" &&
+						request.ResolvedWriteTargets[hookpaths.BudgetKey] != "1" &&
+						request.ResolvedWriteTargets[hookpaths.DotDotWalkUnresolvedKey] != "1" &&
+						request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] == "" &&
+						(unproven == "" || unproven == "dynamic-argument" || unproven == "copy-directory" || unproven == "function") &&
+						!v2ClientTargetsHaveExplicitUnknown(request.ResolvedWriteTargets) &&
+						!v2ExtractHasLinkOrOpaqueGit(res, bashCmd) &&
+						!v2CommandMayCreateLink(bashCmd) {
+						continue
+					}
+					return true
+				}
+				if parityRes.Resolve(tp, flavor).Unanswered {
 					return true
 				}
 			} else if v2ProtectedHomeTargetUnverified(e) {

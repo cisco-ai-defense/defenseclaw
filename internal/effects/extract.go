@@ -1776,7 +1776,13 @@ func (w *walker) command(c *Cmd, dialect Dialect, depth int, cond bool) {
 	// Subshell: runs in a child shell; save/restore cwd/home/env.
 	if c.Sub != nil {
 		saved := w.saveScope() // installs a copy of the env and cwd set
+		if c.Defines != nil && w.o.TrackDirStack {
+			w.funcDepth++
+		}
 		w.walkScript(c.Sub, depth)
+		if c.Defines != nil && w.o.TrackDirStack {
+			w.funcDepth--
+		}
 		w.restoreScope(saved)
 		w.handleRedirs(c, dialect, w.cmdNo, depth, cond, nil)
 		return
@@ -2055,6 +2061,12 @@ func (w *walker) command(c *Cmd, dialect Dialect, depth int, cond bool) {
 		}
 		w.handleRedirs(c, dialect, cmdNo, depth, cond, nil)
 		return
+	}
+	redirsDone := false
+	if w.o.TrackDirStack && dialect == DialectPOSIX && len(c.Redirs) > 0 &&
+		(program == "read" || program == "printf" || program == "unset" || program == "mapfile" || program == "readarray") {
+		w.handleRedirs(c, dialect, cmdNo, depth, cond, nil)
+		redirsDone = true
 	}
 	nameOpaque := w.unbindReader(program, inner)
 	if program == "read" && dialect == DialectPOSIX {
@@ -2769,7 +2781,9 @@ func (w *walker) command(c *Cmd, dialect Dialect, depth int, cond bool) {
 	}
 
 	// 8. Redirections.
-	w.handleRedirs(c, dialect, cmdNo, depth, cond, readIdx)
+	if !redirsDone {
+		w.handleRedirs(c, dialect, cmdNo, depth, cond, readIdx)
+	}
 
 	// 9. Nested command substitutions (their own accounting; excluded above).
 	nestedStart = len(w.res.Effects)

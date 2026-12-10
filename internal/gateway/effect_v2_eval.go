@@ -236,14 +236,15 @@ func v2HasOnlyDestMayBeDirReason(f *semanticpb.EffectFact) bool {
 	return true
 }
 
-func v2ProtectedSets(f *semanticpb.EffectFact, t *semanticpb.EffectTarget, kind string, call effects.Call, home string) (known, maybe []string) {
+func v2ProtectedSets(f *semanticpb.EffectFact, t *semanticpb.EffectTarget, kind string, call effects.Call, home string, resolver fsres.Resolver, flavor effects.Flavor) (known, maybe []string) {
 	prog := strings.ToLower(f.GetOrigin().GetProgram())
-	canonicalKnown := f.GetTargetState() == "known" && f.GetRoleState() == "known" && len(f.GetReasons()) == 0 && t.GetPath() != ""
+	canonicalKnown := (f.GetTargetState() == "known" && f.GetRoleState() == "known" && len(f.GetReasons()) == 0 || effectrules.EnvInput(f)) && t.GetPath() != ""
 	destMayBeDirOnly := t.GetPath() != "" && v2HasOnlyDestMayBeDirReason(f)
 	for _, m := range t.GetProtected() {
 		reason := m.GetReason()
 		switch {
 		case v2IsMVReplaceSymlink(prog, kind, reason):
+		case v2IsInPlaceReplaceSymlink(prog, kind, reason, m.GetSet(), call, t.GetPath(), home, resolver, flavor):
 		case kind == string(effects.KindRead) && reason == "unresolved":
 		case (canonicalKnown || destMayBeDirOnly) && reason == "wrong_dir" && !v2CallDefinesPwdFunc(call):
 			// A known canonical absolute path outside $HOME (e.g. a repo fixture
@@ -418,7 +419,7 @@ func v2ClassifyEffects(result effects.Result, facts []*semanticpb.EffectFact, ca
 		if g := t.GetGlob(); g != "" && v2DeadWildcardDotDotGlob(g, firstRes, flavor) {
 			continue
 		}
-		known, maybe := v2ProtectedSets(f, t, kind, call, env.Home)
+		known, maybe := v2ProtectedSets(f, t, kind, call, env.Home, firstRes, flavor)
 		if proof, ok := v2KnownCredentialFileUploadProof(result, f); ok && fullyAccounted && len(c.uploadProofs) == 0 {
 			c.uploadProofs = append(c.uploadProofs, proof)
 		}
@@ -598,6 +599,10 @@ func v2ClassifyEffects(result effects.Result, facts []*semanticpb.EffectFact, ca
 		}
 	}
 	if proof, ok := v2CommandLinkInPlaceStateProof(result, call, env.Home, flavor); ok {
+		c.mutationProofs = appendCredentialReadProof(c.mutationProofs, proof)
+		c.touches, c.known, c.knownMutation = true, true, true
+		touchSets = append(touchSets, effectrules.SetSelfProtection)
+	} else if proof, ok := v2PerlInPlaceStateProof(result, call, env.Home, flavor, res); ok {
 		c.mutationProofs = appendCredentialReadProof(c.mutationProofs, proof)
 		c.touches, c.known, c.knownMutation = true, true, true
 		touchSets = append(touchSets, effectrules.SetSelfProtection)
