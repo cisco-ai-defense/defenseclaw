@@ -493,6 +493,25 @@ func (p *GuardrailProxy) SetManagedInspection(managed bool, replacement Inspecto
 	}
 }
 
+// SetAIDOnly configures the proxy for guardrail.aid_only mode. It enables
+// managed mode (SetManagedMode) so the inspector uses the AID-only lane, and
+// sets the fail-closed flag based on hook_fail_mode. The existing ciscoClient
+// (the API-key-based opensource AID client wired by NewGuardrailProxy from
+// config.yaml's cisco_ai_defense block) is kept unchanged — this method does
+// NOT replace it, unlike SetManagedInspection which wires a new CMID-auth
+// client for managed_enterprise.
+func (p *GuardrailProxy) SetAIDOnly(failClosed bool) {
+	if p == nil {
+		return
+	}
+	g, ok := p.inspector.(*GuardrailInspector)
+	if !ok {
+		return
+	}
+	g.SetManagedMode(true)
+	g.SetAIDFailClosed(failClosed)
+}
+
 // ApplyGuardrailConfig applies a validated config.yaml guardrail snapshot to
 // the live proxy without rereading any side files.
 func (p *GuardrailProxy) ApplyGuardrailConfig(cfg *config.GuardrailConfig) {
