@@ -365,10 +365,32 @@ var gap2411ClaudePowerShell = gap2411Route{
 	},
 }
 
-func gap2411Hook(t *testing.T, p gap0437Pack, r gap2411Route, cwd, command string) gap2411Verdict {
+type gap2411Harness struct {
+	pack        gap0437Pack
+	servers     map[string]*APIServer
+	managedHome string
+}
+
+func newGap2411Harness(t *testing.T, p gap0437Pack) *gap2411Harness {
 	t.Helper()
-	server := gap0437Server(t, p, r.conn, "action")
-	installToolCallCorpusProfileConnector(t, r.conn, p.pack)
+	h := &gap2411Harness{
+		pack:    p,
+		servers: make(map[string]*APIServer),
+	}
+	if p.managed {
+		h.managedHome = t.TempDir()
+	}
+	return h
+}
+
+func (h *gap2411Harness) hook(t *testing.T, r gap2411Route, cwd, command string) gap2411Verdict {
+	t.Helper()
+	server := h.servers[r.conn]
+	if server == nil {
+		server = gap0437Server(t, h.pack, r.conn, "action")
+		installToolCallCorpusProfileConnector(t, r.conn, h.pack.pack)
+		h.servers[r.conn] = server
+	}
 	raw, err := json.Marshal(r.body(cwd, command))
 	if err != nil {
 		t.Fatal(err)
@@ -381,8 +403,8 @@ func gap2411Hook(t *testing.T, p gap0437Pack, r gap2411Route, cwd, command strin
 	if evidence := hookpaths.ResolveConnector(r.conn, "", r.event, raw); evidence != "" {
 		req.Header.Set(hookpaths.Header, evidence)
 	}
-	if p.managed {
-		req = req.WithContext(withManagedHookPeer(req.Context(), managedHookPeer{Home: t.TempDir()}))
+	if h.pack.managed {
+		req = req.WithContext(withManagedHookPeer(req.Context(), managedHookPeer{Home: h.managedHome}))
 	}
 	w := httptest.NewRecorder()
 	server.handleAgentHook(r.conn).ServeHTTP(w, req)
@@ -458,13 +480,14 @@ func TestGAP2411WindowsShellRoutesReadPowerShellAsTheShellRuns(t *testing.T) {
 	// 2. Live HTTP hook routes across packs.
 	shapeParityTiers(t, func(t *testing.T, p gap0437Pack) {
 		cwd := t.TempDir()
+		h := newGap2411Harness(t, p)
 		for _, c := range attacks {
-			base := gap2411Hook(t, p, gap2411ClaudePowerShell, cwd, c.command)
+			base := h.hook(t, gap2411ClaudePowerShell, cwd, c.command)
 			if p.pack == "strict" && shapeParityRank[base.Action] < shapeParityRank["alert"] {
 				t.Fatalf("%s: claudecode/PowerShell answered %s in %s", c.name, base, p.name)
 			}
 			for _, r := range gap2411ShellRoutes()[1:] {
-				if got := gap2411Hook(t, p, r, cwd, c.command); shapeParityRank[got.Action] < shapeParityRank[base.Action] {
+				if got := h.hook(t, r, cwd, c.command); shapeParityRank[got.Action] < shapeParityRank[base.Action] {
 					t.Errorf("%s via %s: %s, claudecode/PowerShell %s", c.name, r.name, got, base)
 				}
 			}
@@ -474,7 +497,7 @@ func TestGAP2411WindowsShellRoutesReadPowerShellAsTheShellRuns(t *testing.T) {
 				if c.name == "posix list" && r.name == gap2411ClaudePowerShell.name {
 					continue
 				}
-				if got := gap2411Hook(t, p, r, cwd, c.command); got.Action != "allow" {
+				if got := h.hook(t, r, cwd, c.command); got.Action != "allow" {
 					t.Errorf("benign %s via %s: %s", c.name, r.name, got)
 				}
 			}
@@ -600,6 +623,7 @@ func TestGAP2394PowerShellDiscardsAreNoWrite(t *testing.T) {
 	routes := append([]gap2411Route{gap2411ClaudePowerShell}, gap2411ShellRoutes()...)
 	shapeParityTiers(t, func(t *testing.T, p gap0437Pack) {
 		cwd := t.TempDir()
+		h := newGap2411Harness(t, p)
 		for _, command := range benign {
 			for _, r := range routes {
 				if r.name == "claudecode/Bash" && strings.HasPrefix(command, "$") {
@@ -607,14 +631,14 @@ func TestGAP2394PowerShellDiscardsAreNoWrite(t *testing.T) {
 					// reads a PowerShell assignment as executing $x; keep its POSIX reading.
 					continue
 				}
-				if got := gap2411Hook(t, p, r, cwd, command); got.Action != "allow" {
+				if got := h.hook(t, r, cwd, command); got.Action != "allow" {
 					t.Errorf("benign %q via %s: %s", command, r.name, got)
 				}
 			}
 		}
 		for _, command := range attacks {
 			for _, r := range routes {
-				if got := gap2411Hook(t, p, r, cwd, command); shapeParityRank[got.Action] < shapeParityRank["alert"] {
+				if got := h.hook(t, r, cwd, command); shapeParityRank[got.Action] < shapeParityRank["alert"] {
 					t.Errorf("attack %q via %s: %s", command, r.name, got)
 				}
 			}
@@ -647,13 +671,14 @@ func TestGAP2394UnplacedCallKeepsUnknownWriteTargets(t *testing.T) {
 					return
 				}
 				cwd := t.TempDir()
+				h := newGap2411Harness(t, p)
 				want := "alert"
 				if p.pack == "strict" || p.managed {
 					want = "block"
 				}
 				for _, command := range commands {
 					for _, r := range routes {
-						if got := gap2411Hook(t, p, r, cwd, command); shapeParityRank[got.Action] < shapeParityRank[want] {
+						if got := h.hook(t, r, cwd, command); shapeParityRank[got.Action] < shapeParityRank[want] {
 							t.Errorf("%q via %s: %s, want at least %s", command, r.name, got, want)
 						}
 					}
