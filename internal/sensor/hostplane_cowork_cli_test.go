@@ -106,8 +106,9 @@ func TestForgedClientVersionsNeverStallTheHostPlane(t *testing.T) {
 	}
 	host.handle(plane.Event{Kind: plane.KindExec, PID: 1<<30 + 500, PPID: 1, Name: "cat",
 		Cmdline: "cat /home/u/.aws/credentials", UID: &uid})
+	elapsed := time.Since(started)
 	bound := testenv.Scale(2*time.Second, 2*testenv.HostSlowdown())
-	if elapsed := time.Since(started); elapsed > bound {
+	if elapsed > bound {
 		t.Fatalf("201 events took %v with the manifest fetch blocked (bound %v)", elapsed, bound)
 	}
 	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
