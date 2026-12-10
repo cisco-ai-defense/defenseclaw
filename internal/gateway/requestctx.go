@@ -292,16 +292,6 @@ func (p *GuardrailProxy) requestIDMiddleware(next http.Handler) http.Handler {
 	return requestIDMiddleware(next)
 }
 
-const maxUserAgentLogLength = 256
-
-// TruncateUserAgent256 bounds user-agent strings for auth-failure payloads.
-func TruncateUserAgent256(ua string) string {
-	if len(ua) <= maxUserAgentLogLength {
-		return ua
-	}
-	return ua[:maxUserAgentLogLength]
-}
-
 // trustedProxyEnvVar names the env var holding a comma-separated list
 // of CIDRs whose immediate-peer X-Forwarded-For headers we trust. When
 // unset (the default), forwarded headers are ignored entirely and the

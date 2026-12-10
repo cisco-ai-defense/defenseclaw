@@ -38,7 +38,6 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
-	"fmt"
 	"io"
 	"strings"
 )
@@ -877,7 +876,3 @@ func IndexByName(components []Component, ecosystem string) map[string]string {
 	}
 	return out
 }
-
-// FormatError is exposed for tests that want to assert on parser
-// rejection wording without coupling to `errors.New(...)` strings.
-func FormatError(format string, args ...any) error { return fmt.Errorf(format, args...) }

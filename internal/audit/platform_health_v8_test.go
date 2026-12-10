@@ -225,11 +225,11 @@ func TestRuntimeV8GeneratedMetricRejectsZeroAndIdentityMismatch(t *testing.T) {
 	metric := RuntimeV8GeneratedMetric{
 		family: observability.EventName(observability.TelemetryInstrumentDefenseClawAuditSinkFailures),
 		build: func(RuntimeV8BuildContext) (observability.Record, error) {
-			valid, err := newSinkRuntimeV8GeneratedMetric(sinkMetricV8Input{
-				kind: sinkMetricV8CircuitState, valueInt: 1,
-				sinkKind: "splunk_hec", sinkName: "primary",
-				action:    string(ActionSinkFailure),
-				timestamp: time.Date(2026, 7, 6, 12, 0, 0, 0, time.UTC),
+			valid, err := newAuditEventRuntimeV8GeneratedMetric(Event{
+				Action:    string(ActionSinkFailure),
+				Severity:  "HIGH",
+				Connector: "claudecode",
+				Timestamp: time.Date(2026, 7, 6, 12, 0, 0, 0, time.UTC),
 			})
 			if err != nil {
 				return observability.Record{}, err

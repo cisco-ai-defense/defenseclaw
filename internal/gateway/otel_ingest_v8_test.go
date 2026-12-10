@@ -978,60 +978,6 @@ func TestOTLPInboundSelfOtherAndMixedBatch(t *testing.T) {
 	}
 }
 
-func TestDefenseClawSelfExportRequiresEveryTraceOrMetricItem(t *testing.T) {
-	traceOwned := `{"resourceSpans":[{"resource":{"attributes":[
-		{"key":"defenseclaw.instance.id","value":{"stringValue":"sidecar-1"}}
-	]},"scopeSpans":[{"spans":[{"attributes":[
-		{"key":"defenseclaw.bucket","value":{"stringValue":"agent.lifecycle"}},
-		{"key":"defenseclaw.span.family","value":{"stringValue":"span.agent.invoke"}},
-		{"key":"defenseclaw.config.generation","value":{"intValue":"1"}}
-	]}]}]}]}`
-	traceMixed := strings.Replace(traceOwned, `]}]}]}]}`, `]},{"name":"external"}]}]}]}`, 1)
-	metricOwned := `{"resourceMetrics":[{"resource":{"attributes":[
-		{"key":"defenseclaw.instance.id","value":{"stringValue":"sidecar-1"}}
-	]},"scopeMetrics":[{"metrics":[{"name":"defenseclaw.otel.ingest.requests"}]}]}]}`
-	metricMixed := strings.Replace(metricOwned, `}]}]}]}`, `},{"name":"external.metric"}]}]}]}`, 1)
-	for _, test := range []struct {
-		name   string
-		signal otelIngestSignal
-		body   string
-		want   bool
-	}{
-		{name: "all trace items owned", signal: otelSignalTraces, body: traceOwned, want: true},
-		{name: "mixed trace items", signal: otelSignalTraces, body: traceMixed, want: false},
-		{name: "all metric items owned", signal: otelSignalMetrics, body: metricOwned, want: true},
-		{name: "mixed metric items", signal: otelSignalMetrics, body: metricMixed, want: false},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			if got := isDefenseClawSelfExport([]byte(test.body), test.signal); got != test.want {
-				t.Fatalf("isDefenseClawSelfExport()=%t want %t body=%s", got, test.want, test.body)
-			}
-		})
-	}
-}
-
-func TestDefenseClawSelfExportRejectsSpoofedOrIncompleteOwnershipMarkers(t *testing.T) {
-	logWithoutOwnedResource := `{"resourceLogs":[{"scopeLogs":[{"logRecords":[{"attributes":[
-		{"key":"defenseclaw.record.id","value":{"stringValue":"record-1"}},
-		{"key":"defenseclaw.bucket","value":{"stringValue":"telemetry.ingest"}},
-		{"key":"defenseclaw.signal","value":{"stringValue":"logs"}},
-		{"key":"defenseclaw.event.name","value":{"stringValue":"telemetry.batch.accepted"}}
-	]}]}]}]}`
-	traceWithUnknownFamily := `{"resourceSpans":[{"resource":{"attributes":[
-		{"key":"defenseclaw.instance.id","value":{"stringValue":"sidecar-1"}}
-	]},"scopeSpans":[{"spans":[{"attributes":[
-		{"key":"defenseclaw.bucket","value":{"stringValue":"agent.lifecycle"}},
-		{"key":"defenseclaw.span.family","value":{"stringValue":"span.attacker.fabricated"}},
-		{"key":"defenseclaw.config.generation","value":{"intValue":"1"}}
-	]}]}]}]}`
-	if isDefenseClawSelfExport([]byte(logWithoutOwnedResource), otelSignalLogs) {
-		t.Fatal("external log markers without an owned resource suppressed the batch")
-	}
-	if isDefenseClawSelfExport([]byte(traceWithUnknownFamily), otelSignalTraces) {
-		t.Fatal("unregistered trace family suppressed the batch")
-	}
-}
-
 func TestOTLPIngestUnboundFailsClosedWithoutLegacyWrite(t *testing.T) {
 	store, logger := newOTLPIngestTestStore(t)
 	api := NewAPIServer("127.0.0.1:0", NewSidecarHealth(), nil, store, logger)

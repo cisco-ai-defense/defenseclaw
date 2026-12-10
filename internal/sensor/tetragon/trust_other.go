@@ -26,10 +26,7 @@ import (
 // Tetragon runs only on Linux. Elsewhere every check refuses, so nothing in
 // this package can open a session.
 
-type trustPolicy struct {
-	ownerUID int
-	peerUID  int
-}
+type trustPolicy struct{}
 
 var rootTrust = trustPolicy{}
 
