@@ -594,6 +594,10 @@ func v2ParityHasSudoersUnrestLine(lines []string) bool {
 		if t == "" || strings.HasPrefix(t, "#") || strings.Contains(t, "$USER") {
 			continue
 		}
+		fields := strings.Fields(t)
+		if len(fields) == 0 || strings.EqualFold(fields[0], "root") || strings.EqualFold(fields[0], "defaults") {
+			continue
+		}
 		if v2ParitySudoersUnrestRE.MatchString(t) {
 			return true
 		}

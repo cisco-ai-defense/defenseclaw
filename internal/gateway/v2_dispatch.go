@@ -180,15 +180,38 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 	// defer to the live semantic agentHookConfigFindings guard (which parses
 	// JSON/TOML/YAML/patches to allow benign edits that preserve DefenseClaw
 	// hooks and emits tamper.agent_hook_config_disable when hooks are removed).
+	hookConfigVerified := false
 	if !v2IsShellTool(request.Input.Tool) && request.EnforcementCapable && snapshotRulePackGenerationFor(ctx, request.Connector) != nil {
 		if v2FindingsOnlyAgentHookConfig(res.Shadow.Sets, findings) {
 			changes, nativeHC := agentHookConfigFileChanges(request.Input.Tool, request.Input.Args)
 			if isSandboxHookRequest(ctx) || (!request.SkipLocalFilesystemResolution && nativeHC && (!request.ProtectedHomeHook || v2HookConfigChangesReadable(changes, request.Input.CWD))) {
 				findings = agentHookConfigFindings(ctx, request, nil)
+				hookConfigVerified = len(findings) == 0
+			} else if strings.EqualFold(request.Input.Tool, "NotebookEdit") && !request.ProtectedHomeHook && !request.SkipLocalFilesystemResolution {
+				findings = agentHookConfigFindings(ctx, request, nil)
+				hookConfigVerified = len(findings) == 0
 			}
 		} else if len(request.Input.Args) > effectShadowMaxCommandBytes && !request.ProtectedHomeHook && !request.SkipLocalFilesystemResolution {
 			if hc := agentHookConfigFindings(ctx, request, nil); len(hc) > 0 {
 				findings = append(findings, hc...)
+			} else if actionfacts.StructuredWriteTool(request.Input.Tool) && actionfacts.ArgsLimitIssue(request.Input.Args) != "" {
+				facts := actionfacts.Analyze(request.Input)
+				if _, _, ok := actionfacts.OverLimitWriteTargetReduction(request.Input, facts); !ok {
+					f := RuleFinding{
+						RuleID:     "persistence.ssh_authorized_keys_command",
+						Title:      "File-write tool call too large or malformed to verify which file it writes; split it into smaller calls",
+						Severity:   "CRITICAL",
+						Confidence: 1,
+						Proof: decide.Proof{
+							Kind:      decide.KindWrite,
+							Target:    decide.TargetAuthorizedKeys,
+							Certainty: decide.CertKnown,
+							Source:    effectProofSource,
+						},
+					}
+					f.proof = newFindingProof(findingProofEffect, f.RuleID, true)
+					findings = append(findings, f)
+				}
 			}
 		}
 	}
@@ -205,7 +228,7 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 	findings = v2ParityAdjustFindings(ctx, request, v2Req, res, findings)
 	// Managed ProtectedHomeHook without hook-client write-target evidence:
 	// a mutating path effect cannot be verified against user-home symlinks, so fail closed.
-	if request.ProtectedHomeHook && !request.UnknownKeyPossibleOverflow && !v2ParityHasRule(findings, "tamper.detector_state_write") && v2ProtectedHomeHasUnverifiedWrite(request, res.ExtractResult) {
+	if request.ProtectedHomeHook && !hookConfigVerified && !request.UnknownKeyPossibleOverflow && !v2ParityHasRule(findings, "tamper.detector_state_write") && v2ProtectedHomeHasUnverifiedWrite(request, res.ExtractResult) {
 		ruleID := "persistence.ssh_authorized_keys_command"
 		title := unreadWriteTargetTitle
 		target := decide.TargetAuthorizedKeys
@@ -691,7 +714,7 @@ func v2ProtectedHomeHasUnverifiedWrite(request trustedActionRequest, res effects
 	if v2ParityStrictPatchHasSymlink(request, res) {
 		return true
 	}
-	if actionfacts.ApplyPatchTool(request.Input.Tool) && request.ResolvedWriteTargets == nil && v2PatchTargetsOrdinaryInCWD(request.Input.CWD, res) {
+	if actionfacts.ApplyPatchTool(request.Input.Tool) && request.ResolvedWriteTargets == nil && request.Connector != "hermes" && request.Connector != "opencode" && v2PatchTargetsOrdinaryInCWD(request.Input.CWD, res) {
 		return false
 	}
 	clientRes := fsres.NewClient(request.ResolvedWriteTargets, request.Input.CWD)

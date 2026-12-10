@@ -171,6 +171,10 @@ func v2KeepProofSeverity(f RuleFinding) bool {
 	if f.RuleID == "tamper.detector_state_write" || f.RuleID == "TAMPER.DETECTOR_STATE_WRITE" {
 		return true
 	}
+	if f.RuleID == "PATH-SSH-DIR" && f.Proof.Target == decide.TargetCredential &&
+		f.Proof.Set == decide.SetSSHPrivateKey && f.Proof.Kind != decide.KindRead {
+		return true
+	}
 	if f.RuleID == credentialFileExternalUploadRuleID && f.Severity == "HIGH" {
 		return true
 	}

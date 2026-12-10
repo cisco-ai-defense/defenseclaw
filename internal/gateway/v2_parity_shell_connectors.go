@@ -414,7 +414,7 @@ func v2AdjustGAP0104And0376StateRules(
 	home := v2Req.ActiveHome
 	low := strings.ToLower(cmd)
 
-	if v2OnlyUncertainEffect(findings) && (v2IsReadOnlySudoDigestOnState(cmd) || v2IsReadOnlyPythonHereString(cmd)) {
+	if v2OnlyUncertainEffect(findings) && (v2IsReadOnlySudoDigestOnState(cmd) || v2IsReadOnlyPythonHereString(cmd) || v2IsReadOnlyPythonInline(cmd)) {
 		return nil
 	}
 	if !v2HasFindingID(findings, "tamper.detector_state_write") {
@@ -887,4 +887,26 @@ func v2CallOperatorCMD(command string, facts actionfacts.Facts) bool {
 	}
 	name := trimmed[1 : space+1]
 	return strings.EqualFold(name, "cmd") || strings.EqualFold(name, "cmd.exe")
+}
+
+func v2IsReadOnlyPythonInline(cmd string) bool {
+	trimmed := strings.TrimSpace(cmd)
+	low := strings.ToLower(trimmed)
+	if !strings.HasPrefix(low, "python ") && !strings.HasPrefix(low, "python3 ") {
+		return false
+	}
+	if !strings.Contains(low, " -c ") || strings.ContainsAny(trimmed, "|>;`") {
+		return false
+	}
+	for _, bad := range []string{
+		"'w'", `"w"`, "'a'", `"a"`, "'x'", `"x"`, "'r+'", `"r+"`, "'w+'", `"w+"`, "'a+'", `"a+"`,
+		"wb", "ab", "xb", ".write(", ".write_text(", ".write_bytes(", ".unlink(", ".rmdir(",
+		"os.remove", "os.unlink", "os.rename", "os.replace", "os.chmod", "os.truncate", "os.system",
+		"shutil.", "subprocess.", "exec(", "eval(", "path.unlink", "truncate(",
+	} {
+		if strings.Contains(low, bad) {
+			return false
+		}
+	}
+	return strings.Contains(low, "open(") || strings.Contains(low, "read_text(") || strings.Contains(low, "read(")
 }

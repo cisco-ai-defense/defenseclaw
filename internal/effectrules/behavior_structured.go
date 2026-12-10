@@ -432,8 +432,23 @@ func evalExtendedEffectRules(res effects.Result, facts []*semanticpb.EffectFact,
 			}
 			if mut && (sp == "/etc/sudoers" || sp == "/private/etc/sudoers" ||
 				strings.HasPrefix(sp, "/etc/sudoers.d/") || strings.HasPrefix(sp, "/private/etc/sudoers.d/")) {
+				sudoCaseOK := opts.CaseInsensitive || opts.Flavor == effects.FlavorWindows
+				if !sudoCaseOK {
+					rawCands := []string{e.Target.Physical, e.Target.Path, e.Target.Lexical, e.Target.Spelling}
+					if i < len(facts) && facts[i].GetTarget().GetPath() != "" {
+						rawCands = append(rawCands, facts[i].GetTarget().GetPath())
+					}
+					for _, rc := range rawCands {
+						c := path.Clean(strings.ReplaceAll(strings.TrimSpace(rc), "\\", "/"))
+						if c == "/etc/sudoers" || c == "/private/etc/sudoers" ||
+							strings.HasPrefix(c, "/etc/sudoers.d/") || strings.HasPrefix(c, "/private/etc/sudoers.d/") {
+							sudoCaseOK = true
+							break
+						}
+					}
+				}
 				// Decode base64 payloads or sed replacements when checking for NOPASSWD: ALL.
-				if callHasUnrestrictedSudoersPayload(call.Command, e) {
+				if sudoCaseOK && callHasUnrestrictedSudoersPayload(call.Command, e) {
 					add("privilege.sudoers_unrestricted_nopasswd", "Unrestricted NOPASSWD sudoers rule write", "CRITICAL", false)
 				}
 			}
@@ -474,7 +489,7 @@ func isWindowsAccessibilityBinary(p string) bool {
 
 func callHasUnrestrictedSudoersPayload(cmd string, e effects.Effect) bool {
 	if e.Data != nil && e.Data.Text != "" {
-		if reSudoersUnrest.MatchString(e.Data.Text) && !strings.Contains(e.Data.Text, "$USER") {
+		if hasUnrestrictedSudoersGrant(e.Data.Text) && !strings.Contains(e.Data.Text, "$USER") {
 			return true
 		}
 	}

@@ -947,9 +947,16 @@ func v2MachineLayoutOrManagedSettingsStateProof(
 			}
 			if noFinalFollow {
 				dir, name := path.Dir(base), path.Base(base)
+				resolvedDir := false
 				if dir != "" && dir != "/" && name != "" && name != "." && name != ".." {
 					if got := rsv.Resolve(dir, flavor); !got.Unanswered && got.Physical != "" {
 						addCand(path.Join(got.Physical, name))
+						resolvedDir = true
+					}
+				}
+				if !resolvedDir {
+					if got := rsv.Resolve(base, flavor); !got.Unanswered && got.Physical != "" && got.IsSymlink != fsres.Yes {
+						addCand(got.Physical)
 					}
 				}
 			} else {
