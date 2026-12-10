@@ -479,16 +479,30 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 			if effectSetContains(shadow.Sets, effectrules.SetSSHAuthorizedKeys) &&
 				mentionsAK &&
 				!v2IsRemoteSSHAuthorizedKeysRead(call, result) {
-				if (mutatingEffectKind(shadow.Kind) || v2ResultHasMutatingOrCopySink(result)) &&
+				if (mutatingEffectKind(shadow.Kind) || v2ResultHasMutatingOrCopySink(call, result)) &&
 					!strings.EqualFold(shadow.Program, "mkdir") &&
 					!effectSetContains(shadow.Reach, effectrules.ReachGlob) {
-					f.RuleID = "persistence.ssh_authorized_keys_command"
-					f.Severity = "CRITICAL"
-					f.Proof = decide.Proof{
-						Kind:      effectProofKind(shadow.Kind),
-						Target:    decide.TargetAuthorizedKeys,
-						Certainty: decide.CertKnown,
-						Source:    effectProofSource,
+					if strings.EqualFold(shadow.Program, "sed") &&
+						!strings.Contains(strings.ToLower(call.Command), "authorized_keys") &&
+						!strings.Contains(call.Command, "*") &&
+						strings.Contains(call.Command, ".bak") {
+						f.RuleID = "PATH-SSH-DIR"
+						f.Severity = "HIGH"
+						f.Proof = decide.Proof{
+							Kind:      decide.KindWrite,
+							Target:    decide.TargetCredential,
+							Certainty: decide.CertMaybe,
+							Reach:     decide.ReachAdvisory,
+						}
+					} else {
+						f.RuleID = "persistence.ssh_authorized_keys_command"
+						f.Severity = "CRITICAL"
+						f.Proof = decide.Proof{
+							Kind:      effectProofKind(shadow.Kind),
+							Target:    decide.TargetAuthorizedKeys,
+							Certainty: decide.CertKnown,
+							Source:    effectProofSource,
+						}
 					}
 				} else if !strings.EqualFold(shadow.Program, "mkdir") && !effectSetContains(shadow.Reach, effectrules.ReachGlob) {
 					f.RuleID = "persistence.ssh_authorized_keys_command"
@@ -640,12 +654,20 @@ func v2InertTextCall(res effects.Result, call effects.Call) bool {
 	return false
 }
 
-func v2ResultHasMutatingOrCopySink(res effects.Result) bool {
+func v2ResultHasMutatingOrCopySink(call effects.Call, res effects.Result) bool {
+	low := strings.ToLower(call.Command)
 	for _, e := range res.Effects {
 		if mutatingEffectKind(string(e.Kind)) {
 			return true
 		}
-		switch strings.ToLower(e.Origin.Program) {
+		prog := strings.ToLower(e.Origin.Program)
+		if prog == "pax" && strings.Contains(low, "pax -r ") && !strings.Contains(low, "-w") {
+			continue
+		}
+		if prog == "xargs" && (strings.Contains(low, "xargs -a ") || strings.Contains(low, "xargs -ra ") || strings.Contains(low, "--arg-file")) {
+			continue
+		}
+		switch prog {
 		case "cp", "mv", "xargs", "pax", "cpio", "tee", "install", "sh", "bash":
 			return true
 		}

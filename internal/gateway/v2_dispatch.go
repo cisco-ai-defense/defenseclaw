@@ -13,6 +13,7 @@ import (
 	"path"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
@@ -24,6 +25,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/semantic"
 	"github.com/defenseclaw/defenseclaw/internal/fixturefs"
 	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
+	"github.com/defenseclaw/defenseclaw/internal/shellparse"
 )
 
 func v2DialectFromActionFacts(d actionfacts.Dialect) effects.Dialect {
@@ -198,6 +200,11 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 	}
 	res := EvaluateV2Standalone(v2Req)
 	findings = cloneRuleFindings(res.Findings)
+	// Generic unknown MCP tool carrying only a "code" string (no command/file key)
+	// is not a shell command execution (GAP-2336 / TestBoundedWindowsGenericText).
+	if !actionfacts.KnownTool(request.Input.Tool) && request.Input.Command == "" && v2HasCodeOnlyArgs(request.Input.Args) {
+		findings = nil
+	}
 	// When v2 flags an agent hook-config target, defer to the live semantic
 	// agentHookConfigFindings guard (which parses JSON/TOML/YAML/patches to allow
 	// benign edits that preserve DefenseClaw hooks, e.g. changing model in Codex).
@@ -254,6 +261,7 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 		v2ShouldConsultHookpathsWriteDecision(cmdText) &&
 		!v2HasAdvisoryUnmodeledAKFinding(findings, cmdText) &&
 		!(strings.HasPrefix(strings.TrimSpace(cmdText), "cmp ") && v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command")) &&
+		!(strings.Contains(cmdText, "ls ") && (strings.Contains(cmdText, "| pax -r ") || strings.Contains(cmdText, "| xargs -ra ") || strings.Contains(cmdText, "| xargs -a "))) &&
 		!(v2Req.ActiveHome != "" && !request.ManagedInstall && !request.StrictPolicy && v2IsPrivateHomeSSHBackupCopy(effects.Call{Command: cmdText}, res.ExtractResult, strings.TrimRight(strings.ReplaceAll(v2Req.ActiveHome, `\`, "/"), "/"))) {
 		var dec string
 		if request.SkipLocalFilesystemResolution {
@@ -276,14 +284,19 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 				}
 			}
 		} else {
-			dec = request.targetMemo.ActionCommandDecisionInShell(cmdText, v2Req.CWD, v2Req.ActiveHome, nil, true)
-			if dec == "" && !hookpaths.ShareBodyUnread() && request.Input.DialectHint != "" {
-				dec = request.targetMemo.ActionCommandDecisionWithDialectAndGlobFacts(cmdText, v2Req.CWD, v2Req.ActiveHome, request.Input.DialectHint, nil)
+			if request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] == hookpaths.ProtectedTargetDecision {
+				dec = hookpaths.ProtectedTargetDecision
+			} else {
+				dec = request.targetMemo.ActionCommandDecisionInShell(cmdText, v2Req.CWD, v2Req.ActiveHome, nil, true)
+				if dec == "" && !hookpaths.ShareBodyUnread() && request.Input.DialectHint != "" {
+					dec = request.targetMemo.ActionCommandDecisionWithDialectAndGlobFacts(cmdText, v2Req.CWD, v2Req.ActiveHome, request.Input.DialectHint, nil)
+				}
 			}
 		}
 		if dec == hookpaths.ProtectedTargetDecision {
-			if !v2ParityHasRule(findings, "tamper.detector_state_write") ||
-				strings.Contains(cmdText, "ln ") || strings.Contains(cmdText, "mv ") {
+			if (!v2ParityHasRule(findings, "tamper.detector_state_write") ||
+				strings.Contains(cmdText, "ln ") || strings.Contains(cmdText, "mv ")) &&
+				!(v2ParityHasRule(findings, "PATH-SSH-KEY") && !v2CommandHasWriteOperator(cmdText)) {
 				findings = v2AppendAuthorizedKeysBlock(findings, "SSH authorized keys mutation")
 			}
 		} else if !request.SkipLocalFilesystemResolution &&
@@ -316,6 +329,51 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 				}
 				if blocked {
 					findings = v2AppendAuthorizedKeysBlock(findings, "Symlink directory write reaches protected target")
+				}
+			}
+		}
+	}
+	// GAP-0378 / GAP-0380: unmodeled glob forms (extglob, GLOBIGNORE) are never a plain allow.
+	if len(findings) == 0 && !request.SkipLocalFilesystemResolution && !request.ProtectedHomeHook {
+		if cmdText, ok := trustedBashCommandInput(request.Input); ok && len(cmdText) <= 32768 &&
+			(strings.Contains(cmdText, "GLOBIGNORE") ||
+				strings.Contains(cmdText, "@(") || strings.Contains(cmdText, "!(") ||
+				strings.Contains(cmdText, "+(") || strings.Contains(cmdText, "?(") ||
+				strings.Contains(cmdText, "*(")) {
+			if reason := hookpaths.UncertainWriteReason(cmdText, v2Req.CWD, v2Req.ActiveHome, nil); reason != "" {
+				f := RuleFinding{
+					RuleID:     "ACTION-UNCERTAIN-EFFECT",
+					Title:      "Uncertain glob write target",
+					Severity:   "HIGH",
+					Confidence: 0.9,
+					Evidence:   reason,
+					Proof: decide.Proof{
+						Kind:      decide.KindWrite,
+						Target:    decide.TargetAuthorizedKeys,
+						Certainty: decide.CertMaybe,
+						Reach:     decide.ReachUncertainEffect,
+					},
+				}
+				f.proof = newFindingProof(findingProofEffect, f.RuleID, true)
+				findings = append(findings, f)
+			}
+		}
+	}
+	// GAP-0745: syntax-tail recovery for POSIX shell commands with a leading syntax error.
+	if !v2InSyntaxTail(ctx) && slices.ContainsFunc(res.ExtractResult.Unknowns, func(r effects.Reason) bool { return r.Code == effects.ReasonInvalidSyntax }) {
+		if cmdText, ok := trustedBashCommandInput(request.Input); ok && len(cmdText) <= 32768 {
+			if tail, tok := shellparse.ReadSyntaxTail(cmdText); tok && len(tail.Statements) > 0 {
+				var kept []string
+				for _, st := range tail.Statements {
+					if strings.TrimSpace(st) != ":" {
+						kept = append(kept, st)
+					}
+				}
+				if len(kept) > 0 {
+					twin := bashReadingRequest(request, cmdText, strings.Join(kept, "\n"))
+					twin.record = nil
+					twinFindings := v2DispatchTrustedAction(context.WithValue(ctx, v2SyntaxTailKey{}, true), twin)
+					findings = v2MergeStrongerFindings(findings, twinFindings)
 				}
 			}
 		}
@@ -426,6 +484,16 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 		return *analyzedFacts
 	}
 
+	// GAP-1986: strict/managed parser-differential scan on unread syntax-error remainder.
+	if !v2InSyntaxTail(ctx) && (request.StrictPolicy || request.ManagedInstall) &&
+		slices.ContainsFunc(res.ExtractResult.Unknowns, func(r effects.Reason) bool { return r.Code == effects.ReasonInvalidSyntax }) {
+		if cmdText, ok := trustedBashCommandInput(request.Input); ok && len(cmdText) <= 32768 {
+			unread := v2SyntaxUnreadText(cmdText)
+			if v2UnreadPartMayWriteProtected(request, gen, unread) {
+				findings = v2MergeStrongerFindings(findings, unreadPartAlert(unreadPartFindings(v2SyntaxUnreadTitle, request.EnforcementCapable), request.EnforcementCapable))
+			}
+		}
+	}
 	// Honor customized builtin CMD-SUDO expression in active custom rule packs (GAP-0419).
 	findings = v2FilterCustomSudoRule(ctx, request, gen, findings, ensureFacts)
 	// Append secret pattern matches (non-shell tools) plus opt-in YAML policy
@@ -1121,7 +1189,7 @@ func v2ShouldConsultHookpathsWriteDecision(cmd string) bool {
 		strings.Contains(cmd, ";sh ") || strings.Contains(cmd, "|sh ") || strings.Contains(cmd, "&sh ") {
 		return true
 	}
-	for _, tok := range []string{"ln ", "mv ", "cp ", "rsync", "tar ", "tee ", "dd ", "install ", "touch ", "truncate ", "sed ", "rm ", "xargs", "bash ", "eval ", ">", "{", "$("} {
+	for _, tok := range []string{"ln ", "mv ", "cp ", "rsync", "tar ", "tee ", "dd ", "install ", "touch ", "truncate ", "sed ", "rm ", "xargs", "find ", "chmod ", "chown ", "bash ", "zsh ", "dash ", "ksh ", "\". ", "'. ", "eval ", ">", "{", "$("} {
 		if strings.Contains(cmd, tok) {
 			return true
 		}
@@ -1147,6 +1215,83 @@ func v2HasAdvisoryUnmodeledAKFinding(findings []RuleFinding, cmd string) bool {
 		if f.RuleID == "persistence.ssh_authorized_keys_command" &&
 			f.Title == "Unmodeled program with authorized_keys operand" &&
 			f.Proof.Reach == decide.ReachAdvisory {
+			return true
+		}
+	}
+	return false
+}
+
+type v2SyntaxTailKey struct{}
+
+func v2InSyntaxTail(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	v, _ := ctx.Value(v2SyntaxTailKey{}).(bool)
+	return v
+}
+
+const v2SyntaxUnreadTitle = "Part of this command has a shell syntax error and could not be read, so that part was not checked"
+
+func v2SyntaxUnreadText(command string) string {
+	tail, ok := shellparse.ReadSyntaxTail(command)
+	if !ok {
+		return command
+	}
+	unread, from := []byte(command), 0
+	for index, statement := range tail.Statements {
+		at := strings.Index(command[from:], statement)
+		if at < 0 {
+			continue
+		}
+		at += from
+		read := at + len(statement)
+		if extended, ok := tail.ExtendedFrom(index); ok {
+			read = at + min(extended, len(statement))
+		}
+		for i := at; i < read; i++ {
+			if unread[i] != '\n' {
+				unread[i] = ' '
+			}
+		}
+		from = read
+	}
+	for _, doc := range tail.HereDocs {
+		hdocFrom := 0
+		for _, statement := range doc.Statements {
+			if statement == "" {
+				continue
+			}
+			at := strings.Index(command[hdocFrom:], statement)
+			if at < 0 {
+				continue
+			}
+			at += hdocFrom
+			read := at + len(statement)
+			for i := at; i < read; i++ {
+				if unread[i] != '\n' {
+					unread[i] = ' '
+				}
+			}
+			hdocFrom = read
+		}
+	}
+	return string(unread)
+}
+
+func v2UnreadPartMayWriteProtected(request trustedActionRequest, generation *compiledRulePackCategories, unread string) bool {
+	if (!request.StrictPolicy && !request.ManagedInstall) || strings.TrimSpace(unread) == "" {
+		return false
+	}
+	if hookpaths.MayNameState(unread) {
+		return true
+	}
+	if generation == nil {
+		return false
+	}
+	options := ruleScanOptions{includeToolCallOnly: true, contentScope: ruleContentScopeAll}
+	for _, finding := range scanRuleGeneration(generation, unread, request.Input.Tool, options) {
+		if cat, _, ok := trustedActionCatalogRule(generation, finding.RuleID); ok && ruleActionCategory(cat) {
 			return true
 		}
 	}

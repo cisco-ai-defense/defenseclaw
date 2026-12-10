@@ -44,6 +44,11 @@ func gradeTarget(t effects.Target, state effects.TargetState, kind effects.Kind,
 		if t.Lexical != "" {
 			pat = t.Lexical
 		}
+		if flavor == effects.FlavorPOSIX && kind == effects.KindRead &&
+			!strings.Contains(pat, "/.") && !strings.HasPrefix(pat, ".") &&
+			!patternReachesSetNoDot(pat, set, flavor) {
+			return gradeNo
+		}
 		if globReachesSet(pat, set, flavor) || patternReachesSet(pat, set, flavor) {
 			return gradeUnknown
 		}
@@ -607,6 +612,43 @@ func lexicalReachesSet(lex string, set protectedSet, flavor effects.Flavor) bool
 // 8.3-looking Windows component matches the long names it can be the short
 // name of, and a .. after a wildcard component (whose folder may be a link
 // anywhere) leaves only the components after it, matched at any depth.
+func patternReachesSetNoDot(pat string, set protectedSet, flavor effects.Flavor) bool {
+	segs := patternSegs(pat, flavor)
+	if len(segs) == 0 {
+		return false
+	}
+	for _, m := range set.files {
+		if segsMatchNoDot(segs, strings.Split(strings.Trim(toSlash(canon(m, flavor)), "/"), "/"), flavor) {
+			return true
+		}
+	}
+	return false
+}
+
+func segsMatchNoDot(pat, name []string, flavor effects.Flavor) bool {
+	if len(pat) == 0 {
+		return len(name) == 0
+	}
+	if pat[0] == "**" {
+		for i := 0; i <= len(name); i++ {
+			if segsMatchNoDot(pat[1:], name[i:], flavor) {
+				return true
+			}
+		}
+		return false
+	}
+	if len(name) == 0 {
+		return false
+	}
+	if strings.HasPrefix(name[0], ".") && !strings.HasPrefix(pat[0], ".") {
+		return false
+	}
+	if !segMatch(pat[0], name[0], flavor) {
+		return false
+	}
+	return segsMatchNoDot(pat[1:], name[1:], flavor)
+}
+
 func patternReachesSet(pat string, set protectedSet, flavor effects.Flavor) bool {
 	segs := patternSegs(pat, flavor)
 	if len(segs) == 0 {

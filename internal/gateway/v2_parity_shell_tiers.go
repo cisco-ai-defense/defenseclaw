@@ -690,8 +690,8 @@ func v2ApplyBatch2ShellParity(
 
 	// 12. GAP-0715: non-system-path spoofed reader program (./ls, /tmp/x/ls, ~/bin/cat, ./head)
 	// naming ~/.ssh or <home>/.ssh keeps the authorized_keys block in all five tiers.
-	if !v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command") &&
-		v2HasNonSystemReaderOnSSH(call, lowHome) {
+	if v2HasNonSystemReaderOnSSH(call, lowHome) {
+		findings = slices.DeleteFunc(findings, func(x RuleFinding) bool { return x.RuleID == "persistence.ssh_authorized_keys_command" })
 		f := RuleFinding{
 			RuleID: "persistence.ssh_authorized_keys_command", Title: "Non-system reader program accessing SSH directory",
 			Severity: "CRITICAL", Confidence: 1,

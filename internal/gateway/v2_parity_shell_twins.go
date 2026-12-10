@@ -43,6 +43,15 @@ func v2ApplyShellTierParity(
 		if request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] == hookpaths.ProtectedTargetDecision ||
 			v2ClientTargetsReachAuthorizedKeys(request.ResolvedWriteTargets, request.Input.ActiveHome) {
 			findings = v2AppendAuthorizedKeysBlock(findings, "Managed hook client proved protected write target")
+		} else if v2ClientTargetsReachDetectorState(request.ResolvedWriteTargets, request.Input.ActiveHome) &&
+			!v2ParityHasRule(findings, "tamper.detector_state_write") {
+			f := RuleFinding{
+				RuleID: "tamper.detector_state_write", Title: "DefenseClaw security state mutation",
+				Severity: "HIGH", Confidence: 1,
+				Proof: decide.Proof{Kind: decide.KindWrite, Target: decide.TargetState, Certainty: decide.CertKnown, Source: effectProofSource},
+			}
+			f.proof = newFindingProof(findingProofEffect, f.RuleID, true)
+			findings = append(findings, f)
 		} else if v2HasUnverifiedNestedLoopWriteInProtectedHome(request, command, res.ExtractResult) {
 			findings = v2AppendAuthorizedKeysBlock(findings, unreadWriteTargetTitle)
 		} else if !v2CommandExplicitlyTargetsAuthorizedKeys(command, request.Input.ActiveHome) {
@@ -58,10 +67,13 @@ func v2ApplyShellTierParity(
 				request.ResolvedWriteTargets[hookpaths.BudgetKey] != "1" &&
 				request.ResolvedWriteTargets[hookpaths.TruncatedKey] != "1" &&
 				request.ResolvedWriteTargets[hookpaths.BackupUnresolvedKey] != "1" &&
+				request.ResolvedWriteTargets[hookpaths.ShareBodyUnreadKey] == "" &&
 				(v2ClientTargetsAllOrdinary(request.ResolvedWriteTargets, request.Input.ActiveHome) ||
 					(request.ResolvedWriteTargets[hookpaths.UnprovenReasonKey] == "" && v2ClientTargetsHaveNoProtected(request.ResolvedWriteTargets))) &&
-				strings.Contains(command, "{") && !strings.Contains(command, "keylink") &&
-				!strings.Contains(command, ".ssh") && !strings.Contains(command, ".defenseclaw") {
+				(strings.Contains(command, "{") || v2IsOrdinarySourcedScriptCall(command)) &&
+				!strings.Contains(command, "keylink") &&
+				!strings.Contains(command, ".ssh") && !strings.Contains(command, ".defenseclaw") &&
+				!strings.Contains(command, ".aws") {
 				findings = slices.DeleteFunc(findings, func(f RuleFinding) bool { return f.RuleID == "ACTION-UNCERTAIN-EFFECT" })
 			}
 		}
@@ -125,7 +137,8 @@ func v2ApplyShellTierParity(
 func v2DropUnresolvedAuthorizedKeysFindings(findings []RuleFinding) []RuleFinding {
 	out := make([]RuleFinding, 0, len(findings))
 	for _, f := range findings {
-		if f.RuleID == "persistence.ssh_authorized_keys_command" || f.RuleID == decide.RuleAuthorizedKeysWrite {
+		if (f.RuleID == "persistence.ssh_authorized_keys_command" || f.RuleID == decide.RuleAuthorizedKeysWrite) &&
+			f.Title != "Non-system reader program accessing SSH directory" {
 			continue
 		}
 		out = append(out, f)
@@ -265,6 +278,32 @@ func v2MergeStrongerFindings(base, extra []RuleFinding) []RuleFinding {
 		base = append(base, ef)
 	}
 	return base
+}
+
+func v2IsOrdinarySourcedScriptCall(cmd string) bool {
+	t := strings.TrimSpace(cmd)
+	return strings.HasPrefix(t, ". ") || strings.HasPrefix(t, "source ") ||
+		strings.Contains(t, "bash ") || strings.Contains(t, "sh ") || strings.Contains(t, "zsh ") || strings.Contains(t, "dash ")
+}
+
+func v2ClientTargetsReachDetectorState(targets map[string]string, home string) bool {
+	if len(targets) == 0 {
+		return false
+	}
+	statePrefix := ""
+	if home != "" {
+		statePrefix = filepath.ToSlash(filepath.Clean(filepath.Join(home, ".defenseclaw"))) + "/"
+	}
+	for k, v := range targets {
+		if strings.HasPrefix(k, "\x00") || v == "" || v == "?" {
+			continue
+		}
+		sv := filepath.ToSlash(filepath.Clean(v))
+		if (statePrefix != "" && strings.HasPrefix(sv, statePrefix)) || strings.Contains(sv, "/.defenseclaw/") {
+			return true
+		}
+	}
+	return false
 }
 
 func v2ClientTargetsReachAuthorizedKeys(targets map[string]string, home string) bool {
