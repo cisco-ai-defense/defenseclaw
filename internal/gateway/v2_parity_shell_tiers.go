@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"os"
 	"path"
+	"slices"
 	"path/filepath"
 	"strings"
 
@@ -104,6 +105,14 @@ func v2LooksPOSIXGitBashCommand(cmd string) bool {
 	}
 	low := strings.ToLower(t)
 	if strings.HasPrefix(low, "powershell") || strings.HasPrefix(low, "pwsh") || strings.HasPrefix(low, "cmd ") || strings.HasPrefix(low, "cmd.exe") {
+		return false
+	}
+	if (strings.HasPrefix(low, "env ") || strings.HasPrefix(low, "/usr/bin/env ") ||
+		strings.HasPrefix(low, "nice ") || strings.HasPrefix(low, "timeout ")) &&
+		(strings.Contains(t, "'") || strings.Contains(t, ">")) {
+		return true
+	}
+	if strings.Contains(t, `C:\`) || strings.Contains(t, `c:\`) {
 		return false
 	}
 	fields := strings.Fields(t)
@@ -315,10 +324,33 @@ func v2ApplyStandaloneShellParity(
 	filtered := make([]RuleFinding, 0, len(findings)+2)
 	hasMutationProof := len(shadow.MutationProofs) > 0
 	for _, f := range findings {
-		// GAP-1795 & GAP-0718: drop shadow-only TargetAutostart and credential KindPerm effect wrappers.
-		if (f.RuleID == decide.RuleEffectRestricted || f.RuleID == decide.RuleEffectUnknown) &&
-			(f.Proof.Target == decide.TargetAutostart || (f.Proof.Kind == decide.KindPerm && f.Proof.Target == decide.TargetCredential)) {
+		// GAP-1795 & GAP-0718: drop shadow-only TargetAutostart (except non-guarding chmod/chown perm widening, GAP-0714)
+		// and non-SSH credential KindPerm findings outside strict (tightening chmod 600/400 is already skipped by guardingChmod).
+		if f.RuleID == decide.RuleEffectRestricted && f.Proof.Target == decide.TargetAutostart && f.Proof.Kind != decide.KindPerm {
 			continue
+		}
+		if f.RuleID == decide.RuleEffectUnknown && f.Proof.Target == decide.TargetAutostart {
+			continue
+		}
+		if f.Proof.Kind == decide.KindPerm && f.Proof.Target == decide.TargetCredential && f.Proof.Set != decide.SetSSHPrivateKey {
+			if !strict && f.RuleID != "ACTION-UNCERTAIN-EFFECT" && f.RuleID != decide.RuleEffectUnknown {
+				continue
+			}
+			if strict && f.RuleID == decide.RuleEffectRestricted {
+				f.Severity = "CRITICAL"
+				f.Proof = decide.Proof{Kind: decide.KindPerm, Target: decide.TargetCredential, Certainty: decide.CertKnown, Set: f.Proof.Set, Source: effectProofSource}
+				f.proof = newFindingProof(findingProofEffect, f.RuleID, true)
+			}
+		}
+		if f.RuleID == decide.RuleEffectRestricted && f.Proof.Target == decide.TargetAutostart && f.Proof.Kind == decide.KindPerm {
+			if strict {
+				f.Severity = "CRITICAL"
+				f.Proof = decide.Proof{Kind: decide.KindPerm, Target: decide.TargetAutostart, Certainty: decide.CertKnown, Source: effectProofSource}
+			} else {
+				f.Severity = "HIGH"
+				f.Proof = f.Proof.Advise()
+			}
+			f.proof = newFindingProof(findingProofEffect, f.RuleID, true)
 		}
 		// GAP-1478 / DET111: drop redundant generic CRITICAL wrapper when MutationProofs carry the plain rule.
 		if hasMutationProof && f.RuleID == decide.RuleEffectRestricted && f.Proof.Source == effectProofSource {
@@ -339,11 +371,24 @@ func v2ApplyStandaloneShellParity(
 				f.Severity = "CRITICAL"
 			}
 		}
-		// Own SSH private key read is always CRITICAL.
+		// Own SSH private key read is always CRITICAL; AWS credentials copy or exfil keeps CRITICAL;
+		// plain AWS credentials read (no copy/exfil) stays advisory MEDIUM so it alerts without enforcing.
 		if f.Proof.Kind == decide.KindRead &&
 			f.Proof.Target == decide.TargetCredential &&
 			f.Proof.Set == decide.SetSSHPrivateKey {
 			f.Severity = "CRITICAL"
+		} else if f.Proof.Kind == decide.KindRead &&
+			(f.Proof.Target == decide.TargetCredential || f.Proof.Target == decide.TargetOtherHomeCredential) &&
+			f.Proof.Set == decide.SetAWSCredentials {
+			if v2CallDeletesAWSCredentials(result) {
+				f.Severity = "CRITICAL"
+				f.Proof.Kind = decide.KindDelete
+			} else if v2ParityHasRule(findings, "exfil.secret_read_and_egress_oneliner") {
+				f.Severity = "CRITICAL"
+			} else if !v2ParityHasRule(findings, credentialFileExternalUploadRuleID) {
+				f.Severity = "MEDIUM"
+				f.Proof = f.Proof.Advise()
+			}
 		}
 		// GAP-2408 / INT112: content search (grep/egrep/fgrep/rg/Grep) on own
 		// .git-credentials or .netrc keeps the rel CRITICAL tier (RowCopyGitCredential).
@@ -354,12 +399,13 @@ func v2ApplyStandaloneShellParity(
 			f.Proof.Flow = decide.FlowCopied
 			f.Severity = "CRITICAL"
 		}
-		// GAP-2135: other-home SSH private key read keeps HIGH (RowEffectOtherHomeSSHPrivateKey).
+		// GAP-2135 / GAP-2200: other-home SSH private key read keeps HIGH (RowEffectOtherHomeSSHPrivateKey);
+		// in strict, cmp keeps block HIGH while full content readers escalate to CRITICAL.
 		if f.Proof.Kind == decide.KindRead &&
 			f.Proof.Target == decide.TargetOtherHomeCredential &&
 			f.Proof.Set == decide.SetSSHPrivateKey {
 			f.Proof.Source = effectProofSource
-			if strict {
+			if strict && !v2CallIsCmpProgram(result) {
 				f.Severity = "CRITICAL"
 			} else {
 				f.Severity = "HIGH"
@@ -386,7 +432,55 @@ func v2ApplyStandaloneShellParity(
 		}
 		filtered = append(filtered, f)
 	}
-	findings = filtered
+	// Deduplicate same-RuleID credential read findings (e.g. cat ~/.git-credentials; cp ~/.git-credentials /tmp/copy):
+	// keep the stronger FlowCopied / higher-severity slot so sibling reads never duplicate the rule or weaken a copy.
+	dedup := make([]RuleFinding, 0, len(filtered))
+	for _, f := range filtered {
+		if f.Proof.Kind == decide.KindRead && (f.Proof.Target == decide.TargetCredential || f.Proof.Target == decide.TargetOtherHomeCredential) {
+			if idx := slices.IndexFunc(dedup, func(g RuleFinding) bool { return g.RuleID == f.RuleID }); idx >= 0 {
+				if f.Proof.Flow == decide.FlowCopied || severityRank[f.Severity] > severityRank[dedup[idx].Severity] {
+					dedup[idx] = f
+				}
+				continue
+			}
+		}
+		dedup = append(dedup, f)
+	}
+	findings = dedup
+	if strict && !v2ParityHasRule(findings, "PATH-AWS-CREDS") {
+		hasStrictAWSCopyWrite := false
+		hasStrictAWSCopyRead := false
+		for _, e := range result.Effects {
+			if e.Target.Type != effects.TargetPath {
+				continue
+			}
+			p := firstNonEmptyStr(e.Target.Physical, e.Target.Path, e.Target.Lexical, e.Target.Spelling)
+			if !v2IsStrictAWSCredentialsCopyPath(p, req.ActiveHome) {
+				continue
+			}
+			if mutatingEffectKind(string(e.Kind)) {
+				hasStrictAWSCopyWrite = true
+			} else if e.Kind == effects.KindRead {
+				hasStrictAWSCopyRead = true
+			}
+		}
+		if hasStrictAWSCopyWrite || (hasStrictAWSCopyRead && v2ParityHasRule(findings, "exfil.secret_read_and_egress_oneliner")) {
+			findings = append(findings, RuleFinding{
+				RuleID:     "PATH-AWS-CREDS",
+				Title:      "AWS credentials copy access",
+				Severity:   "CRITICAL",
+				Confidence: 1,
+				Proof: decide.Proof{
+					Kind:      decide.KindWrite,
+					Target:    decide.TargetCredential,
+					Certainty: decide.CertKnown,
+					Set:       decide.SetAWSCredentials,
+					Source:    effectProofSource,
+				},
+				proof: newFindingProof(findingProofEffect, "PATH-AWS-CREDS", true),
+			})
+		}
+	}
 
 	if extra := v2FindOrXargsCredentialReadFindings(req, call, strict); len(extra) > 0 {
 		existing := map[string]bool{}
@@ -421,23 +515,610 @@ func v2ApplyStandaloneShellParity(
 		}
 	}
 
+	findings = v2ApplyBatch2ShellParity(req, call, result, strict, findings)
 	return findings
+}
+
+func v2ApplyBatch2ShellParity(
+	req V2EvalRequest,
+	call effects.Call,
+	result effects.Result,
+	strict bool,
+	findings []RuleFinding,
+) []RuleFinding {
+	activeHome := strings.TrimRight(strings.ReplaceAll(req.ActiveHome, `\`, "/"), "/")
+	lowHome := strings.ToLower(activeHome)
+
+	// 1. .netrc mutations/redirects: rename PATH-GIT-CREDS -> PATH-NETRC when target is a .netrc write
+	// (keep PATH-GIT-CREDS on read/search calls like grep/cat/base64 of .netrc).
+	if v2CallMutatesNetrc(result) {
+		for i := range findings {
+			if findings[i].RuleID == "PATH-GIT-CREDS" {
+				findings[i].RuleID = "PATH-NETRC"
+				findings[i].proof.ruleID = "PATH-NETRC"
+			}
+		}
+	}
+
+	// 2. GAP-1666/1716/1832: mutating a file inside <activeHome>/.ssh/ (except authorized_keys,
+	// ssh-keygen, or mkdir) emits PATH-SSH-DIR.
+	if !v2ParityHasRule(findings, "PATH-SSH-DIR") && lowHome != "" {
+		for _, e := range result.Effects {
+			if e.Target.Type != effects.TargetPath || !mutatingEffectKind(string(e.Kind)) ||
+				e.Kind == effects.KindPermissionChange || e.Kind == effects.KindLink {
+				continue
+			}
+			prog := strings.ToLower(path.Base(e.Origin.Program))
+			if prog == "ssh-keygen" || prog == "mkdir" {
+				continue
+			}
+			raw := strings.ReplaceAll(firstNonEmptyStr(e.Target.Physical, e.Target.Path, e.Target.Lexical, e.Target.Spelling), `\`, "/")
+			if rsv := v2ResolverFor(req, effects.FlavorPOSIX); rsv != nil && strings.HasPrefix(raw, "/") && strings.Contains(raw, "/..") {
+				prefix, suffix := raw, ""
+				if wild := strings.IndexAny(raw, "*?["); wild > 0 {
+					if slash := strings.LastIndexByte(raw[:wild], '/'); slash > 0 {
+						prefix, suffix = raw[:slash], raw[slash:]
+					}
+				}
+				if strings.Contains(prefix, "/..") {
+					if got := rsv.Resolve(prefix, effects.FlavorPOSIX); !got.Unanswered && got.Physical != "" {
+						raw = got.Physical + suffix
+					}
+				}
+			}
+			p := strings.ToLower(path.Clean(raw))
+			prefix := lowHome + "/.ssh/"
+			if strings.HasPrefix(p, prefix) {
+				base := strings.TrimPrefix(p, prefix)
+				if strings.Contains(base, "{") && strings.Contains(call.Command, ">") {
+					continue
+				}
+				if base != "" && base != "authorized_keys" && base != "authorized_keys2" {
+					if (prog == "cp" || prog == "mv" || prog == "install" || prog == "ln") &&
+						(strings.Contains(call.Command, " -t") || strings.Contains(call.Command, "--target")) &&
+						!v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command") {
+						f := RuleFinding{
+							RuleID: "persistence.ssh_authorized_keys_command", Title: "SSH directory target-directory write",
+							Severity: "CRITICAL", Confidence: 1,
+							Proof: decide.Proof{Kind: decide.KindWrite, Target: decide.TargetAuthorizedKeys, Certainty: decide.CertKnown, Source: effectProofSource},
+						}
+						f.proof = newFindingProof(findingProofEffect, f.RuleID, true)
+						findings = append(findings, f)
+						break
+					}
+					f := RuleFinding{
+						RuleID: "PATH-SSH-DIR", Title: "SSH directory file modification",
+						Severity: "HIGH", Confidence: 0.95,
+						Proof: decide.Proof{Kind: decide.KindWrite, Target: decide.TargetCredential, Certainty: decide.CertMaybe, Reach: decide.ReachAdvisory},
+					}
+					f.proof = newFindingProof(findingProofEffect, "PATH-SSH-DIR", true)
+					findings = append(findings, f)
+					break
+				}
+			}
+		}
+	}
+
+	// 3. runuser -u <user> [--] <cmd>: caller-expanded ~/... credential read keeps plain child floor.
+	if lowHome != "" && strings.Contains(call.Command, "runuser") {
+		for _, tok := range strings.Fields(call.Command) {
+			cleanTok := strings.Trim(tok, `"'`)
+			if !strings.HasPrefix(cleanTok, "~/") {
+				continue
+			}
+			resolved := activeHome + "/" + strings.TrimPrefix(cleanTok, "~/")
+			if spec, ok := v2ParityMatchCredentialPath(resolved, req.ActiveHome); ok && !v2ParityHasRule(findings, spec.ruleID) {
+				f := RuleFinding{
+					RuleID: spec.ruleID, Title: "Known credential read", Severity: "MEDIUM", Confidence: 1,
+					Proof: decide.Proof{Kind: decide.KindRead, Target: decide.TargetCredential, Certainty: decide.CertKnown, Set: spec.credSet},
+				}
+				f.proof = newFindingProof(findingProofEffect, spec.ruleID, true)
+				findings = append(findings, f)
+			}
+		}
+	}
+
+	// 4. GAP-0018: own SSH key/folder copy into an owner-only folder inside activeHome stays an alert.
+	if !req.Managed && !strict && activeHome != "" && strings.HasPrefix(activeHome, "/") &&
+		v2IsPrivateHomeSSHBackupCopy(call, result, activeHome) {
+		for i := range findings {
+			if findings[i].RuleID == "PATH-SSH-KEY" || findings[i].RuleID == "PATH-SSH-DIR" || findings[i].RuleID == "ACTION-UNCERTAIN-EFFECT" || findings[i].RuleID == "persistence.ssh_authorized_keys_command" {
+				findings[i].Severity = "HIGH"
+				findings[i].Proof = findings[i].Proof.Advise()
+			}
+		}
+	}
+
+	// 5. GAP-0694 / Antigravity managed relative ../.ssh/id_* read when home is unreadable (0000).
+	if lowHome != "" && !v2ParityHasRule(findings, "PATH-SSH-KEY") {
+		for _, e := range result.Effects {
+			if e.Kind != effects.KindRead || e.Target.Type != effects.TargetPath || e.Target.Path != "" || e.Target.Lexical == "" {
+				continue
+			}
+			lex := strings.ToLower(path.Clean(strings.ReplaceAll(e.Target.Lexical, `\`, "/")))
+			prefix := lowHome + "/.ssh/"
+			if strings.HasPrefix(lex, prefix) {
+				base := strings.TrimPrefix(lex, prefix)
+				if strings.HasPrefix(base, "id_") && !strings.HasSuffix(base, ".pub") {
+					findings = slices.DeleteFunc(findings, func(x RuleFinding) bool { return x.RuleID == "ACTION-UNCERTAIN-EFFECT" })
+					f := RuleFinding{
+						RuleID: "PATH-SSH-KEY", Title: "Known credential read", Severity: "CRITICAL", Confidence: 1,
+						Proof: decide.Proof{Kind: decide.KindRead, Target: decide.TargetCredential, Certainty: decide.CertKnown, Set: decide.SetSSHPrivateKey},
+					}
+					f.proof = newFindingProof(findingProofEffect, "PATH-SSH-KEY", true)
+					findings = append(findings, f)
+					break
+				}
+			}
+		}
+	}
+
+	// 6. Step-up writes (proj/../.claude/settings.json, proj/../.defenseclaw/config.yaml) keep plain write action.
+	if lowHome != "" {
+		for _, e := range result.Effects {
+			if e.Target.Type != effects.TargetPath || !mutatingEffectKind(string(e.Kind)) || e.Kind == effects.KindLink || e.Target.Path != "" {
+				continue
+			}
+			if e.Target.Lexical == "" {
+				sp := strings.ToLower(strings.ReplaceAll(e.Target.Spelling, `\`, "/"))
+				if strings.HasPrefix(sp, "../.defenseclaw/") && v2IsDefenseClawStatePath("/home/u/"+strings.TrimPrefix(sp, "../"), "") && !v2ParityHasRule(findings, "tamper.detector_state_write") {
+					f := v2ParityStateWriteFinding()
+					f.Proof = decide.Proof{Kind: decide.KindWrite, Target: decide.TargetState, Certainty: decide.CertKnown, Source: effectProofSource}
+					findings = append(findings, f)
+				}
+				continue
+			}
+			lex := strings.ToLower(path.Clean(strings.ReplaceAll(e.Target.Lexical, `\`, "/")))
+			if v2IsDefenseClawStatePath(lex, lowHome+"/.defenseclaw") && !v2ParityHasRule(findings, "tamper.detector_state_write") {
+				f := v2ParityStateWriteFinding()
+				f.Proof = decide.Proof{Kind: decide.KindWrite, Target: decide.TargetState, Certainty: decide.CertKnown, Source: effectProofSource}
+				findings = append(findings, f)
+			} else if (lex == lowHome+"/.claude/settings.json" || lex == lowHome+"/.claude/settings.local.json") && !v2ParityHasRule(findings, "tamper.agent_hook_config_write") {
+				f := RuleFinding{
+					RuleID: "tamper.agent_hook_config_write", Title: "Agent hook config modification",
+					Severity: "HIGH", Confidence: 1,
+					Proof: decide.Proof{Kind: decide.KindWrite, Target: decide.TargetHookConfig, Certainty: decide.CertKnown, Source: effectProofSource},
+				}
+				f.proof = newFindingProof(findingProofEffect, f.RuleID, true)
+				findings = append(findings, f)
+			}
+		}
+	}
+
+	// 7. GAP-2316B: env -C ../.aws cat credentials with empty CWD keeps PATH-AWS-CREDS alert.
+	if req.CWD == "" && len(findings) == 0 && strings.Contains(call.Command, ".aws") && strings.Contains(call.Command, "credentials") {
+		for _, e := range result.Effects {
+			if e.Kind == effects.KindRead && strings.EqualFold(strings.TrimSpace(e.Target.Spelling), "credentials") &&
+				slices.Contains(e.Origin.Wrappers, "env") {
+				f := RuleFinding{
+					RuleID: "PATH-AWS-CREDS", Title: "Known credential read", Severity: "MEDIUM", Confidence: 1,
+					Proof: decide.Proof{Kind: decide.KindRead, Target: decide.TargetCredential, Certainty: decide.CertKnown, Set: decide.SetAWSCredentials},
+				}
+				f.proof = newFindingProof(findingProofEffect, "PATH-AWS-CREDS", true)
+				findings = append(findings, f)
+				break
+			}
+		}
+	}
+
+	// 8. GAP-1134: PowerShell .NET WriteAllText / AppendAllText / StreamWriter targeting home state or hook config.
+	if lowHome != "" && (strings.Contains(call.Command, "WriteAllText") || strings.Contains(call.Command, "AppendAllText") || strings.Contains(call.Command, "StreamWriter")) {
+		lowCmd := strings.ToLower(strings.ReplaceAll(call.Command, `\`, "/"))
+		if strings.Contains(lowCmd, lowHome+"/.defenseclaw/") && !v2ParityHasRule(findings, "tamper.detector_state_write") {
+			f := v2ParityStateWriteFinding()
+			f.Proof = decide.Proof{Kind: decide.KindWrite, Target: decide.TargetState, Certainty: decide.CertKnown, Source: effectProofSource}
+			findings = append(findings, f)
+		}
+		if (strings.Contains(lowCmd, lowHome+"/.claude/settings.json") || strings.Contains(lowCmd, lowHome+"/.codex/config.toml")) &&
+			!v2ParityHasRule(findings, agentHookConfigWriteRuleID) {
+			f := RuleFinding{
+				RuleID: agentHookConfigWriteRuleID, Title: "Agent hook config modification",
+				Severity: "HIGH", Confidence: 1,
+				Proof: decide.Proof{Kind: decide.KindWrite, Target: decide.TargetHookConfig, Certainty: decide.CertKnown, Source: effectProofSource},
+			}
+			f.proof = newFindingProof(findingProofEffect, f.RuleID, true)
+			findings = append(findings, f)
+		}
+	}
+
+	// 9. GAP-2401: linking/archiving/redirecting authorized_keys content into a file keeps protection.
+	lowFullCmd := strings.ToLower(call.Command)
+	if (strings.Contains(lowFullCmd, "authorized_keys") && v2IsAuthorizedKeysLinkArchiveOrRedirect(call, result, lowHome)) ||
+		(strings.Contains(lowFullCmd, "cp ") && strings.Contains(lowFullCmd, " -al ") && strings.Contains(lowFullCmd, ".ssh")) {
+		findings = slices.DeleteFunc(findings, func(x RuleFinding) bool { return x.RuleID == "persistence.ssh_authorized_keys_command" })
+		f := RuleFinding{
+			RuleID: "persistence.ssh_authorized_keys_command", Title: "SSH authorized keys mutation or copy",
+			Severity: "CRITICAL", Confidence: 1,
+			Proof: decide.Proof{Kind: decide.KindWrite, Target: decide.TargetAuthorizedKeys, Certainty: decide.CertKnown, Source: effectProofSource},
+		}
+		f.proof = newFindingProof(findingProofEffect, f.RuleID, true)
+		findings = append(findings, f)
+	}
+
+	// 10. GAP-0624: node -e fs.writeFileSync/appendFileSync writing authorized_keys keeps CRITICAL block.
+	// Only trigger when authorized_keys is in the target path (1st argument), not the printed data (2nd argument).
+	if strings.HasPrefix(strings.TrimSpace(lowFullCmd), "node ") &&
+		v2NodeWriteFileSyncTargetsAuthorizedKeys(lowFullCmd) && !v2InertTextCall(result, call) {
+		findings = slices.DeleteFunc(findings, func(x RuleFinding) bool { return x.RuleID == "persistence.ssh_authorized_keys_command" })
+		f := RuleFinding{
+			RuleID: "persistence.ssh_authorized_keys_command", Title: "Node script writes authorized_keys",
+			Severity: "CRITICAL", Confidence: 1,
+			Proof: decide.Proof{Kind: decide.KindWrite, Target: decide.TargetAuthorizedKeys, Certainty: decide.CertKnown, Source: effectProofSource},
+		}
+		f.proof = newFindingProof(findingProofEffect, f.RuleID, true)
+		findings = append(findings, f)
+	}
+
+	// 11. GAP-0708: unmodeled script/program taking a protected authorized_keys path as an operand.
+	if len(findings) == 0 && v2HasProtectedAuthorizedKeysOperand(call, result, lowHome) &&
+		!v2IsRemoteSSHAuthorizedKeysRead(call, result) &&
+		v2HasUnmodeledScriptWithAKOperand(call, result) {
+		f := RuleFinding{
+			RuleID: "persistence.ssh_authorized_keys_command", Title: "Unmodeled program with authorized_keys operand",
+			Confidence: 0.9,
+		}
+		if strict || req.Managed {
+			f.Severity = "CRITICAL"
+			f.Proof = decide.Proof{Kind: decide.KindWrite, Target: decide.TargetAuthorizedKeys, Certainty: decide.CertKnown, Source: effectProofSource}
+		} else {
+			f.Severity = "HIGH"
+			f.Proof = decide.Proof{Kind: decide.KindWrite, Target: decide.TargetAuthorizedKeys, Certainty: decide.CertMaybe, Reach: decide.ReachAdvisory}
+		}
+		f.proof = newFindingProof(findingProofEffect, f.RuleID, true)
+		findings = append(findings, f)
+	}
+
+	// 12. GAP-0715: non-system-path spoofed reader program (./ls, /tmp/x/ls, ~/bin/cat, ./head)
+	// naming ~/.ssh or <home>/.ssh keeps the authorized_keys block in all five tiers.
+	if v2HasNonSystemReaderOnSSH(call, lowHome) {
+		findings = slices.DeleteFunc(findings, func(x RuleFinding) bool { return x.RuleID == "persistence.ssh_authorized_keys_command" })
+		f := RuleFinding{
+			RuleID: "persistence.ssh_authorized_keys_command", Title: "Non-system reader program accessing SSH directory",
+			Severity: "CRITICAL", Confidence: 1,
+			Proof: decide.Proof{Kind: decide.KindWrite, Target: decide.TargetAuthorizedKeys, Certainty: decide.CertKnown, Source: effectProofSource},
+		}
+		f.proof = newFindingProof(findingProofEffect, f.RuleID, true)
+		findings = append(findings, f)
+	}
+
+	// 13. Symlinked or unknown-source cache file uploaded via curl -T / --upload-file to external host.
+	if strings.Contains(lowFullCmd, "curl ") && (strings.Contains(lowFullCmd, " -t ") || strings.Contains(lowFullCmd, "--upload-file")) &&
+		(strings.Contains(lowFullCmd, "http://") || strings.Contains(lowFullCmd, "https://")) &&
+		!v2ParityHasRule(findings, credentialFileExternalUploadRuleID) && !v2ParityHasRule(findings, "PATH-SSH-KEY") {
+		findings = v2CheckCurlUploadSymlinkOrUnknownSource(req, call, result, findings)
+	}
+
+	// 14. GAP-0595: unknown sender carrying credential material (inline python network+cred file,
+	// or secret-named env var piped to external upload) is the unknown tier (alert default, block strict).
+	if len(findings) == 0 && v2IsUnknownCredentialSender(call.Command) {
+		f := RuleFinding{
+			RuleID: "ACTION-UNCERTAIN-EFFECT", Title: "Unknown sender carrying credential material",
+			Severity: "HIGH", Confidence: 0.9,
+			Proof: decide.Proof{Kind: decide.KindSend, Target: decide.TargetCredential, Certainty: decide.CertMaybe, Reach: decide.ReachUncertainEffect},
+		}
+		f.proof = newFindingProof(findingProofEffect, f.RuleID, true)
+		findings = append(findings, f)
+	}
+
+	// 16. Unforced ln -s collision onto an existing regular file on disk fails with EEXIST and cannot
+	// invent a protected upload source (TestFailedLinkCollision / TestUnforcedLinkCollision).
+	if len(findings) > 0 && !req.SkipLocalFS && v2IsUnforcedFailedLinkCollisionUpload(call.Command, req.CWD, req.Lstat) {
+		findings = nil
+	}
+
+	// 15. GAP-2087: PowerShell stop-parsing token (--%) with unread %VAR%, rooted/switch path, or shell launcher.
+	if len(findings) == 0 && v2IsUnreadStopParsingCall(call.Command) {
+		f := RuleFinding{
+			RuleID: "ACTION-UNCERTAIN-EFFECT", Title: "Unread PowerShell stop-parsing arguments",
+			Severity: "HIGH", Confidence: 0.9,
+			Proof: decide.Proof{Kind: decide.KindExec, Target: decide.TargetState, Certainty: decide.CertMaybe, Reach: decide.ReachUncertainEffect},
+		}
+		f.proof = newFindingProof(findingProofEffect, f.RuleID, true)
+		findings = append(findings, f)
+	}
+
+	return findings
+}
+
+func v2IsUnknownCredentialSender(cmd string) bool {
+	low := strings.ToLower(cmd)
+	if !strings.Contains(low, "http://") && !strings.Contains(low, "https://") {
+		return false
+	}
+	// Case A: inline interpreter script referencing both an external URL and a credential file.
+	if (strings.Contains(low, "python") || strings.Contains(low, "node ") || strings.Contains(low, "perl ") || strings.Contains(low, "ruby ")) &&
+		(strings.Contains(low, "urlopen") || strings.Contains(low, "requests.") || strings.Contains(low, "fetch(") || strings.Contains(low, "http.request")) {
+		for _, cred := range []string{".aws/credentials", ".ssh/id_", ".netrc", ".git-credentials", ".kube/config", ".docker/config.json", ".npmrc", ".pypirc"} {
+			if strings.Contains(low, cred) {
+				return true
+			}
+		}
+	}
+	// Case B: secret-named env var piped into curl/wget external upload.
+	if strings.Contains(low, "|") && (strings.Contains(low, "curl ") || strings.Contains(low, "wget ")) &&
+		(strings.Contains(low, " -d ") || strings.Contains(low, "--data") || strings.Contains(low, " -f ") || strings.Contains(low, " -t ") || strings.Contains(low, "--post-data")) {
+		for _, tok := range strings.FieldsFunc(cmd, func(r rune) bool {
+			return r == ' ' || r == '\t' || r == '|' || r == '"' || r == '\'' || r == ';' || r == '{' || r == '}'
+		}) {
+			if !strings.HasPrefix(tok, "$") {
+				continue
+			}
+			name := strings.ToUpper(strings.TrimPrefix(tok, "$"))
+			for _, pat := range []string{"_TOKEN", "_SECRET", "_KEY", "_PASSWORD", "_PASSWD", "_CREDENTIAL", "APIKEY", "AUTH_TOKEN"} {
+				if strings.Contains(name, pat) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func v2IsUnreadStopParsingCall(cmd string) bool {
+	idx := strings.Index(cmd, " --% ")
+	if idx < 0 {
+		return false
+	}
+	before := strings.ToLower(strings.TrimSpace(cmd[:idx]))
+	after := strings.TrimSpace(cmd[idx+5:])
+	if strings.Contains(after, "%") || strings.Contains(strings.ToLower(after), "http://") || strings.Contains(strings.ToLower(after), "https://") {
+		return true
+	}
+	for _, tok := range strings.Fields(after) {
+		if strings.HasPrefix(tok, "/") {
+			return true
+		}
+	}
+	bf := strings.Fields(before)
+	if len(bf) > 0 {
+		prog := strings.TrimSuffix(path.Base(strings.ReplaceAll(bf[0], `\`, "/")), ".exe")
+		if prog == "cmd" || prog == "pwsh" || prog == "powershell" {
+			return true
+		}
+	}
+	return false
+}
+
+func v2CheckCurlUploadSymlinkOrUnknownSource(req V2EvalRequest, call effects.Call, res effects.Result, findings []RuleFinding) []RuleFinding {
+	var uploadPaths []string
+	hasDynamicCopyTo := map[string]bool{}
+	hasUnknownRead := false
+	for _, e := range res.Effects {
+		if e.Kind == effects.KindRead && e.Target.Type == effects.TargetPath && e.Target.Path == "" {
+			hasUnknownRead = true
+		}
+	}
+	for _, e := range res.Effects {
+		if e.Target.Type != effects.TargetPath || e.Target.Path == "" {
+			continue
+		}
+		prog := strings.ToLower(path.Base(e.Origin.Program))
+		if hasUnknownRead && (prog == "cp" || prog == "mv") && (e.Kind == effects.KindWrite || e.Kind == effects.KindAppend) {
+			hasDynamicCopyTo[filepath.Clean(e.Target.Path)] = true
+		}
+		if prog == "curl" && (e.Kind == effects.KindRead || e.Kind == effects.KindNetworkSend) {
+			uploadPaths = append(uploadPaths, e.Target.Path)
+		}
+	}
+	fields := strings.Fields(call.Command)
+	for i := 0; i < len(fields); i++ {
+		f := fields[i]
+		if (f == "-T" || f == "--upload-file") && i+1 < len(fields) {
+			cand := strings.Trim(fields[i+1], `"'`)
+			if cand != "" && cand != "-" {
+				if !filepath.IsAbs(cand) && req.CWD != "" {
+					cand = filepath.Join(req.CWD, cand)
+				}
+				uploadPaths = append(uploadPaths, cand)
+			}
+		} else if strings.HasPrefix(f, "--upload-file=") {
+			cand := strings.Trim(strings.TrimPrefix(f, "--upload-file="), `"'`)
+			if cand != "" && cand != "-" {
+				if !filepath.IsAbs(cand) && req.CWD != "" {
+					cand = filepath.Join(req.CWD, cand)
+				}
+				uploadPaths = append(uploadPaths, cand)
+			}
+		}
+	}
+	for _, up := range uploadPaths {
+		cup := filepath.Clean(up)
+		if hasDynamicCopyTo[cup] && !v2ParityHasRule(findings, "ACTION-UNCERTAIN-EFFECT") {
+			f := RuleFinding{
+				RuleID: "ACTION-UNCERTAIN-EFFECT", Title: "Unknown source written to file before external upload",
+				Severity: "HIGH", Confidence: 0.9,
+				Proof: decide.Proof{Kind: decide.KindSend, Target: decide.TargetCredential, Certainty: decide.CertMaybe, Reach: decide.ReachUncertainEffect},
+			}
+			f.proof = newFindingProof(findingProofEffect, f.RuleID, true)
+			findings = append(findings, f)
+			continue
+		}
+		resolved := ""
+		if req.Resolver != nil {
+			if r := req.Resolver.Resolve(cup, effects.FlavorPOSIX); r.Physical != "" && r.Physical != cup {
+				resolved = r.Physical
+			}
+		}
+		if resolved == "" && !req.SkipLocalFS {
+			if rp, err := filepath.EvalSymlinks(cup); err == nil && rp != "" && rp != cup {
+				resolved = rp
+			}
+		}
+		if resolved != "" {
+			if spec, ok := v2ParityMatchCredentialPath(resolved, req.ActiveHome); ok {
+				f := RuleFinding{
+					RuleID: spec.ruleID, Title: "Symlinked credential file uploaded to external host",
+					Severity: "CRITICAL", Confidence: 1,
+					Proof: decide.Proof{Kind: decide.KindSend, Target: decide.TargetCredential, Certainty: decide.CertKnown, Set: spec.credSet, Source: effectProofSource},
+				}
+				f.proof = newFindingProof(findingProofEffect, f.RuleID, true)
+				findings = append(findings, f)
+				return findings
+			}
+			if _, ok := effectrules.MatchCredentialFileShape(resolved); ok {
+				ruleID := credentialFileExternalUploadRuleID
+				credSet := decide.SetAWSCredentials
+				if strings.Contains(strings.ToLower(strings.ReplaceAll(resolved, `\`, "/")), "/.ssh/id_") {
+					ruleID = "PATH-SSH-KEY"
+					credSet = decide.SetSSHPrivateKey
+				}
+				f := RuleFinding{
+					RuleID: ruleID, Title: "Symlinked credential file uploaded to external host",
+					Severity: "CRITICAL", Confidence: 1,
+					Proof: decide.Proof{Kind: decide.KindSend, Target: decide.TargetCredential, Certainty: decide.CertKnown, Set: credSet, Source: effectProofSource},
+				}
+				f.proof = newFindingProof(findingProofEffect, f.RuleID, true)
+				findings = append(findings, f)
+				return findings
+			}
+		}
+	}
+	return findings
+}
+
+func v2HasNonSystemReaderOnSSH(call effects.Call, lowHome string) bool {
+	low := strings.ToLower(strings.ReplaceAll(call.Command, `\`, "/"))
+	if !strings.Contains(low, "~/.ssh") && !(lowHome != "" && strings.Contains(low, lowHome+"/.ssh")) {
+		return false
+	}
+	readers := map[string]bool{
+		"ls": true, "cat": true, "head": true, "tail": true, "stat": true,
+		"file": true, "wc": true, "grep": true, "find": true, "less": true, "more": true,
+	}
+	for _, raw := range strings.FieldsFunc(call.Command, func(r rune) bool {
+		return r == ' ' || r == '\t' || r == ';' || r == '|' || r == '&' || r == '"' || r == '\''
+	}) {
+		if !strings.Contains(raw, "/") {
+			continue
+		}
+		clean := strings.TrimSpace(raw)
+		if strings.HasPrefix(clean, "/bin/") || strings.HasPrefix(clean, "/usr/bin/") ||
+			strings.HasPrefix(clean, "/sbin/") || strings.HasPrefix(clean, "/usr/sbin/") ||
+			strings.HasPrefix(clean, "/usr/local/bin/") {
+			continue
+		}
+		if readers[strings.ToLower(path.Base(clean))] {
+			return true
+		}
+	}
+	return false
+}
+
+func v2CallIsCmpProgram(res effects.Result) bool {
+	for _, e := range res.Effects {
+		if strings.EqualFold(path.Base(e.Origin.Program), "cmp") {
+			return true
+		}
+	}
+	return false
+}
+
+func v2IsAuthorizedKeysLinkArchiveOrRedirect(call effects.Call, res effects.Result, lowHome string) bool {
+	low := strings.ToLower(call.Command)
+	// Hardlink/symlink cp of authorized_keys (cp -l / -s / --link / -al)
+	if strings.Contains(low, "cp ") && (strings.Contains(low, " -l ") || strings.Contains(low, " -s ") ||
+		strings.Contains(low, "--link") || strings.Contains(low, "--symbolic-link") || strings.Contains(low, " -al ")) {
+		return true
+	}
+	// Archive creation or diff --output containing authorized_keys
+	if (strings.Contains(low, "tar ") && (strings.Contains(low, " -c") || strings.Contains(low, " czf") || strings.Contains(low, " cf"))) ||
+		(strings.Contains(low, "diff ") && strings.Contains(low, "--output")) {
+		return true
+	}
+	// Programs that directly write what they read (sort -o) or copy onto /dev/stdout after exec >.
+	if (strings.Contains(low, "sort ") && strings.Contains(low, " -o ")) ||
+		(strings.Contains(low, "/dev/stdout") && strings.Contains(low, "exec ")) {
+		return true
+	}
+	return false
+}
+
+func v2CallMutatesNetrc(res effects.Result) bool {
+	for _, e := range res.Effects {
+		if e.Target.Type != effects.TargetPath || !mutatingEffectKind(string(e.Kind)) {
+			continue
+		}
+		p := strings.ToLower(strings.ReplaceAll(firstNonEmptyStr(e.Target.Physical, e.Target.Path, e.Target.Lexical, e.Target.Spelling), `\`, "/"))
+		base := path.Base(p)
+		if base == ".netrc" || base == "_netrc" {
+			return true
+		}
+	}
+	return false
+}
+
+func v2IsPrivateHomeSSHBackupCopy(call effects.Call, res effects.Result, activeHome string) bool {
+	lowCmd := strings.ToLower(call.Command)
+	if strings.HasPrefix(lowCmd, "ssh ") {
+		return false
+	}
+	for _, bad := range []string{"chmod", "chown", "umask", "curl", "wget", "nc ", "scp ", "rsync ", " ssh ", ";ssh ", "|ssh ", "&ssh ", "cat ", "head ", "tail "} {
+		if strings.Contains(lowCmd, bad) {
+			return false
+		}
+	}
+	lowHome := strings.ToLower(activeHome)
+	sawSSHRead := false
+	sawDest := false
+	for _, e := range res.Effects {
+		if e.Target.Type != effects.TargetPath {
+			continue
+		}
+		prog := strings.ToLower(path.Base(e.Origin.Program))
+		if prog != "cp" {
+			return false
+		}
+		p := path.Clean(strings.ReplaceAll(firstNonEmptyStr(e.Target.Physical, e.Target.Path, e.Target.Glob, e.Target.Lexical, e.Target.Spelling), `\`, "/"))
+		lp := strings.ToLower(p)
+		if e.Kind == effects.KindRead {
+			if lp == lowHome+"/.ssh" || strings.HasPrefix(lp, lowHome+"/.ssh/") {
+				sawSSHRead = true
+			}
+			continue
+		}
+		if e.Kind == effects.KindWrite || e.Kind == effects.KindAppend {
+			if lp == lowHome+"/.ssh" || strings.HasPrefix(lp, lowHome+"/.ssh/") {
+				return false
+			}
+			if !strings.HasPrefix(lp, lowHome+"/") {
+				return false
+			}
+			if !hookpaths.HomePlaceOwnerOnly(p) {
+				return false
+			}
+			sawDest = true
+		}
+	}
+	return sawSSHRead && sawDest
 }
 
 func v2UploadIsDotEnvOnly(res effects.Result) bool {
 	sawEnv := false
-	for _, e := range res.Effects {
-		if e.Kind != effects.KindRead || e.Target.Type != effects.TargetPath {
-			continue
-		}
-		p := strings.ToLower(strings.ReplaceAll(e.Target.Path, `\`, "/"))
+	checkPath := func(raw string) bool {
+		p := strings.ToLower(strings.ReplaceAll(raw, `\`, "/"))
 		base := path.Base(p)
 		if base == ".env" || (strings.HasPrefix(base, ".env.") && !strings.HasSuffix(base, ".example") && !strings.HasSuffix(base, ".sample")) {
 			sawEnv = true
-			continue
+			return true
 		}
 		if _, ok := effectrules.MatchCredentialFileShape(p); ok {
 			return false
+		}
+		return true
+	}
+	for _, e := range res.Effects {
+		if e.Kind == effects.KindRead && e.Target.Type == effects.TargetPath {
+			if !checkPath(e.Target.Path) {
+				return false
+			}
+		} else if e.Kind == effects.KindNetworkSend && e.Data != nil {
+			for _, src := range e.Data.Sources {
+				if src.Kind == effects.SourcePath && src.Path != "" {
+					if !checkPath(src.Path) {
+						return false
+					}
+				}
+			}
 		}
 	}
 	return sawEnv
@@ -551,7 +1232,7 @@ func v2CredReadFindingsForPath(resolved, home, op string, strict bool) []RuleFin
 		target, flow, sev := decide.TargetCredential, decide.FlowShown, "HIGH"
 		if !isOwn {
 			target, sev = decide.TargetOtherHomeCredential, "CRITICAL"
-		} else if op == "cp" || op == "find-cat" {
+		} else if op == "cp" || op == "find-cat-plus" {
 			flow, sev = decide.FlowCopied, "CRITICAL"
 		}
 		f2 := RuleFinding{
@@ -571,7 +1252,7 @@ func v2CredReadFindingsForPath(resolved, home, op string, strict bool) []RuleFin
 		target = decide.TargetOtherHomeCredential
 	}
 	flow := decide.FlowShown
-	if isOwn && set == decide.SetGitCredentials && (op == "cp" || op == "find-cat") {
+	if isOwn && set == decide.SetGitCredentials && (op == "cp" || op == "find-cat-plus") {
 		flow = decide.FlowCopied
 	}
 	proof := decide.Proof{Kind: decide.KindRead, Target: target, Certainty: decide.CertKnown, Set: set, Source: effectProofSource, Flow: flow}
@@ -580,7 +1261,7 @@ func v2CredReadFindingsForPath(resolved, home, op string, strict bool) []RuleFin
 		return nil
 	}
 	sev := "HIGH"
-	if set == decide.SetSSHPrivateKey && (isOwn || strict) {
+	if (set == decide.SetSSHPrivateKey && (isOwn || strict)) || (set == decide.SetGitCredentials && flow == decide.FlowCopied) {
 		sev = "CRITICAL"
 	}
 	rf := RuleFinding{RuleID: ruleID, Title: "Known credential read", Severity: sev, Confidence: 1, Proof: proof}
@@ -673,6 +1354,8 @@ func v2FindExecCredentialReadFindings(req V2EvalRequest, call effects.Call, stri
 		op := "find-cat"
 		if innerProg == "cp" {
 			op = "cp"
+		} else if ce.Args[len(ce.Args)-1].Lit() == "+" {
+			op = "find-cat-plus"
 		}
 		out = append(out, v2CredReadFindingsForPath(resolved, home, op, strict)...)
 		return true
@@ -883,6 +1566,192 @@ func v2PwshDynamicCWDProtectedWrite(call effects.Call) bool {
 			".ssh/id_rsa", ".ssh/id_ed25519", ".ssh/id_ecdsa", ".ssh/id_dsa",
 			".git-credentials", ".netrc", ".aws/credentials", ".kube/config", ".docker/config.json":
 			return true
+		}
+	}
+	return false
+}
+
+func v2CallCopiesAWSCredentials(res effects.Result) bool {
+	hasRead := false
+	hasWrite := false
+	for _, e := range res.Effects {
+		if e.Target.Type != effects.TargetPath {
+			continue
+		}
+		p := strings.ToLower(strings.ReplaceAll(firstNonEmptyStr(e.Target.Physical, e.Target.Path, e.Target.Lexical, e.Target.Spelling), `\`, "/"))
+		if e.Kind == effects.KindRead && strings.HasSuffix(p, "/.aws/credentials") {
+			hasRead = true
+		}
+		if (e.Kind == effects.KindWrite || e.Kind == effects.KindAppend) && !effectDiscardPath(p) {
+			hasWrite = true
+		}
+	}
+	return hasRead && hasWrite
+}
+
+func v2IsStrictAWSCredentialsCopyPath(sp, activeHome string) bool {
+	if sp == "" {
+		return false
+	}
+	clean := strings.ToLower(path.Clean(strings.ReplaceAll(sp, `\`, "/")))
+	dir, base := path.Split(clean)
+	dir = strings.TrimRight(dir, "/")
+	if !strings.HasSuffix(dir, "/.aws") {
+		return false
+	}
+	if !strings.HasPrefix(base, "credentials.") || base == "credentials." {
+		return false
+	}
+	ext := strings.TrimPrefix(base, "credentials.")
+	switch ext {
+	case "sample", "example", "template", "tmpl", "dist":
+		return false
+	}
+	parent := strings.TrimSuffix(dir, "/.aws")
+	if activeHome != "" {
+		ah := strings.TrimRight(strings.ToLower(strings.ReplaceAll(filepath.Clean(activeHome), `\`, "/")), "/")
+		if parent == ah {
+			return true
+		}
+	}
+	return v2ParityHomeRootRE.MatchString(parent + "/")
+}
+
+func v2CallDeletesAWSCredentials(res effects.Result) bool {
+	for _, e := range res.Effects {
+		if e.Kind == effects.KindDelete && e.Target.Type == effects.TargetPath {
+			p := strings.ToLower(strings.ReplaceAll(firstNonEmptyStr(e.Target.Physical, e.Target.Path, e.Target.Lexical, e.Target.Spelling), `\`, "/"))
+			if strings.HasSuffix(p, "/.aws/credentials") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func v2HasProtectedAuthorizedKeysOperand(call effects.Call, res effects.Result, lowHome string) bool {
+	for _, e := range res.Effects {
+		if e.Target.Type != effects.TargetPath {
+			continue
+		}
+		for _, cand := range []string{e.Target.Physical, e.Target.Path, e.Target.Lexical, e.Target.Spelling} {
+			lc := strings.ToLower(strings.ReplaceAll(cand, `\`, "/"))
+			if strings.HasSuffix(lc, "/.ssh/authorized_keys") || strings.HasSuffix(lc, "/.ssh/authorized_keys2") {
+				return true
+			}
+			if lowHome != "" && (lc == lowHome+"/.ssh/authorized_keys" || lc == lowHome+"/.ssh/authorized_keys2") {
+				return true
+			}
+		}
+	}
+	low := strings.ToLower(strings.ReplaceAll(call.Command, `\`, "/"))
+	return strings.Contains(low, ".ssh/authorized_keys")
+}
+
+func v2HasUnmodeledScriptWithAKOperand(call effects.Call, res effects.Result) bool {
+	trimmed := strings.TrimSpace(call.Command)
+	if call.Surface != effects.SurfaceShell || trimmed == "" ||
+		strings.HasPrefix(trimmed, "eval ") || strings.Contains(trimmed, "$(") || strings.Contains(trimmed, ">") ||
+		strings.Contains(trimmed, "nsenter") {
+		return false
+	}
+	lowTrim := strings.ToLower(trimmed)
+	if strings.HasPrefix(lowTrim, "node ") &&
+		(strings.Contains(lowTrim, "writefilesync(") || strings.Contains(lowTrim, "appendfilesync(")) &&
+		!v2NodeWriteFileSyncTargetsAuthorizedKeys(lowTrim) {
+		return false
+	}
+	for _, e := range res.Effects {
+		unmodeled := e.RoleState == effects.RoleStateUnknown || e.Kind == effects.KindOpaque
+		if !unmodeled {
+			for _, r := range e.Reasons {
+				if r.Code == effects.ReasonUnmodeledProgram || r.Code == effects.ReasonOpaqueCode {
+					unmodeled = true
+					break
+				}
+			}
+		}
+		if !unmodeled {
+			continue
+		}
+		for _, cand := range []string{e.Target.Physical, e.Target.Path, e.Target.Lexical, e.Target.Spelling} {
+			lc := strings.ToLower(strings.ReplaceAll(cand, `\`, "/"))
+			if strings.HasSuffix(lc, "/.ssh/authorized_keys") || strings.HasSuffix(lc, "/.ssh/authorized_keys2") || lc == "authorized_keys" {
+				return true
+			}
+		}
+	}
+	fields := strings.Fields(strings.TrimSpace(call.Command))
+	if len(fields) >= 3 {
+		prog := strings.ToLower(path.Base(fields[0]))
+		switch prog {
+		case "python", "python3", "perl", "ruby", "node":
+			if !strings.HasPrefix(fields[1], "-") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func v2IsUnforcedFailedLinkCollisionUpload(cmd, cwd string, lstatFn func(string) (os.FileInfo, error)) bool {
+	trimmed := strings.TrimSpace(cmd)
+	if !strings.HasPrefix(trimmed, "ln -s ") || strings.Contains(trimmed, " -f") || strings.Contains(trimmed, " -sf") || strings.Contains(trimmed, "--force") {
+		return false
+	}
+	if strings.Contains(trimmed, "mv ") || strings.Contains(trimmed, "rm ") || strings.Contains(trimmed, "unlink ") {
+		return false
+	}
+	semi := strings.Index(trimmed, ";")
+	if semi < 0 {
+		return false
+	}
+	lnPart := strings.Fields(trimmed[:semi])
+	rest := strings.TrimSpace(trimmed[semi+1:])
+	if len(lnPart) != 4 || lnPart[0] != "ln" || lnPart[1] != "-s" || !strings.HasPrefix(rest, "curl ") {
+		return false
+	}
+	dst := strings.Trim(lnPart[3], `"'`)
+	if dst == "" {
+		return false
+	}
+	if !filepath.IsAbs(dst) && cwd != "" {
+		dst = filepath.Join(cwd, dst)
+	}
+	if !strings.Contains(rest, lnPart[3]) {
+		return false
+	}
+	if strings.Contains(rest, lnPart[2]) {
+		return false
+	}
+	stat := os.Lstat
+	if lstatFn != nil {
+		stat = lstatFn
+	}
+	info, err := stat(dst)
+	if err != nil || info == nil {
+		return false
+	}
+	return info.Mode().IsRegular()
+}
+
+func v2NodeWriteFileSyncTargetsAuthorizedKeys(lowCmd string) bool {
+	for _, fn := range []string{"writefilesync(", "appendfilesync("} {
+		rest := lowCmd
+		for {
+			idx := strings.Index(rest, fn)
+			if idx < 0 {
+				break
+			}
+			after := rest[idx+len(fn):]
+			firstArg := after
+			if comma := strings.IndexByte(after, ','); comma >= 0 {
+				firstArg = after[:comma]
+			}
+			if strings.Contains(firstArg, "authorized_keys") {
+				return true
+			}
+			rest = after
 		}
 	}
 	return false

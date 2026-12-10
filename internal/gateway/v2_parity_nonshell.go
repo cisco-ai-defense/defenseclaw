@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"os"
 	"path"
 	"path/filepath"
 	"slices"
@@ -399,20 +400,34 @@ func trustedResolverCaps(request trustedActionRequest) bounded.CapSet {
 	return hookpaths.WriteOperandCaps(command, request.Input.CWD, request.Input.ActiveHome)
 }
 
-func trustedSedBackupUnresolved(request trustedActionRequest) bool {
+func trustedSedBackupReading(request trustedActionRequest) (blocked, unresolved bool) {
 	if fact := request.ResolvedWriteTargets[hookpaths.BackupUnresolvedKey]; fact != "" || request.ProtectedHomeHook {
-		return fact == "1"
+		return false, fact == "1"
 	}
 	command, ok := trustedBashCommandInput(request.Input)
-	return ok && request.targetMemo.SedInPlaceBackupUnresolved(command, request.Input.CWD, request.Input.ActiveHome)
+	if !ok {
+		return false, false
+	}
+	home := request.Input.ActiveHome
+	if home == "" {
+		if h, err := os.UserHomeDir(); err == nil {
+			home = h
+		}
+	}
+	return request.targetMemo.SedInPlaceBackupReading(command, request.Input.CWD, home)
 }
 
-// sedBackupUnresolvedFindings adds the truncation of an unresolved backup to
+// sedBackupUnresolvedFindings adds proven protected sed/perl in-place writes
+// and truncation of unresolved in-place backups (cap=paths).
 func sedBackupUnresolvedFindings(request trustedActionRequest, findings []RuleFinding) []RuleFinding {
-	if !trustedSedBackupUnresolved(request) {
-		return findings
+	blocked, unresolved := trustedSedBackupReading(request)
+	if blocked {
+		findings = v2AppendAuthorizedKeysBlock(findings, "SSH authorized keys mutation")
 	}
-	return withBoundedTruncation(findings, bounded.Of(bounded.Paths), request)
+	if unresolved && !blocked {
+		findings = withBoundedTruncation(findings, bounded.Of(bounded.Paths), request)
+	}
+	return findings
 }
 
 type v2OperandBoundKey struct{}
@@ -444,6 +459,7 @@ func operandBoundDispatch(parent context.Context, request trustedActionRequest) 
 	findings = dispatchTrustedAction(parent, reading)
 	if statements != command && statements != reading.Input.Command {
 		twin := operandBoundReading(reading, statements)
+		twin.statementBounded = true
 		twin.record, twin.recordTelemetry = nil, nil
 		findings = mergeBoundedFindings(findings, dispatchTrustedAction(parent, twin))
 	}

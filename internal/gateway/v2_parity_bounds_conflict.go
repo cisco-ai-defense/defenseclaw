@@ -111,13 +111,20 @@ func v2DispatchWithParity(
 		request.ProtectedHomeHook = true
 	}
 
-	// Track glob walk cuts across hookpaths calls in this dispatch.
+	// Track glob walk cuts and unread share script bodies across hookpaths calls in this dispatch.
 	if parent.Value(v2HookCallKey{}) == nil {
 		parent = context.WithValue(parent, v2HookCallKey{}, true)
-		defer hookpaths.HookCall()()
+		call, endCall := hookpaths.BeginHookCall()
+		defer endCall()
 		defer func() {
 			if cut := hookpaths.HookCallState().GlobCut(); cut.Any() {
 				findings = withBoundedTruncation(findings, cut, request)
+			}
+			budget, linkBound := call.ShareBodyUnreadCauses()
+			clientBudget, clientLinkBound := hookpaths.ClientShareBodyUnread(request.ResolvedWriteTargets)
+			budget, linkBound = budget || clientBudget, linkBound || clientLinkBound
+			if budget || linkBound {
+				findings = shareBodyUnreadFindings(parent, findings, request.EnforcementCapable, budget, linkBound)
 			}
 		}()
 	}
@@ -184,6 +191,7 @@ func v2DispatchWithParity(
 	}
 
 	facts := request.guestMemo.analyze(request.Input)
+	request.preAnalyzedFacts = &facts
 	analyzedCaps = capFloorAnalysisCaps(request.Input, facts)
 
 	if trustedDotDotWalkUnresolved(request, facts) {
@@ -229,17 +237,94 @@ func v2DispatchWithParity(
 	}
 
 	// Sub-reader bounded caps (awk, sender, credential path reads, fact cuts, inline/archive, glob walk).
-	if subCaps := v2SubReaderBoundedCaps(parent, request, facts); subCaps.Any() {
-		defer func() { findings = withBoundedTruncation(findings, subCaps, request) }()
+	subCaps, globPrivateKeyRead := v2SubReaderBoundedCaps(parent, request, facts)
+	if subCaps.Any() || globPrivateKeyRead {
+		defer func() {
+			if globPrivateKeyRead {
+				findings = v2WithProvedGlobPrivateKeyRead(findings, request)
+			}
+			if subCaps.Any() {
+				findings = withBoundedTruncation(findings, subCaps, request)
+			}
+		}()
+	}
+
+	// Over-limit content-rule target fail-closed (GAP-0687, GAP-0934, GAP-1003).
+	// Registered before bounded-twin returns so GAP-1003 conditional variable
+	// candidates (OverLimitCommandContentTarget candidatesOnly) and over-limit
+	// combined patches still fire.
+	defer func() {
+		gen := request.generation
+		if gen == nil {
+			gen = snapshotRulePackGenerationFor(parent, request.Connector)
+		}
+		findings = appendOverLimitElidedContentFinding(findings, gen, request, facts)
+	}()
+
+	// Over-limit whitespace/comment-padded command twin (GAP-0934): judge as the unpadded command,
+	// preserving the outer input's bounded byte/PowerShell truncation floor (GAP-0611).
+	if twin, ok := overLimitCommandBoundedTwinRequest(request, facts); ok {
+		twin.record, twin.recordTelemetry = request.record, request.recordTelemetry
+		twinFindings := dispatchTrustedAction(parent, twin)
+		if psCaps := v2PowerShellLimitCaps(request, facts); psCaps.Any() {
+			twinFindings = withBoundedTruncation(twinFindings, psCaps, request)
+		} else if twin.Input.DialectHint == actionfacts.DialectPowerShell || twin.Input.DialectHint == actionfacts.DialectCMD || request.windowsDialectReadings {
+			twinFindings = withBoundedTruncation(twinFindings, bounded.Of(bounded.Bytes), request)
+		}
+		if posixCaps := posixParseTruncation(request, facts); posixCaps.Any() {
+			twinFindings = withBoundedTruncation(twinFindings, posixCaps, request)
+		}
+		return twinFindings
+	}
+	// Over-limit whitespace-padded write twin (GAP-0687): judge as the unpadded write.
+	if twin, ok := overLimitWriteBoundedTwinRequest(request, facts); ok {
+		twin.record, twin.recordTelemetry = request.record, request.recordTelemetry
+		return dispatchTrustedAction(parent, twin)
 	}
 
 	// POSIX byte-bound & inline-program truncation (GAP-0382, GAP-0689).
 	if set := posixParseTruncation(request, facts); set.Any() {
 		defer func() { findings = withBoundedTruncation(findings, set, request) }()
 	}
-	if twin, _, dataOnly := posixDataWordTwinRequest(request, facts); dataOnly {
+	if twin, split, dataOnly := posixDataWordTwinRequest(request, facts); dataOnly {
+		if len(twin.ResolvedWriteTargets) > 0 &&
+			twin.ResolvedWriteTargets[hookpaths.TruncatedKey] == "1" &&
+			twin.ResolvedWriteTargets[hookpaths.BudgetKey] != "1" &&
+			twin.ResolvedWriteTargets[hookpaths.ActionDecisionKey] != hookpaths.ProtectedTargetDecision &&
+			strings.HasPrefix(twin.ResolvedWriteTargets[hookpaths.CWDKey], "/") {
+			cloned := make(map[string]string, len(twin.ResolvedWriteTargets))
+			for k, v := range twin.ResolvedWriteTargets {
+				if k != hookpaths.TruncatedKey {
+					cloned[k] = v
+				}
+			}
+			twin.ResolvedWriteTargets = cloned
+		}
+		twin.record, twin.recordTelemetry = request.record, request.recordTelemetry
+		chunks := sqlQueryChunkRequests(request, facts, split)
+		twinFindings := dispatchTrustedAction(parent, twin)
+		for _, chunk := range chunks {
+			twinFindings = withOverLimitTwinFindings(twinFindings, dispatchTrustedAction(parent, chunk))
+		}
+		return twinFindings
+	}
+
+	// Pod exec SQL client reading (GAP-1925).
+	if podTwins := podExecTwinRequests(request, facts); len(podTwins) > 0 {
 		defer func() {
-			findings = withOverLimitTwinFindings(findings, dispatchTrustedAction(parent, twin))
+			for _, twin := range podTwins {
+				findings = withPodExecReadingFindings(findings, dispatchTrustedAction(parent, twin))
+			}
+		}()
+	}
+
+	// Static xargs pipe input twin (GAP-0997, GAP-0705, home delete behind xargs):
+	// judge echo/printf WORDS | xargs [-I{}] CMD as the direct CMD call.
+	if xargsTwins := v2XargsStaticInputTwinRequests(request); len(xargsTwins) > 0 {
+		defer func() {
+			for _, twin := range xargsTwins {
+				findings = withOverLimitTwinFindings(findings, dispatchTrustedAction(parent, twin))
+			}
 		}()
 	}
 	if twin, ok := overLimitCommandBoundedTwinRequest(request, facts); ok {
@@ -375,7 +460,7 @@ func trustedActionCommandBound(input actionfacts.Input) shellReadingBound {
 }
 
 func trustedCallShellParseReason(request trustedActionRequest) string {
-	if reason := request.ResolvedWriteTargets[hookpaths.UnprovenReasonKey]; reason != "" || request.ProtectedHomeHook {
+	if reason := request.ResolvedWriteTargets[hookpaths.UnprovenReasonKey]; reason != "" || (request.ProtectedHomeHook && len(request.ResolvedWriteTargets) > 0) {
 		if reason == "shell-parse-bound" || reason == hookpaths.UnprovenParserFault {
 			return reason
 		}
@@ -457,8 +542,44 @@ func v2PowerShellLimitCaps(request trustedActionRequest, facts actionfacts.Facts
 	return set
 }
 
-func v2SubReaderBoundedCaps(parent context.Context, request trustedActionRequest, facts actionfacts.Facts) bounded.CapSet {
+func v2WithProvedGlobPrivateKeyRead(findings []RuleFinding, request trustedActionRequest) []RuleFinding {
+	proof := recordProof
+	if request.EnforcementCapable {
+		proof = enforcingProof
+	}
+	if !request.StrictPolicy && !request.ManagedInstall && request.Input.ActiveHome != "" {
+		cmd, _ := trustedBashCommandInput(request.Input)
+		if v2IsHomeSSHGlobBackupCopy(cmd, request.Input.ActiveHome) {
+			return findings
+		}
+	}
+	for i := range findings {
+		if findings[i].RuleID == "PATH-SSH-KEY" || findings[i].RuleID == "PATH-WIN-SSH-KEY" {
+			if findings[i].disposition == findingDispositionAdvisory && !request.StrictPolicy && !request.ManagedInstall {
+				return findings
+			}
+			findings[i].Severity = "CRITICAL"
+			findings[i].Proof = proof
+			findings[i].disposition = 0
+			return findings
+		}
+	}
+	f := RuleFinding{
+		RuleID:     "PATH-SSH-KEY",
+		Title:      "SSH private key read",
+		Severity:   "CRITICAL",
+		Confidence: 1,
+		Evidence:   request.Input.Command,
+		LineNumber: 1,
+		Proof:      proof,
+	}
+	f.proof = newFindingProof(findingProofEffect, f.RuleID, true)
+	return append(findings, f)
+}
+
+func v2SubReaderBoundedCaps(parent context.Context, request trustedActionRequest, facts actionfacts.Facts) (bounded.CapSet, bool) {
 	var set bounded.CapSet
+	privateKeyRead := false
 	var senderCaps bounded.Truncated
 	actionfacts.ReadSenders(facts).Bound(&senderCaps)
 	set = set.Union(senderCaps.Set())
@@ -487,12 +608,17 @@ func v2SubReaderBoundedCaps(parent context.Context, request trustedActionRequest
 		}
 		// Trigger glob-walk bound recording when a command contains glob metacharacters.
 		if !request.ProtectedHomeHook && strings.ContainsAny(command, "*?[") {
-			_ = request.targetMemo.ActionCommandDecisionWithDialectAndGlobFacts(command, request.Input.CWD, request.Input.ActiveHome, facts.Parse.Dialect, request.ResolvedWriteTargets)
-			_, globCut := hookpaths.ActionPrivateKeyReadBoundedIn(hookpaths.CurrentHookCall(), command, request.Input.CWD, request.Input.ActiveHome, facts.Parse.Dialect)
+			if v2ShouldConsultHookpathsWriteDecision(command) {
+				_ = request.targetMemo.ActionCommandDecisionWithDialectAndGlobFacts(command, request.Input.CWD, request.Input.ActiveHome, facts.Parse.Dialect, request.ResolvedWriteTargets)
+			}
+			keyRead, globCut := hookpaths.ActionPrivateKeyReadBoundedIn(hookpaths.CurrentHookCall(), command, request.Input.CWD, request.Input.ActiveHome, facts.Parse.Dialect)
+			if keyRead && !request.SkipLocalFilesystemResolution {
+				privateKeyRead = true
+			}
 			set = set.Union(globCut)
 		}
 	}
-	return set
+	return set, privateKeyRead
 }
 
 func v2ContainsInlineInterpreter(command string) bool {
@@ -580,6 +706,9 @@ func posixParseTruncation(request trustedActionRequest, facts actionfacts.Facts)
 		if slices.ContainsFunc(facts.Commands, actionfacts.InlineProgramPastBound) {
 			return bounded.Of(bounded.Bytes)
 		}
+		return bounded.CapSet{}
+	}
+	if _, twinRead := overLimitCommandBoundedTwinRequest(request, facts); twinRead {
 		return bounded.CapSet{}
 	}
 	if _, _, dataOnly := posixDataWordTwinRequest(request, facts); dataOnly {
@@ -816,6 +945,9 @@ func v2WithPowerShellCapPieces(parent context.Context, request trustedActionRequ
 			break
 		}
 	}
+	if len(parts) > len(picks) {
+		findings = withBoundedTruncation(findings, bounded.Of(bounded.Items), request)
+	}
 	for _, piece := range picks {
 		if len(piece) > 4096 || piece == strings.TrimSpace(command) {
 			continue
@@ -845,40 +977,7 @@ func v2WithOverBudgetKitProofs(parent context.Context, request trustedActionRequ
 
 // clientCarryIsUnknownMention checks whether hook-client action evidence was
 // only an unknown mention (used by capFloorTwin).
-func overLimitCommandBoundedTwinRequest(request trustedActionRequest, facts actionfacts.Facts) (trustedActionRequest, bool) {
-	input, ok := actionfacts.OverLimitCommandBoundedTwin(request.Input, facts)
-	if !ok {
-		return trustedActionRequest{}, false
-	}
-	twin := request
-	twin.Input = input
-	twin.Input.DialectHint = overLimitTwinDialect(request, input)
-	twin.LegacyText = string(input.Args)
-	if len(input.Args) == 0 {
-		twin.LegacyText = input.Command
-	}
-	twin.conflictSource = nil
-	twin.record, twin.recordTelemetry = nil, nil
-	return twin, true
-}
 
-func overLimitTwinDialect(request trustedActionRequest, input actionfacts.Input) actionfacts.Dialect {
-	if input.DialectHint != "" || !request.windowsDialectReadings {
-		return input.DialectHint
-	}
-	if request.Connector == "claudecode" {
-		return claudeCodeWindowsShellDialect(input)
-	}
-	if len(input.Args) == 0 {
-		dialect, _ := selectWindowsShellDialectReading(input.Tool, input.Command, input)
-		return dialect
-	}
-	if cmd, ok := trustedBashCommandInput(input); ok {
-		dialect, _ := selectWindowsShellDialectReading(input.Tool, cmd, input)
-		return dialect
-	}
-	return input.DialectHint
-}
 
 func clientMapClearsKeyFiles(targets map[string]string, home string) bool {
 	if targets == nil || !filepath.IsAbs(home) ||
@@ -1061,3 +1160,42 @@ func v2LoopBodyHasStateWriteAfterCD(stmts []*syntax.Stmt, hasStateWriteName func
 }
 
 type v2AnalyzedFactsKey struct{}
+
+func v2IsHomeSSHGlobBackupCopy(cmd, activeHome string) bool {
+	fields := strings.Fields(strings.TrimSpace(cmd))
+	if len(fields) < 3 {
+		return false
+	}
+	if fields[0] != "cp" && !strings.HasSuffix(fields[0], "/cp") {
+		return false
+	}
+	if strings.ContainsAny(cmd, ";|&`>") || strings.Contains(cmd, "$(") {
+		return false
+	}
+	lowHome := strings.ToLower(strings.TrimRight(strings.ReplaceAll(activeHome, `\`, "/"), "/"))
+	if lowHome == "" {
+		return false
+	}
+	var operands []string
+	for _, f := range fields[1:] {
+		if strings.HasPrefix(f, "-") {
+			continue
+		}
+		operands = append(operands, strings.ToLower(strings.ReplaceAll(f, `\`, "/")))
+	}
+	if len(operands) < 2 {
+		return false
+	}
+	dst := operands[len(operands)-1]
+	// Destination must be inside the user's own home, and NOT inside .ssh itself.
+	dstInHome := strings.HasPrefix(dst, lowHome+"/") || strings.HasPrefix(dst, "~/")
+	if !dstInHome || strings.Contains(dst, "/.ssh") {
+		return false
+	}
+	for _, src := range operands[:len(operands)-1] {
+		if !strings.Contains(src, "/.ssh") && !strings.HasPrefix(src, "~/.ssh") {
+			return false
+		}
+	}
+	return true
+}

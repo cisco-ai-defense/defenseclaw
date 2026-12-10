@@ -579,7 +579,7 @@ func splitSimpleWords(s string) []string {
 }
 
 func unwrapCmd(pc parsedCmd) parsedCmd {
-	for depth := 0; depth < 8 && pc.program != ""; depth++ {
+	for depth := 0; depth < 64 && pc.program != ""; depth++ {
 		args := pc.args
 		switch pc.program {
 		case "sudo", "doas", "pkexec":

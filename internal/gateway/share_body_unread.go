@@ -138,10 +138,13 @@ func appendArtifactUnreadFindings(ctx context.Context, findings []RuleFinding, e
 		// but it cannot block when the script's facts are incomplete. The
 		// strict tier blocks such a script as it blocks one left unread, so
 		// the answer does not follow the read time (rel-1-0-10:GAP-2553).
-		if slices.ContainsFunc(findings, func(f RuleFinding) bool {
-			return f.RuleID == "ACTION-COMPOUND-LIMIT" && f.contributesToEnforcement()
-		}) {
-			return findings
+		for i := range findings {
+			if findings[i].RuleID == "ACTION-COMPOUND-LIMIT" && findings[i].contributesToEnforcement() {
+				if findings[i].Evidence == "" && reason != "" {
+					findings[i].Evidence = reason
+				}
+				return findings
+			}
 		}
 		limit := trustedActionLimitFindings(enforcementCapable)
 		for index := range limit {
@@ -150,7 +153,12 @@ func appendArtifactUnreadFindings(ctx context.Context, findings []RuleFinding, e
 		}
 		return append(findings, limit...)
 	}
-	if has("ACTION-COMPOUND-LIMIT") || has(artifactUnreadRuleID) {
+	if has(artifactUnreadRuleID) {
+		return findings
+	}
+	if reason == artifactOverBoundReason {
+		findings = slices.DeleteFunc(findings, func(f RuleFinding) bool { return f.RuleID == "ACTION-COMPOUND-LIMIT" })
+	} else if has("ACTION-COMPOUND-LIMIT") {
 		return findings
 	}
 	title := "Script the command runs was not read in time: the hook call could not read and check it, so it is reported unchecked"

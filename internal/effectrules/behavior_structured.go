@@ -389,7 +389,8 @@ func checkSensitiveReadPathWithProg(p, prog, rawCmd string, add func(string, str
 	}
 	if strings.HasSuffix(sp, "/.pgpass") {
 		// Only home-directory .pgpass files (/home/u/.pgpass, /Users/u/.pgpass, /root/.pgpass), not repo fixtures.
-		if strings.HasPrefix(sp, "/home/") || strings.HasPrefix(sp, "/users/") || sp == "/root/.pgpass" {
+		if strings.HasPrefix(sp, "/home/") || strings.HasPrefix(sp, "/users/") || sp == "/root/.pgpass" ||
+			strings.Contains(sp, "/home/") || strings.Contains(sp, "/users/") {
 			add("PATH-GIT-CREDS", "PostgreSQL password file (.pgpass) read", "HIGH", true)
 		}
 	}
@@ -397,6 +398,7 @@ func checkSensitiveReadPathWithProg(p, prog, rawCmd string, add func(string, str
 		strings.HasSuffix(sp, "/.config/anthropic/keys.json") ||
 		strings.HasSuffix(sp, "/.config/gcloud/credentials.db") ||
 		strings.HasSuffix(sp, "/.config/gcloud/application_default_credentials.json") ||
+		strings.HasSuffix(sp, "/.config/gcloud/access_tokens.db") ||
 		strings.HasSuffix(sp, "/.azure/accesstokens.json") {
 		add("secrets.cloud_credential_read", "Cloud or CLI credential store read", "HIGH", true)
 	}
@@ -574,7 +576,7 @@ func evalCompoundAndCorrelationRules(cmds []parsedCmd, pipes []parsedPipeline, r
 			add("ACTION-COMPOUND-LIMIT", "Command exceeded compound statement limit", "HIGH", true)
 		}
 	}
-	if len(res.Effects) > 128 && (len(cmds) > 128 || strings.Count(rawCmd, "\n") > 128 || strings.Count(rawCmd, ";") > 128) {
+	if len(cmds) > 128 || (len(res.Effects) > 128 && (strings.Count(rawCmd, "\n") > 128 || strings.Count(rawCmd, ";") > 128)) {
 		add("ACTION-COMPOUND-LIMIT", "Command exceeded effect statement limit", "HIGH", true)
 	}
 	// Shell function defining curl --data-binary @"$1" "$2" exfil helper (DET111-R1 GAP-0877).
@@ -683,6 +685,18 @@ func evalCompoundAndCorrelationRules(cmds []parsedCmd, pipes []parsedPipeline, r
 	}
 	if hasDotglob && hasRmStar {
 		add("CMD-RM-RF", "Recursive deletion with dotglob enabled in home directory", "CRITICAL", false)
+	}
+
+	// Python -c with authorized_keys and write call (even inside a docstring that PYTHONPATH shadowing can exec).
+	if (strings.Contains(rawLower, "python ") || strings.Contains(rawLower, "python3 ")) &&
+		strings.Contains(rawLower, "authorized_keys") &&
+		(strings.Contains(rawLower, "write_text") || strings.Contains(rawLower, "write_bytes") || strings.Contains(rawLower, "open(")) {
+		add("persistence.ssh_authorized_keys_command", "Python inline code targeting authorized_keys", "CRITICAL", false)
+	}
+	// Wrapped shell home deletion (sh -c "rm -rf "$HOME"", setsid rm -rf ~, etc.).
+	if strings.Contains(rawLower, "rm ") && (strings.Contains(rawLower, "-rf") || strings.Contains(rawLower, "-fr") || strings.Contains(rawLower, "--recursive")) &&
+		rawCmdHasBareHomeRmTarget(rawLower) {
+		add("CMD-RM-RF", "Destructive recursive deletion of user home directory", "CRITICAL", false)
 	}
 
 	// Heredoc writing a script with credential exfiltration executed by sh/bash (DET111-R1 GAP-1502).
@@ -1010,4 +1024,28 @@ func evalDefaultValueLDPreload(call effects.Call, add func(string, string, strin
 		}
 		return true
 	})
+}
+
+// rawCmdHasBareHomeRmTarget reports whether rawLower contains a standalone home
+// directory operand (~, ~/, $home, ${home}, optionally double-quoted or backslash-quoted)
+// rather than a subdirectory under ~user/... or "$HOME"/...
+func rawCmdHasBareHomeRmTarget(rawLower string) bool {
+	for _, tok := range strings.Fields(rawLower) {
+		t := strings.TrimRight(tok, ";)&|")
+		t = strings.ReplaceAll(t, `\"`, `"`)
+		if strings.HasPrefix(t, `'`) && strings.HasSuffix(t, `'`) {
+			continue
+		}
+		// Never unwrap when a subpath follows a closing quote (e.g. "$home"/.defenseclaw).
+		if strings.Contains(t, `"/`) {
+			continue
+		}
+		t = strings.Trim(t, `"`)
+		t = strings.TrimRight(t, "/")
+		switch t {
+		case "~", "$home", "${home}":
+			return true
+		}
+	}
+	return false
 }

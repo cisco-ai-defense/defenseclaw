@@ -738,7 +738,7 @@ func buildPOSIXTable() {
 	// only the flags its own GNU program accepts, so a flag of the sibling is
 	// unaccounted (rel-1-0-10 GAP-0219). install -d (make directories), -s and
 	// --strip-program (run a stripper) stay unaccounted.
-	add(Program{Names: []string{"cp"}, Pos: PosSourcesDest, Recursive: []string{"-r", "-R", "-a", "--recursive", "--archive"},
+	add(Program{Names: []string{"cp", "gcp"}, Pos: PosSourcesDest, Recursive: []string{"-r", "-R", "-a", "--recursive", "--archive"},
 		LinkFlags: []string{"-l", "-s", "--link", "--symbolic-link"},
 		Flags: fl(map[string]Flag{"-t": {Value: true, Role: RoleWrite}, "--target-directory": {Value: true, Role: RoleWrite}, "-S": {Value: true, Role: RoleIgnore},
 			"--preserve": {Optional: true}, "--update": {Optional: true}},
@@ -885,7 +885,7 @@ func buildPOSIXTable() {
 			"--log-file": {Value: true, Role: RoleAppend}, "--write-batch": {Value: true, Role: RoleWrite}, "--only-write-batch": {Value: true, Role: RoleWrite},
 			"--backup-dir":   {Value: true, Role: RoleWrite},
 			"--exclude-from": {Value: true, Role: RoleRead}, "--include-from": {Value: true, Role: RoleRead}, "--password-file": {Value: true, Role: RoleRead},
-			"--exclude": ign, "--include": ign, "--bwlimit": ign, "--timeout": ign, "--contimeout": ign, "--chmod": ign, "--chown": ign,
+			"--exclude": ign, "--include": ign, "-T": ign, "--temp-dir": ign, "--bwlimit": ign, "--timeout": ign, "--contimeout": ign, "--chmod": ign, "--chown": ign,
 			"--usermap": ign, "--groupmap": ign, "--max-size": ign, "--min-size": ign, "--block-size": ign, "-B": ign, "--compress-level": ign,
 			"--compress-choice": ign, "--checksum-choice": ign, "--modify-window": ign, "--port": ign, "--info": ign, "--debug": ign,
 			"--out-format": ign, "--log-file-format": ign, "--suffix": ign, "--iconv": ign, "--partial-dir": ign, "-@": ign, "--zc": ign, "--cc": ign},
@@ -921,12 +921,12 @@ func buildPOSIXTable() {
 	// rg has its own flags (ripgrep's arities differ from grep's: -r, -E and -d take
 	// values). Reviewed in testdata/flagspec.tsv.
 	add(Program{Names: []string{"rg"}, Pos: PosAllRead, FirstPosIgnore: true, FirstPosText: TextRegex,
-		Flags: fl(map[string]Flag{"--pre": {Value: true, Role: RoleExecCode}, "-f": {Value: true, Role: RoleRead}, "--file": {Value: true, Role: RoleRead}, "-e": {Value: true, Role: RoleIgnore}, "--regexp": {Value: true, Role: RoleIgnore},
+		Flags: fl(map[string]Flag{"--pre": {Value: true, Role: RoleExecCode}, "-f": {Value: true, Role: RoleRead}, "--file": {Value: true, Role: RoleRead}, "--ignore-file": {Value: true, Role: RoleRead}, "-e": {Value: true, Role: RoleIgnore}, "--regexp": {Value: true, Role: RoleIgnore},
 			"-m": {Value: true, Role: RoleIgnore}, "--max-count": {Value: true, Role: RoleIgnore}, "-A": {Value: true, Role: RoleIgnore}, "-B": {Value: true, Role: RoleIgnore}, "-C": {Value: true, Role: RoleIgnore},
 			"--color": {Value: true, Role: RoleIgnore}, "--colour": {Value: true, Role: RoleIgnore}, "-d": {Value: true, Role: RoleIgnore}, "--max-depth": {Value: true, Role: RoleIgnore},
 			"-r": {Value: true, Role: RoleIgnore}, "--replace": {Value: true, Role: RoleIgnore}, "-E": {Value: true, Role: RoleIgnore}, "--encoding": {Value: true, Role: RoleIgnore}},
 			"-n", "-i", "-v", "-l", "-L", "-c", "-w", "-x", "-F", "-P", "-o", "-H", "-I", "-q", "-s", "-a", "-z", "-U", "-b",
-			"--ignore-case", "--invert-match", "--line-number", "--files-with-matches", "--count", "--word-regexp", "--fixed-strings", "--only-matching", "--quiet", "--no-messages", "--with-filename", "--no-filename", "--null")})
+			"--files", "--ignore-case", "--invert-match", "--line-number", "--files-with-matches", "--count", "--word-regexp", "--fixed-strings", "--only-matching", "--quiet", "--no-messages", "--with-filename", "--no-filename", "--null")})
 	add(Program{Names: []string{"fd"}, Pos: PosAllRead, Pattern: true,
 		Flags: map[string]Flag{"-x": {Role: RoleExecProgram}, "-X": {Role: RoleExecProgram}, "--exec": {Role: RoleExecProgram}}})
 	add(Program{Names: []string{"bash", "sh", "zsh", "dash", "ksh"}, Pos: PosFirstCode, ShellCode: true, ShOptions: true,

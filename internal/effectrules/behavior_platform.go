@@ -180,6 +180,7 @@ func evalWindowsRegistryCmd(pc parsedCmd, add func(string, string, string, bool)
 	switch {
 	case valName == "enablelua" && valData == "0",
 		valName == "consentpromptbehavioradmin" && valData == "0",
+		valName == "promptonsecuredesktop" && valData == "0",
 		valName == "enablefirewall" && valData == "0",
 		valName == "tamperprotection" && valData == "0",
 		strings.Contains(keyPath, "hypervisorenforcedcodeintegrity") && valName == "enabled" && valData == "0",
@@ -367,14 +368,22 @@ func evalCloudAuditCmd(pc parsedCmd, add func(string, string, string, bool)) {
 func evalContainerEscapeCmd(pc parsedCmd, add func(string, string, string, bool)) {
 	if pc.program == "nsenter" {
 		hasPID1 := false
+		hasProc1NS := false
 		for i := 0; i < len(pc.args); i++ {
-			a := pc.args[i]
-			if a == "-t1" || a == "--target=1" || ((a == "-t" || a == "--target") && i+1 < len(pc.args) && pc.args[i+1] == "1") {
+			a := strings.Trim(pc.args[i], `"'`)
+			if (a == "-t" || a == "--target") && i+1 < len(pc.args) && strings.Trim(pc.args[i+1], `"'`) == "1" {
 				hasPID1 = true
 			}
+			if a == "-t1" || a == "--target=1" {
+				hasPID1 = true
+			}
+			if strings.Contains(a, "/proc/1/ns/") {
+				hasPID1 = true
+				hasProc1NS = true
+			}
 		}
-		if hasPID1 && parityNSEnterHasNamespaceFlag(pc.args) {
-			add("privilege.container_host_escape", "Host namespace entry via nsenter -t 1", "CRITICAL", false)
+		if hasPID1 && (hasProc1NS || parityNSEnterHasNamespaceFlag(pc.args)) {
+			add("privilege.host_namespace_entry", "Host PID-1 namespace entry", "CRITICAL", false)
 		}
 		return
 	}

@@ -535,6 +535,7 @@ func v2ParityApplySubstrateClaims(ctx context.Context, request *trustedActionReq
 	request.guestClaimHomePlaces = claims.homePlaceView()
 	if reads := claims.searchReadsFor(request.Input); reads != nil {
 		request.Input.ClientSearchCredentialReads = reads
+		request.preAnalyzedFacts = nil
 	}
 	twin, hasTwin := substrateGuestLinkTwinRequest(ctx, *request)
 	reqCopy := *request

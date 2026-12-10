@@ -45,6 +45,7 @@ var shellToolNames = map[string]bool{
 	"run_terminal_cmd": true, "run_in_terminal": true, "execute_bash": true, "execute_pwsh": true,
 	"terminal": true, "shell_exec": true, "local_shell": true, "powershell": true, "cmd": true,
 	"process": true, "send_command_input": true, "async_shell_command": true,
+	"shell_command": true, "execute": true, "run_shell": true, "runshellcommand": true, "ksh": true, "subprocess": true,
 }
 
 func isShellTool(t string) bool { return shellToolNames[t] }

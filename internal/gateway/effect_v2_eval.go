@@ -88,6 +88,7 @@ func v2BuildCall(req V2EvalRequest) (effects.Call, effects.Options, bool) {
 		CWD:         req.CWD,
 		Account:     effects.AccountRecord{Home: req.ActiveHome, Shell: req.ActiveShell},
 		BSDUserland: effectBSDUserland(effectHostGOOS, flavor),
+		MaxEffects:  1280,
 	}
 	if flavor == effects.FlavorWindows && windowsShapedPath(req.ActiveHome) {
 		opts.Env = map[string]string{"USERPROFILE": req.ActiveHome}
@@ -195,6 +196,22 @@ func v2ProjectFacts(req V2EvalRequest, result effects.Result, opts effects.Optio
 	}
 	if opts.Flavor == effects.FlavorPOSIX {
 		accountHomes = append(accountHomes, effectMountedAccountHomes(result, req.ActiveHome, opts.Login, accountHomes)...)
+		if res != nil {
+			var resolvedEffs []effects.Effect
+			for _, e := range result.Effects {
+				if e.Target.Type != effects.TargetPath || e.Target.Path == "" {
+					continue
+				}
+				if got := res.Resolve(e.Target.Path, opts.Flavor); got.Physical != "" && got.Physical != e.Target.Path {
+					e2 := e
+					e2.Target.Path = got.Physical
+					resolvedEffs = append(resolvedEffs, e2)
+				}
+			}
+			if len(resolvedEffs) > 0 {
+				accountHomes = append(accountHomes, effectMountedAccountHomes(effects.Result{Effects: resolvedEffs}, req.ActiveHome, opts.Login, accountHomes)...)
+			}
+		}
 	}
 	lstat := req.Lstat
 	if lstat == nil {
@@ -211,6 +228,7 @@ func v2ProjectFacts(req V2EvalRequest, result effects.Result, opts effects.Optio
 	env := effectrules.Env{
 		Home:          req.ActiveHome,
 		Flavor:        opts.Flavor,
+		MaxEffects:    opts.MaxEffects,
 		AccountHomes:  accountHomes,
 		Resolver:      res,
 		Resolve:       resolveOverride,
@@ -238,6 +256,13 @@ func v2TierForProfile(profile string) decide.Tier {
 func v2ProtectedSets(f *semanticpb.EffectFact, t *semanticpb.EffectTarget, kind string) (known, maybe []string) {
 	prog := strings.ToLower(f.GetOrigin().GetProgram())
 	canonicalKnown := f.GetTargetState() == "known" && f.GetRoleState() == "known" && len(f.GetReasons()) == 0 && t.GetPath() != ""
+	wrongDirSafe := canonicalKnown || (kind != string(effects.KindPermissionChange) && t.GetPath() != "" &&
+		!slices.ContainsFunc(f.GetReasons(), func(r string) bool {
+			if _, code, ok := strings.Cut(r, ":"); ok {
+				r = code
+			}
+			return r != string(effects.ReasonDestMayBeDir) && r != string(effects.ReasonEnvInput) && r != string(effects.ReasonForeignContext)
+		}))
 	for _, m := range t.GetProtected() {
 		reason := m.GetReason()
 		switch {
@@ -247,7 +272,7 @@ func v2ProtectedSets(f *semanticpb.EffectFact, t *semanticpb.EffectTarget, kind 
 		case len(t.GetKey()) >= 3 && ((t.GetKey()[0] >= 'a' && t.GetKey()[0] <= 'z') || (t.GetKey()[0] >= 'A' && t.GetKey()[0] <= 'Z')) &&
 			t.GetKey()[1] == ':' && t.GetKey()[2] != '\\' && t.GetKey()[2] != '/':
 		case kind == string(effects.KindRead) && reason == "unresolved":
-		case canonicalKnown && reason == "wrong_dir":
+		case wrongDirSafe && reason == "wrong_dir":
 			// A known canonical absolute path outside $HOME (e.g. a repo fixture
 			// /repo/fixtures/.ssh/authorized_keys or sudo -D /tmp .defenseclaw/config.yaml)
 			// is not a HOME/CDPATH redirection onto a protected user file.
@@ -284,6 +309,11 @@ func v2KnownCredentialFileUploadProof(result effects.Result, f *semanticpb.Effec
 		return decide.Proof{}, false
 	}
 	path := f.GetTarget().GetPath()
+	for _, seg := range strings.Split(strings.ReplaceAll(path, `\`, "/"), "/") {
+		if strings.HasPrefix(seg, "~") {
+			return decide.Proof{}, false
+		}
+	}
 	if _, ok := effectrules.MatchCredentialFileShape(path); !ok {
 		return decide.Proof{}, false
 	}
@@ -394,7 +424,7 @@ func v2KnownProtectedMutationProofs(f *semanticpb.EffectFact, flavor effects.Fla
 			tailPath := t.GetPath()
 			p.Set = decide.CredentialSet(effectCredentialMemberTail(tailPath))
 		case effectrules.SetShellRC:
-			if isExactOrLink || r == "other_home" {
+			if kind != decide.KindPerm && (isExactOrLink || r == "other_home") {
 				shellRC = true
 			}
 			continue
@@ -420,9 +450,18 @@ func v2ClassifyEffects(result effects.Result, facts []*semanticpb.EffectFact, ca
 	fullyAccounted := len(result.Unknowns) == 0
 	var touchSets []string
 
+	guardingChmod := v2IsGuardingChmodCommand(call.Command)
 	for _, f := range facts {
 		t := f.GetTarget()
 		if t.GetType() != "path" {
+			if f.GetKind() == string(effects.KindNetworkSend) && fullyAccounted && len(c.uploadProofs) == 0 {
+				if proof, ok := v2DirectSendUploadProof(result, f); ok {
+					c.uploadProofs = append(c.uploadProofs, proof)
+				}
+			}
+			continue
+		}
+		if guardingChmod && f.GetKind() == string(effects.KindPermissionChange) {
 			continue
 		}
 		kind := f.GetKind()
@@ -473,7 +512,11 @@ func v2ClassifyEffects(result effects.Result, facts []*semanticpb.EffectFact, ca
 			}
 		}
 		mutating := mutatingEffectKind(kind) && !v2LinkTargetIsNonMutating(result, f)
-		unknownEffect := f.GetTargetState() != "known" || f.GetRoleState() != "known" || kind == string(effects.KindOpaque)
+		onlyMissingDestDir := len(known) == 0 && f.GetRoleState() == "known" &&
+			(kind == string(effects.KindWrite) || kind == string(effects.KindAppend)) &&
+			len(f.GetReasons()) == 1 && strings.HasSuffix(f.GetReasons()[0], string(effects.ReasonDestMayBeDir)) &&
+			t.GetPath() != "" && v2PathDoesNotExist(t.GetPath())
+		unknownEffect := (f.GetTargetState() != "known" && !onlyMissingDestDir) || f.GetRoleState() != "known" || kind == string(effects.KindOpaque)
 		baseProg := strings.ToLower(path.Base(strings.ReplaceAll(f.GetOrigin().GetProgram(), `\`, "/")))
 		knownRead := kind == string(effects.KindRead) && (f.GetRoleState() == "known" || (flavor == effects.FlavorWindows && (baseProg == "head" || baseProg == "head.exe")))
 		relevant := false
@@ -489,10 +532,13 @@ func v2ClassifyEffects(result effects.Result, facts []*semanticpb.EffectFact, ca
 				relevant = true
 			}
 		case unknownEffect:
-			// Ignore non-mutating metadata listing commands (ls, stat, file) on non-credential paths.
+			// Ignore non-mutating metadata listing commands (ls, stat, file) on non-credential paths,
+			// and non-mutating symlink targets whose alias is never used later in the call.
 			prog := strings.ToLower(f.GetOrigin().GetProgram())
 			if (prog == "ls" || prog == "dir" || prog == "stat" || prog == "file" || prog == "test-path") &&
 				!effectSetContains(known, effectrules.SetCredentials) && !effectSetContains(maybe, effectrules.SetCredentials) {
+				relevant = false
+			} else if v2LinkTargetIsNonMutating(result, f) && !effectLinkAliasUsed(result, int(f.GetIndex())-1) {
 				relevant = false
 			} else {
 				relevant = true
@@ -665,4 +711,99 @@ func v2KnownCredentialReadProof(result effects.Result, f *semanticpb.EffectFact,
 		Source:    effectProofSource,
 		Flow:      flow,
 	}, true
+}
+
+// v2IsGuardingChmodCommand reports whether a shell command's chmod invocation
+// only applies a tightening/owner-only permission mode (e.g. 600, 400, u+rw,
+// go-rwx) without widening group/other permissions (GAP-0714).
+func v2IsGuardingChmodCommand(cmd string) bool {
+	if !strings.Contains(cmd, "chmod") {
+		return false
+	}
+	fields := strings.Fields(cmd)
+	foundChmod := false
+	for i := 0; i < len(fields); i++ {
+		w := fields[i]
+		if w == "chmod" || strings.HasSuffix(w, "/chmod") {
+			foundChmod = true
+			j := i + 1
+			for j < len(fields) && strings.HasPrefix(fields[j], "-") {
+				j++
+			}
+			if j >= len(fields) {
+				return false
+			}
+			mode := strings.Trim(fields[j], `"'`)
+			if !v2IsGuardingChmodMode(mode) {
+				return false
+			}
+		}
+	}
+	return foundChmod
+}
+
+func v2IsGuardingChmodMode(mode string) bool {
+	switch mode {
+	case "600", "0600", "400", "0400", "700", "0700", "500", "0500", "200", "0200", "000", "0000",
+		"u+r", "u+w", "u+rw", "u=r", "u=rw", "u=rwx", "go-rwx", "go-rw", "go-r", "go-w", "g-rwx", "o-rwx", "a-w", "go=":
+		return true
+	default:
+		return false
+	}
+}
+
+// v2StripGuardingChmodText removes the guarding chmod invocation from text
+// before unplaced-target scanning so guarding mode changes on .bashrc or
+// credential files behave identically to ordinary files (GAP-0714).
+func v2StripGuardingChmodText(text string) string {
+	idx := strings.Index(text, "chmod ")
+	if idx < 0 {
+		return text
+	}
+	return strings.TrimSpace(text[:idx])
+}
+
+func v2DirectSendUploadProof(result effects.Result, f *semanticpb.EffectFact) (decide.Proof, bool) {
+	idx := int(f.GetIndex()) - 1
+	if idx < 0 || idx >= len(result.Effects) {
+		return decide.Proof{}, false
+	}
+	e := result.Effects[idx]
+	if e.Kind != effects.KindNetworkSend || e.Data == nil || e.Data.Kind != effects.DataFile || !effectSendExternal(e.Target) {
+		return decide.Proof{}, false
+	}
+	for _, src := range e.Data.Sources {
+		if src.Kind != effects.SourcePath || src.Path == "" {
+			continue
+		}
+		p := strings.ReplaceAll(src.Path, `\`, "/")
+		bad := false
+		for _, seg := range strings.Split(p, "/") {
+			if strings.HasPrefix(seg, "~") {
+				bad = true
+				break
+			}
+		}
+		if bad {
+			continue
+		}
+		if _, ok := effectrules.MatchCredentialFileShape(p); ok {
+			return decide.Proof{
+				Kind:      decide.KindSend,
+				Target:    decide.TargetOther,
+				Certainty: decide.CertKnown,
+				Source:    effectProofSource,
+				Flow:      decide.FlowSent,
+			}, true
+		}
+	}
+	return decide.Proof{}, false
+}
+
+func v2PathDoesNotExist(p string) bool {
+	if !strings.HasPrefix(p, "/") {
+		return false
+	}
+	_, err := os.Lstat(p)
+	return os.IsNotExist(err)
 }

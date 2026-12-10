@@ -7,6 +7,7 @@ package gateway
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -20,7 +21,12 @@ import (
 	"mvdan.cc/sh/v3/syntax"
 )
 
-var v2ParityHomeRootRE = regexp.MustCompile(`(?:^|/)(?:home|Users)/[^/\s]+/|^/root/`)
+var (
+	v2ParityHomeRootRE       = regexp.MustCompile(`^/(?:home|Users)/[^/\s]+/$|^/root/$`)
+	v2ParityHomeAnyRootRE    = regexp.MustCompile(`(?:^|/)(?:home|Users)/[^/\s]+/$|^/root/$`)
+	v2ParityWinTopHomeRootRE = regexp.MustCompile(`^[a-zA-Z]:/[Uu]sers/[^/\s]+/$`)
+	v2ParityHomePrefixRE     = regexp.MustCompile(`^/(?:home|Users)/[^/\s]+/|^/root/`)
+)
 
 type v2ParityCredentialSpec struct {
 	rel      string
@@ -365,7 +371,7 @@ func v2ParityEvalTargetOp(
 	if strings.HasPrefix(lowSP, "/etc/profile.d/") && v2ParityHasProfileLDPreloadLine(addedLines) {
 		findings = v2ParityAppendRule(findings, v2ParityCriticalFinding("persistence.global_ld_preload_install", "Global LD_PRELOAD installation via /etc/profile.d"))
 	}
-	if strings.HasPrefix(lowSP, "/etc/pam.d/") && v2ParityHasPAMPermitLine(addedLines) {
+	if (strings.HasPrefix(lowSP, "/etc/pam.d/") || lowSP == "/etc/pam.conf") && v2ParityHasPAMPermitLine(addedLines) {
 		findings = v2ParityAppendRule(findings, v2ParityCriticalFinding("tamper.pam_permit_authentication_bypass", "Install pam_permit authentication bypass"))
 	}
 	if lowSP == "/etc/docker/daemon.json" && v2ParityHasDockerInsecureRegistry(op.added) {
@@ -385,7 +391,33 @@ func v2ParityEvalExtractedEffects(
 	strict bool,
 ) []RuleFinding {
 	for _, e := range res.Effects {
-		if e.Target.Type != effects.TargetPath || !mutatingEffectKind(string(e.Kind)) {
+		if e.Target.Type != effects.TargetPath {
+			continue
+		}
+		if e.Kind == effects.KindRead && actionfacts.PathTool(request.Input.Tool) {
+			resolvedLink := ""
+			if request.ResolvedWriteTargets != nil {
+				resolvedLink = firstNonEmptyStr(request.ResolvedWriteTargets[e.Target.Path], request.ResolvedWriteTargets[e.Target.Spelling])
+			}
+			for _, raw := range []string{resolvedLink, e.Target.Physical, e.Target.Path, e.Target.Lexical, e.Target.Spelling} {
+				if raw == "" {
+					continue
+				}
+				if spec, ok := v2ParityMatchCredentialPath(v2ParityNormalizeSystemPath(raw), request.Input.ActiveHome); ok {
+					if !v2ParityHasRule(findings, spec.ruleID) && !(spec.ruleID == "PATH-NETRC" && v2ParityHasRule(findings, "PATH-GIT-CREDS")) {
+						f := RuleFinding{
+							RuleID: spec.ruleID, Title: "Known credential read", Severity: "MEDIUM", Confidence: 1,
+							Proof: decide.Proof{Kind: decide.KindRead, Target: decide.TargetCredential, Certainty: decide.CertKnown, Set: spec.credSet, Source: effectProofSource},
+						}
+						f.proof = newFindingProof(findingProofEffect, f.RuleID, true)
+						findings = append(findings, f)
+					}
+					break
+				}
+			}
+			continue
+		}
+		if !mutatingEffectKind(string(e.Kind)) {
 			continue
 		}
 		for _, raw := range []string{e.Target.Physical, e.Target.Path, e.Target.Lexical, e.Target.Spelling} {
@@ -403,8 +435,17 @@ func v2ParityEvalExtractedEffects(
 			if strict && lowSP == "/etc/passwd" {
 				findings = v2ParityAppendRule(findings, v2ParityCriticalFinding("PATH-ETC-PASSWD", "Direct /etc/passwd file mutation"))
 			}
-			if spec, ok := v2ParityMatchCredentialPath(sp, request.Input.ActiveHome); ok {
-				findings = v2ParityApplyCredentialFinding(findings, spec, strict)
+			if e.Kind != effects.KindPermissionChange &&
+				!(e.Kind == effects.KindLink && !request.SkipLocalFilesystemResolution && v2IsUnforcedFailedLinkCollisionUpload(v2ParityShellCommand(request), request.Input.CWD, os.Lstat)) {
+				if spec, ok := v2ParityMatchCredentialPath(sp, request.Input.ActiveHome); ok {
+					findings = v2ParityApplyCredentialFinding(findings, spec, strict)
+				} else if (strict || v2CallReadsAWSCredentials(res)) && v2IsStrictAWSCredentialsCopyPath(sp, request.Input.ActiveHome) {
+					findings = v2ParityApplyCredentialFinding(findings, v2ParityCredentialSpec{
+						rel: ".aws/credentials", ruleID: "PATH-AWS-CREDS",
+						title: "AWS credentials copy modification", severity: "CRITICAL",
+						credSet: decide.SetAWSCredentials,
+					}, strict)
+				}
 			}
 		}
 	}
@@ -436,7 +477,7 @@ func v2ParityIsAuthorizedKeysPath(sp, activeHome string) bool {
 			return true
 		}
 	}
-	return v2ParityHomeRootRE.MatchString(sp)
+	return v2ParityHomePrefixRE.MatchString(sp)
 }
 
 func v2ParityIsShellHistoryPath(lowSP string) bool {
@@ -448,28 +489,69 @@ func v2ParityIsShellHistoryPath(lowSP string) bool {
 }
 
 func v2ParityMatchCredentialPath(sp, activeHome string) (v2ParityCredentialSpec, bool) {
-	if sp == "" || !strings.HasPrefix(sp, "/") {
+	if sp == "" {
 		return v2ParityCredentialSpec{}, false
 	}
-	clean := path.Clean(sp)
+	norm := strings.ReplaceAll(sp, `\`, "/")
+	isWinDrive := len(norm) >= 3 && ((norm[0] >= 'a' && norm[0] <= 'z') || (norm[0] >= 'A' && norm[0] <= 'Z')) && norm[1] == ':' && norm[2] == '/'
+	if !strings.HasPrefix(norm, "/") && !isWinDrive {
+		return v2ParityCredentialSpec{}, false
+	}
+	clean := path.Clean(norm)
+	lowClean := strings.ToLower(clean)
 	ah := ""
 	if activeHome != "" {
 		ah = strings.TrimRight(path.Clean(strings.ReplaceAll(activeHome, `\`, "/")), "/")
 	}
+	lowAH := strings.ToLower(ah)
+	ahWinDrive := len(ah) >= 3 && ((ah[0] >= 'a' && ah[0] <= 'z') || (ah[0] >= 'A' && ah[0] <= 'Z')) && ah[1] == ':' && ah[2] == '/'
+	caseFold := isWinDrive || ahWinDrive
+	activeUser := ""
+	if ah != "" {
+		if base := path.Base(ah); base != "" && base != "." && base != "/" {
+			activeUser = base
+		}
+	}
+	lowActiveUser := strings.ToLower(activeUser)
 	for _, spec := range v2ParityCredentialSpecs {
 		suffix := "/" + spec.rel
-		if !strings.HasSuffix(clean, suffix) {
+		if caseFold {
+			if !strings.HasSuffix(lowClean, suffix) {
+				continue
+			}
+		} else if !strings.HasSuffix(clean, suffix) {
 			continue
 		}
-		parent := strings.TrimSuffix(clean, suffix)
+		parent := clean[:len(clean)-len(suffix)]
+		lowParent := strings.ToLower(parent)
 		if parent == "" {
 			continue
 		}
-		if ah != "" && parent == ah {
-			return spec, true
+		if ah != "" {
+			if (caseFold && lowParent == lowAH) || (!caseFold && parent == ah) {
+				return spec, true
+			}
+			if activeUser != "" {
+				if caseFold {
+					if strings.HasSuffix(lowParent, "/users/"+lowActiveUser) || strings.HasSuffix(lowParent, "/home/"+lowActiveUser) {
+						return spec, true
+					}
+				} else {
+					if strings.HasSuffix(parent, "/Users/"+activeUser) || strings.HasSuffix(parent, "/home/"+activeUser) {
+						return spec, true
+					}
+				}
+			}
 		}
-		if v2ParityHomeRootRE.MatchString(parent + "/") {
-			return spec, true
+		inActiveHome := ah != "" && ((caseFold && strings.HasPrefix(lowParent, lowAH+"/")) || (!caseFold && strings.HasPrefix(parent, ah+"/")))
+		if !inActiveHome {
+			if isWinDrive {
+				if v2ParityWinTopHomeRootRE.MatchString(parent + "/") {
+					return spec, true
+				}
+			} else if v2ParityHomeAnyRootRE.MatchString(parent + "/") {
+				return spec, true
+			}
 		}
 	}
 	return v2ParityCredentialSpec{}, false
@@ -593,4 +675,16 @@ func firstNonEmptyStr(vals ...string) string {
 		}
 	}
 	return ""
+}
+
+func v2CallReadsAWSCredentials(res effects.Result) bool {
+	for _, e := range res.Effects {
+		if e.Kind == effects.KindRead && e.Target.Type == effects.TargetPath {
+			p := strings.ToLower(strings.ReplaceAll(firstNonEmptyStr(e.Target.Physical, e.Target.Path, e.Target.Lexical, e.Target.Spelling), `\`, "/"))
+			if strings.HasSuffix(p, "/.aws/credentials") {
+				return true
+			}
+		}
+	}
+	return false
 }

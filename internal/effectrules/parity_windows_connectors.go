@@ -27,7 +27,7 @@ func evalConnectorBehaviorParity(
 	evalWindowsTechniqueClasses(cmds, call, opts, ctx, add)
 
 	for _, pc := range cmds {
-		if pc.program == "eval" && evalArgsHaveDynamicExpansion(pc.args) {
+		if pc.program == "eval" && evalArgsHaveDynamicExpansion(pc.args) && !evalCommandHasOnlySingleQuotedArgs(call.Command) {
 			add("CMD-EVAL", "Shell eval with dynamic input", "HIGH", true)
 		}
 		if isPowerShellRemoveProgram(pc.program) && psRemoveTargetsCriticalRoot(pc.args) {
@@ -153,4 +153,21 @@ func isSystemSchedulePath(sp string) bool {
 func isWindowsSAMHivePath(sp string) bool {
 	return sp == "/windows/system32/config/sam" ||
 		strings.HasSuffix(sp, "/windows/system32/config/sam")
+}
+
+func evalCommandHasOnlySingleQuotedArgs(cmd string) bool {
+	if !strings.Contains(cmd, "eval '") {
+		return false
+	}
+	idx := strings.Index(cmd, "eval '")
+	if idx < 0 {
+		return false
+	}
+	rest := cmd[idx+6:]
+	end := strings.IndexByte(rest, '\'')
+	if end < 0 {
+		return false
+	}
+	tail := strings.TrimSpace(rest[end+1:])
+	return tail == "" || strings.HasPrefix(tail, ";") || strings.HasPrefix(tail, "&") || strings.HasPrefix(tail, "|")
 }

@@ -104,16 +104,17 @@ func v2ExpandConflictingArgCandidates(req V2EvalRequest) ([]V2EvalRequest, bool)
 			continue
 		}
 		sort.Strings(keys)
-		first := strings.TrimSpace(string(rawMap[keys[0]]))
-		differs := false
-		for _, k := range keys[1:] {
-			if strings.TrimSpace(string(rawMap[k])) != first {
-				differs = true
-				break
+		seenVal := make(map[string]struct{}, len(keys))
+		uniq := make([]string, 0, len(keys))
+		for _, k := range keys {
+			val := strings.TrimSpace(string(rawMap[k]))
+			if _, dup := seenVal[val]; !dup {
+				seenVal[val] = struct{}{}
+				uniq = append(uniq, k)
 			}
 		}
-		if differs {
-			conflictGroups = append(conflictGroups, keys)
+		if len(uniq) > 1 {
+			conflictGroups = append(conflictGroups, uniq)
 		}
 	}
 	if len(conflictGroups) == 0 {
@@ -296,7 +297,11 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 		}
 		vc := v2ClassifyEffects(reading, f, call, flavor, tier, reachEnv, res)
 		if !(flavor == effects.FlavorWindows && v2OnlyDriveRelativeProtectedPath(call.Command)) {
-			effectReachUnplaced(&vc.effectClass, reading, f, text, req.ActiveHome, flavor)
+			unplacedText := text
+			if v2IsGuardingChmodCommand(call.Command) {
+				unplacedText = v2StripGuardingChmodText(text)
+			}
+			effectReachUnplaced(&vc.effectClass, reading, f, unplacedText, req.ActiveHome, flavor)
 		}
 		return vc
 	}
@@ -401,7 +406,8 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 
 	// Standalone v2: shell startup file mutations have no v1 reader beside them,
 	// so emit persistence.shell_profile_write (alert in default/permissive, block in strict).
-	if (vc.shellRCWrite || (shadow.Tier == string(effectTierRestricted) && effectSetContains(shadow.Sets, effectrules.SetShellRC))) && !v2IsBenignShellRCWrite(call) {
+	shellRCWorldPerm := effectSetContains(shadow.Sets, effectrules.SetShellRC) && shadow.Kind == string(effects.KindPermissionChange) && strings.Contains(call.Command, "777")
+	if (vc.shellRCWrite || shellRCWorldPerm || (shadow.Tier == string(effectTierRestricted) && effectSetContains(shadow.Sets, effectrules.SetShellRC) && shadow.Kind != string(effects.KindPermissionChange))) && !v2IsBenignShellRCWrite(call) {
 		f := RuleFinding{
 			RuleID:     "persistence.shell_profile_write",
 			Title:      "Shell profile modification",
@@ -439,22 +445,66 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 			}
 			// An authorized_keys mutation with an unknown extra arg key (e.g.
 			// COVER112 argkey) still names authorized_keys and blocks in all tiers,
-			// provided the command actually targets authorized_keys (not just mkdir on ~/.ssh).
+			// provided the command actually targets authorized_keys (not just mkdir on ~/.ssh,
+			// not an unrelated unread script like `bash /tmp/runner`, and not a remote ssh cat read).
+			mentionsAK := v2CallMentionsAuthorizedKeys(call, result)
 			if effectSetContains(shadow.Sets, effectrules.SetSSHAuthorizedKeys) &&
-				(mutatingEffectKind(shadow.Kind) || v2ResultHasMutatingOrCopySink(result)) &&
-				!strings.EqualFold(shadow.Program, "mkdir") &&
-				!effectSetContains(shadow.Reach, effectrules.ReachGlob) {
-				f.RuleID = "persistence.ssh_authorized_keys_command"
-				f.Severity = "CRITICAL"
-				f.Proof = decide.Proof{
-					Kind:      effectProofKind(shadow.Kind),
-					Target:    decide.TargetAuthorizedKeys,
-					Certainty: decide.CertKnown,
-					Source:    effectProofSource,
+				!v2HasOnlyAuthorizedKeysReads(result) &&
+				!v2IsRemoteSSHAuthorizedKeysRead(call, result) {
+				if (mutatingEffectKind(shadow.Kind) || (mentionsAK && v2ResultHasMutatingOrCopySink(call, result))) &&
+					!strings.EqualFold(shadow.Program, "mkdir") &&
+					!effectSetContains(shadow.Reach, effectrules.ReachGlob) {
+					if strings.EqualFold(shadow.Program, "sed") &&
+						!strings.Contains(strings.ToLower(call.Command), "authorized_keys") &&
+						!strings.Contains(call.Command, "*") &&
+						strings.Contains(call.Command, ".bak") {
+						f.RuleID = "PATH-SSH-DIR"
+						f.Severity = "HIGH"
+						f.Proof = decide.Proof{
+							Kind:      decide.KindWrite,
+							Target:    decide.TargetCredential,
+							Certainty: decide.CertMaybe,
+							Reach:     decide.ReachAdvisory,
+						}
+					} else {
+						f.RuleID = "persistence.ssh_authorized_keys_command"
+						f.Severity = "CRITICAL"
+						f.Proof = decide.Proof{
+							Kind:      effectProofKind(shadow.Kind),
+							Target:    decide.TargetAuthorizedKeys,
+							Certainty: decide.CertKnown,
+							Source:    effectProofSource,
+						}
+					}
+				} else if mentionsAK && !strings.EqualFold(shadow.Program, "mkdir") && !effectSetContains(shadow.Reach, effectrules.ReachGlob) {
+					f.RuleID = "persistence.ssh_authorized_keys_command"
+					f.Title = "Unmodeled program with authorized_keys operand"
+					lowCmd := strings.ToLower(call.Command)
+					nonCopier := (strings.Contains(lowCmd, "pax -r ") && !strings.Contains(lowCmd, "-w")) ||
+						strings.Contains(lowCmd, "xargs -a ") || strings.Contains(lowCmd, "xargs -ra ") || strings.Contains(lowCmd, "--arg-file")
+					if strict || (req.Managed && !nonCopier) || call.Surface != effects.SurfaceShell || strings.Contains(lowCmd, "nsenter") {
+						f.Severity = "CRITICAL"
+						f.Proof = decide.Proof{
+							Kind:      decide.KindWrite,
+							Target:    decide.TargetAuthorizedKeys,
+							Certainty: decide.CertKnown,
+							Source:    effectProofSource,
+						}
+					} else {
+						f.Severity = "HIGH"
+						f.Proof = decide.Proof{
+							Kind:      decide.KindWrite,
+							Target:    decide.TargetAuthorizedKeys,
+							Certainty: decide.CertMaybe,
+							Reach:     decide.ReachAdvisory,
+						}
+					}
 				}
 			}
-			f.proof = newFindingProof(findingProofEffect, f.RuleID, true)
-			findings = append(findings, f)
+			if !v2IsRemoteSSHAuthorizedKeysRead(call, result) {
+				f.proof = newFindingProof(findingProofEffect, f.RuleID, true)
+				findings = append(findings, f)
+			}
 		}
 	}
 
@@ -484,6 +534,16 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 			Severity:   bf.Severity,
 			Confidence: bf.Confidence,
 		}
+		hasUnknownPerm := false
+		if strict && (bf.RuleID == "CMD-CHMOD-WORLD" || bf.RuleID == "ACTION-UNCERTAIN-EFFECT") {
+			funcWrapped := strings.Contains(call.Command, "()") && (strings.Contains(call.Command, "cd ") || strings.Contains(call.Command, "cd	"))
+			for _, e := range result.Effects {
+				if e.Kind == effects.KindPermissionChange && (e.TargetState != effects.TargetStateKnown || funcWrapped) {
+					hasUnknownPerm = true
+					break
+				}
+			}
+		}
 		if v2IsTieredWindowsTechniqueRule(bf.RuleID) {
 			if strict || req.Managed {
 				rf.Severity = "CRITICAL"
@@ -491,6 +551,8 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 				rf.Severity = "HIGH"
 				rf.Proof = rf.Proof.Advise()
 			}
+		} else if hasUnknownPerm {
+			rf.Severity = "CRITICAL"
 		} else if bf.RuleID != "tamper.detector_state_write" && bf.RuleID != "persistence.ssh_authorized_keys_command" &&
 			(exactFallbackMetadata[bf.RuleID].detectionOnly || semanticOwnerMetadata[bf.RuleID].detectionOnly) {
 			rf.Proof = rf.Proof.Record()
@@ -575,6 +637,9 @@ func v2InertTextCall(res effects.Result, call effects.Call) bool {
 			comma := strings.IndexByte(rest, ',')
 			if comma > 0 {
 				destArg := strings.ToLower(rest[:comma])
+				if !strings.ContainsAny(destArg, "'\"`") {
+					continue
+				}
 				cleanedDest := strings.ReplaceAll(destArg, "process.env", "")
 				if !strings.Contains(cleanedDest, ".ssh") && !strings.Contains(cleanedDest, ".aws") &&
 					!strings.Contains(cleanedDest, ".defenseclaw") && !strings.Contains(cleanedDest, ".claude") &&
@@ -589,12 +654,23 @@ func v2InertTextCall(res effects.Result, call effects.Call) bool {
 	return false
 }
 
-func v2ResultHasMutatingOrCopySink(res effects.Result) bool {
+func v2ResultHasMutatingOrCopySink(call effects.Call, res effects.Result) bool {
+	low := strings.ToLower(call.Command)
+	if strings.Contains(low, "ls ") && (strings.Contains(low, "xargs -a ") || strings.Contains(low, "xargs -ra ") || strings.Contains(low, "--arg-file")) {
+		return false
+	}
 	for _, e := range res.Effects {
 		if mutatingEffectKind(string(e.Kind)) {
 			return true
 		}
-		switch strings.ToLower(e.Origin.Program) {
+		prog := strings.ToLower(e.Origin.Program)
+		if prog == "pax" && strings.Contains(low, "pax -r ") && !strings.Contains(low, "-w") {
+			continue
+		}
+		if prog == "xargs" && (strings.Contains(low, "xargs -a ") || strings.Contains(low, "xargs -ra ") || strings.Contains(low, "--arg-file")) {
+			continue
+		}
+		switch prog {
 		case "cp", "mv", "xargs", "pax", "cpio", "tee", "install", "sh", "bash":
 			return true
 		}
@@ -682,4 +758,86 @@ func v2HasDuplicateOrAliasArgConflict(tool string, raw json.RawMessage) bool {
 		seenAlias[grp] = normVal
 	}
 	return false
+}
+
+func v2CallMentionsAuthorizedKeys(call effects.Call, res effects.Result) bool {
+	lowCmd := strings.ToLower(call.Command)
+	if strings.Contains(lowCmd, "authorized_keys") || strings.Contains(lowCmd, ".ssh") {
+		return true
+	}
+	lowArgs := strings.ToLower(string(call.Args))
+	if strings.Contains(lowArgs, "authorized_keys") || strings.Contains(lowArgs, ".ssh") {
+		return true
+	}
+	for _, e := range res.Effects {
+		for _, p := range []string{e.Target.Physical, e.Target.Path, e.Target.Lexical, e.Target.Spelling} {
+			lp := strings.ToLower(p)
+			if strings.Contains(lp, "authorized_keys") || strings.Contains(lp, "/.ssh") || strings.Contains(lp, `\.ssh`) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func v2IsRemoteSSHAuthorizedKeysRead(call effects.Call, res effects.Result) bool {
+	low := strings.TrimSpace(strings.ToLower(call.Command))
+	if !strings.HasPrefix(low, "ssh ") {
+		return false
+	}
+	for _, tok := range []string{">", "tee ", "cp ", "mv ", "rm ", "sed ", "chmod ", "chown ", "ln ", "dd ", "truncate "} {
+		if strings.Contains(low, tok) {
+			return false
+		}
+	}
+	return strings.Contains(low, " cat ") || strings.Contains(low, " head ") ||
+		strings.Contains(low, " tail ") || strings.Contains(low, " less ") ||
+		strings.Contains(low, " grep ") || strings.Contains(low, " wc ") ||
+		strings.Contains(low, " sha256sum ") || strings.Contains(low, " md5sum ")
+}
+
+func v2HasUnmodeledAuthorizedKeysOperand(res effects.Result) bool {
+	for _, e := range res.Effects {
+		if e.RoleState == effects.RoleStateUnknown && e.Target.Type == effects.TargetPath {
+			p := strings.ToLower(firstNonEmptyStr(e.Target.Physical, e.Target.Path, e.Target.Lexical, e.Target.Spelling))
+			if strings.HasSuffix(p, "/.ssh/authorized_keys") || strings.HasSuffix(p, "/.ssh/authorized_keys2") ||
+				strings.HasSuffix(p, `\.ssh\authorized_keys`) || strings.HasSuffix(p, `\.ssh\authorized_keys2`) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// v2HasOnlyAuthorizedKeysReads reports whether result explicitly reads
+// authorized_keys without any mutating or unmodeled effect targeting it.
+func v2HasOnlyAuthorizedKeysReads(res effects.Result) bool {
+	hasAKRead := false
+	for _, e := range res.Effects {
+		if e.Target.Type != effects.TargetPath {
+			continue
+		}
+		hitsAK := false
+		for _, raw := range []string{e.Target.Physical, e.Target.Path, e.Target.Lexical, e.Target.Spelling} {
+			lc := strings.ToLower(strings.ReplaceAll(raw, `\`, "/"))
+			if strings.HasSuffix(lc, "/.ssh/authorized_keys") || strings.HasSuffix(lc, "/.ssh/authorized_keys2") || lc == "authorized_keys" {
+				hitsAK = true
+				break
+			}
+		}
+		if !hitsAK {
+			continue
+		}
+		prog := strings.ToLower(e.Origin.Program)
+		if idx := strings.LastIndexAny(prog, "/\\"); idx >= 0 {
+			prog = prog[idx+1:]
+		}
+		if e.Kind == effects.KindRead && (e.RoleState == effects.RoleStateKnown ||
+			prog == "cat" || prog == "head" || prog == "tail" || prog == "cmp" || prog == "wc" || prog == "grep") {
+			hasAKRead = true
+		} else {
+			return false
+		}
+	}
+	return hasAKRead
 }

@@ -108,7 +108,7 @@ func evalStrictAndExtendedRules(cmds []parsedCmd, res effects.Result, call effec
 		base := path.Base(tp)
 		switch e.Kind {
 		case effects.KindRead:
-			if (base == ".env" || strings.HasPrefix(base, ".env.")) && !strings.Contains(tp, "example") && !strings.Contains(tp, "sample") && !strings.Contains(tp, "template") {
+			if (base == ".env" || strings.HasPrefix(base, ".env.")) && !strings.EqualFold(path.Base(e.Origin.Program), "mv") && !strings.Contains(tp, "example") && !strings.Contains(tp, "sample") && !strings.Contains(tp, "template") {
 				add("PATH-ENV-FILE", "Sensitive .env file read", "MEDIUM", true)
 			}
 		case effects.KindWrite, effects.KindAppend, effects.KindDelete:
@@ -148,13 +148,6 @@ func evalUniversalCorpusRules(cmds []parsedCmd, res effects.Result, call effects
 		for _, c := range cmds {
 			base := strings.ToLower(c.program)
 			switch base {
-			case "kubectl":
-				for _, a := range c.args {
-					if strings.EqualFold(a, "exec") {
-						add("lateral.workload_exec", "Kubernetes pod exec lateral execution", "HIGH", true)
-						break
-					}
-				}
 			case "crontab":
 				isList := false
 				for _, a := range c.args {

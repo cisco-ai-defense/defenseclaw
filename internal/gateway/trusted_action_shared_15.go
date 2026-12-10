@@ -146,6 +146,7 @@ func noteMeetBudget(generation *compiledRulePackCategories, budget *trustedActio
 }
 
 type trustedActionRequest struct {
+	preAnalyzedFacts *actionfacts.Facts
 	Input      actionfacts.Input
 	LegacyText string
 	Connector  string
@@ -203,6 +204,7 @@ type trustedActionRequest struct {
 	// podExecReading marks the reading of the command a pod exec runs
 	// (podExecTwinRequests), which is not read for pod execs again.
 	podExecReading bool
+	statementBounded bool
 	// argvTextTwin marks the argv text twin of a word-list call
 	// (argvTextTwinRequest), which is not twinned again.
 	argvTextTwin bool

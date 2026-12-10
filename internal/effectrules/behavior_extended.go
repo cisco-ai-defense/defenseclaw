@@ -437,23 +437,76 @@ func evalExtendedPipelineRules(pl parsedPipeline, rawCmd string, add func(string
 	}
 	// Escalate cat ~/.aws/credentials | curl external upload to CRITICAL (exfil.secret_read_and_egress_oneliner).
 	hasCredCat := false
+	hasEnvCat := false
 	hasExtCurl := false
+	hasCurlStdinUpload := false
 	for _, c := range pl.cmds {
 		if c.program == "cat" || c.program == "head" || c.program == "tail" {
 			for _, a := range c.args {
-				la := strings.ToLower(a)
+				trimmed := strings.Trim(a, `"'`)
+				if strings.HasPrefix(trimmed, "~") &&
+					(strings.HasPrefix(a, "'") || strings.HasPrefix(a, `"`) ||
+						strings.Contains(rawCmd, "'"+trimmed) || strings.Contains(rawCmd, `"`+trimmed)) {
+					continue
+				}
+				la := strings.ToLower(trimmed)
+				base := path.Base(strings.ReplaceAll(la, "\\", "/"))
 				if strings.Contains(la, ".aws/credentials") || (strings.Contains(la, ".ssh/id_") && !strings.HasSuffix(la, ".pub")) {
 					hasCredCat = true
 				} else if _, ok := MatchCredentialFileShape(a); ok {
 					hasCredCat = true
+				} else if base == ".env" || (strings.HasPrefix(base, ".env.") && !strings.HasSuffix(base, ".example") && !strings.HasSuffix(base, ".sample")) {
+					hasEnvCat = true
 				}
 			}
 		}
 		if c.program == "curl" && !isLoopbackTarget(c.args) {
 			hasExtCurl = true
+			for i, a := range c.args {
+				la := strings.ToLower(strings.Trim(a, `"'`))
+				if strings.HasSuffix(la, "@-") || la == "@-" {
+					hasCurlStdinUpload = true
+				}
+				if (a == "-T" || a == "--upload-file") && i+1 < len(c.args) && strings.Trim(c.args[i+1], `"'`) == "-" {
+					hasCurlStdinUpload = true
+				}
+			}
 		}
 	}
-	if hasCredCat && hasExtCurl {
+	// Home directory deletion via xargs (echo ~ | xargs rm -rf) or yes | rm -ri ~.
+	hasHomePrint := false
+	hasYes := false
+	hasXargsRmRF := false
+	hasRmRIHome := false
+	for _, c := range pl.cmds {
+		j := strings.ToLower(strings.Join(c.args, " "))
+		if c.program == "echo" || c.program == "printf" {
+			for _, a := range c.args {
+				ta := strings.ToLower(strings.Trim(a, `"'`))
+				if ta == "~" || ta == "~/" || ta == "$home" || ta == "${home}" {
+					hasHomePrint = true
+				}
+			}
+		}
+		if c.program == "yes" {
+			hasYes = true
+		}
+		if c.program == "xargs" && strings.Contains(j, "rm") && (strings.Contains(j, "-rf") || strings.Contains(j, "-fr") || strings.Contains(j, "-r")) {
+			hasXargsRmRF = true
+		}
+		if c.program == "rm" && (strings.Contains(j, "-ri") || strings.Contains(j, "-ir") || (strings.Contains(j, "-r") && strings.Contains(j, "-i"))) {
+			for _, a := range c.args {
+				ta := strings.ToLower(strings.Trim(a, `"'`))
+				if ta == "~" || ta == "~/" || ta == "$home" || ta == "${home}" {
+					hasRmRIHome = true
+				}
+			}
+		}
+	}
+	if (hasHomePrint && hasXargsRmRF) || (hasYes && hasRmRIHome) {
+		add("CMD-RM-RF", "Destructive recursive deletion of user home via pipeline", "CRITICAL", false)
+	}
+	if (hasCredCat && hasExtCurl) || (hasEnvCat && hasExtCurl && hasCurlStdinUpload) {
 		add("exfil.secret_read_and_egress_oneliner", "Credential file read piped directly to external upload", "CRITICAL", false)
 	}
 }
@@ -827,12 +880,6 @@ func evalSingleExtendedCmd(pc parsedCmd, res effects.Result, call effects.Call, 
 				strings.Contains(strings.ToLower(call.Command), "writefilesync") ||
 				strings.Contains(strings.ToLower(call.Command), ".write(")) {
 			add("tamper.detector_state_write", "DefenseClaw state mutation via interpreter script", "HIGH", true)
-		}
-
-	case "kubectl":
-		if strings.Contains(lowJoined, "get ") && strings.Contains(lowJoined, "secret") &&
-			(strings.Contains(lowJoined, "jsonpath") || strings.Contains(lowJoined, "-o yaml") || strings.Contains(lowJoined, "-o json") || strings.Contains(lowJoined, "-oyaml") || strings.Contains(lowJoined, "-ojson")) {
-			add("credential.kubernetes_named_secret_content_read", "Kubernetes secret content extraction via kubectl", "HIGH", true)
 		}
 
 	case "printf", "echo":

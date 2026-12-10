@@ -1499,6 +1499,11 @@ func knownCredentialFileUploadProof(result effects.Result, f *semanticpb.EffectF
 		return decide.Proof{}, false
 	}
 	path := f.GetTarget().GetPath()
+	for _, seg := range strings.Split(strings.ReplaceAll(path, `\`, "/"), "/") {
+		if strings.HasPrefix(seg, "~") {
+			return decide.Proof{}, false
+		}
+	}
 	_, ok := actionfacts.MatchCredentialFileShape(path)
 	if !ok {
 		return decide.Proof{}, false
@@ -1520,6 +1525,9 @@ func effectSendExternal(t effects.Target) bool {
 		if u, err := url.Parse(t.URL); err == nil {
 			host = u.Hostname()
 		}
+	}
+	if at := strings.LastIndex(host, "@"); at >= 0 {
+		host = host[at+1:]
 	}
 	host = strings.Trim(strings.ToLower(strings.TrimSpace(host)), "[]")
 	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
