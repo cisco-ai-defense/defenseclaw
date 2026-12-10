@@ -2612,7 +2612,7 @@ func (w *walker) command(c *Cmd, dialect Dialect, depth int, cond bool) {
 			// One word to a copier: as before, its write keeps the operands
 			// from input reason (GAP-1317).
 			operandWords = append(append([]Word(nil), operandWords...), Word{Value: piped, Static: true})
-		case bareXargs && inExact && (entry.Pos == PosSourcesDest || entry.Pos == PosLinkTargetLink || entry.Pos == PosAllRead):
+		case bareXargs && inExact && (entry.Pos == PosSourcesDest || entry.Pos == PosLinkTargetLink || entry.Pos == PosAllRead || entry.Pos == PosAllDelete):
 			if items, ok := xargsInputItems(inText); ok {
 				operandWords = append([]Word(nil), operandWords...)
 				for _, item := range items {

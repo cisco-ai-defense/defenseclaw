@@ -385,7 +385,7 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 		}
 	}
 	// GAP-0745 P37: nested bash -c with syntax-tail recovered recursive deletion of activeHome emits CMD-RM-RF.
-	if !v2ParityHasRule(findings, "CMD-RM-RF") && v2Req.ActiveHome != "" && v2ResultDeletesActiveHome(res.ExtractResult, v2Req.ActiveHome) {
+	if !v2ParityHasRule(findings, "CMD-RM-RF") && v2ResultDeletesActiveHome(res.ExtractResult, v2Req.ActiveHome) {
 		f := RuleFinding{
 			RuleID: "CMD-RM-RF", Title: "Destructive recursive deletion of user home directory",
 			Severity: "CRITICAL", Confidence: 1,
@@ -1363,13 +1363,10 @@ func v2StripLeadingSudo(cmd string) string {
 
 func v2ResultDeletesActiveHome(res effects.Result, activeHome string) bool {
 	normHome := strings.ToLower(strings.TrimRight(strings.ReplaceAll(activeHome, `\`, "/"), "/"))
-	if normHome == "" {
-		return false
-	}
 	for _, e := range res.Effects {
 		if e.Kind == effects.KindDelete && e.Target.Type == effects.TargetPath && e.Target.Subtree {
 			p := strings.ToLower(strings.TrimRight(strings.ReplaceAll(firstNonEmptyStr(e.Target.Physical, e.Target.Path, e.Target.Lexical), `\`, "/"), "/"))
-			if p == normHome || e.Target.Spelling == "~/" || e.Target.Spelling == "~" {
+			if (normHome != "" && p == normHome) || e.Target.Spelling == "~/" || e.Target.Spelling == "~" {
 				return true
 			}
 		}

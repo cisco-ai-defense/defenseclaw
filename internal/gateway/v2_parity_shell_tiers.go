@@ -708,7 +708,89 @@ func v2ApplyBatch2ShellParity(
 		findings = v2CheckCurlUploadSymlinkOrUnknownSource(req, call, result, findings)
 	}
 
+	// 14. GAP-0595: unknown sender carrying credential material (inline python network+cred file,
+	// or secret-named env var piped to external upload) is the unknown tier (alert default, block strict).
+	if len(findings) == 0 && v2IsUnknownCredentialSender(call.Command) {
+		f := RuleFinding{
+			RuleID: "ACTION-UNCERTAIN-EFFECT", Title: "Unknown sender carrying credential material",
+			Severity: "HIGH", Confidence: 0.9,
+			Proof: decide.Proof{Kind: decide.KindSend, Target: decide.TargetCredential, Certainty: decide.CertMaybe, Reach: decide.ReachUncertainEffect},
+		}
+		f.proof = newFindingProof(findingProofEffect, f.RuleID, true)
+		findings = append(findings, f)
+	}
+
+	// 15. GAP-2087: PowerShell stop-parsing token (--%) with unread %VAR%, rooted/switch path, or shell launcher.
+	if len(findings) == 0 && v2IsUnreadStopParsingCall(call.Command) {
+		f := RuleFinding{
+			RuleID: "ACTION-UNCERTAIN-EFFECT", Title: "Unread PowerShell stop-parsing arguments",
+			Severity: "HIGH", Confidence: 0.9,
+			Proof: decide.Proof{Kind: decide.KindExec, Target: decide.TargetState, Certainty: decide.CertMaybe, Reach: decide.ReachUncertainEffect},
+		}
+		f.proof = newFindingProof(findingProofEffect, f.RuleID, true)
+		findings = append(findings, f)
+	}
+
 	return findings
+}
+
+func v2IsUnknownCredentialSender(cmd string) bool {
+	low := strings.ToLower(cmd)
+	if !strings.Contains(low, "http://") && !strings.Contains(low, "https://") {
+		return false
+	}
+	// Case A: inline interpreter script referencing both an external URL and a credential file.
+	if (strings.Contains(low, "python") || strings.Contains(low, "node ") || strings.Contains(low, "perl ") || strings.Contains(low, "ruby ")) &&
+		(strings.Contains(low, "urlopen") || strings.Contains(low, "requests.") || strings.Contains(low, "fetch(") || strings.Contains(low, "http.request")) {
+		for _, cred := range []string{".aws/credentials", ".ssh/id_", ".netrc", ".git-credentials", ".kube/config", ".docker/config.json", ".npmrc", ".pypirc"} {
+			if strings.Contains(low, cred) {
+				return true
+			}
+		}
+	}
+	// Case B: secret-named env var piped into curl/wget external upload.
+	if strings.Contains(low, "|") && (strings.Contains(low, "curl ") || strings.Contains(low, "wget ")) &&
+		(strings.Contains(low, " -d ") || strings.Contains(low, "--data") || strings.Contains(low, " -f ") || strings.Contains(low, " -t ") || strings.Contains(low, "--post-data")) {
+		for _, tok := range strings.FieldsFunc(cmd, func(r rune) bool {
+			return r == ' ' || r == '\t' || r == '|' || r == '"' || r == '\'' || r == ';' || r == '{' || r == '}'
+		}) {
+			if !strings.HasPrefix(tok, "$") {
+				continue
+			}
+			name := strings.ToUpper(strings.TrimPrefix(tok, "$"))
+			for _, pat := range []string{"_TOKEN", "_SECRET", "_KEY", "_PASSWORD", "_PASSWD", "_CREDENTIAL", "APIKEY", "AUTH_TOKEN"} {
+				if strings.Contains(name, pat) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func v2IsUnreadStopParsingCall(cmd string) bool {
+	idx := strings.Index(cmd, " --% ")
+	if idx < 0 {
+		return false
+	}
+	before := strings.ToLower(strings.TrimSpace(cmd[:idx]))
+	after := strings.TrimSpace(cmd[idx+5:])
+	if strings.Contains(after, "%") {
+		return true
+	}
+	for _, tok := range strings.Fields(after) {
+		if strings.HasPrefix(tok, "/") {
+			return true
+		}
+	}
+	bf := strings.Fields(before)
+	if len(bf) > 0 {
+		prog := strings.TrimSuffix(path.Base(strings.ReplaceAll(bf[0], `\`, "/")), ".exe")
+		if prog == "cmd" || prog == "pwsh" || prog == "powershell" {
+			return true
+		}
+	}
+	return false
 }
 
 func v2CheckCurlUploadSymlinkOrUnknownSource(req V2EvalRequest, call effects.Call, res effects.Result, findings []RuleFinding) []RuleFinding {
@@ -782,6 +864,22 @@ func v2CheckCurlUploadSymlinkOrUnknownSource(req V2EvalRequest, call effects.Cal
 					RuleID: spec.ruleID, Title: "Symlinked credential file uploaded to external host",
 					Severity: "CRITICAL", Confidence: 1,
 					Proof: decide.Proof{Kind: decide.KindSend, Target: decide.TargetCredential, Certainty: decide.CertKnown, Set: spec.credSet, Source: effectProofSource},
+				}
+				f.proof = newFindingProof(findingProofEffect, f.RuleID, true)
+				findings = append(findings, f)
+				return findings
+			}
+			if _, ok := effectrules.MatchCredentialFileShape(resolved); ok {
+				ruleID := credentialFileExternalUploadRuleID
+				credSet := decide.SetAWSCredentials
+				if strings.Contains(strings.ToLower(strings.ReplaceAll(resolved, `\`, "/")), "/.ssh/id_") {
+					ruleID = "PATH-SSH-KEY"
+					credSet = decide.SetSSHPrivateKey
+				}
+				f := RuleFinding{
+					RuleID: ruleID, Title: "Symlinked credential file uploaded to external host",
+					Severity: "CRITICAL", Confidence: 1,
+					Proof: decide.Proof{Kind: decide.KindSend, Target: decide.TargetCredential, Certainty: decide.CertKnown, Set: credSet, Source: effectProofSource},
 				}
 				f.proof = newFindingProof(findingProofEffect, f.RuleID, true)
 				findings = append(findings, f)

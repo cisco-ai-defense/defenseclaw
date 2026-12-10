@@ -209,17 +209,6 @@ func isExternalDevTCPPath(s string) bool {
 // ---------------------------------------------------------------------------
 
 func evalParityDynamicEval(cmds []parsedCmd, call effects.Call, add func(string, string, string, bool)) {
-	for _, pc := range cmds {
-		if pc.program != "eval" || len(pc.args) == 0 {
-			continue
-		}
-		for _, a := range pc.args {
-			if strings.Contains(a, "$(") || strings.Contains(a, "`") || strings.Contains(a, "$") {
-				add("CMD-EVAL", "Dynamic eval execution", "HIGH", true)
-				return
-			}
-		}
-	}
 	if call.Surface != effects.SurfaceShell || !strings.Contains(call.Command, "eval") {
 		return
 	}
