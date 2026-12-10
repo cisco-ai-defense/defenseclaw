@@ -349,6 +349,7 @@ func (facts apiGuardrailEvaluateV8Facts) emitLog(
 			input.DefenseClawUserName = v8UserName(caller.Name, hookV8OptionalIdentifier)
 		}
 		caller.Identity.applyTo(&input)
+		avcAgentFieldsFor(ctx).applyTo(&input)
 		return builder.BuildLogGuardrailEvaluationCompleted(input)
 	})
 	return err
@@ -487,5 +488,6 @@ func (facts apiGuardrailEvaluateV8Facts) traceInput(
 		input.DefenseClawUserName = v8UserName(caller.Name, hookV8OptionalIdentifier)
 	}
 	caller.Identity.applyTo(&input)
+	avcAgentFieldsFor(ctx).applyTo(&input)
 	return input, true
 }

@@ -733,8 +733,26 @@ func buildHookOptionsForCall(connector, event, apiAddr, _ string, enterpriseMana
 		// runtime descriptor (no-op elsewhere).
 		applyStandaloneManagedHookTransport(&opts, connector)
 	}
+	// A Secure Client hook names its agent's executable
+	// (hookexec.AgentExecutableHeader), so a gateway under the AI Defense
+	// 2.0 contracts can name the discovered install the call comes from.
+	// Secure Client has no machine-policy summary, so the foreign-hook guard
+	// that names the surface elsewhere never runs there. The walk reads the
+	// process table only (a few ancestor lookups), and the value is a claim
+	// the gateway matches against discovered installs, never a policy input.
+	applySecureClientAgentExecutable(&opts)
 
 	return opts
+}
+
+// applySecureClientAgentExecutable names the agent's executable on the
+// options of a Secure Client hook whose managed runtime resolved. Every
+// other hook, and one that fails before contacting the gateway, skips the
+// process walk.
+func applySecureClientAgentExecutable(opts *hookexec.Options) {
+	if opts.ManagedEnterprise && opts.SecureClient && opts.ManagedRuntimeFailure == "" {
+		opts.AgentExecutable = hookAgentExecutable()
+	}
 }
 
 // ReadHookSidecar reads only the gateway address from a per-user hook

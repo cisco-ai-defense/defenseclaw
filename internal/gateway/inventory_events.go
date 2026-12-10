@@ -143,6 +143,20 @@ type endpointInventoryComponent struct {
 	skillManifest      string
 	skillManifestPart  int
 	skillManifestParts int
+	// AI Defense 2.0 AVC agent ID fields (inventory_avc_agent_ids.go),
+	// empty off that gate. avcAgentIDs names the installs a component
+	// belongs to; the others describe an agent_install row.
+	avcAgentIDs                 []string
+	avcAgentID                  string
+	agentClassID                string
+	agentInstallLocation        string
+	agentInstallDisplayLocation string
+	agentInstallType            string
+	agentInstallFirstSeen       string
+	avcAgentUsers               []string
+	// mcpRuntimeFingerprint is a Cursor server's beforeMCPExecution name
+	// (cursorMCPRuntimeFingerprint).
+	mcpRuntimeFingerprint string
 }
 
 // endpointInventoryCarrier is an atomic, typed snapshot split into parallel
@@ -267,6 +281,9 @@ func emitEndpointInventory(
 	}
 	// One write per cycle at most, and none at all in steady state.
 	defer publish.cycle.commit()
+	// Under the AI Defense 2.0 contracts a full scan's installs are
+	// registered before any row names them.
+	refreshAvcAgents(discoveryReport)
 
 	connectorComponents, connectorPartial := endpointConnectorComponents(reg)
 	firstErr := emitEndpointInventorySnapshot(
@@ -432,6 +449,7 @@ func emitEndpointInventory(
 			toolState.recordMetric(ctx, "export", outcome, reason)
 		}
 		rows, toolPartial := toolState.observedComponents()
+		rows = bindObservedMCPToolParents(rows, perConnectorMCP)
 		snapshotPartial := observedReadPartial || toolPartial
 		err := emitEndpointInventorySnapshot(ctx, emitter, "endpoint_mcp_observed_tool_inventory", rows, snapshotPartial,
 			inventoryAction(config.ObservabilityV8ManagedMCPInventoryAction), publish)
@@ -448,6 +466,24 @@ func emitEndpointInventory(
 			outcome = "empty"
 		}
 		toolState.recordMetric(ctx, "export", outcome, reason)
+	}
+	if avcAgentActive() {
+		// One agent_install record per discovered install, with the accounts
+		// whose user-scoped components link to it.
+		var linked [][]endpointInventoryComponent
+		linked = append(linked, perConnectorMCP)
+		if discoveryReport != nil {
+			linked = append(linked,
+				discoveredEntriesFromReport(*discoveryReport, inventory.SignalSkill, "skill"),
+				discoveredEntriesFromReport(*discoveryReport, inventory.SignalPlugin, "plugin"),
+				discoveredMCPEntriesFromReport(*discoveryReport))
+		}
+		if installs, ok := agentInstallComponents(avcAgentUsersOf(linked...), time.Now()); ok {
+			if err := emitEndpointInventorySnapshot(ctx, emitter, endpointAgentInstallSource, installs, false,
+				inventoryAction(config.ObservabilityV8ManagedAgentInventoryAction), publish); err != nil && firstErr == nil {
+				firstErr = err
+			}
+		}
 	}
 	return firstErr
 }
@@ -731,6 +767,7 @@ func perConnectorMCPEntriesForOSWithHomeGuardStatus(cfg *config.Config, reg *con
 				mcpSourceScope:          inventoryStableToken(server.SourceScope, 64),
 				mcpServerURL:            serverURL,
 				mcpRuntimeServerName:    runtimeName,
+				mcpRuntimeFingerprint:   cursorMCPRuntimeFingerprint(connectorName, server),
 				mcpIsRemote:             server.URL != "",
 				mcpURLHost:              host,
 				mcpAuthProviderType:     inventoryStableToken(server.AuthProviderType, 64),
@@ -1396,7 +1433,7 @@ func emitEndpointInventoryComponents(
 	if scanID == "" {
 		scanID = "inventory-" + uuid.NewString()
 	}
-	components = append([]endpointInventoryComponent(nil), components...)
+	components = stampAvcAgentIDs(append([]endpointInventoryComponent(nil), components...))
 	sort.SliceStable(components, func(left, right int) bool {
 		if components[left].itemName != components[right].itemName {
 			return components[left].itemName < components[right].itemName
@@ -1437,7 +1474,7 @@ func emitInventorySnapshot(
 	if scanID == "" {
 		scanID = "inventory-" + uuid.NewString()
 	}
-	components = append([]endpointInventoryComponent(nil), components...)
+	components = stampAvcAgentIDs(append([]endpointInventoryComponent(nil), components...))
 	sort.SliceStable(components, func(left, right int) bool {
 		if components[left].itemName != components[right].itemName {
 			return components[left].itemName < components[right].itemName
@@ -1661,6 +1698,16 @@ func endpointInventoryCarrierFor(
 			mcpMetadata:    observability.Present(observability.TelemetryStructuredDefenseClawInventoryMcpMetadata{Items: metadata}),
 		}, true
 	case config.ObservabilityV8ManagedAgentInventoryAction:
+		if len(components) > 0 && components[0].componentType == "agent_install" {
+			// AI Defense 2.0 agent_install rows carry no aggregate carrier:
+			// each is its own ai_component.observed record.
+			for _, component := range components {
+				if component.componentType != "agent_install" || component.avcAgentID == "" {
+					return endpointInventoryCarrier{}, false
+				}
+			}
+			return endpointInventoryCarrier{}, true
+		}
 		identifiers := make([]observability.TelemetryStructuredDefenseClawInventoryAgentIdentifier, 0, len(components))
 		metadata := make([]observability.TelemetryStructuredDefenseClawInventoryAgentMetadataItem, 0, len(components))
 		for _, component := range components {
@@ -1873,6 +1920,7 @@ func emitEndpointInventoryComponent(
 		if len(component.skillAgents) > 0 {
 			input.DefenseClawInventorySkillAgents = observability.Present(component.skillAgents)
 		}
+		applyAvcAgentComponentFields(&input, component)
 		if component.skillManifestHash != "" {
 			input.DefenseClawInventorySkillManifestHash = observability.Present(component.skillManifestHash)
 			input.DefenseClawInventorySkillManifestSize = observability.Present(component.skillManifestSize)

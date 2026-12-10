@@ -2594,6 +2594,12 @@ groups:
     requirement_level: recommended
   - ref: defenseclaw.user.name
     requirement_level: recommended
+  - ref: defenseclaw.agent.avc.agent_id
+    requirement_level: recommended
+  - ref: defenseclaw.agent.avc.resolution
+    requirement_level: recommended
+  - ref: defenseclaw.agent.class.id
+    requirement_level: recommended
   body_fields:
   - ref: defenseclaw.finding.id
     requirement_level: required
@@ -2664,6 +2670,12 @@ groups:
   - ref: defenseclaw.user.id_kind
     requirement_level: recommended
   - ref: defenseclaw.user.name
+    requirement_level: recommended
+  - ref: defenseclaw.agent.avc.agent_id
+    requirement_level: recommended
+  - ref: defenseclaw.agent.avc.resolution
+    requirement_level: recommended
+  - ref: defenseclaw.agent.class.id
     requirement_level: recommended
   body_fields:
   - ref: defenseclaw.scan.id

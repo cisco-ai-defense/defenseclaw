@@ -620,6 +620,7 @@ func acpAgentInvokeInputV8(
 	input.DefenseClawUserName = v8UserName(caller.Name, hookV8OptionalIdentifier)
 	agentIdentityV8FactsForTraffic(ctx, AgentIdentityFromContext(ctx)).applyTo(&input)
 	caller.Identity.applyTo(&input)
+	avcAgentFieldsFor(ctx).applyTo(&input)
 	return input
 }
 

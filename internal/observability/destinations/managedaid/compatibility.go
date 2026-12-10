@@ -348,6 +348,7 @@ func projectManagedVerdict(
 			managedStringAttribute("defenseclaw.verdict.rule_ids", strings.Join(ruleIDs, ",")))
 	}
 	projectManagedVerdictUser(event, body, projection)
+	projectManagedVerdictAvcAgent(body, projection)
 	return true
 }
 
@@ -378,6 +379,23 @@ func projectManagedVerdictUser(event *gatewaylog.Event, body map[string]any, pro
 		if value := managedString(body, field.key, field.max); value != "" {
 			projection.attributes = append(projection.attributes, managedStringAttribute(field.key, value))
 		}
+	}
+}
+
+// projectManagedVerdictAvcAgent carries the verdict record's AI Defense
+// 2.0 agent install attributes onto the log record's attributes, beside its
+// user. A record without them (every record outside those contracts) gets
+// none; a malformed value is skipped and never rejects the record.
+func projectManagedVerdictAvcAgent(body map[string]any, projection *managedCompatibilityProjection) {
+	if id := managedString(body, "defenseclaw.agent.avc.agent_id", 1024); strings.HasPrefix(id, "urn:cisco:avc:v1:cmid:") {
+		projection.attributes = append(projection.attributes, managedStringAttribute("defenseclaw.agent.avc.agent_id", id))
+	}
+	switch resolution := managedString(body, "defenseclaw.agent.avc.resolution", 16); resolution {
+	case "resolved", "ambiguous", "unresolved":
+		projection.attributes = append(projection.attributes, managedStringAttribute("defenseclaw.agent.avc.resolution", resolution))
+	}
+	if class := managedString(body, "defenseclaw.agent.class.id", 90); strings.HasPrefix(class, "urn:cisco:avc:agent-class:") {
+		projection.attributes = append(projection.attributes, managedStringAttribute("defenseclaw.agent.class.id", class))
 	}
 }
 

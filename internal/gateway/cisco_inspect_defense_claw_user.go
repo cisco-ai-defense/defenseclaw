@@ -34,16 +34,20 @@ func defenseClawInspectUserRejectedRecently(endpoint string, now time.Time) bool
 
 // attachDefenseClawInspectUser adds metadata.user and dc_metadata.user to a
 // defense_claw inspection payload when the request carries a Secure Client
-// identity block, and reports whether it did. metadata.user is the one
-// string AI Defense keys on: the UPN, otherwise the SID or uid. The full
-// block, with how far each value is proven, goes in dc_metadata.user. A
+// identity block, and reports whether it added identity fields. metadata.user
+// is the one string AI Defense keys on: the UPN, otherwise the SID or uid.
+// The full block, with how far each value is proven, goes in
+// dc_metadata.user. Under the AI Defense 2.0 contracts dc_metadata.agent
+// names the agent install the request comes from (avcAgentInspectBlock);
+// it goes, and is dropped by the 400/422 fallback, with the user block. A
 // panic leaves the payload as it was.
 func attachDefenseClawInspectUser(ctx context.Context, payload map[string]interface{}, endpoint string) (sent bool) {
 	if payload == nil {
 		return false
 	}
 	user, ok := secureClientUserFromContext(ctx)
-	if !ok || defenseClawInspectUserRejectedRecently(endpoint, time.Now()) {
+	agent := avcAgentInspectBlock(ctx)
+	if (!ok && agent == nil) || defenseClawInspectUserRejectedRecently(endpoint, time.Now()) {
 		return false
 	}
 	defer func() {
@@ -54,23 +58,30 @@ func attachDefenseClawInspectUser(ctx context.Context, payload map[string]interf
 			secureClientUserWarnf("inspection sent without its end user after a panic: %v", r)
 		}
 	}()
-	block := map[string]interface{}{
-		"id":           user.ID,
-		"id_kind":      user.IDKind,
-		"id_assurance": string(user.Assurance),
+	dcMetadata := map[string]interface{}{}
+	if ok {
+		block := map[string]interface{}{
+			"id":           user.ID,
+			"id_kind":      user.IDKind,
+			"id_assurance": string(user.Assurance),
+		}
+		if user.Name != "" {
+			block["name"] = user.Name
+		}
+		if user.UPN != "" {
+			block["upn"] = user.UPN
+		}
+		key := user.UPN
+		if key == "" {
+			key = user.ID
+		}
+		payload["metadata"] = map[string]interface{}{"user": key}
+		dcMetadata["user"] = block
 	}
-	if user.Name != "" {
-		block["name"] = user.Name
+	if agent != nil {
+		dcMetadata["agent"] = agent
 	}
-	if user.UPN != "" {
-		block["upn"] = user.UPN
-	}
-	key := user.UPN
-	if key == "" {
-		key = user.ID
-	}
-	payload["metadata"] = map[string]interface{}{"user": key}
-	payload["dc_metadata"] = map[string]interface{}{"user": block}
+	payload["dc_metadata"] = dcMetadata
 	return true
 }
 

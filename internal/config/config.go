@@ -1778,6 +1778,41 @@ type CiscoAIDefenseConfig struct {
 	// uses instead of an empty one (GAP-1483).
 	protectedCredential string
 	protectedSecretsDir string
+	// aiDefenseGeneration is the ai_defense_generation of the Secure Client
+	// env_config.json overlay (SetAIDefenseGeneration). It is runtime state
+	// the gateway's config manager sets with the endpoint, never read from
+	// config.yaml, so a user cannot select the contract.
+	aiDefenseGeneration string
+}
+
+// SetAIDefenseGeneration records the AI Defense generation the Secure Client
+// env_config.json names (EnvConfig.AIDefenseGeneration). The gateway's config
+// manager sets it on each generation it builds, beside the endpoint.
+func (c *CiscoAIDefenseConfig) SetAIDefenseGeneration(generation string) {
+	if c == nil {
+		return
+	}
+	if generation != AIDefenseGeneration2 {
+		generation = ""
+	}
+	c.aiDefenseGeneration = generation
+}
+
+// AIDefenseGeneration is the value SetAIDefenseGeneration recorded.
+func (c *CiscoAIDefenseConfig) AIDefenseGeneration() string {
+	if c == nil {
+		return ""
+	}
+	return c.aiDefenseGeneration
+}
+
+// AIDefense2 reports whether the AI Defense 2.0 endpoint contracts apply: the
+// Secure Client integration is on and its machine-pinned env_config.json
+// names an AI Defense 2.0 tenant. Every other deployment, and a Secure Client
+// endpoint whose env_config.json names no generation, keeps the 1.0
+// contracts unchanged.
+func (c *Config) AIDefense2() bool {
+	return c != nil && c.SecureClientIntegration() && c.CiscoAIDefense.aiDefenseGeneration == AIDefenseGeneration2
 }
 
 // HookSurfaceEnabled reports whether the AID lane should fire on the

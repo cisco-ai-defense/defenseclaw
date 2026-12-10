@@ -211,6 +211,7 @@ func (a *APIServer) emitGuardrailEventV8(ctx context.Context, facts apiGuardrail
 			input.DefenseClawUserName = v8UserName(caller.Name, hookV8OptionalIdentifier)
 		}
 		caller.Identity.applyTo(&input)
+		avcAgentFieldsFor(ctx).applyTo(&input)
 		return builder.BuildLogGuardrailEvaluationCompleted(input)
 	})
 	facts.recordMetrics(ctx, metricRuntime)

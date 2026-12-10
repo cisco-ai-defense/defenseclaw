@@ -1,0 +1,179 @@
+// Copyright 2026 Cisco Systems, Inc. and its affiliates
+// SPDX-License-Identifier: Apache-2.0
+
+package inventory
+
+import (
+	"os"
+	"path/filepath"
+	"runtime"
+	"sort"
+	"strings"
+)
+
+// AgentInstall is one install of a supported coding agent that a managed
+// full scan found, with its literal path. The gateway derives the
+// install's AVC agent ID from it under the AI Defense 2.0 contracts. It is
+// never persisted and never serialized: the path can name a user's home.
+type AgentInstall struct {
+	// Connector is the supported connector of the agent's signature.
+	Connector   string
+	SignatureID string
+	// Kind is the detector that found it: binary, application or
+	// editor_extension.
+	Kind string
+	// Path is the literal path found: a binary on PATH or in an agent bin
+	// folder, an application bundle, or an editor extension folder. It is
+	// never resolved through links.
+	Path string
+	// Target is the file a linked Path points at, "" when Path is no link.
+	Target string
+	// Display is the privacy-reduced location (installLocation): "~/rel"
+	// under a scanned home, else an absolute system path, else "".
+	Display string
+	// Vendor is the catalog vendor of the signature.
+	Vendor string
+}
+
+// SetAgentInstallCollection installs the gate that decides, on each full
+// managed scan, whether the scan lists agent installs
+// (AIDiscoveryReport.AgentInstalls). nil, the default, lists none.
+func (s *ContinuousDiscoveryService) SetAgentInstallCollection(on func() bool) {
+	if s == nil {
+		return
+	}
+	s.managedInventoryEmitMu.Lock()
+	s.agentInstallsOn = on
+	s.managedInventoryEmitMu.Unlock()
+}
+
+func (s *ContinuousDiscoveryService) agentInstallCollectionOn() bool {
+	if s == nil || !s.opts.ManagedEnterprise || s.sandbox != nil {
+		return false
+	}
+	s.managedInventoryEmitMu.RLock()
+	on := s.agentInstallsOn
+	s.managedInventoryEmitMu.RUnlock()
+	return on != nil && on()
+}
+
+// collectAgentInstalls lists every install of a catalog agent with a
+// supported connector: its binaries on PATH and in each scanned home's and
+// the machine's agent bin folders (as detectBinaries finds them), its macOS
+// application bundles, and its editor extension folders. Each path is
+// stat'ed once; nothing is executed or read.
+func (s *ContinuousDiscoveryService) collectAgentInstalls() []AgentInstall {
+	var out []AgentInstall
+	seen := map[string]bool{}
+	add := func(sig AISignature, kind, path string) {
+		path = filepath.Clean(path)
+		key := sig.SupportedConnector + "\x00" + path
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		install := AgentInstall{
+			Connector: sig.SupportedConnector, SignatureID: sig.ID, Kind: kind, Path: path,
+			Display: s.installLocation(path), Vendor: sig.Vendor,
+		}
+		if info, err := os.Lstat(path); err == nil && info.Mode()&os.ModeSymlink != 0 {
+			if target, err := filepath.EvalSymlinks(path); err == nil && target != path {
+				install.Target = target
+			}
+		}
+		out = append(out, install)
+	}
+	for _, sig := range s.catalog {
+		if strings.TrimSpace(sig.SupportedConnector) == "" {
+			continue
+		}
+		for _, bin := range sig.BinaryNames {
+			if path, err := s.lookPath(bin); err == nil && path != "" {
+				add(sig, "binary", path)
+			}
+			for _, path := range s.agentInstalls(bin) {
+				add(sig, "binary", path)
+			}
+		}
+		if runtime.GOOS == "darwin" {
+			for _, path := range s.applicationBundles(sig.ApplicationNames) {
+				add(sig, "application", path)
+			}
+		}
+		for _, path := range s.editorExtensionFolders(sig.ExtensionIDs) {
+			add(sig, "editor_extension", path)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Connector != out[j].Connector {
+			return out[i].Connector < out[j].Connector
+		}
+		return out[i].Path < out[j].Path
+	})
+	return out
+}
+
+// applicationBundles lists the macOS .app bundles in /Applications and each
+// scanned home's Applications folder whose name matches one of names.
+func (s *ContinuousDiscoveryService) applicationBundles(names []string) []string {
+	if len(names) == 0 {
+		return nil
+	}
+	roots := []string{"/Applications"}
+	for _, home := range s.homesToScan() {
+		roots = append(roots, filepath.Join(home, "Applications"))
+	}
+	var out []string
+	for _, root := range roots {
+		children, err := os.ReadDir(root)
+		if err != nil {
+			continue
+		}
+		for _, child := range children {
+			name := child.Name()
+			if !child.IsDir() || !strings.HasSuffix(strings.ToLower(name), ".app") {
+				continue
+			}
+			for _, want := range names {
+				// The match detectApplications applies to the same names.
+				if want = strings.ToLower(strings.TrimSpace(want)); want != "" && applicationNameMatches(strings.ToLower(name), want) {
+					out = append(out, filepath.Join(root, name))
+					break
+				}
+			}
+		}
+	}
+	return out
+}
+
+// editorExtensionFolders lists the editor extension folders, in each
+// scanned home's VS Code family extensions folders, whose extension id is
+// one of ids.
+func (s *ContinuousDiscoveryService) editorExtensionFolders(ids []string) []string {
+	if len(ids) == 0 {
+		return nil
+	}
+	var out []string
+	for _, home := range s.homesToScan() {
+		for _, editor := range []string{".vscode", ".vscode-insiders", ".vscodium", ".cursor", ".windsurf"} {
+			root := filepath.Join(home, editor, "extensions")
+			children, err := os.ReadDir(root)
+			if err != nil {
+				continue
+			}
+			for _, child := range children {
+				if !child.IsDir() {
+					continue
+				}
+				entry := strings.ToLower(child.Name())
+				for _, id := range ids {
+					if editorExtensionNameMatches(entry, id) {
+						out = append(out, filepath.Join(root, child.Name()))
+						break
+					}
+				}
+			}
+		}
+	}
+	return out
+}

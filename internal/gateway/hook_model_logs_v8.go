@@ -299,6 +299,7 @@ func applyHookModelRequestLogIdentity(input *observability.LogModelRequestInput,
 	input.DefenseClawModelResponseID = hookModelV8OptionalID(meta.ResponseID)
 	meta.applyAgentIdentityTo(input)
 	meta.Identity.applyTo(input)
+	meta.AvcAgent.applyTo(input)
 }
 
 func applyHookModelResponseLogIdentity(input *observability.LogModelResponseInput, meta llmEventMeta) {
@@ -349,4 +350,5 @@ func applyHookModelResponseLogIdentity(input *observability.LogModelResponseInpu
 	input.DefenseClawAgentInstallClaimedRoot = request.DefenseClawAgentInstallClaimedRoot
 	input.HostID = request.HostID
 	meta.Identity.applyTo(input)
+	meta.AvcAgent.applyTo(input)
 }

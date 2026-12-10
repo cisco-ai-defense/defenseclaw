@@ -201,6 +201,7 @@ func eventRouterAgentInputV8(observation hookModelV8Observation) observability.S
 	input.DefenseClawUserName = v8UserName(meta.UserName, hookModelV8OptionalID)
 	meta.applyAgentIdentityTo(&input)
 	meta.Identity.applyTo(&input)
+	meta.AvcAgent.applyTo(&input)
 	input.DefenseClawRunID = hookModelV8OptionalID(meta.RunID)
 	input.DefenseClawTurnID = hookModelV8OptionalID(meta.TurnID)
 	input.DefenseClawPolicyID = hookModelV8OptionalID(meta.PolicyID)
