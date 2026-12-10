@@ -10,8 +10,6 @@ import (
 	"errors"
 	"os"
 	"time"
-
-	"github.com/defenseclaw/defenseclaw/internal/enterprisestatus"
 )
 
 // A path-triggered ensure plans once a pair of config pushes five seconds
@@ -49,13 +47,31 @@ func (l *lifecycle) pathTriggerNeedsQuiet(ctx context.Context) bool {
 	if err != nil || record == nil {
 		return true
 	}
-	l.restoreUnchangedConfigMetadata(ctx, record)
-	probe := &lifecycle{
-		env: l.env, opts: l.opts,
-		result: enterprisestatus.New(l.opts.Action, l.result.Profile, l.env.GOOS, l.env.ProductVersion),
+	if l.opts.NoStart != record.NoStart || l.opts.PayloadDir != "" || l.opts.FromPackage {
+		return true
 	}
-	noop, _ := probe.ensureNoop(ctx, record)
-	return !noop
+	l.restoreUnchangedConfigMetadata(ctx, record)
+	// Fast-path input check before holding the lifecycle marker: compare the
+	// watched config and secrets digests directly against record instead of
+	// running a full probe ensureNoop (binary hashes, service queries, ACL
+	// checks, and policy digest subprocess) that ensureInstalled immediately
+	// repeats. Any other drift (such as an in-place policy asset edit or a
+	// late write) is still caught by ensureInstalled's ensureNoop and routed
+	// through pathTriggerLateWait with the lock and marker released (#1512).
+	if writable, err := l.env.installedConfigWritable(ctx); err != nil || writable != "" {
+		return true
+	}
+	configPath := l.env.P(l.env.Layout.ConfigPath)
+	if info, err := os.Lstat(configPath); err != nil || !info.Mode().IsRegular() {
+		return true
+	}
+	if raw, err := readBounded(configPath, maxInputBytes); err != nil || sha256Bytes(raw) != record.ConfigSHA256 {
+		return true
+	}
+	if _, secretsSHA, err := l.env.listSecrets(); err != nil || secretsSHA != record.SecretsSHA256 {
+		return true
+	}
+	return false
 }
 
 func (l *lifecycle) waitForApplyTriggerBeforeLock(ctx context.Context) bool {
