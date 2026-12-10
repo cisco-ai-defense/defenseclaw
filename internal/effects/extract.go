@@ -626,6 +626,32 @@ func (w *walker) opts() Options {
 	return o
 }
 
+func scriptMayInvokeDynamically(s *Script) bool {
+	if s == nil {
+		return false
+	}
+	for _, st := range s.Stmts {
+		for _, c := range st.Cmds {
+			if c.Defines != nil {
+				continue
+			}
+			if len(c.Words) > 0 {
+				if !c.Words[0].Static {
+					return true
+				}
+				switch c.Words[0].Value {
+				case "eval", "trap", "export", "source", ".", "command", "builtin", "env", "sh", "bash", "zsh", "dash", "ksh", "xargs":
+					return true
+				}
+			}
+			if c.Sub != nil && scriptMayInvokeDynamically(c.Sub) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func scriptHasCallTo(s *Script, name string) bool {
 	if s == nil || name == "" {
 		return false
@@ -1803,6 +1829,7 @@ func (w *walker) command(c *Cmd, dialect Dialect, depth int, cond bool) {
 	// script, walk its body at the call site so it sees the call-site CWD (e.g.
 	// `f() { echo x > cfg-link; }; cd /tmp; f`, GAP-1286/1308).
 	if c.Sub != nil {
+		uncalledStaticFunc := false
 		if c.Defines != nil && c.Defines.Name != "" && dialect == DialectPOSIX {
 			if w.funcBodies == nil {
 				w.funcBodies = map[string]*Script{}
@@ -1811,8 +1838,13 @@ func (w *walker) command(c *Cmd, dialect Dialect, depth int, cond bool) {
 			if scriptHasCallTo(w.scriptRoot, c.Defines.Name) {
 				return
 			}
+			uncalledStaticFunc = !scriptMayInvokeDynamically(w.scriptRoot)
 		}
 		saved := w.saveScope() // installs a copy of the env and cwd set
+		if uncalledStaticFunc {
+			delete(w.env, "USER")
+			delete(w.env, "LOGNAME")
+		}
 		w.walkScript(c.Sub, depth)
 		w.restoreScope(saved)
 		w.handleRedirs(c, dialect, w.cmdNo, depth, cond, nil)

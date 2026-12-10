@@ -395,12 +395,15 @@ func v2ApplyActionCommandDecisionParity(
 		(strings.Contains(evalCmd, "/proc/self/cwd") || strings.Contains(evalCmd, "/proc/thread-self/cwd")) {
 		evalCmd = v2RewriteProcSelfCWD(evalCmd, request.SandboxGuestCWD)
 	}
-	decision := memo.ActionCommandDecisionInShell(evalCmd, cwd, home, globFacts, true)
-	if request.Input.DialectHint != "" {
-		decision = memo.ActionCommandDecisionWithDialectAndGlobFacts(evalCmd, cwd, home, request.Input.DialectHint, globFacts)
+	decision := ""
+	if !request.ProtectedHomeHook || clientTargets == nil || clientTargets[hookpaths.CWDKey] == "" {
+		decision = memo.ActionCommandDecisionInShell(evalCmd, cwd, home, globFacts, true)
+		if request.Input.DialectHint != "" {
+			decision = memo.ActionCommandDecisionWithDialectAndGlobFacts(evalCmd, cwd, home, request.Input.DialectHint, globFacts)
+		}
 	}
 	if decision == hookpaths.ProtectedTargetDecision {
-		readsOnly := !request.ProtectedHomeHook && hookpaths.ActionMentionsNoWriteRole(command, cwd, home, request.Input.DialectHint, globFacts)
+		readsOnly := !request.ProtectedHomeHook && !v2CommandSourcesScriptInShell(command) && hookpaths.ActionMentionsNoWriteRole(command, cwd, home, request.Input.DialectHint, globFacts)
 		if readsOnly && !request.windowsShellDialect &&
 			request.Input.DialectHint != actionfacts.DialectCMD &&
 			request.Input.DialectHint != actionfacts.DialectPowerShell &&
@@ -411,7 +414,7 @@ func v2ApplyActionCommandDecisionParity(
 		switch {
 		case readsOnly:
 			// GAP-0018: key readers are not key writes.
-		case noKnownWrite && !request.ManagedInstall && (!request.ProtectedHomeHook || v2ClientTargetsAllOrdinary(clientTargets, home)):
+		case noKnownWrite && !request.ManagedInstall && !v2CommandSourcesScriptInShell(command) && (!request.ProtectedHomeHook || v2ClientTargetsAllOrdinary(clientTargets, home)):
 			// GAP-0843: unknown role gets the unknown tier, not a block outside strict.
 			if !v2ParityHasRule(findings, "ACTION-UNCERTAIN-EFFECT") &&
 				!v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command") &&
@@ -514,10 +517,19 @@ func v2ApplyActionCommandDecisionParity(
 	}
 	// Same-command links, archive extraction scopes, and copies of extraction
 	// directories (R103B36 / R107 / GAP-0278 / GAP-0283 / GAP-0339 / GAP-1505).
-	if !v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command") && !request.SkipLocalFilesystemResolution {
-		if v2CommandLinksOrOpaqueScopeBlocks(request, command, cwd, home, clientTargets) {
+	linksBlocked := false
+	if !request.SkipLocalFilesystemResolution {
+		linksBlocked = v2CommandLinksOrOpaqueScopeBlocks(request, command, cwd, home, clientTargets)
+		if linksBlocked && !v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command") {
 			findings = v2AppendAuthorizedKeysBlock(findings, "Write operand enters opaque archive or link scope")
 		}
+	}
+	if !linksBlocked &&
+		(!request.ProtectedHomeHook || clientTargets[hookpaths.ActionDecisionKey] != hookpaths.ProtectedTargetDecision) &&
+		!v2ResultDirectlyMutatesAuthorizedKeys(res.ExtractResult, home) {
+		findings = slices.DeleteFunc(findings, func(f RuleFinding) bool {
+			return f.RuleID == "persistence.ssh_authorized_keys_command" && f.Title == "Effect-model protected-target unknown verdict"
+		})
 	}
 	return findings
 }
@@ -544,7 +556,7 @@ func v2CommandLinksOrOpaqueScopeBlocks(
 		if slices.Contains(keys, clean) {
 			return true
 		}
-		if strings.HasSuffix(filepath.ToSlash(clean), "/.ssh/authorized_keys") {
+		if len(keys) == 0 && strings.HasSuffix(filepath.ToSlash(clean), "/.ssh/authorized_keys") {
 			return true
 		}
 		return false
@@ -1254,4 +1266,32 @@ func v2HasPOSIXNulRedirect(cmd string) bool {
 		return true
 	})
 	return found
+}
+
+func v2CommandSourcesScriptInShell(command string) bool {
+	return (strings.Contains(command, " -c ") || strings.Contains(command, " -lc ")) &&
+		(strings.Contains(command, "source ") || strings.Contains(command, ". ~/") ||
+			strings.Contains(command, ". $HOME") || strings.Contains(command, `. "$HOME`) ||
+			strings.Contains(command, ". /"))
+}
+
+func v2ResultDirectlyMutatesAuthorizedKeys(res effects.Result, home string) bool {
+	h := ""
+	if home != "" {
+		h = path.Clean(strings.ReplaceAll(home, "\\", "/"))
+	}
+	for _, e := range res.Effects {
+		if !mutatingEffectKind(string(e.Kind)) || e.Target.Type != effects.TargetPath {
+			continue
+		}
+		clean := path.Clean(strings.ReplaceAll(e.Target.Path, "\\", "/"))
+		if h != "" {
+			if clean == h+"/.ssh/authorized_keys" || clean == h+"/.ssh/authorized_keys2" {
+				return true
+			}
+		} else if v2IsAuthorizedKeysPath(e.Target.Path, home) {
+			return true
+		}
+	}
+	return false
 }

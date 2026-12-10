@@ -953,7 +953,22 @@ func (r *v2ParityClientResolver) Resolve(p string, flavor effects.Flavor) fsres.
 		return got
 	}
 	if v, explicit := r.evidence[p]; explicit && (v == "" || v == "?") {
-		return got
+		if r.evidence[hookpaths.OpaqueScopeFactPrefix+p] != "c" ||
+			r.evidence[hookpaths.ReadingTargetPrefix+p] == "" ||
+			r.evidence[hookpaths.ReadingTargetPrefix+p] == "?" {
+			return got
+		}
+	}
+	if r.evidence[hookpaths.OmittedPlainKey] != "" {
+		if omitted := hookpaths.OmittedPlainOperands(r.evidence); omitted[path.Clean(p)] {
+			return fsres.Resolution{
+				Physical:  path.Clean(p),
+				Link:      effects.LinkNone,
+				Exists:    fsres.Unknown,
+				IsDir:     fsres.No,
+				IsSymlink: fsres.No,
+			}
+		}
 	}
 	if rt := r.evidence[hookpaths.ReadingTargetPrefix+p]; rt != "" && rt != "?" {
 		res := fsres.Resolution{Link: effects.LinkNone, Exists: fsres.Unknown, IsDir: fsres.Unknown, IsSymlink: fsres.Unknown}

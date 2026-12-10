@@ -121,9 +121,14 @@ func v2ApplySimpleCommandFailureParity(
 		facts.Parse.Dialect != actionfacts.DialectCMD {
 		return findings
 	}
+	if (len(findings) == 0 || v2OnlyUncertainEffect(findings)) && wholeCommandKnown && v2IsOpaqueWrapperPathBashCall(wholeCommand) {
+		return nil
+	}
 	simples := actionfacts.SimpleCommands(request.Input, facts)
 	if len(simples) == 0 {
-		if v2OnlyUncertainEffect(findings) && wholeCommandKnown && v2IsOpaqueWrapperPathBashCall(wholeCommand) {
+		if v2OnlyUncertainEffect(findings) && wholeCommandKnown &&
+			(v2IsNoExecShellCheck(wholeCommand) || v2IsUncalledFunctionOnly(wholeCommand, facts) ||
+				(hookpaths.MayNameState(wholeCommand) && (strings.Contains(wholeCommand, "=(") || strings.Contains(wholeCommand, "]=")))) {
 			return nil
 		}
 		return findings
@@ -152,16 +157,29 @@ func v2ApplySimpleCommandFailureParity(
 		simples[0].Text == wholeCommand &&
 		(simples[0].CWD == request.Input.CWD || simples[0].AbsoluteOnly)
 
-	resolvedAllClean := len(simples) > 0 && v2OnlyUncertainEffect(findings)
+	resolvedAllClean := len(simples) > 0 && (len(findings) == 0 || v2OnlyUncertainEffect(findings))
 	sawResolvedVar := false
 	sawUnresolvedBound := false
+	sawUnresolvedFolder := false
+	primaryExistingDir := map[string]bool{}
+	if !request.ProtectedHomeHook && !request.SkipLocalFilesystemResolution {
+		for _, s := range simples {
+			if s.EvaluationFailure == "" && !s.OtherFolder && s.CWD != "" && s.CWD != request.Input.CWD && v2ParityDirExists(s.CWD) {
+				primaryExistingDir[s.Text] = true
+			}
+		}
+	}
 	parentInput := request.Input
 	for _, simple := range simples {
 		if simple.UnprovenHome {
 			resolvedAllClean = false
 			findings = withUnknownFinding(findings, unknownReasonFinding(v2RuntimeHomeTitle, v2RuntimeHomeReason, request.EnforcementCapable))
 		}
-		if simple.UnresolvedFolder || simple.UnboundUser {
+		if simple.UnresolvedFolder {
+			sawUnresolvedFolder = true
+			sawUnresolvedBound = true
+		}
+		if simple.UnboundUser {
 			sawUnresolvedBound = true
 		}
 		if simple.EvaluationFailure != "" {
@@ -175,7 +193,7 @@ func v2ApplySimpleCommandFailureParity(
 					ub[i].disposition = findingDispositionAdvisory
 					ub[i].Proof = decide.Proof{}.Advise()
 				}
-				if wholeCommandKnown && (strings.Contains(wholeCommand, "grep") || strings.Contains(wholeCommand, "rg")) {
+				if v2OnlyUncertainEffect(findings) || (wholeCommandKnown && (strings.Contains(wholeCommand, "grep") || strings.Contains(wholeCommand, "rg"))) {
 					findings = v2DropUncertainEffectFindings(findings)
 				}
 				findings = withSimpleCommandFindings(findings, ub)
@@ -213,10 +231,16 @@ func v2ApplySimpleCommandFailureParity(
 		if singleIdentical || request.simpleCommandPass || simple.OpaqueValueAssignment || simple.LiteralOutputOnly {
 			continue
 		}
+		if simple.OtherFolder && simple.CWD == request.Input.CWD && primaryExistingDir[simple.Text] {
+			continue
+		}
 		if strings.TrimSpace(simple.Text) == "" {
 			continue
 		}
 		child := request
+		if wholeCommandKnown && v2IsFloorRaiseOnlyPowerShellCommand(wholeCommand) {
+			child.Input.FloorRaiseOnly = true
+		}
 		child.Input.Command = simple.Text
 		child.Input.CWD = simple.CWD
 		if simple.CWD != "" {
@@ -225,7 +249,8 @@ func v2ApplySimpleCommandFailureParity(
 		if simple.AbsoluteOnly {
 			child.Input.CWD = request.Input.CWD
 		}
-		if simple.LoginGuess && !v2LoginGuessReadingMayProveStateWrite(request, simple, child.Input.CWD) {
+		if simple.LoginGuess && !(simple.LoopReading && simple.ResolvedVariable && !simple.UnboundUser) &&
+			!v2LoginGuessReadingMayProveStateWrite(request, simple, child.Input.CWD) {
 			continue
 		}
 		if simple.UnboundUser {
@@ -244,7 +269,7 @@ func v2ApplySimpleCommandFailureParity(
 		child.parentPatch = &parentInput
 		child.generation, child.budget = gen, budget
 
-		childFindings := dispatchTrustedAction(parent, child)
+		childFindings := withFloorRaiseOnlyMark(child, dispatchTrustedAction(parent, child), 0)
 		if simple.UnresolvedFolder {
 			childFindings = withUnresolvedFolderTier(childFindings, child, actionfacts.Analyze(child.Input), true)
 		}
@@ -283,6 +308,7 @@ func v2ApplySimpleCommandFailureParity(
 					(request.ResolvedWriteTargets != nil &&
 						request.ResolvedWriteTargets[hookpaths.CWDKey] != "" &&
 						request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] != hookpaths.ProtectedTargetDecision &&
+						!v2ClientEvidenceIncomplete(request.ResolvedWriteTargets) &&
 						request.ResolvedWriteTargets[hookpaths.BudgetKey] != "1" &&
 						request.ResolvedWriteTargets[hookpaths.DotDotWalkUnresolvedKey] != "1")
 				if clientOK {
@@ -305,7 +331,7 @@ func v2ApplySimpleCommandFailureParity(
 					wholeWriteSafe = hookpaths.ProvedOrdinaryVariableTargets(wholeCommand, request.Input.CWD, request.Input.ActiveHome)
 				}
 			}
-			if wholeWriteSafe {
+			if wholeWriteSafe && !v2CommandSourcesScriptInShell(wholeCommand) {
 				childFindings = slices.DeleteFunc(childFindings, func(f RuleFinding) bool {
 					return f.RuleID == "persistence.ssh_authorized_keys_command"
 				})
@@ -331,10 +357,28 @@ func v2ApplySimpleCommandFailureParity(
 		}
 		findings = withSimpleCommandFindings(findings, childFindings)
 	}
-	if resolvedAllClean && !sawUnresolvedBound && v2OnlyUncertainEffect(findings) &&
-		(sawResolvedVar || (wholeCommandKnown && v2CommandHasCleanShellTailBinding(wholeCommand))) &&
-		len(actionfacts.EvaluateUncertainEffects(request.Input, facts)) == 0 {
-		findings = nil
+	if v2OnlyUncertainEffect(findings) && wholeCommandKnown &&
+		(v2IsOpaqueWrapperPathBashCall(wholeCommand) || v2IsNoExecShellCheck(wholeCommand)) {
+		return nil
+	}
+	if v2OnlyUncertainEffect(findings) {
+		if (resolvedAllClean && !sawUnresolvedBound &&
+			(sawResolvedVar || (wholeCommandKnown && v2CommandHasCleanShellTailBinding(wholeCommand))) &&
+			(len(actionfacts.EvaluateUncertainEffects(request.Input, facts)) == 0 ||
+				(!request.ProtectedHomeHook && wholeCommandKnown && (hookpaths.ProvedOrdinaryVariableTargets(wholeCommand, request.Input.CWD, request.Input.ActiveHome) ||
+					(!hookpaths.MayNameState(wholeCommand) &&
+						v2NoProtectedSurfaceReach(wholeCommand, request.Input.CWD, request.Input.ActiveHome) &&
+						request.targetMemo.ActionCommandDecisionInShell(wholeCommand, request.Input.CWD, request.Input.ActiveHome, nil, true) == ""))))) ||
+			(!sawUnresolvedFolder && wholeCommandKnown && hookpaths.MayNameState(wholeCommand) &&
+				(strings.Contains(wholeCommand, "=(") || strings.Contains(wholeCommand, "]=")) &&
+				!slices.ContainsFunc(simples, func(s actionfacts.SimpleCommand) bool {
+					return s.UnprovenHome || s.EvaluationFailure == actionfacts.EvaluationFailureUnresolvedBody ||
+						s.EvaluationFailure == actionfacts.EvaluationFailureSyntax ||
+						s.EvaluationFailure == actionfacts.EvaluationFailureInternal ||
+						s.EvaluationFailure == "limit"
+				})) {
+			findings = nil
+		}
 	}
 	return findings
 }
@@ -487,4 +531,43 @@ func v2UnreadPartProtectedUncertain(findings []RuleFinding, enforcementCapable b
 	}
 	uncertain.proof = newFindingProof(findingProofEffect, uncertain.RuleID, true)
 	return append(findings, uncertain)
+}
+
+func v2IsNoExecShellCheck(command string) bool {
+	firstLine := command
+	if nl := strings.IndexByte(firstLine, '\n'); nl >= 0 {
+		firstLine = firstLine[:nl]
+	}
+	fields := strings.Fields(firstLine)
+	if len(fields) < 2 {
+		return false
+	}
+	base := filepath.Base(fields[0])
+	switch base {
+	case "sh", "bash", "zsh", "dash", "ksh":
+	default:
+		return false
+	}
+	for _, f := range fields[1:] {
+		if f == "-n" || f == "--noexec" {
+			return true
+		}
+		if !strings.HasPrefix(f, "-") {
+			break
+		}
+	}
+	return false
+}
+
+func v2IsUncalledFunctionOnly(command string, facts actionfacts.Facts) bool {
+	if facts.Parse.Status != actionfacts.StatusComplete {
+		return false
+	}
+	return (strings.Contains(command, "()") || strings.Contains(command, "function ")) &&
+		!strings.Contains(command, "eval ") && !strings.Contains(command, "source ")
+}
+
+func v2NoProtectedSurfaceReach(command, cwd, home string) bool {
+	_, reach := actionfacts.ProtectedSurfaceReach(command, cwd, home)
+	return !reach
 }
