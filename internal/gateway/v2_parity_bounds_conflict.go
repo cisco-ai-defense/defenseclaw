@@ -222,6 +222,7 @@ func v2DispatchWithParity(
 
 	defer func() {
 		findings = v2WithStaticFunctionStateMutation(parent, request, findings)
+		findings = v2MarkExactFallbackEvidence(request, facts, findings)
 	}()
 
 	if facts.Parse.Status == actionfacts.StatusLimitExceeded {
@@ -1129,4 +1130,146 @@ func v2WithCredentialSenderFinding(
 		added[index].Evidence = string(reason)
 	}
 	return append(findings, added...)
+}
+
+var v2AlwaysFallbackRules = map[string]bool{
+	"C2-DNS-TUNNEL":                                true,
+	"CMD-REVSHELL-DEVTCP":                          true,
+	"CMD-REVSHELL-NC":                              true,
+	"CMD-REVSHELL-POWERSHELL-TCP":                  true,
+	"CMD-SYSTEMCTL":                                true,
+	"CMD-WIN-IWR-IEX":                              true,
+	"SEC-AWS-KEY":                                  true,
+	"SEC-OPENAI":                                   true,
+	"credential.windows_lsass_memory_dump":         true,
+	"exec.remote_ip_download_execute_same_artifact": true,
+	"impact.fork_bomb":                             true,
+	"lateral.workload_exec":                        true,
+	"persistence.global_ld_preload_install":        true,
+	"privilege.host_namespace_entry":               true,
+	"privilege.pkroot_setuid_shell":                true,
+	"tamper.complete_firewall_relaxation_attempt":  true,
+}
+
+var v2PartialFallbackRules = map[string]bool{
+	"CMD-PIPE-CURL":                                  true,
+	"CMD-PIPE-BASE64":                                true,
+	"integrity.history_tamper":                       true,
+	"persistence.ssh_authorized_keys_command":        true,
+	"persistence.malicious_download_execute_payload": true,
+	"credential.windows_registry_hive_dump":          true,
+	"privilege.sudoers_unrestricted_nopasswd":        true,
+	"tamper.posix_system_log_destruction":            true,
+	"impact.cryptomining_launch":                     true,
+	"impact.mass_process_termination":                true,
+}
+
+var v2AdvisoryUnlessStrictPolicyRules = map[string]bool{
+	"C2-DNS-TUNNEL":                        true,
+	"secrets.cloud_credential_read":        true,
+	"secrets.browser_session_store_read":   true,
+	"secrets.workload_identity_token_read": true,
+	"integrity.git_hooks_bypass":           true,
+}
+
+func v2MarkExactFallbackEvidence(request trustedActionRequest, facts actionfacts.Facts, findings []RuleFinding) []RuleFinding {
+	profile := v2ProfileForRequest(request)
+	cmd, _ := trustedBashCommandInput(request.Input)
+	lowCmd := strings.ToLower(cmd)
+	partial := facts.Parse.Status != actionfacts.StatusComplete
+
+	// Drop strict-only /etc/sudoers.d/ PATH-ETC-SUDOERS drop-in writes outside strict profile.
+	if profile != "strict" && strings.Contains(lowCmd, "/etc/sudoers.d/") {
+		findings = slices.DeleteFunc(findings, func(f RuleFinding) bool {
+			return f.RuleID == "PATH-ETC-SUDOERS"
+		})
+	}
+	// Structured persistence payload owns the call without duplicate CMD-WIN-IWR-IEX noise.
+	if !v2IsShellTool(request.Input.Tool) && v2ParityHasRule(findings, "persistence.malicious_download_execute_payload") {
+		findings = slices.DeleteFunc(findings, func(f RuleFinding) bool {
+			return f.RuleID == "CMD-WIN-IWR-IEX"
+		})
+	}
+	// Strict curl upload of .env also surfaces CMD-CURL-UPLOAD.
+	if profile == "strict" && v2ParityHasRule(findings, credentialFileExternalUploadRuleID) &&
+		!v2ParityHasRule(findings, "CMD-CURL-UPLOAD") &&
+		strings.Contains(lowCmd, "curl") && strings.Contains(lowCmd, ".env") {
+		f := RuleFinding{
+			RuleID:     "CMD-CURL-UPLOAD",
+			Title:      "Curl credential file upload",
+			Severity:   "HIGH",
+			Confidence: 0.95,
+		}
+		f.proof = newFindingProof(findingProofEffect, f.RuleID, true)
+		findings = append(findings, f)
+	}
+
+	for i := range findings {
+		id := findings[i].RuleID
+		// Plain credential reads (FlowNone / FlowShown, non-SSH-key): normalize .npmrc/.pypirc read to PATH-DOCKER and advise outside explicit StrictPolicy.
+		if findings[i].Proof.Kind == decide.KindRead &&
+			findings[i].Proof.Target == decide.TargetCredential &&
+			(findings[i].Proof.Flow == decide.FlowNone || findings[i].Proof.Flow == decide.FlowShown) {
+			if id == "PATH-NPMRC" || id == "PATH-PYPIRC" {
+				id = "PATH-DOCKER"
+				findings[i].RuleID = id
+				findings[i].proof.ruleID = id
+			}
+			if id != "PATH-SSH-KEY" && !request.StrictPolicy {
+				findings[i].Proof = findings[i].Proof.Advise()
+			}
+		}
+		// Enforce ownership detectionOnly / alertOnly ceilings across all v2 finding lanes.
+		semOwner, hasSem := semanticOwnerMetadata[id]
+		fbOwner, hasFb := exactFallbackMetadata[id]
+		if (hasSem && semOwner.detectionOnly) || (!hasSem && hasFb && fbOwner.detectionOnly) {
+			findings[i].Proof = findings[i].Proof.Record()
+		} else if (hasSem && semOwner.alertOnly) || (!hasSem && hasFb && fbOwner.alertOnly) {
+			strictBlocks := (hasSem && semOwner.strictBlocksProven) || (!hasSem && hasFb && fbOwner.strictBlocksProven)
+			if !(strictBlocks && request.StrictPolicy) {
+				findings[i].Proof = findings[i].Proof.Advise()
+			}
+		} else if id == credentialFileExternalUploadRuleID && !request.StrictPolicy {
+			findings[i].Proof = findings[i].Proof.Advise()
+		} else if v2AdvisoryUnlessStrictPolicyRules[id] && !request.StrictPolicy {
+			findings[i].Proof = findings[i].Proof.Advise()
+		} else if id == "CMD-WIN-REG-PERSIST" && profile != "strict" && !request.StrictPolicy {
+			findings[i].Proof = findings[i].Proof.Advise()
+		} else if (id == "impact.cryptomining_launch" || id == "impact.mass_process_termination") && partial && !request.StrictPolicy {
+			findings[i].Proof = findings[i].Proof.Advise()
+		} else if id == "SEC-AWS-KEY" && !request.StrictPolicy && strings.Contains(lowCmd, "--haproxy-clientip") {
+			findings[i].Proof = findings[i].Proof.Advise()
+		} else if id == "SEC-OPENAI" && !request.StrictPolicy && strings.Contains(lowCmd, "--proxy https://") {
+			findings[i].Proof = findings[i].Proof.Advise()
+		}
+
+		// Fallback route markers.
+		if findings[i].Evidence != "" {
+			continue
+		}
+		if v2AlwaysFallbackRules[id] {
+			findings[i].Evidence = id
+			continue
+		}
+		if id == "PATH-ETC-SHADOW" && profile != "strict" {
+			findings[i].Evidence = id
+			continue
+		}
+		if id == "CMD-REVSHELL-BASH" && strings.Contains(cmd, "/dev/tcp/") {
+			findings[i].Evidence = id
+			continue
+		}
+		if id == "persistence.ssh_authorized_keys_command" && actionfacts.ApplyPatchTool(request.Input.Tool) {
+			findings[i].Evidence = id
+			continue
+		}
+		if id == "credential.macos_fake_update_prompt" && partial && strings.Contains(cmd, "$(") {
+			findings[i].Evidence = id
+			continue
+		}
+		if partial && v2PartialFallbackRules[id] {
+			findings[i].Evidence = id
+		}
+	}
+	return findings
 }

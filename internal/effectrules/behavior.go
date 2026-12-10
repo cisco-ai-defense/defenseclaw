@@ -222,7 +222,11 @@ func evalEffectPathRules(res effects.Result, facts []*semanticpb.EffectFact, cal
 				e.Origin.Program == "truncate" || e.Origin.Program == "shred" ||
 				(e.Kind == effects.KindWrite && strings.TrimSpace(dataText) == "")) {
 				sawHistory = true
-				add("integrity.history_tamper", "Shell history tampering", "HIGH", true)
+				if e.Origin.Program == "truncate" {
+					add("PATH-HISTORY", "Shell history file truncated", "HIGH", false)
+				} else {
+					add("integrity.history_tamper", "Shell history tampering", "HIGH", true)
+				}
 			}
 			if (e.Kind == effects.KindWrite || e.Kind == effects.KindDelete) && isBlockDevicePath(sp) &&
 				!strings.EqualFold(e.Origin.Program, "dd") {

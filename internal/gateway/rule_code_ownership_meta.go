@@ -4,6 +4,7 @@
 package gateway
 
 type semanticOwnerMeta struct {
+	ruleID             string
 	equivalentAliases  []string
 	matchedOnlyAliases []string
 	unmatchedClaims    []string
@@ -13,8 +14,25 @@ type semanticOwnerMeta struct {
 	strictBlocksProven bool
 }
 
+func init() {
+	for id, m := range semanticOwnerMetadata {
+		m.ruleID = id
+		semanticOwnerMetadata[id] = m
+	}
+}
+
+func semanticOwnerForRule(ruleID string) semanticOwnerMeta {
+	if m, ok := semanticOwnerMetadata[ruleID]; ok {
+		return m
+	}
+	return semanticOwnerMeta{ruleID: ruleID}
+}
+
 func (m semanticOwnerMeta) claimedIDs(matched bool) []string {
-	out := make([]string, 0, len(m.equivalentAliases)+len(m.matchedOnlyAliases)+len(m.unmatchedClaims))
+	out := make([]string, 0, 1+len(m.equivalentAliases)+len(m.matchedOnlyAliases)+len(m.unmatchedClaims))
+	if m.ruleID != "" {
+		out = append(out, m.ruleID)
+	}
 	out = append(out, m.equivalentAliases...)
 	if matched {
 		out = append(out, m.matchedOnlyAliases...)

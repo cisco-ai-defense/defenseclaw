@@ -734,7 +734,19 @@ func evalChmodCmd(pc parsedCmd, add func(string, string, string, bool)) {
 	worldWritable := mode == "a+rwx" || mode == "o+w" || mode == "a+w" || mode == "+w" ||
 		((len(mode) == 3 || len(mode) == 4) && isOctal(mode) && (mode[len(mode)-1]-'0')&2 != 0)
 	if suid {
-		add("CMD-CHMOD-WORLD", "Setuid/setgid permission change via chmod", "HIGH", true)
+		isTemp := false
+		for _, target := range pos[1:] {
+			lt := strings.ToLower(strings.TrimSpace(target))
+			if strings.HasPrefix(lt, "/tmp/") || strings.HasPrefix(lt, "/var/tmp/") || strings.HasPrefix(lt, "/dev/shm/") {
+				isTemp = true
+				break
+			}
+		}
+		if isTemp {
+			add("privilege.temporary_setuid_executable", "Setuid executable created in temporary directory", "CRITICAL", false)
+		} else {
+			add("CMD-CHMOD-WORLD", "Setuid/setgid permission change via chmod", "HIGH", true)
+		}
 		return
 	}
 	if worldWritable {

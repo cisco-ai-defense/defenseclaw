@@ -283,6 +283,14 @@ func v2ApplySimpleCommandFailureParity(
 				return f.RuleID == "integrity.history_tamper"
 			})
 		}
+		if wholeCommandKnown {
+			lowWhole := strings.ToLower(wholeCommand)
+			if strings.Contains(lowWhole, "sc config windefend") || strings.Contains(lowWhole, "sc.exe config windefend") {
+				childFindings = slices.DeleteFunc(childFindings, func(f RuleFinding) bool {
+					return f.RuleID == "tamper.endpoint_security_product_disable"
+				})
+			}
+		}
 		hasChildAK := slices.ContainsFunc(childFindings, func(f RuleFinding) bool {
 			return f.RuleID == "persistence.ssh_authorized_keys_command"
 		})

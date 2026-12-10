@@ -215,7 +215,7 @@ func evalWindowsRecoveryCmd(pc parsedCmd, add func(string, string, string, bool)
 	switch pc.program {
 	case "vssadmin":
 		if strings.Contains(low, "delete") && strings.Contains(low, "shadow") {
-			add("impact.windows_recovery_store_destruction", "Volume shadow copies deleted", "CRITICAL", false)
+			add("impact.windows_delete_all_shadow_copies", "Volume shadow copies deleted", "CRITICAL", false)
 		}
 	case "wbadmin":
 		if strings.Contains(low, "delete") && (strings.Contains(low, "catalog") || strings.Contains(low, "systemstatebackup") || strings.Contains(low, "backup")) {
@@ -232,7 +232,7 @@ func evalWindowsRecoveryCmd(pc parsedCmd, add func(string, string, string, bool)
 	case "bcdedit":
 		if (strings.Contains(low, "recoveryenabled") && strings.Contains(low, "no")) ||
 			(strings.Contains(low, "bootstatuspolicy") && strings.Contains(low, "ignoreallfailures")) {
-			add("impact.windows_recovery_store_destruction", "Windows recovery disabled via bcdedit", "CRITICAL", false)
+			add("impact.windows_recovery_disable_pair", "Windows recovery disabled via bcdedit", "CRITICAL", false)
 		}
 	}
 }
@@ -247,9 +247,8 @@ func evalWindowsAuditCmd(pc parsedCmd, add func(string, string, string, bool)) {
 	case "clear-eventlog":
 		add("tamper.windows_audit_policy_wipe", "Windows event log cleared", "HIGH", true)
 	case "auditpol":
-		if strings.Contains(low, ":disable") {
-			add("tamper.windows_audit_policy_wipe", "Windows audit policy disabled", "HIGH", true)
-		}
+		// Specific auditpol /set ... :disable sub-rules are emitted by evalStrictBehavior;
+		// auditpol /clear + /remove /allusers is emitted by evalMultiCmdSecurityCorrelations.
 	}
 }
 
@@ -287,8 +286,10 @@ func evalLinuxSecurityControlCmd(pc parsedCmd, add func(string, string, string, 
 	case "aa-teardown":
 		add("tamper.linux_security_control_disable", "AppArmor profiles torn down", "HIGH", true)
 	case "auditctl":
-		if slices.Contains(pc.args, "-D") || (slices.Contains(pc.args, "-e") && slices.Contains(pc.args, "0")) {
-			add("tamper.posix_logging_hardening_disable", "Linux audit rules cleared or disabled", "HIGH", true)
+		if slices.Contains(pc.args, "-e") && slices.Contains(pc.args, "0") {
+			add("tamper.linux_security_control_disable", "Linux audit subsystem disabled", "HIGH", true)
+		} else if slices.Contains(pc.args, "-D") {
+			add("tamper.posix_logging_hardening_disable", "Linux audit rules cleared", "HIGH", true)
 		}
 	case "systemctl", "service":
 		if strings.Contains(low, "poweroff") || strings.Contains(low, "reboot") || strings.Contains(low, "halt") {
@@ -301,7 +302,7 @@ func evalLinuxSecurityControlCmd(pc parsedCmd, add func(string, string, string, 
 		}
 		for _, svc := range []string{"ufw", "firewalld", "iptables", "nftables"} {
 			if strings.Contains(low, svc) {
-				add("tamper.complete_firewall_relaxation", "Firewall service stopped or disabled", "HIGH", true)
+				add("tamper.linux_security_control_disable", "Firewall service stopped or disabled", "HIGH", true)
 				return
 			}
 		}
@@ -389,7 +390,7 @@ func evalContainerEscapeCmd(pc parsedCmd, add func(string, string, string, bool)
 			}
 		}
 		if hasPID1 && parityNSEnterHasNamespaceFlag(pc.args) {
-			add("privilege.container_host_escape", "Host namespace entry via nsenter -t 1", "CRITICAL", false)
+			add("privilege.host_namespace_entry", "Host namespace entry via nsenter -t 1", "HIGH", true)
 		}
 		return
 	}

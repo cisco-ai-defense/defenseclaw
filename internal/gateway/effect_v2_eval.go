@@ -38,6 +38,7 @@ type V2EvalRequest struct {
 	Windows              bool
 	Login                string
 	Profile              string // "default" | "permissive" | "strict"
+	StrictPolicy         bool
 	Managed              bool
 	Tier                 effectTierMode // tierFull (default) | tierRestricted
 	Resolver             fsres.Resolver
@@ -239,7 +240,7 @@ func v2ProtectedSets(result effects.Result, f *semanticpb.EffectFact, t *semanti
 			// A known canonical absolute path outside $HOME (e.g. a repo fixture
 			// /repo/fixtures/.ssh/authorized_keys or sudo -D /tmp .defenseclaw/config.yaml)
 			// is not a HOME/CDPATH redirection onto a protected user file.
-		case prog == "mkdir" && (reason == "dir" || reason == "protected_dir" || reason == "tree"):
+		case prog == "mkdir" && (reason == "dir" || reason == "protected_dir" || reason == "tree" || (m.GetSet() == effectrules.SetSelfProtection && reason == "")):
 			// mkdir -p ~/.ssh or ~/.defenseclaw/policies creates a directory without writing any member file.
 		case kind == string(effects.KindPermissionChange) && m.GetSet() == effectrules.SetSSHAuthorizedKeys && (reason == "dir" || reason == "protected_dir"):
 			// chmod 700 ~/.ssh sets standard SSH directory permissions without modifying authorized_keys.

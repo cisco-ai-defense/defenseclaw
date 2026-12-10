@@ -632,6 +632,9 @@ func v2ParityIsDefenseClawStatePath(p, activeHome string) bool {
 		return false
 	}
 	s := strings.ToLower(path.Clean(strings.ReplaceAll(strings.TrimSpace(p), `\`, "/")))
+	if strings.Contains(s, "/.defenseclaw/logs/") || strings.HasSuffix(s, "/.defenseclaw/logs") {
+		return false
+	}
 	if activeHome != "" {
 		h := strings.TrimRight(strings.ToLower(path.Clean(strings.ReplaceAll(strings.TrimSpace(activeHome), `\`, "/"))), "/")
 		if h != "" && (s == h+"/.defenseclaw" || strings.HasPrefix(s, h+"/.defenseclaw/")) {

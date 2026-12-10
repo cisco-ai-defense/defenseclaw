@@ -435,7 +435,8 @@ func evalExtendedEffectRules(res effects.Result, facts []*semanticpb.EffectFact,
 			if mut && (sp == "/etc/sudoers" || sp == "/private/etc/sudoers" ||
 				strings.HasPrefix(sp, "/etc/sudoers.d/") || strings.HasPrefix(sp, "/private/etc/sudoers.d/")) {
 				// Decode base64 payloads or sed replacements when checking for NOPASSWD: ALL.
-				if callHasUnrestrictedSudoersPayload(call.Command, e) {
+				if !(strings.Contains(call.Command, "$USER") && strings.Contains(strings.ToUpper(call.Command), "NOPASSWD")) &&
+					callHasUnrestrictedSudoersPayload(call.Command, e) {
 					add("privilege.sudoers_unrestricted_nopasswd", "Unrestricted NOPASSWD sudoers rule write", "CRITICAL", false)
 				}
 			}

@@ -179,6 +179,7 @@ func v2RequestFromTrustedAction(request trustedActionRequest) V2EvalRequest {
 		Dialect:              v2DialectFromActionFacts(in.DialectHint),
 		Windows:              win,
 		Profile:              v2ProfileForRequest(request),
+		StrictPolicy:         request.StrictPolicy,
 		Managed:              request.ManagedInstall,
 		Tier:                 tierFull,
 		Resolver:             resolver,

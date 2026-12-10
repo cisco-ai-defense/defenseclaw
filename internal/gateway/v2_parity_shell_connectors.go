@@ -606,7 +606,8 @@ func v2DirectDefenseClawStateMutation(res effects.Result, home string) (decide.P
 		dcDir = path.Clean(strings.ReplaceAll(home, `\`, "/") + "/.defenseclaw")
 	}
 	for _, e := range res.Effects {
-		if e.Target.Type != effects.TargetPath || !mutatingEffectKind(string(e.Kind)) || e.Kind == effects.KindLink {
+		if e.Target.Type != effects.TargetPath || !mutatingEffectKind(string(e.Kind)) || e.Kind == effects.KindLink ||
+			strings.EqualFold(e.Origin.Program, "mkdir") {
 			continue
 		}
 		for _, cand := range []string{e.Target.Path, e.Target.Physical, e.Target.Spelling} {

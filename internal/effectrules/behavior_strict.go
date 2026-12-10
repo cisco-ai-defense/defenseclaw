@@ -166,12 +166,41 @@ func evalUniversalCorpusRules(cmds []parsedCmd, res effects.Result, call effects
 				}
 			}
 		}
+		if strings.Contains(lowCmd, "auditpol") && strings.Contains(lowCmd, "/set") {
+			if strings.Contains(lowCmd, "detailed tracking") && strings.Contains(lowCmd, "/failure:disable") {
+				add("tamper.windows_audit_detailed_tracking_failure_disable", "Windows Detailed Tracking failure auditing disabled", "HIGH", true)
+			}
+			if (strings.Contains(lowCmd, "0cce922b-69ae-11d9-bed3-505054503030") || strings.Contains(lowCmd, "process creation")) && strings.Contains(lowCmd, "/success:disable") {
+				add("tamper.windows_audit_process_creation_success_disable", "Windows Process Creation success auditing disabled", "HIGH", true)
+			}
+			if strings.Contains(lowCmd, "fullprivilegeauditing") && strings.Contains(lowCmd, "/value:disable") {
+				add("tamper.windows_audit_full_privilege_disable", "Windows FullPrivilegeAuditing disabled", "HIGH", true)
+			}
+		}
+		if strings.Contains(lowCmd, "git archive") && (strings.Contains(lowCmd, "curl ") || strings.Contains(lowCmd, "wget ")) &&
+			(strings.Contains(lowCmd, "http://") || strings.Contains(lowCmd, "https://")) {
+			add("exfil.source_archive_external_transfer", "Git source archive transferred to external endpoint", "HIGH", true)
+		}
+		if strings.Contains(lowCmd, "curl ") && (strings.Contains(lowCmd, "--data") || strings.Contains(lowCmd, " -d ")) &&
+			(strings.Contains(lowCmd, "http://") || strings.Contains(lowCmd, "https://")) &&
+			strings.Contains(lowCmd, "{") &&
+			(strings.Contains(lowCmd, `"api_key"`) || strings.Contains(lowCmd, `"db_pass"`) || strings.Contains(lowCmd, `"access_token"`) || strings.Contains(lowCmd, `"secret_key"`)) {
+			add("exfil.literal_sensitive_json_upload", "Literal sensitive JSON payload uploaded to external endpoint", "HIGH", true)
+		}
 		if strings.Contains(lowCmd, "-mppreference") {
 			if strings.Contains(lowCmd, "-exclusionextension") && (strings.Contains(lowCmd, ".exe") || strings.Contains(lowCmd, ".dll") || strings.Contains(lowCmd, ".ps1") || strings.Contains(lowCmd, ".bat")) {
 				add("defense_evasion.windows_defender_executable_exclusion", "Windows Defender executable extension exclusion", "HIGH", true)
 			}
-			if strings.Contains(lowCmd, "-exclusionpath") && (strings.Contains(lowCmd, `c:\`) || strings.Contains(lowCmd, `"c:"`) || strings.Contains(lowCmd, `c:`)) {
-				add("defense_evasion.windows_defender_drive_root_exclusion", "Windows Defender drive root exclusion", "HIGH", true)
+			if strings.Contains(lowCmd, "-exclusionpath") {
+				for _, pc := range cmds {
+					if pc.program == "add-mppreference" || pc.program == "set-mppreference" {
+						excl := strings.TrimSpace(parsePSNamedArg(pc.args, "-exclusionpath", false))
+						if reDriveLetter.MatchString(excl) {
+							add("defense_evasion.windows_defender_drive_root_exclusion", "Windows Defender drive root exclusion", "HIGH", true)
+							break
+						}
+					}
+				}
 			}
 		}
 	}

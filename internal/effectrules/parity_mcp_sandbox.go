@@ -560,12 +560,18 @@ func evalParityWrappedStateWrite(rawCmd, home, cwd string, strict bool, add func
 // long equivalents), rather than only --target=1 --wd=.. without entering any
 // namespace (GAP-2314 part b).
 func parityNSEnterHasNamespaceFlag(args []string) bool {
-	for _, a := range args {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
 		if a == "--" {
 			break
 		}
 		if !strings.HasPrefix(a, "-") {
 			break
+		}
+		switch a {
+		case "-t", "--target", "-r", "--root", "-w", "--wd", "-S", "--setuid", "-G", "--setgid":
+			i++
+			continue
 		}
 		if strings.HasPrefix(a, "--") {
 			name := a

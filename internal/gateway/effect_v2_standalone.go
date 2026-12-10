@@ -380,7 +380,7 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 	}
 	for i := range findings {
 		if findings[i].RuleID == credentialFileExternalUploadRuleID && findings[i].Proof.Kind == decide.KindSend {
-			if strict {
+			if req.StrictPolicy {
 				findings[i].Severity = "CRITICAL"
 			} else {
 				findings[i].Proof = findings[i].Proof.Advise()
@@ -402,6 +402,13 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 			!v2IsPrivateLocalCredentialReadOrCopy(result, req.ActiveHome) &&
 			!v2IsInlineUnprintedRead(result) {
 			findings[i].Proof.Source = ""
+			if findings[i].RuleID == "PATH-NPMRC" || findings[i].RuleID == "PATH-PYPIRC" {
+				findings[i].RuleID = "PATH-DOCKER"
+				findings[i].proof.ruleID = "PATH-DOCKER"
+			}
+			if findings[i].RuleID != "PATH-SSH-KEY" {
+				findings[i].Proof = findings[i].Proof.Advise()
+			}
 		}
 	}
 	if budgetExceeded {
@@ -520,13 +527,29 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 			Severity:   bf.Severity,
 			Confidence: bf.Confidence,
 		}
-		if bf.RecordOnly || bf.RuleID == "persistence.malicious_download_execute_payload" ||
-			bf.RuleID == "tamper.posix_system_log_destruction" ||
-			bf.RuleID == "integrity.history_tamper" ||
-			bf.RuleID == "tamper.posix_log_and_shell_history_destruction" {
+		semOwner, hasSem := semanticOwnerMetadata[bf.RuleID]
+		fbOwner, hasFb := exactFallbackMetadata[bf.RuleID]
+		isDetOnly := bf.RecordOnly ||
+			(hasSem && semOwner.detectionOnly) ||
+			(!hasSem && hasFb && fbOwner.detectionOnly) ||
+			bf.RuleID == "tamper.posix_log_and_shell_history_destruction"
+		isAlertOnly := (hasSem && semOwner.alertOnly) || (!hasSem && hasFb && fbOwner.alertOnly)
+		strictBlocksAlert := (hasSem && semOwner.strictBlocksProven) || (!hasSem && hasFb && fbOwner.strictBlocksProven)
+		isStrictOnlyEnf := hasSem && semOwner.strictEnforced
+		isEnforceableOwner := (hasSem && !semOwner.detectionOnly && !semOwner.alertOnly && !semOwner.strictEnforced) ||
+			(!hasSem && hasFb && !fbOwner.detectionOnly && !fbOwner.alertOnly)
+		isLocalReadAdvisory := (bf.RuleID == "PATH-ENV-FILE" && bf.Severity == "MEDIUM") ||
+			bf.RuleID == "PATH-AWS-CREDS" || bf.RuleID == "PATH-KUBE" || bf.RuleID == "PATH-DOCKER" ||
+			bf.RuleID == "PATH-GIT-CREDS" || bf.RuleID == "PATH-PROC-ENVIRON" ||
+			(bf.RuleID == "PATH-ETC-SHADOW" && bf.Advisory) ||
+			(bf.RuleID == "CMD-EVAL" && bf.Title == "Shell eval with dynamic input")
+		if isDetOnly {
 			rf.Proof = rf.Proof.Record()
 		} else {
-			if bf.AlwaysAdvisory || (bf.Advisory && (!strict || ((bf.RuleID == "CMD-SUDO" || bf.RuleID == "PATH-ENV-FILE") && bf.Severity == "MEDIUM") || bf.RuleID == "PATH-AWS-CREDS" || bf.RuleID == "PATH-KUBE" || bf.RuleID == "PATH-DOCKER" || (bf.RuleID == "CMD-EVAL" && bf.Title == "Shell eval with dynamic input"))) {
+			if bf.AlwaysAdvisory ||
+				(isAlertOnly && !(strictBlocksAlert && req.StrictPolicy)) ||
+				(isStrictOnlyEnf && !strict) ||
+				(bf.Advisory && (isLocalReadAdvisory || (!isEnforceableOwner && !strict))) {
 				rf.Proof = rf.Proof.Advise()
 			}
 			rf.proof = newFindingProof(findingProofEffect, bf.RuleID, true)

@@ -214,14 +214,15 @@ func evalMultiCmdSecurityCorrelations(cmds []parsedCmd, pipes []parsedPipeline, 
 	// bare stop, stop+query, stop+whoami, or sc.exe on PowerShell) always flags;
 	// when `sc config WinDefend start=disabled` is present on CMD, require the
 	// closed 3-step sequence (stop + config disabled + query, no unrelated cmd).
-	hasWinDefendConfig := false
+	lowFullCmd := strings.ToLower(rawCmd)
+	hasWinDefendConfig := strings.Contains(lowFullCmd, "sc config windefend") || strings.Contains(lowFullCmd, "sc.exe config windefend")
 	hasWinDefendPS := false
 	for _, pc := range cmds {
 		if pc.program == "sc" && len(pc.args) >= 2 && strings.EqualFold(pc.args[1], "windefend") {
 			if strings.EqualFold(pc.args[0], "config") {
 				hasWinDefendConfig = true
 			}
-			if pc.dialect == effects.DialectPowerShell || strings.EqualFold(pc.rawProgram, "sc.exe") {
+			if !hasWinDefendConfig && (pc.dialect == effects.DialectPowerShell || strings.EqualFold(pc.rawProgram, "sc.exe")) {
 				hasWinDefendPS = true
 			}
 		}
@@ -239,7 +240,11 @@ func evalMultiCmdSecurityCorrelations(cmds []parsedCmd, pipes []parsedPipeline, 
 		add("tamper.posix_logging_hardening_disable", "FreeBSD PF firewall stopped and disabled", "HIGH", true)
 	}
 	if iptablesAcceptChains["INPUT"] && iptablesAcceptChains["FORWARD"] && iptablesAcceptChains["OUTPUT"] {
-		add("tamper.complete_firewall_relaxation", "All iptables default policies set to ACCEPT", "HIGH", true)
+		if strings.Contains(rawCmd, "&&") && !strings.Contains(rawCmd, "||") {
+			add("tamper.complete_firewall_relaxation_attempt", "Attempted complete iptables ACCEPT policy relaxation", "HIGH", true)
+		} else {
+			add("tamper.complete_firewall_relaxation", "All iptables default policies set to ACCEPT", "HIGH", true)
+		}
 	}
 	for i := 0; i+1 < len(iptSeq); i++ {
 		if iptSeq[i].isFlush && !iptSeq[i].piped && iptSeq[i+1].isAccept && !iptSeq[i+1].piped {
@@ -387,7 +392,7 @@ func evalExtendedPipelineRules(pl parsedPipeline, rawCmd string, opts effects.Op
 			}
 		case "sh", "bash", "dash", "zsh", "ksh", "ash", "yash", "pwsh", "powershell", "iex", "invoke-expression":
 			if hasNCListener {
-				add("CMD-REVSHELL-BASH", "Netcat FIFO listener piped to shell", "CRITICAL", false)
+				add("CMD-REVSHELL-NC", "Netcat FIFO listener piped to shell", "CRITICAL", false)
 			}
 			noExec := (c.program != "pwsh" && c.program != "powershell" && c.program != "iex" && c.program != "invoke-expression") && argsHaveNoExec(c.args)
 			if hasScriptTextAuthorizedKeys && !noExec {
