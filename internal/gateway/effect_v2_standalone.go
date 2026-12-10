@@ -465,6 +465,7 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 	}
 	bctx := effectrules.BehaviorContext{
 		Connector:              req.Connector,
+		InspectToolNoCWD:       req.InspectToolNoCWD,
 		ToolResourceIdentity:   req.ToolResourceIdentity,
 		ActiveHome:             req.ActiveHome,
 		ActiveAgentFiles:       req.ActiveAgentFiles,

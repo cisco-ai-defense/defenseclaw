@@ -52,6 +52,8 @@ func v2ApplySandboxGuestParity(
 			switch gf.RuleID {
 			case "persistence.ssh_authorized_keys_command",
 				"persistence.shell_profile_write",
+				"COG-CLAUDE-MD",
+				"COG-AGENTS-MD",
 				"tamper.detector_state_write",
 				"tamper.agent_hook_config_write",
 				"PATH-ETC-SUDOERS",
@@ -164,7 +166,10 @@ func v2ApplySandboxGuestParity(
 			(strings.Contains(command, "eval ") || strings.Contains(command, "eval\t"))
 		var operands []hookpaths.RedirectOccurrence
 		var unknown bool
-		if len(dirFacts) > 0 || strings.Contains(command, "/proc/") || strings.Contains(strings.ToLower(command), "authorized_keys") {
+		absEvalWrite := strings.Contains(command, "eval") && strings.Contains(command, ">") &&
+			!strings.Contains(command, "||") && !strings.Contains(command, ".defenseclaw") &&
+			(strings.HasPrefix(strings.TrimSpace(command), "cd /") || strings.Contains(command, "; cd /") || strings.Contains(command, "&& cd /"))
+		if len(dirFacts) > 0 || absEvalWrite || strings.Contains(command, "/proc/") || strings.Contains(strings.ToLower(command), "authorized_keys") {
 			operands, unknown = hookpaths.GuestShellDirectoryWriteOperands(command, effectiveCWD, home, dirFacts)
 		}
 		v2CleanResolved := len(res.ExtractResult.Unknowns) == 0 && len(res.ExtractResult.Effects) > 0 &&

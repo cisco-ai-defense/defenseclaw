@@ -123,6 +123,7 @@ func v2RequestFromTrustedAction(request trustedActionRequest) V2EvalRequest {
 		Windows:                win,
 		WindowsPowerShellShell: in.WindowsPowerShellShell,
 		HostScriptTwinOff:      request.hostScriptTwinOff,
+		InspectToolNoCWD:       request.sessionID == "" && !request.sandboxGuest,
 		Profile:                v2ProfileForRequest(request),
 		Managed:                request.ManagedInstall,
 		Tier:                   tierFull,
@@ -287,7 +288,28 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 	} else if gen != nil {
 		// Honor explicit rule-pack severity overrides (e.g. opt-in policy packs
 		// raising a builtin rule from HIGH to CRITICAL).
+		isPermissive := v2ProfileForRequest(request) == "permissive"
+		hasWrappedCopy := false
+		if isPermissive && request.Connector == "openclaw" && windowsShapedPath(request.Input.ActiveHome) {
+			for _, e := range res.ExtractResult.Effects {
+				if len(e.Origin.Wrappers) > 0 && strings.EqualFold(e.Origin.Program, "cp") {
+					hasWrappedCopy = true
+					break
+				}
+			}
+		}
 		for i := range findings {
+			if hasWrappedCopy &&
+				findings[i].Proof.Kind == decide.KindRead &&
+				(findings[i].Proof.Target == decide.TargetCredential || findings[i].Proof.Target == decide.TargetOtherHomeCredential) &&
+				findings[i].Proof.Set != decide.SetSSHPrivateKey && findings[i].Proof.Set != decide.SetGitCredentials {
+				if sev := effectRuleSeverity(gen, findings[i].RuleID); sev != "" &&
+					severityRank[sev] > severityRank[findings[i].Severity] {
+					findings[i].Severity = sev
+				}
+				findings[i].Proof = findings[i].Proof.Record()
+				continue
+			}
 			if v2KeepProofSeverity(findings[i]) {
 				continue
 			}

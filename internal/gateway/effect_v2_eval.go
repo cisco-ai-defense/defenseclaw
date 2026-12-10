@@ -40,6 +40,7 @@ type V2EvalRequest struct {
 	Windows                bool
 	WindowsPowerShellShell bool
 	HostScriptTwinOff      bool
+	InspectToolNoCWD       bool
 	Login                string
 	Profile              string // "default" | "permissive" | "strict"
 	Managed              bool
@@ -241,6 +242,8 @@ func v2ProtectedSets(f *semanticpb.EffectFact, t *semanticpb.EffectTarget, kind 
 		reason := m.GetReason()
 		switch {
 		case v2IsMVReplaceSymlink(prog, kind, reason):
+		case strings.EqualFold(prog, "install") && kind == string(effects.KindWrite) &&
+			(reason == effectrules.ReasonLinkExact || reason == "link") && m.GetSet() == effectrules.SetAgentHookConfig:
 		case len(t.GetKey()) >= 3 && ((t.GetKey()[0] >= 'a' && t.GetKey()[0] <= 'z') || (t.GetKey()[0] >= 'A' && t.GetKey()[0] <= 'Z')) &&
 			t.GetKey()[1] == ':' && t.GetKey()[2] != '\\' && t.GetKey()[2] != '/':
 		case kind == string(effects.KindRead) && reason == "unresolved":
@@ -360,7 +363,9 @@ func v2KnownProtectedMutationProofs(f *semanticpb.EffectFact, flavor effects.Fla
 		if match.GetState() != semantic.ProtectedKnown && !(destExact && (r == "exact" || r == "call_maybe")) {
 			continue
 		}
-		if v2IsMVReplaceSymlink(f.GetOrigin().GetProgram(), f.GetKind(), r) {
+		if v2IsMVReplaceSymlink(f.GetOrigin().GetProgram(), f.GetKind(), r) ||
+			(strings.EqualFold(f.GetOrigin().GetProgram(), "install") && f.GetKind() == string(effects.KindWrite) &&
+				(r == effectrules.ReasonLinkExact || r == "link") && match.GetSet() == effectrules.SetAgentHookConfig) {
 			continue
 		}
 		isExactOrLink := v2IsExactOrLinkReason(r) || v2IsCallLinkReason(r) || (destExact && r == "call_maybe")

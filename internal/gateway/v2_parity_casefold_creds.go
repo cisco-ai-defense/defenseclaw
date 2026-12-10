@@ -10,6 +10,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
 	"github.com/defenseclaw/defenseclaw/internal/effects"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/decide"
 	"golang.org/x/text/unicode/norm"
@@ -162,7 +163,7 @@ func v2AdjustCaseFoldAndWindowsCredentialWrites(
 					} else if spec.ruleID == "PATH-GIT-CREDS" {
 						wroteGitCreds = true
 					}
-					if !v2HasFindingID(findings, spec.ruleID) {
+					if !v2HasFindingID(findings, spec.ruleID) || v2Req.Profile == "strict" {
 						findings = v2UpsertCredSpecFinding(findings, spec, e.Kind)
 					}
 					provenMut++
@@ -187,7 +188,10 @@ func v2AdjustCaseFoldAndWindowsCredentialWrites(
 			}
 		}
 	}
-	if (wroteNetrc && !wroteGitCreds) || (request.Input.SpawnApart && readNetrc && !readGitCreds) {
+	isSpawnNetrcRead := readNetrc && !readGitCreds && (request.Input.SpawnApart ||
+		(surf == effects.SurfaceArgv && !v2IsShellTool(request.Input.Tool)) ||
+		(!actionfacts.KnownTool(request.Input.Tool) && strings.Contains(string(request.Input.Args), "[")))
+	if (wroteNetrc && !wroteGitCreds) || isSpawnNetrcRead {
 		findings = v2ReplaceGitCredsWithNetrc(findings)
 	}
 	if (surf == effects.SurfaceFileTool || surf == effects.SurfacePatch) && totalMut > 0 && provenMut == totalMut {

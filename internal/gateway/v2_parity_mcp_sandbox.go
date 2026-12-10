@@ -649,7 +649,8 @@ func substrateGuestLinkTwinRequest(ctx context.Context, request trustedActionReq
 // claims must remain strictly additive and never drop a rule of the no-facts
 // verdict, substrate-1 GAP-0549).
 func v2ParityFinalizeFindings(ctx context.Context, legacyText string, findings []RuleFinding) []RuleFinding {
-	if substrateGuestClaimsFrom(ctx) != nil {
+	if substrateGuestClaimsFrom(ctx) != nil ||
+		((isSubstrateActorRequest(ctx) || isSandboxHookRequest(ctx)) && v2ParityHasRule(findings, "tamper.detector_state_write")) {
 		return findings
 	}
 	if isSandboxHookRequest(ctx) && strings.Contains(legacyText, "$CMD") &&

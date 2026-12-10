@@ -25,6 +25,13 @@ func v2AdjustMachineLayoutAndVolumeSelfProtection(
 	findings []RuleFinding,
 ) []RuleFinding {
 	if v2HasFindingID(findings, "tamper.detector_state_write") {
+		if v2Req.Profile == "strict" && v2Req.ActiveHome != "" && request.Connector != "openclaw" {
+			for i := range findings {
+				if findings[i].RuleID == "tamper.detector_state_write" && findings[i].Severity != "CRITICAL" {
+					findings[i].Severity = "CRITICAL"
+				}
+			}
+		}
 		return findings
 	}
 	surf := res.ExtractResult.Surface

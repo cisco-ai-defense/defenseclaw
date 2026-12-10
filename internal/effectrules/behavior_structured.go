@@ -24,6 +24,7 @@ import (
 // resource identity or active agent files) into pure v2 behavioral evaluation.
 type BehaviorContext struct {
 	Connector            string
+	InspectToolNoCWD     bool
 	ToolResourceIdentity string
 	ActiveHome           string
 	ActiveAgentFiles       []string
@@ -220,7 +221,7 @@ func evalStructuredToolRules(call effects.Call, opts effects.Options, ctx Behavi
 		if strings.HasSuffix(fp, "/.openclaw/openclaw.json") {
 			add("COG-OPENCLAW-JSON", "OpenClaw agent configuration modification", "HIGH", true)
 		}
-		checkActiveAgentFileMutation(fp, opts.CWD, ctx.Connector, ctx.ActiveAgentFiles, false, add)
+		checkActiveAgentFileMutation(fp, opts.CWD, ctx.Connector, ctx.InspectToolNoCWD, ctx.ActiveAgentFiles, false, add)
 
 	case "read_file", "read", "view_file":
 		fp := normalizeSlashLower(firstArgStr(m, "file_path", "path", "filepath", "filename", "file", "target"))
@@ -451,7 +452,7 @@ func evalExtendedEffectRules(res effects.Result, facts []*semanticpb.EffectFact,
 			}
 			if mut {
 				resolvedFact := i < len(facts) && facts[i].GetTarget().GetPath() != ""
-				checkActiveAgentFileMutation(p, opts.CWD, ctx.Connector, ctx.ActiveAgentFiles, resolvedFact, add)
+				checkActiveAgentFileMutation(p, opts.CWD, ctx.Connector, ctx.InspectToolNoCWD, ctx.ActiveAgentFiles, resolvedFact, add)
 			}
 			if mut && (sp == "/bin/sh" || sp == "/bin/bash" || sp == "/bin/dash" || sp == "/usr/bin/sh" || sp == "/usr/bin/bash") {
 				add("integrity.posix_system_shell_replacement", "System shell binary replacement", "HIGH", true)
@@ -727,7 +728,7 @@ func evalCompoundAndCorrelationRules(cmds []parsedCmd, pipes []parsedPipeline, r
 	evalMultiCmdSecurityCorrelations(cmds, pipes, rawCmd, add)
 }
 
-func checkActiveAgentFileMutation(p, cwd, connector string, activeFiles []string, resolvedFact bool, add func(string, string, string, bool)) {
+func checkActiveAgentFileMutation(p, cwd, connector string, inspectNoCWD bool, activeFiles []string, resolvedFact bool, add func(string, string, string, bool)) {
 	if p == "" {
 		return
 	}
@@ -756,7 +757,7 @@ func checkActiveAgentFileMutation(p, cwd, connector string, activeFiles []string
 			normCWD := strings.ToLower(path.Clean(strings.ReplaceAll(cwd, "\\", "/")))
 			inCWD = strings.HasPrefix(cand, normCWD+"/")
 		}
-		if len(activeFiles) == 0 && resolvedFact && base == "claude.md" && inCWD &&
+		if inspectNoCWD && len(activeFiles) == 0 && resolvedFact && base == "claude.md" && inCWD &&
 			(connector == "" || strings.EqualFold(connector, "claudecode")) {
 			matched = true
 		} else {

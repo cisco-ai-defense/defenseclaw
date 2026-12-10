@@ -140,6 +140,9 @@ func v2ApplyShellTierParity(
 			} else if noKnownWrite && !res.Shadow.KnownMutation && !strings.Contains(lowCmd, "scp ") &&
 				(!request.ProtectedHomeHook || clientMapClearsKeyFiles(request.ResolvedWriteTargets, home)) {
 				findings = v2ApplyGAP0843UnknownTier(request, findings)
+			} else if !readsOnly && strings.Contains(command, ">") && len(command) < 4096 &&
+				!strings.Contains(command, "()") && !strings.Contains(command, "for ") && !strings.Contains(command, "while ") {
+				findings = v2AppendAuthorizedKeysBlock(findings, "SSH authorized keys mutation")
 			}
 		}
 	}

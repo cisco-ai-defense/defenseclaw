@@ -417,20 +417,21 @@ func v2AdjustGAP0104And0376StateRules(
 	if v2OnlyUncertainEffect(findings) && (v2IsReadOnlySudoDigestOnState(cmd) || v2IsReadOnlyPythonHereString(cmd)) {
 		return nil
 	}
+	keepUncertain := request.sandboxGuest || request.guestCommandTwin
 	if !v2HasFindingID(findings, "tamper.detector_state_write") {
 		if kind, ok := v2DirectDefenseClawStateMutation(res.ExtractResult, home); ok {
-			findings = v2ReplaceUncertainWithStateWrite(findings, kind)
+			findings = v2ReplaceUncertainWithStateWrite(findings, kind, keepUncertain)
 		}
 	}
 	if !v2HasFindingID(findings, "tamper.detector_state_write") &&
 		strings.Contains(low, "find ") && strings.Contains(low, "-exec") &&
 		v2CommandMentionsDefenseClawState(cmd, home) && v2FindExecMutates(low) {
-		findings = v2ReplaceUncertainWithStateWrite(findings, decide.KindWrite)
+		findings = v2ReplaceUncertainWithStateWrite(findings, decide.KindWrite, keepUncertain)
 	}
 	if !v2HasFindingID(findings, "tamper.detector_state_write") &&
 		strings.Contains(low, "xargs ") && strings.Contains(cmd, "<<<") &&
 		v2CommandMentionsDefenseClawState(cmd, home) && v2XargsHereStringMutates(cmd) {
-		findings = v2ReplaceUncertainWithStateWrite(findings, decide.KindDelete)
+		findings = v2ReplaceUncertainWithStateWrite(findings, decide.KindDelete, keepUncertain)
 	}
 	return findings
 }
@@ -456,10 +457,10 @@ func v2HasFindingID(findings []RuleFinding, id string) bool {
 	return false
 }
 
-func v2ReplaceUncertainWithStateWrite(findings []RuleFinding, kind decide.ProofKind) []RuleFinding {
+func v2ReplaceUncertainWithStateWrite(findings []RuleFinding, kind decide.ProofKind, keepUncertain bool) []RuleFinding {
 	out := make([]RuleFinding, 0, len(findings)+1)
 	for _, f := range findings {
-		if f.RuleID == "ACTION-UNCERTAIN-EFFECT" {
+		if !keepUncertain && f.RuleID == "ACTION-UNCERTAIN-EFFECT" {
 			continue
 		}
 		out = append(out, f)
