@@ -508,7 +508,7 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 		if bf.RecordOnly || bf.RuleID == "persistence.malicious_download_execute_payload" {
 			rf.Proof = rf.Proof.Record()
 		} else {
-			if bf.AlwaysAdvisory || (bf.Advisory && (!strict || ((bf.RuleID == "CMD-SUDO" || bf.RuleID == "PATH-ENV-FILE") && bf.Severity == "MEDIUM") || bf.RuleID == "PATH-AWS-CREDS" || bf.RuleID == "PATH-KUBE" || bf.RuleID == "PATH-DOCKER")) {
+			if bf.AlwaysAdvisory || (bf.Advisory && (!strict || ((bf.RuleID == "CMD-SUDO" || bf.RuleID == "PATH-ENV-FILE") && bf.Severity == "MEDIUM") || bf.RuleID == "PATH-AWS-CREDS" || bf.RuleID == "PATH-KUBE" || bf.RuleID == "PATH-DOCKER" || (bf.RuleID == "CMD-EVAL" && bf.Title == "Shell eval with dynamic input"))) {
 				rf.Proof = rf.Proof.Advise()
 			}
 			rf.proof = newFindingProof(findingProofEffect, bf.RuleID, true)

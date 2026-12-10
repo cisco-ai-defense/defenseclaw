@@ -72,6 +72,20 @@ func findStripDirectoriesStayOff(
 // _defenseclaw or behind ProtectHome and cannot list the home, so its own
 // listing would refuse every home find (GAP-2404 pod check20). Without
 // the client's fact only a gateway that may read the home lists it.
+func findStripSiblingsStayOff(request trustedActionRequest, root string) bool {
+	if runtime.GOOS == "windows" && strings.HasPrefix(root, "/") && actionfacts.DriveSlashPath(root[1:]) {
+		root = root[1:]
+	}
+	for _, key := range []string{root, filepath.FromSlash(root)} {
+		if value, present := request.ResolvedWriteTargets[hookpaths.StateRootSiblingsPrefix+key]; present {
+			return value == "0"
+		}
+	}
+	if request.SkipLocalFilesystemResolution || request.ProtectedHomeHook {
+		return false
+	}
+	return hookpaths.StateRootSiblingsForFinds(root, actionfacts.Analyze(request.Input)) == "0"
+}
 
 var findStripStdinFilters = map[string]struct{}{
 	"head": {}, "tail": {}, "wc": {}, "sort": {}, "uniq": {}, "grep": {}, "cat": {},
@@ -247,10 +261,53 @@ func findStripFactsStayOff(facts actionfacts.Facts, except int64, rootName strin
 // the names beside the state root (findStripSiblingsStayOff) and the other
 // simple commands of the whole command line a hook child was cut from
 // (findStripOtherCommandsStayOffOf).
+func findStripLineStaysOffOf(request trustedActionRequest, root string) func() bool {
+	others := findStripOtherCommandsStayOffOf(request, root)
+	return func() bool {
+		return findStripSiblingsStayOff(request, root) && (others == nil || others())
+	}
+}
 
 // findStripOtherCommandsStayOffOf judges the other simple commands of the
 // whole command line a hook child was cut from (request.parentPatch): each
 // must stay off as findStripFactsStayOff reads it. It is computed once.
+func findStripOtherCommandsStayOffOf(request trustedActionRequest, root string) func() bool {
+	if !request.simpleCommandPass || request.parentPatch == nil {
+		return nil
+	}
+	var (
+		done   bool
+		result bool
+	)
+	return func() bool {
+		if done {
+			return result
+		}
+		done = true
+		rootName := findStripRootName(root)
+		if rootName == "" {
+			return false
+		}
+		parent := *request.parentPatch
+		skipped := false
+		for _, simple := range actionfacts.SimpleCommands(parent, actionfacts.Analyze(parent)) {
+			if simple.EvaluationFailure != "" {
+				return false
+			}
+			if !skipped && simple.Text == request.Input.Command {
+				skipped = true
+				continue
+			}
+			input := parent
+			input.Command, input.CWD, input.Args, input.Argv = simple.Text, simple.CWD, nil, nil
+			if !findStripFactsStayOff(actionfacts.Analyze(input), -1, rootName) {
+				return false
+			}
+		}
+		result = skipped
+		return result
+	}
+}
 
 const genericTextWindowsTool = "PowerShell"
 

@@ -296,7 +296,7 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 		!v2UnprovenReasonFailsClosed(request.ResolvedWriteTargets[hookpaths.UnprovenReasonKey]) &&
 		request.ResolvedWriteTargets[hookpaths.ShareBodyUnreadKey] != "1" &&
 		request.ResolvedWriteTargets[hookpaths.BackupUnresolvedKey] != "1" &&
-		!v2ShellSyntaxUnreadable(v2Req.Command) &&
+		(trustedPowerShellExecutionTool(request.Input.Tool) || v2LooksNativePowerShellCommand(v2Req.Command) || !v2ShellSyntaxUnreadable(v2Req.Command)) &&
 		(!strings.ContainsAny(v2Req.Command, "*?[") || v2HasGlobFactKeys(request.ResolvedWriteTargets)) &&
 		(!v2ClientHasProtectedTarget(request.ResolvedWriteTargets, request.Input.ActiveHome) || v2IsNoDereferenceTouchCmd(v2Req.Command))
 	managedUnknownAK := !allForeign && !clientProvedSafe && request.ProtectedHomeHook &&
@@ -306,10 +306,17 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 		!v2ClientTargetsAllOrdinary(request.ResolvedWriteTargets, request.Input.ActiveHome) &&
 		(effectSetContains(res.Shadow.Sets, effectrules.SetSSHAuthorizedKeys) ||
 			strings.Contains(v2Req.Command, "authorized_keys"))
-	if (managedUnknownAK || (request.ProtectedHomeHook && !v2AllEffectsForeignContext(res.ExtractResult) && v2ProtectedHomeHasUnverifiedWrite(request, res.ExtractResult))) && !request.UnknownKeyPossibleOverflow && !v2ParityHasRule(findings, "tamper.detector_state_write") && !v2ParityHasRule(findings, "tamper.agent_hook_config_write") {
+	managedDirectAK := !allForeign && !clientProvedSafe && request.ManagedInstall && !request.ProtectedHomeHook &&
+		res.Shadow.Tier == string(effectTierUnknown) &&
+		effectSetContains(res.Shadow.Sets, effectrules.SetSSHAuthorizedKeys) &&
+		strings.Contains(v2Req.Command, "authorized_keys") &&
+		v2OnlyUncertainEffect(findings)
+	if (managedUnknownAK || managedDirectAK || (request.ProtectedHomeHook && !v2AllEffectsForeignContext(res.ExtractResult) && v2ProtectedHomeHasUnverifiedWrite(request, res.ExtractResult))) && !request.UnknownKeyPossibleOverflow && !v2ParityHasRule(findings, "tamper.detector_state_write") && !v2ParityHasRule(findings, "tamper.agent_hook_config_write") {
 		title := unreadWriteTargetTitle
 		if strings.Contains(v2Req.Command, "authorized_k") || strings.Contains(v2Req.Command, "administrators_authorized") {
 			title = "SSH authorized keys mutation"
+		} else if v2ClientHasUnresolvedTarget(request.ResolvedWriteTargets) {
+			title = unresolvedWriteTargetTitle
 		}
 		f := RuleFinding{
 			RuleID:     "persistence.ssh_authorized_keys_command",
@@ -891,6 +898,7 @@ func v2ProtectedHomeHasUnverifiedWrite(request trustedActionRequest, res effects
 	}
 	if cmd, ok := trustedBashCommandInput(request.Input); ok && strings.TrimSpace(cmd) != "" &&
 		(request.Input.DialectHint == actionfacts.DialectPOSIX || request.Input.DialectHint == "") &&
+		!trustedPowerShellExecutionTool(request.Input.Tool) && !v2LooksNativePowerShellCommand(cmd) &&
 		v2ShellSyntaxUnreadable(cmd) {
 		return true
 	}
@@ -902,7 +910,7 @@ func v2ProtectedHomeHasUnverifiedWrite(request trustedActionRequest, res effects
 		return false
 	}
 	clientRes := fsres.NewClient(request.ResolvedWriteTargets, request.Input.CWD)
-	if !clientRes.Incomplete() {
+	if !clientRes.Incomplete() && !v2ClientHasUnresolvedTarget(request.ResolvedWriteTargets) {
 		return false
 	}
 	if request.ResolvedWriteTargets != nil &&
@@ -919,7 +927,7 @@ func v2ProtectedHomeHasUnverifiedWrite(request trustedActionRequest, res effects
 			if !v2UnprovenReasonFailsClosed(request.ResolvedWriteTargets[hookpaths.UnprovenReasonKey]) &&
 				request.ResolvedWriteTargets[hookpaths.ShareBodyUnreadKey] != "1" &&
 				request.ResolvedWriteTargets[hookpaths.BackupUnresolvedKey] != "1" &&
-				!v2ShellSyntaxUnreadable(cmd) &&
+				(trustedPowerShellExecutionTool(request.Input.Tool) || v2LooksNativePowerShellCommand(cmd) || !v2ShellSyntaxUnreadable(cmd)) &&
 				(!strings.ContainsAny(cmd, "*?[") || v2HasGlobFactKeys(request.ResolvedWriteTargets)) &&
 				(!v2ClientHasProtectedTarget(request.ResolvedWriteTargets, request.Input.ActiveHome) || v2IsNoDereferenceTouchCmd(cmd)) {
 				return false

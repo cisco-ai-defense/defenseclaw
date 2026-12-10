@@ -378,6 +378,7 @@ type trustedActionRequest struct {
 	// only the whole text shows: when every apply_patch of that text reads a
 	// literal envelope (hookpaths.ApplyPatchWriteTargets known), the child is
 	// judged on those directive targets, not as a file-fed patch.
+	parentPatch *actionfacts.Input
 
 	// SandboxGuestCWD is a sandbox call's working directory in the guest's
 	// namespace (sandboxHookGuestCWD); Input.CWD is its host mount. Only

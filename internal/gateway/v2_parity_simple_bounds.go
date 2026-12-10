@@ -123,6 +123,9 @@ func v2ApplySimpleCommandFailureParity(
 	}
 	simples := actionfacts.SimpleCommands(request.Input, facts)
 	if len(simples) == 0 {
+		if v2OnlyUncertainEffect(findings) && wholeCommandKnown && v2IsOpaqueWrapperPathBashCall(wholeCommand) {
+			return nil
+		}
 		return findings
 	}
 	gen := request.generation
@@ -151,9 +154,15 @@ func v2ApplySimpleCommandFailureParity(
 
 	resolvedAllClean := len(simples) > 0 && v2OnlyUncertainEffect(findings)
 	sawResolvedVar := false
+	sawUnresolvedBound := false
+	parentInput := request.Input
 	for _, simple := range simples {
 		if simple.UnprovenHome {
+			resolvedAllClean = false
 			findings = withUnknownFinding(findings, unknownReasonFinding(v2RuntimeHomeTitle, v2RuntimeHomeReason, request.EnforcementCapable))
+		}
+		if simple.UnresolvedFolder || simple.UnboundUser {
+			sawUnresolvedBound = true
 		}
 		if simple.EvaluationFailure != "" {
 			resolvedAllClean = false
@@ -232,6 +241,7 @@ func v2ApplySimpleCommandFailureParity(
 		child.conflictSource = nil
 		child.record, child.recordTelemetry = nil, nil
 		child.simpleCommandPass = true
+		child.parentPatch = &parentInput
 		child.generation, child.budget = gen, budget
 
 		childFindings := dispatchTrustedAction(parent, child)
@@ -316,15 +326,44 @@ func v2ApplySimpleCommandFailureParity(
 		if simple.ResolvedVariable {
 			sawResolvedVar = true
 		}
-		if len(childFindings) > 0 {
+		if len(childFindings) > 0 && !v2OnlyUncertainEffect(childFindings) {
 			resolvedAllClean = false
 		}
 		findings = withSimpleCommandFindings(findings, childFindings)
 	}
-	if resolvedAllClean && sawResolvedVar && v2OnlyUncertainEffect(findings) {
+	if resolvedAllClean && !sawUnresolvedBound && v2OnlyUncertainEffect(findings) &&
+		(sawResolvedVar || (wholeCommandKnown && v2CommandHasCleanShellTailBinding(wholeCommand))) &&
+		len(actionfacts.EvaluateUncertainEffects(request.Input, facts)) == 0 {
 		findings = nil
 	}
 	return findings
+}
+
+func v2CommandHasCleanShellTailBinding(command string) bool {
+	if !hookpaths.MayNameState(command) {
+		return false
+	}
+	return strings.Contains(command, "read ") ||
+		strings.Contains(command, "printf -v") ||
+		strings.Contains(command, "=(") ||
+		strings.Contains(command, "=$") ||
+		strings.Contains(command, "declare -n")
+}
+
+func v2IsOpaqueWrapperPathBashCall(command string) bool {
+	fields := strings.Fields(command)
+	if len(fields) < 2 {
+		return false
+	}
+	prog := fields[0]
+	if !strings.Contains(prog, "/") {
+		return false
+	}
+	base := filepath.Base(prog)
+	if base == "command" {
+		return true
+	}
+	return base == "env" && prog != "/usr/bin/env" && prog != "/bin/env"
 }
 
 func v2SyntaxUnreadText(command string) string {

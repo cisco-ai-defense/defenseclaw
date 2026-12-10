@@ -243,6 +243,10 @@ func evalParityDynamicEval(cmds []parsedCmd, call effects.Call, add func(string,
 				add("CMD-EVAL", "Dynamic eval execution", "HIGH", true)
 				return false
 			}
+			if lit := a.Lit(); strings.Contains(lit, "()") && strings.Contains(lit, "{") {
+				add("CMD-EVAL", "Shell eval with dynamic input", "HIGH", true)
+				return false
+			}
 		}
 		return true
 	})

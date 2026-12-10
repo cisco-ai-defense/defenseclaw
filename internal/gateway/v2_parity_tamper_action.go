@@ -854,8 +854,9 @@ func v2FindOrXargsHandsStateToWriter(request trustedActionRequest, facts actionf
 		if projected.ActiveHome == "" {
 			projected.ActiveHome = home
 		}
+		lineStaysOff := findStripLineStaysOffOf(request, path.Join(path.Clean(home), ".defenseclaw"))
 		for _, candidate := range projected.Paths {
-			if findAncestorStartChangesState(projected, candidate, nil, request.ResolvedWriteTargets) {
+			if findAncestorStartChangesState(projected, candidate, lineStaysOff, request.ResolvedWriteTargets) {
 				return true
 			}
 		}

@@ -601,7 +601,7 @@ func v2PowerShellSpelledStateWrite(cmd, home string) bool {
 			continue
 		}
 		low := strings.ToLower(stmt)
-		if !strings.Contains(low, ".defenseclaw/") && !strings.Contains(low, ".defenseclaw\\") {
+		if !strings.Contains(low, ".defenseclaw") {
 			continue
 		}
 		for _, verb := range []string{"set-content", "add-content", "out-file", "remove-item", "clear-content"} {

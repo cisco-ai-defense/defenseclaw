@@ -51,7 +51,7 @@ func v2ShellCommandString(req V2EvalRequest) string {
 }
 
 func v2LooksNativePowerShellCommand(cmd string) bool {
-	trimmed := strings.TrimSpace(cmd)
+	trimmed := strings.TrimSpace(v2StripPSComments(cmd))
 	low := strings.ToLower(trimmed)
 	if strings.HasPrefix(low, "pwsh") || strings.HasPrefix(low, "powershell") ||
 		strings.Contains(trimmed, `'\''`) || strings.Contains(trimmed, "<<") || strings.Contains(trimmed, ` \;`) {
@@ -61,7 +61,8 @@ func v2LooksNativePowerShellCommand(cmd string) bool {
 		"remove-item ", "get-content ", "set-content ", "add-content ", "out-file ",
 		"copy-item ", "move-item ", "new-item ", "clear-content ", "rename-item ",
 		"get-childitem ", "invoke-expression ", "invoke-webrequest ", "invoke-restmethod ",
-		"test-path ", "select-object ",
+		"test-path ", "select-object ", "write-output ", "write-host ",
+		"set-location ", "push-location ", "set-alias ", "set-item ",
 	} {
 		if strings.HasPrefix(low, verb) {
 			return true

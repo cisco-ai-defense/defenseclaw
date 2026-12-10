@@ -751,7 +751,7 @@ func v2WithOverBudgetStateMutation(parent context.Context, request trustedAction
 				reducedReq := bashReadingRequest(request, command, reduced)
 				if isPS && trustedPowerShellExecutionTool(request.Input.Tool) && v2PowerShellSpelledStateWrite(reduced, request.Input.ActiveHome) {
 					findings = v2WithProvenActiveStateMutation(request, findings)
-				} else {
+				} else if !isPS || trustedPowerShellExecutionTool(request.Input.Tool) {
 					for _, f := range dispatchTrustedAction(parent, reducedReq) {
 						if f.RuleID == "tamper.detector_state_write" {
 							findings = v2WithProvenActiveStateMutation(request, findings)
@@ -888,6 +888,9 @@ func v2WithPowerShellCapPieces(parent context.Context, request trustedActionRequ
 		if len(piece) > 4096 || piece == strings.TrimSpace(command) {
 			continue
 		}
+		if !v2PowerShellSpelledStateWrite(piece, request.Input.ActiveHome) {
+			continue
+		}
 		twin := bashReadingRequest(request, command, piece)
 		twin.capFloorDepth = request.capFloorDepth + 1
 		findings = withTwinProvenBlocks(findings, capFloorProven(dispatchTrustedAction(parent, twin)))
@@ -958,6 +961,14 @@ func v2SplitPowerShellStatements(command string) []string {
 					parts = append(parts, s)
 				}
 				cur.Reset()
+				continue
+			}
+			if (ch == '&' || ch == '|') && i+1 < len(command) && command[i+1] == ch {
+				if s := strings.TrimSpace(cur.String()); s != "" {
+					parts = append(parts, s)
+				}
+				cur.Reset()
+				i++
 				continue
 			}
 			cur.WriteByte(ch)

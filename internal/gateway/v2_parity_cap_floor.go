@@ -90,7 +90,7 @@ func capFloorJudge(parent context.Context, request trustedActionRequest, finding
 	command, known := trustedBashCommandInput(request.Input)
 	if !trustedBashExecutionTool(request.Input.Tool) ||
 		request.Input.DialectHint != "" && request.Input.DialectHint != actionfacts.DialectPOSIX ||
-		!known || command == "" {
+		!known || command == "" || v2LooksNativePowerShellCommand(command) {
 		return findings
 	}
 	capped := boundedLimitIndex(findings) >= 0 || analyzed.Any()

@@ -952,6 +952,9 @@ func (r *v2ParityClientResolver) Resolve(p string, flavor effects.Flavor) fsres.
 	if !got.Unanswered || r.evidence == nil || p == "" {
 		return got
 	}
+	if v, explicit := r.evidence[p]; explicit && (v == "" || v == "?") {
+		return got
+	}
 	if rt := r.evidence[hookpaths.ReadingTargetPrefix+p]; rt != "" && rt != "?" {
 		res := fsres.Resolution{Link: effects.LinkNone, Exists: fsres.Unknown, IsDir: fsres.Unknown, IsSymlink: fsres.Unknown}
 		if path.Clean(rt) != path.Clean(p) {

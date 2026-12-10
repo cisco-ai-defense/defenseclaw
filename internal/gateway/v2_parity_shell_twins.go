@@ -56,7 +56,7 @@ func v2ApplyShellTierParity(
 			findings = v2AppendAuthorizedKeysBlock(findings, title)
 		} else if v2HasUnverifiedNestedLoopWriteInProtectedHome(request, command, res.ExtractResult) {
 			findings = v2AppendAuthorizedKeysBlock(findings, unreadWriteTargetTitle)
-		} else if !v2CommandExplicitlyTargetsAuthorizedKeys(command, request.Input.ActiveHome) {
+		} else if !v2ClientHasUnresolvedTarget(request.ResolvedWriteTargets) && !v2CommandExplicitlyTargetsAuthorizedKeys(command, request.Input.ActiveHome) {
 			if (!clientRes.Incomplete() && res.Shadow.Tier == string(effectTierUnknown)) ||
 				(request.ResolvedWriteTargets != nil &&
 					request.ResolvedWriteTargets[hookpaths.CWDKey] != "" &&
