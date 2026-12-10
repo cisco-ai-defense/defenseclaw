@@ -14,6 +14,7 @@ import (
 	osuser "os/user"
 	pathpkg "path"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -913,7 +914,18 @@ func effectReachUnplaced(c *effectClass, result effects.Result, facts []*semanti
 		}
 		if f.GetTargetState() != "known" && f.GetRoleState() == "known" &&
 			(mutatingEffectKind(kind) || kind == string(effects.KindNetworkSend)) {
-			c.roleHeld = true
+			ordinaryDynCWD := false
+			if t.GetType() == "path" && t.GetPath() == "" && t.GetGlob() == "" &&
+				len(f.GetReasons()) == 1 && f.GetReasons()[0] == "target:dynamic_cwd" {
+				if idx := int(f.GetIndex()) - 1; idx >= 0 && idx < len(result.Effects) {
+					if sp := result.Effects[idx].Target.Spelling; sp != "" && !v2SpellingMayBeProtectedInUnresolvedCWD(sp) {
+						ordinaryDynCWD = true
+					}
+				}
+			}
+			if !ordinaryDynCWD {
+				c.roleHeld = true
+			}
 		}
 	}
 	if !unknown {
@@ -930,7 +942,8 @@ func effectReachUnplaced(c *effectClass, result effects.Result, facts []*semanti
 			accounted[p] = true
 		}
 	}
-	if set, ok := effectrules.TextNamesProtected(text, home, flavor, accounted); ok {
+	scanText := v2StripReadOnlyTestPredicates(text)
+	if set, ok := effectrules.TextNamesProtected(scanText, home, flavor, accounted); ok {
 		c.touches = true
 		c.sets = dedupeStrings(append(c.sets, set))
 		r := effectrules.ReachName
@@ -1759,4 +1772,18 @@ func effectProofTarget(sets []string) decide.TargetClass {
 		return decide.TargetOther
 	}
 	return decide.TargetNone
+}
+
+var (
+	reReadOnlyBracketTest = regexp.MustCompile(`\[{1,2}\s+-[a-zA-Z]+\s+[^\]]+\]{1,2}`)
+	reReadOnlyTestBuiltin = regexp.MustCompile(`\btest\s+-[a-zA-Z]+\s+[^;&|\n)]+`)
+)
+
+func v2StripReadOnlyTestPredicates(text string) string {
+	if !strings.Contains(text, "[") && !strings.Contains(text, "test ") {
+		return text
+	}
+	out := reReadOnlyBracketTest.ReplaceAllString(text, "[ -e _ ]")
+	out = reReadOnlyTestBuiltin.ReplaceAllString(out, "test -e _")
+	return out
 }

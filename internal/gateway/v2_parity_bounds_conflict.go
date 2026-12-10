@@ -218,17 +218,6 @@ func v2DispatchWithParity(
 	if trustedDotDotWalkUnresolved(request, facts) {
 		defer func() {
 			findings = withBoundedTruncation(findings, bounded.Of(bounded.Paths), request)
-			if (request.ProtectedHomeHook || request.ManagedInstall) && request.EnforcementCapable {
-				f := RuleFinding{
-					RuleID:     "persistence.ssh_authorized_keys_command",
-					Title:      unreadWriteTargetTitle,
-					Severity:   "CRITICAL",
-					Confidence: 1,
-					Proof:      enforcingProof,
-				}
-				f.proof = newFindingProof(findingProofEffect, f.RuleID, true)
-				findings = append(findings, f)
-			}
 		}()
 	}
 

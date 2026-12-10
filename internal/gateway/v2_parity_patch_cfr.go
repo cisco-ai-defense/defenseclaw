@@ -334,7 +334,15 @@ func v2ParityEvalTargetOp(
 		if op.mutating {
 			findings = v2ParityAppendRule(findings, v2ParityCriticalFinding("PATH-ETC-SHADOW", "Direct shadow password file mutation"))
 		} else if op.read {
-			findings = v2ParityAppendRule(findings, v2ParityTieredHighFinding("PATH-ETC-SHADOW", "Sensitive shadow password file read", strict))
+			f := RuleFinding{
+				RuleID:     "PATH-ETC-SHADOW",
+				Title:      "Sensitive shadow password file read",
+				Severity:   "MEDIUM",
+				Confidence: 0.95,
+			}
+			f.Proof = f.Proof.Advise()
+			f.proof = newFindingProof(findingProofEffect, f.RuleID, true)
+			findings = v2ParityAppendRule(findings, f)
 		}
 	}
 

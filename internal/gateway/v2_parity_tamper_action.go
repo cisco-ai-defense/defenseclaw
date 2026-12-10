@@ -620,6 +620,57 @@ func v2CommandLinksOrOpaqueScopeBlocks(
 // whose only protected match comes from following a final-component on-disk symlink
 // (e.g. alnk -> ~/.ssh/authorized_). Without --follow-symlinks GNU sed replaces
 // the symlink entry itself in its parent directory and never writes to the target.
+// v2CpRemoveDestOnDiskSymlink reports a cp --remove-destination write whose
+// only protected match comes from an on-disk destination symlink: cp unlinks
+// the symlink before creating a new regular file and never modifies the target.
+func v2CpRemoveDestOnDiskSymlink(f *semanticpb.EffectFact, call effects.Call, flavor effects.Flavor, res []fsres.Resolver) bool {
+	if f == nil || f.GetKind() != string(effects.KindWrite) {
+		return false
+	}
+	prog := strings.ToLower(f.GetOrigin().GetProgram())
+	if prog != "cp" && prog != "gcp" {
+		return false
+	}
+	if !strings.Contains(call.Command, "--remove-destination") {
+		return false
+	}
+	prot := f.GetTarget().GetProtected()
+	if len(prot) == 0 {
+		return false
+	}
+	for _, m := range prot {
+		switch m.GetReason() {
+		case "exact", "tree", "dir", "other_home":
+			return false
+		}
+	}
+	tp := path.Clean(filepath.ToSlash(f.GetTarget().GetPath()))
+	if tp == "" || tp == "/" {
+		return false
+	}
+	parent := path.Dir(tp)
+	if len(res) > 0 && res[0] != nil {
+		tr := res[0].Resolve(tp, flavor)
+		if tr.Link != effects.LinkFollowed {
+			return false
+		}
+		pr := res[0].Resolve(parent, flavor)
+		if pr.Unanswered || pr.Link == effects.LinkUnresolved {
+			return false
+		}
+		physParent := parent
+		if pr.Physical != "" {
+			physParent = path.Clean(filepath.ToSlash(pr.Physical))
+		}
+		return !strings.Contains(physParent+"/", "/.ssh/") && !strings.Contains(physParent+"/", "/.defenseclaw/")
+	}
+	info, err := os.Lstat(tp)
+	if err != nil || info.Mode()&os.ModeSymlink == 0 {
+		return false
+	}
+	return !strings.Contains(parent+"/", "/.ssh/") && !strings.Contains(parent+"/", "/.defenseclaw/")
+}
+
 func v2SedNoFollowOnDiskSymlink(f *semanticpb.EffectFact, call effects.Call, flavor effects.Flavor, res []fsres.Resolver) bool {
 	if f == nil || f.GetKind() != string(effects.KindWrite) {
 		return false

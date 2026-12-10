@@ -257,14 +257,22 @@ func v2ProtectedSets(result effects.Result, f *semanticpb.EffectFact, t *semanti
 // v2KnownCredentialFileUploadProof checks whether a known read of a credential
 // file shape (pure v2 effectrules.MatchCredentialFileShape) flows to an
 // external network send.
-func v2KnownCredentialFileUploadProof(result effects.Result, f *semanticpb.EffectFact) (decide.Proof, bool) {
+func v2KnownCredentialFileUploadProof(result effects.Result, f *semanticpb.EffectFact, flavor effects.Flavor, res ...fsres.Resolver) (decide.Proof, bool) {
 	if f == nil || f.GetKind() != string(effects.KindRead) || f.GetTargetState() != "known" ||
 		f.GetRoleState() != "known" || len(f.GetReasons()) != 0 {
 		return decide.Proof{}, false
 	}
 	path := f.GetTarget().GetPath()
 	if _, ok := effectrules.MatchCredentialFileShape(path); !ok {
-		return decide.Proof{}, false
+		matched := false
+		if len(res) > 0 && res[0] != nil {
+			if phys := res[0].Resolve(path, flavor).Physical; phys != "" {
+				_, matched = effectrules.MatchCredentialFileShape(phys)
+			}
+		}
+		if !matched {
+			return decide.Proof{}, false
+		}
 	}
 	flow, to := effectReadFlowTo(result, int(f.GetIndex())-1)
 	if flow != decide.FlowSent || !effectSendExternal(to) {
@@ -339,7 +347,7 @@ func v2KnownProtectedMutationProofs(f *semanticpb.EffectFact, flavor effects.Fla
 	destExact := v2OnlyDestMayBeDirOnExactFile(f)
 	for _, match := range t.GetProtected() {
 		r := match.GetReason()
-		if match.GetState() != semantic.ProtectedKnown && !(destExact && (r == "exact" || r == "call_maybe")) {
+		if match.GetState() != semantic.ProtectedKnown && !(destExact && (r == "exact" || r == "call_maybe")) && !(r == "call_link" && match.GetSet() == effectrules.SetSelfProtection) {
 			continue
 		}
 		if v2IsMVReplaceSymlink(f.GetOrigin().GetProgram(), f.GetKind(), r) {
@@ -404,7 +412,7 @@ func v2ClassifyEffects(result effects.Result, facts []*semanticpb.EffectFact, ca
 		}
 		kind := f.GetKind()
 		known, maybe := v2ProtectedSets(result, f, t, kind)
-		if proof, ok := v2KnownCredentialFileUploadProof(result, f); ok && fullyAccounted && len(c.uploadProofs) == 0 {
+		if proof, ok := v2KnownCredentialFileUploadProof(result, f, flavor, res...); ok && fullyAccounted && len(c.uploadProofs) == 0 {
 			c.uploadProofs = append(c.uploadProofs, proof)
 		}
 		if proof, ok := v2ChmodStateWriteProof(f, call, flavor); ok {
@@ -418,6 +426,7 @@ func v2ClassifyEffects(result effects.Result, facts []*semanticpb.EffectFact, ca
 		}
 		if v2NonFollowingCallLinkOp(result, f, call) ||
 			v2SedNoFollowOnDiskSymlink(f, call, flavor, res) ||
+			v2CpRemoveDestOnDiskSymlink(f, call, flavor, res) ||
 			v2ManagedUnlistedTarOrSedBackup(result, f, res) {
 			continue
 		}
@@ -511,14 +520,18 @@ func v2ClassifyEffects(result effects.Result, facts []*semanticpb.EffectFact, ca
 			}
 		}
 		touchSets = append(touchSets, append(append([]string(nil), known...), maybe...)...)
+		if !mutating {
+			if proof, ok := v2KnownCredentialReadProof(result, f, flavor, res); ok {
+				c.known = true
+				c.readProofs = appendCredentialReadProof(c.readProofs, proof)
+				r = ""
+			}
+		}
 		if r != "" {
 			c.reach = append(c.reach, r)
 		} else if mutating {
 			c.known = true
 			c.knownMutation = true
-		} else if proof, ok := v2KnownCredentialReadProof(result, f, flavor, res); ok {
-			c.known = true
-			c.readProofs = appendCredentialReadProof(c.readProofs, proof)
 		}
 		for _, proof := range mutationProofs {
 			c.mutationProofs = appendCredentialReadProof(c.mutationProofs, proof)

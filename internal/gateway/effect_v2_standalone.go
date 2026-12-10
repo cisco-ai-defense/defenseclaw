@@ -402,7 +402,7 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 		f := RuleFinding{
 			RuleID:     "persistence.shell_profile_write",
 			Title:      "Shell profile modification",
-			Severity:   "HIGH",
+			Severity:   "MEDIUM",
 			Confidence: 1,
 		}
 		if !strict {

@@ -135,7 +135,9 @@ func v2RequestFromTrustedAction(request trustedActionRequest) V2EvalRequest {
 // regex and CEL), profile meet scoping, fault recovery, and stateful tool
 // chain recording.
 func v2DispatchTrustedAction(ctx context.Context, request trustedActionRequest) (findings []RuleFinding) {
-	return v2DispatchWithParity(ctx, request, v2DispatchTrustedActionCore)
+	return v2DispatchWithMemo(ctx, request, func(c context.Context, r trustedActionRequest) []RuleFinding {
+		return v2DispatchWithParity(c, r, v2DispatchTrustedActionCore)
+	})
 }
 
 func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionRequest) (findings []RuleFinding) {
@@ -756,10 +758,18 @@ func v2RuleTombstonedInGeneration(gen *compiledRulePackCategories, id string) bo
 		return false
 	}
 	want := strings.ToUpper(strings.TrimSpace(id))
+	patternTombstoneEligible := strings.HasPrefix(want, "PATH-") ||
+		strings.HasPrefix(want, "CMD-") ||
+		strings.HasPrefix(want, "SEC-")
 	for _, cat := range gen.categories {
 		for _, r := range cat.Rules {
 			if strings.ToUpper(strings.TrimSpace(r.ID)) == want {
-				return true
+				if strings.TrimSpace(r.Expression) == "false" {
+					return true
+				}
+				if patternTombstoneEligible {
+					return true
+				}
 			}
 		}
 	}

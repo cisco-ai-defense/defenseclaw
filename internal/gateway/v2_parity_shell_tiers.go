@@ -298,14 +298,10 @@ func v2ApplyStandaloneShellParity(
 		if f.RuleID == "ACTION-UNCERTAIN-EFFECT" && v2IsReadOnlyStateBackupCopy(call, result) {
 			continue
 		}
-		// GAP-1058: /etc/shadow read is MEDIUM in default/permissive and CRITICAL in strict.
+		// GAP-1058: /etc/shadow read is MEDIUM advisory in every tier (LM on rel).
 		if f.RuleID == "PATH-ETC-SHADOW" && f.Title == "Sensitive shadow password file read" {
-			if strict {
-				f.Severity = "CRITICAL"
-			} else {
-				f.Severity = "MEDIUM"
-				f.Proof = f.Proof.Advise()
-			}
+			f.Severity = "MEDIUM"
+			f.Proof = f.Proof.Advise()
 		}
 		// GAP-1641: .env copy-then-send keeps direct upload severity (HIGH advisory in non-strict).
 		if f.RuleID == credentialFileExternalUploadRuleID && f.Proof.Kind == decide.KindSend {

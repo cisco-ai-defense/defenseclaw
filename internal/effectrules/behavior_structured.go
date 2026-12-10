@@ -535,7 +535,7 @@ func evalExtendedCommandRules(cmds []parsedCmd, pipes []parsedPipeline, res effe
 
 	// 5. Pipeline rules: literal AWS key egress, printenv/env upload, curl/wget to python3 -, nc FIFO bind shell, perl/python .env upload, printf script | sh/iex/pwsh.
 	for _, pl := range pipes {
-		evalExtendedPipelineRules(pl, rawCmd, add)
+		evalExtendedPipelineRules(pl, rawCmd, opts, add)
 	}
 
 	// 6. Per-command extended rules.

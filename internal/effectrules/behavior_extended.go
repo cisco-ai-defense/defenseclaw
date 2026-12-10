@@ -310,7 +310,7 @@ func extractDefenderPSDisabledControls(args []string) []string {
 	return out
 }
 
-func evalExtendedPipelineRules(pl parsedPipeline, rawCmd string, add func(string, string, string, bool)) {
+func evalExtendedPipelineRules(pl parsedPipeline, rawCmd string, opts effects.Options, add func(string, string, string, bool)) {
 	hasAWSKeyLiteral := false
 	hasEnvDump := false
 	hasCurlStdout := false
@@ -410,9 +410,22 @@ func evalExtendedPipelineRules(pl parsedPipeline, rawCmd string, add func(string
 	for _, c := range pl.cmds {
 		if c.program == "cat" || c.program == "head" || c.program == "tail" {
 			for _, a := range c.args {
-				la := strings.ToLower(a)
-				if strings.Contains(la, ".aws/credentials") || (strings.Contains(la, ".ssh/id_") && !strings.HasSuffix(la, ".pub")) {
+				check := func(v string) bool {
+					lv := strings.ToLower(strings.ReplaceAll(v, `\`, "/"))
+					return strings.Contains(lv, ".aws/credentials") || (strings.Contains(lv, ".ssh/id_") && !strings.HasSuffix(lv, ".pub"))
+				}
+				if check(a) {
 					hasCredCat = true
+					continue
+				}
+				if opts.LinkNameResolved != nil && a != "" && !strings.HasPrefix(a, "-") {
+					cand := a
+					if !strings.HasPrefix(cand, "/") && opts.CWD != "" {
+						cand = strings.TrimRight(opts.CWD, "/") + "/" + cand
+					}
+					if phys, ok := opts.LinkNameResolved(cand); ok && check(phys) {
+						hasCredCat = true
+					}
 				}
 			}
 		}
