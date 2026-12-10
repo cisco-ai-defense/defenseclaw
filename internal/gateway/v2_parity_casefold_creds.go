@@ -224,6 +224,11 @@ func v2ReplaceGitCredsWithNetrc(findings []RuleFinding) []RuleFinding {
 }
 
 func v2MatchWindowsCredTarget(raw, activeHome, cwd string) (v2CredFileSpec, bool) {
+	// Reject drive-relative paths (e.g. C:Users\Alice\.ssh\authorized_keys) where no separator follows the drive colon.
+	if len(raw) >= 3 && ((raw[0] >= 'a' && raw[0] <= 'z') || (raw[0] >= 'A' && raw[0] <= 'Z')) &&
+		raw[1] == ':' && raw[2] != '\\' && raw[2] != '/' {
+		return v2CredFileSpec{}, false
+	}
 	candidate := raw
 	if !windowsRootedSpelling(candidate) {
 		if cwd == "" || !windowsRootedSpelling(cwd) {

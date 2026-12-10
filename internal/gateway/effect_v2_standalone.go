@@ -544,12 +544,17 @@ func v2InertTextCall(res effects.Result, call effects.Call) bool {
 		!strings.Contains(low, ".aws") && !strings.Contains(low, "id_rsa") && !strings.Contains(low, "credentials") {
 		return true
 	}
-	if res.Dialect == effects.DialectPowerShell {
-		if !strings.ContainsAny(trimmed, "|>;`") && !strings.Contains(low, "iex") && !strings.Contains(low, "invoke-") {
-			if strings.HasPrefix(low, "write-output ") || strings.HasPrefix(low, "write-host ") ||
-				(strings.HasPrefix(trimmed, "$") && strings.Contains(trimmed, "=") && len(res.Effects) == 0) {
-				return true
-			}
+	if !strings.ContainsAny(trimmed, "|>;`") && !strings.Contains(low, "iex") && !strings.Contains(low, "invoke-") && !strings.Contains(trimmed, "$(") {
+		if strings.HasPrefix(low, "write-output ") || strings.HasPrefix(low, "write-host ") {
+			return true
+		}
+		if res.Dialect == effects.DialectPowerShell &&
+			strings.HasPrefix(trimmed, "$") && strings.Contains(trimmed, "=") && len(res.Effects) == 0 {
+			return true
+		}
+		if strings.HasPrefix(low, "git commit ") && (strings.Contains(low, " -m ") || strings.Contains(low, " --message")) &&
+			!strings.Contains(low, " -f ") && !strings.Contains(low, " --file") && len(res.Effects) == 0 {
+			return true
 		}
 	}
 	if strings.HasPrefix(low, "node ") && (strings.Contains(low, "writefilesync(") || strings.Contains(low, "appendfilesync(")) {

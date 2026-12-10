@@ -44,7 +44,7 @@ func v2TrustedToolCallParityFindings(
 	mcpServer string,
 	secureClient bool,
 ) []RuleFinding {
-	findings = overBoundToolArgsFindings(ctx, action, findings, mcpServer, secureClient)
+	// overBoundToolArgsFindings runs once in v2ParityWrapToolCallFindings.
 	if !v2ParamsAlternativeTwin(ctx) && !actionfacts.KnownTool(action.Input.Tool) {
 		alternatives, cut := paramsAlternativeArgs(action.Input.Args)
 		for _, args := range alternatives {
@@ -398,7 +398,14 @@ func trustedCallShellParseReason(request trustedActionRequest) string {
 	if !ok {
 		return ""
 	}
-	return hookpaths.ShellParseReason(request.Connector, request.Input.Tool, command, request.Input.CWD, request.Input.ActiveHome)
+	if reason := hookpaths.ShellParseReason(request.Connector, request.Input.Tool, command, request.Input.CWD, request.Input.ActiveHome); reason != "" {
+		return reason
+	}
+	if !windowsShapedPath(request.Input.CWD) && !windowsShapedPath(request.Input.ActiveHome) &&
+		strings.Contains(command, "<#") {
+		return "shell-parse-bound"
+	}
+	return ""
 }
 
 func trustedCallReadsSyntaxTail(request trustedActionRequest) bool {

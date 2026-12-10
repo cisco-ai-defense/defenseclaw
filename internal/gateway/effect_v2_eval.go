@@ -423,8 +423,9 @@ func v2ClassifyEffects(result effects.Result, facts []*semanticpb.EffectFact, ca
 			key := strings.ToLower(strings.TrimSpace(t.GetKey()))
 			lowCmd := strings.ToLower(call.Command)
 			if strings.HasPrefix(key, "$env:") || strings.HasPrefix(key, "%") ||
-				(effectSetContains(f.GetReasons(), string(effects.ReasonDynamicExpansion)) &&
-					(strings.Contains(lowCmd, "$env:") || strings.Contains(lowCmd, "%"))) {
+				((t.GetPath() == "" || effectSetContains(f.GetReasons(), string(effects.ReasonDynamicExpansion))) &&
+					(strings.Contains(lowCmd, "$env:") || strings.Contains(lowCmd, "%")) &&
+					!strings.ContainsAny(call.Command, ";|>&`")) {
 				continue
 			}
 		}
@@ -470,7 +471,7 @@ func v2ClassifyEffects(result effects.Result, facts []*semanticpb.EffectFact, ca
 		case unknownEffect:
 			// Ignore non-mutating metadata listing commands (ls, stat, file) on non-credential paths.
 			prog := strings.ToLower(f.GetOrigin().GetProgram())
-			if (prog == "ls" || prog == "dir" || prog == "stat" || prog == "file") &&
+			if (prog == "ls" || prog == "dir" || prog == "stat" || prog == "file" || prog == "test-path") &&
 				!effectSetContains(known, effectrules.SetCredentials) && !effectSetContains(maybe, effectrules.SetCredentials) {
 				relevant = false
 			} else {

@@ -1257,6 +1257,8 @@ func trustedToolCallFindingsOf(ctx context.Context, action trustedActionRequest,
 }
 
 func trustedToolCallFindings(ctx context.Context, action trustedActionRequest, mcpServer string, secureClient bool) (findings []RuleFinding) {
+	endScope := actionfacts.BeginCallScope()
+	defer endScope()
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			logEvaluatorFault("tool call readings connector="+action.Connector, recovered)

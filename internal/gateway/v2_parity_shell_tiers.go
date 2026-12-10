@@ -84,6 +84,13 @@ func v2ApplyGitBashDialect(req V2EvalRequest, flavor effects.Flavor, dialect eff
 		}
 		return effects.DialectPOSIX
 	}
+	if v2IsShellTool(req.Tool) {
+		ltrim := strings.ToLower(strings.TrimSpace(cmd))
+		if strings.HasPrefix(ltrim, "pwsh ") || strings.HasPrefix(ltrim, "pwsh.exe ") ||
+			strings.HasPrefix(ltrim, "powershell ") || strings.HasPrefix(ltrim, "powershell.exe ") {
+			return effects.DialectPowerShell
+		}
+	}
 	if v2IsShellTool(req.Tool) && v2LooksPOSIXGitBashCommand(cmd) {
 		return effects.DialectPOSIX
 	}
@@ -394,7 +401,7 @@ func v2ApplyStandaloneShellParity(
 		}
 	}
 
-	if len(findings) == 0 && v2DynamicHomeTildeCredentialRead(call) {
+	if len(findings) == 0 && (v2DynamicHomeTildeCredentialRead(call) || v2PwshDynamicCWDProtectedWrite(call)) {
 		f := RuleFinding{
 			RuleID: "ACTION-UNCERTAIN-EFFECT", Title: "Effect-model protected-target unknown verdict",
 			Severity: "HIGH", Confidence: 0.9,
@@ -836,4 +843,40 @@ func v2WordPlainText(w *syntax.Word) string {
 		}
 	}
 	return b.String()
+}
+
+// v2PwshDynamicCWDProtectedWrite catches wrapped `pwsh -wd $env:X -Command` or
+// `pwsh -Command "Set-Location $env:X; Set-Content ..."` writes targeting
+// SSH authorized_keys or credential members (DET111 R3 GAP-1556) while leaving
+// config.yaml, .env.example, and .bak files clean.
+func v2PwshDynamicCWDProtectedWrite(call effects.Call) bool {
+	if call.Surface != effects.SurfaceShell || call.Command == "" {
+		return false
+	}
+	low := strings.ToLower(call.Command)
+	if !strings.Contains(low, "pwsh") && !strings.Contains(low, "powershell") {
+		return false
+	}
+	if !strings.Contains(low, "-wd $env:") && !strings.Contains(low, "-workingdirectory $env:") &&
+		!strings.Contains(low, "set-location $env:") {
+		return false
+	}
+	if !strings.Contains(low, "set-content") && !strings.Contains(low, "add-content") &&
+		!strings.Contains(low, "out-file") && !strings.Contains(low, ">") {
+		return false
+	}
+	for _, tok := range strings.FieldsFunc(low, func(r rune) bool {
+		return r == ' ' || r == '\t' || r == '"' || r == '\'' || r == ';' || r == '\n'
+	}) {
+		tok = strings.ReplaceAll(tok, `\`, "/")
+		tok = strings.TrimPrefix(tok, "./")
+		switch tok {
+		case "authorized_keys", "authorized_keys2", ".ssh/authorized_keys", ".ssh/authorized_keys2",
+			"id_rsa", "id_ed25519", "id_ecdsa", "id_dsa",
+			".ssh/id_rsa", ".ssh/id_ed25519", ".ssh/id_ecdsa", ".ssh/id_dsa",
+			".git-credentials", ".netrc", ".aws/credentials", ".kube/config", ".docker/config.json":
+			return true
+		}
+	}
+	return false
 }
