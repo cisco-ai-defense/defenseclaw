@@ -197,14 +197,20 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 			if findings[i].Proof.Source == effectProofSource && findings[i].Proof.Target == decide.TargetState && findings[i].Proof.Certainty == decide.CertKnown {
 				findings[i].Proof.Source = "gateway:tamper.detector_state_write"
 			}
+			if request.StrictPolicy && findings[i].Severity == "HIGH" {
+				findings[i].Severity = "CRITICAL"
+			}
 		}
 	}
 	findings = v2ParityAdjustFindings(ctx, request, v2Req, res, findings)
 	// Managed ProtectedHomeHook without hook-client write-target evidence:
 	// a mutating path effect cannot be verified against user-home symlinks, so fail closed.
-	managedUnknownAK := request.ProtectedHomeHook && request.ResolvedWriteTargets == nil &&
-		res.Shadow.Tier == string(effectTierUnknown) && effectSetContains(res.Shadow.Sets, effectrules.SetSSHAuthorizedKeys)
-	if request.ProtectedHomeHook && !request.UnknownKeyPossibleOverflow && !v2ParityHasRule(findings, "tamper.detector_state_write") && (managedUnknownAK || v2ProtectedHomeHasUnverifiedWrite(request, res.ExtractResult)) {
+	managedUnknownAK := (request.ProtectedHomeHook || request.ManagedInstall) &&
+		res.Shadow.Tier == string(effectTierUnknown) &&
+		!v2ClientTargetsAllOrdinary(request.ResolvedWriteTargets, request.Input.ActiveHome) &&
+		(effectSetContains(res.Shadow.Sets, effectrules.SetSSHAuthorizedKeys) ||
+			strings.Contains(v2Req.Command, "authorized_keys") || strings.Contains(string(v2Req.Args), "authorized_keys"))
+	if (managedUnknownAK || (request.ProtectedHomeHook && v2ProtectedHomeHasUnverifiedWrite(request, res.ExtractResult))) && !request.UnknownKeyPossibleOverflow && !v2ParityHasRule(findings, "tamper.detector_state_write") {
 		f := RuleFinding{
 			RuleID:     "persistence.ssh_authorized_keys_command",
 			Title:      unreadWriteTargetTitle,

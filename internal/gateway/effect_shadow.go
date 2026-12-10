@@ -1180,7 +1180,7 @@ func effectShadowFindings(res EffectShadowResult, mode effectRulesMode) []RuleFi
 // new non-state entry is not state (rel-1-0-10:GAP-1285). The program must
 // write the operand (role known) and the path must be canonical and literal.
 func stateFolderWriteProof(f *semanticpb.EffectFact, flavor effects.Flavor) (decide.Proof, bool) {
-	if f == nil || f.GetRoleState() != "known" {
+	if f == nil || !effectNamedRoleKnown(f) {
 		return decide.Proof{}, false
 	}
 	switch effects.Kind(f.GetKind()) {
@@ -1292,7 +1292,7 @@ func knownProtectedMutationProofs(f *semanticpb.EffectFact, flavor effects.Flavo
 // proof.
 func knownCredentialReadProof(result effects.Result, f *semanticpb.EffectFact) (decide.Proof, bool) {
 	if f == nil || f.GetKind() != string(effects.KindRead) ||
-		f.GetTargetState() != "known" || f.GetRoleState() != "known" {
+		f.GetTargetState() != "known" || !effectNamedRoleKnown(f) {
 		return decide.Proof{}, false
 	}
 	var target decide.TargetClass

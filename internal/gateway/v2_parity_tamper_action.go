@@ -455,8 +455,8 @@ func v2ApplyActionCommandDecisionParity(
 	}
 
 	// Touch -h / no-dereference safe check after memo decision (GAP-0293, GAP-0380, GAP-0431).
-	if !request.ProtectedHomeHook && request.ShellStartup == nil && strings.Contains(command, "touch") && (strings.Contains(command, "-h") || strings.ContainsAny(command, "[*?")) {
-		if hookpaths.NoDereferenceTouchSafe(command, cwd, home) {
+	if !request.ProtectedHomeHook && strings.Contains(command, "touch") && (strings.Contains(command, "-h") || strings.ContainsAny(command, "[*?")) {
+		if request.ShellStartup != nil || hookpaths.NoDereferenceTouchSafe(command, cwd, home) {
 			return v2DropUnresolvedAuthorizedKeysFindings(findings)
 		}
 	}

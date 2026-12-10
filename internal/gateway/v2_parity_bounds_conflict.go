@@ -101,6 +101,11 @@ func v2DispatchWithParity(
 				findings = v2StripEffectWrapperFindings(findings)
 			}()
 		}
+		fctx := parent
+		freq := request
+		defer func() {
+			findings = append(findings, runSecretFlowShadow(fctx, freq)...)
+		}()
 	}
 
 	if request.Input.CredentialWalkBudget == nil {
@@ -316,9 +321,9 @@ func v2DispatchWithParity(
 		}()
 	}
 	defer func() {
+		findings = v2ApplySQLParity(request, facts, findings, outerCutSQLQuery)
 		findings = v2ApplySimpleCommandFailureParity(parent, request, facts, findings)
 		findings = v2ApplyInlineAndArchiveStateParity(parent, request, facts, findings)
-		findings = v2ApplySQLParity(request, facts, findings, outerCutSQLQuery)
 	}()
 
 	// Host script twins (PowerShell/CMD launchers) & their caps (s7/winrecall).

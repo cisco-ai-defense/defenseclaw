@@ -593,7 +593,7 @@ func v2SafeStateFolderOpParity(f *semanticpb.EffectFact, call effects.Call) bool
 				if m.GetState() == "known" {
 					return false
 				}
-				if m.GetReason() == "protected_dir" {
+				if m.GetReason() == "protected_dir" || m.GetReason() == "dir" {
 					isProtectedDirOnly = true
 				}
 			}
@@ -604,6 +604,21 @@ func v2SafeStateFolderOpParity(f *semanticpb.EffectFact, call effects.Call) bool
 		// mv/rm moving or removing the state root itself is NEVER safe.
 		if f.GetKind() == string(effects.KindDelete) {
 			return false
+		}
+		// Copying/moving a source named .defenseclaw directly onto ~/.defenseclaw
+		// (no dest_may_be_dir) merges into the state root (GAP-1261).
+		tp := strings.TrimRight(filepath.ToSlash(f.GetTarget().GetPath()), "/")
+		if strings.HasSuffix(strings.ToLower(tp), "/.defenseclaw") {
+			hasDestMayBeDir := false
+			for _, r := range f.GetReasons() {
+				if strings.HasSuffix(r, string(effects.ReasonDestMayBeDir)) {
+					hasDestMayBeDir = true
+					break
+				}
+			}
+			if !hasDestMayBeDir {
+				return false
+			}
 		}
 		return v2SafeStateRootLanding(call)
 	}

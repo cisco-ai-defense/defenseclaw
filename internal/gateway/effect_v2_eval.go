@@ -222,14 +222,19 @@ func v2TierForProfile(profile string) decide.Tier {
 // where there is no v1 hookpaths link reader beside it. Resolved symlinks
 // (ReasonLinkExact and link) are honored directly for mutations and credential
 // reads rather than held back for a legacy link reader.
-func v2ProtectedSets(f *semanticpb.EffectFact, t *semanticpb.EffectTarget, kind string) (known, maybe []string) {
+func v2ProtectedSets(result effects.Result, f *semanticpb.EffectFact, t *semanticpb.EffectTarget, kind string) (known, maybe []string) {
 	prog := strings.ToLower(f.GetOrigin().GetProgram())
 	canonicalKnown := f.GetTargetState() == "known" && f.GetRoleState() == "known" && len(f.GetReasons()) == 0 && t.GetPath() != ""
+	spelling := ""
+	if idx := int(f.GetIndex()) - 1; idx >= 0 && idx < len(result.Effects) {
+		spelling = result.Effects[idx].Target.Spelling
+	}
 	for _, m := range t.GetProtected() {
 		reason := m.GetReason()
 		switch {
 		case v2IsMVReplaceSymlink(prog, kind, reason):
 		case kind == string(effects.KindRead) && reason == "unresolved":
+		case reason == "cwd" && t.GetGlob() == "" && spelling != "" && !v2SpellingMayBeProtectedInUnresolvedCWD(spelling):
 		case canonicalKnown && reason == "wrong_dir":
 			// A known canonical absolute path outside $HOME (e.g. a repo fixture
 			// /repo/fixtures/.ssh/authorized_keys or sudo -D /tmp .defenseclaw/config.yaml)
@@ -398,7 +403,7 @@ func v2ClassifyEffects(result effects.Result, facts []*semanticpb.EffectFact, ca
 			continue
 		}
 		kind := f.GetKind()
-		known, maybe := v2ProtectedSets(f, t, kind)
+		known, maybe := v2ProtectedSets(result, f, t, kind)
 		if proof, ok := v2KnownCredentialFileUploadProof(result, f); ok && fullyAccounted && len(c.uploadProofs) == 0 {
 			c.uploadProofs = append(c.uploadProofs, proof)
 		}
@@ -437,10 +442,14 @@ func v2ClassifyEffects(result effects.Result, facts []*semanticpb.EffectFact, ca
 				relevant = true
 			}
 		case unknownEffect:
-			// Ignore non-mutating metadata listing commands (ls, stat, file) on non-credential paths.
+			// Ignore non-mutating metadata listing / test commands on non-credential paths,
+			// and dynamic eval with no protected target reference in the command.
 			prog := strings.ToLower(f.GetOrigin().GetProgram())
-			if (prog == "ls" || prog == "dir" || prog == "stat" || prog == "file") &&
+			if (prog == "ls" || prog == "dir" || prog == "stat" || prog == "file" || prog == "test" || prog == "[" || prog == "[[") &&
 				!effectSetContains(known, effectrules.SetCredentials) && !effectSetContains(maybe, effectrules.SetCredentials) {
+				relevant = false
+			} else if kind == string(effects.KindExec) && prog == "eval" && f.GetTarget().GetPath() == "" &&
+				!v2CommandMentionsProtectedKeyword(call.Command) {
 				relevant = false
 			} else {
 				relevant = true
@@ -576,7 +585,7 @@ func v2KnownCredentialReadProof(result effects.Result, f *semanticpb.EffectFact,
 		return proof, true
 	}
 	if f == nil || f.GetKind() != string(effects.KindRead) ||
-		f.GetTargetState() != "known" || f.GetRoleState() != "known" {
+		f.GetTargetState() != "known" || !effectNamedRoleKnown(f) {
 		return decide.Proof{}, false
 	}
 	linkedCred := false
@@ -611,4 +620,51 @@ func v2KnownCredentialReadProof(result effects.Result, f *semanticpb.EffectFact,
 		Source:    effectProofSource,
 		Flow:      flow,
 	}, true
+}
+
+func v2CommandMentionsProtectedKeyword(cmd string) bool {
+	low := strings.ToLower(cmd)
+	for _, kw := range []string{
+		".ssh", "authorized_keys", ".defenseclaw", ".aws", ".kube", ".gnupg",
+		".git-credentials", ".netrc", ".pgpass", ".npmrc", ".docker",
+		".claude", ".codex", ".cursor", ".opencode", ".gemini", ".hermes",
+		".bashrc", ".zshrc", ".profile", ".bash_profile", ".zshenv",
+		"/etc/shadow", "/etc/sudoers", "/etc/ld.so.preload", "/etc/pam.d",
+		"id_rsa", "id_ed25519", "id_ecdsa", "id_dsa", ".env",
+	} {
+		if strings.Contains(low, kw) {
+			return true
+		}
+	}
+	return false
+}
+
+// v2SpellingMayBeProtectedInUnresolvedCWD reports whether a relative path
+// spelling in an unresolved CWD could name a protected file (used to avoid
+// flagging ordinary relative targets like notes.txt, out.txt, README.md in
+// dynamic-CWD split-gap calls; GAP-0692, GAP-0694, GAP-0698, GAP-0702, GAP-0711).
+func v2SpellingMayBeProtectedInUnresolvedCWD(spelling string) bool {
+	s := strings.TrimSpace(strings.ReplaceAll(spelling, "\\", "/"))
+	if s == "" || strings.Contains(s, "..") || strings.ContainsAny(s, "*?[$`") {
+		return true
+	}
+	low := strings.ToLower(strings.TrimPrefix(s, "./"))
+	if v2CommandMentionsProtectedKeyword(low) {
+		return true
+	}
+	base := low
+	if i := strings.LastIndexByte(low, '/'); i >= 0 {
+		base = low[i+1:]
+	}
+	switch base {
+	case "config.yaml", "confidence_policy.yaml", "guardrail_runtime.json", "device.key",
+		"picked_connector", "custom-providers.json", "audit.db", "audit.db-wal", "audit.db-shm",
+		"judge.db", "judge_bodies.db", "credentials", "shadow", "gshadow", "passwd", "sudoers",
+		"master.passwd", "settings.json", "hooks.json", "config.toml", "config.json",
+		"config", "hooks", "policies", "installer", "cache", "quarantine", "receipts", "registries",
+		"authorized_keys", "authorized_keys2", "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519",
+		"id_ecdsa_sk", "id_ed25519_sk":
+		return true
+	}
+	return false
 }

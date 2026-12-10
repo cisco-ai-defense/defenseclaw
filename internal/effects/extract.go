@@ -4380,6 +4380,18 @@ func (w *walker) effectForOperand(op operand, p Program, origin Origin, cond, fo
 	if placeTarget(e, op.value, w.opts()) {
 		abs := e.Target.Path
 		e.Target.Physical = w.callLinkPhysical(e.Target)
+		if e.Target.Physical == "" && len(w.cwdAlt) > 0 && len(w.links) > 0 {
+			for _, altCWD := range w.cwdAlt {
+				ao := w.opts()
+				ao.CWD = altCWD
+				if altAbs, ok, _ := placePath(op.value, ao); ok && altAbs != "" {
+					if phys := w.callLinkPhysical(Target{Path: altAbs, Flavor: w.o.flavor(), CaseFold: w.o.CaseInsensitive}); phys != "" {
+						e.Target.Physical = phys
+						break
+					}
+				}
+			}
+		}
 		if op.findFiltered {
 			// find deletes only the files below the root its predicates select:
 			// the -name pattern at any depth, or any file for a predicate the
@@ -4891,38 +4903,41 @@ func (w *walker) childEnvironment(childDialect Dialect) (env map[string]string, 
 }
 
 func (w *walker) recordLink(op operand, ops []operand) {
-	var linkPath, targetSpelling string
+	var linkVal, targetSpelling string
 	maybeDir := false
 	for _, o2 := range ops {
 		if o2.role == RoleLink && o2.static {
-			if abs, ok, _ := placePath(o2.value, w.opts()); ok {
-				linkPath = abs
-				maybeDir = o2.destMaybeDir
-			}
+			linkVal = o2.value
+			maybeDir = o2.destMaybeDir
 		}
 		if o2.role == RoleLinkTarget && o2.static {
 			targetSpelling = o2.value
 		}
 	}
-	if linkPath == "" || targetSpelling == "" {
+	if linkVal == "" || targetSpelling == "" {
 		return
 	}
-	// A relative link target resolves against the link's directory, not the
-	// cwd (review PT-7).
-	linkDir := parentDir(linkPath, w.o.flavor())
-	lo := w.opts()
-	lo.CWD = linkDir
-	targetAbs := targetSpelling
-	if abs, ok, _ := placePath(targetSpelling, lo); ok {
-		targetAbs = abs
-	}
-	t := Target{Path: linkPath, Flavor: w.o.flavor(), CaseFold: w.o.CaseInsensitive}
-	w.links[t.Key()] = targetAbs
-	if maybeDir {
-		// ln -s T d where d is an existing folder puts the link at
-		// d/basename(T); a later d/<name>/... may walk T (GAP-1573c).
-		t.Path = joinDir(linkPath, baseName2(targetSpelling))
+	cwds := append([]string{w.curCWD}, w.cwdAlt...)
+	for _, cwd := range cwds {
+		po := w.opts()
+		po.CWD = cwd
+		linkPath, ok, _ := placePath(linkVal, po)
+		if !ok || linkPath == "" {
+			continue
+		}
+		linkDir := parentDir(linkPath, w.o.flavor())
+		lo := po
+		lo.CWD = linkDir
+		targetAbs := targetSpelling
+		if abs, ok, _ := placePath(targetSpelling, lo); ok {
+			targetAbs = abs
+		}
+		t := Target{Path: linkPath, Flavor: w.o.flavor(), CaseFold: w.o.CaseInsensitive}
 		w.links[t.Key()] = targetAbs
+		if maybeDir {
+			t.Path = joinDir(linkPath, baseName2(targetSpelling))
+			w.links[t.Key()] = targetAbs
+		}
 	}
 }
 
