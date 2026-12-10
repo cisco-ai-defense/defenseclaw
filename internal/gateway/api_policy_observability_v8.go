@@ -224,7 +224,6 @@ func (operation *apiPolicyEvaluationV8Operation) emitCompleted(
 			GenAIAgentName:                      inspectTraceV8AgentName(operation.meta.AgentName),
 			DefenseClawAgentType:                hookV8OptionalText(operation.identity.AgentType, 4096),
 			DefenseClawAgentInstanceID:          optionalJudgeMetricText(operation.identity.AgentInstanceID),
-			DefenseClawAgentIdentityID:          agentIdentityV8(agentIdentityIDForTraffic(operation.signalCtx, operation.identity)),
 			DefenseClawAgentRootID:              optionalJudgeMetricText(operation.meta.RootAgentID),
 			DefenseClawAgentParentID:            optionalJudgeMetricText(operation.meta.ParentAgentID),
 			DefenseClawAgentLineageProvenance:   hookV8OptionalLineageProvenance(operation.meta.LineageProvenance),
@@ -256,6 +255,7 @@ func (operation *apiPolicyEvaluationV8Operation) emitCompleted(
 			DefenseClawGuardrailReason:          hookV8OptionalText(reason, 65536),
 			ConditionSecuritySeverityAvailable:  severity.IsPresent(),
 		}
+		agentIdentityV8FactsForTraffic(operation.signalCtx, operation.identity).applyTo(&input)
 		caller := auditCallerIdentity(operation.signalCtx)
 		if v8RecordNamesCaller(operation.signalCtx, caller.ID) {
 			input.UserID = hookV8OptionalIdentifier(caller.ID)
@@ -308,7 +308,6 @@ func (operation *apiPolicyEvaluationV8Operation) emitFailed(
 			GenAIAgentName:                     inspectTraceV8AgentName(operation.meta.AgentName),
 			DefenseClawAgentType:               hookV8OptionalText(operation.identity.AgentType, 4096),
 			DefenseClawAgentInstanceID:         optionalJudgeMetricText(operation.identity.AgentInstanceID),
-			DefenseClawAgentIdentityID:         agentIdentityV8(agentIdentityIDForTraffic(operation.signalCtx, operation.identity)),
 			DefenseClawAgentRootID:             optionalJudgeMetricText(operation.meta.RootAgentID),
 			DefenseClawAgentParentID:           optionalJudgeMetricText(operation.meta.ParentAgentID),
 			DefenseClawAgentLineageProvenance:  hookV8OptionalLineageProvenance(operation.meta.LineageProvenance),
@@ -330,6 +329,7 @@ func (operation *apiPolicyEvaluationV8Operation) emitFailed(
 			DefenseClawGuardrailReason:         hookV8OptionalText(reason, 65536),
 			ConditionSecuritySeverityAvailable: severity.IsPresent(),
 		}
+		agentIdentityV8FactsForTraffic(operation.signalCtx, operation.identity).applyTo(&input)
 		caller := auditCallerIdentity(operation.signalCtx)
 		if v8RecordNamesCaller(operation.signalCtx, caller.ID) {
 			input.UserID = hookV8OptionalIdentifier(caller.ID)
@@ -454,7 +454,6 @@ func (operation *apiPolicyEvaluationV8Operation) traceInput(
 		GenAIAgentName:                    inspectTraceV8AgentName(operation.meta.AgentName),
 		DefenseClawAgentType:              hookV8OptionalText(operation.identity.AgentType, 4096),
 		DefenseClawAgentInstanceID:        optionalJudgeMetricText(operation.identity.AgentInstanceID),
-		DefenseClawAgentIdentityID:        agentIdentityV8(agentIdentityIDForTraffic(operation.signalCtx, operation.identity)),
 		DefenseClawAgentRootID:            optionalJudgeMetricText(operation.meta.RootAgentID),
 		DefenseClawAgentParentID:          optionalJudgeMetricText(operation.meta.ParentAgentID),
 		DefenseClawAgentLineageProvenance: hookV8OptionalLineageProvenance(operation.meta.LineageProvenance),
@@ -489,6 +488,7 @@ func (operation *apiPolicyEvaluationV8Operation) traceInput(
 		ConditionOperationTerminal:          outcome != observability.OutcomeAttempted,
 		ConditionTechnicalFailure:           technicalErr != nil,
 	}
+	agentIdentityV8FactsForTraffic(operation.signalCtx, operation.identity).applyTo(&input)
 	caller := auditCallerIdentity(ctx)
 	if v8RecordNamesCaller(ctx, caller.ID) {
 		input.UserID = hookV8OptionalIdentifier(caller.ID)

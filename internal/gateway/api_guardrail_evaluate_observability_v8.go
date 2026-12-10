@@ -304,7 +304,6 @@ func (facts apiGuardrailEvaluateV8Facts) emitLog(
 			GenAIAgentName:                      inspectTraceV8AgentName(facts.meta.AgentName),
 			DefenseClawAgentType:                hookV8OptionalText(facts.identity.AgentType, 4096),
 			DefenseClawAgentInstanceID:          optionalJudgeMetricText(facts.identity.AgentInstanceID),
-			DefenseClawAgentIdentityID:          agentIdentityV8(agentIdentityIDForTraffic(ctx, facts.identity)),
 			DefenseClawAgentRootID:              optionalJudgeMetricText(facts.meta.RootAgentID),
 			DefenseClawAgentParentID:            optionalJudgeMetricText(facts.meta.ParentAgentID),
 			DefenseClawAgentLineageProvenance:   hookV8OptionalLineageProvenance(facts.meta.LineageProvenance),
@@ -342,6 +341,7 @@ func (facts apiGuardrailEvaluateV8Facts) emitLog(
 			GenAIRequestModel:                   facts.model,
 			ConditionSecuritySeverityAvailable:  true,
 		}
+		agentIdentityV8FactsForTraffic(ctx, facts.identity).applyTo(&input)
 		caller := auditCallerIdentity(ctx)
 		if v8RecordNamesCaller(ctx, caller.ID) {
 			input.UserID = hookV8OptionalIdentifier(caller.ID)
@@ -442,7 +442,6 @@ func (facts apiGuardrailEvaluateV8Facts) traceInput(
 		GenAIAgentName:                      inspectTraceV8AgentName(facts.meta.AgentName),
 		DefenseClawAgentType:                hookV8OptionalText(facts.identity.AgentType, 4096),
 		DefenseClawAgentInstanceID:          optionalJudgeMetricText(facts.identity.AgentInstanceID),
-		DefenseClawAgentIdentityID:          agentIdentityV8(agentIdentityIDForTraffic(ctx, facts.identity)),
 		DefenseClawAgentRootID:              optionalJudgeMetricText(facts.meta.RootAgentID),
 		DefenseClawAgentParentID:            optionalJudgeMetricText(facts.meta.ParentAgentID),
 		DefenseClawAgentLineageProvenance:   hookV8OptionalLineageProvenance(facts.meta.LineageProvenance),
@@ -480,6 +479,7 @@ func (facts apiGuardrailEvaluateV8Facts) traceInput(
 		ConditionConnectorKnown:             facts.routeConnector() != "",
 		ConditionOperationTerminal:          true,
 	}
+	agentIdentityV8FactsForTraffic(ctx, facts.identity).applyTo(&input)
 	caller := auditCallerIdentity(ctx)
 	if v8RecordNamesCaller(ctx, caller.ID) {
 		input.UserID = hookV8OptionalIdentifier(caller.ID)

@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"sync"
 	"testing"
+
+	"github.com/defenseclaw/defenseclaw/internal/inventory"
 	"time"
 )
 
@@ -127,8 +129,8 @@ func TestCodexThreadSpawnLinksTheChildSessionToItsParent(t *testing.T) {
 	if !ok || stranger.AgentDepth != 0 || stranger.ParentSessionID != "" {
 		t.Fatalf("a session nobody spawned = %+v (retained %v), want a root", stranger, ok)
 	}
-	if pending, _, _ := sharedAgentIdentities.snapshot(); pending[identity].SessionsSeen != 2 || pending[identity].LastSessionID != other {
-		t.Fatalf("agent identity counted %+v, want the parent and the stranger, not the thread", pending[identity])
+	if pending, _, _ := sharedAgentIdentities.snapshot(); pending[inventory.AgentIdentityKey{AgentID: identity}].SessionsSeen != 2 || pending[inventory.AgentIdentityKey{AgentID: identity}].LastSessionID != other {
+		t.Fatalf("agent identity counted %+v, want the parent and the stranger, not the thread", pending[inventory.AgentIdentityKey{AgentID: identity}])
 	}
 
 	// On a managed host the thread hooked 100 ms before the create_thread
@@ -190,9 +192,9 @@ func TestCopilotSubagentSessionLinksToItsParent(t *testing.T) {
 		child.RootSessionID != parentSession || child.LifecycleEvent != "subagent_stop" {
 		t.Fatalf("Copilot sub-agent session lineage = %+v (retained %v), want depth 1 under %s", child, ok, parentAgent)
 	}
-	if pending, _, _ := sharedAgentIdentities.snapshot(); pending[identity].SessionsSeen != 1 ||
-		pending[identity].LastSessionID != parentSession {
-		t.Fatalf("agent identity counted %+v, want the parent chat only", pending[identity])
+	if pending, _, _ := sharedAgentIdentities.snapshot(); pending[inventory.AgentIdentityKey{AgentID: identity}].SessionsSeen != 1 ||
+		pending[inventory.AgentIdentityKey{AgentID: identity}].LastSessionID != parentSession {
+		t.Fatalf("agent identity counted %+v, want the parent chat only", pending[inventory.AgentIdentityKey{AgentID: identity}])
 	}
 }
 

@@ -160,6 +160,19 @@ type Event struct {
 	// field, so a profile that hashes or removes paths reaches them.
 	WorkspaceHostPaths []string `json:"-"`
 
+	// AgentIdentityID, AgentIdentityVerified, AgentInstallRoot,
+	// AgentClaimedRoot, and AgentHostID attribute a connector-hook audit row
+	// to its resolved agent identity, verified config root, optional claimed
+	// config root, and hashed host ID. InstallRoot and ClaimedRoot travel in
+	// the v8 compatibility body as path-class fields so each destination
+	// redaction profile governs them. Empty under Secure Client.
+	AgentIdentityID        string `json:"-"`
+	AgentIdentityVerified  bool   `json:"-"`
+	AgentIdentityHasVerify bool   `json:"-"`
+	AgentInstallRoot       string `json:"-"`
+	AgentClaimedRoot       string `json:"-"`
+	AgentHostID            string `json:"-"`
+
 	// SandboxID and SandboxName attribute an event to the OpenShell
 	// sandbox whose request produced it. They are filled from the
 	// correlation envelope, which takes them only from the authenticated
@@ -4519,33 +4532,6 @@ const AIDHookEnforcementProducer = "gateway.hook.aid.enforcement"
 // judge, panic fallback). Kept as a shared constant so the gateway emitters,
 // the audit projection, and downstream consumers agree on the string.
 const HookDecisionMetricsProducer = "gateway.hook.decision.metrics"
-
-// activeConnectorHookBlockSQL identifies the durable enforcement companion
-// emitted after a connector hook actually applies a block. This restores the
-// 26.7.3 semantics: any enforced connector-hook block counts as an Active
-// Alert, regardless of whether AID or a local ordered rule / MCP-asset policy
-// / judge / panic-fallback originated the verdict. Managed-enterprise
-// deployments frequently enforce through local rule packs, and gating the
-// alert on a single actor string silently pinned the count at 0 for those
-// scenarios. Severity, findings, advisory outcomes, health events, and legacy
-// hook summaries without enforced=1 remain deliberately irrelevant.
-func activeConnectorHookBlockSQL() string {
-	canonicalOutcome := canonicalAlertOutcomeSQL()
-	return `(
-		event.bucket = 'enforcement.action'
-		AND event.event_name = 'enforcement.block.applied'
-		AND event.source = 'connector'
-		AND COALESCE(event.enforced, 0) = 1
-		AND ` + canonicalOutcome + ` IN ('block','blocked')
-	)`
-}
-
-// activeAIDHookBlockSQL retains the historical name for callers that already
-// spell the alert predicate this way; the underlying set is the 26.7.3-parity
-// "any enforced connector-hook block" projection.
-func activeAIDHookBlockSQL() string {
-	return activeConnectorHookBlockSQL()
-}
 
 // SelectAlertAcknowledgementTargets returns a stable alert-ID ordering and
 // the projection versions that must be included in the caller's preview

@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 from click.testing import CliRunner
 from defenseclaw.commands import cmd_agent
-from defenseclaw.gateway import OrchestratorClient
+from defenseclaw.gateway import OrchestratorClient, claimed_root_key
 from defenseclaw.main import cli
 
 _ROW = {
@@ -212,3 +212,100 @@ def test_identity_filter_with_a_real_account_or_id_keeps_the_no_match_text(monke
         current = pwd.getpwuid(os.getuid())
         assert account_known(str(os.getuid())) is True
         assert account_known(current.pw_name) is True
+
+
+def test_identities_preserves_multiple_claimed_roots_for_same_agent_id(monkeypatch: pytest.MonkeyPatch) -> None:
+    default_row = {
+        **_ROW,
+        "connector": "codex",
+        "install_fp": "/home/alice/.codex",
+        "install_hint": "",
+        "sessions_seen": 2,
+        "subagents_seen": 1,
+        "last_seen": "2026-10-05T12:20:00Z",
+    }
+    default_row.pop("install_hint")
+    claimed_row = {
+        **_ROW,
+        "connector": "codex",
+        "install_fp": "/home/alice/.codex",
+        "install_hint": "/home/alice/codex-work",
+        "sessions_seen": 5,
+        "subagents_seen": 2,
+        "dropped_roots": 1,
+        "last_seen": "2026-10-05T12:30:00Z",
+    }
+
+    class _MultiRootClient:
+        agent_identities_all = OrchestratorClient.agent_identities_all
+
+        def __init__(self) -> None:
+            self.calls: list[dict[str, Any]] = []
+
+        def agent_identities(
+            self,
+            *,
+            user: str | None = None,
+            connector: str | None = None,
+            cursor: str = "",
+            limit: int = 0,
+        ) -> dict[str, Any]:
+            self.calls.append({"user": user, "connector": connector, "cursor": cursor, "limit": limit})
+            if limit == 1:
+                return {"enabled": True, "persisted": True, "identities": [claimed_row], "total": 2, "next_cursor": "1"}
+            if cursor:
+                return {"enabled": True, "persisted": True, "identities": [claimed_row, default_row], "total": 2, "next_cursor": ""}
+            return {"enabled": True, "persisted": True, "identities": [claimed_row], "total": 2, "next_cursor": "1"}
+
+    client = _MultiRootClient()
+    monkeypatch.setattr(cmd_agent, "_usage_client", lambda *a, **k: client)
+
+    runner = CliRunner()
+    table = runner.invoke(cli, ["agent", "identities", "--user", "alice", "--connector", "codex"])
+    assert table.exit_code == 0, table.output
+    lines = [line for line in table.output.splitlines() if "agt-0123456789abcdef" in line and not line.startswith("Note:")]
+    assert len(lines) == 2, table.output
+    assert any("(agent claims /home/alice/codex-work)" in line for line in lines)
+    assert any("/home/alice/.codex" in line and "agent claims" not in line for line in lines)
+    assert "1 older claimed config root dropped past the 8-root limit" in table.output
+
+    as_json = runner.invoke(cli, ["agent", "identities", "--json"])
+    assert as_json.exit_code == 0, as_json.output
+    parsed = json.loads(as_json.output)
+    assert len(parsed["identities"]) == 2
+    assert parsed["identities"][0]["install_hint"] == "/home/alice/codex-work"
+    assert parsed["identities"][0]["dropped_roots"] == 1
+    assert "install_hint" not in parsed["identities"][1]
+
+    limited = runner.invoke(cli, ["agent", "identities", "--limit", "1", "--json"])
+    assert limited.exit_code == 0, limited.output
+    assert len(json.loads(limited.output[limited.output.index("{"):])["identities"]) == 1
+
+
+def test_identities_paging_keeps_one_row_when_a_claimed_root_is_respelled(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The gateway keys a claimed root on its normalized path; a later hook can
+    # change the stored spelling between two pages.
+    first = {**_ROW, "connector": "codex", "install_hint": "C:\\Users\\A\\Codex", "last_seen": "2026-10-05T12:00:00Z"}
+    again = {**first, "install_hint": "c:\\users\\a\\codex\\", "last_seen": "2026-10-05T12:05:00Z"}
+
+    class _Respelled:
+        agent_identities_all = OrchestratorClient.agent_identities_all
+
+        def agent_identities(self, *, user=None, connector=None, cursor: str = "", limit: int = 0) -> dict[str, Any]:
+            if cursor:
+                return {"enabled": True, "identities": [again], "total": 1, "next_cursor": ""}
+            return {"enabled": True, "identities": [first], "total": 1, "next_cursor": "1"}
+
+    payload = _Respelled().agent_identities_all()
+    assert len(payload["identities"]) == 1, payload
+
+
+
+def test_claimed_root_key_lowercases_like_go() -> None:
+    # Go's strings.ToLower maps U+0130 to "i"; str.lower() gives "i" + U+0307,
+    # which would merge two roots the gateway keeps apart.
+    assert claimed_root_key("C:\\Users\\A\\Codex") == "c:/users/a/codex"
+    assert claimed_root_key("C:/\u0130/codex") == "c:/i/codex"
+    assert claimed_root_key("C:/\u0130/codex") != claimed_root_key("C:/i\u0307/codex")
+    assert claimed_root_key("C:/\u039f\u03a3/codex") == "c:/\u03bf\u03c3/codex"
+    assert claimed_root_key("/home/A/.codex") == "/home/A/.codex"

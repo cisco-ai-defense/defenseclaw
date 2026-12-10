@@ -82,7 +82,7 @@ func newRecreatedAccountFixture(t *testing.T) *recreatedAccountFixture {
 	}
 	t.Cleanup(func() { _ = inv.Close() })
 	f.inv = inv
-	sharedAgentIdentities = &agentIdentityRecorder{pending: map[string]*inventory.AgentIdentityRecord{}, hints: map[string]string{}}
+	sharedAgentIdentities = newAgentIdentityRecorder()
 	sharedAgentIdentities.setStoreSource(func() *inventory.InventoryStore { return inv }, nil, nil)
 	f.start()
 	return f

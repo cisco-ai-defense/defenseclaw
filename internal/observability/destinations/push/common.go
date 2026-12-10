@@ -444,21 +444,25 @@ func classifyTransportResult(err error, mayHaveReachedPeer bool) delivery.Delive
 }
 
 func classifyHTTPResult(status int) delivery.DeliveryResult {
+	code := status
+	if code < 0 || code > 999 {
+		code = 0
+	}
 	switch {
 	case status >= 200 && status <= 299:
-		return delivery.DeliveryResult{Outcome: delivery.OutcomeDelivered}
+		return delivery.DeliveryResult{Outcome: delivery.OutcomeDelivered, StatusCode: code}
 	case status == http.StatusUnauthorized || status == http.StatusForbidden:
 		return delivery.DeliveryResult{
-			Outcome: delivery.OutcomeAuthentication, FailureCode: delivery.FailureCodeHTTPAuthentication,
+			Outcome: delivery.OutcomeAuthentication, FailureCode: delivery.FailureCodeHTTPAuthentication, StatusCode: code,
 		}
 	case status == http.StatusRequestTimeout || status == http.StatusTooEarly ||
 		status == http.StatusTooManyRequests || (status >= 500 && status <= 599):
 		return delivery.DeliveryResult{
-			Outcome: delivery.OutcomeTransient, FailureCode: delivery.FailureCodeHTTPRetryable,
+			Outcome: delivery.OutcomeTransient, FailureCode: delivery.FailureCodeHTTPRetryable, StatusCode: code,
 		}
 	default:
 		return delivery.DeliveryResult{
-			Outcome: delivery.OutcomePermanentPayload, FailureCode: delivery.FailureCodeHTTPRejected,
+			Outcome: delivery.OutcomePermanentPayload, FailureCode: delivery.FailureCodeHTTPRejected, StatusCode: code,
 		}
 	}
 }

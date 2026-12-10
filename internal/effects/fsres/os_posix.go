@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/defenseclaw/defenseclaw/internal/effects"
 )
@@ -21,8 +22,69 @@ const maxLinkDepth = 40
 // targets), fails closed on step-ups across missing or dangling components,
 // interprets /proc/self/cwd using the event CWD rather than the gateway's own
 // CWD, and caps symlink traversals at maxLinkDepth (40).
+type osLstatEntry struct {
+	info       os.FileInfo
+	unanswered bool
+	err        error
+}
+
+type osReadlinkEntry struct {
+	target     string
+	unanswered bool
+	err        error
+}
+
 type OSResolver struct {
-	cwd string
+	cwd       string
+	mu        sync.RWMutex
+	lstatC    map[string]osLstatEntry
+	readlinkC map[string]osReadlinkEntry
+}
+
+// withComponentCache returns an isolated OSResolver clone owning fresh
+// per-call component caches so NewMemo never mutates a shared base resolver.
+func (o *OSResolver) withComponentCache() Resolver {
+	return &OSResolver{
+		cwd:       o.cwd,
+		lstatC:    make(map[string]osLstatEntry),
+		readlinkC: make(map[string]osReadlinkEntry),
+	}
+}
+
+func (o *OSResolver) cachedLstat(name string) (os.FileInfo, bool, error) {
+	o.mu.RLock()
+	if o.lstatC != nil {
+		if e, ok := o.lstatC[name]; ok {
+			o.mu.RUnlock()
+			return e.info, e.unanswered, e.err
+		}
+	}
+	o.mu.RUnlock()
+	info, unans, err := gatedLstat(name)
+	o.mu.Lock()
+	if o.lstatC != nil {
+		o.lstatC[name] = osLstatEntry{info: info, unanswered: unans, err: err}
+	}
+	o.mu.Unlock()
+	return info, unans, err
+}
+
+func (o *OSResolver) cachedReadlink(name string) (string, bool, error) {
+	o.mu.RLock()
+	if o.readlinkC != nil {
+		if e, ok := o.readlinkC[name]; ok {
+			o.mu.RUnlock()
+			return e.target, e.unanswered, e.err
+		}
+	}
+	o.mu.RUnlock()
+	target, unans, err := gatedReadlink(name)
+	o.mu.Lock()
+	if o.readlinkC != nil {
+		o.readlinkC[name] = osReadlinkEntry{target: target, unanswered: unans, err: err}
+	}
+	o.mu.Unlock()
+	return target, unans, err
 }
 
 // NewOS returns a share-bounded OS resolver for the local host. cwd is the
@@ -66,8 +128,8 @@ func (o *OSResolver) Resolve(p string, flavor effects.Flavor) Resolution {
 	}
 
 	linksUsed := 0
-	resolved, followed, unanswered, ok := walkPosix("", p, &linksUsed)
-	isSym := observeIsSymlink(p)
+	resolved, followed, unanswered, ok := o.walkPosix("", p, &linksUsed)
+	isSym := o.observeIsSymlink(p)
 	if !ok {
 		return Resolution{
 			Link:       effects.LinkUnresolved,
@@ -78,7 +140,7 @@ func (o *OSResolver) Resolve(p string, flavor effects.Flavor) Resolution {
 		}
 	}
 
-	exists, isDir, statUnanswered := observeResolvedTarget(resolved)
+	exists, isDir, statUnanswered := o.observeResolvedTarget(resolved)
 	if statUnanswered {
 		return Resolution{
 			Link:       effects.LinkUnresolved,
@@ -109,7 +171,7 @@ func (o *OSResolver) resolveProcSelfCWD(p string) Resolution {
 		return Resolution{Link: effects.LinkUnresolved, Exists: Unknown, IsDir: Unknown, IsSymlink: Unknown}
 	}
 	linksUsed := 0
-	physicalCWD, _, unanswered, ok := walkPosix("", o.cwd, &linksUsed)
+	physicalCWD, _, unanswered, ok := o.walkPosix("", o.cwd, &linksUsed)
 	if !ok {
 		return Resolution{
 			Link:       effects.LinkUnresolved,
@@ -120,7 +182,7 @@ func (o *OSResolver) resolveProcSelfCWD(p string) Resolution {
 		}
 	}
 	if p == "/proc/self/cwd" {
-		exists, isDir, statUnanswered := observeResolvedTarget(physicalCWD)
+		exists, isDir, statUnanswered := o.observeResolvedTarget(physicalCWD)
 		if statUnanswered {
 			return Resolution{Link: effects.LinkUnresolved, Unanswered: true}
 		}
@@ -135,17 +197,17 @@ func (o *OSResolver) resolveProcSelfCWD(p string) Resolution {
 	suffix := strings.TrimPrefix(p, "/proc/self/cwd/")
 	combined := strings.TrimRight(physicalCWD, "/") + "/" + suffix
 	linksUsed = 0
-	resolved, _, unanswered, ok := walkPosix("", combined, &linksUsed)
+	resolved, _, unanswered, ok := o.walkPosix("", combined, &linksUsed)
 	if !ok {
 		return Resolution{
 			Link:       effects.LinkUnresolved,
 			Exists:     Unknown,
 			IsDir:      Unknown,
-			IsSymlink:  observeIsSymlink(combined),
+			IsSymlink:  o.observeIsSymlink(combined),
 			Unanswered: unanswered,
 		}
 	}
-	exists, isDir, statUnanswered := observeResolvedTarget(resolved)
+	exists, isDir, statUnanswered := o.observeResolvedTarget(resolved)
 	if statUnanswered {
 		return Resolution{Link: effects.LinkUnresolved, Unanswered: true}
 	}
@@ -154,7 +216,7 @@ func (o *OSResolver) resolveProcSelfCWD(p string) Resolution {
 		Link:      effects.LinkFollowed,
 		Exists:    exists,
 		IsDir:     isDir,
-		IsSymlink: observeIsSymlink(combined),
+		IsSymlink: o.observeIsSymlink(combined),
 	}
 }
 
@@ -162,7 +224,7 @@ func (o *OSResolver) resolveProcSelfCWD(p string) Resolution {
 // absolute), following symlinks up to maxLinkDepth. Missing components are
 // allowed at the end (write/redirect targets), but stepping up ("..") across
 // any missing or dangling component fails closed.
-func walkPosix(base, p string, linksUsed *int) (resolved string, followed, unanswered, ok bool) {
+func (o *OSResolver) walkPosix(base, p string, linksUsed *int) (resolved string, followed, unanswered, ok bool) {
 	current := base
 	if strings.HasPrefix(p, "/") {
 		current = "/"
@@ -189,7 +251,7 @@ func walkPosix(base, p string, linksUsed *int) (resolved string, followed, unans
 			current = filepath.Dir(current)
 		default:
 			candidate := filepath.Join(current, part)
-			info, gateUnanswered, err := gatedLstat(candidate)
+			info, gateUnanswered, err := o.cachedLstat(candidate)
 			if gateUnanswered {
 				return "", followed, true, false
 			}
@@ -206,7 +268,7 @@ func walkPosix(base, p string, linksUsed *int) (resolved string, followed, unans
 				if *linksUsed >= maxLinkDepth {
 					return "", followed, false, false
 				}
-				target, rlUnanswered, err := gatedReadlink(candidate)
+				target, rlUnanswered, err := o.cachedReadlink(candidate)
 				if rlUnanswered {
 					return "", followed, true, false
 				}
@@ -215,12 +277,12 @@ func walkPosix(base, p string, linksUsed *int) (resolved string, followed, unans
 				}
 				*linksUsed++
 				followed = true
-				next, _, subUnanswered, subOK := walkPosix(current, target, linksUsed)
+				next, _, subUnanswered, subOK := o.walkPosix(current, target, linksUsed)
 				if !subOK {
 					return "", followed, subUnanswered, false
 				}
 				current = next
-				_, targetUnanswered, err := gatedLstat(current)
+				_, targetUnanswered, err := o.cachedLstat(current)
 				if targetUnanswered {
 					return "", followed, true, false
 				}
@@ -237,8 +299,8 @@ func walkPosix(base, p string, linksUsed *int) (resolved string, followed, unans
 	return filepath.Clean(current), followed, false, true
 }
 
-func observeIsSymlink(p string) Tri {
-	info, unanswered, err := gatedLstat(p)
+func (o *OSResolver) observeIsSymlink(p string) Tri {
+	info, unanswered, err := o.cachedLstat(p)
 	if unanswered {
 		return Unknown
 	}
@@ -254,8 +316,8 @@ func observeIsSymlink(p string) Tri {
 	return No
 }
 
-func observeResolvedTarget(resolved string) (exists, isDir Tri, unanswered bool) {
-	info, gateUnanswered, err := gatedLstat(resolved)
+func (o *OSResolver) observeResolvedTarget(resolved string) (exists, isDir Tri, unanswered bool) {
+	info, gateUnanswered, err := o.cachedLstat(resolved)
 	if gateUnanswered {
 		return Unknown, Unknown, true
 	}

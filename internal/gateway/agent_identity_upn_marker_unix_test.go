@@ -117,7 +117,7 @@ func TestAgentIdentityRowFollowsTheCurrentUnixGuardianRecord(t *testing.T) {
 			}
 			t.Cleanup(func() { _ = store.Close() })
 			prev := sharedAgentIdentities
-			sharedAgentIdentities = &agentIdentityRecorder{pending: map[string]*inventory.AgentIdentityRecord{}, hints: map[string]string{}}
+			sharedAgentIdentities = newAgentIdentityRecorder()
 			sharedAgentIdentities.setStoreSource(func() *inventory.InventoryStore { return store }, nil, nil)
 			t.Cleanup(func() { sharedAgentIdentities = prev })
 

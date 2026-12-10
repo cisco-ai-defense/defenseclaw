@@ -483,6 +483,7 @@ func TestStatusAndHECAcknowledgementClassifications(t *testing.T) {
 		600: {Outcome: delivery.OutcomePermanentPayload, FailureCode: delivery.FailureCodeHTTPRejected},
 	}
 	for status, want := range statusTests {
+		want.StatusCode = status
 		if got := classifyHTTPResult(status); got != want {
 			t.Errorf("status %d=%+v want=%+v", status, got, want)
 		}

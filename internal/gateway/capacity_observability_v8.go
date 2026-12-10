@@ -88,6 +88,7 @@ func (s *Sidecar) recordCapacityObservabilityV8(ctx context.Context, observedAt 
 		health, err := healthRuntime.DestinationHealthSnapshot(ctx)
 		if err == nil && health.Generation != 0 && health.PlanDigest != "" {
 			s.recordExporterHealthMetricsV8(ctx, observedAt, healthRuntime, health)
+			s.recordAuditSinkHealthMetricsV8(ctx, observedAt, healthRuntime, health)
 			s.recordDestinationCircuitHealthLogsV8(ctx, observedAt, health)
 		}
 	}

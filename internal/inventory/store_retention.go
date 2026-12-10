@@ -151,6 +151,26 @@ func (s *InventoryStore) PruneAgentIdentities(ctx context.Context, cutoff time.T
 		}
 		n, _ := res.RowsAffected()
 		removed = int(n)
+		rootRes, err := tx.ExecContext(ctx, `DELETE FROM agent_identity_claimed_roots WHERE last_seen < ?`, stale)
+		if err != nil {
+			return err
+		}
+		rn, _ := rootRes.RowsAffected()
+		removed += int(rn)
+		// A pruned root's session and sub-agent keys go with it, as on a cap
+		// eviction: left for the next sweep, a root recreated in between would
+		// find them and count a returning session or sub-agent as known.
+		for _, table := range []string{"agent_identity_root_sessions", "agent_identity_root_subagents"} {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM `+table+` WHERE NOT EXISTS (SELECT 1 FROM agent_identity_claimed_roots r
+				WHERE r.agent_id = `+table+`.agent_id AND r.claimed_root_key = `+table+`.claimed_root_key)`); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM agent_identity_dropped_roots
+			WHERE NOT EXISTS (SELECT 1 FROM agent_identities WHERE agent_identities.agent_id = agent_identity_dropped_roots.agent_id)
+			AND NOT EXISTS (SELECT 1 FROM agent_identity_claimed_roots WHERE agent_identity_claimed_roots.agent_id = agent_identity_dropped_roots.agent_id)`); err != nil {
+			return err
+		}
 		return nil
 	})
 	if err != nil {

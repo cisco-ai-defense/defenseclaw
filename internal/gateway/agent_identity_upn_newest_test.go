@@ -76,7 +76,7 @@ func TestAgentIdentityRowUPNIsTheNewestSighting(t *testing.T) {
 			}
 			t.Cleanup(func() { _ = store.Close() })
 			previous := sharedAgentIdentities
-			recorder := &agentIdentityRecorder{pending: map[string]*inventory.AgentIdentityRecord{}, hints: map[string]string{}}
+			recorder := newAgentIdentityRecorder()
 			sharedAgentIdentities = recorder
 			recorder.setStoreSource(func() *inventory.InventoryStore { return store }, nil, nil)
 			t.Cleanup(func() { sharedAgentIdentities = previous })
@@ -96,9 +96,9 @@ func TestAgentIdentityRowUPNIsTheNewestSighting(t *testing.T) {
 				case "observe":
 					recorder.observe(reads[s.name], "sess-"+s.name, true)
 				case "take":
-					failed, _, _ = recorder.take()
+					failed, _, _, _, _ = recorder.take()
 				case "restore":
-					recorder.restore(failed, nil, nil)
+					recorder.restore(failed, nil, nil, nil, nil)
 				case "flush":
 					if err := recorder.flush(context.Background(), store); err != nil {
 						t.Fatal(err)

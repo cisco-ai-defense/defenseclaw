@@ -171,7 +171,6 @@ func (a *APIServer) emitGuardrailEventV8(ctx context.Context, facts apiGuardrail
 			GenAIAgentName:                      inspectTraceV8AgentName(facts.meta.AgentName),
 			DefenseClawAgentType:                hookV8OptionalText(facts.identity.AgentType, 4096),
 			DefenseClawAgentInstanceID:          optionalJudgeMetricText(facts.identity.AgentInstanceID),
-			DefenseClawAgentIdentityID:          agentIdentityV8(agentIdentityIDForTraffic(ctx, facts.identity)),
 			DefenseClawEvaluationID:             facts.request.EvaluationID,
 			DefenseClawPolicyID:                 optionalJudgeMetricText(facts.meta.PolicyID),
 			DefenseClawGuardrailName:            observability.Present("guardrail-event-api"),
@@ -199,6 +198,7 @@ func (a *APIServer) emitGuardrailEventV8(ctx context.Context, facts apiGuardrail
 			DefenseClawAcpProfile:               optionalACPFact(facts.acp, func(value *acpEvaluationV8Context) string { return value.profile }),
 			DefenseClawAcpProtocolVersion:       optionalACPFact(facts.acp, func(_ *acpEvaluationV8Context) string { return acp.SchemaVersion }),
 		}
+		agentIdentityV8FactsForTraffic(ctx, facts.identity).applyTo(&input)
 		// The verified account behind the evaluation, as the hook decision
 		// and tool rows of the same user carry it: without it a record that
 		// says the principal is verified names nobody (GAP-0252). Under

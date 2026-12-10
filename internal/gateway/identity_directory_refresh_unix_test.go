@@ -918,13 +918,14 @@ func TestAgentIdentityRowsFollowTheirAccountDomain(t *testing.T) {
 	row := func(agent, domains string) inventory.AgentIdentityRecord {
 		return inventory.AgentIdentityRecord{AgentID: agent, UserID: id, UserName: "alice", UserDomain: domains, Connector: "codex", LastSeen: time.Now()}
 	}
-	pending := map[string]inventory.AgentIdentityRecord{
-		"agt-corp": row("agt-corp", "corp.example corp"), "agt-other": row("agt-other", "other.example"), "agt-legacy": row("agt-legacy", ""),
+	pending := map[inventory.AgentIdentityKey]inventory.AgentIdentityRecord{
+		{AgentID: "agt-corp"}: row("agt-corp", "corp.example corp"), {AgentID: "agt-other"}: row("agt-other", "other.example"), {AgentID: "agt-legacy"}: row("agt-legacy", ""),
 	}
 	for _, user := range []string{"alice@other.example", `OTHER\alice`} {
 		filter := inventory.AgentIdentityFilter{User: user, UserIDs: []string{id}, UserDomains: adminViewAccountDomains([]string{id})}
 		var listed []string
-		for _, r := range mergeAgentIdentityRows(nil, pending, nil, filter) {
+		merged, _ := mergeAgentIdentityRows(nil, pending, nil, filter)
+		for _, r := range merged {
 			listed = append(listed, r.AgentID)
 		}
 		slices.Sort(listed)
@@ -932,7 +933,7 @@ func TestAgentIdentityRowsFollowTheirAccountDomain(t *testing.T) {
 			t.Errorf("%s lists %v; want OTHER's row and the row without a domain", user, listed)
 		}
 	}
-	rows := []agentIdentityRow{{AgentIdentityRecord: pending["agt-corp"]}, {AgentIdentityRecord: pending["agt-other"]}, {AgentIdentityRecord: pending["agt-legacy"]}}
+	rows := []agentIdentityRow{{AgentIdentityRecord: pending[inventory.AgentIdentityKey{AgentID: "agt-corp"}]}, {AgentIdentityRecord: pending[inventory.AgentIdentityKey{AgentID: "agt-other"}]}, {AgentIdentityRecord: pending[inventory.AgentIdentityKey{AgentID: "agt-legacy"}]}}
 	nameAgentIdentityRows(rows)
 	if !rows[0].Retired || rows[1].Retired || rows[2].Retired {
 		t.Fatalf("retired = %v %v %v; want only CORP's row retired", rows[0].Retired, rows[1].Retired, rows[2].Retired)

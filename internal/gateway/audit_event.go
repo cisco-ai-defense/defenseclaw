@@ -38,7 +38,9 @@ func persistAuditEventCtx(ctx context.Context, logger *audit.Logger, event audit
 // event is only a claim, so it never supplies them.
 var bodyIdentityStructuredKeys = []string{
 	auditUserIDKey, auditUserIDKindKey, auditUserNameKey,
-	"defenseclaw.agent.identity.id", "defenseclaw.agent.depth",
+	"defenseclaw.agent.identity.id", "defenseclaw.agent.identity.verified",
+	"defenseclaw.agent.install.root", "defenseclaw.agent.install.claimed_root",
+	"host.id", "defenseclaw.agent.depth",
 }
 
 // dropBodyAssignedIdentity removes the identity the gateway assigns from a

@@ -6,6 +6,7 @@ package effects
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -262,5 +263,29 @@ func TestResolverNotCheckedByDefault(t *testing.T) {
 	}
 	if e.Target.Link != LinkNotChecked {
 		t.Errorf("shadow step must leave Link=not_checked; got %s", e.Target.Link)
+	}
+}
+
+func TestNodeBoundUnlinkSyncIgnoresUnrelatedReceiversBudget(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("const fs = require('fs'); ")
+	for i := 0; i < 20; i++ {
+		b.WriteString("other.unlinkSync('x'); ")
+	}
+	b.WriteString("fs.unlinkSync('/var/log/audit/audit.log');")
+	_, literalDeletes := inlineDeleteTargets("node", b.String(), nil)
+	if !literalDeletes["/var/log/audit/audit.log"] {
+		t.Fatalf("expected bound fs.unlinkSync delete target after 20 unrelated calls, got %v", literalDeletes)
+	}
+	if len(literalDeletes) != 1 {
+		t.Fatalf("unrelated receivers must not be collected as deletes, got %v", literalDeletes)
+	}
+
+	r := Extract(Call{
+		Surface: SurfaceShell,
+		Command: `node -e "` + b.String() + `"`,
+	}, posixOpts)
+	if _, ok := findEffect(r, KindDelete, "/var/log/audit/audit.log"); !ok {
+		t.Fatalf("expected KindDelete effect for /var/log/audit/audit.log, got effects=%+v", r.Effects)
 	}
 }

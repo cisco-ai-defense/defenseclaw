@@ -381,6 +381,7 @@ func (a *APIServer) rememberHookChildThread(meta llmEventMeta, tool, response st
 	a.linkRetainedHookChildLocked(child, parent)
 	a.llmPromptMu.Unlock()
 	sharedAgentIdentities.markSubagentSession(child.AgentIdentityID, child.SessionID)
+	sharedAgentIdentities.inheritSessionRoot(child.AgentIdentityID, parent.SessionID, child.SessionID)
 }
 
 // linkRetainedHookChildLocked gives the retained root agent of child's
@@ -662,6 +663,7 @@ func (a *APIServer) noteCopilotSubagentStop(meta llmEventMeta, child string, now
 	a.llmPromptMu.Unlock()
 	if linked {
 		sharedAgentIdentities.markSubagentSession(meta.AgentIdentityID, child)
+		sharedAgentIdentities.inheritSessionRoot(meta.AgentIdentityID, meta.SessionID, child)
 		// Copilot sends subagentStop in the parent's session with agentId
 		// equal to the child's session UUID. Emit the lifecycle row with the
 		// same child node and parent edge as that child's tool rows.

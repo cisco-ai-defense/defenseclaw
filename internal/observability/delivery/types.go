@@ -168,6 +168,8 @@ type DeliveryResult struct {
 	FailureCode    FailureCode
 	DeliveredItems int
 	RejectedItems  int
+	// StatusCode is the optional HTTP status code (0 when not HTTP-backed).
+	StatusCode int
 }
 
 // BatchItem is an immutable adapter view of one queued projection.
@@ -339,8 +341,55 @@ type HealthSnapshot struct {
 	LastFailureCode     FailureCode
 	Queue               *QueueSnapshot
 	Counters            Counters
+	BatchMetrics        BatchMetricsSnapshot
 	LastSuccess         time.Time
 	LastFailure         time.Time
+}
+
+// BatchOutcomeKey identifies the retry count and HTTP status code associated
+// with a delivered or dropped batch counter bucket.
+type BatchOutcomeKey struct {
+	RetryCount uint64
+	StatusCode int
+}
+
+// BatchOutcomeCount is a monotonic count of batches recorded for one
+// (RetryCount, StatusCode) attribute tuple.
+type BatchOutcomeCount struct {
+	RetryCount uint64
+	StatusCode int
+	Count      uint64
+}
+
+// BatchLatencySample captures one completed batch's delivery duration and
+// attributes with a strictly increasing sequence number so read-only health
+// snapshots preserve individual histogram observations without losing or
+// double-counting samples across concurrent readers.
+type BatchLatencySample struct {
+	Seq           uint64
+	DurationNanos uint64
+	RetryCount    uint64
+	StatusCode    int
+}
+
+// BatchMetricsSnapshot holds monotonic per-batch delivery counters,
+// outcome-attributed breakdowns, and bounded per-batch latency samples
+// observed by a generation-owned dispatcher.
+type BatchMetricsSnapshot struct {
+	// Supported is true when this health source tracks batch-level delivery
+	// counters directly (e.g., Dispatcher). Producers that do not track
+	// batches leave Supported false so callers never fall back to record
+	// counters when batch counts are zero.
+	Supported           bool
+	BatchesDelivered    uint64
+	BatchesDropped      uint64
+	LatencyNanosSum     uint64
+	LatencySamples      uint64
+	LastRetryCount      uint64
+	LastStatusCode      int
+	DeliveredOutcomes   []BatchOutcomeCount
+	DroppedOutcomes     []BatchOutcomeCount
+	LatencyObservations []BatchLatencySample
 }
 
 // SnapshotSource exposes no transport operation or mutable queue handle.
