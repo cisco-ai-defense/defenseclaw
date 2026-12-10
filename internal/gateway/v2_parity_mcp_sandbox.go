@@ -96,6 +96,19 @@ func v2ParityBuildGenericCall(req V2EvalRequest, opts effects.Options) (effects.
 		}
 		return effects.Call{Surface: effects.SurfaceArgv, Tool: req.Tool, Argv: argv, Args: req.Args}, opts, true
 	}
+	if rawParams, ok := paramsValueArgs(req.Args); ok && len(rawParams) > 0 {
+		pin := in
+		pin.Args = rawParams
+		if cmd, ok := actionfacts.ArgumentCommand(pin); ok {
+			return effects.Call{Surface: effects.SurfaceShell, Tool: req.Tool, Command: cmd, Args: rawParams}, opts, true
+		}
+		if prefix, argv, cwd, ok := actionfacts.ArgumentArgv(pin); ok && prefix == "" && len(argv) > 0 {
+			if cwd != "" && opts.CWD == "" {
+				opts.CWD = cwd
+			}
+			return effects.Call{Surface: effects.SurfaceArgv, Tool: req.Tool, Argv: argv, Args: rawParams}, opts, true
+		}
+	}
 	return effects.Call{}, opts, false
 }
 
@@ -242,11 +255,22 @@ func v2ParityEvaluateMCPCommandCandidates(req V2EvalRequest, base V2EvalResult) 
 	if v2ParityIsCodeBody(req) {
 		base = v2ParityFilterBenignCodeBody(base)
 	}
+	best := base
+	if req.Command == "" && len(req.Argv) == 0 && len(req.Args) > 0 && !actionfacts.KnownTool(req.Tool) {
+		if rawParams, ok := paramsValueArgs(req.Args); ok && len(rawParams) > 0 && !bytes.Equal(bytes.TrimSpace(rawParams), bytes.TrimSpace(req.Args)) {
+			paramReq := req
+			paramReq.Args = rawParams
+			paramRes := evaluateV2StandaloneSingle(paramReq)
+			if v2EvalActionRank(paramRes.Action) > v2EvalActionRank(best.Action) ||
+				(v2EvalActionRank(paramRes.Action) == v2EvalActionRank(best.Action) && len(paramRes.RuleIDs) > len(best.RuleIDs)) {
+				best = paramRes
+			}
+		}
+	}
 	cands := v2ParityExpandMCPCommandCandidates(req)
 	if len(cands) == 0 {
-		return base
+		return best
 	}
-	best := base
 	for _, c := range cands {
 		candReq := req
 		candReq.Command = c.cmd

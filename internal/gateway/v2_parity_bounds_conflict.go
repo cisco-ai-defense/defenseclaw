@@ -33,6 +33,47 @@ func withV2ParamsAlternativeTwin(ctx context.Context) context.Context {
 	return context.WithValue(ctx, v2ParamsAltKey{}, true)
 }
 
+func v2AllDotDotTargetsOutsideNonDir(request trustedActionRequest, facts actionfacts.Facts) bool {
+	home := ""
+	if request.Input.ActiveHome != "" {
+		home = path.Clean(strings.ReplaceAll(request.Input.ActiveHome, `\`, "/"))
+	}
+	found := false
+	check := func(p string) bool {
+		if p == "" || !strings.Contains(p, "..") {
+			return true
+		}
+		if !strings.HasPrefix(p, "/") {
+			return false
+		}
+		tgt, _, ok := hookpaths.LinkTextNonDirectoryWritePath(p)
+		if !ok || tgt == "" {
+			return false
+		}
+		cleanTgt := path.Clean(strings.ReplaceAll(tgt, `\`, "/"))
+		if home != "" && (cleanTgt == home || strings.HasPrefix(cleanTgt, home+"/")) {
+			return false
+		}
+		found = true
+		return true
+	}
+	for _, c := range facts.Commands {
+		for _, a := range c.Argv[1:] {
+			if !check(a) {
+				return false
+			}
+		}
+	}
+	for _, c := range facts.Commands {
+		for _, r := range c.Redirects {
+			if !check(r.Target) {
+				return false
+			}
+		}
+	}
+	return found
+}
+
 // v2TrustedToolCallParityFindings runs the non-shell/MCP bounded projection,
 // params-envelope alternative, and toolshape lanes beside v2 dispatch.
 func v2TrustedToolCallParityFindings(
@@ -70,6 +111,11 @@ func v2DispatchWithParity(
 	request trustedActionRequest,
 	evalCore func(context.Context, trustedActionRequest) []RuleFinding,
 ) (findings []RuleFinding) {
+	defer func() {
+		if !v2FindingsWouldBlock(findings, v2ProfileForRequest(request)) {
+			sessionHookParentSchedules.remember(request)
+		}
+	}()
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			logEvaluatorFault("dispatch connector="+request.Connector, recovered)
@@ -180,9 +226,10 @@ func v2DispatchWithParity(
 	analyzedCaps = capFloorAnalysisCaps(request.Input, facts)
 
 	if trustedDotDotWalkUnresolved(request, facts) {
+		outsideFileParent := !request.ProtectedHomeHook && v2AllDotDotTargetsOutsideNonDir(request, facts)
 		defer func() {
 			findings = withBoundedTruncation(findings, bounded.Of(bounded.Paths), request)
-			if (request.ProtectedHomeHook || request.ManagedInstall) && request.EnforcementCapable {
+			if (request.ProtectedHomeHook || (request.ManagedInstall && !outsideFileParent)) && request.EnforcementCapable {
 				f := RuleFinding{
 					RuleID:     "persistence.ssh_authorized_keys_command",
 					Title:      unreadWriteTargetTitle,

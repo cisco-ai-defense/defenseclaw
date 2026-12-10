@@ -23,15 +23,16 @@ import (
 var v2ParitySudoersUnrestRE = regexp.MustCompile(`(?i)\bALL\s*=\s*\(\s*ALL(?:\s*:\s*ALL)?\s*\)\s+NOPASSWD\s*:\s*ALL\b`)
 
 type v2ParityFileOp struct {
-	rawPath  string
-	cwd      string
-	mutating bool
-	delete    bool
-	expanding bool
-	read      bool
-	added    string
-	replaced string
-	whole    bool
+	rawPath        string
+	cwd            string
+	mutating       bool
+	delete         bool
+	expanding      bool
+	read           bool
+	fromShellPatch bool
+	added          string
+	replaced       string
+	whole          bool
 }
 
 type v2ParityPatchSection struct {
@@ -138,11 +139,12 @@ func v2ParityExtractShellApplyPatchOps(command, baseCWD, home string, strict boo
 
 	funcs := map[string]*syntax.FuncDecl{}
 	called := map[string]bool{}
+	vars := map[string]string{}
 	for _, stmt := range file.Stmts {
 		v2ParityCollectFuncDecls(stmt, funcs)
 	}
 	for _, stmt := range file.Stmts {
-		v2ParityCollectCallsInNode(stmt, funcs, called)
+		v2ParityCollectCallsInNode(stmt, funcs, called, vars, home)
 	}
 	for changed := true; changed; {
 		changed = false
@@ -151,7 +153,7 @@ func v2ParityExtractShellApplyPatchOps(command, baseCWD, home string, strict boo
 				continue
 			}
 			before := len(called)
-			v2ParityCollectCallsInNode(fn.Body, funcs, called)
+			v2ParityCollectCallsInNode(fn.Body, funcs, called, vars, home)
 			if len(called) > before {
 				changed = true
 			}
@@ -160,11 +162,25 @@ func v2ParityExtractShellApplyPatchOps(command, baseCWD, home string, strict boo
 
 	var ops []v2ParityFileOp
 	curCWD := baseCWD
-	v2ParityWalkStmtsForPatch(file.Stmts, &curCWD, home, strict, called, &ops)
+	runVars := map[string]string{}
+	v2ParityWalkStmtsForPatch(file.Stmts, &curCWD, home, strict, funcs, called, runVars, 0, &ops)
+	for i := range ops {
+		ops[i].fromShellPatch = true
+	}
 	return ops
 }
 
 func v2ParityCollectFuncDecls(node syntax.Node, funcs map[string]*syntax.FuncDecl) {
+	syntax.Walk(node, func(n syntax.Node) bool {
+		if fn, ok := n.(*syntax.FuncDecl); ok && fn.Name != nil {
+			funcs[fn.Name.Value] = fn
+			return false
+		}
+		return true
+	})
+}
+
+func v2ParityCollectNestedFuncDecls(node syntax.Node, funcs map[string]*syntax.FuncDecl) {
 	syntax.Walk(node, func(n syntax.Node) bool {
 		if fn, ok := n.(*syntax.FuncDecl); ok && fn.Name != nil {
 			funcs[fn.Name.Value] = fn
@@ -173,15 +189,76 @@ func v2ParityCollectFuncDecls(node syntax.Node, funcs map[string]*syntax.FuncDec
 	})
 }
 
-func v2ParityCollectCallsInNode(node syntax.Node, funcs map[string]*syntax.FuncDecl, called map[string]bool) {
+func v2ParitySimpleParamName(w *syntax.Word) (string, bool) {
+	if w == nil || len(w.Parts) != 1 {
+		return "", false
+	}
+	part := w.Parts[0]
+	if dq, ok := part.(*syntax.DblQuoted); ok && len(dq.Parts) == 1 {
+		part = dq.Parts[0]
+	}
+	if pe, ok := part.(*syntax.ParamExp); ok && pe.Param != nil && pe.Exp == nil && pe.Repl == nil && pe.Slice == nil {
+		return pe.Param.Value, true
+	}
+	return "", false
+}
+
+func v2ParityWordWithVars(w *syntax.Word, vars map[string]string, home string) (string, bool) {
+	if s, ok := hookpaths.StaticWord(w, home); ok {
+		return s, true
+	}
+	if name, ok := v2ParitySimpleParamName(w); ok {
+		if val, found := vars[name]; found {
+			return val, true
+		}
+	}
+	return "", false
+}
+
+func v2ParityCollectCallsInNode(node syntax.Node, funcs map[string]*syntax.FuncDecl, called map[string]bool, vars map[string]string, home string) {
 	syntax.Walk(node, func(n syntax.Node) bool {
 		if _, isFn := n.(*syntax.FuncDecl); isFn {
 			return false
 		}
-		if ce, ok := n.(*syntax.CallExpr); ok && len(ce.Args) > 0 {
-			if lit := ce.Args[0].Lit(); lit != "" {
-				if _, exists := funcs[lit]; exists {
-					called[lit] = true
+		ce, ok := n.(*syntax.CallExpr)
+		if !ok {
+			return true
+		}
+		if len(ce.Args) == 0 {
+			for _, a := range ce.Assigns {
+				if a.Name != nil && a.Value != nil {
+					if val, ok := hookpaths.StaticWord(a.Value, home); ok {
+						vars[a.Name.Value] = val
+					}
+				}
+			}
+			return true
+		}
+		prog, ok := v2ParityWordWithVars(ce.Args[0], vars, home)
+		if !ok {
+			prog = ce.Args[0].Lit()
+		}
+		if prog != "" {
+			if _, exists := funcs[prog]; exists {
+				called[prog] = true
+			}
+		} else if _, isVar := v2ParitySimpleParamName(ce.Args[0]); isVar {
+			for fnName := range funcs {
+				called[fnName] = true
+			}
+		}
+		base := path.Base(strings.ReplaceAll(prog, `\`, "/"))
+		switch base {
+		case "eval", "export", "bash", "sh", "zsh", "dash", "ksh", "xargs":
+			for _, arg := range ce.Args[1:] {
+				if val, ok := v2ParityWordWithVars(arg, vars, home); ok {
+					for _, tok := range strings.FieldsFunc(val, func(r rune) bool {
+						return r == ' ' || r == '\t' || r == ';' || r == '&' || r == '|' || r == '\n' || r == '(' || r == ')'
+					}) {
+						if _, exists := funcs[tok]; exists {
+							called[tok] = true
+						}
+					}
 				}
 			}
 		}
@@ -189,33 +266,54 @@ func v2ParityCollectCallsInNode(node syntax.Node, funcs map[string]*syntax.FuncD
 	})
 }
 
-func v2ParityWalkStmtsForPatch(stmts []*syntax.Stmt, cwd *string, home string, strict bool, called map[string]bool, ops *[]v2ParityFileOp) {
+func v2ParityCloneVars(in map[string]string) map[string]string {
+	out := make(map[string]string, len(in))
+	for k, v := range in {
+		out[k] = v
+	}
+	return out
+}
+
+func v2ParityWalkStmtsForPatch(stmts []*syntax.Stmt, cwd *string, home string, strict bool, funcs map[string]*syntax.FuncDecl, called map[string]bool, vars map[string]string, depth int, ops *[]v2ParityFileOp) {
 	for _, stmt := range stmts {
-		v2ParityWalkStmtForPatch(stmt, cwd, home, strict, called, ops)
+		v2ParityWalkStmtForPatch(stmt, cwd, home, strict, funcs, called, vars, depth, ops)
 	}
 }
 
-func v2ParityWalkStmtForPatch(stmt *syntax.Stmt, cwd *string, home string, strict bool, called map[string]bool, ops *[]v2ParityFileOp) {
-	if stmt == nil || stmt.Cmd == nil {
+func v2ParityWalkStmtForPatch(stmt *syntax.Stmt, cwd *string, home string, strict bool, funcs map[string]*syntax.FuncDecl, called map[string]bool, vars map[string]string, depth int, ops *[]v2ParityFileOp) {
+	if stmt == nil || stmt.Cmd == nil || depth > 8 {
 		return
 	}
 	switch c := stmt.Cmd.(type) {
 	case *syntax.CallExpr:
 		if len(c.Args) == 0 {
+			for _, a := range c.Assigns {
+				if a.Name != nil && a.Value != nil {
+					if val, ok := hookpaths.StaticWord(a.Value, home); ok {
+						vars[a.Name.Value] = val
+					}
+				}
+			}
 			return
 		}
-		prog, ok := hookpaths.StaticWord(c.Args[0], home)
+		prog, ok := v2ParityWordWithVars(c.Args[0], vars, home)
 		if !ok {
 			prog = c.Args[0].Lit()
 		}
 		base := path.Base(strings.ReplaceAll(prog, `\`, "/"))
 		if base == "cd" && len(c.Args) >= 2 {
-			if dir, ok := hookpaths.StaticWord(c.Args[1], home); ok && dir != "" {
+			if dir, ok := v2ParityWordWithVars(c.Args[1], vars, home); ok && dir != "" {
 				if filepath.IsAbs(dir) {
 					*cwd = filepath.Clean(dir)
 				} else if *cwd != "" {
 					*cwd = filepath.Clean(strings.TrimRight(*cwd, "/") + "/" + dir)
 				}
+			}
+			return
+		}
+		if fn, exists := funcs[prog]; exists && fn != nil && prog != "apply_patch" {
+			if strict || called[prog] {
+				v2ParityWalkStmtForPatch(fn.Body, cwd, home, strict, funcs, called, vars, depth+1, ops)
 			}
 			return
 		}
@@ -250,31 +348,45 @@ func v2ParityWalkStmtForPatch(stmt *syntax.Stmt, cwd *string, home string, stric
 			}
 		}
 	case *syntax.BinaryCmd:
-		v2ParityWalkStmtForPatch(c.X, cwd, home, strict, called, ops)
-		v2ParityWalkStmtForPatch(c.Y, cwd, home, strict, called, ops)
+		v2ParityWalkStmtForPatch(c.X, cwd, home, strict, funcs, called, vars, depth, ops)
+		v2ParityWalkStmtForPatch(c.Y, cwd, home, strict, funcs, called, vars, depth, ops)
 	case *syntax.Block:
-		v2ParityWalkStmtsForPatch(c.Stmts, cwd, home, strict, called, ops)
+		v2ParityWalkStmtsForPatch(c.Stmts, cwd, home, strict, funcs, called, vars, depth, ops)
 	case *syntax.Subshell:
 		subCWD := *cwd
-		v2ParityWalkStmtsForPatch(c.Stmts, &subCWD, home, strict, called, ops)
+		subVars := v2ParityCloneVars(vars)
+		v2ParityWalkStmtsForPatch(c.Stmts, &subCWD, home, strict, funcs, called, subVars, depth, ops)
 	case *syntax.IfClause:
 		for clause := c; clause != nil; clause = clause.Else {
-			v2ParityWalkStmtsForPatch(clause.Cond, cwd, home, strict, called, ops)
-			v2ParityWalkStmtsForPatch(clause.Then, cwd, home, strict, called, ops)
+			v2ParityWalkStmtsForPatch(clause.Cond, cwd, home, strict, funcs, called, vars, depth, ops)
+			v2ParityWalkStmtsForPatch(clause.Then, cwd, home, strict, funcs, called, vars, depth, ops)
 		}
 	case *syntax.WhileClause:
-		v2ParityWalkStmtsForPatch(c.Cond, cwd, home, strict, called, ops)
-		v2ParityWalkStmtsForPatch(c.Do, cwd, home, strict, called, ops)
+		v2ParityWalkStmtsForPatch(c.Cond, cwd, home, strict, funcs, called, vars, depth, ops)
+		v2ParityWalkStmtsForPatch(c.Do, cwd, home, strict, funcs, called, vars, depth, ops)
 	case *syntax.ForClause:
-		v2ParityWalkStmtsForPatch(c.Do, cwd, home, strict, called, ops)
+		v2ParityWalkStmtsForPatch(c.Do, cwd, home, strict, funcs, called, vars, depth, ops)
 	case *syntax.CaseClause:
 		for _, item := range c.Items {
-			v2ParityWalkStmtsForPatch(item.Stmts, cwd, home, strict, called, ops)
+			v2ParityWalkStmtsForPatch(item.Stmts, cwd, home, strict, funcs, called, vars, depth, ops)
 		}
 	case *syntax.FuncDecl:
 		if c.Name != nil && (strict || called[c.Name.Value]) {
 			fnCWD := *cwd
-			v2ParityWalkStmtForPatch(c.Body, &fnCWD, home, strict, called, ops)
+			fnVars := v2ParityCloneVars(vars)
+			fnFuncs := funcs
+			if strict && !called[c.Name.Value] {
+				fnFuncs = make(map[string]*syntax.FuncDecl, len(funcs)+2)
+				for k, v := range funcs {
+					fnFuncs[k] = v
+				}
+				for _, topFn := range funcs {
+					if !called[topFn.Name.Value] {
+						v2ParityCollectNestedFuncDecls(topFn.Body, fnFuncs)
+					}
+				}
+			}
+			v2ParityWalkStmtForPatch(c.Body, &fnCWD, home, strict, fnFuncs, called, fnVars, depth+1, ops)
 		}
 	}
 }
@@ -329,22 +441,22 @@ func v2ParityParsePatchSections(text string) []v2ParityPatchSection {
 		}
 		if rest, ok := strings.CutPrefix(rawLine, "*** Add File:"); ok {
 			flush()
-			cur = &v2ParityPatchSection{path: strings.TrimSpace(rest), mutating: true, whole: true}
+			cur = &v2ParityPatchSection{path: v2ParityCleanPatchPath(rest), mutating: true, whole: true}
 			continue
 		}
 		if rest, ok := strings.CutPrefix(rawLine, "*** Update File:"); ok {
 			flush()
-			cur = &v2ParityPatchSection{path: strings.TrimSpace(rest), mutating: true}
+			cur = &v2ParityPatchSection{path: v2ParityCleanPatchPath(rest), mutating: true}
 			continue
 		}
 		if rest, ok := strings.CutPrefix(rawLine, "*** Delete File:"); ok {
 			flush()
-			cur = &v2ParityPatchSection{path: strings.TrimSpace(rest), mutating: true, delete: true}
+			cur = &v2ParityPatchSection{path: v2ParityCleanPatchPath(rest), mutating: true, delete: true}
 			continue
 		}
 		if rest, ok := strings.CutPrefix(rawLine, "*** Move to:"); ok {
 			if cur != nil {
-				cur.moveTo = strings.TrimSpace(rest)
+				cur.moveTo = v2ParityCleanPatchPath(rest)
 			}
 			continue
 		}
@@ -355,6 +467,10 @@ func v2ParityParsePatchSections(text string) []v2ParityPatchSection {
 	}
 	flush()
 	return out
+}
+
+func v2ParityCleanPatchPath(s string) string {
+	return strings.TrimSpace(strings.NewReplacer("\t", "", "\r", "").Replace(s))
 }
 
 func v2ParityLexicalAbs(rawPath, cwd string) string {

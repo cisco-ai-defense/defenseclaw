@@ -7,10 +7,12 @@
 package fsres
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 
 	"github.com/defenseclaw/defenseclaw/internal/effects"
 )
@@ -254,10 +256,10 @@ func (o *OSResolver) walkPosix(base, p string, linksUsed *int) (resolved string,
 			if gateUnanswered {
 				return "", followed, true, false
 			}
-			if err != nil && !os.IsNotExist(err) {
+			if err != nil && !os.IsNotExist(err) && !errors.Is(err, syscall.ENOTDIR) {
 				return "", followed, false, false
 			}
-			missing := os.IsNotExist(err)
+			missing := os.IsNotExist(err) || errors.Is(err, syscall.ENOTDIR)
 			if err == nil && info.Mode()&os.ModeSymlink != 0 {
 				// Process-relative /proc/<pid>/cwd links depend on the opening
 				// process, not the gateway.
@@ -321,7 +323,7 @@ func (o *OSResolver) observeResolvedTarget(resolved string) (exists, isDir Tri, 
 		return Unknown, Unknown, true
 	}
 	if err != nil {
-		if os.IsNotExist(err) {
+		if os.IsNotExist(err) || errors.Is(err, syscall.ENOTDIR) {
 			return No, No, false
 		}
 		return Unknown, Unknown, false

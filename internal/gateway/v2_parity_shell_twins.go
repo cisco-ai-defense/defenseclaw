@@ -112,6 +112,12 @@ func v2ApplyShellTierParity(
 		findings = v2ApplyAwkParity(twinCtx, request, command, findings)
 	}
 
+	// 3b. Unreadable nested shell -c body (e.g. `sh -c "$BODY"`): emit advisory ACTION-PARSE-FAILURE
+	// when no stronger finding already exists.
+	if len(findings) == 0 && v2HasUnreadableNestedShellC(command, res.ExtractResult) {
+		findings = append(findings, unreadPartAlert(unreadPartFindings("Nested shell command body could not be read before execution", request.EnforcementCapable), request.EnforcementCapable)...)
+	}
+
 	// 4. Heredoc / group / subshell / unescaped shell text twins (GAP-1146, GAP-1147, GAP-1148).
 	if strings.Contains(command, "<<") || strings.Contains(command, "<(") || strings.Contains(command, "|") {
 		findings = v2ApplyShellTextTwinParity(twinCtx, request, command, findings)
@@ -308,6 +314,48 @@ func v2ExtractHasOpaqueGitExecMentioningKeys(res effects.Result, cmd string) boo
 					return true
 				}
 			}
+		}
+	}
+	return false
+}
+
+func v2HasUnreadableNestedShellC(command string, res effects.Result) bool {
+	for _, e := range res.Effects {
+		if e.Kind != effects.KindExec {
+			continue
+		}
+		prog := strings.ToLower(e.Origin.Program)
+		if prog != "sh" && prog != "bash" && prog != "zsh" && prog != "dash" && prog != "ksh" {
+			continue
+		}
+		for _, r := range e.Reasons {
+			if r.Code == effects.ReasonDynamicExpansion {
+				return true
+			}
+		}
+	}
+	if strings.Contains(command, "-c") && strings.Contains(command, "$") {
+		file, err := syntax.NewParser().Parse(strings.NewReader(command), "")
+		if err == nil {
+			found := false
+			syntax.Walk(file, func(n syntax.Node) bool {
+				ce, ok := n.(*syntax.CallExpr)
+				if !ok || len(ce.Args) < 3 {
+					return true
+				}
+				prog := strings.ToLower(filepath.Base(ce.Args[0].Lit()))
+				if prog != "sh" && prog != "bash" && prog != "zsh" && prog != "dash" && prog != "ksh" {
+					return true
+				}
+				for i := 1; i+1 < len(ce.Args); i++ {
+					if ce.Args[i].Lit() == "-c" && ce.Args[i+1].Lit() == "" {
+						found = true
+						return false
+					}
+				}
+				return true
+			})
+			return found
 		}
 	}
 	return false

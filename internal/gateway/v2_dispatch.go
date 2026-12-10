@@ -759,6 +759,21 @@ func v2ProtectedHomeHasUnverifiedWrite(request trustedActionRequest, res effects
 			}
 			if e.Target.Type == effects.TargetPath {
 				tp := e.Target.Path
+				if tp == "" && e.Target.Lexical != "" {
+					// Non-canonical step-up (e.g. outsideLink/../.claude/settings.json) whose
+					// spelling was resolved as an impossible/non-dir path outside home keeps
+					// its uncertain-effect tier rather than failing closed as keys write.
+					if got := parityRes.Resolve(e.Target.Lexical, flavor); !got.Unanswered && got.Exists == fsres.No {
+						continue
+					}
+					if got := parityRes.Resolve(e.Target.Spelling, flavor); !got.Unanswered && got.Exists == fsres.No {
+						continue
+					}
+					if tgt, _, ok := hookpaths.LinkTextNonDirectoryWritePath(e.Target.Spelling); ok && tgt != "" &&
+						(request.Input.ActiveHome == "" || !strings.HasPrefix(filepath.Clean(tgt), filepath.Clean(request.Input.ActiveHome)+string(filepath.Separator))) {
+						continue
+					}
+				}
 				if tp == "" || parityRes.Resolve(tp, flavor).Unanswered {
 					return true
 				}
@@ -768,6 +783,28 @@ func v2ProtectedHomeHasUnverifiedWrite(request trustedActionRequest, res effects
 		}
 	}
 	return false
+}
+
+func v2FindingsWouldBlock(findings []RuleFinding, profile string) bool {
+	if len(findings) == 0 {
+		return false
+	}
+	if profile == "strict" {
+		for _, f := range findings {
+			if f.RuleID == evaluationLimitRuleID || f.RuleID == uncertainEffectRuleID {
+				return true
+			}
+		}
+	}
+	t := v2TierForProfile(profile)
+	decOut := decide.Decide(decide.Input{
+		Findings:   decideFindings(findings),
+		Deployment: decide.PerUser,
+		Levels:     decide.TierLevels(t),
+		Tier:       func() decide.Tier { return t },
+		Table:      decide.Builtin(),
+	})
+	return decideAction(decOut.Action) == guardrailActionBlock
 }
 
 func v2UnverifiedWritesAllSudoers(res effects.Result) bool {
