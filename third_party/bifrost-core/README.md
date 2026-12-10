@@ -37,7 +37,8 @@ avoid JIT executable-memory mappings at package init:
 - `github.com/bytedance/sonic` is replaced with Go stdlib `encoding/json` and
   `github.com/tidwall/gjson` (already imported by `providers/utils`).
 - The unused `mcp/` subsystem (`go.starlark.net`, `github.com/mark3labs/mcp-go`)
-  and 10 LLM providers unreachable from `internal/gateway/provider_bifrost.go`
+  and 10 LLM providers unreachable from the DefenseClaw gateway Bifrost adapter
+  (`internal/gateway`)
   (`bedrockmantle`, `deepseek` [routed via OpenAI], `elevenlabs`, `opencode`,
   `parasail`, `runware`, `runway`, `sarvam`, `sgl`, `wafer`) are omitted;
   `TestDefenseClawNoHeavyBifrostBloat` pins this boundary.
