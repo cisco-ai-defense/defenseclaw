@@ -186,6 +186,9 @@ func withFindChildTwins(ctx context.Context, request trustedActionRequest, findi
 	}
 	children := hookpaths.FindExecChildCommands(command, request.Input.CWD, strings.TrimRight(request.Input.ActiveHome, "/"))
 	for _, child := range children[:min(len(children), 4)] {
+		if findExecChildReadOnlyProgram(child) {
+			continue
+		}
 		twin := operandBoundReading(request, child)
 		twin.targetMemo, twin.simpleMemo = nil, nil
 		// The twin is a reading of the call, not a call: the call records its
@@ -209,4 +212,68 @@ func withFindChildTwins(ctx context.Context, request trustedActionRequest, findi
 		}
 	}
 	return findings
+}
+
+// findExecReadOnlyPrograms are bare POSIX utilities that cannot write files or
+// alter agent hook configuration when invoked as single-quoted literal argv
+// words without shell redirects or pipelines (the form FindExecChildCommands
+// produces). Skipping withFindChildTwins dispatch for these avoids a full
+// duplicate rule-pack evaluation on benign `find -exec ls {} +` calls
+// (rel-1-0-10:GAP-2325).
+var findExecReadOnlyPrograms = map[string]bool{
+	"basename":  true,
+	"cat":       true,
+	"cksum":     true,
+	"cmp":       true,
+	"comm":      true,
+	"cut":       true,
+	"date":      true,
+	"df":        true,
+	"diff":      true,
+	"dirname":   true,
+	"du":        true,
+	"echo":      true,
+	"egrep":     true,
+	"false":     true,
+	"fgrep":     true,
+	"file":      true,
+	"grep":      true,
+	"head":      true,
+	"hexdump":   true,
+	"id":        true,
+	"ls":        true,
+	"md5sum":    true,
+	"nl":        true,
+	"od":        true,
+	"printf":    true,
+	"pwd":       true,
+	"readlink":  true,
+	"realpath":  true,
+	"sha1sum":   true,
+	"sha256sum": true,
+	"stat":      true,
+	"strings":   true,
+	"tail":      true,
+	"tr":        true,
+	"true":      true,
+	"uname":     true,
+	"uniq":      true,
+	"wc":        true,
+	"xxd":       true,
+}
+
+func findExecChildReadOnlyProgram(child string) bool {
+	if !strings.HasPrefix(child, "'") {
+		return false
+	}
+	end := strings.IndexByte(child[1:], '\'')
+	if end <= 0 {
+		return false
+	}
+	prog := child[1 : 1+end]
+	// Reject any escaped quote or path separator; only bare command names match.
+	if rest := child[2+end:]; len(rest) > 0 && rest[0] != ' ' {
+		return false
+	}
+	return findExecReadOnlyPrograms[prog]
 }

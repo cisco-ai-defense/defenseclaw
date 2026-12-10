@@ -196,6 +196,11 @@ type trustedActionRequest struct {
 	// wrapperMemo shares one canonical AST wrapper plan across dispatch,
 	// control guard, and twin readers for a single command text.
 	wrapperMemo *canonicalWrapperMemo
+	// skipAnyProgramWrapperCommand names the exact unwrapped command that the
+	// caller (trustedToolCallFindings) is already going to judge in full via
+	// wrapperExactTwinRequest, avoiding a duplicate any-program twin dispatch
+	// of the exact same command inside the primary dispatch (rel-1-0-10:GAP-2325).
+	skipAnyProgramWrapperCommand string
 	// ManagedInstall is set for a call judged by a managed enterprise install:
 	// content the rules could not prove is judged as the strict tier judges it,
 	// because a managed device fails closed.
@@ -1209,7 +1214,8 @@ func dispatchTrustedActionOnceIn(
 	// second reading of it. Only a state-mutation block of that reading
 	// counts.
 	if twin, ok := wrapperUnwrapTwinRequest(request, true); ok &&
-		(!writerTwinOK || twin.Input.Command != writerTwin.Input.Command) {
+		(!writerTwinOK || twin.Input.Command != writerTwin.Input.Command) &&
+		twin.Input.Command != request.skipAnyProgramWrapperCommand {
 		defer func() {
 			findings = withTwinProvenBlocks(findings, slices.DeleteFunc(dispatchTrustedAction(parent, twin), func(f RuleFinding) bool {
 				return !wrappedStateMutationRule(f.RuleID)
@@ -10354,6 +10360,7 @@ func bashReadingRequest(request trustedActionRequest, command, rewritten string)
 	twin.Input.Command, twin.Input.Args, twin.Input.Argv = rewritten, nil, nil
 	twin.conflictSource = nil
 	twin.wrapperMemo = nil
+	twin.skipAnyProgramWrapperCommand = ""
 	if strings.Contains(request.LegacyText, command) {
 		twin.LegacyText = strings.ReplaceAll(request.LegacyText, command, rewritten)
 	} else {
