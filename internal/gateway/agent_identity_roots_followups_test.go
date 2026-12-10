@@ -145,6 +145,9 @@ func TestAgentIdentityEvictedClaimedRootCountsAHookDuringTheWrite(t *testing.T) 
 		r.observe(rootOf(i), "", false)
 	}
 	batch, excluded, subagents, dropped, _ := r.take()
+	// A coarse clock (Windows) must not give the hook the batch roots' time:
+	// on a tie the store evicts the lowest root key, root 00.
+	time.Sleep(2 * time.Millisecond)
 	r.observe(rootOf(0), "s-old", false) // while the write runs
 	evicted, err := store.UpsertAgentIdentityBatch(ctx, batch, excluded, subagents, dropped)
 	if err != nil {
