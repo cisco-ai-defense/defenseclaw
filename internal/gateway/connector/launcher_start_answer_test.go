@@ -365,3 +365,97 @@ func TestKiroWindowsCommandFitsTheCmdExeLimitOnALongProfilePath(t *testing.T) {
 		len(windowsKiroHookCommandForBinary(launcher, KiroHookSurfaceV3, false)), len(launcher), perCharacter,
 		int(float64(cmdExeLimit-wrapper-len(windowsKiroHookCommandForBinary(launcher, KiroHookSurfaceV3, false)))/perCharacter))
 }
+
+// Issue #1553: per-user Windows Antigravity runs native executables directly
+// when the launcher path has no whitespace or quotes, avoiding PowerShell
+// -EncodedCommand (which AV command-line scanners flag): PreToolUse runs the
+// sibling defenseclaw-hook-guard.exe when installed (keeping GAP-0676 deny),
+// and non-block events run defenseclaw-hook.exe directly. Space-containing or
+// quoted paths, guardless PreToolUse, and managed installs keep the PowerShell
+// bridge, and every form stays owned for repair and teardown.
+func TestAntigravityPerUserCommandAvoidsPowerShellWhenPathHasNoSpaces(t *testing.T) {
+	pinWindowsSystemDirectoryForTest(t)
+	const launcher = `C:\Users\alice\.local\bin\defenseclaw-hook.exe`
+	const guard = `C:\Users\alice\.local\bin\` + windowsHookGuardBinaryName
+	setHookBinaryOverride(t, launcher)
+
+	stubSiblingLauncherGuard(t, true)
+	owned := antigravityOwnedHookCommandsForOS("windows", "")
+	contains := func(list []string, target string) bool {
+		for _, item := range list {
+			if item == target {
+				return true
+			}
+		}
+		return false
+	}
+	for _, event := range antigravityLifecycleEvents {
+		got := antigravityHookCommandForEvent("windows", event, "", false)
+		if strings.Contains(strings.ToLower(got), "powershell") || strings.Contains(got, "-EncodedCommand") {
+			t.Fatalf("%s with guard: command still invokes PowerShell: %q", event, got)
+		}
+		if event == "PreToolUse" {
+			want := guard + " " + hookguard.AntigravitySubcommand + " PreToolUse hook --connector antigravity --event PreToolUse"
+			if got != want {
+				t.Fatalf("PreToolUse = %q, want %q", got, want)
+			}
+		} else {
+			want := launcher + " hook --connector antigravity --event " + event
+			if got != want {
+				t.Fatalf("%s = %q, want %q", event, got, want)
+			}
+		}
+		if !contains(owned, got) {
+			t.Fatalf("%s: native command %q is not owned", event, got)
+		}
+		// Managed installs must keep the earlier PowerShell bridge unchanged.
+		managed := antigravityHookCommandForEvent("windows", event, "", true)
+		earlier := windowsNativePowerShellHookCommandForEvent("antigravity", event, launcher)
+		if managed != earlier || !contains(owned, managed) {
+			t.Fatalf("%s: managed render changed or not owned", event)
+		}
+	}
+
+	// Without a sibling guard binary on disk, PreToolUse falls back to the
+	// answering PowerShell bridge so GAP-0676 fail-closed deny is preserved,
+	// while non-block events still run defenseclaw-hook.exe directly.
+	stubSiblingLauncherGuard(t, false)
+	preWithoutGuard := antigravityHookCommandForEvent("windows", "PreToolUse", "", false)
+	wantPreFallback := windowsAnsweringPowerShellHookCommand("antigravity", "PreToolUse", "", launcher, antigravityLauncherStartAnswer("PreToolUse"))
+	if preWithoutGuard != wantPreFallback || !contains(owned, preWithoutGuard) {
+		t.Fatalf("guardless PreToolUse = %q, want answering bridge and owned", preWithoutGuard)
+	}
+	stopWithoutGuard := antigravityHookCommandForEvent("windows", "Stop", "", false)
+	if stopWithoutGuard != launcher+" hook --connector antigravity --event Stop" {
+		t.Fatalf("guardless Stop = %q, want direct native command", stopWithoutGuard)
+	}
+
+	// Forms table for a whitespace-free launcher includes both the guarded
+	// native form and the answering bridge, and both are owned.
+	forms := launcherStartAnswerHookForms(launcher)
+	if len(forms["antigravity"]) != 2 {
+		t.Fatalf("antigravity forms for whitespace-free path = %d, want 2", len(forms["antigravity"]))
+	}
+	for _, form := range forms["antigravity"] {
+		if !contains(owned, form) {
+			t.Fatalf("form %q is not owned", form)
+		}
+	}
+
+	// Paths containing whitespace or quotes cannot be directly tokenized by
+	// Antigravity and must fall back cleanly to the PowerShell bridge.
+	stubSiblingLauncherGuard(t, true)
+	for _, fallbackLauncher := range []string{
+		`C:\Users\John Doe\.local\bin\defenseclaw-hook.exe`,
+		`C:\Users\O'Neil\.local\bin\defenseclaw-hook.exe`,
+	} {
+		setHookBinaryOverride(t, fallbackLauncher)
+		for _, event := range antigravityLifecycleEvents {
+			got := antigravityHookCommandForEvent("windows", event, "", false)
+			want := windowsAnsweringPowerShellHookCommand("antigravity", event, "", fallbackLauncher, antigravityLauncherStartAnswer(event))
+			if got != want {
+				t.Fatalf("%s (%s): got %q, want PowerShell fallback", fallbackLauncher, event, got)
+			}
+		}
+	}
+}
