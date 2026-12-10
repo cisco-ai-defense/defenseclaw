@@ -512,6 +512,20 @@ func (p *GuardrailProxy) SetAIDOnly(failClosed bool) {
 	g.SetAIDFailClosed(failClosed)
 }
 
+// HasCiscoClient reports whether the proxy's inspector has a wired Cisco AI
+// Defense client. Used to detect misconfigured aid_only installations where
+// the cisco_ai_defense config block is incomplete.
+func (p *GuardrailProxy) HasCiscoClient() bool {
+	if p == nil {
+		return false
+	}
+	g, ok := p.inspector.(*GuardrailInspector)
+	if !ok {
+		return false
+	}
+	return g.ciscoClient != nil
+}
+
 // ApplyGuardrailConfig applies a validated config.yaml guardrail snapshot to
 // the live proxy without rereading any side files.
 func (p *GuardrailProxy) ApplyGuardrailConfig(cfg *config.GuardrailConfig) {

@@ -2551,16 +2551,17 @@ func (s *Sidecar) runGuardrail(ctx context.Context) error {
 			// managed mode (AID-authoritative merge), and set fail-closed
 			// based on hook_fail_mode. The cisco_ai_defense config block
 			// must be populated with either an inline key or api_key_env.
-			proxy.SetAIDOnly(s.currentConfig().Guardrail.AIDFailClosed())
+			aidFailClosed := s.currentConfig().Guardrail.AIDFailClosed()
+			proxy.SetAIDOnly(aidFailClosed)
 			SetAIDOnlyActive(true)
 			failMode := "open"
-			if s.currentConfig().Guardrail.AIDFailClosed() {
+			if aidFailClosed {
 				failMode = "closed"
 			}
 			fmt.Fprintf(os.Stderr, "[guardrail] aid_only: local detections disabled; Cisco AI Defense authoritative (fail-%s on AID unavailable)\n", failMode)
-			if s.currentConfig().CiscoAIDefense.ResolvedAPIKey() == "" {
-				fmt.Fprintln(os.Stderr, "[guardrail] WARNING: aid_only enabled but cisco_ai_defense.api_key_env / api_key is empty; all requests will fail-"+failMode)
-				EmitCiscoError(ctx, tel, gatewaylog.ErrCodeUpstreamError, "aid_only mode enabled but no AID API key configured")
+			if !proxy.HasCiscoClient() {
+				fmt.Fprintln(os.Stderr, "[guardrail] WARNING: aid_only enabled but cisco_ai_defense client unwired; all requests will fail-"+failMode)
+				EmitCiscoError(ctx, tel, gatewaylog.ErrCodeConfigLoadFailed, "aid_only mode enabled but no AID client configured")
 			}
 		}
 		// Start connector hook self-heal before the observability-only

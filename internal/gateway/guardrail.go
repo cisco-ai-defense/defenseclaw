@@ -694,20 +694,15 @@ func aidFailClosedVerdict() *ScanVerdict {
 
 // recordAIDFailClosed emits an observable signal for an AID fail-closed
 // block decision. Similar to recordManagedAIDFailOpen, but with decision=block
-// and component=aid_fail_closed. The reason parameter is one of the same
-// constants: aidFailOpenUnwired, aidFailOpenUnavailable, or aidFailOpenNoContent
-// (though no_content should never reach here — inspectManagedAIDOnly allows
-// empty messages regardless of fail-closed setting).
+// and component=aid_fail_closed. The reason parameter is one of the constants
+// aidFailOpenUnwired or aidFailOpenUnavailable. (aidFailOpenNoContent never
+// reaches here — inspectManagedAIDOnly always allows empty messages.)
 func recordAIDFailClosed(ctx context.Context, reason, direction string) {
-	severityHint := "high"
-	if reason == aidFailOpenNoContent {
-		severityHint = "info"
-	}
 	emitDiagnostic(ctx, "aid_fail_closed",
 		"AID-only inspection failed closed",
 		map[string]string{
 			"reason":        reason,
-			"severity_hint": severityHint,
+			"severity_hint": "high",
 			"direction":     direction,
 			"decision":      "block",
 		})
