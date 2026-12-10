@@ -64,6 +64,16 @@ func v2ApplyShellTierParity(
 		(request.Input.DialectHint != actionfacts.DialectPOSIX && request.Input.DialectHint != "") {
 		return findings
 	}
+	if !request.ProtectedHomeHook && !request.SkipLocalFilesystemResolution {
+		startup := request.ShellStartup
+		if startup == nil {
+			s := hookpaths.CurrentShellStartup()
+			startup = &s
+		}
+		if startup.File && v2CommandHasDynamicRedirTarget(command) {
+			findings = v2AppendAuthorizedKeysBlock(findings, "Active shell startup file may redirect variable write target")
+		}
+	}
 
 	// 2. Per-user large brace range (>64 words) & touch -h / glob exact semantics (GAP-0431 / GAP-0293).
 	if !request.ProtectedHomeHook {
@@ -790,4 +800,33 @@ func v2CopyMayPreserveLinkOrTree(cmd string) bool {
 		}
 	}
 	return false
+}
+
+func v2CommandHasDynamicRedirTarget(command string) bool {
+	if !strings.Contains(command, "$") {
+		return false
+	}
+	file, err := syntax.NewParser().Parse(strings.NewReader(command), "")
+	if err != nil {
+		return false
+	}
+	found := false
+	syntax.Walk(file, func(n syntax.Node) bool {
+		if found {
+			return false
+		}
+		r, ok := n.(*syntax.Redirect)
+		if !ok || r.Word == nil {
+			return true
+		}
+		switch r.Op {
+		case syntax.RdrOut, syntax.AppOut, syntax.RdrAll, syntax.AppAll, syntax.ClbOut, syntax.RdrInOut:
+			if v2WordHasParamExpansion(r.Word) {
+				found = true
+				return false
+			}
+		}
+		return true
+	})
+	return found
 }

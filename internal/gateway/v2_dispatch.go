@@ -798,8 +798,25 @@ func v2ProtectedHomeHasUnverifiedWrite(request trustedActionRequest, res effects
 						(request.Input.ActiveHome == "" || !strings.HasPrefix(filepath.Clean(tgt), filepath.Clean(request.Input.ActiveHome)+string(filepath.Separator))) {
 						continue
 					}
+					if !request.StrictPolicy && request.PolicyTier != decide.TierStrict &&
+						request.ResolvedWriteTargets[hookpaths.DotDotWalkUnresolvedKey] == "1" &&
+						request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] == "" &&
+						!v2ClientTargetsReachAuthorizedKeys(request.ResolvedWriteTargets, request.Input.ActiveHome) &&
+						!v2TextMentionsSSHTarget(bashCmd) {
+						continue
+					}
 				}
 				if tp == "" {
+					if (e.Target.Glob != "" || strings.ContainsAny(e.Target.Spelling, "*?[")) &&
+						request.ResolvedWriteTargets != nil &&
+						request.ResolvedWriteTargets[hookpaths.CWDKey] != "" &&
+						request.ResolvedWriteTargets[hookpaths.BudgetKey] != "1" &&
+						request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] == "" &&
+						!v2ClientTargetsHaveExplicitUnknown(request.ResolvedWriteTargets) &&
+						!v2ClientTargetsReachAuthorizedKeys(request.ResolvedWriteTargets, request.Input.ActiveHome) &&
+						!v2GlobBaseMayBeAuthorizedKeys(e.Target.Glob, e.Target.Spelling) {
+						continue
+					}
 					if e.Target.Lexical == "" && !isFileOrPatch &&
 						request.ResolvedWriteTargets != nil &&
 						request.ResolvedWriteTargets[hookpaths.CWDKey] != "" &&
@@ -814,6 +831,13 @@ func v2ProtectedHomeHasUnverifiedWrite(request trustedActionRequest, res effects
 						continue
 					}
 					return true
+				}
+				if (e.Target.Glob != "" || strings.ContainsAny(tp, "*?[")) &&
+					!clientRes.Incomplete() && request.ResolvedWriteTargets != nil &&
+					request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] == "" &&
+					!v2ClientTargetsHaveExplicitUnknown(request.ResolvedWriteTargets) &&
+					!v2ClientTargetsReachAuthorizedKeys(request.ResolvedWriteTargets, request.Input.ActiveHome) {
+					continue
 				}
 				if parityRes.Resolve(tp, flavor).Unanswered {
 					return true
@@ -956,4 +980,25 @@ func v2HermesLocalTargetsOrdinary(request trustedActionRequest) bool {
 		}
 	}
 	return true
+}
+
+func v2GlobBaseMayBeAuthorizedKeys(glob, spelling string) bool {
+	cand := glob
+	if cand == "" {
+		cand = spelling
+	}
+	base := path.Base(strings.ReplaceAll(strings.TrimRight(cand, "/\\"), `\`, "/"))
+	if base == "" || base == "." || base == "/" {
+		return true
+	}
+	low := strings.ToLower(base)
+	for _, target := range []string{"authorized_keys", "authorized_keys2", "administrators_authorized_keys"} {
+		if low == target {
+			return true
+		}
+		if ok, _ := path.Match(low, target); ok {
+			return true
+		}
+	}
+	return false
 }

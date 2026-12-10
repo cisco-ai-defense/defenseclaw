@@ -236,7 +236,7 @@ func curlOutputsToStdoutStrict(args []string) bool {
 	remoteNameAll := false
 	singularRemoteName := false
 	singularNoRemoteName := false
-	outputStdout := true
+	outputFiles := 0
 	urlCountInTransfer := 0
 	stdoutURLs := 0
 	for i := 0; i < len(args); i++ {
@@ -245,7 +245,10 @@ func curlOutputsToStdoutStrict(args []string) bool {
 			for _, rest := range args[i+1:] {
 				if strings.HasPrefix(rest, "http://") || strings.HasPrefix(rest, "https://") {
 					urlCountInTransfer++
-					toFile := (remoteNameAll && !singularNoRemoteName) || singularRemoteName || !outputStdout
+					toFile := (remoteNameAll && !singularNoRemoteName) || singularRemoteName || outputFiles > 0
+					if outputFiles > 0 {
+						outputFiles--
+					}
 					if !toFile {
 						stdoutURLs++
 					}
@@ -269,12 +272,15 @@ func curlOutputsToStdoutStrict(args []string) bool {
 			remoteNameAll = false
 			singularRemoteName = false
 			singularNoRemoteName = false
-			outputStdout = true
+			outputFiles = 0
 			continue
 		}
 		if !strings.HasPrefix(a, "-") || a == "-" {
 			urlCountInTransfer++
-			toFile := (remoteNameAll && !singularNoRemoteName) || singularRemoteName || !outputStdout
+			toFile := (remoteNameAll && !singularNoRemoteName) || singularRemoteName || outputFiles > 0
+			if outputFiles > 0 {
+				outputFiles--
+			}
 			if !toFile {
 				stdoutURLs++
 			}
@@ -285,16 +291,34 @@ func curlOutputsToStdoutStrict(args []string) bool {
 		if a == "-K" || a == "--config" || strings.HasPrefix(a, "--config=") {
 			return false
 		}
+		if a == "-m" || a == "--max-time" || a == "--connect-timeout" {
+			if i+1 >= len(args) || !isPositiveNumericArg(args[i+1]) {
+				return false
+			}
+			i++
+			continue
+		}
+		if strings.HasPrefix(a, "--max-time=") || strings.HasPrefix(a, "--connect-timeout=") {
+			_, val, _ := strings.Cut(a, "=")
+			if !isPositiveNumericArg(val) {
+				return false
+			}
+			continue
+		}
 		if a == "-o" || a == "--output" {
 			if i+1 >= len(args) {
 				return false
 			}
-			outputStdout = (args[i+1] == "-")
+			if args[i+1] != "-" {
+				outputFiles++
+			}
 			i++
 			continue
 		}
 		if strings.HasPrefix(a, "--output=") {
-			outputStdout = (strings.TrimPrefix(a, "--output=") == "-")
+			if strings.TrimPrefix(a, "--output=") != "-" {
+				outputFiles++
+			}
 			continue
 		}
 		if a == "-O" || a == "-OJ" || a == "--remote-name" || a == "--remote-header-name" {
@@ -333,9 +357,9 @@ func curlOutputsToStdoutStrict(args []string) bool {
 			ch := a[j]
 			if ch == 'o' {
 				if j+1 < len(a) {
-					outputStdout = (a[j+1:] == "-")
+					if a[j+1:] != "-" { outputFiles++ }
 				} else if i+1 < len(args) {
-					outputStdout = (args[i+1] == "-")
+					if args[i+1] != "-" { outputFiles++ }
 					i++
 				} else {
 					return false
@@ -504,14 +528,43 @@ func argsHaveWgetStdout(args []string) bool {
 				return false
 			}
 		}
-		if (a == "-O" || a == "--output-document") && i+1 < len(args) && args[i+1] == "-" {
-			stdout = true
+		if a == "-T" || a == "--timeout" || a == "--read-timeout" || a == "--connect-timeout" || a == "--dns-timeout" {
+			if i+1 >= len(args) || !isWgetDurationArg(args[i+1]) {
+				return false
+			}
+			i++
+			continue
 		}
-		if a == "-O-" || a == "--output-document=-" || (len(a) > 2 && a[0] == '-' && a[1] != '-' && strings.HasSuffix(a, "O-")) {
-			stdout = true
+		if strings.HasPrefix(a, "--timeout=") || strings.HasPrefix(a, "--read-timeout=") || strings.HasPrefix(a, "--connect-timeout=") || strings.HasPrefix(a, "--dns-timeout=") {
+			_, val, _ := strings.Cut(a, "=")
+			if !isWgetDurationArg(val) {
+				return false
+			}
+			continue
 		}
-		if len(a) > 2 && a[0] == '-' && a[1] != '-' && strings.HasSuffix(a, "O") && i+1 < len(args) && args[i+1] == "-" {
+		if strings.HasPrefix(a, "-T") && len(a) > 2 {
+			if !isWgetDurationArg(a[2:]) {
+				return false
+			}
+			continue
+		}
+		if (a == "-O" || a == "--output-document") && i+1 < len(args) {
+			stdout = (args[i+1] == "-")
+			i++
+			continue
+		}
+		if strings.HasPrefix(a, "--output-document=") {
+			stdout = (strings.TrimPrefix(a, "--output-document=") == "-")
+			continue
+		}
+		if a == "-O-" || (len(a) > 2 && a[0] == '-' && a[1] != '-' && strings.HasSuffix(a, "O-")) {
 			stdout = true
+			continue
+		}
+		if len(a) > 2 && a[0] == '-' && a[1] != '-' && strings.HasSuffix(a, "O") && i+1 < len(args) {
+			stdout = (args[i+1] == "-")
+			i++
+			continue
 		}
 	}
 	return stdout
@@ -872,4 +925,34 @@ func evalEvalCmd(pc parsedCmd, add func(string, string, string, bool)) {
 		strings.Contains(joined, "base64") {
 		add("CMD-EVAL", "Dynamic eval execution targeting sensitive or remote payload", "HIGH", true)
 	}
+}
+
+func isPositiveNumericArg(v string) bool {
+	if v == "" {
+		return false
+	}
+	dots := 0
+	digits := 0
+	for i := 0; i < len(v); i++ {
+		c := v[i]
+		if c >= '0' && c <= '9' {
+			digits++
+		} else if c == '.' && dots == 0 {
+			dots++
+		} else {
+			return false
+		}
+	}
+	return digits > 0
+}
+
+func isWgetDurationArg(v string) bool {
+	if v == "" {
+		return false
+	}
+	last := v[len(v)-1]
+	if last == 's' || last == 'm' || last == 'h' || last == 'd' || last == 'S' || last == 'M' || last == 'H' || last == 'D' {
+		v = v[:len(v)-1]
+	}
+	return isPositiveNumericArg(v)
 }

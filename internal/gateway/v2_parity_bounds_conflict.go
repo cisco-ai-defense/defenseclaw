@@ -15,6 +15,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/bounded"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/semantic"
+	"github.com/defenseclaw/defenseclaw/internal/guardrail/decide"
 	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
 	"github.com/defenseclaw/defenseclaw/internal/shellparse"
 )
@@ -229,7 +230,12 @@ func v2DispatchWithParity(
 		outsideFileParent := !request.ProtectedHomeHook && v2AllDotDotTargetsOutsideNonDir(request, facts)
 		defer func() {
 			findings = withBoundedTruncation(findings, bounded.Of(bounded.Paths), request)
-			if (request.ProtectedHomeHook || (request.ManagedInstall && !outsideFileParent)) && request.EnforcementCapable {
+			cmdText, _ := trustedBashCommandInput(request.Input)
+			isUnknownTierOnly := !request.StrictPolicy && request.PolicyTier != decide.TierStrict &&
+				request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] == "" &&
+				!v2ClientTargetsReachAuthorizedKeys(request.ResolvedWriteTargets, request.Input.ActiveHome) &&
+				!v2TextMentionsSSHTarget(cmdText)
+			if (request.ProtectedHomeHook || (request.ManagedInstall && !outsideFileParent)) && request.EnforcementCapable && !isUnknownTierOnly {
 				f := RuleFinding{
 					RuleID:     "persistence.ssh_authorized_keys_command",
 					Title:      unreadWriteTargetTitle,

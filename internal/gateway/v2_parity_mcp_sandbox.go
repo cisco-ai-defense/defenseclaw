@@ -31,11 +31,16 @@ func v2ParitySkipManaged(ctx context.Context) bool {
 // v2ParityEnterOutermost marks the outermost trusted-action dispatch and
 // returns a cleanup callback that appends secret-flow findings (flow.secret_egress)
 // at most once per call.
+type v2SecretFlowOutermostKey struct{}
+
 func v2ParityEnterOutermost(ctx context.Context, request trustedActionRequest) (context.Context, func([]RuleFinding) []RuleFinding) {
-	octx, outermost := markOutermostEffectDispatch(ctx)
-	if !outermost {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if ctx.Value(v2SecretFlowOutermostKey{}) != nil {
 		return ctx, nil
 	}
+	octx := context.WithValue(ctx, v2SecretFlowOutermostKey{}, struct{}{})
 	fctx := octx
 	freq := request
 	return octx, func(findings []RuleFinding) []RuleFinding {

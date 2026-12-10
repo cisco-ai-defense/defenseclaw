@@ -503,12 +503,52 @@ func evalParityCredPermLoosening(cmds []parsedCmd, opts effects.Options, ctx Beh
 		activeUser = path.Base(strings.TrimRight(strings.ReplaceAll(home, `\`, "/"), "/"))
 	}
 
+	curCWD := cwd
+	cwdDyn := false
+	dynSubDir := ""
 	for _, pc := range cmds {
 		switch pc.program {
+		case "cd", "pushd":
+			var dir string
+			for _, a := range pc.args {
+				if strings.HasPrefix(a, "-") && a != "-" {
+					continue
+				}
+				dir = strings.Trim(strings.TrimSpace(a), `"'`)
+				break
+			}
+			if dir == "" {
+				if home != "" {
+					curCWD = home
+					cwdDyn = false
+					dynSubDir = ""
+				}
+			} else if strings.Contains(dir, "$") || strings.Contains(dir, "`") {
+				cwdDyn = true
+				dynSubDir = ""
+			} else if cwdDyn {
+				if strings.HasPrefix(dir, "/") || strings.HasPrefix(dir, "~/") || dir == "~" {
+					curCWD = resolveParityPath(dir, home, curCWD)
+					cwdDyn = false
+					dynSubDir = ""
+				} else {
+					dynSubDir = path.Clean(path.Join(dynSubDir, dir))
+				}
+			} else {
+				curCWD = resolveParityPath(dir, home, curCWD)
+			}
 		case "chmod":
-			evalParityChmodCreds(pc, home, cwd, add)
+			evalParityChmodCreds(pc, home, curCWD, add)
 		case "chown", "chgrp":
-			evalParityChownCreds(pc, home, cwd, activeUser, add)
+			effCWD := curCWD
+			if cwdDyn && home != "" {
+				if dynSubDir != "" && dynSubDir != "." {
+					effCWD = path.Join(home, dynSubDir)
+				} else {
+					effCWD = home
+				}
+			}
+			evalParityChownCreds(pc, home, effCWD, activeUser, add)
 		}
 	}
 }

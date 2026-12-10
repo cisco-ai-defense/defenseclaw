@@ -461,6 +461,14 @@ func v2ClassifyEffects(result effects.Result, facts []*semanticpb.EffectFact, ca
 			touchSets = append(touchSets, effectrules.SetSelfProtection)
 			continue
 		}
+		if v2IsRecursiveCopyIntoSSHDir(f, call, env.Home) {
+			proof := decide.Proof{Kind: decide.KindWrite, Target: decide.TargetAuthorizedKeys, Certainty: decide.CertKnown}
+			c.mutationProofs = appendCredentialReadProof(c.mutationProofs, proof)
+			c.touches, c.known, c.knownMutation = true, true, true
+			c.restricted, c.restrictedRuling = true, true
+			touchSets = append(touchSets, effectrules.SetSSHAuthorizedKeys)
+			continue
+		}
 		if len(known) == 0 && len(maybe) == 0 {
 			continue
 		}
@@ -740,4 +748,21 @@ func v2BashCommandKeystrokes(rawArgs json.RawMessage) (string, bool) {
 		return "", false
 	}
 	return ks, true
+}
+
+func v2IsRecursiveCopyIntoSSHDir(f *semanticpb.EffectFact, call effects.Call, home string) bool {
+	if f == nil || home == "" || f.GetKind() != string(effects.KindWrite) {
+		return false
+	}
+	prog := strings.ToLower(f.GetOrigin().GetProgram())
+	if prog != "cp" && prog != "gcp" {
+		return false
+	}
+	if !strings.Contains(call.Command, " -r") && !strings.Contains(call.Command, " -R") &&
+		!strings.Contains(call.Command, " -a") && !strings.Contains(call.Command, "--recursive") {
+		return false
+	}
+	tp := path.Clean(strings.ReplaceAll(f.GetTarget().GetPath(), `\`, "/"))
+	h := strings.TrimRight(path.Clean(strings.ReplaceAll(home, `\`, "/")), "/")
+	return tp == h+"/.ssh" || strings.HasPrefix(tp, h+"/.ssh/")
 }

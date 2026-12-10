@@ -346,6 +346,9 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 		shadow.Reason = effectShadowReasonCut
 	}
 	fetchRule, fetchNoExec := effectFetchedScriptRule(result)
+	if fetchRule != "" && v2FetchCommandHasInvalidTimeout(call.Command) {
+		fetchRule, fetchNoExec = "", false
+	}
 	shadow.FetchedScriptRule, shadow.FetchedScriptNoExec = fetchRule, fetchNoExec
 
 	findings := effectShadowFindings(shadow, effectRulesOn)
@@ -548,7 +551,7 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 			Severity:   bf.Severity,
 			Confidence: bf.Confidence,
 		}
-		if bf.RuleID == "CMD-CRONTAB" {
+		if bf.RuleID == "CMD-CRONTAB" || bf.RuleID == "CMD-PIPE-BASE64" {
 			rf.Proof = rf.Proof.Record()
 		} else if bf.Advisory && (!strict || ((bf.RuleID == "CMD-SUDO" || bf.RuleID == "PATH-ENV-FILE") && bf.Severity == "MEDIUM") || bf.RuleID == "CMD-CHMOD-WORLD" || bf.RuleID == "PATH-AWS-CREDS" || bf.RuleID == "PATH-KUBE" || bf.RuleID == "PATH-DOCKER" || bf.RuleID == "integrity.dpkg_status_direct_mutation") {
 			rf.Proof = rf.Proof.Advise()
@@ -745,4 +748,48 @@ func v2ResultTargetsAuthorizedKeysOrUnknownKey(res effects.Result, call effects.
 
 func v2CallSetsDotGlob(cmd string) bool {
 	return strings.Contains(cmd, "dotglob") || strings.Contains(cmd, "GLOBIGNORE")
+}
+
+func v2FetchCommandHasInvalidTimeout(cmd string) bool {
+	if !strings.Contains(cmd, "curl") && !strings.Contains(cmd, "wget") {
+		return false
+	}
+	fields := strings.Fields(cmd)
+	for i := 0; i < len(fields); i++ {
+		a := fields[i]
+		if a == "-m" || a == "--max-time" || a == "--connect-timeout" ||
+			a == "-T" || a == "--timeout" || a == "--read-timeout" || a == "--dns-timeout" {
+			if i+1 < len(fields) && !v2IsDurationToken(fields[i+1]) {
+				return true
+			}
+		} else if strings.HasPrefix(a, "--max-time=") || strings.HasPrefix(a, "--connect-timeout=") ||
+			strings.HasPrefix(a, "--timeout=") || strings.HasPrefix(a, "--read-timeout=") || strings.HasPrefix(a, "--dns-timeout=") {
+			_, val, _ := strings.Cut(a, "=")
+			if !v2IsDurationToken(val) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func v2IsDurationToken(v string) bool {
+	if v == "" {
+		return false
+	}
+	last := v[len(v)-1]
+	if last == 's' || last == 'm' || last == 'h' || last == 'd' || last == 'S' || last == 'M' || last == 'H' || last == 'D' {
+		v = v[:len(v)-1]
+	}
+	dots, digits := 0, 0
+	for i := 0; i < len(v); i++ {
+		if v[i] >= '0' && v[i] <= '9' {
+			digits++
+		} else if v[i] == '.' && dots == 0 {
+			dots++
+		} else {
+			return false
+		}
+	}
+	return digits > 0
 }

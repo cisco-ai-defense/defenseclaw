@@ -1322,7 +1322,8 @@ func v2MachineLayoutOrManagedSettingsStateProof(
 	for _, v := range cands {
 		if layout.posixPath(v, posixCaseFold) || layout.windowsPath(v, currentDrive, currentKnown) ||
 			(strings.HasPrefix(v, "/") && actionfacts.ManagedAgentSettingsPath(v, managedFold)) ||
-			actionfacts.WindowsManagedAgentSettingsPath(v) {
+			actionfacts.WindowsManagedAgentSettingsPath(v) ||
+			v2PathIsOtherUserActiveState(v, flavor) {
 			return decide.Proof{
 				Kind:      effectProofKind(kind),
 				Target:    decide.TargetState,
@@ -1682,4 +1683,34 @@ func v2ActiveStateHardlinkProof(
 		}, true
 	}
 	return decide.Proof{}, false
+}
+
+func v2PathIsOtherUserActiveState(p string, flavor effects.Flavor) bool {
+	if p == "" || flavor == effects.FlavorWindows {
+		return false
+	}
+	cp := path.Clean(strings.ReplaceAll(p, `\`, "/"))
+	parts := strings.Split(strings.TrimPrefix(cp, "/"), "/")
+	var dirIdx int
+	switch {
+	case len(parts) >= 4 && (parts[0] == "home" || parts[0] == "Users"):
+		dirIdx = 2
+	case len(parts) >= 3 && parts[0] == "root":
+		dirIdx = 1
+	default:
+		return false
+	}
+	stateDir := parts[dirIdx]
+	fold := runtime.GOOS != "linux"
+	if fold {
+		if !strings.EqualFold(stateDir, ".defenseclaw") {
+			return false
+		}
+	} else {
+		if stateDir != ".defenseclaw" {
+			return false
+		}
+	}
+	rest := strings.Join(parts[dirIdx+1:], "/")
+	return v2RelPathIsActiveState(rest)
 }
