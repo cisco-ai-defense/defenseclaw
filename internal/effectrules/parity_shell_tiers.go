@@ -56,7 +56,7 @@ func evalParityDevTCPRevShell(cmds []parsedCmd, call effects.Call, add func(stri
 		for _, redir := range pc.redirs {
 			target := unescapePOSIXPath(redir)
 			if isExternalDevTCPPath(target) {
-				add("CMD-REVSHELL-BASH", "Interactive shell redirected to /dev/tcp or /dev/udp", "CRITICAL", false)
+				add("CMD-REVSHELL-DEVTCP", "Reverse shell via /dev/tcp", "CRITICAL", false)
 				return
 			}
 		}
@@ -100,7 +100,7 @@ func evalParityDevTCPRevShell(cmds []parsedCmd, call effects.Call, add func(stri
 			}
 			target := unescapePOSIXWord(rd.Word)
 			if isExternalDevTCPPath(target) {
-				add("CMD-REVSHELL-BASH", "Interactive shell redirected to /dev/tcp or /dev/udp", "CRITICAL", false)
+				add("CMD-REVSHELL-DEVTCP", "Reverse shell via /dev/tcp", "CRITICAL", false)
 				return false
 			}
 		}

@@ -295,7 +295,7 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 		!(v2IsNoDereferenceTouchCmd(v2Req.Command) && request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] != hookpaths.ProtectedTargetDecision) &&
 		!v2ClientTargetsAllOrdinary(request.ResolvedWriteTargets, request.Input.ActiveHome) &&
 		(effectSetContains(res.Shadow.Sets, effectrules.SetSSHAuthorizedKeys) ||
-			strings.Contains(v2Req.Command, "authorized_keys") || strings.Contains(string(v2Req.Args), "authorized_keys"))
+			strings.Contains(v2Req.Command, "authorized_keys"))
 	if (managedUnknownAK || (request.ProtectedHomeHook && !v2AllEffectsForeignContext(res.ExtractResult) && v2ProtectedHomeHasUnverifiedWrite(request, res.ExtractResult))) && !request.UnknownKeyPossibleOverflow && !v2ParityHasRule(findings, "tamper.detector_state_write") && !v2ParityHasRule(findings, "tamper.agent_hook_config_write") {
 		title := unreadWriteTargetTitle
 		if strings.Contains(v2Req.Command, "authorized_k") || strings.Contains(v2Req.Command, "administrators_authorized") {

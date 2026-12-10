@@ -1038,6 +1038,12 @@ func (w *walker) inlineCode(c *Cmd, args []Word, origin Origin, cond bool) bool 
 		}
 		emitRole(spelling, role)
 	}
+	for lit := range readLiterals {
+		emitRead(lit)
+		if strings.HasPrefix(lit, "~/") {
+			seen[strings.TrimPrefix(lit, "~/")] = true
+		}
+	}
 	for _, lit := range literals {
 		if kind, ok := writeLiterals[lit]; ok {
 			emitWrite(lit, kind)

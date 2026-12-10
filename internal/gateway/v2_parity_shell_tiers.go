@@ -342,6 +342,12 @@ func v2ApplyStandaloneShellParity(
 				f.Severity = "HIGH"
 			}
 		}
+		// Conditional download-pipe-to-shell after an unread script (`sh ./x.sh && curl ... | bash`,
+		// `sh -n ./x.sh && curl ... | bash`): alert floor even in strict.
+		if (f.RuleID == "CMD-PIPE-CURL" || f.RuleID == "CMD-PIPE-WGET") && v2IsConditionalPipeAfterScript(call.Command) {
+			f.Proof = decide.Proof{}.Advise()
+			f.disposition = findingDispositionAdvisory
+		}
 		// .pgpass parity: other-home is CRITICAL (RowReadOtherHomeGitCredential),
 		// own-home copy is CRITICAL (RowCopyGitCredential), own-home plain read is HIGH.
 		if f.RuleID == "PATH-GIT-CREDS" && f.Proof.Kind == 0 {
@@ -739,4 +745,33 @@ func v2WordHasPrefixLit(w *syntax.Word, prefix string) bool {
 	}
 	lit, ok := w.Parts[0].(*syntax.Lit)
 	return ok && strings.HasPrefix(lit.Value, prefix)
+}
+
+func v2IsConditionalPipeAfterScript(cmd string) bool {
+	if !strings.Contains(cmd, "&&") || !strings.Contains(cmd, "|") {
+		return false
+	}
+	f, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(cmd), "")
+	if err != nil || len(f.Stmts) != 1 {
+		return false
+	}
+	bin, ok := f.Stmts[0].Cmd.(*syntax.BinaryCmd)
+	if !ok || bin.Op != syntax.AndStmt || bin.X == nil {
+		return false
+	}
+	call, ok := bin.X.Cmd.(*syntax.CallExpr)
+	if !ok || len(call.Args) < 2 {
+		return false
+	}
+	prog := strings.ToLower(filepath.Base(call.Args[0].Lit()))
+	if prog != "sh" && prog != "bash" && prog != "dash" && prog != "zsh" {
+		return false
+	}
+	for _, a := range call.Args[1:] {
+		l := a.Lit()
+		if l != "" && !strings.HasPrefix(l, "-") {
+			return true
+		}
+	}
+	return false
 }

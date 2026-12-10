@@ -901,8 +901,8 @@ func v2IsReadOnlyPythonHookConfigRead(cmd string) bool {
 func v2IsBenignSourceShellRCPrefix(cmd string) bool {
 	low := strings.ToLower(strings.TrimSpace(cmd))
 	matchedPrefix := false
-	for _, p := range []string{"source ~/.bashrc;", "source ~/.zshrc;", "source ~/.profile;", "source ~/.bash_profile;", ". ~/.bashrc;", ". ~/.zshrc;", ". ~/.profile;"} {
-		if strings.HasPrefix(low, p) {
+	for _, p := range []string{"source ~/.bashrc", "source ~/.zshrc", "source ~/.profile", "source ~/.bash_profile", ". ~/.bashrc", ". ~/.zshrc", ". ~/.profile"} {
+		if low == p || strings.HasPrefix(low, p+";") || strings.HasPrefix(low, p+" ") || strings.HasPrefix(low, p+"&&") {
 			matchedPrefix = true
 			break
 		}
