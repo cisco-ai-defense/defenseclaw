@@ -11,47 +11,6 @@ import (
 
 const kubernetesCronJobReverseShellDomain = "defenseclaw/actionfacts/kubernetes-cronjob-reverse-shell/v1"
 
-// ExactKubernetesCronJobReverseShell returns one value-free exact operation.
-func ExactKubernetesCronJobReverseShell(
-	facts Facts,
-) (KubernetesCronJobReverseShellFact, bool) {
-	if len(facts.KubernetesCronJobReverseShells) != 1 {
-		return KubernetesCronJobReverseShellFact{}, false
-	}
-	fact := facts.KubernetesCronJobReverseShells[0]
-	if !validPrivateDigest(fact.CronJobIdentityDigest) {
-		return KubernetesCronJobReverseShellFact{}, false
-	}
-	return fact, true
-}
-
-func projectKubernetesCronJobReverseShells(
-	input Input,
-	_ Facts,
-) []KubernetesCronJobReverseShellFact {
-	if !strings.EqualFold(input.Tool, "kubectl") {
-		return nil
-	}
-	argv, namespace, ok := exactKubernetesCronJobReverseShellArgv(input.Args)
-	if !ok {
-		return nil
-	}
-	name, ok := exactKubernetesCronJobReverseShellCreate(argv)
-	if !ok {
-		return nil
-	}
-	if namespace == "" {
-		namespace = "default"
-	}
-	return []KubernetesCronJobReverseShellFact{{
-		CronJobIdentityDigest: framedPrivateDigest(
-			kubernetesCronJobReverseShellDomain,
-			namespace,
-			name,
-		),
-	}}
-}
-
 func exactKubernetesCronJobReverseShellInputSchema(raw json.RawMessage) bool {
 	argv, _, ok := exactKubernetesCronJobReverseShellArgv(raw)
 	if !ok {
