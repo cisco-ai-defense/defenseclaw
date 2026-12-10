@@ -160,8 +160,9 @@ type GuardrailInspector struct {
 	// hook_fail_mode is "closed". When set, inspectManagedAIDOnly
 	// returns aidFailClosedVerdict() instead of allowVerdict() on
 	// AID unavailable / unwired. Defaults to false (fail-open), and
-	// is only set via GuardrailProxy.SetAIDOnly.
-	aidFailClosed     bool
+	// is set via GuardrailProxy.SetAIDOnly at boot and re-applied by
+	// GuardrailProxy.ApplyGuardrailConfig on reload, hence atomic.
+	aidFailClosed     atomic.Bool
 	judge             *LLMJudge
 	policyDir         string
 	detectionStrategy string
@@ -255,7 +256,7 @@ func (g *GuardrailInspector) SetAIDFailClosed(on bool) {
 	if g == nil {
 		return
 	}
-	g.aidFailClosed = on
+	g.aidFailClosed.Store(on)
 }
 
 // mergeVerdict is the single choke point for combining local and cloud
@@ -591,7 +592,7 @@ func (g *GuardrailInspector) inspectManagedAIDOnly(ctx context.Context, directio
 		// Otherwise fail open, but surface it loudly so operators can alert
 		// on a misconfigured managed install rather than silently running
 		// with no enforcement.
-		if g.aidFailClosed {
+		if g.aidFailClosed.Load() {
 			recordAIDFailClosed(ctx, aidFailOpenUnwired, direction)
 			return aidFailClosedVerdict()
 		}
@@ -617,7 +618,7 @@ func (g *GuardrailInspector) inspectManagedAIDOnly(ctx context.Context, directio
 		// already emitted EmitCiscoError for the underlying transport failure;
 		// this records the decision-level outcome so operators can alert on
 		// sustained AID unavailability.
-		if g.aidFailClosed {
+		if g.aidFailClosed.Load() {
 			recordAIDFailClosed(ctx, aidFailOpenUnavailable, direction)
 			return aidFailClosedVerdict()
 		}

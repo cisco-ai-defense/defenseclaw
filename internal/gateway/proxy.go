@@ -121,6 +121,10 @@ type GuardrailProxy struct {
 	rtMu         sync.RWMutex
 	mode         string
 	blockMessage string
+	// aidOnlyLane is set by SetAIDOnly: the guardrail.aid_only lane (not
+	// managed_enterprise) is armed, so a reload re-applies the AID fail
+	// mode from hook_fail_mode.
+	aidOnlyLane bool
 
 	// registry + setupOpts enable runtime connector hot-swap when the
 	// active connector changes in config.yaml.
@@ -510,6 +514,9 @@ func (p *GuardrailProxy) SetAIDOnly(failClosed bool) {
 	}
 	g.SetManagedMode(true)
 	g.SetAIDFailClosed(failClosed)
+	p.rtMu.Lock()
+	p.aidOnlyLane = true
+	p.rtMu.Unlock()
 }
 
 // inspectsMessagesOnly reports whether the inspector decides on the request
@@ -552,6 +559,13 @@ func (p *GuardrailProxy) ApplyGuardrailConfig(cfg *config.GuardrailConfig) {
 		p.inspector.SetScannerMode(cfg.ScannerMode)
 	}
 	p.inspector.SetHILTConfig(cfg.HILT.Enabled, cfg.HILT.MinSeverity)
+	if p.aidOnlyLane {
+		// SetAIDOnly only runs at boot; re-apply the fail mode so a
+		// hot-reloaded hook_fail_mode reaches the proxy lane.
+		if g, ok := p.inspector.(*GuardrailInspector); ok {
+			g.SetAIDFailClosed(cfg.AIDFailClosed())
+		}
+	}
 	if strategySetter, ok := p.inspector.(interface {
 		SetDetectionStrategy(global, prompt, completion, toolCall string, sweep bool)
 	}); ok {
