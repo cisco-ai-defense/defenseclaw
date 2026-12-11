@@ -163,6 +163,9 @@ type AIDiscoveryOptions struct {
 	// HomeDir is kept for backward compatibility and continues to
 	// anchor "~" expansion in candidate paths.
 	HomeDirs []string
+	// TrackSkillScanSources retains local folder references for the last skill
+	// discovery. Enable only for a caller authorized to package skills.
+	TrackSkillScanSources bool
 	// ManagedEnterprise mirrors deployment_mode == managed_enterprise at
 	// construction time. It is a static hint, not the live cadence gate:
 	// the sidecar can install/clear the managed endpoint-inventory callback
@@ -642,6 +645,8 @@ type ContinuousDiscoveryService struct {
 	skillFactsSeen map[string]AISkillFacts
 	skillBytesRead int64
 	skillManifests map[string]string // SKILL.md hash -> exact root manifest leaf path
+	// skillScanSources keeps opt-in local references for the last discovery.
+	skillScanSources map[skillScanSourceKey]string
 	// skillHashCache keeps each skill folder's hash across scans while the
 	// folder is unchanged (GAP-1816).
 	skillHashCache map[string]skillHashCacheEntry
@@ -2874,8 +2879,12 @@ func (s *ContinuousDiscoveryService) signalFromDirectoryChildrenIdentity(sig AIS
 					}
 					continue
 				}
-				ev := s.directoryChildEvidence(detector, path, entry.Name(), name)
-				ev.PathHash = hashPath(filepath.Join(identityPath, entry.Name()))
+				ev := s.childEvidenceRow(detector, path, entry.Name(), name)
+				identity := filepath.Join(identityPath, entry.Name())
+				ev.PathHash = hashPath(identity)
+				if detector == "skill" {
+					ev.Skill = s.skillFactsAt(filepath.Join(path, entry.Name()), identity, false)
+				}
 				evidence = append(evidence, ev)
 			}
 		}
@@ -2902,19 +2911,8 @@ func (s *ContinuousDiscoveryService) signalFromDirectoryChildrenIdentity(sig AIS
 	return out
 }
 
-// directoryChildEvidence is the evidence row of the child entry (named name
-// once sanitized) of the skills / rules / plugins folder at parent.
-func (s *ContinuousDiscoveryService) directoryChildEvidence(detector, parent, entry, name string) AIEvidence {
-	ev := s.childEvidenceRow(detector, parent, entry, name)
-	if detector == "skill" {
-		ev.Skill = s.skillFacts(filepath.Join(parent, entry), false)
-	}
-	return ev
-}
-
-// childEvidenceRow is directoryChildEvidence without the skill folder facts.
-// A brokered home's row uses it: the gateway never opens a file in a home
-// the sensor helper reads for it (brokered_homes.go).
+// childEvidenceRow builds a child entry without opening its files. The gateway
+// uses it for brokered homes, where only the broker may read skill files.
 func (s *ContinuousDiscoveryService) childEvidenceRow(detector, parent, entry, name string) AIEvidence {
 	child := filepath.Join(parent, entry)
 	ev := AIEvidence{

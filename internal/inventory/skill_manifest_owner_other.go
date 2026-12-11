@@ -58,3 +58,10 @@ func skillHardLinked(file *os.File) bool {
 	st, ok := info.Sys().(*syscall.Stat_t)
 	return !ok || st.Nlink > 1
 }
+
+// skillArchiveFileOwned applies the same single-link and owner checks to
+// every file whose bytes could be included in an outgoing skill package.
+func skillArchiveFileOwned(file, root *os.File) bool {
+	rootInfo, err := root.Stat()
+	return err == nil && skillManifestOwned(file, rootInfo)
+}
