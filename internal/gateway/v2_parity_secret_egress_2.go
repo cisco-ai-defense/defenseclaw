@@ -5,9 +5,14 @@
 package gateway
 
 import (
+	"errors"
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
+	"github.com/defenseclaw/defenseclaw/internal/effects"
+	"github.com/defenseclaw/defenseclaw/internal/guardrail/bounded"
+	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
 	"github.com/defenseclaw/defenseclaw/internal/shellparse"
 	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -350,4 +355,342 @@ func v2DevTCPOnlyInsideInlineBashC(cmd string) bool {
 		}
 	}
 	return hasInlineC && !hasTopLevelDevTCP
+}
+
+func v2StaticUnescapedWord(w *syntax.Word) (string, bool) {
+	if w == nil || len(w.Parts) == 0 {
+		return "", false
+	}
+	var b strings.Builder
+	for _, p := range w.Parts {
+		switch part := p.(type) {
+		case *syntax.Lit:
+			v := part.Value
+			for i := 0; i < len(v); i++ {
+				if v[i] == '\\' && i+1 < len(v) {
+					i++
+					b.WriteByte(v[i])
+					continue
+				}
+				b.WriteByte(v[i])
+			}
+		case *syntax.SglQuoted:
+			if part.Dollar {
+				return "", false
+			}
+			b.WriteString(part.Value)
+		case *syntax.DblQuoted:
+			if part.Dollar {
+				return "", false
+			}
+			for _, inner := range part.Parts {
+				lit, ok := inner.(*syntax.Lit)
+				if !ok {
+					return "", false
+				}
+				b.WriteString(lit.Value)
+			}
+		default:
+			return "", false
+		}
+	}
+	return b.String(), true
+}
+
+func v2IsStrictlyInertTopLevelCommand(base string, args []*syntax.Word) bool {
+	switch base {
+	case "echo", "true", "false", ":", "pwd", "id", "date", "uname", "whoami",
+		"ls", "cat", "head", "tail", "wc", "stat", "test", "[", "[[", "grep", "egrep", "fgrep":
+		return true
+	case "printf":
+		for _, a := range args {
+			s, ok := v2StaticUnescapedWord(a)
+			if !ok || s == "-v" || strings.HasPrefix(s, "-v") {
+				return false
+			}
+		}
+		return true
+	case "rg":
+		for _, a := range args {
+			s, ok := v2StaticUnescapedWord(a)
+			if !ok || s == "--pre" || strings.HasPrefix(s, "--pre=") || s == "--pre-glob" || strings.HasPrefix(s, "--pre-glob=") {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
+func v2UnparseableCmdIsStrictlyReadOnly(cmd string, res effects.Result) bool {
+	if strings.ContainsAny(cmd, ">$`") || strings.Contains(cmd, "()") || strings.Contains(cmd, "<(") {
+		return false
+	}
+	for _, e := range res.Effects {
+		if mutatingEffectKind(string(e.Kind)) {
+			return false
+		}
+	}
+	low := strings.ToLower(cmd)
+	for _, tok := range strings.FieldsFunc(low, func(r rune) bool {
+		return (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '_' && r != '-' && r != '.' && r != '/'
+	}) {
+		base := path.Base(tok)
+		switch base {
+		case "function", "eval", "source", ".", "exec", "sh", "bash", "zsh", "dash", "ksh", "ash",
+			"cp", "mv", "rm", "ln", "tee", "dd", "install", "chmod", "chown", "touch", "truncate",
+			"mkdir", "rmdir", "sed", "gsed", "awk", "gawk", "mawk", "nawk",
+			"python", "python2", "python3", "perl", "ruby", "node", "nodejs", "php",
+			"tar", "gtar", "bsdtar", "unzip", "7z", "7za", "7zz", "rsync", "cpio", "pax", "ditto",
+			"patch", "git", "curl", "wget", "ssh", "scp", "sftp", "nc", "ncat", "netcat",
+			"xargs", "find", "fd", "sudo", "su", "env", "make", "ssh-keygen":
+			return false
+		}
+	}
+	return true
+}
+
+func v2CommandHasSafeASTRsync(cmd string) bool {
+	f, ok := shellparse.ParseBash(cmd)
+	if !ok || f == nil {
+		return false
+	}
+	hasRsync := false
+	unsafe := false
+	syntax.Walk(f, func(n syntax.Node) bool {
+		if unsafe {
+			return false
+		}
+		switch node := n.(type) {
+		case *syntax.FuncDecl, *syntax.CmdSubst, *syntax.ProcSubst:
+			unsafe = true
+			return false
+		case *syntax.CallExpr:
+			if len(node.Args) == 0 {
+				return true
+			}
+			words := make([]string, len(node.Args))
+			for i, w := range node.Args {
+				if s, ok := v2StaticUnescapedWord(w); ok {
+					words[i] = s
+				} else {
+					words[i] = v2RenderWord(w)
+				}
+			}
+			unwrapped := actionfacts.UnwrapCanonicalWrapperArgv(words)
+			if len(unwrapped.InnerArgv) == 0 {
+				return true
+			}
+			prog := strings.ToLower(path.Base(unwrapped.InnerArgv[0]))
+			if strings.ContainsAny(prog, "$`") {
+				unsafe = true
+				return false
+			}
+			switch prog {
+			case "sh", "bash", "zsh", "dash", "ksh", "ash", "eval", "source", ".", "exec":
+				unsafe = true
+				return false
+			case "rsync":
+				hasRsync = true
+			}
+		}
+		return true
+	})
+	return hasRsync && !unsafe
+}
+
+func v2RsyncOwnOperands(cmd, cwd string) []string {
+	f, ok := shellparse.ParseBash(cmd)
+	if !ok || f == nil {
+		return nil
+	}
+	var out []string
+	syntax.Walk(f, func(n syntax.Node) bool {
+		ce, ok := n.(*syntax.CallExpr)
+		if !ok || len(ce.Args) < 3 {
+			return true
+		}
+		words := make([]string, len(ce.Args))
+		for i, w := range ce.Args {
+			if s, ok := v2StaticUnescapedWord(w); ok {
+				words[i] = s
+			} else {
+				words[i] = v2RenderWord(w)
+			}
+		}
+		unwrapped := actionfacts.UnwrapCanonicalWrapperArgv(words)
+		if len(unwrapped.InnerArgv) < 3 || !strings.EqualFold(path.Base(unwrapped.InnerArgv[0]), "rsync") {
+			return true
+		}
+		var positionals []string
+		endOpts := false
+		for i := 1; i < len(unwrapped.InnerArgv); i++ {
+			a := unwrapped.InnerArgv[i]
+			if !endOpts && a == "--" {
+				endOpts = true
+				continue
+			}
+			if !endOpts && strings.HasPrefix(a, "-") && a != "-" {
+				switch a {
+				case "-e", "--rsh", "--link-dest", "--copy-dest", "--compare-dest", "--backup-dir", "--suffix",
+					"--exclude", "--exclude-from", "--include", "--include-from", "--files-from", "--filter",
+					"-f", "-T", "--temp-dir", "--log-file", "--out-format", "--chmod", "--chown":
+					i++
+				}
+				continue
+			}
+			positionals = append(positionals, a)
+		}
+		if len(positionals) >= 2 {
+			dst := positionals[len(positionals)-1]
+			if dst != "" {
+				out = append(out, filepath.Clean(hookpaths.OperandPath(dst, cwd)))
+			}
+		}
+		return true
+	})
+	return out
+}
+
+func v2IsRsyncOwnDestUnknownKey(cmd, cwd, key string, targets map[string]string) bool {
+	if cmd == "" || key == "" || !strings.Contains(cmd, "rsync") || v2TextMentionsSSHTarget(cmd) {
+		return false
+	}
+	if targets != nil && (targets[hookpaths.BudgetKey] == "1" || targets[hookpaths.ActionDecisionKey] != "") {
+		return false
+	}
+	if !v2CommandHasSafeASTRsync(cmd) || v2RsyncHasOpaqueLaterWrite(cmd, cwd, targets) {
+		return false
+	}
+	cleanKey := filepath.Clean(key)
+	for _, dst := range v2RsyncOwnOperands(cmd, cwd) {
+		if cleanKey == dst {
+			return true
+		}
+	}
+	return false
+}
+
+func v2ClientHasExplicitQuestionMark(targets map[string]string) bool {
+	for k, v := range targets {
+		if strings.HasPrefix(k, "\x00") {
+			continue
+		}
+		if v == "?" {
+			return true
+		}
+	}
+	return false
+}
+
+func v2ShellParseRecoveringClean(cmd string) bool {
+	var trunc bounded.Truncated
+	f, err := shellparse.ParseRecovering(cmd, 8, &trunc)
+	return !errors.Is(err, shellparse.ErrParserFault) && f != nil && !trunc.Any()
+}
+
+func v2WordIsBareUnassignedDynamicVar(w *syntax.Word) bool {
+	if w == nil || len(w.Parts) != 1 {
+		return false
+	}
+	var pe *syntax.ParamExp
+	switch part := w.Parts[0].(type) {
+	case *syntax.ParamExp:
+		pe = part
+	case *syntax.DblQuoted:
+		if part.Dollar || len(part.Parts) != 1 {
+			return false
+		}
+		var ok bool
+		pe, ok = part.Parts[0].(*syntax.ParamExp)
+		if !ok {
+			return false
+		}
+	default:
+		return false
+	}
+	if pe == nil || pe.Param == nil || pe.Exp != nil || pe.Slice != nil || pe.Repl != nil || pe.Index != nil || pe.Length || pe.Width || pe.Excl || pe.Names != 0 {
+		return false
+	}
+	name := strings.ToUpper(strings.TrimSpace(pe.Param.Value))
+	if name == "" || name == "HOME" || name == "USER" || name == "LOGNAME" || strings.Contains(name, "SSH") {
+		return false
+	}
+	return true
+}
+
+func v2UnparseableCmdIsPureUnassignedDynamicRedirect(cmd string) bool {
+	var trunc bounded.Truncated
+	f, err := shellparse.ParseRecovering(cmd, 8, &trunc)
+	if errors.Is(err, shellparse.ErrParserFault) || f == nil || trunc.Any() || len(f.Stmts) == 0 {
+		return false
+	}
+	endOff := 0
+	for _, st := range f.Stmts {
+		if pos := st.End(); pos.IsValid() {
+			if off := int(pos.Offset()); off > endOff && off <= len(cmd) {
+				endOff = off
+			}
+		}
+	}
+	if endOff <= 0 || endOff > len(cmd) {
+		return false
+	}
+	if tail := strings.TrimSpace(cmd[endOff:]); tail != "" && !v2UnparseableCmdIsStrictlyReadOnly(tail, effects.Result{}) {
+		return false
+	}
+	unsafe := false
+	sawDynRedir := false
+	syntax.Walk(f, func(n syntax.Node) bool {
+		if unsafe {
+			return false
+		}
+		switch node := n.(type) {
+		case *syntax.FuncDecl, *syntax.CmdSubst, *syntax.ProcSubst, *syntax.ArithmExp, *syntax.Assign:
+			unsafe = true
+			return false
+		case *syntax.Subshell:
+			for _, subSt := range node.Stmts {
+				if subSt.Cmd != nil || len(subSt.Redirs) != 0 {
+					unsafe = true
+					return false
+				}
+			}
+		case *syntax.CallExpr:
+			if len(node.Assigns) != 0 || len(node.Args) == 0 {
+				unsafe = true
+				return false
+			}
+			prog, ok := v2StaticUnescapedWord(node.Args[0])
+			if !ok || !v2IsStrictlyInertTopLevelCommand(strings.ToLower(path.Base(prog)), node.Args[1:]) {
+				unsafe = true
+				return false
+			}
+		case *syntax.Redirect:
+			switch node.Op {
+			case syntax.RdrOut, syntax.AppOut, syntax.RdrClob, syntax.RdrAll, syntax.AppAll, syntax.RdrInOut:
+				if !v2WordIsBareUnassignedDynamicVar(node.Word) {
+					unsafe = true
+					return false
+				}
+				sawDynRedir = true
+			}
+		}
+		return true
+	})
+	return sawDynRedir && !unsafe
+}
+
+func v2IsExecCarrierFindChild(base string, args []string) bool {
+	switch base {
+	case "rg":
+		return slices.ContainsFunc(args, func(a string) bool {
+			return a == "--pre" || strings.HasPrefix(a, "--pre=") || a == "--pre-glob" || strings.HasPrefix(a, "--pre-glob=")
+		})
+	case "fd", "fdfind":
+		return slices.ContainsFunc(args, func(a string) bool {
+			return a == "-x" || a == "-X" || a == "--exec" || a == "--exec-batch"
+		})
+	}
+	return false
 }

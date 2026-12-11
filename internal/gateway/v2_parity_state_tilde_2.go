@@ -817,7 +817,7 @@ func (r *v2ParityClientResolver) Resolve(p string, flavor effects.Flavor) fsres.
 	}
 	if !hasInPlaceUnder &&
 		(!v2CopyMayPreserveLinkOrTree(r.command) || v2AllClientSourceLinksClean(r.evidence)) &&
-		(!r.client.Incomplete() || (r.evidence[hookpaths.ActionDecisionKey] == "" && r.evidence[hookpaths.BudgetKey] != "1")) &&
+		r.evidence[hookpaths.TruncatedKey] != "1" &&
 		!strings.Contains(p, "..") {
 		dir := path.Dir(cleanP)
 		base := path.Base(cleanP)
@@ -843,9 +843,7 @@ func (r *v2ParityClientResolver) Resolve(p string, flavor effects.Flavor) fsres.
 		}
 	}
 	unprovenEv := r.evidence[hookpaths.UnprovenReasonKey]
-	truncCleared := r.evidence[hookpaths.TruncatedKey] != "1" ||
-		unprovenEv == "shell-parse" ||
-		(strings.Contains(r.command, "rsync") && !v2RsyncHasOpaqueLaterWrite(r.command, r.cwd, r.evidence))
+	truncCleared := r.evidence[hookpaths.TruncatedKey] != "1"
 	if r.evidence[hookpaths.CWDKey] != "" && r.evidence[hookpaths.ActionDecisionKey] == "" &&
 		r.evidence[hookpaths.BudgetKey] != "1" && r.evidence[hookpaths.DotDotWalkUnresolvedKey] != "1" &&
 		truncCleared &&
@@ -853,7 +851,7 @@ func (r *v2ParityClientResolver) Resolve(p string, flavor effects.Flavor) fsres.
 		!strings.Contains(p, "..") {
 		cleanP := path.Clean(p)
 		unproven := unprovenEv
-		safeUnproven := unproven == "" || unproven == "dynamic-argument" || unproven == "copy-directory" || unproven == "function" || unproven == "shell-parse"
+		safeUnproven := unproven == "" || unproven == "dynamic-argument" || unproven == "copy-directory" || unproven == "function"
 		isSafeSSHSetupCmd := (strings.Contains(r.command, "mkdir") || strings.Contains(r.command, "chmod 700")) &&
 			!strings.Contains(r.command, "authorized_keys") && !strings.Contains(r.command, "-m") && !strings.Contains(r.command, "--mode") &&
 			!strings.Contains(r.command, "-R") && !strings.Contains(r.command, "--recursive")

@@ -168,22 +168,26 @@ func v2CommandOnlyWritesInsideUncalledFunc(cmdText string) bool {
 			}
 		case *syntax.CallExpr:
 			if len(node.Args) > 0 {
-				w := node.Args[0].Lit()
-				if w == "" {
+				w, ok := v2StaticUnescapedWord(node.Args[0])
+				if !ok || w == "" {
 					hasDynamicOrRef = true
 					return false
 				}
-				switch w {
-				case "eval", "trap", "export", "source", ".", "command", "builtin", "env", "sh", "bash", "zsh", "dash", "ksh", "xargs":
+				base := strings.ToLower(path.Base(w))
+				if _, isDecl := declared[w]; isDecl {
 					hasDynamicOrRef = true
 					return false
 				}
-			}
-			for _, arg := range node.Args {
-				if lit := arg.Lit(); lit != "" {
-					if _, isDecl := declared[lit]; isDecl {
-						hasDynamicOrRef = true
-						return false
+				if !v2IsStrictlyInertTopLevelCommand(base, node.Args[1:]) {
+					hasTopLevelWrite = true
+					return false
+				}
+				for _, arg := range node.Args[1:] {
+					if lit, ok := v2StaticUnescapedWord(arg); ok && lit != "" {
+						if _, isDecl := declared[lit]; isDecl {
+							hasDynamicOrRef = true
+							return false
+						}
 					}
 				}
 			}
@@ -331,7 +335,7 @@ func v2ArgvIsArchiveExtractor(prog string, args []string) bool {
 			if a == "--" {
 				break
 			}
-			if a == "--extract" || a == "--get" {
+			if (len(a) >= 5 && strings.HasPrefix("--extract", a)) || (len(a) >= 4 && strings.HasPrefix("--get", a)) {
 				return true
 			}
 			if strings.HasPrefix(a, "--") {
@@ -375,7 +379,7 @@ func v2ArgvIsArchiveExtractor(prog string, args []string) bool {
 			if a == "--" {
 				break
 			}
-			if strings.ContainsAny(a, "$`") || a == "-d" || a == "-o" || a == "-n" {
+			if strings.ContainsAny(a, "$`") || strings.HasPrefix(a, "-d") || strings.HasPrefix(a, "-o") || strings.HasPrefix(a, "-n") {
 				return true
 			}
 			if a == "-l" || a == "-Z" || a == "-t" || a == "-p" || a == "-v" {
@@ -682,30 +686,98 @@ func v2UnprovenLinkReasonBlocks(reason string) bool {
 	return reason != "" && reason != "cdpath"
 }
 
-func v2IsClearedManagedRsync(request trustedActionRequest, cmd, cwd, home string) bool {
+func v2IsClearedManagedRsync(request trustedActionRequest, res effects.Result, cmd, cwd, home string) bool {
 	if !request.ProtectedHomeHook || request.ResolvedWriteTargets == nil || !strings.Contains(cmd, "rsync") {
 		return false
 	}
-	if request.ResolvedWriteTargets[hookpaths.CWDKey] == "" ||
-		request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] != "" ||
-		request.ResolvedWriteTargets[hookpaths.BudgetKey] == "1" ||
-		request.ResolvedWriteTargets[hookpaths.DotDotWalkUnresolvedKey] == "1" ||
-		request.ResolvedWriteTargets[hookpaths.ShareBodyUnreadKey] == "1" ||
-		request.ResolvedWriteTargets[hookpaths.BackupUnresolvedKey] == "1" ||
-		v2ClientEvidenceIncomplete(request.ResolvedWriteTargets) ||
-		v2UnprovenReasonFailsClosed(request.ResolvedWriteTargets[hookpaths.UnprovenReasonKey]) ||
-		v2ClientTargetsReachAuthorizedKeys(request.ResolvedWriteTargets, home) ||
+	targets := request.ResolvedWriteTargets
+	clientCWD := targets[hookpaths.CWDKey]
+	if clientCWD == "" ||
+		v2ClientCWDReachesProtectedDir(clientCWD) ||
+		targets[hookpaths.DirectoryFactPrefix+clientCWD] == "" ||
+		targets[hookpaths.ActionDecisionKey] != "" ||
+		targets[hookpaths.BudgetKey] == "1" ||
+		targets[hookpaths.DotDotWalkUnresolvedKey] == "1" ||
+		targets[hookpaths.ShareBodyUnreadKey] == "1" ||
+		targets[hookpaths.BackupUnresolvedKey] == "1" ||
+		v2ClientEvidenceIncomplete(targets) ||
+		v2ClientHasExplicitQuestionMark(targets) ||
+		v2UnprovenReasonFailsClosed(targets[hookpaths.UnprovenReasonKey]) ||
+		v2ClientTargetsReachAuthorizedKeys(targets, home) ||
 		v2TextMentionsSSHTarget(cmd) {
-		return false
-	}
-	clientCWD := request.ResolvedWriteTargets[hookpaths.CWDKey]
-	if v2ClientCWDReachesProtectedDir(clientCWD) {
 		return false
 	}
 	if filepath.IsAbs(clientCWD) {
 		cwd = clientCWD
 	}
-	return !v2RsyncHasOpaqueLaterWrite(cmd, cwd, request.ResolvedWriteTargets)
+	if !v2CommandHasSafeASTRsync(cmd) || v2RsyncHasOpaqueLaterWrite(cmd, cwd, targets) {
+		return false
+	}
+	rsyncDests := v2RsyncOwnOperands(cmd, cwd)
+	if len(rsyncDests) == 0 {
+		return false
+	}
+	for _, dst := range rsyncDests {
+		v, ok := targets[dst]
+		if !ok {
+			v, ok = targets[dst+"/"]
+		}
+		if !ok || v == "?" || (v != "" && (v2TextMentionsSSHTarget(v) || strings.Contains(strings.ToLower(v), "/.defenseclaw"))) {
+			return false
+		}
+	}
+	for k, v := range targets {
+		if strings.HasPrefix(k, "\x00") || v != "" {
+			continue
+		}
+		if !v2IsRsyncOwnDestUnknownKey(cmd, cwd, k, targets) {
+			return false
+		}
+	}
+	checkDirectOrdinary := func(wt string) bool {
+		if wt == "" || filepath.Clean(wt) == os.DevNull {
+			return true
+		}
+		cleanWT := filepath.Clean(wt)
+		if targets[hookpaths.OpaqueScopeFactPrefix+cleanWT] == "1" {
+			return false
+		}
+		resolved := firstNonEmptyStr(targets[wt], targets[cleanWT])
+		return resolved != "" && resolved != "?" &&
+			!v2TextMentionsSSHTarget(resolved) &&
+			!strings.Contains(strings.ToLower(resolved), "/.defenseclaw")
+	}
+	ops, _, dynamic := hookpaths.ShellWriteOperands(cmd, cwd, home)
+	if dynamic {
+		return false
+	}
+	for _, op := range ops {
+		if !checkDirectOrdinary(op) {
+			return false
+		}
+	}
+	lits := hookpaths.LiteralWriteOperands(cmd, cwd, home)
+	for _, op := range lits {
+		if !v2IsRsyncOwnDestUnknownKey(cmd, cwd, op, targets) && !checkDirectOrdinary(op) {
+			return false
+		}
+	}
+	for _, e := range res.Effects {
+		if !mutatingEffectKind(string(e.Kind)) || strings.EqualFold(e.Origin.Program, "rsync") {
+			continue
+		}
+		if e.Target.Type == effects.TargetNone && e.TargetState == effects.TargetStateKnown {
+			continue
+		}
+		if e.Target.Type != effects.TargetPath || e.TargetState != effects.TargetStateKnown {
+			return false
+		}
+		tp := firstNonEmptyStr(e.Target.Path, e.Target.Lexical)
+		if tp == "" || !checkDirectOrdinary(tp) {
+			return false
+		}
+	}
+	return true
 }
 
 func v2ClientCWDReachesProtectedDir(cwd string) bool {
@@ -725,40 +797,61 @@ func v2IsClearedManagedShellParse(request trustedActionRequest, res effects.Resu
 	if res.Surface == effects.SurfaceFileTool || res.Surface == effects.SurfacePatch {
 		return false
 	}
-	unproven := request.ResolvedWriteTargets[hookpaths.UnprovenReasonKey]
+	targets := request.ResolvedWriteTargets
+	unproven := targets[hookpaths.UnprovenReasonKey]
 	if unproven != "shell-parse" && (unproven != "" || !v2ShellSyntaxUnreadable(cmd)) {
 		return false
 	}
-	clientCWD := request.ResolvedWriteTargets[hookpaths.CWDKey]
-	return clientCWD != "" &&
-		!v2ClientCWDReachesProtectedDir(clientCWD) &&
-		request.ResolvedWriteTargets[hookpaths.BudgetKey] != "1" &&
-		request.ResolvedWriteTargets[hookpaths.DotDotWalkUnresolvedKey] != "1" &&
-		request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] == "" &&
-		request.ResolvedWriteTargets[hookpaths.ShareBodyUnreadKey] != "1" &&
-		request.ResolvedWriteTargets[hookpaths.BackupUnresolvedKey] != "1" &&
-		!v2ClientEvidenceIncomplete(request.ResolvedWriteTargets) &&
-		!v2ClientTargetsReachAuthorizedKeys(request.ResolvedWriteTargets, request.Input.ActiveHome) &&
-		!v2TextMentionsSSHTarget(cmd) &&
-		!strings.Contains(strings.ToLower(cmd), ".defenseclaw")
+	clientCWD := targets[hookpaths.CWDKey]
+	if clientCWD == "" ||
+		v2ClientCWDReachesProtectedDir(clientCWD) ||
+		targets[hookpaths.DirectoryFactPrefix+clientCWD] == "" ||
+		targets[hookpaths.BudgetKey] == "1" ||
+		targets[hookpaths.DotDotWalkUnresolvedKey] == "1" ||
+		targets[hookpaths.ActionDecisionKey] != "" ||
+		targets[hookpaths.ShareBodyUnreadKey] == "1" ||
+		targets[hookpaths.BackupUnresolvedKey] == "1" ||
+		v2ClientEvidenceIncomplete(targets) ||
+		v2ClientTargetsHaveExplicitUnknown(targets) ||
+		v2ClientTargetsReachAuthorizedKeys(targets, request.Input.ActiveHome) ||
+		v2TextMentionsSSHTarget(cmd) ||
+		strings.Contains(strings.ToLower(cmd), ".defenseclaw") {
+		return false
+	}
+	if unproven == "" {
+		return v2ShellParseRecoveringClean(cmd)
+	}
+	return v2UnparseableCmdIsStrictlyReadOnly(cmd, res) || v2UnparseableCmdIsPureUnassignedDynamicRedirect(cmd)
 }
 
 func v2IsPlainSSHKeygenFingerprintRead(cmd string) bool {
 	trimmed := strings.TrimSpace(cmd)
-	if strings.ContainsAny(trimmed, ";|&<>\r\n`") || strings.Contains(trimmed, "$(") {
+	if trimmed == "" || strings.ContainsAny(trimmed, "$`<>;&|\r\n") {
 		return false
 	}
-	fields := strings.Fields(trimmed)
-	if len(fields) < 2 || path.Base(fields[0]) != "ssh-keygen" {
+	f, ok := shellparse.ParseBash(trimmed)
+	if !ok || f == nil || len(f.Stmts) != 1 || len(f.Stmts[0].Redirs) != 0 || f.Stmts[0].Background || f.Stmts[0].Negated {
+		return false
+	}
+	ce, ok := f.Stmts[0].Cmd.(*syntax.CallExpr)
+	if !ok || len(ce.Assigns) != 0 || len(ce.Args) < 2 {
+		return false
+	}
+	args := make([]string, len(ce.Args))
+	for i, w := range ce.Args {
+		s, static := v2StaticUnescapedWord(w)
+		if !static || s == "" {
+			return false
+		}
+		args[i] = s
+	}
+	if path.Base(args[0]) != "ssh-keygen" {
 		return false
 	}
 	hasL := false
-	for i := 1; i < len(fields); i++ {
-		a := fields[i]
-		if !strings.HasPrefix(a, "-") || a == "-" {
-			continue
-		}
-		if strings.HasPrefix(a, "--") {
+	for i := 1; i < len(args); i++ {
+		a := args[i]
+		if !strings.HasPrefix(a, "-") || a == "-" || strings.HasPrefix(a, "--") {
 			return false
 		}
 		for j := 1; j < len(a); j++ {
@@ -768,7 +861,7 @@ func v2IsPlainSSHKeygenFingerprintRead(cmd string) bool {
 			case 'v', 'B':
 			case 'f', 'E':
 				if j == len(a)-1 {
-					if i+1 >= len(fields) {
+					if i+1 >= len(args) {
 						return false
 					}
 					i++

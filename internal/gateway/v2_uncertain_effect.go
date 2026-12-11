@@ -463,7 +463,8 @@ func v2CheckFindUncertain(
 			continue
 		}
 		if strings.HasPrefix(prog, "./") || strings.HasPrefix(prog, "../") ||
-			strings.ContainsAny(prog, "$`") || v2IsShellOrInterpreterProg(base) {
+			strings.ContainsAny(prog, "$`") || v2IsShellOrInterpreterProg(base) ||
+			v2IsExecCarrierFindChild(base, unwrapped.InnerArgv[1:]) {
 			scope, _ := actionfacts.ProtectedSurfaceReach(rawCmd, cwd, home)
 			add(actionfacts.UncertainComplexFind, scope)
 			return
@@ -492,11 +493,13 @@ func v2CheckFindUncertain(
 func v2IsSafeReadOnlyFindChild(base string, args []string) bool {
 	switch base {
 	case "echo", "cat", "wc", "stat", "ls", "head", "tail", "file",
-		"grep", "egrep", "fgrep", "rg", "sha256sum", "sha1sum", "md5sum",
+		"grep", "egrep", "fgrep", "sha256sum", "sha1sum", "md5sum",
 		"shasum", "cksum", "basename", "dirname", "realpath", "readlink",
 		"du", "df", "tr", "cut", "uniq", "diff", "cmp", "strings",
 		"true", "false", "id", "pwd", "date", "uname", "test", "[":
 		return true
+	case "rg":
+		return !v2IsExecCarrierFindChild("rg", args)
 	case "printf":
 		return !slices.Contains(args, "-v")
 	case "sort":

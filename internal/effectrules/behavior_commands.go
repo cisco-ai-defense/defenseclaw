@@ -914,6 +914,8 @@ func evalDestructiveRemoveCmd(pc parsedCmd, activeHome string, add func(string, 
 			endOfOpts = true
 			continue
 		}
+		// Preserve d448b60588:2324 parity: a leading dynamic word before any -r/-f
+		// option (e.g. `rm "$OPTS" -rf /`) may expand to `--`, so do not elide it.
 		if pc.program == "rm" && !endOfOpts && !recursive && !force && strings.HasPrefix(a, "$") {
 			return
 		}
@@ -993,6 +995,31 @@ func evalDestructiveRemoveCmd(pc parsedCmd, activeHome string, add func(string, 
 	}
 	if (pc.program == "rmdir" || pc.program == "rd") && pc.dialect == effects.DialectCMD && !hasQuiet {
 		return
+	}
+	if pc.program == "rm" && pc.fromDblQuotedShellC {
+		hasDynamicArg := false
+		for _, arg := range pc.args {
+			la := strings.ToLower(strings.TrimSpace(arg))
+			if strings.Contains(la, "$") && !strings.HasPrefix(la, "$home") && !strings.HasPrefix(la, "${home}") {
+				hasDynamicArg = true
+				break
+			}
+		}
+		if hasDynamicArg {
+			hasLiteralCritical := false
+			for _, t := range targets {
+				lt := strings.ToLower(strings.TrimSpace(strings.ReplaceAll(t, `\`, "/")))
+				if !strings.ContainsAny(lt, "*?[") {
+					switch lt {
+					case "/", "~", "~/", "$home", "${home}", "/etc", "/usr", "/var", "/boot", "/home", "/bin", "/sbin", "/lib", "/root":
+						hasLiteralCritical = true
+					}
+				}
+			}
+			if !hasLiteralCritical {
+				return
+			}
+		}
 	}
 	for _, t := range targets {
 		lt := strings.TrimSpace(strings.ReplaceAll(t, `\`, "/"))

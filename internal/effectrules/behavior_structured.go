@@ -1216,16 +1216,42 @@ func pythonInlineInertTripleOrReassigned(rawCmd string) bool {
 	if end < 0 {
 		return false
 	}
+	if strings.TrimSpace(rest[2+end:]) != "" {
+		return false
+	}
 	code := strings.TrimSpace(rest[1 : 1+end])
 	parts := strings.Split(code, ";")
 	if len(parts) >= 3 && !strings.Contains(code, "\n") {
 		last := strings.TrimSpace(parts[len(parts)-1])
 		prev := strings.TrimSpace(parts[len(parts)-2])
-		if strings.HasPrefix(last, "p.write_text(") &&
-			(strings.HasPrefix(prev, "p = Path(") || strings.HasPrefix(prev, "p = pathlib.Path(")) &&
-			!strings.Contains(prev, "authorized_keys") && !strings.Contains(prev, ".ssh") {
-			return true
+		if !strings.HasPrefix(last, "p.write_text(") ||
+			(!strings.HasPrefix(prev, "p = Path(") && !strings.HasPrefix(prev, "p = pathlib.Path(")) ||
+			strings.Contains(prev, "authorized_keys") || strings.Contains(prev, ".ssh") {
+			return false
 		}
+		for _, stmt := range parts[:len(parts)-2] {
+			st := strings.TrimSpace(stmt)
+			if st == "" {
+				continue
+			}
+			low := strings.ToLower(st)
+			if strings.HasPrefix(st, "import ") || strings.HasPrefix(st, "from ") {
+				if strings.ContainsAny(st, "()=") {
+					return false
+				}
+				continue
+			}
+			if !strings.HasPrefix(st, "p = Path(") && !strings.HasPrefix(st, "p = pathlib.Path(") &&
+				!strings.HasPrefix(st, "p = Path.home()") && !strings.HasPrefix(st, "p = pathlib.Path.home()") {
+				return false
+			}
+			for _, bad := range []string{".write", ".open", "open(", ".unlink", ".chmod", ".rename", ".replace", ".symlink", ".hardlink", "system(", "subprocess", "shutil", "exec(", "eval(", "__import__", "getattr("} {
+				if strings.Contains(low, bad) {
+					return false
+				}
+			}
+		}
+		return true
 	}
 	return false
 }

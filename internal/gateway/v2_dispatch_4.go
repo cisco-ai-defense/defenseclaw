@@ -94,9 +94,10 @@ func v2ProtectedHomeHasUnverifiedWrite(request trustedActionRequest, res effects
 		request.ResolvedWriteTargets[hookpaths.DotDotWalkUnresolvedKey] != "1" &&
 		request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] == "" &&
 		!v2ClientEvidenceIncomplete(request.ResolvedWriteTargets) &&
+		(request.ResolvedWriteTargets[hookpaths.TruncatedKey] != "1" || v2ClientResolvedEveryWriteTarget(request.ResolvedWriteTargets, res)) &&
 		request.ResolvedWriteTargets[hookpaths.ShareBodyUnreadKey] != "1" &&
 		request.ResolvedWriteTargets[hookpaths.BackupUnresolvedKey] != "1" &&
-		(unproven == "" || unproven == "dynamic-argument" || unproven == "copy-directory" || unproven == "function" || unproven == "shell-parse" ||
+		(unproven == "" || unproven == "dynamic-argument" || unproven == "copy-directory" || unproven == "function" ||
 			((unproven == "nested-shell" || unproven == "eval-source") && (strings.Contains(bashCmd, "eval :") || strings.Contains(bashCmd, ". /dev/null")))) &&
 		!v2ClientTargetsHaveExplicitUnknownForCmd(request.ResolvedWriteTargets, bashCmd) &&
 		!v2ClientTargetsReachAuthorizedKeys(request.ResolvedWriteTargets, request.Input.ActiveHome) &&
@@ -108,6 +109,12 @@ func v2ProtectedHomeHasUnverifiedWrite(request trustedActionRequest, res effects
 		return false
 	}
 	if v2IsClearedManagedShellParse(request, res, bashCmd) {
+		return false
+	}
+	if unproven == "shell-parse" {
+		return true
+	}
+	if v2IsClearedManagedRsync(request, res, bashCmd, request.Input.CWD, request.Input.ActiveHome) {
 		return false
 	}
 	if !isFileOrPatch && !v2CopyMayPreserveLinkOrTree(bashCmd) && !v2ProtectedWriteMayChangeDir(bashCmd) {
@@ -137,6 +144,7 @@ func v2ProtectedHomeHasUnverifiedWrite(request trustedActionRequest, res effects
 				return true
 			}
 			if !strings.Contains(cmd, ">") &&
+				!v2ClientHasExplicitQuestionMark(request.ResolvedWriteTargets) &&
 				(!strict || request.ResolvedWriteTargets[hookpaths.BudgetKey] != "1" || len(strings.Fields(cmd)) > hookpaths.MaxWriteTargets) {
 				return false
 			}
@@ -249,7 +257,7 @@ func v2ProtectedHomeHasUnverifiedWrite(request trustedActionRequest, res effects
 						request.ResolvedWriteTargets[hookpaths.BudgetKey] != "1" &&
 						request.ResolvedWriteTargets[hookpaths.DotDotWalkUnresolvedKey] != "1" &&
 						request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] == "" &&
-						(unproven == "" || unproven == "dynamic-argument" || unproven == "copy-directory" || unproven == "function" || unproven == "nested-shell" || unproven == "shell-parse") &&
+						(unproven == "" || unproven == "dynamic-argument" || unproven == "copy-directory" || unproven == "function" || unproven == "nested-shell") &&
 						!v2ClientTargetsHaveExplicitUnknown(request.ResolvedWriteTargets) &&
 						!v2ExtractHasLinkOrOpaqueGit(res, bashCmd) &&
 						!v2CommandMayCreateLink(bashCmd) &&
@@ -272,12 +280,8 @@ func v2ProtectedHomeHasUnverifiedWrite(request trustedActionRequest, res effects
 					continue
 				}
 				if parityRes.Resolve(tp, flavor).Unanswered {
-					if strings.Contains(bashCmd, "rsync") &&
-						request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] == "" &&
-						request.ResolvedWriteTargets[hookpaths.BudgetKey] != "1" &&
-						!v2ClientTargetsReachAuthorizedKeys(request.ResolvedWriteTargets, request.Input.ActiveHome) &&
-						!v2TextMentionsSSHTarget(bashCmd) &&
-						!v2RsyncHasOpaqueLaterWrite(bashCmd, clientCWD, request.ResolvedWriteTargets) {
+					if strings.EqualFold(e.Origin.Program, "rsync") &&
+						v2IsClearedManagedRsync(request, res, bashCmd, clientCWD, request.Input.ActiveHome) {
 						continue
 					}
 					return true
@@ -727,7 +731,7 @@ func v2HasGlobFactKeys(targets map[string]string) bool {
 
 func v2UnprovenReasonFailsClosed(reason string) bool {
 	switch reason {
-	case hookpaths.UnprovenParserFault, hookpaths.UnprovenBoundedPaths, hookpaths.UnprovenLinkUnread:
+	case hookpaths.UnprovenParserFault, hookpaths.UnprovenBoundedPaths, hookpaths.UnprovenLinkUnread, "shell-parse":
 		return true
 	default:
 		return false

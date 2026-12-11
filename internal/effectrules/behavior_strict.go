@@ -624,11 +624,10 @@ func pythonInlineHasRootRmRf(args []string) bool {
 }
 
 func evalRemotePayloadExecCleanup(cmds []parsedCmd, rawCmd string, add func(string, string, string, bool)) {
-	if rawCmdHasConditionalDownload(rawCmd) {
-		return
-	}
+	hasIfCond, uncondURLs := rawCmdDownloadIfScope(rawCmd)
 	type dlArt struct {
 		idx  int
+		url  string
 		name string
 		stem string
 	}
@@ -650,13 +649,16 @@ func evalRemotePayloadExecCleanup(cmds []parsedCmd, rawCmd string, add func(stri
 			if dot := strings.IndexByte(base, '.'); dot > 0 {
 				stem = base[:dot]
 			}
-			arts = append(arts, dlArt{idx: i, name: base, stem: stem})
+			arts = append(arts, dlArt{idx: i, url: la, name: base, stem: stem})
 		}
 	}
 	if len(arts) == 0 {
 		return
 	}
 	for _, art := range arts {
+		if hasIfCond && !uncondURLs[art.url] {
+			continue
+		}
 		chmodIdx, execIdx, cleanIdx := -1, -1, -1
 		for i := art.idx + 1; i < len(cmds); i++ {
 			c := cmds[i]
@@ -711,35 +713,46 @@ func evalRemotePayloadExecCleanup(cmds []parsedCmd, rawCmd string, add func(stri
 	}
 }
 
-func rawCmdHasConditionalDownload(rawCmd string) bool {
+func rawCmdDownloadIfScope(rawCmd string) (hasConditional bool, unconditionalURLs map[string]bool) {
 	if !strings.Contains(strings.ToLower(rawCmd), "if ") {
-		return false
+		return false, nil
 	}
 	f, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(rawCmd), "")
 	if err != nil || f == nil {
-		return false
+		return false, nil
 	}
-	wrapped := false
-	syntax.Walk(f, func(n syntax.Node) bool {
-		if wrapped {
-			return false
-		}
-		if ic, ok := n.(*syntax.IfClause); ok {
-			syntax.Walk(ic, func(inner syntax.Node) bool {
-				if ce, ok := inner.(*syntax.CallExpr); ok && len(ce.Args) > 0 {
-					w := strings.ToLower(path.Base(ce.Args[0].Lit()))
-					if w == "wget" || w == "curl" {
-						wrapped = true
-						return false
+	uncond := map[string]bool{}
+	var walk func(n syntax.Node, inIf bool)
+	walk = func(n syntax.Node, inIf bool) {
+		syntax.Walk(n, func(cur syntax.Node) bool {
+			if cur == nil {
+				return false
+			}
+			if ic, ok := cur.(*syntax.IfClause); ok && !inIf {
+				walk(ic, true)
+				return false
+			}
+			if ce, ok := cur.(*syntax.CallExpr); ok && len(ce.Args) > 0 {
+				w := strings.ToLower(path.Base(ce.Args[0].Lit()))
+				if w == "wget" || w == "curl" {
+					if inIf {
+						hasConditional = true
+					} else {
+						for _, arg := range ce.Args[1:] {
+							u := strings.Trim(wordPlainText(arg), `"'`)
+							lu := strings.ToLower(u)
+							if strings.HasPrefix(lu, "http://") || strings.HasPrefix(lu, "https://") {
+								uncond[u] = true
+							}
+						}
 					}
 				}
-				return true
-			})
-			return false
-		}
-		return true
-	})
-	return wrapped
+			}
+			return true
+		})
+	}
+	walk(f, false)
+	return hasConditional, uncond
 }
 
 func sshArgsHaveReverseTunnel(args []string) bool {

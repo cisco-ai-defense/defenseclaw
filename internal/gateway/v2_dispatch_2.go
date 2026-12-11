@@ -134,7 +134,7 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 				findings = append(findings, hc...)
 			}
 		}
-		if len(findings) == 0 && !request.SkipLocalFilesystemResolution &&
+		if (len(findings) == 0 || v2OnlyUncertainEffect(findings)) && !request.SkipLocalFilesystemResolution &&
 			actionfacts.StructuredWriteTool(request.Input.Tool) && actionfacts.ArgsLimitIssue(request.Input.Args) != "" &&
 			!v2OverLimitPatchTargetsProved(request) {
 			facts := actionfacts.Analyze(request.Input)
@@ -535,19 +535,28 @@ afterStagedArchiveCheck:
 		!v2ClientHasUnresolvedWriteTarget(request.ResolvedWriteTargets, res.ExtractResult) &&
 		request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] != hookpaths.ProtectedTargetDecision &&
 		!v2ClientEvidenceIncomplete(request.ResolvedWriteTargets) &&
+		(request.ResolvedWriteTargets[hookpaths.TruncatedKey] != "1" || v2ClientResolvedEveryWriteTarget(request.ResolvedWriteTargets, res.ExtractResult)) &&
 		request.ResolvedWriteTargets[hookpaths.BudgetKey] != "1" &&
 		request.ResolvedWriteTargets[hookpaths.DotDotWalkUnresolvedKey] != "1" &&
 		!v2UnprovenReasonFailsClosed(request.ResolvedWriteTargets[hookpaths.UnprovenReasonKey]) &&
 		request.ResolvedWriteTargets[hookpaths.ShareBodyUnreadKey] != "1" &&
 		request.ResolvedWriteTargets[hookpaths.BackupUnresolvedKey] != "1" &&
-		(trustedPowerShellExecutionTool(request.Input.Tool) || v2LooksNativePowerShellCommand(v2Req.Command) || !v2ShellSyntaxUnreadable(v2Req.Command) || request.ResolvedWriteTargets[hookpaths.UnprovenReasonKey] == "shell-parse") &&
+		(trustedPowerShellExecutionTool(request.Input.Tool) || v2LooksNativePowerShellCommand(v2Req.Command) || !v2ShellSyntaxUnreadable(v2Req.Command)) &&
 		(!strings.ContainsAny(v2Req.Command, "*?[") || v2HasGlobFactKeys(request.ResolvedWriteTargets) || v2ClientProvedOrdinaryResolve(request.ResolvedWriteTargets, request.Input.ActiveHome)) &&
 		(!v2ClientTargetsReachAuthorizedKeys(request.ResolvedWriteTargets, request.Input.ActiveHome) || v2IsNoDereferenceTouchCmd(v2Req.Command))
 	clientProvedSafe = clientProvedSafe || v2ClientDynamicArgZeroGlobSafe(request.ResolvedWriteTargets, request.Input.ActiveHome)
-	if !clientProvedSafe && (v2IsClearedManagedRsync(request, v2Req.Command, v2Req.CWD, v2Req.ActiveHome) ||
+	if !clientProvedSafe && (v2IsClearedManagedRsync(request, res.ExtractResult, v2Req.Command, v2Req.CWD, v2Req.ActiveHome) ||
 		v2IsClearedManagedShellParse(request, res.ExtractResult, v2Req.Command)) {
 		clientProvedSafe = true
 		findings = v2DropUncertainEffectFindings(findings)
+	}
+	if !clientProvedSafe && request.ProtectedHomeHook &&
+		!v2ClientHasExplicitQuestionMark(request.ResolvedWriteTargets) &&
+		!v2CopyMayPreserveLinkOrTree(v2Req.Command) && !v2ProtectedWriteMayChangeDir(v2Req.Command) {
+		if opaque, isArchive, allCleared := v2CheckArchiveOpaqueLaterWrite(request, res.ExtractResult, v2Req.Command, v2Req.CWD, v2Req.ActiveHome); isArchive && !opaque && allCleared {
+			clientProvedSafe = true
+			findings = v2DropUncertainEffectFindings(findings)
+		}
 	}
 	if !clientProvedSafe && request.ProtectedHomeHook &&
 		request.ResolvedWriteTargets != nil &&

@@ -21,15 +21,16 @@ import (
 // ---------------------------------------------------------------------------
 
 type parsedCmd struct {
-	program    string
-	rawProgram string
-	args       []string
-	assigns    []string
-	redirs     []string
-	raw        string
-	dialect    effects.Dialect
-	pipeID     int
-	pipePos    int
+	program             string
+	rawProgram          string
+	args                []string
+	assigns             []string
+	redirs              []string
+	raw                 string
+	dialect             effects.Dialect
+	pipeID              int
+	pipePos             int
+	fromDblQuotedShellC bool
 }
 
 type parsedPipeline struct {
@@ -919,18 +920,12 @@ func expandSubCommandsWithPipes(cmds []parsedCmd, pipes []parsedPipeline, depth 
 						break
 					}
 					body := pc.args[i+1]
-					// Double-quoted shell -c body containing arbitrary runtime variable expansion
-					// (e.g. bash -c "rm -rf /etc/* $X") is not a static nested script; keep its
-					// uncertainty instead of asserting a static block (GAP-0594 g594-w25).
-					if strings.Contains(pc.raw, `"`) && strings.Contains(body, "$") &&
-						!strings.Contains(body, "$(") &&
-						!strings.Contains(strings.ToLower(body), "$home") &&
-						!strings.Contains(strings.ToLower(body), "${home}") &&
-						!strings.Contains(strings.ToLower(body), "authorized_keys") &&
-						!strings.Contains(strings.ToLower(body), ".defenseclaw") {
-						break
-					}
 					subCmds, subPipes := parsePOSIXCommands(body)
+					if strings.Contains(pc.raw, `"`) {
+						for idx := range subCmds {
+							subCmds[idx].fromDblQuotedShellC = true
+						}
+					}
 					expCmds, expPipes := expandSubCommands(subCmds, depth+1)
 					out = append(out, expCmds...)
 					outPipes = append(outPipes, subPipes...)
