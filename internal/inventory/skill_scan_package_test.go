@@ -85,6 +85,67 @@ func TestBuildSkillScanPackageReproducesDiscoveredVersion(t *testing.T) {
 	}
 }
 
+func TestBuildSkillScanPackageFollowsDiscoveredPluginVersion(t *testing.T) {
+	home := t.TempDir()
+	cache := filepath.Join(home, ".claude", "plugins", "cache", "official", "checklist")
+	svc := NewContinuousDiscoveryServiceWithOptions(AIDiscoveryOptions{
+		Enabled: true, Mode: "enhanced", HomeDir: home, DataDir: filepath.Join(home, "data"),
+		TrackSkillScanSources: true,
+	}, []AISignature{{
+		ID: "claudecode", Category: SignalSupportedConnector, SupportedConnector: "claudecode",
+	}})
+	cleanupPreparedDiscoveryService(t, svc)
+
+	discover := func(version, reference string) AIEvidence {
+		t.Helper()
+		install := filepath.Join(cache, version)
+		writeSkillFiles(t, filepath.Join(install, "skills", "review"), map[string]string{
+			"SKILL.md":      "Local review instructions\n",
+			"reference.txt": reference,
+		})
+		writeClaudeRegistry(t, home, map[string]string{"checklist@official": install})
+		for _, signal := range svc.detectSkills() {
+			for _, item := range signal.Evidence {
+				if item.Basename == "review" && item.Skill != nil && item.Skill.Scope == SkillScopePlugin {
+					return item
+				}
+			}
+		}
+		t.Fatal("plugin skill version missing from discovery")
+		return AIEvidence{}
+	}
+	assertReference := func(item AIEvidence, want string) {
+		t.Helper()
+		data, err := svc.BuildSkillScanPackage(item.PathHash, item.Skill.ContentHash)
+		if err != nil {
+			t.Fatal(err)
+		}
+		archive, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		file, err := archive.Open("reference.txt")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer file.Close()
+		got, err := io.ReadAll(file)
+		if err != nil || string(got) != want {
+			t.Fatalf("packaged reference = %q, want %q: %v", got, want, err)
+		}
+	}
+	first := discover("1.0.0", "Original reference\n")
+	assertReference(first, "Original reference\n")
+	second := discover("1.1.0", "Updated reference\n")
+	if first.PathHash != second.PathHash || first.Skill.ContentHash == second.Skill.ContentHash {
+		t.Fatal("plugin upgrade must preserve the skill identity and change the content hash")
+	}
+	assertReference(second, "Updated reference\n")
+	if data, err := svc.BuildSkillScanPackage(first.PathHash, first.Skill.ContentHash); data != nil || !errors.Is(err, ErrSkillScanPackageUnavailable) {
+		t.Fatalf("old plugin version returned a package or the wrong error: %v", err)
+	}
+}
+
 func TestBuildSkillScanPackageRefusesUnsafeOrAmbiguousContent(t *testing.T) {
 	for _, kind := range []string{"symlink", "hardlink", "nested skill", "git pointer"} {
 		t.Run(kind, func(t *testing.T) {

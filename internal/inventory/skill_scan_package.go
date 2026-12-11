@@ -26,24 +26,27 @@ var (
 	ErrSkillScanPackageUnsupported = errors.New("skill cannot be packaged as a single skill")
 )
 
-type skillScanSource struct {
-	folder      string
+type skillScanSourceKey struct {
+	pathHash    string
 	contentHash string
 }
 
 // rememberSkillScanSource is called with skillFactsMu held. The path remains
 // local even when the corresponding inventory record uses only a path hash.
-func (s *ContinuousDiscoveryService) rememberSkillScanSource(folder, contentHash string) {
+func (s *ContinuousDiscoveryService) rememberSkillScanSource(folder, identity string, facts AISkillFacts) {
+	if !s.opts.TrackSkillScanSources || facts.ManifestHash == "" {
+		return
+	}
 	folder = filepath.Clean(folder)
 	if !filepath.IsAbs(folder) || filepath.VolumeName(folder) != "" && strings.HasPrefix(folder, "\\\\") {
 		return
 	}
 	if s.skillScanSources == nil {
-		s.skillScanSources = make(map[string]skillScanSource)
+		s.skillScanSources = make(map[skillScanSourceKey]string)
 	}
-	key := hashPath(folder)
+	key := skillScanSourceKey{pathHash: hashPath(identity), contentHash: facts.ContentHash}
 	if _, exists := s.skillScanSources[key]; exists || len(s.skillScanSources) < maxSkillManifestFolders {
-		s.skillScanSources[key] = skillScanSource{folder: folder, contentHash: contentHash}
+		s.skillScanSources[key] = folder
 	}
 }
 
@@ -56,12 +59,11 @@ func (s *ContinuousDiscoveryService) BuildSkillScanPackage(pathHash, expectedHas
 		return nil, ErrSkillScanPackageUnavailable
 	}
 	s.skillFactsMu.Lock()
-	source, ok := s.skillScanSources[pathHash]
+	folder, ok := s.skillScanSources[skillScanSourceKey{pathHash: pathHash, contentHash: expectedHash}]
 	s.skillFactsMu.Unlock()
-	if !ok || source.contentHash != expectedHash {
+	if !ok {
 		return nil, ErrSkillScanPackageUnavailable
 	}
-	folder := source.folder
 	trusted := s.skillFolderTrust(folder)
 	root, opened, _, err := openSkillFolder(folder, trusted)
 	if err != nil {
