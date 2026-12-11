@@ -262,14 +262,9 @@ func TestValidateTrustedRuntimeCodeTreeParallelWorkersMatchSerialContract(t *tes
 	var files []string
 	for _, sub := range []string{"a", "b", "c", "d"} {
 		dir := filepath.Join(root, sub)
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			t.Fatal(err)
-		}
 		for _, name := range []string{"01.py", "02.py", "03.py", "04.py"} {
 			file := filepath.Join(dir, name)
-			if err := os.WriteFile(file, []byte("# ok\n"), 0o644); err != nil {
-				t.Fatal(err)
-			}
+			testenv.WriteAdminOnlyFile(t, file, []byte("# ok\n"))
 			files = append(files, file)
 		}
 	}
@@ -281,24 +276,9 @@ func TestValidateTrustedRuntimeCodeTreeParallelWorkersMatchSerialContract(t *tes
 	// first failing entry in deterministic walk order, matching serial runs.
 	badFirst := files[2]
 	badSecond := files[len(files)-1]
-	const writableSDDL = "D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;0x1201bf;;;BU)"
+	const writableSDDL = "O:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;0x1201bf;;;BU)"
 	for _, bad := range []string{badFirst, badSecond} {
-		sd, err := windows.SecurityDescriptorFromString(writableSDDL)
-		if err != nil {
-			t.Fatal(err)
-		}
-		dacl, _, err := sd.DACL()
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := windows.SetNamedSecurityInfo(
-			bad,
-			windows.SE_FILE_OBJECT,
-			windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION,
-			nil, nil, dacl, nil,
-		); err != nil {
-			t.Fatal(err)
-		}
+		testenv.SetSecurity(t, bad, writableSDDL)
 	}
 	prevWorkers := runtimeCodeTreeWorkers
 	t.Cleanup(func() { runtimeCodeTreeWorkers = prevWorkers })

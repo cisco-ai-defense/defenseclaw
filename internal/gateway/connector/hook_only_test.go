@@ -2709,10 +2709,24 @@ func TestAntigravitySetup_WritesOfficialMixedSchema(t *testing.T) {
 			t.Errorf("%s command contains visible quotes: %q", event, eventCommand)
 		}
 		if runtime.GOOS == "windows" {
-			decoded := decodePowerShellEncodedCommandForTest(t, eventCommand)
-			if !strings.Contains(decoded, "'--event' '"+event+"'") ||
-				!strings.Contains(decoded, powershellQuoteLiteral(defenseclawHookBinary())) {
-				t.Errorf("%s encoded command is not event-bound:\n%s", event, decoded)
+			if strings.Contains(eventCommand, "-EncodedCommand") {
+				decoded := decodePowerShellEncodedCommandForTest(t, eventCommand)
+				if !strings.Contains(decoded, "'--event' '"+event+"'") ||
+					!strings.Contains(decoded, powershellQuoteLiteral(defenseclawHookBinary())) {
+					t.Errorf("%s encoded command is not event-bound:\n%s", event, decoded)
+				}
+			} else {
+				if !strings.HasSuffix(eventCommand, " hook --connector antigravity --event "+event) {
+					t.Errorf("%s direct Windows command is not event-bound: %q", event, eventCommand)
+				}
+				if event == "PreToolUse" {
+					guard := windowsSiblingLauncherGuard(defenseclawHookBinary())
+					if guard == "" || !strings.HasPrefix(eventCommand, guard+" ") {
+						t.Errorf("%s direct Windows command missing sibling guard %q: %q", event, guard, eventCommand)
+					}
+				} else if !strings.HasPrefix(eventCommand, defenseclawHookBinary()+" ") {
+					t.Errorf("%s direct Windows command missing hook binary %q: %q", event, defenseclawHookBinary(), eventCommand)
+				}
 			}
 		} else if !strings.HasSuffix(eventCommand, "antigravity-hook.sh "+event) {
 			t.Errorf("%s Unix command is not event-bound: %q", event, eventCommand)

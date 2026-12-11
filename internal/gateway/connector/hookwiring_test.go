@@ -2557,10 +2557,18 @@ func TestWindowsNativeConfigMatrix(t *testing.T) {
 				if strings.Contains(text, legacyAntigravityWindowsHookCommand()) {
 					t.Errorf("config still contains legacy bare Antigravity launcher:\n%s", text)
 				}
-				decoded := decodePowerShellEncodedCommandForTest(t, wantCommand)
-				if !strings.Contains(decoded, powershellQuoteLiteral(defenseclawHookBinary())) ||
-					!windowsBridgeBindsArgumentForTest(decoded, "--event", "PreToolUse") {
-					t.Errorf("Antigravity encoded command missing managed launcher path:\n%s", decoded)
+				if strings.Contains(wantCommand, "-EncodedCommand") {
+					decoded := decodePowerShellEncodedCommandForTest(t, wantCommand)
+					if !strings.Contains(decoded, powershellQuoteLiteral(defenseclawHookBinary())) ||
+						!windowsBridgeBindsArgumentForTest(decoded, "--event", "PreToolUse") {
+						t.Errorf("Antigravity encoded command missing managed launcher path:\n%s", decoded)
+					}
+				} else {
+					guard := windowsSiblingLauncherGuard(defenseclawHookBinary())
+					if guard == "" || !strings.HasPrefix(wantCommand, guard+" ") ||
+						!strings.HasSuffix(wantCommand, " hook --connector antigravity --event PreToolUse") {
+						t.Errorf("Antigravity direct PreToolUse command missing sibling guard or event binding: %q", wantCommand)
+					}
 				}
 			case "claudecode":
 				var cfg map[string]interface{}
