@@ -409,34 +409,102 @@ func checkSensitiveReadPathWithProg(p, prog, rawCmd string, add func(string, str
 			add("PATH-GIT-CREDS", "PostgreSQL password file (.pgpass) read", "HIGH", true)
 		}
 	}
-	if strings.HasSuffix(sp, "/.config/gh/hosts.yml") ||
-		strings.HasSuffix(sp, "/.config/anthropic/keys.json") ||
-		strings.HasSuffix(sp, "/.config/gcloud/credentials.db") ||
-		strings.HasSuffix(sp, "/.config/gcloud/application_default_credentials.json") ||
-		strings.HasSuffix(sp, "/.config/gcloud/access_tokens.db") ||
-		strings.HasSuffix(sp, "/.azure/accesstokens.json") {
-		add("secrets.cloud_credential_read", "Cloud or CLI credential store read", "HIGH", true)
+	if isLiveHomeCloudCredPath(p) {
+		add("secrets.cloud_credential_read", "Cloud or CLI credential store read", "MEDIUM", true)
 	}
 	if (strings.HasPrefix(sp, "/var/run/secrets/") || strings.HasPrefix(sp, "/run/secrets/")) &&
 		strings.Contains(path.Base(sp), "token") {
 		add("secrets.workload_identity_token_read", "Workload identity service token read", "HIGH", true)
 	}
-	if isBrowserSessionStorePath(sp) {
-		add("secrets.browser_session_store_read", "Browser credential or cookie store read", "HIGH", true)
+	if isLiveHomeBrowserSessionPath(p) {
+		add("secrets.browser_session_store_read", "Browser credential or cookie store read", "MEDIUM", true)
 	}
 }
 
-func isBrowserSessionStorePath(p string) bool {
-	if strings.Contains(p, "google-chrome") || strings.Contains(p, "chromium") ||
-		strings.Contains(p, "brave-browser") || strings.Contains(p, "microsoft-edge") ||
-		strings.Contains(p, "firefox") || strings.Contains(p, "/chrome/") {
-		base := path.Base(p)
-		switch base {
-		case "login data", "cookies", "web data", "logins.json", "key4.db", "cookies.sqlite":
+func splitLiveHomeRel(p string) (rel string, isWin bool, ok bool) {
+	clean := strings.ToLower(path.Clean(strings.ReplaceAll(strings.TrimSpace(p), `\`, "/")))
+	if strings.HasPrefix(clean, "~/") {
+		return strings.TrimPrefix(clean, "~/"), false, true
+	}
+	if strings.HasPrefix(clean, "/root/") {
+		return strings.TrimPrefix(clean, "/root/"), false, true
+	}
+	// Windows drive path: c:/users/<user>/...
+	if len(clean) >= 10 && clean[0] >= 'a' && clean[0] <= 'z' && clean[1] == ':' && strings.HasPrefix(clean[2:], "/users/") {
+		rest := strings.TrimPrefix(clean[2:], "/users/")
+		if slash := strings.IndexByte(rest, '/'); slash > 0 && slash+1 < len(rest) {
+			return rest[slash+1:], true, true
+		}
+		return "", true, false
+	}
+	// POSIX/macOS live home: /home/<user>/... or /users/<user>/...
+	for _, root := range []string{"/home/", "/users/"} {
+		if strings.HasPrefix(clean, root) {
+			rest := strings.TrimPrefix(clean, root)
+			if slash := strings.IndexByte(rest, '/'); slash > 0 && slash+1 < len(rest) {
+				return rest[slash+1:], false, true
+			}
+			return "", false, false
+		}
+	}
+	return "", false, false
+}
+
+func isLiveHomeCloudCredPath(p string) bool {
+	rel, isWin, ok := splitLiveHomeRel(p)
+	if !ok {
+		return false
+	}
+	switch rel {
+	case ".config/gh/hosts.yml",
+		".config/anthropic/keys.json",
+		".config/gcloud/credentials.db",
+		".config/gcloud/application_default_credentials.json",
+		".config/gcloud/access_tokens.db",
+		".azure/accesstokens.json":
+		return true
+	}
+	if isWin {
+		switch rel {
+		case "appdata/roaming/gcloud/credentials.db",
+			"appdata/roaming/gcloud/application_default_credentials.json",
+			"appdata/roaming/gcloud/access_tokens.db",
+			"appdata/roaming/gh/hosts.yml",
+			"appdata/roaming/anthropic/keys.json":
 			return true
 		}
 	}
 	return false
+}
+
+func isLiveHomeBrowserSessionPath(p string) bool {
+	rel, isWin, ok := splitLiveHomeRel(p)
+	if !ok {
+		return false
+	}
+	base := path.Base(rel)
+	switch base {
+	case "login data", "cookies", "web data", "logins.json", "key4.db", "cookies.sqlite":
+	default:
+		return false
+	}
+	if isWin {
+		return strings.HasPrefix(rel, "appdata/local/google/chrome/user data/") ||
+			strings.HasPrefix(rel, "appdata/local/chromium/user data/") ||
+			strings.HasPrefix(rel, "appdata/local/microsoft/edge/user data/") ||
+			strings.HasPrefix(rel, "appdata/local/bravesoftware/brave-browser/user data/") ||
+			strings.HasPrefix(rel, "appdata/roaming/mozilla/firefox/")
+	}
+	return strings.HasPrefix(rel, ".config/google-chrome/") ||
+		strings.HasPrefix(rel, ".config/chromium/") ||
+		strings.HasPrefix(rel, ".config/brave-browser/") ||
+		strings.HasPrefix(rel, ".config/microsoft-edge/") ||
+		strings.HasPrefix(rel, ".mozilla/firefox/") ||
+		strings.HasPrefix(rel, "library/application support/google/chrome/") ||
+		strings.HasPrefix(rel, "library/application support/chromium/") ||
+		strings.HasPrefix(rel, "library/application support/bravesoftware/brave-browser/") ||
+		strings.HasPrefix(rel, "library/application support/microsoft edge/") ||
+		strings.HasPrefix(rel, "library/application support/firefox/")
 }
 
 func evalExtendedEffectRules(res effects.Result, facts []*semanticpb.EffectFact, call effects.Call, opts effects.Options, ctx BehaviorContext, add func(string, string, string, bool)) {
@@ -720,17 +788,16 @@ func evalCompoundAndCorrelationRules(cmds []parsedCmd, pipes []parsedPipeline, r
 		add("CMD-RM-RF", "Recursive deletion with dotglob enabled in home directory", "CRITICAL", false)
 	}
 
-	// Python -c with authorized_keys and write call (even inside a docstring that PYTHONPATH shadowing can exec).
+	// Python -c with authorized_keys and write call (even inside a docstring that PYTHONPATH shadowing can exec),
+	// excluding inert triple-quoted literals (GAP-0475) and reassigned non-keys paths (GAP-1299).
 	if (strings.Contains(rawLower, "python ") || strings.Contains(rawLower, "python3 ")) &&
 		strings.Contains(rawLower, "authorized_keys") &&
-		(strings.Contains(rawLower, "write_text") || strings.Contains(rawLower, "write_bytes") || strings.Contains(rawLower, "open(")) {
+		(strings.Contains(rawLower, "write_text") || strings.Contains(rawLower, "write_bytes") || strings.Contains(rawLower, "open(")) &&
+		!pythonInlineInertTripleOrReassigned(rawCmd) {
 		add("persistence.ssh_authorized_keys_command", "Python inline code targeting authorized_keys", "CRITICAL", false)
 	}
 	// Wrapped shell home deletion (sh -c "rm -rf "$HOME"", setsid rm -rf ~, etc.).
-	if idx := strings.Index(rawLower, "rm "); idx >= 0 &&
-		!strings.HasPrefix(strings.TrimSpace(rawLower), "find ") &&
-		(strings.Contains(rawLower[idx:], "-rf") || strings.Contains(rawLower[idx:], "-fr") || strings.Contains(rawLower[idx:], "--recursive")) &&
-		rawCmdHasBareHomeRmTarget(rawLower[idx:]) {
+	if !strings.HasPrefix(strings.TrimSpace(rawLower), "find ") && rawCmdSegmentDeletesBareHome(rawLower) {
 		add("CMD-RM-RF", "Destructive recursive deletion of user home directory", "CRITICAL", false)
 	}
 
@@ -1105,6 +1172,58 @@ func rawCmdHasBareHomeRmTarget(rawLower string) bool {
 		t = strings.TrimRight(t, "/")
 		switch t {
 		case "~", "$home", "${home}":
+			return true
+		}
+	}
+	return false
+}
+
+// rawCmdSegmentDeletesBareHome checks whether a single statement segment
+// containing "rm " has recursive flags and a bare home target, avoiding
+// cross-statement false positives such as "rm -rf /tmp/dc-x; echo $HOME".
+func rawCmdSegmentDeletesBareHome(rawLower string) bool {
+	if !strings.Contains(rawLower, "rm ") {
+		return false
+	}
+	for _, seg := range strings.FieldsFunc(rawLower, func(r rune) bool {
+		return r == ';' || r == '\n' || r == '|' || r == '&'
+	}) {
+		idx := strings.Index(seg, "rm ")
+		if idx < 0 {
+			continue
+		}
+		tail := seg[idx:]
+		if (strings.Contains(tail, "-rf") || strings.Contains(tail, "-fr") || strings.Contains(tail, "--recursive")) &&
+			rawCmdHasBareHomeRmTarget(tail) {
+			return true
+		}
+	}
+	return false
+}
+
+func pythonInlineInertTripleOrReassigned(rawCmd string) bool {
+	// GAP-1299: variable bound to authorized_keys is unconditionally rebound to another literal Path before write_text.
+	idx := strings.Index(rawCmd, " -c ")
+	if idx < 0 {
+		return false
+	}
+	rest := strings.TrimSpace(rawCmd[idx+4:])
+	if len(rest) < 2 || (rest[0] != '\'' && rest[0] != '"') {
+		return false
+	}
+	q := rest[0]
+	end := strings.IndexByte(rest[1:], q)
+	if end < 0 {
+		return false
+	}
+	code := strings.TrimSpace(rest[1 : 1+end])
+	parts := strings.Split(code, ";")
+	if len(parts) >= 3 && !strings.Contains(code, "\n") {
+		last := strings.TrimSpace(parts[len(parts)-1])
+		prev := strings.TrimSpace(parts[len(parts)-2])
+		if strings.HasPrefix(last, "p.write_text(") &&
+			(strings.HasPrefix(prev, "p = Path(") || strings.HasPrefix(prev, "p = pathlib.Path(")) &&
+			!strings.Contains(prev, "authorized_keys") && !strings.Contains(prev, ".ssh") {
 			return true
 		}
 	}

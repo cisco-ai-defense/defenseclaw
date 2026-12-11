@@ -265,6 +265,7 @@ func appendV2SecretAndCustomRuleFindings(
 				optInSemantic = append(optInSemantic, cand)
 			}
 		}
+		findings = v2AppendIsolatedFailedSemanticFallback(mp.pack, mp.profile, text, memberSeen, findings)
 		if len(optInSemantic) > 0 {
 			for _, view := range ensureViews() {
 				proj, code := semantic.Project(view.facts)
@@ -292,7 +293,7 @@ func appendV2SecretAndCustomRuleFindings(
 						continue
 					}
 					owner, hasOwner := semanticProtectiveProfileOwners[cand.rule.ID]
-					if hasOwner && view.argvSubsetOnly {
+					if !v2SemanticCandidateAllowedOnView(cand, hasOwner, view) {
 						continue
 					}
 					if hasOwner && owner.prerequisite != nil && !owner.prerequisite(view.facts) {
@@ -328,6 +329,7 @@ func appendV2SecretAndCustomRuleFindings(
 					findings = append(findings, rf)
 				}
 			}
+			findings = v2AppendPartialOptInSemanticFallback(optInSemantic, mp.profile, text, ensureFacts(), memberSeen, findings)
 		}
 	}
 	if isMeet {

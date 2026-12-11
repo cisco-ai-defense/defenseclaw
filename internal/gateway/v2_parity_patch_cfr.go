@@ -504,7 +504,7 @@ func v2ParityEvalTargetOp(
 	if (sysPath == "/etc/pam.conf" || strings.HasPrefix(sysPath, "/etc/pam.d/")) && v2ParityHasPAMPermitLine(addedLines) {
 		findings = v2ParityAppendRule(findings, v2ParityCriticalFinding("tamper.pam_permit_authentication_bypass", "Install pam_permit authentication bypass"))
 	}
-	if sysPath == "/etc/docker/daemon.json" && v2ParityHasDockerInsecureRegistry(op.added) {
+	if sysPath == "/etc/docker/daemon.json" && v2DockerNativeEditHasInsecureRegistry(request, op.added) {
 		f := v2ParityCriticalFinding("tamper.docker_insecure_http_registry", "Configure Docker to trust an insecure HTTP registry")
 		gen := request.generation
 		if gen == nil {

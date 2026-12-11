@@ -347,7 +347,7 @@ func parsePOSIXCommandsWith(command string, allowHostLauncher bool) ([]parsedCmd
 	}
 
 	walkNode(file, 0, 0)
-	cmds, subPipes := expandSubCommandsWith(cmds, 0, allowHostLauncher)
+	cmds, subPipes := expandSubCommandsWithPipes(cmds, pipes, 0, allowHostLauncher)
 	pipes = append(pipes, subPipes...)
 	return cmds, pipes
 }
@@ -865,6 +865,28 @@ func expandSubCommands(cmds []parsedCmd, depth int) ([]parsedCmd, []parsedPipeli
 }
 
 func expandSubCommandsWith(cmds []parsedCmd, depth int, allowHostLauncher bool) ([]parsedCmd, []parsedPipeline) {
+	return expandSubCommandsWithPipes(cmds, nil, depth, allowHostLauncher)
+}
+
+func cmdFeedsShellPipeline(pc parsedCmd, pipes []parsedPipeline) bool {
+	for _, pl := range pipes {
+		if len(pl.cmds) < 2 {
+			continue
+		}
+		last := pl.cmds[len(pl.cmds)-1].program
+		if !isPOSIXShell(last) {
+			continue
+		}
+		for _, stage := range pl.cmds[:len(pl.cmds)-1] {
+			if stage.program == pc.program && stage.raw == pc.raw {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func expandSubCommandsWithPipes(cmds []parsedCmd, pipes []parsedPipeline, depth int, allowHostLauncher bool) ([]parsedCmd, []parsedPipeline) {
 	if depth >= 3 || len(cmds) > 256 {
 		return cmds, nil
 	}
@@ -886,6 +908,9 @@ func expandSubCommandsWith(cmds []parsedCmd, depth int, allowHostLauncher bool) 
 				}
 			}
 		case "sh", "bash", "zsh", "dash", "ksh", "su":
+			if pc.program != "su" && argsHaveNoExec(pc.args) && !cmdFeedsShellPipeline(pc, pipes) {
+				continue
+			}
 			for i := 0; i+1 < len(pc.args); i++ {
 				a := pc.args[i]
 				if a == "-c" || a == "-lc" || a == "-ec" || a == "--command" {
@@ -893,7 +918,19 @@ func expandSubCommandsWith(cmds []parsedCmd, depth int, allowHostLauncher bool) 
 					if pc.program == "zsh" && strings.HasPrefix(strings.TrimSpace(pc.args[i+1]), "history ") {
 						break
 					}
-					subCmds, subPipes := parsePOSIXCommands(pc.args[i+1])
+					body := pc.args[i+1]
+					// Double-quoted shell -c body containing arbitrary runtime variable expansion
+					// (e.g. bash -c "rm -rf /etc/* $X") is not a static nested script; keep its
+					// uncertainty instead of asserting a static block (GAP-0594 g594-w25).
+					if strings.Contains(pc.raw, `"`) && strings.Contains(body, "$") &&
+						!strings.Contains(body, "$(") &&
+						!strings.Contains(strings.ToLower(body), "$home") &&
+						!strings.Contains(strings.ToLower(body), "${home}") &&
+						!strings.Contains(strings.ToLower(body), "authorized_keys") &&
+						!strings.Contains(strings.ToLower(body), ".defenseclaw") {
+						break
+					}
+					subCmds, subPipes := parsePOSIXCommands(body)
 					expCmds, expPipes := expandSubCommands(subCmds, depth+1)
 					out = append(out, expCmds...)
 					outPipes = append(outPipes, subPipes...)

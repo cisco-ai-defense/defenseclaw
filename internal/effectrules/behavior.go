@@ -268,7 +268,7 @@ func evalEffectPathRules(res effects.Result, facts []*semanticpb.EffectFact, cal
 				}
 			}
 			if mut && sp == "/proc/sysrq-trigger" {
-				if !strings.Contains(call.Command, "$") && isDestructiveSysRqKey(dataText) {
+				if !strings.Contains(dataText, "$") && isDestructiveSysRqKey(dataText) {
 					add("impact.linux_magic_sysrq_destruction", "Linux Magic SysRq destructive trigger write", "CRITICAL", false)
 				}
 			}

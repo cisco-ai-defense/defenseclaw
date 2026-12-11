@@ -222,7 +222,7 @@ func v2CallReadsAWSCredentials(res effects.Result) bool {
 
 func v2TextMentionsSSHTarget(s string) bool {
 	low := strings.ToLower(s)
-	if strings.Contains(low, "authorized_keys") || strings.Contains(low, "administrators_authorized_keys") {
+	if v2MentionsExactAuthorizedKeysName(low) || v2ContainsTokenWithBoundary(low, "authorized_keys2") || v2ContainsTokenWithBoundary(low, "administrators_authorized_keys") {
 		return true
 	}
 	for _, pat := range []string{"/.ssh/", `\.ssh\`, "/.ssh ", `/.ssh"`, "/.ssh'", "~/.ssh"} {

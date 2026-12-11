@@ -131,3 +131,17 @@ func v2DispatchMemoKeyOf(ctx context.Context, request trustedActionRequest) (tru
 	key.windowsPowerShellReading = nil
 	return key, refs
 }
+
+const v2BuiltInEvalBudgetUnits = 64
+
+func v2ChargeBuiltInBudget(budget *trustedActionBudget, startCost uint64) {
+	if budget == nil || budget.reached || budget.consumed > startCost {
+		return
+	}
+	for range v2BuiltInEvalBudgetUnits {
+		if budget.spent() {
+			return
+		}
+		budget.consumed++
+	}
+}

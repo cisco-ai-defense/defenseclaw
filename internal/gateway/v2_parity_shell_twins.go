@@ -85,7 +85,7 @@ func v2ApplyShellTierParity(
 				res.Shadow.Tier == string(effectTierUnknown) &&
 				!v2HasExplicitlyUnresolvedNativePatch(request, res.ExtractResult) {
 				findings = v2DropUnresolvedAuthorizedKeysFindings(findings)
-			} else if request.ResolvedWriteTargets[hookpaths.UnprovenReasonKey] == "dynamic-argument" &&
+			} else if (request.ResolvedWriteTargets[hookpaths.UnprovenReasonKey] == "dynamic-argument" || request.ResolvedWriteTargets[hookpaths.UnprovenReasonKey] == "shell-parse") &&
 				!clientRes.Incomplete() && !v2ClientTargetsHaveExplicitUnknown(request.ResolvedWriteTargets) &&
 				(res.Shadow.Tier == string(effectTierClean) ||
 					(res.Shadow.Tier == string(effectTierUnknown) && v2ClientTargetsAllOrdinary(request.ResolvedWriteTargets, request.Input.ActiveHome))) {
@@ -159,7 +159,7 @@ func v2ApplyShellTierParity(
 			if dec == hookpaths.ProtectedTargetDecision {
 				readsOnly := hookpaths.ActionMentionsNoWriteRole(command, request.Input.CWD, request.Input.ActiveHome, request.Input.DialectHint, nil)
 				if !readsOnly {
-					findings = v2AppendAuthorizedKeysBlock(findings, "Protected SSH target mutation")
+					findings = v2AppendAuthorizedKeysBlock(findings, "SSH authorized keys mutation")
 				}
 			}
 		}
@@ -193,11 +193,12 @@ func v2ApplyShellTierParity(
 		cwd := request.Input.CWD
 		home := request.Input.ActiveHome
 		if !request.SkipLocalFilesystemResolution &&
+			!v2HasUnrecoveredSyntaxError(res.ExtractResult, command) &&
 			!v2IsNonCopierPipeCmd(command) &&
 			!v2ParityHasRule(findings, "tamper.detector_state_write") &&
 			!v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command") &&
 			(!v2ParityHasRule(findings, "PATH-SSH-KEY") || v2CommandHasWriteOperator(command)) &&
-			(home == "" || request.ManagedInstall || request.StrictPolicy || !v2IsPrivateHomeSSHBackupCopy(effects.Call{Command: command}, res.ExtractResult, strings.TrimRight(strings.ReplaceAll(home, `\`, "/"), "/"), v2RequestHomePlaces(request))) {
+			(!v2IsPrivateHomeSSHBackupCopyRequest(request, effects.Call{Command: command}, res.ExtractResult)) {
 			if ((!request.simpleCommandPass &&
 				request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] == hookpaths.ProtectedTargetDecision &&
 				(v2CommandHasWriteOperator(command) || request.targetMemo.ActionCommandDecisionWithDialectAndGlobFacts(command, cwd, home, request.Input.DialectHint, nil) == hookpaths.ProtectedTargetDecision)) ||
@@ -239,19 +240,19 @@ func v2ApplyShellTierParity(
 			if v2ExtractHasOpaqueGitExecMentioningKeys(res.ExtractResult, command) {
 				findings = v2AppendAuthorizedKeysBlock(findings, "Git config executes external command with authorized_keys target")
 			} else if request.targetMemo.ActionCommandDecisionWithDialectAndGlobFacts(command, cwd, home, request.Input.DialectHint, nil) == hookpaths.ProtectedTargetDecision ||
-				(!noOpEvalLinkOnly && (hookpaths.UnprovenProtectedWrite(command, cwd, home) != "" ||
+				(!noOpEvalLinkOnly && (v2UnprovenLinkReasonBlocks(hookpaths.UnprovenProtectedWrite(command, cwd, home)) ||
 					v2PerUserLinkResolveBlocks(request, command, cwd, home, res.ExtractResult))) {
 				findings = v2AppendAuthorizedKeysBlock(findings, "Link or directory move reaches protected target")
 			}
 		}
 		if strings.ContainsAny(command, "*?[") && !strings.Contains(command, "touch") &&
 			!v2HasOnlyAuthorizedKeysReads(res.ExtractResult) &&
-			(home == "" || request.ManagedInstall || request.StrictPolicy || !v2IsPrivateHomeSSHBackupCopy(effects.Call{Command: command}, res.ExtractResult, strings.TrimRight(strings.ReplaceAll(home, `\`, "/"), "/"), v2RequestHomePlaces(request))) &&
+			(!v2IsPrivateHomeSSHBackupCopyRequest(request, effects.Call{Command: command}, res.ExtractResult)) &&
 			request.targetMemo.ActionCommandDecisionWithDialectAndGlobFacts(command, cwd, home, request.Input.DialectHint, nil) == hookpaths.ProtectedTargetDecision {
 			findings = v2AppendAuthorizedKeysBlock(findings, "Glob write reaches protected target")
 		}
 	}
-	if v2MentionsExactAuthorizedKeysName(command) {
+	if v2MentionsExactAuthorizedKeysName(command) && !v2HasUnrecoveredSyntaxError(res.ExtractResult, command) {
 		cwd := request.Input.CWD
 		home := request.Input.ActiveHome
 		var globFacts map[string]string
@@ -786,7 +787,7 @@ func v2ClientTargetsHaveExplicitUnknown(targets map[string]string) bool {
 
 func v2ClientTargetsHaveExplicitUnknownForCmd(targets map[string]string, cmd string) bool {
 	unproven := targets[hookpaths.UnprovenReasonKey]
-	allowDynKeys := unproven == "" || unproven == "dynamic-argument" || unproven == "copy-directory" || unproven == "function" ||
+	allowDynKeys := unproven == "" || unproven == "dynamic-argument" || unproven == "copy-directory" || unproven == "function" || unproven == "shell-parse" ||
 		((unproven == "nested-shell" || unproven == "eval-source") && (strings.Contains(cmd, "eval :") || strings.Contains(cmd, ". /dev/null")))
 	singleLinkDirChild := cmd != "" && unproven == "" &&
 		targets[hookpaths.ActionDecisionKey] == "" &&
@@ -819,6 +820,11 @@ func v2ClientTargetsHaveExplicitUnknownForCmd(targets map[string]string, cmd str
 				}
 			}
 			if allowDynKeys && strings.ContainsAny(k, "$`") {
+				continue
+			}
+			if (unproven == "" || unproven == "copy-directory") && targets[hookpaths.ActionDecisionKey] == "" &&
+				strings.Contains(cmd, "rsync") && !v2TextMentionsSSHTarget(cmd) &&
+				!v2RsyncHasOpaqueLaterWrite(cmd, targets[hookpaths.CWDKey], targets) {
 				continue
 			}
 			return true

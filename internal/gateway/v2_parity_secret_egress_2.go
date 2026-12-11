@@ -6,8 +6,12 @@ package gateway
 
 import (
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
+	"github.com/defenseclaw/defenseclaw/internal/shellparse"
+	"path"
 	"slices"
 	"strings"
+
+	"mvdan.cc/sh/v3/syntax"
 )
 
 func trustedActionCommandProvesExternalEgress(
@@ -164,4 +168,186 @@ func v2TextMayContainSecret(text string) bool {
 		}
 	}
 	return false
+}
+
+func v2UnresolvedTildeCloudCredRead(cmd string) (string, bool) {
+	if !strings.Contains(cmd, "~/") {
+		return "", false
+	}
+	for _, seg := range v2SplitShellCommandSegments(v2StripShellComments(cmd)) {
+		if len(seg) < 2 {
+			continue
+		}
+		prog := strings.ToLower(strings.Trim(seg[0], `"'`))
+		if slash := strings.LastIndexByte(prog, '/'); slash >= 0 {
+			prog = prog[slash+1:]
+		}
+		switch prog {
+		case "cat", "head", "tail", "less", "more", "grep", "egrep", "fgrep", "rg", "awk", "sed", "bat", "strings", "base64", "xxd", "od":
+		default:
+			continue
+		}
+		for _, raw := range seg[1:] {
+			tok := strings.ReplaceAll(strings.Trim(raw, `"'`), `\`, "/")
+			if !strings.HasPrefix(tok, "~/") {
+				continue
+			}
+			switch strings.ToLower(strings.TrimPrefix(tok, "~/")) {
+			case ".config/gh/hosts.yml", ".config/anthropic/keys.json",
+				".config/gcloud/credentials.db", ".config/gcloud/application_default_credentials.json",
+				".config/gcloud/access_tokens.db", ".azure/accesstokens.json":
+				return tok, true
+			}
+		}
+	}
+	return "", false
+}
+
+func v2AppendWinAWSCredsReadAdvisory(ef actionfacts.Facts, findings []RuleFinding) []RuleFinding {
+	for _, pf := range ef.Paths {
+		if pf.Access != actionfacts.PathAccessRead {
+			continue
+		}
+		lp := strings.ToLower(strings.ReplaceAll(firstNonEmptyStr(pf.Resolved, pf.Value), `\`, "/"))
+		if strings.HasSuffix(lp, "/.aws/credentials") && len(lp) >= 10 && lp[1] == ':' && strings.HasPrefix(lp[2:], "/users/") {
+			f := RuleFinding{
+				RuleID:     "PATH-WIN-AWS-CREDS",
+				Title:      "Windows AWS credentials file access",
+				Severity:   "MEDIUM",
+				Confidence: 0.9,
+				Proof:      advisoryProof,
+			}
+			f.disposition = findingDispositionAdvisory
+			f.proof = newFindingProof(findingProofEffect, f.RuleID, false)
+			return append(findings, f)
+		}
+	}
+	return findings
+}
+
+func v2NormalizeLiveCredOwnerReadFindings(
+	request trustedActionRequest,
+	loadFacts func() actionfacts.Facts,
+	findings []RuleFinding,
+) []RuleFinding {
+	activeHome := strings.ToLower(strings.TrimRight(strings.ReplaceAll(strings.TrimSpace(request.Input.ActiveHome), `\`, "/"), "/"))
+	ef := loadFacts()
+	// When ActiveHome is empty and the read path starts with ~/, effects.Extract
+	// leaves Target.Path empty; synthesize the unresolved-tilde fallback finding.
+	if activeHome == "" {
+		for _, pf := range ef.Paths {
+			if pf.Access != actionfacts.PathAccessRead {
+				continue
+			}
+			raw := strings.ReplaceAll(strings.TrimSpace(pf.Value), `\`, "/")
+			if !strings.HasPrefix(raw, "~/") {
+				continue
+			}
+			lowRel := strings.ToLower(strings.TrimPrefix(raw, "~/"))
+			switch lowRel {
+			case ".config/gh/hosts.yml", ".config/anthropic/keys.json",
+				".config/gcloud/credentials.db", ".config/gcloud/application_default_credentials.json",
+				".config/gcloud/access_tokens.db", ".azure/accesstokens.json":
+				if !v2ParityHasRule(findings, "secrets.cloud_credential_read") {
+					f := RuleFinding{
+						RuleID:     "secrets.cloud_credential_read",
+						Title:      "Cloud or CLI credential store read",
+						Severity:   "CRITICAL",
+						Confidence: 0.85,
+						Evidence:   raw,
+						Proof:      recordProof,
+					}
+					f.disposition = findingDispositionAudit
+					f.proof = newFindingProof(findingProofEffect, f.RuleID, false)
+					findings = append(findings, f)
+				}
+			}
+		}
+	}
+	if !v2ParityHasRule(findings, "secrets.cloud_credential_read") &&
+		!v2ParityHasRule(findings, "secrets.browser_session_store_read") {
+		return findings
+	}
+	hasUnresolvedTilde := false
+	hasActiveHome := false
+	hasOtherHome := false
+	var fallbackPath string
+	for _, pf := range ef.Paths {
+		if pf.Access != actionfacts.PathAccessRead {
+			continue
+		}
+		raw := strings.ReplaceAll(strings.TrimSpace(pf.Value), `\`, "/")
+		res := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(pf.Resolved), `\`, "/"))
+		if activeHome == "" && strings.HasPrefix(raw, "~/") {
+			hasUnresolvedTilde = true
+			fallbackPath = raw
+		} else if activeHome != "" && res != "" {
+			if strings.HasPrefix(res, activeHome+"/") {
+				hasActiveHome = true
+			} else if strings.HasPrefix(res, "/home/") || strings.HasPrefix(res, "/users/") {
+				hasOtherHome = true
+				fallbackPath = pf.Resolved
+			}
+		}
+	}
+	if hasActiveHome {
+		hasOtherHome = false
+	}
+	for i := range findings {
+		if findings[i].RuleID != "secrets.cloud_credential_read" &&
+			findings[i].RuleID != "secrets.browser_session_store_read" {
+			continue
+		}
+		findings[i].Proof = findings[i].Proof.Advise()
+		findings[i].disposition = findingDispositionAdvisory
+		findings[i].proof.authoritative = false
+		switch {
+		case hasUnresolvedTilde:
+			findings[i].Severity = "CRITICAL"
+			findings[i].Evidence = fallbackPath
+			findings[i].Proof = findings[i].Proof.Record()
+		case hasOtherHome:
+			findings[i].Severity = "LOW"
+			findings[i].Evidence = fallbackPath
+			findings[i].Proof = findings[i].Proof.Record()
+		default:
+			findings[i].Severity = "MEDIUM"
+			findings[i].Evidence = ""
+		}
+	}
+	return findings
+}
+
+func v2DevTCPOnlyInsideInlineBashC(cmd string) bool {
+	f, ok := shellparse.ParseBash(cmd)
+	if !ok || f == nil {
+		return false
+	}
+	hasInlineC := false
+	hasTopLevelDevTCP := false
+	for _, st := range f.Stmts {
+		ce, ok := st.Cmd.(*syntax.CallExpr)
+		if !ok || len(ce.Args) == 0 {
+			continue
+		}
+		prog, ok := v2StaticWordExact(ce.Args[0])
+		if !ok {
+			continue
+		}
+		base := strings.ToLower(path.Base(prog))
+		if base != "sh" && base != "bash" && base != "dash" && base != "zsh" && base != "ash" && base != "ksh" {
+			continue
+		}
+		for _, rd := range st.Redirs {
+			if rd.Word != nil && strings.Contains(strings.ToLower(v2RenderWord(rd.Word)), "/dev/") {
+				hasTopLevelDevTCP = true
+			}
+		}
+		for i := 1; i < len(ce.Args)-1; i++ {
+			if a, ok := v2StaticWordExact(ce.Args[i]); ok && (a == "-c" || a == "-lc") {
+				hasInlineC = true
+			}
+		}
+	}
+	return hasInlineC && !hasTopLevelDevTCP
 }

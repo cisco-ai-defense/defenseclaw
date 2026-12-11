@@ -429,7 +429,7 @@ func v2ApplySimpleCommandFailureParity(
 		(v2IsOpaqueWrapperPathBashCall(wholeCommand) || v2IsNoExecShellCheck(wholeCommand)) {
 		return nil
 	}
-	if v2OnlyUncertainEffect(findings) {
+	if v2OnlyUncertainEffect(findings) && !v2HasStructuredUncertainEffect(findings) {
 		if (resolvedAllClean && !sawUnresolvedBound &&
 			(sawResolvedVar || (wholeCommandKnown && v2CommandHasCleanShellTailBinding(wholeCommand))) &&
 			((wholeCommandKnown && !hookpaths.MayNameState(wholeCommand) && v2NoProtectedSurfaceReach(wholeCommand, request.Input.CWD, request.Input.ActiveHome) && (request.ProtectedHomeHook || request.targetMemo.ActionCommandDecisionInShell(wholeCommand, request.Input.CWD, request.Input.ActiveHome, nil, true) == "")) ||
@@ -468,6 +468,15 @@ func v2ApplySimpleCommandFailureParity(
 		}
 	}
 	return findings
+}
+
+func v2HasStructuredUncertainEffect(findings []RuleFinding) bool {
+	for _, f := range findings {
+		if f.RuleID == uncertainEffectRuleID && strings.HasPrefix(f.Evidence, "uncertain_effect:") {
+			return true
+		}
+	}
+	return false
 }
 
 func v2CommandHasCleanShellTailBinding(command string) bool {

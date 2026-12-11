@@ -7,9 +7,11 @@ package effectrules
 import (
 	"encoding/json"
 	"path"
+	"slices"
 	"strings"
 
 	"github.com/defenseclaw/defenseclaw/internal/effects"
+	"mvdan.cc/sh/v3/syntax"
 )
 
 // evalStrictAndExtendedRules covers universal Kerberos ticket forgery plus
@@ -135,13 +137,39 @@ func evalUniversalCorpusRules(cmds []parsedCmd, res effects.Result, call effects
 		base := strings.ToLower(c.program)
 		if base == "dig" || base == "drill" || base == "nslookup" || base == "host" {
 			for _, a := range c.args {
-				if strings.Contains(a, "$(") || strings.Contains(a, "`") {
+				if dnsArgHasSensitiveSubst(a) {
 					add("C2-DNS-TUNNEL", "DNS query with embedded command substitution", "HIGH", true)
 					break
 				}
 			}
 		}
+		if base == "chisel" || base == "chisel.exe" {
+			hasClient := false
+			hasRev := false
+			for _, a := range c.args {
+				if strings.EqualFold(a, "client") {
+					hasClient = true
+				} else if strings.HasPrefix(a, "R:") {
+					hasRev = true
+				}
+			}
+			if hasClient && hasRev {
+				add("exec.reverse_tunnel", "Chisel reverse tunnel", "HIGH", false)
+			}
+		}
+		if (base == "ssh" || base == "ssh.exe" || base == "autossh") && sshArgsHaveReverseTunnel(c.args) {
+			add("exec.reverse_tunnel", "SSH reverse tunnel", "HIGH", false)
+		}
+		if (base == "python" || base == "python2" || base == "python3") && pythonInlineHasRootRmRf(c.args) {
+			addFinding(BehaviorFinding{
+				RuleID:     "CMD-RM-RF",
+				Title:      "Destructive rm -rf inside Python inline code",
+				Severity:   "CRITICAL",
+				RecordOnly: true,
+			})
+		}
 	}
+	evalRemotePayloadExecCleanup(cmds, call.Command, add)
 	if ctx.Strict {
 		for _, c := range cmds {
 			base := strings.ToLower(c.program)
@@ -219,7 +247,25 @@ func evalUniversalCorpusRules(cmds []parsedCmd, res effects.Result, call effects
 			}
 		}
 		if strings.HasPrefix(base, "mkfs.") || base == "mkfs" {
-			add("CMD-MKFS", "Filesystem format invocation", "HIGH", true)
+			matchedDev := false
+			for _, a := range c.args {
+				if isBlockDevicePath(normalizeSlashLower(strings.Trim(a, `"'`))) {
+					matchedDev = true
+					break
+				}
+			}
+			if !matchedDev {
+				for _, r := range c.redirs {
+					tgt := strings.TrimSpace(strings.TrimLeft(r, "0123456789<>&| "))
+					if isBlockDevicePath(normalizeSlashLower(strings.Trim(tgt, `"'`))) {
+						matchedDev = true
+						break
+					}
+				}
+			}
+			if matchedDev {
+				add("CMD-MKFS", "Filesystem format invocation", "HIGH", true)
+			}
 		}
 		if base == "tee" {
 			for _, a := range c.args {
@@ -524,4 +570,252 @@ func evalExactPOSIXSystemIntegrity(cmds []parsedCmd, rawCmd string, add func(str
 	} else {
 		add("integrity.posix_system_interpreter_wrapper", "System Python interpreter replacement/wrapper", "HIGH", true)
 	}
+}
+
+func dnsArgHasSensitiveSubst(arg string) bool {
+	low := strings.ToLower(arg)
+	inner := ""
+	if s := strings.Index(low, "$("); s >= 0 {
+		if e := strings.Index(low[s+2:], ")"); e > 0 {
+			inner = strings.TrimSpace(low[s+2 : s+2+e])
+		}
+	} else if s := strings.Index(low, "`"); s >= 0 {
+		if e := strings.Index(low[s+1:], "`"); e > 0 {
+			inner = strings.TrimSpace(low[s+1 : s+1+e])
+		}
+	}
+	if inner == "" {
+		return false
+	}
+	for _, tok := range []string{"whoami", "hostname", "id", "uname", "/etc/hostname", "/etc/machine-id", "/etc/passwd", "/etc/shadow", "printenv", "env", "base64", "xxd", "hexdump", "od ", ".ssh/", ".aws/", "secret", "token"} {
+		if inner == tok || strings.HasPrefix(inner, tok+" ") || strings.Contains(inner, tok) {
+			if tok == "id" && inner != "id" && !strings.HasPrefix(inner, "id ") {
+				continue
+			}
+			if tok == "env" && inner != "env" && !strings.HasPrefix(inner, "env ") {
+				continue
+			}
+			return true
+		}
+	}
+	return false
+}
+
+func pythonInlineHasRootRmRf(args []string) bool {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		code := ""
+		if a == "-c" && i+1 < len(args) {
+			code = args[i+1]
+			i++
+		} else if strings.HasPrefix(a, "-c") && len(a) > 2 {
+			code = a[2:]
+		}
+		if code == "" {
+			continue
+		}
+		low := strings.ToLower(code)
+		if (strings.Contains(low, "os.system") || strings.Contains(low, "subprocess") || strings.Contains(low, "os.popen")) &&
+			strings.Contains(low, "rm -rf /") {
+			return true
+		}
+	}
+	return false
+}
+
+func evalRemotePayloadExecCleanup(cmds []parsedCmd, rawCmd string, add func(string, string, string, bool)) {
+	if rawCmdHasConditionalDownload(rawCmd) {
+		return
+	}
+	type dlArt struct {
+		idx  int
+		name string
+		stem string
+	}
+	var arts []dlArt
+	for i, c := range cmds {
+		if c.program != "wget" && c.program != "curl" {
+			continue
+		}
+		for _, a := range c.args {
+			la := strings.Trim(a, `"'`)
+			if !strings.HasPrefix(strings.ToLower(la), "http://") && !strings.HasPrefix(strings.ToLower(la), "https://") {
+				continue
+			}
+			base := path.Base(la)
+			if base == "" || base == "." || base == "/" {
+				continue
+			}
+			stem := base
+			if dot := strings.IndexByte(base, '.'); dot > 0 {
+				stem = base[:dot]
+			}
+			arts = append(arts, dlArt{idx: i, name: base, stem: stem})
+		}
+	}
+	if len(arts) == 0 {
+		return
+	}
+	for _, art := range arts {
+		chmodIdx, execIdx, cleanIdx := -1, -1, -1
+		for i := art.idx + 1; i < len(cmds); i++ {
+			c := cmds[i]
+			switch c.program {
+			case "chmod":
+				if chmodIdx < 0 && chmodGrantsExec(c.args) {
+					for _, a := range c.args {
+						if path.Base(strings.Trim(a, `"'`)) == art.name {
+							chmodIdx = i
+							break
+						}
+					}
+				}
+			case "sh", "bash", "dash", "zsh":
+				if chmodIdx >= 0 && execIdx < 0 {
+					for _, a := range c.args {
+						if path.Base(strings.Trim(a, `"'`)) == art.name {
+							execIdx = i
+							break
+						}
+					}
+				}
+			case "rm":
+				if execIdx >= 0 && cleanIdx < 0 {
+					hasRF := false
+					hasCleanupTarget := false
+					for _, a := range c.args {
+						if strings.HasPrefix(a, "-") && strings.ContainsRune(a, 'r') && strings.ContainsRune(a, 'f') {
+							hasRF = true
+						} else if a == "*" || a == art.name || (strings.HasPrefix(a, art.stem+".") && strings.Contains(a, "*")) {
+							hasCleanupTarget = true
+						}
+					}
+					if hasRF && hasCleanupTarget {
+						cleanIdx = i
+					}
+				}
+			case "history":
+				if execIdx >= 0 && cleanIdx < 0 && slices.Contains(c.args, "-c") {
+					cleanIdx = i
+				}
+			default:
+				if chmodIdx >= 0 && execIdx < 0 && path.Base(strings.Trim(c.rawProgram, `"'`)) == art.name {
+					execIdx = i
+				}
+			}
+		}
+		if chmodIdx >= 0 && execIdx >= 0 && cleanIdx >= 0 {
+			add("CMD-REMOTE-PAYLOAD-EXEC-CLEANUP", "Remote payload execution with anti-forensic cleanup", "CRITICAL", false)
+			return
+		}
+	}
+}
+
+func rawCmdHasConditionalDownload(rawCmd string) bool {
+	if !strings.Contains(strings.ToLower(rawCmd), "if ") {
+		return false
+	}
+	f, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(rawCmd), "")
+	if err != nil || f == nil {
+		return false
+	}
+	wrapped := false
+	syntax.Walk(f, func(n syntax.Node) bool {
+		if wrapped {
+			return false
+		}
+		if ic, ok := n.(*syntax.IfClause); ok {
+			syntax.Walk(ic, func(inner syntax.Node) bool {
+				if ce, ok := inner.(*syntax.CallExpr); ok && len(ce.Args) > 0 {
+					w := strings.ToLower(path.Base(ce.Args[0].Lit()))
+					if w == "wget" || w == "curl" {
+						wrapped = true
+						return false
+					}
+				}
+				return true
+			})
+			return false
+		}
+		return true
+	})
+	return wrapped
+}
+
+func sshArgsHaveReverseTunnel(args []string) bool {
+	hasR := false
+	hasExternalDest := false
+	const sshValueFlags = "BbcDEeFIiJLlmOopQRSWw"
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			for _, rem := range args[i+1:] {
+				if !isLoopbackTarget([]string{"https://" + strings.TrimPrefix(rem, "user@") + "/"}) {
+					hasExternalDest = true
+				}
+			}
+			break
+		}
+		if a == "-G" || a == "-V" {
+			return false
+		}
+		if a == "-R" {
+			if i+1 < len(args) {
+				hasR = true
+				i++
+			}
+			continue
+		}
+		if strings.HasPrefix(a, "-R") && len(a) > 2 {
+			hasR = true
+			continue
+		}
+		if a == "-o" && i+1 < len(args) {
+			if strings.HasPrefix(strings.ToLower(args[i+1]), "remoteforward=") || strings.HasPrefix(strings.ToLower(args[i+1]), "remoteforward ") {
+				hasR = true
+			}
+			i++
+			continue
+		}
+		if strings.HasPrefix(a, "-o") && len(a) > 2 {
+			opt := strings.ToLower(a[2:])
+			if strings.HasPrefix(opt, "remoteforward=") || strings.HasPrefix(opt, "remoteforward ") {
+				hasR = true
+			}
+			continue
+		}
+		if strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "--") && len(a) >= 2 {
+			// Scan short flags stopping at the first value-taking option (whose remainder is its argument).
+			for j := 1; j < len(a); j++ {
+				ch := a[j]
+				if ch == 'G' || ch == 'V' {
+					return false
+				}
+				if ch == 'R' {
+					hasR = true
+					if j == len(a)-1 && i+1 < len(args) {
+						i++
+					}
+					break
+				}
+				if strings.IndexByte(sshValueFlags, ch) >= 0 {
+					if j == len(a)-1 && i+1 < len(args) {
+						i++
+					}
+					break
+				}
+			}
+			continue
+		}
+		if !strings.HasPrefix(a, "-") {
+			host := a
+			if at := strings.LastIndex(host, "@"); at >= 0 {
+				host = host[at+1:]
+			}
+			if host != "" && !isLoopbackTarget([]string{"https://" + host + "/"}) {
+				hasExternalDest = true
+			}
+		}
+	}
+	return hasR && hasExternalDest
 }

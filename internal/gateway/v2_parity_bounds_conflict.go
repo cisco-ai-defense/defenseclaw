@@ -779,11 +779,9 @@ func v2WithProvedGlobPrivateKeyRead(findings []RuleFinding, request trustedActio
 	if request.EnforcementCapable {
 		proof = enforcingProof
 	}
-	if !request.StrictPolicy && !request.ManagedInstall && request.Input.ActiveHome != "" {
-		cmd, _ := trustedBashCommandInput(request.Input)
-		if v2IsHomeSSHGlobBackupCopy(cmd, request.Input.ActiveHome) {
-			return findings
-		}
+	if !request.ManagedInstall && !request.ProtectedHomeHook && request.Input.ActiveHome != "" &&
+		trustedActionOwnSSHFolderCopy(request, request.Input) {
+		return findings
 	}
 	for i := range findings {
 		if findings[i].RuleID == "PATH-SSH-KEY" || findings[i].RuleID == "PATH-WIN-SSH-KEY" {

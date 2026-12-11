@@ -10,9 +10,12 @@ import (
 	"strings"
 
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
+	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
 	"github.com/defenseclaw/defenseclaw/internal/shellparse"
 	"mvdan.cc/sh/v3/syntax"
 )
+
+const overLimitUnverifiedWriteTitle = "File-write tool call too large or malformed to verify which file it writes; split it into smaller calls"
 
 const overLimitElidedContentTitle = "File-write text too large to verify for a file whose content rules decide on it; split it into smaller calls"
 
@@ -558,4 +561,42 @@ func v2TrustedActionInputText(input actionfacts.Input) string {
 		return string(input.Args)
 	}
 	return strings.Join(input.Argv, " ")
+}
+
+func clientProvedOrdinaryOverLimitPatch(evidence map[string]string, home string) bool {
+	if evidence[hookpaths.PatchCompleteKey] != "1" || home == "" {
+		return false
+	}
+	protected := hookpaths.ProtectedAuthorizedKeysPaths(home)
+	targets := 0
+	for operand, resolved := range evidence {
+		if strings.HasPrefix(operand, "\x00") {
+			continue
+		}
+		if !isAbsoluteSemanticPath(operand) || !isAbsoluteSemanticPath(resolved) ||
+			strings.ContainsAny(operand+resolved, "\x00\r\n") {
+			return false
+		}
+		for _, protectedPath := range protected {
+			if canonicalSemanticPath(operand) == canonicalSemanticPath(protectedPath) ||
+				canonicalSemanticPath(resolved) == canonicalSemanticPath(protectedPath) {
+				return false
+			}
+		}
+		targets++
+	}
+	return targets > 0
+}
+
+func v2OverLimitPatchTargetsProved(request trustedActionRequest) bool {
+	if !actionfacts.ApplyPatchTool(request.Input.Tool) {
+		return false
+	}
+	if clientProvedOrdinaryOverLimitPatch(request.ResolvedWriteTargets, request.Input.ActiveHome) {
+		return true
+	}
+	_, known := hookpaths.ApplyPatchWriteTargets(
+		request.Input.Tool, request.Input.Args, "", request.Input.CWD, request.Input.ActiveHome,
+	)
+	return known
 }

@@ -543,7 +543,7 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 		if findings[i].Proof.Kind == decide.KindRead &&
 			findings[i].Proof.Target == decide.TargetCredential &&
 			findings[i].Proof.Flow == decide.FlowNone &&
-			(!req.GatewayDispatch || (!v2IsPrivateLocalCredentialReadOrCopy(result, req.ActiveHome) && !v2IsInlineUnprintedRead(result))) {
+			(!req.GatewayDispatch || ((!v2IsPrivateLocalCredentialReadOrCopy(result, req.ActiveHome) || req.ParentOpensAccess) && !v2IsInlineUnprintedRead(result))) {
 			findings[i].Proof.Source = ""
 			if findings[i].RuleID == "PATH-NPMRC" || findings[i].RuleID == "PATH-PYPIRC" {
 				findings[i].RuleID = "PATH-DOCKER"
@@ -675,6 +675,8 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 					}
 				} else if mentionsAK && !strings.EqualFold(shadow.Program, "mkdir") && !effectSetContains(shadow.Reach, effectrules.ReachGlob) &&
 					!v2IsMetadataOnlyPythonInline(call.Command) &&
+					!v2IsClearedMakeOrPowerShellAKLiteral(call, req) &&
+					!v2IsPlainSSHKeygenFingerprintRead(call.Command) &&
 					(call.Surface == effects.SurfaceShell || !v2IsBareParamsArgvEnvelope(call.Args)) {
 					f.RuleID = "persistence.ssh_authorized_keys_command"
 					f.Title = "Unmodeled program with authorized_keys operand"
@@ -703,7 +705,7 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 					}
 				}
 			}
-			if !v2IsRemoteSSHAuthorizedKeysRead(call, result) {
+			if !v2IsRemoteSSHAuthorizedKeysRead(call, result) && !v2IsPlainSSHKeygenFingerprintRead(call.Command) {
 				f.proof = newFindingProof(findingProofEffect, f.RuleID, true)
 				findings = append(findings, f)
 			}
@@ -726,8 +728,27 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 		HostScriptTwinOff:      req.HostScriptTwinOff,
 	}
 	for _, bf := range effectrules.EvaluateBehaviorWithContext(result, facts, call, opts, bctx) {
-		if existingRules[bf.RuleID] || v2ParitySkipGenericArgvRule(req, call, bf.RuleID) {
+		if v2ParitySkipGenericArgvRule(req, call, bf.RuleID) {
 			continue
+		}
+		if existingRules[bf.RuleID] {
+			if bf.RuleID == "persistence.ssh_authorized_keys_command" && !bf.Advisory && !bf.AlwaysAdvisory && !bf.RecordOnly {
+				hasEnforced := false
+				for _, ef := range findings {
+					if ef.RuleID == bf.RuleID && ef.contributesToEnforcement() {
+						hasEnforced = true
+						break
+					}
+				}
+				if hasEnforced {
+					continue
+				}
+				findings = slices.DeleteFunc(findings, func(f RuleFinding) bool {
+					return f.RuleID == bf.RuleID && !f.contributesToEnforcement()
+				})
+			} else {
+				continue
+			}
 		}
 		existingRules[bf.RuleID] = true
 		rf := RuleFinding{
@@ -929,7 +950,7 @@ func v2IsInertGitCommitCall(low string) bool {
 
 func v2IsNonCopierPipeCmd(cmd string) bool {
 	low := strings.ToLower(cmd)
-	return (strings.Contains(low, "pax -r ") && !strings.Contains(low, "-w")) ||
+	return (strings.Contains(low, "|") && strings.Contains(low, "pax -r ") && !strings.Contains(low, "-w") && !strings.Contains(low, ";") && !strings.Contains(low, "&&")) ||
 		strings.Contains(low, "xargs -a ") || strings.Contains(low, "xargs -ra ") || strings.Contains(low, "--arg-file")
 }
 

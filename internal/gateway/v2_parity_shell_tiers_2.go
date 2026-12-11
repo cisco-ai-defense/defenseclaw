@@ -8,7 +8,6 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/effectrules"
 	"github.com/defenseclaw/defenseclaw/internal/effects"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/decide"
-	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
 	"github.com/defenseclaw/defenseclaw/internal/winpath"
 	"mvdan.cc/sh/v3/syntax"
 	"path"
@@ -336,11 +335,24 @@ func v2RequestHomePlaces(request trustedActionRequest) homePlaceView {
 }
 
 func v2IsPrivateHomeSSHBackupCopy(call effects.Call, res effects.Result, activeHome string, places homePlaceView) bool {
+	if activeHome == "" {
+		return false
+	}
+	req := trustedActionRequest{
+		Input:           actionfacts.Input{Tool: "Bash", Command: call.Command, ActiveHome: activeHome},
+		guestHomePlaces: places,
+	}
+	if trustedActionCallOpensAccess(req) {
+		return false
+	}
+	if trustedActionOwnSSHFolderCopy(req, req.Input) {
+		return true
+	}
 	lowCmd := strings.ToLower(strings.TrimSpace(call.Command))
 	if strings.HasPrefix(lowCmd, "ssh ") || strings.HasPrefix(lowCmd, "sudo ") || strings.HasPrefix(lowCmd, "doas ") || strings.HasPrefix(lowCmd, "su ") {
 		return false
 	}
-	for _, bad := range []string{"chmod", "chown", "umask", "curl", "wget", "nc ", "scp ", "rsync ", " ssh ", ";ssh ", "|ssh ", "&ssh ", " sudo ", ";sudo ", "&sudo ", " doas ", "cat ", "head ", "tail "} {
+	for _, bad := range []string{"chown", "chgrp", "setfacl", "setcap", "icacls", "curl", "wget", "nc ", "scp ", "rsync ", " ssh ", ";ssh ", "|ssh ", "&ssh ", " sudo ", ";sudo ", "&sudo ", " doas ", "cat ", "head ", "tail "} {
 		if strings.Contains(lowCmd, bad) {
 			return false
 		}
@@ -353,7 +365,7 @@ func v2IsPrivateHomeSSHBackupCopy(call effects.Call, res effects.Result, activeH
 			continue
 		}
 		prog := strings.ToLower(path.Base(e.Origin.Program))
-		if prog != "cp" {
+		if prog != "cp" && prog != "gcp" && prog != "mkdir" && prog != "chmod" {
 			return false
 		}
 		p := path.Clean(strings.ReplaceAll(firstNonEmptyStr(e.Target.Physical, e.Target.Path, e.Target.Glob, e.Target.Lexical, e.Target.Spelling), `\`, "/"))
@@ -368,20 +380,29 @@ func v2IsPrivateHomeSSHBackupCopy(call effects.Call, res effects.Result, activeH
 			if lp == lowHome+"/.ssh" || strings.HasPrefix(lp, lowHome+"/.ssh/") {
 				return false
 			}
-			if !strings.HasPrefix(lp, lowHome+"/") {
+			if !places.privateHome(p, activeHome) {
 				return false
 			}
-			if places != nil {
-				if !places.byName && !places.places[p] {
-					return false
-				}
-			} else if !hookpaths.HomePlaceOwnerOnly(p) {
-				return false
+			if prog == "cp" || prog == "gcp" {
+				sawDest = true
 			}
-			sawDest = true
 		}
 	}
 	return sawSSHRead && sawDest
+}
+
+func v2IsPrivateHomeSSHBackupCopyRequest(request trustedActionRequest, call effects.Call, res effects.Result) bool {
+	if request.ProtectedHomeHook || request.ManagedInstall || request.Input.ActiveHome == "" {
+		return false
+	}
+	if trustedActionCallOpensAccess(request) {
+		return false
+	}
+	if trustedActionOwnSSHFolderCopy(request, request.Input) {
+		return true
+	}
+	home := strings.TrimRight(strings.ReplaceAll(request.Input.ActiveHome, `\`, "/"), "/")
+	return v2IsPrivateHomeSSHBackupCopy(call, res, home, v2RequestHomePlaces(request))
 }
 
 func v2UploadIsDotEnvOnly(res effects.Result) bool {

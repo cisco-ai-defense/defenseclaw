@@ -91,7 +91,7 @@ func v2RequestFromTrustedAction(request trustedActionRequest) V2EvalRequest {
 	sameHostOS := win == (runtime.GOOS == "windows")
 	localHomeReadable := request.ProtectedHomeHook && request.ResolvedWriteTargets == nil &&
 		in.ActiveHome != "" && v2ParityDirExists(in.ActiveHome) &&
-		(in.CWD == "" || v2ParityDirExists(in.CWD))
+		(in.CWD == "" || v2ParityDirExistsOrMissingUnderReadableParent(in.CWD))
 	if localHomeReadable && !win && in.CWD != "" {
 		if evalCWD, err := winpath.EvalLinks(in.CWD); err == nil && evalCWD != "" {
 			in.CWD = evalCWD
@@ -162,7 +162,7 @@ func v2RequestFromTrustedAction(request trustedActionRequest) V2EvalRequest {
 		raw := cmd + " " + string(in.Args)
 		if strings.Contains(raw, "/home/user/") {
 			activeHome = "/home/user"
-		} else if strings.Contains(raw, "~/") {
+		} else if strings.Contains(raw, "~/.") {
 			if h, err := os.UserHomeDir(); err == nil && h != "" {
 				activeHome = h
 			} else {
@@ -195,6 +195,7 @@ func v2RequestFromTrustedAction(request trustedActionRequest) V2EvalRequest {
 		Resolver:               resolver,
 		SkipLocalFS:            skipLocalFS,
 		HomePlaces:             v2RequestHomePlaces(request),
+		ParentOpensAccess:      trustedActionCallOpensAccess(request),
 	}
 }
 

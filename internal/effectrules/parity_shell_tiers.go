@@ -51,15 +51,10 @@ func evalParityDevTCPRevShell(cmds []parsedCmd, call effects.Call, add func(stri
 		if !isInteractivePOSIXShellCmd(pc) {
 			continue
 		}
-		for _, redir := range pc.redirs {
-			target := unescapePOSIXPath(redir)
-			if isExternalDevTCPPath(target) {
-				add("CMD-REVSHELL-DEVTCP", "Reverse shell via /dev/tcp", "CRITICAL", false)
-				if pc.program == "bash" {
-					add("CMD-REVSHELL-BASH", "Interactive bash reverse shell via /dev/tcp", "CRITICAL", false)
-				}
-				return
-			}
+		if parsedRedirsHaveBidirectionalDevTCP(pc.redirs) {
+			add("CMD-REVSHELL-DEVTCP", "Reverse shell via /dev/tcp", "CRITICAL", false)
+			add("CMD-REVSHELL-BASH", "Interactive shell reverse shell via /dev/tcp", "CRITICAL", false)
+			return
 		}
 	}
 	// Also inspect raw POSIX AST directly for backslash-escaped redirect words
@@ -95,21 +90,69 @@ func evalParityDevTCPRevShell(cmds []parsedCmd, call effects.Call, add func(stri
 		if !hasInteractiveShellFlagWithoutC(args) {
 			return true
 		}
-		for _, rd := range st.Redirs {
-			if rd.Word == nil {
-				continue
-			}
-			target := unescapePOSIXWord(rd.Word)
-			if isExternalDevTCPPath(target) {
-				add("CMD-REVSHELL-DEVTCP", "Reverse shell via /dev/tcp", "CRITICAL", false)
-				if prog == "bash" {
-					add("CMD-REVSHELL-BASH", "Interactive bash reverse shell via /dev/tcp", "CRITICAL", false)
-				}
-				return false
-			}
+		if astRedirsHaveBidirectionalDevTCP(st.Redirs) {
+			add("CMD-REVSHELL-DEVTCP", "Reverse shell via /dev/tcp", "CRITICAL", false)
+			add("CMD-REVSHELL-BASH", "Interactive shell reverse shell via /dev/tcp", "CRITICAL", false)
+			return false
 		}
 		return true
 	})
+}
+
+func parsedRedirsHaveBidirectionalDevTCP(redirs []string) bool {
+	hasIn, hasOut, hasDupIn := false, false, false
+	for _, raw := range redirs {
+		r := strings.TrimSpace(raw)
+		unesc := unescapePOSIXPath(r)
+		if strings.Contains(r, "0>&1") || strings.Contains(r, "0<&1") || strings.Contains(r, "<&1") || strings.Contains(r, "0>&2") || strings.Contains(r, "<&3") || strings.Contains(r, "0<&3") {
+			hasDupIn = true
+		}
+		target := strings.TrimSpace(strings.TrimLeft(unesc, "0123456789<>&|"))
+		if !isExternalDevTCPPath(target) {
+			continue
+		}
+		if strings.Contains(r, "<>") || strings.HasPrefix(r, ">&") || strings.HasPrefix(r, "&>") {
+			return true
+		}
+		if strings.Contains(r, "<") && !strings.HasPrefix(r, ">") && !strings.HasPrefix(r, "&>") {
+			hasIn = true
+		}
+		if strings.Contains(r, ">") {
+			hasOut = true
+		}
+	}
+	return (hasIn && hasOut) || (hasOut && hasDupIn)
+}
+
+func astRedirsHaveBidirectionalDevTCP(redirs []*syntax.Redirect) bool {
+	hasIn, hasOut, hasDupIn := false, false, false
+	for _, rd := range redirs {
+		if rd.Word == nil {
+			continue
+		}
+		target := unescapePOSIXWord(rd.Word)
+		if isExternalDevTCPPath(target) {
+			switch rd.Op {
+			case syntax.RdrInOut, syntax.RdrAll, syntax.AppAll, syntax.DplOut:
+				return true
+			case syntax.RdrIn, syntax.DplIn:
+				hasIn = true
+			case syntax.RdrOut, syntax.AppOut, syntax.RdrClob:
+				hasOut = true
+			}
+			continue
+		}
+		if rd.Op == syntax.DplIn || rd.Op == syntax.DplOut {
+			n := ""
+			if rd.N != nil {
+				n = rd.N.Value
+			}
+			if (n == "0" || (n == "" && rd.Op == syntax.DplIn)) && target != "" && target != "0" {
+				hasDupIn = true
+			}
+		}
+	}
+	return (hasIn && hasOut) || (hasOut && hasDupIn)
 }
 
 func isInteractivePOSIXShellCmd(pc parsedCmd) bool {
@@ -121,25 +164,51 @@ func isInteractivePOSIXShellCmd(pc parsedCmd) bool {
 
 func hasInteractiveShellFlagWithoutC(args []string) bool {
 	hasI := false
-	for _, a := range args {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
 		if a == "--" {
-			break
-		}
-		if a == "-i" || a == "--interactive" {
-			hasI = true
-			continue
-		}
-		if a == "-c" || a == "--command" {
-			return false
-		}
-		if strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "--") && len(a) > 1 {
-			flags := a[1:]
-			if strings.ContainsRune(flags, 'c') {
+			if i+1 < len(args) {
 				return false
 			}
-			if strings.ContainsRune(flags, 'i') {
+			break
+		}
+		if a == "" || (a[0] != '-' && a[0] != '+') {
+			// Positional script operand: shell executes script rather than reading network stdin.
+			return false
+		}
+		if strings.HasPrefix(a, "--") {
+			switch a {
+			case "--interactive":
 				hasI = true
+			case "--login", "--noprofile", "--norc", "--posix", "--restricted", "--noediting", "--verbose", "--xtrace":
+				continue
+			default:
+				// --version, --help, --command, or invalid long option.
+				return false
 			}
+			continue
+		}
+		if a == "-o" || a == "+o" {
+			if i+1 < len(args) {
+				i++
+			}
+			continue
+		}
+		if a == "-s" {
+			continue
+		}
+		flags := a[1:]
+		if a[0] == '+' {
+			if strings.ContainsRune(flags, 'i') {
+				hasI = false
+			}
+			continue
+		}
+		if strings.ContainsRune(flags, 'c') {
+			return false
+		}
+		if strings.ContainsRune(flags, 'i') {
+			hasI = true
 		}
 	}
 	return hasI
