@@ -603,7 +603,7 @@ done < <(defenseclaw_extract_trace_context)
   done < <(defenseclaw_user_identity_args)
 fi
 {{else}}defenseclaw_user_identity_header_args
-{{end}}{{if and (not .SecureClient) (not .Sandbox)}}
+{{end}}{{if not .Sandbox}}
 # Claude Cowork runs this hook from the Claude Code engine Claude Desktop
 # bundles, with CLAUDE_CODE_IS_COWORK=1: the call names its Cowork session for
 # the audit (X-DefenseClaw-Cowork, hookexec.CoworkHeader), as the native
@@ -696,8 +696,8 @@ defenseclaw_hook_post() {
 {{if and .Managed (not .SecureClient)}}    "${RESOLVED_HEADER_ARGS[@]+"${RESOLVED_HEADER_ARGS[@]}"}" \
 {{end}}    "${AUTH_HEADER_ARGS[@]+"${AUTH_HEADER_ARGS[@]}"}" \
     "${TRACE_HEADER_ARGS[@]+"${TRACE_HEADER_ARGS[@]}"}" \
-    "${IDENTITY_HEADER_ARGS[@]+"${IDENTITY_HEADER_ARGS[@]}"}"{{if not .SecureClient}} \
-    "${COWORK_HEADER_ARGS[@]+"${COWORK_HEADER_ARGS[@]}"}"{{end}}{{if .HookSocketTransportSH}} \
+    "${IDENTITY_HEADER_ARGS[@]+"${IDENTITY_HEADER_ARGS[@]}"}" \
+    "${COWORK_HEADER_ARGS[@]+"${COWORK_HEADER_ARGS[@]}"}"{{if .HookSocketTransportSH}} \
     -H "X-DefenseClaw-Hook-Bridge: shell" \
     --unix-socket "${DEFENSECLAW_HOOK_SOCKET}"{{end}}
 }

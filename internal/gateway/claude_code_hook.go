@@ -289,7 +289,8 @@ func (a *APIServer) evaluateClaudeCodeHook(ctx context.Context, req claudeCodeHo
 		}
 		// Cowork's VM shell, web fetch and browser navigation are judged as
 		// Bash, WebFetch and a WebFetch URL (claudeCodeCoworkInspectionFor).
-		// Secure Client keeps the request of main (coworkInspected).
+		// Secure Client maps the inspection name for engine-hosted workspace
+		// shell and fetch calls.
 		actionArgs, shellTool := toolArgs, toolName
 		var coworkDialect actionfacts.Dialect
 		var coworkDeny *ToolInspectVerdict
@@ -301,6 +302,9 @@ func (a *APIServer) evaluateClaudeCodeHook(ctx context.Context, req claudeCodeHo
 				// and MCP server blocks: a deny of either wins.
 				coworkDeny = a.claudeCodeCoworkNativeDeny(ctx, strings.TrimSpace(toolName), req.CWD)
 			}
+		}
+		if a.managedAIDOnly() {
+			toolRequest.Tool = claudeCodeCoworkAIDTool(req, toolName, toolArgs)
 		}
 		command, commandTool := sandboxShellCommand(ctx, "claudecode", req.HookEventName, shellTool, actionTool, actionArgs)
 		actionInput := actionfacts.Input{
