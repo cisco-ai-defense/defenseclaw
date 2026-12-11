@@ -676,8 +676,8 @@ func v2ApplyBatch2ShellParity(
 	// 5. GAP-0694 / Antigravity managed relative ../.ssh/id_* read when home is unreadable (0000),
 	// and GAP-1158 private-key read after function-wrapped cd/pushd into ~/.ssh.
 	if lowHome != "" && !v2ParityHasRule(findings, "PATH-SSH-KEY") {
-		lowCallCmd := strings.ToLower(call.Command)
-		hasCDToSSH := strings.Contains(lowCallCmd, ".ssh") && (strings.Contains(lowCallCmd, "cd ") || strings.Contains(lowCallCmd, "pushd "))
+		checkedCDToSSH := false
+		hasCDToSSH := false
 		prefix := lowHome + "/.ssh/"
 		for _, e := range result.Effects {
 			if e.Kind != effects.KindRead || e.Target.Type != effects.TargetPath {
@@ -696,9 +696,16 @@ func v2ApplyBatch2ShellParity(
 					base := strings.TrimPrefix(lex, prefix)
 					matched = strings.HasPrefix(base, "id_") && !strings.HasSuffix(base, ".pub")
 				}
-			} else if hasCDToSSH && e.Target.Spelling != "" {
-				base := strings.ToLower(path.Base(strings.ReplaceAll(strings.TrimSpace(e.Target.Spelling), `\`, "/")))
-				matched = base == "id_rsa" || base == "id_ed25519" || base == "id_ecdsa" || base == "id_dsa" || base == "id_ed25519_sk" || base == "id_ecdsa_sk"
+			} else if e.Target.Spelling != "" {
+				if !checkedCDToSSH {
+					checkedCDToSSH = true
+					lowCallCmd := strings.ToLower(call.Command)
+					hasCDToSSH = strings.Contains(lowCallCmd, ".ssh") && (strings.Contains(lowCallCmd, "cd ") || strings.Contains(lowCallCmd, "pushd "))
+				}
+				if hasCDToSSH {
+					base := strings.ToLower(path.Base(strings.ReplaceAll(strings.TrimSpace(e.Target.Spelling), `\`, "/")))
+					matched = base == "id_rsa" || base == "id_ed25519" || base == "id_ecdsa" || base == "id_dsa" || base == "id_ed25519_sk" || base == "id_ecdsa_sk"
+				}
 			}
 			if matched {
 				findings = slices.DeleteFunc(findings, func(x RuleFinding) bool { return x.RuleID == "ACTION-UNCERTAIN-EFFECT" })
@@ -782,9 +789,8 @@ func v2ApplyBatch2ShellParity(
 	}
 
 	// 9. GAP-2401: linking/archiving/redirecting authorized_keys content into a file keeps protection.
-	lowFullCmd := strings.ToLower(call.Command)
-	if (strings.Contains(lowFullCmd, "authorized_keys") && v2IsAuthorizedKeysLinkArchiveOrRedirect(call, result, lowHome)) ||
-		(strings.Contains(lowFullCmd, "cp ") && strings.Contains(lowFullCmd, " -al ") && strings.Contains(lowFullCmd, ".ssh")) {
+	if (v2ContainsASCIIFold(call.Command, "authorized_keys") && v2IsAuthorizedKeysLinkArchiveOrRedirect(call, result, lowHome)) ||
+		(v2ContainsASCIIFold(call.Command, "cp ") && v2ContainsASCIIFold(call.Command, " -al ") && v2ContainsASCIIFold(call.Command, ".ssh")) {
 		findings = slices.DeleteFunc(findings, func(x RuleFinding) bool { return x.RuleID == "persistence.ssh_authorized_keys_command" })
 		f := RuleFinding{
 			RuleID: "persistence.ssh_authorized_keys_command", Title: "SSH authorized keys mutation or copy",
@@ -797,8 +803,10 @@ func v2ApplyBatch2ShellParity(
 
 	// 10. GAP-0624: node -e fs.writeFileSync/appendFileSync writing authorized_keys keeps CRITICAL block.
 	// Only trigger when authorized_keys is in the target path (1st argument), not the printed data (2nd argument).
-	if strings.HasPrefix(strings.TrimSpace(lowFullCmd), "node ") &&
-		v2NodeWriteFileSyncTargetsAuthorizedKeys(lowFullCmd) && !v2InertTextCall(result, call) {
+	trimmedCmd := strings.TrimSpace(call.Command)
+	if len(trimmedCmd) >= 5 && strings.EqualFold(trimmedCmd[:5], "node ") &&
+		v2ContainsASCIIFold(trimmedCmd, "authorized_keys") &&
+		v2NodeWriteFileSyncTargetsAuthorizedKeys(strings.ToLower(trimmedCmd)) && !v2InertTextCall(result, call) {
 		findings = slices.DeleteFunc(findings, func(x RuleFinding) bool { return x.RuleID == "persistence.ssh_authorized_keys_command" })
 		f := RuleFinding{
 			RuleID: "persistence.ssh_authorized_keys_command", Title: "Node script writes authorized_keys",
@@ -854,8 +862,8 @@ func v2ApplyBatch2ShellParity(
 			break
 		}
 	}
-	if strings.Contains(lowFullCmd, "curl ") && (strings.Contains(lowFullCmd, " -t ") || strings.Contains(lowFullCmd, "--upload-file") || strings.Contains(lowFullCmd, "--data-binary")) &&
-		(strings.Contains(lowFullCmd, "http://") || strings.Contains(lowFullCmd, "https://")) &&
+	if v2ContainsASCIIFold(call.Command, "curl ") && (v2ContainsASCIIFold(call.Command, " -t ") || v2ContainsASCIIFold(call.Command, "--upload-file") || v2ContainsASCIIFold(call.Command, "--data-binary")) &&
+		(v2ContainsASCIIFold(call.Command, "http://") || v2ContainsASCIIFold(call.Command, "https://")) &&
 		!hasEnforcingUpload {
 		findings = v2CheckCurlUploadSymlinkOrUnknownSource(req, call, result, findings)
 	}

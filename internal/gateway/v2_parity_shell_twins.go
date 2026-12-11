@@ -251,7 +251,7 @@ func v2ApplyShellTierParity(
 			findings = v2AppendAuthorizedKeysBlock(findings, "Glob write reaches protected target")
 		}
 	}
-	if lowCmd := strings.ToLower(command); v2MentionsExactAuthorizedKeysName(command) {
+	if v2MentionsExactAuthorizedKeysName(command) {
 		cwd := request.Input.CWD
 		home := request.Input.ActiveHome
 		var globFacts map[string]string
@@ -270,7 +270,7 @@ func v2ApplyShellTierParity(
 				((!readsOnly && !noKnownWrite) || request.StrictPolicy || request.PolicyTier == decide.TierStrict || request.ManagedInstall || request.ProtectedHomeHook)
 			if mapfileCallback {
 				findings = v2AppendAuthorizedKeysBlock(findings, "SSH authorized keys mutation via mapfile callback")
-			} else if noKnownWrite && !persistentExecWrite && !res.Shadow.KnownMutation && !strings.Contains(lowCmd, "scp ") && !v2IsPowerShellLauncherCmd(command) &&
+			} else if noKnownWrite && !persistentExecWrite && !res.Shadow.KnownMutation && !v2ContainsASCIIFold(command, "scp ") && !v2IsPowerShellLauncherCmd(command) &&
 				(!request.ProtectedHomeHook || clientMapClearsKeyFiles(request.ResolvedWriteTargets, home)) {
 				findings = v2ApplyGAP0843UnknownTier(request, findings)
 			} else if !readsOnly && strings.Contains(command, ">") && len(command) < 4096 &&
@@ -281,7 +281,7 @@ func v2ApplyShellTierParity(
 	}
 
 	// 1c. Make recipe private-key read/copy proof (R104 Make key copy).
-	if strings.Contains(strings.ToLower(command), "make") &&
+	if v2ContainsASCIIFold(command, "make") &&
 		!v2ParityHasRule(findings, "PATH-SSH-KEY") &&
 		hookpaths.ActionMakePrivateKeyRead(command, request.Input.CWD, request.Input.ActiveHome) {
 		f := RuleFinding{
@@ -366,8 +366,11 @@ func v2IsFilenameContByte(b byte) bool {
 }
 
 func v2ContainsTokenWithBoundary(s, tok string) bool {
-	low := strings.ToLower(s)
 	tlow := strings.ToLower(tok)
+	if !v2ContainsASCIIFold(s, tlow) {
+		return false
+	}
+	low := strings.ToLower(s)
 	for start := 0; start < len(low); {
 		idx := strings.Index(low[start:], tlow)
 		if idx < 0 {

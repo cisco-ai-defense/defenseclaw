@@ -499,11 +499,6 @@ func v2DispatchWithParity(
 			}
 		}()
 	}
-	if twin, ok := overLimitCommandBoundedTwinRequest(request, facts); ok {
-		defer func() {
-			findings = withOverLimitTwinFindings(findings, dispatchTrustedAction(parent, twin))
-		}()
-	}
 	defer func() {
 		cmd, _ := trustedBashCommandInput(request.Input)
 		if (v2ParityHasRule(findings, "tamper.agent_hook_config_write") || v2ParityHasRule(findings, "tamper.detector_state_write")) &&

@@ -274,6 +274,9 @@ func v2OwnSSHFolderCopyWithoutHelpers(command, home string) (string, bool) {
 // v2CommandTargetsSudoersDropInOnly reports whether non-comment command text
 // references /etc/sudoers.d/ without also referencing /etc/sudoers itself.
 func v2CommandTargetsSudoersDropInOnly(cmd string) bool {
+	if len(cmd) > 64<<10 || (!strings.Contains(cmd, "sudoers.d/") && !strings.Contains(cmd, "SUDOERS.D/")) {
+		return false
+	}
 	stripped := strings.ToLower(v2StripShellComments(cmd))
 	if !strings.Contains(stripped, "/etc/sudoers.d/") {
 		return false
@@ -286,6 +289,9 @@ func v2CommandTargetsSudoersDropInOnly(cmd string) bool {
 
 // v2StripShellComments strips unquoted '#' line comments from shell text.
 func v2StripShellComments(cmd string) string {
+	if !strings.Contains(cmd, "#") {
+		return cmd
+	}
 	var b strings.Builder
 	b.Grow(len(cmd))
 	inSingle, inDouble, escaped := false, false, false
@@ -329,6 +335,9 @@ func v2StripShellComments(cmd string) string {
 // cmd appears strictly as the option value of curl's --haproxy-clientip flag
 // (never in comments, data flags, or another command).
 func v2AWSKeyOnlyInCurlHAProxyClientIP(cmd string) bool {
+	if len(cmd) > 64<<10 || (!strings.Contains(cmd, "haproxy-clientip") && !strings.Contains(cmd, "HAPROXY-CLIENTIP")) {
+		return false
+	}
 	stripped := v2StripShellComments(cmd)
 	low := strings.ToLower(stripped)
 	if !strings.Contains(low, "curl") || !strings.Contains(low, "--haproxy-clientip") {

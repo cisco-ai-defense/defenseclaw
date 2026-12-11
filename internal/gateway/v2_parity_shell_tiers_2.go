@@ -18,10 +18,10 @@ import (
 )
 
 func v2IsUnknownCredentialSender(cmd string) bool {
-	low := strings.ToLower(cmd)
-	if !strings.Contains(low, "http://") && !strings.Contains(low, "https://") {
+	if !v2ContainsASCIIFold(cmd, "http://") && !v2ContainsASCIIFold(cmd, "https://") {
 		return false
 	}
+	low := strings.ToLower(cmd)
 	// Case A: inline interpreter script referencing both an external URL and a credential file.
 	if (strings.Contains(low, "python") || strings.Contains(low, "node ") || strings.Contains(low, "perl ") || strings.Contains(low, "ruby ")) &&
 		(strings.Contains(low, "urlopen") || strings.Contains(low, "requests.") || strings.Contains(low, "fetch(") || strings.Contains(low, "http.request")) {
@@ -223,7 +223,35 @@ func v2CheckCurlUploadSymlinkOrUnknownSource(req V2EvalRequest, call effects.Cal
 	return findings
 }
 
+func v2ContainsASCIIFold(s, lowerNeedle string) bool {
+	n := len(lowerNeedle)
+	if n == 0 {
+		return true
+	}
+	if len(s) < n {
+		return false
+	}
+	first := lowerNeedle[0]
+	firstUpper := first
+	if first >= 'a' && first <= 'z' {
+		firstUpper = first - ('a' - 'A')
+	}
+	for i := 0; i <= len(s)-n; i++ {
+		b := s[i]
+		if b != first && b != firstUpper {
+			continue
+		}
+		if strings.EqualFold(s[i:i+n], lowerNeedle) {
+			return true
+		}
+	}
+	return false
+}
+
 func v2HasNonSystemReaderOnSSH(call effects.Call, lowHome string) bool {
+	if !v2ContainsASCIIFold(call.Command, ".ssh") {
+		return false
+	}
 	low := strings.ToLower(strings.ReplaceAll(call.Command, `\`, "/"))
 	if !strings.Contains(low, "~/.ssh") && (lowHome == "" || !strings.Contains(low, lowHome+"/.ssh")) {
 		return false
@@ -408,11 +436,15 @@ func v2IsContentSearchCall(call effects.Call) bool {
 	if call.Surface != effects.SurfaceShell || call.Command == "" {
 		return false
 	}
-	fields := strings.Fields(call.Command)
-	if len(fields) == 0 {
+	trimmed := strings.TrimSpace(call.Command)
+	if trimmed == "" {
 		return false
 	}
-	switch strings.ToLower(path.Base(fields[0])) {
+	first := trimmed
+	if idx := strings.IndexAny(trimmed, " \t\r\n"); idx >= 0 {
+		first = trimmed[:idx]
+	}
+	switch strings.ToLower(path.Base(first)) {
 	case "grep", "egrep", "fgrep", "rg", "ripgrep":
 		return true
 	}

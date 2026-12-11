@@ -1876,17 +1876,17 @@ func effectProofTarget(sets []string) decide.TargetClass {
 }
 
 var (
-	reReadOnlyBracketTest = regexp.MustCompile(`\[{1,2}\s+-[efdrwxsLh]\s+(?:'[^'\$\x60;&|><()\s]+'|"[^"\$\x60;&|><()\s]+"|[^\]\$\x60;&|><()\s]+)\s*\]{1,2}`)
-	reReadOnlyTestBuiltin = regexp.MustCompile(`\btest\s+-[efdrwxsLh]\s+(?:'[^'\$\x60;&|><()\s]+'|"[^"\$\x60;&|><()\s]+"|[^\$\x60;&|><()\s]+)`)
+	reReadOnlyBracketTest = regexp.MustCompile(`\[{1,2}\s+-[efdrwxsLh]\s+(?:'[^'\x60;&|><()\s]+'|"[^"\x60;&|><()\s]+"|[^\]\x60;&|><()\s]+)\s*\]{1,2}`)
+	reReadOnlyTestBuiltin = regexp.MustCompile(`\btest\s+-[efdrwxsLh]\s+(?:'[^'\x60;&|><()\s]+'|"[^"\x60;&|><()\s]+"|[^\x60;&|><()\s]+)`)
 )
 
 func v2StripReadOnlyTestPredicates(text string) string {
-	if !strings.Contains(text, "[") && !strings.Contains(text, "test ") {
+	if len(text) > 64<<10 || (!strings.Contains(text, "[") && !strings.Contains(text, "test ")) {
 		return text
 	}
 	safeReplace := func(replacement string) func(string) string {
 		return func(match string) string {
-			if strings.ContainsAny(match, "$`;&|><()") {
+			if strings.Contains(match, "$(") || strings.ContainsAny(match, "`;&|><()") {
 				return match
 			}
 			return replacement

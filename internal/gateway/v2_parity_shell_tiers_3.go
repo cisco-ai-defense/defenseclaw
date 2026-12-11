@@ -79,7 +79,8 @@ func v2HasUnmodeledScriptWithAKOperand(call effects.Call, res effects.Result) bo
 
 func v2IsUnforcedFailedLinkCollisionUpload(cmd, cwd string, lstatFn func(string) (os.FileInfo, error)) bool {
 	trimmed := strings.TrimSpace(cmd)
-	if trimmed == "" || strings.ContainsAny(trimmed, "`") || strings.Contains(trimmed, "$(") {
+	if trimmed == "" || !strings.Contains(trimmed, ";") || !strings.Contains(trimmed, "ln") || !strings.Contains(trimmed, "curl") ||
+		strings.ContainsAny(trimmed, "`") || strings.Contains(trimmed, "$(") {
 		return false
 	}
 	f, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(trimmed), "")

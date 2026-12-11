@@ -70,7 +70,8 @@ var (
 // EvaluateBehaviorWithContext runs all pure v2 behavioral rules with optional
 // call metadata (tool resource identity, active home, active agent files).
 func EvaluateBehaviorWithContext(res effects.Result, facts []*semanticpb.EffectFact, call effects.Call, opts effects.Options, ctx BehaviorContext) []BehaviorFinding {
-	out := evaluateBehavior(res, facts, call, opts, ctx)
+	cmds, pipes := extractParsedCommandsWithContext(res, call, opts, ctx)
+	out := evaluateBehaviorWithParsed(res, facts, call, opts, ctx, cmds, pipes)
 	seen := make(map[string]bool, len(out))
 	for _, f := range out {
 		seen[f.RuleID] = true
@@ -91,7 +92,6 @@ func EvaluateBehaviorWithContext(res effects.Result, facts []*semanticpb.EffectF
 
 	evalStructuredToolRules(call, opts, ctx, add)
 	evalExtendedEffectRules(res, facts, call, opts, ctx, add)
-	cmds, pipes := extractParsedCommandsWithContext(res, call, opts, ctx)
 	evalExtendedCommandRules(cmds, pipes, res, call, opts, ctx, add)
 	addFinding := func(bf BehaviorFinding) {
 		if bf.RuleID == "" || seen[bf.RuleID] {

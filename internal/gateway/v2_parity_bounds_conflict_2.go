@@ -20,10 +20,28 @@ import (
 )
 
 func v2MentionsArchiveExtractor(command string) bool {
-	text := strings.ToLower(v2ArchiveReplacer.Replace(command))
-	for _, name := range []string{"tar", "unzip", "7z", "cpio", "ditto", "zipfile", "unpack_archive", "expand-archive", "extracttodirectory"} {
-		if strings.Contains(text, name) {
+	const chunkSize = 8192
+	const overlap = 64
+	names := []string{"tar", "unzip", "7z", "cpio", "ditto", "zipfile", "unpack_archive", "expand-archive", "extracttodirectory"}
+	check := func(seg string) bool {
+		text := strings.ToLower(v2ArchiveReplacer.Replace(seg))
+		for _, name := range names {
+			if strings.Contains(text, name) {
+				return true
+			}
+		}
+		return false
+	}
+	if len(command) <= chunkSize {
+		return check(command)
+	}
+	for start := 0; start < len(command); start += chunkSize - overlap {
+		end := min(start+chunkSize, len(command))
+		if check(command[start:end]) {
 			return true
+		}
+		if end == len(command) {
+			break
 		}
 	}
 	return false
@@ -308,6 +326,7 @@ func v2WithPowerShellCapPieces(parent context.Context, request trustedActionRequ
 		return findings
 	}
 	if !trustedPowerShellExecutionTool(request.Input.Tool) &&
+		request.Input.DialectHint != actionfacts.DialectPowerShell &&
 		!windowsShapedPath(request.Input.CWD) && !windowsShapedPath(request.Input.ActiveHome) {
 		return findings
 	}
@@ -341,7 +360,7 @@ func v2WithPowerShellCapPieces(parent context.Context, request trustedActionRequ
 			continue
 		}
 		lowPiece := strings.ToLower(piece)
-		redirState := strings.Contains(lowPiece, ".defenseclaw") && strings.Contains(lowPiece, ">")
+		redirState := strings.Contains(lowPiece, ".defenseclaw") && strings.Contains(strings.ReplaceAll(lowPiece, "#>", ""), ">")
 		if !v2PowerShellSpelledStateWrite(piece, request.Input.ActiveHome) && !redirState {
 			continue
 		}
@@ -829,12 +848,15 @@ func v2MarkExactFallbackEvidence(request trustedActionRequest, facts actionfacts
 	}
 	profile := v2ProfileForRequest(request)
 	cmd, _ := trustedBashCommandInput(request.Input)
-	lowCmd := strings.ToLower(cmd)
+	var lowCmd string
+	if len(cmd) <= 64<<10 {
+		lowCmd = strings.ToLower(cmd)
+	}
 	partial := facts.Parse.Status != actionfacts.StatusComplete && facts.Parse.Status != actionfacts.StatusNotApplicable
 
 	// Drop strict-only /etc/sudoers.d/ PATH-ETC-SUDOERS drop-in writes outside strict profile
 	// ONLY when the command targets /etc/sudoers.d/* and does NOT also reference /etc/sudoers itself.
-	if profile != "strict" && v2CommandTargetsSudoersDropInOnly(cmd) {
+	if profile != "strict" && len(cmd) <= 64<<10 && strings.Contains(lowCmd, "/etc/sudoers.d/") && v2CommandTargetsSudoersDropInOnly(cmd) {
 		findings = slices.DeleteFunc(findings, func(f RuleFinding) bool {
 			return f.RuleID == "PATH-ETC-SUDOERS"
 		})

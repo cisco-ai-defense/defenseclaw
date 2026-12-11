@@ -352,6 +352,21 @@ func v2ParityStripPaddedArgsLimit(res V2EvalResult) V2EvalResult {
 	return res
 }
 
+func v2ParityHasOnlyPSReadingLimit(res V2EvalResult) bool {
+	if len(res.Findings) == 0 {
+		return false
+	}
+	sawLimit := false
+	for _, f := range res.Findings {
+		if f.RuleID == evaluationLimitRuleID {
+			sawLimit = true
+			continue
+		}
+		return false
+	}
+	return sawLimit
+}
+
 func v2ParityEvaluateMCPCommandCandidates(req V2EvalRequest, base V2EvalResult) V2EvalResult {
 	if actionfacts.KnownTool(req.Tool) || v2IsShellTool(req.Tool) {
 		return base
@@ -369,6 +384,19 @@ func v2ParityEvaluateMCPCommandCandidates(req V2EvalRequest, base V2EvalResult) 
 		// over the args cap; each extracted command candidate is evaluated below
 		// without stripping its own parse-failure or over-limit findings.
 		base = v2ParityStripPaddedArgsLimit(base)
+	} else if genericWinMCP && !argsOverLimit && v2ParityHasOnlyPSReadingLimit(base) {
+		// GAP-2640: a generic tool's code text (e.g. Playwright JS under "command"/"script")
+		// must not gain a PowerShell-only ACTION-COMPOUND-LIMIT that POSIX does not emit.
+		// Keep the limit whenever the POSIX reading also hits a limit or parse failure.
+		posixReq := req
+		posixReq.Windows = false
+		posixReq.Dialect = effects.DialectPOSIX
+		posixReq.ActiveHome = ""
+		posixReq.CWD = ""
+		posixRes := evaluateV2StandaloneSingle(posixReq)
+		if !v2ParityHasRule(posixRes.Findings, evaluationLimitRuleID) && !v2ParityHasRule(posixRes.Findings, parseFailureRuleID) {
+			base = v2ParityStripPaddedArgsLimit(base)
+		}
 	}
 	best := base
 	if req.Command == "" && len(req.Argv) == 0 && len(req.Args) > 0 && !actionfacts.KnownTool(req.Tool) {
@@ -398,6 +426,16 @@ func v2ParityEvaluateMCPCommandCandidates(req V2EvalRequest, base V2EvalResult) 
 		res := evaluateV2StandaloneSingle(candReq)
 		if c.codeBody {
 			res = v2ParityFilterBenignCodeBody(res)
+		} else if genericWinMCP && len(c.cmd) <= 64<<10 && v2ParityHasOnlyPSReadingLimit(res) {
+			posixCand := candReq
+			posixCand.Windows = false
+			posixCand.Dialect = effects.DialectPOSIX
+			posixCand.ActiveHome = ""
+			posixCand.CWD = ""
+			posixRes := evaluateV2StandaloneSingle(posixCand)
+			if !v2ParityHasRule(posixRes.Findings, evaluationLimitRuleID) && !v2ParityHasRule(posixRes.Findings, parseFailureRuleID) {
+				res = v2ParityStripPaddedArgsLimit(res)
+			}
 		}
 		if v2EvalActionRank(res.Action) > v2EvalActionRank(best.Action) ||
 			(v2EvalActionRank(res.Action) == v2EvalActionRank(best.Action) && len(res.RuleIDs) > len(best.RuleIDs)) {

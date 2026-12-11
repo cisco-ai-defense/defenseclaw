@@ -126,6 +126,7 @@ func v2ApplySecretEgressAndWindowsPathParity(
 				}
 				v2AWSOutbound := findings[i].RuleID == "SEC-AWS-KEY" &&
 					findings[i].Title == "AWS access key literal in outbound network command" &&
+					strings.Contains(strings.ToLower(v2StripShellComments(text)), "--haproxy-clientip") &&
 					!v2AWSKeyOnlyInCurlHAProxyClientIP(text) &&
 					v2ShellCommandHasExternalSend(text)
 				if v2SecretEgressProven(request.Input, ensureFacts(), ef, rule) || v2AWSOutbound {

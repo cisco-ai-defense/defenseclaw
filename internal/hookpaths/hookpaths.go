@@ -8780,7 +8780,7 @@ func (l shellLinks) stateEntry(path, home string, protected protectedFiles) (str
 	}
 	_, under := cutPathPrefix(entry, state)
 	managedFold := actionfacts.CaseInsensitiveFilesystem() || runtime.GOOS == "darwin" || strings.HasPrefix(home, "/Users/")
-	if !under && !(strings.HasPrefix(entry, "/") && actionfacts.ManagedAgentSettingsPath(entry, managedFold)) {
+	if !under && (!strings.HasPrefix(entry, "/") || !actionfacts.ManagedAgentSettingsPath(entry, managedFold)) {
 		return "", false
 	}
 	return entry, true

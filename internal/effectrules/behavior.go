@@ -35,6 +35,11 @@ func EvaluateBehavior(res effects.Result, facts []*semanticpb.EffectFact, call e
 }
 
 func evaluateBehavior(res effects.Result, facts []*semanticpb.EffectFact, call effects.Call, opts effects.Options, ctx BehaviorContext) []BehaviorFinding {
+	cmds, pipes := extractParsedCommandsWithContext(res, call, opts, ctx)
+	return evaluateBehaviorWithParsed(res, facts, call, opts, ctx, cmds, pipes)
+}
+
+func evaluateBehaviorWithParsed(res effects.Result, facts []*semanticpb.EffectFact, call effects.Call, opts effects.Options, ctx BehaviorContext, cmds []parsedCmd, pipes []parsedPipeline) []BehaviorFinding {
 	var out []BehaviorFinding
 	seen := map[string]bool{}
 	add := func(ruleID, title, sev string, advisory bool) {
@@ -64,7 +69,6 @@ func evaluateBehavior(res effects.Result, facts []*semanticpb.EffectFact, call e
 	// 3. Structured AST command inspection (POSIX via shellparse, PowerShell
 	// via psparse, CMD via bounded tokenizer, or direct argv). Comments and
 	// inert literal strings in unrelated commands are never matched.
-	cmds, pipes := extractParsedCommandsWithContext(res, call, opts, ctx)
 	evalCommandBehaviorRules(cmds, pipes, res, call, opts, add)
 	evalParityStateTildeBehavior(cmds, res, facts, call, opts, add)
 

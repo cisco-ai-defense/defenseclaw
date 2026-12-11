@@ -95,7 +95,7 @@ type TargetMemo struct {
 	// it keeps no answer read while the call's budget cut a share wait
 	// short (hookCall.keepsSince): the share may answer later in the call,
 	// and an evaluation after that reads it (rel-1-0-10:GAP-1606).
-	owner *hookCall
+	owner atomic.Pointer[hookCall]
 	// unread is the memo of this evaluation's decisions that read no file
 	// system (UnreadCommandDecision), and unreadDecisions their answers by
 	// input. Nothing they read is the host's, so they keep apart from this
@@ -164,8 +164,11 @@ const maxTargetMemoEntries = 1 << 16
 // the path and the file system, which is the same for the whole decision.
 func NewTargetMemo() *TargetMemo {
 	memo := newTargetMemo()
-	if call := memoHookCall(); call != nil {
-		memo.call = call.targets()
+	if call := currentHookCall(); call != nil {
+		memo.owner.Store(call)
+		if memoReads {
+			memo.call = call.targets()
+		}
 	}
 	return memo
 }
@@ -174,7 +177,13 @@ func NewTargetMemo() *TargetMemo {
 // host where the call keeps none of its own (memoReads off: POSIX). The
 // memos of the call's evaluations (NewTargetMemoIn) resolve their write
 // targets and read their state entries in it.
-func NewCallTargetMemo() *TargetMemo { return newTargetMemo() }
+func NewCallTargetMemo() *TargetMemo {
+	memo := newTargetMemo()
+	if call := currentHookCall(); call != nil {
+		memo.owner.Store(call)
+	}
+	return memo
+}
 
 // NewTargetMemoIn is NewTargetMemo whose write targets and state entries
 // are kept in call, the memory of the hook call it judges (nil: none): the
@@ -187,6 +196,9 @@ func NewCallTargetMemo() *TargetMemo { return newTargetMemo() }
 func NewTargetMemoIn(call *TargetMemo) *TargetMemo {
 	memo := NewTargetMemo()
 	if memo.call == nil && call != nil {
+		if c := memo.owner.Load(); c != nil {
+			call.owner.CompareAndSwap(nil, c)
+		}
 		memo.call = call
 	}
 	return memo
@@ -342,13 +354,14 @@ func (m *TargetMemo) storePrefix(key string, state walkState, mark uint64) {
 // whose memory m is, or the call an evaluation memo was made in (nil: none,
 // m keeps every answer for its one evaluation, as off Windows).
 func (m *TargetMemo) cutCall() *hookCall {
-	switch {
-	case m == nil:
+	if m == nil {
 		return nil
-	case m.owner != nil:
-		return m.owner
-	case m.call != nil:
-		return m.call.owner
+	}
+	if c := m.owner.Load(); c != nil {
+		return c
+	}
+	if m.call != nil {
+		return m.call.owner.Load()
 	}
 	return nil
 }
