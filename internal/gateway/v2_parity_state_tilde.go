@@ -1389,25 +1389,6 @@ func (m *v2ManagedResolver) ManagedCompleteEvidence() map[string]string {
 	return m.evidence
 }
 
-func v2NewProtectedHomeResolver(evidence map[string]string, cwd string, command ...string) fsres.Resolver {
-	client := fsres.NewClient(evidence, cwd)
-	cmd := ""
-	if len(command) > 0 {
-		cmd = command[0]
-	}
-	return &v2ManagedResolver{
-		Resolver: fsres.NewMemo(&v2ParityClientResolver{
-			client:       client,
-			evidence:     evidence,
-			cwd:          cwd,
-			omittedPlain: hookpaths.OmittedPlainOperands(evidence),
-			command:      cmd,
-		}),
-		client:   client,
-		evidence: evidence,
-	}
-}
-
 func v2NewProtectedHomeResolverForRequest(request trustedActionRequest, cwd string) fsres.Resolver {
 	evidence := request.ResolvedWriteTargets
 	client := fsres.NewClient(evidence, cwd)

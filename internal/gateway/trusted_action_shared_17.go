@@ -15,7 +15,6 @@ import (
 	"os"
 	osuser "os/user"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -426,8 +425,6 @@ var unresolvedFolderReadNames = []string{
 var expandWindowsShortNames = osExpandWindowsShortNames
 
 var windowsLocalHostname = os.Hostname
-
-var windowsAccountWord = regexp.MustCompile(`^\w+$`)
 
 // windowsOpenedPath returns the path Windows opens for a Windows operand
 // spelling, in forward-slash spelling, or false when the spelling is not a

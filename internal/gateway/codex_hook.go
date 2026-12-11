@@ -3631,14 +3631,6 @@ func codexSingleLinkRegularFile(path string, info os.FileInfo) bool {
 		codexSourceFileHasSingleLink(path, info)
 }
 
-func fixtureOrGuardrailSourcePathLexical(path, cwd string) bool {
-	relative, ok := trustedWorkspaceRelativePath(path, cwd)
-	if !ok {
-		return false
-	}
-	return fixtureOrGuardrailSourceRelativePath(relative)
-}
-
 func fixtureOrGuardrailSourceRelativePath(relative string) bool {
 	relative = strings.ToLower(filepath.ToSlash(relative))
 	base := filepath.Base(relative)

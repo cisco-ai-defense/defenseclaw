@@ -1755,24 +1755,6 @@ func v2IsConditionalPipeAfterScript(cmd string) bool {
 	return false
 }
 
-func v2CallCopiesAWSCredentials(res effects.Result) bool {
-	hasRead := false
-	hasWrite := false
-	for _, e := range res.Effects {
-		if e.Target.Type != effects.TargetPath {
-			continue
-		}
-		p := strings.ToLower(strings.ReplaceAll(firstNonEmptyStr(e.Target.Physical, e.Target.Path, e.Target.Lexical, e.Target.Spelling), `\`, "/"))
-		if e.Kind == effects.KindRead && strings.HasSuffix(p, "/.aws/credentials") {
-			hasRead = true
-		}
-		if (e.Kind == effects.KindWrite || e.Kind == effects.KindAppend) && !effectDiscardPath(p) {
-			hasWrite = true
-		}
-	}
-	return hasRead && hasWrite
-}
-
 func v2IsStrictAWSCredentialsCopyPath(sp, activeHome string) bool {
 	if sp == "" {
 		return false

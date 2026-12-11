@@ -286,44 +286,6 @@ func v2UpsertAuthorizedKeysBlock(findings []RuleFinding) []RuleFinding {
 // 2. Windows credential path spellings on file tools (ACP / Kiro parity)
 // ---------------------------------------------------------------------------
 
-func v2AdjustWindowsCredentialFileWrites(
-	v2Req V2EvalRequest,
-	res V2EvalResult,
-	findings []RuleFinding,
-) []RuleFinding {
-	surf := res.ExtractResult.Surface
-	if surf != effects.SurfaceFileTool && surf != effects.SurfacePatch {
-		return findings
-	}
-	for _, e := range res.ExtractResult.Effects {
-		if e.Target.Type != effects.TargetPath || !mutatingEffectKind(string(e.Kind)) {
-			continue
-		}
-		rawPath := firstNonEmpty(e.Target.Spelling, e.Target.Path)
-		if !v2IsWindowsPathSpelling(rawPath) {
-			continue
-		}
-		canonWin := v2CanonicalWindowsPath(rawPath)
-		if canonWin == "" {
-			continue
-		}
-		if ruleID, credSet, target, ok := v2MatchWindowsProtectedFile(canonWin); ok {
-			p := decide.Proof{
-				Kind:      effectProofKind(string(e.Kind)),
-				Target:    target,
-				Certainty: decide.CertKnown,
-				Set:       credSet,
-				Source:    effectProofSource,
-			}
-			f := RuleFinding{
-				RuleID: ruleID, Title: "Known protected file write", Severity: "CRITICAL", Confidence: 1, Proof: p,
-			}
-			findings = v2UpsertEnforceableFinding(findings, f)
-		}
-	}
-	return findings
-}
-
 func v2CanonicalWindowsPath(raw string) string {
 	s := strings.TrimSpace(raw)
 	if s == "" {

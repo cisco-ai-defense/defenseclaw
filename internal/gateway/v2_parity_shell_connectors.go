@@ -706,20 +706,6 @@ func v2CommandMentionsDefenseClawState(cmd, home string) bool {
 	return home != "" && strings.Contains(cmd, filepath.Join(home, ".defenseclaw"))
 }
 
-func v2FindExecMutates(low string) bool {
-	idx := strings.Index(low, "-exec")
-	if idx < 0 {
-		return false
-	}
-	body := low[idx:]
-	for _, tok := range []string{">", " rm ", " unlink ", " truncate ", " shred ", " chmod ", " mv ", " cp ", " tee ", "sed -i"} {
-		if strings.Contains(body, tok) {
-			return true
-		}
-	}
-	return false
-}
-
 func v2XargsHereStringMutates(cmd string) bool {
 	idx := strings.Index(cmd, "<<<")
 	if idx < 0 {

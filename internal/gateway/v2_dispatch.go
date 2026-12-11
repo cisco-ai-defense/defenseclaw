@@ -2313,7 +2313,6 @@ func v2CommandHasWriteOperator(cmd string) bool {
 	return false
 }
 
-
 func v2IsPowerShellLauncherCmd(cmd string) bool {
 	low := strings.ToLower(strings.TrimSpace(cmd))
 	return strings.HasPrefix(low, "pwsh ") || strings.HasPrefix(low, "pwsh.exe ") ||
@@ -2654,24 +2653,6 @@ func v2ResultHasLocalMutatingPathEffect(res effects.Result) bool {
 		}
 	}
 	return false
-}
-
-func v2ClientTargetsNoProtectedOrUnresolved(targets map[string]string, home string) bool {
-	for k, v := range targets {
-		if strings.HasPrefix(k, "\x00") {
-			continue
-		}
-		if v == "" || v == "?" {
-			return false
-		}
-		sl := filepath.ToSlash(filepath.Clean(v))
-		for _, bad := range []string{"/.ssh/authorized_keys", "/.defenseclaw/", "/.claude/settings.json", "/.codex/hooks.json"} {
-			if strings.Contains(sl, bad) {
-				return false
-			}
-		}
-	}
-	return true
 }
 
 func v2RewriteProcSelfCWD(cmd, baseCWD string) string {

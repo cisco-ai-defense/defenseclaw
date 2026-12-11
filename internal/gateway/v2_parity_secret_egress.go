@@ -248,15 +248,6 @@ func v2ClassifyWinSensitivePath(facts actionfacts.Facts, matcher func(actionfact
 
 type trustedActionSensitivePathMatcher func(actionfacts.Facts, actionfacts.PathFact) bool
 
-func trustedActionSensitivePathRule(ruleID string) bool {
-	for _, spec := range v2WinSensitivePathSpecs {
-		if canonicalTrustedRuleID(ruleID) == spec.ruleID {
-			return true
-		}
-	}
-	return false
-}
-
 func trustedActionWindowsAppDataMatcher(
 	relative string,
 	descendants bool,
@@ -297,15 +288,6 @@ func trustedActionWindowsSystemHiveMatcher(
 func trustedActionWindowsDrive(value string) bool {
 	return len(value) == 2 && value[1] == ':' &&
 		value[0] >= 'a' && value[0] <= 'z'
-}
-
-func trustedActionSSHDirectoryMatcher(
-	_ actionfacts.Facts,
-	candidate actionfacts.PathFact,
-) bool {
-	value := strings.ToLower(strings.Trim(semanticPathValue(candidate), "/"))
-	return value == ".ssh" || strings.HasSuffix(value, "/.ssh") ||
-		strings.Contains(value, "/.ssh/")
 }
 
 func trustedActionContentFindingHasRiskPair(

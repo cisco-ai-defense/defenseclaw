@@ -4,9 +4,6 @@
 package gateway
 
 import (
-	"bytes"
-	"context"
-	"encoding/json"
 	"path"
 	"slices"
 	"strings"
@@ -15,44 +12,6 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/shellparse"
 	"mvdan.cc/sh/v3/syntax"
 )
-
-// xargsStaticInputStateMutation judges `printf '%s\n' WORD... | xargs CMD`
-// and `echo WORD... | xargs CMD` (rel-1-0-5 GAP-0052): the input of xargs
-// is the static words, so the action is judged as the call xargs makes with
-// them (`printf %s\\n ~/.defenseclaw/policies | xargs rm -rf` is
-// `rm -rf ~/.defenseclaw/policies`). ActionFacts does not model the xargs
-// stdin, so the state delete had no path fact and ran in every mode. The
-// twin goes through the whole dispatcher, the way its direct spelling is
-// judged when typed, so project forms and reads stay allowed.
-func xargsStaticInputStateMutation(facts actionfacts.Facts, request trustedActionRequest) bool {
-	if !strings.HasPrefix(facts.ActiveHome, "/") {
-		return false
-	}
-	command, known := trustedBashCommandInput(request.Input)
-	// The POSIX parse rejects a bash here-string (`cat <<< WORD | xargs`);
-	// the twin parses the command as bash itself.
-	if facts.Parse.Status == actionfacts.StatusInvalid && !strings.Contains(command, "<<<") {
-		return false
-	}
-	if !known || len(command) > 64<<10 || !strings.Contains(command, "xargs") ||
-		!strings.Contains(command, "|") {
-		return false
-	}
-	// Both twins are judged (pod check30): the split twin is what xargs
-	// makes of fixed words, the word twin keeps each printed word whole.
-	seen := map[string]bool{}
-	for _, split := range []bool{true, false} {
-		twin, ok := xargsStaticInputTwin(command, facts.ActiveHome, split)
-		if !ok || seen[twin] {
-			continue
-		}
-		seen[twin] = true
-		if mutates, _ := stateTwinMutates(request, twin); mutates {
-			return true
-		}
-	}
-	return false
-}
 
 // xargsStaticInputReadings are the calls an xargs fed fixed words makes
 // (xargsStaticInputTwin, split and word twins, once each), for the
@@ -69,58 +28,6 @@ func xargsStaticInputReadings(command, home string) []string {
 		}
 	}
 	return readings
-}
-
-// xargsStaticInputTwinRequests are the requests for the calls an xargs fed
-// fixed words makes (xargsStaticInputReadings), for a reader that judges a
-// call on its own facts (the shell lane) to judge them as typed
-// (rel-1-0-10:GAP-0997). A reading twin gets none, so they do not nest.
-func xargsStaticInputTwinRequests(request trustedActionRequest) []trustedActionRequest {
-	if request.simpleCommandPass {
-		return nil
-	}
-	command, known := trustedBashCommandInput(request.Input)
-	if !known {
-		return nil
-	}
-	var twins []trustedActionRequest
-	for _, reading := range xargsStaticInputReadings(command, request.Input.ActiveHome) {
-		twin := request
-		twin.record, twin.recordTelemetry = nil, nil
-		twin.Input.Command, twin.Input.Args, twin.Input.Argv = reading, nil, nil
-		if len(bytes.TrimSpace(request.Input.Args)) != 0 {
-			// The rules that read the tool input read the twin's command
-			// there, as the call carries its own.
-			raw, err := json.Marshal(map[string]string{"command": reading})
-			if err != nil {
-				continue
-			}
-			twin.Input.Command, twin.Input.Args = "", raw
-		}
-		twins = append(twins, twin)
-	}
-	return twins
-}
-
-// stateTwinMutates judges twin, a rewritten spelling of the action, through
-// the whole dispatcher: mutates when it gets an enforcing state tamper
-// finding; judged is false when the twin does not parse.
-func stateTwinMutates(request trustedActionRequest, twin string) (mutates, judged bool) {
-	twinRequest := request
-	twinRequest.Input.Tool, twinRequest.Input.Command = "Bash", twin
-	twinRequest.Input.Args, twinRequest.Input.Argv = nil, nil
-	if actionfacts.Analyze(twinRequest.Input).Parse.Status == actionfacts.StatusInvalid {
-		return false, false
-	}
-	twinRequest.LegacyText = twin
-	twinRequest.conflictSource = nil
-	twinRequest.record, twinRequest.recordTelemetry = nil, nil
-	for _, finding := range dispatchTrustedAction(context.Background(), twinRequest) {
-		if finding.RuleID == "tamper.detector_state_write" && finding.contributesToEnforcement() {
-			return true, true
-		}
-	}
-	return false, true
 }
 
 // xargsStaticInputTwin rewrites every `printf|echo WORDS | xargs ...` pipe

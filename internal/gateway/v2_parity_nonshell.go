@@ -263,14 +263,6 @@ func nonShellPathTwin(ctx context.Context, request trustedActionRequest, e tools
 	return dispatchTrustedAction(ctx, twin)
 }
 
-func nonShellContentOf(raw json.RawMessage) string {
-	m, err := toolshape.Map("write", raw, "")
-	if err != nil {
-		return ""
-	}
-	return m.Content
-}
-
 // shellToolFindings judges a shell call with the path and command rules of
 
 const paramsAlternativeLimit = 16

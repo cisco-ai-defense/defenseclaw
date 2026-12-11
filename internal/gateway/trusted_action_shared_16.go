@@ -211,17 +211,6 @@ func hasGitReadOutputWrite(facts actionfacts.Facts) bool {
 	return false
 }
 
-type placedReading struct {
-	facts      *actionfacts.Facts
-	everyOwner bool
-	children   []actionfacts.Facts
-	// evals holds, for each child, what the semantic rules made of it
-	// (guestViewEvals); nil, or a nil entry, keeps nothing.
-	// candidates are read for the private-key read proof only
-	// (sandboxGuestPlacedChildren).
-	candidates []actionfacts.Facts
-}
-
 const maxSandboxGuestPlacedChildren = 128
 
 // sandboxGuestPlacedInput is a sandbox call (every Substrate actor, an

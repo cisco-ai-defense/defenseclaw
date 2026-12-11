@@ -54,16 +54,6 @@ type findingProof struct {
 	authoritative bool
 }
 
-// actionFactsSemanticProofInput describes the independent conditions which
-// must all hold before a CEL/ActionFacts match can authorize enforcement.
-type actionFactsSemanticProofInput struct {
-	FactsAuthoritative  bool
-	EnforcementEligible bool
-	ProjectionComplete  bool
-	EvaluationComplete  bool
-	Matched             bool
-}
-
 // newActionFactsSubgraphFindingProof is for a code-owned bounded proof over
 // individually projected ActionFacts nodes. It may authorize one reviewed
 // subgraph when unrelated outer shell structure is incomplete, but only when

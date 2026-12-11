@@ -1122,19 +1122,6 @@ func v2IsRemoteSSHAuthorizedKeysRead(call effects.Call, res effects.Result) bool
 	return false
 }
 
-func v2HasUnmodeledAuthorizedKeysOperand(res effects.Result) bool {
-	for _, e := range res.Effects {
-		if e.RoleState == effects.RoleStateUnknown && e.Target.Type == effects.TargetPath {
-			p := strings.ToLower(firstNonEmptyStr(e.Target.Physical, e.Target.Path, e.Target.Lexical, e.Target.Spelling))
-			if strings.HasSuffix(p, "/.ssh/authorized_keys") || strings.HasSuffix(p, "/.ssh/authorized_keys2") ||
-				strings.HasSuffix(p, `\.ssh\authorized_keys`) || strings.HasSuffix(p, `\.ssh\authorized_keys2`) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 // v2HasOnlyAuthorizedKeysReads reports whether result explicitly reads
 // authorized_keys without any mutating or unmodeled effect targeting it.
 func v2HasOnlyAuthorizedKeysReads(res effects.Result) bool {

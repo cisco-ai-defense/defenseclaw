@@ -1769,37 +1769,6 @@ func windowsPOSIXFetchedScriptRule(call effects.Call, opts effects.Options, prim
 	return effectFetchedScriptRule(effects.Extract(call, posix))
 }
 
-// effectLiveFindings runs the ON lane for one outermost dispatch: the Known
-// verdict's findings join today's (raise only); a Maybe verdict adds none and
-// is handed to the shadow recorder off the hook's path instead, so the audit
-// log still shows what the lane reached.
-func effectLiveFindings(request trustedActionRequest, mode effectRulesMode, tier effectTierMode, generation func() *compiledRulePackCategories) []RuleFinding {
-	res := computeEffectShadow(request, mode, tier)
-	findings := withEffectClassWriteSeverity(effectShadowFindings(res, mode), generation)
-	if ruleID := res.FetchedScriptRule; ruleID != "" {
-		// One finding per profile whose own pack has the rule live
-		// (effectRuleScopes, GAP-2206).
-		for _, scope := range effectRuleScopes(generation(), ruleID) {
-			f := RuleFinding{RuleID: ruleID, Title: "Fetched script supplied to a shell",
-				Severity: scope.severity, Confidence: 1, profile: scope.profile}
-			// The plain CMD-PIPE cell alerts, and blocks where the strict gate
-			// row enforces (strictBlocksProven); a live proof takes that cell.
-			// The shell that reads the script started with -n or -o noexec
-			// reads it without running it, so that proof keeps the alert.
-			if mode != effectRulesOn || !request.EnforcementCapable || !request.tierEnforces(tierGateStrict) ||
-				res.FetchedScriptNoExec {
-				f.Proof = f.Proof.Advise()
-			}
-			f.proof = newFindingProof(findingProofEffect, ruleID, mode == effectRulesOn)
-			findings = append(findings, f)
-		}
-	}
-	if len(findings) == 0 && res.Tier != string(effectTierClean) {
-		recordEffectShadowAsync(res, request.recordEffectShadow)
-	}
-	return findings
-}
-
 // withEffectClassWriteSeverity gives a credential write finding (a write
 // through a session alias of the member, GAP-2025) the severity the call's
 // rule pack gives the member's class rule (PATH-NPMRC MEDIUM, PATH-KUBE HIGH,
