@@ -523,7 +523,7 @@ func v2DispatchWithParity(
 	}
 	outerCutSQLQuery := false
 	defer func() {
-		findings = v2ApplySQLParity(request, facts, findings, outerCutSQLQuery)
+		findings = v2ApplySQLParity(parent, request, facts, findings, outerCutSQLQuery)
 		findings = v2ApplySimpleCommandFailureParity(parent, request, facts, precomputedSimples, findings)
 		findings = v2WithStateGlobAndLoopMutation(request, facts, findings)
 		if !request.ProtectedHomeHook && !request.SkipLocalFilesystemResolution && !v2ParityHasRule(findings, "PATH-SSH-KEY") {

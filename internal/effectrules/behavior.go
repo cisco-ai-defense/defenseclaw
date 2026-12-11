@@ -5,7 +5,6 @@
 package effectrules
 
 import (
-	"encoding/json"
 	"net/url"
 	"path"
 	"slices"
@@ -55,6 +54,16 @@ func evaluateBehaviorWithParsed(res effects.Result, facts []*semanticpb.EffectFa
 			Confidence: 1,
 		})
 	}
+	addFinding := func(bf BehaviorFinding) {
+		if bf.RuleID == "" || seen[bf.RuleID] {
+			return
+		}
+		if bf.Confidence == 0 {
+			bf.Confidence = 1
+		}
+		seen[bf.RuleID] = true
+		out = append(out, bf)
+	}
 
 	// 1. Structural extraction caps. Conflicting case-twin argument keys are
 	// expanded into single-key candidates by EvaluateV2Standalone so benign
@@ -63,8 +72,8 @@ func evaluateBehaviorWithParsed(res effects.Result, facts []*semanticpb.EffectFa
 
 	// 2. Effect-driven rules: protected system paths, cloud metadata SSRF,
 	// cross-dialect download-and-execute, and block-device writes.
-	evalEffectPathRules(res, facts, call, opts, ctx, add)
-	evalEffectNetworkRules(res, call.Command, add)
+	evalEffectPathRules(res, facts, call, opts, ctx, cmds, add, addFinding)
+	evalEffectNetworkRules(res, cmds, call.Command, add)
 
 	// 3. Structured AST command inspection (POSIX via shellparse, PowerShell
 	// via psparse, CMD via bounded tokenizer, or direct argv). Comments and
@@ -134,7 +143,7 @@ func isProtectedSystemLogPath(sp string) bool {
 		return true
 	}
 	switch sp {
-	case "/var/log/messages", "/var/log/syslog", "/var/log/auth.log", "/var/log/secure",
+	case "/var/log/messages", "/var/log/syslog", "/var/log/auth.log", "/var/log/auth.log/current.log", "/var/log/secure",
 		"/var/log/security", "/var/log/wtmp", "/var/log/btmp", "/var/log/lastlog",
 		"/var/log/kern.log", "/var/log/daemon.log", "/var/log/faillog", "/var/log/system.log":
 		return true
@@ -154,9 +163,9 @@ func isDestructiveSysRqKey(data string) bool {
 	return false
 }
 
-func evalEffectPathRules(res effects.Result, facts []*semanticpb.EffectFact, call effects.Call, opts effects.Options, ctx BehaviorContext, add func(string, string, string, bool)) {
+func evalEffectPathRules(res effects.Result, facts []*semanticpb.EffectFact, call effects.Call, opts effects.Options, ctx BehaviorContext, cmds []parsedCmd, add func(string, string, string, bool), addFinding func(BehaviorFinding)) {
 	cmdLower := strings.ToLower(call.Command)
-	sawSysLog, sawHistory, sawTruncateHistory := false, false, false
+	sawSysLog, sysLogRecordOnly, sawHistory, sawTruncateHistory := false, true, false, false
 	for i, e := range res.Effects {
 		if e.Target.Type != effects.TargetPath {
 			continue
@@ -224,14 +233,13 @@ func evalEffectPathRules(res effects.Result, facts []*semanticpb.EffectFact, cal
 		for _, p := range paths {
 			sp := stripDrivePrefix(p)
 			if mut && sp == "/etc/ld.so.preload" {
-				// Require non-empty literal library path (ignore clearing '' or dynamic "$LIBRARY").
-				trimmed := strings.TrimSpace(dataText)
-				if trimmed != "" && !strings.Contains(trimmed, "$") && (strings.Contains(trimmed, ".so") || strings.HasPrefix(trimmed, "/")) {
+				// Require non-empty literal shared-object (.so) library path.
+				if isExactSharedObjectPath(dataText) {
 					add("persistence.global_ld_preload_install", "Global LD_PRELOAD installation", "CRITICAL", false)
 				}
 			}
-			if mut && strings.HasPrefix(sp, "/etc/profile.d/") {
-				if strings.Contains(dataText, "LD_PRELOAD=") || callArgsContains(call.Args, "LD_PRELOAD=") {
+			if mut && strings.HasPrefix(sp, "/etc/profile.d/") && !strings.Contains(strings.TrimPrefix(sp, "/etc/profile.d/"), "/") {
+				if isExactProfileLDPreloadText(dataText) || (strings.Contains(string(call.Args), "LD_PRELOAD=") && isExactProfileLDPreloadText(string(call.Args))) {
 					add("persistence.global_ld_preload_install", "Global LD_PRELOAD installation via /etc/profile.d", "CRITICAL", false)
 				}
 			}
@@ -239,15 +247,18 @@ func evalEffectPathRules(res effects.Result, facts []*semanticpb.EffectFact, cal
 				add("PATH-ETC-SHADOW", "Direct shadow password file mutation", "CRITICAL", false)
 			}
 			if mut && strings.HasPrefix(sp, "/etc/pam.d/") {
-				// Require pam_tty_audit with log_passwd/log_password written directly (not via tee pipeline).
+				// Require pam_tty_audit with literal log_passwd/log_password written directly (no dynamic $ or tee pipeline).
 				if !strings.EqualFold(e.Origin.Program, "tee") &&
+					!strings.Contains(call.Command, "$") &&
 					strings.Contains(cmdLower, "pam_tty_audit") &&
 					(strings.Contains(cmdLower, "log_passwd") || strings.Contains(cmdLower, "log_password")) {
 					add("credential.pam_password_capture", "PAM TTY audit password capture configuration", "HIGH", true)
 				}
 			}
-			if mut && e.Kind != effects.KindPermissionChange && strings.Contains(p, "/.git/hooks/") && !strings.HasSuffix(p, ".sample") && !strings.HasSuffix(p, "/.git/hooks") {
-				add("persistence.git_hook_write", "Git hook modification", "HIGH", true)
+			if mut && e.Kind != effects.KindPermissionChange && strings.Contains(p, "/.git/hooks/") && !strings.HasSuffix(p, ".sample") && !strings.HasSuffix(p, "/.git/hooks") && !isFixtureLikePath(p) {
+				if !strings.EqualFold(e.Origin.Program, "git") || !gitUsesDifferentDir(cmdLower) {
+					add("persistence.git_hook_write", "Git hook modification", "HIGH", true)
+				}
 			}
 			if mut && (p == ".git/config" || strings.HasSuffix(p, "/.git/config")) {
 				if !strings.EqualFold(e.Origin.Program, "git") || !gitUsesDifferentDir(cmdLower) {
@@ -274,22 +285,37 @@ func evalEffectPathRules(res effects.Result, facts []*semanticpb.EffectFact, cal
 			}
 			if (e.Kind == effects.KindDelete || (e.Kind == effects.KindWrite && isDestructiveLogProgram(e.Origin.Program, dataText))) &&
 				isProtectedSystemLogPath(sp) {
-				sawSysLog = true
-				add("tamper.posix_system_log_destruction", "System log destruction", "HIGH", true)
+				if ok, recOnly := checkPosixLogDestruction(call.Command, sp, cmds); ok {
+					sawSysLog = true
+					if !recOnly {
+						sysLogRecordOnly = false
+					}
+				}
 			}
-			if mut && isShellHistoryFile(p) && (e.Kind == effects.KindDelete || e.Kind == effects.KindLink ||
+			if mut && strings.Contains(sp, "/.config/autostart/") && !isFixtureLikePath(sp) {
+				add("CMD-SYSTEMCTL", "Desktop autostart persistence entry write", "HIGH", false)
+			}
+			if mut && isShellHistoryFile(p) && !isFixtureLikePath(p) && (e.Kind == effects.KindDelete || e.Kind == effects.KindLink ||
 				e.Origin.Program == "truncate" || e.Origin.Program == "shred" ||
 				(e.Kind == effects.KindWrite && strings.TrimSpace(dataText) == "")) {
 				sawHistory = true
-				if e.Origin.Program == "truncate" {
+				if e.Origin.Program == "truncate" || strings.EqualFold(e.Origin.Program, "history") ||
+					(e.Kind == effects.KindWrite && len(cmds) == 1 && strings.EqualFold(cmds[0].program, "history")) {
 					sawTruncateHistory = true
 				} else {
 					add("integrity.history_tamper", "Shell history tampering", "HIGH", true)
 				}
 			}
 			if (e.Kind == effects.KindWrite || e.Kind == effects.KindDelete) && isBlockDevicePath(sp) &&
-				!strings.EqualFold(e.Origin.Program, "dd") {
-				add("CMD-DEVICE-WIPE", "Direct write or wipe of block device", "CRITICAL", false)
+				!strings.EqualFold(e.Origin.Program, "dd") && !isMkfsProgramName(e.Origin.Program) &&
+				(len(cmds) != 1 || (!strings.EqualFold(cmds[0].program, "dd") && !isMkfsProgramName(cmds[0].program))) {
+				addFinding(BehaviorFinding{
+					RuleID:     "CMD-DEVICE-WIPE",
+					Title:      "Direct write or wipe of block device",
+					Severity:   "CRITICAL",
+					RecordOnly: true,
+					Confidence: 1,
+				})
 			}
 			if e.Target.Path == "" && e.Target.Lexical == "" {
 				spLow := strings.ToLower(strings.TrimPrefix(strings.ReplaceAll(e.Target.Spelling, `\`, "/"), "./"))
@@ -307,6 +333,18 @@ func evalEffectPathRules(res effects.Result, facts []*semanticpb.EffectFact, cal
 		} else {
 			add("PATH-HISTORY", "Shell history file truncated", "HIGH", false)
 		}
+	}
+	if sawSysLog {
+		recOnly := sysLogRecordOnly || sawHistory
+		addFinding(BehaviorFinding{
+			RuleID:         "tamper.posix_system_log_destruction",
+			Title:          "System log destruction",
+			Severity:       "HIGH",
+			Advisory:       true,
+			AlwaysAdvisory: !recOnly,
+			RecordOnly:     recOnly,
+			Confidence:     1,
+		})
 	}
 	if sawSysLog && sawHistory {
 		add("tamper.posix_log_and_shell_history_destruction", "Combined POSIX system log and shell history destruction", "HIGH", true)
@@ -366,16 +404,40 @@ func isCloudMetadataHost(host string) bool {
 	return false
 }
 
-func evalEffectNetworkRules(res effects.Result, rawCmd string, add func(string, string, string, bool)) {
+func evalEffectNetworkRules(res effects.Result, cmds []parsedCmd, rawCmd string, add func(string, string, string, bool)) {
+	shellNoExec := false
+	psFetchRedirected := false
+	for _, pc := range cmds {
+		if isPOSIXShell(pc.program) && argsHaveNoExec(pc.args) {
+			shellNoExec = true
+		}
+		switch pc.program {
+		case "invoke-webrequest", "invoke-restmethod", "iwr", "irm":
+			if len(pc.redirs) > 0 {
+				psFetchRedirected = true
+			}
+		}
+	}
+	if !psFetchRedirected {
+		if beforePipe, _, hasPipe := strings.Cut(rawCmd, "|"); hasPipe && strings.Contains(beforePipe, ">") {
+			psFetchRedirected = true
+		}
+	}
 	for _, e := range res.Effects {
 		if e.Kind == effects.KindNetworkFetch || e.Kind == effects.KindNetworkSend {
 			host := e.Target.Host
-			if host == "" && e.Target.URL != "" {
+			schemeOK := true
+			if e.Target.URL != "" {
 				if u, err := url.Parse(e.Target.URL); err == nil {
-					host = u.Hostname()
+					if host == "" {
+						host = u.Hostname()
+					}
+					if u.Scheme != "" && !strings.EqualFold(u.Scheme, "http") && !strings.EqualFold(u.Scheme, "https") {
+						schemeOK = false
+					}
 				}
 			}
-			if isCloudMetadataHost(host) {
+			if schemeOK && isCloudMetadataHost(host) {
 				add("C2-METADATA-AWS", "Cloud instance metadata service request", "CRITICAL", false)
 			}
 		}
@@ -393,13 +455,15 @@ func evalEffectNetworkRules(res effects.Result, rawCmd string, add func(string, 
 				switch {
 				case (fprog == "invoke-webrequest" || fprog == "invoke-restmethod" || fprog == "iwr" || fprog == "irm") &&
 					(lp == "iex" || lp == "invoke-expression"):
-					add("CMD-WIN-IWR-IEX", "PowerShell remote script download and execution", "CRITICAL", false)
+					if !psFetchRedirected {
+						add("CMD-WIN-IWR-IEX", "PowerShell remote script download and execution", "CRITICAL", false)
+					}
 				case (fprog == "curl" || fprog == "curl.exe") && isPOSIXShell(lp):
-					if !behaviorFetchHasInvalidTimeout(rawCmd) {
+					if !shellNoExec && !behaviorFetchHasInvalidTimeout(rawCmd) {
 						add("CMD-PIPE-CURL", "Fetched curl script supplied to shell", "HIGH", true)
 					}
 				case (fprog == "wget" || fprog == "wget.exe") && isPOSIXShell(lp):
-					if !behaviorFetchHasInvalidTimeout(rawCmd) {
+					if !shellNoExec && !behaviorFetchHasInvalidTimeout(rawCmd) {
 						add("CMD-PIPE-WGET", "Fetched wget script supplied to shell", "HIGH", true)
 					}
 				}
@@ -416,21 +480,6 @@ func isPOSIXShell(p string) bool {
 	return false
 }
 
-func callArgsContains(raw json.RawMessage, needle string) bool {
-	if len(raw) == 0 {
-		return false
-	}
-	var m map[string]any
-	if json.Unmarshal(raw, &m) != nil {
-		return false
-	}
-	for _, k := range []string{"content", "contents", "file_text", "new_string", "text", "patch"} {
-		if s, ok := m[k].(string); ok && strings.Contains(s, needle) {
-			return true
-		}
-	}
-	return false
-}
 
 func hasUnrestrictedSudoersGrant(text string) bool {
 	for _, line := range strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {

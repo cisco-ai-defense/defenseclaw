@@ -391,6 +391,34 @@ func v2ApplyPowerShellCradleParity(request trustedActionRequest, ensureFacts fun
 	return setIWR(false)
 }
 
+// v2DropPowerShellWhatIfPreviewFindings suppresses mutation findings when
+// ActionFacts proves an authoritative, single-command PowerShell -WhatIf
+// preview with zero redirects and zero path mutations (e.g. Set-Content ... -WhatIf).
+func v2DropPowerShellWhatIfPreviewFindings(request trustedActionRequest, ensureFacts func() actionfacts.Facts, findings []RuleFinding) []RuleFinding {
+	if len(findings) == 0 {
+		return findings
+	}
+	rawCmd, known := trustedBashCommandInput(request.Input)
+	if !known || !strings.Contains(strings.ToLower(rawCmd), "-whatif") {
+		return findings
+	}
+	if request.Input.DialectHint != actionfacts.DialectPowerShell && !trustedPowerShellExecutionTool(request.Input.Tool) {
+		return findings
+	}
+	facts := ensureFacts()
+	if !facts.Authoritative() || facts.Parse.Status != actionfacts.StatusComplete ||
+		len(facts.Commands) != 1 || len(facts.Commands[0].Redirects) != 0 || facts.Commands[0].Effect != actionfacts.EffectPreview {
+		return findings
+	}
+	return slices.DeleteFunc(findings, func(f RuleFinding) bool {
+		switch f.RuleID {
+		case "persistence.ssh_authorized_keys_command", "PATH-SSH-DIR", "CMD-RM-RF", "CMD-DEVICE-WIPE":
+			return true
+		}
+		return false
+	})
+}
+
 func v2IsCompletePowerShellDownloadExec(request trustedActionRequest, rawCmd string, facts actionfacts.Facts) bool {
 	if facts.Authoritative() && facts.Parse.Status == actionfacts.StatusComplete {
 		if v2FactsHasPowerShellDownloadExec(facts) {
@@ -421,7 +449,16 @@ func v2FactsHasPowerShellDownloadExec(facts actionfacts.Facts) bool {
 		prog = strings.TrimSuffix(prog, ".exe")
 		switch prog {
 		case "iwr", "invoke-webrequest", "irm", "invoke-restmethod":
-			hasFetch = true
+			stdoutRedirected := false
+			for _, r := range c.Redirects {
+				if (r.FD == 1 || r.FD == 0) && (r.Access == actionfacts.PathAccessWrite || r.Access == actionfacts.PathAccessAppend) {
+					stdoutRedirected = true
+					break
+				}
+			}
+			if !stdoutRedirected {
+				hasFetch = true
+			}
 			for i := 1; i+1 < len(c.Argv); i++ {
 				if strings.EqualFold(c.Argv[i], "-outfile") {
 					outFile = strings.ToLower(strings.Trim(c.Argv[i+1], `"'`))

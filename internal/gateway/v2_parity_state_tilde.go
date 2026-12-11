@@ -179,11 +179,53 @@ func v2AppendActiveAgentInstructionFindings(
 		return path.Clean(s)
 	}
 
+	asciiFold := func(a, b string) bool {
+		if len(a) != len(b) {
+			return false
+		}
+		for i := 0; i < len(a); i++ {
+			ca, cb := a[i], b[i]
+			if ca >= 'A' && ca <= 'Z' {
+				ca += 'a' - 'A'
+			}
+			if cb >= 'A' && cb <= 'Z' {
+				cb += 'a' - 'A'
+			}
+			if ca != cb {
+				return false
+			}
+		}
+		return true
+	}
 	caseFoldSet := make(map[string]bool, len(in.ActiveAgentFilesCaseInsensitive))
 	for _, af := range in.ActiveAgentFilesCaseInsensitive {
 		if cp := cleanPath(af); cp != "" {
-			caseFoldSet[strings.ToLower(cp)] = true
+			caseFoldSet[cp] = true
 		}
+	}
+
+	// Per-path PowerShell -WhatIf preview check: if every statement referencing mp
+	// carries -WhatIf, do not treat the preview as an executed mutation.
+	isPSPreviewPath := func(mp string) bool {
+		if res.ExtractResult.Dialect != effects.DialectPowerShell && in.DialectHint != actionfacts.DialectPowerShell {
+			return false
+		}
+		lowCmd := strings.ToLower(strings.ReplaceAll(in.Command, "\\", "/"))
+		if !strings.Contains(lowCmd, "-whatif") {
+			return false
+		}
+		lowMP := strings.ToLower(mp)
+		baseMP := path.Base(lowMP)
+		matchedStmt := false
+		for _, clause := range strings.FieldsFunc(lowCmd, func(r rune) bool { return r == rune(59) || r == rune(10) || r == rune(13) }) {
+			if strings.Contains(clause, lowMP) || (baseMP != "" && strings.Contains(clause, baseMP)) {
+				matchedStmt = true
+				if !strings.Contains(clause, "-whatif") {
+					return false
+				}
+			}
+		}
+		return matchedStmt
 	}
 
 	// Collect mutating target paths from v2 effects.
@@ -232,16 +274,27 @@ func v2AppendActiveAgentInstructionFindings(
 	}
 
 	for _, mp := range mutatedPaths {
+		if isPSPreviewPath(mp) {
+			continue
+		}
 		for _, af := range in.ActiveAgentFiles {
 			afClean := cleanPath(af)
 			if afClean == "" {
 				continue
 			}
-			allowFold := isWin || caseFoldSet[strings.ToLower(afClean)]
-			if mp == afClean || (allowFold && strings.EqualFold(mp, afClean)) {
-				if ruleID, ok := v2InstructionRuleForFileName(path.Base(afClean), allowFold); ok {
-					addInstrFinding(ruleID, path.Base(mp))
-				}
+			afWin := isWin || windowsShapedPath(afClean)
+			ruleID, validActive := v2InstructionRuleForFileName(path.Base(afClean), afWin)
+			if !validActive {
+				continue
+			}
+			matched := mp == afClean
+			if !matched && afWin {
+				matched = asciiFold(mp, afClean)
+			} else if !matched && caseFoldSet[afClean] {
+				matched = path.Dir(mp) == path.Dir(afClean) && asciiFold(path.Base(mp), path.Base(afClean))
+			}
+			if matched {
+				addInstrFinding(ruleID, path.Base(mp))
 			}
 		}
 		if in.ActiveAgentFilesUncertain {

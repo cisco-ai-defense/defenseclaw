@@ -399,7 +399,7 @@ func (c *compiledRulePackCategories) initV2CustomRules() {
 				continue
 			}
 			expr := strings.TrimSpace(rule.Expression)
-			if expr == "false" {
+			if expr == "false" && id != "CMD-WRAPPED-DOWNLOAD-EXEC" && id != "CMD-SUBST-DOWNLOAD-EXEC" {
 				hasDisabled[id] = true
 			} else {
 				hasActive[id] = true

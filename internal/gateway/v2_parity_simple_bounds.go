@@ -350,6 +350,17 @@ func v2ApplySimpleCommandFailureParity(
 					return f.RuleID == "tamper.endpoint_security_product_disable"
 				})
 			}
+			if strings.Contains(wholeCommand, "||") && !v2ParityHasRule(findings, "tamper.posix_system_log_destruction") {
+				childFindings = slices.DeleteFunc(childFindings, func(f RuleFinding) bool {
+					return f.RuleID == "tamper.posix_system_log_destruction"
+				})
+			}
+			if !v2ParityHasRule(findings, "integrity.history_tamper") &&
+				(strings.Contains(wholeCommand, "|") || strings.Contains(wholeCommand, "unset") || v2ParityHasRule(findings, "PATH-HISTORY")) {
+				childFindings = slices.DeleteFunc(childFindings, func(f RuleFinding) bool {
+					return f.RuleID == "integrity.history_tamper"
+				})
+			}
 		}
 		hasChildAK := slices.ContainsFunc(childFindings, func(f RuleFinding) bool {
 			return f.RuleID == "persistence.ssh_authorized_keys_command"

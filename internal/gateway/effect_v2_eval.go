@@ -39,7 +39,11 @@ type V2EvalRequest struct {
 	ActiveShell            string
 	Connector              string
 	ToolResourceIdentity   string
-	ActiveAgentFiles       []string
+	ActiveAgentFiles                         []string
+	ActiveAgentFilesCaseInsensitive          []string
+	ActiveAgentFilesUncertain                bool
+	ActiveAgentFilesCaseInsensitiveUncertain bool
+	CloudObservedDeleteEnabled               bool
 	Dialect                effects.Dialect
 	Windows                bool
 	WindowsPowerShellShell bool

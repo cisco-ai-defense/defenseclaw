@@ -586,6 +586,9 @@ func v2RuleTombstonedInGeneration(gen *compiledRulePackCategories, id string) bo
 	for _, cat := range gen.categories {
 		for _, r := range cat.Rules {
 			if strings.ToUpper(strings.TrimSpace(r.ID)) == want {
+				if want == "CMD-WRAPPED-DOWNLOAD-EXEC" || want == "CMD-SUBST-DOWNLOAD-EXEC" {
+					return false
+				}
 				if strings.TrimSpace(r.Expression) == "false" {
 					return true
 				}

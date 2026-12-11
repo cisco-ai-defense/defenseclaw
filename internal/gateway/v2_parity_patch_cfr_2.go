@@ -338,7 +338,7 @@ func v2ParityHasNonRootUIDZeroLine(lines []string) bool {
 			continue
 		}
 		parts := strings.Split(t, ":")
-		if len(parts) >= 3 && strings.TrimSpace(parts[0]) != "" && strings.TrimSpace(parts[0]) != "root" && strings.TrimSpace(parts[2]) == "0" {
+		if len(parts) == 7 && !strings.Contains(t, "$") && strings.TrimSpace(parts[0]) != "" && strings.TrimSpace(parts[0]) != "root" && strings.TrimSpace(parts[2]) == "0" {
 			return true
 		}
 	}

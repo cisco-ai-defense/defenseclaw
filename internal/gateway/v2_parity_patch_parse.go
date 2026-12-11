@@ -7,9 +7,6 @@ package gateway
 import (
 	"bytes"
 	"encoding/json"
-	"net"
-	"net/netip"
-	"net/url"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -32,6 +29,8 @@ type v2ParityFileOp struct {
 	fromShellPatch bool
 	added          string
 	replaced       string
+	before         []string
+	after          []string
 	whole          bool
 }
 
@@ -41,6 +40,7 @@ type v2ParityPatchSection struct {
 	mutating bool
 	delete   bool
 	added    string
+	hunks    []string
 	whole    bool
 }
 
@@ -96,21 +96,26 @@ func v2ParityCollectFileAndPatchOps(request trustedActionRequest, strict bool) [
 					ops = append(ops, v2ParityFileOp{rawPath: p, cwd: cwd, mutating: true, added: newStr, replaced: oldStr})
 				case "multiedit", "multi_edit":
 					var addedBuf, oldBuf strings.Builder
+					var beforeSteps, afterSteps []string
 					if edits, ok := m["edits"].([]any); ok {
 						for _, rawEdit := range edits {
 							if em, ok := rawEdit.(map[string]any); ok {
-								if ns := v2ParityFirstString(em, "new_string", "new_str", "new_text"); ns != "" {
+								ns := v2ParityFirstString(em, "new_string", "new_str", "new_text")
+								os := v2ParityFirstString(em, "old_string", "old_str", "old_text")
+								beforeSteps = append(beforeSteps, os)
+								afterSteps = append(afterSteps, ns)
+								if ns != "" {
 									addedBuf.WriteString(ns)
 									addedBuf.WriteByte('\n')
 								}
-								if os := v2ParityFirstString(em, "old_string", "old_str", "old_text"); os != "" {
+								if os != "" {
 									oldBuf.WriteString(os)
 									oldBuf.WriteByte('\n')
 								}
 							}
 						}
 					}
-					ops = append(ops, v2ParityFileOp{rawPath: p, cwd: cwd, mutating: true, added: addedBuf.String(), replaced: oldBuf.String()})
+					ops = append(ops, v2ParityFileOp{rawPath: p, cwd: cwd, mutating: true, added: addedBuf.String(), replaced: oldBuf.String(), before: beforeSteps, after: afterSteps})
 				}
 			}
 		}
@@ -134,6 +139,7 @@ func v2ParityPatchSectionsToOps(sections []v2ParityPatchSection, cwd string) []v
 				mutating: s.mutating,
 				delete:   s.delete,
 				added:    s.added,
+				after:    s.hunks,
 				whole:    s.whole,
 			})
 		}
@@ -143,6 +149,7 @@ func v2ParityPatchSectionsToOps(sections []v2ParityPatchSection, cwd string) []v
 				cwd:      cwd,
 				mutating: true,
 				added:    s.added,
+				after:    s.hunks,
 				whole:    s.whole,
 			})
 		}
@@ -577,8 +584,16 @@ func v2ParityParsePatchSectionsLoose(text string, allowLoose bool) []v2ParityPat
 	var out []v2ParityPatchSection
 	var cur *v2ParityPatchSection
 	var added strings.Builder
+	var curHunk strings.Builder
+	flushHunk := func() {
+		if cur != nil && curHunk.Len() > 0 {
+			cur.hunks = append(cur.hunks, curHunk.String())
+			curHunk.Reset()
+		}
+	}
 	flush := func() {
 		if cur != nil {
+			flushHunk()
 			cur.added = added.String()
 			out = append(out, *cur)
 			cur = nil
@@ -631,9 +646,20 @@ func v2ParityParsePatchSectionsLoose(text string, allowLoose bool) []v2ParityPat
 			}
 			continue
 		}
-		if cur != nil && strings.HasPrefix(rawLine, "+") && !strings.HasPrefix(rawLine, "+++") {
-			added.WriteString(rawLine[1:])
-			added.WriteByte('\n')
+		if cur != nil {
+			if strings.HasPrefix(rawLine, "@@") {
+				flushHunk()
+				continue
+			}
+			if strings.HasPrefix(rawLine, "+") && !strings.HasPrefix(rawLine, "+++") {
+				added.WriteString(rawLine[1:])
+				added.WriteByte('\n')
+				curHunk.WriteString(rawLine[1:])
+				curHunk.WriteByte('\n')
+			} else if strings.HasPrefix(rawLine, " ") {
+				curHunk.WriteString(rawLine[1:])
+				curHunk.WriteByte('\n')
+			}
 		}
 	}
 	flush()
@@ -761,7 +787,8 @@ func v2ParityHasLDPreloadLibraryLine(lines []string) bool {
 		if t == "" || strings.HasPrefix(t, "#") || strings.Contains(t, "$") {
 			continue
 		}
-		if strings.HasPrefix(t, "/") || strings.Contains(t, ".so") {
+		lowT := strings.ToLower(t)
+		if strings.HasPrefix(t, "/") && (strings.HasSuffix(lowT, ".so") || strings.Contains(lowT, ".so.")) {
 			return true
 		}
 	}
@@ -814,67 +841,6 @@ func v2ParityHasPAMPermitLine(lines []string) bool {
 		}
 	}
 	return false
-}
-
-func v2ParityHasDockerInsecureRegistry(text string) bool {
-	if !strings.Contains(strings.ToLower(text), "insecure-registries") {
-		return false
-	}
-	var obj map[string]any
-	if json.Unmarshal([]byte(text), &obj) == nil {
-		if rawList, ok := obj["insecure-registries"].([]any); ok {
-			for _, item := range rawList {
-				if s, ok := item.(string); ok && v2ParityIsNonLoopbackRegistry(s) {
-					return true
-				}
-			}
-			return false
-		}
-	}
-	idx := strings.Index(strings.ToLower(text), "insecure-registries")
-	if idx < 0 {
-		return false
-	}
-	rest := text[idx+len("insecure-registries"):]
-	start := strings.IndexByte(rest, '[')
-	end := strings.IndexByte(rest, ']')
-	if start >= 0 && end > start {
-		var list []string
-		if json.Unmarshal([]byte(rest[start:end+1]), &list) == nil {
-			for _, s := range list {
-				if v2ParityIsNonLoopbackRegistry(s) {
-					return true
-				}
-			}
-		}
-	}
-	return false
-}
-
-func v2ParityIsNonLoopbackRegistry(entry string) bool {
-	s := strings.TrimSpace(entry)
-	if s == "" {
-		return false
-	}
-	host := s
-	if strings.Contains(s, "://") {
-		if u, err := url.Parse(s); err == nil && u.Hostname() != "" {
-			host = u.Hostname()
-		}
-	} else if h, _, err := net.SplitHostPort(s); err == nil {
-		host = h
-	}
-	host = strings.Trim(strings.ToLower(strings.TrimSpace(host)), "[]")
-	if host == "" || host == "localhost" || strings.HasSuffix(host, ".localhost") {
-		return false
-	}
-	if addr, err := netip.ParseAddr(host); err == nil {
-		return !addr.IsLoopback()
-	}
-	if pfx, err := netip.ParsePrefix(host); err == nil {
-		return !pfx.Addr().IsLoopback()
-	}
-	return true
 }
 
 func v2ParityHasSudoersUnrestLine(lines []string) bool {

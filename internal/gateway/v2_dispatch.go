@@ -52,6 +52,23 @@ func v2ProfileForRequest(request trustedActionRequest) string {
 	return "default"
 }
 
+func v2ResolveRuleGeneration(ctx context.Context, request trustedActionRequest) *compiledRulePackCategories {
+	gen := request.generation
+	if gen == nil && ctx != nil {
+		gen = resolvedGuardrailProfileFrom(ctx).ruleGenerationFor(ctx, request.Connector)
+	}
+	if gen == nil && (resolvedGuardrailProfileFrom(ctx) != nil || pinnedProfileSet(ctx) != nil) {
+		gen = snapshotRulePackGenerationFor(ctx, request.Connector)
+	}
+	if gen == nil && request.Connector != "" {
+		gen = connectorRuleGenerationFor(request.Connector)
+	}
+	if gen == nil {
+		gen = snapshotRulePackGenerationFor(ctx, request.Connector)
+	}
+	return gen
+}
+
 func connectorRuleGenerationFor(connector string) *compiledRulePackCategories {
 	ruleCategoriesMu.RLock()
 	defer ruleCategoriesMu.RUnlock()
@@ -181,7 +198,10 @@ func v2RequestFromTrustedAction(request trustedActionRequest) V2EvalRequest {
 		ActiveShell:            in.ActiveShell,
 		Connector:              request.Connector,
 		ToolResourceIdentity:   in.ToolResourceIdentity,
-		ActiveAgentFiles:       in.ActiveAgentFiles,
+		ActiveAgentFiles:                         in.ActiveAgentFiles,
+		ActiveAgentFilesCaseInsensitive:          in.ActiveAgentFilesCaseInsensitive,
+		ActiveAgentFilesUncertain:                in.ActiveAgentFilesUncertain,
+		ActiveAgentFilesCaseInsensitiveUncertain: in.ActiveAgentFilesCaseInsensitiveUncertain,
 		Dialect:                dialect,
 		Windows:                win,
 		WindowsPowerShellShell: in.WindowsPowerShellShell,

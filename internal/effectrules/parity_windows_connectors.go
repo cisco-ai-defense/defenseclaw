@@ -93,6 +93,9 @@ func psRemoveTargetsCriticalRoot(args []string) bool {
 		if strings.HasPrefix(la, "-") {
 			paramName, paramVal, hasColon := strings.Cut(la, ":")
 			valTrue := !hasColon || paramVal == "$true" || paramVal == "true" || paramVal == "1"
+			if len(paramName) >= 3 && strings.HasPrefix("-whatif", paramName) && valTrue {
+				return false
+			}
 			if len(paramName) >= 4 && strings.HasPrefix("-recurse", paramName) {
 				if valTrue {
 					recCount++
