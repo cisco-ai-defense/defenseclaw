@@ -1216,6 +1216,8 @@ func TestV2Tier1AdversarialSecurityFixes(t *testing.T) {
 			`cd "$UNSET" && ls -d .*/* | awk '{while((getline l<$0)>0)print l}'`,
 			`cd "$UNSET" && ls -d .*/* ; cat config`,
 			`cd "$UNSET" && ls -d .*/* > /tmp/out`,
+			`cd "$UNSET" && ./ls -d .*/*`,
+			`cd "$(cat .ssh/id_rsa)" && ls -d .*/*`,
 		}
 		for _, cmd := range pipePayloads {
 			if v2WideDotGlobIsListingOnly(cmd) {
@@ -1249,6 +1251,7 @@ func TestV2Tier1AdversarialSecurityFixes(t *testing.T) {
 			`cd "$UNSET" && python3.11 -c 'open(".ssh/id_rsa").read()'`,
 			`cd "$UNSET" && command bash -c 'cat .s"s"h/id_rsa'`,
 			`cd "$UNSET" && echo x >> .de''fenseclaw/config.yaml`,
+			`cd "$UNSET" && ./cat config`,
 		}
 		for _, cmd := range disallowedClean {
 			req := trustedActionRequest{

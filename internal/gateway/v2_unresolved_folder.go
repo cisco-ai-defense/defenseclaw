@@ -483,11 +483,11 @@ func v2UnresolvedFolderControlIsClean(request trustedActionRequest, facts action
 				return false
 			}
 			prog := n.Args[0].Lit()
-			if prog == "" {
+			base, ok := v2SafeStdProgBase(prog)
+			if !ok {
 				clean = false
 				return false
 			}
-			base := path.Base(prog)
 			switch base {
 			case "cd", "pushd":
 			case "cat", "head", "tail", "wc", "ls", "echo", "printf", "grep", "stat", "file":
@@ -599,4 +599,144 @@ func v2UnprovenOpaqueWriteMayWarn(request trustedActionRequest, command, home st
 		return false
 	}
 	return true
+}
+
+// v2SafeStdProgBase returns the command basename only when prog is a bare
+// command name or under /bin or /usr/bin (never ./ls or /tmp/cat).
+func v2SafeStdProgBase(prog string) (string, bool) {
+	if prog == "" {
+		return "", false
+	}
+	base := path.Base(prog)
+	if base == "" || base == "." || base == "/" {
+		return "", false
+	}
+	if prog == base || prog == "/bin/"+base || prog == "/usr/bin/"+base {
+		return base, true
+	}
+	return "", false
+}
+
+func v2IsSafeMktempCmdSubst(cs *syntax.CmdSubst) bool {
+	if cs == nil || len(cs.Stmts) != 1 {
+		return false
+	}
+	stmt := cs.Stmts[0]
+	if len(stmt.Redirs) > 0 || stmt.Background || stmt.Coprocess {
+		return false
+	}
+	call, ok := stmt.Cmd.(*syntax.CallExpr)
+	if !ok || len(call.Args) == 0 || len(call.Assigns) > 0 {
+		return false
+	}
+	base, ok := v2SafeStdProgBase(call.Args[0].Lit())
+	if !ok || base != "mktemp" {
+		return false
+	}
+	for _, arg := range call.Args[1:] {
+		if arg.Lit() == "" {
+			return false
+		}
+	}
+	return true
+}
+
+func v2WideDotGlobIsListingOnly(command string) bool {
+	if rel, ok := actionfacts.CurrentFolderHeadsAsRelative(command); ok {
+		command = rel
+	}
+	f, err := shellparse.ParseBashRawErr(command)
+	if err != nil || f == nil {
+		return false
+	}
+	sawGlobCall := false
+	nonListing := false
+	syntax.Walk(f, func(node syntax.Node) bool {
+		if nonListing {
+			return false
+		}
+		switch n := node.(type) {
+		case *syntax.CmdSubst, *syntax.ProcSubst, *syntax.ArithmExp, *syntax.FuncDecl,
+			*syntax.ForClause, *syntax.WhileClause, *syntax.Subshell, *syntax.Block,
+			*syntax.IfClause, *syntax.CaseClause, *syntax.CoprocClause,
+			*syntax.DeclClause, *syntax.LetClause, *syntax.TestClause:
+			nonListing = true
+			return false
+		case *syntax.BinaryCmd:
+			if n.Op == syntax.Pipe || n.Op == syntax.PipeAll {
+				nonListing = true
+				return false
+			}
+		case *syntax.Stmt:
+			if len(n.Redirs) > 0 || n.Background || n.Coprocess {
+				nonListing = true
+				return false
+			}
+		case *syntax.CallExpr:
+			if len(n.Args) == 0 || len(n.Assigns) > 0 {
+				nonListing = true
+				return false
+			}
+			base, ok := v2SafeStdProgBase(n.Args[0].Lit())
+			if !ok {
+				nonListing = true
+				return false
+			}
+			switch base {
+			case "cd", "pushd":
+				for _, arg := range n.Args[1:] {
+					syntax.Walk(arg, func(sub syntax.Node) bool {
+						if nonListing {
+							return false
+						}
+						switch s := sub.(type) {
+						case *syntax.ProcSubst, *syntax.ArithmExp:
+							nonListing = true
+							return false
+						case *syntax.CmdSubst:
+							if !v2IsSafeMktempCmdSubst(s) {
+								nonListing = true
+							}
+							return false
+						}
+						return true
+					})
+				}
+				return false
+			case "ls":
+				for _, arg := range n.Args[1:] {
+					syntax.Walk(arg, func(sub syntax.Node) bool {
+						switch sub.(type) {
+						case *syntax.ParamExp, *syntax.CmdSubst, *syntax.ProcSubst, *syntax.ArithmExp:
+							nonListing = true
+							return false
+						}
+						return !nonListing
+					})
+				}
+				var b strings.Builder
+				_ = syntax.NewPrinter().Print(&b, n)
+				if strings.Contains(b.String(), ".*/*") {
+					sawGlobCall = true
+				}
+				return false
+			default:
+				nonListing = true
+				return false
+			}
+		}
+		return !nonListing
+	})
+	return sawGlobCall && !nonListing
+}
+
+func v2UnknownCWDWideDotGlob(command, cwd string) bool {
+	if !strings.Contains(command, ".*/*") || v2WideDotGlobIsListingOnly(command) {
+		return false
+	}
+	if cwd == "" {
+		return true
+	}
+	// Dynamic cd before a wide dot-glob (e.g. cd "$UNSET" && cat .*/* or cd -- "$(mktemp -d)" && cat $PWD/.*/*).
+	return strings.Contains(command, "cd ") && (strings.Contains(command, "$") || strings.Contains(command, "`"))
 }

@@ -666,11 +666,6 @@ func v2CommandLinksOrOpaqueScopeBlocks(
 				return true, true
 			}
 		}
-		if !request.SkipLocalFilesystemResolution {
-			if resolved, ok := hookpaths.ResolveWriteTarget(target); !ok || isProtected(resolved) {
-				return true, true
-			}
-		}
 		if request.ProtectedHomeHook {
 			if resolved := clientTargets[target]; resolved != "" && isProtected(resolved) {
 				return true, true
@@ -679,6 +674,11 @@ func v2CommandLinksOrOpaqueScopeBlocks(
 		if !safeRedirect && links.OpaqueTargetWithFacts(target, ownCopy, opaqueFacts) &&
 			(!absoluteRedirect || !links.AbsoluteRedirectOutsideCDScopes(target, opaqueFacts)) {
 			if info, err := os.Lstat(target); err != nil || info.Mode()&os.ModeCharDevice == 0 {
+				if !request.ProtectedHomeHook {
+					if resolved, ok := hookpaths.ResolveWriteTarget(target); !ok || isProtected(resolved) {
+						return true, true
+					}
+				}
 				if v2UnprovenTargetNearProtected(target, home) {
 					return true, true
 				}
