@@ -175,8 +175,8 @@ All three leave the plugin in your Claude account. Only you can remove it.
 For Cisco AI Defense behavior, see the [managed deployment guide](/docs/enterprise/secure-client#claude-cowork).
 
 The local rule packs and asset policies below apply to per-user and standalone
-installs. DefenseClaw maps a closed list of Cowork tool names, for engines
-2.1.309 and 2.1.317. A tool that is not on the list, including any other `mcp__workspace__*` tool, takes the generic MCP tool path: it is inspected and never allowed without inspection. A tool counts as Cowork's own only when the hook payload says the engine hosts its server (`source` is `sdk`). A server that a user adds under the same name keeps its MCP identity and MCP policy.
+installs. DefenseClaw maps a closed list of Cowork tool names for engines 2.1.309 and 2.1.317.
+A tool that is not on the list, including any other `mcp__workspace__*` tool, takes the generic MCP tool path: it is inspected and never allowed without inspection. A tool counts as Cowork's own only when the hook payload says the engine hosts its server (`source` is `sdk`). A server that a user adds under the same name keeps its MCP identity and MCP policy.
 
 | Tool | Runs | DefenseClaw treatment | Input keys |
 | --- | --- | --- | --- |
