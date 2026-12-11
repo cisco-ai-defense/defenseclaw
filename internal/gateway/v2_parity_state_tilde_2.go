@@ -831,7 +831,7 @@ func (r *v2ParityClientResolver) Resolve(p string, flavor effects.Flavor) fsres.
 	}
 	if !hasInPlaceUnder &&
 		(!v2CopyMayPreserveLinkOrTree(r.command) || v2AllClientSourceLinksClean(r.evidence)) &&
-		(!r.client.Incomplete() || (r.evidence[hookpaths.ActionDecisionKey] == "" && r.evidence[hookpaths.BudgetKey] != "1")) &&
+		r.evidence[hookpaths.TruncatedKey] != "1" &&
 		!strings.Contains(p, "..") {
 		dir := path.Dir(cleanP)
 		base := path.Base(cleanP)
@@ -858,13 +858,15 @@ func (r *v2ParityClientResolver) Resolve(p string, flavor effects.Flavor) fsres.
 			}
 		}
 	}
+	unprovenEv := r.evidence[hookpaths.UnprovenReasonKey]
+	truncCleared := r.evidence[hookpaths.TruncatedKey] != "1"
 	if r.evidence[hookpaths.CWDKey] != "" && r.evidence[hookpaths.ActionDecisionKey] == "" &&
 		r.evidence[hookpaths.BudgetKey] != "1" && r.evidence[hookpaths.DotDotWalkUnresolvedKey] != "1" &&
-		r.evidence[hookpaths.TruncatedKey] != "1" &&
+		truncCleared &&
 		(!v2CopyMayPreserveLinkOrTree(r.command) || v2AllClientSourceLinksClean(r.evidence)) &&
 		!strings.Contains(p, "..") {
 		cleanP := path.Clean(p)
-		unproven := r.evidence[hookpaths.UnprovenReasonKey]
+		unproven := unprovenEv
 		safeUnproven := unproven == "" || unproven == "dynamic-argument" || unproven == "copy-directory" || unproven == "function"
 		isSafeSSHSetupCmd := (strings.Contains(r.command, "mkdir") || strings.Contains(r.command, "chmod 700")) &&
 			!strings.Contains(r.command, "authorized_keys") && !strings.Contains(r.command, "-m") && !strings.Contains(r.command, "--mode") &&

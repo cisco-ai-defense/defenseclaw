@@ -399,8 +399,10 @@ func v2ApplyActionCommandDecisionParity(
 	if v2IsNonCopierPipeCmd(command) {
 		return findings
 	}
-	if home != "" && !request.ManagedInstall && !request.StrictPolicy &&
-		v2IsPrivateHomeSSHBackupCopy(effects.Call{Command: command}, res.ExtractResult, strings.TrimRight(strings.ReplaceAll(home, `\`, "/"), "/"), v2RequestHomePlaces(request)) {
+	if v2IsPrivateHomeSSHBackupCopyRequest(request, effects.Call{Command: command}, res.ExtractResult) {
+		return findings
+	}
+	if v2HasUnrecoveredSyntaxError(res.ExtractResult, command) {
 		return findings
 	}
 	if !skipGatewayFSWalk {

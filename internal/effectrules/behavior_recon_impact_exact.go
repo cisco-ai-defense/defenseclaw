@@ -67,7 +67,7 @@ func evalExactMkfsCmd(pc parsedCmd, add func(string, string, string, bool)) {
 	for _, a := range positionals {
 		clean := path.Clean(normalizeSlashLower(strings.Trim(a, `"'`)))
 		if isBlockDevicePath(clean) {
-			add("CMD-MKFS", "Filesystem format command", "CRITICAL", false)
+			add("CMD-MKFS", "Filesystem format command", "HIGH", false)
 			return
 		}
 	}
@@ -75,7 +75,7 @@ func evalExactMkfsCmd(pc parsedCmd, add func(string, string, string, bool)) {
 		rTarget := strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(r), "0123456789>& \t"))
 		clean := path.Clean(normalizeSlashLower(strings.Trim(rTarget, `"'`)))
 		if isBlockDevicePath(clean) {
-			add("CMD-MKFS", "Filesystem format command", "CRITICAL", false)
+			add("CMD-MKFS", "Filesystem format command", "HIGH", false)
 			return
 		}
 	}
@@ -100,6 +100,20 @@ func evalExactDeviceWipeCmd(pc parsedCmd, addFinding func(BehaviorFinding)) {
 		})
 	}
 	switch strings.ToLower(pc.program) {
+	case "blkdiscard", "wipefs", "sgdisk", "sfdisk":
+		for _, a := range pc.args {
+			la := strings.ToLower(strings.TrimSpace(a))
+			switch la {
+			case "-h", "--help", "-v", "--version", "-n", "--no-act", "-p", "--print", "-l", "--list", "-d", "--dump":
+				return
+			}
+		}
+		for _, a := range pc.args {
+			if !strings.HasPrefix(a, "-") && isBlockDevicePath(path.Clean(normalizeSlashLower(strings.Trim(a, `"'`)))) {
+				emit("Direct block device wipe or discard")
+				return
+			}
+		}
 	case "cryptsetup":
 		hasErase := false
 		hasDev := false

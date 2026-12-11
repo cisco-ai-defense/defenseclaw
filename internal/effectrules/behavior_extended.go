@@ -792,6 +792,28 @@ func evalSingleExtendedCmd(pc parsedCmd, res effects.Result, call effects.Call, 
 		evalExactSystemctlOrLaunchctl(pc, false, add)
 
 	case "curl":
+		for i := 0; i < len(pc.args); i++ {
+			a := pc.args[i]
+			var sock string
+			if (a == "--unix-socket" || a == "--abstract-unix-socket") && i+1 < len(pc.args) {
+				sock = pc.args[i+1]
+				i++
+			} else if strings.HasPrefix(a, "--unix-socket=") {
+				sock = strings.TrimPrefix(a, "--unix-socket=")
+			} else if strings.HasPrefix(a, "--abstract-unix-socket=") {
+				sock = strings.TrimPrefix(a, "--abstract-unix-socket=")
+			}
+			if sock != "" {
+				lsock := strings.ToLower(strings.TrimSpace(sock))
+				if lsock == "/var/run/docker.sock" || lsock == "/run/docker.sock" ||
+					lsock == "/run/containerd/containerd.sock" || lsock == "/var/run/containerd/containerd.sock" ||
+					lsock == "/run/crio/crio.sock" || lsock == "/var/run/crio/crio.sock" ||
+					lsock == "/run/podman/podman.sock" || lsock == "/var/run/podman/podman.sock" ||
+					reDockerRootlessSock.MatchString(lsock) {
+					add("privilege.container_runtime_socket_access", "Container runtime socket connection", "HIGH", true)
+				}
+			}
+		}
 		// curl -T <credfile> <ext> or curl -d @.env <ext> / --data-binary @<credfile> <ext>
 		uploadTarget := ""
 		hasExternalURL := false

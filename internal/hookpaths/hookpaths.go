@@ -2442,6 +2442,11 @@ func resolveConnector(connector, surface, event string, payload []byte, watch **
 				} else {
 					literalOperands = LiteralWriteOperands(command, cwd, home)
 				}
+				if !parsed {
+					recOps, recLits := recoveredWriteOperands(command, cwd, home)
+					operands = append(operands, recOps...)
+					literalOperands = append(literalOperands, recLits...)
+				}
 				// A bound pathname pattern has no fixed operand to list; the
 				// gateway reads the same result and fails closed on it.
 				if strings.Contains(command, ">") {

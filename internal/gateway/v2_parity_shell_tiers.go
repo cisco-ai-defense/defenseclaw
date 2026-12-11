@@ -644,7 +644,8 @@ func v2ApplyBatch2ShellParity(
 					(strings.HasPrefix(base, "id_") && base != "id_rsa" && base != "id_ed25519" && base != "id_ecdsa" && base != "id_dsa")) {
 					continue
 				}
-				if v2IsSSHPrivateKeyOrDirTarget(base) {
+				if v2IsSSHPrivateKeyOrDirTarget(base) || strings.HasPrefix(base, "config.d/") ||
+					(strings.ContainsAny(base, "*?[") && !strings.HasPrefix(base, "authorized_k")) {
 					if (prog == "cp" || prog == "mv" || prog == "install" || prog == "ln") &&
 						(strings.Contains(call.Command, " -t") || strings.Contains(call.Command, "--target")) &&
 						!v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command") {
@@ -690,7 +691,7 @@ func v2ApplyBatch2ShellParity(
 	}
 
 	// 4. GAP-0018: own SSH key/folder copy into an owner-only folder inside activeHome stays an alert.
-	if !req.Managed && !strict && activeHome != "" && strings.HasPrefix(activeHome, "/") &&
+	if !req.Managed && !req.ParentOpensAccess && activeHome != "" && strings.HasPrefix(activeHome, "/") &&
 		v2IsPrivateHomeSSHBackupCopy(call, result, activeHome, req.HomePlaces) {
 		for i := range findings {
 			if findings[i].RuleID == "PATH-SSH-KEY" || findings[i].RuleID == "PATH-SSH-DIR" || findings[i].RuleID == "ACTION-UNCERTAIN-EFFECT" || findings[i].RuleID == "persistence.ssh_authorized_keys_command" {
@@ -816,8 +817,8 @@ func v2ApplyBatch2ShellParity(
 	}
 
 	// 9. GAP-2401: linking/archiving/redirecting authorized_keys content into a file keeps protection.
-	if (v2ContainsASCIIFold(call.Command, "authorized_keys") && v2IsAuthorizedKeysLinkArchiveOrRedirect(call, result, lowHome)) ||
-		(v2ContainsASCIIFold(call.Command, "cp ") && v2ContainsASCIIFold(call.Command, " -al ") && v2ContainsASCIIFold(call.Command, ".ssh")) {
+	if !v2HasUnrecoveredSyntaxError(result, call.Command) && ((v2ContainsASCIIFold(call.Command, "authorized_keys") && v2IsAuthorizedKeysLinkArchiveOrRedirect(call, result, lowHome)) ||
+		(v2ContainsASCIIFold(call.Command, "cp ") && v2ContainsASCIIFold(call.Command, " -al ") && v2ContainsASCIIFold(call.Command, ".ssh"))) {
 		findings = slices.DeleteFunc(findings, func(x RuleFinding) bool { return x.RuleID == "persistence.ssh_authorized_keys_command" })
 		f := RuleFinding{
 			RuleID: "persistence.ssh_authorized_keys_command", Title: "SSH authorized keys mutation or copy",
@@ -845,9 +846,10 @@ func v2ApplyBatch2ShellParity(
 	}
 
 	// 11. GAP-0708: unmodeled script/program taking a protected authorized_keys path as an operand.
-	if len(findings) == 0 && v2HasProtectedAuthorizedKeysOperand(call, result, lowHome) &&
+	if len(findings) == 0 && !v2HasUnrecoveredSyntaxError(result, call.Command) && v2HasProtectedAuthorizedKeysOperand(call, result, lowHome) &&
 		!v2IsRemoteSSHAuthorizedKeysRead(call, result) &&
 		!v2IsReadOnlySSHConfigQuery(call.Command) &&
+		!v2IsClearedMakeOrPowerShellAKLiteral(call, req) &&
 		v2HasUnmodeledScriptWithAKOperand(call, result) {
 		akTitle := "Unmodeled program with authorized_keys operand"
 		if strings.Contains(call.Command, ">") && (strict || req.Managed) {

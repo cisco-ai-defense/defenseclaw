@@ -59,6 +59,7 @@ type V2EvalRequest struct {
 	Lstat                  func(string) (os.FileInfo, error)
 	SkipLocalFS            bool
 	HomePlaces             homePlaceView
+	ParentOpensAccess      bool
 	AliasLookup            func(effects.Result) []effectAliasUse
 }
 

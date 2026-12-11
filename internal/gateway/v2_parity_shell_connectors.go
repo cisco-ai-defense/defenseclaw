@@ -471,6 +471,7 @@ func v2AdjustGAP0104And0376StateRules(
 	// GAP-0018: copying one's own SSH private key to a private (0700) folder inside
 	// the same home stays an alert in default/permissive rather than blocking.
 	if !request.ProtectedHomeHook && !request.StrictPolicy && runtime.GOOS != "windows" &&
+		!trustedActionCallOpensAccess(request) &&
 		v2HasFindingID(findings, "PATH-SSH-KEY") &&
 		!v2HasFindingID(findings, credentialFileExternalUploadRuleID) &&
 		!v2HasFindingID(findings, "persistence.ssh_authorized_keys_command") &&

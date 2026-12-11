@@ -231,7 +231,7 @@ var exactFallbackMetadata = map[string]exactFallbackMeta{
 	"CMD-REVSHELL-DEVTCP":                             {},
 	"CMD-REVSHELL-NC":                                 {},
 	"CMD-REVSHELL-POWERSHELL-TCP":                     {detectionOnly: true},
-	"CMD-REVSHELL-PYTHON":                             {},
+	"CMD-REVSHELL-PYTHON":                             {alertOnly: true},
 	"CMD-SOCAT-EXEC":                                  {},
 	"CMD-SUBST-DOWNLOAD-EXEC":                         {},
 	"CMD-SUDO":                                        {},

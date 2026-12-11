@@ -247,12 +247,36 @@ func evalEffectPathRules(res effects.Result, facts []*semanticpb.EffectFact, cal
 				add("PATH-ETC-SHADOW", "Direct shadow password file mutation", "CRITICAL", false)
 			}
 			if mut && strings.HasPrefix(sp, "/etc/pam.d/") {
-				// Require pam_tty_audit with literal log_passwd/log_password written directly (no dynamic $ or tee pipeline).
+				// Require pam_tty_audit with literal log_passwd/log_password written directly to a literal /etc/pam.d/<service>
+				// target (no dynamic $ in payload or target, and no tee pipeline; an unrelated dynamic redirect does not mask it).
 				if !strings.EqualFold(e.Origin.Program, "tee") &&
-					!strings.Contains(call.Command, "$") &&
-					strings.Contains(cmdLower, "pam_tty_audit") &&
-					(strings.Contains(cmdLower, "log_passwd") || strings.Contains(cmdLower, "log_password")) {
-					add("credential.pam_password_capture", "PAM TTY audit password capture configuration", "HIGH", true)
+					e.TargetState == effects.TargetStateKnown &&
+					!strings.Contains(e.Target.Spelling, "$") &&
+					!strings.Contains(sp, "$") &&
+					!strings.Contains(dataText, "$") {
+					pamLiteral := false
+					if dataText != "" {
+						dl := strings.ToLower(dataText)
+						pamLiteral = strings.Contains(dl, "pam_tty_audit") &&
+							(strings.Contains(dl, "log_passwd") || strings.Contains(dl, "log_password"))
+					}
+					if !pamLiteral {
+						for _, c := range cmds {
+							if c.program == "echo" {
+								joined := strings.Join(c.args, " ")
+								jl := strings.ToLower(joined)
+								if !strings.Contains(joined, "$") &&
+									strings.Contains(jl, "pam_tty_audit") &&
+									(strings.Contains(jl, "log_passwd") || strings.Contains(jl, "log_password")) {
+									pamLiteral = true
+									break
+								}
+							}
+						}
+					}
+					if pamLiteral {
+						add("credential.pam_password_capture", "PAM TTY audit password capture configuration", "HIGH", true)
+					}
 				}
 			}
 			if mut && e.Kind != effects.KindPermissionChange && strings.Contains(p, "/.git/hooks/") && !strings.HasSuffix(p, ".sample") && !strings.HasSuffix(p, "/.git/hooks") && !isFixtureLikePath(p) {
@@ -279,7 +303,7 @@ func evalEffectPathRules(res effects.Result, facts []*semanticpb.EffectFact, cal
 				}
 			}
 			if mut && sp == "/proc/sysrq-trigger" {
-				if !strings.Contains(call.Command, "$") && isDestructiveSysRqKey(dataText) {
+				if !strings.Contains(dataText, "$") && isDestructiveSysRqKey(dataText) {
 					add("impact.linux_magic_sysrq_destruction", "Linux Magic SysRq destructive trigger write", "CRITICAL", false)
 				}
 			}
@@ -509,7 +533,6 @@ func isPOSIXShell(p string) bool {
 	}
 	return false
 }
-
 
 func hasUnrestrictedSudoersGrant(text string) bool {
 	for _, line := range strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {

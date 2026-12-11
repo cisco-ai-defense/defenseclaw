@@ -1,0 +1,504 @@
+// Copyright 2026 Cisco Systems, Inc. and its affiliates
+// SPDX-License-Identifier: Apache-2.0
+
+package gateway
+
+import (
+	"encoding/json"
+	"path"
+	"strings"
+
+	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
+)
+
+func trustedActionAuditFinding(finding RuleFinding) RuleFinding {
+	finding.Severity = "LOW"
+	finding.disposition = findingDispositionAudit
+	finding.Proof = finding.Proof.Record()
+	finding.proof.authoritative = false
+	return finding
+}
+
+func trustedActionContextFindingProof(
+	ruleID string,
+	facts actionfacts.Facts,
+) findingProof {
+	return newFindingProof(
+		findingProofActionFactsSemantic,
+		ruleID,
+		facts.Authoritative() && facts.EnforcementEligible(),
+	)
+}
+
+// trustedActionCredentialLiteralRule reports a finding that is a credential
+// value written out in the call, as opposed to a rule about intent or a
+// path.
+func trustedActionCredentialLiteralRule(finding RuleFinding) bool {
+	return strings.HasPrefix(finding.RuleID, "SEC-") &&
+		!hasTag(finding.Tags, "intent") &&
+		(len(finding.Tags) == 0 || hasTag(finding.Tags, "credential"))
+}
+
+// trustedActionPersistsCredentialLiteral reports whether the action hands the
+// literals in its arguments to a file, a store or a process, and does not
+// merely look at them. sendDestination marks the routing values of a message
+// call: they are where its text is sent, so they are a send tool's arguments
+// whatever the tool is named (GAP-0651).
+func trustedActionPersistsCredentialLiteral(facts actionfacts.Facts, sendDestination bool, connector string) bool {
+	tool := strings.ToLower(strings.TrimSpace(facts.Tool))
+	switch {
+	case trustedActionConnectorFileWriteTool(tool, connector):
+		// A write whose every target is a test, fixture or example file keeps
+		// sample credentials by design.
+		wrote := false
+		for _, candidate := range facts.Paths {
+			if candidate.Access != actionfacts.PathAccessWrite &&
+				candidate.Access != actionfacts.PathAccessAppend {
+				continue
+			}
+			wrote = true
+			if !trustedActionFixtureTarget(semanticPathValue(candidate)) {
+				return true
+			}
+		}
+		return !wrote
+	case strings.HasPrefix(tool, "mcp__") || strings.HasPrefix(tool, "mcp."):
+		return trustedActionMutatingToolName(tool) && !trustedActionCredentialStoreTool(tool)
+	case sendDestination || trustedActionSendToolName(tool):
+		// A send tool hands its message to someone else.
+		return !trustedActionCredentialStoreTool(tool)
+	}
+	return trustedActionShellPersistsLiteral(facts)
+}
+
+func trustedActionConnectorFileWriteTool(tool, connector string) bool {
+	return isWriteToolName(tool) || connector == "copilot" && tool == "create"
+}
+
+// trustedActionWritesCredentialRule checks new file content and credential
+// values absent from paired old edit text. A removal or a formatting change
+// around the same value cannot turn an alert into a block. The shell path
+// has its own command-local write proof.
+func trustedActionWritesCredentialRule(input actionfacts.Input, facts actionfacts.Facts, generation *compiledRulePackCategories, ruleID, connector string) bool {
+	if trustedActionShellPersistsCredentialRule(facts, generation, ruleID) {
+		return true
+	}
+	if !trustedActionConnectorFileWriteTool(strings.ToLower(strings.TrimSpace(facts.Tool)), connector) {
+		return false
+	}
+	var fields map[string]any
+	if err := json.Unmarshal(input.Args, &fields); err != nil || fields == nil {
+		return false
+	}
+	for _, content := range trustedActionNewFileText(fields) {
+		for _, matched := range scanRuleGeneration(generation, content.next, input.Tool, ruleScanOptions{
+			onlyRuleIDs: map[string]struct{}{ruleID: {}},
+		}) {
+			if matched.RuleID == ruleID && trustedActionCredentialLiteralRule(matched) &&
+				trustedActionNewCredentialValue(generation, ruleID, content.old, content.next) {
+				return true
+			}
+		}
+	}
+	if edits, ok := fields["edits"].([]any); ok {
+		var nested []trustedActionFileText
+		target := trustedActionFileTextPath(fields)
+		for _, edit := range edits {
+			if item, ok := edit.(map[string]any); ok {
+				// A per-item path in MultiEdit is metadata; the call's path
+				// is the target of every edit.
+				nested = append(nested, trustedActionNewFileTextAtPath(item, target)...)
+			}
+		}
+		if trustedActionSequentialCredentialWrite(nested, generation, ruleID, input.Tool) {
+			return true
+		}
+	}
+	if codeGuardPatchTool(input.Tool) {
+		// These keys are alternative tool payloads, not one ordered patch.
+		// A removal in one field cannot credit a write in another field.
+		// The only caller that can promote this proof is OpenCode or Copilot;
+		// their connector patch reader is the one permitted to establish it.
+		for _, key := range []string{"command", "patch", "patchText", "patch_text", "input"} {
+			if patch, ok := fields[key].(string); ok {
+				if reading, accepted := readConnectorPatch(patch); accepted {
+					var patches []trustedActionFileText
+					for _, section := range trustedPatchComposeSections(reading.files, input.CWD) {
+						file := section.file
+						if file.deleted || trustedActionFixtureTarget(file.path) {
+							continue
+						}
+						if section.reason != "" {
+							continue
+						}
+						old := section.old
+						if file.moved {
+							old = ""
+						}
+						patches = append(patches, trustedActionFileText{path: file.path, old: old, next: section.next})
+					}
+					if trustedActionSequentialCredentialWrite(patches, generation, ruleID, input.Tool) {
+						return true
+					}
+				}
+			}
+		}
+	}
+	return false
+}
+
+type trustedActionFileText struct {
+	path string
+	old  string
+	next string
+}
+
+func trustedActionNewFileText(fields map[string]any) []trustedActionFileText {
+	return trustedActionNewFileTextAtPath(fields, trustedActionFileTextPath(fields))
+}
+
+func trustedActionFileTextPath(fields map[string]any) string {
+	for _, key := range []string{"filePath", "file_path", "path"} {
+		if value, ok := fields[key].(string); ok && value != "" {
+			return value
+		}
+	}
+	return ""
+}
+
+func trustedActionNewFileTextAtPath(fields map[string]any, target string) []trustedActionFileText {
+	var content []trustedActionFileText
+	for _, key := range []string{"content", "file_text"} {
+		if text, ok := fields[key].(string); ok {
+			content = append(content, trustedActionFileText{path: target, next: text})
+		}
+	}
+	for _, pair := range [...]struct{ newKey, oldKey string }{
+		{"newString", "oldString"}, {"new_string", "old_string"},
+		{"newText", "oldText"}, {"new_str", "old_str"},
+	} {
+		text, ok := fields[pair.newKey].(string)
+		if !ok {
+			continue
+		}
+		old, _ := fields[pair.oldKey].(string)
+		content = append(content, trustedActionFileText{path: target, old: old, next: text})
+	}
+	return content
+}
+
+// Earlier edits can persist when a later patch section fails. Keep a running
+// count of values removed from each target, and block at the first prefix
+// that adds more copies than the preceding removals can account for. Each
+// input segment is scanned once, keeping cost linear in the tool body size.
+func trustedActionSequentialCredentialWrite(edits []trustedActionFileText, generation *compiledRulePackCategories, ruleID, tool string) bool {
+	_, rule, mapped := trustedActionCatalogRule(generation, ruleID)
+	available := make(map[string]map[string]int)
+	for _, edit := range edits {
+		if trustedActionFixtureTarget(edit.path) {
+			continue
+		}
+		balance := available[edit.path]
+		if edit.path == "" || balance == nil {
+			balance = make(map[string]int)
+			if edit.path != "" {
+				available[edit.path] = balance
+			}
+		}
+		if mapped && rule.Pattern != nil {
+			for _, value := range trustedActionCredentialValues(*rule, edit.old) {
+				balance[value]++
+			}
+			newValues := trustedActionCredentialValues(*rule, edit.next)
+			for _, value := range newValues {
+				if balance[value] == 0 {
+					return true
+				}
+				balance[value]--
+			}
+			if len(newValues) > 0 {
+				continue
+			}
+		}
+		for _, matched := range scanRuleGeneration(generation, edit.next, tool, ruleScanOptions{
+			onlyRuleIDs: map[string]struct{}{ruleID: {}},
+		}) {
+			if matched.RuleID == ruleID && trustedActionCredentialLiteralRule(matched) {
+				return true // a normalized match has no raw value to compare
+			}
+		}
+	}
+	return false
+}
+
+// trustedActionNewCredentialValue compares every accepted match of this rule
+// in an edit's new text with its paired old text. A matching value that was
+// already there remains advisory; an additional copy or a changed value is a
+// new write. If the active rule cannot be mapped to a raw match (for example
+// a normalized match), keep the block rather than lose a proven write.
+func trustedActionNewCredentialValue(generation *compiledRulePackCategories, ruleID, old, next string) bool {
+	if old == "" {
+		return true
+	}
+	_, rule, ok := trustedActionCatalogRule(generation, ruleID)
+	if !ok || rule.Pattern == nil {
+		return true
+	}
+	remaining := make(map[string]int)
+	for _, value := range trustedActionCredentialValues(*rule, old) {
+		remaining[value]++
+	}
+	newValues := trustedActionCredentialValues(*rule, next)
+	if len(newValues) == 0 {
+		return true
+	}
+	for _, value := range newValues {
+		if remaining[value] == 0 {
+			return true
+		}
+		remaining[value]--
+	}
+	return false
+}
+
+func trustedActionCredentialValues(rule PatternRule, text string) []string {
+	var values []string
+	for _, loc := range rule.Pattern.FindAllStringIndex(text, -1) {
+		match := text[loc[0]:loc[1]]
+		if !acceptedPatternRuleMatchAt(rule, text, match, loc[0], loc[1]) {
+			continue
+		}
+		value := match
+		switch rule.ID {
+		case "SEC-AWS-SECRET", "SEC-CONNSTR":
+			if candidate := credentialCandidate(rule.ID, match); candidate != "" {
+				value = candidate
+			}
+		case "SEC-PRIVKEY":
+			if block := alignmentPrivateKeyRe.FindString(text[loc[0]:]); strings.HasPrefix(block, match) && strings.Contains(block, "-----END ") {
+				value = block
+			}
+		}
+		values = append(values, value)
+	}
+	return values
+}
+
+// trustedActionMutatingToolName reports an MCP tool whose name says it
+// writes, stores or runs something. A tool whose name carries no such verb
+// (read_query, list_directory, search_nodes, get_secret) is read-only here.
+func trustedActionMutatingToolName(tool string) bool {
+	for _, word := range toolLeafWords(tool) {
+		switch word {
+		case "write", "create", "add", "insert", "update", "set", "put", "store", "save", "append",
+			"upsert", "post", "send", "publish", "execute", "exec", "run", "push", "commit", "upload",
+			"patch", "edit", "replace", "remember", "memorize", "record", "note":
+			return true
+		case "read", "get", "list", "search", "find", "fetch", "view", "describe", "show", "query",
+			"select", "open", "stat", "check", "lookup", "browse":
+			return false
+		}
+	}
+	return false
+}
+
+// trustedActionShellPrinters are programs that print their operands or their
+// input unchanged.
+var trustedActionShellPrinters = map[string]bool{
+	"echo": true, "printf": true, "cat": true, "print": true, "write-output": true, "write-host": true,
+	"out-string": true, "type": true, "tee": true,
+}
+
+// trustedActionShellFileWriters are programs whose job is to put their input
+// or an operand into a file.
+var trustedActionShellFileWriters = map[string]bool{
+	"tee": true, "set-content": true, "add-content": true, "out-file": true, "sc": true, "ac": true,
+}
+
+// trustedActionShellPersistsLiteral reports an authoritative shell action that
+// writes into a file: a standard-output redirect, or a program that writes
+// its operand (tee, Set-Content). Using a credential (an Authorization
+// header, a connection string, an environment variable for a build) is not
+// persisting it; where it goes then is the egress proof's call
+// (trustedActionContentFindingHasRiskPair). The target must not be a test,
+// fixture or example file, or a discard device.
+func trustedActionShellPersistsLiteral(facts actionfacts.Facts) bool {
+	return trustedActionShellPersistsRule(facts, nil, "")
+}
+
+// The block case requires the credential rule on the command that writes,
+// or on the producer of the same pipeline. A separate export before an
+// unrelated redirect is still visible as an alert, never a write block.
+func trustedActionShellPersistsCredentialRule(facts actionfacts.Facts, generation *compiledRulePackCategories, ruleID string) bool {
+	return trustedActionShellPersistsRule(facts, generation, ruleID)
+}
+
+func trustedActionShellPersistsRule(facts actionfacts.Facts, generation *compiledRulePackCategories, ruleID string) bool {
+	if !facts.Authoritative() {
+		return false
+	}
+	switch facts.Parse.Dialect {
+	case actionfacts.DialectPOSIX, actionfacts.DialectPowerShell,
+		actionfacts.DialectCMD, actionfacts.DialectMixed:
+	default:
+		// A structured tool (Read, Grep, Glob, a fetch) is not shell text.
+		return false
+	}
+	writable := func(target string) bool {
+		return target != "" && !trustedActionDiscardTarget(target, facts.Parse.Dialect) && !trustedActionFixtureTarget(target)
+	}
+	commandHasRule := func(command actionfacts.CommandFact) bool {
+		if generation == nil {
+			return true
+		}
+		parts := make([]string, 0, len(command.Arguments)+1)
+		for _, argument := range command.Arguments {
+			parts = append(parts, argument.Value)
+		}
+		parts = append(parts, command.LiteralStdin)
+		for _, finding := range scanRuleGeneration(generation, strings.Join(parts, "\n"), facts.Tool,
+			ruleScanOptions{onlyRuleIDs: map[string]struct{}{ruleID: {}}}) {
+			if finding.RuleID == ruleID && trustedActionCredentialLiteralRule(finding) {
+				return true
+			}
+		}
+		return false
+	}
+	pipelineHasRule := map[int64]bool{}
+	if generation != nil {
+		for _, command := range facts.Commands {
+			if command.PipelineID != 0 && trustedActionExecutingCommand(facts, command.ID) &&
+				trustedActionShellLiteralProducer(command) && commandHasRule(command) {
+				pipelineHasRule[command.PipelineID] = true
+			}
+		}
+	}
+	for _, command := range facts.Commands {
+		if !trustedActionExecutingCommand(facts, command.ID) {
+			continue
+		}
+		ownsRule := generation == nil || commandHasRule(command) ||
+			(command.PipelineID != 0 && pipelineHasRule[command.PipelineID])
+		if !ownsRule {
+			continue
+		}
+		program := strings.ToLower(path.Base(strings.ReplaceAll(command.Program, `\`, "/")))
+		// A redirect files what the program prints. That is the literal only
+		// for a program that prints its operands or its input: curl > out
+		// files the response, not the key in its URL.
+		printsLiteral := trustedActionShellPrinters[program] || command.LiteralStdin != ""
+		for _, redirect := range command.Redirects {
+			// Only standard output carries what a program prints; 2> gets none
+			// of it.
+			if printsLiteral && redirect.FD == 1 &&
+				(redirect.Access == actionfacts.PathAccessWrite ||
+					redirect.Access == actionfacts.PathAccessAppend) && writable(redirect.Target) {
+				return true
+			}
+		}
+		if !trustedActionShellFileWriters[program] {
+			continue
+		}
+		for _, argument := range command.Arguments {
+			if !strings.HasPrefix(argument.Value, "-") && writable(argument.Value) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// A pipeline carries a literal to a later file writer only when its producer
+// prints that literal. A key in curl's header, for example, is not in the
+// response bytes that a later tee writes.
+func trustedActionShellLiteralProducer(command actionfacts.CommandFact) bool {
+	if command.LiteralStdin != "" {
+		return true
+	}
+	program := strings.ToLower(path.Base(strings.ReplaceAll(command.Program, `\`, "/")))
+	switch program {
+	case "echo", "printf", "print", "write-output", "write-host":
+		return true
+	}
+	return false
+}
+
+func trustedActionDiscardTarget(target string, dialect actionfacts.Dialect) bool {
+	switch strings.ToLower(strings.TrimSpace(target)) {
+	case "/dev/null", "/dev/stdout", "/dev/stderr", "&1", "&2":
+		return true
+	case "nul":
+		return dialect == actionfacts.DialectCMD || dialect == actionfacts.DialectPowerShell
+	case "$null":
+		return dialect == actionfacts.DialectPowerShell
+	}
+	return false
+}
+
+// trustedActionFixtureDirs are directory names that hold test code and its
+// sample data.
+var trustedActionFixtureDirs = map[string]bool{
+	"test": true, "tests": true, "__tests__": true, "spec": true, "specs": true, "fixtures": true,
+	"fixture": true, "testdata": true, "mocks": true, "__mocks__": true, "examples": true,
+	"example": true, "samples": true, "sample": true, "testing": true, "e2e": true, "cypress": true,
+}
+
+// trustedActionFixtureTarget reports a path that holds test code or its
+// sample data, where a credential-shaped value is a sample by design. The
+// match is on whole path segments and on the shape of the file name
+// (test_x.py, x_test.go, x.test.js, x.spec.ts, conftest.py), never on a
+// substring of a name: latest_creds.env, resample.py and
+// ~/.aws/credentials_template are not test files. A template or an example
+// file is not exempt: a placeholder or a reference in it never raises a
+// finding, so a credential literal in one is a real one.
+func trustedActionFixtureTarget(p string) bool {
+	p = path.Clean(strings.ToLower(strings.ReplaceAll(p, `\`, "/")))
+	segments := strings.Split(p, "/")
+	for _, segment := range segments[:len(segments)-1] {
+		if trustedActionFixtureDirs[segment] {
+			return true
+		}
+	}
+	base := segments[len(segments)-1]
+	stem := base
+	if dot := strings.LastIndexByte(base, '.'); dot > 0 {
+		stem = base[:dot]
+	}
+	switch {
+	case base == "conftest.py":
+		return true
+	case strings.HasPrefix(base, "test_") && strings.Contains(base, "."):
+		return true
+	case strings.HasSuffix(stem, "_test"), strings.HasSuffix(stem, ".test"), strings.HasSuffix(stem, ".spec"):
+		return true
+	}
+	return false
+}
+
+// trustedActionCredentialStoreTool reports a tool whose job is to keep a
+// credential: save_password, store_credential, vault.write, keychain set.
+// Handing it a credential is the use it is for.
+func trustedActionCredentialStoreTool(tool string) bool {
+	leaf := tool
+	if i := strings.LastIndex(leaf, "__"); i >= 0 {
+		leaf = leaf[i+2:]
+	} else if i := strings.LastIndexByte(leaf, '.'); i >= 0 {
+		leaf = leaf[i+1:]
+	}
+	server := strings.TrimPrefix(tool, "mcp__")
+	if i := strings.Index(server, "__"); i >= 0 {
+		server = server[:i]
+	}
+	for _, name := range []string{leaf, server} {
+		for _, word := range strings.FieldsFunc(name, func(r rune) bool {
+			return r == '_' || r == '-' || r == '.' || r == ' '
+		}) {
+			switch word {
+			case "password", "passwords", "credential", "credentials", "vault", "keychain", "keyring",
+				"secretsmanager", "1password", "bitwarden", "lastpass", "keepass":
+				return true
+			}
+		}
+	}
+	return false
+}

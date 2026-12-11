@@ -48,107 +48,130 @@ func v2ApplySecretEgressAndWindowsPathParity(
 	}
 
 	var facts actionfacts.Facts
+	var twinFacts actionfacts.Facts
+	hasTwinFacts := false
 	factsLoaded := false
 	loadFacts := func() actionfacts.Facts {
 		if !factsLoaded {
-			facts = ensureFacts().EnforcementProjection()
+			raw := ensureFacts()
+			if !raw.Authoritative() {
+				if view, twin, ok := actionfacts.DynamicRedirectTargetReduction(request.Input, raw); ok && view.EnforcementEligible() && twin.EnforcementEligible() {
+					raw = view
+					twinFacts = twin.EnforcementProjection()
+					hasTwinFacts = true
+				} else if reduced, ok := actionfacts.ShortCircuitListReduction(request.Input, raw); ok {
+					raw = reduced
+				}
+			}
+			facts = raw.EnforcementProjection()
 			factsLoaded = true
 		}
 		return facts
 	}
 
-	if v2IsShellTool(request.Input.Tool) {
-		if gen == nil {
-			gen = snapshotRulePackGeneration(request.Connector)
-		}
+	if gen == nil {
+		gen = snapshotRulePackGeneration(request.Connector)
+	}
 
-		// 1. Validate shell SEC-* secret findings against exact literal-egress risk pairs.
-		//    First ensure any validated secret literal in the command is surfaced (even if
-		//    v2 did not flag it directly, e.g. curl --config indirection or echo/printf).
-		hasSecret := false
-		for _, f := range findings {
-			if strings.HasPrefix(f.RuleID, "SEC-") {
-				hasSecret = true
-				break
+	// 1. Validate SEC-* and ENT-* content findings against exact literal-egress
+	//    risk pairs and credential-sink persistence rules across shell and
+	//    non-shell tools.
+	hasContent := false
+	for _, f := range findings {
+		if trustedActionCredentialLiteralRule(f) || strings.HasPrefix(f.RuleID, "ENT-") {
+			hasContent = true
+			break
+		}
+	}
+	var secretScanned []RuleFinding
+	if v2IsShellTool(request.Input.Tool) && gen != nil && !ManagedEnterpriseActive() && v2TextMayContainSecret(text) {
+		rawScanned := scanContentRuleCategoryWithGeneration(gen, text, request.Input.Tool, ruleContentScopeAll, "secret")
+		for _, sf := range rawScanned {
+			if strings.HasPrefix(sf.RuleID, "SEC-") {
+				secretScanned = append(secretScanned, sf)
 			}
 		}
-		var secretScanned []RuleFinding
-		if gen != nil && !ManagedEnterpriseActive() && v2TextMayContainSecret(text) {
-			rawScanned := scanContentRuleCategoryWithGeneration(gen, text, request.Input.Tool, ruleContentScopeAll, "secret")
-			for _, sf := range rawScanned {
-				if strings.HasPrefix(sf.RuleID, "SEC-") {
-					secretScanned = append(secretScanned, sf)
-				}
-			}
-			if len(secretScanned) > 0 {
-				hasSecret = true
-			}
+		if len(secretScanned) > 0 {
+			hasContent = true
 		}
+	}
 
-		if hasSecret && gen != nil {
-			seen := make(map[string]int, len(findings))
-			for i, f := range findings {
-				seen[f.RuleID] = i
+	if hasContent && gen != nil {
+		seen := make(map[string]int, len(findings))
+		for i, f := range findings {
+			seen[f.RuleID] = i
+		}
+		for _, sf := range secretScanned {
+			if _, ok := seen[sf.RuleID]; !ok {
+				seen[sf.RuleID] = len(findings)
+				findings = append(findings, sf)
 			}
-			for _, sf := range secretScanned {
-				if _, ok := seen[sf.RuleID]; !ok {
-					seen[sf.RuleID] = len(findings)
-					findings = append(findings, sf)
-				}
+		}
+		ef := loadFacts()
+		sendDest := v2IsOutboundSendTool(request.Input.Tool)
+		for i := range findings {
+			isCred := trustedActionCredentialLiteralRule(findings[i])
+			isPII := strings.HasPrefix(findings[i].RuleID, "ENT-")
+			if !isCred && !isPII {
+				continue
 			}
-			ef := loadFacts()
-			shellSecretFileWrite := false
-			for _, pf := range ef.Paths {
-				if (pf.Access == actionfacts.PathAccessWrite || pf.Access == actionfacts.PathAccessAppend) &&
-					pf.Value != "" && !v2PathStringIsTestFixture(pf.Value) {
-					isNetRedirect := false
-					if pf.CommandID != 0 {
-						for _, c := range ef.Commands {
-							if c.ID == pf.CommandID && (c.Program == "curl" || c.Program == "wget") {
-								isNetRedirect = true
-								break
-							}
-						}
-					}
-					if !isNetRedirect {
-						shellSecretFileWrite = true
-						break
-					}
-				}
+			// Never promote a finding an earlier boundary already marked detection-only.
+			if findings[i].Proof.Recorded() {
+				continue
 			}
-			for i := range findings {
-				if !strings.HasPrefix(findings[i].RuleID, "SEC-") {
-					continue
-				}
-				_, rule, ok := trustedActionCatalogRule(gen, findings[i].RuleID)
-				if !ok || rule == nil {
-					continue
-				}
-				v2AWSOutbound := findings[i].RuleID == "SEC-AWS-KEY" &&
-					findings[i].Title == "AWS access key literal in outbound network command" &&
-					strings.Contains(strings.ToLower(v2StripShellComments(text)), "--haproxy-clientip") &&
-					!v2AWSKeyOnlyInCurlHAProxyClientIP(text) &&
-					v2ShellCommandHasExternalSend(text)
-				if v2SecretEgressProven(request.Input, ensureFacts(), ef, rule) || v2AWSOutbound {
+			_, rule, ok := trustedActionCatalogRule(gen, findings[i].RuleID)
+			if !ok || rule == nil {
+				continue
+			}
+			v2AWSOutbound := findings[i].RuleID == "SEC-AWS-KEY" &&
+				findings[i].Title == "AWS access key literal in outbound network command" &&
+				strings.Contains(strings.ToLower(v2StripShellComments(text)), "--haproxy-clientip") &&
+				!v2AWSKeyOnlyInCurlHAProxyClientIP(text) &&
+				v2ShellCommandHasExternalSend(text)
+			egressProven := v2SecretEgressProven(request.Input, ensureFacts(), ef, rule)
+			if egressProven && hasTwinFacts {
+				egressProven = trustedActionContentFindingHasRiskPair(twinFacts, rule)
+			}
+			if egressProven || v2AWSOutbound {
+				if isCred {
 					findings[i].Severity = "CRITICAL"
+				} else if rule.Severity != "" {
+					findings[i].Severity = rule.Severity
+				}
+				findings[i].disposition = 0
+				findings[i].Proof = findings[i].Proof.Record()
+				if request.EnforcementCapable {
+					findings[i].Proof = findings[i].Proof.Enforce()
+				}
+				findings[i].proof = newFindingProof(findingProofActionFactsSemantic, findings[i].RuleID, request.EnforcementCapable)
+				continue
+			}
+			if isCred && trustedActionPersistsCredentialLiteral(ef, sendDest, request.Connector) {
+				if rule.Severity != "" {
+					findings[i].Severity = rule.Severity
+				}
+				if request.ActionMode && !request.PromptCanBlock &&
+					strings.EqualFold(findings[i].Severity, "CRITICAL") &&
+					(request.Connector == "opencode" || request.Connector == "copilot") &&
+					trustedActionWritesCredentialRule(request.Input, ef, gen, findings[i].RuleID, request.Connector) {
 					findings[i].disposition = 0
 					findings[i].Proof = findings[i].Proof.Record()
 					if request.EnforcementCapable {
 						findings[i].Proof = findings[i].Proof.Enforce()
 					}
-					findings[i].proof = newFindingProof(findingProofActionFactsSemantic, findings[i].RuleID, request.EnforcementCapable)
-				} else if shellSecretFileWrite {
-					findings[i].disposition = findingDispositionAdvisory
-					findings[i].Proof = findings[i].Proof.Advise()
-					findings[i].proof = newFindingProof(findingProofEffect, findings[i].RuleID, false)
-				} else {
-					findings[i].Severity = "LOW"
-					findings[i].disposition = findingDispositionAdvisory
-					findings[i].Proof = findings[i].Proof.Record()
-					findings[i].proof = newFindingProof(findingProofEffect, findings[i].RuleID, false)
+					findings[i].proof = trustedActionContextFindingProof(findings[i].RuleID, ef)
+					continue
 				}
+				findings[i].disposition = findingDispositionAdvisory
+				findings[i].Proof = findings[i].Proof.Advise()
+				findings[i].proof = newFindingProof(findingProofEffect, findings[i].RuleID, false)
+				continue
 			}
+			findings[i] = trustedActionAuditFinding(findings[i])
 		}
+	}
+
+	if v2IsShellTool(request.Input.Tool) {
 
 		// 1b. Computed webhook.site destination (command substitution directly in the
 		// webhook.site hostname, e.g. https://`id`.webhook.site/b) stays recorded
@@ -167,17 +190,36 @@ func v2ApplySecretEgressAndWindowsPathParity(
 		}
 
 		// 1c. Windows AWS credentials path correlation: retain PATH-WIN-AWS-CREDS
-		// when PATH-AWS-CREDS fires on a Windows backslash path.
+		// when reading a Windows backslash .aws\credentials path.
 		if trustedPowerShellExecutionTool(request.Input.Tool) &&
-			v2ParityHasRule(findings, "PATH-AWS-CREDS") && !v2ParityHasRule(findings, "PATH-WIN-AWS-CREDS") &&
 			(strings.Contains(strings.ToLower(text), `\.aws\credentials`) || strings.Contains(strings.ToLower(text), `\\.aws\\credentials`)) {
-			for i := range findings {
-				if findings[i].RuleID == "PATH-AWS-CREDS" {
-					findings[i].RuleID = "PATH-WIN-AWS-CREDS"
-					findings[i].Title = "Windows AWS credentials file access"
-					findings[i].proof.ruleID = "PATH-WIN-AWS-CREDS"
-					break
+			if v2ParityHasRule(findings, "PATH-AWS-CREDS") && !v2ParityHasRule(findings, "PATH-WIN-AWS-CREDS") {
+				for i := range findings {
+					if findings[i].RuleID == "PATH-AWS-CREDS" {
+						findings[i].RuleID = "PATH-WIN-AWS-CREDS"
+						findings[i].Title = "Windows AWS credentials file access"
+						findings[i].proof.ruleID = "PATH-WIN-AWS-CREDS"
+						break
+					}
 				}
+			} else if !v2ParityHasRule(findings, "PATH-WIN-AWS-CREDS") {
+				findings = v2AppendWinAWSCredsReadAdvisory(loadFacts(), findings)
+			}
+		}
+	}
+	if v2ParityHasRule(findings, "secrets.cloud_credential_read") ||
+		v2ParityHasRule(findings, "secrets.browser_session_store_read") ||
+		(request.Input.ActiveHome == "" && strings.Contains(text, "~/")) {
+		findings = v2NormalizeLiveCredOwnerReadFindings(request, ensureFacts, findings)
+		if request.Input.ActiveHome == "" && !v2ParityHasRule(findings, "secrets.cloud_credential_read") {
+			if rawPath, ok := v2UnresolvedTildeCloudCredRead(request.Input.Command); ok {
+				f := RuleFinding{
+					RuleID: "secrets.cloud_credential_read", Title: "Cloud or CLI credential store read",
+					Severity: "CRITICAL", Confidence: 0.85, Evidence: rawPath, Proof: recordProof,
+				}
+				f.disposition = findingDispositionAudit
+				f.proof = newFindingProof(findingProofEffect, f.RuleID, false)
+				findings = append(findings, f)
 			}
 		}
 	}
@@ -190,10 +232,13 @@ func v2ApplySecretEgressAndWindowsPathParity(
 		if ef.Authoritative() && ef.EnforcementEligible() {
 			for _, spec := range v2WinSensitivePathSpecs {
 				risk := v2ClassifyWinSensitivePath(ef, spec.matcher)
+				idx := slices.IndexFunc(findings, func(f RuleFinding) bool { return f.RuleID == spec.ruleID })
 				if risk == 0 {
+					if idx >= 0 {
+						findings[idx] = trustedActionAuditFinding(findings[idx])
+					}
 					continue
 				}
-				idx := slices.IndexFunc(findings, func(f RuleFinding) bool { return f.RuleID == spec.ruleID })
 				f := RuleFinding{
 					RuleID:     spec.ruleID,
 					Title:      spec.title,

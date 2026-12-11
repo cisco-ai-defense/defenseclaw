@@ -237,45 +237,54 @@ func v2ApplyIndirectWindowsKeyReadParity(request trustedActionRequest, findings 
 	return append(findings, f)
 }
 
+type v2ReductionKind uint8
+
+const (
+	v2RedNone v2ReductionKind = iota
+	v2RedRedirect
+	v2RedList
+	v2RedSubset
+	v2RedArgvSubset
+)
+
 type v2SemanticFactsCandidate struct {
 	facts          actionfacts.Facts
 	twin           *actionfacts.Facts
 	argvSubsetOnly bool
+	reduction      v2ReductionKind
 }
 
 // v2OptInSemanticCandidateFacts returns the complete/reduced actionfacts views
 // against which opt-in custom CEL semantic rules are evaluated.
 func v2OptInSemanticCandidateFacts(input actionfacts.Input, facts actionfacts.Facts) []v2SemanticFactsCandidate {
 	if facts.EnforcementEligible() {
-		return []v2SemanticFactsCandidate{{facts: facts}}
+		return []v2SemanticFactsCandidate{{facts: facts, reduction: v2RedNone}}
 	}
 	var out []v2SemanticFactsCandidate
-	if psView, ok := actionfacts.PowerShellCommandSubsetReduction(input, facts); ok && psView.EnforcementEligible() {
-		out = append(out, v2SemanticFactsCandidate{facts: psView})
-	}
-	if cmdView, ok := v2ReduceCMDWrapperFacts(input, facts); ok && cmdView.EnforcementEligible() {
-		out = append(out, v2SemanticFactsCandidate{facts: cmdView})
-	}
-	switch {
-	default:
-		if view, _, ok := actionfacts.OverLimitWriteTargetReduction(input, facts); ok && view.EnforcementEligible() {
-			out = append(out, v2SemanticFactsCandidate{facts: view})
-		} else if view, twin, ok := actionfacts.DynamicRedirectTargetReduction(input, facts); ok && view.EnforcementEligible() && twin.EnforcementEligible() {
-			t := twin
-			out = append(out, v2SemanticFactsCandidate{facts: view, twin: &t})
-		} else if view, ok := actionfacts.ShortCircuitListReduction(input, facts); ok && view.EnforcementEligible() {
-			out = append(out, v2SemanticFactsCandidate{facts: view})
-		} else if view, ok := actionfacts.CompoundCommandReduction(input, facts); ok && view.EnforcementEligible() {
-			out = append(out, v2SemanticFactsCandidate{facts: view})
-		} else if view, ok := actionfacts.PowerShellProfileWrapperReduction(input, facts); ok && view.EnforcementEligible() {
-			out = append(out, v2SemanticFactsCandidate{facts: view})
-		} else if view, ok := v2ReduceCMDWrapperFacts(input, facts); ok && view.EnforcementEligible() {
-			out = append(out, v2SemanticFactsCandidate{facts: view})
-		} else if view, _, ok := actionfacts.StaticCommandSubsetReduction(input, facts); ok && view.EnforcementEligible() {
-			out = append(out, v2SemanticFactsCandidate{facts: view})
-		} else if view, ok := actionfacts.UnmodeledProgramArgvReduction(input, facts); ok && view.EnforcementEligible() {
-			out = append(out, v2SemanticFactsCandidate{facts: view, argvSubsetOnly: true})
+	if view, _, ok := actionfacts.OverLimitWriteTargetReduction(input, facts); ok && view.EnforcementEligible() {
+		out = append(out, v2SemanticFactsCandidate{facts: view, reduction: v2RedNone})
+	} else if view, twin, ok := actionfacts.DynamicRedirectTargetReduction(input, facts); ok && view.EnforcementEligible() && twin.EnforcementEligible() {
+		t := twin
+		out = append(out, v2SemanticFactsCandidate{facts: view, twin: &t, reduction: v2RedRedirect})
+	} else if view, ok := actionfacts.ShortCircuitListReduction(input, facts); ok && view.EnforcementEligible() {
+		out = append(out, v2SemanticFactsCandidate{facts: view, reduction: v2RedList})
+	} else if view, ok := actionfacts.CompoundCommandReduction(input, facts); ok && view.EnforcementEligible() {
+		out = append(out, v2SemanticFactsCandidate{facts: view, reduction: v2RedList})
+	} else if view, ok := actionfacts.PowerShellProfileWrapperReduction(input, facts); ok && view.EnforcementEligible() {
+		out = append(out, v2SemanticFactsCandidate{facts: view, reduction: v2RedSubset})
+	} else if view, ok := v2ReduceCMDWrapperFacts(input, facts); ok && view.EnforcementEligible() {
+		out = append(out, v2SemanticFactsCandidate{facts: view, reduction: v2RedSubset})
+	} else if view, partialArgv, ok := actionfacts.StaticCommandSubsetReduction(input, facts); ok && view.EnforcementEligible() {
+		kind := v2RedSubset
+		if partialArgv {
+			kind = v2RedArgvSubset
 		}
+		out = append(out, v2SemanticFactsCandidate{facts: view, argvSubsetOnly: partialArgv, reduction: kind})
+	} else if view, ok := actionfacts.UnmodeledProgramArgvReduction(input, facts); ok && view.EnforcementEligible() {
+		out = append(out, v2SemanticFactsCandidate{facts: view, argvSubsetOnly: true, reduction: v2RedArgvSubset})
+	}
+	if psView, ok := actionfacts.PowerShellCommandSubsetReduction(input, facts); ok && psView.EnforcementEligible() {
+		out = append(out, v2SemanticFactsCandidate{facts: psView, argvSubsetOnly: true, reduction: v2RedArgvSubset})
 	}
 	return out
 }
@@ -332,11 +341,22 @@ func v2ApplyPowerShellCradleParity(request trustedActionRequest, ensureFacts fun
 		return findings
 	}
 	hasRule := v2ParityHasRule(findings, "CMD-WIN-IWR-IEX")
-	isCradle := false
-	if hasRule || v2MayBePowerShellCradle(rawCmd) {
-		isCradle = actionfacts.PowerShellFetchedContentExecution(request.Input)
+	if !hasRule && !v2MayBePowerShellCradle(rawCmd) {
+		return findings
 	}
-	if !hasRule && !isCradle {
+	isCradle := actionfacts.PowerShellFetchedContentExecution(request.Input)
+	// Live non-PowerShell connector tool (e.g. Bash/shell) running a partial
+	// redirected powershell.exe -Command "... | Invoke-Expression > file" stays shadow.
+	facts := ensureFacts()
+	reducedRedirect := false
+	if !facts.Authoritative() {
+		if view, twin, ok := actionfacts.DynamicRedirectTargetReduction(request.Input, facts); ok && view.EnforcementEligible() && twin.EnforcementEligible() {
+			facts = view
+			reducedRedirect = true
+		}
+	}
+	completeEnforce := v2IsCompletePowerShellDownloadExec(request, rawCmd, facts)
+	if !hasRule && !isCradle && !completeEnforce {
 		return findings
 	}
 	dropIWR := func(in []RuleFinding) []RuleFinding {
@@ -349,16 +369,11 @@ func v2ApplyPowerShellCradleParity(request trustedActionRequest, ensureFacts fun
 		}
 		return out
 	}
-	// Live non-PowerShell connector tool (e.g. Bash/shell) running a partial
-	// redirected powershell.exe -Command "... | Invoke-Expression > file" stays shadow.
-	if !trustedPowerShellExecutionTool(request.Input.Tool) && strings.Contains(rawCmd, ">") {
-		facts := ensureFacts()
+	if !completeEnforce && !trustedPowerShellExecutionTool(request.Input.Tool) && strings.Contains(rawCmd, ">") && !reducedRedirect {
 		if !facts.Authoritative() || facts.Parse.Status != actionfacts.StatusComplete {
 			return dropIWR(findings)
 		}
 	}
-	facts := ensureFacts()
-	completeEnforce := v2IsCompletePowerShellDownloadExec(request, rawCmd, facts)
 	if !completeEnforce && !isCradle {
 		return dropIWR(findings)
 	}
@@ -430,7 +445,11 @@ func v2IsCompletePowerShellDownloadExec(request trustedActionRequest, rawCmd str
 			return true
 		}
 	}
-	for _, body := range actionfacts.PowerShellCommandBodyActions(request.Input, facts) {
+	bodyFacts := facts
+	if bodyFacts.Parse.Status == actionfacts.StatusComplete {
+		bodyFacts.Parse.Status = actionfacts.StatusPartial
+	}
+	for _, body := range actionfacts.PowerShellCommandBodyActions(request.Input, bodyFacts) {
 		if body.Authoritative() && body.Parse.Status == actionfacts.StatusComplete && v2FactsHasPowerShellDownloadExec(body) {
 			return true
 		}
@@ -470,6 +489,9 @@ func v2FactsHasPowerShellDownloadExec(facts actionfacts.Facts) bool {
 				}
 			}
 		case "iex", "invoke-expression":
+			if len(c.Redirects) > 0 {
+				return false
+			}
 			hasIEX = true
 			if c.PipelineID != 0 || len(c.Argv) == 1 {
 				hasPipeToIEX = true

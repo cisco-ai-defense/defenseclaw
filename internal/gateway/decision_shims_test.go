@@ -115,3 +115,14 @@ func cascadeUnknownForConfig(cfg *config.Config, connector string) string {
 	}
 	return guardrailActionAlert
 }
+
+func profileClassFloor(findings []RuleFinding, secureClient bool, strict func() bool) string {
+	never := decide.Severity(255)
+	return decideAction(decide.Decide(decide.Input{
+		Findings: decideFindings(findings), SecureClient: secureClient,
+		Levels: decide.Levels{Block: never, Alert: never, ConfirmAt: never}, Tier: strictTierFn(strict),
+		// The class floor never read the unknown tier: a limit finding maps
+		// by the (never) levels.
+		PackTier: func() decide.Tier { return decide.TierStrict },
+	}).Action)
+}

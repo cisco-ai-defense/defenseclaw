@@ -386,7 +386,12 @@ func evalPythonSocketConnect(cmds []parsedCmd, call effects.Call, add func(strin
 			return
 		}
 		checkTarget := func(host, portStr string) bool {
-			if !isNonLoopbackRemoteHost(host) {
+			// Match exactPythonExternalSocketCommand: CMD-PYTHON-SOCKET-CONNECT enforces
+			// literal non-loopback IP socket connections, leaving reverse-shell hostnames
+			// to CMD-REVSHELL-PYTHON / exec.inline_code_network_and_exec.
+			addr, err := netip.ParseAddr(strings.Trim(strings.TrimSpace(host), "[]"))
+			if err != nil || addr.IsLoopback() || addr.IsUnspecified() ||
+				addr.IsLinkLocalUnicast() || addr.IsLinkLocalMulticast() {
 				return false
 			}
 			port, err := strconv.Atoi(portStr)

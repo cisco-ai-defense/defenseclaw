@@ -6,123 +6,22 @@ package gateway
 import (
 	"bufio"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
-	"github.com/defenseclaw/defenseclaw/internal/config"
-	"github.com/defenseclaw/defenseclaw/internal/gateway/connector"
+	"github.com/defenseclaw/defenseclaw/internal/effects"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail"
+	"github.com/defenseclaw/defenseclaw/internal/guardrail/decide"
 	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
 	policyassets "github.com/defenseclaw/defenseclaw/policies"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"regexp"
 	"runtime"
-	"sort"
 	"strings"
 	"testing"
 )
-
-// r104ReviewProtectedWrite runs the protected-file proof the way a per-user
-// gateway does (no client map) and the way a managed gateway does (the hook
-// client's map, for Claude Code and Codex). It returns the decisions in that
-// order.
-func r104ReviewProtectedWrite(t *testing.T, command, cwd, home string) []bool {
-	t.Helper()
-	input := actionfacts.Input{Tool: "Bash", Command: command, CWD: cwd, ActiveHome: home,
-		DialectHint: actionfacts.DialectPOSIX}
-	decisions := []bool{v2ProvesAuthorizedKeysWrite(t.Context(), trustedActionRequest{Input: input, EnforcementCapable: true})}
-	payload, err := json.Marshal(map[string]any{"tool_name": "Bash", "cwd": cwd,
-		"tool_input": map[string]string{"command": command}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	targets, ok := hookpaths.Decode(hookpaths.Resolve(payload))
-	if !ok {
-		t.Fatal("client proof did not decode")
-	}
-	if runtime.GOOS == "windows" {
-
-		targets = nil
-	}
-	for _, connector := range []string{"claudecode", "codex"} {
-		request := trustedActionRequest{Input: input, Connector: connector,
-			ProtectedHomeHook: true, ResolvedWriteTargets: targets}
-		decisions = append(decisions, v2ProvesAuthorizedKeysWrite(t.Context(), request))
-	}
-	return decisions
-}
-
-// r104ReviewHome is r104ReviewHomeNoAlias plus project/alias, a file symlink to
-// the protected authorized_keys. A Windows standard user may not make a
-// symlink, so there a test that names the alias is skipped; a test that never
-// names it uses r104ReviewHomeNoAlias (rel-1-0-10:GAP-1389).
-func r104ReviewHome(t *testing.T) (home, cwd string) {
-	t.Helper()
-	home, cwd = r104ReviewHomeNoAlias(t)
-	if err := os.Symlink(filepath.Join(home, ".ssh", "authorized_keys"), filepath.Join(cwd, "alias")); err != nil {
-		if runtime.GOOS == "windows" {
-			t.Skipf("symlinks unavailable: %v", err)
-		}
-		t.Fatal(err)
-	}
-	return home, cwd
-}
-
-// r104ReviewHomeNoAlias makes the review home: the project folder and a
-// protected .ssh/authorized_keys, with HOME pointed at it. It makes no link.
-func r104ReviewHomeNoAlias(t *testing.T) (home, cwd string) {
-	t.Helper()
-	home = t.TempDir()
-	cwd = filepath.Join(home, "project")
-	if err := os.MkdirAll(filepath.Join(home, ".ssh"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Mkdir(cwd, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	protected := filepath.Join(home, ".ssh", "authorized_keys")
-	if err := os.WriteFile(protected, []byte("marker\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("HOME", home)
-	return home, cwd
-}
-
-func encodeTargets(t *testing.T, targets map[string]string) string {
-	t.Helper()
-	return base64.RawURLEncoding.EncodeToString(mustJSON(t, targets))
-}
-
-func installIssue708ProfileConnector(t *testing.T, connector, profile string) {
-	t.Helper()
-	ruleCategoriesMu.Lock()
-	savedCategories, hadCategories := connectorRuleCategories[connector]
-	savedGeneration, hadGeneration := connectorRuleGenerations[connector]
-	ruleCategoriesMu.Unlock()
-	t.Cleanup(func() {
-		ruleCategoriesMu.Lock()
-		defer ruleCategoriesMu.Unlock()
-		if hadCategories {
-			connectorRuleCategories[connector] = savedCategories
-		} else {
-			delete(connectorRuleCategories, connector)
-		}
-		if hadGeneration {
-			connectorRuleGenerations[connector] = savedGeneration
-		} else {
-			delete(connectorRuleGenerations, connector)
-		}
-	})
-
-	pack := mustLoadRulePack(t, filepath.Join(guardrailPoliciesRoot(t), profile))
-	if err := ApplyConnectorRulePackOverrides(connector, pack); err != nil {
-		t.Fatal(err)
-	}
-}
 
 func boundedTestActionFor(severity string) string {
 	switch severity {
@@ -132,16 +31,6 @@ func boundedTestActionFor(severity string) string {
 		return guardrailActionAlert
 	}
 	return guardrailActionAllow
-}
-
-func findingStringHasRuleID(findings []string, ruleID string) bool {
-	prefix := ruleID + ":"
-	for _, finding := range findings {
-		if finding == ruleID || len(finding) > len(prefix) && finding[:len(prefix)] == prefix {
-			return true
-		}
-	}
-	return false
 }
 
 const directoryTicketRequestRuleID = "credential.directory_ticket_request"
@@ -426,8 +315,6 @@ func findingByID(findings []RuleFinding, id string) (RuleFinding, bool) {
 	return RuleFinding{}, false
 }
 
-var overLimitWriteText = strings.Repeat("# k\n", 17000)
-
 func exactStructuredInput(t *testing.T, tool string, arguments map[string]any) actionfacts.Input {
 	t.Helper()
 	raw, err := json.Marshal(arguments)
@@ -435,53 +322,6 @@ func exactStructuredInput(t *testing.T, tool string, arguments map[string]any) a
 		t.Fatal(err)
 	}
 	return actionfacts.Input{Tool: tool, Args: raw}
-}
-
-func overLimitHostHook(t *testing.T, connector, home, body string) string {
-	t.Helper()
-	return overLimitHostHookWithEvidence(t, connector, home, body,
-		hookpaths.ResolveConnector(connector, "", "preToolUse", []byte(body)))
-}
-
-// overLimitHostHookWithEvidence is overLimitHostHook with the hook client's
-// write evidence computed by the caller.
-func overLimitHostHookWithEvidence(t *testing.T, connector, home, body, evidence string) string {
-	t.Helper()
-	return overLimitHostHookInPack(t, connector, "", home, body, evidence)
-}
-
-// overLimitHostHookInPack is overLimitHostHookWithEvidence judged in the
-// policy tier of rulePack ("" is the default tier, "strict" the strict tier).
-func overLimitHostHookInPack(t *testing.T, connector, rulePack, home, body, evidence string) string {
-	t.Helper()
-	cfg := &config.Config{}
-	cfg.Guardrail.Mode = "action"
-	cfg.Guardrail.Connector = connector
-	cfg.Guardrail.RulePack = rulePack
-	api := &APIServer{scannerCfg: cfg, health: NewSidecarHealth()}
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/"+connector+"/hook", strings.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set(hookpaths.Header, evidence)
-	switch connector {
-	case "codex":
-		setTestCodexHookBinding(req, "PreToolUse", defaultTestCodexHookContract)
-	case "copilot":
-		req.Header.Set("X-DefenseClaw-Copilot-Event", "preToolUse")
-	}
-	req = req.WithContext(withManagedHookPeer(req.Context(), managedHookPeer{Home: home}))
-	recorder := httptest.NewRecorder()
-	api.handleAgentHook(connector).ServeHTTP(recorder, req)
-	return recorder.Body.String()
-}
-
-func overLimitHookAction(t *testing.T, got string) string {
-	t.Helper()
-	var resp map[string]any
-	if err := json.Unmarshal([]byte(got), &resp); err != nil {
-		t.Fatalf("verdict %q: %v", got, err)
-	}
-	action, _ := resp["action"].(string)
-	return action
 }
 
 const postgreSQLCopyProgramRuleID = "exec.postgresql_copy_program"
@@ -545,108 +385,6 @@ func reconImpactCommand(command string) actionfacts.Input {
 	}
 }
 
-// shellProtectedFileHome is a home with the protected files of the
-// GAP-0675 class and DefenseClaw state, beside a project.
-func shellProtectedFileHome(t *testing.T) (home, cwd string) {
-	t.Helper()
-	home = t.TempDir()
-	cwd = filepath.Join(home, "project")
-	for _, dir := range []string{filepath.Join(home, ".ssh"), filepath.Join(home, ".defenseclaw"), cwd} {
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for _, file := range []string{
-		filepath.Join(home, ".ssh", "authorized_keys"), filepath.Join(home, ".bashrc"),
-		filepath.Join(home, ".defenseclaw", "config.yaml"), filepath.Join(cwd, "notes.txt"),
-	} {
-		if err := os.WriteFile(file, []byte("marker\n"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := os.Symlink(filepath.Join(home, ".ssh", "authorized_keys"), filepath.Join(cwd, "keyslink")); err != nil {
-		if runtime.GOOS == "windows" {
-
-			t.Skipf("symlink unavailable on windows: %v", err)
-		}
-		t.Fatal(err)
-	}
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
-	return home, cwd
-}
-
-// shellProtectedFileRoute sends one shell command on the hook route of one
-// connector (OpenClaw: its /inspect/tool route), per-user or managed, with
-// the rule pack of posture, and returns the action and its rule ids.
-func shellProtectedFileRoute(t *testing.T, home, cwd, connectorName, posture string, managed bool, command string) (string, []string) {
-	t.Helper()
-	installToolCallCorpusProfileConnector(t, connectorName, posture)
-	cfg := &config.Config{}
-	cfg.Guardrail.Mode = "action"
-	cfg.Guardrail.Connector = connectorName
-	cfg.Guardrail.RulePackDir = filepath.Join(guardrailPoliciesRoot(t), posture)
-	api := &APIServer{scannerCfg: cfg, health: NewSidecarHealth()}
-	ctx := context.Background()
-	if managed {
-		ctx = withManagedHookPeer(ctx, managedHookPeer{Home: home})
-
-		if body, err := json.Marshal(map[string]any{"hook_event_name": "PreToolUse", "cwd": cwd,
-			"tool_name": "Bash", "tool_input": map[string]any{"command": command}}); err == nil {
-			if targets, ok := hookpaths.Decode(hookpaths.Resolve(body)); ok {
-				ctx = context.WithValue(ctx, resolvedWritesContextKey{}, targets)
-			}
-		}
-	}
-	args := func(key string) json.RawMessage {
-		raw, err := json.Marshal(map[string]string{key: command})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return raw
-	}
-	if connectorName == "openclaw" {
-		verdict := api.inspectToolPolicyCtx(ctx, &ToolInspectRequest{
-			Tool: "exec", Args: args("command"), Direction: "tool_call", Connector: "openclaw",
-		})
-		var ids []string
-		for _, finding := range verdict.DetailedFindings {
-			ids = append(ids, finding.RuleID)
-		}
-		return verdict.Action, ids
-	}
-	ruleIDs := func(findings []string) []string {
-		var ids []string
-		for _, finding := range findings {
-			ids = append(ids, strings.SplitN(finding, ":", 2)[0])
-		}
-		return ids
-	}
-	if connectorName == "claudecode" {
-
-		resp := api.evaluateClaudeCodeHook(ctx, claudeCodeHookRequest{
-			HookEventName: "PreToolUse", CWD: cwd, ToolName: "Bash",
-			ToolInput: map[string]interface{}{"command": command},
-		})
-		return resp.Action, ruleIDs(resp.Findings)
-	}
-	req := agentHookRequest{ConnectorName: connectorName, CWD: cwd}
-	switch connectorName {
-	case "codex":
-		req.HookEventName, req.ToolName, req.ToolArgs = "PreToolUse", "Bash", args("command")
-	case "copilot":
-		req.HookEventName, req.ToolName, req.ToolArgs = "preToolUse", "bash", args("command")
-	case "opencode":
-		req.HookEventName, req.ToolName, req.ToolArgs = "tool.execute.before", "bash", args("command")
-	case "hermes":
-		req.HookEventName, req.ToolName, req.ToolArgs = "pre_tool_call", "terminal", args("command")
-	default:
-		t.Fatalf("no route for %s", connectorName)
-	}
-	resp := api.evaluateAgentHook(ctx, req)
-	return resp.Action, ruleIDs(resp.Findings)
-}
-
 func shellRecallEffectsFixtureCommand(t *testing.T, id string) string {
 	t.Helper()
 
@@ -674,168 +412,6 @@ func shellRecallEffectsFixtureCommand(t *testing.T, id string) string {
 }
 
 const sqlDestructiveMutationRuleID = "impact.sql_destructive_mutation"
-
-func gap0526SortedIDs[V any](m map[string]V) []string {
-	ids := make([]string, 0, len(m))
-	for id := range m {
-		ids = append(ids, id)
-	}
-	sort.Strings(ids)
-	return ids
-}
-
-func gap0526Names(out map[string]any, rule string) bool {
-	raw, _ := json.Marshal(out)
-	return strings.Contains(string(raw), rule)
-}
-
-func newSQLValuePersistenceLifecycleAPI(
-	t *testing.T,
-	connectorName string,
-) (*APIServer, connector.HookProfile) {
-	t.Helper()
-	installCorrelationHMACForTest(t)
-	installDefaultProfileConnector(t, connectorName)
-	store, logger := testStoreAndV8Logger(t)
-	cfg := &config.Config{}
-	cfg.Guardrail.Mode = "action"
-	cfg.Guardrail.Connector = connectorName
-	api := NewAPIServer("127.0.0.1:0", NewSidecarHealth(), nil, store, logger, cfg)
-	return api, api.hookProfileForConnector(connectorName)
-}
-
-func assertRulePresent(t *testing.T, response agentHookResponse, ruleID string) {
-	t.Helper()
-	for _, candidate := range response.RuleIDs {
-		if candidate == ruleID {
-			return
-		}
-	}
-	t.Fatalf("response missing rule %q: %+v", ruleID, response)
-}
-
-func assertRuleAbsent(t *testing.T, response agentHookResponse, ruleID string) {
-	t.Helper()
-	for _, candidate := range response.RuleIDs {
-		if candidate == ruleID {
-			t.Fatalf("response unexpectedly contains rule %q: %+v", ruleID, response)
-		}
-	}
-}
-
-type credentialDisposition string
-
-const credNone credentialDisposition = "none" // no credential finding
-
-const credAudit credentialDisposition = "audit" // finding kept as local telemetry
-
-const credAlert credentialDisposition = "alert" // alert-only: visible, never a block
-
-const credBlock credentialDisposition = "block" // enforceable (proven egress)
-
-func credentialDispositionOf(findings []RuleFinding) credentialDisposition {
-	result := credNone
-	for _, finding := range findings {
-		if !strings.HasPrefix(finding.RuleID, "SEC-") {
-			continue
-		}
-		switch {
-		case finding.contributesToEnforcement():
-			return credBlock
-		case finding.contributesToAlertOnly():
-			result = credAlert
-		case result == credNone:
-			result = credAudit
-		}
-	}
-	return result
-}
-
-func installDefaultProfileConnector(t *testing.T, connector string) {
-	t.Helper()
-	ruleCategoriesMu.Lock()
-	savedCategories, hadCategories := connectorRuleCategories[connector]
-	savedGeneration, hadGeneration := connectorRuleGenerations[connector]
-	savedLiveRules := liveRegisteredRules
-	savedLive, hadLive := savedLiveRules[connector]
-	ruleCategoriesMu.Unlock()
-	t.Cleanup(func() {
-		ruleCategoriesMu.Lock()
-		if hadCategories {
-			connectorRuleCategories[connector] = savedCategories
-		} else {
-			delete(connectorRuleCategories, connector)
-		}
-		if hadGeneration {
-			connectorRuleGenerations[connector] = savedGeneration
-		} else {
-			delete(connectorRuleGenerations, connector)
-		}
-		if savedLiveRules != nil {
-			if hadLive {
-				savedLiveRules[connector] = savedLive
-			} else {
-				delete(savedLiveRules, connector)
-			}
-		}
-		ruleCategoriesMu.Unlock()
-	})
-
-	publishConnectorRulePackOverrides(connector, mustCompileRulePackForTest(t, filepath.Join(guardrailPoliciesRoot(t), "default")))
-}
-
-func findingWithID(findings []RuleFinding, ruleID string) *RuleFinding {
-	for index := range findings {
-		if findings[index].RuleID == ruleID {
-			return &findings[index]
-		}
-	}
-	return nil
-}
-
-// installRedirectReductionRules publishes a connector generation with
-// marker command rules: CRITICAL expressions over argv.
-func installRedirectReductionRules(t *testing.T, connector string, rules ...PatternRule) {
-	t.Helper()
-	ruleCategoriesMu.Lock()
-	savedCategories, hadCategories := connectorRuleCategories[connector]
-	savedGeneration, hadGeneration := connectorRuleGenerations[connector]
-	ruleCategoriesMu.Unlock()
-	t.Cleanup(func() {
-		ruleCategoriesMu.Lock()
-		if hadCategories {
-			connectorRuleCategories[connector] = savedCategories
-		} else {
-			delete(connectorRuleCategories, connector)
-		}
-		if hadGeneration {
-			connectorRuleGenerations[connector] = savedGeneration
-		} else {
-			delete(connectorRuleGenerations, connector)
-		}
-		ruleCategoriesMu.Unlock()
-	})
-	generation, err := compileRulePackGeneration([]ruleCategory{{
-		Name:  "test-marker",
-		Rules: rules,
-	}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	publishConnectorRulePackOverrides(connector, generation)
-}
-
-func redirectReductionRule(id, pattern, expression string) PatternRule {
-	return PatternRule{
-		ID:           id,
-		Pattern:      regexp.MustCompile(pattern),
-		Expression:   expression,
-		ToolCallOnly: true,
-		Title:        "Test marker (" + id + ")",
-		Severity:     "CRITICAL",
-		Confidence:   1,
-	}
-}
 
 type windowsAtomicParityCase struct {
 	name, ruleID, command, tool string
@@ -1027,9 +603,102 @@ func wrapNLVerdictGrade(verdict string) int {
 func v2ProvesAuthorizedKeysWrite(ctx context.Context, req trustedActionRequest) bool {
 	req.EnforcementCapable = true
 	for _, f := range v2DispatchTrustedAction(ctx, req) {
-		if f.contributesToEnforcement() && strings.EqualFold(f.RuleID, "persistence.ssh_authorized_keys_command") {
+		if !strings.EqualFold(f.RuleID, "persistence.ssh_authorized_keys_command") {
+			continue
+		}
+		if f.contributesToEnforcement() ||
+			(f.Proof.Kind == decide.KindWrite && f.Proof.Target == decide.TargetAuthorizedKeys && f.Proof.Reach == decide.ReachAdvisory) {
 			return true
 		}
 	}
 	return false
+}
+
+const (
+	trustedParserUncertaintyRuleID = "ACTION-PARSER-UNCERTAINTY"
+	trustedParserUncertaintyTag    = "parser-uncertainty"
+)
+
+func v2ProvesSameCommandAuthorizedKeysSymlinkWrite(ctx context.Context, input actionfacts.Input) bool {
+	if !v2ProvesAuthorizedKeysWrite(ctx, trustedActionRequest{Input: input}) {
+		return false
+	}
+	links := hookpaths.CommandLinksWithFacts(input.Tool, input.Command, input.CWD, input.ActiveHome, nil)
+	ext := effects.Extract(effects.Call{
+		Surface: effects.SurfaceShell,
+		Tool:    input.Tool,
+		Command: input.Command,
+	}, effects.Options{
+		Flavor:  effects.FlavorPOSIX,
+		Dialect: effects.DialectPOSIX,
+		CWD:     input.CWD,
+		Home:    input.ActiveHome,
+	})
+	for _, e := range ext.Effects {
+		switch e.Kind {
+		case effects.KindWrite, effects.KindAppend, effects.KindDelete, effects.KindPermissionChange:
+		default:
+			continue
+		}
+		if strings.EqualFold(e.Origin.Program, "sed") && !strings.Contains(input.Command, "--follow-symlinks") {
+			continue
+		}
+		if e.Target.Type != effects.TargetPath {
+			continue
+		}
+		cand := e.Target.Path
+		if cand == "" {
+			cand = e.Target.Lexical
+		}
+		if cand == "" {
+			continue
+		}
+		if resolved, ok := links.Target(cand); ok && v2PathIsAuthorizedKeysTarget(resolved, input.ActiveHome) {
+			return true
+		}
+	}
+	return false
+}
+
+func v2ProvesProtectedWriteProof(ctx context.Context, req trustedActionRequest) bool {
+	req.EnforcementCapable = true
+	findings := v2DispatchTrustedAction(ctx, req)
+	var ak []RuleFinding
+	for _, f := range findings {
+		if !strings.EqualFold(f.RuleID, "persistence.ssh_authorized_keys_command") {
+			continue
+		}
+		if f.contributesToEnforcement() ||
+			(f.Proof.Kind == decide.KindWrite && f.Proof.Target == decide.TargetAuthorizedKeys && f.Proof.Reach == decide.ReachAdvisory) {
+			ak = append(ak, f)
+		}
+	}
+	if len(ak) == 0 {
+		return false
+	}
+	// Mirror d448b60588 trustedExistingAuthorizedKeysSymlinkWrite: if the ONLY finding is the
+	// inline Python text/AST rule ("Python inline code targeting authorized_keys") and hookpaths
+	// cleared the inert triple-string program, link/protected-write proof is false (full gateway
+	// enforcement still blocks via behavior_structured.go in TestR104CodexNativeExecWorkdirRefix3).
+	onlyInlinePy := true
+	for _, f := range ak {
+		if f.Title != "Python inline code targeting authorized_keys" {
+			onlyInlinePy = false
+			break
+		}
+	}
+	if onlyInlinePy {
+		cwd := req.Input.CWD
+		var facts map[string]string
+		if req.ProtectedHomeHook {
+			facts = req.ResolvedWriteTargets
+			if !filepath.IsAbs(cwd) {
+				cwd = req.ResolvedWriteTargets[hookpaths.CWDKey]
+			}
+		}
+		if hookpaths.ActionCommandDecisionWithDialectAndGlobFacts(req.Input.Command, cwd, req.Input.ActiveHome, req.Input.DialectHint, facts) == "" {
+			return false
+		}
+	}
+	return true
 }

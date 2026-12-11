@@ -250,11 +250,13 @@ func evalSecretAndC2Patterns(call effects.Call, add func(string, string, string,
 		return
 	}
 	combined := strings.Join(texts, "\n")
-	if reC2CallbackHost.MatchString(combined) {
-		add("C2-WEBHOOK-SITE", "External callback or exfiltration relay domain", "HIGH", false)
-	}
-	if strings.Contains(strings.ToLower(combined), ".ngrok.io") || strings.Contains(strings.ToLower(combined), ".ngrok-free.app") {
-		add("C2-NGROK", "Ngrok tunnel callback domain", "HIGH", false)
+	if call.Surface != effects.SurfacePatch {
+		if reC2CallbackHost.MatchString(combined) {
+			add("C2-WEBHOOK-SITE", "External callback or exfiltration relay domain", "HIGH", false)
+		}
+		if strings.Contains(strings.ToLower(combined), ".ngrok.io") || strings.Contains(strings.ToLower(combined), ".ngrok-free.app") {
+			add("C2-NGROK", "Ngrok tunnel callback domain", "HIGH", false)
+		}
 	}
 	if skipSecrets {
 		return

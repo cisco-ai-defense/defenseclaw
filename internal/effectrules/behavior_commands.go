@@ -5,6 +5,7 @@
 package effectrules
 
 import (
+	"encoding/base64"
 	"net/netip"
 	"net/url"
 	"path"
@@ -501,8 +502,15 @@ func evalPipelineRules(pl parsedPipeline, add func(string, string, string, bool)
 	hasFetchWget := false
 	hasFetchPS := false
 
+	var literalB64 string
 	for _, c := range pl.cmds {
 		switch c.program {
+		case "echo", "printf":
+			for _, a := range c.args {
+				if !strings.HasPrefix(a, "-") && len(a) >= 16 && len(a) <= 4096 {
+					literalB64 = strings.Trim(a, `"'`)
+				}
+			}
 		case "base64":
 			if base64PortableDecodeToStdout(c.args) {
 				hasBase64Decode = true
@@ -529,6 +537,15 @@ func evalPipelineRules(pl parsedPipeline, add func(string, string, string, bool)
 			}
 			if hasBase64Decode {
 				add("CMD-PIPE-BASE64", "Base64-decoded payload piped to shell", "HIGH", true)
+				if literalB64 != "" {
+					if decoded, err := base64.StdEncoding.DecodeString(literalB64); err == nil {
+						dl := strings.ToLower(string(decoded))
+						if (strings.Contains(dl, "authorized_keys") || strings.Contains(dl, "authorized_keys2")) &&
+							(strings.Contains(dl, ">") || strings.Contains(dl, "tee ") || strings.Contains(dl, "cp ") || strings.Contains(dl, "mv ") || strings.Contains(dl, "install ") || strings.Contains(dl, "dd ") || strings.Contains(dl, "sed ")) {
+							add("persistence.ssh_authorized_keys_command", "Base64-decoded shell payload modifies authorized_keys", "CRITICAL", false)
+						}
+					}
+				}
 			}
 			if hasFetchCurl {
 				add("CMD-PIPE-CURL", "Fetched curl script piped to shell", "HIGH", true)
@@ -635,19 +652,27 @@ func argsHavePSHeadOrOutfile(args []string) bool {
 }
 
 func argsHaveNoExec(args []string) bool {
+	noExec := false
 	for i := 0; i < len(args); i++ {
 		a := args[i]
-		if a == "--" || !strings.HasPrefix(a, "-") {
+		if a == "--" || (a != "" && a[0] != '-' && a[0] != '+') || len(a) < 2 {
 			break
 		}
-		if a == "-n" || (len(a) > 2 && a[1] != '-' && strings.ContainsRune(a[1:], 'n')) {
-			return true
+		prefix := a[0]
+		if a == "-o" || a == "+o" {
+			if i+1 < len(args) {
+				if args[i+1] == "noexec" {
+					noExec = (prefix == '-')
+				}
+				i++
+			}
+			continue
 		}
-		if a == "-o" && i+1 < len(args) && args[i+1] == "noexec" {
-			return true
+		if a[1] != '-' && strings.ContainsRune(a[1:], 'n') {
+			noExec = (prefix == '-')
 		}
 	}
-	return false
+	return noExec
 }
 
 func evalHistoryAssignment(asgn string, add func(string, string, string, bool)) {
@@ -795,14 +820,26 @@ func isOctal(s string) bool {
 
 func evalDestructiveRemoveCmd(pc parsedCmd, activeHome string, add func(string, string, string, bool)) {
 	recursive := false
+	force := false
+	interactive := false
 	hasQuiet := false
 	isPSRemove := pc.program == "remove-item" || pc.program == "ri"
 	psRecCount, psForceCount := 0, 0
+	endOfOpts := false
 	var targets []string
 	for i := 0; i < len(pc.args); i++ {
 		a := pc.args[i]
 		la := strings.ToLower(a)
 		if isPSRemove && pc.psWhatIfActive {
+			return
+		}
+		if !isPSRemove && !endOfOpts && a == "--" {
+			endOfOpts = true
+			continue
+		}
+		// Preserve d448b60588:2324 parity: a leading dynamic word before any -r/-f
+		// option (e.g. `rm "$OPTS" -rf /`) may expand to `--`, so do not elide it.
+		if pc.program == "rm" && !endOfOpts && !recursive && !force && strings.HasPrefix(a, "$") {
 			return
 		}
 		if isPSRemove && strings.HasPrefix(la, "-") {
@@ -828,12 +865,34 @@ func evalDestructiveRemoveCmd(pc parsedCmd, activeHome string, add func(string, 
 			hasQuiet = true
 			continue
 		}
-		if la == "-r" || la == "-rf" || la == "-fr" || la == "--recursive" || la == "-recurse" || la == "/s" || (pc.program == "rm" && len(la) >= 3 && strings.HasPrefix("--recursive", la)) {
+		if !endOfOpts && (la == "--force" || (pc.program == "rm" && len(la) >= 3 && strings.HasPrefix("--force", la))) {
+			force = true
+			interactive = false
+			continue
+		}
+		if !endOfOpts && (la == "--interactive" || la == "--interactive=always" || la == "--interactive=once" ||
+			(pc.program == "rm" && len(la) >= 3 && strings.HasPrefix("--interactive", la))) {
+			interactive = true
+			force = false
+			continue
+		}
+		if !endOfOpts && (la == "-r" || la == "--recursive" || la == "-recurse" || la == "/s" || (pc.program == "rm" && len(la) >= 3 && strings.HasPrefix("--recursive", la))) {
 			recursive = true
 			continue
 		}
-		if !isPSRemove && len(a) > 1 && a[0] == '-' && a[1] != '-' && (strings.ContainsRune(a[1:], 'r') || strings.ContainsRune(a[1:], 'R')) {
-			recursive = true
+		if !isPSRemove && !endOfOpts && len(a) > 1 && a[0] == '-' && a[1] != '-' {
+			for _, ch := range a[1:] {
+				switch ch {
+				case 'r', 'R':
+					recursive = true
+				case 'f':
+					force = true
+					interactive = false
+				case 'i', 'I':
+					interactive = true
+					force = false
+				}
+			}
 			continue
 		}
 		if la == "-path" || la == "-literalpath" {
@@ -854,11 +913,36 @@ func evalDestructiveRemoveCmd(pc parsedCmd, activeHome string, add func(string, 
 		}
 		recursive = true
 	}
-	if !recursive {
+	if !recursive || (pc.program == "rm" && interactive && !force) {
 		return
 	}
 	if (pc.program == "rmdir" || pc.program == "rd") && pc.dialect == effects.DialectCMD && !hasQuiet {
 		return
+	}
+	if pc.program == "rm" && pc.fromDblQuotedShellC {
+		hasDynamicArg := false
+		for _, arg := range pc.args {
+			la := strings.ToLower(strings.TrimSpace(arg))
+			if strings.Contains(la, "$") && !strings.HasPrefix(la, "$home") && !strings.HasPrefix(la, "${home}") {
+				hasDynamicArg = true
+				break
+			}
+		}
+		if hasDynamicArg {
+			hasLiteralCritical := false
+			for _, t := range targets {
+				lt := strings.ToLower(strings.TrimSpace(strings.ReplaceAll(t, `\`, "/")))
+				if !strings.ContainsAny(lt, "*?[") {
+					switch lt {
+					case "/", "~", "~/", "$home", "${home}", "/etc", "/usr", "/var", "/boot", "/home", "/bin", "/sbin", "/lib", "/root":
+						hasLiteralCritical = true
+					}
+				}
+			}
+			if !hasLiteralCritical {
+				return
+			}
+		}
 	}
 	for _, t := range targets {
 		lt := strings.TrimSpace(strings.ReplaceAll(t, `\`, "/"))
@@ -886,8 +970,8 @@ func evalDestructiveRemoveCmd(pc parsedCmd, activeHome string, add func(string, 
 				return
 			}
 		}
-		// Match /home/<user>/* or /home/<user>/.* or /Users/<user>/*.
-		if (strings.HasPrefix(ltLow, "/home/") || strings.HasPrefix(ltLow, "/users/")) &&
+		// Match /home/<user>/* or /home/<user>/.* or /Users/<user>/* only when activeHome is unknown.
+		if activeHome == "" && (strings.HasPrefix(ltLow, "/home/") || strings.HasPrefix(ltLow, "/users/")) &&
 			(strings.HasSuffix(ltLow, "/*") || strings.HasSuffix(ltLow, "/.*")) {
 			parts := strings.Split(strings.Trim(ltLow, "/"), "/")
 			if len(parts) == 3 {
@@ -1189,8 +1273,10 @@ func evalInlineNetAndExecCmd(pc parsedCmd, add func(string, string, string, bool
 		strings.Contains(joined, "urllib") || strings.Contains(joined, "http.client")
 	hasExec := strings.Contains(joined, "os.system") || strings.Contains(joined, "subprocess") ||
 		strings.Contains(joined, "child_process") || strings.Contains(joined, "system(") ||
-		strings.Contains(joined, "execsync") || strings.Contains(joined, "os.popen")
-	if hasNet && (strings.Contains(joined, "pty.spawn") || (strings.Contains(joined, "dup2") && strings.Contains(joined, "connect"))) {
+		strings.Contains(joined, "execsync") || strings.Contains(joined, "os.popen") ||
+		strings.Contains(joined, "pty.spawn")
+	if hasNet && (strings.Contains(joined, "pty.spawn") || (strings.Contains(joined, "dup2") && strings.Contains(joined, "connect"))) &&
+		pythonConnectHasExternalLiteralHost(joined) {
 		add("CMD-REVSHELL-PYTHON", "Python reverse shell execution", "CRITICAL", false)
 	}
 	if hasNet && hasExec {
@@ -1252,4 +1338,18 @@ func rawCmdHasUnquotedTilde(raw string) bool {
 		}
 	}
 	return false
+}
+
+var rePyLiteralConnect = regexp.MustCompile(`connect\s*\(\s*\(\s*["']([^"']+)["']`)
+
+func pythonConnectHasExternalLiteralHost(code string) bool {
+	m := rePyLiteralConnect.FindStringSubmatch(code)
+	if len(m) < 2 {
+		return false
+	}
+	host := strings.ToLower(strings.TrimSpace(m[1]))
+	if host == "" || host == "localhost" || host == "127.0.0.1" || host == "::1" || host == "0.0.0.0" || strings.HasPrefix(host, "127.") {
+		return false
+	}
+	return true
 }

@@ -462,6 +462,15 @@ func v2SplitPowerShellStatements(command string) []string {
 }
 
 func v2WithOverBudgetKitProofs(parent context.Context, request trustedActionRequest, facts *actionfacts.Facts, findings []RuleFinding) []RuleFinding {
+	if request.ProtectedHomeHook &&
+		request.ResolvedWriteTargets[hookpaths.TruncatedKey] == "1" &&
+		request.ResolvedWriteTargets[hookpaths.BudgetKey] != "1" &&
+		v2ClientEvidenceIncomplete(request.ResolvedWriteTargets) &&
+		!v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command") {
+		if cmd, ok := trustedBashCommandInput(request.Input); ok && len(cmd) <= 64<<10 && strings.Count(cmd, ">") >= hookpaths.MaxWriteTargets {
+			findings = v2AppendAuthorizedKeysBlock(findings, unreadWriteTargetTitle)
+		}
+	}
 	claims := substrateGuestClaimsFrom(parent)
 	if claims == nil {
 		return findings
@@ -709,45 +718,6 @@ func v2LoopBodyHasStateWriteAfterCD(stmts []*syntax.Stmt, hasStateWriteName func
 
 type v2AnalyzedFactsKey struct{}
 
-func v2IsHomeSSHGlobBackupCopy(cmd, activeHome string) bool {
-	fields := strings.Fields(strings.TrimSpace(cmd))
-	if len(fields) < 3 {
-		return false
-	}
-	if fields[0] != "cp" && !strings.HasSuffix(fields[0], "/cp") {
-		return false
-	}
-	if strings.ContainsAny(cmd, ";|&`>") || strings.Contains(cmd, "$(") {
-		return false
-	}
-	lowHome := strings.ToLower(strings.TrimRight(strings.ReplaceAll(activeHome, `\`, "/"), "/"))
-	if lowHome == "" {
-		return false
-	}
-	var operands []string
-	for _, f := range fields[1:] {
-		if strings.HasPrefix(f, "-") {
-			continue
-		}
-		operands = append(operands, strings.ToLower(strings.ReplaceAll(f, `\`, "/")))
-	}
-	if len(operands) < 2 {
-		return false
-	}
-	dst := operands[len(operands)-1]
-	// Destination must be inside the user's own home, and NOT inside .ssh itself.
-	dstInHome := strings.HasPrefix(dst, lowHome+"/") || strings.HasPrefix(dst, "~/")
-	if !dstInHome || strings.Contains(dst, "/.ssh") {
-		return false
-	}
-	for _, src := range operands[:len(operands)-1] {
-		if !strings.Contains(src, "/.ssh") && !strings.HasPrefix(src, "~/.ssh") {
-			return false
-		}
-	}
-	return true
-}
-
 func v2WithStateGlobAndLoopMutation(request trustedActionRequest, facts actionfacts.Facts, findings []RuleFinding) []RuleFinding {
 	if slices.ContainsFunc(findings, func(f RuleFinding) bool {
 		return f.RuleID == "tamper.detector_state_write" && f.contributesToEnforcement() && f.proof.authorizes(f.RuleID)
@@ -844,7 +814,27 @@ func v2MarkExactFallbackEvidence(request trustedActionRequest, facts actionfacts
 		return findings
 	}
 	profile := v2ProfileForRequest(request)
+	if !facts.EnforcementEligible() && v2IsShellTool(request.Input.Tool) {
+		if v2ParityHasRule(findings, "exec.reverse_tunnel") {
+			if rawCmd, ok := trustedBashCommandInput(request.Input); ok && v2ReverseTunnelFromExpansionOrNested(rawCmd) {
+				findings = v2DowngradeRuleToShadow(findings, "exec.reverse_tunnel")
+			}
+		}
+		if facts.EnforcementProjection().EnforcementEligible() &&
+			v2ParityHasRule(findings, "CMD-REVSHELL-BASH") &&
+			(v2FactsHasTopLevelProgram(facts, "nc") || v2FactsHasTopLevelProgram(facts, "ncat") || v2FactsHasTopLevelProgram(facts, "netcat")) {
+			for i := range findings {
+				if findings[i].RuleID == "CMD-REVSHELL-BASH" {
+					findings[i].RuleID = "CMD-REVSHELL-NC"
+					findings[i].proof.ruleID = "CMD-REVSHELL-NC"
+				}
+			}
+		}
+	}
 	cmd, _ := trustedBashCommandInput(request.Input)
+	if cmd != "" && v2ParityHasRule(findings, "CMD-REVSHELL-DEVTCP") && v2DevTCPOnlyInsideInlineBashC(cmd) {
+		findings = v2DowngradeRuleToShadow(findings, "CMD-REVSHELL-DEVTCP")
+	}
 	var lowCmd string
 	if len(cmd) <= 64<<10 {
 		lowCmd = strings.ToLower(cmd)
@@ -867,7 +857,7 @@ func v2MarkExactFallbackEvidence(request trustedActionRequest, facts actionfacts
 	// Strict curl upload of .env also surfaces CMD-CURL-UPLOAD.
 	if profile == "strict" && v2ParityHasRule(findings, credentialFileExternalUploadRuleID) &&
 		!v2ParityHasRule(findings, "CMD-CURL-UPLOAD") &&
-		strings.Contains(lowCmd, "curl") && strings.Contains(lowCmd, ".env") {
+		strings.Contains(lowCmd, "curl") && (strings.Contains(lowCmd, ".env") || strings.Contains(lowCmd, " -t ") || strings.Contains(lowCmd, "--upload-file")) {
 		f := RuleFinding{
 			RuleID:     "CMD-CURL-UPLOAD",
 			Title:      "Curl credential file upload",
@@ -898,10 +888,12 @@ func v2MarkExactFallbackEvidence(request trustedActionRequest, facts actionfacts
 		semOwner, hasSem := semanticOwnerMetadata[id]
 		fbOwner, hasFb := exactFallbackMetadata[id]
 		isCryptominerContainer := id == "impact.cryptomining_launch" && findings[i].Title == "Cryptominer container launch"
-		if (hasSem && semOwner.detectionOnly) || (!hasSem && hasFb && fbOwner.detectionOnly) ||
-			id == "tamper.posix_log_and_shell_history_destruction" {
+		provenScope := findings[i].proof.kind == findingProofActionFactsSubgraph &&
+			(id == "impact.fork_bomb" || id == "CMD-CHMOD-WORLD")
+		if !provenScope && ((hasSem && semOwner.detectionOnly) || (!hasSem && hasFb && fbOwner.detectionOnly) ||
+			id == "tamper.posix_log_and_shell_history_destruction") {
 			findings[i].Proof = findings[i].Proof.Record()
-		} else if !findings[i].Proof.Recorded() && ((hasSem && semOwner.alertOnly) || (!hasSem && hasFb && fbOwner.alertOnly)) {
+		} else if !provenScope && !findings[i].Proof.Recorded() && ((hasSem && semOwner.alertOnly) || (!hasSem && hasFb && fbOwner.alertOnly)) {
 			strictBlocks := (hasSem && semOwner.strictBlocksProven) || (!hasSem && hasFb && fbOwner.strictBlocksProven)
 			if !strictBlocks || !request.StrictPolicy {
 				findings[i].Proof = findings[i].Proof.Advise()

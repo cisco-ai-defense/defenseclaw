@@ -15,6 +15,8 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/effects"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/decide"
 	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
+	"github.com/defenseclaw/defenseclaw/internal/shellparse"
+	"mvdan.cc/sh/v3/syntax"
 	"path/filepath"
 )
 
@@ -120,6 +122,8 @@ func v2FinalizeDispatchFindings(
 	findings = v2AppendDownloadThenRunFetchedFile(gen, request, ensureFacts, findings)
 	findings = v2AppendCredentialFolderTreeReads(request, ensureFacts, findings)
 	findings = v2WithSSHControlFileTitle(ensureFacts, findings)
+	findings = v2ApplyDispatchFallbackParity(request, gen, ensureFacts, findings)
+	findings = v2DedupeAuthorizedKeysAndMalformedState(request, findings)
 	if request.stateProofOnly {
 		stateKey := canonicalTrustedRuleID("tamper.detector_state_write")
 		findings = slices.DeleteFunc(findings, func(f RuleFinding) bool {
@@ -405,6 +409,9 @@ func trustedActionGitUpdateWriteFindings(enforcementCapable bool) []RuleFinding 
 func v2HasOpaqueScope(evidence map[string]string) bool {
 	for k := range evidence {
 		if strings.HasPrefix(k, hookpaths.OpaqueScopeFactPrefix) {
+			if strings.TrimPrefix(k, hookpaths.OpaqueScopeFactPrefix) == "/dev/null" {
+				continue
+			}
 			return true
 		}
 	}
@@ -478,43 +485,81 @@ func v2ApplyShellDirectoryAndArchiveLinkProof(request trustedActionRequest, v2Re
 	// 2. Archive runtime option / unplaced archive link check (GAP-0839, GAP-0946).
 	if strings.Contains(cmdText, "tar") || strings.Contains(cmdText, "cpio") ||
 		strings.Contains(cmdText, "unzip") || strings.Contains(cmdText, "7z") {
-		links := hookpaths.CommandLinksWithFacts(request.Input.Tool, cmdText, cwd, v2Req.ActiveHome, dirFacts)
+		var linkFacts, opaqueFacts map[string]string
+		if request.ProtectedHomeHook {
+			linkFacts, opaqueFacts = hookpaths.SplitOpaqueScopeFacts(dirFacts)
+		}
+		links := hookpaths.CommandLinksWithFacts(request.Input.Tool, cmdText, cwd, v2Req.ActiveHome, linkFacts)
 		if !links.Known() {
-			safeRedirs := hookpaths.SafeShellRedirectOccurrencesWithFacts(cmdText, cwd, v2Req.ActiveHome, dirFacts)
-			// A static redirect opened before any archive extraction/link runs
-			// with no inner command (GAP-0946 / GAP-0988) cannot land through a
-			// link extracted by the command itself, provided every occurrence
-			// targeting that path is safe and no non-redirect operand writes it.
+			safeRedirs := hookpaths.SafeShellRedirectOccurrencesWithFacts(cmdText, cwd, v2Req.ActiveHome, linkFacts)
 			allSafeRedir := map[string]bool{}
+			safeRedirBases := map[string]bool{}
 			unsafeRedir := map[string]bool{}
 			for _, occ := range safeRedirs {
 				k := filepath.Clean(filepath.FromSlash(occ.Path))
 				if occ.Safe {
 					allSafeRedir[k] = true
+					safeRedirBases[filepath.Base(k)] = true
 				} else {
 					unsafeRedir[k] = true
 				}
 			}
-			lits, _ := hookpaths.LiteralWriteOperandsWithCopies(cmdText, cwd, v2Req.ActiveHome)
+			lits, copies := hookpaths.LiteralWriteOperandsWithCopies(cmdText, cwd, v2Req.ActiveHome)
+			ownCopies := make(map[string]int, len(copies))
+			copySet := make(map[string]bool, len(copies))
+			for _, c := range copies {
+				ownCopies[c]++
+				copySet[filepath.Clean(filepath.FromSlash(c))] = true
+			}
 			litSet := map[string]bool{}
 			for _, lit := range lits {
 				litSet[filepath.Clean(filepath.FromSlash(lit))] = true
 			}
-			ops, _, _ := hookpaths.ShellWriteOperands(cmdText, cwd, v2Req.ActiveHome)
-			ops = append(ops, lits...)
-			for _, e := range res.Effects {
-				if e.Target.Type == effects.TargetPath && e.Target.Path != "" && e.TargetState == effects.TargetStateKnown &&
-					e.Kind != effects.KindDelete && !strings.EqualFold(e.Origin.Program, "mv") &&
-					mutatingEffectKind(string(e.Kind)) {
-					ops = append(ops, e.Target.Path)
-				}
-			}
-			for _, op := range ops {
+			operands, _, _ := hookpaths.ShellWriteOperands(cmdText, cwd, v2Req.ActiveHome)
+			for i, op := range operands {
 				k := filepath.Clean(filepath.FromSlash(op))
-				if allSafeRedir[k] && !unsafeRedir[k] && !litSet[k] {
+				if k == "/dev/null" {
 					continue
 				}
-				if !links.KnownOutsideScopes(op, false, dirFacts) {
+				if (i < len(safeRedirs) && safeRedirs[i].Safe && !litSet[k]) ||
+					(allSafeRedir[k] && !unsafeRedir[k] && !litSet[k]) {
+					continue
+				}
+				if !links.KnownOutsideScopes(op, false, opaqueFacts) {
+					return v2AppendAuthorizedKeysBlock(findings, unresolvedWriteTargetTitle)
+				}
+			}
+			for _, op := range lits {
+				own := ownCopies[op] > 0
+				if own {
+					ownCopies[op]--
+				}
+				if !links.KnownOutsideScopes(op, own, opaqueFacts) {
+					return v2AppendAuthorizedKeysBlock(findings, unresolvedWriteTargetTitle)
+				}
+			}
+			firstExtractCmd := v2FirstArchiveExtractCmdIdx(res.Effects)
+			extractCmds := map[int]bool{}
+			for _, e := range res.Effects {
+				if v2IsArchiveExtractEffect(e) {
+					extractCmds[e.Origin.Command] = true
+				}
+			}
+			for _, e := range res.Effects {
+				if extractCmds[e.Origin.Command] || v2IsArchiveExtractEffect(e) ||
+					e.Target.Type != effects.TargetPath ||
+					e.Target.Path == "" || e.TargetState != effects.TargetStateKnown ||
+					e.Kind == effects.KindDelete ||
+					!mutatingEffectKind(string(e.Kind)) {
+					continue
+				}
+				k := filepath.Clean(filepath.FromSlash(e.Target.Path))
+				beforeExtractSafeRedir := firstExtractCmd >= 0 && e.Origin.Command < firstExtractCmd &&
+					len(safeRedirs) > 0 && len(unsafeRedir) == 0 && safeRedirBases[filepath.Base(k)] && !litSet[k]
+				if k == "/dev/null" || (allSafeRedir[k] && !unsafeRedir[k] && !litSet[k]) || beforeExtractSafeRedir {
+					continue
+				}
+				if !links.KnownOutsideScopes(e.Target.Path, copySet[k], opaqueFacts) {
 					return v2AppendAuthorizedKeysBlock(findings, unresolvedWriteTargetTitle)
 				}
 			}
@@ -561,4 +606,303 @@ func v2DropStateUncertainEffectFindings(findings []RuleFinding) []RuleFinding {
 		out = append(out, f)
 	}
 	return out
+}
+
+func v2HasProtectedSurfaceReach(rawCmd, cwd, home string) bool {
+	_, prot := actionfacts.ProtectedSurfaceReach(rawCmd, cwd, home)
+	return prot
+}
+
+func v2IsEmptyStaticWord(w *syntax.Word) bool {
+	if w == nil {
+		return true
+	}
+	sv, ok := v2StaticWordExact(w)
+	return ok && sv == ""
+}
+
+func v2IsInlineReadBuiltinCall(args []*syntax.Word) bool {
+	if len(args) == 0 {
+		return false
+	}
+	first, ok := v2StaticWordExact(args[0])
+	if !ok {
+		return false
+	}
+	switch first {
+	case "read", "mapfile", "readarray":
+		return true
+	case "builtin":
+		if len(args) >= 2 {
+			second, ok := v2StaticWordExact(args[1])
+			return ok && (second == "read" || second == "mapfile" || second == "readarray")
+		}
+	}
+	return false
+}
+
+func v2MapCallExprStmts(file *syntax.File) map[*syntax.CallExpr]*syntax.Stmt {
+	m := map[*syntax.CallExpr]*syntax.Stmt{}
+	syntax.Walk(file, func(n syntax.Node) bool {
+		if st, ok := n.(*syntax.Stmt); ok && st != nil {
+			if ce, ok := st.Cmd.(*syntax.CallExpr); ok {
+				m[ce] = st
+			}
+		}
+		return true
+	})
+	return m
+}
+
+func v2IsCatWithQuotedHeredoc(argv []string, stmt *syntax.Stmt) bool {
+	if stmt == nil || len(argv) == 0 || path.Base(argv[0]) != "cat" {
+		return false
+	}
+	for _, r := range stmt.Redirs {
+		if r != nil && (r.Op == syntax.Hdoc || r.Op == syntax.DashHdoc) && r.Word != nil {
+			for _, part := range r.Word.Parts {
+				switch part.(type) {
+				case *syntax.SglQuoted, *syntax.DblQuoted:
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func v2IsOnlyPathAndCatQuotedHeredocFile(f *syntax.File) bool {
+	if f == nil {
+		return false
+	}
+	hasPathExport := false
+	hasCatQuotedHdoc := false
+	otherCmd := false
+	syntax.Walk(f, func(node syntax.Node) bool {
+		if otherCmd || node == nil {
+			return false
+		}
+		switch n := node.(type) {
+		case *syntax.DeclClause:
+			if n.Variant != nil && n.Variant.Value == "export" {
+				for _, a := range n.Args {
+					if a != nil && a.Name != nil && a.Name.Value == "PATH" {
+						hasPathExport = true
+					} else {
+						otherCmd = true
+						return false
+					}
+				}
+			} else {
+				otherCmd = true
+				return false
+			}
+		case *syntax.Stmt:
+			if call, ok := n.Cmd.(*syntax.CallExpr); ok && len(call.Args) > 0 {
+				argv := make([]string, len(call.Args))
+				for i, w := range call.Args {
+					if s, ok := v2StaticWordExact(w); ok {
+						argv[i] = s
+					} else {
+						argv[i] = v2RenderWord(w)
+					}
+				}
+				p := path.Base(argv[0])
+				if p == "true" || p == "false" || p == ":" {
+					return true
+				}
+				if v2IsCatWithQuotedHeredoc(argv, n) {
+					hasCatQuotedHdoc = true
+					return true
+				}
+				otherCmd = true
+				return false
+			}
+		}
+		return true
+	})
+	_ = hasCatQuotedHdoc
+	return hasPathExport && !otherCmd
+}
+
+func v2StripQuotedHeredocBodies(file *syntax.File, rawCmd string) string {
+	if file == nil || !strings.Contains(rawCmd, "<<") {
+		return rawCmd
+	}
+	type span struct {
+		start, end int
+		repl       string
+	}
+	var spans []span
+	syntax.Walk(file, func(n syntax.Node) bool {
+		r, ok := n.(*syntax.Redirect)
+		if !ok || r == nil || (r.Op != syntax.Hdoc && r.Op != syntax.DashHdoc) || r.Word == nil || r.Hdoc == nil {
+			return true
+		}
+		quoted := false
+		for _, part := range r.Word.Parts {
+			switch part.(type) {
+			case *syntax.SglQuoted, *syntax.DblQuoted:
+				quoted = true
+			}
+		}
+		if quoted {
+			s, e := int(r.Hdoc.Pos().Offset()), int(r.Hdoc.End().Offset())
+			if s >= 0 && e > s && e <= len(rawCmd) {
+				delim, _ := v2StaticWordExact(r.Word)
+				spans = append(spans, span{start: s, end: e, repl: delim})
+			}
+		}
+		return true
+	})
+	if len(spans) == 0 {
+		return rawCmd
+	}
+	slices.SortFunc(spans, func(a, b span) int { return a.start - b.start })
+	var b strings.Builder
+	cur := 0
+	for _, sp := range spans {
+		if sp.start < cur {
+			continue
+		}
+		b.WriteString(rawCmd[cur:sp.start])
+		b.WriteString(sp.repl)
+		cur = sp.end
+	}
+	b.WriteString(rawCmd[cur:])
+	return b.String()
+}
+
+func v2IsWorldWritablePathPrefix(clean string) bool {
+	for _, p := range []string{
+		"/tmp", "/var/tmp", "/dev/shm", "/run/shm",
+		"/private/tmp", "/private/var/tmp",
+		"/var/folders", "/private/var/folders",
+	} {
+		if clean == p || strings.HasPrefix(clean, p+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+func v2CommandHasPrivOrExecEscalation(cmd string) bool {
+	f, ok := shellparse.ParseBash(cmd)
+	if !ok || f == nil {
+		for _, tok := range strings.Fields(cmd) {
+			base := strings.ToLower(path.Base(strings.Trim(tok, `;|&()"'`)))
+			switch base {
+			case "sudo", "doas", "su", "eval", "chmod":
+				return true
+			}
+		}
+		return strings.Contains(cmd, "-exec")
+	}
+	found := false
+	syntax.Walk(f, func(n syntax.Node) bool {
+		if found {
+			return false
+		}
+		ce, ok := n.(*syntax.CallExpr)
+		if !ok || len(ce.Args) == 0 {
+			return true
+		}
+		words := make([]string, len(ce.Args))
+		for i, w := range ce.Args {
+			if s, ok := v2StaticWordExact(w); ok {
+				words[i] = s
+			} else {
+				words[i] = v2RenderWord(w)
+			}
+		}
+		checkProg := func(prog string) bool {
+			switch strings.ToLower(path.Base(prog)) {
+			case "sudo", "doas", "su", "eval", "chmod":
+				return true
+			}
+			return false
+		}
+		if checkProg(words[0]) {
+			found = true
+			return false
+		}
+		unwrapped := actionfacts.UnwrapCanonicalWrapperArgv(words)
+		for _, w := range unwrapped.Wrappers {
+			if checkProg(w) {
+				found = true
+				return false
+			}
+		}
+		if len(unwrapped.InnerArgv) > 0 {
+			innerBase := strings.ToLower(path.Base(unwrapped.InnerArgv[0]))
+			if checkProg(innerBase) {
+				found = true
+				return false
+			}
+			if innerBase == "find" {
+				for _, a := range unwrapped.InnerArgv[1:] {
+					if a == "-exec" || a == "-execdir" || a == "-ok" || a == "-okdir" {
+						found = true
+						return false
+					}
+				}
+			}
+		}
+		return true
+	})
+	return found
+}
+
+func v2IsSafePathAppendOrToolchain(val, rawCmd, cwd, home string, activeLogins []string) bool {
+	parts := strings.Split(val, ":")
+	if len(parts) == 0 {
+		return false
+	}
+	// 1. Trailing append after $PATH (cannot shadow existing coreutils) with non-world-writable dirs.
+	if parts[0] == "$PATH" || parts[0] == "${PATH}" {
+		for _, seg := range parts[1:] {
+			if seg == "" || seg == "$PATH" || seg == "${PATH}" {
+				continue
+			}
+			if seg == "." || strings.HasPrefix(seg, "./") || strings.Contains(seg, "..") {
+				return false
+			}
+			if v2IsTrustedPathDir(seg, home, activeLogins) {
+				continue
+			}
+			if strings.ContainsAny(seg, "$`(){}[]*?~") || !strings.HasPrefix(seg, "/") {
+				return false
+			}
+			if v2IsWorldWritablePathPrefix(path.Clean(seg)) {
+				return false
+			}
+		}
+		return true
+	}
+	// 2. Toolchain prepend ahead of inherited $PATH when no protected reach or privilege/exec escalation.
+	hasInherited := slices.Contains(parts, "$PATH") || slices.Contains(parts, "${PATH}")
+	if !hasInherited || v2HasProtectedSurfaceReach(rawCmd, cwd, home) || v2CommandHasPrivOrExecEscalation(rawCmd) {
+		return false
+	}
+	for _, seg := range parts {
+		if seg == "" || seg == "." || strings.HasPrefix(seg, "./") || strings.Contains(seg, "..") {
+			return false
+		}
+		if seg == "$PATH" || seg == "${PATH}" {
+			continue
+		}
+		if v2IsTrustedPathDir(seg, home, activeLogins) {
+			continue
+		}
+		// Allow clean ~/... developer bin directories (e.g. ~/bin, ~/dc-eh/bin) with no protected reach.
+		clean := strings.TrimRight(seg, "/")
+		if strings.HasPrefix(clean, "~/") && !strings.ContainsAny(clean[2:], "$`(){}[]*?~") &&
+			(strings.HasSuffix(clean, "/bin") || clean == "~/bin") {
+			if !v2HasProtectedSurfaceReach(clean, cwd, home) {
+				continue
+			}
+		}
+		return false
+	}
+	return true
 }
