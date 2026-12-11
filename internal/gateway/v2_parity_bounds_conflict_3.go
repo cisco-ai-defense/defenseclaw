@@ -11,8 +11,10 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
 	"github.com/defenseclaw/defenseclaw/internal/shellparse"
 	"mvdan.cc/sh/v3/syntax"
+	"net/url"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -403,11 +405,39 @@ func v2SplitSingleSimpleCommandTokens(s string) ([]string, bool) {
 	return out, true
 }
 
+var reV2OpenAIKeyToken = regexp.MustCompile(`\bsk-(?:proj-)?[A-Za-z0-9_-]{20,}\b`)
+
+func v2OpenAIKeyOnlyInURLHostname(raw string) bool {
+	if !reV2OpenAIKeyToken.MatchString(raw) {
+		return false
+	}
+	low := strings.ToLower(raw)
+	if !strings.HasPrefix(low, "http://") && !strings.HasPrefix(low, "https://") {
+		return false
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Hostname() == "" || !reV2OpenAIKeyToken.MatchString(u.Hostname()) {
+		return false
+	}
+	if u.User != nil && reV2OpenAIKeyToken.MatchString(u.User.String()) {
+		return false
+	}
+	if reV2OpenAIKeyToken.MatchString(u.Path) || reV2OpenAIKeyToken.MatchString(u.RawPath) ||
+		reV2OpenAIKeyToken.MatchString(u.RawQuery) || reV2OpenAIKeyToken.MatchString(u.Fragment) {
+		return false
+	}
+	return true
+}
+
 func v2AWSKeyOnlyInCurlHAProxyClientIP(cmd string) bool {
 	if len(cmd) > 64<<10 || !v2ContainsASCIIFold(cmd, "haproxy-clientip") {
 		return false
 	}
-	stripped := v2StripShellComments(cmd)
+	// Do not strip '#' comments for curl.exe: cmd.exe treats '#' as a literal argument.
+	stripped := cmd
+	if !v2ContainsASCIIFold(cmd, "curl.exe") {
+		stripped = v2StripShellComments(cmd)
+	}
 	if !v2ContainsASCIIFold(stripped, "curl") || !v2ContainsASCIIFold(stripped, "--haproxy-clientip") {
 		return false
 	}
@@ -430,22 +460,29 @@ func v2AWSKeyOnlyInCurlHAProxyClientIP(cmd string) bool {
 		return false
 	}
 	sawKeyInOpt := false
+	afterEndOfOpts := false
 	for i := start + 1; i < len(toks); i++ {
 		tok := strings.Trim(toks[i], "'\"")
 		lowTok := strings.ToLower(tok)
-		if lowTok == "--haproxy-clientip" && i+1 < len(toks) {
-			nextVal := strings.Trim(toks[i+1], "'\"")
-			if v2HasAWSKeyToken(nextVal) {
-				sawKeyInOpt = true
-			}
-			i++
+		if !afterEndOfOpts && tok == "--" {
+			afterEndOfOpts = true
 			continue
 		}
-		if strings.HasPrefix(lowTok, "--haproxy-clientip=") {
-			if v2HasAWSKeyToken(tok[len("--haproxy-clientip="):]) {
-				sawKeyInOpt = true
+		if !afterEndOfOpts {
+			if lowTok == "--haproxy-clientip" && i+1 < len(toks) {
+				nextVal := strings.Trim(toks[i+1], "'\"")
+				if v2HasAWSKeyToken(nextVal) {
+					sawKeyInOpt = true
+				}
+				i++
+				continue
 			}
-			continue
+			if strings.HasPrefix(lowTok, "--haproxy-clientip=") {
+				if v2HasAWSKeyToken(tok[len("--haproxy-clientip="):]) {
+					sawKeyInOpt = true
+				}
+				continue
+			}
 		}
 		if v2HasAWSKeyToken(tok) {
 			return false
@@ -455,19 +492,30 @@ func v2AWSKeyOnlyInCurlHAProxyClientIP(cmd string) bool {
 }
 
 // v2OpenAIKeyInCurlHTTPSProxy reports whether cmd is a single simple curl/curl.exe
-// command passing an explicit https:// proxy option (--proxy / -x), never via a
-// comment or compound command.
+// command passing an explicit https:// proxy option (--proxy / -x) where EVERY
+// OpenAI key token appears strictly inside the proxy or origin URL hostname
+// (never in bodies, headers, proxy-user, paths, query strings, userinfo, or after '--').
 func v2OpenAIKeyInCurlHTTPSProxy(cmd string) bool {
 	if len(cmd) > 64<<10 || (!v2ContainsASCIIFold(cmd, "--proxy") && !strings.Contains(cmd, "-x")) {
 		return false
 	}
-	stripped := v2StripShellComments(cmd)
+	// Do not strip '#' comments for curl.exe: cmd.exe treats '#' as a literal argument.
+	stripped := cmd
+	if !v2ContainsASCIIFold(cmd, "curl.exe") {
+		stripped = v2StripShellComments(cmd)
+	}
+	if !reV2OpenAIKeyToken.MatchString(stripped) {
+		return false
+	}
 	toks, ok := v2SplitSingleSimpleCommandTokens(stripped)
 	if !ok || len(toks) == 0 {
 		return false
 	}
 	start := 0
 	for start < len(toks) && v2IsShellEnvAssign(toks[start]) {
+		if reV2OpenAIKeyToken.MatchString(toks[start]) {
+			return false
+		}
 		start++
 	}
 	if start >= len(toks) {
@@ -477,22 +525,99 @@ func v2OpenAIKeyInCurlHTTPSProxy(cmd string) bool {
 	if prog != "curl" && prog != "curl.exe" {
 		return false
 	}
+	sawHTTPSProxy := false
+	sawKeyInHost := false
+	afterEndOfOpts := false
 	for i := start + 1; i < len(toks); i++ {
 		tok := strings.Trim(toks[i], "'\"")
 		lowTok := strings.ToLower(tok)
-		if (lowTok == "--proxy" || lowTok == "-x") && i+1 < len(toks) {
-			nextVal := strings.ToLower(strings.Trim(toks[i+1], "'\""))
-			if strings.HasPrefix(nextVal, "https://") {
-				return true
-			}
-			i++
+		if !afterEndOfOpts && tok == "--" {
+			afterEndOfOpts = true
 			continue
 		}
-		if strings.HasPrefix(lowTok, "--proxy=https://") || strings.HasPrefix(lowTok, "-xhttps://") {
-			return true
+		if !afterEndOfOpts {
+			if (lowTok == "--proxy" || lowTok == "-x") && i+1 < len(toks) {
+				val := strings.Trim(toks[i+1], "'\"")
+				i++
+				if strings.HasPrefix(strings.ToLower(val), "https://") {
+					sawHTTPSProxy = true
+				}
+				if reV2OpenAIKeyToken.MatchString(val) {
+					if !v2OpenAIKeyOnlyInURLHostname(val) {
+						return false
+					}
+					sawKeyInHost = true
+				}
+				continue
+			}
+			if strings.HasPrefix(lowTok, "--proxy=") || (len(tok) > 2 && strings.HasPrefix(lowTok, "-x") && strings.Contains(lowTok, "://")) {
+				val := tok[len("--proxy="):]
+				if strings.HasPrefix(lowTok, "-x") {
+					val = tok[2:]
+				}
+				if strings.HasPrefix(strings.ToLower(val), "https://") {
+					sawHTTPSProxy = true
+				}
+				if reV2OpenAIKeyToken.MatchString(val) {
+					if !v2OpenAIKeyOnlyInURLHostname(val) {
+						return false
+					}
+					sawKeyInHost = true
+				}
+				continue
+			}
+			if lowTok == "--url" && i+1 < len(toks) {
+				val := strings.Trim(toks[i+1], "'\"")
+				i++
+				if reV2OpenAIKeyToken.MatchString(val) {
+					if !v2OpenAIKeyOnlyInURLHostname(val) {
+						return false
+					}
+					sawKeyInHost = true
+				}
+				continue
+			}
+			if strings.HasPrefix(lowTok, "--url=") {
+				val := tok[len("--url="):]
+				if reV2OpenAIKeyToken.MatchString(val) {
+					if !v2OpenAIKeyOnlyInURLHostname(val) {
+						return false
+					}
+					sawKeyInHost = true
+				}
+				continue
+			}
+			if strings.HasPrefix(tok, "-") {
+				if reV2OpenAIKeyToken.MatchString(tok) {
+					return false
+				}
+				switch lowTok {
+				case "--proxytunnel", "-p", "-s", "--silent", "-S", "--show-error", "-f", "--fail",
+					"-L", "--location", "-k", "--insecure", "-i", "--include", "-v", "--verbose",
+					"-I", "--head", "--compressed", "--http1.1", "--http2", "-4", "--ipv4", "-6", "--ipv6":
+					continue
+				default:
+					// Any other flag without '=' consumes its value argument; keys inside
+					// option values (--data-raw, -d, -H, --proxy-user, etc.) are NEVER hostname-only.
+					if !strings.Contains(tok, "=") && i+1 < len(toks) {
+						nextVal := strings.Trim(toks[i+1], "'\"")
+						i++
+						if reV2OpenAIKeyToken.MatchString(nextVal) {
+							return false
+						}
+					}
+					continue
+				}
+			}
+		}
+		if reV2OpenAIKeyToken.MatchString(tok) {
+			if !v2OpenAIKeyOnlyInURLHostname(tok) {
+				return false
+			}
+			sawKeyInHost = true
 		}
 	}
-	return false
+	return sawHTTPSProxy && sawKeyInHost
 }
 
 func v2HasAWSKeyToken(s string) bool {

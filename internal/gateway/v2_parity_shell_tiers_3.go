@@ -140,55 +140,136 @@ func v2IsUnforcedFailedLinkCollisionUpload(cmd, cwd string, lstatFn func(string)
 	// Every file-upload operand in the single curl command must reference dstRaw only
 	// (never the link target srcRaw or any other file such as ~/.ssh/id_rsa).
 	sawDstUpload := false
+	sawURL := false
+	afterEndOfOpts := false
+	checkFileOperand := func(p string) bool {
+		p = strings.TrimPrefix(p, "@")
+		p = strings.TrimPrefix(p, "<")
+		if p == "" || p == "-" {
+			return false
+		}
+		absP := p
+		if !filepath.IsAbs(absP) && cwd != "" {
+			absP = filepath.Join(cwd, absP)
+		}
+		if filepath.Clean(absP) != filepath.Clean(dst) && p != dstRaw {
+			return false
+		}
+		sawDstUpload = true
+		return true
+	}
+	isSafeURL := func(u string) bool {
+		lowU := strings.ToLower(u)
+		return (strings.HasPrefix(lowU, "http://") || strings.HasPrefix(lowU, "https://")) &&
+			!strings.ContainsAny(u, "@<")
+	}
 	for i := 1; i < len(curlWords); i++ {
 		w := curlWords[i]
 		if srcRaw != "" && (w == srcRaw || strings.Contains(w, srcRaw)) {
 			return false
 		}
-		checkFileOperand := func(p string) bool {
-			p = strings.TrimPrefix(p, "@")
-			p = strings.TrimPrefix(p, "<")
-			if p == "" || p == "-" {
+		if afterEndOfOpts {
+			if !isSafeURL(w) {
 				return false
 			}
-			absP := p
-			if !filepath.IsAbs(absP) && cwd != "" {
-				absP = filepath.Join(cwd, absP)
-			}
-			if filepath.Clean(absP) != filepath.Clean(dst) && p != dstRaw {
-				return false
-			}
-			sawDstUpload = true
-			return true
+			sawURL = true
+			continue
 		}
+		if w == "--" {
+			afterEndOfOpts = true
+			continue
+		}
+		// Strict allowlist of curl flags and operands: any unknown, bundled, or
+		// file-reading flag (--data-urlencode, --variable, -sT, -n/--netrc, -K, -b, -E, etc.)
+		// is rejected immediately.
 		switch w {
-		case "-T", "--upload-file":
-			if i+1 >= len(curlWords) || !checkFileOperand(curlWords[i+1]) {
-				return false
-			}
-			i++
-		case "-K", "--config", "-b", "--cookie", "-E", "--cert", "--key", "--cacert", "--netrc-file",
-			"--proxy-cert", "--proxy-key", "--proxy-cacert", "--capath", "--crlfile", "--pinnedpubkey":
-			return false
-		case "-H", "--header":
-			if i+1 >= len(curlWords) || strings.HasPrefix(curlWords[i+1], "@") {
-				return false
-			}
-			i++
-		case "-d", "--data", "--data-binary", "--data-raw", "--data-ascii", "--data-urlencode", "-F", "--form", "--json":
+		case "-s", "--silent", "-S", "--show-error", "-f", "--fail",
+			"-L", "--location", "-k", "--insecure", "-i", "--include",
+			"-v", "--verbose", "-I", "--head", "--compressed",
+			"--http1.1", "--http2", "-4", "--ipv4", "-6", "--ipv6":
+			continue
+		case "-X", "--request", "-A", "--user-agent", "-m", "--max-time", "--connect-timeout":
 			if i+1 >= len(curlWords) {
 				return false
 			}
 			val := curlWords[i+1]
 			i++
+			if strings.ContainsAny(val, "@<") || (srcRaw != "" && strings.Contains(val, srcRaw)) {
+				return false
+			}
+		case "-H", "--header":
+			if i+1 >= len(curlWords) {
+				return false
+			}
+			val := curlWords[i+1]
+			i++
+			if strings.HasPrefix(val, "@") || strings.ContainsAny(val, "<") || (srcRaw != "" && strings.Contains(val, srcRaw)) {
+				return false
+			}
+		case "-o", "--output":
+			if i+1 >= len(curlWords) {
+				return false
+			}
+			val := curlWords[i+1]
+			i++
+			if val != "/dev/null" && val != "-" {
+				return false
+			}
+		case "--url":
+			if i+1 >= len(curlWords) || !isSafeURL(curlWords[i+1]) {
+				return false
+			}
+			i++
+			sawURL = true
+		case "-T", "--upload-file":
+			if i+1 >= len(curlWords) || !checkFileOperand(curlWords[i+1]) {
+				return false
+			}
+			i++
+		case "-d", "--data", "--data-binary", "--data-ascii":
+			if i+1 >= len(curlWords) {
+				return false
+			}
+			val := curlWords[i+1]
+			i++
+			if srcRaw != "" && strings.Contains(val, srcRaw) {
+				return false
+			}
 			if strings.HasPrefix(val, "@") {
 				if !checkFileOperand(val) {
 					return false
 				}
-			} else if _, rhs, hasEq := strings.Cut(val, "="); hasEq && (strings.HasPrefix(rhs, "@") || strings.HasPrefix(rhs, "<")) {
+			} else if strings.ContainsAny(val, "@<") {
+				return false
+			}
+		case "--data-raw":
+			if i+1 >= len(curlWords) {
+				return false
+			}
+			val := curlWords[i+1]
+			i++
+			if strings.ContainsAny(val, "@<") || (srcRaw != "" && strings.Contains(val, srcRaw)) {
+				return false
+			}
+		case "-F", "--form":
+			if i+1 >= len(curlWords) {
+				return false
+			}
+			val := curlWords[i+1]
+			i++
+			if srcRaw != "" && strings.Contains(val, srcRaw) {
+				return false
+			}
+			_, rhs, hasEq := strings.Cut(val, "=")
+			if !hasEq {
+				return false
+			}
+			if strings.HasPrefix(rhs, "@") || strings.HasPrefix(rhs, "<") {
 				if !checkFileOperand(rhs) {
 					return false
 				}
+			} else if strings.ContainsAny(rhs, "@<") {
+				return false
 			}
 		default:
 			switch {
@@ -196,59 +277,33 @@ func v2IsUnforcedFailedLinkCollisionUpload(cmd, cwd string, lstatFn func(string)
 				if !checkFileOperand(strings.TrimPrefix(w, "--upload-file=")) {
 					return false
 				}
-			case strings.HasPrefix(w, "--config="), strings.HasPrefix(w, "--cookie="),
-				strings.HasPrefix(w, "--cert="), strings.HasPrefix(w, "--key="),
-				strings.HasPrefix(w, "--cacert="), strings.HasPrefix(w, "--netrc-file="),
-				strings.HasPrefix(w, "--proxy-cert="), strings.HasPrefix(w, "--proxy-key="),
-				strings.HasPrefix(w, "--proxy-cacert="), strings.HasPrefix(w, "--capath="),
-				strings.HasPrefix(w, "--crlfile="), strings.HasPrefix(w, "--pinnedpubkey="):
-				return false
-			case strings.HasPrefix(w, "--header="):
-				if strings.HasPrefix(strings.TrimPrefix(w, "--header="), "@") {
-					return false
-				}
-			case len(w) > 2 && strings.HasPrefix(w, "-T"):
-				if !checkFileOperand(w[2:]) {
-					return false
-				}
-			case len(w) > 2 && (strings.HasPrefix(w, "-K") || strings.HasPrefix(w, "-b") || strings.HasPrefix(w, "-E")):
-				return false
-			case len(w) > 2 && strings.HasPrefix(w, "-H"):
-				if strings.HasPrefix(w[2:], "@") {
-					return false
-				}
-			case len(w) > 2 && strings.HasPrefix(w, "-d"):
-				val := w[2:]
-				if strings.HasPrefix(val, "@") && !checkFileOperand(val) {
-					return false
-				}
-			case len(w) > 2 && strings.HasPrefix(w, "-F"):
-				val := w[2:]
+			case strings.HasPrefix(w, "--data="), strings.HasPrefix(w, "--data-binary="), strings.HasPrefix(w, "--data-ascii="):
+				_, val, _ := strings.Cut(w, "=")
 				if strings.HasPrefix(val, "@") {
 					if !checkFileOperand(val) {
 						return false
 					}
-				} else if _, rhs, hasEq := strings.Cut(val, "="); hasEq && (strings.HasPrefix(rhs, "@") || strings.HasPrefix(rhs, "<")) {
-					if !checkFileOperand(rhs) {
-						return false
-					}
-				}
-			case strings.HasPrefix(w, "@"):
-				if !checkFileOperand(w) {
+				} else if strings.ContainsAny(val, "@<") {
 					return false
 				}
-			case strings.HasPrefix(w, "-") && !strings.HasPrefix(w, "--") && strings.ContainsAny(w, "@~"):
-				return false
-			default:
-				if _, rhs, hasEq := strings.Cut(w, "="); hasEq && (strings.HasPrefix(rhs, "@") || strings.HasPrefix(rhs, "<")) {
-					if !checkFileOperand(rhs) {
-						return false
-					}
+			case strings.HasPrefix(w, "--data-raw="):
+				_, val, _ := strings.Cut(w, "=")
+				if strings.ContainsAny(val, "@<") {
+					return false
 				}
+			case strings.HasPrefix(w, "--url="):
+				if !isSafeURL(strings.TrimPrefix(w, "--url=")) {
+					return false
+				}
+				sawURL = true
+			case isSafeURL(w):
+				sawURL = true
+			default:
+				return false
 			}
 		}
 	}
-	if !sawDstUpload {
+	if !sawDstUpload || !sawURL {
 		return false
 	}
 	stat := os.Lstat

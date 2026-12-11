@@ -267,7 +267,11 @@ func evalSecretAndC2Patterns(call effects.Call, add func(string, string, string,
 // in cmd appears strictly as the value of curl's --haproxy-clientip option (never
 // inside comments, data flags, or another command).
 func awsKeyOnlyInCurlHAProxyClientIP(cmd string) bool {
-	stripped := stripShellLineComments(cmd)
+	// Do not strip '#' comments for curl.exe: cmd.exe treats '#' as a literal argument.
+	stripped := cmd
+	if !strings.Contains(strings.ToLower(cmd), "curl.exe") {
+		stripped = stripShellLineComments(cmd)
+	}
 	matches := reAWSKeyID.FindAllStringIndex(stripped, -1)
 	if len(matches) == 0 {
 		return false
@@ -296,22 +300,29 @@ func awsKeyOnlyInCurlHAProxyClientIP(cmd string) bool {
 		return false
 	}
 	sawKeyInOpt := false
+	afterEndOfOpts := false
 	for i := start + 1; i < len(fields); i++ {
 		tok := strings.Trim(fields[i], "'\"")
 		lowTok := strings.ToLower(tok)
-		if lowTok == "--haproxy-clientip" && i+1 < len(fields) {
-			nextVal := strings.Trim(fields[i+1], "'\"")
-			if reAWSKeyID.MatchString(nextVal) {
-				sawKeyInOpt = true
-			}
-			i++
+		if !afterEndOfOpts && tok == "--" {
+			afterEndOfOpts = true
 			continue
 		}
-		if strings.HasPrefix(lowTok, "--haproxy-clientip=") {
-			if reAWSKeyID.MatchString(tok[len("--haproxy-clientip="):]) {
-				sawKeyInOpt = true
+		if !afterEndOfOpts {
+			if lowTok == "--haproxy-clientip" && i+1 < len(fields) {
+				nextVal := strings.Trim(fields[i+1], "'\"")
+				if reAWSKeyID.MatchString(nextVal) {
+					sawKeyInOpt = true
+				}
+				i++
+				continue
 			}
-			continue
+			if strings.HasPrefix(lowTok, "--haproxy-clientip=") {
+				if reAWSKeyID.MatchString(tok[len("--haproxy-clientip="):]) {
+					sawKeyInOpt = true
+				}
+				continue
+			}
 		}
 		if m := reAWSKeyID.FindString(tok); m != "" && !isPlaceholderSecret(m) {
 			return false
