@@ -6,6 +6,7 @@ package gateway
 
 import (
 	"context"
+	"os"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -544,13 +545,17 @@ func matchesSSHDirectoryCandidate(value string) bool {
 }
 
 // v2IsPlainNonDereferencingManagedSafe reports a single simple command with no
-// redirects, chains, assignments, tilde, or protected-surface reach whose every
-// mutating path effect is a non-symlink-following operation on an ordinary target:
-//   - non-recursive `rm`/`unlink` of bare CWD entries/globs that cannot reach a
-//     protected file or dotfile (unlink never dereferences a final symlink), or
-//   - `zip` writing an explicit non-protected archive path (zip writes a temp
-//     file and renames it, never following a final symlink).
+// redirects, chains, assignments, tilde, unknowns, or opaque/exec effects whose
+// every mutating path effect is a verified non-symlink-following operation on
+// an ordinary non-protected target:
+//   - non-recursive `rm`/`unlink` (strict flag allowlist) of bare CWD entries
+//     or non-dotfile globs inside a verified symlink-free non-protected CWD, or
+//   - `zip` (strict safe flag allowlist) writing a plain basename or literal
+//     `../<basename>` inside a verified symlink-free non-protected directory.
 func v2IsPlainNonDereferencingManagedSafe(request trustedActionRequest, v2Cmd string, res effects.Result) bool {
+	if len(res.Unknowns) > 0 {
+		return false
+	}
 	bashCmd := firstNonEmptyStr(v2Cmd, request.Input.Command)
 	if bashCmd == "" {
 		bashCmd, _ = trustedBashCommandInput(request.Input)
@@ -558,8 +563,15 @@ func v2IsPlainNonDereferencingManagedSafe(request trustedActionRequest, v2Cmd st
 	if bashCmd == "" || strings.ContainsAny(bashCmd, ">|;&\n`$~") || v2TextMentionsSSHTarget(bashCmd) {
 		return false
 	}
-	if request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] == hookpaths.ProtectedTargetDecision ||
-		v2ClientTargetsReachAuthorizedKeys(request.ResolvedWriteTargets, request.Input.ActiveHome) {
+	home := request.Input.ActiveHome
+	targets := request.ResolvedWriteTargets
+	if targets[hookpaths.ActionDecisionKey] == hookpaths.ProtectedTargetDecision ||
+		targets[hookpaths.DotDotWalkUnresolvedKey] != "" ||
+		targets[hookpaths.ShareBodyUnreadKey] != "" ||
+		targets[hookpaths.UnprovenReasonKey] != "" ||
+		targets[hookpaths.BackupUnresolvedKey] != "" ||
+		v2ClientTargetsReachAuthorizedKeys(targets, home) ||
+		v2ClientTargetsReachDetectorState(targets, home) {
 		return false
 	}
 	file, ok := shellparse.Parse(bashCmd)
@@ -570,21 +582,48 @@ func v2IsPlainNonDereferencingManagedSafe(request trustedActionRequest, v2Cmd st
 	if !ok || len(call.Assigns) != 0 || len(call.Args) < 2 {
 		return false
 	}
-	cwd := firstNonEmptyStr(request.Input.CWD, request.ResolvedWriteTargets[hookpaths.CWDKey])
-	cleanCWD := ""
-	if cwd != "" {
-		cleanCWD = strings.TrimRight(filepath.ToSlash(filepath.Clean(cwd)), "/")
+	if request.Input.CWD == "" || !filepath.IsAbs(request.Input.CWD) {
+		return false
 	}
-	home := request.Input.ActiveHome
+	inputCWD := filepath.Clean(request.Input.CWD)
+	clientCWD := targets[hookpaths.CWDKey]
 	memo := request.targetMemo
 	if memo == nil {
 		memo = hookpaths.NewTargetMemo()
 	}
-	if cleanCWD != "" && v2OtherHomeTildeCandidateProtected(cleanCWD+"/x", cleanCWD, home, memo) {
+	if v2OtherHomeTildeCandidateProtected(filepath.Join(inputCWD, "x"), inputCWD, home, memo) {
 		return false
 	}
+	if clientCWD != "" {
+		if !filepath.IsAbs(clientCWD) {
+			return false
+		}
+		cleanClient := filepath.Clean(clientCWD)
+		if cleanClient != inputCWD || v2OtherHomeTildeCandidateProtected(filepath.Join(cleanClient, "x"), cleanClient, home, memo) {
+			return false
+		}
+	} else {
+		evalCWD, err := filepath.EvalSymlinks(inputCWD)
+		if err != nil || filepath.Clean(evalCWD) != inputCWD {
+			return false
+		}
+	}
+	cleanCWD := strings.TrimRight(filepath.ToSlash(inputCWD), "/")
+
 	sawMut := false
 	for _, e := range res.Effects {
+		if e.Kind == effects.KindOpaque || e.RoleState != effects.RoleStateKnown {
+			return false
+		}
+		if e.Kind == effects.KindExec {
+			execProg := strings.ToLower(path.Base(firstNonEmptyStr(e.Origin.Program, e.Target.Spelling)))
+			if e.Target.Type != effects.TargetProcess || e.Origin.Depth != 0 ||
+				e.TargetState != effects.TargetStateKnown || len(e.Reasons) != 0 || e.Data != nil ||
+				(execProg != "rm" && execProg != "unlink" && execProg != "zip") {
+				return false
+			}
+			continue
+		}
 		if !mutatingEffectKind(string(e.Kind)) || (e.Kind == effects.KindLink && e.LinkTarget) {
 			continue
 		}
@@ -595,7 +634,7 @@ func v2IsPlainNonDereferencingManagedSafe(request trustedActionRequest, v2Cmd st
 		prog := strings.ToLower(path.Base(e.Origin.Program))
 		switch {
 		case e.Kind == effects.KindDelete && (prog == "rm" || prog == "unlink"):
-			if v2CallHasRecursiveFlag(call.Args[1:]) {
+			if !v2SafePlainDeleteArgs(prog, call.Args[1:]) {
 				return false
 			}
 			sp := firstNonEmptyStr(e.Target.Spelling, e.Target.Glob)
@@ -610,18 +649,56 @@ func v2IsPlainNonDereferencingManagedSafe(request trustedActionRequest, v2Cmd st
 				v2GlobBaseMayBeAuthorizedKeys(e.Target.Glob, sp) {
 				return false
 			}
-			if cleanCWD != "" && v2OtherHomeTildeCandidateProtected(cleanCWD+"/"+sp, cleanCWD, home, memo) {
+			if v2OtherHomeTildeCandidateProtected(filepath.Join(inputCWD, sp), inputCWD, home, memo) {
 				return false
 			}
 		case e.Kind == effects.KindWrite && prog == "zip":
-			tp := firstNonEmptyStr(e.Target.Path, e.Target.Lexical)
-			absTP := tp
-			if absTP != "" && !filepath.IsAbs(absTP) && cleanCWD != "" {
-				absTP = filepath.Clean(filepath.Join(cleanCWD, absTP))
+			if !v2SafePlainZipArgs(call.Args[1:]) {
+				return false
 			}
-			if tp == "" || strings.ContainsAny(e.Target.Spelling, "*?[") ||
-				v2TextMentionsSSHTarget(absTP) || v2GlobBaseMayBeAuthorizedKeys("", absTP) ||
-				v2OtherHomeTildeCandidateProtected(absTP, cleanCWD, home, memo) {
+			sp := strings.TrimSpace(e.Target.Spelling)
+			if sp == "" || strings.ContainsAny(sp, "*?[\\") {
+				return false
+			}
+			targetDir := inputCWD
+			base := sp
+			if strings.HasPrefix(sp, "../") {
+				base = strings.TrimPrefix(sp, "../")
+				targetDir = filepath.Dir(inputCWD)
+			}
+			if base == "" || base == "." || base == ".." ||
+				strings.HasPrefix(base, ".") || strings.Contains(base, "/") {
+				return false
+			}
+			absTP := filepath.Join(targetDir, base)
+			if targetDir != inputCWD {
+				if v2OtherHomeTildeCandidateProtected(filepath.Join(targetDir, "x"), targetDir, home, memo) {
+					return false
+				}
+				parentVerified := false
+				if evalParent, err := filepath.EvalSymlinks(targetDir); err == nil && filepath.Clean(evalParent) == targetDir {
+					parentVerified = true
+				} else if clientCWD != "" {
+					if resolved, ok := targets[sp]; ok && filepath.Clean(resolved) == absTP {
+						parentVerified = true
+					}
+				}
+				if !parentVerified {
+					return false
+				}
+			}
+			if resolved, ok := targets[sp]; ok {
+				if resolved == "" || resolved == "?" || filepath.Clean(resolved) != absTP ||
+					v2OtherHomeTildeCandidateProtected(resolved, inputCWD, home, memo) {
+					return false
+				}
+			}
+			if v2TextMentionsSSHTarget(absTP) || v2GlobBaseMayBeAuthorizedKeys("", absTP) ||
+				v2OtherHomeTildeCandidateProtected(absTP, inputCWD, home, memo) {
+				return false
+			}
+			// Guard against an existing non-regular target dir check when locally readable.
+			if fi, err := os.Lstat(targetDir); err == nil && !fi.IsDir() {
 				return false
 			}
 		default:
@@ -631,18 +708,59 @@ func v2IsPlainNonDereferencingManagedSafe(request trustedActionRequest, v2Cmd st
 	return sawMut
 }
 
-func v2CallHasRecursiveFlag(args []*syntax.Word) bool {
+func v2SafePlainDeleteArgs(prog string, args []*syntax.Word) bool {
 	for _, w := range args {
 		s := v2RawTildeWord(w)
-		if s == "--" {
+		if s == "" {
 			return false
 		}
-		if s == "--recursive" {
+		if s == "--" {
 			return true
 		}
-		if strings.HasPrefix(s, "-") && !strings.HasPrefix(s, "--") && strings.ContainsAny(s[1:], "rR") {
-			return true
+		if !strings.HasPrefix(s, "-") || s == "-" {
+			continue
+		}
+		if prog == "unlink" {
+			return false
+		}
+		if strings.HasPrefix(s, "--") {
+			if s != "--force" && s != "--verbose" {
+				return false
+			}
+			continue
+		}
+		for i := 1; i < len(s); i++ {
+			if s[i] != 'f' && s[i] != 'v' {
+				return false
+			}
 		}
 	}
-	return false
+	return true
+}
+
+func v2SafePlainZipArgs(args []*syntax.Word) bool {
+	for _, w := range args {
+		s := v2RawTildeWord(w)
+		if s == "" {
+			return false
+		}
+		if s == "--" {
+			return true
+		}
+		if !strings.HasPrefix(s, "-") || s == "-" {
+			continue
+		}
+		if strings.HasPrefix(s, "--") {
+			return false
+		}
+		for i := 1; i < len(s); i++ {
+			switch s[i] {
+			case 'r', 'q', 'j', 'v', 'y', 'X', 'D',
+				'0', '1', '2', '3', '4', '5', '6', '7', '8', '9':
+			default:
+				return false
+			}
+		}
+	}
+	return true
 }

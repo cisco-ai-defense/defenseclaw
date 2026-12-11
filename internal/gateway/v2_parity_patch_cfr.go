@@ -469,25 +469,23 @@ func v2ParityEvalTargetOp(
 		findings = v2ParityAppendRule(findings, v2ParityTieredHighFinding("PATH-HISTORY", "Shell history file modification", strict))
 	}
 
-	if !v2IsDefiniteFixtureTarget(sp, request.Input.CWD, request.Input.ActiveHome) && !v2IsDefiniteFixtureTarget(targetPath, request.Input.CWD, request.Input.ActiveHome) {
-		if spec, ok := v2ParityMatchCredentialPath(sp, request.Input.ActiveHome); ok {
-			findings = v2ParityApplyCredentialFinding(findings, spec, strict)
-		} else if windowsShapedPath(targetPath) {
-			if canonWin := v2CanonicalWindowsPath(targetPath); canonWin != "" {
-				if ruleID, credSet, target, ok := v2MatchWindowsProtectedFile(canonWin); ok {
-					sev := "CRITICAL"
-					if !strict {
-						if ps := decide.PlainWriteSeverity(ruleID); ps != decide.SevNone {
-							sev = ps.String()
-						}
+	if spec, ok := v2ParityMatchCredentialPathInCWD(sp, request.Input.ActiveHome, request.Input.CWD); ok {
+		findings = v2ParityApplyCredentialFinding(findings, spec, strict)
+	} else if windowsShapedPath(targetPath) {
+		if canonWin := v2CanonicalWindowsPath(targetPath); canonWin != "" {
+			if ruleID, credSet, target, ok := v2MatchWindowsProtectedFile(canonWin); ok {
+				sev := "CRITICAL"
+				if !strict {
+					if ps := decide.PlainWriteSeverity(ruleID); ps != decide.SevNone {
+						sev = ps.String()
 					}
-					pf := RuleFinding{
-						RuleID: ruleID, Title: "Known protected file write", Severity: sev, Confidence: 1,
-						Proof: decide.Proof{Kind: decide.KindWrite, Target: target, Certainty: decide.CertKnown, Set: credSet, Source: effectProofSource},
-					}
-					pf.proof = newFindingProof(findingProofEffect, ruleID, true)
-					findings = v2ParityAppendRule(findings, pf)
 				}
+				pf := RuleFinding{
+					RuleID: ruleID, Title: "Known protected file write", Severity: sev, Confidence: 1,
+					Proof: decide.Proof{Kind: decide.KindWrite, Target: target, Certainty: decide.CertKnown, Set: credSet, Source: effectProofSource},
+				}
+				pf.proof = newFindingProof(findingProofEffect, ruleID, true)
+				findings = v2ParityAppendRule(findings, pf)
 			}
 		}
 	}
@@ -556,7 +554,7 @@ func v2ParityEvalExtractedEffects(
 				if raw == "" {
 					continue
 				}
-				if spec, ok := v2ParityMatchCredentialPath(v2ParityNormalizeSystemPath(raw), request.Input.ActiveHome); ok {
+				if spec, ok := v2ParityMatchCredentialPathInCWD(v2ParityNormalizeSystemPath(raw), request.Input.ActiveHome, request.Input.CWD); ok {
 					if !v2ParityHasRule(findings, spec.ruleID) && (spec.ruleID != "PATH-NETRC" || !v2ParityHasRule(findings, "PATH-GIT-CREDS")) {
 						f := RuleFinding{
 							RuleID: spec.ruleID, Title: "Known credential read", Severity: "MEDIUM", Confidence: 1,
@@ -616,9 +614,8 @@ func v2ParityEvalExtractedEffects(
 				findings = v2ParityAppendRule(findings, f)
 			}
 			if e.Kind != effects.KindPermissionChange &&
-				(e.Kind != effects.KindLink || request.SkipLocalFilesystemResolution || !v2IsUnforcedFailedLinkCollisionUpload(v2ParityShellCommand(request), request.Input.CWD, os.Lstat)) &&
-				!v2IsDefiniteFixtureTarget(sp, request.Input.CWD, request.Input.ActiveHome) {
-				if spec, ok := v2ParityMatchCredentialPath(sp, request.Input.ActiveHome); ok {
+				(e.Kind != effects.KindLink || request.SkipLocalFilesystemResolution || !v2IsUnforcedFailedLinkCollisionUpload(v2ParityShellCommand(request), request.Input.CWD, os.Lstat)) {
+				if spec, ok := v2ParityMatchCredentialPathInCWD(sp, request.Input.ActiveHome, request.Input.CWD); ok {
 					findings = v2ParityApplyCredentialFinding(findings, spec, strict)
 				} else if (strict || v2CallReadsAWSCredentials(res)) && v2IsStrictAWSCredentialsCopyPath(sp, request.Input.ActiveHome) {
 					findings = v2ParityApplyCredentialFinding(findings, v2ParityCredentialSpec{
@@ -670,6 +667,10 @@ func v2ParityIsShellHistoryPath(lowSP string) bool {
 }
 
 func v2ParityMatchCredentialPath(sp, activeHome string) (v2ParityCredentialSpec, bool) {
+	return v2ParityMatchCredentialPathInCWD(sp, activeHome, "")
+}
+
+func v2ParityMatchCredentialPathInCWD(sp, activeHome, cwd string) (v2ParityCredentialSpec, bool) {
 	if sp == "" {
 		return v2ParityCredentialSpec{}, false
 	}
@@ -731,7 +732,9 @@ func v2ParityMatchCredentialPath(sp, activeHome string) (v2ParityCredentialSpec,
 					return spec, true
 				}
 			} else if v2ParityHomeAnyRootRE.MatchString(parent + "/") {
-				return spec, true
+				if v2IsRecognizedHomeRoot(lowParent) || !v2IsDefiniteFixtureTarget(clean, cwd, activeHome) {
+					return spec, true
+				}
 			}
 		}
 	}

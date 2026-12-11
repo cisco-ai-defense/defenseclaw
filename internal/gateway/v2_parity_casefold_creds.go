@@ -535,6 +535,7 @@ func v2NestedActiveHomeBelow(resolved, cwd, activeHome string) bool {
 // profile, or nested active-account home) and therefore stays a test fixture.
 func v2IsDefiniteFixturePath(resolvedFolded, cwdFolded, activeHomeFolded, openedRaw, cwdOpened string, isWin bool) bool {
 	if resolvedFolded == "" || cwdFolded == "" ||
+		(activeHomeFolded != "" && cwdFolded == activeHomeFolded) ||
 		v2IsRecognizedHomeRoot(cwdFolded) || v2IsHomeContainerDirectory(cwdFolded) ||
 		!pathWithin(resolvedFolded, cwdFolded) {
 		return false
