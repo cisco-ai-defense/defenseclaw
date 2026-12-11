@@ -172,6 +172,28 @@ func v2AdjustCaseFoldAndWindowsCredentialWrites(
 			// 2. POSIX case-folding / NFD / nested-home target spelling.
 			if !isWinHost {
 				if spec, ok := v2MatchPOSIXCredTarget(raw, activeHome, effCWD, pathCaseFoldHost); ok {
+					if spec.ruleID == "PATH-SSH-KEY" {
+						// GAP-2057: own SSH private-key writes on POSIX belong to PATH-SSH-DIR HIGH
+						// (alert outside strict, block in strict), not PATH-SSH-KEY CRITICAL.
+						if !v2HasFindingID(findings, "PATH-SSH-DIR") {
+							f := RuleFinding{
+								RuleID:     "PATH-SSH-DIR",
+								Title:      spec.title,
+								Severity:   "HIGH",
+								Confidence: 1,
+								Proof: decide.Proof{
+									Kind:      effectProofKind(string(e.Kind)),
+									Target:    decide.TargetCredential,
+									Certainty: decide.CertKnown,
+									Set:       decide.SetSSHPrivateKey,
+								},
+							}
+							f.proof = newFindingProof(findingProofEffect, f.RuleID, true)
+							findings = append(findings, f)
+						}
+						provenMut++
+						break
+					}
 					if spec.ruleID == "PATH-NETRC" {
 						wroteNetrc = true
 					} else if spec.ruleID == "PATH-GIT-CREDS" {

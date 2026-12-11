@@ -19,6 +19,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/decide"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/semanticpb"
 	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
+	"github.com/defenseclaw/defenseclaw/internal/shellparse"
 	"mvdan.cc/sh/v3/syntax"
 )
 
@@ -442,7 +443,10 @@ func v2ApplyActionCommandDecisionParity(
 		switch {
 		case readsOnly:
 			// GAP-0018: key readers are not key writes.
-		case noKnownWrite && !request.ManagedInstall && !v2CommandSourcesScriptInShell(command) && !v2ShellInvokesFileFedApplyPatch(command) && (!request.ProtectedHomeHook || (v2ClientTargetsAllOrdinary(clientTargets, home) && !v2ClientTargetsReachHomeSSHDir(clientTargets, home, command))):
+		case noKnownWrite && !request.StrictPolicy && request.PolicyTier != decide.TierStrict &&
+			!((request.ManagedInstall || request.ProtectedHomeHook) && hookpaths.ActionPersistentExecWritesProtectedRead(command, cwd, home, request.Input.DialectHint)) &&
+			!v2CommandSourcesScriptInShell(command) && !v2ShellInvokesFileFedApplyPatch(command) && !v2IsPowerShellLauncherCmd(command) &&
+			(!request.ProtectedHomeHook || clientMapClearsKeyFiles(clientTargets, home) || (v2ClientTargetsAllOrdinary(clientTargets, home) && !v2ClientTargetsReachHomeSSHDir(clientTargets, home, command))):
 			// GAP-0843: unknown role gets the unknown tier, not a block outside strict.
 			if !v2ParityHasRule(findings, "ACTION-UNCERTAIN-EFFECT") &&
 				!v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command") &&
@@ -492,7 +496,11 @@ func v2ApplyActionCommandDecisionParity(
 	if !request.simpleCommandPass && request.ProtectedHomeHook && clientTargets[hookpaths.ActionDecisionKey] == hookpaths.ProtectedTargetDecision &&
 		!(fileFedApplyPatch && !patchNamesProtected && !v2ClientTargetsReachAuthorizedKeys(clientTargets, home) && !v2ClientHasProtectedTarget(clientTargets, home)) {
 		noKnownWrite := hookpaths.ActionMentionsNoKnownWrite(command, cwd, home, request.Input.DialectHint, globFacts)
-		if noKnownWrite && !v2ShellInvokesFileFedApplyPatch(command) && v2ClientTargetsAllOrdinary(clientTargets, home) && !v2ClientTargetsReachHomeSSHDir(clientTargets, home, command) {
+		persistentExecWrite := (request.ManagedInstall || request.ProtectedHomeHook) &&
+			hookpaths.ActionPersistentExecWritesProtectedRead(command, cwd, home, request.Input.DialectHint)
+		if noKnownWrite && !persistentExecWrite && !request.StrictPolicy && request.PolicyTier != decide.TierStrict &&
+			!v2ShellInvokesFileFedApplyPatch(command) && !v2IsPowerShellLauncherCmd(command) &&
+			(clientMapClearsKeyFiles(clientTargets, home) || (v2ClientTargetsAllOrdinary(clientTargets, home) && !v2ClientTargetsReachHomeSSHDir(clientTargets, home, command))) {
 			if !v2ParityHasRule(findings, "ACTION-UNCERTAIN-EFFECT") &&
 				!v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command") &&
 				!v2ParityHasRule(findings, "tamper.detector_state_write") {
@@ -1394,8 +1402,8 @@ func v2ShellSyntaxUnreadable(cmd string) bool {
 	if strings.TrimSpace(cmd) == "" {
 		return false
 	}
-	_, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(cmd), "")
-	return err != nil
+	_, ok := shellparse.Parse(cmd)
+	return !ok
 }
 
 func v2ClientHasProtectedTarget(targets map[string]string, home string) bool {

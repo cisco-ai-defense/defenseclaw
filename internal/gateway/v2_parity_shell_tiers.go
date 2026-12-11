@@ -617,6 +617,10 @@ func v2ApplyBatch2ShellParity(
 				if strings.Contains(base, "{") && strings.Contains(call.Command, ">") {
 					continue
 				}
+				if e.Kind == effects.KindDelete && (base == "config" || strings.HasSuffix(base, ".pub") ||
+					(strings.HasPrefix(base, "id_") && base != "id_rsa" && base != "id_ed25519" && base != "id_ecdsa" && base != "id_dsa")) {
+					continue
+				}
 				if base != "" && base != "authorized_keys" && base != "authorized_keys2" && base != "known_hosts" && base != "known_hosts.old" && !strings.HasSuffix(base, ".sample") {
 					if (prog == "cp" || prog == "mv" || prog == "install" || prog == "ln") &&
 						(strings.Contains(call.Command, " -t") || strings.Contains(call.Command, "--target")) &&
@@ -813,8 +817,12 @@ func v2ApplyBatch2ShellParity(
 	if len(findings) == 0 && v2HasProtectedAuthorizedKeysOperand(call, result, lowHome) &&
 		!v2IsRemoteSSHAuthorizedKeysRead(call, result) &&
 		v2HasUnmodeledScriptWithAKOperand(call, result) {
+		akTitle := "Unmodeled program with authorized_keys operand"
+		if strings.Contains(call.Command, ">") && (strict || req.Managed) {
+			akTitle = "SSH authorized keys mutation"
+		}
 		f := RuleFinding{
-			RuleID: "persistence.ssh_authorized_keys_command", Title: "Unmodeled program with authorized_keys operand",
+			RuleID: "persistence.ssh_authorized_keys_command", Title: akTitle,
 			Confidence: 0.9,
 		}
 		if strict || req.Managed {

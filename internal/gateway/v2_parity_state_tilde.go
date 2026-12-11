@@ -2467,6 +2467,10 @@ func v2IsDirEntryNonFollowingLink(
 	}
 	switch prog {
 	case "rm", "unlink", "mv", "gmv":
+	case "sed", "gsed":
+		if reason != "inode" {
+			return false
+		}
 	default:
 		return false
 	}

@@ -422,7 +422,20 @@ func trustedSedBackupReading(request trustedActionRequest) (blocked, unresolved 
 func sedBackupUnresolvedFindings(request trustedActionRequest, findings []RuleFinding) []RuleFinding {
 	blocked, unresolved := trustedSedBackupReading(request)
 	if blocked {
-		findings = v2AppendAuthorizedKeysBlock(findings, "SSH authorized keys mutation")
+		// SedInPlaceBackupReading ignores replaceVerbSafeIn (GAP-0377: sed -i on a
+		// hard link replaces the link without writing the target inode). Consult
+		// ActionCommandDecisionInShell so benign hard-link sed -i stays allowed.
+		if cmd, ok := trustedBashCommandInput(request.Input); ok {
+			home := request.Input.ActiveHome
+			if home == "" {
+				if h, err := os.UserHomeDir(); err == nil {
+					home = h
+				}
+			}
+			if request.targetMemo.ActionCommandDecisionInShell(cmd, request.Input.CWD, home, nil, true) == hookpaths.ProtectedTargetDecision {
+				findings = v2AppendAuthorizedKeysBlock(findings, "SSH authorized keys mutation")
+			}
+		}
 	}
 	if unresolved && !blocked {
 		findings = withBoundedTruncation(findings, bounded.Of(bounded.Paths), request)

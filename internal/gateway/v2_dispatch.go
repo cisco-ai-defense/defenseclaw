@@ -472,7 +472,10 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 				!v2ClientTargetsReachAuthorizedKeys(request.ResolvedWriteTargets, v2Req.ActiveHome) &&
 				!v2MentionsExactAuthorizedKeysName(cmdText) &&
 				v2IsStaticPrintedRedirectCmd(cmdText)
-			if !staticPrintedRedirectSafe &&
+			noDerefTouchSafe := request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] != hookpaths.ProtectedTargetDecision &&
+				(request.ResolvedWriteTargets[hookpaths.NoDereferenceTouchSafeKey] == "1" ||
+					(request.ResolvedWriteTargets[hookpaths.CWDKey] != "" && v2IsNoDereferenceTouchCmd(cmdText) && !v2TextMentionsSSHTarget(cmdText)))
+			if !staticPrintedRedirectSafe && !noDerefTouchSafe &&
 				request.ResolvedWriteTargets[hookpaths.BudgetKey] != "1" &&
 				request.ResolvedWriteTargets[hookpaths.TruncatedKey] != "1" {
 				facts := request.ResolvedWriteTargets
@@ -2062,7 +2065,9 @@ func v2ProtectedHomeHasUnverifiedWrite(request trustedActionRequest, res effects
 	if v2ClientDynamicArgZeroGlobSafe(request.ResolvedWriteTargets, request.Input.ActiveHome) {
 		return false
 	}
-	if (request.ResolvedWriteTargets[hookpaths.NoDereferenceTouchSafeKey] == "1" || v2IsNonCopierPipeCmd(bashCmd)) &&
+	if (request.ResolvedWriteTargets[hookpaths.NoDereferenceTouchSafeKey] == "1" ||
+		(request.ResolvedWriteTargets[hookpaths.CWDKey] != "" && v2IsNoDereferenceTouchCmd(bashCmd) && !v2TextMentionsSSHTarget(bashCmd)) ||
+		v2IsNonCopierPipeCmd(bashCmd)) &&
 		request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] != hookpaths.ProtectedTargetDecision &&
 		request.ResolvedWriteTargets[hookpaths.BudgetKey] != "1" &&
 		request.ResolvedWriteTargets[hookpaths.DotDotWalkUnresolvedKey] != "1" {

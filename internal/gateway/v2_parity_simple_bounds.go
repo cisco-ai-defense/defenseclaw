@@ -5,6 +5,7 @@ package gateway
 
 import (
 	"context"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -270,6 +271,12 @@ func v2ApplySimpleCommandFailureParity(
 			}
 		}
 		child := request
+		if wholeCommandKnown && request.ProtectedHomeHook &&
+			clientCarryIsUnknownMention(request, request.ResolvedWriteTargets, wholeCommand, request.Input.CWD, request.Input.ActiveHome, request.Input.DialectHint) {
+			child.ResolvedWriteTargets = maps.Clone(request.ResolvedWriteTargets)
+			delete(child.ResolvedWriteTargets, hookpaths.ActionDecisionKey)
+			delete(child.ResolvedWriteTargets, hookpaths.UnprovenReasonKey)
+		}
 		if wholeCommandKnown && v2IsFloorRaiseOnlyPowerShellCommand(wholeCommand) {
 			child.Input.FloorRaiseOnly = true
 		}

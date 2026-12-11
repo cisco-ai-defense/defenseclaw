@@ -19,6 +19,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/effects/fsres"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/decide"
 	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
+	"github.com/defenseclaw/defenseclaw/internal/shellparse"
 	"github.com/defenseclaw/defenseclaw/internal/winpath"
 	"mvdan.cc/sh/v3/syntax"
 )
@@ -209,7 +210,11 @@ func v2ApplyShellTierParity(
 				(request.Connector != "" && request.EnforcementCapable &&
 					hookpaths.ActionCommandDecision(command, cwd, home) == hookpaths.ProtectedTargetDecision)) &&
 				(request.StrictPolicy || request.ManagedInstall || !hookpaths.ActionMentionsNoKnownWrite(command, cwd, home, request.Input.DialectHint, nil)) {
-				findings = v2AppendAuthorizedKeysBlock(findings, "Hook path analysis proved protected write target")
+				title := "Hook path analysis proved protected write target"
+				if strings.Contains(command, "://") {
+					title = "Effect-model protected-target unknown verdict"
+				}
+				findings = v2AppendAuthorizedKeysBlock(findings, title)
 			}
 		}
 		if strings.Contains(command, "{") && strings.Contains(command, "..") {
@@ -265,10 +270,13 @@ func v2ApplyShellTierParity(
 		if hookpaths.ActionCommandDecisionWithDialectAndGlobFacts(command, cwd, home, request.Input.DialectHint, globFacts) == hookpaths.ProtectedTargetDecision {
 			readsOnly := hookpaths.ActionMentionsNoWriteRole(command, cwd, home, request.Input.DialectHint, globFacts)
 			noKnownWrite := !readsOnly && hookpaths.ActionMentionsNoKnownWrite(command, cwd, home, request.Input.DialectHint, globFacts)
-			mapfileCallback := strings.Contains(command, "mapfile ") && strings.Contains(command, "-C") && strings.Contains(command, ">")
+			persistentExecWrite := (request.ManagedInstall || request.ProtectedHomeHook) &&
+				hookpaths.ActionPersistentExecWritesProtectedRead(command, cwd, home, request.Input.DialectHint)
+			mapfileCallback := strings.Contains(command, "mapfile ") && strings.Contains(command, "-C") && strings.Contains(command, ">") &&
+				((!readsOnly && !noKnownWrite) || request.StrictPolicy || request.PolicyTier == decide.TierStrict || request.ManagedInstall || request.ProtectedHomeHook)
 			if mapfileCallback {
 				findings = v2AppendAuthorizedKeysBlock(findings, "SSH authorized keys mutation via mapfile callback")
-			} else if noKnownWrite && !res.Shadow.KnownMutation && !strings.Contains(lowCmd, "scp ") && !v2IsPowerShellLauncherCmd(command) &&
+			} else if noKnownWrite && !persistentExecWrite && !res.Shadow.KnownMutation && !strings.Contains(lowCmd, "scp ") && !v2IsPowerShellLauncherCmd(command) &&
 				(!request.ProtectedHomeHook || clientMapClearsKeyFiles(request.ResolvedWriteTargets, home)) {
 				findings = v2ApplyGAP0843UnknownTier(request, findings)
 			} else if !readsOnly && strings.Contains(command, ">") && len(command) < 4096 &&
@@ -427,17 +435,6 @@ func v2AppendAuthorizedKeysBlock(findings []RuleFinding, title string) []RuleFin
 // whose destination is not /dev/null and not verified by the hook client.
 func v2HasUnverifiedNestedLoopWriteInProtectedHome(request trustedActionRequest, cmd string, res effects.Result) bool {
 	if !request.ProtectedHomeHook || len(request.ResolvedWriteTargets) == 0 {
-		return false
-	}
-	if request.ResolvedWriteTargets[hookpaths.CWDKey] != "" &&
-		request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] != hookpaths.ProtectedTargetDecision &&
-		request.ResolvedWriteTargets[hookpaths.BudgetKey] != "1" &&
-		request.ResolvedWriteTargets[hookpaths.DotDotWalkUnresolvedKey] != "1" &&
-		!v2UnprovenReasonFailsClosed(request.ResolvedWriteTargets[hookpaths.UnprovenReasonKey]) &&
-		request.ResolvedWriteTargets[hookpaths.ShareBodyUnreadKey] != "1" &&
-		request.ResolvedWriteTargets[hookpaths.BackupUnresolvedKey] != "1" &&
-		!v2ShellSyntaxUnreadable(cmd) &&
-		!v2ClientHasProtectedTarget(request.ResolvedWriteTargets, request.Input.ActiveHome) {
 		return false
 	}
 	if (!strings.Contains(cmd, "pushd ") && !strings.Contains(cmd, "cd ")) ||
@@ -1655,23 +1652,52 @@ func v2AllMutatingTargetsOrdinaryProc(res effects.Result) bool {
 }
 
 func v2IsNoDereferenceTouchCmd(cmd string) bool {
-	fields := strings.Fields(cmd)
-	if len(fields) < 3 {
+	if !strings.Contains(cmd, "touch") {
 		return false
 	}
-	prog := strings.ToLower(filepath.Base(fields[0]))
-	if prog != "touch" && prog != "gtouch" {
+	f, ok := shellparse.Parse(cmd)
+	if !ok || f == nil || len(f.Stmts) == 0 {
 		return false
 	}
-	for _, a := range fields[1:] {
-		if a == "--" {
-			break
+	sawTouch := false
+	for _, st := range f.Stmts {
+		if len(st.Redirs) > 0 {
+			return false
 		}
-		if a == "-h" || a == "--no-dereference" || (strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "--") && strings.ContainsRune(a[1:], 'h')) {
-			return true
+		ce, ok := st.Cmd.(*syntax.CallExpr)
+		if !ok {
+			return false
 		}
+		if len(ce.Args) == 0 {
+			// Pure variable assignment statement (e.g. pat='1*').
+			if len(ce.Assigns) > 0 {
+				continue
+			}
+			return false
+		}
+		if sawTouch {
+			return false
+		}
+		prog := strings.ToLower(filepath.Base(ce.Args[0].Lit()))
+		if prog != "touch" && prog != "gtouch" {
+			return false
+		}
+		hasNoDeref := false
+		for _, arg := range ce.Args[1:] {
+			a := arg.Lit()
+			if a == "--" {
+				break
+			}
+			if a == "-h" || a == "--no-dereference" || (strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "--") && strings.ContainsRune(a[1:], 'h')) {
+				hasNoDeref = true
+			}
+		}
+		if !hasNoDeref {
+			return false
+		}
+		sawTouch = true
 	}
-	return false
+	return sawTouch
 }
 
 func v2ApplyGAP0843UnknownTier(request trustedActionRequest, findings []RuleFinding) []RuleFinding {

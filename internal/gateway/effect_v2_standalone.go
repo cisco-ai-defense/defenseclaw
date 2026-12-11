@@ -677,6 +677,9 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 					nonCopier := (strings.Contains(lowCmd, "pax -r ") && !strings.Contains(lowCmd, "-w")) ||
 						strings.Contains(lowCmd, "xargs -a ") || strings.Contains(lowCmd, "xargs -ra ") || strings.Contains(lowCmd, "--arg-file")
 					if strict || (req.Managed && !nonCopier) || call.Surface != effects.SurfaceShell || strings.Contains(lowCmd, "nsenter") {
+						if strings.Contains(call.Command, ">") {
+							f.Title = "SSH authorized keys mutation"
+						}
 						f.Severity = "CRITICAL"
 						f.Proof = decide.Proof{
 							Kind:      decide.KindWrite,
@@ -774,6 +777,10 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 			rf.Proof = rf.Proof.Advise()
 			rf.proof = newFindingProof(findingProofEffect, bf.RuleID, true)
 		} else {
+			if bf.RuleID == "ACTION-PARSE-FAILURE" && bf.Advisory && strings.Contains(bf.Title, "grep exclude filter bypassed") {
+				findings = append(findings, unreadPartAlert(unreadPartFindings(bf.Title, true), true)...)
+				continue
+			}
 			if bf.AlwaysAdvisory ||
 				(isAlertOnly && !req.StrictPolicy) ||
 				(isStrictOnlyEnf && !strict) ||
