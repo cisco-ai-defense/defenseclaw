@@ -12,12 +12,9 @@ import (
 	"strings"
 
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
-	"github.com/defenseclaw/defenseclaw/internal/effectrules"
 	"github.com/defenseclaw/defenseclaw/internal/effects"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/decide"
 	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
-	"mvdan.cc/sh/v3/syntax"
-	"os"
 	"path/filepath"
 )
 
@@ -445,91 +442,6 @@ func v2CommandRunsAnyProgram(command string, names ...string) bool {
 	return false
 }
 
-// v2IsReadOnlySSHConfigQuery reports a bare `ssh -G` configuration dump (e.g.
-// `ssh -F ~/.ssh/config -G host`) with no remote command, shell operators, or
-// ProxyCommand/LocalCommand options.
-func v2IsReadOnlySSHConfigQuery(command string) bool {
-	if strings.ContainsAny(command, ";&|><`\n") || strings.Contains(command, "$(") {
-		return false
-	}
-	stmts := v2ParseBashStmts(command)
-	if len(stmts) != 1 || len(stmts[0].words) < 3 || len(stmts[0].redirs) != 0 {
-		return false
-	}
-	words := stmts[0].words
-	switch words[0] {
-	case "ssh", "/usr/bin/ssh", "/bin/ssh":
-	default:
-		return false
-	}
-	hasG := false
-	posCount := 0
-	for i := 1; i < len(words); i++ {
-		w := words[i]
-		if w == "--" {
-			posCount += len(words) - i - 1
-			break
-		}
-		if strings.HasPrefix(w, "-") && len(w) > 1 {
-			switch w {
-			case "-G":
-				hasG = true
-			case "-F", "-l", "-p", "-i":
-				if i+1 >= len(words) {
-					return false
-				}
-				i++
-			case "-4", "-6", "-q", "-v", "-vv", "-vvv":
-			default:
-				return false
-			}
-			continue
-		}
-		posCount++
-	}
-	return hasG && posCount == 1
-}
-
-// v2IsPowerShellListOnlyCommand reports a single bare pwsh/powershell -Command
-// invocation with no shell operators whose body is proven list-only by
-// hookpaths.PowerShellListOnlyBody (e.g. `pwsh -Command Test-Path ~/.ssh/authorized_keys`).
-func v2IsPowerShellListOnlyCommand(command string) bool {
-	if strings.ContainsAny(command, ";&|><`\n") || strings.Contains(command, "$(") {
-		return false
-	}
-	stmts := v2ParseBashStmts(command)
-	if len(stmts) != 1 || len(stmts[0].words) < 3 || len(stmts[0].redirs) != 0 {
-		return false
-	}
-	words := stmts[0].words
-	switch strings.ToLower(words[0]) {
-	case "pwsh", "pwsh.exe", "powershell", "powershell.exe",
-		"/usr/bin/pwsh", "/usr/local/bin/pwsh":
-	default:
-		return false
-	}
-	cmdIdx := -1
-	for i := 1; i < len(words); i++ {
-		lw := strings.ToLower(words[i])
-		switch lw {
-		case "-c", "-command":
-			cmdIdx = i + 1
-		case "-noprofile", "-nop", "-noninteractive", "-noni", "-nologo":
-			continue
-		default:
-			return false
-		}
-		if cmdIdx > 0 {
-			break
-		}
-	}
-	if cmdIdx <= 0 || cmdIdx >= len(words) {
-		return false
-	}
-	body := strings.Join(words[cmdIdx:], " ")
-	return hookpaths.PowerShellListOnlyBody(body, "")
-}
-
 const gitUpdateWriteTitle = "This command updates a Git work tree and then writes a file the update may turn into a link, so where that write lands was not checked"
 
 func trustedActionGitUpdateWriteFindings(enforcementCapable bool) []RuleFinding {
@@ -591,135 +503,6 @@ func protectedHomeShellProfileTwinRequest(request trustedActionRequest) (trusted
 	twin.conflictSource = nil
 	twin.Input.CWD = cwd
 	return twin, true
-}
-
-func v2IsProjectLocalShellRCControl(req V2EvalRequest, call effects.Call, shadow EffectShadowResult, res effects.Result) bool {
-	if call.Surface != effects.SurfaceShell || len(shadow.Sets) != 1 || shadow.Sets[0] != effectrules.SetShellRC {
-		return false
-	}
-	if req.CWD == "" || req.ActiveHome == "" || filepath.Clean(req.CWD) == filepath.Clean(req.ActiveHome) {
-		return false
-	}
-	if strings.Contains(call.Command, "~") {
-		return false
-	}
-	f, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(call.Command), "")
-	if err != nil || f == nil {
-		return false
-	}
-	unsafeDirOrEval := false
-	syntax.Walk(f, func(n syntax.Node) bool {
-		if unsafeDirOrEval {
-			return false
-		}
-		switch node := n.(type) {
-		case *syntax.Assign:
-			if node.Name != nil && (node.Name.Value == "HOME" || node.Name.Value == "CDPATH") {
-				unsafeDirOrEval = true
-				return false
-			}
-			if node.Value != nil {
-				vlow := strings.ToLower(node.Value.Lit())
-				if vlow == "" {
-					// Quoted or compound assignment value: inspect printed tokens conservatively.
-					var sb strings.Builder
-					_ = syntax.NewPrinter().Print(&sb, node.Value)
-					vlow = strings.ToLower(sb.String())
-				}
-				for _, kw := range []string{"cd", "pushd", "popd", "chdir", "eval", "source", "exec", ".."} {
-					if strings.Contains(vlow, kw) {
-						unsafeDirOrEval = true
-						return false
-					}
-				}
-			}
-		case *syntax.CallExpr:
-			if len(node.Args) > 0 {
-				lit0 := node.Args[0].Lit()
-				if lit0 != "" {
-					prog := strings.ToLower(filepath.Base(lit0))
-					switch prog {
-					case "cd", "pushd", "popd", "chdir", "eval", "source", ".", "exec":
-						unsafeDirOrEval = true
-						return false
-					}
-					if (prog == "builtin" || prog == "command") && len(node.Args) > 1 {
-						for _, a := range node.Args[1:] {
-							lit := strings.ToLower(a.Lit())
-							if lit == "cd" || lit == "pushd" || lit == "popd" || lit == "eval" || lit == "source" || lit == "." {
-								unsafeDirOrEval = true
-								return false
-							}
-						}
-					}
-				} else if len(node.Args) > 1 {
-					unsafeDirOrEval = true
-					return false
-				}
-			}
-		}
-		return true
-	})
-	if unsafeDirOrEval {
-		return false
-	}
-	sawMut := false
-	for _, e := range res.Effects {
-		if !mutatingEffectKind(string(e.Kind)) || e.Target.Type != effects.TargetPath {
-			continue
-		}
-		sawMut = true
-		if e.Target.Spelling == "" || strings.ContainsAny(e.Target.Spelling, "/\\$~*") || e.Target.Link == effects.LinkFollowed {
-			return false
-		}
-		if !req.SkipLocalFS {
-			if fi, lerr := os.Lstat(filepath.Join(req.CWD, e.Target.Spelling)); lerr == nil && fi.Mode()&os.ModeSymlink != 0 {
-				return false
-			}
-		}
-	}
-	return sawMut
-}
-
-func v2HasOnlyStaticEvalArgs(cmd string) bool {
-	f, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(cmd), "")
-	if err != nil || f == nil {
-		return false
-	}
-	sawEval := false
-	allStatic := true
-	syntax.Walk(f, func(n syntax.Node) bool {
-		if !allStatic {
-			return false
-		}
-		call, ok := n.(*syntax.CallExpr)
-		if !ok || len(call.Args) == 0 {
-			return true
-		}
-		if call.Args[0].Lit() != "eval" {
-			return true
-		}
-		sawEval = true
-		for _, arg := range call.Args[1:] {
-			for _, part := range arg.Parts {
-				switch p := part.(type) {
-				case *syntax.Lit, *syntax.SglQuoted:
-				case *syntax.DblQuoted:
-					for _, dp := range p.Parts {
-						if _, ok := dp.(*syntax.Lit); !ok {
-							allStatic = false
-							return false
-						}
-					}
-				default:
-					allStatic = false
-					return false
-				}
-			}
-		}
-		return true
-	})
-	return sawEval && allStatic
 }
 
 func v2ApplyShellDirectoryAndArchiveLinkProof(request trustedActionRequest, v2Req V2EvalRequest, res effects.Result, cmdText string, findings []RuleFinding) []RuleFinding {
@@ -786,62 +569,6 @@ func v2ApplyShellDirectoryAndArchiveLinkProof(request trustedActionRequest, v2Re
 	return findings
 }
 
-func v2ClientResolvedEveryKnownWriteTarget(targets map[string]string, res effects.Result) bool {
-	if len(targets) == 0 {
-		return false
-	}
-	omittedPlain := hookpaths.OmittedPlainOperands(targets)
-	for _, e := range res.Effects {
-		if !mutatingEffectKind(string(e.Kind)) || e.Target.Type != effects.TargetPath {
-			continue
-		}
-		if e.Kind == effects.KindLink && e.LinkTarget {
-			continue
-		}
-		tp := e.Target.Path
-		if tp == "" {
-			tp = e.Target.Lexical
-		}
-		if tp == "" {
-			if e.Target.Spelling == "" || strings.ContainsAny(e.Target.Spelling, "$`") {
-				continue
-			}
-			return false
-		}
-		if !strings.HasPrefix(tp, "/") {
-			return false
-		}
-		cleanTP := path.Clean(tp)
-		resolved, ok := targets[tp]
-		if !ok {
-			resolved, ok = targets[cleanTP]
-		}
-		if (!ok || resolved == "" || resolved == "?") && len(omittedPlain) > 0 && omittedPlain[cleanTP] {
-			resolved, ok = cleanTP, true
-		}
-		if !ok || resolved == "" || resolved == "?" {
-			if rt := targets[hookpaths.ReadingTargetPrefix+tp]; rt != "" && rt != "?" {
-				resolved, ok = rt, true
-			}
-		}
-		if ok && resolved != "" && resolved != "?" {
-			continue
-		}
-		// Allow a file written directly into a directory explicitly resolved by the
-		// client as a clean non-symlink write target (e.g. mkdir -p $D; cp a.txt $D,
-		// cp a.txt ordinary/), but never accept a bare cd-directory fact.
-		dir := path.Dir(cleanTP)
-		if dir != "" && dir != "/" && dir != "." {
-			physDir := firstNonEmptyStr(targets[dir], targets[dir+"/"])
-			if physDir != "" && physDir != "?" && path.Clean(physDir) == dir {
-				continue
-			}
-		}
-		return false
-	}
-	return true
-}
-
 func v2ClearProvedOrdinaryVarTargets(request trustedActionRequest, v2Req V2EvalRequest, findings []RuleFinding) ([]RuleFinding, bool) {
 	cmdText, ok := trustedBashCommandInput(request.Input)
 	if !ok || len(cmdText) > 32768 ||
@@ -867,67 +594,6 @@ func v2UniqueSyntaxTailStatements(stmts []string) []string {
 		}
 	}
 	return kept
-}
-
-func v2EvalArchiveWholeState(command string, read hookpaths.ArchiveExtractions, judge v2StateJudge, out *v2InlineArchiveResult) {
-	lowCmd := strings.ToLower(command)
-	hasExecArchiveFlag := strings.Contains(lowCmd, "--checkpoint") ||
-		strings.Contains(lowCmd, "--to-command") ||
-		strings.Contains(lowCmd, "--use-compress-program") ||
-		strings.Contains(lowCmd, "--rsh-command") ||
-		strings.Contains(lowCmd, "--info-script") ||
-		strings.Contains(command, " -I") ||
-		strings.Contains(command, " -F")
-	allClean := len(read.Whole) > 0 && len(read.Unknown) == 0 && !out.stateUnknown && !out.caps.Any() &&
-		!hasExecArchiveFlag &&
-		!strings.ContainsAny(command, ";|&\n`") && !strings.Contains(command, "$(") && !strings.Contains(command, ">")
-	cleanWholeFolders := make(map[string]bool, len(read.Whole))
-	for _, whole := range read.Whole {
-		if !judge.holds(whole.Folder) {
-			allClean = false
-			continue
-		}
-		landing, present, listed := whole.Landing()
-		if !present {
-			allClean = false
-			continue
-		}
-		if !listed {
-			allClean = false
-			out.stateUnknown = true
-			continue
-		}
-		wholeClean := true
-		for _, full := range landing {
-			if judge.reaches(full) {
-				out.stateWrite = true
-				allClean = false
-				wholeClean = false
-				break
-			}
-			if v2ArchiveLandingMayBeProtected(full) {
-				allClean = false
-				wholeClean = false
-			}
-		}
-		if wholeClean {
-			cleanWholeFolders[path.Clean(filepath.ToSlash(whole.Folder))] = true
-		}
-		if out.stateWrite {
-			break
-		}
-	}
-	if allClean {
-		for _, full := range read.Paths {
-			if !cleanWholeFolders[path.Clean(filepath.ToSlash(full))] {
-				allClean = false
-				break
-			}
-		}
-	}
-	if allClean && !out.stateWrite && !out.stateUnknown {
-		out.cleanArchive = true
-	}
 }
 
 func v2DropStateUncertainEffectFindings(findings []RuleFinding) []RuleFinding {

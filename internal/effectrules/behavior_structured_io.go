@@ -120,7 +120,7 @@ type tarEntryHazard struct {
 	state     bool
 }
 
-func tarArchiveInspectEntries(archPath, destDir, home string) tarEntryHazard {
+func tarArchiveInspectEntries(archPath, destDir, cwd, home string) tarEntryHazard {
 	f, err := os.Open(archPath)
 	if err != nil {
 		return tarEntryHazard{}
@@ -135,8 +135,21 @@ func tarArchiveInspectEntries(archPath, destDir, home string) tarEntryHazard {
 		defer gz.Close()
 		r = io.LimitReader(gz, 4<<20)
 	}
-	normDest := strings.ToLower(strings.TrimRight(strings.ReplaceAll(destDir, `\`, "/"), "/"))
+	effDest := destDir
+	if effDest == "" {
+		effDest = cwd
+	}
+	normDest := strings.ToLower(strings.TrimRight(strings.ReplaceAll(effDest, `\`, "/"), "/"))
 	normHome := strings.ToLower(strings.TrimRight(strings.ReplaceAll(home, `\`, "/"), "/"))
+	if normDest != "" && !strings.HasPrefix(normDest, "/") && normDest != "~" && normDest != "$home" && normDest != "%userprofile%" && cwd != "" {
+		normCWD := strings.ToLower(strings.TrimRight(strings.ReplaceAll(cwd, `\`, "/"), "/"))
+		normDest = path.Clean(normCWD + "/" + normDest)
+	} else if strings.HasPrefix(normDest, "/") {
+		normDest = path.Clean(normDest)
+	}
+	if strings.HasPrefix(normHome, "/") {
+		normHome = path.Clean(normHome)
+	}
 	inHome := normHome == "" || normDest == "" || normDest == normHome ||
 		normDest == "~" || normDest == "$home" || normDest == "%userprofile%" ||
 		strings.HasPrefix(normDest, normHome+"/")
@@ -158,8 +171,13 @@ func tarArchiveInspectEntries(archPath, destDir, home string) tarEntryHazard {
 			return out
 		}
 		name := strings.ToLower(strings.ReplaceAll(hdr.Name, `\`, "/"))
-		cleanName := strings.TrimPrefix(name, "./")
 		if strings.HasPrefix(name, "/") || strings.Contains(name, "../") {
+			out.inspected = true
+			out.sshOrLink = true
+			return out
+		}
+		cleanName := path.Clean(name)
+		if cleanName == ".." || strings.HasPrefix(cleanName, "../") {
 			out.inspected = true
 			out.sshOrLink = true
 			return out

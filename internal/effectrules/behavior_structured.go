@@ -670,7 +670,7 @@ func evalCompoundAndCorrelationRules(cmds []parsedCmd, pipes []parsedPipeline, r
 					if !filepath.IsAbs(archPath) && opts.CWD != "" {
 						archPath = filepath.Join(opts.CWD, archPath)
 					}
-					haz := tarArchiveInspectEntries(archPath, destDir, opts.Home)
+					haz := tarArchiveInspectEntries(archPath, destDir, opts.CWD, opts.Home)
 					if haz.inspected {
 						if haz.sshOrLink {
 							add("persistence.ssh_authorized_keys_command", "Archive contains symlink or protected-target entry", "CRITICAL", false)
