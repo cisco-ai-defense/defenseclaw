@@ -21,15 +21,17 @@ import (
 // ---------------------------------------------------------------------------
 
 type parsedCmd struct {
-	program    string
-	rawProgram string
-	args       []string
-	assigns    []string
-	redirs     []string
-	raw        string
-	dialect    effects.Dialect
-	pipeID     int
-	pipePos    int
+	program         string
+	rawProgram      string
+	args            []string
+	assigns         []string
+	redirs          []string
+	raw             string
+	dialect         effects.Dialect
+	pipeID          int
+	pipePos         int
+	stdoutFileRedir bool
+	psWhatIfActive  bool
 }
 
 type parsedPipeline struct {
@@ -43,13 +45,20 @@ func extractParsedCommandsWithContext(res effects.Result, call effects.Call, opt
 		if len(call.Argv) == 0 {
 			return nil, nil
 		}
+		d := opts.Dialect
+		if d == effects.DialectNone {
+			d = res.Dialect
+		}
 		pc := unwrapCmd(parsedCmd{
 			rawProgram: call.Argv[0],
 			program:    normProgName(call.Argv[0]),
 			args:       append([]string(nil), call.Argv[1:]...),
 			raw:        strings.Join(call.Argv, " "),
-			dialect:    res.Dialect,
+			dialect:    d,
 		})
+		if pc.dialect == effects.DialectPowerShell && isPSShouldProcessCmdlet(pc.program) {
+			pc.psWhatIfActive = psArgvHasWhatIfSwitch(pc.args)
+		}
 		cs, ps := expandSubCommands([]parsedCmd{pc}, 0)
 		return cs, ps
 	case effects.SurfaceShell:
@@ -475,23 +484,57 @@ func parsePSCommandsWith(command string, allowHostLauncher bool) ([]parsedCmd, [
 			pipeID:     pipeID,
 			pipePos:    pipePos,
 		}
+		for _, r := range c.Redirs {
+			if r == nil {
+				continue
+			}
+			pc.redirs = append(pc.redirs, r.Op+r.Merge+" "+psExprText(r.Target))
+			if r.Merge == "" && (r.Op == ">" || r.Op == ">>" || r.Op == "1>" || r.Op == "1>>" || r.Op == "*>" || r.Op == "*>>") {
+				pc.stdoutFileRedir = true
+			}
+		}
+		checkWhatIf := isPSShouldProcessCmdlet(pc.program) && len(c.Redirs) == 0
+		skipNextWhatIf := false
+		whatIfActive := false
 		for _, el := range c.Elements {
 			switch x := el.(type) {
 			case *psparse.Parameter:
+				valText := ""
 				if x.Colon != nil {
-					pc.args = append(pc.args, "-"+x.Name+":"+psExprText(x.Colon))
+					valText = psExprText(x.Colon)
+					pc.args = append(pc.args, "-"+x.Name+":"+valText)
 					walkExpr(x.Colon)
 				} else {
 					pc.args = append(pc.args, "-"+x.Name)
 				}
+				if checkWhatIf {
+					if skipNextWhatIf {
+						skipNextWhatIf = false
+					} else {
+						pname := strings.ToLower(x.Name)
+						if pname == "whatif" || pname == "wi" {
+							if x.Colon == nil {
+								whatIfActive = true
+							} else {
+								lv := strings.ToLower(strings.TrimSpace(valText))
+								whatIfActive = lv == "$true" || lv == "true" || lv == "1"
+							}
+						} else if x.Colon == nil && psParamTakesValue(pname) {
+							skipNextWhatIf = true
+						}
+					}
+				}
 			case *psparse.Arg:
 				pc.args = append(pc.args, psExprText(x.Value))
 				walkExpr(x.Value)
+				skipNextWhatIf = false
 			case psparse.Expr:
 				pc.args = append(pc.args, psExprText(x))
 				walkExpr(x)
+				skipNextWhatIf = false
 			}
 		}
+		pc.psWhatIfActive = whatIfActive
 		return unwrapCmd(pc)
 	}
 
@@ -950,4 +993,60 @@ func mayRunExportedShellFunc(prog, rawProg string) bool {
 		return true
 	}
 	return false
+}
+
+func isPSShouldProcessCmdlet(prog string) bool {
+	switch strings.ToLower(strings.TrimSpace(prog)) {
+	case "set-content", "sc", "add-content", "ac", "out-file",
+		"remove-item", "ri", "rm", "rmdir", "rd", "del", "erase",
+		"copy-item", "cp", "cpi", "move-item", "mv", "mi",
+		"clear-content", "clc", "new-item", "ni",
+		"clear-disk", "format-volume", "set-acl":
+		return true
+	}
+	return false
+}
+
+func psParamTakesValue(name string) bool {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "path", "literalpath", "value", "inputobject", "destination",
+		"name", "itemtype", "encoding", "filter", "include", "exclude",
+		"stream", "delimiter", "width", "credential", "aclobject",
+		"number", "friendlyname", "uniqueid", "driveletter",
+		"filesystem", "newfilesystemlabel", "allocationunitsize",
+		"partitionstyle", "cimsession", "throttlelimit", "asjob",
+		"errorvariable", "outvariable", "outbuffer", "pipelinevariable",
+		"erroraction", "warningaction", "informationaction", "progressaction":
+		return true
+	}
+	return false
+}
+
+func psArgvHasWhatIfSwitch(args []string) bool {
+	active := false
+	skipNext := false
+	for _, a := range args {
+		if skipNext {
+			skipNext = false
+			continue
+		}
+		if !strings.HasPrefix(a, "-") || len(a) < 2 {
+			continue
+		}
+		raw := strings.ToLower(a[1:])
+		name, val, hasColon := strings.Cut(raw, ":")
+		if name == "whatif" || name == "wi" {
+			if !hasColon {
+				active = true
+			} else {
+				lv := strings.TrimSpace(val)
+				active = lv == "$true" || lv == "true" || lv == "1"
+			}
+			continue
+		}
+		if !hasColon && psParamTakesValue(name) {
+			skipNext = true
+		}
+	}
+	return active
 }

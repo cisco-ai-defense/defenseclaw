@@ -90,37 +90,37 @@ func activeAgentPathsMatchExact(activePath, candPath string, isWin, caseInsensit
 }
 
 func isPreviewPSCommandForPath(cmds []parsedCmd, rawPath string) bool {
-	if rawPath == "" {
+	if rawPath == "" || len(cmds) == 0 {
 		return false
 	}
 	normTarget := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(rawPath), `\`, "/"))
 	baseTarget := path.Base(normTarget)
 	sawMatchingCmd := false
-	allPreview := true
 	for _, pc := range cmds {
-		if pc.dialect != effects.DialectPowerShell {
+		mentionsTarget := false
+		for _, a := range pc.args {
+			na := strings.ToLower(strings.ReplaceAll(strings.Trim(a, `"'`), `\`, "/"))
+			if na == normTarget || (baseTarget != "" && path.Base(na) == baseTarget) {
+				mentionsTarget = true
+				break
+			}
+		}
+		for _, r := range pc.redirs {
+			nr := strings.ToLower(strings.ReplaceAll(r, `\`, "/"))
+			if strings.Contains(nr, normTarget) || (baseTarget != "" && strings.Contains(nr, baseTarget)) {
+				mentionsTarget = true
+				break
+			}
+		}
+		if !mentionsTarget {
 			continue
 		}
-		hasTarget := false
-		hasWhatIf := false
-		for _, a := range pc.args {
-			la := strings.ToLower(strings.Trim(a, `"'`))
-			if la == "-whatif" || la == "-whatif:$true" {
-				hasWhatIf = true
-			}
-			na := strings.ReplaceAll(la, `\`, "/")
-			if na == normTarget || (baseTarget != "" && path.Base(na) == baseTarget) {
-				hasTarget = true
-			}
-		}
-		if hasTarget {
-			sawMatchingCmd = true
-			if !hasWhatIf {
-				allPreview = false
-			}
+		sawMatchingCmd = true
+		if pc.dialect != effects.DialectPowerShell || !isPSShouldProcessCmdlet(pc.program) || len(pc.redirs) != 0 || !pc.psWhatIfActive {
+			return false
 		}
 	}
-	return sawMatchingCmd && allPreview
+	return sawMatchingCmd
 }
 
 func evalActiveAgentFileMutation(

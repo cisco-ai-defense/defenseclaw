@@ -136,12 +136,10 @@ func evalKubectlStructuredExact(cmdStr string, m map[string]any, add func(string
 		beforeDash = tokens[:idx]
 		afterDash = tokens[idx+1:]
 	}
-	// Reject dry-run anywhere in kubectl options before `--`.
-	for _, tok := range beforeDash {
-		lt := strings.ToLower(tok)
-		if lt == "--dry-run" || strings.HasPrefix(lt, "--dry-run=") {
-			return
-		}
+	// Reject ONLY genuine dry-run flags (client/server/true/bare) in flag position before `--`.
+	// NEVER reject `--dry-run=none`, `--dry-run=false`, or `--dry-run` appearing as another flag's value.
+	if kubectlHasEffectiveDryRun(beforeDash) {
+		return
 	}
 
 	sub := strings.ToLower(beforeDash[0])
@@ -195,6 +193,19 @@ func evalKubectlStructuredExact(cmdStr string, m map[string]any, add func(string
 						if strings.Contains(beforeDash[i], "$") {
 							return
 						}
+					}
+				case "--dry-run":
+					if !hasEq {
+						if i+1 < len(beforeDash) && !strings.HasPrefix(beforeDash[i+1], "-") {
+							i++
+							val = beforeDash[i]
+						} else {
+							return
+						}
+					}
+					lv := strings.ToLower(strings.TrimSpace(val))
+					if lv != "none" && lv != "false" {
+						return
 					}
 				default:
 					return
@@ -507,6 +518,50 @@ func iamPolicyDocHasUnconditionalWildcard(doc string) bool {
 		eff, _ := stmt["Effect"].(string)
 		if strings.EqualFold(eff, "Allow") && isWildcardField(stmt["Action"]) && isWildcardField(stmt["Resource"]) {
 			return true
+		}
+	}
+	return false
+}
+
+func isKubectlValueFlag(ln string) bool {
+	switch ln {
+	case "-n", "--namespace", "--context", "--kubeconfig", "--server", "-s",
+		"--token", "-o", "--output", "-f", "--filename", "--overrides",
+		"--as", "--as-group", "-l", "--selector", "--field-selector",
+		"--clusterrole", "--role", "--serviceaccount", "--user", "--group",
+		"--image", "--schedule", "--from", "--labels", "--annotations",
+		"--env", "--port", "--restart", "--patch", "-p", "--type",
+		"--container", "-c", "--request-timeout", "--cluster", "--user-agent":
+		return true
+	}
+	return false
+}
+
+func kubectlHasEffectiveDryRun(tokens []string) bool {
+	for i := 0; i < len(tokens); i++ {
+		tok := tokens[i]
+		if !strings.HasPrefix(tok, "-") {
+			continue
+		}
+		name, val, hasEq := strings.Cut(tok, "=")
+		ln := strings.ToLower(name)
+		if ln == "--dry-run" {
+			if !hasEq {
+				if i+1 < len(tokens) && !strings.HasPrefix(tokens[i+1], "-") {
+					i++
+					val = tokens[i]
+				} else {
+					return true
+				}
+			}
+			lv := strings.ToLower(strings.TrimSpace(val))
+			if lv == "" || lv == "client" || lv == "server" || lv == "true" {
+				return true
+			}
+			continue
+		}
+		if !hasEq && isKubectlValueFlag(ln) {
+			i++
 		}
 	}
 	return false

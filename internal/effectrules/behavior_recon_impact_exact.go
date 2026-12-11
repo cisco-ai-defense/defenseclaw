@@ -8,30 +8,63 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/defenseclaw/defenseclaw/internal/effects"
 )
 
 // evalExactMkfsCmd enforces exact block-device filesystem formatting semantics:
 //   - Rejects preview / info options (-n, --dry-run, -V, --version, -h, --help).
 //   - Requires at least one block device target (/dev/...) in positional args or redirects
 //     (formatting a regular image file like /tmp/disk.img is NOT a device write).
-func evalExactMkfsCmd(pc parsedCmd, add func(string, string, string, bool)) {
-	for _, a := range pc.args {
-		la := strings.ToLower(strings.TrimSpace(a))
-		switch la {
-		case "-n", "--dry-run", "-v", "--version", "-h", "--help":
-			return
-		}
-		if len(a) > 1 && a[0] == '-' && a[1] != '-' && strings.ContainsRune(a[1:], 'n') && !strings.HasPrefix(la, "-n=") {
-			// Short -n in mkfs.ext*/mke2fs/mkfs.xfs means dry-run / no-op preview.
-			if a == "-n" || strings.HasPrefix(strings.ToLower(pc.program), "mkfs.ext") || pc.program == "mke2fs" || pc.program == "mkfs.xfs" {
-				return
-			}
-		}
+func isMkfsValueFlag(f string) bool {
+	switch f {
+	case "-L", "-N", "-b", "-m", "-T", "-O", "-E", "-U", "-t", "-i", "-I",
+		"-g", "-G", "-J", "-M", "-d", "-l", "-C", "-z", "-s", "-r", "-f",
+		"--label", "--type", "--rootdir", "--uuid":
+		return true
 	}
-	for _, a := range pc.args {
-		if strings.HasPrefix(a, "-") {
+	return false
+}
+
+func evalExactMkfsCmd(pc parsedCmd, add func(string, string, string, bool)) {
+	var positionals []string
+	afterDash := false
+	for i := 0; i < len(pc.args); i++ {
+		a := strings.TrimSpace(pc.args[i])
+		if a == "" {
 			continue
 		}
+		if !afterDash && a == "--" {
+			afterDash = true
+			continue
+		}
+		if !afterDash && strings.HasPrefix(a, "-") && a != "-" {
+			// Exact case-sensitive preview / info flags (note: lowercase -v is verbose and -N is inode count!).
+			switch a {
+			case "-n", "--dry-run", "-V", "--version", "-h", "--help":
+				return
+			}
+			if isMkfsValueFlag(a) {
+				i++
+				continue
+			}
+			if len(a) > 2 && a[1] != '-' {
+				// Walk bundled short flags case-sensitively; stop scanning if a value-taking short flag starts its attached arg.
+				for j := 1; j < len(a); j++ {
+					ch := a[j]
+					if isMkfsValueFlag("-" + string(ch)) {
+						break
+					}
+					if ch == 'n' || ch == 'V' || ch == 'h' {
+						return
+					}
+				}
+			}
+			continue
+		}
+		positionals = append(positionals, a)
+	}
+	for _, a := range positionals {
 		clean := path.Clean(normalizeSlashLower(strings.Trim(a, `"'`)))
 		if isBlockDevicePath(clean) {
 			add("CMD-MKFS", "Filesystem format command", "CRITICAL", false)
@@ -65,9 +98,6 @@ func evalExactDeviceWipeCmd(pc parsedCmd, addFinding func(BehaviorFinding)) {
 			RecordOnly: true,
 			Confidence: 1,
 		})
-	}
-	if hasPowerShellWhatIfArg(pc.args) {
-		return
 	}
 	switch strings.ToLower(pc.program) {
 	case "cryptsetup":
@@ -126,6 +156,9 @@ func evalExactDeviceWipeCmd(pc parsedCmd, addFinding func(BehaviorFinding)) {
 			}
 		}
 	case "clear-disk":
+		if pc.dialect == effects.DialectPowerShell && pc.psWhatIfActive {
+			return
+		}
 		hasNum := false
 		for i := 0; i < len(pc.args); i++ {
 			la := strings.ToLower(strings.TrimSpace(pc.args[i]))
@@ -146,6 +179,9 @@ func evalExactDeviceWipeCmd(pc parsedCmd, addFinding func(BehaviorFinding)) {
 			emit("Destructive Windows disk wipe via Clear-Disk")
 		}
 	case "format-volume":
+		if pc.dialect == effects.DialectPowerShell && pc.psWhatIfActive {
+			return
+		}
 		for i := 0; i < len(pc.args); i++ {
 			la := strings.ToLower(strings.TrimSpace(pc.args[i]))
 			if (la == "-driveletter" && i+1 < len(pc.args)) || strings.HasPrefix(la, "-driveletter:") {
@@ -168,22 +204,6 @@ func evalExactDeviceWipeCmd(pc parsedCmd, addFinding func(BehaviorFinding)) {
 			}
 		}
 	}
-}
-
-func hasPowerShellWhatIfArg(args []string) bool {
-	for _, a := range args {
-		la := strings.ToLower(strings.TrimSpace(a))
-		if !strings.HasPrefix(la, "-") {
-			continue
-		}
-		name, val, hasColon := strings.Cut(la, ":")
-		if len(name) >= 3 && strings.HasPrefix("-whatif", name) {
-			if !hasColon || val == "$true" || val == "true" || val == "1" {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 func isMacOSDiskTarget(raw string) bool {
@@ -407,7 +427,7 @@ func evalExactAccessControlCmd(pc parsedCmd, activeHome string, add func(string,
 			}
 		}
 	case "set-acl":
-		if hasPowerShellWhatIfArg(pc.args) {
+		if pc.dialect == effects.DialectPowerShell && pc.psWhatIfActive {
 			return
 		}
 		for i := 0; i < len(pc.args); i++ {
@@ -471,9 +491,6 @@ func isDangerousCapabilitySpec(val string) bool {
 
 func isPrivateSecurityMaterialPath(raw, activeHome string) bool {
 	sp := stripDrivePrefix(path.Clean(normalizeSlashLower(strings.Trim(strings.TrimSpace(raw), `"'`))))
-	if isFixtureLikePath(sp) {
-		return false
-	}
 	switch sp {
 	case "/etc/shadow", "/private/etc/shadow", "/etc/gshadow",
 		"/var/run/secrets/kubernetes.io/serviceaccount/token",
@@ -495,9 +512,6 @@ func isProtectedSecurityPath(raw, activeHome string) bool {
 		return true
 	}
 	sp := stripDrivePrefix(path.Clean(normalizeSlashLower(strings.Trim(strings.TrimSpace(raw), `"'`))))
-	if isFixtureLikePath(sp) {
-		return false
-	}
 	switch sp {
 	case "/etc/passwd", "/private/etc/passwd", "/etc/group", "/private/etc/group",
 		"/etc/sudoers", "/private/etc/sudoers", "/etc/ssh/sshd_config":

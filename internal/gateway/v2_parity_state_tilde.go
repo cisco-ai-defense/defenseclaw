@@ -204,28 +204,53 @@ func v2AppendActiveAgentInstructionFindings(
 		}
 	}
 
-	// Per-path PowerShell -WhatIf preview check: if every statement referencing mp
-	// carries -WhatIf, do not treat the preview as an executed mutation.
+	// Per-path PowerShell -WhatIf preview check using authoritative ActionFacts:
+	// returns true only when ActionFacts completes authoritatively and every
+	// command referencing mp has Effect == EffectPreview and zero redirects.
+	var previewFactsChecked bool
+	var previewFacts actionfacts.Facts
+	var previewCmdsByID map[int64]actionfacts.CommandFact
 	isPSPreviewPath := func(mp string) bool {
 		if res.ExtractResult.Dialect != effects.DialectPowerShell && in.DialectHint != actionfacts.DialectPowerShell {
 			return false
 		}
-		lowCmd := strings.ToLower(strings.ReplaceAll(in.Command, "\\", "/"))
-		if !strings.Contains(lowCmd, "-whatif") {
+		if !strings.Contains(strings.ToLower(in.Command), "whatif") && !strings.Contains(strings.ToLower(strings.Join(in.Argv, " ")), "whatif") {
 			return false
 		}
-		lowMP := strings.ToLower(mp)
-		baseMP := path.Base(lowMP)
-		matchedStmt := false
-		for _, clause := range strings.FieldsFunc(lowCmd, func(r rune) bool { return r == rune(59) || r == rune(10) || r == rune(13) }) {
-			if strings.Contains(clause, lowMP) || (baseMP != "" && strings.Contains(clause, baseMP)) {
-				matchedStmt = true
-				if !strings.Contains(clause, "-whatif") {
-					return false
+		if !previewFactsChecked {
+			previewFactsChecked = true
+			previewFacts = actionfacts.Analyze(in)
+			if previewFacts.Authoritative() && previewFacts.Parse.Status == actionfacts.StatusComplete {
+				previewCmdsByID = make(map[int64]actionfacts.CommandFact, len(previewFacts.Commands))
+				for _, c := range previewFacts.Commands {
+					previewCmdsByID[c.ID] = c
 				}
 			}
 		}
-		return matchedStmt
+		if previewCmdsByID == nil {
+			return false
+		}
+		mpWin := isWin || windowsShapedPath(mp)
+		matchedPath := false
+		for _, pf := range previewFacts.Paths {
+			for _, cand := range []string{pf.Normalized, pf.Resolved, pf.Value} {
+				cp := cleanPath(cand)
+				if cp == "" {
+					continue
+				}
+				same := cp == mp || (mpWin && asciiFold(cp, mp))
+				if !same {
+					continue
+				}
+				matchedPath = true
+				cmd, ok := previewCmdsByID[pf.CommandID]
+				if !ok || cmd.Effect != actionfacts.EffectPreview || len(cmd.Redirects) != 0 {
+					return false
+				}
+				break
+			}
+		}
+		return matchedPath
 	}
 
 	// Collect mutating target paths from v2 effects.

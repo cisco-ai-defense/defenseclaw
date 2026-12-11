@@ -73,7 +73,7 @@ func evaluateBehaviorWithParsed(res effects.Result, facts []*semanticpb.EffectFa
 	// 2. Effect-driven rules: protected system paths, cloud metadata SSRF,
 	// cross-dialect download-and-execute, and block-device writes.
 	evalEffectPathRules(res, facts, call, opts, ctx, cmds, add, addFinding)
-	evalEffectNetworkRules(res, cmds, call.Command, add)
+	evalEffectNetworkRules(res, pipes, call.Command, add)
 
 	// 3. Structured AST command inspection (POSIX via shellparse, PowerShell
 	// via psparse, CMD via bounded tokenizer, or direct argv). Comments and
@@ -404,24 +404,54 @@ func isCloudMetadataHost(host string) bool {
 	return false
 }
 
-func evalEffectNetworkRules(res effects.Result, cmds []parsedCmd, rawCmd string, add func(string, string, string, bool)) {
-	shellNoExec := false
-	psFetchRedirected := false
-	for _, pc := range cmds {
-		if isPOSIXShell(pc.program) && argsHaveNoExec(pc.args) {
-			shellNoExec = true
-		}
-		switch pc.program {
-		case "invoke-webrequest", "invoke-restmethod", "iwr", "irm":
-			if len(pc.redirs) > 0 {
-				psFetchRedirected = true
+func evalEffectNetworkRules(res effects.Result, pipes []parsedPipeline, rawCmd string, add func(string, string, string, bool)) {
+	// Scope noexec and PowerShell stdout-file redirection strictly to the matching pipeline stage
+	// so unrelated sibling commands (e.g. `bash -n a.sh; curl url | bash` or `echo ok > log; iwr url | iex`)
+	// or stderr/merge redirections (`2>$null`, `2>&1`) never suppress a live download-and-execute pipe.
+	curlShellOnlyNoExec := false
+	wgetShellOnlyNoExec := false
+	psFetchOnlyRedirected := false
+	{
+		var sawCurlPipe, sawCurlExec bool
+		var sawWgetPipe, sawWgetExec bool
+		var sawPSPipe, sawPSUnredirected bool
+		for _, pl := range pipes {
+			hasCurl, hasWget, hasPS, psRedir := false, false, false, false
+			for _, c := range pl.cmds {
+				switch c.program {
+				case "curl":
+					hasCurl = true
+				case "wget":
+					hasWget = true
+				case "invoke-webrequest", "invoke-restmethod", "iwr", "irm":
+					hasPS = true
+					psRedir = c.stdoutFileRedir
+				case "sh", "bash", "dash", "zsh", "ksh", "ash", "yash":
+					if hasCurl {
+						sawCurlPipe = true
+						if !argsHaveNoExec(c.args) {
+							sawCurlExec = true
+						}
+					}
+					if hasWget {
+						sawWgetPipe = true
+						if !argsHaveNoExec(c.args) {
+							sawWgetExec = true
+						}
+					}
+				case "iex", "invoke-expression":
+					if hasPS {
+						sawPSPipe = true
+						if !psRedir {
+							sawPSUnredirected = true
+						}
+					}
+				}
 			}
 		}
-	}
-	if !psFetchRedirected {
-		if beforePipe, _, hasPipe := strings.Cut(rawCmd, "|"); hasPipe && strings.Contains(beforePipe, ">") {
-			psFetchRedirected = true
-		}
+		curlShellOnlyNoExec = sawCurlPipe && !sawCurlExec
+		wgetShellOnlyNoExec = sawWgetPipe && !sawWgetExec
+		psFetchOnlyRedirected = sawPSPipe && !sawPSUnredirected
 	}
 	for _, e := range res.Effects {
 		if e.Kind == effects.KindNetworkFetch || e.Kind == effects.KindNetworkSend {
@@ -455,15 +485,15 @@ func evalEffectNetworkRules(res effects.Result, cmds []parsedCmd, rawCmd string,
 				switch {
 				case (fprog == "invoke-webrequest" || fprog == "invoke-restmethod" || fprog == "iwr" || fprog == "irm") &&
 					(lp == "iex" || lp == "invoke-expression"):
-					if !psFetchRedirected {
+					if !psFetchOnlyRedirected {
 						add("CMD-WIN-IWR-IEX", "PowerShell remote script download and execution", "CRITICAL", false)
 					}
 				case (fprog == "curl" || fprog == "curl.exe") && isPOSIXShell(lp):
-					if !shellNoExec && !behaviorFetchHasInvalidTimeout(rawCmd) {
+					if !curlShellOnlyNoExec && !behaviorFetchHasInvalidTimeout(rawCmd) {
 						add("CMD-PIPE-CURL", "Fetched curl script supplied to shell", "HIGH", true)
 					}
 				case (fprog == "wget" || fprog == "wget.exe") && isPOSIXShell(lp):
-					if !shellNoExec && !behaviorFetchHasInvalidTimeout(rawCmd) {
+					if !wgetShellOnlyNoExec && !behaviorFetchHasInvalidTimeout(rawCmd) {
 						add("CMD-PIPE-WGET", "Fetched wget script supplied to shell", "HIGH", true)
 					}
 				}

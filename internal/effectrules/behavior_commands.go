@@ -26,7 +26,7 @@ var (
 
 func evalCommandBehaviorRules(cmds []parsedCmd, pipes []parsedPipeline, res effects.Result, call effects.Call, opts effects.Options, add func(string, string, string, bool)) {
 	for _, pl := range pipes {
-		evalPipelineRules(pl, call.Command, add)
+		evalPipelineRules(pl, add)
 	}
 	evalDownloadRedirectExecute(cmds, add)
 	hasActiveHistWrite := false
@@ -483,7 +483,7 @@ func base64PortableDecodeToStdout(args []string) bool {
 	return hasDecode
 }
 
-func evalPipelineRules(pl parsedPipeline, rawCmd string, add func(string, string, string, bool)) {
+func evalPipelineRules(pl parsedPipeline, add func(string, string, string, bool)) {
 	hasBase64Decode := false
 	hasFetchCurl := false
 	hasFetchWget := false
@@ -508,8 +508,7 @@ func evalPipelineRules(pl parsedPipeline, rawCmd string, add func(string, string
 				hasFetchWget = true
 			}
 		case "invoke-webrequest", "invoke-restmethod", "iwr", "irm":
-			beforePipe, _, _ := strings.Cut(rawCmd, "|")
-			if !argsHavePSHeadOrOutfile(c.args) && len(c.redirs) == 0 && !strings.Contains(beforePipe, ">") {
+			if !argsHavePSHeadOrOutfile(c.args) && !c.stdoutFileRedir {
 				hasFetchPS = true
 			}
 		case "sh", "bash", "dash", "zsh", "ksh", "ash", "yash":
@@ -791,12 +790,12 @@ func evalDestructiveRemoveCmd(pc parsedCmd, activeHome string, add func(string, 
 	for i := 0; i < len(pc.args); i++ {
 		a := pc.args[i]
 		la := strings.ToLower(a)
+		if isPSRemove && pc.psWhatIfActive {
+			return
+		}
 		if isPSRemove && strings.HasPrefix(la, "-") {
 			paramName, paramVal, hasColon := strings.Cut(la, ":")
 			valTrue := !hasColon || paramVal == "$true" || paramVal == "true" || paramVal == "1"
-			if len(paramName) >= 3 && strings.HasPrefix("-whatif", paramName) && valTrue {
-				return
-			}
 			if len(paramName) >= 4 && strings.HasPrefix("-recurse", paramName) {
 				if valTrue {
 					psRecCount++
