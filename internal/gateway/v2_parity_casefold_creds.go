@@ -118,9 +118,10 @@ func v2AdjustCaseFoldAndWindowsCredentialWrites(
 			if e.Kind == effects.KindRead {
 				for _, raw := range []string{e.Target.Spelling, e.Target.Path, e.Target.Physical} {
 					base := strings.ToLower(path.Base(strings.ReplaceAll(strings.TrimSpace(raw), `\`, "/")))
-					if base == ".netrc" || base == "_netrc" {
+					switch base {
+					case ".netrc", "_netrc":
 						readNetrc = true
-					} else if base == ".git-credentials" {
+					case ".git-credentials":
 						readGitCreds = true
 					}
 				}
@@ -155,9 +156,10 @@ func v2AdjustCaseFoldAndWindowsCredentialWrites(
 			// 1. Windows-rooted or Windows-home target spelling.
 			if windowsRootedSpelling(raw) || (isWinHost && !strings.HasPrefix(raw, "/")) {
 				if spec, ok := v2MatchWindowsCredTarget(raw, activeHome, effCWD); ok {
-					if spec.ruleID == "PATH-NETRC" {
+					switch spec.ruleID {
+					case "PATH-NETRC":
 						wroteNetrc = true
-					} else if spec.ruleID == "PATH-GIT-CREDS" {
+					case "PATH-GIT-CREDS":
 						wroteGitCreds = true
 					}
 					sevSpec := spec
@@ -194,9 +196,10 @@ func v2AdjustCaseFoldAndWindowsCredentialWrites(
 						provenMut++
 						break
 					}
-					if spec.ruleID == "PATH-NETRC" {
+					switch spec.ruleID {
+					case "PATH-NETRC":
 						wroteNetrc = true
-					} else if spec.ruleID == "PATH-GIT-CREDS" {
+					case "PATH-GIT-CREDS":
 						wroteGitCreds = true
 					}
 					if !v2HasFindingID(findings, spec.ruleID) || v2Req.Profile == "strict" || request.StrictPolicy ||

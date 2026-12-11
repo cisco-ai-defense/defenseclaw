@@ -6,7 +6,6 @@ package gateway
 import (
 	"path/filepath"
 	"strings"
-	"sync"
 )
 
 type accountPlacement uint8
@@ -20,13 +19,6 @@ const (
 type accountLookupResult struct {
 	home      string
 	placement accountPlacement
-}
-
-// accountLookupMemo makes every reading of one request use the same NSS answer.
-// In particular, a slow first getent cannot disagree with the wrapper child.
-type accountLookupMemo struct {
-	mu     sync.Mutex
-	values map[string]accountLookupResult
 }
 
 func classifyAccountLookup(name string, nss, out []byte, status int) accountLookupResult {

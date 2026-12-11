@@ -143,18 +143,20 @@ func v2ApplyLoopAndLoginStateParity(
 				case "printf":
 					for i := 0; i+1 < len(args); i++ {
 						if args[i] == "-v" {
-							if args[i+1] == "USER" {
+							switch args[i+1] {
+							case "USER":
 								bindsUser = true
-							} else if args[i+1] == "LOGNAME" {
+							case "LOGNAME":
 								bindsLogname = true
 							}
 						}
 					}
 				case "read", "unset", "mapfile", "readarray":
 					for _, a := range args {
-						if a == "USER" {
+						switch a {
+						case "USER":
 							bindsUser = true
-						} else if a == "LOGNAME" {
+						case "LOGNAME":
 							bindsLogname = true
 						}
 					}
@@ -197,7 +199,7 @@ func v2ApplyLoopAndLoginStateParity(
 							continue
 						}
 						switch r.Op {
-						case syntax.RdrOut, syntax.AppOut, syntax.ClbOut, syntax.RdrAll, syntax.AppAll:
+						case syntax.RdrOut, syntax.AppOut, syntax.RdrClob, syntax.RdrAll, syntax.AppAll:
 							var buf bytes.Buffer
 							if syntax.NewPrinter().Print(&buf, r.Word) == nil {
 								tgt := strings.Trim(brepl.Replace(strings.TrimSpace(buf.String())), `"'`)

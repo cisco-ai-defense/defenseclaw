@@ -818,7 +818,7 @@ func v2IsAmbiguousBashBraceRedirectOnly(cmd string) bool {
 	hasBraceRedir := false
 	for _, r := range st.Redirs {
 		switch r.Op {
-		case syntax.RdrOut, syntax.AppOut, syntax.RdrAll, syntax.AppAll, syntax.ClbOut, syntax.RdrInOut:
+		case syntax.RdrOut, syntax.AppOut, syntax.RdrAll, syntax.AppAll, syntax.RdrClob, syntax.RdrInOut:
 			if r.Word == nil {
 				return false
 			}
@@ -879,7 +879,7 @@ func v2IsStaticPrintedRedirectCmd(cmd string) bool {
 	hasPrintedRedir := false
 	for _, r := range st.Redirs {
 		switch r.Op {
-		case syntax.RdrOut, syntax.AppOut, syntax.RdrAll, syntax.AppAll, syntax.ClbOut, syntax.RdrInOut:
+		case syntax.RdrOut, syntax.AppOut, syntax.RdrAll, syntax.AppAll, syntax.RdrClob, syntax.RdrInOut:
 			if r.Word == nil {
 				return false
 			}

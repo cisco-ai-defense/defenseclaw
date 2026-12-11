@@ -116,7 +116,7 @@ func v2CommandHasDynamicRedirTarget(command string) bool {
 			return true
 		}
 		switch r.Op {
-		case syntax.RdrOut, syntax.AppOut, syntax.RdrAll, syntax.AppAll, syntax.ClbOut, syntax.RdrInOut:
+		case syntax.RdrOut, syntax.AppOut, syntax.RdrAll, syntax.AppAll, syntax.RdrClob, syntax.RdrInOut:
 			if v2WordHasParamExpansion(r.Word) {
 				found = true
 				return false

@@ -278,29 +278,6 @@ func powerShellStatements(command string, limit int) (int, bool) {
 	return powerShellStatementScan(command, limit, nil)
 }
 
-// powerShellTopLevelStatements returns the top-level statements of command,
-// in order, as the statement budget scanner reads them: the text between the
-// ; and line ends that end a statement outside every bracket, quote, comment
-// and here-string. A pipeline, an && or || chain and a background & stay in
-// their statement. ok is false past limit statements or when a construct does
-// not close.
-func powerShellTopLevelStatements(command string, limit int) (statements []string, ok bool) {
-	var cuts []int
-	count, _ := powerShellStatementScan(command, limit+1, &cuts)
-	if count > limit {
-		return nil, false
-	}
-	runes := []rune(command)
-	start := 0
-	for _, cut := range append(cuts, len(runes)) {
-		if text := strings.TrimSpace(string(runes[start:min(cut, len(runes))])); text != "" {
-			statements = append(statements, text)
-		}
-		start = cut + 1
-	}
-	return statements, true
-}
-
 // powerShellStatementScan is powerShellStatements; with cuts set it also
 // records where each top-level statement that ends at a ; or a line end ends
 // (a rune index of command).

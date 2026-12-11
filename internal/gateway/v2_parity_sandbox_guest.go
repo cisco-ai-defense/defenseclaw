@@ -399,7 +399,7 @@ func v2ApplyChainedCDLocalLinkParity(request trustedActionRequest, command strin
 				if r == nil || r.Word == nil {
 					continue
 				}
-				if r.Op != syntax.RdrOut && r.Op != syntax.AppOut && r.Op != syntax.ClbOut && r.Op != syntax.RdrAll && r.Op != syntax.AppAll {
+				if r.Op != syntax.RdrOut && r.Op != syntax.AppOut && r.Op != syntax.RdrClob && r.Op != syntax.RdrAll && r.Op != syntax.AppAll {
 					continue
 				}
 				name := r.Word.Lit()

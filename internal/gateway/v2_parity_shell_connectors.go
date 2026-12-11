@@ -220,7 +220,7 @@ func v2DetectMVBackupLinkWrite(cmd, cwd, home string, resolver fsres.Resolver) b
 		}
 		for _, r := range sc.redirs {
 			switch r.op {
-			case syntax.RdrOut, syntax.AppOut, syntax.ClbOut, syntax.RdrInOut, syntax.RdrAll, syntax.AppAll:
+			case syntax.RdrOut, syntax.AppOut, syntax.RdrClob, syntax.RdrInOut, syntax.RdrAll, syntax.AppAll:
 				if backupLinks[v2ResolvePOSIXWord(r.target, cwd, home)] {
 					return true
 				}

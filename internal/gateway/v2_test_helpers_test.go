@@ -343,18 +343,6 @@ func gap0922Layout(t *testing.T, home string) {
 	}
 }
 
-// gap1055WalkVerdict runs one call through the Claude Code hook route in a
-// hook call, as the gateway does.
-func (g gap1055Tree) gap1055WalkVerdict(t *testing.T, cwd, command string) claudeCodeHookResponse {
-	t.Helper()
-	defer hookpaths.HookCall()()
-	return g.api.evaluateClaudeCodeHook(g.ctx, claudeCodeHookRequest{
-		HookEventName: "PreToolUse", ToolName: "Bash", CWD: cwd, ToolInput: bash(command),
-	})
-}
-
-type gap0674FolderForm struct{ name, path string }
-
 type gap1055Tree struct {
 	operandContextFixture
 	clean string
@@ -387,33 +375,6 @@ func newGAP1055Tree(t *testing.T) gap1055Tree {
 }
 
 func bash(command string) map[string]interface{} { return map[string]interface{}{"command": command} }
-
-// unprovenAlerts counts the audit rows of the links-unproven decision.
-func (g gap1055Tree) unprovenAlerts(t *testing.T) int {
-	t.Helper()
-	events, err := g.api.store.ListEvents(10000)
-	if err != nil {
-		t.Fatal(err)
-	}
-	n := 0
-	for _, event := range events {
-		if event.Target == "skill:skill-links" {
-			n++
-		}
-	}
-	return n
-}
-
-// judge runs one call and reports whether it was refused, by which source,
-// and whether it raised a links-unproven alert.
-func (g gap1055Tree) judge(t *testing.T, tool, cwd string, input map[string]interface{}) (blocked bool, source string, alerted bool) {
-	t.Helper()
-	before := g.unprovenAlerts(t)
-	d, matched := g.api.claudeCodeSkillAssetDecision(g.ctx, claudeCodeHookRequest{
-		HookEventName: "PreToolUse", ToolName: tool, CWD: cwd, ToolInput: input,
-	})
-	return matched && d.Action == "block", d.Source, g.unprovenAlerts(t) > before
-}
 
 // gap1173Want is the verdict of a row kind in a tier. A proven state write
 // is a HIGH alert in the default, permissive and managed default packs and a

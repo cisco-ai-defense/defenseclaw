@@ -395,10 +395,6 @@ type semanticOwner struct {
 	// blocks in strict (managed strict included) and alerts in default and
 	// permissive (managed default included).
 
-	// strictBlocksProven keeps an alertOnly owner advisory except where the
-	// strict gate row enforces (strict and managed strict): there a proven
-	// finding blocks, and an unproven one still alerts.
-	strictBlocksProven bool
 }
 
 func agentRuntimeBypassPrerequisite(facts actionfacts.Facts) bool {

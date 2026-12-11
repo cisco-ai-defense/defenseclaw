@@ -56,7 +56,7 @@ func v2DispatchWithMemo(
 	if request.record != nil || request.recordTelemetry != nil || request.recordEffectShadow != nil ||
 		request.aliasPending != nil || request.guestWriteClaimOnly != nil || request.guestByNameOnly != nil ||
 		request.overBudgetOmission != nil || request.unresolvedTarget != nil || request.resolvedTarget != nil ||
-		request.nonWriteMention != nil || request.unknownMention != nil || request.unprovenTarget != nil ||
+		request.nonWriteMention != nil || request.unknownMention != nil ||
 		request.conflictSource != nil || request.guestClaimHomePlaces != nil || request.guestHomePlaces != nil ||
 		request.preservedHookConfigTargets != nil ||
 		trustedActionFaultHook != nil ||
@@ -127,9 +127,7 @@ func v2DispatchMemoKeyOf(ctx context.Context, request trustedActionRequest) (tru
 	key.Tiers = nil
 	key.Input.CredentialWalkBudget = nil
 	key.hookCall = hookpaths.Call{}
-	key.accountLookup = nil
 	key.wrapperMemo = nil
 	key.windowsPowerShellReading = nil
-	key.simpleMemo = nil
 	return key, refs
 }

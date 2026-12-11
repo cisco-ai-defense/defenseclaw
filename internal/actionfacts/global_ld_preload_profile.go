@@ -11,8 +11,6 @@ import (
 
 const globalLDPreloadProfileDirectory = "/etc/profile.d/"
 
-const globalLDPreloadFilePath = "/etc/ld.so.preload"
-
 // ExactGlobalLDPreloadProfilePath accepts only one canonical direct shell
 // fragment under /etc/profile.d. Nested paths, templates, and documentation
 // files are intentionally outside the proof grammar.

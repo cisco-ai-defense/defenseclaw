@@ -387,7 +387,7 @@ func isASCIIHexLen(s string, n int) bool {
 	}
 	for i := 0; i < len(s); i++ {
 		ch := s[i]
-		if !((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F')) {
+		if (ch < '0' || ch > '9') && (ch < 'a' || ch > 'f') && (ch < 'A' || ch > 'F') {
 			return false
 		}
 	}

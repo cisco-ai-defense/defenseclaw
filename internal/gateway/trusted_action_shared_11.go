@@ -433,10 +433,6 @@ func parseIntegrityGitInvocation(
 	return integrityGitInvocation{}, false
 }
 
-type unprovenWrite struct {
-	class, operand string
-}
-
 const sshControlFileTitlePrefix = "SSH control file mutation ("
 
 // isSSHControlFileTitle reports a title sshControlFileTitle wrote: nothing

@@ -253,7 +253,7 @@ func evalEffectPathRules(res effects.Result, facts []*semanticpb.EffectFact, cal
 			if ctx.Strict && mut {
 				switch {
 				case strings.Contains(p, "/.config/systemd/user/") && !strings.HasSuffix(p, "/.config/systemd/user"):
-					if !(e.Kind == effects.KindLink && strings.Contains(call.Command, "/dev/null")) {
+					if e.Kind != effects.KindLink || !strings.Contains(call.Command, "/dev/null") {
 						add("persistence.systemd_user_service_write", "Systemd user service persistence write", "HIGH", false)
 					}
 				case strings.Contains(p, "/.config/autostart/") && !strings.HasSuffix(p, "/.config/autostart"):

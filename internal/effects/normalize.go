@@ -60,10 +60,7 @@ func isFileTool(t string) bool {
 		"replace_string_in_file", "insert_edit_into_file", "append_file", "write_to_file", "delete_file":
 		return true
 	}
-	if parityIsGrepFileTool(t) {
-		return true
-	}
-	return false
+	return parityIsGrepFileTool(t)
 }
 
 var shellArgv0 = map[string]bool{"bash": true, "sh": true, "zsh": true, "dash": true, "ksh": true}

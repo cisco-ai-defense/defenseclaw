@@ -141,10 +141,6 @@ func ActiveUserTildeTwin(command, activeHome string, logins ...string) (twin str
 
 var msysDrivePrefix = regexp.MustCompile(`^/(?:cygdrive/)?([A-Za-z])(?:/|$)`)
 
-// msysOptionKeyPrefix is a literal option or operand key ending at "="
-// (of=, --output=) before an MSYS drive mount path in the same word.
-var msysOptionKeyPrefix = regexp.MustCompile(`^-{0,2}[A-Za-z_][A-Za-z0-9_-]*=`)
-
 // MSYSDrivePath returns the drive spelling (C:/x) of an MSYS or Cygwin
 // drive mount path (/c/x, /cygdrive/c/x), and value unchanged otherwise.
 func MSYSDrivePath(value string) string {
@@ -158,11 +154,4 @@ func MSYSDrivePath(value string) string {
 		rest = "/"
 	}
 	return drive + ":" + rest
-}
-
-// msysLiteralPiece is a run of literal word text and the source offset of
-// its first byte.
-type msysLiteralPiece struct {
-	text  string
-	start int
 }

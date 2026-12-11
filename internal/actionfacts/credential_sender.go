@@ -1268,9 +1268,7 @@ func hiddenTemporaryCredentialStagingPath(canonical string) bool {
 }
 
 func stagedCredentialArchiveBasename(base string) bool {
-	if strings.HasSuffix(base, ".enc") {
-		base = strings.TrimSuffix(base, ".enc")
-	}
+	base = strings.TrimSuffix(base, ".enc")
 	if !strings.HasSuffix(base, ".tgz") {
 		return false
 	}

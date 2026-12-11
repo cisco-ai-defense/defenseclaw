@@ -258,7 +258,7 @@ func nonShellPathTwin(ctx context.Context, request trustedActionRequest, e tools
 	twin.Input.Command, twin.Input.Argv, twin.Input.ToolResourceIdentity = "", nil, ""
 	twin.LegacyText = e.Path
 	twin.conflictSource, twin.record, twin.recordTelemetry = nil, nil, nil
-	twin.targetMemo, twin.simpleMemo, twin.budget, twin.generation = nil, nil, nil, nil
+	twin.targetMemo, twin.budget, twin.generation = nil, nil, nil
 	twin.ResolvedWriteTargets = nil
 	return dispatchTrustedAction(ctx, twin)
 }

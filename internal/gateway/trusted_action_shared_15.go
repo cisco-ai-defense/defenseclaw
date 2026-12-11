@@ -14,7 +14,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 )
 
 func trustedActionLowerSeverity(current, ceiling string) string {
@@ -181,7 +180,6 @@ type trustedActionRequest struct {
 	// enumerating the same alternatives again.
 	paramsAlternativeTwin bool
 	// raiseOnlyReading prevents a runner twin from recursively creating runner twins.
-	raiseOnlyReading bool
 	// wrapperMemo shares one canonical AST wrapper plan across dispatch,
 	// control guard, and twin readers for a single command text.
 	wrapperMemo *canonicalWrapperMemo
@@ -257,7 +255,6 @@ type trustedActionRequest struct {
 	// ProtectHome: for an operand the call as written left unknown in the
 	// hook client map, the answer of the reading
 	// (hookpaths.ReadingTargetPrefix) decides (GAP-2477).
-	staticOperandReading bool
 	// localLinkTwin marks the reading of a shell call with the words a link
 	// moves spelled as their places (localCommandLinkTwinRequest).
 	localLinkTwin bool
@@ -267,18 +264,15 @@ type trustedActionRequest struct {
 	// reading a read that the walk left as a pipe binds in a subshell, so
 	// unwrapping a call next to it (command echo IFS=x) would prove a write
 	// through the value the read replaces (rel-1-0-10:GAP-1083, GAP-1246).
-	hereStringPipeReading bool
 	// hereStringTwinsJudged leaves out the here-string readings
 	// (hereStringReadingTwinRequest, hereStringStateMutation) of a wrapper
 	// twin whose parent has a here-string reading twin: the parent's twin
 	// printf WORD | sudo tee F has the wrapper twin printf WORD | tee F,
 	// which is this twin's here-string reading, so each was judged twice,
 	// and sudo tee F <<< WORD cost about 10 times ls (rel-1-0-10:GAP-1472).
-	hereStringTwinsJudged bool
 	// hereStringReadingJudged records that hereStringReadingTwinRequest already
 	// translated this bash here-string to a valid POSIX pipe twin whose own
 	// dispatch evaluates all rules and uncertain effects (GAP-0376).
-	hereStringReadingJudged bool
 	// ResolvedWriteTargets comes from the hook running as the real user.
 	// A present empty map means the client inspected the action and found no
 	// static write target; nil denotes missing or invalid client evidence.
@@ -321,7 +315,6 @@ type trustedActionRequest struct {
 	// skipUncertainEffect suppresses redundant EvaluateUncertainEffects on
 	// flattened simpleCommandPass children whose parent POSIX command already
 	// parsed cleanly and ran EvaluateUncertainEffects with full script context.
-	skipUncertainEffect bool
 	// stateProofOnly limits the judgment to the rule that proves a write to
 	// DefenseClaw state: a LoginGuess reading of a simple command keeps only
 	// that proof (loginGuessProvedFinding), so no other rule needs to run.
@@ -353,7 +346,6 @@ type trustedActionRequest struct {
 	// target it could not resolve, rather than a protected file it found
 	// (rel-1-0-10:GAP-0013). The operand is empty when no one operand was
 	// at fault (a directory walk or a pattern the shell expands).
-	unprovenTarget *unprovenWrite
 	// nonWriteMention, when set, is told that the target scan held the call
 	// only on words of statements that read a protected file, in a per-user
 	// default or permissive install (ActionMentionsNoWriteRole): the finding
@@ -374,7 +366,6 @@ type trustedActionRequest struct {
 	// the owners that place a path by the working folder itself
 	// (cwdPlacedRule: the active .git/hooks of the project) place it by this
 	// folder, as they do when the whole call is read (rel-1-0-10:GAP-1083).
-	cwdPlacedRoot string
 	// parentPatch is the whole shell call of a simple-command child. A stage
 	// such as the apply_patch of @'...'@ | apply_patch reads an envelope that
 	// only the whole text shows: when every apply_patch of that text reads a
@@ -454,7 +445,6 @@ type trustedActionRequest struct {
 	posixReadingTwin bool
 	// launcherDepth is the number of shell launchers whose body this request
 	// reads (launcherBodyTwinRequest), bounded by maxLauncherBodyDepth.
-	launcherDepth int
 	// generation is the rule generation the call is judged with; nil: the
 	// request profile's (snapshotRulePackGenerationFor). A caller that
 	// combines several dispatches of one request judges each with each
@@ -472,12 +462,10 @@ type trustedActionRequest struct {
 	targetMemo *hookpaths.TargetMemo
 	// accountLookup shares one bounded NSS answer across the outer call and
 	// its wrapper child readings. A slow source must not flip one verdict.
-	accountLookup *accountLookupMemo
 	// simpleMemo keeps the simple commands of the call, read once for the
 	// statement budget and again for the pass of every profile member over the
 	// same input and facts. dispatchTrustedAction makes it; a copy of the
 	// request shares it, and a child command with another input reads its own.
-	simpleMemo        *trustedSimpleMemo
 	simpleCommandPass bool
 	// guestMemo keeps the guest placement of the call (guestReadingMemo):
 	// the placed children, the split-gap reading and the sandbox hook-config
@@ -507,15 +495,6 @@ type trustedActionRequest struct {
 	// TEXT judged the script that bash -c TEXT judges already, and
 	// bash <<< 'defenseclaw-gateway stop' cost about 12 times ls
 	// (rel-1-0-10:GAP-1472).
-	skipRunTimeShellTwin bool
-}
-
-type trustedSimpleMemo struct {
-	mu      sync.Mutex
-	set     bool
-	input   actionfacts.Input
-	facts   actionfacts.Facts
-	simples []actionfacts.SimpleCommand
 }
 
 type trustedActionTelemetry struct {

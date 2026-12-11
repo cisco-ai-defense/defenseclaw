@@ -112,7 +112,7 @@ type psFileInfoKind int
 
 const (
 	// psFileInfoFile: a FileInfo of the path ([IO.FileInfo], New-Object).
-	psFileInfoFile psFileInfoKind = iota
+	_ psFileInfoKind = iota
 	// psFileInfoItem: the item at the path (Get-Item), a DirectoryInfo
 	// when it is a folder.
 	psFileInfoItem

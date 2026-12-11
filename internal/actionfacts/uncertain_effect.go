@@ -214,32 +214,6 @@ func IsShellCodeRunner(prog string) bool {
 	return false
 }
 
-// uncertainCommandContext captures bounded single-pass context over a parsed
-// POSIX command so benign toolchain/developer conventions (user toolchain PATH
-// prepends, local PYTHONPATH dirs, static helper prefixes) can be distinguished
-// structurally from genuine hijacks without weakening security boundaries.
-type uncertainCommandContext struct {
-	cwd                         string
-	effectiveCWD                string
-	home                        string
-	hasProtectedReach           bool
-	hasPrivilegeOrExecContext   bool
-	hasLocalChmod               bool
-	hasDynamicChmod             bool
-	chmodTargets                []string
-	protectedOperands           []string
-	hasProtectedWriteOperand    bool
-	hasReadBuiltin              bool
-	hasOnlyBenignCDAlias        bool
-	hasAnyAlias                 bool
-	hasNonBenignAlias           bool
-	calledCommands              map[string]bool
-	onlyPathAndCatQuotedHeredoc bool
-	localVars                   map[string]string
-	localVarDynamic             map[string]bool
-	recursionDepth              int
-}
-
 const maxUncertainInlineRecursion = 3
 
 // EnvAssign records one environment variable assignment observed on a command
@@ -272,16 +246,6 @@ type FindDispatchResult struct {
 	HasBooleanOr   bool
 	HasDebugFlag   bool
 	ChildProgram   string
-}
-
-// safeReadOnlyFindChildren is the closed set of viewer utilities proven not to
-// mutate files or execute subcommands when invoked by `find -exec` or `xargs`.
-var safeReadOnlyFindChildren = map[string]bool{
-	"wc": true, "stat": true, "file": true, "head": true, "tail": true,
-	"sha256sum": true, "shasum": true, "md5sum": true, "cksum": true,
-	"ls": true, "basename": true, "dirname": true, "echo": true,
-	"grep": true, "egrep": true, "fgrep": true, "rg": true, "cat": true,
-	"du": true, "readlink": true, "realpath": true, "sort": true, "uniq": true,
 }
 
 // AnalyzeFindDispatch is the single bounded `find` abstraction shared across
@@ -636,23 +600,6 @@ func RunnerChildOffset(prog string, args []string, static []bool) (int, bool) {
 	return index, true
 }
 
-// safeReadOnlyInlineShellProgs is the closed set of strictly read-only viewer
-// and text-formatting utilities allowed inside a literal `sh -c '...'` invoked
-// by `find -exec` or `xargs`. Mutators, network clients, interpreters, shells,
-// and wrappers are strictly excluded.
-var safeReadOnlyInlineShellProgs = map[string]bool{
-	"wc": true, "stat": true, "file": true, "head": true, "tail": true,
-	"sha256sum": true, "shasum": true, "md5sum": true, "cksum": true,
-	"ls": true, "basename": true, "dirname": true, "echo": true, "printf": true,
-	"grep": true, "egrep": true, "fgrep": true, "rg": true, "cat": true,
-	"du": true, "readlink": true, "realpath": true, "sort": true, "uniq": true,
-	"cut": true, "tr": true, "sed": true, "xxd": true, "hexdump": true,
-	"od": true, "strings": true, "zcat": true, "gzcat": true, "bzcat": true,
-	"xzcat": true, "zgrep": true, "jq": true, "test": true, "[": true, "[[": true,
-	"true": true, "false": true, "nl": true, "fold": true, "rev": true,
-	"comm": true, "diff": true, "cmp": true, "read": true,
-}
-
 // ProtectedSurfaceReach is the unified, bounded lexical + normalized path
 // reachability check shared across actionfacts, hookpaths, and gateway.
 // It deliberately ignores null sinks (/dev/null, $null) and benign non-path
@@ -734,39 +681,6 @@ func containsDefenseClawHookFileRef(s string) bool {
 	}
 }
 
-// shadowableCoreutils are builtins and core utilities whose local function
-// redefinition hijacks command dispatch within the shell.
-var shadowableCoreutils = map[string]bool{
-	"cd": true, "pwd": true, "command": true, "builtin": true, "env": true,
-	"exec": true, "eval": true, "source": true, "cp": true, "mv": true,
-	"rm": true, "ln": true, "cat": true, "sed": true, "awk": true,
-	"find": true, "xargs": true, "git": true, "curl": true, "wget": true,
-	"ssh": true, "scp": true, "rsync": true, "tar": true, "chmod": true,
-	"chown": true, "tee": true, "dd": true, "touch": true, "truncate": true,
-	"bash": true, "sh": true, "zsh": true, "nice": true, "nohup": true,
-	"timeout": true, "sudo": true, "doas": true, "ls": true, "grep": true,
-	"rg": true, "read": true, "printf": true, "export": true, "unset": true,
-	"command_not_found_handle": true, "command_not_found_handler": true, "zsh_directory_name": true,
-}
-
-// gitExecConfigKeys are Git configuration keys whose values execute arbitrary
-// external commands or load hooks/helpers.
-var gitExecConfigKeys = []string{
-	"core.sshcommand", "core.pager", "core.editor", "core.fsmonitor",
-	"core.hookspath", "core.askpass", "core.gitproxy",
-	"diff.external", "credential.helper", "sequence.editor",
-	"uploadpack.packobjectshook", "gpg.program", "gpg.ssh.program",
-	"filter.", "alias.", "include.path", "includeif.",
-}
-
-var safeStaticTemplatePrograms = map[string]bool{
-	"ssh": true, "scp": true, "sftp": true, "rsync": true,
-	"tmux": true, "git": true, "gh": true,
-	"python3": true, "python": true,
-	"docker": true, "kubectl": true, "helm": true,
-	"tui": true, "dcx": true, "rd": true,
-}
-
 func canonicalBaseName(p string) string {
 	p = strings.TrimSpace(p)
 	p = strings.ReplaceAll(p, `\`, "/")
@@ -774,12 +688,4 @@ func canonicalBaseName(p string) string {
 		p = p[idx+1:]
 	}
 	return p
-}
-
-var safeMetadataReadOnlyProgs = map[string]bool{
-	"wc": true, "stat": true, "file": true,
-	"sha256sum": true, "shasum": true, "md5sum": true, "cksum": true,
-	"ls": true, "basename": true, "dirname": true, "echo": true, "printf": true,
-	"du": true, "readlink": true, "realpath": true,
-	"test": true, "[": true, "[[": true, "true": true, "false": true,
 }

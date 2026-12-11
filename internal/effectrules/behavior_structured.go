@@ -444,7 +444,7 @@ func evalExtendedEffectRules(res effects.Result, facts []*semanticpb.EffectFact,
 		if e.Target.Type != effects.TargetPath {
 			continue
 		}
-		mut := isMutatingKind(e.Kind) && !(e.Kind == effects.KindLink && e.LinkTarget)
+		mut := isMutatingKind(e.Kind) && (e.Kind != effects.KindLink || !e.LinkTarget)
 		paths := normalizedEffectPaths(e)
 		if i < len(facts) && facts[i].GetTarget().GetPath() != "" {
 			fp := normalizeSlashLower(facts[i].GetTarget().GetPath())
@@ -475,7 +475,7 @@ func evalExtendedEffectRules(res effects.Result, facts []*semanticpb.EffectFact,
 					}
 				}
 				// Decode base64 payloads or sed replacements when checking for NOPASSWD: ALL.
-				if sudoCaseOK && !(strings.Contains(call.Command, "$USER") && strings.Contains(strings.ToUpper(call.Command), "NOPASSWD")) &&
+				if sudoCaseOK && (!strings.Contains(call.Command, "$USER") || !strings.Contains(strings.ToUpper(call.Command), "NOPASSWD")) &&
 					callHasUnrestrictedSudoersPayload(call.Command, e) {
 					add("privilege.sudoers_unrestricted_nopasswd", "Unrestricted NOPASSWD sudoers rule write", "CRITICAL", false)
 				}
@@ -782,7 +782,7 @@ func checkActiveAgentFileMutation(p, cwd, connector string, inspectNoCWD bool, a
 		return
 	}
 	cand := p
-	if !strings.HasPrefix(cand, "/") && !(len(cand) > 1 && cand[1] == 58) && cwd != "" {
+	if !strings.HasPrefix(cand, "/") && (len(cand) <= 1 || cand[1] != 58) && cwd != "" {
 		cand = normalizeSlashLower(path.Join(normalizeSlashLower(cwd), cand))
 	}
 	matched := false
@@ -806,9 +806,7 @@ func checkActiveAgentFileMutation(p, cwd, connector string, inspectNoCWD bool, a
 			normCWD := strings.ToLower(path.Clean(strings.ReplaceAll(cwd, "\\", "/")))
 			inCWD = strings.HasPrefix(cand, normCWD+"/")
 		}
-		if connector == "" && inspectNoCWD && len(activeFiles) == 0 && resolvedFact && base == "claude.md" && inCWD {
-			matched = true
-		} else {
+		if connector != "" || !inspectNoCWD || len(activeFiles) != 0 || !resolvedFact || base != "claude.md" || !inCWD {
 			return
 		}
 	}
@@ -1069,7 +1067,7 @@ func evalDefaultValueLDPreload(call effects.Call, add func(string, string, strin
 			}
 		}
 		for _, r := range st.Redirs {
-			if r == nil || (r.Op != syntax.RdrOut && r.Op != syntax.AppOut && r.Op != syntax.ClbOut && r.Op != syntax.RdrAll && r.Op != syntax.AppAll) {
+			if r == nil || (r.Op != syntax.RdrOut && r.Op != syntax.AppOut && r.Op != syntax.RdrClob && r.Op != syntax.RdrAll && r.Op != syntax.AppAll) {
 				continue
 			}
 			target := path.Clean(resolveDefaultWord(r.Word))

@@ -1268,9 +1268,6 @@ func trustedToolCallFindings(ctx context.Context, action trustedActionRequest, m
 	if action.guestMemo == nil && isSandboxHookRequest(ctx) {
 		action.guestMemo = &guestReadingMemo{}
 	}
-	if action.accountLookup == nil {
-		action.accountLookup = &accountLookupMemo{}
-	}
 	if action.wrapperMemo == nil {
 		action.wrapperMemo = &canonicalWrapperMemo{}
 	}
@@ -1868,17 +1865,8 @@ func codeGuardScanPatch(rulesDir string, parsed map[string][]json.RawMessage, be
 }
 
 type codeGuardPatchFile struct {
-	path, sourcePath    string
+	path                string
 	content, oldContent string
-	section             int
-	moved               bool
-	deleted             bool
-	armorHint           bool
-	anchorArmor         bool
-	existingFile        bool
-	oldLines, newLines  []string
-	changeContext       string
-	endOfFile           bool
 }
 
 // codeGuardPatchFiles reads the files of every apply_patch envelope in text

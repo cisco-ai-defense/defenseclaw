@@ -11,54 +11,6 @@ import (
 	"strings"
 )
 
-var exactUnrestrictedSudoersGrantLine = lazyMustCompile(
-	`^(%?[A-Za-z_][A-Za-z0-9_.-]*|ALL)[\t ]+ALL[\t ]*=[\t ]*\([\t ]*ALL(?:[\t ]*:[\t ]*ALL)?[\t ]*\)[\t ]+NOPASSWD[\t ]*:[\t ]*ALL[\t ]*$`,
-)
-
-// clientResolvedTargetWhere returns the first answer of the hook client for a
-// write target, in every spelling the client may have keyed it by, that accept
-// takes: the physical file of a link, or for a directory the user cannot open
-// the file its link text leads to. A content proof that reads the call text
-// before the facts carry a link fact asks it, so a link of any name is judged
-// by the file it leads to, as the direct name is.
-func clientResolvedTargetWhere(target, cwd string, clientDirs []string, resolved map[string]string, accept func(string) bool) (string, bool) {
-	if len(resolved) == 0 || target == "" {
-		return "", false
-	}
-	for _, dir := range append([]string{cwd}, clientDirs...) {
-		for _, key := range []string{OperandPath(target, dir), posixOperandPath(target, dir), clientOperandKey(target, dir)} {
-			if physical := resolved[key]; accept(physical) {
-				return physical, true
-			}
-		}
-	}
-	if physical := resolved[target]; accept(physical) {
-		return physical, true
-	}
-	return "", false
-}
-
-// posixOperandPath is OperandPath for a client that keys POSIX paths with
-// slashes whatever system the gateway runs on: the sudoers files are POSIX
-// paths, and a client that placed a link on one (an agent running in WSL, a
-// POSIX client of a Windows gateway) keys the operand that way. On a POSIX
-// host it equals OperandPath. Path semantics are decided by the form of the
-// path, not by the gateway system, so the proof does not depend on the OS
-// that reads it.
-func posixOperandPath(name, cwd string) string {
-	absolute := func(value string) bool { return strings.HasPrefix(value, "/") }
-	if !strings.Contains(name, "/../") && !strings.HasSuffix(name, "/..") {
-		if !absolute(name) && absolute(cwd) {
-			return path.Join(cwd, name)
-		}
-		return path.Clean(name)
-	}
-	if absolute(name) || !absolute(cwd) {
-		return name
-	}
-	return cwd + "/" + name
-}
-
 // OperandPath is the key the hook client gives a file operand in its path
 // answers. It preserves dot-dot until link resolution, because filepath.Join
 // would erase a directory link before the following dot-dot, and cleans every

@@ -748,7 +748,7 @@ func resolveParityPath(raw, home, cwd string) string {
 			p = normHome + p[7:]
 		}
 	}
-	if !strings.HasPrefix(p, "/") && !(len(p) >= 3 && p[1] == ':' && p[2] == '/') {
+	if !strings.HasPrefix(p, "/") && (len(p) < 3 || p[1] != ':' || p[2] != '/') {
 		if normCWD != "" {
 			p = normCWD + "/" + p
 		}

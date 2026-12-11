@@ -2806,7 +2806,7 @@ func (w *walker) command(c *Cmd, dialect Dialect, depth int, cond bool) {
 				}
 			}
 		}
-		if !(w.o.TrackDirStack && listOrTest) {
+		if !w.o.TrackDirStack || !listOrTest {
 			e := Effect{Kind: KindWrite, Cond: cond, RoleState: RoleStateKnown, TargetState: TargetStateUnknown,
 				Target: Target{Type: TargetPath, Subtree: w.o.TrackDirStack, Flavor: w.o.flavor(), Link: LinkNotChecked, CaseFold: w.o.CaseInsensitive}, Origin: origin}
 			if !dirSet {
@@ -3063,7 +3063,6 @@ func (w *walker) command(c *Cmd, dialect Dialect, depth int, cond bool) {
 		}
 	}
 	if shellPOSIX && sc.hasC && !shellCUnwrapped && !shellNoExec && sc.hasArg && sc.code.Static {
-		shellCUnwrapped = true
 		w.spec = spec
 		w.unwrapWithArgs(sc.code.Value, dialect, depth, cond, origin, sc.rest)
 	}

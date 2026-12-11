@@ -8,7 +8,6 @@ package gateway
 import (
 	"errors"
 	"io/fs"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -86,14 +85,4 @@ func longPathName(path string, verbatim bool) (string, error) {
 		return "", errLongPathTooLong
 	}
 	return filepath.ToSlash(strings.TrimPrefix(windows.UTF16ToString(buffer[:length]), `\\?\`)), nil
-}
-
-// osWindowsProfileFolder reports a folder (drive-letter path in forward-slash
-// spelling) that holds the entries of a user profile (holdsProfileEntries). A
-// folder the file system cannot answer for (access denied, an I/O error)
-// reports false with the error.
-func osWindowsProfileFolder(dir string) (bool, error) {
-	return holdsProfileEntries(dir, func(path string) (os.FileInfo, error) {
-		return os.Stat(filepath.FromSlash(path))
-	})
 }

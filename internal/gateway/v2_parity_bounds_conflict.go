@@ -225,10 +225,6 @@ func v2DispatchWithParity(
 	// Unresolved in-place backup (sed -i / perl -i) truncates at cap=paths.
 	defer func() { findings = sedBackupUnresolvedFindings(request, findings) }()
 
-	if request.simpleMemo == nil {
-		request.simpleMemo = &trustedSimpleMemo{}
-	}
-
 	var analyzedCaps bounded.CapSet
 	var nestedBodies bool
 	if !request.capFloorSeen {

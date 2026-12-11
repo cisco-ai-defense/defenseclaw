@@ -923,12 +923,6 @@ func unionCredentialPathRecords(first, second *credentialPathRecord) *credential
 	return &credentialPathRecord{reads: reads, caps: first.caps.Union(second.caps)}
 }
 
-// resolveCredentialPathReads makes the private record of one call (nil when
-// the call reads no credentials file the record adds and no cap was hit).
-func resolveCredentialPathReads(wait CredentialWalkBudget, words []credentialPathWord, cwd, home string, commands []CommandFact, paths []PathFact) *credentialPathRecord {
-	return resolveCredentialPathReadsWithin(wait, defaultCredentialPathLimits, words, cwd, home, commands, paths)
-}
-
 // credentialHeldRead is a read the ordinary path projection already holds
 // and the chain already counts there (its command runs and has a read, search
 // or copy operation); the record does not repeat it. A path whose command has

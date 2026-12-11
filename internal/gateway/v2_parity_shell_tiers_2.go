@@ -697,14 +697,14 @@ func v2DynamicHomeTildeCredentialRead(call effects.Call) bool {
 				}
 			}
 			if len(node.Args) > 0 {
-				prog := node.Args[0].Lit()
-				if prog == "export" {
+				switch node.Args[0].Lit() {
+				case "export":
 					for _, a := range node.Args[1:] {
 						if v2WordHasPrefixLit(a, "HOME=") && v2WordDynamic(a) {
 							dynamicHome = true
 						}
 					}
-				} else if prog == "read" {
+				case "read":
 					for _, a := range node.Args[1:] {
 						if a.Lit() == "HOME" {
 							dynamicHome = true

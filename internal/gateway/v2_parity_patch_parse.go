@@ -888,11 +888,11 @@ func v2ParityHeredocExpands(hdoc *syntax.Redirect) bool {
 	}
 	// If the delimiter word has any quoting, the shell does not expand the body.
 	for _, part := range hdoc.Word.Parts {
-		switch part.(type) {
+		switch part := part.(type) {
 		case *syntax.SglQuoted, *syntax.DblQuoted:
 			return false
 		case *syntax.Lit:
-			if strings.Contains(part.(*syntax.Lit).Value, "\\") {
+			if strings.Contains(part.Value, "\\") {
 				return false
 			}
 		}

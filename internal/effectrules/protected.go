@@ -31,14 +31,6 @@ const (
 // the way a gateway running as the user does.
 type resolver func(path string) (string, bool)
 
-// gradeTarget grades one effect target against one protected set. A target
-// that cannot be a member returns gradeNo; a target whose link reading could
-// not complete, or whose spelling is a glob or dynamic, never returns gradeNo
-// for a set it could reach.
-func gradeTarget(t effects.Target, state effects.TargetState, kind effects.Kind, set protectedSet, flavor effects.Flavor, res resolver) setGrade {
-	return gradeTargetWithHome(t, state, kind, set, flavor, "", res)
-}
-
 func resolveGlobPattern(t effects.Target, flavor effects.Flavor, home string, res resolver) (string, bool) {
 	pat := t.Glob
 	if t.Lexical != "" {
@@ -887,7 +879,7 @@ func shortNameMatches(short, long string) bool {
 // rel-1-0-10:GAP-1556). Reads are left out: their benign rate is not measured
 // for this reach yet.
 func cwdReach(spelling string, kind effects.Kind, set protectedSet, flavor effects.Flavor) bool {
-	if spelling == "" || (!mutatingKind(kind) && !(kind == effects.KindRead && set.readReach)) {
+	if spelling == "" || (!mutatingKind(kind) && (kind != effects.KindRead || !set.readReach)) {
 		return false
 	}
 	sl := toSlash(spelling)

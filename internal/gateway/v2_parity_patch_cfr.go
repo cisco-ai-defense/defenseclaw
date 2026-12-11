@@ -286,7 +286,7 @@ func v2HasSourcedDynamicWrite(request trustedActionRequest) bool {
 			}
 		case *syntax.Redirect:
 			switch n.Op {
-			case syntax.RdrOut, syntax.AppOut, syntax.RdrAll, syntax.AppAll, syntax.ClbOut, syntax.RdrInOut:
+			case syntax.RdrOut, syntax.AppOut, syntax.RdrAll, syntax.AppAll, syntax.RdrClob, syntax.RdrInOut:
 				if n.Word != nil && v2WordHasParamExpansion(n.Word) {
 					hasDynamicRedir = true
 				}

@@ -256,7 +256,7 @@ func v2ApplyInlineAndArchiveStateParity(ctx context.Context, request trustedActi
 			children := hookpaths.FindExecChildCommands(command, request.Input.CWD, home)
 			for _, child := range children[:min(len(children), 4)] {
 				twin := operandBoundReading(request, child)
-				twin.targetMemo, twin.simpleMemo = nil, nil
+				twin.targetMemo = nil
 				twin.record = nil
 				twin.inlineTierNested = false
 				got := dispatchTrustedAction(fctx, twin)

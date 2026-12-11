@@ -416,7 +416,7 @@ func v2AllInlinePythonReadOnlyDepth(command string, facts actionfacts.Facts, dep
 		switch n := node.(type) {
 		case *syntax.Redirect:
 			switch n.Op {
-			case syntax.RdrOut, syntax.AppOut, syntax.RdrAll, syntax.AppAll, syntax.ClbOut, syntax.RdrInOut:
+			case syntax.RdrOut, syntax.AppOut, syntax.RdrAll, syntax.AppAll, syntax.RdrClob, syntax.RdrInOut:
 				bad = true
 			}
 		case *syntax.CallExpr:
@@ -599,7 +599,7 @@ func v2HasPOSIXNulRedirect(cmd string) bool {
 			return true
 		}
 		switch r.Op {
-		case syntax.RdrOut, syntax.AppOut, syntax.RdrAll, syntax.AppAll, syntax.RdrInOut, syntax.ClbOut:
+		case syntax.RdrOut, syntax.AppOut, syntax.RdrAll, syntax.AppAll, syntax.RdrInOut, syntax.RdrClob:
 			if strings.EqualFold(strings.TrimSpace(r.Word.Lit()), "nul") {
 				found = true
 				return false

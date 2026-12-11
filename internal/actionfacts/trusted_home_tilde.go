@@ -316,9 +316,6 @@ func rewriteTrustedPOSIXHomeTilde(source, activeHome string) (trustedPOSIXHomeRe
 	return rewrite, true
 }
 
-// homeNames is a set of the names HOME, USER and LOGNAME.
-type homeNames uint8
-
 // homeDeclOption reports a static declaration option that keeps the value
 // as written: -x, -r, -g (or + to turn them off). -n makes a reference,
 // -i, -l and -u rewrite the value and -a/-A make an array.

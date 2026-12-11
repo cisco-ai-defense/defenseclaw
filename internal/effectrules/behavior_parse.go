@@ -37,10 +37,6 @@ type parsedPipeline struct {
 	cmds []parsedCmd
 }
 
-func extractParsedCommands(res effects.Result, call effects.Call, opts effects.Options) ([]parsedCmd, []parsedPipeline) {
-	return extractParsedCommandsWithContext(res, call, opts, BehaviorContext{})
-}
-
 func extractParsedCommandsWithContext(res effects.Result, call effects.Call, opts effects.Options, ctx BehaviorContext) ([]parsedCmd, []parsedPipeline) {
 	switch call.Surface {
 	case effects.SurfaceArgv:

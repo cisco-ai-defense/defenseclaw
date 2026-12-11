@@ -580,31 +580,6 @@ func markTrailingSpaces(opened string) string {
 	return strings.Join(names, "/")
 }
 
-var profileHives = []string{"NTUSER.DAT", "NTUSER.MAN"}
-
-// holdsProfileEntries reports a folder that holds the registry hive of a
-// user profile (a file named in profileHives). A folder of such a name is no
-// marker, and neither are folders an ordinary project can hold as well
-// (AppData with its Local and Roaming folders): only the hive proves an
-// account profile. stat answers for a path in forward-slash spelling. The
-// error is the first failure of the file system to say whether a hive is
-// there (access denied, an I/O error, any answer but "not there"): the folder
-// stays unproven and the caller says so (windowsProfileLookupFailure). Only an
-// answer that the name does not exist (windowsPathDoesNotExist) is a no.
-func holdsProfileEntries(dir string, stat func(string) (os.FileInfo, error)) (bool, error) {
-	var failure error
-	for _, hive := range profileHives {
-		info, err := stat(dir + "/" + hive)
-		switch {
-		case err == nil && !info.IsDir():
-			return true, nil
-		case err != nil && !windowsPathDoesNotExist(err) && failure == nil:
-			failure = err
-		}
-	}
-	return false, failure
-}
-
 const windowsPathUnverifiedRuleID = "TOOL-PATH-UNVERIFIED"
 
 type windowsHintedReading struct {

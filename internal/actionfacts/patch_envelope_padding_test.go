@@ -45,17 +45,6 @@ func TestPatchEnvelopeOutsideTheMarkersStaysInvalid(t *testing.T) {
 	}
 }
 
-// patchToolTrimmedSpaces are the characters the patch tool trims from the ends
-// of a patch text and of its first and last line (measured with the tool
-// itself): every Unicode space.
-func patchToolTrimmedSpaces() []string {
-	spaces := []string{" ", "\t", "\v", "\f", "\r", "\u0085", "\u00a0", "\u1680", "\u2028", "\u2029", "\u202f", "\u205f", "\u3000"}
-	for r := rune(0x2000); r <= 0x200a; r++ {
-		spaces = append(spaces, string(r))
-	}
-	return spaces
-}
-
 // TestPatchEnvelopeEdgeCharactersTheToolKeepsStayInvalid is the strict twin:
 // characters the patch tool does not trim (zero width and control characters,
 // a byte order mark) beside a marker leave the envelope unread, so they are
