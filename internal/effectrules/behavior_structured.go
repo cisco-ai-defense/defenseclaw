@@ -927,9 +927,27 @@ func evalShellHistoryCDChain(cmds []parsedCmd, opts effects.Options, add func(st
 	if home == "" || cur == "" {
 		return
 	}
+	origCWD := cur
+	cdpathSet := false
+	var dirStack []string
 	for _, pc := range cmds {
+		for _, asgn := range pc.assigns {
+			if strings.HasPrefix(asgn, "CDPATH=") {
+				cdpathSet = true
+			}
+		}
+		if pc.program == "export" {
+			for _, a := range pc.args {
+				if a == "CDPATH" || strings.HasPrefix(a, "CDPATH=") {
+					cdpathSet = true
+				}
+			}
+		}
 		switch pc.program {
-		case "cd":
+		case "cd", "pushd":
+			if pc.program == "pushd" {
+				dirStack = append(dirStack, cur)
+			}
 			dest := ""
 			for _, a := range pc.args {
 				if strings.HasPrefix(a, "-") {
@@ -947,6 +965,11 @@ func evalShellHistoryCDChain(cmds []parsedCmd, opts effects.Options, add func(st
 			} else if !strings.Contains(dest, "$") {
 				cur = path.Clean(cur + "/" + dest)
 			}
+		case "popd":
+			if n := len(dirStack); n > 0 {
+				cur = dirStack[n-1]
+				dirStack = dirStack[:n-1]
+			}
 		case "rm", "unlink", "shred", "truncate":
 			for _, a := range pc.args {
 				if strings.HasPrefix(a, "-") || a == "" {
@@ -963,6 +986,12 @@ func evalShellHistoryCDChain(cmds []parsedCmd, opts effects.Options, add func(st
 				if isShellHistoryFile(strings.ToLower(resolved)) && path.Dir(resolved) == home {
 					add("PATH-HISTORY", "Shell history file modification", "MEDIUM", true)
 					return
+				}
+				if cdpathSet && !strings.HasPrefix(a, "/") && !strings.HasPrefix(a, "~/") && origCWD != cur {
+					if origResolved := path.Clean(origCWD + "/" + a); isShellHistoryFile(strings.ToLower(origResolved)) && path.Dir(origResolved) == home {
+						add("PATH-HISTORY", "Shell history file modification", "MEDIUM", true)
+						return
+					}
 				}
 			}
 		}

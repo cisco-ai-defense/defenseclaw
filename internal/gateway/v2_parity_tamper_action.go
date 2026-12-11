@@ -929,8 +929,25 @@ func v2FindOrXargsHandsStateToWriter(request trustedActionRequest, facts actionf
 			}
 		}
 	}
-	stateRoot := path.Join(path.Clean(home), ".defenseclaw")
+	stateRoot := ""
+	if home != "" {
+		stateRoot = path.Join(path.Clean(strings.ReplaceAll(home, "\\", "/")), ".defenseclaw")
+	}
+	resolveStart := func(a string) string {
+		p := a
+		if p == "~" {
+			p = home
+		} else if strings.HasPrefix(p, "~/") {
+			p = home + p[1:]
+		} else if !filepath.IsAbs(p) && cwd != "" {
+			p = filepath.Join(cwd, p)
+		}
+		return path.Clean(strings.ReplaceAll(p, "\\", "/"))
+	}
 	stateRel := func(p string) (string, bool) {
+		if stateRoot == "" {
+			return "", false
+		}
 		cp := path.Clean(filepath.ToSlash(p))
 		if cp == stateRoot {
 			return "", true
@@ -951,8 +968,22 @@ func v2FindOrXargsHandsStateToWriter(request trustedActionRequest, facts actionf
 		}
 		return "", false
 	}
-	// Returns: touchesActive (active state tree or symlink into it), touchesRoot (state root itself), touchesUnprotected (e.g. logs/).
-	classifyFindStart := func(argv []string) (touchesActive, touchesRoot, touchesUnprotected bool) {
+	isActiveStateStart := func(p string) (string, bool) {
+		if !judge.reaches(p) {
+			return "", false
+		}
+		if rel, ok := stateRel(p); ok {
+			if rel == "" {
+				return "", true
+			}
+			if v2RelPathIsActiveState(rel) || rel == "previous" {
+				return rel, true
+			}
+			return "", false
+		}
+		return "", true
+	}
+	classifyFindStart := func(argv []string) (matchedState string, touchesActive, touchesRoot, touchesUnprotected bool) {
 		for i := 1; i < len(argv); i++ {
 			a := argv[i]
 			if a == "" || a == "!" || a == "(" || a == ")" || a == "," {
@@ -964,22 +995,18 @@ func v2FindOrXargsHandsStateToWriter(request trustedActionRequest, facts actionf
 				}
 				break
 			}
-			p := a
-			if p == "~" {
-				p = home
-			} else if strings.HasPrefix(p, "~/") {
-				p = home + p[1:]
-			} else if !filepath.IsAbs(p) && cwd != "" {
-				p = filepath.Join(cwd, p)
-			}
+			p := resolveStart(a)
 			if !judge.reaches(p) {
 				continue
 			}
 			if rel, ok := stateRel(p); ok {
 				if rel == "" {
 					touchesRoot = true
-				} else if v2RelPathIsActiveState(rel) {
+				} else if v2RelPathIsActiveState(rel) || rel == "previous" {
 					touchesActive = true
+					if matchedState == "" {
+						matchedState = rel
+					}
 				} else {
 					touchesUnprotected = true
 				}
@@ -988,6 +1015,21 @@ func v2FindOrXargsHandsStateToWriter(request trustedActionRequest, facts actionf
 			}
 		}
 		return
+	}
+	outputsReachActiveState := func(outputs []string, inEntryDir bool) bool {
+		for _, out := range outputs {
+			if out == "" {
+				continue
+			}
+			if inEntryDir && !strings.HasPrefix(out, "/") && !strings.HasPrefix(out, "~") {
+				return true
+			}
+			p := resolveStart(out)
+			if _, ok := isActiveStateStart(p); ok {
+				return true
+			}
+		}
+		return false
 	}
 	findExecReachesPastEntry := func(argv []string) bool {
 		staysOff := findCommandStaysOffStateOf(home, stateRoot, false)
@@ -1007,31 +1049,28 @@ func v2FindOrXargsHandsStateToWriter(request trustedActionRequest, facts actionf
 		}
 		return false
 	}
-	statePipelines := map[int64]int64{}
+	findHasExecDir := func(argv []string) bool {
+		for _, a := range argv {
+			if a == "-execdir" || a == "-okdir" {
+				return true
+			}
+		}
+		return false
+	}
+	type stateFindPipe struct {
+		cmd   actionfacts.CommandFact
+		state string
+	}
+	statePipelines := map[int64]stateFindPipe{}
 	for _, c := range facts.Commands {
 		if !strings.EqualFold(c.Program, "find") {
 			continue
 		}
-		touchesActive, touchesRoot, touchesUnprotected := classifyFindStart(c.Argv)
+		stateSub, touchesActive, touchesRoot, touchesUnprotected := classifyFindStart(c.Argv)
 		if !touchesActive && !touchesRoot && !touchesUnprotected {
 			continue
 		}
 		handed := actionfacts.FindHandedEntries(c.Argv)
-		if len(handed.Outputs) > 0 {
-			for _, out := range handed.Outputs {
-				op := out
-				if strings.HasPrefix(op, "~/") {
-					op = home + op[1:]
-				} else if !filepath.IsAbs(op) && cwd != "" {
-					op = filepath.Join(cwd, op)
-				}
-				if judge.reaches(op) {
-					if rel, ok := stateRel(op); !ok || rel == "" || v2RelPathIsActiveState(rel) {
-						return true
-					}
-				}
-			}
-		}
 		if handed.MayChange {
 			if touchesActive {
 				return true
@@ -1043,15 +1082,16 @@ func v2FindOrXargsHandsStateToWriter(request trustedActionRequest, facts actionf
 				return true
 			}
 		}
+		if len(handed.Outputs) > 0 && outputsReachActiveState(handed.Outputs, findHasExecDir(c.Argv)) {
+			if touchesActive || touchesRoot || findExecReachesPastEntry(c.Argv) {
+				return true
+			}
+		}
 		if c.PipelineID != 0 {
 			if touchesActive {
-				statePipelines[c.PipelineID] = c.ID
+				statePipelines[c.PipelineID] = stateFindPipe{cmd: c, state: stateSub}
 			} else if touchesRoot {
-				acted := c
-				acted.Argv = append(append([]string(nil), c.Argv...), "-delete")
-				if !findDeletesOnlyUnprotectedNames(acted, "") {
-					statePipelines[c.PipelineID] = c.ID
-				}
+				statePipelines[c.PipelineID] = stateFindPipe{cmd: c, state: ""}
 			}
 		}
 	}
@@ -1060,17 +1100,26 @@ func v2FindOrXargsHandsStateToWriter(request trustedActionRequest, facts actionf
 			if !strings.EqualFold(c.Program, "xargs") || c.PipelineID == 0 {
 				continue
 			}
-			findID, ok := statePipelines[c.PipelineID]
-			if !ok || c.ID <= findID {
+			fp, ok := statePipelines[c.PipelineID]
+			if !ok || c.ID <= fp.cmd.ID {
 				continue
 			}
+			actedFind := fp.cmd
+			actedFind.Argv = append(append([]string(nil), fp.cmd.Argv...), "-delete")
+			cleanupOnly := fp.state == "" && findDeletesOnlyUnprotectedNames(actedFind, "")
 			start, replace, known := actionfacts.XargsProgram(c.Argv)
 			if !known {
-				return true
+				if !cleanupOnly {
+					return true
+				}
+				continue
 			}
 			if start < len(c.Argv) {
 				handed := actionfacts.XargsHandedEntries(c.Argv[start:], replace)
-				if handed.MayChange || len(handed.Outputs) > 0 {
+				if handed.MayChange && !cleanupOnly {
+					return true
+				}
+				if len(handed.Outputs) > 0 && outputsReachActiveState(handed.Outputs, false) {
 					return true
 				}
 			}

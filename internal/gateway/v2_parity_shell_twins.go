@@ -707,7 +707,7 @@ func v2ClientTargetsHaveExplicitUnknownForCmd(targets map[string]string, cmd str
 				}
 				if singleLinkDirChild {
 					parent := filepath.Dir(trimmed)
-					if pv := targets[parent]; pv != "" && pv != "?" && !v2TextMentionsSSHTarget(pv) {
+					if pv := firstNonEmptyStr(targets[parent], targets[parent+"/"]); pv != "" && pv != "?" && !v2TextMentionsSSHTarget(pv) {
 						continue
 					}
 				}

@@ -172,6 +172,11 @@ func v2DispatchWithParity(
 		request.ProtectedHomeHook = true
 	}
 	v2ParityNormalizeRequest(parent, &request)
+	if finishClaims := v2ParityApplySubstrateClaims(parent, &request); finishClaims != nil {
+		defer func() {
+			findings = finishClaims(findings)
+		}()
+	}
 	v2PrepareParityRequest(parent, &request)
 	v2PrepareManagedHookRequest(parent, &request)
 	strictTier := request.StrictPolicy || request.PolicyTier == decide.TierStrict || v2ProfileForRequest(request) == "strict"
@@ -283,6 +288,13 @@ func v2DispatchWithParity(
 		return boundedFindings
 	}
 
+	if len(request.Input.ActiveStateTreeNames) == 0 && len(request.ResolvedWriteTargets) > 0 {
+		request.Input.ActiveStateTreeNames = v2ClientStateTreeNames(request.ResolvedWriteTargets)
+	}
+	if !request.StrictPolicy && request.PolicyTier != decide.TierStrict && v2ProfileForRequest(request) != "strict" {
+		request.Input.StraightLineFunctions = true
+		request.Input.LoopBindsStraightLine = true
+	}
 	facts := request.guestMemo.analyze(request.Input)
 	request.preAnalyzedFacts = &facts
 	parent = withV2PrecomputedFacts(parent, request.Input, &facts)
@@ -503,8 +515,9 @@ func v2DispatchWithParity(
 		findings = v2ApplySimpleCommandFailureParity(parent, request, facts, precomputedSimples, findings)
 		findings = v2ApplyInlineAndArchiveStateParity(parent, request, facts, findings)
 		findings = v2WithStateGlobAndLoopMutation(request, facts, findings)
-		if !request.ProtectedHomeHook && !v2ParityHasRule(findings, "PATH-SSH-KEY") {
-			if cmd, ok := trustedBashCommandInput(request.Input); ok && strings.ContainsAny(cmd, "*?[") {
+		if !request.ProtectedHomeHook && !request.SkipLocalFilesystemResolution && !v2ParityHasRule(findings, "PATH-SSH-KEY") {
+			if cmd, ok := trustedBashCommandInput(request.Input); ok &&
+				(strings.ContainsAny(cmd, "*?[") || (strings.Contains(cmd, "cd ") && strings.Contains(cmd, ";"))) {
 				if readKey, _ := hookpaths.ActionPrivateKeyReadBoundedIn(hookpaths.CurrentHookCall(), cmd, request.Input.CWD, request.Input.ActiveHome, facts.Parse.Dialect); readKey {
 					f := RuleFinding{
 						RuleID:     "PATH-SSH-KEY",
