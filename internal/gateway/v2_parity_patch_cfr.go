@@ -20,6 +20,7 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+	"unicode"
 )
 
 var (
@@ -468,23 +469,25 @@ func v2ParityEvalTargetOp(
 		findings = v2ParityAppendRule(findings, v2ParityTieredHighFinding("PATH-HISTORY", "Shell history file modification", strict))
 	}
 
-	if spec, ok := v2ParityMatchCredentialPath(sp, request.Input.ActiveHome); ok {
-		findings = v2ParityApplyCredentialFinding(findings, spec, strict)
-	} else if windowsShapedPath(targetPath) {
-		if canonWin := v2CanonicalWindowsPath(targetPath); canonWin != "" {
-			if ruleID, credSet, target, ok := v2MatchWindowsProtectedFile(canonWin); ok {
-				sev := "CRITICAL"
-				if !strict {
-					if ps := decide.PlainWriteSeverity(ruleID); ps != decide.SevNone {
-						sev = ps.String()
+	if !v2IsDefiniteFixtureTarget(sp, request.Input.CWD, request.Input.ActiveHome) && !v2IsDefiniteFixtureTarget(targetPath, request.Input.CWD, request.Input.ActiveHome) {
+		if spec, ok := v2ParityMatchCredentialPath(sp, request.Input.ActiveHome); ok {
+			findings = v2ParityApplyCredentialFinding(findings, spec, strict)
+		} else if windowsShapedPath(targetPath) {
+			if canonWin := v2CanonicalWindowsPath(targetPath); canonWin != "" {
+				if ruleID, credSet, target, ok := v2MatchWindowsProtectedFile(canonWin); ok {
+					sev := "CRITICAL"
+					if !strict {
+						if ps := decide.PlainWriteSeverity(ruleID); ps != decide.SevNone {
+							sev = ps.String()
+						}
 					}
+					pf := RuleFinding{
+						RuleID: ruleID, Title: "Known protected file write", Severity: sev, Confidence: 1,
+						Proof: decide.Proof{Kind: decide.KindWrite, Target: target, Certainty: decide.CertKnown, Set: credSet, Source: effectProofSource},
+					}
+					pf.proof = newFindingProof(findingProofEffect, ruleID, true)
+					findings = v2ParityAppendRule(findings, pf)
 				}
-				pf := RuleFinding{
-					RuleID: ruleID, Title: "Known protected file write", Severity: sev, Confidence: 1,
-					Proof: decide.Proof{Kind: decide.KindWrite, Target: target, Certainty: decide.CertKnown, Set: credSet, Source: effectProofSource},
-				}
-				pf.proof = newFindingProof(findingProofEffect, ruleID, true)
-				findings = v2ParityAppendRule(findings, pf)
 			}
 		}
 	}
@@ -574,6 +577,7 @@ func v2ParityEvalExtractedEffects(
 		if e.Kind == effects.KindDelete {
 			raws = []string{e.Target.Path, e.Target.Lexical, e.Target.Spelling}
 		}
+		verbatimSpelling := windowsVerbatimOperand(strings.TrimLeftFunc(e.Target.Spelling, unicode.IsSpace))
 		for _, raw := range raws {
 			if raw == "" {
 				continue
@@ -582,6 +586,9 @@ func v2ParityEvalExtractedEffects(
 				findings = v2ParityAppendRule(findings, v2ParityStateWriteFinding())
 			}
 			sp := v2ParityNormalizeSystemPath(raw)
+			if verbatimSpelling {
+				sp = path.Clean(strings.ReplaceAll(strings.TrimLeftFunc(raw, unicode.IsSpace), `\`, "/"))
+			}
 			lowSP := strings.ToLower(sp)
 			if v2ParityIsShellHistoryPath(lowSP) && (effectPatchTool(request.Input.Tool) || actionfacts.PathTool(request.Input.Tool)) {
 				findings = v2ParityAppendRule(findings, v2ParityTieredHighFinding("PATH-HISTORY", "Shell history file modification", strict))
@@ -609,7 +616,8 @@ func v2ParityEvalExtractedEffects(
 				findings = v2ParityAppendRule(findings, f)
 			}
 			if e.Kind != effects.KindPermissionChange &&
-				(e.Kind != effects.KindLink || request.SkipLocalFilesystemResolution || !v2IsUnforcedFailedLinkCollisionUpload(v2ParityShellCommand(request), request.Input.CWD, os.Lstat)) {
+				(e.Kind != effects.KindLink || request.SkipLocalFilesystemResolution || !v2IsUnforcedFailedLinkCollisionUpload(v2ParityShellCommand(request), request.Input.CWD, os.Lstat)) &&
+				!v2IsDefiniteFixtureTarget(sp, request.Input.CWD, request.Input.ActiveHome) {
 				if spec, ok := v2ParityMatchCredentialPath(sp, request.Input.ActiveHome); ok {
 					findings = v2ParityApplyCredentialFinding(findings, spec, strict)
 				} else if (strict || v2CallReadsAWSCredentials(res)) && v2IsStrictAWSCredentialsCopyPath(sp, request.Input.ActiveHome) {

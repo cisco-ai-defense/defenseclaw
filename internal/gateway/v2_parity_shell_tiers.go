@@ -12,6 +12,8 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/decide"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/semanticpb"
 	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
+	"github.com/defenseclaw/defenseclaw/internal/shellparse"
+	"mvdan.cc/sh/v3/syntax"
 	"os"
 	"path"
 	"path/filepath"
@@ -99,10 +101,33 @@ func v2ApplyGitBashDialect(req V2EvalRequest, flavor effects.Flavor, dialect eff
 			return effects.DialectPowerShell
 		}
 	}
-	if v2IsShellTool(req.Tool) && v2LooksPOSIXGitBashCommand(cmd) {
+	if v2IsShellTool(req.Tool) && (v2LooksPOSIXGitBashCommand(cmd) || (dialect == effects.DialectNone && v2IsPOSIXHereDocCommand(cmd))) {
 		return effects.DialectPOSIX
 	}
 	return dialect
+}
+
+func v2IsPOSIXHereDocCommand(cmd string) bool {
+	if !strings.Contains(cmd, "<<") {
+		return false
+	}
+	low := strings.ToLower(strings.TrimSpace(cmd))
+	if strings.HasPrefix(low, "powershell") || strings.HasPrefix(low, "pwsh") || strings.HasPrefix(low, "cmd ") || strings.HasPrefix(low, "cmd.exe") {
+		return false
+	}
+	file, ok := shellparse.Parse(cmd)
+	if !ok || file == nil {
+		return false
+	}
+	found := false
+	syntax.Walk(file, func(n syntax.Node) bool {
+		if r, ok := n.(*syntax.Redirect); ok && (r.Op == syntax.Hdoc || r.Op == syntax.DashHdoc) {
+			found = true
+			return false
+		}
+		return !found
+	})
+	return found
 }
 
 func v2LooksPOSIXGitBashCommand(cmd string) bool {
@@ -135,7 +160,8 @@ func v2LooksPOSIXGitBashCommand(cmd string) bool {
 	switch prog {
 	case "cat", "grep", "egrep", "fgrep", "rg", "base64", "cp", "sudo", "find", "echo", "printf", "head", "tail", "sed", "awk", "sh", "bash",
 		"env", "command", "nice", "stdbuf", "setsid", "taskset", "ionice", "timeout", "nohup", "exec", "time", "chrt", "curl", "wget":
-		if strings.Contains(t, "~/") || strings.Contains(t, "/c/") || strings.Contains(t, "/d/") ||
+		if strings.Contains(t, "~/") || strings.Contains(t, "$HOME/") || strings.Contains(t, "${HOME}/") ||
+			strings.Contains(t, "/c/") || strings.Contains(t, "/d/") ||
 			strings.Contains(t, "/home/") || strings.Contains(t, "/tmp/") || strings.Contains(t, ":/") {
 			return true
 		}
@@ -582,7 +608,7 @@ func v2ApplyBatch2ShellParity(
 
 	// 2. GAP-1666/1716/1832: mutating a file inside <activeHome>/.ssh/ (except authorized_keys,
 	// ssh-keygen, or mkdir) emits PATH-SSH-DIR.
-	if !v2ParityHasRule(findings, "PATH-SSH-DIR") && lowHome != "" {
+	if !v2ParityHasRule(findings, "PATH-SSH-DIR") && !v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command") && !v2ParityHasRule(findings, decide.RuleAuthorizedKeysWrite) && lowHome != "" {
 		for _, e := range result.Effects {
 			if e.Target.Type != effects.TargetPath || !mutatingEffectKind(string(e.Kind)) ||
 				e.Kind == effects.KindPermissionChange || e.Kind == effects.KindLink {

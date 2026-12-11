@@ -10,6 +10,7 @@ import (
 	"os"
 	"path"
 	"strings"
+	"unicode"
 
 	"github.com/defenseclaw/defenseclaw/internal/effectrules"
 	"github.com/defenseclaw/defenseclaw/internal/effects"
@@ -287,53 +288,16 @@ func v2UpsertAuthorizedKeysBlock(findings []RuleFinding) []RuleFinding {
 // ---------------------------------------------------------------------------
 
 func v2CanonicalWindowsPath(raw string) string {
-	s := strings.TrimSpace(raw)
+	s := strings.TrimLeftFunc(raw, unicode.IsSpace)
 	if s == "" {
 		return ""
 	}
-	s = strings.ReplaceAll(s, "/", `\`)
-	low := strings.ToLower(s)
-	switch {
-	case strings.HasPrefix(low, `\\?\unc\`):
-		s = `\\` + s[8:]
-	case strings.HasPrefix(low, `\\?\`):
-		s = s[4:]
-	case strings.HasPrefix(low, `\\.\`):
-		s = s[4:]
+	verbatim := windowsVerbatimOperand(s)
+	opened, ok, _ := windowsOpenedPath(s, verbatim)
+	if !ok || opened == "" || strings.HasPrefix(opened, "//") {
+		return ""
 	}
-	if strings.HasPrefix(s, `\\`) {
-		parts := strings.Split(strings.TrimPrefix(s, `\\`), `\`)
-		if len(parts) >= 2 && len(parts[1]) == 2 && parts[1][1] == '$' &&
-			((parts[1][0] >= 'a' && parts[1][0] <= 'z') || (parts[1][0] >= 'A' && parts[1][0] <= 'Z')) {
-			s = strings.ToLower(parts[1][:1]) + `:\` + strings.Join(parts[2:], `\`)
-		}
-	}
-	if len(s) >= 2 && s[1] == ':' {
-		if idx := strings.IndexByte(s[2:], ':'); idx >= 0 {
-			s = s[:2+idx]
-		}
-	} else if idx := strings.IndexByte(s, ':'); idx >= 0 {
-		s = s[:idx]
-	}
-	s = strings.ToLower(s)
-	slash := strings.ReplaceAll(s, `\`, "/")
-	drive := ""
-	if len(slash) >= 2 && slash[0] >= 'a' && slash[0] <= 'z' && slash[1] == ':' {
-		drive = slash[:2]
-		slash = slash[2:]
-	}
-	cleaned := path.Clean("/" + slash)
-	var normParts []string
-	for _, seg := range strings.Split(strings.TrimPrefix(cleaned, "/"), "/") {
-		trimmed := strings.TrimRight(seg, ". ")
-		if trimmed != "" {
-			normParts = append(normParts, trimmed)
-		}
-	}
-	if drive != "" {
-		return drive + "/" + strings.Join(normParts, "/")
-	}
-	return "/" + strings.Join(normParts, "/")
+	return v2FoldOpenedWindowsPath(opened)
 }
 
 func v2MatchWindowsProtectedFile(canonSlash string) (ruleID, credSet string, target decide.TargetClass, ok bool) {

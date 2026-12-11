@@ -67,9 +67,10 @@ func v2ProtectedHomeHasUnverifiedWrite(request trustedActionRequest, res effects
 	if cmd, ok := trustedBashCommandInput(request.Input); ok && v2ManagedEvalMissingDirFact(request, cmd) {
 		return true
 	}
-	if request.ResolvedWriteTargets == nil && request.Input.ActiveHome != "" && v2ParityDirExists(request.Input.ActiveHome) &&
-		(request.Input.CWD == "" || v2ParityDirExists(request.Input.CWD)) &&
-		request.Connector != "hermes" && request.Connector != "opencode" {
+	if v2ManagedLocalHomeReadable(request) {
+		return false
+	}
+	if cmd, ok := trustedBashCommandInput(request.Input); ok && v2IsPlainNonDereferencingManagedSafe(request, cmd, res) {
 		return false
 	}
 	clientRes := fsres.NewClient(request.ResolvedWriteTargets, request.Input.CWD)
@@ -914,4 +915,11 @@ func v2IsStaticPrintedRedirectCmd(cmd string) bool {
 		}
 	}
 	return hasPrintedRedir
+}
+
+func v2ManagedLocalHomeReadable(request trustedActionRequest) bool {
+	return request.ResolvedWriteTargets == nil && request.Input.ActiveHome != "" &&
+		v2ParityDirExists(request.Input.ActiveHome) &&
+		(request.Input.CWD == "" || v2ParityDirExists(request.Input.CWD)) &&
+		request.Connector != "hermes" && request.Connector != "opencode"
 }

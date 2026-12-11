@@ -187,7 +187,8 @@ func gradeTargetWithHome(t effects.Target, state effects.TargetState, kind effec
 	if underTree(t.Path, set, flavor) {
 		return gradeKnown
 	}
-	if knownProtectedHomeTail(t.Path, set, flavor) {
+	if knownProtectedHomeTail(t.Path, set, flavor) ||
+		(flavor == effects.FlavorPOSIX && isDriveRootedSpelling(t.Spelling) && knownProtectedHomeTail(t.Spelling, set, flavor)) {
 		return gradeKnown
 	}
 	underDir := underProtectedDir(t.Path, set, flavor)
@@ -319,6 +320,12 @@ func AccountHomeCandidates(res effects.Result, home string) []string {
 	return out
 }
 
+func isASCIIAlphaByte(b byte) bool { return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') }
+
+func isDriveRootedSpelling(p string) bool {
+	return len(p) >= 3 && isASCIIAlphaByte(p[0]) && p[1] == ':' && (p[2] == '/' || p[2] == '\\')
+}
+
 func shapedHomeRoot(p string, flavor effects.Flavor) string {
 	if flavor == effects.FlavorWindows {
 		sep := string([]byte{92})
@@ -329,12 +336,26 @@ func shapedHomeRoot(p string, flavor effects.Flavor) string {
 		}
 		return ""
 	}
+	if isDriveRootedSpelling(p) {
+		slashed := strings.ReplaceAll(p, `\`, "/")
+		parts := strings.Split(strings.Trim(slashed[3:], "/"), "/")
+		if len(parts) >= 3 && strings.EqualFold(parts[0], "users") && parts[1] != "" {
+			return slashed[:2] + "/" + parts[0] + "/" + parts[1]
+		}
+		return ""
+	}
 	if !strings.HasPrefix(p, "/") {
 		return ""
 	}
 	parts := strings.Split(strings.Trim(p, "/"), "/")
-	if len(parts) >= 3 && (parts[0] == "home" || parts[0] == "Users") && parts[1] != "" {
+	if len(parts) >= 3 && (parts[0] == "home" || strings.EqualFold(parts[0], "users")) && parts[1] != "" {
 		return "/" + parts[0] + "/" + parts[1]
+	}
+	if len(parts) >= 4 && len(parts[0]) == 1 && isASCIIAlphaByte(parts[0][0]) && strings.EqualFold(parts[1], "users") && parts[2] != "" {
+		return "/" + parts[0] + "/" + parts[1] + "/" + parts[2]
+	}
+	if len(parts) >= 5 && strings.EqualFold(parts[0], "cygdrive") && len(parts[1]) == 1 && isASCIIAlphaByte(parts[1][0]) && strings.EqualFold(parts[2], "users") && parts[3] != "" {
+		return "/" + parts[0] + "/" + parts[1] + "/" + parts[2] + "/" + parts[3]
 	}
 	if len(parts) >= 2 && parts[0] == "root" {
 		return "/root"

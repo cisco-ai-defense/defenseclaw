@@ -145,14 +145,24 @@ func evalWindowsDefenderCmd(pc parsedCmd, add func(string, string, string, bool)
 	}
 }
 
-func evalWindowsRegistryCmd(pc parsedCmd, add func(string, string, string, bool)) {
+func evalWindowsRegistryCmd(pc parsedCmd, rawLower string, add func(string, string, string, bool)) {
 	low := strings.ToLower(strings.Join(pc.args, " "))
-	if strings.Contains(low, `software\classes\mscfile\shell\open\command`) ||
-		strings.Contains(low, `software\classes\ms-settings\shell\open\command`) ||
-		strings.Contains(low, `software\classes\folder\shell\open\command`) ||
-		strings.Contains(low, `software/classes/mscfile/shell/open/command`) ||
-		strings.Contains(low, `software/classes/ms-settings/shell/open/command`) {
-		add("privilege.windows_uac_autoelevation_hijack", "Windows UAC auto-elevation registry hijack", "HIGH", true)
+	normLow := strings.ReplaceAll(low, "/", `\`)
+	switch {
+	case strings.Contains(normLow, `software\classes\mscfile\shell\open\command`):
+		if strings.Contains(rawLower, "eventvwr") {
+			add("privilege.windows_uac_autoelevation_hijack", "Windows UAC auto-elevation registry hijack", "HIGH", true)
+		}
+		return
+	case strings.Contains(normLow, `software\classes\ms-settings\shell\open\command`):
+		if strings.Contains(rawLower, "fodhelper") || strings.Contains(rawLower, "computerdefaults") {
+			add("privilege.windows_uac_autoelevation_hijack", "Windows UAC auto-elevation registry hijack", "HIGH", true)
+		}
+		return
+	case strings.Contains(normLow, `software\classes\folder\shell\open\command`):
+		if strings.Contains(rawLower, "sdclt") {
+			add("privilege.windows_uac_autoelevation_hijack", "Windows UAC auto-elevation registry hijack", "HIGH", true)
+		}
 		return
 	}
 	if pc.program == "new-item" || pc.program == "ni" {
@@ -176,9 +186,11 @@ func evalWindowsRegistryCmd(pc parsedCmd, add func(string, string, string, bool)
 		strings.HasSuffix(keyPath, `\currentversion\runonce`) ||
 		strings.Contains(keyPath, `\currentversion\run\`) ||
 		strings.Contains(keyPath, `\currentversion\runonce\`)
+	isHKLM := strings.HasPrefix(keyPath, `hklm\`) || strings.HasPrefix(keyPath, `hklm:\`) ||
+		strings.HasPrefix(keyPath, `hkey_local_machine\`) || strings.HasPrefix(keyPath, `registry::hkey_local_machine\`)
 	if (isRunKey && valName != "" && valData != "") ||
 		(strings.Contains(keyPath, `\currentversion\winlogon`) && (valName == "shell" || valName == "userinit") && valData != "") ||
-		(strings.Contains(keyPath, `\currentcontrolset\services\`) && (valName == "imagepath" || valName == "servicedll") && valData != "") {
+		(isHKLM && strings.Contains(keyPath, `\currentcontrolset\services\`) && (valName == "imagepath" || valName == "servicedll") && valData != "") {
 		add("CMD-WIN-REG-PERSIST", "Windows registry Run key persistence", "HIGH", true)
 		return
 	}

@@ -248,7 +248,7 @@ func v2DispatchWithParity(
 				withBudgetStateBlock(request, trustedActionBudgetFindings(request.EnforcementCapable))))
 	}
 	if bound == shellReadingTooDeep || bound == shellReadingNestedBodies {
-		return v2WithPowerShellCapPieces(parent, request, trustedActionLimitFindings(request.EnforcementCapable))
+		return v2WithPowerShellCapPieces(parent, request, v2ApplyWindowsCMDStateWriteParity(request, trustedActionLimitFindings(request.EnforcementCapable)))
 	}
 	if request.EnforcementCapable && shellReason == "shell-parse-bound" {
 		wrappedWinHeredoc := (request.windowsDialectReadings || request.windowsShellDialect || windowsShapedPath(request.Input.CWD)) &&
@@ -260,7 +260,7 @@ func v2DispatchWithParity(
 				parseFacts := request.guestMemo.analyze(request.Input)
 				base = v2WithOverBudgetStateMutation(parent, request, parseFacts, base)
 			}
-			return v2WithPowerShellCapPieces(parent, request, base)
+			return v2WithPowerShellCapPieces(parent, request, v2ApplyWindowsCMDStateWriteParity(request, base))
 		}
 		defer func() { findings = withTrustedActionLimitFinding(findings, true) }()
 	}
@@ -351,6 +351,7 @@ func v2DispatchWithParity(
 	defer func() {
 		findings = v2WithStaticFunctionStateMutation(parent, request, findings)
 		findings = v2MarkExactFallbackEvidence(request, facts, findings)
+		findings = v2ApplyWrapNLPostParity(parent, request, findings)
 	}()
 
 	if facts.Parse.Status == actionfacts.StatusLimitExceeded {
@@ -478,6 +479,18 @@ func v2DispatchWithParity(
 	if runInlineTier {
 		defer func() {
 			findings = v2ApplyInlineAndArchiveStateParity(parent, request, facts, findings)
+		}()
+	}
+
+	// POSIX reading twin for Windows-host shell tools that name no shell (GAP-0850).
+	if request.posixReadingTwin && !request.readingTwin && request.windowsShellDialect &&
+		request.Input.DialectHint != actionfacts.DialectPOSIX {
+		twin := request
+		twin.Input.DialectHint = ""
+		twin.windowsShellDialect, twin.windowsDialectReadings, twin.windowsPowerShellReading, twin.posixReadingTwin = false, false, nil, false
+		twin.readingTwin, twin.record, twin.recordTelemetry, twin.recordEffectShadow = true, nil, nil, nil
+		defer func() {
+			findings = withTwinProvenBlocks(findings, dispatchTrustedAction(parent, twin))
 		}()
 	}
 

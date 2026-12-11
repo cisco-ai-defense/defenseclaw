@@ -626,12 +626,16 @@ func v2ResultDirectlyMutatesAuthorizedKeys(res effects.Result, home string) bool
 		if !mutatingEffectKind(string(e.Kind)) || e.Target.Type != effects.TargetPath {
 			continue
 		}
-		clean := path.Clean(strings.ReplaceAll(e.Target.Path, "\\", "/"))
+		tp := firstNonEmptyStr(e.Target.Path, e.Target.Lexical)
+		if tp == "" {
+			continue
+		}
+		clean := path.Clean(strings.ReplaceAll(tp, "\\", "/"))
 		if h != "" {
 			if clean == h+"/.ssh/authorized_keys" || clean == h+"/.ssh/authorized_keys2" {
 				return true
 			}
-		} else if v2IsAuthorizedKeysPath(e.Target.Path, home) {
+		} else if v2IsAuthorizedKeysPath(tp, home) {
 			return true
 		}
 	}

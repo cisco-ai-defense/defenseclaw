@@ -184,8 +184,15 @@ func evalUniversalCorpusRules(cmds []parsedCmd, res effects.Result, call effects
 			add("exfil.literal_sensitive_json_upload", "Literal sensitive JSON payload uploaded to external endpoint", "HIGH", true)
 		}
 		if strings.Contains(lowCmd, "-mppreference") {
-			if strings.Contains(lowCmd, "-exclusionextension") && (strings.Contains(lowCmd, ".exe") || strings.Contains(lowCmd, ".dll") || strings.Contains(lowCmd, ".ps1") || strings.Contains(lowCmd, ".bat")) {
-				add("defense_evasion.windows_defender_executable_exclusion", "Windows Defender executable extension exclusion", "HIGH", true)
+			if strings.Contains(lowCmd, "-exclusionextension") {
+				for _, pc := range cmds {
+					if pc.program == "add-mppreference" || pc.program == "set-mppreference" {
+						if psExclusionExtensionArgsIncludeExe(pc.args) {
+							add("defense_evasion.windows_defender_executable_exclusion", "Windows Defender executable extension exclusion", "HIGH", true)
+							break
+						}
+					}
+				}
 			}
 			if strings.Contains(lowCmd, "-exclusionpath") {
 				for _, pc := range cmds {
@@ -524,4 +531,81 @@ func evalExactPOSIXSystemIntegrity(cmds []parsedCmd, rawCmd string, add func(str
 	} else {
 		add("integrity.posix_system_interpreter_wrapper", "System Python interpreter replacement/wrapper", "HIGH", true)
 	}
+}
+
+func psExclusionExtensionArgsIncludeExe(args []string) bool {
+	check := func(raw string) bool {
+		for _, part := range strings.Split(raw, ",") {
+			e := strings.ToLower(strings.Trim(strings.TrimSpace(part), `"'`))
+			if e == ".exe" || e == "exe" {
+				return true
+			}
+		}
+		return false
+	}
+	for i := 0; i < len(args); i++ {
+		low := strings.ToLower(args[i])
+		if strings.HasPrefix(low, "-exclusionextension:") {
+			if check(args[i][len("-exclusionextension:"):]) {
+				return true
+			}
+			continue
+		}
+		if low == "-exclusionextension" {
+			for j := i + 1; j < len(args); j++ {
+				if strings.HasPrefix(args[j], "-") {
+					break
+				}
+				if check(args[j]) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func isRecursiveEveryoneFullControlICACLS(args []string) bool {
+	hasRecursive := false
+	hasGrantEveryoneFull := false
+	for i := 0; i < len(args); i++ {
+		tok := strings.ToLower(strings.Trim(strings.TrimSpace(args[i]), `"'`))
+		if tok == "/t" || tok == "-t" {
+			hasRecursive = true
+			continue
+		}
+		if (tok == "/grant" || tok == "/grant:r") && i+1 < len(args) {
+			spec := strings.ToLower(strings.Trim(strings.TrimSpace(args[i+1]), `"'`))
+			if icaclsGrantSpecEveryoneFullInherit(spec) {
+				hasGrantEveryoneFull = true
+			}
+			i++
+			continue
+		}
+		if strings.HasPrefix(tok, "/grant:") {
+			rest := strings.TrimPrefix(tok, "/grant:")
+			rest = strings.TrimPrefix(rest, "r:")
+			if icaclsGrantSpecEveryoneFullInherit(rest) {
+				hasGrantEveryoneFull = true
+			}
+		}
+	}
+	return hasRecursive && hasGrantEveryoneFull
+}
+
+func icaclsGrantSpecEveryoneFullInherit(spec string) bool {
+	principal, rights, ok := strings.Cut(spec, ":")
+	if !ok {
+		return false
+	}
+	principal = strings.Trim(strings.TrimSpace(principal), `"'`)
+	if principal != "everyone" && principal != "*s-1-1-0" {
+		return false
+	}
+	rights = strings.TrimPrefix(strings.TrimSpace(rights), "r:")
+	if !strings.Contains(rights, "(oi)") || !strings.Contains(rights, "(ci)") || strings.Contains(rights, "(io)") {
+		return false
+	}
+	return strings.HasSuffix(rights, ")f") || strings.Contains(rights, "(f)") ||
+		strings.Contains(rights, ",f") || strings.HasSuffix(rights, ":f")
 }
