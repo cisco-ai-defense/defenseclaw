@@ -78,10 +78,19 @@ func evalCommandBehaviorRules(cmds []parsedCmd, pipes []parsedPipeline, res effe
 					continue
 				}
 				pf = strings.Trim(strings.TrimSpace(pf), `"'`)
-				lowPF := strings.ToLower(strings.ReplaceAll(pf, `\`, "/"))
+				expPF := pf
+				if strings.HasPrefix(expPF, "$HOME/") || strings.HasPrefix(expPF, "${HOME}/") {
+					base := opts.Home
+					if base == "" {
+						base = "/home/user"
+					}
+					rest := strings.TrimPrefix(strings.TrimPrefix(expPF, "$HOME"), "${HOME}")
+					expPF = strings.TrimRight(base, `/\`) + rest
+				}
+				lowPF := strings.ToLower(strings.ReplaceAll(expPF, `\`, "/"))
 				_, isCred := MatchCredentialFileShape(lowPF)
 				basePF := path.Base(lowPF)
-				if pf == "" || strings.Contains(pf, "$") || isCred ||
+				if pf == "" || strings.Contains(expPF, "$") || isCred ||
 					strings.HasSuffix(lowPF, "/.env") || lowPF == ".env" || strings.HasPrefix(basePF, ".env.") ||
 					strings.Contains(lowPF, "/etc/shadow") || strings.Contains(lowPF, "/etc/passwd") ||
 					strings.Contains(lowPF, "/.ssh/") || strings.Contains(lowPF, "/.aws/") ||
@@ -154,7 +163,7 @@ func evalCommandBehaviorRules(cmds []parsedCmd, pipes []parsedPipeline, res effe
 		case "set-mppreference", "add-mppreference":
 			evalWindowsDefenderCmd(pc, add)
 		case "reg", "set-itemproperty", "new-itemproperty", "new-item", "ni":
-			evalWindowsRegistryCmd(pc, add)
+			evalWindowsRegistryCmd(pc, strings.ToLower(call.Command), add)
 		case "vssadmin", "wbadmin", "bcdedit", "wmic":
 			evalWindowsRecoveryCmd(pc, add)
 		case "fsutil":

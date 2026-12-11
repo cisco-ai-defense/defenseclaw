@@ -431,6 +431,11 @@ func v2ApplySimpleCommandFailureParity(
 		if simple.ResolvedVariable {
 			sawResolvedVar = true
 		}
+		if v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command") {
+			childFindings = slices.DeleteFunc(childFindings, func(f RuleFinding) bool {
+				return f.RuleID == "PATH-SSH-DIR" && f.Title == "SSH directory file modification"
+			})
+		}
 		if len(childFindings) > 0 && !v2OnlyUncertainEffect(childFindings) {
 			resolvedAllClean = false
 		}
@@ -709,4 +714,85 @@ func v2ManagedDynamicArgOrdinaryOnly(request trustedActionRequest, command strin
 		return false
 	}
 	return v2NoProtectedSurfaceReach(command, t[hookpaths.CWDKey], home)
+}
+
+// v2OverBudgetLinkedStateWrite proves a POSIX state mutation through an in-call
+// symlink/hardlink alias when an over-budget command was truncated before the
+// link consumer (e.g. `ln -s ~/.defenseclaw/config.yaml s9; <200 reads>; printf c >> s9`,
+// GAP-0568). Uses protectedHomePlacedReading so managed ProtectHome hooks use
+// the hook client's attested CWD without reading the host filesystem.
+func v2OverBudgetLinkedStateWrite(facts actionfacts.Facts, request trustedActionRequest) bool {
+	if request.Input.DialectHint != actionfacts.DialectPOSIX && request.Input.DialectHint != "" {
+		return false
+	}
+	text, known := trustedBashCommandInput(request.Input)
+	if !known || (!strings.Contains(text, "ln") && !strings.Contains(text, "link") && !strings.Contains(text, "cp")) {
+		return false
+	}
+	facts, request = protectedHomePlacedReading(facts, request)
+	home := facts.EnforcementProjection().ActiveHome
+	if home == "" || !filepath.IsAbs(request.Input.CWD) {
+		return false
+	}
+	links := hookpaths.CommandLinks(request.Input.Tool, text, request.Input.CWD, home)
+	if !links.HasAliases() {
+		return false
+	}
+	for _, st := range hookpaths.PlacedOrWhole(text, request.Input.CWD, home) {
+		cmd := st.Command
+		if !strings.ContainsAny(cmd, ">") &&
+			!strings.Contains(cmd, "rm") && !strings.Contains(cmd, "mv") &&
+			!strings.Contains(cmd, "cp") && !strings.Contains(cmd, "tee") &&
+			!strings.Contains(cmd, "sed") && !strings.Contains(cmd, "perl") &&
+			!strings.Contains(cmd, "dd") && !strings.Contains(cmd, "install") &&
+			!strings.Contains(cmd, "truncate") && !strings.Contains(cmd, "touch") &&
+			!strings.Contains(cmd, "ln") && !strings.Contains(cmd, "link") {
+			continue
+		}
+		input := request.Input
+		input.Args, input.Argv, input.Command, input.CWD = nil, nil, cmd, st.Dir
+		projected := actionfacts.Analyze(input).EnforcementProjection()
+		if projected.ActiveHome == "" {
+			continue
+		}
+		for _, candidate := range projected.Paths {
+			cf, ok := integrityCommandByID(projected, candidate.CommandID)
+			if !ok || !stateCommandMutatesPath(cf, candidate) {
+				continue
+			}
+			val := candidate.Resolved
+			if val == "" {
+				val = candidate.Normalized
+			}
+			if !filepath.IsAbs(val) {
+				if val == "" || !filepath.IsAbs(st.Dir) {
+					continue
+				}
+				val = filepath.Clean(filepath.Join(st.Dir, val))
+			}
+			entry := candidate.Access == actionfacts.PathAccessDelete ||
+				slices.Contains([]string{"ln", "link", "gln", "glink"}, filepath.Base(cf.Program)) ||
+				(candidate.Access == actionfacts.PathAccessWrite && hasOperation(cf, actionfacts.OperationMove) &&
+					!hasAnyOperation(cf, actionfacts.OperationWrite, actionfacts.OperationAppend, actionfacts.OperationCopy))
+			for _, target := range links.AliasTargets(val, entry) {
+				linked := candidate
+				linked.Resolved = target
+				if matchesActiveDefenseClawState(projected, linked) {
+					return true
+				}
+			}
+		}
+		for _, operand := range hookpaths.InPlaceEditOperands(cmd, st.Dir, home, st.User) {
+			for _, target := range links.AliasTargets(operand, true) {
+				written := actionfacts.PathFact{
+					Access: actionfacts.PathAccessWrite, Flavor: actionfacts.PathFlavorPOSIX,
+					Value: target, Normalized: target, Absolute: true, Resolved: target,
+				}
+				if matchesActiveDefenseClawState(projected, written) {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }

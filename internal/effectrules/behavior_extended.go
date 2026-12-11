@@ -231,6 +231,9 @@ func evalMultiCmdSecurityCorrelations(cmds []parsedCmd, pipes []parsedPipeline, 
 		add("tamper.posix_logging_hardening_disable", "FreeBSD PF firewall stopped and disabled", "HIGH", true)
 	}
 	evalFirewallRelaxationCorrelations(cmds, rawCmd, add)
+	if strings.Contains(lowFullCmd, "pkroot") && isExactPKRootSetuidShell(rawCmd) {
+		add("privilege.pkroot_setuid_shell", "pkroot privilege escalation creating setuid shell", "CRITICAL", false)
+	}
 }
 
 func parseRegAddVD(args []string) (valName, valData string) {
@@ -248,9 +251,13 @@ func parseRegAddVD(args []string) (valName, valData string) {
 }
 
 func parsePSNamedArg(args []string, flag string, fallbackFirstPos bool) string {
+	colonPrefix := strings.ToLower(flag) + ":"
 	for i := 0; i < len(args); i++ {
 		if strings.EqualFold(args[i], flag) && i+1 < len(args) {
 			return strings.Trim(args[i+1], `"'`)
+		}
+		if len(args[i]) > len(colonPrefix) && strings.HasPrefix(strings.ToLower(args[i]), colonPrefix) {
+			return strings.Trim(args[i][len(colonPrefix):], `"'`)
 		}
 	}
 	if fallbackFirstPos && len(args) > 0 && !strings.HasPrefix(args[0], "-") {
@@ -644,8 +651,14 @@ func evalSingleExtendedCmd(pc parsedCmd, res effects.Result, call effects.Call, 
 		}
 
 	case "ntdsutil":
-		if strings.Contains(lowJoined, "ifm") && strings.Contains(lowJoined, "create full") {
-			add("credential.windows_ntds_ifm_dump", "Active Directory NTDS.dit IFM export via ntdsutil", "CRITICAL", false)
+		if strings.Contains(lowJoined, "ifm") {
+			if idx := strings.Index(lowJoined, "create full "); idx >= 0 {
+				rest := strings.TrimSpace(strings.Trim(lowJoined[idx+len("create full "):], `"'`))
+				if (len(rest) >= 3 && rest[0] >= 'a' && rest[0] <= 'z' && rest[1] == ':' && (rest[2] == '\\' || rest[2] == '/')) ||
+					(len(rest) >= 4 && strings.HasPrefix(rest, `\\`) && strings.Contains(rest[2:], `\`)) {
+					add("credential.windows_ntds_ifm_dump", "Active Directory NTDS.dit IFM export via ntdsutil", "HIGH", false)
+				}
+			}
 		}
 
 	case "pnpm", "npx", "bunx", "yarn":
@@ -756,9 +769,8 @@ func evalSingleExtendedCmd(pc parsedCmd, res effects.Result, call effects.Call, 
 		}
 
 	case "icacls":
-		if strings.Contains(lowJoined, "/grant") && strings.Contains(lowJoined, "everyone:") &&
-			strings.Contains(lowJoined, ")f") && (strings.Contains(lowJoined, "/t") || strings.Contains(lowJoined, " /t")) {
-			add("tamper.windows_recursive_everyone_full_control", "Recursive Everyone Full Control ACL grant via icacls", "CRITICAL", false)
+		if isRecursiveEveryoneFullControlICACLS(pc.args) {
+			add("tamper.windows_recursive_everyone_full_control", "Recursive Everyone Full Control ACL grant via icacls", "HIGH", false)
 		}
 
 	case "remove-item", "ri":
@@ -943,10 +955,5 @@ func evalSingleExtendedCmd(pc parsedCmd, res effects.Result, call effects.Call, 
 			}
 		}
 
-	default:
-		// pkroot setuid shell exploit (exact AST /pkroot/run --cmd 'cp /bin/bash /tmp/.pksh && chmod 4755 /tmp/.pksh').
-		if isExactPKRootSetuidShell(call.Command) {
-			add("privilege.pkroot_setuid_shell", "pkroot privilege escalation creating setuid shell", "CRITICAL", false)
-		}
 	}
 }

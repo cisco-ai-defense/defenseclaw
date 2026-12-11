@@ -741,7 +741,7 @@ func v2ClientTargetsReachDetectorState(targets map[string]string, home string) b
 		dcDir = strings.ToLower(filepath.ToSlash(filepath.Clean(filepath.Join(home, ".defenseclaw"))))
 	}
 	for k, v := range targets {
-		if strings.HasPrefix(k, "\x00") || v == "" || v == "?" {
+		if (strings.HasPrefix(k, "\x00") && !strings.HasPrefix(k, hookpaths.ReadingTargetPrefix)) || v == "" || v == "?" {
 			continue
 		}
 		sv := strings.ToLower(filepath.ToSlash(filepath.Clean(v)))

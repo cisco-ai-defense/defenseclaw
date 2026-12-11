@@ -586,7 +586,12 @@ afterStagedArchiveCheck:
 	fileToolOrdinaryTargets := res.ExtractResult.Surface == effects.SurfaceFileTool &&
 		v2ClientResolvedEveryWriteTarget(request.ResolvedWriteTargets, res.ExtractResult) &&
 		v2ExtractedTargetsAvoidAuthorizedKeys(request.ResolvedWriteTargets, res.ExtractResult, request.Input.ActiveHome)
-	managedUnknownAK := !allForeign && !clientProvedSafe && !fileToolOrdinaryTargets && request.ProtectedHomeHook &&
+	plainNonDerefSafe := request.ProtectedHomeHook && v2IsPlainNonDereferencingManagedSafe(request, v2Req.Command, res.ExtractResult)
+	if plainNonDerefSafe {
+		findings = v2DropUncertainEffectFindings(findings)
+	}
+	managedUnknownAK := !allForeign && !clientProvedSafe && !fileToolOrdinaryTargets && request.ProtectedHomeHook && !v2ManagedLocalHomeReadable(request) &&
+		!plainNonDerefSafe &&
 		(request.Connector != connector.AgentGatewayConnectorName || request.ResolvedWriteTargets != nil) &&
 		res.Shadow.Tier == string(effectTierUnknown) &&
 		v2ResultHasLocalMutatingPathEffect(res.ExtractResult) &&
@@ -949,6 +954,7 @@ afterStagedArchiveCheck:
 	findings = v2AppendMigratedLiteralFindings(gen, request, ensureFacts, findings)
 	findings = v2ApplySecretEgressAndWindowsPathParity(request, gen, ensureFacts, findings)
 	findings = v2ApplyPowerShellCradleParity(request, ensureFacts, findings)
+	findings = v2ApplyWrapNLAndTildeParity(ctx, request, gen, res, ensureFacts, findings)
 	findings = v2DropPowerShellWhatIfPreviewFindings(request, ensureFacts, findings)
 	if v2ParityHasRule(findings, "tamper.posix_log_and_shell_history_destruction") &&
 		len(res.Shadow.Sets) == 0 &&
@@ -976,10 +982,18 @@ afterStagedArchiveCheck:
 	findings = v2ApplyNonEnforcingDisposition(request, findings)
 	v2RecordParityTelemetry(request, res, ensureFacts)
 
+	if request.stateProofOnly {
+		stateKey := canonicalTrustedRuleID("tamper.detector_state_write")
+		findings = slices.DeleteFunc(findings, func(f RuleFinding) bool {
+			return trustedActionFindingKey(f.RuleID) != stateKey
+		})
+	}
 	findings = v2OrderRuleFindings(findings)
 	// Feed stateful multi-turn tool chain & benchmark recorders when requested.
 	if request.record != nil {
-		request.record(ensureFacts(), findings)
+		facts := ensureFacts()
+		thinCredentialPathReads(facts)
+		request.record(facts, findings)
 	}
 	return findings
 }

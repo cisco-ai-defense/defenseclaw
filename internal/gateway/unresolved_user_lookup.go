@@ -4,8 +4,15 @@
 package gateway
 
 import (
+	"context"
+	"errors"
+	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"sync"
+	"time"
 )
 
 type accountPlacement uint8
@@ -19,6 +26,56 @@ const (
 type accountLookupResult struct {
 	home      string
 	placement accountPlacement
+}
+
+// accountLookupMemo makes every reading of one request use the same NSS answer.
+// In particular, a slow first getent cannot disagree with the wrapper child.
+type accountLookupMemo struct {
+	mu     sync.Mutex
+	values map[string]accountLookupResult
+}
+
+func sameHostAccountLookup(name string, memo *accountLookupMemo) accountLookupResult {
+	if runtime.GOOS != "linux" || !accountTildeName(name) {
+		return accountLookupResult{}
+	}
+	if memo == nil {
+		return lookupHostAccount(name)
+	}
+	memo.mu.Lock()
+	defer memo.mu.Unlock()
+	if result, ok := memo.values[name]; ok {
+		return result
+	}
+	result := lookupHostAccount(name)
+	if memo.values == nil {
+		memo.values = make(map[string]accountLookupResult)
+	}
+	memo.values[name] = result
+	return result
+}
+
+func lookupHostAccount(name string) accountLookupResult {
+	nss, err := os.ReadFile("/etc/nsswitch.conf")
+	if err != nil {
+		return accountLookupResult{}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "/usr/bin/getent", "passwd", name)
+	out, err := cmd.Output()
+	if ctx.Err() != nil || len(out) > 4096 {
+		return accountLookupResult{}
+	}
+	status := 0
+	if err != nil {
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) {
+			return accountLookupResult{}
+		}
+		status = exit.ExitCode()
+	}
+	return classifyAccountLookup(name, nss, out, status)
 }
 
 func classifyAccountLookup(name string, nss, out []byte, status int) accountLookupResult {

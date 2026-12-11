@@ -192,6 +192,8 @@ func v2WithOverBudgetStateMutation(parent context.Context, request trustedAction
 	if hookpaths.MayNameState(command) {
 		if !request.SkipLocalFilesystemResolution && v2FactsProvenStateWrite(facts) {
 			findings = v2WithProvenActiveStateMutation(request, findings)
+		} else if request.ProtectedHomeHook && v2ClientTargetsReachDetectorState(request.ResolvedWriteTargets, request.Input.ActiveHome) {
+			findings = v2WithProvenActiveStateMutation(request, findings)
 		} else if !isPS && !request.ProtectedHomeHook && !request.SkipLocalFilesystemResolution && !hasFuncOrAlias &&
 			request.targetMemo.ActionStateTargetMention(command, request.Input.CWD, request.Input.ActiveHome) {
 			findings = v2WithProvenActiveStateMutation(request, findings)
@@ -220,7 +222,12 @@ func v2WithOverBudgetStateMutation(parent context.Context, request trustedAction
 				findings = v2WithProvenActiveStateMutation(request, findings)
 			}
 		}
+		if !slices.ContainsFunc(findings, func(f RuleFinding) bool { return f.RuleID == "tamper.detector_state_write" }) &&
+			!isPS && (placedStatementStateWrite(facts, request) || v2OverBudgetLinkedStateWrite(facts, request)) {
+			findings = v2WithProvenActiveStateMutation(request, findings)
+		}
 	}
+	findings = v2ApplyWindowsCMDStateWriteParity(request, findings)
 	return v2WithStaticFunctionStateMutation(parent, request, findings)
 }
 

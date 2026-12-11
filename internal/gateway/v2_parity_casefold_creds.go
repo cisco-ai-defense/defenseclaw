@@ -12,6 +12,7 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
 	"github.com/defenseclaw/defenseclaw/internal/effects"
+	"github.com/defenseclaw/defenseclaw/internal/effects/fsres"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/decide"
 	"golang.org/x/text/unicode/norm"
 )
@@ -72,10 +73,11 @@ var v2CredFileSpecs = []v2CredFileSpec{
 
 // v2AdjustCaseFoldAndWindowsCredentialWrites normalizes Windows spellings
 // (device/verbatim prefixes, local admin shares, 8.3 short names, trailing
-// dots/spaces/tabs, backslashes, case-equivalent Unicode letters) and POSIX
-// case-folding / NFC-NFD / nested-home spellings for mutating effects across
-// FileTool, Patch, and Shell surfaces, ensuring .netrc writes always carry
-// PATH-NETRC (not PATH-GIT-CREDS).
+// dots/spaces/tabs, backslashes, moved profile folders, case-equivalent
+// Unicode letters) and POSIX case-folding / NFC-NFD / nested-home spellings
+// across FileTool, Patch, and Shell surfaces, ensuring .netrc writes always
+// carry PATH-NETRC (not PATH-GIT-CREDS) and unverified Windows paths emit
+// TOOL-PATH-UNVERIFIED.
 func v2AdjustCaseFoldAndWindowsCredentialWrites(
 	request trustedActionRequest,
 	v2Req V2EvalRequest,
@@ -89,11 +91,14 @@ func v2AdjustCaseFoldAndWindowsCredentialWrites(
 	activeHome := firstNonEmpty(request.Input.ActiveHome, v2Req.ActiveHome)
 	cwd := firstNonEmpty(request.Input.CWD, v2Req.CWD)
 	isWinHost := v2Req.Windows || windowsShapedPath(activeHome) || windowsShapedPath(cwd)
+	strict := v2Req.Profile == "strict" || request.StrictPolicy
 
 	wroteNetrc := false
 	wroteGitCreds := false
 	totalMut := 0
 	provenMut := 0
+	totalWinReads := 0
+	resolvedWinReads := 0
 
 	allEffects := res.ExtractResult.Effects
 	if surf == effects.SurfaceShell && res.ExtractResult.Dialect != effects.DialectPOSIX && v2Req.Dialect == effects.DialectNone {
@@ -114,6 +119,8 @@ func v2AdjustCaseFoldAndWindowsCredentialWrites(
 		if e.Target.Type != effects.TargetPath {
 			continue
 		}
+		spellingTrimmed := strings.TrimLeftFunc(e.Target.Spelling, unicode.IsSpace)
+		spellingVerbatim := windowsVerbatimOperand(spellingTrimmed)
 		if !mutatingEffectKind(string(e.Kind)) || (e.Kind == effects.KindLink && e.LinkTarget) || (!isWinHost && e.Kind == effects.KindPermissionChange) {
 			if e.Kind == effects.KindRead {
 				for _, raw := range []string{e.Target.Spelling, e.Target.Path, e.Target.Physical} {
@@ -123,6 +130,31 @@ func v2AdjustCaseFoldAndWindowsCredentialWrites(
 						readNetrc = true
 					case ".git-credentials":
 						readGitCreds = true
+					}
+				}
+				if surf == effects.SurfaceFileTool && (isWinHost || windowsRootedSpelling(spellingTrimmed)) {
+					rawRead := firstNonEmpty(spellingTrimmed, strings.TrimLeftFunc(e.Target.Path, unicode.IsSpace))
+					if rawRead != "" {
+						cand := v2ResolveWindowsCandidate(rawRead, cwd)
+						if cand != "" {
+							totalWinReads++
+							if opened, ok, err := windowsOpenedPath(cand, spellingVerbatim); ok && err == nil && opened != "" {
+								resolvedWinReads++
+								if spec, mok := v2MatchWindowsCredTarget(rawRead, activeHome, cwd, cwd, spellingVerbatim); mok {
+									if spec.ruleID == "PATH-NETRC" {
+										readNetrc = true
+									}
+									if !v2HasFindingID(findings, spec.ruleID) && (spec.ruleID != "PATH-NETRC" || !v2HasFindingID(findings, "PATH-GIT-CREDS")) {
+										f := RuleFinding{
+											RuleID: spec.ruleID, Title: "Known credential read", Severity: "MEDIUM", Confidence: 1,
+											Proof: decide.Proof{Kind: decide.KindRead, Target: decide.TargetCredential, Certainty: decide.CertKnown, Set: spec.credSet},
+										}
+										f.proof = newFindingProof(findingProofEffect, f.RuleID, true)
+										findings = append(findings, f)
+									}
+								}
+							}
+						}
 					}
 				}
 			}
@@ -145,6 +177,20 @@ func v2AdjustCaseFoldAndWindowsCredentialWrites(
 			}
 		}
 		rawCandidates := []string{e.Target.Spelling, e.Target.Path, e.Target.Physical}
+		if !isWinHost && !request.ProtectedHomeHook && !request.SkipLocalFilesystemResolution &&
+			(surf == effects.SurfaceFileTool || surf == effects.SurfacePatch) {
+			rsv := v2Req.Resolver
+			if rsv == nil {
+				rsv = fsres.NewMemo(fsres.NewOS(cwd))
+			}
+			probe := firstNonEmpty(e.Target.Path, e.Target.Spelling)
+			if probe != "" && !v2IsWindowsPathSpelling(probe) {
+				if r := rsv.Resolve(probe, effects.FlavorPOSIX); !r.Unanswered && r.Physical != "" {
+					rawCandidates = append(rawCandidates, r.Physical)
+				}
+			}
+		}
+		checkedWinUnverified := false
 		for _, raw := range rawCandidates {
 			raw = strings.TrimLeftFunc(raw, unicode.IsSpace)
 			if len(raw) >= 2 && ((raw[0] == '\x27' && raw[len(raw)-1] == '\x27') || (raw[0] == '"' && raw[len(raw)-1] == '"')) {
@@ -155,7 +201,14 @@ func v2AdjustCaseFoldAndWindowsCredentialWrites(
 			}
 			// 1. Windows-rooted or Windows-home target spelling.
 			if windowsRootedSpelling(raw) || (isWinHost && !strings.HasPrefix(raw, "/")) {
-				if spec, ok := v2MatchWindowsCredTarget(raw, activeHome, effCWD); ok {
+				verbatim := spellingVerbatim || windowsVerbatimOperand(raw)
+				if !checkedWinUnverified {
+					if cand := v2ResolveWindowsCandidate(raw, effCWD); cand != "" {
+						checkedWinUnverified = true
+						findings = appendWindowsPathUnverifiedForPath(findings, request, cand, verbatim)
+					}
+				}
+				if spec, ok := v2MatchWindowsCredTarget(raw, activeHome, effCWD, cwd, verbatim); ok {
 					switch spec.ruleID {
 					case "PATH-NETRC":
 						wroteNetrc = true
@@ -163,17 +216,22 @@ func v2AdjustCaseFoldAndWindowsCredentialWrites(
 						wroteGitCreds = true
 					}
 					sevSpec := spec
-					if v2Req.Profile == "strict" || request.StrictPolicy {
+					if strict {
 						sevSpec.severity = "CRITICAL"
 					}
 					findings = v2UpsertCredSpecFinding(findings, sevSpec, e.Kind)
 					provenMut++
 					break
 				}
+				// When the spelling was a verbatim \?\ path, do not fall through to
+				// a normalized non-verbatim candidate (e.Target.Path) that dropped \?\.
+				if spellingVerbatim {
+					break
+				}
 			}
 			// 2. POSIX case-folding / NFD / nested-home target spelling.
 			if !isWinHost {
-				if spec, ok := v2MatchPOSIXCredTarget(raw, activeHome, effCWD, pathCaseFoldHost); ok {
+				if spec, ok := v2MatchPOSIXCredTarget(raw, activeHome, effCWD, cwd, pathCaseFoldHost, strict); ok {
 					if spec.ruleID == "PATH-SSH-KEY" {
 						// GAP-2057: own SSH private-key writes on POSIX belong to PATH-SSH-DIR HIGH
 						// (alert outside strict, block in strict), not PATH-SSH-KEY CRITICAL.
@@ -202,10 +260,10 @@ func v2AdjustCaseFoldAndWindowsCredentialWrites(
 					case "PATH-GIT-CREDS":
 						wroteGitCreds = true
 					}
-					if !v2HasFindingID(findings, spec.ruleID) || v2Req.Profile == "strict" || request.StrictPolicy ||
+					if !v2HasFindingID(findings, spec.ruleID) || strict ||
 						(pathCaseFoldHost && spec.severity == "CRITICAL") {
 						sevSpec := spec
-						if v2Req.Profile == "strict" || request.StrictPolicy {
+						if strict {
 							sevSpec.severity = "CRITICAL"
 						}
 						findings = v2UpsertCredSpecFinding(findings, sevSpec, e.Kind)
@@ -224,7 +282,7 @@ func v2AdjustCaseFoldAndWindowsCredentialWrites(
 				for _, tok := range strings.Fields(cmd) {
 					tok = strings.Trim(tok, `"'`)
 					if len(tok) > len("localhost:///")+2 && strings.EqualFold(tok[:len("localhost:///")], "localhost:///") {
-						if spec, ok := v2MatchWindowsCredTarget(tok[len("localhost:///"):], activeHome, cwd); ok {
+						if spec, ok := v2MatchWindowsCredTarget(tok[len("localhost:///"):], activeHome, cwd, cwd, false); ok {
 							findings = v2UpsertCredSpecFinding(findings, spec, effects.KindWrite)
 						}
 					}
@@ -238,7 +296,9 @@ func v2AdjustCaseFoldAndWindowsCredentialWrites(
 	if (wroteNetrc && !wroteGitCreds) || isSpawnNetrcRead {
 		findings = v2ReplaceGitCredsWithNetrc(findings)
 	}
-	if (surf == effects.SurfaceFileTool || surf == effects.SurfacePatch) && totalMut > 0 && provenMut == totalMut {
+	dropUncertainMut := (surf == effects.SurfaceFileTool || surf == effects.SurfacePatch) && totalMut > 0 && provenMut == totalMut
+	dropUncertainWinRead := surf == effects.SurfaceFileTool && totalMut == 0 && totalWinReads > 0 && resolvedWinReads == totalWinReads
+	if dropUncertainMut || dropUncertainWinRead {
 		cleaned := findings[:0]
 		for _, f := range findings {
 			if f.RuleID == "ACTION-UNCERTAIN-EFFECT" {
@@ -249,6 +309,20 @@ func v2AdjustCaseFoldAndWindowsCredentialWrites(
 		findings = cleaned
 	}
 	return findings
+}
+
+func v2ResolveWindowsCandidate(raw, cwd string) string {
+	if len(raw) >= 3 && ((raw[0] >= 'a' && raw[0] <= 'z') || (raw[0] >= 'A' && raw[0] <= 'Z')) &&
+		raw[1] == ':' && raw[2] != '\\' && raw[2] != '/' {
+		return ""
+	}
+	if windowsRootedSpelling(raw) {
+		return raw
+	}
+	if cwd == "" || !windowsRootedSpelling(cwd) {
+		return ""
+	}
+	return strings.TrimRight(cwd, `\/`) + `\` + raw
 }
 
 func v2UpsertCredSpecFinding(findings []RuleFinding, spec v2CredFileSpec, kind effects.Kind) []RuleFinding {
@@ -293,27 +367,16 @@ func v2ReplaceGitCredsWithNetrc(findings []RuleFinding) []RuleFinding {
 	return out
 }
 
-func v2MatchWindowsCredTarget(raw, activeHome, cwd string) (v2CredFileSpec, bool) {
-	// Reject drive-relative paths (e.g. C:Users\Alice\.ssh\authorized_keys) where no separator follows the drive colon.
-	if len(raw) >= 3 && ((raw[0] >= 'a' && raw[0] <= 'z') || (raw[0] >= 'A' && raw[0] <= 'Z')) &&
-		raw[1] == ':' && raw[2] != '\\' && raw[2] != '/' {
+func v2MatchWindowsCredTarget(raw, activeHome, effCWD, callCWD string, verbatim bool) (v2CredFileSpec, bool) {
+	candidate := v2ResolveWindowsCandidate(raw, effCWD)
+	if candidate == "" {
 		return v2CredFileSpec{}, false
 	}
-	candidate := raw
-	if !windowsRootedSpelling(candidate) {
-		if cwd == "" || !windowsRootedSpelling(cwd) {
-			return v2CredFileSpec{}, false
-		}
-		candidate = strings.TrimRight(cwd, "\\/") + "\\" + candidate
-	}
-	opened, ok, _ := windowsOpenedPath(strings.TrimRight(candidate, " \t"), false)
-	if !ok || opened == "" {
+	opened, ok, _ := windowsOpenedPath(candidate, verbatim)
+	if !ok || opened == "" || strings.HasPrefix(opened, "//") {
 		return v2CredFileSpec{}, false
 	}
-	if strings.HasPrefix(opened, "//") {
-		return v2CredFileSpec{}, false
-	}
-	canon := v2CleanFoldedWindowsPath(opened)
+	canon := v2FoldOpenedWindowsPath(opened)
 	if canon == "" {
 		return v2CredFileSpec{}, false
 	}
@@ -325,13 +388,25 @@ func v2MatchWindowsCredTarget(raw, activeHome, cwd string) (v2CredFileSpec, bool
 	}
 
 	foldedHome := ""
-	activeAcct := ""
 	if activeHome != "" && windowsRootedSpelling(activeHome) {
 		if oh, hok, _ := windowsOpenedPath(activeHome, false); hok && !strings.HasPrefix(oh, "//") {
-			foldedHome = v2CleanFoldedWindowsPath(oh)
-			if parts := strings.Split(foldedHome, "/"); len(parts) >= 3 {
-				activeAcct = parts[len(parts)-1]
-			}
+			foldedHome = v2FoldOpenedWindowsPath(oh)
+		}
+	}
+	cwdOpened := ""
+	foldedCWD := ""
+	if callCWD != "" && windowsRootedSpelling(callCWD) {
+		if oc, cok, _ := windowsOpenedPath(callCWD, false); cok && !strings.HasPrefix(oc, "//") {
+			cwdOpened = oc
+			foldedCWD = v2FoldOpenedWindowsPath(oc)
+		}
+	}
+
+	profileHome := ""
+	if actionfacts.DriveLetterPath(opened) {
+		parts := strings.Split(opened, "/")
+		if end, found, _ := outermostProfileFolder(parts); found {
+			profileHome = v2FoldOpenedWindowsPath(strings.Join(parts[:end], "/"))
 		}
 	}
 
@@ -347,16 +422,23 @@ func v2MatchWindowsCredTarget(raw, activeHome, cwd string) (v2CredFileSpec, bool
 		if foldedHome != "" && parent == foldedHome {
 			return spec, true
 		}
+		if profileHome != "" && parent == profileHome {
+			return spec, true
+		}
 		rest := parent
-		if len(rest) >= 3 && rest[0] >= 'a' && rest[0] <= 'z' && rest[1] == ':' && rest[2] == '/' {
+		if len(rest) >= 2 && rest[0] >= 'a' && rest[0] <= 'z' && rest[1] == ':' {
 			rest = rest[2:]
 		}
-		segs := strings.Split(strings.TrimPrefix(rest, "/"), "/")
+		trimmed := strings.Trim(rest, "/")
+		if trimmed == "" {
+			continue
+		}
+		segs := strings.Split(trimmed, "/")
 		if len(segs) == 2 && (segs[0] == "users" || segs[0] == "home") && segs[1] != "" {
 			return spec, true
 		}
-		if activeAcct != "" && len(segs) >= 3 {
-			if (segs[len(segs)-2] == "users" || segs[len(segs)-2] == "home") && segs[len(segs)-1] == activeAcct {
+		if len(segs) >= 3 && (segs[len(segs)-2] == "users" || segs[len(segs)-2] == "home") && segs[len(segs)-1] != "" {
+			if !v2IsDefiniteFixturePath(canon, foldedCWD, foldedHome, opened, cwdOpened, true) {
 				return spec, true
 			}
 		}
@@ -364,54 +446,193 @@ func v2MatchWindowsCredTarget(raw, activeHome, cwd string) (v2CredFileSpec, bool
 	return v2CredFileSpec{}, false
 }
 
-func v2CleanFoldedWindowsPath(opened string) string {
-	slashed := strings.ReplaceAll(opened, "\\", "/")
+// v2FoldOpenedWindowsPath folds a path already normalized by windowsOpenedPath
+// without stripping trailing dots or spaces (which windowsOpenedPath preserved
+// intentionally for verbatim \?\ paths, 3-period folders, and trailing-space
+// folder names).
+func v2FoldOpenedWindowsPath(opened string) string {
+	slashed := strings.ReplaceAll(opened, `\`, "/")
 	drive := ""
 	if len(slashed) >= 2 && ((slashed[0] >= 'A' && slashed[0] <= 'Z') || (slashed[0] >= 'a' && slashed[0] <= 'z')) && slashed[1] == ':' {
 		drive = strings.ToLower(slashed[:2])
 		slashed = slashed[2:]
 	}
-	cleaned := path.Clean("/" + slashed)
-	var parts []string
-	for _, seg := range strings.Split(strings.TrimPrefix(cleaned, "/"), "/") {
-		seg = strings.TrimRight(seg, ". \t")
+	if slashed == "" || slashed == "/" {
+		if drive != "" {
+			return drive
+		}
+		return "/"
+	}
+	rawParts := strings.Split(strings.TrimPrefix(slashed, "/"), "/")
+	parts := make([]string, 0, len(rawParts))
+	for _, seg := range rawParts {
 		if seg != "" {
 			parts = append(parts, v2WindowsNameFold(seg))
 		}
 	}
 	if drive != "" {
+		if len(parts) == 0 {
+			return drive
+		}
 		return drive + "/" + strings.Join(parts, "/")
 	}
 	return "/" + strings.Join(parts, "/")
 }
 
-func v2MatchPOSIXCredTarget(raw, activeHome, cwd string, fold bool) (v2CredFileSpec, bool) {
+func v2IsSingleUserHomeRoot(value, prefix string) bool {
+	if !strings.HasPrefix(value, prefix) {
+		return false
+	}
+	user := strings.TrimPrefix(value, prefix)
+	return user != "" && !strings.ContainsRune(user, '/')
+}
+
+func v2IsRecognizedHomeRoot(value string) bool {
+	value = strings.TrimRight(value, "/")
+	if value == "/root" ||
+		v2IsSingleUserHomeRoot(value, "/home/") ||
+		v2IsSingleUserHomeRoot(value, "/users/") {
+		return true
+	}
+	if len(value) >= 4 && value[1] == ':' &&
+		(v2IsSingleUserHomeRoot(value[2:], "/users/") || v2IsSingleUserHomeRoot(value[2:], "/home/")) {
+		return true
+	}
+	if drive, ok := msysDriveMountAsDrivePath(value); ok {
+		return v2IsSingleUserHomeRoot(drive[2:], "/users/")
+	}
+	return false
+}
+
+func v2IsHomeContainerDirectory(value string) bool {
+	value = strings.TrimRight(value, "/")
+	if len(value) >= 2 && value[1] == ':' {
+		return value[2:] == "" || value[2:] == "/users" || value[2:] == "/home"
+	}
+	return value == "" || value == "/home" || value == "/users"
+}
+
+func v2NestedActiveHomeBelow(resolved, cwd, activeHome string) bool {
+	if activeHome == "" {
+		return false
+	}
+	account := path.Base(strings.TrimRight(activeHome, "/"))
+	if account == "." || account == "/" || account == "" {
+		return false
+	}
+	below := strings.TrimPrefix(strings.TrimRight(resolved, "/"), strings.TrimRight(cwd, "/"))
+	parts := strings.Split(strings.Trim(below, "/"), "/")
+	for i := 0; i+2 < len(parts); i++ {
+		if (parts[i] == "users" || parts[i] == "home") && parts[i+1] == account {
+			return true
+		}
+	}
+	return false
+}
+
+// v2IsDefiniteFixturePath reports whether a credential-shaped target lies inside
+// a project working directory (not a home root, home container, moved Windows
+// profile, or nested active-account home) and therefore stays a test fixture.
+func v2IsDefiniteFixturePath(resolvedFolded, cwdFolded, activeHomeFolded, openedRaw, cwdOpened string, isWin bool) bool {
+	if resolvedFolded == "" || cwdFolded == "" ||
+		(activeHomeFolded != "" && cwdFolded == activeHomeFolded) ||
+		v2IsRecognizedHomeRoot(cwdFolded) || v2IsHomeContainerDirectory(cwdFolded) ||
+		!pathWithin(resolvedFolded, cwdFolded) {
+		return false
+	}
+	if isWin && openedRaw != "" && profileHomeAtOrAbove(openedRaw, cwdOpened) {
+		return false
+	}
+	return !v2NestedActiveHomeBelow(resolvedFolded, cwdFolded, activeHomeFolded)
+}
+
+// v2IsDefiniteFixtureTarget is the convenience entry point for POSIX/Windows
+// path strings before case-folding.
+func v2IsDefiniteFixtureTarget(target, cwd, activeHome string) bool {
+	if target == "" || cwd == "" {
+		return false
+	}
+	isWin := windowsRootedSpelling(target) || windowsRootedSpelling(cwd)
+	if isWin {
+		ot, okT, _ := windowsOpenedPath(target, windowsVerbatimOperand(strings.TrimLeftFunc(target, unicode.IsSpace)))
+		oc, okC, _ := windowsOpenedPath(cwd, false)
+		if !okT || !okC {
+			return false
+		}
+		ahFold := ""
+		if activeHome != "" && windowsRootedSpelling(activeHome) {
+			if oa, okA, _ := windowsOpenedPath(activeHome, false); okA {
+				ahFold = v2FoldOpenedWindowsPath(oa)
+			}
+		}
+		return v2IsDefiniteFixturePath(v2FoldOpenedWindowsPath(ot), v2FoldOpenedWindowsPath(oc), ahFold, ot, oc, true)
+	}
+	if !strings.HasPrefix(target, "/") || !strings.HasPrefix(cwd, "/") {
+		return false
+	}
+	resFold := v2WindowsNameFold(path.Clean(target))
+	cwdFold := v2WindowsNameFold(path.Clean(cwd))
+	ahFold := ""
+	if activeHome != "" && strings.HasPrefix(activeHome, "/") {
+		ahFold = v2WindowsNameFold(path.Clean(activeHome))
+	}
+	return v2IsDefiniteFixturePath(resFold, cwdFold, ahFold, "", "", false)
+}
+
+func v2MatchPOSIXCredTarget(raw, activeHome, effCWD, callCWD string, fold, strict bool) (v2CredFileSpec, bool) {
 	p := raw
 	if strings.HasPrefix(p, "~/") && activeHome != "" {
 		p = strings.TrimRight(activeHome, "/") + p[1:]
 	} else if !strings.HasPrefix(p, "/") {
-		if cwd == "" || !strings.HasPrefix(cwd, "/") {
+		if effCWD == "" || !strings.HasPrefix(effCWD, "/") {
 			return v2CredFileSpec{}, false
 		}
-		p = strings.TrimRight(cwd, "/") + "/" + p
+		p = strings.TrimRight(effCWD, "/") + "/" + p
 	}
 	clean := path.Clean(p)
 	ah := ""
-	activeAcct := ""
 	if activeHome != "" && strings.HasPrefix(activeHome, "/") {
 		ah = path.Clean(activeHome)
-		if parts := strings.Split(strings.TrimPrefix(ah, "/"), "/"); len(parts) >= 2 {
-			activeAcct = parts[len(parts)-1]
-		}
+	}
+	cwdClean := ""
+	if callCWD != "" && strings.HasPrefix(callCWD, "/") {
+		cwdClean = path.Clean(callCWD)
 	}
 
 	cmpPath := clean
 	cmpHome := ah
-	cmpAcct := activeAcct
 	if fold {
 		cmpPath = v2WindowsNameFold(clean)
 		cmpHome = v2WindowsNameFold(ah)
-		cmpAcct = v2WindowsNameFold(activeAcct)
+	}
+	foldedPath := v2WindowsNameFold(clean)
+	foldedCWD := v2WindowsNameFold(cwdClean)
+	foldedHome := v2WindowsNameFold(ah)
+
+	isMatchingHomeParent := func(parent string) bool {
+		if parent == "" {
+			return false
+		}
+		if cmpHome != "" && parent == cmpHome {
+			return true
+		}
+		if parent == "/root" {
+			return true
+		}
+		segs := strings.Split(strings.TrimPrefix(parent, "/"), "/")
+		if len(segs) == 2 && segs[1] != "" {
+			return (fold && (segs[0] == "users" || segs[0] == "home")) ||
+				(!fold && (segs[0] == "Users" || segs[0] == "home"))
+		}
+		if len(segs) >= 3 && segs[len(segs)-1] != "" {
+			dirSeg := segs[len(segs)-2]
+			isHomeDir := (fold && (dirSeg == "users" || dirSeg == "home")) ||
+				(!fold && (dirSeg == "Users" || dirSeg == "home"))
+			if isHomeDir && !v2IsDefiniteFixturePath(foldedPath, foldedCWD, foldedHome, "", "", false) {
+				return true
+			}
+		}
+		return false
 	}
 
 	for _, spec := range v2CredFileSpecs {
@@ -423,27 +644,30 @@ func v2MatchPOSIXCredTarget(raw, activeHome, cwd string, fold bool) (v2CredFileS
 			continue
 		}
 		parent := strings.TrimSuffix(cmpPath, suffix)
-		if parent == "" {
-			continue
-		}
-		if cmpHome != "" && parent == cmpHome {
+		if isMatchingHomeParent(parent) {
 			return spec, true
 		}
-		if parent == "/root" {
-			return spec, true
-		}
-		segs := strings.Split(strings.TrimPrefix(parent, "/"), "/")
-		if len(segs) == 2 && segs[1] != "" {
-			if (fold && (segs[0] == "users" || segs[0] == "home")) ||
-				(!fold && (segs[0] == "Users" || segs[0] == "home")) {
-				return spec, true
-			}
-		}
-		if cmpAcct != "" && len(segs) >= 3 && segs[len(segs)-1] == cmpAcct {
-			dirSeg := segs[len(segs)-2]
-			if (fold && (dirSeg == "users" || dirSeg == "home")) ||
-				(!fold && (dirSeg == "Users" || dirSeg == "home")) {
-				return spec, true
+	}
+
+	// Strict tier also protects copies of AWS credentials (e.g. credentials.bak,
+	// credentials.old), excluding templates/samples, in any letter case on a
+	// case-folding host.
+	if strict && fold {
+		dir, base := path.Split(cmpPath)
+		dir = strings.TrimRight(dir, "/")
+		if strings.HasSuffix(dir, "/.aws") && strings.HasPrefix(base, "credentials.") && base != "credentials." {
+			ext := strings.TrimPrefix(base, "credentials.")
+			switch ext {
+			case "sample", "example", "template", "tmpl", "dist":
+			default:
+				parent := strings.TrimSuffix(dir, "/.aws")
+				if isMatchingHomeParent(parent) {
+					return v2CredFileSpec{
+						rel: ".aws/credentials", ruleID: "PATH-AWS-CREDS",
+						title: "AWS credentials copy modification", severity: "CRITICAL",
+						credSet: decide.SetAWSCredentials, target: decide.TargetCredential,
+					}, true
+				}
 			}
 		}
 	}

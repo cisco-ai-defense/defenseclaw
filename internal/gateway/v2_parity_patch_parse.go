@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"unicode"
 
 	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
 	"github.com/defenseclaw/defenseclaw/internal/shellparse"
@@ -671,7 +672,10 @@ func v2ParityCleanPatchPath(s string) string {
 }
 
 func v2ParityLexicalAbs(rawPath, cwd string) string {
-	rawPath = strings.TrimSpace(rawPath)
+	rawPath = strings.TrimLeftFunc(rawPath, unicode.IsSpace)
+	if !windowsVerbatimOperand(rawPath) {
+		rawPath = strings.TrimRightFunc(rawPath, unicode.IsSpace)
+	}
 	if rawPath == "" {
 		return ""
 	}
@@ -685,7 +689,10 @@ func v2ParityLexicalAbs(rawPath, cwd string) string {
 }
 
 func v2ParityRawJoined(rawPath, cwd string) string {
-	rawPath = strings.TrimSpace(rawPath)
+	rawPath = strings.TrimLeftFunc(rawPath, unicode.IsSpace)
+	if !windowsVerbatimOperand(rawPath) {
+		rawPath = strings.TrimRightFunc(rawPath, unicode.IsSpace)
+	}
 	if rawPath == "" {
 		return ""
 	}
@@ -723,7 +730,11 @@ func v2ParityCWDIsSymlink(request trustedActionRequest, cwd string) bool {
 }
 
 func v2ParityNormalizeSystemPath(p string) string {
-	s := strings.ReplaceAll(strings.TrimSpace(p), `\`, "/")
+	trimmed := strings.TrimLeftFunc(p, unicode.IsSpace)
+	if !windowsVerbatimOperand(trimmed) {
+		trimmed = strings.TrimRightFunc(trimmed, unicode.IsSpace)
+	}
+	s := strings.ReplaceAll(trimmed, `\`, "/")
 	if s == "" {
 		return ""
 	}
