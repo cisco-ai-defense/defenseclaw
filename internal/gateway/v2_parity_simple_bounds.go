@@ -127,6 +127,14 @@ func v2ApplySimpleCommandFailureParity(
 		facts.Parse.Dialect != actionfacts.DialectCMD {
 		return findings
 	}
+	gitUpdateCWD := request.Input.CWD
+	if cwd := request.ResolvedWriteTargets[hookpaths.CWDKey]; !filepath.IsAbs(gitUpdateCWD) && filepath.IsAbs(cwd) {
+		gitUpdateCWD = filepath.Clean(cwd)
+	}
+	if wholeCommandKnown && facts.Parse.Dialect == actionfacts.DialectPOSIX &&
+		hookpaths.GitUpdateBeforeWriteInside(wholeCommand, gitUpdateCWD, facts.ActiveHome) {
+		findings = withSimpleCommandFindings(findings, trustedActionGitUpdateWriteFindings(request.EnforcementCapable))
+	}
 	if (len(findings) == 0 || v2OnlyUncertainEffect(findings)) && wholeCommandKnown && v2IsOpaqueWrapperPathBashCall(wholeCommand) {
 		return nil
 	}

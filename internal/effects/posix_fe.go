@@ -521,7 +521,7 @@ func (w *posixWalker) ifClause(cmd *syntax.IfClause, cond bool) {
 }
 
 func (w *posixWalker) declClause(st *syntax.Stmt, cmd *syntax.DeclClause, cond, pipeIn bool) {
-	c := &Cmd{Cond: cond, PipeIn: pipeIn, Pipeline: w.pipeDepth > 0, PipeLast: w.pipeDepth > 0 && w.pipeLast, Span: span(cmd)}
+	c := &Cmd{Cond: cond, PipeIn: pipeIn, Pipeline: w.pipeDepth > 0, PipeLast: w.pipeDepth > 0 && w.pipeLast, DeclBuiltin: true, Span: span(cmd)}
 	// Only `export` (or declare/typeset -x) puts a variable in the environment of
 	// the commands that follow; a plain declare/local/readonly does not (round 8 E).
 	variant := ""
@@ -706,12 +706,16 @@ func (w *posixWalker) redirs(st *syntax.Stmt, c *Cmd) {
 				red.FD = 1
 			}
 		case syntax.DplOut, syntax.DplIn:
-			// `>&word`: a numeric word is an fd dup (ignored); a file word is a
-			// stdout+stderr file write (review N9 R4/V20c).
+			// `>&word` (and `1>&word`): a numeric word or `-` is an fd dup/close;
+			// a static non-numeric word or a word with a literal `/` (which can
+			// never expand to an fd number, e.g. `>& "$HOME/.defenseclaw/..."`)
+			// is a stdout+stderr file write (review N9 R4/V20c, GAP-2143).
 			red.Op = RedirDup
 			red.In = r.Op == syntax.DplIn && red.FD < 0
 			if r.Op == syntax.DplOut && r.Word != nil {
-				if tw := w.word(r.Word); tw.Static && !allDigits(tw.Value) && tw.Value != "-" {
+				tw := w.word(r.Word)
+				if (tw.Static && !allDigits(tw.Value) && tw.Value != "-") ||
+					(!tw.Static && (r.N == nil || r.N.Value == "1") && posixWordHasLiteralSlash(r.Word)) {
 					red.Op = RedirWrite
 					red.FD = 1
 				}
@@ -1696,4 +1700,32 @@ func prependProgram(st *syntax.Stmt, word *syntax.Word) (*syntax.Stmt, bool) {
 		return &cp, true
 	}
 	return nil, false
+}
+
+func posixWordHasLiteralSlash(word *syntax.Word) bool {
+	if word == nil {
+		return false
+	}
+	found := false
+	syntax.Walk(word, func(node syntax.Node) bool {
+		if found {
+			return false
+		}
+		switch typed := node.(type) {
+		case *syntax.Lit:
+			if strings.Contains(typed.Value, "/") {
+				found = true
+				return false
+			}
+		case *syntax.SglQuoted:
+			if strings.Contains(typed.Value, "/") {
+				found = true
+				return false
+			}
+		case *syntax.CmdSubst, *syntax.ArithmExp, *syntax.ParamExp:
+			return false
+		}
+		return true
+	})
+	return found
 }

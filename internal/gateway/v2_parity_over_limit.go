@@ -402,13 +402,25 @@ func v2XargsStaticInputTwinRequests(request trustedActionRequest) []trustedActio
 	if !known || len(command) > 64<<10 || !strings.Contains(command, "xargs") || !strings.Contains(command, "|") {
 		return nil
 	}
-	rewritten, ok := v2XargsRewriteCommand(command)
-	if !ok || rewritten == "" || rewritten == command {
+	readings := xargsStaticInputReadings(command, request.Input.ActiveHome)
+	if len(readings) == 0 {
+		if rewritten, ok := v2XargsRewriteCommand(command); ok && rewritten != "" && rewritten != command {
+			readings = []string{rewritten}
+		}
+	}
+	if len(readings) == 0 {
 		return nil
 	}
-	twin := bashReadingRequest(request, command, rewritten)
-	twin.readingTwin = true
-	return []trustedActionRequest{twin}
+	twins := make([]trustedActionRequest, 0, len(readings))
+	for _, rewritten := range readings {
+		if rewritten == "" || rewritten == command {
+			continue
+		}
+		twin := bashReadingRequest(request, command, rewritten)
+		twin.readingTwin = true
+		twins = append(twins, twin)
+	}
+	return twins
 }
 
 func v2XargsRewriteCommand(command string) (string, bool) {

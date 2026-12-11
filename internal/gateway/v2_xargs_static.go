@@ -550,6 +550,9 @@ func xargsStaticCallTwin(call *syntax.CallExpr, input, home string) (syntax.Comm
 	if options.replace == "" {
 		args := append(make([]*syntax.Word, 0, len(call.Args)-index+len(items)), call.Args[index:]...)
 		for _, item := range items {
+			if strings.HasPrefix(item, "~") {
+				item = "./" + item
+			}
 			args = append(args, xargsQuotedWord(item))
 		}
 		return &syntax.CallExpr{Args: args}, true
@@ -572,7 +575,11 @@ func xargsStaticCallTwin(call *syntax.CallExpr, input, home string) (syntax.Comm
 				args = append(args, arg)
 				continue
 			}
-			args = append(args, xargsQuotedWord(strings.ReplaceAll(value, options.replace, item)))
+			replaced := strings.ReplaceAll(value, options.replace, item)
+			if strings.HasPrefix(value, options.replace) && strings.HasPrefix(replaced, "~") {
+				replaced = "./" + replaced
+			}
+			args = append(args, xargsQuotedWord(replaced))
 		}
 		calls = append(calls, &syntax.Stmt{Cmd: &syntax.CallExpr{Args: args}})
 	}

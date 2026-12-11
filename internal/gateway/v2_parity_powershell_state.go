@@ -87,6 +87,9 @@ func v2ProvenStateMutationPath(facts actionfacts.Facts, request trustedActionReq
 				return true
 			}
 		}
+		if matchesActiveDefenseClawStateInLine(projected, candidate, nil, request.ResolvedWriteTargets) {
+			return true
+		}
 		if provenStateCandidateMatches(projected, command, candidate, request, nil) {
 			return true
 		}
@@ -192,16 +195,18 @@ func v2ApplyIndirectWindowsKeyReadParity(request trustedActionRequest, findings 
 		return findings
 	}
 	home := request.Input.ActiveHome
-	if !windowsShapedPath(home) && !windowsShapedPath(request.Input.CWD) &&
-		request.Input.DialectHint != actionfacts.DialectPowerShell &&
-		!trustedPowerShellExecutionTool(request.Input.Tool) {
+	low := strings.ToLower(cmd)
+	psTool := trustedPowerShellExecutionTool(request.Input.Tool)
+	winOrPS := windowsShapedPath(home) || windowsShapedPath(request.Input.CWD) ||
+		request.Input.DialectHint == actionfacts.DialectPowerShell || psTool
+	if !winOrPS && !strings.Contains(low, ".ssh") {
 		return findings
 	}
 	dialect := request.Input.DialectHint
-	if dialect == actionfacts.DialectNone || dialect == actionfacts.DialectPOSIX {
-		low := strings.ToLower(cmd)
-		if trustedPowerShellExecutionTool(request.Input.Tool) ||
-			strings.Contains(low, "$env:") || strings.Contains(low, "${env:") ||
+	if psTool {
+		dialect = actionfacts.DialectPowerShell
+	} else if dialect == actionfacts.DialectNone || dialect == actionfacts.DialectPOSIX {
+		if strings.Contains(low, "$env:") || strings.Contains(low, "${env:") ||
 			strings.Contains(low, "get-content") || strings.Contains(low, "join-path") ||
 			strings.Contains(low, "powershell") || strings.Contains(low, "pwsh") {
 			dialect = actionfacts.DialectPowerShell

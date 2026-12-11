@@ -457,6 +457,10 @@ func v2StateRootMutationProof(
 		}
 		if strings.HasPrefix(c, stateRoot+"/") {
 			rel := strings.TrimPrefix(c, stateRoot+"/")
+			if kind == string(effects.KindDelete) && hasEff && !rawEff.Target.Subtree && rawEff.Target.Glob == "" &&
+				strings.ContainsAny(path.Base(c), "*?[") {
+				continue
+			}
 			if v2RelPathIsActiveState(rel) || (prog == "rsync" && strings.Contains(call.Command, "--delete")) {
 				return decide.Proof{
 					Kind:      effectProofKind(kind),

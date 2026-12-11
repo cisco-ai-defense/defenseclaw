@@ -216,10 +216,47 @@ func v2ApplyLoopAndLoginStateParity(
 					return v2ParityAppendRule(findings, v2ParityStateWriteFinding())
 				}
 			}
-			if len(pairs) > 0 && len(scs) == 0 && !request.simpleCommandPass {
+			if len(pairs) > 0 && !request.simpleCommandPass {
 				repl := strings.NewReplacer(pairs...)
 				if sub := repl.Replace(command); sub != command {
-					scs = append(scs, actionfacts.SimpleCommand{Text: sub, CWD: cwd, LoginGuess: true})
+					if len(scs) == 0 {
+						scs = append(scs, actionfacts.SimpleCommand{Text: sub, CWD: cwd, LoginGuess: true})
+					}
+					if f2, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(sub), ""); err == nil {
+						hitRedir := false
+						syntax.Walk(f2, func(n syntax.Node) bool {
+							if hitRedir {
+								return false
+							}
+							st, ok := n.(*syntax.Stmt)
+							if !ok || len(st.Redirs) == 0 {
+								return true
+							}
+							for _, r := range st.Redirs {
+								if r == nil || r.Word == nil {
+									continue
+								}
+								switch r.Op {
+								case syntax.RdrOut, syntax.AppOut, syntax.RdrClob, syntax.RdrAll, syntax.AppAll, syntax.DplOut:
+									var buf bytes.Buffer
+									if syntax.NewPrinter().Print(&buf, r.Word) == nil {
+										tgt := strings.Trim(strings.TrimSpace(buf.String()), `"'`)
+										if r.Op == syntax.DplOut && !strings.Contains(tgt, "/") {
+											continue
+										}
+										if checkTarget(tgt, cwd, true, false) {
+											hitRedir = true
+											return false
+										}
+									}
+								}
+							}
+							return true
+						})
+						if hitRedir {
+							return v2ParityAppendRule(findings, v2ParityStateWriteFinding())
+						}
+					}
 				}
 			}
 		}

@@ -69,8 +69,21 @@ func v2IsUnreadStopParsingCall(cmd string) bool {
 	bf := strings.Fields(before)
 	if len(bf) > 0 {
 		prog := strings.TrimSuffix(path.Base(strings.ReplaceAll(bf[0], `\`, "/")), ".exe")
-		if prog == "cmd" || prog == "pwsh" || prog == "powershell" || prog == "nxc" || prog == "netexec" {
+		if prog == "cmd" || prog == "pwsh" || prog == "powershell" {
 			return true
+		}
+		if prog == "nxc" || prog == "netexec" {
+			for _, tok := range strings.Fields(after) {
+				lt := strings.ToLower(tok)
+				if tok == "-u" || tok == "-p" || tok == "-H" ||
+					strings.HasPrefix(tok, "-u") || strings.HasPrefix(tok, "-p") || strings.HasPrefix(tok, "-H") ||
+					strings.HasPrefix(lt, "--hash") || strings.HasPrefix(lt, "--ntlm") ||
+					strings.HasPrefix(lt, "--kerberos") || strings.HasPrefix(lt, "--sam") ||
+					strings.HasPrefix(lt, "--lsa") || strings.HasPrefix(lt, "--ntds") ||
+					tok == "-x" || tok == "-X" || tok == "-M" {
+					return true
+				}
+			}
 		}
 	}
 	return false
@@ -290,9 +303,9 @@ func v2CallIsCmpProgram(res effects.Result) bool {
 
 func v2IsAuthorizedKeysLinkArchiveOrRedirect(call effects.Call, res effects.Result, lowHome string) bool {
 	low := strings.ToLower(call.Command)
-	// Hardlink/symlink cp of authorized_keys (cp -l / -s / --link / -al)
-	if strings.Contains(low, "cp ") && (strings.Contains(low, " -l ") || strings.Contains(low, " -s ") ||
-		strings.Contains(low, "--link") || strings.Contains(low, "--symbolic-link") || strings.Contains(low, " -al ")) {
+	// Hardlink/symlink cp of authorized_keys (cp -l / -s / --link / -al; case-sensitive so -L dereference does not match -l)
+	if strings.Contains(low, "cp ") && (strings.Contains(call.Command, " -l ") || strings.Contains(call.Command, " -s ") ||
+		strings.Contains(low, "--link") || strings.Contains(low, "--symbolic-link") || strings.Contains(call.Command, " -al ")) {
 		return true
 	}
 	// Archive creation or diff --output containing authorized_keys (case-sensitive for -c vs -C dir flag)

@@ -541,6 +541,28 @@ func v2ParityWrapToolCallFindings(
 			findings = withUnknownFinding(findings, boundedTruncatedFinding(bounded.Of(bounded.Depth), action.EnforcementCapable))
 		}
 	}
+	for _, nested := range windowsNestedReadings(action) {
+		if nested.unjudged {
+			findings = withHostTwinFindings(findings, trustedToolCallFindingsOf(ctx, nested.request, mcpServer, secureClient))
+		} else {
+			nestedFindings := trustedToolCallFindingsOf(ctx, nested.request, mcpServer, secureClient)
+			if !secureClient {
+				nestedFindings = agentHookConfigFindings(ctx, nested.request, nestedFindings)
+			}
+			nestedFindings = v2TrustedToolCallParityFindings(ctx, nested.request, nestedFindings, mcpServer, secureClient)
+			nestedFindings = defenseClawControlFindings(ctx, nested.request, nestedFindings)
+			nestedFindings = withFloorRaiseOnlyMark(nested.request, nestedFindings, 0)
+			findings = withHostTwinFindings(findings, nestedFindings)
+		}
+		if action.posixReadingTwin && nested.request.Input.DialectHint == actionfacts.DialectPowerShell {
+			pt := nested.request
+			pt.Input.DialectHint = ""
+			pt.windowsShellDialect, pt.windowsPowerShellReading, pt.posixReadingTwin = false, nil, false
+			ptFindings := trustedToolCallFindingsOf(ctx, pt, mcpServer, secureClient)
+			ptFindings = withFloorRaiseOnlyMark(pt, ptFindings, 0)
+			findings = withHostTwinFindings(findings, ptFindings)
+		}
+	}
 	standaloneParams, hasStandaloneParams := paramsStandaloneRequest(action)
 	if twin, ok := argvTextTwinRequest(action); ok {
 		findings = withArgvTextTwinMark(findings, trustedToolCallFindingsOf(ctx, twin, mcpServer, secureClient), action.EnforcementCapable)

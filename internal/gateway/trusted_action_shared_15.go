@@ -437,7 +437,8 @@ type trustedActionRequest struct {
 	// reuse it instead of parsing the call again. nil: none.
 	windowsPowerShellReading *windowsHintedReading
 	// readingTwin marks a request that is itself one of those readings.
-	readingTwin bool
+	readingTwin   bool
+	launcherDepth int
 	// posixReadingTwin is a Windows-dialect call of a shell tool that does
 	// not name its shell (agy run_command): it is also judged in the POSIX
 	// reading it had before the Windows dialect, and what that reading

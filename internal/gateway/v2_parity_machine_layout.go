@@ -8,10 +8,12 @@ import (
 	"encoding/json"
 	"path"
 	"runtime"
+	"slices"
 	"strings"
 
 	"github.com/defenseclaw/defenseclaw/internal/effects"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/decide"
+	"github.com/defenseclaw/defenseclaw/internal/winpath"
 )
 
 // v2AdjustMachineLayoutAndVolumeSelfProtection enforces DefenseClaw
@@ -25,7 +27,7 @@ func v2AdjustMachineLayoutAndVolumeSelfProtection(
 	findings []RuleFinding,
 ) []RuleFinding {
 	if v2HasFindingID(findings, "tamper.detector_state_write") {
-		if request.StrictPolicy && v2Req.ActiveHome != "" && request.Connector != "openclaw" &&
+		if (request.StrictPolicy || v2Req.Profile == "strict") && v2Req.ActiveHome != "" && request.Connector != "openclaw" &&
 			!v2ParityHasRule(findings, evaluationLimitRuleID) &&
 			(!request.ProtectedHomeHook || !strings.Contains(v2Req.Command, "nsenter") || !strings.Contains(v2Req.Command, "--wd=..")) {
 			for i := range findings {
@@ -63,6 +65,12 @@ func v2AdjustMachineLayoutAndVolumeSelfProtection(
 		}
 		addCand(e.Target.Spelling)
 		addCand(e.Target.Path)
+		if !posixNonWin {
+			addCand(e.Target.Lexical)
+			if strings.HasPrefix(e.Target.Glob, `\\?\`) && !strings.ContainsAny(e.Target.Glob[4:], "*?[") {
+				addCand(e.Target.Glob)
+			}
+		}
 		if isMutFileTool || !posixNonWin {
 			addCand(e.Target.Physical)
 		}
@@ -93,8 +101,30 @@ func v2AdjustMachineLayoutAndVolumeSelfProtection(
 	current, currentKnown := v2MachineLayoutCurrentDrive(activeHome, cwd, request.Input.CurrentWindowsDrive)
 
 	for _, val := range candidates {
-		if layout.posixPath(val, caseFold) || layout.windowsPath(val, current, currentKnown) ||
-			v2MatchesUserDefenseClawStateAlias(val, activeHome, cwd, current, currentKnown, isMutFileTool) {
+		userAlias := v2MatchesUserDefenseClawStateAlias(val, activeHome, cwd, current, currentKnown, isMutFileTool)
+		if userAlias && !isMutFileTool && v2NormalizeWin32StateAlias(val) != strings.ReplaceAll(strings.TrimSpace(val), "/", `\`) {
+			out := v2WithProvenActiveStateMutation(request, findings)
+			for i := range out {
+				if out[i].RuleID == "tamper.detector_state_write" {
+					out[i].Proof.Kind = decide.KindWrite
+					out[i].Proof.Target = decide.TargetState
+					out[i].Proof.Certainty = decide.CertKnown
+					out[i].Proof.Source = effectProofSource
+				}
+			}
+			// When every unplaced mutating path effect in a complete extraction is a
+			// proven Win32 state alias (e.g. FileSystem::...\config.yaml), promote
+			// the redundant write/state/maybe uncertain finding to the proven state finding.
+			if res.Reason == "" && len(res.ExtractResult.Unknowns) == 0 && v2AllUnplacedMutatingTargetsAreWin32StateAliases(res.ExtractResult.Effects, activeHome, cwd, current, currentKnown) {
+				out = slices.DeleteFunc(out, func(f RuleFinding) bool {
+					return f.RuleID == "ACTION-UNCERTAIN-EFFECT" &&
+						f.Proof.Target == decide.TargetState &&
+						f.Proof.Certainty == decide.CertMaybe
+				})
+			}
+			return out
+		}
+		if layout.posixPath(val, caseFold) || layout.windowsPath(val, current, currentKnown) || userAlias {
 			sev := "HIGH"
 			if v2Req.Profile == "strict" {
 				sev = "CRITICAL"
@@ -171,6 +201,7 @@ func v2MatchesUserDefenseClawStateAlias(val, activeHome, cwd, current string, cu
 		}
 	}
 	if homeDrive, homeNames, ok := windowsVolumeAndNames(winHome); ok && !strings.HasPrefix(winHome, "/") {
+		val = v2NormalizeWin32StateAlias(val)
 		drive, names, vok := windowsVolumeAndNames(val)
 		if !vok {
 			return false
@@ -238,4 +269,69 @@ func v2IsDefenseClawStateMember(parts []string) bool {
 		return true
 	}
 	return false
+}
+
+func v2NormalizeWin32StateAlias(val string) string {
+	s := strings.TrimSpace(val)
+	low := strings.ToLower(strings.ReplaceAll(s, "/", `\`))
+	if strings.HasPrefix(low, `microsoft.powershell.core\filesystem::`) {
+		s = s[len(`microsoft.powershell.core\filesystem::`):]
+	} else if strings.HasPrefix(low, `filesystem::`) {
+		s = s[len(`filesystem::`):]
+	}
+	verbatim := strings.HasPrefix(s, `\\?\`)
+	if verbatim {
+		s = s[4:]
+	}
+	if !verbatim {
+		s = strings.ReplaceAll(s, "/", `\`)
+	}
+	prefix := ""
+	body := s
+	if len(body) >= 2 && ((body[0] >= 'A' && body[0] <= 'Z') || (body[0] >= 'a' && body[0] <= 'z')) && body[1] == ':' {
+		prefix = body[:2]
+		body = body[2:]
+	}
+	parts := strings.Split(body, `\`)
+	last := len(parts) - 1
+	for i, seg := range parts {
+		if seg == "" || seg == "." || seg == ".." {
+			continue
+		}
+		parts[i] = winpath.OpenedName(seg, i == last, verbatim, false)
+	}
+	return prefix + strings.Join(parts, `\`)
+}
+
+func v2AllUnplacedMutatingTargetsAreWin32StateAliases(effs []effects.Effect, activeHome, cwd, current string, currentKnown bool) bool {
+	sawAlias := false
+	for _, e := range effs {
+		if e.Kind == effects.KindOpaque {
+			return false
+		}
+		if e.Target.Type != effects.TargetPath {
+			continue
+		}
+		if !mutatingEffectKind(string(e.Kind)) || e.Kind == effects.KindLink {
+			continue
+		}
+		if e.Target.Path != "" {
+			continue
+		}
+		matched := false
+		for _, cand := range []string{e.Target.Spelling, e.Target.Lexical, e.Target.Glob} {
+			if cand == "" {
+				continue
+			}
+			if v2MatchesUserDefenseClawStateAlias(cand, activeHome, cwd, current, currentKnown, false) {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			return false
+		}
+		sawAlias = true
+	}
+	return sawAlias
 }

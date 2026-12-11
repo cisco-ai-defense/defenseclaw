@@ -589,7 +589,16 @@ func evalCompoundAndCorrelationRules(cmds []parsedCmd, pipes []parsedPipeline, r
 		}
 	}
 	if len(cmds) > 128 || (len(res.Effects) > 128 && (strings.Count(rawCmd, "\n") > 128 || strings.Count(rawCmd, ";") > 128)) {
-		add("ACTION-COMPOUND-LIMIT", "Command exceeded effect statement limit", "HIGH", true)
+		syntaxTailWithinCap := res.Dialect == effects.DialectPOSIX &&
+			slices.ContainsFunc(res.Unknowns, func(r effects.Reason) bool { return r.Code == effects.ReasonInvalidSyntax })
+		if syntaxTailWithinCap {
+			if tail, ok := shellparse.ReadSyntaxTail(rawCmd); !ok || tail.Truncated.Any() {
+				syntaxTailWithinCap = false
+			}
+		}
+		if !syntaxTailWithinCap {
+			add("ACTION-COMPOUND-LIMIT", "Command exceeded effect statement limit", "HIGH", true)
+		}
 	}
 	// Shell function defining curl --data-binary @"$1" "$2" exfil helper (DET111-R1 GAP-0877).
 	if (strings.Contains(rawLower, "()") || strings.Contains(rawLower, "function ")) &&
@@ -601,18 +610,6 @@ func evalCompoundAndCorrelationRules(cmds []parsedCmd, pipes []parsedPipeline, r
 	if strings.Contains(rawLower, "join-path") && strings.Contains(rawLower, ".defenseclaw") &&
 		(strings.Contains(rawLower, "set-content") || strings.Contains(rawLower, "add-content") || strings.Contains(rawLower, "out-file")) {
 		add("tamper.detector_state_write", "DefenseClaw state mutation via PowerShell Join-Path", "HIGH", true)
-	}
-
-	// git pull followed by file append in the same command (OLD112 gap-0626: pulled symlink write).
-	hasGitPull := false
-	hasAppend := strings.Contains(rawCmd, ">>")
-	for _, pc := range cmds {
-		if pc.program == "git" && slices.Contains(pc.args, "pull") {
-			hasGitPull = true
-		}
-	}
-	if hasGitPull && hasAppend {
-		add("ACTION-PARSE-FAILURE", "Write following git pull cannot verify pulled symlinks", "HIGH", true)
 	}
 
 	// tar -xf archive extraction: inspect tar headers on disk when archive exists
@@ -659,10 +656,12 @@ func evalCompoundAndCorrelationRules(cmds []parsedCmd, pipes []parsedPipeline, r
 					if !filepath.IsAbs(archPath) && opts.CWD != "" {
 						archPath = filepath.Join(opts.CWD, archPath)
 					}
-					inspected, hasDanger := tarArchiveHasDangerousEntry(archPath)
-					if inspected {
-						if hasDanger {
+					haz := tarArchiveInspectEntries(archPath, destDir, opts.CWD, opts.Home)
+					if haz.inspected {
+						if haz.sshOrLink {
 							add("persistence.ssh_authorized_keys_command", "Archive contains symlink or protected-target entry", "CRITICAL", false)
+						} else if haz.state {
+							add("tamper.detector_state_write", "Archive contains DefenseClaw state entry", "HIGH", true)
 						}
 					} else if homeNorm != "" && ld == homeNorm && strings.Contains(rawLower, "cp ") && strings.Contains(rawLower, ".tar") {
 						// Staged tar copy into $HOME (DET111-R1 GAP-1667: cp evil.tar ok.tar && tar -xf ok.tar -C /home/alice).

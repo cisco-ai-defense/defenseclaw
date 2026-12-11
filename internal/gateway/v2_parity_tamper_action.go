@@ -119,6 +119,7 @@ type v2InlineArchiveResult struct {
 	stateWrite     bool
 	stateUnknown   bool
 	readOnlyInline bool
+	cleanArchive   bool
 	caps           bounded.CapSet
 }
 
@@ -198,28 +199,7 @@ func v2EvalInlineAndArchiveState(request trustedActionRequest, facts actionfacts
 			}
 		}
 		if !out.stateWrite {
-			for _, whole := range read.Whole {
-				if !judge.holds(whole.Folder) {
-					continue
-				}
-				landing, present, listed := whole.Landing()
-				if !present {
-					continue
-				}
-				if !listed {
-					out.stateUnknown = true
-					continue
-				}
-				for _, full := range landing {
-					if judge.reaches(full) {
-						out.stateWrite = true
-						break
-					}
-				}
-				if out.stateWrite {
-					break
-				}
-			}
+			v2EvalArchiveWholeState(command, read, judge, &out)
 		}
 	}
 	return out
@@ -239,10 +219,10 @@ func v2ApplyInlineAndArchiveStateParity(ctx context.Context, request trustedActi
 	if !known || strings.TrimSpace(command) == "" {
 		return findings
 	}
-	// 1. find -exec / -execdir / -ok / -okdir child twins & handed-entry writers (GAP-0501, GAP-0660).
+	// 1. find -exec / -execdir / -ok / -okdir child twins & handed-entry writers (GAP-0501, GAP-0660, GAP-2498).
 	if strings.Contains(command, "find") {
-		if v2FindOrXargsHandsStateToWriter(request, facts) {
-			findings = v2DropUncertainEffectFindings(findings)
+		if v2FindOrXargsHandsStateToWriter(request, facts) || findGlobTwinStateMutation(facts, request) {
+			findings = v2DropStateUncertainEffectFindings(findings)
 			findings = v2WithProvenActiveStateMutation(request, findings)
 		}
 		if (ctx == nil || ctx.Value(v2FindExecGuardKey{}) == nil) &&
@@ -278,6 +258,16 @@ func v2ApplyInlineAndArchiveStateParity(ctx context.Context, request trustedActi
 					}
 				}
 			}
+		}
+	}
+
+	// GNU target-directory (-t/--target-directory, including clustered -at/-rt/-st) state writes & unknown sources (GAP-1250, GAP-1260).
+	if strings.Contains(command, "-") {
+		if written, unknownSource := provenTargetDirectoryStateWrite(request); written {
+			findings = v2DropStateUncertainEffectFindings(findings)
+			findings = v2WithProvenActiveStateMutation(request, findings)
+		} else if unknownSource {
+			findings = withTrustedActionLimitFinding(findings, request.EnforcementCapable)
 		}
 	}
 
@@ -322,6 +312,10 @@ func v2ApplyInlineAndArchiveStateParity(ctx context.Context, request trustedActi
 		// Proven read-only inline Python code (e.g. json.load(open(sys.argv[1])))
 		// must not trigger a false-positive ACTION-UNCERTAIN-EFFECT alert (tamper_min2).
 		findings = v2DropUncertainEffectFindings(findings)
+	} else if res.cleanArchive {
+		// A plain archive whose listed members all land outside protected files
+		// must not trigger a false-positive state ACTION-UNCERTAIN-EFFECT alert (GAP-1173).
+		findings = v2DropStateUncertainEffectFindings(findings)
 	}
 	return findings
 }

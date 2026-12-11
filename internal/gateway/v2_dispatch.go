@@ -93,6 +93,12 @@ func v2RequestFromTrustedAction(request trustedActionRequest) V2EvalRequest {
 		windowsShapedPath(in.CWD) ||
 		windowsShapedPath(in.ActiveHome)
 	dialect := v2DialectFromActionFacts(in.DialectHint)
+	if !win && in.WindowsHookHost && in.DialectHint == "" {
+		if rawCmd, ok := trustedBashCommandInput(in); ok && v2IsPowerShellLauncherCmd(rawCmd) {
+			win = true
+			dialect = effects.DialectPowerShell
+		}
+	}
 	if win && !actionfacts.KnownTool(in.Tool) && in.DialectHint == "" && (actionfacts.ArgumentCodeBody(in) || v2HasCodeOnlyArgs(in.Args)) {
 		win = false
 		dialect = effects.DialectPOSIX

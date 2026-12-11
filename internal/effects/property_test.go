@@ -293,7 +293,7 @@ var refClass = func() map[string]string {
 	add("special", "git")
 	// Windows table (lower case)
 	add("writes", "copy", "xcopy", "robocopy", "move", "ren", "rename", "del", "erase", "rd", "rmdir", "mklink", "icacls", "cacls", "takeown",
-		"attrib", "certutil", "bitsadmin", "set-content", "add-content", "out-file", "copy-item", "cpi", "move-item", "mi", "remove-item", "ri",
+		"attrib", "certutil", "bitsadmin", "set-content", "add-content", "out-file", "clear-content", "clc", "copy-item", "cpi", "move-item", "mi", "remove-item", "ri",
 		"new-item", "ni", "set-acl", "invoke-webrequest", "invoke-restmethod", "iwr", "irm", "tee-object")
 	add("reads", "type", "get-content", "gc")
 	// Get-ChildItem lists names (metadata), never content (rel-1-0-10:GAP-2368)

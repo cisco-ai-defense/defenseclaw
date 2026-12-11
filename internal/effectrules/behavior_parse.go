@@ -90,7 +90,15 @@ func extractParsedCommandsWithContext(res effects.Result, call effects.Call, opt
 		case effects.DialectCMD:
 			return parseCMDCommandsWith(call.Command, allowHostLauncher)
 		default:
-			return parsePOSIXCommandsWith(call.Command, allowHostLauncher)
+			cs, ps := parsePOSIXCommandsWith(call.Command, allowHostLauncher)
+			lowTrim := strings.ToLower(strings.TrimSpace(call.Command))
+			if strings.HasPrefix(lowTrim, "start-process ") || strings.HasPrefix(lowTrim, "saps ") {
+				if pcs, pps := parsePSCommandsWith(call.Command, allowHostLauncher); len(pcs) > 0 {
+					cs = append(cs, pcs...)
+					ps = append(ps, pps...)
+				}
+			}
+			return cs, ps
 		}
 	default:
 		return nil, nil
@@ -420,6 +428,11 @@ func parsePSCommandsWith(command string, allowHostLauncher bool) ([]parsedCmd, [
 	sc, _, err := psparse.ParseEffects(command, psparse.Options{Dialect: psparse.DialectUnknown})
 	if err != nil || sc == nil {
 		return nil, nil
+	}
+	for _, d := range sc.Diagnostics {
+		if d.Reason == psparse.ReasonUnbalanced {
+			return nil, nil
+		}
 	}
 	var cmds []parsedCmd
 	var pipes []parsedPipeline
@@ -970,6 +983,7 @@ func expandSubCommandsWith(cmds []parsedCmd, depth int, allowHostLauncher bool) 
 				for i := 1; i+1 < len(pc.args); i++ {
 					if strings.EqualFold(pc.args[i], "-argumentlist") || strings.EqualFold(pc.args[i], "-args") {
 						argStr := managed.PowerShellLiteralValue(strings.Trim(pc.args[i+1], `"'`))
+						argStr = strings.ReplaceAll(argStr, `\"`, `"`)
 						subCmds, subPipes := parsePSCommands(targetProg + " " + argStr)
 						expCmds, expPipes := expandSubCommands(subCmds, depth+1)
 						out = append(out, expCmds...)

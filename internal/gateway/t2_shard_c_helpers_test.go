@@ -4,16 +4,11 @@
 package gateway
 
 import (
-	"context"
 	"errors"
 	"os"
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
-	"github.com/defenseclaw/defenseclaw/internal/guardrail"
-	"github.com/defenseclaw/defenseclaw/internal/guardrail/bounded"
 )
 
 // unprovenAlerts counts the audit rows of the links-unproven decision.
@@ -101,31 +96,4 @@ var _ = func(t *testing.T, dir string) (string, string) {
 		return f.name, f.path
 	}
 	return "", ""
-}
-
-type gap0674ChainAnswers struct {
-	Caps                     bounded.CapSet
-	Has, Content, Unplaced   bool
-	Exact, Proof             string
-	ExactOK, ProofOK         bool
-	Projection, WithReadRule guardrail.ToolChainProjection
-	Placed, PlacedFixtureCWD *gap0674ChainAnswers
-}
-
-func gap0674Answers(facts actionfacts.Facts, place bool) gap0674ChainAnswers {
-	var a gap0674ChainAnswers
-	a.Caps = facts.CredentialPathReadCaps(context.Background())
-	a.Has = facts.HasCredentialPathReads()
-	a.Content = credentialFileContentRead(facts)
-	a.Unplaced = hasUnplacedRelativePath(facts)
-	a.Exact, a.ExactOK = exactSecretReadChainDigest(facts)
-	a.Proof, a.ProofOK = credentialFileReadProofDigest(facts)
-	projectTrustedActionChainSteps(&a.Projection, facts, nil)
-	projectTrustedActionChainSteps(&a.WithReadRule, facts, []RuleFinding{{RuleID: "PATH-ENV-FILE", Severity: "HIGH"}})
-	if place {
-		placed := gap0674Answers(placeSecretReadPaths(facts, "/reported/work"), false)
-		fixture := gap0674Answers(placeSecretReadPaths(facts, "/reported/test/fixtures"), false)
-		a.Placed, a.PlacedFixtureCWD = &placed, &fixture
-	}
-	return a
 }

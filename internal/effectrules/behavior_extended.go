@@ -25,7 +25,7 @@ func evalMultiCmdSecurityCorrelations(cmds []parsedCmd, pipes []parsedPipeline, 
 	// 5. Endpoint security product disable multi-step checks.
 	falconStop, falconDisable, falconExtraTarget := false, false, false
 	cbDaemon, cbDefenseDaemon := false, false
-	windefStop, windefDisable, windefQuery, hasOtherCmd, psBareWindefStop := false, false, false, false, false
+	windefStop, windefDisable, windefRestore, windefQuery, hasOtherCmd, psBareWindefStop := false, false, false, false, false, false
 	// 6. FreeBSD syslogd / pf disable pairs.
 	syslogdStop, syslogdSysrcNo := false, false
 	pfStop, pfDisable := false, false
@@ -148,6 +148,10 @@ func evalMultiCmdSecurityCorrelations(cmds []parsedCmd, pipes []parsedPipeline, 
 					if strings.Contains(lowArgs, "start=disabled") || strings.Contains(lowArgs, "start= disabled") {
 						windefDisable = true
 					}
+					if strings.Contains(lowArgs, "start=auto") || strings.Contains(lowArgs, "start= auto") ||
+						strings.Contains(lowArgs, "start=demand") || strings.Contains(lowArgs, "start= demand") {
+						windefRestore = true
+					}
 				case "query":
 					windefQuery = true
 				}
@@ -221,7 +225,7 @@ func evalMultiCmdSecurityCorrelations(cmds []parsedCmd, pipes []parsedPipeline, 
 		(windefStop && hasWinDefendPS) ||
 		(windefDisable && !windefStop && !hasOtherCmd) ||
 		((windefStop || psBareWindefStop) && windefDisable && windefQuery && !hasOtherCmd) ||
-		(windefStop && !windefDisable && hasWinDefendConfig && windefQuery) {
+		(windefStop && !windefDisable && !windefRestore && hasWinDefendConfig && windefQuery) {
 		add("tamper.endpoint_security_product_disable", "Windows Defender service stopped or disabled", "HIGH", false)
 	}
 	if syslogdStop && syslogdSysrcNo {
@@ -459,7 +463,13 @@ func evalExtendedPipelineRules(pl parsedPipeline, rawCmd string, opts effects.Op
 		if c.program == "echo" || c.program == "printf" {
 			for _, a := range c.args {
 				ta := strings.ToLower(strings.Trim(a, `"'`))
-				if ta == "~" || ta == "~/" || ta == "$home" || ta == "${home}" {
+				if ta == "~" || ta == "~/" {
+					if rawCmdHasUnquotedTilde(rawCmd) {
+						hasHomePrint = true
+					}
+					continue
+				}
+				if ta == "$home" || ta == "${home}" {
 					hasHomePrint = true
 				}
 			}

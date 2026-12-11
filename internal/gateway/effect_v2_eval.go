@@ -482,11 +482,16 @@ func v2KnownProtectedMutationProofs(f *semanticpb.EffectFact, flavor effects.Fla
 		}
 	}
 	hasCallLinkState := callLinkLexical || v2HasCallLinkSelfProtection(f)
-	if !hasCallLinkState && !v2StateTreeDestMayBeDirOK(f) && (!v2MutationTargetKnown(f) || (!v2MutationReasonsAccounted(f) && !v2IsStaticShellRedirWrite(f))) {
+	resolvedNonCanonShellRC := t.GetPath() == "" && f.GetTargetState() == "known" &&
+		f.GetReason() == string(effects.ReasonNonCanonicalPath) &&
+		slices.ContainsFunc(t.GetProtected(), func(m *semanticpb.ProtectedMatch) bool {
+			return m.GetSet() == effectrules.SetShellRC && m.GetState() == semantic.ProtectedKnown
+		})
+	if !hasCallLinkState && !resolvedNonCanonShellRC && !v2StateTreeDestMayBeDirOK(f) && (!v2MutationTargetKnown(f) || (!v2MutationReasonsAccounted(f) && !v2IsStaticShellRedirWrite(f))) {
 		return nil, false
 	}
 	canonOK := effectrules.CanonicalAbsolute(t.GetPath(), flavor)
-	if !canonOK && !hasCallLinkState {
+	if !canonOK && !hasCallLinkState && !resolvedNonCanonShellRC {
 		return nil, false
 	}
 	if v2StateTreeDestMayBeDirOK(f) {

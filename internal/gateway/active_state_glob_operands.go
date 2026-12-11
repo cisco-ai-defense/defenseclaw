@@ -185,7 +185,27 @@ func stateOperandWords(command actionfacts.CommandFact) ([]string, bool) {
 
 func globbedStateCommandMutates(command actionfacts.CommandFact, words []string, home, cwd string) bool {
 	operands, options := splitStateOperands(words)
-	expanded := func(word string) bool { return stateWordExpands(word) }
+	quotedWords := make(map[string]bool)
+	unquotedWords := make(map[string]bool)
+	if len(command.Arguments) == len(words)+1 {
+		for i, argument := range command.Arguments[1:] {
+			w := words[i]
+			if w == "" {
+				continue
+			}
+			if argument.Quote == actionfacts.QuoteSingle || argument.Quote == actionfacts.QuoteDouble {
+				quotedWords[w] = true
+			} else {
+				unquotedWords[w] = true
+			}
+		}
+	}
+	expanded := func(word string) bool {
+		if quotedWords[word] && !unquotedWords[word] {
+			return false
+		}
+		return stateWordExpands(word)
+	}
 	switch strings.ToLower(command.Program) {
 	case "rm", "unlink", "rmdir", "shred":
 		// A word with no static spelling (`$X`) can expand to nothing, so a

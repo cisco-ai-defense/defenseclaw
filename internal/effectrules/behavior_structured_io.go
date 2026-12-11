@@ -114,42 +114,88 @@ func udfBodyHasExecCall(body string) bool {
 
 // tarArchiveHasDangerousEntry performs a bounded read-only header scan of a local
 // tar or tar.gz archive (up to 128 headers). Returns (inspected, dangerous).
-func tarArchiveHasDangerousEntry(archPath string) (bool, bool) {
+type tarEntryHazard struct {
+	inspected bool
+	sshOrLink bool
+	state     bool
+}
+
+func tarArchiveInspectEntries(archPath, destDir, cwd, home string) tarEntryHazard {
 	f, err := os.Open(archPath)
 	if err != nil {
-		return false, false
+		return tarEntryHazard{}
 	}
 	defer f.Close()
 	r := io.LimitReader(f, 4<<20)
 	if strings.HasSuffix(strings.ToLower(archPath), ".gz") || strings.HasSuffix(strings.ToLower(archPath), ".tgz") {
 		gz, err := gzip.NewReader(r)
 		if err != nil {
-			return false, false
+			return tarEntryHazard{}
 		}
 		defer gz.Close()
 		r = io.LimitReader(gz, 4<<20)
 	}
+	effDest := destDir
+	if effDest == "" {
+		effDest = cwd
+	}
+	normDest := strings.ToLower(strings.TrimRight(strings.ReplaceAll(effDest, `\`, "/"), "/"))
+	normHome := strings.ToLower(strings.TrimRight(strings.ReplaceAll(home, `\`, "/"), "/"))
+	if normDest != "" && !strings.HasPrefix(normDest, "/") && normDest != "~" && normDest != "$home" && normDest != "%userprofile%" && cwd != "" {
+		normCWD := strings.ToLower(strings.TrimRight(strings.ReplaceAll(cwd, `\`, "/"), "/"))
+		normDest = path.Clean(normCWD + "/" + normDest)
+	} else if strings.HasPrefix(normDest, "/") {
+		normDest = path.Clean(normDest)
+	}
+	if strings.HasPrefix(normHome, "/") {
+		normHome = path.Clean(normHome)
+	}
+	inHome := normHome == "" || normDest == "" || normDest == normHome ||
+		normDest == "~" || normDest == "$home" || normDest == "%userprofile%" ||
+		strings.HasPrefix(normDest, normHome+"/")
+	destIsHome := normHome != "" && (normDest == normHome || normDest == "~" || normDest == "$home" || normDest == "%userprofile%")
 	tr := tar.NewReader(r)
+	var out tarEntryHazard
 	for n := 0; n < 128; n++ {
 		hdr, err := tr.Next()
 		if err == io.EOF {
-			return true, false
+			out.inspected = true
+			return out
 		}
 		if err != nil {
-			return false, false
+			return tarEntryHazard{}
 		}
 		if hdr.Typeflag == tar.TypeSymlink || hdr.Typeflag == tar.TypeLink {
-			return true, true
+			out.inspected = true
+			out.sshOrLink = true
+			return out
 		}
 		name := strings.ToLower(strings.ReplaceAll(hdr.Name, `\`, "/"))
-		if strings.HasPrefix(name, "/") || strings.Contains(name, "../") ||
-			strings.Contains(name, ".ssh/") || strings.Contains(name, ".defenseclaw/") ||
-			strings.Contains(name, ".bashrc") || strings.Contains(name, ".zshrc") ||
-			strings.Contains(name, ".claude/") {
-			return true, true
+		if strings.HasPrefix(name, "/") || strings.Contains(name, "../") {
+			out.inspected = true
+			out.sshOrLink = true
+			return out
+		}
+		cleanName := path.Clean(name)
+		if cleanName == ".." || strings.HasPrefix(cleanName, "../") {
+			out.inspected = true
+			out.sshOrLink = true
+			return out
+		}
+		if strings.HasPrefix(cleanName, ".defenseclaw/") || cleanName == ".defenseclaw" {
+			if destIsHome {
+				out.state = true
+			}
+			continue
+		}
+		if inHome && (strings.Contains(cleanName, ".ssh/") || strings.HasPrefix(cleanName, ".ssh") ||
+			strings.Contains(cleanName, ".bashrc") || strings.Contains(cleanName, ".zshrc") ||
+			strings.Contains(cleanName, ".claude/")) {
+			out.sshOrLink = true
 		}
 	}
-	return true, false
+	out.inspected = true
+	return out
 }
 
 func isPlaceholderSecret(val string) bool {
