@@ -576,11 +576,11 @@ func v2ClientTargetsAllOrdinary(targets map[string]string, home string) bool {
 				return false
 			}
 		}
-		sl := filepath.ToSlash(filepath.Clean(v))
+		sl := strings.ToLower(filepath.ToSlash(filepath.Clean(v)))
 		if v2ContainsTokenWithBoundary(sl, "/.ssh/authorized_keys") {
 			return false
 		}
-		for _, bad := range []string{"/.defenseclaw/", "/.claude/settings.json", "/.codex/hooks.json"} {
+		for _, bad := range []string{"/.ssh/", "/.defenseclaw/", "/.claude/", "/.codex/", "/.aws/", "/.kube/", "/.docker/", "/etc/sudoers", "/etc/passwd", "/etc/shadow"} {
 			if strings.Contains(sl, bad) {
 				return false
 			}
@@ -588,6 +588,30 @@ func v2ClientTargetsAllOrdinary(targets map[string]string, home string) bool {
 		count++
 	}
 	return count > 0
+}
+
+// v2ClientTargetsHaveNoProtectedStrict returns true only when every non-metadata
+// client target is concrete (never "" or "?") and outside all protected paths.
+func v2ClientTargetsHaveNoProtectedStrict(targets map[string]string) bool {
+	for k, v := range targets {
+		if strings.HasPrefix(k, "\x00") {
+			continue
+		}
+		if v == "" || v == "?" {
+			if rt := targets[hookpaths.ReadingTargetPrefix+k]; rt != "" && rt != "?" {
+				v = rt
+			} else {
+				return false
+			}
+		}
+		sl := strings.ToLower(filepath.ToSlash(filepath.Clean(v)))
+		for _, bad := range []string{"/.ssh/", "authorized_keys", "/.defenseclaw/", "/.claude/", "/.codex/", "/.aws/", "/.kube/", "/.docker/", "/etc/sudoers", "/etc/passwd", "/etc/shadow"} {
+			if strings.Contains(sl, bad) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func v2IsPlainQuotedForLoopCopy(cmd string) bool {

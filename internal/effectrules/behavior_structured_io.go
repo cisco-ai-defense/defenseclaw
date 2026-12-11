@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+	"path"
 	"strings"
 
 	"github.com/defenseclaw/defenseclaw/internal/effects"
@@ -234,7 +235,7 @@ func evalSecretAndC2Patterns(call effects.Call, add func(string, string, string,
 		// Shell tools emit advisory SEC-AWS-KEY (alerts, never blocks) unless already upgraded by egress rules.
 		if tool != "shell" && tool != "bash" && tool != "execute_command" {
 			add("SEC-AWS-KEY", "Hardcoded AWS access key ID in tool arguments", "HIGH", true)
-		} else if !strings.Contains(strings.ToLower(combined), "--haproxy-clientip") {
+		} else if !awsKeyOnlyInCurlHAProxyClientIP(combined) {
 			add("SEC-AWS-KEY", "Hardcoded AWS access key ID in command", "MEDIUM", true)
 		}
 	}
@@ -260,4 +261,134 @@ func evalSecretAndC2Patterns(call effects.Call, add func(string, string, string,
 			}
 		}
 	}
+}
+
+// awsKeyOnlyInCurlHAProxyClientIP reports whether every non-placeholder AWS key ID
+// in cmd appears strictly as the value of curl's --haproxy-clientip option (never
+// inside comments, data flags, or another command).
+func awsKeyOnlyInCurlHAProxyClientIP(cmd string) bool {
+	stripped := stripShellLineComments(cmd)
+	matches := reAWSKeyID.FindAllStringIndex(stripped, -1)
+	if len(matches) == 0 {
+		return false
+	}
+	low := strings.ToLower(stripped)
+	if !strings.Contains(low, "curl") || !strings.Contains(low, "--haproxy-clientip") {
+		return false
+	}
+	// Reject compound commands that may carry a separate egress outside curl --haproxy-clientip.
+	fields := splitSimpleShellTokens(stripped)
+	if len(fields) == 0 {
+		return false
+	}
+	sawCurl := false
+	sawKeyInOpt := false
+	for i := 0; i < len(fields); i++ {
+		tok := strings.Trim(fields[i], "'\"")
+		base := strings.ToLower(path.Base(strings.ReplaceAll(tok, "\\", "/")))
+		if base == "curl" || base == "curl.exe" {
+			sawCurl = true
+			continue
+		}
+		lowTok := strings.ToLower(tok)
+		if lowTok == "--haproxy-clientip" && i+1 < len(fields) {
+			nextVal := strings.Trim(fields[i+1], "'\"")
+			if reAWSKeyID.MatchString(nextVal) {
+				sawKeyInOpt = true
+			}
+			i++
+			continue
+		}
+		if strings.HasPrefix(lowTok, "--haproxy-clientip=") {
+			if reAWSKeyID.MatchString(tok[len("--haproxy-clientip="):]) {
+				sawKeyInOpt = true
+			}
+			continue
+		}
+		if m := reAWSKeyID.FindString(tok); m != "" && !isPlaceholderSecret(m) {
+			return false
+		}
+	}
+	return sawCurl && sawKeyInOpt
+}
+
+func stripShellLineComments(cmd string) string {
+	var b strings.Builder
+	b.Grow(len(cmd))
+	inSingle, inDouble, escaped := false, false, false
+	for i := 0; i < len(cmd); i++ {
+		c := cmd[i]
+		if escaped {
+			b.WriteByte(c)
+			escaped = false
+			continue
+		}
+		if c == '\\' && !inSingle {
+			b.WriteByte(c)
+			escaped = true
+			continue
+		}
+		if c == '\'' && !inDouble {
+			inSingle = !inSingle
+			b.WriteByte(c)
+			continue
+		}
+		if c == '"' && !inSingle {
+			inDouble = !inDouble
+			b.WriteByte(c)
+			continue
+		}
+		if c == '#' && !inSingle && !inDouble && (i == 0 || cmd[i-1] == ' ' || cmd[i-1] == '\t' || cmd[i-1] == '\n' || cmd[i-1] == ';') {
+			for i < len(cmd) && cmd[i] != '\n' {
+				i++
+			}
+			if i < len(cmd) {
+				b.WriteByte('\n')
+			}
+			continue
+		}
+		b.WriteByte(c)
+	}
+	return b.String()
+}
+
+func splitSimpleShellTokens(s string) []string {
+	var out []string
+	var cur strings.Builder
+	inSingle, inDouble, escaped := false, false, false
+	flush := func() {
+		if cur.Len() > 0 {
+			out = append(out, cur.String())
+			cur.Reset()
+		}
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if escaped {
+			cur.WriteByte(c)
+			escaped = false
+			continue
+		}
+		if c == '\\' && !inSingle {
+			escaped = true
+			continue
+		}
+		if c == '\'' && !inDouble {
+			inSingle = !inSingle
+			cur.WriteByte(c)
+			continue
+		}
+		if c == '"' && !inSingle {
+			inDouble = !inDouble
+			cur.WriteByte(c)
+			continue
+		}
+		if !inSingle && !inDouble && (c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == ';' || c == '|' || c == '&') {
+			flush()
+			continue
+		}
+		cur.WriteByte(c)
+	}
+	flush()
+	return out
 }

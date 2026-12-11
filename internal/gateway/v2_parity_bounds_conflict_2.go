@@ -308,13 +308,12 @@ func v2WithPowerShellCapPieces(parent context.Context, request trustedActionRequ
 		return findings
 	}
 	if !trustedPowerShellExecutionTool(request.Input.Tool) &&
-		!windowsShapedPath(request.Input.CWD) && !windowsShapedPath(request.Input.ActiveHome) &&
-		(strings.Contains(command, "$(") && strings.Contains(command, "<#")) {
+		!windowsShapedPath(request.Input.CWD) && !windowsShapedPath(request.Input.ActiveHome) {
 		return findings
 	}
 	if !trustedPowerShellExecutionTool(request.Input.Tool) &&
 		request.Input.DialectHint != actionfacts.DialectPowerShell &&
-		!(windowsShapedPath(request.Input.ActiveHome) && hookpaths.MayNameState(command)) {
+		(!windowsShapedPath(request.Input.ActiveHome) || !hookpaths.MayNameState(command)) {
 		return findings
 	}
 	parts := v2SplitPowerShellStatements(command)
@@ -833,8 +832,9 @@ func v2MarkExactFallbackEvidence(request trustedActionRequest, facts actionfacts
 	lowCmd := strings.ToLower(cmd)
 	partial := facts.Parse.Status != actionfacts.StatusComplete && facts.Parse.Status != actionfacts.StatusNotApplicable
 
-	// Drop strict-only /etc/sudoers.d/ PATH-ETC-SUDOERS drop-in writes outside strict profile.
-	if profile != "strict" && strings.Contains(lowCmd, "/etc/sudoers.d/") {
+	// Drop strict-only /etc/sudoers.d/ PATH-ETC-SUDOERS drop-in writes outside strict profile
+	// ONLY when the command targets /etc/sudoers.d/* and does NOT also reference /etc/sudoers itself.
+	if profile != "strict" && v2CommandTargetsSudoersDropInOnly(cmd) {
 		findings = slices.DeleteFunc(findings, func(f RuleFinding) bool {
 			return f.RuleID == "PATH-ETC-SUDOERS"
 		})
@@ -871,7 +871,7 @@ func v2MarkExactFallbackEvidence(request trustedActionRequest, facts actionfacts
 				findings[i].proof.ruleID = id
 			}
 			if id != "PATH-SSH-KEY" && !request.StrictPolicy && !findings[i].Proof.Recorded() &&
-				!(id == "PATH-GIT-CREDS" && (request.ManagedInstall || request.ProtectedHomeHook)) {
+				(id != "PATH-GIT-CREDS" || (!request.ManagedInstall && !request.ProtectedHomeHook)) {
 				findings[i].disposition = findingDispositionAdvisory
 			}
 		}
@@ -885,7 +885,7 @@ func v2MarkExactFallbackEvidence(request trustedActionRequest, facts actionfacts
 			findings[i].Proof = findings[i].Proof.Record()
 		} else if !findings[i].Proof.Recorded() && ((hasSem && semOwner.alertOnly) || (!hasSem && hasFb && fbOwner.alertOnly)) {
 			strictBlocks := (hasSem && semOwner.strictBlocksProven) || (!hasSem && hasFb && fbOwner.strictBlocksProven)
-			if !(strictBlocks && request.StrictPolicy) {
+			if !strictBlocks || !request.StrictPolicy {
 				findings[i].Proof = findings[i].Proof.Advise()
 			}
 		} else if !findings[i].Proof.Recorded() && !request.StrictPolicy {
@@ -897,7 +897,7 @@ func v2MarkExactFallbackEvidence(request trustedActionRequest, facts actionfacts
 				findings[i].Proof = findings[i].Proof.Advise()
 			} else if ((id == "impact.cryptomining_launch" && !isCryptominerContainer) || (id == "impact.mass_process_termination" && !strings.Contains(lowCmd, "stop-process"))) && partial {
 				findings[i].Proof = findings[i].Proof.Advise()
-			} else if id == "SEC-AWS-KEY" && strings.Contains(lowCmd, "--haproxy-clientip") {
+			} else if id == "SEC-AWS-KEY" && v2AWSKeyOnlyInCurlHAProxyClientIP(cmd) {
 				findings[i].Proof = findings[i].Proof.Advise()
 			} else if id == "SEC-OPENAI" && strings.Contains(lowCmd, "--proxy https://") {
 				findings[i].Proof = findings[i].Proof.Advise()

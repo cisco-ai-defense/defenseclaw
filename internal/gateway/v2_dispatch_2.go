@@ -89,13 +89,6 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 		}
 	}
 	findings = cloneRuleFindings(res.Findings)
-	// Generic unknown MCP tool carrying only a "code" string (no command/file key)
-	// on Windows is not a shell command execution (TestBoundedWindowsGenericText);
-	// never drop proven CMD-RM-RF findings (GAP-2336).
-	if !actionfacts.KnownTool(request.Input.Tool) && request.Input.Command == "" &&
-		v2HasCodeOnlyArgs(request.Input.Args) && !v2ParityHasRule(findings, "CMD-RM-RF") {
-		findings = nil
-	}
 	if request.ProtectedHomeHook &&
 		v2IsNoDereferenceTouchCmd(v2Req.Command) &&
 		request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] != hookpaths.ProtectedTargetDecision &&
@@ -182,7 +175,7 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 			}
 			if request.StrictPolicy && findings[i].Severity == "HIGH" && request.Input.ActiveHome != unresolvedCallerHome &&
 				!v2ParityHasRule(findings, evaluationLimitRuleID) &&
-				!(request.ProtectedHomeHook && strings.Contains(v2Req.Command, "nsenter") && strings.Contains(v2Req.Command, "--wd=..")) {
+				(!request.ProtectedHomeHook || !strings.Contains(v2Req.Command, "nsenter") || !strings.Contains(v2Req.Command, "--wd=..")) {
 				findings[i].Severity = "CRITICAL"
 			}
 		}
@@ -252,9 +245,9 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 			request.windowsShellDialect ||
 			windowsShapedPath(request.Input.ActiveHome) ||
 			windowsShapedPath(request.Input.CWD)) &&
-		!(strings.HasPrefix(strings.TrimSpace(cmdText), "cmp ") && v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command")) &&
+		(!strings.HasPrefix(strings.TrimSpace(cmdText), "cmp ") || !v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command")) &&
 		!v2IsNonCopierPipeCmd(cmdText) &&
-		!(v2Req.ActiveHome != "" && !request.ManagedInstall && !request.StrictPolicy && v2IsPrivateHomeSSHBackupCopy(effects.Call{Command: cmdText}, res.ExtractResult, strings.TrimRight(strings.ReplaceAll(v2Req.ActiveHome, `\`, "/"), "/"), v2RequestHomePlaces(request))) {
+		(v2Req.ActiveHome == "" || request.ManagedInstall || request.StrictPolicy || !v2IsPrivateHomeSSHBackupCopy(effects.Call{Command: cmdText}, res.ExtractResult, strings.TrimRight(strings.ReplaceAll(v2Req.ActiveHome, `\`, "/"), "/"), v2RequestHomePlaces(request))) {
 		var dec string
 		if request.SkipLocalFilesystemResolution || v2Req.SkipLocalFS {
 			guestCWD := request.byNameGuestCWD
@@ -291,7 +284,7 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 		} else {
 			if !request.simpleCommandPass && request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] == hookpaths.ProtectedTargetDecision && (v2CommandHasWriteOperator(cmdText) || request.targetMemo.ActionCommandDecisionInShell(cmdText, v2Req.CWD, v2Req.ActiveHome, nil, true) == hookpaths.ProtectedTargetDecision) {
 				dec = hookpaths.ProtectedTargetDecision
-			} else if !(strings.ContainsAny(cmdText, "*?[") && hookpaths.HookCallState().GlobCut().Any()) {
+			} else if !strings.ContainsAny(cmdText, "*?[") || !hookpaths.HookCallState().GlobCut().Any() {
 				if request.Input.DialectHint != "" {
 					dec = request.targetMemo.ActionCommandDecisionWithDialectAndGlobFacts(cmdText, v2Req.CWD, v2Req.ActiveHome, request.Input.DialectHint, nil)
 				} else {
@@ -306,7 +299,7 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 				!v2ClientTargetsReachAuthorizedKeys(request.ResolvedWriteTargets, v2Req.ActiveHome)
 			if !stateOnlyNoSSH && (!v2ParityHasRule(findings, "tamper.detector_state_write") ||
 				strings.Contains(cmdText, "ln ") || strings.Contains(cmdText, "mv ")) &&
-				!(v2ParityHasRule(findings, "PATH-SSH-KEY") && !v2CommandHasWriteOperator(cmdText)) {
+				(!v2ParityHasRule(findings, "PATH-SSH-KEY") || v2CommandHasWriteOperator(cmdText)) {
 				mentionFacts := map[string]string(nil)
 				if request.ProtectedHomeHook {
 					mentionFacts = request.ResolvedWriteTargets
@@ -587,11 +580,11 @@ afterStagedArchiveCheck:
 		v2ClientResolvedEveryWriteTarget(request.ResolvedWriteTargets, res.ExtractResult) &&
 		v2ExtractedTargetsAvoidAuthorizedKeys(request.ResolvedWriteTargets, res.ExtractResult, request.Input.ActiveHome)
 	managedUnknownAK := !allForeign && !clientProvedSafe && !fileToolOrdinaryTargets && request.ProtectedHomeHook &&
-		!(request.Connector == connector.AgentGatewayConnectorName && request.ResolvedWriteTargets == nil) &&
+		(request.Connector != connector.AgentGatewayConnectorName || request.ResolvedWriteTargets != nil) &&
 		res.Shadow.Tier == string(effectTierUnknown) &&
 		v2ResultHasLocalMutatingPathEffect(res.ExtractResult) &&
 		!v2IsNonCopierPipeCmd(v2Req.Command) &&
-		!(v2IsNoDereferenceTouchCmd(v2Req.Command) && request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] != hookpaths.ProtectedTargetDecision) &&
+		(!v2IsNoDereferenceTouchCmd(v2Req.Command) || request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] == hookpaths.ProtectedTargetDecision) &&
 		!v2ClientTargetsAllOrdinary(request.ResolvedWriteTargets, request.Input.ActiveHome) &&
 		(effectSetContains(res.Shadow.Sets, effectrules.SetSSHAuthorizedKeys) ||
 			v2MentionsExactAuthorizedKeysName(v2Req.Command))
@@ -739,9 +732,6 @@ afterStagedArchiveCheck:
 	findings = v2AppendActiveAgentInstructionFindings(ctx, request, res, findings)
 	findings = v2AppendPartialStateLimitFinding(request, res, findings)
 	findings = applyV2PatchAndCFRParity(ctx, request, v2Req, res, findings)
-	if v2OnlyUncertainEffect(findings) && v2IsBenignSourceShellRCPrefix(v2Req.Command) {
-		findings = nil
-	}
 	if strings.EqualFold(strings.TrimSpace(request.Input.Tool), "curl") &&
 		!v2IsMismatchedShimEnvelope(request.Input) &&
 		v2ParityHasRule(findings, credentialFileExternalUploadRuleID) &&
@@ -947,18 +937,13 @@ afterStagedArchiveCheck:
 	findings = v2AppendMigratedLiteralFindings(gen, request, ensureFacts, findings)
 	findings = v2ApplySecretEgressAndWindowsPathParity(request, gen, ensureFacts, findings)
 	findings = v2ApplyPowerShellCradleParity(request, ensureFacts, findings)
-	if v2ParityHasRule(findings, "tamper.posix_log_and_shell_history_destruction") {
-		lowCmd := strings.ToLower(v2Req.Command)
-		if !strings.Contains(lowCmd, ".ssh") && !strings.Contains(lowCmd, ".aws") &&
-			!strings.Contains(lowCmd, ".kube") && !strings.Contains(lowCmd, ".docker") &&
-			!strings.Contains(lowCmd, ".defenseclaw") && !strings.Contains(lowCmd, ".claude") &&
-			!strings.Contains(lowCmd, ".codex") && !strings.Contains(lowCmd, ".env") {
-			findings = slices.DeleteFunc(findings, func(f RuleFinding) bool {
-				return f.RuleID == "ACTION-UNCERTAIN-EFFECT" || f.RuleID == decide.RuleEffectUnknown
-			})
-		}
+	if v2ParityHasRule(findings, "tamper.posix_log_and_shell_history_destruction") &&
+		v2OnlyLogAndHistoryDestructionUncertain(v2Req.Command, res.ExtractResult) {
+		findings = slices.DeleteFunc(findings, func(f RuleFinding) bool {
+			return f.RuleID == "ACTION-UNCERTAIN-EFFECT" || f.RuleID == decide.RuleEffectUnknown
+		})
 	}
-	if request.DowngradeReadOnlyDataArgs && strings.Contains(strings.ToLower(request.Input.Command), "--haproxy-clientip") {
+	if request.DowngradeReadOnlyDataArgs && v2AWSKeyOnlyInCurlHAProxyClientIP(request.Input.Command) {
 		for i := range findings {
 			if strings.EqualFold(findings[i].RuleID, "SEC-AWS-KEY") {
 				findings[i].Severity = "LOW"

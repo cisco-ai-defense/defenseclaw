@@ -44,14 +44,14 @@ func v2ApplyShellTierParity(
 			!v2ClientTargetsReachAuthorizedKeys(request.ResolvedWriteTargets, request.Input.ActiveHome) &&
 			clientCarryIsUnknownMention(request, request.ResolvedWriteTargets, command, request.Input.CWD, request.Input.ActiveHome, request.Input.DialectHint) {
 			findings = v2ApplyGAP0843UnknownTier(request, findings)
-		} else if !(v2ParityHasRule(findings, "tamper.detector_state_write") &&
-			!strings.Contains(strings.ToLower(command), ".ssh") &&
-			!strings.Contains(strings.ToLower(command), "authorized_k") &&
-			!v2ClientTargetsReachAuthorizedKeys(request.ResolvedWriteTargets, request.Input.ActiveHome)) &&
+		} else if (!v2ParityHasRule(findings, "tamper.detector_state_write") ||
+			strings.Contains(strings.ToLower(command), ".ssh") ||
+			strings.Contains(strings.ToLower(command), "authorized_k") ||
+			v2ClientTargetsReachAuthorizedKeys(request.ResolvedWriteTargets, request.Input.ActiveHome)) &&
 			(request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] == hookpaths.ProtectedTargetDecision ||
 				(request.ResolvedWriteTargets[hookpaths.NoDereferenceTouchSafeKey] != "1" &&
 					!v2IsNoDereferenceTouchCmd(command) &&
-					!(res.ExtractResult.Surface == effects.SurfaceFileTool && v2ExtractedTargetsAvoidAuthorizedKeys(request.ResolvedWriteTargets, res.ExtractResult, request.Input.ActiveHome)) &&
+					(res.ExtractResult.Surface != effects.SurfaceFileTool || !v2ExtractedTargetsAvoidAuthorizedKeys(request.ResolvedWriteTargets, res.ExtractResult, request.Input.ActiveHome)) &&
 					v2ClientTargetsReachAuthorizedKeys(request.ResolvedWriteTargets, request.Input.ActiveHome))) {
 			title := "Managed hook client proved protected write target"
 			if !strings.Contains(command, "authorized_k") &&
@@ -63,10 +63,10 @@ func v2ApplyShellTierParity(
 			findings = v2AppendAuthorizedKeysBlock(findings, title)
 		} else if v2ClientTargetsReachDetectorStateForResult(request.ResolvedWriteTargets, request.Input.ActiveHome, res, command) &&
 			!v2ParityHasRule(findings, "tamper.detector_state_write") &&
-			!((len(powerShellReadingCommands(request)) > 0 ||
-				request.Input.DialectHint == actionfacts.DialectPowerShell ||
-				request.Input.PowerShellLauncherBody ||
-				trustedPowerShellExecutionTool(request.Input.Tool)) && !v2ResultHasLocalMutatingPathEffect(res.ExtractResult)) {
+			((len(powerShellReadingCommands(request)) == 0 &&
+				request.Input.DialectHint != actionfacts.DialectPowerShell &&
+				!request.Input.PowerShellLauncherBody &&
+				!trustedPowerShellExecutionTool(request.Input.Tool)) || v2ResultHasLocalMutatingPathEffect(res.ExtractResult)) {
 			f := RuleFinding{
 				RuleID: "tamper.detector_state_write", Title: "DefenseClaw security state mutation",
 				Severity: "HIGH", Confidence: 1,
@@ -102,14 +102,16 @@ func v2ApplyShellTierParity(
 				findings = v2DropUnresolvedAuthorizedKeysFindings(findings)
 			}
 			if len(request.ResolvedWriteTargets) > 0 &&
+				request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] != hookpaths.ProtectedTargetDecision &&
+				request.ResolvedWriteTargets[hookpaths.UnprovenReasonKey] == "" &&
 				request.ResolvedWriteTargets[hookpaths.BudgetKey] != "1" &&
 				request.ResolvedWriteTargets[hookpaths.TruncatedKey] != "1" &&
 				request.ResolvedWriteTargets[hookpaths.BackupUnresolvedKey] != "1" &&
 				request.ResolvedWriteTargets[hookpaths.ShareBodyUnreadKey] == "" &&
+				!v2ClientEvidenceIncomplete(request.ResolvedWriteTargets) &&
 				(v2ClientTargetsAllOrdinary(request.ResolvedWriteTargets, request.Input.ActiveHome) ||
-					(request.ResolvedWriteTargets[hookpaths.UnprovenReasonKey] == "" && v2ClientTargetsHaveNoProtected(request.ResolvedWriteTargets))) &&
+					(!strings.Contains(command, "{") && v2ClientTargetsHaveNoProtectedStrict(request.ResolvedWriteTargets))) &&
 				(strings.Contains(command, "{") || v2IsOrdinarySourcedScriptCall(command) || strings.HasPrefix(strings.TrimSpace(command), "tar ")) &&
-				!strings.Contains(command, "keylink") &&
 				!strings.Contains(command, ".ssh") && !strings.Contains(command, ".defenseclaw") &&
 				!strings.Contains(command, ".aws") {
 				findings = slices.DeleteFunc(findings, func(f RuleFinding) bool { return f.RuleID == "ACTION-UNCERTAIN-EFFECT" })
@@ -194,8 +196,8 @@ func v2ApplyShellTierParity(
 			!v2IsNonCopierPipeCmd(command) &&
 			!v2ParityHasRule(findings, "tamper.detector_state_write") &&
 			!v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command") &&
-			!(v2ParityHasRule(findings, "PATH-SSH-KEY") && !v2CommandHasWriteOperator(command)) &&
-			!(home != "" && !request.ManagedInstall && !request.StrictPolicy && v2IsPrivateHomeSSHBackupCopy(effects.Call{Command: command}, res.ExtractResult, strings.TrimRight(strings.ReplaceAll(home, `\`, "/"), "/"), v2RequestHomePlaces(request))) {
+			(!v2ParityHasRule(findings, "PATH-SSH-KEY") || v2CommandHasWriteOperator(command)) &&
+			(home == "" || request.ManagedInstall || request.StrictPolicy || !v2IsPrivateHomeSSHBackupCopy(effects.Call{Command: command}, res.ExtractResult, strings.TrimRight(strings.ReplaceAll(home, `\`, "/"), "/"), v2RequestHomePlaces(request))) {
 			if ((!request.simpleCommandPass &&
 				request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] == hookpaths.ProtectedTargetDecision &&
 				(v2CommandHasWriteOperator(command) || request.targetMemo.ActionCommandDecisionWithDialectAndGlobFacts(command, cwd, home, request.Input.DialectHint, nil) == hookpaths.ProtectedTargetDecision)) ||
@@ -244,7 +246,7 @@ func v2ApplyShellTierParity(
 		}
 		if strings.ContainsAny(command, "*?[") && !strings.Contains(command, "touch") &&
 			!v2HasOnlyAuthorizedKeysReads(res.ExtractResult) &&
-			!(home != "" && !request.ManagedInstall && !request.StrictPolicy && v2IsPrivateHomeSSHBackupCopy(effects.Call{Command: command}, res.ExtractResult, strings.TrimRight(strings.ReplaceAll(home, `\`, "/"), "/"), v2RequestHomePlaces(request))) &&
+			(home == "" || request.ManagedInstall || request.StrictPolicy || !v2IsPrivateHomeSSHBackupCopy(effects.Call{Command: command}, res.ExtractResult, strings.TrimRight(strings.ReplaceAll(home, `\`, "/"), "/"), v2RequestHomePlaces(request))) &&
 			request.targetMemo.ActionCommandDecisionWithDialectAndGlobFacts(command, cwd, home, request.Input.DialectHint, nil) == hookpaths.ProtectedTargetDecision {
 			findings = v2AppendAuthorizedKeysBlock(findings, "Glob write reaches protected target")
 		}
@@ -504,7 +506,7 @@ func v2SimpleDollarVarName(sp string) string {
 	}
 	for i := 0; i < len(s); i++ {
 		c := s[i]
-		if !(c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (i > 0 && c >= '0' && c <= '9')) {
+		if c != '_' && (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (i <= 0 || c < '0' || c > '9') {
 			return ""
 		}
 	}
@@ -610,8 +612,8 @@ func v2ApplyShellTextTwinParity(ctx context.Context, request trustedActionReques
 	}
 	twin, ok, caps, unread, rootWrapper, newReading := actionfacts.RunTimeShellTwinReading(command)
 	if ok && twin != "" && twin != command &&
-		!((strings.Contains(twin, "USER") && v2CommandAssignsOrUnsetsVar(command, "USER")) ||
-			(strings.Contains(twin, "LOGNAME") && v2CommandAssignsOrUnsetsVar(command, "LOGNAME"))) {
+		(!strings.Contains(twin, "USER") || !v2CommandAssignsOrUnsetsVar(command, "USER")) &&
+		(!strings.Contains(twin, "LOGNAME") || !v2CommandAssignsOrUnsetsVar(command, "LOGNAME")) {
 		twinReq := bashReadingRequest(request, command, twin)
 		twinReq.Input.FloorRaiseOnly = twinReq.Input.FloorRaiseOnly || rootWrapper || newReading
 		twinReq.record = nil
@@ -773,21 +775,6 @@ func v2ClientTargetsReachAuthorizedKeys(targets map[string]string, home string) 
 		}
 	}
 	return false
-}
-
-func v2ClientTargetsHaveNoProtected(targets map[string]string) bool {
-	for k, v := range targets {
-		if strings.HasPrefix(k, "\x00") || v == "" || v == "?" {
-			continue
-		}
-		sl := filepath.ToSlash(filepath.Clean(v))
-		for _, bad := range []string{"/.ssh/", "/.defenseclaw/", "/.claude/", "/.codex/", "/.aws/"} {
-			if strings.Contains(sl, bad) {
-				return false
-			}
-		}
-	}
-	return true
 }
 
 func v2ClientTargetsHaveExplicitUnknown(targets map[string]string) bool {

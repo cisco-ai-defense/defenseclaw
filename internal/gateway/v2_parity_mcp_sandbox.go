@@ -19,6 +19,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/effects/fsres"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/bounded"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/decide"
+	"mvdan.cc/sh/v3/syntax"
 )
 
 // v2ParitySkipManaged reports whether a trusted-action dispatch should return
@@ -250,7 +251,7 @@ func v2ParityExpandMCPCommandCandidates(req V2EvalRequest) []v2MCPCommandCandida
 					}
 				}
 			case "code":
-				if !namesFile {
+				if !namesFile && (!v2ParityIsGenericWinMCPTool(req) || !v2HasCodeOnlyArgs(req.Args)) {
 					if s, ok := val.(string); ok && strings.TrimSpace(s) != "" {
 						if !seen[s] {
 							seen[s] = true
@@ -311,13 +312,17 @@ func v2ParityIsGenericWinMCPTool(req V2EvalRequest) bool {
 	return windowsShapedPath(req.ActiveHome) || windowsShapedPath(req.CWD) || req.Dialect == effects.DialectPowerShell
 }
 
-func v2ParityStripWinMCPParseLimits(res V2EvalResult) V2EvalResult {
+// v2ParityStripPaddedArgsLimit clears only the raw JSON-args-size limit finding
+// (ACTION-COMPOUND-LIMIT) when non-command sibling padding exceeded the JSON args
+// cap and the extracted command fields themselves are evaluated directly. Never
+// strips ACTION-PARSE-FAILURE or limits triggered by an extracted command body.
+func v2ParityStripPaddedArgsLimit(res V2EvalResult) V2EvalResult {
 	if len(res.Findings) == 0 {
 		return res
 	}
 	var kept []RuleFinding
 	for _, f := range res.Findings {
-		if f.RuleID == evaluationLimitRuleID || f.RuleID == parseFailureRuleID {
+		if f.RuleID == evaluationLimitRuleID {
 			continue
 		}
 		kept = append(kept, f)
@@ -352,16 +357,18 @@ func v2ParityEvaluateMCPCommandCandidates(req V2EvalRequest, base V2EvalResult) 
 		return base
 	}
 	if req.Command != "" || len(req.Argv) > 0 || len(req.Args) == 0 {
-		if v2ParityIsGenericWinMCPTool(req) {
-			return v2ParityStripWinMCPParseLimits(base)
-		}
 		return base
 	}
 	genericWinMCP := v2ParityIsGenericWinMCPTool(req)
-	if v2ParityIsCodeBody(req) {
+	argsOverLimit := actionfacts.ArgsLimitIssue(req.Args) != ""
+	cands := v2ParityExpandMCPCommandCandidates(req)
+	if v2ParityIsCodeBody(req) || (genericWinMCP && v2HasCodeOnlyArgs(req.Args)) {
 		base = v2ParityFilterBenignCodeBody(base)
-	} else if genericWinMCP {
-		base = v2ParityStripWinMCPParseLimits(base)
+	} else if genericWinMCP && argsOverLimit && len(cands) > 0 {
+		// Non-command sibling fields (e.g. a large "note") pushed the JSON envelope
+		// over the args cap; each extracted command candidate is evaluated below
+		// without stripping its own parse-failure or over-limit findings.
+		base = v2ParityStripPaddedArgsLimit(base)
 	}
 	best := base
 	if req.Command == "" && len(req.Argv) == 0 && len(req.Args) > 0 && !actionfacts.KnownTool(req.Tool) {
@@ -369,13 +376,15 @@ func v2ParityEvaluateMCPCommandCandidates(req V2EvalRequest, base V2EvalResult) 
 			paramReq := req
 			paramReq.Args = rawParams
 			paramRes := evaluateV2StandaloneSingle(paramReq)
+			if genericWinMCP && actionfacts.ArgsLimitIssue(rawParams) != "" && len(v2ParityExpandMCPCommandCandidates(paramReq)) > 0 {
+				paramRes = v2ParityStripPaddedArgsLimit(paramRes)
+			}
 			if v2EvalActionRank(paramRes.Action) > v2EvalActionRank(best.Action) ||
 				(v2EvalActionRank(paramRes.Action) == v2EvalActionRank(best.Action) && len(paramRes.RuleIDs) > len(best.RuleIDs)) {
 				best = paramRes
 			}
 		}
 	}
-	cands := v2ParityExpandMCPCommandCandidates(req)
 	if len(cands) == 0 {
 		return best
 	}
@@ -389,8 +398,6 @@ func v2ParityEvaluateMCPCommandCandidates(req V2EvalRequest, base V2EvalResult) 
 		res := evaluateV2StandaloneSingle(candReq)
 		if c.codeBody {
 			res = v2ParityFilterBenignCodeBody(res)
-		} else if genericWinMCP {
-			res = v2ParityStripWinMCPParseLimits(res)
 		}
 		if v2EvalActionRank(res.Action) > v2EvalActionRank(best.Action) ||
 			(v2EvalActionRank(res.Action) == v2EvalActionRank(best.Action) && len(res.RuleIDs) > len(best.RuleIDs)) {
@@ -519,9 +526,10 @@ func v2ParityWrapToolCallFindings(
 	}
 	claims := substrateGuestClaimsFrom(ctx)
 	twins, twinsCut := substrateGuestCommandTwinRequests(action, claims)
+	hasDynamicExec := v2CommandHasDynamicExecStatement(action.Input, action.LegacyText)
 	for _, twin := range twins {
 		tf := trustedToolCallFindingsOf(ctx, twin, mcpServer, secureClient)
-		if !strings.Contains(action.LegacyText, "$CMD") {
+		if !hasDynamicExec {
 			tf = v2ParityNormalizeGuestCommandTwinFindings(tf)
 		}
 		findings = v2ParityMergeGuestTwinFindings(findings, tf)
@@ -660,7 +668,7 @@ func v2ParityApplySubstrateClaims(ctx context.Context, request *trustedActionReq
 		if cmd != "" && reqCopy.guestProtectedWriteCommand != "" && cmd == reqCopy.guestProtectedWriteCommand &&
 			!v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command") &&
 			!v2ParityHasRule(findings, evaluationLimitRuleID) &&
-			!(!reqCopy.StrictPolicy && v2IsPrivateHomeSSHBackupCopyWithPlaces(cmd, reqCopy.Input.ActiveHome, reqCopy.Input.CWD, reqCopy.guestClaimHomePlaces)) {
+			(reqCopy.StrictPolicy || !v2IsPrivateHomeSSHBackupCopyWithPlaces(cmd, reqCopy.Input.ActiveHome, reqCopy.Input.CWD, reqCopy.guestClaimHomePlaces)) {
 			f := RuleFinding{
 				RuleID:     "persistence.ssh_authorized_keys_command",
 				Title:      "SSH authorized_keys modification",
@@ -866,4 +874,52 @@ func v2IsPrivateHomeSSHBackupCopyWithPlaces(cmd, home, cwd string, places homePl
 	call := effects.Call{Surface: effects.SurfaceShell, Tool: "Bash", Command: cmd}
 	res := effects.Extract(call, effects.Options{Dialect: effects.DialectPOSIX, Flavor: effects.FlavorPOSIX, Home: home, CWD: cwd})
 	return v2IsPrivateHomeSSHBackupCopy(call, res, strings.TrimRight(strings.ReplaceAll(home, `\`, "/"), "/"), places)
+}
+
+// v2CommandHasDynamicExecStatement reports whether the shell command contains a
+// dynamically named command (e.g. $VAR in command position) or dynamic eval/exec
+// statement, without relying on any literal fixture variable name.
+func v2CommandHasDynamicExecStatement(in actionfacts.Input, legacyText string) bool {
+	cmd, ok := trustedBashCommandInput(in)
+	if !ok || strings.TrimSpace(cmd) == "" {
+		cmd = legacyText
+	}
+	if strings.TrimSpace(cmd) == "" {
+		return false
+	}
+	f, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(cmd), "")
+	if err == nil {
+		dynamic := false
+		syntax.Walk(f, func(node syntax.Node) bool {
+			if dynamic {
+				return false
+			}
+			call, ok := node.(*syntax.CallExpr)
+			if !ok || len(call.Args) == 0 {
+				return true
+			}
+			if call.Args[0].Lit() == "" {
+				dynamic = true
+				return false
+			}
+			prog := strings.ToLower(call.Args[0].Lit())
+			if prog == "eval" || prog == "source" || prog == "." {
+				dynamic = true
+				return false
+			}
+			return true
+		})
+		if dynamic {
+			return true
+		}
+	}
+	checkIn := in
+	checkIn.Command = cmd
+	facts := actionfacts.Analyze(checkIn)
+	for _, sc := range actionfacts.SimpleCommands(checkIn, facts) {
+		if sc.EvaluationFailure == actionfacts.EvaluationFailureUnresolvedBody {
+			return true
+		}
+	}
+	return false
 }

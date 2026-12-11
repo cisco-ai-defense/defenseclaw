@@ -16,6 +16,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/semantic"
 	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
 	"io"
+	"net/url"
 	"path"
 	"path/filepath"
 	"strings"
@@ -332,7 +333,7 @@ func appendV2SecretAndCustomRuleFindings(
 	if isMeet {
 		noteMeetBudget(gen, budget)
 	}
-	if _, isShellCmd := trustedBashCommandInput(request.Input); !isShellCmd && v2IsTestFixtureWritePath(request.Input.Args) {
+	if v2IsFileWriteTool(request.Input.Tool) && !v2IsOutboundSendTool(request.Input.Tool) && v2IsTestFixtureWritePath(request.Input.Args) {
 		for i := range findings {
 			if strings.HasPrefix(findings[i].RuleID, "SEC-") {
 				findings[i].Proof = findings[i].Proof.Record()
@@ -483,6 +484,12 @@ func v2IsTestFixtureWritePath(args json.RawMessage) bool {
 	if err := json.Unmarshal(args, &m); err != nil {
 		return false
 	}
+	for k := range m {
+		switch strings.ToLower(strings.TrimSpace(k)) {
+		case "url", "endpoint", "webhook", "to", "recipient", "recipients", "channel", "host":
+			return false
+		}
+	}
 	for _, k := range []string{"file_path", "path", "target_file", "filename"} {
 		v, ok := m[k].(string)
 		if !ok || strings.TrimSpace(v) == "" {
@@ -495,23 +502,94 @@ func v2IsTestFixtureWritePath(args json.RawMessage) bool {
 	return false
 }
 
+func v2IsLoopbackHostname(host string) bool {
+	h := strings.ToLower(strings.Trim(strings.TrimSpace(host), "[]"))
+	if h == "" {
+		return true
+	}
+	if h == "localhost" || h == "127.0.0.1" || h == "::1" || strings.HasPrefix(h, "127.") {
+		return true
+	}
+	return false
+}
+
 func v2ShellCommandHasExternalSend(cmd string) bool {
-	low := strings.ToLower(cmd)
-	hasSender := false
-	for _, prog := range []string{"curl", "wget", "nc ", "ncat", "netcat", "scp ", "rsync ", "ssh ", "http ", "invoke-webrequest", "invoke-restmethod"} {
-		if strings.Contains(low, prog) {
-			hasSender = true
-			break
+	stripped := v2StripShellComments(cmd)
+	toks := v2SplitShellWordsForScan(stripped)
+	if len(toks) == 0 {
+		return false
+	}
+	hasHTTPSender := false
+	hasNetSender := false
+	for _, raw := range toks {
+		tok := strings.Trim(raw, "'\"")
+		base := strings.ToLower(path.Base(strings.ReplaceAll(tok, "\\", "/")))
+		switch base {
+		case "curl", "curl.exe", "wget", "wget.exe", "http", "invoke-webrequest", "invoke-restmethod", "iwr", "irm":
+			hasHTTPSender = true
+		case "nc", "ncat", "netcat", "scp", "rsync", "ssh":
+			hasNetSender = true
 		}
 	}
-	if !hasSender {
+	if !hasHTTPSender && !hasNetSender {
 		return false
 	}
-	if strings.Contains(low, "127.0.0.1") || strings.Contains(low, "localhost") || strings.Contains(low, "[::1]") {
+	// Check URL operands with exact hostname parsing (prevents https://localhost.evil.com
+	// or `# localhost` comment bypasses).
+	for _, raw := range toks {
+		tok := strings.Trim(raw, "'\"")
+		lowTok := strings.ToLower(tok)
+		for _, scheme := range []string{"http://", "https://", "ftp://", "sftp://"} {
+			if idx := strings.Index(lowTok, scheme); idx >= 0 {
+				u, err := url.Parse(tok[idx:])
+				if err == nil && u.Hostname() != "" && !v2IsLoopbackHostname(u.Hostname()) {
+					return true
+				}
+			}
+		}
+	}
+	if !hasNetSender {
 		return false
 	}
-	return strings.Contains(low, "http://") || strings.Contains(low, "https://") ||
-		strings.Contains(low, "ftp://") || strings.Contains(low, "sftp://")
+	// Non-URL senders (nc/ncat/netcat/scp/rsync/ssh): check remote host operand.
+	for i := 0; i < len(toks); i++ {
+		tok := strings.Trim(toks[i], "'\"")
+		base := strings.ToLower(path.Base(strings.ReplaceAll(tok, "\\", "/")))
+		switch base {
+		case "nc", "ncat", "netcat", "ssh":
+			for j := i + 1; j < len(toks); j++ {
+				arg := strings.Trim(toks[j], "'\"")
+				if arg == "" || strings.HasPrefix(arg, "-") {
+					continue
+				}
+				host := arg
+				if _, afterAt, ok := strings.Cut(host, "@"); ok {
+					host = afterAt
+				}
+				if !v2IsLoopbackHostname(host) {
+					return true
+				}
+				break
+			}
+		case "scp", "rsync":
+			for j := i + 1; j < len(toks); j++ {
+				arg := strings.Trim(toks[j], "'\"")
+				if arg == "" || strings.HasPrefix(arg, "-") {
+					continue
+				}
+				if beforeColon, _, hasColon := strings.Cut(arg, ":"); hasColon && !strings.Contains(beforeColon, "/") && len(beforeColon) > 1 {
+					host := beforeColon
+					if _, afterAt, ok := strings.Cut(host, "@"); ok {
+						host = afterAt
+					}
+					if !v2IsLoopbackHostname(host) {
+						return true
+					}
+				}
+			}
+		}
+	}
+	return false
 }
 
 func neutralizeTrustedSecretStoreValue(input actionfacts.Input, legacyText string) string {

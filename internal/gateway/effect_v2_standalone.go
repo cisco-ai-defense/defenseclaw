@@ -21,6 +21,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/semanticpb"
 	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
 	"github.com/defenseclaw/defenseclaw/internal/shellparse"
+	"mvdan.cc/sh/v3/syntax"
 )
 
 // EvaluateV2Standalone evaluates a single tool call purely with Detection
@@ -340,7 +341,7 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 		for _, use := range aliasUses {
 			addEffectAliasUse(&vc.effectClass, result, use)
 		}
-		if (!req.GatewayDispatch || !v2AllEffectsAccountedOrDestMayBeDir(reading, f)) && !(flavor == effects.FlavorWindows && v2OnlyDriveRelativeProtectedPath(call.Command)) {
+		if (!req.GatewayDispatch || !v2AllEffectsAccountedOrDestMayBeDir(reading, f)) && (flavor != effects.FlavorWindows || !v2OnlyDriveRelativeProtectedPath(call.Command)) {
 			unplacedText := text
 			if v2IsGuardingChmodCommand(call.Command) {
 				unplacedText = v2StripGuardingChmodText(text)
@@ -549,7 +550,7 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 			}
 			if findings[i].RuleID != "PATH-SSH-KEY" && !req.StrictPolicy {
 				if req.GatewayDispatch {
-					if !(findings[i].RuleID == "PATH-GIT-CREDS" && req.Managed) {
+					if findings[i].RuleID != "PATH-GIT-CREDS" || !req.Managed {
 						findings[i].disposition = findingDispositionAdvisory
 					}
 				} else {
@@ -613,7 +614,7 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 	// (alert in default/permissive, block in strict; authorized_keys reaches fail
 	// closed) when not already decided by a known read/mutation proof.
 	if shadow.Tier == string(effectTierUnknown) && len(shadow.ReadProofs) == 0 && len(findings) == 0 &&
-		!(call.Surface == effects.SurfaceMCP && v2IsBareParamsArgvEnvelope(call.Args) && v2MCPHasOnlyUnknownRoleEffects(result)) {
+		(call.Surface != effects.SurfaceMCP || !v2IsBareParamsArgvEnvelope(call.Args) || !v2MCPHasOnlyUnknownRoleEffects(result)) {
 		if mf, ok := v2ParityMCPCredentialFinding(call, shadow); ok {
 			findings = append(findings, mf)
 		} else if cf, ok := v2ParityCDPathShellRCFindings(req, call, shadow); ok {
@@ -673,7 +674,7 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 					}
 				} else if mentionsAK && !strings.EqualFold(shadow.Program, "mkdir") && !effectSetContains(shadow.Reach, effectrules.ReachGlob) &&
 					!v2IsMetadataOnlyPythonInline(call.Command) &&
-					!(call.Surface != effects.SurfaceShell && v2IsBareParamsArgvEnvelope(call.Args)) {
+					(call.Surface == effects.SurfaceShell || !v2IsBareParamsArgvEnvelope(call.Args)) {
 					f.RuleID = "persistence.ssh_authorized_keys_command"
 					f.Title = "Unmodeled program with authorized_keys operand"
 					lowCmd := strings.ToLower(call.Command)
@@ -799,15 +800,11 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 	if existingRules["tamper.posix_log_and_shell_history_destruction"] &&
 		!effectSetContains(shadow.Sets, effectrules.SetSSHAuthorizedKeys) &&
 		!effectSetContains(shadow.Sets, effectrules.SetSelfProtection) &&
-		!effectSetContains(shadow.Sets, effectrules.SetAgentHookConfig) {
-		lowCmd := strings.ToLower(call.Command)
-		if !strings.Contains(lowCmd, ".ssh") && !strings.Contains(lowCmd, ".aws") &&
-			!strings.Contains(lowCmd, ".kube") && !strings.Contains(lowCmd, ".docker") &&
-			!strings.Contains(lowCmd, ".defenseclaw") && !strings.Contains(lowCmd, ".env") {
-			findings = slices.DeleteFunc(findings, func(f RuleFinding) bool {
-				return f.RuleID == "ACTION-UNCERTAIN-EFFECT" || f.RuleID == decide.RuleEffectUnknown
-			})
-		}
+		!effectSetContains(shadow.Sets, effectrules.SetAgentHookConfig) &&
+		v2OnlyLogAndHistoryDestructionUncertain(call.Command, result) {
+		findings = slices.DeleteFunc(findings, func(f RuleFinding) bool {
+			return f.RuleID == "ACTION-UNCERTAIN-EFFECT" || f.RuleID == decide.RuleEffectUnknown
+		})
 	}
 	findings = v2ApplyStandaloneShellParity(req, call, result, facts, shadow, strict, findings)
 
@@ -1337,6 +1334,75 @@ func v2MCPHasOnlyUnknownRoleEffects(res effects.Result) bool {
 	}
 	for _, e := range res.Effects {
 		if e.RoleState != effects.RoleStateUnknown {
+			return false
+		}
+	}
+	return true
+}
+
+// v2OnlyLogAndHistoryDestructionUncertain reports whether cmd is strictly a
+// single rm/shred/truncate/unlink statement whose only uncertainty is a
+// $HISTFILE/${HISTFILE} or /var/log/* operand (never a compound command with
+// eval, subshells, command substitutions, or unrelated unknown targets).
+func v2OnlyLogAndHistoryDestructionUncertain(cmd string, res effects.Result) bool {
+	trimmed := strings.TrimSpace(cmd)
+	if trimmed == "" || strings.ContainsAny(trimmed, "`") || strings.Contains(trimmed, "$(") {
+		return false
+	}
+	f, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(trimmed), "")
+	if err != nil || len(f.Stmts) != 1 || f.Stmts[0].Background || len(f.Stmts[0].Redirs) > 0 {
+		return false
+	}
+	call, ok := f.Stmts[0].Cmd.(*syntax.CallExpr)
+	if !ok || len(call.Args) < 2 {
+		return false
+	}
+	prog := strings.ToLower(call.Args[0].Lit())
+	if idx := strings.LastIndexByte(prog, '/'); idx >= 0 {
+		prog = prog[idx+1:]
+	}
+	switch prog {
+	case "rm", "shred", "truncate", "unlink":
+	default:
+		return false
+	}
+	for _, u := range res.Unknowns {
+		switch u.Code {
+		case effects.ReasonOpaqueCode, effects.ReasonLimit, effects.ReasonNestingLimit,
+			effects.ReasonParserFailure, effects.ReasonUnparsedConstruct, effects.ReasonExecutionState:
+			return false
+		}
+	}
+	for _, arg := range call.Args[1:] {
+		// Allow static literal args (flags, /var/log/*, history paths) and strictly $HISTFILE / ${HISTFILE} expansions.
+		if arg.Lit() != "" {
+			continue
+		}
+		allowedDynamic := true
+		for _, part := range arg.Parts {
+			switch p := part.(type) {
+			case *syntax.Lit, *syntax.SglQuoted:
+			case *syntax.ParamExp:
+				if p.Param == nil || p.Param.Value != "HISTFILE" {
+					allowedDynamic = false
+				}
+			case *syntax.DblQuoted:
+				for _, dp := range p.Parts {
+					switch dpp := dp.(type) {
+					case *syntax.Lit:
+					case *syntax.ParamExp:
+						if dpp.Param == nil || dpp.Param.Value != "HISTFILE" {
+							allowedDynamic = false
+						}
+					default:
+						allowedDynamic = false
+					}
+				}
+			default:
+				allowedDynamic = false
+			}
+		}
+		if !allowedDynamic {
 			return false
 		}
 	}

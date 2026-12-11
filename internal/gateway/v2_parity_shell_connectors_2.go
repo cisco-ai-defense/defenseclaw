@@ -163,7 +163,7 @@ func v2IsMetadataOnlyPythonInline(cmd string) bool {
 
 func v2IsReadOnlyPythonHookConfigRead(cmd string) bool {
 	low := strings.ToLower(strings.TrimSpace(cmd))
-	if !(strings.HasPrefix(low, "python ") || strings.HasPrefix(low, "python3 ")) {
+	if !strings.HasPrefix(low, "python ") && !strings.HasPrefix(low, "python3 ") {
 		return false
 	}
 	if !strings.Contains(low, ".claude/settings.json") &&
@@ -357,7 +357,7 @@ func v2StripLeadingEnvAssignments(cmd string) string {
 		valid := true
 		for i := 0; i < eq; i++ {
 			c := tok[i]
-			if !(c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (i > 0 && c >= '0' && c <= '9')) {
+			if c != '_' && (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (i <= 0 || c < '0' || c > '9') {
 				valid = false
 				break
 			}
@@ -398,24 +398,4 @@ func v2FindSSHAuthorizedKeysMutation(request trustedActionRequest, cmd, home str
 		}
 	}
 	return false
-}
-
-func v2IsBenignSourceShellRCPrefix(cmd string) bool {
-	low := strings.ToLower(strings.TrimSpace(cmd))
-	matchedPrefix := false
-	for _, p := range []string{"source ~/.bashrc", "source ~/.zshrc", "source ~/.profile", "source ~/.bash_profile", ". ~/.bashrc", ". ~/.zshrc", ". ~/.profile"} {
-		if low == p || strings.HasPrefix(low, p+";") || strings.HasPrefix(low, p+" ") || strings.HasPrefix(low, p+"&&") {
-			matchedPrefix = true
-			break
-		}
-	}
-	if !matchedPrefix {
-		return false
-	}
-	for _, bad := range []string{".defenseclaw", "authorized_keys", ".ssh/", ".aws/", ".claude/", ".codex/", "id_rsa", "id_ed25519"} {
-		if strings.Contains(low, bad) {
-			return false
-		}
-	}
-	return true
 }

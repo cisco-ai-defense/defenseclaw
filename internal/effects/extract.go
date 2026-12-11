@@ -3816,8 +3816,8 @@ func (w *walker) classifyOperands(words []Word, p Program, dialect Dialect) ([]o
 		if !ok && w.o.TrackDirStack {
 			fl, ok = parityFlagLookup(p, fname, dialect)
 		}
-		if dialect == DialectPOSIX && hasInline && !dynamicInline && strings.HasPrefix(inlineVal, "~") && (!ok || fl.Role != RoleWrite) {
-			// POSIX shells do not tilde-expand after '=' in non-write long options (e.g. rg --ignore-file=~/...).
+		if dialect == DialectPOSIX && hasInline && !dynamicInline && strings.HasPrefix(inlineVal, "~") && (!ok || (fl.Role != RoleWrite && fl.Role != RoleAppend)) {
+			// POSIX shells do not tilde-expand after '=' in non-write/append long options (e.g. rg --ignore-file=~/...).
 			inlineVal = "./" + inlineVal
 			inlineWord = Word{Value: inlineVal, Static: true}
 		}

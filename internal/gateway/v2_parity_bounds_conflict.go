@@ -552,9 +552,6 @@ func v2DispatchWithParity(
 				}
 			}
 		}
-		if v2OnlyUncertainEffect(findings) && v2IsBenignSourceShellRCPrefix(request.Input.Command) {
-			findings = nil
-		}
 		cmd344, _ := trustedBashCommandInput(request.Input)
 		if (v2ParityHasRule(findings, "tamper.agent_hook_config_write") || v2ParityHasRule(findings, "tamper.detector_state_write")) &&
 			!strings.Contains(cmd344, "authorized_k") &&
@@ -712,14 +709,9 @@ func trustedActionCommandBound(input actionfacts.Input) shellReadingBound {
 }
 
 func trustedCallShellParseReason(request trustedActionRequest) string {
-	if reason := request.ResolvedWriteTargets[hookpaths.UnprovenReasonKey]; reason != "" || (request.ProtectedHomeHook && len(request.ResolvedWriteTargets) > 0) {
+	if reason := request.ResolvedWriteTargets[hookpaths.UnprovenReasonKey]; reason != "" || request.ProtectedHomeHook {
 		if reason == "shell-parse-bound" || reason == hookpaths.UnprovenParserFault {
 			return reason
-		}
-		if command, ok := trustedBashCommandInput(request.Input); ok &&
-			!windowsShapedPath(request.Input.CWD) && !windowsShapedPath(request.Input.ActiveHome) &&
-			(strings.Contains(command, "$(") && strings.Contains(command, "<#")) {
-			return "shell-parse-bound"
 		}
 		return ""
 	}
@@ -727,14 +719,7 @@ func trustedCallShellParseReason(request trustedActionRequest) string {
 	if !ok {
 		return ""
 	}
-	if reason := hookpaths.ShellParseReason(request.Connector, request.Input.Tool, command, request.Input.CWD, request.Input.ActiveHome); reason != "" {
-		return reason
-	}
-	if !windowsShapedPath(request.Input.CWD) && !windowsShapedPath(request.Input.ActiveHome) &&
-		(strings.Contains(command, "$(") && strings.Contains(command, "<#")) {
-		return "shell-parse-bound"
-	}
-	return ""
+	return hookpaths.ShellParseReason(request.Connector, request.Input.Tool, command, request.Input.CWD, request.Input.ActiveHome)
 }
 
 func trustedCallReadsSyntaxTail(request trustedActionRequest) bool {

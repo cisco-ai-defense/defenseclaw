@@ -807,7 +807,7 @@ func v2IsDestructiveGitStateCommand(cmd string) bool {
 		if strings.Contains(low, " -n") || strings.Contains(low, "--dry-run") {
 			return false
 		}
-		if !(strings.Contains(low, " -f") || strings.Contains(low, " -df") || strings.Contains(low, " -fd") || strings.Contains(low, "--force")) {
+		if !strings.Contains(low, " -f") && !strings.Contains(low, " -df") && !strings.Contains(low, " -fd") && !strings.Contains(low, "--force") {
 			return false
 		}
 		for _, st := range v2ParseBashStmts(cmd) {

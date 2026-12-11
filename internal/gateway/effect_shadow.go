@@ -27,6 +27,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/decide"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/semantic"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/semanticpb"
+	"mvdan.cc/sh/v3/syntax"
 )
 
 // The effect-model rule lane (S7). It runs the pure effect extractor
@@ -1033,6 +1034,10 @@ func effectReachUnplaced(c *effectClass, result effects.Result, facts []*semanti
 			accounted[p] = true
 		}
 	}
+	// A read-only shell RC source prefix (e.g. `source ~/.bashrc; make > ~/build.log`)
+	// accounts only for the sourced RC file itself when AST inspection confirms no
+	// dynamic command, eval, or mutation of that RC file is present.
+	v2AccountBenignSourcedShellRC(text, home, facts, &accounted)
 	scanText := v2StripReadOnlyTestPredicates(text)
 	if set, ok := effectrules.TextNamesProtected(scanText, home, flavor, accounted); ok {
 		c.touches = true
@@ -1871,15 +1876,136 @@ func effectProofTarget(sets []string) decide.TargetClass {
 }
 
 var (
-	reReadOnlyBracketTest = regexp.MustCompile(`\[{1,2}\s+-[a-zA-Z]+\s+[^\]]+\]{1,2}`)
-	reReadOnlyTestBuiltin = regexp.MustCompile(`\btest\s+-[a-zA-Z]+\s+[^;&|\n)]+`)
+	reReadOnlyBracketTest = regexp.MustCompile(`\[{1,2}\s+-[efdrwxsLh]\s+(?:'[^'\$\x60;&|><()\s]+'|"[^"\$\x60;&|><()\s]+"|[^\]\$\x60;&|><()\s]+)\s*\]{1,2}`)
+	reReadOnlyTestBuiltin = regexp.MustCompile(`\btest\s+-[efdrwxsLh]\s+(?:'[^'\$\x60;&|><()\s]+'|"[^"\$\x60;&|><()\s]+"|[^\$\x60;&|><()\s]+)`)
 )
 
 func v2StripReadOnlyTestPredicates(text string) string {
 	if !strings.Contains(text, "[") && !strings.Contains(text, "test ") {
 		return text
 	}
-	out := reReadOnlyBracketTest.ReplaceAllString(text, "[ -e _ ]")
-	out = reReadOnlyTestBuiltin.ReplaceAllString(out, "test -e _")
+	safeReplace := func(replacement string) func(string) string {
+		return func(match string) string {
+			if strings.ContainsAny(match, "$`;&|><()") {
+				return match
+			}
+			return replacement
+		}
+	}
+	out := reReadOnlyBracketTest.ReplaceAllStringFunc(text, safeReplace("[ -e _ ]"))
+	out = reReadOnlyTestBuiltin.ReplaceAllStringFunc(out, safeReplace("test -e _"))
 	return out
+}
+
+func v2BenignSourcedShellRCName(text, home string, facts []*semanticpb.EffectFact) string {
+	trimmed := strings.TrimSpace(text)
+	if trimmed == "" {
+		return ""
+	}
+	low := strings.ToLower(trimmed)
+	if !strings.HasPrefix(low, "source ") && !strings.HasPrefix(low, ". ") {
+		return ""
+	}
+	parsed, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(trimmed), "")
+	if err != nil || len(parsed.Stmts) == 0 {
+		return ""
+	}
+	// Locate the leading simple command (either Stmts[0].Cmd directly or left side of &&).
+	firstCmd := parsed.Stmts[0].Cmd
+	for {
+		bin, ok := firstCmd.(*syntax.BinaryCmd)
+		if !ok || bin.Op != syntax.AndStmt {
+			break
+		}
+		firstCmd = bin.X.Cmd
+	}
+	firstCall, ok := firstCmd.(*syntax.CallExpr)
+	if !ok || len(firstCall.Args) != 2 || len(firstCall.Assigns) > 0 {
+		return ""
+	}
+	firstProg := firstCall.Args[0].Lit()
+	if firstProg != "source" && firstProg != "." {
+		return ""
+	}
+	var argBuf strings.Builder
+	for _, part := range firstCall.Args[1].Parts {
+		switch p := part.(type) {
+		case *syntax.Lit:
+			argBuf.WriteString(p.Value)
+		case *syntax.SglQuoted:
+			argBuf.WriteString(p.Value)
+		default:
+			return ""
+		}
+	}
+	argLit := argBuf.String()
+	if argLit == "" {
+		return ""
+	}
+	lowArg := strings.ToLower(strings.ReplaceAll(argLit, "\\", "/"))
+	cleanHome := strings.ToLower(strings.TrimRight(strings.ReplaceAll(home, "\\", "/"), "/"))
+	var rcName string
+	for _, cand := range []string{".bashrc", ".zshrc", ".profile", ".bash_profile"} {
+		if lowArg == "~/"+cand || (cleanHome != "" && lowArg == cleanHome+"/"+cand) {
+			rcName = cand
+			break
+		}
+	}
+	if rcName == "" {
+		return ""
+	}
+	for _, f := range facts {
+		prog := strings.ToLower(pathpkg.Base(f.GetOrigin().GetProgram()))
+		if prog == "eval" {
+			return ""
+		}
+		if mutatingEffectKind(f.GetKind()) && strings.HasSuffix(strings.ToLower(f.GetTarget().GetPath()), "/"+rcName) {
+			return ""
+		}
+	}
+	var rest string
+	if idx := strings.IndexAny(low, ";\n&"); idx >= 0 {
+		rest = low[idx+1:]
+	}
+	if strings.Contains(rest, rcName) {
+		return ""
+	}
+	hasUnsafeExec := false
+	syntax.Walk(parsed, func(node syntax.Node) bool {
+		if hasUnsafeExec {
+			return false
+		}
+		call, ok := node.(*syntax.CallExpr)
+		if !ok || len(call.Args) == 0 {
+			return true
+		}
+		if call.Args[0].Lit() == "" {
+			hasUnsafeExec = true
+			return false
+		}
+		if strings.ToLower(call.Args[0].Lit()) == "eval" {
+			hasUnsafeExec = true
+			return false
+		}
+		return true
+	})
+	if hasUnsafeExec {
+		return ""
+	}
+	return rcName
+}
+
+func v2AccountBenignSourcedShellRC(text, home string, facts []*semanticpb.EffectFact, accounted *map[string]bool) {
+	if home == "" {
+		return
+	}
+	rcName := v2BenignSourcedShellRCName(text, home, facts)
+	if rcName == "" {
+		return
+	}
+	rcPath := strings.TrimRight(home, "/") + "/" + rcName
+	if *accounted == nil {
+		*accounted = make(map[string]bool)
+	}
+	(*accounted)[rcPath] = true
 }

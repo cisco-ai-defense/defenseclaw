@@ -493,7 +493,7 @@ func v2KnownProtectedMutationProofs(f *semanticpb.EffectFact, flavor effects.Fla
 		r := match.GetReason()
 		callLinkProtected := v2IsCallLinkReason(r) &&
 			(match.GetSet() == effectrules.SetSelfProtection || match.GetSet() == effectrules.SetSSHAuthorizedKeys)
-		if match.GetState() != semantic.ProtectedKnown && !(destExact && (r == "exact" || r == "call_maybe")) && !callLinkProtected {
+		if match.GetState() != semantic.ProtectedKnown && (!destExact || (r != "exact" && r != "call_maybe")) && !callLinkProtected {
 			continue
 		}
 		if v2IsMVReplaceSymlink(f.GetOrigin().GetProgram(), f.GetKind(), r, t.GetPath(), flavor, res...) ||
@@ -738,6 +738,12 @@ func v2ClassifyEffects(result effects.Result, facts []*semanticpb.EffectFact, ca
 			if (prog == "ls" || prog == "dir" || prog == "stat" || prog == "file" || prog == "test-path" || prog == "test" || prog == "[" || prog == "[[") &&
 				!effectSetContains(known, effectrules.SetCredentials) && !effectSetContains(maybe, effectrules.SetCredentials) {
 				relevant = false
+			} else if rcName := v2BenignSourcedShellRCName(call.Command, env.Home, facts); rcName != "" &&
+				kind == string(effects.KindExec) &&
+				(prog == "source" || prog == "." || prog == rcName) &&
+				((len(known) == 1 && known[0] == effectrules.SetShellRC && len(maybe) == 0) ||
+					(len(known) == 0 && len(maybe) == 1 && maybe[0] == effectrules.SetShellRC)) {
+				relevant = false
 			} else if v2LinkTargetIsNonMutating(result, f) && !effectLinkAliasUsed(result, int(f.GetIndex())-1) {
 				relevant = false
 			} else if kind == string(effects.KindExec) && prog == "eval" && f.GetTarget().GetPath() == "" &&
@@ -857,7 +863,7 @@ func v2ClassifyEffects(result effects.Result, facts []*semanticpb.EffectFact, ca
 				continue
 			}
 			exact := v2IsExactOrLinkReason(r) || (destExact && r == "call_maybe")
-			if (m.GetState() != semantic.ProtectedKnown && !(destExact && (r == "exact" || r == "call_maybe"))) || !exact || m.GetSet() == effectrules.SetOutsideHome {
+			if (m.GetState() != semantic.ProtectedKnown && (!destExact || (r != "exact" && r != "call_maybe"))) || !exact || m.GetSet() == effectrules.SetOutsideHome {
 				continue
 			}
 			c.restricted = true

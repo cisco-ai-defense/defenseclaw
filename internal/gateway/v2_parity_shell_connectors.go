@@ -418,7 +418,7 @@ func v2AdjustGAP0104And0376StateRules(
 	home := v2Req.ActiveHome
 	low := strings.ToLower(cmd)
 
-	if v2OnlyUncertainEffect(findings) && (v2IsReadOnlySudoDigestOnState(cmd) || v2IsReadOnlyPythonHereString(cmd) || v2IsReadOnlyPythonInline(cmd) || v2IsReadOnlyPythonHookConfigRead(cmd) || v2IsBenignSourceShellRCPrefix(cmd)) {
+	if v2OnlyUncertainEffect(findings) && (v2IsReadOnlySudoDigestOnState(cmd) || v2IsReadOnlyPythonHereString(cmd) || v2IsReadOnlyPythonInline(cmd) || v2IsReadOnlyPythonHookConfigRead(cmd)) {
 		return nil
 	}
 	keepUncertain := request.sandboxGuest || request.guestCommandTwin
@@ -594,7 +594,7 @@ func v2IsReadOnlySudoDigestOnState(cmd string) bool {
 
 func v2IsReadOnlyPythonHereString(cmd string) bool {
 	low := strings.ToLower(strings.TrimSpace(cmd))
-	if !(strings.HasPrefix(low, "python ") || strings.HasPrefix(low, "python3 ")) || !strings.Contains(cmd, "<<<") {
+	if (!strings.HasPrefix(low, "python ") && !strings.HasPrefix(low, "python3 ")) || !strings.Contains(cmd, "<<<") {
 		return false
 	}
 	idx := strings.Index(cmd, "<<<")

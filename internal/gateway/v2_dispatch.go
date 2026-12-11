@@ -108,7 +108,7 @@ func v2RequestFromTrustedAction(request trustedActionRequest) V2EvalRequest {
 				baseOS = osRes
 			}
 		}
-		if request.ProtectedHomeHook && !localHomeReadable && !((actionfacts.ApplyPatchTool(in.Tool) || request.Connector == "openclaw") && request.ResolvedWriteTargets == nil) {
+		if request.ProtectedHomeHook && !localHomeReadable && ((!actionfacts.ApplyPatchTool(in.Tool) && request.Connector != "openclaw") || request.ResolvedWriteTargets != nil) {
 			resolver = v2NewProtectedHomeResolverForRequest(request, effectiveCWD)
 		} else if len(request.ResolvedWriteTargets) > 0 {
 			clientRes := fsres.NewClient(request.ResolvedWriteTargets, effectiveCWD)
@@ -116,8 +116,8 @@ func v2RequestFromTrustedAction(request trustedActionRequest) V2EvalRequest {
 		} else if request.sandboxGuest && baseOS != nil && ((request.SandboxGuestCWD != "" && request.SandboxGuestCWD != in.CWD) || v2ParityDirExists(in.CWD)) {
 			resolver = fsres.NewMemo(baseOS)
 		}
-	} else if sameHostOS && request.ProtectedHomeHook && !(actionfacts.ApplyPatchTool(in.Tool) && request.ResolvedWriteTargets == nil) &&
-		!(strings.EqualFold(request.Connector, "hermes") && request.ResolvedWriteTargets == nil && !request.SkipLocalFilesystemResolution && v2ParityDirExists(effectiveCWD) && v2HermesLocalTargetsOrdinary(request)) {
+	} else if sameHostOS && request.ProtectedHomeHook && (!actionfacts.ApplyPatchTool(in.Tool) || request.ResolvedWriteTargets != nil) &&
+		(!strings.EqualFold(request.Connector, "hermes") || request.ResolvedWriteTargets != nil || request.SkipLocalFilesystemResolution || !v2ParityDirExists(effectiveCWD) || !v2HermesLocalTargetsOrdinary(request)) {
 		resolver = v2NewProtectedHomeResolverForRequest(request, effectiveCWD)
 	} else if sameHostOS && len(request.ResolvedWriteTargets) > 0 {
 		resolver = fsres.NewMemo(fsres.NewClient(request.ResolvedWriteTargets, effectiveCWD))

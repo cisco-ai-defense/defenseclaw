@@ -734,7 +734,7 @@ func v2SafeStateFolderOpParity(f *semanticpb.EffectFact, call effects.Call) bool
 		tp := strings.TrimRight(filepath.ToSlash(f.GetTarget().GetPath()), "/")
 		if _, rel, ok := strings.Cut(strings.ToLower(tp), "/.defenseclaw/"); ok && rel != "" {
 			if !v2RelPathIsActiveState(rel) &&
-				!(strings.Contains(strings.ToLower(call.Command), "rsync") && strings.Contains(strings.ToLower(call.Command), "--delete")) {
+				(!strings.Contains(strings.ToLower(call.Command), "rsync") || !strings.Contains(strings.ToLower(call.Command), "--delete")) {
 				return true
 			}
 		}

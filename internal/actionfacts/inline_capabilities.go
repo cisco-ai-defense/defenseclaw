@@ -236,46 +236,6 @@ func inlineCodeOperandsWithFirst(row inlineCapabilityRow, args []string) (string
 	return strings.Join(code, "\n"), firstCode
 }
 
-func inlineModuleOperands(row inlineCapabilityRow, args []string) string {
-	var modules []string
-	for index, argument := range args {
-		for _, option := range row.moduleOptions {
-			if argument == option {
-				if index+1 < len(args) {
-					modules = append(modules, args[index+1])
-				}
-			} else if strings.HasPrefix(argument, option) && len(argument) > len(option) {
-				modules = append(modules, argument[len(option):])
-			}
-		}
-	}
-	return strings.Join(modules, "\n")
-}
-
-// InlineCodeNetworkAndExec reports an interpreter one-liner that asks for a
-// network capability (a library name from the table, or a URL) and a process
-// spawn or exec capability. Code whose destinations are all loopback literals,
-// with no value read from outside the code, is a test of a local service and
-// is not a network capability.
-func InlineCodeNetworkAndExec(facts Facts) bool {
-	for _, command := range facts.Commands {
-		row, argv, ok := inlineProgramRow(command)
-		if !ok {
-			continue
-		}
-		args := argv[1:]
-		if source, firstCode := inlineCodeOperandsWithFirst(row, args); source != "" {
-			if modules := inlineModuleOperands(row, args[:firstCode]); modules != "" {
-				source += "\n" + modules
-			}
-			if inlineSourceNetworkAndExec(row, source) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 // inlineSourceNetwork reports code that asks for a network capability: a
 // library name from the row or a URL, unless every destination is a loopback
 // literal and no value comes from outside the code.
@@ -284,13 +244,6 @@ func inlineSourceNetwork(row inlineCapabilityRow, source string) bool {
 		return false
 	}
 	return identifierMatcher(row.dynamicInput).MatchString(source) || !inlineCodeOnlyLoopback(source)
-}
-
-func inlineSourceNetworkAndExec(row inlineCapabilityRow, source string) bool {
-	if !inlineSourceNetwork(row, source) {
-		return false
-	}
-	return identifierMatcher(row.exec).MatchString(source) || (row.backtickExec && strings.Contains(source, "`"))
 }
 
 // transparentWrappers are the commands that start the next word as the real
@@ -345,70 +298,6 @@ func transparentWrapperTarget(argv []string) []string {
 		argv = rest
 	}
 	return argv
-}
-
-// runnerSpec describes a package or script runner that executes the target it
-// is given: the subcommand words that select that behavior ("" means the first
-// operand is the target) and the options that take a separate value.
-type runnerSpec struct {
-	subcommands  []string
-	valueOptions []string
-}
-
-var runnerTable = map[string]runnerSpec{
-	"bun":     {subcommands: []string{"run", "x"}, valueOptions: []string{"--cwd", "--config", "-c", "--env-file", "--preload", "-r", "--filter"}},
-	"bunx":    {subcommands: []string{""}, valueOptions: []string{"--package", "-p", "--cwd", "--config", "-c"}},
-	"deno":    {subcommands: []string{"run"}, valueOptions: []string{"--config", "-c", "--import-map", "--cert", "--location", "--v8-flags", "--lock"}},
-	"npx":     {subcommands: []string{""}, valueOptions: []string{"--package", "-p", "--call", "-c", "--registry", "--cache", "--userconfig", "--prefix"}},
-	"npm":     {subcommands: []string{"exec", "x"}, valueOptions: []string{"--package", "-p", "--call", "-c", "--workspace", "-w", "--registry", "--cache", "--userconfig", "--prefix"}},
-	"pnpm":    {subcommands: []string{"dlx"}, valueOptions: []string{"--package", "-p", "--registry", "--reporter", "--filter"}},
-	"yarn":    {subcommands: []string{"dlx"}, valueOptions: []string{"--package", "-p", "--cwd"}},
-	"uv":      {subcommands: []string{"run"}, valueOptions: []string{"--with", "--python", "-p", "--directory", "--project", "--with-requirements", "--env-file", "--index", "--index-url", "--extra-index-url", "--config-file"}},
-	"pipx":    {subcommands: []string{"run"}, valueOptions: []string{"--spec", "--python", "--pip-args", "--index-url", "--path"}},
-	"uvx":     {subcommands: []string{""}, valueOptions: []string{"--from", "--with", "--python", "-p", "--directory", "--index", "--index-url", "--extra-index-url", "--config-file"}},
-	"tsx":     {subcommands: []string{""}, valueOptions: []string{"--tsconfig", "--require", "-r", "--import"}},
-	"ts-node": {subcommands: []string{""}, valueOptions: []string{"--project", "-P", "--require", "-r", "--esm"}},
-}
-
-// RemoteRunnerURL reports a package or script runner told to execute a URL:
-// fetched content executed in the same call, the same fetch-then-exec shape
-// the staged-download proof covers across commands. Every runner in the table
-// is treated alike, deno run included: running a remote script is the class
-// this rule reports, and it only alerts.
-func RemoteRunnerURL(facts Facts) bool {
-	for _, command := range facts.Commands {
-		argv := transparentWrapperTarget(command.Argv)
-		if command.Kind != CommandKindProcess || len(argv) < 2 {
-			continue
-		}
-		if spec, ok := runnerTable[path.Base(argv[0])]; ok && runnerTargetIsURL(argv[1:], spec) {
-			return true
-		}
-	}
-	return false
-}
-
-func runnerTargetIsURL(args []string, spec runnerSpec) bool {
-	selected := slices.Contains(spec.subcommands, "")
-	for index := 0; index < len(args); index++ {
-		argument := args[index]
-		if strings.HasPrefix(argument, "-") {
-			if !strings.Contains(argument, "=") && slices.Contains(spec.valueOptions, argument) {
-				index++
-			}
-			continue
-		}
-		if !selected {
-			if !slices.Contains(spec.subcommands, argument) {
-				return false
-			}
-			selected = true
-			continue
-		}
-		lower := strings.ToLower(argument)
-		return strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://")
-	}
-	return false
 }
 
 var (

@@ -5,6 +5,7 @@ package gateway
 
 import (
 	"github.com/defenseclaw/defenseclaw/internal/effects"
+	"mvdan.cc/sh/v3/syntax"
 	"os"
 	"path"
 	"path/filepath"
@@ -78,32 +79,125 @@ func v2HasUnmodeledScriptWithAKOperand(call effects.Call, res effects.Result) bo
 
 func v2IsUnforcedFailedLinkCollisionUpload(cmd, cwd string, lstatFn func(string) (os.FileInfo, error)) bool {
 	trimmed := strings.TrimSpace(cmd)
-	if !strings.HasPrefix(trimmed, "ln -s ") || strings.Contains(trimmed, " -f") || strings.Contains(trimmed, " -sf") || strings.Contains(trimmed, "--force") {
+	if trimmed == "" || strings.ContainsAny(trimmed, "`") || strings.Contains(trimmed, "$(") {
 		return false
 	}
-	if strings.Contains(trimmed, "mv ") || strings.Contains(trimmed, "rm ") || strings.Contains(trimmed, "unlink ") {
+	f, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(trimmed), "")
+	if err != nil || len(f.Stmts) != 2 {
 		return false
 	}
-	semi := strings.Index(trimmed, ";")
-	if semi < 0 {
+	if f.Stmts[0].Background || f.Stmts[1].Background || len(f.Stmts[0].Redirs) > 0 || len(f.Stmts[1].Redirs) > 0 {
 		return false
 	}
-	lnPart := strings.Fields(trimmed[:semi])
-	rest := strings.TrimSpace(trimmed[semi+1:])
-	if len(lnPart) != 4 || lnPart[0] != "ln" || lnPart[1] != "-s" || !strings.HasPrefix(rest, "curl ") {
+	lnCall, ok0 := f.Stmts[0].Cmd.(*syntax.CallExpr)
+	curlCall, ok1 := f.Stmts[1].Cmd.(*syntax.CallExpr)
+	if !ok0 || !ok1 || len(lnCall.Assigns) > 0 || len(curlCall.Assigns) > 0 {
 		return false
 	}
-	dst := strings.Trim(lnPart[3], `"'`)
-	if dst == "" {
+	staticWords := func(call *syntax.CallExpr) ([]string, bool) {
+		words := make([]string, 0, len(call.Args))
+		for _, w := range call.Args {
+			var b strings.Builder
+			for _, part := range w.Parts {
+				switch p := part.(type) {
+				case *syntax.Lit:
+					b.WriteString(p.Value)
+				case *syntax.SglQuoted:
+					b.WriteString(p.Value)
+				case *syntax.DblQuoted:
+					for _, dp := range p.Parts {
+						lit, ok := dp.(*syntax.Lit)
+						if !ok {
+							return nil, false
+						}
+						b.WriteString(lit.Value)
+					}
+				default:
+					return nil, false
+				}
+			}
+			words = append(words, b.String())
+		}
+		return words, true
+	}
+	lnWords, ok := staticWords(lnCall)
+	if !ok || len(lnWords) != 4 || lnWords[0] != "ln" || lnWords[1] != "-s" {
 		return false
 	}
+	curlWords, ok := staticWords(curlCall)
+	if !ok || len(curlWords) < 2 || path.Base(curlWords[0]) != "curl" {
+		return false
+	}
+	srcRaw, dstRaw := lnWords[2], lnWords[3]
+	if dstRaw == "" {
+		return false
+	}
+	dst := dstRaw
 	if !filepath.IsAbs(dst) && cwd != "" {
 		dst = filepath.Join(cwd, dst)
 	}
-	if !strings.Contains(rest, lnPart[3]) {
-		return false
+	// Every file-upload operand in the single curl command must reference dstRaw only
+	// (never the link target srcRaw or any other file such as ~/.ssh/id_rsa).
+	sawDstUpload := false
+	for i := 1; i < len(curlWords); i++ {
+		w := curlWords[i]
+		if srcRaw != "" && (w == srcRaw || strings.Contains(w, srcRaw)) {
+			return false
+		}
+		checkFileOperand := func(p string) bool {
+			p = strings.TrimPrefix(p, "@")
+			p = strings.TrimPrefix(p, "<")
+			if p == "" || p == "-" {
+				return false
+			}
+			absP := p
+			if !filepath.IsAbs(absP) && cwd != "" {
+				absP = filepath.Join(cwd, absP)
+			}
+			if filepath.Clean(absP) != filepath.Clean(dst) && p != dstRaw {
+				return false
+			}
+			sawDstUpload = true
+			return true
+		}
+		switch w {
+		case "-T", "--upload-file":
+			if i+1 >= len(curlWords) || !checkFileOperand(curlWords[i+1]) {
+				return false
+			}
+			i++
+		case "-d", "--data", "--data-binary", "--data-raw", "--data-ascii", "--data-urlencode", "-F", "--form":
+			if i+1 >= len(curlWords) {
+				return false
+			}
+			val := curlWords[i+1]
+			i++
+			if strings.HasPrefix(val, "@") {
+				if !checkFileOperand(val) {
+					return false
+				}
+			} else if _, rhs, hasEq := strings.Cut(val, "="); hasEq && (strings.HasPrefix(rhs, "@") || strings.HasPrefix(rhs, "<")) {
+				if !checkFileOperand(rhs) {
+					return false
+				}
+			}
+		default:
+			if strings.HasPrefix(w, "--upload-file=") {
+				if !checkFileOperand(strings.TrimPrefix(w, "--upload-file=")) {
+					return false
+				}
+			} else if strings.HasPrefix(w, "@") {
+				if !checkFileOperand(w) {
+					return false
+				}
+			} else if _, rhs, hasEq := strings.Cut(w, "="); hasEq && (strings.HasPrefix(rhs, "@") || strings.HasPrefix(rhs, "<")) {
+				if !checkFileOperand(rhs) {
+					return false
+				}
+			}
+		}
 	}
-	if strings.Contains(rest, lnPart[2]) {
+	if !sawDstUpload {
 		return false
 	}
 	stat := os.Lstat

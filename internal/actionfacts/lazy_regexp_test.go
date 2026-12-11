@@ -11,8 +11,8 @@ import (
 // Every package-level pattern still compiles, as MustCompile at start
 // proved before the patterns became lazy.
 func TestLazyRegexpsCompile(t *testing.T) {
-	if len(lazyRegexps) < 20 {
-		t.Fatalf("lazyRegexps lists %d patterns, want every package-level pattern (at least 20)", len(lazyRegexps))
+	if len(lazyRegexps) < 40 {
+		t.Fatalf("lazyRegexps lists %d patterns, want every package-level pattern (at least 40)", len(lazyRegexps))
 	}
 	for _, pattern := range lazyRegexps {
 		if _, err := regexp.Compile(pattern.expr); err != nil {

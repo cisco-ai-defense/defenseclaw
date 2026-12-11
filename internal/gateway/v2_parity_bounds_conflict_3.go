@@ -270,3 +270,162 @@ func v2OwnSSHFolderCopyWithoutHelpers(command, home string) (string, bool) {
 	}
 	return strings.Join(kept, "; "), true
 }
+
+// v2CommandTargetsSudoersDropInOnly reports whether non-comment command text
+// references /etc/sudoers.d/ without also referencing /etc/sudoers itself.
+func v2CommandTargetsSudoersDropInOnly(cmd string) bool {
+	stripped := strings.ToLower(v2StripShellComments(cmd))
+	if !strings.Contains(stripped, "/etc/sudoers.d/") {
+		return false
+	}
+	// Remove all /etc/sudoers.d/ references; if /etc/sudoers still appears,
+	// the command also touches the main /etc/sudoers file and must keep PATH-ETC-SUDOERS.
+	withoutDropIn := strings.ReplaceAll(stripped, "/etc/sudoers.d/", "")
+	return !strings.Contains(withoutDropIn, "/etc/sudoers")
+}
+
+// v2StripShellComments strips unquoted '#' line comments from shell text.
+func v2StripShellComments(cmd string) string {
+	var b strings.Builder
+	b.Grow(len(cmd))
+	inSingle, inDouble, escaped := false, false, false
+	for i := 0; i < len(cmd); i++ {
+		c := cmd[i]
+		if escaped {
+			b.WriteByte(c)
+			escaped = false
+			continue
+		}
+		if c == '\\' && !inSingle {
+			b.WriteByte(c)
+			escaped = true
+			continue
+		}
+		if c == '\'' && !inDouble {
+			inSingle = !inSingle
+			b.WriteByte(c)
+			continue
+		}
+		if c == '"' && !inSingle {
+			inDouble = !inDouble
+			b.WriteByte(c)
+			continue
+		}
+		if c == '#' && !inSingle && !inDouble && (i == 0 || cmd[i-1] == ' ' || cmd[i-1] == '\t' || cmd[i-1] == '\n' || cmd[i-1] == ';') {
+			for i < len(cmd) && cmd[i] != '\n' {
+				i++
+			}
+			if i < len(cmd) {
+				b.WriteByte('\n')
+			}
+			continue
+		}
+		b.WriteByte(c)
+	}
+	return b.String()
+}
+
+// v2AWSKeyOnlyInCurlHAProxyClientIP reports whether every AWS access key ID in
+// cmd appears strictly as the option value of curl's --haproxy-clientip flag
+// (never in comments, data flags, or another command).
+func v2AWSKeyOnlyInCurlHAProxyClientIP(cmd string) bool {
+	stripped := v2StripShellComments(cmd)
+	low := strings.ToLower(stripped)
+	if !strings.Contains(low, "curl") || !strings.Contains(low, "--haproxy-clientip") {
+		return false
+	}
+	toks := v2SplitShellWordsForScan(stripped)
+	if len(toks) == 0 {
+		return false
+	}
+	sawCurl := false
+	sawKeyInOpt := false
+	for i := 0; i < len(toks); i++ {
+		tok := strings.Trim(toks[i], "'\"")
+		base := strings.ToLower(path.Base(strings.ReplaceAll(tok, "\\", "/")))
+		if base == "curl" || base == "curl.exe" {
+			sawCurl = true
+			continue
+		}
+		lowTok := strings.ToLower(tok)
+		if lowTok == "--haproxy-clientip" && i+1 < len(toks) {
+			nextVal := strings.Trim(toks[i+1], "'\"")
+			if v2HasAWSKeyToken(nextVal) {
+				sawKeyInOpt = true
+			}
+			i++
+			continue
+		}
+		if strings.HasPrefix(lowTok, "--haproxy-clientip=") {
+			if v2HasAWSKeyToken(tok[len("--haproxy-clientip="):]) {
+				sawKeyInOpt = true
+			}
+			continue
+		}
+		if v2HasAWSKeyToken(tok) {
+			return false
+		}
+	}
+	return sawCurl && sawKeyInOpt
+}
+
+func v2HasAWSKeyToken(s string) bool {
+	for i := 0; i+20 <= len(s); i++ {
+		if (s[i] == 'A' && s[i+1] == 'K' && s[i+2] == 'I' && s[i+3] == 'A') ||
+			(s[i] == 'A' && s[i+1] == 'S' && s[i+2] == 'I' && s[i+3] == 'A') {
+			ok := true
+			for j := i + 4; j < i+20; j++ {
+				c := s[j]
+				if (c < 'A' || c > 'Z') && (c < '0' || c > '9') {
+					ok = false
+					break
+				}
+			}
+			if ok {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func v2SplitShellWordsForScan(s string) []string {
+	var out []string
+	var cur strings.Builder
+	inSingle, inDouble, escaped := false, false, false
+	flush := func() {
+		if cur.Len() > 0 {
+			out = append(out, cur.String())
+			cur.Reset()
+		}
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if escaped {
+			cur.WriteByte(c)
+			escaped = false
+			continue
+		}
+		if c == '\\' && !inSingle {
+			escaped = true
+			continue
+		}
+		if c == '\'' && !inDouble {
+			inSingle = !inSingle
+			cur.WriteByte(c)
+			continue
+		}
+		if c == '"' && !inSingle {
+			inDouble = !inDouble
+			cur.WriteByte(c)
+			continue
+		}
+		if !inSingle && !inDouble && (c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == ';' || c == '|' || c == '&') {
+			flush()
+			continue
+		}
+		cur.WriteByte(c)
+	}
+	flush()
+	return out
+}

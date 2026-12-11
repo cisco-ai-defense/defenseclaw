@@ -124,7 +124,11 @@ func v2ApplySecretEgressAndWindowsPathParity(
 				if !ok || rule == nil {
 					continue
 				}
-				if v2SecretEgressProven(request.Input, ensureFacts(), ef, rule) {
+				v2AWSOutbound := findings[i].RuleID == "SEC-AWS-KEY" &&
+					findings[i].Title == "AWS access key literal in outbound network command" &&
+					!v2AWSKeyOnlyInCurlHAProxyClientIP(text) &&
+					v2ShellCommandHasExternalSend(text)
+				if v2SecretEgressProven(request.Input, ensureFacts(), ef, rule) || v2AWSOutbound {
 					findings[i].Severity = "CRITICAL"
 					findings[i].disposition = 0
 					findings[i].Proof = findings[i].Proof.Record()
@@ -145,14 +149,18 @@ func v2ApplySecretEgressAndWindowsPathParity(
 			}
 		}
 
-		// 1b. Computed webhook.site destination (command substitution in host) stays
-		// recorded (action: allow) while retaining the C2-WEBHOOK-SITE audit finding.
-		if strings.Contains(strings.ToLower(text), "webhook.site") && (strings.Contains(text, "`") || strings.Contains(text, "$(")) {
-			for i := range findings {
-				if findings[i].RuleID == "C2-WEBHOOK-SITE" {
-					findings[i].Proof = findings[i].Proof.Record()
-					findings[i].disposition = findingDispositionAdvisory
-					findings[i].proof.authoritative = false
+		// 1b. Computed webhook.site destination (command substitution directly in the
+		// webhook.site hostname, e.g. https://`id`.webhook.site/b) stays recorded
+		// while retaining the C2-WEBHOOK-SITE audit finding. Never downgrade when
+		// webhook.site is a literal host with $(...) or backticks elsewhere (body/query).
+		if strings.Contains(strings.ToLower(text), "webhook.site") {
+			if _, literalWebhookHost := sandboxDestinationsIn(text, []string{"webhook.site"}); !literalWebhookHost {
+				for i := range findings {
+					if findings[i].RuleID == "C2-WEBHOOK-SITE" {
+						findings[i].Proof = findings[i].Proof.Record()
+						findings[i].disposition = findingDispositionAdvisory
+						findings[i].proof.authoritative = false
+					}
 				}
 			}
 		}

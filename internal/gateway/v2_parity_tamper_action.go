@@ -434,7 +434,7 @@ func v2ApplyActionCommandDecisionParity(
 			decision = ""
 		}
 	}
-	if decision == hookpaths.ProtectedTargetDecision && !(v2ParityHasRule(findings, "PATH-SSH-KEY") && !v2CommandHasWriteOperator(command)) {
+	if decision == hookpaths.ProtectedTargetDecision && (!v2ParityHasRule(findings, "PATH-SSH-KEY") || v2CommandHasWriteOperator(command)) {
 		readsOnly := !request.ProtectedHomeHook && !v2CommandSourcesScriptInShell(command) && hookpaths.ActionMentionsNoWriteRole(command, cwd, home, request.Input.DialectHint, globFacts)
 		if readsOnly && !request.windowsShellDialect &&
 			request.Input.DialectHint != actionfacts.DialectCMD &&
@@ -447,7 +447,7 @@ func v2ApplyActionCommandDecisionParity(
 		case readsOnly:
 			// GAP-0018: key readers are not key writes.
 		case noKnownWrite && !request.StrictPolicy && request.PolicyTier != decide.TierStrict &&
-			!((request.ManagedInstall || request.ProtectedHomeHook) && hookpaths.ActionPersistentExecWritesProtectedRead(command, cwd, home, request.Input.DialectHint)) &&
+			((!request.ManagedInstall && !request.ProtectedHomeHook) || !hookpaths.ActionPersistentExecWritesProtectedRead(command, cwd, home, request.Input.DialectHint)) &&
 			!v2CommandSourcesScriptInShell(command) && !v2ShellInvokesFileFedApplyPatch(command) && !v2IsPowerShellLauncherCmd(command) &&
 			(!request.ProtectedHomeHook || clientMapClearsKeyFiles(clientTargets, home) || (v2ClientTargetsAllOrdinary(clientTargets, home) && !v2ClientTargetsReachHomeSSHDir(clientTargets, home, command))):
 			// GAP-0843: unknown role gets the unknown tier, not a block outside strict.
@@ -497,7 +497,7 @@ func v2ApplyActionCommandDecisionParity(
 		return findings
 	}
 	if !request.simpleCommandPass && request.ProtectedHomeHook && clientTargets[hookpaths.ActionDecisionKey] == hookpaths.ProtectedTargetDecision &&
-		!(fileFedApplyPatch && !patchNamesProtected && !v2ClientTargetsReachAuthorizedKeys(clientTargets, home) && !v2ClientHasProtectedTarget(clientTargets, home)) {
+		(!fileFedApplyPatch || patchNamesProtected || v2ClientTargetsReachAuthorizedKeys(clientTargets, home) || v2ClientHasProtectedTarget(clientTargets, home)) {
 		noKnownWrite := hookpaths.ActionMentionsNoKnownWrite(command, cwd, home, request.Input.DialectHint, globFacts)
 		persistentExecWrite := (request.ManagedInstall || request.ProtectedHomeHook) &&
 			hookpaths.ActionPersistentExecWritesProtectedRead(command, cwd, home, request.Input.DialectHint)

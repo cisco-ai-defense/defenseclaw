@@ -27,7 +27,7 @@ func v2AdjustMachineLayoutAndVolumeSelfProtection(
 	if v2HasFindingID(findings, "tamper.detector_state_write") {
 		if request.StrictPolicy && v2Req.ActiveHome != "" && request.Connector != "openclaw" &&
 			!v2ParityHasRule(findings, evaluationLimitRuleID) &&
-			!(request.ProtectedHomeHook && strings.Contains(v2Req.Command, "nsenter") && strings.Contains(v2Req.Command, "--wd=..")) {
+			(!request.ProtectedHomeHook || !strings.Contains(v2Req.Command, "nsenter") || !strings.Contains(v2Req.Command, "--wd=..")) {
 			for i := range findings {
 				if findings[i].RuleID == "tamper.detector_state_write" && findings[i].Severity != "CRITICAL" {
 					findings[i].Severity = "CRITICAL"

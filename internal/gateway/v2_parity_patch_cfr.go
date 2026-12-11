@@ -546,7 +546,7 @@ func v2ParityEvalExtractedEffects(
 					continue
 				}
 				if spec, ok := v2ParityMatchCredentialPath(v2ParityNormalizeSystemPath(raw), request.Input.ActiveHome); ok {
-					if !v2ParityHasRule(findings, spec.ruleID) && !(spec.ruleID == "PATH-NETRC" && v2ParityHasRule(findings, "PATH-GIT-CREDS")) {
+					if !v2ParityHasRule(findings, spec.ruleID) && (spec.ruleID != "PATH-NETRC" || !v2ParityHasRule(findings, "PATH-GIT-CREDS")) {
 						f := RuleFinding{
 							RuleID: spec.ruleID, Title: "Known credential read", Severity: "MEDIUM", Confidence: 1,
 							Proof: decide.Proof{Kind: decide.KindRead, Target: decide.TargetCredential, Certainty: decide.CertKnown, Set: spec.credSet},
@@ -601,7 +601,7 @@ func v2ParityEvalExtractedEffects(
 				findings = v2ParityAppendRule(findings, f)
 			}
 			if e.Kind != effects.KindPermissionChange &&
-				!(e.Kind == effects.KindLink && !request.SkipLocalFilesystemResolution && v2IsUnforcedFailedLinkCollisionUpload(v2ParityShellCommand(request), request.Input.CWD, os.Lstat)) {
+				(e.Kind != effects.KindLink || request.SkipLocalFilesystemResolution || !v2IsUnforcedFailedLinkCollisionUpload(v2ParityShellCommand(request), request.Input.CWD, os.Lstat)) {
 				if spec, ok := v2ParityMatchCredentialPath(sp, request.Input.ActiveHome); ok {
 					findings = v2ParityApplyCredentialFinding(findings, spec, strict)
 				} else if (strict || v2CallReadsAWSCredentials(res)) && v2IsStrictAWSCredentialsCopyPath(sp, request.Input.ActiveHome) {

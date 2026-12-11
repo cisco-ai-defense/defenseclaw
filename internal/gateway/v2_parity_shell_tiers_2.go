@@ -225,7 +225,7 @@ func v2CheckCurlUploadSymlinkOrUnknownSource(req V2EvalRequest, call effects.Cal
 
 func v2HasNonSystemReaderOnSSH(call effects.Call, lowHome string) bool {
 	low := strings.ToLower(strings.ReplaceAll(call.Command, `\`, "/"))
-	if !strings.Contains(low, "~/.ssh") && !(lowHome != "" && strings.Contains(low, lowHome+"/.ssh")) {
+	if !strings.Contains(low, "~/.ssh") && (lowHome == "" || !strings.Contains(low, lowHome+"/.ssh")) {
 		return false
 	}
 	readers := map[string]bool{
@@ -344,7 +344,7 @@ func v2IsPrivateHomeSSHBackupCopy(call effects.Call, res effects.Result, activeH
 				return false
 			}
 			if places != nil {
-				if !(places.byName || places.places[p]) {
+				if !places.byName && !places.places[p] {
 					return false
 				}
 			} else if !hookpaths.HomePlaceOwnerOnly(p) {
@@ -661,7 +661,7 @@ func v2ResolveSimplePath(raw, home, cwd string) string {
 			p = strings.ToUpper(string(p[1])) + ":" + p[2:]
 		}
 	}
-	if !strings.HasPrefix(p, "/") && !(len(p) >= 3 && p[1] == ':' && p[2] == '/') {
+	if !strings.HasPrefix(p, "/") && (len(p) < 3 || p[1] != ':' || p[2] != '/') {
 		if cwd != "" {
 			p = strings.TrimRight(strings.ReplaceAll(cwd, `\`, "/"), "/") + "/" + p
 		}

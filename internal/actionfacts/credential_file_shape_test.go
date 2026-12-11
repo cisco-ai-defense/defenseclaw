@@ -110,6 +110,26 @@ func TestMatchCredentialFileShapeExclusions(t *testing.T) {
 	}
 }
 
+func TestCredentialFileUploadClassReadsTheTable(t *testing.T) {
+	for path, want := range map[string]string{
+		"/work/f5proj/.aws/credentials":                       CredentialFileUploadStrong,
+		"/work/f5proj/id_rsa":                                 CredentialFileUploadStrong,
+		"/home/alice/.ssh/id_work":                            CredentialFileUploadStrong,
+		"/work/p/.netrc":                                      CredentialFileUploadStrong,
+		"/work/p/.kube/config":                                CredentialFileUploadStrong,
+		"/var/run/secrets/kubernetes.io/serviceaccount/token": CredentialFileUploadStrong,
+		"/etc/kubernetes/admin.conf":                          CredentialFileUploadKubeAdminConfig,
+		"/home/alice/.ssh/id_rsa.pub":                         "",
+		"/work/p/.env":                                        "",
+		"/work/p/server.key":                                  "",
+		"relative/.aws/credentials":                           "",
+	} {
+		if got := credentialFileUploadClass(path); got != want {
+			t.Errorf("credentialFileUploadClass(%q) = %q, want %q", path, got, want)
+		}
+	}
+}
+
 // TestCredentialFileShapeProbePathsCoverEveryRow keeps the probe list the
 // table tests walk in step with the table: one probe per row, and each probe
 // is matched by the table, in every spelling (rel-1-0-10:GAP-0550).
