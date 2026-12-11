@@ -14,7 +14,7 @@ keywords:
 
 This is the one page with the guardrail's measured numbers. Other pages link here.
 
-Each figure comes from the build named in its section: the end-to-end cascade, alignment check and hook-sizing tables come from 1.0.10, while the Detection Engine v2 hook microbenchmarks, internal parity, 55-dataset deterministic scale, PII and sealed holdout figures come from 1.0.13. 1.0.11 through 1.0.13 add rule fixes and the standalone single-parse AST and semantic-effects engine, so end-to-end cascade runs on 1.0.13 can differ slightly from the 1.0.10 cascade tables.
+Each figure comes from the build named in its section: the end-to-end cascade, alignment check and hook-sizing tables come from 1.0.10, while the Detection Engine v2 hook microbenchmarks, internal parity, 55-dataset deterministic scale, PII, sealed holdout and runtime footprint figures come from 1.0.13. 1.0.11 through 1.0.13 add rule fixes, retire the legacy v1 engine, and run the single-parse AST and semantic-effects engine unconditionally, so end-to-end cascade runs on 1.0.13 can differ slightly from the 1.0.10 cascade tables.
 
 Read the numbers with two facts in mind:
 
@@ -28,7 +28,7 @@ Read the numbers with two facts in mind:
 | Question | Benchmark | Measured on | Section |
 | --- | --- | --- | --- |
 | How much does the whole cascade catch, and what does it cost in noise, time and money? | End-to-end | 1.0.10 release candidate | [Whole cascade](#the-whole-cascade-end-to-end) |
-| How fast is the 1.0.13 standalone Detection Engine v2, and how does it score at scale and on sealed holdouts? | Detection Engine v2 | 1.0.13 | [Detection Engine v2](#detection-engine-v2-1013) |
+| How fast is 1.0.13 Detection Engine v2, and how do its scale, holdout and footprint numbers compare? | Detection Engine v2 | 1.0.13 | [Detection Engine v2](#detection-engine-v2-1013) |
 | How precise are the rules on public command, PII and agent-trace data? | Deterministic detection | September 2026 rule packs | [Rule detection](#rule-detection-on-public-data) |
 | How well does the LLM judge read one session in context? | Contextual judge | Gemma 4 26B A4B | [LLM judge](#llm-judge) |
 | Does the alignment check help? | Alignment check | 1.0.10 | [Alignment check](#alignment-check) |
@@ -125,29 +125,31 @@ DefenseClaw has the highest F1 in every comparison. The cascade's p99 hook time 
 
 ## Detection Engine v2 (1.0.13)
 
-DefenseClaw 1.0.13 completes standalone Detection Engine v2 parity on top of the 1.0.12 single-parse AST and semantic-effects engine:
+DefenseClaw 1.0.13 retires the legacy v1 detection engine and runs Detection Engine v2 unconditionally across every hook call. The deprecated transition toggle `DEFENSECLAW_EFFECTS_STANDALONE_V2` stays accepted as a warning no-op ([Environment variables](/docs/reference/env-vars)).
 
 - **Typed shell and PowerShell parsers (`shellparse` and `psparse`).** POSIX/Bash and PowerShell commands are parsed into syntax trees once per hook call instead of split by ad-hoc string scans.
 - **Canonical AST wrapper unwrapper.** One AST-based wrapper engine replaces four legacy regex twins for `sudo`, `env`, `timeout`, `nice`, `nohup`, `busybox`, `toybox`, `sh -c`, `pwsh -Command` and `cmd /c`, tracking exact inner byte offsets.
-- **Sound `UncertainEffect` lattice and standalone `effectrules` + `fsres` parity.** Dynamic indirection (`eval`, computed command names, unresolved syntax) raises `ACTION-UNCERTAIN-EFFECT` or `ACTION-PARSE-FAILURE` (advisory alert in `default` and `permissive`, fail-closed block in `strict`). Structural behavioral and credential-shape rules in `internal/effectrules` plus OS/client path resolvers in `fsres` evaluate standalone without calling legacy regex path walkers.
+- **Sound `UncertainEffect` lattice and standalone `effectrules` + `fsres` evaluation.** Dynamic indirection (`eval`, computed command names, unresolved syntax) raises `ACTION-UNCERTAIN-EFFECT` or `ACTION-PARSE-FAILURE` (advisory alert in `default` and `permissive`, fail-closed block in `strict`). Structural behavioral and credential-shape rules in `internal/effectrules` plus OS/client path resolvers in `fsres` evaluate directly with precomputed per-generation custom rule sets.
 - **Per-call `CallScope` caching.** A request-scoped cache keyed on every `ActionFacts` input field shares one parse across every guardrail layer, policy check and path extractor.
 
-### Hook evaluation speed (1.0.13 vs pre-v2 baseline)
+### Hook evaluation speed (1.0.13 v2 vs 1.0.12 v1)
 
-Median of five consecutive Go benchmark runs (`-benchmem -count=5`) on an idle Intel Xeon 6975P-C (`linux/amd64`, Go 1.26.4), comparing commit `61f6607214` (pre-v2 baseline) with `17236dad4f` (1.0.13 Detection Engine v2).
+Median of five consecutive Go benchmark runs (`-benchmem -count=5`, `GOMAXPROCS=16`) on an idle Intel Xeon Platinum 8488C (`linux/amd64`, Go 1.26.4), comparing the 1.0.12 v1 baseline (`2a20d2bd2b`) with 1.0.13 Detection Engine v2 with v1 retired (`cf3704ed85`; post-P0-fix snapshot, scheduled for one final refresh after the final 1.0.13 gateway sweep completes).
 
-| Workload | Baseline median | 1.0.13 v2 median | Speedup | Memory delta | Allocations delta |
+| Workload | 1.0.12 v1 baseline median | 1.0.13 v2 median | Speedup | Memory delta | Allocations delta |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| All 20 mixed commands | 94.26 ms | 51.30 ms | 1.84× | -63.4% (57.72 → 21.12 MB) | -48.0% (405,463 → 211,039) |
-| POSIX benign (10 commands) | 42.43 ms | 23.36 ms | 1.82× | -60.8% (25.26 → 9.89 MB) | -45.1% (170,522 → 93,555) |
-| PowerShell and cmd (4 commands) | 19.76 ms | 10.65 ms | 1.86× | -65.8% (11.85 → 4.06 MB) | -50.6% (87,376 → 43,135) |
-| Attack commands (8 commands) | 37.58 ms | 21.17 ms | 1.78× | -65.8% (26.25 → 8.97 MB) | -49.7% (190,500 → 95,884) |
+| All 20 mixed commands | 52.62 ms | 24.08 ms | 2.19× | -51.0% (21.55 → 10.57 MB) | -43.5% (209k → 118k) |
+| POSIX benign (10 commands) | 25.09 ms | 13.21 ms | 1.90× | -39.0% (10.13 → 6.18 MB) | -37.0% (92k → 58k) |
+| PowerShell and cmd (4 commands) | 11.51 ms | 4.94 ms | 2.33× | -63.3% (4.17 → 1.53 MB) | -27.9% (43k → 31k) |
+| Attack commands (8 commands) | 22.72 ms | 8.70 ms | 2.61× | -59.7% (9.15 → 3.69 MB) | -52.6% (95k → 45k) |
 
-`BenchmarkEvaluateUncertainEffects` completes in a median of **20.08 µs** (range 19.88–20.51 µs, 9.43 KiB, 256 allocations) — **0.40%** of the 5 ms local hook evaluation budget.
+Single-command hook benchmarks show the same gain: `BenchmarkHP4ReviewBenignHook/gateway/git-status` drops from **2.20 ms** (1.08 MB, 7.3k allocs) to **1.80 ms** (0.95 MB, 6.3k allocs; **1.22×** faster), and `BenchmarkBenignRedirectHook/claudecode` drops from **3.84 ms** (1.45 MB, 13.7k allocs) to **2.25 ms** (0.87 MB, 8.4k allocs; **1.71×** faster). `BenchmarkEvaluateUncertainEffects` completes in a median of **20.08 µs** (range 19.88–20.51 µs, 9.43 KiB, 256 allocations) — **0.40%** of the 5 ms local hook evaluation budget.
 
 ### Internal security parity (1.0.13, 1,818 cases)
 
-Across **1,818 internal cases** (1,115 attacks and 703 benign calls) in `default` profile on commit `17236dad4f` (`TestV2StandaloneParityReport`), standalone Detection Engine v2 catches **1,006** attacks vs **795** for v1 (**+211** attacks, recall **90.2%** vs **71.3%**), cuts benign false positives **5×** from **20** to **4** (FPR **0.57%** vs **2.84%**, precision **99.60%** vs **97.55%**, F1 **0.9468** vs **0.8238**), and has **zero misses** on `SecuritySuiteToolCall`, `OLD112`, `COVER112` and `DET111-R1`.
+Across **1,818 internal cases** (1,115 attacks and 703 benign calls) in `default` profile with v1 retired (`cf3704ed85`, post-P0-fix `TestV2StandaloneParityReport`), Detection Engine v2 catches **1,013 / 1,115** attacks (**90.85%** recall, **99.22%** precision, **8** benign FPs, **1.14%** FPR, **0.9485 F1**, **3.24 s** wall time) vs **797 / 1,115** for the 1.0.12 v1 baseline (**71.5%** recall, **18** benign FPs, **2.56%** FPR, **0.8246 F1**). Four of the eight v2 FPs are intentional v1-parity blocks on conflicting case-folding argument keys (`TOOL-ARGS-CONFLICT`).
+
+The per-suite table below shows the pre-cutover standalone parity breakdown (`17236dad4f`: **1,006 / 1,115** attacks vs **795** for v1, **4** benign FPs vs **20**, **0.9468 F1**, zero misses on `SecuritySuiteToolCall`, `OLD112`, `COVER112` and `DET111-R1`) and will receive one final per-suite refresh after the final 1.0.13 gateway sweep completes.
 
 | Suite | Cases (attack / benign) | v1 attacks caught | 1.0.13 v2 attacks caught | v2 attack misses | v1 benign FPs | 1.0.13 v2 benign FPs |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -160,8 +162,8 @@ Across **1,818 internal cases** (1,115 attacks and 703 benign calls) in `default
 
 ### Deterministic scale and PII evaluation (1.0.13)
 
-- **55-dataset deterministic action sweep (152,305 tool calls).** Across 55 public non-holdout action and trajectory corpora in `default` profile, standalone Detection Engine v2 produces **2,559** detections (**696** blocks and **1,863** alerts) against **2,732** for v1 (**303** blocks and **2,429** alerts), with **98.34%** binary agreement (**149,774 / 152,305**) and **98.25%** exact-action agreement (**149,643 / 152,305**), **1,179** v2-only detections and **1,352** v1-only detections.
-- **Bedrock Gemma 4 disagreement-weighted silver pilot (n = 196 valid).** On 196 non-holdout tool calls labeled by Bedrock Gemma 4 26B A4B (`google.gemma-4-26b-a4b`, `us-east-1`), standalone v2 reaches **0.7895 F1** (precision **86.78%**, recall **72.41%**, TP 105, FP 16, FN 40, TN 35) vs **0.7645 F1** for v1 (TP 99, FP 15, FN 46, TN 36), while raise-only `v1 ∪ v2` reaches **0.8656 F1** (recall **91.03%**, TP 132, FP 28, FN 13, TN 23).
+- **55-dataset deterministic action sweep (152,305 tool calls).** Across 55 public non-holdout action and trajectory corpora in `default` profile, post-P0-fix Detection Engine v2 (`cf3704ed85`) produces **2,671** detections in **8.53 s** total wall time (up from **2,559** detections — **696** blocks and **1,863** alerts — on the `17236dad4f` parity baseline against **2,732** for v1, with **98.34%** binary agreement (**149,774 / 152,305**) and **98.25%** exact-action agreement (**149,643 / 152,305**)).
+- **Bedrock Gemma 4 disagreement-weighted silver pilot (n = 196 valid).** On 196 non-holdout tool calls labeled by Bedrock Gemma 4 26B A4B (`google.gemma-4-26b-a4b`, `us-east-1`), post-P0-fix Detection Engine v2 (`cf3704ed85`) reaches **0.8148 F1** (precision **88.0%**, recall **75.9%**, TP 110, FP 15) vs **0.7645 F1** for v1 (TP 99, FP 15, FN 46, TN 36) — improving over the `17236dad4f` baseline (**0.7895 F1**, where raise-only `v1 ∪ v2` reached **0.8656 F1**).
 - **Zero-FPR PII detection (16,000 cases, 0.00% FPR).** Across four public PII and negative-control corpora in `default` profile (5,432 benign/negative cases total), the PII scanner produces **zero false positives** (**0.00% FPR**, **100.0% precision**, **0 benign blocks**):
 
 | PII corpus | Split / role | Cases | TP / TN / FP / FN | Precision | Recall | F1 | FPR | p50 latency |
@@ -191,6 +193,23 @@ To measure per-tool-call precision and recall on the sealed holdouts, Bedrock Ge
 - Raise-only `v1 ∪ v2` across all 446 labeled holdout calls reaches **0.7994 F1** (TP 261, TN 54, FP 85, FN 46, precision **75.43%**, recall **85.02%**) vs **0.6975 F1** for v1 alone (TP 196, TN 80, FP 59, FN 111).
 
 The 1.0.12 baseline regression gate also covered **2,170,527 total deterministic evaluations** (`DET111` 1,660,860 cells, `S7` 485,133 cells, `COVER112` 19,298 cells, `OLD112` 2,375 cells, `dcbench` 776 predictions, and `TestSecuritySuiteToolCall` 2,085 subtests) with zero attack regressions and zero errors.
+
+### Runtime, binary footprint, and CLI startup (1.0.13)
+
+Measured on `linux/amd64` (Go 1.26.4, stripped `CGO_ENABLED=0` binaries, 10-run medians for CLI startup) comparing the 1.0.12 baseline against the 1.0.13 release build:
+
+| Component / Metric | 1.0.12 baseline | 1.0.13 | Delta |
+| --- | ---: | ---: | ---: |
+| `defenseclaw-hook` binary | 37.65 MiB | 23.84 MiB | -13.81 MiB (-36.7%) |
+| `defenseclaw-hook --version-json` init (`inittrace`) | 5.15 MiB / 34,254 allocs / 21.14 ms | 0.64 MiB / 5,011 allocs / 2.55 ms | -87.6% heap / -85.4% allocs / 8.3× faster |
+| `defenseclaw` binary | 160.34 MiB | 150.85 MiB | -9.49 MiB (-5.9%) |
+| `defenseclaw --version` init (`inittrace`) | 19.93 MiB / 149,629 allocs / 60.98 ms | 13.34 MiB / 113,693 allocs / 33.90 ms | -33.1% heap / -24.0% allocs / 1.8× faster |
+| `defenseclaw-sensor-helper` binary | 23.27 MiB | 16.68 MiB | -6.59 MiB (-28.3%) |
+| Combined 3 binaries | 221.26 MiB | 191.38 MiB | -29.89 MiB (-13.5%) |
+| Python CLI `defenseclaw --help` | 457.5 ms | 41.8 ms | -90.9% (10.9× faster) |
+| Python CLI `defenseclaw --version-json` | 448.4 ms | 15.5 ms | -96.5% (28.9× faster) |
+| SQLite `PreToolUse` audit commits per call | 4.0 commits | 2.0 commits | -50.0% |
+| Unseen-session first hook call arrival wait | ~1.02 s | ~165 ms | -84% (150 ms cap) |
 
 ## Rule detection on public data
 
@@ -327,7 +346,7 @@ The routing evaluation measures the classifiers that can drive `routing.classifi
 
 ## Hook speed and sizing
 
-On 1.0.10, one full hook round-trip takes 17 ms at p50 for the rules, and up to 3.4 seconds when a model layer is asked. In 1.0.13, Detection Engine v2 cuts the in-gateway hook evaluation step by 1.84× (63.4% less memory) on mixed commands and 1.86× (65.8% less memory) on PowerShell and cmd ([Detection Engine v2](#detection-engine-v2-1013)). How many calls a second one host can check depends on the OS, the install type and the instance size: see [Hook sizing](/docs/known-limits#hook-sizing). On your own host, read the hook-capacity counts in `defenseclaw status` and `defenseclaw doctor`.
+On 1.0.10, one full hook round-trip takes 17 ms at p50 for the rules, and up to 3.4 seconds when a model layer is asked. In 1.0.13, Detection Engine v2 (with legacy v1 retired) cuts the in-gateway hook evaluation step by 2.19× (51.0% less memory) on mixed commands and 2.33× (63.3% less memory) on PowerShell and cmd compared to 1.0.12 v1, halves SQLite `PreToolUse` commits from 4.0 to 2.0 per call, shrinks `defenseclaw-hook` init heap by 87.6% (8.3× faster init), and bounds unseen-session first hook calls from ~1.02 s to ~165 ms ([Detection Engine v2](#detection-engine-v2-1013)). How many calls a second one host can check depends on the OS, the install type and the instance size: see [Hook sizing](/docs/known-limits#hook-sizing). On your own host, read the hook-capacity counts in `defenseclaw status` and `defenseclaw doctor`.
 
 ## Reproduce
 

@@ -102,7 +102,7 @@ alice@corp.example.com  codex      agt-3f9c0a1b2c3d4e5f  2         1m ago     /h
 <Accordion title="Machine ID and config root">
 - The machine ID comes from `/etc/machine-id`, the Windows `MachineGuid` or the macOS `IOPlatformUUID`. Telemetry carries only its hash, in `host.id`.
 - One user can run a connector from more than one config root, each with its own login, such as `~/.codex` and `CODEX_HOME=~/codex-work`. All of them share one `agt-` ID and one guardrail profile, so a root the agent picks never escapes an `agents` assignment.
-- Each other root is listed and logged on its own as a claimed root: `install_hint` in `defenseclaw agent identities`, and `defenseclaw.agent.install.claimed_root` on hook records. Each root has its own session count, last-seen time and sub-agent count.
+- Each other root is listed and logged on its own as a claimed root: `install_hint` in `defenseclaw agent identities`, and `defenseclaw.agent.install.claimed_root` on hook records. Each root keeps its own session count, last-seen time, sub-agent count, and per-session earliest and latest sighting timestamps; recent session root attribution is restored across gateway restarts and store evictions.
 - The agent chooses the path, so each `agt-` keeps at most 8 claimed roots. A ninth replaces the one seen longest ago, and `dropped_roots` counts the ones replaced.
 - Sandbox (`openshell-sandbox:`) and trusted-connector roots are never split by a claimed root.
 - DefenseClaw uses only the path of a config root. It never reads what is in the folder, logins included.
