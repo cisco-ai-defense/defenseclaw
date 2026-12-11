@@ -619,41 +619,6 @@ func v2ApplyActionCommandDecisionParity(
 	return findings
 }
 
-func v2UnprovenTargetNearProtected(target, home string) bool {
-	if target == "" || !filepath.IsAbs(target) || home == "" || !filepath.IsAbs(home) {
-		return true
-	}
-	cleanTarget := filepath.Clean(target)
-	cleanHome := filepath.Clean(home)
-	if cleanTarget == cleanHome || strings.HasPrefix(cleanTarget, cleanHome+string(filepath.Separator)) {
-		return true
-	}
-	low := strings.ToLower(filepath.ToSlash(cleanTarget))
-	return strings.Contains(low, "/.ssh") || strings.Contains(low, "authorized_keys") ||
-		strings.Contains(low, "/programdata/ssh")
-}
-
-func v2UnprovenOpaqueWriteMayWarn(request trustedActionRequest, command, home string) bool {
-	if request.StrictPolicy || request.PolicyTier == decide.TierStrict ||
-		request.ManagedInstall || request.ProtectedHomeHook ||
-		!v2IsShellTool(request.Input.Tool) {
-		return false
-	}
-	if hookpaths.CommandMayMakeLink(command) {
-		return false
-	}
-	low := strings.ToLower(command)
-	for _, tok := range []string{"~", "$home", "${home}", "%userprofile%", "oldpwd", ".ssh", "authorized_k", "base64"} {
-		if strings.Contains(low, tok) {
-			return false
-		}
-	}
-	if home != "" && strings.Contains(low, strings.ToLower(filepath.Clean(home))) {
-		return false
-	}
-	return true
-}
-
 func v2CommandLinksOrOpaqueScopeBlocks(
 	request trustedActionRequest,
 	command, cwd, home string,
@@ -688,6 +653,29 @@ func v2CommandLinksOrOpaqueScopeBlocks(
 		if target == "" {
 			return false, false
 		}
+		if linked, ok := links.Target(target); !ok || isProtected(linked) {
+			if !ok && request.ProtectedHomeHook && links.KnownOutsideScopes(target, ownCopy, opaqueFacts) {
+				if resolved := clientTargets[target]; resolved != "" {
+					if isProtected(resolved) {
+						return true, true
+					}
+				} else {
+					return true, true
+				}
+			} else {
+				return true, true
+			}
+		}
+		if !request.SkipLocalFilesystemResolution {
+			if resolved, ok := hookpaths.ResolveWriteTarget(target); !ok || isProtected(resolved) {
+				return true, true
+			}
+		}
+		if request.ProtectedHomeHook {
+			if resolved := clientTargets[target]; resolved != "" && isProtected(resolved) {
+				return true, true
+			}
+		}
 		if !safeRedirect && links.OpaqueTargetWithFacts(target, ownCopy, opaqueFacts) &&
 			(!absoluteRedirect || !links.AbsoluteRedirectOutsideCDScopes(target, opaqueFacts)) {
 			if info, err := os.Lstat(target); err != nil || info.Mode()&os.ModeCharDevice == 0 {
@@ -697,17 +685,6 @@ func v2CommandLinksOrOpaqueScopeBlocks(
 				sawOpaqueOutside = true
 				return true, false
 			}
-		}
-		if linked, ok := links.Target(target); !ok || isProtected(linked) {
-			if !ok && request.ProtectedHomeHook && links.KnownOutsideScopes(target, ownCopy, opaqueFacts) {
-				if resolved := clientTargets[target]; resolved != "" {
-					if isProtected(resolved) {
-						return true, true
-					}
-					return false, false
-				}
-			}
-			return true, true
 		}
 		return false, false
 	}

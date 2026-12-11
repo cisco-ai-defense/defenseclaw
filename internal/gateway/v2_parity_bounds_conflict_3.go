@@ -918,35 +918,56 @@ func v2WideDotGlobIsListingOnly(command string) bool {
 			return false
 		}
 		switch n := node.(type) {
-		case *syntax.CmdSubst, *syntax.ProcSubst:
+		case *syntax.CmdSubst, *syntax.ProcSubst, *syntax.ArithmExp, *syntax.FuncDecl,
+			*syntax.ForClause, *syntax.WhileClause, *syntax.Subshell, *syntax.Block,
+			*syntax.IfClause, *syntax.CaseClause, *syntax.CoprocClause,
+			*syntax.DeclClause, *syntax.LetClause, *syntax.TestClause:
 			nonListing = true
 			return false
+		case *syntax.BinaryCmd:
+			if n.Op == syntax.Pipe || n.Op == syntax.PipeAll {
+				nonListing = true
+				return false
+			}
 		case *syntax.Stmt:
-			if len(n.Redirs) > 0 {
+			if len(n.Redirs) > 0 || n.Background || n.Coprocess {
 				nonListing = true
 				return false
 			}
 		case *syntax.CallExpr:
-			if len(n.Args) == 0 {
-				return true
+			if len(n.Args) == 0 || len(n.Assigns) > 0 {
+				nonListing = true
+				return false
 			}
-			var b strings.Builder
-			_ = syntax.NewPrinter().Print(&b, n)
-			if !strings.Contains(b.String(), ".*/*") {
-				return true
-			}
-			sawGlobCall = true
 			prog := n.Args[0].Lit()
 			if prog == "" {
 				nonListing = true
 				return false
 			}
-			if path.Base(prog) != "ls" {
+			base := path.Base(prog)
+			switch base {
+			case "cd", "pushd":
+			case "ls":
+				for _, arg := range n.Args[1:] {
+					syntax.Walk(arg, func(sub syntax.Node) bool {
+						if _, isParam := sub.(*syntax.ParamExp); isParam {
+							nonListing = true
+							return false
+						}
+						return !nonListing
+					})
+				}
+				var b strings.Builder
+				_ = syntax.NewPrinter().Print(&b, n)
+				if strings.Contains(b.String(), ".*/*") {
+					sawGlobCall = true
+				}
+			default:
 				nonListing = true
 				return false
 			}
 		}
-		return true
+		return !nonListing
 	})
 	return sawGlobCall && !nonListing
 }

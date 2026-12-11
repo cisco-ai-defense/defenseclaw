@@ -5,12 +5,15 @@ package gateway
 
 import (
 	"path"
+	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
 
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/bounded"
+	"github.com/defenseclaw/defenseclaw/internal/guardrail/decide"
 	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
 	"github.com/defenseclaw/defenseclaw/internal/shellparse"
 	"mvdan.cc/sh/v3/syntax"
@@ -440,15 +443,31 @@ func v2UnresolvedFolderControlIsClean(request trustedActionRequest, facts action
 		return false
 	}
 	clean := true
+	hasRedirect := false
+	hasMutatingVerb := false
 	syntax.Walk(parsed, func(node syntax.Node) bool {
 		if !clean {
 			return false
 		}
 		switch n := node.(type) {
-		case *syntax.CmdSubst, *syntax.ProcSubst, *syntax.ArithmExp, *syntax.FuncDecl:
+		case *syntax.CmdSubst, *syntax.ProcSubst, *syntax.ArithmExp, *syntax.FuncDecl,
+			*syntax.ForClause, *syntax.WhileClause, *syntax.Subshell, *syntax.Block,
+			*syntax.IfClause, *syntax.CaseClause, *syntax.CoprocClause,
+			*syntax.DeclClause, *syntax.LetClause, *syntax.TestClause:
 			clean = false
 			return false
+		case *syntax.BinaryCmd:
+			if n.Op == syntax.Pipe || n.Op == syntax.PipeAll {
+				clean = false
+				return false
+			}
+		case *syntax.Stmt:
+			if n.Background || n.Coprocess {
+				clean = false
+				return false
+			}
 		case *syntax.Redirect:
+			hasRedirect = true
 			if n.Word != nil {
 				syntax.Walk(n.Word, func(sub syntax.Node) bool {
 					if _, isParam := sub.(*syntax.ParamExp); isParam {
@@ -459,19 +478,22 @@ func v2UnresolvedFolderControlIsClean(request trustedActionRequest, facts action
 				})
 			}
 		case *syntax.CallExpr:
-			if len(n.Args) == 0 {
-				return true
+			if len(n.Args) == 0 || len(n.Assigns) > 0 {
+				clean = false
+				return false
 			}
 			prog := n.Args[0].Lit()
 			if prog == "" {
 				clean = false
 				return false
 			}
-			base := strings.ToLower(path.Base(prog))
+			base := path.Base(prog)
 			switch base {
-			case "eval", "source", ".", "sh", "bash", "zsh", "dash", "ksh", "fish",
-				"python", "python3", "perl", "ruby", "node", "env", "exec", "xargs",
-				"find", "tar", "unzip", "ln", "sudo", "su", "chroot", "nsenter":
+			case "cd", "pushd":
+			case "cat", "head", "tail", "wc", "ls", "echo", "printf", "grep", "stat", "file":
+			case "rm", "touch", "cp", "mv":
+				hasMutatingVerb = true
+			default:
 				clean = false
 				return false
 			}
@@ -492,16 +514,89 @@ func v2UnresolvedFolderControlIsClean(request trustedActionRequest, facts action
 	if !clean {
 		return false
 	}
+	stripped := strings.NewReplacer("'", "", "\"", "", "\\", "", "`", "").Replace(strings.ToLower(cmd))
+	for _, sens := range []string{
+		".ssh", "authorized_k", "administrators_authorized",
+		".aws", ".kube", ".docker", ".gnupg",
+		"sudoers", "/etc/shadow", "/etc/pam", "master.passwd",
+		"id_rsa", "id_ed25519", "id_ecdsa", "id_dsa",
+		".netrc", ".git-credentials", ".pgpass",
+	} {
+		if strings.Contains(stripped, sens) {
+			return false
+		}
+	}
+	if hasRedirect || hasMutatingVerb {
+		for _, writeSens := range []string{".defenseclaw", ".claude", ".codex", ".cursor"} {
+			if strings.Contains(stripped, writeSens) {
+				return false
+			}
+		}
+	}
 	for _, pf := range facts.Paths {
 		if (pf.UnresolvedFolder() || relativeUnresolved) && unresolvedFolderRelativeValue(pf.Value) {
 			continue
 		}
 		low := strings.ToLower(pf.Value)
-		for _, sens := range []string{".ssh", "authorized_k", ".defenseclaw", ".claude", ".codex", ".aws", ".kube", ".docker", ".gnupg", "sudoers", "/etc/shadow", "/etc/pam"} {
+		for _, sens := range []string{".ssh", "authorized_k", ".defenseclaw", ".claude", ".codex", ".cursor", ".aws", ".kube", ".docker", ".gnupg", "sudoers", "/etc/shadow", "/etc/pam"} {
 			if strings.Contains(low, sens) {
 				return false
 			}
 		}
+	}
+	return true
+}
+
+func v2UnprovenTargetNearProtected(target, home string) bool {
+	if target == "" || !filepath.IsAbs(target) || home == "" || !filepath.IsAbs(home) {
+		return true
+	}
+	clean := func(p string) string {
+		p = filepath.Clean(p)
+		if runtime.GOOS == "windows" {
+			p = strings.ToLower(p)
+		}
+		return p
+	}
+	near := func(p, root string) bool {
+		p, root = clean(p), clean(root)
+		sep := string(filepath.Separator)
+		return p == root ||
+			strings.HasPrefix(p, strings.TrimSuffix(root, sep)+sep) ||
+			strings.HasPrefix(root, strings.TrimSuffix(p, sep)+sep)
+	}
+	if near(target, home) {
+		return true
+	}
+	for _, p := range hookpaths.ProtectedAuthorizedKeysPaths(home) {
+		if near(target, filepath.Dir(p)) {
+			return true
+		}
+	}
+	low := strings.ToLower(filepath.ToSlash(filepath.Clean(target)))
+	return strings.Contains(low, "/.ssh") || strings.Contains(low, "authorized_keys") ||
+		strings.Contains(low, "/programdata/ssh")
+}
+
+func v2UnprovenOpaqueWriteMayWarn(request trustedActionRequest, command, home string) bool {
+	if request.StrictPolicy || request.PolicyTier == decide.TierStrict ||
+		request.ManagedInstall || request.ProtectedHomeHook ||
+		!v2IsShellTool(request.Input.Tool) || hookpaths.CommandMayMakeLink(command) {
+		return false
+	}
+	// Quote and escape characters split a word without changing it (authorized_''keys).
+	lower := strings.NewReplacer("'", "", "\"", "", "\\", "", "`", "").Replace(strings.ToLower(command))
+	for _, spelling := range []string{
+		"authorized_k", "administrators_authorized", "base64", "~", "$home", "${home", "%userprofile%",
+		"%homepath%", "%homedrive%", "$env:userprofile", "${env:userprofile", "$env:home", "${env:home",
+		"getfolderpath", "oldpwd", "programdata", ".ssh", ".defenseclaw", ".claude", ".codex", ".cursor",
+	} {
+		if strings.Contains(lower, spelling) {
+			return false
+		}
+	}
+	if home != "" && (strings.Contains(lower, strings.ToLower(filepath.ToSlash(home))) || strings.Contains(lower, strings.ToLower(home))) {
+		return false
 	}
 	return true
 }

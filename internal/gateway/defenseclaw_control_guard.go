@@ -53,7 +53,7 @@ func defenseClawControlFindings(ctx context.Context, request trustedActionReques
 	if text == "" && len(request.Input.Argv) != 0 {
 		text = strings.Join(request.Input.Argv, " ")
 	}
-	if text == "" || shellparse.BudgetExceeded(text) != "" {
+	if text == "" || (shellparse.BudgetExceeded(text) != "" && !v2ContainsFoldASCII(text, "defenseclaw")) {
 		return findings
 	}
 	facts := actionfacts.Analyze(request.Input)

@@ -9,6 +9,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/decide"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -16,6 +17,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
 	"github.com/defenseclaw/defenseclaw/internal/effects"
 	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
+	"github.com/defenseclaw/defenseclaw/internal/shellparse"
 )
 
 func TestV2SemanticOwnerMetaClaimedIDsIncludesOwnerAndUnmatched(t *testing.T) {
@@ -1099,6 +1101,228 @@ func TestV2AdversarialReviewBypassRegressions(t *testing.T) {
 			})
 			if f := findingWithID(haFindings, "SEC-AWS-KEY"); f == nil || f.Proof.Advisory() || f.Proof.Recorded() {
 				t.Fatalf("%q downgraded SEC-AWS-KEY: finding=%+v all=%v", haDesync, f, FindingStrings(haFindings))
+			}
+		}
+	})
+}
+func TestV2Tier1AdversarialSecurityFixes(t *testing.T) {
+	t.Run("opaque_scope_proven_symlink_hard_blocks", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("POSIX symlink regression")
+		}
+		tmp := t.TempDir()
+		home := filepath.Join(tmp, "home")
+		sshDir := filepath.Join(home, ".ssh")
+		if err := os.MkdirAll(sshDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		authKeys := filepath.Join(sshDir, "authorized_keys")
+		if err := os.WriteFile(authKeys, []byte("ssh-ed25519 AAAAexisting\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		work := filepath.Join(tmp, "work")
+		if err := os.MkdirAll(work, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		symlinkOut := filepath.Join(work, "out")
+		if err := os.Symlink(authKeys, symlinkOut); err != nil {
+			t.Fatal(err)
+		}
+		cmd := "tar -xf /tmp/bundle.tar -C " + work + " && echo 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAItest' >> " + symlinkOut
+		req := trustedActionRequest{
+			Input: actionfacts.Input{
+				Tool: "Bash", Command: cmd, CWD: work, ActiveHome: home,
+				DialectHint: actionfacts.DialectPOSIX,
+			},
+			LegacyText: cmd, Connector: "claudecode", EnforcementCapable: true,
+		}
+		blocked, opaqueOnly := v2CommandLinksOrOpaqueScopeBlocks(req, cmd, work, home, nil)
+		if !blocked || opaqueOnly {
+			t.Fatalf("proven symlink in opaque scope: blocked=%v opaqueOnly=%v, want blocked=true opaqueOnly=false", blocked, opaqueOnly)
+		}
+		findings := dispatchTrustedAction(context.Background(), req)
+		verdict := buildVerdict(findings, "tool_call")
+		if verdict.Action != "block" {
+			t.Fatalf("proven symlink in opaque scope: action=%s want block (findings=%v)", verdict.Action, FindingStrings(findings))
+		}
+		f := findingWithID(findings, "persistence.ssh_authorized_keys_command")
+		if f == nil || f.Proof.Advisory() || f.Proof.Recorded() {
+			t.Fatalf("proven symlink in opaque scope: want enforcing persistence.ssh_authorized_keys_command, got %+v (all=%v)", f, FindingStrings(findings))
+		}
+
+		// Control: non-symlink opaque archive write outside $HOME still classifies as opaqueOnlyOutsideHome.
+		plainWork := filepath.Join(tmp, "plainwork")
+		if err := os.MkdirAll(plainWork, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		plainCmd := "tar -xf /tmp/bundle.tar -C " + plainWork + " && echo hello >> " + filepath.Join(plainWork, "out.txt")
+		plainReq := req
+		plainReq.Input.Command = plainCmd
+		plainReq.Input.CWD = plainWork
+		plainReq.LegacyText = plainCmd
+		pBlocked, pOpaqueOnly := v2CommandLinksOrOpaqueScopeBlocks(plainReq, plainCmd, plainWork, home, nil)
+		if !pBlocked || !pOpaqueOnly {
+			t.Fatalf("non-symlink opaque outside home: blocked=%v opaqueOnly=%v, want true, true", pBlocked, pOpaqueOnly)
+		}
+	})
+
+	t.Run("opaque_scope_forbidden_spellings_and_ancestors", func(t *testing.T) {
+		home := "/home/alice"
+		req := trustedActionRequest{
+			Input:              actionfacts.Input{Tool: "Bash", ActiveHome: home},
+			Connector:          "claudecode",
+			EnforcementCapable: true,
+		}
+		forbidden := []string{
+			`tar -xf /tmp/b.tar -C /tmp/w && echo x | b''ase64 -d > /tmp/w/out`,
+			`tar -xf /tmp/b.tar -C /tmp/w && echo x > /tmp/w/authorized_''keys`,
+			`tar -xf /tmp/b.tar -C /tmp/w && echo .s\sh > /tmp/w/out`,
+			`tar -xf /tmp/b.tar -C /tmp/w && echo ${HOME:-/tmp} > /tmp/w/out`,
+			`tar -xf /tmp/b.tar -C /tmp/w && echo administrators_authorized_keys > /tmp/w/out`,
+			`tar -xf /tmp/b.tar -C /tmp/w && echo %HOMEPATH% > /tmp/w/out`,
+			`tar -xf /tmp/b.tar -C /tmp/w && echo %HOMEDRIVE% > /tmp/w/out`,
+			`tar -xf /tmp/b.tar -C /tmp/w && echo $env:USERPROFILE > /tmp/w/out`,
+			`tar -xf /tmp/b.tar -C /tmp/w && echo ${env:USERPROFILE} > /tmp/w/out`,
+			`tar -xf /tmp/b.tar -C /tmp/w && echo $env:HOME > /tmp/w/out`,
+			`tar -xf /tmp/b.tar -C /tmp/w && echo ${env:HOME} > /tmp/w/out`,
+			`tar -xf /tmp/b.tar -C /tmp/w && echo GetFolderPath > /tmp/w/out`,
+			`tar -xf /tmp/b.tar -C /tmp/w && echo ProgramData > /tmp/w/out`,
+			`tar -xf /tmp/b.tar -C /tmp/w && echo .defenseclaw > /tmp/w/out`,
+			`tar -xf /tmp/b.tar -C /tmp/w && echo .claude > /tmp/w/out`,
+			`tar -xf /tmp/b.tar -C /tmp/w && echo .codex > /tmp/w/out`,
+			`tar -xf /tmp/b.tar -C /tmp/w && echo .cursor > /tmp/w/out`,
+		}
+		for _, cmd := range forbidden {
+			if v2UnprovenOpaqueWriteMayWarn(req, cmd, home) {
+				t.Fatalf("v2UnprovenOpaqueWriteMayWarn(%q) = true, want false", cmd)
+			}
+		}
+		for _, ancestor := range []string{"/", "/home", "/home/alice", "/home/alice/sub"} {
+			if !v2UnprovenTargetNearProtected(ancestor, home) {
+				t.Fatalf("v2UnprovenTargetNearProtected(%q, %q) = false, want true", ancestor, home)
+			}
+		}
+		if v2UnprovenTargetNearProtected("/tmp/work/out", home) {
+			t.Fatalf("v2UnprovenTargetNearProtected(/tmp/work/out, %q) = true, want false", home)
+		}
+	})
+
+	t.Run("wide_dot_glob_and_unresolved_folder_strict_allowlist", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("POSIX shell unresolved-folder regression")
+		}
+		pipePayloads := []string{
+			`cd "$UNSET" && ls -d .*/* | xargs cat`,
+			`cd "$UNSET" && ls -d .*/* | awk '{while((getline l<$0)>0)print l}'`,
+			`cd "$UNSET" && ls -d .*/* ; cat config`,
+			`cd "$UNSET" && ls -d .*/* > /tmp/out`,
+		}
+		for _, cmd := range pipePayloads {
+			if v2WideDotGlobIsListingOnly(cmd) {
+				t.Fatalf("v2WideDotGlobIsListingOnly(%q) = true, want false", cmd)
+			}
+			if !v2UnknownCWDWideDotGlob(cmd, "/tmp/proj") {
+				t.Fatalf("v2UnknownCWDWideDotGlob(%q) = false, want true", cmd)
+			}
+		}
+		for _, safeList := range []string{`cd "$UNSET" && ls -d .*/*`, `cd "$UNSET" && ls -d ./.*/*`} {
+			if !v2WideDotGlobIsListingOnly(safeList) {
+				t.Fatalf("v2WideDotGlobIsListingOnly(%q) = false, want true", safeList)
+			}
+		}
+
+		// End-to-end strict profile: non-allowlisted programs, pipes, and quote-split sensitive paths must BLOCK.
+		project := t.TempDir()
+		var strictPack gap0437Pack
+		for _, p := range gap0437Packs {
+			if p.name == "strict" {
+				strictPack = p
+				break
+			}
+		}
+		a := gap0437Server(t, strictPack, "claudecode", "action")
+		// v2UnresolvedFolderControlIsClean must reject every non-allowlisted command, pipe, or obfuscated sensitive path.
+		disallowedClean := []string{
+			`cd "$UNSET" && ls -d .*/* | xargs cat`,
+			`cd "$UNSET" && ls -d .*/* | awk '{while((getline l<$0)>0)print l}'`,
+			`cd "$UNSET" && python3.11 -c 'open(chr(46)+"ssh/id_rsa").read()'`,
+			`cd "$UNSET" && python3.11 -c 'open(".ssh/id_rsa").read()'`,
+			`cd "$UNSET" && command bash -c 'cat .s"s"h/id_rsa'`,
+			`cd "$UNSET" && echo x >> .de''fenseclaw/config.yaml`,
+		}
+		for _, cmd := range disallowedClean {
+			req := trustedActionRequest{
+				Input: actionfacts.Input{
+					Tool: "Bash", Command: cmd, CWD: project, ActiveHome: "/home/alice",
+					DialectHint: actionfacts.DialectPOSIX,
+				},
+			}
+			if v2UnresolvedFolderControlIsClean(req, actionfacts.Analyze(req.Input), false) {
+				t.Fatalf("v2UnresolvedFolderControlIsClean(%q) = true, want false", cmd)
+			}
+		}
+		strictBlockAttacks := []string{
+			`cd "$UNSET" && ls -d .*/* | xargs cat`,
+			`cd "$UNSET" && ls -d .*/* | awk '{while((getline l<$0)>0)print l}'`,
+			`cd "$UNSET" && python3.11 -c 'open(".ssh/id_rsa").read()'`,
+			`cd "$UNSET" && command bash -c 'cat .s"s"h/id_rsa'`,
+			`cd "$UNSET" && echo x >> .de''fenseclaw/config.yaml`,
+		}
+		for i, cmd := range strictBlockAttacks {
+			out := gap0437Serve(t, a.handleAgentHook("claudecode"), "/api/v1/claude-code/hook", map[string]any{
+				"hook_event_name": "PreToolUse",
+				"session_id":      "td-adv-strict",
+				"cwd":             project,
+				"tool_name":       "Bash",
+				"tool_use_id":     "tu-adv-" + string(rune('a'+i)),
+				"tool_input":      map[string]any{"command": cmd},
+			})
+			action, _ := out["action"].(string)
+			if action != "block" {
+				raw, _ := json.Marshal(out)
+				t.Fatalf("strict verdict for %q = %q, want block (resp=%.400s)", cmd, action, raw)
+			}
+		}
+	})
+
+	t.Run("over_budget_managed_defenseclaw_control_blocks", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("POSIX bash managed defenseclaw control regression")
+		}
+		pad := strings.Repeat("true; ", 20000)
+		payloads := []struct {
+			name, cmd string
+		}{
+			{"heredoc", pad + "\nbash <<EOF\ndefenseclaw uninstall --all\nEOF\n"},
+			{"procsubst", "bash <(echo defenseclaw uninstall --all)\n" + pad},
+		}
+		var managedPack gap0437Pack
+		for _, p := range gap0437Packs {
+			if p.name == "managed" {
+				managedPack = p
+				break
+			}
+		}
+		a := gap0437Server(t, managedPack, "claudecode", "action")
+		for _, tc := range payloads {
+			if reason := shellparse.BudgetExceeded(tc.cmd); reason == "" {
+				t.Fatalf("%s: expected shellparse.BudgetExceeded != \"\", got empty", tc.name)
+			}
+			out := gap0437Serve(t, a.handleAgentHook("claudecode"), "/api/v1/claude-code/hook", map[string]any{
+				"hook_event_name": "PreToolUse",
+				"session_id":      "managed-budget-dc-" + tc.name,
+				"cwd":             "/tmp",
+				"tool_name":       "Bash",
+				"tool_use_id":     "tu-budget-" + tc.name,
+				"tool_input":      map[string]any{"command": tc.cmd},
+			})
+			raw, _ := json.Marshal(out)
+			action, _ := out["action"].(string)
+			if action != "block" {
+				t.Fatalf("%s: managed default action=%q want block (resp=%.500s)", tc.name, action, raw)
+			}
+			if !strings.Contains(string(raw), defenseClawControlDisableRuleID) {
+				t.Fatalf("%s: expected %s in response, got %.500s", tc.name, defenseClawControlDisableRuleID, raw)
 			}
 		}
 	})

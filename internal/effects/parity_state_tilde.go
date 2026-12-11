@@ -393,8 +393,35 @@ func parityProgramAlias(program string, dialect Dialect) string {
 		if isVersionedPerlProgram(program) {
 			return "perl"
 		}
+		if isVersionedPythonProgram(program) {
+			return "python3"
+		}
 	}
 	return ""
+}
+
+func isVersionedPythonProgram(program string) bool {
+	var rest string
+	switch {
+	case program == "python2":
+		return true
+	case strings.HasPrefix(program, "python3."):
+		rest = program[len("python3."):]
+	case strings.HasPrefix(program, "python2."):
+		rest = program[len("python2."):]
+	default:
+		return false
+	}
+	if rest == "" {
+		return false
+	}
+	for i := 0; i < len(rest); i++ {
+		c := rest[i]
+		if (c < '0' || c > '9') && c != '.' {
+			return false
+		}
+	}
+	return true
 }
 
 func xargsReplacePlaceholder(prefix []Word) string {
