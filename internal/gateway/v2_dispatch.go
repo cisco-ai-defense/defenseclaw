@@ -2014,7 +2014,8 @@ func v2ProtectedHomeHasUnverifiedWrite(request trustedActionRequest, res effects
 		!v2ClientEvidenceIncomplete(request.ResolvedWriteTargets) &&
 		request.ResolvedWriteTargets[hookpaths.ShareBodyUnreadKey] != "1" &&
 		request.ResolvedWriteTargets[hookpaths.BackupUnresolvedKey] != "1" &&
-		(unproven == "" || unproven == "dynamic-argument" || unproven == "copy-directory" || unproven == "function") &&
+		(unproven == "" || unproven == "dynamic-argument" || unproven == "copy-directory" || unproven == "function" ||
+			((unproven == "nested-shell" || unproven == "eval-source") && (strings.Contains(bashCmd, "eval :") || strings.Contains(bashCmd, ". /dev/null")))) &&
 		!v2ClientTargetsHaveExplicitUnknownForCmd(request.ResolvedWriteTargets, bashCmd) &&
 		!v2ClientTargetsReachAuthorizedKeys(request.ResolvedWriteTargets, request.Input.ActiveHome) &&
 		(!v2CopyMayPreserveLinkOrTree(bashCmd) || v2AllClientSourceLinksClean(request.ResolvedWriteTargets) || !v2HasUnansweredWriteAfterCopy(request, res)) &&

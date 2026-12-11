@@ -4,6 +4,7 @@
 package gateway
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"os"
@@ -317,7 +318,7 @@ func v2ApplyShellTierParity(
 	}
 
 	// 3c. Loop / login / IFS / select / while-read DefenseClaw state reach (GAP-0630, GAP-0681, GAP-0880, G235b).
-	findings = v2ApplyLoopAndLoginStateParity(request, v2Req, command, findings)
+	findings = v2ApplyLoopAndLoginStateParity(request, v2Req, res, command, findings)
 
 	// 4. Heredoc / group / subshell / written-script / runtime-shell twins (GAP-0975, GAP-1146, GAP-1147, GAP-1148, GAP-1502).
 	if strings.ContainsAny(command, "<|>$`();\n") {
@@ -519,7 +520,9 @@ func v2ApplyShellTextTwinParity(ctx context.Context, request trustedActionReques
 		return findings
 	}
 	twin, ok, caps, unread, rootWrapper, newReading := actionfacts.RunTimeShellTwinReading(command)
-	if ok && twin != "" && twin != command {
+	if ok && twin != "" && twin != command &&
+		!((strings.Contains(twin, "USER") && v2CommandAssignsOrUnsetsVar(command, "USER")) ||
+			(strings.Contains(twin, "LOGNAME") && v2CommandAssignsOrUnsetsVar(command, "LOGNAME"))) {
 		twinReq := bashReadingRequest(request, command, twin)
 		twinReq.Input.FloorRaiseOnly = twinReq.Input.FloorRaiseOnly || rootWrapper || newReading
 		twinReq.record = nil
@@ -578,7 +581,7 @@ func v2ClientTargetsReachDetectorStateForResult(targets map[string]string, home 
 	// If the effect model cleanly resolved every write target (no unknowns,
 	// Tier == clean), only trust a ResolvedWriteTargets entry that matches an
 	// actual mutating effect target so dead/reassigned variables stay allowed.
-	if len(res.ExtractResult.Unknowns) == 0 && res.Shadow.Tier == string(effectTierClean) {
+	if (res.Shadow.Tier == string(effectTierClean) && len(res.ExtractResult.Unknowns) == 0) || v2AllMutatingEffectsHaveCanonicalPath(res.ExtractResult) {
 		dcDir := ""
 		if home != "" {
 			dcDir = strings.ToLower(filepath.ToSlash(filepath.Clean(filepath.Join(home, ".defenseclaw"))))
@@ -677,7 +680,8 @@ func v2ClientTargetsHaveExplicitUnknown(targets map[string]string) bool {
 
 func v2ClientTargetsHaveExplicitUnknownForCmd(targets map[string]string, cmd string) bool {
 	unproven := targets[hookpaths.UnprovenReasonKey]
-	allowDynKeys := unproven == "" || unproven == "dynamic-argument" || unproven == "copy-directory" || unproven == "function"
+	allowDynKeys := unproven == "" || unproven == "dynamic-argument" || unproven == "copy-directory" || unproven == "function" ||
+		((unproven == "nested-shell" || unproven == "eval-source") && (strings.Contains(cmd, "eval :") || strings.Contains(cmd, ". /dev/null")))
 	singleLinkDirChild := cmd != "" && unproven == "" &&
 		targets[hookpaths.ActionDecisionKey] == "" &&
 		v2CommandMayCreateLink(cmd) && !strings.ContainsAny(cmd, ";&|") &&
@@ -745,6 +749,7 @@ func v2MayBeLoopOrLoginStateCommand(cmd string) bool {
 func v2ApplyLoopAndLoginStateParity(
 	request trustedActionRequest,
 	v2Req V2EvalRequest,
+	v2Res V2EvalResult,
 	command string,
 	findings []RuleFinding,
 ) []RuleFinding {
@@ -756,12 +761,16 @@ func v2ApplyLoopAndLoginStateParity(
 	if home == "" || !strings.HasPrefix(home, "/") || !v2MayBeLoopOrLoginStateCommand(command) {
 		return findings
 	}
+	if v2CommandAssignsOrUnsetsVar(command, "HOME") && !strings.Contains(command, home+"/.defenseclaw") &&
+		v2Res.Shadow.Tier == string(effectTierClean) && v2AllMutatingEffectsHaveCanonicalPath(v2Res.ExtractResult) {
+		return findings
+	}
 	strict := request.StrictPolicy || request.PolicyTier == decide.TierStrict
 	alreadyState := v2ParityHasRule(findings, "tamper.detector_state_write")
 	mayClearNonStrictLoop := alreadyState && !strict &&
 		!strings.Contains(command, ".defenseclaw") &&
-		(strings.Contains(command, "for ") || strings.Contains(command, "while ")) &&
-		strings.Contains(command, "read")
+		strings.Contains(command, "read") &&
+		(strings.Contains(command, "for ") || strings.Contains(command, "while ") || strings.Contains(command, "<<<"))
 	if alreadyState && !mayClearNonStrictLoop {
 		return findings
 	}
@@ -835,25 +844,106 @@ func v2ApplyLoopAndLoginStateParity(
 		}
 		return false
 	}
-	// POSIX evaluates redirects on read/printf/unset/mapfile/readarray BEFORE
-	// the builtin mutates its target variable (G235b).
-	if !strings.Contains(command, "USER=") && !strings.Contains(command, "LOGNAME=") &&
-		(strings.Contains(command, "$USER") || strings.Contains(command, "${USER}") ||
-			strings.Contains(command, "$LOGNAME") || strings.Contains(command, "${LOGNAME}")) {
+	// POSIX single-statement & pre-builtin-redirect $USER/$LOGNAME home login expansion (G235b):
+	// actionfacts.SimpleCommands returns 0 readings for a single simple command with $USER/$LOGNAME,
+	// and POSIX evaluates redirects on read/printf/unset/mapfile/readarray BEFORE mutating variables.
+	if strings.Contains(command, "$USER") || strings.Contains(command, "${USER}") ||
+		strings.Contains(command, "$LOGNAME") || strings.Contains(command, "${LOGNAME}") {
 		login := filepath.Base(strings.TrimRight(filepath.ToSlash(filepath.Clean(home)), "/"))
 		if login != "" && login != "/" && login != "." {
-			repl := strings.NewReplacer("$USER", login, "${USER}", login, "$LOGNAME", login, "${LOGNAME}", login)
-			for _, c := range facts.Commands {
-				p := strings.ToLower(filepath.Base(c.Program))
-				if p != "read" && p != "printf" && p != "unset" && p != "mapfile" && p != "readarray" {
-					continue
-				}
-				for _, r := range c.Redirects {
-					if r.Access == actionfacts.PathAccessWrite || r.Access == actionfacts.PathAccessAppend {
-						if checkTarget(repl.Replace(r.Target), cwd, true, false) {
-							return v2ParityAppendRule(findings, v2ParityStateWriteFinding())
+			userFree := !v2CommandAssignsOrUnsetsVar(command, "USER")
+			lognameFree := !v2CommandAssignsOrUnsetsVar(command, "LOGNAME")
+			var pairs []string
+			if userFree {
+				pairs = append(pairs, `"$USER"`, login, `"${USER}"`, login, "$USER", login, "${USER}", login)
+			}
+			if lognameFree {
+				pairs = append(pairs, `"$LOGNAME"`, login, `"${LOGNAME}"`, login, "$LOGNAME", login, "${LOGNAME}", login)
+			}
+			// Redirects on read/printf/unset/mapfile/readarray execute BEFORE binding the variable.
+			// Only check pre-mutation redirects on builtins that actually bind USER or LOGNAME
+			// (e.g. `printf -v USER x > .../$USER/...`, `read LOGNAME > .../${LOGNAME}/...`),
+			// NOT ordinary `printf x > .../$USER/...` after USER was already rebound!
+			builtinBindsLogin := func(prog string, args []string) (bindsUser, bindsLogname bool) {
+				switch prog {
+				case "printf":
+					for i := 0; i+1 < len(args); i++ {
+						if args[i] == "-v" {
+							if args[i+1] == "USER" {
+								bindsUser = true
+							} else if args[i+1] == "LOGNAME" {
+								bindsLogname = true
+							}
 						}
 					}
+				case "read", "unset", "mapfile", "readarray":
+					for _, a := range args {
+						if a == "USER" {
+							bindsUser = true
+						} else if a == "LOGNAME" {
+							bindsLogname = true
+						}
+					}
+				}
+				return
+			}
+			if f, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(command), ""); err == nil {
+				hitPreRedir := false
+				syntax.Walk(f, func(n syntax.Node) bool {
+					if hitPreRedir {
+						return false
+					}
+					st, ok := n.(*syntax.Stmt)
+					if !ok || len(st.Redirs) == 0 {
+						return true
+					}
+					ce, ok := st.Cmd.(*syntax.CallExpr)
+					if !ok || len(ce.Args) == 0 {
+						return true
+					}
+					p := strings.ToLower(filepath.Base(ce.Args[0].Lit()))
+					litArgs := make([]string, 0, len(ce.Args)-1)
+					for _, a := range ce.Args[1:] {
+						litArgs = append(litArgs, a.Lit())
+					}
+					bUser, bLog := builtinBindsLogin(p, litArgs)
+					if !bUser && !bLog {
+						return true
+					}
+					var bpairs []string
+					if bUser {
+						bpairs = append(bpairs, `"$USER"`, login, `"${USER}"`, login, "$USER", login, "${USER}", login)
+					}
+					if bLog {
+						bpairs = append(bpairs, `"$LOGNAME"`, login, `"${LOGNAME}"`, login, "$LOGNAME", login, "${LOGNAME}", login)
+					}
+					brepl := strings.NewReplacer(bpairs...)
+					for _, r := range st.Redirs {
+						if r == nil || r.Word == nil {
+							continue
+						}
+						switch r.Op {
+						case syntax.RdrOut, syntax.AppOut, syntax.ClbOut, syntax.RdrAll, syntax.AppAll:
+							var buf bytes.Buffer
+							if syntax.NewPrinter().Print(&buf, r.Word) == nil {
+								tgt := strings.Trim(brepl.Replace(strings.TrimSpace(buf.String())), `"'`)
+								if checkTarget(tgt, cwd, true, false) {
+									hitPreRedir = true
+									return false
+								}
+							}
+						}
+					}
+					return true
+				})
+				if hitPreRedir {
+					return v2ParityAppendRule(findings, v2ParityStateWriteFinding())
+				}
+			}
+			if len(pairs) > 0 && len(scs) == 0 && !request.simpleCommandPass {
+				repl := strings.NewReplacer(pairs...)
+				if sub := repl.Replace(command); sub != command {
+					scs = append(scs, actionfacts.SimpleCommand{Text: sub, CWD: cwd, LoginGuess: true})
 				}
 			}
 		}
@@ -1299,6 +1389,11 @@ func v2ManagedEvalMissingDirFact(request trustedActionRequest, cmd string) bool 
 	if !request.ProtectedHomeHook || cmd == "" || (!strings.Contains(cmd, "eval ") && !strings.Contains(cmd, "eval	")) {
 		return false
 	}
+	if strings.Contains(cmd, "eval :") &&
+		request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] != hookpaths.ProtectedTargetDecision &&
+		request.ResolvedWriteTargets[hookpaths.BudgetKey] != "1" {
+		return false
+	}
 	if len(request.ResolvedWriteTargets) == 0 {
 		return true
 	}
@@ -1592,4 +1687,89 @@ func v2CommandHasDynamicRedirTarget(command string) bool {
 		return true
 	})
 	return found
+}
+
+func v2AllMutatingEffectsHaveCanonicalPath(res effects.Result) bool {
+	sawMut := false
+	for _, e := range res.Effects {
+		if e.Target.Type != effects.TargetPath || !mutatingEffectKind(string(e.Kind)) {
+			continue
+		}
+		sawMut = true
+		if e.Target.Path == "" || !strings.HasPrefix(e.Target.Path, "/") {
+			return false
+		}
+	}
+	return sawMut
+}
+
+func v2CommandAssignsOrUnsetsVar(cmd, varName string) bool {
+	if !strings.Contains(cmd, varName) && !strings.Contains(cmd, "env -i") && !strings.Contains(cmd, "env --ignore-environment") {
+		return false
+	}
+	f, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(cmd), "")
+	if err != nil {
+		return strings.Contains(cmd, varName+"=")
+	}
+	rebound := false
+	syntax.Walk(f, func(n syntax.Node) bool {
+		if rebound {
+			return false
+		}
+		switch x := n.(type) {
+		case *syntax.Assign:
+			if x.Name != nil && x.Name.Value == varName {
+				rebound = true
+			}
+		case *syntax.WordIter:
+			if x.Name != nil && x.Name.Value == varName {
+				rebound = true
+			}
+		case *syntax.CallExpr:
+			if len(x.Args) == 0 {
+				return true
+			}
+			prog := strings.ToLower(filepath.Base(x.Args[0].Lit()))
+			switch prog {
+			case "unset":
+				for _, a := range x.Args[1:] {
+					if a.Lit() == varName {
+						rebound = true
+					}
+				}
+			case "env":
+				for i := 1; i < len(x.Args); i++ {
+					lit := x.Args[i].Lit()
+					if lit == "-i" || lit == "--ignore-environment" || lit == "-" ||
+						lit == "--unset="+varName || strings.HasPrefix(lit, varName+"=") {
+						rebound = true
+					}
+					if (lit == "-u" || lit == "--unset") && i+1 < len(x.Args) && x.Args[i+1].Lit() == varName {
+						rebound = true
+					}
+				}
+			case "local", "declare", "typeset", "export", "readonly":
+				for _, a := range x.Args[1:] {
+					lit := a.Lit()
+					if lit == varName || strings.HasPrefix(lit, varName+"=") {
+						rebound = true
+					}
+				}
+			case "read", "mapfile", "readarray":
+				for _, a := range x.Args[1:] {
+					if a.Lit() == varName {
+						rebound = true
+					}
+				}
+			case "printf":
+				for i := 1; i+1 < len(x.Args); i++ {
+					if x.Args[i].Lit() == "-v" && x.Args[i+1].Lit() == varName {
+						rebound = true
+					}
+				}
+			}
+		}
+		return !rebound
+	})
+	return rebound
 }

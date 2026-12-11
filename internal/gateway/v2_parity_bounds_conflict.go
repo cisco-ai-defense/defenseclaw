@@ -174,6 +174,15 @@ func v2DispatchWithParity(
 	v2ParityNormalizeRequest(parent, &request)
 	v2PrepareParityRequest(parent, &request)
 	v2PrepareManagedHookRequest(parent, &request)
+	strictTier := request.StrictPolicy || request.PolicyTier == decide.TierStrict || v2ProfileForRequest(request) == "strict"
+	request.Input.ActiveStateTreeNames = v2ClientStateTreeNames(request.ResolvedWriteTargets)
+	request.Input.StraightLineFunctions = !strictTier
+	request.Input.LoopBindsStraightLine = !strictTier
+	request.Input.ClientResolvedTargets = v2WithLocalWriteAnswers(
+		request, v2ClientResolvedPathTargets(request.ResolvedWriteTargets),
+		actionfacts.NativeFileWriteTargets(request.Input),
+	)
+	request.Input.ClientWorkingDirectories = v2ClientWorkingDirectories(request.ResolvedWriteTargets, request.Input.CWD)
 
 	endParseScope := actionfacts.BeginCallScope()
 	defer endParseScope()
@@ -253,7 +262,9 @@ func v2DispatchWithParity(
 			strings.Contains(request.LegacyText, "<<") &&
 			(strings.Contains(request.LegacyText, "; Write-Output ") || strings.Contains(request.LegacyText, "; echo "))
 		if !trustedCallReadsSyntaxTail(request) && !wrappedWinHeredoc {
-			return v2WithPowerShellCapPieces(parent, request, trustedActionLimitFindings(true))
+			parseFacts := request.guestMemo.analyze(request.Input)
+			return v2WithPowerShellCapPieces(parent, request,
+				v2WithOverBudgetStateMutation(parent, request, parseFacts, trustedActionLimitFindings(true)))
 		}
 		defer func() { findings = withTrustedActionLimitFinding(findings, true) }()
 	}
@@ -327,7 +338,10 @@ func v2DispatchWithParity(
 	}()
 
 	if facts.Parse.Status == actionfacts.StatusLimitExceeded {
-		defer func() { findings = v2WithPowerShellCapPieces(parent, request, findings) }()
+		defer func() {
+			findings = v2WithOverBudgetStateMutation(parent, request, facts, findings)
+			findings = v2WithPowerShellCapPieces(parent, request, findings)
+		}()
 	}
 
 	// Windows / PowerShell input-limit and command-cap truncation (GAP-0318, GAP-0331, GAP-0589).
@@ -1553,7 +1567,10 @@ func v2WithStateGlobAndLoopMutation(request trustedActionRequest, facts actionfa
 	if client, placed := protectedHomeReportedDirectory(request); placed {
 		loopCWD = client
 	}
-	if !request.SkipLocalFilesystemResolution && hookpaths.LoopWriterReachesState(command, loopCWD, request.Input.ActiveHome, request.StrictPolicy) {
+	reassignedHomeOnly := v2CommandAssignsOrUnsetsVar(command, "HOME") &&
+		(request.Input.ActiveHome == "" || !strings.Contains(command, request.Input.ActiveHome+"/.defenseclaw")) &&
+		strings.Contains(command, "~/")
+	if !reassignedHomeOnly && !request.SkipLocalFilesystemResolution && hookpaths.LoopWriterReachesState(command, loopCWD, request.Input.ActiveHome, request.StrictPolicy) {
 		findings = v2DropUncertainEffectFindings(findings)
 		return v2WithProvenActiveStateMutation(request, findings)
 	}
@@ -1775,4 +1792,106 @@ func v2PrecomputedFactsFromContext(ctx context.Context, in actionfacts.Input) (*
 		return e.facts, true
 	}
 	return nil, false
+}
+
+func v2ClientStateTreeNames(targets map[string]string) map[string]string {
+	var names map[string]string
+	for key, value := range targets {
+		if !strings.HasPrefix(key, hookpaths.StateTreeNamePrefix) {
+			continue
+		}
+		if names == nil {
+			names = map[string]string{}
+		}
+		names[key] = value
+	}
+	return names
+}
+
+func v2ClientResolvedPathTargets(targets map[string]string) map[string]string {
+	var paths map[string]string
+	for spelling, physical := range targets {
+		if (!strings.HasPrefix(spelling, "/") && !filepath.IsAbs(spelling)) ||
+			(!strings.HasPrefix(physical, "/") && !filepath.IsAbs(physical)) {
+			continue
+		}
+		if paths == nil {
+			paths = map[string]string{}
+		}
+		paths[spelling] = physical
+	}
+	for key, text := range targets {
+		spelling, ok := strings.CutPrefix(key, hookpaths.LinkTextFactPrefix)
+		if !ok || (!strings.HasPrefix(spelling, "/") && !filepath.IsAbs(spelling)) ||
+			(!strings.HasPrefix(text, "/") && !filepath.IsAbs(text)) {
+			continue
+		}
+		if _, answered := paths[spelling]; !answered {
+			if paths == nil {
+				paths = map[string]string{}
+			}
+			paths[spelling] = text
+		}
+	}
+	return paths
+}
+
+func v2ClientWorkingDirectories(targets map[string]string, cwd string) []string {
+	var dirs []string
+	cwd = filepath.Clean(cwd)
+	for key, physical := range targets {
+		logical, ok := strings.CutPrefix(key, hookpaths.DirectoryFactPrefix)
+		if !ok || !filepath.IsAbs(logical) || !filepath.IsAbs(physical) {
+			continue
+		}
+		if filepath.IsAbs(cwd) && filepath.Clean(logical) != cwd && filepath.Clean(physical) != cwd {
+			continue
+		}
+		dirs = append(dirs, filepath.Clean(logical))
+	}
+	if client := targets[hookpaths.CWDKey]; !filepath.IsAbs(cwd) && filepath.IsAbs(client) &&
+		!slices.Contains(dirs, filepath.Clean(client)) {
+		dirs = append(dirs, filepath.Clean(client))
+	}
+	slices.Sort(dirs)
+	return dirs
+}
+
+func v2WithLocalWriteAnswers(request trustedActionRequest, answers map[string]string, targets []string) map[string]string {
+	if request.SkipLocalFilesystemResolution || request.ProtectedHomeHook || len(targets) == 0 {
+		return answers
+	}
+	for _, target := range targets {
+		spellings := []string{actionfacts.OperandPath(target, request.Input.CWD)}
+		if raw, steps := actionfacts.StepUpSpelling(target, request.Input.CWD); steps && raw != spellings[0] {
+			spellings = append(spellings, raw)
+		}
+		for _, spelling := range spellings {
+			if !filepath.IsAbs(spelling) || len(spelling) > hookpaths.MaxWriteTargetPathBytes {
+				continue
+			}
+			if _, answered := request.ResolvedWriteTargets[spelling]; answered {
+				continue
+			}
+			answer := ""
+			if request.targetMemo != nil {
+				if physical, ok := request.targetMemo.ResolveWriteTarget(spelling); ok {
+					answer = physical
+				}
+			}
+			if answer == "" {
+				if text, reached := hookpaths.LinkTextWriteTarget(spelling); reached {
+					answer = text
+				}
+			}
+			if answer == "" || filepath.Clean(answer) == filepath.Clean(spelling) {
+				continue
+			}
+			if answers == nil {
+				answers = map[string]string{}
+			}
+			answers[spelling] = answer
+		}
+	}
+	return answers
 }

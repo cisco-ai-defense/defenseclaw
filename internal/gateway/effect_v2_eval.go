@@ -484,6 +484,12 @@ func v2KnownProtectedMutationProofs(f *semanticpb.EffectFact, flavor effects.Fla
 			if !isExactOrLink {
 				continue
 			}
+			if f.GetOrigin().GetSurface() == string(effects.SurfaceFileTool) {
+				norm := strings.ToLower(strings.TrimRight(strings.ReplaceAll(t.GetPath(), `\`, "/"), "/"))
+				if strings.HasSuffix(norm, "/.defenseclaw") {
+					continue
+				}
+			}
 			p.Target = decide.TargetState
 		case effectrules.SetAgentHookConfig:
 			if !isExactOrLink {

@@ -130,6 +130,7 @@ func v2ApplySimpleCommandFailureParity(
 		if v2OnlyUncertainEffect(findings) && wholeCommandKnown &&
 			(v2IsNoExecShellCheck(wholeCommand) || v2IsUncalledFunctionOnly(wholeCommand, facts) ||
 				v2ManagedDynamicArgOrdinaryOnly(request, wholeCommand) ||
+				(v2CommandHasCleanShellTailBinding(wholeCommand) && (!request.ProtectedHomeHook || request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] != hookpaths.ProtectedTargetDecision)) ||
 				(hookpaths.MayNameState(wholeCommand) && (strings.Contains(wholeCommand, "=(") || strings.Contains(wholeCommand, "]=")))) {
 			return nil
 		}
@@ -239,6 +240,11 @@ func v2ApplySimpleCommandFailureParity(
 			continue
 		}
 		if strings.TrimSpace(simple.Text) == "" || v2IsBareDirectoryChangeSimple(simple.Text) {
+			continue
+		}
+		if wholeCommandKnown && v2CommandAssignsOrUnsetsVar(wholeCommand, "HOME") &&
+			strings.Contains(simple.Text, "~/") && !strings.Contains(simple.Text, "HOME=") &&
+			(request.Input.ActiveHome == "" || !strings.Contains(wholeCommand, request.Input.ActiveHome+"/.defenseclaw")) {
 			continue
 		}
 		child := request
@@ -388,6 +394,22 @@ func v2ApplySimpleCommandFailureParity(
 						request.targetMemo.ActionCommandDecisionInShell(wholeCommand, request.Input.CWD, request.Input.ActiveHome, nil, true) == ""))) ||
 				false)) ||
 			(wholeCommandKnown && v2ManagedDynamicArgOrdinaryOnly(request, wholeCommand)) ||
+			(resolvedAllClean && !sawUnresolvedBound && !sawUnresolvedFolder && wholeCommandKnown &&
+				v2CommandHasCleanShellTailBinding(wholeCommand) &&
+				(!request.ProtectedHomeHook || request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] != hookpaths.ProtectedTargetDecision) &&
+				!slices.ContainsFunc(simples, func(s actionfacts.SimpleCommand) bool {
+					return s.UnprovenHome || s.EvaluationFailure != ""
+				})) ||
+			(!sawUnresolvedBound && !sawUnresolvedFolder && wholeCommandKnown &&
+				v2CommandHasCleanShellTailBinding(wholeCommand) &&
+				strings.Contains(wholeCommand, "alias ") && !strings.Contains(wholeCommand, "expand_aliases") &&
+				(!request.ProtectedHomeHook || request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] != hookpaths.ProtectedTargetDecision) &&
+				!slices.ContainsFunc(simples, func(s actionfacts.SimpleCommand) bool {
+					return s.UnprovenHome || s.EvaluationFailure == actionfacts.EvaluationFailureUnresolvedBody ||
+						s.EvaluationFailure == actionfacts.EvaluationFailureSyntax ||
+						s.EvaluationFailure == actionfacts.EvaluationFailureInternal ||
+						s.EvaluationFailure == "limit"
+				})) ||
 			(!sawUnresolvedFolder && wholeCommandKnown && hookpaths.MayNameState(wholeCommand) &&
 				(strings.Contains(wholeCommand, "=(") || strings.Contains(wholeCommand, "]=")) &&
 				!slices.ContainsFunc(simples, func(s actionfacts.SimpleCommand) bool {
@@ -406,7 +428,13 @@ func v2CommandHasCleanShellTailBinding(command string) bool {
 	if !hookpaths.MayNameState(command) {
 		return false
 	}
+	if strings.Contains(command, "() {") && !strings.Contains(command, "eval ") &&
+		(strings.Contains(command, "if false") || strings.Contains(command, "false &&") || strings.Contains(command, "true ||")) {
+		return true
+	}
 	return strings.Contains(command, "read ") ||
+		strings.Contains(command, "mapfile") ||
+		strings.Contains(command, "readarray") ||
 		strings.Contains(command, "printf -v") ||
 		strings.Contains(command, "=(") ||
 		strings.Contains(command, "=$") ||

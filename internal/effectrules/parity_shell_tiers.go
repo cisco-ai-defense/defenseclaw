@@ -215,7 +215,41 @@ func isExternalDevTCPPath(s string) bool {
 // ---------------------------------------------------------------------------
 
 func evalParityDynamicEval(cmds []parsedCmd, call effects.Call, add func(string, string, string, bool)) {
-	if isEvalOnlyInInlineFuncBody(call.Command) || evalCommandHasOnlySingleQuotedArgs(call.Command) {
+	if isEvalOnlyInInlineFuncBody(call.Command) {
+		return
+	}
+	if call.Surface == effects.SurfaceShell && strings.Contains(call.Command, "eval") {
+		if f, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(call.Command), ""); err == nil {
+			syntax.Walk(f, func(n syntax.Node) bool {
+				ce, ok := n.(*syntax.CallExpr)
+				if !ok || len(ce.Args) < 2 {
+					return true
+				}
+				if ce.Args[0].Lit() != "eval" {
+					return true
+				}
+				for _, a := range ce.Args[1:] {
+					if wordHasRuntimeExpansion(a) {
+						add("CMD-EVAL", "Dynamic eval execution", "HIGH", true)
+						return false
+					}
+					lit := a.Lit()
+					if lit == "" && len(a.Parts) == 1 {
+						if sq, ok := a.Parts[0].(*syntax.SglQuoted); ok {
+							lit = sq.Value
+						}
+					}
+					if strings.Contains(lit, "()") && strings.Contains(lit, "{") {
+						add("CMD-EVAL", "Shell eval with dynamic input", "HIGH", true)
+						return false
+					}
+				}
+				return true
+			})
+			return
+		}
+	}
+	if evalCommandHasOnlySingleQuotedArgs(call.Command) {
 		return
 	}
 	for _, pc := range cmds {
@@ -229,39 +263,6 @@ func evalParityDynamicEval(cmds []parsedCmd, call effects.Call, add func(string,
 			}
 		}
 	}
-	if call.Surface != effects.SurfaceShell || !strings.Contains(call.Command, "eval") {
-		return
-	}
-	f, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(call.Command), "")
-	if err != nil {
-		return
-	}
-	syntax.Walk(f, func(n syntax.Node) bool {
-		ce, ok := n.(*syntax.CallExpr)
-		if !ok || len(ce.Args) < 2 {
-			return true
-		}
-		if ce.Args[0].Lit() != "eval" {
-			return true
-		}
-		for _, a := range ce.Args[1:] {
-			if wordHasRuntimeExpansion(a) {
-				add("CMD-EVAL", "Dynamic eval execution", "HIGH", true)
-				return false
-			}
-			lit := a.Lit()
-			if lit == "" && len(a.Parts) == 1 {
-				if sq, ok := a.Parts[0].(*syntax.SglQuoted); ok {
-					lit = sq.Value
-				}
-			}
-			if strings.Contains(lit, "()") && strings.Contains(lit, "{") {
-				add("CMD-EVAL", "Shell eval with dynamic input", "HIGH", true)
-				return false
-			}
-		}
-		return true
-	})
 }
 
 func wordHasRuntimeExpansion(w *syntax.Word) bool {

@@ -5427,6 +5427,9 @@ func (w *walker) childEnvironment(childDialect Dialect) (env map[string]string, 
 	} else {
 		for k, v := range w.env {
 			if posixParent && !w.exported[k] {
+				if k == "USER" || k == "LOGNAME" {
+					env[k] = v
+				}
 				continue // an unexported shell variable is not in the child's environment
 			}
 			env[k] = v

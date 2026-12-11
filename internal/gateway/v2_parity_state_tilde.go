@@ -2044,7 +2044,7 @@ func v2StateRootMutationProof(
 	flavor effects.Flavor,
 	resolvers []fsres.Resolver,
 ) (decide.Proof, bool) {
-	if f == nil || f.GetTarget().GetType() != "path" {
+	if f == nil || f.GetTarget().GetType() != "path" || call.Surface == effects.SurfaceFileTool {
 		return decide.Proof{}, false
 	}
 	kind := f.GetKind()
