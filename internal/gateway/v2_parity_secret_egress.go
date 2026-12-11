@@ -102,8 +102,19 @@ func v2ApplySecretEgressAndWindowsPathParity(
 			for _, pf := range ef.Paths {
 				if (pf.Access == actionfacts.PathAccessWrite || pf.Access == actionfacts.PathAccessAppend) &&
 					pf.Value != "" && !v2PathStringIsTestFixture(pf.Value) {
-					shellSecretFileWrite = true
-					break
+					isNetRedirect := false
+					if pf.CommandID != 0 {
+						for _, c := range ef.Commands {
+							if c.ID == pf.CommandID && (c.Program == "curl" || c.Program == "wget") {
+								isNetRedirect = true
+								break
+							}
+						}
+					}
+					if !isNetRedirect {
+						shellSecretFileWrite = true
+						break
+					}
 				}
 			}
 			for i := range findings {

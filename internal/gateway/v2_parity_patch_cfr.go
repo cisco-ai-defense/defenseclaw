@@ -431,7 +431,9 @@ func v2ParityEvalTargetOp(
 	lowSP := strings.ToLower(sp)
 
 	normWin := v2NormalizeWinAdminShare(targetPath)
-	if op.mutating && (v2ParityIsVendorManagedSettings(normWin) || v2PathIsActiveState(normWin, request.Input.ActiveHome) || v2ParityIsDefenseClawStatePath(normWin, request.Input.ActiveHome)) {
+	bareStateDirOnFileTool := !v2IsShellTool(request.Input.Tool) && !op.delete &&
+		strings.HasSuffix(strings.ToLower(strings.TrimRight(strings.ReplaceAll(normWin, `\`, "/"), "/")), "/.defenseclaw")
+	if op.mutating && !bareStateDirOnFileTool && (v2ParityIsVendorManagedSettings(normWin) || v2PathIsActiveState(normWin, request.Input.ActiveHome) || v2ParityIsDefenseClawStatePath(normWin, request.Input.ActiveHome)) {
 		findings = v2ParityAppendRule(findings, v2ParityStateWriteFinding())
 	}
 

@@ -463,6 +463,9 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 					dec = request.targetMemo.UnreadCommandDecision(cmdText, guestCWD, v2Req.ActiveHome, request.Input.DialectHint, nil, true)
 				})
 			}
+		} else if request.ProtectedHomeHook && request.Connector == connector.AgentGatewayConnectorName && request.ResolvedWriteTargets == nil {
+			// agent-gateway Unix-socket requests do not attach X-DefenseClaw-Hook-Paths;
+			// do not treat missing client write-target evidence as an authorized_keys write.
 		} else if request.ProtectedHomeHook {
 			if request.ResolvedWriteTargets[hookpaths.BudgetKey] != "1" &&
 				request.ResolvedWriteTargets[hookpaths.TruncatedKey] != "1" {
@@ -750,6 +753,7 @@ afterStagedArchiveCheck:
 		v2ClientResolvedEveryWriteTarget(request.ResolvedWriteTargets, res.ExtractResult) &&
 		v2ExtractedTargetsAvoidAuthorizedKeys(request.ResolvedWriteTargets, res.ExtractResult, request.Input.ActiveHome)
 	managedUnknownAK := !allForeign && !clientProvedSafe && !fileToolOrdinaryTargets && request.ProtectedHomeHook &&
+		!(request.Connector == connector.AgentGatewayConnectorName && request.ResolvedWriteTargets == nil) &&
 		res.Shadow.Tier == string(effectTierUnknown) &&
 		v2ResultHasLocalMutatingPathEffect(res.ExtractResult) &&
 		!v2IsNonCopierPipeCmd(v2Req.Command) &&

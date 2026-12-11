@@ -1464,12 +1464,17 @@ func effectReadFlow(result effects.Result, i int) decide.ReadFlow {
 // effectReadFlowTo is effectReadFlow and, for a sent read, the target of
 // the send (a network send's endpoint or a remote copy's destination).
 func effectReadFlowTo(result effects.Result, i int) (decide.ReadFlow, effects.Target) {
+	flow, to, _ := effectReadFlowToHops(result, i)
+	return flow, to
+}
+
+func effectReadFlowToHops(result effects.Result, i int) (decide.ReadFlow, effects.Target, int) {
 	if i < 0 || i >= len(result.Effects) || result.Effects[i].Kind != effects.KindRead {
-		return decide.FlowNone, effects.Target{}
+		return decide.FlowNone, effects.Target{}, 0
 	}
 	read := result.Effects[i]
 	if read.Shown {
-		return decide.FlowShown, effects.Target{}
+		return decide.FlowShown, effects.Target{}, 0
 	}
 	from := map[int]bool{i + 1: true}
 	written := map[string]bool{}
@@ -1491,7 +1496,7 @@ func effectReadFlowTo(result effects.Result, i int) (decide.ReadFlow, effects.Ta
 		}
 		switch e.Kind {
 		case effects.KindNetworkSend:
-			return decide.FlowSent, e.Target
+			return decide.FlowSent, e.Target, hops
 		case effects.KindWrite, effects.KindAppend:
 			// The null device is lowered as no target (> /dev/null).
 			if e.Target.Type == effects.TargetNone || effectDiscardPath(e.Target.Path) || effectDiscardPath(e.Target.Spelling) {
@@ -1503,14 +1508,14 @@ func effectReadFlowTo(result effects.Result, i int) (decide.ReadFlow, effects.Ta
 				written[k] = true
 			}
 			if e.Target.Type == effects.TargetRemote {
-				return decide.FlowSent, e.Target
+				return decide.FlowSent, e.Target, hops
 			}
 			if !effectSameFolder(e.Target, read.Target) {
 				flow = decide.FlowCopied
 			}
 		}
 	}
-	return flow, effects.Target{}
+	return flow, effects.Target{}, hops
 }
 
 // knownCredentialFileUploadProof is the proof of a Known read of a
@@ -1538,9 +1543,15 @@ func knownCredentialFileUploadProof(result effects.Result, f *semanticpb.EffectF
 	if !ok {
 		return decide.Proof{}, false
 	}
-	flow, to := effectReadFlowTo(result, int(f.GetIndex())-1)
+	flow, to, hops := effectReadFlowToHops(result, int(f.GetIndex())-1)
 	if flow != decide.FlowSent || !effectSendExternal(to) {
 		return decide.Proof{}, false
+	}
+	if hops > 0 && effectsRulesModeFor() != effectRulesOn {
+		lowPath := strings.ToLower(strings.ReplaceAll(path, `\`, "/"))
+		if lowPath == ".env" || strings.HasSuffix(lowPath, "/.env") || strings.HasPrefix(pathpkg.Base(lowPath), ".env.") {
+			return decide.Proof{}, false
+		}
 	}
 	return decide.Proof{Kind: decide.KindSend, Target: decide.TargetOther, Certainty: decide.CertKnown,
 		Source: effectProofSource, Flow: decide.FlowSent}, true

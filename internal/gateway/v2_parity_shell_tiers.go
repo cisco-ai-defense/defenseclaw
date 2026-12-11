@@ -952,7 +952,8 @@ func v2CheckCurlUploadSymlinkOrUnknownSource(req V2EvalRequest, call effects.Cal
 	hasDynamicCopyTo := map[string]bool{}
 	hasUnknownRead := false
 	for _, e := range res.Effects {
-		if e.Kind == effects.KindRead && e.Target.Type == effects.TargetPath && e.Target.Path == "" {
+		if e.Kind == effects.KindRead && e.Target.Type == effects.TargetPath && e.Target.Path == "" &&
+			(e.Target.Spelling == "" || strings.ContainsAny(e.Target.Spelling, "$`*?[]") || slices.ContainsFunc(e.Reasons, func(r effects.Reason) bool { return r.Code == effects.ReasonDynamicExpansion })) {
 			hasUnknownRead = true
 		}
 	}

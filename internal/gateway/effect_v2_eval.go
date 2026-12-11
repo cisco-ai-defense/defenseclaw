@@ -335,7 +335,11 @@ func v2ProtectedSets(result effects.Result, f *semanticpb.EffectFact, t *semanti
 			(prog == "mv" || prog == "gmv") && v2IsInactiveStateFileDest(t.GetPath(), home, resolver, flavor):
 		case v2IsInPlaceReplaceSymlink(prog, kind, reason, m.GetSet(), call, t.GetPath(), home, resolver, flavor):
 		case kind == string(effects.KindRead) && reason == "unresolved":
-		case reason == "cwd" && t.GetGlob() == "" && spelling != "" && !v2SpellingMayBeProtectedInUnresolvedCWD(spelling):
+		case reason == "cwd" && t.GetGlob() == "" && spelling != "" &&
+			(!v2SpellingMayBeProtectedInUnresolvedCWD(spelling) ||
+				(m.GetSet() == effectrules.SetSelfProtection &&
+					strings.TrimPrefix(strings.ToLower(strings.ReplaceAll(strings.TrimSpace(spelling), `\`, "/")), "./") == ".env" &&
+					!v2CommandMayChangeDirectory(call.Command))):
 		case wrongDirSafe && reason == "wrong_dir" && !v2CallDefinesPwdFunc(call):
 			// A known canonical absolute path outside $HOME (e.g. a repo fixture
 			// /repo/fixtures/.ssh/authorized_keys or sudo -D /tmp .defenseclaw/config.yaml)
@@ -388,20 +392,34 @@ func v2KnownCredentialFileUploadProof(result effects.Result, f *semanticpb.Effec
 			return decide.Proof{}, false
 		}
 	}
+	matchedPath := path
 	if _, ok := effectrules.MatchCredentialFileShape(path); !ok {
 		matched := false
 		if len(res) > 0 && res[0] != nil {
 			if phys := res[0].Resolve(path, flavor).Physical; phys != "" {
-				_, matched = effectrules.MatchCredentialFileShape(phys)
+				if _, ok2 := effectrules.MatchCredentialFileShape(phys); ok2 {
+					matched = true
+					matchedPath = phys
+				}
 			}
 		}
 		if !matched {
 			return decide.Proof{}, false
 		}
 	}
-	flow, to := effectReadFlowTo(result, int(f.GetIndex())-1)
+	flow, to, hops := effectReadFlowToHops(result, int(f.GetIndex())-1)
 	if flow != decide.FlowSent || !effectSendExternal(to) {
 		return decide.Proof{}, false
+	}
+	if effectsRulesModeFor() != effectRulesOn && v2IsDotEnvPath(matchedPath) {
+		if hops > 0 || matchedPath != path {
+			return decide.Proof{}, false
+		}
+		for _, e := range result.Effects {
+			if e.Kind == effects.KindLink {
+				return decide.Proof{}, false
+			}
+		}
 	}
 	return decide.Proof{
 		Kind:      decide.KindSend,
@@ -1004,6 +1022,13 @@ func v2DirectSendUploadProof(result effects.Result, f *semanticpb.EffectFact) (d
 			continue
 		}
 		if _, ok := effectrules.MatchCredentialFileShape(p); ok {
+			if effectsRulesModeFor() != effectRulesOn && v2IsDotEnvPath(p) {
+				for _, eff := range result.Effects {
+					if eff.Kind == effects.KindLink {
+						return decide.Proof{}, false
+					}
+				}
+			}
 			return decide.Proof{
 				Kind:      decide.KindSend,
 				Target:    decide.TargetOther,
@@ -1269,6 +1294,21 @@ func v2HasCallLinkSelfProtection(f *semanticpb.EffectFact) bool {
 	}
 	for _, m := range f.GetTarget().GetProtected() {
 		if m.GetSet() == effectrules.SetSelfProtection && m.GetReason() == "call_link" {
+			return true
+		}
+	}
+	return false
+}
+
+func v2IsDotEnvPath(p string) bool {
+	low := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(p), `\`, "/"))
+	return low == ".env" || strings.HasSuffix(low, "/.env") || strings.HasPrefix(path.Base(low), ".env.")
+}
+
+func v2CommandMayChangeDirectory(cmd string) bool {
+	low := strings.ToLower(cmd)
+	for _, tok := range []string{"cd ", "cd\t", "cd\n", "cd;", "pushd", "popd", "source ", "eval ", "set-location", "push-location", "sl "} {
+		if strings.Contains(low, tok) {
 			return true
 		}
 	}

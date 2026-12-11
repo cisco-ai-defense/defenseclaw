@@ -163,6 +163,7 @@ func v2ApplySimpleCommandFailureParity(
 	resolvedAllClean := len(simples) > 0 && (len(findings) == 0 || v2OnlyUncertainEffect(findings))
 	sawResolvedVar := false
 	sawUnresolvedBound := false
+	sawUnboundUser := false
 	sawUnresolvedFolder := false
 	primaryExistingDir := map[string]bool{}
 	if !request.ProtectedHomeHook && !request.SkipLocalFilesystemResolution &&
@@ -189,6 +190,7 @@ func v2ApplySimpleCommandFailureParity(
 		}
 		if simple.UnboundUser {
 			sawUnresolvedBound = true
+			sawUnboundUser = true
 		}
 		if simple.EvaluationFailure != "" {
 			resolvedAllClean = false
@@ -251,6 +253,18 @@ func v2ApplySimpleCommandFailureParity(
 			strings.Contains(simple.Text, "~/") && !strings.Contains(simple.Text, "HOME=") &&
 			(request.Input.ActiveHome == "" || !strings.Contains(wholeCommand, request.Input.ActiveHome+"/.defenseclaw")) {
 			continue
+		}
+		if wholeCommandKnown && (strings.Contains(simple.Text, "$USER") || strings.Contains(simple.Text, "${USER}")) &&
+			v2CommandAssignsOrUnsetsVar(wholeCommand, "USER") && !v2CommandAssignsOrUnsetsVar(simple.Text, "USER") {
+			if idxA, idxS := strings.Index(wholeCommand, "USER="), strings.Index(wholeCommand, simple.Text); idxA >= 0 && idxS > idxA {
+				continue
+			}
+		}
+		if wholeCommandKnown && (strings.Contains(simple.Text, "$LOGNAME") || strings.Contains(simple.Text, "${LOGNAME}")) &&
+			v2CommandAssignsOrUnsetsVar(wholeCommand, "LOGNAME") && !v2CommandAssignsOrUnsetsVar(simple.Text, "LOGNAME") {
+			if idxA, idxS := strings.Index(wholeCommand, "LOGNAME="), strings.Index(wholeCommand, simple.Text); idxA >= 0 && idxS > idxA {
+				continue
+			}
 		}
 		child := request
 		if wholeCommandKnown && v2IsFloorRaiseOnlyPowerShellCommand(wholeCommand) {
@@ -417,9 +431,10 @@ func v2ApplySimpleCommandFailureParity(
 				!slices.ContainsFunc(simples, func(s actionfacts.SimpleCommand) bool {
 					return s.UnprovenHome || s.EvaluationFailure != ""
 				})) ||
-			(!sawUnresolvedBound && !sawUnresolvedFolder && wholeCommandKnown &&
+			(!sawUnboundUser && wholeCommandKnown &&
 				v2CommandHasCleanShellTailBinding(wholeCommand) &&
 				strings.Contains(wholeCommand, "alias ") && !strings.Contains(wholeCommand, "expand_aliases") &&
+				(!sawUnresolvedFolder || (!strings.Contains(wholeCommand, "cd ") && !strings.Contains(wholeCommand, "pushd") && !strings.Contains(wholeCommand, "popd"))) &&
 				(!request.ProtectedHomeHook || request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] != hookpaths.ProtectedTargetDecision) &&
 				!slices.ContainsFunc(simples, func(s actionfacts.SimpleCommand) bool {
 					return s.UnprovenHome || s.EvaluationFailure == actionfacts.EvaluationFailureUnresolvedBody ||
