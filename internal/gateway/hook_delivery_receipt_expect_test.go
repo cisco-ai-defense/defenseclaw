@@ -5,7 +5,9 @@ package gateway
 
 import (
 	"bufio"
+	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -39,45 +41,45 @@ func TestHookDeliveryProposalIsNotHeldByTheReceiptRead(t *testing.T) {
 	}))
 	defer server.Close()
 
-	body, receipt := io.Pipe()
-	defer receipt.Close()
-	request, err := http.NewRequest(http.MethodPost, server.URL, body)
+	// Drive HTTP/1.1 directly. The Go client may close the request body
+	// instead of sending it when a final Connection: close response beats
+	// its Expect: 100-continue timer. This test controls when the body is
+	// sent so it can check the server's proposal-before-receipt ordering.
+	conn, err := net.DialTimeout("tcp", server.Listener.Addr().String(), 3*time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
-	request.Header.Set("Expect", "100-continue")
-	client := &http.Client{Transport: &http.Transport{ExpectContinueTimeout: 0}}
-	type reply struct {
-		answer []byte
-		resp   *http.Response
-		err    error
+	defer conn.Close()
+	if err := conn.SetDeadline(time.Now().Add(3 * time.Second)); err != nil {
+		t.Fatal(err)
 	}
-	replies := make(chan reply, 1)
 	started := time.Now()
-	go func() {
-		resp, err := client.Do(request)
-		if err != nil {
-			replies <- reply{err: err}
-			return
-		}
-		answer := make([]byte, len(proposal))
-		_, err = io.ReadFull(resp.Body, answer)
-		replies <- reply{answer: answer, resp: resp, err: err}
-	}()
-	var got reply
-	select {
-	case got = <-replies:
-	case <-time.After(3 * time.Second):
-		t.Fatal("the proposal waited for the receipt read (the hook would fail open at its answer budget)")
+	if _, err := io.WriteString(conn, "POST / HTTP/1.1\r\nHost: localhost\r\nExpect: 100-continue\r\nTransfer-Encoding: chunked\r\n\r\n"); err != nil {
+		t.Fatal(err)
 	}
-	if got.err != nil || string(got.answer) != proposal {
-		t.Fatalf("proposal = %q, %v", got.answer, got.err)
+	reader := bufio.NewReader(conn)
+	hints, err := http.ReadResponse(reader, nil)
+	if err != nil {
+		t.Fatalf("read receipt capability: %v", err)
 	}
-	defer got.resp.Body.Close()
+	defer hints.Body.Close()
+	if hints.StatusCode != http.StatusEarlyHints {
+		t.Fatalf("receipt capability status = %d, want %d", hints.StatusCode, http.StatusEarlyHints)
+	}
+	resp, err := http.ReadResponse(reader, nil)
+	if err != nil {
+		t.Fatalf("read proposal before sending receipt: %v", err)
+	}
+	defer resp.Body.Close()
+	answer := make([]byte, len(proposal))
+	if _, err := io.ReadFull(resp.Body, answer); resp.StatusCode != http.StatusOK || string(answer) != proposal || err != nil {
+		t.Fatalf("proposal = %d %q, %v", resp.StatusCode, answer, err)
+	}
 	if took := time.Since(started); took > time.Second {
 		t.Fatalf("proposal took %v", took)
 	}
-	if _, err := io.WriteString(receipt, hookexec.HookDeliveryReceiptAck); err != nil {
+	ack := hookexec.HookDeliveryReceiptAck
+	if _, err := fmt.Fprintf(conn, "%x\r\n%s\r\n0\r\n\r\n", len(ack), ack); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -88,7 +90,7 @@ func TestHookDeliveryProposalIsNotHeldByTheReceiptRead(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("the receipt was not read")
 	}
-	confirmed, err := io.ReadAll(got.resp.Body)
+	confirmed, err := io.ReadAll(resp.Body)
 	if err != nil || string(confirmed) != hookexec.HookDeliveryConfirmed {
 		t.Fatalf("confirmation = %q, %v", confirmed, err)
 	}

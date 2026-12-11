@@ -805,11 +805,6 @@ _scrub_bin() {
   printf ''
 }
 
-SCRUB_BIN=""
-if [[ "${PURGE}" == "true" && "${KEEP_AGENT_CONFIGS}" != "true" ]]; then
-  SCRUB_BIN="$(_scrub_bin)"
-fi
-
 # python3 resolver — used only by the `amp` connector's scrub path.
 # The other connectors (codex / claudecode / cursor / copilot) route
 # through the Go binary at ${SCRUB_BIN} and do not need python3.
@@ -1003,6 +998,57 @@ purge_user() {
   fi
   return 0
 }
+
+# Machine policy cleanup runs as root. Resolve the gateway only from the
+# installed tree, using the same root ownership and mode required for the
+# policy record. Check every path component for macOS ACLs that allow
+# another principal to rewrite or replace a component.
+_cowork_policy_bin() {
+  local path="${INSTALL_PREFIX}/bin/defenseclaw-gateway"
+  local dir metadata mode target acl
+  local write_permissions='write|add_file|append|add_subdirectory|delete|delete_child|writeattr|writeextattr|writesecurity|chown'
+  local -a ancestors=(/ /opt /opt/cisco /opt/cisco/secureclient "${INSTALL_PREFIX}" "${INSTALL_PREFIX}/bin")
+  for dir in "${ancestors[@]}"; do
+    [[ -d "${dir}" && ! -L "${dir}" ]] || return 1
+    metadata="$(/usr/bin/stat -f '%u %Lp' "${dir}" 2>/dev/null)" || return 1
+    mode="${metadata##* }"
+    [[ "${metadata%% *}" == "0" && "${mode}" =~ ^[0-7]+$ ]] || return 1
+    (( (8#${mode} & 8#022) == 0 )) || return 1
+  done
+  path="$(PATH=/usr/bin:/bin:/usr/sbin:/sbin DC_UNINSTALL_SKIP_SCRUB_BIN_TRUST=0 \
+    _scrub_bin_trusted "${path}" "installed Cowork policy gateway")" || return 1
+  for target in "${ancestors[@]}" "${path}"; do
+    acl="$(/bin/ls -lde -- "${target}" 2>/dev/null)" || return 1
+    if /usr/bin/grep -Eiq \
+      "^[[:space:]]*[0-9]+:.*[[:space:]]allow[[:space:]]+([^[:space:]]*,)?(${write_permissions})(,|[[:space:]]|$)" \
+      <<< "${acl}"; then
+      warn "Cowork policy gateway path has a write-capable macOS ACL: ${target}"
+      return 1
+    fi
+  done
+  printf '%s' "${path}"
+}
+
+# The Secure Client Cowork drop-in is machine-wide and is removed even
+# when per-user state is retained. The guardian is stopped and the ownership
+# record is still available, so it cannot republish the policy during teardown.
+COWORK_POLICY_RECORD="${GUARDIAN_AUTH_DIR}/machine-policy/secure-client-cowork.json"
+COWORK_POLICY_DROP_IN="/Library/Application Support/ClaudeCode/managed-settings.d/90-defenseclaw-secure-client-cowork.json"
+if [[ -z "${DC_ROOT}" ]] \
+   && [[ -e "${COWORK_POLICY_RECORD}" || -L "${COWORK_POLICY_RECORD}" \
+      || -e "${COWORK_POLICY_DROP_IN}" || -L "${COWORK_POLICY_DROP_IN}" ]]; then
+  COWORK_POLICY_BIN="$(_cowork_policy_bin)" || COWORK_POLICY_BIN=""
+  if [[ -z "${COWORK_POLICY_BIN}" ]] \
+     || ! "${COWORK_POLICY_BIN}" enterprise hooks remove-secure-client-cowork-policy; then
+    warn "could not remove Secure Client Claude Cowork machine policy; the install is retained for retry"
+    exit 1
+  fi
+fi
+
+SCRUB_BIN=""
+if [[ "${PURGE}" == "true" && "${KEEP_AGENT_CONFIGS}" != "true" ]]; then
+  SCRUB_BIN="$(_scrub_bin)"
+fi
 
 # ---- per-user phase (purge) ----------------------------------------------
 #

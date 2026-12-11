@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -23,8 +24,11 @@ import (
 // coworkShellHookRun runs the rendered per-user Claude Code shell hook as a
 // child of agent (an executable that runs the script) and returns the
 // X-DefenseClaw-Cowork header the gateway received.
-func coworkShellHookRun(t *testing.T, agent string, env []string) string {
+func coworkShellHookRun(t *testing.T, agent string, env []string, secureClient bool) string {
 	t.Helper()
+	if secureClient {
+		useVerifiedSecureClientDeployment(t)
+	}
 	var mu sync.Mutex
 	var got string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -39,6 +43,7 @@ func coworkShellHookRun(t *testing.T, agent string, env []string) string {
 	hookDir := filepath.Join(home, "hooks")
 	if err := WriteHookScriptsForConnectorObjectWithOpts(hookDir, SetupOpts{
 		DataDir: home, APIAddr: strings.TrimPrefix(server.URL, "http://"), APIToken: "test-hook-token", HookFailMode: "closed",
+		ManagedEnterprise: secureClient, SecureClientHookDelivery: secureClient,
 	}, NewClaudeCodeConnector()); err != nil {
 		t.Fatal(err)
 	}
@@ -76,6 +81,12 @@ func coworkEngineCopy(t *testing.T, dir string) string {
 	if err := os.WriteFile(engine, data, 0o700); err != nil {
 		t.Fatal(err)
 	}
+	if runtime.GOOS == "darwin" {
+		// Re-sign this test copy so macOS can launch it outside the system volume.
+		if out, err := exec.Command("/usr/bin/codesign", "--force", "--sign", "-", engine).CombinedOutput(); err != nil {
+			t.Fatalf("sign test engine: %v: %s", err, out)
+		}
+	}
 	return engine
 }
 
@@ -90,33 +101,40 @@ func TestClaudeShellHookSendsTheCoworkContext(t *testing.T) {
 		hookexec.CoworkEnvSessionID + "=c29dbbfa-8209-4e91-84c4-7191c9491c94",
 		hookexec.CoworkEnvWorkspaceHostPaths + "=" + paths,
 	}
-	header := coworkShellHookRun(t, engine, coworkEnv)
-	cowork, ok := hookexec.ParseCoworkHeader(header)
-	if !ok || cowork.SessionID != "c29dbbfa-8209-4e91-84c4-7191c9491c94" ||
-		len(cowork.WorkspaceHostPaths) != 2 || cowork.WorkspaceHostPaths[1] != `/Users/alice/Documents/q4 "final"` {
-		t.Fatalf("%s = %q (%+v, %v)", hookexec.CoworkHeader, header, cowork, ok)
-	}
-	if !strings.Contains(header, base64.StdEncoding.EncodeToString([]byte(paths))) {
-		t.Fatalf("header %q does not carry the folder list as base64", header)
+	for _, tc := range []struct {
+		name         string
+		secureClient bool
+	}{{"per user", false}, {"Secure Client", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			header := coworkShellHookRun(t, engine, coworkEnv, tc.secureClient)
+			cowork, ok := hookexec.ParseCoworkHeader(header)
+			if !ok || cowork.SessionID != "c29dbbfa-8209-4e91-84c4-7191c9491c94" ||
+				len(cowork.WorkspaceHostPaths) != 2 || cowork.WorkspaceHostPaths[1] != `/Users/alice/Documents/q4 "final"` {
+				t.Fatalf("%s = %q (%+v, %v)", hookexec.CoworkHeader, header, cowork, ok)
+			}
+			if !strings.Contains(header, base64.StdEncoding.EncodeToString([]byte(paths))) {
+				t.Fatalf("header %q does not carry the folder list as base64", header)
+			}
+		})
 	}
 
 	// Every engine folder of the Claude Desktop table, not only the first
 	// party one: here the Linux third-party folder, ~/.config/Claude-3p
 	// (GAP-0029).
 	thirdParty := coworkEngineCopy(t, filepath.Join(".config", "Claude-3p", "claude-code", "2.1.317"))
-	if got := coworkShellHookRun(t, thirdParty, coworkEnv); got == "" {
+	if got := coworkShellHookRun(t, thirdParty, coworkEnv, false); got == "" {
 		t.Fatalf("the engine in Claude-3p sent no %s", hookexec.CoworkHeader)
 	}
 
 	bash, _ := exec.LookPath("bash")
-	if got := coworkShellHookRun(t, bash, coworkEnv); got != "" {
+	if got := coworkShellHookRun(t, bash, coworkEnv, false); got != "" {
 		t.Fatalf("a caller that is not the Desktop engine sent %s=%q", hookexec.CoworkHeader, got)
 	}
-	if got := coworkShellHookRun(t, engine, coworkEnv[1:]); got != "" {
+	if got := coworkShellHookRun(t, engine, coworkEnv[1:], false); got != "" {
 		t.Fatalf("a call without %s=1 sent %s=%q", hookexec.CoworkEnvFlag, hookexec.CoworkHeader, got)
 	}
 	// A session ID outside the identifier alphabet is sent empty, never as is.
-	header = coworkShellHookRun(t, engine, []string{hookexec.CoworkEnvFlag + "=1", hookexec.CoworkEnvSessionID + "=bad id;x"})
+	header := coworkShellHookRun(t, engine, []string{hookexec.CoworkEnvFlag + "=1", hookexec.CoworkEnvSessionID + "=bad id;x"}, false)
 	if cowork, ok := hookexec.ParseCoworkHeader(header); !ok || cowork.SessionID != "" {
 		t.Fatalf("bad session id header %q (%+v, %v)", header, cowork, ok)
 	}

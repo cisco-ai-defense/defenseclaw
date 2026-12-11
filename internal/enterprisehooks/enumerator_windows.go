@@ -1112,8 +1112,8 @@ func loadPreviousManifestForEnumeration(path string, logf EnumerationLogger) map
 //   - Newly-discovered (SID, Connector): consult
 //     `windowsSecureClientAgentVersionExplain` to see whether this
 //     user's profile contains a supported install of the connector's
-//     CLI, or, for Claude Code and Codex, whether a machine-scope
-//     WinGet package or one in this user's hive records a version.
+//     CLI, a machine-scope or per-user WinGet package, or a signed
+//     Claude Code engine from Claude Desktop.
 //   - If a version is discoverable: emit the row with
 //     `Enabled: true`, `Deferred: false`, `AgentVersion: <found>`.
 //     This is the auto-authorize path — parity with macOS

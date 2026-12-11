@@ -820,6 +820,17 @@ _claude_desktop_embedded_version_from_home() {
   [[ -n "${best}" ]] && echo "${best}"
 }
 
+# The app downloads the per-user engine after installation. A signed
+# machine-wide desktop app lets this Secure Client enumerator prepare eligible
+# accounts before their first Cowork session, using the unversioned contract.
+_claude_desktop_is_machine_installed() {
+  local app="/Applications/Claude.app"
+  [[ -d "${app}" && ! -L "${app}" ]] || return 1
+  /usr/bin/codesign --verify --strict \
+    -R='anchor apple generic and identifier "com.anthropic.claudefordesktop" and certificate leaf[subject.OU] = "Q6L2SF6YDW"' \
+    "${app}" >/dev/null 2>&1
+}
+
 # _semver_greater A B — exit 0 iff A > B when compared as
 # MAJOR.MINOR.PATCH numeric tuples. Only the numeric core is compared;
 # any pre-release / build suffix after PATCH is ignored. Callers must
@@ -1708,6 +1719,7 @@ render_targets_manifest() {
   fi
 
   local line name uid gid home ver q_name q_home q_connector q_ver
+  local claude_desktop_installed=""
   while IFS= read -r line; do
     [[ -z "${line}" ]] && continue
     name="${line%%:*}"
@@ -1724,14 +1736,19 @@ render_targets_manifest() {
       is_supported_connector "${c}" || continue
       q_connector="$(yaml_double_quoted_scalar "${c}")" || continue
       ver="$(DC_INSTALLER_TARGET_USER="${name}" discover_agent_version "${c}" "${home}" 2>/dev/null || true)"
-      if [[ -z "${ver}" ]]; then
-        # Version probe came up empty. Only emit a row when a cheap
-        # user-scoped presence signal proves the connector CLI has been
-        # used on this account — otherwise the guardian churns forever
-        # trying to install hooks for a CLI that doesn't exist here. See
-        # connector_present_for_user above and render_targets_manifest's
-        # header comment for the full rationale.
-        connector_present_for_user "${c}" "${home}" || continue
+      if [[ -z "${ver}" ]] && ! connector_present_for_user "${c}" "${home}"; then
+        # A machine-wide Claude Desktop install is also a valid presence
+        # signal. Check its signature only once per manifest and leave the
+        # engine version empty until Claude Desktop provisions one.
+        [[ "${c}" == "claudecode" ]] || continue
+        if [[ -z "${claude_desktop_installed}" ]]; then
+          if _claude_desktop_is_machine_installed; then
+            claude_desktop_installed="true"
+          else
+            claude_desktop_installed="false"
+          fi
+        fi
+        [[ "${claude_desktop_installed}" == "true" ]] || continue
       fi
       q_ver="$(yaml_double_quoted_scalar "${ver}")" || q_ver='""'
       # data_dir is intentionally omitted from each target block: the
