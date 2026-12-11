@@ -6,7 +6,10 @@ package gateway
 import (
 	"context"
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
+	"github.com/defenseclaw/defenseclaw/internal/effects"
 	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
+	"github.com/defenseclaw/defenseclaw/internal/shellparse"
+	"mvdan.cc/sh/v3/syntax"
 	"path"
 	"path/filepath"
 	"slices"
@@ -195,4 +198,75 @@ func v2CurlUploadDataOption(arg string) bool {
 		}
 	}
 	return false
+}
+
+func v2OverBudgetOwnSSHFolderCopy(request trustedActionRequest, command string) bool {
+	rest, ok := v2OwnSSHFolderCopyWithoutHelpers(command, request.Input.ActiveHome)
+	if !ok {
+		return false
+	}
+	home := strings.TrimRight(strings.ReplaceAll(request.Input.ActiveHome, `\`, "/"), "/")
+	if home == "" {
+		return false
+	}
+	call := effects.Call{Surface: effects.SurfaceShell, Tool: "Bash", Command: rest}
+	er := effects.Extract(call, effects.Options{Dialect: effects.DialectPOSIX, Flavor: effects.FlavorPOSIX, Home: home, CWD: request.Input.CWD})
+	places := v2RequestHomePlaces(request)
+	if v2IsPrivateHomeSSHBackupCopy(call, er, home, places) {
+		return true
+	}
+	if request.guestHomePlaces == nil {
+		// Without kit home places, treat any home place outside .ssh as private (origin/main GAP-0922).
+		return v2IsPrivateHomeSSHBackupCopy(call, er, home, nil)
+	}
+	return false
+}
+
+func v2OwnSSHFolderCopyWithoutHelpers(command, home string) (string, bool) {
+	file, err := shellparse.ParseBashRawErr(command)
+	if err != nil {
+		return "", false
+	}
+	home = strings.TrimRight(home, "/")
+	var helper func(stmt *syntax.Stmt) bool
+	helper = func(stmt *syntax.Stmt) bool {
+		if stmt == nil || len(stmt.Redirs) != 0 || stmt.Background || stmt.Coprocess || stmt.Negated {
+			return false
+		}
+		switch cmd := stmt.Cmd.(type) {
+		case *syntax.BinaryCmd:
+			return cmd.Op == syntax.AndStmt && helper(cmd.X) && helper(cmd.Y)
+		case *syntax.CallExpr:
+			if len(cmd.Assigns) != 0 || len(cmd.Args) == 0 {
+				return false
+			}
+			for _, arg := range cmd.Args {
+				if _, known := hookpaths.StaticWord(arg, home); !known {
+					return false
+				}
+			}
+			name, _ := hookpaths.StaticWord(cmd.Args[0], home)
+			switch strings.ToLower(path.Base(name)) {
+			case "echo", "printf", "true", ":", "pwd":
+				return true
+			}
+		}
+		return false
+	}
+	var kept []string
+	printer := syntax.NewPrinter()
+	for _, stmt := range file.Stmts {
+		if helper(stmt) {
+			continue
+		}
+		var out strings.Builder
+		if err := printer.Print(&out, stmt); err != nil {
+			return "", false
+		}
+		kept = append(kept, out.String())
+	}
+	if len(kept) == 0 {
+		return "", false
+	}
+	return strings.Join(kept, "; "), true
 }

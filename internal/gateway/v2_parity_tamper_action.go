@@ -258,6 +258,7 @@ func v2ApplyInlineAndArchiveStateParity(ctx context.Context, request trustedActi
 				twin := operandBoundReading(request, child)
 				twin.targetMemo, twin.simpleMemo = nil, nil
 				twin.record = nil
+				twin.inlineTierNested = false
 				got := dispatchTrustedAction(fctx, twin)
 				got = agentHookConfigFindings(fctx, twin, got)
 				for _, found := range got {
@@ -266,6 +267,9 @@ func v2ApplyInlineAndArchiveStateParity(ctx context.Context, request trustedActi
 							found.RuleID != agentHookConfigWriteRuleID &&
 							found.RuleID != agentHookConfigDisableRuleID) {
 						continue
+					}
+					if found.RuleID == "tamper.detector_state_write" {
+						findings = v2DropUncertainEffectFindings(findings)
 					}
 					if !slices.ContainsFunc(findings, func(f RuleFinding) bool {
 						return f.RuleID == found.RuleID && f.contributesToEnforcement()

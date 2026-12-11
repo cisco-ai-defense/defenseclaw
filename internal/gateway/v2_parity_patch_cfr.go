@@ -549,7 +549,7 @@ func v2ParityEvalExtractedEffects(
 					if !v2ParityHasRule(findings, spec.ruleID) && !(spec.ruleID == "PATH-NETRC" && v2ParityHasRule(findings, "PATH-GIT-CREDS")) {
 						f := RuleFinding{
 							RuleID: spec.ruleID, Title: "Known credential read", Severity: "MEDIUM", Confidence: 1,
-							Proof: decide.Proof{Kind: decide.KindRead, Target: decide.TargetCredential, Certainty: decide.CertKnown, Set: spec.credSet, Source: effectProofSource},
+							Proof: decide.Proof{Kind: decide.KindRead, Target: decide.TargetCredential, Certainty: decide.CertKnown, Set: spec.credSet},
 						}
 						f.proof = newFindingProof(findingProofEffect, f.RuleID, true)
 						findings = append(findings, f)

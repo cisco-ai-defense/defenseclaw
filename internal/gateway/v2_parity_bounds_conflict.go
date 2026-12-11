@@ -345,12 +345,6 @@ func v2DispatchWithParity(
 	precomputedSimples := actionfacts.SimpleCommands(request.Input, facts)
 	if trustedCallOverStatementBudgetWith(request.Input, facts, precomputedSimples) {
 		trunc := posixParseTruncation(request, facts)
-		obCmd, _ := trustedBashCommandInput(request.Input)
-		if v2OverBudgetNeedsSubCaps(obCmd) {
-			if subCaps, _ := v2SubReaderBoundedCaps(parent, request, facts); subCaps.Any() {
-				trunc = trunc.Union(subCaps)
-			}
-		}
 		return v2WithPowerShellCapPieces(parent, request,
 			v2WithOverBudgetKitProofs(parent, request, &facts,
 				v2WithOverBudgetStateMutation(parent, request, facts,

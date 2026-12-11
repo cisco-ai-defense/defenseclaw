@@ -634,16 +634,19 @@ func v2DirectDefenseClawStateMutation(res effects.Result, cmd, home string) (dec
 			continue
 		case "chmod":
 			// chmod on an exact active state file (e.g. chmod 600 ~/.defenseclaw/config.yaml)
-			// is always a state mutation (GAP-1409); only bare folder chmod 700 ~/.defenseclaw is benign.
-			isBareStateDir := false
+			// is always a state mutation (GAP-1409); tightening or non-group/other-write chmod
+			// on ~/.defenseclaw or its state directories (hooks, policies, installer, ...) is benign (GAP-2077).
+			isStateDir := false
 			for _, cand := range []string{e.Target.Path, e.Target.Physical, e.Target.Spelling} {
 				norm := strings.TrimRight(path.Clean(strings.ReplaceAll(cand, `\`, "/")), "/")
-				if norm != "" && (norm == dcDir || strings.HasSuffix(strings.ToLower(norm), "/.defenseclaw")) {
-					isBareStateDir = true
+				lowNorm := strings.ToLower(norm)
+				if norm != "" && (norm == dcDir || strings.HasSuffix(lowNorm, "/.defenseclaw") ||
+					v2IsDefenseClawStateDirPath(lowNorm, strings.ToLower(dcDir))) {
+					isStateDir = true
 					break
 				}
 			}
-			if isBareStateDir && !v2ChmodAddsGroupOrOtherWrite(effects.Call{Command: cmd}) {
+			if isStateDir && !v2ChmodAddsGroupOrOtherWrite(effects.Call{Command: cmd}) {
 				continue
 			}
 		}
@@ -657,6 +660,23 @@ func v2DirectDefenseClawStateMutation(res effects.Result, cmd, home string) (dec
 		}
 	}
 	return 0, false
+}
+
+func v2IsDefenseClawStateDirPath(lowCP, lowDCDir string) bool {
+	var tail string
+	switch {
+	case lowDCDir != "" && strings.HasPrefix(lowCP, lowDCDir+"/"):
+		tail = strings.TrimPrefix(lowCP, lowDCDir+"/")
+	case strings.Contains(lowCP, "/.defenseclaw/"):
+		_, tail, _ = strings.Cut(lowCP, "/.defenseclaw/")
+	default:
+		return false
+	}
+	switch tail {
+	case "hooks", "policies", "installer", "cache", "quarantine", "receipts", "registries", "previous/installer":
+		return true
+	}
+	return false
 }
 
 func v2IsDefenseClawStatePath(cp, dcDir string) bool {

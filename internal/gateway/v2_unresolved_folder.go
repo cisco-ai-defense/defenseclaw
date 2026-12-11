@@ -387,7 +387,9 @@ func withUnresolvedFolderTier(findings []RuleFinding, request trustedActionReque
 	if noFolder && !statement && path.IsAbs(request.ResolvedWriteTargets[hookpaths.CWDKey]) {
 		return findings
 	}
-	if slices.ContainsFunc(findings, RuleFinding.contributesToEnforcement) {
+	if slices.ContainsFunc(findings, func(f RuleFinding) bool {
+		return f.RuleID != uncertainEffectRuleID && f.contributesToEnforcement()
+	}) {
 		// A proven finding decides on its own; the unknown tier adds nothing.
 		return findings
 	}

@@ -199,7 +199,8 @@ func v2AdjustCaseFoldAndWindowsCredentialWrites(
 					} else if spec.ruleID == "PATH-GIT-CREDS" {
 						wroteGitCreds = true
 					}
-					if !v2HasFindingID(findings, spec.ruleID) || v2Req.Profile == "strict" || request.StrictPolicy {
+					if !v2HasFindingID(findings, spec.ruleID) || v2Req.Profile == "strict" || request.StrictPolicy ||
+						(pathCaseFoldHost && spec.severity == "CRITICAL") {
 						sevSpec := spec
 						if v2Req.Profile == "strict" || request.StrictPolicy {
 							sevSpec.severity = "CRITICAL"

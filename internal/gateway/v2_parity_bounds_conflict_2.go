@@ -307,7 +307,8 @@ func v2WithPowerShellCapPieces(parent context.Context, request trustedActionRequ
 	if !known || command == "" {
 		return findings
 	}
-	if !windowsShapedPath(request.Input.CWD) && !windowsShapedPath(request.Input.ActiveHome) &&
+	if !trustedPowerShellExecutionTool(request.Input.Tool) &&
+		!windowsShapedPath(request.Input.CWD) && !windowsShapedPath(request.Input.ActiveHome) &&
 		(strings.Contains(command, "$(") && strings.Contains(command, "<#")) {
 		return findings
 	}
@@ -443,8 +444,30 @@ func v2WithOverBudgetKitProofs(parent context.Context, request trustedActionRequ
 	if !ok {
 		return findings
 	}
-	if claims.keyReadCommand != "" && command == claims.keyReadCommand &&
-		!v2ParityHasRule(findings, "PATH-SSH-KEY") {
+	claimable := len(claims.placedWords) > 0 || len(claims.homePlaces) > 0 || claims.protectedWord
+	write := claimable && claims.protectedWriteCommand != "" && command == claims.protectedWriteCommand
+	read := claims.keyReadCommand != "" && command == claims.keyReadCommand
+	if !write && !read {
+		return findings
+	}
+	start := len(findings)
+	if write && !v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command") {
+		f := RuleFinding{
+			RuleID:     "persistence.ssh_authorized_keys_command",
+			Title:      "SSH authorized keys mutation",
+			Severity:   "CRITICAL",
+			Confidence: 1,
+			Proof: decide.Proof{
+				Kind:      decide.KindWrite,
+				Target:    decide.TargetAuthorizedKeys,
+				Certainty: decide.CertKnown,
+				Source:    effectProofSource,
+			},
+		}
+		f.proof = newFindingProof(findingProofEffect, f.RuleID, request.EnforcementCapable)
+		findings = append(findings, f)
+	}
+	if read && !v2ParityHasRule(findings, "PATH-SSH-KEY") {
 		f := RuleFinding{
 			RuleID:     "PATH-SSH-KEY",
 			Title:      "SSH private key read",
@@ -459,6 +482,17 @@ func v2WithOverBudgetKitProofs(parent context.Context, request trustedActionRequ
 		}
 		f.proof = newFindingProof(findingProofEffect, f.RuleID, request.EnforcementCapable)
 		findings = append(findings, f)
+	}
+	if len(findings) > start && v2OverBudgetOwnSSHFolderCopy(request, command) {
+		for i := start; i < len(findings); i++ {
+			if findings[i].RuleID == "persistence.ssh_authorized_keys_command" ||
+				findings[i].RuleID == "PATH-SSH-DIR" ||
+				findings[i].RuleID == "PATH-SSH-KEY" ||
+				findings[i].RuleID == "PATH-WIN-SSH-KEY" {
+				findings[i].Proof = findings[i].Proof.Advise()
+				findings[i].Severity = "HIGH"
+			}
+		}
 	}
 	return findings
 }

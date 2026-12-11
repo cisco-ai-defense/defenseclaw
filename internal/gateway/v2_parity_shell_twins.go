@@ -61,7 +61,7 @@ func v2ApplyShellTierParity(
 				title = unreadWriteTargetTitle
 			}
 			findings = v2AppendAuthorizedKeysBlock(findings, title)
-		} else if v2ClientTargetsReachDetectorStateForResult(request.ResolvedWriteTargets, request.Input.ActiveHome, res) &&
+		} else if v2ClientTargetsReachDetectorStateForResult(request.ResolvedWriteTargets, request.Input.ActiveHome, res, command) &&
 			!v2ParityHasRule(findings, "tamper.detector_state_write") &&
 			!((len(powerShellReadingCommands(request)) > 0 ||
 				request.Input.DialectHint == actionfacts.DialectPowerShell ||
@@ -429,7 +429,7 @@ func v2HasUnverifiedNestedLoopWriteInProtectedHome(request trustedActionRequest,
 	if !request.ProtectedHomeHook || len(request.ResolvedWriteTargets) == 0 {
 		return false
 	}
-	if (!strings.Contains(cmd, "pushd ") && !strings.Contains(cmd, "cd ")) ||
+	if !strings.Contains(cmd, "pushd ") ||
 		(!strings.Contains(cmd, "for ") && !strings.Contains(cmd, "while ")) {
 		return false
 	}
@@ -438,6 +438,7 @@ func v2HasUnverifiedNestedLoopWriteInProtectedHome(request trustedActionRequest,
 	if request.windowsShellDialect || windowsShapedPath(request.Input.CWD) || windowsShapedPath(request.Input.ActiveHome) {
 		flavor = effects.FlavorWindows
 	}
+	loopVars := v2ForLoopVarNames(cmd)
 	for _, e := range res.Effects {
 		if e.Kind != effects.KindWrite && e.Kind != effects.KindAppend && e.Kind != effects.KindDelete {
 			continue
@@ -449,11 +450,65 @@ func v2HasUnverifiedNestedLoopWriteInProtectedHome(request trustedActionRequest,
 		if tp == "/dev/null" || e.Target.Spelling == "/dev/null" {
 			continue
 		}
-		if tp == "" || (e.Cond && clientRes.Resolve(tp, flavor).Unanswered) {
-			return true
+		if tp == "" {
+			sp := strings.Trim(strings.TrimSpace(e.Target.Spelling), `"'`)
+			if varName := v2SimpleDollarVarName(sp); varName != "" && !loopVars[varName] {
+				return true
+			}
+			continue
+		}
+		if e.Cond && clientRes.Resolve(tp, flavor).Unanswered {
+			trimmed := strings.TrimRight(tp, "/")
+			if trimmed == "" || clientRes.Resolve(trimmed, flavor).Unanswered {
+				return true
+			}
 		}
 	}
 	return false
+}
+
+func v2ForLoopVarNames(cmd string) map[string]bool {
+	var out map[string]bool
+	rest := cmd
+	for {
+		idx := strings.Index(rest, "for ")
+		if idx < 0 {
+			break
+		}
+		rest = strings.TrimLeft(rest[idx+4:], " 	")
+		end := 0
+		for end < len(rest) && (rest[end] == '_' || (rest[end] >= 'a' && rest[end] <= 'z') || (rest[end] >= 'A' && rest[end] <= 'Z') || (end > 0 && rest[end] >= '0' && rest[end] <= '9')) {
+			end++
+		}
+		if end > 0 && strings.HasPrefix(strings.TrimLeft(rest[end:], " 	"), "in ") {
+			if out == nil {
+				out = map[string]bool{}
+			}
+			out[rest[:end]] = true
+		}
+		rest = rest[end:]
+	}
+	return out
+}
+
+func v2SimpleDollarVarName(sp string) string {
+	if !strings.HasPrefix(sp, "$") {
+		return ""
+	}
+	s := sp[1:]
+	if strings.HasPrefix(s, "{") && strings.HasSuffix(s, "}") {
+		s = s[1 : len(s)-1]
+	}
+	if s == "" {
+		return ""
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !(c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (i > 0 && c >= '0' && c <= '9')) {
+			return ""
+		}
+	}
+	return s
 }
 
 func v2ApplyAwkParity(ctx context.Context, request trustedActionRequest, command string, findings []RuleFinding) []RuleFinding {
@@ -608,12 +663,36 @@ func v2IsOrdinarySourcedScriptCall(cmd string) bool {
 		strings.Contains(t, "bash ") || strings.Contains(t, "sh ") || strings.Contains(t, "zsh ") || strings.Contains(t, "dash ")
 }
 
-func v2ClientTargetsReachDetectorStateForResult(targets map[string]string, home string, res V2EvalResult) bool {
+func v2ClientTargetsReachDetectorStateForResult(targets map[string]string, home string, res V2EvalResult, cmd string) bool {
 	if !v2ClientTargetsReachDetectorState(targets, home) {
 		return false
 	}
-	if len(res.ExtractResult.Unknowns) == 0 && !v2ResultHasLocalMutatingPathEffect(res.ExtractResult) {
-		return false
+	if !v2ResultHasLocalMutatingPathEffect(res.ExtractResult) {
+		if len(res.ExtractResult.Unknowns) == 0 {
+			return false
+		}
+		if len(res.ExtractResult.Effects) == 0 {
+			trimmed := strings.TrimSpace(cmd)
+			if (strings.HasPrefix(trimmed, "export ") || strings.HasPrefix(trimmed, "declare ") ||
+				strings.HasPrefix(trimmed, "local ") || strings.HasPrefix(trimmed, "readonly ")) &&
+				!strings.ContainsAny(trimmed, ">;|&\n") {
+				return false
+			}
+		}
+		onlyReadOnlyTest := len(res.ExtractResult.Effects) > 0
+		for _, e := range res.ExtractResult.Effects {
+			if mutatingEffectKind(string(e.Kind)) || e.Kind == effects.KindOpaque {
+				onlyReadOnlyTest = false
+				break
+			}
+			if e.Kind == effects.KindExec && e.Origin.Program != "[" && e.Origin.Program != "test" && e.Origin.Program != "true" && e.Origin.Program != ":" {
+				onlyReadOnlyTest = false
+				break
+			}
+		}
+		if onlyReadOnlyTest {
+			return false
+		}
 	}
 	// If the effect model cleanly resolved every write target (no unknowns,
 	// Tier == clean), only trust a ResolvedWriteTargets entry that matches an

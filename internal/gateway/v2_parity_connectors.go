@@ -377,6 +377,64 @@ func v2MatchWindowsProtectedFile(canonSlash string) (ruleID, credSet string, tar
 	return "", "", decide.TargetNone, false
 }
 
+// v2IsMovedFuncDefAfterExistingCD reports a POSIX call whose only function
+// declaration is called exclusively after an unconditional top-level `cd` into
+// an existing non-protected directory (GAP-1286: `f() { echo x > cfg-link; }; cd /tmp; f`).
+func v2IsMovedFuncDefAfterExistingCD(cmd, cwd string) bool {
+	if !strings.Contains(cmd, "()") || !strings.Contains(cmd, "cd ") ||
+		strings.Contains(cmd, "return") || strings.Contains(cmd, "if ") ||
+		strings.Contains(cmd, "&&") || strings.Contains(cmd, "||") {
+		return false
+	}
+	file, parsed := shellparse.Parse(cmd)
+	if !parsed || file == nil || len(file.Stmts) < 3 {
+		return false
+	}
+	funcName, movedTo := "", ""
+	calledBefore, calledAfter := false, false
+	for _, st := range file.Stmts {
+		if st == nil || st.Cmd == nil {
+			return false
+		}
+		switch x := st.Cmd.(type) {
+		case *syntax.FuncDecl:
+			if x.Name == nil || funcName != "" {
+				return false
+			}
+			funcName = x.Name.Value
+		case *syntax.CallExpr:
+			if len(x.Args) == 0 {
+				continue
+			}
+			prog := x.Args[0].Lit()
+			if prog == "cd" && len(x.Args) == 2 && funcName != "" && movedTo == "" {
+				dest := x.Args[1].Lit()
+				if dest == "" || strings.Contains(dest, ".claude") || strings.Contains(dest, ".codex") || strings.Contains(dest, ".defenseclaw") {
+					return false
+				}
+				if !path.IsAbs(dest) && path.IsAbs(cwd) {
+					dest = path.Join(cwd, dest)
+				}
+				if !v2ParityDirExists(dest) {
+					return false
+				}
+				movedTo = dest
+			} else if funcName != "" && prog == funcName {
+				if movedTo == "" {
+					calledBefore = true
+				} else {
+					calledAfter = true
+				}
+			} else {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return funcName != "" && movedTo != "" && !calledBefore && calledAfter
+}
+
 // v2DropMovedFuncDefLinkWrite drops a false tamper.agent_hook_config_write
 // emitted when a POSIX function definition writes a relative symlink in the
 // starting directory but is only invoked after `cd` to another directory

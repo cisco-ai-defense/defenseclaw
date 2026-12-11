@@ -650,7 +650,9 @@ func v2ChmodStateWriteProof(f *semanticpb.EffectFact, call effects.Call, flavor 
 	exactFile := false
 	for _, m := range t.GetProtected() {
 		if m.GetSet() == effectrules.SetSelfProtection {
-			if m.GetState() == "known" && (m.GetReason() == "exact" || m.GetReason() == "link" || m.GetReason() == effectrules.ReasonLinkExact) {
+			lowPath := strings.ToLower(strings.TrimRight(strings.ReplaceAll(t.GetPath(), `\`, "/"), "/"))
+			isDirTarget := strings.HasSuffix(lowPath, "/.defenseclaw") || v2IsDefenseClawStateDirPath(lowPath, "")
+			if !isDirTarget && m.GetState() == "known" && (m.GetReason() == "exact" || m.GetReason() == "link" || m.GetReason() == effectrules.ReasonLinkExact) {
 				exactFile = true
 				touchesState = true
 				break

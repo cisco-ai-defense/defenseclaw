@@ -171,11 +171,12 @@ func v2ApplySimpleCommandFailureParity(
 	sawUnresolvedFolder := false
 	primaryExistingDir := map[string]bool{}
 	if !request.ProtectedHomeHook && !request.SkipLocalFilesystemResolution &&
-		!(wholeCommandKnown && (strings.Contains(wholeCommand, "return") ||
+		(!(wholeCommandKnown && (strings.Contains(wholeCommand, "return") ||
 			strings.ContainsAny(wholeCommand, ";\n") ||
 			strings.Contains(wholeCommand, "false &&") ||
 			strings.Contains(wholeCommand, "true ||") ||
-			strings.Contains(wholeCommand, "if "))) {
+			strings.Contains(wholeCommand, "if "))) ||
+			(wholeCommandKnown && v2IsMovedFuncDefAfterExistingCD(wholeCommand, request.Input.CWD))) {
 		for _, s := range simples {
 			if s.EvaluationFailure == "" && !s.OtherFolder && s.CWD != "" && s.CWD != request.Input.CWD && v2ParityDirExists(s.CWD) {
 				primaryExistingDir[s.Text] = true
@@ -322,7 +323,9 @@ func v2ApplySimpleCommandFailureParity(
 			})
 		}
 		if simple.UnresolvedFolder && !guestWalkPlacesStatement(request, facts, simple) &&
-			!(request.Input.CWD == "" && slices.ContainsFunc(findings, RuleFinding.contributesToEnforcement)) {
+			!(request.Input.CWD == "" && request.SandboxGuestCWD == "" && slices.ContainsFunc(findings, func(f RuleFinding) bool {
+				return f.RuleID != uncertainEffectRuleID && f.contributesToEnforcement()
+			})) {
 			childFindings = withUnresolvedFolderTier(childFindings, child, actionfacts.Analyze(child.Input), true)
 		}
 		if simple.LoginGuess {
