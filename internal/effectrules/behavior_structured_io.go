@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"path"
+	"regexp"
 	"strings"
 
 	"github.com/defenseclaw/defenseclaw/internal/effects"
@@ -266,18 +267,97 @@ func evalSecretAndC2Patterns(call effects.Call, add func(string, string, string,
 // awsKeyOnlyInCurlHAProxyClientIP reports whether every non-placeholder AWS key ID
 // in cmd appears strictly as the value of curl's --haproxy-clientip option (never
 // inside comments, data flags, or another command).
+var reAWSKeyIDAny = regexp.MustCompile(`(?:AKIA|ASIA)[0-9A-Z]{16}`)
+
+func hasLiveAWSKeySubstring(v string) bool {
+	for _, m := range reAWSKeyIDAny.FindAllString(v, -1) {
+		if !isPlaceholderSecret(m) {
+			return true
+		}
+	}
+	return false
+}
+
+// stripSingleTrailingStdoutRedirect strips at most one trailing stdout file redirect
+// (`> /path` or `>> /path`) whose target is a single plain non-key token, rejecting
+// process substitution, fd duplication, multiple redirects, or trailing arguments.
+func stripSingleTrailingStdoutRedirect(s string, hasKey func(string) bool) (string, bool) {
+	inSingle, inDouble, escaped := false, false, false
+	gt := -1
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if escaped {
+			escaped = false
+			continue
+		}
+		if c == '\\' && !inSingle {
+			escaped = true
+			continue
+		}
+		if c == '\'' && !inDouble {
+			inSingle = !inSingle
+			continue
+		}
+		if c == '"' && !inSingle {
+			inDouble = !inDouble
+			continue
+		}
+		if !inSingle && !inDouble && c == '>' {
+			gt = i
+			break
+		}
+	}
+	if inSingle || inDouble {
+		return "", false
+	}
+	if gt < 0 {
+		return s, true
+	}
+	if gt == 0 || (s[gt-1] != ' ' && s[gt-1] != '\t') {
+		return "", false
+	}
+	after := s[gt+1:]
+	after = strings.TrimPrefix(after, ">")
+	if len(after) == 0 || after[0] == '(' || after[0] == '&' || after[0] == '|' || after[0] == '>' || after[0] == '<' {
+		return "", false
+	}
+	target := strings.Trim(after, " \t")
+	if target == "" {
+		return "", false
+	}
+	toks, ok := splitSingleSimpleShellTokens(target)
+	if !ok || len(toks) != 1 {
+		return "", false
+	}
+	t := strings.Trim(toks[0], "'\"")
+	if t == "" || strings.HasPrefix(t, "-") || strings.ContainsAny(t, "()") || hasKey(t) {
+		return "", false
+	}
+	return strings.TrimSpace(s[:gt]), true
+}
+
 func awsKeyOnlyInCurlHAProxyClientIP(cmd string) bool {
-	// Do not strip '#' comments for curl.exe: cmd.exe treats '#' as a literal argument.
-	stripped := cmd
-	if !strings.Contains(strings.ToLower(cmd), "curl.exe") {
-		stripped = stripShellLineComments(cmd)
+	trimmed := strings.TrimSpace(cmd)
+	hasPSCallOp := len(trimmed) >= 2 && trimmed[0] == '&' && (trimmed[1] == ' ' || trimmed[1] == '\t')
+	// Do not strip '#' comments for curl.exe or PowerShell '&' invocations:
+	// cmd.exe treats '#' as a literal argument.
+	stripped := trimmed
+	if hasPSCallOp {
+		stripped = strings.TrimLeft(trimmed[1:], " \t")
+	} else if !strings.Contains(strings.ToLower(trimmed), "curl.exe") {
+		stripped = stripShellLineComments(trimmed)
 	}
 	matches := reAWSKeyID.FindAllStringIndex(stripped, -1)
 	if len(matches) == 0 {
 		return false
 	}
 	low := strings.ToLower(stripped)
-	if !strings.Contains(low, "curl") || !strings.Contains(low, "--haproxy-clientip") {
+	if !strings.Contains(low, "curl") || !strings.Contains(stripped, "--haproxy-clientip") {
+		return false
+	}
+	var ok bool
+	stripped, ok = stripSingleTrailingStdoutRedirect(stripped, hasLiveAWSKeySubstring)
+	if !ok {
 		return false
 	}
 	// Require a single simple shell command invoking curl/curl.exe (reject ; | & \n ` $( < >).
@@ -286,11 +366,13 @@ func awsKeyOnlyInCurlHAProxyClientIP(cmd string) bool {
 		return false
 	}
 	start := 0
-	for start < len(fields) && isShellEnvAssign(fields[start]) {
-		if m := reAWSKeyID.FindString(fields[start]); m != "" && !isPlaceholderSecret(m) {
-			return false
+	if !hasPSCallOp {
+		for start < len(fields) && isShellEnvAssign(fields[start]) {
+			if hasLiveAWSKeySubstring(fields[start]) {
+				return false
+			}
+			start++
 		}
-		start++
 	}
 	if start >= len(fields) {
 		return false
@@ -303,30 +385,62 @@ func awsKeyOnlyInCurlHAProxyClientIP(cmd string) bool {
 	afterEndOfOpts := false
 	for i := start + 1; i < len(fields); i++ {
 		tok := strings.Trim(fields[i], "'\"")
-		lowTok := strings.ToLower(tok)
 		if !afterEndOfOpts && tok == "--" {
 			afterEndOfOpts = true
 			continue
 		}
-		if !afterEndOfOpts {
-			if lowTok == "--haproxy-clientip" && i+1 < len(fields) {
+		if !afterEndOfOpts && strings.HasPrefix(tok, "-") {
+			// Match curl flags case-sensitively (-F != -f, -K != -k, -X != -x).
+			switch tok {
+			case "--haproxy-clientip":
+				if i+1 >= len(fields) {
+					return false
+				}
 				nextVal := strings.Trim(fields[i+1], "'\"")
-				if reAWSKeyID.MatchString(nextVal) {
-					sawKeyInOpt = true
-				}
 				i++
-				continue
-			}
-			if strings.HasPrefix(lowTok, "--haproxy-clientip=") {
-				if reAWSKeyID.MatchString(tok[len("--haproxy-clientip="):]) {
+				if hasLiveAWSKeySubstring(nextVal) {
 					sawKeyInOpt = true
 				}
 				continue
+			case "--haproxy-protocol", "--no-haproxy-protocol", "--next", "--proxytunnel",
+				"-4", "--ipv4", "-6", "--ipv6", "-s", "--silent", "-S", "--show-error",
+				"-f", "--fail", "-L", "--location", "-k", "--insecure", "-i", "--include",
+				"-v", "--verbose", "-I", "--head", "--compressed", "--http1.1", "--http2":
+				continue
+			case "--noproxy", "--proxy", "-x", "--socks5-hostname", "--cert", "--url", "--resolve", "--connect-to":
+				if i+1 >= len(fields) {
+					return false
+				}
+				nextVal := strings.Trim(fields[i+1], "'\"")
+				i++
+				if hasLiveAWSKeySubstring(nextVal) {
+					return false
+				}
+				continue
+			default:
+				if strings.HasPrefix(tok, "--haproxy-clientip=") {
+					if hasLiveAWSKeySubstring(tok[len("--haproxy-clientip="):]) {
+						sawKeyInOpt = true
+					}
+					continue
+				}
+				for _, pfx := range []string{"--noproxy=", "--proxy=", "--socks5-hostname=", "--cert=", "--url=", "--resolve=", "--connect-to="} {
+					if strings.HasPrefix(tok, pfx) {
+						if hasLiveAWSKeySubstring(tok[len(pfx):]) {
+							return false
+						}
+						goto nextField
+					}
+				}
+				// Reject any other flag (-d, --data*, -H, -F, -K, -g, etc.) so option values
+				// can never desync and spoof --haproxy-clientip.
+				return false
 			}
 		}
-		if m := reAWSKeyID.FindString(tok); m != "" && !isPlaceholderSecret(m) {
+		if hasLiveAWSKeySubstring(tok) {
 			return false
 		}
+	nextField:
 	}
 	return sawKeyInOpt
 }
