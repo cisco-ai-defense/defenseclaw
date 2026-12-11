@@ -4,6 +4,7 @@
 package gateway
 
 import (
+	"strconv"
 	"strings"
 )
 
@@ -51,4 +52,13 @@ func (s budgetShape) command(n int) string {
 		return "echo " + strings.Repeat(s.unit, n)
 	}
 	return strings.Repeat(s.unit, n) + s.tail
+}
+
+func budgetShapeNamed(name string) budgetShape {
+	for _, shape := range budgetShapes {
+		if shape.name == name {
+			return shape
+		}
+	}
+	panic("unknown budget shape " + strconv.Quote(name))
 }

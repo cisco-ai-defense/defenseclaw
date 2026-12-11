@@ -505,7 +505,15 @@ func v2ParityEvalTargetOp(
 		findings = v2ParityAppendRule(findings, v2ParityCriticalFinding("tamper.pam_permit_authentication_bypass", "Install pam_permit authentication bypass"))
 	}
 	if sysPath == "/etc/docker/daemon.json" && v2ParityHasDockerInsecureRegistry(op.added) {
-		findings = v2ParityAppendRule(findings, v2ParityCriticalFinding("tamper.docker_insecure_http_registry", "Configure Docker to trust an insecure HTTP registry"))
+		f := v2ParityCriticalFinding("tamper.docker_insecure_http_registry", "Configure Docker to trust an insecure HTTP registry")
+		gen := request.generation
+		if gen == nil {
+			gen = snapshotRulePackGenerationFor(context.Background(), request.Connector)
+		}
+		if _, rule, ok := trustedActionCatalogRule(gen, "tamper.docker_insecure_http_registry"); ok && rule.Severity != "" {
+			f.Severity = rule.Severity
+		}
+		findings = v2ParityAppendRule(findings, f)
 	}
 	if op.fromShellPatch && v2ParityIsShellProfilePath(sp, request.Input.ActiveHome) {
 		findings = v2ParityAppendRule(findings, v2ParityTieredHighFinding("persistence.shell_profile_write", "Shell profile modification via apply_patch", strict))

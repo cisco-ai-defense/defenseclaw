@@ -193,7 +193,10 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 		request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] == "" &&
 		v2ClientResolvedEveryWriteTarget(request.ResolvedWriteTargets, res.ExtractResult) &&
 		!v2ClientTargetsReachAuthorizedKeys(request.ResolvedWriteTargets, request.Input.ActiveHome)
-	if ((request.ProtectedHomeHook && !hookConfigVerified &&
+	shellParseBoundOnly := request.ResolvedWriteTargets[hookpaths.UnprovenReasonKey] == "shell-parse-bound" &&
+		request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] != hookpaths.ProtectedTargetDecision &&
+		!v2ClientTargetsReachAuthorizedKeys(request.ResolvedWriteTargets, request.Input.ActiveHome)
+	if ((request.ProtectedHomeHook && !hookConfigVerified && !shellParseBoundOnly &&
 		(res.Reason == "" || request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] == hookpaths.ProtectedTargetDecision) &&
 		v2ProtectedHomeHasUnverifiedWrite(request, res.ExtractResult)) ||
 		v2HasExplicitlyUnresolvedNativePatch(request, res.ExtractResult)) &&

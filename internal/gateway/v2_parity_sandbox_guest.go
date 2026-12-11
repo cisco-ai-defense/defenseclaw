@@ -84,7 +84,7 @@ func v2ApplySandboxGuestParity(
 			!v2ParityHasRule(findings, "persistence.shell_profile_write") &&
 			!v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command") &&
 			!strings.Contains(request.LegacyText, "$") {
-			profileTouched := len(guestRes.Shadow.Sets) == 1 && guestRes.Shadow.Sets[0] == effectrules.SetShellRC
+			profileTouched := len(guestRes.Shadow.Sets) == 1 && guestRes.Shadow.Sets[0] == effectrules.SetShellRC && mutatingEffectKind(guestRes.Shadow.Kind)
 			if !profileTouched && home != "" {
 				for _, e := range guestRes.ExtractResult.Effects {
 					if !mutatingEffectKind(string(e.Kind)) || e.Target.Type != effects.TargetPath {
@@ -116,7 +116,7 @@ func v2ApplySandboxGuestParity(
 	// Align sandbox guest shell profile writes (e.g. cd ../sandbox && echo x >> .profile)
 	// when unresolvable guest .. steps downgraded the write to ACTION-UNCERTAIN-EFFECT.
 	if v2ParityHasRule(findings, "ACTION-UNCERTAIN-EFFECT") && !v2ParityHasRule(findings, "persistence.shell_profile_write") && !v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command") && !strings.Contains(request.LegacyText, "$") {
-		profileTouched := len(res.Shadow.Sets) == 1 && res.Shadow.Sets[0] == effectrules.SetShellRC
+		profileTouched := len(res.Shadow.Sets) == 1 && res.Shadow.Sets[0] == effectrules.SetShellRC && mutatingEffectKind(res.Shadow.Kind)
 		if !profileTouched && home != "" {
 			for _, e := range res.ExtractResult.Effects {
 				if !mutatingEffectKind(string(e.Kind)) || e.Target.Type != effects.TargetPath {

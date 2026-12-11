@@ -63,7 +63,7 @@ func appendOverLimitElidedContentFinding(
 		if existing.RuleID != rule.ID {
 			continue
 		}
-		if !existing.contributesToEnforcement() {
+		if !existing.contributesToEnforcement() || title == overLimitElidedContentTitle {
 			findings[index] = finding
 		}
 		return findings

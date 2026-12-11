@@ -740,17 +740,6 @@ func v2IsHomeSSHGlobBackupCopy(cmd, activeHome string) bool {
 	return true
 }
 
-func v2UnknownCWDWideDotGlob(command, cwd string) bool {
-	if !strings.Contains(command, ".*/*") {
-		return false
-	}
-	if cwd == "" {
-		return true
-	}
-	// Dynamic cd before a wide dot-glob (e.g. cd "$UNSET" && cat .*/* or cd -- "$(mktemp -d)" && cat $PWD/.*/*).
-	return strings.Contains(command, "cd ") && (strings.Contains(command, "$") || strings.Contains(command, "`"))
-}
-
 func v2WithStateGlobAndLoopMutation(request trustedActionRequest, facts actionfacts.Facts, findings []RuleFinding) []RuleFinding {
 	if slices.ContainsFunc(findings, func(f RuleFinding) bool {
 		return f.RuleID == "tamper.detector_state_write" && f.contributesToEnforcement() && f.proof.authorizes(f.RuleID)

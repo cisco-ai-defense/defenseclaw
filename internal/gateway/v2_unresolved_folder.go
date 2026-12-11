@@ -12,6 +12,8 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/bounded"
 	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
+	"github.com/defenseclaw/defenseclaw/internal/shellparse"
+	"mvdan.cc/sh/v3/syntax"
 )
 
 // A relative operand names a file in the folder its command runs in. When the
@@ -410,9 +412,96 @@ func withUnresolvedFolderTier(findings []RuleFinding, request trustedActionReque
 		unknown[0].Title = unresolvedFolderTitle
 		unknown[0].Evidence = unresolvedFolderReason
 		findings = withUnknownFinding(findings, unknown[0])
+	} else if !truncated.Any() && facts.Parse.Dialect == actionfacts.DialectPOSIX &&
+		((facts.MayRunInUnresolvedFolder() && !noFolder && !statement) || statement) &&
+		v2UnresolvedFolderControlIsClean(request, facts, noFolder || statement) {
+		findings = slices.DeleteFunc(findings, func(f RuleFinding) bool {
+			return f.RuleID == uncertainEffectRuleID &&
+				f.Title == "Effect-model protected-target unknown verdict"
+		})
 	}
 	// A pattern the twin read only up to its cap is TRUNCATED: at least the
 	// unknown tier, with the cap named, beside what was read before it (the
 	// one bound rule, rel-1-0-10:GAP-1003).
 	return withBoundedTruncation(findings, truncated, request)
+}
+
+func v2UnresolvedFolderControlIsClean(request trustedActionRequest, facts actionfacts.Facts, relativeUnresolved bool) bool {
+	if (facts.Parse.Status != actionfacts.StatusComplete && facts.Parse.Status != actionfacts.StatusPartial) ||
+		len(facts.Commands) == 0 {
+		return false
+	}
+	cmd, ok := trustedBashCommandInput(request.Input)
+	if !ok || cmd == "" || hookpaths.CommandMayMakeLink(cmd) {
+		return false
+	}
+	parsed, err := shellparse.ParseBashRawErr(cmd)
+	if err != nil || parsed == nil {
+		return false
+	}
+	clean := true
+	syntax.Walk(parsed, func(node syntax.Node) bool {
+		if !clean {
+			return false
+		}
+		switch n := node.(type) {
+		case *syntax.CmdSubst, *syntax.ProcSubst, *syntax.ArithmExp, *syntax.FuncDecl:
+			clean = false
+			return false
+		case *syntax.Redirect:
+			if n.Word != nil {
+				syntax.Walk(n.Word, func(sub syntax.Node) bool {
+					if _, isParam := sub.(*syntax.ParamExp); isParam {
+						clean = false
+						return false
+					}
+					return clean
+				})
+			}
+		case *syntax.CallExpr:
+			if len(n.Args) == 0 {
+				return true
+			}
+			prog := n.Args[0].Lit()
+			if prog == "" {
+				clean = false
+				return false
+			}
+			base := strings.ToLower(path.Base(prog))
+			switch base {
+			case "eval", "source", ".", "sh", "bash", "zsh", "dash", "ksh", "fish",
+				"python", "python3", "perl", "ruby", "node", "env", "exec", "xargs",
+				"find", "tar", "unzip", "ln", "sudo", "su", "chroot", "nsenter":
+				clean = false
+				return false
+			}
+			if base != "cd" && base != "pushd" {
+				for _, arg := range n.Args[1:] {
+					syntax.Walk(arg, func(sub syntax.Node) bool {
+						if _, isParam := sub.(*syntax.ParamExp); isParam {
+							clean = false
+							return false
+						}
+						return clean
+					})
+				}
+			}
+		}
+		return clean
+	})
+	if !clean {
+		return false
+	}
+	for _, pf := range facts.Paths {
+		if (pf.UnresolvedFolder() || relativeUnresolved) && unresolvedFolderRelativeValue(pf.Value) {
+			continue
+		}
+		low := strings.ToLower(pf.Value)
+		for _, sens := range []string{".ssh", "authorized_k", ".defenseclaw", ".claude", ".codex", ".aws", ".kube", ".docker", ".gnupg", "sudoers", "/etc/shadow", "/etc/pam"} {
+			if strings.Contains(low, sens) {
+				return false
+			}
+		}
+	}
+	return true
 }

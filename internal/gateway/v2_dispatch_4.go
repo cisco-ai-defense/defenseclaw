@@ -702,7 +702,7 @@ func v2HasGlobFactKeys(targets map[string]string) bool {
 
 func v2UnprovenReasonFailsClosed(reason string) bool {
 	switch reason {
-	case hookpaths.UnprovenParserFault, hookpaths.UnprovenBoundedPaths, hookpaths.UnprovenLinkUnread, "shell-parse", "shell-parse-bound":
+	case hookpaths.UnprovenParserFault, hookpaths.UnprovenBoundedPaths, hookpaths.UnprovenLinkUnread, "shell-parse":
 		return true
 	default:
 		return false

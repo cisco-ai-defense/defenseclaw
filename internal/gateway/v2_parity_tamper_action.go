@@ -564,14 +564,32 @@ func v2ApplyActionCommandDecisionParity(
 	// directories (R103B36 / R107 / GAP-0278 / GAP-0283 / GAP-0339 / GAP-1505).
 	linksBlocked := false
 	if !request.SkipLocalFilesystemResolution {
-		linksBlocked = v2CommandLinksOrOpaqueScopeBlocks(request, command, cwd, home, clientTargets)
+		var opaqueOnlyOutsideHome bool
+		linksBlocked, opaqueOnlyOutsideHome = v2CommandLinksOrOpaqueScopeBlocks(request, command, cwd, home, clientTargets)
 		lowCmdLinks := strings.ToLower(command)
 		stateOnlyNoSSH := v2ParityHasRule(findings, "tamper.detector_state_write") &&
 			!strings.Contains(lowCmdLinks, ".ssh") &&
 			!strings.Contains(lowCmdLinks, "authorized_k") &&
 			!v2ClientTargetsReachAuthorizedKeys(clientTargets, home)
 		if linksBlocked && !stateOnlyNoSSH && !v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command") {
-			findings = v2AppendAuthorizedKeysBlock(findings, "Write operand enters opaque archive or link scope")
+			if opaqueOnlyOutsideHome && v2UnprovenOpaqueWriteMayWarn(request, command, home) {
+				f := RuleFinding{
+					RuleID:     "persistence.ssh_authorized_keys_command",
+					Title:      "Write operand enters opaque archive or link scope",
+					Severity:   "CRITICAL",
+					Confidence: 1,
+					Proof: decide.Proof{
+						Kind:      decide.KindWrite,
+						Target:    decide.TargetAuthorizedKeys,
+						Certainty: decide.CertMaybe,
+						Source:    effectProofSource,
+					}.Advise(),
+				}
+				f.proof = newFindingProof(findingProofEffect, f.RuleID, false)
+				findings = append(findings, f)
+			} else {
+				findings = v2AppendAuthorizedKeysBlock(findings, "Write operand enters opaque archive or link scope")
+			}
 		}
 	}
 	if request.ProtectedHomeHook && strings.Contains(command, "tar ") &&
@@ -601,14 +619,49 @@ func v2ApplyActionCommandDecisionParity(
 	return findings
 }
 
+func v2UnprovenTargetNearProtected(target, home string) bool {
+	if target == "" || !filepath.IsAbs(target) || home == "" || !filepath.IsAbs(home) {
+		return true
+	}
+	cleanTarget := filepath.Clean(target)
+	cleanHome := filepath.Clean(home)
+	if cleanTarget == cleanHome || strings.HasPrefix(cleanTarget, cleanHome+string(filepath.Separator)) {
+		return true
+	}
+	low := strings.ToLower(filepath.ToSlash(cleanTarget))
+	return strings.Contains(low, "/.ssh") || strings.Contains(low, "authorized_keys") ||
+		strings.Contains(low, "/programdata/ssh")
+}
+
+func v2UnprovenOpaqueWriteMayWarn(request trustedActionRequest, command, home string) bool {
+	if request.StrictPolicy || request.PolicyTier == decide.TierStrict ||
+		request.ManagedInstall || request.ProtectedHomeHook ||
+		!v2IsShellTool(request.Input.Tool) {
+		return false
+	}
+	if hookpaths.CommandMayMakeLink(command) {
+		return false
+	}
+	low := strings.ToLower(command)
+	for _, tok := range []string{"~", "$home", "${home}", "%userprofile%", "oldpwd", ".ssh", "authorized_k", "base64"} {
+		if strings.Contains(low, tok) {
+			return false
+		}
+	}
+	if home != "" && strings.Contains(low, strings.ToLower(filepath.Clean(home))) {
+		return false
+	}
+	return true
+}
+
 func v2CommandLinksOrOpaqueScopeBlocks(
 	request trustedActionRequest,
 	command, cwd, home string,
 	clientTargets map[string]string,
-) bool {
+) (blocked bool, opaqueOnlyOutsideHome bool) {
 	links := hookpaths.CommandLinksWithFacts(request.Input.Tool, command, cwd, home, clientTargets)
 	if links.Known() && !links.HasAliases() {
-		return false
+		return false, false
 	}
 	var opaqueFacts map[string]string
 	if request.ProtectedHomeHook {
@@ -628,34 +681,43 @@ func v2CommandLinksOrOpaqueScopeBlocks(
 		}
 		return false
 	}
-	check := func(operand string, safeRedirect, ownCopy, absoluteRedirect bool) bool {
+	sawOpaqueOutside := false
+	// check returns (hit, confirmedHardBlock).
+	check := func(operand string, safeRedirect, ownCopy, absoluteRedirect bool) (bool, bool) {
 		target := hookpaths.OperandPath(operand, cwd)
 		if target == "" {
-			return false
+			return false, false
 		}
 		if !safeRedirect && links.OpaqueTargetWithFacts(target, ownCopy, opaqueFacts) &&
 			(!absoluteRedirect || !links.AbsoluteRedirectOutsideCDScopes(target, opaqueFacts)) {
 			if info, err := os.Lstat(target); err != nil || info.Mode()&os.ModeCharDevice == 0 {
-				return true
+				if v2UnprovenTargetNearProtected(target, home) {
+					return true, true
+				}
+				sawOpaqueOutside = true
+				return true, false
 			}
 		}
 		if linked, ok := links.Target(target); !ok || isProtected(linked) {
 			if !ok && request.ProtectedHomeHook && links.KnownOutsideScopes(target, ownCopy, opaqueFacts) {
 				if resolved := clientTargets[target]; resolved != "" {
-					return isProtected(resolved)
+					if isProtected(resolved) {
+						return true, true
+					}
+					return false, false
 				}
 			}
-			return true
+			return true, true
 		}
-		return false
+		return false, false
 	}
 	safeRedirects := hookpaths.SafeShellRedirectOccurrencesWithFacts(command, cwd, home, clientTargets)
 	operands, _, _ := hookpaths.ShellWriteOperands(command, cwd, home)
 	for i, op := range operands {
 		safe := i < len(safeRedirects) && safeRedirects[i].Safe
 		abs := i < len(safeRedirects) && safeRedirects[i].Absolute
-		if check(op, safe, false, abs) {
-			return true
+		if hit, hard := check(op, safe, false, abs); hit && hard {
+			return true, false
 		}
 	}
 	literals, copies := hookpaths.LiteralWriteOperandsWithCopies(command, cwd, home)
@@ -668,14 +730,14 @@ func v2CommandLinksOrOpaqueScopeBlocks(
 		if ownCopy {
 			ownCopies[op]--
 		}
-		if check(op, false, ownCopy, false) {
-			return true
+		if hit, hard := check(op, false, ownCopy, false); hit && hard {
+			return true, false
 		}
 	}
 	dirOps, _ := hookpaths.ShellDirectoryWriteOperands(command, cwd, home, clientTargets, false, request.ProtectedHomeHook)
 	for _, op := range dirOps {
-		if check(op.Path, op.Safe, op.OwnCopy, op.Absolute) {
-			return true
+		if hit, hard := check(op.Path, op.Safe, op.OwnCopy, op.Absolute); hit && hard {
+			return true, false
 		}
 	}
 	// Also check actionfacts write/append path facts (e.g. mv into an opaque
@@ -695,7 +757,7 @@ func v2CommandLinksOrOpaqueScopeBlocks(
 		}
 		if cand.Linked {
 			if isProtected(cand.Resolved) {
-				return true
+				return true, false
 			}
 			continue
 		}
@@ -713,10 +775,10 @@ func v2CommandLinksOrOpaqueScopeBlocks(
 		if moved := hookpaths.PlainMovePath(target); movedOntoLinks[moved] && !request.SkipLocalFilesystemResolution {
 			parent, pok := hookpaths.ResolveWriteTarget(filepath.Dir(moved))
 			if !pok {
-				return true
+				return true, false
 			}
 			if isProtected(filepath.Join(parent, filepath.Base(moved))) {
-				return true
+				return true, false
 			}
 			continue
 		}
@@ -725,11 +787,14 @@ func v2CommandLinksOrOpaqueScopeBlocks(
 				continue
 			}
 		}
-		if check(target, false, false, false) {
-			return true
+		if hit, hard := check(target, false, false, false); hit && hard {
+			return true, false
 		}
 	}
-	return false
+	if sawOpaqueOutside {
+		return true, true
+	}
+	return false, false
 }
 
 // v2SedNoFollowOnDiskSymlink reports a GNU sed -i write (without --follow-symlinks)

@@ -206,14 +206,6 @@ func decodeTrustedTopLevelCommandField(raw json.RawMessage) (string, bool, bool)
 	return command, found, true
 }
 
-// trustedCommandFieldName is whether the reader reads name as the command:
-// the reader decides, so its aliases cannot drift from this check
-// (substrate-1:GAP-1132, the GAP-1128 class).
-func trustedCommandFieldName(name string) bool {
-	field, known := actionfacts.ReadArgumentField(name)
-	return known && field == "command"
-}
-
 func enforceableRuleFindings(findings []RuleFinding) []RuleFinding {
 	enforceable := make([]RuleFinding, 0, len(findings))
 	for _, finding := range findings {

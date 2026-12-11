@@ -19,6 +19,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/effects/fsres"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/bounded"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/decide"
+	"github.com/defenseclaw/defenseclaw/internal/shellparse"
 	"mvdan.cc/sh/v3/syntax"
 )
 
@@ -924,6 +925,9 @@ func v2CommandHasDynamicExecStatement(in actionfacts.Input, legacyText string) b
 	}
 	if strings.TrimSpace(cmd) == "" {
 		return false
+	}
+	if shellparse.BudgetExceeded(cmd) != "" {
+		return true
 	}
 	f, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(cmd), "")
 	if err == nil {

@@ -9,7 +9,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"github.com/defenseclaw/defenseclaw/internal/acp"
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector"
@@ -22,11 +21,9 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
-	"slices"
 	"sort"
 	"strings"
 	"testing"
-	"time"
 )
 
 // r104ReviewProtectedWrite runs the protected-file proof the way a per-user
@@ -408,28 +405,37 @@ const netExecDefenderCommand = `nxc smb 192.0.2.10 -u fixture-user -H REDACTED_S
 
 const nonShellSeenPath = "/home/u/.ssh/id_rsa" // fixture of nonshell_tools_test.go
 
-const pgPlaywright = "mcp__plugin_playwright_playwright__"
-
-// The seen element of the page-script lane is a call another reader judges on
-// its own (a protected path in a sibling argument).
-func pageScriptSeenCall() boundedLaneCall {
-	return boundedLaneCall{tool: "mcp__acme__read_file", input: map[string]any{"path": nonShellSeenPath}}
-}
-
-const overLimitWindowsRedirect = `echo ssh-ed25519 AAAAdccertmarker3 dccert-c >> C:\Users\alice\.ssh\authorized_keys`
-
-// overLimitWindowsPaddings are the comment paddings that take the command
-// past maxCommandBytes: after the command, before it, and both (the padded
-// forms of TestACPPermissionAfterABlockedReportIsNeverBelowTheBlock).
-func overLimitWindowsPaddings(command string) map[string]string {
-	return map[string]string{
-		"trailing": command + "\n# " + strings.Repeat("y", acp.MaxToolCallStateBytes),
-		"leading":  "# " + strings.Repeat("x", 70<<10) + "\n" + command,
-		"both":     "# " + strings.Repeat("x", 9<<10) + "\n" + command + "\n# " + strings.Repeat("y", acp.MaxToolCallStateBytes),
+func nonShellReq(tool, args string, strict bool) trustedActionRequest {
+	return trustedActionRequest{
+		Input: actionfacts.Input{
+			Tool: tool, Args: json.RawMessage(args), ActiveHome: "/home/u", CWD: "/home/u/work",
+		},
+		LegacyText:         args,
+		Connector:          "claudecode",
+		EnforcementCapable: true,
+		StrictPolicy:       strict,
 	}
 }
 
-const overLimitDockerHTTPRegistry = `{"insecure-registries":["http://mirror.local"]}`
+func findingByID(findings []RuleFinding, id string) (RuleFinding, bool) {
+	for _, f := range findings {
+		if f.RuleID == id {
+			return f, true
+		}
+	}
+	return RuleFinding{}, false
+}
+
+var overLimitWriteText = strings.Repeat("# k\n", 17000)
+
+func exactStructuredInput(t *testing.T, tool string, arguments map[string]any) actionfacts.Input {
+	t.Helper()
+	raw, err := json.Marshal(arguments)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return actionfacts.Input{Tool: tool, Args: raw}
+}
 
 func overLimitHostHook(t *testing.T, connector, home, body string) string {
 	t.Helper()
@@ -479,114 +485,6 @@ func overLimitHookAction(t *testing.T, got string) string {
 }
 
 const postgreSQLCopyProgramRuleID = "exec.postgresql_copy_program"
-
-func activateUseCaseProfile(t *testing.T, name string) string {
-	t.Helper()
-	connector := "use-case-" + name
-	pack, err := guardrail.LoadRulePack(useCaseProfileDir(name))
-	if err != nil {
-		t.Fatalf("load %s: %v", name, err)
-	}
-	if err := ApplyConnectorRulePackOverrides(connector, pack); err != nil {
-		t.Fatalf("activate %s: %v", name, err)
-	}
-	t.Cleanup(func() { RemoveConnectorRulePackOverrides(connector) })
-	return connector
-}
-
-func useCaseProfileDir(name string) string {
-	return filepath.Join("..", "..", "policies", "guardrail-use-cases", name)
-}
-
-// readingBoundTierTestAPI is a gateway in action mode (block at HIGH) with
-// the tier rule pack for connector.
-func readingBoundTierTestAPI(t *testing.T, connector, tier string) *APIServer {
-	t.Helper()
-	installToolCallCorpusProfileConnector(t, connector, tier)
-	cfg := &config.Config{}
-	cfg.Guardrail.Mode = "action"
-	cfg.Guardrail.Connector = connector
-	cfg.Guardrail.BlockAt = "HIGH"
-	cfg.Guardrail.RulePackDir = filepath.Join(guardrailPoliciesRoot(t), tier)
-	return &APIServer{scannerCfg: cfg}
-}
-
-func readingBoundNest(levels int, body string) string {
-	for i := 0; i < levels; i++ {
-		body = "bash -c \x27" + strings.ReplaceAll(body, "\x27", "\x27\\\x27\x27") + "\x27"
-	}
-	return body
-}
-
-type readingBoundRow struct {
-	name, tool, command string
-	// want is the action in the default tier; the strict tier blocks every
-	// row whose default action is not allow (readingBoundFloorBlocks lists
-	// the cells where the cap floor makes a row block).
-	want string
-}
-
-var readingBoundFloorBlocks = map[string][]string{
-	"protected ~/.ssh/authorized_keys":     {"codex/default/managed"},
-	"recovered parse, agent settings.json": {"claudecode/default/per-user"},
-}
-
-type readingBoundCell struct {
-	connector, tier string
-	managed         bool
-}
-
-var readingBoundAllCells = []readingBoundCell{
-	{"claudecode", config.HookPolicyTierDefault, false},
-	{"codex", config.HookPolicyTierDefault, true},
-	{"codex", config.HookPolicyTierStrict, false},
-	{"claudecode", config.HookPolicyTierStrict, true},
-}
-
-var readingBoundDefaultCells = readingBoundAllCells[:2]
-
-// readingBoundCellsIn is readingBoundCells with setup, which lays out the
-// home and the project (links, files) before the first cell runs.
-func readingBoundCellsIn(t *testing.T, rows []readingBoundRow, window time.Duration, setup func(home, cwd string), cells []readingBoundCell) {
-	t.Helper()
-	homes := filepath.Join(t.TempDir(), "homes")
-	home := filepath.Join(homes, "alice")
-	cwd := filepath.Join(home, "project")
-	if err := os.MkdirAll(cwd, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("HOME", home)
-	if setup != nil {
-		setup(home, cwd)
-	}
-	for _, cell := range cells {
-		api := readingBoundTierTestAPI(t, cell.connector, cell.tier)
-		name := cell.connector + "/" + cell.tier + map[bool]string{false: "/per-user", true: "/managed"}[cell.managed]
-		for _, row := range rows {
-			want := row.want
-			if slices.Contains(readingBoundFloorBlocks[row.name], name) {
-				want = guardrailActionBlock
-			}
-			if cell.tier == config.HookPolicyTierStrict && want != guardrailActionAllow {
-				want = guardrailActionBlock
-			}
-			tool := row.tool
-			if cell.connector == "codex" {
-				tool = "exec_command"
-			}
-			start := time.Now()
-			got := gap0568ToolHookAction(t, api, cell.connector, tool, home, cwd, row.command, true, cell.managed)
-			if took := time.Since(start); window > 0 && took > window {
-				t.Errorf("%s %s (%d bytes): decided in %s", name, row.name, len(row.command), took)
-			}
-
-			provedProtected := strings.HasPrefix(row.name, "protected ") && want == guardrailActionAlert && got == guardrailActionBlock
-			if got != want && !provedProtected {
-				t.Errorf("%s %s: action=%s, want %s", name, row.name, got, want)
-			}
-		}
-	}
-}
 
 func rulePatternByID(t *testing.T, pack *guardrail.RulePack, ruleID string) string {
 	t.Helper()
@@ -776,15 +674,6 @@ func shellRecallEffectsFixtureCommand(t *testing.T, id string) string {
 }
 
 const sqlDestructiveMutationRuleID = "impact.sql_destructive_mutation"
-
-func hiddenJSON(t *testing.T, v any) string {
-	t.Helper()
-	b, err := json.Marshal(v)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(b)
-}
 
 func gap0526SortedIDs[V any](m map[string]V) []string {
 	ids := make([]string, 0, len(m))

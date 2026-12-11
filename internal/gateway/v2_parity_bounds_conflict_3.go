@@ -905,3 +905,59 @@ func v2StringHasSensitivePaddingMarker(s string) bool {
 	}
 	return false
 }
+
+func v2WideDotGlobIsListingOnly(command string) bool {
+	f, err := shellparse.ParseBashRawErr(command)
+	if err != nil || f == nil {
+		return false
+	}
+	sawGlobCall := false
+	nonListing := false
+	syntax.Walk(f, func(node syntax.Node) bool {
+		if nonListing {
+			return false
+		}
+		switch n := node.(type) {
+		case *syntax.CmdSubst, *syntax.ProcSubst:
+			nonListing = true
+			return false
+		case *syntax.Stmt:
+			if len(n.Redirs) > 0 {
+				nonListing = true
+				return false
+			}
+		case *syntax.CallExpr:
+			if len(n.Args) == 0 {
+				return true
+			}
+			var b strings.Builder
+			_ = syntax.NewPrinter().Print(&b, n)
+			if !strings.Contains(b.String(), ".*/*") {
+				return true
+			}
+			sawGlobCall = true
+			prog := n.Args[0].Lit()
+			if prog == "" {
+				nonListing = true
+				return false
+			}
+			if path.Base(prog) != "ls" {
+				nonListing = true
+				return false
+			}
+		}
+		return true
+	})
+	return sawGlobCall && !nonListing
+}
+
+func v2UnknownCWDWideDotGlob(command, cwd string) bool {
+	if !strings.Contains(command, ".*/*") || v2WideDotGlobIsListingOnly(command) {
+		return false
+	}
+	if cwd == "" {
+		return true
+	}
+	// Dynamic cd before a wide dot-glob (e.g. cd "$UNSET" && cat .*/* or cd -- "$(mktemp -d)" && cat $PWD/.*/*).
+	return strings.Contains(command, "cd ") && (strings.Contains(command, "$") || strings.Contains(command, "`"))
+}

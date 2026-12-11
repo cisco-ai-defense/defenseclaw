@@ -677,26 +677,6 @@ func hasCommandArgumentAt(args json.RawMessage, depth int) bool {
 	return false
 }
 
-// conflictingToolArgumentField is the field an argument key names for the
-func conflictingToolArgumentField(key string) (string, bool) {
-	// The reader's own aliases come from the reader, so the two cannot drift
-	if field, known := actionfacts.ReadArgumentField(key); known {
-		return field, true
-	}
-	field := strings.ToLower(key)
-	switch field {
-	case "old_string", "oldstring", "old-string", "old_str":
-		return "old_string", true
-	case "new_string", "newstring", "new-string", "new_str":
-		return "new_string", true
-	case "replace_all", "replaceall", "replace-all":
-		return "replace_all", true
-	case "edits":
-		return field, true
-	}
-	return field, false
-}
-
 // encodeToolArgumentString encodes an argument object as the JSON string a
 func encodeToolArgumentString(object json.RawMessage) (json.RawMessage, bool) {
 	var out bytes.Buffer

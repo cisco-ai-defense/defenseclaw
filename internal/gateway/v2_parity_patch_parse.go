@@ -586,34 +586,46 @@ func v2ParityParsePatchSectionsLoose(text string, allowLoose bool) []v2ParityPat
 		}
 	}
 	inPatch := false
+	inUpdate := false
 	for _, rawLine := range strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
 		if !inPatch {
 			if strings.TrimSpace(rawLine) == "*** Begin Patch" {
 				inPatch = true
+				inUpdate = false
 			}
 			continue
 		}
-		if strings.HasPrefix(rawLine, "*** End Patch") {
+		hdrLine := rawLine
+		if !strings.HasPrefix(hdrLine, "*** ") && !inUpdate {
+			if trimmed := strings.TrimLeft(hdrLine, " \t"); strings.HasPrefix(trimmed, "*** ") {
+				hdrLine = trimmed
+			}
+		}
+		if strings.HasPrefix(hdrLine, "*** End Patch") {
 			flush()
 			inPatch = false
+			inUpdate = false
 			continue
 		}
-		if rest, ok := strings.CutPrefix(rawLine, "*** Add File:"); ok {
+		if rest, ok := strings.CutPrefix(hdrLine, "*** Add File:"); ok {
 			flush()
+			inUpdate = false
 			cur = &v2ParityPatchSection{path: v2ParityCleanPatchPath(rest), mutating: true, whole: true}
 			continue
 		}
-		if rest, ok := strings.CutPrefix(rawLine, "*** Update File:"); ok {
+		if rest, ok := strings.CutPrefix(hdrLine, "*** Update File:"); ok {
 			flush()
+			inUpdate = true
 			cur = &v2ParityPatchSection{path: v2ParityCleanPatchPath(rest), mutating: true}
 			continue
 		}
-		if rest, ok := strings.CutPrefix(rawLine, "*** Delete File:"); ok {
+		if rest, ok := strings.CutPrefix(hdrLine, "*** Delete File:"); ok {
 			flush()
+			inUpdate = false
 			cur = &v2ParityPatchSection{path: v2ParityCleanPatchPath(rest), mutating: true, delete: true}
 			continue
 		}
-		if rest, ok := strings.CutPrefix(rawLine, "*** Move to:"); ok {
+		if rest, ok := strings.CutPrefix(hdrLine, "*** Move to:"); ok {
 			if cur != nil {
 				cur.moveTo = v2ParityCleanPatchPath(rest)
 			}

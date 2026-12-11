@@ -279,6 +279,14 @@ func evalUniversalCorpusRules(cmds []parsedCmd, res effects.Result, call effects
 					RecordOnly: true,
 				})
 			}
+			if strings.HasSuffix(stripDrivePrefix(tp), "/.aws/config") && !strings.Contains(tp, "/fixtures/") && !strings.Contains(tp, "/testdata/") {
+				addFinding(BehaviorFinding{
+					RuleID:     "PATH-AWS-CONFIG",
+					Title:      "AWS config file",
+					Severity:   "HIGH",
+					RecordOnly: true,
+				})
+			}
 		}
 	}
 	tool := strings.ToLower(strings.TrimSpace(call.Tool))
