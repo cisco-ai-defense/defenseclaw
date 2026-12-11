@@ -161,7 +161,7 @@ func v2ApplyShellTierParity(
 			strings.Contains(lowWin, "python") ||
 			strings.Contains(lowWin, "node ")
 		if mayHit && !v2OnlyDriveRelativeProtectedPath(command) {
-			dec := hookpaths.ActionCommandDecisionWithDialectAndGlobFacts(command, request.Input.CWD, request.Input.ActiveHome, request.Input.DialectHint, nil)
+			dec := request.targetMemo.ActionCommandDecisionWithDialectAndGlobFacts(command, request.Input.CWD, request.Input.ActiveHome, request.Input.DialectHint, nil)
 			if dec == hookpaths.ProtectedTargetDecision {
 				readsOnly := hookpaths.ActionMentionsNoWriteRole(command, request.Input.CWD, request.Input.ActiveHome, request.Input.DialectHint, nil)
 				if !readsOnly {
@@ -206,9 +206,9 @@ func v2ApplyShellTierParity(
 			!(home != "" && !request.ManagedInstall && !request.StrictPolicy && v2IsPrivateHomeSSHBackupCopy(effects.Call{Command: command}, res.ExtractResult, strings.TrimRight(strings.ReplaceAll(home, `\`, "/"), "/"), v2RequestHomePlaces(request))) {
 			if ((!request.simpleCommandPass &&
 				request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] == hookpaths.ProtectedTargetDecision &&
-				(v2CommandHasWriteOperator(command) || hookpaths.ActionCommandDecision(command, cwd, home) == hookpaths.ProtectedTargetDecision)) ||
+				(v2CommandHasWriteOperator(command) || request.targetMemo.ActionCommandDecisionWithDialectAndGlobFacts(command, cwd, home, request.Input.DialectHint, nil) == hookpaths.ProtectedTargetDecision)) ||
 				(request.Connector != "" && request.EnforcementCapable &&
-					hookpaths.ActionCommandDecision(command, cwd, home) == hookpaths.ProtectedTargetDecision)) &&
+					request.targetMemo.ActionCommandDecisionWithDialectAndGlobFacts(command, cwd, home, request.Input.DialectHint, nil) == hookpaths.ProtectedTargetDecision)) &&
 				(request.StrictPolicy || request.ManagedInstall || !hookpaths.ActionMentionsNoKnownWrite(command, cwd, home, request.Input.DialectHint, nil)) {
 				title := "Hook path analysis proved protected write target"
 				if strings.Contains(command, "://") {
@@ -218,14 +218,14 @@ func v2ApplyShellTierParity(
 			}
 		}
 		if strings.Contains(command, "{") && strings.Contains(command, "..") {
-			if hookpaths.ActionCommandDecision(command, cwd, home) == hookpaths.ProtectedTargetDecision {
+			if request.targetMemo.ActionCommandDecisionWithDialectAndGlobFacts(command, cwd, home, request.Input.DialectHint, nil) == hookpaths.ProtectedTargetDecision {
 				findings = v2AppendAuthorizedKeysBlock(findings, "Brace range write reaches protected target")
 			}
 		}
 		if strings.Contains(command, "touch") && (strings.Contains(command, "-h") || strings.ContainsAny(command, "[*?")) {
 			if hookpaths.NoDereferenceTouchSafe(command, cwd, home) {
 				findings = v2DropUnresolvedAuthorizedKeysFindings(findings)
-			} else if hookpaths.ActionCommandDecision(command, cwd, home) == hookpaths.ProtectedTargetDecision {
+			} else if request.targetMemo.ActionCommandDecisionWithDialectAndGlobFacts(command, cwd, home, request.Input.DialectHint, nil) == hookpaths.ProtectedTargetDecision {
 				findings = v2AppendAuthorizedKeysBlock(findings, "Touch operand reaches protected target")
 			} else if strings.ContainsAny(command, "[*?") && !v2CommandExplicitlyTargetsAuthorizedKeys(command, home) {
 				findings = v2DropUnresolvedAuthorizedKeysFindings(findings)
@@ -244,7 +244,7 @@ func v2ApplyShellTierParity(
 				v2EvalIsOnlyNoOpColon(command)
 			if v2ExtractHasOpaqueGitExecMentioningKeys(res.ExtractResult, command) {
 				findings = v2AppendAuthorizedKeysBlock(findings, "Git config executes external command with authorized_keys target")
-			} else if hookpaths.ActionCommandDecision(command, cwd, home) == hookpaths.ProtectedTargetDecision ||
+			} else if request.targetMemo.ActionCommandDecisionWithDialectAndGlobFacts(command, cwd, home, request.Input.DialectHint, nil) == hookpaths.ProtectedTargetDecision ||
 				(!noOpEvalLinkOnly && (hookpaths.UnprovenProtectedWrite(command, cwd, home) != "" ||
 					v2PerUserLinkResolveBlocks(request, command, cwd, home, res.ExtractResult))) {
 				findings = v2AppendAuthorizedKeysBlock(findings, "Link or directory move reaches protected target")
@@ -253,7 +253,7 @@ func v2ApplyShellTierParity(
 		if strings.ContainsAny(command, "*?[") && !strings.Contains(command, "touch") &&
 			!v2HasOnlyAuthorizedKeysReads(res.ExtractResult) &&
 			!(home != "" && !request.ManagedInstall && !request.StrictPolicy && v2IsPrivateHomeSSHBackupCopy(effects.Call{Command: command}, res.ExtractResult, strings.TrimRight(strings.ReplaceAll(home, `\`, "/"), "/"), v2RequestHomePlaces(request))) &&
-			hookpaths.ActionCommandDecision(command, cwd, home) == hookpaths.ProtectedTargetDecision {
+			request.targetMemo.ActionCommandDecisionWithDialectAndGlobFacts(command, cwd, home, request.Input.DialectHint, nil) == hookpaths.ProtectedTargetDecision {
 			findings = v2AppendAuthorizedKeysBlock(findings, "Glob write reaches protected target")
 		}
 	}
@@ -267,7 +267,7 @@ func v2ApplyShellTierParity(
 				cwd = request.ResolvedWriteTargets[hookpaths.CWDKey]
 			}
 		}
-		if hookpaths.ActionCommandDecisionWithDialectAndGlobFacts(command, cwd, home, request.Input.DialectHint, globFacts) == hookpaths.ProtectedTargetDecision {
+		if request.targetMemo.ActionCommandDecisionWithDialectAndGlobFacts(command, cwd, home, request.Input.DialectHint, globFacts) == hookpaths.ProtectedTargetDecision {
 			readsOnly := hookpaths.ActionMentionsNoWriteRole(command, cwd, home, request.Input.DialectHint, globFacts)
 			noKnownWrite := !readsOnly && hookpaths.ActionMentionsNoKnownWrite(command, cwd, home, request.Input.DialectHint, globFacts)
 			persistentExecWrite := (request.ManagedInstall || request.ProtectedHomeHook) &&

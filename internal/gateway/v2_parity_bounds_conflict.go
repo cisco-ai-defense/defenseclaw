@@ -119,11 +119,7 @@ func v2DispatchWithParity(
 	if parent == nil {
 		parent = context.Background()
 	}
-	endScope := actionfacts.BeginCallScope()
-	defer endScope()
-	if request.targetMemo == nil {
-		request.targetMemo = hookpaths.NewTargetMemo()
-	}
+
 	if !request.windowsShellDialect &&
 		(strings.Contains(request.Input.Command, "/proc/self/cwd") || strings.Contains(request.Input.Command, "/proc/thread-self/cwd")) {
 		baseCWD := ""
@@ -285,12 +281,15 @@ func v2DispatchWithParity(
 	}
 
 	if boundedFindings, handled := operandBoundDispatch(parent, request); handled {
-		obFacts := actionfacts.Analyze(request.Input)
-		if capFloorAnalysisCaps(request.Input, obFacts).Has(bounded.Depth) {
-			analyzedCaps = analyzedCaps.Union(bounded.Of(bounded.Depth))
-		}
-		if subCaps, _ := v2SubReaderBoundedCaps(parent, request, obFacts); subCaps.Any() {
-			boundedFindings = withBoundedTruncation(boundedFindings, subCaps, request)
+		obCmd, _ := trustedBashCommandInput(request.Input)
+		if v2OverBudgetNeedsSubCaps(obCmd) {
+			obFacts := actionfacts.Analyze(request.Input)
+			if capFloorAnalysisCaps(request.Input, obFacts).Has(bounded.Depth) {
+				analyzedCaps = analyzedCaps.Union(bounded.Of(bounded.Depth))
+			}
+			if subCaps, _ := v2SubReaderBoundedCaps(parent, request, obFacts); subCaps.Any() {
+				boundedFindings = withBoundedTruncation(boundedFindings, subCaps, request)
+			}
 		}
 		return boundedFindings
 	}
@@ -350,8 +349,11 @@ func v2DispatchWithParity(
 	precomputedSimples := actionfacts.SimpleCommands(request.Input, facts)
 	if trustedCallOverStatementBudgetWith(request.Input, facts, precomputedSimples) {
 		trunc := posixParseTruncation(request, facts)
-		if subCaps, _ := v2SubReaderBoundedCaps(parent, request, facts); subCaps.Any() {
-			trunc = trunc.Union(subCaps)
+		obCmd, _ := trustedBashCommandInput(request.Input)
+		if v2OverBudgetNeedsSubCaps(obCmd) {
+			if subCaps, _ := v2SubReaderBoundedCaps(parent, request, facts); subCaps.Any() {
+				trunc = trunc.Union(subCaps)
+			}
 		}
 		return v2WithPowerShellCapPieces(parent, request,
 			v2WithOverBudgetKitProofs(parent, request, &facts,
@@ -839,6 +841,24 @@ func v2WithProvedGlobPrivateKeyRead(findings []RuleFinding, request trustedActio
 	}
 	f.proof = newFindingProof(findingProofEffect, f.RuleID, true)
 	return append(findings, f)
+}
+
+func v2OverBudgetNeedsSubCaps(cmd string) bool {
+	if cmd == "" {
+		return false
+	}
+	if strings.ContainsAny(cmd, "$`*?[(){}") ||
+		v2ContainsInlineInterpreter(cmd) ||
+		v2MentionsArchiveExtractor(cmd) {
+		return true
+	}
+	low := strings.ToLower(cmd)
+	for _, kw := range []string{"awk", "kubectl", "curl", "wget", "http://", "https://", "scp ", "rsync ", "ssh ", "xargs", "find "} {
+		if strings.Contains(low, kw) {
+			return true
+		}
+	}
+	return false
 }
 
 func v2SubReaderBoundedCaps(parent context.Context, request trustedActionRequest, facts actionfacts.Facts) (bounded.CapSet, bool) {

@@ -79,6 +79,9 @@ type TargetMemo struct {
 	// The shared reach reader keeps complete names and per-parent answers.
 	reachNames   map[string]reachNames
 	reachParents map[reachParentKey]reachParentAnswer
+	// cmdDecisions caches repeated ActionCommandDecision calls with identical
+	// inputs within one hook call (GAP-0299 / GAP-0844).
+	cmdDecisions map[targetDecisionKey]string
 	// work counts the path components the memo walked on the file system
 	// and the candidate checks it computed (Work); candidates counts the
 	// Windows candidate checks among them (WorkParts).

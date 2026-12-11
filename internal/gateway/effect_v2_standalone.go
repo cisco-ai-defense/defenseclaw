@@ -20,6 +20,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/decide"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/semanticpb"
 	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
+	"github.com/defenseclaw/defenseclaw/internal/shellparse"
 )
 
 // EvaluateV2Standalone evaluates a single tool call purely with Detection
@@ -230,7 +231,9 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 				budgetExceeded = true
 				out.Reason = reason2
 				if len(call.Command) > effectShadowMaxCommandBytes {
-					call.Command = call.Command[:effectShadowMaxCommandBytes]
+					if len(call.Command) > shellparse.MaxCommandBytes || shellparse.TooDeep(call.Command) {
+						call.Command = call.Command[:effectShadowMaxCommandBytes]
+					}
 				}
 				if len(call.Args) > effectShadowMaxCommandBytes {
 					call.Args = nil

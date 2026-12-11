@@ -408,9 +408,10 @@ func v2ApplyActionCommandDecisionParity(
 		return findings
 	}
 	if !skipGatewayFSWalk {
-		decision = memo.ActionCommandDecisionInShell(evalCmd, cwd, home, globFacts, true)
 		if request.Input.DialectHint != "" {
 			decision = memo.ActionCommandDecisionWithDialectAndGlobFacts(evalCmd, cwd, home, request.Input.DialectHint, globFacts)
+		} else {
+			decision = memo.ActionCommandDecisionInShell(evalCmd, cwd, home, globFacts, true)
 		}
 	}
 	fileFedApplyPatch := v2ShellInvokesFileFedApplyPatch(command)

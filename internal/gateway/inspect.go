@@ -1028,6 +1028,8 @@ func (a *APIServer) inspectToolPolicyCtx(ctx context.Context, req *ToolInspectRe
 	// slower than ours answered 504, which the OpenClaw plugin blocks. A
 	// native hook caller is already in its call; this begins nothing more.
 	defer hookpaths.HookCall()()
+	endScope := actionfacts.BeginCallScope()
+	defer endScope()
 	ctx = withCallTargetMemo(ctx)
 	actionTool := req.Tool
 	if strings.EqualFold(strings.TrimSpace(req.Connector), "opencode") {

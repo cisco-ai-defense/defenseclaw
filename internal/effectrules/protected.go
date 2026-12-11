@@ -276,9 +276,18 @@ func knownProtectedHomeTail(p string, set protectedSet, flavor effects.Flavor) b
 		if tail == "" || !strings.HasPrefix(tail, "/") {
 			continue
 		}
-		for _, protectedTail := range set.tails {
-			if canon(protectedTail, flavor) == canon(tail, flavor) {
-				return true
+		ctail := canon(tail, flavor)
+		if set.canonTails != nil {
+			for _, pt := range set.canonTails {
+				if pt == ctail {
+					return true
+				}
+			}
+		} else {
+			for _, protectedTail := range set.tails {
+				if canon(protectedTail, flavor) == ctail {
+					return true
+				}
 			}
 		}
 	}
@@ -342,7 +351,14 @@ func shapedHomeRoot(p string, flavor effects.Flavor) string {
 }
 
 func memberExact(p string, set protectedSet, flavor effects.Flavor) bool {
+	if len(set.files) == 0 && len(set.canonFiles) == 0 {
+		return false
+	}
 	key := canon(p, flavor)
+	if set.canonFiles != nil {
+		_, ok := set.canonFiles[key]
+		return ok
+	}
 	for _, m := range set.files {
 		if canon(m, flavor) == key {
 			return true
@@ -352,7 +368,18 @@ func memberExact(p string, set protectedSet, flavor effects.Flavor) bool {
 }
 
 func underTree(p string, set protectedSet, flavor effects.Flavor) bool {
+	if len(set.trees) == 0 && len(set.canonTrees) == 0 {
+		return false
+	}
 	key := canon(p, flavor)
+	if set.canonTrees != nil {
+		for _, tree := range set.canonTrees {
+			if atOrUnder(key, tree) {
+				return true
+			}
+		}
+		return false
+	}
 	for _, tree := range set.trees {
 		if atOrUnder(key, canon(tree, flavor)) {
 			return true
@@ -362,7 +389,14 @@ func underTree(p string, set protectedSet, flavor effects.Flavor) bool {
 }
 
 func underProtectedDir(p string, set protectedSet, flavor effects.Flavor) bool {
+	if len(set.dirs) == 0 && len(set.canonDirs) == 0 {
+		return false
+	}
 	parent := canon(parentOf(p, flavor), flavor)
+	if set.canonDirs != nil {
+		_, ok := set.canonDirs[parent]
+		return ok
+	}
 	for _, d := range set.dirs {
 		if parent == canon(d, flavor) {
 			return true
@@ -417,6 +451,10 @@ func canon(p string, flavor effects.Flavor) string {
 }
 
 func cleanSlashes(p, sep string) string {
+	if sep == "/" && len(p) > 1 && p[0] == '/' && p[len(p)-1] != '/' &&
+		strings.IndexByte(p, '\\') < 0 && !strings.Contains(p, "//") && !strings.Contains(p, "/.") {
+		return p
+	}
 	p = strings.ReplaceAll(p, `\`, "/")
 	p = path.Clean(p)
 	if sep != "/" {
@@ -611,6 +649,14 @@ func suspiciousShape(t effects.Target, set protectedSet, flavor effects.Flavor) 
 			continue
 		}
 		key := canon(cand, flavor)
+		if set.canonTails != nil {
+			for _, ct := range set.canonTails {
+				if hasSuffixSep(key, ct) || (t.Path == "" && strings.TrimPrefix(ct, "/") == key) {
+					return true
+				}
+			}
+			continue
+		}
 		for _, tail := range set.tails {
 			if tail == "" {
 				continue
