@@ -593,10 +593,12 @@ func v2ClientTargetsAllOrdinary(targets map[string]string, home string) bool {
 // v2ClientTargetsHaveNoProtectedStrict returns true only when every non-metadata
 // client target is concrete (never "" or "?") and outside all protected paths.
 func v2ClientTargetsHaveNoProtectedStrict(targets map[string]string) bool {
+	count := 0
 	for k, v := range targets {
 		if strings.HasPrefix(k, "\x00") {
 			continue
 		}
+		count++
 		if v == "" || v == "?" {
 			if rt := targets[hookpaths.ReadingTargetPrefix+k]; rt != "" && rt != "?" {
 				v = rt
@@ -611,7 +613,7 @@ func v2ClientTargetsHaveNoProtectedStrict(targets map[string]string) bool {
 			}
 		}
 	}
-	return true
+	return count > 0
 }
 
 func v2IsPlainQuotedForLoopCopy(cmd string) bool {

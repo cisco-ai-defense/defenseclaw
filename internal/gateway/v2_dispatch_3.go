@@ -551,39 +551,81 @@ func v2ShellCommandHasExternalSend(cmd string) bool {
 	if !hasNetSender {
 		return false
 	}
-	// Non-URL senders (nc/ncat/netcat/scp/rsync/ssh): check remote host operand.
-	for i := 0; i < len(toks); i++ {
-		tok := strings.Trim(toks[i], "'\"")
-		base := strings.ToLower(path.Base(strings.ReplaceAll(tok, "\\", "/")))
-		switch base {
-		case "nc", "ncat", "netcat", "ssh":
-			for j := i + 1; j < len(toks); j++ {
-				arg := strings.Trim(toks[j], "'\"")
-				if arg == "" || strings.HasPrefix(arg, "-") {
-					continue
-				}
-				host := arg
-				if _, afterAt, ok := strings.Cut(host, "@"); ok {
-					host = afterAt
-				}
-				if !v2IsLoopbackHostname(host) {
-					return true
-				}
-				break
-			}
-		case "scp", "rsync":
-			for j := i + 1; j < len(toks); j++ {
-				arg := strings.Trim(toks[j], "'\"")
-				if arg == "" || strings.HasPrefix(arg, "-") {
-					continue
-				}
-				if beforeColon, _, hasColon := strings.Cut(arg, ":"); hasColon && !strings.Contains(beforeColon, "/") && len(beforeColon) > 1 {
-					host := beforeColon
+	// Non-URL senders (nc/ncat/netcat/scp/rsync/ssh): check remote host operand
+	// per command segment, skipping value-taking options (e.g. ssh -b 127.0.0.1, nc -s 127.0.0.1).
+	for _, seg := range v2SplitShellCommandSegments(stripped) {
+		for i := 0; i < len(seg); i++ {
+			tok := strings.Trim(seg[i], "'\"")
+			base := strings.ToLower(path.Base(strings.ReplaceAll(tok, "\\", "/")))
+			switch base {
+			case "ssh":
+				for j := i + 1; j < len(seg); j++ {
+					arg := strings.Trim(seg[j], "'\"")
+					if arg == "" {
+						continue
+					}
+					if arg == "--" {
+						continue
+					}
+					if strings.HasPrefix(arg, "-") {
+						switch arg {
+						case "-B", "-b", "-c", "-D", "-E", "-e", "-F", "-I", "-i", "-J", "-L", "-l", "-m", "-O", "-o", "-p", "-Q", "-R", "-S", "-W", "-w":
+							j++
+						}
+						continue
+					}
+					host := arg
 					if _, afterAt, ok := strings.Cut(host, "@"); ok {
 						host = afterAt
 					}
 					if !v2IsLoopbackHostname(host) {
 						return true
+					}
+					break
+				}
+			case "nc", "ncat", "netcat":
+				for j := i + 1; j < len(seg); j++ {
+					arg := strings.Trim(seg[j], "'\"")
+					if arg == "" || arg == "--" {
+						continue
+					}
+					if strings.HasPrefix(arg, "-") {
+						switch arg {
+						case "-s", "-p", "-w", "-i", "-q", "-T", "-X", "-x", "-P", "-I", "-O", "-e", "-c", "-g", "-G", "-V":
+							j++
+						}
+						continue
+					}
+					host := arg
+					if _, afterAt, ok := strings.Cut(host, "@"); ok {
+						host = afterAt
+					}
+					if !v2IsLoopbackHostname(host) {
+						return true
+					}
+					break
+				}
+			case "scp", "rsync":
+				for j := i + 1; j < len(seg); j++ {
+					arg := strings.Trim(seg[j], "'\"")
+					if arg == "" {
+						continue
+					}
+					if strings.HasPrefix(arg, "-") {
+						switch arg {
+						case "-c", "-e", "-F", "-i", "-J", "-l", "-o", "-P", "-S", "-T", "--rsh":
+							j++
+						}
+						continue
+					}
+					if beforeColon, _, hasColon := strings.Cut(arg, ":"); hasColon && !strings.Contains(beforeColon, "/") && len(beforeColon) > 1 {
+						host := beforeColon
+						if _, afterAt, ok := strings.Cut(host, "@"); ok {
+							host = afterAt
+						}
+						if !v2IsLoopbackHostname(host) {
+							return true
+						}
 					}
 				}
 			}

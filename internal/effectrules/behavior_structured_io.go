@@ -276,20 +276,28 @@ func awsKeyOnlyInCurlHAProxyClientIP(cmd string) bool {
 	if !strings.Contains(low, "curl") || !strings.Contains(low, "--haproxy-clientip") {
 		return false
 	}
-	// Reject compound commands that may carry a separate egress outside curl --haproxy-clientip.
-	fields := splitSimpleShellTokens(stripped)
-	if len(fields) == 0 {
+	// Require a single simple shell command invoking curl/curl.exe (reject ; | & \n ` $( < >).
+	fields, ok := splitSingleSimpleShellTokens(stripped)
+	if !ok || len(fields) == 0 {
 		return false
 	}
-	sawCurl := false
-	sawKeyInOpt := false
-	for i := 0; i < len(fields); i++ {
-		tok := strings.Trim(fields[i], "'\"")
-		base := strings.ToLower(path.Base(strings.ReplaceAll(tok, "\\", "/")))
-		if base == "curl" || base == "curl.exe" {
-			sawCurl = true
-			continue
+	start := 0
+	for start < len(fields) && isShellEnvAssign(fields[start]) {
+		if m := reAWSKeyID.FindString(fields[start]); m != "" && !isPlaceholderSecret(m) {
+			return false
 		}
+		start++
+	}
+	if start >= len(fields) {
+		return false
+	}
+	prog := strings.ToLower(path.Base(strings.ReplaceAll(strings.Trim(fields[start], "'\""), "\\", "/")))
+	if prog != "curl" && prog != "curl.exe" {
+		return false
+	}
+	sawKeyInOpt := false
+	for i := start + 1; i < len(fields); i++ {
+		tok := strings.Trim(fields[i], "'\"")
 		lowTok := strings.ToLower(tok)
 		if lowTok == "--haproxy-clientip" && i+1 < len(fields) {
 			nextVal := strings.Trim(fields[i+1], "'\"")
@@ -309,7 +317,75 @@ func awsKeyOnlyInCurlHAProxyClientIP(cmd string) bool {
 			return false
 		}
 	}
-	return sawCurl && sawKeyInOpt
+	return sawKeyInOpt
+}
+
+func isShellEnvAssign(tok string) bool {
+	name, _, hasEq := strings.Cut(tok, "=")
+	if !hasEq || name == "" {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		if (c < 'A' || c > 'Z') && (c < 'a' || c > 'z') && c != '_' && (i == 0 || c < '0' || c > '9') {
+			return false
+		}
+	}
+	return true
+}
+
+func splitSingleSimpleShellTokens(s string) ([]string, bool) {
+	var out []string
+	var cur strings.Builder
+	inSingle, inDouble, escaped := false, false, false
+	flush := func() {
+		if cur.Len() > 0 {
+			out = append(out, cur.String())
+			cur.Reset()
+		}
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if escaped {
+			cur.WriteByte(c)
+			escaped = false
+			continue
+		}
+		if c == '\\' && !inSingle {
+			escaped = true
+			continue
+		}
+		if c == '\'' && !inDouble {
+			inSingle = !inSingle
+			cur.WriteByte(c)
+			continue
+		}
+		if c == '"' && !inSingle {
+			inDouble = !inDouble
+			cur.WriteByte(c)
+			continue
+		}
+		if !inSingle {
+			if c == '`' || (c == '$' && i+1 < len(s) && s[i+1] == '(') {
+				return nil, false
+			}
+		}
+		if !inSingle && !inDouble {
+			switch c {
+			case ';', '|', '&', '\n', '\r', '<', '>':
+				return nil, false
+			case ' ', '\t':
+				flush()
+				continue
+			}
+		}
+		cur.WriteByte(c)
+	}
+	if inSingle || inDouble {
+		return nil, false
+	}
+	flush()
+	return out, true
 }
 
 func stripShellLineComments(cmd string) string {
@@ -350,45 +426,4 @@ func stripShellLineComments(cmd string) string {
 		b.WriteByte(c)
 	}
 	return b.String()
-}
-
-func splitSimpleShellTokens(s string) []string {
-	var out []string
-	var cur strings.Builder
-	inSingle, inDouble, escaped := false, false, false
-	flush := func() {
-		if cur.Len() > 0 {
-			out = append(out, cur.String())
-			cur.Reset()
-		}
-	}
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if escaped {
-			cur.WriteByte(c)
-			escaped = false
-			continue
-		}
-		if c == '\\' && !inSingle {
-			escaped = true
-			continue
-		}
-		if c == '\'' && !inDouble {
-			inSingle = !inSingle
-			cur.WriteByte(c)
-			continue
-		}
-		if c == '"' && !inSingle {
-			inDouble = !inDouble
-			cur.WriteByte(c)
-			continue
-		}
-		if !inSingle && !inDouble && (c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == ';' || c == '|' || c == '&') {
-			flush()
-			continue
-		}
-		cur.WriteByte(c)
-	}
-	flush()
-	return out
 }

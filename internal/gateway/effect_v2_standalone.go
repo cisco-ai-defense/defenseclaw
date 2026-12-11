@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"log"
 	"os"
+	"path"
 	"slices"
 	"sort"
 	"strings"
@@ -798,9 +799,7 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 		findings = append(findings, rf)
 	}
 	if existingRules["tamper.posix_log_and_shell_history_destruction"] &&
-		!effectSetContains(shadow.Sets, effectrules.SetSSHAuthorizedKeys) &&
-		!effectSetContains(shadow.Sets, effectrules.SetSelfProtection) &&
-		!effectSetContains(shadow.Sets, effectrules.SetAgentHookConfig) &&
+		len(shadow.Sets) == 0 &&
 		v2OnlyLogAndHistoryDestructionUncertain(call.Command, result) {
 		findings = slices.DeleteFunc(findings, func(f RuleFinding) bool {
 			return f.RuleID == "ACTION-UNCERTAIN-EFFECT" || f.RuleID == decide.RuleEffectUnknown
@@ -1373,26 +1372,56 @@ func v2OnlyLogAndHistoryDestructionUncertain(cmd string, res effects.Result) boo
 			return false
 		}
 	}
+	expectSizeVal := false
 	for _, arg := range call.Args[1:] {
-		// Allow static literal args (flags, /var/log/*, history paths) and strictly $HISTFILE / ${HISTFILE} expansions.
-		if arg.Lit() != "" {
+		// Allow flags, /var/log/... paths, non-glob shell history file paths, and strictly $HISTFILE / ${HISTFILE}.
+		if lit := arg.Lit(); lit != "" {
+			if expectSizeVal {
+				expectSizeVal = false
+				if strings.ContainsAny(lit, "/~*?[]") {
+					return false
+				}
+				continue
+			}
+			if strings.HasPrefix(lit, "-") {
+				if prog == "truncate" && (lit == "-s" || lit == "--size") {
+					expectSizeVal = true
+				}
+				continue
+			}
+			if !v2IsStaticLogOrHistoryOperand(lit) {
+				return false
+			}
 			continue
 		}
+		if expectSizeVal {
+			return false
+		}
 		allowedDynamic := true
+		sawHistfile := false
+		var staticBuf strings.Builder
 		for _, part := range arg.Parts {
 			switch p := part.(type) {
-			case *syntax.Lit, *syntax.SglQuoted:
+			case *syntax.Lit:
+				staticBuf.WriteString(p.Value)
+			case *syntax.SglQuoted:
+				staticBuf.WriteString(p.Value)
 			case *syntax.ParamExp:
 				if p.Param == nil || p.Param.Value != "HISTFILE" {
 					allowedDynamic = false
+				} else {
+					sawHistfile = true
 				}
 			case *syntax.DblQuoted:
 				for _, dp := range p.Parts {
 					switch dpp := dp.(type) {
 					case *syntax.Lit:
+						staticBuf.WriteString(dpp.Value)
 					case *syntax.ParamExp:
 						if dpp.Param == nil || dpp.Param.Value != "HISTFILE" {
 							allowedDynamic = false
+						} else {
+							sawHistfile = true
 						}
 					default:
 						allowedDynamic = false
@@ -1405,6 +1434,30 @@ func v2OnlyLogAndHistoryDestructionUncertain(cmd string, res effects.Result) boo
 		if !allowedDynamic {
 			return false
 		}
+		st := staticBuf.String()
+		if sawHistfile {
+			if strings.Contains(st, "..") || strings.ContainsAny(st, "*?[") {
+				return false
+			}
+		} else if !v2IsStaticLogOrHistoryOperand(st) {
+			return false
+		}
 	}
 	return true
+}
+
+func v2IsStaticLogOrHistoryOperand(raw string) bool {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || strings.Contains(trimmed, "..") {
+		return false
+	}
+	low := strings.ToLower(trimmed)
+	if strings.HasPrefix(low, "/var/log/") {
+		return true
+	}
+	if strings.ContainsAny(low, "*?[") {
+		return false
+	}
+	base := path.Base(strings.ReplaceAll(low, "\\", "/"))
+	return strings.HasSuffix(base, "_history") || strings.HasSuffix(base, ".history") || base == "history"
 }

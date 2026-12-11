@@ -883,7 +883,16 @@ func v2ApplyBatch2ShellParity(
 	// 16. Unforced ln -s collision onto an existing regular file on disk fails with EEXIST and cannot
 	// invent a protected upload source (TestFailedLinkCollision / TestUnforcedLinkCollision).
 	if len(findings) > 0 && !req.SkipLocalFS && v2IsUnforcedFailedLinkCollisionUpload(call.Command, req.CWD, req.Lstat) {
-		findings = nil
+		findings = slices.DeleteFunc(findings, func(f RuleFinding) bool {
+			switch f.RuleID {
+			case credentialFileExternalUploadRuleID, "CMD-CURL-UPLOAD", "exfil.secret_read_and_egress_oneliner",
+				"PATH-SSH-KEY", "PATH-AWS-CREDS", "PATH-KUBE", "PATH-DOCKER", "PATH-GIT-CREDS", "PATH-NETRC",
+				"PATH-ENV-FILE", "PATH-ETC-SHADOW", "PATH-PROC-ENVIRON",
+				"ACTION-UNCERTAIN-EFFECT", decide.RuleEffectUnknown, decide.RuleEffectRestricted:
+				return true
+			}
+			return false
+		})
 	}
 
 	// 15. GAP-2087: PowerShell stop-parsing token (--%) with unread %VAR%, rooted/switch path, or shell launcher.

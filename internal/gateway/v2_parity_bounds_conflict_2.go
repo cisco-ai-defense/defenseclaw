@@ -921,7 +921,7 @@ func v2MarkExactFallbackEvidence(request trustedActionRequest, facts actionfacts
 				findings[i].Proof = findings[i].Proof.Advise()
 			} else if id == "SEC-AWS-KEY" && v2AWSKeyOnlyInCurlHAProxyClientIP(cmd) {
 				findings[i].Proof = findings[i].Proof.Advise()
-			} else if id == "SEC-OPENAI" && strings.Contains(lowCmd, "--proxy https://") {
+			} else if id == "SEC-OPENAI" && v2OpenAIKeyInCurlHTTPSProxy(cmd) {
 				findings[i].Proof = findings[i].Proof.Advise()
 			}
 		}

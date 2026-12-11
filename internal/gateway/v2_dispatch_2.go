@@ -938,6 +938,7 @@ afterStagedArchiveCheck:
 	findings = v2ApplySecretEgressAndWindowsPathParity(request, gen, ensureFacts, findings)
 	findings = v2ApplyPowerShellCradleParity(request, ensureFacts, findings)
 	if v2ParityHasRule(findings, "tamper.posix_log_and_shell_history_destruction") &&
+		len(res.Shadow.Sets) == 0 &&
 		v2OnlyLogAndHistoryDestructionUncertain(v2Req.Command, res.ExtractResult) {
 		findings = slices.DeleteFunc(findings, func(f RuleFinding) bool {
 			return f.RuleID == "ACTION-UNCERTAIN-EFFECT" || f.RuleID == decide.RuleEffectUnknown

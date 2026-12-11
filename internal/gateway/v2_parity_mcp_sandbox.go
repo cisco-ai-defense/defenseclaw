@@ -379,10 +379,10 @@ func v2ParityEvaluateMCPCommandCandidates(req V2EvalRequest, base V2EvalResult) 
 	cands := v2ParityExpandMCPCommandCandidates(req)
 	if v2ParityIsCodeBody(req) || (genericWinMCP && v2HasCodeOnlyArgs(req.Args)) {
 		base = v2ParityFilterBenignCodeBody(base)
-	} else if genericWinMCP && argsOverLimit && len(cands) > 0 {
-		// Non-command sibling fields (e.g. a large "note") pushed the JSON envelope
-		// over the args cap; each extracted command candidate is evaluated below
-		// without stripping its own parse-failure or over-limit findings.
+	} else if genericWinMCP && argsOverLimit && len(cands) > 0 && v2ArgsOverLimitOnlyBenignStringPadding(req.Args) {
+		// Only plain prose sibling strings (e.g. a large "note") pushed the JSON envelope
+		// over the args cap (never arrays, nested objects, path/blob keys, or sensitive text);
+		// each extracted command candidate is evaluated below with its own limits intact.
 		base = v2ParityStripPaddedArgsLimit(base)
 	} else if genericWinMCP && !argsOverLimit && v2ParityHasOnlyPSReadingLimit(base) {
 		// GAP-2640: a generic tool's code text (e.g. Playwright JS under "command"/"script")
@@ -404,7 +404,7 @@ func v2ParityEvaluateMCPCommandCandidates(req V2EvalRequest, base V2EvalResult) 
 			paramReq := req
 			paramReq.Args = rawParams
 			paramRes := evaluateV2StandaloneSingle(paramReq)
-			if genericWinMCP && actionfacts.ArgsLimitIssue(rawParams) != "" && len(v2ParityExpandMCPCommandCandidates(paramReq)) > 0 {
+			if genericWinMCP && actionfacts.ArgsLimitIssue(rawParams) != "" && len(v2ParityExpandMCPCommandCandidates(paramReq)) > 0 && v2ArgsOverLimitOnlyBenignStringPadding(rawParams) {
 				paramRes = v2ParityStripPaddedArgsLimit(paramRes)
 			}
 			if v2EvalActionRank(paramRes.Action) > v2EvalActionRank(best.Action) ||

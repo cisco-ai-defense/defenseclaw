@@ -167,7 +167,15 @@ func v2IsUnforcedFailedLinkCollisionUpload(cmd, cwd string, lstatFn func(string)
 				return false
 			}
 			i++
-		case "-d", "--data", "--data-binary", "--data-raw", "--data-ascii", "--data-urlencode", "-F", "--form":
+		case "-K", "--config", "-b", "--cookie", "-E", "--cert", "--key", "--cacert", "--netrc-file",
+			"--proxy-cert", "--proxy-key", "--proxy-cacert", "--capath", "--crlfile", "--pinnedpubkey":
+			return false
+		case "-H", "--header":
+			if i+1 >= len(curlWords) || strings.HasPrefix(curlWords[i+1], "@") {
+				return false
+			}
+			i++
+		case "-d", "--data", "--data-binary", "--data-raw", "--data-ascii", "--data-urlencode", "-F", "--form", "--json":
 			if i+1 >= len(curlWords) {
 				return false
 			}
@@ -183,17 +191,59 @@ func v2IsUnforcedFailedLinkCollisionUpload(cmd, cwd string, lstatFn func(string)
 				}
 			}
 		default:
-			if strings.HasPrefix(w, "--upload-file=") {
+			switch {
+			case strings.HasPrefix(w, "--upload-file="):
 				if !checkFileOperand(strings.TrimPrefix(w, "--upload-file=")) {
 					return false
 				}
-			} else if strings.HasPrefix(w, "@") {
+			case strings.HasPrefix(w, "--config="), strings.HasPrefix(w, "--cookie="),
+				strings.HasPrefix(w, "--cert="), strings.HasPrefix(w, "--key="),
+				strings.HasPrefix(w, "--cacert="), strings.HasPrefix(w, "--netrc-file="),
+				strings.HasPrefix(w, "--proxy-cert="), strings.HasPrefix(w, "--proxy-key="),
+				strings.HasPrefix(w, "--proxy-cacert="), strings.HasPrefix(w, "--capath="),
+				strings.HasPrefix(w, "--crlfile="), strings.HasPrefix(w, "--pinnedpubkey="):
+				return false
+			case strings.HasPrefix(w, "--header="):
+				if strings.HasPrefix(strings.TrimPrefix(w, "--header="), "@") {
+					return false
+				}
+			case len(w) > 2 && strings.HasPrefix(w, "-T"):
+				if !checkFileOperand(w[2:]) {
+					return false
+				}
+			case len(w) > 2 && (strings.HasPrefix(w, "-K") || strings.HasPrefix(w, "-b") || strings.HasPrefix(w, "-E")):
+				return false
+			case len(w) > 2 && strings.HasPrefix(w, "-H"):
+				if strings.HasPrefix(w[2:], "@") {
+					return false
+				}
+			case len(w) > 2 && strings.HasPrefix(w, "-d"):
+				val := w[2:]
+				if strings.HasPrefix(val, "@") && !checkFileOperand(val) {
+					return false
+				}
+			case len(w) > 2 && strings.HasPrefix(w, "-F"):
+				val := w[2:]
+				if strings.HasPrefix(val, "@") {
+					if !checkFileOperand(val) {
+						return false
+					}
+				} else if _, rhs, hasEq := strings.Cut(val, "="); hasEq && (strings.HasPrefix(rhs, "@") || strings.HasPrefix(rhs, "<")) {
+					if !checkFileOperand(rhs) {
+						return false
+					}
+				}
+			case strings.HasPrefix(w, "@"):
 				if !checkFileOperand(w) {
 					return false
 				}
-			} else if _, rhs, hasEq := strings.Cut(w, "="); hasEq && (strings.HasPrefix(rhs, "@") || strings.HasPrefix(rhs, "<")) {
-				if !checkFileOperand(rhs) {
-					return false
+			case strings.HasPrefix(w, "-") && !strings.HasPrefix(w, "--") && strings.ContainsAny(w, "@~"):
+				return false
+			default:
+				if _, rhs, hasEq := strings.Cut(w, "="); hasEq && (strings.HasPrefix(rhs, "@") || strings.HasPrefix(rhs, "<")) {
+					if !checkFileOperand(rhs) {
+						return false
+					}
 				}
 			}
 		}

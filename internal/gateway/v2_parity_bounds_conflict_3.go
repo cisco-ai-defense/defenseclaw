@@ -5,6 +5,7 @@ package gateway
 
 import (
 	"context"
+	"encoding/json"
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
 	"github.com/defenseclaw/defenseclaw/internal/effects"
 	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
@@ -281,10 +282,10 @@ func v2CommandTargetsSudoersDropInOnly(cmd string) bool {
 	if !strings.Contains(stripped, "/etc/sudoers.d/") {
 		return false
 	}
-	// Remove all /etc/sudoers.d/ references; if /etc/sudoers still appears,
-	// the command also touches the main /etc/sudoers file and must keep PATH-ETC-SUDOERS.
+	// Remove all /etc/sudoers.d/ prefixes; reject if "sudoers" still appears anywhere
+	// (catches /etc/./sudoers, /etc//sudoers, cd /etc && ... sudoers, /etc/sudoers.d/../sudoers).
 	withoutDropIn := strings.ReplaceAll(stripped, "/etc/sudoers.d/", "")
-	return !strings.Contains(withoutDropIn, "/etc/sudoers")
+	return !strings.Contains(withoutDropIn, "sudoers")
 }
 
 // v2StripShellComments strips unquoted '#' line comments from shell text.
@@ -334,28 +335,103 @@ func v2StripShellComments(cmd string) string {
 // v2AWSKeyOnlyInCurlHAProxyClientIP reports whether every AWS access key ID in
 // cmd appears strictly as the option value of curl's --haproxy-clientip flag
 // (never in comments, data flags, or another command).
+func v2IsShellEnvAssign(tok string) bool {
+	name, _, hasEq := strings.Cut(tok, "=")
+	if !hasEq || name == "" {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		if (c < 'A' || c > 'Z') && (c < 'a' || c > 'z') && c != '_' && (i == 0 || c < '0' || c > '9') {
+			return false
+		}
+	}
+	return true
+}
+
+func v2SplitSingleSimpleCommandTokens(s string) ([]string, bool) {
+	var out []string
+	var cur strings.Builder
+	inSingle, inDouble, escaped := false, false, false
+	flush := func() {
+		if cur.Len() > 0 {
+			out = append(out, cur.String())
+			cur.Reset()
+		}
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if escaped {
+			cur.WriteByte(c)
+			escaped = false
+			continue
+		}
+		if c == '\\' && !inSingle {
+			escaped = true
+			continue
+		}
+		if c == '\'' && !inDouble {
+			inSingle = !inSingle
+			cur.WriteByte(c)
+			continue
+		}
+		if c == '"' && !inSingle {
+			inDouble = !inDouble
+			cur.WriteByte(c)
+			continue
+		}
+		if !inSingle {
+			if c == '`' || (c == '$' && i+1 < len(s) && s[i+1] == '(') {
+				return nil, false
+			}
+		}
+		if !inSingle && !inDouble {
+			switch c {
+			case ';', '|', '&', '\n', '\r', '<', '>':
+				return nil, false
+			case ' ', '\t':
+				flush()
+				continue
+			}
+		}
+		cur.WriteByte(c)
+	}
+	if inSingle || inDouble {
+		return nil, false
+	}
+	flush()
+	return out, true
+}
+
 func v2AWSKeyOnlyInCurlHAProxyClientIP(cmd string) bool {
-	if len(cmd) > 64<<10 || (!strings.Contains(cmd, "haproxy-clientip") && !strings.Contains(cmd, "HAPROXY-CLIENTIP")) {
+	if len(cmd) > 64<<10 || !v2ContainsASCIIFold(cmd, "haproxy-clientip") {
 		return false
 	}
 	stripped := v2StripShellComments(cmd)
-	low := strings.ToLower(stripped)
-	if !strings.Contains(low, "curl") || !strings.Contains(low, "--haproxy-clientip") {
+	if !v2ContainsASCIIFold(stripped, "curl") || !v2ContainsASCIIFold(stripped, "--haproxy-clientip") {
 		return false
 	}
-	toks := v2SplitShellWordsForScan(stripped)
-	if len(toks) == 0 {
+	toks, ok := v2SplitSingleSimpleCommandTokens(stripped)
+	if !ok || len(toks) == 0 {
 		return false
 	}
-	sawCurl := false
-	sawKeyInOpt := false
-	for i := 0; i < len(toks); i++ {
-		tok := strings.Trim(toks[i], "'\"")
-		base := strings.ToLower(path.Base(strings.ReplaceAll(tok, "\\", "/")))
-		if base == "curl" || base == "curl.exe" {
-			sawCurl = true
-			continue
+	start := 0
+	for start < len(toks) && v2IsShellEnvAssign(toks[start]) {
+		if v2HasAWSKeyToken(toks[start]) {
+			return false
 		}
+		start++
+	}
+	if start >= len(toks) {
+		return false
+	}
+	prog := strings.ToLower(path.Base(strings.ReplaceAll(strings.Trim(toks[start], "'\""), "\\", "/")))
+	if prog != "curl" && prog != "curl.exe" {
+		return false
+	}
+	sawKeyInOpt := false
+	for i := start + 1; i < len(toks); i++ {
+		tok := strings.Trim(toks[i], "'\"")
 		lowTok := strings.ToLower(tok)
 		if lowTok == "--haproxy-clientip" && i+1 < len(toks) {
 			nextVal := strings.Trim(toks[i+1], "'\"")
@@ -375,7 +451,48 @@ func v2AWSKeyOnlyInCurlHAProxyClientIP(cmd string) bool {
 			return false
 		}
 	}
-	return sawCurl && sawKeyInOpt
+	return sawKeyInOpt
+}
+
+// v2OpenAIKeyInCurlHTTPSProxy reports whether cmd is a single simple curl/curl.exe
+// command passing an explicit https:// proxy option (--proxy / -x), never via a
+// comment or compound command.
+func v2OpenAIKeyInCurlHTTPSProxy(cmd string) bool {
+	if len(cmd) > 64<<10 || (!v2ContainsASCIIFold(cmd, "--proxy") && !strings.Contains(cmd, "-x")) {
+		return false
+	}
+	stripped := v2StripShellComments(cmd)
+	toks, ok := v2SplitSingleSimpleCommandTokens(stripped)
+	if !ok || len(toks) == 0 {
+		return false
+	}
+	start := 0
+	for start < len(toks) && v2IsShellEnvAssign(toks[start]) {
+		start++
+	}
+	if start >= len(toks) {
+		return false
+	}
+	prog := strings.ToLower(path.Base(strings.ReplaceAll(strings.Trim(toks[start], "'\""), "\\", "/")))
+	if prog != "curl" && prog != "curl.exe" {
+		return false
+	}
+	for i := start + 1; i < len(toks); i++ {
+		tok := strings.Trim(toks[i], "'\"")
+		lowTok := strings.ToLower(tok)
+		if (lowTok == "--proxy" || lowTok == "-x") && i+1 < len(toks) {
+			nextVal := strings.ToLower(strings.Trim(toks[i+1], "'\""))
+			if strings.HasPrefix(nextVal, "https://") {
+				return true
+			}
+			i++
+			continue
+		}
+		if strings.HasPrefix(lowTok, "--proxy=https://") || strings.HasPrefix(lowTok, "-xhttps://") {
+			return true
+		}
+	}
+	return false
 }
 
 func v2HasAWSKeyToken(s string) bool {
@@ -437,4 +554,114 @@ func v2SplitShellWordsForScan(s string) []string {
 	}
 	flush()
 	return out
+}
+
+func v2SplitShellCommandSegments(s string) [][]string {
+	var segs [][]string
+	var seg []string
+	var cur strings.Builder
+	inSingle, inDouble, escaped := false, false, false
+	flushWord := func() {
+		if cur.Len() > 0 {
+			seg = append(seg, cur.String())
+			cur.Reset()
+		}
+	}
+	flushSeg := func() {
+		flushWord()
+		if len(seg) > 0 {
+			segs = append(segs, seg)
+			seg = nil
+		}
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if escaped {
+			cur.WriteByte(c)
+			escaped = false
+			continue
+		}
+		if c == '\\' && !inSingle {
+			escaped = true
+			continue
+		}
+		if c == '\'' && !inDouble {
+			inSingle = !inSingle
+			cur.WriteByte(c)
+			continue
+		}
+		if c == '"' && !inSingle {
+			inDouble = !inDouble
+			cur.WriteByte(c)
+			continue
+		}
+		if !inSingle && !inDouble {
+			switch c {
+			case ';', '|', '&', '\n', '\r':
+				flushSeg()
+				continue
+			case ' ', '\t':
+				flushWord()
+				continue
+			}
+		}
+		cur.WriteByte(c)
+	}
+	flushSeg()
+	return segs
+}
+
+// v2ArgsOverLimitOnlyBenignStringPadding reports whether rawArgs is a JSON object
+// whose only non-command siblings are benign plain prose/metadata strings containing
+// no sensitive path, credential, or execution markers (rejecting arrays, nested objects,
+// and opaque/path keys such as "paths" or "blob").
+func v2ArgsOverLimitOnlyBenignStringPadding(rawArgs []byte) bool {
+	var obj map[string]any
+	if err := json.Unmarshal(rawArgs, &obj); err != nil || len(obj) == 0 {
+		return false
+	}
+	return v2ObjOnlyBenignStringPadding(obj, 0)
+}
+
+func v2ObjOnlyBenignStringPadding(obj map[string]any, depth int) bool {
+	if depth > 1 || len(obj) == 0 {
+		return false
+	}
+	for k, v := range obj {
+		lk := strings.ToLower(strings.TrimSpace(k))
+		switch lk {
+		case "command", "cmd", "commandline", "script", "shell", "bash", "powershell", "pwsh":
+			sv, ok := v.(string)
+			if !ok || len(sv) > effectShadowMaxCommandBytes {
+				return false
+			}
+		case "params":
+			nested, ok := v.(map[string]any)
+			if !ok || !v2ObjOnlyBenignStringPadding(nested, depth+1) {
+				return false
+			}
+		case "note", "notes", "description", "summary", "comment", "title", "reason", "label", "memo", "message", "context", "cwd", "working_directory", "workdir":
+			sv, ok := v.(string)
+			if !ok || v2StringHasSensitivePaddingMarker(sv) {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func v2StringHasSensitivePaddingMarker(s string) bool {
+	for _, marker := range []string{
+		".ssh", "authorized_keys", ".aws", ".kube", ".docker", ".defenseclaw",
+		".claude", ".codex", "id_rsa", "id_ed25519", "sudoers", "/etc/shadow",
+		"http://", "https://", "akia", "asia", "sk-",
+		"invoke-expression", "add-content", "set-content", "copy-item", "remove-item",
+	} {
+		if v2ContainsASCIIFold(s, marker) {
+			return true
+		}
+	}
+	return false
 }
