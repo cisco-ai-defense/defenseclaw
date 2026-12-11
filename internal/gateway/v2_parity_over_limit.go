@@ -168,11 +168,11 @@ func v2AppendExactContractFindings(
 			LineNumber: 1,
 		})
 		switch {
-		case detectionOnly || !request.EnforcementCapable:
+		case detectionOnly:
 			rf.Proof = rf.Proof.Record()
-			rf.disposition = findingDispositionAdvisory
+			rf.disposition = findingDispositionAudit
 			rf.proof = newActionFactsSubgraphFindingProof(rule.ID, false, false)
-		case alertOnly:
+		case alertOnly || !request.EnforcementCapable:
 			rf.Proof = rf.Proof.Advise()
 			rf.disposition = findingDispositionAdvisory
 			rf.proof = newActionFactsSubgraphFindingProof(rule.ID, false, false)

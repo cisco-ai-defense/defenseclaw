@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
 	"github.com/defenseclaw/defenseclaw/internal/effectrules"
 	"github.com/defenseclaw/defenseclaw/internal/effects"
 	"github.com/defenseclaw/defenseclaw/internal/effects/fsres"
@@ -269,6 +270,20 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 	}
 
 	result := effects.Extract(call, opts)
+	if opts.Flavor == effects.FlavorPOSIX && (opts.Dialect == effects.DialectNone || opts.Dialect == effects.DialectPOSIX) &&
+		len(result.Unknowns) == 0 && strings.Contains(call.Command, "awk") {
+		result = withAwkInetRecordEffects(trustedActionRequest{
+			Input: actionfacts.Input{
+				Tool:        req.Tool,
+				Command:     req.Command,
+				Args:        req.Args,
+				Argv:        req.Argv,
+				CWD:         req.CWD,
+				ActiveHome:  req.ActiveHome,
+				DialectHint: actionfacts.DialectPOSIX,
+			},
+		}, result, opts)
+	}
 	facts := v2ProjectFacts(req, result, opts, res)
 	out.Facts = facts
 
@@ -585,7 +600,8 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 	// Standalone v2: unknown-tier protected reach uses decide.ReachUncertainEffect
 	// (alert in default/permissive, block in strict; authorized_keys reaches fail
 	// closed) when not already decided by a known read/mutation proof.
-	if shadow.Tier == string(effectTierUnknown) && len(shadow.ReadProofs) == 0 && len(findings) == 0 {
+	if shadow.Tier == string(effectTierUnknown) && len(shadow.ReadProofs) == 0 && len(findings) == 0 &&
+		!(call.Surface == effects.SurfaceMCP && v2IsBareParamsArgvEnvelope(call.Args) && v2MCPHasOnlyUnknownRoleEffects(result)) {
 		if mf, ok := v2ParityMCPCredentialFinding(call, shadow); ok {
 			findings = append(findings, mf)
 		} else if cf, ok := v2ParityCDPathShellRCFindings(req, call, shadow); ok {
@@ -1290,4 +1306,16 @@ func v2IsInlineUnprintedRead(res effects.Result) bool {
 		}
 	}
 	return hasInlineRead
+}
+
+func v2MCPHasOnlyUnknownRoleEffects(res effects.Result) bool {
+	if len(res.Effects) == 0 {
+		return false
+	}
+	for _, e := range res.Effects {
+		if e.RoleState != effects.RoleStateUnknown {
+			return false
+		}
+	}
+	return true
 }

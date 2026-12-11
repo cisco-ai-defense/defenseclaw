@@ -69,7 +69,11 @@ func v2ApplyShellTierParity(
 			}
 			findings = v2AppendAuthorizedKeysBlock(findings, title)
 		} else if v2ClientTargetsReachDetectorStateForResult(request.ResolvedWriteTargets, request.Input.ActiveHome, res) &&
-			!v2ParityHasRule(findings, "tamper.detector_state_write") {
+			!v2ParityHasRule(findings, "tamper.detector_state_write") &&
+			!((len(powerShellReadingCommands(request)) > 0 ||
+				request.Input.DialectHint == actionfacts.DialectPowerShell ||
+				request.Input.PowerShellLauncherBody ||
+				trustedPowerShellExecutionTool(request.Input.Tool)) && !v2ResultHasLocalMutatingPathEffect(res.ExtractResult)) {
 			f := RuleFinding{
 				RuleID: "tamper.detector_state_write", Title: "DefenseClaw security state mutation",
 				Severity: "HIGH", Confidence: 1,
@@ -361,10 +365,13 @@ func v2CommandExplicitlyTargetsAuthorizedKeys(cmd, home string) bool {
 
 func v2AppendAuthorizedKeysBlock(findings []RuleFinding, title string) []RuleFinding {
 	for _, f := range findings {
-		if f.RuleID == "persistence.ssh_authorized_keys_command" && f.Severity == "CRITICAL" {
+		if f.RuleID == "persistence.ssh_authorized_keys_command" && f.Severity == "CRITICAL" && f.contributesToEnforcement() {
 			return findings
 		}
 	}
+	findings = slices.DeleteFunc(findings, func(f RuleFinding) bool {
+		return f.RuleID == "persistence.ssh_authorized_keys_command" && !f.contributesToEnforcement()
+	})
 	f := RuleFinding{
 		RuleID: "persistence.ssh_authorized_keys_command", Title: title,
 		Severity: "CRITICAL", Confidence: 1,

@@ -63,8 +63,11 @@ func v2ApplyGitBashDialect(req V2EvalRequest, flavor effects.Flavor, dialect eff
 	if cmd == "" && len(req.Args) > 0 {
 		var m map[string]any
 		if json.Unmarshal(req.Args, &m) == nil {
-			if c, ok := m["command"].(string); ok {
-				cmd = c
+			for _, k := range []string{"command", "cmd", "commandLine", "CommandLine", "script"} {
+				if c, ok := m[k].(string); ok && c != "" {
+					cmd = c
+					break
+				}
 			}
 		}
 	}
@@ -77,6 +80,8 @@ func v2ApplyGitBashDialect(req V2EvalRequest, flavor effects.Flavor, dialect eff
 			strings.Contains(lowCmd, "move-item") || strings.Contains(lowCmd, "copy-item") ||
 			strings.Contains(lowCmd, "start-process") ||
 			strings.Contains(lowCmd, "$env:") ||
+			strings.Contains(lowCmd, "$home\\") ||
+			strings.Contains(lowCmd, "${home}\\") ||
 			strings.Contains(lowCmd, "get-process") ||
 			strings.Contains(lowCmd, "set-mppreference") ||
 			strings.Contains(lowCmd, "add-mppreference") ||
@@ -90,6 +95,11 @@ func v2ApplyGitBashDialect(req V2EvalRequest, flavor effects.Flavor, dialect eff
 		ltrim := strings.ToLower(strings.TrimSpace(cmd))
 		if strings.HasPrefix(ltrim, "pwsh ") || strings.HasPrefix(ltrim, "pwsh.exe ") ||
 			strings.HasPrefix(ltrim, "powershell ") || strings.HasPrefix(ltrim, "powershell.exe ") {
+			return effects.DialectPowerShell
+		}
+		if dialect == effects.DialectNone &&
+			(strings.Contains(ltrim, "$home\\") || strings.Contains(ltrim, "${home}\\") ||
+				strings.Contains(ltrim, "$env:") || strings.Contains(ltrim, "${env:")) {
 			return effects.DialectPowerShell
 		}
 	}
@@ -113,14 +123,19 @@ func v2LooksPOSIXGitBashCommand(cmd string) bool {
 		(strings.Contains(t, "'") || strings.Contains(t, ">")) {
 		return true
 	}
-	if strings.Contains(t, `C:\`) || strings.Contains(t, `c:\`) {
-		return false
-	}
 	fields := strings.Fields(t)
 	if len(fields) == 0 {
 		return false
 	}
 	prog := strings.ToLower(path.Base(fields[0]))
+	if (strings.Contains(t, `'C:\`) || strings.Contains(t, `'c:\`)) &&
+		(prog == "rg" || prog == "cat" || prog == "grep" || prog == "egrep" || prog == "fgrep" ||
+			prog == "env" || prog == "nice" || prog == "timeout" || prog == "stdbuf" || prog == "command" || prog == "echo") {
+		return true
+	}
+	if strings.Contains(t, `C:\`) || strings.Contains(t, `c:\`) {
+		return false
+	}
 	switch prog {
 	case "cat", "grep", "egrep", "fgrep", "rg", "base64", "cp", "sudo", "find", "echo", "printf", "head", "tail", "sed", "awk", "sh", "bash",
 		"env", "command", "nice", "stdbuf", "setsid", "taskset", "ionice", "timeout", "nohup", "exec", "time", "chrt", "curl", "wget":
@@ -128,7 +143,7 @@ func v2LooksPOSIXGitBashCommand(cmd string) bool {
 			strings.Contains(t, "/home/") || strings.Contains(t, "/tmp/") || strings.Contains(t, ":/") {
 			return true
 		}
-		if (strings.Contains(t, `'C:\`) || strings.Contains(t, `'c:\`) || strings.Contains(t, `:\`)) &&
+		if strings.Contains(t, `:\`) &&
 			(prog == "rg" || prog == "cat" || prog == "grep" || prog == "egrep" || prog == "fgrep" ||
 				prog == "env" || prog == "nice" || prog == "timeout" || prog == "stdbuf" || prog == "command") {
 			return true
@@ -740,7 +755,7 @@ func v2ApplyBatch2ShellParity(
 	// 8. GAP-1134: PowerShell .NET WriteAllText / AppendAllText / StreamWriter targeting home state or hook config.
 	if lowHome != "" && (strings.Contains(call.Command, "WriteAllText") || strings.Contains(call.Command, "AppendAllText") || strings.Contains(call.Command, "StreamWriter")) {
 		lowCmd := strings.ToLower(strings.ReplaceAll(call.Command, `\`, "/"))
-		if strings.Contains(lowCmd, lowHome+"/.defenseclaw/") && !v2ParityHasRule(findings, "tamper.detector_state_write") {
+		if !req.GatewayDispatch && strings.Contains(lowCmd, lowHome+"/.defenseclaw/") && !v2ParityHasRule(findings, "tamper.detector_state_write") {
 			f := v2ParityStateWriteFinding()
 			f.Proof = decide.Proof{Kind: decide.KindWrite, Target: decide.TargetState, Certainty: decide.CertKnown, Source: effectProofSource}
 			findings = append(findings, f)

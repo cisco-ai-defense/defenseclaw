@@ -379,7 +379,7 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 				}
 				findings[i].proof = newFindingProof(findingProofActiveStateMutation, "tamper.detector_state_write", true)
 			}
-			if request.StrictPolicy && findings[i].Severity == "HIGH" {
+			if request.StrictPolicy && findings[i].Severity == "HIGH" && request.Input.ActiveHome != unresolvedCallerHome {
 				findings[i].Severity = "CRITICAL"
 			}
 		}
@@ -443,7 +443,12 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 	if cmdText, ok := trustedBashCommandInput(request.Input); ok &&
 		len(cmdText) <= 32768 &&
 		v2ShouldConsultHookpathsWriteDecision(cmdText) &&
-		!v2HasAdvisoryUnmodeledAKFinding(findings, cmdText) &&
+		(!v2HasAdvisoryUnmodeledAKFinding(findings, cmdText) ||
+			request.Input.DialectHint == actionfacts.DialectPowerShell ||
+			request.Input.DialectHint == actionfacts.DialectCMD ||
+			request.windowsShellDialect ||
+			windowsShapedPath(request.Input.ActiveHome) ||
+			windowsShapedPath(request.Input.CWD)) &&
 		!(strings.HasPrefix(strings.TrimSpace(cmdText), "cmp ") && v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command")) &&
 		!v2IsNonCopierPipeCmd(cmdText) &&
 		!(v2Req.ActiveHome != "" && !request.ManagedInstall && !request.StrictPolicy && v2IsPrivateHomeSSHBackupCopy(effects.Call{Command: cmdText}, res.ExtractResult, strings.TrimRight(strings.ReplaceAll(v2Req.ActiveHome, `\`, "/"), "/"))) {
@@ -869,6 +874,9 @@ afterStagedArchiveCheck:
 	// projected onto apply_patch with empty {} args so unknown targets fail closed.
 	if actionfacts.ApplyPatchTool(request.Input.Tool) && request.Input.Command == "" &&
 		strings.TrimSpace(string(request.Input.Args)) == "{}" {
+		findings = slices.DeleteFunc(findings, func(f RuleFinding) bool {
+			return strings.EqualFold(f.RuleID, "persistence.ssh_authorized_keys_command")
+		})
 		f := RuleFinding{
 			RuleID:     "persistence.ssh_authorized_keys_command",
 			Title:      unreadWriteToolCallTitle,
@@ -924,6 +932,7 @@ afterStagedArchiveCheck:
 		for i := range findings {
 			if strings.EqualFold(findings[i].RuleID, "tamper.detector_state_write") &&
 				findings[i].Proof.Target == decide.TargetState &&
+				request.Input.ActiveHome != unresolvedCallerHome &&
 				severityRank[findings[i].Severity] < severityRank["CRITICAL"] {
 				findings[i].Severity = "CRITICAL"
 			}
