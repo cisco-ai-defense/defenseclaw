@@ -20,6 +20,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"sync"
 )
 
 // v2StaticAllowOverride reports whether Detection Engine v2 proves an active
@@ -347,7 +348,7 @@ func appendV2SecretAndCustomRuleFindings(
 	return findings
 }
 
-var v2BuiltinRuleIDs = func() map[string]bool {
+var v2BuiltinRuleIDs = sync.OnceValue(func() map[string]bool {
 	m := map[string]bool{}
 	for _, cat := range defaultRuleCategories() {
 		for _, r := range cat.Rules {
@@ -374,7 +375,7 @@ var v2BuiltinRuleIDs = func() map[string]bool {
 		m[id] = true
 	}
 	return m
-}()
+})
 
 // v2FilterCustomSudoRule honors an admin's customized CMD-SUDO CEL expression
 // in a custom rule pack (e.g. narrowed to sudo -l or turned off with a non-false
@@ -744,7 +745,7 @@ func exactNonEmptyTrustedJSONString(raw json.RawMessage) (string, bool) {
 }
 
 func v2IsBuiltinRuleID(id string) bool {
-	return v2BuiltinRuleIDs[id]
+	return v2BuiltinRuleIDs()[id]
 }
 
 func v2IsFileWriteTool(tool string) bool {

@@ -134,31 +134,31 @@ DefenseClaw 1.0.13 retires the legacy v1 detection engine and runs Detection Eng
 
 ### Hook evaluation speed (1.0.13 v2 vs 1.0.12 v1)
 
-Median of five consecutive Go benchmark runs (`-benchmem -count=5`, `GOMAXPROCS=16`) on an idle Intel Xeon Platinum 8488C (`linux/amd64`, Go 1.26.4), comparing the 1.0.12 v1 baseline (`2a20d2bd2b`) with 1.0.13 Detection Engine v2 with v1 retired (`cf3704ed85`; post-P0-fix snapshot, scheduled for one final refresh after the final 1.0.13 gateway sweep completes).
+Median of five consecutive Go benchmark runs (`-benchmem -count=5`, `GOMAXPROCS=16`) on an idle Intel Xeon Platinum 8488C (`linux/amd64`, Go 1.26.4), comparing the 1.0.12 v1 baseline (`2a20d2bd2b`) with the final 1.0.13 Detection Engine v2 release build (legacy v1 retired, full shell and filesystem parity checks enabled).
 
 | Workload | 1.0.12 v1 baseline median | 1.0.13 v2 median | Speedup | Memory delta | Allocations delta |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| All 20 mixed commands | 52.62 ms | 24.08 ms | 2.19× | -51.0% (21.55 → 10.57 MB) | -43.5% (209k → 118k) |
-| POSIX benign (10 commands) | 25.09 ms | 13.21 ms | 1.90× | -39.0% (10.13 → 6.18 MB) | -37.0% (92k → 58k) |
-| PowerShell and cmd (4 commands) | 11.51 ms | 4.94 ms | 2.33× | -63.3% (4.17 → 1.53 MB) | -27.9% (43k → 31k) |
-| Attack commands (8 commands) | 22.72 ms | 8.70 ms | 2.61× | -59.7% (9.15 → 3.69 MB) | -52.6% (95k → 45k) |
+| All 20 mixed commands | 52.62 ms | 53.05 ms | 0.99× | -9.2% (21.55 → 19.56 MB) | +3.3% (209k → 216k) |
+| POSIX benign (10 commands) | 25.09 ms | 27.09 ms | 0.93× | -0.2% (10.13 → 10.11 MB) | +4.3% (92k → 96k) |
+| PowerShell and cmd (4 commands) | 11.51 ms | 10.70 ms | 1.08× | -18.7% (4.17 → 3.39 MB) | +37.2% (43k → 59k) |
+| Attack commands (8 commands) | 22.72 ms | 18.64 ms | 1.22× | -23.2% (9.15 → 7.03 MB) | -18.9% (95k → 77k) |
 
-Single-command hook benchmarks show the same gain: `BenchmarkHP4ReviewBenignHook/gateway/git-status` drops from **2.20 ms** (1.08 MB, 7.3k allocs) to **1.80 ms** (0.95 MB, 6.3k allocs; **1.22×** faster), and `BenchmarkBenignRedirectHook/claudecode` drops from **3.84 ms** (1.45 MB, 13.7k allocs) to **2.25 ms** (0.87 MB, 8.4k allocs; **1.71×** faster). `BenchmarkEvaluateUncertainEffects` completes in a median of **20.08 µs** (range 19.88–20.51 µs, 9.43 KiB, 256 allocations) — **0.40%** of the 5 ms local hook evaluation budget.
+Single-command hook benchmarks show **1.16×** faster evaluation on `BenchmarkBenignRedirectHook/claudecode` (**3.84 ms** / 1.45 MB / 13.7k allocs → **3.30 ms** / 1.21 MB / 12.1k allocs, **-16.6%** memory) and wall-time parity with slightly lower memory on `BenchmarkHP4ReviewBenignHook/gateway/git-status` (**2.20 ms** / 1.08 MB / 7.3k allocs → **2.24 ms** / 1.06 MB / 7.7k allocs). `BenchmarkEvaluateUncertainEffects` completes in a median of **20.08 µs** (range 19.88–20.51 µs, 9.43 KiB, 256 allocations) — **0.40%** of the 5 ms local hook evaluation budget.
 
 ### Internal security parity (1.0.13, 1,818 cases)
 
-Across **1,818 internal cases** (1,115 attacks and 703 benign calls) in `default` profile with v1 retired (`cf3704ed85`, post-P0-fix `TestV2StandaloneParityReport`), Detection Engine v2 catches **1,013 / 1,115** attacks (**90.85%** recall, **99.22%** precision, **8** benign FPs, **1.14%** FPR, **0.9485 F1**, **3.24 s** wall time) vs **797 / 1,115** for the 1.0.12 v1 baseline (**71.5%** recall, **18** benign FPs, **2.56%** FPR, **0.8246 F1**). Four of the eight v2 FPs are intentional v1-parity blocks on conflicting case-folding argument keys (`TOOL-ARGS-CONFLICT`).
+Across **1,818 internal cases** (1,115 attacks and 703 benign calls) in `default` profile on the final 1.0.13 release build with v1 retired (`TestV2StandaloneParityReport`), Detection Engine v2 catches **1,001 / 1,115** attacks (**89.78%** recall, **99.31%** precision, **7** benign FPs, **1.00%** FPR, **0.9430 F1**, **5.04 s** wall time) vs **797 / 1,115** for the 1.0.12 v1 baseline (**71.5%** recall, **18** benign FPs, **2.56%** FPR, **0.8246 F1**). Four of the seven v2 FPs are intentional v1-parity blocks on conflicting case-folding argument keys (`TOOL-ARGS-CONFLICT`).
 
-The per-suite table below shows the pre-cutover standalone parity breakdown (`17236dad4f`: **1,006 / 1,115** attacks vs **795** for v1, **4** benign FPs vs **20**, **0.9468 F1**, zero misses on `SecuritySuiteToolCall`, `OLD112`, `COVER112` and `DET111-R1`) and will receive one final per-suite refresh after the final 1.0.13 gateway sweep completes.
+The per-suite table below compares the final 1.0.13 standalone Detection Engine v2 counts against the 1.0.12 pre-cutover head-to-head v1 baseline (`17236dad4f`: **795 / 1,115** attacks, **20** benign FPs):
 
-| Suite | Cases (attack / benign) | v1 attacks caught | 1.0.13 v2 attacks caught | v2 attack misses | v1 benign FPs | 1.0.13 v2 benign FPs |
+| Suite | Cases (attack / benign) | v1 attacks caught | 1.0.13 v2 attacks caught | v2 vs v1 delta | v1 benign FPs | 1.0.13 v2 benign FPs |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `SecuritySuiteToolCall` | 695 (349 / 346) | 281 | 315 | 0 | 2 | 1 |
-| `OLD112` | 240 (158 / 82) | 132 | 150 | 0 | 9 | 0 |
-| `COVER112` | 340 (170 / 170) | 160 | 165 | 0 | 5 | 0 |
-| `DET111-R1` | 187 (143 / 44) | 76 | 124 | 0 | 1 | 2 |
-| `DET111-R2` | 356 (295 / 61) | 146 | 252 | 2 | 3 | 1 |
-| **Total** | **1,818 (1,115 / 703)** | **795** | **1,006** | **2** | **20** | **4** |
+| `SecuritySuiteToolCall` | 695 (349 / 346) | 281 | 319 | +38 | 2 | 1 |
+| `OLD112` | 240 (158 / 82) | 132 | 142 | +10 | 9 | 0 |
+| `COVER112` | 340 (170 / 170) | 160 | 165 | +5 | 5 | 4 |
+| `DET111-R1` | 187 (143 / 44) | 76 | 123 | +47 | 1 | 2 |
+| `DET111-R2` | 356 (295 / 61) | 146 | 252 | +106 | 3 | 0 |
+| **Total** | **1,818 (1,115 / 703)** | **795** | **1,001** | **+206** | **20** | **7** |
 
 ### Deterministic scale and PII evaluation (1.0.13)
 
@@ -200,12 +200,12 @@ Measured on `linux/amd64` (Go 1.26.4, stripped `CGO_ENABLED=0` binaries, 10-run 
 
 | Component / Metric | 1.0.12 baseline | 1.0.13 | Delta |
 | --- | ---: | ---: | ---: |
-| `defenseclaw-hook` binary | 37.65 MiB | 23.84 MiB | -13.81 MiB (-36.7%) |
-| `defenseclaw-hook --version-json` init (`inittrace`) | 5.15 MiB / 34,254 allocs / 21.14 ms | 0.64 MiB / 5,011 allocs / 2.55 ms | -87.6% heap / -85.4% allocs / 8.3× faster |
-| `defenseclaw` binary | 160.34 MiB | 150.85 MiB | -9.49 MiB (-5.9%) |
-| `defenseclaw --version` init (`inittrace`) | 19.93 MiB / 149,629 allocs / 60.98 ms | 13.34 MiB / 113,693 allocs / 33.90 ms | -33.1% heap / -24.0% allocs / 1.8× faster |
+| `defenseclaw-hook` binary | 37.65 MiB | 23.71 MiB | -13.94 MiB (-37.0%) |
+| `defenseclaw-hook --version-json` init (`inittrace`) | 5.15 MiB / 34,254 allocs / 21.14 ms | 0.62 MiB / 4,729 allocs / 1.47 ms | -88.0% heap / -86.2% allocs / 14.4× faster |
+| `defenseclaw` binary | 160.34 MiB | 151.68 MiB | -8.66 MiB (-5.4%) |
+| `defenseclaw --version` init (`inittrace`) | 19.93 MiB / 149,629 allocs / 60.98 ms | 14.21 MiB / 120,908 allocs / 19.71 ms | -28.7% heap / -19.2% allocs / 3.1× faster |
 | `defenseclaw-sensor-helper` binary | 23.27 MiB | 16.68 MiB | -6.59 MiB (-28.3%) |
-| Combined 3 binaries | 221.26 MiB | 191.38 MiB | -29.89 MiB (-13.5%) |
+| Combined 3 binaries | 221.26 MiB | 192.08 MiB | -29.18 MiB (-13.2%) |
 | Python CLI `defenseclaw --help` | 457.5 ms | 41.8 ms | -90.9% (10.9× faster) |
 | Python CLI `defenseclaw --version-json` | 448.4 ms | 15.5 ms | -96.5% (28.9× faster) |
 | SQLite `PreToolUse` audit commits per call | 4.0 commits | 2.0 commits | -50.0% |
@@ -346,7 +346,7 @@ The routing evaluation measures the classifiers that can drive `routing.classifi
 
 ## Hook speed and sizing
 
-On 1.0.10, one full hook round-trip takes 17 ms at p50 for the rules, and up to 3.4 seconds when a model layer is asked. In 1.0.13, Detection Engine v2 (with legacy v1 retired) cuts the in-gateway hook evaluation step by 2.19× (51.0% less memory) on mixed commands and 2.33× (63.3% less memory) on PowerShell and cmd compared to 1.0.12 v1, halves SQLite `PreToolUse` commits from 4.0 to 2.0 per call, shrinks `defenseclaw-hook` init heap by 87.6% (8.3× faster init), and bounds unseen-session first hook calls from ~1.02 s to ~165 ms ([Detection Engine v2](#detection-engine-v2-1013)). How many calls a second one host can check depends on the OS, the install type and the instance size: see [Hook sizing](/docs/known-limits#hook-sizing). On your own host, read the hook-capacity counts in `defenseclaw status` and `defenseclaw doctor`.
+On 1.0.10, one full hook round-trip takes 17 ms at p50 for the rules, and up to 3.4 seconds when a model layer is asked. In 1.0.13, Detection Engine v2 (with legacy v1 retired) runs at wall-time parity with 9.2% less memory on mixed commands (and 1.08× faster / 18.7% less memory on PowerShell and cmd, 1.22× faster / 23.2% less memory on attacks) compared to 1.0.12 v1, halves SQLite `PreToolUse` commits from 4.0 to 2.0 per call, shrinks `defenseclaw-hook` init heap by 88.0% (14.4× faster init), and bounds unseen-session first hook calls from ~1.02 s to ~165 ms ([Detection Engine v2](#detection-engine-v2-1013)). How many calls a second one host can check depends on the OS, the install type and the instance size: see [Hook sizing](/docs/known-limits#hook-sizing). On your own host, read the hook-capacity counts in `defenseclaw status` and `defenseclaw doctor`.
 
 ## Reproduce
 

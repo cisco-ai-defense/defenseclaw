@@ -235,7 +235,7 @@ describe('data/benchmarks.ts matches the benchmarks page', () => {
     sentenceHas(DETECTION_V2_UNCERTAIN.budgetShare, /5 ms/);
     sentenceHas(DETECTION_V2_UNCERTAIN.totalEvaluations, /deterministic evaluations/);
 
-    const [parity] = findTable(all, /^suite$/i, /v1 attacks caught/i, /v2 attack misses/i);
+    const [parity] = findTable(all, /^suite$/i, /v1 attacks caught/i, /v2 vs v1 delta/i);
     assert.ok(parity, 'Detection Engine v2 internal parity table');
     assert.equal(parity.rows.length, DETECTION_V2_PARITY.length, 'one row per parity suite');
     for (const item of DETECTION_V2_PARITY) {
@@ -243,7 +243,7 @@ describe('data/benchmarks.ts matches the benchmarks page', () => {
       assert.equal(r[column(parity, /^cases/i)], item.cases, `${item.suite} cases`);
       assert.equal(r[column(parity, /v1 attacks caught/i)], item.v1AttacksCaught, `${item.suite} v1 attacks`);
       assert.equal(r[column(parity, /v2 attacks caught/i)], item.v2AttacksCaught, `${item.suite} v2 attacks`);
-      assert.equal(r[column(parity, /v2 attack misses/i)], item.v2AttackMisses, `${item.suite} v2 misses`);
+      assert.equal(r[column(parity, /v2 vs v1 delta/i)], item.v2VsV1Delta, `${item.suite} v2 delta`);
       assert.equal(r[column(parity, /v1 benign FPs/i)], item.v1BenignFps, `${item.suite} v1 FPs`);
       assert.equal(r[column(parity, /v2 benign FPs/i)], item.v2BenignFps, `${item.suite} v2 FPs`);
     }
