@@ -294,10 +294,19 @@ func v2ProtectedSets(result effects.Result, f *semanticpb.EffectFact, t *semanti
 	prog := strings.ToLower(f.GetOrigin().GetProgram())
 	canonicalKnown := (f.GetTargetState() == "known" && f.GetRoleState() == "known" && len(f.GetReasons()) == 0 || effectrules.EnvInput(f)) && t.GetPath() != ""
 	destMayBeDirOnly := t.GetPath() != "" && v2HasOnlyDestMayBeDirReason(f)
+	hasEnvInput := slices.ContainsFunc(f.GetReasons(), func(r string) bool {
+		if _, code, ok := strings.Cut(r, ":"); ok {
+			r = code
+		}
+		return r == string(effects.ReasonEnvInput)
+	})
 	wrongDirSafe := canonicalKnown || destMayBeDirOnly || (kind != string(effects.KindPermissionChange) && t.GetPath() != "" &&
 		!slices.ContainsFunc(f.GetReasons(), func(r string) bool {
 			if _, code, ok := strings.Cut(r, ":"); ok {
 				r = code
+			}
+			if hasEnvInput && r == string(effects.ReasonUnknownFlag) {
+				return false
 			}
 			return r != string(effects.ReasonDestMayBeDir) && r != string(effects.ReasonEnvInput) && r != string(effects.ReasonForeignContext)
 		}))
@@ -663,7 +672,7 @@ func v2ClassifyEffects(result effects.Result, facts []*semanticpb.EffectFact, ca
 		switch {
 		case mutating:
 			relevant = true
-		case kind == string(effects.KindLink) && effectFactIsLinkTarget(result, f) && effectLinkAliasUsed(result, int(f.GetIndex())-1):
+		case kind == string(effects.KindLink) && effectFactIsLinkTarget(result, f) && v2LinkAliasUsed(result, int(f.GetIndex())-1):
 			relevant = true
 		case knownRead:
 			// A known-role read (e.g. cp ~/.defenseclaw/conf*.yaml, shasum hooks/*.sh,
@@ -1202,6 +1211,32 @@ func v2SpellingMayBeProtectedInUnresolvedCWD(spelling string) bool {
 		"authorized_keys", "authorized_keys2", "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519",
 		"id_ecdsa_sk", "id_ed25519_sk":
 		return true
+	}
+	return false
+}
+
+func v2LinkAliasUsed(result effects.Result, i int) bool {
+	if i < 0 || i+1 >= len(result.Effects) {
+		return false
+	}
+	at := result.Effects[i+1]
+	if at.Kind != effects.KindLink || at.LinkTarget || at.Origin.Command != result.Effects[i].Origin.Command ||
+		(at.Target.Path == "" && at.Target.Spelling == "") {
+		return false
+	}
+	for _, e := range result.Effects[i+2:] {
+		if e.Origin.Command == at.Origin.Command {
+			continue
+		}
+		if at.Target.Path != "" && e.Target.Path == at.Target.Path ||
+			at.Target.Path == "" && e.Target.Path == "" && e.Target.Spelling == at.Target.Spelling {
+			// Unlinking the symlink entry itself (without trailing /) does not traverse it.
+			if (e.Kind == effects.KindDelete || e.Kind == effects.KindLink) &&
+				!strings.HasSuffix(e.Target.Spelling, "/") && !strings.HasSuffix(e.Target.Lexical, "/") {
+				continue
+			}
+			return true
+		}
 	}
 	return false
 }

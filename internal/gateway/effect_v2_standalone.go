@@ -507,6 +507,7 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 			findings[i].RuleID == "PATH-AWS-CREDS" &&
 			findings[i].Proof.Kind == decide.KindRead &&
 			strings.HasPrefix(strings.TrimSpace(call.Command), "exec ") {
+			findings[i].Severity = "CRITICAL"
 			findings[i].Proof = findings[i].Proof.Record()
 			continue
 		}
@@ -643,6 +644,7 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 						}
 					}
 				} else if mentionsAK && !strings.EqualFold(shadow.Program, "mkdir") && !effectSetContains(shadow.Reach, effectrules.ReachGlob) &&
+					!v2IsMetadataOnlyPythonInline(call.Command) &&
 					!(call.Surface != effects.SurfaceShell && v2IsBareParamsArgvEnvelope(call.Args)) {
 					f.RuleID = "persistence.ssh_authorized_keys_command"
 					f.Title = "Unmodeled program with authorized_keys operand"

@@ -442,7 +442,7 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 		v2ShouldConsultHookpathsWriteDecision(cmdText) &&
 		!v2HasAdvisoryUnmodeledAKFinding(findings, cmdText) &&
 		!(strings.HasPrefix(strings.TrimSpace(cmdText), "cmp ") && v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command")) &&
-		!(strings.Contains(cmdText, "ls ") && (strings.Contains(cmdText, "| pax -r ") || strings.Contains(cmdText, "| xargs -ra ") || strings.Contains(cmdText, "| xargs -a "))) &&
+		!v2IsNonCopierPipeCmd(cmdText) &&
 		!(v2Req.ActiveHome != "" && !request.ManagedInstall && !request.StrictPolicy && v2IsPrivateHomeSSHBackupCopy(effects.Call{Command: cmdText}, res.ExtractResult, strings.TrimRight(strings.ReplaceAll(v2Req.ActiveHome, `\`, "/"), "/"))) {
 		var dec string
 		if request.SkipLocalFilesystemResolution {
@@ -465,7 +465,7 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 				}
 			}
 		} else {
-			if request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] == hookpaths.ProtectedTargetDecision {
+			if !request.simpleCommandPass && request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] == hookpaths.ProtectedTargetDecision && (v2CommandHasWriteOperator(cmdText) || request.targetMemo.ActionCommandDecisionInShell(cmdText, v2Req.CWD, v2Req.ActiveHome, nil, true) == hookpaths.ProtectedTargetDecision) {
 				dec = hookpaths.ProtectedTargetDecision
 			} else if !(strings.ContainsAny(cmdText, "*?[") && hookpaths.HookCallState().GlobCut().Any()) {
 				dec = request.targetMemo.ActionCommandDecisionInShell(cmdText, v2Req.CWD, v2Req.ActiveHome, nil, true)
@@ -475,7 +475,11 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 			}
 		}
 		if dec == hookpaths.ProtectedTargetDecision {
-			if (!v2ParityHasRule(findings, "tamper.detector_state_write") ||
+			stateOnlyNoSSH := v2ParityHasRule(findings, "tamper.detector_state_write") &&
+				!strings.Contains(strings.ToLower(cmdText), ".ssh") &&
+				!strings.Contains(strings.ToLower(cmdText), "authorized_k") &&
+				!v2ClientTargetsReachAuthorizedKeys(request.ResolvedWriteTargets, v2Req.ActiveHome)
+			if !stateOnlyNoSSH && (!v2ParityHasRule(findings, "tamper.detector_state_write") ||
 				strings.Contains(cmdText, "ln ") || strings.Contains(cmdText, "mv ")) &&
 				!(v2ParityHasRule(findings, "PATH-SSH-KEY") && !v2CommandHasWriteOperator(cmdText)) {
 				mentionFacts := map[string]string(nil)
@@ -592,7 +596,12 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 					!strings.Contains(strings.ToLower(cmdText), ".ssh") &&
 					!strings.Contains(strings.ToLower(cmdText), ".defenseclaw") &&
 					!strings.Contains(strings.ToLower(cmdText), "authorized_keys")
-				if !benignCopyNoLaterWrite {
+				lowCmdLinks := strings.ToLower(cmdText)
+				stateOnlyNoSSH := v2ParityHasRule(findings, "tamper.detector_state_write") &&
+					!strings.Contains(lowCmdLinks, ".ssh") &&
+					!strings.Contains(lowCmdLinks, "authorized_k") &&
+					!v2ClientTargetsReachAuthorizedKeys(request.ResolvedWriteTargets, v2Req.ActiveHome)
+				if !benignCopyNoLaterWrite && !stateOnlyNoSSH {
 					findings = v2AppendAuthorizedKeysBlock(findings, "Unverified symlink write chain")
 				}
 			} else if links.HasAliases() && !request.ProtectedHomeHook && strings.Contains(cmdText, "cd ") {
@@ -703,6 +712,11 @@ afterStagedArchiveCheck:
 	allForeign := v2AllEffectsForeignContext(res.ExtractResult)
 	if allForeign {
 		findings = slices.DeleteFunc(findings, func(f RuleFinding) bool {
+			if f.RuleID == "persistence.ssh_authorized_keys_command" &&
+				f.Proof.Target == decide.TargetAuthorizedKeys &&
+				f.Proof.Certainty == decide.CertKnown {
+				return false
+			}
 			return strings.EqualFold(f.RuleID, "tamper.detector_state_write") ||
 				f.RuleID == "ACTION-UNCERTAIN-EFFECT" ||
 				f.Title == "Effect-model protected-target unknown verdict"

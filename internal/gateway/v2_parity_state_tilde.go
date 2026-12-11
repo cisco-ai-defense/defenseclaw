@@ -1002,7 +1002,7 @@ func v2NonFollowingCallLinkOp(result effects.Result, f *semanticpb.EffectFact, c
 			sawCallLink = true
 			continue
 		}
-		if r == "wrong_dir" {
+		if r == "wrong_dir" || r == "protected_dir" {
 			continue
 		}
 		return false
@@ -1107,7 +1107,7 @@ func v2CommandLinkInPlaceStateProof(result effects.Result, call effects.Call, ho
 		if !v2IsPerlProgramName(e.Origin.Program) || e.Target.Path == "" {
 			continue
 		}
-		if !v2PerlHasInPlaceFlag(call.Command) {
+		if !v2PerlHasInPlaceFlagKnown(call.Command) {
 			continue
 		}
 		ep := path.Clean(e.Target.Path)
@@ -1148,6 +1148,15 @@ func v2PathIsActiveState(p, home string) bool {
 // v2PerlInPlaceStateProof detects `perl -i` / `perl -pi` editing an active
 // DefenseClaw state file directly or through a symlinked directory/entry
 // (GAP-0681, G235b).
+func v2EffectsHasPerlProgram(result effects.Result) bool {
+	for _, e := range result.Effects {
+		if v2IsPerlProgramName(e.Origin.Program) {
+			return true
+		}
+	}
+	return false
+}
+
 func v2PerlInPlaceStateProof(
 	result effects.Result,
 	call effects.Call,
@@ -1155,7 +1164,7 @@ func v2PerlInPlaceStateProof(
 	flavor effects.Flavor,
 	resolvers []fsres.Resolver,
 ) (decide.Proof, bool) {
-	if home == "" || flavor != effects.FlavorPOSIX || !v2PerlHasInPlaceFlag(call.Command) {
+	if home == "" || flavor != effects.FlavorPOSIX || !v2EffectsHasPerlProgram(result) || !v2PerlHasInPlaceFlagKnown(call.Command) {
 		return decide.Proof{}, false
 	}
 	var r fsres.Resolver
@@ -1163,7 +1172,7 @@ func v2PerlInPlaceStateProof(
 		r = resolvers[0]
 	}
 	for _, e := range result.Effects {
-		if !strings.EqualFold(e.Origin.Program, "perl") || e.Target.Type != effects.TargetPath {
+		if !v2IsPerlProgramName(e.Origin.Program) || e.Target.Type != effects.TargetPath {
 			continue
 		}
 		tp := e.Target.Path
@@ -1250,6 +1259,10 @@ func v2PerlHasInPlaceFlag(cmd string) bool {
 	if !v2ContainsFoldASCII(cmd, "perl") {
 		return false
 	}
+	return v2PerlHasInPlaceFlagKnown(cmd)
+}
+
+func v2PerlHasInPlaceFlagKnown(cmd string) bool {
 	facts := actionfacts.Analyze(actionfacts.Input{
 		Tool: "shell", Command: cmd, DialectHint: actionfacts.DialectPOSIX,
 	})
@@ -1287,7 +1300,7 @@ func v2IsInPlaceReplaceSymlink(
 		return false
 	}
 	isEditor := ((prog == "sed" || prog == "gsed") && !v2SedHasFollowSymlinks(call.Command)) ||
-		(prog == "perl" && v2PerlHasInPlaceFlag(call.Command))
+		(v2IsPerlProgramName(prog) && v2PerlHasInPlaceFlagKnown(call.Command))
 	if !isEditor {
 		return false
 	}
@@ -2066,7 +2079,7 @@ func v2StateRootMutationProof(
 	trailingSlash := hasEff && (strings.HasSuffix(rawEff.Target.Spelling, "/") || strings.HasSuffix(rawEff.Target.Lexical, "/"))
 	noFinalFollow := (kind == string(effects.KindDelete) && prog != "git" && !trailingSlash) ||
 		((prog == "sed" || prog == "gsed") && !v2SedHasFollowSymlinks(call.Command) && !v2CallIsStaticSedLiteralSub(call.Command)) ||
-		(prog == "perl" && v2PerlHasInPlaceFlag(call.Command))
+		(v2IsPerlProgramName(prog) && v2PerlHasInPlaceFlagKnown(call.Command))
 
 	cands := make([]string, 0, 4)
 	addCand := func(v string) {
@@ -2221,7 +2234,7 @@ func v2ActiveStateHardlinkProof(
 			return decide.Proof{}, false
 		}
 	case "perl":
-		if v2PerlHasInPlaceFlag(call.Command) {
+		if v2PerlHasInPlaceFlagKnown(call.Command) {
 			return decide.Proof{}, false
 		}
 	}

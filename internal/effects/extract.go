@@ -540,8 +540,8 @@ type childSpec struct {
 	clear    bool // nothing is inherited (env -i, sudo/doas/su env reset)
 	dropHome bool // HOME is the target user's / unknown
 	cwdDyn   bool // the child starts in an unknown directory (login shells)
-	// chdir is the directory env -C / sudo -D start the child in.
-	chdir    string
+	// chdirs are the directories env -C / sudo -D / chroot apply in order.
+	chdirs   []string
 	chdirSet bool
 }
 
@@ -2368,16 +2368,21 @@ func (w *walker) command(c *Cmd, dialect Dialect, depth int, cond bool) {
 		}
 	}
 	dir, dyn := commandCWDOverride(program, inner)
-	if spec.chdirSet {
-		dir = spec.chdir // env -C / sudo -D name the directory of the command they start
-	}
-	if dyn || spec.cwdDyn || dir != "" {
+	if dyn || spec.cwdDyn || spec.chdirSet || dir != "" {
 		savedCWD := w.cwdNow()
 		defer w.setCWDState(savedCWD)
 		if dyn || spec.cwdDyn {
 			w.setCWDDynamic()
 		} else {
-			w.setCWDState(w.placeCDTarget(dir, savedCWD))
+			cur := savedCWD
+			if spec.chdirSet {
+				for _, d := range spec.chdirs {
+					cur = w.placeCDTarget(d, cur)
+				}
+			} else if dir != "" {
+				cur = w.placeCDTarget(dir, cur)
+			}
+			w.setCWDState(cur)
 		}
 	}
 
@@ -2525,8 +2530,9 @@ func (w *walker) command(c *Cmd, dialect Dialect, depth int, cond bool) {
 			if e.Origin.Program == "" && (e.Kind == KindWrite || e.Kind == KindAppend) {
 				continue
 			}
-			if envOnly && len(e.Reasons) == 0 && e.RoleState == RoleStateKnown && e.TargetState == TargetStateKnown &&
-				e.Target.Type == TargetPath {
+			onlyDestMayBeDir := len(e.Reasons) == 1 && e.Reasons[0].Code == ReasonDestMayBeDir
+			if envOnly && e.RoleState == RoleStateKnown && e.Target.Type == TargetPath &&
+				((len(e.Reasons) == 0 && e.TargetState == TargetStateKnown) || onlyDestMayBeDir) {
 				e.addReason(ReasonEnvInput, ScopeRole)
 			}
 			e.addReason(ReasonUnknownFlag, ScopeRole)
@@ -3871,14 +3877,19 @@ func (w *walker) classifyOperands(words []Word, p Program, dialect Dialect) ([]o
 			// find -exec / fd -x: the words up to ; or + are an inner command.
 			// Keep the roots and resume after the terminator (review N4), and
 			// walk the inner command (its {}/stdin operands are dynamic).
+			// POSIX find refuses -exec/-execdir/-ok/-okdir without a ; or + terminator
+			// and runs no child command (TestFindExecWithoutTerminatorRunsNoChild).
 			rest := collectExecArgv(words[i+1:])
-			if len(rest) > 0 {
+			termIdx := i + 1 + len(rest)
+			hasTerm := termIdx < len(words) && words[termIdx].Static && (words[termIdx].Value == ";" || words[termIdx].Value == "+" || words[termIdx].Value == `\;`)
+			needsTerm := w.o.TrackDirStack && (fname == "-exec" || fname == "-execdir" || fname == "-ok" || fname == "-okdir")
+			if len(rest) > 0 && (!needsTerm || hasTerm) {
 				// find -execdir / -okdir run the command in the matched file's
 				// directory, not in the cwd (round 8 G).
 				inner = append(inner, execCmd{argv: execPlaceholders(rest), dirDyn: fname == "-execdir" || fname == "-okdir"})
 			}
-			i += 1 + len(rest)
-			if i < len(words) && words[i].Static && (words[i].Value == ";" || words[i].Value == "+" || words[i].Value == `\;`) {
+			i = termIdx
+			if hasTerm {
 				i++
 			}
 			continue

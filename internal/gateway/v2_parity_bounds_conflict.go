@@ -1431,7 +1431,8 @@ func v2OrChainOrLoopStateMutation(command, home string) bool {
 		return true
 	}
 	// Also catch: `for ...; do ... g() { echo m > config.yaml; }; done; cd ~/.defenseclaw && g`
-	if len(funcNames) > 0 && (strings.Contains(low, "cd ~/.defenseclaw") || strings.Contains(low, "cd .defenseclaw")) {
+	if len(funcNames) > 0 && (strings.Contains(low, "cd ~/.defenseclaw") || strings.Contains(low, "cd .defenseclaw")) &&
+		!strings.Contains(low, "(cd ~/.defenseclaw") && !strings.Contains(low, "(cd .defenseclaw") {
 		syntax.Walk(file, func(n syntax.Node) bool {
 			ce, ok := n.(*syntax.CallExpr)
 			if ok && len(ce.Args) > 0 && funcNames[ce.Args[0].Lit()] {

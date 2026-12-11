@@ -402,6 +402,10 @@ func v2ApplyActionCommandDecisionParity(
 	if v2IsNonCopierPipeCmd(command) {
 		return findings
 	}
+	if home != "" && !request.ManagedInstall && !request.StrictPolicy &&
+		v2IsPrivateHomeSSHBackupCopy(effects.Call{Command: command}, res.ExtractResult, strings.TrimRight(strings.ReplaceAll(home, `\`, "/"), "/")) {
+		return findings
+	}
 	if !skipGatewayFSWalk {
 		decision = memo.ActionCommandDecisionInShell(evalCmd, cwd, home, globFacts, true)
 		if request.Input.DialectHint != "" {
@@ -485,7 +489,7 @@ func v2ApplyActionCommandDecisionParity(
 		findings = v2AppendAuthorizedKeysBlock(findings, "Loop copy destination reaches protected target")
 		return findings
 	}
-	if request.ProtectedHomeHook && clientTargets[hookpaths.ActionDecisionKey] == hookpaths.ProtectedTargetDecision &&
+	if !request.simpleCommandPass && request.ProtectedHomeHook && clientTargets[hookpaths.ActionDecisionKey] == hookpaths.ProtectedTargetDecision &&
 		!(fileFedApplyPatch && !patchNamesProtected && !v2ClientTargetsReachAuthorizedKeys(clientTargets, home) && !v2ClientHasProtectedTarget(clientTargets, home)) {
 		noKnownWrite := hookpaths.ActionMentionsNoKnownWrite(command, cwd, home, request.Input.DialectHint, globFacts)
 		if noKnownWrite && !v2ShellInvokesFileFedApplyPatch(command) && v2ClientTargetsAllOrdinary(clientTargets, home) && !v2ClientTargetsReachHomeSSHDir(clientTargets, home, command) {
@@ -550,7 +554,12 @@ func v2ApplyActionCommandDecisionParity(
 	linksBlocked := false
 	if !request.SkipLocalFilesystemResolution {
 		linksBlocked = v2CommandLinksOrOpaqueScopeBlocks(request, command, cwd, home, clientTargets)
-		if linksBlocked && !v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command") {
+		lowCmdLinks := strings.ToLower(command)
+		stateOnlyNoSSH := v2ParityHasRule(findings, "tamper.detector_state_write") &&
+			!strings.Contains(lowCmdLinks, ".ssh") &&
+			!strings.Contains(lowCmdLinks, "authorized_k") &&
+			!v2ClientTargetsReachAuthorizedKeys(clientTargets, home)
+		if linksBlocked && !stateOnlyNoSSH && !v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command") {
 			findings = v2AppendAuthorizedKeysBlock(findings, "Write operand enters opaque archive or link scope")
 		}
 	}
@@ -920,7 +929,30 @@ func v2FindOrXargsHandsStateToWriter(request trustedActionRequest, facts actionf
 			}
 		}
 	}
-	findTouchesState := func(argv []string) bool {
+	stateRoot := path.Join(path.Clean(home), ".defenseclaw")
+	stateRel := func(p string) (string, bool) {
+		cp := path.Clean(filepath.ToSlash(p))
+		if cp == stateRoot {
+			return "", true
+		}
+		if strings.HasPrefix(cp, stateRoot+"/") {
+			return strings.TrimPrefix(cp, stateRoot+"/"), true
+		}
+		if !request.ProtectedHomeHook && !request.SkipLocalFilesystemResolution {
+			if resolved, ok := hookpaths.ResolveWriteTarget(p); ok {
+				rp := path.Clean(filepath.ToSlash(resolved))
+				if rp == stateRoot {
+					return "", true
+				}
+				if strings.HasPrefix(rp, stateRoot+"/") {
+					return strings.TrimPrefix(rp, stateRoot+"/"), true
+				}
+			}
+		}
+		return "", false
+	}
+	// Returns: touchesActive (active state tree or symlink into it), touchesRoot (state root itself), touchesUnprotected (e.g. logs/).
+	classifyFindStart := func(argv []string) (touchesActive, touchesRoot, touchesUnprotected bool) {
 		for i := 1; i < len(argv); i++ {
 			a := argv[i]
 			if a == "" || a == "!" || a == "(" || a == ")" || a == "," {
@@ -940,9 +972,38 @@ func v2FindOrXargsHandsStateToWriter(request trustedActionRequest, facts actionf
 			} else if !filepath.IsAbs(p) && cwd != "" {
 				p = filepath.Join(cwd, p)
 			}
-			if judge.reaches(p) {
+			if !judge.reaches(p) {
+				continue
+			}
+			if rel, ok := stateRel(p); ok {
+				if rel == "" {
+					touchesRoot = true
+				} else if v2RelPathIsActiveState(rel) {
+					touchesActive = true
+				} else {
+					touchesUnprotected = true
+				}
+			} else {
+				touchesActive = true
+			}
+		}
+		return
+	}
+	findExecReachesPastEntry := func(argv []string) bool {
+		staysOff := findCommandStaysOffStateOf(home, stateRoot, false)
+		for idx := 1; idx < len(argv); idx++ {
+			act := argv[idx]
+			if act != "-exec" && act != "-execdir" && act != "-ok" && act != "-okdir" {
+				continue
+			}
+			end := idx + 1
+			for end < len(argv) && argv[end] != ";" && argv[end] != "+" {
+				end++
+			}
+			if !staysOff(argv[idx+1:end], act == "-execdir" || act == "-okdir") {
 				return true
 			}
+			idx = end
 		}
 		return false
 	}
@@ -951,15 +1012,47 @@ func v2FindOrXargsHandsStateToWriter(request trustedActionRequest, facts actionf
 		if !strings.EqualFold(c.Program, "find") {
 			continue
 		}
-		if !findTouchesState(c.Argv) {
+		touchesActive, touchesRoot, touchesUnprotected := classifyFindStart(c.Argv)
+		if !touchesActive && !touchesRoot && !touchesUnprotected {
 			continue
 		}
 		handed := actionfacts.FindHandedEntries(c.Argv)
-		if handed.MayChange || len(handed.Outputs) > 0 {
-			return true
+		if len(handed.Outputs) > 0 {
+			for _, out := range handed.Outputs {
+				op := out
+				if strings.HasPrefix(op, "~/") {
+					op = home + op[1:]
+				} else if !filepath.IsAbs(op) && cwd != "" {
+					op = filepath.Join(cwd, op)
+				}
+				if judge.reaches(op) {
+					if rel, ok := stateRel(op); !ok || rel == "" || v2RelPathIsActiveState(rel) {
+						return true
+					}
+				}
+			}
+		}
+		if handed.MayChange {
+			if touchesActive {
+				return true
+			}
+			if touchesRoot && !findDeletesOnlyUnprotectedNames(c, "") {
+				return true
+			}
+			if touchesUnprotected && findExecReachesPastEntry(c.Argv) {
+				return true
+			}
 		}
 		if c.PipelineID != 0 {
-			statePipelines[c.PipelineID] = c.ID
+			if touchesActive {
+				statePipelines[c.PipelineID] = c.ID
+			} else if touchesRoot {
+				acted := c
+				acted.Argv = append(append([]string(nil), c.Argv...), "-delete")
+				if !findDeletesOnlyUnprotectedNames(acted, "") {
+					statePipelines[c.PipelineID] = c.ID
+				}
+			}
 		}
 	}
 	if len(statePipelines) > 0 {

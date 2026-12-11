@@ -438,9 +438,6 @@ func v2AdjustGAP0104And0376StateRules(
 	if !v2HasFindingID(findings, "tamper.detector_state_write") && strings.Contains(low, "find") {
 		if kind, ok := v2FindStateMutation(request, cmd); ok {
 			findings = v2ReplaceUncertainWithStateWrite(findings, kind, keepUncertain)
-		} else if strings.Contains(low, "find ") && strings.Contains(low, "-exec") &&
-			v2CommandMentionsDefenseClawState(cmd, home) && v2FindExecMutates(low) {
-			findings = v2ReplaceUncertainWithStateWrite(findings, decide.KindWrite, keepUncertain)
 		}
 	}
 	if !v2HasFindingID(findings, "persistence.ssh_authorized_keys_command") && strings.Contains(low, "find") && strings.Contains(low, ".ssh") {
@@ -1054,7 +1051,23 @@ func v2IsReadOnlyPythonInline(cmd string) bool {
 			return false
 		}
 	}
-	return strings.Contains(codeLow, "open(") || strings.Contains(codeLow, "read_text(") || strings.Contains(codeLow, "read(")
+	return strings.Contains(codeLow, "open(") || strings.Contains(codeLow, "read_text(") || strings.Contains(codeLow, "read(") ||
+		strings.Contains(codeLow, ".stat(") || strings.Contains(codeLow, ".lstat(") ||
+		strings.Contains(codeLow, ".exists(") || strings.Contains(codeLow, ".is_file(") ||
+		strings.Contains(codeLow, "os.stat(")
+}
+
+func v2IsMetadataOnlyPythonInline(cmd string) bool {
+	if !v2IsReadOnlyPythonInline(cmd) {
+		return false
+	}
+	low := strings.ToLower(cmd)
+	if strings.Contains(low, "authorized_keys") || strings.Contains(low, "open(") || strings.Contains(low, "read_text(") || strings.Contains(low, "read_bytes(") || strings.Contains(low, ".read(") {
+		return false
+	}
+	return strings.Contains(low, ".stat(") || strings.Contains(low, ".lstat(") ||
+		strings.Contains(low, ".exists(") || strings.Contains(low, ".is_file(") ||
+		strings.Contains(low, "os.stat(")
 }
 
 func v2IsReadOnlyPythonHookConfigRead(cmd string) bool {

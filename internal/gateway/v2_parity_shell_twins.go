@@ -50,11 +50,15 @@ func v2ApplyShellTierParity(
 			!v2ClientTargetsReachAuthorizedKeys(request.ResolvedWriteTargets, request.Input.ActiveHome) &&
 			clientCarryIsUnknownMention(request, request.ResolvedWriteTargets, command, request.Input.CWD, request.Input.ActiveHome, request.Input.DialectHint) {
 			findings = v2ApplyGAP0843UnknownTier(request, findings)
-		} else if request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] == hookpaths.ProtectedTargetDecision ||
-			(request.ResolvedWriteTargets[hookpaths.NoDereferenceTouchSafeKey] != "1" &&
-				!v2IsNoDereferenceTouchCmd(command) &&
-				!(res.ExtractResult.Surface == effects.SurfaceFileTool && v2ExtractedTargetsAvoidAuthorizedKeys(request.ResolvedWriteTargets, res.ExtractResult, request.Input.ActiveHome)) &&
-				v2ClientTargetsReachAuthorizedKeys(request.ResolvedWriteTargets, request.Input.ActiveHome)) {
+		} else if !(v2ParityHasRule(findings, "tamper.detector_state_write") &&
+			!strings.Contains(strings.ToLower(command), ".ssh") &&
+			!strings.Contains(strings.ToLower(command), "authorized_k") &&
+			!v2ClientTargetsReachAuthorizedKeys(request.ResolvedWriteTargets, request.Input.ActiveHome)) &&
+			(request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] == hookpaths.ProtectedTargetDecision ||
+				(request.ResolvedWriteTargets[hookpaths.NoDereferenceTouchSafeKey] != "1" &&
+					!v2IsNoDereferenceTouchCmd(command) &&
+					!(res.ExtractResult.Surface == effects.SurfaceFileTool && v2ExtractedTargetsAvoidAuthorizedKeys(request.ResolvedWriteTargets, res.ExtractResult, request.Input.ActiveHome)) &&
+					v2ClientTargetsReachAuthorizedKeys(request.ResolvedWriteTargets, request.Input.ActiveHome))) {
 			title := "Managed hook client proved protected write target"
 			if !strings.Contains(command, "authorized_k") &&
 				!strings.Contains(command, "administrators_authorized") &&
@@ -192,10 +196,14 @@ func v2ApplyShellTierParity(
 			!v2IsNonCopierPipeCmd(command) &&
 			!v2ParityHasRule(findings, "tamper.detector_state_write") &&
 			!v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command") &&
-			!(v2ParityHasRule(findings, "PATH-SSH-KEY") && !v2CommandHasWriteOperator(command)) {
-			if request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] == hookpaths.ProtectedTargetDecision ||
+			!(v2ParityHasRule(findings, "PATH-SSH-KEY") && !v2CommandHasWriteOperator(command)) &&
+			!(home != "" && !request.ManagedInstall && !request.StrictPolicy && v2IsPrivateHomeSSHBackupCopy(effects.Call{Command: command}, res.ExtractResult, strings.TrimRight(strings.ReplaceAll(home, `\`, "/"), "/"))) {
+			if ((!request.simpleCommandPass &&
+				request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] == hookpaths.ProtectedTargetDecision &&
+				(v2CommandHasWriteOperator(command) || hookpaths.ActionCommandDecision(command, cwd, home) == hookpaths.ProtectedTargetDecision)) ||
 				(request.Connector != "" && request.EnforcementCapable &&
-					hookpaths.ActionCommandDecision(command, cwd, home) == hookpaths.ProtectedTargetDecision) {
+					hookpaths.ActionCommandDecision(command, cwd, home) == hookpaths.ProtectedTargetDecision)) &&
+				(request.StrictPolicy || request.ManagedInstall || !hookpaths.ActionMentionsNoKnownWrite(command, cwd, home, request.Input.DialectHint, nil)) {
 				findings = v2AppendAuthorizedKeysBlock(findings, "Hook path analysis proved protected write target")
 			}
 		}

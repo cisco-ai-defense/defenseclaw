@@ -283,7 +283,8 @@ func (p *wrapperParse) apply(fn string, val Word, has bool) {
 		p.markForeignUser(val)
 	case has && hasName(row.chdir, fn):
 		if val.Static {
-			p.w.spec.chdir, p.w.spec.chdirSet = val.Value, true
+			p.w.spec.chdirs = append(p.w.spec.chdirs, val.Value)
+			p.w.spec.chdirSet = true
 		} else {
 			p.w.spec.cwdDyn = true
 		}
@@ -353,9 +354,11 @@ func (p *wrapperParse) child(words []Word, i int) ([]Word, int) {
 			// / when NEWROOT is /, else a folder the walk cannot place
 			// (rel-1-0-10:GAP-1483: chroot / sh <<E wrote in the caller folder).
 			if words[i].Static && cleanPOSIX(words[i].Value) == "/" {
-				p.w.spec.chdir, p.w.spec.chdirSet = "/", true
+				p.w.spec.chdirs = append(p.w.spec.chdirs, "/")
+				p.w.spec.chdirSet = true
 			} else if p.w.o.TrackDirStack && words[i].Static && p.w.o.Home != "" && cleanPOSIX(words[i].Value) == cleanPOSIX(p.w.o.Home) {
-				p.w.spec.chdir, p.w.spec.chdirSet = cleanPOSIX(words[i].Value), true
+				p.w.spec.chdirs = append(p.w.spec.chdirs, cleanPOSIX(words[i].Value))
+				p.w.spec.chdirSet = true
 			} else {
 				p.w.spec.cwdDyn = true
 			}

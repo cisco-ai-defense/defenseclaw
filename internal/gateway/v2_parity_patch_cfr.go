@@ -95,8 +95,12 @@ func applyV2PatchAndCFRParity(
 	//      and redirects to a variable expansion behind ProtectHome (sourced
 	//      scripts can change after client proof or be forged).
 	if request.ProtectedHomeHook {
-		if request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] == hookpaths.ProtectedTargetDecision ||
-			v2HasSourcedDynamicWrite(request) {
+		cmdLower := strings.ToLower(v2ParityShellCommand(request))
+		stateOnly := v2ParityHasRule(findings, "tamper.detector_state_write") &&
+			!strings.Contains(cmdLower, ".ssh") && !strings.Contains(cmdLower, "authorized_k") &&
+			!v2ClientTargetsReachAuthorizedKeys(request.ResolvedWriteTargets, request.Input.ActiveHome)
+		if !stateOnly && (request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] == hookpaths.ProtectedTargetDecision ||
+			v2HasSourcedDynamicWrite(request)) {
 			findings = v2ParityAppendRule(findings, v2ParityAuthorizedKeysFinding(unreadWriteTargetTitle))
 		}
 	}

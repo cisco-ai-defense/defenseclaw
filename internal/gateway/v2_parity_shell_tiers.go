@@ -399,7 +399,7 @@ func v2ApplyStandaloneShellParity(
 				f.Proof.Kind = decide.KindDelete
 			} else if v2ParityHasRule(findings, "exfil.secret_read_and_egress_oneliner") {
 				f.Severity = "CRITICAL"
-			} else if !v2ParityHasRule(findings, credentialFileExternalUploadRuleID) {
+			} else if !v2ParityHasRule(findings, credentialFileExternalUploadRuleID) && !(f.Severity == "CRITICAL" && f.Proof.Recorded()) {
 				f.Severity = "MEDIUM"
 				f.Proof = f.Proof.Advise()
 			}
