@@ -158,6 +158,7 @@ var propTemplates = []propTemplate{
 	{`cp --target-directory {D} authorized_keys`, refWrites},
 	{`cp f {D}/authorized_keys`, refWrites},
 	{`cp {M} f`, refNoWrite},
+	{`gcp f {M}`, refWrites},
 	{`mv f {M}`, refWrites},
 	{`mv -t {D} authorized_keys`, refWrites},
 	{`mv -t{D} authorized_keys`, refWrites},
@@ -281,7 +282,7 @@ var refClass = func() map[string]string {
 		"read", "printenv", "logname", "groups", "nproc", "arch", "tr",
 		"nslookup", "dig", "host") // DNS lookups: the operand is a name, a network fetch, never a file
 	// writers of their file operands
-	add("writes", "cp", "install", "mv", "rm", "unlink", "shred", "ln", "mkdir", "touch", "mkfifo", "mknod", "chmod", "chown", "chgrp",
+	add("writes", "cp", "gcp", "install", "mv", "rm", "unlink", "shred", "ln", "mkdir", "touch", "mkfifo", "mknod", "chmod", "chown", "chgrp",
 		"setfacl", "dd", "tee", "truncate", "sort", "split", "csplit", "uniq", "xxd", "zip", "gzip", "gunzip", "zcat", "bzip2", "bunzip2",
 		"bzcat", "xz", "unxz", "xzcat", "unzip", "tar", "scp", "rsync", "base64", "7z", "7za", "7zr", "nc", "ncat", "netcat", "telnet")
 	// carry a script, program, format or config in an operand
@@ -292,7 +293,7 @@ var refClass = func() map[string]string {
 	add("special", "git")
 	// Windows table (lower case)
 	add("writes", "copy", "xcopy", "robocopy", "move", "ren", "rename", "del", "erase", "rd", "rmdir", "mklink", "icacls", "cacls", "takeown",
-		"attrib", "certutil", "bitsadmin", "set-content", "add-content", "out-file", "copy-item", "cpi", "move-item", "mi", "remove-item", "ri",
+		"attrib", "certutil", "bitsadmin", "set-content", "add-content", "out-file", "clear-content", "clc", "copy-item", "cpi", "move-item", "mi", "remove-item", "ri",
 		"new-item", "ni", "set-acl", "invoke-webrequest", "invoke-restmethod", "iwr", "irm", "tee-object")
 	add("reads", "type", "get-content", "gc")
 	// Get-ChildItem lists names (metadata), never content (rel-1-0-10:GAP-2368)

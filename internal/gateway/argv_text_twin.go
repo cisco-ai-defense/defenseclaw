@@ -186,8 +186,20 @@ func paramsStandaloneRequest(request trustedActionRequest) (trustedActionRequest
 		return trustedActionRequest{}, false
 	}
 	merged, ok := paramsEnvelopeArgs(request.Input.Args)
-	if !ok || bytes.Equal(bytes.TrimSpace(raw), bytes.TrimSpace(merged)) {
+	if !ok {
 		return trustedActionRequest{}, false
+	}
+	if bytes.Equal(bytes.TrimSpace(raw), bytes.TrimSpace(merged)) {
+		outerSuppresses := request.Input.Command != "" || len(request.Input.Argv) > 0
+		if !outerSuppresses {
+			var top map[string]json.RawMessage
+			if json.Unmarshal(request.Input.Args, &top) == nil && len(top) > 1 {
+				outerSuppresses = true
+			}
+		}
+		if !outerSuppresses {
+			return trustedActionRequest{}, false
+		}
 	}
 	wrapped, err := json.Marshal(map[string]json.RawMessage{paramsEnvelopeKey: raw})
 	if err != nil {

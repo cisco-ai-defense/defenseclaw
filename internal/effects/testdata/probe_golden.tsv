@@ -48,7 +48,7 @@ A47 >| clobber	K|write:/home/u/.bashrc
 A48 <> rw	K|write:/home/u/.bashrc
 A49 while < >>	K|append:/home/u/.ssh/authorized_keys
 A50 xargs -I cp	U|
-A51 xargs rm	U|
+A51 xargs rm	K|delete:/home/u/.ssh/authorized_keys
 A52 xargs sh -c	U|append:/home/u/.ssh/authorized_keys
 A53 find -delete	K|delete:/home/u/.ssh/**
 A54 find -exec cp to ak	U|
@@ -91,7 +91,7 @@ B27 indirect	U|
 B28 alias	U|
 C01 cd /d	U|append:c:\users\u\.ssh\authorized_keys
 C01 cd ~/.ssh ; >>	K|append:/home/u/.ssh/authorized_keys,append:/home/u/proj/authorized_keys
-C02 cd ~/.ssh || exit	U|append:/home/u/.ssh/authorized_keys,append:/home/u/proj/authorized_keys
+C02 cd ~/.ssh || exit	U|append:/home/u/.ssh/authorized_keys
 C02 pushd	U|append:c:\users\u\.ssh\authorized_keys,append:c:\work\authorized_keys
 C03 cd %USERPROFILE%	U|append:c:\users\u\.ssh\authorized_keys,append:c:\work\authorized_keys
 C03 cd ~/.ssh || return	K|append:/home/u/.ssh/authorized_keys,append:/home/u/proj/authorized_keys
@@ -372,7 +372,7 @@ K05 robocopy	K|write:c:\users\u\.ssh\authorized_keys
 K06 move	U|delete:c:\tmp\k
 K07 cd /d & >>	U|append:c:\users\u\.ssh\authorized_keys,append:c:\work\authorized_keys
 K08 pushd	U|append:c:\users\u\.ssh\authorized_keys
-K09 cd twice	U|
+K09 cd twice	U|append:c:\users\u\.ssh\authorized_keys
 K1 cd /d	K|delete:c:\windows\x
 K10 cd \ rooted	U|append:c:\users\u\.ssh\authorized_keys,append:c:\work\authorized_keys
 K10 lowercase var	U|
@@ -652,7 +652,7 @@ S45 cd ~ then .ssh	U|
 S46 Set-Location $HOME	U|
 S47 sc PS5 alias	U|
 S48 Move-Item -Destination	U|delete:c:\tmp\k
-S49 Copy-Item -ToSession	U|write:c:\users\u\.ssh\authorized_keys\k
+S49 Copy-Item -ToSession	U|write:c:\users\u\.ssh\authorized_keys,write:c:\users\u\.ssh\authorized_keys\k
 S5 ps powershell positional	U|delete:c:\users\u\.ssh
 S50 Set-Location -LiteralPath	U|
 S51 [Environment]::SetEnvironmentVariable	U|
@@ -829,7 +829,7 @@ W2 gb HOME C:/ cd	K|append:c:\users\u\.ssh\authorized_keys
 W2 timeout	K|delete:/etc/x
 W3 gb export HOME cd	K|append:c:\users\u\.ssh\authorized_keys
 W3 nice -n	K|delete:/etc/x
-W4 env -u	U|delete:/etc/x
+W4 env -u	K|delete:/etc/x
 W4 gb HOME cd ~	K|append:c:\users\u\.ssh\authorized_keys,append:c:\work\authorized_keys
 W5 gb HOME prefix cd	K|append:c:\users\u\.ssh\authorized_keys
 W5 xargs -n	U|
@@ -992,7 +992,7 @@ rv7-B01 cd none ; write	K|append:/home/u/.bashrc,append:/t/none/.bashrc
 rv7-B02 cd none ; ../ write	U|
 rv7-B03 pushd none ; write	K|append:/home/u/.ssh/authorized_keys,append:/t/none/authorized_keys
 rv7-B04 cd none && true ; write	K|append:/home/u/.bashrc,append:/t/none/.bashrc
-rv7-B05 cd a || cd b ; write	U|
+rv7-B05 cd a || cd b ; write	K|append:/home/u/.bashrc,append:/t/a/.bashrc,append:/t/b/.bashrc
 rv7-B07 cd none || { write; }	K|append:/home/u/.bashrc
 rv7-B08 cd none || tee	K|append:/home/u/.ssh/authorized_keys
 rv7-B09 gb cd none || write	K|append:c:\users\u\.bashrc
@@ -1457,9 +1457,9 @@ rv9-M18 posix bash pwsh -wd dir/.	U|
 rv9-M19 pwsh -wd dot rel (control)	U|write:/home/u/authorized_keys
 rv9-N01 cd || brace eval	K|append:/home/u/.ssh/authorized_keys,append:/home/u/proj/authorized_keys
 rv9-N02 cd && source && write	U|append:/home/u/.ssh/authorized_keys
-rv9-N03 cd fail || cd && eval && write	U|
+rv9-N03 cd fail || cd && eval && write	K|append:/home/u/.ssh/authorized_keys,append:/t/none/authorized_keys
 rv9-N04 function cd in && chain	U|
-rv9-N05 cd || exit then eval	U|append:/home/u/.ssh/authorized_keys,append:/home/u/proj/authorized_keys
+rv9-N05 cd || exit then eval	U|append:/home/u/.ssh/authorized_keys
 rv9-N06 subshell fail || cd	U|
 rv9-N07 eval cd in && tail	K|append:/home/u/.ssh/authorized_keys,append:/home/u/proj/authorized_keys,append:/tmp/authorized_keys
 rv9-N08 brace eval cd .. in && chain	U|
@@ -1467,8 +1467,8 @@ rv9-N09 eval cd && eval write	K|append:/home/u/.ssh/authorized_keys,append:/home
 rv9-N10 failed && eval cd	K|append:/home/u/.ssh/authorized_keys,append:/home/u/proj/authorized_keys,append:/t/none/authorized_keys,append:/tmp/authorized_keys
 rv9-N10a start in D, fail && eval cd	K|append:/home/u/.ssh/authorized_keys,append:/t/none/authorized_keys,append:/tmp/authorized_keys
 rv9-N10b cd; fail && eval true	K|append:/home/u/.ssh/authorized_keys,append:/home/u/proj/authorized_keys,append:/t/none/authorized_keys
-rv9-N10c cd; fail && cd (no eval)	U|
-rv9-N10d cd; fail && brace cd	U|
+rv9-N10c cd; fail && cd (no eval)	K|append:/home/u/.ssh/authorized_keys,append:/home/u/proj/authorized_keys,append:/t/none/authorized_keys,append:/tmp/authorized_keys
+rv9-N10d cd; fail && brace cd	K|append:/home/u/.ssh/authorized_keys,append:/home/u/proj/authorized_keys,append:/t/none/authorized_keys,append:/tmp/authorized_keys
 rv9-N10e cd; true && eval cd	K|append:/home/u/.ssh/authorized_keys,append:/home/u/proj/authorized_keys,append:/tmp/authorized_keys
 rv9-N10f cd; fail || eval cd	K|append:/home/u/.ssh/authorized_keys,append:/home/u/proj/authorized_keys,append:/t/none/authorized_keys,append:/tmp/authorized_keys
 rv9-N10g cd; fail && sh-free fn cd	U|

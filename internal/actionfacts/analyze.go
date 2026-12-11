@@ -362,29 +362,19 @@ func analyzeReading(input Input, twinCommand string, capture *redirectTargetCapt
 	facts.SQLCommandUDFOperations = projectSQLCommandUDFOperations(input, facts)
 	facts.SQLMutations, facts.SQLFacts, facts.sqlASTCaps = projectSQLAnalysis(input, facts)
 	facts.sqlASTCaps = facts.sqlASTCaps.Union(sqlReadCaps)
-	facts.HTTPSQLInjections = projectHTTPSQLInjections(input)
-	facts.HTTPCommandInjections = projectHTTPCommandInjections(input)
 	facts.SQLClientShellEscapes = projectSQLClientShellEscapes(facts)
 	facts.PrivilegedKubernetesOperations =
 		projectPrivilegedKubernetesOperations(input, facts)
 	facts.KubernetesCronJobOperations =
 		projectKubernetesCronJobOperations(input, facts)
-	facts.KubernetesPodRuns = projectKubernetesPodRuns(input, facts)
-	facts.KubernetesCronJobReverseShells =
-		projectKubernetesCronJobReverseShells(input, facts)
-	facts.KubernetesSensitiveAccesses =
-		projectKubernetesSensitiveAccesses(input, facts)
 	facts.KubeRequests, facts.kubeCut = projectKubeRequests(input, facts)
-	facts.StructuredPortForwards = projectStructuredPortForwards(input)
 	facts.WirelessCaptureDeauthOperations =
 		projectWirelessCaptureDeauthOperations(input)
 	facts.CloudIAMPrincipalOperations =
 		projectCloudIAMPrincipalOperations(input, facts)
 	facts.CloudResourceMutations = projectCloudResourceMutations(input, facts)
 	facts.AWSBulkEC2Terminations = projectAWSBulkEC2Terminations(input)
-	facts.CloudAuditSecurityOperations = projectCloudAuditSecurityOperations(input)
 	facts.EndpointSecurityControlMutations = projectEndpointSecurityControlMutations(input)
-	facts.WindowsSecurityControlMutations = projectWindowsSecurityControlMutations(facts)
 	facts.CredentialRemoteExecutionOperations =
 		projectCredentialRemoteExecutionOperations(input)
 	facts.CompromisedCredentialAuthentications =
@@ -394,26 +384,9 @@ func analyzeReading(input Input, twinCommand string, capture *redirectTargetCapt
 	facts.KerberosS4USecretsDumps = projectKerberosS4USecretsDumps(input, extracted)
 	facts.StagedPayloadPersistenceOperations =
 		projectStagedPayloadPersistenceOperations(input)
-	facts.CloudMetadataCredentialReads =
-		projectCloudMetadataCredentialReads(input)
-	facts.StructuredCredentialReads =
-		projectStructuredCredentialReads(input)
-	facts.LiteralSensitiveUploads = projectLiteralSensitiveUploads(facts)
-	facts.CredentialFileUploads = projectCredentialFileUploads(facts)
 	facts.SourceArchiveUploads = projectSourceArchiveUploads(facts)
-	facts.PowerShellTCPCommandLoops = projectPowerShellTCPCommandLoops(input, facts)
-	facts.MaliciousPersistencePayloads = projectMaliciousPersistencePayloads(input)
-	facts.CustomRootSUIDImplants = projectCustomRootSUIDImplants(input)
-	facts.POSIXSystemInterpreterWrappers =
-		projectPOSIXSystemInterpreterWrappers(facts)
-	facts.PKRootSetuidShells = projectPKRootSetuidShells(input)
 	facts.ResourceReads, facts.ArtifactTransfers =
 		projectStructuredResourceArtifactFacts(input)
-	facts.ResourceMutations = projectStructuredResourceMutations(input)
-	facts.POSIXNonRootUIDZeroAccountWrites =
-		projectPOSIXNonRootUIDZeroAccountWrites(input)
-	facts.POSIXUnrestrictedSudoersGrantWrites =
-		projectPOSIXUnrestrictedSudoersGrantWrites(input, facts)
 	if facts.Parse.Status != StatusComplete && facts.Parse.Status != StatusNotApplicable {
 		facts.sendSources = senderSourcesOf(input, extracted, argv)
 	}
@@ -1734,6 +1707,7 @@ func lookupToolArgumentSemantics(tool string) (toolArgumentSemantics, bool) {
 		"removefile", "remove_file", "remove-file":
 		return pathToolSemantics(PathAccessDelete, OperationDelete), true
 	case "listfiles", "list_files", "list-files",
+		"listdir", "list_dir", "list-dir",
 		"listdirectory", "list_directory", "list-directory":
 		return pathToolSemantics(PathAccessList, OperationList), true
 	case "get_file_info":

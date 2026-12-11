@@ -63,6 +63,9 @@ func overBoundToolArgsFindings(ctx context.Context, action trustedActionRequest,
 	if issue == "" || !nonShellToolApplies(action, mcpServer) {
 		return findings
 	}
+	if _, twinRead := overLimitCommandBoundedTwinRequest(action, actionfacts.Analyze(action.Input)); twinRead {
+		return findings
+	}
 	projections, unread := substrateMCPProjectionsRead(action.Input.Args, substrateMCPMaxProjections, true, !actionfacts.KnownTool(action.Input.Tool))
 	for _, projection := range projections {
 		twin := action

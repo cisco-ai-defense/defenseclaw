@@ -1005,7 +1005,7 @@ func (a *APIServer) inspectToolPolicy(req *ToolInspectRequest) *ToolInspectVerdi
 // /inspect/tool names for its command, when it is absolute; the session's is
 // not known there.
 func inspectToolTrustedShellCWD(dir string) string {
-	if filepath.IsAbs(dir) || strings.HasPrefix(dir, "/") {
+	if filepath.IsAbs(dir) || strings.HasPrefix(dir, "/") || (windowsHookHost() && windowsShapedPath(dir)) {
 		return dir
 	}
 	return ""
@@ -1028,6 +1028,8 @@ func (a *APIServer) inspectToolPolicyCtx(ctx context.Context, req *ToolInspectRe
 	// slower than ours answered 504, which the OpenClaw plugin blocks. A
 	// native hook caller is already in its call; this begins nothing more.
 	defer hookpaths.HookCall()()
+	endScope := actionfacts.BeginCallScope()
+	defer endScope()
 	ctx = withCallTargetMemo(ctx)
 	actionTool := req.Tool
 	if strings.EqualFold(strings.TrimSpace(req.Connector), "opencode") {
@@ -1036,9 +1038,10 @@ func (a *APIServer) inspectToolPolicyCtx(ctx context.Context, req *ToolInspectRe
 	actionTool, actionArgs := agentHookNativeFileView(actionTool, req.Args)
 	action := trustedActionRequest{
 		Input: actionfacts.Input{
-			Tool:       actionTool,
-			Args:       actionArgs,
-			ActiveHome: hookActiveHome(ctx),
+			Tool:            actionTool,
+			Args:            actionArgs,
+			ActiveHome:      hookActiveHome(ctx),
+			WindowsHookHost: windowsHookHost(),
 		},
 		LegacyText:         string(req.Args),
 		Connector:          req.Connector,
@@ -1235,14 +1238,35 @@ func (a *APIServer) toolBlockListVerdict(ctx context.Context, req *ToolInspectRe
 // in one is contained here with the same answer: the evaluation-fault finding,
 // a block in every pack (evaluation_fault.go). It never reaches the hook's
 // fail-mode answer, an allow in a fail-open profile (GAP-1914).
-func trustedToolCallFindings(ctx context.Context, action trustedActionRequest, mcpServer string, secureClient bool) (findings []RuleFinding) {
-	if action.aliasPending != nil && !action.aliasTwin {
-		action.aliasPending.scheduledRequest = action
-		action.aliasPending.scheduledRequest.aliasPending = nil
-		action.aliasPending.scheduleReady = true
+func trustedToolCallFindingsOf(ctx context.Context, action trustedActionRequest, mcpServer string, secureClient bool) (findings []RuleFinding) {
+	if action.preservedHookConfigTargets == nil {
+		action.preservedHookConfigTargets = &effectKnownHookConfigTargets{}
 	}
-	if action.accountLookup == nil {
-		action.accountLookup = &accountLookupMemo{}
+	findings = inspectDispatchTrustedAction(ctx, action)
+	if trustedToolLaneFaultHook != nil {
+		trustedToolLaneFaultHook(action)
+	}
+	findings = outboundPIIFindings(action, findings)
+	paramsGuards := paramsGuardViews(action)
+	if !secureClient {
+		findings = agentHookConfigFindings(ctx, action, findings)
+		for _, paramsGuard := range paramsGuards {
+			findings = agentHookConfigFindings(ctx, paramsGuard, findings)
+		}
+	}
+	findings = v2TrustedToolCallParityFindings(ctx, action, findings, mcpServer, secureClient)
+	findings = defenseClawControlFindings(ctx, action, findings)
+	for _, paramsGuard := range paramsGuards {
+		findings = defenseClawControlFindings(ctx, paramsGuard, findings)
+	}
+	return findings
+}
+
+func trustedToolCallFindings(ctx context.Context, action trustedActionRequest, mcpServer string, secureClient bool) (findings []RuleFinding) {
+	endScope := actionfacts.BeginCallScope()
+	defer endScope()
+	if action.guestMemo == nil && isSandboxHookRequest(ctx) {
+		action.guestMemo = &guestReadingMemo{}
 	}
 	if action.wrapperMemo == nil {
 		action.wrapperMemo = &canonicalWrapperMemo{}
@@ -1253,228 +1277,9 @@ func trustedToolCallFindings(ctx context.Context, action trustedActionRequest, m
 			findings = evaluationFaultFindings(evaluatorFaultTitle, action.EnforcementCapable)
 		}
 	}()
-	wrapperTwin, raiseOnlyWrapper, unmodeledRunner := wrapperRaiseOnlyTwinRequest(action)
-	exactWrapper := false
-	if !raiseOnlyWrapper && !unmodeledRunner {
-		wrapperTwin, exactWrapper = wrapperExactTwinRequest(action)
-	}
-	primaryAction := action
-	if exactWrapper {
-		// trustedToolCallFindings evaluates wrapperTwin in full below and folds
-		// its findings via withRaiseOnlyExactWrapperFindings (a superset of
-		// wrappedStateMutationRules), so the primary dispatch does not need to
-		// run a duplicate any-program wrapper twin for the same command
-		// (rel-1-0-10:GAP-2325).
-		primaryAction.skipAnyProgramWrapperCommand = wrapperTwin.Input.Command
-	}
-	findings = trustedToolCallFindingsOf(ctx, primaryAction, mcpServer, secureClient)
-	// An MCP or app tool call whose arguments pass the shared reading's
-	// bounds is also judged on bounded projections and gets the unknown tier,
-	// never a silent allow (substrate-1:GAP-1096).
-	findings = overBoundToolArgsFindings(ctx, action, findings, mcpServer, secureClient)
-	if !action.paramsAlternativeTwin && !actionfacts.KnownTool(action.Input.Tool) {
-		alternatives, cut := paramsAlternativeArgs(action.Input.Args)
-		for _, args := range alternatives {
-			view := action
-			view.Input.Args = args
-			view.LegacyText = string(args)
-			view.paramsAlternativeTwin, view.aliasTwin = true, true
-			view.aliasPending, view.conflictSource, view.guestMemo, view.wrapperMemo = nil, nil, nil, nil
-			view.record, view.recordTelemetry = nil, nil
-			findings = withOverLimitTwinFindings(findings, paramsAlternativeProven(trustedToolCallFindings(ctx, view, mcpServer, secureClient)))
-		}
-		if cut {
-			findings = withUnknownFinding(findings, boundedTruncatedFinding(bounded.Of(bounded.Depth), action.EnforcementCapable))
-		}
-	}
-	for _, nested := range windowsNestedReadings(action) {
-		// A statement the call runs inside a subexpression, an operand, a
-		// loop body or a powershell -c or cmd /c script is judged by the
-		// dispatch inside it; every other reading judges it here, on top of
-		// the call's findings, as it judges the same statement sent alone
-		// (rel-1-0-10:GAP-0998, GAP-1226). A script the dispatch does not
-		// read is judged by every reading, as a script reading of the call.
-		if nested.unjudged {
-			findings = withHostTwinFindings(findings, trustedToolCallFindingsOf(ctx, nested.request, mcpServer, secureClient))
-			continue
-		}
-		from := len(findings)
-		findings = withFloorRaiseOnlyMark(nested.request, trustedToolCallLaneFindings(ctx, nested.request, findings, mcpServer, secureClient), from)
-	}
-	if twin, ok := localCommandLinkTwinRequest(action); ok {
-		// The shell call as it runs once its links are followed (command
-		// cat key-link, echo x > cfg-link): every reading of the call, the
-		// hook config guard included, judges it too, and it only adds
-		// findings (rel-1-0-10:GAP-1243).
-		findings = withOverLimitTwinFindings(findings, trustedToolCallFindingsOf(ctx, twin, mcpServer, secureClient))
-	}
-	if twin, ok := cmdReadingTwinRequest(action); ok {
-		// The CMD reading of a Windows shell call placed in PowerShell whose
-		// text holds a cmd %NAME% expansion: every reading of the call judges
-		// it, as they judge the spelling with the variable written out
-		// (rel-1-0-10:GAP-0999), and it only adds findings.
-		findings = withOverLimitTwinFindings(findings, trustedToolCallFindingsOf(ctx, twin, mcpServer, secureClient))
-	}
-	claims := substrateGuestClaimsFrom(ctx)
-	twins, twinsCut := substrateGuestCommandTwinRequests(action, claims)
-	for _, twin := range twins {
-		// A Substrate actor's shell call as it reads once the actor's file
-		// system has followed its links (cd -P a/b/ssh, eval "cat key-link",
-		// echo x > claude-dir/settings.json, cd sub && echo x >> dc-link):
-		// every reading of the call, the hook config guard included, judges
-		// it too, and it only adds findings (substrate-1 GAP-0546, GAP-0547,
-		// GAP-0623).
-		findings = withOverLimitTwinFindings(findings, trustedToolCallFindingsOf(ctx, twin, mcpServer, secureClient))
-	}
-	if unmodeledRunner {
-		findings = withTrustedActionLimitFinding(findings, action.EnforcementCapable)
-	}
-	if exactWrapper || raiseOnlyWrapper {
-		var plain []RuleFinding
-		if raiseOnlyWrapper {
-			// Relative child paths and links need the same local path reading
-			// that a direct child call receives.
-			plain = trustedToolCallFindings(ctx, wrapperTwin, mcpServer, secureClient)
-		} else {
-			plain = trustedToolCallFindingsOf(ctx, wrapperTwin, mcpServer, secureClient)
-		}
-		if exactWrapper && (action.Connector == "claudecode" || action.Connector == "codex") &&
-			otherHomeTildeReleaseParity(action, actionfacts.Analyze(action.Input)) {
-			// The child is only another reading of this wrapper. Do not let
-			// its hypothetical /home/name/../ path promote an unresolved
-			// prefix that the release wrapper reader allowed. A resolved
-			// account or positive client target disqualifies this case.
-			kept := plain[:0]
-			for _, finding := range plain {
-				if finding.RuleID != "persistence.ssh_authorized_keys_command" && finding.RuleID != "PATH-SSH-DIR" {
-					kept = append(kept, finding)
-				}
-			}
-			plain = kept
-		}
-		if exactWrapper && exactWrapperRunsSudoCurl(action) {
-			for index := range plain {
-				if canonicalTrustedRuleID(plain[index].RuleID) == "SEC-AWS-KEY" {
-					plain[index].Proof = plain[index].Proof.Advise()
-				}
-			}
-		}
-		findings = withRaiseOnlyExactWrapperFindings(findings, plain, action.PolicyTier)
-		if raiseOnlyWrapper {
-			if childDirTwin, ok := wrapperUnknownParentPWDChildDirRequest(action); ok {
-				findings = withRaiseOnlyExactWrapperFindings(findings, trustedToolCallFindings(ctx, childDirTwin, mcpServer, secureClient), action.PolicyTier)
-			}
-		}
-		if exactWrapper && action.windowsShellDialect && action.Input.DialectHint == "" && wrapperTwin.Input.DialectHint != "" {
-			catalogTwin := wrapperTwin
-			catalogTwin.Input.DialectHint = ""
-			if slices.ContainsFunc(actionfacts.Analyze(catalogTwin.Input).Commands, func(c actionfacts.CommandFact) bool {
-				return c.Effect == actionfacts.EffectExecute && hasOperation(c, actionfacts.OperationCopy)
-			}) {
-				findings = withWindowsWrappedCopyCatalogGrade(findings, trustedToolCallFindingsOf(ctx, catalogTwin, mcpServer, secureClient))
-			}
-		}
-	}
-	if execTwin, ok := bareExecRaiseOnlyTwinRequest(action); ok {
-		findings = withRaiseOnlyExactWrapperFindings(findings,
-			trustedToolCallFindings(ctx, execTwin, mcpServer, secureClient), action.PolicyTier)
-	}
-	if loginTwin, ok := loginShellLinkedWriteTwinRequest(action); ok {
-		findings = withRaiseOnlyExactWrapperFindings(findings,
-			trustedToolCallFindings(ctx, loginTwin, mcpServer, secureClient), action.PolicyTier)
-	}
-	if twin, ok := genericTextWindowsTwinRequest(action); ok {
-		// A generic tool's command text on a Windows hook host is judged as
-		// the PowerShell tool's call with every reading it gets, and that
-		// reading only adds findings (rel-1-0-10:GAP-2533).
-		findings = withOverLimitTwinFindings(findings, genericTextWindowsTwinProven(trustedToolCallFindings(ctx, twin, mcpServer, secureClient)))
-	}
-	if twin, ok := genericTextWindowsTwinRequestView(action, true); ok {
-		findings = withOverLimitTwinFindings(findings, genericTextWindowsTwinProven(trustedToolCallFindings(ctx, twin, mcpServer, secureClient)))
-	}
-	standaloneParams, hasStandaloneParams := paramsStandaloneRequest(action)
-	if hasStandaloneParams {
-		if twin, ok := genericTextWindowsTwinRequestView(standaloneParams, true); ok {
-			findings = withOverLimitTwinFindings(findings, genericTextWindowsTwinProven(trustedToolCallFindings(ctx, twin, mcpServer, secureClient)))
-		}
-	}
-	if twin, ok := argvTextTwinRequest(action); ok {
-		// A generic tool's command given as a word list ({"argv": [...]},
-		// a spawn program and its list) is judged by every reading as its
-		// text too; a finding only the text gets marks the call unread, for
-		// review, and never takes the text's verdict (rel-1-0-10:GAP-2440).
-		findings = withArgvTextTwinMark(findings, trustedToolCallFindingsOf(ctx, twin, mcpServer, secureClient), action.EnforcementCapable)
-	}
-	if twin, ok := argvTextTwinRequestView(action, true); ok {
-		findings = withArgvTextTwinMark(findings, trustedToolCallFindingsOf(ctx, twin, mcpServer, secureClient), action.EnforcementCapable)
-	}
-	if hasStandaloneParams {
-		if twin, ok := argvTextTwinRequestView(standaloneParams, true); ok {
-			findings = withArgvTextTwinMark(findings, trustedToolCallFindingsOf(ctx, twin, mcpServer, secureClient), action.EnforcementCapable)
-		}
-	}
-	if twin, ok := spawnApartTwinRequest(action); ok {
-		// A generic tool's spawn program and its list, read as one argv, are
-		// also read apart as they were before the join, and that reading only
-		// raises the call (rel-1-0-10:GAP-2646).
-		findings = withSpawnApartFindings(findings, trustedToolCallFindingsOf(ctx, twin, mcpServer, secureClient))
-	}
-	if claims != nil && (claims.cut || twinsCut) {
-		// Its kit claims were cut: a word or argument past the cut may
-		// write through a link the laptop follows and blocks, so the call
-		// gets the unknown tier of the pack, never a clean allow
-		// (substrate-1 GAP-0622).
-		findings = withUnknownFinding(findings, boundedTruncatedFinding(bounded.Of(bounded.Paths), action.EnforcementCapable))
-	}
-	return dropRedundantUncertainEffect(withEffectsFoldedIntoCall(findings))
-}
-
-func trustedToolCallFindingsOf(ctx context.Context, action trustedActionRequest, mcpServer string, secureClient bool) []RuleFinding {
-	if action.accountLookup == nil {
-		action.accountLookup = &accountLookupMemo{}
-	}
-	if action.guestMemo == nil {
-		// The rule dispatch and the lanes below (the sandbox hook-config
-		// guard) share the guest placement of one input (guestReadingMemo).
-		action.guestMemo = &guestReadingMemo{}
-	}
-	if action.wrapperMemo == nil {
-		action.wrapperMemo = &canonicalWrapperMemo{}
-	}
-	// Dispatch finishes the effect lane before the legacy hook reader runs.
-	// The request copies share only this call's proven target set.
-	action.preservedHookConfigTargets = &effectKnownHookConfigTargets{}
-	return withFloorRaiseOnlyMark(action, trustedToolCallLaneFindings(ctx, action, inspectDispatchTrustedAction(ctx, action), mcpServer, secureClient), 0)
-}
-
-// trustedToolCallLaneFindings adds to findings every reading of the call but
-// the rule dispatch: proved high-severity writes, outbound PII, the agent
-// hook configuration targets, the MCP/app and shell tool effects and the
-// DefenseClaw control guard.
-func trustedToolCallLaneFindings(ctx context.Context, action trustedActionRequest, findings []RuleFinding, mcpServer string, secureClient bool) []RuleFinding {
-	if trustedToolLaneFaultHook != nil {
-		trustedToolLaneFaultHook(action)
-	}
-	findings = provedHighWriteFindings(ctx, action, findings)
-	findings = outboundPIIFindings(action, findings)
-	paramsGuards := paramsGuardViews(action)
-	if !secureClient {
-		findings = agentHookConfigFindings(ctx, action, findings)
-		for _, paramsGuard := range paramsGuards {
-			findings = agentHookConfigFindings(ctx, paramsGuard, findings)
-		}
-	}
-	// An MCP or app tool is read as effects (internal/toolshape): the path it
-	// names, its SQL, code, settings and send destinations (rel-1-0-10:GAP-0016).
-	findings = nonShellToolFindings(ctx, action, findings, mcpServer)
-	findings = shellToolFindings(ctx, action, findings)
-	// The DefenseClaw CLI, gateway and services are not an agent's to stop
-	// (GAP-0596): the rule holds on every install, Secure Client included.
-	findings = defenseClawControlFindings(ctx, action, findings)
-	for _, paramsGuard := range paramsGuards {
-		findings = defenseClawControlFindings(ctx, paramsGuard, findings)
-	}
-	return dropRedundantUncertainEffect(findings)
+	findings = trustedToolCallFindingsOf(ctx, action, mcpServer, secureClient)
+	findings = v2ParityWrapToolCallFindings(ctx, action, findings, mcpServer, secureClient)
+	return v2ParityFinalizeFindings(ctx, action.LegacyText, findings)
 }
 
 func (a *APIServer) inspectTrustedToolPolicyCtx(
@@ -1485,6 +1290,9 @@ func (a *APIServer) inspectTrustedToolPolicyCtx(
 	action.StrictPolicy = a.strictPolicyTierForHook(ctx, action.Connector)
 	action.PolicyTier, action.Tiers = configTierTable(a.decisionConfig(ctx), action.Connector)
 	action.ManagedInstall = a.managedInstallForHook(ctx)
+	if action.ResolvedWriteTargets == nil {
+		action.ResolvedWriteTargets = resolvedWritesFromContext(ctx)
+	}
 	// managed_enterprise: Cisco AI Defense is the sole decision-maker.
 	// Skip static block/allow + MCP-server block, connector regex packs,
 	// CodeGuard, and the judge lane; AID inspects the tool call directly
@@ -1528,7 +1336,11 @@ func (a *APIServer) inspectTrustedToolPolicyCtx(
 	}
 	if allowed {
 		cfg := a.decisionConfig(ctx)
-		if (cfg == nil || !cfg.SecureClientIntegration()) &&
+		secureClient := cfg != nil && cfg.SecureClientIntegration()
+		if v2StaticAllowOverride(ctx, action, secureClient) {
+			allowed = false
+		}
+		if !secureClient &&
 			(len(provedHighWriteFindings(ctx, action, nil)) != 0 ||
 				len(agentHookConfigFindings(ctx, action, nil)) != 0) {
 			allowed = false
@@ -2053,17 +1865,8 @@ func codeGuardScanPatch(rulesDir string, parsed map[string][]json.RawMessage, be
 }
 
 type codeGuardPatchFile struct {
-	path, sourcePath    string
+	path                string
 	content, oldContent string
-	section             int
-	moved               bool
-	deleted             bool
-	armorHint           bool
-	anchorArmor         bool
-	existingFile        bool
-	oldLines, newLines  []string
-	changeContext       string
-	endOfFile           bool
 }
 
 // codeGuardPatchFiles reads the files of every apply_patch envelope in text
@@ -3885,35 +3688,18 @@ func (a *APIServer) inspectAuditEvent(r *http.Request, route, action, target, de
 		structured["connector"] = connectorName
 	}
 	auditCallerIdentity(ctx).addTo(structured)
-	var auditAgentID, auditInstallRoot, auditClaimedRoot, auditHostID string
-	var auditAgentVerified, auditHasVerify bool
 	if identityFactsEnabled.Load() {
 		if id, verified := agentIdentityFromContext(ctx); verified {
 			structured["defenseclaw.agent.identity.id"] = id
-			identity := AgentIdentityFromContext(ctx)
-			auditAgentID = id
-			auditAgentVerified = verified
-			auditHasVerify = true
-			auditInstallRoot = agentRootText(identity.InstallRoot)
-			if claimed := agentRootText(identity.ClaimedRoot); claimed != "" {
-				auditClaimedRoot = claimed
-			}
-			auditHostID = agentIdentityHostID()
 		}
 	}
 	return audit.Event{
-		Action:                 action,
-		AgentIdentityID:        auditAgentID,
-		AgentIdentityVerified:  auditAgentVerified,
-		AgentIdentityHasVerify: auditHasVerify,
-		AgentInstallRoot:       auditInstallRoot,
-		AgentClaimedRoot:       auditClaimedRoot,
-		AgentHostID:            auditHostID,
-		Target:                 target,
-		Details:                details,
-		Severity:               "INFO",
-		Connector:              connectorName,
-		Structured:             structured,
+		Action:     action,
+		Target:     target,
+		Details:    details,
+		Severity:   "INFO",
+		Connector:  connectorName,
+		Structured: structured,
 	}
 }
 

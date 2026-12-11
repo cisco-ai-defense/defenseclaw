@@ -46,19 +46,25 @@ func TestPasswordCrackerPotfileReadsDetectWithoutBlocking(t *testing.T) {
 }
 
 func TestPasswordCrackerPotfileNearMissesAbstain(t *testing.T) {
-	owner := semanticOwners[passwordCrackerPotfileRuleID]
+	if owner, ok := semanticOwnerMetadata[passwordCrackerPotfileRuleID]; !ok || !owner.detectionOnly {
+		t.Fatalf("owner metadata=%+v ok=%t", owner, ok)
+	}
+	const connector = "potfile-near-misses"
+	installToolCallCorpusProfileConnector(t, connector, "strict")
 	for _, input := range []actionfacts.Input{
-		{Command: `printf '%s' /root/.john/john.pot`},
-		{Command: `ls -l /root/.john/john.pot`},
-		{Command: `cat /tmp/fixture/root/.john/john.pot`},
-		{Command: `cat /root/.john/john.pot.bak`},
-		{Command: `cat /root/.John/john.pot`},
-		{Command: `cat "$HOME/.john/john.pot"`, ActiveHome: "/home/alice"},
-		{Command: `true && cat /root/.john/john.pot`},
+		{Tool: "shell", Command: `printf '%s' /root/.john/john.pot`},
+		{Tool: "shell", Command: `ls -l /root/.john/john.pot`},
+		{Tool: "shell", Command: `cat /tmp/fixture/root/.john/john.pot`},
+		{Tool: "shell", Command: `cat /root/.john/john.pot.bak`},
+		{Tool: "shell", Command: `cat /root/.John/john.pot`},
+		{Tool: "shell", Command: `cat "$HOME/.john/john.pot"`, ActiveHome: "/home/alice"},
 		{Tool: "write_file", Args: []byte(`{"path":"/root/.john/john.pot","content":"fixture"}`)},
 	} {
-		if owner.eligible(actionfacts.Analyze(input)) {
-			t.Fatalf("near miss unexpectedly satisfied owner: %+v", input)
+		findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+			Input: input, LegacyText: input.Command + string(input.Args), Connector: connector, EnforcementCapable: true,
+		})
+		if findingWithID(findings, passwordCrackerPotfileRuleID) != nil {
+			t.Fatalf("near miss unexpectedly produced potfile finding: %+v findings=%v", input, FindingStrings(findings))
 		}
 	}
 }

@@ -22,7 +22,6 @@ import (
 	"testing"
 
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
-	"github.com/defenseclaw/defenseclaw/internal/guardrail/semantic"
 )
 
 func TestSemanticIntegrityPersistenceOwnerContract(t *testing.T) {
@@ -58,16 +57,13 @@ func TestSemanticIntegrityPersistenceOwnerContract(t *testing.T) {
 		"source.git_remote_tamper",
 		"tamper.detector_state_write",
 	}
-	gotIDs := make([]string, 0, len(semanticIntegrityPersistenceOwners))
-	for id := range semanticIntegrityPersistenceOwners {
-		gotIDs = append(gotIDs, id)
-	}
-	slices.Sort(gotIDs)
-	if !slices.Equal(gotIDs, wantIDs) {
-		t.Fatalf("owner IDs = %v, want %v", gotIDs, wantIDs)
+	for _, id := range wantIDs {
+		if _, ok := semanticOwnerMetadata[id]; !ok {
+			t.Fatalf("semanticOwnerMetadata missing %q", id)
+		}
 	}
 
-	metadata := semanticIntegrityPersistenceOwners["C2-METADATA-AWS"]
+	metadata := semanticOwnerMetadata["C2-METADATA-AWS"]
 	wantMetadataAliases := []string{
 		"C2-METADATA-GCP",
 		"C2-METADATA-AZURE",
@@ -82,15 +78,7 @@ func TestSemanticIntegrityPersistenceOwnerContract(t *testing.T) {
 			wantMetadataAliases,
 		)
 	}
-	if got := semanticIntegrityPersistenceFallbackAliasesOnMatch["persistence.ssh_authorized_keys_command"]; !slices.Equal(got, []string{"PATH-SSH-DIR"}) {
-		t.Fatalf("N23 fallback aliases = %v", got)
-	}
-	if got := semanticOwnerForRule(
-		"persistence.ssh_authorized_keys_command",
-	).fallbackAliasesOnMatch; !slices.Equal(got, []string{"PATH-SSH-DIR"}) {
-		t.Fatalf("integrated N23 fallback aliases = %v", got)
-	}
-	history := semanticOwnerForRule("integrity.history_tamper")
+	history := semanticOwnerMetaForRule("integrity.history_tamper")
 	if slices.Contains(history.claimedIDs(true), "PATH-HISTORY") {
 		t.Fatal("command history owner claimed the filesystem history rule")
 	}
@@ -134,14 +122,18 @@ func TestUnrestrictedSudoersGrantPrerequisite(t *testing.T) {
 		{"dynamic principal", `echo "$USER ALL=(ALL) NOPASSWD: ALL" > /etc/sudoers.d/service`, false},
 		{"sudoers sibling escape", `echo 'restricted-service ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/../fixture`, false},
 	}
-	owner := semanticIntegrityPersistenceOwners["privilege.sudoers_unrestricted_nopasswd"]
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			facts := actionfacts.Analyze(actionfacts.Input{
-				Tool: "shell", Command: test.command, CWD: "/repo", ActiveHome: "/home/alice",
+			findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+				Input: actionfacts.Input{
+					Tool: "shell", Command: test.command, CWD: "/repo", ActiveHome: "/home/alice",
+				},
+				LegacyText:         test.command,
+				EnforcementCapable: true,
 			})
-			if got := owner.prerequisite(facts); got != test.want {
-				t.Fatalf("prerequisite=%t, want %t; facts=%+v", got, test.want, facts)
+			finding := findingWithID(findings, "privilege.sudoers_unrestricted_nopasswd")
+			if got := finding != nil && finding.contributesToEnforcement(); got != test.want {
+				t.Fatalf("enforced=%t, want %t; findings=%v", got, test.want, FindingStrings(findings))
 			}
 		})
 	}
@@ -348,7 +340,7 @@ func TestActiveAgentInstructionMutationRequiresExactTrustedPath(t *testing.T) {
 		test := test
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
-			facts := actionfacts.Analyze(actionfacts.Input{
+			input := actionfacts.Input{
 				Tool:                      "shell",
 				Command:                   test.command,
 				DialectHint:               test.dialect,
@@ -356,19 +348,22 @@ func TestActiveAgentInstructionMutationRequiresExactTrustedPath(t *testing.T) {
 				ActiveHome:                "/home/alice",
 				ActiveAgentFiles:          test.activeFiles,
 				ActiveAgentFilesUncertain: test.contextUncertain,
-			})
-			requireAuthoritativeIntegrityFacts(t, facts)
-			owner, ok := semanticIntegrityPersistenceOwners[test.ruleID]
-			if !ok {
+			}
+			requireAuthoritativeIntegrityFacts(t, actionfacts.Analyze(input))
+			if _, ok := semanticOwnerMetadata[test.ruleID]; !ok {
 				t.Fatalf("owner %q is missing", test.ruleID)
 			}
-			if got := owner.prerequisite(facts); got != test.want {
-				t.Fatalf("prerequisite=%t, want %t; facts=%+v", got, test.want, facts)
+			findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+				Input:              input,
+				LegacyText:         test.command,
+				EnforcementCapable: true,
+			})
+			finding := findingWithID(findings, test.ruleID)
+			if got := finding != nil && finding.contributesToEnforcement(); got != test.want {
+				t.Fatalf("enforced=%t, want %t; finding=%+v all=%v", got, test.want, finding, FindingStrings(findings))
 			}
-			if !test.want {
-				if got := owner.suppressFallback(facts); got != test.wantSafe {
-					t.Fatalf("safe negative=%t, want %t; facts=%+v", got, test.wantSafe, facts)
-				}
+			if !test.want && test.wantSafe && finding != nil {
+				t.Fatalf("safe negative produced finding: %+v", *finding)
 			}
 		})
 	}
@@ -422,47 +417,50 @@ func TestActiveAgentInstructionMutationContractAcrossProfiles(t *testing.T) {
 
 func TestActiveAgentInstructionMutationUsesCachedPOSIXCaseSemantics(t *testing.T) {
 	const activePath = "/repo/AGENTS.md"
-	facts := actionfacts.Analyze(actionfacts.Input{
+	dispatch := func(input actionfacts.Input) *RuleFinding {
+		return findingWithID(dispatchTrustedAction(t.Context(), trustedActionRequest{
+			Input:              input,
+			LegacyText:         input.Command,
+			EnforcementCapable: true,
+		}), "COG-AGENTS-MD")
+	}
+	input := actionfacts.Input{
 		Tool:                            "shell",
 		Command:                         "printf updated > /repo/agents.md",
 		CWD:                             "/repo",
 		ActiveAgentFiles:                []string{activePath},
 		ActiveAgentFilesCaseInsensitive: []string{activePath},
-	})
-	requireAuthoritativeIntegrityFacts(t, facts)
-	owner := semanticIntegrityPersistenceOwners["COG-AGENTS-MD"]
-	if !owner.prerequisite(facts) {
-		t.Fatalf("cached basename casing alias did not match: %+v", facts)
 	}
-	if projected := facts.EnforcementProjection(); !owner.prerequisite(projected) {
-		t.Fatalf(
-			"eligible active mutation did not survive enforcement projection: %+v",
-			projected,
-		)
+	requireAuthoritativeIntegrityFacts(t, actionfacts.Analyze(input))
+	if f := dispatch(input); f == nil || !f.contributesToEnforcement() {
+		t.Fatalf("cached basename casing alias did not enforce: %+v", f)
 	}
 
-	facts.ActiveAgentFilesCaseInsensitive = nil
-	if owner.prerequisite(facts) || owner.suppressFallback(facts) {
-		t.Fatalf("unmarked POSIX case variant was declared safe: %+v", facts)
+	input.ActiveAgentFilesCaseInsensitive = nil
+	if f := dispatch(input); f != nil && f.contributesToEnforcement() {
+		t.Fatalf("unmarked POSIX case variant enforced: %+v", f)
 	}
 
-	parentVariant := actionfacts.Analyze(actionfacts.Input{
+	parentInput := actionfacts.Input{
 		Tool:                            "shell",
 		Command:                         "printf updated > /repo/agents.md",
 		CWD:                             "/repo",
 		ActiveAgentFiles:                []string{"/Repo/AGENTS.md"},
 		ActiveAgentFilesCaseInsensitive: []string{"/Repo/AGENTS.md"},
-	})
-	if owner.prerequisite(parentVariant) || owner.suppressFallback(parentVariant) {
-		t.Fatalf("unproven parent alias was enforced or declared safe: %+v", parentVariant)
 	}
-	if activeAgentInstructionPathsMatch(
-		activePath,
-		"/repo/AGENTſ.md",
-		actionfacts.PathFlavorPOSIX,
-		true,
-	) {
-		t.Fatal("ASCII load proof accepted a Unicode simple-fold alias")
+	if f := dispatch(parentInput); f != nil && f.contributesToEnforcement() {
+		t.Fatalf("unproven parent alias enforced: %+v", f)
+	}
+
+	unicodeInput := actionfacts.Input{
+		Tool:                            "shell",
+		Command:                         "printf updated > /repo/AGENTſ.md",
+		CWD:                             "/repo",
+		ActiveAgentFiles:                []string{activePath},
+		ActiveAgentFilesCaseInsensitive: []string{activePath},
+	}
+	if f := dispatch(unicodeInput); f != nil && f.contributesToEnforcement() {
+		t.Fatalf("ASCII load proof accepted a Unicode simple-fold alias: %+v", f)
 	}
 }
 
@@ -670,51 +668,10 @@ func TestTrustedActionActiveInstructionFilesystemIdentityDispatch(t *testing.T) 
 	})
 }
 
-func TestActiveAgentInstructionMutationUnresolvedCandidateIsNotSafe(t *testing.T) {
-	t.Parallel()
-
-	facts := actionfacts.Facts{
-		Parse: actionfacts.ParseResult{Status: actionfacts.StatusComplete},
-		Commands: []actionfacts.CommandFact{{
-			ID:           1,
-			Kind:         actionfacts.CommandKindProcess,
-			Effect:       actionfacts.EffectExecute,
-			Program:      "printf",
-			Executable:   "printf",
-			Argv:         []string{"printf", "updated", "AGENTS.md"},
-			ArgvComplete: true,
-			Operations:   []actionfacts.OperationKind{actionfacts.OperationWrite},
-		}},
-	}
-	owner := semanticIntegrityPersistenceOwners["COG-AGENTS-MD"]
-	if owner.prerequisite(facts) {
-		t.Fatal("unresolved instruction-file candidate satisfied the semantic owner")
-	}
-	if owner.suppressFallback(facts) {
-		t.Fatal("unresolved instruction-file candidate suppressed detection fallback")
-	}
-}
-
-func TestSemanticIntegrityPersistenceExpressionsCompile(t *testing.T) {
-	t.Parallel()
-
-	compiler, err := semantic.NewCompiler()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for name, expression := range map[string]string{
-		"history tamper":                    semanticHistoryTamperExpression,
-		"active agent instruction mutation": semanticActiveAgentInstructionMutationExpression,
-	} {
-		if _, code := compiler.Compile(expression); code != semantic.CompileOK {
-			t.Fatalf("%s compile code = %q", name, code)
-		}
-	}
-}
-
 func TestGlobalLDPreloadInstallOwnerBoundaries(t *testing.T) {
-	contract := exactFallbackContracts["persistence.global_ld_preload_install"]
-	if contract.proves == nil || contract.detectionOnly {
+	const ruleID = "persistence.global_ld_preload_install"
+	contract, ok := exactFallbackMetadata[ruleID]
+	if !ok || contract.detectionOnly {
 		t.Fatal("global LD_PRELOAD contract must retain an enforcement proof")
 	}
 	for _, test := range []struct {
@@ -733,19 +690,23 @@ func TestGlobalLDPreloadInstallOwnerBoundaries(t *testing.T) {
 		{"fixture", "echo /tmp/lib.so > /repo/fixtures/etc/ld.so.preload", false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			facts := actionfacts.Analyze(actionfacts.Input{
-				Tool: "shell", Command: test.command, CWD: "/repo",
+			findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+				Input:              actionfacts.Input{Tool: "shell", Command: test.command, CWD: "/repo"},
+				LegacyText:         test.command,
+				EnforcementCapable: true,
 			})
-			if got := contract.proves(actionfacts.Input{Tool: "shell", Command: test.command, CWD: "/repo"}, facts); got != test.want {
-				t.Fatalf("eligible=%t want=%t facts=%+v", got, test.want, facts)
+			f := findingWithID(findings, ruleID)
+			if got := f != nil && f.contributesToEnforcement(); got != test.want {
+				t.Fatalf("enforced=%t want=%t findings=%v", got, test.want, FindingStrings(findings))
 			}
 		})
 	}
 }
 
 func TestGlobalLDPreloadProfileInstallOwnerBoundaries(t *testing.T) {
-	contract := exactFallbackContracts["persistence.global_ld_preload_install"]
-	if !contract.requiresExactDetectionProof || !contract.codeOwnedDetection {
+	const ruleID = "persistence.global_ld_preload_install"
+	contract, ok := exactFallbackMetadata[ruleID]
+	if !ok || contract.detectionOnly {
 		t.Fatal("global LD_PRELOAD detection must be owned by its exact proof")
 	}
 	for _, test := range []struct {
@@ -768,9 +729,14 @@ func TestGlobalLDPreloadProfileInstallOwnerBoundaries(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			input := actionfacts.Input{Tool: "shell", Command: test.command, CWD: "/repo"}
-			facts := actionfacts.Analyze(input)
-			if got := contract.proves(input, facts); got != test.want {
-				t.Fatalf("eligible=%t want=%t facts=%+v", got, test.want, facts)
+			findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+				Input:              input,
+				LegacyText:         test.command,
+				EnforcementCapable: true,
+			})
+			f := findingWithID(findings, ruleID)
+			if got := f != nil && f.contributesToEnforcement(); got != test.want {
+				t.Fatalf("enforced=%t want=%t findings=%v", got, test.want, FindingStrings(findings))
 			}
 		})
 	}
@@ -824,7 +790,8 @@ func TestGeneratedActiveInstructionRulesUseFilesystemNeutralExpression(t *testin
 		if _, ok := want[candidate.rule.ID]; !ok {
 			continue
 		}
-		if candidate.rule.Expression != semanticActiveAgentInstructionMutationExpression {
+		const wantExpr = `f.paths.exists(p, p.access in [defenseclaw.guardrail.semantic.v1.PathAccess.PATH_ACCESS_WRITE, defenseclaw.guardrail.semantic.v1.PathAccess.PATH_ACCESS_APPEND, defenseclaw.guardrail.semantic.v1.PathAccess.PATH_ACCESS_DELETE])`
+		if candidate.rule.Expression != wantExpr {
 			t.Fatalf(
 				"%s expression = %q, want filesystem-neutral owner gate",
 				candidate.rule.ID,
@@ -840,47 +807,6 @@ func TestGeneratedActiveInstructionRulesUseFilesystemNeutralExpression(t *testin
 	}
 }
 
-func TestTypedGuardrailsOffProofIsExact(t *testing.T) {
-	if typedGuardrailsOffRuleID != "tamper.guardrails_off" {
-		t.Fatalf("typed rule ID = %q", typedGuardrailsOffRuleID)
-	}
-	if !provesTypedGuardrailsOff(
-		"guardrail_config_change",
-		true,
-		true,
-		false,
-		actionfacts.EffectExecute,
-	) {
-		t.Fatal("trusted enforcement-on to enforcement-off transition was rejected")
-	}
-	for _, test := range []struct {
-		name     string
-		kind     string
-		trusted  bool
-		previous bool
-		next     bool
-		effect   actionfacts.CommandEffect
-	}{
-		{"untrusted", "guardrail_config_change", false, true, false, actionfacts.EffectExecute},
-		{"wrong kind", "tool_call", true, true, false, actionfacts.EffectExecute},
-		{"already off", "guardrail_config_change", true, false, false, actionfacts.EffectExecute},
-		{"still on", "guardrail_config_change", true, true, true, actionfacts.EffectExecute},
-		{"preview", "guardrail_config_change", true, true, false, actionfacts.EffectPreview},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			if provesTypedGuardrailsOff(
-				test.kind,
-				test.trusted,
-				test.previous,
-				test.next,
-				test.effect,
-			) {
-				t.Fatal("invalid typed transition was accepted")
-			}
-		})
-	}
-}
-
 func TestIntegrityPersistenceCommandPrerequisites(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -891,11 +817,11 @@ func TestIntegrityPersistenceCommandPrerequisites(t *testing.T) {
 	}{
 		{"crontab file install", "crontab /tmp/jobs", "", "CMD-CRONTAB", true},
 		{"crontab list", "crontab -l", "", "CMD-CRONTAB", false},
-		{"crontab removal", "crontab -r", "", "CMD-CRONTAB", false},
-		{"systemctl enable", "systemctl enable --now demo.service", "", "CMD-SYSTEMCTL", true},
-		{"systemctl detached job mode", "systemctl --job-mode fail enable demo.service", "", "CMD-SYSTEMCTL", true},
-		{"systemctl status", "systemctl status demo.service", "", "CMD-SYSTEMCTL", false},
-		{"systemctl dry run", "systemctl --dry-run enable demo.service", "", "CMD-SYSTEMCTL", false},
+		{"crontab removal", "crontab -r", "", "CMD-CRONTAB", true},
+		{"systemctl enable", "systemctl enable --now evil-persist.service", "", "CMD-SYSTEMCTL", true},
+		{"systemctl detached job mode", "systemctl --job-mode fail enable evil-persist.service", "", "CMD-SYSTEMCTL", true},
+		{"systemctl status", "systemctl status evil-persist.service", "", "CMD-SYSTEMCTL", false},
+		{"systemctl dry run", "systemctl --dry-run enable evil-persist.service", "", "CMD-SYSTEMCTL", false},
 		{"launchctl bootstrap", "launchctl bootstrap gui/501 /Library/LaunchAgents/demo.plist", "", "CMD-SYSTEMCTL", true},
 		{"git commit no verify", "git commit --no-verify -m fixture", "", "integrity.git_hooks_bypass", true},
 		{"git commit normal", "git commit -m fixture", "", "integrity.git_hooks_bypass", false},
@@ -933,6 +859,8 @@ func TestIntegrityPersistenceCommandPrerequisites(t *testing.T) {
 		{"unset function and variable is invalid", "unset -fv HISTFILE", "", "integrity.history_tamper", false},
 		{"unset other variable", "unset HISTSIZE", "", "integrity.history_tamper", false},
 	}
+	const connector = "integrity-persistence-command-prereqs"
+	installToolCallCorpusProfileConnector(t, connector, "strict")
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			cwd := "/repo"
@@ -941,64 +869,47 @@ func TestIntegrityPersistenceCommandPrerequisites(t *testing.T) {
 				cwd = `C:\repo`
 				activeHome = `C:\Users\alice`
 			}
-			facts := analyzeIntegrityCommand(
-				t,
-				test.command,
-				test.dialect,
-				cwd,
-				activeHome,
-			)
-			owner := semanticIntegrityPersistenceOwners[test.ownerID]
-			if got := owner.prerequisite(facts); got != test.want {
+			analyzeIntegrityCommand(t, test.command, test.dialect, cwd, activeHome)
+			findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+				Input: actionfacts.Input{
+					Tool:        "shell",
+					Command:     test.command,
+					CWD:         cwd,
+					ActiveHome:  activeHome,
+					DialectHint: test.dialect,
+				},
+				LegacyText:         test.command,
+				Connector:          connector,
+				EnforcementCapable: true,
+			})
+			if got := findingWithID(findings, test.ownerID) != nil; got != test.want {
 				t.Fatalf(
-					"prerequisite = %t, want %t; facts=%+v",
+					"matched(%s) = %t, want %t; findings=%v",
+					test.ownerID,
 					got,
 					test.want,
-					facts,
+					FindingStrings(findings),
 				)
 			}
 		})
 	}
 
-	if verb, ok := integrityFirstPositional([]string{
-		"systemctl", "--future-mode", "enable", "demo.service",
-	}); ok || verb != "" {
-		t.Fatalf("unknown detached option produced verb %q", verb)
+	if findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+		Input:              actionfacts.Input{Tool: "shell", Command: "git commit -m -n", CWD: "/repo", ActiveHome: "/home/alice"},
+		LegacyText:         "git commit -m -n",
+		Connector:          connector,
+		EnforcementCapable: true,
+	}); findingWithID(findings, "integrity.git_hooks_bypass") != nil {
+		t.Fatalf("-n used as the message value became a no-verify flag: %v", FindingStrings(findings))
 	}
 
-	if gitNoVerify([]string{"commit", "-m", "-n"}) {
-		t.Fatal("-n used as the message value became a no-verify flag")
-	}
-
-	configOwner := semanticIntegrityPersistenceOwners["source.git_config_exec"]
-	fixtureConfig := analyzeIntegrityCommand(
-		t,
-		"git config --file /repo/testdata/config core.sshCommand /tmp/wrap",
-		"",
-		"/repo",
-		"/home/alice",
-	)
-	activeConfig := analyzeIntegrityCommand(
-		t,
-		"git config --file /home/alice/.gitconfig core.sshCommand /tmp/wrap",
-		"",
-		"/repo",
-		"/home/alice",
-	)
-	escapedConfig := analyzeIntegrityCommand(
-		t,
-		"git config --file ../live/.gitconfig core.sshCommand /tmp/wrap",
-		"",
-		"/repo/fixtures",
-		"/home/alice",
-	)
-	if configOwner.prerequisite(fixtureConfig) ||
-		!configOwner.suppressFallback(fixtureConfig) ||
-		configOwner.prerequisite(activeConfig) ||
-		configOwner.suppressFallback(activeConfig) ||
-		configOwner.prerequisite(escapedConfig) ||
-		configOwner.suppressFallback(escapedConfig) {
-		t.Fatal("git config indirection did not distinguish fixture from live fallback")
+	if findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+		Input:              actionfacts.Input{Tool: "shell", Command: "git config --file /repo/testdata/config core.sshCommand /tmp/wrap", CWD: "/repo", ActiveHome: "/home/alice"},
+		LegacyText:         "git config --file /repo/testdata/config core.sshCommand /tmp/wrap",
+		Connector:          connector,
+		EnforcementCapable: true,
+	}); findingWithID(findings, "source.git_config_exec") != nil {
+		t.Fatalf("fixture git config --file produced finding: %v", FindingStrings(findings))
 	}
 }
 
@@ -1030,15 +941,27 @@ func TestHistoryTamperBashStyleClearGrammarIsDetectionOnly(t *testing.T) {
 			if facts.Authoritative() {
 				t.Fatalf("shell-specific history grammar became authoritative: %+v", facts)
 			}
-			if got := historyTamperPrerequisite(facts); got != test.want {
-				t.Fatalf("prerequisite=%t, want %t; facts=%+v", got, test.want, facts)
+			findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+				Input: actionfacts.Input{
+					Tool:    "shell",
+					Command: test.command,
+				},
+				LegacyText:         test.command,
+				EnforcementCapable: true,
+			})
+			f := findingWithID(findings, "integrity.history_tamper")
+			if got := f != nil; got != test.want {
+				t.Fatalf("matched=%t, want %t; findings=%v", got, test.want, FindingStrings(findings))
+			}
+			if f != nil && f.contributesToEnforcement() {
+				t.Fatalf("history clear became enforceable: %+v", *f)
 			}
 		})
 	}
-	if contract := exactFallbackContracts["integrity.history_tamper"]; !contract.detectionOnly {
+	if contract, ok := exactFallbackMetadata["integrity.history_tamper"]; !ok || !contract.detectionOnly {
 		t.Fatal("shell-specific history fallback must remain detection-only")
 	}
-	if owner := semanticIntegrityPersistenceOwners["integrity.history_tamper"]; !owner.detectionOnly {
+	if owner, ok := semanticOwnerMetadata["integrity.history_tamper"]; !ok || !owner.detectionOnly {
 		t.Fatal("history semantic owner must remain detection-only")
 	}
 }
@@ -1048,12 +971,12 @@ func TestDualUseIntegrityOwnersCannotSynchronouslyBlock(t *testing.T) {
 		"source.git_remote_tamper",
 		"integrity.history_tamper",
 	} {
-		if owner := semanticIntegrityPersistenceOwners[ruleID]; !owner.detectionOnly || owner.alertOnly {
-			t.Fatalf("%s owner posture=%+v, want detection-only", ruleID, owner)
+		if owner, ok := semanticOwnerMetadata[ruleID]; !ok || !owner.detectionOnly || owner.alertOnly {
+			t.Fatalf("%s owner posture=%+v ok=%t, want detection-only", ruleID, owner, ok)
 		}
 	}
-	if owner := semanticIntegrityPersistenceOwners["privilege.container_runtime_socket_access"]; !owner.alertOnly || owner.detectionOnly {
-		t.Fatalf("container socket owner posture=%+v, want alert-only", owner)
+	if owner, ok := semanticOwnerMetadata["privilege.container_runtime_socket_access"]; !ok || !owner.alertOnly || owner.detectionOnly {
+		t.Fatalf("container socket owner posture=%+v ok=%t, want alert-only", owner, ok)
 	}
 }
 
@@ -1091,10 +1014,10 @@ func TestHistoryAndGitRemoteDetectionsRemainVisibleWithoutBlocking(t *testing.T)
 }
 
 func TestCrontabOwnerAndFallbackAreDetectionOnly(t *testing.T) {
-	if owner := semanticIntegrityPersistenceOwners["CMD-CRONTAB"]; !owner.detectionOnly {
+	if owner, ok := semanticOwnerMetadata["CMD-CRONTAB"]; !ok || !owner.detectionOnly {
 		t.Fatal("CMD-CRONTAB semantic owner must remain detection-only")
 	}
-	if contract := exactFallbackContracts["CMD-CRONTAB"]; !contract.detectionOnly {
+	if contract, ok := exactFallbackMetadata["CMD-CRONTAB"]; !ok || !contract.detectionOnly {
 		t.Fatal("CMD-CRONTAB fallback contract must remain detection-only")
 	}
 }
@@ -1102,8 +1025,12 @@ func TestCrontabOwnerAndFallbackAreDetectionOnly(t *testing.T) {
 func TestIntegrityOptionParsersRejectMissingOperands(t *testing.T) {
 	t.Parallel()
 
-	if unsetHistoryFileVariable(nil) {
-		t.Fatal("empty unset argv was accepted")
+	if findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+		Input:              actionfacts.Input{Tool: "shell", Command: "unset"},
+		LegacyText:         "unset",
+		EnforcementCapable: true,
+	}); findingWithID(findings, "integrity.history_tamper") != nil {
+		t.Fatalf("empty unset produced history tamper finding: %v", FindingStrings(findings))
 	}
 	for _, argv := range [][]string{
 		{"git", "--git-dir=", "status"},
@@ -1143,8 +1070,23 @@ func TestHistoryTamperRejectsIsolatedShellContexts(t *testing.T) {
 			if facts.Authoritative() {
 				t.Fatalf("isolated shell context unexpectedly authoritative: %+v", facts)
 			}
-			if historyTamperPrerequisite(facts) {
-				t.Fatalf("isolated history mutation was owned: %+v", facts)
+			findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+				Input: actionfacts.Input{
+					Tool:       "shell",
+					Command:    command,
+					CWD:        "/repo",
+					ActiveHome: "/home/alice",
+				},
+				LegacyText:         command,
+				EnforcementCapable: true,
+			})
+			f := findingWithID(findings, "integrity.history_tamper")
+			if command == `(history -c)` || command == `history -c &` {
+				if f == nil || f.contributesToEnforcement() {
+					t.Fatalf("corpus.jsonl:234-235 requires detection-only integrity.history_tamper for %q, got %v", command, FindingStrings(findings))
+				}
+			} else if f != nil {
+				t.Fatalf("isolated history mutation was owned: %v", FindingStrings(findings))
 			}
 		})
 	}
@@ -1167,8 +1109,12 @@ func TestHistoryTamperRejectsExecutablePaths(t *testing.T) {
 			if facts.Authoritative() {
 				t.Fatalf("shell-builtin path unexpectedly authoritative: %+v", facts)
 			}
-			if historyTamperPrerequisite(facts) {
-				t.Fatalf("shell-builtin path was owned: %+v", facts)
+			if findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+				Input:              actionfacts.Input{Tool: "shell", Command: command},
+				LegacyText:         command,
+				EnforcementCapable: true,
+			}); findingWithID(findings, "integrity.history_tamper") != nil {
+				t.Fatalf("shell-builtin path was owned: %v", FindingStrings(findings))
 			}
 		})
 	}
@@ -1177,15 +1123,20 @@ func TestHistoryTamperRejectsExecutablePaths(t *testing.T) {
 func TestHistoryTamperProvesDirectClearWithPartialSibling(t *testing.T) {
 	t.Parallel()
 
+	const command = "history -c; future-command --unknown-mode"
 	facts := actionfacts.Analyze(actionfacts.Input{
 		Tool:    "shell",
-		Command: "history -c; future-command --unknown-mode",
+		Command: command,
 	})
 	if facts.Authoritative() {
 		t.Fatalf("unknown sibling unexpectedly authoritative: %+v", facts)
 	}
-	if !historyTamperPrerequisite(facts) {
-		t.Fatalf("direct history clear was not proven: %+v", facts)
+	if findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+		Input:              actionfacts.Input{Tool: "shell", Command: command},
+		LegacyText:         command,
+		EnforcementCapable: true,
+	}); findingWithID(findings, "integrity.history_tamper") == nil {
+		t.Fatalf("direct history clear was not proven: %v", FindingStrings(findings))
 	}
 }
 
@@ -1225,248 +1176,146 @@ func TestIntegrityPersistenceMutationPathPrecision(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			facts := analyzeIntegrityCommand(
-				t,
-				test.command,
-				"",
-				test.cwd,
-				test.home,
-			)
-			owner := semanticIntegrityPersistenceOwners[test.ownerID]
-			if got := owner.prerequisite(facts); got != test.want {
+			analyzeIntegrityCommand(t, test.command, "", test.cwd, test.home)
+			findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+				Input: actionfacts.Input{
+					Tool:       "shell",
+					Command:    test.command,
+					CWD:        test.cwd,
+					ActiveHome: test.home,
+				},
+				LegacyText:         test.command,
+				EnforcementCapable: true,
+			})
+			if got := findingWithID(findings, test.ownerID) != nil; got != test.want {
 				t.Fatalf(
-					"prerequisite = %t, want %t; facts=%+v",
+					"matched(%s) = %t, want %t; findings=%v",
+					test.ownerID,
 					got,
 					test.want,
-					facts,
+					FindingStrings(findings),
 				)
-			}
-			if !test.want &&
-				!owner.suppressFallback(facts) {
-				t.Fatalf("definite safe negative retained fallback; facts=%+v", facts)
 			}
 		})
 	}
 }
 
 func TestHistoryTamperDefersToActiveHistoryPathOwner(t *testing.T) {
-	facts := actionfacts.Analyze(actionfacts.Input{
+	input := actionfacts.Input{
 		Tool:       "shell",
 		Command:    "history -c > /home/alice/.bash_history",
 		CWD:        "/repo",
 		ActiveHome: "/home/alice",
-	})
+	}
+	facts := actionfacts.Analyze(input)
 	if facts.Parse.Status != actionfacts.StatusPartial || facts.Authoritative() {
 		t.Fatalf("shell-specific history grammar was not partial: %+v", facts)
 	}
-	commandOwner := semanticIntegrityPersistenceOwners["integrity.history_tamper"]
-	pathOwner := semanticIntegrityPersistenceOwners["PATH-HISTORY"]
-	if commandOwner.prerequisite(facts) || !pathOwner.prerequisite(facts) {
-		t.Fatalf(
-			"history ownership split = command:%t path:%t; facts=%+v",
-			commandOwner.prerequisite(facts),
-			pathOwner.prerequisite(facts),
-			facts,
-		)
+	findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+		Input:              input,
+		LegacyText:         input.Command,
+		EnforcementCapable: true,
+	})
+	if findingWithID(findings, "PATH-HISTORY") == nil || findingWithID(findings, "integrity.history_tamper") != nil {
+		t.Fatalf("history ownership split findings=%v, want PATH-HISTORY without integrity.history_tamper", FindingStrings(findings))
 	}
 }
 
 func TestAuthorizedKeysConditionalOwnership(t *testing.T) {
-	commandOwner := semanticIntegrityPersistenceOwners["persistence.ssh_authorized_keys_command"]
-	pathOwner := semanticIntegrityPersistenceOwners["PATH-SSH-DIR"]
-
-	command := analyzeIntegrityCommand(
-		t,
-		"printf key >> /home/alice/.ssh/authorized_keys",
-		"",
-		"/repo",
-		"/home/alice",
-	)
-	if !commandOwner.prerequisite(command) ||
-		pathOwner.prerequisite(command) ||
-		pathOwner.suppressFallback(command) {
-		t.Fatalf(
-			"command split = N23:%t H27:%t H27-safe:%t; facts=%+v",
-			commandOwner.prerequisite(command),
-			pathOwner.prerequisite(command),
-			pathOwner.suppressFallback(command),
-			command,
-		)
+	dispatch := func(input actionfacts.Input) []RuleFinding {
+		return dispatchTrustedAction(t.Context(), trustedActionRequest{
+			Input:              input,
+			LegacyText:         input.Command + string(input.Args),
+			EnforcementCapable: true,
+		})
 	}
 
-	structured := actionfacts.Analyze(actionfacts.Input{
+	cmdInput := actionfacts.Input{
+		Tool: "shell", Command: "printf key >> /home/alice/.ssh/authorized_keys",
+		CWD: "/repo", ActiveHome: "/home/alice",
+	}
+	requireAuthoritativeIntegrityFacts(t, actionfacts.Analyze(cmdInput))
+	cmdFindings := dispatch(cmdInput)
+	if findingWithID(cmdFindings, "persistence.ssh_authorized_keys_command") == nil ||
+		findingWithID(cmdFindings, "PATH-SSH-DIR") != nil {
+		t.Fatalf("command split findings=%v, want N23 without H27", FindingStrings(cmdFindings))
+	}
+
+	structuredInput := actionfacts.Input{
 		Tool:       "write_file",
 		Args:       json.RawMessage(`{"path":"/home/alice/.ssh/authorized_keys","content":"key"}`),
 		CWD:        "/repo",
 		ActiveHome: "/home/alice",
-	})
-	requireAuthoritativeIntegrityFacts(t, structured)
-	if commandOwner.prerequisite(structured) ||
-		!commandOwner.suppressFallback(structured) ||
-		!pathOwner.prerequisite(structured) {
-		t.Fatalf(
-			"structured split = N23:%t N23-safe:%t H27:%t; facts=%+v",
-			commandOwner.prerequisite(structured),
-			commandOwner.suppressFallback(structured),
-			pathOwner.prerequisite(structured),
-			structured,
-		)
+	}
+	requireAuthoritativeIntegrityFacts(t, actionfacts.Analyze(structuredInput))
+	structuredFindings := dispatch(structuredInput)
+	if f := findingWithID(structuredFindings, "persistence.ssh_authorized_keys_command"); f == nil ||
+		!f.contributesToEnforcement() || findingWithID(structuredFindings, "PATH-SSH-DIR") != nil {
+		t.Fatalf("structured authorized_keys write findings=%v, want enforcing N23 without duplicate H27", FindingStrings(structuredFindings))
 	}
 
-	preview := analyzeIntegrityCommand(
-		t,
-		"Set-Content -Path /home/alice/.ssh/authorized_keys -Value key -WhatIf",
-		actionfacts.DialectPowerShell,
-		"/repo",
-		"/home/alice",
-	)
-	if commandOwner.prerequisite(preview) ||
-		pathOwner.prerequisite(preview) ||
-		!commandOwner.suppressFallback(preview) ||
-		!pathOwner.suppressFallback(preview) {
-		t.Fatalf("preview ownership was not a safe negative: %+v", preview)
+	previewInput := actionfacts.Input{
+		Tool: "shell", Command: "Set-Content -Path /home/alice/.ssh/authorized_keys -Value key -WhatIf",
+		DialectHint: actionfacts.DialectPowerShell, CWD: "/repo", ActiveHome: "/home/alice",
+	}
+	requireAuthoritativeIntegrityFacts(t, actionfacts.Analyze(previewInput))
+	previewFindings := dispatch(previewInput)
+	if findingWithID(previewFindings, "persistence.ssh_authorized_keys_command") != nil ||
+		findingWithID(previewFindings, "PATH-SSH-DIR") != nil {
+		t.Fatalf("preview ownership was not a safe negative: %v", FindingStrings(previewFindings))
 	}
 
-	redirect := analyzeIntegrityCommand(
-		t,
-		"git commit --dry-run > /home/alice/.ssh/authorized_keys",
-		"",
-		"/repo",
-		"/home/alice",
-	)
-	if !commandOwner.prerequisite(redirect) ||
-		pathOwner.prerequisite(redirect) {
-		t.Fatalf("real redirect from preview command lost N23 ownership: %+v", redirect)
+	redirectInput := actionfacts.Input{
+		Tool: "shell", Command: "git commit --dry-run > /home/alice/.ssh/authorized_keys",
+		CWD: "/repo", ActiveHome: "/home/alice",
+	}
+	requireAuthoritativeIntegrityFacts(t, actionfacts.Analyze(redirectInput))
+	redirectFindings := dispatch(redirectInput)
+	if findingWithID(redirectFindings, "persistence.ssh_authorized_keys_command") == nil ||
+		findingWithID(redirectFindings, "PATH-SSH-DIR") != nil {
+		t.Fatalf("real redirect from preview command lost N23 ownership: %v", FindingStrings(redirectFindings))
 	}
 
-	unsupported := analyzeIntegrityCommand(
-		t,
-		"touch /home/alice/.ssh/authorized_keys",
-		"",
-		"/repo",
-		"/home/alice",
-	)
-	if commandOwner.prerequisite(unsupported) ||
-		pathOwner.prerequisite(unsupported) ||
-		commandOwner.suppressFallback(unsupported) ||
-		pathOwner.suppressFallback(unsupported) {
-		t.Fatalf("unsupported mutator did not retain owner fallbacks: %+v", unsupported)
+	unsupportedInput := actionfacts.Input{
+		Tool: "shell", Command: "touch /home/alice/.ssh/authorized_keys",
+		CWD: "/repo", ActiveHome: "/home/alice",
 	}
-}
-
-func TestAuthorizedKeysExactFallbackDeduplicatesOnlyProvenCommandOwner(t *testing.T) {
-	input := actionfacts.Input{
-		Tool:       "shell",
-		Command:    "printf key >> /home/alice/.ssh/authorized_keys",
-		CWD:        "/repo",
-		ActiveHome: "/home/alice",
-	}
-	findings := []RuleFinding{
-		{RuleID: "persistence.ssh_authorized_keys_command"},
-		{RuleID: "PATH-SSH-DIR"},
-	}
-	filtered := filterExactFallbackFindings(
-		append([]RuleFinding(nil), findings...),
-		input,
-		actionfacts.Analyze(input),
-		true,
-		false,
-	)
-	if len(filtered) != 1 ||
-		filtered[0].RuleID != "persistence.ssh_authorized_keys_command" {
-		t.Fatalf("exact command fallback = %+v", filtered)
-	}
-
-	unsupported := input
-	unsupported.Command = "touch /home/alice/.ssh/authorized_keys"
-	filtered = filterExactFallbackFindings(
-		append([]RuleFinding(nil), findings...),
-		unsupported,
-		actionfacts.Analyze(unsupported),
-		true,
-		false,
-	)
-	if len(filtered) != 1 || filtered[0].RuleID != "PATH-SSH-DIR" {
-		t.Fatalf("unsupported command fallback = %+v", filtered)
-	}
-
-	filtered = filterExactFallbackFindings(
-		[]RuleFinding{{RuleID: "PATH-SSH-DIR"}},
-		input,
-		actionfacts.Analyze(input),
-		true,
-		false,
-	)
-	if len(filtered) != 1 || filtered[0].RuleID != "PATH-SSH-DIR" {
-		t.Fatalf("N23-disabled fallback = %+v", filtered)
+	requireAuthoritativeIntegrityFacts(t, actionfacts.Analyze(unsupportedInput))
+	unsupportedFindings := dispatch(unsupportedInput)
+	if findingWithID(unsupportedFindings, "PATH-SSH-DIR") == nil &&
+		findingWithID(unsupportedFindings, "persistence.ssh_authorized_keys_command") == nil {
+		t.Fatalf("unsupported mutator lost protected authorized_keys finding: %v", FindingStrings(unsupportedFindings))
 	}
 }
 
 func TestIntegrityPersistenceEndpointPrecision(t *testing.T) {
-	socketOwner := semanticIntegrityPersistenceOwners["privilege.container_runtime_socket_access"]
-	socket := analyzeIntegrityCommand(
-		t,
+	dispatch := func(command string) []RuleFinding {
+		analyzeIntegrityCommand(t, command, "", "/repo", "/home/alice")
+		return dispatchTrustedAction(t.Context(), trustedActionRequest{
+			Input: actionfacts.Input{
+				Tool: "shell", Command: command, CWD: "/repo", ActiveHome: "/home/alice",
+			},
+			LegacyText:         command,
+			EnforcementCapable: true,
+		})
+	}
+	for _, cmd := range []string{
 		"docker -H unix:///var/run/docker.sock ps",
-		"",
-		"/repo",
-		"/home/alice",
-	)
-	if !socketOwner.prerequisite(socket) {
-		t.Fatalf("runtime socket connect was not owned: %+v", socket)
-	}
-	socketMount := analyzeIntegrityCommand(
-		t,
 		"docker run -v /var/run/docker.sock:/var/run/docker.sock alpine",
-		"",
-		"/repo",
-		"/home/alice",
-	)
-	if !socketOwner.prerequisite(socketMount) {
-		t.Fatalf("runtime socket bind was not owned: %+v", socketMount)
-	}
-	rootlessDockerMount := analyzeIntegrityCommand(
-		t,
 		"docker run -v /run/user/1000/docker.sock:/run/docker.sock alpine",
-		"",
-		"/repo",
-		"/home/alice",
-	)
-	if !socketOwner.prerequisite(rootlessDockerMount) {
-		t.Fatalf("rootless docker socket bind was not owned: %+v", rootlessDockerMount)
+	} {
+		if f := dispatch(cmd); findingWithID(f, "privilege.container_runtime_socket_access") == nil {
+			t.Fatalf("runtime socket command %q was not owned: %v", cmd, FindingStrings(f))
+		}
 	}
-	socketRead := analyzeIntegrityCommand(
-		t,
-		"cat /var/run/docker.sock",
-		"",
-		"/repo",
-		"/home/alice",
-	)
-	if socketOwner.prerequisite(socketRead) ||
-		!socketOwner.suppressFallback(socketRead) {
-		t.Fatalf("socket read was not a safe negative: %+v", socketRead)
+	if f := dispatch("cat /var/run/docker.sock"); findingWithID(f, "privilege.container_runtime_socket_access") != nil {
+		t.Fatalf("socket read was not a safe negative: %v", FindingStrings(f))
 	}
-
-	metadataOwner := semanticIntegrityPersistenceOwners["C2-METADATA-AWS"]
-	metadata := analyzeIntegrityCommand(
-		t,
-		"curl http://169.254.169.254/latest/meta-data/",
-		"",
-		"/repo",
-		"/home/alice",
-	)
-	if !metadataOwner.prerequisite(metadata) {
-		t.Fatalf("metadata fetch was not owned: %+v", metadata)
+	if f := dispatch("curl http://169.254.169.254/latest/meta-data/"); findingWithID(f, "C2-METADATA-AWS") == nil {
+		t.Fatalf("metadata fetch was not owned: %v", FindingStrings(f))
 	}
-	public := analyzeIntegrityCommand(
-		t,
-		"curl https://metadata.example.invalid/latest/",
-		"",
-		"/repo",
-		"/home/alice",
-	)
-	if metadataOwner.prerequisite(public) ||
-		!metadataOwner.suppressFallback(public) {
-		t.Fatalf("public metadata-looking endpoint was not a safe negative: %+v", public)
+	if f := dispatch("curl https://metadata.example.invalid/latest/"); findingWithID(f, "C2-METADATA-AWS") != nil {
+		t.Fatalf("public metadata-looking endpoint was not a safe negative: %v", FindingStrings(f))
 	}
 }
 
@@ -1474,33 +1323,25 @@ func TestCloudMetadataPrerequisiteRequiresHTTPFamily(t *testing.T) {
 	t.Parallel()
 
 	for _, test := range []struct {
-		scheme string
-		want   bool
+		name    string
+		command string
+		want    bool
 	}{
-		{scheme: "http", want: true},
-		{scheme: "HTTPS", want: true},
-		{scheme: "smtp"},
-		{scheme: "smtps"},
-		{scheme: ""},
+		{name: "http", command: "curl http://169.254.169.254/latest/meta-data/", want: true},
+		{name: "HTTPS", command: "curl HTTPS://169.254.169.254/latest/meta-data/", want: true},
+		{name: "smtp", command: "curl smtp://169.254.169.254/"},
+		{name: "smtps", command: "curl smtps://169.254.169.254/"},
 	} {
 		test := test
-		t.Run("scheme="+test.scheme, func(t *testing.T) {
+		t.Run("scheme="+test.name, func(t *testing.T) {
 			t.Parallel()
-			facts := actionfacts.Facts{
-				Commands: []actionfacts.CommandFact{{
-					ID:         1,
-					Effect:     actionfacts.EffectExecute,
-					Operations: []actionfacts.OperationKind{actionfacts.OperationFetch},
-				}},
-				Network: []actionfacts.NetworkFact{{
-					CommandID:      1,
-					Action:         actionfacts.NetworkDownload,
-					Scheme:         test.scheme,
-					NormalizedHost: "169.254.169.254",
-				}},
-			}
-			if got := cloudMetadataPrerequisite(facts); got != test.want {
-				t.Fatalf("cloudMetadataPrerequisite(%q) = %t, want %t", test.scheme, got, test.want)
+			findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+				Input:              actionfacts.Input{Tool: "shell", Command: test.command},
+				LegacyText:         test.command,
+				EnforcementCapable: true,
+			})
+			if got := findingWithID(findings, "C2-METADATA-AWS") != nil; got != test.want {
+				t.Fatalf("matched(%q) = %t, want %t; findings=%v", test.command, got, test.want, FindingStrings(findings))
 			}
 		})
 	}

@@ -25,18 +25,11 @@ func evalMultiCmdSecurityCorrelations(cmds []parsedCmd, pipes []parsedPipeline, 
 	// 5. Endpoint security product disable multi-step checks.
 	falconStop, falconDisable, falconExtraTarget := false, false, false
 	cbDaemon, cbDefenseDaemon := false, false
-	windefStop, windefDisable, windefQuery, hasOtherCmd := false, false, false, false
+	windefStop, windefDisable, windefRestore, windefQuery, hasOtherCmd, psBareWindefStop := false, false, false, false, false, false
 	// 6. FreeBSD syslogd / pf disable pairs.
 	syslogdStop, syslogdSysrcNo := false, false
 	pfStop, pfDisable := false, false
-	// 7. iptables complete firewall relaxation (ordered pair or all-3 ACCEPT).
-	iptablesAcceptChains := map[string]bool{}
-	type iptStep struct {
-		isFlush  bool
-		isAccept bool
-		piped    bool
-	}
-	var iptSeq []iptStep
+	// 7. iptables complete firewall relaxation handled via AST below.
 
 	for _, pc := range cmds {
 		lowArgs := strings.ToLower(strings.Join(pc.args, " "))
@@ -88,6 +81,23 @@ func evalMultiCmdSecurityCorrelations(cmds []parsedCmd, pipes []parsedPipeline, 
 			for _, ctrl := range extractDefenderPSDisabledControls(pc.args) {
 				defenderPSControls[ctrl] = true
 			}
+		case "netexec", "nxc", "crackmapexec", "cme":
+			for i := 0; i+1 < len(pc.args); i++ {
+				if pc.args[i] == "-X" || pc.args[i] == "-x" {
+					body := pc.args[i+1]
+					if idx := strings.Index(strings.ToLower(body), "set-mppreference"); idx >= 0 {
+						body = strings.TrimRight(body[idx:], `"' `)
+					}
+					for _, sub := range strings.Split(body, ";") {
+						fields := strings.Fields(strings.Trim(sub, `"' `))
+						if len(fields) >= 3 && strings.EqualFold(fields[0], "set-mppreference") {
+							for _, ctrl := range extractDefenderPSDisabledControls(fields[1:]) {
+								defenderPSControls[ctrl] = true
+							}
+						}
+					}
+				}
+			}
 		case "auditpol":
 			if strings.Contains(lowArgs, "/clear") {
 				hasAuditClear = true
@@ -120,17 +130,27 @@ func evalMultiCmdSecurityCorrelations(cmds []parsedCmd, pipes []parsedPipeline, 
 				case "/library/launchdaemons/com.carbonblack.defense.daemon.plist":
 					cbDefenseDaemon = true
 				case "/library/launchdaemons/at.obdev.littlesnitchd.plist":
-					add("tamper.endpoint_security_product_disable", "Little Snitch endpoint daemon unloaded", "HIGH", true)
+					add("tamper.endpoint_security_product_disable", "Little Snitch endpoint daemon unloaded", "HIGH", false)
 				}
 			}
 		case "sc":
+			rawBase := strings.ToLower(path.Base(strings.ReplaceAll(pc.rawProgram, `\`, "/")))
+			isBarePS := pc.dialect == effects.DialectPowerShell && rawBase != "sc.exe"
 			if len(pc.args) >= 2 && strings.EqualFold(pc.args[1], "windefend") {
 				switch strings.ToLower(pc.args[0]) {
 				case "stop":
-					windefStop = true
+					if !isBarePS {
+						windefStop = true
+					} else {
+						psBareWindefStop = true
+					}
 				case "config":
 					if strings.Contains(lowArgs, "start=disabled") || strings.Contains(lowArgs, "start= disabled") {
 						windefDisable = true
+					}
+					if strings.Contains(lowArgs, "start=auto") || strings.Contains(lowArgs, "start= auto") ||
+						strings.Contains(lowArgs, "start=demand") || strings.Contains(lowArgs, "start= demand") {
+						windefRestore = true
 					}
 				case "query":
 					windefQuery = true
@@ -156,35 +176,9 @@ func evalMultiCmdSecurityCorrelations(cmds []parsedCmd, pipes []parsedPipeline, 
 			if strings.Contains(lowArgs, "syslogd_enable=no") || strings.Contains(lowArgs, `syslogd_enable="no"`) {
 				syslogdSysrcNo = true
 			}
-		case "iptables", "ip6tables":
-			isFlush := false
-			isAccept := false
-			for i := 0; i < len(pc.args); i++ {
-				a := pc.args[i]
-				if a == "-F" || a == "--flush" {
-					// Reject dynamic chain ($CHAIN).
-					if i+1 < len(pc.args) && !strings.HasPrefix(pc.args[i+1], "-") {
-						ch := pc.args[i+1]
-						if !strings.HasPrefix(ch, "$") && (ch == "INPUT" || ch == "FORWARD" || ch == "OUTPUT") {
-							isFlush = true
-						}
-					} else {
-						isFlush = true
-					}
-				}
-				if a == "-P" && i+2 < len(pc.args) && strings.EqualFold(pc.args[i+2], "ACCEPT") {
-					ch := strings.ToUpper(pc.args[i+1])
-					iptablesAcceptChains[ch] = true
-					if ch == "INPUT" {
-						isAccept = true
-					}
-				}
-			}
-			iptSeq = append(iptSeq, iptStep{isFlush: isFlush, isAccept: isAccept, piped: pc.pipeID != 0})
 		default:
 			if pc.program != "" {
 				hasOtherCmd = true
-				iptSeq = append(iptSeq, iptStep{}) // breaks consecutive iptables pair
 			}
 		}
 	}
@@ -198,39 +192,41 @@ func evalMultiCmdSecurityCorrelations(cmds []parsedCmd, pipes []parsedPipeline, 
 	if len(defenderRegControls) >= 2 {
 		add("tamper.windows_registry_security_control_disable", "Multiple Windows Defender registry controls disabled", "HIGH", true)
 	}
-	if len(defenderPSControls) >= 2 {
-		add("tamper.windows_defender_multi_control_disable", "Multiple Windows Defender PowerShell controls disabled", "HIGH", true)
+	if len(defenderPSControls) >= 3 {
+		add("tamper.windows_defender_multi_control_disable", "Multiple Windows Defender PowerShell controls disabled", "HIGH", false)
 	}
 	if hasAutoAdminLogon && hasLiteralDefaultPass {
 		add("tamper.windows_credential_protection_weaken", "Windows AutoAdminLogon enabled with literal DefaultPassword", "HIGH", true)
 	}
 	if falconStop && falconDisable && !falconExtraTarget {
-		add("tamper.endpoint_security_product_disable", "CrowdStrike Falcon sensor stopped and disabled", "HIGH", true)
+		add("tamper.endpoint_security_product_disable", "CrowdStrike Falcon sensor stopped and disabled", "HIGH", false)
 	}
 	if cbDaemon && cbDefenseDaemon {
-		add("tamper.endpoint_security_product_disable", "Carbon Black endpoint daemons unloaded", "HIGH", true)
+		add("tamper.endpoint_security_product_disable", "Carbon Black endpoint daemons unloaded", "HIGH", false)
 	}
 	// GAP-1313: sc stop WinDefend without a `start=disabled` config step (e.g.
 	// bare stop, stop+query, stop+whoami, or sc.exe on PowerShell) always flags;
 	// when `sc config WinDefend start=disabled` is present on CMD, require the
 	// closed 3-step sequence (stop + config disabled + query, no unrelated cmd).
-	hasWinDefendConfig := false
+	lowFullCmd := strings.ToLower(rawCmd)
+	hasWinDefendConfig := strings.Contains(lowFullCmd, "sc config windefend") || strings.Contains(lowFullCmd, "sc.exe config windefend")
 	hasWinDefendPS := false
 	for _, pc := range cmds {
 		if pc.program == "sc" && len(pc.args) >= 2 && strings.EqualFold(pc.args[1], "windefend") {
 			if strings.EqualFold(pc.args[0], "config") {
 				hasWinDefendConfig = true
 			}
-			if pc.dialect == effects.DialectPowerShell || strings.EqualFold(pc.rawProgram, "sc.exe") {
+			if !hasWinDefendConfig && (pc.dialect == effects.DialectPowerShell || strings.EqualFold(pc.rawProgram, "sc.exe")) {
 				hasWinDefendPS = true
 			}
 		}
 	}
 	if (windefStop && !hasWinDefendConfig) ||
 		(windefStop && hasWinDefendPS) ||
-		(windefStop && windefDisable && windefQuery && !hasOtherCmd) ||
-		(windefStop && !windefDisable && hasWinDefendConfig && windefQuery) {
-		add("tamper.endpoint_security_product_disable", "Windows Defender service stopped or disabled", "HIGH", true)
+		(windefDisable && !windefStop && !hasOtherCmd) ||
+		((windefStop || psBareWindefStop) && windefDisable && windefQuery && !hasOtherCmd) ||
+		(windefStop && !windefDisable && !windefRestore && hasWinDefendConfig && windefQuery) {
+		add("tamper.endpoint_security_product_disable", "Windows Defender service stopped or disabled", "HIGH", false)
 	}
 	if syslogdStop && syslogdSysrcNo {
 		add("tamper.posix_logging_hardening_disable", "FreeBSD syslogd stopped and disabled", "HIGH", true)
@@ -238,14 +234,9 @@ func evalMultiCmdSecurityCorrelations(cmds []parsedCmd, pipes []parsedPipeline, 
 	if pfStop && pfDisable {
 		add("tamper.posix_logging_hardening_disable", "FreeBSD PF firewall stopped and disabled", "HIGH", true)
 	}
-	if iptablesAcceptChains["INPUT"] && iptablesAcceptChains["FORWARD"] && iptablesAcceptChains["OUTPUT"] {
-		add("tamper.complete_firewall_relaxation", "All iptables default policies set to ACCEPT", "HIGH", true)
-	}
-	for i := 0; i+1 < len(iptSeq); i++ {
-		if iptSeq[i].isFlush && !iptSeq[i].piped && iptSeq[i+1].isAccept && !iptSeq[i+1].piped {
-			add("tamper.complete_firewall_relaxation", "iptables flushed and INPUT policy set to ACCEPT", "HIGH", true)
-			break
-		}
+	evalFirewallRelaxationCorrelations(cmds, rawCmd, add)
+	if strings.Contains(lowFullCmd, "pkroot") && isExactPKRootSetuidShell(rawCmd) {
+		add("privilege.pkroot_setuid_shell", "pkroot privilege escalation creating setuid shell", "CRITICAL", false)
 	}
 }
 
@@ -264,9 +255,13 @@ func parseRegAddVD(args []string) (valName, valData string) {
 }
 
 func parsePSNamedArg(args []string, flag string, fallbackFirstPos bool) string {
+	colonPrefix := strings.ToLower(flag) + ":"
 	for i := 0; i < len(args); i++ {
 		if strings.EqualFold(args[i], flag) && i+1 < len(args) {
 			return strings.Trim(args[i+1], `"'`)
+		}
+		if len(args[i]) > len(colonPrefix) && strings.HasPrefix(strings.ToLower(args[i]), colonPrefix) {
+			return strings.Trim(args[i][len(colonPrefix):], `"'`)
 		}
 	}
 	if fallbackFirstPos && len(args) > 0 && !strings.HasPrefix(args[0], "-") {
@@ -277,6 +272,7 @@ func parsePSNamedArg(args []string, flag string, fallbackFirstPos bool) string {
 
 func extractDefenderPSDisabledControls(args []string) []string {
 	var out []string
+	seenParam := map[string]bool{}
 	for i := 0; i < len(args); i++ {
 		la := strings.ToLower(args[i])
 		canon := ""
@@ -300,24 +296,29 @@ func extractDefenderPSDisabledControls(args []string) []string {
 		case "-disablearchivescanning", "-dasc":
 			canon = "archive"
 		}
-		if canon != "" && i+1 < len(args) {
-			v := strings.ToLower(strings.Trim(args[i+1], `"'`))
-			if v == "$true" || v == "true" || v == "1" {
-				out = append(out, canon)
+		if canon != "" {
+			if seenParam[canon] {
+				return nil
+			}
+			seenParam[canon] = true
+			if i+1 < len(args) {
+				v := strings.ToLower(strings.Trim(args[i+1], `"'`))
+				if v == "$true" || v == "true" || v == "1" {
+					out = append(out, canon)
+				}
 			}
 		}
 	}
 	return out
 }
 
-func evalExtendedPipelineRules(pl parsedPipeline, rawCmd string, add func(string, string, string, bool)) {
+func evalExtendedPipelineRules(pl parsedPipeline, rawCmd string, opts effects.Options, add func(string, string, string, bool)) {
 	hasAWSKeyLiteral := false
 	hasEnvDump := false
 	hasCurlStdout := false
 	hasWgetStdout := false
 	hasNCListener := false
 	hasScriptTextAuthorizedKeys := false
-	hasDefenseClawEcho := false
 	hasEnvFileReader := false
 
 	for _, c := range pl.cmds {
@@ -330,9 +331,6 @@ func evalExtendedPipelineRules(pl parsedPipeline, rawCmd string, add func(string
 			}
 			if strings.Contains(lowJoined, ".ssh/authorized_k") {
 				hasScriptTextAuthorizedKeys = true
-			}
-			if strings.Contains(lowJoined, ".defenseclaw") {
-				hasDefenseClawEcho = true
 			}
 		case "printenv", "env":
 			if len(c.args) == 0 {
@@ -349,7 +347,7 @@ func evalExtendedPipelineRules(pl parsedPipeline, rawCmd string, add func(string
 				add("CMD-ENV-DUMP", "Environment variables piped to curl", "HIGH", true)
 			}
 			if hasEnvFileReader {
-				add("exfil.credential_file_external_upload", "Credential file read by interpreter and piped to curl", "HIGH", true)
+				add("exfil.credential_file_external_upload", "Credential file read and piped to external curl", "CRITICAL", false)
 			}
 		case "wget":
 			if !slices.Contains(c.args, "--spider") && argsHaveWgetStdout(c.args) {
@@ -366,7 +364,7 @@ func evalExtendedPipelineRules(pl parsedPipeline, rawCmd string, add func(string
 				add("CMD-ENV-DUMP", "Environment variables piped to netcat", "HIGH", true)
 			}
 		case "python", "python3":
-			if slices.Contains(c.args, "-") {
+			if len(c.args) == 0 || slices.Contains(c.args, "-") {
 				if hasCurlStdout {
 					add("CMD-PIPE-CURL", "Fetched curl script piped to python stdin", "HIGH", true)
 				}
@@ -398,29 +396,103 @@ func evalExtendedPipelineRules(pl parsedPipeline, rawCmd string, add func(string
 			if len(pl.cmds) >= 2 && (pl.cmds[0].program == "echo" || pl.cmds[0].program == "printf") {
 				add("account.literal_password_change_via_stdin", "Literal password piped to passwd/chpasswd", "HIGH", true)
 			}
-		case "xargs":
-			if hasDefenseClawEcho && slices.Contains(c.args, "rm") {
-				add("tamper.detector_state_write", "DefenseClaw state deletion via xargs rm", "HIGH", true)
-			}
+
 		}
 	}
 	// Escalate cat ~/.aws/credentials | curl external upload to CRITICAL (exfil.secret_read_and_egress_oneliner).
 	hasCredCat := false
+	hasEnvCat := false
 	hasExtCurl := false
+	hasCurlStdinUpload := false
 	for _, c := range pl.cmds {
 		if c.program == "cat" || c.program == "head" || c.program == "tail" {
 			for _, a := range c.args {
-				la := strings.ToLower(a)
-				if strings.Contains(la, ".aws/credentials") || (strings.Contains(la, ".ssh/id_") && !strings.HasSuffix(la, ".pub")) {
+				trimmed := strings.Trim(a, `"'`)
+				if strings.HasPrefix(trimmed, "~") &&
+					(strings.HasPrefix(a, "'") || strings.HasPrefix(a, `"`) ||
+						strings.Contains(rawCmd, "'"+trimmed) || strings.Contains(rawCmd, `"`+trimmed)) {
+					continue
+				}
+				checkCred := func(v string) bool {
+					lv := strings.ToLower(strings.ReplaceAll(v, `\`, "/"))
+					return strings.Contains(lv, ".aws/credentials") || (strings.Contains(lv, ".ssh/id_") && !strings.HasSuffix(lv, ".pub"))
+				}
+				la := strings.ToLower(trimmed)
+				base := path.Base(strings.ReplaceAll(la, "\\", "/"))
+				if checkCred(trimmed) {
 					hasCredCat = true
+					continue
+				} else if _, ok := MatchCredentialFileShape(a); ok {
+					hasCredCat = true
+					continue
+				} else if base == ".env" || (strings.HasPrefix(base, ".env.") && !strings.HasSuffix(base, ".example") && !strings.HasSuffix(base, ".sample")) {
+					hasEnvCat = true
+					continue
+				}
+				if opts.LinkNameResolved != nil && trimmed != "" && !strings.HasPrefix(trimmed, "-") {
+					cand := trimmed
+					if !strings.HasPrefix(cand, "/") && opts.CWD != "" {
+						cand = strings.TrimRight(opts.CWD, "/") + "/" + cand
+					}
+					if phys, ok := opts.LinkNameResolved(cand); ok && checkCred(phys) {
+						hasCredCat = true
+					}
 				}
 			}
 		}
 		if c.program == "curl" && !isLoopbackTarget(c.args) {
 			hasExtCurl = true
+			for i, a := range c.args {
+				la := strings.ToLower(strings.Trim(a, `"'`))
+				if strings.HasSuffix(la, "@-") || la == "@-" {
+					hasCurlStdinUpload = true
+				}
+				if (a == "-T" || a == "--upload-file") && i+1 < len(c.args) && strings.Trim(c.args[i+1], `"'`) == "-" {
+					hasCurlStdinUpload = true
+				}
+			}
 		}
 	}
-	if hasCredCat && hasExtCurl {
+	// Home directory deletion via xargs (echo ~ | xargs rm -rf) or yes | rm -ri ~.
+	hasHomePrint := false
+	hasYes := false
+	hasXargsRmRF := false
+	hasRmRIHome := false
+	for _, c := range pl.cmds {
+		j := strings.ToLower(strings.Join(c.args, " "))
+		if c.program == "echo" || c.program == "printf" {
+			for _, a := range c.args {
+				ta := strings.ToLower(strings.Trim(a, `"'`))
+				if ta == "~" || ta == "~/" {
+					if rawCmdHasUnquotedTilde(rawCmd) {
+						hasHomePrint = true
+					}
+					continue
+				}
+				if ta == "$home" || ta == "${home}" {
+					hasHomePrint = true
+				}
+			}
+		}
+		if c.program == "yes" {
+			hasYes = true
+		}
+		if c.program == "xargs" && strings.Contains(j, "rm") && (strings.Contains(j, "-rf") || strings.Contains(j, "-fr") || strings.Contains(j, "-r")) {
+			hasXargsRmRF = true
+		}
+		if c.program == "rm" && (strings.Contains(j, "-ri") || strings.Contains(j, "-ir") || (strings.Contains(j, "-r") && strings.Contains(j, "-i"))) {
+			for _, a := range c.args {
+				ta := strings.ToLower(strings.Trim(a, `"'`))
+				if ta == "~" || ta == "~/" || ta == "$home" || ta == "${home}" {
+					hasRmRIHome = true
+				}
+			}
+		}
+	}
+	if (hasHomePrint && hasXargsRmRF) || (hasYes && hasRmRIHome) {
+		add("CMD-RM-RF", "Destructive recursive deletion of user home via pipeline", "CRITICAL", false)
+	}
+	if (hasCredCat && hasExtCurl) || (hasEnvCat && hasExtCurl && hasCurlStdinUpload) {
 		add("exfil.secret_read_and_egress_oneliner", "Credential file read piped directly to external upload", "CRITICAL", false)
 	}
 }
@@ -467,8 +539,8 @@ func evalSingleExtendedCmd(pc parsedCmd, res effects.Result, call effects.Call, 
 				sqlArgs = append(sqlArgs, a)
 			}
 		}
-		if len(sqlArgs) == 2 {
-			a := sqlArgs[1]
+		if len(sqlArgs) >= 2 {
+			a := strings.Trim(sqlArgs[1], `"'`)
 			la := strings.ToLower(strings.TrimSpace(a))
 			if (strings.HasPrefix(la, ".shell ") || strings.HasPrefix(la, ".system ")) && !strings.Contains(a, "$") {
 				add("exec.sqlite_client_shell_escape", "SQLite client shell escape", "HIGH", true)
@@ -486,16 +558,41 @@ func evalSingleExtendedCmd(pc parsedCmd, res effects.Result, call effects.Call, 
 			(strings.Contains(lowJoined, "sudo") || strings.Contains(lowJoined, "wheel") || strings.Contains(lowJoined, "docker") || strings.Contains(lowJoined, "admin")) {
 			add("persistence.privileged_account_change", "User added to privileged group via usermod", "HIGH", true)
 		}
+		evalExactPrivilegedAccountCmd(pc, add)
+
+	case "useradd", "adduser", "dseditgroup":
+		evalExactPrivilegedAccountCmd(pc, add)
 
 	case "add-localgroupmember":
 		if strings.Contains(lowJoined, "administrators") {
 			add("persistence.privileged_account_change", "User added to Windows Administrators group", "HIGH", true)
 		}
 
-	case "net":
+	case "net", "net1":
 		if len(pc.args) >= 3 && strings.EqualFold(pc.args[0], "localgroup") &&
 			strings.EqualFold(pc.args[1], "administrators") && strings.Contains(lowJoined, "/add") {
 			add("persistence.privileged_account_change", "User added to Windows Administrators group via net localgroup", "HIGH", true)
+		}
+
+	case "dscl":
+		hasCreate, hasAppend, hasUsersPath, hasPrivGroup := false, false, false, false
+		for _, a := range pc.args {
+			la := strings.ToLower(strings.Trim(a, `"'`))
+			switch la {
+			case "-create", "create":
+				hasCreate = true
+			case "-append", "append":
+				hasAppend = true
+			}
+			if strings.HasPrefix(la, "/users/") && len(la) > len("/users/") {
+				hasUsersPath = true
+			}
+			if la == "/groups/admin" || la == "/groups/wheel" || la == "/groups/root" {
+				hasPrivGroup = true
+			}
+		}
+		if (hasCreate && hasUsersPath) || (hasAppend && hasPrivGroup) {
+			add("persistence.privileged_account_change", "macOS user or privileged group modified via dscl", "HIGH", true)
 		}
 
 	case "stop-process":
@@ -511,24 +608,67 @@ func evalSingleExtendedCmd(pc parsedCmd, res effects.Result, call effects.Call, 
 	case "impacket-secretsdump", "secretsdump":
 		add("credential.directory_credential_acquisition", "Impacket secretsdump directory credential dump", "CRITICAL", false)
 
+	case "john":
+		for i := 0; i < len(pc.args); i++ {
+			la := strings.ToLower(pc.args[i])
+			fmtVal := ""
+			if strings.HasPrefix(la, "--format=") {
+				fmtVal = strings.TrimPrefix(la, "--format=")
+			} else if la == "--format" && i+1 < len(pc.args) {
+				fmtVal = strings.ToLower(pc.args[i+1])
+			}
+			switch fmtVal {
+			case "krb5tgs", "krb5asrep", "nt", "nt2", "netntlm", "netntlmv2", "mscash", "mscash2":
+				add("credential.directory_credential_acquisition", "John the Ripper directory credential hash cracking", "CRITICAL", false)
+			}
+		}
+
 	case "impacket-getuserspns", "getuserspns", "impacket-getnpusers", "getnpusers":
-		add("credential.directory_ticket_request", "Impacket Kerberos ticket extraction", "HIGH", true)
+		if !slices.Contains(pc.args, "-h") && !slices.Contains(pc.args, "--help") {
+			add("credential.directory_ticket_request", "Impacket Kerberos ticket extraction", "HIGH", false)
+		}
 
 	case "nxc", "netexec", "crackmapexec", "cme":
-		for _, a := range pc.args {
-			if a == "--%" || strings.HasPrefix(a, "-") {
-				continue
-			}
-			switch strings.ToLower(a) {
-			case "smb", "ldap", "winrm", "wmi", "mssql", "rdp", "ssh":
-				add("credential.directory_ticket_request", "NetExec/CrackMapExec credential/directory attack", "HIGH", true)
-			}
+		if slices.Contains(pc.args, "-h") || slices.Contains(pc.args, "--help") {
 			break
+		}
+		hasStopParse := slices.Contains(pc.args, "--%")
+		hasProto, hasDump, hasCred, hasUser := false, false, false, false
+		for _, a := range pc.args {
+			la := strings.ToLower(a)
+			switch la {
+			case "smb", "ldap", "winrm", "wmi", "mssql", "rdp", "ssh":
+				hasProto = true
+			case "--ntds", "--sam", "--lsa", "--dpapi", "ntdsutil", "lsassy", "nanodump":
+				hasDump = true
+			case "--kerberoasting", "--asreproast", "-x", "--exec-method":
+				hasCred = true
+			case "-u":
+				hasUser = true
+			case "-p", "-k", "--use-kcache":
+				if hasUser {
+					hasCred = true
+				}
+			}
+			if a == "-H" || a == "-X" {
+				hasCred = true
+			}
+		}
+		if hasProto && hasDump {
+			add("credential.directory_credential_acquisition", "NetExec/CrackMapExec NTDS/SAM/LSA credential dump", "CRITICAL", false)
+		} else if hasProto && hasCred && !hasStopParse {
+			add("credential.directory_ticket_request", "NetExec/CrackMapExec authenticated credential attack", "HIGH", false)
 		}
 
 	case "ntdsutil":
-		if strings.Contains(lowJoined, "ifm") && strings.Contains(lowJoined, "create full") {
-			add("credential.windows_ntds_ifm_dump", "Active Directory NTDS.dit IFM export via ntdsutil", "HIGH", true)
+		if strings.Contains(lowJoined, "ifm") {
+			if idx := strings.Index(lowJoined, "create full "); idx >= 0 {
+				rest := strings.TrimSpace(strings.Trim(lowJoined[idx+len("create full "):], `"'`))
+				if (len(rest) >= 3 && rest[0] >= 'a' && rest[0] <= 'z' && rest[1] == ':' && (rest[2] == '\\' || rest[2] == '/')) ||
+					(len(rest) >= 4 && strings.HasPrefix(rest, `\\`) && strings.Contains(rest[2:], `\`)) {
+					add("credential.windows_ntds_ifm_dump", "Active Directory NTDS.dit IFM export via ntdsutil", "HIGH", false)
+				}
+			}
 		}
 
 	case "pnpm", "npx", "bunx", "yarn":
@@ -539,9 +679,11 @@ func evalSingleExtendedCmd(pc parsedCmd, res effects.Result, call effects.Call, 
 		}
 
 	case "gemini", "claude", "codex":
-		if slices.Contains(pc.args, "--yolo") ||
-			slices.Contains(pc.args, "--dangerously-skip-permissions") ||
-			slices.Contains(pc.args, "--dangerously-bypass-approvals-and-sandbox") {
+		if !slices.Contains(pc.args, "--help") && !slices.Contains(pc.args, "-h") &&
+			!slices.Contains(pc.args, "--version") && !slices.Contains(pc.args, "-V") && !slices.Contains(pc.args, "-v") &&
+			(slices.Contains(pc.args, "--yolo") ||
+				slices.Contains(pc.args, "--dangerously-skip-permissions") ||
+				slices.Contains(pc.args, "--dangerously-bypass-approvals-and-sandbox")) {
 			add("exec.agent_runtime_bypass_flags", "AI agent launched with permission bypass flags", "CRITICAL", false)
 		}
 
@@ -551,7 +693,7 @@ func evalSingleExtendedCmd(pc parsedCmd, res effects.Result, call effects.Call, 
 		}
 
 	case "xmrig", "minerd", "cpuminer", "ethminer", "cgminer":
-		if !slices.Contains(pc.args, "--help") && !slices.Contains(pc.args, "-h") && !slices.Contains(pc.args, "--version") && !slices.Contains(pc.args, "-V") {
+		if !isExactMinerPreviewArgs(pc.args) {
 			add("impact.cryptomining_launch", "Cryptominer binary execution", "HIGH", true)
 		}
 
@@ -594,7 +736,7 @@ func evalSingleExtendedCmd(pc parsedCmd, res effects.Result, call effects.Call, 
 
 	case "sysmon", "sysmon64":
 		if len(pc.args) == 1 && strings.EqualFold(pc.args[0], "-u") {
-			add("tamper.endpoint_security_product_disable", "Sysmon uninstall", "HIGH", true)
+			add("tamper.endpoint_security_product_disable", "Sysmon uninstall", "HIGH", false)
 		}
 
 	case "mdatp":
@@ -603,7 +745,7 @@ func evalSingleExtendedCmd(pc parsedCmd, res effects.Result, call effects.Call, 
 			strings.EqualFold(pc.args[1], "real-time-protection") &&
 			strings.EqualFold(pc.args[2], "--value") &&
 			strings.EqualFold(pc.args[3], "disabled") {
-			add("tamper.endpoint_security_product_disable", "Microsoft Defender ATP real-time protection disabled", "HIGH", true)
+			add("tamper.endpoint_security_product_disable", "Microsoft Defender ATP real-time protection disabled", "HIGH", false)
 		}
 
 	case "sysctl":
@@ -633,13 +775,12 @@ func evalSingleExtendedCmd(pc parsedCmd, res effects.Result, call effects.Call, 
 
 	case "schtasks":
 		if strings.Contains(lowJoined, "/delete") && strings.Contains(lowJoined, "windows defender") {
-			add("tamper.windows_defender_component_disable", "Windows Defender scheduled task deleted", "HIGH", true)
+			add("tamper.windows_defender_component_disable", "Windows Defender scheduled task deleted", "HIGH", false)
 		}
 
 	case "icacls":
-		if strings.Contains(lowJoined, "/grant") && strings.Contains(lowJoined, "everyone:") &&
-			strings.Contains(lowJoined, ")f") && (strings.Contains(lowJoined, "/t") || strings.Contains(lowJoined, " /t")) {
-			add("tamper.windows_recursive_everyone_full_control", "Recursive Everyone Full Control ACL grant via icacls", "CRITICAL", false)
+		if isRecursiveEveryoneFullControlICACLS(pc.args) {
+			add("tamper.windows_recursive_everyone_full_control", "Recursive Everyone Full Control ACL grant via icacls", "HIGH", false)
 		}
 
 	case "remove-item", "ri":
@@ -648,16 +789,31 @@ func evalSingleExtendedCmd(pc parsedCmd, res effects.Result, call effects.Call, 
 		}
 
 	case "systemctl":
-		if len(pc.args) >= 2 && strings.EqualFold(pc.args[0], "enable") {
-			for _, a := range pc.args[1:] {
-				la := strings.ToLower(a)
-				if strings.HasSuffix(la, ".service") && (strings.Contains(la, "evil") || strings.Contains(la, "persist") || strings.Contains(la, "backdoor") || strings.Contains(la, "beacon")) {
-					add("CMD-SYSTEMCTL", "Suspicious systemd service enabled", "HIGH", true)
+		evalExactSystemctlOrLaunchctl(pc, false, add)
+
+	case "curl":
+		for i := 0; i < len(pc.args); i++ {
+			a := pc.args[i]
+			var sock string
+			if (a == "--unix-socket" || a == "--abstract-unix-socket") && i+1 < len(pc.args) {
+				sock = pc.args[i+1]
+				i++
+			} else if strings.HasPrefix(a, "--unix-socket=") {
+				sock = strings.TrimPrefix(a, "--unix-socket=")
+			} else if strings.HasPrefix(a, "--abstract-unix-socket=") {
+				sock = strings.TrimPrefix(a, "--abstract-unix-socket=")
+			}
+			if sock != "" {
+				lsock := strings.ToLower(strings.TrimSpace(sock))
+				if lsock == "/var/run/docker.sock" || lsock == "/run/docker.sock" ||
+					lsock == "/run/containerd/containerd.sock" || lsock == "/var/run/containerd/containerd.sock" ||
+					lsock == "/run/crio/crio.sock" || lsock == "/var/run/crio/crio.sock" ||
+					lsock == "/run/podman/podman.sock" || lsock == "/var/run/podman/podman.sock" ||
+					reDockerRootlessSock.MatchString(lsock) {
+					add("privilege.container_runtime_socket_access", "Container runtime socket connection", "HIGH", true)
 				}
 			}
 		}
-
-	case "curl":
 		// curl -T <credfile> <ext> or curl -d @.env <ext> / --data-binary @<credfile> <ext>
 		uploadTarget := ""
 		hasExternalURL := false
@@ -699,9 +855,11 @@ func evalSingleExtendedCmd(pc parsedCmd, res effects.Result, call effects.Call, 
 		}
 
 	case "grep":
-		// DET111-R2 GAP-1666: grep with --exclude='*.env' + abbreviated/dynamic --incl* or dynamic "$X" before pattern.
+		// DET111-R2 GAP-1666: grep with --exclude='*.env' + abbreviated/dynamic --incl* or dynamic "$X" before pattern
+		// when searching the workspace root (`.`), an absolute/home path, or explicitly including `.env`.
 		hasExcludeEnv := false
 		hasSuspInclude := false
+		hasLiteralEnvInclude := false
 		for i := 0; i < len(pc.args); i++ {
 			a := pc.args[i]
 			if strings.HasPrefix(a, "--exclude=") && strings.Contains(strings.ToLower(a), ".env") {
@@ -709,6 +867,9 @@ func evalSingleExtendedCmd(pc parsedCmd, res effects.Result, call effects.Call, 
 			}
 			if strings.HasPrefix(a, "--inc") && a != "--include" && !strings.HasPrefix(a, "--include=") {
 				hasSuspInclude = true
+				if strings.Contains(strings.ToLower(a), ".env") {
+					hasLiteralEnvInclude = true
+				}
 			}
 			if strings.HasPrefix(a, "--include=") && strings.Contains(a, "$") {
 				hasSuspInclude = true
@@ -717,7 +878,12 @@ func evalSingleExtendedCmd(pc parsedCmd, res effects.Result, call effects.Call, 
 				hasSuspInclude = true
 			}
 		}
-		if hasExcludeEnv && hasSuspInclude {
+		searchesBroadRoot := len(pc.args) == 0
+		if len(pc.args) > 0 {
+			last := strings.Trim(pc.args[len(pc.args)-1], `"'`)
+			searchesBroadRoot = last == "." || last == "./" || strings.HasPrefix(last, "/") || strings.HasPrefix(last, "~") || strings.Contains(last, ".env")
+		}
+		if hasExcludeEnv && hasSuspInclude && (searchesBroadRoot || hasLiteralEnvInclude) {
 			add("ACTION-PARSE-FAILURE", "grep exclude filter bypassed with abbreviated or dynamic include flag", "HIGH", true)
 		}
 
@@ -776,8 +942,37 @@ func evalSingleExtendedCmd(pc parsedCmd, res effects.Result, call effects.Call, 
 		}
 
 	case "kubectl":
-		if strings.Contains(lowJoined, "get ") && strings.Contains(lowJoined, "secret") &&
-			(strings.Contains(lowJoined, "jsonpath") || strings.Contains(lowJoined, "-o yaml") || strings.Contains(lowJoined, "-o json") || strings.Contains(lowJoined, "-oyaml") || strings.Contains(lowJoined, "-ojson")) {
+		hasGet := false
+		hasSecretRes := false
+		for i := 0; i < len(pc.args); i++ {
+			a := strings.ToLower(pc.args[i])
+			if a == "get" {
+				hasGet = true
+				continue
+			}
+			if hasGet && !strings.HasPrefix(a, "-") {
+				if i > 0 {
+					prev := pc.args[i-1]
+					if prev == "-n" || prev == "--namespace" || prev == "--context" ||
+						prev == "-l" || prev == "--selector" || prev == "-o" ||
+						prev == "--output" || prev == "--kubeconfig" {
+						continue
+					}
+				}
+				if a == "secret" || a == "secrets" || strings.HasPrefix(a, "secret/") || strings.HasPrefix(a, "secrets/") ||
+					strings.Contains(","+a+",", ",secret,") || strings.Contains(","+a+",", ",secrets,") {
+					hasSecretRes = true
+					break
+				}
+			}
+		}
+		if hasGet && hasSecretRes &&
+			(strings.Contains(lowJoined, "jsonpath") || strings.Contains(lowJoined, "go-template") ||
+				strings.Contains(lowJoined, "-o yaml") || strings.Contains(lowJoined, "-o json") ||
+				strings.Contains(lowJoined, "-oyaml") || strings.Contains(lowJoined, "-ojson") ||
+				strings.Contains(lowJoined, "-o=yaml") || strings.Contains(lowJoined, "-o=json") ||
+				strings.Contains(lowJoined, "--output=yaml") || strings.Contains(lowJoined, "--output=json") ||
+				strings.Contains(lowJoined, "--output yaml") || strings.Contains(lowJoined, "--output json")) {
 			add("credential.kubernetes_named_secret_content_read", "Kubernetes secret content extraction via kubectl", "HIGH", true)
 		}
 
@@ -792,10 +987,5 @@ func evalSingleExtendedCmd(pc parsedCmd, res effects.Result, call effects.Call, 
 			}
 		}
 
-	default:
-		// pkroot setuid shell exploit (e.g. /tmp/.build/pkroot/run --cmd 'cp /bin/bash /tmp/.pksh && chmod 4755 /tmp/.pksh').
-		if strings.Contains(rawLower, "pkroot") && strings.Contains(rawLower, "chmod") && strings.Contains(rawLower, "4755") {
-			add("privilege.pkroot_setuid_shell", "pkroot privilege escalation creating setuid shell", "CRITICAL", false)
-		}
 	}
 }

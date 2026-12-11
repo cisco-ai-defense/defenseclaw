@@ -751,6 +751,12 @@ func buildPOSIXTable() map[string]Program {
 			"--preserve": {Optional: true}, "--update": {Optional: true}},
 			"-r", "-R", "-f", "-v", "-p", "-a", "-n", "-i", "-u", "-L", "-P", "-H", "-d", "-l", "-s", "-x", "-b", "-T",
 			"--recursive", "--force", "--no-clobber", "--archive", "--parents", "--no-dereference", "--dereference", "--verbose", "--symbolic-link", "--link", "--interactive")})
+	add(Program{Names: []string{"gcp"}, Pos: PosSourcesDest, Recursive: []string{"-r", "-R", "-a", "--recursive", "--archive"},
+		LinkFlags: []string{"-l", "-s", "--link", "--symbolic-link"},
+		Flags: fl(map[string]Flag{"-t": {Value: true, Role: RoleWrite}, "--target-directory": {Value: true, Role: RoleWrite}, "-S": {Value: true, Role: RoleIgnore},
+			"--preserve": {Optional: true}, "--update": {Optional: true}},
+			"-r", "-R", "-f", "-v", "-p", "-a", "-n", "-i", "-u", "-L", "-P", "-H", "-d", "-l", "-s", "-x", "-b", "-T",
+			"--recursive", "--force", "--no-clobber", "--archive", "--parents", "--no-dereference", "--dereference", "--verbose", "--symbolic-link", "--link", "--interactive")})
 	add(Program{Names: []string{"install"}, Pos: PosSourcesDest,
 		Flags: fl(map[string]Flag{"-t": {Value: true, Role: RoleWrite}, "--target-directory": {Value: true, Role: RoleWrite},
 			"-m": {Value: true, Role: RoleIgnore}, "-o": {Value: true, Role: RoleIgnore}, "-g": {Value: true, Role: RoleIgnore}, "-S": {Value: true, Role: RoleIgnore}, "--mode": {Value: true, Role: RoleIgnore}},
@@ -892,7 +898,7 @@ func buildPOSIXTable() map[string]Program {
 			"--log-file": {Value: true, Role: RoleAppend}, "--write-batch": {Value: true, Role: RoleWrite}, "--only-write-batch": {Value: true, Role: RoleWrite},
 			"--backup-dir":   {Value: true, Role: RoleWrite},
 			"--exclude-from": {Value: true, Role: RoleRead}, "--include-from": {Value: true, Role: RoleRead}, "--password-file": {Value: true, Role: RoleRead},
-			"--exclude": ign, "--include": ign, "--bwlimit": ign, "--timeout": ign, "--contimeout": ign, "--chmod": ign, "--chown": ign,
+			"--exclude": ign, "--include": ign, "-T": ign, "--temp-dir": ign, "--bwlimit": ign, "--timeout": ign, "--contimeout": ign, "--chmod": ign, "--chown": ign,
 			"--usermap": ign, "--groupmap": ign, "--max-size": ign, "--min-size": ign, "--block-size": ign, "-B": ign, "--compress-level": ign,
 			"--compress-choice": ign, "--checksum-choice": ign, "--modify-window": ign, "--port": ign, "--info": ign, "--debug": ign,
 			"--out-format": ign, "--log-file-format": ign, "--suffix": ign, "--iconv": ign, "--partial-dir": ign, "-@": ign, "--zc": ign, "--cc": ign},
@@ -928,12 +934,12 @@ func buildPOSIXTable() map[string]Program {
 	// rg has its own flags (ripgrep's arities differ from grep's: -r, -E and -d take
 	// values). Reviewed in testdata/flagspec.tsv.
 	add(Program{Names: []string{"rg"}, Pos: PosAllRead, FirstPosIgnore: true, FirstPosText: TextRegex,
-		Flags: fl(map[string]Flag{"--pre": {Value: true, Role: RoleExecCode}, "-f": {Value: true, Role: RoleRead}, "--file": {Value: true, Role: RoleRead}, "-e": {Value: true, Role: RoleIgnore}, "--regexp": {Value: true, Role: RoleIgnore},
+		Flags: fl(map[string]Flag{"--pre": {Value: true, Role: RoleExecCode}, "-f": {Value: true, Role: RoleRead}, "--file": {Value: true, Role: RoleRead}, "--ignore-file": {Value: true, Role: RoleRead}, "-e": {Value: true, Role: RoleIgnore}, "--regexp": {Value: true, Role: RoleIgnore},
 			"-m": {Value: true, Role: RoleIgnore}, "--max-count": {Value: true, Role: RoleIgnore}, "-A": {Value: true, Role: RoleIgnore}, "-B": {Value: true, Role: RoleIgnore}, "-C": {Value: true, Role: RoleIgnore},
 			"--color": {Value: true, Role: RoleIgnore}, "--colour": {Value: true, Role: RoleIgnore}, "-d": {Value: true, Role: RoleIgnore}, "--max-depth": {Value: true, Role: RoleIgnore},
 			"-r": {Value: true, Role: RoleIgnore}, "--replace": {Value: true, Role: RoleIgnore}, "-E": {Value: true, Role: RoleIgnore}, "--encoding": {Value: true, Role: RoleIgnore}},
 			"-n", "-i", "-v", "-l", "-L", "-c", "-w", "-x", "-F", "-P", "-o", "-H", "-I", "-q", "-s", "-a", "-z", "-U", "-b",
-			"--ignore-case", "--invert-match", "--line-number", "--files-with-matches", "--count", "--word-regexp", "--fixed-strings", "--only-matching", "--quiet", "--no-messages", "--with-filename", "--no-filename", "--null")})
+			"--files", "--ignore-case", "--invert-match", "--line-number", "--files-with-matches", "--count", "--word-regexp", "--fixed-strings", "--only-matching", "--quiet", "--no-messages", "--with-filename", "--no-filename", "--null")})
 	add(Program{Names: []string{"fd"}, Pos: PosAllRead, Pattern: true,
 		Flags: map[string]Flag{"-x": {Role: RoleExecProgram}, "-X": {Role: RoleExecProgram}, "--exec": {Role: RoleExecProgram}}})
 	add(Program{Names: []string{"bash", "sh", "zsh", "dash", "ksh"}, Pos: PosFirstCode, ShellCode: true, ShOptions: true,
@@ -969,7 +975,9 @@ func buildPOSIXTable() map[string]Program {
 			"-e", "--edit", "-N", "--intent-to-add", "--ignore-removal", "--ignore-errors", "--renormalize", "--refresh", "--no-all",
 			// git push
 			"--set-upstream", "--tags", "--force-with-lease", "--follow-tags", "--mirror", "--prune", "--delete", "-d",
-			"--atomic", "-q", "--quiet", "--progress", "--no-verify", "--thin", "--no-thin", "--verify")})
+			"--atomic", "-q", "--quiet", "--progress", "--no-verify", "--thin", "--no-thin", "--verify",
+			// git commit
+			"--allow-empty", "--allow-empty-message", "--amend", "--no-edit")})
 	add(Program{Names: []string{"go"}, Pos: PosNone,
 		Flags: map[string]Flag{"-exec": {Value: true, Role: RoleExecCode}, "-toolexec": {Value: true, Role: RoleExecCode}}})
 	// Inert-operand programs: their positionals are messages, names or option
@@ -1218,10 +1226,10 @@ func buildWindowsTable() map[string]Program {
 		Flags: map[string]Flag{"/transfer": {Value: true, Role: RoleIgnore}, "/addfile": {Value: true, Role: RoleIgnore},
 			"/priority": {Value: true, Role: RoleIgnore}, "/download": {}, "/upload": {}, "/dynamic": {}, "/acl": {Value: true, Role: RoleIgnore}}})
 	add(Program{Names: []string{"cmd"}, Pos: PosNone, CmdC: true})
-	add(Program{Names: []string{"set-content", "add-content", "out-file"}, Pos: PosFirstWrite, PipeRole: RoleWrite,
+	add(Program{Names: []string{"set-content", "add-content", "out-file", "clear-content", "clc"}, Pos: PosFirstWrite, PipeRole: RoleWrite,
 		Flags: map[string]Flag{"-path": {Value: true, Role: RoleWrite}, "-literalpath": {Value: true, Role: RoleWrite},
 			"-filepath": {Value: true, Role: RoleWrite}, "-value": {Value: true, Role: RoleIgnore}}})
-	add(Program{Names: []string{"tee-object"}, Pos: PosFirstWrite, PipeRole: RoleWrite, AppendFlag: "-append",
+	add(Program{Names: []string{"tee-object", "tee"}, Pos: PosFirstWrite, PipeRole: RoleWrite, AppendFlag: "-append",
 		Flags: map[string]Flag{"-path": {Value: true, Role: RoleWrite}, "-filepath": {Value: true, Role: RoleWrite}, "-inputobject": {Value: true, Role: RoleIgnore}, "-append": {}}})
 	// The display, selection and job cmdlets take property names, patterns
 	// and names as their positional operands (Format-List *, Select-Object
@@ -1320,7 +1328,7 @@ func addPSParameters(tbl map[string]Program) {
 	// psCmdletParameters adds, per cmdlet, the parameters that do not change which
 	// path is read or written.
 	psCmdletParameters := map[string]map[string]Flag{
-		"set-content": psWriterParameters, "add-content": psWriterParameters, "out-file": psWriterParameters,
+		"set-content": psWriterParameters, "add-content": psWriterParameters, "out-file": psWriterParameters, "clear-content": psWriterParameters, "clc": psWriterParameters,
 		"get-content": {"-encoding": {Value: true, Role: RoleIgnore}, "-totalcount": {Value: true, Role: RoleIgnore}, "-tail": {Value: true, Role: RoleIgnore},
 			"-readcount": {Value: true, Role: RoleIgnore}, "-delimiter": {Value: true, Role: RoleIgnore}, "-stream": {Value: true, Role: RoleIgnore},
 			"-filter": {Value: true, Role: RoleIgnore}, "-include": {Value: true, Role: RoleIgnore}, "-exclude": {Value: true, Role: RoleIgnore},

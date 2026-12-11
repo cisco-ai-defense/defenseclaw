@@ -261,6 +261,10 @@ func stdoutToAgentStderr(redirs []Redir) bool {
 // here-string (resolve, when set, resolves the here-string word). Where the
 // text goes (a pipe, a redirect) is the caller's question.
 func exactOutput(program string, args []Word, redirs []Redir, resolve func(Word) Word) (string, bool) {
+	return exactOutputWith(program, args, redirs, resolve, false)
+}
+
+func exactOutputWith(program string, args []Word, redirs []Redir, resolve func(Word) Word, allowB bool) (string, bool) {
 	var body string
 	haveBody := false
 	for _, r := range redirs {
@@ -323,9 +327,9 @@ func exactOutput(program string, args []Word, redirs []Redir, resolve func(Word)
 			}
 			values[i] = a.Value
 		}
-		return printfOutput(values)
+		return printfOutputWith(values, allowB)
 	case "cat":
-		if len(args) > 1 || (len(args) == 1 && args[0].Value != "-") || !haveBody {
+		if len(args) > 1 || (len(args) == 1 && args[0].Value != "-" && args[0].Value != "--" && args[0].Value != "-u") || !haveBody {
 			return "", false
 		}
 		return body, true
@@ -356,37 +360,40 @@ type shellArgv struct {
 // (bash --init-file -n runs the script); they and a long option this reader
 // does not know end the options, and the shell is taken to run.
 func shellWordsNoExec(args []Word) bool {
+	noexec := false
 	for i := 0; i < len(args); i++ {
 		if !args[i].Static {
-			return false
+			return noexec
 		}
 		word := args[i].Value
 		if word == "--" || word == "-" || len(word) < 2 || (word[0] != '-' && word[0] != '+') {
-			return false
+			return noexec
 		}
 		if strings.HasPrefix(word, "--") {
 			switch word {
 			case "--debugger", "--login", "--noediting", "--noprofile", "--norc",
 				"--posix", "--restricted", "--verbose":
 				continue
+			case "--rcfile", "--init-file":
+				return false
 			}
-			return false
+			return noexec
 		}
 		letters := word[1:]
-		if word[0] == '-' && strings.ContainsRune(letters, 'n') {
-			return true
+		if strings.ContainsRune(letters, 'n') {
+			noexec = word[0] == '-'
 		}
 		for named := strings.Count(letters, "o"); named > 0 && i+1 < len(args); named-- {
 			i++
-			if word[0] == '-' && args[i].Static && args[i].Value == "noexec" {
-				return true
+			if args[i].Static && args[i].Value == "noexec" {
+				noexec = word[0] == '-'
 			}
 		}
-		if strings.ContainsRune(letters, 'c') {
-			return false
+		for named := strings.Count(letters, "O"); named > 0 && i+1 < len(args); named-- {
+			i++
 		}
 	}
-	return false
+	return noexec
 }
 
 func shellInvocation(args []Word) shellArgv {
@@ -777,7 +784,8 @@ var (
 	pythonOpenDoubleRead = lazyregexp.New(`\bopen\s*\(\s*"([^"\\\n]+)"\s*(?:,\s*['"]r(?:b|t)?['"])?\s*\)\s*\.read\s*\(`)
 	// pythonPrintOpenRead is a read whose text the code prints at once:
 	// print(open(...).read()) or sys.stdout.write(open(...).read()).
-	pythonPrintOpenRead   = lazyregexp.New(`\b(?:print|sys\s*\.\s*stdout\s*\.\s*write)\s*\(\s*open\s*\(\s*(?:sys\s*\.\s*argv\s*\[\s*[1-9][0-9]*\s*\]|'[^'\\\n]+'|"[^"\\\n]+")\s*(?:,\s*['"]r(?:b|t)?['"])?\s*\)\s*\.read\s*\(\s*\)\s*\)`)
+	pythonPrintOpenRead   = lazyregexp.New(`\b(?:print|sys\s*\.\s*stdout\s*\.\s*write)\s*\(\s*(?:open\s*\(\s*(?:sys\s*\.\s*argv\s*\[\s*[1-9][0-9]*\s*\]|'[^'\\\n]+'|"[^"\\\n]+")\s*(?:,\s*['"]r(?:b|t)?['"])?\s*\)\s*\.read|Path\s*\.\s*home\s*\(\s*\)\s*(?:\.\s*joinpath\s*\(\s*(?:'[^'\\\n]+'|"[^"\\\n]+")\s*\)|/\s*(?:'[^'\\\n]+'|"[^"\\\n]+"))\s*\.\s*read_(?:text|bytes))\s*\(\s*\)\s*\)`)
+	pythonPathHomeRead    = lazyregexp.New(`\bPath\s*\.\s*home\s*\(\s*\)\s*(?:\.\s*joinpath\s*\(\s*(?:'([^'\\\n]+)'|"([^"\\\n]+)")\s*\)|/\s*(?:'([^'\\\n]+)'|"([^"\\\n]+)"))\s*\.\s*read_(?:text|bytes)\s*\(`)
 	pythonOpenArgWrite    = lazyregexp.New(`\bopen\s*\(\s*sys\s*\.\s*argv\s*\[\s*([1-9][0-9]*)\s*\]\s*,\s*['"]([awx](?:b|t)?)['"]\s*\)\s*\.write\s*\(`)
 	pythonOpenSingleWrite = lazyregexp.New(`\bopen\s*\(\s*'([^'\\\n]+)'\s*,\s*['"]([awx](?:b|t)?)['"]\s*\)\s*\.write\s*\(`)
 	pythonOpenDoubleWrite = lazyregexp.New(`\bopen\s*\(\s*"([^"\\\n]+)"\s*,\s*['"]([awx](?:b|t)?)['"]\s*\)\s*\.write\s*\(`)
@@ -898,6 +906,14 @@ func pythonOpenReadSources(program, code string, args []Word) (map[int]bool, map
 			}
 		}
 	}
+	for _, match := range pythonPathHomeRead.FindAllStringSubmatch(code, maxCodeLiterals) {
+		for _, g := range match[1:] {
+			if g != "" {
+				literalReads["~/"+strings.TrimPrefix(g, "/")] = true
+				break
+			}
+		}
+	}
 	return argReads, literalReads
 }
 
@@ -1015,7 +1031,8 @@ func (w *walker) inlineCode(c *Cmd, args []Word, origin Origin, cond bool) bool 
 		// is the direct argument of print/write, so unrelated reads stay private.
 		readCount := len(pythonOpenArgRead.FindAllStringIndex(text, maxCodeLiterals)) +
 			len(pythonOpenSingleRead.FindAllStringIndex(text, maxCodeLiterals)) +
-			len(pythonOpenDoubleRead.FindAllStringIndex(text, maxCodeLiterals))
+			len(pythonOpenDoubleRead.FindAllStringIndex(text, maxCodeLiterals)) +
+			len(pythonPathHomeRead.FindAllStringIndex(text, maxCodeLiterals))
 		if readCount == 1 && (len(ra) > 0 || len(rl) > 0) && pythonPrintOpenRead.MatchString(text) {
 			// The code prints what it reads on the call's stdout, as cat does:
 			// the stage shows its reads unless it is piped on or redirected
@@ -1057,6 +1074,12 @@ func (w *walker) inlineCode(c *Cmd, args []Word, origin Origin, cond bool) bool 
 			role = RoleAppend
 		}
 		emitRole(spelling, role)
+	}
+	for lit := range readLiterals {
+		emitRead(lit)
+		if strings.HasPrefix(lit, "~/") {
+			seen[strings.TrimPrefix(lit, "~/")] = true
+		}
 	}
 	for _, lit := range literals {
 		if kind, ok := writeLiterals[lit]; ok {

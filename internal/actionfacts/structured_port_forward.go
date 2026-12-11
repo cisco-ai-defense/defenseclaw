@@ -18,40 +18,6 @@ const structuredPortForwardDigestDomain = "defenseclaw/actionfacts/port-forward-
 
 var portForwardDNSNamePattern = lazyMustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$`)
 
-func ExactStructuredPortForward(facts Facts) (StructuredPortForwardFact, bool) {
-	if len(facts.StructuredPortForwards) != 1 {
-		return StructuredPortForwardFact{}, false
-	}
-	fact := facts.StructuredPortForwards[0]
-	if fact.ListenPort == 0 {
-		return StructuredPortForwardFact{}, false
-	}
-	switch fact.Kind {
-	case "local":
-		if fact.TargetPort == 0 || !validPrivateDigest(fact.TargetIdentityDigest) {
-			return StructuredPortForwardFact{}, false
-		}
-	case "dynamic", "socks":
-		if fact.TargetPort != 0 || fact.TargetIdentityDigest != "" {
-			return StructuredPortForwardFact{}, false
-		}
-	default:
-		return StructuredPortForwardFact{}, false
-	}
-	return fact, true
-}
-
-func projectStructuredPortForwards(input Input) []StructuredPortForwardFact {
-	if input.Tool != "port_forward" {
-		return nil
-	}
-	fact, ok := exactStructuredPortForwardInput(input.Args)
-	if !ok {
-		return nil
-	}
-	return []StructuredPortForwardFact{fact}
-}
-
 func exactStructuredPortForwardInput(raw json.RawMessage) (StructuredPortForwardFact, bool) {
 	if len(raw) == 0 || len(raw) > maxArgsJSONBytes ||
 		validateJSONWithStringLimit(raw, maxScalarBytes) != "" {

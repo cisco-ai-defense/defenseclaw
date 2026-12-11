@@ -236,14 +236,6 @@ func mayNestStatement(command string) bool {
 	return strings.Contains(lower, "cmd") || strings.Contains(lower, "powershell") || strings.Contains(lower, "pwsh")
 }
 
-// windowsHintedReading is the PowerShell reading selectWindowsShellDialectReading
-// made of a call it placed in no dialect, kept so the readings of the same
-// call do not parse it again.
-type windowsHintedReading struct {
-	input actionfacts.Input
-	facts actionfacts.Facts
-}
-
 // factsFor is the reading's facts when it was made of input, else
 // Analyze(input).
 func (reading *windowsHintedReading) factsFor(input actionfacts.Input) actionfacts.Facts {
@@ -290,6 +282,48 @@ func withUnreadPowerShellFloor(findings []RuleFinding, request trustedActionRequ
 	}
 	return withUnknownFinding(findings, unknownReasonFinding("PowerShell call is only partly read",
 		"powershell_unread", request.EnforcementCapable))
+}
+
+func withHostTwinFindings(findings, twin []RuleFinding) []RuleFinding {
+	before := slices.Clone(findings)
+	proven := make([]RuleFinding, len(twin))
+	for index, finding := range twin {
+		if finding.contributesToEnforcement() && !finding.proof.authorizes(finding.RuleID) {
+			finding.Proof = finding.Proof.Record()
+		}
+		proven[index] = finding
+	}
+	joined := withOverLimitTwinFindings(findings, proven)
+	for index := range before {
+		if index < len(joined) && joined[index].RuleID != before[index].RuleID &&
+			trustedActionFindingKey(joined[index].RuleID) == trustedActionFindingKey(before[index].RuleID) {
+			joined[index].RuleID, joined[index].Title = before[index].RuleID, before[index].Title
+		}
+	}
+	return withCarriedBoundedCaps(joined, twin)
+}
+
+func withCarriedBoundedCaps(joined, reading []RuleFinding) []RuleFinding {
+	set := boundedCapsOf(reading)
+	index := boundedLimitIndex(joined)
+	if !set.Any() || index < 0 {
+		return joined
+	}
+	out := slices.Clone(joined)
+	withBoundedReason(&out[index], set.Reason())
+	out[index].boundedCaps = out[index].boundedCaps.Union(set)
+	return out
+}
+
+func posixReadingTwinRequest(request trustedActionRequest) (trustedActionRequest, bool) {
+	if !request.posixReadingTwin || request.readingTwin || !request.windowsShellDialect ||
+		request.Input.DialectHint == actionfacts.DialectPOSIX {
+		return trustedActionRequest{}, false
+	}
+	twin := windowsReadingTwin(request)
+	twin.Input.DialectHint = ""
+	twin.windowsShellDialect, twin.windowsPowerShellReading, twin.posixReadingTwin, twin.grammarPlacementTwin = false, nil, false, false
+	return twin, true
 }
 
 // grammarPlacementTwinRequest returns the unhinted reading a Windows hook call

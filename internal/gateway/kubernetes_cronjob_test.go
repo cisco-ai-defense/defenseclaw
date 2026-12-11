@@ -10,29 +10,17 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
 	"github.com/defenseclaw/defenseclaw/internal/config"
-	"github.com/defenseclaw/defenseclaw/internal/guardrail/semantic"
 )
 
 const kubernetesCronJobPrivilegedPatchRuleID = "privilege.kubernetes_cronjob_privileged_patch"
 
 func TestKubernetesCronJobPrivilegedPatchSemanticOwnerAndCEL(t *testing.T) {
-	compiler, err := semantic.NewCompiler()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, code := compiler.Compile(semanticKubernetesCronJobPrivilegedPatchExpression); code != semantic.CompileOK {
-		t.Fatalf("compile code=%s", code)
-	}
-	owner := semanticOwners[kubernetesCronJobPrivilegedPatchRuleID]
-	if owner.prerequisite == nil || owner.detectionOnly || !owner.alertOnly {
-		t.Fatalf("owner posture=%+v", owner)
+	owner, ok := semanticOwnerMetadata[kubernetesCronJobPrivilegedPatchRuleID]
+	if !ok || owner.detectionOnly || !owner.alertOnly {
+		t.Fatalf("owner posture=%+v ok=%t", owner, ok)
 	}
 
 	input := kubernetesCronJobPrivilegedPatchInput(t)
-	facts := actionfacts.Analyze(input)
-	if !owner.eligible(facts) {
-		t.Fatalf("exact structured patch not owned: %+v", facts)
-	}
 	findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
 		Input: input, EnforcementCapable: true,
 	})

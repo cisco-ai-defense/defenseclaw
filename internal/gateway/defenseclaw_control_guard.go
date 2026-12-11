@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
+	"github.com/defenseclaw/defenseclaw/internal/shellparse"
 )
 
 // The DefenseClaw self-protection rules (GAP-0596, claim C4). A tool call
@@ -52,7 +53,7 @@ func defenseClawControlFindings(ctx context.Context, request trustedActionReques
 	if text == "" && len(request.Input.Argv) != 0 {
 		text = strings.Join(request.Input.Argv, " ")
 	}
-	if text == "" {
+	if text == "" || (shellparse.BudgetExceeded(text) != "" && !v2ContainsFoldASCII(text, "defenseclaw")) {
 		return findings
 	}
 	facts := actionfacts.Analyze(request.Input)

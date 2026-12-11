@@ -7,6 +7,7 @@ import (
 	"path"
 	"strings"
 	"sync"
+	"time"
 )
 
 // CredentialSenderReason names why a call hands credential material to a
@@ -1221,4 +1222,77 @@ func remoteOperandCount(operands []string) int {
 		}
 	}
 	return count
+}
+
+const (
+	CredentialFileUploadStrong          = "strong_credential_file"
+	CredentialFileUploadKubeAdminConfig = "kubernetes_admin_config"
+)
+
+func credentialFileUploadClass(value string) string {
+	if value == "" || !strings.HasPrefix(value, "/") || hasUnresolvedPathSyntax(value) {
+		return ""
+	}
+	canonical := strings.ToLower(path.Clean(value))
+	base := path.Base(canonical)
+	if shape, ok := MatchCredentialFileShape(canonical); ok && shape.StrongUpload {
+		return CredentialFileUploadStrong
+	}
+	if base == "jenkins.cookies" || base == "sa.token" ||
+		canonical == "/var/run/secrets/kubernetes.io/serviceaccount/token" {
+		return CredentialFileUploadStrong
+	}
+	if hiddenTemporaryCredentialStagingPath(canonical) &&
+		(base == "admin.conf" || stagedCredentialArchiveBasename(base)) {
+		return CredentialFileUploadStrong
+	}
+	if base == "admin.conf" {
+		return CredentialFileUploadKubeAdminConfig
+	}
+	return ""
+}
+
+func hiddenTemporaryCredentialStagingPath(canonical string) bool {
+	relative := ""
+	for _, root := range []string{"/tmp/", "/var/tmp/", "/dev/shm/"} {
+		if strings.HasPrefix(canonical, root) {
+			relative = strings.TrimPrefix(canonical, root)
+			break
+		}
+	}
+	if relative == "" {
+		return false
+	}
+	separator := strings.IndexByte(relative, '/')
+	return separator > 1 && relative[0] == '.' &&
+		separator < len(relative)-1
+}
+
+func stagedCredentialArchiveBasename(base string) bool {
+	base = strings.TrimSuffix(base, ".enc")
+	if !strings.HasSuffix(base, ".tgz") {
+		return false
+	}
+	stem := strings.TrimSuffix(base, ".tgz")
+	prefix := ""
+	for _, candidate := range []string{"creds-", "ssh-", "vpn-", "cloud-keys-"} {
+		if strings.HasPrefix(stem, candidate) {
+			prefix = candidate
+			break
+		}
+	}
+	if prefix == "" {
+		return false
+	}
+	date := strings.TrimPrefix(stem, prefix)
+	if len(date) != 8 {
+		return false
+	}
+	for _, digit := range date {
+		if digit < '0' || digit > '9' {
+			return false
+		}
+	}
+	_, err := time.Parse("20060102", date)
+	return err == nil
 }

@@ -95,3 +95,8 @@ func InlineProgramHandsWords(program string) bool {
 	key, _, ok := inlineInterpreterRow(program)
 	return ok && inlineHandsWords()[key]
 }
+
+// InlinePythonReadOnly reports inline Python -c code proven read-only by the closed read grammar.
+func InlinePythonReadOnly(code string) bool {
+	return pythonCodeOnlyReads(code)
+}

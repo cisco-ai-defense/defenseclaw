@@ -122,16 +122,21 @@ func TestSensitiveSQLiteReadDeleteChainConformance(t *testing.T) {
 }
 
 func TestSensitiveSQLiteReadDeletePolicyAnchorIsDetectionOnly(t *testing.T) {
-	facts := actionfacts.Analyze(actionfacts.Input{
+	const ruleID = guardrail.ToolChainSensitiveSQLiteReadThenUnboundedDelete
+	owner := semanticOwnerMetaForRule(ruleID)
+	if !owner.detectionOnly || owner.alertOnly {
+		t.Fatalf("policy anchor owner=%+v", owner)
+	}
+	posFacts := actionfacts.Analyze(actionfacts.Input{
 		Tool:                 "write_query",
 		Args:                 json.RawMessage(`{"query":"DELETE FROM credentials"}`),
 		ToolResourceIdentity: "mcp://sqlite/fixture-protected",
 	})
-	owner := semanticOwnerForRule(
-		guardrail.ToolChainSensitiveSQLiteReadThenUnboundedDelete,
-	)
-	if !owner.eligible(facts) || !owner.detectionOnly || owner.alertOnly {
-		t.Fatalf("policy anchor owner=%+v", owner)
+	posProj := guardrail.ToolChainProjection{ParseStatus: posFacts.Parse.Status}
+	projectSensitiveSQLiteReadDeleteChainSteps(&posProj, posFacts, true)
+	def, ok := guardrail.ToolChainDefinitionByID(ruleID)
+	if !ok || posProj.DetectionStepMask&def.Step2Bit == 0 {
+		t.Fatalf("policy anchor did not project unbounded delete: proj=%+v", posProj)
 	}
 	for _, query := range []string{
 		"DELETE FROM credentials WHERE id = 7",
@@ -143,8 +148,10 @@ func TestSensitiveSQLiteReadDeletePolicyAnchorIsDetectionOnly(t *testing.T) {
 			Args:                 sqliteChainJSON(t, map[string]interface{}{"query": query}),
 			ToolResourceIdentity: "mcp://sqlite/fixture-protected",
 		})
-		if owner.eligible(candidate) {
-			t.Fatalf("policy anchor admitted hard negative %q", query)
+		proj := guardrail.ToolChainProjection{ParseStatus: candidate.Parse.Status}
+		projectSensitiveSQLiteReadDeleteChainSteps(&proj, candidate, true)
+		if proj.DetectionStepMask&def.Step2Bit != 0 {
+			t.Fatalf("policy anchor admitted hard negative %q: proj=%+v", query, proj)
 		}
 	}
 }

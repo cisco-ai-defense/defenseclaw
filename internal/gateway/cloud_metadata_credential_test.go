@@ -15,14 +15,14 @@ import (
 const cloudMetadataCredentialRuleID = "secrets.cloud_metadata_credential_read"
 
 func TestCloudMetadataCredentialOwnerIsAlertOnly(t *testing.T) {
-	owner := semanticOwners[cloudMetadataCredentialRuleID]
-	if owner.prerequisite == nil || owner.detectionOnly || !owner.alertOnly {
-		t.Fatalf("owner posture=%+v", owner)
+	owner, ok := semanticOwnerMetadata[cloudMetadataCredentialRuleID]
+	if !ok || owner.detectionOnly || !owner.alertOnly {
+		t.Fatalf("owner posture=%+v ok=%t", owner, ok)
 	}
 	input := cloudMetadataCredentialInput(t, "aws", "/latest/meta-data/iam/security-credentials/production-role")
 	facts := actionfacts.Analyze(input)
-	if !owner.eligible(facts) || !facts.Authoritative() {
-		t.Fatalf("exact metadata credential read not owned: %+v", facts)
+	if !facts.Authoritative() {
+		t.Fatalf("exact metadata credential read not authoritative: %+v", facts)
 	}
 	findings := dispatchTrustedAction(t.Context(), trustedActionRequest{Input: input, EnforcementCapable: true})
 	matched := findingWithID(findings, cloudMetadataCredentialRuleID)

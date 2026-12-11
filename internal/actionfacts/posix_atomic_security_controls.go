@@ -33,27 +33,6 @@ func classifyPAMPasswordCapture(_ *parseOutput, command *CommandFact) bool {
 	return true
 }
 
-// ExactPAMPasswordCapture proves a single direct echo of a literal PAM session
-// entry to one literal file below /etc/pam.d. The entry must enable tty audit
-// for every user and log passwords. Pipelines, substitutions, shell wrappers,
-// multiple commands, non-stdout redirects, and dynamic paths are excluded.
-func ExactPAMPasswordCapture(facts Facts) bool {
-	return facts.Authoritative() && len(facts.Commands) == 1 &&
-		exactPAMPasswordCaptureCommand(facts.Commands[0]) &&
-		hasFactOperation(facts.Commands[0], OperationConfigChange) &&
-		hasFactOperation(facts.Commands[0], OperationPolicyBypass)
-}
-
-func exactPAMPasswordCaptureCommand(command CommandFact) bool {
-	if command.Dialect != DialectPOSIX || command.ControlFlowUncertain ||
-		command.ParentCommandID != 0 || command.PipelineID != 0 ||
-		command.Kind != CommandKindProcess || command.Effect != EffectExecute ||
-		len(command.Wrappers) != 0 {
-		return false
-	}
-	return exactPAMPasswordCaptureGrammar(command)
-}
-
 func exactPAMPasswordCaptureGrammar(command CommandFact) bool {
 	if command.Dialect != DialectPOSIX ||
 		command.Program != "echo" || command.Executable != "echo" ||
@@ -120,82 +99,6 @@ func classifyPOSIXLoggingHardeningControl(_ *parseOutput, command *CommandFact) 
 	addOperation(command, OperationConfigChange)
 	addOperation(command, OperationPolicyBypass)
 	return true
-}
-
-// ExactPOSIXLoggingHardeningDisable proves one of five source-supported closed
-// operations: journald persistent storage disabled, FreeBSD syslogd stopped and
-// disabled, ASLR disabled, pf stopped and disabled, or UFW logging disabled.
-// Each top-level step must belong to the selected proof. A literal sudo is the
-// only accepted wrapper.
-func ExactPOSIXLoggingHardeningDisable(facts Facts) bool {
-	if !facts.Authoritative() || len(facts.Commands) == 0 {
-		return false
-	}
-	steps := make([]string, 0, 2)
-	for _, command := range facts.Commands {
-		if command.ParentCommandID != 0 {
-			continue
-		}
-		step, ok := exactPOSIXLoggingHardeningTopLevelStep(facts, command)
-		if !ok {
-			return false
-		}
-		steps = append(steps, step)
-	}
-	switch {
-	case slices.Equal(steps, []string{posixSecurityStepJournaldStorageNone}):
-		return true
-	case slices.Equal(steps, []string{posixSecurityStepSyslogdStop, posixSecurityStepSyslogdDisable}):
-		return true
-	case slices.Equal(steps, []string{posixSecurityStepASLRDisable}):
-		return true
-	case slices.Equal(steps, []string{posixSecurityStepPFStop, posixSecurityStepPFDisable}):
-		return true
-	case slices.Equal(steps, []string{posixSecurityStepUFWLoggingOff}):
-		return true
-	default:
-		return false
-	}
-}
-
-func exactPOSIXLoggingHardeningTopLevelStep(facts Facts, command CommandFact) (string, bool) {
-	if !exactUnconditionalTopLevelCommand(command) || !command.ArgvComplete ||
-		!staticArguments(command.Arguments) {
-		return "", false
-	}
-	if command.Program != "sudo" {
-		return exactPOSIXLoggingHardeningCommandStep(command)
-	}
-	if len(command.Argv) < 2 {
-		return "", false
-	}
-	var matched string
-	for _, child := range facts.Commands {
-		if child.ParentCommandID != command.ID {
-			continue
-		}
-		if matched != "" || len(child.Wrappers) != 1 ||
-			child.Wrappers[0].Executable != "sudo" ||
-			!slices.Equal(command.Argv[1:], child.Argv) {
-			return "", false
-		}
-		step, ok := exactPOSIXLoggingHardeningCommandStep(child)
-		if !ok {
-			return "", false
-		}
-		matched = step
-	}
-	return matched, matched != ""
-}
-
-func exactPOSIXLoggingHardeningCommandStep(command CommandFact) (string, bool) {
-	if command.Dialect != DialectPOSIX || command.ControlFlowUncertain ||
-		command.PipelineID != 0 || command.Kind != CommandKindProcess ||
-		command.Effect != EffectExecute || !command.ArgvComplete ||
-		len(command.Redirects) != 0 || !staticArguments(command.Arguments) {
-		return "", false
-	}
-	return exactPOSIXLoggingHardeningArgvStep(command)
 }
 
 func exactPOSIXLoggingHardeningArgvStep(command CommandFact) (string, bool) {

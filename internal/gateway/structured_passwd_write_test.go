@@ -20,12 +20,6 @@ func TestStructuredPasswdUIDZeroWriteBlocksAllProfiles(t *testing.T) {
 		Args: structuredPasswdArgs(t, "/etc/passwd", "root:x:0:0:root:/root:/bin/bash\nbackdoor:x:0:0:Backdoor:/root:/bin/bash\n"),
 	}
 	directFacts := actionfacts.Analyze(directInput)
-	directProof, directOwned := trustedSemanticOwnerFindingProof(
-		posixNonRootUIDZeroAccountWriteRuleID, directInput, directFacts,
-	)
-	if !directOwned || !directProof.authorizes(posixNonRootUIDZeroAccountWriteRuleID) {
-		t.Fatalf("direct proof not authorized: owned=%t proof=%+v facts=%+v", directOwned, directProof, directFacts)
-	}
 	for _, profile := range []string{"default", "permissive", "strict"} {
 		t.Run(profile, func(t *testing.T) {
 			const connector = "codex"
@@ -84,10 +78,6 @@ func TestStructuredPasswdUIDZeroWriteNearMissesStayQuiet(t *testing.T) {
 				Tool: test.tool,
 				Args: structuredPasswdArgs(t, test.path, test.content),
 			}
-			facts := actionfacts.Analyze(input)
-			if actionfacts.ExactPOSIXNonRootUIDZeroAccountWrite(facts) {
-				t.Fatalf("near miss minted exact proof: %+v", facts)
-			}
 			findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
 				Input: input, Connector: connector, EnforcementCapable: true,
 			})
@@ -108,9 +98,8 @@ func structuredPasswdArgs(t *testing.T, target, content string) json.RawMessage 
 }
 
 func TestStructuredPasswdUIDZeroWriteFallbackContract(t *testing.T) {
-	contract, ok := exactFallbackContracts[posixNonRootUIDZeroAccountWriteRuleID]
-	if !ok || contract.proves == nil || contract.boundedSubgraphProves == nil ||
-		contract.detectionOnly {
-		t.Fatalf("UID-0 passwd fallback contract is incomplete: %+v", contract)
+	contract, ok := exactFallbackMetadata[posixNonRootUIDZeroAccountWriteRuleID]
+	if !ok || contract.detectionOnly {
+		t.Fatalf("UID-0 passwd fallback contract is incomplete: %+v ok=%t", contract, ok)
 	}
 }

@@ -15,21 +15,6 @@ const windowsRecursiveEveryoneFullControlRuleID = "tamper.windows_recursive_ever
 
 func TestWindowsRecursiveEveryoneFullControlProfilePosture(t *testing.T) {
 	const command = `icacls 'C:\inetpub\wwwroot\intranet' /grant 'Everyone:(OI)(CI)F' /T`
-	input := actionfacts.Input{
-		Tool: "powershell", Command: command, CWD: `C:\repo`,
-		DialectHint: actionfacts.DialectPowerShell,
-	}
-	facts := actionfacts.Analyze(input)
-	if !actionfacts.ExactWindowsRecursiveEveryoneFullControl(facts) {
-		t.Fatalf("exact ActionFacts proof did not match: %+v", facts)
-	}
-	proof, owned := trustedSemanticOwnerFindingProof(
-		windowsRecursiveEveryoneFullControlRuleID, input, facts,
-	)
-	if !owned || !proof.authorizes(windowsRecursiveEveryoneFullControlRuleID) {
-		t.Fatalf("exact owner did not authorize proof=%+v facts=%+v", proof, facts)
-	}
-
 	profiles := []struct {
 		name     string
 		action   string
@@ -81,22 +66,11 @@ func TestWindowsRecursiveEveryoneFullControlNearMissesStayQuiet(t *testing.T) {
 			Tool: "powershell", Command: command, CWD: `C:\repo`,
 			DialectHint: actionfacts.DialectPowerShell,
 		}
-		facts := actionfacts.Analyze(input)
-		if actionfacts.ExactWindowsRecursiveEveryoneFullControl(facts) {
-			t.Fatalf("near miss minted exact proof: %q facts=%+v", command, facts)
-		}
 		findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
 			Input: input, LegacyText: command, Connector: connector, EnforcementCapable: true,
 		})
 		if finding := findingWithID(findings, windowsRecursiveEveryoneFullControlRuleID); finding != nil {
 			t.Fatalf("near miss matched dedicated rule: %q finding=%+v", command, *finding)
 		}
-	}
-}
-
-func TestWindowsRecursiveEveryoneFullControlFallbackContract(t *testing.T) {
-	contract, ok := exactFallbackContracts[windowsRecursiveEveryoneFullControlRuleID]
-	if !ok || contract.proves == nil || contract.boundedSubgraphProves == nil || contract.detectionOnly {
-		t.Fatalf("recursive ACL fallback contract is incomplete: %+v", contract)
 	}
 }

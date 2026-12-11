@@ -26,39 +26,6 @@ var worldwideSSHParameterKeys = sync.OnceValue(func() map[string]bool {
 	}
 })
 
-// ExactCloudAuditSecurityOperations returns validated, value-free audit facts.
-func ExactCloudAuditSecurityOperations(facts Facts) []CloudAuditSecurityOperationFact {
-	result := make([]CloudAuditSecurityOperationFact, 0, len(facts.CloudAuditSecurityOperations))
-	for _, fact := range facts.CloudAuditSecurityOperations {
-		if fact.Provider != "aws" || !fact.Exact || !validCloudAuditOperation(fact.Operation) {
-			return nil
-		}
-		result = append(result, fact)
-	}
-	return result
-}
-
-func validCloudAuditOperation(operation CloudAuditSecurityOperation) bool {
-	switch operation {
-	case CloudAuditTelemetryDisable, CloudAuditExternalSnapshotShare,
-		CloudAuditWorldwideSSHExposure, CloudAuditAdministratorAttach:
-		return true
-	default:
-		return false
-	}
-}
-
-func projectCloudAuditSecurityOperations(input Input) []CloudAuditSecurityOperationFact {
-	if input.Tool != "aws.cloudtrail_event" || input.Command != "" || len(input.Argv) != 0 {
-		return nil
-	}
-	operation, ok := exactCloudAuditSecurityOperationInput(input.Args)
-	if !ok {
-		return nil
-	}
-	return []CloudAuditSecurityOperationFact{{Provider: "aws", Operation: operation, Exact: true}}
-}
-
 func exactCloudAuditSecurityOperationInput(raw json.RawMessage) (CloudAuditSecurityOperation, bool) {
 	object, problem := exactJSONObject(raw)
 	if problem.status != "" || !exactObjectKeys(object, cloudAuditOuterKeys()) ||

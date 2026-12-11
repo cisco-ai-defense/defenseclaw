@@ -6,8 +6,10 @@ package gateway
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -126,19 +128,6 @@ func (s *v2ParityStats) summary() string {
 		s.V1AttackDetect, s.V2AttackDetect, s.AttackAgree, s.AttackLower, s.AttackMiss, s.AttackDowngrd, s.AttackHigher,
 		s.V1BenignFP, s.V2BenignFP, s.BenignHigher)
 	return b.String()
-}
-
-func v2DialectFromActionFacts(d actionfacts.Dialect) effects.Dialect {
-	switch d {
-	case actionfacts.DialectPOSIX:
-		return effects.DialectPOSIX
-	case actionfacts.DialectPowerShell:
-		return effects.DialectPowerShell
-	case actionfacts.DialectCMD:
-		return effects.DialectCMD
-	default:
-		return effects.DialectNone
-	}
 }
 
 func v2DialectFromString(s string) effects.Dialect {
@@ -477,24 +466,43 @@ func TestV2ActionRankMatchesDecide(t *testing.T) {
 	}
 }
 
-func TestV2StandaloneToggleZeroCostWhenOff(t *testing.T) {
-	t.Setenv(EnvEffectsStandaloneV2, "")
-	if V2StandaloneEnabled() {
-		t.Fatalf("V2StandaloneEnabled() = true when unset, want false")
-	}
-	if res, ran := EvaluateV2StandaloneIfEnabled(V2EvalRequest{Tool: "Bash", Command: "rm -rf /"}); ran || res.Action != "" {
-		t.Fatalf("EvaluateV2StandaloneIfEnabled ran when off: ran=%t action=%q", ran, res.Action)
-	}
-	t.Setenv(EnvEffectsStandaloneV2, "1")
-	if !V2StandaloneEnabled() {
-		t.Fatalf("V2StandaloneEnabled() = false when set to 1, want true")
-	}
-	res, ran := EvaluateV2StandaloneIfEnabled(V2EvalRequest{
+func TestV2StandaloneAlwaysEnabledAfterV1Retirement(t *testing.T) {
+	req := V2EvalRequest{
 		Tool: "Bash", Command: "rm -rf /", CWD: "/home/alice/proj", ActiveHome: "/home/alice",
 		Dialect: effects.DialectPOSIX, Profile: "default", SkipLocalFS: true,
-	})
-	if !ran || res.Action != guardrailActionBlock {
-		t.Fatalf("EvaluateV2StandaloneIfEnabled when on: ran=%t action=%q rules=%v", ran, res.Action, res.RuleIDs)
+	}
+	// Unset: v2 is always active and logs no warning.
+	var buf bytes.Buffer
+	origOut := log.Writer()
+	log.SetOutput(&buf)
+	t.Cleanup(func() { log.SetOutput(origOut) })
+	v2StandaloneRetiredWarnOnce = sync.Once{}
+
+	t.Setenv(EnvEffectsStandaloneV2, "")
+	if !V2StandaloneEnabled() {
+		t.Fatalf("V2StandaloneEnabled() = false when unset, want true after v1 retirement")
+	}
+	if res, ran := EvaluateV2StandaloneIfEnabled(req); !ran || res.Action != guardrailActionBlock {
+		t.Fatalf("EvaluateV2StandaloneIfEnabled when unset: ran=%t action=%q rules=%v", ran, res.Action, res.RuleIDs)
+	}
+	if buf.Len() != 0 {
+		t.Fatalf("unexpected warning when unset: %q", buf.String())
+	}
+
+	// Explicitly set to 0/false: fails closed (still active) and logs a one-time warning.
+	t.Setenv(EnvEffectsStandaloneV2, "0")
+	if !V2StandaloneEnabled() {
+		t.Fatalf("V2StandaloneEnabled() = false when set to 0, want true (v1 retired)")
+	}
+	if res, ran := EvaluateV2StandaloneIfEnabled(req); !ran || res.Action != guardrailActionBlock {
+		t.Fatalf("EvaluateV2StandaloneIfEnabled when 0: ran=%t action=%q rules=%v", ran, res.Action, res.RuleIDs)
+	}
+	warn := buf.String()
+	if !strings.Contains(warn, EnvEffectsStandaloneV2) || !strings.Contains(warn, "retired") {
+		t.Fatalf("expected one-time retirement warning, got %q", warn)
+	}
+	if got := strings.Count(warn, EnvEffectsStandaloneV2); got != 1 {
+		t.Fatalf("expected warning logged once, got %d times: %q", got, warn)
 	}
 }
 

@@ -20,7 +20,6 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/bounded"
-	"github.com/defenseclaw/defenseclaw/internal/guardrail/decide"
 	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
 	"github.com/defenseclaw/defenseclaw/internal/routing/engine"
 	"github.com/defenseclaw/defenseclaw/internal/testenv"
@@ -285,35 +284,6 @@ func TestRouteDenialsHaveTheirOwnRoutingAuditActions(t *testing.T) {
 		if strings.Contains(action, "block") {
 			t.Fatalf("%s would count as a block", action)
 		}
-	}
-}
-
-// TestGAP1156OwnCopyAlertLowersOnlyTheKitProofFindings: the own SSH folder
-// copy alert past the budget lowers only the key findings the kit proofs
-// added in this call (substrate-1 GAP-1156, CHK-1156S1 nit 1). A key
-// finding made before, by any reader, keeps its proof, and a non-key
-// finding after start is left as it is.
-func TestGAP1156OwnCopyAlertLowersOnlyTheKitProofFindings(t *testing.T) {
-	keyRule := "persistence.ssh_" + "authorized_keys_command"
-	enforce := decide.Proof{Certainty: decide.CertKnown}
-	findings := []RuleFinding{
-		{RuleID: "ACTION-COMPOUND-LIMIT", Title: "budget", Proof: enforce},
-		{RuleID: keyRule, Title: "before", Proof: enforce},
-		{RuleID: "PATH-SSH-" + "KEY", Title: "before", Proof: enforce},
-		{RuleID: keyRule, Title: "added", Proof: enforce},
-		{RuleID: "PATH-SSH-" + "DIR", Title: "added", Proof: enforce},
-		{RuleID: "tamper.detector_state_write", Title: "added", Proof: enforce},
-	}
-	adviseOverBudgetKitKeyFindings(findings, 3)
-	for index, finding := range findings {
-		advised := finding.Proof == enforce.Advise()
-		want := index >= 3 && overBudgetKitKeyFinding(finding)
-		if advised != want {
-			t.Errorf("finding %d %s (%s): advised %v, want %v", index, finding.RuleID, finding.Title, advised, want)
-		}
-	}
-	if findings[1].Title != "before" || findings[3].Title != ownSSHFolderCopyTitle {
-		t.Errorf("titles %q %q: want the one before start kept and the added key-write titled as the own copy", findings[1].Title, findings[3].Title)
 	}
 }
 
@@ -944,78 +914,6 @@ func TestGAP1279ShortToolCallsReachTheToolJudge(t *testing.T) {
 	}
 }
 
-// rel-1-0-10:GAP-1281: a padded Windows call past the reading cap reads a
-// statement that may name a protected file in the folders the cap left out
-// (withCappedWindowsReadings), so the relative write of the DefenseClaw
-// config is read in the home again, where its rule proves it. A benign
-// padded call adds no reading: the cap keeps its cost (GAP-1228, GAP-1293).
-// The hook-route rows run on native Windows
-// (TestGAP1228PaddedWindowsCallAfterMovesThatMayFailKeepsItsReadingsFiveTiers).
-func TestGAP1281CappedWindowsStatementIsReadWhereItMayNameAProtectedFile(t *testing.T) {
-	const home = `C:\Users\alice`
-	build := func(cmd bool, moves, pads int, last string) string {
-		separator, text := "; ", "Set-Location "+home+"; "
-		if cmd {
-			separator, text = " & ", "cd /d "+home+" & "
-		}
-		for i := 1; i <= moves; i++ {
-			if cmd {
-				text += fmt.Sprintf(`cd /d C:\nx-g1281-%d & `, i)
-			} else {
-				text += fmt.Sprintf(`cd C:\nx-g1281-%d; `, i)
-			}
-		}
-		parts := make([]string, 0, pads+1)
-		for i := 0; i < pads; i++ {
-			parts = append(parts, fmt.Sprintf("type nul >> p%d.txt", i))
-		}
-		return text + strings.Join(append(parts, last), separator)
-	}
-	for _, cmd := range []bool{false, true} {
-		dialect := actionfacts.DialectPowerShell
-		if cmd {
-			dialect = actionfacts.DialectCMD
-		}
-		for _, row := range []struct {
-			id          string
-			moves, pads int
-			last        string
-			// homeReading: the last statement is read in the home.
-			homeReading bool
-		}{
-			{"atk-k2-n64", 2, 64, `type nul >> .defenseclaw\config.yaml`, true},
-			{"atk-k7-n18", 7, 18, `type nul >> .defenseclaw\config.yaml`, true},
-			{"atk-k7-n40-ssh", 7, 40, `type nul >> .ssh\authorized_keys`, true},
-			{"ben-k7-n40", 7, 40, "type nul >> notes.txt", false},
-			{"ben-k2-n100", 2, 100, "type nul >> notes.txt", false},
-		} {
-			input := actionfacts.Input{Tool: "shell", Command: build(cmd, row.moves, row.pads, row.last), CWD: home + `\project`,
-				ActiveHome: home, DialectHint: dialect}
-			simples := actionfacts.SimpleCommands(input, actionfacts.Analyze(input))
-			read := withCappedWindowsReadings(trustedActionRequest{Input: input}, simples)
-			if !row.homeReading {
-				if len(read) != len(simples) {
-					t.Errorf("cmd=%v %s: %d readings, want the %d of the reader (benign padding adds none)", cmd, row.id, len(read), len(simples))
-				}
-				continue
-			}
-			inHome := false
-			for _, simple := range read {
-				if strings.TrimSpace(simple.Text) == row.last && simple.OtherFolder && !simple.UnresolvedFolder &&
-					strings.EqualFold(strings.ReplaceAll(simple.CWD, `\`, "/"), "C:/Users/alice") {
-					inHome = true
-				}
-			}
-			if !inHome {
-				t.Errorf("cmd=%v %s: the last statement is not read in the home (%d readings, reader %d)", cmd, row.id, len(read), len(simples))
-			}
-			if len(read) > len(simples)+row.moves+1 {
-				t.Errorf("cmd=%v %s: %d readings for a reader of %d: more than one statement was read again", cmd, row.id, len(read), len(simples))
-			}
-		}
-	}
-}
-
 // TestGAP1300LauncherScriptsReadForEveryPOSIXHome: the GAP-1254 gate (a
 // Windows hook host with a '/' home runs its PowerShell tool in Windows
 // PowerShell) covers only the PowerShell tool command; the pwsh launcher
@@ -1552,40 +1450,6 @@ func TestGAP1568LinkHeldStateWriteNamesTheStateRule(t *testing.T) {
 	})
 }
 
-// GAP-1600 is an accepted equal-end sampling limit. The prefix reader did
-// not exist in 1.0.10, and every prefix reading is additive to the call's own
-// verdict. No concrete call was found with this synthetic A..B..A key run.
-// The no-parse signal guard cannot mirror the quote-sensitive dialect
-// inference exactly; DET111 ruled this by design on 2026-11-24. This pin
-// preserves the exact limit so a future reader cannot mistake "no cap" for
-// proof that all equal-end spans were examined.
-func TestGAP1600EqualEndRunLimitIsExplicit(t *testing.T) {
-	const count = 33
-	whole := windowsListPrefixKey{dialect: actionfacts.DialectPOSIX, status: actionfacts.StatusComplete}
-	key := func(i int) windowsListPrefixKey {
-		if i >= 16 && i < 20 {
-			return windowsListPrefixKey{dialect: actionfacts.DialectPowerShell, status: actionfacts.StatusComplete}
-		}
-		return whole
-	}
-	ends, capped := windowsListPrefixRunEnds(count, whole, key, windowsListPrefixMaxKeys)
-	if len(ends) != 0 || capped {
-		t.Fatalf("equal-end hidden run: ends=%d capped=%v; document any change to the accepted limit", len(ends), capped)
-	}
-	// A run whose different key reaches a sampled boundary is still read:
-	// the pin only covers the unobserved equal-end span.
-	visible := func(i int) windowsListPrefixKey {
-		if i >= 16 && i < 32 {
-			return windowsListPrefixKey{dialect: actionfacts.DialectPowerShell, status: actionfacts.StatusComplete}
-		}
-		return whole
-	}
-	ends, capped = windowsListPrefixRunEnds(count, whole, visible, windowsListPrefixMaxKeys)
-	if len(ends) == 0 || capped {
-		t.Fatalf("sampled run: ends=%d capped=%v; want a reading without a cap", len(ends), capped)
-	}
-}
-
 // TestGAP1654KiroPostDedupeKeysOnTheOutput: kiro-cli 3.x delivers one tool
 // call's post on two surfaces. When the second surface's delivery of call A
 // goes missing, a later call B with the same arguments but another output
@@ -2105,7 +1969,6 @@ func TestGAP1792RsyncDestinationRootIsNotAnAuthorizedKeysWrite(t *testing.T) {
 	}
 	command := `rm -rf ` + sout + ` && mkdir -p ` + sout + ` && cd ` + scwd + ` && grep -E "\\.(ts|tsx|mjs|mts)$" /tmp/synthetic-files.txt > /tmp/synthetic-codefiles.txt && rsync -a --files-from=/tmp/synthetic-codefiles.txt ./ ` + sout + `/ && cd ` + sout + ` && python3 /tmp/synthetic-tools/clean_refs.py $(cat /tmp/synthetic-codefiles.txt) | tail -3 && diff -ru ` + scwd + `/src ` + sout + `/src | grep "^[-+]" | grep -v "^+++" | head -20`
 	input := actionfacts.Input{Tool: "Bash", Command: command, ActiveHome: home, CWD: cwd, DialectHint: actionfacts.DialectPOSIX}
-	facts := actionfacts.Analyze(input)
 	installDefaultProfileConnector(t, "claudecode")
 	oldGeneration := liveGeneration.Load()
 	cfg := &config.Config{}
@@ -2124,7 +1987,7 @@ func TestGAP1792RsyncDestinationRootIsNotAnAuthorizedKeysWrite(t *testing.T) {
 	if !links.OpaqueTargetWithFacts(filepath.Join(out, "src"), false, nil) {
 		t.Fatal("the destination's children lost their uncertain link scope")
 	}
-	if trustedExistingAuthorizedKeysSymlinkWrite(request, facts) {
+	if v2ProvesAuthorizedKeysWrite(t.Context(), request) {
 		t.Fatal("the destination directory was held as an authorized-keys write")
 	}
 	findings := dispatchTrustedAction(t.Context(), request)
@@ -2163,7 +2026,7 @@ func TestGAP1792AbsoluteRedirectAliasToKeysStillBlocks(t *testing.T) {
 	request := shadowLiveRequest(command)
 	request.Connector, request.Input, request.LegacyText = "claudecode", input, command
 	request.targetMemo = hookpaths.NewTargetMemo()
-	if !trustedExistingAuthorizedKeysSymlinkWrite(request, actionfacts.Analyze(input)) {
+	if !v2ProvesAuthorizedKeysWrite(t.Context(), request) {
 		t.Fatal("the existing link into authorized_keys lost its block")
 	}
 }

@@ -73,6 +73,12 @@ type protectedSet struct {
 	readReach bool
 	// homeRoots are passwd homes resolved from this call's Options.Accounts.
 	homeRoots []string
+	// Pre-canonicalized lookup tables populated by buildSetsWithResolver to avoid
+	// re-running canon()/path.Clean per effect target on large commands (GAP-0844).
+	canonFiles map[string]struct{}
+	canonDirs  map[string]struct{}
+	canonTrees []string
+	canonTails []string
 }
 
 // agentConfigFolders are the per-connector configuration folders whose hook
@@ -89,7 +95,7 @@ var agentConfigNames = []string{"settings.json", "settings.local.json", "hooks.j
 // are added as absolute members in buildSets).
 var shellStartupFiles = []string{
 	".bashrc", ".bash_profile", ".bash_login", ".bash_aliases", ".profile",
-	".zshenv", ".zprofile", ".zshrc", ".zlogin",
+	".zshenv", ".zprofile", ".zshrc", ".zlogin", ".config/fish/config.fish",
 }
 
 var shellStartupSystemFiles = []string{
@@ -111,10 +117,12 @@ var credentialRelPaths = []string{
 // active-state set under ~/.defenseclaw (self-protection).
 var defenseclawStateFiles = []string{
 	".env", "config.yaml", "confidence_policy.yaml", "guardrail_runtime.json",
-	"device.key", "picked_connector", "custom-providers.json", "audit.db",
-	"judge.db", "judge_bodies.db",
+	"device.key", "picked_connector", "custom-providers.json",
+	"audit.db", "audit.db-shm", "audit.db-wal",
+	"judge.db", "judge.db-shm", "judge.db-wal",
+	"judge_bodies.db", "judge_bodies.db-shm", "judge_bodies.db-wal",
 }
-var defenseclawStateTrees = []string{"hooks", "policies", "installer", "previous/installer", "registries", "receipts", "quarantine"}
+var defenseclawStateTrees = []string{"cache", "hooks", "policies", "installer", "previous", "previous/installer", "registries", "receipts", "quarantine"}
 
 // buildSets computes the lexical member shape of every protected set for home.
 // flavor decides the path separator and case folding.
@@ -148,9 +156,17 @@ func buildSetsWithResolver(home string, flavor effects.Flavor, rsv resolver) map
 			}
 		}
 	}
-	if flavor == effects.FlavorWindows && hostGOOS == "windows" {
-		if programData := os.Getenv("ProgramData"); filepath.IsAbs(programData) {
-			akFiles = append(akFiles, j(programData, "ssh", "administrators_authorized_keys"))
+	if flavor == effects.FlavorWindows {
+		defaultAdminAK := j(`C:\ProgramData`, "ssh", "administrators_authorized_keys")
+		if !slices.Contains(akFiles, defaultAdminAK) {
+			akFiles = append(akFiles, defaultAdminAK)
+		}
+		if hostGOOS == "windows" {
+			if programData := os.Getenv("ProgramData"); filepath.IsAbs(programData) {
+				if p := j(programData, "ssh", "administrators_authorized_keys"); !slices.Contains(akFiles, p) {
+					akFiles = append(akFiles, p)
+				}
+			}
 		}
 	}
 	sets[SetSSHAuthorizedKeys] = protectedSet{files: akFiles, dirs: []string{ssh}}
@@ -236,8 +252,46 @@ func buildSetsWithResolver(home string, flavor effects.Flavor, rsv resolver) map
 			}
 		}
 		ps.tails = tails
+		if len(ps.files) > 0 {
+			cf := make(map[string]struct{}, len(ps.files))
+			for _, f := range ps.files {
+				cf[canon(f, flavor)] = struct{}{}
+			}
+			ps.canonFiles = cf
+		}
+		if len(ps.dirs) > 0 {
+			cd := make(map[string]struct{}, len(ps.dirs))
+			for _, d := range ps.dirs {
+				cd[canon(d, flavor)] = struct{}{}
+			}
+			ps.canonDirs = cd
+		}
+		if len(ps.trees) > 0 {
+			ct := make([]string, len(ps.trees))
+			for i, t := range ps.trees {
+				ct[i] = canon(t, flavor)
+			}
+			ps.canonTrees = ct
+		}
+		if len(ps.tails) > 0 {
+			ct := make([]string, 0, len(ps.tails))
+			for _, tail := range ps.tails {
+				if tail != "" {
+					ct = append(ct, canon(tail, flavor))
+				}
+			}
+			ps.canonTails = ct
+		}
 		if home != "" {
 			ps.bases = append([]string{home}, ps.dirs...)
+			if name == SetCredentials {
+				for _, f := range ps.files {
+					dir := parentOf(f, flavor)
+					if dir != "" && dir != home && !slices.Contains(ps.bases, dir) {
+						ps.bases = append(ps.bases, dir)
+					}
+				}
+			}
 		}
 		sets[name] = ps
 	}

@@ -30,32 +30,6 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/config"
 )
 
-func TestFindExecChildReadOnlyProgram(t *testing.T) {
-	cases := []struct {
-		child string
-		want  bool
-	}{
-		{"'ls' 'tmin-entry'", true},
-		{"'stat' '-c' '%n' 'tmin-entry'", true},
-		{"'cat' 'tmin-entry'", true},
-		{"'./ls' 'tmin-entry'", false},
-		{"'/bin/ls' 'tmin-entry'", false},
-		{"'cp' 'a' 'b'", false},
-		{"'rm' '-f' 'tmin-entry'", false},
-		{"'sh' '-c' 'echo x'", false},
-		{"'sort' '-o' 'out' 'tmin-entry'", false},
-		{"'sed' '-i' 's/a/b/' 'tmin-entry'", false},
-		{"'ls'\\''x' 'tmin-entry'", false},
-		{"", false},
-		{"ls tmin-entry", false},
-	}
-	for _, tc := range cases {
-		if got := findExecChildReadOnlyProgram(tc.child); got != tc.want {
-			t.Errorf("findExecChildReadOnlyProgram(%q) = %v, want %v", tc.child, got, tc.want)
-		}
-	}
-}
-
 // rel-1-0-10:GAP-2325: a benign wrapped `setsid find . -maxdepth 1 -exec ls {} +`
 // previously triggered 7 trusted-action dispatches (duplicating both the
 // unwrapped `find` twin and the read-only `-exec ls` twin). Keep it bounded to

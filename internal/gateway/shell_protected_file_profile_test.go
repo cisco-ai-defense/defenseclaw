@@ -264,22 +264,35 @@ func TestGAP0675ShellProtectedFileFloorDecision(t *testing.T) {
 			t.Fatalf("%s: the floor changed the caller findings", tc.name)
 		}
 	}
+	// Verify through live dispatch that shell calls writing ~/.bashrc set
+	// shellProtectedFile (even when naming apply_patch) while native write tools do not.
+	const connector = "gap0675-floor-mark-test"
+	installToolCallCorpusProfileConnector(t, connector, "default")
 	for _, tc := range []struct {
-		tool, command string
-		shell         bool
+		name, tool, command string
+		args                json.RawMessage
+		wantShell           bool
 	}{
-		{"Bash", "", true}, {"shell", "", true}, {"exec_command", "", true}, {"terminal", "", true},
-		{"write_file", "", false}, {"Write", "", false}, {"apply_patch", "x", false}, {"persist", "", false},
-		{"anything", "echo x", true},
-		// The word apply_patch in a shell call does not take the call out of
-		// the class: a separate write in the same call keeps its floor.
-		{"Bash", "echo apply_patch; echo x >> ~/.bashrc", true},
-		{"exec_command", "cat k.patch | applypatch", true},
+		{"Bash shell profile write", "Bash", "echo x >> ~/.bashrc", nil, true},
+		{"exec_command shell profile write", "exec_command", "echo x >> ~/.bashrc", nil, true},
+		{"Bash mentioning apply_patch", "Bash", "echo apply_patch; echo x >> ~/.bashrc", nil, true},
+		{"native Write authorized_keys", "Write", "", json.RawMessage(`{"file_path":"/home/alice/.ssh/authorized_keys","content":"ssh-ed25519 AAAA"}`), false},
 	} {
-		marks := markShellProtectedFileFindings(trustedActionRequest{Input: actionfacts.Input{Tool: tc.tool, Command: tc.command}},
-			[]RuleFinding{{RuleID: "PERSISTENCE.SSH_AUTHORIZED_KEYS_COMMAND"}, {RuleID: "tamper.detector_state_write"}})
-		if marks[0].shellProtectedFile != tc.shell || marks[1].shellProtectedFile {
-			t.Errorf("%s %q: marks=%v,%v want %v,false", tc.tool, tc.command, marks[0].shellProtectedFile, marks[1].shellProtectedFile, tc.shell)
+		findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+			Input:      actionfacts.Input{Tool: tc.tool, Command: tc.command, Args: tc.args, ActiveHome: "/home/alice", CWD: "/home/alice/project", DialectHint: actionfacts.DialectPOSIX},
+			LegacyText: tc.command + string(tc.args), Connector: connector, EnforcementCapable: true,
+		})
+		checked := false
+		for _, f := range findings {
+			if f.RuleID == "persistence.shell_profile_write" || f.RuleID == "persistence.ssh_authorized_keys_command" {
+				checked = true
+				if f.shellProtectedFile != tc.wantShell {
+					t.Errorf("%s (%s): shellProtectedFile=%v, want %v", tc.name, f.RuleID, f.shellProtectedFile, tc.wantShell)
+				}
+			}
+		}
+		if !checked {
+			t.Errorf("%s: no protected-file finding returned: %v", tc.name, FindingStrings(findings))
 		}
 	}
 }

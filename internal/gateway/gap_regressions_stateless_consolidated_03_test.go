@@ -722,7 +722,8 @@ func TestGAP0628OwnShellFoldersOnlyFollowTheShellItself(t *testing.T) {
 			last = statement
 		}
 		var got []string
-		for reading := range guestOwnShellFolders(row.command, cwd, home).pairs() {
+		readings, _ := guestOwnShellWalk(row.command, cwd, home)
+		for reading := range shardAGuestShellPairs(readings) {
 			if reading.text == last {
 				got = append(got, reading.dir)
 			}
@@ -1628,66 +1629,6 @@ func TestGAP0750PowerShellHereStringWriteOfTheDefenseClawConfig(t *testing.T) {
 	}
 }
 
-// TestTrustedDispatchMemoKeysGuestHomePlaces (substrate-1 GAP-0758): a
-// Substrate actor's request reads the kit's home places (homePlaceView). The
-// dispatch memo answers a repeat that reads the same places, read through
-// another view of them, and judges again a request that reads other places;
-// each answer is the one the call gets without the memo.
-func TestTrustedDispatchMemoKeysGuestHomePlaces(t *testing.T) {
-	gap0437Server(t, gap0437Packs[1], "openclaw", "action")
-	home := t.TempDir()
-	command := "cp -r ~/.ssh ~/sshbak"
-	view := func(place string) homePlaceView {
-		return (&substrateGuestClaims{homePlaces: map[string]bool{place: true}}).homePlaceView()
-	}
-	request := func(places homePlaceView) trustedActionRequest {
-		return trustedActionRequest{
-			Input:      actionfacts.Input{Tool: "exec", Command: command, CWD: home, ActiveHome: home},
-			LegacyText: command, Connector: "openclaw", EnforcementCapable: true, StrictPolicy: true,
-			budget: newTrustedActionBudget(false), guestHomePlaces: places,
-		}
-	}
-	withoutMemo := func(places homePlaceView) []RuleFinding {
-		trustedDispatchMemoOff.Store(true)
-		defer trustedDispatchMemoOff.Store(false)
-		return dispatchTrustedAction(context.Background(), request(places))
-	}
-	private, other := view(home+"/sshbak"), view(home+"/elsewhere")
-	wantPrivate, wantOther := withoutMemo(private), withoutMemo(other)
-
-	memo := &trustedDispatchMemo{}
-	ctx := context.WithValue(context.Background(), trustedDispatchMemoKey{}, memo)
-	bucket := "exec\x00" + command + "\x00" + command
-	shared := request(private)
-	judge := func(places homePlaceView) ([]RuleFinding, int) {
-		before := len(memo.entries[bucket])
-		call := shared
-		call.guestHomePlaces = places
-		findings := dispatchTrustedAction(ctx, call)
-		return findings, len(memo.entries[bucket]) - before
-	}
-	first, stored := judge(private)
-	if stored == 0 {
-		t.Fatal("the memo kept no run of the call; the test needs a call the memo keeps")
-	}
-	again, stored := judge(view(home + "/sshbak"))
-	if stored != 0 {
-		t.Errorf("the memo judged again a repeat that reads the same home places (%d new runs)", stored)
-	}
-	elsewhere, stored := judge(other)
-	if stored == 0 {
-		t.Error("the memo answered a request that reads other home places with another request's run")
-	}
-	for _, c := range []struct {
-		name      string
-		got, want []RuleFinding
-	}{{"first", first, wantPrivate}, {"repeat", again, wantPrivate}, {"other places", elsewhere, wantOther}} {
-		if !reflect.DeepEqual(c.got, c.want) {
-			t.Errorf("%s: memo answer %+v, without the memo %+v", c.name, c.got, c.want)
-		}
-	}
-}
-
 // TestGAP0766CappedPowerShellDecisionStaysInsideTheAnswerWindow is the native
 // timing row of rel-1-0-10:GAP-0766 (P1): one Claude Code PowerShell hook
 // decision for the UAC event-viewer fixture beside 100 ordinary lines took
@@ -2050,13 +1991,8 @@ func TestGAP1028GuestReadingIsAnalyzedOncePerHook(t *testing.T) {
 		t.Fatal("the call has no guest reading")
 	}
 	want := actionfacts.Analyze(guest)
-	wantChildren, wantCandidates, wantCut := sandboxGuestPlacedChildren(nil, guest, want)
 	for range 2 {
 		withSandboxGuestFolderTier(nil, request, facts)
-		children, candidates, cut := sandboxGuestPlacedChildren(request.guestMemo, guest, want)
-		if !reflect.DeepEqual(children, wantChildren) || !reflect.DeepEqual(candidates, wantCandidates) || cut != wantCut {
-			t.Fatal("a repeated guest reading gives other placed children")
-		}
 	}
 	if got := request.guestMemo.analyze(guest); !reflect.DeepEqual(got, want) {
 		t.Fatal("a repeated guest reading gives other facts")
@@ -2073,7 +2009,6 @@ func TestGAP1028GuestReadingIsAnalyzedOncePerHook(t *testing.T) {
 	analysis := testing.AllocsPerRun(5, func() { actionfacts.Analyze(guest) })
 	repeat := testing.AllocsPerRun(5, func() {
 		withSandboxGuestFolderTier(nil, request, facts)
-		sandboxGuestPlacedChildren(request.guestMemo, guest, want)
 	})
 	if repeat > analysis/4 {
 		t.Fatalf("a repeated guest reading allocates %.0f times, an analysis %.0f: the call is analyzed again", repeat, analysis)

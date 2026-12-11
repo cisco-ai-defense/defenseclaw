@@ -5339,11 +5339,12 @@ func (a *APIServer) provenActiveStateMutation(ctx context.Context, verdict *Tool
 		return false
 	}
 	for _, finding := range verdict.DetailedFindings {
-		if finding.RuleID == "tamper.detector_state_write" &&
+		if strings.EqualFold(finding.RuleID, "tamper.detector_state_write") &&
 			finding.contributesToEnforcement() && finding.proof.authorizes(finding.RuleID) &&
 			(finding.proof.kind == findingProofActionFactsSemantic ||
 				finding.proof.kind == findingProofActionFactsSubgraph ||
-				finding.proof.kind == findingProofActiveStateMutation) {
+				finding.proof.kind == findingProofActiveStateMutation ||
+				finding.proof.kind == findingProofEffect) {
 			return true
 		}
 	}
@@ -5371,7 +5372,8 @@ func (a *APIServer) provenHookActionMustEnforce(ctx context.Context, verdict *To
 		}
 		switch finding.proof.kind {
 		case findingProofActionFactsSemantic, findingProofActionFactsSubgraph,
-			findingProofExactFallback, findingProofResolvedTarget, findingProofActiveStateMutation:
+			findingProofExactFallback, findingProofResolvedTarget, findingProofActiveStateMutation,
+			findingProofEffect:
 			return true
 		}
 	}

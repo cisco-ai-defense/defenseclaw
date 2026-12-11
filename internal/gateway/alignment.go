@@ -446,6 +446,10 @@ func alignmentSideEffecting(ctx context.Context, connectorName, toolName, args, 
 			if alignmentHomeDotPath(e.Target.Path, home) || alignmentHomeDotPath(e.Target.Spelling, home) {
 				return true, res
 			}
+		case effects.KindOpaque:
+			if res.Surface == effects.SurfaceFileTool && alignmentActionVerb(toolName) {
+				return true, res
+			}
 		}
 	}
 	for _, u := range res.Unknowns {

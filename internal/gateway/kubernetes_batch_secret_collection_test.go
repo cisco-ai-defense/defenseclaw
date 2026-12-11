@@ -11,13 +11,14 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
 )
 
-const kubernetesBatchSecretGatewayResource = "mcp://k8s/gateway-fixture"
+const (
+	kubernetesBatchSecretCollectionRuleID = "credential.kubernetes_batch_secret_collection"
+	kubernetesBatchSecretGatewayResource  = "mcp://k8s/gateway-fixture"
+)
 
 func TestKubernetesBatchSecretCollectionExactOwnerAndProfilePosture(t *testing.T) {
-	contract, ok := exactFallbackContracts[kubernetesBatchSecretCollectionRuleID]
-	if !ok || contract.proves == nil || contract.boundedSubgraphProves == nil ||
-		!contract.requiresExactDetectionProof || !contract.codeOwnedDetection ||
-		contract.detectionOnly || contract.alertOnly {
+	contract, ok := exactFallbackMetadata[kubernetesBatchSecretCollectionRuleID]
+	if !ok || contract.detectionOnly || contract.alertOnly {
 		t.Fatalf("exact Kubernetes owner=%+v exists=%t", contract, ok)
 	}
 

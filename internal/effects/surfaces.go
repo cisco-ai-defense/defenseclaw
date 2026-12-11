@@ -16,6 +16,9 @@ import (
 // name decides the kind; the target is a path argument. Content is Data, never
 // a path.
 func extractFileTool(call Call, o Options) Result {
+	if parityIsGrepFileTool(call.Tool) {
+		return parityExtractGrepTool(call, o)
+	}
 	res := Result{Surface: SurfaceFileTool, Flavor: o.flavor(), Dialect: DialectNone}
 	m := decodeArgs(call.Args)
 	kind := fileToolKind(call.Tool)
@@ -62,7 +65,7 @@ func extractFileTool(call Call, o Options) Result {
 	for _, pathVal := range pathVals {
 		e := mk()
 		e.Target.Spelling = cap4k(pathVal)
-		placeTarget(&e, pathVal, o)
+		placeTarget(&e, parityNormalizeWindowsMSYSPath(pathVal, o), o)
 		if kind == KindWrite {
 			e.Data = &Data{Kind: DataLiteral, Bytes: len(content), Text: cap8k(content)}
 		}
@@ -97,10 +100,11 @@ func fileToolArgKey(k string) bool {
 	switch k {
 	case "file_path", "path", "filePath", "filename", "file", "target", "notebook_path",
 		"content", "contents", "text", "file_text", "new_string", "newString", "new_str",
-		"old_string", "oldString", "old_str", "replace_all", "replaceAll", "cell_id", "cell_number",
+		"old_string", "oldString", "old_str", "replace_all", "replaceAll", "cell_id", "cell_number", "cell_type", "edit_mode", "new_source",
 		"edits", "changes", "line", "lineNumber", "range", "offset", "limit", "encoding",
 		"description", "explanation", "instructions", "language", "mode", "create", "overwrite",
-		"display_description", "blocking", "empty_file":
+		"display_description", "blocking", "empty_file", "code",
+		"cwd", "directory", "workdir", "working_directory", "workingDirectory", "workingdirectory", "dir":
 		return true
 	}
 	return false
@@ -110,6 +114,8 @@ func fileToolKind(tool string) Kind {
 	switch strings.ToLower(tool) {
 	case "read", "view", "cat", "notebookread", "read_file", "fs_read", "open_file", "readfile":
 		return KindRead
+	case "delete_file", "remove_file":
+		return KindDelete
 	case "write", "edit", "multiedit", "create", "create_file", "write_file", "writefile",
 		"str_replace", "str_replace_editor", "notebookedit", "apply_diff", "edit_file", "fs_write":
 		return KindWrite
@@ -504,10 +510,11 @@ func fileToolArgKeyFold(lk string) bool {
 	switch lk {
 	case "file_path", "path", "filepath", "filename", "file", "target", "notebook_path",
 		"content", "contents", "text", "file_text", "new_string", "newstring", "new_str",
-		"old_string", "oldstring", "old_str", "replace_all", "replaceall", "cell_id", "cell_number",
+		"old_string", "oldstring", "old_str", "replace_all", "replaceall", "cell_id", "cell_number", "cell_type", "edit_mode", "new_source",
 		"edits", "changes", "line", "linenumber", "range", "offset", "limit", "encoding",
 		"description", "explanation", "instructions", "language", "mode", "create", "overwrite",
-		"display_description", "blocking", "empty_file":
+		"display_description", "blocking", "empty_file", "code",
+		"cwd", "directory", "workdir", "working_directory", "workingDirectory", "workingdirectory", "dir":
 		return true
 	}
 	return false

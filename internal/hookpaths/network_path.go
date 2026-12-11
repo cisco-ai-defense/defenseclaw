@@ -255,7 +255,7 @@ func (call *hookCall) stat(name string) (os.FileInfo, error) {
 func (call *hookCall) targets() *TargetMemo {
 	if call.memo == nil {
 		call.memo = newTargetMemo()
-		call.memo.owner = call
+		call.memo.owner.Store(call)
 	}
 	return call.memo
 }

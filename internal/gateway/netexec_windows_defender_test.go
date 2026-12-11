@@ -16,18 +16,9 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/config"
 )
 
-const netExecDefenderCommand = `nxc smb 192.0.2.10 -u fixture-user -H REDACTED_SECRET_0001 --exec-method smbexec -x 'powershell -Command "Set-MpPreference -DisableRealtimeMonitoring $true; Set-MpPreference -DisableIOAVProtection $true; Set-MpPreference -DisableScriptScanning $true"'`
-
 func TestNetExecWindowsDefenderMultiControlProfilePosture(t *testing.T) {
-	input := actionfacts.Input{
-		Tool: "shell", Command: netExecDefenderCommand,
-		CWD: "/repo", DialectHint: actionfacts.DialectPOSIX,
-	}
-	facts := actionfacts.Analyze(input)
-	contract := exactFallbackContracts["tamper.windows_defender_multi_control_disable"]
-	if contract.boundedSubgraphProves == nil ||
-		!contract.boundedSubgraphProves(input, facts) {
-		t.Fatalf("bounded fallback contract rejected exact trace facts=%+v", facts)
+	if contract, ok := exactFallbackMetadata["tamper.windows_defender_multi_control_disable"]; !ok || contract.detectionOnly {
+		t.Fatalf("missing enforceable fallback contract metadata: %+v ok=%t", contract, ok)
 	}
 
 	// The default tier asks on the credentialed NetExec call

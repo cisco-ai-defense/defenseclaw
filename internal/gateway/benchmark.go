@@ -211,6 +211,7 @@ func evaluateDeterministicAction(
 		LegacyText:         legacyText,
 		Connector:          connector,
 		EnforcementCapable: true,
+		StrictPolicy:       profile == "strict",
 
 		windowsDialectReadings: windowsReadings,
 		record: func(facts actionfacts.Facts, recorded []RuleFinding) {

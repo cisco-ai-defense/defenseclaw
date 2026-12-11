@@ -116,12 +116,11 @@ var managedWindowsCallAllowed = map[string]string{
 // runs; every literal that runs comes from managed.PowerShellLiteral. An
 // entry no call uses fails the test.
 var managedWindowsQuoteAllowed = map[string]string{
-	"internal/gateway/windows_command.go":         "quoteWindowsArg re-renders a parsed argv for policy matching",
-	"internal/actionfacts/simple_commands.go":     "re-renders a command with its resolved variables for policy matching",
-	"internal/gateway/trusted_action_dispatch.go": "the gateway's command-line reader for trusted actions",
-	"internal/gateway/powershell_state_write.go":  "re-renders a ${provider:path} variable as a literal for the state-write matcher",
-	"internal/audit/compact.go":                   "a SQLite string literal for PRAGMA temp_store_directory (SQL doubles ' too); no PowerShell",
-	"internal/actionfacts/ps_child_argv.go":       "re-renders a Windows wrapper's child argv as a PowerShell line for policy matching (rel-1-0-10:GAP-0201); never run",
+	"internal/gateway/windows_command.go":        "quoteWindowsArg re-renders a parsed argv for policy matching",
+	"internal/actionfacts/simple_commands.go":    "re-renders a command with its resolved variables for policy matching",
+	"internal/gateway/powershell_state_write.go": "re-renders a ${provider:path} variable as a literal for the state-write matcher",
+	"internal/audit/compact.go":                  "a SQLite string literal for PRAGMA temp_store_directory (SQL doubles ' too); no PowerShell",
+	"internal/actionfacts/ps_child_argv.go":      "re-renders a Windows wrapper's child argv as a PowerShell line for policy matching (rel-1-0-10:GAP-0201); never run",
 }
 
 var (

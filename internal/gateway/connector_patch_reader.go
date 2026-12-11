@@ -9,9 +9,23 @@ import "strings"
 // canonical is the equivalent ActionFacts spelling; files carry the old and
 // resulting text of each hunk so a credential split across context and added
 // lines is judged as the file content the tool writes.
+type connectorPatchFile struct {
+	path, sourcePath    string
+	content, oldContent string
+	section             int
+	moved               bool
+	deleted             bool
+	armorHint           bool
+	anchorArmor         bool
+	existingFile        bool
+	oldLines, newLines  []string
+	changeContext       string
+	endOfFile           bool
+}
+
 type connectorPatchReading struct {
 	canonical string
-	files     []codeGuardPatchFile
+	files     []connectorPatchFile
 }
 
 func connectorPatchArmorLine(line string) bool {
@@ -97,12 +111,12 @@ func readConnectorPatch(text string) (connectorPatchReading, bool) {
 			for _, line := range added {
 				armor = armor || connectorPatchArmorLine(line)
 			}
-			result.files = append(result.files, codeGuardPatchFile{
+			result.files = append(result.files, connectorPatchFile{
 				path: target, sourcePath: target, section: section, content: content, armorHint: armor,
 			})
 		case "delete":
 			out = append(out, "*** Delete File: "+target)
-			result.files = append(result.files, codeGuardPatchFile{
+			result.files = append(result.files, connectorPatchFile{
 				path: target, sourcePath: target, section: section, deleted: true,
 			})
 			i++
@@ -136,7 +150,7 @@ func readConnectorPatch(text string) (connectorPatchReading, bool) {
 			chunkArmor, chunkAnchorArmor, chunkEOF := false, false, false
 			chunkContext := ""
 			flushChunk := func() {
-				result.files = append(result.files, codeGuardPatchFile{path: target, sourcePath: sourcePath, section: section, moved: moved,
+				result.files = append(result.files, connectorPatchFile{path: target, sourcePath: sourcePath, section: section, moved: moved,
 					oldContent: strings.Join(old, "\n"), content: strings.Join(next, "\n"),
 					oldLines: append([]string(nil), old...), newLines: append([]string(nil), next...),
 					changeContext: chunkContext, endOfFile: chunkEOF,

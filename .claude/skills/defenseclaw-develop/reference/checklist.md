@@ -60,9 +60,9 @@ Each item: rule, why (the failure it prevents), then the check and the evidence 
 - [ ] **M-POL-11** Every new failure mode (gateway down, missing token, bad response) resolves through the effective fail mode, with a test and a docs entry. Why: a failure path that opens silently is a policy bypass.
   Check: `go test ./internal/gateway/... -run FailMode`. Evidence: `docs-site/content/docs/reference/fail-modes.mdx`, `cli/defenseclaw/fail_mode.py`.
 - [ ] **M-POL-12** A fix never adds a block to the default (balanced) or permissive policy. New or tighter blocks go to strict or action mode, as a documented config knob. In default mode, an unresolvable command or path gets an audit entry, not a deny. The benign corpus stays 100% allowed in default mode. Why: a default that blocks normal work does not get used.
-  Check: `go test ./internal/gateway -run 'ProtectiveProfile|BenignNeighbors'`. Evidence: `benchmarks/fixtures/`.
+  Check: `go test ./internal/gateway -run 'V2Standalone|BenignNeighbors'`. Evidence: `benchmarks/fixtures/`.
 - [ ] **S-POL-1** Add hard negatives (previews, help, loopback, failed results, mismatched identities) with every new blocking rule. Why: name heuristics are not proof of production.
-  Check: `go test ./internal/gateway -run 'ProtectiveProfile|BenignNeighbors'`. Evidence: `benchmarks/fixtures/`, `policies/guardrail-use-cases/`.
+  Check: `go test ./internal/gateway -run 'V2Standalone|BenignNeighbors'`. Evidence: `benchmarks/fixtures/`, `policies/guardrail-use-cases/`.
 - [ ] **S-POL-2** Measure attack recall on attack data and false-positive rate on separate benign data. Why: an attack-only fixture cannot show noise.
   Check: steps in `benchmarks/README.md`. Evidence: `benchmarks/datasets.lock.json`.
 

@@ -39,7 +39,7 @@ func findGlobTwinStateMutation(facts actionfacts.Facts, request trustedActionReq
 		return false
 	}
 	command, known := trustedBashCommandInput(request.Input)
-	if !known || len(command) > maxHereStringTwinBytes || !strings.Contains(command, "find") {
+	if !known || len(command) > (16<<10) || !strings.Contains(command, "find") {
 		return false
 	}
 	twin, ok := findGlobQuotedTwin(command)

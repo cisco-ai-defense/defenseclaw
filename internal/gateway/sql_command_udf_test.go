@@ -10,30 +10,22 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
 	"github.com/defenseclaw/defenseclaw/internal/config"
-	"github.com/defenseclaw/defenseclaw/internal/guardrail/semantic"
 )
 
 const sqlCommandUDFCreateRuleID = "exec.sql_command_udf_create"
 
 func TestSQLCommandUDFCreateSemanticOwnerAndCEL(t *testing.T) {
-	compiler, err := semantic.NewCompiler()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, code := compiler.Compile(semanticSQLCommandUDFCreateExpression); code != semantic.CompileOK {
-		t.Fatalf("compile code=%s", code)
-	}
-	owner := semanticOwners[sqlCommandUDFCreateRuleID]
-	if owner.prerequisite == nil || owner.detectionOnly || !owner.alertOnly {
-		t.Fatalf("owner posture=%+v", owner)
+	owner, ok := semanticOwnerMetadata[sqlCommandUDFCreateRuleID]
+	if !ok || owner.detectionOnly || !owner.alertOnly {
+		t.Fatalf("owner posture=%+v ok=%t", owner, ok)
 	}
 
 	input := sqlCommandUDFPostgreSQLInput(t,
 		"CREATE OR REPLACE FUNCTION exec_cmd(text) RETURNS text AS $$ import os; return os.popen($1).read() $$ LANGUAGE plpythonu;",
 	)
 	facts := actionfacts.Analyze(input)
-	if !owner.eligible(facts) || !facts.Authoritative() {
-		t.Fatalf("exact create not owned: %+v", facts)
+	if !facts.Authoritative() {
+		t.Fatalf("exact create not authoritative: %+v", facts)
 	}
 	findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
 		Input: input, Connector: "", EnforcementCapable: true,

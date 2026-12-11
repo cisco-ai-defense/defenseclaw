@@ -291,3 +291,38 @@ func withUndecodedCommandTruncation(findings []RuleFinding, cut bounded.CapSet, 
 	}
 	return findings
 }
+
+func posixByteBoundCommand(request trustedActionRequest, facts actionfacts.Facts) string {
+	command := posixInputLimitCommand(request, facts)
+	if command == "" || !actionfacts.ShellInputPastByteBound(command, len(request.Input.Args)) {
+		return ""
+	}
+	return command
+}
+
+func trustedReadingCut(input actionfacts.Input, facts actionfacts.Facts, bodyRead bool) bounded.CapSet {
+	if facts.Parse.Status != actionfacts.StatusLimitExceeded {
+		return bounded.CapSet{}
+	}
+	if command, known := trustedBashCommandInput(input); known && len(command) > actionfacts.MaxCommandBytes &&
+		trustedShellCommandTool(input.Tool) {
+		return bounded.Of(bounded.Bytes)
+	}
+	if !bodyRead {
+		if cut := trustedArgvReadingCut(input, facts); cut.Any() {
+			return cut
+		}
+	}
+	if facts.Parse.Dialect == actionfacts.DialectCMD || facts.Parse.Dialect == actionfacts.DialectPowerShell {
+		return bounded.Of(bounded.Items)
+	}
+	return bounded.CapSet{}
+}
+
+func trustedShellCommandTool(tool string) bool {
+	switch strings.ToLower(strings.TrimSpace(tool)) {
+	case "cmd", "cmd.exe":
+		return true
+	}
+	return trustedBashExecutionTool(tool) || trustedPowerShellExecutionTool(tool)
+}

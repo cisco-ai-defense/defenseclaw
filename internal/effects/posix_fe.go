@@ -12,7 +12,6 @@ import (
 	"strings"
 
 	"github.com/defenseclaw/defenseclaw/internal/shellparse"
-	"mvdan.cc/sh/v3/expand"
 	"mvdan.cc/sh/v3/syntax"
 )
 
@@ -503,8 +502,16 @@ func (w *posixWalker) ifClause(cmd *syntax.IfClause, cond bool) {
 	for _, inner := range cmd.Cond {
 		w.stmt(inner, cond, false)
 	}
-	for _, inner := range cmd.Then {
-		w.withFlowCond(func() { w.stmt(inner, true, false) })
+	if len(cmd.Cond) == 1 {
+		w.unlessConst(cmd.Cond[0], false, func() {
+			for _, inner := range cmd.Then {
+				w.withFlowCond(func() { w.stmt(inner, true, false) })
+			}
+		})
+	} else {
+		for _, inner := range cmd.Then {
+			w.withFlowCond(func() { w.stmt(inner, true, false) })
+		}
 	}
 	if cmd.Else != nil {
 		// An elif condition runs only when the conditions before it failed: it is
@@ -515,18 +522,33 @@ func (w *posixWalker) ifClause(cmd *syntax.IfClause, cond bool) {
 }
 
 func (w *posixWalker) declClause(st *syntax.Stmt, cmd *syntax.DeclClause, cond, pipeIn bool) {
-	c := &Cmd{Cond: cond, PipeIn: pipeIn, Pipeline: w.pipeDepth > 0, PipeLast: w.pipeDepth > 0 && w.pipeLast, Span: span(cmd)}
+	c := &Cmd{Cond: cond, PipeIn: pipeIn, Pipeline: w.pipeDepth > 0, PipeLast: w.pipeDepth > 0 && w.pipeLast, DeclBuiltin: true, Span: span(cmd)}
 	// Only `export` (or declare/typeset -x) puts a variable in the environment of
 	// the commands that follow; a plain declare/local/readonly does not (round 8 E).
-	isExport := cmd.Variant != nil && cmd.Variant.Value == "export"
+	variant := ""
+	if cmd.Variant != nil {
+		variant = cmd.Variant.Value
+	}
+	isExport := variant == "export"
 	exported := isExport
-	unexport, attr, nameref := false, false, false
+	unexport, attr, nameref, globalFlag, printFlag := false, false, false, false, false
+	optsEnded := false
 	for _, a := range cmd.Args {
-		if a.Name == nil && a.Value != nil {
+		if a.Name != nil {
+			optsEnded = true
+			continue
+		}
+		if a.Value != nil {
 			lit := a.Value.Lit()
+			if optsEnded {
+				continue
+			}
+			if lit == "--" {
+				optsEnded = true
+				continue
+			}
 			if lit == "" || (lit[0] != '-' && lit[0] != '+') {
-				// an operand that is not a plain NAME[=value] (a quoted or computed
-				// name): what it declares is not known.
+				optsEnded = true
 				w.unknown(ReasonOpaqueCode, cmd)
 				continue
 			}
@@ -538,16 +560,24 @@ func (w *posixWalker) declClause(st *syntax.Stmt, cmd *syntax.DeclClause, cond, 
 			case isExport && strings.HasPrefix(lit, "-") && strings.Contains(lit, "n"):
 				unexport, exported = true, false // export -n NAME
 			}
+			if lit[0] == '-' && (variant == "declare" || variant == "typeset") {
+				if strings.Contains(lit[1:], "g") {
+					globalFlag = true
+				}
+				if strings.ContainsAny(lit[1:], "pfF") {
+					printFlag = true
+				}
+			}
 			if !isExport && strings.ContainsAny(lit[1:], "n") && lit[0] == '-' {
 				nameref = true
 			}
-			// any attribute other than export / global / readonly / print changes
-			// what the variable holds or is.
 			if strings.ContainsAny(lit[1:], "luciaAnftC") && (!isExport || lit != "-n") {
 				attr = true
 			}
 		}
 	}
+	isLocalOnly := variant == "local"
+	isLocal := isLocalOnly || ((variant == "declare" || variant == "typeset") && !globalFlag)
 	for _, a := range cmd.Args {
 		if a.Name == nil {
 			continue
@@ -555,7 +585,7 @@ func (w *posixWalker) declClause(st *syntax.Stmt, cmd *syntax.DeclClause, cond, 
 		if a.Index != nil || a.Array != nil {
 			w.unknown(ReasonOpaqueCode, cmd) // a subscript or array body is evaluated
 		}
-		as := Assign{Name: a.Name.Value, Exported: exported && !unexport, Unexport: unexport, Append: a.Append, Attr: attr, NameRef: nameref}
+		as := Assign{Name: a.Name.Value, Exported: exported && !unexport, Unexport: unexport, Append: a.Append, Attr: attr, NameRef: nameref, Local: isLocal, LocalOnly: isLocalOnly, NoAssign: printFlag}
 		if a.Value != nil {
 			as.ValueWord = w.word(a.Value)
 			w.scanCmdSubsts(a.Value, c)
@@ -677,12 +707,16 @@ func (w *posixWalker) redirs(st *syntax.Stmt, c *Cmd) {
 				red.FD = 1
 			}
 		case syntax.DplOut, syntax.DplIn:
-			// `>&word`: a numeric word is an fd dup (ignored); a file word is a
-			// stdout+stderr file write (review N9 R4/V20c).
+			// `>&word` (and `1>&word`): a numeric word or `-` is an fd dup/close;
+			// a static non-numeric word or a word with a literal `/` (which can
+			// never expand to an fd number, e.g. `>& "$HOME/.defenseclaw/..."`)
+			// is a stdout+stderr file write (review N9 R4/V20c, GAP-2143).
 			red.Op = RedirDup
 			red.In = r.Op == syntax.DplIn && red.FD < 0
 			if r.Op == syntax.DplOut && r.Word != nil {
-				if tw := w.word(r.Word); tw.Static && !allDigits(tw.Value) && tw.Value != "-" {
+				tw := w.word(r.Word)
+				if (tw.Static && !allDigits(tw.Value) && tw.Value != "-") ||
+					(!tw.Static && (r.N == nil || r.N.Value == "1") && posixWordHasLiteralSlash(r.Word)) {
 					red.Op = RedirWrite
 					red.FD = 1
 				}
@@ -1011,21 +1045,34 @@ func paramSeg(p *syntax.ParamExp, quoted bool) (WordSeg, bool) {
 	seg := WordSeg{Var: p.Param.Value, Quoted: quoted}
 	switch {
 	case p.Exp != nil && p.Repl == nil && p.Slice == nil:
-		pat, ok := staticWordText(p.Exp.Word)
-		if !ok {
-			return WordSeg{}, false
-		}
 		switch p.Exp.Op {
-		case syntax.RemSmallPrefix:
-			seg.Op = &ParamOp{Kind: "#", Pat: pat}
-		case syntax.RemLargePrefix:
-			seg.Op = &ParamOp{Kind: "##", Pat: pat}
-		case syntax.RemSmallSuffix:
-			seg.Op = &ParamOp{Kind: "%", Pat: pat}
-		case syntax.RemLargeSuffix:
-			seg.Op = &ParamOp{Kind: "%%", Pat: pat}
+		case syntax.DefaultUnset, syntax.DefaultUnsetOrNull:
+			pat, ok := staticDefaultText(p.Exp.Word)
+			if !ok {
+				return WordSeg{}, false
+			}
+			kind := "-"
+			if p.Exp.Op == syntax.DefaultUnsetOrNull {
+				kind = ":-"
+			}
+			seg.Op = &ParamOp{Kind: kind, Pat: pat}
 		default:
-			return WordSeg{}, false
+			pat, ok := staticWordText(p.Exp.Word)
+			if !ok {
+				return WordSeg{}, false
+			}
+			switch p.Exp.Op {
+			case syntax.RemSmallPrefix:
+				seg.Op = &ParamOp{Kind: "#", Pat: pat}
+			case syntax.RemLargePrefix:
+				seg.Op = &ParamOp{Kind: "##", Pat: pat}
+			case syntax.RemSmallSuffix:
+				seg.Op = &ParamOp{Kind: "%", Pat: pat}
+			case syntax.RemLargeSuffix:
+				seg.Op = &ParamOp{Kind: "%%", Pat: pat}
+			default:
+				return WordSeg{}, false
+			}
 		}
 	case p.Repl != nil && p.Exp == nil && p.Slice == nil:
 		// A literal pattern, optionally anchored at the start (/#) or the
@@ -1077,6 +1124,35 @@ func paramSeg(p *syntax.ParamExp, quoted bool) (WordSeg, bool) {
 // staticWordText is the text of a word of literals only (nil is ""). A
 // pattern word keeps its glob metacharacters; a quoted one is literal, which
 // a pattern matcher would read differently, so quoting is refused.
+func staticDefaultText(w *syntax.Word) (string, bool) {
+	if w == nil {
+		return "", true
+	}
+	var b strings.Builder
+	for _, part := range w.Parts {
+		switch p := part.(type) {
+		case *syntax.Lit:
+			if strings.ContainsAny(p.Value, `\$`+"`") {
+				return "", false
+			}
+			b.WriteString(p.Value)
+		case *syntax.SglQuoted:
+			b.WriteString(p.Value)
+		case *syntax.DblQuoted:
+			for _, dp := range p.Parts {
+				lit, ok := dp.(*syntax.Lit)
+				if !ok || strings.ContainsAny(lit.Value, `\$`+"`") {
+					return "", false
+				}
+				b.WriteString(lit.Value)
+			}
+		default:
+			return "", false
+		}
+	}
+	return b.String(), true
+}
+
 func staticWordText(w *syntax.Word) (string, bool) {
 	if w == nil {
 		return "", true
@@ -1421,26 +1497,7 @@ const maxBraceWords = 64
 // braceWords is the brace expansion of one argument, ok false when it has no
 // brace group or expands past maxBraceWords (it then stays a glob word).
 func braceWords(arg *syntax.Word) (words []*syntax.Word, ok bool) {
-	if arg == nil || !strings.Contains(arg.Lit(), "{") && !wordLitHasBrace(arg) {
-		return nil, false
-	}
-	if shellparse.BraceFieldsTooLarge(arg) {
-		return nil, false
-	}
-	split := *arg // SplitBraces replaces the Parts slice, never the parts
-	if !syntax.SplitBraces(&split) {
-		return nil, false
-	}
-	defer func() {
-		if recover() != nil {
-			words, ok = nil, false // a library panic: keep the glob word
-		}
-	}()
-	words = expand.Braces(&split)
-	if len(words) < 2 || len(words) > maxBraceWords {
-		return nil, false
-	}
-	return words, true
+	return parityExpandBraceWords(arg)
 }
 
 // wordLitHasBrace reports an unquoted literal part with a brace, the only place
@@ -1644,4 +1701,32 @@ func prependProgram(st *syntax.Stmt, word *syntax.Word) (*syntax.Stmt, bool) {
 		return &cp, true
 	}
 	return nil, false
+}
+
+func posixWordHasLiteralSlash(word *syntax.Word) bool {
+	if word == nil {
+		return false
+	}
+	found := false
+	syntax.Walk(word, func(node syntax.Node) bool {
+		if found {
+			return false
+		}
+		switch typed := node.(type) {
+		case *syntax.Lit:
+			if strings.Contains(typed.Value, "/") {
+				found = true
+				return false
+			}
+		case *syntax.SglQuoted:
+			if strings.Contains(typed.Value, "/") {
+				found = true
+				return false
+			}
+		case *syntax.CmdSubst, *syntax.ArithmExp, *syntax.ParamExp:
+			return false
+		}
+		return true
+	})
+	return found
 }
