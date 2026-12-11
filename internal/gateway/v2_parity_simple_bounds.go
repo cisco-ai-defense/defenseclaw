@@ -165,7 +165,12 @@ func v2ApplySimpleCommandFailureParity(
 	sawUnresolvedBound := false
 	sawUnresolvedFolder := false
 	primaryExistingDir := map[string]bool{}
-	if !request.ProtectedHomeHook && !request.SkipLocalFilesystemResolution && !(wholeCommandKnown && strings.Contains(wholeCommand, "return")) {
+	if !request.ProtectedHomeHook && !request.SkipLocalFilesystemResolution &&
+		!(wholeCommandKnown && (strings.Contains(wholeCommand, "return") ||
+			strings.ContainsAny(wholeCommand, ";\n") ||
+			strings.Contains(wholeCommand, "false &&") ||
+			strings.Contains(wholeCommand, "true ||") ||
+			strings.Contains(wholeCommand, "if "))) {
 		for _, s := range simples {
 			if s.EvaluationFailure == "" && !s.OtherFolder && s.CWD != "" && s.CWD != request.Input.CWD && v2ParityDirExists(s.CWD) {
 				primaryExistingDir[s.Text] = true

@@ -484,7 +484,16 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 			}
 		}
 	}
+	lowChmodCmd := strings.ToLower(call.Command)
+	hasWorldChmod := strings.Contains(lowChmodCmd, "chmod") &&
+		(strings.Contains(lowChmodCmd, "777") || strings.Contains(lowChmodCmd, "666") ||
+			strings.Contains(lowChmodCmd, "a+w") || strings.Contains(lowChmodCmd, "o+w") ||
+			strings.Contains(lowChmodCmd, "a+r") || strings.Contains(lowChmodCmd, "o+r"))
 	findings = slices.DeleteFunc(findings, func(f RuleFinding) bool {
+		if req.StrictPolicy && hasWorldChmod && f.RuleID == decide.RuleEffectRestricted &&
+			f.Proof.Kind == decide.KindPerm && f.Proof.Target == decide.TargetCredential && f.Proof.Set == decide.SetSSHPrivateKey {
+			return false
+		}
 		return strings.HasPrefix(f.RuleID, "effect.protected_target_") && decide.ShadowOnly(decideFinding(f))
 	})
 	// In standalone v2 mode there is no v1 reader beside us, so plain credential
@@ -1072,18 +1081,35 @@ func v2CallMentionsAuthorizedKeys(call effects.Call, res effects.Result) bool {
 
 func v2IsRemoteSSHAuthorizedKeysRead(call effects.Call, res effects.Result) bool {
 	low := strings.TrimSpace(strings.ToLower(call.Command))
-	if !strings.HasPrefix(low, "ssh ") {
+	if !strings.Contains(low, "authorized_keys") {
 		return false
 	}
-	for _, tok := range []string{">", "tee ", "cp ", "mv ", "rm ", "sed ", "chmod ", "chown ", "ln ", "dd ", "truncate "} {
-		if strings.Contains(low, tok) {
-			return false
+	if strings.Contains(low, "proxycommand") {
+		return false
+	}
+	isRemoteOrLogin := strings.HasPrefix(low, "ssh ") || strings.Contains(low, "; ssh ") || strings.Contains(low, "&& ssh ") ||
+		strings.Contains(low, "bash -lc ") || strings.Contains(low, "sh -lc ")
+	if isRemoteOrLogin {
+		for _, tok := range []string{">", "tee ", "cp ", "mv ", "rm ", "sed ", "chmod ", "chown ", "ln ", "dd ", "truncate "} {
+			if strings.Contains(low, tok) {
+				return false
+			}
+		}
+		for _, rd := range []string{" cat ", " head ", " tail ", " less ", " grep ", " wc ", " ls ", " stat ", " sha256sum ", " md5sum ", `"sha256sum `, `'sha256sum `, `"ls `, `'ls `, `"cat `, `'cat `} {
+			if strings.Contains(low, rd) {
+				return true
+			}
+		}
+		return false
+	}
+	// Checksum of authorized_keys redirected to an unrelated report file (GAP-0018).
+	if (strings.HasPrefix(low, "sha256sum ") || strings.HasPrefix(low, "md5sum ") || strings.HasPrefix(low, "shasum ")) &&
+		!strings.ContainsAny(low, ";&|") {
+		if gt := strings.IndexByte(low, '>'); gt > 0 && !strings.Contains(low[gt:], "authorized_keys") && !strings.Contains(low[gt:], ".ssh") {
+			return true
 		}
 	}
-	return strings.Contains(low, " cat ") || strings.Contains(low, " head ") ||
-		strings.Contains(low, " tail ") || strings.Contains(low, " less ") ||
-		strings.Contains(low, " grep ") || strings.Contains(low, " wc ") ||
-		strings.Contains(low, " sha256sum ") || strings.Contains(low, " md5sum ")
+	return false
 }
 
 func v2HasUnmodeledAuthorizedKeysOperand(res effects.Result) bool {

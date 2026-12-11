@@ -549,7 +549,19 @@ func v2ClassifyEffects(result effects.Result, facts []*semanticpb.EffectFact, ca
 			continue
 		}
 		if guardingChmod && f.GetKind() == string(effects.KindPermissionChange) {
-			continue
+			isExactStateFile := false
+			for _, pm := range t.GetProtected() {
+				if pm.GetSet() == effectrules.SetSelfProtection && (pm.GetReason() == "exact" || pm.GetReason() == "link" || pm.GetReason() == "link_exact") {
+					norm := strings.ToLower(strings.TrimRight(strings.ReplaceAll(t.GetPath(), `\`, "/"), "/"))
+					if !strings.HasSuffix(norm, "/.defenseclaw") {
+						isExactStateFile = true
+						break
+					}
+				}
+			}
+			if !isExactStateFile {
+				continue
+			}
 		}
 		kind := f.GetKind()
 		if flavor == effects.FlavorPOSIX && f.GetOrigin().GetDialect() == string(effects.DialectPOSIX) &&

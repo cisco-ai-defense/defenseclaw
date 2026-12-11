@@ -460,7 +460,16 @@ func withSplitGapEffects(ctx context.Context, request trustedActionRequest, gene
 			continue
 		}
 		neutral := judge(twin.neutral)
-		if !slices.ContainsFunc(neutral, splitGapEnforcedFinding) {
+		if !slices.ContainsFunc(neutral, splitGapEnforcedFinding) ||
+			slices.ContainsFunc(childFindings, func(cf RuleFinding) bool {
+				if !splitGapEnforcedFinding(cf) {
+					return false
+				}
+				key := trustedActionFindingKey(cf.RuleID)
+				return !slices.ContainsFunc(neutral, func(nf RuleFinding) bool {
+					return splitGapEnforcedFinding(nf) && trustedActionFindingKey(nf.RuleID) == key
+				})
+			}) {
 			unknown = true
 			continue
 		}

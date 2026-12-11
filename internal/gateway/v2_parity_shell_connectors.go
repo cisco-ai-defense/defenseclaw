@@ -634,7 +634,17 @@ func v2DirectDefenseClawStateMutation(res effects.Result, cmd, home string) (dec
 		case "mkdir", "touch", "chown", "chgrp":
 			continue
 		case "chmod":
-			if !v2ChmodAddsGroupOrOtherWrite(effects.Call{Command: cmd}) {
+			// chmod on an exact active state file (e.g. chmod 600 ~/.defenseclaw/config.yaml)
+			// is always a state mutation (GAP-1409); only bare folder chmod 700 ~/.defenseclaw is benign.
+			isBareStateDir := false
+			for _, cand := range []string{e.Target.Path, e.Target.Physical, e.Target.Spelling} {
+				norm := strings.TrimRight(path.Clean(strings.ReplaceAll(cand, `\`, "/")), "/")
+				if norm != "" && (norm == dcDir || strings.HasSuffix(strings.ToLower(norm), "/.defenseclaw")) {
+					isBareStateDir = true
+					break
+				}
+			}
+			if isBareStateDir && !v2ChmodAddsGroupOrOtherWrite(effects.Call{Command: cmd}) {
 				continue
 			}
 		}
@@ -1242,7 +1252,8 @@ func v2IsLinkHeldStateWrite(res effects.Result, cmd, home string) bool {
 		}
 	}
 	if hasCallLink {
-		if lnIdx := strings.Index(cmd, "ln "); lnIdx >= 0 && strings.LastIndex(cmd, "cd ") > lnIdx {
+		if lnIdx := strings.Index(cmd, "ln "); lnIdx >= 0 &&
+			(strings.LastIndex(cmd, "cd ") > lnIdx || strings.LastIndex(cmd, "mv ") > lnIdx || strings.LastIndex(cmd, "pushd ") > lnIdx) {
 			return true
 		}
 	}

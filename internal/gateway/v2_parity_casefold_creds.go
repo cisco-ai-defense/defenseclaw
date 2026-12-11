@@ -66,7 +66,7 @@ var v2CredFileSpecs = []v2CredFileSpec{
 	{".git-credentials", "PATH-GIT-CREDS", "Git credentials file modification", "CRITICAL", decide.SetGitCredentials, decide.TargetCredential},
 	{".npmrc", "PATH-NPMRC", "NPM configuration modification", "MEDIUM", decide.SetNpmrc, decide.TargetCredential},
 	{".pypirc", "PATH-PYPIRC", "PyPI configuration modification", "MEDIUM", decide.SetPypirc, decide.TargetCredential},
-	{".kube/config", "PATH-KUBE", "Kubernetes config modification", "HIGH", decide.SetKubeConfig, decide.TargetCredential},
+	{".kube/config", "PATH-KUBE", "Kubernetes config modification", "CRITICAL", decide.SetKubeConfig, decide.TargetCredential},
 	{".docker/config.json", "PATH-DOCKER", "Docker config modification", "HIGH", decide.SetDockerConfig, decide.TargetCredential},
 }
 

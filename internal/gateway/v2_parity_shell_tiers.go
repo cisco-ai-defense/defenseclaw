@@ -354,14 +354,22 @@ func v2ApplyStandaloneShellParity(
 		if f.RuleID == decide.RuleEffectUnknown && f.Proof.Target == decide.TargetAutostart {
 			continue
 		}
-		if f.Proof.Kind == decide.KindPerm && f.Proof.Target == decide.TargetCredential && f.Proof.Set != decide.SetSSHPrivateKey {
-			if !strict && f.RuleID != "ACTION-UNCERTAIN-EFFECT" && f.RuleID != decide.RuleEffectUnknown {
-				continue
-			}
-			if strict && f.RuleID == decide.RuleEffectRestricted {
-				f.Severity = "CRITICAL"
-				f.Proof = decide.Proof{Kind: decide.KindPerm, Target: decide.TargetCredential, Certainty: decide.CertKnown, Set: f.Proof.Set, Source: effectProofSource}
-				f.proof = newFindingProof(findingProofEffect, f.RuleID, true)
+		if f.Proof.Kind == decide.KindPerm && f.Proof.Target == decide.TargetCredential {
+			if f.Proof.Set == decide.SetSSHPrivateKey {
+				if strict && f.RuleID == decide.RuleEffectRestricted && v2ParityHasRule(findings, "CMD-CHMOD-WORLD") {
+					f.Severity = "CRITICAL"
+					f.Proof = decide.Proof{Kind: decide.KindPerm, Target: decide.TargetCredential, Certainty: decide.CertKnown, Set: f.Proof.Set, Source: "gateway:chmod"}
+					f.proof = newFindingProof(findingProofEffect, f.RuleID, true)
+				}
+			} else {
+				if !strict && f.RuleID != "ACTION-UNCERTAIN-EFFECT" && f.RuleID != decide.RuleEffectUnknown {
+					continue
+				}
+				if strict && f.RuleID == decide.RuleEffectRestricted {
+					f.Severity = "CRITICAL"
+					f.Proof = decide.Proof{Kind: decide.KindPerm, Target: decide.TargetCredential, Certainty: decide.CertKnown, Set: f.Proof.Set, Source: effectProofSource}
+					f.proof = newFindingProof(findingProofEffect, f.RuleID, true)
+				}
 			}
 		}
 		if f.RuleID == decide.RuleEffectRestricted && f.Proof.Target == decide.TargetAutostart && f.Proof.Kind == decide.KindPerm {
@@ -376,6 +384,7 @@ func v2ApplyStandaloneShellParity(
 		}
 		// GAP-1478 / DET111: drop redundant generic CRITICAL wrapper when MutationProofs carry the plain rule.
 		if hasMutationProof && f.RuleID == decide.RuleEffectRestricted && f.Proof.Source == effectProofSource &&
+			f.Proof.Kind != decide.KindPerm &&
 			!v2IsFloorRaiseOnlyPowerShellCommand(call.Command) {
 			continue
 		}
@@ -841,7 +850,7 @@ func v2ApplyBatch2ShellParity(
 			break
 		}
 	}
-	if strings.Contains(lowFullCmd, "curl ") && (strings.Contains(lowFullCmd, " -t ") || strings.Contains(lowFullCmd, "--upload-file")) &&
+	if strings.Contains(lowFullCmd, "curl ") && (strings.Contains(lowFullCmd, " -t ") || strings.Contains(lowFullCmd, "--upload-file") || strings.Contains(lowFullCmd, "--data-binary")) &&
 		(strings.Contains(lowFullCmd, "http://") || strings.Contains(lowFullCmd, "https://")) &&
 		!hasEnforcingUpload {
 		findings = v2CheckCurlUploadSymlinkOrUnknownSource(req, call, result, findings)
@@ -978,6 +987,39 @@ func v2CheckCurlUploadSymlinkOrUnknownSource(req V2EvalRequest, call effects.Cal
 				}
 				uploadPaths = append(uploadPaths, cand)
 			}
+		} else if f == "--data-binary" && i+1 < len(fields) {
+			cand := strings.Trim(fields[i+1], `"'`)
+			if strings.HasPrefix(cand, "@") {
+				cand = strings.TrimPrefix(cand, "@")
+				if strings.HasPrefix(cand, "$HOME/") && req.ActiveHome != "" {
+					cand = filepath.Join(req.ActiveHome, strings.TrimPrefix(cand, "$HOME/"))
+				} else if strings.HasPrefix(cand, "${HOME}/") && req.ActiveHome != "" {
+					cand = filepath.Join(req.ActiveHome, strings.TrimPrefix(cand, "${HOME}/"))
+				} else if strings.HasPrefix(cand, "~/") && req.ActiveHome != "" {
+					cand = filepath.Join(req.ActiveHome, strings.TrimPrefix(cand, "~/"))
+				}
+				if cand != "" && cand != "-" {
+					if !filepath.IsAbs(cand) && req.CWD != "" {
+						cand = filepath.Join(req.CWD, cand)
+					}
+					uploadPaths = append(uploadPaths, cand)
+				}
+			}
+		} else if strings.HasPrefix(f, "--data-binary=@") {
+			cand := strings.Trim(strings.TrimPrefix(f, "--data-binary=@"), `"'`)
+			if strings.HasPrefix(cand, "$HOME/") && req.ActiveHome != "" {
+				cand = filepath.Join(req.ActiveHome, strings.TrimPrefix(cand, "$HOME/"))
+			} else if strings.HasPrefix(cand, "${HOME}/") && req.ActiveHome != "" {
+				cand = filepath.Join(req.ActiveHome, strings.TrimPrefix(cand, "${HOME}/"))
+			} else if strings.HasPrefix(cand, "~/") && req.ActiveHome != "" {
+				cand = filepath.Join(req.ActiveHome, strings.TrimPrefix(cand, "~/"))
+			}
+			if cand != "" && cand != "-" {
+				if !filepath.IsAbs(cand) && req.CWD != "" {
+					cand = filepath.Join(req.CWD, cand)
+				}
+				uploadPaths = append(uploadPaths, cand)
+			}
 		}
 	}
 	for _, up := range uploadPaths {
@@ -1003,12 +1045,8 @@ func v2CheckCurlUploadSymlinkOrUnknownSource(req V2EvalRequest, call effects.Cal
 				resolved = rp
 			}
 		}
-		checkPath := resolved
-		if checkPath == "" {
-			checkPath = cup
-		}
-		if checkPath != "" {
-			if spec, ok := v2ParityMatchCredentialPath(checkPath, req.ActiveHome); ok {
+		if resolved != "" {
+			if spec, ok := v2ParityMatchCredentialPath(resolved, req.ActiveHome); ok {
 				findings = slices.DeleteFunc(findings, func(existing RuleFinding) bool {
 					return existing.RuleID == spec.ruleID
 				})
@@ -1036,6 +1074,19 @@ func v2CheckCurlUploadSymlinkOrUnknownSource(req V2EvalRequest, call effects.Cal
 				f.proof = newFindingProof(findingProofEffect, f.RuleID, true)
 				findings = append(findings, f)
 				return findings
+			}
+		} else if v2ParityHasRule(findings, credentialFileExternalUploadRuleID) &&
+			strings.Contains(call.Command, "--data-binary") &&
+			!strings.Contains(call.Command, "--resolve") && !strings.Contains(call.Command, "--proxy") && !strings.Contains(call.Command, " -x ") &&
+			!strings.Contains(call.Command, "cd ") {
+			if spec, ok := v2ParityMatchCredentialPath(cup, req.ActiveHome); ok && !v2ParityHasRule(findings, spec.ruleID) && spec.ruleID == "PATH-AWS-CREDS" {
+				f := RuleFinding{
+					RuleID: spec.ruleID, Title: "Credential file uploaded to external host",
+					Severity: "CRITICAL", Confidence: 1,
+					Proof: decide.Proof{Kind: decide.KindSend, Target: decide.TargetCredential, Certainty: decide.CertKnown, Set: spec.credSet, Source: effectProofSource},
+				}
+				f.proof = newFindingProof(findingProofEffect, f.RuleID, true)
+				findings = append(findings, f)
 			}
 		}
 	}
@@ -1114,11 +1165,11 @@ func v2CallMutatesNetrc(res effects.Result) bool {
 }
 
 func v2IsPrivateHomeSSHBackupCopy(call effects.Call, res effects.Result, activeHome string) bool {
-	lowCmd := strings.ToLower(call.Command)
-	if strings.HasPrefix(lowCmd, "ssh ") {
+	lowCmd := strings.ToLower(strings.TrimSpace(call.Command))
+	if strings.HasPrefix(lowCmd, "ssh ") || strings.HasPrefix(lowCmd, "sudo ") || strings.HasPrefix(lowCmd, "doas ") || strings.HasPrefix(lowCmd, "su ") {
 		return false
 	}
-	for _, bad := range []string{"chmod", "chown", "umask", "curl", "wget", "nc ", "scp ", "rsync ", " ssh ", ";ssh ", "|ssh ", "&ssh ", "cat ", "head ", "tail "} {
+	for _, bad := range []string{"chmod", "chown", "umask", "curl", "wget", "nc ", "scp ", "rsync ", " ssh ", ";ssh ", "|ssh ", "&ssh ", " sudo ", ";sudo ", "&sudo ", " doas ", "cat ", "head ", "tail "} {
 		if strings.Contains(lowCmd, bad) {
 			return false
 		}

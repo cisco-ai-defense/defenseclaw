@@ -267,9 +267,12 @@ func v2DispatchWithParity(
 			strings.Contains(request.LegacyText, "<<") &&
 			(strings.Contains(request.LegacyText, "; Write-Output ") || strings.Contains(request.LegacyText, "; echo "))
 		if !trustedCallReadsSyntaxTail(request) && !wrappedWinHeredoc {
-			parseFacts := request.guestMemo.analyze(request.Input)
-			return v2WithPowerShellCapPieces(parent, request,
-				v2WithOverBudgetStateMutation(parent, request, parseFacts, trustedActionLimitFindings(true)))
+			base := trustedActionLimitFindings(true)
+			if request.ProtectedHomeHook || request.ManagedHookOverflowHold {
+				parseFacts := request.guestMemo.analyze(request.Input)
+				base = v2WithOverBudgetStateMutation(parent, request, parseFacts, base)
+			}
+			return v2WithPowerShellCapPieces(parent, request, base)
 		}
 		defer func() { findings = withTrustedActionLimitFinding(findings, true) }()
 	}
@@ -351,7 +354,6 @@ func v2DispatchWithParity(
 
 	if facts.Parse.Status == actionfacts.StatusLimitExceeded {
 		defer func() {
-			findings = v2WithOverBudgetStateMutation(parent, request, facts, findings)
 			findings = v2WithPowerShellCapPieces(parent, request, findings)
 		}()
 	}
