@@ -80,6 +80,7 @@ func v2ApplyShellTierParity(
 		} else if !v2ClientHasUnresolvedTarget(request.ResolvedWriteTargets) && !v2CommandExplicitlyTargetsAuthorizedKeys(command, request.Input.ActiveHome) &&
 			(!v2CopyMayPreserveLinkOrTree(command) || v2AllClientSourceLinksClean(request.ResolvedWriteTargets) || !v2HasUnansweredWriteAfterCopy(request, res.ExtractResult)) {
 			if request.ResolvedWriteTargets != nil && request.ResolvedWriteTargets[hookpaths.CWDKey] != "" && !clientRes.Incomplete() &&
+				!v2CommandHasUnsafeRsync(command) &&
 				!v2ClientTargetsHaveExplicitUnknown(request.ResolvedWriteTargets) &&
 				!v2HasUnansweredWriteAfterCopy(request, res.ExtractResult) &&
 				res.Shadow.Tier == string(effectTierUnknown) &&

@@ -11,6 +11,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/bounded"
 	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
 	"github.com/defenseclaw/defenseclaw/internal/shellparse"
+	"os"
 	"path"
 	"path/filepath"
 	"slices"
@@ -422,32 +423,111 @@ func v2IsStrictlyInertTopLevelCommand(base string, args []*syntax.Word) bool {
 	return false
 }
 
-func v2UnparseableCmdIsStrictlyReadOnly(cmd string, res effects.Result) bool {
-	if strings.ContainsAny(cmd, ">$`") || strings.Contains(cmd, "()") || strings.Contains(cmd, "<(") {
-		return false
+func v2IsInertSyntaxStubTail(tail string) bool {
+	trimmed := strings.TrimSpace(tail)
+	if trimmed == "" {
+		return true
 	}
-	for _, e := range res.Effects {
-		if mutatingEffectKind(string(e.Kind)) {
+	i := 0
+	for i < len(trimmed) {
+		c := trimmed[i]
+		switch c {
+		case ' ', '\t', '\r', '\n', ';', '(', ')', '{', '}':
+			i++
+			continue
+		}
+		if c < 'a' || c > 'z' {
 			return false
 		}
-	}
-	low := strings.ToLower(cmd)
-	for _, tok := range strings.FieldsFunc(low, func(r rune) bool {
-		return (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '_' && r != '-' && r != '.' && r != '/'
-	}) {
-		base := path.Base(tok)
-		switch base {
-		case "function", "eval", "source", ".", "exec", "sh", "bash", "zsh", "dash", "ksh", "ash",
-			"cp", "mv", "rm", "ln", "tee", "dd", "install", "chmod", "chown", "touch", "truncate",
-			"mkdir", "rmdir", "sed", "gsed", "awk", "gawk", "mawk", "nawk",
-			"python", "python2", "python3", "perl", "ruby", "node", "nodejs", "php",
-			"tar", "gtar", "bsdtar", "unzip", "7z", "7za", "7zz", "rsync", "cpio", "pax", "ditto",
-			"patch", "git", "curl", "wget", "ssh", "scp", "sftp", "nc", "ncat", "netcat",
-			"xargs", "find", "fd", "sudo", "su", "env", "make", "ssh-keygen":
+		start := i
+		for i < len(trimmed) && trimmed[i] >= 'a' && trimmed[i] <= 'z' {
+			i++
+		}
+		switch trimmed[start:i] {
+		case "if", "then", "elif", "else", "fi", "do", "done", "case", "esac", "while", "until", "for":
+		default:
 			return false
 		}
 	}
 	return true
+}
+
+func v2RsyncFlagUnsafe(arg string) bool {
+	if strings.HasPrefix(arg, "--") {
+		name, _, _ := strings.Cut(strings.ToLower(arg), "=")
+		for _, bad := range []string{
+			"--rsh", "--rsync-path", "--log-file", "--log-file-format",
+			"--write-batch", "--only-write-batch", "--read-batch",
+			"--backup-dir", "--files-from", "--temp-dir",
+			"--exclude-from", "--include-from", "--password-file",
+			"--config", "--daemon", "--filter",
+		} {
+			if name == bad || (len(name) >= 4 && strings.HasPrefix(bad, name)) {
+				return true
+			}
+		}
+		return false
+	}
+	if strings.HasPrefix(arg, "-") && arg != "-" {
+		for j := 1; j < len(arg); j++ {
+			switch arg[j] {
+			case 'e', 'T', 'f', 'F':
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func v2CommandHasUnsafeRsync(cmd string) bool {
+	if !strings.Contains(cmd, "rsync") {
+		return false
+	}
+	f, ok := shellparse.ParseBash(cmd)
+	if !ok || f == nil {
+		return false
+	}
+	unsafe := false
+	syntax.Walk(f, func(n syntax.Node) bool {
+		if unsafe {
+			return false
+		}
+		ce, ok := n.(*syntax.CallExpr)
+		if !ok || len(ce.Args) == 0 {
+			return true
+		}
+		words := make([]string, len(ce.Args))
+		allStatic := true
+		for i, w := range ce.Args {
+			if sv, ok := v2StaticUnescapedWord(w); ok {
+				words[i] = sv
+			} else {
+				allStatic = false
+				words[i] = v2RenderWord(w)
+			}
+		}
+		unwrapped := actionfacts.UnwrapCanonicalWrapperArgv(words)
+		if len(unwrapped.InnerArgv) == 0 || !strings.EqualFold(path.Base(unwrapped.InnerArgv[0]), "rsync") {
+			return true
+		}
+		if !allStatic {
+			unsafe = true
+			return false
+		}
+		endOpts := false
+		for _, a := range unwrapped.InnerArgv[1:] {
+			if !endOpts && a == "--" {
+				endOpts = true
+				continue
+			}
+			if !endOpts && v2RsyncFlagUnsafe(a) {
+				unsafe = true
+				return false
+			}
+		}
+		return true
+	})
+	return unsafe
 }
 
 func v2CommandHasSafeASTRsync(cmd string) bool {
@@ -470,10 +550,12 @@ func v2CommandHasSafeASTRsync(cmd string) bool {
 				return true
 			}
 			words := make([]string, len(node.Args))
+			allStatic := true
 			for i, w := range node.Args {
-				if s, ok := v2StaticUnescapedWord(w); ok {
-					words[i] = s
+				if sv, ok := v2StaticUnescapedWord(w); ok {
+					words[i] = sv
 				} else {
+					allStatic = false
 					words[i] = v2RenderWord(w)
 				}
 			}
@@ -491,6 +573,21 @@ func v2CommandHasSafeASTRsync(cmd string) bool {
 				unsafe = true
 				return false
 			case "rsync":
+				if !allStatic {
+					unsafe = true
+					return false
+				}
+				endOpts := false
+				for _, a := range unwrapped.InnerArgv[1:] {
+					if !endOpts && a == "--" {
+						endOpts = true
+						continue
+					}
+					if !endOpts && v2RsyncFlagUnsafe(a) {
+						unsafe = true
+						return false
+					}
+				}
 				hasRsync = true
 			}
 		}
@@ -583,12 +680,6 @@ func v2ClientHasExplicitQuestionMark(targets map[string]string) bool {
 	return false
 }
 
-func v2ShellParseRecoveringClean(cmd string) bool {
-	var trunc bounded.Truncated
-	f, err := shellparse.ParseRecovering(cmd, 8, &trunc)
-	return !errors.Is(err, shellparse.ErrParserFault) && f != nil && !trunc.Any()
-}
-
 func v2WordIsBareUnassignedDynamicVar(w *syntax.Word) bool {
 	if w == nil || len(w.Parts) != 1 {
 		return false
@@ -619,7 +710,43 @@ func v2WordIsBareUnassignedDynamicVar(w *syntax.Word) bool {
 	return true
 }
 
-func v2UnparseableCmdIsPureUnassignedDynamicRedirect(cmd string) bool {
+func v2PlainCpDestinationArg(args []*syntax.Word) (string, bool) {
+	var pos []string
+	endOpts := false
+	for _, w := range args {
+		a, ok := v2StaticUnescapedWord(w)
+		if !ok || a == "" {
+			return "", false
+		}
+		if !endOpts && a == "--" {
+			endOpts = true
+			continue
+		}
+		if !endOpts && strings.HasPrefix(a, "-") && a != "-" {
+			if strings.HasPrefix(a, "--") {
+				return "", false
+			}
+			for j := 1; j < len(a); j++ {
+				switch a[j] {
+				case 'f', 'i', 'n', 'v':
+				default:
+					return "", false
+				}
+			}
+			continue
+		}
+		pos = append(pos, a)
+	}
+	if len(pos) < 2 {
+		return "", false
+	}
+	return pos[len(pos)-1], true
+}
+
+func v2IsSafeRecoveredShellParse(cmd, cwd string, targets map[string]string, res effects.Result, unproven string) bool {
+	if v2CopyMayPreserveLinkOrTree(cmd) || v2CommandMayCreateLink(cmd) || v2ClientHasUnresolvedWriteTarget(targets, res) {
+		return false
+	}
 	var trunc bounded.Truncated
 	f, err := shellparse.ParseRecovering(cmd, 8, &trunc)
 	if errors.Is(err, shellparse.ErrParserFault) || f == nil || trunc.Any() || len(f.Stmts) == 0 {
@@ -636,11 +763,39 @@ func v2UnparseableCmdIsPureUnassignedDynamicRedirect(cmd string) bool {
 	if endOff <= 0 || endOff > len(cmd) {
 		return false
 	}
-	if tail := strings.TrimSpace(cmd[endOff:]); tail != "" && !v2UnparseableCmdIsStrictlyReadOnly(tail, effects.Result{}) {
+	if !v2IsInertSyntaxStubTail(cmd[endOff:]) {
 		return false
 	}
+	checkDirectOrdinary := func(wt string) bool {
+		if wt == "" || filepath.Clean(wt) == os.DevNull {
+			return true
+		}
+		cleanWT := filepath.Clean(wt)
+		resolved := firstNonEmptyStr(targets[wt], targets[cleanWT])
+		return resolved != "" && resolved != "?" &&
+			!v2TextMentionsSSHTarget(resolved) &&
+			!strings.Contains(strings.ToLower(resolved), "/.defenseclaw")
+	}
+	for _, e := range res.Effects {
+		if !mutatingEffectKind(string(e.Kind)) {
+			continue
+		}
+		if e.Target.Type == effects.TargetNone && e.TargetState == effects.TargetStateKnown {
+			continue
+		}
+		if e.Target.Type != effects.TargetPath || e.TargetState != effects.TargetStateKnown {
+			if unproven == "shell-parse" && (e.Kind == effects.KindWrite || e.Kind == effects.KindAppend) {
+				continue
+			}
+			return false
+		}
+		tp := firstNonEmptyStr(e.Target.Path, e.Target.Lexical)
+		if tp == "" || !checkDirectOrdinary(tp) {
+			return false
+		}
+	}
 	unsafe := false
-	sawDynRedir := false
+	sawStmt := false
 	syntax.Walk(f, func(n syntax.Node) bool {
 		if unsafe {
 			return false
@@ -662,23 +817,43 @@ func v2UnparseableCmdIsPureUnassignedDynamicRedirect(cmd string) bool {
 				return false
 			}
 			prog, ok := v2StaticUnescapedWord(node.Args[0])
-			if !ok || !v2IsStrictlyInertTopLevelCommand(strings.ToLower(path.Base(prog)), node.Args[1:]) {
+			if !ok {
 				unsafe = true
 				return false
 			}
-		case *syntax.Redirect:
-			switch node.Op {
-			case syntax.RdrOut, syntax.AppOut, syntax.RdrClob, syntax.RdrAll, syntax.AppAll, syntax.RdrInOut:
-				if !v2WordIsBareUnassignedDynamicVar(node.Word) {
+			base := strings.ToLower(path.Base(prog))
+			sawStmt = true
+			if v2IsStrictlyInertTopLevelCommand(base, node.Args[1:]) {
+				return true
+			}
+			if unproven == "" && base == "cp" {
+				dst, ok := v2PlainCpDestinationArg(node.Args[1:])
+				if !ok || !checkDirectOrdinary(hookpaths.OperandPath(dst, cwd)) {
 					unsafe = true
 					return false
 				}
-				sawDynRedir = true
+				return true
+			}
+			unsafe = true
+			return false
+		case *syntax.Redirect:
+			switch node.Op {
+			case syntax.RdrOut, syntax.AppOut, syntax.RdrClob, syntax.RdrAll, syntax.AppAll, syntax.RdrInOut:
+				if v2WordIsBareUnassignedDynamicVar(node.Word) {
+					return true
+				}
+				if unproven == "" {
+					if w, ok := v2StaticUnescapedWord(node.Word); ok && w != "" && checkDirectOrdinary(hookpaths.OperandPath(w, cwd)) {
+						return true
+					}
+				}
+				unsafe = true
+				return false
 			}
 		}
 		return true
 	})
-	return sawDynRedir && !unsafe
+	return sawStmt && !unsafe
 }
 
 func v2IsExecCarrierFindChild(base string, args []string) bool {

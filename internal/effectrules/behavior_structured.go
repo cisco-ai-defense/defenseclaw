@@ -1224,9 +1224,12 @@ func pythonInlineInertTripleOrReassigned(rawCmd string) bool {
 	if len(parts) >= 3 && !strings.Contains(code, "\n") {
 		last := strings.TrimSpace(parts[len(parts)-1])
 		prev := strings.TrimSpace(parts[len(parts)-2])
-		if !strings.HasPrefix(last, "p.write_text(") ||
-			(!strings.HasPrefix(prev, "p = Path(") && !strings.HasPrefix(prev, "p = pathlib.Path(")) ||
-			strings.Contains(prev, "authorized_keys") || strings.Contains(prev, ".ssh") {
+		if !strings.HasPrefix(last, "p.write_text(") || !strings.HasSuffix(last, ")") ||
+			!isSimplePythonQuotedLiteral(last[len("p.write_text("):len(last)-1]) {
+			return false
+		}
+		prevExpr, ok := strings.CutPrefix(prev, "p = ")
+		if !ok || !isStrictPythonPathLiteralExpr(prevExpr, false) {
 			return false
 		}
 		for _, stmt := range parts[:len(parts)-2] {
@@ -1234,24 +1237,80 @@ func pythonInlineInertTripleOrReassigned(rawCmd string) bool {
 			if st == "" {
 				continue
 			}
-			low := strings.ToLower(st)
-			if strings.HasPrefix(st, "import ") || strings.HasPrefix(st, "from ") {
-				if strings.ContainsAny(st, "()=") {
-					return false
-				}
+			if isStrictPythonImportStmt(st) {
 				continue
 			}
-			if !strings.HasPrefix(st, "p = Path(") && !strings.HasPrefix(st, "p = pathlib.Path(") &&
-				!strings.HasPrefix(st, "p = Path.home()") && !strings.HasPrefix(st, "p = pathlib.Path.home()") {
+			if expr, ok := strings.CutPrefix(st, "p = "); ok && isStrictPythonPathLiteralExpr(expr, true) {
+				continue
+			}
+			return false
+		}
+		return true
+	}
+	return false
+}
+
+func isSimplePythonQuotedLiteral(s string) bool {
+	s = strings.TrimSpace(s)
+	if len(s) < 2 {
+		return false
+	}
+	q := s[0]
+	if (q != '"' && q != '\'') || s[len(s)-1] != q {
+		return false
+	}
+	inner := s[1 : len(s)-1]
+	return !strings.ContainsAny(inner, string([]byte{q, '\\', '\r', '\n'}))
+}
+
+func isStrictPythonImportStmt(st string) bool {
+	if !strings.HasPrefix(st, "import ") && !strings.HasPrefix(st, "from ") {
+		return false
+	}
+	for i := 0; i < len(st); i++ {
+		c := st[i]
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+			c == '_' || c == '.' || c == ',' || c == ' ' || c == '\t' {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+func isStrictPythonPathLiteralExpr(expr string, allowProtected bool) bool {
+	expr = strings.TrimSpace(expr)
+	if !allowProtected {
+		low := strings.ToLower(expr)
+		if strings.Contains(low, "authorized_keys") || strings.Contains(low, ".ssh") || strings.Contains(low, ".defenseclaw") {
+			return false
+		}
+	}
+	for _, prefix := range []string{"Path(", "pathlib.Path("} {
+		if strings.HasPrefix(expr, prefix) && strings.HasSuffix(expr, ")") {
+			return isSimplePythonQuotedLiteral(expr[len(prefix) : len(expr)-1])
+		}
+	}
+	if !allowProtected {
+		return false
+	}
+	for _, prefix := range []string{"Path.home()", "pathlib.Path.home()"} {
+		if rest, ok := strings.CutPrefix(expr, prefix); ok {
+			rest = strings.TrimSpace(rest)
+			if rest == "" {
+				return true
+			}
+			if !strings.HasPrefix(rest, "/") {
 				return false
 			}
-			for _, bad := range []string{".write", ".open", "open(", ".unlink", ".chmod", ".rename", ".replace", ".symlink", ".hardlink", "system(", "subprocess", "shutil", "exec(", "eval(", "__import__", "getattr("} {
-				if strings.Contains(low, bad) {
+			segs := strings.Split(rest[1:], "/")
+			for _, seg := range segs {
+				if !isSimplePythonQuotedLiteral(seg) {
 					return false
 				}
 			}
+			return len(segs) > 0
 		}
-		return true
 	}
 	return false
 }

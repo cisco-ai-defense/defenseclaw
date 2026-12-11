@@ -762,11 +762,31 @@ func v2IsClearedManagedRsync(request trustedActionRequest, res effects.Result, c
 			return false
 		}
 	}
+	destSet := make(map[string]bool, len(rsyncDests))
+	for _, d := range rsyncDests {
+		destSet[filepath.Clean(d)] = true
+	}
 	for _, e := range res.Effects {
-		if !mutatingEffectKind(string(e.Kind)) || strings.EqualFold(e.Origin.Program, "rsync") {
+		if e.Kind == effects.KindExec && strings.EqualFold(e.Origin.Program, "rsync") {
+			if e.Target.Type != effects.TargetProcess || !strings.EqualFold(path.Base(e.Target.Spelling), "rsync") {
+				return false
+			}
+			continue
+		}
+		if !mutatingEffectKind(string(e.Kind)) {
 			continue
 		}
 		if e.Target.Type == effects.TargetNone && e.TargetState == effects.TargetStateKnown {
+			continue
+		}
+		if strings.EqualFold(e.Origin.Program, "rsync") {
+			tp := firstNonEmptyStr(e.Target.Path, e.Target.Lexical)
+			if e.Kind == effects.KindWrite && e.Target.Type == effects.TargetPath && tp != "" && destSet[filepath.Clean(tp)] {
+				continue
+			}
+			if e.Target.Type != effects.TargetPath || e.TargetState != effects.TargetStateKnown || tp == "" || !checkDirectOrdinary(tp) {
+				return false
+			}
 			continue
 		}
 		if e.Target.Type != effects.TargetPath || e.TargetState != effects.TargetStateKnown {
@@ -818,10 +838,7 @@ func v2IsClearedManagedShellParse(request trustedActionRequest, res effects.Resu
 		strings.Contains(strings.ToLower(cmd), ".defenseclaw") {
 		return false
 	}
-	if unproven == "" {
-		return v2ShellParseRecoveringClean(cmd)
-	}
-	return v2UnparseableCmdIsStrictlyReadOnly(cmd, res) || v2UnparseableCmdIsPureUnassignedDynamicRedirect(cmd)
+	return v2IsSafeRecoveredShellParse(cmd, clientCWD, targets, res, unproven)
 }
 
 func v2IsPlainSSHKeygenFingerprintRead(cmd string) bool {

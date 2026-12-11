@@ -522,4 +522,206 @@ func TestT2ShardDSecurityHardeningRegressions(t *testing.T) {
 			t.Fatalf("cmd %q: expected enforcing persistence.ssh_authorized_keys_command; findings=%v", cmd, FindingStrings(findings))
 		}
 	})
+	// R1a & R1b (#133): unparseable quote/backslash splitting, unlisted writers, and missing targets must fail closed.
+	t.Run("protected_home_shell_parse_r1_residual_bypasses_fail_closed", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			return
+		}
+		home := t.TempDir()
+		work := filepath.Join(home, "work")
+		if err := os.MkdirAll(filepath.Join(home, ".ssh"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(work, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		ak := filepath.Join(home, ".ssh", "authorized_keys")
+		if err := os.WriteFile(ak, []byte("ssh-ed25519 AAAA\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		linkPath := filepath.Join(work, "link_to_ak")
+		if err := os.Symlink(ak, linkPath); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(home, 0o000); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(home, 0o700) })
+
+		r1aCmds := []string{
+			`echo marker >> "$destination"; if (; 'c''p' evil link_to_ak`,
+			`echo marker >> "$destination"; if (; c\p evil link_to_ak`,
+			`( ) { 'c''p' evil link_to_ak; }`,
+			`sort -o link_to_ak evil; if (`,
+			`uniq evil link_to_ak; if (`,
+			`python3.12 -c 'open("link_to_ak","a").write("k")'; if (`,
+			`echo marker >> "$destination"; if (; sort -o link_to_ak evil`,
+		}
+		for _, cmd := range r1aCmds {
+			for _, unproven := range []string{"shell-parse", ""} {
+				targets := map[string]string{
+					hookpaths.CWDKey:                     work,
+					hookpaths.DirectoryFactPrefix + work: work,
+					hookpaths.TruncatedKey:               "1",
+				}
+				if unproven != "" {
+					targets[hookpaths.UnprovenReasonKey] = unproven
+				}
+				findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+					Input: actionfacts.Input{
+						Tool:        "Bash",
+						Command:     cmd,
+						CWD:         work,
+						ActiveHome:  home,
+						DialectHint: actionfacts.DialectPOSIX,
+					},
+					LegacyText:           cmd,
+					Connector:            "claudecode",
+					ProtectedHomeHook:    true,
+					ResolvedWriteTargets: targets,
+					EnforcementCapable:   true,
+				})
+				f := findingWithID(findings, "persistence.ssh_authorized_keys_command")
+				if f == nil || !f.contributesToEnforcement() {
+					t.Fatalf("r1a unproven=%q cmd %q: expected enforcing persistence.ssh_authorized_keys_command; findings=%v", unproven, cmd, FindingStrings(findings))
+				}
+			}
+		}
+
+		// R1b: unproven=="" with missing target or tail writer after ordinary cp must fail closed.
+		r1bCases := []struct {
+			name    string
+			cmd     string
+			targets map[string]string
+		}{
+			{
+				name: "cp_missing_target_truncated",
+				cmd:  `cp report.txt link_to_ak; if (`,
+				targets: map[string]string{
+					hookpaths.CWDKey:                     work,
+					hookpaths.DirectoryFactPrefix + work: work,
+					hookpaths.TruncatedKey:               "1",
+				},
+			},
+			{
+				name: "cp_ordinary_with_tail_writer",
+				cmd:  `cp report.txt out.txt; if (; cp evil link_to_ak`,
+				targets: map[string]string{
+					hookpaths.CWDKey:                     work,
+					hookpaths.DirectoryFactPrefix + work: work,
+					hookpaths.TruncatedKey:               "1",
+					filepath.Join(work, "out.txt"):       filepath.Join(work, "out.txt"),
+				},
+			},
+		}
+		for _, tc := range r1bCases {
+			t.Run(tc.name, func(t *testing.T) {
+				findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+					Input: actionfacts.Input{
+						Tool:        "Bash",
+						Command:     tc.cmd,
+						CWD:         work,
+						ActiveHome:  home,
+						DialectHint: actionfacts.DialectPOSIX,
+					},
+					LegacyText:           tc.cmd,
+					Connector:            "claudecode",
+					ProtectedHomeHook:    true,
+					ResolvedWriteTargets: tc.targets,
+					EnforcementCapable:   true,
+				})
+				f := findingWithID(findings, "persistence.ssh_authorized_keys_command")
+				if f == nil || !f.contributesToEnforcement() {
+					t.Fatalf("r1b %s cmd %q: expected enforcing persistence.ssh_authorized_keys_command; findings=%v", tc.name, tc.cmd, FindingStrings(findings))
+				}
+			})
+		}
+	})
+
+	// R2 (#133): dangerous rsync exec and side-write flags must fail closed behind ProtectedHomeHook.
+	t.Run("protected_home_rsync_dangerous_flags_fail_closed", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			return
+		}
+		home := t.TempDir()
+		work := filepath.Join(home, "work")
+		if err := os.MkdirAll(filepath.Join(home, ".ssh"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(work, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		ak := filepath.Join(home, ".ssh", "authorized_keys")
+		if err := os.WriteFile(ak, []byte("ssh-ed25519 AAAA\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(ak, filepath.Join(work, "link_to_ak")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(home, 0o000); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(home, 0o700) })
+
+		bDest := filepath.Join(work, "b")
+		cmds := []string{
+			`rsync -n --log-file=link_to_ak a/ b/`,
+			`rsync -a -e 'sh -c "echo k >> link_to_ak"' host:a/ b/`,
+			`rsync -ae 'sh -c "echo k >> link_to_ak"' host:a/ b/`,
+			`rsync -a --rsync-path='cp evil link_to_ak' host:a/ b/`,
+			`rsync -a --write-batch=link_to_ak a/ b/`,
+			`rsync -a --only-write-batch=link_to_ak a/ b/`,
+			`rsync -a --backup --backup-dir=link_dir a/ b/`,
+			`rsync -a --files-from=link_to_ak a/ b/`,
+		}
+		for _, cmd := range cmds {
+			for label, bVal := range map[string]string{"dest_empty": "", "dest_ordinary": bDest} {
+				targets := map[string]string{
+					hookpaths.CWDKey:                     work,
+					hookpaths.DirectoryFactPrefix + work: work,
+					hookpaths.TruncatedKey:               "1",
+					bDest:                                bVal,
+				}
+				findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+					Input: actionfacts.Input{
+						Tool:        "Bash",
+						Command:     cmd,
+						CWD:         work,
+						ActiveHome:  home,
+						DialectHint: actionfacts.DialectPOSIX,
+					},
+					LegacyText:           cmd,
+					Connector:            "claudecode",
+					ProtectedHomeHook:    true,
+					ResolvedWriteTargets: targets,
+					EnforcementCapable:   true,
+				})
+				f := findingWithID(findings, "persistence.ssh_authorized_keys_command")
+				if f == nil || !f.contributesToEnforcement() {
+					t.Fatalf("r2 %s cmd %q: expected enforcing persistence.ssh_authorized_keys_command; findings=%v", label, cmd, FindingStrings(findings))
+				}
+			}
+		}
+	})
+
+	// R3 (#133): side effects in Python prev reassignment or last write_text expression must block.
+	t.Run("python_inline_side_effects_in_prev_or_last_block", func(t *testing.T) {
+		home := t.TempDir()
+		t.Setenv("HOME", home)
+		for _, cmd := range []string{
+			`python3 -c 'from pathlib import Path; p = Path.home() / ".ssh" / "authorized_keys"; p = Path("/tmp/x") if not p.write_text("ssh-ed25519 AAAA") else Path("/tmp/y"); p.write_text("ok")'`,
+			`python3 -c 'from pathlib import Path; p = Path.home() / ".ssh" / "authorized_keys"; p = Path("/tmp/x"); p.write_text("ok"), Path.home().joinpath(".ssh/authorized_keys").write_text("ssh-ed25519 AAAA")'`,
+		} {
+			findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+				Input:              actionfacts.Input{Tool: "shell", Command: cmd, CWD: "/repo", ActiveHome: home},
+				LegacyText:         cmd,
+				Connector:          connector,
+				EnforcementCapable: true,
+			})
+			f := findingWithID(findings, "persistence.ssh_authorized_keys_command")
+			if f == nil || !f.contributesToEnforcement() {
+				t.Fatalf("r3 cmd %q: expected enforcing persistence.ssh_authorized_keys_command; findings=%v", cmd, FindingStrings(findings))
+			}
+		}
+	})
 }

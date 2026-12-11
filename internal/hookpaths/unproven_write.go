@@ -2172,3 +2172,32 @@ func cdPathProtectedReach(call *syntax.CallExpr, file *syntax.File, cwd, home st
 	}
 	return false
 }
+
+// recoveredWriteOperands collects concrete write operands from statements
+// recovered before a syntax error so a managed gateway behind ProtectHome can
+// verify each concrete target explicitly instead of trusting an empty map.
+func recoveredWriteOperands(command, cwd, home string) (redirects, literals []string) {
+	if command == "" || len(command) > MaxPayloadBytes || shellparse.TooDeep(command) {
+		return nil, nil
+	}
+	var trunc bounded.Truncated
+	recFile, recErr := shellparse.ParseRecovering(command, 8, &trunc)
+	if errors.Is(recErr, shellparse.ErrParserFault) || recFile == nil || trunc.Any() {
+		return nil, nil
+	}
+	literals, _ = literalWriteOperandsWithParsed(command, cwd, home, 0, recFile)
+	syntax.Walk(recFile, func(node syntax.Node) bool {
+		if rd, ok := node.(*syntax.Redirect); ok && rd.Word != nil {
+			switch rd.Op {
+			case syntax.RdrOut, syntax.AppOut, syntax.RdrClob, syntax.RdrAll, syntax.AppAll, syntax.RdrInOut:
+				if w, static := StaticWord(rd.Word, home); static && w != "" {
+					if op := OperandPath(w, cwd); rootedOperand(op) {
+						redirects = append(redirects, op)
+					}
+				}
+			}
+		}
+		return true
+	})
+	return redirects, literals
+}

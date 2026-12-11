@@ -99,6 +99,7 @@ func v2ProtectedHomeHasUnverifiedWrite(request trustedActionRequest, res effects
 		request.ResolvedWriteTargets[hookpaths.BackupUnresolvedKey] != "1" &&
 		(unproven == "" || unproven == "dynamic-argument" || unproven == "copy-directory" || unproven == "function" ||
 			((unproven == "nested-shell" || unproven == "eval-source") && (strings.Contains(bashCmd, "eval :") || strings.Contains(bashCmd, ". /dev/null")))) &&
+		!v2CommandHasUnsafeRsync(bashCmd) &&
 		!v2ClientTargetsHaveExplicitUnknownForCmd(request.ResolvedWriteTargets, bashCmd) &&
 		!v2ClientTargetsReachAuthorizedKeys(request.ResolvedWriteTargets, request.Input.ActiveHome) &&
 		(!v2CopyMayPreserveLinkOrTree(bashCmd) || v2AllClientSourceLinksClean(request.ResolvedWriteTargets) || !v2HasUnansweredWriteAfterCopy(request, res)) &&
@@ -112,6 +113,9 @@ func v2ProtectedHomeHasUnverifiedWrite(request trustedActionRequest, res effects
 		return false
 	}
 	if unproven == "shell-parse" {
+		return true
+	}
+	if v2CommandHasUnsafeRsync(bashCmd) {
 		return true
 	}
 	if v2IsClearedManagedRsync(request, res, bashCmd, request.Input.CWD, request.Input.ActiveHome) {
