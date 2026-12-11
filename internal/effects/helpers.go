@@ -44,6 +44,8 @@ func (w *walker) stripWrappers(words []Word) (inner []Word, wrappers []string, f
 				(name == "env" && wd.Value != "/usr/bin/env" && wd.Value != "/bin/env") {
 				break
 			}
+		} else if (name == "command" || name == "builtin") && w.curDialect == DialectPOSIX && w.funcs[funcKey(name, DialectPOSIX)] {
+			break
 		}
 		row, ok := wrapperTable[name]
 		if !ok && w.o.TrackDirStack {

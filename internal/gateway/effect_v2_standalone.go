@@ -681,7 +681,8 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 					lowCmd := strings.ToLower(call.Command)
 					nonCopier := (strings.Contains(lowCmd, "pax -r ") && !strings.Contains(lowCmd, "-w")) ||
 						strings.Contains(lowCmd, "xargs -a ") || strings.Contains(lowCmd, "xargs -ra ") || strings.Contains(lowCmd, "--arg-file")
-					if strict || (req.Managed && !nonCopier) || call.Surface != effects.SurfaceShell || strings.Contains(lowCmd, "nsenter") {
+					if strict || (req.Managed && !nonCopier) || call.Surface != effects.SurfaceShell || strings.Contains(lowCmd, "nsenter") ||
+						(v2IsPowerShellLauncherCmd(call.Command) && strings.Contains(call.Command, ">")) {
 						if strings.Contains(call.Command, ">") {
 							f.Title = "SSH authorized keys mutation"
 						}
@@ -703,7 +704,8 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 					}
 				}
 			}
-			if !v2IsRemoteSSHAuthorizedKeysRead(call, result) {
+			if !v2IsRemoteSSHAuthorizedKeysRead(call, result) && !v2IsReadOnlySSHConfigQuery(call.Command) &&
+				(f.RuleID != "ACTION-UNCERTAIN-EFFECT" || !v2IsProjectLocalShellRCControl(req, call, shadow, result)) {
 				f.proof = newFindingProof(findingProofEffect, f.RuleID, true)
 				findings = append(findings, f)
 			}
@@ -865,6 +867,9 @@ func v2InertTextCall(res effects.Result, call effects.Call) bool {
 			return true
 		}
 		if strings.HasPrefix(low, "test-path ") && !strings.ContainsAny(trimmed, "()") {
+			return true
+		}
+		if v2IsPowerShellListOnlyCommand(trimmed) {
 			return true
 		}
 	}

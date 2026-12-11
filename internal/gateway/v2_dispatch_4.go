@@ -27,7 +27,7 @@ func v2ProtectedHomeHasUnverifiedWrite(request trustedActionRequest, res effects
 	if request.Connector == connector.AgentGatewayConnectorName && request.ResolvedWriteTargets == nil {
 		return false
 	}
-	win := request.windowsShellDialect || windowsShapedPath(request.Input.CWD) || windowsShapedPath(request.Input.ActiveHome)
+	win := request.windowsShellDialect || request.Input.WindowsHookHost || request.Input.WindowsPowerShellShell || windowsShapedPath(request.Input.CWD) || windowsShapedPath(request.Input.ActiveHome)
 	if win != (runtime.GOOS == "windows") {
 		return false
 	}
@@ -94,10 +94,12 @@ func v2ProtectedHomeHasUnverifiedWrite(request trustedActionRequest, res effects
 		request.ResolvedWriteTargets[hookpaths.DotDotWalkUnresolvedKey] != "1" &&
 		request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] == "" &&
 		!v2ClientEvidenceIncomplete(request.ResolvedWriteTargets) &&
+		(request.ResolvedWriteTargets[hookpaths.TruncatedKey] != "1" || v2ClientResolvedEveryKnownWriteTarget(request.ResolvedWriteTargets, res)) &&
 		request.ResolvedWriteTargets[hookpaths.ShareBodyUnreadKey] != "1" &&
 		request.ResolvedWriteTargets[hookpaths.BackupUnresolvedKey] != "1" &&
 		(unproven == "" || unproven == "dynamic-argument" || unproven == "copy-directory" || unproven == "function" ||
-			((unproven == "nested-shell" || unproven == "eval-source") && (strings.Contains(bashCmd, "eval :") || strings.Contains(bashCmd, ". /dev/null")))) &&
+			((unproven == "nested-shell" || unproven == "eval-source") && (strings.Contains(bashCmd, "eval :") || strings.Contains(bashCmd, ". /dev/null"))) ||
+			(unproven == "eval-source" && v2ClientProvedEvalOrdinary(request.ResolvedWriteTargets, bashCmd, request.Input.ActiveHome))) &&
 		!v2ClientTargetsHaveExplicitUnknownForCmd(request.ResolvedWriteTargets, bashCmd) &&
 		!v2ClientTargetsReachAuthorizedKeys(request.ResolvedWriteTargets, request.Input.ActiveHome) &&
 		(!v2CopyMayPreserveLinkOrTree(bashCmd) || v2AllClientSourceLinksClean(request.ResolvedWriteTargets) || !v2HasUnansweredWriteAfterCopy(request, res)) &&
@@ -123,7 +125,9 @@ func v2ProtectedHomeHasUnverifiedWrite(request trustedActionRequest, res effects
 	// an unverified write.
 	strict := request.StrictPolicy || request.PolicyTier == decide.TierStrict
 	if filepath.IsAbs(request.ResolvedWriteTargets[hookpaths.CWDKey]) &&
-		request.ResolvedWriteTargets[hookpaths.TruncatedKey] == "1" {
+		request.ResolvedWriteTargets[hookpaths.TruncatedKey] == "1" &&
+		request.ResolvedWriteTargets[hookpaths.UnprovenReasonKey] == "" &&
+		!v2HasOpaqueScope(request.ResolvedWriteTargets) {
 		if cmd, ok := trustedBashCommandInput(request.Input); ok && !strings.Contains(cmd, ">") &&
 			(!strict || request.ResolvedWriteTargets[hookpaths.BudgetKey] != "1" || len(strings.Fields(cmd)) > hookpaths.MaxWriteTargets) {
 			return false

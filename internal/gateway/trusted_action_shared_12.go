@@ -127,7 +127,11 @@ func findDeletesOnlyNames(
 				return false
 			}
 			index++
-			if !cleanup(command.Argv[index], argument == "-iname") {
+			pat := command.Argv[index]
+			if pat == "" && index < len(command.Arguments) {
+				pat = command.Arguments[index].StaticGlob
+			}
+			if !cleanup(pat, argument == "-iname") {
 				return false
 			}
 			named = named || !acted

@@ -98,6 +98,9 @@ type Cmd struct {
 	Pipeline bool
 	// PipeLast marks the last stage of a POSIX pipeline (see Pipeline).
 	PipeLast bool
+	// DeclBuiltin marks a declaration builtin (export/declare/typeset/readonly/local)
+	// whose redirections are opened before the builtin executes (GAP-0428).
+	DeclBuiltin bool
 	Async    bool
 	// ChildList marks a command inside a backgrounded compound or && / || list
 	// (`{ ...; } &`, `a || b &`): bash runs the whole list in a child shell, so

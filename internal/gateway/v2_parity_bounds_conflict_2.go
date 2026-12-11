@@ -318,6 +318,7 @@ func staticFunctionLiteralStateMutation(facts actionfacts.Facts) bool {
 }
 
 func v2WithPowerShellCapPieces(parent context.Context, request trustedActionRequest, findings []RuleFinding) []RuleFinding {
+	findings = withPowerShellCapPieces(parent, request, findings)
 	if request.capFloorDepth > 0 {
 		return findings
 	}
@@ -906,6 +907,9 @@ func v2MarkExactFallbackEvidence(request trustedActionRequest, facts actionfacts
 				findings[i].Proof = findings[i].Proof.Advise()
 			} else if id == "CMD-WIN-REG-PERSIST" && profile != "strict" {
 				findings[i].Proof = findings[i].Proof.Advise()
+				if request.Input.SemicolonStatementsPartial {
+					findings[i].Severity = "CRITICAL"
+				}
 			} else if ((id == "impact.cryptomining_launch" && !isCryptominerContainer) || (id == "impact.mass_process_termination" && !strings.Contains(lowCmd, "stop-process"))) && partial {
 				findings[i].Proof = findings[i].Proof.Advise()
 			} else if id == "SEC-AWS-KEY" && v2AWSKeyOnlyInCurlHAProxyClientIP(cmd) {

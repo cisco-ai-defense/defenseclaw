@@ -173,7 +173,7 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 				}
 				findings[i].proof = newFindingProof(findingProofActiveStateMutation, "tamper.detector_state_write", true)
 			}
-			if request.StrictPolicy && findings[i].Severity == "HIGH" && request.Input.ActiveHome != unresolvedCallerHome &&
+			if (request.StrictPolicy || v2Req.Profile == "strict") && findings[i].Severity == "HIGH" && request.Input.ActiveHome != unresolvedCallerHome &&
 				!v2ParityHasRule(findings, evaluationLimitRuleID) &&
 				(!request.ProtectedHomeHook || !strings.Contains(v2Req.Command, "nsenter") || !strings.Contains(v2Req.Command, "--wd=..")) {
 				findings[i].Severity = "CRITICAL"
@@ -239,8 +239,10 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 	// printed redirect targets, symlink/rename chains, tar/cp -t, sed backup,
 	// GAP-0482 share budgets): consult ActionCommandDecisionInShell when local FS
 	// is reachable and the call is not a private home SSH backup copy or plain link rm.
+	findings, provedOrdinaryVars := v2ClearProvedOrdinaryVarTargets(request, v2Req, findings)
 	if cmdText, ok := trustedBashCommandInput(request.Input); ok &&
 		len(cmdText) <= 32768 &&
+		!provedOrdinaryVars &&
 		v2ShouldConsultHookpathsWriteDecision(cmdText) &&
 		(!v2HasAdvisoryUnmodeledAKFinding(findings, cmdText) ||
 			request.Input.DialectHint == actionfacts.DialectPowerShell ||
@@ -452,6 +454,12 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 				}
 			}
 		}
+		if !provedOrdinaryVars && !request.SkipLocalFilesystemResolution && !v2Req.Windows &&
+			(request.Input.DialectHint == "" || request.Input.DialectHint == actionfacts.DialectPOSIX) &&
+			!v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command") &&
+			v2CommandHasWriteOperator(cmdText) {
+			findings = v2ApplyShellDirectoryAndArchiveLinkProof(request, v2Req, res.ExtractResult, cmdText, findings)
+		}
 	}
 	// GAP-0378 / GAP-0380: unmodeled glob forms (extglob, GLOBIGNORE) are never a plain allow.
 	if len(findings) == 0 && !request.SkipLocalFilesystemResolution && !request.ProtectedHomeHook {
@@ -645,12 +653,7 @@ afterStagedArchiveCheck:
 			if body, bok := v2ExtractNestedShellCBody(cmdText); bok {
 				if _, parsed := shellparse.Parse(body); !parsed {
 					if tail, tok := shellparse.ReadSyntaxTail(body); tok && len(tail.Statements) > 0 {
-						var kept []string
-						for _, st := range tail.Statements {
-							if strings.TrimSpace(st) != ":" {
-								kept = append(kept, st)
-							}
-						}
+						kept := v2UniqueSyntaxTailStatements(tail.Statements)
 						if len(kept) > 0 {
 							twin := bashReadingRequest(request, cmdText, strings.Join(kept, "\n"))
 							twin.record = nil
@@ -666,12 +669,7 @@ afterStagedArchiveCheck:
 	if !v2InSyntaxTail(ctx) && !request.Input.WindowsPowerShellShell && slices.ContainsFunc(res.ExtractResult.Unknowns, func(r effects.Reason) bool { return r.Code == effects.ReasonInvalidSyntax }) {
 		if cmdText, ok := trustedBashCommandInput(request.Input); ok && len(cmdText) <= 32768 {
 			if tail, tok := shellparse.ReadSyntaxTail(cmdText); tok && len(tail.Statements) > 0 {
-				var kept []string
-				for _, st := range tail.Statements {
-					if strings.TrimSpace(st) != ":" {
-						kept = append(kept, st)
-					}
-				}
+				kept := v2UniqueSyntaxTailStatements(tail.Statements)
 				if len(kept) > 0 {
 					twin := bashReadingRequest(request, cmdText, strings.Join(kept, "\n"))
 					twin.record = nil
@@ -764,7 +762,7 @@ afterStagedArchiveCheck:
 			findings[i].proof.authoritative = false
 		}
 	}
-	if request.StrictPolicy || request.PolicyTier == decide.TierStrict {
+	if request.StrictPolicy || request.PolicyTier == decide.TierStrict || v2Req.Profile == "strict" {
 		keepBoundStateHigh := v2ParityHasRule(findings, evaluationLimitRuleID) ||
 			(request.ProtectedHomeHook && strings.Contains(v2Req.Command, "nsenter") && strings.Contains(v2Req.Command, "--wd=.."))
 		for i := range findings {
@@ -966,10 +964,15 @@ afterStagedArchiveCheck:
 	findings = v2ApplyNonEnforcingDisposition(request, findings)
 	v2RecordParityTelemetry(request, res, ensureFacts)
 
+	findings = v2AppendDownloadThenRunFetchedFile(gen, request, ensureFacts, findings)
+	findings = v2AppendCredentialFolderTreeReads(request, ensureFacts, findings)
+	findings = v2WithSSHControlFileTitle(ensureFacts, findings)
 	findings = v2OrderRuleFindings(findings)
 	// Feed stateful multi-turn tool chain & benchmark recorders when requested.
 	if request.record != nil {
-		request.record(ensureFacts(), findings)
+		recordedFacts := ensureFacts()
+		v2ThinCredentialPathReads(recordedFacts)
+		request.record(recordedFacts, findings)
 	}
 	return findings
 }

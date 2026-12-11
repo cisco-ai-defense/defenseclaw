@@ -336,7 +336,7 @@ func v2DetectDirStackSSHCopy(cmd, cwd, home string, resolver fsres.Resolver) boo
 		switch prog {
 		case "pushd":
 			if len(sc.words) >= 2 {
-				if target, ok := expand(sc.words[1]); ok && v2DirExists(target) {
+				if target, ok := expand(sc.words[1]); ok && v2DirExistsOrProtectedHome(target, home, resolver) {
 					oldPWD = stack[0]
 					stack = append([]string{target}, stack...)
 				} else {
@@ -345,7 +345,7 @@ func v2DetectDirStackSSHCopy(cmd, cwd, home string, resolver fsres.Resolver) boo
 			}
 		case "cd":
 			if len(sc.words) >= 2 {
-				if target, ok := expand(sc.words[1]); ok && v2DirExists(target) {
+				if target, ok := expand(sc.words[1]); ok && v2DirExistsOrProtectedHome(target, home, resolver) {
 					oldPWD = stack[0]
 					stack[0] = target
 				} else {
@@ -376,9 +376,28 @@ func v2DetectDirStackSSHCopy(cmd, cwd, home string, resolver fsres.Resolver) boo
 	return false
 }
 
-func v2DirExists(p string) bool {
+func v2DirExistsOrProtectedHome(p, home string, resolver fsres.Resolver) bool {
 	info, err := os.Stat(p)
-	return err == nil && info.IsDir()
+	if err == nil {
+		return info.IsDir()
+	}
+	if !os.IsPermission(err) {
+		return false
+	}
+	if resolver != nil {
+		got := resolver.Resolve(p, effects.FlavorPOSIX)
+		if !got.Unanswered && (got.Exists == fsres.No || got.IsDir == fsres.No) {
+			return false
+		}
+	}
+	if home != "" {
+		cleanP := path.Clean(strings.ReplaceAll(p, "\\", "/"))
+		cleanH := strings.TrimRight(path.Clean(strings.ReplaceAll(home, "\\", "/")), "/")
+		if cleanP == cleanH || strings.HasPrefix(cleanP, cleanH+"/") {
+			return true
+		}
+	}
+	return false
 }
 
 func v2DetectPwshSSHMutation(cmd string) bool {
@@ -654,7 +673,12 @@ func v2DirectDefenseClawStateMutation(res effects.Result, cmd, home string) (dec
 			if cand == "" {
 				continue
 			}
-			if v2IsDefenseClawStatePath(path.Clean(strings.ReplaceAll(cand, `\`, "/")), dcDir) {
+			normCand := path.Clean(strings.ReplaceAll(cand, `\`, "/"))
+			if e.Kind == effects.KindDelete && !e.Target.Subtree && e.Target.Glob == "" &&
+				strings.ContainsAny(path.Base(normCand), "*?[") {
+				continue
+			}
+			if v2IsDefenseClawStatePath(normCand, dcDir) {
 				return effectProofKind(string(e.Kind)), true
 			}
 		}

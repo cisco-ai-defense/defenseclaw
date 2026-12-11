@@ -699,7 +699,7 @@ func canInlinePOSIXFunc(name string, sub *Script) bool {
 		return false
 	}
 	fk := funcKey(name, DialectPOSIX)
-	if isCDName(fk) || fk == "command" {
+	if isCDName(fk) || fk == "command" || fk == "true" || fk == "false" || fk == ":" {
 		return true
 	}
 	_, known := posixTable[fk]
@@ -2057,6 +2057,14 @@ func (w *walker) command(c *Cmd, dialect Dialect, depth int, cond bool) {
 	prefix := len(c.Words) > 0
 	w.cmdHomeSet = false // a prefix HOME= applies only to this command's cd (review 6 C)
 	w.spec = &childSpec{}
+	preAssignRedirs := !prefix && dialect == DialectPOSIX && len(c.Redirs) > 0 && len(c.Assigns) > 0
+	if preAssignRedirs {
+		// GAP-0428: decl builtins (export/declare/typeset/readonly/local) open
+		// redirects before executing, and POSIX/dash also opens redirects on
+		// bare assignment statements before binding. Evaluate pre-assignment
+		// redirects first.
+		w.handleRedirs(c, dialect, cmdNo, depth, cond, nil)
+	}
 	for _, a := range c.Assigns {
 		if w.o.TrackDirStack && (a.NoAssign || (a.LocalOnly && w.funcDepth == 0)) {
 			continue
@@ -2149,7 +2157,9 @@ func (w *walker) command(c *Cmd, dialect Dialect, depth int, cond bool) {
 		}
 	}
 	if len(c.Words) == 0 {
-		w.handleRedirs(c, dialect, cmdNo, depth, cond, nil)
+		if !preAssignRedirs || !c.DeclBuiltin {
+			w.handleRedirs(c, dialect, cmdNo, depth, cond, nil)
+		}
 		for _, sub := range c.Nested {
 			s := w.saveScope()
 			w.walkCaptured(sub, depth)
@@ -2884,7 +2894,12 @@ func (w *walker) command(c *Cmd, dialect Dialect, depth int, cond bool) {
 				for i, ow := range operandWords {
 					if ow.Value != "" && strings.Contains(ow.Value, replacePat) &&
 						(ow.Static || ow.Reason == ReasonDynamicExpansion) {
-						ow.Value = strings.ReplaceAll(ow.Value, replacePat, repl)
+						replaced := strings.ReplaceAll(ow.Value, replacePat, repl)
+						if strings.HasPrefix(ow.Value, replacePat) && strings.HasPrefix(replaced, "~") {
+							replaced = "./" + replaced
+							ow.Quoted = true
+						}
+						ow.Value = replaced
 						ow.Static = true
 						ow.Reason = ""
 					}
@@ -2904,12 +2919,20 @@ func (w *walker) command(c *Cmd, dialect Dialect, depth int, cond bool) {
 		case entry.Pos == PosSourcesDest && piped != "" && !strings.ContainsAny(piped, " \t\r\n\x00"):
 			// One word to a copier: as before, its write keeps the operands
 			// from input reason (GAP-1317).
-			operandWords = append(append([]Word(nil), operandWords...), Word{Value: piped, Static: true})
+			val := piped
+			if strings.HasPrefix(val, "~") {
+				val = "./" + val
+			}
+			operandWords = append(append([]Word(nil), operandWords...), Word{Value: val, Static: true, Quoted: true})
 		case bareXargs && xargsText != "" && (entry.Pos == PosSourcesDest || entry.Pos == PosLinkTargetLink || entry.Pos == PosAllRead || entry.Pos == PosAllDelete):
 			if items, ok := xargsInputItems(xargsText); ok {
 				operandWords = append([]Word(nil), operandWords...)
 				for _, item := range items {
-					operandWords = append(operandWords, Word{Value: item, Static: true})
+					val := item
+					if strings.HasPrefix(val, "~") {
+						val = "./" + val
+					}
+					operandWords = append(operandWords, Word{Value: val, Static: true, Quoted: true})
 				}
 				fromInput = false
 			}
@@ -3069,7 +3092,7 @@ func (w *walker) command(c *Cmd, dialect Dialect, depth int, cond bool) {
 	if w.o.TrackDirStack && (program == "mv" || program == "cp") && dialect == DialectPOSIX {
 		w.trackCopyMoveLinks(program, inner[1:], ops)
 	}
-	if (program == "tee" && dialect == DialectPOSIX) || (program == "tee-object" && dialect == DialectPowerShell) {
+	if (program == "tee" && dialect == DialectPOSIX) || ((program == "tee-object" || program == "tee") && dialect == DialectPowerShell) {
 		w.teeData(c, inner[1:], cmdNo, cmdStart, entry.AppendFlag, dialect)
 	}
 	// (see the stage-link cases in secretflow_stage_test.go).
@@ -5868,16 +5891,46 @@ func (w *walker) unbindReader(program string, inner []Word) (opaque bool) {
 		}
 	case "unset":
 		// unset does not evaluate a subscript; a non-identifier name is ignored.
+		onlyVar, onlyFunc, endOpts := false, false, false
 		for _, wd := range args {
-			if !wd.Static || wd.Value == "pwd" {
-				w.pwdFunc = nil // unset may remove the pwd function (GAP-1043)
+			if !endOpts && wd.Static {
+				if wd.Value == "--" {
+					endOpts = true
+					continue
+				}
+				if len(wd.Value) > 1 && wd.Value[0] == '-' {
+					if strings.ContainsRune(wd.Value[1:], 'v') {
+						onlyVar = true
+					}
+					if strings.ContainsRune(wd.Value[1:], 'f') {
+						onlyFunc = true
+					}
+					continue
+				}
 			}
-			if wd.Static && plainIdent(wd.Value) {
-				w.unsetVar(wd.Value)
-			} else if !wd.Static {
-				w.unsetVar("HOME")
-				w.unsetVar("CDPATH")
-				w.unsetVar("PATH") // a computed name may be PATH (GAP-0217)
+			if !onlyVar {
+				if !wd.Static || wd.Value == "pwd" {
+					w.pwdFunc = nil // unset may remove the pwd function (GAP-1043)
+				}
+				if wd.Static && plainIdent(wd.Value) {
+					fk := funcKey(wd.Value, DialectPOSIX)
+					if fk != "pwd" {
+						delete(w.funcs, fk)
+						delete(w.funcBodies, fk)
+						delete(w.funcBodies, wd.Value)
+					}
+				} else if !wd.Static {
+					clear(w.funcBodies)
+				}
+			}
+			if !onlyFunc {
+				if wd.Static && plainIdent(wd.Value) {
+					w.unsetVar(wd.Value)
+				} else if !wd.Static {
+					w.unsetVar("HOME")
+					w.unsetVar("CDPATH")
+					w.unsetVar("PATH") // a computed name may be PATH (GAP-0217)
+				}
 			}
 		}
 	case "printf":

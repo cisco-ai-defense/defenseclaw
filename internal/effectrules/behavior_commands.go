@@ -91,6 +91,9 @@ func evalCommandBehaviorRules(cmds []parsedCmd, pipes []parsedPipeline, res effe
 		case "chmod":
 			evalChmodCmd(pc, add)
 		case "rm", "remove-item", "ri", "rmdir", "rd", "del":
+			if pc.raw == "" {
+				pc.raw = call.Command
+			}
 			evalDestructiveRemoveCmd(pc, opts.Home, add)
 		case "mkfs", "mke2fs", "newfs", "mkfs.ext4", "mkfs.ext3", "mkfs.ext2", "mkfs.xfs", "mkfs.btrfs", "mkfs.vfat", "mkfs.ntfs":
 			add("CMD-MKFS", "Filesystem format command", "CRITICAL", false)
@@ -928,6 +931,11 @@ func evalDestructiveRemoveCmd(pc parsedCmd, activeHome string, add func(string, 
 	for _, t := range targets {
 		lt := strings.TrimSpace(strings.ReplaceAll(t, `\`, "/"))
 		ltLow := strings.ToLower(lt)
+		if (ltLow == "~" || ltLow == "~/" || ltLow == "~/*" || ltLow == "~/.*") &&
+			pc.dialect != effects.DialectPowerShell && pc.dialect != effects.DialectCMD &&
+			!rawCmdHasUnquotedTilde(pc.raw) {
+			continue
+		}
 		switch ltLow {
 		case "/", "/*", "~", "~/", "~/*", "~/.*", "$home", "${home}", "$home/*", "$home/.*",
 			"/etc", "/etc/*", "/usr", "/usr/*", "/var", "/var/*", "/boot", "/boot/*",
@@ -1255,4 +1263,60 @@ func evalInlineNetAndExecCmd(pc parsedCmd, add func(string, string, string, bool
 	if hasNet && hasExec {
 		add("exec.inline_code_network_and_exec", "Inline interpreter code combining network and command execution", "HIGH", true)
 	}
+}
+
+// rawCmdHasUnquotedTilde reports whether raw contains an unquoted, unescaped
+// leading tilde argument token (as opposed to `'~'`, `"~"`, or `\~`, which
+// POSIX shells pass literally as `./~` and never expand to `$HOME`).
+func rawCmdHasUnquotedTilde(raw string) bool {
+	if raw == "" {
+		return true
+	}
+	inSingle, inDouble, escaped := false, false, false
+	atWordStart := true
+	for i := 0; i < len(raw); i++ {
+		c := raw[i]
+		if escaped {
+			escaped = false
+			atWordStart = false
+			continue
+		}
+		if inSingle {
+			if c == '\'' {
+				inSingle = false
+			}
+			atWordStart = false
+			continue
+		}
+		if inDouble {
+			if c == '\\' && i+1 < len(raw) {
+				escaped = true
+			} else if c == '"' {
+				inDouble = false
+			}
+			atWordStart = false
+			continue
+		}
+		switch c {
+		case '\\':
+			escaped = true
+			atWordStart = false
+		case '\'':
+			inSingle = true
+			atWordStart = false
+		case '"':
+			inDouble = true
+			atWordStart = false
+		case ' ', '\t', '\n', '\r', ';', '&', '|', '(', ')', '=', ':', '{', ',':
+			atWordStart = true
+		case '~':
+			if atWordStart {
+				return true
+			}
+			atWordStart = false
+		default:
+			atWordStart = false
+		}
+	}
+	return false
 }

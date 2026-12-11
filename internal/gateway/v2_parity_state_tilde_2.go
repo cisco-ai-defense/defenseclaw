@@ -528,6 +528,8 @@ func v2NewProtectedHomeResolverForRequest(request trustedActionRequest, cwd stri
 	if !cleared && len(evidence) > 0 &&
 		evidence[hookpaths.TruncatedKey] == "1" &&
 		evidence[hookpaths.ActionDecisionKey] != hookpaths.ProtectedTargetDecision &&
+		evidence[hookpaths.UnprovenReasonKey] == "" &&
+		!v2HasOpaqueScope(evidence) &&
 		strings.HasPrefix(evidence[hookpaths.CWDKey], "/") {
 		if bashCmd != "" && !strings.Contains(bashCmd, ">") &&
 			(!strict || evidence[hookpaths.BudgetKey] != "1" || len(strings.Fields(bashCmd)) > hookpaths.MaxWriteTargets) {
@@ -616,6 +618,18 @@ func (r *v2ParityClientResolver) Resolve(p string, flavor effects.Flavor) fsres.
 	} else if cleanP != p {
 		if val, explicit := r.evidence[cleanP]; explicit && (val == "" || val == "?") {
 			explicitUnknown = true
+		} else if !explicitUnknown && val != "" && r.cwd != "" && r.evidence[hookpaths.DirectoryFactPrefix+r.cwd] == r.cwd {
+			link := effects.LinkNone
+			if path.Clean(val) != cleanP {
+				link = effects.LinkFollowed
+			}
+			return fsres.Resolution{
+				Physical:  val,
+				Link:      link,
+				Exists:    fsres.Yes,
+				IsDir:     fsres.Unknown,
+				IsSymlink: fsres.Unknown,
+			}
 		}
 	}
 	if lt := r.evidence[hookpaths.LinkTextFactPrefix+p]; lt != "" && lt != "?" {
@@ -831,14 +845,16 @@ func (r *v2ParityClientResolver) Resolve(p string, flavor effects.Flavor) fsres.
 				res.Physical = joined
 				return res
 			}
-			if physDir := firstNonEmptyStr(r.evidence[hookpaths.DirectoryFactPrefix+dir], r.evidence[hookpaths.DirectoryFactPrefix+dir+"/"]); physDir != "" && physDir != "?" {
-				res := fsres.Resolution{Link: effects.LinkNone, Exists: fsres.Unknown, IsDir: fsres.Unknown, IsSymlink: fsres.Unknown}
-				joined := path.Join(physDir, base)
-				if path.Clean(physDir) != dir {
-					res.Link = effects.LinkFollowed
+			if !r.client.Incomplete() || (!v2HasOpaqueScope(r.evidence) && r.evidence[hookpaths.UnprovenReasonKey] == "") {
+				if physDir := firstNonEmptyStr(r.evidence[hookpaths.DirectoryFactPrefix+dir], r.evidence[hookpaths.DirectoryFactPrefix+dir+"/"]); physDir != "" && physDir != "?" {
+					res := fsres.Resolution{Link: effects.LinkNone, Exists: fsres.Unknown, IsDir: fsres.Unknown, IsSymlink: fsres.Unknown}
+					joined := path.Join(physDir, base)
+					if path.Clean(physDir) != dir {
+						res.Link = effects.LinkFollowed
+					}
+					res.Physical = joined
+					return res
 				}
-				res.Physical = joined
-				return res
 			}
 		}
 	}

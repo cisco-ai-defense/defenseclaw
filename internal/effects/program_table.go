@@ -1217,10 +1217,10 @@ func buildWindowsTable() {
 		Flags: map[string]Flag{"/transfer": {Value: true, Role: RoleIgnore}, "/addfile": {Value: true, Role: RoleIgnore},
 			"/priority": {Value: true, Role: RoleIgnore}, "/download": {}, "/upload": {}, "/dynamic": {}, "/acl": {Value: true, Role: RoleIgnore}}})
 	add(Program{Names: []string{"cmd"}, Pos: PosNone, CmdC: true})
-	add(Program{Names: []string{"set-content", "add-content", "out-file"}, Pos: PosFirstWrite, PipeRole: RoleWrite,
+	add(Program{Names: []string{"set-content", "add-content", "out-file", "clear-content", "clc"}, Pos: PosFirstWrite, PipeRole: RoleWrite,
 		Flags: map[string]Flag{"-path": {Value: true, Role: RoleWrite}, "-literalpath": {Value: true, Role: RoleWrite},
 			"-filepath": {Value: true, Role: RoleWrite}, "-value": {Value: true, Role: RoleIgnore}}})
-	add(Program{Names: []string{"tee-object"}, Pos: PosFirstWrite, PipeRole: RoleWrite, AppendFlag: "-append",
+	add(Program{Names: []string{"tee-object", "tee"}, Pos: PosFirstWrite, PipeRole: RoleWrite, AppendFlag: "-append",
 		Flags: map[string]Flag{"-path": {Value: true, Role: RoleWrite}, "-filepath": {Value: true, Role: RoleWrite}, "-inputobject": {Value: true, Role: RoleIgnore}, "-append": {}}})
 	// The display, selection and job cmdlets take property names, patterns
 	// and names as their positional operands (Format-List *, Select-Object
@@ -1308,7 +1308,7 @@ var psCommonParameters = map[string]Flag{
 // psCmdletParameters adds, per cmdlet, the parameters that do not change which
 // path is read or written.
 var psCmdletParameters = map[string]map[string]Flag{
-	"set-content": psWriterParameters, "add-content": psWriterParameters, "out-file": psWriterParameters,
+	"set-content": psWriterParameters, "add-content": psWriterParameters, "out-file": psWriterParameters, "clear-content": psWriterParameters, "clc": psWriterParameters,
 	"get-content": {"-encoding": {Value: true, Role: RoleIgnore}, "-totalcount": {Value: true, Role: RoleIgnore}, "-tail": {Value: true, Role: RoleIgnore},
 		"-readcount": {Value: true, Role: RoleIgnore}, "-delimiter": {Value: true, Role: RoleIgnore}, "-stream": {Value: true, Role: RoleIgnore},
 		"-filter": {Value: true, Role: RoleIgnore}, "-include": {Value: true, Role: RoleIgnore}, "-exclude": {Value: true, Role: RoleIgnore},

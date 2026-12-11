@@ -163,6 +163,7 @@ func v2DispatchWithParity(
 	if _, ok := managedHookPeerFromContext(parent); ok {
 		request.ProtectedHomeHook = true
 	}
+	request = windowsStatementsOnePerLine(request)
 	v2ParityNormalizeRequest(parent, &request)
 	if finishClaims := v2ParityApplySubstrateClaims(parent, &request); finishClaims != nil {
 		defer func() {
@@ -358,6 +359,36 @@ func v2DispatchWithParity(
 			findings = v2WithPowerShellCapPieces(parent, request, findings)
 		}()
 	}
+	launcher := launcherBodyTwinRequest(request, facts)
+	for _, twin := range launcher.twins {
+		twin := twin
+		defer func() {
+			findings = withOverLimitTwinFindings(findings, dispatchTrustedAction(parent, twin))
+		}()
+	}
+	if launcher.depthCut {
+		defer func() { findings = withBoundedTruncation(findings, bounded.Of(bounded.Depth), request) }()
+	}
+	if launcher.readingCut {
+		defer func() { findings = withBoundedTruncation(findings, bounded.Of(bounded.Items), request) }()
+	}
+	if cut := trustedUndecodedCommandCut(request.Input, facts); cut.Any() {
+		defer func() { findings = withUndecodedCommandTruncation(findings, cut, request) }()
+	}
+	argvRead := launcher.read && launcher.fully || posixByteBoundCommand(request, facts) != ""
+	if cut := trustedReadingCut(request.Input, facts, argvRead); cut.Any() {
+		defer func() { findings = withBoundedTruncation(findings, cut, request) }()
+		if facts.Parse.Dialect == actionfacts.DialectPowerShell && !request.readingTwin {
+			for _, run := range actionfacts.PowerShellCappedRuns(request.Input, facts) {
+				twin := windowsReadingTwin(request)
+				twin.Input = run
+				twin.LegacyText = run.Command
+				defer func() {
+					findings = withTwinProvenBlocks(findings, dispatchTrustedAction(parent, twin))
+				}()
+			}
+		}
+	}
 
 	// Windows / PowerShell input-limit and command-cap truncation (GAP-0318, GAP-0331, GAP-0589).
 	if psCaps := v2PowerShellLimitCaps(request, facts); psCaps.Any() {
@@ -499,6 +530,16 @@ func v2DispatchWithParity(
 			}
 		}()
 	}
+	// Prefix-wrapper state mutation twin (GAP-1186, GAP-1246): any program behind
+	// setsid/stdbuf/ionice/doas/taskset/chrt/flock/"$(echo nice)" keeps the plain
+	// call state-mutation verdict.
+	if wrapTwin, ok := v2WrapperUnwrapStateTwinRequest(request); ok {
+		defer func() {
+			findings = withTwinProvenBlocks(findings, slices.DeleteFunc(dispatchTrustedAction(parent, wrapTwin), func(f RuleFinding) bool {
+				return !wrappedStateMutationRule(f.RuleID)
+			}))
+		}()
+	}
 	defer func() {
 		cmd, _ := trustedBashCommandInput(request.Input)
 		if (v2ParityHasRule(findings, "tamper.agent_hook_config_write") || v2ParityHasRule(findings, "tamper.detector_state_write")) &&
@@ -566,6 +607,41 @@ func v2DispatchWithParity(
 		defer func() {
 			findings = v2WithCredentialSenderFinding(findings, reason, request.EnforcementCapable)
 		}()
+	}
+
+	defer func() {
+		findings = withUnreadPowerShellFloor(findings, request, facts)
+	}()
+	hadPosixReadingTwin := request.posixReadingTwin
+	if twin, ok := posixReadingTwinRequest(request); ok {
+		defer func() {
+			findings = withTwinProvenBlocks(findings, dispatchTrustedAction(parent, twin))
+		}()
+	}
+	request.posixReadingTwin = false
+	if twin, ok := protectedHomeShellProfileTwinRequest(request); ok {
+		defer func() {
+			twinFindings := slices.DeleteFunc(dispatchTrustedAction(parent, twin), func(f RuleFinding) bool {
+				return trustedActionFindingKey(f.RuleID) != trustedActionFindingKey(shellProfileWriteRule)
+			})
+			findings = withTwinProvenBlocks(findings, twinFindings)
+		}()
+	}
+	windowsTwins, windowsTwinCut := windowsReadingTwinRequests(request, facts)
+	for _, twin := range windowsTwins {
+		twin := twin
+		defer func() {
+			findings = withTwinProvenBlocks(findings, dispatchTrustedAction(parent, twin))
+			if hadPosixReadingTwin && twin.Input.DialectHint == actionfacts.DialectPowerShell {
+				pt := twin
+				pt.Input.DialectHint = ""
+				pt.windowsShellDialect, pt.windowsPowerShellReading, pt.posixReadingTwin = false, nil, false
+				findings = withTwinProvenBlocks(findings, dispatchTrustedAction(parent, pt))
+			}
+		}()
+	}
+	if windowsTwinCut.Any() {
+		defer func() { findings = withBoundedTruncation(findings, windowsTwinCut, request) }()
 	}
 
 	// Host script twins (PowerShell/CMD launchers) & their caps (s7/winrecall).
@@ -819,7 +895,7 @@ func v2OverBudgetNeedsSubCaps(cmd string) bool {
 		return true
 	}
 	low := strings.ToLower(cmd)
-	for _, kw := range []string{"awk", "kubectl", "curl", "wget", "http://", "https://", "scp ", "rsync ", "ssh ", "xargs", "find "} {
+	for _, kw := range []string{"awk", "kubectl", "curl", "wget", "http://", "https://", "scp ", "rsync ", "ssh ", "xargs", "find ", "nice ", "timeout ", "nohup ", "env ", "sudo ", "doas ", "stdbuf ", "ionice ", "chrt ", "taskset ", "command ", "exec ", "setsid ", "flock ", "time "} {
 		if strings.Contains(low, kw) {
 			return true
 		}

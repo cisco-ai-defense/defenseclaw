@@ -185,6 +185,10 @@ func gradeTargetWithHome(t effects.Target, state effects.TargetState, kind effec
 		return gradeKnown
 	}
 	if underTree(t.Path, set, flavor) {
+		if kind == effects.KindDelete && !t.Subtree && t.Glob == "" &&
+			strings.ContainsAny(path.Base(strings.ReplaceAll(t.Path, "\\", "/")), "*?[") {
+			return gradeNo
+		}
 		return gradeKnown
 	}
 	if knownProtectedHomeTail(t.Path, set, flavor) {

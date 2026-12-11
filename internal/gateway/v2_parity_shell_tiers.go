@@ -170,7 +170,8 @@ func v2OnlyDestMayBeDirOnExactFile(f *semanticpb.EffectFact) bool {
 		r := m.GetReason()
 		if (m.GetState() == "known" && v2IsExactOrLinkReason(r)) || r == "exact" ||
 			(v2IsCallLinkReason(r) && (m.GetSet() == effectrules.SetSelfProtection || m.GetSet() == effectrules.SetSSHAuthorizedKeys)) ||
-			(r == "call_maybe" && m.GetSet() == effectrules.SetCredentials && effectCredentialMemberTail(f.GetTarget().GetPath()) != "") {
+			(r == "call_maybe" && m.GetSet() == effectrules.SetCredentials && effectCredentialMemberTail(f.GetTarget().GetPath()) != "") ||
+			(r == "call_maybe" && m.GetSet() == effectrules.SetSSHAuthorizedKeys && (v2IsSSHControlFilePath(f.GetTarget().GetPath()) || v2IsAuthorizedKeysPath(f.GetTarget().GetPath(), ""))) {
 			return true
 		}
 	}
@@ -617,7 +618,7 @@ func v2ApplyBatch2ShellParity(
 					(strings.HasPrefix(base, "id_") && base != "id_rsa" && base != "id_ed25519" && base != "id_ecdsa" && base != "id_dsa")) {
 					continue
 				}
-				if base != "" && base != "authorized_keys" && base != "authorized_keys2" && base != "known_hosts" && base != "known_hosts.old" && !strings.HasSuffix(base, ".sample") {
+				if v2IsSSHPrivateKeyOrDirTarget(base) {
 					if (prog == "cp" || prog == "mv" || prog == "install" || prog == "ln") &&
 						(strings.Contains(call.Command, " -t") || strings.Contains(call.Command, "--target")) &&
 						!v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command") {
@@ -820,6 +821,7 @@ func v2ApplyBatch2ShellParity(
 	// 11. GAP-0708: unmodeled script/program taking a protected authorized_keys path as an operand.
 	if len(findings) == 0 && v2HasProtectedAuthorizedKeysOperand(call, result, lowHome) &&
 		!v2IsRemoteSSHAuthorizedKeysRead(call, result) &&
+		!v2IsReadOnlySSHConfigQuery(call.Command) &&
 		v2HasUnmodeledScriptWithAKOperand(call, result) {
 		akTitle := "Unmodeled program with authorized_keys operand"
 		if strings.Contains(call.Command, ">") && (strict || req.Managed) {

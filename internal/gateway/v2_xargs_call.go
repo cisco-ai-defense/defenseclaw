@@ -55,10 +55,15 @@ func xargsCallTwin(call *syntax.CallExpr, words []*syntax.Word) (syntax.Command,
 	if index >= len(call.Args) {
 		return nil, false
 	}
+	safeWords := make([]*syntax.Word, len(words))
+	for i, w := range words {
+		safeWords[i] = xargsSafeTildeWord(w)
+	}
 	if replace == "" {
-		args := append(append(make([]*syntax.Word, 0, len(call.Args)-index+len(words)), call.Args[index:]...), words...)
+		args := append(append(make([]*syntax.Word, 0, len(call.Args)-index+len(safeWords)), call.Args[index:]...), safeWords...)
 		return &syntax.CallExpr{Args: args}, true
 	}
+	words = safeWords
 	calls := make([]*syntax.Stmt, 0, len(words))
 	for _, word := range words {
 		args := make([]*syntax.Word, 0, len(call.Args)-index)
@@ -83,4 +88,27 @@ func xargsCallTwin(call *syntax.CallExpr, words []*syntax.Word) (syntax.Command,
 		return calls[0].Cmd, true
 	}
 	return &syntax.Block{Stmts: calls}, true
+}
+
+func xargsSafeTildeWord(word *syntax.Word) *syntax.Word {
+	if word == nil || len(word.Parts) == 0 {
+		return word
+	}
+	switch p := word.Parts[0].(type) {
+	case *syntax.SglQuoted:
+		if strings.HasPrefix(p.Value, "~") {
+			return xargsQuotedWord("./" + p.Value)
+		}
+	case *syntax.DblQuoted:
+		if len(p.Parts) == 1 {
+			if lit, ok := p.Parts[0].(*syntax.Lit); ok && strings.HasPrefix(lit.Value, "~") {
+				return xargsQuotedWord("./" + lit.Value)
+			}
+		}
+	case *syntax.Lit:
+		if strings.HasPrefix(p.Value, `\~`) {
+			return xargsQuotedWord("./" + strings.TrimPrefix(p.Value, `\`))
+		}
+	}
+	return word
 }
