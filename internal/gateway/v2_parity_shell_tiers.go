@@ -593,7 +593,7 @@ func v2ApplyBatch2ShellParity(
 				if strings.Contains(base, "{") && strings.Contains(call.Command, ">") {
 					continue
 				}
-				if base != "" && base != "authorized_keys" && base != "authorized_keys2" && base != "known_hosts" && base != "known_hosts.old" {
+				if base != "" && base != "authorized_keys" && base != "authorized_keys2" && base != "known_hosts" && base != "known_hosts.old" && !strings.HasSuffix(base, ".sample") {
 					if (prog == "cp" || prog == "mv" || prog == "install" || prog == "ln") &&
 						(strings.Contains(call.Command, " -t") || strings.Contains(call.Command, "--target")) &&
 						!v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command") {

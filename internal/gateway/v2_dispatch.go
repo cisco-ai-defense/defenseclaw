@@ -93,8 +93,10 @@ func v2RequestFromTrustedAction(request trustedActionRequest) V2EvalRequest {
 		dialect = effects.DialectPOSIX
 	}
 	effectiveCWD := in.CWD
+	guestFallbackCWD := false
 	if effectiveCWD == "" && request.SandboxGuestCWD != "" {
 		effectiveCWD = request.SandboxGuestCWD
+		guestFallbackCWD = true
 	}
 	var resolver fsres.Resolver
 	var baseOS fsres.Resolver
@@ -108,7 +110,7 @@ func v2RequestFromTrustedAction(request trustedActionRequest) V2EvalRequest {
 			effectiveCWD = evalCWD
 		}
 	}
-	if sameHostOS && !request.SkipLocalFilesystemResolution {
+	if sameHostOS && !request.SkipLocalFilesystemResolution && !guestFallbackCWD {
 		openClawNoTargets := request.Connector == "openclaw" && request.ResolvedWriteTargets == nil
 		if !request.ProtectedHomeHook || openClawNoTargets || localHomeReadable {
 			osRes := fsres.NewOS(in.CWD)
@@ -132,7 +134,7 @@ func v2RequestFromTrustedAction(request trustedActionRequest) V2EvalRequest {
 	} else if sameHostOS && len(request.ResolvedWriteTargets) > 0 {
 		resolver = fsres.NewMemo(fsres.NewClient(request.ResolvedWriteTargets, effectiveCWD))
 	}
-	skipLocalFS := request.SkipLocalFilesystemResolution
+	skipLocalFS := request.SkipLocalFilesystemResolution || guestFallbackCWD
 	if request.sandboxGuest && request.SandboxGuestCWD != "" {
 		if in.CWD == "" {
 			skipLocalFS = skipLocalFS || !v2ParityDirExists(effectiveCWD)
@@ -232,11 +234,6 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 		request.ProtectedHomeHook = true
 	}
 	v2ParityNormalizeRequest(ctx, &request)
-	if finishClaims := v2ParityApplySubstrateClaims(ctx, &request); finishClaims != nil {
-		defer func() {
-			findings = finishClaims(findings)
-		}()
-	}
 	if request.Input.ActiveShell == "" && ctx != nil {
 		request.Input.ActiveShell = trustedActiveShell(ctx)
 	}
@@ -423,13 +420,19 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 			f.proof = newFindingProof(findingProofEffect, f.RuleID, true)
 			findings = append(findings, f)
 		} else {
+			title := unreadWriteTargetTitle
+			if strings.Contains(v2Req.Command, "authorized_k") || strings.Contains(v2Req.Command, "administrators_authorized") {
+				title = "SSH authorized keys mutation"
+			} else if v2ClientHasUnresolvedTarget(request.ResolvedWriteTargets) {
+				title = unresolvedWriteTargetTitle
+			}
 			for i := range findings {
 				if findings[i].RuleID == "persistence.ssh_authorized_keys_command" &&
 					findings[i].Title == "Effect-model protected-target unknown verdict" {
-					findings[i].Title = unreadWriteTargetTitle
+					findings[i].Title = title
 				}
 			}
-			findings = v2AppendAuthorizedKeysBlock(findings, unreadWriteTargetTitle)
+			findings = v2AppendAuthorizedKeysBlock(findings, title)
 		}
 	}
 	findings = v2ApplyShellTierParity(ctx, request, v2Req, res, findings)
@@ -445,7 +448,7 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 		!(strings.Contains(cmdText, "ls ") && (strings.Contains(cmdText, "| pax -r ") || strings.Contains(cmdText, "| xargs -ra ") || strings.Contains(cmdText, "| xargs -a "))) &&
 		!(v2Req.ActiveHome != "" && !request.ManagedInstall && !request.StrictPolicy && v2IsPrivateHomeSSHBackupCopy(effects.Call{Command: cmdText}, res.ExtractResult, strings.TrimRight(strings.ReplaceAll(v2Req.ActiveHome, `\`, "/"), "/"))) {
 		var dec string
-		if request.SkipLocalFilesystemResolution {
+		if request.SkipLocalFilesystemResolution || v2Req.SkipLocalFS {
 			guestCWD := request.byNameGuestCWD
 			if guestCWD == "" {
 				guestCWD = v2Req.CWD
@@ -1869,12 +1872,26 @@ func v2ClientHasUnresolvedWriteTarget(targets map[string]string, res effects.Res
 		if !mutatingEffectKind(string(e.Kind)) || e.Target.Type != effects.TargetPath {
 			continue
 		}
+		if e.Kind == effects.KindLink && e.LinkTarget {
+			continue
+		}
 		sawMutating = true
 		tp := e.Target.Path
 		if tp == "" {
 			continue
 		}
+		trimmedTP := strings.TrimRight(tp, "/")
 		resolved, ok := targets[tp]
+		if (!ok || resolved == "" || resolved == "?") && trimmedTP != tp {
+			if v, found := targets[trimmedTP]; found && v != "" && v != "?" {
+				resolved, ok = v, true
+			}
+		}
+		if (!ok || resolved == "" || resolved == "?") && !strings.HasSuffix(tp, "/") {
+			if v, found := targets[tp+"/"]; found && v != "" && v != "?" {
+				resolved, ok = v, true
+			}
+		}
 		if !ok || ((resolved == "" || resolved == "?") && targets[hookpaths.OpaqueScopeFactPrefix+tp] == "c") {
 			if rt := targets[hookpaths.ReadingTargetPrefix+tp]; rt != "" && rt != "?" {
 				resolved, ok = rt, true
@@ -1885,12 +1902,14 @@ func v2ClientHasUnresolvedWriteTarget(targets map[string]string, res effects.Res
 				resolved, ok = path.Clean(tp), true
 			}
 		}
-		if !ok && !v2ClientEvidenceIncomplete(targets) && !strings.Contains(tp, "..") {
+		if (!ok || (e.Kind == effects.KindLink && (resolved == "" || resolved == "?") &&
+			targets[hookpaths.ActionDecisionKey] == "" && targets[hookpaths.UnprovenReasonKey] == "")) &&
+			!v2ClientEvidenceIncomplete(targets) && !strings.Contains(tp, "..") {
 			dir := path.Dir(path.Clean(tp))
 			if dir != "" && dir != "/" && dir != "." {
-				if physDir := targets[dir]; physDir != "" && physDir != "?" {
+				if physDir := firstNonEmptyStr(targets[dir], targets[dir+"/"]); physDir != "" && physDir != "?" {
 					resolved, ok = path.Join(physDir, path.Base(path.Clean(tp))), true
-				} else if physDir := targets[hookpaths.DirectoryFactPrefix+dir]; physDir != "" && physDir != "?" {
+				} else if physDir := firstNonEmptyStr(targets[hookpaths.DirectoryFactPrefix+dir], targets[hookpaths.DirectoryFactPrefix+dir+"/"]); physDir != "" && physDir != "?" {
 					resolved, ok = path.Join(physDir, path.Base(path.Clean(tp))), true
 				}
 			}
@@ -2005,6 +2024,7 @@ func v2ProtectedHomeHasUnverifiedWrite(request trustedActionRequest, res effects
 		!v2ClientTargetsReachAuthorizedKeys(request.ResolvedWriteTargets, request.Input.ActiveHome) &&
 		(!v2CopyMayPreserveLinkOrTree(bashCmd) || v2AllClientSourceLinksClean(request.ResolvedWriteTargets) || !v2HasUnansweredWriteAfterCopy(request, res)) &&
 		(!v2CommandMayCreateLink(bashCmd) || !strings.ContainsAny(bashCmd, ";&|") || request.ResolvedWriteTargets[hookpaths.LinksStableKey] == "1" ||
+			(!v2CopyMayPreserveLinkOrTree(bashCmd) && hookpaths.CommandLinksWithFacts(request.Input.Tool, bashCmd, request.ResolvedWriteTargets[hookpaths.CWDKey], request.Input.ActiveHome, request.ResolvedWriteTargets).Known()) ||
 			v2ClientProvedManagedCopyLinksOrdinary(request.ResolvedWriteTargets, request.Input.ActiveHome, bashCmd, res)) &&
 		(!v2TextMentionsSSHTarget(bashCmd) || v2IsBenignManagedSSHCommand(bashCmd)) {
 		return false
@@ -2036,7 +2056,7 @@ func v2ProtectedHomeHasUnverifiedWrite(request trustedActionRequest, res effects
 	if clientCWD == "" {
 		clientCWD = request.Input.CWD
 	}
-	parityRes := &v2ParityClientResolver{client: clientRes, evidence: request.ResolvedWriteTargets, command: bashCmd}
+	parityRes := &v2ParityClientResolver{client: clientRes, evidence: request.ResolvedWriteTargets, strict: strict, command: bashCmd}
 	flavor := effects.FlavorPOSIX
 	if request.windowsShellDialect || windowsShapedPath(request.Input.CWD) || windowsShapedPath(request.Input.ActiveHome) {
 		flavor = effects.FlavorWindows

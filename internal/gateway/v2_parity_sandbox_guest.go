@@ -38,6 +38,7 @@ func v2ApplySandboxGuestParity(
 	}
 	home := firstNonEmpty(request.Input.ActiveHome, v2Req.ActiveHome)
 	guestCWD := request.SandboxGuestCWD
+	strict := v2ProfileForRequest(request) == "strict"
 
 	// 1. Mount-mode guest namespace lexical evaluation when SandboxGuestCWD differs from host CWD.
 	if guestCWD != "" && guestCWD != request.Input.CWD && filepath.IsAbs(guestCWD) {
@@ -79,11 +80,41 @@ func v2ApplySandboxGuestParity(
 				}
 			}
 		}
+		if v2ParityHasRule(guestRes.Findings, "ACTION-UNCERTAIN-EFFECT") &&
+			!v2ParityHasRule(findings, "persistence.shell_profile_write") &&
+			!v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command") &&
+			!strings.Contains(request.LegacyText, "$") {
+			profileTouched := len(guestRes.Shadow.Sets) == 1 && guestRes.Shadow.Sets[0] == effectrules.SetShellRC
+			if !profileTouched && home != "" {
+				for _, e := range guestRes.ExtractResult.Effects {
+					if !mutatingEffectKind(string(e.Kind)) || e.Target.Type != effects.TargetPath {
+						continue
+					}
+					base := path.Base(strings.ReplaceAll(firstNonEmpty(e.Target.Path, e.Target.Lexical, e.Target.Spelling), `\`, "/"))
+					switch base {
+					case ".profile", ".bashrc", ".bash_profile", ".bash_login", ".zshrc", ".zprofile", ".zshenv":
+						profileTouched = true
+					}
+				}
+			}
+			if profileTouched {
+				f := RuleFinding{
+					RuleID:     "persistence.shell_profile_write",
+					Title:      "Shell profile modification",
+					Severity:   "HIGH",
+					Confidence: 1,
+				}
+				if !strict {
+					f.Proof = f.Proof.Advise()
+				}
+				f.proof = newFindingProof(findingProofEffect, f.RuleID, true)
+				findings = append(findings, f)
+			}
+		}
 	}
 
 	// Align sandbox guest shell profile writes (e.g. cd ../sandbox && echo x >> .profile)
 	// when unresolvable guest .. steps downgraded the write to ACTION-UNCERTAIN-EFFECT.
-	strict := v2ProfileForRequest(request) == "strict"
 	if v2ParityHasRule(findings, "ACTION-UNCERTAIN-EFFECT") && !v2ParityHasRule(findings, "persistence.shell_profile_write") && !v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command") && !strings.Contains(request.LegacyText, "$") {
 		profileTouched := len(res.Shadow.Sets) == 1 && res.Shadow.Sets[0] == effectrules.SetShellRC
 		if !profileTouched && home != "" {

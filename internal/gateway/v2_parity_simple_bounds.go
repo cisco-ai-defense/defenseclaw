@@ -270,10 +270,22 @@ func v2ApplySimpleCommandFailureParity(
 		child.conflictSource = nil
 		child.record, child.recordTelemetry = nil, nil
 		child.simpleCommandPass = true
+		if simple.UnresolvedFolder && child.SandboxGuestCWD != "" {
+			child.unplacedStatement = true
+			child.SandboxGuestCWD = ""
+		}
 		child.parentPatch = &parentInput
 		child.generation, child.budget = gen, budget
 
 		childFindings := withFloorRaiseOnlyMark(child, dispatchTrustedAction(parent, child), 0)
+		if simple.UnresolvedFolder && facts.Parse.Dialect == actionfacts.DialectPOSIX &&
+			!strings.Contains(simple.Text, ".defenseclaw") && !strings.Contains(simple.Text, "$") {
+			childFindings = slices.DeleteFunc(childFindings, func(f RuleFinding) bool {
+				return f.RuleID == "ACTION-UNCERTAIN-EFFECT" &&
+					f.Title == "Effect-model protected-target unknown verdict" &&
+					f.Proof.Target == decide.TargetState
+			})
+		}
 		if simple.UnresolvedFolder && !guestWalkPlacesStatement(request, facts, simple) {
 			childFindings = withUnresolvedFolderTier(childFindings, child, actionfacts.Analyze(child.Input), true)
 		}

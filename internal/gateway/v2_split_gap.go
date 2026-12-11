@@ -518,7 +518,8 @@ func splitGapSharedFindings(twin, neutral []RuleFinding) []RuleFinding {
 // (persistence.shell_profile_write is MEDIUM: an alert in default, a block
 // in strict).
 func splitGapEnforcedFinding(finding RuleFinding) bool {
-	if finding.boundRecord || canonicalTrustedRuleID(finding.RuleID) == evaluationLimitRuleID {
+	if finding.boundRecord || canonicalTrustedRuleID(finding.RuleID) == evaluationLimitRuleID ||
+		finding.RuleID == agentHookConfigWriteRuleID {
 		return false
 	}
 	if !finding.contributesToEnforcement() && !finding.contributesToAlertOnly() {

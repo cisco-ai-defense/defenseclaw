@@ -1423,8 +1423,13 @@ func (r *v2ParityClientResolver) Resolve(p string, flavor effects.Flavor) fsres.
 		return got
 	}
 	if v, explicit := r.evidence[p]; explicit && (v == "" || v == "?") {
-		hasLinkText := v == "" && strings.Contains(p, "..") && r.evidence[hookpaths.LinkTextFactPrefix+p] != "" && r.evidence[hookpaths.LinkTextFactPrefix+p] != "?"
-		if !hasLinkText && (r.evidence[hookpaths.OpaqueScopeFactPrefix+p] != "c" ||
+		hasLinkText := v == "" && (strings.Contains(p, "..") || (!r.strict && r.command == "")) && r.evidence[hookpaths.LinkTextFactPrefix+p] != "" && r.evidence[hookpaths.LinkTextFactPrefix+p] != "?"
+		canResolveLinkChild := v == "" &&
+			r.evidence[hookpaths.UnprovenReasonKey] == "" &&
+			r.evidence[hookpaths.ActionDecisionKey] == "" &&
+			v2CommandMayCreateLink(r.command) && !strings.ContainsAny(r.command, ";&|") &&
+			!v2TextMentionsSSHTarget(r.command)
+		if !hasLinkText && !canResolveLinkChild && (r.evidence[hookpaths.OpaqueScopeFactPrefix+p] != "c" ||
 			r.evidence[hookpaths.ReadingTargetPrefix+p] == "" ||
 			r.evidence[hookpaths.ReadingTargetPrefix+p] == "?") {
 			return got
@@ -1499,6 +1504,15 @@ func (r *v2ParityClientResolver) Resolve(p string, flavor effects.Flavor) fsres.
 				IsSymlink: fsres.No,
 			}
 		}
+		if explicitUnknown && !r.strict && r.command == "" && strings.HasPrefix(target, "/") && !strings.Contains(target, "..") {
+			return fsres.Resolution{
+				Link:      effects.LinkFollowed,
+				Physical:  target,
+				Exists:    fsres.No,
+				IsDir:     fsres.No,
+				IsSymlink: fsres.Unknown,
+			}
+		}
 		return got
 	}
 	if explicitUnknown {
@@ -1507,7 +1521,7 @@ func (r *v2ParityClientResolver) Resolve(p string, flavor effects.Flavor) fsres.
 			v2CommandMayCreateLink(r.command) && !strings.ContainsAny(r.command, ";&|") &&
 			!v2TextMentionsSSHTarget(r.command) {
 			parent := path.Dir(cleanP)
-			if pv := r.evidence[parent]; pv != "" && pv != "?" && !v2TextMentionsSSHTarget(pv) {
+			if pv := firstNonEmptyStr(r.evidence[parent], r.evidence[parent+"/"], r.evidence[hookpaths.DirectoryFactPrefix+parent], r.evidence[hookpaths.DirectoryFactPrefix+parent+"/"]); pv != "" && pv != "?" && !v2TextMentionsSSHTarget(pv) && !strings.Contains(pv, "/.defenseclaw") {
 				return fsres.Resolution{
 					Link:      effects.LinkNone,
 					Physical:  path.Join(pv, path.Base(cleanP)),

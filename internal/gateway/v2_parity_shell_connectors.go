@@ -438,9 +438,6 @@ func v2AdjustGAP0104And0376StateRules(
 	if !v2HasFindingID(findings, "tamper.detector_state_write") && strings.Contains(low, "find") {
 		if kind, ok := v2FindStateMutation(request, cmd); ok {
 			findings = v2ReplaceUncertainWithStateWrite(findings, kind, keepUncertain)
-		} else if strings.Contains(low, "find ") && strings.Contains(low, "-exec") &&
-			v2CommandMentionsDefenseClawState(cmd, home) && v2FindExecMutates(low) {
-			findings = v2ReplaceUncertainWithStateWrite(findings, decide.KindWrite, keepUncertain)
 		}
 	}
 	if !v2HasFindingID(findings, "persistence.ssh_authorized_keys_command") && strings.Contains(low, "find") && strings.Contains(low, ".ssh") {
@@ -1124,12 +1121,13 @@ func v2FindStateMutationInFacts(projected actionfacts.Facts, request trustedActi
 		if findHasExecAction(cmdFact.Argv) &&
 			!findDeletesBesideItsExec(cmdFact) &&
 			!findHandsEntriesToWriter(cmdFact) &&
+			!findCopiesOutTo(cmdFact, cand) &&
 			!findPipedToWriter(projected, cmdFact) {
 			continue
 		}
 		mutates := stateCommandMutatesPath(cmdFact, cand) ||
 			(cand.Access == actionfacts.PathAccessRead && findPipedToWriter(projected, cmdFact)) ||
-			(cand.Access == actionfacts.PathAccessWrite && findHandsEntriesToWriter(cmdFact))
+			(cand.Access == actionfacts.PathAccessWrite && (findHandsEntriesToWriter(cmdFact) || findCopiesOutTo(cmdFact, cand)))
 		if !mutates {
 			continue
 		}
@@ -1147,8 +1145,9 @@ func v2FindStateMutation(request trustedActionRequest, cmd string) (decide.Proof
 	facts := actionfacts.Analyze(request.Input)
 	root := path.Join(path.Clean(request.Input.ActiveHome), ".defenseclaw")
 	rootName := findStripRootName(root)
-	if v2FindStateMutationInFacts(facts.EnforcementProjection(), request, nil) ||
-		v2FindStateMutationInFacts(facts, request, nil) {
+	baseLineStaysOff := findStripLineStaysOffOf(request, root)
+	if v2FindStateMutationInFacts(facts.EnforcementProjection(), request, baseLineStaysOff) ||
+		v2FindStateMutationInFacts(facts, request, baseLineStaysOff) {
 		return decide.KindDelete, true
 	}
 	if stripped := v2StripLeadingEnvAssignments(cmd); stripped != "" && stripped != strings.TrimSpace(cmd) {
@@ -1156,8 +1155,9 @@ func v2FindStateMutation(request trustedActionRequest, cmd string) (decide.Proof
 		sReq.Input.Command = stripped
 		sReq.Input.Args = nil
 		sFacts := actionfacts.Analyze(sReq.Input)
-		if v2FindStateMutationInFacts(sFacts.EnforcementProjection(), sReq, nil) ||
-			v2FindStateMutationInFacts(sFacts, sReq, nil) {
+		sLineStaysOff := findStripLineStaysOffOf(sReq, root)
+		if v2FindStateMutationInFacts(sFacts.EnforcementProjection(), sReq, sLineStaysOff) ||
+			v2FindStateMutationInFacts(sFacts, sReq, sLineStaysOff) {
 			return decide.KindDelete, true
 		}
 	}
@@ -1177,7 +1177,7 @@ func v2FindStateMutation(request trustedActionRequest, cmd string) (decide.Proof
 		subReq.Input.Args = nil
 		subFacts := actionfacts.Analyze(subReq.Input)
 		lineStaysOff := func() bool {
-			if rootName == "" || hookpaths.StateRootSiblingsForFinds(root, subFacts) != "0" {
+			if rootName == "" || !findStripSiblingsStayOff(request, root) {
 				return false
 			}
 			for j, other := range simples {
