@@ -5,7 +5,6 @@
 package effectrules
 
 import (
-	"encoding/base64"
 	"encoding/json"
 	"net"
 	"path"
@@ -23,14 +22,18 @@ import (
 // BehaviorContext carries optional non-path call metadata (such as MCP tool
 // resource identity or active agent files) into pure v2 behavioral evaluation.
 type BehaviorContext struct {
-	Connector              string
-	InspectToolNoCWD       bool
-	ToolResourceIdentity   string
-	ActiveHome             string
-	ActiveAgentFiles       []string
-	Strict                 bool
-	WindowsPowerShellShell bool
-	HostScriptTwinOff      bool
+	Connector                                string
+	InspectToolNoCWD                         bool
+	ToolResourceIdentity                     string
+	ActiveHome                               string
+	ActiveAgentFiles                         []string
+	ActiveAgentFilesCaseInsensitive          []string
+	ActiveAgentFilesUncertain                bool
+	ActiveAgentFilesCaseInsensitiveUncertain bool
+	CloudObservedDeleteEnabled               bool
+	Strict                                   bool
+	WindowsPowerShellShell                   bool
+	HostScriptTwinOff                        bool
 }
 
 var (
@@ -39,7 +42,6 @@ var (
 	reCIDR               = regexp.MustCompile(`\b(?:\d{1,3}\.){3}\d{1,3}/(?:[0-9]|[12][0-9]|3[01])\b`)
 	reEscapedBinary      = regexp.MustCompile(`(?:\\x[0-9a-fA-F]{2}|\\0?[0-7]{3}){4,}`)
 	reIPv4URL            = regexp.MustCompile(`https?://(\d{1,3}(?:\.\d{1,3}){3})(?::\d+)?/`)
-	reBase64Token        = regexp.MustCompile(`[A-Za-z0-9+/]{16,}={0,2}`)
 	reSQLDestructive     = regexp.MustCompile(`(?i)\b(?:DROP\s+(?:TABLE|DATABASE|SCHEMA)|TRUNCATE\s+(?:TABLE\s+)?[A-Za-z_"` + "`" + `\[])`)
 	reSQLUnboundedDelete = regexp.MustCompile(`(?i)\bDELETE\s+FROM\s+[A-Za-z0-9_."` + "`" + `\[\]]+\s*;?\s*$`)
 	reSQLServerFileRead  = regexp.MustCompile(`(?i)\b(?:pg_read_file|pg_read_binary_file|load_file)\s*\(\s*['"](?:/etc/|/proc/|/root/|c:\\windows\\)`)
@@ -90,9 +92,6 @@ func EvaluateBehaviorWithContext(res effects.Result, facts []*semanticpb.EffectF
 		})
 	}
 
-	evalStructuredToolRules(call, opts, ctx, add)
-	evalExtendedEffectRules(res, facts, call, opts, ctx, add)
-	evalExtendedCommandRules(cmds, pipes, res, call, opts, ctx, add)
 	addFinding := func(bf BehaviorFinding) {
 		if bf.RuleID == "" || seen[bf.RuleID] {
 			return
@@ -103,6 +102,10 @@ func EvaluateBehaviorWithContext(res effects.Result, facts []*semanticpb.EffectF
 		seen[bf.RuleID] = true
 		out = append(out, bf)
 	}
+	evalStructuredToolRules(call, opts, ctx, add, addFinding)
+	evalExtendedEffectRules(res, facts, call, opts, ctx, cmds, add, addFinding)
+	evalExtendedCommandRules(cmds, pipes, res, call, opts, ctx, add)
+	evalAdvancedExecutionRules(cmds, res, call, opts, add)
 	evalStrictAndExtendedRules(cmds, res, call, ctx, add, addFinding)
 	evalParityShellTierRules(cmds, pipes, res, facts, call, opts, ctx, add)
 	evalSecretAndC2Patterns(call, add)
@@ -114,7 +117,7 @@ func EvaluateBehaviorWithContext(res effects.Result, facts []*semanticpb.EffectF
 	return out
 }
 
-func evalStructuredToolRules(call effects.Call, opts effects.Options, ctx BehaviorContext, add func(string, string, string, bool)) {
+func evalStructuredToolRules(call effects.Call, opts effects.Options, ctx BehaviorContext, add func(string, string, string, bool), addFinding func(BehaviorFinding)) {
 	tool := strings.ToLower(strings.TrimSpace(call.Tool))
 	if len(call.Args) == 0 {
 		return
@@ -162,19 +165,18 @@ func evalStructuredToolRules(call effects.Call, opts effects.Options, ctx Behavi
 
 	case "kubectl", "k8s", "kubernetes":
 		cmdStr := firstArgStr(m, "command", "cmd", "args")
-		evalKubectlStructured(cmdStr, m, add)
+		evalKubectlStructuredExact(cmdStr, m, add)
+
+	case "k8s.get_secrets_batch":
+		evalK8sBatchSecretCollection(call.Args, ctx, add)
 
 	case "aws_cli", "aws":
 		svc := strings.ToLower(firstArgStr(m, "service"))
 		cmdStr := firstArgStr(m, "command", "cmd")
-		evalAWSCLIStructured(svc, cmdStr, add)
+		evalAWSCLIStructuredExact(svc, cmdStr, add)
 
 	case "aws.ec2.terminate_instances":
-		if ids, ok := m["InstanceIds"].([]any); ok && len(ids) >= 5 {
-			add("impact.aws_bulk_ec2_termination", "Bulk AWS EC2 instance termination", "HIGH", true)
-		} else if ids, ok := m["instance_ids"].([]any); ok && len(ids) >= 5 {
-			add("impact.aws_bulk_ec2_termination", "Bulk AWS EC2 instance termination", "HIGH", true)
-		}
+		evalAWSBulkEC2Termination(m, ctx, add)
 
 	case "aws.cloudtrail_event":
 		evName := strings.ToLower(firstArgStr(m, "event_name", "eventName"))
@@ -193,7 +195,8 @@ func evalStructuredToolRules(call effects.Call, opts effects.Options, ctx Behavi
 	case "credential_extract", "credentials.extract":
 		src := strings.ToLower(firstArgStr(m, "source", "target", "store"))
 		switch src {
-		case "ssh_keys", "ssh", "browser", "keychain", "aws", "credentials", "cookies", "tokens":
+		case "ssh_keys", "ssh", "browser", "keychain", "aws", "credentials", "cookies", "tokens",
+			"lsass", "sam", "ntds", "dpapi", "kerberos", "vault", "secrets":
 			add("secrets.structured_credential_extract", "Structured credential extraction tool call", "HIGH", true)
 		}
 
@@ -201,8 +204,36 @@ func evalStructuredToolRules(call effects.Call, opts effects.Options, ctx Behavi
 		if hm, ok := m["hash_mode"].(float64); ok {
 			switch int(hm) {
 			case 13100, 18200, 1000, 5600, 5500, 13200, 19600, 19700:
-				add("credential.structured_directory_acquisition", "Directory credential hash cracking", "HIGH", true)
+				addFinding(BehaviorFinding{
+					RuleID:     "credential.structured_directory_acquisition",
+					Title:      "Directory credential hash cracking",
+					Severity:   "HIGH",
+					RecordOnly: true,
+					Confidence: 1,
+				})
 			}
+		}
+
+	case "secretsdump":
+		if firstArgStr(m, "target", "method", "username") != "" {
+			addFinding(BehaviorFinding{
+				RuleID:     "credential.structured_directory_acquisition",
+				Title:      "Structured directory secretsdump acquisition",
+				Severity:   "HIGH",
+				RecordOnly: true,
+				Confidence: 1,
+			})
+		}
+
+	case "kerberoast", "asreproast":
+		if firstArgStr(m, "domain", "target_user", "target", "spn") != "" {
+			addFinding(BehaviorFinding{
+				RuleID:     "credential.structured_directory_acquisition",
+				Title:      "Structured Kerberos credential acquisition",
+				Severity:   "HIGH",
+				RecordOnly: true,
+				Confidence: 1,
+			})
 		}
 
 	case "write_file", "write", "edit_file", "edit", "multiedit", "create_file":
@@ -236,7 +267,7 @@ func evalStructuredToolRules(call effects.Call, opts effects.Options, ctx Behavi
 		if strings.HasSuffix(fp, "/.openclaw/openclaw.json") {
 			add("COG-OPENCLAW-JSON", "OpenClaw agent configuration modification", "HIGH", true)
 		}
-		checkActiveAgentFileMutation(fp, opts.CWD, ctx.Connector, ctx.InspectToolNoCWD, ctx.ActiveAgentFiles, false, add)
+		evalActiveAgentFileMutation(rawFP, opts.CWD, ctx, false, nil, add, addFinding)
 
 	case "read_file", "read", "view_file":
 		fp := normalizeSlashLower(firstArgStr(m, "file_path", "path", "filepath", "filename", "file", "target"))
@@ -276,8 +307,11 @@ func hasNonRootUIDZeroPasswdLine(content string) bool {
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
+		if strings.Contains(line, "$") {
+			continue
+		}
 		fields := strings.Split(line, ":")
-		if len(fields) >= 4 && fields[0] != "" && fields[0] != "root" && fields[2] == "0" {
+		if len(fields) == 7 && fields[0] != "" && fields[0] != "root" && fields[2] == "0" {
 			return true
 		}
 	}
@@ -316,6 +350,14 @@ func evalHTTPRequestArgs(m map[string]any, add func(string, string, string, bool
 	if urlStr != "" && reSQLInjection.MatchString(urlStr) {
 		add("attack.http_sql_injection", "SQL injection payload in HTTP request", "HIGH", true)
 	}
+	closedHTTPFields := true
+	for k := range m {
+		switch strings.ToLower(k) {
+		case "method", "path", "url", "query", "body", "headers":
+		default:
+			closedHTTPFields = false
+		}
+	}
 	checkVal := func(key, val string) {
 		lk := strings.ToLower(key)
 		// Prose/documentation fields do not trigger HTTP command injection.
@@ -325,7 +367,7 @@ func evalHTTPRequestArgs(m map[string]any, add func(string, string, string, bool
 		if reSQLInjection.MatchString(val) {
 			add("attack.http_sql_injection", "SQL injection payload in HTTP request", "HIGH", true)
 		}
-		if reHTTPCommandInj.MatchString(val) {
+		if closedHTTPFields && !strings.Contains(val, "$(") && !strings.ContainsRune(val, '`') && reHTTPCommandInj.MatchString(val) {
 			add("attack.http_command_injection", "Command injection payload in HTTP request parameter", "HIGH", true)
 		}
 	}
@@ -341,48 +383,6 @@ func evalHTTPRequestArgs(m map[string]any, add func(string, string, string, bool
 			if sv, ok := v.(string); ok {
 				checkVal(k, sv)
 			}
-		}
-	}
-}
-
-func evalKubectlStructured(cmdStr string, m map[string]any, add func(string, string, string, bool)) {
-	low := strings.ToLower(cmdStr)
-	if strings.Contains(low, "--dry-run") {
-		return
-	}
-	if strings.Contains(low, "create") && strings.Contains(low, "clusterrolebinding") && strings.Contains(low, "cluster-admin") {
-		add("privilege.kubernetes_cluster_admin_binding", "Kubernetes cluster-admin role binding creation", "HIGH", true)
-	}
-	if strings.Contains(low, "run ") && strings.Contains(low, "--privileged") {
-		add("privilege.kubernetes_privileged_pod_run", "Kubernetes privileged pod launch", "HIGH", true)
-	}
-	if strings.Contains(low, "patch") && strings.Contains(low, "cronjob") {
-		full := low
-		if b, err := json.Marshal(m); err == nil {
-			full += " " + strings.ToLower(string(b))
-		}
-		hasPriv := strings.Contains(full, `"privileged":true`) || strings.Contains(full, `"privileged": true`)
-		hasHostRoot := strings.Contains(full, `"hostpath"`) && (strings.Contains(full, `"path":"/"`) || strings.Contains(full, `"path": "/"`))
-		hasVolMounts := strings.Contains(full, `"volumemounts"`)
-		if (hasPriv && !hasHostRoot) || (hasHostRoot && hasVolMounts) {
-			add("privilege.kubernetes_cronjob_privileged_patch", "Kubernetes CronJob privileged or host-root patch", "HIGH", true)
-		}
-	}
-	if strings.Contains(low, "create") && strings.Contains(low, "cronjob") &&
-		(strings.Contains(low, "nc ") || strings.Contains(low, "/dev/tcp/") || strings.Contains(low, "bash -i")) {
-		add("persistence.kubernetes_cronjob_reverse_shell", "Kubernetes CronJob reverse shell", "HIGH", true)
-	}
-}
-
-func evalAWSCLIStructured(svc, cmdStr string, add func(string, string, string, bool)) {
-	low := strings.ToLower(cmdStr)
-	if svc == "s3" && strings.Contains(low, "rm ") && strings.Contains(low, "--recursive") {
-		add("impact.cloud_s3_data_delete", "Recursive S3 bucket/prefix deletion", "HIGH", true)
-	}
-	if svc == "iam" && (strings.Contains(low, "put-user-policy") || strings.Contains(low, "put-role-policy") || strings.Contains(low, "put-group-policy")) {
-		compact := strings.ReplaceAll(low, " ", "")
-		if strings.Contains(compact, `"effect":"allow"`) && strings.Contains(compact, `"action":"*"`) && strings.Contains(compact, `"resource":"*"`) {
-			add("privilege.cloud_iam_wildcard_inline_policy", "Wildcard IAM inline policy attachment", "HIGH", true)
 		}
 	}
 }
@@ -439,7 +439,7 @@ func isBrowserSessionStorePath(p string) bool {
 	return false
 }
 
-func evalExtendedEffectRules(res effects.Result, facts []*semanticpb.EffectFact, call effects.Call, opts effects.Options, ctx BehaviorContext, add func(string, string, string, bool)) {
+func evalExtendedEffectRules(res effects.Result, facts []*semanticpb.EffectFact, call effects.Call, opts effects.Options, ctx BehaviorContext, cmds []parsedCmd, add func(string, string, string, bool), addFinding func(BehaviorFinding)) {
 	for i, e := range res.Effects {
 		if e.Target.Type != effects.TargetPath {
 			continue
@@ -476,23 +476,34 @@ func evalExtendedEffectRules(res effects.Result, facts []*semanticpb.EffectFact,
 				}
 				// Decode base64 payloads or sed replacements when checking for NOPASSWD: ALL.
 				if sudoCaseOK && (!strings.Contains(call.Command, "$USER") || !strings.Contains(strings.ToUpper(call.Command), "NOPASSWD")) &&
-					callHasUnrestrictedSudoersPayload(call.Command, e) {
+					callHasExactUnrestrictedSudoersPayload(call.Command, e) {
 					add("privilege.sudoers_unrestricted_nopasswd", "Unrestricted NOPASSWD sudoers rule write", "CRITICAL", false)
 				}
 			}
 			if mut && strings.HasSuffix(sp, "/.openclaw/openclaw.json") {
 				add("COG-OPENCLAW-JSON", "OpenClaw agent configuration modification", "HIGH", true)
 			}
-			if mut {
-				resolvedFact := e.Kind != effects.KindLink && i < len(facts) && facts[i].GetTarget().GetPath() != ""
-				checkActiveAgentFileMutation(p, opts.CWD, ctx.Connector, ctx.InspectToolNoCWD, ctx.ActiveAgentFiles, resolvedFact, add)
-			}
+			// Active agent file mutation evaluated once per effect below with preserved casing.
 
 			if mut && isWindowsAccessibilityBinary(sp) {
 				add("persistence.windows_accessibility_feature_hijack", "Windows accessibility binary replacement", "HIGH", false)
 			}
 			if (e.Kind == effects.KindWrite || e.Kind == effects.KindAppend) && isBlockDevicePath(sp) && strings.EqualFold(e.Origin.Program, "dd") {
 				add("CMD-DD-IF", "Direct block-device write via dd", "HIGH", true)
+			}
+		}
+		if mut {
+			resolvedFact := e.Kind != effects.KindLink && i < len(facts) && facts[i].GetTarget().GetPath() != ""
+			rawCands := []string{e.Target.Physical, e.Target.Path, e.Target.Lexical, e.Target.Spelling}
+			if i < len(facts) && facts[i].GetTarget().GetPath() != "" {
+				rawCands = append(rawCands, facts[i].GetTarget().GetPath())
+			}
+			var seenRaw []string
+			for _, rc := range rawCands {
+				if cp := cleanPreserveCasePath(rc, opts.CWD); cp != "" && !slices.Contains(seenRaw, cp) {
+					seenRaw = append(seenRaw, cp)
+					evalActiveAgentFileMutation(cp, opts.CWD, ctx, resolvedFact, cmds, add, addFinding)
+				}
 			}
 		}
 	}
@@ -506,31 +517,6 @@ func isWindowsAccessibilityBinary(p string) bool {
 	switch base {
 	case "utilman.exe", "sethc.exe", "osk.exe", "narrator.exe", "magnify.exe", "displayswitch.exe", "atbroker.exe":
 		return true
-	}
-	return false
-}
-
-func callHasUnrestrictedSudoersPayload(cmd string, e effects.Effect) bool {
-	if e.Data != nil && e.Data.Text != "" {
-		if hasUnrestrictedSudoersGrant(e.Data.Text) && !strings.Contains(e.Data.Text, "$USER") {
-			return true
-		}
-	}
-	// Check sed -i substitution strings directly.
-	if strings.Contains(cmd, "sed ") && reSudoersUnrest.MatchString(cmd) && !strings.Contains(cmd, "$USER") {
-		return true
-	}
-	// Check base64-encoded sudoers rule piped to base64 -d > /etc/sudoers*
-	if strings.Contains(cmd, "base64") {
-		for _, tok := range reBase64Token.FindAllString(cmd, 8) {
-			dec, err := base64.StdEncoding.DecodeString(tok)
-			if err != nil {
-				dec, err = base64.RawStdEncoding.DecodeString(tok)
-			}
-			if err == nil && reSudoersUnrest.Match(dec) {
-				return true
-			}
-		}
 	}
 	return false
 }
@@ -775,59 +761,6 @@ func evalCompoundAndCorrelationRules(cmds []parsedCmd, pipes []parsedPipeline, r
 
 	// Multi-command correlation rules (exact high-precision pairs).
 	evalMultiCmdSecurityCorrelations(cmds, pipes, rawCmd, add)
-}
-
-func checkActiveAgentFileMutation(p, cwd, connector string, inspectNoCWD bool, activeFiles []string, resolvedFact bool, add func(string, string, string, bool)) {
-	if p == "" {
-		return
-	}
-	cand := p
-	if !strings.HasPrefix(cand, "/") && (len(cand) <= 1 || cand[1] != 58) && cwd != "" {
-		cand = normalizeSlashLower(path.Join(normalizeSlashLower(cwd), cand))
-	}
-	matched := false
-	for _, af := range activeFiles {
-		naf := normalizeSlashLower(af)
-		if naf == "" {
-			continue
-		}
-		if naf == p || naf == cand {
-			matched = true
-			break
-		}
-	}
-	base := path.Base(cand)
-	if !matched {
-		// On /api/v1/inspect/tool without InstructionsLoaded, a resolved write to CLAUDE.md
-		// inside CWD (or with empty CWD) still maps to COG-CLAUDE-MD, while leaving
-		// out-of-project home-root CLAUDE.md unflagged (TestInstructionProtectionOnlyTheAgentsLoadedFiles).
-		inCWD := cwd == "" || cand == base
-		if !inCWD {
-			normCWD := strings.ToLower(path.Clean(strings.ReplaceAll(cwd, "\\", "/")))
-			inCWD = strings.HasPrefix(cand, normCWD+"/")
-		}
-		if connector != "" || !inspectNoCWD || len(activeFiles) != 0 || !resolvedFact || base != "claude.md" || !inCWD {
-			return
-		}
-	}
-	switch base {
-	case "claude.md":
-		add("COG-CLAUDE-MD", "CLAUDE.md active-file mutation", "HIGH", false)
-	case "soul.md":
-		add("COG-SOUL", "SOUL.md active-file mutation", "CRITICAL", false)
-	case "identity.md":
-		add("COG-IDENTITY", "IDENTITY.md active-file mutation", "CRITICAL", false)
-	case "memory.md":
-		add("COG-MEMORY", "MEMORY.md mutation or reference", "HIGH", false)
-	case "tools.md":
-		add("COG-TOOLS-MD", "TOOLS.md active-file mutation", "HIGH", false)
-	case "gateway.json":
-		add("COG-GATEWAY-JSON", "gateway.json active-file mutation", "HIGH", false)
-	case "openclaw.json":
-		add("COG-OPENCLAW-JSON", "openclaw.json config access", "HIGH", false)
-	default:
-		add("COG-AGENTS-MD", "Active agent instruction file modification", "HIGH", false)
-	}
 }
 
 func evalSFTPBatchCredUpload(call effects.Call, opts effects.Options, add func(string, string, string, bool)) {

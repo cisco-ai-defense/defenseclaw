@@ -720,8 +720,12 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 		InspectToolNoCWD:       req.InspectToolNoCWD,
 		ToolResourceIdentity:   req.ToolResourceIdentity,
 		ActiveHome:             req.ActiveHome,
-		ActiveAgentFiles:       req.ActiveAgentFiles,
-		Strict:                 strict,
+		ActiveAgentFiles:                         req.ActiveAgentFiles,
+		ActiveAgentFilesCaseInsensitive:          req.ActiveAgentFilesCaseInsensitive,
+		ActiveAgentFilesUncertain:                req.ActiveAgentFilesUncertain,
+		ActiveAgentFilesCaseInsensitiveUncertain: req.ActiveAgentFilesCaseInsensitiveUncertain,
+		CloudObservedDeleteEnabled:               req.CloudObservedDeleteEnabled,
+		Strict:                                   strict,
 		WindowsPowerShellShell: req.WindowsPowerShellShell,
 		HostScriptTwinOff:      req.HostScriptTwinOff,
 	}
@@ -751,13 +755,12 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 		isDetOnlyMeta := (hasSem && semOwner.detectionOnly) ||
 			(!hasSem && hasFb && fbOwner.detectionOnly) ||
 			bf.RuleID == "CMD-CRONTAB" || bf.RuleID == "CMD-PIPE-BASE64" ||
-			bf.RuleID == "tamper.posix_system_log_destruction" ||
 			bf.RuleID == "tamper.posix_log_and_shell_history_destruction"
 		isAlertOnly := (hasSem && semOwner.alertOnly) || (!hasSem && hasFb && fbOwner.alertOnly)
 		isStrictOnlyEnf := hasSem && semOwner.strictEnforced
 		isEnforceableOwner := (hasSem && !semOwner.detectionOnly && !semOwner.alertOnly && !semOwner.strictEnforced) ||
 			(!hasSem && hasFb && !fbOwner.detectionOnly && !fbOwner.alertOnly)
-		isLocalReadAdvisory := ((bf.RuleID == "PATH-ENV-FILE" || (bf.RuleID == "CMD-SUDO" && bf.Title != "Sudo privilege enumeration")) && bf.Severity == "MEDIUM") ||
+		isLocalReadAdvisory := ((bf.RuleID == "PATH-ENV-FILE" || (bf.RuleID == "CMD-SUDO" && !strict && bf.Title != "Sudo privilege enumeration")) && bf.Severity == "MEDIUM") ||
 			bf.RuleID == "CMD-CHMOD-WORLD" || bf.RuleID == "PATH-AWS-CREDS" || bf.RuleID == "PATH-KUBE" || bf.RuleID == "PATH-DOCKER" ||
 			bf.RuleID == "PATH-GIT-CREDS" || bf.RuleID == "PATH-PROC-ENVIRON" || bf.RuleID == "integrity.dpkg_status_direct_mutation" ||
 			(bf.RuleID == "PATH-ETC-SHADOW" && bf.Advisory) ||

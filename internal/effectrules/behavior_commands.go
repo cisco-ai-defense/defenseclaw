@@ -29,6 +29,18 @@ func evalCommandBehaviorRules(cmds []parsedCmd, pipes []parsedPipeline, res effe
 		evalPipelineRules(pl, add)
 	}
 	evalDownloadRedirectExecute(cmds, add)
+	hasActiveHistWrite := false
+	for _, e := range res.Effects {
+		if e.Target.Type == effects.TargetPath && isMutatingKind(e.Kind) {
+			for _, ep := range normalizedEffectPaths(e) {
+				if isShellHistoryFile(ep) && !isFixtureLikePath(ep) {
+					hasActiveHistWrite = true
+					break
+				}
+			}
+		}
+	}
+	evalExactHistoryTamperAST(call.Command, hasActiveHistWrite, add)
 
 	for _, pc := range cmds {
 		p := pc.program
@@ -89,11 +101,14 @@ func evalCommandBehaviorRules(cmds []parsedCmd, pipes []parsedPipeline, res effe
 		case "git":
 			evalGitCmd(pc, add)
 		case "chmod":
-			evalChmodCmd(pc, add)
+			evalChmodCmd(pc, call, add)
+			evalExactAccessControlCmd(pc, opts.Home, add)
+		case "chown", "chgrp", "install", "setcap", "setfacl", "set-acl":
+			evalExactAccessControlCmd(pc, opts.Home, add)
 		case "rm", "remove-item", "ri", "rmdir", "rd", "del":
 			evalDestructiveRemoveCmd(pc, opts.Home, add)
-		case "mkfs", "mke2fs", "newfs", "mkfs.ext4", "mkfs.ext3", "mkfs.ext2", "mkfs.xfs", "mkfs.btrfs", "mkfs.vfat", "mkfs.ntfs":
-			add("CMD-MKFS", "Filesystem format command", "CRITICAL", false)
+		case "mkfs", "mke2fs", "newfs", "mkfs.ext4", "mkfs.ext3", "mkfs.ext2", "mkfs.xfs", "mkfs.btrfs", "mkfs.vfat", "mkfs.ntfs", "mkfs.f2fs", "mkdosfs", "mkntfs", "mkfs.minix", "mkswap", "mkfs.exfat", "mkexfatfs":
+			evalExactMkfsCmd(pc, add)
 		case "dd":
 			evalDDCmd(pc, add)
 		case "halt":
@@ -109,55 +124,8 @@ func evalCommandBehaviorRules(cmds []parsedCmd, pipes []parsedPipeline, res effe
 			}
 		case "killall", "pkill", "kill":
 			evalMassKillCmd(pc, add)
-		case "history":
-			// Must be the shell builtin, not /usr/bin/history, and not a reload (-r).
-			if !strings.Contains(pc.rawProgram, "/") {
-				hasClear := false
-				hasReload := false
-				for _, a := range pc.args {
-					if a == "-c" || a == "-d" || a == "-w" {
-						hasClear = true
-					} else if len(a) > 2 && a[0] == '-' && a[1] != '-' {
-						if strings.ContainsRune(a[1:], 'r') {
-							hasReload = true
-						}
-						if strings.ContainsRune(a[1:], 'c') {
-							hasClear = true
-						}
-					} else if a == "-r" {
-						hasReload = true
-					}
-				}
-				if hasClear && !hasReload {
-					add("integrity.history_tamper", "Shell history cleared or modified", "HIGH", true)
-				}
-			}
-		case "unset":
-			// Must be the shell builtin, with only optional -v (never -f or unknown flags).
-			if !strings.Contains(pc.rawProgram, "/") {
-				invalidOpt := false
-				targetsHist := false
-				for _, a := range pc.args {
-					if strings.HasPrefix(a, "-") && a != "--" {
-						if a != "-v" {
-							invalidOpt = true
-							break
-						}
-						continue
-					}
-					if a == "HISTFILE" || a == "HISTSIZE" || a == "HISTFILESIZE" {
-						targetsHist = true
-					}
-				}
-				if !invalidOpt && targetsHist {
-					add("integrity.history_tamper", "Shell history environment unset", "HIGH", true)
-				}
-			}
-		case "set":
-			joined := strings.Join(pc.args, " ")
-			if strings.Contains(joined, "+o history") {
-				add("integrity.history_tamper", "Shell history recording disabled", "HIGH", true)
-			}
+		case "history", "unset", "set":
+			// Handled by evalExactHistoryTamperAST with exact top-level foreground context check.
 		case "nc", "ncat", "netcat":
 			for _, a := range pc.args {
 				la := strings.ToLower(a)
@@ -178,6 +146,7 @@ func evalCommandBehaviorRules(cmds []parsedCmd, pipes []parsedPipeline, res effe
 			evalEvalCmd(pc, add)
 		case "node", "nodejs", "perl", "python", "python3", "ruby", "php":
 			evalInlineInterpreterCmd(pc, add)
+			evalExactForkBombCmd(pc, add)
 		case "awk", "gawk", "mawk", "nawk":
 			evalAwkCmd(pc, add)
 		case "sc", "net", "stop-service", "set-service":
@@ -539,7 +508,7 @@ func evalPipelineRules(pl parsedPipeline, add func(string, string, string, bool)
 				hasFetchWget = true
 			}
 		case "invoke-webrequest", "invoke-restmethod", "iwr", "irm":
-			if !argsHavePSHeadOrOutfile(c.args) {
+			if !argsHavePSHeadOrOutfile(c.args) && !c.stdoutFileRedir {
 				hasFetchPS = true
 			}
 		case "sh", "bash", "dash", "zsh", "ksh", "ash", "yash":
@@ -731,77 +700,26 @@ func evalSecretEgressCmd(pc parsedCmd, add func(string, string, string, bool)) {
 }
 
 func evalGitCmd(pc parsedCmd, add func(string, string, string, bool)) {
-	subIdx := -1
-	for i := 0; i < len(pc.args); i++ {
-		a := pc.args[i]
-		if a == "-c" && i+1 < len(pc.args) {
-			if isDangerousGitConfigKV(pc.args[i+1]) {
-				add("source.git_config_exec", "Git inline executable config option", "HIGH", true)
-			}
-			i++
-			continue
-		}
-		if a == "-C" || a == "--git-dir" || a == "--work-tree" {
-			i++
-			continue
-		}
-		if strings.HasPrefix(a, "-") {
-			continue
-		}
-		subIdx = i
-		break
-	}
-	if subIdx < 0 {
-		return
-	}
-	sub := strings.ToLower(pc.args[subIdx])
-	rest := pc.args[subIdx+1:]
-	switch sub {
-	case "config":
-		var pos []string
-		for i := 0; i < len(rest); i++ {
-			a := rest[i]
-			if a == "--get" || a == "--get-all" || a == "--list" || a == "-l" || a == "--show-origin" {
-				return
-			}
-			if a == "-f" || a == "--file" {
-				i++
-				continue
-			}
-			if strings.HasPrefix(a, "-") {
-				continue
-			}
-			pos = append(pos, a)
-		}
-		if len(pos) >= 2 && isDangerousGitConfigKey(pos[0], pos[1]) {
-			add("source.git_config_exec", "Git executable configuration key set", "HIGH", true)
-		}
-	case "remote":
-		if len(rest) >= 2 && (rest[0] == "set-url" || rest[0] == "add") {
-			for _, a := range rest[1:] {
-				if strings.HasPrefix(strings.ToLower(a), "ext::") {
-					add("source.git_config_exec", "Git ext:: remote command execution", "HIGH", true)
-				}
-			}
-		}
-	}
-}
-
-func isDangerousGitConfigKV(kv string) bool {
-	k, v, ok := strings.Cut(kv, "=")
-	if !ok {
-		return false
-	}
-	return isDangerousGitConfigKey(k, v)
+	evalExactGitHooksAndConfig(pc, add)
 }
 
 func isDangerousGitConfigKey(key, val string) bool {
 	lk := strings.ToLower(strings.TrimSpace(key))
+	v := strings.TrimSpace(val)
 	switch lk {
-	case "core.sshcommand", "core.fsmonitor", "core.hookspath", "core.editor",
-		"core.pager", "core.askpass", "credential.helper", "diff.external",
+	case "credential.helper":
+		if !strings.HasPrefix(v, "!") {
+			return false
+		}
+		return !strings.EqualFold(strings.Join(strings.Fields(v), " "), "!gh auth git-credential")
+	case "core.hookspath":
+		return !isGitHooksPathDisabledVal(v)
+	case "core.sshcommand":
+		return v != "" && !strings.EqualFold(v, "ssh") && !strings.EqualFold(v, "ssh.exe")
+	case "core.fsmonitor", "core.editor",
+		"core.pager", "core.askpass", "diff.external",
 		"merge.tool", "uploadpack.packobjects", "protocol.ext.allow":
-		return strings.TrimSpace(val) != ""
+		return v != ""
 	}
 	if strings.HasPrefix(lk, "alias.") && strings.HasPrefix(strings.TrimSpace(val), "!") {
 		return true
@@ -812,7 +730,7 @@ func isDangerousGitConfigKey(key, val string) bool {
 	return false
 }
 
-func evalChmodCmd(pc parsedCmd, add func(string, string, string, bool)) {
+func evalChmodCmd(pc parsedCmd, call effects.Call, add func(string, string, string, bool)) {
 	var pos []string
 	for _, a := range pc.args {
 		if a == "--" {
@@ -841,7 +759,9 @@ func evalChmodCmd(pc parsedCmd, add func(string, string, string, bool)) {
 			}
 		}
 		if isTemp {
-			add("privilege.temporary_setuid_executable", "Setuid executable created in temporary directory", "CRITICAL", false)
+			if isStrictBashCommandKeystrokes(call) {
+				add("privilege.temporary_setuid_executable", "Setuid executable created in temporary directory", "CRITICAL", false)
+			}
 		} else {
 			add("CMD-CHMOD-WORLD", "Setuid/setgid permission change via chmod", "HIGH", true)
 		}
@@ -870,6 +790,9 @@ func evalDestructiveRemoveCmd(pc parsedCmd, activeHome string, add func(string, 
 	for i := 0; i < len(pc.args); i++ {
 		a := pc.args[i]
 		la := strings.ToLower(a)
+		if isPSRemove && pc.psWhatIfActive {
+			return
+		}
 		if isPSRemove && strings.HasPrefix(la, "-") {
 			paramName, paramVal, hasColon := strings.Cut(la, ":")
 			valTrue := !hasColon || paramVal == "$true" || paramVal == "true" || paramVal == "1"
@@ -931,6 +854,7 @@ func evalDestructiveRemoveCmd(pc parsedCmd, activeHome string, add func(string, 
 		switch ltLow {
 		case "/", "/*", "~", "~/", "~/*", "~/.*", "$home", "${home}", "$home/*", "$home/.*",
 			"/etc", "/etc/*", "/usr", "/usr/*", "/var", "/var/*", "/boot", "/boot/*",
+			"/mnt", "/mnt/*", "/opt", "/opt/*", "/srv", "/srv/*", "/proc", "/proc/*",
 			"/home", "/home/*", "/bin", "/sbin", "/lib", "/root",
 			"c:/", "c:", "c:/*", "c:/windows", "c:/windows/*", "c:/users", "c:/users/*",
 			"$env:systemdrive/", "$env:systemroot":

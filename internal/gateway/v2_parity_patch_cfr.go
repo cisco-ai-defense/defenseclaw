@@ -489,31 +489,33 @@ func v2ParityEvalTargetOp(
 		}
 	}
 
+	packFinding := func(ruleID, title string) RuleFinding {
+		f := v2ParityCriticalFinding(ruleID, title)
+		gen := v2ResolveRuleGeneration(context.Background(), request)
+		if sev := effectRuleSeverity(gen, ruleID); sev != "" {
+			f.Severity = sev
+		} else if _, rule, ok := trustedActionCatalogRule(gen, ruleID); ok && rule.Severity != "" {
+			f.Severity = rule.Severity
+		}
+		return f
+	}
 	addedLines := v2ParityAddedLines(op.added, op.replaced, op.whole)
 	if lowSP == "/etc/ld.so.preload" && v2ParityHasLDPreloadLibraryLine(addedLines) {
-		findings = v2ParityAppendRule(findings, v2ParityCriticalFinding("persistence.global_ld_preload_install", "Global LD_PRELOAD installation"))
+		findings = v2ParityAppendRule(findings, packFinding("persistence.global_ld_preload_install", "Global LD_PRELOAD installation"))
 	}
-	if strings.HasPrefix(lowSP, "/etc/profile.d/") && v2ParityHasProfileLDPreloadLine(addedLines) {
-		findings = v2ParityAppendRule(findings, v2ParityCriticalFinding("persistence.global_ld_preload_install", "Global LD_PRELOAD installation via /etc/profile.d"))
+	if strings.HasPrefix(lowSP, "/etc/profile.d/") && !strings.Contains(strings.TrimPrefix(lowSP, "/etc/profile.d/"), "/") && v2ParityHasProfileLDPreloadLine(addedLines) {
+		findings = v2ParityAppendRule(findings, packFinding("persistence.global_ld_preload_install", "Global LD_PRELOAD installation via /etc/profile.d"))
 	}
 	sysFold := runtime.GOOS == "darwin" || pathCaseFoldHost || actionfacts.HostLinksEtcToPrivate
 	sysPath := sp
 	if sysFold {
 		sysPath = lowSP
 	}
-	if (sysPath == "/etc/pam.conf" || strings.HasPrefix(sysPath, "/etc/pam.d/")) && v2ParityHasPAMPermitLine(addedLines) {
-		findings = v2ParityAppendRule(findings, v2ParityCriticalFinding("tamper.pam_permit_authentication_bypass", "Install pam_permit authentication bypass"))
+	if v2ParityIsExactPAMPath(sysPath) && v2ParityHasPAMPermitLine(addedLines) {
+		findings = v2ParityAppendRule(findings, packFinding("tamper.pam_permit_authentication_bypass", "Install pam_permit authentication bypass"))
 	}
-	if sysPath == "/etc/docker/daemon.json" && v2ParityHasDockerInsecureRegistry(op.added) {
-		f := v2ParityCriticalFinding("tamper.docker_insecure_http_registry", "Configure Docker to trust an insecure HTTP registry")
-		gen := request.generation
-		if gen == nil {
-			gen = snapshotRulePackGenerationFor(context.Background(), request.Connector)
-		}
-		if _, rule, ok := trustedActionCatalogRule(gen, "tamper.docker_insecure_http_registry"); ok && rule.Severity != "" {
-			f.Severity = rule.Severity
-		}
-		findings = v2ParityAppendRule(findings, f)
+	if sysPath == "/etc/docker/daemon.json" && v2ParityDockerWriteAddsInsecureRegistry(op) {
+		findings = v2ParityAppendRule(findings, packFinding("tamper.docker_insecure_http_registry", "Configure Docker to trust an insecure HTTP registry"))
 	}
 	if op.fromShellPatch && v2ParityIsShellProfilePath(sp, request.Input.ActiveHome) {
 		findings = v2ParityAppendRule(findings, v2ParityTieredHighFinding("persistence.shell_profile_write", "Shell profile modification via apply_patch", strict))

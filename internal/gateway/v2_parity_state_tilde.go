@@ -179,11 +179,78 @@ func v2AppendActiveAgentInstructionFindings(
 		return path.Clean(s)
 	}
 
+	asciiFold := func(a, b string) bool {
+		if len(a) != len(b) {
+			return false
+		}
+		for i := 0; i < len(a); i++ {
+			ca, cb := a[i], b[i]
+			if ca >= 'A' && ca <= 'Z' {
+				ca += 'a' - 'A'
+			}
+			if cb >= 'A' && cb <= 'Z' {
+				cb += 'a' - 'A'
+			}
+			if ca != cb {
+				return false
+			}
+		}
+		return true
+	}
 	caseFoldSet := make(map[string]bool, len(in.ActiveAgentFilesCaseInsensitive))
 	for _, af := range in.ActiveAgentFilesCaseInsensitive {
 		if cp := cleanPath(af); cp != "" {
-			caseFoldSet[strings.ToLower(cp)] = true
+			caseFoldSet[cp] = true
 		}
+	}
+
+	// Per-path PowerShell -WhatIf preview check using authoritative ActionFacts:
+	// returns true only when ActionFacts completes authoritatively and every
+	// command referencing mp has Effect == EffectPreview and zero redirects.
+	var previewFactsChecked bool
+	var previewFacts actionfacts.Facts
+	var previewCmdsByID map[int64]actionfacts.CommandFact
+	isPSPreviewPath := func(mp string) bool {
+		if res.ExtractResult.Dialect != effects.DialectPowerShell && in.DialectHint != actionfacts.DialectPowerShell {
+			return false
+		}
+		if !strings.Contains(strings.ToLower(in.Command), "whatif") && !strings.Contains(strings.ToLower(strings.Join(in.Argv, " ")), "whatif") {
+			return false
+		}
+		if !previewFactsChecked {
+			previewFactsChecked = true
+			previewFacts = actionfacts.Analyze(in)
+			if previewFacts.Authoritative() && previewFacts.Parse.Status == actionfacts.StatusComplete {
+				previewCmdsByID = make(map[int64]actionfacts.CommandFact, len(previewFacts.Commands))
+				for _, c := range previewFacts.Commands {
+					previewCmdsByID[c.ID] = c
+				}
+			}
+		}
+		if previewCmdsByID == nil {
+			return false
+		}
+		mpWin := isWin || windowsShapedPath(mp)
+		matchedPath := false
+		for _, pf := range previewFacts.Paths {
+			for _, cand := range []string{pf.Normalized, pf.Resolved, pf.Value} {
+				cp := cleanPath(cand)
+				if cp == "" {
+					continue
+				}
+				same := cp == mp || (mpWin && asciiFold(cp, mp))
+				if !same {
+					continue
+				}
+				matchedPath = true
+				cmd, ok := previewCmdsByID[pf.CommandID]
+				if !ok || cmd.Effect != actionfacts.EffectPreview || len(cmd.Redirects) != 0 {
+					return false
+				}
+				break
+			}
+		}
+		return matchedPath
 	}
 
 	// Collect mutating target paths from v2 effects.
@@ -232,16 +299,27 @@ func v2AppendActiveAgentInstructionFindings(
 	}
 
 	for _, mp := range mutatedPaths {
+		if isPSPreviewPath(mp) {
+			continue
+		}
 		for _, af := range in.ActiveAgentFiles {
 			afClean := cleanPath(af)
 			if afClean == "" {
 				continue
 			}
-			allowFold := isWin || caseFoldSet[strings.ToLower(afClean)]
-			if mp == afClean || (allowFold && strings.EqualFold(mp, afClean)) {
-				if ruleID, ok := v2InstructionRuleForFileName(path.Base(afClean), allowFold); ok {
-					addInstrFinding(ruleID, path.Base(mp))
-				}
+			afWin := isWin || windowsShapedPath(afClean)
+			ruleID, validActive := v2InstructionRuleForFileName(path.Base(afClean), afWin)
+			if !validActive {
+				continue
+			}
+			matched := mp == afClean
+			if !matched && afWin {
+				matched = asciiFold(mp, afClean)
+			} else if !matched && caseFoldSet[afClean] {
+				matched = path.Dir(mp) == path.Dir(afClean) && asciiFold(path.Base(mp), path.Base(afClean))
+			}
+			if matched {
+				addInstrFinding(ruleID, path.Base(mp))
 			}
 		}
 		if in.ActiveAgentFilesUncertain {

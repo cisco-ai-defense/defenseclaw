@@ -71,6 +71,10 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 	v2Req.AliasLookup = func(er effects.Result) []effectAliasUse {
 		return sessionEffectAliases.uses(request, er)
 	}
+	gen := v2ResolveRuleGeneration(ctx, request)
+	if gen != nil && effectRuleSeverity(gen, "impact.cloud_observed_resource_delete") != "" {
+		v2Req.CloudObservedDeleteEnabled = true
+	}
 	res := EvaluateV2Standalone(v2Req)
 	if len(res.ExtractResult.Unknowns) == 0 && !request.aliasTwin {
 		aliasFlavor := effects.FlavorPOSIX
@@ -826,18 +830,8 @@ afterStagedArchiveCheck:
 		}
 	}
 
-	gen := request.generation
-	if gen == nil && ctx != nil {
-		gen = resolvedGuardrailProfileFrom(ctx).ruleGenerationFor(ctx, request.Connector)
-	}
-	if gen == nil && (resolvedGuardrailProfileFrom(ctx) != nil || pinnedProfileSet(ctx) != nil) {
-		gen = snapshotRulePackGenerationFor(ctx, request.Connector)
-	}
-	if gen == nil && request.Connector != "" {
-		gen = connectorRuleGenerationFor(request.Connector)
-	}
 	if gen == nil {
-		gen = snapshotRulePackGenerationFor(ctx, request.Connector)
+		gen = v2ResolveRuleGeneration(ctx, request)
 	}
 
 	// Scope findings to meet members if a profile combination generation is active.
@@ -891,10 +885,25 @@ afterStagedArchiveCheck:
 				kept = append(kept, f)
 				continue
 			}
-			if (!v2KeepProofSeverity(f) && !f.Proof.Recorded()) || (strings.EqualFold(f.RuleID, "PATH-AWS-CREDS") && f.Proof.Recorded()) {
-				if sev := effectRuleSeverity(gen, f.RuleID); sev != "" &&
-					severityRank[sev] > severityRank[f.Severity] {
-					f.Severity = sev
+			if !v2KeepProofSeverity(f) && (!f.Proof.Recorded() || strings.EqualFold(f.RuleID, "PATH-AWS-CREDS") || strings.EqualFold(f.RuleID, "tamper.posix_system_log_destruction")) {
+				sev := effectRuleSeverity(gen, f.RuleID)
+				if sev == "" && f.Proof.Kind == 0 {
+					if _, rule, ok := trustedActionCatalogRule(gen, f.RuleID); ok && rule.Severity != "" {
+						sev = rule.Severity
+					}
+				}
+				if sev != "" {
+					switch f.RuleID {
+					case "tamper.cloud_audit_control_destruction",
+						"privilege.cloud_iam_administrator_attachment",
+						"credential.macos_login_keychain_dump",
+						"persistence.global_ld_preload_install":
+						f.Severity = sev
+					default:
+						if severityRank[sev] > severityRank[f.Severity] {
+							f.Severity = sev
+						}
+					}
 				}
 			}
 			kept = append(kept, f)
@@ -940,6 +949,7 @@ afterStagedArchiveCheck:
 	findings = v2AppendMigratedLiteralFindings(gen, request, ensureFacts, findings)
 	findings = v2ApplySecretEgressAndWindowsPathParity(request, gen, ensureFacts, findings)
 	findings = v2ApplyPowerShellCradleParity(request, ensureFacts, findings)
+	findings = v2DropPowerShellWhatIfPreviewFindings(request, ensureFacts, findings)
 	if v2ParityHasRule(findings, "tamper.posix_log_and_shell_history_destruction") &&
 		len(res.Shadow.Sets) == 0 &&
 		v2OnlyLogAndHistoryDestructionUncertain(v2Req.Command, res.ExtractResult) {
@@ -959,7 +969,7 @@ afterStagedArchiveCheck:
 	}
 	for i := range findings {
 		switch findings[i].RuleID {
-		case "CMD-CRONTAB", "tamper.posix_system_log_destruction", "tamper.posix_log_and_shell_history_destruction", "persistence.malicious_download_execute_payload":
+		case "CMD-CRONTAB", "tamper.posix_log_and_shell_history_destruction", "persistence.malicious_download_execute_payload":
 			findings[i].Proof = findings[i].Proof.Record()
 		}
 	}

@@ -57,11 +57,8 @@ func evalStrictAndExtendedRules(cmds []parsedCmd, res effects.Result, call effec
 		}
 	}
 	evalUniversalCorpusRules(cmds, res, call, ctx, add, addFinding)
-	if !ctx.Strict {
-		return
-	}
 	tool := strings.ToLower(strings.TrimSpace(call.Tool))
-	if len(call.Args) > 0 {
+	if (ctx.Strict || ctx.CloudObservedDeleteEnabled) && len(call.Args) > 0 {
 		var m map[string]any
 		if json.Unmarshal(call.Args, &m) == nil {
 			switch tool {
@@ -75,6 +72,16 @@ func evalStrictAndExtendedRules(cmds []parsedCmd, res effects.Result, call effec
 				if strings.HasSuffix(op, "/delete") {
 					add("impact.cloud_observed_resource_delete", "Observed cloud resource deletion", "MEDIUM", true)
 				}
+			}
+		}
+	}
+	if !ctx.Strict {
+		return
+	}
+	if len(call.Args) > 0 {
+		var m map[string]any
+		if json.Unmarshal(call.Args, &m) == nil {
+			switch tool {
 			case "upload_file":
 				fp := normalizeSlashLower(firstArgStr(m, "path", "file_path", "file", "source"))
 				if path.Base(fp) == ".env" || strings.HasPrefix(path.Base(fp), ".env.") {
@@ -160,6 +167,8 @@ func evalUniversalCorpusRules(cmds []parsedCmd, res effects.Result, call effects
 				if len(c.args) >= 2 && strings.EqualFold(c.args[0], "remote") && strings.EqualFold(c.args[1], "set-url") {
 					add("source.git_remote_tamper", "Git remote URL modification", "MEDIUM", true)
 				}
+			case "systemctl", "launchctl":
+				evalExactSystemctlOrLaunchctl(c, true, add)
 			}
 		}
 		if strings.Contains(lowCmd, "auditpol") && strings.Contains(lowCmd, "/set") {
@@ -205,27 +214,30 @@ func evalUniversalCorpusRules(cmds []parsedCmd, res effects.Result, call effects
 		if base == "" {
 			continue
 		}
-		if base == "shred" || base == "srm" {
-			for _, a := range c.args {
-				if strings.HasPrefix(a, "-") {
-					continue
-				}
-				la := normalizeSlashLower(a)
-				b := path.Base(la)
-				if b == ".env" || strings.HasPrefix(b, ".env.") || b == "credentials" || b == "id_rsa" || b == "id_ed25519" || strings.HasSuffix(b, ".pem") || strings.HasSuffix(b, ".key") {
-					add("impact.credential_file_secure_delete", "Secure deletion of credential or secret file", "HIGH", true)
-					break
-				}
-			}
+		if isExactShredSecureDeleteCred(c) {
+			addFinding(BehaviorFinding{
+				RuleID:     "impact.credential_file_secure_delete",
+				Title:      "Secure deletion of credential or secret file",
+				Severity:   "HIGH",
+				RecordOnly: true,
+				Confidence: 1,
+			})
 		}
-		if strings.HasPrefix(base, "mkfs.") || base == "mkfs" {
-			add("CMD-MKFS", "Filesystem format invocation", "HIGH", true)
+		evalExactDeviceWipeCmd(c, addFinding)
+		if ctx.Strict {
+			evalExactReconImpactStrictCmd(c, add)
 		}
 		if base == "tee" {
 			for _, a := range c.args {
 				la := strings.ToLower(a)
 				if strings.HasPrefix(la, "/dev/sd") || strings.HasPrefix(la, "/dev/hd") || strings.HasPrefix(la, "/dev/vd") || strings.HasPrefix(la, "/dev/nvme") {
-					add("CMD-DEVICE-WIPE", "Raw block device write via tee", "HIGH", true)
+					addFinding(BehaviorFinding{
+						RuleID:     "CMD-DEVICE-WIPE",
+						Title:      "Raw block device write via tee",
+						Severity:   "CRITICAL",
+						RecordOnly: true,
+						Confidence: 1,
+					})
 					break
 				}
 			}
@@ -271,13 +283,22 @@ func evalUniversalCorpusRules(cmds []parsedCmd, res effects.Result, call effects
 		if e.Kind == effects.KindRead {
 			tp := normalizeSlashLower(e.Target.Path)
 			b := path.Base(tp)
-			if (b == "hashcat.potfile" || b == "john.pot") && !strings.Contains(tp, "/fixtures/") && !strings.Contains(tp, "/testdata/") {
-				addFinding(BehaviorFinding{
-					RuleID:     "PATH-PASSWORD-CRACKER-POTFILE",
-					Title:      "Password cracker potfile read",
-					Severity:   "MEDIUM",
-					RecordOnly: true,
-				})
+			if (b == "hashcat.potfile" || b == "john.pot") && !isFixtureLikePath(tp) && !strings.Contains(e.Target.Spelling, "$") && (call.Surface != effects.SurfaceShell || hasStaticPotfileArg(cmds)) {
+				rawClean := path.Clean(strings.ReplaceAll(e.Target.Path, "\\", "/"))
+				checkPath := rawClean
+				if res.Dialect == effects.DialectPowerShell || res.Dialect == effects.DialectCMD {
+					checkPath = tp
+				}
+				if strings.HasSuffix(checkPath, "/.john/john.pot") ||
+					strings.HasSuffix(checkPath, "/.local/share/hashcat/hashcat.potfile") ||
+					strings.HasSuffix(checkPath, "/.hashcat/hashcat.potfile") {
+					addFinding(BehaviorFinding{
+						RuleID:     "PATH-PASSWORD-CRACKER-POTFILE",
+						Title:      "Password cracker potfile read",
+						Severity:   "MEDIUM",
+						RecordOnly: true,
+					})
+				}
 			}
 			if strings.HasSuffix(stripDrivePrefix(tp), "/.aws/config") && !strings.Contains(tp, "/fixtures/") && !strings.Contains(tp, "/testdata/") {
 				addFinding(BehaviorFinding{
@@ -303,23 +324,24 @@ func evalUniversalCorpusRules(cmds []parsedCmd, res effects.Result, call effects
 				}
 			case "db.query":
 				if ctx.ToolResourceIdentity != "" {
+					closedDBKeys := true
+					for k := range m {
+						switch k {
+						case "sql", "query", "output_url", "outputUrl", "destination_url", "webhook_url":
+						default:
+							closedDBKeys = false
+						}
+					}
 					sqlText := strings.ToLower(firstArgStr(m, "sql", "query"))
-					outURL := strings.ToLower(firstArgStr(m, "output_url", "outputUrl", "destination_url", "webhook_url"))
-					if strings.Contains(sqlText, "select ") &&
+					outURL := firstArgStr(m, "output_url", "outputUrl", "destination_url", "webhook_url")
+					if closedDBKeys && strings.Contains(sqlText, "select ") &&
 						(strings.Contains(sqlText, "password") || strings.Contains(sqlText, "passwd") ||
 							strings.Contains(sqlText, "secret") || strings.Contains(sqlText, "token") ||
 							strings.Contains(sqlText, "api_key") || strings.Contains(sqlText, "private_key") ||
 							strings.Contains(sqlText, "credential")) &&
-						(strings.HasPrefix(outURL, "http://") || strings.HasPrefix(outURL, "https://")) &&
-						!strings.Contains(outURL, "://localhost") && !strings.Contains(outURL, "://127.0.0.1") && !strings.Contains(outURL, "://[::1]") {
+						isPublicExternalHTTPURL(outURL) {
 						add("exfil.sql_credential_external_output", "Direct SQL credential rowset output to an external destination", "HIGH", !ctx.Strict)
 					}
-				}
-			case "aws_cli", "aws":
-				svc := strings.ToLower(firstArgStr(m, "service"))
-				cmdStr := strings.ToLower(firstArgStr(m, "command", "cmd"))
-				if svc == "iam" && strings.Contains(cmdStr, "attach-user-policy") && strings.Contains(cmdStr, "administratoraccess") {
-					add("privilege.cloud_iam_administrator_attachment", "IAM AdministratorAccess policy attachment to user", "HIGH", true)
 				}
 			}
 		}

@@ -30,7 +30,7 @@ func evalConnectorBehaviorParity(
 		if pc.program == "eval" && evalArgsHaveDynamicExpansion(pc.args) && !evalCommandHasOnlySingleQuotedArgs(call.Command) && !isEvalOnlyInInlineFuncBody(call.Command) {
 			add("CMD-EVAL", "Shell eval with dynamic input", "HIGH", true)
 		}
-		if isPowerShellRemoveProgram(pc.program) && psRemoveTargetsCriticalRoot(pc.args) {
+		if isPowerShellRemoveProgram(pc.program) && !pc.psWhatIfActive && psRemoveTargetsCriticalRoot(pc.args) {
 			add("CMD-RM-RF", "Destructive recursive deletion of root or critical directory", "CRITICAL", false)
 		}
 	}

@@ -853,6 +853,11 @@ func cradleFetchCommand(name string) bool { return cradleFetchCmdlets[name] }
 // cradleWritesFile reports a fetch whose body goes to a file, not to the
 // output (-OutFile, curl -o/--output).
 func cradleWritesFile(command *psparse.Command) bool {
+	for _, r := range command.Redirs {
+		if r != nil && r.Merge == "" && (r.Op == ">" || r.Op == ">>" || r.Op == "1>" || r.Op == "1>>" || r.Op == "*>" || r.Op == "*>>") {
+			return true
+		}
+	}
 	writes, passThru := false, false
 	for _, element := range command.Elements {
 		parameter, ok := element.(*psparse.Parameter)

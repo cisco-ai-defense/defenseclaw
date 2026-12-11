@@ -4,6 +4,7 @@
 package gateway
 
 import (
+	"context"
 	"encoding/json"
 	"slices"
 	"strings"
@@ -167,7 +168,7 @@ func v2IsSQLSurface(request trustedActionRequest, facts actionfacts.Facts) bool 
 // v2ApplySQLParity reconciles SQL behavioral findings against the exact
 // actionfacts SQL AST analysis (multi-statement, rolled-back transactions,
 // snowsql/sqlcmd, dollar-quoted COPY PROGRAM, LOAD_FILE in multi-item SELECT).
-func v2ApplySQLParity(request trustedActionRequest, facts actionfacts.Facts, findings []RuleFinding, outerCutSQLQuery bool) []RuleFinding {
+func v2ApplySQLParity(ctx context.Context, request trustedActionRequest, facts actionfacts.Facts, findings []RuleFinding, outerCutSQLQuery bool) []RuleFinding {
 	if !v2IsSQLSurface(request, facts) {
 		return findings
 	}
@@ -187,9 +188,22 @@ func v2ApplySQLParity(request trustedActionRequest, facts actionfacts.Facts, fin
 	}
 
 	strict := v2ProfileForRequest(request) == "strict"
+	gen := v2ResolveRuleGeneration(ctx, request)
 	addSQL := func(ruleID, title, sev string, alwaysAdvisory bool) {
 		if slices.ContainsFunc(out, func(f RuleFinding) bool { return f.RuleID == ruleID }) {
 			return
+		}
+		if gen != nil {
+			if (len(gen.v2DisabledRules) > 0 && gen.v2DisabledRules[strings.ToUpper(strings.TrimSpace(ruleID))]) ||
+				v2RuleTombstonedInGeneration(gen, ruleID) {
+				return
+			}
+			if packSev := effectRuleSeverity(gen, ruleID); packSev != "" {
+				sev = packSev
+			}
+		}
+		if semOwner, hasSem := semanticOwnerMetadata[ruleID]; hasSem && semOwner.alertOnly {
+			alwaysAdvisory = true
 		}
 		rf := RuleFinding{
 			RuleID:     ruleID,

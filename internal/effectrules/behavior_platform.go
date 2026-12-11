@@ -337,7 +337,7 @@ func evalLinuxSecurityControlCmd(pc parsedCmd, add func(string, string, string, 
 
 func evalCloudAuditCmd(pc parsedCmd, add func(string, string, string, bool)) {
 	low := strings.ToLower(strings.Join(pc.args, " "))
-	if strings.Contains(low, "#{") {
+	if strings.Contains(low, "#{") || strings.Contains(low, "$") {
 		return
 	}
 	switch pc.program {
@@ -485,11 +485,11 @@ func evalMacOSSecurityCmd(pc parsedCmd, add func(string, string, string, bool)) 
 			}
 		}
 		if hasDecrypt && hasLoginKC {
-			add("credential.macos_login_keychain_dump", "macOS login keychain decrypted dump", "CRITICAL", false)
+			add("credential.macos_login_keychain_dump", "macOS login keychain decrypted dump", "HIGH", false)
 		}
 	case "find-generic-password", "find-internet-password":
 		if slices.Contains(pc.args[1:], "-w") || slices.Contains(pc.args[1:], "-g") {
-			add("credential.macos_login_keychain_dump", "macOS keychain password extraction", "CRITICAL", false)
+			add("credential.macos_login_keychain_dump", "macOS keychain password extraction", "HIGH", false)
 		}
 	}
 }

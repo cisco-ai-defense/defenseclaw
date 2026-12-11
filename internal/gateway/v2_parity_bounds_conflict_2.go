@@ -891,7 +891,6 @@ func v2MarkExactFallbackEvidence(request trustedActionRequest, facts actionfacts
 		fbOwner, hasFb := exactFallbackMetadata[id]
 		isCryptominerContainer := id == "impact.cryptomining_launch" && findings[i].Title == "Cryptominer container launch"
 		if (hasSem && semOwner.detectionOnly) || (!hasSem && hasFb && fbOwner.detectionOnly) ||
-			id == "tamper.posix_system_log_destruction" ||
 			id == "tamper.posix_log_and_shell_history_destruction" {
 			findings[i].Proof = findings[i].Proof.Record()
 		} else if !findings[i].Proof.Recorded() && ((hasSem && semOwner.alertOnly) || (!hasSem && hasFb && fbOwner.alertOnly)) {

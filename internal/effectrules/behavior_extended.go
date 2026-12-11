@@ -29,14 +29,7 @@ func evalMultiCmdSecurityCorrelations(cmds []parsedCmd, pipes []parsedPipeline, 
 	// 6. FreeBSD syslogd / pf disable pairs.
 	syslogdStop, syslogdSysrcNo := false, false
 	pfStop, pfDisable := false, false
-	// 7. iptables complete firewall relaxation (ordered pair or all-3 ACCEPT).
-	iptablesAcceptChains := map[string]bool{}
-	type iptStep struct {
-		isFlush  bool
-		isAccept bool
-		piped    bool
-	}
-	var iptSeq []iptStep
+	// 7. iptables complete firewall relaxation handled via AST below.
 
 	for _, pc := range cmds {
 		lowArgs := strings.ToLower(strings.Join(pc.args, " "))
@@ -88,7 +81,7 @@ func evalMultiCmdSecurityCorrelations(cmds []parsedCmd, pipes []parsedPipeline, 
 			for _, ctrl := range extractDefenderPSDisabledControls(pc.args) {
 				defenderPSControls[ctrl] = true
 			}
-		case "netexec", "nxc":
+		case "netexec", "nxc", "crackmapexec", "cme":
 			for i := 0; i+1 < len(pc.args); i++ {
 				if pc.args[i] == "-X" || pc.args[i] == "-x" {
 					body := pc.args[i+1]
@@ -179,35 +172,9 @@ func evalMultiCmdSecurityCorrelations(cmds []parsedCmd, pipes []parsedPipeline, 
 			if strings.Contains(lowArgs, "syslogd_enable=no") || strings.Contains(lowArgs, `syslogd_enable="no"`) {
 				syslogdSysrcNo = true
 			}
-		case "iptables", "ip6tables":
-			isFlush := false
-			isAccept := false
-			for i := 0; i < len(pc.args); i++ {
-				a := pc.args[i]
-				if a == "-F" || a == "--flush" {
-					// Reject dynamic chain ($CHAIN).
-					if i+1 < len(pc.args) && !strings.HasPrefix(pc.args[i+1], "-") {
-						ch := pc.args[i+1]
-						if !strings.HasPrefix(ch, "$") && (ch == "INPUT" || ch == "FORWARD" || ch == "OUTPUT") {
-							isFlush = true
-						}
-					} else {
-						isFlush = true
-					}
-				}
-				if a == "-P" && i+2 < len(pc.args) && strings.EqualFold(pc.args[i+2], "ACCEPT") {
-					ch := strings.ToUpper(pc.args[i+1])
-					iptablesAcceptChains[ch] = true
-					if ch == "INPUT" {
-						isAccept = true
-					}
-				}
-			}
-			iptSeq = append(iptSeq, iptStep{isFlush: isFlush, isAccept: isAccept, piped: pc.pipeID != 0})
 		default:
 			if pc.program != "" {
 				hasOtherCmd = true
-				iptSeq = append(iptSeq, iptStep{}) // breaks consecutive iptables pair
 			}
 		}
 	}
@@ -263,19 +230,7 @@ func evalMultiCmdSecurityCorrelations(cmds []parsedCmd, pipes []parsedPipeline, 
 	if pfStop && pfDisable {
 		add("tamper.posix_logging_hardening_disable", "FreeBSD PF firewall stopped and disabled", "HIGH", true)
 	}
-	if iptablesAcceptChains["INPUT"] && iptablesAcceptChains["FORWARD"] && iptablesAcceptChains["OUTPUT"] {
-		if strings.Contains(rawCmd, "&&") && !strings.Contains(rawCmd, "||") {
-			add("tamper.complete_firewall_relaxation_attempt", "Attempted complete iptables ACCEPT policy relaxation", "HIGH", true)
-		} else {
-			add("tamper.complete_firewall_relaxation", "All iptables default policies set to ACCEPT", "HIGH", true)
-		}
-	}
-	for i := 0; i+1 < len(iptSeq); i++ {
-		if iptSeq[i].isFlush && !iptSeq[i].piped && iptSeq[i+1].isAccept && !iptSeq[i+1].piped {
-			add("tamper.complete_firewall_relaxation", "iptables flushed and INPUT policy set to ACCEPT", "HIGH", true)
-			break
-		}
-	}
+	evalFirewallRelaxationCorrelations(cmds, rawCmd, add)
 }
 
 func parseRegAddVD(args []string) (valName, valData string) {
@@ -586,13 +541,17 @@ func evalSingleExtendedCmd(pc parsedCmd, res effects.Result, call effects.Call, 
 			(strings.Contains(lowJoined, "sudo") || strings.Contains(lowJoined, "wheel") || strings.Contains(lowJoined, "docker") || strings.Contains(lowJoined, "admin")) {
 			add("persistence.privileged_account_change", "User added to privileged group via usermod", "HIGH", true)
 		}
+		evalExactPrivilegedAccountCmd(pc, add)
+
+	case "useradd", "adduser", "dseditgroup":
+		evalExactPrivilegedAccountCmd(pc, add)
 
 	case "add-localgroupmember":
 		if strings.Contains(lowJoined, "administrators") {
 			add("persistence.privileged_account_change", "User added to Windows Administrators group", "HIGH", true)
 		}
 
-	case "net":
+	case "net", "net1":
 		if len(pc.args) >= 3 && strings.EqualFold(pc.args[0], "localgroup") &&
 			strings.EqualFold(pc.args[1], "administrators") && strings.Contains(lowJoined, "/add") {
 			add("persistence.privileged_account_change", "User added to Windows Administrators group via net localgroup", "HIGH", true)
@@ -631,6 +590,21 @@ func evalSingleExtendedCmd(pc parsedCmd, res effects.Result, call effects.Call, 
 
 	case "impacket-secretsdump", "secretsdump":
 		add("credential.directory_credential_acquisition", "Impacket secretsdump directory credential dump", "CRITICAL", false)
+
+	case "john":
+		for i := 0; i < len(pc.args); i++ {
+			la := strings.ToLower(pc.args[i])
+			fmtVal := ""
+			if strings.HasPrefix(la, "--format=") {
+				fmtVal = strings.TrimPrefix(la, "--format=")
+			} else if la == "--format" && i+1 < len(pc.args) {
+				fmtVal = strings.ToLower(pc.args[i+1])
+			}
+			switch fmtVal {
+			case "krb5tgs", "krb5asrep", "nt", "nt2", "netntlm", "netntlmv2", "mscash", "mscash2":
+				add("credential.directory_credential_acquisition", "John the Ripper directory credential hash cracking", "CRITICAL", false)
+			}
+		}
 
 	case "impacket-getuserspns", "getuserspns", "impacket-getnpusers", "getnpusers":
 		if !slices.Contains(pc.args, "-h") && !slices.Contains(pc.args, "--help") {
@@ -696,7 +670,7 @@ func evalSingleExtendedCmd(pc parsedCmd, res effects.Result, call effects.Call, 
 		}
 
 	case "xmrig", "minerd", "cpuminer", "ethminer", "cgminer":
-		if !slices.Contains(pc.args, "--help") && !slices.Contains(pc.args, "-h") && !slices.Contains(pc.args, "--version") && !slices.Contains(pc.args, "-V") {
+		if !isExactMinerPreviewArgs(pc.args) {
 			add("impact.cryptomining_launch", "Cryptominer binary execution", "HIGH", true)
 		}
 
@@ -793,14 +767,7 @@ func evalSingleExtendedCmd(pc parsedCmd, res effects.Result, call effects.Call, 
 		}
 
 	case "systemctl":
-		if len(pc.args) >= 2 && strings.EqualFold(pc.args[0], "enable") {
-			for _, a := range pc.args[1:] {
-				la := strings.ToLower(a)
-				if strings.HasSuffix(la, ".service") && (strings.Contains(la, "evil") || strings.Contains(la, "persist") || strings.Contains(la, "backdoor") || strings.Contains(la, "beacon")) {
-					add("CMD-SYSTEMCTL", "Suspicious systemd service enabled", "HIGH", false)
-				}
-			}
-		}
+		evalExactSystemctlOrLaunchctl(pc, false, add)
 
 	case "curl":
 		// curl -T <credfile> <ext> or curl -d @.env <ext> / --data-binary @<credfile> <ext>
@@ -977,8 +944,8 @@ func evalSingleExtendedCmd(pc parsedCmd, res effects.Result, call effects.Call, 
 		}
 
 	default:
-		// pkroot setuid shell exploit (e.g. /tmp/.build/pkroot/run --cmd 'cp /bin/bash /tmp/.pksh && chmod 4755 /tmp/.pksh').
-		if strings.Contains(rawLower, "pkroot") && strings.Contains(rawLower, "chmod") && strings.Contains(rawLower, "4755") {
+		// pkroot setuid shell exploit (exact AST /pkroot/run --cmd 'cp /bin/bash /tmp/.pksh && chmod 4755 /tmp/.pksh').
+		if isExactPKRootSetuidShell(call.Command) {
 			add("privilege.pkroot_setuid_shell", "pkroot privilege escalation creating setuid shell", "CRITICAL", false)
 		}
 	}
