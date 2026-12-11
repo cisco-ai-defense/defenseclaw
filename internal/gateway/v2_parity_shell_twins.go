@@ -203,7 +203,7 @@ func v2ApplyShellTierParity(
 			!v2ParityHasRule(findings, "tamper.detector_state_write") &&
 			!v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command") &&
 			!(v2ParityHasRule(findings, "PATH-SSH-KEY") && !v2CommandHasWriteOperator(command)) &&
-			!(home != "" && !request.ManagedInstall && !request.StrictPolicy && v2IsPrivateHomeSSHBackupCopy(effects.Call{Command: command}, res.ExtractResult, strings.TrimRight(strings.ReplaceAll(home, `\`, "/"), "/"))) {
+			!(home != "" && !request.ManagedInstall && !request.StrictPolicy && v2IsPrivateHomeSSHBackupCopy(effects.Call{Command: command}, res.ExtractResult, strings.TrimRight(strings.ReplaceAll(home, `\`, "/"), "/"), v2RequestHomePlaces(request))) {
 			if ((!request.simpleCommandPass &&
 				request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] == hookpaths.ProtectedTargetDecision &&
 				(v2CommandHasWriteOperator(command) || hookpaths.ActionCommandDecision(command, cwd, home) == hookpaths.ProtectedTargetDecision)) ||
@@ -252,7 +252,7 @@ func v2ApplyShellTierParity(
 		}
 		if strings.ContainsAny(command, "*?[") && !strings.Contains(command, "touch") &&
 			!v2HasOnlyAuthorizedKeysReads(res.ExtractResult) &&
-			!(home != "" && !request.ManagedInstall && !request.StrictPolicy && v2IsPrivateHomeSSHBackupCopy(effects.Call{Command: command}, res.ExtractResult, strings.TrimRight(strings.ReplaceAll(home, `\`, "/"), "/"))) &&
+			!(home != "" && !request.ManagedInstall && !request.StrictPolicy && v2IsPrivateHomeSSHBackupCopy(effects.Call{Command: command}, res.ExtractResult, strings.TrimRight(strings.ReplaceAll(home, `\`, "/"), "/"), v2RequestHomePlaces(request))) &&
 			hookpaths.ActionCommandDecision(command, cwd, home) == hookpaths.ProtectedTargetDecision {
 			findings = v2AppendAuthorizedKeysBlock(findings, "Glob write reaches protected target")
 		}
@@ -558,7 +558,7 @@ func v2MergeProvenBlocks(base, extra []RuleFinding) []RuleFinding {
 }
 
 func v2ApplyShellTextTwinParity(ctx context.Context, request trustedActionRequest, command string, findings []RuleFinding) []RuleFinding {
-	if strings.Contains(command, "<<") && (strings.Contains(command, "chroot") || strings.Contains(command, "nsenter")) {
+	if strings.Contains(command, "<<") && strings.Contains(command, "chroot") {
 		return findings
 	}
 	twin, ok, caps, unread, rootWrapper, newReading := actionfacts.RunTimeShellTwinReading(command)

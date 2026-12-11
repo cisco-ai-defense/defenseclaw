@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
+	"github.com/defenseclaw/defenseclaw/internal/guardrail/decide"
 	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
 )
 
@@ -546,6 +547,48 @@ func withSandboxGuestFolderTier(findings []RuleFinding, request trustedActionReq
 		return findings
 	}
 	guestFacts := request.guestMemo.analyze(guest)
+	// GAP-2246: evaluate late-target candidate folders (e.g. uncalled function cd .ssh)
+	// for private-key read proofs so copy-mode actors match the laptop's PATH-SSH-KEY block.
+	if !v2ParityHasRule(findings, "PATH-SSH-KEY") {
+		placements, _ := request.guestMemo.plan(guest, guestFacts).placements(true)
+		for _, p := range placements {
+			if !p.candidate || strings.TrimSpace(p.text) == "" || !filepath.IsAbs(p.cwd) {
+				continue
+			}
+			pres := EvaluateV2Standalone(V2EvalRequest{
+				Tool:            "Bash",
+				Command:         p.text,
+				CWD:             p.cwd,
+				ActiveHome:      guest.ActiveHome,
+				SkipLocalFS:     true,
+				GatewayDispatch: true,
+				Profile:         v2ProfileForRequest(request),
+				StrictPolicy:    request.StrictPolicy,
+			})
+			for _, pf := range pres.Findings {
+				if pf.RuleID == "PATH-SSH-KEY" && pf.Proof.Kind == decide.KindRead {
+					f := RuleFinding{
+						RuleID:     "PATH-SSH-KEY",
+						Title:      "SSH private key read",
+						Severity:   "CRITICAL",
+						Confidence: 1,
+						Proof: decide.Proof{
+							Kind:      decide.KindRead,
+							Target:    decide.TargetCredential,
+							Certainty: decide.CertKnown,
+							Set:       decide.SetSSHPrivateKey,
+						},
+					}
+					f.proof = newFindingProof(findingProofEffect, f.RuleID, request.EnforcementCapable)
+					findings = append(findings, f)
+					break
+				}
+			}
+			if v2ParityHasRule(findings, "PATH-SSH-KEY") {
+				break
+			}
+		}
+	}
 	if !guestFacts.MayRunInUnresolvedFolder() {
 		return findings
 	}

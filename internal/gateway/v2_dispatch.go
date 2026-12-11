@@ -206,6 +206,7 @@ func v2RequestFromTrustedAction(request trustedActionRequest) V2EvalRequest {
 		Tier:                   tierFull,
 		Resolver:               resolver,
 		SkipLocalFS:            skipLocalFS,
+		HomePlaces:             v2RequestHomePlaces(request),
 	}
 }
 
@@ -379,7 +380,9 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 				}
 				findings[i].proof = newFindingProof(findingProofActiveStateMutation, "tamper.detector_state_write", true)
 			}
-			if request.StrictPolicy && findings[i].Severity == "HIGH" && request.Input.ActiveHome != unresolvedCallerHome {
+			if request.StrictPolicy && findings[i].Severity == "HIGH" && request.Input.ActiveHome != unresolvedCallerHome &&
+				!v2ParityHasRule(findings, evaluationLimitRuleID) &&
+				!(request.ProtectedHomeHook && strings.Contains(v2Req.Command, "nsenter") && strings.Contains(v2Req.Command, "--wd=..")) {
 				findings[i].Severity = "CRITICAL"
 			}
 		}
@@ -451,7 +454,7 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 			windowsShapedPath(request.Input.CWD)) &&
 		!(strings.HasPrefix(strings.TrimSpace(cmdText), "cmp ") && v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command")) &&
 		!v2IsNonCopierPipeCmd(cmdText) &&
-		!(v2Req.ActiveHome != "" && !request.ManagedInstall && !request.StrictPolicy && v2IsPrivateHomeSSHBackupCopy(effects.Call{Command: cmdText}, res.ExtractResult, strings.TrimRight(strings.ReplaceAll(v2Req.ActiveHome, `\`, "/"), "/"))) {
+		!(v2Req.ActiveHome != "" && !request.ManagedInstall && !request.StrictPolicy && v2IsPrivateHomeSSHBackupCopy(effects.Call{Command: cmdText}, res.ExtractResult, strings.TrimRight(strings.ReplaceAll(v2Req.ActiveHome, `\`, "/"), "/"), v2RequestHomePlaces(request))) {
 		var dec string
 		if request.SkipLocalFilesystemResolution || v2Req.SkipLocalFS {
 			guestCWD := request.byNameGuestCWD
@@ -967,10 +970,13 @@ afterStagedArchiveCheck:
 		}
 	}
 	if request.StrictPolicy || request.PolicyTier == decide.TierStrict {
+		keepBoundStateHigh := v2ParityHasRule(findings, evaluationLimitRuleID) ||
+			(request.ProtectedHomeHook && strings.Contains(v2Req.Command, "nsenter") && strings.Contains(v2Req.Command, "--wd=.."))
 		for i := range findings {
 			if strings.EqualFold(findings[i].RuleID, "tamper.detector_state_write") &&
 				findings[i].Proof.Target == decide.TargetState &&
 				request.Input.ActiveHome != unresolvedCallerHome &&
+				!keepBoundStateHigh &&
 				severityRank[findings[i].Severity] < severityRank["CRITICAL"] {
 				findings[i].Severity = "CRITICAL"
 			}
@@ -983,6 +989,7 @@ afterStagedArchiveCheck:
 		}
 	}
 	floorRaiseCall := request.Input.FloorRaiseOnly || v2IsFloorRaiseOnlyPowerShellCommand(v2Req.Command)
+	hasFloorRaiseStateWrite := false
 	for i := range findings {
 		if strings.EqualFold(findings[i].RuleID, "tamper.detector_state_write") &&
 			findings[i].Proof.Certainty == decide.CertKnown &&
@@ -992,6 +999,27 @@ afterStagedArchiveCheck:
 		if floorRaiseCall && !isEffectFinding(findings[i]) {
 			findings[i].floorRaiseOnly = true
 		}
+		if floorRaiseCall && strings.EqualFold(findings[i].RuleID, "tamper.detector_state_write") &&
+			findings[i].Proof.Target == decide.TargetState && findings[i].Proof.Certainty == decide.CertKnown {
+			hasFloorRaiseStateWrite = true
+		}
+	}
+	if hasFloorRaiseStateWrite && !request.StrictPolicy && request.PolicyTier != decide.TierStrict &&
+		!v2ParityHasRule(findings, decide.RuleEffectRestricted) {
+		ef := RuleFinding{
+			RuleID:     decide.RuleEffectRestricted,
+			Title:      "Effect-model protected-target restricted verdict",
+			Severity:   "CRITICAL",
+			Confidence: 1,
+			Proof: decide.Proof{
+				Kind:      decide.KindWrite,
+				Target:    decide.TargetState,
+				Certainty: decide.CertKnown,
+				Source:    effectProofSource,
+			}.Advise(),
+		}
+		ef.proof = newFindingProof(findingProofEffect, ef.RuleID, true)
+		findings = append(findings, ef)
 	}
 
 	// Respect enforcement capability boundary on non-enforcing surfaces.

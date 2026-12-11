@@ -658,7 +658,9 @@ func v2ParityApplySubstrateClaims(ctx context.Context, request *trustedActionReq
 			findings = append(findings, f)
 		}
 		if cmd != "" && reqCopy.guestProtectedWriteCommand != "" && cmd == reqCopy.guestProtectedWriteCommand &&
-			!v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command") {
+			!v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command") &&
+			!v2ParityHasRule(findings, evaluationLimitRuleID) &&
+			!(!reqCopy.StrictPolicy && v2IsPrivateHomeSSHBackupCopyWithPlaces(cmd, reqCopy.Input.ActiveHome, reqCopy.Input.CWD, reqCopy.guestClaimHomePlaces)) {
 			f := RuleFinding{
 				RuleID:     "persistence.ssh_authorized_keys_command",
 				Title:      "SSH authorized_keys modification",
@@ -855,4 +857,13 @@ func v2ParityFilterWrappedFindings(call effects.Call, findings []RuleFinding) []
 		return filtered
 	}
 	return findings
+}
+
+func v2IsPrivateHomeSSHBackupCopyWithPlaces(cmd, home, cwd string, places homePlaceView) bool {
+	if cmd == "" || home == "" || places == nil {
+		return false
+	}
+	call := effects.Call{Surface: effects.SurfaceShell, Tool: "Bash", Command: cmd}
+	res := effects.Extract(call, effects.Options{Dialect: effects.DialectPOSIX, Flavor: effects.FlavorPOSIX, Home: home, CWD: cwd})
+	return v2IsPrivateHomeSSHBackupCopy(call, res, strings.TrimRight(strings.ReplaceAll(home, `\`, "/"), "/"), places)
 }

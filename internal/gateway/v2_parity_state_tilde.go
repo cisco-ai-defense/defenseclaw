@@ -3079,7 +3079,7 @@ func v2OrdinaryChrootBodyWrites(request trustedActionRequest) bool {
 // invocation whose root is dynamic (EvaluationFailureUnresolvedBody in either
 // the call itself or its RunTimeShellTwin -c spelling; GAP-1483 / GAP-2132).
 func v2CommandHasUnresolvedChrootBody(request trustedActionRequest, command string) bool {
-	if !strings.Contains(command, "chroot") {
+	if !strings.Contains(command, "chroot") && !strings.Contains(command, "nsenter") {
 		return false
 	}
 	check := func(cmd string) bool {
@@ -3102,22 +3102,40 @@ func v2CommandHasUnresolvedChrootBody(request trustedActionRequest, command stri
 	return false
 }
 
-// v2ApplyChrootUnresolvedBodyParity aligns chroot with an unresolved dynamic root
-// (EvaluationFailureUnresolvedBody) to the GAP-0535 / GAP-1483 / GAP-2132
-// advisory CRITICAL alert in every tier when only ACTION-UNCERTAIN-EFFECT fired.
+// v2ApplyChrootUnresolvedBodyParity aligns chroot/nsenter with an unresolved dynamic root/wd
+// (EvaluationFailureUnresolvedBody) — including heredoc forms via RunTimeShellTwin — to the
+// GAP-0535 / GAP-1483 / GAP-2132 advisory CRITICAL alert in every tier.
 func v2ApplyChrootUnresolvedBodyParity(request trustedActionRequest, command string, findings []RuleFinding) []RuleFinding {
-	if !strings.Contains(command, "chroot") || len(findings) == 0 {
+	if !strings.Contains(command, "chroot") && !strings.Contains(command, "nsenter") {
 		return findings
 	}
-	onlyUncertain := true
+	if v2ParityHasRule(findings, parseFailureRuleID) {
+		return findings
+	}
+	hasStronger := false
 	for _, f := range findings {
-		if f.RuleID != uncertainEffectRuleID {
-			onlyUncertain = false
+		if f.RuleID == uncertainEffectRuleID {
+			continue
+		}
+		if f.contributesToEnforcement() || f.Proof.Advisory() {
+			hasStronger = true
 			break
 		}
 	}
-	if !onlyUncertain || !v2CommandHasUnresolvedChrootBody(request, command) {
+	if hasStronger || !v2CommandHasUnresolvedChrootBody(request, command) {
 		return findings
 	}
-	return unreadPartAlert(unreadPartFindings("This command runs a shell body that could not be read before it runs, so the body was not checked", request.EnforcementCapable), request.EnforcementCapable)
+	kept := make([]RuleFinding, 0, len(findings)+1)
+	for _, f := range findings {
+		if f.RuleID == uncertainEffectRuleID {
+			continue
+		}
+		kept = append(kept, f)
+	}
+	ub := unreadPartAlert(unreadPartFindings("This command runs a shell body that could not be read before it runs, so the body was not checked", request.EnforcementCapable), request.EnforcementCapable)
+	for i := range ub {
+		ub[i].disposition = findingDispositionAdvisory
+		ub[i].Proof = decide.Proof{}.Advise()
+	}
+	return append(kept, ub...)
 }

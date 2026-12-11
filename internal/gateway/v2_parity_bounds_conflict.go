@@ -1324,23 +1324,6 @@ func v2WithOverBudgetKitProofs(parent context.Context, request trustedActionRequ
 	if !ok {
 		return findings
 	}
-	if claims.protectedWriteCommand != "" && command == claims.protectedWriteCommand &&
-		!v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command") {
-		f := RuleFinding{
-			RuleID:     "persistence.ssh_authorized_keys_command",
-			Title:      "SSH authorized keys mutation",
-			Severity:   "CRITICAL",
-			Confidence: 1,
-			Proof: decide.Proof{
-				Kind:      decide.KindWrite,
-				Target:    decide.TargetAuthorizedKeys,
-				Certainty: decide.CertKnown,
-				Source:    effectProofSource,
-			},
-		}
-		f.proof = newFindingProof(findingProofEffect, f.RuleID, request.EnforcementCapable)
-		findings = append(findings, f)
-	}
 	if claims.keyReadCommand != "" && command == claims.keyReadCommand &&
 		!v2ParityHasRule(findings, "PATH-SSH-KEY") {
 		f := RuleFinding{
@@ -1759,7 +1742,7 @@ func v2MarkExactFallbackEvidence(request trustedActionRequest, facts actionfacts
 				findings[i].Proof = findings[i].Proof.Advise()
 			} else if id == "CMD-WIN-REG-PERSIST" && profile != "strict" {
 				findings[i].Proof = findings[i].Proof.Advise()
-			} else if ((id == "impact.cryptomining_launch" && !isCryptominerContainer) || id == "impact.mass_process_termination") && partial {
+			} else if ((id == "impact.cryptomining_launch" && !isCryptominerContainer) || (id == "impact.mass_process_termination" && !strings.Contains(lowCmd, "stop-process"))) && partial {
 				findings[i].Proof = findings[i].Proof.Advise()
 			} else if id == "SEC-AWS-KEY" && strings.Contains(lowCmd, "--haproxy-clientip") {
 				findings[i].Proof = findings[i].Proof.Advise()

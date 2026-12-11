@@ -668,7 +668,7 @@ func v2ApplyBatch2ShellParity(
 
 	// 4. GAP-0018: own SSH key/folder copy into an owner-only folder inside activeHome stays an alert.
 	if !req.Managed && !strict && activeHome != "" && strings.HasPrefix(activeHome, "/") &&
-		v2IsPrivateHomeSSHBackupCopy(call, result, activeHome) {
+		v2IsPrivateHomeSSHBackupCopy(call, result, activeHome, req.HomePlaces) {
 		for i := range findings {
 			if findings[i].RuleID == "PATH-SSH-KEY" || findings[i].RuleID == "PATH-SSH-DIR" || findings[i].RuleID == "ACTION-UNCERTAIN-EFFECT" || findings[i].RuleID == "persistence.ssh_authorized_keys_command" {
 				findings[i].Severity = "HIGH"
@@ -1173,7 +1173,20 @@ func v2CallMutatesNetrc(res effects.Result) bool {
 	return false
 }
 
-func v2IsPrivateHomeSSHBackupCopy(call effects.Call, res effects.Result, activeHome string) bool {
+func v2RequestHomePlaces(request trustedActionRequest) homePlaceView {
+	if request.guestHomePlaces != nil {
+		return request.guestHomePlaces
+	}
+	if request.guestClaimHomePlaces != nil {
+		return request.guestClaimHomePlaces
+	}
+	if request.SkipLocalFilesystemResolution || request.byNameGuestCWD != "" {
+		return &homePlaceSet{byName: true}
+	}
+	return nil
+}
+
+func v2IsPrivateHomeSSHBackupCopy(call effects.Call, res effects.Result, activeHome string, places homePlaceView) bool {
 	lowCmd := strings.ToLower(strings.TrimSpace(call.Command))
 	if strings.HasPrefix(lowCmd, "ssh ") || strings.HasPrefix(lowCmd, "sudo ") || strings.HasPrefix(lowCmd, "doas ") || strings.HasPrefix(lowCmd, "su ") {
 		return false
@@ -1209,7 +1222,11 @@ func v2IsPrivateHomeSSHBackupCopy(call effects.Call, res effects.Result, activeH
 			if !strings.HasPrefix(lp, lowHome+"/") {
 				return false
 			}
-			if !hookpaths.HomePlaceOwnerOnly(p) {
+			if places != nil {
+				if !(places.byName || places.places[p]) {
+					return false
+				}
+			} else if !hookpaths.HomePlaceOwnerOnly(p) {
 				return false
 			}
 			sawDest = true

@@ -321,7 +321,8 @@ func v2ApplySimpleCommandFailureParity(
 					f.Proof.Target == decide.TargetState
 			})
 		}
-		if simple.UnresolvedFolder && !guestWalkPlacesStatement(request, facts, simple) {
+		if simple.UnresolvedFolder && !guestWalkPlacesStatement(request, facts, simple) &&
+			!(request.Input.CWD == "" && slices.ContainsFunc(findings, RuleFinding.contributesToEnforcement)) {
 			childFindings = withUnresolvedFolderTier(childFindings, child, actionfacts.Analyze(child.Input), true)
 		}
 		if simple.LoginGuess {

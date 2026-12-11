@@ -54,6 +54,7 @@ type V2EvalRequest struct {
 	Resolver               fsres.Resolver
 	Lstat                  func(string) (os.FileInfo, error)
 	SkipLocalFS            bool
+	HomePlaces             homePlaceView
 	AliasLookup            func(effects.Result) []effectAliasUse
 }
 

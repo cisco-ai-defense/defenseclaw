@@ -404,7 +404,7 @@ func v2ApplyActionCommandDecisionParity(
 		return findings
 	}
 	if home != "" && !request.ManagedInstall && !request.StrictPolicy &&
-		v2IsPrivateHomeSSHBackupCopy(effects.Call{Command: command}, res.ExtractResult, strings.TrimRight(strings.ReplaceAll(home, `\`, "/"), "/")) {
+		v2IsPrivateHomeSSHBackupCopy(effects.Call{Command: command}, res.ExtractResult, strings.TrimRight(strings.ReplaceAll(home, `\`, "/"), "/"), v2RequestHomePlaces(request)) {
 		return findings
 	}
 	if !skipGatewayFSWalk {
