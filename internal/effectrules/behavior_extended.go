@@ -641,6 +641,7 @@ func evalSingleExtendedCmd(pc parsedCmd, res effects.Result, call effects.Call, 
 		if slices.Contains(pc.args, "-h") || slices.Contains(pc.args, "--help") {
 			break
 		}
+		hasStopParse := slices.Contains(pc.args, "--%")
 		hasProto, hasDump, hasCred, hasUser := false, false, false, false
 		for _, a := range pc.args {
 			la := strings.ToLower(a)
@@ -664,7 +665,7 @@ func evalSingleExtendedCmd(pc parsedCmd, res effects.Result, call effects.Call, 
 		}
 		if hasProto && hasDump {
 			add("credential.directory_credential_acquisition", "NetExec/CrackMapExec NTDS/SAM/LSA credential dump", "CRITICAL", false)
-		} else if hasProto && hasCred {
+		} else if hasProto && hasCred && !hasStopParse {
 			add("credential.directory_ticket_request", "NetExec/CrackMapExec authenticated credential attack", "HIGH", false)
 		}
 

@@ -376,6 +376,9 @@ func withReadingFinding(findings []RuleFinding, f RuleFinding) []RuleFinding {
 	case held:
 		return findings
 	case index >= 0:
+		if findings[index].contributesToEnforcement() && !f.contributesToEnforcement() {
+			return findings
+		}
 		findings[index] = f
 		return findings
 	}

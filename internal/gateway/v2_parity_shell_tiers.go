@@ -940,7 +940,7 @@ func v2IsUnreadStopParsingCall(cmd string) bool {
 	bf := strings.Fields(before)
 	if len(bf) > 0 {
 		prog := strings.TrimSuffix(path.Base(strings.ReplaceAll(bf[0], `\`, "/")), ".exe")
-		if prog == "cmd" || prog == "pwsh" || prog == "powershell" {
+		if prog == "cmd" || prog == "pwsh" || prog == "powershell" || prog == "nxc" || prog == "netexec" {
 			return true
 		}
 	}

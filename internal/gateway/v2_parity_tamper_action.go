@@ -1232,6 +1232,12 @@ func v2UnwrapCommandArgv(argv []string) []string {
 				return argv
 			}
 			argv = argv[i:]
+		case "xargs":
+			start, _, ok := actionfacts.XargsProgram(argv)
+			if !ok || start <= 0 || start >= len(argv) {
+				return argv
+			}
+			argv = argv[start:]
 		default:
 			return argv
 		}
@@ -1240,6 +1246,13 @@ func v2UnwrapCommandArgv(argv []string) []string {
 }
 
 func v2AllInlinePythonReadOnly(command string, facts actionfacts.Facts) bool {
+	return v2AllInlinePythonReadOnlyDepth(command, facts, 0)
+}
+
+func v2AllInlinePythonReadOnlyDepth(command string, facts actionfacts.Facts, depth int) bool {
+	if depth > 3 {
+		return false
+	}
 	for _, p := range facts.Paths {
 		switch p.Access {
 		case actionfacts.PathAccessWrite, actionfacts.PathAccessAppend, actionfacts.PathAccessDelete, actionfacts.PathAccessMetadata:
@@ -1264,6 +1277,14 @@ func v2AllInlinePythonReadOnly(command string, facts actionfacts.Facts) bool {
 				return false
 			}
 			found = true
+		case prog == "sh" || prog == "bash" || prog == "dash" || prog == "zsh":
+			body, ok := v2InlineCodeFlagValue(argv, "-c")
+			if ok && body != "" {
+				if !v2AllInlinePythonReadOnlyDepth(body, actionfacts.Analyze(actionfacts.Input{Tool: "Bash", Command: body, DialectHint: actionfacts.DialectPOSIX}), depth+1) {
+					return false
+				}
+				found = true
+			}
 		case prog == "node" || prog == "nodejs" || prog == "bun" || prog == "ruby" || prog == "php" || prog == "perl":
 			return false
 		}
@@ -1307,6 +1328,15 @@ func v2AllInlinePythonReadOnly(command string, facts actionfacts.Facts) bool {
 					return false
 				}
 				found = true
+			case prog == "sh" || prog == "bash" || prog == "dash" || prog == "zsh":
+				body, ok := v2InlineCodeFlagValue(words, "-c")
+				if ok && body != "" {
+					if !v2AllInlinePythonReadOnlyDepth(body, actionfacts.Analyze(actionfacts.Input{Tool: "Bash", Command: body, DialectHint: actionfacts.DialectPOSIX}), depth+1) {
+						bad = true
+						return false
+					}
+					found = true
+				}
 			case prog == "node" || prog == "nodejs" || prog == "bun" || prog == "ruby" || prog == "php" || prog == "perl":
 				bad = true
 			}
@@ -1324,7 +1354,13 @@ func v2StaticSyntaxWord(w *syntax.Word) string {
 	for _, part := range w.Parts {
 		switch p := part.(type) {
 		case *syntax.Lit:
-			b.WriteString(p.Value)
+			v := p.Value
+			for i := 0; i < len(v); i++ {
+				if v[i] == '\\' && i+1 < len(v) {
+					i++
+				}
+				b.WriteByte(v[i])
+			}
 		case *syntax.SglQuoted:
 			b.WriteString(p.Value)
 		case *syntax.DblQuoted:

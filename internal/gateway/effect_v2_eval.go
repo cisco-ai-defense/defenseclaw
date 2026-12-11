@@ -294,7 +294,7 @@ func v2HasOnlyDestMayBeDirReason(f *semanticpb.EffectFact) bool {
 	return true
 }
 
-func v2ProtectedSets(result effects.Result, f *semanticpb.EffectFact, t *semanticpb.EffectTarget, kind string, call effects.Call, home string, resolver fsres.Resolver, flavor effects.Flavor) (known, maybe []string) {
+func v2ProtectedSets(result effects.Result, f *semanticpb.EffectFact, t *semanticpb.EffectTarget, kind string, call effects.Call, cwd, home string, resolver fsres.Resolver, flavor effects.Flavor) (known, maybe []string) {
 	prog := strings.ToLower(f.GetOrigin().GetProgram())
 	canonicalKnown := (f.GetTargetState() == "known" && f.GetRoleState() == "known" && len(f.GetReasons()) == 0 || effectrules.EnvInput(f)) && t.GetPath() != ""
 	destMayBeDirOnly := t.GetPath() != "" && v2HasOnlyDestMayBeDirReason(f)
@@ -356,6 +356,12 @@ func v2ProtectedSets(result effects.Result, f *semanticpb.EffectFact, t *semanti
 			// Safe chmod 700 ~/.ssh sets standard SSH directory permissions without modifying authorized_keys.
 		case kind == string(effects.KindPermissionChange) && m.GetSet() == effectrules.SetSelfProtection && (reason == "dir" || reason == "protected_dir"):
 			// Folder-level chown/chmod on ~/.defenseclaw itself does not overwrite state files (GAP-2045).
+		case m.GetSet() == effectrules.SetSelfProtection &&
+			v2IsCopySourceDotDotSelfNoOp(call, cwd, home):
+			// Copying ~/.defenseclaw/.. (which cleans to ~) into ~ is a self no-op.
+		case reason == "cwd" && f.GetOrigin().GetDialect() == string(effects.DialectPowerShell) &&
+			kind == string(effects.KindRead):
+			// PowerShell reads after Set-Location $var stay in the hook folder (v2_unresolved_folder.go).
 		case reason == "cwd" && f.GetOrigin().GetDialect() == string(effects.DialectPowerShell) &&
 			m.GetSet() == effectrules.SetSelfProtection && !strings.Contains(strings.ToLower(t.GetKey()), ".defenseclaw"):
 			// Documented GAP-1556/GAP-2259 limit: bare config.yaml under dynamic/moved PowerShell CWD stays allow.
@@ -555,6 +561,9 @@ func v2ClassifyEffects(result effects.Result, facts []*semanticpb.EffectFact, ca
 	fullyAccounted := len(result.Unknowns) == 0
 	var touchSets []string
 
+	if v2IsCopySourceDotDotSelfNoOp(call, cwd, env.Home) {
+		return out
+	}
 	guardingChmod := v2IsGuardingChmodCommand(call.Command)
 	for _, f := range facts {
 		t := f.GetTarget()
@@ -612,7 +621,7 @@ func v2ClassifyEffects(result effects.Result, facts []*semanticpb.EffectFact, ca
 		if g := t.GetGlob(); g != "" && v2DeadWildcardDotDotGlob(g, firstRes, flavor) {
 			continue
 		}
-		known, maybe := v2ProtectedSets(result, f, t, kind, call, env.Home, firstRes, flavor)
+		known, maybe := v2ProtectedSets(result, f, t, kind, call, cwd, env.Home, firstRes, flavor)
 		if proof, ok := v2KnownCredentialFileUploadProof(result, f, flavor, res...); ok && fullyAccounted && len(c.uploadProofs) == 0 {
 			c.uploadProofs = append(c.uploadProofs, proof)
 		}
@@ -1313,4 +1322,106 @@ func v2CommandMayChangeDirectory(cmd string) bool {
 		}
 	}
 	return false
+}
+
+// v2IsCopySourceDotDotSelfNoOp reports a `cp -t <home> .defenseclaw/..` (or
+// `cp -rt ~ .defenseclaw/..`) command where every source path cleans to the
+// exact same directory as the destination home directory (a self no-op).
+func v2IsCopySourceDotDotSelfNoOp(call effects.Call, cwd, home string) bool {
+	if home == "" || call.Command == "" ||
+		!strings.Contains(call.Command, "cp") ||
+		!strings.Contains(call.Command, "..") ||
+		!strings.Contains(strings.ToLower(call.Command), ".defenseclaw") {
+		return false
+	}
+	cleanHome := path.Clean(strings.ReplaceAll(home, `\`, "/"))
+	cleanCWD := path.Clean(strings.ReplaceAll(cwd, `\`, "/"))
+	if cleanCWD == "" || cleanCWD == "." {
+		cleanCWD = cleanHome
+	}
+	expand := func(tok string) string {
+		t := strings.Trim(strings.TrimSpace(tok), `"'`)
+		switch {
+		case t == "~" || t == "$HOME" || t == "${HOME}":
+			return cleanHome
+		case strings.HasPrefix(t, "~/"):
+			return path.Clean(cleanHome + "/" + t[2:])
+		case strings.HasPrefix(t, "$HOME/"):
+			return path.Clean(cleanHome + "/" + t[6:])
+		case strings.HasPrefix(t, "${HOME}/"):
+			return path.Clean(cleanHome + "/" + t[8:])
+		case strings.HasPrefix(t, "/"):
+			return path.Clean(t)
+		default:
+			return path.Clean(cleanCWD + "/" + t)
+		}
+	}
+	facts := actionfacts.Analyze(actionfacts.Input{
+		Tool: "shell", Command: call.Command, CWD: cleanCWD, ActiveHome: cleanHome, DialectHint: actionfacts.DialectPOSIX,
+	})
+	if len(facts.Commands) != 1 {
+		return false
+	}
+	cmd := facts.Commands[0]
+	prog := strings.ToLower(path.Base(cmd.Program))
+	if prog != "cp" && prog != "gcp" {
+		return false
+	}
+	var targetDir string
+	var pos []string
+	endOpts := false
+	args := cmd.Argv[1:]
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if !endOpts && a == "--" {
+			endOpts = true
+			continue
+		}
+		if !endOpts && strings.HasPrefix(a, "--target-directory=") {
+			targetDir = strings.TrimPrefix(a, "--target-directory=")
+			continue
+		}
+		if !endOpts && (a == "-t" || a == "--target-directory") && i+1 < len(args) {
+			i++
+			targetDir = args[i]
+			continue
+		}
+		if !endOpts && strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "--") && len(a) > 1 {
+			if idx := strings.IndexByte(a[1:], 't'); idx >= 0 {
+				rest := a[1+idx+1:]
+				if rest != "" {
+					targetDir = rest
+				} else if i+1 < len(args) {
+					i++
+					targetDir = args[i]
+				}
+				continue
+			}
+			if a == "-S" && i+1 < len(args) {
+				i++
+			}
+			continue
+		}
+		pos = append(pos, a)
+	}
+	var dest string
+	var srcs []string
+	if targetDir != "" {
+		dest = targetDir
+		srcs = pos
+	} else if len(pos) >= 2 {
+		dest = pos[len(pos)-1]
+		srcs = pos[:len(pos)-1]
+	} else {
+		return false
+	}
+	if len(srcs) == 0 || expand(dest) != cleanHome {
+		return false
+	}
+	for _, s := range srcs {
+		if expand(s) != cleanHome {
+			return false
+		}
+	}
+	return true
 }

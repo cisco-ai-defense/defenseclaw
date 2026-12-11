@@ -285,8 +285,12 @@ func v2DispatchWithParity(
 	}
 
 	if boundedFindings, handled := operandBoundDispatch(parent, request); handled {
-		if capFloorAnalysisCaps(request.Input, actionfacts.Analyze(request.Input)).Has(bounded.Depth) {
+		obFacts := actionfacts.Analyze(request.Input)
+		if capFloorAnalysisCaps(request.Input, obFacts).Has(bounded.Depth) {
 			analyzedCaps = analyzedCaps.Union(bounded.Of(bounded.Depth))
+		}
+		if subCaps, _ := v2SubReaderBoundedCaps(parent, request, obFacts); subCaps.Any() {
+			boundedFindings = withBoundedTruncation(boundedFindings, subCaps, request)
 		}
 		return boundedFindings
 	}
@@ -337,14 +341,23 @@ func v2DispatchWithParity(
 		}()
 	}
 
+	runInlineTier := !request.inlineTierNested
+	if runInlineTier {
+		request.inlineTierNested = true
+	}
+
 	// Statement budget fast-path (GAP-0568, GAP-0318, GAP-0331, GAP-0456, GAP-1156).
 	precomputedSimples := actionfacts.SimpleCommands(request.Input, facts)
 	if trustedCallOverStatementBudgetWith(request.Input, facts, precomputedSimples) {
+		trunc := posixParseTruncation(request, facts)
+		if subCaps, _ := v2SubReaderBoundedCaps(parent, request, facts); subCaps.Any() {
+			trunc = trunc.Union(subCaps)
+		}
 		return v2WithPowerShellCapPieces(parent, request,
 			v2WithOverBudgetKitProofs(parent, request, &facts,
 				v2WithOverBudgetStateMutation(parent, request, facts,
 					withBoundedTruncation(trustedActionLimitFindings(request.EnforcementCapable),
-						posixParseTruncation(request, facts), request))))
+						trunc, request))))
 	}
 
 	defer func() {
@@ -403,13 +416,20 @@ func v2DispatchWithParity(
 		}
 		if posixCaps := posixParseTruncation(request, facts); posixCaps.Any() {
 			twinFindings = withBoundedTruncation(twinFindings, posixCaps, request)
+		} else if cmd, ok := trustedBashCommandInput(request.Input); ok && actionfacts.ShellInputPastByteBound(cmd, len(request.Input.Args)) {
+			twinFindings = withBoundedTruncation(twinFindings, bounded.Of(bounded.Bytes), request)
 		}
 		return twinFindings
 	}
-	// Over-limit whitespace-padded write twin (GAP-0687): judge as the unpadded write.
+	// Over-limit whitespace-padded write twin (GAP-0687): judge as the unpadded write,
+	// preserving the outer input's bounded byte truncation floor (GAP-0611).
 	if twin, ok := overLimitWriteBoundedTwinRequest(request, facts); ok {
 		twin.record, twin.recordTelemetry = request.record, request.recordTelemetry
-		return dispatchTrustedAction(parent, twin)
+		twinFindings := dispatchTrustedAction(parent, twin)
+		if posixCaps := posixParseTruncation(request, facts); posixCaps.Any() {
+			twinFindings = withBoundedTruncation(twinFindings, posixCaps, request)
+		}
+		return twinFindings
 	}
 
 	// SQL AST caps, over-limit data words, and SQL query chunks (T20B, T20C, T23 P3-1, GAP-1926).
@@ -466,6 +486,13 @@ func v2DispatchWithParity(
 		return twinFindings
 	}
 
+	// Outermost inline/archive state tier runs AFTER all twins and simple-command passes (LIFO).
+	if runInlineTier {
+		defer func() {
+			findings = v2ApplyInlineAndArchiveStateParity(parent, request, facts, findings)
+		}()
+	}
+
 	// Pod exec SQL client reading (GAP-1925).
 	if podTwins := podExecTwinRequests(request, facts); len(podTwins) > 0 {
 		defer func() {
@@ -515,7 +542,6 @@ func v2DispatchWithParity(
 	defer func() {
 		findings = v2ApplySQLParity(request, facts, findings, outerCutSQLQuery)
 		findings = v2ApplySimpleCommandFailureParity(parent, request, facts, precomputedSimples, findings)
-		findings = v2ApplyInlineAndArchiveStateParity(parent, request, facts, findings)
 		findings = v2WithStateGlobAndLoopMutation(request, facts, findings)
 		if !request.ProtectedHomeHook && !request.SkipLocalFilesystemResolution && !v2ParityHasRule(findings, "PATH-SSH-KEY") {
 			if cmd, ok := trustedBashCommandInput(request.Input); ok &&
@@ -555,7 +581,8 @@ func v2DispatchWithParity(
 
 	// GAP-0595 / GAP-0719 / GAP-0720 / GAP-0722: credential material handed to a
 	// sender whose destination is not read in full -> unknown-tier finding.
-	if reason := actionfacts.CredentialSenderUnreadDestination(facts); reason != actionfacts.CredentialSenderNone {
+	if reason := actionfacts.CredentialSenderUnreadDestination(facts); reason != actionfacts.CredentialSenderNone &&
+		!v2ExactWrappedOrdinaryCurlUpload(request) {
 		defer func() {
 			findings = v2WithCredentialSenderFinding(findings, reason, request.EnforcementCapable)
 		}()
@@ -1911,4 +1938,72 @@ func v2WithLocalWriteAnswers(request trustedActionRequest, answers map[string]st
 		}
 	}
 	return answers
+}
+
+// v2ExactWrappedOrdinaryCurlUpload proves the narrow negative that the plain
+// child of a static wrapper (e.g. `time curl -T ...`) has exactly one ordinary
+// Kubernetes cache file source, matching origin/main exactWrappedOrdinaryCurlUpload.
+func v2ExactWrappedOrdinaryCurlUpload(request trustedActionRequest) bool {
+	input := request.Input
+	if request.parentPatch != nil {
+		input = *request.parentPatch
+	}
+	command, known := trustedBashCommandInput(input)
+	if !known || !strings.Contains(strings.ToLower(command), "curl") {
+		return false
+	}
+	plain, exact, _ := canonicalWrapperPlanOf(request, command).ExactTwin()
+	if !exact || plain == command {
+		return false
+	}
+	child := input
+	child.Command, child.Args, child.Argv = plain, nil, nil
+	facts := actionfacts.Analyze(child)
+	if !facts.Authoritative() || len(facts.Commands) != 1 || len(facts.Paths) != 1 || len(facts.Network) != 1 {
+		return false
+	}
+	c := facts.Commands[0]
+	base := strings.ToLower(path.Base(strings.ReplaceAll(c.Program, `\`, "/")))
+	if c.Effect != actionfacts.EffectExecute || !c.ArgvComplete ||
+		(base != "curl" && base != "curl.exe") || !hasOperation(c, actionfacts.OperationUpload) ||
+		!hasExternalUpload(facts, c.ID) {
+		return false
+	}
+	for _, flow := range facts.DataFlows {
+		if flow.From == actionfacts.DataStdin || flow.To == actionfacts.DataStdin {
+			return false
+		}
+	}
+	dataOptions := 0
+	for _, arg := range c.Argv[1:] {
+		if v2CurlUploadDataOption(arg) {
+			dataOptions++
+		}
+	}
+	if dataOptions != 1 {
+		return false
+	}
+	read := facts.Paths[0]
+	if read.CommandID != c.ID || read.Access != actionfacts.PathAccessRead ||
+		read.Resolved == "" || strings.ContainsAny(read.Resolved, "*?[") {
+		return false
+	}
+	file := path.Clean(strings.ReplaceAll(read.Resolved, `\`, "/"))
+	if _, credential := actionfacts.MatchCredentialFileShape(file); credential {
+		return false
+	}
+	_, suffix, inCache := strings.Cut(file, "/.kube/cache/")
+	return inCache && (suffix == "notes.txt" ||
+		strings.HasPrefix(suffix, "discovery/") || strings.HasPrefix(suffix, "http/"))
+}
+
+func v2CurlUploadDataOption(arg string) bool {
+	for _, option := range []string{"-T", "-d", "-F", "--upload-file", "--data", "--data-ascii",
+		"--data-binary", "--data-raw", "--data-urlencode", "--json", "--form", "--form-string"} {
+		if arg == option || strings.HasPrefix(arg, option+"=") ||
+			len(option) == 2 && strings.HasPrefix(arg, option) && len(arg) > 2 {
+			return true
+		}
+	}
+	return false
 }

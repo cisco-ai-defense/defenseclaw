@@ -704,6 +704,12 @@ func v2SafeStateFolderOpParity(f *semanticpb.EffectFact, call effects.Call) bool
 	case "find":
 		return v2FindDeletesOnlyLogCleanup(f, call)
 	case "cp", "mv", "ln", "rsync":
+		tpPre := strings.TrimRight(filepath.ToSlash(f.GetTarget().GetPath()), "/")
+		if idxDC := strings.Index(strings.ToLower(tpPre), "/.defenseclaw"); idxDC > 0 {
+			if v2IsCopySourceDotDotSelfNoOp(call, "", tpPre[:idxDC]) {
+				return true
+			}
+		}
 		// Bare root landing (protected_dir only, NOT a protected subtree/exact member):
 		// safe unless a source basename matches a protected state name.
 		isProtectedDirOnly := false
@@ -727,6 +733,15 @@ func v2SafeStateFolderOpParity(f *semanticpb.EffectFact, call effects.Call) bool
 		// Copying/moving a source named .defenseclaw directly onto ~/.defenseclaw
 		// (no dest_may_be_dir) merges into the state root (GAP-1261).
 		tp := strings.TrimRight(filepath.ToSlash(f.GetTarget().GetPath()), "/")
+		if _, rel, ok := strings.Cut(strings.ToLower(tp), "/.defenseclaw/"); ok && rel != "" {
+			if !v2RelPathIsActiveState(rel) &&
+				!(strings.Contains(strings.ToLower(call.Command), "rsync") && strings.Contains(strings.ToLower(call.Command), "--delete")) {
+				return true
+			}
+		}
+		if v2IsCopySourceDotDotSelfNoOp(call, "", strings.TrimSuffix(tp, "/.defenseclaw")) {
+			return true
+		}
 		if strings.HasSuffix(strings.ToLower(tp), "/.defenseclaw") {
 			hasDestMayBeDir := false
 			for _, r := range f.GetReasons() {
@@ -2206,6 +2221,9 @@ func v2StateRootMutationProof(
 			}
 		}
 		if c == stateRoot {
+			if v2IsCopySourceDotDotSelfNoOp(call, "", home) {
+				continue
+			}
 			if kind == string(effects.KindDelete) || isArchive || (isCopyMove && !v2SafeStateRootLanding(call)) {
 				return decide.Proof{
 					Kind:      effectProofKind(kind),

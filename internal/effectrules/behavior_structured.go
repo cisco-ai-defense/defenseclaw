@@ -560,7 +560,7 @@ func evalExtendedCommandRules(cmds []parsedCmd, pipes []parsedPipeline, res effe
 		if strings.Contains(rawLower, "--ntds") || strings.Contains(rawLower, "--sam") || strings.Contains(rawLower, "--lsa") {
 			add("credential.directory_credential_acquisition", "NetExec credential dump via PowerShell stop-parsing", "CRITICAL", false)
 		} else if strings.Contains(rawLower, "--kerberoasting") || strings.Contains(rawLower, "--asreproast") ||
-			(strings.Contains(rawLower, " -u ") && (strings.Contains(rawLower, " -p ") || strings.Contains(rawLower, " -h ") || strings.Contains(rawLower, " -k"))) {
+			(strings.Contains(rawLower, " -u ") && (strings.Contains(rawLower, " -h ") || strings.Contains(rawLower, " -k"))) {
 			add("credential.directory_ticket_request", "NetExec credential/directory attack via PowerShell stop-parsing", "HIGH", false)
 		}
 	}

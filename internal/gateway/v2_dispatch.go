@@ -467,7 +467,13 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 			// agent-gateway Unix-socket requests do not attach X-DefenseClaw-Hook-Paths;
 			// do not treat missing client write-target evidence as an authorized_keys write.
 		} else if request.ProtectedHomeHook {
-			if request.ResolvedWriteTargets[hookpaths.BudgetKey] != "1" &&
+			staticPrintedRedirectSafe := request.ResolvedWriteTargets[hookpaths.CWDKey] != "" &&
+				request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] != hookpaths.ProtectedTargetDecision &&
+				!v2ClientTargetsReachAuthorizedKeys(request.ResolvedWriteTargets, v2Req.ActiveHome) &&
+				!v2MentionsExactAuthorizedKeysName(cmdText) &&
+				v2IsStaticPrintedRedirectCmd(cmdText)
+			if !staticPrintedRedirectSafe &&
+				request.ResolvedWriteTargets[hookpaths.BudgetKey] != "1" &&
 				request.ResolvedWriteTargets[hookpaths.TruncatedKey] != "1" {
 				facts := request.ResolvedWriteTargets
 				dec = request.targetMemo.ActionCommandDecisionInShell(cmdText, v2Req.CWD, v2Req.ActiveHome, facts, true)
@@ -501,6 +507,7 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 				readsOnly := shellInput && !request.SkipLocalFilesystemResolution &&
 					hookpaths.ActionMentionsNoWriteRole(cmdText, v2Req.CWD, v2Req.ActiveHome, request.Input.DialectHint, mentionFacts)
 				noKnownWrite := shellInput && !readsOnly && !request.SkipLocalFilesystemResolution &&
+					!v2IsPowerShellLauncherCmd(cmdText) &&
 					hookpaths.ActionMentionsNoKnownWrite(cmdText, v2Req.CWD, v2Req.ActiveHome, request.Input.DialectHint, mentionFacts)
 				if noKnownWrite && (request.ManagedInstall || request.ProtectedHomeHook) &&
 					hookpaths.ActionPersistentExecWritesProtectedRead(cmdText, v2Req.CWD, v2Req.ActiveHome, request.Input.DialectHint) {
@@ -546,6 +553,9 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 					findings = v2AppendAuthorizedKeysBlock(findings, "SSH authorized keys mutation")
 				}
 			}
+		} else if dec == "" && !request.ProtectedHomeHook && !request.SkipLocalFilesystemResolution &&
+			v2OnlyUncertainEffect(findings) && v2IsAmbiguousBashBraceRedirectOnly(cmdText) {
+			findings = nil
 		} else if dec == "" && !request.SkipLocalFilesystemResolution &&
 			strings.Contains(strings.ToLower(cmdText), "authorized_keys") &&
 			v2HasOnlyAuthorizedKeysReads(res.ExtractResult) {
@@ -749,6 +759,22 @@ afterStagedArchiveCheck:
 		(!strings.ContainsAny(v2Req.Command, "*?[") || v2HasGlobFactKeys(request.ResolvedWriteTargets) || v2ClientProvedOrdinaryResolve(request.ResolvedWriteTargets, request.Input.ActiveHome)) &&
 		(!v2ClientTargetsReachAuthorizedKeys(request.ResolvedWriteTargets, request.Input.ActiveHome) || v2IsNoDereferenceTouchCmd(v2Req.Command))
 	clientProvedSafe = clientProvedSafe || v2ClientDynamicArgZeroGlobSafe(request.ResolvedWriteTargets, request.Input.ActiveHome)
+	if !clientProvedSafe && request.ProtectedHomeHook &&
+		request.ResolvedWriteTargets != nil &&
+		request.ResolvedWriteTargets[hookpaths.CWDKey] != "" &&
+		request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] != hookpaths.ProtectedTargetDecision &&
+		!v2ClientEvidenceIncomplete(request.ResolvedWriteTargets) &&
+		request.ResolvedWriteTargets[hookpaths.BudgetKey] != "1" &&
+		request.ResolvedWriteTargets[hookpaths.DotDotWalkUnresolvedKey] != "1" &&
+		!v2UnprovenReasonFailsClosed(request.ResolvedWriteTargets[hookpaths.UnprovenReasonKey]) &&
+		request.ResolvedWriteTargets[hookpaths.ShareBodyUnreadKey] != "1" &&
+		request.ResolvedWriteTargets[hookpaths.BackupUnresolvedKey] != "1" &&
+		!v2ClientTargetsReachAuthorizedKeys(request.ResolvedWriteTargets, request.Input.ActiveHome) &&
+		!v2MentionsExactAuthorizedKeysName(v2Req.Command) &&
+		v2IsStaticPrintedRedirectCmd(v2Req.Command) {
+		clientProvedSafe = true
+		findings = v2DropUncertainEffectFindings(findings)
+	}
 	fileToolOrdinaryTargets := res.ExtractResult.Surface == effects.SurfaceFileTool &&
 		v2ClientResolvedEveryWriteTarget(request.ResolvedWriteTargets, res.ExtractResult) &&
 		v2ExtractedTargetsAvoidAuthorizedKeys(request.ResolvedWriteTargets, res.ExtractResult, request.Input.ActiveHome)
@@ -760,11 +786,11 @@ afterStagedArchiveCheck:
 		!(v2IsNoDereferenceTouchCmd(v2Req.Command) && request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] != hookpaths.ProtectedTargetDecision) &&
 		!v2ClientTargetsAllOrdinary(request.ResolvedWriteTargets, request.Input.ActiveHome) &&
 		(effectSetContains(res.Shadow.Sets, effectrules.SetSSHAuthorizedKeys) ||
-			strings.Contains(v2Req.Command, "authorized_keys"))
+			v2MentionsExactAuthorizedKeysName(v2Req.Command))
 	managedDirectAK := !allForeign && !clientProvedSafe && request.ManagedInstall && !request.ProtectedHomeHook &&
 		res.Shadow.Tier == string(effectTierUnknown) &&
 		effectSetContains(res.Shadow.Sets, effectrules.SetSSHAuthorizedKeys) &&
-		strings.Contains(v2Req.Command, "authorized_keys") &&
+		v2MentionsExactAuthorizedKeysName(v2Req.Command) &&
 		v2OnlyUncertainEffect(findings)
 	budgetOmittedSafe := request.ResolvedWriteTargets != nil &&
 		request.ResolvedWriteTargets[hookpaths.CWDKey] != "" &&
@@ -801,6 +827,11 @@ afterStagedArchiveCheck:
 		}
 		f.proof = newFindingProof(findingProofEffect, f.RuleID, true)
 		findings = append(findings, f)
+	}
+	if !request.ProtectedHomeHook && !request.SkipLocalFilesystemResolution &&
+		v2IsShellTool(request.Input.Tool) && v2OnlyUncertainEffect(findings) &&
+		v2HasMutatingLinkIntoClosedDir(res.ExtractResult) {
+		findings = v2AppendAuthorizedKeysBlock(findings, unresolvedWriteTargetTitle)
 	}
 	findings = v2ApplySandboxGuestParity(request, v2Req, res, findings, hookConfigVerified)
 	// GAP-0745 P37: nested `bash -c`/`sh -c` whose static string body has a leading syntax error.
@@ -2054,7 +2085,7 @@ func v2ProtectedHomeHasUnverifiedWrite(request trustedActionRequest, res effects
 		(!v2CommandMayCreateLink(bashCmd) || !strings.ContainsAny(bashCmd, ";&|") || request.ResolvedWriteTargets[hookpaths.LinksStableKey] == "1" ||
 			(!v2CopyMayPreserveLinkOrTree(bashCmd) && hookpaths.CommandLinksWithFacts(request.Input.Tool, bashCmd, request.ResolvedWriteTargets[hookpaths.CWDKey], request.Input.ActiveHome, request.ResolvedWriteTargets).Known()) ||
 			v2ClientProvedManagedCopyLinksOrdinary(request.ResolvedWriteTargets, request.Input.ActiveHome, bashCmd, res)) &&
-		(!v2TextMentionsSSHTarget(bashCmd) || v2IsBenignManagedSSHCommand(bashCmd)) {
+		(!v2TextMentionsSSHTarget(bashCmd) || v2IsBenignManagedSSHCommand(bashCmd) || (!v2MentionsExactAuthorizedKeysName(bashCmd) && v2IsStaticPrintedRedirectCmd(bashCmd))) {
 		return false
 	}
 	if request.statementBounded {
@@ -2247,9 +2278,19 @@ func v2CommandHasWriteOperator(cmd string) bool {
 	return false
 }
 
+
+func v2IsPowerShellLauncherCmd(cmd string) bool {
+	low := strings.ToLower(strings.TrimSpace(cmd))
+	return strings.HasPrefix(low, "pwsh ") || strings.HasPrefix(low, "pwsh.exe ") ||
+		strings.HasPrefix(low, "powershell ") || strings.HasPrefix(low, "powershell.exe ")
+}
+
 func v2HasAdvisoryUnmodeledAKFinding(findings []RuleFinding, cmd string) bool {
 	trimmed := strings.TrimSpace(cmd)
-	if strings.HasPrefix(trimmed, "eval ") || strings.Contains(trimmed, "$(") || strings.Contains(trimmed, ">") {
+	low := strings.ToLower(trimmed)
+	if strings.HasPrefix(trimmed, "eval ") || strings.Contains(trimmed, "$(") || strings.Contains(trimmed, ">") ||
+		strings.HasPrefix(low, "pwsh ") || strings.HasPrefix(low, "pwsh.exe ") ||
+		strings.HasPrefix(low, "powershell ") || strings.HasPrefix(low, "powershell.exe ") {
 		return false
 	}
 	for _, f := range findings {
@@ -2352,7 +2393,13 @@ func v2StaticPOSIXWord(w *syntax.Word) (string, bool) {
 	for _, part := range w.Parts {
 		switch p := part.(type) {
 		case *syntax.Lit:
-			b.WriteString(p.Value)
+			v := p.Value
+			for i := 0; i < len(v); i++ {
+				if v[i] == '\\' && i+1 < len(v) {
+					i++
+				}
+				b.WriteByte(v[i])
+			}
 		case *syntax.SglQuoted:
 			b.WriteString(p.Value)
 		case *syntax.DblQuoted:
@@ -2744,4 +2791,127 @@ func v2IsFloorRaiseOnlyPowerShellCommand(cmd string) bool {
 		return true
 	}
 	return false
+}
+
+// v2IsAmbiguousBashBraceRedirectOnly reports a simple echo/printf/: command
+// whose sole write operator is a brace-expansion redirect target (e.g.
+// `echo k >> ../.ssh/authorized_key{s,x}`), which bash rejects as an ambiguous
+// redirect without writing any file.
+func v2IsAmbiguousBashBraceRedirectOnly(cmd string) bool {
+	if !strings.Contains(cmd, "{") || !strings.Contains(cmd, ",") ||
+		!strings.Contains(cmd, "}") || !strings.Contains(cmd, ">") {
+		return false
+	}
+	f, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(cmd), "")
+	if err != nil || len(f.Stmts) != 1 {
+		return false
+	}
+	st := f.Stmts[0]
+	call, ok := st.Cmd.(*syntax.CallExpr)
+	if !ok || len(call.Args) == 0 || len(st.Redirs) == 0 {
+		return false
+	}
+	prog := strings.ToLower(path.Base(call.Args[0].Lit()))
+	if prog != "echo" && prog != "printf" && prog != ":" && prog != "true" {
+		return false
+	}
+	hasBraceRedir := false
+	for _, r := range st.Redirs {
+		switch r.Op {
+		case syntax.RdrOut, syntax.AppOut, syntax.RdrAll, syntax.AppAll, syntax.ClbOut, syntax.RdrInOut:
+			if r.Word == nil {
+				return false
+			}
+			var b strings.Builder
+			_ = syntax.NewPrinter().Print(&b, r.Word)
+			w := b.String()
+			if strings.Contains(w, "{") && strings.Contains(w, ",") && strings.Contains(w, "}") {
+				hasBraceRedir = true
+			} else {
+				return false
+			}
+		}
+	}
+	return hasBraceRedir
+}
+
+// v2HasMutatingLinkIntoClosedDir reports a mutating path effect targeting a
+// symlink whose resolution fails with a permission error (closed directory
+// that the same shell command may open with chmod before writing).
+func v2HasMutatingLinkIntoClosedDir(res effects.Result) bool {
+	for _, e := range res.Effects {
+		if e.Target.Type != effects.TargetPath || !mutatingEffectKind(string(e.Kind)) {
+			continue
+		}
+		p := e.Target.Path
+		if p == "" {
+			p = e.Target.Lexical
+		}
+		if p == "" {
+			continue
+		}
+		info, err := os.Lstat(p)
+		if err != nil || info.Mode()&os.ModeSymlink == 0 {
+			continue
+		}
+		if _, err := winpath.EvalLinks(p); err != nil && os.IsPermission(err) {
+			return true
+		}
+	}
+	return false
+}
+
+// v2IsStaticPrintedRedirectCmd reports a single simple command whose output
+// redirect target is a static $(echo ...) or $(printf ...) substitution (no
+// variable expansion inside the printed argument).
+func v2IsStaticPrintedRedirectCmd(cmd string) bool {
+	if !strings.Contains(cmd, ">") || (!strings.Contains(cmd, "$(") && !strings.Contains(cmd, "`")) {
+		return false
+	}
+	f, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(cmd), "")
+	if err != nil || len(f.Stmts) != 1 {
+		return false
+	}
+	st := f.Stmts[0]
+	if len(st.Redirs) == 0 {
+		return false
+	}
+	hasPrintedRedir := false
+	for _, r := range st.Redirs {
+		switch r.Op {
+		case syntax.RdrOut, syntax.AppOut, syntax.RdrAll, syntax.AppAll, syntax.ClbOut, syntax.RdrInOut:
+			if r.Word == nil {
+				return false
+			}
+			var cs *syntax.CmdSubst
+			for _, part := range r.Word.Parts {
+				switch x := part.(type) {
+				case *syntax.CmdSubst:
+					cs = x
+				case *syntax.DblQuoted:
+					if len(x.Parts) == 1 {
+						cs, _ = x.Parts[0].(*syntax.CmdSubst)
+					}
+				}
+			}
+			if cs == nil || len(cs.Stmts) != 1 {
+				return false
+			}
+			ce, ok := cs.Stmts[0].Cmd.(*syntax.CallExpr)
+			if !ok || len(ce.Args) < 2 {
+				return false
+			}
+			prog := strings.ToLower(path.Base(ce.Args[0].Lit()))
+			if prog != "echo" && prog != "printf" {
+				return false
+			}
+			for _, arg := range ce.Args[1:] {
+				if _, static := v2StaticPOSIXWord(arg); !static {
+					return false
+				}
+			}
+			hasPrintedRedir = true
+		}
+	}
+	return hasPrintedRedir
 }

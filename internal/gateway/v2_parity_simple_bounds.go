@@ -116,6 +116,9 @@ func v2ApplySimpleCommandFailureParity(
 ) []RuleFinding {
 	findings = withUnresolvedFolderTier(findings, request, facts, false)
 	findings = withSandboxGuestFolderTier(findings, request, facts)
+	if request.simpleCommandPass {
+		return findings
+	}
 
 	wholeCommand, wholeCommandKnown := trustedBashCommandInput(request.Input)
 	if !wholeCommandKnown && facts.Parse.Dialect != actionfacts.DialectPOSIX &&

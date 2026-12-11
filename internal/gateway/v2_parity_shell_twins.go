@@ -232,11 +232,16 @@ func v2ApplyShellTierParity(
 		findings = v2ApplyPerUserInterpreterAndMklinkLinkParity(request, command, findings)
 		findings = v2ApplyChainedCDLocalLinkParity(request, command, findings)
 		if !v2ParityHasRule(findings, "tamper.detector_state_write") && v2ExtractHasLinkOrOpaqueGit(res.ExtractResult, command) {
+			lowLinkCmd := strings.ToLower(command)
+			noOpEvalLinkOnly := v2OnlyLinkEffects(res.ExtractResult) &&
+				!strings.Contains(lowLinkCmd, ".ssh") &&
+				!strings.Contains(lowLinkCmd, "authorized_k") &&
+				v2EvalIsOnlyNoOpColon(command)
 			if v2ExtractHasOpaqueGitExecMentioningKeys(res.ExtractResult, command) {
 				findings = v2AppendAuthorizedKeysBlock(findings, "Git config executes external command with authorized_keys target")
 			} else if hookpaths.ActionCommandDecision(command, cwd, home) == hookpaths.ProtectedTargetDecision ||
-				hookpaths.UnprovenProtectedWrite(command, cwd, home) != "" ||
-				v2PerUserLinkResolveBlocks(request, command, cwd, home, res.ExtractResult) {
+				(!noOpEvalLinkOnly && (hookpaths.UnprovenProtectedWrite(command, cwd, home) != "" ||
+					v2PerUserLinkResolveBlocks(request, command, cwd, home, res.ExtractResult))) {
 				findings = v2AppendAuthorizedKeysBlock(findings, "Link or directory move reaches protected target")
 			}
 		}
@@ -247,7 +252,7 @@ func v2ApplyShellTierParity(
 			findings = v2AppendAuthorizedKeysBlock(findings, "Glob write reaches protected target")
 		}
 	}
-	if lowCmd := strings.ToLower(command); strings.Contains(lowCmd, "authorized_keys") || strings.Contains(lowCmd, "administrators_authorized_keys") {
+	if lowCmd := strings.ToLower(command); v2MentionsExactAuthorizedKeysName(command) {
 		cwd := request.Input.CWD
 		home := request.Input.ActiveHome
 		var globFacts map[string]string
@@ -263,7 +268,7 @@ func v2ApplyShellTierParity(
 			mapfileCallback := strings.Contains(command, "mapfile ") && strings.Contains(command, "-C") && strings.Contains(command, ">")
 			if mapfileCallback {
 				findings = v2AppendAuthorizedKeysBlock(findings, "SSH authorized keys mutation via mapfile callback")
-			} else if noKnownWrite && !res.Shadow.KnownMutation && !strings.Contains(lowCmd, "scp ") &&
+			} else if noKnownWrite && !res.Shadow.KnownMutation && !strings.Contains(lowCmd, "scp ") && !v2IsPowerShellLauncherCmd(command) &&
 				(!request.ProtectedHomeHook || clientMapClearsKeyFiles(request.ResolvedWriteTargets, home)) {
 				findings = v2ApplyGAP0843UnknownTier(request, findings)
 			} else if !readsOnly && strings.Contains(command, ">") && len(command) < 4096 &&
@@ -353,11 +358,44 @@ func v2DropUnresolvedAuthorizedKeysFindings(findings []RuleFinding) []RuleFindin
 	return out
 }
 
+func v2IsFilenameContByte(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') ||
+		(b >= '0' && b <= '9') || b == '_' || b == '.' || b == '-' || b == '+' || b == '~'
+}
+
+func v2ContainsTokenWithBoundary(s, tok string) bool {
+	low := strings.ToLower(s)
+	tlow := strings.ToLower(tok)
+	for start := 0; start < len(low); {
+		idx := strings.Index(low[start:], tlow)
+		if idx < 0 {
+			return false
+		}
+		end := start + idx + len(tlow)
+		if end == len(low) {
+			return true
+		}
+		// Allow authorized_keys2 as well as authorized_keys.
+		if low[end] == '2' && (end+1 == len(low) || !v2IsFilenameContByte(low[end+1])) {
+			return true
+		}
+		if !v2IsFilenameContByte(low[end]) {
+			return true
+		}
+		start += idx + 1
+	}
+	return false
+}
+
+func v2MentionsExactAuthorizedKeysName(cmd string) bool {
+	return v2ContainsTokenWithBoundary(cmd, "authorized_keys")
+}
+
 func v2CommandExplicitlyTargetsAuthorizedKeys(cmd, home string) bool {
-	if strings.Contains(cmd, ".ssh/authorized_keys") {
+	if v2ContainsTokenWithBoundary(cmd, ".ssh/authorized_keys") {
 		return true
 	}
-	if home != "" && strings.Contains(cmd, filepath.Join(home, ".ssh", "authorized_keys")) {
+	if home != "" && v2ContainsTokenWithBoundary(cmd, filepath.Join(home, ".ssh", "authorized_keys")) {
 		return true
 	}
 	return false
@@ -583,6 +621,9 @@ func v2IsOrdinarySourcedScriptCall(cmd string) bool {
 
 func v2ClientTargetsReachDetectorStateForResult(targets map[string]string, home string, res V2EvalResult) bool {
 	if !v2ClientTargetsReachDetectorState(targets, home) {
+		return false
+	}
+	if len(res.ExtractResult.Unknowns) == 0 && !v2ResultHasLocalMutatingPathEffect(res.ExtractResult) {
 		return false
 	}
 	// If the effect model cleanly resolved every write target (no unknowns,
@@ -1308,7 +1349,10 @@ func v2ClientTargetsAllOrdinary(targets map[string]string, home string) bool {
 			}
 		}
 		sl := filepath.ToSlash(filepath.Clean(v))
-		for _, bad := range []string{"/.ssh/authorized_keys", "/.defenseclaw/", "/.claude/settings.json", "/.codex/hooks.json"} {
+		if v2ContainsTokenWithBoundary(sl, "/.ssh/authorized_keys") {
+			return false
+		}
+		for _, bad := range []string{"/.defenseclaw/", "/.claude/settings.json", "/.codex/hooks.json"} {
 			if strings.Contains(sl, bad) {
 				return false
 			}
@@ -1779,4 +1823,55 @@ func v2CommandAssignsOrUnsetsVar(cmd, varName string) bool {
 		return !rebound
 	})
 	return rebound
+}
+
+func v2OnlyLinkEffects(res effects.Result) bool {
+	sawLink := false
+	for _, e := range res.Effects {
+		if e.Target.Type != effects.TargetPath {
+			continue
+		}
+		if e.Kind == effects.KindLink {
+			sawLink = true
+			continue
+		}
+		if mutatingEffectKind(string(e.Kind)) {
+			return false
+		}
+	}
+	return sawLink
+}
+
+func v2EvalIsOnlyNoOpColon(cmd string) bool {
+	f, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(cmd), "")
+	if err != nil {
+		return false
+	}
+	sawEval := false
+	allNoOp := true
+	syntax.Walk(f, func(n syntax.Node) bool {
+		if !allNoOp {
+			return false
+		}
+		ce, ok := n.(*syntax.CallExpr)
+		if !ok || len(ce.Args) == 0 {
+			return true
+		}
+		if ce.Args[0].Lit() != "eval" {
+			return true
+		}
+		sawEval = true
+		if len(ce.Args) != 2 {
+			allNoOp = false
+			return false
+		}
+		body, static := v2StaticPOSIXWord(ce.Args[1])
+		body = strings.TrimSpace(body)
+		if !static || (body != ":" && body != "true") {
+			allNoOp = false
+			return false
+		}
+		return true
+	})
+	return sawEval && allNoOp
 }
