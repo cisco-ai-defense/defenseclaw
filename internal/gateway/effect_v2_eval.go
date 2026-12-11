@@ -84,7 +84,11 @@ func v2BuildCall(req V2EvalRequest) (effects.Call, effects.Options, bool) {
 		flavor = effects.FlavorWindows
 	}
 	switch dialect {
-	case effects.DialectPowerShell, effects.DialectCMD:
+	case effects.DialectPowerShell:
+		if windows || (!strings.HasPrefix(req.ActiveHome, "/") && !strings.HasPrefix(req.CWD, "/")) {
+			flavor = effects.FlavorWindows
+		}
+	case effects.DialectCMD:
 		flavor = effects.FlavorWindows
 	case effects.DialectPOSIX:
 	}

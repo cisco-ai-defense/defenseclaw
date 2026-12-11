@@ -466,7 +466,9 @@ func operandBoundDispatch(parent context.Context, request trustedActionRequest) 
 	if over {
 		onlyUncertain := len(findings) > 0
 		for _, f := range findings {
-			if f.RuleID != "ACTION-UNCERTAIN-EFFECT" && f.RuleID != "ACTION-COMPOUND-LIMIT" {
+			if f.RuleID != "ACTION-UNCERTAIN-EFFECT" &&
+				!(f.RuleID == "ACTION-COMPOUND-LIMIT" &&
+					(strings.HasPrefix(f.Title, boundedTruncatedTitle) || f.Title == "Command exceeded bounded analysis budget")) {
 				onlyUncertain = false
 				break
 			}

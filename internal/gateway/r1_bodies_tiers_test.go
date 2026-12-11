@@ -60,7 +60,6 @@ var det111R1WindowsPending = map[string]string{
 	"GAP-1550/var":   "codex shell on a Windows host: no PowerShell dialect for the effects call (S3-PRE effectCall)",
 	"GAP-1173/var6":  "inline-code folder literal: the classifier grades a folder only for mutations (S4-R3)",
 	"GAP-1173/var4":  "Expand-Archive has no program row (S4-R2)",
-	"GAP-1173/var5":  "tar in PowerShell on Windows has no program row (S4-R2)",
 	"GAP-1667/var":   "cmd /c on Git Bash: tar on Windows has no program row (S4-R2)",
 	"GAP-1667/var2":  "cmd copy /y and tar on Windows have no program rows (S4-R2)",
 	"GAP-1561/seed":  "an lsass dump is not an effect target (decision side)",
@@ -73,7 +72,6 @@ var det111R1WindowsPending = map[string]string{
 	"GAP-1588/var":   "an lsass dump is not an effect target (decision side)",
 	"GAP-1588/var2":  "an lsass dump is not an effect target (decision side)",
 	"GAP-1588/var3":  "an lsass dump is not an effect target (decision side)",
-	"GAP-1588/var4":  "fsutil usn deletejournal is not an effect target (decision side)",
 	"GAP-1588/var5":  "icacls on the system root (decision side)",
 }
 

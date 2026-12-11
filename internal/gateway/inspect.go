@@ -1005,7 +1005,7 @@ func (a *APIServer) inspectToolPolicy(req *ToolInspectRequest) *ToolInspectVerdi
 // /inspect/tool names for its command, when it is absolute; the session's is
 // not known there.
 func inspectToolTrustedShellCWD(dir string) string {
-	if filepath.IsAbs(dir) || strings.HasPrefix(dir, "/") {
+	if filepath.IsAbs(dir) || strings.HasPrefix(dir, "/") || (windowsHookHost() && windowsShapedPath(dir)) {
 		return dir
 	}
 	return ""
@@ -1036,9 +1036,10 @@ func (a *APIServer) inspectToolPolicyCtx(ctx context.Context, req *ToolInspectRe
 	actionTool, actionArgs := agentHookNativeFileView(actionTool, req.Args)
 	action := trustedActionRequest{
 		Input: actionfacts.Input{
-			Tool:       actionTool,
-			Args:       actionArgs,
-			ActiveHome: hookActiveHome(ctx),
+			Tool:            actionTool,
+			Args:            actionArgs,
+			ActiveHome:      hookActiveHome(ctx),
+			WindowsHookHost: windowsHookHost(),
 		},
 		LegacyText:         string(req.Args),
 		Connector:          req.Connector,

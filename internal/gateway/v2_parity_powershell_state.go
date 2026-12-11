@@ -7,6 +7,7 @@ import (
 	"context"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
@@ -522,7 +523,9 @@ func v2ApplyPowerShellScriptBlockTwin(ctx context.Context, request trustedAction
 // v2ApplyPowerShellDotNetAuthorizedKeysParity catches .NET System.IO.File /
 // StreamWriter writes to SSH authorized_keys in PowerShell commands (GAP-2389).
 func v2ApplyPowerShellDotNetAuthorizedKeysParity(request trustedActionRequest, findings []RuleFinding) []RuleFinding {
-	if !request.EnforcementCapable || v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command") {
+	if !request.EnforcementCapable || slices.ContainsFunc(findings, func(f RuleFinding) bool {
+		return f.RuleID == "persistence.ssh_authorized_keys_command" && f.contributesToEnforcement()
+	}) {
 		return findings
 	}
 	cmd, ok := trustedBashCommandInput(request.Input)

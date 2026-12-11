@@ -1165,7 +1165,9 @@ func v2WithPowerShellCapPieces(parent context.Context, request trustedActionRequ
 		if len(piece) > 4096 || piece == strings.TrimSpace(command) {
 			continue
 		}
-		if !v2PowerShellSpelledStateWrite(piece, request.Input.ActiveHome) {
+		lowPiece := strings.ToLower(piece)
+		redirState := strings.Contains(lowPiece, ".defenseclaw") && strings.Contains(lowPiece, ">")
+		if !v2PowerShellSpelledStateWrite(piece, request.Input.ActiveHome) && !redirState {
 			continue
 		}
 		twin := bashReadingRequest(request, command, piece)

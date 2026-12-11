@@ -24,6 +24,11 @@ import (
 // cmdlet syntax without an explicit DialectHint or Windows CWD/ActiveHome.
 func v2ApplyWindowsHints(req V2EvalRequest, windows bool, dialect effects.Dialect) (bool, effects.Dialect) {
 	if dialect == effects.DialectNone && !windows && trustedPowerShellExecutionTool(req.Tool) {
+		posixHost := (strings.HasPrefix(req.ActiveHome, "/") && !strings.HasPrefix(req.ActiveHome, "//")) ||
+			(strings.HasPrefix(req.CWD, "/") && !strings.HasPrefix(req.CWD, "//"))
+		if posixHost && !v2ArgsContainWindowsPath(req.Args) && !strings.Contains(req.Command, `:\`) {
+			return false, effects.DialectPowerShell
+		}
 		return true, effects.DialectPowerShell
 	}
 	if dialect == effects.DialectNone && !windows {
