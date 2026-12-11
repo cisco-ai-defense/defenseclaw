@@ -17,10 +17,12 @@ import {
   DETECTION_V2_HOLDOUTS,
   DETECTION_V2_MICROBENCH,
   DETECTION_V2_PARITY,
+  DETECTION_V2_PARITY_POST_FIX,
   DETECTION_V2_PII,
   DETECTION_V2_SCALE,
   DETECTION_V2_UNCERTAIN,
   LLAMAFIREWALL_TIME_AND_COST,
+  RUNTIME_PERF_1013,
   OTHER_TOOLS,
   PER_SET,
   TIME_AND_COST,
@@ -246,10 +248,26 @@ describe('data/benchmarks.ts matches the benchmarks page', () => {
       assert.equal(r[column(parity, /v2 benign FPs/i)], item.v2BenignFps, `${item.suite} v2 FPs`);
     }
 
+    sentenceHas(DETECTION_V2_PARITY_POST_FIX.v2AttacksCaught, /TestV2StandaloneParityReport/);
+    sentenceHas(DETECTION_V2_PARITY_POST_FIX.v2F1, /TestV2StandaloneParityReport/);
+    sentenceHas(DETECTION_V2_PARITY_POST_FIX.v1F1, /TestV2StandaloneParityReport/);
+
     sentenceHas(DETECTION_V2_SCALE.toolCalls, /55-dataset/);
+    sentenceHas(DETECTION_V2_SCALE.v2Detections, /55 public/);
     sentenceHas(DETECTION_V2_SCALE.binaryAgree, /149,774/);
     sentenceHas(DETECTION_V2_SCALE.silverPilotF1, /Gemma 4/);
+    sentenceHas(DETECTION_V2_SCALE.v1SilverPilotF1, /Gemma 4/);
     sentenceHas(DETECTION_V2_SCALE.silverPilotUnionF1, /v1 ∪ v2/);
+
+    const [runtimePerf] = findTable(all, /^component \/ metric$/i, /1\.0\.12 baseline/i, /^delta$/i);
+    assert.ok(runtimePerf, '1.0.13 runtime footprint table');
+    assert.equal(runtimePerf.rows.length, RUNTIME_PERF_1013.length, 'one row per runtime metric');
+    for (const item of RUNTIME_PERF_1013) {
+      const r = rowFor(runtimePerf, item.metric);
+      assert.equal(r[column(runtimePerf, /1\.0\.12 baseline/i)], item.baseline, `${item.metric} baseline`);
+      assert.equal(r[column(runtimePerf, /^1\.0\.13$/i)], item.current, `${item.metric} 1.0.13`);
+      assert.equal(r[column(runtimePerf, /^delta$/i)], item.delta, `${item.metric} delta`);
+    }
 
     const [pii] = findTable(all, /^PII corpus$/i, /^FPR$/i, /^p50 latency$/i);
     assert.ok(pii, 'Detection Engine v2 PII table');

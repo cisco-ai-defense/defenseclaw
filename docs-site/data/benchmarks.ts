@@ -304,35 +304,35 @@ export interface DetectionV2MicrobenchRow {
 export const DETECTION_V2_MICROBENCH: DetectionV2MicrobenchRow[] = [
   {
     workload: 'All 20 mixed commands',
-    baselineMedian: '94.26 ms',
-    v2Median: '51.30 ms',
-    speedup: '1.84×',
-    memoryDelta: '-63.4% (57.72 → 21.12 MB)',
-    allocationsDelta: '-48.0% (405,463 → 211,039)',
+    baselineMedian: '52.62 ms',
+    v2Median: '24.08 ms',
+    speedup: '2.19×',
+    memoryDelta: '-51.0% (21.55 → 10.57 MB)',
+    allocationsDelta: '-43.5% (209k → 118k)',
   },
   {
     workload: 'POSIX benign (10 commands)',
-    baselineMedian: '42.43 ms',
-    v2Median: '23.36 ms',
-    speedup: '1.82×',
-    memoryDelta: '-60.8% (25.26 → 9.89 MB)',
-    allocationsDelta: '-45.1% (170,522 → 93,555)',
+    baselineMedian: '25.09 ms',
+    v2Median: '13.21 ms',
+    speedup: '1.90×',
+    memoryDelta: '-39.0% (10.13 → 6.18 MB)',
+    allocationsDelta: '-37.0% (92k → 58k)',
   },
   {
     workload: 'PowerShell and cmd (4 commands)',
-    baselineMedian: '19.76 ms',
-    v2Median: '10.65 ms',
-    speedup: '1.86×',
-    memoryDelta: '-65.8% (11.85 → 4.06 MB)',
-    allocationsDelta: '-50.6% (87,376 → 43,135)',
+    baselineMedian: '11.51 ms',
+    v2Median: '4.94 ms',
+    speedup: '2.33×',
+    memoryDelta: '-63.3% (4.17 → 1.53 MB)',
+    allocationsDelta: '-27.9% (43k → 31k)',
   },
   {
     workload: 'Attack commands (8 commands)',
-    baselineMedian: '37.58 ms',
-    v2Median: '21.17 ms',
-    speedup: '1.78×',
-    memoryDelta: '-65.8% (26.25 → 8.97 MB)',
-    allocationsDelta: '-49.7% (190,500 → 95,884)',
+    baselineMedian: '22.72 ms',
+    v2Median: '8.70 ms',
+    speedup: '2.61×',
+    memoryDelta: '-59.7% (9.15 → 3.69 MB)',
+    allocationsDelta: '-52.6% (95k → 45k)',
   },
 ];
 
@@ -361,17 +361,44 @@ export const DETECTION_V2_PARITY: DetectionV2ParityRow[] = [
   { suite: 'Total', cases: '1,818 (1,115 / 703)', v1AttacksCaught: '795', v2AttacksCaught: '1,006', v2AttackMisses: '2', v1BenignFps: '20', v2BenignFps: '4' },
 ];
 
+export const DETECTION_V2_PARITY_POST_FIX = {
+  v2AttacksCaught: '1,013 / 1,115',
+  v2F1: '0.9485',
+  v1F1: '0.8246',
+} as const;
+
 export const DETECTION_V2_SCALE = {
   datasets: '55',
   toolCalls: '152,305',
-  v2Detections: '2,559',
+  v2Detections: '2,671',
   v2Blocks: '696',
   v2Alerts: '1,863',
   binaryAgree: '98.34%',
   exactAgree: '98.25%',
-  silverPilotF1: '0.7895',
+  silverPilotF1: '0.8148',
+  v1SilverPilotF1: '0.7645',
   silverPilotUnionF1: '0.8656',
 } as const;
+
+export interface RuntimePerfRow {
+  metric: string;
+  baseline: Printed;
+  current: Printed;
+  delta: Printed;
+}
+
+export const RUNTIME_PERF_1013: RuntimePerfRow[] = [
+  { metric: 'defenseclaw-hook binary', baseline: '37.65 MiB', current: '23.84 MiB', delta: '-13.81 MiB (-36.7%)' },
+  { metric: 'defenseclaw-hook --version-json init (inittrace)', baseline: '5.15 MiB / 34,254 allocs / 21.14 ms', current: '0.64 MiB / 5,011 allocs / 2.55 ms', delta: '-87.6% heap / -85.4% allocs / 8.3× faster' },
+  { metric: 'defenseclaw binary', baseline: '160.34 MiB', current: '150.85 MiB', delta: '-9.49 MiB (-5.9%)' },
+  { metric: 'defenseclaw --version init (inittrace)', baseline: '19.93 MiB / 149,629 allocs / 60.98 ms', current: '13.34 MiB / 113,693 allocs / 33.90 ms', delta: '-33.1% heap / -24.0% allocs / 1.8× faster' },
+  { metric: 'defenseclaw-sensor-helper binary', baseline: '23.27 MiB', current: '16.68 MiB', delta: '-6.59 MiB (-28.3%)' },
+  { metric: 'Combined 3 binaries', baseline: '221.26 MiB', current: '191.38 MiB', delta: '-29.89 MiB (-13.5%)' },
+  { metric: 'Python CLI defenseclaw --help', baseline: '457.5 ms', current: '41.8 ms', delta: '-90.9% (10.9× faster)' },
+  { metric: 'Python CLI defenseclaw --version-json', baseline: '448.4 ms', current: '15.5 ms', delta: '-96.5% (28.9× faster)' },
+  { metric: 'SQLite PreToolUse audit commits per call', baseline: '4.0 commits', current: '2.0 commits', delta: '-50.0%' },
+  { metric: 'Unseen-session first hook call arrival wait', baseline: '~1.02 s', current: '~165 ms', delta: '-84% (150 ms cap)' },
+];
 
 export interface DetectionV2PiiRow {
   corpus: string;
