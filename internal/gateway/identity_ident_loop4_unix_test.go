@@ -89,6 +89,14 @@ func TestProfileExplainRefusesAnAccountItsLookupRefused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() {
+		set.groupCheck.mu.Lock()
+		running := set.groupCheck.running
+		set.groupCheck.mu.Unlock()
+		if running != nil {
+			<-running
+		}
+	})
 	api := NewAPIServer("127.0.0.1:0", nil, nil, nil, nil, cfg)
 	api.setGuardrailProfiles(set)
 	type answer struct {
