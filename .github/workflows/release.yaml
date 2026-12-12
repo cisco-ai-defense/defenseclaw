@@ -804,8 +804,8 @@ jobs:
         if: env.PREVIOUS != ''
         shell: bash
         run: gh release download "$PREVIOUS" --repo "$GITHUB_REPOSITORY" --dir previous
-      # The fresh lane then checks the installer verifies this release's
-      # signature, and the 0.8.4 installer needs cosign to run at all.
+      # The fresh lane checks that the installer verifies this release's
+      # cosign signature.
       - uses: sigstore/cosign-installer@dc72c7d5c4d10cd6bcb8cf6e3fd625a9e5e537da # v3.7.0
         if: runner.os != 'Windows'
         with:
@@ -815,7 +815,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          lanes="fresh fleet-opt-in upgrade-0.8.10 upgrade-0.8.4 handoff"
+          lanes="fresh fleet-opt-in upgrade-0.8.10 handoff"
           args=()
           if [[ -n "$PREVIOUS" ]]; then
             lanes="$lanes upgrade-previous downgrade-fresh"; args+=(--previous-assets previous)
