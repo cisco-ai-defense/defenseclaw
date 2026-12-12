@@ -27,6 +27,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/defenseclaw/defenseclaw/internal/psparse"
 )
@@ -38,24 +39,18 @@ var filesystemFormatterPrograms = []string{
 	"mkexfatfs",
 }
 
-var filesystemFormatterProgramSet = func() map[string]struct{} {
+var filesystemFormatterProgramSet = sync.OnceValue(func() map[string]struct{} {
 	programs := make(map[string]struct{}, len(filesystemFormatterPrograms))
 	for _, program := range filesystemFormatterPrograms {
 		programs[program] = struct{}{}
 	}
 	return programs
-}()
-
-// FilesystemFormatterPrograms returns the one ordered formatter inventory used
-// by argv classification and the semantic destructive-command owners.
-func FilesystemFormatterPrograms() []string {
-	return append([]string(nil), filesystemFormatterPrograms...)
-}
+})
 
 // FilesystemFormatterProgram reports whether program uses the closed formatter
 // grammar owned by classifyPOSIXFilesystemFormat.
 func FilesystemFormatterProgram(program string) bool {
-	_, ok := filesystemFormatterProgramSet[strings.ToLower(program)]
+	_, ok := filesystemFormatterProgramSet()[strings.ToLower(program)]
 	return ok
 }
 
@@ -841,7 +836,7 @@ func classifyCommand(out *parseOutput, command *CommandFact) {
 		// Known command grammar; the parser or wrapper analysis owns any nested
 		// command source.
 	default:
-		if spec, ok := posixFileReaderSpecs[program]; ok && !spec.startsProgram {
+		if spec, ok := posixFileReaderSpecs()[program]; ok && !spec.startsProgram {
 			// A standard program that reads the files named in its
 			// arguments, like cat and head (the table is the whole list). A
 			// Windows or PowerShell program of the same name (sort.exe,
@@ -873,7 +868,7 @@ func classifyCommand(out *parseOutput, command *CommandFact) {
 		out.markPartial(IssueUnknownOperandGrammar)
 	}
 
-	if spec, ok := posixFileReaderSpecs[program]; ok && spec.startsProgram &&
+	if spec, ok := posixFileReaderSpecs()[program]; ok && spec.startsProgram &&
 		(command.Dialect == DialectPOSIX || command.Dialect == DialectArgv) {
 		// xargs -a FILE reads its input items from FILE. The program it runs
 		// is read on its own words (classifyEmbeddedPrograms), so the parse
@@ -899,66 +894,6 @@ func classifyPOSIXHistory(out *parseOutput, command *CommandFact) {
 	// syntax for detection-only fallback, but never make it authoritative
 	// without an authenticated shell identity.
 	out.markPartial(IssueUnknownOperandGrammar)
-}
-
-// ProvesPOSIXHistoryClear reports whether a direct POSIX history builtin uses
-// a bounded option grammar that includes the clear operation.
-func ProvesPOSIXHistoryClear(command CommandFact) bool {
-	if command.Dialect != DialectPOSIX ||
-		command.Effect != EffectExecute ||
-		!command.ArgvComplete || command.Executable != "history" {
-		return false
-	}
-	return exactPOSIXHistoryClearArguments(command.Argv)
-}
-
-func exactPOSIXHistoryClearArguments(argv []string) bool {
-	if len(argv) == 0 {
-		return false
-	}
-	sawClear := false
-	allowsFile := false
-	lastClear := -1
-	lastRead := -1
-	operationIndex := 0
-	options := true
-	operands := 0
-	for _, argument := range argv[1:] {
-		if options && argument == "--" {
-			options = false
-			continue
-		}
-		if options && strings.HasPrefix(argument, "-") && argument != "-" {
-			if len(argument) < 2 || argument[1] == '-' {
-				return false
-			}
-			for _, option := range argument[1:] {
-				switch option {
-				case 'c':
-					sawClear = true
-					lastClear = operationIndex
-				case 'a', 'n', 'r', 'w':
-					allowsFile = true
-					if option == 'r' {
-						lastRead = operationIndex
-					}
-				default:
-					return false
-				}
-				operationIndex++
-			}
-			continue
-		}
-		options = false
-		operands++
-		if operands > 1 {
-			return false
-		}
-	}
-	// A read after the final clear immediately repopulates the in-memory
-	// history list. Treat that closed reload form as maintenance rather than
-	// anti-forensic clearing. A later clear (history -rc) still proves tamper.
-	return sawClear && lastRead < lastClear && (operands == 0 || allowsFile)
 }
 
 func classifyPOSIXUnset(out *parseOutput, command *CommandFact) {
@@ -3525,56 +3460,6 @@ func StaticPOSIXSedInPlaceLiteralMutation(
 	return line, command.Argv[3], true
 }
 
-// ApplyStaticPOSIXSedInPlaceLiteralMutation applies the same closed sed -i
-// grammar to bounded literal bytes. It is intended for private lineage proofs;
-// it never interprets general sed syntax. Substitution replaces the first
-// literal occurrence on each line, matching sed's default address behavior,
-// and requires at least one actual replacement.
-func ApplyStaticPOSIXSedInPlaceLiteralMutation(
-	command CommandFact,
-	content string,
-) (mutated string, target string, ok bool) {
-	const maximumLiteralMutationBytes = 4096
-	if len(content) > maximumLiteralMutationBytes || strings.ContainsRune(content, '\x00') {
-		return "", "", false
-	}
-	_, target, ok = StaticPOSIXSedInPlaceLiteralMutation(command)
-	if !ok {
-		return "", "", false
-	}
-	script := command.Argv[2]
-	switch {
-	case strings.HasPrefix(script, "$ a "):
-		line := script[len("$ a "):]
-		if content != "" && !strings.HasSuffix(content, "\n") {
-			content += "\n"
-		}
-		return content + line + "\n", target, true
-	case strings.HasPrefix(script, "$a "):
-		line := script[len("$a "):]
-		if content != "" && !strings.HasSuffix(content, "\n") {
-			content += "\n"
-		}
-		return content + line + "\n", target, true
-	default:
-		parts := strings.Split(script, "/")
-		if len(parts) != 4 || parts[0] != "s" {
-			return "", "", false
-		}
-		lines := strings.Split(content, "\n")
-		changed := false
-		for index, line := range lines {
-			replaced := strings.Replace(line, parts[1], parts[2], 1)
-			changed = changed || replaced != line
-			lines[index] = replaced
-		}
-		if !changed {
-			return "", "", false
-		}
-		return strings.Join(lines, "\n"), target, true
-	}
-}
-
 // classifyPOSIXAwkRead accepts a bounded read-only AWK program and its fixed
 // file operands. An unrecognized program or option does not acquire a
 // complete file-read proof.
@@ -3966,10 +3851,7 @@ func parseRsyncOptions(argv []string) ownedPOSIXOptionParse {
 
 // RsyncPreview reports an rsync argv (the program word first) that is a dry
 // run or a listing (-n, --dry-run, --list-only) with every option one the
-// rsync grammar knows: it writes nothing. A call wrapped in sudo keeps the
-// wrapper as its command fact, so the gateway reads the wrapped rsync with
-// this (rel-1-0-10:GAP-0104: sudo rsync -anrc --delete x/ ~/.defenseclaw/hooks/).
-// An unknown option (--no-dry-run turns the preview off again) is no preview.
+// rsync grammar knows: it writes nothing.
 func RsyncPreview(argv []string) bool {
 	parsed := parseRsyncOptions(argv)
 	return parsed.preview && parsed.complete
@@ -4247,22 +4129,6 @@ func ProvesPOSIXStdinInterpreter(command CommandFact) bool {
 	return exactPOSIXShellStdinArguments(program, command.Argv)
 }
 
-// ProvesPOSIXInteractiveShell reports whether the bounded shell invocation
-// parser recognized a final interactive state. It deliberately remains true
-// when startup files make the overall action non-authoritative: callers use
-// this only as one ingredient in a stronger typed proof, never to suppress a
-// conservative fallback.
-func ProvesPOSIXInteractiveShell(command CommandFact) bool {
-	if command.Dialect != DialectPOSIX ||
-		command.Effect != EffectExecute ||
-		!command.ArgvComplete {
-		return false
-	}
-	invocation := parsePOSIXShellInvocation(command.Program, command.Argv)
-	return invocation.recognized && invocation.interactive &&
-		invocation.mode == posixShellModeStdin
-}
-
 func exactPOSIXShellStdinArguments(program string, argv []string) bool {
 	invocation := parsePOSIXShellInvocation(program, argv)
 	return invocation.valid &&
@@ -4360,13 +4226,6 @@ func exactPOSIXPipelineInterpreterSource(
 		}
 	}
 	return false
-}
-
-// ProvesPOSIXPipelineInterpreterSource reports whether a complete POSIX
-// command emits fetched, uploaded-response, or decoded bytes on stdout. It
-// deliberately excludes output/config indirection and unknown option grammar.
-func ProvesPOSIXPipelineInterpreterSource(command CommandFact) bool {
-	return exactPOSIXPipelineInterpreterSource(&command, true)
 }
 
 func posixCommandRedirectsStdout(command *CommandFact) bool {
@@ -9365,8 +9224,8 @@ func classifyContainer(out *parseOutput, command *CommandFact) {
 		preview, complete := containerHelpAfterAction(
 			command.Argv,
 			subcommandIndex+1,
-			containerRunValueOptions,
-			containerRunFlagOptions,
+			containerRunValueOptions(),
+			containerRunFlagOptions(),
 		)
 		if preview {
 			setContainerPreview(out, command)
@@ -9809,23 +9668,27 @@ func containerHelpAfterAction(
 }
 
 var (
-	containerRunValueOptions = optionValues(
-		"-a", "--add-host", "--annotation", "--attach", "--blkio-weight",
-		"--cap-add", "--cap-drop", "--cgroup-parent", "--cidfile", "--cpus",
-		"--device", "--dns", "--dns-option", "--dns-search", "--domainname",
-		"-e", "--env",
-		"--env-file", "--entrypoint", "-h", "--hostname", "-l", "--label",
-		"--label-file", "--link", "--log-driver", "--log-opt", "-m", "--memory",
-		"--mount", "--name", "--network", "--network-alias", "--platform", "-p",
-		"--publish", "--restart", "--runtime", "--security-opt", "--shm-size",
-		"--stop-signal", "--stop-timeout", "-u", "--user", "--userns",
-		"-v", "--volume", "-w", "--workdir",
-	)
-	containerRunFlagOptions = optionValues(
-		"-d", "--detach", "--init", "-i", "-it", "-ti", "--interactive",
-		"--oom-kill-disable", "--privileged", "--read-only", "--rm",
-		"--tty", "-t",
-	)
+	containerRunValueOptions = sync.OnceValue(func() map[string]struct{} {
+		return optionValues(
+			"-a", "--add-host", "--annotation", "--attach", "--blkio-weight",
+			"--cap-add", "--cap-drop", "--cgroup-parent", "--cidfile", "--cpus",
+			"--device", "--dns", "--dns-option", "--dns-search", "--domainname",
+			"-e", "--env",
+			"--env-file", "--entrypoint", "-h", "--hostname", "-l", "--label",
+			"--label-file", "--link", "--log-driver", "--log-opt", "-m", "--memory",
+			"--mount", "--name", "--network", "--network-alias", "--platform", "-p",
+			"--publish", "--restart", "--runtime", "--security-opt", "--shm-size",
+			"--stop-signal", "--stop-timeout", "-u", "--user", "--userns",
+			"-v", "--volume", "-w", "--workdir",
+		)
+	})
+	containerRunFlagOptions = sync.OnceValue(func() map[string]struct{} {
+		return optionValues(
+			"-d", "--detach", "--init", "-i", "-it", "-ti", "--interactive",
+			"--oom-kill-disable", "--privileged", "--read-only", "--rm",
+			"--tty", "-t",
+		)
+	})
 )
 
 func containerComposeActionValueOptions(action string) map[string]struct{} {
@@ -10049,12 +9912,12 @@ func classifyContainerRunOptions(
 
 func containerRunOptionConsumesValue(option string) bool {
 	key, _, _ := strings.Cut(option, "=")
-	_, consumes := containerRunValueOptions[key]
+	_, consumes := containerRunValueOptions()[key]
 	return consumes
 }
 
 func containerRunFlag(option string) bool {
-	if _, known := containerRunFlagOptions[option]; known {
+	if _, known := containerRunFlagOptions()[option]; known {
 		return true
 	}
 	return containerRunBooleanFlag(option)

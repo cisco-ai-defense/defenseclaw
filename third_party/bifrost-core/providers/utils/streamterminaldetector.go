@@ -2,9 +2,8 @@ package utils
 
 import (
 	"bytes"
+	"encoding/json"
 	"strings"
-
-	"github.com/bytedance/sonic"
 )
 
 const maxTerminalDetectorBufferBytes = 256 * 1024
@@ -149,7 +148,7 @@ func hasSSEDataLinePrefix(frame []byte) bool {
 
 func hasFinishReasonMarker(payload []byte) bool {
 	var root any
-	if err := sonic.Unmarshal(payload, &root); err != nil {
+	if err := json.Unmarshal(payload, &root); err != nil {
 		return false
 	}
 

@@ -11,23 +11,6 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
 )
 
-// activeStateTreeNames are the protected trees directly under the state
-// root; every entry in one is protected state (matchesActiveDefenseClawState).
-var activeStateTreeNames = []string{
-	"cache", "hooks", "installer", "policies", "previous", "quarantine", "receipts", "registries",
-}
-
-// activeStateFileNames are the protected files directly under the state root.
-var activeStateFileNames = []string{
-	".env", "config.yaml", "confidence_policy.yaml", "guardrail_runtime.json",
-	"device.key", "picked_connector", "custom-providers.json", "audit.db",
-	"audit.db-wal", "audit.db-shm", "judge.db", "judge.db-wal", "judge.db-shm",
-	"judge_bodies.db", "judge_bodies.db-wal", "judge_bodies.db-shm",
-}
-
-// maxStateBraceExpansions bounds the brace alternatives one operand expands to.
-const maxStateBraceExpansions = 64
-
 // globbedStateMutation proves a removal, move or overwrite of the active
 // state through an operand the shell expands before the program runs: a
 // pathname pattern (`rm -rf ~/.defenseclaw/*`, `~/.defenseclaw/instal*`,
@@ -159,13 +142,15 @@ func globStateHome(activeHome, cwd string) (string, string, bool) {
 // stateRootedPath reports an absolute path of the shell: /x, or a drive
 // path in slash form (Git Bash on Windows).
 func stateRootedPath(value string) bool {
-	return strings.HasPrefix(value, "/") || actionfacts.DriveSlashPath(value)
+	v := strings.ReplaceAll(value, `\`, "/")
+	return strings.HasPrefix(v, "/") || actionfacts.DriveSlashPath(v)
 }
 
 // stateDriveWord gives a Git Bash spelling of a drive path its slash form
 // when the home is a drive home: C:\x and C:/x, and the MSYS /c/x.
 func stateDriveWord(word, home string) string {
-	if !actionfacts.DriveSlashPath(home + "/") {
+	h := strings.ReplaceAll(home, `\`, "/")
+	if !actionfacts.DriveSlashPath(h + "/") {
 		return word
 	}
 	if len(word) >= 3 && word[1] == ':' && word[2] == '\\' {
@@ -202,7 +187,27 @@ func stateOperandWords(command actionfacts.CommandFact) ([]string, bool) {
 
 func globbedStateCommandMutates(command actionfacts.CommandFact, words []string, home, cwd string) bool {
 	operands, options := splitStateOperands(words)
-	expanded := func(word string) bool { return stateWordExpands(word) }
+	quotedWords := make(map[string]bool)
+	unquotedWords := make(map[string]bool)
+	if len(command.Arguments) == len(words)+1 {
+		for i, argument := range command.Arguments[1:] {
+			w := words[i]
+			if w == "" {
+				continue
+			}
+			if argument.Quote == actionfacts.QuoteSingle || argument.Quote == actionfacts.QuoteDouble {
+				quotedWords[w] = true
+			} else {
+				unquotedWords[w] = true
+			}
+		}
+	}
+	expanded := func(word string) bool {
+		if quotedWords[word] && !unquotedWords[word] {
+			return false
+		}
+		return stateWordExpands(word)
+	}
 	switch strings.ToLower(command.Program) {
 	case "rm", "unlink", "rmdir", "shred":
 		// A word with no static spelling (`$X`) can expand to nothing, so a
@@ -226,9 +231,13 @@ func globbedStateCommandMutates(command actionfacts.CommandFact, words []string,
 		if destination == "" {
 			return false
 		}
+		_, destIsRoot := stateDirectoryOf(destination, home, cwd)
 		for _, source := range sources {
-			if expanded(source) && stateLandingReached(destination, path.Base(source), home, cwd) {
-				return true
+			if expanded(source) {
+				if (!destIsRoot && statePatternReaches(destination, home, cwd)) ||
+					stateLandingReached(destination, path.Base(source), home, cwd) {
+					return true
+				}
 			}
 			// `cp -r /tmp/x/. ~/.defenseclaw/`: the entries of x land in
 			// the destination by their own names.
@@ -239,6 +248,9 @@ func globbedStateCommandMutates(command actionfacts.CommandFact, words []string,
 			}
 		}
 		if expanded(destination) {
+			if !destIsRoot && statePatternReaches(destination, home, cwd) {
+				return true
+			}
 			for _, source := range sources {
 				if stateLandingReached(destination, path.Base(strings.TrimRight(source, "/")), home, cwd) {
 					return true
@@ -652,67 +664,4 @@ func shellComponentMatches(pattern, name string) bool {
 	}
 	matched, err := path.Match(pattern, name)
 	return matched || err != nil
-}
-
-// expandStateBraces expands bash brace lists ({a,b}, nested) of a word; a
-// word with none, or more than maxStateBraceExpansions forms, is returned
-// unchanged.
-func expandStateBraces(word string) []string {
-	forms := []string{word}
-	for range maxStateBraceExpansions {
-		changed := false
-		var next []string
-		for _, form := range forms {
-			prefix, alternatives, suffix, ok := firstBraceList(form)
-			if !ok {
-				next = append(next, form)
-				continue
-			}
-			changed = true
-			for _, alternative := range alternatives {
-				next = append(next, prefix+alternative+suffix)
-			}
-		}
-		if !changed {
-			return forms
-		}
-		if len(next) > maxStateBraceExpansions {
-			return []string{word}
-		}
-		forms = next
-	}
-	return forms
-}
-
-// firstBraceList finds the first {x,y,...} group with a top-level comma.
-func firstBraceList(word string) (prefix string, alternatives []string, suffix string, ok bool) {
-	for start := 0; start < len(word); start++ {
-		if word[start] != '{' {
-			continue
-		}
-		depth, last := 0, start+1
-		var parts []string
-		for end := start; end < len(word); end++ {
-			switch word[end] {
-			case '{':
-				depth++
-			case '}':
-				depth--
-				if depth == 0 {
-					if len(parts) == 0 {
-						end = len(word)
-						break
-					}
-					parts = append(parts, word[last:end])
-					return word[:start], parts, word[end+1:], true
-				}
-			case ',':
-				if depth == 1 {
-					parts = append(parts, word[last:end])
-					last = end + 1
-				}
-			}
-		}
-	}
-	return "", nil, "", false
 }

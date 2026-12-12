@@ -4,8 +4,6 @@
 package gateway
 
 import (
-	"context"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -16,50 +14,6 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
 	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
 )
-
-// gap0568HookAction answers one PreToolUse shell call through the
-// connector's hook evaluation, with the hook client's header when client is
-// set and as a managed hook peer (the home hidden from the gateway) when
-// managed is set.
-func gap0568HookAction(t *testing.T, api *APIServer, connector, home, cwd, command string, client, managed bool) string {
-	t.Helper()
-	return gap0568ToolHookAction(t, api, connector, "Bash", home, cwd, command, client, managed)
-}
-
-// gap0568ToolHookAction is gap0568HookAction for a Claude Code tool other
-// than Bash (the PowerShell tool); Codex always runs exec_command.
-func gap0568ToolHookAction(t *testing.T, api *APIServer, connector, tool, home, cwd, command string, client, managed bool) string {
-	t.Helper()
-	ctx := context.Background()
-	if client {
-		body, err := json.Marshal(map[string]any{"hook_event_name": "PreToolUse", "session_id": "gap0568", "cwd": cwd,
-			"tool_name": tool, "tool_input": map[string]any{"command": command}})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if targets, ok := hookpaths.Decode(hookpaths.Resolve(body)); ok {
-			ctx = context.WithValue(ctx, resolvedWritesContextKey{}, targets)
-		}
-	}
-	if managed {
-		ctx = withManagedHookPeer(ctx, managedHookPeer{Home: home})
-		homes := filepath.Dir(home)
-		if err := os.Chmod(homes, 0); err != nil {
-			t.Fatal(err)
-		}
-		defer func() { _ = os.Chmod(homes, 0o700) }()
-	}
-	if connector == "claudecode" {
-		return api.evaluateClaudeCodeHook(ctx, claudeCodeHookRequest{
-			HookEventName: "PreToolUse", CWD: cwd, ToolName: tool,
-			ToolInput: map[string]any{"command": command},
-		}).Action
-	}
-	return api.evaluateCodexHook(ctx, codexHookRequest{
-		HookEventName: "PreToolUse", CWD: cwd, ToolName: "exec_command",
-		ToolInput: map[string]any{"cmd": command},
-	}).Action
-}
 
 // TestGAP0568ObserveOverBudgetStateWriteBlocks is the review F1 of
 // rel-1-0-2:GAP-0568: observe mode, the OSS default, allows every finding
@@ -262,22 +216,6 @@ func TestGAP0413PowerShellOverBudgetStateWriteHolds(t *testing.T) {
 	}
 	if reduced, overflow, ok := hookpaths.StateNamingReading(pad+"Set-Content -Path "+state+" -Value x", home, true); !ok || !overflow || !strings.HasSuffix(reduced, " -Value x") {
 		t.Errorf("PowerShell reading: ok %t overflow %t, want the whole call as an overflow", ok, overflow)
-	}
-	// Review r6 mutations MG1 and MG2: each of the three signals alone makes
-	// the gateway read the call as PowerShell.
-	for _, tc := range []struct {
-		input actionfacts.Input
-		facts actionfacts.Facts
-		want  bool
-	}{
-		{actionfacts.Input{Tool: "powershell"}, actionfacts.Facts{}, true},
-		{actionfacts.Input{Tool: "Bash", DialectHint: actionfacts.DialectPowerShell}, actionfacts.Facts{}, true},
-		{actionfacts.Input{Tool: "exec_command"}, actionfacts.Facts{Parse: actionfacts.ParseResult{Dialect: actionfacts.DialectPowerShell}}, true},
-		{actionfacts.Input{Tool: "Bash", DialectHint: actionfacts.DialectPOSIX}, actionfacts.Facts{Parse: actionfacts.ParseResult{Dialect: actionfacts.DialectPOSIX}}, false},
-	} {
-		if got := trustedPowerShellReading(tc.input, tc.facts); got != tc.want {
-			t.Errorf("tool %q hint %q parse %q: PowerShell reading %t, want %t", tc.input.Tool, tc.input.DialectHint, tc.facts.Parse.Dialect, got, tc.want)
-		}
 	}
 }
 

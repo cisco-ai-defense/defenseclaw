@@ -21,6 +21,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/defenseclaw/defenseclaw/internal/lazyregexp"
 	"io/fs"
 	"log"
 	"net"
@@ -28,7 +29,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"slices"
 	"sort"
@@ -1154,7 +1154,7 @@ func (l LLMConfig) ProviderPrefix() string {
 // "amazon.nova-pro-v1:0". Ids of the other providers never start with a
 // vendor name and a dot ("gpt-4o", "claude-haiku-4-5", "gemini-2.5-pro").
 // Mirrors BEDROCK_MODEL_ID_RE in cli/defenseclaw/config.py.
-var bedrockModelIDPattern = regexp.MustCompile(`^(?:(?:us|eu|apac|jp|au|ca|global|us-gov)\.)?(?:anthropic|amazon|meta|mistral|cohere|ai21|openai|deepseek|qwen|writer|twelvelabs|stability|luma|google|nvidia|minimax|moonshot|moonshotai)\.[a-z0-9]`)
+var bedrockModelIDPattern = lazyregexp.New(`^(?:(?:us|eu|apac|jp|au|ca|global|us-gov)\.)?(?:anthropic|amazon|meta|mistral|cohere|ai21|openai|deepseek|qwen|writer|twelvelabs|stability|luma|google|nvidia|minimax|moonshot|moonshotai)\.[a-z0-9]`)
 
 // IsBedrockModelID reports whether model, written without a provider
 // prefix, is a Bedrock model or inference profile id. An unprefixed Bedrock

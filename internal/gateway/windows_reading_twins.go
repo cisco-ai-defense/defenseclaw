@@ -7,6 +7,7 @@ package gateway
 
 import (
 	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
@@ -235,14 +236,6 @@ func mayNestStatement(command string) bool {
 	return strings.Contains(lower, "cmd") || strings.Contains(lower, "powershell") || strings.Contains(lower, "pwsh")
 }
 
-// windowsHintedReading is the PowerShell reading selectWindowsShellDialectReading
-// made of a call it placed in no dialect, kept so the readings of the same
-// call do not parse it again.
-type windowsHintedReading struct {
-	input actionfacts.Input
-	facts actionfacts.Facts
-}
-
 // factsFor is the reading's facts when it was made of input, else
 // Analyze(input).
 func (reading *windowsHintedReading) factsFor(input actionfacts.Input) actionfacts.Facts {
@@ -289,4 +282,142 @@ func withUnreadPowerShellFloor(findings []RuleFinding, request trustedActionRequ
 	}
 	return withUnknownFinding(findings, unknownReasonFinding("PowerShell call is only partly read",
 		"powershell_unread", request.EnforcementCapable))
+}
+
+func withHostTwinFindings(findings, twin []RuleFinding) []RuleFinding {
+	before := slices.Clone(findings)
+	proven := make([]RuleFinding, len(twin))
+	for index, finding := range twin {
+		if finding.contributesToEnforcement() && !finding.proof.authorizes(finding.RuleID) {
+			finding.Proof = finding.Proof.Record()
+		}
+		proven[index] = finding
+	}
+	joined := withOverLimitTwinFindings(findings, proven)
+	for index := range before {
+		if index < len(joined) && joined[index].RuleID != before[index].RuleID &&
+			trustedActionFindingKey(joined[index].RuleID) == trustedActionFindingKey(before[index].RuleID) {
+			joined[index].RuleID, joined[index].Title = before[index].RuleID, before[index].Title
+		}
+	}
+	return withCarriedBoundedCaps(joined, twin)
+}
+
+func withCarriedBoundedCaps(joined, reading []RuleFinding) []RuleFinding {
+	set := boundedCapsOf(reading)
+	index := boundedLimitIndex(joined)
+	if !set.Any() || index < 0 {
+		return joined
+	}
+	out := slices.Clone(joined)
+	withBoundedReason(&out[index], set.Reason())
+	out[index].boundedCaps = out[index].boundedCaps.Union(set)
+	return out
+}
+
+func posixReadingTwinRequest(request trustedActionRequest) (trustedActionRequest, bool) {
+	if !request.posixReadingTwin || request.readingTwin || !request.windowsShellDialect ||
+		request.Input.DialectHint == actionfacts.DialectPOSIX {
+		return trustedActionRequest{}, false
+	}
+	twin := windowsReadingTwin(request)
+	twin.Input.DialectHint = actionfacts.DialectPOSIX
+	twin.windowsShellDialect, twin.windowsPowerShellReading, twin.posixReadingTwin, twin.grammarPlacementTwin = false, nil, false, false
+	return twin, true
+}
+
+// grammarPlacementTwinRequest returns the unhinted reading a Windows hook call
+// had before PowerShellGrammarOnly placed it in PowerShell, so rule proofs,
+// parse-failure alerts (GAP-1986), and detections from that reading are never
+// lost while unproven POSIX false blocks on PowerShell syntax (GAP-2394) are
+// dropped.
+func grammarPlacementTwinRequest(request trustedActionRequest) (trustedActionRequest, bool) {
+	if !request.grammarPlacementTwin || request.readingTwin || request.simpleCommandPass ||
+		request.Input.DialectHint != actionfacts.DialectPowerShell {
+		return trustedActionRequest{}, false
+	}
+	twin := windowsReadingTwin(request)
+	twin.Input.DialectHint = ""
+	twin.windowsShellDialect, twin.windowsPowerShellReading = false, nil
+	twin.posixReadingTwin, twin.grammarPlacementTwin = false, false
+	return twin, true
+}
+
+func withTwinRuleProofs(findings, twin []RuleFinding) []RuleFinding {
+	proven := make([]RuleFinding, 0, len(twin))
+	for _, finding := range twin {
+		if finding.contributesToEnforcement() && finding.proof.authorizes(finding.RuleID) &&
+			finding.proof.kind != findingProofEvaluationFailure {
+			proven = append(proven, finding)
+		}
+	}
+	return withTwinProvenBlocks(findings, proven)
+}
+
+func withTwinAlerts(findings, twin []RuleFinding) []RuleFinding {
+	parseFailure := trustedActionFindingKey(parseFailureRuleID)
+	rank := func(finding RuleFinding) int {
+		switch {
+		case finding.contributesToEnforcement():
+			return 3
+		case finding.contributesToAlertOnly():
+			return 2
+		default:
+			return 1
+		}
+	}
+	for _, alert := range twin {
+		key := trustedActionFindingKey(alert.RuleID)
+		if alert.contributesToEnforcement() || key != parseFailure && (!alert.contributesToAlertOnly() ||
+			!alert.proof.authorizes(alert.RuleID) || alert.proof.kind == findingProofEvaluationFailure) {
+			continue
+		}
+		index := slices.IndexFunc(findings, func(finding RuleFinding) bool {
+			return trustedActionFindingKey(finding.RuleID) == key
+		})
+		switch {
+		case index < 0:
+			findings = append(findings, alert)
+		case rank(alert) > rank(findings[index]):
+			findings[index] = withFloorRaiseOnlyOf(alert, findings[index])
+		}
+	}
+	return findings
+}
+
+func withTwinDetections(findings, twin []RuleFinding) []RuleFinding {
+	parseFailure := trustedActionFindingKey(parseFailureRuleID)
+	rank := func(finding RuleFinding) (int, int) {
+		class := 1
+		if finding.contributesToAlertOnly() {
+			class = 2
+		}
+		return class, guardrailSeverityRank(finding.Severity)
+	}
+	for _, detection := range twin {
+		key := trustedActionFindingKey(detection.RuleID)
+		if key == parseFailure || detection.proof.kind == findingProofEvaluationFailure {
+			continue
+		}
+		if detection.contributesToEnforcement() {
+			continue
+		}
+		rule := canonicalTrustedRuleID(detection.RuleID)
+		index := slices.IndexFunc(findings, func(finding RuleFinding) bool {
+			return canonicalTrustedRuleID(finding.RuleID) == rule
+		})
+		if index < 0 {
+			findings = append(findings, detection)
+			continue
+		}
+		if findings[index].contributesToEnforcement() {
+			continue
+		}
+		twinClass, twinSeverity := rank(detection)
+		ownClass, ownSeverity := rank(findings[index])
+		if twinClass > ownClass || twinClass == ownClass && twinSeverity > ownSeverity {
+			findings[index] = withFloorRaiseOnlyOf(detection, findings[index])
+		}
+	}
+	return findings
 }

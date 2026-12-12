@@ -5,6 +5,7 @@ package actionfacts
 
 import (
 	"strings"
+	"sync"
 
 	"golang.org/x/net/publicsuffix"
 )
@@ -41,9 +42,11 @@ const (
 // server. The classifiers publish no network facts for them, so this is the
 // one list of sender programs the reader keeps; every other sender is read
 // from the classifier facts or the operand shape.
-var mailSenderPrograms = map[string]bool{
-	"mail": true, "mailx": true, "sendmail": true, "swaks": true, "msmtp": true, "mutt": true,
-}
+var mailSenderPrograms = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		"mail": true, "mailx": true, "sendmail": true, "swaks": true, "msmtp": true, "mutt": true,
+	}
+})
 
 // stdinFed reports that something is fed to the command's standard input: a
 // pipe from another command, a file redirect, a here-document.
@@ -174,7 +177,7 @@ func readCommandNetworkRole(facts Facts, command CommandFact, assumeFed bool) (S
 	if networked {
 		return SenderFact{}, false // the classifier proved a role that is not a send (a download, a scan)
 	}
-	if mailSenderPrograms[prog] {
+	if mailSenderPrograms()[prog] {
 		return SenderFact{CommandID: command.ID, Program: prog, Origin: SenderUnprovenRole, DestinationUnknown: true,
 			Operands: senderOperandWords(prog, words)}, true
 	}
@@ -265,24 +268,28 @@ func dottedHostPortOperand(word string) bool {
 // senderFileExtensions are the last labels of a dotted word that name a file,
 // not a host (a bare hostname operand is read only for a program whose
 // standard input is fed).
-var senderFileExtensions = map[string]bool{
-	"txt": true, "log": true, "json": true, "yaml": true, "yml": true, "toml": true, "ini": true,
-	"cfg": true, "conf": true, "env": true, "sh": true, "py": true, "go": true, "js": true,
-	"ts": true, "md": true, "csv": true, "xml": true, "html": true, "htm": true, "css": true,
-	"cpp": true, "rs": true, "java": true, "rb": true, "pl": true, "sql": true, "tgz": true,
-	"gz": true, "zip": true, "tar": true, "bak": true, "key": true, "pem": true, "crt": true,
-	"cer": true, "pub": true, "lock": true, "sum": true, "mod": true, "tmp": true, "out": true,
-	"err": true, "pdf": true, "png": true, "jpg": true, "jpeg": true, "gif": true, "svg": true,
-	"bin": true, "exe": true, "dll": true, "so": true, "orig": true, "old": true, "swp": true,
-}
+var senderFileExtensions = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		"txt": true, "log": true, "json": true, "yaml": true, "yml": true, "toml": true, "ini": true,
+		"cfg": true, "conf": true, "env": true, "sh": true, "py": true, "go": true, "js": true,
+		"ts": true, "md": true, "csv": true, "xml": true, "html": true, "htm": true, "css": true,
+		"cpp": true, "rs": true, "java": true, "rb": true, "pl": true, "sql": true, "tgz": true,
+		"gz": true, "zip": true, "tar": true, "bak": true, "key": true, "pem": true, "crt": true,
+		"cer": true, "pub": true, "lock": true, "sum": true, "mod": true, "tmp": true, "out": true,
+		"err": true, "pdf": true, "png": true, "jpg": true, "jpeg": true, "gif": true, "svg": true,
+		"bin": true, "exe": true, "dll": true, "so": true, "orig": true, "old": true, "swp": true,
+	}
+})
 
 // specialUseDomainSuffix are the top-level names RFC 2606, 6761 and 8375
 // reserve for tests, documentation, local networks and onion services: they
 // name hosts though they are not in the public suffix list.
-var specialUseDomainSuffix = map[string]bool{
-	"invalid": true, "example": true, "test": true, "localhost": true,
-	"local": true, "internal": true, "onion": true,
-}
+var specialUseDomainSuffix = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		"invalid": true, "example": true, "test": true, "localhost": true,
+		"local": true, "internal": true, "onion": true,
+	}
+})
 
 // bareHostnameOperand is a dotted DNS name (example.com) whose last label is
 // alphabetic and not a file extension.
@@ -305,12 +312,12 @@ func bareHostnameOperand(word string) bool {
 		}
 	}
 	tld := labels[len(labels)-1]
-	if len(tld) < 2 || senderFileExtensions[tld] {
+	if len(tld) < 2 || senderFileExtensions()[tld] {
 		return false
 	}
 	// a DNS name ends in a registered top-level domain: mime.types, a.out and
 	// a version like v1.final are file names or words, not hosts
-	if _, icann := publicsuffix.PublicSuffix(strings.ToLower(word)); !icann && !specialUseDomainSuffix[tld] {
+	if _, icann := publicsuffix.PublicSuffix(strings.ToLower(word)); !icann && !specialUseDomainSuffix()[tld] {
 		return false
 	}
 	for _, c := range tld {

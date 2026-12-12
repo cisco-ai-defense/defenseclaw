@@ -19,7 +19,6 @@ package config
 import (
 	"fmt"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"strings"
 
@@ -202,7 +201,7 @@ func (c *Config) OpenClawOperatorAdmin() bool {
 // openClawGOOS is runtime.GOOS; tests replace it.
 var openClawGOOS = runtime.GOOS
 
-var openClawAccountPattern = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$`)
+var openClawAccountPattern = lazyregexp.New(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$`)
 
 // openClawSettingPath finds the connectors.openclaw.* setting a refusal names.
 var openClawSettingPath = lazyregexp.New(`connectors\.openclaw(?:\.[a-z0-9_]+)*`)

@@ -4,6 +4,7 @@ package azure
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -18,11 +19,11 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
 	"github.com/Azure/azure-sdk-for-go/sdk/azidentity"
-	"github.com/bytedance/sonic"
 	"github.com/maximhq/bifrost/core/providers/anthropic"
 	"github.com/maximhq/bifrost/core/providers/openai"
 	providerUtils "github.com/maximhq/bifrost/core/providers/utils"
 	schemas "github.com/maximhq/bifrost/core/schemas"
+	"github.com/tidwall/gjson"
 
 	"github.com/valyala/fasthttp"
 )
@@ -914,13 +915,13 @@ func (provider *AzureProvider) SpeechStream(ctx *schemas.BifrostContext, postHoo
 					// Azure sends JSON-wrapped responses for speech streaming
 					// Parse the JSON to extract the response type and audio data
 					var response schemas.BifrostSpeechStreamResponse
-					if err := sonic.Unmarshal(audioData, &response); err != nil {
+					if err := json.Unmarshal(audioData, &response); err != nil {
 						// If JSON parsing fails, check if this might be an error response
 						// Quick check for error field (allocation-free using sonic.Get)
-						if errorNode, _ := sonic.Get(audioData, "error"); errorNode.Exists() {
+						if gjson.GetBytes(audioData, "error").Exists() {
 							// Only unmarshal when we know there's an error
 							var bifrostErr schemas.BifrostError
-							if errParseErr := sonic.Unmarshal(audioData, &bifrostErr); errParseErr == nil {
+							if errParseErr := json.Unmarshal(audioData, &bifrostErr); errParseErr == nil {
 								if bifrostErr.Error != nil && bifrostErr.Error.Message != "" {
 									ctx.SetValue(schemas.BifrostContextKeyStreamEndIndicator, true)
 									providerUtils.ProcessAndSendBifrostError(ctx, postHookRunner, &bifrostErr, responseChan, provider.logger, postHookSpanFinalizer)
@@ -2533,7 +2534,7 @@ func (provider *AzureProvider) BatchResults(ctx *schemas.BifrostContext, keys []
 	var results []schemas.BatchResultItem
 	parseResult := providerUtils.ParseJSONL(content, func(line []byte) error {
 		var resultItem schemas.BatchResultItem
-		if err := sonic.Unmarshal(line, &resultItem); err != nil {
+		if err := json.Unmarshal(line, &resultItem); err != nil {
 			provider.logger.Warn("failed to parse batch result line: %v", err)
 			return err
 		}

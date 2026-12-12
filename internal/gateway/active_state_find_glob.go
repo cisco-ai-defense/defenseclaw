@@ -34,7 +34,7 @@ func findGlobStateMutation(facts actionfacts.Facts, command actionfacts.CommandF
 	if requoted.Parse.Status != actionfacts.StatusComplete || len(requoted.Commands) != 1 {
 		return false
 	}
-	return activeStatePathsMutate(requoted)
+	return v2FactsProvenStateWrite(requoted)
 }
 
 // findQuotedPatternText is the find command text with the start points as

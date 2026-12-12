@@ -20,6 +20,7 @@ import (
 	"cmp"
 	"slices"
 	"strings"
+	"sync"
 )
 
 // A command text over maxCommandBytes whose padding is data has no bounded
@@ -160,57 +161,71 @@ func spanEnd(spans []textSpan, cursor *int, index int) int {
 // and run none of it. A here-document that feeds only these is data; one
 // that feeds any other command (a shell, an interpreter, a loop) may be code,
 // and the reading then keeps it as text.
-var layoutDataReaders = map[string]bool{
-	"cat": true, "tee": true, "tr": true, "cut": true, "sort": true, "uniq": true,
-	"head": true, "tail": true, "wc": true, "grep": true, "egrep": true, "fgrep": true,
-	"base64": true, "od": true, "xxd": true, "md5sum": true, "sha1sum": true,
-	"sha256sum": true, "cksum": true, "nl": true, "fold": true, "paste": true,
-	"rev": true, "tac": true, "read": true, "true": true, "false": true, ":": true,
-	"echo": true, "printf": true,
-}
+var layoutDataReaders = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		"cat": true, "tee": true, "tr": true, "cut": true, "sort": true, "uniq": true,
+		"head": true, "tail": true, "wc": true, "grep": true, "egrep": true, "fgrep": true,
+		"base64": true, "od": true, "xxd": true, "md5sum": true, "sha1sum": true,
+		"sha256sum": true, "cksum": true, "nl": true, "fold": true, "paste": true,
+		"rev": true, "tac": true, "read": true, "true": true, "false": true, ":": true,
+		"echo": true, "printf": true,
+	}
+})
 
 // layoutTextCommands are the commands whose quoted arguments are text they
 // print, search or count, never code and never a file they write.
-var layoutTextCommands = map[string]bool{
-	"echo": true, "printf": true, ":": true, "true": true, "false": true,
-	"grep": true, "egrep": true, "fgrep": true, "cat": true, "head": true,
-	"tail": true, "wc": true, "tr": true, "cut": true,
-}
+var layoutTextCommands = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		"echo": true, "printf": true, ":": true, "true": true, "false": true,
+		"grep": true, "egrep": true, "fgrep": true, "cat": true, "head": true,
+		"tail": true, "wc": true, "tr": true, "cut": true,
+	}
+})
 
 // layoutShells are the commands that run a string or a script as shell code
 // wherever they stand in a statement (docker exec c sh -c ...). layoutWrappers
 // run the command they are given, in a child process, when they stand first;
 // layoutInShell run their argument in the shell itself.
 var (
-	layoutShells = map[string]bool{
-		"sh": true, "bash": true, "zsh": true, "dash": true, "ksh": true, "mksh": true,
-		"ash": true, "fish": true, "csh": true, "tcsh": true, "busybox": true,
-	}
-	layoutWrappers = map[string]bool{
-		"env": true, "sudo": true, "doas": true, "su": true, "runuser": true, "nohup": true,
-		"nice": true, "ionice": true, "timeout": true, "xargs": true, "watch": true,
-		"ssh": true, "setsid": true, "stdbuf": true, "flock": true, "chroot": true,
-		"script": true, "parallel": true, "exec": true, "at": true,
-	}
-	layoutInShell = map[string]bool{
-		"eval": true, "source": true, ".": true, "command": true, "builtin": true,
-	}
+	layoutShells = sync.OnceValue(func() map[string]bool {
+		return map[string]bool{
+			"sh": true, "bash": true, "zsh": true, "dash": true, "ksh": true, "mksh": true,
+			"ash": true, "fish": true, "csh": true, "tcsh": true, "busybox": true,
+		}
+	})
+	layoutWrappers = sync.OnceValue(func() map[string]bool {
+		return map[string]bool{
+			"env": true, "sudo": true, "doas": true, "su": true, "runuser": true, "nohup": true,
+			"nice": true, "ionice": true, "timeout": true, "xargs": true, "watch": true,
+			"ssh": true, "setsid": true, "stdbuf": true, "flock": true, "chroot": true,
+			"script": true, "parallel": true, "exec": true, "at": true,
+		}
+	})
+	layoutInShell = sync.OnceValue(func() map[string]bool {
+		return map[string]bool{
+			"eval": true, "source": true, ".": true, "command": true, "builtin": true,
+		}
+	})
 )
 
 // layoutReserved are the first words of a statement that open a construct
 // whose statements do not run once, in order, in the main shell.
-var layoutReserved = map[string]bool{
-	"if": true, "then": true, "else": true, "elif": true, "fi": true, "for": true,
-	"while": true, "until": true, "do": true, "done": true, "case": true,
-	"esac": true, "select": true, "function": true, "coproc": true, "time": true,
-	"trap": true, "alias": true, "{": true, "}": true, "!": true, "[[": true,
-}
+var layoutReserved = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		"if": true, "then": true, "else": true, "elif": true, "fi": true, "for": true,
+		"while": true, "until": true, "do": true, "done": true, "case": true,
+		"esac": true, "select": true, "function": true, "coproc": true, "time": true,
+		"trap": true, "alias": true, "{": true, "}": true, "!": true, "[[": true,
+	}
+})
 
 // layoutDeclarations are the builtins whose assignment words set shell
 // variables like a bare assignment does.
-var layoutDeclarations = map[string]bool{
-	"export": true, "readonly": true, "declare": true, "local": true, "typeset": true,
-}
+var layoutDeclarations = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		"export": true, "readonly": true, "declare": true, "local": true, "typeset": true,
+	}
+})
 
 type layoutWord struct {
 	start, end int
@@ -459,14 +474,14 @@ func (r *layoutReader) endStatement(term string) {
 	command, at := effectiveCommand(words, first)
 	r.setTruth(&before, command)
 	r.commands = append(r.commands, command)
-	if first < len(words) && layoutTextCommands[command] {
+	if first < len(words) && layoutTextCommands()[command] {
 		// Every argument word is text, quoted or not, except the code spans
 		// of its substitutions: those run.
 		for _, word := range words[at+1:] {
 			r.skipOutsideCode(word.start, word.end, word.code)
 		}
 	}
-	if layoutReserved[command] {
+	if layoutReserved()[command] {
 		r.layout.sequential, r.grouped = false, true
 	}
 	r.markAssignments(words, first, at, command)
@@ -489,7 +504,7 @@ func (r *layoutReader) endStatement(term string) {
 		for _, word := range words {
 			r.layout.straight[word.start] = true
 		}
-	case layoutDeclarations[command] && first == 0 && allAssignments(words[1:]):
+	case layoutDeclarations()[command] && first == 0 && allAssignments(words[1:]):
 		for _, word := range words[1:] {
 			r.layout.straight[word.start] = true
 		}
@@ -581,7 +596,7 @@ func layoutOptions(word string) bool {
 // escaped or not, when no expansion or pattern in it changes the name, else "?".
 // A quoted word is no reserved word of a construct, so it stays "?".
 func layoutWordName(word layoutWord) string {
-	if word.plain || !strings.ContainsAny(word.literal, "$`*?[{~") && !layoutReserved[word.literal] {
+	if word.plain || !strings.ContainsAny(word.literal, "$`*?[{~") && !layoutReserved()[word.literal] {
 		return word.literal
 	}
 	return "?"
@@ -599,7 +614,7 @@ func (r *layoutReader) markAssignments(words []layoutWord, first, at int, comman
 	// An assignment that follows the reserved words of a construct (a group
 	// or a branch of a condition) leads a statement too.
 	lead := first
-	for lead < len(words) && words[lead].plain && layoutReserved[words[lead].literal] {
+	for lead < len(words) && words[lead].plain && layoutReserved()[words[lead].literal] {
 		lead++
 	}
 	for ; lead > first && lead < len(words) && words[lead].assign; lead++ {
@@ -608,7 +623,7 @@ func (r *layoutReader) markAssignments(words []layoutWord, first, at int, comman
 	if first >= len(words) {
 		return
 	}
-	if layoutDeclarations[command] {
+	if layoutDeclarations()[command] {
 		for _, word := range words[at+1:] {
 			if word.assign {
 				r.layout.assigns[word.start] = true
@@ -620,7 +635,7 @@ func (r *layoutReader) markAssignments(words []layoutWord, first, at int, comman
 	}
 	span := textSpan{words[at+1].start, words[len(words)-1].end}
 	r.layout.evaluated = append(r.layout.evaluated, span)
-	if !layoutInShell[command] && command != "?" {
+	if !layoutInShell()[command] && command != "?" {
 		r.layout.scopes = append(r.layout.scopes, span)
 	}
 }
@@ -629,11 +644,11 @@ func (r *layoutReader) markAssignments(words []layoutWord, first, at int, comman
 // words runs its arguments as shell code: a command the reading cannot name
 // may be any of them.
 func runsArguments(words []layoutWord, command string) bool {
-	if command == "?" || layoutWrappers[command] || layoutInShell[command] {
+	if command == "?" || layoutWrappers()[command] || layoutInShell()[command] {
 		return true
 	}
 	for _, word := range words {
-		if word.plain && layoutShells[word.literal[strings.LastIndexByte(word.literal, '/')+1:]] {
+		if word.plain && layoutShells()[word.literal[strings.LastIndexByte(word.literal, '/')+1:]] {
 			return true
 		}
 	}
@@ -729,10 +744,10 @@ func (r *layoutReader) readDocuments(index int) int {
 	data := !r.grouped
 	inShell := false
 	for _, command := range r.commands {
-		if command != "" && !layoutDataReaders[command] {
+		if command != "" && !layoutDataReaders()[command] {
 			data = false
 		}
-		inShell = inShell || command == "?" || layoutInShell[command]
+		inShell = inShell || command == "?" || layoutInShell()[command]
 	}
 	for _, document := range r.documents {
 		end := heredocBodyEnd(r.text, index, document.delimiter, document.stripTabs)

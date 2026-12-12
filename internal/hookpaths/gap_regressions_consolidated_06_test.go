@@ -33,7 +33,7 @@ func TestGAP2256WindowsPerlSysopenFlags(t *testing.T) {
 				return uint64(perlGoWindowsFlag(item.name)), true
 			}
 		}
-		for _, item := range perlWindowsFlags {
+		for _, item := range perlWindowsFlags() {
 			if item.name == term {
 				return item.value, true
 			}
@@ -84,7 +84,7 @@ func TestGAP2256WindowsPerlSysopenFlags(t *testing.T) {
 		}
 	}
 	// A symbolic modifier stays clear of every write bit and access mode.
-	for _, item := range perlWindowsFlags {
+	for _, item := range perlWindowsFlags() {
 		if item.name == "O_TEMPORARY" {
 			continue
 		}

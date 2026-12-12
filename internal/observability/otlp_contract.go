@@ -139,62 +139,9 @@ func otlpDescriptorKind(descriptors []familyFieldDescriptor, key string) (OTLPVa
 	return OTLPValueInvalid, false
 }
 
-// traceOTLPContract is exhaustive over the generated trace-family catalog. The
-// returned contracts remain generated authority; this adapter only supplies the
-// otherwise-missing runtime lookup from a validated family ID.
+// traceOTLPContract resolves one generated trace-family contract directly from
+// the lazily materialized catalog table. Unknown family IDs fail closed.
 func traceOTLPContract(family EventName) (familyTraceContract, bool) {
-	switch family {
-	case EventName(TelemetryFamilyAdminOperation):
-		return generatedSpanAdminOperationDescriptor{}.familyTraceContract(), true
-	case EventName(TelemetryFamilyAgentInvoke):
-		return generatedSpanAgentInvokeDescriptor{}.familyTraceContract(), true
-	case EventName(TelemetryFamilyAgentTransition):
-		return generatedSpanAgentTransitionDescriptor{}.familyTraceContract(), true
-	case EventName(TelemetryFamilyAIDiscovery):
-		return generatedSpanAIDiscoveryDescriptor{}.familyTraceContract(), true
-	case EventName(TelemetryFamilyAIDiscoveryDetector):
-		return generatedSpanAIDiscoveryDetectorDescriptor{}.familyTraceContract(), true
-	case EventName(TelemetryFamilyApprovalResolve):
-		return generatedSpanApprovalResolveDescriptor{}.familyTraceContract(), true
-	case EventName(TelemetryFamilyAssetScan):
-		return generatedSpanAssetScanDescriptor{}.familyTraceContract(), true
-	case EventName(TelemetryFamilyAssetScanPhase):
-		return generatedSpanAssetScanPhaseDescriptor{}.familyTraceContract(), true
-	case EventName(TelemetryFamilyAssetTransition):
-		return generatedSpanAssetTransitionDescriptor{}.familyTraceContract(), true
-	case EventName(TelemetryFamilyConfigReload):
-		return generatedSpanConfigReloadDescriptor{}.familyTraceContract(), true
-	case EventName(TelemetryFamilyDestinationExport):
-		return generatedSpanDestinationExportDescriptor{}.familyTraceContract(), true
-	case EventName(TelemetryFamilyDiagnosticCanary):
-		return generatedSpanDiagnosticCanaryDescriptor{}.familyTraceContract(), true
-	case EventName(TelemetryFamilyEnforcementApply):
-		return generatedSpanEnforcementApplyDescriptor{}.familyTraceContract(), true
-	case EventName(TelemetryFamilyFindingEnrich):
-		return generatedSpanFindingEnrichDescriptor{}.familyTraceContract(), true
-	case EventName(TelemetryFamilyGuardrailApply):
-		return generatedSpanGuardrailApplyDescriptor{}.familyTraceContract(), true
-	case EventName(TelemetryFamilyGuardrailJudge):
-		return generatedSpanGuardrailJudgeDescriptor{}.familyTraceContract(), true
-	case EventName(TelemetryFamilyGuardrailPhase):
-		return generatedSpanGuardrailPhaseDescriptor{}.familyTraceContract(), true
-	case EventName(TelemetryFamilyModelChat):
-		return generatedSpanModelChatDescriptor{}.familyTraceContract(), true
-	case EventName(TelemetryFamilyModelEmbeddings):
-		return generatedSpanModelEmbeddingsDescriptor{}.familyTraceContract(), true
-	case EventName(TelemetryFamilyNetworkRequest):
-		return generatedSpanNetworkRequestDescriptor{}.familyTraceContract(), true
-	case EventName(TelemetryFamilyRetrievalSearch):
-		return generatedSpanRetrievalSearchDescriptor{}.familyTraceContract(), true
-	case EventName(TelemetryFamilyTelemetryNormalize):
-		return generatedSpanTelemetryNormalizeDescriptor{}.familyTraceContract(), true
-	case EventName(TelemetryFamilyTelemetryReceive):
-		return generatedSpanTelemetryReceiveDescriptor{}.familyTraceContract(), true
-	case EventName(TelemetryFamilyToolExecute):
-		return generatedSpanToolExecuteDescriptor{}.familyTraceContract(), true
-	case EventName(TelemetryFamilyWorkflowRun):
-		return generatedSpanWorkflowRunDescriptor{}.familyTraceContract(), true
-	default:
-		return familyTraceContract{}, false
-	}
+	contract, ok := generatedFamilyTraceContracts()[string(family)]
+	return contract, ok
 }

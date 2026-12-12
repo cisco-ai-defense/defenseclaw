@@ -134,7 +134,8 @@ func matchPSHostShape(c *Command, words []hostWord) (shape string, idx int, reas
 		if i > 0 && words[i-1].static {
 			prev = strings.ToLower(strings.TrimSpace(words[i-1].text))
 		}
-		if !w.static && (!w.folder || !psFolderOpts[prev]) && (w.enc == "" || !psEncodedSwitches[prev]) {
+		if !w.static && (!w.folder || !psFolderOpts[prev]) && (w.enc == "" || !psEncodedSwitches[prev]) &&
+			(w.script == "" || !psCommandSwitches[prev]) {
 			return "", 0, ReasonNonLiteral
 		}
 		if w.colon {
@@ -213,7 +214,7 @@ func psHostNested(c *Command) []NestedScript {
 	shape, idx, reason := matchPSHostShape(c, words)
 	switch shape {
 	case shapePSCommand:
-		return []NestedScript{joinRest(words[idx+1:], KindPowerShellCommand, "powershell", c)}
+		return []NestedScript{joinRest(scriptWords(words[idx+1:]), KindPowerShellCommand, "powershell", c)}
 	case shapePSEncoded:
 		return []NestedScript{decodeWord(words[idx+1], c)}
 	}

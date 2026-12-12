@@ -1181,7 +1181,7 @@ func skillFolderRefsAndCut(tool string, input any, home, cwd, account string, ui
 				if !strict && kind == kindCommand {
 					reading = readLiveLine(line, f.argv)
 				}
-				for _, element := range reading.argv {
+				for _, element := range skipCmdSwitchArgv(reading.argv) {
 					if strings.ContainsAny(element, "/\\") {
 						addToken(element, dir, explicit)
 					}
@@ -1403,13 +1403,22 @@ func inputKeys(m map[string]any) []string {
 // Claude Code and other agents run, maps it to that drive: the deny list
 // then sees one name for the folder whatever spelling a call uses
 // (rel-1-0-6:GAP-0299). //c/x is read as the drive too, the cautious
-// reading for a deny list. Elsewhere the path is returned unchanged.
+// reading for a deny list, and so is //c alone, the drive root: Git Bash
+// hands cmd its switch as //c (cmd //c dir), and as a share spelling it is a
+// server with no share, which holds no file, so it cannot lead into a skill
+// folder. Read as a share it left the call unproven (a server of another
+// machine is never asked) and refused every cmd //c call while a skill was
+// held or denied (rel-1-0-10:GAP-2356). A server that is not a drive letter
+// (//ab, //1) stays a share. Elsewhere the path is returned unchanged.
 func msysDriveSpelling(path string) string {
 	if runtime.GOOS != "windows" || !strings.HasPrefix(path, "/") {
 		return path
 	}
-	if len(path) > 3 && path[1] == '/' && path[3] == '/' {
-		path = path[1:]
+	if len(path) >= 3 && path[1] == '/' && (len(path) == 3 || path[3] == '/') {
+		if drive := actionfacts.MSYSDrivePath(path[1:]); drive != path[1:] {
+			return drive
+		}
+		return path
 	}
 	return actionfacts.MSYSDrivePath(path)
 }

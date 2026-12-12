@@ -13,7 +13,7 @@ keywords:
 
 `defenseclaw upgrade` installs the latest release and keeps your configuration, audit data, device key and agent setup. Any 1.0 release upgrades to the latest one.
 
-Still on a 0.x beta? Run the install command for your OS from the [Quickstart](/docs/get-started/quickstart#install). It moves your configuration to 1.0 and keeps your data, but starts a new audit history.
+Supported direct upgrades start at DefenseClaw 1.0.0 (`config_version: 8` or `9`). Direct upgrades from pre-1.0 releases with `config_version < 8` (0.3.0–0.8.5) were retired in 1.0.13 and `defenseclaw migrate` refuses them; upgrade through an earlier 1.0.x release first or re-initialize with the install command from the [Quickstart](/docs/get-started/quickstart#install).
 
 ## Upgrade
 
@@ -30,7 +30,7 @@ The command downloads the latest release's installer (`install.sh` on macOS and 
 
 ### Operator block and allow entries from audit.db
 
-For an install from a 0.x beta, the migration moves operator block and allow
+When migrating a `config_version: 8` install to `config_version: 9`, the migration moves operator block and allow
 entries from the `actions` table of `audit.db` into `asset_policy` in
 `config.yaml`. Scanner entries remain in the audit journal. For example:
 

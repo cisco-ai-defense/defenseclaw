@@ -16,8 +16,8 @@ import (
 // offsets for finding locations while ignoring comments and docstrings.
 var pythonAssignment = lazyregexp.New(`^\s*([A-Za-z_][A-Za-z_0-9]*)\s*=`)
 var pythonWriteMethod = lazyregexp.New(`\.(?:write_text|write_bytes|unlink|rmdir|rename|touch)\s*\(`)
-var pythonModuleWrite = regexp.MustCompile(`\b(?:os\.(?:remove|unlink|rename|replace|truncate|rmdir|removedirs)|shutil\.(?:move|rmtree|copy|copy2|copyfile|copytree))\s*\(`)
-var pythonWriteOpen = regexp.MustCompile(`\bopen\s*\([^\n)]*,\s*["'][rbtU]*[wax+]`)
+var pythonModuleWrite = lazyregexp.New(`\b(?:os\.(?:remove|unlink|rename|replace|truncate|rmdir|removedirs)|shutil\.(?:move|rmtree|copy|copy2|copyfile|copytree))\s*\(`)
+var pythonWriteOpen = lazyregexp.New(`\bopen\s*\([^\n)]*,\s*["'][rbtU]*[wax+]`)
 var pythonPathCall = lazyregexp.New(`\bPath\s*\(`)
 
 // pythonPathWriteMatch returns the first match of rule, a path, that a write
@@ -78,7 +78,7 @@ func pythonLineWritesPath(line, calls string, column, width int) bool {
 	}
 	// The path must be inside the argument list, not elsewhere on a line
 	// that happens to have another write call.
-	for _, re := range []*regexp.Regexp{pythonModuleWrite, pythonWriteOpen} {
+	for _, re := range []*regexp.Regexp{pythonModuleWrite.Regexp(), pythonWriteOpen.Regexp()} {
 		for _, call := range re.FindAllStringIndex(line, -1) {
 			if pythonCodeAt(line, calls, call[0]) && pythonCallContains(line, call[0], column, column+width) {
 				return true
@@ -102,7 +102,7 @@ func pythonLineWritesName(line, calls, name string) bool {
 	if len(calls) != len(line) {
 		return false
 	}
-	for _, re := range []*regexp.Regexp{pythonModuleWrite, pythonWriteOpen} {
+	for _, re := range []*regexp.Regexp{pythonModuleWrite.Regexp(), pythonWriteOpen.Regexp()} {
 		for _, call := range re.FindAllStringIndex(line, -1) {
 			if !pythonCodeAt(line, calls, call[0]) {
 				continue

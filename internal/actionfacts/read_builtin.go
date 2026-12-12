@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"mvdan.cc/sh/v3/syntax"
 )
@@ -58,30 +59,32 @@ type readOptionEffect struct{ bash, zsh readEffect }
 
 // readOptionEffects covers every letter of hereDocBuiltinOptionTable["read"]
 // (TestReadOptionEffectsCoverTheGrammar).
-var readOptionEffects = map[byte]readOptionEffect{
-	'r': {readRaw, readRaw},
-	's': {readKeeps, readKeeps},
-	// bash: readline at a terminal; zsh: echo the words and assign nothing.
-	'e': {readKeeps, readElsewhere},
-	'E': {readInvalid, readKeeps},
-	'i': {readKeeps, readInvalid},
-	// bash: a prompt; zsh: read from the coprocess.
-	'p': {readKeeps, readElsewhere},
-	'd': {readDelim, readDelim},
-	// zsh: -n goes with -c or -l, the completion forms.
-	'n': {readCount, readElsewhere},
-	'N': {readExact, readInvalid},
-	// zsh: -t takes an optional number of its own.
-	't': {readTimeout, readElsewhere},
-	'u': {readFD, readFD},
-	'a': {readArray, readInvalid},
-	'A': {readInvalid, readArray},
-	'k': {readInvalid, readElsewhere},
-	'c': {readInvalid, readElsewhere},
-	'l': {readInvalid, readElsewhere},
-	'q': {readInvalid, readElsewhere},
-	'z': {readInvalid, readElsewhere},
-}
+var readOptionEffects = sync.OnceValue(func() map[byte]readOptionEffect {
+	return map[byte]readOptionEffect{
+		'r': {readRaw, readRaw},
+		's': {readKeeps, readKeeps},
+		// bash: readline at a terminal; zsh: echo the words and assign nothing.
+		'e': {readKeeps, readElsewhere},
+		'E': {readInvalid, readKeeps},
+		'i': {readKeeps, readInvalid},
+		// bash: a prompt; zsh: read from the coprocess.
+		'p': {readKeeps, readElsewhere},
+		'd': {readDelim, readDelim},
+		// zsh: -n goes with -c or -l, the completion forms.
+		'n': {readCount, readElsewhere},
+		'N': {readExact, readInvalid},
+		// zsh: -t takes an optional number of its own.
+		't': {readTimeout, readElsewhere},
+		'u': {readFD, readFD},
+		'a': {readArray, readInvalid},
+		'A': {readInvalid, readArray},
+		'k': {readInvalid, readElsewhere},
+		'c': {readInvalid, readElsewhere},
+		'l': {readInvalid, readElsewhere},
+		'q': {readInvalid, readElsewhere},
+		'z': {readInvalid, readElsewhere},
+	}
+})
 
 // ReadUnsetIFS stands for an IFS that is not set (space, tab and newline)
 // where the model takes an IFS value: no IFS can hold a NUL.
@@ -229,7 +232,7 @@ func ParseReadCall(call *syntax.CallExpr) (read ReadCall, ok bool) {
 			read.OwnIFS, read.IFS = true, value
 		}
 	}
-	spec := hereDocBuiltinOptionTable["read"]
+	spec := hereDocBuiltinOptionTable()["read"]
 	options := true
 	array := ""
 	for index := at + 1; index < len(call.Args); index++ {
@@ -273,7 +276,7 @@ func ParseReadCall(call *syntax.CallExpr) (read ReadCall, ok bool) {
 		if options && len(word) > 1 && word[0] == '-' {
 			for at := 1; at < len(word); at++ {
 				letter := word[at]
-				effect, known := readOptionEffects[letter]
+				effect, known := readOptionEffects()[letter]
 				if !known || !strings.ContainsRune(spec.letters, rune(letter)) {
 					unknown("option -" + string(letter))
 					read.none = true

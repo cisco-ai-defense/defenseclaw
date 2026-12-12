@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -892,24 +893,23 @@ func (repo *CorrelationRepository) BeginExistingOccurrenceWithReceipt(
 	return tx, event, result, nil
 }
 
-func (repo *CorrelationRepository) BeginOccurrence(
+func (repo *CorrelationRepository) prepareOccurrenceInput(
 	ctx context.Context,
 	input CorrelationOccurrenceInput,
-) (*CorrelationTx, CorrelationOccurrenceResult, error) {
-	var empty CorrelationOccurrenceResult
+) (CorrelationOccurrenceInput, error) {
 	if repo == nil || repo.store == nil {
-		return nil, empty, errors.New("audit: correlation repository is not initialized")
+		return input, errors.New("audit: correlation repository is not initialized")
 	}
 	if ctx == nil {
-		return nil, empty, errors.New("audit: correlation context is required")
+		return input, errors.New("audit: correlation context is required")
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, empty, err
+		return input, err
 	}
 	if input.Event.SemanticEventID == "" {
 		id, err := NewSemanticEventID()
 		if err != nil {
-			return nil, empty, err
+			return input, err
 		}
 		input.Event.SemanticEventID = id
 	}
@@ -920,29 +920,101 @@ func (repo *CorrelationRepository) BeginOccurrence(
 		input.Event.ReceivedTime = time.Now().UTC()
 	}
 	if err := validateCorrelationEvent(input.Event); err != nil {
-		return nil, empty, err
+		return input, err
 	}
 	if len(input.ExactIdentityClaims) > maxCorrelationIdentityClaims {
-		return nil, empty, fmt.Errorf("audit: at most %d exact identity claims may be submitted", maxCorrelationIdentityClaims)
+		return input, fmt.Errorf("audit: at most %d exact identity claims may be submitted", maxCorrelationIdentityClaims)
 	}
 	seenClaims := make(map[string]struct{}, len(input.ExactIdentityClaims))
 	for _, claim := range input.ExactIdentityClaims {
 		if err := validateExactIdentityClaim(input.Event, claim); err != nil {
-			return nil, empty, err
+			return input, err
 		}
 		key := exactIdentityClaimKey(claim)
 		if _, exists := seenClaims[key]; exists {
-			return nil, empty, errors.New("audit: duplicate exact identity claim")
+			return input, errors.New("audit: duplicate exact identity claim")
 		}
 		seenClaims[key] = struct{}{}
 	}
 	if input.Receipt != nil {
-		if input.Receipt.ReceivedAt.IsZero() {
-			input.Receipt.ReceivedAt = input.Event.ReceivedTime
+		copied := *input.Receipt
+		if copied.ReceivedAt.IsZero() {
+			copied.ReceivedAt = input.Event.ReceivedTime
 		}
-		if err := validateReceiptClaim(*input.Receipt); err != nil {
-			return nil, empty, err
+		if err := validateReceiptClaim(copied); err != nil {
+			return input, err
 		}
+		input.Receipt = &copied
+	}
+	return input, nil
+}
+
+func (tx *CorrelationTx) applyOccurrence(
+	ctx context.Context,
+	input CorrelationOccurrenceInput,
+) (CorrelationOccurrenceResult, error) {
+	result := CorrelationOccurrenceResult{
+		SemanticEventID: input.Event.SemanticEventID,
+		LogicalEventID:  input.Event.LogicalEventID,
+		Status:          CorrelationOccurrenceNew,
+		DeliveryCount:   1,
+	}
+	if input.Receipt != nil {
+		receiptResult, err := tx.claimReceipt(ctx, input.Event, *input.Receipt)
+		if err != nil {
+			return CorrelationOccurrenceResult{}, err
+		}
+		result = receiptResult
+		if result.Status == CorrelationOccurrenceReplay {
+			return result, nil
+		}
+		input.Event.SemanticEventID = result.SemanticEventID
+		if input.Event.LogicalEventID == "" || result.Status == CorrelationOccurrenceConflict {
+			input.Event.LogicalEventID = LogicalEventID(result.SemanticEventID)
+		}
+	}
+	// A receipt conflict means the sender reused one exact source key for
+	// different bytes. That occurrence must remain isolated even if it also
+	// carries an otherwise eligible native mirror ID; weaker identity evidence
+	// can never hide or group an integrity conflict.
+	if len(input.ExactIdentityClaims) != 0 && result.Status != CorrelationOccurrenceConflict {
+		logical, evidence, err := tx.claimExactIdentities(ctx, input.Event, input.ExactIdentityClaims)
+		if err != nil {
+			return CorrelationOccurrenceResult{}, err
+		}
+		input.Event.LogicalEventID = logical
+		result.LogicalEventID = logical
+		result.IdentityEvidence = evidence
+		if len(evidence) != 0 {
+			result.MatchedSemanticEventID = evidence[0].SemanticEventID
+			result.MatchedLogicalEventID = evidence[0].LogicalEventID
+		}
+	} else {
+		result.LogicalEventID = input.Event.LogicalEventID
+	}
+	created, err := tx.putEvent(ctx, input.Event)
+	if err != nil {
+		return CorrelationOccurrenceResult{}, err
+	}
+	if !created && input.Receipt == nil {
+		result.Status = CorrelationOccurrenceExisting
+	}
+	if input.Receipt != nil {
+		if err := tx.insertClaimedReceipt(ctx, input.Event, *input.Receipt, result); err != nil {
+			return CorrelationOccurrenceResult{}, err
+		}
+	}
+	return result, nil
+}
+
+func (repo *CorrelationRepository) BeginOccurrence(
+	ctx context.Context,
+	input CorrelationOccurrenceInput,
+) (*CorrelationTx, CorrelationOccurrenceResult, error) {
+	var empty CorrelationOccurrenceResult
+	prepared, err := repo.prepareOccurrenceInput(ctx, input)
+	if err != nil {
+		return nil, empty, err
 	}
 	release, err := repo.store.acquireReady()
 	if err != nil {
@@ -969,63 +1041,71 @@ func (repo *CorrelationRepository) BeginOccurrence(
 		return nil, empty, fmt.Errorf("audit: begin correlation occurrence: %w", err)
 	}
 	correlationTx := &CorrelationTx{repo: repo, tx: tx, release: func() { turn(); release() }}
-	fail := func(cause error) (*CorrelationTx, CorrelationOccurrenceResult, error) {
-		_ = correlationTx.Rollback()
-		return nil, empty, cause
-	}
-
-	result := CorrelationOccurrenceResult{
-		SemanticEventID: input.Event.SemanticEventID,
-		LogicalEventID:  input.Event.LogicalEventID,
-		Status:          CorrelationOccurrenceNew,
-		DeliveryCount:   1,
-	}
-	if input.Receipt != nil {
-		receiptResult, err := correlationTx.claimReceipt(ctx, input.Event, *input.Receipt)
-		if err != nil {
-			return fail(err)
-		}
-		result = receiptResult
-		if result.Status == CorrelationOccurrenceReplay {
-			return correlationTx, result, nil
-		}
-		input.Event.SemanticEventID = result.SemanticEventID
-		if input.Event.LogicalEventID == "" || result.Status == CorrelationOccurrenceConflict {
-			input.Event.LogicalEventID = LogicalEventID(result.SemanticEventID)
-		}
-	}
-	// A receipt conflict means the sender reused one exact source key for
-	// different bytes. That occurrence must remain isolated even if it also
-	// carries an otherwise eligible native mirror ID; weaker identity evidence
-	// can never hide or group an integrity conflict.
-	if len(input.ExactIdentityClaims) != 0 && result.Status != CorrelationOccurrenceConflict {
-		logical, evidence, err := correlationTx.claimExactIdentities(ctx, input.Event, input.ExactIdentityClaims)
-		if err != nil {
-			return fail(err)
-		}
-		input.Event.LogicalEventID = logical
-		result.LogicalEventID = logical
-		result.IdentityEvidence = evidence
-		if len(evidence) != 0 {
-			result.MatchedSemanticEventID = evidence[0].SemanticEventID
-			result.MatchedLogicalEventID = evidence[0].LogicalEventID
-		}
-	} else {
-		result.LogicalEventID = input.Event.LogicalEventID
-	}
-	created, err := correlationTx.putEvent(ctx, input.Event)
+	result, err := correlationTx.applyOccurrence(ctx, prepared)
 	if err != nil {
-		return fail(err)
-	}
-	if !created && input.Receipt == nil {
-		result.Status = CorrelationOccurrenceExisting
-	}
-	if input.Receipt != nil {
-		if err := correlationTx.insertClaimedReceipt(ctx, input.Event, *input.Receipt, result); err != nil {
-			return fail(err)
-		}
+		_ = correlationTx.Rollback()
+		return nil, empty, err
 	}
 	return correlationTx, result, nil
+}
+
+// RunOccurrence persists one correlation occurrence and runs fn in the same
+// transaction. Outside Secure Client, it joins the store's hook-call write
+// group (callGroup) so concurrent hook calls' correlation writes share one
+// SQLite transaction with each other and with concurrent audit flushes
+// (#1384). fn may run more than once on busy retry or savepoint fallback, so
+// it must reset any caller-captured outputs on each invocation. Secure Client
+// keeps its standalone BeginOccurrence transaction unchanged.
+func (repo *CorrelationRepository) RunOccurrence(
+	ctx context.Context,
+	input CorrelationOccurrenceInput,
+	fn func(ctx context.Context, tx *CorrelationTx, occurrence CorrelationOccurrenceResult) error,
+) (CorrelationOccurrenceResult, error) {
+	var empty CorrelationOccurrenceResult
+	prepared, err := repo.prepareOccurrenceInput(ctx, input)
+	if err != nil {
+		return empty, err
+	}
+	if repo.store.secureClientSchema {
+		tx, occurrence, err := repo.BeginOccurrence(ctx, prepared)
+		if err != nil {
+			return empty, err
+		}
+		defer tx.Rollback() //nolint:errcheck
+		if fn != nil {
+			if err := fn(ctx, tx, occurrence); err != nil {
+				return empty, err
+			}
+		}
+		if err := tx.Commit(); err != nil {
+			return empty, err
+		}
+		return occurrence, nil
+	}
+	var result CorrelationOccurrenceResult
+	err = repo.store.callGroupWrite(ctx, func(runCtx context.Context, sqlTx *sql.Tx) error {
+		attemptInput := prepared
+		if prepared.Receipt != nil {
+			copied := *prepared.Receipt
+			attemptInput.Receipt = &copied
+		}
+		correlationTx := &CorrelationTx{repo: repo, tx: sqlTx}
+		attemptResult, err := correlationTx.applyOccurrence(runCtx, attemptInput)
+		if err != nil {
+			return err
+		}
+		if fn != nil {
+			if err := fn(runCtx, correlationTx, attemptResult); err != nil {
+				return err
+			}
+		}
+		result = attemptResult
+		return nil
+	})
+	if err != nil {
+		return empty, err
+	}
+	return result, nil
 }
 
 func (tx *CorrelationTx) claimExactIdentities(
@@ -1305,6 +1385,116 @@ func (tx *CorrelationTx) insertClaimedReceipt(
 	return nil
 }
 
+const correlationReceiptAcceptSQL = `
+	UPDATE correlation_receipts SET accepted_time_unix_nano=COALESCE(
+		accepted_time_unix_nano, MAX(?, first_received_time_unix_nano))
+	WHERE connector_instance_id=? AND source_key_digest=? AND fingerprint_sha256=?
+	  AND semantic_event_id=? AND EXISTS (
+		SELECT 1 FROM correlation_observations AS observation
+		WHERE observation.semantic_event_id=correlation_receipts.semantic_event_id
+		  AND observation.status='export_eligible'
+		  AND observation.bucket<>'telemetry.ingest'
+	)`
+
+func (repo *CorrelationRepository) validateReceiptAcceptArgs(
+	ctx context.Context,
+	instance ConnectorInstanceID,
+	sourceKeyDigest string,
+	fingerprintSHA256 string,
+	semantic SemanticEventID,
+	acceptedAt time.Time,
+) ([]any, error) {
+	if repo == nil || repo.store == nil {
+		return nil, errors.New("audit: correlation repository is not initialized")
+	}
+	if ctx == nil {
+		return nil, errors.New("audit: correlation context is required")
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err := validateUUIDv7("connector instance id", string(instance)); err != nil {
+		return nil, err
+	}
+	if err := validateSHA256("receipt source key digest", sourceKeyDigest, true); err != nil {
+		return nil, err
+	}
+	if err := validateSHA256("receipt fingerprint", fingerprintSHA256, true); err != nil {
+		return nil, err
+	}
+	if err := validateUUIDv7("semantic event id", string(semantic)); err != nil {
+		return nil, err
+	}
+	if acceptedAt.IsZero() {
+		return nil, errors.New("audit: receipt acceptance time is required")
+	}
+	return []any{unixNano(acceptedAt), string(instance), sourceKeyDigest, fingerprintSHA256, string(semantic)}, nil
+}
+
+// DeferredReceiptAcceptance reports whether a correlation receipt acceptance
+// queued on a hook call's CallWriteBatch committed with the call's audit row.
+type DeferredReceiptAcceptance struct {
+	accepted atomic.Bool
+}
+
+// Accepted reports whether the receipt was marked canonically persisted in the
+// committed batch transaction.
+func (d *DeferredReceiptAcceptance) Accepted() bool {
+	return d != nil && d.accepted.Load()
+}
+
+// DeferMarkOccurrenceCanonicalPersisted queues receipt acceptance on ctx's
+// open CallWriteBatch so it commits in the same SQLite transaction as the
+// call's canonical audit row and correlation observation (#1384). It executes
+// only when every earlier batch write tracked by requireOutcomes succeeded in
+// that transaction, and preserves the SQL observation guard. Secure Client
+// returns (nil, false) so it keeps its separate receipt commit unchanged.
+func (repo *CorrelationRepository) DeferMarkOccurrenceCanonicalPersisted(
+	ctx context.Context,
+	receipt CorrelationReceiptLocator,
+	acceptedAt time.Time,
+	requireOutcomes ...*CallWriteOutcome,
+) (*DeferredReceiptAcceptance, bool) {
+	if repo == nil || repo.store == nil || repo.store.secureClientSchema {
+		return nil, false
+	}
+	batch := deferringBatch(ctx, repo.store)
+	if batch == nil {
+		return nil, false
+	}
+	args, err := repo.validateReceiptAcceptArgs(ctx, receipt.ConnectorInstanceID,
+		receipt.SourceKeyDigest, receipt.FingerprintSHA256, receipt.SemanticEventID, acceptedAt)
+	if err != nil {
+		return nil, false
+	}
+	status := &DeferredReceiptAcceptance{}
+	var attemptAccepted bool
+	added := batch.add(&deferredCallWrite{
+		ctx:             ctx,
+		requireOutcomes: requireOutcomes,
+		run: func(runCtx context.Context, tx *sql.Tx) error {
+			attemptAccepted = false
+			result, err := tx.ExecContext(runCtx, correlationReceiptAcceptSQL, args...)
+			if err != nil {
+				return fmt.Errorf("audit: mark correlation receipt accepted: %w", err)
+			}
+			rows, err := result.RowsAffected()
+			if err != nil {
+				return fmt.Errorf("audit: inspect accepted correlation receipt: %w", err)
+			}
+			attemptAccepted = rows == 1
+			return nil
+		},
+		committed: func() {
+			status.accepted.Store(attemptAccepted)
+		},
+	})
+	if !added {
+		return nil, false
+	}
+	return status, true
+}
+
 func (repo *CorrelationRepository) markReceiptCanonicalPersisted(
 	ctx context.Context,
 	instance ConnectorInstanceID,
@@ -1313,45 +1503,13 @@ func (repo *CorrelationRepository) markReceiptCanonicalPersisted(
 	semantic SemanticEventID,
 	acceptedAt time.Time,
 ) error {
-	if repo == nil || repo.store == nil {
-		return errors.New("audit: correlation repository is not initialized")
-	}
-	if ctx == nil {
-		return errors.New("audit: correlation context is required")
-	}
-	if err := ctx.Err(); err != nil {
+	args, err := repo.validateReceiptAcceptArgs(ctx, instance, sourceKeyDigest, fingerprintSHA256, semantic, acceptedAt)
+	if err != nil {
 		return err
 	}
-	if err := validateUUIDv7("connector instance id", string(instance)); err != nil {
-		return err
-	}
-	if err := validateSHA256("receipt source key digest", sourceKeyDigest, true); err != nil {
-		return err
-	}
-	if err := validateSHA256("receipt fingerprint", fingerprintSHA256, true); err != nil {
-		return err
-	}
-	if err := validateUUIDv7("semantic event id", string(semantic)); err != nil {
-		return err
-	}
-	if acceptedAt.IsZero() {
-		return errors.New("audit: receipt acceptance time is required")
-	}
-	const observationGuard = ` AND EXISTS (
-            SELECT 1 FROM correlation_observations AS observation
-            WHERE observation.semantic_event_id=correlation_receipts.semantic_event_id
-              AND observation.status='export_eligible'
-              AND observation.bucket<>'telemetry.ingest'
-            )`
-	const statement = `
-		UPDATE correlation_receipts SET accepted_time_unix_nano=COALESCE(
-			accepted_time_unix_nano, MAX(?, first_received_time_unix_nano))
-		WHERE connector_instance_id=? AND source_key_digest=? AND fingerprint_sha256=?
-		  AND semantic_event_id=?` + observationGuard
-	args := []any{unixNano(acceptedAt), string(instance), sourceKeyDigest, fingerprintSHA256, string(semantic)}
 	var rows int64
 	if repo.store.secureClientSchema {
-		result, err := repo.store.execDB(ctx, "correlation_receipt_accept", statement, args...)
+		result, err := repo.store.execDB(ctx, "correlation_receipt_accept", correlationReceiptAcceptSQL, args...)
 		if err != nil {
 			return fmt.Errorf("audit: mark correlation receipt accepted: %w", err)
 		}
@@ -1362,7 +1520,7 @@ func (repo *CorrelationRepository) markReceiptCanonicalPersisted(
 		// The hook-call write group: concurrent calls' receipts share a commit
 		// instead of each waiting for the writer connection (r108 SWEEP-100).
 		err := repo.store.callGroupWrite(ctx, func(ctx context.Context, tx *sql.Tx) error {
-			result, err := tx.ExecContext(ctx, statement, args...)
+			result, err := tx.ExecContext(ctx, correlationReceiptAcceptSQL, args...)
 			if err != nil {
 				return fmt.Errorf("audit: mark correlation receipt accepted: %w", err)
 			}

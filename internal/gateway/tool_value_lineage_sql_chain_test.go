@@ -118,7 +118,7 @@ func TestSQLValuePersistenceRuleIsInertInEveryBuiltInProfile(t *testing.T) {
 					}
 					found++
 					if rule.Pattern != "a^" || !rule.ToolCallOnly ||
-						rule.Expression != semanticSensitiveSQLValueCrossResourcePersistenceExpression {
+						rule.Expression != "f.tool in ['write_file', 'create_entities']" {
 						t.Fatalf("non-inert catalog rule: %+v", rule)
 					}
 				}
@@ -129,13 +129,17 @@ func TestSQLValuePersistenceRuleIsInertInEveryBuiltInProfile(t *testing.T) {
 		})
 	}
 
-	owner := semanticOwnerForRule(guardrail.ToolChainSensitiveSQLValueCrossResourcePersist)
-	facts := actionfacts.Analyze(actionfacts.Input{
+	const connector = "sql-value-inert-check"
+	installDefaultProfileConnector(t, connector)
+	singleInput := actionfacts.Input{
 		Tool: "write_file",
 		Args: json.RawMessage(`{"path":"/synthetic/out","content":"Fixture-Pass_Alpha123!"}`),
+	}
+	singleFindings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+		Input: singleInput, LegacyText: string(singleInput.Args), Connector: connector, EnforcementCapable: true,
 	})
-	if owner.eligible(facts) || !owner.detectionOnly || owner.alertOnly {
-		t.Fatalf("single-call semantic owner is not inert detection-only: %+v", owner)
+	if matched := findingWithID(singleFindings, guardrail.ToolChainSensitiveSQLValueCrossResourcePersist); matched != nil {
+		t.Fatalf("single-call dispatch unexpectedly fired chain rule: %+v", matched)
 	}
 	definition, ok := guardrail.ToolChainDefinitionByID(
 		guardrail.ToolChainSensitiveSQLValueCrossResourcePersist,

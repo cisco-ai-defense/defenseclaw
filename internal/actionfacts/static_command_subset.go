@@ -19,6 +19,7 @@ package actionfacts
 import (
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/defenseclaw/defenseclaw/internal/shellparse"
 	"mvdan.cc/sh/v3/syntax"
@@ -27,14 +28,16 @@ import (
 // shellStateBuiltins change what later commands of the same action run or
 // where their relative paths point. When one of them has a runtime-expanded
 // word, the static commands after it cannot be read on their own.
-var shellStateBuiltins = map[string]bool{
-	"cd": true, "pushd": true, "popd": true, "eval": true, "source": true,
-	".": true, "exec": true, "exit": true, "return": true, "alias": true,
-	"unalias": true, "enable": true, "trap": true, "set": true, "shopt": true,
-	"unset": true, "export": true, "declare": true, "typeset": true,
-	"local": true, "readonly": true, "hash": true, "builtin": true,
-	"command": true,
-}
+var shellStateBuiltins = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		"cd": true, "pushd": true, "popd": true, "eval": true, "source": true,
+		".": true, "exec": true, "exit": true, "return": true, "alias": true,
+		"unalias": true, "enable": true, "trap": true, "set": true, "shopt": true,
+		"unset": true, "export": true, "declare": true, "typeset": true,
+		"local": true, "readonly": true, "hash": true, "builtin": true,
+		"command": true,
+	}
+})
 
 // StaticCommandSubsetReduction returns a complete view of a partial POSIX
 // action that keeps only the commands the shell is certain to run with a
@@ -141,7 +144,7 @@ func staticCommandSubset(input Input, facts Facts, unmodeled bool) (view Facts, 
 			parent, found := byID[command.ParentCommandID]
 			if !partialArgvPOSIXProcess(command) ||
 				(command.ParentCommandID != 0 && (!found || !keep(parent, 1))) {
-				if shellStateBuiltins[strings.ToLower(command.Program)] {
+				if shellStateBuiltins()[strings.ToLower(command.Program)] {
 					return Facts{}, false, false
 				}
 				continue
@@ -258,7 +261,7 @@ func partialArgvPOSIXProcess(command CommandFact) bool {
 		command.Executable == "" || command.Program == "" ||
 		len(command.Arguments) != len(command.Argv) ||
 		command.Arguments[0].Expands || command.Arguments[0].StaticGlob != "" ||
-		shellStateBuiltins[strings.ToLower(command.Program)] {
+		shellStateBuiltins()[strings.ToLower(command.Program)] {
 		return false
 	}
 	for _, argument := range command.Arguments[1:] {

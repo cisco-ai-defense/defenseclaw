@@ -333,3 +333,13 @@ def test_doctor_on_a_managed_device_skips_a_scan_record_it_cannot_see(
     monkeypatch.setattr(cmd_doctor.sys, "platform", "linux")
     monkeypatch.setattr(cmd_doctor, "os", SimpleNamespace(stat=denied))
     assert cmd_doctor._managed_install_scan_pending() == ("", "")
+
+
+def test_write_doctor_cache_skips_when_install_lock_held(tmp_path) -> None:
+    data_dir = tmp_path / "dc"
+    data_dir.mkdir()
+    (data_dir / ".install.lock").mkdir()
+    cfg = SimpleNamespace(data_dir=str(data_dir))
+    res = cmd_doctor._DoctorResult()
+    cmd_doctor._write_doctor_cache(cfg, res)
+    assert not (data_dir / cmd_doctor.DOCTOR_CACHE_FILENAME).exists()

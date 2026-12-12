@@ -54,9 +54,14 @@ type deferredCallWrite struct {
 	// committed runs after the shared transaction committed this write.
 	committed func()
 	// alone writes it through its ordinary path, when the shared
-	// transaction did not commit it.
+	// transaction did not commit it. nil skips standalone retry (used by
+	// conditional follow-up writes whose caller falls back when uncommitted).
 	alone   func(ctx context.Context) error
 	outcome *CallWriteOutcome
+	// requireOutcomes, when non-empty, gates this write on every earlier write
+	// in the batch tracked by any of these outcomes having succeeded in the
+	// same transaction and having no recorded error.
+	requireOutcomes []*CallWriteOutcome
 	// report hears the final outcome of the producer's write
 	// (WithCallWriteReport).
 	report *CallWriteReport
@@ -162,6 +167,27 @@ func WithCallWriteAfterCancel(ctx context.Context) context.Context {
 }
 
 type callWriteOutcomeKey struct{}
+
+type deferToolChainPendingKey struct{}
+
+// WithDeferToolChainPending allows ToolChainRepository.PreparePending to join
+// ctx's open CallWriteBatch instead of committing in a separate transaction.
+// Callers that only need the pending row durable before the hook answers (and
+// do not inspect PreparePending's synchronous status) enable this.
+func WithDeferToolChainPending(ctx context.Context) context.Context {
+	if ctx == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, deferToolChainPendingKey{}, true)
+}
+
+func deferToolChainPendingFrom(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	deferPending, _ := ctx.Value(deferToolChainPendingKey{}).(bool)
+	return deferPending
+}
 
 // WithCallWriteBatch opens a write batch for the call that ctx carries.
 func WithCallWriteBatch(ctx context.Context, store *Store) context.Context {
@@ -349,8 +375,11 @@ func (s *Store) writeCallBatch(ctx context.Context, writes []*deferredCallWrite)
 	}
 	call := &groupedWrite{ctx: writeCtx, run: func(ctx context.Context, tx *sql.Tx) error {
 		direct := groupedWriteDirect(ctx)
-		for _, write := range writes {
+		for index, write := range writes {
 			write.ran = false
+			if len(write.requireOutcomes) > 0 && !callWriteOutcomesReady(writes, index, write.requireOutcomes) {
+				continue
+			}
 			if direct {
 				// The savepoint-free attempt: a failed write fails the
 				// attempt, which runs again with a savepoint per write.
@@ -392,6 +421,9 @@ func (s *Store) writeCallBatch(ctx context.Context, writes []*deferredCallWrite)
 			write.report.done(nil)
 			continue
 		}
+		if write.alone == nil {
+			continue
+		}
 		err := writeCtx.Err()
 		if err == nil {
 			err = write.alone(groupedWriteCtx{Context: writeCtx, values: write.ctx})
@@ -399,6 +431,23 @@ func (s *Store) writeCallBatch(ctx context.Context, writes []*deferredCallWrite)
 		write.outcome.record(err)
 		write.report.done(err)
 	}
+}
+
+func callWriteOutcomesReady(writes []*deferredCallWrite, upTo int, required []*CallWriteOutcome) bool {
+	for _, req := range required {
+		if req == nil {
+			continue
+		}
+		if req.Err() != nil {
+			return false
+		}
+		for _, prev := range writes[:upTo] {
+			if prev.outcome == req && !prev.ran {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // runCallGroupBatch runs one transaction of the hook-call write group: the

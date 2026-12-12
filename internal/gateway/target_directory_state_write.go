@@ -67,7 +67,7 @@ func provenTargetDirectoryStateWrite(request trustedActionRequest) (written, unk
 		input.DialectHint = actionfacts.DialectPowerShell
 		twin := request
 		twin.Input = input
-		return provenStateMutationPath(actionfacts.Analyze(input), twin)
+		return v2ProvenTargetDirectoryStatePath(actionfacts.Analyze(input), twin)
 	}
 	for _, form := range reading.forms {
 		if proven(form) {
@@ -632,6 +632,23 @@ func targetDirectoryValuedOption(program, word string) bool {
 	for position := 1; position < len(word); position++ {
 		if strings.IndexByte("Smogt", word[position]) >= 0 {
 			return word[position] != 't' && position == len(word)-1
+		}
+	}
+	return false
+}
+
+func v2ProvenTargetDirectoryStatePath(facts actionfacts.Facts, request trustedActionRequest) bool {
+	projected := facts.EnforcementProjection()
+	if projected.ActiveHome == "" || !projected.Authoritative() || !projected.EnforcementEligible() {
+		return false
+	}
+	for _, candidate := range projected.Paths {
+		command, ok := integrityCommandByID(projected, candidate.CommandID)
+		if !ok || !stateCommandMutatesPath(command, candidate) {
+			continue
+		}
+		if provenStateCandidateMatches(projected, command, candidate, request, nil) {
+			return true
 		}
 	}
 	return false

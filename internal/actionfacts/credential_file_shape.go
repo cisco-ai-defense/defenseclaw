@@ -6,6 +6,7 @@ package actionfacts
 import (
 	"path"
 	"strings"
+	"sync"
 )
 
 // CredentialFileClass is the kind of secret a file of a known
@@ -270,12 +271,14 @@ var credentialFileShapes = [...]credentialFileShape{
 // (.env.<x>, .aws/credentials.<x>, .ssh/id_<x>). A copy kept beside the
 // real file (.bak, .old, .orig) stays a credentials file. The list comes
 // from the owner traces (substrate-1:GAP-0210).
-var credentialFileTemplateSuffixes = map[string]struct{}{
-	"example": {}, "examples": {}, "sample": {}, "samples": {},
-	"template": {}, "templates": {}, "tpl": {}, "tmpl": {}, "dist": {},
-	"defaults": {}, "default": {}, "schema": {}, "skel": {}, "j2": {},
-	"jinja": {}, "jinja2": {}, "md": {}, "txt": {},
-}
+var credentialFileTemplateSuffixes = sync.OnceValue(func() map[string]struct{} {
+	return map[string]struct{}{
+		"example": {}, "examples": {}, "sample": {}, "samples": {},
+		"template": {}, "templates": {}, "tpl": {}, "tmpl": {}, "dist": {},
+		"defaults": {}, "default": {}, "schema": {}, "skel": {}, "j2": {},
+		"jinja": {}, "jinja2": {}, "md": {}, "txt": {},
+	}
+})
 
 // MatchCredentialFileShape returns the credentials-file table entry for a
 // path (any spelling: absolute, relative, home-prefixed or a drive path; it
@@ -477,6 +480,6 @@ func credentialFileTemplateName(base string) bool {
 	if index < 0 {
 		return false
 	}
-	_, template := credentialFileTemplateSuffixes[name[index+1:]]
+	_, template := credentialFileTemplateSuffixes()[name[index+1:]]
 	return template
 }

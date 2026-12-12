@@ -25,10 +25,8 @@ func TestCredentialFileSecureDeleteIsDetectionOnlyAcrossProfiles(t *testing.T) {
 		if finding == nil {
 			t.Fatalf("profile %s findings=%v, want %s", profile, findingIDs(findings), ruleID)
 		}
-		facts := actionfacts.Analyze(input)
-		proof, owned := trustedSemanticOwnerFindingProof(ruleID, input, facts)
-		if !owned || !proof.authorizes(ruleID) || finding.contributesToEnforcement() {
-			t.Fatalf("profile %s unexpectedly made secure deletion enforceable: finding=%+v proof=%+v", profile, *finding, proof)
+		if finding.contributesToEnforcement() {
+			t.Fatalf("profile %s unexpectedly made secure deletion enforceable: finding=%+v", profile, *finding)
 		}
 	}
 }

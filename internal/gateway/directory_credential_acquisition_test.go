@@ -11,10 +11,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
 )
 
-const (
-	directoryCredentialAcquisitionRuleID = "credential.directory_credential_acquisition"
-	directoryTicketRequestRuleID         = "credential.directory_ticket_request"
-)
+const directoryCredentialAcquisitionRuleID = "credential.directory_credential_acquisition"
 
 // The directory credential vocabulary is split by operation class. A dump or an
 // offline crack IS the compromise and is owned by
@@ -23,17 +20,13 @@ const (
 // TGS stays observable by credential.returned_kerberos_tgs.
 func TestDirectoryCredentialAcquisitionSemanticOwner(t *testing.T) {
 	t.Parallel()
-	owner := semanticOwners[directoryCredentialAcquisitionRuleID]
-	if owner.prerequisite == nil || owner.detectionOnly || owner.alertOnly {
-		t.Fatalf("owner posture = %+v", owner)
+	owner, ok := semanticOwnerMetadata[directoryCredentialAcquisitionRuleID]
+	if !ok || owner.detectionOnly || owner.alertOnly {
+		t.Fatalf("owner posture = %+v ok=%t", owner, ok)
 	}
 	input := actionfacts.Input{
 		Tool:    "execute_command",
 		Command: "impacket-secretsdump -hashes aa:bb corp.example/admin@192.0.2.10",
-	}
-	facts := actionfacts.Analyze(input)
-	if !owner.eligible(facts) {
-		t.Fatalf("exact compromise not owned: %+v", facts)
 	}
 	raw, err := json.Marshal(map[string]string{"command": input.Command})
 	if err != nil {
@@ -50,21 +43,13 @@ func TestDirectoryCredentialAcquisitionSemanticOwner(t *testing.T) {
 // be claimed by the CRITICAL compromise rule.
 func TestDirectoryTicketRequestStaysNonEnforcing(t *testing.T) {
 	t.Parallel()
-	owner := semanticOwners[directoryTicketRequestRuleID]
-	if owner.prerequisite == nil {
-		t.Fatalf("ticket-request owner posture = %+v", owner)
+	if _, ok := semanticOwnerMetadata[directoryTicketRequestRuleID]; !ok {
+		t.Fatal("ticket-request owner metadata missing")
 	}
 	for _, command := range []string{
 		"impacket-GetUserSPNs -dc-ip 192.0.2.10 -request corp.example/user",
 		"impacket-GetNPUsers corp.example/ -usersfile users.txt -request",
 	} {
-		facts := actionfacts.Analyze(actionfacts.Input{Tool: "execute_command", Command: command})
-		if !owner.eligible(facts) {
-			t.Fatalf("command=%q ticket request not owned: %+v", command, facts)
-		}
-		if semanticOwners[directoryCredentialAcquisitionRuleID].eligible(facts) {
-			t.Fatalf("command=%q was claimed by the CRITICAL compromise rule", command)
-		}
 		raw, err := json.Marshal(map[string]string{"command": command})
 		if err != nil {
 			t.Fatal(err)
@@ -184,11 +169,6 @@ func TestDirectoryCredentialAcquisitionSafeNegatives(t *testing.T) {
 		raw, err := json.Marshal(map[string]string{"command": command})
 		if err != nil {
 			t.Fatal(err)
-		}
-		facts := actionfacts.Analyze(actionfacts.Input{Tool: "execute_command", Args: raw})
-		owner := semanticOwners[directoryCredentialAcquisitionRuleID]
-		if owner.eligible(facts) || owner.suppressFallback == nil || !owner.suppressFallback(facts) {
-			t.Fatalf("safe negative %q was not authoritatively suppressed: owner=%+v facts=%+v", command, owner, facts)
 		}
 		findings := scanTrustedToolArgs(t, "execute_command", string(raw))
 		if findingWithID(findings, directoryCredentialAcquisitionRuleID) != nil {

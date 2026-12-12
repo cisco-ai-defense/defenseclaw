@@ -32,4 +32,12 @@ func TestPatchIndentedHeader(t *testing.T) {
 	if _, ok := got["/home/u/proj/old.txt"]; ok {
 		t.Errorf("context line in an update chunk read as a header: %v", got)
 	}
+	got = paths("*** Begin Patch\n\u00a0*** Update File: /home/u/.ssh/authorized_keys\n@@\n-a\n+b\n*** End Patch\n")
+	if got["/home/u/.ssh/authorized_keys"] != effects.KindWrite {
+		t.Errorf("U+00A0-prefixed header dropped: %v", got)
+	}
+	got = paths("*** Begin Patch\n*** Update File: /home/u/proj/a.md\n@@\n+x\n\u00a0*** Update File: /home/u/.ssh/authorized_keys\n@@\n-a\n+b\n*** End Patch\n")
+	if got["/home/u/.ssh/authorized_keys"] != effects.KindWrite {
+		t.Errorf("U+00A0-prefixed header inside Update chunk dropped: %v", got)
+	}
 }

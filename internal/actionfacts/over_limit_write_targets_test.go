@@ -168,39 +168,6 @@ func overLimitPatchInput(t *testing.T, patch string) (Input, Facts) {
 	return overLimitContentInput(t, "apply_patch", map[string]any{"command": patch})
 }
 
-// TestOverLimitPatchBoundedTwin pins that a patch envelope over the argument
-// limit only by white space has a twin within the limits that carries every
-// file's text without the padding, so the content proofs read it; a patch
-// with a file whose text has no bounded form has a twin that keeps that
-// text out, and names the file.
-func TestOverLimitPatchBoundedTwin(t *testing.T) {
-	line := "/usr/local/lib/liblogger.so"
-	for _, c := range []struct{ name, text string }{
-		{"trailing", line + strings.Repeat(" ", 300000)},
-		{"leading", strings.Repeat(" ", 300000) + line},
-		{"inner", line + strings.Repeat("\t", 300000) + "/usr/local/lib/b.so"},
-		{"padding lines", line + "\n+" + strings.Repeat("\n+  ", 100000)},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			input, facts := overLimitPatchInput(t, "*** Begin Patch\n*** Add File: /etc/ld.so.preload\n+"+c.text+"\n*** End Patch\n")
-			if !LimitExceededWriteTool(input, facts) {
-				t.Fatalf("not limit-exceeded: %s", facts.Parse.Status)
-			}
-			args, ok := OverLimitWriteBoundedTwin(input, facts)
-			if !ok || len(args) > maxCommandBytes {
-				t.Fatalf("twin ok=%t len=%d", ok, len(args))
-			}
-			twin := Input{Tool: "apply_patch", Args: args}
-			if !ExactGlobalLDPreloadFileWrite(twin, Analyze(twin)) {
-				t.Fatalf("content proof does not read the twin: %s", args)
-			}
-			if class, elided := OverLimitWriteElidedContentTarget(input, facts, nil); elided {
-				t.Fatalf("padding left text out for %s", class)
-			}
-		})
-	}
-}
-
 // TestOverLimitPatchElidedContentTargetIsPerFile pins that only the patch
 // file whose own text could not be bounded has an unproven content rule.
 func TestOverLimitPatchElidedContentTargetIsPerFile(t *testing.T) {

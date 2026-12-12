@@ -5,13 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/tidwall/gjson"
+	"github.com/tidwall/sjson"
 	"reflect"
 	"strings"
 	"time"
-
-	"github.com/bytedance/sonic"
-	"github.com/tidwall/gjson"
-	"github.com/tidwall/sjson"
 )
 
 // =============================================================================
@@ -286,7 +284,7 @@ func (r *BifrostResponsesResponse) UnmarshalJSON(data []byte) error {
 	}{
 		Alias: (*Alias)(r),
 	}
-	if err := sonic.Unmarshal(data, aux); err != nil {
+	if err := json.Unmarshal(data, aux); err != nil {
 		return err
 	}
 	r.CreatedAt = int(aux.CreatedAt)

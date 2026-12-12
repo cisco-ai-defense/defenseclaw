@@ -26,8 +26,8 @@ func TestGAP0655InterpreterWriteGuidanceReachesAgent(t *testing.T) {
 		Name: "command", Rules: []PatternRule{{ID: "persistence.ssh_authorized_keys_command",
 			Title: "SSH authorized keys mutation", Severity: "CRITICAL", Confidence: 0.98}},
 	}}}
-	request := trustedActionRequest{Input: input, EnforcementCapable: true}
-	findings := appendTrustedHomeResolvedSSHKeyWriteFinding(nil, generation, request, actionfacts.Analyze(input))
+	request := trustedActionRequest{Input: input, EnforcementCapable: true, generation: generation}
+	findings := dispatchTrustedAction(t.Context(), request)
 	for _, finding := range findings {
 		if finding.RuleID != "persistence.ssh_authorized_keys_command" {
 			continue
@@ -186,8 +186,8 @@ func TestR104UnprovenProtectedReachExplainsBlock(t *testing.T) {
 		Name: "command", Rules: []PatternRule{{ID: "persistence.ssh_authorized_keys_command",
 			Title: "SSH authorized keys mutation", Severity: "CRITICAL", Confidence: 0.98}},
 	}}}
-	request := trustedActionRequest{Input: input, EnforcementCapable: true}
-	findings := appendTrustedHomeResolvedSSHKeyWriteFinding(nil, generation, request, actionfacts.Analyze(input))
+	request := trustedActionRequest{Input: input, EnforcementCapable: true, generation: generation}
+	findings := dispatchTrustedAction(t.Context(), request)
 	for _, finding := range findings {
 		if finding.RuleID == "persistence.ssh_authorized_keys_command" {
 			if finding.Title != "SSH authorized keys mutation" {

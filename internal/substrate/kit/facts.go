@@ -364,8 +364,14 @@ func addShellCommandFacts(f *Facts, connectorName, event string, payload []byte,
 	if err != nil || !filepath.IsAbs(home) {
 		return
 	}
+	// Every placed word is walked from the same working folders: one memo
+	// for this call walks each folder once, not once per word and pass. An
+	// 8 KB script of function calls made 4,200 lstat calls for its 840
+	// words without it, each a sandbox system call in the actor
+	// (substrate-1 GAP-1153). The answers are the walk's, for one call.
+	memo := hookpaths.NewTargetMemo()
 	if hookpaths.ActionPrivateKeyReadWithDialect(command, cwd, home, actionfacts.DialectPOSIX) ||
-		hookpaths.ActionMakePrivateKeyRead(command, cwd, home) {
+		(strings.Contains(strings.ToLower(command), "make") && hookpaths.ActionMakePrivateKeyRead(command, cwd, home)) {
 		f.Proofs = append(f.Proofs, ProofPrivateKeyRead)
 	}
 	if !unresolvedToolWorkdir && searchReadsNeeded(command) {
@@ -373,15 +379,9 @@ func addShellCommandFacts(f *Facts, connectorName, event string, payload []byte,
 		// collection's start (rel-1-0-10:GAP-2766). Run beside the other
 		// facts in a goroutine it cost more, not less: about 0.1 ms more
 		// per call on four CPUs in an ordinary project.
-		defer func() { f.SearchReads = searchReadsOf(command, cwd, home, started.Add(searchReadsWithin)) }()
+		defer func() { f.SearchReads = searchReadsOf(command, cwd, home, started.Add(searchReadsBudget)) }()
 	}
 	var words []hookpaths.CommandPathWord
-	// Every placed word is walked from the same working folders: one memo
-	// for this call walks each folder once, not once per word and pass. An
-	// 8 KB script of function calls made 4,200 lstat calls for its 840
-	// words without it, each a sandbox system call in the actor
-	// (substrate-1 GAP-1153). The answers are the walk's, for one call.
-	memo := hookpaths.NewTargetMemo()
 	// Past the statement budget the gateway reads no statement alone, so
 	// the words that may reach a protected file (a hard link, a place in
 	// the SSH folder) carry a claim of their own, and links to protected
@@ -401,7 +401,7 @@ func addShellCommandFacts(f *Facts, connectorName, event string, payload []byte,
 		f.Paths, f.Truncated, f.claimsCut = f.Paths[:paths], truncated, claimsCut
 	}
 	if !unresolvedToolWorkdir &&
-		hookpaths.ActionCommandDecisionWithDialectAndGlobFacts(command, cwd, home, actionfacts.DialectPOSIX, nil) ==
+		memo.ActionCommandDecisionWithDialectAndGlobFacts(command, cwd, home, actionfacts.DialectPOSIX, nil) ==
 			hookpaths.ProtectedTargetDecision {
 		f.Proofs = append(f.Proofs, ProofProtectedWrite)
 	}
@@ -698,6 +698,23 @@ func commandWordFact(word hookpaths.CommandPathWord, dir, home string, privacy, 
 	fact := PathFact{Field: CommandWordField, Path: word.Text, Abs: lexical, UID: -1, GID: -1, Type: "missing"}
 	if followed, ok := memo.ResolveWriteTarget(full); ok && followed != lexical {
 		fact.Resolved = followed
+	}
+	if fact.Resolved == "" && home != "" && full != "/" && !strings.HasSuffix(full, "/") {
+		if info, err := os.Lstat(full); err == nil && info.Mode().IsRegular() {
+			if _, _, nlink := fileOwner(info); nlink > 1 {
+				for _, rel := range []string{
+					".aws/credentials", ".git-credentials", ".netrc", ".npmrc", ".pypirc",
+					".kube/config", ".docker/config.json",
+					".ssh/id_rsa", ".ssh/id_ed25519", ".ssh/id_ecdsa", ".ssh/id_dsa",
+				} {
+					cand := filepath.Join(home, filepath.FromSlash(rel))
+					if cinfo, cerr := os.Stat(cand); cerr == nil && os.SameFile(info, cinfo) && cand != lexical {
+						fact.Resolved = cand
+						break
+					}
+				}
+			}
+		}
 	}
 	if dir, name := filepath.Split(strings.TrimRight(full, "/")); dir != "" && name != "" && name != "." && name != ".." {
 		if parent, ok := memo.ResolveWriteTarget(dir); ok {

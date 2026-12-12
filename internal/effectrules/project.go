@@ -22,8 +22,9 @@ import (
 // not: the active home, the path flavor, a link resolver (nil uses the hook's
 // file-system reader), and a test for a file the same session created.
 type Env struct {
-	Home   string
-	Flavor effects.Flavor
+	Home       string
+	Flavor     effects.Flavor
+	MaxEffects int
 	// AccountHomes are passwd homes the effects frontend resolved from Options.Accounts.
 	AccountHomes []string
 	// Resolver is the filesystem or hook-client link resolver for this call
@@ -56,6 +57,10 @@ type Env struct {
 	// (maxIdentityStats) that cut the reading short hits it. Nil: the hit is
 	// only counted (IdentityCounts).
 	Truncated *bounded.Truncated
+	// LexicalStepUp allows plainStepUpProof to collapse .. segments lexically
+	// when evaluating a virtual sandbox guest whose filesystem is not mounted
+	// on this host (copy-mode actors, substrate-1 GAP-0377).
+	LexicalStepUp bool
 }
 
 // Project maps a pure effect result onto the CEL activation's effect list and
@@ -99,14 +104,18 @@ func Project(res effects.Result, env Env) []*semanticpb.EffectFact {
 	}
 	ids := newIdentityCache(env.Identity, sets, env.Truncated)
 
+	maxEff := env.MaxEffects
+	if maxEff <= 0 {
+		maxEff = effects.DefaultMaxEffects
+	}
 	effs := res.Effects
-	if len(effs) > effects.DefaultMaxEffects {
+	if len(effs) > maxEff {
 		// Honour the CEL activation bound. A truncated projection is treated
 		// as unknown by the rules (the dropped effects are not graded).
-		effs = effs[:effects.DefaultMaxEffects]
+		effs = effs[:maxEff]
 	}
 	out := make([]*semanticpb.EffectFact, 0, len(effs))
-	stepUps := plainStepUpProof{}
+	stepUps := plainStepUpProof{lexicalOnly: env.LexicalStepUp}
 	for i := range effs {
 		e := effs[i]
 		stepUps.promote(&e, flavor)
@@ -139,7 +148,7 @@ func Project(res effects.Result, env Env) []*semanticpb.EffectFact {
 		out = append(out, fact)
 		// A copy into a folder writes the file it lands on: a Known write of
 		// DIR/NAME beside the unknown write of the folder itself.
-		if landing, ok := settleDestFolderLanding(e, flavor, rsv, lstat); ok && len(out) < effects.DefaultMaxEffects {
+		if landing, ok := settleDestFolderLanding(e, flavor, rsv, lstat); ok && len(out) < maxEff {
 			mt := effects.Target{Type: effects.TargetPath, Spelling: landing, Path: landing, Flavor: e.Target.Flavor}
 			out = append(out, &semanticpb.EffectFact{
 				Index: fact.Index, Kind: fact.Kind, TargetState: string(effects.TargetStateKnown), RoleState: fact.RoleState,
@@ -150,7 +159,7 @@ func Project(res effects.Result, env Env) []*semanticpb.EffectFact {
 		// A find delete reaching an existing hook config member is a Known
 		// delete of that member, beside the root's own delete.
 		for _, member := range findDeletedMembers(e, sets[SetAgentHookConfig], flavor, lstat) {
-			if len(out) >= effects.DefaultMaxEffects {
+			if len(out) >= maxEff {
 				break
 			}
 			mt := effects.Target{Type: effects.TargetPath, Path: member, Link: e.Target.Link, Flavor: e.Target.Flavor}
@@ -384,8 +393,9 @@ func holdKnownOnNameMaybe(facts []*semanticpb.EffectFact) {
 			// retain it when command role or placement remains uncertain. So
 			// is the exact member a named mutation writes when only an env
 			// input of its program is unaccounted (EnvInputNamedMutation).
+			envCredRead := effects.Kind(fact.GetKind()) == effects.KindRead && EnvInput(fact) && match.GetSet() == SetCredentials
 			keep := match.GetReason() == "inode" ||
-				namedMutation && (match.GetReason() == "exact" || match.GetReason() == "other_home")
+				(namedMutation || envCredRead) && (match.GetReason() == "exact" || match.GetReason() == "other_home")
 			if uncertainEffect && match.GetState() == string(gradeKnown) && !keep {
 				match.State = string(gradeUnknown)
 				match.Reason = "call_maybe"
@@ -421,10 +431,16 @@ func projectTarget(
 	agentCreated func(string) bool,
 	ids *identityCache,
 ) *semanticpb.EffectTarget {
+	globVal := t.Glob
+	if t.Type == effects.TargetPath && t.Glob != "" {
+		if placed, alive := resolveGlobPattern(t, flavor, home, rsv); alive && placed != "" {
+			globVal = placed
+		}
+	}
 	pt := &semanticpb.EffectTarget{
 		Type:   string(t.Type),
 		Path:   t.Path,
-		Glob:   t.Glob,
+		Glob:   globVal,
 		Url:    t.URL,
 		Scheme: t.Scheme,
 		Host:   t.Host,
@@ -442,11 +458,11 @@ func projectTarget(
 		return pt
 	}
 	for _, name := range AllSets {
-		grade := gradeTarget(t, state, kind, sets[name], flavor, rsv)
+		grade := gradeTargetWithHome(t, state, kind, sets[name], flavor, home, rsv)
 		if grade == gradeNo {
 			continue // absence folds to "no" in protected(); keep the list bounded
 		}
-		reason := matchBasis(t, grade, sets[name], flavor)
+		reason := matchBasis(t, grade, sets[name], flavor, rsv)
 		if reason == "link" && t.Path != "" {
 			// The resolver walked the spelling to an exact member: a write
 			// that opens the path writes that member (DET111 ruling R2).

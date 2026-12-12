@@ -6449,12 +6449,26 @@ func antigravityOwnedHookCommands(hookScript string) []string {
 
 func antigravityOwnedHookCommandsForOS(goos, hookScript string) []string {
 	commands := []string{hookScript}
+	hookBinary := defenseclawHookBinary()
+	guard := windowsSiblingGuardPath(hookBinary)
 	for _, event := range antigravityLifecycleEvents {
 		forms := []string{antigravityHookInvocationCommandForEvent(goos, event, hookScript)}
 		if goos == "windows" {
-			// The bridge releases before 1.0.9 rendered, without the
-			// launcher-start answer (rel-1-0-6 GAP-0676).
-			forms = append(forms, windowsNativePowerShellHookCommandForEvent("antigravity", event, defenseclawHookBinary()))
+			if direct, ok := windowsAntigravityDirectHookCommand(hookBinary, event); ok {
+				forms = append(forms, direct)
+			}
+			if guard != "" {
+				if guarded, ok := windowsAntigravityGuardedHookCommand(guard, event); ok {
+					forms = append(forms, guarded)
+				}
+			}
+			// The answering bridge (space-containing profile paths or guardless
+			// PreToolUse, rel-1-0-6 GAP-0676) and the bridge releases before
+			// 1.0.9 rendered (also used by managed installs) stay owned.
+			forms = append(forms,
+				windowsAnsweringPowerShellHookCommand("antigravity", event, "", hookBinary, antigravityLauncherStartAnswer(event)),
+				windowsNativePowerShellHookCommandForEvent("antigravity", event, hookBinary),
+			)
 		}
 		for _, command := range forms {
 			commands = append(commands, command)

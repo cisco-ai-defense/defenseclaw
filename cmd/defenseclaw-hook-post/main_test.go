@@ -97,3 +97,7 @@ func TestHookPostRejectsABadRequestBeforeSending(t *testing.T) {
 		t.Fatalf("gateway received %d bad requests", hits)
 	}
 }
+
+func run(args []string, input io.Reader, output io.Writer) error {
+	return runWithPeer(args, input, output, nil)
+}

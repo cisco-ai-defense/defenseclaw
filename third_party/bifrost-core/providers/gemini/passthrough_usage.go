@@ -1,12 +1,11 @@
 package gemini
 
 import (
-	"strconv"
-	"strings"
-
-	"github.com/bytedance/sonic"
+	"encoding/json"
 	providerUtils "github.com/maximhq/bifrost/core/providers/utils"
 	"github.com/maximhq/bifrost/core/schemas"
+	"strconv"
+	"strings"
 )
 
 // ExtractGeminiPassthroughUsage extracts usage from a completed Gemini/Vertex
@@ -81,7 +80,7 @@ func extractGeminiGenerateContentUsage(body []byte) *schemas.BifrostPassthroughU
 	}
 
 	var resp geminiPassthroughResp
-	if err := sonic.Unmarshal(body, &resp); err != nil || resp.UsageMetadata == nil {
+	if err := json.Unmarshal(body, &resp); err != nil || resp.UsageMetadata == nil {
 		return nil
 	}
 
@@ -154,7 +153,7 @@ func extractGeminiEmbeddingUsage(body []byte) *schemas.BifrostPassthroughUsage {
 	}
 
 	var resp geminiPassthroughResp
-	if err := sonic.Unmarshal(body, &resp); err != nil || resp.UsageMetadata == nil {
+	if err := json.Unmarshal(body, &resp); err != nil || resp.UsageMetadata == nil {
 		return nil
 	}
 
@@ -205,7 +204,7 @@ func extractGeminiInteractionsUsage(body []byte) *schemas.BifrostPassthroughUsag
 	}
 
 	var w geminiInteractionsWrapper
-	if err := sonic.Unmarshal(body, &w); err != nil {
+	if err := json.Unmarshal(body, &w); err != nil {
 		return nil
 	}
 
@@ -289,7 +288,7 @@ type geminiPredictResponse struct {
 func extractGeminiPredictUsage(reqBody, body []byte) *schemas.BifrostPassthroughUsage {
 	if len(body) > 0 {
 		var resp geminiPredictResponse
-		if err := sonic.Unmarshal(body, &resp); err == nil {
+		if err := json.Unmarshal(body, &resp); err == nil {
 			if u := resp.embeddingUsage(); u != nil {
 				return u
 			}
@@ -337,7 +336,7 @@ func extractGeminiImagenUsage(reqBody, body []byte) *schemas.BifrostPassthroughU
 	// Request body: sampleCount is the requested number of images.
 	if len(reqBody) > 0 {
 		var req GeminiImagenRequest
-		if err := sonic.Unmarshal(reqBody, &req); err == nil &&
+		if err := json.Unmarshal(reqBody, &req); err == nil &&
 			req.Parameters.SampleCount != nil && *req.Parameters.SampleCount > 0 {
 			if u.ImageUsage.OutputTokensDetails == nil {
 				u.ImageUsage.OutputTokensDetails = &schemas.ImageTokenDetails{}
@@ -349,7 +348,7 @@ func extractGeminiImagenUsage(reqBody, body []byte) *schemas.BifrostPassthroughU
 	// Response body: actual delivered predictions (may be fewer than requested).
 	if len(body) > 0 {
 		var resp GeminiImagenResponse
-		if err := sonic.Unmarshal(body, &resp); err == nil && len(resp.Predictions) > 0 {
+		if err := json.Unmarshal(body, &resp); err == nil && len(resp.Predictions) > 0 {
 			if u.ImageUsage.OutputTokensDetails == nil {
 				u.ImageUsage.OutputTokensDetails = &schemas.ImageTokenDetails{}
 			}

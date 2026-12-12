@@ -21,15 +21,18 @@ import (
 // ---------------------------------------------------------------------------
 
 type parsedCmd struct {
-	program    string
-	rawProgram string
-	args       []string
-	assigns    []string
-	redirs     []string
-	raw        string
-	dialect    effects.Dialect
-	pipeID     int
-	pipePos    int
+	program             string
+	rawProgram          string
+	args                []string
+	assigns             []string
+	redirs              []string
+	raw                 string
+	dialect             effects.Dialect
+	pipeID              int
+	pipePos             int
+	stdoutFileRedir     bool
+	psWhatIfActive      bool
+	fromDblQuotedShellC bool
 }
 
 type parsedPipeline struct {
@@ -37,19 +40,26 @@ type parsedPipeline struct {
 	cmds []parsedCmd
 }
 
-func extractParsedCommands(res effects.Result, call effects.Call, opts effects.Options) ([]parsedCmd, []parsedPipeline) {
+func extractParsedCommandsWithContext(res effects.Result, call effects.Call, opts effects.Options, ctx BehaviorContext) ([]parsedCmd, []parsedPipeline) {
 	switch call.Surface {
 	case effects.SurfaceArgv:
 		if len(call.Argv) == 0 {
 			return nil, nil
+		}
+		d := opts.Dialect
+		if d == effects.DialectNone {
+			d = res.Dialect
 		}
 		pc := unwrapCmd(parsedCmd{
 			rawProgram: call.Argv[0],
 			program:    normProgName(call.Argv[0]),
 			args:       append([]string(nil), call.Argv[1:]...),
 			raw:        strings.Join(call.Argv, " "),
-			dialect:    res.Dialect,
+			dialect:    d,
 		})
+		if pc.dialect == effects.DialectPowerShell && isPSShouldProcessCmdlet(pc.program) {
+			pc.psWhatIfActive = psArgvHasWhatIfSwitch(pc.args)
+		}
 		cs, ps := expandSubCommands([]parsedCmd{pc}, 0)
 		return cs, ps
 	case effects.SurfaceShell:
@@ -67,13 +77,29 @@ func extractParsedCommands(res effects.Result, call effects.Call, opts effects.O
 				dialect = effects.DialectPOSIX
 			}
 		}
+		allowHostLauncher := !ctx.HostScriptTwinOff
 		switch dialect {
 		case effects.DialectPowerShell:
-			return parsePSCommands(call.Command)
+			cs, ps := parsePSCommandsWith(call.Command, allowHostLauncher)
+			if strings.Contains(call.Command, "<<") && (strings.Contains(call.Command, "; Write-Output ") || strings.Contains(call.Command, "; echo ")) {
+				if pcs, pps := parsePOSIXCommandsWith(call.Command, allowHostLauncher); len(pcs) > 0 {
+					cs = append(cs, pcs...)
+					ps = append(ps, pps...)
+				}
+			}
+			return cs, ps
 		case effects.DialectCMD:
-			return parseCMDCommands(call.Command)
+			return parseCMDCommandsWith(call.Command, allowHostLauncher)
 		default:
-			return parsePOSIXCommands(call.Command)
+			cs, ps := parsePOSIXCommandsWith(call.Command, allowHostLauncher)
+			lowTrim := strings.ToLower(strings.TrimSpace(call.Command))
+			if strings.HasPrefix(lowTrim, "start-process ") || strings.HasPrefix(lowTrim, "saps ") {
+				if pcs, pps := parsePSCommandsWith(call.Command, allowHostLauncher); len(pcs) > 0 {
+					cs = append(cs, pcs...)
+					ps = append(ps, pps...)
+				}
+			}
+			return cs, ps
 		}
 	default:
 		return nil, nil
@@ -92,15 +118,52 @@ func normProgName(s string) string {
 }
 
 func parsePOSIXCommands(command string) ([]parsedCmd, []parsedPipeline) {
+	return parsePOSIXCommandsWith(command, true)
+}
+
+func parsePOSIXCommandsWith(command string, allowHostLauncher bool) ([]parsedCmd, []parsedPipeline) {
 	file, ok := shellparse.Parse(command)
 	if !ok || file == nil {
-		return nil, nil
+		trimmed := command
+		for step := 0; step < 6; step++ {
+			cut := -1
+			for _, sep := range []string{" ; Write-Output ", " ; echo ", "; Write-Output ", "; echo "} {
+				if idx := strings.LastIndex(trimmed, sep); idx > cut {
+					cut = idx
+				}
+			}
+			if cut <= 0 {
+				break
+			}
+			trimmed = strings.TrimSpace(trimmed[:cut])
+			if f2, ok2 := shellparse.Parse(trimmed); ok2 && f2 != nil {
+				file, ok = f2, true
+				break
+			}
+		}
+		if !ok || file == nil {
+			return nil, nil
+		}
 	}
 	var cmds []parsedCmd
 	var pipes []parsedPipeline
 	nextPipe := 1
+	funcBodies := map[string]*syntax.Stmt{}
+	exportedFuncs := map[string]bool{}
+	walkedFuncs := map[string]bool{}
 
 	var walkNode func(n syntax.Node, pipeID, pipePos int)
+	walkFunc := func(name string) {
+		if name == "" || walkedFuncs[name] {
+			return
+		}
+		body, ok := funcBodies[name]
+		if !ok || body == nil {
+			return
+		}
+		walkedFuncs[name] = true
+		walkNode(body, 0, 0)
+	}
 	walkNode = func(n syntax.Node, pipeID, pipePos int) {
 		if n == nil || len(cmds) > 256 {
 			return
@@ -146,7 +209,13 @@ func parsePOSIXCommands(command string) ([]parsedCmd, []parsedPipeline) {
 			}
 			var redirs []string
 			for _, r := range x.Redirs {
-				redirs = append(redirs, renderSyntaxNode(r))
+				rs := renderSyntaxNode(r)
+				if rs == "" && r != nil && r.Word != nil {
+					rs = r.Op.String() + " " + wordPlainText(r.Word)
+				}
+				if rs != "" {
+					redirs = append(redirs, rs)
+				}
 			}
 			if callExpr, ok := x.Cmd.(*syntax.CallExpr); ok {
 				pc := parsedCmd{
@@ -194,9 +263,92 @@ func parsePOSIXCommands(command string) ([]parsedCmd, []parsedPipeline) {
 				}
 				pc = unwrapCmd(pc)
 				cmds = append(cmds, pc)
+				walkFunc(pc.program)
+				switch pc.program {
+				case "export", "declare", "typeset":
+					hasF, hasX, hasN, endOpts := false, pc.program == "export", false, false
+					for _, a := range pc.args {
+						if !endOpts && a == "--" {
+							endOpts = true
+							continue
+						}
+						if !endOpts && strings.HasPrefix(a, "-") && len(a) > 1 {
+							if strings.ContainsRune(a[1:], 'f') {
+								hasF = true
+							}
+							if strings.ContainsRune(a[1:], 'x') {
+								hasX = true
+							}
+							if strings.ContainsRune(a[1:], 'n') {
+								hasN = true
+							}
+							continue
+						}
+						if hasF {
+							if hasN {
+								delete(exportedFuncs, a)
+							} else if hasX {
+								exportedFuncs[a] = true
+							}
+						}
+					}
+				case "trap":
+					isPreview, endOpts := false, false
+					var pos []string
+					for _, a := range pc.args {
+						if !endOpts && a == "--" {
+							endOpts = true
+							continue
+						}
+						if !endOpts && strings.HasPrefix(a, "-") {
+							if a == "-p" || a == "-l" {
+								isPreview = true
+							}
+							continue
+						}
+						pos = append(pos, a)
+					}
+					if !isPreview && len(pos) >= 2 && pos[0] != "-" && pos[0] != "" {
+						if tf, ok := shellparse.Parse(pos[0]); ok && tf != nil {
+							walkNode(tf, 0, 0)
+						}
+					}
+				default:
+					if len(exportedFuncs) > 0 && pc.program != "" && mayRunExportedShellFunc(pc.program, pc.rawProgram) {
+						for name := range exportedFuncs {
+							walkFunc(name)
+						}
+					}
+				}
 				return
 			}
+			if decl, ok := x.Cmd.(*syntax.DeclClause); ok {
+				variant := strings.ToLower(decl.Variant.Value)
+				if variant == "export" || variant == "declare" || variant == "typeset" {
+					pc := parsedCmd{
+						rawProgram: decl.Variant.Value,
+						program:    variant,
+						redirs:     redirs,
+						raw:        renderSyntaxNode(x),
+						dialect:    effects.DialectPOSIX,
+						pipeID:     pipeID,
+						pipePos:    pipePos,
+					}
+					for _, a := range decl.Args {
+						pc.args = append(pc.args, renderSyntaxNode(a))
+					}
+					cmds = append(cmds, pc)
+					return
+				}
+			}
 			if x.Cmd == nil {
+				return
+			}
+			if fd, ok := x.Cmd.(*syntax.FuncDecl); ok {
+				if fd.Name != nil && fd.Name.Value != "" && fd.Body != nil {
+					funcBodies[fd.Name.Value] = fd.Body
+					delete(walkedFuncs, fd.Name.Value)
+				}
 				return
 			}
 			syntax.Walk(x.Cmd, func(sub syntax.Node) bool {
@@ -213,7 +365,7 @@ func parsePOSIXCommands(command string) ([]parsedCmd, []parsedPipeline) {
 	}
 
 	walkNode(file, 0, 0)
-	cmds, subPipes := expandSubCommands(cmds, 0)
+	cmds, subPipes := expandSubCommandsWithPipes(cmds, pipes, 0, allowHostLauncher)
 	pipes = append(pipes, subPipes...)
 	return cmds, pipes
 }
@@ -224,18 +376,33 @@ func renderSyntaxNode(n syntax.Node) string {
 	return b.String()
 }
 
+func unescapeShellLit(v string) string {
+	if !strings.ContainsRune(v, '\\') {
+		return v
+	}
+	var b strings.Builder
+	b.Grow(len(v))
+	for i := 0; i < len(v); i++ {
+		if v[i] == '\\' && i+1 < len(v) {
+			i++
+		}
+		b.WriteByte(v[i])
+	}
+	return b.String()
+}
+
 func wordPlainText(w *syntax.Word) string {
 	if w == nil {
 		return ""
 	}
-	if lit := w.Lit(); lit != "" {
+	if lit := w.Lit(); lit != "" && !strings.ContainsRune(lit, '\\') {
 		return lit
 	}
 	var b strings.Builder
 	for _, p := range w.Parts {
 		switch x := p.(type) {
 		case *syntax.Lit:
-			b.WriteString(x.Value)
+			b.WriteString(unescapeShellLit(x.Value))
 		case *syntax.SglQuoted:
 			b.WriteString(x.Value)
 		case *syntax.DblQuoted:
@@ -255,9 +422,18 @@ func wordPlainText(w *syntax.Word) string {
 }
 
 func parsePSCommands(command string) ([]parsedCmd, []parsedPipeline) {
+	return parsePSCommandsWith(command, true)
+}
+
+func parsePSCommandsWith(command string, allowHostLauncher bool) ([]parsedCmd, []parsedPipeline) {
 	sc, _, err := psparse.ParseEffects(command, psparse.Options{Dialect: psparse.DialectUnknown})
 	if err != nil || sc == nil {
 		return nil, nil
+	}
+	for _, d := range sc.Diagnostics {
+		if d.Reason == psparse.ReasonUnbalanced {
+			return nil, nil
+		}
 	}
 	var cmds []parsedCmd
 	var pipes []parsedPipeline
@@ -322,22 +498,57 @@ func parsePSCommands(command string) ([]parsedCmd, []parsedPipeline) {
 			pipeID:     pipeID,
 			pipePos:    pipePos,
 		}
+		for _, r := range c.Redirs {
+			if r == nil {
+				continue
+			}
+			pc.redirs = append(pc.redirs, r.Op+r.Merge+" "+psExprText(r.Target))
+			if r.Merge == "" && (r.Op == ">" || r.Op == ">>" || r.Op == "1>" || r.Op == "1>>" || r.Op == "*>" || r.Op == "*>>") {
+				pc.stdoutFileRedir = true
+			}
+		}
+		checkWhatIf := isPSShouldProcessCmdlet(pc.program) && len(c.Redirs) == 0
+		skipNextWhatIf := false
+		whatIfActive := false
 		for _, el := range c.Elements {
 			switch x := el.(type) {
 			case *psparse.Parameter:
-				pc.args = append(pc.args, "-"+x.Name)
+				valText := ""
 				if x.Colon != nil {
-					pc.args = append(pc.args, psExprText(x.Colon))
+					valText = psExprText(x.Colon)
+					pc.args = append(pc.args, "-"+x.Name+":"+valText)
 					walkExpr(x.Colon)
+				} else {
+					pc.args = append(pc.args, "-"+x.Name)
+				}
+				if checkWhatIf {
+					if skipNextWhatIf {
+						skipNextWhatIf = false
+					} else {
+						pname := strings.ToLower(x.Name)
+						if pname == "whatif" || pname == "wi" {
+							if x.Colon == nil {
+								whatIfActive = true
+							} else {
+								lv := strings.ToLower(strings.TrimSpace(valText))
+								whatIfActive = lv == "$true" || lv == "true" || lv == "1"
+							}
+						} else if x.Colon == nil && psParamTakesValue(pname) {
+							skipNextWhatIf = true
+						}
+					}
 				}
 			case *psparse.Arg:
 				pc.args = append(pc.args, psExprText(x.Value))
 				walkExpr(x.Value)
+				skipNextWhatIf = false
 			case psparse.Expr:
 				pc.args = append(pc.args, psExprText(x))
 				walkExpr(x)
+				skipNextWhatIf = false
 			}
 		}
+		pc.psWhatIfActive = whatIfActive
 		return unwrapCmd(pc)
 	}
 
@@ -405,10 +616,15 @@ func parsePSCommands(command string) ([]parsedCmd, []parsedPipeline) {
 			if pid > 0 && len(pl.cmds) > 0 {
 				pipes = append(pipes, pl)
 			}
+			if x.ChainRHS != nil {
+				walkStmt(x.ChainRHS)
+			}
 		case *psparse.Assignment:
 			walkStmt(x.RHS)
 		case *psparse.ExprStatement:
-			walkExpr(x.Expr)
+			if _, isBareSB := x.Expr.(*psparse.ScriptBlockExpr); !isBareSB {
+				walkExpr(x.Expr)
+			}
 		case *psparse.Block:
 			for _, cond := range x.Conditions {
 				walkStmt(cond)
@@ -428,12 +644,16 @@ func parsePSCommands(command string) ([]parsedCmd, []parsedPipeline) {
 	}
 
 	walkStmts(sc.Statements)
-	cmds, subPipes := expandSubCommands(cmds, 0)
+	cmds, subPipes := expandSubCommandsWith(cmds, 0, allowHostLauncher)
 	pipes = append(pipes, subPipes...)
 	return cmds, pipes
 }
 
 func parseCMDCommands(command string) ([]parsedCmd, []parsedPipeline) {
+	return parseCMDCommandsWith(command, true)
+}
+
+func parseCMDCommandsWith(command string, allowHostLauncher bool) ([]parsedCmd, []parsedPipeline) {
 	var segments []string
 	var cur strings.Builder
 	inQuote := false
@@ -474,7 +694,7 @@ func parseCMDCommands(command string) ([]parsedCmd, []parsedPipeline) {
 		})
 		cmds = append(cmds, pc)
 	}
-	return expandSubCommands(cmds, 0)
+	return expandSubCommandsWith(cmds, 0, allowHostLauncher)
 }
 
 func splitSimpleWords(s string) []string {
@@ -511,7 +731,7 @@ func splitSimpleWords(s string) []string {
 }
 
 func unwrapCmd(pc parsedCmd) parsedCmd {
-	for depth := 0; depth < 8 && pc.program != ""; depth++ {
+	for depth := 0; depth < 64 && pc.program != ""; depth++ {
 		args := pc.args
 		switch pc.program {
 		case "sudo", "doas", "pkexec":
@@ -698,6 +918,32 @@ func skipWrapperOpts(prog string, args []string) int {
 }
 
 func expandSubCommands(cmds []parsedCmd, depth int) ([]parsedCmd, []parsedPipeline) {
+	return expandSubCommandsWith(cmds, depth, true)
+}
+
+func expandSubCommandsWith(cmds []parsedCmd, depth int, allowHostLauncher bool) ([]parsedCmd, []parsedPipeline) {
+	return expandSubCommandsWithPipes(cmds, nil, depth, allowHostLauncher)
+}
+
+func cmdFeedsShellPipeline(pc parsedCmd, pipes []parsedPipeline) bool {
+	for _, pl := range pipes {
+		if len(pl.cmds) < 2 {
+			continue
+		}
+		last := pl.cmds[len(pl.cmds)-1].program
+		if !isPOSIXShell(last) {
+			continue
+		}
+		for _, stage := range pl.cmds[:len(pl.cmds)-1] {
+			if stage.program == pc.program && stage.raw == pc.raw {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func expandSubCommandsWithPipes(cmds []parsedCmd, pipes []parsedPipeline, depth int, allowHostLauncher bool) ([]parsedCmd, []parsedPipeline) {
 	if depth >= 3 || len(cmds) > 256 {
 		return cmds, nil
 	}
@@ -719,6 +965,9 @@ func expandSubCommands(cmds []parsedCmd, depth int) ([]parsedCmd, []parsedPipeli
 				}
 			}
 		case "sh", "bash", "zsh", "dash", "ksh", "su":
+			if pc.program != "su" && argsHaveNoExec(pc.args) && !cmdFeedsShellPipeline(pc, pipes) {
+				continue
+			}
 			for i := 0; i+1 < len(pc.args); i++ {
 				a := pc.args[i]
 				if a == "-c" || a == "-lc" || a == "-ec" || a == "--command" {
@@ -726,7 +975,13 @@ func expandSubCommands(cmds []parsedCmd, depth int) ([]parsedCmd, []parsedPipeli
 					if pc.program == "zsh" && strings.HasPrefix(strings.TrimSpace(pc.args[i+1]), "history ") {
 						break
 					}
-					subCmds, subPipes := parsePOSIXCommands(pc.args[i+1])
+					body := pc.args[i+1]
+					subCmds, subPipes := parsePOSIXCommands(body)
+					if strings.Contains(pc.raw, `"`) {
+						for idx := range subCmds {
+							subCmds[idx].fromDblQuotedShellC = true
+						}
+					}
 					expCmds, expPipes := expandSubCommands(subCmds, depth+1)
 					out = append(out, expCmds...)
 					outPipes = append(outPipes, subPipes...)
@@ -735,9 +990,16 @@ func expandSubCommands(cmds []parsedCmd, depth int) ([]parsedCmd, []parsedPipeli
 				}
 			}
 		case "powershell", "pwsh":
+			if !allowHostLauncher {
+				continue
+			}
 			for i := 0; i+1 < len(pc.args); i++ {
 				la := strings.ToLower(pc.args[i])
 				if la == "-c" || la == "-command" {
+					firstArg := strings.TrimSpace(pc.args[i+1])
+					if firstArg == "--%" || strings.HasPrefix(firstArg, "--%") {
+						break
+					}
 					sub := strings.Trim(strings.Join(pc.args[i+1:], " "), `"'`)
 					subCmds, subPipes := parsePSCommands(sub)
 					expCmds, expPipes := expandSubCommands(subCmds, depth+1)
@@ -753,6 +1015,7 @@ func expandSubCommands(cmds []parsedCmd, depth int) ([]parsedCmd, []parsedPipeli
 				for i := 1; i+1 < len(pc.args); i++ {
 					if strings.EqualFold(pc.args[i], "-argumentlist") || strings.EqualFold(pc.args[i], "-args") {
 						argStr := managed.PowerShellLiteralValue(strings.Trim(pc.args[i+1], `"'`))
+						argStr = strings.ReplaceAll(argStr, `\"`, `"`)
 						subCmds, subPipes := parsePSCommands(targetProg + " " + argStr)
 						expCmds, expPipes := expandSubCommands(subCmds, depth+1)
 						out = append(out, expCmds...)
@@ -765,4 +1028,71 @@ func expandSubCommands(cmds []parsedCmd, depth int) ([]parsedCmd, []parsedPipeli
 		}
 	}
 	return out, outPipes
+}
+
+func mayRunExportedShellFunc(prog, rawProg string) bool {
+	if strings.Contains(rawProg, "/") {
+		return true
+	}
+	switch prog {
+	case "sh", "bash", "dash", "zsh", "ksh", "ash", "yash", "xargs", "env", "find", "sudo", "su", "doas", "nohup", "setsid", "timeout", "nice", "ionice", "stdbuf", "exec", "eval", "command":
+		return true
+	}
+	return false
+}
+
+func isPSShouldProcessCmdlet(prog string) bool {
+	switch strings.ToLower(strings.TrimSpace(prog)) {
+	case "set-content", "sc", "add-content", "ac", "out-file",
+		"remove-item", "ri", "rm", "rmdir", "rd", "del", "erase",
+		"copy-item", "cp", "cpi", "move-item", "mv", "mi",
+		"clear-content", "clc", "new-item", "ni",
+		"clear-disk", "format-volume", "set-acl":
+		return true
+	}
+	return false
+}
+
+func psParamTakesValue(name string) bool {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "path", "literalpath", "value", "inputobject", "destination",
+		"name", "itemtype", "encoding", "filter", "include", "exclude",
+		"stream", "delimiter", "width", "credential", "aclobject",
+		"number", "friendlyname", "uniqueid", "driveletter",
+		"filesystem", "newfilesystemlabel", "allocationunitsize",
+		"partitionstyle", "cimsession", "throttlelimit", "asjob",
+		"errorvariable", "outvariable", "outbuffer", "pipelinevariable",
+		"erroraction", "warningaction", "informationaction", "progressaction":
+		return true
+	}
+	return false
+}
+
+func psArgvHasWhatIfSwitch(args []string) bool {
+	active := false
+	skipNext := false
+	for _, a := range args {
+		if skipNext {
+			skipNext = false
+			continue
+		}
+		if !strings.HasPrefix(a, "-") || len(a) < 2 {
+			continue
+		}
+		raw := strings.ToLower(a[1:])
+		name, val, hasColon := strings.Cut(raw, ":")
+		if name == "whatif" || name == "wi" {
+			if !hasColon {
+				active = true
+			} else {
+				lv := strings.TrimSpace(val)
+				active = lv == "$true" || lv == "true" || lv == "1"
+			}
+			continue
+		}
+		if !hasColon && psParamTakesValue(name) {
+			skipNext = true
+		}
+	}
+	return active
 }

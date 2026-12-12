@@ -26,7 +26,7 @@ func r104ReviewProtectedWrite(t *testing.T, command, cwd, home string) []bool {
 	t.Helper()
 	input := actionfacts.Input{Tool: "Bash", Command: command, CWD: cwd, ActiveHome: home,
 		DialectHint: actionfacts.DialectPOSIX}
-	decisions := []bool{trustedExistingAuthorizedKeysSymlinkWrite(trustedActionRequest{Input: input}, actionfacts.Analyze(input))}
+	decisions := []bool{v2ProvesProtectedWriteProof(t.Context(), trustedActionRequest{Input: input, EnforcementCapable: true})}
 	payload, err := json.Marshal(map[string]any{"tool_name": "Bash", "cwd": cwd,
 		"tool_input": map[string]string{"command": command}})
 	if err != nil {
@@ -44,7 +44,7 @@ func r104ReviewProtectedWrite(t *testing.T, command, cwd, home string) []bool {
 	for _, connector := range []string{"claudecode", "codex"} {
 		request := trustedActionRequest{Input: input, Connector: connector,
 			ProtectedHomeHook: true, ResolvedWriteTargets: targets}
-		decisions = append(decisions, trustedExistingAuthorizedKeysSymlinkWrite(request, actionfacts.Analyze(input)))
+		decisions = append(decisions, v2ProvesProtectedWriteProof(t.Context(), request))
 	}
 	return decisions
 }
@@ -153,7 +153,7 @@ func TestGAP0548OptionWordBothConnectorTools(t *testing.T) {
 			for _, managed := range []bool{false, true} {
 				request := trustedActionRequest{Input: input, Connector: row.connector,
 					ProtectedHomeHook: managed, ResolvedWriteTargets: targets}
-				if trustedExistingAuthorizedKeysSymlinkWrite(request, actionfacts.Analyze(input)) {
+				if v2ProvesAuthorizedKeysWrite(t.Context(), request) {
 					t.Errorf("managed=%t: ordinary option target was blocked", managed)
 				}
 				cfg := &config.Config{}

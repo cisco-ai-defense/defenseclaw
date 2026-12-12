@@ -30,6 +30,7 @@ const (
 // deliberately does not implement Lstatter.
 type Client struct {
 	entries    map[string]string
+	winEntries map[string]string
 	incomplete bool
 }
 
@@ -41,8 +42,10 @@ func NewClient(evidence map[string]string, cwd string) *Client {
 		evidence[clientTruncatedKey] == "1" ||
 		evidence[clientBudgetKey] == "1" ||
 		evidence[clientDotDotUnresolvedKey] == "1"
+	entries := respellEvidenceForCWD(evidence, cwd)
 	return &Client{
-		entries:    respellEvidenceForCWD(evidence, cwd),
+		entries:    entries,
+		winEntries: buildWinClientIndex(entries),
 		incomplete: incomplete,
 	}
 }
@@ -114,7 +117,95 @@ func (c *Client) lookup(p string, flavor effects.Flavor) (val string, found, isD
 			}
 		}
 	}
+	if flavor == effects.FlavorWindows && len(c.winEntries) > 0 {
+		if !hasDotDotAny(p) {
+			key := normWinClientKey(p)
+			if v, ok := c.winEntries[key]; ok {
+				return v, true, false
+			}
+			if v, ok := c.winEntries[clientDirectoryFactPrefix+key]; ok {
+				return v, true, true
+			}
+		} else {
+			rawKey := strings.ToLower(strings.ReplaceAll(stripWinVolumePrefix(p), "/", `\`))
+			if v, ok := c.winEntries["raw:"+rawKey]; ok {
+				return v, true, false
+			}
+		}
+	}
 	return "", false, false
+}
+
+func stripWinVolumePrefix(p string) string {
+	for _, pre := range []string{`\\?\UNC\`, `\\.\UNC\`, `\??\UNC\`} {
+		if len(p) > len(pre) && strings.EqualFold(p[:len(pre)], pre) {
+			return `\\` + p[len(pre):]
+		}
+	}
+	for _, pre := range []string{`\\?\`, `\\.\`, `\??\`} {
+		if len(p) > len(pre) && strings.HasPrefix(p, pre) {
+			return p[len(pre):]
+		}
+	}
+	return p
+}
+
+func normWinClientKey(p string) string {
+	p = stripWinVolumePrefix(strings.TrimSpace(p))
+	cleaned := cleanPathForFlavor(p, effects.FlavorWindows)
+	return strings.ToLower(strings.TrimRight(cleaned, `\`))
+}
+
+func buildWinClientIndex(entries map[string]string) map[string]string {
+	if len(entries) == 0 {
+		return nil
+	}
+	hasWin := false
+	for k := range entries {
+		pathPart := k
+		if strings.HasPrefix(k, "\x00") {
+			if colon := strings.IndexByte(k[1:], ':'); colon >= 0 {
+				pathPart = k[colon+2:]
+			} else {
+				continue
+			}
+		}
+		if isWindowsPath(pathPart) {
+			hasWin = true
+			break
+		}
+	}
+	if !hasWin {
+		return nil
+	}
+	idx := make(map[string]string, len(entries))
+	for k, v := range entries {
+		prefix, pathPart := "", k
+		if strings.HasPrefix(k, "\x00") {
+			colon := strings.IndexByte(k[1:], ':')
+			if colon < 0 {
+				continue
+			}
+			prefix, pathPart = k[:colon+2], k[colon+2:]
+		}
+		if prefix != "" && prefix != clientDirectoryFactPrefix {
+			continue
+		}
+		if hasDotDotAny(pathPart) {
+			if prefix == "" {
+				rawKey := "raw:" + strings.ToLower(strings.ReplaceAll(stripWinVolumePrefix(pathPart), "/", `\`))
+				if _, exists := idx[rawKey]; !exists {
+					idx[rawKey] = v
+				}
+			}
+			continue
+		}
+		nk := prefix + normWinClientKey(pathPart)
+		if _, exists := idx[nk]; !exists {
+			idx[nk] = v
+		}
+	}
+	return idx
 }
 
 // respellEvidenceForCWD mirrors internal/gateway's evidenceInCWDSpelling: when

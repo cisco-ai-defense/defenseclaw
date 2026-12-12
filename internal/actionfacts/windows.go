@@ -49,6 +49,7 @@ type windowsWord struct {
 	wildcard            bool
 	quotedOnly          bool
 	nativeArgvUncertain bool
+	escapedDollar       bool
 }
 
 type windowsLexeme struct {
@@ -443,6 +444,7 @@ func windowsLex(source string, dialect windowsDialect, out *parseOutput) ([]wind
 	wordWildcard := false
 	wordQuotedOnly := false
 	wordNativeArgvUncertain := false
+	wordEscapedDollar := false
 	tokenBytes := 0
 
 	markQuote := func(next QuoteKind) {
@@ -495,6 +497,7 @@ func windowsLex(source string, dialect windowsDialect, out *parseOutput) ([]wind
 				wildcard:            wordWildcard,
 				quotedOnly:          wordQuotedOnly,
 				nativeArgvUncertain: wordNativeArgvUncertain,
+				escapedDollar:       wordEscapedDollar,
 			},
 		})
 		value.Reset()
@@ -504,6 +507,7 @@ func windowsLex(source string, dialect windowsDialect, out *parseOutput) ([]wind
 		wordWildcard = false
 		wordQuotedOnly = false
 		wordNativeArgvUncertain = false
+		wordEscapedDollar = false
 		tokenBytes = 0
 		return ok
 	}
@@ -738,6 +742,9 @@ func windowsLex(source string, dialect windowsDialect, out *parseOutput) ([]wind
 				return lexemes, false
 			}
 			i++
+			if dialect == windowsPowerShell && runes[i] == '$' {
+				wordEscapedDollar = true
+			}
 			if !writeRune(runes[i]) {
 				return lexemes, false
 			}
@@ -825,6 +832,7 @@ func windowsLex(source string, dialect windowsDialect, out *parseOutput) ([]wind
 					wordWildcard = false
 					wordQuotedOnly = false
 					wordNativeArgvUncertain = false
+					wordEscapedDollar = false
 					tokenBytes = 0
 				} else if !flush() {
 					return lexemes, false
@@ -849,6 +857,7 @@ func windowsLex(source string, dialect windowsDialect, out *parseOutput) ([]wind
 				wordExpands = false
 				wordWildcard = false
 				wordNativeArgvUncertain = false
+				wordEscapedDollar = false
 				tokenBytes = 0
 			}
 			if !appendOperator(windowsRedirectLexeme, operator, i+1) {
@@ -1353,6 +1362,12 @@ func windowsProjectCommands(
 		}
 		command := windowsCommandFact(ids[i], pipelineIDs[i], parsedCommand, dialect, out)
 		for _, redirect := range parsedCommand.redirects {
+			if dialect == windowsPowerShell && redirect.access != PathAccessRead &&
+				powerShellNullVariable(redirect.target) {
+				// > $null, 2>$null, *> $null: PowerShell discards the stream
+				// redirected to the $null automatic variable (rel-1-0-10:GAP-2394).
+				continue
+			}
 			if redirect.target.expands || redirect.target.wildcard {
 				out.markPartial(IssueDynamicWord)
 				continue
@@ -4466,6 +4481,18 @@ func windowsCMDPathOperand(value string) bool {
 	}
 	return strings.HasPrefix(value, "/") &&
 		strings.ContainsAny(value[1:], `/\`)
+}
+
+// powerShellNullVariable reports a PowerShell word that is the unquoted,
+// unescaped $null automatic variable alone, in any letter case: a redirect to
+// it discards the stream. A quoted or backtick-escaped word (`$null) names the
+// literal file $null and keeps its redirect fact; braced ${null} stays opaque
+// in this legacy lexer (and is discarded in internal/effects via psparse).
+func powerShellNullVariable(word windowsWord) bool {
+	if word.quote != QuoteNone || word.wildcard || word.escapedDollar {
+		return false
+	}
+	return strings.EqualFold(word.value, "$null")
 }
 
 // windowsNullDeviceOperand reports a cmd or PowerShell operand that names

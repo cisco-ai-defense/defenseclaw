@@ -271,3 +271,38 @@ func instructionFile(member, home string, flavor effects.Flavor) bool {
 	}
 	return false
 }
+
+// GlobMatchesSSHPrivateKey reports whether a placed absolute glob selects any
+// active-home SSH private key under the shell's dot-file matching rule.
+func GlobMatchesSSHPrivateKey(glob, home string, flavor effects.Flavor, dotRule bool) bool {
+	if glob == "" || home == "" {
+		return false
+	}
+	if flavor == "" {
+		flavor = effects.FlavorPOSIX
+	}
+	sl := toSlash(glob)
+	if flavor == effects.FlavorWindows {
+		if len(sl) < 2 || sl[1] != ':' {
+			return false
+		}
+	} else if !strings.HasPrefix(sl, "/") {
+		return false
+	}
+	g := pathComponents(glob, flavor)
+	if len(g) == 0 {
+		return false
+	}
+	sshDir := joinFlavor(flavor, home, ".ssh")
+	for _, name := range sshPrivateKeyNames {
+		key := joinFlavor(flavor, sshDir, name)
+		x := pathComponents(key, flavor)
+		if len(g) != len(x) {
+			continue
+		}
+		if componentsMatch(g, x, dotRule) {
+			return true
+		}
+	}
+	return false
+}

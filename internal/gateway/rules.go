@@ -133,10 +133,6 @@ type RuleFinding struct {
 	// counts it as a limit the call hit or raises it to an enforcing one
 	// (rel-1-0-10:GAP-0760). Private and value-free.
 	boundRecord bool
-	// partialReading marks a finding whose rule contract matched the call's
-	// facts while the analysis read the call only in part, so it could not
-	// enforce (exact fallback, rel-1-0-10:GAP-0892). Private and value-free.
-	partialReading bool
 	// floorRaiseOnly marks a finding of a reading made through a reading
 	// DefenseClaw 1.0.10 did not have (actionfacts.Input.FloorRaiseOnly,
 	// withFloorRaiseOnlyMark): it raises the call, never takes an effect
@@ -189,12 +185,15 @@ var (
 
 // contributesToEnforcement reports a finding whose proof may enforce.
 func (f RuleFinding) contributesToEnforcement() bool {
+	if f.disposition == findingDispositionAdvisory || f.disposition == findingDispositionAudit {
+		return false
+	}
 	return !f.Proof.Recorded() && !f.Proof.Advisory()
 }
 
 // contributesToAlertOnly reports an advisory finding.
 func (f RuleFinding) contributesToAlertOnly() bool {
-	return f.Proof.Advisory()
+	return f.Proof.Advisory() || f.disposition == findingDispositionAdvisory
 }
 
 // ---------------------------------------------------------------------------
@@ -348,6 +347,74 @@ type compiledRulePackCategories struct {
 	// rule (indexEffectRuleSeverity, GAP-2208). Empty for a meet: each
 	// member has its own.
 	effectSeverity map[string]string
+	// Precomputed non-builtin live regex and opt-in CEL rules for v2 dispatch
+	// so appendV2SecretAndCustomRuleFindings avoids scanning ~150 builtin rules
+	// and running patternNeverMatches on every hook call.
+	v2CustomRulesReady   bool
+	v2CustomLiveRegex    []PatternRule
+	v2OptInSemanticRules []compiledSemanticRule
+	v2DisabledRules      map[string]bool
+}
+
+func (c *compiledRulePackCategories) initV2CustomRules() {
+	if c == nil || c.v2CustomRulesReady {
+		return
+	}
+	var migrated map[string]bool
+	for _, cand := range c.semanticRules {
+		if cand.migratedLiteral {
+			if migrated == nil {
+				migrated = make(map[string]bool)
+			}
+			migrated[cand.rule.ID] = true
+		}
+		expr := strings.TrimSpace(cand.rule.Expression)
+		if cand.program != nil && expr != "" && expr != "true" && expr != "false" && !v2IsBuiltinRuleID(cand.rule.ID) {
+			c.v2OptInSemanticRules = append(c.v2OptInSemanticRules, cand)
+		}
+	}
+	for _, cat := range c.categories {
+		for _, rule := range cat.Rules {
+			if rule.Pattern == nil || v2IsBuiltinRuleID(rule.ID) || migrated[rule.ID] {
+				continue
+			}
+			expr := strings.TrimSpace(rule.Expression)
+			if expr != "" && expr != "true" {
+				continue
+			}
+			if patternNeverMatches(rule.Pattern) {
+				continue
+			}
+			c.v2CustomLiveRegex = append(c.v2CustomLiveRegex, rule)
+		}
+	}
+	// Track rules explicitly disabled in this profile pack (expression: false)
+	// so v2_dispatch drops builtin findings disabled by the active profile.
+	hasActive := make(map[string]bool)
+	hasDisabled := make(map[string]bool)
+	for _, cat := range c.categories {
+		for _, rule := range cat.Rules {
+			id := strings.ToUpper(strings.TrimSpace(rule.ID))
+			if id == "" {
+				continue
+			}
+			expr := strings.TrimSpace(rule.Expression)
+			if expr == "false" && id != "CMD-WRAPPED-DOWNLOAD-EXEC" && id != "CMD-SUBST-DOWNLOAD-EXEC" {
+				hasDisabled[id] = true
+			} else {
+				hasActive[id] = true
+			}
+		}
+	}
+	for id := range hasDisabled {
+		if !hasActive[id] {
+			if c.v2DisabledRules == nil {
+				c.v2DisabledRules = make(map[string]bool)
+			}
+			c.v2DisabledRules[id] = true
+		}
+	}
+	c.v2CustomRulesReady = true
 }
 
 const (
@@ -448,7 +515,7 @@ func compileRulePackGenerationWithCompiler(
 					return nil, errors.New("effective semantic rule cost exceeds limit")
 				}
 				compiled.semanticRules[position] = compiledSemanticRule{
-					rule: rule, program: program, owner: semanticOwnerForRule(rule.ID),
+					rule: rule, program: program, ownerMeta: semanticOwnerMetadata[rule.ID],
 					migratedLiteral: migratedLiteralRule(rule),
 				}
 				continue
@@ -460,7 +527,7 @@ func compileRulePackGenerationWithCompiler(
 			if staticCost > maxGenerationSemanticStaticCost {
 				return nil, errors.New("effective semantic rule cost exceeds limit")
 			}
-			owner := semanticOwnerForRule(rule.ID)
+			owner := semanticOwnerMetaForRule(rule.ID)
 			for _, claimedID := range owner.claimedIDs(true) {
 				if previous, exists := claimed[claimedID]; exists && previous != rule.ID {
 					return nil, fmt.Errorf(
@@ -475,7 +542,7 @@ func compileRulePackGenerationWithCompiler(
 			compiled.semanticRules = append(compiled.semanticRules, compiledSemanticRule{
 				rule:            rule,
 				program:         program,
-				owner:           owner,
+				ownerMeta:       owner,
 				migratedLiteral: migratedLiteralRule(rule),
 			})
 			semanticRulePositions[ruleID] = len(compiled.semanticRules) - 1
@@ -490,6 +557,7 @@ func compileRulePackGenerationWithCompiler(
 		}
 	}
 	compiled.effectSeverity = indexEffectRuleSeverity(ownedCategories, compiler)
+	compiled.initV2CustomRules()
 	return compiled, nil
 }
 
@@ -1167,7 +1235,7 @@ func scanRuleCategoriesWithOptions(
 	var findings []RuleFinding
 	// The hard-coded Windows recognizers cover only command and sensitive-path
 	// actions, both of which are intentionally absent from content scans.
-	if options.contentScope == ruleContentScopeAll {
+	if options.contentScope == ruleContentScopeAll && options.onlyCategory != "secret" {
 		findings = windowsCommandFindingsWithOptions(text, toolName, options)
 	}
 	seen := make(map[string]bool)

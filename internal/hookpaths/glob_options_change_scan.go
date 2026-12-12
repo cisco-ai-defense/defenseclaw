@@ -16,12 +16,15 @@
 
 package hookpaths
 
-import "strings"
+import (
+	"strings"
+	"sync"
+)
 
 // globOptionsChangeWords are the words of the text that can change the glob
 // options inside one call (globOptionsChangeScan), one spec string: the
 // GAP-0749 bounded sweep reads every package string literal as a word.
-var globOptionsChangeWords = strings.Fields("shopt GLOBIGNORE BASHOPTS SHELLOPTS set eval source . bash")
+var globOptionsChangeWords = sync.OnceValue(func() []string { return strings.Fields("shopt GLOBIGNORE BASHOPTS SHELLOPTS set eval source . bash") })
 
 // globOptionsChangeScan reports text that can change the glob options inside
 // one call: shopt, set with an option, an assignment of GLOBIGNORE, BASHOPTS
@@ -38,7 +41,7 @@ var globOptionsChangeWords = strings.Fields("shopt GLOBIGNORE BASHOPTS SHELLOPTS
 // prose (a period before a newline passed the literal pre-check) spent about
 // 60% of its hook decision there (rel-1-0-10:GAP-0299).
 func globOptionsChangeScan(text string) bool {
-	words := globOptionsChangeWords
+	words := globOptionsChangeWords()
 	for _, name := range words[:4] {
 		if strings.Contains(text, name) {
 			return true

@@ -7,6 +7,7 @@ package effects
 import (
 	"encoding/json"
 	"strings"
+	"sync"
 )
 
 // Normalize maps one connector's tool call onto a surface-neutral Call so the
@@ -39,27 +40,35 @@ func Normalize(connector, tool string, args json.RawMessage) Call {
 	return Call{Surface: SurfaceMCP, Tool: tool, Args: args}
 }
 
-var shellToolNames = map[string]bool{
-	"bash": true, "sh": true, "zsh": true, "shell": true, "command": true, "exec": true,
-	"execute_command": true, "exec_command": true, "run_command": true, "run_shell_command": true,
-	"run_terminal_cmd": true, "run_in_terminal": true, "execute_bash": true, "execute_pwsh": true,
-	"terminal": true, "shell_exec": true, "local_shell": true, "powershell": true, "cmd": true,
-	"process": true, "send_command_input": true,
-}
+var shellToolNames = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		"bash": true, "sh": true, "zsh": true, "shell": true, "command": true, "exec": true,
+		"execute_command": true, "exec_command": true, "run_command": true, "run_shell_command": true,
+		"run_terminal_cmd": true, "run_in_terminal": true, "execute_bash": true, "execute_pwsh": true,
+		"terminal": true, "terminal.execute": true, "terminal_execute": true,
+		"execute_shell": true, "execute_shell_command": true, "run_bash": true, "bash_tool": true,
+		"shell_exec": true, "local_shell": true, "powershell": true, "cmd": true,
+		"process": true, "send_command_input": true, "async_shell_command": true,
+		"shell_command": true, "execute": true, "run_shell": true, "runshellcommand": true, "ksh": true, "subprocess": true,
+	}
+})
 
-func isShellTool(t string) bool { return shellToolNames[t] }
+func isShellTool(t string) bool { return shellToolNames()[t] }
 
 func isFileTool(t string) bool {
 	switch t {
 	case "write", "edit", "multiedit", "read", "view", "create", "create_file", "write_file",
 		"str_replace", "str_replace_editor", "str_replace_based_edit_tool", "notebookedit", "apply_diff",
-		"edit_file", "read_file", "fs_write", "fs_read":
+		"edit_file", "read_file", "fs_write", "fs_read",
+		"replace_string_in_file", "insert_edit_into_file", "append_file", "write_to_file", "delete_file":
 		return true
 	}
-	return false
+	return parityIsGrepFileTool(t)
 }
 
-var shellArgv0 = map[string]bool{"bash": true, "sh": true, "zsh": true, "dash": true, "ksh": true}
+var shellArgv0 = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{"bash": true, "sh": true, "zsh": true, "dash": true, "ksh": true}
+})
 
 // shellCall builds a shell Call from the common arg shapes. A string command
 // field is the command; an argv array whose argv[0] is a shell with a -c/-lc
@@ -112,6 +121,9 @@ func shellCall(tool string, args json.RawMessage) Call {
 			return c
 		}
 	}
+	if c, ok := shellCallFromWrappedEnvelope(tool, m, args, workdir, 4); ok {
+		return c
+	}
 	return base
 }
 
@@ -132,7 +144,7 @@ func shellFromValue(tool string, v any) Call {
 		if len(argv) >= 1 && !looksProgram(argv[0]) {
 			return Call{Surface: SurfaceShell, Tool: tool, Command: strings.Join(argv, "\n")}
 		}
-		if len(argv) >= 2 && shellArgv0[baseName(argv[0])] {
+		if len(argv) >= 2 && shellArgv0()[baseName(argv[0])] {
 			for i := 0; i+1 < len(argv); i++ {
 				if argv[i] == "-c" || argv[i] == "-lc" || argv[i] == "-ec" {
 					return Call{Surface: SurfaceShell, Tool: tool, Command: argv[i+1]}
@@ -191,6 +203,10 @@ func baseName(p string) string {
 // field order: the tool may apply any of them, so none is left unread (S3-PRE
 // security review, DET111 R1).
 func patchEnvelopeArg(args json.RawMessage) string {
+	var rawStr string
+	if json.Unmarshal(args, &rawStr) == nil && strings.Contains(rawStr, "*** Begin Patch") {
+		return rawStr
+	}
 	m := decodeArgs(args)
 	var parts []string
 	seen := map[string]bool{}

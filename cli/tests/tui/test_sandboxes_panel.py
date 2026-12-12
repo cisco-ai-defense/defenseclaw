@@ -16,6 +16,7 @@ import contextlib
 import io
 import os
 import re
+import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -48,6 +49,10 @@ from defenseclaw.tui.services.sandbox_state import (
     host_port,
     verdict_reason,
 )
+
+sys.path.insert(0, str(Path(__file__).parent))
+
+import fixtures  # noqa: E402
 
 STATUS = {
     "enabled": True,
@@ -2336,7 +2341,7 @@ async def test_the_detail_window_returns_its_keys_and_scrolls() -> None:
         assert scroll.max_scroll_y > 0
         assert close.region.bottom <= 24, "the Close button stays on screen"
         await pilot.press("pagedown")
-        await pilot.pause()
+        await fixtures.settle_layout(pilot, lambda: scroll.scroll_y > 0)
         assert scroll.scroll_y > 0
         await pilot.press("U")
         await pilot.pause()

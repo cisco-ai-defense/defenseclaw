@@ -455,6 +455,10 @@ def _write_doctor_cache(cfg, result: _DoctorResult) -> None:
     data_dir = getattr(cfg, "data_dir", "") or ""
     if not data_dir:
         return
+    # Never drop a cache file into data_dir while install/upgrade/rollback
+    # holds .install.lock and is swapping live/previous entries (r113:GAP-0005).
+    if os.path.exists(os.path.join(data_dir, ".install.lock")):
+        return
     path = os.path.join(data_dir, DOCTOR_CACHE_FILENAME)
     payload = dict(result.to_dict())
     # RFC3339 in UTC avoids TZ confusion between CLI and TUI runs.

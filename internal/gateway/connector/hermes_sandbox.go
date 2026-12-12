@@ -136,10 +136,6 @@ func renderHermesSandboxManagedEnv() []byte {
 	return []byte(b.String())
 }
 
-func init() {
-	registerHookOnlySandboxRenderer("hermes", renderHermesSandboxArtifacts)
-}
-
 func renderHermesSandboxArtifacts(c *hookOnlyConnector, rt resolvedSandboxTarget) (SandboxArtifacts, error) {
 	hookFiles, err := renderSandboxHookFiles(c.name, rt)
 	if err != nil {

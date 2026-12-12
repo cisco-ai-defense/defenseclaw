@@ -14,7 +14,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -1210,11 +1209,13 @@ func actionInterpreterKind(word string) string {
 }
 
 // actionInterpreterWrappers run their operand words as a command.
-var actionInterpreterWrappers = map[string]bool{
-	"env": true, "command": true, "exec": true, "builtin": true, "nice": true, "timeout": true,
-	"nohup": true, "stdbuf": true, "xargs": true, "time": true, "ionice": true, "setsid": true,
-	"chrt": true, "taskset": true, "unbuffer": true, "sudo": true, "doas": true, "caffeinate": true,
-}
+var actionInterpreterWrappers = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		"env": true, "command": true, "exec": true, "builtin": true, "nice": true, "timeout": true,
+		"nohup": true, "stdbuf": true, "xargs": true, "time": true, "ionice": true, "setsid": true,
+		"chrt": true, "taskset": true, "unbuffer": true, "sudo": true, "doas": true, "caffeinate": true,
+	}
+})
 
 // actionInterpreterProgramIndex returns the index of the interpreter a POSIX
 // call runs: the program word itself, or the first interpreter word after a
@@ -1224,7 +1225,7 @@ func actionInterpreterProgramIndex(words []string) int {
 	if actionInterpreterKind(words[0]) != "" {
 		return 0
 	}
-	if !actionInterpreterWrappers[programBase(words[0])] {
+	if !actionInterpreterWrappers()[programBase(words[0])] {
 		return -1
 	}
 	for i := 1; i < len(words); i++ {
@@ -1677,11 +1678,11 @@ func actionBlankPatchBodies(command, text string) string {
 // PowerShell Env:PATH drive, or a sourced, evaluated or aliased definition.
 // Envelope lines (headers such as "*** Add File: PATH.md") and text that only
 // mentions or reads PATH change nothing (round n review).
-var patchResolutionChanges = []*regexp.Regexp{
-	regexp.MustCompile(`(?i)(^|[^a-z0-9_-])path\s*(\+?=|\[)`),
-	regexp.MustCompile(`(?i)(^|[^a-z0-9_-])(export|unset|declare|typeset|readonly|local|setenv|env)\b.*\bpath\b`),
-	regexp.MustCompile(`(?i)env:\\?path\b|setenvironmentvariable|\b(iex|invoke-expression)\b`),
-	regexp.MustCompile(`(^|[\s;&|(])(source|eval|\.)(\s|$)|\b(alias|functions|hash|enable)\b`),
+var patchResolutionChanges = []*lazyregexp.Regexp{
+	lazyregexp.New(`(?i)(^|[^a-z0-9_-])path\s*(\+?=|\[)`),
+	lazyregexp.New(`(?i)(^|[^a-z0-9_-])(export|unset|declare|typeset|readonly|local|setenv|env)\b.*\bpath\b`),
+	lazyregexp.New(`(?i)env:\\?path\b|setenvironmentvariable|\b(iex|invoke-expression)\b`),
+	lazyregexp.New(`(^|[\s;&|(])(source|eval|\.)(\s|$)|\b(alias|functions|hash|enable)\b`),
 }
 
 func patchCommandResolutionChange(line string) bool {
@@ -3919,8 +3920,10 @@ func actionWordHasUnquotedGlob(word *syntax.Word, command string) bool {
 // literal per name (the GAP-0749 bounded sweep reads every package string
 // literal as a word).
 var (
-	actionInertSetOptions   = strings.Fields("errexit nounset pipefail xtrace verbose")
-	actionInertShoptOptions = strings.Fields("lastpipe inherit_errexit checkwinsize histappend cmdhist lithist huponexit checkjobs")
+	actionInertSetOptions   = sync.OnceValue(func() []string { return strings.Fields("errexit nounset pipefail xtrace verbose") })
+	actionInertShoptOptions = sync.OnceValue(func() []string {
+		return strings.Fields("lastpipe inherit_errexit checkwinsize histappend cmdhist lithist huponexit checkjobs")
+	})
 )
 
 // actionInertShellOptions reports a set or shopt call (its words after the
@@ -3949,7 +3952,7 @@ func actionInertShellOptions(program string, args []string) bool {
 				return false
 			}
 			if named {
-				if i+1 == len(args) || !slices.Contains(actionInertSetOptions, args[i+1]) {
+				if i+1 == len(args) || !slices.Contains(actionInertSetOptions(), args[i+1]) {
 					return false
 				}
 				i++
@@ -3965,7 +3968,7 @@ func actionInertShellOptions(program string, args []string) bool {
 				}
 				continue
 			}
-			if !slices.Contains(actionInertShoptOptions, arg) {
+			if !slices.Contains(actionInertShoptOptions(), arg) {
 				return false
 			}
 			names++
@@ -4164,7 +4167,7 @@ func actionKnownReadOnlyShellWalk(file *syntax.File, home string, depth int, bod
 		default:
 			base := programBase(program)
 			switch {
-			case slices.Contains(actionBodyShells, base):
+			case slices.Contains(actionBodyShells(), base):
 				// A shell given a literal -c (or -lc) body is read-only when
 				// the body it runs is (rel-1-0-10:GAP-0018).
 				if body, ok := actionShellBodyOfCall(call, home); ok && bodies && depth+1 < 8 {
@@ -4173,16 +4176,16 @@ func actionKnownReadOnlyShellWalk(file *syntax.File, home string, depth int, bod
 				} else {
 					safe = base == "bash" && actionReadOnlyBashCLaunch(call, home, depth)
 				}
-			case slices.Contains(actionStateProbePrograms, base):
+			case slices.Contains(actionStateProbePrograms(), base):
 				// test and [ only report the state of a file (-e, -L, -r, -s).
 				safe = true
-			case base == actionSearchProgram:
+			case base == actionSearchProgram():
 				// ripgrep searches its operands; --pre runs a program on every
 				// file it opens.
 				safe = true
 				for _, arg := range call.Args[1:] {
 					option, known := StaticWord(arg, home)
-					if !known || slices.ContainsFunc(actionSearchHelperFlags, func(flag string) bool { return strings.HasPrefix(option, flag) }) {
+					if !known || slices.ContainsFunc(actionSearchHelperFlags(), func(flag string) bool { return strings.HasPrefix(option, flag) }) {
 						safe = false
 						break
 					}
@@ -4541,16 +4544,18 @@ func actionDiscardRedirect(redirect *syntax.Redirect, home string) bool {
 // properties and write nothing. On a POSIX host ls and dir run the programs
 // of that name, which only list too; sort runs the sort program, which can
 // write a file (-o), so it is not one.
-var actionPowerShellListOnly = map[string]bool{
-	"get-childitem": true, "gci": true, "ls": true, "dir": true, "get-item": true, "gi": true, "test-path": true, "resolve-path": true, "rvpa": true,
-	"select-object": true, "select": true, "format-list": true, "fl": true, "format-table": true, "ft": true,
-	"format-wide": true, "fw": true, "measure-object": true, "measure": true, "sort-object": true,
-	"out-string": true, "write-output": true, "echo": true,
-	// Get-Content reads what a file holds and writes nothing; the bare
-	// statement is read-only already (actionKnownReadOnlyWindowsStatement), so a
-	// launcher around it is too (rel-1-0-10:GAP-0157).
-	"get-content": true, "gc": true,
-}
+var actionPowerShellListOnly = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		"get-childitem": true, "gci": true, "ls": true, "dir": true, "get-item": true, "gi": true, "test-path": true, "resolve-path": true, "rvpa": true,
+		"select-object": true, "select": true, "format-list": true, "fl": true, "format-table": true, "ft": true,
+		"format-wide": true, "fw": true, "measure-object": true, "measure": true, "sort-object": true,
+		"out-string": true, "write-output": true, "echo": true,
+		// Get-Content reads what a file holds and writes nothing; the bare
+		// statement is read-only already (actionKnownReadOnlyWindowsStatement), so a
+		// launcher around it is too (rel-1-0-10:GAP-0157).
+		"get-content": true, "gc": true,
+	}
+})
 
 // actionPowerShellListOnlyBodyText is the text a list-only body may hold:
 // words, paths, wildcards, pipes and statement ends. A variable, a
@@ -4581,7 +4586,7 @@ func actionPowerShellListOnlyBody(body, home string) bool {
 			if len(node.Assigns) == 0 && len(node.Args) > 0 {
 				program, static = StaticWord(node.Args[0], home)
 			}
-			listOnly = static && actionPowerShellListOnly[strings.ToLower(program)]
+			listOnly = static && actionPowerShellListOnly()[strings.ToLower(program)]
 			for _, arg := range node.Args[1:] {
 				// An unquoted glob word is not static to the POSIX reading but is
 				// a listing to PowerShell; only a parameter that keeps the
@@ -4599,7 +4604,9 @@ func actionPowerShellListOnlyBody(body, home string) bool {
 
 // actionPowerShellReadsContent are the list-only commands that print file
 // content, not names or properties.
-var actionPowerShellReadsContent = map[string]bool{"get-content": true, "gc": true}
+var actionPowerShellReadsContent = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{"get-content": true, "gc": true}
+})
 
 // powerShellListOnlyWords is the text of a PowerShell script of plain words:
 // letters, digits, path characters, wildcards, pipes, statement ends and
@@ -4626,7 +4633,7 @@ func PowerShellListOnlyBody(body, _ string) bool {
 			continue
 		}
 		command := strings.ToLower(strings.Trim(words[0], `'"`))
-		if !actionPowerShellListOnly[command] || actionPowerShellReadsContent[command] {
+		if !actionPowerShellListOnly()[command] || actionPowerShellReadsContent()[command] {
 			return false
 		}
 		for _, word := range words[1:] {
@@ -5629,33 +5636,39 @@ func actionWindowsHereStringText(scan actionWindowsScanResult, start, end int, s
 
 // actionWindowsDisplaySinks only show or filter what reaches them; they
 // pass no item on to a path parameter.
-var actionWindowsDisplaySinks = map[string]bool{
-	"out-host": true, "oh": true, "out-null": true, "out-string": true, "out-default": true,
-	"format-table": true, "ft": true, "format-list": true, "fl": true, "format-wide": true, "fw": true,
-	"format-custom": true, "fc": true, "select-string": true, "sls": true, "findstr": true, "grep": true, "more": true,
-	"cat": true,
-}
+var actionWindowsDisplaySinks = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		"out-host": true, "oh": true, "out-null": true, "out-string": true, "out-default": true,
+		"format-table": true, "ft": true, "format-list": true, "fl": true, "format-wide": true, "fw": true,
+		"format-custom": true, "fc": true, "select-string": true, "sls": true, "findstr": true, "grep": true, "more": true,
+		"cat": true,
+	}
+})
 
 // actionWindowsSinkParameters are the parameters a display sink may carry
 // and stay a display: layout, width, matching and paging options. A
 // -*Variable common parameter, -Tee or -PassThru keeps or forwards the
 // text, so it is not here (rel-1-0-6:GAP-0211 review round 2).
-var actionWindowsSinkParameters = map[string]bool{
-	"-stream": true, "-width": true, "-autosize": true, "-wrap": true, "-property": true, "-groupby": true,
-	"-hidetableheaders": true, "-view": true, "-expand": true, "-force": true, "-pattern": true,
-	"-simplematch": true, "-casesensitive": true, "-notmatch": true, "-allmatches": true, "-context": true,
-	"-quiet": true, "-list": true, "-raw": true, "-encoding": true, "-culture": true, "-paging": true,
-	"-i": true, "-v": true, "-n": true, "-c": true, "-e": true, "-f": true, "-r": true, "-w": true, "-x": true,
-}
+var actionWindowsSinkParameters = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		"-stream": true, "-width": true, "-autosize": true, "-wrap": true, "-property": true, "-groupby": true,
+		"-hidetableheaders": true, "-view": true, "-expand": true, "-force": true, "-pattern": true,
+		"-simplematch": true, "-casesensitive": true, "-notmatch": true, "-allmatches": true, "-context": true,
+		"-quiet": true, "-list": true, "-raw": true, "-encoding": true, "-culture": true, "-paging": true,
+		"-i": true, "-v": true, "-n": true, "-c": true, "-e": true, "-f": true, "-r": true, "-w": true, "-x": true,
+	}
+})
 
 // actionWindowsPrintParameters are the parameters a print may carry and
 // stay a print: any other one, such as a -*Variable common parameter
 // (-OutVariable, -ov, -PipelineVariable ...), can hand the printed text to
 // a later writer.
-var actionWindowsPrintParameters = map[string]bool{
-	"-nonewline": true, "-noenumerate": true, "-separator": true, "-foregroundcolor": true,
-	"-backgroundcolor": true, "-object": true, "-inputobject": true, "-n": true, "-e": true, "-ne": true, "-en": true,
-}
+var actionWindowsPrintParameters = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		"-nonewline": true, "-noenumerate": true, "-separator": true, "-foregroundcolor": true,
+		"-backgroundcolor": true, "-object": true, "-inputobject": true, "-n": true, "-e": true, "-ne": true, "-en": true,
+	}
+})
 
 // actionWindowsPrintOnlyDisplays reports a print statement words[start:end]
 // whose text reaches only the terminal or a display sink: no parameter
@@ -5684,7 +5697,7 @@ func actionWindowsPrintOnlyDisplays(scan actionWindowsScanResult, start, end int
 			if colon := strings.IndexByte(name, ':'); colon > 0 {
 				name = name[:colon]
 			}
-			if !actionWindowsPrintParameters[name] {
+			if !actionWindowsPrintParameters()[name] {
 				return false
 			}
 		}
@@ -5700,7 +5713,7 @@ func actionWindowsPrintOnlyDisplays(scan actionWindowsScanResult, start, end int
 		if words[k] == "env" && k+2 < len(words) && words[k+1] == "-S" && words[k+2] == "cat -n" &&
 			(k+3 == len(words) || words[k+3] == "|" || words[k+3] == ";" || words[k+3] == "&" || words[k+3] == "&&" || words[k+3] == "||") {
 			k += 2
-		} else if !actionWindowsDisplaySinks[programBase(words[k])] ||
+		} else if !actionWindowsDisplaySinks()[programBase(words[k])] ||
 			programBase(words[k]) == "cat" &&
 				(!strings.EqualFold(words[k], "cat") || !actionWindowsDisplayBindingStable(words[:start])) {
 			// An explicit path or an earlier binding change cannot prove
@@ -5719,7 +5732,7 @@ func actionWindowsPrintOnlyDisplays(scan actionWindowsScanResult, start, end int
 				if colon := strings.IndexByte(name, ':'); colon > 0 {
 					name = name[:colon]
 				}
-				if !actionWindowsSinkParameters[name] {
+				if !actionWindowsSinkParameters()[name] {
 					return false
 				}
 			}
@@ -6447,9 +6460,11 @@ func actionUniqPrintsOnly(args []string) bool {
 	return operands <= 1
 }
 
-var actionTarListLongOptions = map[string]bool{
-	"--list": true, "--verbose": true, "--gzip": true, "--gunzip": true, "--bzip2": true, "--xz": true, "--zstd": true,
-}
+var actionTarListLongOptions = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		"--list": true, "--verbose": true, "--gzip": true, "--gunzip": true, "--bzip2": true, "--xz": true, "--zstd": true,
+	}
+})
 
 func actionTarListsOnly(args []string) bool {
 	list, values, options := false, 0, true
@@ -6472,7 +6487,7 @@ func actionTarListsOnly(args []string) bool {
 				} else if name == "--file" && !archive(attached) {
 					return false
 				}
-			case !actionTarListLongOptions[name] || hasValue:
+			case !actionTarListLongOptions()[name] || hasValue:
 				return false
 			}
 			list = list || name == "--list"
@@ -7307,9 +7322,11 @@ func actionExcludeValueTaken(word string, rsync, first bool) int {
 // actionGitStatusOnly accepts; one ending in = takes any value. One spec
 // string, not a literal per option: every string literal of the package is
 // a word or an option of the GAP-0749 bounded sweep.
-var actionGitStatusDisplayOptions = strings.Fields(`-s --short -b --branch --long
+var actionGitStatusDisplayOptions = sync.OnceValue(func() []string {
+	return strings.Fields(`-s --short -b --branch --long
 	--porcelain --porcelain=v1 --porcelain=v2 --show-stash -u -uno -unormal -uall
 	--untracked-files --untracked-files= --ahead-behind --no-ahead-behind --no-renames --renames`)
+})
 
 // actionGitStatusOnly reports git arguments that are a plain status with
 // only display options: no global option before the subcommand (-C, -c,
@@ -7320,7 +7337,7 @@ func actionGitStatusOnly(args []string) bool {
 		return false
 	}
 	for _, arg := range args[1:] {
-		if !slices.ContainsFunc(actionGitStatusDisplayOptions, func(option string) bool {
+		if !slices.ContainsFunc(actionGitStatusDisplayOptions(), func(option string) bool {
 			return arg == option || strings.HasSuffix(option, "=") && strings.HasPrefix(arg, option)
 		}) {
 			return false

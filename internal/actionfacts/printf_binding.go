@@ -6,6 +6,7 @@ package actionfacts
 import (
 	"path"
 	"strings"
+	"sync"
 
 	"github.com/defenseclaw/defenseclaw/internal/shellparse"
 	"mvdan.cc/sh/v3/syntax"
@@ -34,9 +35,11 @@ type simplePrintfBinding struct {
 // simplePrintfOwnRule are names the walk binds by their own rule
 // (CallBindsUserNames, simpleCallReadsHome, simpleCallMayChangeIFS, the
 // folder tracking): printf -v of one is left to that rule.
-var simplePrintfOwnRule = map[string]bool{
-	"USER": true, "LOGNAME": true, "HOME": true, "IFS": true, "PWD": true, "OLDPWD": true,
-}
+var simplePrintfOwnRule = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		"USER": true, "LOGNAME": true, "HOME": true, "IFS": true, "PWD": true, "OLDPWD": true,
+	}
+})
 
 // parseSimplePrintfBinding reads printf -v NAME [--] FORMAT [ARGUMENTS] and
 // printf -vNAME [--] FORMAT [ARGUMENTS], also after builtin or command. ok
@@ -87,7 +90,7 @@ func parseSimplePrintfBinding(call *syntax.CallExpr) (binding simplePrintfBindin
 			next++
 		}
 	}
-	if next >= len(call.Args) || !simpleVariableName(binding.name) || simplePrintfOwnRule[binding.name] {
+	if next >= len(call.Args) || !simpleVariableName(binding.name) || simplePrintfOwnRule()[binding.name] {
 		return simplePrintfBinding{}, false
 	}
 	binding.format, binding.args = call.Args[next], call.Args[next+1:]
@@ -211,7 +214,9 @@ func simpleMayBeReadonly(decls []*syntax.DeclClause, name string) bool {
 
 // aliasPrefixPrograms are commands that make a name read-only from words the
 // call site of an alias supplies.
-var aliasPrefixPrograms = map[string]bool{"declare": true, "typeset": true, "local": true, "export": true, "readonly": true, "eval": true}
+var aliasPrefixPrograms = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{"declare": true, "typeset": true, "local": true, "export": true, "readonly": true, "eval": true}
+})
 
 // simpleMayBeReadonlyScript also covers readonly reached through a wrapper
 // or static eval text. A reset is a proof of a fixed value only when it can
@@ -349,7 +354,7 @@ func simpleMayBeReadonlyScript(file *syntax.File, decls []*syntax.DeclClause, na
 							// A bare declare, typeset, local, eval or another alias as
 							// the whole body: the call site supplies -r or readonly text.
 							first, static := simpleStaticWord(call.Args[0], nil)
-							if !static || first == "eval" || len(call.Args) == 1 && (aliasPrefixPrograms[first] || aliasNames[first]) {
+							if !static || first == "eval" || len(call.Args) == 1 && (aliasPrefixPrograms()[first] || aliasNames[first]) {
 								prefix = true
 								return false
 							}

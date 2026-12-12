@@ -4,6 +4,7 @@ package anthropic
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -15,7 +16,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/bytedance/sonic"
+	"github.com/tidwall/gjson"
 
 	providerUtils "github.com/maximhq/bifrost/core/providers/utils"
 	schemas "github.com/maximhq/bifrost/core/schemas"
@@ -150,11 +151,7 @@ func setAnthropicRequestBody(ctx *schemas.BifrostContext, req *fasthttp.Request,
 }
 
 func extractAnthropicResponsesUsageFromPrefetch(data []byte) *schemas.ResponsesResponseUsage {
-	node, err := sonic.Get(data, "usage")
-	if err != nil {
-		return nil
-	}
-	raw, _ := node.Raw()
+	raw := gjson.GetBytes(data, "usage").Raw
 	if raw == "" {
 		return nil
 	}
@@ -162,7 +159,7 @@ func extractAnthropicResponsesUsageFromPrefetch(data []byte) *schemas.ResponsesR
 		InputTokens  int `json:"input_tokens"`
 		OutputTokens int `json:"output_tokens"`
 	}
-	if err := sonic.UnmarshalString(raw, &usage); err != nil {
+	if err := json.Unmarshal([]byte(raw), &usage); err != nil {
 		return nil
 	}
 	return &schemas.ResponsesResponseUsage{
@@ -971,7 +968,7 @@ func HandleAnthropicChatCompletionStreaming(
 				continue
 			}
 			var event AnthropicStreamEvent
-			if err := sonic.Unmarshal([]byte(eventData), &event); err != nil {
+			if err := json.Unmarshal([]byte(eventData), &event); err != nil {
 				logger.Warn("Failed to parse message_start event: %v", err)
 				continue
 			}
@@ -1579,7 +1576,7 @@ func HandleAnthropicResponsesStream(
 				continue
 			}
 			var event AnthropicStreamEvent
-			if err := sonic.Unmarshal([]byte(eventData), &event); err != nil {
+			if err := json.Unmarshal([]byte(eventData), &event); err != nil {
 				logger.Warn("Failed to parse message_start event: %v", err)
 				continue
 			}
@@ -2177,7 +2174,7 @@ func (provider *AnthropicProvider) BatchResults(ctx *schemas.BifrostContext, key
 
 		parseResult := providerUtils.ParseJSONL(body, func(line []byte) error {
 			var anthropicResult AnthropicBatchResultItem
-			if err := sonic.Unmarshal(line, &anthropicResult); err != nil {
+			if err := json.Unmarshal(line, &anthropicResult); err != nil {
 				provider.logger.Warn("failed to parse batch result line: %v", err)
 				return err
 			}

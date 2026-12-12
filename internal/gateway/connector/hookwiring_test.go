@@ -2557,10 +2557,18 @@ func TestWindowsNativeConfigMatrix(t *testing.T) {
 				if strings.Contains(text, legacyAntigravityWindowsHookCommand()) {
 					t.Errorf("config still contains legacy bare Antigravity launcher:\n%s", text)
 				}
-				decoded := decodePowerShellEncodedCommandForTest(t, wantCommand)
-				if !strings.Contains(decoded, powershellQuoteLiteral(defenseclawHookBinary())) ||
-					!windowsBridgeBindsArgumentForTest(decoded, "--event", "PreToolUse") {
-					t.Errorf("Antigravity encoded command missing managed launcher path:\n%s", decoded)
+				if strings.Contains(wantCommand, "-EncodedCommand") {
+					decoded := decodePowerShellEncodedCommandForTest(t, wantCommand)
+					if !strings.Contains(decoded, powershellQuoteLiteral(defenseclawHookBinary())) ||
+						!windowsBridgeBindsArgumentForTest(decoded, "--event", "PreToolUse") {
+						t.Errorf("Antigravity encoded command missing managed launcher path:\n%s", decoded)
+					}
+				} else {
+					guard := windowsSiblingLauncherGuard(defenseclawHookBinary())
+					if guard == "" || !strings.HasPrefix(wantCommand, guard+" ") ||
+						!strings.HasSuffix(wantCommand, " hook --connector antigravity --event PreToolUse") {
+						t.Errorf("Antigravity direct PreToolUse command missing sibling guard or event binding: %q", wantCommand)
+					}
 				}
 			case "claudecode":
 				var cfg map[string]interface{}
@@ -2808,11 +2816,13 @@ func TestWindowsAwaitedHookLegacyFallbackRenderStaysOwned(t *testing.T) {
 	}
 	// The Antigravity teardown list carries every render of every event: the
 	// current one, the one before 1.0.9 (no launcher-start answer, rel-1-0-6
-	// GAP-0676) and its 1.0.x render.
+	// GAP-0676) and its 1.0.x render. Use hookBinary (which has a space) to
+	// exercise the PowerShell answering bridge branch deterministically on all OSes.
+	setHookBinaryOverride(t, hookBinary)
 	owned := antigravityOwnedHookCommandsForOS("windows", "antigravity-hook.sh")
 	for _, event := range antigravityLifecycleEvents {
 		current := antigravityHookInvocationCommandForEvent("windows", event, "antigravity-hook.sh")
-		before := windowsNativePowerShellHookCommandForEvent("antigravity", event, defenseclawHookBinary())
+		before := windowsNativePowerShellHookCommandForEvent("antigravity", event, hookBinary)
 		if (event == "PreToolUse") == (current == before) {
 			t.Fatalf("%s: the current render answers a launcher that cannot start = %v, want %v", event, current != before, event == "PreToolUse")
 		}

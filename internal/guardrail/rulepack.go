@@ -311,7 +311,7 @@ type RuleKeysYAML struct {
 // maxRuleKeyWords bounds each list of a key vocabulary.
 const maxRuleKeyWords = 512
 
-var ruleKeyWord = regexp.MustCompile(`^[a-z0-9]{1,48}$`)
+var ruleKeyWord = lazyregexp.New(`^[a-z0-9]{1,48}$`)
 
 // validateRuleKeys checks a rule's key vocabulary: only the assignment rule
 // reads one, every list is bounded, and every word is a lower case word.

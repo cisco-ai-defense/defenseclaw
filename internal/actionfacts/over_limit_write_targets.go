@@ -9,6 +9,7 @@ import (
 	"errors"
 	"io"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 )
@@ -43,17 +44,19 @@ const overLimitTextStandIn = "x"
 // the Hermes projections). A large value of any other key is kept as it is,
 // so a large target or an unknown key leaves the reduced call
 // limit-exceeded or partial and the call has no reduction.
-var overLimitTextKeys = map[string]struct{}{
-	"content":    {},
-	"old_string": {},
-	"new_string": {},
-	"oldString":  {},
-	"newString":  {},
-	"old_str":    {},
-	"new_str":    {},
-	"file_text":  {},
-	"new_source": {},
-}
+var overLimitTextKeys = sync.OnceValue(func() map[string]struct{} {
+	return map[string]struct{}{
+		"content":    {},
+		"old_string": {},
+		"new_string": {},
+		"oldString":  {},
+		"newString":  {},
+		"old_str":    {},
+		"new_str":    {},
+		"file_text":  {},
+		"new_source": {},
+	}
+})
 
 // StructuredWriteTool reports whether tool names a reviewed native file
 // mutation schema: a write, edit, append, create, patch, copy, move or delete
@@ -494,7 +497,7 @@ func (r *overLimitArgsReducer) reduceString(key, text string) (string, bool) {
 	if r.patchTool && (isPatchInputField(key) || isPatchEnvelopeField(key, text)) {
 		return r.reducePatch(text)
 	}
-	if _, ok := overLimitTextKeys[key]; ok {
+	if _, ok := overLimitTextKeys()[key]; ok {
 		if bounded, ok := boundedOverLimitText(text); ok && r.bounded {
 			return bounded, true
 		}

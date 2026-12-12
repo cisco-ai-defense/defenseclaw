@@ -5,6 +5,7 @@
 package effects
 
 import (
+	"strconv"
 	"strings"
 
 	"github.com/defenseclaw/defenseclaw/internal/asciifold"
@@ -371,9 +372,12 @@ loop:
 			rest = rest[4:]
 			pending = true
 		case hasCmdKeyword(rest, "if"):
-			r, ok := stripCmdIfCondition(rest[2:])
+			r, ok, dead := stripCmdIfCondition(rest[2:])
 			if !ok {
 				return "", true, true
+			}
+			if dead {
+				return "", true, false
 			}
 			rest = r
 			pending = true
@@ -399,8 +403,9 @@ loop:
 }
 
 // stripCmdIfCondition removes the condition of a cmd `if` (after the keyword)
-// and returns the command that follows it.
-func stripCmdIfCondition(s string) (string, bool) {
+// and returns the command that follows it, plus dead=true when a pure literal
+// condition with no else clause evaluates statically to false.
+func stripCmdIfCondition(s string) (string, bool, bool) {
 	toks := func(s string, n int) ([]string, string) {
 		var out []string
 		s = strings.TrimSpace(s)
@@ -422,9 +427,17 @@ func stripCmdIfCondition(s string) (string, bool) {
 		return out, s
 	}
 	s = strings.TrimSpace(s)
+	foldCase := false
+	negated := false
 	for {
 		t, r := toks(s, 1)
-		if len(t) == 1 && (strings.EqualFold(t[0], "/i") || strings.EqualFold(t[0], "not")) {
+		if len(t) == 1 && strings.EqualFold(t[0], "/i") {
+			foldCase = true
+			s = r
+			continue
+		}
+		if len(t) == 1 && strings.EqualFold(t[0], "not") {
+			negated = !negated
 			s = r
 			continue
 		}
@@ -432,29 +445,94 @@ func stripCmdIfCondition(s string) (string, bool) {
 	}
 	t, _ := toks(s, 1)
 	if len(t) == 0 {
-		return "", false
+		return "", false, false
 	}
 	switch strings.ToLower(t[0]) {
 	case "exist", "defined", "errorlevel", "cmdextversion":
 		_, r := toks(s, 2)
-		return r, true
+		return r, true, false
+	}
+	hasElse := func(body string) bool {
+		low := strings.ToLower(body)
+		return strings.Contains(low, " else ") || strings.Contains(low, ")else ") || strings.Contains(low, ") else") || strings.Contains(low, " else(")
+	}
+	staticFalse := func(lhs, op, rhs, body string) bool {
+		if hasElse(body) || strings.ContainsAny(lhs+rhs, "%!") {
+			return false
+		}
+		var res, ok bool
+		switch strings.ToLower(op) {
+		case "==":
+			if foldCase {
+				res = strings.EqualFold(lhs, rhs)
+			} else {
+				res = lhs == rhs
+			}
+			ok = true
+		case "equ", "neq", "lss", "leq", "gtr", "geq":
+			a, ea := strconv.Atoi(lhs)
+			b, eb := strconv.Atoi(rhs)
+			if ea == nil && eb == nil {
+				switch strings.ToLower(op) {
+				case "equ":
+					res = a == b
+				case "neq":
+					res = a != b
+				case "lss":
+					res = a < b
+				case "leq":
+					res = a <= b
+				case "gtr":
+					res = a > b
+				case "geq":
+					res = a >= b
+				}
+				ok = true
+			}
+		}
+		if !ok {
+			return false
+		}
+		if negated {
+			res = !res
+		}
+		return !res
 	}
 	if strings.Contains(t[0], "==") {
-		_, r := toks(s, 1)
+		t1, r := toks(s, 1)
+		var lhs, rhs string
 		if strings.HasSuffix(t[0], "==") || strings.HasPrefix(t[0], "==") {
 			// "a ==b" / "a== b": the other operand is the next token.
-			_, r = toks(s, 2)
+			t2, r2 := toks(s, 2)
+			r = r2
+			if len(t2) == 2 {
+				if strings.HasSuffix(t2[0], "==") {
+					lhs = strings.TrimSuffix(t2[0], "==")
+					rhs = t2[1]
+				} else {
+					lhs = t2[0]
+					rhs = strings.TrimPrefix(t2[1], "==")
+				}
+			}
+		} else if len(t1) == 1 {
+			lhs, rhs, _ = strings.Cut(t1[0], "==")
 		}
-		return r, true
+		if lhs != "" && rhs != "" && staticFalse(lhs, "==", rhs, r) {
+			return "", true, true
+		}
+		return r, true, false
 	}
 	t3, r3 := toks(s, 3)
 	if len(t3) == 3 {
 		switch strings.ToLower(t3[1]) {
 		case "==", "equ", "neq", "lss", "leq", "gtr", "geq":
-			return r3, true
+			if staticFalse(t3[0], t3[1], t3[2], r3) {
+				return "", true, true
+			}
+			return r3, true, false
 		}
 	}
-	return "", false
+	return "", false, false
 }
 
 // cmdSlashCBody is the text a `cmd [switches] /c BODY` (or /k) segment hands

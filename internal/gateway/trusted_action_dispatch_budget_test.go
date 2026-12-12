@@ -43,10 +43,13 @@ func TestTrustedActionDecisionDoesNotDependOnWallClock(t *testing.T) {
 	if len(rules) != 2 || rules[0].rule.ID != "TEST-SLOW" {
 		t.Fatalf("semantic rules = %d, first %q", len(rules), rules[0].rule.ID)
 	}
-	rules[0].owner.prerequisite = func(actionfacts.Facts) bool {
-		time.Sleep(80 * time.Millisecond)
-		return false
+	semanticProtectiveProfileOwners["TEST-SLOW"] = semanticOwner{
+		prerequisite: func(actionfacts.Facts) bool {
+			time.Sleep(80 * time.Millisecond)
+			return false
+		},
 	}
+	t.Cleanup(func() { delete(semanticProtectiveProfileOwners, "TEST-SLOW") })
 
 	command := "echo " + redirectReductionMarker
 	findings := dispatchTrustedAction(t.Context(), trustedActionRequest{

@@ -4,6 +4,8 @@
 
 package connector
 
+import "sync"
+
 // AID surface names used by HookContract.AIDSurfaces.
 const (
 	AIDSurfacePrompt       = "prompt"
@@ -210,10 +212,17 @@ func fillAIDDeclaration(contract *HookContract) {
 	}
 }
 
-func init() {
-	for _, contracts := range builtinHookContracts {
-		for i := range contracts {
-			fillAIDDeclaration(&contracts[i])
+var builtinHookContractsAIDOnce sync.Once
+
+// ensureBuiltinHookContractsAID lazily populates AID surface metadata on
+// builtinHookContracts so binaries such as defenseclaw-hook do not pay ~112 KiB
+// / ~1,480 init allocations on every tool call.
+func ensureBuiltinHookContractsAID() {
+	builtinHookContractsAIDOnce.Do(func() {
+		for _, contracts := range builtinHookContracts {
+			for i := range contracts {
+				fillAIDDeclaration(&contracts[i])
+			}
 		}
-	}
+	})
 }

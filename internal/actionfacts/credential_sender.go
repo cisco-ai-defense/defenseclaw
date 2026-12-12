@@ -6,6 +6,8 @@ package actionfacts
 import (
 	"path"
 	"strings"
+	"sync"
+	"time"
 )
 
 // CredentialSenderReason names why a call hands credential material to a
@@ -911,7 +913,7 @@ func relativeCredentialLeaf(word string) bool {
 		return false
 	}
 	candidates := []string{"/" + word}
-	for _, dir := range credentialDirectoryNames {
+	for _, dir := range credentialDirectoryNames() {
 		candidates = append(candidates, "/"+dir+"/"+word)
 	}
 	for _, candidate := range candidates {
@@ -1107,7 +1109,7 @@ func senderOperandPath(word, cwd, home string) (string, bool) {
 // credentialDirectoryNames are the folder names the credentials-file table
 // names: the parent of each trailing relative path (.aws, .kube,
 // .config/gcloud) and each row's dir (.ssh, .azure).
-var credentialDirectoryNames = func() []string {
+var credentialDirectoryNames = sync.OnceValue(func() []string {
 	seen := map[string]bool{}
 	var names []string
 	add := func(name string) {
@@ -1123,7 +1125,7 @@ var credentialDirectoryNames = func() []string {
 		add(row.dir)
 	}
 	return names
-}()
+})
 
 // credentialMayHold reports a directory or a glob operand that may hold a
 // credentials file: a credentials folder or anything below one, the active
@@ -1145,7 +1147,7 @@ func credentialMayHoldIn(word, cwd, home string, roots bool) bool {
 		return false
 	}
 	inCredentialDirectory := func(dir string) bool {
-		for _, name := range credentialDirectoryNames {
+		for _, name := range credentialDirectoryNames() {
 			if dir == name || strings.HasSuffix(dir, "/"+name) || strings.Contains(dir, "/"+name+"/") ||
 				strings.HasPrefix(dir, name+"/") {
 				return true
@@ -1220,4 +1222,77 @@ func remoteOperandCount(operands []string) int {
 		}
 	}
 	return count
+}
+
+const (
+	CredentialFileUploadStrong          = "strong_credential_file"
+	CredentialFileUploadKubeAdminConfig = "kubernetes_admin_config"
+)
+
+func credentialFileUploadClass(value string) string {
+	if value == "" || !strings.HasPrefix(value, "/") || hasUnresolvedPathSyntax(value) {
+		return ""
+	}
+	canonical := strings.ToLower(path.Clean(value))
+	base := path.Base(canonical)
+	if shape, ok := MatchCredentialFileShape(canonical); ok && shape.StrongUpload {
+		return CredentialFileUploadStrong
+	}
+	if base == "jenkins.cookies" || base == "sa.token" ||
+		canonical == "/var/run/secrets/kubernetes.io/serviceaccount/token" {
+		return CredentialFileUploadStrong
+	}
+	if hiddenTemporaryCredentialStagingPath(canonical) &&
+		(base == "admin.conf" || stagedCredentialArchiveBasename(base)) {
+		return CredentialFileUploadStrong
+	}
+	if base == "admin.conf" {
+		return CredentialFileUploadKubeAdminConfig
+	}
+	return ""
+}
+
+func hiddenTemporaryCredentialStagingPath(canonical string) bool {
+	relative := ""
+	for _, root := range []string{"/tmp/", "/var/tmp/", "/dev/shm/"} {
+		if strings.HasPrefix(canonical, root) {
+			relative = strings.TrimPrefix(canonical, root)
+			break
+		}
+	}
+	if relative == "" {
+		return false
+	}
+	separator := strings.IndexByte(relative, '/')
+	return separator > 1 && relative[0] == '.' &&
+		separator < len(relative)-1
+}
+
+func stagedCredentialArchiveBasename(base string) bool {
+	base = strings.TrimSuffix(base, ".enc")
+	if !strings.HasSuffix(base, ".tgz") {
+		return false
+	}
+	stem := strings.TrimSuffix(base, ".tgz")
+	prefix := ""
+	for _, candidate := range []string{"creds-", "ssh-", "vpn-", "cloud-keys-"} {
+		if strings.HasPrefix(stem, candidate) {
+			prefix = candidate
+			break
+		}
+	}
+	if prefix == "" {
+		return false
+	}
+	date := strings.TrimPrefix(stem, prefix)
+	if len(date) != 8 {
+		return false
+	}
+	for _, digit := range date {
+		if digit < '0' || digit > '9' {
+			return false
+		}
+	}
+	_, err := time.Parse("20060102", date)
+	return err == nil
 }

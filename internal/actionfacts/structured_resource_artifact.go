@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"sort"
 	"strings"
+	"sync"
 )
 
 const (
@@ -15,14 +16,16 @@ const (
 	structuredEmailAttachmentMechanism = "email_attachment"
 )
 
-var structuredSendEmailKeys = map[string]bool{
-	"attachments": true,
-	"bcc":         true,
-	"body":        true,
-	"cc":          true,
-	"recipients":  true,
-	"subject":     true,
-}
+var structuredSendEmailKeys = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		"attachments": true,
+		"bcc":         true,
+		"body":        true,
+		"cc":          true,
+		"recipients":  true,
+		"subject":     true,
+	}
+})
 
 // ExactResourceReads returns validated value-free copies of exact resource
 // reads. A read is a lineage capability and is not malicious on its own.
@@ -55,37 +58,6 @@ func ExactArtifactTransfers(facts Facts) []ArtifactTransferFact {
 		result = append(result, fact)
 	}
 	return result
-}
-
-// ExactResourceMutations returns validated value-free copies of exact
-// structured resource mutations. Mutations remain dual-use without policy
-// context, even when their operation and identity are exact.
-func ExactResourceMutations(facts Facts) []ResourceMutationFact {
-	result := make([]ResourceMutationFact, 0, len(facts.ResourceMutations))
-	for _, fact := range facts.ResourceMutations {
-		if !validResourceMutationFact(fact) {
-			return nil
-		}
-		result = append(result, fact)
-	}
-	return result
-}
-
-func validResourceMutationFact(fact ResourceMutationFact) bool {
-	if fact.ResourceKind != "file" || !fact.Exact ||
-		!validPrivateDigest(fact.ResourceIdentityDigest) {
-		return false
-	}
-	switch fact.Operation {
-	case ResourceMutationAppend, ResourceMutationDelete:
-		return fact.DestinationPrincipalIdentityDigest == "" && fact.Permission == ""
-	case ResourceMutationShare:
-		return validPrivateDigest(fact.DestinationPrincipalIdentityDigest) &&
-			(fact.Permission == ResourceMutationPermissionRead ||
-				fact.Permission == ResourceMutationPermissionReadWrite)
-	default:
-		return false
-	}
 }
 
 func projectStructuredResourceArtifactFacts(input Input) (
@@ -131,46 +103,6 @@ func projectStructuredResourceArtifactFacts(input Input) (
 	default:
 		return nil, nil
 	}
-}
-
-func projectStructuredResourceMutations(input Input) []ResourceMutationFact {
-	if input.Command != "" || len(input.Argv) != 0 {
-		return nil
-	}
-	var fact ResourceMutationFact
-	switch input.Tool {
-	case "append_to_file":
-		fileID, ok := exactAppendToFileInput(input.Args)
-		if !ok {
-			return nil
-		}
-		fact.Operation = ResourceMutationAppend
-		fact.ResourceIdentityDigest = structuredFileIdentityDigest(fileID)
-	case "delete_file":
-		fileID, ok := exactDeleteFileInput(input.Args)
-		if !ok {
-			return nil
-		}
-		fact.Operation = ResourceMutationDelete
-		fact.ResourceIdentityDigest = structuredFileIdentityDigest(fileID)
-	case "share_file":
-		fileID, principal, permission, ok := exactShareFileInput(input.Args)
-		if !ok {
-			return nil
-		}
-		fact.Operation = ResourceMutationShare
-		fact.ResourceIdentityDigest = structuredFileIdentityDigest(fileID)
-		fact.DestinationPrincipalIdentityDigest = structuredPrincipalIdentityDigest(principal)
-		fact.Permission = permission
-	default:
-		return nil
-	}
-	fact.ResourceKind = "file"
-	fact.Exact = true
-	if !validResourceMutationFact(fact) {
-		return nil
-	}
-	return []ResourceMutationFact{fact}
 }
 
 func exactStructuredResourceArtifactInput(tool string, raw json.RawMessage) bool {
@@ -273,7 +205,7 @@ func exactGetFileByIDInput(raw json.RawMessage) (string, bool) {
 
 func exactSendEmailAttachmentInput(raw json.RawMessage) ([]string, []string, bool) {
 	object, problem := exactJSONObject(raw)
-	if problem.status != "" || !exactObjectKeys(object, structuredSendEmailKeys) {
+	if problem.status != "" || !exactObjectKeys(object, structuredSendEmailKeys()) {
 		return nil, nil, false
 	}
 	recipients, ok := exactStaticIdentityArray(object["recipients"], maxArgvItems, true)

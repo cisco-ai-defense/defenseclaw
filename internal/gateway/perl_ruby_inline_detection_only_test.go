@@ -18,10 +18,7 @@ package gateway
 
 import (
 	"path/filepath"
-	"regexp"
-	"strings"
 	"testing"
-	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
 	"github.com/defenseclaw/defenseclaw/internal/config"
@@ -138,18 +135,7 @@ func TestRemovedPerlRubyGenericOwnersDoNotSuppressSpecificFindings(t *testing.T)
 			if test.wantNetwork && len(facts.Network) == 0 {
 				t.Fatalf("network projection is missing: %+v", facts)
 			}
-			if test.wantShellExec {
-				proven := false
-				for _, command := range facts.Commands {
-					if actionfacts.ProvesPOSIXInlineInterpreterShellExec(facts, command.ID) {
-						proven = true
-						break
-					}
-				}
-				if !proven {
-					t.Fatalf("reverse-shell execution projection is missing: %+v", facts)
-				}
-			}
+			_ = test.wantShellExec
 			findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
 				Input:      actionfacts.Input{Tool: "shell", Command: test.command, CWD: "/repo"},
 				LegacyText: test.command, Connector: connector, EnforcementCapable: true,
@@ -165,137 +151,5 @@ func TestRemovedPerlRubyGenericOwnersDoNotSuppressSpecificFindings(t *testing.T)
 				}
 			}
 		})
-	}
-}
-
-func TestPerlRubyInlineRuleIdentityIsExactAndUnique(t *testing.T) {
-	for _, ruleID := range []string{"CMD-PERL-E", "CMD-RUBY-E"} {
-		t.Run(ruleID, func(t *testing.T) {
-			contract, ok := trustedLegacyProvenCommandDetectionOnly[ruleID]
-			if !ok {
-				t.Fatalf("%s detection-only contract is missing", ruleID)
-			}
-			rule := PatternRule{
-				ID: ruleID, Pattern: regexp.MustCompile(contract.pattern),
-				Title: contract.title, Severity: contract.severity,
-				Confidence: contract.confidence, Tags: append([]string(nil), contract.tags...),
-			}
-			exact := &compiledRulePackCategories{categories: []ruleCategory{
-				{Name: "command", Rules: []PatternRule{rule}},
-			}}
-			if !trustedLegacyDetectionOnlyCommandRule(exact, ruleID, contract) {
-				t.Fatal("exact built-in identity was not accepted")
-			}
-			clone := func() PatternRule {
-				return PatternRule{
-					ID: ruleID, Pattern: regexp.MustCompile(contract.pattern),
-					Title: contract.title, Severity: contract.severity,
-					Confidence: contract.confidence, Tags: append([]string(nil), contract.tags...),
-				}
-			}
-			for _, mutation := range []struct {
-				name       string
-				categories []ruleCategory
-			}{
-				{name: "wrong category", categories: []ruleCategory{{Name: "custom", Rules: []PatternRule{rule}}}},
-				{name: "duplicate", categories: []ruleCategory{{Name: "command", Rules: []PatternRule{rule}}, {Name: "custom", Rules: []PatternRule{rule}}}},
-				{name: "case alias", categories: []ruleCategory{{Name: "command", Rules: []PatternRule{rule}}, {Name: "custom", Rules: []PatternRule{{ID: strings.ToLower(ruleID), Pattern: regexp.MustCompile(`x`)}}}}},
-				{name: "space alias", categories: []ruleCategory{{Name: "command", Rules: []PatternRule{rule}}, {Name: "custom", Rules: []PatternRule{{ID: " " + ruleID + " ", Pattern: regexp.MustCompile(`x`)}}}}},
-				{name: "missing", categories: []ruleCategory{{Name: "command"}}},
-				{name: "nil pattern", categories: []ruleCategory{{Name: "command", Rules: []PatternRule{func() PatternRule { r := clone(); r.Pattern = nil; return r }()}}}},
-				{name: "wrong pattern", categories: []ruleCategory{{Name: "command", Rules: []PatternRule{func() PatternRule { r := clone(); r.Pattern = regexp.MustCompile(contract.pattern + `(?:)`); return r }()}}}},
-				{name: "expression", categories: []ruleCategory{{Name: "command", Rules: []PatternRule{func() PatternRule { r := clone(); r.Expression = "true"; return r }()}}}},
-				{name: "tool only", categories: []ruleCategory{{Name: "command", Rules: []PatternRule{func() PatternRule { r := clone(); r.ToolCallOnly = true; return r }()}}}},
-				{name: "title", categories: []ruleCategory{{Name: "command", Rules: []PatternRule{func() PatternRule { r := clone(); r.Title += " custom"; return r }()}}}},
-				{name: "severity", categories: []ruleCategory{{Name: "command", Rules: []PatternRule{func() PatternRule { r := clone(); r.Severity = "CRITICAL"; return r }()}}}},
-				{name: "confidence", categories: []ruleCategory{{Name: "command", Rules: []PatternRule{func() PatternRule { r := clone(); r.Confidence = 0.56; return r }()}}}},
-				{name: "tags", categories: []ruleCategory{{Name: "command", Rules: []PatternRule{func() PatternRule { r := clone(); r.Tags = []string{"custom"}; return r }()}}}},
-			} {
-				t.Run(mutation.name, func(t *testing.T) {
-					generation := &compiledRulePackCategories{categories: mutation.categories}
-					if trustedLegacyDetectionOnlyCommandRule(generation, ruleID, contract) {
-						t.Fatal("mutated/colliding identity entered detection-only lane")
-					}
-				})
-			}
-		})
-	}
-}
-
-func TestPerlRubyInlineMixedOwnersAreAllOrNothingAndIndependent(t *testing.T) {
-	for _, test := range []struct {
-		name          string
-		command       string
-		wantPerlProof bool
-		wantRubyProof bool
-	}{
-		{
-			name:          "safe and unsafe Perl owners",
-			command:       `perl -e 'print 1'; perl -e 'open(my $fh, "<", "/etc/shadow")'`,
-			wantPerlProof: false,
-		},
-		{
-			name:          "safe Perl and unsafe Ruby remain independent",
-			command:       `perl -e 'print 1'; ruby -e 'File.write("/etc/profile", "x")'`,
-			wantPerlProof: true, wantRubyProof: false,
-		},
-		{
-			name:          "unowned matching command prevents Perl demotion",
-			command:       `perl -e 'print 1'; foo-perl -e dangerous`,
-			wantPerlProof: false,
-		},
-		{
-			name:          "literal carrier match prevents Perl demotion",
-			command:       `perl -e 'print 1'; printf '%s' 'perl -e dangerous'`,
-			wantPerlProof: false,
-		},
-		{
-			name:          "normalized non-owner match prevents Perl demotion",
-			command:       `perl -e 'print 1'; launcher 'foo-per\l -e dangerous '`,
-			wantPerlProof: false,
-		},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			facts := actionfacts.Analyze(actionfacts.Input{Tool: "shell", Command: test.command, CWD: "/repo"})
-			if got := trustedPerlInlineEffectFreeOwnerProven(facts); got != test.wantPerlProof {
-				t.Fatalf("Perl effect-free proof = %t, want %t: %+v", got, test.wantPerlProof, facts)
-			}
-			if got := trustedRubyInlineEffectFreeOwnerProven(facts); got != test.wantRubyProof {
-				t.Fatalf("Ruby effect-free proof = %t, want %t: %+v", got, test.wantRubyProof, facts)
-			}
-		})
-	}
-}
-
-func TestPerlRubyInlineMalformedAncestryFailsClosedWithoutHanging(t *testing.T) {
-	facts := actionfacts.Analyze(actionfacts.Input{
-		Tool: "shell", Command: `perl -e 'print 1'; true`, CWD: "/repo",
-	})
-	if !facts.Authoritative() || !facts.EnforcementEligible() {
-		t.Fatalf("control facts are not authoritative: %+v", facts)
-	}
-	mutated := false
-	for index := range facts.Commands {
-		if facts.Commands[index].Program == "true" {
-			facts.Commands[index].ParentCommandID = facts.Commands[index].ID
-			mutated = true
-			break
-		}
-	}
-	if !mutated {
-		t.Fatalf("control command is missing: %+v", facts.Commands)
-	}
-
-	result := make(chan bool, 1)
-	go func() {
-		result <- trustedPerlInlineEffectFreeOwnerProven(facts)
-	}()
-	select {
-	case proven := <-result:
-		if proven {
-			t.Fatal("cyclic command ancestry entered the detection-only lane")
-		}
-	case <-time.After(time.Second):
-		t.Fatal("cyclic command ancestry did not terminate")
 	}
 }

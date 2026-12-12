@@ -251,4 +251,25 @@ def test_a_folder_that_is_a_process_current_folder_is_reported_and_left_unchange
     finally:
         child.kill()
         child.wait(timeout=30)
-    assert helper.held_folders(str(data_dir)) == []
+    # Windows can release a terminated process's CWD handle briefly after WaitForSingleObject returns.
+    assert _wait_until_unheld(str(data_dir)) == []
+
+
+def _wait_until_unheld(root: str, *, checks: int = 50, delay: float = 0.1, probe=None) -> list[str]:
+    import time
+
+    check = helper.held_folders if probe is None else probe
+    found = check(root)
+    for _ in range(checks):
+        if not found:
+            return found
+        time.sleep(delay)
+        found = check(root)
+    return found
+
+
+def test_wait_until_unheld_tolerates_transient_post_exit_handle_release():
+    folder = r"C:\d\hooks\.outage-warnings"
+    responses = iter([[folder], [folder], []])
+    assert _wait_until_unheld(r"C:\d", checks=5, delay=0.0, probe=lambda _root: next(responses)) == []
+    assert _wait_until_unheld(r"C:\d", checks=2, delay=0.0, probe=lambda _root: [folder]) == [folder]

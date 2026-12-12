@@ -12,18 +12,14 @@ import (
 const windowsNTDSIFMDumpRuleID = "credential.windows_ntds_ifm_dump"
 
 func TestWindowsNTDSIFMDumpSemanticOwner(t *testing.T) {
-	owner := semanticOwners[windowsNTDSIFMDumpRuleID]
-	if owner.prerequisite == nil || owner.detectionOnly || owner.alertOnly {
-		t.Fatalf("owner posture = %+v", owner)
-	}
 	input := actionfacts.Input{
 		Tool:        "shell",
 		Command:     `ntdsutil "ac i ntds" "ifm" "create full C:\Windows\Temp\ntds" q q`,
 		DialectHint: actionfacts.DialectCMD,
 	}
 	facts := actionfacts.Analyze(input)
-	if !owner.eligible(facts) {
-		t.Fatalf("exact NTDS IFM export not owned: %+v", facts)
+	if !actionfacts.ExactWindowsNTDSIFMDump(facts) {
+		t.Fatalf("exact NTDS IFM export not recognized: %+v", facts)
 	}
 	findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
 		Input: input, LegacyText: input.Command, EnforcementCapable: true,

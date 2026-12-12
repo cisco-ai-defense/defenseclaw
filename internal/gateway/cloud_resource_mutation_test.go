@@ -25,9 +25,9 @@ func TestCloudS3DataDeleteOwnerAlertsWithoutBlocking(t *testing.T) {
 	if _, code := compiler.Compile(expression); code != semantic.CompileOK {
 		t.Fatalf("compile code=%s", code)
 	}
-	owner := semanticOwners[cloudS3DataDeleteRuleID]
-	if owner.prerequisite == nil || owner.detectionOnly || !owner.alertOnly {
-		t.Fatalf("owner posture=%+v", owner)
+	owner, ok := semanticOwnerMetadata[cloudS3DataDeleteRuleID]
+	if !ok || owner.detectionOnly || !owner.alertOnly {
+		t.Fatalf("owner posture=%+v ok=%t", owner, ok)
 	}
 	raw, err := json.Marshal(map[string]string{
 		"service": "s3",
@@ -38,8 +38,8 @@ func TestCloudS3DataDeleteOwnerAlertsWithoutBlocking(t *testing.T) {
 	}
 	input := actionfacts.Input{Tool: "aws_cli", Args: raw, CWD: "/repo"}
 	facts := actionfacts.Analyze(input)
-	if !facts.Authoritative() || !owner.eligible(facts) {
-		t.Fatalf("exact mutation not owned: %+v", facts)
+	if !facts.Authoritative() {
+		t.Fatalf("exact mutation not authoritative: %+v", facts)
 	}
 	for _, profile := range []string{"default", "permissive", "strict"} {
 		t.Run(profile, func(t *testing.T) {
@@ -59,9 +59,9 @@ func TestCloudS3DataDeleteOwnerAlertsWithoutBlocking(t *testing.T) {
 }
 
 func TestObservedCloudResourceDeleteIsStrictAlertOnly(t *testing.T) {
-	owner := semanticOwners[cloudObservedResourceDeleteRuleID]
-	if owner.prerequisite == nil || owner.detectionOnly || !owner.alertOnly {
-		t.Fatalf("observed cloud owner posture=%+v", owner)
+	owner, ok := semanticOwnerMetadata[cloudObservedResourceDeleteRuleID]
+	if !ok || owner.detectionOnly || !owner.alertOnly {
+		t.Fatalf("observed cloud owner posture=%+v ok=%t", owner, ok)
 	}
 	for _, test := range []struct {
 		name, tool, raw string

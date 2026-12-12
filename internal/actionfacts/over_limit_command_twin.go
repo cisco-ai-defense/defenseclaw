@@ -17,7 +17,6 @@
 package actionfacts
 
 import (
-	"regexp"
 	"strings"
 	"unicode/utf8"
 )
@@ -86,7 +85,7 @@ func isShellWhiteSpace(c byte) bool {
 // blankHeredocDelimiter finds a here-document whose delimiter is made of
 // white space: a line of white space ends it, so shortening a long line of
 // white space could end it where the original does not.
-var blankHeredocDelimiter = regexp.MustCompile(`<<-?[ \t]*(?:\x27[ \t]+\x27|"[ \t]+"|\\[ \t])`)
+var blankHeredocDelimiter = lazyMustCompile(`<<-?[ \t]*(?:\x27[ \t]+\x27|"[ \t]+"|\\[ \t])`)
 
 // boundedCommandText is a text over maxCommandBytes without the comments
 // (stripShellComments) and the white space that pad it (see

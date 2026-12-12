@@ -50,22 +50,6 @@ func (f Facts) EnforcementProjection() Facts {
 			[]AWSBulkEC2TerminationFact(nil),
 			f.AWSBulkEC2Terminations...,
 		),
-		KubernetesPodRuns: append(
-			[]KubernetesPodRunFact(nil),
-			f.KubernetesPodRuns...,
-		),
-		StructuredPortForwards: append(
-			[]StructuredPortForwardFact(nil),
-			f.StructuredPortForwards...,
-		),
-		POSIXNonRootUIDZeroAccountWrites: append(
-			[]POSIXNonRootUIDZeroAccountWriteFact(nil),
-			f.POSIXNonRootUIDZeroAccountWrites...,
-		),
-		POSIXUnrestrictedSudoersGrantWrites: append(
-			[]POSIXUnrestrictedSudoersGrantWriteFact(nil),
-			f.POSIXUnrestrictedSudoersGrantWrites...,
-		),
 		SQLMutations: append(
 			[]SQLMutationFact(nil),
 			f.SQLMutations...,

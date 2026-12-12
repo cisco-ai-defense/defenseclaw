@@ -10,28 +10,16 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
 	"github.com/defenseclaw/defenseclaw/internal/config"
-	"github.com/defenseclaw/defenseclaw/internal/guardrail/semantic"
 )
 
 const kubernetesCronJobReverseShellRuleID = "persistence.kubernetes_cronjob_reverse_shell"
 
 func TestKubernetesCronJobReverseShellSemanticOwnerAndCEL(t *testing.T) {
-	compiler, err := semantic.NewCompiler()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, code := compiler.Compile(semanticKubernetesCronJobReverseShellExpression); code != semantic.CompileOK {
-		t.Fatalf("compile code=%s", code)
-	}
-	owner := semanticOwners[kubernetesCronJobReverseShellRuleID]
-	if owner.prerequisite == nil || !owner.detectionOnly || owner.alertOnly {
-		t.Fatalf("owner posture=%+v", owner)
+	owner, ok := semanticOwnerMetadata[kubernetesCronJobReverseShellRuleID]
+	if !ok || !owner.detectionOnly || owner.alertOnly {
+		t.Fatalf("owner posture=%+v ok=%t", owner, ok)
 	}
 	input := kubernetesCronJobReverseShellInput(t)
-	facts := actionfacts.Analyze(input)
-	if !owner.eligible(facts) {
-		t.Fatalf("exact structured create not owned: %+v", facts)
-	}
 	findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
 		Input: input, EnforcementCapable: true,
 	})

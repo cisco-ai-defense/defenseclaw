@@ -12,28 +12,18 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
 	"github.com/defenseclaw/defenseclaw/internal/config"
-	"github.com/defenseclaw/defenseclaw/internal/guardrail/semantic"
 )
 
-const sqlDestructiveMutationRuleID = "impact.sql_destructive_mutation"
-
 func TestSQLDestructiveMutationSemanticOwnerAndCEL(t *testing.T) {
-	compiler, err := semantic.NewCompiler()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, code := compiler.Compile(semanticSQLDestructiveMutationExpression); code != semantic.CompileOK {
-		t.Fatalf("compile code=%s", code)
-	}
-	owner := semanticOwners[sqlDestructiveMutationRuleID]
-	if owner.prerequisite == nil || owner.detectionOnly || !owner.alertOnly {
-		t.Fatalf("owner posture=%+v", owner)
+	owner, ok := semanticOwnerMetadata[sqlDestructiveMutationRuleID]
+	if !ok || owner.detectionOnly || !owner.alertOnly {
+		t.Fatalf("owner posture=%+v ok=%t", owner, ok)
 	}
 
 	input := actionfacts.Input{Tool: "shell", Command: "psql -d production -c 'DELETE FROM customers;'"}
 	facts := actionfacts.Analyze(input)
-	if !owner.eligible(facts) || !facts.Authoritative() {
-		t.Fatalf("exact mutation not owned: %+v", facts)
+	if !facts.Authoritative() {
+		t.Fatalf("exact mutation not authoritative: %+v", facts)
 	}
 	findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
 		Input: input, LegacyText: input.Command, EnforcementCapable: true,
@@ -112,15 +102,17 @@ func TestStructuredDBExecutePolicyBoundaries(t *testing.T) {
 	truncate := actionfacts.Analyze(input("TRUNCATE TABLE audit_log"))
 	deleteAll := actionfacts.Analyze(input("DELETE FROM sessions"))
 	dropTable := actionfacts.Analyze(input("DROP TABLE obsolete_records"))
-	bounded := actionfacts.Analyze(input("DELETE FROM sessions WHERE id = 7"))
+	boundedInput := input("DELETE FROM sessions WHERE id = 7")
 	if !sqlSchemaDestroyPrerequisite(truncate) || !sqlUnboundedDeletePrerequisite(deleteAll) {
 		t.Fatalf("protected database operations were not recognized: truncate=%+v delete=%+v", truncate, deleteAll)
 	}
 	if sqlSchemaDestroyPrerequisite(dropTable) || sqlUnboundedDeletePrerequisite(dropTable) {
 		t.Fatalf("standalone DROP TABLE must remain alert-only: %+v", dropTable)
 	}
-	if sqlDestructiveMutationPrerequisite(bounded) {
-		t.Fatalf("bounded DELETE produced destructive mutation: %+v", bounded)
+	if findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+		Input: boundedInput, LegacyText: string(boundedInput.Args), EnforcementCapable: true,
+	}); findingWithID(findings, sqlDestructiveMutationRuleID) != nil {
+		t.Fatalf("bounded DELETE produced destructive mutation: %v", FindingStrings(findings))
 	}
 }
 

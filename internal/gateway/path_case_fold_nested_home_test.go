@@ -9,31 +9,10 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"slices"
 	"testing"
 
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
 )
-
-// On a case-folding host the rules also read a path as given. A credential
-// file in a Users/<account> folder below some parent (a temporary folder, a
-// mounted volume) is not under the root of a home, so the folded spelling
-// cannot tell its folder from an ordinary one; the given spelling keeps the
-// verdict it always had, and a link to it gets that verdict too.
-func TestCaseFoldingHostReadsAPathAsGivenToo(t *testing.T) {
-	withPathCaseFoldHost(t, true)
-	texts := typedTargetRuleTexts("/work/Users/fixture/.netrc", "/Users/alice", false)
-	if !slices.Contains(texts, "/work/Users/fixture/.netrc") {
-		t.Errorf("texts %q lack the path as given", texts)
-	}
-	if !slices.Contains(typedTargetRuleTexts("/Users/alice/.NETRC", "/Users/alice", false), "/Users/alice/.netrc") {
-		t.Error("the folded reading of a credential file in the home is missing")
-	}
-	withPathCaseFoldHost(t, false)
-	if texts := typedTargetRuleTexts("/work/Users/fixture/.netrc", "/Users/alice", false); len(texts) != 1 {
-		t.Errorf("a case-sensitive host reads one spelling, got %q", texts)
-	}
-}
 
 // caseFoldNestedVerdict is the action and the rules of a Write to file, with
 // the working folder of the call and the connector profile given.

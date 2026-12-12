@@ -4,10 +4,11 @@
 package hookpaths
 
 import (
+	"github.com/defenseclaw/defenseclaw/internal/lazyregexp"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"strings"
+	"sync"
 
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
 	"mvdan.cc/sh/v3/syntax"
@@ -25,13 +26,15 @@ import (
 
 // registrationFlowBuiltins are the call words that change shell state, run
 // text, or change how a later word is looked up.
-var registrationFlowBuiltins = map[string]bool{
-	"eval": true, "source": true, ".": true, "shopt": true, "set": true,
-	"read": true, "declare": true, "typeset": true, "local": true,
-	"export": true, "readonly": true, "mapfile": true, "readarray": true,
-	"alias": true, "unset": true, "command": true, "builtin": true,
-	"enable": true, "trap": true, "exec": true,
-}
+var registrationFlowBuiltins = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		"eval": true, "source": true, ".": true, "shopt": true, "set": true,
+		"read": true, "declare": true, "typeset": true, "local": true,
+		"export": true, "readonly": true, "mapfile": true, "readarray": true,
+		"alias": true, "unset": true, "command": true, "builtin": true,
+		"enable": true, "trap": true, "exec": true,
+	}
+})
 
 // registrationWriteWords are programs that write their operands, or run text
 // of their own (the interpreters and shells). sed and perl count only when
@@ -45,10 +48,10 @@ var registrationWriteWords = []string{
 
 // registrationInPlaceFlag matches the sed and perl options that edit a file
 // in place (sed -i, -ni, --in-place; perl -i, -pi, -nie).
-var registrationInPlaceFlag = regexp.MustCompile(`^(--in-place(=.*)?|-[nEersuzpwWxX0-9]*i.*)$`)
+var registrationInPlaceFlag = lazyregexp.New(`^(--in-place(=.*)?|-[nEersuzpwWxX0-9]*i.*)$`)
 
 // registrationSedWrites matches a sed w / W / e command in a script word.
-var registrationSedWrites = regexp.MustCompile(`(^|[\s;{}0-9$,/])[wWe]\s*\S`)
+var registrationSedWrites = lazyregexp.New(`(^|[\s;{}0-9$,/])[wWe]\s*\S`)
 
 // registrationFlowMembers returns, for each member of the registration set,
 // whether the command is a write-capable command that contains a flow
@@ -238,13 +241,15 @@ func registrationWriteCapable(file *syntax.File, home string) bool {
 // a grammar the reader does not model (containers, remote and multiplexer
 // shells, build tools, privilege switches, tracers): every later word stays
 // in play, so a writer named there is read as a writer.
-var registrationScanRunners = map[string]bool{
-	"make": true, "gmake": true, "docker": true, "podman": true, "nerdctl": true, "kubectl": true,
-	"watch": true, "parallel": true, "strace": true, "ltrace": true, "nsenter": true, "unshare": true,
-	"su": true, "runuser": true, "pkexec": true, "setpriv": true, "script": true, "screen": true,
-	"tmux": true, "at": true, "ssh": true, "chrt": true, "taskset": true, "unbuffer": true,
-	"caffeinate": true,
-}
+var registrationScanRunners = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		"make": true, "gmake": true, "docker": true, "podman": true, "nerdctl": true, "kubectl": true,
+		"watch": true, "parallel": true, "strace": true, "ltrace": true, "nsenter": true, "unshare": true,
+		"su": true, "runuser": true, "pkexec": true, "setpriv": true, "script": true, "screen": true,
+		"tmux": true, "at": true, "ssh": true, "chrt": true, "taskset": true, "unbuffer": true,
+		"caffeinate": true,
+	}
+})
 
 // registrationRunWords delegates dispatcher option parsing (xargs, flock,
 // chroot, git, busybox, toybox, fakeroot, chronic, time) to
@@ -339,7 +344,7 @@ func registrationCallWrites(call *syntax.CallExpr, home string) bool {
 		return registrationNamesWriter(words[1:], home, false)
 	}
 	return registrationNamesWriter(words[:1], home, true) ||
-		registrationScanRunners[base] && registrationNamesWriter(words[1:], home, false)
+		registrationScanRunners()[base] && registrationNamesWriter(words[1:], home, false)
 }
 
 // registrationNamesWriter reports whether a static word names a program that
@@ -544,7 +549,7 @@ func registrationCallIsFlow(call *syntax.CallExpr, home string) bool {
 		return false
 	}
 	first, fixed := StaticWord(call.Args[0], home)
-	if !fixed || registrationFlowBuiltins[programBase(first)] || registrationFlowBuiltins[registrationCommandWord(call)] {
+	if !fixed || registrationFlowBuiltins()[programBase(first)] || registrationFlowBuiltins()[registrationCommandWord(call)] {
 		return true
 	}
 	if programBase(first) != "printf" {

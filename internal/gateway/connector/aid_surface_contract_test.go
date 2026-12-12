@@ -10,6 +10,7 @@ import "testing"
 // surface and the encoding they are sent in, and the derived declaration agrees
 // with the runtime classification it comes from.
 func TestBuiltinContractsDeclareAIDSurfaces(t *testing.T) {
+	ensureBuiltinHookContractsAID()
 	checked := 0
 	for name, contracts := range builtinHookContracts {
 		for _, contract := range contracts {

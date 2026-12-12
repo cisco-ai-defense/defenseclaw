@@ -142,7 +142,8 @@ exit 0
             capture_output=True,
             text=True,
             check=False,
-            timeout=45,
+            # Match test_install_ps1.py: cold Windows PowerShell 5.1 startup under parallel xdist load can exceed 45 s.
+            timeout=120,
             env={key: value for key, value in os.environ.items() if key.lower() != "psmodulepath"},
         )
     assert result.returncode == 0, result.stdout + result.stderr

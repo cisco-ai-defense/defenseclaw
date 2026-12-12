@@ -3,8 +3,6 @@ package bedrock
 import (
 	"bytes"
 	"encoding/json"
-
-	"github.com/bytedance/sonic"
 	"github.com/maximhq/bifrost/core/schemas"
 )
 
@@ -143,13 +141,13 @@ func (r *BedrockConverseRequest) UnmarshalJSON(data []byte) error {
 		Alias: (*Alias)(r),
 	}
 
-	if err := sonic.Unmarshal(data, aux); err != nil {
+	if err := json.Unmarshal(data, aux); err != nil {
 		return err
 	}
 
 	// Parse JSON to extract unknown fields
 	var rawData map[string]json.RawMessage
-	if err := sonic.Unmarshal(data, &rawData); err != nil {
+	if err := json.Unmarshal(data, &rawData); err != nil {
 		return err
 	}
 

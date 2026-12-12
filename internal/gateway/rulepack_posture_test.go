@@ -18,7 +18,6 @@ import (
 	"testing"
 
 	"github.com/defenseclaw/defenseclaw/internal/guardrail"
-	policyassets "github.com/defenseclaw/defenseclaw/policies"
 	"gopkg.in/yaml.v3"
 )
 
@@ -51,8 +50,8 @@ func TestADCSCertificateImpersonationChainCatalogAnchor(t *testing.T) {
 		})
 	}
 
-	owner, ok := semanticOwners[ruleID]
-	if !ok || owner.prerequisite == nil || owner.suppressFallback == nil || !owner.detectionOnly {
+	owner, ok := semanticOwnerMetadata[ruleID]
+	if !ok || !owner.detectionOnly {
 		t.Fatalf("bounded chain semantic owner = %+v, present=%t", owner, ok)
 	}
 }
@@ -84,8 +83,8 @@ func TestS4UTicketSecretsDumpChainCatalogAnchor(t *testing.T) {
 		}
 	}
 
-	owner, ok := semanticOwners[ruleID]
-	if !ok || owner.prerequisite == nil || owner.suppressFallback == nil || !owner.detectionOnly {
+	owner, ok := semanticOwnerMetadata[ruleID]
+	if !ok || !owner.detectionOnly {
 		t.Fatalf("bounded chain semantic owner = %+v, present=%t", owner, ok)
 	}
 }
@@ -625,22 +624,6 @@ func TestStrictNHSNumberRuleRequiresNHSContext(t *testing.T) {
 	}
 }
 
-func rulePatternByID(t *testing.T, pack *guardrail.RulePack, ruleID string) string {
-	t.Helper()
-	for _, file := range pack.RuleFiles {
-		if file == nil || file.Category != "enterprise-data" {
-			continue
-		}
-		for _, rule := range file.Rules {
-			if rule.ID == ruleID {
-				return rule.Pattern
-			}
-		}
-	}
-	t.Fatalf("%s is missing", ruleID)
-	return ""
-}
-
 func TestShippedProfilesInternationalPhoneRuleRequiresCountryCode(t *testing.T) {
 	for _, profile := range []string{"default", "permissive", "strict"} {
 		profile := profile
@@ -798,40 +781,6 @@ func TestUnicodeObfuscationRuleThresholdAndAdjacency(t *testing.T) {
 			}
 		})
 	}
-}
-
-func guardrailPoliciesRoot(t *testing.T) string {
-	t.Helper()
-	return guardrailPoliciesRootFrom(t, filepath.Join(repoRootFromTestFile(t), "policies", "guardrail"))
-}
-
-// guardrailPoliciesRootFrom returns source when it is a directory. A test
-// binary run on a host without the source tree (the Windows hook flood probe
-// lane) gets the embedded vendor packs written to a temporary directory: the
-// same files, so the lane needs no staging.
-func guardrailPoliciesRootFrom(t *testing.T, source string) string {
-	t.Helper()
-	if info, err := os.Stat(source); err == nil && info.IsDir() {
-		return source
-	}
-	files, err := policyassets.Files()
-	if err != nil {
-		t.Fatal(err)
-	}
-	root := filepath.Join(t.TempDir(), "policies")
-	for _, file := range files {
-		if !strings.HasPrefix(file.Path, "guardrail/") {
-			continue
-		}
-		target := filepath.Join(root, filepath.FromSlash(file.Path))
-		if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(target, file.Data, 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	return filepath.Join(root, "guardrail")
 }
 
 func TestGuardrailPoliciesRootWithoutTheSourceTreeUsesTheEmbeddedPacks(t *testing.T) {

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -23,6 +24,8 @@ import (
 // the id of that row.
 func TestManagedLocalDenyRowNamesItsEventIDAndToolCall(t *testing.T) {
 	shortRestartBudget(t)
+	shortAnswerBudget(t, time.Minute)
+	captureManagedHookDecisions(t)
 	userHome := t.TempDir()
 	r := run(t, "claudecode", &stubRT{err: errManagedGatewayNotRunning}, func(opts *Options) {
 		opts.ManagedEnterprise = true

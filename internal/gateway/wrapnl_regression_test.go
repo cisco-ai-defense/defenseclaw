@@ -4,45 +4,11 @@
 package gateway
 
 import (
-	"net/http"
 	"runtime"
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
-	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
 )
-
-func wrapNLDecisions(handlers map[string]http.HandlerFunc, managed bool, cwd, command string, startup ...string) map[string]string {
-	args := map[string]any{"command": command}
-	codexHeaders := map[string]string{"X-DefenseClaw-Hook-Event": "PreToolUse", "X-DefenseClaw-Hook-Contract": defaultTestCodexHookContract}
-	var ccHeaders, inspectHeaders map[string]string
-	if len(startup) != 0 {
-		ccHeaders = map[string]string{hookpaths.ShellStartupHeader: startup[0]}
-		inspectHeaders = ccHeaders
-		codexHeaders[hookpaths.ShellStartupHeader] = startup[0]
-	}
-	return map[string]string{
-		"hook-cc": det111Send(handlers["claudecode"], shapeParityCall{name: "hook-cc", conn: "claudecode", event: "PreToolUse", headers: ccHeaders,
-			body: shapeParityEnvelope("PreToolUse", cwd, "Bash", args)}, managed),
-		"hook-codex": det111Send(handlers["codex"], shapeParityCall{name: "hook-codex", conn: "codex", event: "PreToolUse", headers: codexHeaders,
-			body: shapeParityEnvelope("PreToolUse", cwd, "Bash", args)}, managed),
-		"inspect-oc": det111Send(handlers["openclaw"], shapeParityCall{name: "inspect-oc", conn: "openclaw", route: shapeParityInspectRoute, headers: inspectHeaders,
-			body: map[string]any{"tool": "exec", "connector": "openclaw", "args": map[string]any{"command": command, "workdir": cwd}}}, managed),
-	}
-}
-
-// wrapNLSetFlavor keeps a simulated POSIX account explicit when these
-// regressions run on native Windows, whose filepath.IsAbs rejects /home/...
-// as an absolute path. The shared DET111 helper keeps its existing setup.
-func wrapNLSetFlavor(t *testing.T, windows bool, home string) {
-	t.Helper()
-	det111SetFlavor(t, windows, home)
-	if runtime.GOOS == "windows" && !windows {
-		sameHostHomeForTest = home
-	}
-}
 
 func TestRipgrepFilenameEnumerationLeavesOrdinaryCallAllowed(t *testing.T) {
 	prevHost, prevSame := windowsHookHost, sameHostHomeForTest
@@ -499,35 +465,6 @@ func TestWrappedCacheFormSourceStaysOrdinary(t *testing.T) {
 	}
 }
 
-func wrapNLVerdictFields(verdict string) (string, string) {
-	fields := strings.Fields(verdict)
-	if len(fields) < 2 {
-		return "", ""
-	}
-	return fields[0], fields[1]
-}
-
-func wrapNLVerdictGrade(verdict string) int {
-	action, severity := wrapNLVerdictFields(verdict)
-	var a, s int
-	switch action {
-	case "alert":
-		a = 1
-	case "block":
-		a = 2
-	}
-	switch severity {
-	case "LOW":
-		s = 1
-	case "MEDIUM":
-		s = 2
-	case "HIGH":
-		s = 3
-	case "CRITICAL":
-		s = 4
-	}
-	return 10*a + s
-}
 func TestExactWrapperKeepsEveryPlainCredentialRuleID(t *testing.T) {
 	prevHost, prevSame := windowsHookHost, sameHostHomeForTest
 	t.Cleanup(func() { windowsHookHost, sameHostHomeForTest = prevHost, prevSame })
@@ -567,33 +504,5 @@ func TestExactWrapperKeepsEveryPlainCredentialRuleID(t *testing.T) {
 	}
 	if !seenPair {
 		t.Fatal("plain npmrc reading did not exercise both credential catalog IDs")
-	}
-}
-
-func TestBareExecChildReadingRejectsChangedInvocation(t *testing.T) {
-	for _, row := range []struct {
-		command string
-		want    bool
-	}{
-		{"exec cat $HOME/.npmrc", true},
-		{"exec -a other cat $HOME/.npmrc", false},
-		{"exec -- cat $HOME/.npmrc", false},
-		{"exec \"$CMD\" $HOME/.npmrc", false},
-		{"exec cat $HOME/.npmrc > output", false},
-		{"X=1 exec cat $HOME/.npmrc", false},
-		{"exec cat $HOME/.npmrc; cat other", false},
-	} {
-		t.Run(row.command, func(t *testing.T) {
-			request := trustedActionRequest{Input: actionfacts.Input{
-				Tool: "Bash", Command: row.command, DialectHint: actionfacts.DialectPOSIX,
-			}}
-			twin, ok := bareExecRaiseOnlyTwinRequest(request)
-			if ok != row.want {
-				t.Fatalf("bare exec twin ok=%t want %t", ok, row.want)
-			}
-			if ok && (twin.Input.Command != "cat $HOME/.npmrc" || !twin.raiseOnlyReading) {
-				t.Fatalf("bare exec child=%q raise-only=%t", twin.Input.Command, twin.raiseOnlyReading)
-			}
-		})
 	}
 }

@@ -15,42 +15,6 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/config"
 )
 
-// windowsFileToolVerdictIn is windowsFileToolVerdict for a call made from the
-// working directory cwd.
-func windowsFileToolVerdictIn(t *testing.T, connector, tool, home, cwd, file string) (string, map[string]bool) {
-	t.Helper()
-	args := map[string]string{"file_path": file}
-	switch tool {
-	case "Write":
-		args["content"] = "# note"
-	case "Edit":
-		args["old_string"], args["new_string"] = "before", "after"
-	}
-	raw, err := json.Marshal(args)
-	if err != nil {
-		t.Fatal(err)
-	}
-	input := actionfacts.Input{Tool: tool, Args: raw, CWD: cwd, ActiveHome: home}
-	findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
-		Input: input, LegacyText: string(raw), Connector: connector, EnforcementCapable: true,
-	})
-	rules := make(map[string]bool)
-	for _, finding := range findings {
-		rules[finding.RuleID] = true
-	}
-	return buildVerdict(findings, "tool_call").Action, rules
-}
-
-// ownerKeys names each rule by the rule that owns it, so an alias that spells
-// the same finding (PATH-WIN-GIT-CREDS for PATH-GIT-CREDS) compares equal.
-func ownerKeys(rules map[string]bool) map[string]bool {
-	keys := make(map[string]bool, len(rules))
-	for id := range rules {
-		keys[trustedActionFindingKey(id)] = true
-	}
-	return keys
-}
-
 // Every spelling that opens a credential file of the user's home gets the
 // verdict of its plain name, in every profile and from any working
 // directory: the 8.3 short name, trailing dots and spaces, the default data

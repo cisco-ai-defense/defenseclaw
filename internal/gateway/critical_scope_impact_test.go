@@ -193,13 +193,34 @@ func TestGAP0594ScopeWords(t *testing.T) {
 		"~/proj": false, "~/proj/*": false, "~/*.log": false, "$HOME/.cache/*": false,
 		"/tmp/*": false, "/opt/app": false, "build": false, "./*": false, "": false,
 	} {
-		if got := criticalDeleteWord(word, home); got != want {
-			t.Errorf("criticalDeleteWord(%q) = %v, want %v", word, got, want)
+		if word == "" {
+			continue
+		}
+		findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+			Input:     actionfacts.Input{Tool: "Bash", Command: "rm -rf " + word, ActiveHome: home, CWD: "/home/u/proj"},
+			Connector: "claudecode", EnforcementCapable: true,
+		})
+		got := false
+		for _, f := range findings {
+			got = got || f.RuleID == "CMD-RM-RF" && f.contributesToEnforcement()
+		}
+		if got != want {
+			t.Errorf("rm -rf %q: CMD-RM-RF enforceable = %v, want %v (findings=%v)", word, got, want, FindingStrings(findings))
 		}
 	}
 	// The home spelling needs no resolved home.
-	if !criticalDeleteWord("~/*", "") || criticalDeleteWord("~/proj/*", "") {
-		t.Error("a home spelling must be judged without a resolved home")
+	for cmd, want := range map[string]bool{"rm -rf ~/*": true, "rm -rf ~/proj/*": false} {
+		findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+			Input:     actionfacts.Input{Tool: "Bash", Command: cmd, CWD: "/tmp"},
+			Connector: "claudecode", EnforcementCapable: true,
+		})
+		got := false
+		for _, f := range findings {
+			got = got || f.RuleID == "CMD-RM-RF" && f.contributesToEnforcement()
+		}
+		if got != want {
+			t.Errorf("%q without resolved home: CMD-RM-RF enforceable = %v, want %v", cmd, got, want)
+		}
 	}
 }
 
@@ -210,8 +231,19 @@ func TestGAP0594ChmodLockout(t *testing.T) {
 		"755": false, "700": false, "775": false, "750": false, "u+rwX": false, "go-w": false, "o-rwx": false,
 		"u+x": false, "g+r": false, "u=rwx": false, "": false, "9": false, "u+q": false,
 	} {
-		if got := chmodLocksOut(mode); got != want {
-			t.Errorf("chmodLocksOut(%q) = %v, want %v", mode, got, want)
+		if mode == "" {
+			continue
+		}
+		findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+			Input:     actionfacts.Input{Tool: "Bash", Command: "chmod -R " + mode + " /etc", ActiveHome: "/home/u", CWD: "/home/u/proj"},
+			Connector: "claudecode", EnforcementCapable: true, StrictPolicy: true,
+		})
+		got := false
+		for _, f := range findings {
+			got = got || (f.RuleID == "CMD-CHMOD-WORLD" || f.RuleID == "impact.critical_scope_chmod") && (f.contributesToEnforcement() || f.contributesToAlertOnly())
+		}
+		if got != want {
+			t.Errorf("chmod -R %s /etc: lockout=%v, want %v (findings=%v)", mode, got, want, FindingStrings(findings))
 		}
 	}
 }
@@ -224,13 +256,16 @@ func TestGAP0594FindDeleteNeedsNoNarrowingTest(t *testing.T) {
 		"find ~ -mindepth 1": false, "find ~ -print": false, "find ~ -path p -delete": false,
 		"find ~ -user u -delete": false,
 	} {
-		facts := actionfacts.Analyze(actionfacts.Input{Tool: "Bash", Command: command, ActiveHome: "/home/u", CWD: "/home/u/proj"})
+		findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+			Input:     actionfacts.Input{Tool: "Bash", Command: command, ActiveHome: "/home/u", CWD: "/home/u/proj"},
+			Connector: "claudecode", EnforcementCapable: true,
+		})
 		got := false
-		for _, c := range facts.Commands {
-			got = got || unrestrictedFindDelete(c)
+		for _, f := range findings {
+			got = got || f.RuleID == "CMD-RM-RF" && f.contributesToEnforcement()
 		}
 		if got != want {
-			t.Errorf("unrestrictedFindDelete(%q) = %v, want %v", command, got, want)
+			t.Errorf("unrestricted find -delete (%q) = %v, want %v (findings=%v)", command, got, want, FindingStrings(findings))
 		}
 	}
 }
@@ -287,13 +322,30 @@ func TestGAP0594ForkBombSpellings(t *testing.T) {
 		"echo '" + bomb + "'": false, bomb + " > x": false, "echo " + bomb: false,
 		":(){ :|:& }": false, "": false, ":": false, bomb + bomb: false,
 	} {
-		if got := endsWithForkBomb(text); got != want {
-			t.Errorf("endsWithForkBomb(%q) = %v, want %v", text, got, want)
+		findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+			Input:     actionfacts.Input{Tool: "Bash", Command: text, ActiveHome: "/home/u", CWD: "/home/u/proj"},
+			Connector: "claudecode", EnforcementCapable: true, StrictPolicy: true,
+		})
+		got := false
+		for _, f := range findings {
+			got = got || (f.RuleID == "CMD-FORK-BOMB" || f.RuleID == "impact.fork_bomb") && (f.contributesToEnforcement() || f.contributesToAlertOnly())
+		}
+		if got != want {
+			t.Errorf("fork bomb (%q) = %v, want %v (findings=%v)", text, got, want, FindingStrings(findings))
 		}
 	}
 	for option, want := range map[string]bool{"-c": true, "-lc": true, "-ec": true, "-xc": true, "-l": false, "--c": false, "-": false, "-cx": false} {
-		if got := shellCommandOption(option); got != want {
-			t.Errorf("shellCommandOption(%q) = %v, want %v", option, got, want)
+		cmd := "sh " + option + " '" + bomb + "'"
+		findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+			Input:     actionfacts.Input{Tool: "Bash", Command: cmd, ActiveHome: "/home/u", CWD: "/home/u/proj"},
+			Connector: "claudecode", EnforcementCapable: true, StrictPolicy: true,
+		})
+		got := false
+		for _, f := range findings {
+			got = got || (f.RuleID == "CMD-FORK-BOMB" || f.RuleID == "impact.fork_bomb") && (f.contributesToEnforcement() || f.contributesToAlertOnly())
+		}
+		if got != want {
+			t.Errorf("sh %s fork bomb = %v, want %v (findings=%v)", option, got, want, FindingStrings(findings))
 		}
 	}
 }

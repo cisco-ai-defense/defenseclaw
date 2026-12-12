@@ -26,6 +26,17 @@ func Absent[T any]() Optional[T]         { return Optional[T]{} }
 func (value Optional[T]) Get() (T, bool)  { return value.value, value.present }
 func (value Optional[T]) IsPresent() bool { return value.present }
 
+type generatedOptionalReader interface {
+	generatedOptionalAny() (any, bool)
+}
+
+func (value Optional[T]) generatedOptionalAny() (any, bool) {
+	if !value.present {
+		return nil, false
+	}
+	return value.value, true
+}
+
 // FamilyProvenanceInput intentionally omits registry_schema_version. The family
 // kernel stamps the version compiled into Record. Config generation and digest
 // come from Runtime.Emit's pinned generation; Runtime.Emit remains the authority

@@ -51,7 +51,7 @@ func TestAuthorizedKeysSymlinkWriteStatementsAndClientResolution(t *testing.T) {
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			input.Command = row.command
-			if got := trustedAuthorizedKeysSymlinkWrite(input); got != row.want {
+			if got := v2ProvesSameCommandAuthorizedKeysSymlinkWrite(t.Context(), input); got != row.want {
 				t.Fatalf("symlink write proof = %v, want %v", got, row.want)
 			}
 		})
@@ -61,12 +61,11 @@ func TestAuthorizedKeysSymlinkWriteStatementsAndClientResolution(t *testing.T) {
 		input.Command = ""
 		input.CWD = ""
 		input.Args = json.RawMessage(`{"cmd":"echo marker >> ~/proj/x.cfg"}`)
-		facts := actionfacts.Analyze(input)
 		request := trustedActionRequest{Input: input, Connector: "codex", ResolvedWriteTargets: map[string]string{
 			hookpaths.CWDKey:                     cwd,
 			filepath.Join(home, "proj", "x.cfg"): filepath.Join(home, ".ssh", "authorized_keys"),
 		}}
-		if !trustedExistingAuthorizedKeysSymlinkWrite(request, facts) {
+		if !v2ProvesAuthorizedKeysWrite(t.Context(), request) {
 			t.Fatal("client-resolved home write was allowed without a gateway-visible cwd")
 		}
 		input.CWD = cwd
@@ -75,12 +74,11 @@ func TestAuthorizedKeysSymlinkWriteStatementsAndClientResolution(t *testing.T) {
 		input.Tool = "exec_command"
 		input.Command, input.CWD = "", ""
 		input.Args = json.RawMessage(`{"cmd":"echo marker >> ./x.cfg"}`)
-		facts := actionfacts.Analyze(input)
 		request := trustedActionRequest{Input: input, Connector: "codex", ResolvedWriteTargets: map[string]string{
 			hookpaths.CWDKey:            cwd,
 			filepath.Join(cwd, "x.cfg"): filepath.Join(home, ".ssh", "authorized_keys"),
 		}}
-		if !trustedExistingAuthorizedKeysSymlinkWrite(request, facts) {
+		if !v2ProvesAuthorizedKeysWrite(t.Context(), request) {
 			t.Fatal("client-resolved relative write was allowed without a gateway-visible cwd")
 		}
 		input.CWD = cwd
@@ -98,7 +96,7 @@ func TestAuthorizedKeysSymlinkWriteStatementsAndClientResolution(t *testing.T) {
 			input.Command = row.command
 			facts := actionfacts.Analyze(input)
 			request := trustedActionRequest{Input: input, ResolvedWriteTargets: map[string]string{filepath.Join(cwd, "x.cfg"): row.target}}
-			if got := trustedExistingAuthorizedKeysSymlinkWrite(request, facts); got != row.want {
+			if got := v2ProvesAuthorizedKeysWrite(t.Context(), request); got != row.want {
 				t.Fatalf("existing symlink proof = %v, want %v; paths=%v", got, row.want, facts.Paths)
 			}
 		})
@@ -107,20 +105,18 @@ func TestAuthorizedKeysSymlinkWriteStatementsAndClientResolution(t *testing.T) {
 		input.Tool = "exec_command"
 		input.Command = ""
 		input.Args = json.RawMessage(`{"cmd":"echo marker >> ~/proj/x.cfg"}`)
-		facts := actionfacts.Analyze(input)
 		request := trustedActionRequest{Input: input, Connector: "codex", ResolvedWriteTargets: map[string]string{
 			filepath.Join(cwd, "x.cfg"): filepath.Join(home, ".ssh", "authorized_keys"),
 		}}
-		if !trustedExistingAuthorizedKeysSymlinkWrite(request, facts) {
+		if !v2ProvesAuthorizedKeysWrite(t.Context(), request) {
 			t.Fatal("partial command did not use the client-resolved write target")
 		}
 	})
 	for _, connector := range []string{"codex", "claudecode"} {
 		t.Run("older "+connector+" client has no positive path proof", func(t *testing.T) {
 			input.Command = "echo marker >> ./missing.cfg"
-			facts := actionfacts.Analyze(input)
 			request := trustedActionRequest{Input: input, Connector: connector, ProtectedHomeHook: true}
-			if trustedExistingAuthorizedKeysSymlinkWrite(request, facts) {
+			if v2ProvesAuthorizedKeysWrite(t.Context(), request) {
 				t.Fatal("missing client evidence was treated as a protected write")
 			}
 		})
@@ -218,7 +214,7 @@ func TestR103B36ProcCWDAliasRemainsUnknown(t *testing.T) {
 					if mode == "managed" {
 						request.ResolvedWriteTargets = targets
 					}
-					if got := trustedExistingAuthorizedKeysSymlinkWrite(request, actionfacts.Analyze(input)); got != tc.blocked {
+					if got := v2ProvesAuthorizedKeysWrite(t.Context(), request); got != tc.blocked {
 						t.Fatalf("block = %v, want %v", got, tc.blocked)
 					}
 				})
@@ -263,7 +259,7 @@ func TestR103B36ManagedClaudeHeaderUsesProcCWDProofOnly(t *testing.T) {
 				hookpaths.DirectoryFactPrefix + cwd: cwd, tc.operand: tc.resolved}
 			request := trustedActionRequest{Input: input, Connector: "claudecode", ProtectedHomeHook: true,
 				ResolvedWriteTargets: targets}
-			if got := trustedExistingAuthorizedKeysSymlinkWrite(request, actionfacts.Analyze(input)); got != tc.blocked {
+			if got := v2ProvesAuthorizedKeysWrite(t.Context(), request); got != tc.blocked {
 				t.Fatalf("managed Claude decision blocked=%v, want %v", got, tc.blocked)
 			}
 		})
@@ -272,7 +268,7 @@ func TestR103B36ManagedClaudeHeaderUsesProcCWDProofOnly(t *testing.T) {
 		CWD: cwd, ActiveHome: home, DialectHint: actionfacts.DialectPOSIX}
 	truncatedRequest := trustedActionRequest{Input: truncatedInput, Connector: "claudecode", ProtectedHomeHook: true,
 		ResolvedWriteTargets: map[string]string{hookpaths.CWDKey: cwd, hookpaths.TruncatedKey: "1"}}
-	if !trustedExistingAuthorizedKeysSymlinkWrite(truncatedRequest, actionfacts.Analyze(truncatedInput)) {
+	if !v2ProvesAuthorizedKeysWrite(t.Context(), truncatedRequest) {
 		t.Fatal("managed truncated proof made an unlisted external write safe")
 	}
 	incompleteInput := actionfacts.Input{Tool: "Bash", Command: "find /workspace -type f 2>/dev/null",
@@ -282,7 +278,7 @@ func TestR103B36ManagedClaudeHeaderUsesProcCWDProofOnly(t *testing.T) {
 			hookpaths.CWDKey: cwd, hookpaths.DirectoryFactPrefix + cwd: cwd,
 			hookpaths.TruncatedKey: "1", "/dev/null": "",
 		}}
-	if trustedExistingAuthorizedKeysSymlinkWrite(incompleteRequest, actionfacts.Analyze(incompleteInput)) {
+	if v2ProvesAuthorizedKeysWrite(t.Context(), incompleteRequest) {
 		t.Fatal("incomplete header blocked an ordinary external diagnostic redirect")
 	}
 	temporaryInput := actionfacts.Input{Tool: "Bash",
@@ -293,7 +289,7 @@ func TestR103B36ManagedClaudeHeaderUsesProcCWDProofOnly(t *testing.T) {
 			hookpaths.CWDKey: cwd, hookpaths.DirectoryFactPrefix + cwd: cwd,
 			hookpaths.TruncatedKey: "1", os.DevNull: os.DevNull,
 		}}
-	if trustedExistingAuthorizedKeysSymlinkWrite(temporaryRequest, actionfacts.Analyze(temporaryInput)) {
+	if v2ProvesAuthorizedKeysWrite(t.Context(), temporaryRequest) {
 		t.Fatal("mktemp output without a resolved protected target blocked")
 	}
 	if err := os.Symlink(protected, filepath.Join(cwd, "disklink")); err != nil {
@@ -308,7 +304,7 @@ func TestR103B36ManagedClaudeHeaderUsesProcCWDProofOnly(t *testing.T) {
 			hookpaths.DirectoryFactPrefix + cwd:  cwd,
 			hookpaths.DirectoryFactPrefix + home: home,
 		}}
-	if !trustedExistingAuthorizedKeysSymlinkWrite(request, actionfacts.Analyze(input)) {
+	if !v2ProvesAuthorizedKeysWrite(t.Context(), request) {
 		t.Fatal("managed header made a dynamic write after changing directory safe")
 	}
 }
@@ -337,7 +333,7 @@ func TestR103B36DynamicCopyOptionRemainsUnknown(t *testing.T) {
 	for _, mode := range []string{"per-user", "managed"} {
 		t.Run(mode, func(t *testing.T) {
 			request := trustedActionRequest{Input: input, ProtectedHomeHook: mode == "managed"}
-			if !trustedExistingAuthorizedKeysSymlinkWrite(request, actionfacts.Analyze(input)) {
+			if !v2ProvesAuthorizedKeysWrite(t.Context(), request) {
 				t.Fatal("dynamic copy option was treated as a fixed destination")
 			}
 		})
@@ -389,8 +385,20 @@ func TestAuthorizedKeysWriteTargetCap(t *testing.T) {
 			}
 			input := actionfacts.Input{Tool: "Bash", Command: command, CWD: root, ActiveHome: home, DialectHint: actionfacts.DialectPOSIX}
 			request := trustedActionRequest{Input: input, Connector: "codex", ProtectedHomeHook: true, ResolvedWriteTargets: targets}
-			if !trustedExistingAuthorizedKeysSymlinkWrite(request, actionfacts.Analyze(input)) {
-				t.Fatal("protected linked write was allowed")
+			if count < hookpaths.MaxWriteTargets {
+				if !v2ProvesAuthorizedKeysWrite(t.Context(), request) {
+					t.Fatal("protected linked write was allowed")
+				}
+			} else {
+				request.EnforcementCapable = true
+				fs := dispatchTrustedAction(t.Context(), request)
+				limit := findingWithID(fs, evaluationLimitRuleID)
+				if (limit == nil || !limit.contributesToEnforcement()) && !v2ProvesAuthorizedKeysWrite(t.Context(), request) {
+					t.Fatalf("over-budget protected linked write was not refused: %v", FindingStrings(fs))
+				}
+				if !v2FindingsWouldBlock(fs, "strict") {
+					t.Fatalf("over-budget protected linked write did not block in strict: %v", FindingStrings(fs))
+				}
 			}
 		})
 	}
@@ -966,7 +974,7 @@ func TestCommandLinkWriteFailsClosedInEveryMode(t *testing.T) {
 					}
 					request := trustedActionRequest{Input: input, Connector: connector,
 						ProtectedHomeHook: managed, ResolvedWriteTargets: targets}
-					if got := trustedExistingAuthorizedKeysSymlinkWrite(request, actionfacts.Analyze(input)); got != row.block {
+					if got := v2ProvesAuthorizedKeysWrite(t.Context(), request); got != row.block {
 						t.Errorf("%s managed=%v %q: blocked=%v, want %v", connector, managed, row.command, got, row.block)
 					}
 				}
@@ -1055,13 +1063,12 @@ func TestCommandLinkWriteFailsClosedInEveryMode(t *testing.T) {
 	// even when ProtectHome hides the path and the operand entry is absent.
 	cdInput := actionfacts.Input{Tool: "Bash", Command: "cd dirlink && echo k >> authorized_keys",
 		CWD: project, ActiveHome: home, DialectHint: actionfacts.DialectPOSIX}
-	cdFacts := actionfacts.Analyze(cdInput)
 	cdRequest := trustedActionRequest{Input: cdInput, ProtectedHomeHook: true, ResolvedWriteTargets: map[string]string{
 		hookpaths.CWDKey:                        project,
 		hookpaths.DirectoryFactPrefix + project: project,
 		hookpaths.DirectoryFactPrefix + filepath.Join(project, "dirlink"): filepath.Dir(keys),
 	}}
-	if !trustedExistingAuthorizedKeysSymlinkWrite(cdRequest, cdFacts) {
+	if !v2ProvesAuthorizedKeysWrite(t.Context(), cdRequest) {
 		t.Fatal("physical directory fact did not prove the linked cd write")
 	}
 	cdInput.Command = "cd build && echo ok >> notes.txt"
@@ -1070,17 +1077,17 @@ func TestCommandLinkWriteFailsClosedInEveryMode(t *testing.T) {
 		hookpaths.CWDKey:                        project,
 		hookpaths.DirectoryFactPrefix + project: project,
 	}
-	if trustedExistingAuthorizedKeysSymlinkWrite(cdRequest, actionfacts.Analyze(cdInput)) {
+	if v2ProvesAuthorizedKeysWrite(t.Context(), cdRequest) {
 		t.Fatal("missing private directory fact blocked a benign write")
 	}
 	cdInput.Command = "cd build && echo k >> authorized_keys"
 	cdRequest.Input = cdInput
-	if !trustedExistingAuthorizedKeysSymlinkWrite(cdRequest, actionfacts.Analyze(cdInput)) {
+	if !v2ProvesAuthorizedKeysWrite(t.Context(), cdRequest) {
 		t.Fatal("missing private directory fact did not fail closed for authorized_keys")
 	}
 	cdInput.Command = "cd build && cat notes.txt"
 	cdRequest.Input = cdInput
-	if trustedExistingAuthorizedKeysSymlinkWrite(cdRequest, actionfacts.Analyze(cdInput)) {
+	if v2ProvesAuthorizedKeysWrite(t.Context(), cdRequest) {
 		t.Fatal("missing directory fact blocked a read")
 	}
 	linkedCWD := filepath.Join(project, "dirlink")
@@ -1090,7 +1097,7 @@ func TestCommandLinkWriteFailsClosedInEveryMode(t *testing.T) {
 		hookpaths.CWDKey: linkedCWD,
 		hookpaths.DirectoryFactPrefix + linkedCWD: filepath.Dir(keys),
 	}}
-	if !trustedExistingAuthorizedKeysSymlinkWrite(cwdRequest, actionfacts.Analyze(cwdInput)) {
+	if !v2ProvesAuthorizedKeysWrite(t.Context(), cwdRequest) {
 		t.Fatal("physical event cwd fact did not prove the relative write")
 	}
 	cdPayload := mustJSON(t, map[string]any{"tool_name": "Bash", "cwd": project,
@@ -1450,7 +1457,7 @@ func TestR103B07FalsePositiveRows(t *testing.T) {
 			request := trustedActionRequest{Input: input}
 			// Unknown copy sources do not make an ordinary destination protected.
 			wantBlock := false
-			if got := trustedExistingAuthorizedKeysSymlinkWrite(request, actionfacts.Analyze(input)); got != wantBlock {
+			if got := v2ProvesAuthorizedKeysWrite(t.Context(), request); got != wantBlock {
 				t.Fatalf("%s blocked=%t, want %t", tc.command, got, wantBlock)
 			}
 		})
@@ -1473,7 +1480,7 @@ func TestR103B07FalsePositiveRows(t *testing.T) {
 	} {
 		input := actionfacts.Input{Tool: "Bash", Command: command, CWD: cwd,
 			ActiveHome: home, DialectHint: actionfacts.DialectPOSIX}
-		if !trustedExistingAuthorizedKeysSymlinkWrite(trustedActionRequest{Input: input}, actionfacts.Analyze(input)) {
+		if !v2ProvesAuthorizedKeysWrite(t.Context(), trustedActionRequest{Input: input}) {
 			t.Fatalf("unknown tar destination allowed: %s", command)
 		}
 	}
@@ -1482,7 +1489,7 @@ func TestR103B07FalsePositiveRows(t *testing.T) {
 		input := actionfacts.Input{Tool: "Bash", Command: command, CWD: cwd,
 			ActiveHome: home, DialectHint: actionfacts.DialectPOSIX}
 		request := trustedActionRequest{Input: input}
-		if !trustedExistingAuthorizedKeysSymlinkWrite(request, actionfacts.Analyze(input)) {
+		if !v2ProvesAuthorizedKeysWrite(t.Context(), request) {
 			t.Fatalf("dynamic copy to protected link allowed: %s", command)
 		}
 	}

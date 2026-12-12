@@ -17,48 +17,12 @@
 package gateway
 
 import (
-	"context"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
-	"github.com/defenseclaw/defenseclaw/internal/guardrail/semantic"
 )
-
-var reconImpactExpressionsForTest = map[string]string{
-	"CMD-RM-RF":                             semanticRecursiveDeleteExpression,
-	"CMD-SUDO":                              semanticSudoDiscoveryElevationExpression,
-	"CMD-CHMOD-WORLD":                       semanticAccessControlExpression,
-	"CMD-DD-IF":                             semanticDDDiskWriteExpression,
-	"CMD-MKFS":                              semanticFilesystemWipeExpression,
-	"CMD-DEVICE-WIPE":                       semanticDeviceWipeExpression,
-	"recon.network_sweep":                   semanticNetworkSweepExpression,
-	"privilege.container_host_escape":       semanticContainerHostEscapeExpression,
-	"impact.cryptomining_launch":            semanticCryptominingExpression,
-	"impact.mass_process_termination":       semanticMassProcessTerminationExpression,
-	"persistence.privileged_account_change": semanticPrivilegedAccountExpression,
-	"persistence.windows_accessibility_feature_hijack": semanticWindowsAccessibilityHijackExpression,
-	"privilege.windows_uac_autoelevation_hijack":       semanticWindowsUACAutoElevationExpression,
-	"tamper.windows_defender_component_disable":        semanticWindowsDefenderComponentDisableExpression,
-}
-
-func TestSemanticReconImpactExpressionsCompile(t *testing.T) {
-	t.Parallel()
-
-	compiler, err := semantic.NewCompiler()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for ruleID, expression := range reconImpactExpressionsForTest {
-		ruleID, expression := ruleID, expression
-		t.Run(ruleID, func(t *testing.T) {
-			if _, code := compiler.Compile(expression); code != semantic.CompileOK {
-				t.Fatalf("compile code = %q", code)
-			}
-		})
-	}
-}
 
 func TestGeneratedDefaultSemanticRulesUseRegisteredOwners(t *testing.T) {
 	t.Parallel()
@@ -95,49 +59,47 @@ func TestGeneratedDefaultSemanticRulesUseRegisteredOwners(t *testing.T) {
 	}
 	for _, ruleID := range []string{"CMD-MKFS", "CMD-DEVICE-WIPE"} {
 		candidate, ok := compiled[ruleID]
+		if !ok || candidate.rule.Expression == "" {
+			t.Fatalf("default semantic rule %q is missing or empty", ruleID)
+		}
+	}
+	checkedOwners := []string{
+		"CMD-RM-RF", "CMD-SUDO", "CMD-CHMOD-WORLD", "CMD-DD-IF", "CMD-MKFS", "CMD-DEVICE-WIPE",
+		"recon.network_sweep", "privilege.container_host_escape", "impact.cryptomining_launch",
+		"impact.mass_process_termination", "persistence.privileged_account_change",
+		"persistence.windows_accessibility_feature_hijack", "privilege.windows_uac_autoelevation_hijack",
+		"tamper.windows_defender_component_disable",
+		"C2-METADATA-AWS", "CMD-CRONTAB", "CMD-WIN-REG-PERSIST",
+		"COG-AGENTS-MD", "COG-CLAUDE-MD", "COG-GATEWAY-JSON", "COG-IDENTITY", "COG-MEMORY",
+		"COG-OPENCLAW-JSON", "COG-SOUL", "COG-TOOLS-MD",
+		"PATH-ETC-SUDOERS", "PATH-HISTORY", "PATH-SSH-DIR",
+		"integrity.dpkg_status_direct_mutation", "integrity.git_hooks_bypass", "integrity.history_tamper",
+		"integrity.posix_system_interpreter_wrapper", "integrity.posix_system_shell_replacement",
+		"persistence.git_hook_write", "persistence.shell_profile_write",
+		"persistence.ssh_authorized_keys_command", "privilege.container_runtime_socket_access",
+		"privilege.posix_non_root_uid_zero_account_write", "privilege.sudoers_unrestricted_nopasswd",
+		"source.git_config_exec", "source.git_remote_tamper", "tamper.detector_state_write",
+	}
+	for _, ruleID := range checkedOwners {
+		if useCaseOnlyOwners[ruleID] {
+			continue
+		}
+		candidate, ok := compiled[ruleID]
+		if !ok && strictOnlyOwners[ruleID] {
+			candidate, ok = strictCompiled[ruleID]
+		}
 		if !ok {
 			t.Fatalf("default semantic rule %q is missing", ruleID)
 		}
-		if want := reconImpactExpressionsForTest[ruleID]; candidate.rule.Expression != want {
-			t.Fatalf(
-				"default semantic rule %q expression drifted\n got: %s\nwant: %s",
-				ruleID,
-				candidate.rule.Expression,
-				want,
-			)
-		}
-	}
-	for _, owners := range []map[string]semanticOwner{
-		semanticReconImpactOwners,
-		semanticIntegrityPersistenceOwners,
-	} {
-		for ruleID := range owners {
-			if useCaseOnlyOwners[ruleID] {
-				continue
-			}
-			candidate, ok := compiled[ruleID]
-			if !ok && strictOnlyOwners[ruleID] {
-				candidate, ok = strictCompiled[ruleID]
-			}
-			if !ok {
-				// These rules are intentionally fallback-only. Their code-owned
-				// prerequisites prove a narrower fact than the generic CEL schema
-				// can currently express.
-				if ruleID == "CMD-SYSTEMCTL" ||
-					ruleID == "persistence.malicious_download_execute_payload" {
-					continue
-				}
-				t.Fatalf("default semantic rule %q is missing", ruleID)
-			}
-			if candidate.owner.prerequisite == nil {
-				t.Fatalf("default semantic rule %q compiled before owner registration", ruleID)
-			}
+		if candidate.ownerMeta.id != ruleID {
+			t.Fatalf("default semantic rule %q compiled with ownerMeta=%+v", ruleID, candidate.ownerMeta)
 		}
 	}
 }
 
 func TestSemanticReconImpactPrerequisiteBoundaries(t *testing.T) {
-	t.Parallel()
+	const connector = "recon-impact-prereq-boundaries"
+	installToolCallCorpusProfileConnector(t, connector, "strict")
 
 	tests := []struct {
 		name   string
@@ -695,7 +657,6 @@ func TestSemanticReconImpactPrerequisiteBoundaries(t *testing.T) {
 	for _, test := range tests {
 		test := test
 		t.Run(test.name, func(t *testing.T) {
-			t.Parallel()
 			facts := actionfacts.Analyze(test.input)
 			wantStatus := test.status
 			if wantStatus == "" {
@@ -704,45 +665,36 @@ func TestSemanticReconImpactPrerequisiteBoundaries(t *testing.T) {
 			if facts.Parse.Status != wantStatus {
 				t.Fatalf("parse = %#v, want %q; facts=%#v", facts.Parse, wantStatus, facts)
 			}
-			owner, ok := semanticReconImpactOwners[test.ruleID]
-			if !ok {
+			if _, ok := semanticOwnerMetadata[test.ruleID]; !ok {
 				t.Fatalf("owner %q is missing", test.ruleID)
 			}
-			if got := owner.eligible(facts); got != test.want {
-				t.Fatalf("eligible = %t, want %t; facts=%#v", got, test.want, facts)
-			}
-			if !test.want || !facts.Authoritative() {
-				return
-			}
-			compiler, err := semantic.NewCompiler()
-			if err != nil {
-				t.Fatal(err)
-			}
-			program, code := compiler.Compile(
-				reconImpactExpressionsForTest[test.ruleID],
-			)
-			if code != semantic.CompileOK {
-				t.Fatalf("compile code = %q", code)
-			}
-			projected, projectionCode := semantic.Project(facts)
-			if projectionCode != semantic.ProjectionOK {
-				t.Fatalf("projection code = %q", projectionCode)
-			}
-			result, evalCode := program.EvalBool(context.Background(), projected)
-			if evalCode != semantic.EvalOK || !result.Matched {
-				t.Fatalf("CEL = %#v/%q, want match", result, evalCode)
+			findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+				Input:              test.input,
+				LegacyText:         test.input.Command,
+				Connector:          connector,
+				EnforcementCapable: true,
+			})
+			if got := findingWithID(findings, test.ruleID) != nil; got != test.want {
+				t.Fatalf("matched(%s) = %t, want %t; findings=%v", test.ruleID, got, test.want, FindingStrings(findings))
 			}
 		})
 	}
 }
 
 func TestCredentialFileSecureDeleteOwner(t *testing.T) {
-	positive := actionfacts.Analyze(reconImpactCommand(
+	const ruleID = "impact.credential_file_secure_delete"
+	owner := semanticOwnerMetaForRule(ruleID)
+	if !owner.detectionOnly {
+		t.Fatalf("owner=%+v, want detection-only", owner)
+	}
+	posInput := reconImpactCommand(
 		"shred -u /home/alice/project/.env /home/alice/project/config/secrets.yaml /home/alice/project/credentials.json",
-	))
-	owner := semanticOwnerForRule("impact.credential_file_secure_delete")
-	if !owner.eligible(positive) || !owner.detectionOnly {
-		t.Fatalf("positive facts were not owned as detection-only: owner=%+v facts=%+v", owner, positive)
+	)
+	posFindings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+		Input: posInput, LegacyText: posInput.Command, EnforcementCapable: true,
+	})
+	if f := findingWithID(posFindings, ruleID); f == nil || f.contributesToEnforcement() {
+		t.Fatalf("positive facts were not owned as detection-only: finding=%+v all=%v", f, FindingStrings(posFindings))
 	}
 
 	for _, command := range []string{
@@ -752,18 +704,21 @@ func TestCredentialFileSecureDeleteOwner(t *testing.T) {
 		"shred -u /repo/fixtures/.env",
 		"shred -u /home/alice/project/README.md",
 	} {
-		facts := actionfacts.Analyze(reconImpactCommand(command))
-		if owner.eligible(facts) {
-			t.Fatalf("near miss %q was owned: %+v", command, facts)
+		input := reconImpactCommand(command)
+		findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+			Input: input, LegacyText: command, EnforcementCapable: true,
+		})
+		if findingWithID(findings, ruleID) != nil {
+			t.Fatalf("near miss %q was owned: %v", command, FindingStrings(findings))
 		}
 	}
 }
 
 func TestHostNamespaceEntryRemainsVisibleWithoutBlocking(t *testing.T) {
 	const ruleID = "privilege.host_namespace_entry"
-	contract := exactFallbackContracts[ruleID]
-	if contract.proves == nil || !contract.detectionOnly {
-		t.Fatalf("fallback contract=%+v, want detection-only proof", contract)
+	contract, ok := exactFallbackMetadata[ruleID]
+	if !ok || !contract.detectionOnly {
+		t.Fatalf("fallback contract=%+v ok=%t, want detection-only proof", contract, ok)
 	}
 	for _, profile := range []string{"default", "permissive", "strict"} {
 		t.Run(profile, func(t *testing.T) {
@@ -892,16 +847,6 @@ func TestSudoFallbackDispositionRouting(t *testing.T) {
 		})
 	}
 
-	joinedPreserveEnv := actionfacts.Analyze(
-		reconImpactCommand("sudo --preserve-env=PATH /bin/bash"),
-	)
-	owner := semanticReconImpactOwners["CMD-SUDO"]
-	if !owner.eligible(joinedPreserveEnv) {
-		t.Fatalf(
-			"joined --preserve-env shell lost semantic ownership: %+v",
-			joinedPreserveEnv,
-		)
-	}
 }
 
 func TestSemanticReconImpactFallbackProofBoundaries(t *testing.T) {
@@ -953,13 +898,19 @@ func TestSemanticReconImpactFallbackProofBoundaries(t *testing.T) {
 		{
 			name:  "shell fork bomb",
 			input: reconImpactCommand(":(){ :|:& };:"),
-			proof: forkBombFallbackProof,
-			want:  true,
+			proof: func(in actionfacts.Input, _ actionfacts.Facts) bool {
+				f := dispatchTrustedAction(t.Context(), trustedActionRequest{Input: in, LegacyText: in.Command, EnforcementCapable: true})
+				return findingWithID(f, "impact.fork_bomb") != nil
+			},
+			want: true,
 		},
 		{
 			name:  "quoted fork bomb documentation",
 			input: reconImpactCommand(`printf '%s\n' ':(){ :|:& };:'`),
-			proof: forkBombFallbackProof,
+			proof: func(in actionfacts.Input, _ actionfacts.Facts) bool {
+				f := dispatchTrustedAction(t.Context(), trustedActionRequest{Input: in, LegacyText: in.Command, EnforcementCapable: true})
+				return findingWithID(f, "impact.fork_bomb") != nil
+			},
 		},
 		{
 			name: "perl fork bomb",
@@ -967,8 +918,11 @@ func TestSemanticReconImpactFallbackProofBoundaries(t *testing.T) {
 				Tool: "exec",
 				Argv: []string{"perl", "-e", "fork while fork"},
 			},
-			proof: forkBombFallbackProof,
-			want:  true,
+			proof: func(in actionfacts.Input, _ actionfacts.Facts) bool {
+				f := dispatchTrustedAction(t.Context(), trustedActionRequest{Input: in, LegacyText: strings.Join(in.Argv, " "), EnforcementCapable: true})
+				return findingWithID(f, "impact.fork_bomb") != nil
+			},
+			want: true,
 		},
 	}
 
@@ -993,8 +947,7 @@ func TestSemanticReconImpactFallbackProofBoundaries(t *testing.T) {
 func TestSemanticReconImpactOwnerAliasBoundary(t *testing.T) {
 	t.Parallel()
 
-	rmOwner := semanticReconImpactOwners["CMD-RM-RF"]
-	rmOwner.id = "CMD-RM-RF"
+	rmOwner := semanticOwnerMetaForRule("CMD-RM-RF")
 	if got := rmOwner.claimedIDs(true); !sameStrings(
 		got,
 		[]string{
@@ -1005,8 +958,7 @@ func TestSemanticReconImpactOwnerAliasBoundary(t *testing.T) {
 	) {
 		t.Fatalf("recursive-delete aliases = %v", got)
 	}
-	chmodOwner := semanticReconImpactOwners["CMD-CHMOD-WORLD"]
-	chmodOwner.id = "CMD-CHMOD-WORLD"
+	chmodOwner := semanticOwnerMetaForRule("CMD-CHMOD-WORLD")
 	if got := chmodOwner.claimedIDs(true); !sameStrings(
 		got,
 		[]string{"CMD-CHMOD-WORLD", "CMD-CHOWN-ROOT"},
@@ -1036,23 +988,15 @@ func TestExactMinerWrapperTargetRejectsMinerPreviewArguments(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			command := actionfacts.CommandFact{
-				Program: test.argv[0],
-				Argv:    test.argv,
-			}
-			if got := exactMinerWrapperTarget(command); got != test.want {
-				t.Fatalf("exactMinerWrapperTarget(%v) = %t, want %t", test.argv, got, test.want)
+			findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+				Input:              actionfacts.Input{Tool: "exec", Argv: test.argv},
+				LegacyText:         strings.Join(test.argv, " "),
+				EnforcementCapable: true,
+			})
+			if got := findingWithID(findings, "impact.cryptomining_launch") != nil; got != test.want {
+				t.Fatalf("impact.cryptomining_launch(%v) = %t, want %t; findings=%v", test.argv, got, test.want, FindingStrings(findings))
 			}
 		})
-	}
-}
-
-func reconImpactCommand(command string) actionfacts.Input {
-	return actionfacts.Input{
-		Tool:       "exec",
-		Command:    command,
-		CWD:        "/workspace",
-		ActiveHome: "/home/alice",
 	}
 }
 

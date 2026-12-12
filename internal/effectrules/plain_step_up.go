@@ -22,6 +22,7 @@ type plainStepUpProof struct {
 	checked      map[string]bool
 	resolved     map[string]plainResolvedPrefix
 	prefixChecks int
+	lexicalOnly  bool
 }
 
 type plainResolvedPrefix struct {
@@ -79,7 +80,8 @@ func stepUpTargetReasons(reasons []effects.Reason) bool {
 }
 
 func (p *plainStepUpProof) place(raw string) (string, bool) {
-	if !strings.HasPrefix(raw, "/") {
+	if !strings.HasPrefix(raw, "/") ||
+		strings.HasPrefix(raw, "/proc/self/") || strings.HasPrefix(raw, "/proc/thread-self/") {
 		return "", false
 	}
 	if p.checked == nil {
@@ -108,8 +110,12 @@ func (p *plainStepUpProof) place(raw string) (string, bool) {
 				p.prefixChecks++
 				plain, seen := p.checked[prefix]
 				if !seen {
-					info, err := os.Lstat(prefix)
-					plain = err == nil && info.IsDir() && info.Mode()&os.ModeSymlink == 0
+					if p.lexicalOnly && !strings.HasPrefix(prefix, "/proc/") && prefix != "/proc" && !strings.HasPrefix(prefix, "/dev/") {
+						plain = true
+					} else {
+						info, err := os.Lstat(prefix)
+						plain = err == nil && info.IsDir() && info.Mode()&os.ModeSymlink == 0
+					}
 					p.checked[prefix] = plain
 				}
 				if !plain {

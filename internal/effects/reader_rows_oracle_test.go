@@ -97,7 +97,7 @@ func TestReaderRowsMatchTheTools(t *testing.T) {
 	sort.Strings(progs)
 	checked, absent := 0, []string{}
 	for _, prog := range progs {
-		row, ok := posixTable[prog]
+		row, ok := posixTable()[prog]
 		if !ok {
 			t.Fatalf("%s: no row", prog)
 		}

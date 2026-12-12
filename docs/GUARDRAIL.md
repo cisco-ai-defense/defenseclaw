@@ -24,12 +24,16 @@ proxy topology:
   [`../internal/gateway/inspect.go`](../internal/gateway/inspect.go),
   [`../internal/gateway/inspector.go`](../internal/gateway/inspector.go), and
   the focused `inspect_*.go` tests;
-- Detection Engine v2 single-parse AST and semantic-effects analysis lives in
-  [`../internal/shellparse/`](../internal/shellparse/) (POSIX/Bash AST),
-  [`../internal/psparse/`](../internal/psparse/) (PowerShell AST), and
-  [`../internal/actionfacts/`](../internal/actionfacts/) (canonical AST wrapper
-  unwrapper, sound `UncertainEffect` lattice, single-source-of-truth path
-  extraction, and per-call `CallScope` memoization);
+- Detection Engine v2 (the sole detection engine as of 1.0.13, with legacy v1
+  retired) lives in [`../internal/shellparse/`](../internal/shellparse/)
+  (POSIX/Bash AST), [`../internal/psparse/`](../internal/psparse/) (PowerShell
+  AST), [`../internal/actionfacts/`](../internal/actionfacts/) (canonical AST
+  wrapper unwrapper, sound `UncertainEffect` lattice, and per-call `CallScope`
+  memoization), [`../internal/effects/`](../internal/effects/) (including
+  `fsres/` path resolvers),
+  [`../internal/effectrules/`](../internal/effectrules/) (structural behavioral
+  and credential rules), and
+  [`../internal/guardrail/decide/`](../internal/guardrail/decide/);
 - rule-pack parsing, suppression, correlation, and caching are in
   [`../internal/guardrail/`](../internal/guardrail/);
 - optional judge behavior is in

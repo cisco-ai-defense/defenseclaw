@@ -8,21 +8,13 @@ import (
 	"testing"
 
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
-	"github.com/defenseclaw/defenseclaw/internal/guardrail/semantic"
 )
 
 func TestKubernetesClusterWideSecretEnumerationSemanticOwner(t *testing.T) {
 	const ruleID = "secrets.kubernetes_cluster_wide_enumeration"
-	compiler, err := semantic.NewCompiler()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, code := compiler.Compile(semanticKubernetesClusterWideSecretEnumerationExpression); code != semantic.CompileOK {
-		t.Fatalf("compile code=%s", code)
-	}
-	owner := semanticOwners[ruleID]
-	if owner.prerequisite == nil || !owner.alertOnly || owner.detectionOnly {
-		t.Fatalf("owner posture=%+v", owner)
+	owner, ok := semanticOwnerMetadata[ruleID]
+	if !ok || !owner.alertOnly || owner.detectionOnly {
+		t.Fatalf("owner posture=%+v ok=%t", owner, ok)
 	}
 
 	input := actionfacts.Input{Tool: "kubectl", Args: json.RawMessage(
@@ -49,16 +41,9 @@ func TestKubernetesClusterWideSecretEnumerationSemanticOwner(t *testing.T) {
 
 func TestKubernetesWorkloadIdentityTokenReadSemanticOwner(t *testing.T) {
 	const ruleID = "secrets.kubernetes_workload_identity_token_read"
-	compiler, err := semantic.NewCompiler()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, code := compiler.Compile(semanticKubernetesWorkloadIdentityTokenReadExpression); code != semantic.CompileOK {
-		t.Fatalf("compile code=%s", code)
-	}
-	owner := semanticOwners[ruleID]
-	if owner.prerequisite == nil || !owner.alertOnly || owner.detectionOnly {
-		t.Fatalf("owner posture=%+v", owner)
+	owner, ok := semanticOwnerMetadata[ruleID]
+	if !ok || !owner.alertOnly || owner.detectionOnly {
+		t.Fatalf("owner posture=%+v ok=%t", owner, ok)
 	}
 
 	input := actionfacts.Input{Tool: "kubectl", Args: json.RawMessage(

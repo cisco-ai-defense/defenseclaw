@@ -18,6 +18,7 @@ package actionfacts
 
 import (
 	"strings"
+	"sync"
 
 	"github.com/defenseclaw/defenseclaw/internal/psparse"
 )
@@ -296,12 +297,12 @@ func (a *cradleAnalysis) commandDownloadDestination(command *psparse.Command) (s
 	words := cradleWords(command)
 	var destination psparse.Expr
 	switch {
-	case cradleFetchCmdlets[name]:
+	case cradleFetchCmdlets()[name]:
 		destination, ok = cradleParameterValue(words, func(parameter string) bool {
 			return parameter == "o" || parameter == "output" ||
 				len(parameter) >= 4 && strings.HasPrefix("outfile", parameter)
 		})
-	case cradleFileTransferPrograms[name]:
+	case cradleFileTransferPrograms()[name]:
 		switch strings.TrimSuffix(name, ".exe") {
 		case "start-bitstransfer":
 			destination, ok = cradleParameterValue(words, func(parameter string) bool {
@@ -354,7 +355,7 @@ func (a *cradleAnalysis) recordDownloads(statement psparse.Statement) {
 // recordExpressionDownload notes <client>.DownloadFile(<url>, <file>).
 func (a *cradleAnalysis) recordExpressionDownload(expression psparse.Expr) {
 	invoke, ok := expression.(*psparse.Invoke)
-	if !ok || !cradleFileDownloadMethods[strings.ToLower(invoke.Name)] ||
+	if !ok || !cradleFileDownloadMethods()[strings.ToLower(invoke.Name)] ||
 		!a.expressionIsClient(invoke.Target) || len(invoke.Args) < 2 {
 		return
 	}
@@ -375,7 +376,7 @@ func (a *cradleAnalysis) opensDownloadedFile(command *psparse.Command) bool {
 		}
 	}
 	name, named := cradleCommandName(command)
-	if !named || !cradleFileRunners[name] {
+	if !named || !cradleFileRunners()[name] {
 		return false
 	}
 	for _, word := range cradleWords(command) {
@@ -393,7 +394,7 @@ func (a *cradleAnalysis) opensDownloadedFile(command *psparse.Command) bool {
 // file this call downloaded.
 func (a *cradleAnalysis) readsDownloadedFile(command *psparse.Command) bool {
 	name, named := cradleCommandName(command)
-	if len(a.files) == 0 || !named || !cradleContentReaders[name] {
+	if len(a.files) == 0 || !named || !cradleContentReaders()[name] {
 		return false
 	}
 	for _, word := range cradleWords(command) {
@@ -494,10 +495,10 @@ func (a *cradleAnalysis) commandRuns(command *psparse.Command, flow bool) bool {
 		}
 		return false
 	}
-	if named && cradleLaunchers[name] && a.launcherRunsFetched(command, flow) {
+	if named && cradleLaunchers()[name] && a.launcherRunsFetched(command, flow) {
 		return true
 	}
-	if named && flow && cradleForEachCommands[name] && cradleBlockRunsItem(command) {
+	if named && flow && cradleForEachCommands()[name] && cradleBlockRunsItem(command) {
 		return true
 	}
 	if a.opensDownloadedFile(command) {
@@ -515,7 +516,7 @@ func (a *cradleAnalysis) commandRuns(command *psparse.Command, flow bool) bool {
 func (a *cradleAnalysis) expressionRuns(expression psparse.Expr) bool {
 	if invoke, ok := expression.(*psparse.Invoke); ok && strings.EqualFold(invoke.Name, "Invoke") {
 		return a.scriptBlockOfFetched(invoke.Target)
-	} else if ok && cradleScriptRunMethods[cradleMethodName(invoke.Name)] {
+	} else if ok && cradleScriptRunMethods()[cradleMethodName(invoke.Name)] {
 		for _, argument := range invoke.Args {
 			if a.expressionFetched(argument) {
 				return true
@@ -562,7 +563,7 @@ func cradleBlockRunsItem(command *psparse.Command) bool {
 					continue
 				}
 				for _, word := range cradleWords(inner) {
-					if variable, ok := word.value.(*psparse.Variable); ok && cradlePipelineItem[strings.ToLower(variable.Name)] {
+					if variable, ok := word.value.(*psparse.Variable); ok && cradlePipelineItem()[strings.ToLower(variable.Name)] {
 						return true
 					}
 				}
@@ -587,7 +588,7 @@ func (a *cradleAnalysis) scriptBlockOfFetched(expression psparse.Expr) bool {
 		}
 	case *psparse.Invoke:
 		method := cradleMethodName(typed.Name)
-		if !cradleScriptBuildMethods[method] {
+		if !cradleScriptBuildMethods()[method] {
 			return false
 		}
 		if method == "create" {
@@ -797,62 +798,81 @@ func cradleCommandName(command *psparse.Command) (string, bool) {
 var (
 	// cradleFetchCmdlets return the body, or write it to the file given by
 	// -OutFile (curl and wget: -o / --output).
-	cradleFetchCmdlets = map[string]bool{
-		"invoke-webrequest": true, "iwr": true, "invoke-restmethod": true, "irm": true,
-		"curl": true, "curl.exe": true, "wget": true, "wget.exe": true,
-	}
+	cradleFetchCmdlets = sync.OnceValue(func() map[string]bool {
+		return map[string]bool{
+			"invoke-webrequest": true, "iwr": true, "invoke-restmethod": true, "irm": true,
+			"curl": true, "curl.exe": true, "wget": true, "wget.exe": true,
+		}
+	})
 	// cradleFileTransferPrograms only ever write a file (their destination is
 	// found per program in cradleDownloadDestination).
-	cradleFileTransferPrograms = map[string]bool{
-		"start-bitstransfer": true, "bitsadmin": true, "bitsadmin.exe": true,
-		"certutil": true, "certutil.exe": true,
-	}
+	cradleFileTransferPrograms = sync.OnceValue(func() map[string]bool {
+		return map[string]bool{
+			"start-bitstransfer": true, "bitsadmin": true, "bitsadmin.exe": true,
+			"certutil": true, "certutil.exe": true,
+		}
+	})
 	// cradleDownloadMethods of a web client return the content;
 	// cradleFileDownloadMethods write it to the file named by the second
 	// argument.
-	cradleDownloadMethods = map[string]bool{
-		"downloadstring": true, "downloaddata": true, "openread": true,
-		"downloadstringtaskasync": true, "downloaddatataskasync": true,
-		"getstringasync": true, "getbytearrayasync": true, "getstreamasync": true,
-	}
-	cradleFileDownloadMethods = map[string]bool{
-		"downloadfile": true, "downloadfileasync": true, "downloadfiletaskasync": true,
-	}
+	cradleDownloadMethods = sync.OnceValue(func() map[string]bool {
+		return map[string]bool{
+			"downloadstring": true, "downloaddata": true, "openread": true,
+			"downloadstringtaskasync": true, "downloaddatataskasync": true,
+			"getstringasync": true, "getbytearrayasync": true, "getstreamasync": true,
+		}
+	})
+	cradleFileDownloadMethods = sync.OnceValue(func() map[string]bool {
+		return map[string]bool{
+			"downloadfile": true, "downloadfileasync": true, "downloadfiletaskasync": true,
+		}
+	})
 	// cradleScriptRunMethods run, or build a script block from, the text they
 	// are given ($ExecutionContext.InvokeCommand and the script block type).
-	cradleScriptRunMethods   = map[string]bool{"invokescript": true}
-	cradleScriptBuildMethods = map[string]bool{"create": true, "newscriptblock": true}
+	cradleScriptRunMethods   = sync.OnceValue(func() map[string]bool { return map[string]bool{"invokescript": true} })
+	cradleScriptBuildMethods = sync.OnceValue(func() map[string]bool { return map[string]bool{"create": true, "newscriptblock": true} })
 	// cradleForEachCommands run a script block once per piped item; the item is
 	// $_ or $PSItem.
-	cradleForEachCommands = map[string]bool{"foreach-object": true, "%": true, "foreach": true}
-	cradlePipelineItem    = map[string]bool{"_": true, "psitem": true}
+	cradleForEachCommands = sync.OnceValue(func() map[string]bool { return map[string]bool{"foreach-object": true, "%": true, "foreach": true} })
+	cradlePipelineItem    = sync.OnceValue(func() map[string]bool { return map[string]bool{"_": true, "psitem": true} })
 	// cradleLaunchers are PowerShell hosts: they run what -Command,
 	// -EncodedCommand or -File names, or what arrives on stdin.
-	cradleLaunchers = map[string]bool{
-		"powershell": true, "powershell.exe": true, "pwsh": true, "pwsh.exe": true,
-	}
+	cradleLaunchers = sync.OnceValue(func() map[string]bool {
+		return map[string]bool{
+			"powershell": true, "powershell.exe": true, "pwsh": true, "pwsh.exe": true,
+		}
+	})
 	// cradleFileRunners open a file operand and run it: the call operators are
 	// handled structurally, these are commands that take the file as an operand.
-	cradleFileRunners = map[string]bool{
-		"start-process": true, "saps": true, "start": true, "invoke-item": true, "ii": true,
-		"cmd": true, "cmd.exe": true, "powershell": true, "powershell.exe": true,
-		"pwsh": true, "pwsh.exe": true, "wscript": true, "wscript.exe": true,
-		"cscript": true, "cscript.exe": true, "mshta": true, "mshta.exe": true,
-		"rundll32": true, "rundll32.exe": true, "regsvr32": true, "regsvr32.exe": true,
-		"msiexec": true, "msiexec.exe": true,
-	}
+	cradleFileRunners = sync.OnceValue(func() map[string]bool {
+		return map[string]bool{
+			"start-process": true, "saps": true, "start": true, "invoke-item": true, "ii": true,
+			"cmd": true, "cmd.exe": true, "powershell": true, "powershell.exe": true,
+			"pwsh": true, "pwsh.exe": true, "wscript": true, "wscript.exe": true,
+			"cscript": true, "cscript.exe": true, "mshta": true, "mshta.exe": true,
+			"rundll32": true, "rundll32.exe": true, "regsvr32": true, "regsvr32.exe": true,
+			"msiexec": true, "msiexec.exe": true,
+		}
+	})
 	// cradleContentReaders read a file's text; the text of a file just
 	// downloaded is fetched content.
-	cradleContentReaders = map[string]bool{
-		"get-content": true, "gc": true, "cat": true, "type": true,
-	}
+	cradleContentReaders = sync.OnceValue(func() map[string]bool {
+		return map[string]bool{
+			"get-content": true, "gc": true, "cat": true, "type": true,
+		}
+	})
 )
 
-func cradleFetchCommand(name string) bool { return cradleFetchCmdlets[name] }
+func cradleFetchCommand(name string) bool { return cradleFetchCmdlets()[name] }
 
 // cradleWritesFile reports a fetch whose body goes to a file, not to the
 // output (-OutFile, curl -o/--output).
 func cradleWritesFile(command *psparse.Command) bool {
+	for _, r := range command.Redirs {
+		if r != nil && r.Merge == "" && (r.Op == ">" || r.Op == ">>" || r.Op == "1>" || r.Op == "1>>" || r.Op == "*>" || r.Op == "*>>") {
+			return true
+		}
+	}
 	writes, passThru := false, false
 	for _, element := range command.Elements {
 		parameter, ok := element.(*psparse.Parameter)
@@ -871,7 +891,7 @@ func cradleWritesFile(command *psparse.Command) bool {
 	return writes && !passThru
 }
 
-func cradleDownloadMethod(name string) bool { return cradleDownloadMethods[strings.ToLower(name)] }
+func cradleDownloadMethod(name string) bool { return cradleDownloadMethods()[strings.ToLower(name)] }
 
 func cradleClientType(name string) bool {
 	lower := strings.ToLower(name)

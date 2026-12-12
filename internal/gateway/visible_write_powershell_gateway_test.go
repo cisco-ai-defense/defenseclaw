@@ -73,7 +73,7 @@ func TestR104Refix4PowerShellNewlineWrite(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			input.Command = tc.command
-			if got := trustedWindowsLocationAuthorizedKeysWrite(input); got != tc.block {
+			if got := v2ProvesAuthorizedKeysWrite(t.Context(), trustedActionRequest{Input: input}); got != tc.block {
 				t.Fatalf("protected write = %v, want %v", got, tc.block)
 			}
 		})

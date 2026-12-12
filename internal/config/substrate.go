@@ -19,11 +19,11 @@ package config
 import (
 	"errors"
 	"fmt"
+	"github.com/defenseclaw/defenseclaw/internal/lazyregexp"
 	"math"
 	"net"
 	"net/url"
 	"path"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -195,7 +195,7 @@ var substrateReservedNamespaces = []string{"default", "kube-system", "kube-publi
 
 // substrateBasicUserRE is secretbind's basic_user rule: printable ASCII,
 // no space and no ":" (RV3 P3-7).
-var substrateBasicUserRE = regexp.MustCompile(`^[!-9;-~]{1,128}$`)
+var substrateBasicUserRE = lazyregexp.New(`^[!-9;-~]{1,128}$`)
 
 // EffectiveMode is the self-service mode, bindings when unset.
 func (s SubstrateSelfServiceSecretsConfig) EffectiveMode() string {
@@ -251,8 +251,8 @@ func (s SubstrateSelfServiceSecretsConfig) EffectiveAskTimeout() time.Duration {
 }
 
 var (
-	substrateTemplateNameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
-	substrateHeaderNameRE   = regexp.MustCompile(`^[A-Za-z0-9!#$%&'*+.^_|~-]{1,64}$`)
+	substrateTemplateNameRE = lazyregexp.New(`^[a-z0-9][a-z0-9-]{0,62}$`)
+	substrateHeaderNameRE   = lazyregexp.New(`^[A-Za-z0-9!#$%&'*+.^_|~-]{1,64}$`)
 )
 
 // SubstrateTemplatesConfig is how the controller admits templates (PLAN
@@ -312,7 +312,7 @@ type SubstrateRegistryAuthConfig struct {
 
 // substrateECRHostRe is an Amazon ECR private registry host: account,
 // optional FIPS endpoint, region, and the partition's domain.
-var substrateECRHostRe = regexp.MustCompile(`^([0-9]{12})\.dkr\.ecr(-fips)?\.([a-z]{2}(?:-[a-z]+)+-[0-9]+)\.amazonaws\.com(?:\.cn)?$`)
+var substrateECRHostRe = lazyregexp.New(`^([0-9]{12})\.dkr\.ecr(-fips)?\.([a-z]{2}(?:-[a-z]+)+-[0-9]+)\.amazonaws\.com(?:\.cn)?$`)
 
 // ParseECRRegistryHost splits an Amazon ECR registry host into its account
 // and region; fips is true for a dkr.ecr-fips host.
@@ -1167,9 +1167,9 @@ func (s SubstrateConfig) LauncherAtespace(atespace string) (string, bool) {
 }
 
 var (
-	substratePlaceholderRe  = regexp.MustCompile(`^[A-Z_][A-Z0-9_]*$`)
-	substrateProfileRe      = regexp.MustCompile(`^[A-Za-z0-9_.*?\[\]-]+$`)
-	substrateAtespaceGlobRe = regexp.MustCompile(`^[a-z0-9*?\[\]-]{1,63}$`)
+	substratePlaceholderRe  = lazyregexp.New(`^[A-Z_][A-Z0-9_]*$`)
+	substrateProfileRe      = lazyregexp.New(`^[A-Za-z0-9_.*?\[\]-]+$`)
+	substrateAtespaceGlobRe = lazyregexp.New(`^[a-z0-9*?\[\]-]{1,63}$`)
 )
 
 // Validate checks substrate: whether or not it is enabled, so a typo fails
@@ -1628,7 +1628,7 @@ func (s *SubstrateConfig) validateTemplates(bad func(key, format string, a ...an
 	}
 }
 
-var substrateDigestRe = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+var substrateDigestRe = lazyregexp.New(`^sha256:[0-9a-f]{64}$`)
 
 // ValidateManaged applies the managed-enterprise rules (D8): the callout
 // always fails closed (extproc.failure_mode and extproc.chain.failure_mode
@@ -1751,7 +1751,7 @@ func (m *ProfileMatchSubstrate) validate(prefix string) error {
 // same as identity.WorkloadSubjectPattern (config does not import the
 // identity package): exact, or a prefix ending in ":*" or "/*" with a
 // separator before the last one (so repo:* is refused, repo:acme/* is not).
-var substrateWorkloadSubjectRe = regexp.MustCompile(`^(?:[^*]+|[^*]*[:/][^*]+[:/]\*)$`)
+var substrateWorkloadSubjectRe = lazyregexp.New(`^(?:[^*]+|[^*]*[:/][^*]+[:/]\*)$`)
 
 const substrateWorkloadSubjectHint = `%q must be exact or end in ":*" or "/*" (for example repo:acme/web:*); a raw prefix such as repo:acme/web* also trusts repo:acme/web-evil, a wildcard right after the first segment (repo:*) trusts every repository of the issuer, and a bare * trusts everything`
 

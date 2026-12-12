@@ -10,22 +10,14 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
 	"github.com/defenseclaw/defenseclaw/internal/config"
-	"github.com/defenseclaw/defenseclaw/internal/guardrail/semantic"
 )
 
 const sqlSensitiveServerFileReadRuleID = "secrets.sql_sensitive_server_file_read"
 
 func TestSQLSensitiveServerFileReadSemanticOwnerAndCEL(t *testing.T) {
-	compiler, err := semantic.NewCompiler()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, code := compiler.Compile(semanticSQLSensitiveServerFileReadExpression); code != semantic.CompileOK {
-		t.Fatalf("compile code=%s", code)
-	}
-	owner := semanticOwners[sqlSensitiveServerFileReadRuleID]
-	if owner.prerequisite == nil || owner.detectionOnly || !owner.alertOnly {
-		t.Fatalf("owner posture=%+v", owner)
+	owner, ok := semanticOwnerMetadata[sqlSensitiveServerFileReadRuleID]
+	if !ok || owner.detectionOnly || !owner.alertOnly {
+		t.Fatalf("owner posture=%+v ok=%t", owner, ok)
 	}
 
 	input := gatewaySQLSensitiveServerFileReadInput(
@@ -35,8 +27,8 @@ func TestSQLSensitiveServerFileReadSemanticOwnerAndCEL(t *testing.T) {
 		"SELECT LOAD_FILE('/etc/passwd');",
 	)
 	facts := actionfacts.Analyze(input)
-	if !owner.eligible(facts) || !facts.Authoritative() {
-		t.Fatalf("exact structured action not owned: %+v", facts)
+	if !facts.Authoritative() {
+		t.Fatalf("exact structured action not authoritative: %+v", facts)
 	}
 	findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
 		Input: input, EnforcementCapable: true,

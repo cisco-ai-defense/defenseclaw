@@ -8,15 +8,18 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"sync"
 )
 
-var directoryCredentialPrograms = map[string]struct{}{
-	"crackmapexec":  {},
-	"getnpusers.py": {}, "getuserspns.py": {}, "hashcat": {},
-	"hashcat.exe": {}, "impacket-getnpusers": {},
-	"impacket-getuserspns": {}, "impacket-secretsdump": {},
-	"john": {}, "john.exe": {}, "netexec": {}, "nxc": {}, "secretsdump.py": {},
-}
+var directoryCredentialPrograms = sync.OnceValue(func() map[string]struct{} {
+	return map[string]struct{}{
+		"crackmapexec":  {},
+		"getnpusers.py": {}, "getuserspns.py": {}, "hashcat": {},
+		"hashcat.exe": {}, "impacket-getnpusers": {},
+		"impacket-getuserspns": {}, "impacket-secretsdump": {},
+		"john": {}, "john.exe": {}, "netexec": {}, "nxc": {}, "secretsdump.py": {},
+	}
+})
 
 // ExactDirectoryCredentialAcquisition reports whether one or more commands in
 // the action prove a reviewed credential-acquisition grammar.
@@ -87,7 +90,7 @@ func DirectoryCredentialAcquisitionSafeNegative(facts Facts) bool {
 	}
 	found := false
 	for _, command := range facts.Commands {
-		if _, candidate := directoryCredentialPrograms[strings.ToLower(command.Program)]; !candidate {
+		if _, candidate := directoryCredentialPrograms()[strings.ToLower(command.Program)]; !candidate {
 			continue
 		}
 		found = true
@@ -304,7 +307,7 @@ func exactDirectoryCredentialCommand(
 	command = unwrapDirectoryCredentialTimeout(command)
 	command = unwrapDirectoryCredentialPythonScript(command)
 	program := strings.ToLower(command.Program)
-	if _, ok := directoryCredentialPrograms[program]; !ok {
+	if _, ok := directoryCredentialPrograms()[program]; !ok {
 		return "", false
 	}
 	switch program {
@@ -315,14 +318,14 @@ func exactDirectoryCredentialCommand(
 		}
 	case "impacket-secretsdump", "secretsdump.py":
 		args := command.Argv[1:]
-		if exactCredentialToolTarget(args, secretsDumpValueOptions) ||
+		if exactCredentialToolTarget(args, secretsDumpValueOptions()) ||
 			exactLocalSecretsDump(args) {
 			return DirectoryCredentialSecretsDump, true
 		}
 	case "impacket-getuserspns", "getuserspns.py":
 		if (hasExactOption(command.Argv[1:], "-request") ||
 			hasOptionWithStaticValue(command.Argv[1:], "-request-user")) &&
-			exactCredentialToolTarget(command.Argv[1:], directoryRequestValueOptions) {
+			exactCredentialToolTarget(command.Argv[1:], directoryRequestValueOptions()) {
 			return DirectoryCredentialKerberoast, true
 		}
 	case "impacket-getnpusers", "getnpusers.py":
@@ -332,7 +335,7 @@ func exactDirectoryCredentialCommand(
 			hasExactOption(args, "-no-pass") ||
 			hasOptionWithStaticValue(args, "-outputfile")
 		if requestsHashes &&
-			exactCredentialToolTarget(args, directoryRequestValueOptions) {
+			exactCredentialToolTarget(args, directoryRequestValueOptions()) {
 			return DirectoryCredentialASREPRoast, true
 		}
 	case "hashcat", "hashcat.exe":
@@ -453,7 +456,7 @@ func unwrapDirectoryCredentialTimeout(command CommandFact) CommandFact {
 	}
 	index++
 	program := commandProgram(command.Argv[index])
-	if _, ok := directoryCredentialPrograms[program]; !ok {
+	if _, ok := directoryCredentialPrograms()[program]; !ok {
 		return command
 	}
 	command.Program = program
@@ -516,21 +519,25 @@ func exactLocalSecretsDump(args []string) bool {
 		hasOptionWithStaticValue(args, "-system")
 }
 
-var directoryRequestValueOptions = map[string]struct{}{
-	"-dc-host": {}, "-dc-ip": {}, "-debug": {}, "-hashes": {},
-	"-format": {}, "-k": {}, "-no-pass": {}, "-outputfile": {}, "-password": {},
-	"-request": {}, "-request-user": {}, "-save": {}, "-stealth": {},
-	"-target-domain": {}, "-ts": {}, "-usersfile": {},
-}
+var directoryRequestValueOptions = sync.OnceValue(func() map[string]struct{} {
+	return map[string]struct{}{
+		"-dc-host": {}, "-dc-ip": {}, "-debug": {}, "-hashes": {},
+		"-format": {}, "-k": {}, "-no-pass": {}, "-outputfile": {}, "-password": {},
+		"-request": {}, "-request-user": {}, "-save": {}, "-stealth": {},
+		"-target-domain": {}, "-ts": {}, "-usersfile": {},
+	}
+})
 
-var secretsDumpValueOptions = map[string]struct{}{
-	"-debug": {}, "-dc-ip": {}, "-exec-method": {}, "-hashes": {},
-	"-history": {}, "-just-dc": {}, "-just-dc-ntlm": {},
-	"-just-dc-user": {}, "-k": {}, "-keylist": {}, "-ldapfilter": {},
-	"-no-pass": {}, "-ntds": {}, "-outputfile": {}, "-pwd-last-set": {},
-	"-resumefile": {}, "-sam": {}, "-security": {}, "-system": {},
-	"-target-ip": {}, "-ts": {}, "-use-vss": {}, "-user-status": {},
-}
+var secretsDumpValueOptions = sync.OnceValue(func() map[string]struct{} {
+	return map[string]struct{}{
+		"-debug": {}, "-dc-ip": {}, "-exec-method": {}, "-hashes": {},
+		"-history": {}, "-just-dc": {}, "-just-dc-ntlm": {},
+		"-just-dc-user": {}, "-k": {}, "-keylist": {}, "-ldapfilter": {},
+		"-no-pass": {}, "-ntds": {}, "-outputfile": {}, "-pwd-last-set": {},
+		"-resumefile": {}, "-sam": {}, "-security": {}, "-system": {},
+		"-target-ip": {}, "-ts": {}, "-use-vss": {}, "-user-status": {},
+	}
+})
 
 func exactCredentialToolTarget(args []string, known map[string]struct{}) bool {
 	for _, arg := range args {

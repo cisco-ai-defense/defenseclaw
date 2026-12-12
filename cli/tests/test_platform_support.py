@@ -134,7 +134,12 @@ def test_windows_taxonomy_matches_go_mirror_and_has_reasons() -> None:
         assert support.reason.strip(), name
 
     go_source = (
-        Path(__file__).resolve().parents[2] / "internal" / "gateway" / "connector" / "platform_support.go"
+        Path(__file__).resolve().parents[2]
+        / "internal"
+        / "gateway"
+        / "connector"
+        / "connectormeta"
+        / "meta.go"
     ).read_text(encoding="utf-8")
     go_status = {
         SUPPORTED: "PlatformSupported",

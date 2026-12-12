@@ -169,11 +169,16 @@ func TestBoxRunContainsOnIngressLoss(t *testing.T) {
 	ingress.Store(true)
 	observed := make(chan struct{}, 1)
 	r, err := New(Options{DataDir: store.dataDir, IngressReady: func() bool {
-		select {
-		case observed <- struct{}{}:
-		default:
+		// Load before signalling observed so the test goroutine cannot flip
+		// ingress to false before Run records seenLive on its initial probe.
+		live := ingress.Load()
+		if live {
+			select {
+			case observed <- struct{}{}:
+			default:
+			}
 		}
-		return ingress.Load()
+		return live
 	}})
 	if err != nil {
 		t.Fatal(err)

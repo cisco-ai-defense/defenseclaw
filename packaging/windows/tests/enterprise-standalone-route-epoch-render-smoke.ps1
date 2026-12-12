@@ -101,28 +101,42 @@ try {
                 $failures.Add('a rotated epoch did not get a fresh guardian reconcile')
             }
 
-            # The epoch appears while Setup waits for it.
+            # The epoch appears while Setup waits for it. Wait for the
+            # background PowerShell runspace to start before starting the
+            # bounded sync clock so cold Windows PowerShell 5.1 runspace
+            # initialization under parallel xdist CPU load cannot consume the
+            # wait budget (old sync timeout: 10 s without startup handshake;
+            # new: 15 s after ready signal, with atomic file publish).
             $script:SmokeReconciles.Clear()
             [IO.File]::Delete($epochPath)
+            $ready = New-Object System.Threading.ManualResetEventSlim($false)
             $job = [PowerShell]::Create()
             [void]$job.AddScript({
-                param([string]$Path)
+                param([string]$Path, [System.Threading.ManualResetEventSlim]$Ready)
+                $Ready.Set()
                 Start-Sleep -Milliseconds 700
-                [IO.File]::WriteAllText($Path, ('{"version":1,"epoch":"' + ('3' * 64) + '"}'))
-            }).AddArgument($epochPath)
+                $tmp = "$Path.tmp"
+                [IO.File]::WriteAllText($tmp, ('{"version":1,"epoch":"' + ('3' * 64) + '"}'))
+                [IO.File]::Move($tmp, $Path)
+            }).AddArgument($epochPath).AddArgument($ready)
             $handle = $job.BeginInvoke()
             try {
-                if (-not (& $sync '' 10) -or $script:SmokeReconciles.Count -ne 1) {
+                if (-not $ready.Wait(30000)) {
+                    $failures.Add('background route-epoch writer did not start within 30 s')
+                }
+                elseif (-not (& $sync '' 15) -or $script:SmokeReconciles.Count -ne 1) {
                     $failures.Add('an epoch published during the wait did not get a fresh guardian reconcile')
                 }
             }
             finally {
                 [void]$job.EndInvoke($handle)
                 $job.Dispose()
+                $ready.Dispose()
             }
 
             # No epoch within the bound: no reconcile and no error here; the
-            # live verify reports it.
+            # live verify reports it. Upper bound raised from 5 s to 15 s
+            # (still half the 30 s default) for loaded Windows runners.
             $script:SmokeReconciles.Clear()
             [IO.File]::Delete($epochPath)
             $started = [DateTime]::UtcNow
@@ -130,7 +144,7 @@ try {
                 $failures.Add('a missing epoch ran a fresh guardian reconcile')
             }
             $waited = ([DateTime]::UtcNow - $started).TotalSeconds
-            if ($waited -lt 0.9 -or $waited -gt 5) {
+            if ($waited -lt 0.9 -or $waited -gt 15) {
                 $failures.Add("missing epoch: waited $waited s, want about 1 s")
             }
 

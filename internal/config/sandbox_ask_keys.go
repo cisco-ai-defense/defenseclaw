@@ -19,7 +19,7 @@ package config
 import (
 	"errors"
 	"fmt"
-	"regexp"
+	"github.com/defenseclaw/defenseclaw/internal/lazyregexp"
 	"slices"
 	"strings"
 )
@@ -60,9 +60,9 @@ const (
 var (
 	// sandboxHostPattern is a lower-case DNS name, or "*." and one, as in
 	// an EgressPolicy rule.
-	sandboxHostPattern = regexp.MustCompile(`^(\*\.)?[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$`)
-	sandboxHTTPMethod  = regexp.MustCompile(`^[A-Z]{3,10}$`)
-	sandboxURLRuleName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+	sandboxHostPattern = lazyregexp.New(`^(\*\.)?[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$`)
+	sandboxHTTPMethod  = lazyregexp.New(`^[A-Z]{3,10}$`)
+	sandboxURLRuleName = lazyregexp.New(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 )
 
 func sandboxHostPatternOK(h string) bool {

@@ -68,7 +68,7 @@ func scanWgetUploadOptions(argv []string) (files, positional []string, unresolve
 			}
 		default:
 			for offset := 1; offset < len(arg); offset++ {
-				spec, ok := wgetShortOptionSpecs[arg[offset]]
+				spec, ok := wgetShortOptionSpecs()[arg[offset]]
 				if !ok {
 					unresolved = true
 					break
@@ -101,7 +101,7 @@ func resolveWgetLongOption(name string) (wgetOptionSpec, bool) {
 	}
 	var found wgetOptionSpec
 	matches := 0
-	for key, spec := range wgetLongOptionSpecs {
+	for key, spec := range wgetLongOptionSpecs() {
 		if strings.HasPrefix(key, name) && (matches == 0 || spec.name != found.name) {
 			found = spec
 			matches++

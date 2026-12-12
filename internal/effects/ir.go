@@ -98,7 +98,10 @@ type Cmd struct {
 	Pipeline bool
 	// PipeLast marks the last stage of a POSIX pipeline (see Pipeline).
 	PipeLast bool
-	Async    bool
+	// DeclBuiltin marks a declaration builtin (export/declare/typeset/readonly/local)
+	// whose redirections are opened before the builtin executes (GAP-0428).
+	DeclBuiltin bool
+	Async       bool
 	// ChildList marks a command inside a backgrounded compound or && / || list
 	// (`{ ...; } &`, `a || b &`): bash runs the whole list in a child shell, so
 	// an exit or exec there does not end this one (GAP-0218).
@@ -231,7 +234,10 @@ type Assign struct {
 	// variable's type (-l -u -c -i -a -A): the value is no longer what was written.
 	Attr bool
 	// NameRef marks `declare -n`: the name is a reference to another variable.
-	NameRef bool
+	NameRef   bool
+	Local     bool // local, or declare/typeset without -g (scoped to function frame)
+	LocalOnly bool // local builtin (error/no-op outside a function)
+	NoAssign  bool // declare/typeset -p/-f/-F before operands (prints, does not assign)
 }
 
 // RedirOp is the kind of a redirection.

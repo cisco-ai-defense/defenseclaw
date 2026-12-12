@@ -48,6 +48,8 @@ func (l *lazyRegexp) MatchString(s string) bool { return l.compiled().MatchStrin
 
 func (l *lazyRegexp) Match(b []byte) bool { return l.compiled().Match(b) }
 
+func (l *lazyRegexp) FindString(s string) string { return l.compiled().FindString(s) }
+
 func (l *lazyRegexp) FindStringSubmatch(s string) []string {
 	return l.compiled().FindStringSubmatch(s)
 }

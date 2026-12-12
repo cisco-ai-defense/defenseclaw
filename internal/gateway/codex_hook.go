@@ -311,26 +311,37 @@ func (a *APIServer) evaluateCodexHookForProfile(
 			toolArgsAbsent:      req.ToolInput == nil,
 			hookEvent:           req.HookEventName,
 		}
+		codexCmdText := codexExactMapString(req.ToolInput, "command")
+		codexActiveHome := hookActiveHome(ctx)
+		codexExplicitPOSIX := (runtime.GOOS == "windows" && windowsHookHost() && windowsShapedPath(codexActiveHome) && explicitPOSIXPathForHome(toolCWD, codexActiveHome) && !v2HasDriveBackslash(codexCmdText) && !v2LooksNativePowerShellCommand(codexCmdText)) ||
+			v2LooksUnmistakablePOSIXOrZsh(codexCmdText)
 		command, commandTool := sandboxShellCommand(ctx, "codex", req.HookEventName, toolName, actionTool, toolArgs)
 		if command == nil {
-			command, commandTool = codexPowerShellCommand(toolName, toolArgs)
+			if codexExplicitPOSIX {
+				if plainCmd, ok := connector.ShellCommandArgs("codex", toolName, toolArgs); ok {
+					command, commandTool = plainCmd, actionTool
+				}
+			} else {
+				command, commandTool = codexPowerShellCommand(toolName, toolArgs)
+			}
 		}
 		actionInput := actionfacts.Input{
 			Tool:                     actionTool,
 			Args:                     toolArgs,
 			CWD:                      toolCWD,
-			ActiveHome:               hookActiveHome(ctx),
+			ActiveHome:               codexActiveHome,
 			WindowsHookHost:          windowsHookHost() && !isSandboxHookRequest(ctx),
 			ToolResourceIdentity:     resourceIdentity,
 			CredentialLineageHMACKey: activeToolValueLineageProcessKey.material,
 		}
-		windowsReadings := windowsHookHost() && !isSandboxHookRequest(ctx) &&
+		windowsReadings := windowsHookHost() && !isSandboxHookRequest(ctx) && !codexExplicitPOSIX &&
 			(cfg == nil || !cfg.SecureClientIntegration())
 		var windowsPowerShellReading *windowsHintedReading
+		grammarPlaced := false
 		if windowsReadings {
 			actionInput.WindowsPowerShellShell = windowsToolRunsPowerShell("codex", actionTool)
-			actionInput.DialectHint, windowsPowerShellReading = selectWindowsShellDialectReading(
-				toolName, codexExactMapString(req.ToolInput, "command"), actionInput,
+			actionInput.DialectHint, windowsPowerShellReading, grammarPlaced = selectWindowsShellDialectPlacement(
+				toolName, codexCmdText, actionInput,
 			)
 		}
 		verdict = a.inspectSandboxShellToolPolicyCtx(ctx, toolRequest, trustedActionRequest{
@@ -348,6 +359,7 @@ func (a *APIServer) evaluateCodexHookForProfile(
 			guestToolCWDUnresolved:        guestWorkdirUnresolved,
 			windowsDialectReadings:        windowsReadings,
 			windowsPowerShellReading:      windowsPowerShellReading,
+			grammarPlacementTwin:          grammarPlaced,
 			record:                        toolChainRecorderFromContext(ctx),
 		}, command, commandTool)
 		if decision, matched := a.codexMCPAssetDecision(ctx, req); matched {
@@ -3629,14 +3641,6 @@ func codexTrustedSourceDirectory(realCWD, root string) bool {
 func codexSingleLinkRegularFile(path string, info os.FileInfo) bool {
 	return path != "" && info != nil && info.Mode().IsRegular() &&
 		codexSourceFileHasSingleLink(path, info)
-}
-
-func fixtureOrGuardrailSourcePathLexical(path, cwd string) bool {
-	relative, ok := trustedWorkspaceRelativePath(path, cwd)
-	if !ok {
-		return false
-	}
-	return fixtureOrGuardrailSourceRelativePath(relative)
 }
 
 func fixtureOrGuardrailSourceRelativePath(relative string) bool {

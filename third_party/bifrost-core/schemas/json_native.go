@@ -1,28 +1,28 @@
-//go:build !tinygo && !wasm
-
 package schemas
 
 import (
 	"bytes"
 	"encoding/json"
 	"reflect"
-
-	"github.com/bytedance/sonic"
 )
 
-// Marshal encodes v to JSON bytes using the high-performance sonic library.
+// Marshal encodes v to JSON bytes using the standard library.
 func Marshal(v interface{}) ([]byte, error) {
-	return sonic.Marshal(v)
+	return json.Marshal(v)
 }
 
-// MarshalString encodes v to a JSON string using sonic.
+// MarshalString encodes v to a JSON string using the standard library.
 func MarshalString(v interface{}) (string, error) {
-	return sonic.MarshalString(v)
+	data, err := json.Marshal(v)
+	if err != nil {
+		return "", err
+	}
+	return string(data), nil
 }
 
-// Unmarshal decodes JSON data into v using sonic.
+// Unmarshal decodes JSON data into v using the standard library.
 func Unmarshal(data []byte, v interface{}) error {
-	return sonic.Unmarshal(data, v)
+	return json.Unmarshal(data, v)
 }
 
 // Compact removes insignificant whitespace from JSON-encoded src
@@ -32,15 +32,14 @@ func Compact(dst *bytes.Buffer, src []byte) error {
 }
 
 // MarshalSorted encodes v to JSON with map keys sorted alphabetically.
-// Use this when deterministic output is needed (e.g., hashing, caching keys).
-// Uses sonic.ConfigStd which has SortMapKeys enabled.
+// Go's encoding/json sorts map keys deterministically.
 func MarshalSorted(v interface{}) ([]byte, error) {
-	return sonic.ConfigStd.Marshal(v)
+	return json.Marshal(v)
 }
 
 // MarshalSortedIndent encodes v to indented JSON with map keys sorted alphabetically.
 func MarshalSortedIndent(v interface{}, prefix, indent string) ([]byte, error) {
-	return sonic.ConfigStd.MarshalIndent(v, prefix, indent)
+	return json.MarshalIndent(v, prefix, indent)
 }
 
 // ConvertViaJSON converts src to type T via JSON round-trip using sorted marshaling.
@@ -60,18 +59,13 @@ func ConvertViaJSON[T any](src interface{}) (T, error) {
 
 // MarshalDeeplySorted encodes v to JSON with all map keys sorted alphabetically,
 // including nested maps inside OrderedMap and other custom types with MarshalJSON.
-// This ensures fully deterministic output for hashing/caching purposes.
-//
-// Unlike MarshalSorted which relies on sonic's SortMapKeys (which doesn't affect
-// types with custom MarshalJSON like OrderedMap), this function first normalizes
-// the entire structure to plain maps, then marshals with sorted keys.
 func MarshalDeeplySorted(v interface{}) ([]byte, error) {
 	normalized := normalizeForSortedMarshal(v)
-	return sonic.ConfigStd.Marshal(normalized)
+	return json.Marshal(normalized)
 }
 
 // normalizeForSortedMarshal recursively converts OrderedMaps and structs to plain maps
-// so that sonic.ConfigStd.Marshal will sort all keys deterministically.
+// so that json.Marshal will sort all keys deterministically.
 func normalizeForSortedMarshal(v interface{}) interface{} {
 	if v == nil {
 		return nil
@@ -108,8 +102,6 @@ func normalizeForSortedMarshal(v interface{}) interface{} {
 		}
 		return result
 	default:
-		// Intentional round-trip: converts structs with custom MarshalJSON into plain
-		// maps so sonic.ConfigStd can sort all keys. Cannot use sjson since input is a Go struct.
 		rv := reflect.ValueOf(v)
 		if rv.Kind() == reflect.Ptr {
 			if rv.IsNil() {
@@ -118,16 +110,14 @@ func normalizeForSortedMarshal(v interface{}) interface{} {
 			rv = rv.Elem()
 		}
 		if rv.Kind() == reflect.Struct {
-			// Marshal struct to JSON, then unmarshal to map for normalization
-			data, err := sonic.Marshal(v)
+			data, err := json.Marshal(v)
 			if err != nil {
 				return v
 			}
 			var m map[string]interface{}
-			if err := sonic.Unmarshal(data, &m); err != nil {
+			if err := json.Unmarshal(data, &m); err != nil {
 				return v
 			}
-			// Recursively normalize the resulting map
 			return normalizeForSortedMarshal(m)
 		}
 		return v

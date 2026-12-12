@@ -13,7 +13,7 @@ package observability
 import "testing"
 
 func TestGeneratedRuntimeCanaryContractIsFailClosed(t *testing.T) {
-	contract := generatedSpanModelChatDescriptor{}.familyTraceContract()
+	contract := generatedFamilyTraceContracts()[TelemetryFamilyModelChat]
 	keys := map[string]bool{
 		"defenseclaw.telemetry.canary":             true,
 		"defenseclaw.telemetry.canary.operation":   true,

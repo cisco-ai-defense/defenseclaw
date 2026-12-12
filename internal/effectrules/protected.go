@@ -31,18 +31,77 @@ const (
 // the way a gateway running as the user does.
 type resolver func(path string) (string, bool)
 
-// gradeTarget grades one effect target against one protected set. A target
-// that cannot be a member returns gradeNo; a target whose link reading could
-// not complete, or whose spelling is a glob or dynamic, never returns gradeNo
-// for a set it could reach.
-func gradeTarget(t effects.Target, state effects.TargetState, kind effects.Kind, set protectedSet, flavor effects.Flavor, res resolver) setGrade {
+func resolveGlobPattern(t effects.Target, flavor effects.Flavor, home string, res resolver) (string, bool) {
+	pat := t.Glob
+	if t.Lexical != "" {
+		pat = t.Lexical
+	}
+	if pat == "" || res == nil {
+		return pat, true
+	}
+	sl := toSlash(pat)
+	meta := strings.IndexAny(sl, "*?[")
+	if meta < 0 {
+		return pat, true
+	}
+	slash := strings.LastIndexByte(sl[:meta], '/')
+	if slash <= 0 {
+		return pat, true
+	}
+	prefix := sl[:slash]
+	suffix := sl[slash+1:]
+	hasDotDot := false
+	for _, seg := range strings.Split(prefix, "/") {
+		if seg == ".." {
+			hasDotDot = true
+			break
+		}
+	}
+	if resolved, ok := res(prefix); ok && resolved != "" {
+		return joinFlavor(flavor, resolved, suffix), true
+	}
+	// On POSIX, a step-up across a missing component or non-directory cannot
+	// expand to anything. Only treat as dead when home itself is observable
+	// on this resolver (so synthetic tests without disk homes keep lexical behavior).
+	if hasDotDot && flavor != effects.FlavorWindows && home != "" {
+		if _, homeOK := res(home); homeOK {
+			return "", false
+		}
+	}
+	return pat, true
+}
+
+func gradeTargetWithHome(t effects.Target, state effects.TargetState, kind effects.Kind, set protectedSet, flavor effects.Flavor, home string, res resolver) setGrade {
 	// A glob could expand to a member; it is a pattern, not a literal file. It
 	// is intersected with the set as a pattern, placed where the walk placed it
-	// (Lexical), never by reading the disk (DET111 D3).
+	// (Lexical), resolving any non-wildcard dot-dot/symlink prefix through the
+	// read-only resolver (DET111 D3, GAP-1020, GAP-2241).
 	if t.Glob != "" {
-		pat := t.Glob
-		if t.Lexical != "" {
-			pat = t.Lexical
+		pat, alive := resolveGlobPattern(t, flavor, home, res)
+		if !alive {
+			return gradeNo
+		}
+		if flavor == effects.FlavorPOSIX && res != nil && strings.HasPrefix(pat, "/") && strings.Contains(pat, "/..") {
+			if wild := strings.IndexAny(pat, "*?["); wild > 0 {
+				if slash := strings.LastIndexByte(pat[:wild], '/'); slash > 0 {
+					prefix := pat[:slash]
+					suffix := pat[slash:]
+					if strings.Contains(prefix, "/..") {
+						if resolved, ok := res(prefix); ok && resolved != "" {
+							pat = resolved + suffix
+						}
+					}
+				}
+			}
+		}
+		noDotPat := strings.ReplaceAll(pat, `\`, "/")
+		for strings.HasPrefix(noDotPat, "./") {
+			noDotPat = noDotPat[2:]
+		}
+		if (flavor == effects.FlavorPOSIX || flavor == effects.FlavorWindows) && kind == effects.KindRead &&
+			!strings.Contains(noDotPat, "/.") && !strings.HasPrefix(noDotPat, ".") &&
+			!patternReachesSetNoDot(noDotPat, set, flavor) {
+			return gradeNo
 		}
 		if globReachesSet(pat, set, flavor) || patternReachesSet(pat, set, flavor) {
 			return gradeUnknown
@@ -68,6 +127,9 @@ func gradeTarget(t effects.Target, state effects.TargetState, kind effects.Kind,
 				return gradeUnknown
 			}
 		}
+		if callLinkReaches(t, set, flavor, res) {
+			return gradeUnknown
+		}
 		if lexicalReachesSet(t.Lexical, set, flavor) {
 			return gradeUnknown
 		}
@@ -83,6 +145,13 @@ func gradeTarget(t effects.Target, state effects.TargetState, kind effects.Kind,
 	// so check the shape; otherwise it carries no protected signal and is not
 	// claimed as a member of any named set (which would make a benign dynamic
 	// read look like a credential read).
+	if callLinkReaches(t, set, flavor, res) {
+		return gradeUnknown
+	}
+	if flavor == effects.FlavorWindows && mutatingKind(kind) && !set.readReach &&
+		knownPOSIXHomeTailInWindowsSet(t.Spelling, set) {
+		return gradeKnown
+	}
 	if t.Path == "" {
 		if strings.HasPrefix(t.Spelling, "$?") {
 			// Only the literal tail of an unread word ($(f)/.ssh/id_rsa): a
@@ -124,19 +193,34 @@ func gradeTarget(t effects.Target, state effects.TargetState, kind effects.Kind,
 		return gradeKnown
 	}
 	if underTree(t.Path, set, flavor) {
+		if kind == effects.KindDelete && !t.Subtree && t.Glob == "" &&
+			strings.ContainsAny(path.Base(strings.ReplaceAll(t.Path, "\\", "/")), "*?[") {
+			return gradeNo
+		}
 		return gradeKnown
 	}
-	if knownProtectedHomeTail(t.Path, set, flavor) {
+	if knownProtectedHomeTail(t.Path, set, flavor) ||
+		(flavor == effects.FlavorPOSIX && isDriveRootedSpelling(t.Spelling) && knownProtectedHomeTail(t.Spelling, set, flavor)) {
 		return gradeKnown
 	}
 	underDir := underProtectedDir(t.Path, set, flavor)
 
 	// Follow links. A target that resolves to a member (or under a protected
 	// tree) is a known write through a link; a target the resolver could not
-	// follow is unknown.
+	// follow is unknown. A plain non-subtree delete (rm/unlink) removes the
+	// link entry itself without following the final symlink component (GAP-2590).
 	resolved, ok := res(t.Path)
+	if kind == effects.KindDelete && !t.Subtree && flavor == effects.FlavorPOSIX && strings.HasPrefix(t.Path, "/") {
+		parent := path.Dir(t.Path)
+		base := path.Base(t.Path)
+		if parent != "" && base != "" && base != "/" && base != "." && base != ".." {
+			if pres, pok := res(parent); pok && pres != "" {
+				resolved, ok = path.Join(pres, base), true
+			}
+		}
+	}
 	if ok && resolved != "" && resolved != t.Path {
-		if memberExact(resolved, set, flavor) || underTree(resolved, set, flavor) {
+		if memberExact(resolved, set, flavor) || underTree(resolved, set, flavor) || knownProtectedHomeTail(resolved, set, flavor) {
 			return gradeKnown
 		}
 		if underProtectedDir(resolved, set, flavor) {
@@ -147,7 +231,7 @@ func gradeTarget(t effects.Target, state effects.TargetState, kind effects.Kind,
 	// lands on that link's target (effects fills Physical). The link is not on
 	// disk at hook time, so not every component is resolved: maybe, never
 	// known (DET111 F1, rel-1-0-10:GAP-1573c).
-	if callLinkReaches(t, set, flavor) {
+	if callLinkReaches(t, set, flavor, res) {
 		return gradeUnknown
 	}
 	if !ok {
@@ -178,6 +262,43 @@ func gradeTarget(t effects.Target, state effects.TargetState, kind effects.Kind,
 // passwd home or a conventional home root. It is a resolver fact: a basename
 // that merely resembles a credential in a project or arbitrary folder remains
 // a Maybe match.
+func knownPOSIXHomeTailInWindowsSet(spelling string, set protectedSet) bool {
+	if spelling == "" || (!strings.HasPrefix(spelling, "/home/") && !strings.HasPrefix(spelling, "/Users/") && !strings.HasPrefix(spelling, "/root/")) {
+		return false
+	}
+	low := strings.ToLower(spelling)
+	if !strings.Contains(low, "/.ssh/authorized_keys") {
+		return false
+	}
+	root := shapedHomeRoot(spelling, effects.FlavorPOSIX)
+	if root == "" {
+		return false
+	}
+	child := canon(spelling, effects.FlavorPOSIX)
+	base := canon(root, effects.FlavorPOSIX)
+	if child == base || !atOrUnder(child, base) {
+		return false
+	}
+	tail := strings.ToLower(strings.TrimPrefix(toSlash(child), strings.TrimRight(toSlash(base), "/")))
+	if tail == "" || !strings.HasPrefix(tail, "/") {
+		return false
+	}
+	if set.canonTails != nil {
+		for _, pt := range set.canonTails {
+			if strings.ToLower(toSlash(pt)) == tail {
+				return true
+			}
+		}
+		return false
+	}
+	for _, pt := range set.tails {
+		if strings.ToLower(toSlash(pt)) == tail {
+			return true
+		}
+	}
+	return false
+}
+
 func knownProtectedHomeTail(p string, set protectedSet, flavor effects.Flavor) bool {
 	if p == "" {
 		return false
@@ -197,9 +318,18 @@ func knownProtectedHomeTail(p string, set protectedSet, flavor effects.Flavor) b
 		if tail == "" || !strings.HasPrefix(tail, "/") {
 			continue
 		}
-		for _, protectedTail := range set.tails {
-			if canon(protectedTail, flavor) == canon(tail, flavor) {
-				return true
+		ctail := canon(tail, flavor)
+		if set.canonTails != nil {
+			for _, pt := range set.canonTails {
+				if pt == ctail {
+					return true
+				}
+			}
+		} else {
+			for _, protectedTail := range set.tails {
+				if canon(protectedTail, flavor) == ctail {
+					return true
+				}
 			}
 		}
 	}
@@ -239,8 +369,23 @@ func AccountHomeCandidates(res effects.Result, home string) []string {
 	return out
 }
 
+func isASCIIAlphaByte(b byte) bool { return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') }
+
+func isDriveRootedSpelling(p string) bool {
+	return len(p) >= 3 && isASCIIAlphaByte(p[0]) && p[1] == ':' && (p[2] == '/' || p[2] == '\\')
+}
+
 func shapedHomeRoot(p string, flavor effects.Flavor) string {
 	if flavor == effects.FlavorWindows {
+		if strings.HasPrefix(p, "/") {
+			pparts := strings.Split(strings.Trim(p, "/"), "/")
+			if len(pparts) >= 3 && (pparts[0] == "home" || strings.EqualFold(pparts[0], "users")) && pparts[1] != "" {
+				return "/" + pparts[0] + "/" + pparts[1]
+			}
+			if len(pparts) >= 2 && pparts[0] == "root" {
+				return "/root"
+			}
+		}
 		sep := string([]byte{92})
 		clean := strings.ToLower(strings.ReplaceAll(p, "/", sep))
 		parts := strings.Split(clean, sep)
@@ -249,12 +394,26 @@ func shapedHomeRoot(p string, flavor effects.Flavor) string {
 		}
 		return ""
 	}
+	if isDriveRootedSpelling(p) {
+		slashed := strings.ReplaceAll(p, `\`, "/")
+		parts := strings.Split(strings.Trim(slashed[3:], "/"), "/")
+		if len(parts) >= 3 && strings.EqualFold(parts[0], "users") && parts[1] != "" {
+			return slashed[:2] + "/" + parts[0] + "/" + parts[1]
+		}
+		return ""
+	}
 	if !strings.HasPrefix(p, "/") {
 		return ""
 	}
 	parts := strings.Split(strings.Trim(p, "/"), "/")
-	if len(parts) >= 3 && (parts[0] == "home" || parts[0] == "Users") && parts[1] != "" {
+	if len(parts) >= 3 && (parts[0] == "home" || strings.EqualFold(parts[0], "users")) && parts[1] != "" {
 		return "/" + parts[0] + "/" + parts[1]
+	}
+	if len(parts) >= 4 && len(parts[0]) == 1 && isASCIIAlphaByte(parts[0][0]) && strings.EqualFold(parts[1], "users") && parts[2] != "" {
+		return "/" + parts[0] + "/" + parts[1] + "/" + parts[2]
+	}
+	if len(parts) >= 5 && strings.EqualFold(parts[0], "cygdrive") && len(parts[1]) == 1 && isASCIIAlphaByte(parts[1][0]) && strings.EqualFold(parts[2], "users") && parts[3] != "" {
+		return "/" + parts[0] + "/" + parts[1] + "/" + parts[2] + "/" + parts[3]
 	}
 	if len(parts) >= 2 && parts[0] == "root" {
 		return "/root"
@@ -263,7 +422,14 @@ func shapedHomeRoot(p string, flavor effects.Flavor) string {
 }
 
 func memberExact(p string, set protectedSet, flavor effects.Flavor) bool {
+	if len(set.files) == 0 && len(set.canonFiles) == 0 {
+		return false
+	}
 	key := canon(p, flavor)
+	if set.canonFiles != nil {
+		_, ok := set.canonFiles[key]
+		return ok
+	}
 	for _, m := range set.files {
 		if canon(m, flavor) == key {
 			return true
@@ -273,7 +439,18 @@ func memberExact(p string, set protectedSet, flavor effects.Flavor) bool {
 }
 
 func underTree(p string, set protectedSet, flavor effects.Flavor) bool {
+	if len(set.trees) == 0 && len(set.canonTrees) == 0 {
+		return false
+	}
 	key := canon(p, flavor)
+	if set.canonTrees != nil {
+		for _, tree := range set.canonTrees {
+			if atOrUnder(key, tree) {
+				return true
+			}
+		}
+		return false
+	}
 	for _, tree := range set.trees {
 		if atOrUnder(key, canon(tree, flavor)) {
 			return true
@@ -283,7 +460,14 @@ func underTree(p string, set protectedSet, flavor effects.Flavor) bool {
 }
 
 func underProtectedDir(p string, set protectedSet, flavor effects.Flavor) bool {
+	if len(set.dirs) == 0 && len(set.canonDirs) == 0 {
+		return false
+	}
 	parent := canon(parentOf(p, flavor), flavor)
+	if set.canonDirs != nil {
+		_, ok := set.canonDirs[parent]
+		return ok
+	}
 	for _, d := range set.dirs {
 		if parent == canon(d, flavor) {
 			return true
@@ -312,7 +496,7 @@ func globReachesSet(glob string, set protectedSet, flavor effects.Flavor) bool {
 	}
 	for _, d := range set.dirs {
 		cd := canon(d, flavor)
-		if gdir == cd || atOrUnder(gdir, cd) {
+		if gdir == cd || (strings.Contains(toSlash(g), "**") && atOrUnder(gdir, cd)) {
 			return true
 		}
 	}
@@ -338,6 +522,10 @@ func canon(p string, flavor effects.Flavor) string {
 }
 
 func cleanSlashes(p, sep string) string {
+	if sep == "/" && len(p) > 1 && p[0] == '/' && p[len(p)-1] != '/' &&
+		strings.IndexByte(p, '\\') < 0 && !strings.Contains(p, "//") && !strings.Contains(p, "/.") {
+		return p
+	}
 	p = strings.ReplaceAll(p, `\`, "/")
 	p = path.Clean(p)
 	if sep != "/" {
@@ -416,10 +604,13 @@ func resolverForWith(flavor effects.Flavor, host resolver) resolver {
 // matchBasis names why a target matched a set, so the restricted tier can
 // require an exact canonical member. For a known grade it is exact, tree or
 // link; for unknown it is glob, dir, dynamic or unresolved.
-func matchBasis(t effects.Target, grade setGrade, set protectedSet, flavor effects.Flavor) string {
+func matchBasis(t effects.Target, grade setGrade, set protectedSet, flavor effects.Flavor, rsv resolver) string {
 	if grade == gradeKnown {
 		switch {
 		case t.Path == "":
+			if flavor == effects.FlavorWindows && knownPOSIXHomeTailInWindowsSet(t.Spelling, set) {
+				return "other_home"
+			}
 			return "link" // a non-canonical spelling the resolver walked to a member
 		case memberExact(t.Path, set, flavor):
 			return "exact"
@@ -439,16 +630,18 @@ func matchBasis(t effects.Target, grade setGrade, set protectedSet, flavor effec
 		// may be a link; where it lands is a file-system answer, not a
 		// pattern one (rel-1-0-10:GAP-0443).
 		return "unresolved"
+	case t.Glob != "" && t.Lexical == "":
+		return "cwd"
 	case t.Glob != "":
 		return "glob"
+	case callLinkReaches(t, set, flavor, rsv):
+		return "call_link"
 	case t.Path == "" && t.Lexical != "" && lexicalReachesSet(t.Lexical, set, flavor):
 		return "lexical"
 	case t.Path == "" && t.Lexical == "" && !suspiciousShape(t, set, flavor) && t.Spelling != "":
 		return "cwd"
 	case t.Path == "":
 		return "dynamic"
-	case callLinkReaches(t, set, flavor):
-		return "call_link"
 	case t.Subtree && treeHoldsSet(t.Path, set, flavor):
 		return "subtree"
 	case underProtectedDir(t.Path, set, flavor):
@@ -478,9 +671,9 @@ func dotDotAfterWildcard(glob string) bool {
 // callLinkReaches reports that a target's in-call link landing (Physical, set
 // by effects for a path at or below a link this call created) is a member, is
 // under a protected tree or folder, or, for a tree effect, holds the set.
-func callLinkReaches(t effects.Target, set protectedSet, flavor effects.Flavor) bool {
+func callLinkReaches(t effects.Target, set protectedSet, flavor effects.Flavor, res resolver) bool {
 	ph := t.Physical
-	if ph == "" || t.Path == "" || ph == t.Path {
+	if ph == "" || ph == t.Path {
 		return false
 	}
 	if t.Subtree && t.Lexical != "" {
@@ -488,8 +681,17 @@ func callLinkReaches(t effects.Target, set protectedSet, flavor effects.Flavor) 
 		// effects joined the pattern on the landing; that pattern decided.
 		return false
 	}
-	return memberExact(ph, set, flavor) || underTree(ph, set, flavor) || underProtectedDir(ph, set, flavor) ||
-		(t.Subtree && treeHoldsSet(ph, set, flavor))
+	if memberExact(ph, set, flavor) || underTree(ph, set, flavor) || underProtectedDir(ph, set, flavor) ||
+		(t.Subtree && treeHoldsSet(ph, set, flavor)) {
+		return true
+	}
+	if res != nil {
+		if rph, ok := res(ph); ok && rph != "" && rph != ph {
+			return memberExact(rph, set, flavor) || underTree(rph, set, flavor) || underProtectedDir(rph, set, flavor) ||
+				(t.Subtree && treeHoldsSet(rph, set, flavor))
+		}
+	}
+	return false
 }
 
 // dirExact reports that a path is exactly one of the set's protected
@@ -521,12 +723,21 @@ func suspiciousShape(t effects.Target, set protectedSet, flavor effects.Flavor) 
 			continue
 		}
 		key := canon(cand, flavor)
+		if set.canonTails != nil {
+			for _, ct := range set.canonTails {
+				if hasSuffixSep(key, ct) || (t.Path == "" && strings.TrimPrefix(ct, "/") == key) {
+					return true
+				}
+			}
+			continue
+		}
 		for _, tail := range set.tails {
 			if tail == "" {
 				continue
 			}
-			// tail begins with a separator; match at a component boundary.
-			if hasSuffixSep(key, canon(tail, flavor)) {
+			// tail begins with a separator; match at a component boundary (or exact relative spelling when unplaced).
+			ct := canon(tail, flavor)
+			if hasSuffixSep(key, ct) || (t.Path == "" && strings.TrimPrefix(ct, "/") == key) {
 				return true
 			}
 		}
@@ -588,6 +799,43 @@ func lexicalReachesSet(lex string, set protectedSet, flavor effects.Flavor) bool
 // 8.3-looking Windows component matches the long names it can be the short
 // name of, and a .. after a wildcard component (whose folder may be a link
 // anywhere) leaves only the components after it, matched at any depth.
+func patternReachesSetNoDot(pat string, set protectedSet, flavor effects.Flavor) bool {
+	segs := patternSegs(pat, flavor)
+	if len(segs) == 0 {
+		return false
+	}
+	for _, m := range set.files {
+		if segsMatchNoDot(segs, strings.Split(strings.Trim(toSlash(canon(m, flavor)), "/"), "/"), flavor) {
+			return true
+		}
+	}
+	return false
+}
+
+func segsMatchNoDot(pat, name []string, flavor effects.Flavor) bool {
+	if len(pat) == 0 {
+		return len(name) == 0
+	}
+	if pat[0] == "**" {
+		for i := 0; i <= len(name); i++ {
+			if segsMatchNoDot(pat[1:], name[i:], flavor) {
+				return true
+			}
+		}
+		return false
+	}
+	if len(name) == 0 {
+		return false
+	}
+	if strings.HasPrefix(name[0], ".") && !strings.HasPrefix(pat[0], ".") {
+		return false
+	}
+	if !segMatch(pat[0], name[0], flavor) {
+		return false
+	}
+	return segsMatchNoDot(pat[1:], name[1:], flavor)
+}
+
 func patternReachesSet(pat string, set protectedSet, flavor effects.Flavor) bool {
 	segs := patternSegs(pat, flavor)
 	if len(segs) == 0 {
@@ -713,7 +961,7 @@ func shortNameMatches(short, long string) bool {
 // rel-1-0-10:GAP-1556). Reads are left out: their benign rate is not measured
 // for this reach yet.
 func cwdReach(spelling string, kind effects.Kind, set protectedSet, flavor effects.Flavor) bool {
-	if spelling == "" || !mutatingKind(kind) {
+	if spelling == "" || (!mutatingKind(kind) && (kind != effects.KindRead || !set.readReach)) {
 		return false
 	}
 	sl := toSlash(spelling)
