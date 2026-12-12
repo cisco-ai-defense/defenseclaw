@@ -359,27 +359,27 @@ func v2CommandHasWriteOperator(cmd string) bool {
 }
 
 func v2IsPowerShellLauncherCmd(cmd string) bool {
-	low := strings.ToLower(strings.TrimSpace(cmd))
-	return strings.HasPrefix(low, "pwsh ") || strings.HasPrefix(low, "pwsh.exe ") ||
-		strings.HasPrefix(low, "powershell ") || strings.HasPrefix(low, "powershell.exe ")
+	trimmed := strings.TrimSpace(cmd)
+	return v2HasPrefixFold(trimmed, "pwsh ") || v2HasPrefixFold(trimmed, "pwsh.exe ") ||
+		v2HasPrefixFold(trimmed, "powershell ") || v2HasPrefixFold(trimmed, "powershell.exe ")
 }
 
 func v2HasAdvisoryUnmodeledAKFinding(findings []RuleFinding, cmd string) bool {
-	trimmed := strings.TrimSpace(cmd)
-	low := strings.ToLower(trimmed)
-	if strings.HasPrefix(trimmed, "eval ") || strings.Contains(trimmed, "$(") || strings.Contains(trimmed, ">") ||
-		strings.HasPrefix(low, "pwsh ") || strings.HasPrefix(low, "pwsh.exe ") ||
-		strings.HasPrefix(low, "powershell ") || strings.HasPrefix(low, "powershell.exe ") {
-		return false
-	}
+	hasMatch := false
 	for _, f := range findings {
 		if f.RuleID == "persistence.ssh_authorized_keys_command" &&
 			f.Title == "Unmodeled program with authorized_keys operand" &&
 			f.Proof.Reach == decide.ReachAdvisory {
-			return true
+			hasMatch = true
+			break
 		}
 	}
-	return false
+	if !hasMatch {
+		return false
+	}
+	trimmed := strings.TrimSpace(cmd)
+	return !strings.HasPrefix(trimmed, "eval ") && !strings.Contains(trimmed, "$(") && !strings.Contains(trimmed, ">") &&
+		!v2IsPowerShellLauncherCmd(trimmed)
 }
 
 type v2SyntaxTailKey struct{}

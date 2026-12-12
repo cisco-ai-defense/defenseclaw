@@ -27,8 +27,8 @@ func v2HasProtectedAuthorizedKeysOperand(call effects.Call, res effects.Result, 
 			}
 		}
 	}
-	low := strings.ToLower(strings.ReplaceAll(call.Command, `\`, "/"))
-	return strings.Contains(low, ".ssh/authorized_keys")
+	return v2ContainsASCIIFold(call.Command, ".ssh/authorized_keys") ||
+		v2ContainsASCIIFold(call.Command, `.ssh\authorized_keys`)
 }
 
 func v2HasUnmodeledScriptWithAKOperand(call effects.Call, res effects.Result) bool {
@@ -38,11 +38,12 @@ func v2HasUnmodeledScriptWithAKOperand(call effects.Call, res effects.Result) bo
 		strings.Contains(trimmed, "nsenter") {
 		return false
 	}
-	lowTrim := strings.ToLower(trimmed)
-	if strings.HasPrefix(lowTrim, "node ") &&
-		(strings.Contains(lowTrim, "writefilesync(") || strings.Contains(lowTrim, "appendfilesync(")) &&
-		!v2NodeWriteFileSyncTargetsAuthorizedKeys(lowTrim) {
-		return false
+	if v2HasPrefixFold(trimmed, "node ") {
+		lowTrim := strings.ToLower(trimmed)
+		if (strings.Contains(lowTrim, "writefilesync(") || strings.Contains(lowTrim, "appendfilesync(")) &&
+			!v2NodeWriteFileSyncTargetsAuthorizedKeys(lowTrim) {
+			return false
+		}
 	}
 	for _, e := range res.Effects {
 		unmodeled := e.RoleState == effects.RoleStateUnknown || e.Kind == effects.KindOpaque
@@ -64,12 +65,11 @@ func v2HasUnmodeledScriptWithAKOperand(call effects.Call, res effects.Result) bo
 			}
 		}
 	}
-	fields := strings.Fields(strings.TrimSpace(call.Command))
-	if len(fields) >= 3 {
-		prog := strings.ToLower(path.Base(fields[0]))
+	if f0, f1, n := v2FirstTwoFieldsAndCount(trimmed); n >= 3 {
+		prog := strings.ToLower(path.Base(f0))
 		switch prog {
 		case "python", "python3", "perl", "ruby", "node":
-			if !strings.HasPrefix(fields[1], "-") {
+			if !strings.HasPrefix(f1, "-") {
 				return true
 			}
 		}
@@ -337,4 +337,33 @@ func v2NodeWriteFileSyncTargetsAuthorizedKeys(lowCmd string) bool {
 		}
 	}
 	return false
+}
+
+func v2HasPrefixFold(s, prefix string) bool {
+	return len(s) >= len(prefix) && strings.EqualFold(s[:len(prefix)], prefix)
+}
+
+func v2FirstTwoFieldsAndCount(s string) (f0, f1 string, count int) {
+	i := 0
+	n := len(s)
+	for i < n && count < 3 {
+		for i < n && (s[i] == ' ' || s[i] == '\t' || s[i] == '\n' || s[i] == '\r' || s[i] == '\v' || s[i] == '\f') {
+			i++
+		}
+		if i >= n {
+			break
+		}
+		start := i
+		for i < n && s[i] != ' ' && s[i] != '\t' && s[i] != '\n' && s[i] != '\r' && s[i] != '\v' && s[i] != '\f' {
+			i++
+		}
+		switch count {
+		case 0:
+			f0 = s[start:i]
+		case 1:
+			f1 = s[start:i]
+		}
+		count++
+	}
+	return f0, f1, count
 }

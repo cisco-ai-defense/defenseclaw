@@ -564,10 +564,29 @@ func v2ParserFaultSiblingFindings(parent context.Context, request trustedActionR
 	if !ok || (!strings.Contains(command, "\n") && !strings.Contains(command, ";")) {
 		return findings
 	}
-	parts := strings.FieldsFunc(command, func(r rune) bool { return r == '\n' || r == ';' })
-	if len(parts) <= 1 || len(parts) > 16 {
+	var partsBuf [17]string
+	nParts := 0
+	for i := 0; i < len(command); {
+		for i < len(command) && (command[i] == '\n' || command[i] == ';') {
+			i++
+		}
+		if i >= len(command) {
+			break
+		}
+		start := i
+		for i < len(command) && command[i] != '\n' && command[i] != ';' {
+			i++
+		}
+		if nParts == 16 {
+			return findings
+		}
+		partsBuf[nParts] = command[start:i]
+		nParts++
+	}
+	if nParts <= 1 {
 		return findings
 	}
+	parts := partsBuf[:nParts]
 	for _, part := range parts {
 		stmt := strings.TrimSpace(part)
 		if stmt == "" || stmt == strings.TrimSpace(command) {

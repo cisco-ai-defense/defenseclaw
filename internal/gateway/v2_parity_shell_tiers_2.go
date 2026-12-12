@@ -110,7 +110,10 @@ func v2CheckCurlUploadSymlinkOrUnknownSource(req V2EvalRequest, call effects.Cal
 			uploadPaths = append(uploadPaths, e.Target.Path)
 		}
 	}
-	fields := strings.Fields(call.Command)
+	var fields []string
+	if strings.Contains(call.Command, "-T") || strings.Contains(call.Command, "--upload-file") || strings.Contains(call.Command, "--data-binary") {
+		fields = strings.Fields(call.Command)
+	}
 	for i := 0; i < len(fields); i++ {
 		f := fields[i]
 		if (f == "-T" || f == "--upload-file") && i+1 < len(fields) {
