@@ -105,19 +105,19 @@ func (s *ContinuousDiscoveryService) beginSkillFactsScan() {
 // skillFacts returns the facts of the skill folder at path, computed once
 // per skill scan. One scan reads at most maxSkillScanBytes across all users.
 func (s *ContinuousDiscoveryService) skillFacts(path string, bundled bool) *AISkillFacts {
-	return s.skillFactsAt(path, path, bundled)
+	return s.skillFactsAt(path, path, bundled, nil)
 }
 
 // skillFactsAt separates the stable evidence identity from a physical path
 // that can change on a plugin upgrade.
-func (s *ContinuousDiscoveryService) skillFactsAt(path, identity string, bundled bool) *AISkillFacts {
+func (s *ContinuousDiscoveryService) skillFactsAt(path, identity string, bundled bool, plugin *installedPlugin) *AISkillFacts {
 	if s.opts.DisableSkillContentHashes {
 		return nil
 	}
 	s.skillFactsMu.Lock()
 	defer s.skillFactsMu.Unlock()
 	if facts, seen := s.skillFactsSeen[path]; seen {
-		s.rememberSkillScanSource(path, identity, facts)
+		s.rememberSkillScanSource(path, identity, facts, plugin)
 		return &facts
 	}
 	limit := min(maxSkillBytes, maxSkillScanBytes-s.skillBytesRead)
@@ -177,7 +177,7 @@ func (s *ContinuousDiscoveryService) skillFactsAt(path, identity string, bundled
 		s.skillFactsSeen = map[string]AISkillFacts{}
 	}
 	s.skillFactsSeen[path] = facts
-	s.rememberSkillScanSource(path, identity, facts)
+	s.rememberSkillScanSource(path, identity, facts, plugin)
 	if keep {
 		if s.skillHashCache == nil || len(s.skillHashCache) >= maxSkillHashCacheFolders {
 			s.skillHashCache = map[string]skillHashCacheEntry{}

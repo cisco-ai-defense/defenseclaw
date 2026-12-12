@@ -15,6 +15,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/defenseclaw/defenseclaw/internal/safefile"
 )
 
 var (
@@ -31,9 +33,14 @@ type skillScanSourceKey struct {
 	contentHash string
 }
 
+type skillScanSource struct {
+	folder string
+	plugin *installedPlugin
+}
+
 // rememberSkillScanSource is called with skillFactsMu held. The path remains
 // local even when the corresponding inventory record uses only a path hash.
-func (s *ContinuousDiscoveryService) rememberSkillScanSource(folder, identity string, facts AISkillFacts) {
+func (s *ContinuousDiscoveryService) rememberSkillScanSource(folder, identity string, facts AISkillFacts, plugin *installedPlugin) {
 	if !s.opts.TrackSkillScanSources || facts.ManifestHash == "" {
 		return
 	}
@@ -42,30 +49,39 @@ func (s *ContinuousDiscoveryService) rememberSkillScanSource(folder, identity st
 		return
 	}
 	if s.skillScanSources == nil {
-		s.skillScanSources = make(map[skillScanSourceKey]string)
+		s.skillScanSources = make(map[skillScanSourceKey]skillScanSource)
 	}
 	key := skillScanSourceKey{pathHash: hashPath(identity), contentHash: facts.ContentHash}
 	if _, exists := s.skillScanSources[key]; exists || len(s.skillScanSources) < maxSkillManifestFolders {
-		s.skillScanSources[key] = folder
+		s.skillScanSources[key] = skillScanSource{folder: folder, plugin: plugin}
 	}
 }
 
 // BuildSkillScanPackage builds a deterministic ZIP of a skill from the last
 // local discovery. pathHash and expectedHash come from the same skill evidence.
 // The archive is returned only when the bounded reads reproduce that version.
+// Versioned plugin skills also require a current installation.
 // Callers must authorize any upload of the returned bytes.
 func (s *ContinuousDiscoveryService) BuildSkillScanPackage(pathHash, expectedHash string) ([]byte, error) {
 	if s.opts.DisableSkillContentHashes || !s.opts.TrackSkillScanSources {
 		return nil, ErrSkillScanPackageUnavailable
 	}
 	s.skillFactsMu.Lock()
-	folder, ok := s.skillScanSources[skillScanSourceKey{pathHash: pathHash, contentHash: expectedHash}]
+	source, ok := s.skillScanSources[skillScanSourceKey{pathHash: pathHash, contentHash: expectedHash}]
 	s.skillFactsMu.Unlock()
-	if !ok {
+	if !ok || !s.skillScanPluginCurrent(source.plugin) {
 		return nil, ErrSkillScanPackageUnavailable
 	}
+	folder := source.folder
 	trusted := s.skillFolderTrust(folder)
-	root, opened, _, err := openSkillFolder(folder, trusted)
+	opened := folder
+	var root *os.File
+	var err error
+	if source.plugin != nil && s.opts.ManagedEnterprise {
+		root, err = safefile.OpenDirectoryNoFollow(folder)
+	} else {
+		root, opened, _, err = openSkillFolder(folder, trusted)
+	}
 	if err != nil {
 		return nil, ErrSkillScanPackageUnavailable
 	}
@@ -109,6 +125,9 @@ func (s *ContinuousDiscoveryService) BuildSkillScanPackage(pathHash, expectedHas
 	if err := writer.Close(); err != nil {
 		return nil, ErrSkillScanPackageUnsupported
 	}
+	if !s.skillScanPluginCurrent(source.plugin) {
+		return nil, ErrSkillScanPackageUnavailable
+	}
 	return buffer.Bytes(), nil
 }
 
@@ -135,13 +154,16 @@ func (archive *skillScanArchive) acceptEntry(rel string, entry fs.DirEntry) erro
 	}
 	archive.names[key] = struct{}{}
 	if entry.IsDir() {
+		if strings.EqualFold(rel, "SKILL.md") {
+			return ErrSkillScanPackageUnsupported
+		}
 		return nil
 	}
 	if !entry.Type().IsRegular() {
 		return ErrSkillScanPackageUnsupported
 	}
 	if strings.EqualFold(path.Base(rel), "SKILL.md") {
-		if strings.Contains(rel, "/") {
+		if archive.rootManifest || strings.Contains(rel, "/") {
 			return ErrSkillScanPackageUnsupported
 		}
 		archive.rootManifest = true

@@ -86,24 +86,54 @@ func TestBuildSkillScanPackageReproducesDiscoveredVersion(t *testing.T) {
 }
 
 func TestBuildSkillScanPackageFollowsDiscoveredPluginVersion(t *testing.T) {
+	for _, agent := range []string{"claudecode", "codex", "cursor"} {
+		t.Run(agent, func(t *testing.T) {
+			testBuildSkillScanPackageFollowsPluginVersion(t, agent)
+		})
+	}
+}
+
+func testBuildSkillScanPackageFollowsPluginVersion(t *testing.T, agent string) {
+	t.Helper()
 	home := t.TempDir()
 	cache := filepath.Join(home, ".claude", "plugins", "cache", "official", "checklist")
+	switch agent {
+	case "codex":
+		cache = filepath.Join(home, ".codex", "plugins", "cache", "official", "checklist")
+		writeSkillFiles(t, home, map[string]string{
+			".codex/config.toml": "[plugins.\"checklist@official\"]\nenabled = true\n",
+		})
+	case "cursor":
+		cache = filepath.Join(home, ".cursor", "plugins", "cache", "official", "checklist")
+	}
 	svc := NewContinuousDiscoveryServiceWithOptions(AIDiscoveryOptions{
 		Enabled: true, Mode: "enhanced", HomeDir: home, DataDir: filepath.Join(home, "data"),
 		TrackSkillScanSources: true,
 	}, []AISignature{{
-		ID: "claudecode", Category: SignalSupportedConnector, SupportedConnector: "claudecode",
+		ID: agent, Category: SignalSupportedConnector, SupportedConnector: agent,
 	}})
 	cleanupPreparedDiscoveryService(t, svc)
 
-	discover := func(version, reference string) AIEvidence {
+	install := func(version, reference string, stamp time.Time) {
 		t.Helper()
 		install := filepath.Join(cache, version)
 		writeSkillFiles(t, filepath.Join(install, "skills", "review"), map[string]string{
 			"SKILL.md":      "Local review instructions\n",
 			"reference.txt": reference,
 		})
-		writeClaudeRegistry(t, home, map[string]string{"checklist@official": install})
+		switch agent {
+		case "claudecode":
+			writeClaudeRegistry(t, home, map[string]string{"checklist@official": install})
+			return
+		case "cursor":
+			writeSkillFiles(t, install, map[string]string{cursorPluginCacheMarker: ""})
+		}
+		if err := os.Chtimes(install, stamp, stamp); err != nil {
+			t.Fatal(err)
+		}
+	}
+	discover := func() AIEvidence {
+		t.Helper()
 		for _, signal := range svc.detectSkills() {
 			for _, item := range signal.Evidence {
 				if item.Basename == "review" && item.Skill != nil && item.Skill.Scope == SkillScopePlugin {
@@ -134,9 +164,23 @@ func TestBuildSkillScanPackageFollowsDiscoveredPluginVersion(t *testing.T) {
 			t.Fatalf("packaged reference = %q, want %q: %v", got, want, err)
 		}
 	}
-	first := discover("1.0.0", "Original reference\n")
+	stamp := time.Now().Add(-time.Hour)
+	install("1.0.0", "Original reference\n", stamp)
+	first := discover()
 	assertReference(first, "Original reference\n")
-	second := discover("1.1.0", "Updated reference\n")
+	if agent == "cursor" {
+		incomplete := filepath.Join(cache, "incomplete")
+		writeSkillFiles(t, incomplete, map[string]string{"skills/review/SKILL.md": "Downloading\n"})
+		if err := os.Chtimes(incomplete, stamp.Add(2*time.Minute), stamp.Add(2*time.Minute)); err != nil {
+			t.Fatal(err)
+		}
+		assertReference(first, "Original reference\n")
+	}
+	install("1.1.0", "Updated reference\n", stamp.Add(time.Minute))
+	if data, err := svc.BuildSkillScanPackage(first.PathHash, first.Skill.ContentHash); data != nil || !errors.Is(err, ErrSkillScanPackageUnavailable) {
+		t.Fatalf("superseded plugin returned a package before the next discovery: %v", err)
+	}
+	second := discover()
 	if first.PathHash != second.PathHash || first.Skill.ContentHash == second.Skill.ContentHash {
 		t.Fatal("plugin upgrade must preserve the skill identity and change the content hash")
 	}

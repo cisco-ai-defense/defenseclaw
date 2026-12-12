@@ -646,7 +646,7 @@ type ContinuousDiscoveryService struct {
 	skillBytesRead int64
 	skillManifests map[string]string // SKILL.md hash -> exact root manifest leaf path
 	// skillScanSources keeps opt-in local references for the last discovery.
-	skillScanSources map[skillScanSourceKey]string
+	skillScanSources map[skillScanSourceKey]skillScanSource
 	// skillHashCache keeps each skill folder's hash across scans while the
 	// folder is unchanged (GAP-1816).
 	skillHashCache map[string]skillHashCacheEntry
@@ -2790,12 +2790,12 @@ func (s *ContinuousDiscoveryService) detectPlugins() []AISignal {
 // Evidence is capped at maxEvidencePerSignal so a pathological skill
 // directory with thousands of children cannot blow up payload size.
 func (s *ContinuousDiscoveryService) signalFromDirectoryChildren(sig AISignature, category, detector, path string) AISignal {
-	return s.signalFromDirectoryChildrenIdentity(sig, category, detector, path, path)
+	return s.signalFromDirectoryChildrenIdentity(sig, category, detector, path, path, nil)
 }
 
 // signalFromDirectoryChildrenIdentity separates an installed plugin's stable
 // identity from its versioned cache directory. All actual reads still use path.
-func (s *ContinuousDiscoveryService) signalFromDirectoryChildrenIdentity(sig AISignature, category, detector, path, identityPath string) AISignal {
+func (s *ContinuousDiscoveryService) signalFromDirectoryChildrenIdentity(sig AISignature, category, detector, path, identityPath string, plugin *installedPlugin) AISignal {
 	base := AIEvidence{Type: detector, Basename: filepath.Base(path), PathHash: hashPath(identityPath)}
 	if s.keepEvidencePath() {
 		base.RawPath = path
@@ -2883,7 +2883,7 @@ func (s *ContinuousDiscoveryService) signalFromDirectoryChildrenIdentity(sig AIS
 				identity := filepath.Join(identityPath, entry.Name())
 				ev.PathHash = hashPath(identity)
 				if detector == "skill" {
-					ev.Skill = s.skillFactsAt(filepath.Join(path, entry.Name()), identity, false)
+					ev.Skill = s.skillFactsAt(filepath.Join(path, entry.Name()), identity, false, plugin)
 				}
 				evidence = append(evidence, ev)
 			}
