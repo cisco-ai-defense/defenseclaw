@@ -2871,7 +2871,8 @@ func (s *ContinuousDiscoveryService) signalFromDirectoryChildrenIdentity(sig AIS
 					(strings.EqualFold(strings.TrimSpace(sig.ID), "codex") || s.isCodexBundledSkillContainer(filepath.Join(path, entry.Name()))) {
 					systemDir := filepath.Join(path, entry.Name())
 					bundled := s.isCodexBundledSkillContainer(systemDir)
-					if childPartial, childReason := s.appendSystemSkillChildren(&evidence, systemDir, bundled); childPartial {
+					identityDir := filepath.Join(identityPath, entry.Name())
+					if childPartial, childReason := s.appendSystemSkillChildren(&evidence, systemDir, identityDir, bundled, plugin); childPartial {
 						partial = true
 						if coverageReason == "" {
 							coverageReason = childReason
@@ -3024,7 +3025,7 @@ func isHiddenSkillStateFile(entry os.DirEntry) bool {
 // truncation state up to the outer signal — a bundled read error
 // leaves the operator's snapshot incomplete just as a user-skill
 // read error does.
-func (s *ContinuousDiscoveryService) appendSystemSkillChildren(evidence *[]AIEvidence, systemDir string, bundled bool) (bool, string) {
+func (s *ContinuousDiscoveryService) appendSystemSkillChildren(evidence *[]AIEvidence, systemDir, identityDir string, bundled bool, plugin *installedPlugin) (bool, string) {
 	entries, err := os.ReadDir(systemDir)
 	if err != nil {
 		switch {
@@ -3048,6 +3049,7 @@ func (s *ContinuousDiscoveryService) appendSystemSkillChildren(evidence *[]AIEvi
 			continue
 		}
 		child := filepath.Join(systemDir, entry.Name())
+		identity := filepath.Join(identityDir, entry.Name())
 		origin := "user"
 		if bundled {
 			origin = "bundled"
@@ -3055,10 +3057,10 @@ func (s *ContinuousDiscoveryService) appendSystemSkillChildren(evidence *[]AIEvi
 		ev := AIEvidence{
 			Type:     "skill_entry",
 			Basename: name,
-			PathHash: hashPath(child),
+			PathHash: hashPath(identity),
 			Origin:   origin,
 			Bundled:  bundled,
-			Skill:    s.skillFacts(child, bundled),
+			Skill:    s.skillFactsAt(child, identity, bundled, plugin),
 		}
 		if s.keepEvidencePath() {
 			ev.RawPath = child

@@ -88,24 +88,55 @@ func TestBuildSkillScanPackageReproducesDiscoveredVersion(t *testing.T) {
 func TestBuildSkillScanPackageFollowsDiscoveredPluginVersion(t *testing.T) {
 	for _, agent := range []string{"claudecode", "codex", "cursor"} {
 		t.Run(agent, func(t *testing.T) {
-			testBuildSkillScanPackageFollowsPluginVersion(t, agent)
+			t.Run("direct", func(t *testing.T) {
+				testBuildSkillScanPackageFollowsPluginVersion(t, agent, false, "skills")
+			})
+			t.Run("linked", func(t *testing.T) {
+				testBuildSkillScanPackageFollowsPluginVersion(t, agent, true, "skills")
+			})
+			if agent == "codex" {
+				t.Run("system container", func(t *testing.T) {
+					testBuildSkillScanPackageFollowsPluginVersion(t, agent, false, "skills/.system")
+				})
+			}
 		})
 	}
 }
 
-func testBuildSkillScanPackageFollowsPluginVersion(t *testing.T, agent string) {
+func testBuildSkillScanPackageFollowsPluginVersion(t *testing.T, agent string, linkAgentHome bool, skillDir string) {
 	t.Helper()
 	home := t.TempDir()
-	cache := filepath.Join(home, ".claude", "plugins", "cache", "official", "checklist")
+	agentHome := filepath.Join(home, ".claude")
 	switch agent {
 	case "codex":
-		cache = filepath.Join(home, ".codex", "plugins", "cache", "official", "checklist")
-		writeSkillFiles(t, home, map[string]string{
-			".codex/config.toml": "[plugins.\"checklist@official\"]\nenabled = true\n",
-		})
+		agentHome = filepath.Join(home, ".codex")
 	case "cursor":
-		cache = filepath.Join(home, ".cursor", "plugins", "cache", "official", "checklist")
+		agentHome = filepath.Join(home, ".cursor")
 	}
+	cacheRoot := filepath.Join(agentHome, "plugins", "cache")
+	if linkAgentHome {
+		link := agentHome
+		if agent == "codex" {
+			// Codex discovery already requires a plain config.toml parent.
+			link = cacheRoot
+			if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		target := filepath.Join(home, "dotfiles", agent)
+		if err := os.MkdirAll(target, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, link); err != nil {
+			t.Skipf("creating a plugin ancestor symlink: %v", err)
+		}
+	}
+	if agent == "codex" {
+		writeSkillFiles(t, agentHome, map[string]string{
+			"config.toml": "[plugins.\"checklist@official\"]\nenabled = true\n",
+		})
+	}
+	cache := filepath.Join(cacheRoot, "official", "checklist")
 	svc := NewContinuousDiscoveryServiceWithOptions(AIDiscoveryOptions{
 		Enabled: true, Mode: "enhanced", HomeDir: home, DataDir: filepath.Join(home, "data"),
 		TrackSkillScanSources: true,
@@ -117,7 +148,7 @@ func testBuildSkillScanPackageFollowsPluginVersion(t *testing.T, agent string) {
 	install := func(version, reference string, stamp time.Time) {
 		t.Helper()
 		install := filepath.Join(cache, version)
-		writeSkillFiles(t, filepath.Join(install, "skills", "review"), map[string]string{
+		writeSkillFiles(t, filepath.Join(install, skillDir, "review"), map[string]string{
 			"SKILL.md":      "Local review instructions\n",
 			"reference.txt": reference,
 		})

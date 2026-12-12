@@ -45,21 +45,21 @@ func (s *ContinuousDiscoveryService) skillScanPluginCurrent(plugin *installedPlu
 			return false
 		}
 		_, registered := config.Plugins[plugin.id]
-		return registered && currentPluginCacheDirectory(plugin.dir, "")
+		return registered && s.currentPluginCacheDirectory(plugin.dir, "")
 	default:
-		return plugin.cacheMarker == "" || currentPluginCacheDirectory(plugin.dir, plugin.cacheMarker)
+		return plugin.cacheMarker == "" || s.currentPluginCacheDirectory(plugin.dir, plugin.cacheMarker)
 	}
 }
 
 func (s *ContinuousDiscoveryService) readSkillScanPluginConfig(path string) []byte {
 	parentPath, name := filepath.Dir(path), filepath.Base(path)
 	trust := s.skillFolderTrust(path)
-	parent, err := safefile.OpenDirectoryNoFollow(parentPath)
+	parent, resolved, err := s.openSkillScanPluginParent(parentPath, trust)
 	if err != nil {
 		return nil
 	}
 	defer parent.Close()
-	if !trust(parent, parentPath) {
+	if !trust(parent, resolved) {
 		return nil
 	}
 	file, err := safefile.OpenRegularChildNoFollow(parent, name)
@@ -67,37 +67,55 @@ func (s *ContinuousDiscoveryService) readSkillScanPluginConfig(path string) []by
 		return nil
 	}
 	defer file.Close()
-	if !trust(file, path) {
+	if !trust(file, filepath.Join(resolved, name)) {
 		return nil
 	}
 	_, data, _, err := safefile.HashOpenedRegularFileBoundedCapture(file, maxPluginRegistryBytes, maxPluginRegistryBytes)
 	if err != nil {
 		return nil
 	}
-	currentParent, err := safefile.OpenDirectoryNoFollow(parentPath)
+	currentParent, currentPath, err := s.openSkillScanPluginParent(parentPath, trust)
 	if err != nil {
 		return nil
 	}
 	defer currentParent.Close()
+	if !sameOpenedSkillFile(parent, currentParent) || !trust(currentParent, currentPath) {
+		return nil
+	}
 	current, err := safefile.OpenRegularChildNoFollow(currentParent, name)
 	if err != nil {
 		return nil
 	}
 	defer current.Close()
-	if !sameOpenedSkillFile(file, current) || !trust(current, path) {
+	if !sameOpenedSkillFile(file, current) || !trust(current, filepath.Join(currentPath, name)) {
 		return nil
 	}
 	return data
 }
 
+// openSkillScanPluginParent mirrors skill discovery's owner-trusted per-user
+// ancestor lookup. A managed read never resolves links.
+func (s *ContinuousDiscoveryService) openSkillScanPluginParent(path string, trust func(*os.File, string) bool) (*os.File, string, error) {
+	if s.opts.ManagedEnterprise {
+		dir, err := safefile.OpenDirectoryNoFollow(path)
+		return dir, path, err
+	}
+	return safefile.OpenDirectoryResolved(path, trust)
+}
+
 // currentPluginCacheDirectory mirrors newestChildDir's ordering while
-// bounding the cache listing and rejecting linked or replaced paths.
-func currentPluginCacheDirectory(path, marker string) bool {
-	cache, err := safefile.OpenDirectoryNoFollow(filepath.Dir(path))
+// bounding the cache listing and rejecting linked revisions or replacements.
+func (s *ContinuousDiscoveryService) currentPluginCacheDirectory(path, marker string) bool {
+	cachePath := filepath.Dir(path)
+	trust := s.skillFolderTrust(path)
+	cache, resolved, err := s.openSkillScanPluginParent(cachePath, trust)
 	if err != nil {
 		return false
 	}
 	defer cache.Close()
+	if !trust(cache, resolved) {
+		return false
+	}
 	version := filepath.Base(path)
 	dir, err := safefile.OpenDirectoryChildNoFollow(cache, version)
 	if err != nil {
@@ -130,7 +148,15 @@ func currentPluginCacheDirectory(path, marker string) bool {
 			return false
 		}
 	}
-	current, err := safefile.OpenDirectoryNoFollow(path)
+	currentCache, currentPath, err := s.openSkillScanPluginParent(cachePath, trust)
+	if err != nil {
+		return false
+	}
+	defer currentCache.Close()
+	if !sameOpenedSkillFile(cache, currentCache) || !trust(currentCache, currentPath) {
+		return false
+	}
+	current, err := safefile.OpenDirectoryChildNoFollow(currentCache, version)
 	if err != nil {
 		return false
 	}
