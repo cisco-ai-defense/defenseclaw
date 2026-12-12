@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"testing"
 	"time"
 )
@@ -116,8 +117,8 @@ func testBuildSkillScanPackageFollowsPluginVersion(t *testing.T, agent string, l
 	cacheRoot := filepath.Join(agentHome, "plugins", "cache")
 	if linkAgentHome {
 		link := agentHome
-		if agent == "codex" {
-			// Codex discovery already requires a plain config.toml parent.
+		if agent == "codex" || (agent == "claudecode" && runtime.GOOS == "windows") {
+			// Keep the registry path plain where discovery requires it.
 			link = cacheRoot
 			if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
 				t.Fatal(err)
