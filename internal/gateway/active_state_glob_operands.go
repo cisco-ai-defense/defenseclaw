@@ -142,13 +142,15 @@ func globStateHome(activeHome, cwd string) (string, string, bool) {
 // stateRootedPath reports an absolute path of the shell: /x, or a drive
 // path in slash form (Git Bash on Windows).
 func stateRootedPath(value string) bool {
-	return strings.HasPrefix(value, "/") || actionfacts.DriveSlashPath(value)
+	v := strings.ReplaceAll(value, `\`, "/")
+	return strings.HasPrefix(v, "/") || actionfacts.DriveSlashPath(v)
 }
 
 // stateDriveWord gives a Git Bash spelling of a drive path its slash form
 // when the home is a drive home: C:\x and C:/x, and the MSYS /c/x.
 func stateDriveWord(word, home string) string {
-	if !actionfacts.DriveSlashPath(home + "/") {
+	h := strings.ReplaceAll(home, `\`, "/")
+	if !actionfacts.DriveSlashPath(h + "/") {
 		return word
 	}
 	if len(word) >= 3 && word[1] == ':' && word[2] == '\\' {

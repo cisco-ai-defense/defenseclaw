@@ -482,8 +482,10 @@ func v2ApplyShellDirectoryAndArchiveLinkProof(request trustedActionRequest, v2Re
 	// 1. ShellDirectoryWriteOperands (GAP-1050, GAP-0839): unplaced directory change before write.
 	if strings.Contains(cmdText, "cd") || strings.Contains(cmdText, "pushd") || strings.Contains(cmdText, "popd") ||
 		strings.Contains(cmdText, "eval") || strings.Contains(cmdText, "source") || strings.Contains(cmdText, ". ") {
-		if _, dirUnknown := hookpaths.ShellDirectoryWriteOperands(cmdText, cwd, v2Req.ActiveHome, dirFacts, false, request.ProtectedHomeHook); dirUnknown {
-			return v2AppendAuthorizedKeysBlock(findings, unresolvedWriteTargetTitle)
+		if !v2WinPowerShellOnlyPOSIXMisreadDirFacts(request, res, cmdText, dirFacts) {
+			if _, dirUnknown := hookpaths.ShellDirectoryWriteOperands(cmdText, cwd, v2Req.ActiveHome, dirFacts, false, request.ProtectedHomeHook); dirUnknown {
+				return v2AppendAuthorizedKeysBlock(findings, unresolvedWriteTargetTitle)
+			}
 		}
 	}
 	// 2. Archive runtime option / unplaced archive link check (GAP-0839, GAP-0946).

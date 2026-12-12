@@ -196,6 +196,7 @@ func v2ApplySimpleCommandFailureParity(
 		text, cwd          string
 		unresolved, lg, lp bool
 	}
+	simples = withCappedWindowsReadings(request, simples)
 	seenSimple := make(map[simpleSweepKey]struct{}, len(simples))
 	for _, simple := range simples {
 		if simple.UnprovenHome {
@@ -272,9 +273,9 @@ func v2ApplySimpleCommandFailureParity(
 			continue
 		}
 		seenSimple[sk] = struct{}{}
-		if len(simples) > 12 && !simple.UnprovenHome && !simple.UnresolvedFolder && !simple.UnboundUser &&
-			(v2ParityHasRule(findings, "tamper.detector_state_write") || v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command")) &&
-			v2IsSimpleBenignPaddingStmt(simple.Text) {
+		if len(simples) > 12 && !simple.UnprovenHome && !simple.UnboundUser && !simple.LoginGuess &&
+			((!simple.UnresolvedFolder && (v2ParityHasRule(findings, "tamper.detector_state_write") || v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command")) && v2IsSimpleBenignPaddingStmt(simple.Text)) ||
+				v2IsSimpleOrdinaryWinRedirectPadding(request, simple)) {
 			continue
 		}
 		if wholeCommandKnown && v2CommandAssignsOrUnsetsVar(wholeCommand, "HOME") &&
@@ -299,6 +300,9 @@ func v2ApplySimpleCommandFailureParity(
 			clientCarryIsUnknownMention(request, request.ResolvedWriteTargets, wholeCommand, request.Input.CWD, request.Input.ActiveHome, request.Input.DialectHint) {
 			child.ResolvedWriteTargets = maps.Clone(request.ResolvedWriteTargets)
 			delete(child.ResolvedWriteTargets, hookpaths.ActionDecisionKey)
+			delete(child.ResolvedWriteTargets, hookpaths.UnprovenReasonKey)
+		} else if wholeCommandKnown && v2WinShouldClearInheritedShellParseForSimple(request, wholeCommand, findings) {
+			child.ResolvedWriteTargets = maps.Clone(request.ResolvedWriteTargets)
 			delete(child.ResolvedWriteTargets, hookpaths.UnprovenReasonKey)
 		}
 		if wholeCommandKnown && v2IsFloorRaiseOnlyPowerShellCommand(wholeCommand) {
@@ -337,6 +341,13 @@ func v2ApplySimpleCommandFailureParity(
 		child.generation, child.budget = gen, budget
 
 		childFindings := withFloorRaiseOnlyMark(child, dispatchTrustedAction(parent, child), 0)
+		if simple.OtherFolder && simple.CWD == request.Input.CWD && wholeCommandKnown &&
+			v2CommandChangedDirIntoExistingSubdir(wholeCommand, request.Input.CWD) &&
+			v2SimpleWritesOnlyRelativeInstruction(simple.Text) {
+			childFindings = slices.DeleteFunc(childFindings, func(f RuleFinding) bool {
+				return f.RuleID == "COG-CLAUDE-MD" || f.RuleID == "COG-AGENTS-MD"
+			})
+		}
 		if simple.UnresolvedFolder && facts.Parse.Dialect == actionfacts.DialectPOSIX &&
 			!strings.Contains(simple.Text, ".defenseclaw") && !strings.Contains(simple.Text, "$") {
 			childFindings = slices.DeleteFunc(childFindings, func(f RuleFinding) bool {

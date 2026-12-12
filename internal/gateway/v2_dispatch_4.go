@@ -44,7 +44,7 @@ func v2ProtectedHomeHasUnverifiedWrite(request trustedActionRequest, res effects
 		!trustedPowerShellExecutionTool(request.Input.Tool) && !v2LooksNativePowerShellCommand(cmd) &&
 		!effects.PowerShellGrammarOnly(cmd) &&
 		(request.ResolvedWriteTargets[hookpaths.TruncatedKey] != "1" || len(res.Unknowns) > 0 || len(res.Effects) == 0) &&
-		v2ShellSyntaxUnreadable(cmd) && !v2IsClearedManagedShellParse(request, res, cmd) {
+		v2ShellSyntaxUnreadable(cmd) && !v2IsClearedManagedShellParse(request, res, cmd) && !v2WinClearedShellParseOrdinary(request, res, cmd) {
 		return true
 	}
 	if actionfacts.ApplyPatchTool(request.Input.Tool) {
@@ -68,7 +68,7 @@ func v2ProtectedHomeHasUnverifiedWrite(request trustedActionRequest, res effects
 			return false
 		}
 	}
-	if v2HasUnansweredWriteAfterCopy(request, res) {
+	if v2HasUnansweredWriteAfterCopy(request, res) || v2WinCopilotHasUnresolvedProtectedClientTarget(request) {
 		return true
 	}
 	if cmd, ok := trustedBashCommandInput(request.Input); ok && v2ManagedEvalMissingDirFact(request, cmd) {
@@ -84,7 +84,7 @@ func v2ProtectedHomeHasUnverifiedWrite(request trustedActionRequest, res effects
 	if v2IsManagedNonStrictUnknownOnly(request, bashCmd) || v2IsPowerShellBlockCommentOnly(bashCmd) {
 		return false
 	}
-	if v2ClientDynamicArgZeroGlobSafe(request.ResolvedWriteTargets, request.Input.ActiveHome) {
+	if v2ClientDynamicArgZeroGlobSafe(request.ResolvedWriteTargets, request.Input.ActiveHome) || v2WinManagedSuppressUnverified(request, res, bashCmd) || v2WinClearedShellParseOrdinary(request, res, bashCmd) || v2WinPowerShellOnlyPOSIXMisreadDirFacts(request, res, bashCmd, request.ResolvedWriteTargets) {
 		return false
 	}
 	if (request.ResolvedWriteTargets[hookpaths.NoDereferenceTouchSafeKey] == "1" ||
@@ -122,7 +122,7 @@ func v2ProtectedHomeHasUnverifiedWrite(request trustedActionRequest, res effects
 		return false
 	}
 	if unproven == "shell-parse" {
-		if v2IsCleanPowerShellOrdinaryCall(request, res) && !v2TextMentionsSSHTarget(v2StripPSComments(bashCmd)) {
+		if (v2IsCleanPowerShellOrdinaryCall(request, res) && !v2TextMentionsSSHTarget(v2StripPSComments(bashCmd))) || v2WinClearedShellParseOrdinary(request, res, bashCmd) {
 			return false
 		}
 		return true
@@ -164,7 +164,7 @@ func v2ProtectedHomeHasUnverifiedWrite(request trustedActionRequest, res effects
 		request.ResolvedWriteTargets[hookpaths.TruncatedKey] == "1" {
 		if cmd, ok := trustedBashCommandInput(request.Input); ok {
 			redirOK := !strings.Contains(cmd, ">") ||
-				(strings.Count(cmd, ">") < hookpaths.MaxWriteTargets && !targetsReachAK && v2ClientResolvedEveryKnownWriteTargetAllowLimit(request.ResolvedWriteTargets, res, request.operandBounded))
+				(strings.Count(cmd, ">") < hookpaths.MaxWriteTargets && !targetsReachAK && !targetsHaveExplicitUnknown && v2ClientResolvedEveryKnownWriteTargetAllowLimit(request.ResolvedWriteTargets, res, request.operandBounded))
 			if (unproven == "" || unproven == "dynamic-argument" || unproven == "copy-directory" || unproven == "function") &&
 				!v2HasOpaqueScope(request.ResolvedWriteTargets) &&
 				redirOK &&

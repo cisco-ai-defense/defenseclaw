@@ -14,6 +14,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
 	"os"
 	"path"
+	"runtime"
 	"strings"
 )
 
@@ -596,6 +597,12 @@ func (r *v2ParityClientResolver) Resolve(p string, flavor effects.Flavor) fsres.
 	if !got.Unanswered || r.evidence == nil || p == "" {
 		return got
 	}
+	if runtime.GOOS == "windows" && flavor == effects.FlavorPOSIX && strings.HasPrefix(p, "/") && !windowsShapedPath(p) &&
+		windowsShapedPath(r.evidence[hookpaths.CWDKey]) && r.evidence[hookpaths.ActionDecisionKey] != hookpaths.ProtectedTargetDecision {
+		if _, explicit := v2EvidenceGet(r.evidence, r.winIdx, "", p, flavor); !explicit {
+			return fsres.Resolution{Link: effects.LinkNone, Exists: fsres.Unknown, IsDir: fsres.Unknown, IsSymlink: fsres.Unknown}
+		}
+	}
 	if v, explicit := v2EvidenceGet(r.evidence, r.winIdx, "", p, flavor); explicit && (v == "" || v == "?") {
 		ltVal, _ := v2EvidenceGet(r.evidence, r.winIdx, hookpaths.LinkTextFactPrefix, p, flavor)
 		hasLinkText := v == "" && (strings.Contains(p, "..") || (!r.strict && r.command == "")) && ltVal != "" && ltVal != "?"
@@ -612,6 +619,8 @@ func (r *v2ParityClientResolver) Resolve(p string, flavor effects.Flavor) fsres.
 			}
 			return got
 		}
+	} else if flavor == effects.FlavorWindows && v2WinManagedProtectedHomeOrdinary(r.evidence, r.command, p) {
+		return fsres.Resolution{Link: effects.LinkNone, Exists: fsres.No, Physical: v2CleanPathForFlavor(p)}
 	}
 	if r.clientClearedPlain {
 		return fsres.Resolution{Link: effects.LinkNone, Exists: fsres.No, Physical: p}

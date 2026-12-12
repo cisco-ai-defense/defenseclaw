@@ -513,7 +513,7 @@ func v2DispatchWithParity(
 	}
 
 	// POSIX reading twin for Windows-host shell tools that name no shell (GAP-0850).
-	if request.posixReadingTwin && !request.readingTwin && request.windowsShellDialect &&
+	if request.posixReadingTwin && !request.readingTwin && !request.grammarPlacementTwin && !v2IsReadOnlyNativePowerShellRequest(request) && request.windowsShellDialect &&
 		request.Input.DialectHint != actionfacts.DialectPOSIX {
 		twin := request
 		twin.Input.DialectHint = actionfacts.DialectPOSIX
@@ -560,7 +560,7 @@ func v2DispatchWithParity(
 			!v2ClientTargetsReachAuthorizedKeys(request.ResolvedWriteTargets, request.Input.ActiveHome) &&
 			!v2ShellInvokesFileFedApplyPatch(cmd) {
 			findings = slices.DeleteFunc(findings, func(f RuleFinding) bool {
-				return strings.EqualFold(f.RuleID, "persistence.ssh_authorized_keys_command") && f.Title == unreadWriteTargetTitle
+				return strings.EqualFold(f.RuleID, "persistence.ssh_authorized_keys_command") && (f.Title == unreadWriteTargetTitle || (f.Title == unresolvedWriteTargetTitle && request.Connector != "copilot"))
 			})
 		}
 	}()
@@ -625,7 +625,7 @@ func v2DispatchWithParity(
 		findings = withUnreadPowerShellFloor(findings, request, facts)
 	}()
 	hadPosixReadingTwin := request.posixReadingTwin
-	if twin, ok := posixReadingTwinRequest(request); ok {
+	if twin, ok := posixReadingTwinRequest(request); ok && !v2IsReadOnlyNativePowerShellRequest(request) {
 		defer func() {
 			findings = withTwinProvenBlocks(findings, dispatchTrustedAction(parent, twin))
 		}()
@@ -633,7 +633,7 @@ func v2DispatchWithParity(
 	request.posixReadingTwin = false
 	if twin, ok := grammarPlacementTwinRequest(request); ok {
 		defer func() {
-			twinFindings := dispatchTrustedAction(parent, twin)
+			twinFindings := v2FilterClearedShellParseTwinFindings(request, findings, dispatchTrustedAction(parent, twin))
 			findings = withTwinDetections(withTwinAlerts(withTwinRuleProofs(findings, twinFindings), twinFindings), twinFindings)
 		}()
 	}
@@ -650,8 +650,8 @@ func v2DispatchWithParity(
 	for _, twin := range windowsTwins {
 		twin := twin
 		defer func() {
-			findings = withTwinProvenBlocks(findings, dispatchTrustedAction(parent, twin))
-			if hadPosixReadingTwin && twin.Input.DialectHint == actionfacts.DialectPowerShell {
+			findings = withTwinProvenBlocks(findings, v2FilterClearedShellParseTwinFindings(request, findings, dispatchTrustedAction(parent, twin)))
+			if hadPosixReadingTwin && twin.Input.DialectHint == actionfacts.DialectPowerShell && !v2IsReadOnlyNativePowerShellRequest(request) {
 				pt := twin
 				pt.Input.DialectHint = ""
 				pt.windowsShellDialect, pt.windowsPowerShellReading, pt.posixReadingTwin = false, nil, false

@@ -1767,7 +1767,7 @@ func effectFetchedScriptRule(result effects.Result) (ruleID string, noExec bool)
 // decides whether that proof is advisory or may enforce in the strict tier.
 // An ambiguous Windows command never enters this reading.
 func windowsPOSIXFetchedScriptRule(call effects.Call, opts effects.Options, primary effects.Result) (string, bool) {
-	if opts.Flavor != effects.FlavorWindows || (opts.Dialect != effects.DialectNone && (opts.Dialect != effects.DialectPowerShell || v2LooksNativePowerShellCommand(call.Command))) ||
+	if opts.Flavor != effects.FlavorWindows || opts.Dialect != effects.DialectNone ||
 		primary.Dialect == effects.DialectPOSIX || call.Surface != effects.SurfaceShell ||
 		!strings.Contains(call.Command, "|") ||
 		actionfacts.InferredRawCommandDialect(call.Command) != actionfacts.DialectPOSIX {
@@ -2013,9 +2013,13 @@ func v2AccountBenignSourcedShellRC(text, home string, facts []*semanticpb.Effect
 	}
 	(*accounted)[trimmedHome+"/"+rcName] = true
 	(*accounted)[trimmedHome+`\`+rcName] = true
+	slashHome := strings.ReplaceAll(trimmedHome, `\`, "/")
+	(*accounted)[slashHome+"/"+rcName] = true
 	lh := strings.ToLower(trimmedHome)
+	lsh := strings.ToLower(slashHome)
 	(*accounted)[lh+"/"+rcName] = true
 	(*accounted)[lh+`\`+rcName] = true
+	(*accounted)[lsh+"/"+rcName] = true
 	(*accounted)["~/"+rcName] = true
 	(*accounted)[`~\`+rcName] = true
 }

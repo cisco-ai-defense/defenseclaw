@@ -82,24 +82,30 @@ func v2ApplyGitBashDialect(req V2EvalRequest, flavor effects.Flavor, dialect eff
 			strings.Contains(lowCmd, "get-process") ||
 			strings.Contains(lowCmd, "set-mppreference") ||
 			strings.Contains(lowCmd, "add-mppreference") ||
+			strings.Contains(lowCmd, "get-item") || strings.Contains(lowCmd, "get-childitem") ||
+			strings.Contains(lowCmd, "foreach-object") || strings.Contains(lowCmd, "where-object") ||
+			strings.Contains(lowCmd, "write-host") || strings.Contains(lowCmd, "write-output") ||
+			strings.Contains(lowCmd, "convertfrom-json") || strings.Contains(lowCmd, "new-item") ||
+			strings.Contains(lowCmd, "set-location") || strings.Contains(lowCmd, "push-location") ||
 			(v2HasDriveBackslash(cmd) && !v2HasQuotedDriveBackslash(cmd)) {
 			return effects.DialectPowerShell
 		}
 		return effects.DialectPOSIX
 	}
 	if v2IsShellTool(req.Tool) {
+		if !v2LooksNativePowerShellCommand(cmd) && !soleCMDInvocation(cmd) && v2HasMSYSDrivePath(cmd) {
+			return effects.DialectPOSIX
+		}
 		ltrim := strings.ToLower(strings.TrimSpace(cmd))
 		if strings.HasPrefix(ltrim, "pwsh ") || strings.HasPrefix(ltrim, "pwsh.exe ") ||
 			strings.HasPrefix(ltrim, "powershell ") || strings.HasPrefix(ltrim, "powershell.exe ") {
 			return effects.DialectPowerShell
 		}
-		if dialect == effects.DialectNone &&
-			(strings.Contains(ltrim, "$home\\") || strings.Contains(ltrim, "${home}\\") ||
-				strings.Contains(ltrim, "$env:") || strings.Contains(ltrim, "${env:")) {
+		if dialect == effects.DialectNone && v2IsWinShellPowerShellFallback(cmd) {
 			return effects.DialectPowerShell
 		}
 	}
-	if v2IsShellTool(req.Tool) && (v2LooksPOSIXGitBashCommand(cmd) || (dialect == effects.DialectNone && !trustedPowerShellExecutionTool(req.Tool) && (v2IsPOSIXHereDocCommand(cmd) || v2LooksWindowsGitBashPOSIXCommand(cmd)))) {
+	if v2IsShellTool(req.Tool) && (v2LooksPOSIXGitBashCommand(cmd) || (dialect == effects.DialectNone && ((v2IsPOSIXHereDocCommand(cmd) && !strings.Contains(cmd, "/etc/")) || (!trustedPowerShellExecutionTool(req.Tool) && v2LooksWindowsGitBashPOSIXCommand(cmd))))) {
 		return effects.DialectPOSIX
 	}
 	return dialect

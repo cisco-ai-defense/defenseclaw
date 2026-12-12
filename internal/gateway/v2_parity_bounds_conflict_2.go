@@ -208,9 +208,10 @@ func v2WithOverBudgetStateMutation(parent context.Context, request trustedAction
 				findings = v2WithProvenActiveStateMutation(request, findings)
 			} else if reduced != "" && reduced != command {
 				reducedReq := bashReadingRequest(request, command, reduced)
-				if isPS && trustedPowerShellExecutionTool(request.Input.Tool) && v2PowerShellSpelledStateWrite(reduced, request.Input.ActiveHome) {
+				isPSTool := trustedPowerShellExecutionTool(request.Input.Tool) || (v2IsShellTool(request.Input.Tool) && (isPS || v2LooksNativePowerShellCommand(command)))
+				if isPS && isPSTool && v2PowerShellSpelledStateWrite(reduced, request.Input.ActiveHome) {
 					findings = v2WithProvenActiveStateMutation(request, findings)
-				} else if !isPS || trustedPowerShellExecutionTool(request.Input.Tool) {
+				} else if !isPS || isPSTool {
 					for _, f := range dispatchTrustedAction(parent, reducedReq) {
 						if f.RuleID == "tamper.detector_state_write" {
 							findings = v2WithProvenActiveStateMutation(request, findings)
@@ -218,7 +219,7 @@ func v2WithOverBudgetStateMutation(parent context.Context, request trustedAction
 						}
 					}
 				}
-			} else if isPS && trustedPowerShellExecutionTool(request.Input.Tool) && !request.ProtectedHomeHook && v2PowerShellSpelledStateWrite(command, request.Input.ActiveHome) {
+			} else if isPS && (trustedPowerShellExecutionTool(request.Input.Tool) || (v2IsShellTool(request.Input.Tool) && v2LooksNativePowerShellCommand(command))) && !request.ProtectedHomeHook && v2PowerShellSpelledStateWrite(command, request.Input.ActiveHome) {
 				findings = v2WithProvenActiveStateMutation(request, findings)
 			}
 		}
@@ -926,7 +927,8 @@ func v2MarkExactFallbackEvidence(request trustedActionRequest, facts actionfacts
 			findings[i].Evidence = id
 			continue
 		}
-		if id == "persistence.ssh_authorized_keys_command" && actionfacts.ApplyPatchTool(request.Input.Tool) {
+		if id == "persistence.ssh_authorized_keys_command" && (actionfacts.ApplyPatchTool(request.Input.Tool) ||
+			(runtime.GOOS == "windows" && strings.Contains(cmd, "/home/") && !v2CommandHasWriteOperator(cmd) && strings.HasPrefix(strings.TrimSpace(strings.ToLower(cmd)), "echo "))) {
 			findings[i].Evidence = id
 			continue
 		}

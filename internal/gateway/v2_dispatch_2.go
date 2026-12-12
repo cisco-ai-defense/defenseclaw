@@ -208,11 +208,12 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 	shellParseBoundOnly := request.ResolvedWriteTargets[hookpaths.UnprovenReasonKey] == "shell-parse-bound" &&
 		request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] != hookpaths.ProtectedTargetDecision &&
 		!v2ClientTargetsReachAuthorizedKeys(request.ResolvedWriteTargets, request.Input.ActiveHome)
-	if ((request.ProtectedHomeHook && !hookConfigVerified && !shellParseBoundOnly &&
+	fileToolOrdinaryTargets := v2FileToolOrdinaryTargets(request, res.ExtractResult, v2Req)
+	if ((request.ProtectedHomeHook && !hookConfigVerified && !shellParseBoundOnly && !fileToolOrdinaryTargets &&
 		(res.Reason == "" || request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] == hookpaths.ProtectedTargetDecision) &&
 		v2ProtectedHomeHasUnverifiedWrite(request, res.ExtractResult)) ||
 		v2HasExplicitlyUnresolvedNativePatch(request, res.ExtractResult)) &&
-		!request.UnknownKeyPossibleOverflow && !v2ParityHasRule(findings, "tamper.detector_state_write") {
+		!request.UnknownKeyPossibleOverflow && (!v2ParityHasRule(findings, "tamper.detector_state_write") || v2WinCopilotHasUnresolvedProtectedClientTarget(request)) {
 		if clientBudgetOnly {
 			findings = withBoundedTruncation(findings, bounded.Of(bounded.Items), request)
 		} else if v2UnverifiedWritesAllSudoers(res.ExtractResult) {
@@ -585,12 +586,11 @@ afterStagedArchiveCheck:
 		clientProvedSafe = true
 		findings = v2DropUncertainEffectFindings(findings)
 	}
-	fileToolOrdinaryTargets := v2FileToolOrdinaryTargets(request, res.ExtractResult, v2Req)
 	plainNonDerefSafe := request.ProtectedHomeHook && v2IsPlainNonDereferencingManagedSafe(request, v2Req.Command, res.ExtractResult)
 	if plainNonDerefSafe {
 		findings = v2DropUncertainEffectFindings(findings)
 	}
-	managedUnknownAK := !allForeign && !clientProvedSafe && !fileToolOrdinaryTargets && request.ProtectedHomeHook && !v2ManagedLocalHomeReadable(request) && !v2SuppressManagedUnknownAK(request, res.ExtractResult, v2Req) &&
+	managedUnknownAK := !allForeign && !clientProvedSafe && !fileToolOrdinaryTargets && request.ProtectedHomeHook && !v2ManagedLocalHomeReadable(request) && !v2SuppressManagedUnknownAK(request, res.ExtractResult, v2Req) && !v2WinClearedShellParseOrdinary(request, res.ExtractResult, v2Req.Command) &&
 		!plainNonDerefSafe && !v2IsOperandBoundClearedManagedRedirect(request, v2Req.Command, res.ExtractResult) &&
 		(request.Connector != connector.AgentGatewayConnectorName || request.ResolvedWriteTargets != nil) &&
 		res.Shadow.Tier == string(effectTierUnknown) &&
@@ -706,7 +706,7 @@ afterStagedArchiveCheck:
 		!v2ClientTargetsReachAuthorizedKeys(request.ResolvedWriteTargets, request.Input.ActiveHome) &&
 		!v2ShellInvokesFileFedApplyPatch(v2Req.Command) {
 		findings = slices.DeleteFunc(findings, func(f RuleFinding) bool {
-			return strings.EqualFold(f.RuleID, "persistence.ssh_authorized_keys_command") && f.Title == unreadWriteTargetTitle
+			return strings.EqualFold(f.RuleID, "persistence.ssh_authorized_keys_command") && (f.Title == unreadWriteTargetTitle || (f.Title == unresolvedWriteTargetTitle && request.Connector != "copilot"))
 		})
 	}
 	// Unverifiable connector write projection (Hermes/Kiro unverified patch/write args):

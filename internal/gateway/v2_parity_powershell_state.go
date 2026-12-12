@@ -376,6 +376,10 @@ func v2ApplyPowerShellCradleParity(request trustedActionRequest, ensureFacts fun
 		}
 		return out
 	}
+	if (!completeEnforce || reducedRedirect) && request.Connector == "codex" && v2IsRedirectedIEXLauncherBody(rawCmd) &&
+		(v2IsPowerShellLauncherCmd(rawCmd) || request.launcherDepth > 0 || request.hostTwinDepth > 0) {
+		return dropIWR(findings)
+	}
 	if !completeEnforce && (!trustedPowerShellExecutionTool(request.Input.Tool) || (request.Connector == "codex" && v2IsPowerShellLauncherCmd(rawCmd))) && strings.Contains(rawCmd, ">") && !reducedRedirect {
 		partialShadow := !facts.Authoritative() || facts.Parse.Status != actionfacts.StatusComplete
 		if !partialShadow && request.Connector == "codex" && v2IsPowerShellLauncherCmd(rawCmd) {
@@ -384,7 +388,7 @@ func v2ApplyPowerShellCradleParity(request trustedActionRequest, ensureFacts fun
 			shellIn.DialectHint = ""
 			shellIn.WindowsPowerShellShell = false
 			shellFacts := actionfacts.Analyze(shellIn)
-			partialShadow = !shellFacts.Authoritative() || shellFacts.Parse.Status != actionfacts.StatusComplete
+			partialShadow = !shellFacts.Authoritative() || shellFacts.Parse.Status != actionfacts.StatusComplete || v2IsRedirectedIEXLauncherBody(rawCmd)
 		}
 		if partialShadow {
 			return dropIWR(findings)

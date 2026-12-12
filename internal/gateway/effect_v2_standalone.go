@@ -399,6 +399,14 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 	if fetchRule == "" {
 		fetchRule, fetchNoExec = windowsPOSIXFetchedScriptRule(call, opts, result)
 	}
+	if fetchRule == "" && opts.Flavor == effects.FlavorWindows && opts.Dialect == effects.DialectPowerShell &&
+		!trustedPowerShellExecutionTool(call.Tool) && !v2LooksNativePowerShellCommand(call.Command) &&
+		call.Surface == effects.SurfaceShell && strings.Contains(call.Command, "|") &&
+		actionfacts.InferredRawCommandDialect(call.Command) == actionfacts.DialectPOSIX {
+		posixOpts := opts
+		posixOpts.Dialect = effects.DialectPOSIX
+		fetchRule, fetchNoExec = effectFetchedScriptRule(effects.Extract(call, posixOpts))
+	}
 	if fetchRule != "" && v2FetchCommandHasInvalidTimeout(call.Command) {
 		fetchRule, fetchNoExec = "", false
 	}

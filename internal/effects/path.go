@@ -126,6 +126,12 @@ func canonicalIssue(s string, o Options) ReasonCode {
 		if windowsNamesIssue(w, verbatim) {
 			return ReasonNonCanonicalPath
 		}
+		if o.Dialect == DialectPOSIX {
+			sl := strings.ReplaceAll(local, `\`, "/")
+			if sl == ".." || strings.HasPrefix(sl, "../") || strings.HasSuffix(sl, "/..") || strings.Contains(sl, "/../") {
+				return ReasonNonCanonicalPath
+			}
+		}
 		return ""
 	}
 	if s == ".." || strings.HasPrefix(s, "../") || strings.HasSuffix(s, "/..") || strings.Contains(s, "/../") {
@@ -344,6 +350,30 @@ func lexicalCandidate(spelling string, o Options) string {
 		if strings.HasPrefix(w, `\\`) || strings.Contains(spelling, "::") || strings.Contains(w, "%") {
 			return ""
 		}
+		if o.Dialect == DialectPOSIX {
+			sl := strings.ReplaceAll(spelling, `\`, "/")
+			if sl == ".." || strings.HasPrefix(sl, "../") || strings.HasSuffix(sl, "/..") || strings.Contains(sl, "/../") {
+				s := spelling
+				if strings.HasPrefix(s, "/") && len(s) >= 2 && isDriveLetter(s[1]) && (len(s) == 2 || s[2] == '/') {
+					rest := s[2:]
+					if rest == "" {
+						rest = "/"
+					}
+					s = strings.ToUpper(string(s[1])) + ":" + rest
+				} else if m, ok := cygdriveMount(s); ok {
+					s = m
+				} else if (s == "~" || strings.HasPrefix(s, "~/")) && windowsShapedHome(o.Home) {
+					s = strings.TrimRight(o.Home, `/\`) + strings.TrimPrefix(s, "~")
+				}
+				sw := strings.ReplaceAll(s, "/", `\`)
+				if len(sw) >= 3 && isDriveLetter(sw[0]) && sw[1] == ':' && sw[2] == '\\' {
+					return sw
+				}
+				if windowsShapedHome(o.CWD) {
+					return strings.TrimRight(strings.ReplaceAll(o.CWD, "/", `\`), `\`) + `\` + strings.TrimPrefix(sw, `.\`)
+				}
+			}
+		}
 		// Win32 collapses . and .. by name before the file system sees the
 		// path, so the only non-canonical part left is the 8.3-looking name,
 		// a trailing dot or space or a stream: place the rest as usual.
@@ -423,7 +453,7 @@ func placeWindows(spelling string, o Options) (string, bool, ReasonCode) {
 				if rest == "" {
 					rest = "/" // bare /c is the drive root C:\, not drive-relative C: (review 6 #2)
 				}
-				spelling = string(spelling[1]) + ":" + rest
+				spelling = strings.ToUpper(string(spelling[1])) + ":" + rest
 			} else if m, ok := cygdriveMount(spelling); ok {
 				spelling = m
 			} else if o.AllowBenignVirtualPOSIX {
@@ -490,6 +520,13 @@ func placeWindows(spelling string, o Options) (string, bool, ReasonCode) {
 	// Plain relative.
 	if o.CWD == "" {
 		return "", false, ReasonDynamicCWD
+	}
+	if o.AllowBenignVirtualPOSIX && strings.HasPrefix(o.CWD, "/") && !strings.HasPrefix(o.CWD, "//") {
+		clean := cleanPOSIX(strings.TrimRight(o.CWD, "/") + "/" + strings.ReplaceAll(s, `\`, "/"))
+		if clean == "/dev/null" || clean == "/dev/zero" || !isProtectedVirtualPOSIXRoot(clean) {
+			return clean, true, ""
+		}
+		return "", false, ReasonVirtualRoot
 	}
 	return normalizeWindows(strings.TrimRight(o.CWD, `\`)+`\`+s, o), true, ""
 }

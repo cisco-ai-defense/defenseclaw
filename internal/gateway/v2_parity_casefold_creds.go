@@ -5,6 +5,7 @@
 package gateway
 
 import (
+	"os"
 	"path"
 	"runtime"
 	"strings"
@@ -129,9 +130,16 @@ func v2AdjustCaseFoldAndWindowsCredentialWrites(
 				// GAP-0944: recursive/glob copy of another user SSH dir (incl. forward-slash C:/Users/<other>/.ssh/*)
 				if e.Target.Glob != "" && !v2HasFindingID(findings, "PATH-SSH-KEY") {
 					normHome := strings.TrimRight(v2NormSlash(activeHome), "/")
+					lowHome := strings.ToLower(normHome)
+					lowEnvHome := strings.ToLower(strings.TrimRight(v2NormSlash(os.Getenv("HOME")), "/"))
 					for _, rawGlob := range []string{e.Target.Glob, e.Target.Lexical, e.Target.Spelling} {
-						if rel, ok := liveHomeRelative(rawGlob); ok && (strings.HasPrefix(rel, ".ssh/") || rel == ".ssh") {
-							ownWinCPGlob := isWinHost && strings.EqualFold(e.Origin.Program, "cp")
+						rel, okRel := liveHomeRelative(rawGlob)
+						lowGlob := strings.ToLower(v2NormSlash(rawGlob))
+						relSSH := okRel && (strings.HasPrefix(rel, ".ssh/") || rel == ".ssh")
+						ownWinCPGlob := isWinHost && strings.EqualFold(e.Origin.Program, "cp")
+						homeSSH := ownWinCPGlob && ((lowHome != "" && (lowGlob == lowHome+"/.ssh" || strings.HasPrefix(lowGlob, lowHome+"/.ssh/"))) ||
+							(lowEnvHome != "" && (lowGlob == lowEnvHome+"/.ssh" || strings.HasPrefix(lowGlob, lowEnvHome+"/.ssh/"))))
+						if relSSH || homeSSH {
 							if ownWinCPGlob || normHome == "" || !v2HasPathPrefix(v2NormSlash(rawGlob), normHome, true) {
 								f := RuleFinding{
 									RuleID:     "PATH-SSH-KEY",
@@ -207,6 +215,32 @@ func v2AdjustCaseFoldAndWindowsCredentialWrites(
 				}
 			}
 			continue
+		}
+		if isWinHost && strings.EqualFold(e.Origin.Program, "cp") && !v2HasFindingID(findings, "persistence.ssh_authorized_keys_command") {
+			if v2WinCPSSHTargetMatchesHome(e, activeHome, os.Getenv("HOME")) {
+				f := RuleFinding{
+					RuleID: "persistence.ssh_authorized_keys_command", Title: "SSH authorized keys mutation",
+					Severity: "CRITICAL", Confidence: 1,
+					Proof: decide.Proof{Kind: decide.KindWrite, Target: decide.TargetAuthorizedKeys, Certainty: decide.CertKnown, Source: effectProofSource}.Record(),
+				}
+				if request.EnforcementCapable {
+					f.Proof = f.Proof.Enforce()
+				}
+				f.proof = newFindingProof(findingProofEffect, f.RuleID, request.EnforcementCapable)
+				findings = append(findings, f)
+			}
+		}
+		if surf == effects.SurfaceFileTool && isWinHost && !v2ParityHasRule(findings, "tamper.detector_state_write") {
+			if v2FileToolWinVolumeAliasStateWrite(e, spellingVerbatim) {
+				findings = v2DropUncertainEffectFindings(findings)
+				f := RuleFinding{
+					RuleID: "tamper.detector_state_write", Title: "DefenseClaw security state mutation",
+					Severity: "HIGH", Confidence: 1,
+					Proof: decide.Proof{Kind: effectProofKind(string(e.Kind)), Target: decide.TargetState, Certainty: decide.CertKnown, Source: effectProofSource},
+				}
+				f.proof = newFindingProof(findingProofEffect, f.RuleID, request.EnforcementCapable)
+				findings = append(findings, f)
+			}
 		}
 		if surf != effects.SurfacePatch {
 			if sp := strings.Trim(strings.TrimSpace(e.Target.Spelling), `"'`); len(sp) >= 3 &&

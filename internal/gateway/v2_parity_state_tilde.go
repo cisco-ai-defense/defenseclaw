@@ -29,6 +29,7 @@ func v2PrepareParityRequest(ctx context.Context, request *trustedActionRequest) 
 	if _, ok := managedHookPeerFromContext(ctx); ok {
 		request.ProtectedHomeHook = true
 	}
+	v2SanitizeSimPOSIXEvidenceOnWin(request)
 }
 
 // v2InstructionRuleForFileName returns the COG-* catalog rule ID and canonical
@@ -70,6 +71,11 @@ func v2AppendActiveAgentInstructionFindings(
 			}
 		}
 		skipRelSubdirInstr := v2InstrWritesOnlyRelativeAfterSubdirCD(instrReq, res.ExtractResult)
+		if skipRelSubdirInstr {
+			findings = slices.DeleteFunc(findings, func(f RuleFinding) bool {
+				return f.RuleID == "COG-CLAUDE-MD" || f.RuleID == "COG-AGENTS-MD"
+			})
+		}
 		for _, pf := range provedHighWriteFindings(ctx, instrReq, nil) {
 			if _, isInstr := instructionRuleFiles[pf.RuleID]; !isInstr {
 				continue
@@ -171,7 +177,7 @@ func v2AppendActiveAgentInstructionFindings(
 	// ActiveAgentFilesUncertain / ActiveAgentFilesCaseInsensitiveUncertain
 	// enforcement over extracted mutating path effects.
 	in := request.Input
-	if len(in.ActiveAgentFiles) == 0 && !in.ActiveAgentFilesUncertain {
+	if v2InstrWritesOnlyRelativeAfterSubdirCD(request, res.ExtractResult) || (len(in.ActiveAgentFiles) == 0 && !in.ActiveAgentFilesUncertain) {
 		return findings
 	}
 

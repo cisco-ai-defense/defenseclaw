@@ -106,9 +106,17 @@ func v2LooksNativePowerShellCommand(cmd string) bool {
 		"copy-item ", "move-item ", "new-item ", "clear-content ", "rename-item ",
 		"get-childitem ", "invoke-expression ", "invoke-webrequest ", "invoke-restmethod ",
 		"test-path ", "select-object ", "write-output ", "write-host ",
-		"set-location ", "push-location ", "set-alias ", "set-item ",
+		"set-location ", "push-location ", "set-alias ", "set-item ", "get-item ",
 	} {
 		if strings.HasPrefix(low, verb) {
+			return true
+		}
+	}
+	for _, sub := range []string{
+		"get-content ", "set-content ", "add-content ", "get-item ", "get-childitem ",
+		"foreach-object", "where-object", "convertfrom-json", "write-output ", "write-host ", "new-item ",
+	} {
+		if strings.Contains(low, sub) {
 			return true
 		}
 	}

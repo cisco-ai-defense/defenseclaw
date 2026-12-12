@@ -22,6 +22,11 @@ func v2TrustedPOSIXShellCall(input actionfacts.Input, facts actionfacts.Facts) b
 		return false
 	}
 	if input.DialectHint != "" && input.DialectHint != actionfacts.DialectPOSIX {
+		if runtime.GOOS == "windows" && input.DialectHint == actionfacts.DialectPowerShell &&
+			!trustedPowerShellExecutionTool(input.Tool) &&
+			!v2LooksNativePowerShellCommand(input.Command) && !soleCMDInvocation(input.Command) {
+			return true
+		}
 		return false
 	}
 	return facts.Parse.Dialect == actionfacts.DialectPOSIX || facts.Parse.Dialect == ""
@@ -91,14 +96,16 @@ func stateLinkResolver(request trustedActionRequest) func(string) (string, bool)
 }
 
 func stateRootOf(home string, resolve func(string) (string, bool)) (string, func(string) bool) {
-	spelled := v2JoinPathForFlavor(home, ".defenseclaw")
+	home = v2NormSlash(home)
+	spelled := v2NormSlash(v2JoinPathForFlavor(home, ".defenseclaw"))
 	fold := windowsShapedPath(home)
 	root, ok := resolve(spelled)
 	if !ok {
 		root = spelled
 	}
+	root = v2NormSlash(root)
 	return root, func(value string) bool {
-		return v2HasPathPrefix(value, root, fold || windowsShapedPath(value))
+		return v2HasPathPrefix(v2NormSlash(value), root, fold || windowsShapedPath(value))
 	}
 }
 
@@ -111,7 +118,8 @@ func stateRootOf(home string, resolve func(string) (string, bool)) (string, func
 // directory is physically in the state is judged by its ~/.defenseclaw
 // spelling.
 func globbedStateMutationThroughLink(facts actionfacts.Facts, request trustedActionRequest) bool {
-	home := strings.TrimRight(facts.ActiveHome, `/\`)
+	home := v2NormSlash(strings.TrimRight(facts.ActiveHome, `/\`))
+	cwd := v2NormSlash(strings.TrimRight(facts.CWD, `/\`))
 	if !v2IsAbsPathAny(home) {
 		return false
 	}
@@ -130,30 +138,24 @@ func globbedStateMutationThroughLink(facts actionfacts.Facts, request trustedAct
 		rewritten, changed := slices.Clone(words), false
 		for index, word := range words {
 			if git {
-				// `git -C dclink clean -fdx`: a -C or --work-tree value is
-				// a directory git enters, so the whole word is resolved
-				// (GAP-2047 L11).
-				if spelled, ok := gitDirectoryWordThroughLink(words, index, home, facts.CWD, root, resolve, inState); ok {
+				if spelled, ok := gitDirectoryWordThroughLink(words, index, home, cwd, root, resolve, inState); ok {
 					rewritten[index], changed = spelled, true
 					continue
 				}
 			}
-			if spelled, ok := stateWordThroughLink(word, home, facts.CWD, root, resolve, inState); ok {
+			if spelled, ok := stateWordThroughLink(word, home, cwd, root, resolve, inState); ok {
 				rewritten[index], changed = spelled, true
 			}
 		}
-		if spelled, moved := copyDestinationThroughLink(command, rewritten, home, facts.CWD, root, resolve, inState); moved {
+		if spelled, moved := copyDestinationThroughLink(command, rewritten, home, cwd, root, resolve, inState); moved {
 			rewritten, changed = spelled, true
 		}
-		if changed && globbedStateCommandMutates(command, rewritten, home, facts.CWD) {
+		if changed && (globbedStateCommandMutates(command, rewritten, home, cwd) || v2RewrittenLinkRemoveReachesState(command, rewritten, home, cwd)) {
 			return true
 		}
-		if copyThroughLinkedChild(request, command, words, home, facts.CWD, root, resolve, inState) {
+		if copyThroughLinkedChild(request, command, words, home, cwd, root, resolve, inState) {
 			return true
 		}
-		// `cd dclink && git clean -fdx`: a directory the command runs in
-		// after a cd, physically in the state but spelled outside it, is
-		// judged by its ~/.defenseclaw spelling (GAP-2047 L11).
 		if commandIndex >= len(dirs) {
 			continue
 		}
@@ -162,7 +164,7 @@ func globbedStateMutationThroughLink(facts actionfacts.Facts, request trustedAct
 			if !v2IsAbsPathAny(dir) {
 				continue
 			}
-			spelled, ok := stateWordThroughLink(strings.TrimRight(dir, "/")+"/", home, facts.CWD, root, resolve, inState)
+			spelled, ok := stateWordThroughLink(strings.TrimRight(v2NormSlash(dir), "/")+"/", home, cwd, root, resolve, inState)
 			if ok && globbedStateCommandMutates(program, programWords, home, strings.TrimRight(spelled, "/")) {
 				return true
 			}
@@ -314,6 +316,9 @@ func stateWordThroughLink(
 	if word == "" || strings.HasPrefix(word, "-") {
 		return "", false
 	}
+	home = v2NormSlash(home)
+	cwd = v2NormSlash(cwd)
+	root = v2NormSlash(root)
 	word = v2NormalizeMSYSDrivePrefix(word)
 	full, ok := stateHomePath(word, home, cwd)
 	if !ok {
@@ -355,8 +360,11 @@ func stateWordThroughLink(
 		}
 	}
 	physical, ok := resolve(walkSpelling)
-	if (!ok || !inState(physical)) && walked && runtime.GOOS == "windows" {
-		got := fsres.NewOS(cwd).Resolve(filepath.FromSlash(walkSpelling), effects.FlavorWindows)
+	if ok {
+		physical = v2NormSlash(physical)
+	}
+	if (!ok || !inState(physical)) && runtime.GOOS == "windows" {
+		got := fsres.NewOS(filepath.FromSlash(cwd)).Resolve(filepath.FromSlash(walkSpelling), effects.FlavorWindows)
 		if !got.Unanswered && got.Physical != "" {
 			cand := v2NormSlash(got.Physical)
 			if inState(cand) {

@@ -507,10 +507,11 @@ func v2KnownProtectedMutationProofs(f *semanticpb.EffectFact, flavor effects.Fla
 		}
 	}
 	hasCallLinkState := callLinkLexical || v2HasCallLinkSelfProtection(f)
-	resolvedNonCanonShellRC := t.GetPath() == "" && f.GetTargetState() == "known" &&
-		f.GetReason() == string(effects.ReasonNonCanonicalPath) &&
+	resolvedNonCanonShellRC := t.GetPath() == "" && f.GetRoleState() == "known" &&
+		strings.HasSuffix(f.GetReason(), string(effects.ReasonNonCanonicalPath)) &&
 		slices.ContainsFunc(t.GetProtected(), func(m *semanticpb.ProtectedMatch) bool {
-			return m.GetSet() == effectrules.SetShellRC && m.GetState() == semantic.ProtectedKnown
+			return m.GetState() == semantic.ProtectedKnown &&
+				(m.GetSet() == effectrules.SetShellRC || m.GetSet() == effectrules.SetSSHAuthorizedKeys || m.GetSet() == effectrules.SetSelfProtection)
 		})
 	otherHomeSSHVirtualRoot := flavor == effects.FlavorWindows && t.GetPath() == "" &&
 		strings.HasSuffix(f.GetReason(), string(effects.ReasonVirtualRoot)) &&
@@ -540,7 +541,7 @@ func v2KnownProtectedMutationProofs(f *semanticpb.EffectFact, flavor effects.Fla
 				(r == effectrules.ReasonLinkExact || r == "link") && match.GetSet() == effectrules.SetAgentHookConfig) {
 			continue
 		}
-		isExactOrLink := v2IsExactOrLinkReason(r) || v2IsCallLinkReason(r) || (destExact && r == "call_maybe")
+		isExactOrLink := v2IsExactOrLinkReason(r) || v2IsCallLinkReason(r) || (destExact && r == "call_maybe") || (resolvedNonCanonShellRC && match.GetState() == semantic.ProtectedKnown)
 		p := decide.Proof{Kind: kind, Certainty: decide.CertKnown, Source: effectProofSource}
 		switch match.GetSet() {
 		case effectrules.SetSSHAuthorizedKeys:
@@ -780,8 +781,9 @@ func v2ClassifyEffects(result effects.Result, facts []*semanticpb.EffectFact, ca
 			} else if rcName := v2BenignSourcedShellRCName(call.Command, env.Home, facts); rcName != "" &&
 				kind == string(effects.KindExec) &&
 				(prog == "source" || prog == "." || prog == rcName) &&
-				((len(known) == 1 && known[0] == effectrules.SetShellRC && len(maybe) == 0) ||
-					(len(known) == 0 && len(maybe) == 1 && maybe[0] == effectrules.SetShellRC)) {
+				(((len(known) == 1 && known[0] == effectrules.SetShellRC && len(maybe) == 0) ||
+					(len(known) == 0 && len(maybe) == 1 && maybe[0] == effectrules.SetShellRC)) ||
+					v2PathMatchesHomeRC(f.GetTarget().GetPath(), env.Home, rcName, flavor)) {
 				relevant = false
 			} else if v2LinkTargetIsNonMutating(result, f) && !effectLinkAliasUsed(result, int(f.GetIndex())-1) {
 				relevant = false

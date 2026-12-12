@@ -412,7 +412,7 @@ func v2ApplyActionCommandDecisionParity(
 	if v2IsPrivateHomeSSHBackupCopyRequest(request, effects.Call{Command: command}, res.ExtractResult) {
 		return findings
 	}
-	if v2HasUnrecoveredSyntaxError(res.ExtractResult, command) {
+	if v2HasUnrecoveredSyntaxError(res.ExtractResult, command) || v2WinClearedShellParseOrdinary(request, res.ExtractResult, command) {
 		return findings
 	}
 	probeDialect, probeCmd := v2ProbeDialectAndCmd(request, res.ExtractResult, evalCmd, v2Req.Windows)
@@ -456,7 +456,7 @@ func v2ApplyActionCommandDecisionParity(
 		case noKnownWrite && !request.StrictPolicy && request.PolicyTier != decide.TierStrict &&
 			((!request.ManagedInstall && !request.ProtectedHomeHook) || !hookpaths.ActionPersistentExecWritesProtectedRead(command, cwd, home, request.Input.DialectHint)) &&
 			!v2CommandSourcesScriptInShell(command) && !v2ShellInvokesFileFedApplyPatch(command) && !v2IsPowerShellLauncherCmd(command) &&
-			(!request.ProtectedHomeHook || clientMapClearsKeyFiles(clientTargets, home) || (v2ClientTargetsAllOrdinary(clientTargets, home) && !v2ClientTargetsReachHomeSSHDir(clientTargets, home, command))):
+			(!request.ProtectedHomeHook || clientMapClearsKeyFiles(clientTargets, home) || (v2ClientTargetsAllOrdinary(clientTargets, home) && !v2ClientTargetsReachHomeSSHDir(clientTargets, home, command)) || (runtime.GOOS == "windows" && v2ManagedLocalHomeReadable(request))):
 			// GAP-0843: unknown role gets the unknown tier, not a block outside strict.
 			if !v2ParityHasRule(findings, "ACTION-UNCERTAIN-EFFECT") &&
 				!v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command") &&

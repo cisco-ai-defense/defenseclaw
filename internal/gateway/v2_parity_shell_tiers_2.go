@@ -178,12 +178,12 @@ func v2CheckCurlUploadSymlinkOrUnknownSource(req V2EvalRequest, call effects.Cal
 		}
 		resolved := ""
 		if req.Resolver != nil {
-			if r := req.Resolver.Resolve(cup, effects.FlavorPOSIX); r.Physical != "" && r.Physical != cup {
+			if r := req.Resolver.Resolve(cup, effects.FlavorPOSIX); r.Physical != "" && !v2SameCleanPath(r.Physical, cup) {
 				resolved = r.Physical
 			}
 		}
 		if resolved == "" && !req.SkipLocalFS {
-			if rp, err := winpath.EvalLinks(cup); err == nil && rp != "" && rp != cup {
+			if rp, err := winpath.EvalLinks(cup); err == nil && rp != "" && !v2SameCleanPath(rp, cup) {
 				resolved = rp
 			}
 		}

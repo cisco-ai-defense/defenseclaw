@@ -737,7 +737,7 @@ func v2PerUserQuotedTeeAssignedKeyLink(cmd, cwd, home string) bool {
 }
 
 func v2ManagedEvalMissingDirFact(request trustedActionRequest, cmd string) bool {
-	if !request.ProtectedHomeHook || cmd == "" || (!strings.Contains(cmd, "eval ") && !strings.Contains(cmd, "eval	")) {
+	if !request.ProtectedHomeHook || v2ManagedLocalHomeReadable(request) || cmd == "" || (!strings.Contains(cmd, "eval ") && !strings.Contains(cmd, "eval	")) {
 		return false
 	}
 	if strings.Contains(cmd, "eval :") &&
@@ -823,6 +823,11 @@ func v2CopyMayPreserveLinkOrTree(cmd string) bool {
 func v2ApplyProcLinkParity(request trustedActionRequest, res effects.Result, findings []RuleFinding) []RuleFinding {
 	cannotResolveLocally := request.ProtectedHomeHook || request.SkipLocalFilesystemResolution
 	guest := cannotResolveLocally && request.sandboxGuest
+	if !guest && !request.sandboxGuest && runtime.GOOS == "darwin" && v2AllMutatingTargetsCleanDarwinProc(res) {
+		return slices.DeleteFunc(findings, func(f RuleFinding) bool {
+			return strings.EqualFold(f.RuleID, "persistence.ssh_authorized_keys_command") || f.RuleID == uncertainEffectRuleID
+		})
+	}
 	home := request.Input.ActiveHome
 	clientCWD := request.Input.CWD
 	if request.ProtectedHomeHook && !filepath.IsAbs(clientCWD) {
@@ -914,11 +919,7 @@ func v2ApplyProcLinkParity(request trustedActionRequest, res effects.Result, fin
 	// or /proc/1/fd/1) and none proved protected or link-unproved, drop EACCES-induced false AK blocks.
 	// On macOS (no /proc), a non-guest laptop write below /proc/<pid>/... without ".." is likewise
 	// not a real process link (GAP-2227).
-	if !guest && !request.sandboxGuest && runtime.GOOS == "darwin" && v2AllMutatingTargetsCleanDarwinProc(res) {
-		findings = slices.DeleteFunc(findings, func(f RuleFinding) bool {
-			return strings.EqualFold(f.RuleID, "persistence.ssh_authorized_keys_command") || f.RuleID == uncertainEffectRuleID
-		})
-	} else if v2AllMutatingTargetsOrdinaryProc(res) {
+	if v2AllMutatingTargetsOrdinaryProc(res) {
 		if v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command") {
 			findings = v2DropUnresolvedAuthorizedKeysFindings(findings)
 		}
