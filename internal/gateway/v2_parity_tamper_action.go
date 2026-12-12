@@ -415,6 +415,11 @@ func v2ApplyActionCommandDecisionParity(
 	if v2HasUnrecoveredSyntaxError(res.ExtractResult, command) || v2WinClearedShellParseOrdinary(request, res.ExtractResult, command) {
 		return findings
 	}
+	fileFedApplyPatch := v2ShellInvokesFileFedApplyPatch(command)
+	if v2HasEnforcedDirectCriticalAKOnly(findings) && !fileFedApplyPatch &&
+		(request.ProtectedHomeHook || !strings.Contains(command, "touch") || (!strings.Contains(command, "-h") && !strings.ContainsAny(command, "[*?"))) {
+		return findings
+	}
 	probeDialect, probeCmd := v2ProbeDialectAndCmd(request, res.ExtractResult, evalCmd, v2Req.Windows)
 	if !skipGatewayFSWalk && v2AllowHookpathsConsult(v2Req.Windows, command, home) && (len(command) <= 8192 || !v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command")) && (probeDialect != actionfacts.DialectPowerShell || !v2IsStateOnlyNoSSH(findings, command, res.ExtractResult, clientTargets, home)) {
 		if probeDialect != "" {
@@ -423,7 +428,6 @@ func v2ApplyActionCommandDecisionParity(
 			decision = memo.ActionCommandDecisionInShell(probeCmd, cwd, home, globFacts, true)
 		}
 	}
-	fileFedApplyPatch := v2ShellInvokesFileFedApplyPatch(command)
 	patchNamesProtected := fileFedApplyPatch &&
 		hookpaths.PatchCallNamesProtectedTarget(request.Input.Tool, request.Input.Args, command, cwd, home, clientTargets)
 	if patchNamesProtected {
