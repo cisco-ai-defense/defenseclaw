@@ -416,7 +416,7 @@ func v2ApplyActionCommandDecisionParity(
 		return findings
 	}
 	probeDialect, probeCmd := v2ProbeDialectAndCmd(request, res.ExtractResult, evalCmd, v2Req.Windows)
-	if !skipGatewayFSWalk && v2SameHostOS(v2Req.Windows) && (probeDialect != actionfacts.DialectPowerShell || !v2IsStateOnlyNoSSH(findings, command, res.ExtractResult, clientTargets, home)) {
+	if !skipGatewayFSWalk && v2AllowHookpathsConsult(v2Req.Windows, command, home) && (len(command) <= 8192 || !v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command")) && (probeDialect != actionfacts.DialectPowerShell || !v2IsStateOnlyNoSSH(findings, command, res.ExtractResult, clientTargets, home)) {
 		if probeDialect != "" {
 			decision = memo.ActionCommandDecisionWithDialectAndGlobFacts(probeCmd, cwd, home, probeDialect, globFacts)
 		} else {
@@ -631,6 +631,10 @@ func v2CommandLinksOrOpaqueScopeBlocks(
 	command, cwd, home string,
 	clientTargets map[string]string,
 ) (blocked bool, opaqueOnlyOutsideHome bool) {
+	if runtime.GOOS == "windows" && !windowsShapedPath(cwd) && !v2MentionsExactAuthorizedKeysName(command) {
+		return false, false
+	}
+	command = v2POSIXShellCmd(command, windowsShapedPath(cwd) || windowsShapedPath(home))
 	links := hookpaths.CommandLinksWithFacts(request.Input.Tool, command, cwd, home, clientTargets)
 	if links.Known() && !links.HasAliases() {
 		return false, false

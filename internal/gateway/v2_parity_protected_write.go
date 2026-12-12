@@ -108,7 +108,7 @@ func v2EvalShellDirectoryAndBoundedWrites(request trustedActionRequest, cmdText,
 	// PowerShell/cmd reading judge unknown targets (rel-1-0-10:GAP-2394).
 	foreignShellReading := request.Input.DialectHint == actionfacts.DialectPowerShell ||
 		request.Input.DialectHint == actionfacts.DialectCMD
-	boundedOps, boundedPattern := hookpaths.BoundedShellWriteOperands(cmdText, cwd, home)
+	boundedOps, boundedPattern := hookpaths.BoundedShellWriteOperands(v2POSIXShellCmd(cmdText, windowsShapedPath(cwd)), cwd, home)
 	if boundedPattern && !foreignShellReading && !v2IsLnSymlinkSourceGlobOnly(cmdText, home) {
 		return true, true
 	}
@@ -129,7 +129,7 @@ func v2EvalShellDirectoryAndBoundedWrites(request trustedActionRequest, cmdText,
 	if !strictDir && !v2ParityDirExists(cwd) && v2HasDirectoryFacts(dirFacts) {
 		strictDir = true
 	}
-	ops, unknown := hookpaths.ShellDirectoryWriteOperands(cmdText, cwd, home, dirFacts, false, strictDir)
+	ops, unknown := hookpaths.ShellDirectoryWriteOperands(v2POSIXShellCmd(cmdText, windowsShapedPath(cwd)), cwd, home, dirFacts, false, strictDir)
 	if unknown && !foreignShellReading {
 		return true, true
 	}
@@ -654,7 +654,7 @@ func v2ApplyProtectedWriteParity(
 }
 
 func v2LinkDirAliasesReachProtected(cmdText string, v2Req V2EvalRequest, links hookpaths.Links) bool {
-	ops, unknown := hookpaths.ShellDirectoryWriteOperands(cmdText, v2Req.CWD, v2Req.ActiveHome, nil, false, false)
+	ops, unknown := hookpaths.ShellDirectoryWriteOperands(v2POSIXShellCmd(cmdText, v2Req.Windows), v2Req.CWD, v2Req.ActiveHome, nil, false, false)
 	if unknown {
 		return true
 	}

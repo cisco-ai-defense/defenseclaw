@@ -427,7 +427,7 @@ func placeWindows(spelling string, o Options) (string, bool, ReasonCode) {
 			} else if m, ok := cygdriveMount(spelling); ok {
 				spelling = m
 			} else if o.AllowBenignVirtualPOSIX {
-				if clean := cleanPOSIX(spelling); clean == "/dev/null" || !isProtectedVirtualPOSIXRoot(clean) {
+				if clean := cleanPOSIX(spelling); clean == "/dev/null" || clean == "/dev/zero" || !isProtectedVirtualPOSIXRoot(clean) {
 					return clean, true, ""
 				}
 				return "", false, ReasonVirtualRoot

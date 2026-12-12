@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/url"
 	"path"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -471,7 +472,7 @@ func protectedHomeShellProfileTwinRequest(request trustedActionRequest) (trusted
 
 func v2ApplyShellDirectoryAndArchiveLinkProof(request trustedActionRequest, v2Req V2EvalRequest, res effects.Result, cmdText string, findings []RuleFinding) []RuleFinding {
 	cwd := v2Req.CWD
-	if cwd == "" {
+	if cwd == "" || (runtime.GOOS == "windows" && !windowsShapedPath(cwd) && !v2MentionsExactAuthorizedKeysName(cmdText)) {
 		return findings
 	}
 	var dirFacts map[string]string

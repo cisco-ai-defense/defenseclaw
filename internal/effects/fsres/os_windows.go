@@ -10,6 +10,7 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -52,6 +53,9 @@ func (o *OSResolver) Resolve(p string, flavor effects.Flavor) Resolution {
 	}
 	if p == "" {
 		return Resolution{Link: effects.LinkUnresolved, Exists: Unknown, IsDir: Unknown, IsSymlink: Unknown}
+	}
+	if res, ok := resolveBenignVirtualPOSIXWindows(p); ok {
+		return res
 	}
 	winP := normalizeWindowsLocalDevicePrefix(strings.ReplaceAll(p, "/", `\`))
 	if len(winP) == 2 && winP[1] == ':' && ((winP[0] >= 'a' && winP[0] <= 'z') || (winP[0] >= 'A' && winP[0] <= 'Z')) {
@@ -347,13 +351,47 @@ func readDanglingSymlinkWindows(p string) (bool, string, bool) {
 	if err != nil {
 		return false, "", false
 	}
-	return true, normalizeWindowsLocalDevicePrefix(target), false
+	return true, normalizeWindowsLocalDevicePrefix(strings.ReplaceAll(target, "/", `\`)), false
+}
+
+func resolveBenignVirtualPOSIXWindows(p string) (Resolution, bool) {
+	if !strings.HasPrefix(p, "/") || strings.HasPrefix(p, "//") || strings.ContainsAny(p, `\*?[~`) {
+		return Resolution{}, false
+	}
+	for _, seg := range strings.Split(p, "/") {
+		if seg == ".." {
+			return Resolution{}, false
+		}
+	}
+	clean := path.Clean(p)
+	if clean == "/dev/null" || clean == "/dev/zero" {
+		return Resolution{Link: effects.LinkNone, Exists: Yes, IsDir: No, IsSymlink: No, Physical: clean}, true
+	}
+	if clean == "/" {
+		return Resolution{}, false
+	}
+	rest := clean[1:]
+	if slash := strings.IndexByte(rest, '/'); slash >= 0 {
+		rest = rest[:slash]
+	}
+	// Exclude MSYS single-letter drive mounts (/c, /t/...)
+	if len(rest) == 1 && ((rest[0] >= 'a' && rest[0] <= 'z') || (rest[0] >= 'A' && rest[0] <= 'Z')) {
+		return Resolution{}, false
+	}
+	switch strings.ToLower(rest) {
+	case "etc", "home", "users", "root", "proc", "var", "sys", "dev", "usr",
+		"lib", "bin", "sbin", "opt", "library", "private", "applications", "system",
+		"mnt", "cygdrive", "wsl", "host":
+		return Resolution{}, false
+	}
+	return Resolution{Link: effects.LinkNone, Exists: No, IsDir: No, IsSymlink: No, Physical: clean}, true
 }
 
 func normalizeWindowsLocalDevicePrefix(winP string) string {
 	for _, uncPre := range []string{`\\?\UNC\`, `\\.\UNC\`} {
 		if len(winP) > len(uncPre) && strings.EqualFold(winP[:len(uncPre)], uncPre) {
-			return `\\` + winP[len(uncPre):]
+			winP = `\\` + winP[len(uncPre):]
+			break
 		}
 	}
 	for _, pre := range []string{`\\?\`, `\\.\`} {
@@ -362,6 +400,20 @@ func normalizeWindowsLocalDevicePrefix(winP string) string {
 			c := rest[0]
 			if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) && rest[1] == ':' && rest[2] == '\\' {
 				return rest
+			}
+		}
+	}
+	// Normalize ONLY explicit loopback admin shares (\\localhost\<X>$\... and \\127.0.0.1\<X>$\...)
+	// to local drive paths <X>:\...; remote UNC shares stay unchanged for checkShareGate.
+	for _, hostPre := range []string{`\\localhost\`, `\\127.0.0.1\`} {
+		if len(winP) >= len(hostPre)+2 && strings.EqualFold(winP[:len(hostPre)], hostPre) {
+			rest := winP[len(hostPre):]
+			c := rest[0]
+			if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) && rest[1] == '$' && (len(rest) == 2 || rest[2] == '\\') {
+				if len(rest) == 2 {
+					return string(c) + `:\`
+				}
+				return string(c) + ":" + rest[2:]
 			}
 		}
 	}

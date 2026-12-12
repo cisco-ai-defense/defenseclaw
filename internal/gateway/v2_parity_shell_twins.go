@@ -12,7 +12,6 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/decide"
 	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 )
@@ -201,7 +200,7 @@ func v2ApplyShellTierParity(
 	}
 
 	// 2. Per-user hookpaths ActionCommandDecision & large brace range / touch -h / glob exact semantics.
-	if !request.ProtectedHomeHook && v2Req.Windows == (runtime.GOOS == "windows") {
+	if !request.ProtectedHomeHook && v2AllowHookpathsConsult(v2Req.Windows, command, v2Req.ActiveHome) {
 		cwd := request.Input.CWD
 		home := request.Input.ActiveHome
 		if !request.SkipLocalFilesystemResolution &&
@@ -710,6 +709,10 @@ func v2ClientTargetsReachDetectorStateForResult(targets map[string]string, home 
 			}
 		}
 		if onlyReadOnlyTest {
+			return false
+		}
+		if (res.ExtractResult.Dialect == effects.DialectPowerShell || res.ExtractResult.Dialect == effects.DialectCMD) &&
+			v2CmdForHasOnlyPrunedDeadIf(cmd, res.ExtractResult) {
 			return false
 		}
 	}

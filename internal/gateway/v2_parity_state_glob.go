@@ -6,10 +6,14 @@ package gateway
 import (
 	"io/fs"
 	"path"
+	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
+	"github.com/defenseclaw/defenseclaw/internal/effects"
+	"github.com/defenseclaw/defenseclaw/internal/effects/fsres"
 	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
 )
 
@@ -351,6 +355,15 @@ func stateWordThroughLink(
 		}
 	}
 	physical, ok := resolve(walkSpelling)
+	if (!ok || !inState(physical)) && walked && runtime.GOOS == "windows" {
+		got := fsres.NewOS(cwd).Resolve(filepath.FromSlash(walkSpelling), effects.FlavorWindows)
+		if !got.Unanswered && got.Physical != "" {
+			cand := v2NormSlash(got.Physical)
+			if inState(cand) {
+				physical, ok = cand, true
+			}
+		}
+	}
 	if !ok || !inState(physical) {
 		return "", false
 	}

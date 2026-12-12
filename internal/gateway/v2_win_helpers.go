@@ -271,8 +271,14 @@ func v2LooksUnmistakablePOSIXOrZsh(cmd string) bool {
 		strings.Contains(t, "\x27") {
 		return true
 	}
-	// Zsh process substitution =(...)
-	if strings.Contains(t, "=(") && !strings.Contains(t, "$(") {
+	// Zsh process substitution =(...), Bash here-strings <<<, ANSI-C quoting $'...', MSYS mounts, and POSIX script launches
+	if (strings.Contains(t, "=(") && !strings.Contains(t, "$(")) ||
+		strings.Contains(t, "<<<") || strings.Contains(t, "$'") ||
+		v2HasMSYSDriveMount(t) || strings.Contains(low, "/cygdrive/") ||
+		strings.HasPrefix(t, ". ./") ||
+		(strings.HasPrefix(t, "./") && strings.Contains(t, ".sh")) ||
+		strings.HasPrefix(low, "bash ./") || strings.HasPrefix(low, "sh ./") ||
+		strings.HasPrefix(low, "bash -c ") || strings.HasPrefix(low, "sh -c ") {
 		return true
 	}
 	// Bash array expansion "${ARR[@]}" or "${ARR[*]}"
@@ -445,7 +451,7 @@ func v2IsStrictRequest(request trustedActionRequest, profile string) bool {
 	if request.StrictPolicy || request.PolicyTier == decide.TierStrict {
 		return true
 	}
-	if request.Tiers != nil {
+	if request.Tiers != nil || request.generation != nil {
 		return false
 	}
 	return profile == "strict"

@@ -26,10 +26,25 @@ func v2WindowsLocationAbsolute(value string) bool {
 }
 
 func v2WindowsLocationWithoutExtendedPrefix(value string) string {
-	if rest, ok := strings.CutPrefix(value, "//?/unc/"); ok {
-		return "//" + rest
+	switch {
+	case strings.HasPrefix(value, "//?/unc/"):
+		value = "//" + strings.TrimPrefix(value, "//?/unc/")
+	case strings.HasPrefix(value, "//./unc/"):
+		value = "//" + strings.TrimPrefix(value, "//./unc/")
+	case strings.HasPrefix(value, "//?/"):
+		value = strings.TrimPrefix(value, "//?/")
+	case strings.HasPrefix(value, "//./"):
+		value = strings.TrimPrefix(value, "//./")
 	}
-	return strings.TrimPrefix(value, "//?/")
+	for _, hostPre := range []string{"//localhost/", "//127.0.0.1/"} {
+		if rest, ok := strings.CutPrefix(value, hostPre); ok && len(rest) >= 2 && isASCIIAlphaByte(rest[0]) && rest[1] == '$' && (len(rest) == 2 || rest[2] == '/') {
+			if len(rest) == 2 {
+				return rest[:1] + ":/"
+			}
+			return rest[:1] + ":" + rest[2:]
+		}
+	}
+	return value
 }
 
 // v2WindowsLocationOrdinaryWriteTarget reports whether target is a canonical
@@ -62,19 +77,67 @@ func v2WindowsLocationOrdinaryWriteTarget(target string) bool {
 // omitted p or recorded an empty unresolved entry for it (never overriding
 // explicit "?" entries, budgets, truncations, dotdot-unresolved, opaque
 // scopes, or protected-target decisions).
-func v2WinManagedProtectedHomeOrdinary(evidence map[string]string, p string) bool {
+func v2IsBenignVirtualPOSIXPath(p string) bool {
+	if !strings.HasPrefix(p, "/") || strings.HasPrefix(p, "//") || strings.ContainsAny(p, `\*?[~`) {
+		return false
+	}
+	for _, seg := range strings.Split(p, "/") {
+		if seg == ".." {
+			return false
+		}
+	}
+	clean := path.Clean(p)
+	if clean == "/dev/null" || clean == "/dev/zero" {
+		return true
+	}
+	if clean == "/" {
+		return false
+	}
+	rest := clean[1:]
+	if slash := strings.IndexByte(rest, '/'); slash >= 0 {
+		rest = rest[:slash]
+	}
+	if len(rest) == 1 && isASCIIAlphaByte(rest[0]) {
+		return false
+	}
+	switch strings.ToLower(rest) {
+	case "etc", "home", "users", "root", "proc", "var", "sys", "dev", "usr",
+		"lib", "bin", "sbin", "opt", "library", "private", "applications", "system",
+		"mnt", "cygdrive", "wsl", "host":
+		return false
+	}
+	return true
+}
+
+func v2IsWindowsShellOrPSCommand(cmd string) bool {
+	if v2LooksNativePowerShellCommand(cmd) || effects.PowerShellGrammarOnly(cmd) {
+		return true
+	}
+	low := strings.ToLower(cmd)
+	for _, tok := range []string{"set-location", "type nul", "add-content", "set-content", "out-file", "copy-item", "move-item", "new-item", "remove-item"} {
+		if strings.Contains(low, tok) {
+			return true
+		}
+	}
+	return false
+}
+
+func v2WinManagedProtectedHomeOrdinary(evidence map[string]string, cmd, p string) bool {
 	if runtime.GOOS != "windows" || evidence == nil || p == "" {
 		return false
 	}
-	if evidence[hookpaths.TruncatedKey] == "1" ||
+	unproven := evidence[hookpaths.UnprovenReasonKey]
+	unprovenOK := unproven == "" || (unproven == "shell-parse" && v2IsWindowsShellOrPSCommand(cmd))
+	if !unprovenOK ||
+		evidence[hookpaths.TruncatedKey] == "1" ||
 		evidence[hookpaths.BudgetKey] == "1" ||
 		evidence[hookpaths.DotDotWalkUnresolvedKey] == "1" ||
-		evidence[hookpaths.UnprovenReasonKey] != "" ||
 		evidence[hookpaths.ActionDecisionKey] == hookpaths.ProtectedTargetDecision ||
-		v2HasOpaqueScope(evidence) {
+		v2HasOpaqueScope(evidence) ||
+		v2ClientHasProtectedTarget(evidence, "") {
 		return false
 	}
-	return v2WindowsLocationOrdinaryWriteTarget(p)
+	return v2WindowsLocationOrdinaryWriteTarget(p) || v2IsBenignVirtualPOSIXPath(p)
 }
 
 func v2IsPowerShellDialectOrSyntax(request trustedActionRequest, res effects.Result, cmd string) bool {
@@ -87,7 +150,11 @@ func v2IsPowerShellDialectOrSyntax(request trustedActionRequest, res effects.Res
 	if request.Input.WindowsPowerShellShell || trustedPowerShellExecutionTool(request.Input.Tool) {
 		return !v2LooksUnmistakablePOSIXOrZsh(cmd)
 	}
-	return v2LooksNativePowerShellCommand(cmd) || effects.PowerShellGrammarOnly(cmd)
+	if v2LooksNativePowerShellCommand(cmd) || effects.PowerShellGrammarOnly(cmd) {
+		return true
+	}
+	low := strings.ToLower(cmd)
+	return strings.Contains(low, "[system.") || strings.Contains(low, "[io.") || strings.Contains(cmd, "]::") || strings.Contains(low, "new-object")
 }
 
 func v2ProbeDialectAndCmd(request trustedActionRequest, res effects.Result, cmdText string, isWin bool) (actionfacts.Dialect, string) {
@@ -367,7 +434,7 @@ func v2IsSimpleBenignPaddingStmt(text string) bool {
 }
 
 func v2SameHostOS(isWin bool) bool {
-	return isWin == (runtime.GOOS == "windows")
+	return runtime.GOOS != "windows" || isWin
 }
 
 // v2LooksWindowsGitBashPOSIXCommand reports a non-PowerShell/non-CMD shell
@@ -377,11 +444,14 @@ func v2LooksWindowsGitBashPOSIXCommand(cmd string) bool {
 	if cmd == "" || v2LooksNativePowerShellCommand(cmd) || soleCMDInvocation(cmd) || effects.PowerShellGrammarOnly(cmd) {
 		return false
 	}
+	if strings.Contains(cmd, "/etc/") {
+		return false
+	}
 	if strings.Contains(cmd, "/tmp/") || strings.HasSuffix(strings.TrimSpace(cmd), "/tmp") ||
 		strings.Contains(cmd, "cd /") || strings.Contains(cmd, "() {") || strings.Contains(cmd, "unset ") {
 		return true
 	}
-	for _, pref := range []string{"cp ", "mv ", "ln ", "rm ", "rsync ", "install ", "cat ", "tar ", "find ", "grep ", "rg ", "sed ", "awk ", "chmod ", "touch ", "mkdir "} {
+	for _, pref := range []string{"cp ", "mv ", "ln ", "rm ", "rsync ", "install ", "tar ", "find ", "dd ", "jq ", "diff "} {
 		if strings.HasPrefix(strings.TrimSpace(cmd), pref) && !v2HasDriveBackslash(cmd) {
 			return true
 		}
@@ -392,4 +462,194 @@ func v2LooksWindowsGitBashPOSIXCommand(cmd string) bool {
 		}
 	}
 	return false
+}
+
+func v2AllowHostCommandLinks(v2Req V2EvalRequest) bool {
+	if runtime.GOOS == "windows" && !v2Req.Windows && explicitPOSIXPathForHome(v2Req.CWD, v2Req.ActiveHome) {
+		return false
+	}
+	return true
+}
+
+func v2AllowHookpathsConsult(isWin bool, cmdText, activeHome string) bool {
+	return (v2SameHostOS(isWin) || v2MentionsExactAuthorizedKeysName(cmdText)) &&
+		!v2IsLnSymlinkSourceGlobOnly(cmdText, activeHome)
+}
+
+func v2POSIXShellCmd(cmdText string, isWin bool) string {
+	if isWin || runtime.GOOS == "windows" {
+		return v2NormalizeUnquotedWinDriveBackslashesForShell(cmdText, true)
+	}
+	return cmdText
+}
+
+func v2VerifyPerUserClientDecision(request trustedActionRequest, res effects.Result, v2Req V2EvalRequest, cmdText string) bool {
+	if request.simpleCommandPass || request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] != hookpaths.ProtectedTargetDecision {
+		return false
+	}
+	probeDialect, probeCmd := v2ProbeDialectAndCmd(request, res, cmdText, v2Req.Windows)
+	if probeDialect == actionfacts.DialectPowerShell || probeDialect == actionfacts.DialectCMD {
+		return request.targetMemo.ActionCommandDecisionWithDialectAndGlobFacts(probeCmd, v2Req.CWD, v2Req.ActiveHome, probeDialect, nil) == hookpaths.ProtectedTargetDecision
+	}
+	return v2CommandHasWriteOperator(cmdText) ||
+		request.targetMemo.ActionCommandDecisionInShell(probeCmd, v2Req.CWD, v2Req.ActiveHome, nil, true) == hookpaths.ProtectedTargetDecision
+}
+
+func v2FileToolOrdinaryTargets(request trustedActionRequest, res effects.Result, v2Req V2EvalRequest) bool {
+	if res.Surface != effects.SurfaceFileTool {
+		return false
+	}
+	if v2ClientResolvedEveryWriteTarget(request.ResolvedWriteTargets, res) &&
+		v2ExtractedTargetsAvoidAuthorizedKeys(request.ResolvedWriteTargets, res, request.Input.ActiveHome) {
+		return true
+	}
+	if runtime.GOOS != "windows" || request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] == hookpaths.ProtectedTargetDecision ||
+		v2ClientTargetsReachAuthorizedKeys(request.ResolvedWriteTargets, request.Input.ActiveHome) {
+		return false
+	}
+	normHome := strings.ToLower(strings.TrimRight(v2NormSlash(request.Input.ActiveHome), "/"))
+	sawMut := false
+	for _, e := range res.Effects {
+		if e.Target.Type != effects.TargetPath || !mutatingEffectKind(string(e.Kind)) {
+			continue
+		}
+		sawMut = true
+		raw := firstNonEmptyStr(e.Target.Path, e.Target.Lexical, e.Target.Spelling)
+		if raw == "" || !v2WindowsLocationAbsolute(raw) {
+			return false
+		}
+		norm := strings.ToLower(v2NormSlash(v2WindowsLocationWithoutExtendedPrefix(strings.ToLower(v2NormSlash(raw)))))
+		if strings.Contains(norm, "..") || strings.Contains(norm, "/.ssh/") || strings.HasSuffix(norm, "/.ssh") ||
+			strings.Contains(norm, "/.defenseclaw/") || strings.HasSuffix(norm, "/.defenseclaw") ||
+			strings.Contains(norm, "authorized_keys") {
+			return false
+		}
+		if normHome != "" && (norm == normHome || strings.HasPrefix(norm, normHome+"/")) {
+			return false
+		}
+		base := path.Base(norm)
+		switch base {
+		case "settings.json", "settings.local.json", "hooks.json", "config.toml", "mcp.json", "claude.md", "agents.md", "gemini.md":
+			winIdx := v2BuildWinEvidenceLookup(request.ResolvedWriteTargets)
+			v, ok := v2EvidenceGet(request.ResolvedWriteTargets, winIdx, "", raw, effects.FlavorWindows)
+			if !ok || v == "" || v == "?" {
+				return false
+			}
+			nv := strings.ToLower(v2NormSlash(v))
+			if strings.Contains(nv, "authorized_keys") || strings.Contains(nv, "/.ssh/") || strings.Contains(nv, "/.defenseclaw/") {
+				return false
+			}
+		}
+	}
+	return sawMut
+}
+
+func v2SuppressManagedUnknownAK(request trustedActionRequest, res effects.Result, v2Req V2EvalRequest) bool {
+	if request.StrictPolicy || request.PolicyTier == decide.TierStrict || v2Req.Profile == "strict" {
+		return false
+	}
+	ev := request.ResolvedWriteTargets
+	if ev[hookpaths.ActionDecisionKey] == hookpaths.ProtectedTargetDecision ||
+		v2ClientHasProtectedTarget(ev, v2Req.ActiveHome) ||
+		v2TextMentionsSSHTarget(v2Req.Command) {
+		return false
+	}
+	if v2IsManagedNonStrictUnknownOnly(request, v2Req.Command) {
+		return true
+	}
+	isPS := res.Dialect == effects.DialectPowerShell || v2Req.Dialect == effects.DialectPowerShell ||
+		trustedPowerShellExecutionTool(request.Input.Tool) || v2IsPowerShellDialectOrSyntax(request, res, v2Req.Command)
+	if isPS {
+		if actionfacts.Analyze(request.Input).Parse.Status == actionfacts.StatusInvalid {
+			return true
+		}
+		if runtime.GOOS == "windows" && ev != nil &&
+			ev[hookpaths.TruncatedKey] != "1" && ev[hookpaths.BudgetKey] != "1" &&
+			ev[hookpaths.DotDotWalkUnresolvedKey] != "1" && !v2HasOpaqueScope(ev) {
+			sawTarget := false
+			allOrdinary := true
+			for k, v := range ev {
+				if strings.HasPrefix(k, "\x00") {
+					continue
+				}
+				sawTarget = true
+				cand := v
+				if cand == "" {
+					cand = k
+				}
+				if cand == "?" || !v2WindowsLocationOrdinaryWriteTarget(cand) {
+					allOrdinary = false
+					break
+				}
+			}
+			if sawTarget && allOrdinary {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func v2ContainsV4APatchDirective(s string) bool {
+	return strings.Contains(s, "\n*** ") || strings.Contains(s, "\r*** ")
+}
+
+func v2CmdForHasOnlyPrunedDeadIf(cmd string, res effects.Result) bool {
+	low := strings.ToLower(cmd)
+	if !strings.Contains(low, "for ") || !strings.Contains(low, " if ") {
+		return false
+	}
+	if v2ResultHasLocalMutatingPathEffect(res) {
+		return false
+	}
+	for _, e := range res.Effects {
+		if e.Kind == effects.KindExec {
+			prog := strings.ToLower(path.Base(strings.ReplaceAll(e.Origin.Program, `\`, "/")))
+			if prog != "" && prog != "cmd" && prog != "cmd.exe" && prog != "for" && prog != "if" {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func v2InstrWritesOnlyRelativeAfterSubdirCD(request trustedActionRequest, res effects.Result) bool {
+	cmd, _ := trustedBashCommandInput(request.Input)
+	if !v2CommandChangedDirIntoExistingSubdir(cmd, request.Input.CWD) {
+		return false
+	}
+	sawInstr := false
+	for _, e := range res.Effects {
+		if e.Target.Type != effects.TargetPath || !mutatingEffectKind(string(e.Kind)) {
+			continue
+		}
+		sp := e.Target.Spelling
+		lowSp := strings.ToLower(v2NormSlash(sp))
+		lowPath := strings.ToLower(v2NormSlash(firstNonEmptyStr(e.Target.Path, e.Target.Physical)))
+		if strings.HasSuffix(lowSp, "claude.md") || strings.HasSuffix(lowSp, "agents.md") || strings.HasSuffix(lowSp, "gemini.md") ||
+			strings.HasSuffix(lowPath, "/claude.md") || strings.HasSuffix(lowPath, "/agents.md") || strings.HasSuffix(lowPath, "/gemini.md") {
+			sawInstr = true
+			if sp == "" || v2IsAbsPathAny(sp) || v2HasMSYSDriveMount(sp) || strings.HasPrefix(sp, "~") {
+				return false
+			}
+		}
+	}
+	return sawInstr
+}
+
+func v2POSIXFactsForStateGlob(facts actionfacts.Facts, request trustedActionRequest) (actionfacts.Facts, bool) {
+	if runtime.GOOS != "windows" || !strings.EqualFold(request.Input.Tool, "Bash") {
+		return actionfacts.Facts{}, false
+	}
+	cmd, _ := trustedBashCommandInput(request.Input)
+	if cmd == "" || v2LooksNativePowerShellCommand(cmd) || soleCMDInvocation(cmd) {
+		return actionfacts.Facts{}, false
+	}
+	in := request.Input
+	in.DialectHint = actionfacts.DialectPOSIX
+	in.WindowsPowerShellShell = false
+	if in.Command == "" {
+		in.Command = cmd
+	}
+	return actionfacts.Analyze(in), true
 }

@@ -731,8 +731,10 @@ func v2WithStateGlobAndLoopMutation(request trustedActionRequest, facts actionfa
 		return v2WithProvenActiveStateMutation(request, findings)
 	}
 	linkFacts, linkRequest, placed := managedLinkWalkView(request)
+	posixGlobFacts, hasPOSIXGlob := v2POSIXFactsForStateGlob(facts, request)
 	if globbedStateMutation(facts) || (placed && globbedStateMutation(linkFacts)) ||
-		globbedStateMutationThroughLink(facts, request) || (placed && globbedStateMutationThroughLink(linkFacts, linkRequest)) {
+		globbedStateMutationThroughLink(facts, request) || (placed && globbedStateMutationThroughLink(linkFacts, linkRequest)) ||
+		(hasPOSIXGlob && (globbedStateMutation(posixGlobFacts) || globbedStateMutationThroughLink(posixGlobFacts, request))) {
 		findings = v2DropUncertainEffectFindings(findings)
 		return v2WithProvenActiveStateMutation(request, findings)
 	}

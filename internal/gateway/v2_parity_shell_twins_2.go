@@ -914,7 +914,11 @@ func v2ApplyProcLinkParity(request trustedActionRequest, res effects.Result, fin
 	// or /proc/1/fd/1) and none proved protected or link-unproved, drop EACCES-induced false AK blocks.
 	// On macOS (no /proc), a non-guest laptop write below /proc/<pid>/... without ".." is likewise
 	// not a real process link (GAP-2227).
-	if v2AllMutatingTargetsOrdinaryProc(res) || (!guest && !request.sandboxGuest && runtime.GOOS == "darwin" && v2AllMutatingTargetsCleanDarwinProc(res, isProtected)) {
+	if !guest && !request.sandboxGuest && runtime.GOOS == "darwin" && v2AllMutatingTargetsCleanDarwinProc(res) {
+		findings = slices.DeleteFunc(findings, func(f RuleFinding) bool {
+			return strings.EqualFold(f.RuleID, "persistence.ssh_authorized_keys_command") || f.RuleID == uncertainEffectRuleID
+		})
+	} else if v2AllMutatingTargetsOrdinaryProc(res) {
 		if v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command") {
 			findings = v2DropUnresolvedAuthorizedKeysFindings(findings)
 		}
@@ -956,7 +960,7 @@ func v2AllMutatingTargetsOrdinaryProc(res effects.Result) bool {
 	return saw
 }
 
-func v2AllMutatingTargetsCleanDarwinProc(res effects.Result, isProtected func(string) bool) bool {
+func v2AllMutatingTargetsCleanDarwinProc(res effects.Result) bool {
 	saw := false
 	for _, e := range res.Effects {
 		switch e.Kind {
@@ -971,8 +975,7 @@ func v2AllMutatingTargetsCleanDarwinProc(res effects.Result, isProtected func(st
 		if !strings.HasPrefix(target, "/proc/") ||
 			strings.Contains(target, "..") ||
 			strings.Contains(e.Target.Spelling, "..") ||
-			strings.Contains(e.Target.Lexical, "..") ||
-			isProtected(target) {
+			strings.Contains(e.Target.Lexical, "..") {
 			return false
 		}
 		saw = true

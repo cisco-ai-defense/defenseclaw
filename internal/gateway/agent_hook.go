@@ -4494,11 +4494,15 @@ func withWindowsShellDialect(action *trustedActionRequest, enabled bool) {
 		return
 	}
 	cmdText, _ := trustedBashCommandInput(action.Input)
-	if v2LooksUnmistakablePOSIXOrZsh(cmdText) ||
-		(runtime.GOOS == "windows" && windowsShapedPath(action.Input.ActiveHome) &&
-			explicitPOSIXPathForHome(action.Input.CWD, action.Input.ActiveHome) &&
-			!v2HasDriveBackslash(cmdText) && !v2LooksNativePowerShellCommand(cmdText) && !soleCMDInvocation(cmdText)) {
+	if runtime.GOOS == "windows" && windowsShapedPath(action.Input.ActiveHome) &&
+		explicitPOSIXPathForHome(action.Input.CWD, action.Input.ActiveHome) &&
+		!v2HasDriveBackslash(cmdText) && !v2LooksNativePowerShellCommand(cmdText) && !soleCMDInvocation(cmdText) {
 		action.Input.WindowsPowerShellShell = false
+		return
+	}
+	if v2LooksUnmistakablePOSIXOrZsh(cmdText) {
+		action.Input.WindowsPowerShellShell = false
+		action.windowsDialectReadings = true
 		return
 	}
 	action.Input.WindowsPowerShellShell = action.Input.WindowsPowerShellShell ||

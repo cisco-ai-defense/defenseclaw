@@ -688,7 +688,7 @@ func v2HermesLocalTargetsOrdinary(request trustedActionRequest) bool {
 		if phys == "" {
 			phys = lex
 		}
-		if request.patchTarget && strings.ContainsAny(phys, "\r\n") {
+		if request.patchTarget && strings.ContainsAny(phys, "\r\n") && v2ContainsV4APatchDirective(phys) {
 			return false
 		}
 		if v2ParityIsAuthorizedKeysPath(phys, request.Input.ActiveHome) || v2PathIsActiveState(phys, request.Input.ActiveHome) {

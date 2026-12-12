@@ -378,7 +378,7 @@ func v2ApplyPowerShellCradleParity(request trustedActionRequest, ensureFacts fun
 	}
 	if !completeEnforce && (!trustedPowerShellExecutionTool(request.Input.Tool) || (request.Connector == "codex" && v2IsPowerShellLauncherCmd(rawCmd))) && strings.Contains(rawCmd, ">") && !reducedRedirect {
 		partialShadow := !facts.Authoritative() || facts.Parse.Status != actionfacts.StatusComplete
-		if !partialShadow && request.Connector == "codex" && trustedPowerShellExecutionTool(request.Input.Tool) && v2IsPowerShellLauncherCmd(rawCmd) {
+		if !partialShadow && request.Connector == "codex" && v2IsPowerShellLauncherCmd(rawCmd) {
 			shellIn := request.Input
 			shellIn.Tool = "shell"
 			shellIn.DialectHint = ""

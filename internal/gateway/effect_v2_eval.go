@@ -138,7 +138,7 @@ func v2BuildCall(req V2EvalRequest) (effects.Call, effects.Options, bool) {
 		if opts.Env == nil {
 			opts.Env = map[string]string{}
 		}
-		opts.Env["HOME"] = req.ActiveHome
+		opts.Env["HOME"] = effHome
 	}
 
 	patchText, isPatch := v2PatchTextWithRaw(req.Tool, req.Command, req.Args)
@@ -448,7 +448,7 @@ func v2KnownCredentialFileUploadProof(result effects.Result, f *semanticpb.Effec
 		return decide.Proof{}, false
 	}
 	if v2IsDotEnvPath(matchedPath) {
-		if hops > 0 || matchedPath != path {
+		if effectsRulesModeFor() != effectRulesOn && (hops > 0 || matchedPath != path) {
 			return decide.Proof{}, false
 		}
 		for _, e := range result.Effects {
@@ -512,11 +512,16 @@ func v2KnownProtectedMutationProofs(f *semanticpb.EffectFact, flavor effects.Fla
 		slices.ContainsFunc(t.GetProtected(), func(m *semanticpb.ProtectedMatch) bool {
 			return m.GetSet() == effectrules.SetShellRC && m.GetState() == semantic.ProtectedKnown
 		})
-	if !hasCallLinkState && !resolvedNonCanonShellRC && !v2StateTreeDestMayBeDirOK(f) && (!v2MutationTargetKnown(f) || (!v2MutationReasonsAccounted(f) && !v2IsStaticShellRedirWrite(f))) {
+	otherHomeSSHVirtualRoot := flavor == effects.FlavorWindows && t.GetPath() == "" &&
+		strings.HasSuffix(f.GetReason(), string(effects.ReasonVirtualRoot)) &&
+		slices.ContainsFunc(t.GetProtected(), func(m *semanticpb.ProtectedMatch) bool {
+			return m.GetSet() == effectrules.SetSSHAuthorizedKeys && m.GetState() == semantic.ProtectedKnown && m.GetReason() == "other_home"
+		})
+	if !hasCallLinkState && !resolvedNonCanonShellRC && !otherHomeSSHVirtualRoot && !v2StateTreeDestMayBeDirOK(f) && (!v2MutationTargetKnown(f) || (!v2MutationReasonsAccounted(f) && !v2IsStaticShellRedirWrite(f))) {
 		return nil, false
 	}
 	canonOK := effectrules.CanonicalAbsolute(t.GetPath(), flavor)
-	if !canonOK && !hasCallLinkState && !resolvedNonCanonShellRC {
+	if !canonOK && !hasCallLinkState && !resolvedNonCanonShellRC && !otherHomeSSHVirtualRoot {
 		return nil, false
 	}
 	if v2StateTreeDestMayBeDirOK(f) {
@@ -1072,7 +1077,7 @@ func v2DirectSendUploadProof(result effects.Result, f *semanticpb.EffectFact) (d
 			continue
 		}
 		if _, ok := effectrules.MatchCredentialFileShape(p); ok {
-			if effectsRulesModeFor() != effectRulesOn && v2IsDotEnvPath(p) {
+			if v2IsDotEnvPath(p) {
 				for _, eff := range result.Effects {
 					if eff.Kind == effects.KindLink {
 						return decide.Proof{}, false

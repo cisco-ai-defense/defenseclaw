@@ -102,10 +102,12 @@ func v2AdjustCaseFoldAndWindowsCredentialWrites(
 	resolvedWinReads := 0
 
 	allEffects := res.ExtractResult.Effects
-	if surf == effects.SurfaceShell && res.ExtractResult.Dialect != effects.DialectPOSIX && v2Req.Dialect == effects.DialectNone {
-		if cmd := v2ShellCommandString(v2Req); cmd != "" && strings.Contains(cmd, ":") {
+	if surf == effects.SurfaceShell && res.ExtractResult.Dialect != effects.DialectPOSIX &&
+		(v2Req.Dialect == effects.DialectNone || (isWinHost && v2Req.Dialect == effects.DialectPowerShell && strings.Contains(strings.ToLower(v2ShellCommandString(v2Req)), ".ssh"))) {
+		if cmd := v2ShellCommandString(v2Req); cmd != "" && (strings.Contains(cmd, ":") || strings.Contains(strings.ToLower(cmd), ".ssh")) {
+			posixCmd := v2NormalizeUnquotedWinDriveBackslashesForShell(cmd, isWinHost)
 			posixRes := effects.Extract(
-				effects.Call{Surface: effects.SurfaceShell, Tool: "Bash", Command: cmd},
+				effects.Call{Surface: effects.SurfaceShell, Tool: "Bash", Command: posixCmd},
 				effects.Options{Dialect: effects.DialectPOSIX, Flavor: effects.FlavorWindows, Home: activeHome, CWD: cwd},
 			)
 			if len(posixRes.Effects) > 0 {
@@ -129,7 +131,8 @@ func v2AdjustCaseFoldAndWindowsCredentialWrites(
 					normHome := strings.TrimRight(v2NormSlash(activeHome), "/")
 					for _, rawGlob := range []string{e.Target.Glob, e.Target.Lexical, e.Target.Spelling} {
 						if rel, ok := liveHomeRelative(rawGlob); ok && (strings.HasPrefix(rel, ".ssh/") || rel == ".ssh") {
-							if normHome == "" || !v2HasPathPrefix(v2NormSlash(rawGlob), normHome, true) {
+							ownWinCPGlob := isWinHost && strings.EqualFold(e.Origin.Program, "cp")
+							if ownWinCPGlob || normHome == "" || !v2HasPathPrefix(v2NormSlash(rawGlob), normHome, true) {
 								f := RuleFinding{
 									RuleID:     "PATH-SSH-KEY",
 									Title:      "Other user SSH directory glob read",

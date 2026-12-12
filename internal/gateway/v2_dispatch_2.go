@@ -254,7 +254,7 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 	findings = v2DropPSBlockCommentFindings(v2Req.Command, findings)
 	findings, provedOrdinaryVars := v2ClearProvedOrdinaryVarTargets(request, v2Req, findings)
 	if cmdText, ok := trustedBashCommandInput(request.Input); ok &&
-		v2SameHostOS(v2Req.Windows) && len(cmdText) <= 32768 &&
+		v2AllowHookpathsConsult(v2Req.Windows, cmdText, v2Req.ActiveHome) && len(cmdText) <= 32768 && (len(cmdText) <= 8192 || !v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command")) &&
 		!provedOrdinaryVars &&
 		!v2IsStateOnlyNoSSH(findings, cmdText, res.ExtractResult, request.ResolvedWriteTargets, v2Req.ActiveHome) &&
 		v2ShouldConsultHookpathsWriteDecision(cmdText) &&
@@ -302,7 +302,7 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 				}
 			}
 		} else {
-			if !request.simpleCommandPass && request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] == hookpaths.ProtectedTargetDecision && (v2CommandHasWriteOperator(cmdText) || request.targetMemo.ActionCommandDecisionInShell(cmdText, v2Req.CWD, v2Req.ActiveHome, nil, true) == hookpaths.ProtectedTargetDecision) {
+			if v2VerifyPerUserClientDecision(request, res.ExtractResult, v2Req, cmdText) {
 				dec = hookpaths.ProtectedTargetDecision
 			} else if !strings.ContainsAny(cmdText, "*?[") || !hookpaths.HookCallState().GlobCut().Any() {
 				perUserFacts := v2StripOpaqueScopeFacts(request.ResolvedWriteTargets)
@@ -407,14 +407,14 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 					findings = v2AppendAuthorizedKeysBlock(findings, "SSH authorized keys mutation")
 				}
 			}
-		} else if !request.SkipLocalFilesystemResolution &&
+		} else if !request.SkipLocalFilesystemResolution && v2AllowHostCommandLinks(v2Req) &&
 			(strings.Contains(cmdText, "ln ") || strings.Contains(cmdText, "ln\t")) &&
 			v2CommandHasWriteOperator(cmdText) {
 			var linkFacts map[string]string
 			if request.ProtectedHomeHook {
 				linkFacts = request.ResolvedWriteTargets
 			}
-			links := hookpaths.CommandLinksWithFacts(request.Input.Tool, cmdText, v2Req.CWD, v2Req.ActiveHome, linkFacts)
+			links := hookpaths.CommandLinksWithFacts(request.Input.Tool, v2POSIXShellCmd(cmdText, v2Req.Windows), v2Req.CWD, v2Req.ActiveHome, linkFacts)
 			if !links.Known() {
 				benignCopyNoLaterWrite := v2CopyMayPreserveLinkOrTree(cmdText) &&
 					!v2HasWriteToCopiedDest(res.ExtractResult) &&
@@ -506,7 +506,7 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 				linkFacts = request.ResolvedWriteTargets
 			}
 			if read := hookpaths.ReadArchiveExtractions(cmdText, v2Req.CWD, v2Req.ActiveHome, request.Input.WindowsHookHost); !read.Caps.Any() {
-				links := hookpaths.CommandLinksWithFacts(request.Input.Tool, cmdText, v2Req.CWD, v2Req.ActiveHome, linkFacts)
+				links := hookpaths.CommandLinksWithFacts(request.Input.Tool, v2POSIXShellCmd(cmdText, v2Req.Windows), v2Req.CWD, v2Req.ActiveHome, linkFacts)
 				if !links.Known() {
 					findings = v2AppendAuthorizedKeysBlock(findings, "Archive extraction lands on protected file")
 				}
@@ -552,7 +552,7 @@ afterStagedArchiveCheck:
 		!v2UnprovenReasonFailsClosed(request.ResolvedWriteTargets[hookpaths.UnprovenReasonKey]) &&
 		request.ResolvedWriteTargets[hookpaths.ShareBodyUnreadKey] != "1" &&
 		request.ResolvedWriteTargets[hookpaths.BackupUnresolvedKey] != "1" &&
-		(trustedPowerShellExecutionTool(request.Input.Tool) || v2LooksNativePowerShellCommand(v2Req.Command) || !v2ShellSyntaxUnreadable(v2Req.Command)) &&
+		(v2IsPowerShellDialectOrSyntax(request, res.ExtractResult, v2Req.Command) || !v2ShellSyntaxUnreadable(v2Req.Command)) &&
 		(!strings.ContainsAny(v2Req.Command, "*?[") || v2HasGlobFactKeys(request.ResolvedWriteTargets) || v2ClientProvedOrdinaryResolve(request.ResolvedWriteTargets, request.Input.ActiveHome)) &&
 		(!v2ClientTargetsReachAuthorizedKeys(request.ResolvedWriteTargets, request.Input.ActiveHome) || v2IsNoDereferenceTouchCmd(v2Req.Command))
 	clientProvedSafe = clientProvedSafe || v2ClientDynamicArgZeroGlobSafe(request.ResolvedWriteTargets, request.Input.ActiveHome)
@@ -585,14 +585,12 @@ afterStagedArchiveCheck:
 		clientProvedSafe = true
 		findings = v2DropUncertainEffectFindings(findings)
 	}
-	fileToolOrdinaryTargets := res.ExtractResult.Surface == effects.SurfaceFileTool &&
-		v2ClientResolvedEveryWriteTarget(request.ResolvedWriteTargets, res.ExtractResult) &&
-		v2ExtractedTargetsAvoidAuthorizedKeys(request.ResolvedWriteTargets, res.ExtractResult, request.Input.ActiveHome)
+	fileToolOrdinaryTargets := v2FileToolOrdinaryTargets(request, res.ExtractResult, v2Req)
 	plainNonDerefSafe := request.ProtectedHomeHook && v2IsPlainNonDereferencingManagedSafe(request, v2Req.Command, res.ExtractResult)
 	if plainNonDerefSafe {
 		findings = v2DropUncertainEffectFindings(findings)
 	}
-	managedUnknownAK := !allForeign && !clientProvedSafe && !fileToolOrdinaryTargets && request.ProtectedHomeHook && !v2ManagedLocalHomeReadable(request) &&
+	managedUnknownAK := !allForeign && !clientProvedSafe && !fileToolOrdinaryTargets && request.ProtectedHomeHook && !v2ManagedLocalHomeReadable(request) && !v2SuppressManagedUnknownAK(request, res.ExtractResult, v2Req) &&
 		!plainNonDerefSafe && !v2IsOperandBoundClearedManagedRedirect(request, v2Req.Command, res.ExtractResult) &&
 		(request.Connector != connector.AgentGatewayConnectorName || request.ResolvedWriteTargets != nil) &&
 		res.Shadow.Tier == string(effectTierUnknown) &&

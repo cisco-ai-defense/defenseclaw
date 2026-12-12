@@ -99,7 +99,7 @@ func v2ApplyGitBashDialect(req V2EvalRequest, flavor effects.Flavor, dialect eff
 			return effects.DialectPowerShell
 		}
 	}
-	if v2IsShellTool(req.Tool) && (v2LooksPOSIXGitBashCommand(cmd) || (dialect == effects.DialectNone && (v2IsPOSIXHereDocCommand(cmd) || v2LooksWindowsGitBashPOSIXCommand(cmd)))) {
+	if v2IsShellTool(req.Tool) && (v2LooksPOSIXGitBashCommand(cmd) || (dialect == effects.DialectNone && !trustedPowerShellExecutionTool(req.Tool) && (v2IsPOSIXHereDocCommand(cmd) || v2LooksWindowsGitBashPOSIXCommand(cmd)))) {
 		return effects.DialectPOSIX
 	}
 	return dialect
@@ -142,7 +142,29 @@ func v2LooksPOSIXGitBashCommand(cmd string) bool {
 		(strings.Contains(t, "'") || strings.Contains(t, ">")) {
 		return true
 	}
-	fields := strings.Fields(t)
+	// Strip leading POSIX env assignment prefixes (e.g. X=1 cmd, X=1; cmd).
+	scan := t
+	for len(scan) > 0 {
+		sp := strings.IndexAny(scan, " \t;")
+		if sp <= 0 {
+			break
+		}
+		tok := scan[:sp]
+		eq := strings.IndexByte(tok, '=')
+		if eq <= 0 || strings.ContainsAny(tok[:eq], "/:\\-\"'$") {
+			break
+		}
+		next := strings.TrimSpace(scan[sp:])
+		next = strings.TrimSpace(strings.TrimPrefix(next, ";"))
+		if next == "" {
+			break
+		}
+		scan = next
+	}
+	if strings.HasPrefix(scan, ". ./") || (strings.HasPrefix(scan, "./") && strings.Contains(scan, ".sh")) {
+		return true
+	}
+	fields := strings.Fields(scan)
 	if len(fields) == 0 {
 		return false
 	}
@@ -160,12 +182,16 @@ func v2LooksPOSIXGitBashCommand(cmd string) bool {
 	}
 	switch prog {
 	case "cat", "grep", "egrep", "fgrep", "rg", "base64", "cp", "mv", "rm", "ln", "touch", "cd", "pushd", "source", ".", "sudo", "find", "echo", "printf", "head", "tail", "sed", "awk", "sh", "bash",
-		"env", "command", "nice", "stdbuf", "setsid", "taskset", "ionice", "timeout", "nohup", "exec", "time", "chrt", "curl", "wget":
-		if strings.Contains(t, "~/") || strings.Contains(t, "$HOME/") || strings.Contains(t, "${HOME}/") ||
+		"env", "command", "nice", "stdbuf", "setsid", "taskset", "ionice", "timeout", "nohup", "exec", "time", "chrt", "curl", "wget",
+		"jq", "python3", "python", "perl", "rsync", "tar", "diff", "openssl", "gzip", "xxd", "chmod", "mkdir", "git", "install":
+		if !v2LooksNativePowerShellCommand(t) && (strings.Contains(t, "~/") || strings.Contains(t, "$HOME/") || strings.Contains(t, "${HOME}/") ||
 			v2HasMSYSDriveMount(t) ||
-			strings.Contains(t, "/home/") || strings.Contains(t, "/tmp/") || strings.Contains(t, ":/") ||
+			strings.Contains(t, "/home/") || strings.Contains(t, "/tmp/") || strings.Contains(t, "/work/") ||
+			strings.Contains(t, "/dev/null") || strings.Contains(t, "/dev/zero") ||
+			strings.Contains(t, "/app/") || strings.HasSuffix(t, "/app") || strings.Contains(t, ":/") ||
 			(strings.Contains(t, "~") && (strings.Contains(t, "/.defenseclaw") || strings.Contains(t, "/.ssh"))) ||
-			((prog == "cd" || prog == "rm") && strings.Contains(t, "&&")) {
+			((prog == "cd" || prog == "rm") && strings.Contains(t, "&&")) ||
+			((prog == "sh" || prog == "bash") && (strings.Contains(t, " -c ") || strings.Contains(t, " ./")))) {
 			return true
 		}
 		if strings.Contains(t, `:\`) &&

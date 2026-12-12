@@ -69,8 +69,12 @@ func v2AppendActiveAgentInstructionFindings(
 				instrReq.Input.CWD = cwd
 			}
 		}
+		skipRelSubdirInstr := v2InstrWritesOnlyRelativeAfterSubdirCD(instrReq, res.ExtractResult)
 		for _, pf := range provedHighWriteFindings(ctx, instrReq, nil) {
 			if _, isInstr := instructionRuleFiles[pf.RuleID]; !isInstr {
+				continue
+			}
+			if skipRelSubdirInstr && (pf.RuleID == "COG-CLAUDE-MD" || pf.RuleID == "COG-AGENTS-MD") {
 				continue
 			}
 			idx := slices.IndexFunc(findings, func(existing RuleFinding) bool {
@@ -265,7 +269,7 @@ func v2AppendActiveAgentInstructionFindings(
 		if e.Target.Type != effects.TargetPath {
 			continue
 		}
-		if e.Cond && e.Target.Spelling != "" && !v2IsAbsPathAny(e.Target.Spelling) && v2CommandChangedDirIntoExistingSubdir(instrCmd, in.CWD) {
+		if e.Target.Spelling != "" && !v2IsAbsPathAny(e.Target.Spelling) && !v2HasMSYSDriveMount(e.Target.Spelling) && v2CommandChangedDirIntoExistingSubdir(instrCmd, in.CWD) {
 			continue
 		}
 		for _, cand := range []string{e.Target.Path, e.Target.Physical} {

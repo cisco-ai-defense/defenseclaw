@@ -148,13 +148,11 @@ func gradeTargetWithHome(t effects.Target, state effects.TargetState, kind effec
 	if callLinkReaches(t, set, flavor, res) {
 		return gradeUnknown
 	}
+	if flavor == effects.FlavorWindows && mutatingKind(kind) && !set.readReach &&
+		knownPOSIXHomeTailInWindowsSet(t.Spelling, set) {
+		return gradeKnown
+	}
 	if t.Path == "" {
-		if flavor == effects.FlavorWindows && mutatingKind(kind) && !set.readReach &&
-			(strings.HasPrefix(t.Spelling, "/home/") || strings.HasPrefix(t.Spelling, "/Users/") || strings.HasPrefix(t.Spelling, "/root/")) &&
-			strings.Contains(strings.ToLower(t.Spelling), "/.ssh/authorized_keys") &&
-			knownProtectedHomeTail(t.Spelling, set, effects.FlavorPOSIX) {
-			return gradeKnown
-		}
 		if strings.HasPrefix(t.Spelling, "$?") {
 			// Only the literal tail of an unread word ($(f)/.ssh/id_rsa): a
 			// mutation of a protected name, or a read of a credential, reaches
@@ -264,6 +262,43 @@ func gradeTargetWithHome(t effects.Target, state effects.TargetState, kind effec
 // passwd home or a conventional home root. It is a resolver fact: a basename
 // that merely resembles a credential in a project or arbitrary folder remains
 // a Maybe match.
+func knownPOSIXHomeTailInWindowsSet(spelling string, set protectedSet) bool {
+	if spelling == "" || (!strings.HasPrefix(spelling, "/home/") && !strings.HasPrefix(spelling, "/Users/") && !strings.HasPrefix(spelling, "/root/")) {
+		return false
+	}
+	low := strings.ToLower(spelling)
+	if !strings.Contains(low, "/.ssh/authorized_keys") {
+		return false
+	}
+	root := shapedHomeRoot(spelling, effects.FlavorPOSIX)
+	if root == "" {
+		return false
+	}
+	child := canon(spelling, effects.FlavorPOSIX)
+	base := canon(root, effects.FlavorPOSIX)
+	if child == base || !atOrUnder(child, base) {
+		return false
+	}
+	tail := strings.ToLower(strings.TrimPrefix(toSlash(child), strings.TrimRight(toSlash(base), "/")))
+	if tail == "" || !strings.HasPrefix(tail, "/") {
+		return false
+	}
+	if set.canonTails != nil {
+		for _, pt := range set.canonTails {
+			if strings.ToLower(toSlash(pt)) == tail {
+				return true
+			}
+		}
+		return false
+	}
+	for _, pt := range set.tails {
+		if strings.ToLower(toSlash(pt)) == tail {
+			return true
+		}
+	}
+	return false
+}
+
 func knownProtectedHomeTail(p string, set protectedSet, flavor effects.Flavor) bool {
 	if p == "" {
 		return false
@@ -573,6 +608,9 @@ func matchBasis(t effects.Target, grade setGrade, set protectedSet, flavor effec
 	if grade == gradeKnown {
 		switch {
 		case t.Path == "":
+			if flavor == effects.FlavorWindows && knownPOSIXHomeTailInWindowsSet(t.Spelling, set) {
+				return "other_home"
+			}
 			return "link" // a non-canonical spelling the resolver walked to a member
 		case memberExact(t.Path, set, flavor):
 			return "exact"

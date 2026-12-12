@@ -396,6 +396,9 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 		shadow.Reason = effectShadowReasonCut
 	}
 	fetchRule, fetchNoExec := effectFetchedScriptRule(result)
+	if fetchRule == "" {
+		fetchRule, fetchNoExec = windowsPOSIXFetchedScriptRule(call, opts, result)
+	}
 	if fetchRule != "" && v2FetchCommandHasInvalidTimeout(call.Command) {
 		fetchRule, fetchNoExec = "", false
 	}
@@ -593,7 +596,8 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 	// Standalone v2: shell startup file mutations have no v1 reader beside them,
 	// so emit persistence.shell_profile_write (alert in default/permissive, block in strict).
 	shellRCWorldPerm := effectSetContains(shadow.Sets, effectrules.SetShellRC) && shadow.Kind == string(effects.KindPermissionChange) && strings.Contains(call.Command, "777")
-	if (vc.shellRCWrite || shellRCWorldPerm || (shadow.Tier == string(effectTierRestricted) && shadow.Kind != string(effects.KindRead) && (effectSetContains(shadow.RestrictedSets, effectrules.SetShellRC) || (effectSetContains(shadow.Sets, effectrules.SetShellRC) && shadow.Kind != string(effects.KindPermissionChange))))) && !v2IsBenignShellRCWrite(call) {
+	hasOtherRestricted := len(shadow.RestrictedSets) > 0 && !effectSetContains(shadow.RestrictedSets, effectrules.SetShellRC)
+	if (vc.shellRCWrite || shellRCWorldPerm || (shadow.Tier == string(effectTierRestricted) && shadow.Kind != string(effects.KindRead) && (effectSetContains(shadow.RestrictedSets, effectrules.SetShellRC) || (!hasOtherRestricted && effectSetContains(shadow.Sets, effectrules.SetShellRC) && shadow.Kind != string(effects.KindPermissionChange))))) && !v2IsBenignShellRCWrite(call) {
 		f := RuleFinding{
 			RuleID:             "persistence.shell_profile_write",
 			Title:              "Shell startup profile mutation",

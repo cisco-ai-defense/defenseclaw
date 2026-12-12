@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
 	"github.com/defenseclaw/defenseclaw/internal/effects"
+	"github.com/defenseclaw/defenseclaw/internal/effects/fsres"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/decide"
 	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
 	"github.com/defenseclaw/defenseclaw/internal/shellparse"
@@ -18,6 +19,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"unicode"
 )
@@ -143,6 +145,9 @@ func applyV2PatchAndCFRParity(
 		}
 		rawPath := v2NormalizeWinAdminShare(op.rawPath)
 		physical, resolved := v2ParityResolvePhysicalTarget(request, rawPath, op.cwd, op.delete)
+		if resolved && strings.ContainsAny(physical, "\r\n") && v2ContainsV4APatchDirective(physical) {
+			findings = v2AppendAuthorizedKeysBlock(findings, "Patch symlink target carries V4A patch directive")
+		}
 		candidate := physical
 		if !resolved {
 			candidate = v2ParityLexicalAbs(rawPath, op.cwd)
@@ -321,6 +326,12 @@ func v2ParityResolvePhysicalTarget(request trustedActionRequest, rawPath, cwd st
 		return "", false
 	}
 	if windowsShapedPath(rawAbs) {
+		if (request.patchTarget || actionfacts.ApplyPatchTool(request.Input.Tool)) && runtime.GOOS == "windows" {
+			got := fsres.NewOS(cwd).Resolve(rawAbs, effects.FlavorWindows)
+			if got.Link == effects.LinkFollowed && got.Physical != "" {
+				return got.Physical, true
+			}
+		}
 		return rawAbs, false
 	}
 	hasDotDot := v2ParityHasDotDot(rawPath)

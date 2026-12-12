@@ -589,8 +589,8 @@ func v2NewProtectedHomeResolverForRequest(request trustedActionRequest, cwd stri
 }
 
 func (r *v2ParityClientResolver) Resolve(p string, flavor effects.Flavor) fsres.Resolution {
-	if flavor == effects.FlavorPOSIX && path.Clean(p) == "/dev/null" {
-		return fsres.Resolution{Link: effects.LinkNone, Exists: fsres.Yes, Physical: "/dev/null"}
+	if cp := path.Clean(p); (flavor == effects.FlavorPOSIX || flavor == effects.FlavorWindows) && (cp == "/dev/null" || cp == "/dev/zero") {
+		return fsres.Resolution{Link: effects.LinkNone, Exists: fsres.Yes, Physical: cp}
 	}
 	got := r.client.Resolve(p, flavor)
 	if !got.Unanswered || r.evidence == nil || p == "" {
@@ -607,7 +607,7 @@ func (r *v2ParityClientResolver) Resolve(p string, flavor effects.Flavor) fsres.
 		opqVal, _ := v2EvidenceGet(r.evidence, r.winIdx, hookpaths.OpaqueScopeFactPrefix, p, flavor)
 		rtVal, _ := v2EvidenceGet(r.evidence, r.winIdx, hookpaths.ReadingTargetPrefix, p, flavor)
 		if !hasLinkText && !canResolveLinkChild && (opqVal != "c" || rtVal == "" || rtVal == "?") {
-			if v == "" && flavor == effects.FlavorWindows && v2WinManagedProtectedHomeOrdinary(r.evidence, p) {
+			if v == "" && flavor == effects.FlavorWindows && v2WinManagedProtectedHomeOrdinary(r.evidence, r.command, p) {
 				return fsres.Resolution{Link: effects.LinkNone, Exists: fsres.No, Physical: v2CleanPathForFlavor(p)}
 			}
 			return got
@@ -926,7 +926,7 @@ func (r *v2ParityClientResolver) Resolve(p string, flavor effects.Flavor) fsres.
 			}
 		}
 	}
-	if flavor == effects.FlavorWindows && v2WinManagedProtectedHomeOrdinary(r.evidence, p) {
+	if flavor == effects.FlavorWindows && v2WinManagedProtectedHomeOrdinary(r.evidence, r.command, p) {
 		return fsres.Resolution{Link: effects.LinkNone, Exists: fsres.No, Physical: v2CleanPathForFlavor(p)}
 	}
 	return got
