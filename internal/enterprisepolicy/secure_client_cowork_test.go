@@ -16,6 +16,7 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector"
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector/hookexec"
+	"github.com/defenseclaw/defenseclaw/internal/managed"
 )
 
 func TestDarwinSecureClientCoworkPolicyLifecycle(t *testing.T) {
@@ -67,13 +68,20 @@ func TestDarwinSecureClientCoworkPolicyLifecycle(t *testing.T) {
 	if err := os.Symlink(outside, coworkFile); err != nil {
 		t.Fatal(err)
 	}
-	publish(false, false)
+	state, err := PublishDarwinSecureClientCowork(opts, false)
+	if err == nil || state.Changed {
+		t.Fatalf("unrecorded symlink cleanup = %v, %v; want unchanged and a validation error", state.Changed, err)
+	}
 	if resolved, err := os.Readlink(coworkFile); err != nil || resolved != outside {
 		t.Fatalf("unrecorded symlink changed: %q, %v", resolved, err)
 	}
 	if err := os.Remove(coworkFile); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(coworkFile, rendered, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	publish(false, true)
 
 	publish(true, true)
 	publish(true, false)
@@ -143,6 +151,118 @@ func TestDarwinSecureClientCoworkPolicyLifecycle(t *testing.T) {
 	publish(false, false)
 	if data, err := os.ReadFile(coworkFile); err != nil || string(data) != admin {
 		t.Errorf("unowned drop-in changed: %q, %v", data, err)
+	}
+}
+
+func TestDarwinSecureClientCoworkFirstPublishKeepsConcurrentFile(t *testing.T) {
+	root := t.TempDir()
+	opts := Options{GOOS: "darwin", Root: root, StateDir: filepath.Join(root, "state"), SkipTrustChecks: true}
+	machineDir, err := ClaudeManagedDir(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	policyPath := filepath.Join(machineDir, "managed-settings.d", secureClientCoworkDropInName)
+	originalHook := policyFileSwapHook
+	t.Cleanup(func() { policyFileSwapHook = originalHook })
+	admin := []byte(`{"hooks":{}}`)
+	policyFileSwapHook = func(path string) {
+		if path == policyPath {
+			if err := os.WriteFile(path, admin, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+
+	state, err := PublishDarwinSecureClientCowork(opts, true)
+	if !errors.Is(err, errPolicyFileChanged) || state.Changed {
+		t.Fatalf("raced publication = %v, %v; want unchanged and conflict", state.Changed, err)
+	}
+	if got, err := os.ReadFile(policyPath); err != nil || string(got) != string(admin) {
+		t.Fatalf("administrator's file = %q, %v", got, err)
+	}
+	if record, err := loadRecord(opts, secureClientCoworkRecord); record != nil || err != nil {
+		t.Fatalf("raced publication claimed ownership = %+v, %v", record, err)
+	}
+}
+
+func TestDarwinSecureClientCoworkCleanupRetriesAfterACLRepair(t *testing.T) {
+	root := t.TempDir()
+	sharedParent := filepath.Join(root, "opt", "cisco")
+	opts := Options{GOOS: "darwin", Root: root, StateDir: filepath.Join(sharedParent, "state")}
+	originalOwner, originalACL := trustedOwner, publishedDirACLEntries
+	t.Cleanup(func() { trustedOwner, publishedDirACLEntries = originalOwner, originalACL })
+	trustedOwner = func(uid uint32) bool { return uid == uint32(os.Geteuid()) }
+	state, err := PublishDarwinSecureClientCowork(opts, true)
+	if err != nil || !state.Changed {
+		t.Fatalf("publish policy: changed = %v, error = %v", state.Changed, err)
+	}
+	policyPath := state.Paths[0]
+	recordFile, err := recordPath(opts, secureClientCoworkRecord)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	recordWriteACL, sharedWriteACL := true, false
+	publishedDirACLEntries = func(path string) ([]managed.DarwinACLEntry, error) {
+		if (path == sharedParent && sharedWriteACL) || (path == recordFile && recordWriteACL) {
+			return []managed.DarwinACLEntry{{Allow: true, Rights: []string{"add_file", "delete_child"}}}, nil
+		}
+		return nil, nil
+	}
+	state, err = PublishDarwinSecureClientCowork(opts, false)
+	if err == nil || state.Changed {
+		t.Fatalf("cleanup with untrusted record = %v, %v; want unchanged and a validation error", state.Changed, err)
+	}
+	for _, path := range []string{recordFile, policyPath} {
+		if _, err := os.Stat(path); err != nil {
+			t.Fatalf("retry lost %s: %v", path, err)
+		}
+	}
+	recordWriteACL = false
+	sharedWriteACL = true
+	state, err = PublishDarwinSecureClientCowork(opts, false)
+	if err == nil || state.Changed {
+		t.Fatalf("recorded cleanup through a shared ACL = %v, %v; want unchanged and a validation error", state.Changed, err)
+	}
+
+	// A trusted bundle may recover the exact published bytes without
+	// consulting the ownership record on the shared install path.
+	rendered, err := os.ReadFile(policyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const foreign = `{"hooks":{}}`
+	if err := os.WriteFile(policyPath, []byte(foreign), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	bundleOpts := Options{GOOS: "darwin", Root: root}
+	state, err = RemoveDarwinSecureClientCoworkExact(bundleOpts)
+	if err == nil || state.Changed {
+		t.Fatalf("exact cleanup of foreign policy = %v, %v; want unchanged and conflict", state.Changed, err)
+	}
+	if data, err := os.ReadFile(policyPath); err != nil || string(data) != foreign {
+		t.Fatalf("foreign policy changed: %q, %v", data, err)
+	}
+	if err := os.WriteFile(policyPath, rendered, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	state, err = RemoveDarwinSecureClientCoworkExact(bundleOpts)
+	if err != nil || !state.Changed {
+		t.Fatalf("exact cleanup of trusted policy = %v, %v; want changed", state.Changed, err)
+	}
+	if _, err := os.Stat(recordFile); err != nil {
+		t.Fatalf("exact cleanup touched the ownership record: %v", err)
+	}
+
+	sharedWriteACL = false
+	state, err = PublishDarwinSecureClientCowork(opts, false)
+	if err != nil || state.Changed {
+		t.Fatalf("cleanup after state path repair = %v, %v; want no policy changes", state.Changed, err)
+	}
+	for _, path := range []string{recordFile, policyPath} {
+		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("successful cleanup left %s: %v", path, err)
+		}
 	}
 }
 

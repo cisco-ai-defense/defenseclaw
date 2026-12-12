@@ -60,8 +60,28 @@ func policyFileStillBase(path string, base policyFileBase) error {
 	return nil
 }
 
-func atomicWriteOver(opts Options, path string, base policyFileBase, data []byte) error {
-	return atomicWriteChecked(opts, path, data, true, func() error { return policyFileStillBase(path, base) })
+func atomicWriteOver(_ Options, path string, base policyFileBase, data []byte) error {
+	return atomicWriteWithPublish(path, data, true, func(tmp, path string) error {
+		if !base.exists && base.link == "" {
+			policyFileSwapHook(path)
+			// The link publishes a complete file and fails if another
+			// writer took the name. A check followed by rename cannot
+			// guarantee that the destination stays absent.
+			err := os.Link(tmp, path)
+			if errors.Is(err, os.ErrExist) {
+				return policyFileChanged(path)
+			}
+			if err != nil {
+				return err
+			}
+			_ = os.Remove(tmp)
+			return nil
+		}
+		if err := policyFileStillBase(path, base); err != nil {
+			return err
+		}
+		return os.Rename(tmp, path)
+	})
 }
 
 func removePolicyFileIfUnchanged(_ Options, path string, base policyFileBase) error {

@@ -18,7 +18,8 @@ var darwinSecureClientCoworkPolicyMu sync.Mutex
 
 func init() {
 	enterpriseHookUnixPlatformPrepare = reconcileDarwinSecureClientCoworkPolicy
-	enterpriseHooksCmd.AddCommand(&cobra.Command{
+	var exactRenderOnly bool
+	removeCmd := &cobra.Command{
 		Use:    "remove-secure-client-cowork-policy",
 		Short:  "Internal: remove Secure Client's Claude Cowork machine hook policy",
 		Hidden: true,
@@ -31,9 +32,15 @@ func init() {
 			return nil
 		},
 		RunE: func(*cobra.Command, []string) error {
+			if exactRenderOnly {
+				_, err := enterprisepolicy.RemoveDarwinSecureClientCoworkExact(enterprisepolicy.Options{GOOS: "darwin"})
+				return err
+			}
 			return publishDarwinSecureClientCoworkPolicy(false)
 		},
-	})
+	}
+	removeCmd.Flags().BoolVar(&exactRenderOnly, "exact-render-only", false, "Remove an exact policy render without accessing the ownership record")
+	enterpriseHooksCmd.AddCommand(removeCmd)
 }
 
 func reconcileDarwinSecureClientCoworkPolicy() error {

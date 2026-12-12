@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
@@ -35,23 +36,26 @@ exec "$hook"`
 // registration. Standalone's Claude Code drop-in and administrator settings
 // have independent ownership and are never written by this path.
 func PublishDarwinSecureClientCowork(opts Options, enabled bool) (State, error) {
-	if opts.goos() != "darwin" {
-		return State{}, errors.New("machine policy for Secure Client Cowork applies only to macOS")
-	}
-	dir, err := ClaudeManagedDir(opts)
+	state, err := darwinSecureClientCoworkState(opts)
 	if err != nil {
-		return State{}, err
+		return state, err
 	}
-	path := joinFor(opts, joinFor(opts, dir, "managed-settings.d"), secureClientCoworkDropInName)
-	state := State{Connector: secureClientCoworkRecord, Route: RouteMachinePolicy, Paths: []string{path}}
-
+	path := state.Paths[0]
 	recordFile, err := recordPath(opts, secureClientCoworkRecord)
 	if err != nil {
 		return state, err
 	}
 	if !opts.SkipTrustChecks {
-		if err := validateTrustedAncestors(opts, platformPath(opts, recordFile)); err != nil {
-			return state, err
+		if enabled {
+			if err := validateTrustedAncestors(opts, platformPath(opts, recordFile)); err != nil {
+				return state, err
+			}
+		} else {
+			for _, location := range []string{recordFile, path} {
+				if err := validateCoworkCleanupPath(opts, location); err != nil && !errors.Is(err, os.ErrNotExist) {
+					return state, err
+				}
+			}
 		}
 	}
 	record, err := loadRecord(opts, secureClientCoworkRecord)
@@ -62,9 +66,8 @@ func PublishDarwinSecureClientCowork(opts Options, enabled bool) (State, error) 
 		return state, fmt.Errorf("ownership record for Cowork refers to a different path: %s", record.Path)
 	}
 	if !enabled && record == nil {
-		return removeUnrecordedSecureClientCowork(opts, path, state)
+		return removeUnrecordedSecureClientCowork(opts, path, state, false)
 	}
-
 	rendered, err := renderSecureClientCoworkDropIn()
 	if err != nil {
 		return state, err
@@ -90,17 +93,58 @@ func PublishDarwinSecureClientCowork(opts Options, enabled bool) (State, error) 
 	return state, err
 }
 
+func darwinSecureClientCoworkState(opts Options) (State, error) {
+	if opts.goos() != "darwin" {
+		return State{}, errors.New("machine policy for Secure Client Cowork applies only to macOS")
+	}
+	dir, err := ClaudeManagedDir(opts)
+	if err != nil {
+		return State{}, err
+	}
+	path := joinFor(opts, joinFor(opts, dir, "managed-settings.d"), secureClientCoworkDropInName)
+	return State{Connector: secureClientCoworkRecord, Route: RouteMachinePolicy, Paths: []string{path}}, nil
+}
+
+// RemoveDarwinSecureClientCoworkExact removes only the exact current render
+// from the trusted Claude policy tree. A bundle gateway can use it when the
+// installed gateway or the ownership record lies beneath a shared ACL.
+func RemoveDarwinSecureClientCoworkExact(opts Options) (State, error) {
+	state, err := darwinSecureClientCoworkState(opts)
+	if err != nil {
+		return state, err
+	}
+	path := state.Paths[0]
+	if !opts.SkipTrustChecks {
+		if err := validateCoworkCleanupPath(opts, path); err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				return state, nil
+			}
+			return state, err
+		}
+	}
+	return removeUnrecordedSecureClientCowork(opts, path, state, true)
+}
+
 // A publication can reach the filesystem just before ownership state is
 // saved. Recover only the exact body in a trusted file. Unknown bytes or
 // ancestry are insufficient evidence of ownership and stay in place.
-func removeUnrecordedSecureClientCowork(opts Options, path string, state State) (State, error) {
-	current, exists, err := readPolicyFileWith(opts, path, validateUnrecordedSecureClientCowork)
-	if err != nil || !exists {
+func removeUnrecordedSecureClientCowork(opts Options, path string, state State, requireExact bool) (State, error) {
+	current, exists, err := readPolicyFile(opts, path)
+	if err != nil {
+		return state, err
+	}
+	if !exists {
 		return state, nil
 	}
 	rendered, err := renderSecureClientCoworkDropIn()
-	if err != nil || !bytes.Equal(current, rendered) {
+	if err != nil {
 		return state, err
+	}
+	if !bytes.Equal(current, rendered) {
+		if requireExact {
+			return state, fmt.Errorf("Cowork machine policy at %s differs from the published render; cleanup requires a trusted ownership record", path)
+		}
+		return state, nil
 	}
 	if err := removePolicyFileOver(opts, path, policyFileBase{exists: true, data: current}); err != nil {
 		return state, err
@@ -109,11 +153,19 @@ func removeUnrecordedSecureClientCowork(opts Options, path string, state State) 
 	return state, nil
 }
 
-func validateUnrecordedSecureClientCowork(opts Options, path string) error {
-	if err := validateTrustedPolicyFile(opts, path); err != nil {
-		return err
+// Walk from the root so resolving each child happens under a parent whose
+// mode and ACL already prevent an unprivileged account from swapping it.
+func validateCoworkCleanupPath(opts Options, path string) error {
+	root := opts.Root
+	if root == "" {
+		root = "/"
 	}
-	for _, location := range append(publishedDirs(opts, path), path) {
+	locations := append([]string{platformPath(opts, path)}, publishedDirs(opts, path)...)
+	locations = append(locations, root)
+	for i, location := range slices.Backward(locations) {
+		if err := validateTrustedElement(location, i != 0); err != nil {
+			return err
+		}
 		problem, err := publishedDirWriteACLProblem(opts, location)
 		if err != nil {
 			return err

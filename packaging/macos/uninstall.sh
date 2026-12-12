@@ -539,6 +539,72 @@ if [[ "${PURGE}" == "true" ]]; then
   fi
 fi
 
+# ---- Secure Client Cowork policy preflight -------------------------------
+
+COWORK_POLICY_RECORD="${GUARDIAN_AUTH_DIR}/machine-policy/secure-client-cowork.json"
+COWORK_POLICY_DROP_IN="/Library/Application Support/ClaudeCode/managed-settings.d/90-defenseclaw-secure-client-cowork.json"
+COWORK_INSTALLED_BIN="${INSTALL_PREFIX}/bin/defenseclaw-gateway"
+
+_cowork_policy_cleanup_needed() {
+  [[ -z "${DC_ROOT}" ]] || return 1
+  [[ -e "${COWORK_POLICY_RECORD}" || -L "${COWORK_POLICY_RECORD}" ]] && return 0
+  [[ -e "${COWORK_POLICY_DROP_IN}" || -L "${COWORK_POLICY_DROP_IN}" ]] || return 1
+  # A previous uninstall can leave a foreign drop-in here. Once the
+  # installed gateway and guardian are gone and no record exists, there
+  # is no DefenseClaw installation left to reconcile that file.
+  [[ -e "${COWORK_INSTALLED_BIN}" || -L "${COWORK_INSTALLED_BIN}" \
+     || -e "${GUARDIAN_PLIST_DST}" || -L "${GUARDIAN_PLIST_DST}" ]] \
+    || launchctl print "system/${GUARDIAN_LAUNCHD_LABEL}" >/dev/null 2>&1
+}
+
+# Cleanup runs as root. Walk from / so a trusted parent protects each
+# subsequent check. Both the installed and bundle gateways must satisfy
+# the same ownership, mode and ACL requirements.
+_cowork_policy_bin_trusted() {
+  local path="$1" target metadata mode acl i
+  local write_permissions='write|add_file|append|add_subdirectory|delete|delete_child|writeattr|writeextattr|writesecurity|chown'
+  local -a targets=("${path}")
+  [[ "${path}" == /* ]] || return 1
+  target="${path}"
+  while [[ "${target}" != "/" ]]; do
+    target="${target%/*}"
+    target="${target:-/}"
+    targets+=("${target}")
+  done
+  for ((i = ${#targets[@]} - 1; i >= 0; i--)); do
+    target="${targets[i]}"
+    [[ ! -L "${target}" ]] || return 1
+    if (( i == 0 )); then
+      [[ -f "${target}" && -x "${target}" ]] || return 1
+    else
+      [[ -d "${target}" ]] || return 1
+    fi
+    metadata="$(/usr/bin/stat -f '%u %Lp' "${target}" 2>/dev/null)" || return 1
+    mode="${metadata##* }"
+    [[ "${metadata%% *}" == "0" && "${mode}" =~ ^[0-7]+$ ]] || return 1
+    (( (8#${mode} & 8#022) == 0 )) || return 1
+    acl="$(LC_ALL=C /bin/ls -lde -- "${target}" 2>/dev/null)" || return 1
+    if /usr/bin/grep -Eiq \
+      "^[[:space:]]*[0-9]+:.*[[:space:]]allow[[:space:]]+([^[:space:]]*,)?(${write_permissions})(,|[[:space:]]|$)" \
+      <<< "${acl}"; then
+      warn "Cowork policy gateway path has a write-capable macOS ACL: ${target}"
+      return 1
+    fi
+  done
+  printf '%s' "${path}"
+}
+
+_cowork_policy_bin() {
+  _cowork_policy_bin_trusted "${COWORK_INSTALLED_BIN}" && return 0
+  local bundle_dir
+  bundle_dir="$(cd -P -- "${SCRIPT_DIR}" && pwd -P)" || return 1
+  _cowork_policy_bin_trusted "${bundle_dir}/defenseclaw"
+}
+
+if _cowork_policy_cleanup_needed && ! _cowork_policy_bin >/dev/null; then
+  die "Cowork policy cleanup requires a trusted gateway; rerun uninstall.sh from a root-owned, verified DefenseClaw bundle in a path with no group/other write access or write-capable ACLs"
+fi
+
 # ---- stop the daemon(s) -------------------------------------------------
 #
 # Sweep BOTH the current (Cisco-path) label and the legacy one so an
@@ -999,47 +1065,18 @@ purge_user() {
   return 0
 }
 
-# Machine policy cleanup runs as root. Resolve the gateway only from the
-# installed tree, using the same root ownership and mode required for the
-# policy record. Check every path component for macOS ACLs that allow
-# another principal to rewrite or replace a component.
-_cowork_policy_bin() {
-  local path="${INSTALL_PREFIX}/bin/defenseclaw-gateway"
-  local dir metadata mode target acl
-  local write_permissions='write|add_file|append|add_subdirectory|delete|delete_child|writeattr|writeextattr|writesecurity|chown'
-  local -a ancestors=(/ /opt /opt/cisco /opt/cisco/secureclient "${INSTALL_PREFIX}" "${INSTALL_PREFIX}/bin")
-  for dir in "${ancestors[@]}"; do
-    [[ -d "${dir}" && ! -L "${dir}" ]] || return 1
-    metadata="$(/usr/bin/stat -f '%u %Lp' "${dir}" 2>/dev/null)" || return 1
-    mode="${metadata##* }"
-    [[ "${metadata%% *}" == "0" && "${mode}" =~ ^[0-7]+$ ]] || return 1
-    (( (8#${mode} & 8#022) == 0 )) || return 1
-  done
-  path="$(PATH=/usr/bin:/bin:/usr/sbin:/sbin DC_UNINSTALL_SKIP_SCRUB_BIN_TRUST=0 \
-    _scrub_bin_trusted "${path}" "installed Cowork policy gateway")" || return 1
-  for target in "${ancestors[@]}" "${path}"; do
-    acl="$(/bin/ls -lde -- "${target}" 2>/dev/null)" || return 1
-    if /usr/bin/grep -Eiq \
-      "^[[:space:]]*[0-9]+:.*[[:space:]]allow[[:space:]]+([^[:space:]]*,)?(${write_permissions})(,|[[:space:]]|$)" \
-      <<< "${acl}"; then
-      warn "Cowork policy gateway path has a write-capable macOS ACL: ${target}"
-      return 1
-    fi
-  done
-  printf '%s' "${path}"
-}
-
 # The Secure Client Cowork drop-in is machine-wide and is removed even
-# when per-user state is retained. The guardian is stopped and the ownership
-# record is still available, so it cannot republish the policy during teardown.
-COWORK_POLICY_RECORD="${GUARDIAN_AUTH_DIR}/machine-policy/secure-client-cowork.json"
-COWORK_POLICY_DROP_IN="/Library/Application Support/ClaudeCode/managed-settings.d/90-defenseclaw-secure-client-cowork.json"
-if [[ -z "${DC_ROOT}" ]] \
-   && [[ -e "${COWORK_POLICY_RECORD}" || -L "${COWORK_POLICY_RECORD}" \
-      || -e "${COWORK_POLICY_DROP_IN}" || -L "${COWORK_POLICY_DROP_IN}" ]]; then
+# when per-user state is retained. The guardian is stopped. Revalidate
+# the helper before executing it. A bundle gateway cannot trust the
+# installed ownership record when the installed path fails preflight.
+if _cowork_policy_cleanup_needed; then
   COWORK_POLICY_BIN="$(_cowork_policy_bin)" || COWORK_POLICY_BIN=""
+  COWORK_CLEANUP_ARGS=(enterprise hooks remove-secure-client-cowork-policy)
+  if [[ "${COWORK_POLICY_BIN}" != "${COWORK_INSTALLED_BIN}" ]]; then
+    COWORK_CLEANUP_ARGS+=(--exact-render-only)
+  fi
   if [[ -z "${COWORK_POLICY_BIN}" ]] \
-     || ! "${COWORK_POLICY_BIN}" enterprise hooks remove-secure-client-cowork-policy; then
+     || ! PATH=/usr/bin:/bin:/usr/sbin:/sbin "${COWORK_POLICY_BIN}" "${COWORK_CLEANUP_ARGS[@]}"; then
     warn "could not remove Secure Client Claude Cowork machine policy; the install is retained for retry"
     exit 1
   fi
