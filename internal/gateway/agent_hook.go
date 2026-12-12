@@ -4366,7 +4366,8 @@ func selectWindowsShellDialectPlacement(tool, command string, input actionfacts.
 		return "", nil, false
 	}
 	if v2LooksUnmistakablePOSIXOrZsh(command) ||
-		(explicitPOSIXPathForHome(input.CWD, input.ActiveHome) && !v2HasDriveBackslash(command) && !v2LooksNativePowerShellCommand(command) && !soleCMDInvocation(command)) {
+		(tool == "bash" && v2CommandChangedDirIntoExistingSubdir(command, input.CWD) && !v2LooksNativePowerShellCommand(command) && !v2HasDriveBackslash(command)) ||
+		(runtime.GOOS == "windows" && windowsShapedPath(input.ActiveHome) && explicitPOSIXPathForHome(input.CWD, input.ActiveHome) && !v2HasDriveBackslash(command) && !v2LooksNativePowerShellCommand(command) && !soleCMDInvocation(command)) {
 		return "", nil, false
 	}
 	if soleCMDInvocation(command) {
@@ -4484,6 +4485,20 @@ func agentHookWindowsShellPlacement(input actionfacts.Input) (actionfacts.Dialec
 // PowerShell text is read as PowerShell on every route (rel-1-0-10:GAP-0784).
 func withWindowsShellDialect(action *trustedActionRequest, enabled bool) {
 	if !enabled {
+		return
+	}
+	if !windowsShellToolName(action.Input.Tool) && !v2IsShellTool(action.Input.Tool) &&
+		!trustedBashExecutionTool(action.Input.Tool) && !trustedPowerShellExecutionTool(action.Input.Tool) &&
+		!connector.IsShellTool(action.Connector, action.Input.Tool) {
+		action.Input.WindowsPowerShellShell = false
+		return
+	}
+	cmdText, _ := trustedBashCommandInput(action.Input)
+	if v2LooksUnmistakablePOSIXOrZsh(cmdText) ||
+		(runtime.GOOS == "windows" && windowsShapedPath(action.Input.ActiveHome) &&
+			explicitPOSIXPathForHome(action.Input.CWD, action.Input.ActiveHome) &&
+			!v2HasDriveBackslash(cmdText) && !v2LooksNativePowerShellCommand(cmdText) && !soleCMDInvocation(cmdText)) {
+		action.Input.WindowsPowerShellShell = false
 		return
 	}
 	action.Input.WindowsPowerShellShell = action.Input.WindowsPowerShellShell ||

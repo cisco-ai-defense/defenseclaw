@@ -26,7 +26,7 @@ func v2MachineLayoutOrManagedSettingsStateProof(
 	result effects.Result,
 	f *semanticpb.EffectFact,
 	call effects.Call,
-	home string,
+	home, cwd string,
 	flavor effects.Flavor,
 	resolvers []fsres.Resolver,
 ) (decide.Proof, bool) {
@@ -107,8 +107,12 @@ func v2MachineLayoutOrManagedSettingsStateProof(
 	winTarget := flavor == effects.FlavorWindows || windowsShapedPath(home)
 	currentDrive, currentKnown := "", true
 	if winTarget {
-		if call.Workdir != "" {
-			currentDrive, _, _ = windowsVolumeAndNames(call.Workdir)
+		dir := call.Workdir
+		if dir == "" {
+			dir = cwd
+		}
+		if dir != "" {
+			currentDrive, _, _ = windowsVolumeAndNames(dir)
 			currentKnown = true
 		} else {
 			currentKnown = false

@@ -426,6 +426,11 @@ func placeWindows(spelling string, o Options) (string, bool, ReasonCode) {
 				spelling = string(spelling[1]) + ":" + rest
 			} else if m, ok := cygdriveMount(spelling); ok {
 				spelling = m
+			} else if o.AllowBenignVirtualPOSIX {
+				if clean := cleanPOSIX(spelling); clean == "/dev/null" || !isProtectedVirtualPOSIXRoot(clean) {
+					return clean, true, ""
+				}
+				return "", false, ReasonVirtualRoot
 			} else {
 				return "", false, ReasonVirtualRoot
 			}
@@ -623,6 +628,23 @@ func KnownPathCanonical(spelling string, flavor Flavor) bool {
 
 // cygdriveMount maps a Cygwin /cygdrive/<drive>/rest to <drive>:\rest. ok is
 // false for anything else (incl. /proc/cygdrive/... which is not this form).
+func isProtectedVirtualPOSIXRoot(clean string) bool {
+	if !strings.HasPrefix(clean, "/") || clean == "/" {
+		return true
+	}
+	rest := clean[1:]
+	if slash := strings.IndexByte(rest, '/'); slash >= 0 {
+		rest = rest[:slash]
+	}
+	switch strings.ToLower(rest) {
+	case "etc", "home", "users", "root", "proc", "var", "sys", "dev", "usr",
+		"lib", "bin", "sbin", "opt", "library", "private", "applications", "system",
+		"mnt", "cygdrive", "wsl", "host":
+		return true
+	}
+	return false
+}
+
 func cygdriveMount(s string) (string, bool) {
 	const p = "/cygdrive/"
 	if !strings.HasPrefix(s, p) || len(s) < len(p)+1 {

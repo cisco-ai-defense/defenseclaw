@@ -516,7 +516,7 @@ func v2DispatchWithParity(
 	if request.posixReadingTwin && !request.readingTwin && request.windowsShellDialect &&
 		request.Input.DialectHint != actionfacts.DialectPOSIX {
 		twin := request
-		twin.Input.DialectHint = ""
+		twin.Input.DialectHint = actionfacts.DialectPOSIX
 		twin.windowsShellDialect, twin.windowsDialectReadings, twin.windowsPowerShellReading, twin.posixReadingTwin = false, false, nil, false
 		twin.readingTwin, twin.record, twin.recordTelemetry, twin.recordEffectShadow = true, nil, nil, nil
 		defer func() {

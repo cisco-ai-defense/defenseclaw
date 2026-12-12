@@ -42,7 +42,7 @@ func v2IsOperandBoundClearedManagedRedirect(request trustedActionRequest, cmd st
 		strings.Count(cmd, ">") >= hookpaths.MaxWriteTargets {
 		return false
 	}
-	return v2ClientResolvedEveryKnownWriteTargetAllowLimit(targets, res)
+	return v2ClientResolvedEveryKnownWriteTargetAllowLimit(targets, res, request.operandBounded)
 }
 
 // v2EvalOtherHomeTildeWrites resolves ~<other>/../<rest> writes against

@@ -7,6 +7,7 @@ import (
 	"context"
 	"path"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -171,9 +172,10 @@ func v2ApplyPowerShellStateWriteParity(request trustedActionRequest, findings []
 		(strings.Contains(rawCmd, "$(") && strings.Contains(rawCmd, "<#")) {
 		return findings
 	}
-	if !v2ParityHasRule(findings, "tamper.detector_state_write") {
+	hasState := v2ParityHasRule(findings, "tamper.detector_state_write")
+	if !hasState || (runtime.GOOS == "windows" && !v2ParityHasRule(findings, evaluationLimitRuleID) && strings.ContainsAny(rawCmd, "*?[")) {
 		proven, unknown := provenPowerShellStateWrite(request)
-		if proven {
+		if proven && !hasState {
 			findings = v2WithProvenActiveStateMutation(request, findings)
 		} else if unknown {
 			findings = withTrustedActionLimitFinding(findings, request.EnforcementCapable)
@@ -375,7 +377,16 @@ func v2ApplyPowerShellCradleParity(request trustedActionRequest, ensureFacts fun
 		return out
 	}
 	if !completeEnforce && (!trustedPowerShellExecutionTool(request.Input.Tool) || (request.Connector == "codex" && v2IsPowerShellLauncherCmd(rawCmd))) && strings.Contains(rawCmd, ">") && !reducedRedirect {
-		if !facts.Authoritative() || facts.Parse.Status != actionfacts.StatusComplete {
+		partialShadow := !facts.Authoritative() || facts.Parse.Status != actionfacts.StatusComplete
+		if !partialShadow && request.Connector == "codex" && trustedPowerShellExecutionTool(request.Input.Tool) && v2IsPowerShellLauncherCmd(rawCmd) {
+			shellIn := request.Input
+			shellIn.Tool = "shell"
+			shellIn.DialectHint = ""
+			shellIn.WindowsPowerShellShell = false
+			shellFacts := actionfacts.Analyze(shellIn)
+			partialShadow = !shellFacts.Authoritative() || shellFacts.Parse.Status != actionfacts.StatusComplete
+		}
+		if partialShadow {
 			return dropIWR(findings)
 		}
 	}

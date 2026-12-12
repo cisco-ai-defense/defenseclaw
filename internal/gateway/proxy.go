@@ -5900,7 +5900,7 @@ func (p *GuardrailProxy) toolCallAction(ctx context.Context, toolName, args stri
 		proxyWinDialect = false
 		action.Input.WindowsPowerShellShell = false
 	}
-	if explicitPOSIXPathForHome(action.Input.CWD, action.Input.ActiveHome) && !v2HasDriveBackslash(args) {
+	if runtime.GOOS == "windows" && windowsShapedPath(action.Input.ActiveHome) && explicitPOSIXPathForHome(action.Input.CWD, action.Input.ActiveHome) && !v2HasDriveBackslash(args) && !v2LooksNativePowerShellCommand(args) {
 		proxyWinDialect = false
 		action.Input.WindowsPowerShellShell = false
 	}

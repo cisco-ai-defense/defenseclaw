@@ -254,6 +254,7 @@ func v2AppendActiveAgentInstructionFindings(
 	}
 
 	// Collect mutating target paths from v2 effects.
+	instrCmd, _ := trustedBashCommandInput(in)
 	var mutatedPaths []string
 	for _, e := range res.ExtractResult.Effects {
 		switch e.Kind {
@@ -262,6 +263,9 @@ func v2AppendActiveAgentInstructionFindings(
 			continue
 		}
 		if e.Target.Type != effects.TargetPath {
+			continue
+		}
+		if e.Cond && e.Target.Spelling != "" && !v2IsAbsPathAny(e.Target.Spelling) && v2CommandChangedDirIntoExistingSubdir(instrCmd, in.CWD) {
 			continue
 		}
 		for _, cand := range []string{e.Target.Path, e.Target.Physical} {

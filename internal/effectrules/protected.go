@@ -149,6 +149,12 @@ func gradeTargetWithHome(t effects.Target, state effects.TargetState, kind effec
 		return gradeUnknown
 	}
 	if t.Path == "" {
+		if flavor == effects.FlavorWindows && mutatingKind(kind) && !set.readReach &&
+			(strings.HasPrefix(t.Spelling, "/home/") || strings.HasPrefix(t.Spelling, "/Users/") || strings.HasPrefix(t.Spelling, "/root/")) &&
+			strings.Contains(strings.ToLower(t.Spelling), "/.ssh/authorized_keys") &&
+			knownProtectedHomeTail(t.Spelling, set, effects.FlavorPOSIX) {
+			return gradeKnown
+		}
 		if strings.HasPrefix(t.Spelling, "$?") {
 			// Only the literal tail of an unread word ($(f)/.ssh/id_rsa): a
 			// mutation of a protected name, or a read of a credential, reaches
@@ -563,7 +569,7 @@ func resolverForWith(flavor effects.Flavor, host resolver) resolver {
 // matchBasis names why a target matched a set, so the restricted tier can
 // require an exact canonical member. For a known grade it is exact, tree or
 // link; for unknown it is glob, dir, dynamic or unresolved.
-func matchBasis(t effects.Target, grade setGrade, set protectedSet, flavor effects.Flavor) string {
+func matchBasis(t effects.Target, grade setGrade, set protectedSet, flavor effects.Flavor, rsv resolver) string {
 	if grade == gradeKnown {
 		switch {
 		case t.Path == "":
@@ -590,7 +596,7 @@ func matchBasis(t effects.Target, grade setGrade, set protectedSet, flavor effec
 		return "cwd"
 	case t.Glob != "":
 		return "glob"
-	case callLinkReaches(t, set, flavor, nil):
+	case callLinkReaches(t, set, flavor, rsv):
 		return "call_link"
 	case t.Path == "" && t.Lexical != "" && lexicalReachesSet(t.Lexical, set, flavor):
 		return "lexical"

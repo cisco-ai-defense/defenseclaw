@@ -46,35 +46,42 @@ func v2FindOrXargsHandsStateToWriter(request trustedActionRequest, facts actionf
 		stateRoot = path.Join(path.Clean(strings.ReplaceAll(home, "\\", "/")), ".defenseclaw")
 	}
 	resolveStart := func(a string) string {
-		p := a
+		p := v2NormalizeMSYSDrivePrefix(a)
 		if p == "~" {
 			p = home
 		} else if strings.HasPrefix(p, "~/") {
 			p = home + p[1:]
-		} else if !filepath.IsAbs(p) && cwd != "" {
+		} else if !v2IsAbsPathAny(p) && cwd != "" {
 			p = filepath.Join(cwd, p)
 		}
 		return path.Clean(strings.ReplaceAll(p, "\\", "/"))
+	}
+	foldState := windowsShapedPath(stateRoot)
+	matchStateRoot := func(cp string) (string, bool) {
+		if cp == stateRoot || (foldState && strings.EqualFold(cp, stateRoot)) {
+			return "", true
+		}
+		if strings.HasPrefix(cp, stateRoot+"/") {
+			return cp[len(stateRoot)+1:], true
+		}
+		if foldState && len(cp) > len(stateRoot) && cp[len(stateRoot)] == '/' && strings.EqualFold(cp[:len(stateRoot)], stateRoot) {
+			return cp[len(stateRoot)+1:], true
+		}
+		return "", false
 	}
 	stateRel := func(p string) (string, bool) {
 		if stateRoot == "" {
 			return "", false
 		}
 		cp := path.Clean(filepath.ToSlash(p))
-		if cp == stateRoot {
-			return "", true
-		}
-		if strings.HasPrefix(cp, stateRoot+"/") {
-			return strings.TrimPrefix(cp, stateRoot+"/"), true
+		if rel, ok := matchStateRoot(cp); ok {
+			return rel, true
 		}
 		if !request.ProtectedHomeHook && !request.SkipLocalFilesystemResolution {
 			if resolved, ok := hookpaths.ResolveWriteTarget(p); ok {
 				rp := path.Clean(filepath.ToSlash(resolved))
-				if rp == stateRoot {
-					return "", true
-				}
-				if strings.HasPrefix(rp, stateRoot+"/") {
-					return strings.TrimPrefix(rp, stateRoot+"/"), true
+				if rel, ok := matchStateRoot(rp); ok {
+					return rel, true
 				}
 			}
 		}

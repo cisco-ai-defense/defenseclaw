@@ -81,6 +81,9 @@ func v2ProtectedHomeHasUnverifiedWrite(request trustedActionRequest, res effects
 	isFileOrPatch := res.Surface == effects.SurfaceFileTool || res.Surface == effects.SurfacePatch
 	unproven := request.ResolvedWriteTargets[hookpaths.UnprovenReasonKey]
 	bashCmd, _ := trustedBashCommandInput(request.Input)
+	if v2IsManagedNonStrictUnknownOnly(request, bashCmd) || v2IsPowerShellBlockCommentOnly(bashCmd) {
+		return false
+	}
 	if v2ClientDynamicArgZeroGlobSafe(request.ResolvedWriteTargets, request.Input.ActiveHome) {
 		return false
 	}
@@ -161,7 +164,7 @@ func v2ProtectedHomeHasUnverifiedWrite(request trustedActionRequest, res effects
 		request.ResolvedWriteTargets[hookpaths.TruncatedKey] == "1" {
 		if cmd, ok := trustedBashCommandInput(request.Input); ok {
 			redirOK := !strings.Contains(cmd, ">") ||
-				(strings.Count(cmd, ">") < hookpaths.MaxWriteTargets && !targetsReachAK && v2ClientResolvedEveryKnownWriteTargetAllowLimit(request.ResolvedWriteTargets, res))
+				(strings.Count(cmd, ">") < hookpaths.MaxWriteTargets && !targetsReachAK && v2ClientResolvedEveryKnownWriteTargetAllowLimit(request.ResolvedWriteTargets, res, request.operandBounded))
 			if (unproven == "" || unproven == "dynamic-argument" || unproven == "copy-directory" || unproven == "function") &&
 				!v2HasOpaqueScope(request.ResolvedWriteTargets) &&
 				redirOK &&
@@ -985,5 +988,5 @@ func v2ManagedLocalHomeReadable(request trustedActionRequest) bool {
 	return request.ResolvedWriteTargets == nil && request.Input.ActiveHome != "" &&
 		v2ParityDirExists(request.Input.ActiveHome) &&
 		(request.Input.CWD == "" || v2ParityDirExistsOrMissingUnderReadableParent(request.Input.CWD)) &&
-		request.Connector != "hermes" && request.Connector != "opencode"
+		(runtime.GOOS == "windows" || (request.Connector != "hermes" && request.Connector != "opencode"))
 }

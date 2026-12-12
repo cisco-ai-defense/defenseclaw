@@ -109,7 +109,7 @@ func v2EvalShellDirectoryAndBoundedWrites(request trustedActionRequest, cmdText,
 	foreignShellReading := request.Input.DialectHint == actionfacts.DialectPowerShell ||
 		request.Input.DialectHint == actionfacts.DialectCMD
 	boundedOps, boundedPattern := hookpaths.BoundedShellWriteOperands(cmdText, cwd, home)
-	if boundedPattern && !foreignShellReading {
+	if boundedPattern && !foreignShellReading && !v2IsLnSymlinkSourceGlobOnly(cmdText, home) {
 		return true, true
 	}
 	cannotResolveLocally := request.ProtectedHomeHook || request.SkipLocalFilesystemResolution

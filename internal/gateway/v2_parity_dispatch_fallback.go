@@ -184,7 +184,8 @@ func v2ApplyDispatchFallbackParity(
 	if v2ParityHasRule(findings, evaluationLimitRuleID) {
 		return findings
 	}
-	if (request.Input.WindowsPowerShellShell || request.Input.DialectHint == actionfacts.DialectPowerShell || request.Input.DialectHint == actionfacts.DialectCMD) &&
+	if (request.Input.WindowsPowerShellShell || request.Input.DialectHint == actionfacts.DialectPowerShell || request.Input.DialectHint == actionfacts.DialectCMD ||
+		(trustedPowerShellExecutionTool(request.Input.Tool) && !v2IsPOSIXHereDocCommand(cmd))) &&
 		!v2LooksUnmistakablePOSIXOrZsh(cmd) {
 		return findings
 	}

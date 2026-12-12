@@ -82,8 +82,8 @@ type V2EvalResult struct {
 }
 
 func v2BuildCall(req V2EvalRequest) (effects.Call, effects.Options, bool) {
-	posixExplicit := explicitPOSIXPathForHome(req.CWD, req.ActiveHome) ||
-		(req.CWD == "" && v2ArgsHaveOnlyExplicitPOSIXPaths(req.Args, req.ActiveHome))
+	posixExplicit := runtime.GOOS == "windows" && (explicitPOSIXPathForHome(req.CWD, req.ActiveHome) ||
+		(req.CWD == "" && v2ArgsHaveOnlyExplicitPOSIXPaths(req.Args, req.ActiveHome)))
 	codeOnlyUnknownMCP := !req.Windows && req.Dialect == effects.DialectPOSIX &&
 		!actionfacts.KnownTool(req.Tool) && (actionfacts.ArgumentCodeBody(actionfacts.Input{Tool: req.Tool, Args: req.Args}) || v2HasCodeOnlyArgs(req.Args))
 	windows := req.Windows
@@ -119,13 +119,14 @@ func v2BuildCall(req V2EvalRequest) (effects.Call, effects.Options, bool) {
 		effHome = v2POSIXFallbackHomeFromWindows(effHome)
 	}
 	opts := effects.Options{
-		Flavor:      flavor,
-		Dialect:     dialect,
-		Home:        effHome,
-		CWD:         req.CWD,
-		Account:     effects.AccountRecord{Home: effHome, Shell: req.ActiveShell},
-		BSDUserland: effectBSDUserland(effectHostGOOS, flavor),
-		MaxEffects:  1280,
+		Flavor:                  flavor,
+		Dialect:                 dialect,
+		Home:                    effHome,
+		CWD:                     req.CWD,
+		Account:                 effects.AccountRecord{Home: effHome, Shell: req.ActiveShell},
+		BSDUserland:             effectBSDUserland(effectHostGOOS, flavor),
+		MaxEffects:              1280,
+		AllowBenignVirtualPOSIX: flavor == effects.FlavorWindows && dialect == effects.DialectPOSIX,
 	}
 	if flavor == effects.FlavorWindows && windowsShapedPath(req.ActiveHome) {
 		opts.Env = map[string]string{"USERPROFILE": req.ActiveHome}
@@ -446,7 +447,7 @@ func v2KnownCredentialFileUploadProof(result effects.Result, f *semanticpb.Effec
 	if flow != decide.FlowSent || !effectSendExternal(to) {
 		return decide.Proof{}, false
 	}
-	if effectsRulesModeFor() != effectRulesOn && v2IsDotEnvPath(matchedPath) {
+	if v2IsDotEnvPath(matchedPath) {
 		if hops > 0 || matchedPath != path {
 			return decide.Proof{}, false
 		}
@@ -665,7 +666,7 @@ func v2ClassifyEffects(result effects.Result, facts []*semanticpb.EffectFact, ca
 			touchSets = append(touchSets, effectrules.SetSelfProtection)
 			continue
 		}
-		if proof, ok := v2MachineLayoutOrManagedSettingsStateProof(result, f, call, env.Home, flavor, res); ok {
+		if proof, ok := v2MachineLayoutOrManagedSettingsStateProof(result, f, call, env.Home, cwd, flavor, res); ok {
 			c.mutationProofs = appendCredentialReadProof(c.mutationProofs, proof)
 			c.touches, c.known, c.knownMutation = true, true, true
 			touchSets = append(touchSets, effectrules.SetSelfProtection)

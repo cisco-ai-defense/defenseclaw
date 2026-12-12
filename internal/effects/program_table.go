@@ -1210,7 +1210,9 @@ func buildWindowsTable() map[string]Program {
 	add(Program{Names: []string{"7z", "7za", "7zr"}, Pos: PosArchive, Flags: map[string]Flag{"-o": {Value: true, Role: RoleWrite, Subtree: true}}})
 	add(Program{Names: []string{"robocopy"}, Pos: PosRobocopy})
 	add(Program{Names: []string{"move", "ren", "rename"}, Pos: PosSourcesDest, MovesSources: true})
-	add(Program{Names: []string{"del", "erase", "rd", "rmdir"}, Pos: PosAllDelete, Strict: true})
+	add(Program{Names: []string{"del", "erase"}, Pos: PosAllDelete, Strict: true})
+	add(Program{Names: []string{"rd", "rmdir"}, Pos: PosAllDelete, Strict: true,
+		Flags: map[string]Flag{"/s": {}, "/q": {}}})
 	add(Program{Names: []string{"type"}, Pos: PosAllRead})
 	add(Program{Names: []string{"mklink"}, Pos: PosReverseLink})
 	add(Program{Names: []string{"icacls"}, Pos: PosConditionalPerm, Strict: true,

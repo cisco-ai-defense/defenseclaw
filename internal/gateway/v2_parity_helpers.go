@@ -460,14 +460,16 @@ func v2UnsetOnlyInIsolatedContext(wholeCommand string) bool {
 // v2ClientResolvedEveryKnownWriteTarget while permitting effects.ReasonLimit
 // unknowns on operand-bounded commands whose known write targets are all
 // explicitly resolved and ordinary in the hook client map.
-func v2ClientResolvedEveryKnownWriteTargetAllowLimit(targets map[string]string, res effects.Result) bool {
+func v2ClientResolvedEveryKnownWriteTargetAllowLimit(targets map[string]string, res effects.Result, operandBounded bool) bool {
 	if len(targets) == 0 || targets[hookpaths.ActionDecisionKey] != "" {
 		return false
 	}
+	hasReasonLimit := false
 	for _, u := range res.Unknowns {
 		if u.Code != effects.ReasonLimit {
 			return false
 		}
+		hasReasonLimit = true
 	}
 	clone := res
 	clone.Unknowns = nil
@@ -517,11 +519,13 @@ func v2ClientResolvedEveryKnownWriteTargetAllowLimit(targets map[string]string, 
 		if rt := targets[hookpaths.ReadingTargetPrefix+tp]; rt != "" && rt != "?" {
 			continue
 		}
-		dir := path.Dir(cleanTP)
-		if dir != "" && dir != "/" && dir != "." &&
-			!v2TextMentionsSSHTarget(cleanTP) &&
-			targets[hookpaths.DirectoryFactPrefix+dir] == dir {
-			continue
+		if hasReasonLimit || operandBounded {
+			dir := path.Dir(cleanTP)
+			if dir != "" && dir != "/" && dir != "." &&
+				!v2TextMentionsSSHTarget(cleanTP) &&
+				targets[hookpaths.DirectoryFactPrefix+dir] == dir {
+				continue
+			}
 		}
 		return false
 	}

@@ -42,6 +42,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail"
+	"github.com/defenseclaw/defenseclaw/internal/guardrail/decide"
 	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
 	"github.com/defenseclaw/defenseclaw/internal/substrate/chainstate"
 )
@@ -1633,7 +1634,7 @@ func projectTrustedActionChainSteps(
 	secretReadFromFindings := false
 	for _, id := range secretReadIDs {
 		if f, ok := found[id]; ok {
-			if id == "PATH-SSH-KEY" && f.Title == "SSH private key directory read" {
+			if id == "PATH-SSH-KEY" && (f.Title == "SSH private key directory read" || f.Proof.Kind == decide.KindPerm) {
 				continue
 			}
 			secretReadFromFindings = true

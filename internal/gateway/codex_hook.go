@@ -313,11 +313,17 @@ func (a *APIServer) evaluateCodexHookForProfile(
 		}
 		codexCmdText := codexExactMapString(req.ToolInput, "command")
 		codexActiveHome := hookActiveHome(ctx)
-		codexExplicitPOSIX := (windowsHookHost() && windowsShapedPath(codexActiveHome) && explicitPOSIXPathForHome(toolCWD, codexActiveHome) && !v2HasDriveBackslash(codexCmdText)) ||
+		codexExplicitPOSIX := (runtime.GOOS == "windows" && windowsHookHost() && windowsShapedPath(codexActiveHome) && explicitPOSIXPathForHome(toolCWD, codexActiveHome) && !v2HasDriveBackslash(codexCmdText) && !v2LooksNativePowerShellCommand(codexCmdText)) ||
 			v2LooksUnmistakablePOSIXOrZsh(codexCmdText)
 		command, commandTool := sandboxShellCommand(ctx, "codex", req.HookEventName, toolName, actionTool, toolArgs)
-		if command == nil && !codexExplicitPOSIX {
-			command, commandTool = codexPowerShellCommand(toolName, toolArgs)
+		if command == nil {
+			if codexExplicitPOSIX {
+				if plainCmd, ok := connector.ShellCommandArgs("codex", toolName, toolArgs); ok {
+					command, commandTool = plainCmd, actionTool
+				}
+			} else {
+				command, commandTool = codexPowerShellCommand(toolName, toolArgs)
+			}
 		}
 		actionInput := actionfacts.Input{
 			Tool:                     actionTool,

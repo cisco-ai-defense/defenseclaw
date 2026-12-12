@@ -87,13 +87,22 @@ func v2RequestFromTrustedAction(request trustedActionRequest) V2EvalRequest {
 			in.CWD = cwd
 		}
 	}
-	posixExplicit := explicitPOSIXPathForHome(in.CWD, in.ActiveHome) ||
-		(in.CWD == "" && in.Command == "" && v2ArgsHaveOnlyExplicitPOSIXPaths(in.Args, in.ActiveHome))
-	win := request.windowsShellDialect ||
+	posixExplicit := runtime.GOOS == "windows" && (explicitPOSIXPathForHome(in.CWD, in.ActiveHome) ||
+		(in.CWD == "" && in.Command == "" && v2ArgsHaveOnlyExplicitPOSIXPaths(in.Args, in.ActiveHome)))
+	posixTwin := request.readingTwin && in.DialectHint == actionfacts.DialectPOSIX && !request.windowsShellDialect
+	win := !posixTwin && ((request.windowsShellDialect && !posixExplicit) ||
 		in.DialectHint == actionfacts.DialectPowerShell ||
 		in.DialectHint == actionfacts.DialectCMD ||
 		windowsShapedPath(in.CWD) ||
-		(!posixExplicit && windowsShapedPath(in.ActiveHome))
+		(!posixExplicit && windowsShapedPath(in.ActiveHome)))
+	if posixTwin {
+		if windowsShapedPath(in.CWD) {
+			in.CWD = "/work"
+		}
+		if windowsShapedPath(in.ActiveHome) {
+			in.ActiveHome = v2POSIXFallbackHomeFromWindows(in.ActiveHome)
+		}
+	}
 	dialect := v2DialectFromActionFacts(in.DialectHint)
 	if !win && in.WindowsHookHost && in.DialectHint == "" {
 		if rawCmd, ok := trustedBashCommandInput(in); ok && v2IsPowerShellLauncherCmd(rawCmd) {
@@ -104,6 +113,12 @@ func v2RequestFromTrustedAction(request trustedActionRequest) V2EvalRequest {
 	if win && !actionfacts.KnownTool(in.Tool) && in.DialectHint == "" && (actionfacts.ArgumentCodeBody(in) || v2HasCodeOnlyArgs(in.Args)) {
 		win = false
 		dialect = effects.DialectPOSIX
+		if windowsShapedPath(in.ActiveHome) {
+			in.ActiveHome = ""
+		}
+		if windowsShapedPath(in.CWD) {
+			in.CWD = ""
+		}
 	}
 	effectiveCWD := in.CWD
 	guestFallbackCWD := false
@@ -134,7 +149,9 @@ func v2RequestFromTrustedAction(request trustedActionRequest) V2EvalRequest {
 			}
 		}
 		if request.ProtectedHomeHook && !localHomeReadable && ((!actionfacts.ApplyPatchTool(in.Tool) && request.Connector != "openclaw") || request.ResolvedWriteTargets != nil) {
-			resolver = v2NewProtectedHomeResolverForRequest(request, effectiveCWD)
+			if !win || runtime.GOOS != "windows" || request.ResolvedWriteTargets != nil {
+				resolver = v2NewProtectedHomeResolverForRequest(request, effectiveCWD)
+			}
 		} else if len(request.ResolvedWriteTargets) > 0 {
 			clientRes := fsres.NewClient(request.ResolvedWriteTargets, effectiveCWD)
 			resolver = fsres.NewMemo(&v2ClientThenOSResolver{client: clientRes, osRes: baseOS})
@@ -142,12 +159,14 @@ func v2RequestFromTrustedAction(request trustedActionRequest) V2EvalRequest {
 			resolver = fsres.NewMemo(baseOS)
 		}
 	} else if sameHostOS && request.ProtectedHomeHook && (!actionfacts.ApplyPatchTool(in.Tool) || request.ResolvedWriteTargets != nil) &&
+		(!win || runtime.GOOS != "windows" || request.ResolvedWriteTargets != nil || localHomeReadable) &&
 		(!strings.EqualFold(request.Connector, "hermes") || request.ResolvedWriteTargets != nil || request.SkipLocalFilesystemResolution || !v2ParityDirExists(effectiveCWD) || !v2HermesLocalTargetsOrdinary(request)) {
 		resolver = v2NewProtectedHomeResolverForRequest(request, effectiveCWD)
 	} else if sameHostOS && len(request.ResolvedWriteTargets) > 0 {
 		resolver = fsres.NewMemo(fsres.NewClient(request.ResolvedWriteTargets, effectiveCWD))
 	}
-	skipLocalFS := request.SkipLocalFilesystemResolution || guestFallbackCWD
+	skipLocalFS := request.SkipLocalFilesystemResolution || guestFallbackCWD ||
+		(win && runtime.GOOS == "windows" && request.ProtectedHomeHook && request.ResolvedWriteTargets == nil && !localHomeReadable)
 	if request.sandboxGuest && request.SandboxGuestCWD != "" {
 		if in.CWD == "" {
 			skipLocalFS = skipLocalFS || !v2ParityDirExists(effectiveCWD)
@@ -182,6 +201,10 @@ func v2RequestFromTrustedAction(request trustedActionRequest) V2EvalRequest {
 			cmd = v2RewriteProcSelfCWD(cmd, baseCWD)
 		}
 	}
+	if win && dialect != effects.DialectPowerShell && dialect != effects.DialectCMD &&
+		!v2LooksNativePowerShellCommand(cmd) && !soleCMDInvocation(cmd) && !effects.PowerShellGrammarOnly(cmd) {
+		cmd = v2NormalizeUnquotedWinDriveBackslashesForShell(cmd, true)
+	}
 	activeHome := in.ActiveHome
 	if activeHome == "" && !win {
 		raw := cmd + " " + string(in.Args)
@@ -190,7 +213,7 @@ func v2RequestFromTrustedAction(request trustedActionRequest) V2EvalRequest {
 		} else if strings.Contains(raw, "~/.") {
 			if h, err := os.UserHomeDir(); err == nil && h != "" && !windowsShapedPath(h) {
 				activeHome = h
-			} else if runtime.GOOS != "windows" {
+			} else {
 				activeHome = "/home/user"
 			}
 		}

@@ -192,6 +192,11 @@ func v2ApplySimpleCommandFailureParity(
 		}
 	}
 	parentInput := request.Input
+	type simpleSweepKey struct {
+		text, cwd          string
+		unresolved, lg, lp bool
+	}
+	seenSimple := make(map[simpleSweepKey]struct{}, len(simples))
 	for _, simple := range simples {
 		if simple.UnprovenHome {
 			resolvedAllClean = false
@@ -260,6 +265,16 @@ func v2ApplySimpleCommandFailureParity(
 			continue
 		}
 		if strings.TrimSpace(simple.Text) == "" || v2IsBareDirectoryChangeSimple(simple.Text) {
+			continue
+		}
+		sk := simpleSweepKey{text: simple.Text, cwd: simple.CWD, unresolved: simple.UnresolvedFolder, lg: simple.LoginGuess, lp: simple.LoopReading}
+		if _, dup := seenSimple[sk]; dup {
+			continue
+		}
+		seenSimple[sk] = struct{}{}
+		if len(simples) > 12 && !simple.UnprovenHome && !simple.UnresolvedFolder && !simple.UnboundUser &&
+			(v2ParityHasRule(findings, "tamper.detector_state_write") || v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command")) &&
+			v2IsSimpleBenignPaddingStmt(simple.Text) {
 			continue
 		}
 		if wholeCommandKnown && v2CommandAssignsOrUnsetsVar(wholeCommand, "HOME") &&

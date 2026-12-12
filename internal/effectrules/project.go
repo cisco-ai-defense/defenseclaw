@@ -462,7 +462,7 @@ func projectTarget(
 		if grade == gradeNo {
 			continue // absence folds to "no" in protected(); keep the list bounded
 		}
-		reason := matchBasis(t, grade, sets[name], flavor)
+		reason := matchBasis(t, grade, sets[name], flavor, rsv)
 		if reason == "link" && t.Path != "" {
 			// The resolver walked the spelling to an exact member: a write
 			// that opens the path writes that member (DET111 ruling R2).

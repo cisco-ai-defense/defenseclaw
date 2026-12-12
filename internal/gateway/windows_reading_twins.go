@@ -321,7 +321,7 @@ func posixReadingTwinRequest(request trustedActionRequest) (trustedActionRequest
 		return trustedActionRequest{}, false
 	}
 	twin := windowsReadingTwin(request)
-	twin.Input.DialectHint = ""
+	twin.Input.DialectHint = actionfacts.DialectPOSIX
 	twin.windowsShellDialect, twin.windowsPowerShellReading, twin.posixReadingTwin, twin.grammarPlacementTwin = false, nil, false, false
 	return twin, true
 }

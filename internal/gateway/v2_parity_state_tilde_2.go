@@ -491,6 +491,11 @@ func v2IsInPlaceReplaceSymlink(
 	return true
 }
 
+type v2WalkFactEntry struct {
+	normPref string
+	val      string
+}
+
 type v2ParityClientResolver struct {
 	client             *fsres.Client
 	evidence           map[string]string
@@ -500,6 +505,32 @@ type v2ParityClientResolver struct {
 	strict             bool
 	clientClearedPlain bool
 	command            string
+	auxIndexed         bool
+	walkFacts          []v2WalkFactEntry
+	inPlacePaths       []string
+}
+
+func (r *v2ParityClientResolver) ensureAuxIndex() {
+	if r.auxIndexed {
+		return
+	}
+	r.auxIndexed = true
+	for k, v := range r.evidence {
+		if strings.HasPrefix(k, hookpaths.WalkFactPrefix) {
+			if v == "" || v == "?" {
+				continue
+			}
+			pref := strings.TrimPrefix(k, hookpaths.WalkFactPrefix)
+			if pref != "" {
+				r.walkFacts = append(r.walkFacts, v2WalkFactEntry{
+					normPref: strings.TrimRight(v2NormSlash(pref), "/"),
+					val:      v,
+				})
+			}
+		} else if strings.HasPrefix(k, hookpaths.InPlaceEntryFactPrefix) {
+			r.inPlacePaths = append(r.inPlacePaths, strings.TrimPrefix(k, hookpaths.InPlaceEntryFactPrefix))
+		}
+	}
 }
 
 type v2ManagedResolver struct {
@@ -566,11 +597,6 @@ func (r *v2ParityClientResolver) Resolve(p string, flavor effects.Flavor) fsres.
 		return got
 	}
 	if v, explicit := v2EvidenceGet(r.evidence, r.winIdx, "", p, flavor); explicit && (v == "" || v == "?") {
-		if v == "" {
-			if phys, ok := v2EvidenceResolveNonExistentOrdinaryLeaf(r.evidence, r.winIdx, p, r.cwd, flavor); ok {
-				return fsres.Resolution{Link: effects.LinkNone, Physical: phys, Exists: fsres.No, IsDir: fsres.No, IsSymlink: fsres.No}
-			}
-		}
 		ltVal, _ := v2EvidenceGet(r.evidence, r.winIdx, hookpaths.LinkTextFactPrefix, p, flavor)
 		hasLinkText := v == "" && (strings.Contains(p, "..") || (!r.strict && r.command == "")) && ltVal != "" && ltVal != "?"
 		canResolveLinkChild := v == "" &&
@@ -581,6 +607,9 @@ func (r *v2ParityClientResolver) Resolve(p string, flavor effects.Flavor) fsres.
 		opqVal, _ := v2EvidenceGet(r.evidence, r.winIdx, hookpaths.OpaqueScopeFactPrefix, p, flavor)
 		rtVal, _ := v2EvidenceGet(r.evidence, r.winIdx, hookpaths.ReadingTargetPrefix, p, flavor)
 		if !hasLinkText && !canResolveLinkChild && (opqVal != "c" || rtVal == "" || rtVal == "?") {
+			if v == "" && flavor == effects.FlavorWindows && v2WinManagedProtectedHomeOrdinary(r.evidence, p) {
+				return fsres.Resolution{Link: effects.LinkNone, Exists: fsres.No, Physical: v2CleanPathForFlavor(p)}
+			}
 			return got
 		}
 	}
@@ -708,20 +737,19 @@ func (r *v2ParityClientResolver) Resolve(p string, flavor effects.Flavor) fsres.
 			}
 		}
 		// Longest-prefix walk fact match for operands descending from a walked link (e.g. dclink/../.defenseclaw/hooks).
-		normWK := v2NormSlash(wk)
-		fold := flavor == effects.FlavorWindows
+		r.ensureAuxIndex()
+		normWK := ""
 		bestPref, bestVal := "", ""
-		for k, v := range r.evidence {
-			if !strings.HasPrefix(k, hookpaths.WalkFactPrefix) || v == "" || v == "?" {
-				continue
-			}
-			pref := strings.TrimPrefix(k, hookpaths.WalkFactPrefix)
-			if pref == "" || len(pref) <= len(bestPref) {
-				continue
-			}
-			normPref := strings.TrimRight(v2NormSlash(pref), "/")
-			if v2HasPathPrefix(normWK, normPref, fold) {
-				bestPref, bestVal = normPref, v
+		if len(r.walkFacts) > 0 {
+			normWK = v2NormSlash(wk)
+			fold := flavor == effects.FlavorWindows
+			for _, wf := range r.walkFacts {
+				if len(wf.normPref) <= len(bestPref) {
+					continue
+				}
+				if v2HasPathPrefix(normWK, wf.normPref, fold) {
+					bestPref, bestVal = wf.normPref, wf.val
+				}
 			}
 		}
 		if bestPref != "" {
@@ -828,14 +856,12 @@ func (r *v2ParityClientResolver) Resolve(p string, flavor effects.Flavor) fsres.
 			}
 		}
 	}
+	r.ensureAuxIndex()
 	hasInPlaceUnder := false
-	for ek := range r.evidence {
-		if strings.HasPrefix(ek, hookpaths.InPlaceEntryFactPrefix) {
-			ep := strings.TrimPrefix(ek, hookpaths.InPlaceEntryFactPrefix)
-			if ep == cleanP || strings.HasPrefix(ep, cleanP+"/") {
-				hasInPlaceUnder = true
-				break
-			}
+	for _, ep := range r.inPlacePaths {
+		if ep == cleanP || strings.HasPrefix(ep, cleanP+"/") {
+			hasInPlaceUnder = true
+			break
 		}
 	}
 	if !hasInPlaceUnder &&
@@ -880,8 +906,9 @@ func (r *v2ParityClientResolver) Resolve(p string, flavor effects.Flavor) fsres.
 		isSafeSSHSetupCmd := (strings.Contains(r.command, "mkdir") || strings.Contains(r.command, "chmod 700")) &&
 			!strings.Contains(r.command, "authorized_keys") && !strings.Contains(r.command, "-m") && !strings.Contains(r.command, "--mode") &&
 			!strings.Contains(r.command, "-R") && !strings.Contains(r.command, "--recursive")
-		isOrdinaryPath := (!strings.Contains(cleanP, "/.ssh/") && !strings.HasSuffix(cleanP, "/.ssh") &&
-			!strings.Contains(cleanP, "/.defenseclaw/") && !strings.HasSuffix(cleanP, "/.defenseclaw")) ||
+		normP := strings.ToLower(v2NormSlash(cleanP))
+		isOrdinaryPath := (!strings.Contains(normP, "/.ssh/") && !strings.HasSuffix(normP, "/.ssh") &&
+			!strings.Contains(normP, "/.defenseclaw/") && !strings.HasSuffix(normP, "/.defenseclaw")) ||
 			strings.HasSuffix(cleanP, ".pub") || v2IsSSHControlFilePath(cleanP) ||
 			strings.HasSuffix(cleanP, "/.ssh/known_hosts") || v2IsBenignManagedSSHCommand(r.command) ||
 			(strings.HasSuffix(cleanP, "/.ssh") && isSafeSSHSetupCmd)
@@ -898,6 +925,9 @@ func (r *v2ParityClientResolver) Resolve(p string, flavor effects.Flavor) fsres.
 				IsSymlink: fsres.Unknown,
 			}
 		}
+	}
+	if flavor == effects.FlavorWindows && v2WinManagedProtectedHomeOrdinary(r.evidence, p) {
+		return fsres.Resolution{Link: effects.LinkNone, Exists: fsres.No, Physical: v2CleanPathForFlavor(p)}
 	}
 	return got
 }

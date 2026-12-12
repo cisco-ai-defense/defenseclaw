@@ -21,7 +21,14 @@ func actionWindowsPrivateKeyReadIn(command, cwd, home string, posix bool) bool {
 		return true
 	}
 	for _, plain := range []bool{false, true} {
+		prev := ""
 		for _, body := range actionWindowsExpressionBodies(command, plain, false, nil) {
+			trimmed := strings.TrimSpace(body)
+			if prev != "" && (trimmed == `"$(`+prev+`)"` || trimmed == `$(`+prev+`)` || trimmed == `(`+prev+`)`) {
+				prev = trimmed
+				continue
+			}
+			prev = trimmed
 			if actionWindowsKeyReadStatements(body, cwd, home, posix) {
 				return true
 			}

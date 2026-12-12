@@ -16,7 +16,6 @@ import (
 	"mvdan.cc/sh/v3/syntax"
 	"os"
 	"path"
-	"path/filepath"
 	"slices"
 	"strings"
 )
@@ -42,11 +41,11 @@ func v2PrepareManagedHookRequest(ctx context.Context, request *trustedActionRequ
 	if _, ok := managedHookPeerFromContext(ctx); ok {
 		request.ProtectedHomeHook = true
 	}
-	if request.ProtectedHomeHook && !filepath.IsAbs(request.Input.CWD) {
+	if request.ProtectedHomeHook && !v2IsAbsPathAny(request.Input.CWD) {
 		if cwd, ok := protectedHomeClientDirectory(*request); ok {
 			request.Input.CWD = cwd
-		} else if c := request.ResolvedWriteTargets[hookpaths.CWDKey]; filepath.IsAbs(c) && !hasParentElement(c) && !strings.ContainsRune(c, 0) {
-			request.Input.CWD = filepath.Clean(c)
+		} else if c := request.ResolvedWriteTargets[hookpaths.CWDKey]; v2IsAbsPathAny(c) && !hasParentElement(c) && !strings.ContainsRune(c, 0) {
+			request.Input.CWD = v2CleanPathForFlavor(c)
 		}
 	}
 }
@@ -100,7 +99,7 @@ func v2ApplyGitBashDialect(req V2EvalRequest, flavor effects.Flavor, dialect eff
 			return effects.DialectPowerShell
 		}
 	}
-	if v2IsShellTool(req.Tool) && (v2LooksPOSIXGitBashCommand(cmd) || (dialect == effects.DialectNone && !trustedPowerShellExecutionTool(req.Tool) && v2IsPOSIXHereDocCommand(cmd))) {
+	if v2IsShellTool(req.Tool) && (v2LooksPOSIXGitBashCommand(cmd) || (dialect == effects.DialectNone && (v2IsPOSIXHereDocCommand(cmd) || v2LooksWindowsGitBashPOSIXCommand(cmd)))) {
 		return effects.DialectPOSIX
 	}
 	return dialect

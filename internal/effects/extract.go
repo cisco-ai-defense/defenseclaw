@@ -1492,7 +1492,11 @@ func (w *walker) resolveWord(wd Word) Word {
 			if s.Glob && !s.Quoted {
 				glob = true
 			}
-			lit = w.curHome + lit[1:]
+			homeBase := w.curHome
+			if w.o.flavor() == FlavorWindows && w.curDialect == DialectPOSIX {
+				homeBase = strings.TrimRight(strings.ReplaceAll(homeBase, `\`, "/"), "/")
+			}
+			lit = homeBase + lit[1:]
 			b.WriteString(lit)
 			continue
 		}
@@ -3066,7 +3070,7 @@ func (w *walker) command(c *Cmd, dialect Dialect, depth int, cond bool) {
 				w.markUnlinked(k)
 			}
 		case KindLink:
-			if !w.o.TrackDirStack || op.role == RoleLink {
+			if !w.o.TrackDirStack || op.role == RoleLink || (op.role == RoleLinkTarget && (lprog == "new-item" || lprog == "ni")) {
 				w.recordLink(op, ops, lprog == "ln" && lnWordsForced(inner[1:]))
 			}
 		}
@@ -3484,7 +3488,17 @@ func (w *walker) emitCWDAlternatives(primary *Effect, build func() *Effect) {
 	}
 	saved := w.cwdNow()
 	defer w.setCWDState(saved)
+	type altKey struct {
+		path, glob string
+		state      TargetState
+	}
+	seenAlt := make(map[string]struct{}, len(saved.alt))
+	seenEmit := make(map[altKey]struct{}, len(saved.alt))
 	for _, c := range saved.alt {
+		if _, dup := seenAlt[c]; dup {
+			continue
+		}
+		seenAlt[c] = struct{}{}
 		w.curCWD, w.cwdAlt = c, nil
 		e2 := build()
 		if e2 == nil || e2.Target.Type != TargetPath {
@@ -3493,6 +3507,11 @@ func (w *walker) emitCWDAlternatives(primary *Effect, build func() *Effect) {
 		if e2.Target.Path == primary.Target.Path && e2.Target.Glob == primary.Target.Glob && e2.TargetState == primary.TargetState {
 			continue
 		}
+		k := altKey{path: e2.Target.Path, glob: e2.Target.Glob, state: e2.TargetState}
+		if _, dup := seenEmit[k]; dup {
+			continue
+		}
+		seenEmit[k] = struct{}{}
 		e2.Cond = true
 		w.emit(*e2)
 	}
@@ -5531,13 +5550,15 @@ func lnWordsForced(args []Word) bool {
 const dynamicCallLinkSentinel = "\x00dynamic-link"
 
 func (w *walker) recordLink(op operand, ops []operand, forced bool) {
-	var linkVal, targetSpelling string
+	var linkVal, writeFallbackVal, targetSpelling string
 	maybeDir := false
 	hasDynamicTarget := false
 	for _, o2 := range ops {
 		if o2.role == RoleLink && o2.static {
 			linkVal = o2.value
 			maybeDir = o2.destMaybeDir
+		} else if o2.role == RoleWrite && o2.static && writeFallbackVal == "" {
+			writeFallbackVal = o2.value
 		}
 		if o2.role == RoleLinkTarget {
 			if o2.static {
@@ -5546,6 +5567,9 @@ func (w *walker) recordLink(op operand, ops []operand, forced bool) {
 				hasDynamicTarget = true
 			}
 		}
+	}
+	if linkVal == "" && (targetSpelling != "" || hasDynamicTarget) {
+		linkVal = writeFallbackVal
 	}
 	if linkVal == "" {
 		return

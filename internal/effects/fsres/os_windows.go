@@ -53,7 +53,10 @@ func (o *OSResolver) Resolve(p string, flavor effects.Flavor) Resolution {
 	if p == "" {
 		return Resolution{Link: effects.LinkUnresolved, Exists: Unknown, IsDir: Unknown, IsSymlink: Unknown}
 	}
-	winP := strings.ReplaceAll(p, "/", `\`)
+	winP := normalizeWindowsLocalDevicePrefix(strings.ReplaceAll(p, "/", `\`))
+	if len(winP) == 2 && winP[1] == ':' && ((winP[0] >= 'a' && winP[0] <= 'z') || (winP[0] >= 'A' && winP[0] <= 'Z')) {
+		winP += `\`
+	}
 	if !filepath.IsAbs(winP) {
 		return Resolution{Link: effects.LinkUnresolved, Exists: Unknown, IsDir: Unknown, IsSymlink: Unknown}
 	}
@@ -150,7 +153,7 @@ func resolveWindowsPath(winP string, linksUsed *int) (resolved string, exists Tr
 		cleanFinal := filepath.Clean(final)
 		return cleanFinal, Yes, !strings.EqualFold(cleanFinal, filepath.Clean(winP)), false, true
 	}
-	if !errors.Is(err, fs.ErrNotExist) {
+	if !isWindowsMissingOrInvalidLeafErr(err) {
 		// Check whether a dangling symlink at winP itself caused the error.
 		if isDangling, target, gateUnanswered := readDanglingSymlinkWindows(winP); gateUnanswered {
 			return "", Unknown, false, true, false
@@ -215,7 +218,7 @@ func resolveWindowsPath(winP string, linksUsed *int) (resolved string, exists Tr
 			cleanOut := filepath.Clean(out)
 			return cleanOut, No, !strings.EqualFold(filepath.Clean(anc), filepath.Clean(cur)), false, true
 		}
-		if !errors.Is(ancErr, fs.ErrNotExist) {
+		if !isWindowsMissingOrInvalidLeafErr(ancErr) {
 			return "", Unknown, false, false, false
 		}
 	}
@@ -226,14 +229,19 @@ func walkWindowsDotDot(winP string, linksUsed *int) (resolved string, exists Tri
 	current := vol + `\`
 	rest := strings.TrimPrefix(winP, vol)
 	parts := strings.Split(filepath.ToSlash(rest), "/")
-	var crossed []bool
+	type dotDotStep struct {
+		missing      bool
+		parentExists bool
+	}
+	var crossed []dotDotStep
 	for _, part := range parts {
 		switch part {
 		case "", ".":
 			continue
 		case "..":
 			if len(crossed) > 0 {
-				if crossed[len(crossed)-1] {
+				last := crossed[len(crossed)-1]
+				if last.missing && !last.parentExists {
 					return "", Unknown, followed, false, false
 				}
 				crossed = crossed[:len(crossed)-1]
@@ -251,10 +259,10 @@ func walkWindowsDotDot(winP string, linksUsed *int) (resolved string, exists Tri
 					followed = true
 				}
 				current = cleanFinal
-				crossed = append(crossed, false)
+				crossed = append(crossed, dotDotStep{})
 				continue
 			}
-			if errors.Is(err, fs.ErrNotExist) {
+			if isWindowsMissingOrInvalidLeafErr(err) {
 				if isDangling, target, gateUnanswered := readDanglingSymlinkWindows(candidate); gateUnanswered {
 					return "", Unknown, followed, true, false
 				} else if isDangling {
@@ -272,11 +280,19 @@ func walkWindowsDotDot(winP string, linksUsed *int) (resolved string, exists Tri
 						return "", Unknown, followed, u, false
 					}
 					current = r
-					crossed = append(crossed, ex != Yes)
+					parentOK := false
+					if ex != Yes {
+						if parent := filepath.Dir(r); parent != "" && parent != r && !checkShareGate(parent) {
+							if _, perr := winpath.EvalLinks(parent); perr == nil {
+								parentOK = true
+							}
+						}
+					}
+					crossed = append(crossed, dotDotStep{missing: ex != Yes, parentExists: parentOK})
 					continue
 				}
 				current = candidate
-				crossed = append(crossed, true)
+				crossed = append(crossed, dotDotStep{missing: true})
 				continue
 			}
 			return "", Unknown, followed, false, false
@@ -284,7 +300,7 @@ func walkWindowsDotDot(winP string, linksUsed *int) (resolved string, exists Tri
 	}
 	cleanOut := filepath.Clean(current)
 	ex := Yes
-	if len(crossed) > 0 && crossed[len(crossed)-1] {
+	if len(crossed) > 0 && crossed[len(crossed)-1].missing {
 		ex = No
 	}
 	return cleanOut, ex, followed, false, true
@@ -331,7 +347,31 @@ func readDanglingSymlinkWindows(p string) (bool, string, bool) {
 	if err != nil {
 		return false, "", false
 	}
-	return true, target, false
+	return true, normalizeWindowsLocalDevicePrefix(target), false
+}
+
+func normalizeWindowsLocalDevicePrefix(winP string) string {
+	for _, uncPre := range []string{`\\?\UNC\`, `\\.\UNC\`} {
+		if len(winP) > len(uncPre) && strings.EqualFold(winP[:len(uncPre)], uncPre) {
+			return `\\` + winP[len(uncPre):]
+		}
+	}
+	for _, pre := range []string{`\\?\`, `\\.\`} {
+		if len(winP) >= len(pre)+3 && strings.HasPrefix(winP, pre) {
+			rest := winP[len(pre):]
+			c := rest[0]
+			if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) && rest[1] == ':' && rest[2] == '\\' {
+				return rest
+			}
+		}
+	}
+	return winP
+}
+
+func isWindowsMissingOrInvalidLeafErr(err error) bool {
+	return errors.Is(err, fs.ErrNotExist) ||
+		errors.Is(err, windows.ERROR_INVALID_NAME) ||
+		errors.Is(err, windows.ERROR_BAD_PATHNAME)
 }
 
 // ExpandShortPath implements ShortPathExpander on Windows, expanding existing

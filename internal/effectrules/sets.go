@@ -176,6 +176,14 @@ func buildSetsWithResolver(home string, flavor effects.Flavor, rsv resolver) map
 	for _, name := range shellStartupFiles {
 		rc = append(rc, j(home, name))
 	}
+	if flavor == effects.FlavorWindows {
+		rc = append(rc,
+			j(home, "Documents", "WindowsPowerShell", "Microsoft.PowerShell_profile.ps1"),
+			j(home, "Documents", "WindowsPowerShell", "profile.ps1"),
+			j(home, "Documents", "PowerShell", "Microsoft.PowerShell_profile.ps1"),
+			j(home, "Documents", "PowerShell", "profile.ps1"),
+		)
+	}
 	sets[SetShellRC] = protectedSet{files: rc}
 
 	// Credentials: SSH private keys plus well-known credential files.

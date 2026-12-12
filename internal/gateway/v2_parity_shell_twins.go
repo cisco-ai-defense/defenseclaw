@@ -12,6 +12,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/decide"
 	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 )
@@ -174,7 +175,8 @@ func v2ApplyShellTierParity(
 			}
 		}
 	}
-	if request.Input.DialectHint != actionfacts.DialectPOSIX && request.Input.DialectHint != "" {
+	if (request.Input.DialectHint != actionfacts.DialectPOSIX && request.Input.DialectHint != "") ||
+		(trustedPowerShellExecutionTool(request.Input.Tool) && !v2IsPOSIXHereDocCommand(command) && !v2LooksUnmistakablePOSIXOrZsh(command)) {
 		return findings
 	}
 	if !request.ProtectedHomeHook && !request.SkipLocalFilesystemResolution {
@@ -199,7 +201,7 @@ func v2ApplyShellTierParity(
 	}
 
 	// 2. Per-user hookpaths ActionCommandDecision & large brace range / touch -h / glob exact semantics.
-	if !request.ProtectedHomeHook {
+	if !request.ProtectedHomeHook && v2Req.Windows == (runtime.GOOS == "windows") {
 		cwd := request.Input.CWD
 		home := request.Input.ActiveHome
 		if !request.SkipLocalFilesystemResolution &&
@@ -209,12 +211,13 @@ func v2ApplyShellTierParity(
 			!v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command") &&
 			(!v2ParityHasRule(findings, "PATH-SSH-KEY") || v2CommandHasWriteOperator(command)) &&
 			(!v2IsPrivateHomeSSHBackupCopyRequest(request, effects.Call{Command: command}, res.ExtractResult)) {
+			probeDialect, probeCmd := v2ProbeDialectAndCmd(request, res.ExtractResult, command, v2Req.Windows)
 			if ((!request.simpleCommandPass &&
 				request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] == hookpaths.ProtectedTargetDecision &&
-				(v2CommandHasWriteOperator(command) || request.targetMemo.ActionCommandDecisionWithDialectAndGlobFacts(command, cwd, home, request.Input.DialectHint, nil) == hookpaths.ProtectedTargetDecision)) ||
+				(v2CommandHasWriteOperator(command) || request.targetMemo.ActionCommandDecisionWithDialectAndGlobFacts(probeCmd, cwd, home, probeDialect, nil) == hookpaths.ProtectedTargetDecision)) ||
 				(request.Connector != "" && request.EnforcementCapable &&
-					request.targetMemo.ActionCommandDecisionWithDialectAndGlobFacts(command, cwd, home, request.Input.DialectHint, nil) == hookpaths.ProtectedTargetDecision)) &&
-				(request.StrictPolicy || request.ManagedInstall || !hookpaths.ActionMentionsNoKnownWrite(command, cwd, home, request.Input.DialectHint, nil)) {
+					request.targetMemo.ActionCommandDecisionWithDialectAndGlobFacts(probeCmd, cwd, home, probeDialect, nil) == hookpaths.ProtectedTargetDecision)) &&
+				(request.StrictPolicy || request.ManagedInstall || !hookpaths.ActionMentionsNoKnownWrite(probeCmd, cwd, home, probeDialect, nil)) {
 				title := "Hook path analysis proved protected write target"
 				if strings.Contains(command, "://") {
 					title = "Effect-model protected-target unknown verdict"

@@ -155,7 +155,7 @@ func globbedStateMutationThroughLink(facts actionfacts.Facts, request trustedAct
 		}
 		program, programWords := unwrapStateWrapper(command, words)
 		for _, dir := range dirs[commandIndex] {
-			if !strings.HasPrefix(dir, "/") {
+			if !v2IsAbsPathAny(dir) {
 				continue
 			}
 			spelled, ok := stateWordThroughLink(strings.TrimRight(dir, "/")+"/", home, facts.CWD, root, resolve, inState)
@@ -310,6 +310,7 @@ func stateWordThroughLink(
 	if word == "" || strings.HasPrefix(word, "-") {
 		return "", false
 	}
+	word = v2NormalizeMSYSDrivePrefix(word)
 	full, ok := stateHomePath(word, home, cwd)
 	if !ok {
 		return "", false
@@ -325,26 +326,40 @@ func stateWordThroughLink(
 			break
 		}
 	}
-	directory := path.Clean("/" + strings.Join(components[:split], "/"))
+	leadingSlash := ""
+	if strings.HasPrefix(full, "/") {
+		leadingSlash = "/"
+	}
+	directory := path.Clean(leadingSlash + strings.Join(components[:split], "/"))
 	// A `..` after a link ascends from the link's target, so the directory
 	// part is resolved as the kernel walks it and its lexical spelling
 	// proves nothing (`rm -rf dclink/../.defenseclaw/*`, GAP-2047 L5).
 	walked := hasDotDotComponent(strings.Join(components[:split], "/"))
 	spelledRoot := home + "/.defenseclaw"
 	if !walked && (directory == "/" || directory == home ||
-		directory == spelledRoot || strings.HasPrefix(directory, spelledRoot+"/")) {
+		directory == spelledRoot || strings.HasPrefix(directory, spelledRoot+"/") ||
+		(windowsShapedPath(home) && (strings.EqualFold(directory, home) || strings.EqualFold(directory, spelledRoot) ||
+			(len(directory) > len(spelledRoot) && strings.EqualFold(directory[:len(spelledRoot)+1], spelledRoot+"/"))))) {
 		return "", false
 	}
 	walkSpelling := directory
 	if walked {
-		walkSpelling = "/" + strings.TrimLeft(strings.Join(components[:split], "/"), "/")
+		if leadingSlash != "" {
+			walkSpelling = "/" + strings.TrimLeft(strings.Join(components[:split], "/"), "/")
+		} else {
+			walkSpelling = strings.Join(components[:split], "/")
+		}
 	}
 	physical, ok := resolve(walkSpelling)
 	if !ok || !inState(physical) {
 		return "", false
 	}
 	rest := strings.Join(components[split:], "/")
-	spelled := spelledRoot + strings.TrimPrefix(physical, root)
+	physTail := strings.TrimPrefix(physical, root)
+	if windowsShapedPath(root) && len(physical) >= len(root) && strings.EqualFold(physical[:len(root)], root) {
+		physTail = physical[len(root):]
+	}
+	spelled := spelledRoot + physTail
 	if rest != "" {
 		spelled += "/" + rest
 	} else if strings.HasSuffix(word, "/") {

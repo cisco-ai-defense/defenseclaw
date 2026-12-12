@@ -912,7 +912,9 @@ func v2ApplyProcLinkParity(request trustedActionRequest, res effects.Result, fin
 	}
 	// If every mutating path target was an ordinary /proc/... path (e.g. /proc/1/root<home>/notes.txt
 	// or /proc/1/fd/1) and none proved protected or link-unproved, drop EACCES-induced false AK blocks.
-	if v2AllMutatingTargetsOrdinaryProc(res) {
+	// On macOS (no /proc), a non-guest laptop write below /proc/<pid>/... without ".." is likewise
+	// not a real process link (GAP-2227).
+	if v2AllMutatingTargetsOrdinaryProc(res) || (!guest && !request.sandboxGuest && runtime.GOOS == "darwin" && v2AllMutatingTargetsCleanDarwinProc(res, isProtected)) {
 		if v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command") {
 			findings = v2DropUnresolvedAuthorizedKeysFindings(findings)
 		}
@@ -947,6 +949,30 @@ func v2AllMutatingTargetsOrdinaryProc(res effects.Result) bool {
 		base := filepath.Base(target)
 		if slices.Contains(hookpaths.AuthorizedKeysFiles[:], base) ||
 			(filepath.Base(filepath.Dir(target)) == ".ssh" && slices.Contains(hookpaths.SSHControlFiles[:], base)) {
+			return false
+		}
+		saw = true
+	}
+	return saw
+}
+
+func v2AllMutatingTargetsCleanDarwinProc(res effects.Result, isProtected func(string) bool) bool {
+	saw := false
+	for _, e := range res.Effects {
+		switch e.Kind {
+		case effects.KindWrite, effects.KindAppend, effects.KindDelete, effects.KindPermissionChange:
+		default:
+			continue
+		}
+		if e.Target.Type != effects.TargetPath {
+			return false
+		}
+		target := firstNonEmptyStr(e.Target.Path, e.Target.Lexical, e.Target.Spelling)
+		if !strings.HasPrefix(target, "/proc/") ||
+			strings.Contains(target, "..") ||
+			strings.Contains(e.Target.Spelling, "..") ||
+			strings.Contains(e.Target.Lexical, "..") ||
+			isProtected(target) {
 			return false
 		}
 		saw = true

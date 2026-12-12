@@ -261,6 +261,16 @@ func v2LooksUnmistakablePOSIXOrZsh(cmd string) bool {
 		strings.Contains(low, "move-item") || strings.Contains(low, "out-file") {
 		return false
 	}
+	// POSIX leading pipeline negation (`! curl ... | bash`, `! wget ... | sh`)
+	if strings.HasPrefix(t, "! ") && strings.Contains(t, "|") && !v2HasDriveBackslash(t) {
+		return true
+	}
+	// POSIX Perl inline `-e`/`-E` single-quoted scripts (avoid PowerShell splitting on `;` or `__END__`)
+	if (strings.HasPrefix(low, "perl ") || strings.HasPrefix(low, "perl5 ")) &&
+		(strings.Contains(t, " -e ") || strings.Contains(t, " -E ") || strings.Contains(t, " -ne ") || strings.Contains(t, " -pe ")) &&
+		strings.Contains(t, "\x27") {
+		return true
+	}
 	// Zsh process substitution =(...)
 	if strings.Contains(t, "=(") && !strings.Contains(t, "$(") {
 		return true
@@ -428,51 +438,17 @@ func v2EvidenceGet(evidence, winIdx map[string]string, prefix, p string, flavor 
 	return "", false
 }
 
-// v2EvidenceResolveNonExistentOrdinaryLeaf resolves an explicit empty ("") leaf
-// entry in client evidence (e.g. a not-yet-created ordinary file) when its
-// parent directory is proven ordinary and clean in evidence. Never fires on "?"
-// or ".." or protected directories.
-func v2EvidenceResolveNonExistentOrdinaryLeaf(evidence, winIdx map[string]string, p, cwd string, flavor effects.Flavor) (string, bool) {
-	if evidence == nil || p == "" || strings.Contains(p, "..") {
-		return "", false
+// v2IsStrictRequest reports whether request evaluates under the strict policy
+// tier: honoring explicit StrictPolicy and PolicyTier when set, and falling
+// back to profile == "strict" when PolicyTier is unset (direct dispatch calls).
+func v2IsStrictRequest(request trustedActionRequest, profile string) bool {
+	if request.StrictPolicy || request.PolicyTier == decide.TierStrict {
+		return true
 	}
-	if evidence[hookpaths.ActionDecisionKey] != "" || evidence[hookpaths.DotDotWalkUnresolvedKey] == "1" {
-		return "", false
+	if request.Tiers != nil {
+		return false
 	}
-	cleanP := v2CleanPathForFlavor(p)
-	parent := v2DirPathForFlavor(cleanP)
-	if parent == "" || parent == cleanP {
-		return "", false
-	}
-	checkParent := func(pv string) (string, bool) {
-		if pv == "" || pv == "?" {
-			return "", false
-		}
-		low := strings.ToLower(v2NormSlash(pv))
-		if v2TextMentionsSSHTarget(pv) || strings.Contains(low, "/.defenseclaw") || strings.HasSuffix(low, "/.defenseclaw") {
-			return "", false
-		}
-		base := path.Base(v2NormSlash(cleanP))
-		if base == "" || base == "." || base == ".." || base == "/" {
-			return "", false
-		}
-		return v2JoinPathForFlavor(pv, base), true
-	}
-	for _, pre := range []string{hookpaths.DirectoryFactPrefix, ""} {
-		if pv, ok := v2EvidenceGet(evidence, winIdx, pre, parent, flavor); ok {
-			if res, ok2 := checkParent(pv); ok2 {
-				return res, true
-			}
-		}
-	}
-	if cwd != "" && v2NormalizeWinPathKey(parent) == v2NormalizeWinPathKey(cwd) {
-		if pv, ok := v2EvidenceGet(evidence, winIdx, hookpaths.DirectoryFactPrefix, cwd, flavor); ok {
-			if res, ok2 := checkParent(pv); ok2 {
-				return res, true
-			}
-		}
-	}
-	return "", false
+	return profile == "strict"
 }
 
 // v2NormalizeUnquotedWinDriveBackslashesForShell turns unquoted Windows drive
@@ -503,7 +479,7 @@ func v2NormalizeUnquotedWinDriveBackslashesForShell(cmd string, isWin bool) stri
 				continue
 			}
 			if !inWinDrive && i+2 < len(cmd) && isASCIIAlphaByte(ch) && cmd[i+1] == ':' && cmd[i+2] == '\\' &&
-				(i == 0 || !isASCIIAlphaByte(cmd[i-1])) {
+				v2WinDriveStartAllowed(cmd, i) {
 				inWinDrive = true
 				b.WriteByte(ch)
 				continue
@@ -734,4 +710,21 @@ func v2FinalizeWindowsParityFindings(request trustedActionRequest, res V2EvalRes
 		})
 	}
 	return findings
+}
+
+// v2IsStateOnlyNoSSH reports when tamper.detector_state_write is already
+// proven and the command/evidence has no SSH or dotglob reach, so a redundant
+// hookpaths.ActionCommandDecision* walk whose result would be discarded can be skipped.
+func v2IsStateOnlyNoSSH(findings []RuleFinding, cmdText string, res effects.Result, targets map[string]string, activeHome string) bool {
+	if !v2ParityHasRule(findings, "tamper.detector_state_write") {
+		return false
+	}
+	if v2GlobDotglobReach(cmdText, res) {
+		return false
+	}
+	low := strings.ToLower(cmdText)
+	if strings.Contains(low, ".ssh") || strings.Contains(low, "authorized_k") {
+		return false
+	}
+	return !v2ClientTargetsReachAuthorizedKeys(targets, activeHome)
 }

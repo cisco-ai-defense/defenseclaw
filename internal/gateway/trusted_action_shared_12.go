@@ -561,7 +561,7 @@ func findAncestorStartChangesState(facts actionfacts.Facts, candidate actionfact
 	default:
 		return false
 	}
-	value := exactSemanticPathValue(candidate)
+	value := v2NormalizeMSYSDrivePrefix(exactSemanticPathValue(candidate))
 	start := path.Clean(value)
 	root := path.Join(path.Clean(facts.ActiveHome), ".defenseclaw")
 	prefix := strings.TrimRight(start, "/") + "/"

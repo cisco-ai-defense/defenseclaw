@@ -122,8 +122,36 @@ func v2AdjustCaseFoldAndWindowsCredentialWrites(
 		}
 		spellingTrimmed := strings.TrimLeftFunc(e.Target.Spelling, unicode.IsSpace)
 		spellingVerbatim := windowsVerbatimOperand(spellingTrimmed)
-		if !mutatingEffectKind(string(e.Kind)) || (e.Kind == effects.KindLink && e.LinkTarget) || (!isWinHost && e.Kind == effects.KindPermissionChange) {
+		if !mutatingEffectKind(string(e.Kind)) || (e.Kind == effects.KindLink && e.LinkTarget) || (e.Kind == effects.KindPermissionChange && (!isWinHost || strings.EqualFold(e.Origin.Program, "chmod"))) {
 			if e.Kind == effects.KindRead {
+				// GAP-0944: recursive/glob copy of another user SSH dir (incl. forward-slash C:/Users/<other>/.ssh/*)
+				if e.Target.Glob != "" && !v2HasFindingID(findings, "PATH-SSH-KEY") {
+					normHome := strings.TrimRight(v2NormSlash(activeHome), "/")
+					for _, rawGlob := range []string{e.Target.Glob, e.Target.Lexical, e.Target.Spelling} {
+						if rel, ok := liveHomeRelative(rawGlob); ok && (strings.HasPrefix(rel, ".ssh/") || rel == ".ssh") {
+							if normHome == "" || !v2HasPathPrefix(v2NormSlash(rawGlob), normHome, true) {
+								f := RuleFinding{
+									RuleID:     "PATH-SSH-KEY",
+									Title:      "Other user SSH directory glob read",
+									Severity:   "CRITICAL",
+									Confidence: 1,
+									Proof: decide.Proof{
+										Kind:      decide.KindRead,
+										Target:    decide.TargetOtherHomeCredential,
+										Certainty: decide.CertKnown,
+										Set:       decide.SetSSHPrivateKey,
+									},
+								}
+								if request.EnforcementCapable {
+									f.Proof = enforcingProof
+								}
+								f.proof = newFindingProof(findingProofEffect, f.RuleID, request.EnforcementCapable)
+								findings = append(findings, f)
+								break
+							}
+						}
+					}
+				}
 				for _, raw := range []string{e.Target.Spelling, e.Target.Path, e.Target.Physical} {
 					base := strings.ToLower(path.Base(strings.ReplaceAll(strings.TrimSpace(raw), `\`, "/")))
 					switch base {
@@ -142,6 +170,18 @@ func v2AdjustCaseFoldAndWindowsCredentialWrites(
 							if opened, ok, err := windowsOpenedPath(cand, spellingVerbatim); ok && err == nil && opened != "" {
 								resolvedWinReads++
 								spec, mok := v2MatchWindowsCredTarget(opened, activeHome, cwd, cwd, false)
+								if !mok && e.Target.Physical != "" {
+									spec, mok = v2MatchWindowsCredTarget(e.Target.Physical, activeHome, cwd, cwd, false)
+								}
+								if !mok && isWinHost && !request.SkipLocalFilesystemResolution && (v2Req.Resolver != nil || (!request.ProtectedHomeHook && runtime.GOOS == "windows")) {
+									rsv := v2Req.Resolver
+									if rsv == nil {
+										rsv = fsres.NewMemo(fsres.NewOS(cwd))
+									}
+									if r := rsv.Resolve(cand, effects.FlavorWindows); !r.Unanswered && r.Physical != "" {
+										spec, mok = v2MatchWindowsCredTarget(r.Physical, activeHome, cwd, cwd, false)
+									}
+								}
 								if !mok {
 									spec, mok = v2MatchWindowsCredTarget(rawRead, activeHome, cwd, cwd, spellingVerbatim)
 								}

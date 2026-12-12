@@ -455,6 +455,7 @@ func operandBoundDispatch(parent context.Context, request trustedActionRequest) 
 	reduced, over := hookpaths.BoundCommandOperands(command, cwd, home)
 	if over {
 		reading = operandBoundReading(reading, reduced)
+		reading.operandBounded = true
 	}
 	statements := hookpaths.BoundStatementCommandOperands(command, cwd, home)
 	if !over && statements == command {

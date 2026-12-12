@@ -202,6 +202,7 @@ type trustedActionRequest struct {
 	// podExecReading marks the reading of the command a pod exec runs
 	// (podExecTwinRequests), which is not read for pod execs again.
 	podExecReading   bool
+	operandBounded   bool
 	statementBounded bool
 	// argvTextTwin marks the argv text twin of a word-list call
 	// (argvTextTwinRequest), which is not twinned again.

@@ -36,9 +36,11 @@ func TestGAP2600KitSendsTheSearchReadsOfTheActorFolder(t *testing.T) {
 		}
 	}
 	env := filepath.Join(proj, ".env")
-	// Warm up lazy actionfacts tables once so cold sync.OnceValue init under -race
+	// Warm up lazy hookpaths/actionfacts tables once so cold sync.OnceValue init under -race
 	// does not consume the 10 ms searchReadsWithin production budget on slow CI runners.
-	_ = actionfacts.Analyze(actionfacts.Input{Tool: "Bash", Command: "cd " + proj + " && rg --hidden -c M", CWD: root, ActiveHome: filepath.Join(root, "home"), DialectHint: actionfacts.DialectPOSIX}).CredentialPathReads()
+	warmBody, _ := json.Marshal(map[string]any{"hook_event_name": "PreToolUse", "session_id": "s", "cwd": root,
+		"tool_name": "Bash", "tool_input": map[string]any{"command": "rg --hidden -c M " + proj}})
+	_ = CollectFacts("claudecode", "PreToolUse", warmBody, 1<<20)
 	for _, row := range []struct {
 		command string
 		want    []string

@@ -47,6 +47,9 @@ type Options struct {
 	Login string
 	// TrackDirStack enables POSIX pushd/cd/dirs directory-stack tilde expansion (~N, ~+N, ~-N, ~-).
 	TrackDirStack bool
+	// AllowBenignVirtualPOSIX lets gateway Git Bash evaluation place non-protected
+	// virtual POSIX paths (such as /tmp/...) without marking them ReasonVirtualRoot.
+	AllowBenignVirtualPOSIX bool
 	// Accounts maps another account's login name to its home, from a lookup
 	// the caller vouches for (passwd, the managed identity map). A ~name not
 	// here is unknown (rel-1-0-10:GAP-1677, GAP-0898).

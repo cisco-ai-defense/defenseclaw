@@ -758,6 +758,13 @@ func (lw *psLower) command(c *psparse.Command, cond, pipeIn bool) *Cmd {
 					continue
 				}
 			}
+			if e.HasColon && e.Colon != nil {
+				if bv, ok := psBoolSwitchExpr(e.Colon); ok {
+					w := "-" + e.Name + ":" + bv
+					out.Words = append(out.Words, Word{Value: w, Static: true, Segs: []WordSeg{{Lit: w}}})
+					continue
+				}
+			}
 			out.Words = append(out.Words, Word{Value: "-" + e.Name, Static: true, Segs: []WordSeg{{Lit: "-" + e.Name}}})
 			if e.HasColon && e.Colon != nil {
 				// -Path:a,b,c : a comma list is several operands, never one path.
@@ -784,6 +791,24 @@ func (lw *psLower) command(c *psparse.Command, cond, pipeIn bool) *Cmd {
 		lw.addRedir(out, r)
 	}
 	return out
+}
+
+// psBoolSwitchExpr recognizes PowerShell automatic boolean switch values
+// ($true, $false, true, false) attached via -Switch:$false so switch values
+// stay bound to the switch token instead of becoming dynamic positional paths.
+func psBoolSwitchExpr(e psparse.Expr) (string, bool) {
+	switch v := e.(type) {
+	case *psparse.Variable:
+		if v.Scope == "" && (strings.EqualFold(v.Name, "true") || strings.EqualFold(v.Name, "false")) {
+			return "$" + strings.ToLower(v.Name), true
+		}
+	}
+	if lit, ok := psparse.LiteralString(e); ok {
+		if strings.EqualFold(lit, "true") || strings.EqualFold(lit, "false") {
+			return strings.ToLower(lit), true
+		}
+	}
+	return "", false
 }
 
 // psNativeName reports a command whose name is a program, not a cmdlet: a

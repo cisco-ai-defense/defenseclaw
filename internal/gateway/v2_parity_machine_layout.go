@@ -27,7 +27,7 @@ func v2AdjustMachineLayoutAndVolumeSelfProtection(
 	findings []RuleFinding,
 ) []RuleFinding {
 	if v2HasFindingID(findings, "tamper.detector_state_write") {
-		if (request.StrictPolicy || request.PolicyTier == decide.TierStrict) && v2Req.ActiveHome != "" && request.Connector != "openclaw" &&
+		if v2IsStrictRequest(request, v2Req.Profile) && v2Req.ActiveHome != "" && request.Connector != "openclaw" &&
 			!v2ParityHasRule(findings, evaluationLimitRuleID) &&
 			(!request.ProtectedHomeHook || !strings.Contains(v2Req.Command, "nsenter") || !strings.Contains(v2Req.Command, "--wd=..")) {
 			for i := range findings {
@@ -110,6 +110,9 @@ func v2AdjustMachineLayoutAndVolumeSelfProtection(
 					out[i].Proof.Target = decide.TargetState
 					out[i].Proof.Certainty = decide.CertKnown
 					out[i].Proof.Source = effectProofSource
+					if v2IsStrictRequest(request, v2Req.Profile) && out[i].Severity != "CRITICAL" {
+						out[i].Severity = "CRITICAL"
+					}
 				}
 			}
 			// When every unplaced mutating path effect in a complete extraction is a

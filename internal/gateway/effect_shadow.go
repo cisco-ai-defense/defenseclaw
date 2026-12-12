@@ -1963,7 +1963,7 @@ func v2BenignSourcedShellRCName(text, home string, facts []*semanticpb.EffectFac
 		if prog == "eval" {
 			return ""
 		}
-		if mutatingEffectKind(f.GetKind()) && strings.HasSuffix(strings.ToLower(f.GetTarget().GetPath()), "/"+rcName) {
+		if mutatingEffectKind(f.GetKind()) && strings.HasSuffix(strings.ToLower(strings.ReplaceAll(f.GetTarget().GetPath(), `\`, "/")), "/"+rcName) {
 			return ""
 		}
 	}
@@ -2007,9 +2007,12 @@ func v2AccountBenignSourcedShellRC(text, home string, facts []*semanticpb.Effect
 	if rcName == "" {
 		return
 	}
-	rcPath := strings.TrimRight(home, "/") + "/" + rcName
+	trimmedHome := strings.TrimRight(home, `/\`)
 	if *accounted == nil {
 		*accounted = make(map[string]bool)
 	}
-	(*accounted)[rcPath] = true
+	(*accounted)[trimmedHome+"/"+rcName] = true
+	(*accounted)[trimmedHome+`\`+rcName] = true
+	(*accounted)["~/"+rcName] = true
+	(*accounted)[`~\`+rcName] = true
 }

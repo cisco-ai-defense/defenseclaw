@@ -185,7 +185,7 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 				}
 				findings[i].proof = newFindingProof(findingProofActiveStateMutation, "tamper.detector_state_write", true)
 			}
-			if (request.StrictPolicy || request.PolicyTier == decide.TierStrict) && findings[i].Severity == "HIGH" && request.Input.ActiveHome != unresolvedCallerHome &&
+			if v2IsStrictRequest(request, v2Req.Profile) && findings[i].Severity == "HIGH" && request.Input.ActiveHome != unresolvedCallerHome &&
 				!v2ParityHasRule(findings, evaluationLimitRuleID) &&
 				(!request.ProtectedHomeHook || !strings.Contains(v2Req.Command, "nsenter") || !strings.Contains(v2Req.Command, "--wd=..")) {
 				findings[i].Severity = "CRITICAL"
@@ -251,10 +251,12 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 	// printed redirect targets, symlink/rename chains, tar/cp -t, sed backup,
 	// GAP-0482 share budgets): consult ActionCommandDecisionInShell when local FS
 	// is reachable and the call is not a private home SSH backup copy or plain link rm.
+	findings = v2DropPSBlockCommentFindings(v2Req.Command, findings)
 	findings, provedOrdinaryVars := v2ClearProvedOrdinaryVarTargets(request, v2Req, findings)
 	if cmdText, ok := trustedBashCommandInput(request.Input); ok &&
-		len(cmdText) <= 32768 &&
+		v2SameHostOS(v2Req.Windows) && len(cmdText) <= 32768 &&
 		!provedOrdinaryVars &&
+		!v2IsStateOnlyNoSSH(findings, cmdText, res.ExtractResult, request.ResolvedWriteTargets, v2Req.ActiveHome) &&
 		v2ShouldConsultHookpathsWriteDecision(cmdText) &&
 		(!v2HasAdvisoryUnmodeledAKFinding(findings, cmdText) ||
 			request.Input.DialectHint == actionfacts.DialectPowerShell ||
@@ -292,11 +294,11 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 			if !staticPrintedRedirectSafe && !noDerefTouchSafe &&
 				request.ResolvedWriteTargets[hookpaths.BudgetKey] != "1" &&
 				request.ResolvedWriteTargets[hookpaths.TruncatedKey] != "1" {
-				facts := request.ResolvedWriteTargets
-				if request.Input.DialectHint != "" {
-					dec = request.targetMemo.ActionCommandDecisionWithDialectAndGlobFacts(cmdText, v2Req.CWD, v2Req.ActiveHome, request.Input.DialectHint, facts)
+				probeDialect, probeCmd := v2ProbeDialectAndCmd(request, res.ExtractResult, cmdText, v2Req.Windows)
+				if probeDialect != "" {
+					dec = request.targetMemo.ActionCommandDecisionWithDialectAndGlobFacts(probeCmd, v2Req.CWD, v2Req.ActiveHome, probeDialect, request.ResolvedWriteTargets)
 				} else {
-					dec = request.targetMemo.ActionCommandDecisionInShell(cmdText, v2Req.CWD, v2Req.ActiveHome, facts, true)
+					dec = request.targetMemo.ActionCommandDecisionInShell(probeCmd, v2Req.CWD, v2Req.ActiveHome, request.ResolvedWriteTargets, true)
 				}
 			}
 		} else {
@@ -304,9 +306,9 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 				dec = hookpaths.ProtectedTargetDecision
 			} else if !strings.ContainsAny(cmdText, "*?[") || !hookpaths.HookCallState().GlobCut().Any() {
 				perUserFacts := v2StripOpaqueScopeFacts(request.ResolvedWriteTargets)
-				probeCmd := v2NormalizeUnquotedWinDriveBackslashesForShell(cmdText, v2Req.Windows)
-				if request.Input.DialectHint != "" {
-					dec = request.targetMemo.ActionCommandDecisionWithDialectAndGlobFacts(probeCmd, v2Req.CWD, v2Req.ActiveHome, request.Input.DialectHint, perUserFacts)
+				probeDialect, probeCmd := v2ProbeDialectAndCmd(request, res.ExtractResult, cmdText, v2Req.Windows)
+				if probeDialect != "" {
+					dec = request.targetMemo.ActionCommandDecisionWithDialectAndGlobFacts(probeCmd, v2Req.CWD, v2Req.ActiveHome, probeDialect, perUserFacts)
 				} else {
 					dec = request.targetMemo.ActionCommandDecisionInShell(probeCmd, v2Req.CWD, v2Req.ActiveHome, perUserFacts, true)
 				}
@@ -314,11 +316,7 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 		}
 		if dec == hookpaths.ProtectedTargetDecision {
 			globDotglobReach := v2GlobDotglobReach(cmdText, res.ExtractResult)
-			stateOnlyNoSSH := v2ParityHasRule(findings, "tamper.detector_state_write") &&
-				!globDotglobReach && !strings.Contains(strings.ToLower(cmdText), ".ssh") &&
-				!strings.Contains(strings.ToLower(cmdText), "authorized_k") &&
-				!v2ClientTargetsReachAuthorizedKeys(request.ResolvedWriteTargets, v2Req.ActiveHome)
-			if !stateOnlyNoSSH && (!v2ParityHasRule(findings, "tamper.detector_state_write") ||
+			if (!v2ParityHasRule(findings, "tamper.detector_state_write") ||
 				globDotglobReach || strings.Contains(cmdText, "ln ") || strings.Contains(cmdText, "mv ")) &&
 				(!v2ParityHasRule(findings, "PATH-SSH-KEY") || v2CommandHasWriteOperator(cmdText)) {
 				mentionFacts := map[string]string(nil)
@@ -767,12 +765,12 @@ afterStagedArchiveCheck:
 			findings[i].proof.authoritative = false
 		}
 	}
-	if request.StrictPolicy || request.PolicyTier == decide.TierStrict {
+	if v2IsStrictRequest(request, v2Req.Profile) {
 		keepBoundStateHigh := v2ParityHasRule(findings, evaluationLimitRuleID) ||
 			(request.ProtectedHomeHook && strings.Contains(v2Req.Command, "nsenter") && strings.Contains(v2Req.Command, "--wd=.."))
 		for i := range findings {
 			if strings.EqualFold(findings[i].RuleID, "tamper.detector_state_write") &&
-				findings[i].Proof.Target == decide.TargetState &&
+				(findings[i].Proof.Target == decide.TargetState || findings[i].proof.kind == findingProofActiveStateMutation) &&
 				request.Input.ActiveHome != unresolvedCallerHome &&
 				!keepBoundStateHigh &&
 				severityRank[findings[i].Severity] < severityRank["CRITICAL"] {

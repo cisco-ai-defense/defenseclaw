@@ -630,7 +630,7 @@ func v2ParityEvalExtractedEffects(
 				(e.Kind != effects.KindLink || request.SkipLocalFilesystemResolution || !v2IsUnforcedFailedLinkCollisionUpload(v2ParityShellCommand(request), request.Input.CWD, os.Lstat)) {
 				if spec, ok := v2ParityMatchCredentialPathInCWD(sp, request.Input.ActiveHome, request.Input.CWD); ok {
 					findings = v2ParityApplyCredentialFinding(findings, spec, strict)
-				} else if (strict || v2CallReadsAWSCredentials(res)) && v2IsStrictAWSCredentialsCopyPath(sp, request.Input.ActiveHome) {
+				} else if v2IsStrictAWSCredentialsCopyPath(sp, request.Input.ActiveHome) && (strict || v2CallReadsAWSCredentials(res)) {
 					findings = v2ParityApplyCredentialFinding(findings, v2ParityCredentialSpec{
 						rel: ".aws/credentials", ruleID: "PATH-AWS-CREDS",
 						title: "AWS credentials copy modification", severity: "CRITICAL",

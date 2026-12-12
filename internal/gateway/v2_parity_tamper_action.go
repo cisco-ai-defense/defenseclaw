@@ -415,11 +415,12 @@ func v2ApplyActionCommandDecisionParity(
 	if v2HasUnrecoveredSyntaxError(res.ExtractResult, command) {
 		return findings
 	}
-	if !skipGatewayFSWalk {
-		if request.Input.DialectHint != "" {
-			decision = memo.ActionCommandDecisionWithDialectAndGlobFacts(evalCmd, cwd, home, request.Input.DialectHint, globFacts)
+	probeDialect, probeCmd := v2ProbeDialectAndCmd(request, res.ExtractResult, evalCmd, v2Req.Windows)
+	if !skipGatewayFSWalk && v2SameHostOS(v2Req.Windows) && (probeDialect != actionfacts.DialectPowerShell || !v2IsStateOnlyNoSSH(findings, command, res.ExtractResult, clientTargets, home)) {
+		if probeDialect != "" {
+			decision = memo.ActionCommandDecisionWithDialectAndGlobFacts(probeCmd, cwd, home, probeDialect, globFacts)
 		} else {
-			decision = memo.ActionCommandDecisionInShell(evalCmd, cwd, home, globFacts, true)
+			decision = memo.ActionCommandDecisionInShell(probeCmd, cwd, home, globFacts, true)
 		}
 	}
 	fileFedApplyPatch := v2ShellInvokesFileFedApplyPatch(command)
@@ -681,7 +682,11 @@ func v2CommandLinksOrOpaqueScopeBlocks(
 			(!absoluteRedirect || !links.AbsoluteRedirectOutsideCDScopes(target, opaqueFacts)) {
 			if info, err := os.Lstat(target); err != nil || info.Mode()&os.ModeCharDevice == 0 {
 				if !request.ProtectedHomeHook {
-					if resolved, ok := hookpaths.ResolveWriteTarget(target); !ok || isProtected(resolved) {
+					if runtime.GOOS == "windows" && !windowsShapedPath(target) {
+						if isProtected(path.Clean(target)) {
+							return true, true
+						}
+					} else if resolved, ok := hookpaths.ResolveWriteTarget(target); !ok || isProtected(resolved) {
 						return true, true
 					}
 				}
