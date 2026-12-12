@@ -16,6 +16,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/effects"
 	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
 	"github.com/defenseclaw/defenseclaw/internal/psparse"
+	"github.com/defenseclaw/defenseclaw/internal/winpath"
 )
 
 func v2SameCleanPath(a, b string) bool {
@@ -322,7 +323,7 @@ func v2IsSimpleOrdinaryWinRedirectPadding(request trustedActionRequest, simple a
 			return true
 		}
 		if request.Connector != "copilot" {
-			if resolvedDir, err := filepath.EvalSymlinks(simple.CWD); err == nil &&
+			if resolvedDir, err := winpath.EvalLinks(simple.CWD); err == nil &&
 				!v2WinPathLooksProtectedKey(strings.ToLower(v2NormSlash(resolvedDir))) {
 				if _, err := os.Lstat(filepath.Join(resolvedDir, name)); os.IsNotExist(err) {
 					if evCWD := request.ResolvedWriteTargets[hookpaths.CWDKey]; evCWD != "" {
@@ -495,4 +496,85 @@ func v2FilterClearedShellParseTwinFindingsCtx(ctx context.Context, request trust
 		request.ProtectedHomeHook = true
 	}
 	return v2FilterClearedShellParseTwinFindings(request, findings, twinFindings)
+}
+
+func v2WinFileToolOrdinaryTargets(request trustedActionRequest, res effects.Result, v2Req V2EvalRequest) bool {
+	return runtime.GOOS == "windows" && v2FileToolOrdinaryTargets(request, res, v2Req)
+}
+
+func v2ShouldDropUnresolvedAKForState(request trustedActionRequest, findings []RuleFinding, f RuleFinding) bool {
+	if !strings.EqualFold(f.RuleID, "persistence.ssh_authorized_keys_command") {
+		return false
+	}
+	if f.Title == unreadWriteTargetTitle {
+		return true
+	}
+	return f.Title == unresolvedWriteTargetTitle &&
+		runtime.GOOS == "windows" &&
+		request.Connector != "copilot" &&
+		v2ParityHasRule(findings, "tamper.detector_state_write")
+}
+
+func v2CmdHasPathStepUp(cmd string) bool {
+	return strings.Contains(cmd, "/../") || strings.Contains(cmd, `\..\`) ||
+		strings.Contains(cmd, `/..\`) || strings.Contains(cmd, `\../`) ||
+		strings.HasSuffix(strings.TrimSpace(cmd), "/..") || strings.HasSuffix(strings.TrimSpace(cmd), `\..`)
+}
+
+func v2WinHasUnsafeUnresolvedTargetForOrdinary(ev map[string]string, cmd string) bool {
+	if ev == nil {
+		return false
+	}
+	if v2CmdHasPathStepUp(cmd) {
+		return true
+	}
+	allowNullDiscard := (v2IsPowerShellLauncherCmd(cmd) && v2HasOuterPOSIXShellRedirect(cmd)) || v2WinEvidenceHasDevNullKey(ev)
+	cwdNorm := strings.ToLower(v2NormSlash(ev[hookpaths.CWDKey]))
+	cwdProtected := cwdNorm != "" && v2WinPathLooksProtectedKey(cwdNorm)
+	for k, v := range ev {
+		if strings.HasPrefix(k, "\x00") {
+			continue
+		}
+		if v == "?" {
+			return true
+		}
+		if v != "" {
+			continue
+		}
+		if ev[hookpaths.LinkTextFactPrefix+k] != "" {
+			return true
+		}
+		normK := strings.ToLower(v2NormSlash(k))
+		if allowNullDiscard && v2IsWindowsDevNullKey(normK) {
+			continue
+		}
+		if !cwdProtected && v2WindowsLocationOrdinaryWriteTarget(k) {
+			continue
+		}
+		if runtime.GOOS == "windows" && !cwdProtected && v2IsPOSIXMisreadWinDriveSegment(normK) && !v2WinPathLooksProtectedKey(normK) {
+			continue
+		}
+		return true
+	}
+	return false
+}
+
+func v2EvidenceHasLinkTextAtOrBelow(ev map[string]string, p string) bool {
+	if runtime.GOOS != "windows" || len(ev) == 0 || p == "" {
+		return false
+	}
+	normP := strings.TrimRight(strings.ToLower(v2NormSlash(p)), "/")
+	if normP == "" {
+		return false
+	}
+	for k, v := range ev {
+		if v == "" || !strings.HasPrefix(k, hookpaths.LinkTextFactPrefix) {
+			continue
+		}
+		normK := strings.TrimRight(strings.ToLower(v2NormSlash(strings.TrimPrefix(k, hookpaths.LinkTextFactPrefix))), "/")
+		if normK == normP || strings.HasPrefix(normK, normP+"/") {
+			return true
+		}
+	}
+	return false
 }

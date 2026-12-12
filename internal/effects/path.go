@@ -126,11 +126,8 @@ func canonicalIssue(s string, o Options) ReasonCode {
 		if windowsNamesIssue(w, verbatim) {
 			return ReasonNonCanonicalPath
 		}
-		if o.Dialect == DialectPOSIX {
-			sl := strings.ReplaceAll(local, `\`, "/")
-			if sl == ".." || strings.HasPrefix(sl, "../") || strings.HasSuffix(sl, "/..") || strings.Contains(sl, "/../") {
-				return ReasonNonCanonicalPath
-			}
+		if windowsPOSIXStepUpCrossesSymlink(local, o) {
+			return ReasonNonCanonicalPath
 		}
 		return ""
 	}
@@ -350,28 +347,9 @@ func lexicalCandidate(spelling string, o Options) string {
 		if strings.HasPrefix(w, `\\`) || strings.Contains(spelling, "::") || strings.Contains(w, "%") {
 			return ""
 		}
-		if o.Dialect == DialectPOSIX {
-			sl := strings.ReplaceAll(spelling, `\`, "/")
-			if sl == ".." || strings.HasPrefix(sl, "../") || strings.HasSuffix(sl, "/..") || strings.Contains(sl, "/../") {
-				s := spelling
-				if strings.HasPrefix(s, "/") && len(s) >= 2 && isDriveLetter(s[1]) && (len(s) == 2 || s[2] == '/') {
-					rest := s[2:]
-					if rest == "" {
-						rest = "/"
-					}
-					s = strings.ToUpper(string(s[1])) + ":" + rest
-				} else if m, ok := cygdriveMount(s); ok {
-					s = m
-				} else if (s == "~" || strings.HasPrefix(s, "~/")) && windowsShapedHome(o.Home) {
-					s = strings.TrimRight(o.Home, `/\`) + strings.TrimPrefix(s, "~")
-				}
-				sw := strings.ReplaceAll(s, "/", `\`)
-				if len(sw) >= 3 && isDriveLetter(sw[0]) && sw[1] == ':' && sw[2] == '\\' {
-					return sw
-				}
-				if windowsShapedHome(o.CWD) {
-					return strings.TrimRight(strings.ReplaceAll(o.CWD, "/", `\`), `\`) + `\` + strings.TrimPrefix(sw, `.\`)
-				}
+		if windowsPOSIXStepUpCrossesSymlink(spelling, o) {
+			if lex := windowsPOSIXStepUpLexical(spelling, o); lex != "" {
+				return lex
 			}
 		}
 		// Win32 collapses . and .. by name before the file system sees the
@@ -696,4 +674,56 @@ func cygdriveMount(s string) (string, bool) {
 		rest = "/" // /cygdrive/c is the drive root C:\, not drive-relative C: (review 6 #2)
 	}
 	return string(d) + ":" + rest, true
+}
+
+func windowsPOSIXStepUpLexical(spelling string, o Options) string {
+	s := spelling
+	if strings.HasPrefix(s, "/") && len(s) >= 2 && isDriveLetter(s[1]) && (len(s) == 2 || s[2] == '/') {
+		rest := s[2:]
+		if rest == "" {
+			rest = "/"
+		}
+		s = strings.ToUpper(string(s[1])) + ":" + rest
+	} else if m, ok := cygdriveMount(s); ok {
+		s = m
+	} else if (s == "~" || strings.HasPrefix(s, "~/")) && windowsShapedHome(o.Home) {
+		s = strings.TrimRight(o.Home, `/\`) + strings.TrimPrefix(s, "~")
+	}
+	sw := strings.ReplaceAll(s, "/", `\`)
+	if len(sw) >= 3 && isDriveLetter(sw[0]) && sw[1] == ':' && sw[2] == '\\' {
+		return sw
+	}
+	if windowsShapedHome(o.CWD) {
+		return strings.TrimRight(strings.ReplaceAll(o.CWD, "/", `\`), `\`) + `\` + strings.TrimPrefix(sw, `.\`)
+	}
+	return ""
+}
+
+func windowsPOSIXStepUpCrossesSymlink(local string, o Options) bool {
+	if o.Dialect != DialectPOSIX || o.LinkNameIsSymlink == nil {
+		return false
+	}
+	sl := strings.ReplaceAll(local, `\`, "/")
+	if sl != ".." && !strings.HasPrefix(sl, "../") && !strings.HasSuffix(sl, "/..") && !strings.Contains(sl, "/../") {
+		return false
+	}
+	lex := windowsPOSIXStepUpLexical(local, o)
+	if len(lex) < 3 || !isDriveLetter(lex[0]) || lex[1] != ':' || lex[2] != '\\' {
+		return false
+	}
+	parts := strings.Split(lex[3:], `\`)
+	prefix := lex[:2]
+	for i, seg := range parts {
+		if seg == "" || seg == "." {
+			continue
+		}
+		if seg == ".." {
+			if i > 0 && len(prefix) > 2 && o.LinkNameIsSymlink(prefix) {
+				return true
+			}
+			continue
+		}
+		prefix += `\` + seg
+	}
+	return false
 }

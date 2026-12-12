@@ -597,6 +597,9 @@ func (r *v2ParityClientResolver) Resolve(p string, flavor effects.Flavor) fsres.
 	if !got.Unanswered || r.evidence == nil || p == "" {
 		return got
 	}
+	if flavor == effects.FlavorWindows && v2EvidenceHasLinkTextAtOrBelow(r.evidence, p) {
+		return fsres.Resolution{IsSymlink: fsres.Yes, Link: effects.LinkUnresolved, Exists: fsres.Unknown}
+	}
 	if runtime.GOOS == "windows" && flavor == effects.FlavorPOSIX && strings.HasPrefix(p, "/") && !windowsShapedPath(p) &&
 		windowsShapedPath(r.evidence[hookpaths.CWDKey]) && r.evidence[hookpaths.ActionDecisionKey] != hookpaths.ProtectedTargetDecision {
 		if _, explicit := v2EvidenceGet(r.evidence, r.winIdx, "", p, flavor); !explicit {

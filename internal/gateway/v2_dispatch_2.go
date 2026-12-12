@@ -209,7 +209,7 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 		request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] != hookpaths.ProtectedTargetDecision &&
 		!v2ClientTargetsReachAuthorizedKeys(request.ResolvedWriteTargets, request.Input.ActiveHome)
 	fileToolOrdinaryTargets := v2FileToolOrdinaryTargets(request, res.ExtractResult, v2Req)
-	if ((request.ProtectedHomeHook && !hookConfigVerified && !shellParseBoundOnly && !fileToolOrdinaryTargets &&
+	if ((request.ProtectedHomeHook && !hookConfigVerified && !shellParseBoundOnly && !v2WinFileToolOrdinaryTargets(request, res.ExtractResult, v2Req) &&
 		(res.Reason == "" || request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] == hookpaths.ProtectedTargetDecision) &&
 		v2ProtectedHomeHasUnverifiedWrite(request, res.ExtractResult)) ||
 		v2HasExplicitlyUnresolvedNativePatch(request, res.ExtractResult)) &&
@@ -706,7 +706,7 @@ afterStagedArchiveCheck:
 		!v2ClientTargetsReachAuthorizedKeys(request.ResolvedWriteTargets, request.Input.ActiveHome) &&
 		!v2ShellInvokesFileFedApplyPatch(v2Req.Command) {
 		findings = slices.DeleteFunc(findings, func(f RuleFinding) bool {
-			return strings.EqualFold(f.RuleID, "persistence.ssh_authorized_keys_command") && (f.Title == unreadWriteTargetTitle || (f.Title == unresolvedWriteTargetTitle && request.Connector != "copilot"))
+			return v2ShouldDropUnresolvedAKForState(request, findings, f)
 		})
 	}
 	// Unverifiable connector write projection (Hermes/Kiro unverified patch/write args):

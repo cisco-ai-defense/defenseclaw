@@ -152,7 +152,7 @@ func v2WinManagedProtectedHomeOrdinary(evidence map[string]string, cmd, p string
 		evidence[hookpaths.ActionDecisionKey] == hookpaths.ProtectedTargetDecision ||
 		v2HasOpaqueScope(evidence) ||
 		v2ClientHasProtectedTarget(evidence, "") ||
-		v2WinHasUnsafeUnresolvedClientTarget(evidence, cmd) {
+		v2WinHasUnsafeUnresolvedTargetForOrdinary(evidence, cmd) {
 		return false
 	}
 	return v2WindowsLocationOrdinaryWriteTarget(p) || v2IsBenignVirtualPOSIXPath(p) || v2IsOrdinaryPOSIXMisreadWinPath(p, evidence)

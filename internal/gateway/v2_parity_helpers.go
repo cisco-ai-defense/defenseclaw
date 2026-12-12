@@ -471,6 +471,9 @@ func v2ClientResolvedEveryKnownWriteTargetAllowLimit(targets map[string]string, 
 		}
 		hasReasonLimit = true
 	}
+	if hasReasonLimit && !operandBounded {
+		return false
+	}
 	clone := res
 	clone.Unknowns = nil
 	if v2ClientResolvedEveryKnownWriteTarget(targets, clone) {
@@ -519,7 +522,7 @@ func v2ClientResolvedEveryKnownWriteTargetAllowLimit(targets map[string]string, 
 		if rt := targets[hookpaths.ReadingTargetPrefix+tp]; rt != "" && rt != "?" {
 			continue
 		}
-		if hasReasonLimit || operandBounded {
+		if operandBounded {
 			dir := path.Dir(cleanTP)
 			if dir != "" && dir != "/" && dir != "." &&
 				!v2TextMentionsSSHTarget(cleanTP) &&

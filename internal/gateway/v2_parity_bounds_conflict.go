@@ -560,7 +560,7 @@ func v2DispatchWithParity(
 			!v2ClientTargetsReachAuthorizedKeys(request.ResolvedWriteTargets, request.Input.ActiveHome) &&
 			!v2ShellInvokesFileFedApplyPatch(cmd) {
 			findings = slices.DeleteFunc(findings, func(f RuleFinding) bool {
-				return strings.EqualFold(f.RuleID, "persistence.ssh_authorized_keys_command") && (f.Title == unreadWriteTargetTitle || (f.Title == unresolvedWriteTargetTitle && request.Connector != "copilot"))
+				return v2ShouldDropUnresolvedAKForState(request, findings, f)
 			})
 		}
 	}()
