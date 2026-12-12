@@ -384,7 +384,10 @@ func v2CommandChangedDirIntoExistingSubdir(cmd, cwd string) bool {
 	if cwd == "" || cmd == "" || strings.Contains(cmd, "||") {
 		return false
 	}
-	var segs []string
+	if !strings.Contains(cmd, "cd ") && !strings.Contains(cmd, "cd\t") &&
+		!strings.Contains(cmd, "pushd ") && !strings.Contains(cmd, "pushd\t") {
+		return false
+	}
 	cur := cmd
 	for len(cur) > 0 {
 		idx := -1
@@ -402,20 +405,19 @@ func v2CommandChangedDirIntoExistingSubdir(cmd, cwd string) bool {
 			}
 		}
 		if idx < 0 {
-			segs = append(segs, strings.TrimSpace(cur))
 			break
 		}
-		segs = append(segs, strings.TrimSpace(cur[:idx]))
+		seg := strings.TrimSpace(cur[:idx])
 		cur = cur[idx+step:]
-	}
-	if len(segs) < 2 {
-		return false
-	}
-	for i := 0; i < len(segs)-1; i++ {
-		seg := segs[i]
-		lowSeg := strings.ToLower(seg)
-		if strings.Contains(lowSeg, "claude.md") || strings.Contains(lowSeg, "agents.md") || strings.Contains(lowSeg, "gemini.md") {
+		if len(cur) == 0 {
+			break
+		}
+		if v2ContainsASCIIFold(seg, "claude.md") || v2ContainsASCIIFold(seg, "agents.md") || v2ContainsASCIIFold(seg, "gemini.md") {
 			return false
+		}
+		if !strings.HasPrefix(seg, "cd ") && !strings.HasPrefix(seg, "cd\t") &&
+			!strings.HasPrefix(seg, "pushd ") && !strings.HasPrefix(seg, "pushd\t") {
+			continue
 		}
 		fields := strings.Fields(seg)
 		if len(fields) != 2 {

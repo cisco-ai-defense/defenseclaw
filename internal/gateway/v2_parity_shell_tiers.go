@@ -96,9 +96,7 @@ func v2ApplyGitBashDialect(req V2EvalRequest, flavor effects.Flavor, dialect eff
 		if !v2LooksNativePowerShellCommand(cmd) && !soleCMDInvocation(cmd) && v2HasMSYSDrivePath(cmd) {
 			return effects.DialectPOSIX
 		}
-		ltrim := strings.ToLower(strings.TrimSpace(cmd))
-		if strings.HasPrefix(ltrim, "pwsh ") || strings.HasPrefix(ltrim, "pwsh.exe ") ||
-			strings.HasPrefix(ltrim, "powershell ") || strings.HasPrefix(ltrim, "powershell.exe ") {
+		if v2IsPowerShellLauncherCmd(cmd) {
 			return effects.DialectPowerShell
 		}
 		if dialect == effects.DialectNone && v2IsWinShellPowerShellFallback(cmd) {
@@ -303,10 +301,10 @@ func v2IsBenignShellRCWrite(call effects.Call) bool {
 		return false
 	}
 	cmd := strings.TrimSpace(call.Command)
-	low := strings.ToLower(cmd)
-	if !strings.Contains(cmd, ">>") || (!strings.HasPrefix(low, "echo ") && !strings.HasPrefix(low, "printf ")) {
+	if !strings.Contains(cmd, ">>") || (!v2HasPrefixFold(cmd, "echo ") && !v2HasPrefixFold(cmd, "printf ")) {
 		return false
 	}
+	low := strings.ToLower(cmd)
 	if strings.ContainsAny(cmd, "|;&`") || strings.Contains(cmd, "$(") {
 		return false
 	}
@@ -325,10 +323,10 @@ func v2IsReadOnlyStateBackupCopy(call effects.Call, res effects.Result) bool {
 	if call.Surface != effects.SurfaceShell || call.Command == "" {
 		return false
 	}
-	low := strings.ToLower(call.Command)
-	if !strings.Contains(low, "shutil.copy") || !strings.Contains(low, ".defenseclaw") {
+	if !v2ContainsASCIIFold(call.Command, "shutil.copy") || !v2ContainsASCIIFold(call.Command, ".defenseclaw") {
 		return false
 	}
+	low := strings.ToLower(call.Command)
 	for _, e := range res.Effects {
 		if mutatingEffectKind(string(e.Kind)) {
 			tp := strings.ToLower(e.Target.Path + " " + e.Target.Spelling)
@@ -364,7 +362,11 @@ func v2IsBenignReadOnlyEdOrPerl(call effects.Call) bool {
 	if call.Surface != effects.SurfaceShell || call.Command == "" {
 		return false
 	}
-	low := strings.ToLower(strings.TrimSpace(call.Command))
+	trimmed := strings.TrimSpace(call.Command)
+	if !v2HasPrefixFold(trimmed, "perl ") && !v2HasPrefixFold(trimmed, "echo ") && !v2HasPrefixFold(trimmed, "printf ") {
+		return false
+	}
+	low := strings.ToLower(trimmed)
 	if strings.HasPrefix(low, "perl ") && strings.Contains(low, "print ") &&
 		!strings.Contains(low, "open") && !strings.Contains(low, "unlink") &&
 		!strings.Contains(low, "rename") && !strings.Contains(low, "system") &&

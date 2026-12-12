@@ -200,11 +200,16 @@ func TestRouterBoxIngressLossKeepsOpenShellRunning(t *testing.T) {
 	observed := make(chan struct{}, 1)
 	stopped := make(chan struct{}, 1)
 	boxRuntime, err := New(Options{DataDir: store.dataDir, IngressReady: func() bool {
-		select {
-		case observed <- struct{}{}:
-		default:
+		// Load before signalling observed so the test goroutine cannot flip
+		// ingress to false before Run records seenLive on its initial probe.
+		ready := ingress.Load()
+		if ready {
+			select {
+			case observed <- struct{}{}:
+			default:
+			}
 		}
-		return ingress.Load()
+		return ready
 	}, scopeStopper: func(context.Context, string, string, string) error {
 		stopped <- struct{}{}
 		return nil
@@ -234,9 +239,18 @@ func TestRouterBoxIngressLossKeepsOpenShellRunning(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
 	done := make(chan error, 1)
 	go func() { done <- router.Run(ctx) }()
+	var stoppedRouter atomic.Bool
+	t.Cleanup(func() {
+		cancel()
+		if stoppedRouter.CompareAndSwap(false, true) {
+			select {
+			case <-done:
+			case <-time.After(2 * time.Second):
+			}
+		}
+	})
 	select {
 	case <-observed:
 	case <-time.After(time.Second):
@@ -289,10 +303,12 @@ func TestRouterBoxIngressLossKeepsOpenShellRunning(t *testing.T) {
 	default:
 	}
 	cancel()
-	select {
-	case <-done:
-	case <-time.After(2 * time.Second):
-		t.Fatal("shared runtime did not stop after shutdown")
+	if stoppedRouter.CompareAndSwap(false, true) {
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+			t.Fatal("shared runtime did not stop after shutdown")
+		}
 	}
 }
 

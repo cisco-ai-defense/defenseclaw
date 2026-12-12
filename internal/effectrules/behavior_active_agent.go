@@ -93,6 +93,16 @@ func isPreviewPSCommandForPath(cmds []parsedCmd, rawPath string) bool {
 	if rawPath == "" || len(cmds) == 0 {
 		return false
 	}
+	hasWhatIf := false
+	for _, pc := range cmds {
+		if pc.dialect == effects.DialectPowerShell && pc.psWhatIfActive && len(pc.redirs) == 0 && isPSShouldProcessCmdlet(pc.program) {
+			hasWhatIf = true
+			break
+		}
+	}
+	if !hasWhatIf {
+		return false
+	}
 	normTarget := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(rawPath), `\`, "/"))
 	baseTarget := path.Base(normTarget)
 	sawMatchingCmd := false

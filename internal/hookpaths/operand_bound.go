@@ -60,10 +60,13 @@ func BoundStatementCommandOperands(command, cwd, home string) string {
 // for the one call only.
 type operandLinkProbe struct {
 	cwd, home string
+	cleanCWD  string
 	// unreadDroppable leaves out a plain name that a read of the file
 	// system could not tell about (BoundStatementCommandOperands).
 	unreadDroppable bool
-	cwdLink         *bool           // the cwd itself is a link
+	cwdChecked      bool
+	cwdIsSym        bool            // the cwd itself is a link
+	cwdUnreadable   bool            // lstat(cwd) failed with EACCES
 	dirs            map[string]bool // stop + folder -> the folder or one above it is a link
 	keys            protectedFiles
 	keysRead        bool
@@ -79,12 +82,27 @@ func (p *operandLinkProbe) droppable(word string) bool {
 	path = filepath.FromSlash(path)
 	relative := !filepath.IsAbs(path) && filepath.VolumeName(path) == ""
 	stop := ""
+	directChild := false
 	if relative {
-		if p.cwdIsLink() {
+		p.initCWD()
+		if p.cwdIsSym {
 			return false
 		}
-		stop = filepath.Clean(p.cwd)
-		path = filepath.Join(p.cwd, path)
+		if p.cwdUnreadable {
+			return p.unreadDroppable
+		}
+		stop = p.cleanCWD
+		rel := path
+		if len(rel) > 2 && rel[0] == '.' && rel[1] == filepath.Separator {
+			rel = rel[2:]
+		}
+		if rel != "" && rel != "." && strings.IndexByte(rel, filepath.Separator) < 0 &&
+			stop != "" && stop != "." && !strings.HasSuffix(stop, string(filepath.Separator)) {
+			path = stop + string(filepath.Separator) + rel
+			directChild = true
+		} else {
+			path = filepath.Join(stop, path)
+		}
 	}
 	info, err := pathLstat(path)
 	switch {
@@ -97,19 +115,25 @@ func (p *operandLinkProbe) droppable(word string) bool {
 	case !p.unreadDroppable:
 		return false
 	}
+	if directChild {
+		return true
+	}
 	return !p.linkAbove(filepath.Dir(path), stop)
 }
 
-// cwdIsLink reports that the cwd is itself a link (read once).
-func (p *operandLinkProbe) cwdIsLink() bool {
-	if p.cwdLink == nil {
-		link := false
-		if info, err := pathLstat(p.cwd); err == nil {
-			link = info.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0
-		}
-		p.cwdLink = &link
+// initCWD reads the cwd status once per probe.
+func (p *operandLinkProbe) initCWD() {
+	if p.cwdChecked {
+		return
 	}
-	return *p.cwdLink
+	p.cwdChecked = true
+	p.cleanCWD = filepath.Clean(p.cwd)
+	info, err := pathLstat(p.cwd)
+	if err == nil {
+		p.cwdIsSym = info.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0
+	} else if errors.Is(err, fs.ErrPermission) {
+		p.cwdUnreadable = true
+	}
 }
 
 // linkAbove reports that dir, or a folder above it up to (not including)
@@ -190,7 +214,42 @@ var protectedSystemRoots = sync.OnceValue(func() []string {
 // part, and is not an ssh control file; the path is not below a system folder
 // and is no UNC form. Such a word can name a protected file only through a
 // link, which BoundCommandOperands reads for.
+var protectedNameSubstrings = sync.OnceValue(func() []string {
+	parts := protectedNameParts()
+	out := make([]string, 0, len(parts)+len(InstructionFileNames))
+	out = append(out, parts...)
+	for _, name := range InstructionFileNames {
+		out = append(out, strings.ToLower(name))
+	}
+	return out
+})
+
 func plainOperandName(word string) (name string, plain bool) {
+	if len(word) == 0 {
+		return "", false
+	}
+	// Fast path: unquoted word with no backslash decodes identically under
+	// POSIX and Windows without allocating a strings.Builder.
+	fast := true
+	for i := 0; i < len(word); i++ {
+		c := word[i]
+		if c == 0x27 || c == 0x22 || c == 0x5c {
+			fast = false
+			break
+		}
+		if !plainOperandByte(c, i) {
+			return "", false
+		}
+	}
+	if fast {
+		if !plainDecodedName(word, true) {
+			return "", false
+		}
+		if len(word) >= 2 && word[1] == 0x3a && !plainDecodedName(word, false) {
+			return "", false
+		}
+		return word, true
+	}
 	posix, okPosix := decodeOperand(word, true)
 	windows, okWindows := decodeOperand(word, false)
 	if !okPosix || !okWindows || !plainDecodedName(posix, true) || !plainDecodedName(windows, false) {
@@ -247,35 +306,43 @@ func plainDecodedName(word string, posix bool) bool {
 	if drive && (len(word) < 3 || word[2] != 0x2f) {
 		return false
 	}
-	lower := strings.ToLower(word)
-	for _, part := range protectedNameParts() {
+	lower := word
+	for i := 0; i < len(word); i++ {
+		if word[i] >= 'A' && word[i] <= 'Z' {
+			lower = strings.ToLower(word)
+			break
+		}
+	}
+	for _, part := range protectedNameSubstrings() {
 		if strings.Contains(lower, part) {
 			return false
 		}
 	}
-	for _, name := range InstructionFileNames {
-		if strings.Contains(lower, strings.ToLower(name)) {
-			return false
-		}
+	slash := strings.IndexByte(lower, '/')
+	if slash < 0 {
+		return lower == "." || (!strings.HasPrefix(lower, ".") && !strings.HasSuffix(lower, ".") && !sshControlName(lower))
 	}
-	segments := strings.Split(lower, "/")
+	rest := lower
 	if drive {
-		segments = segments[1:]
+		rest = lower[slash+1:]
 	}
-	if drive || strings.HasPrefix(word, "/") {
-		// The top folder of an absolute word.
-		top := ""
-		for _, segment := range segments {
-			if segment != "" {
-				top = segment
-				break
+	checkTop := drive || word[0] == '/'
+	topChecked := false
+	for {
+		var segment string
+		if idx := strings.IndexByte(rest, '/'); idx >= 0 {
+			segment = rest[:idx]
+			rest = rest[idx+1:]
+		} else {
+			segment = rest
+			rest = ""
+		}
+		if checkTop && !topChecked && segment != "" {
+			topChecked = true
+			if slices.Contains(protectedSystemRoots(), segment) {
+				return false
 			}
 		}
-		if slices.Contains(protectedSystemRoots(), top) {
-			return false
-		}
-	}
-	for _, segment := range segments {
 		switch {
 		case segment == "" || segment == ".":
 		case strings.HasPrefix(segment, ".") || strings.HasSuffix(segment, "."):
@@ -283,6 +350,12 @@ func plainDecodedName(word string, posix bool) bool {
 		case sshControlName(segment):
 			return false
 		}
+		if rest == "" {
+			break
+		}
+	}
+	if checkTop && !topChecked && slices.Contains(protectedSystemRoots(), "") {
+		return false
 	}
 	return true
 }

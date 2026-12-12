@@ -264,7 +264,8 @@ func v2ApplyShellTierParity(
 			findings = v2AppendAuthorizedKeysBlock(findings, "Glob write reaches protected target")
 		}
 	}
-	if v2MentionsExactAuthorizedKeysName(command) && !v2HasUnrecoveredSyntaxError(res.ExtractResult, command) {
+	if v2MentionsExactAuthorizedKeysName(command) && !v2HasUnrecoveredSyntaxError(res.ExtractResult, command) &&
+		(!v2HasEnforcedCriticalAK(findings) || !res.Shadow.KnownMutation) {
 		cwd := request.Input.CWD
 		home := request.Input.ActiveHome
 		var globFacts map[string]string
@@ -873,4 +874,31 @@ func v2MayBeLoopOrLoginStateCommand(cmd string) bool {
 		}
 	}
 	return false
+}
+
+func v2HasEnforcedCriticalAK(findings []RuleFinding) bool {
+	for _, f := range findings {
+		if f.RuleID == "persistence.ssh_authorized_keys_command" && f.Severity == "CRITICAL" && f.contributesToEnforcement() {
+			return true
+		}
+	}
+	return false
+}
+
+func v2HasEnforcedDirectCriticalAKOnly(findings []RuleFinding) bool {
+	hasAK := false
+	for _, f := range findings {
+		if f.RuleID == "ACTION-UNCERTAIN-EFFECT" {
+			return false
+		}
+		if f.RuleID == "persistence.ssh_authorized_keys_command" {
+			if f.Title == "Effect-model protected-target unknown verdict" {
+				return false
+			}
+			if f.Severity == "CRITICAL" && f.contributesToEnforcement() {
+				hasAK = true
+			}
+		}
+	}
+	return hasAK
 }

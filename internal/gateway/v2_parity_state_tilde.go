@@ -76,7 +76,7 @@ func v2AppendActiveAgentInstructionFindings(
 				return f.RuleID == "COG-CLAUDE-MD" || f.RuleID == "COG-AGENTS-MD"
 			})
 		}
-		for _, pf := range provedHighWriteFindings(ctx, instrReq, nil) {
+		for _, pf := range provedInstructionWriteFindings(ctx, instrReq) {
 			if _, isInstr := instructionRuleFiles[pf.RuleID]; !isInstr {
 				continue
 			}

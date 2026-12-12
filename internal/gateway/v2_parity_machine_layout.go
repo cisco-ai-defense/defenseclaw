@@ -101,6 +101,14 @@ func v2AdjustMachineLayoutAndVolumeSelfProtection(
 	current, currentKnown := v2MachineLayoutCurrentDrive(activeHome, cwd, request.Input.CurrentWindowsDrive)
 
 	for _, val := range candidates {
+		if !strings.HasPrefix(val, "/") && !strings.HasPrefix(val, `\`) && !strings.HasPrefix(val, "~/") && !strings.Contains(val, ":") {
+			continue
+		}
+		if posixNonWin && strings.HasPrefix(val, "/") && !strings.Contains(val, ":") && !strings.Contains(val, `\`) &&
+			!v2ContainsASCIIFold(val, "defenseclaw") && !v2ContainsASCIIFold(val, "cisco") && !strings.Contains(val, "~") &&
+			!strings.HasPrefix(val, "/mnt/") && !strings.HasPrefix(val, "/cygdrive/") && (len(val) < 3 || val[2] != '/') {
+			continue
+		}
 		userAlias := v2MatchesUserDefenseClawStateAlias(val, activeHome, cwd, current, currentKnown, isMutFileTool)
 		if userAlias && !isMutFileTool && v2NormalizeWin32StateAlias(val) != strings.ReplaceAll(strings.TrimSpace(val), "/", `\`) {
 			out := v2WithProvenActiveStateMutation(request, findings)

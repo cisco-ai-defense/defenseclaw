@@ -513,8 +513,70 @@ func v2NormalizeUnquotedWinDriveBackslashesForShell(cmd string, isWin bool) stri
 
 // v2ExtractPWSHWorkingDirAndBody extracts (-wd / -WorkingDirectory <dir>, -Command / -c <body>)
 // from a pwsh/powershell invocation given either as an argv slice or a shell command string.
+func v2FirstSimpleShellArg(s string) string {
+	i := 0
+	for i < len(s) && (s[i] == ' ' || s[i] == '\t' || s[i] == '\r' || s[i] == '\n') {
+		i++
+	}
+	if i >= len(s) {
+		return ""
+	}
+	start := i
+	var quote byte
+	hasQuote := false
+	for i < len(s) {
+		c := s[i]
+		if quote != 0 {
+			if c == quote {
+				quote = 0
+			}
+			i++
+			continue
+		}
+		if c == '\'' || c == '"' {
+			quote = c
+			hasQuote = true
+			i++
+			continue
+		}
+		if c == ' ' || c == '\t' || c == '\r' || c == '\n' {
+			break
+		}
+		i++
+	}
+	tok := s[start:i]
+	if !hasQuote {
+		return tok
+	}
+	var b strings.Builder
+	b.Grow(len(tok))
+	quote = 0
+	for j := 0; j < len(tok); j++ {
+		c := tok[j]
+		if quote != 0 {
+			if c == quote {
+				quote = 0
+				continue
+			}
+			b.WriteByte(c)
+			continue
+		}
+		if c == '\'' || c == '"' {
+			quote = c
+			continue
+		}
+		b.WriteByte(c)
+	}
+	return b.String()
+}
+
 func v2ExtractPWSHWorkingDirAndBody(argv []string, cmd string) (wd, body string, ok bool) {
 	if len(argv) == 0 && cmd != "" {
+		first := v2FirstSimpleShellArg(cmd)
+		prog0 := strings.ToLower(path.Base(strings.ReplaceAll(strings.Trim(first, `"'`), `\`, "/")))
+		if prog0 != "pwsh" && prog0 != "pwsh.exe" && prog0 != "powershell" && prog0 != "powershell.exe" {
+			return "", "", false
+		}
 		argv = v2SplitSimpleShellArgs(cmd)
 	}
 	if len(argv) < 4 {
