@@ -578,3 +578,18 @@ func v2EvidenceHasLinkTextAtOrBelow(ev map[string]string, p string) bool {
 	}
 	return false
 }
+
+func v2NormalizeSimpleChildCWD(request trustedActionRequest, cwd string) string {
+	if cwd == "" {
+		return cwd
+	}
+	if runtime.GOOS == "windows" || request.windowsShellDialect || windowsShapedPath(request.Input.CWD) || windowsShapedPath(request.Input.ActiveHome) {
+		if norm := v2NormalizeMSYSDrivePrefix(cwd); norm != cwd {
+			if runtime.GOOS == "windows" {
+				return filepath.FromSlash(norm)
+			}
+			return norm
+		}
+	}
+	return cwd
+}

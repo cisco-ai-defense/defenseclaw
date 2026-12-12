@@ -689,6 +689,7 @@ afterStagedArchiveCheck:
 	if request.ProtectedHomeHook &&
 		request.ResolvedWriteTargets[hookpaths.BudgetKey] == "1" &&
 		request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] != hookpaths.ProtectedTargetDecision &&
+		!v2ClientHasUnresolvedWriteTarget(request.ResolvedWriteTargets, res.ExtractResult) &&
 		!v2ClientTargetsReachAuthorizedKeys(request.ResolvedWriteTargets, request.Input.ActiveHome) &&
 		res.Shadow.Tier == string(effectTierUnknown) {
 		cmdText, _ := trustedBashCommandInput(request.Input)

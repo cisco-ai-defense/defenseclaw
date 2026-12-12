@@ -468,6 +468,7 @@ func placeWindows(spelling string, o Options) (string, bool, ReasonCode) {
 			return "", false, ReasonDynamicExpansion
 		}
 	}
+	winCWD := windowsTranslateMSYSCWD(o.CWD)
 	// Drive-absolute: C:\x
 	if len(s) >= 2 && isDriveLetter(s[0]) && s[1] == ':' {
 		rest := s[2:]
@@ -479,8 +480,8 @@ func placeWindows(spelling string, o Options) (string, bool, ReasonCode) {
 		// current folder per drive, and the process's is its own drive's);
 		// another drive's current folder is unknown (review P2,
 		// rel-1-0-10:GAP-1078).
-		if cwd := strings.ReplaceAll(o.CWD, "/", `\`); len(cwd) >= 3 && isDriveLetter(cwd[0]) && cwd[1] == ':' && cwd[2] == '\\' &&
-			strings.EqualFold(cwd[:1], s[:1]) && !strings.HasPrefix(o.CWD, `\\`) {
+		if cwd := strings.ReplaceAll(winCWD, "/", `\`); len(cwd) >= 3 && isDriveLetter(cwd[0]) && cwd[1] == ':' && cwd[2] == '\\' &&
+			strings.EqualFold(cwd[:1], s[:1]) && !strings.HasPrefix(winCWD, `\\`) {
 			return normalizeWindows(strings.TrimRight(cwd, `\`)+`\`+rest, o), true, ""
 		}
 		return "", false, ReasonDynamicCWD
@@ -488,25 +489,25 @@ func placeWindows(spelling string, o Options) (string, bool, ReasonCode) {
 	// Root-relative \x (relative to current drive).
 	if strings.HasPrefix(s, `\`) {
 		if o.Drive == "" {
-			if o.CWD != "" && len(o.CWD) >= 2 && isDriveLetter(o.CWD[0]) {
-				return normalizeWindows(string(o.CWD[0])+":"+s, o), true, ""
+			if winCWD != "" && len(winCWD) >= 2 && isDriveLetter(winCWD[0]) {
+				return normalizeWindows(string(winCWD[0])+":"+s, o), true, ""
 			}
 			return "", false, ReasonDynamicCWD
 		}
 		return normalizeWindows(o.Drive+":"+s, o), true, ""
 	}
 	// Plain relative.
-	if o.CWD == "" {
+	if winCWD == "" {
 		return "", false, ReasonDynamicCWD
 	}
-	if o.AllowBenignVirtualPOSIX && strings.HasPrefix(o.CWD, "/") && !strings.HasPrefix(o.CWD, "//") {
-		clean := cleanPOSIX(strings.TrimRight(o.CWD, "/") + "/" + strings.ReplaceAll(s, `\`, "/"))
+	if o.AllowBenignVirtualPOSIX && strings.HasPrefix(winCWD, "/") && !strings.HasPrefix(winCWD, "//") {
+		clean := cleanPOSIX(strings.TrimRight(winCWD, "/") + "/" + strings.ReplaceAll(s, `\`, "/"))
 		if clean == "/dev/null" || clean == "/dev/zero" || !isProtectedVirtualPOSIXRoot(clean) {
 			return clean, true, ""
 		}
 		return "", false, ReasonVirtualRoot
 	}
-	return normalizeWindows(strings.TrimRight(o.CWD, `\`)+`\`+s, o), true, ""
+	return normalizeWindows(strings.TrimRight(winCWD, `\`)+`\`+s, o), true, ""
 }
 
 // windowsShapedHome reports a drive-absolute home (C:\Users\alice) a
@@ -693,8 +694,8 @@ func windowsPOSIXStepUpLexical(spelling string, o Options) string {
 	if len(sw) >= 3 && isDriveLetter(sw[0]) && sw[1] == ':' && sw[2] == '\\' {
 		return sw
 	}
-	if windowsShapedHome(o.CWD) {
-		return strings.TrimRight(strings.ReplaceAll(o.CWD, "/", `\`), `\`) + `\` + strings.TrimPrefix(sw, `.\`)
+	if cwd := windowsTranslateMSYSCWD(o.CWD); windowsShapedHome(cwd) {
+		return strings.TrimRight(strings.ReplaceAll(cwd, "/", `\`), `\`) + `\` + strings.TrimPrefix(sw, `.\`)
 	}
 	return ""
 }
@@ -726,4 +727,21 @@ func windowsPOSIXStepUpCrossesSymlink(local string, o Options) bool {
 		prefix += `\` + seg
 	}
 	return false
+}
+
+func windowsTranslateMSYSCWD(cwd string) string {
+	if !strings.HasPrefix(cwd, "/") {
+		return cwd
+	}
+	if len(cwd) >= 2 && isDriveLetter(cwd[1]) && (len(cwd) == 2 || cwd[2] == '/') {
+		rest := cwd[2:]
+		if rest == "" {
+			rest = "/"
+		}
+		return strings.ReplaceAll(strings.ToUpper(string(cwd[1]))+":"+rest, "/", `\`)
+	}
+	if m, ok := cygdriveMount(cwd); ok {
+		return strings.ReplaceAll(m, "/", `\`)
+	}
+	return cwd
 }

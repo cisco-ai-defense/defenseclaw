@@ -309,9 +309,10 @@ func v2ApplySimpleCommandFailureParity(
 			child.Input.FloorRaiseOnly = true
 		}
 		child.Input.Command = simple.Text
-		child.Input.CWD = simple.CWD
-		if simple.CWD != "" {
-			child.evidenceCWD = simple.CWD
+		simpleCWD := v2NormalizeSimpleChildCWD(request, simple.CWD)
+		child.Input.CWD = simpleCWD
+		if simpleCWD != "" {
+			child.evidenceCWD = simpleCWD
 		}
 		if simple.AbsoluteOnly {
 			child.Input.CWD = request.Input.CWD
