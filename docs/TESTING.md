@@ -134,7 +134,7 @@ scripts/test-install-lifecycle.sh --assets /tmp/dc-1.0.1 --previous-assets /tmp/
 | --- | --- |
 | `fresh` | A piped install (as the one-liner runs it), then a same-version repair that changes nothing |
 | `upgrade-previous` | Upgrade from `--previous-assets`, `defenseclaw rollback`, roll forward, and keeping rolled-back data |
-| `upgrade-0.X.Y` | Upgrade from a published 0.x release, then rollback and roll forward. `upgrade-0.8.4` imports a pre-v8 configuration and needs `cosign` on `PATH` |
+| `upgrade-0.X.Y` | Historical 0.x upgrade lane. Direct pre-1.0 (`config_version < 8`, 0.3.0–0.8.5) migrations were retired in 1.0.13; DefenseClaw 1.0.0+ is the supported direct upgrade floor |
 | `handoff` | 0.8.8-0.8.10 `defenseclaw upgrade` running `defenseclaw-upgrade.sh` with the frozen arguments |
 | `drills` | A gateway that never becomes healthy, a migration that fails halfway, a configuration from a newer release, a CLI broken at import, an install killed mid-swap, and a stale `gateway.pid` |
 | `macos-app` | The app bundle is swapped with the runtime and restored by rollback (macOS only) |

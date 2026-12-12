@@ -170,14 +170,27 @@ func collectFields(tool string, value any, key string, depth int, out *[]inputFi
 // with posix a backslash before any character does (the shell reads a\b as
 // ab), without it a backslash is kept (a Windows path separator). A comma and
 // an equals sign do not split: they are characters of file names.
-func splitWords(value string, posix bool) []string {
-	var words []string
-	var current strings.Builder
+type tokenizedWord struct {
+	text     string
+	raw      string
+	cmdStart bool
+}
+
+func splitTokenizedWords(value string, posix bool) []tokenizedWord {
+	var words []tokenizedWord
+	var current, raw strings.Builder
 	var quote rune
+	atCmdStart := true
 	flush := func() {
 		if current.Len() > 0 {
-			words = append(words, current.String())
+			words = append(words, tokenizedWord{
+				text:     current.String(),
+				raw:      raw.String(),
+				cmdStart: atCmdStart,
+			})
+			atCmdStart = false
 			current.Reset()
+			raw.Reset()
 		}
 	}
 	chars := []rune(value)
@@ -188,10 +201,13 @@ func splitWords(value string, posix bool) []string {
 			next := chars[i+1]
 			if posix || next == 0x20 || next == 0x09 || next == 0x22 || next == 0x27 {
 				current.WriteRune(next)
+				raw.WriteRune(ch)
+				raw.WriteRune(next)
 				i++
 				continue
 			}
 			current.WriteRune(ch)
+			raw.WriteRune(ch)
 		case (ch == 0x22 || ch == 0x27) && (quote == 0 || quote == ch):
 			if quote == 0 {
 				quote = ch
@@ -200,18 +216,158 @@ func splitWords(value string, posix bool) []string {
 			}
 		case quote == 0 && strings.ContainsRune(" \t\r\n;|&()<>`", ch):
 			flush()
+			if strings.ContainsRune("\r\n;|&()`", ch) {
+				atCmdStart = true
+			}
 		default:
 			current.WriteRune(ch)
+			raw.WriteRune(ch)
 		}
 	}
 	flush()
 	return words
 }
 
+func splitWords(value string, posix bool) []string {
+	tokens := splitTokenizedWords(value, posix)
+	words := make([]string, len(tokens))
+	for i, tok := range tokens {
+		words[i] = tok.text
+	}
+	return words
+}
+
+// isCmdExecutable reports whether word names cmd or cmd.exe (bare or by path).
+func isCmdExecutable(word string) bool {
+	base := word
+	if idx := strings.LastIndexAny(base, `/\`); idx >= 0 {
+		base = base[idx+1:]
+	}
+	lower := strings.ToLower(strings.TrimSpace(base))
+	return lower == "cmd" || lower == "cmd.exe"
+}
+
+// isCmdSwitchOption reports whether word is a documented cmd.exe option switch
+// in /x or Git Bash MSYS //x spelling (rel-1-0-10:GAP-2356). Paths with a
+// second slash segment (//c/Users/..., //server/share) never match. ends is
+// true for the command-executing switches (/c, //c, /k, //k, /r, //r), after
+// which the remaining tokens belong to the subcommand, not cmd options.
+func isCmdSwitchOption(word string) (ok bool, ends bool) {
+	rest, hasSlash := strings.CutPrefix(word, "//")
+	if !hasSlash {
+		rest, hasSlash = strings.CutPrefix(word, "/")
+	}
+	if !hasSlash || rest == "" || strings.ContainsAny(rest, `/\`) {
+		return false, false
+	}
+	lower := strings.ToLower(rest)
+	switch lower {
+	case "c", "k", "r":
+		return true, true
+	case "s", "q", "d", "a", "u", "e:on", "e:off", "f:on", "f:off", "v:on", "v:off":
+		return true, false
+	}
+	if len(lower) == 4 && strings.HasPrefix(lower, "t:") && isHexByte(lower[2]) && isHexByte(lower[3]) {
+		return true, false
+	}
+	return false, false
+}
+
+func isHexByte(b byte) bool {
+	return (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F')
+}
+
+func isCmdWrapperWord(word string) bool {
+	base := word
+	if idx := strings.LastIndexAny(base, `/\`); idx >= 0 {
+		base = base[idx+1:]
+	}
+	switch strings.ToLower(base) {
+	case "env", "sudo", "doas", "command", "builtin", "exec":
+		return true
+	}
+	return false
+}
+
+func isEnvAssignmentWord(word string) bool {
+	eq := strings.IndexByte(word, '=')
+	if eq <= 0 {
+		return false
+	}
+	for i := 0; i < eq; i++ {
+		c := word[i]
+		if i == 0 && c >= '0' && c <= '9' {
+			return false
+		}
+		if c != '_' && (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9') {
+			return false
+		}
+	}
+	return true
+}
+
+// skipCmdSwitchTokens returns the words of tokens with cmd.exe option switches
+// immediately following cmd / cmd.exe in command position omitted, so Git Bash
+// `cmd //c ...` is not misread as a Windows UNC network share path (GAP-2356).
+func skipCmdSwitchTokens(tokens []tokenizedWord) []string {
+	const (
+		posStart = iota
+		posWrapper
+		posCmdOpts
+		posArgs
+	)
+	state := posStart
+	out := make([]string, 0, len(tokens))
+	for _, tok := range tokens {
+		if tok.cmdStart {
+			state = posStart
+		}
+		switch state {
+		case posStart, posWrapper:
+			out = append(out, tok.text)
+			switch {
+			case isCmdExecutable(tok.text) || isCmdExecutable(tok.raw):
+				state = posCmdOpts
+			case isEnvAssignmentWord(tok.text):
+				// keep waiting for the command name
+			case isCmdWrapperWord(tok.text) || isCmdWrapperWord(tok.raw):
+				state = posWrapper
+			case state == posWrapper && strings.HasPrefix(tok.text, "-"):
+				// stay in wrapper option position
+			default:
+				state = posArgs
+			}
+		case posCmdOpts:
+			if ok, ends := isCmdSwitchOption(tok.text); ok {
+				if ends {
+					state = posStart
+				}
+				continue
+			}
+			out = append(out, tok.text)
+			state = posArgs
+		default:
+			out = append(out, tok.text)
+		}
+	}
+	return out
+}
+
+// skipCmdSwitchArgv returns argv with cmd.exe option switches immediately
+// following cmd / cmd.exe omitted, matching skipCmdSwitchTokens for argv calls.
+func skipCmdSwitchArgv(argv []string) []string {
+	tokens := make([]tokenizedWord, len(argv))
+	for i, element := range argv {
+		tokens[i] = tokenizedWord{text: element, raw: element, cmdStart: i == 0}
+	}
+	return skipCmdSwitchTokens(tokens)
+}
+
 // slashWords lists the words of a command line that have a slash in them,
 // each spelled as the shell reads it (with and without backslash escapes) and
 // also split at the commas and equals signs that may join a value to an
-// option (--file=/x/y, NAME=/x/y). Such a word is a path in every tier.
+// option (--file=/x/y, NAME=/x/y). Such a word is a path in every tier,
+// excluding cmd.exe option switches such as Git Bash `cmd //c`.
 func slashWords(value string) []string {
 	var out []string
 	seen := map[string]bool{}
@@ -222,7 +378,7 @@ func slashWords(value string) []string {
 		}
 	}
 	for _, posix := range []bool{false, true} {
-		for _, word := range splitWords(value, posix) {
+		for _, word := range skipCmdSwitchTokens(splitTokenizedWords(value, posix)) {
 			add(word)
 			if strings.ContainsAny(word, "=,") {
 				for _, part := range strings.FieldsFunc(word, func(r rune) bool { return r == 0x3d || r == 0x2c }) {
@@ -856,6 +1012,11 @@ func (s *entryScan) namedFolders(word, cwd string) []string {
 	if strings.HasPrefix(path, "~") || strings.Contains(path, "$") {
 		return nil
 	}
+	// A Git Bash drive spelling (/c/x, //c/x, //c) names the drive, as it
+	// does for the skill folder check: //c alone, the switch Git Bash hands
+	// cmd (cmd //c dir), is the drive root, not a share of a machine named c
+	// that would be asked and leave the call unproven (rel-1-0-10:GAP-2356).
+	path = filepath.FromSlash(msysDriveSpelling(filepath.ToSlash(path)))
 	path = placeIn(path, cwd)
 	var out []string
 	for _, dir := range []string{filepath.Clean(path), filepath.Dir(filepath.Clean(path))} {

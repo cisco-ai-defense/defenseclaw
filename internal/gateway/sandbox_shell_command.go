@@ -166,9 +166,31 @@ func (a *APIServer) inspectSandboxShellToolPolicyCtx(
 		// Any parse that is not complete: partial or ambiguous with extra
 		// keys, and invalid or not applicable when the command key is
 		// missing or holds no command string (a number, null, blank text,
-		// an object).
-		return mergeSandboxShellCommandVerdict(ctx, a.decisionConfig(ctx), connectorName, verdict,
-			[]RuleFinding{unverifiedShellCommandFinding(action.EnforcementCapable)})
+		// an object). Also evaluate any case-variant command/cmd string values
+		// so proven command rules (e.g. CMD-RM-RF) stay beside TOOL-ARGS-UNVERIFIED.
+		extra := []RuleFinding{unverifiedShellCommandFinding(action.EnforcementCapable)}
+		var rawMap map[string]any
+		if json.Unmarshal(action.Input.Args, &rawMap) == nil {
+			for k, v := range rawMap {
+				lk := strings.ToLower(strings.TrimSpace(k))
+				if lk != "command" && lk != "cmd" {
+					continue
+				}
+				cmdStr, ok := v.(string)
+				if !ok || strings.TrimSpace(cmdStr) == "" {
+					continue
+				}
+				twin := action
+				twin.Input.Tool = "Bash"
+				twin.Input.Command = cmdStr
+				if encoded, err := json.Marshal(map[string]string{"command": cmdStr}); err == nil {
+					twin.Input.Args = encoded
+				}
+				twin.record = nil
+				extra = append(extra, dispatchTrustedAction(ctx, twin)...)
+			}
+		}
+		return mergeSandboxShellCommandVerdict(ctx, a.decisionConfig(ctx), connectorName, verdict, extra)
 	}
 	powerShell := kiroPowerShellCommand(ctx, connectorName, req, commandTool)
 	sameReading := commandTool == action.Input.Tool && bytes.Equal(command, action.Input.Args)

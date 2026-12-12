@@ -3,7 +3,8 @@
 
 // defenseclaw-hook-guard is the one-line Windows install's launcher guard
 // (internal/hookguard) for Claude Code and, on the events they can block,
-// for Codex (launcher-guard-sibling) and Devin (launcher-guard-devin),
+// for Codex (launcher-guard-sibling), Devin (launcher-guard-devin), and
+// Antigravity (launcher-guard-antigravity),
 // rel-1-0-6 GAP-0676. Release builds link it with
 // -H=windowsgui: the console gateway that was the guard before got a console
 // window of its own whenever a caller without a console started it, and
@@ -47,6 +48,10 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		self, _ := guardExecutable()
 		return hookguard.RunDevin(hookguard.SiblingLauncher(self), hookArgs, event, stdin, stdout, stderr)
 	}
+	if hookArgs, event, ok := hookguard.AntigravityArgv(args); ok {
+		self, _ := guardExecutable()
+		return hookguard.RunAntigravity(hookguard.SiblingLauncher(self), hookArgs, event, stdin, stdout, stderr)
+	}
 	if dataDir, launcher, event, ok := hookguard.CoworkArgv(args); ok {
 		return hookguard.RunCowork(dataDir, launcher, event, stdin, stdout, stderr)
 	}
@@ -60,7 +65,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "defenseclaw-hook-guard version %s (commit=%s, built=%s)\n", version, commit, date)
 		return 0
 	}
-	fmt.Fprintf(stderr, "defenseclaw-hook-guard: only %q <defenseclaw-hook.exe> hook --connector claudecode, %q hook --connector codex --event <event> --hook-contract <contract>, %q <event> hook --connector devin, or %q with DefenseClaw hook paths is accepted\n",
-		hookguard.Subcommand, hookguard.SiblingSubcommand, hookguard.DevinSubcommand, hookguard.CoworkSubcommand)
+	fmt.Fprintf(stderr, "defenseclaw-hook-guard: only %q <defenseclaw-hook.exe> hook --connector claudecode, %q hook --connector codex --event <event> --hook-contract <contract>, %q <event> hook --connector devin, %q <event> hook --connector antigravity --event <event>, or %q with DefenseClaw hook paths is accepted\n",
+		hookguard.Subcommand, hookguard.SiblingSubcommand, hookguard.DevinSubcommand, hookguard.AntigravitySubcommand, hookguard.CoworkSubcommand)
 	return 2
 }

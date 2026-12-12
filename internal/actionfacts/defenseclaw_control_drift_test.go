@@ -158,23 +158,23 @@ func TestDefenseClawStopVerbsFollowTheCLI(t *testing.T) {
 		}
 	}
 	known := map[string]bool{}
-	for verb := range defenseClawStopVerbs {
+	for verb := range defenseClawStopVerbs() {
 		known[verb] = true
 	}
-	for verb := range defenseClawReadVerbs {
+	for verb := range defenseClawReadVerbs() {
 		known[verb] = true
 	}
-	for verb := range defenseClawRelaxVerbs {
+	for verb := range defenseClawRelaxVerbs() {
 		known[verb] = true
 	}
-	for group := range defenseClawGuardGroups {
+	for group := range defenseClawGuardGroups() {
 		known[group] = true
 	}
 	// The Substrate commands, groups and verbs are classified by their own
 	// tables (judgeDefenseClawSubstrate).
 	for _, table := range []map[string]bool{
-		defenseClawSubstrateCommands, defenseClawSubstrateGroups, defenseClawSubstrateReadVerbs,
-		defenseClawSubstrateStopVerbs,
+		defenseClawSubstrateCommands(), defenseClawSubstrateGroups(), defenseClawSubstrateReadVerbs(),
+		defenseClawSubstrateStopVerbs(),
 	} {
 		for name := range table {
 			known[name] = true

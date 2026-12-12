@@ -82,7 +82,7 @@ func ParseMapfileCall(call *syntax.CallExpr) (mapfile MapfileCall, ok bool) {
 			unknown("prefix assignment")
 		}
 	}
-	spec := hereDocBuiltinOptionTable[program]
+	spec := hereDocBuiltinOptionTable()[program]
 	options, named := true, false
 	for index := at + 1; index < len(call.Args); index++ {
 		word, static := simpleStaticWord(call.Args[index], nil)

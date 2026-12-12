@@ -1055,7 +1055,7 @@ func publishedDirWriteProblem(Options, string) string { return "" }
 func restorePublishedDirs(Options, string) ([]string, error)         { return nil, nil }
 func restoreWritablePublishedDirs(Options, string) ([]string, error) { return nil, nil }
 
-func restoreRecordedPolicyFileMode(Options, string, string) (bool, error) { return false, nil }
+func restoreRecordedPolicyFileTrust(Options, string, string, bool) (bool, error) { return false, nil }
 
 // adminOwnedLink is never true on Windows, where no file is bound by kind
 // only (adminOwnedFile).

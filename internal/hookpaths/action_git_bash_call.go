@@ -4,7 +4,7 @@
 package hookpaths
 
 import (
-	"regexp"
+	"github.com/defenseclaw/defenseclaw/internal/lazyregexp"
 	"runtime"
 	"strings"
 
@@ -28,7 +28,7 @@ var actionGitBashSpellings = []string{
 // (authorized_keys:x), and a Windows home or profile variable Git Bash
 // exports ($USERPROFILE, ${APPDATA} ...). A drive path with a slash (C:/...)
 // is a path the POSIX reading places on the Windows file system.
-var actionGitBashWindowsRoots = regexp.MustCompile("\\\\[^\"'$`\\\\nt\n]|" +
+var actionGitBashWindowsRoots = lazyregexp.New("\\\\[^\"'$`\\\\nt\n]|" +
 	`%[A-Za-z_][A-Za-z0-9_()]*%|(^|[\s'"=;|&()<>])[A-Za-z]:([^/]|$)|(^|[\s'"=;|&()<>{}])//|` +
 	`(^|[\s'"=;|&()<>{}$])/[A-Za-z](/|$|[\s'"])|(?i)(authorized_keys|\.ssh|defenseclaw)[^/\s'"]*:|` +
 	`(?i)\$\{?[!#]?(userprofile|homedrive|homepath|appdata|localappdata|programdata|allusersprofile|` +
@@ -44,7 +44,7 @@ var actionGitBashWindowsRoots = regexp.MustCompile("\\\\[^\"'$`\\\\nt\n]|" +
 // (add-key) may still be a PowerShell function or cmdlet and keeps every
 // reading (rel-1-0-10:GAP-0983). A module-qualified cmdlet is spelled with a
 // backslash, which actionGitBashWindowsRoots keeps.
-var actionGitBashPowerShellSyntax = regexp.MustCompile(`(?i)(^|[^\w/-])(get|set|add|out|write|remove|new|copy|move|rename|invoke|start|stop|select|foreach|where|test|import|export|read|clear|format|join|split|resolve|push|pop|convertto|convertfrom)-[a-z]+|` +
+var actionGitBashPowerShellSyntax = lazyregexp.New(`(?i)(^|[^\w/-])(get|set|add|out|write|remove|new|copy|move|rename|invoke|start|stop|select|foreach|where|test|import|export|read|clear|format|join|split|resolve|push|pop|convertto|convertfrom)-[a-z]+|` +
 	`\$[A-Za-z_][A-Za-z0-9_:]*\s*[+-]?=|\]::|@['"]\r?\n`)
 
 // actionGitBashEvalText is a build tool's or interpreter's --eval text, or a
@@ -52,7 +52,7 @@ var actionGitBashPowerShellSyntax = regexp.MustCompile(`(?i)(^|[^\w/-])(get|set|
 // call selects (GAP-2169); on Windows such a call keeps every reading, so a
 // key path in the text stays a mention there as it was before GAP-1717
 // (TestBalancedActionSelectedMakeRecipes, the unselected eval rows).
-var actionGitBashEvalText = regexp.MustCompile(`(?i)--eval|(^|[\s;|&(])(g?make|gnumake|mingw32-make)(\.exe)?\s[^\n;|&]*\s-[A-Za-z]*E`)
+var actionGitBashEvalText = lazyregexp.New(`(?i)--eval|(^|[\s;|&(])(g?make|gnumake|mingw32-make)(\.exe)?\s[^\n;|&]*\s-[A-Za-z]*E`)
 
 // actionGitBashReadsAlone reports a call a POSIX shell runs on a native
 // Windows host (Git Bash runs Claude Code's Bash tool; the gateway passes

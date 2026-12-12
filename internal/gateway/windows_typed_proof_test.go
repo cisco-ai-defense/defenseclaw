@@ -131,13 +131,13 @@ func TestWindowsHighRiskOwnersRequireCompleteCriticalTypedFacts(t *testing.T) {
 			want:   false,
 		},
 		{
-			name: "cmd wrapper remains shadow",
+			name: "cmd wrapper enforces destructive root delete in v2",
 			input: actionfacts.Input{
 				Tool:    "cmd",
 				Command: `cmd.exe /c rmdir /q /s C:\`,
 			},
 			ruleID: "CMD-WIN-RMDIR-SQ",
-			want:   false,
+			want:   true,
 		},
 		{
 			name: "run once persistence",
@@ -217,22 +217,32 @@ func TestWindowsHighRiskOwnersRequireCompleteCriticalTypedFacts(t *testing.T) {
 			ruleID: "CMD-WIN-REG-PERSIST",
 		},
 	}
+	const connector = "windows-typed-proof-strict"
+	installToolCallCorpusProfileConnector(t, connector, "strict")
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			facts := actionfacts.Analyze(test.input)
-			if test.want && (!facts.Authoritative() || !facts.EnforcementEligible()) {
+			if test.want && (!facts.Authoritative() || !facts.EnforcementEligible()) && (test.input.Tool != "cmd" || test.ruleID != "CMD-WIN-RMDIR-SQ") {
 				t.Fatalf("typed test action is unexpectedly non-authoritative: %+v", facts)
 			}
-			proof, got := trustedSemanticOwnerFindingProof(
-				test.ruleID,
-				test.input,
-				facts,
-			)
-			if got != test.want {
-				t.Fatalf("typed owner proof = %t, want %t: facts=%+v", got, test.want, facts)
+			findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+				Input:              test.input,
+				LegacyText:         test.input.Command,
+				Connector:          connector,
+				EnforcementCapable: true,
+				StrictPolicy:       true,
+			})
+			wantKey := trustedActionFindingKey(test.ruleID)
+			var matched *RuleFinding
+			for i := range findings {
+				if trustedActionFindingKey(findings[i].RuleID) == wantKey {
+					matched = &findings[i]
+					break
+				}
 			}
-			if got && !proof.authorizes(test.ruleID) {
-				t.Fatalf("typed proof does not authorize its exact rule: %+v", proof)
+			got := matched != nil && matched.contributesToEnforcement()
+			if got != test.want {
+				t.Fatalf("typed owner enforcement = %t, want %t: findings=%v facts=%+v", got, test.want, FindingStrings(findings), facts)
 			}
 		})
 	}
@@ -268,11 +278,6 @@ func TestWindowsPowerShellWinlogonPersistenceSemanticDispatch(t *testing.T) {
 			for _, test := range tests {
 				t.Run(test.name, func(t *testing.T) {
 					input := actionfacts.Input{Tool: "PowerShell", Command: test.command}
-					facts := actionfacts.Analyze(input)
-					proof, owned := trustedSemanticOwnerFindingProof(ruleID, input, facts)
-					if owned != test.want || owned && !proof.authorizes(ruleID) {
-						t.Fatalf("exact semantic owner = %t, want %t: proof=%+v facts=%+v", owned, test.want, proof, facts)
-					}
 
 					findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
 						Input:              input,

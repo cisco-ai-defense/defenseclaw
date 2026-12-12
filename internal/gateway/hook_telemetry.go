@@ -19,7 +19,6 @@ package gateway
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -127,10 +126,17 @@ func (a *APIServer) logConnectorHookAuditEnvelope(ctx context.Context, env HookA
 	if env.AuditActionOverride != "" && audit.IsKnownAction(env.AuditActionOverride) {
 		auditAction = env.AuditActionOverride
 	}
-	jsonDetails, structured := renderHookAuditEnvelopePayload(env)
-	legacy := renderHookAuditLegacyDetails(env)
-	combined := fmt.Sprintf("connector=%s %s details_json=%s",
-		env.Connector, legacy, strconv.Quote(jsonDetails))
+	jsonDetails, structured, legacy := renderHookAuditEnvelopeParts(env)
+	quotedJSON := strconv.Quote(jsonDetails)
+	var combinedBuf strings.Builder
+	combinedBuf.Grow(len("connector=") + len(env.Connector) + 1 + len(legacy) + len(" details_json=") + len(quotedJSON))
+	combinedBuf.WriteString("connector=")
+	combinedBuf.WriteString(env.Connector)
+	combinedBuf.WriteByte(' ')
+	combinedBuf.WriteString(legacy)
+	combinedBuf.WriteString(" details_json=")
+	combinedBuf.WriteString(quotedJSON)
+	combined := combinedBuf.String()
 	auditSeverity := "INFO"
 	if env.Extra["bounded_prefix_review"] == "true" && (env.Action == "allow" || env.Action == "alert") {
 		auditSeverity = "HIGH"

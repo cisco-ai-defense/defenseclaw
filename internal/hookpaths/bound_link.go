@@ -4,9 +4,9 @@
 package hookpaths
 
 import (
+	"github.com/defenseclaw/defenseclaw/internal/lazyregexp"
 	"iter"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"strings"
 	"unicode"
@@ -116,11 +116,11 @@ func boundLinkWordSeparator(r rune) bool {
 
 // boundValueReference is a value the shell or PowerShell expands: ${name},
 // $(command), $name.
-var boundValueReference = regexp.MustCompile(`\$\{[^{}]*\}|\$\([^()]*\)|\$[A-Za-z_][A-Za-z0-9_:]*`)
+var boundValueReference = lazyregexp.New(`\$\{[^{}]*\}|\$\([^()]*\)|\$[A-Za-z_][A-Za-z0-9_:]*`)
 
 // boundAssignment is an assignment the text makes: name=value or
 // name+=value, and the PowerShell $name = value (quotes already removed).
-var boundAssignment = regexp.MustCompile(`(?:^|[\s;&|(])\$?([A-Za-z_][A-Za-z0-9_]*)\s*(\+?)=\s*([^\s;&|()<>]*)`)
+var boundAssignment = lazyregexp.New(`(?:^|[\s;&|(])\$?([A-Za-z_][A-Za-z0-9_]*)\s*(\+?)=\s*([^\s;&|()<>]*)`)
 
 // boundKnownValuesText is text with each value reference replaced by what the
 // text shows of it: the value the assignments give it (an appended value

@@ -521,58 +521,6 @@ func literalWriteOperandsWithParsedKnown(command, cwd, home string, depth int, f
 	return operands, copies
 }
 
-// SedReplacedOperands names sed -i operands whose directory entry is
-// replaced, so a pre-existing link at that entry is not a target write.
-func SedReplacedOperands(command, cwd, home string) map[string]bool {
-	file, ok := parseShell(command)
-	if !ok {
-		return nil
-	}
-	replaced := map[string]bool{}
-	syntax.Walk(file, func(node syntax.Node) bool {
-		call, ok := node.(*syntax.CallExpr)
-		if !ok || len(call.Args) == 0 {
-			return true
-		}
-		words := make([]string, len(call.Args))
-		for i, arg := range call.Args {
-			var static bool
-			words[i], static = StaticWord(arg, home)
-			if !static {
-				return true
-			}
-		}
-		if (programBase(words[0]) == "sed" || programBase(words[0]) == "gsed") &&
-			!sedFollowsInPlaceLinks(words) {
-			for _, name := range sedInPlaceFiles(words) {
-				if !filepath.IsAbs(name) {
-					if !filepath.IsAbs(cwd) {
-						continue
-					}
-					name = OperandPath(name, cwd)
-				}
-				parent, ok := ResolveWriteTarget(rawParent(name))
-				if !ok {
-					continue
-				}
-				entry := filepath.Join(parent, filepath.Base(name))
-				protected := false
-				for _, path := range ProtectedAuthorizedKeysPaths(home) {
-					if samePathName(entry, path) {
-						protected = true
-						break
-					}
-				}
-				if !protected {
-					replaced[name] = true
-				}
-			}
-		}
-		return true
-	})
-	return replaced
-}
-
 func sedParentProtected(name, cwd, home string) bool {
 	parent, ok := ResolveWriteTarget(rawParent(OperandPath(name, cwd)))
 	if !ok {
@@ -650,22 +598,6 @@ func InPlaceEditOperands(command, cwd, home string, user KnownUser) []string {
 	return inPlaceEditOperands(command, cwd, home, user, false)
 }
 
-// InPlaceEdits lists the files the sed -i and perl -i calls of the command
-// edit in place (entries, as InPlaceEditOperands) and, of them, the files a
-// sed -i --follow-symlinks (or gsed) call edits (followed), from one parse
-// of the command. GNU sed then rewrites the file a link names instead of
-// replacing the link, so a caller follows the operand name itself
-// (GAP-2529).
-func InPlaceEdits(command, cwd, home string, user KnownUser) (entries, followed []string) {
-	readInPlaceEdits(command, cwd, home, user, func(name string, follows bool) {
-		entries = append(entries, name)
-		if follows {
-			followed = append(followed, name)
-		}
-	})
-	return entries, followed
-}
-
 func inPlaceEditOperands(command, cwd, home string, user KnownUser, followedOnly bool) (operands []string) {
 	readInPlaceEdits(command, cwd, home, user, func(name string, followed bool) {
 		if followed || !followedOnly {
@@ -673,56 +605,6 @@ func inPlaceEditOperands(command, cwd, home string, user KnownUser, followedOnly
 		}
 	})
 	return operands
-}
-
-// MayEditInPlace reports a command in which readInPlaceEdits may find an
-// in-place editor, under any directory and any login reading of its
-// statements: a call with a word whose static value, read with the home
-// alone or with the login the home spells too, is sed or perl to sedProgram.
-// The program word of readInPlaceEdits is one of the words of its call, so
-// this is a superset of the readers. It parses the command once, where the
-// readers parse each statement again and their callers place, link-read and
-// analyze each statement first. The parsed words decide, never a text test
-// of the spelling: s'e'd, "pe"rl, s\ed and a known $USER spelling are read
-// as the words they are (rel-1-0-10:GAP-0737, GAP-0901). A command that does
-// not parse may name one.
-func MayEditInPlace(command, home string) bool {
-	if !inPlaceEditorTextMayName(command) {
-		return false
-	}
-	file, ok := parseShell(command)
-	if !ok {
-		return true
-	}
-	user := KnownUser{Name: homeUser(home)}
-	may := false
-	syntax.Walk(file, func(node syntax.Node) bool {
-		if may {
-			return false
-		}
-		call, ok := node.(*syntax.CallExpr)
-		if !ok {
-			return true
-		}
-		for _, arg := range call.Args {
-			if value, static := StaticWord(arg, home); static && inPlaceEditorProgram(value) {
-				may = true
-			} else if user.Name != "" {
-				value, static := knownValueWord(arg, home, user)
-				may = static && inPlaceEditorProgram(value)
-			}
-			if may {
-				return false
-			}
-		}
-		return true
-	})
-	return may
-}
-
-func inPlaceEditorProgram(word string) bool {
-	program := sedProgram(word)
-	return program == "sed" || program == "perl"
 }
 
 // inPlaceEditorTextMayName reports a command text in which a word may have
@@ -1429,11 +1311,6 @@ func literalCallArgs(call string) []string {
 		}
 	}
 	return append(args, strings.TrimSpace(call[start:len(call)-1]))
-}
-
-func literalCodePosition(code string, position int, language string) bool {
-	scan := newLiteralCodeScanner(code, language)
-	return scan.at(position)
 }
 
 // literalCodeScanner answers literalCodePosition for many positions of one

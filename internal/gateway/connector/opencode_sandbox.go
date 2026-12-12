@@ -45,10 +45,6 @@ var openCodeSandboxStartupEnv = map[string]string{
 	"OPENCODE_DISABLE_AUTOUPDATE": "1",
 }
 
-func init() {
-	registerHookOnlySandboxRenderer("opencode", renderOpenCodeSandboxArtifacts)
-}
-
 // renderOpenCodeSandboxArtifacts renders the OpenCode overlay: the sandbox
 // bridge plugin (root-owned) and the managed config that registers it and
 // pins the update check and session sharing off.

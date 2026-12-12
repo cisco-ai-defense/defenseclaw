@@ -29,3 +29,5 @@ var perlPlatformFlags = [...]perlFlagConstant{
 	{"O_BINARY", 0},
 	{"O_TEXT", 0},
 }
+
+func getPerlPlatformFlags() []perlFlagConstant { return perlPlatformFlags[:] }

@@ -42,6 +42,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail"
+	"github.com/defenseclaw/defenseclaw/internal/guardrail/decide"
 	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
 	"github.com/defenseclaw/defenseclaw/internal/substrate/chainstate"
 )
@@ -996,9 +997,13 @@ func (a *APIServer) applyAgentHookToolChains(
 	// strict tier blocks some credential-store reads outright (the tool-shape
 	// path rules), and without this the read left no chain behind.
 	pendingProjection := predecessorProjection
+	returnedCredSrc := actionfacts.ExactReturnedCredentialSource(req.toolChain.facts)
 	preparePending := resp.Action != guardrailActionBlock
 	if !preparePending {
 		pendingProjection, preparePending = blockedSecretReadPredecessor(predecessorProjection)
+		if !preparePending && returnedCredSrc != 0 {
+			preparePending = true
+		}
 	}
 	if structuredAction &&
 		preparePending &&
@@ -1012,11 +1017,9 @@ func (a *APIServer) applyAgentHookToolChains(
 			RulesetFingerprint:   rulesetFingerprint,
 			Projection:           pendingProjection,
 		}
+		prepareInput.ReturnedCredentialSource = returnedCredSrc
 		if resp.Action != guardrailActionBlock {
 			prepareInput.SQLValueSource = pendingSQLValueSource(req.toolChain)
-			prepareInput.ReturnedCredentialSource = actionfacts.ExactReturnedCredentialSource(
-				req.toolChain.facts,
-			)
 		}
 		if rootRepository != nil {
 			// Additive: a root-scope persistence failure changes nothing here.
@@ -1628,7 +1631,17 @@ func projectTrustedActionChainSteps(
 	// pack alerts on the read itself: PATH-ENV-FILE is quiet in default and
 	// the home-path rules name only the account's own copy
 	// (substrate-1:GAP-0210).
-	secretRead := hasAnyFinding(secretReadIDs...) || credentialFileContentRead(facts)
+	secretReadFromFindings := false
+	for _, id := range secretReadIDs {
+		if f, ok := found[id]; ok {
+			if id == "PATH-SSH-KEY" && (f.Title == "SSH private key directory read" || f.Proof.Kind == decide.KindPerm) {
+				continue
+			}
+			secretReadFromFindings = true
+			break
+		}
+	}
+	secretRead := secretReadFromFindings || credentialFileContentRead(facts)
 	secretReadDigest, secretReadIdentityExact := exactSecretReadChainDigest(facts)
 	secretReadExact := secretRead && secretReadIdentityExact &&
 		facts.Authoritative() && facts.EnforcementEligible()

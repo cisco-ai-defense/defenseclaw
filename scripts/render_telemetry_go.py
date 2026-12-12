@@ -580,211 +580,325 @@ def _span_name_literal(parts: Any, path: str) -> str:
     return "[]spanNamePart{" + ", ".join(result) + "}"
 
 
-def _render_compact_catalog_body(
-    descriptors: Sequence[Any], identity_rows: Sequence[tuple[str, str, str, str, str]]
-) -> bytes:
-    """Store immutable contracts once behind sealed per-family capabilities."""
+def _cross_field_relation_literal(relation: Any, relation_path: str) -> str:
+    if _read(relation, "arm", relation_path) != "string-int64-bijection":
+        raise GoRenderError(f"{relation_path}: unsupported cross-field relation arm")
+    entries = _sequence(
+        _read(relation, "entries", relation_path),
+        f"{relation_path}.entries",
+        maximum=MAX_CROSS_FIELD_RELATION_ENTRIES,
+    )
+    entry_literals = ", ".join(
+        "{value: "
+        + _go_string(_read(entry, "value", relation_path), f"{relation_path}.entries[{entry_at}].value")
+        + f", code: {_signed_int64(_read(entry, 'code', relation_path), f'{relation_path}.entries[{entry_at}].code')}}}"
+        for entry_at, entry in enumerate(entries)
+    )
+    return (
+        "{"
+        + ", ".join(
+            (
+                f"valueKey: {_go_string(_read(relation, 'value_key', relation_path), relation_path)}",
+                f"codeKey: {_go_string(_read(relation, 'code_key', relation_path), relation_path)}",
+                f"entries: []familyValueCodeEntry{{{entry_literals}}}",
+                f"mismatchCode: {_typed_symbol(_read(relation, 'mismatch_error', relation_path), relation_path)}",
+            )
+        )
+        + "}"
+    )
 
-    def compact_base(value: Any, path: str, *, elide_outer: bool) -> str:
-        literal = _base_contract_literal(value, path)
-        if elide_outer:
-            literal = literal.removeprefix("familyDescriptorContract")
-        for redundant in ("familyFieldDescriptor", "familyCrossFieldRelation", "familyValueCodeEntry"):
-            literal = re.sub(r"(?<!\[\])" + redundant + r"\{", "{", literal)
-        return literal
 
-    def compact_fields(value: Any, path: str) -> str:
-        return re.sub(r"(?<!\[\])familyFieldDescriptor\{", "{", _field_descriptor_slice(value, path))
+def _uint16_slice_literal(indices: Sequence[int]) -> str:
+    return "[]uint16{" + ", ".join(str(item) for item in indices) + "}"
 
-    lines = [
-        "package observability",
-        "",
-        'import "sync"',
-        "",
-        # The contract tables are built on first use, not at package init:
-        # every process that links observability (the hook among them) paid
-        # for them at start, used or not.
-        "var generatedFamilyBaseContracts = sync.OnceValue(func() map[string]familyDescriptorContract {",
-        "\treturn map[string]familyDescriptorContract{",
-    ]
-    base_key_width = max(len(_go_string(_read(item, "family_id", "descriptor"), "descriptor")) for item in descriptors)
+
+def _event_contract_index_map(plan: Any) -> dict[str, int]:
+    descriptors = _sequence(_read(plan, "descriptors", "GoAPIPlanIR"), "GoAPIPlanIR.descriptors", maximum=4096)
+    indices: dict[str, int] = {}
     for position, descriptor in enumerate(descriptors):
         path = f"GoAPIPlanIR.descriptors[{position}]"
-        family_id = _string(_read(descriptor, "family_id", path), f"{path}.family_id")
-        base = _read(_read(descriptor, "catalog_contract", path), "base", path)
-        key = _go_string(family_id, path)
-        lines.append(
-            f"\t\t{key}: "
-            + " " * (base_key_width - len(key))
-            + compact_base(base, f"{path}.base", elide_outer=True)
-            + ","
-        )
-    lines.extend(
-        (
-            "\t}",
-            "})",
-            "",
-            "var generatedFamilyMetricContracts = sync.OnceValue(func() map[string]familyMetricContract {",
-            "\treturn map[string]familyMetricContract{",
-        )
-    )
-    metric_descriptors = [
-        item
-        for item in descriptors
-        if _read(_read(item, "catalog_contract", "descriptor"), "metric", "descriptor") is not None
-    ]
-    metric_key_width = max(
-        len(_go_string(_read(item, "family_id", "descriptor"), "descriptor")) for item in metric_descriptors
-    )
-    for position, descriptor in enumerate(descriptors):
-        path = f"GoAPIPlanIR.descriptors[{position}]"
-        family_id = _string(_read(descriptor, "family_id", path), f"{path}.family_id")
-        catalog = _read(descriptor, "catalog_contract", path)
-        metric = _read(catalog, "metric", path)
-        if metric is None:
-            continue
-        base = _read(catalog, "base", path)
-        key = _go_string(family_id, path)
-        lines.append(
-            f"\t\t{key}: "
-            + " " * (metric_key_width - len(key))
-            + f"{{familyDescriptorContract: {compact_base(base, f'{path}.base', elide_outer=False)}, "
-            f"valueType: {_typed_symbol(_read(metric, 'value_type', path), path)}, "
-            f"attributeLimits: {_limits_literal(_read(metric, 'attribute_limits', path), path)}, "
-            f"instrumentName: {_typed_symbol(_read(metric, 'instrument_name', path), path)}, "
-            f"instrumentType: {_go_string(_read(metric, 'instrument_type', path), path)}, "
-            f"unit: {_go_string(_read(metric, 'unit', path), path)}, "
-            f"temporality: {_go_string(_read(metric, 'temporality', path), path)}}},"
-        )
-    lines.extend(
-        (
-            "\t}",
-            "})",
-            "",
-            "var generatedFamilyTraceContracts = sync.OnceValue(func() map[string]familyTraceContract {",
-            "\treturn map[string]familyTraceContract{",
-        )
-    )
-    event_rows: list[tuple[str, str]] = []
-    trace_descriptors = [
-        item
-        for item in descriptors
-        if _read(_read(item, "catalog_contract", "descriptor"), "trace", "descriptor") is not None
-    ]
-    trace_key_width = max(
-        len(_go_string(_read(item, "family_id", "descriptor"), "descriptor")) for item in trace_descriptors
-    )
-    for position, descriptor in enumerate(descriptors):
-        path = f"GoAPIPlanIR.descriptors[{position}]"
-        family_id = _string(_read(descriptor, "family_id", path), f"{path}.family_id")
         catalog = _read(descriptor, "catalog_contract", path)
         trace = _read(catalog, "trace", path)
         if trace is None:
             continue
-        base = _read(catalog, "base", path)
         events = _sequence(_read(trace, "allowed_events", path), f"{path}.events", maximum=1024)
-        links = _sequence(_read(trace, "allowed_links", path), f"{path}.links", maximum=1024)
-        event_literals = ", ".join(
-            f"{_identifier(_read(event, 'private_helper_symbol', path), path)}()" for event in events
-        )
-        allowed_kinds = ", ".join(
-            _go_string(item, path) for item in _sequence(_read(trace, "allowed_kinds", path), path, maximum=64)
-        )
-        key = _go_string(family_id, path)
-        lines.append(
-            f"\t\t{key}: "
-            + " " * (trace_key_width - len(key))
-            + f"{{familyDescriptorContract: {compact_base(base, f'{path}.base', elide_outer=False)}, "
-            f"allowedKinds: []string{{{allowed_kinds}}}, spanName: {_span_name_literal(_read(trace, 'span_name', path), path)}, "
-            f"attributeLimits: {_limits_literal(_read(trace, 'attribute_limits', path), path)}, resourceFields: {compact_fields(_read(trace, 'resource_fields', path), path)}, "
-            f"resourceLimits: {_limits_literal(_read(trace, 'resource_limits', path), path)}, scopeFields: {compact_fields(_read(trace, 'scope_fields', path), path)}, "
-            f"scopeLimits: {_limits_literal(_read(trace, 'scope_limits', path), path)}, allowedEvents: []familyEventContract{{{event_literals}}}, "
-            f"eventLimits: {_limits_literal(_read(trace, 'event_limits', path), path)}, maxEvents: {_read(trace, 'max_events', path)}, "
-            "allowedLinks: []string{" + ", ".join(_typed_symbol(item, path) for item in links) + "}, "
-            f"linkFields: {compact_fields(_read(trace, 'link_fields', path), path)}, linkLimits: {_limits_literal(_read(trace, 'link_limits', path), path)}, maxLinks: {_read(trace, 'max_links', path)}, "
-            f"scopeName: {_go_string(_read(trace, 'scope_name', path), path)}, scopeSchemaURL: {_go_string(_read(trace, 'scope_schema_url', path), path)}, "
-            f"traceSchemaVersion: {_go_string(_read(trace, 'trace_schema_version', path), path)}, semanticProfile: {_go_string(_read(trace, 'semantic_profile', path), path)}}},"
-        )
         for event_position, event in enumerate(events):
             event_path = f"{path}.events[{event_position}]"
             helper = _identifier(_read(event, "private_helper_symbol", event_path), event_path)
-            literal = (
-                "familyEventContract{"
-                + ", ".join(
-                    (
-                        f"id: {_go_string(_read(event, 'event_id', event_path), event_path)}",
-                        f"name: {_typed_symbol(_read(event, 'event_name', event_path), event_path)}",
-                        f"fields: {_field_descriptor_slice(_read(event, 'fields', event_path), event_path)}",
-                    )
-                )
+            if helper in indices:
+                raise GoRenderError(f"{event_path}: duplicate trace event helper {helper!r}")
+            indices[helper] = len(indices)
+    return indices
+
+
+def _render_compact_catalog_body(
+    descriptors: Sequence[Any], identity_rows: Sequence[tuple[str, str, str, str, str]]
+) -> bytes:
+    """Store immutable contracts in interned static tables behind lazy sync.OnceValue maps."""
+
+    field_pool: list[str] = []
+    field_index: dict[str, int] = {}
+    relation_pool: list[str] = []
+    relation_index: dict[str, int] = {}
+
+    def intern_field(item: Any, path: str) -> int:
+        literal = _field_descriptor_literal(item, path).removeprefix("familyFieldDescriptor")
+        existing = field_index.get(literal)
+        if existing is not None:
+            return existing
+        idx = len(field_pool)
+        if idx > 0xFFFF:
+            raise GoRenderError(f"{path}: field descriptor pool exceeds uint16 capacity")
+        field_index[literal] = idx
+        field_pool.append(literal)
+        return idx
+
+    def intern_fields(values: Any, path: str) -> list[int]:
+        items = _sequence(values, path, maximum=_MAX_PRIVATE_ROWS)
+        return [intern_field(item, f"{path}[{pos}]") for pos, item in enumerate(items)]
+
+    def intern_relations(values: Any, path: str) -> list[int]:
+        items = _sequence(values, path, maximum=64)
+        result: list[int] = []
+        for pos, rel in enumerate(items):
+            literal = _cross_field_relation_literal(rel, f"{path}[{pos}]")
+            existing = relation_index.get(literal)
+            if existing is None:
+                existing = len(relation_pool)
+                if existing > 0xFFFF:
+                    raise GoRenderError(f"{path}[{pos}]: relation pool exceeds uint16 capacity")
+                relation_index[literal] = existing
+                relation_pool.append(literal)
+            result.append(existing)
+        return result
+
+    base_rows: list[str] = []
+    metric_rows: list[str] = []
+    event_rows: list[str] = []
+    trace_rows: list[str] = []
+
+    for position, descriptor in enumerate(descriptors):
+        path = f"GoAPIPlanIR.descriptors[{position}]"
+        family_id = _string(_read(descriptor, "family_id", path), f"{path}.family_id")
+        catalog = _read(descriptor, "catalog_contract", path)
+        base = _read(catalog, "base", path)
+        base_path = f"{path}.base"
+        identity = _read(base, "identity", base_path)
+        outcome = _read(base, "outcome", base_path)
+        allowed = _sequence(_read(outcome, "allowed", base_path), f"{base_path}.outcome.allowed", maximum=128)
+        field_ids = intern_fields(_read(base, "fields", base_path), f"{base_path}.fields")
+        rel_ids = intern_relations(
+            _read(base, "cross_field_relations", base_path), f"{base_path}.cross_field_relations"
+        )
+
+        outcome_parts = [
+            f"requirement: {_typed_symbol(_read(outcome, 'requirement', base_path), f'{base_path}.outcome.requirement')}"
+        ]
+        if allowed:
+            outcome_parts.append(
+                "allowed: []Outcome{"
+                + ", ".join(_typed_symbol(item, f"{base_path}.outcome.allowed") for item in allowed)
                 + "}"
             )
-            event_rows.append((helper, literal))
-    lines.extend(
-        (
-            "\t}",
-            "})",
-            "",
-        )
-    )
-    for helper, literal in event_rows:
-        lines.extend((f"func {helper}() familyEventContract {{", f"\treturn {literal}", "}", ""))
-    for family_id, _, signal, _, symbol in identity_rows:
-        if signal == "span":
-            lines.extend((f"type {symbol} struct {{", "\tdynamicResourceFields []familyFieldDescriptor", "}", ""))
-        else:
-            lines.extend((f"type {symbol} struct{{}}", ""))
-        lines.extend(
-            (
-                f"func ({symbol}) familyDescriptorContract() familyDescriptorContract {{",
-                f"\treturn generatedFamilyBaseContracts()[{_go_string(family_id, 'family descriptor')}]",
-                "}",
-                "",
-            )
-        )
-        if signal == "metric":
-            lines.extend(
+        base_parts = [
+            f"id: {_go_string(_read(base, 'family_id', base_path), f'{base_path}.family_id')}",
+            "identity: EventIdentity{"
+            + ", ".join(
                 (
-                    f"func ({symbol}) familyMetricContract() familyMetricContract {{",
-                    f"\treturn generatedFamilyMetricContracts()[{_go_string(family_id, 'metric descriptor')}]",
-                    "}",
-                    "",
+                    f"Bucket: {_typed_symbol(_read(identity, 'bucket', base_path), f'{base_path}.bucket')}",
+                    f"Signal: {_typed_symbol(_read(identity, 'signal', base_path), f'{base_path}.signal')}",
+                    f"Name: {_typed_symbol(_read(identity, 'event_name', base_path), f'{base_path}.event_name')}",
                 )
             )
-        elif signal == "span":
-            lines.extend(
+            + "}",
+            f"familySchemaVersion: {_read(base, 'family_schema_version', base_path)}",
+            "outcome: familyOutcomePolicy{" + ", ".join(outcome_parts) + "}",
+        ]
+        if field_ids:
+            base_parts.append(f"fieldIdx: {_uint16_slice_literal(field_ids)}")
+        if rel_ids:
+            base_parts.append(f"relationIdx: {_uint16_slice_literal(rel_ids)}")
+        base_rows.append("	{" + ", ".join(base_parts) + "},")
+
+        metric = _read(catalog, "metric", path)
+        if metric is not None:
+            metric_rows.append(
+                "	{"
+                + ", ".join(
+                    (
+                        f"id: {_go_string(family_id, path)}",
+                        f"valueType: {_typed_symbol(_read(metric, 'value_type', path), path)}",
+                        f"attributeLimits: {_limits_literal(_read(metric, 'attribute_limits', path), path)}",
+                        f"instrumentName: {_typed_symbol(_read(metric, 'instrument_name', path), path)}",
+                        f"instrumentType: {_go_string(_read(metric, 'instrument_type', path), path)}",
+                        f"unit: {_go_string(_read(metric, 'unit', path), path)}",
+                        f"temporality: {_go_string(_read(metric, 'temporality', path), path)}",
+                    )
+                )
+                + "},"
+            )
+
+        trace = _read(catalog, "trace", path)
+        if trace is not None:
+            events = _sequence(_read(trace, "allowed_events", path), f"{path}.events", maximum=1024)
+            links = _sequence(_read(trace, "allowed_links", path), f"{path}.links", maximum=1024)
+            event_idx: list[int] = []
+            for event_position, event in enumerate(events):
+                event_path = f"{path}.events[{event_position}]"
+                _identifier(_read(event, "private_helper_symbol", event_path), event_path)
+                e_fields = intern_fields(_read(event, "fields", event_path), f"{event_path}.fields")
+                e_parts = [
+                    f"id: {_go_string(_read(event, 'event_id', event_path), event_path)}",
+                    f"name: {_typed_symbol(_read(event, 'event_name', event_path), event_path)}",
+                ]
+                if e_fields:
+                    e_parts.append(f"fieldIdx: {_uint16_slice_literal(e_fields)}")
+                if len(event_rows) > 0xFFFF:
+                    raise GoRenderError(f"{event_path}: event table exceeds uint16 capacity")
+                event_idx.append(len(event_rows))
+                event_rows.append("	{" + ", ".join(e_parts) + "},")
+
+            allowed_kinds = ", ".join(
+                _go_string(item, path) for item in _sequence(_read(trace, "allowed_kinds", path), path, maximum=64)
+            )
+            res_fields = intern_fields(_read(trace, "resource_fields", path), f"{path}.resource_fields")
+            scope_fields = intern_fields(_read(trace, "scope_fields", path), f"{path}.scope_fields")
+            link_fields = intern_fields(_read(trace, "link_fields", path), f"{path}.link_fields")
+            trace_parts = [
+                f"id: {_go_string(family_id, path)}",
+                f"allowedKinds: []string{{{allowed_kinds}}}",
+                f"spanName: {_span_name_literal(_read(trace, 'span_name', path), path)}",
+                f"attributeLimits: {_limits_literal(_read(trace, 'attribute_limits', path), path)}",
+                f"resourceFieldIdx: {_uint16_slice_literal(res_fields)}",
+                f"resourceLimits: {_limits_literal(_read(trace, 'resource_limits', path), path)}",
+                f"scopeFieldIdx: {_uint16_slice_literal(scope_fields)}",
+                f"scopeLimits: {_limits_literal(_read(trace, 'scope_limits', path), path)}",
+            ]
+            if event_idx:
+                trace_parts.append(f"eventIdx: {_uint16_slice_literal(event_idx)}")
+            trace_parts.extend(
                 (
-                    f"func (descriptor {symbol}) familyTraceContract() familyTraceContract {{",
-                    f"\tcontract := generatedFamilyTraceContracts()[{_go_string(family_id, 'trace descriptor')}]",
-                    "\tcontract.resourceFields = append(append([]familyFieldDescriptor(nil), contract.resourceFields...), descriptor.dynamicResourceFields...)",
-                    "\treturn contract",
-                    "}",
-                    "",
+                    f"eventLimits: {_limits_literal(_read(trace, 'event_limits', path), path)}",
+                    f"maxEvents: {_read(trace, 'max_events', path)}",
                 )
             )
+            if links:
+                trace_parts.append(
+                    "allowedLinks: []string{" + ", ".join(_typed_symbol(item, path) for item in links) + "}"
+                )
+            if link_fields:
+                trace_parts.append(f"linkFieldIdx: {_uint16_slice_literal(link_fields)}")
+            trace_parts.extend(
+                (
+                    f"linkLimits: {_limits_literal(_read(trace, 'link_limits', path), path)}",
+                    f"maxLinks: {_read(trace, 'max_links', path)}",
+                    f"scopeName: {_go_string(_read(trace, 'scope_name', path), path)}",
+                    f"scopeSchemaURL: {_go_string(_read(trace, 'scope_schema_url', path), path)}",
+                    f"traceSchemaVersion: {_go_string(_read(trace, 'trace_schema_version', path), path)}",
+                    f"semanticProfile: {_go_string(_read(trace, 'semantic_profile', path), path)}",
+                )
+            )
+            trace_rows.append("	{" + ", ".join(trace_parts) + "},")
+
+    lines: list[str] = [
+        "package observability",
+        "",
+        'import "sync"',
+        "",
+        "var generatedFieldDescriptorPool = [...]familyFieldDescriptor{",
+        *(f"	{item}," for item in field_pool),
+        "}",
+        "",
+        "var generatedCrossFieldRelationPool = [...]familyCrossFieldRelation{",
+        *(f"	{item}," for item in relation_pool),
+        "}",
+        "",
+        "var generatedBaseContractRows = [...]generatedBaseContractRow{",
+        *base_rows,
+        "}",
+        "",
+        "var generatedMetricContractRows = [...]generatedMetricContractRow{",
+        *metric_rows,
+        "}",
+        "",
+        "var generatedEventContractRows = [...]generatedEventContractRow{",
+        *event_rows,
+        "}",
+        "",
+        "var generatedTraceContractRows = [...]generatedTraceContractRow{",
+        *trace_rows,
+        "}",
+        "",
+        "var generatedFamilyBaseContracts = sync.OnceValue(func() map[string]familyDescriptorContract {",
+        "	return buildGeneratedBaseContracts(generatedFieldDescriptorPool[:], generatedCrossFieldRelationPool[:], generatedBaseContractRows[:])",
+        "})",
+        "",
+        "var generatedFamilyMetricContracts = sync.OnceValue(func() map[string]familyMetricContract {",
+        "	return buildGeneratedMetricContracts(generatedFamilyBaseContracts(), generatedMetricContractRows[:])",
+        "})",
+        "",
+        "var generatedFamilyEventContracts = sync.OnceValue(func() []familyEventContract {",
+        "	result := make([]familyEventContract, len(generatedEventContractRows))",
+        "	for i, row := range generatedEventContractRows {",
+        "		result[i] = buildGeneratedEventContract(generatedFieldDescriptorPool[:], row)",
+        "	}",
+        "	return result",
+        "})",
+        "",
+        "var generatedFamilyTraceContracts = sync.OnceValue(func() map[string]familyTraceContract {",
+        "	return buildGeneratedTraceContracts(generatedFamilyBaseContracts(), generatedFieldDescriptorPool[:], generatedEventContractRows[:], generatedTraceContractRows[:])",
+        "})",
+        "",
+    ]
+
+    alias_targets = {
+        "log": "generatedLogDescriptor",
+        "metric": "generatedMetricDescriptor",
+        "span": "generatedSpanDescriptor",
+    }
+    max_alias_width = max(len(symbol) for _, _, _, _, symbol in identity_rows)
+    lines.append("type (")
+    for _, _, signal, _, symbol in identity_rows:
+        lines.append(f"	{symbol.ljust(max_alias_width)} = {alias_targets[signal]}")
+    lines.extend((")", ""))
+
     lines.extend(
         (
             "type generatedFamilyIdentityDescriptor struct {",
-            "\tFamilyID string",
-            "\tIdentity EventIdentity",
-            "\tDescriptor familyDescriptor",
+            "	FamilyID string",
+            "	Identity EventIdentity",
+            "	Descriptor familyDescriptor",
+            "}",
+            "",
+            f"var generatedFamilyIdentityDescriptorTable = [{len(descriptors)}]generatedFamilyIdentityDescriptor{{",
+        )
+    )
+    for family_id, bucket, signal, name, _ in identity_rows:
+        fid = _go_string(family_id, "family identity table")
+        if signal == "log":
+            desc_expr = f"generatedLogDescriptor{{id: {fid}}}"
+        elif signal == "metric":
+            desc_expr = f"generatedMetricDescriptor{{id: {fid}}}"
+        else:
+            desc_expr = f"generatedSpanDescriptor{{id: {fid}}}"
+        lines.append(
+            "	{"
+            + f"FamilyID: {fid}, "
+            + f"Identity: EventIdentity{{Bucket: Bucket({_go_string(bucket, 'family identity table')}), Signal: {_FAMILY_SIGNAL_SYMBOLS[signal]}, Name: EventName({_go_string(name, 'family identity table')})}}, "
+            + f"Descriptor: {desc_expr}"
+            + "},"
+        )
+    lines.extend(
+        (
             "}",
             "",
             f"func generatedFamilyIdentityDescriptors() [{len(descriptors)}]generatedFamilyIdentityDescriptor {{",
-            f"\treturn [{len(descriptors)}]generatedFamilyIdentityDescriptor{{",
+            "	return generatedFamilyIdentityDescriptorTable",
+            "}",
+            "",
         )
     )
-    for family_id, bucket, signal, name, symbol in identity_rows:
-        lines.append(
-            "\t\t{"
-            + f"FamilyID: {_go_string(family_id, 'family identity table')}, "
-            + f"Identity: EventIdentity{{Bucket: Bucket({_go_string(bucket, 'family identity table')}), Signal: {_FAMILY_SIGNAL_SYMBOLS[signal]}, Name: EventName({_go_string(name, 'family identity table')})}}, "
-            + f"Descriptor: {symbol}{{}}"
-            + "},"
-        )
-    lines.extend(("\t}", "}", ""))
     return _go_source(lines)
-
 
 def _render_catalog_body(plan: Any) -> bytes:
     descriptors = _sequence(_read(plan, "descriptors", "GoAPIPlanIR"), "GoAPIPlanIR.descriptors", maximum=4096)
@@ -821,87 +935,196 @@ def _render_catalog_body(plan: Any) -> bytes:
     return _render_compact_catalog_body(descriptors, identity_rows)
 
 
-def _emit_value_bindings(bindings: Any, *, target: str, prefix: str = "generated") -> tuple[list[str], str]:
-    lines: list[str] = []
-    literals: list[str] = []
-    for position, binding in enumerate(_sequence(bindings, "value bindings", maximum=4096)):
-        path = f"value bindings[{position}]"
-        key = _go_string(_read(binding, "key", path), f"{path}.key")
-        selector = _identifier(_read(binding, "selector", path), f"{path}.selector")
-        conversion = _read(binding, "conversion_op", path)
-        local = f"{prefix}Value{position}"
-        present = f"{prefix}Present{position}"
-        if conversion == "required_scalar":
-            literals.append(f"{{key: {key}, value: input.{selector}, present: true}}")
-        elif conversion == "optional_scalar":
-            lines.append(f"{local}, {present} := input.{selector}.Get()")
-            literals.append(f"{{key: {key}, value: {local}, present: {present}}}")
-        elif conversion == "copied_string_slice":
-            if _read(binding, "presence", path) == "required":
-                literals.append(f"{{key: {key}, value: append([]string(nil), input.{selector}...), present: true}}")
-            else:
-                lines.extend(
-                    (
-                        f"{local}, {present} := input.{selector}.Get()",
-                        f"if {present} {{ {local} = append([]string(nil), {local}...) }}",
-                    )
-                )
-                literals.append(f"{{key: {key}, value: {local}, present: {present}}}")
-        elif conversion == "structured_encoder":
-            encoder = _read(binding, "structured_encoder_symbol", path)
-            if encoder is None:
-                raise GoRenderError(f"{path}: structured binding has no encoder")
-            encoder = _identifier(encoder, f"{path}.structured_encoder_symbol")
-            if _read(binding, "presence", path) == "required":
-                lines.append(f"{local}, err := {encoder}({key}, input.{selector}, true)")
-            else:
-                value = f"{prefix}Input{position}"
-                lines.extend(
-                    (
-                        f"{value}, {present} := input.{selector}.Get()",
-                        f"{local}, err := {encoder}({key}, {value}, {present})",
-                    )
-                )
-            lines.append(f"if err != nil {{ return {target}{{}}, err }}")
-            literals.append(local)
-        else:
-            raise GoRenderError(f"{path}: unsupported value conversion opcode {conversion}")
-    return lines, "familyFieldValues{" + ", ".join(literals) + "}"
+
+_SPAN_HEADER_FIELDS = (
+    "Envelope",
+    "Outcome",
+    "Kind",
+    "StartTimeUnixNano",
+    "EndTimeUnixNano",
+    "ParentSpanID",
+    "TraceState",
+    "Flags",
+    "Status",
+    "Resource",
+    "Scope",
+    "DroppedAttributesCount",
+    "Events",
+    "DroppedEventsCount",
+    "Links",
+    "DroppedLinksCount",
+)
 
 
-def _conditions_literal(bindings: Any) -> str:
-    items: list[tuple[str, str, bool]] = []
-    for position, binding in enumerate(_sequence(bindings, "condition bindings", maximum=4096)):
-        path = f"condition bindings[{position}]"
-        selector = _identifier(_read(binding, "selector", path), f"{path}.selector")
-        optional_source = _read(binding, "optional_source", path)
-        if type(optional_source) is not bool:
-            raise GoRenderError(f"{path}.optional_source: expected boolean")
-        items.append(
-            (_go_string(_read(binding, "condition_id", path), f"{path}.condition_id"), selector, optional_source)
-        )
-    if not items:
-        return "familyConditionFacts{}"
-    lines = ["familyConditionFacts{"]
-    for condition_id, selector, optional_source in items:
-        predicate = (
-            f"value, present := input.{selector}.Get(); present && value" if optional_source else f"input.{selector}"
-        )
-        lines.extend(
-            (
-                "\t\t\t{",
-                f"\t\t\t\tid: {condition_id},",
-                "\t\t\t\tstate: func() familyConditionState {",
-                f"\t\t\t\t\tif {predicate} {{",
-                "\t\t\t\t\t\treturn familyConditionTrue",
-                "\t\t\t\t\t}",
-                "\t\t\t\t\treturn familyConditionFalse",
-                "\t\t\t\t}(),",
-                "\t\t\t},",
-            )
-        )
-    lines.append("\t\t}")
-    return "\n".join(lines)
+class _DomainBindingPoolCollector:
+    """Collects deduplicated compact binding tables for one domain builder file."""
+
+    def __init__(self, pool_symbol: str, structured_input_types: dict[str, str]) -> None:
+        self.pool_symbol = pool_symbol
+        self.structured_input_types = structured_input_types
+        self.fields: list[str] = []
+        self._field_runs: dict[tuple[str, ...], tuple[int, int]] = {}
+        self.conditions: list[str] = []
+        self._condition_runs: dict[tuple[str, ...], tuple[int, int]] = {}
+        self.encoders: list[tuple[str, str]] = []
+        self._encoder_idx: dict[str, int] = {}
+        self.logs: list[str] = []
+        self.spans: list[str] = []
+        self.metrics: list[str] = []
+        self.events: list[str] = []
+        self.links: list[str] = []
+
+    def _intern_encoder(self, symbol: str, path: str) -> int:
+        existing = self._encoder_idx.get(symbol)
+        if existing is not None:
+            return existing
+        input_type = self.structured_input_types.get(symbol)
+        if input_type is None:
+            raise GoRenderError(f"{path}: structured encoder {symbol!r} has no input type")
+        idx = len(self.encoders)
+        if idx > 0xFF:
+            raise GoRenderError(f"{path}: structured encoder pool exceeds uint8 capacity")
+        self._encoder_idx[symbol] = idx
+        self.encoders.append((symbol, input_type))
+        return idx
+
+    def intern_value_bindings(self, bindings: Any, field_indices: dict[str, int], path: str) -> tuple[int, int]:
+        rows: list[str] = []
+        for position, binding in enumerate(_sequence(bindings, f"{path}.values", maximum=4096)):
+            bpath = f"{path}.values[{position}]"
+            key = _go_string(_read(binding, "key", bpath), f"{bpath}.key")
+            selector = _identifier(_read(binding, "selector", bpath), f"{bpath}.selector")
+            field_idx = field_indices.get(selector)
+            if field_idx is None:
+                raise GoRenderError(f"{bpath}: selector {selector!r} not found in input struct")
+            if field_idx > 0xFFFF:
+                raise GoRenderError(f"{bpath}: field index exceeds uint16 capacity")
+            conversion = _read(binding, "conversion_op", bpath)
+            presence = _read(binding, "presence", bpath)
+            if conversion == "required_scalar":
+                rows.append(f"{{key: {key}, fieldIdx: {field_idx}, op: generatedFieldRequiredScalar}}")
+            elif conversion == "optional_scalar":
+                rows.append(f"{{key: {key}, fieldIdx: {field_idx}, op: generatedFieldOptionalScalar}}")
+            elif conversion == "copied_string_slice":
+                op = (
+                    "generatedFieldRequiredStringSlice"
+                    if presence == "required"
+                    else "generatedFieldOptionalStringSlice"
+                )
+                rows.append(f"{{key: {key}, fieldIdx: {field_idx}, op: {op}}}")
+            elif conversion == "structured_encoder":
+                encoder = _read(binding, "structured_encoder_symbol", bpath)
+                if encoder is None:
+                    raise GoRenderError(f"{bpath}: structured binding has no encoder")
+                encoder = _identifier(encoder, f"{bpath}.structured_encoder_symbol")
+                enc_idx = self._intern_encoder(encoder, bpath)
+                op = (
+                    "generatedFieldRequiredStructured"
+                    if presence == "required"
+                    else "generatedFieldOptionalStructured"
+                )
+                parts = [f"key: {key}", f"fieldIdx: {field_idx}", f"op: {op}"]
+                if enc_idx:
+                    parts.append(f"encoderIdx: {enc_idx}")
+                rows.append("{" + ", ".join(parts) + "}")
+            else:
+                raise GoRenderError(f"{bpath}: unsupported value conversion opcode {conversion}")
+        if not rows:
+            return (0, 0)
+        run_key = tuple(rows)
+        cached = self._field_runs.get(run_key)
+        if cached is not None:
+            return cached
+        start = len(self.fields)
+        length = len(rows)
+        if start + length > 0xFFFF:
+            raise GoRenderError(f"{path}: domain field binding pool exceeds uint16 capacity")
+        self.fields.extend(rows)
+        self._field_runs[run_key] = (start, length)
+        return (start, length)
+
+    def intern_conditions(self, bindings: Any, field_indices: dict[str, int], path: str) -> tuple[int, int]:
+        rows: list[str] = []
+        for position, binding in enumerate(_sequence(bindings, f"{path}.conditions", maximum=4096)):
+            cpath = f"{path}.conditions[{position}]"
+            selector = _identifier(_read(binding, "selector", cpath), f"{cpath}.selector")
+            field_idx = field_indices.get(selector)
+            if field_idx is None:
+                raise GoRenderError(f"{cpath}: condition selector {selector!r} not found in input struct")
+            optional_source = _read(binding, "optional_source", cpath)
+            if type(optional_source) is not bool:
+                raise GoRenderError(f"{cpath}.optional_source: expected boolean")
+            cid = _go_string(_read(binding, "condition_id", cpath), f"{cpath}.condition_id")
+            if optional_source:
+                rows.append(f"{{id: {cid}, fieldIdx: {field_idx}, optional: true}}")
+            else:
+                rows.append(f"{{id: {cid}, fieldIdx: {field_idx}}}")
+        if not rows:
+            return (0, 0)
+        run_key = tuple(rows)
+        cached = self._condition_runs.get(run_key)
+        if cached is not None:
+            return cached
+        start = len(self.conditions)
+        length = len(rows)
+        if start + length > 0xFFFF:
+            raise GoRenderError(f"{path}: domain condition binding pool exceeds uint16 capacity")
+        self.conditions.extend(rows)
+        self._condition_runs[run_key] = (start, length)
+        return (start, length)
+
+    def render_pool_lines(self) -> list[str]:
+        if not (self.logs or self.spans or self.metrics or self.events or self.links):
+            return []
+        lines = [f"var {self.pool_symbol} = generatedDomainBindingPools{{"]
+        if self.fields:
+            lines.append("	fields: []generatedFieldBinding{")
+            lines.extend(f"		{item}," for item in self.fields)
+            lines.append("	},")
+        if self.conditions:
+            lines.append("	conditions: []generatedConditionBinding{")
+            lines.extend(f"		{item}," for item in self.conditions)
+            lines.append("	},")
+        if self.encoders:
+            lines.append("	encoders: []generatedStructuredEncoderFn{")
+            for sym, input_type in self.encoders:
+                lines.append("		func(key string, raw any) (familyFieldValue, error) {")
+                lines.append(f"			return {sym}(key, raw.({input_type}), true)")
+                lines.append("		},")
+            lines.append("	},")
+        if self.logs:
+            lines.append("	logs: []generatedLogBuildSpec{")
+            lines.extend(f"		{item}," for item in self.logs)
+            lines.append("	},")
+        if self.spans:
+            lines.append("	spans: []generatedSpanBuildSpec{")
+            lines.extend(f"		{item}," for item in self.spans)
+            lines.append("	},")
+        if self.metrics:
+            lines.append("	metrics: []generatedMetricBuildSpec{")
+            lines.extend(f"		{item}," for item in self.metrics)
+            lines.append("	},")
+        if self.events:
+            lines.append("	events: []generatedEventBuildSpec{")
+            lines.extend(f"		{item}," for item in self.events)
+            lines.append("	},")
+        if self.links:
+            lines.append("	links: []generatedLinkBuildSpec{")
+            lines.extend(f"		{item}," for item in self.links)
+            lines.append("	},")
+        lines.extend(("}", ""))
+        return lines
+
+
+def _input_field_indices(input_plan: Any, path: str) -> tuple[dict[str, Any], dict[str, int]]:
+    fields = _sequence(_read(input_plan, "fields", path), f"{path}.fields", maximum=4096)
+    by_selector: dict[str, Any] = {}
+    indices: dict[str, int] = {}
+    for position, field in enumerate(fields):
+        selector = _identifier(_read(field, "selector", f"{path}.fields[{position}]"), f"{path}.fields[{position}]")
+        by_selector[selector] = field
+        indices[selector] = position
+    return by_selector, indices
 
 
 def _render_member_callable(callable_plan: Any, body: Any, path: str) -> list[str]:
@@ -916,157 +1139,171 @@ def _render_member_callable(callable_plan: Any, body: Any, path: str) -> list[st
     constraints = _constraints_literal(_read(body, "name_constraints", path), f"{path}.name_constraints")
     return [
         f"func {symbol}({params}) {result_text} {{",
-        f"\tif err := validateFamilyString(name, {constraints}); err != nil {{",
-        f"\t\treturn {result_type}{{}}, err",
-        "\t}",
-        f"\treturn {result_type}{{Name: name, Value: value}}, nil",
+        f"	if err := validateFamilyString(name, {constraints}); err != nil {{",
+        f"		return {result_type}{{}}, err",
+        "	}",
+        f"	return {result_type}{{Name: name, Value: value}}, nil",
         "}",
         "",
     ]
 
 
-def _render_event_callable(callable_plan: Any, body: Any, path: str) -> list[str]:
+def _render_event_callable(
+    callable_plan: Any,
+    body: Any,
+    input_plan: Any,
+    pool: _DomainBindingPoolCollector,
+    event_indices: dict[str, int],
+    path: str,
+) -> list[str]:
     symbol = _identifier(_read(callable_plan, "symbol", path), f"{path}.symbol")
     input_type = _type_name(_read(callable_plan, "parameters", path)[0][1], path)
-    value_lines, values = _emit_value_bindings(_read(body, "values", path), target="TraceEventInput")
-    lines = [f"func {symbol}(input {input_type}) (TraceEventInput, error) {{"]
-    lines.extend(f"\t{line}" for line in value_lines)
-    lines.extend(
-        (
-            "\treturn TraceEventInput{",
-            "\t\tTimeUnixNano: input.TimeUnixNano,",
-            "\t\tDroppedAttributesCount: input.DroppedAttributesCount,",
-            f"\t\tcontract: {_identifier(_read(body, 'contract_helper_symbol', path), path)}(),",
-            f"\t\tvalues: {values},",
-            f"\t\tconditions: {_conditions_literal(_read(body, 'conditions', path))},",
-            "\t}, nil",
-            "}",
-            "",
-        )
-    )
-    return lines
+    _, field_indices = _input_field_indices(input_plan, path)
+    helper_sym = _identifier(_read(body, "contract_helper_symbol", path), path)
+    event_idx = event_indices.get(helper_sym)
+    if event_idx is None:
+        raise GoRenderError(f"{path}: unknown event contract helper {helper_sym!r}")
+    val_start, val_len = pool.intern_value_bindings(_read(body, "values", path), field_indices, path)
+    cond_start, cond_len = pool.intern_conditions(_read(body, "conditions", path), field_indices, path)
+    parts = [f"eventIdx: {event_idx}"]
+    if val_len:
+        parts.extend((f"valStart: {val_start}", f"valLen: {val_len}"))
+    if cond_len:
+        parts.extend((f"condStart: {cond_start}", f"condLen: {cond_len}"))
+    spec_idx = len(pool.events)
+    pool.events.append("{" + ", ".join(parts) + "}")
+    return [
+        f"func {symbol}(input {input_type}) (TraceEventInput, error) {{",
+        f"	return buildGeneratedEventFromSpec(&{pool.pool_symbol}, {spec_idx}, input.TimeUnixNano, input.DroppedAttributesCount, &input)",
+        "}",
+        "",
+    ]
 
 
-def _render_link_callable(callable_plan: Any, body: Any, path: str) -> list[str]:
+def _render_link_callable(
+    callable_plan: Any,
+    body: Any,
+    input_plan: Any,
+    pool: _DomainBindingPoolCollector,
+    path: str,
+) -> list[str]:
     symbol = _identifier(_read(callable_plan, "symbol", path), f"{path}.symbol")
     input_type = _type_name(_read(callable_plan, "parameters", path)[0][1], path)
-    value_lines, values = _emit_value_bindings(_read(body, "values", path), target="TraceLinkInput")
-    lines = [f"func {symbol}(input {input_type}) (TraceLinkInput, error) {{"]
-    lines.extend(f"\t{line}" for line in value_lines)
-    lines.extend(
-        (
-            "\treturn TraceLinkInput{",
-            "\t\tTraceID: input.TraceID,",
-            "\t\tSpanID: input.SpanID,",
-            "\t\tTraceState: input.TraceState,",
-            "\t\tDroppedAttributesCount: input.DroppedAttributesCount,",
-            f"\t\trelation: {_typed_symbol(_read(body, 'relation', path), path)},",
-            f"\t\tvalues: {values},",
-            f"\t\tconditions: {_conditions_literal(_read(body, 'conditions', path))},",
-            "\t}, nil",
-            "}",
-            "",
-        )
-    )
-    return lines
+    _, field_indices = _input_field_indices(input_plan, path)
+    val_start, val_len = pool.intern_value_bindings(_read(body, "values", path), field_indices, path)
+    cond_start, cond_len = pool.intern_conditions(_read(body, "conditions", path), field_indices, path)
+    parts = [f"relation: {_typed_symbol(_read(body, 'relation', path), path)}"]
+    if val_len:
+        parts.extend((f"valStart: {val_start}", f"valLen: {val_len}"))
+    if cond_len:
+        parts.extend((f"condStart: {cond_start}", f"condLen: {cond_len}"))
+    spec_idx = len(pool.links)
+    pool.links.append("{" + ", ".join(parts) + "}")
+    return [
+        f"func {symbol}(input {input_type}) (TraceLinkInput, error) {{",
+        f"	return buildGeneratedLinkFromSpec(&{pool.pool_symbol}, {spec_idx}, input.TraceID, input.SpanID, input.TraceState, input.DroppedAttributesCount, &input)",
+        "}",
+        "",
+    ]
 
 
-def _input_fields_by_selector(input_plan: Any, path: str) -> dict[str, Any]:
-    fields = _sequence(_read(input_plan, "fields", path), f"{path}.fields", maximum=4096)
-    return {_read(field, "selector", path): field for field in fields}
-
-
-def _render_family_callable(callable_plan: Any, body: Any, input_plan: Any, descriptor: Any, path: str) -> list[str]:
+def _render_family_callable(
+    callable_plan: Any,
+    body: Any,
+    input_plan: Any,
+    descriptor: Any,
+    pool: _DomainBindingPoolCollector,
+    path: str,
+) -> list[str]:
     symbol = _identifier(_read(callable_plan, "symbol", path), f"{path}.symbol")
     input_type = _type_name(_read(callable_plan, "parameters", path)[0][1], path)
-    fields = _input_fields_by_selector(input_plan, path)
-    value_lines, values = _emit_value_bindings(_read(body, "values", path), target="Record")
-    resource_lines, resource_values = _emit_value_bindings(
-        _read(body, "resource_values", path), target="Record", prefix="generatedResource"
-    )
-    lines = [f"func (builder *FamilyBuilder) {symbol}(input {input_type}) (Record, error) {{"]
-    lines.extend(f"\t{line}" for line in (*value_lines, *resource_lines))
-    descriptor_type = _identifier(_read(body, "descriptor_type_symbol", path), path)
-    conditions = _conditions_literal(_read(body, "conditions", path))
+    fields, field_indices = _input_field_indices(input_plan, path)
+    _identifier(_read(body, "descriptor_type_symbol", path), path)
+    family_id = _go_string(_read(descriptor, "family_id", path), f"{path}.family_id")
+    val_start, val_len = pool.intern_value_bindings(_read(body, "values", path), field_indices, path)
+    cond_start, cond_len = pool.intern_conditions(_read(body, "conditions", path), field_indices, path)
     arm = _read(body, "arm", path)
     if arm == "family_log":
+        parts = [f"familyID: {family_id}"]
         outcome_field = fields.get("Outcome")
-        if outcome_field is None:
-            outcome = "Absent[Outcome]()"
-        elif _read(outcome_field, "presence", path) == "required":
-            outcome = "Present(input.Outcome)"
-        else:
-            outcome = "input.Outcome"
-        mandatory_terms = [
-            "true" if item else "false"
-            for item in _sequence(_read(descriptor, "mandatory_constant_terms", path), path, maximum=128)
+        if outcome_field is not None:
+            mode = (
+                "generatedOutcomeRequired"
+                if _read(outcome_field, "presence", path) == "required"
+                else "generatedOutcomeOptional"
+            )
+            parts.append(f"outcomeMode: {mode}")
+            parts.append(f"outcomeIdx: {field_indices['Outcome']}")
+        mandatory_const = any(
+            bool(item) for item in _sequence(_read(descriptor, "mandatory_constant_terms", path), path, maximum=128)
+        )
+        if mandatory_const:
+            parts.append("mandatoryConst: true")
+        mandatory_indices: list[int] = []
+        for item in _sequence(_read(body, "mandatory_terms", path), path, maximum=128):
+            sel = _identifier(_read(item, "selector", path), path)
+            idx = field_indices.get(sel)
+            if idx is None:
+                raise GoRenderError(f"{path}: mandatory selector {sel!r} not found in input struct")
+            mandatory_indices.append(idx)
+        if mandatory_indices:
+            parts.append(f"mandatoryIdx: {_uint16_slice_literal(mandatory_indices)}")
+        if val_len:
+            parts.extend((f"valStart: {val_start}", f"valLen: {val_len}"))
+        if cond_len:
+            parts.extend((f"condStart: {cond_start}", f"condLen: {cond_len}"))
+        spec_idx = len(pool.logs)
+        pool.logs.append("{" + ", ".join(parts) + "}")
+        return [
+            f"func (builder *FamilyBuilder) {symbol}(input {input_type}) (Record, error) {{",
+            f"	return builder.buildGeneratedLogFromSpec(&{pool.pool_symbol}, {spec_idx}, input.Envelope, input.Severity, input.LogLevel, &input)",
+            "}",
+            "",
         ]
-        mandatory_terms.extend(
-            "input." + _identifier(_read(item, "selector", path), path)
-            for item in _sequence(_read(body, "mandatory_terms", path), path, maximum=128)
+    if arm == "family_span":
+        ordered_fields = tuple(
+            _identifier(_read(f, "selector", path), path)
+            for f in _sequence(_read(input_plan, "fields", path), f"{path}.fields", maximum=4096)
         )
-        mandatory = " || ".join(mandatory_terms) if mandatory_terms else "false"
-        lines.extend(
-            (
-                "\tprivateInput := familyLogBuildInput{",
-                "\t\tenvelope: input.Envelope,",
-                "\t\tseverity: input.Severity,",
-                "\t\tlogLevel: input.LogLevel,",
-                f"\t\toutcome: {outcome},",
-                f"\t\tvalues: {values},",
-                f"\t\tconditions: {conditions},",
-                "\t}",
-                f"\treturn builder.buildGeneratedResolvedLog({descriptor_type}{{}}, resolveGeneratedLogMandatory({mandatory}), privateInput)",
-            )
+        if ordered_fields[: len(_SPAN_HEADER_FIELDS)] != _SPAN_HEADER_FIELDS:
+            raise GoRenderError(f"{path}: span input header layout disagrees with runtime extractor")
+        res_start, res_len = pool.intern_value_bindings(
+            _read(body, "resource_values", path), field_indices, f"{path}.resource"
         )
-    elif arm == "family_span":
-        lines.extend(
-            (
-                f"\tresource, dynamicResourceFields, err := mergeFamilyTraceResource(input.Resource, {resource_values}, generatedTelemetryResourceContract())",
-                "\tif err != nil { return Record{}, err }",
-                "\tprivateInput := familyTraceBuildInput{",
-                "\t\tenvelope: input.Envelope,",
-                "\t\toutcome: Present(input.Outcome),",
-                "\t\tkind: input.Kind,",
-                "\t\tstartTimeUnixNano: input.StartTimeUnixNano,",
-                "\t\tendTimeUnixNano: input.EndTimeUnixNano,",
-                "\t\tparentSpanID: input.ParentSpanID,",
-                "\t\ttraceState: input.TraceState,",
-                "\t\tflags: input.Flags,",
-                "\t\tstatus: input.Status,",
-                "\t\tresource: resource,",
-                "\t\tscope: input.Scope,",
-                f"\t\tvalues: {values},",
-                f"\t\tconditions: {conditions},",
-                "\t\tevents: append([]TraceEventInput(nil), input.Events...),",
-                "\t\tdroppedEventsCount: input.DroppedEventsCount,",
-                "\t\tlinks: append([]TraceLinkInput(nil), input.Links...),",
-                "\t\tdroppedLinksCount: input.DroppedLinksCount,",
-                "\t\tdroppedAttributesCount: input.DroppedAttributesCount,",
-                "\t}",
-                f"\treturn builder.buildGeneratedTrace({descriptor_type}{{dynamicResourceFields: dynamicResourceFields}}, privateInput)",
-            )
-        )
-    elif arm == "family_metric":
+        parts = [f"familyID: {family_id}"]
+        if val_len:
+            parts.extend((f"valStart: {val_start}", f"valLen: {val_len}"))
+        if res_len:
+            parts.extend((f"resStart: {res_start}", f"resLen: {res_len}"))
+        if cond_len:
+            parts.extend((f"condStart: {cond_start}", f"condLen: {cond_len}"))
+        spec_idx = len(pool.spans)
+        pool.spans.append("{" + ", ".join(parts) + "}")
+        return [
+            f"func (builder *FamilyBuilder) {symbol}(input {input_type}) (Record, error) {{",
+            f"	return builder.buildGeneratedSpanFromSpec(&{pool.pool_symbol}, {spec_idx}, &input)",
+            "}",
+            "",
+        ]
+    if arm == "family_metric":
         helper = _read(body, "metric_number_helper", path)
         if helper is None:
             raise GoRenderError(f"{path}: metric callable has no number helper")
-        lines.extend(
-            (
-                "\tprivateInput := familyMetricBuildInput{",
-                "\t\tenvelope: input.Envelope,",
-                f"\t\tvalue: {_identifier(_read(helper, 'symbol', path), path)}(input.Value),",
-                f"\t\tlabels: {values},",
-                f"\t\tconditions: {conditions},",
-                "\t}",
-                f"\treturn builder.buildGeneratedMetric({descriptor_type}{{}}, privateInput)",
-            )
-        )
-    else:
-        raise GoRenderError(f"{path}: unknown family body arm {arm}")
-    lines.extend(("}", ""))
-    return lines
-
+        parts = [f"familyID: {family_id}"]
+        if val_len:
+            parts.extend((f"valStart: {val_start}", f"valLen: {val_len}"))
+        if cond_len:
+            parts.extend((f"condStart: {cond_start}", f"condLen: {cond_len}"))
+        spec_idx = len(pool.metrics)
+        pool.metrics.append("{" + ", ".join(parts) + "}")
+        helper_sym = _identifier(_read(helper, "symbol", path), path)
+        return [
+            f"func (builder *FamilyBuilder) {symbol}(input {input_type}) (Record, error) {{",
+            f"	return builder.buildGeneratedMetricFromSpec(&{pool.pool_symbol}, {spec_idx}, input.Envelope, {helper_sym}(input.Value), &input)",
+            "}",
+            "",
+        ]
+    raise GoRenderError(f"{path}: unknown family body arm {arm}")
 
 def _structured_object_field_lines(binding: Any, position: int, *, receiver: str, target: str) -> list[str]:
     path = f"structured binding[{position}]"
@@ -1695,21 +1932,38 @@ def _render_resource_helpers(resource: Any, path: str) -> list[str]:
     return lines
 
 
-def _render_domain_body(plan: Any, file_plan: Any, path: str) -> bytes:
+def _render_domain_body(
+    plan: Any,
+    file_plan: Any,
+    path: str,
+    pool_symbol: str,
+    event_indices: dict[str, int],
+) -> bytes:
     declarations = _sequence(_read(file_plan, "declarations", path), f"{path}.declarations", maximum=4096)
+    all_inputs = _sequence(_read(plan, "inputs", path), f"{path}.inputs", maximum=4096)
     inputs = {
         (_read(item, "declaration_kind", path), _read(item, "declaration_source_id", path)): item
-        for item in _sequence(_read(plan, "inputs", path), f"{path}.inputs", maximum=4096)
+        for item in all_inputs
         if _read(item, "output_file", path) == path
+    }
+    inputs_by_symbol = {
+        _identifier(_read(item, "symbol", path), path): item for item in all_inputs
     }
     callables = {
         (_read(item, "declaration_kind", path), _read(item, "declaration_source_id", path)): item
         for item in _sequence(_read(plan, "callables", path), f"{path}.callables", maximum=8192)
         if _read(item, "output_file", path) == path
     }
+    all_structured = _sequence(_read(plan, "structured", path), f"{path}.structured", maximum=4096)
+    structured_input_types = {
+        _identifier(_read(_read(item, "encoder", path), "symbol", path), path): _type_name(
+            _read(_read(item, "encoder", path), "input_type", path), path
+        )
+        for item in all_structured
+    }
     structured = {
         _read(item, "declaration_source_id", path): item
-        for item in _sequence(_read(plan, "structured", path), f"{path}.structured", maximum=4096)
+        for item in all_structured
         if _read(item, "output_file", path) == path
     }
     structured_arms = {
@@ -1722,6 +1976,7 @@ def _render_domain_body(plan: Any, file_plan: Any, path: str) -> bytes:
         for item in _sequence(_read(plan, "descriptors", path), f"{path}.descriptors", maximum=4096)
     }
     resource = _read(plan, "resource_attributes", "GoAPIPlanIR")
+    pool = _DomainBindingPoolCollector(pool_symbol, structured_input_types)
     lines = ["package observability", ""]
     rendered: set[tuple[str, str]] = set()
     for position, declaration in enumerate(declarations):
@@ -1740,7 +1995,7 @@ def _render_domain_body(plan: Any, file_plan: Any, path: str) -> bytes:
                 marker = _read(structured_plan, "marker_method", declaration_path)
                 if marker is not None:
                     lines.extend(
-                        (f"type {symbol} interface {{", f"\t{_identifier(marker, declaration_path)}()", "}", "")
+                        (f"type {symbol} interface {{", f"	{_identifier(marker, declaration_path)}()", "}", "")
                     )
                 else:
                     lines.extend(
@@ -1778,15 +2033,27 @@ def _render_domain_body(plan: Any, file_plan: Any, path: str) -> bytes:
             if body_name == "GoMemberCallableBodyPlanIR":
                 lines.extend(_render_member_callable(callable_plan, body, declaration_path))
             elif body_name == "GoEventCallableBodyPlanIR":
-                lines.extend(_render_event_callable(callable_plan, body, declaration_path))
+                input_sym = _type_name(_read(callable_plan, "parameters", declaration_path)[0][1], declaration_path)
+                event_input = inputs_by_symbol.get(input_sym)
+                if event_input is None:
+                    raise GoRenderError(f"{declaration_path}: event input plan {input_sym!r} is missing")
+                lines.extend(
+                    _render_event_callable(callable_plan, body, event_input, pool, event_indices, declaration_path)
+                )
             elif body_name == "GoLinkCallableBodyPlanIR":
-                lines.extend(_render_link_callable(callable_plan, body, declaration_path))
+                input_sym = _type_name(_read(callable_plan, "parameters", declaration_path)[0][1], declaration_path)
+                link_input = inputs_by_symbol.get(input_sym)
+                if link_input is None:
+                    raise GoRenderError(f"{declaration_path}: link input plan {input_sym!r} is missing")
+                lines.extend(_render_link_callable(callable_plan, body, link_input, pool, declaration_path))
             elif body_name == "GoFamilyCallableBodyPlanIR":
                 input_plan = inputs.get(("family_input", key[1]))
                 descriptor = descriptors.get(key[1])
                 if input_plan is None or descriptor is None:
                     raise GoRenderError(f"{declaration_path}: family input or descriptor is missing")
-                lines.extend(_render_family_callable(callable_plan, body, input_plan, descriptor, declaration_path))
+                lines.extend(
+                    _render_family_callable(callable_plan, body, input_plan, descriptor, pool, declaration_path)
+                )
             else:
                 raise GoRenderError(f"{declaration_path}: unknown callable body arm {body_name}")
         else:
@@ -1795,6 +2062,7 @@ def _render_domain_body(plan: Any, file_plan: Any, path: str) -> bytes:
     expected = {(_read(item, "kind", path), _read(item, "source_id", path)) for item in declarations}
     if rendered != expected:
         raise GoRenderError(f"{path}: public declaration rendering is incomplete")
+    lines.extend(pool.render_pool_lines())
     for source_id, structured_plan in structured.items():
         for arm_plan in _sequence(_read(structured_plan, "arms", path), path, maximum=128):
             symbol = _identifier(_read(arm_plan, "symbol", path), path)
@@ -1804,7 +2072,6 @@ def _render_domain_body(plan: Any, file_plan: Any, path: str) -> bytes:
     if any(_read(item, "kind", path).startswith("resource_attributes_") for item in declarations):
         lines.extend(_render_resource_helpers(resource, f"{path}.resource_attributes"))
     return _go_source(lines)
-
 
 def _producer_typed_string(value: Any, path: str) -> str:
     return (
@@ -1903,6 +2170,17 @@ def _inbound_source_groups_literal(value: Any, path: str) -> str:
         )
         + "}"
     )
+
+
+def _descriptor_value_literal(descriptor_symbol: str, family_id: str, path: str) -> str:
+    fid = _go_string(family_id, path)
+    if descriptor_symbol.startswith("generatedLog"):
+        return f"generatedLogDescriptor{{id: {fid}}}"
+    if descriptor_symbol.startswith("generatedMetric"):
+        return f"generatedMetricDescriptor{{id: {fid}}}"
+    if descriptor_symbol.startswith("generatedSpan"):
+        return f"generatedSpanDescriptor{{id: {fid}}}"
+    raise GoRenderError(f"{path}: unsupported descriptor symbol {descriptor_symbol!r}")
 
 
 def _render_inbound_descriptors(lines: list[str], inbound: Any) -> None:
@@ -2445,7 +2723,8 @@ def _render_inbound_descriptors(lines: list[str], inbound: Any) -> None:
             + ","
         )
         descriptor_symbol = _identifier(_read(target, "descriptor_symbol", "target"), "target descriptor symbol")
-        lines.append(f"\t\tDescriptor: {descriptor_symbol}{{}},")
+        target_family = _string(_read(target, "family", "target"), "target family")
+        lines.append(f"\t\tDescriptor: {_descriptor_value_literal(descriptor_symbol, target_family, 'target descriptor')},")
         lines.append("\t},")
     lines.extend(
         (
@@ -2511,6 +2790,7 @@ def _render_inbound_descriptors(lines: list[str], inbound: Any) -> None:
             _read(context, "descriptor_symbol", "context"),
             "context descriptor symbol",
         )
+        context_family = _string(_read(context, "family_descriptor_id", "context"), "context family")
         lines.append(
             "\t{"
             + ", ".join(
@@ -2524,7 +2804,7 @@ def _render_inbound_descriptors(lines: list[str], inbound: Any) -> None:
                 )
             )
             + f", Capabilities: {_inbound_string_slice(_read(context, 'capabilities', 'context'), 'context capabilities')}"
-            + f", Descriptor: {descriptor_symbol}{{}}"
+            + f", Descriptor: {_descriptor_value_literal(descriptor_symbol, context_family, 'context descriptor')}"
             + "},"
         )
     lines.extend(("}", ""))
@@ -2541,7 +2821,7 @@ def _render_producer_body(producer: Any, inbound: Any, expected_path: str) -> by
     imports = _sequence(_read(file_plan, "imports", "GoProducerFilePlanIR"), "producer imports", maximum=16)
     if tuple(imports) != ("fmt",):
         raise GoRenderError("GoProducerFilePlanIR.imports: unsupported compiler import inventory")
-    lines = ["package observability", "", *_imports([(None, item) for item in imports], "producer imports")]
+    lines = ["package observability", "", *_imports([(None, "fmt"), (None, "sync")], "producer imports")]
     types = _sequence(_read(file_plan, "type_declarations", "GoProducerFilePlanIR"), "producer types", maximum=64)
     for position, declaration in enumerate(types):
         path = f"producer types[{position}]"
@@ -2605,38 +2885,54 @@ def _render_producer_body(producer: Any, inbound: Any, expected_path: str) -> by
     identity_symbol = _identifier(
         _read(variables[0], "symbol", "producer identities variable"), "producer identities variable"
     )
-    lines.append(
-        f"var {identity_symbol} = "
-        + _producer_type_name(_read(variables[0], "go_type", "identities"), "identities")
-        + "{"
-    )
-    identity_entries: list[tuple[str, str]] = []
+    identity_map_type = _producer_type_name(_read(variables[0], "go_type", "identities"), "identities")
+    lines.append("var generatedProducerIdentityList = [...]generatedProducerIdentity{")
     for position, item in enumerate(identities):
         path = f"producer identities[{position}]"
-        key = _producer_identity_key_literal(_read(item, "key", path), path, elide_type=True)
-        identity_entries.append((key, _producer_identity_literal(item, path, elide_type=True)))
-    maximum_identity_key_length = max((len(key) for key, _ in identity_entries), default=0)
-    for key, value in identity_entries:
-        lines.append("\t" + key + ": " + " " * (maximum_identity_key_length - len(key)) + value + ",")
-    lines.extend(("}", ""))
+        _producer_identity_key_literal(_read(item, "key", path), path, elide_type=True)
+        lines.append("	" + _producer_identity_literal(item, path, elide_type=True) + ",")
+    lines.extend(
+        (
+            "}",
+            "",
+            f"var {identity_symbol} = sync.OnceValue(func() {identity_map_type} {{",
+            f"	result := make({identity_map_type}, len(generatedProducerIdentityList))",
+            "	for _, item := range generatedProducerIdentityList {",
+            "		result[generatedProducerIdentityKey{EventName: item.EventName, Bucket: item.Bucket}] = item",
+            "	}",
+            "	return result",
+            "})",
+            "",
+        )
+    )
     context_symbol = _identifier(
         _read(variables[1], "symbol", "producer context sets variable"), "producer context sets variable"
     )
-    lines.append(
-        f"var {context_symbol} = "
-        + _producer_type_name(_read(variables[1], "go_type", "context sets"), "context sets")
-        + "{"
-    )
+    context_map_type = _producer_type_name(_read(variables[1], "go_type", "context sets"), "context sets")
+    lines.append("var generatedProducerContextIdentitySetList = [...]generatedProducerContextIdentitySet{")
     for position, item in enumerate(context_sets):
         path = f"producer context sets[{position}]"
         set_id = _read(item, "set_id", path)
         keys = _sequence(_read(item, "identity_keys", path), f"{path}.identity_keys", maximum=512)
-        lines.append(f"\t{_go_string(set_id, path)}: {{")
-        lines.append(f"\t\tID: {_go_string(set_id, path)},")
-        lines.append("\t\tIdentityKeys: []generatedProducerIdentityKey{")
-        lines.extend(f"\t\t\t{_producer_identity_key_literal(key, path, elide_type=True)}," for key in keys)
-        lines.extend(("\t\t},", "\t},"))
-    lines.extend(("}", ""))
+        lines.append("	{")
+        lines.append(f"		ID: {_go_string(set_id, path)},")
+        lines.append("		IdentityKeys: []generatedProducerIdentityKey{")
+        lines.extend(f"			{_producer_identity_key_literal(key, path, elide_type=True)}," for key in keys)
+        lines.extend(("		},", "	},"))
+    lines.extend(
+        (
+            "}",
+            "",
+            f"var {context_symbol} = sync.OnceValue(func() {context_map_type} {{",
+            f"	result := make({context_map_type}, len(generatedProducerContextIdentitySetList))",
+            "	for _, item := range generatedProducerContextIdentitySetList {",
+            "		result[item.ID] = item",
+            "	}",
+            "	return result",
+            "})",
+            "",
+        )
+    )
     group_symbol = _identifier(_read(variables[2], "symbol", "producer groups variable"), "producer groups variable")
     lines.append(f"var {group_symbol} = {_producer_type_name(_read(variables[2], 'go_type', 'groups'), 'groups')}{{")
     for position, (group, entry) in enumerate(zip(groups, entries)):
@@ -2649,46 +2945,50 @@ def _render_producer_body(producer: Any, inbound: Any, expected_path: str) -> by
             or _read(entry, "group_index", path) != position
         ):
             raise GoRenderError(f"{path}: lookup entry disagrees with group ordering")
-        lines.append("\t{")
-        lines.extend(
-            (
-                f"\t\tKind: {_producer_typed_string(_read(group, 'producer_kind', path), path)},",
-                f"\t\tKey: {_producer_typed_string(_read(group, 'producer_key', path), path)},",
-                f"\t\tSource: {_producer_typed_string(_read(group, 'source', path), path)},",
-                f"\t\tEventNamePolicy: {_producer_typed_string(_read(group, 'event_name_policy', path), path)},",
-                f"\t\tSeverityPolicy: {_producer_typed_string(_read(group, 'severity_policy', path), path)},",
-                f"\t\tHasDefaultIdentity: {_bool(_read(group, 'has_default_identity', path), path)},",
-                "\t\tDefaultIdentityKey: "
-                + (
-                    _producer_identity_key_literal(_read(group, "default_identity_key", path), path)
-                    if _read(group, "default_identity_key", path) is not None
-                    else "generatedProducerIdentityKey{}"
-                )
-                + ",",
-                f"\t\tContextIdentitySetID: {_go_string(_read(group, 'context_identity_set_id', path) or '', path)},",
-                f"\t\tLegacyMandatoryRules: {_producer_rule_slice(_read(group, 'legacy_mapping_mandatory_rules', path), path, 'MandatoryRule')},",
-                f"\t\tCompanionRules: {_producer_rule_slice(_read(group, 'companion_rules', path), path, 'CompanionRule')},",
-                f"\t\tCompatibility: {_producer_compatibility(_read(group, 'compatibility', path), path)},",
-            )
+        _producer_typed_string(_read(entry, "producer_kind", path), path)
+        _producer_typed_string(_read(entry, "producer_key", path), path)
+        group_parts = [
+            f"Kind: {_producer_typed_string(_read(group, 'producer_kind', path), path)}",
+            f"Key: {_producer_typed_string(_read(group, 'producer_key', path), path)}",
+            f"Source: {_producer_typed_string(_read(group, 'source', path), path)}",
+            f"EventNamePolicy: {_producer_typed_string(_read(group, 'event_name_policy', path), path)}",
+            f"SeverityPolicy: {_producer_typed_string(_read(group, 'severity_policy', path), path)}",
+        ]
+        if _read(group, "has_default_identity", path):
+            group_parts.append("HasDefaultIdentity: true")
+        default_key = _read(group, "default_identity_key", path)
+        if default_key is not None:
+            group_parts.append(f"DefaultIdentityKey: {_producer_identity_key_literal(default_key, path)}")
+        ctx_set_id = _read(group, "context_identity_set_id", path) or ""
+        if ctx_set_id:
+            group_parts.append(f"ContextIdentitySetID: {_go_string(ctx_set_id, path)}")
+        legacy_rules = _producer_rule_slice(
+            _read(group, "legacy_mapping_mandatory_rules", path), path, "MandatoryRule"
         )
-        lines.append("\t},")
+        if legacy_rules != "nil":
+            group_parts.append(f"LegacyMandatoryRules: {legacy_rules}")
+        companion_rules = _producer_rule_slice(_read(group, "companion_rules", path), path, "CompanionRule")
+        if companion_rules != "nil":
+            group_parts.append(f"CompanionRules: {companion_rules}")
+        compat = _producer_compatibility(_read(group, "compatibility", path), path)
+        if compat != "generatedProducerCompatibility{}":
+            group_parts.append(f"Compatibility: {compat}")
+        lines.append("	{" + ", ".join(group_parts) + "},")
     lines.extend(("}", ""))
     index_symbol = _identifier(_read(variables[3], "symbol", "producer index variable"), "producer index variable")
-    lines.append(f"var {index_symbol} = {_producer_type_name(_read(variables[3], 'go_type', 'index'), 'index')}{{")
-    index_entries: list[tuple[str, Any]] = []
-    for entry in entries:
-        key = (
-            "{Kind: "
-            + _producer_typed_string(_read(entry, "producer_kind", "lookup entry"), "lookup entry")
-            + ", Key: "
-            + _producer_typed_string(_read(entry, "producer_key", "lookup entry"), "lookup entry")
-            + "}"
+    index_map_type = _producer_type_name(_read(variables[3], "go_type", "index"), "index")
+    lines.extend(
+        (
+            f"var {index_symbol} = sync.OnceValue(func() {index_map_type} {{",
+            f"	result := make({index_map_type}, len({group_symbol}))",
+            f"	for index, group := range {group_symbol} {{",
+            "		result[generatedProducerLookupKey{Kind: group.Kind, Key: group.Key}] = index",
+            "	}",
+            "	return result",
+            "})",
+            "",
         )
-        index_entries.append((key, _read(entry, "group_index", "lookup entry")))
-    maximum_key_length = max((len(key) for key, _ in index_entries), default=0)
-    for key, group_index in index_entries:
-        lines.append("\t" + key + ": " + " " * (maximum_key_length - len(key)) + f"{group_index},")
-    lines.extend(("}", ""))
+    )
     functions = _sequence(_read(file_plan, "functions", "GoProducerFilePlanIR"), "producer functions", maximum=16)
     copy_operations = tuple(
         (
@@ -2791,70 +3091,72 @@ def _render_producer_body(producer: Any, inbound: Any, expected_path: str) -> by
     lines.extend(
         (
             "func lookupGeneratedProducerGroup(kind ProducerKind, key ProducerKey) (generatedProducerGroup, bool) {",
-            "\tindex, ok := generatedProducerGroupIndex[generatedProducerLookupKey{Kind: kind, Key: key}]",
-            "\tif !ok { return generatedProducerGroup{}, false }",
-            "\treturn generatedProducerGroups[index], true",
+            f"	index, ok := {index_symbol}()[generatedProducerLookupKey{{Kind: kind, Key: key}}]",
+            "	if !ok { return generatedProducerGroup{}, false }",
+            f"	return {group_symbol}[index], true",
             "}",
             "",
             "func resolveGeneratedProducerIdentity(kind ProducerKind, key ProducerKey, context ClassificationContext) (generatedProducerIdentity, error) {",
-            "\tgroup, ok := lookupGeneratedProducerGroup(kind, key)",
-            '\tif !ok { return generatedProducerIdentity{}, fmt.Errorf("unknown generated producer classification %s/%s", kind, key) }',
-            '\thasBucket := context.Bucket != ""',
-            '\thasEventName := context.EventName != ""',
-            '\tif hasBucket != hasEventName { return generatedProducerIdentity{}, fmt.Errorf("generated producer context identity requires bucket and event name together") }',
-            "\tselectIdentity := func(identityKey generatedProducerIdentityKey) (generatedProducerIdentity, bool) {",
-            "\t\tidentity, found := generatedProducerIdentities[identityKey]",
-            "\t\tif !found { return generatedProducerIdentity{}, false }",
-            "\t\tidentity.LegacyMandatoryRules = append([]MandatoryRule(nil), group.LegacyMandatoryRules...)",
-            "\t\tidentity.CompanionRules = append([]CompanionRule(nil), group.CompanionRules...)",
-            "\t\treturn identity, true",
-            "\t}",
-            "\tselectContext := func() (generatedProducerIdentity, bool) {",
-            "\t\tset, found := generatedProducerContextIdentitySets[group.ContextIdentitySetID]",
-            "\t\tif !found { return generatedProducerIdentity{}, false }",
-            "\t\tfor _, identityKey := range set.IdentityKeys {",
-            "\t\t\tif identityKey.Bucket == context.Bucket && identityKey.EventName == context.EventName { return selectIdentity(identityKey) }",
-            "\t\t}",
-            "\t\treturn generatedProducerIdentity{}, false",
-            "\t}",
-            "\tswitch group.EventNamePolicy {",
-            "\tcase EventNameFixed:",
-            "\t\tidentity, found := selectIdentity(group.DefaultIdentityKey)",
-            '\t\tif !group.HasDefaultIdentity || !found { return generatedProducerIdentity{}, fmt.Errorf("generated producer fixed identity is unavailable") }',
-            '\t\tif hasBucket && (identity.Bucket != context.Bucket || identity.EventName != context.EventName) { return generatedProducerIdentity{}, fmt.Errorf("generated producer fixed identity disagrees with supplied context") }',
-            "\t\treturn identity, nil",
-            "\tcase EventNameContextOptional:",
-            "\t\tif !hasBucket {",
-            "\t\t\tidentity, found := selectIdentity(group.DefaultIdentityKey)",
-            '\t\t\tif !group.HasDefaultIdentity || !found { return generatedProducerIdentity{}, fmt.Errorf("generated producer default identity is unavailable") }',
-            "\t\t\treturn identity, nil",
-            "\t\t}",
-            "\t\tif identity, found := selectContext(); found { return identity, nil }",
-            "\tcase EventNameContextRequired:",
-            '\t\tif !hasBucket { return generatedProducerIdentity{}, fmt.Errorf("generated producer classification requires a context identity") }',
-            "\t\tif identity, found := selectContext(); found { return identity, nil }",
-            "\t}",
-            '\treturn generatedProducerIdentity{}, fmt.Errorf("generated producer context identity is not registered for %s/%s", kind, key)',
+            "	group, ok := lookupGeneratedProducerGroup(kind, key)",
+            '	if !ok { return generatedProducerIdentity{}, fmt.Errorf("unknown generated producer classification %s/%s", kind, key) }',
+            '	hasBucket := context.Bucket != ""',
+            '	hasEventName := context.EventName != ""',
+            '	if hasBucket != hasEventName { return generatedProducerIdentity{}, fmt.Errorf("generated producer context identity requires bucket and event name together") }',
+            f"	identities := {identity_symbol}()",
+            "	selectIdentity := func(identityKey generatedProducerIdentityKey) (generatedProducerIdentity, bool) {",
+            "		identity, found := identities[identityKey]",
+            "		if !found { return generatedProducerIdentity{}, false }",
+            "		identity.LegacyMandatoryRules = append([]MandatoryRule(nil), group.LegacyMandatoryRules...)",
+            "		identity.CompanionRules = append([]CompanionRule(nil), group.CompanionRules...)",
+            "		return identity, true",
+            "	}",
+            "	selectContext := func() (generatedProducerIdentity, bool) {",
+            f"		set, found := {context_symbol}()[group.ContextIdentitySetID]",
+            "		if !found { return generatedProducerIdentity{}, false }",
+            "		for _, identityKey := range set.IdentityKeys {",
+            "			if identityKey.Bucket == context.Bucket && identityKey.EventName == context.EventName { return selectIdentity(identityKey) }",
+            "		}",
+            "		return generatedProducerIdentity{}, false",
+            "	}",
+            "	switch group.EventNamePolicy {",
+            "	case EventNameFixed:",
+            "		identity, found := selectIdentity(group.DefaultIdentityKey)",
+            '		if !group.HasDefaultIdentity || !found { return generatedProducerIdentity{}, fmt.Errorf("generated producer fixed identity is unavailable") }',
+            '		if hasBucket && (identity.Bucket != context.Bucket || identity.EventName != context.EventName) { return generatedProducerIdentity{}, fmt.Errorf("generated producer fixed identity disagrees with supplied context") }',
+            "		return identity, nil",
+            "	case EventNameContextOptional:",
+            "		if !hasBucket {",
+            "			identity, found := selectIdentity(group.DefaultIdentityKey)",
+            '			if !group.HasDefaultIdentity || !found { return generatedProducerIdentity{}, fmt.Errorf("generated producer default identity is unavailable") }',
+            "			return identity, nil",
+            "		}",
+            "		if identity, found := selectContext(); found { return identity, nil }",
+            "	case EventNameContextRequired:",
+            '		if !hasBucket { return generatedProducerIdentity{}, fmt.Errorf("generated producer classification requires a context identity") }',
+            "		if identity, found := selectContext(); found { return identity, nil }",
+            "	}",
+            '	return generatedProducerIdentity{}, fmt.Errorf("generated producer context identity is not registered for %s/%s", kind, key)',
             "}",
             "",
             "func generatedProducerGroupIdentities(group generatedProducerGroup) []generatedProducerIdentity {",
-            "\tresult := make([]generatedProducerIdentity, 0)",
-            "\tappendIdentity := func(identityKey generatedProducerIdentityKey) {",
-            "\t\tidentity, found := generatedProducerIdentities[identityKey]",
-            '\t\tif !found { panic("generated producer identity key is unavailable") }',
-            "\t\tidentity.LegacyMandatoryRules = append([]MandatoryRule(nil), group.LegacyMandatoryRules...)",
-            "\t\tidentity.CompanionRules = append([]CompanionRule(nil), group.CompanionRules...)",
-            "\t\tresult = append(result, identity)",
-            "\t}",
-            "\tif group.HasDefaultIdentity { appendIdentity(group.DefaultIdentityKey) }",
-            '\tif group.ContextIdentitySetID != "" {',
-            "\t\tset, found := generatedProducerContextIdentitySets[group.ContextIdentitySetID]",
-            '\t\tif !found { panic("generated producer context identity set is unavailable") }',
-            "\t\tfor _, identityKey := range set.IdentityKeys {",
-            "\t\t\tappendIdentity(identityKey)",
-            "\t\t}",
-            "\t}",
-            "\treturn result",
+            "	result := make([]generatedProducerIdentity, 0)",
+            f"	identities := {identity_symbol}()",
+            "	appendIdentity := func(identityKey generatedProducerIdentityKey) {",
+            "		identity, found := identities[identityKey]",
+            '		if !found { panic("generated producer identity key is unavailable") }',
+            "		identity.LegacyMandatoryRules = append([]MandatoryRule(nil), group.LegacyMandatoryRules...)",
+            "		identity.CompanionRules = append([]CompanionRule(nil), group.CompanionRules...)",
+            "		result = append(result, identity)",
+            "	}",
+            "	if group.HasDefaultIdentity { appendIdentity(group.DefaultIdentityKey) }",
+            '	if group.ContextIdentitySetID != "" {',
+            f"		set, found := {context_symbol}()[group.ContextIdentitySetID]",
+            '		if !found { panic("generated producer context identity set is unavailable") }',
+            "		for _, identityKey := range set.IdentityKeys {",
+            "			appendIdentity(identityKey)",
+            "		}",
+            "	}",
+            "	return result",
             "}",
             "",
         )
@@ -3465,6 +3767,12 @@ def render_go_candidate(index: Any, plan: Any | None = None) -> GoRenderCandidat
             raise GoRenderError(f"{owner}: candidate-render-index digest disagrees")
 
     header = canonical_go_header(materialized, candidate, symbol_table)
+    event_indices = _event_contract_index_map(plan)
+    domain_pool_symbols = {
+        EXACT_GO_OUTPUT_PATHS[3]: "generatedGenAIBindingPools",
+        EXACT_GO_OUTPUT_PATHS[4]: "generatedSecurityBindingPools",
+        EXACT_GO_OUTPUT_PATHS[5]: "generatedOperationsBindingPools",
+    }
     rendered_files: list[tuple[str, bytes, tuple[GoDeclarationKey, ...]]] = []
     expected_keys: list[GoDeclarationKey] = []
     for file_plan, path in zip(files, EXACT_GO_OUTPUT_PATHS):
@@ -3480,7 +3788,7 @@ def render_go_candidate(index: Any, plan: Any | None = None) -> GoRenderCandidat
         elif path == EXACT_GO_OUTPUT_PATHS[2]:
             body = _render_producer_body(producer, inbound, path)
         elif path in EXACT_GO_OUTPUT_PATHS[3:6]:
-            body = _render_domain_body(plan, file_plan, path)
+            body = _render_domain_body(plan, file_plan, path, domain_pool_symbols[path], event_indices)
         elif path == EXACT_GO_OUTPUT_PATHS[6]:
             body = _render_fixture_body(fixture, path)
         else:

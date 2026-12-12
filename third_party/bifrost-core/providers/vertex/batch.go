@@ -2,15 +2,14 @@ package vertex
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
-	"strconv"
-	"strings"
-	"time"
-
-	"github.com/bytedance/sonic"
 	"github.com/maximhq/bifrost/core/providers/gemini"
 	providerUtils "github.com/maximhq/bifrost/core/providers/utils"
 	"github.com/maximhq/bifrost/core/schemas"
+	"strconv"
+	"strings"
+	"time"
 )
 
 // vertexBatchCustomIDLabel is the request label used to carry the Bifrost custom_id
@@ -130,7 +129,7 @@ func vertexBatchJobToBifrost(job *VertexBatchPredictionJob) schemas.BifrostBatch
 // parseVertexJobAPIError parses a Vertex AI error response (same envelope as GCS).
 func parseVertexJobAPIError(body []byte, statusCode int, op string) *schemas.BifrostError {
 	var apiErr gcsErrorBody
-	_ = sonic.Unmarshal(body, &apiErr)
+	_ = json.Unmarshal(body, &apiErr)
 	msg := apiErr.Error.Message
 	if msg == "" {
 		msg = fmt.Sprintf("Vertex %s failed with HTTP %d", op, statusCode)
@@ -196,7 +195,7 @@ func vertexConvertRequestsToJSONL(requests []schemas.BatchRequestItem) ([]byte, 
 				return nil, fmt.Errorf("failed to marshal batch request item %d (custom_id %q): %w", i, item.CustomID, err)
 			}
 			converted := map[string]interface{}{}
-			if err := sonic.Unmarshal(reqBytes, &converted); err != nil {
+			if err := json.Unmarshal(reqBytes, &converted); err != nil {
 				return nil, fmt.Errorf("failed to unmarshal batch request item %d (custom_id %q): %w", i, item.CustomID, err)
 			}
 			body = converted

@@ -48,10 +48,6 @@ func devinSandboxHookScript() string {
 	return path.Join(SandboxHookDir, "devin-hook.sh")
 }
 
-func init() {
-	registerHookOnlySandboxRenderer("devin", renderDevinSandboxArtifacts)
-}
-
 // renderDevinSandboxArtifacts renders the Devin CLI overlay: the sandbox hook
 // scripts and a user config.json that registers the hook for every event of
 // the resolved contract, with its root-owned template.

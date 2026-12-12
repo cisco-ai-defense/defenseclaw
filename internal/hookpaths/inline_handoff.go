@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	"mvdan.cc/sh/v3/syntax"
 
@@ -16,7 +17,7 @@ import (
 
 // inlineInterpreterNames are the substrings a command holds when it can run
 // an inline-code interpreter (actionfacts.InlineCodeHandoff).
-var inlineInterpreterNames = tminTable(tminInterpreters)
+var inlineInterpreterNames = sync.OnceValue(func() []string { return tminTable(tminInterpreters) })
 
 // InlineMaxShellDepth bounds how many nested shell -c bodies (and launcher
 // bodies: su -c, script -c, ssh) the hand-off reader opens. A body past it
@@ -84,7 +85,7 @@ type InlineHandedPath struct {
 // actionfacts.InlineChainRounds, shell bodies nested deeper than
 // InlineMaxShellDepth (the bound rule: the call is at least the unknown tier).
 func InlineHandedPaths(command, cwd, home string) ([]InlineHandedPath, bounded.CapSet) {
-	if !filepath.IsAbs(cwd) || !containsAny(command, inlineInterpreterNames) {
+	if !filepath.IsAbs(cwd) || !containsAny(command, inlineInterpreterNames()) {
 		return nil, bounded.CapSet{}
 	}
 	file, ok := parseShell(command)

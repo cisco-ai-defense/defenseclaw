@@ -14,7 +14,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/defenseclaw/defenseclaw/internal/gateway/connector"
+	"github.com/defenseclaw/defenseclaw/internal/connectorsurface"
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector/hookexec"
 )
 
@@ -37,7 +37,7 @@ func applyCoworkContext(opts *hookexec.Options) {
 	if !ok {
 		return
 	}
-	if connector.ClassifyAgentSurface("claudecode", hookAgentExecutable(), nil) != connector.HostSurfaceDesktop {
+	if connectorsurface.ClassifyAgentSurface("claudecode", hookAgentExecutable(), nil) != connectorsurface.HostSurfaceDesktop {
 		return
 	}
 	opts.Cowork = &cowork

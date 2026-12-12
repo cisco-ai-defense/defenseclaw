@@ -5,8 +5,8 @@ package hookpaths
 
 import (
 	"path/filepath"
-	"regexp"
 	"strings"
+	"sync"
 
 	"github.com/defenseclaw/defenseclaw/internal/lazyregexp"
 	"github.com/defenseclaw/defenseclaw/internal/sensor/tactics"
@@ -27,8 +27,10 @@ var (
 	pythonLiteralPathLinkCall = lazyregexp.New(`(?:^|[^.\w])((?:pathlib\.)?)Path\(\s*(?:'([^'"\\\n]*)'|"([^'"\\\n]*)")\s*\)\.(hard|sym)link_to\(\s*(?:'([^'"\\\n]*)'|"([^'"\\\n]*)")\s*\)`)
 	pythonImportsPathlib      = lazyregexp.New(`(?:^|[;\n])[ \t]*import[ \t]+pathlib[ \t]*(?:[;\n]|$)`)
 	pythonImportsPath         = lazyregexp.New(`(?:^|[;\n])[ \t]*from[ \t]+pathlib[ \t]+import[ \t]+Path[ \t]*(?:[;\n]|$)`)
-	pythonProgramName         = regexp.MustCompile(`^python(?:3(?:\.[0-9]+)?)?$`)
-	pythonInlineOptions       = map[string]bool{"-I": true, "-E": true, "-s": true, "-S": true, "-B": true, "-u": true, "-q": true}
+	pythonProgramName         = lazyregexp.New(`^python(?:3(?:\.[0-9]+)?)?$`)
+	pythonInlineOptions       = sync.OnceValue(func() map[string]bool {
+		return map[string]bool{"-I": true, "-E": true, "-s": true, "-S": true, "-B": true, "-u": true, "-q": true}
+	})
 )
 
 // addPythonLiteralLinks reads the link text of a command whose only link
@@ -65,7 +67,7 @@ func (l *shellLinks) addPythonLiteralLinks(file *syntax.File, command, cwd, home
 			}
 			last := len(call.Args) - 1
 			for _, option := range call.Args[1 : last-1] {
-				if value, static := StaticWord(option, home); !static || !pythonInlineOptions[value] {
+				if value, static := StaticWord(option, home); !static || !pythonInlineOptions()[value] {
 					return true
 				}
 			}

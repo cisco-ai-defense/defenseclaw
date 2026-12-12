@@ -5878,6 +5878,7 @@ func (p *GuardrailProxy) toolCallAction(ctx context.Context, toolName, args stri
 			ActiveHome:      hookActiveHome(ctx),
 			WindowsHookHost: windowsHookHost() && !p.toolCallSecureClient(ctx),
 			WindowsPowerShellShell: windowsHookHost() && !p.toolCallSecureClient(ctx) &&
+				!v2LooksUnmistakablePOSIXOrZsh(args) &&
 				windowsToolRunsPowerShell(connectorName, toolName),
 		},
 		LegacyText:         args,
@@ -5894,7 +5895,16 @@ func (p *GuardrailProxy) toolCallAction(ctx context.Context, toolName, args stri
 			)
 		},
 	}
-	withWindowsShellDialect(&action, windowsHookHost() && !p.toolCallSecureClient(ctx))
+	proxyWinDialect := windowsHookHost() && !p.toolCallSecureClient(ctx) && !v2LooksUnmistakablePOSIXOrZsh(args)
+	if cmdText, ok := trustedBashCommandInput(action.Input); ok && v2LooksUnmistakablePOSIXOrZsh(cmdText) {
+		proxyWinDialect = false
+		action.Input.WindowsPowerShellShell = false
+	}
+	if runtime.GOOS == "windows" && windowsShapedPath(action.Input.ActiveHome) && explicitPOSIXPathForHome(action.Input.CWD, action.Input.ActiveHome) && !v2HasDriveBackslash(args) && !v2LooksNativePowerShellCommand(args) {
+		proxyWinDialect = false
+		action.Input.WindowsPowerShellShell = false
+	}
+	withWindowsShellDialect(&action, proxyWinDialect)
 	return action
 }
 
@@ -6051,6 +6061,7 @@ func proxyPOSIXReading(action trustedActionRequest) (trustedActionRequest, bool)
 	}
 	action.Input.DialectHint = ""
 	action.windowsShellDialect, action.windowsDialectReadings, action.windowsPowerShellReading = false, false, nil
+	action.grammarPlacementTwin = false
 	return action, true
 }
 
@@ -6177,6 +6188,7 @@ func (p *GuardrailProxy) inspectToolCalls(ctx context.Context, toolCallsJSON jso
 		// of rel keeps its severity on this route without one more full
 		// dispatch of the call (FIXLEAD ruling 2026-11-28 on p99).
 		bare := proxyBareReading(p.connectorName(), toolName, args)
+		bare.PolicyTier, bare.Tiers, bare.StrictPolicy = action.PolicyTier, action.Tiers, action.StrictPolicy
 		bareLegacy := false
 		if legacy, ok := proxySemicolonPartialReading(bare, findings); ok {
 			bare, bareLegacy = legacy, true

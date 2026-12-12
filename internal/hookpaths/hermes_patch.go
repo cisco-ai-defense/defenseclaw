@@ -48,6 +48,13 @@ func hermesReplaceEditArgs(args json.RawMessage) (json.RawMessage, bool) {
 		}
 		edit["replace_all"] = all
 	}
+	for k, raw := range fields {
+		switch k {
+		case "mode", "path", "old_string", "new_string", "replace_all":
+			continue
+		}
+		edit[k] = raw
+	}
 	encoded, err := json.Marshal(edit)
 	return encoded, err == nil
 }

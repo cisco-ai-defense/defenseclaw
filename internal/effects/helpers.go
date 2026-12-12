@@ -39,7 +39,18 @@ func (w *walker) stripWrappers(words []Word) (inner []Word, wrappers []string, f
 			break
 		}
 		name := programBasename(wd.Value, w.o.flavor())
-		row, ok := wrapperTable[name]
+		if strings.ContainsAny(wd.Value, "/\\") {
+			if name == "command" || name == "builtin" || name == "exec" ||
+				(name == "env" && wd.Value != "/usr/bin/env" && wd.Value != "/bin/env") {
+				break
+			}
+		} else if (name == "command" || name == "builtin") && w.curDialect == DialectPOSIX && w.funcs[funcKey(name, DialectPOSIX)] {
+			break
+		}
+		row, ok := wrapperTable()[name]
+		if !ok && w.o.TrackDirStack {
+			row, ok = parityWrapperLookup(name, words[i+1:])
+		}
 		if !ok || !row.applies(words[i+1:]) {
 			break
 		}
@@ -83,7 +94,7 @@ func (w *walker) stripWrappers(words []Word) (inner []Word, wrappers []string, f
 		var child []Word
 		child, i = p.child(words, i)
 		unaccounted = unaccounted || p.unaccounted
-		if p.login && i < len(words) && words[i].Static && shellPrograms[programBasename(words[i].Value, w.o.flavor())] {
+		if p.login && i < len(words) && words[i].Static && shellPrograms()[programBasename(words[i].Value, w.o.flavor())] {
 			w.spec.cwdDyn = true // a login shell reads profile files that may change its folder
 		}
 		if child != nil {
@@ -111,6 +122,7 @@ type wrapperParse struct {
 	login       bool
 	appendOut   bool
 	foreignUser bool
+	skipChdir   bool
 	shellText   *Word  // the value of a shell-text option (script -c, flock -c)
 	execMode    bool   // watch -x: the child words are an argv, not shell text
 	replace     string // xargs -I STR: the child words holding STR get a name from input
@@ -135,6 +147,18 @@ func (p *wrapperParse) options(words []Word, i int) int {
 					p.w.spec.set(n, "", false)
 					i++
 					continue
+				}
+			}
+			// Dynamic valued long option (e.g. chroot --userspec="$U", nsenter --wd="$D"):
+			// consume it as a valued option rather than treating it as NEWROOT / child.
+			if len(nw.Segs) > 0 && nw.Segs[0].Var == "" && strings.HasPrefix(nw.Segs[0].Lit, "--") {
+				if eq := strings.IndexByte(nw.Segs[0].Lit, '='); eq > 2 {
+					fn := nw.Segs[0].Lit[:eq]
+					if full, ok := row.longName(fn); ok && row.isValued(full) {
+						p.apply(full, Word{Static: false}, true)
+						i++
+						continue
+					}
 				}
 			}
 			break
@@ -195,6 +219,9 @@ func (p *wrapperParse) long(words []Word, i int) int {
 		return i + 1
 	}
 	if !p.row.isValued(fn) {
+		if p.name == "chroot" && fn == "--skip-chdir" {
+			p.skipChdir = true
+		}
 		if hasInline && !p.row.optionalLong(fn) {
 			p.unaccounted = true // a switch given a value
 		}
@@ -258,7 +285,8 @@ func (p *wrapperParse) apply(fn string, val Word, has bool) {
 		p.markForeignUser(val)
 	case has && hasName(row.chdir, fn):
 		if val.Static {
-			p.w.spec.chdir, p.w.spec.chdirSet = val.Value, true
+			p.w.spec.chdirs = append(p.w.spec.chdirs, val.Value)
+			p.w.spec.chdirSet = true
 		} else {
 			p.w.spec.cwdDyn = true
 		}
@@ -271,7 +299,7 @@ func (p *wrapperParse) apply(fn string, val Word, has bool) {
 		p.w.spec.dropHome = true
 	case has && hasName(row.unset, fn):
 		if val.Static {
-			p.w.spec.set(val.Value, "", false)
+			p.w.spec.unsetVar(val.Value)
 		}
 	case has && hasName(row.argv0, fn):
 		if !val.Static || strings.HasPrefix(val.Value, "-") {
@@ -323,12 +351,16 @@ func (p *wrapperParse) child(words []Word, i int) ([]Word, int) {
 	}
 	// skip leading positionals (DURATION, host, dir, mask, priority, lock file).
 	for s := 0; s < row.posSkip && i < len(words); s++ {
-		if p.name == "chroot" && s == 0 {
+		if p.name == "chroot" && s == 0 && !p.skipChdir {
 			// chroot NEWROOT starts the command in / of the new root: the real
 			// / when NEWROOT is /, else a folder the walk cannot place
 			// (rel-1-0-10:GAP-1483: chroot / sh <<E wrote in the caller folder).
 			if words[i].Static && cleanPOSIX(words[i].Value) == "/" {
-				p.w.spec.chdir, p.w.spec.chdirSet = "/", true
+				p.w.spec.chdirs = append(p.w.spec.chdirs, "/")
+				p.w.spec.chdirSet = true
+			} else if p.w.o.TrackDirStack && words[i].Static && p.w.o.Home != "" && cleanPOSIX(words[i].Value) == cleanPOSIX(p.w.o.Home) {
+				p.w.spec.chdirs = append(p.w.spec.chdirs, cleanPOSIX(words[i].Value))
+				p.w.spec.chdirSet = true
 			} else {
 				p.w.spec.cwdDyn = true
 			}
@@ -414,13 +446,15 @@ func (p *wrapperParse) child(words []Word, i int) ([]Word, int) {
 func replacedWords(in []Word, repl string) []Word {
 	out := make([]Word, len(in))
 	copy(out, in)
-	shell := len(in) > 0 && in[0].Static && shellPrograms[programBasename(in[0].Value, FlavorPOSIX)]
+	shell := len(in) > 0 && in[0].Static && shellPrograms()[programBasename(in[0].Value, FlavorPOSIX)]
 	for k := 1; k < len(out); k++ {
 		if shell && out[k-1].Static && out[k-1].Value == "-c" {
 			continue
 		}
-		if repl == "\x00dynamic" || out[k].Static && strings.Contains(out[k].Value, repl) {
+		if repl == "\x00dynamic" {
 			out[k] = Word{Reason: ReasonDynamicExpansion, Span: out[k].Span}
+		} else if out[k].Static && strings.Contains(out[k].Value, repl) {
+			out[k] = Word{Value: out[k].Value, Reason: ReasonDynamicExpansion, Span: out[k].Span}
 		}
 	}
 	return out
@@ -602,7 +636,7 @@ func cap8k(s string) string {
 // inferDialect picks a grammar when none is forced.
 func inferDialect(call Call, o Options) Dialect {
 	if o.flavor() == FlavorWindows {
-		if looksPowerShell(call.Command) {
+		if looksPowerShell(call.Command) || PowerShellGrammarOnly(call.Command) {
 			return DialectPowerShell
 		}
 		return DialectCMD

@@ -5,7 +5,7 @@ package config
 
 import (
 	"fmt"
-	"regexp"
+	"github.com/defenseclaw/defenseclaw/internal/lazyregexp"
 	"strings"
 )
 
@@ -71,7 +71,7 @@ func (t TrustedConnectorConfig) EffectiveRoute() string {
 	return TrustedConnectorRouteAgentGateway
 }
 
-var trustedConnectorNamePattern = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
+var trustedConnectorNamePattern = lazyregexp.New(`^[a-z][a-z0-9_-]{0,31}$`)
 
 // trustedConnectorAdminAccounts are account spellings that are always an
 // administrator or a system account, refused before any lookup.

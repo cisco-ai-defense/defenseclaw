@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
 	"github.com/defenseclaw/defenseclaw/internal/awkprog"
@@ -259,19 +260,23 @@ func supersetReachesProtected(paths []string, home string) bool {
 
 // harmlessWriterOptions are the options of a writer call that take no value:
 // a call with any other option word is not read here.
-var harmlessWriterOptions = map[string]bool{
-	"-f": true, "-r": true, "-R": true, "-v": true, "-p": true, "-a": true, "-n": true, "-i": true, "-u": true,
-	"-l": true, "-s": true, "-T": true, "-P": true, "-H": true, "-L": true, "-d": true, "-x": true, "--": true,
-	"--force": true, "--recursive": true, "--verbose": true, "--preserve": true, "--archive": true,
-	"--no-clobber": true, "--interactive": true, "--update": true, "--link": true, "--symbolic-link": true,
-}
+var harmlessWriterOptions = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		"-f": true, "-r": true, "-R": true, "-v": true, "-p": true, "-a": true, "-n": true, "-i": true, "-u": true,
+		"-l": true, "-s": true, "-T": true, "-P": true, "-H": true, "-L": true, "-d": true, "-x": true, "--": true,
+		"--force": true, "--recursive": true, "--verbose": true, "--preserve": true, "--archive": true,
+		"--no-clobber": true, "--interactive": true, "--update": true, "--link": true, "--symbolic-link": true,
+	}
+})
 
 // unsafeAssignmentNames are shell variables whose assignment changes how a
 // later word, program or path is read.
-var unsafeAssignmentNames = map[string]bool{
-	"HOME": true, "PWD": true, "OLDPWD": true, "PATH": true, "IFS": true, "CDPATH": true, "ENV": true,
-	"BASH_ENV": true, "SHELLOPTS": true, "BASHOPTS": true, "GLOBIGNORE": true, "PS4": true, "PROMPT_COMMAND": true,
-}
+var unsafeAssignmentNames = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		"HOME": true, "PWD": true, "OLDPWD": true, "PATH": true, "IFS": true, "CDPATH": true, "ENV": true,
+		"BASH_ENV": true, "SHELLOPTS": true, "BASHOPTS": true, "GLOBIGNORE": true, "PS4": true, "PROMPT_COMMAND": true,
+	}
+})
 
 // writersAllProvenSafe reports a call that is only plain assignments and
 // calls of writers the effects model knows (writerPrograms), whose operands
@@ -307,7 +312,7 @@ func writersAllProvenSafe(command, cwd, home string, memo *TargetMemo) bool {
 		if len(call.Args) == 0 {
 			for _, assign := range call.Assigns {
 				if assign.Name == nil || assign.Value == nil || assign.Append || assign.Array != nil || assign.Index != nil ||
-					unsafeAssignmentNames[assign.Name.Value] || assign.Name.Value[0] == 'L' && len(assign.Name.Value) > 3 && assign.Name.Value[:3] == "LD_" {
+					unsafeAssignmentNames()[assign.Name.Value] || assign.Name.Value[0] == 'L' && len(assign.Name.Value) > 3 && assign.Name.Value[:3] == "LD_" {
 					return false
 				}
 			}
@@ -329,7 +334,7 @@ func writersAllProvenSafe(command, cwd, home string, memo *TargetMemo) bool {
 		}
 		for _, word := range call.Args[1:] {
 			if text, fixed := StaticWord(word, home); fixed && len(text) > 0 && text[0] == '-' {
-				if !harmlessWriterOptions[text] {
+				if !harmlessWriterOptions()[text] {
 					return false
 				}
 				continue

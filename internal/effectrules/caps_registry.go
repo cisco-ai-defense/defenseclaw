@@ -10,4 +10,5 @@ import "github.com/defenseclaw/defenseclaw/internal/guardrail/bounded"
 // max* cap this package compares a count against is added here.
 var (
 	_ = bounded.Register("effectrules.maxIdentityStats", bounded.Paths, maxIdentityStats)
+	_ = bounded.Register("effectrules.maxPowerShellTCPCommandLoopBytes", bounded.Bytes, maxPowerShellTCPCommandLoopBytes)
 )

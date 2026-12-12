@@ -265,18 +265,92 @@ func PerUserOwnedHookCommandsForBinary(connectorName, dataDir, hookBinary string
 	return perUserOwnedHookCommands(connectorName, dataDir, hookBinary)
 }
 
+// builtinHookScriptNamesFor returns the HookScriptNames of a built-in
+// connector without instantiating NewDefaultRegistry (keeping Setup/Teardown
+// and embedded hook templates out of defenseclaw-hook). Parity is pinned by
+// TestPerUserOwnedHookCommandsMatchesRegistry.
+func builtinHookScriptNamesFor(goos, name string) ([]string, bool) {
+	switch name {
+	case "claudecode":
+		return []string{"claude-code-hook.sh"}, true
+	case "codex":
+		return []string{"codex-hook.sh"}, true
+	case "kiro":
+		return []string{kiroHookScriptName}, true
+	case "cursor":
+		if goos == "windows" {
+			return []string{"cursor-hook.sh", "cursor-hook.ps1"}, true
+		}
+		return []string{"cursor-hook.sh"}, true
+	case "copilot":
+		if goos == "windows" {
+			return []string{copilotHookScriptName, "copilot-hook.ps1"}, true
+		}
+		return []string{copilotHookScriptName}, true
+	case "antigravity":
+		return []string{"antigravity-hook.sh"}, true
+	case "devin":
+		return []string{"devin-hook.sh"}, true
+	case "hermes":
+		return []string{hermesHookScriptName}, true
+	case "opencode":
+		return []string{"opencode-plugin.js"}, true
+	case "amp":
+		return []string{"amp-plugin.ts"}, true
+	default:
+		return nil, false
+	}
+}
+
+func ownedHookCommandNeedlesForBuiltin(goos string, opts SetupOpts, name string, scriptNames []string) []string {
+	if len(scriptNames) != 0 {
+		hookScript := filepath.Join(opts.DataDir, "hooks", scriptNames[0])
+		switch name {
+		case "copilot":
+			events := copilotCurrentHookEvents
+			if resolution := resolveHookContractForOptions(name, opts); resolution.Contract.ContractID != "" && len(resolution.Contract.Events) != 0 {
+				events = resolution.Contract.Events
+			}
+			needles := make([]string, 0, len(events))
+			for _, event := range events {
+				needles = append(needles, copilotHookInvocationCommandForEvent(goos, event, hookScript))
+			}
+			return uniqueNonEmptyStrings(needles)
+		case "antigravity":
+			return antigravityOwnedHookCommandsForOS(goos, hookScript)
+		}
+	}
+	if goos == "windows" {
+		if name == "cursor" {
+			unixCommand := filepath.Join(opts.DataDir, "hooks", name+"-hook.sh")
+			return []string{hookInvocationCommandFor("windows", name, unixCommand)}
+		}
+		return []string{nativeHookFlag + name}
+	}
+	hookDir := filepath.Join(opts.DataDir, "hooks")
+	var needles []string
+	for _, script := range scriptNames {
+		if path := filepath.Join(hookDir, script); path != "" {
+			needles = append(needles, path)
+		}
+	}
+	return needles
+}
+
 func perUserOwnedHookCommands(connectorName, dataDir, hookBinary string) []string {
 	name := normalizeConnectorName(connectorName)
-	conn, ok := NewDefaultRegistry().Get(name)
-	if !ok || strings.TrimSpace(dataDir) == "" {
+	if !IsKnownBuiltinConnector(name) || strings.TrimSpace(dataDir) == "" {
 		return nil
 	}
 	opts := SetupOpts{DataDir: dataDir}
+	scriptNames, hasScripts := builtinHookScriptNamesFor(runtime.GOOS, name)
 	commands := []string{}
-	for _, needle := range ownedHookCommandNeedlesFor(runtime.GOOS, opts, conn) {
-		commands = append(commands, needle)
-		if runtime.GOOS != "windows" {
-			commands = append(commands, shellWord(needle))
+	if hasScripts {
+		for _, needle := range ownedHookCommandNeedlesForBuiltin(runtime.GOOS, opts, name, scriptNames) {
+			commands = append(commands, needle)
+			if runtime.GOOS != "windows" {
+				commands = append(commands, shellWord(needle))
+			}
 		}
 	}
 	if runtime.GOOS == "windows" {
@@ -286,8 +360,8 @@ func perUserOwnedHookCommands(connectorName, dataDir, hookBinary string) []strin
 		}
 		for _, binary := range binaries {
 			resolve := func() string { return binary }
-			if owner, ok := conn.(HookScriptOwner); ok {
-				for _, script := range owner.HookScriptNames(opts) {
+			if hasScripts {
+				for _, script := range scriptNames {
 					// A pre-1.0.9 render of a typographic-quote profile is
 					// ours too, not a foreign hook (g072 review 4 M1).
 					commands = appendWithPreTypographicQuoteForm(commands, hookInvocationCommandWith("windows", name, filepath.Join(dataDir, "hooks", script), resolve))

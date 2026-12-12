@@ -154,12 +154,6 @@ func DiscoverUnder(root, subtree string, directoryLimit int) ([]Entry, error) {
 	return discover(root, subtree, directoryLimit)
 }
 
-// DiscoverUnderFull completes a moved-in subtree after the bounded walk hits
-// its budget. Callers run it off the event reader.
-func DiscoverUnderFull(root, subtree string) ([]Entry, error) {
-	return DiscoverUnder(root, subtree, FullScanDirectoryLimit)
-}
-
 // DiscoverTrusted lists a root whose account-owned link path has already
 // passed the shared ownership check. The ordinary Discover entry points keep
 // their existing no-link behavior for callers outside the install watcher.

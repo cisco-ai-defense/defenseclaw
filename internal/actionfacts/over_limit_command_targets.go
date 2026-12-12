@@ -20,7 +20,6 @@ import (
 	"encoding/json"
 	"maps"
 	"path"
-	"regexp"
 	"slices"
 	"strings"
 )
@@ -621,7 +620,7 @@ func (s *commandWriteScan) changeDirectory(words []string) {
 }
 
 // variablePrefix finds the variable a word starts with.
-var variablePrefix = regexp.MustCompile(`^\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))`)
+var variablePrefix = lazyMustCompile(`^\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))`)
 
 // expand is the readings of a word: itself when it is plain, and, when it
 // starts with a variable the text assigns a protected file or directory

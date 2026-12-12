@@ -90,10 +90,10 @@ All are `defenseclaw registry ...`. `defenseclaw registry <subcommand> --help` l
 | --- | --- |
 | `add <id>`, `edit <id>` | Register or change a source. Both prompt for missing fields; `--non-interactive` uses flags only. `edit --clear-auth-env` removes the token variable. |
 | `wizard` | Add and sync in one interactive flow. |
-| `list`, `show <id>` | Sources with cached entry counts, or one source with its verdict summary. A source whose last sync failed is named below the list. |
+| `list`, `show <id>` | Sources with cached entry counts, or one source with its verdict summary and up to five stored scan error causes when entries failed to scan. A source whose last sync failed is named below the list. |
 | `test <id>` | Fetch and parse with no writes. `-e` lists entries (`--limit`, default 20). |
 | `sync [<id>...]` | Fetch, scan and promote. `--all` syncs every enabled source (`--include-disabled` adds the rest); `--no-promote` previews; `--no-scan` refreshes metadata only; `--scan-stdio` also scans stdio MCP entries. |
-| `entries <id>` | Cached entries with their verdict. Filter with `--type`, `--status`, `--approved`, `--rejected`. |
+| `entries <id>` | Cached entries with their verdict and any stored scan error cause (also shown in the TUI Registries detail). Filter with `--type`, `--status`, `--approved`, `--rejected`. |
 | `approve <id> <name>`, `reject <id> <name>` | Promote an entry whatever its verdict, or keep it out of policy for good. |
 | `require` | Turn `registry_required` on or off ([below](#require-the-registry)). |
 | `remove <id>` | Delete the source and its rules. `--yes` skips the confirmation. |
@@ -227,7 +227,7 @@ A `clawhub` sync reads the plugin list from the `openclaw` npm package metadata,
 
 The skill scanner is always installed. The MCP scanner is a runtime dependency too, and the installers ship Python 3.12 or 3.13, which include it. If the skill scanner is missing, affected skill scans fail and those entries are marked `error`. If the MCP scanner is missing, MCP entries are fetched but remain `pending` because no verdict is computed.
 
-**Fix.** Repair the install as in [If a scanner is missing or damaged](/docs/scanning/scanner-settings#if-a-scanner-is-missing-or-damaged), then run `defenseclaw registry sync --all`.
+**Fix.** Inspect stored scan failure causes with `defenseclaw registry show <id>` (up to five causes) or `defenseclaw registry entries <id> --status error --json`. Repair the install as in [If a scanner is missing or damaged](/docs/scanning/scanner-settings#if-a-scanner-is-missing-or-damaged), then run `defenseclaw registry sync --all`.
 
 </Accordion>
 

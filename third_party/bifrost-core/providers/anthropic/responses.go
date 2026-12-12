@@ -5,14 +5,12 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"github.com/maximhq/bifrost/core/schemas"
+	"github.com/tidwall/gjson"
 	"math"
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/bytedance/sonic"
-	"github.com/maximhq/bifrost/core/schemas"
-	"github.com/tidwall/gjson"
 
 	providerUtils "github.com/maximhq/bifrost/core/providers/utils"
 )
@@ -1563,7 +1561,7 @@ func (chunk *AnthropicStreamEvent) ToBifrostResponsesStream(ctx context.Context,
 					var action *schemas.ResponsesComputerToolCallAction
 
 					if inputJSON != "" {
-						if err := sonic.Unmarshal([]byte(inputJSON), &inputMap); err == nil {
+						if err := json.Unmarshal([]byte(inputJSON), &inputMap); err == nil {
 							action = convertAnthropicToResponsesComputerAction(inputMap)
 						}
 					}
@@ -3730,7 +3728,7 @@ func ToAnthropicResponsesRequest(ctx *schemas.BifrostContext, bifrostReq *schema
 				default:
 					if data, err := providerUtils.MarshalSorted(v); err == nil {
 						var cc schemas.CacheControl
-						if sonic.Unmarshal(data, &cc) == nil {
+						if json.Unmarshal(data, &cc) == nil {
 							anthropicReq.CacheControl = &cc
 							parsed = true
 						}
@@ -3752,7 +3750,7 @@ func ToAnthropicResponsesRequest(ctx *schemas.BifrostContext, bifrostReq *schema
 				default:
 					if data, err := providerUtils.MarshalSorted(v); err == nil {
 						var d AnthropicDiagnostics
-						if sonic.Unmarshal(data, &d) == nil {
+						if json.Unmarshal(data, &d) == nil {
 							anthropicReq.Diagnostics = &d
 							parsed = true
 						}
@@ -3789,7 +3787,7 @@ func ToAnthropicResponsesRequest(ctx *schemas.BifrostContext, bifrostReq *schema
 					anthropicReq.ContextManagement = cm
 				} else if data, err := providerUtils.MarshalSorted(cmVal); err == nil {
 					var cm ContextManagement
-					if sonic.Unmarshal(data, &cm) == nil {
+					if json.Unmarshal(data, &cm) == nil {
 						delete(anthropicReq.ExtraParams, "context_management")
 						anthropicReq.ContextManagement = &cm
 					}
@@ -3807,7 +3805,7 @@ func ToAnthropicResponsesRequest(ctx *schemas.BifrostContext, bifrostReq *schema
 				default:
 					if data, err := providerUtils.MarshalSorted(v); err == nil {
 						var tb AnthropicTaskBudget
-						if sonic.Unmarshal(data, &tb) == nil {
+						if json.Unmarshal(data, &tb) == nil {
 							taskBudget = &tb
 						}
 					}
@@ -3830,7 +3828,7 @@ func ToAnthropicResponsesRequest(ctx *schemas.BifrostContext, bifrostReq *schema
 					natives = v
 				default:
 					if data, err := providerUtils.MarshalSorted(v); err == nil {
-						_ = sonic.Unmarshal(data, &natives)
+						_ = json.Unmarshal(data, &natives)
 					}
 				}
 				if len(natives) > 0 {
@@ -5309,7 +5307,7 @@ func convertAnthropicContentBlocksToResponsesMessagesGrouped(contentBlocks []Ant
 				bifrostMsg.Type = schemas.Ptr(schemas.ResponsesMessageTypeComputerCall)
 				bifrostMsg.ResponsesToolMessage.Name = nil
 				var inputMap map[string]interface{}
-				if err := sonic.Unmarshal(toolBlock.Input, &inputMap); err == nil {
+				if err := json.Unmarshal(toolBlock.Input, &inputMap); err == nil {
 					bifrostMsg.ResponsesToolMessage.Action = &schemas.ResponsesToolMessageActionStruct{
 						ResponsesComputerToolCallAction: convertAnthropicToResponsesComputerAction(inputMap),
 					}
@@ -5584,7 +5582,7 @@ func convertAnthropicContentBlocksToResponsesMessages(ctx *schemas.BifrostContex
 						bifrostMsg.Type = schemas.Ptr(schemas.ResponsesMessageTypeComputerCall)
 						bifrostMsg.ResponsesToolMessage.Name = nil
 						var inputMap map[string]interface{}
-						if err := sonic.Unmarshal(block.Input, &inputMap); err == nil {
+						if err := json.Unmarshal(block.Input, &inputMap); err == nil {
 							bifrostMsg.ResponsesToolMessage.Action = &schemas.ResponsesToolMessageActionStruct{
 								ResponsesComputerToolCallAction: convertAnthropicToResponsesComputerAction(inputMap),
 							}

@@ -30,3 +30,29 @@ func TestWindowsNullDeviceReadKeepsTheRedirectWriteExact(t *testing.T) {
 		}
 	}
 }
+
+// TestPowerShellNullRedirectEscapedAndBraced pins that unquoted $null discards
+// a non-read redirect, backtick-escaped `$null keeps a literal write target,
+// and braced ${null} stays partial/dynamic in actionfacts.
+func TestPowerShellNullRedirectEscapedAndBraced(t *testing.T) {
+	discard := Analyze(Input{Tool: "PowerShell", Command: `Get-Date 2>$null`, CWD: `C:\work`, DialectHint: DialectPowerShell})
+	for _, p := range discard.Paths {
+		if p.Access == PathAccessWrite || p.Access == PathAccessAppend {
+			t.Errorf("2>$null recorded unexpected write path: %+v", p)
+		}
+	}
+	escaped := Analyze(Input{Tool: "PowerShell", Command: "Get-Date > `$null", CWD: `C:\work`, DialectHint: DialectPowerShell})
+	foundEscaped := false
+	for _, p := range escaped.Paths {
+		if p.Access == PathAccessWrite && p.Value == "$null" {
+			foundEscaped = true
+		}
+	}
+	if !foundEscaped {
+		t.Errorf("backtick-escaped `$null dropped literal write target: paths=%+v", escaped.Paths)
+	}
+	braced := Analyze(Input{Tool: "PowerShell", Command: `Write-Output hi > ${null}`, CWD: `C:\work`, DialectHint: DialectPowerShell})
+	if braced.Parse.Status != StatusPartial {
+		t.Errorf("${null} status = %q, want partial", braced.Parse.Status)
+	}
+}

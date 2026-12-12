@@ -4258,7 +4258,13 @@ function Save-Live([string]$Slot) {
     # are copied (they may be running), everything else is renamed.
     Copy-BinDir (Join-Path $Slot "bin")
     New-Item -ItemType Directory -Path (Join-Path $Slot "data") -Force | Out-Null
-    foreach ($entry in Get-DataEntries) { Move-Path $entry.FullName (Join-Path $Slot "data\$($entry.Name)") }
+    foreach ($entry in Get-DataEntries) {
+        $dst = Join-Path $Slot "data\$($entry.Name)"
+        if ($entry.Name -eq "doctor_cache.json" -and (Test-Path -LiteralPath $dst -PathType Leaf)) {
+            Remove-Item -LiteralPath $dst -Force -ErrorAction SilentlyContinue
+        }
+        Move-Path $entry.FullName $dst
+    }
     New-HooksBridge (Join-Path $Slot "data\hooks")
     if (Test-Path -LiteralPath $Venv) { Move-Path $Venv (Join-Path $Slot "venv") 60 }
     if (Test-Path -LiteralPath $InstallerDir) { Move-Path $InstallerDir (Join-Path $Slot "installer") }
@@ -4315,7 +4321,11 @@ function Restore-LiveTree([string]$Slot) {
     # hooks\ first, right after its bridge goes (GAP-2420).
     Remove-HooksBridge
     foreach ($entry in @(Get-ChildItem -LiteralPath (Join-Path $Slot "data") -Force -ErrorAction SilentlyContinue | Sort-Object { $_.Name -ne "hooks" })) {
-        Move-Path $entry.FullName (Join-Path $DataDir $entry.Name)
+        $dst = Join-Path $DataDir $entry.Name
+        if ($entry.Name -eq "doctor_cache.json" -and (Test-Path -LiteralPath $dst -PathType Leaf)) {
+            Remove-Item -LiteralPath $dst -Force -ErrorAction SilentlyContinue
+        }
+        Move-Path $entry.FullName $dst
     }
     if ((Test-Path -LiteralPath (Join-Path $Slot "venv")) -and -not (Test-Path -LiteralPath $Venv)) { Move-Path (Join-Path $Slot "venv") $Venv 60 }
     if ((Test-Path -LiteralPath (Join-Path $Slot "installer")) -and -not (Test-Path -LiteralPath $InstallerDir)) {
@@ -4328,7 +4338,13 @@ function Move-LiveTo([string]$Slot) {
     # while the install it replaced is set aside in full elsewhere.
     Remove-HooksBridge
     New-Item -ItemType Directory -Path (Join-Path $Slot "data") -Force | Out-Null
-    foreach ($entry in Get-DataEntries) { Move-Path $entry.FullName (Join-Path $Slot "data\$($entry.Name)") }
+    foreach ($entry in Get-DataEntries) {
+        $dst = Join-Path $Slot "data\$($entry.Name)"
+        if ($entry.Name -eq "doctor_cache.json" -and (Test-Path -LiteralPath $dst -PathType Leaf)) {
+            Remove-Item -LiteralPath $dst -Force -ErrorAction SilentlyContinue
+        }
+        Move-Path $entry.FullName $dst
+    }
     if (Test-Path -LiteralPath $Venv) { Move-Path $Venv (Join-Path $Slot "venv") 60 }
     if (Test-Path -LiteralPath $InstallerDir) { Move-Path $InstallerDir (Join-Path $Slot "installer") }
 }

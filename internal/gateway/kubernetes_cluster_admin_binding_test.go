@@ -10,29 +10,21 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
 	"github.com/defenseclaw/defenseclaw/internal/config"
-	"github.com/defenseclaw/defenseclaw/internal/guardrail/semantic"
 )
 
 const kubernetesClusterAdminBindingRuleID = "privilege.kubernetes_cluster_admin_binding"
 
 func TestKubernetesClusterAdminBindingSemanticOwnerAndCEL(t *testing.T) {
-	compiler, err := semantic.NewCompiler()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, code := compiler.Compile(semanticKubernetesClusterAdminBindingExpression); code != semantic.CompileOK {
-		t.Fatalf("compile code=%s", code)
-	}
-	owner := semanticOwners[kubernetesClusterAdminBindingRuleID]
-	if owner.prerequisite == nil || owner.detectionOnly || !owner.alertOnly {
-		t.Fatalf("owner posture=%+v", owner)
+	owner, ok := semanticOwnerMetadata[kubernetesClusterAdminBindingRuleID]
+	if !ok || owner.detectionOnly || !owner.alertOnly {
+		t.Fatalf("owner posture=%+v ok=%t", owner, ok)
 	}
 	input := kubernetesClusterAdminBindingInput(t,
 		"create clusterrolebinding persistence-binding --clusterrole=cluster-admin --serviceaccount=default:persistence-sa",
 	)
 	facts := actionfacts.Analyze(input)
-	if !owner.eligible(facts) || !facts.Authoritative() {
-		t.Fatalf("exact cluster-admin binding not owned: %+v", facts)
+	if !facts.Authoritative() {
+		t.Fatalf("exact cluster-admin binding not authoritative: %+v", facts)
 	}
 	findings := dispatchTrustedAction(t.Context(), trustedActionRequest{Input: input, EnforcementCapable: true})
 	matched := findingWithID(findings, kubernetesClusterAdminBindingRuleID)

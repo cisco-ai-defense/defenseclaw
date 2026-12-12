@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 
 	"mvdan.cc/sh/v3/syntax"
 
@@ -607,8 +608,8 @@ func sevenZipMembers(words []string) []string {
 // cluster or the next word; tarValueOptions the long ones whose value is
 // the next word when it is not attached (both from tminTableSpec).
 var (
-	tarValueLetters = tminTable(tminTarValueLetters)[0]
-	tarValueOptions = tminTableSet(tminTarValueOptions)
+	tarValueLetters = sync.OnceValue(func() string { return tminTable(tminTarValueLetters)[0] })
+	tarValueOptions = sync.OnceValue(func() map[string]bool { return tminTableSet(tminTarValueOptions) })
 )
 
 func tarMembers(words []string) []string {
@@ -631,7 +632,7 @@ func tarMembers(words []string) []string {
 			case "--absolute-names":
 				absolute = true
 			}
-			if !attached && tarValueOptions[name] {
+			if !attached && tarValueOptions()[name] {
 				if i++; i < len(words) {
 					value = words[i]
 				}
@@ -651,7 +652,7 @@ func tarMembers(words []string) []string {
 				case 'P':
 					absolute = true
 				}
-				if strings.IndexByte(tarValueLetters, cluster[at]) < 0 {
+				if strings.IndexByte(tarValueLetters(), cluster[at]) < 0 {
 					continue
 				}
 				if dashed {

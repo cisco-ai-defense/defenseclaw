@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
-	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
 )
 
 // TestTrustedDispatchMemoKeyCoversEveryField: every field of a request that
@@ -31,6 +30,7 @@ func TestTrustedDispatchMemoKeyCoversEveryField(t *testing.T) {
 		"budget": "identity", "capFloor": "identity", "generation": "identity", "targetMemo": "identity", "accountLookup": "identity",
 		"windowsTwinHosts": "identity", "windowsPowerShellReading": "identity", "Tiers": "identity",
 		"preservedHookConfigTargets": "value",
+		"preAnalyzedFacts":           "cache",
 		"simpleMemo":                 "cache", "guestMemo": "cache", "wrapperMemo": "cache",
 		"overBudgetOmission": "out", "unresolvedTarget": "out", "resolvedTarget": "out",
 		"nonWriteMention": "out", "unprovenTarget": "out", "unknownMention": "out",
@@ -47,24 +47,6 @@ func TestTrustedDispatchMemoKeyCoversEveryField(t *testing.T) {
 				t.Errorf("trustedActionRequest.%s (%s) is not placed in the dispatch memo key", field.Name, field.Type)
 			}
 		}
-	}
-}
-
-func TestTrustedDispatchMemoDoesNotReplayAnotherAccountLookup(t *testing.T) {
-	first := trustedActionRequest{accountLookup: &accountLookupMemo{}}
-	second := trustedActionRequest{accountLookup: &accountLookupMemo{}}
-	firstKey, firstRefs := trustedDispatchMemoKeyOf(first)
-	secondKey, secondRefs := trustedDispatchMemoKeyOf(second)
-	if !reflect.DeepEqual(firstKey, secondKey) {
-		t.Fatal("equal requests should differ only by account lookup identity")
-	}
-	ctx := context.Background()
-	memo := &trustedDispatchMemo{}
-	memo.store("same-call", &trustedDispatchMemoEntry{
-		ctx: ctx, key: firstKey, refs: firstRefs,
-	})
-	if hit := memo.lookup(ctx, "same-call", secondKey, secondRefs, trustedDispatchState{}); hit != nil {
-		t.Fatal("replayed an NSS answer from another request")
 	}
 }
 
@@ -124,8 +106,8 @@ func TestTrustedDispatchMemoSameAnswer(t *testing.T) {
 		step = 7
 	}
 	answer := func(a *APIServer, dir, command string, off bool) string {
-		trustedDispatchMemoOff.Store(off)
-		defer trustedDispatchMemoOff.Store(false)
+		v2DispatchMemoOff.Store(off)
+		defer v2DispatchMemoOff.Store(false)
 		raw, _ := json.Marshal(gap0437Inspect(t, a, dir, command))
 		return string(raw)
 	}
@@ -161,8 +143,8 @@ func TestTrustedDispatchMemoChargesTheBudget(t *testing.T) {
 	dir := t.TempDir()
 	command := "sudo tee /etc/cron.d/x <<< 'defenseclaw-gateway stop'"
 	judge := func(off bool, maxCost uint64) (uint64, bool, string) {
-		trustedDispatchMemoOff.Store(off)
-		defer trustedDispatchMemoOff.Store(false)
+		v2DispatchMemoOff.Store(off)
+		defer v2DispatchMemoOff.Store(false)
 		if maxCost > 0 {
 			previous := trustedActionDispatchMaxCost
 			trustedActionDispatchMaxCost = maxCost
@@ -173,7 +155,7 @@ func TestTrustedDispatchMemoChargesTheBudget(t *testing.T) {
 			Input:      actionfacts.Input{Tool: "exec", Command: command, CWD: dir},
 			LegacyText: command, Connector: "openclaw", EnforcementCapable: true, StrictPolicy: true, budget: budget,
 		}
-		ctx := context.WithValue(context.Background(), trustedDispatchMemoKey{}, &trustedDispatchMemo{})
+		ctx := context.WithValue(context.Background(), v2DispatchMemoKey{}, &v2DispatchMemo{entries: make(map[string][]*v2DispatchMemoEntry)})
 		first := dispatchTrustedAction(ctx, request)
 		second := dispatchTrustedAction(ctx, request)
 		raw, _ := json.Marshal([][]RuleFinding{first, second})
@@ -210,7 +192,7 @@ func TestTrustedDispatchMemoAliasPendingReevaluates(t *testing.T) {
 			runs++
 		}
 	}
-	ctx := context.WithValue(t.Context(), trustedDispatchMemoKey{}, &trustedDispatchMemo{})
+	ctx := context.WithValue(t.Context(), v2DispatchMemoKey{}, &v2DispatchMemo{entries: make(map[string][]*v2DispatchMemoEntry)})
 	request := trustedActionRequest{
 		Input:     actionfacts.Input{Tool: "Bash", Command: "echo constant"},
 		Connector: "claudecode", aliasPending: &effectAliasPending{},
@@ -247,17 +229,13 @@ func TestTrustedDispatchMemoOffFieldsSkipTheMemo(t *testing.T) {
 			case "guestByNameOnly":
 				request.guestByNameOnly = &asked
 			}
-			memo := &trustedDispatchMemo{}
-			ctx := context.WithValue(context.Background(), trustedDispatchMemoKey{}, memo)
+			memo := &v2DispatchMemo{entries: make(map[string][]*v2DispatchMemoEntry)}
+			ctx := context.WithValue(context.Background(), v2DispatchMemoKey{}, memo)
 			bucket := request.Input.Tool + "\x00" + request.Input.Command + "\x00" + request.LegacyText
-			key, refs := trustedDispatchMemoKeyOf(request)
-			state := trustedDispatchStateOf(hookpaths.FoundHookCall(request.hookCall), request)
+			key, refs := v2DispatchMemoKeyOf(ctx, request)
 			poison := []RuleFinding{{RuleID: "GAP-1048-STALE-REPLAY"}}
-			memo.store(bucket, &trustedDispatchMemoEntry{ctx: ctx, key: key, refs: refs, state: state, findings: poison})
-			if memo.lookup(ctx, bucket, key, refs, state) == nil {
-				t.Fatal("the seeded answer is not found for its own key; the test proves nothing")
-			}
-			got := memo.dispatch(ctx, request)
+			memo.entries[bucket] = []*v2DispatchMemoEntry{{key: key, refs: refs, findings: poison}}
+			got := v2DispatchWithMemo(ctx, request, v2DispatchTrustedActionCore)
 			for _, finding := range got {
 				if finding.RuleID == poison[0].RuleID {
 					t.Fatalf("a request that asks for %s was answered from the memo: %v", name, got)
@@ -266,7 +244,7 @@ func TestTrustedDispatchMemoOffFieldsSkipTheMemo(t *testing.T) {
 			if n := len(memo.entries[bucket]); n != 1 {
 				t.Fatalf("a request that asks for %s was stored in the memo (%d entries)", name, n)
 			}
-			want := dispatchTrustedActionOnce(context.Background(), trustedActionRequest{
+			want := v2DispatchTrustedActionCore(context.Background(), trustedActionRequest{
 				Input:      actionfacts.Input{Tool: "exec", Command: command, CWD: dir},
 				LegacyText: command, Connector: "openclaw", EnforcementCapable: true, StrictPolicy: true,
 				budget: newTrustedActionBudget(false),

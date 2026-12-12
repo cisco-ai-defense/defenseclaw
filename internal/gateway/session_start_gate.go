@@ -106,10 +106,18 @@ var sessionStartAnswerReserve = 1400 * time.Millisecond
 // place. It runs on after the call that started it has its answer.
 const sessionStartInPlaceCheckTimeout = 30 * time.Second
 
+// defaultSessionStartArrivalWait bounds how long a call of an unseen session
+// waits for a concurrent local SessionStart to arrive over loopback/UDS before
+// judging the missing start in its place (#1516, GAP-2361). A genuinely racing
+// local start still wakes await immediately via <-arrived; bounding the fallback
+// wait to 150ms removes the 1.02s stall on unseen sessions while preserving
+// fail-closed judgeMissingStart and Codex answer-window headroom.
+const defaultSessionStartArrivalWait = 150 * time.Millisecond
+
 // sessionStartArrivalWait is how long a call of a session whose start this
 // process has not seen waits for that start to arrive. The gateway tests
 // set it to zero (TestMain); the gate's own tests set it.
-var sessionStartArrivalWait = time.Second
+var sessionStartArrivalWait = defaultSessionStartArrivalWait
 
 // sessionStartGateKey names a session for the gate: the connector, the
 // verified caller and the session ID (scoped to a sandbox binding). "" when

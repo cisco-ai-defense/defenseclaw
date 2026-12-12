@@ -85,29 +85,39 @@ def test_real_candidate_renders_exact_complete_deterministic_outputs(
     family_counts = Counter(item.signal for item in candidate_index.enriched_families.values())
     family_total = sum(family_counts.values())
     catalog = payloads[coordinator.EXACT_GO_OUTPUT_PATHS[1]]
-    base_contracts = catalog.split(
-        b"var generatedFamilyBaseContracts = sync.OnceValue(func() map[string]familyDescriptorContract {\n"
-        b"\treturn map[string]familyDescriptorContract{",
-        1,
-    )[1]
-    base_contracts = base_contracts.split(b"\n\t}\n})\n", 1)[0]
-    assert base_contracts.count(b'\n\t\t"') == family_total
-    assert catalog.count(b" familyTraceContract() familyTraceContract {") == family_counts["traces"]
-    assert catalog.count(b" familyMetricContract() familyMetricContract {") == family_counts["metrics"]
+    assert b"var generatedFamilyBaseContracts = sync.OnceValue(" in catalog
+    assert b"var generatedFamilyMetricContracts = sync.OnceValue(" in catalog
+    assert b"var generatedFamilyTraceContracts = sync.OnceValue(" in catalog
+    base_rows = catalog.split(b"var generatedBaseContractRows = [...]generatedBaseContractRow{", 1)[1].split(b"\n}\n", 1)[0]
+    metric_rows = catalog.split(b"var generatedMetricContractRows = [...]generatedMetricContractRow{", 1)[1].split(b"\n}\n", 1)[0]
+    trace_rows = catalog.split(b"var generatedTraceContractRows = [...]generatedTraceContractRow{", 1)[1].split(b"\n}\n", 1)[0]
+    assert base_rows.count(b"\n\t{id: ") == family_total
+    assert metric_rows.count(b"\n\t{id: ") == family_counts["metrics"]
+    assert trace_rows.count(b"\n\t{id: ") == family_counts["traces"]
     assert (
         f"func generatedFamilyIdentityDescriptors() [{family_total}]generatedFamilyIdentityDescriptor".encode()
         in catalog
     )
-    identity_table = catalog.split(b"func generatedFamilyIdentityDescriptors()", maxsplit=1)[1]
+    identity_table = catalog.split(
+        f"var generatedFamilyIdentityDescriptorTable = [{family_total}]generatedFamilyIdentityDescriptor{{".encode(),
+        maxsplit=1,
+    )[1].split(b"\n}\n", 1)[0]
     assert identity_table.count(b"Descriptor: generated") == family_total
     assert identity_table.count(b"Signal: SignalLogs") == family_counts["logs"]
     assert identity_table.count(b"Signal: SignalTraces") == family_counts["traces"]
     assert identity_table.count(b"Signal: SignalMetrics") == family_counts["metrics"]
     producer = payloads[coordinator.EXACT_GO_OUTPUT_PATHS[2]]
     producer_plan = renderer.compile_go_producer_plan(candidate_index)
+    assert b"var generatedProducerIdentities = sync.OnceValue(" in producer
+    assert b"var generatedProducerContextIdentitySets = sync.OnceValue(" in producer
+    assert b"var generatedProducerGroupIndex = sync.OnceValue(" in producer
     assert producer.count(b"FamilyRefs: generatedProducerFamilyRefs{") == len(producer_plan.identities)
     assert producer.count(b"IdentityKeys: []generatedProducerIdentityKey{") == len(producer_plan.context_sets)
-    assert producer.count(b"ContextIdentitySetID:") == len(producer_plan.groups)
+    producer_groups = producer.split(
+        f"var generatedProducerGroups = [{len(producer_plan.groups)}]generatedProducerGroup{{".encode(),
+        1,
+    )[1].split(b"\n}\n", 1)[0]
+    assert producer_groups.count(b"\n\t{Kind: ") == len(producer_plan.groups)
     assert b"var generatedInboundNonNativeMatches = []generatedInboundMatch{" in producer
     assert b"var generatedInboundNonNativeTargets = []generatedInboundTarget{" in producer
     assert b"func generatedInboundNativeCatalog() ([]generatedInboundMatch, []generatedInboundTarget) {" in producer
@@ -323,13 +333,12 @@ def test_catalog_renderer_has_no_hand_maintained_global_family_count(candidate_i
     plan = candidate_index.go_api_plan
     forged = dataclasses.replace(plan, descriptors=plan.descriptors[:-1])
     rendered = renderer._render_catalog_body(forged)
-    base_contracts = rendered.split(
-        b"var generatedFamilyBaseContracts = sync.OnceValue(func() map[string]familyDescriptorContract {\n"
-        b"\treturn map[string]familyDescriptorContract{",
-        1,
-    )[1]
-    base_contracts = base_contracts.split(b"\n\t}\n})\n", 1)[0]
-    assert base_contracts.count(b'\n\t\t"') == len(forged.descriptors)
+    base_rows = rendered.split(b"var generatedBaseContractRows = [...]generatedBaseContractRow{", 1)[1].split(b"\n}\n", 1)[0]
+    assert base_rows.count(b"\n\t{id: ") == len(forged.descriptors)
+    assert (
+        f"var generatedFamilyIdentityDescriptorTable = [{len(forged.descriptors)}]generatedFamilyIdentityDescriptor{{".encode()
+        in rendered
+    )
 
 
 def test_renderer_uses_the_compiler_owned_cross_field_relation_bound() -> None:

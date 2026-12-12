@@ -486,13 +486,4 @@ func (factory *Factory) SelectedMetrics() []string {
 	return result
 }
 
-// ReaderFactory returns the generation callback consumed by
-// telemetry.V8ProviderOptions.MetricReaderFactories.
-func (factory *Factory) ReaderFactory() telemetry.V8MetricReaderFactory {
-	if factory == nil {
-		return nil
-	}
-	return factory.Prepare
-}
-
 var _ prom.Gatherer = (*filteredGatherer)(nil)

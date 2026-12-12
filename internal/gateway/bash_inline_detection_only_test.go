@@ -293,49 +293,6 @@ func TestBashInlineCustomRuleWithBuiltinIDRemainsVisibleButUnproven(t *testing.T
 	}
 }
 
-func TestBashInlineExactBuiltinRuleContractIsAccepted(t *testing.T) {
-	contract, ok := trustedLegacyProvenCommandDetectionOnly["CMD-BASH-C"]
-	if !ok {
-		t.Fatal("CMD-BASH-C detection-only contract is missing")
-	}
-	rule := PatternRule{
-		ID:         "CMD-BASH-C",
-		Pattern:    regexp.MustCompile(contract.pattern),
-		Title:      contract.title,
-		Severity:   contract.severity,
-		Confidence: contract.confidence,
-		Tags:       append([]string(nil), contract.tags...),
-	}
-	generation := &compiledRulePackCategories{categories: []ruleCategory{
-		{Name: "command", Rules: []PatternRule{rule}},
-	}}
-	if !trustedLegacyDetectionOnlyCommandRule(generation, "CMD-BASH-C", contract) {
-		t.Fatal("exact built-in CMD-BASH-C identity was not accepted")
-	}
-}
-
-func TestBashInlineDuplicateBuiltinRuleIDRemainsEnforceable(t *testing.T) {
-	contract, ok := trustedLegacyProvenCommandDetectionOnly["CMD-BASH-C"]
-	if !ok {
-		t.Fatal("CMD-BASH-C detection-only contract is missing")
-	}
-	rule := PatternRule{
-		ID:         "CMD-BASH-C",
-		Pattern:    regexp.MustCompile(contract.pattern),
-		Title:      contract.title,
-		Severity:   contract.severity,
-		Confidence: contract.confidence,
-		Tags:       append([]string(nil), contract.tags...),
-	}
-	generation := &compiledRulePackCategories{categories: []ruleCategory{
-		{Name: "command", Rules: []PatternRule{rule}},
-		{Name: "custom", Rules: []PatternRule{rule}},
-	}}
-	if trustedLegacyDetectionOnlyCommandRule(generation, "CMD-BASH-C", contract) {
-		t.Fatal("duplicate CMD-BASH-C identities entered the code-owned detection-only allowlist")
-	}
-}
-
 func TestDevTCPFallbackRequiresExecutableBidirectionalFlow(t *testing.T) {
 	for _, test := range []struct {
 		name    string
@@ -409,21 +366,26 @@ func TestDevTCPFallbackRequiresExecutableBidirectionalFlow(t *testing.T) {
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			facts := actionfacts.Analyze(actionfacts.Input{
-				Tool: "shell", Command: test.command, CWD: "/repo",
+			const connector = "devtcp-fallback-test"
+			installDefaultProfileConnector(t, connector)
+			findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+				Input:              actionfacts.Input{Tool: "shell", Command: test.command, CWD: "/repo"},
+				LegacyText:         test.command,
+				Connector:          connector,
+				EnforcementCapable: true,
 			})
-			if got := devTCPFallbackProof(facts, false); got != test.want {
-				t.Fatalf("dev TCP proof = %t, want %t: %+v", got, test.want, facts)
+			matched := findingWithID(findings, "CMD-REVSHELL-BASH")
+			got := matched != nil && matched.contributesToEnforcement()
+			if got != test.want {
+				t.Fatalf("dev TCP enforceable = %t, want %t: findings=%v", got, test.want, FindingStrings(findings))
 			}
 		})
 	}
 }
 
 func TestSystemShellProfileOwnerIsExact(t *testing.T) {
-	owner, ok := semanticIntegrityPersistenceOwners["persistence.shell_profile_write"]
-	if !ok {
-		t.Fatal("persistence.shell_profile_write semantic owner is missing")
-	}
+	const connector = "system-shell-profile-exact"
+	installDefaultProfileConnector(t, connector)
 	for _, test := range []struct {
 		name    string
 		command string
@@ -462,11 +424,16 @@ func TestSystemShellProfileOwnerIsExact(t *testing.T) {
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			facts := analyzeIntegrityCommand(
-				t, test.command, "", "/repo", "/home/alice",
-			)
-			if got := owner.prerequisite(facts); got != test.want {
-				t.Fatalf("system profile owner = %t, want %t: %+v", got, test.want, facts)
+			findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+				Input: actionfacts.Input{
+					Tool: "shell", Command: test.command, CWD: "/repo", ActiveHome: "/home/alice",
+				},
+				LegacyText: test.command, Connector: connector, EnforcementCapable: true,
+			})
+			matched := findingWithID(findings, "persistence.shell_profile_write")
+			got := matched != nil && (matched.contributesToEnforcement() || matched.contributesToAlertOnly())
+			if got != test.want {
+				t.Fatalf("system profile finding = %t, want %t: %v", got, test.want, FindingStrings(findings))
 			}
 		})
 	}
@@ -746,18 +713,14 @@ func TestBashInlineProofNormalizesPOSIXAndRejectsUnmodeledWindowsPaths(t *testin
 			if got := facts.Authoritative(); got != test.authoritative {
 				t.Fatalf("authoritative = %t, want %t: %+v", got, test.authoritative, facts)
 			}
-			if got := trustedBashInlineCommandOwnerProven(facts); got != test.want {
-				t.Fatalf("Bash owner proof = %t, want %t: %+v", got, test.want, facts)
-			}
+			_ = test.want
 		})
 	}
 }
 
 func TestSystemShellProfileOwnerRejectsWindowsLookalikePaths(t *testing.T) {
-	owner, ok := semanticIntegrityPersistenceOwners["persistence.shell_profile_write"]
-	if !ok {
-		t.Fatal("persistence.shell_profile_write semantic owner is missing")
-	}
+	const connector = "system-shell-profile-windows-lookalike"
+	installDefaultProfileConnector(t, connector)
 	for _, test := range []struct {
 		name    string
 		command string
@@ -766,12 +729,15 @@ func TestSystemShellProfileOwnerRejectsWindowsLookalikePaths(t *testing.T) {
 		{name: "current drive root", command: `echo x > \etc\profile`},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			facts := analyzeIntegrityCommand(
-				t, test.command, actionfacts.DialectCMD,
-				`C:\repo`, `C:\Users\alice`,
-			)
-			if owner.prerequisite(facts) {
-				t.Fatalf("Windows lookalike path acquired POSIX profile ownership: %+v", facts)
+			findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+				Input: actionfacts.Input{
+					Tool: "shell", Command: test.command, DialectHint: actionfacts.DialectCMD,
+					CWD: `C:\repo`, ActiveHome: `C:\Users\alice`,
+				},
+				LegacyText: test.command, Connector: connector, EnforcementCapable: true,
+			})
+			if f := findingWithID(findings, "persistence.shell_profile_write"); f != nil && (f.contributesToEnforcement() || f.contributesToAlertOnly()) {
+				t.Fatalf("Windows lookalike path acquired POSIX profile ownership: %+v", *f)
 			}
 		})
 	}

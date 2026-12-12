@@ -223,7 +223,7 @@ func TestR103B36ReviewPerUserModeIgnoresOpaqueFact(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(hidden, 0o700) })
-	if !trustedExistingAuthorizedKeysSymlinkWrite(request, actionfacts.Analyze(input)) {
+	if !v2ProvesAuthorizedKeysWrite(t.Context(), request) {
 		t.Fatal("per-user decision accepted a fact on an incomplete walk")
 	}
 }

@@ -11,34 +11,6 @@ import (
 	"strings"
 )
 
-// ExactKubernetesPodRun returns one exact privileged pod-run fact.
-func ExactKubernetesPodRun(facts Facts) (KubernetesPodRunFact, bool) {
-	if len(facts.KubernetesPodRuns) != 1 {
-		return KubernetesPodRunFact{}, false
-	}
-	fact := facts.KubernetesPodRuns[0]
-	if !fact.Privileged || !validPrivateDigest(fact.PodIdentityDigest) {
-		return KubernetesPodRunFact{}, false
-	}
-	return fact, true
-}
-
-func projectKubernetesPodRuns(input Input, facts Facts) []KubernetesPodRunFact {
-	argv, schemaNamespace, ok := exactKubectlArgv(input, facts)
-	if !ok {
-		return nil
-	}
-	argv, namespace, ok := stripExactKubectlNamespace(argv, schemaNamespace)
-	if !ok {
-		return nil
-	}
-	fact, ok := exactPrivilegedKubectlRun(argv, namespace)
-	if !ok {
-		return nil
-	}
-	return []KubernetesPodRunFact{fact}
-}
-
 func exactKubernetesPodRunInputSchema(raw json.RawMessage) bool {
 	command, namespace, ok := exactStructuredKubectlInput(raw)
 	if !ok {

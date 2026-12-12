@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -415,5 +416,121 @@ func TestRenderHookAuditLegacyDetails_ExtraKeysSortedDeterministically(t *testin
 			t.Fatalf("legacy details missing %q (or out of order):\n  got=%q", want, first)
 		}
 		pos += idx + len(want)
+	}
+}
+
+func TestHookAuditEnvelopeStructuredMapMatchesJSON(t *testing.T) {
+	cases := []struct {
+		name string
+		env  HookAuditEnvelope
+	}{
+		{
+			name: "minimal",
+			env:  HookAuditEnvelope{Connector: "claudecode", Event: "PreToolUse", Result: "ok"},
+		},
+		{
+			name: "full",
+			env: HookAuditEnvelope{
+				Schema:                  HookAuditEnvelopeSchema,
+				Timestamp:               "2026-12-10T10:00:00Z",
+				Connector:               "codex",
+				Event:                   "PreToolUse",
+				Result:                  "ok",
+				Action:                  "block",
+				RawAction:               "block",
+				Severity:                "HIGH",
+				Mode:                    "action",
+				Reason:                  "matched\nrule",
+				WouldBlock:              true,
+				ElapsedMs:               42,
+				BodyBytes:               512,
+				RawOrigin:               "hook",
+				RawEventIDs:             []string{"ev-1", "ev-2\r"},
+				RawPayload:              "payload\x1b[31m",
+				Extra:                   map[string]string{"k1": "v1", "k2\n": "v2\r", "": "dropped"},
+				EvaluationID:            "eval-1",
+				RuleIDs:                 []string{"RULE-1", "RULE-2"},
+				RuleNames:               []string{"Rule One"},
+				StepIdx:                 3,
+				Enforced:                true,
+				RulePackDir:             "/ignored/path",
+				SecureClientRulePackDir: "/opt/sc/pack",
+				AgentPhase:              "tool",
+				AgentPreviousPhase:      "prompt",
+				AgentSequence:           9,
+				AgentLifecycleID:        "life-1",
+				AgentExecutionID:        "exec-1",
+				AgentOperationID:        "op-1",
+				UserID:                  "uid-1",
+				UserIDKind:              "unix",
+				UserName:                "alice",
+				ProfileName:             "eng",
+				ProfileDigest:           "sha256:abc",
+				ProfileMatch:            "group",
+				ProfileMatchedGroup:     "devs",
+				PolicyID:                "pol-1",
+				PolicyDigest:            "sha256:def",
+				PolicyGeneration:        12,
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rendered, got := renderHookAuditEnvelopePayload(tc.env)
+			var want map[string]any
+			if err := json.Unmarshal([]byte(rendered), &want); err != nil {
+				t.Fatalf("json.Unmarshal: %v", err)
+			}
+			if !reflect.DeepEqual(got, want) {
+				t.Fatalf("structured map mismatch:\n got  = %#v\n want = %#v", got, want)
+			}
+		})
+	}
+}
+
+func TestStripLogInjectionRunesCleanZeroAllocs(t *testing.T) {
+	clean := "normal-connector-value\twith-tab and spaces 123"
+	if got := stripLogInjectionRunes(clean); got != clean {
+		t.Fatalf("got %q, want %q", got, clean)
+	}
+	allocs := testing.AllocsPerRun(100, func() {
+		_ = stripLogInjectionRunes(clean)
+	})
+	if allocs != 0 {
+		t.Fatalf("clean stripLogInjectionRunes allocated %.1f times, want 0", allocs)
+	}
+}
+
+func BenchmarkRenderHookAuditEnvelopePayload(b *testing.B) {
+	env := HookAuditEnvelope{
+		Schema:           HookAuditEnvelopeSchema,
+		Timestamp:        "2026-12-10T10:00:00Z",
+		Connector:        "claudecode",
+		Event:            "PreToolUse",
+		Result:           "ok",
+		Action:           "allow",
+		RawAction:        "allow",
+		Severity:         "INFO",
+		Mode:             "action",
+		ElapsedMs:        12,
+		BodyBytes:        256,
+		StepIdx:          1,
+		AgentPhase:       "tool",
+		AgentSequence:    2,
+		AgentLifecycleID: "life-0123456789abcdef",
+		AgentExecutionID: "exec-0123456789abcdef",
+		AgentOperationID: "toolu_000001",
+		UserID:           "1000",
+		UserIDKind:       "uid",
+		UserName:         "ubuntu",
+		PolicyID:         "sha256:0123456789abcdef",
+		PolicyDigest:     "sha256:0123456789abcdef",
+		PolicyGeneration: 3,
+		Extra:            map[string]string{"tool": "Bash", "session": "sess-1"},
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		_, _, _ = renderHookAuditEnvelopeParts(env)
 	}
 }

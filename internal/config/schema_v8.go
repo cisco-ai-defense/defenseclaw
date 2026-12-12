@@ -13,7 +13,6 @@ package config
 import (
 	"encoding/json"
 	"fmt"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -21,7 +20,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/defenseclaw/defenseclaw/internal/lazyregexp"
-	publicschemas "github.com/defenseclaw/defenseclaw/schemas"
 	"gopkg.in/yaml.v3"
 )
 
@@ -115,7 +113,7 @@ func (e *V8SchemaError) Error() string {
 			return fmt.Sprintf("config_version %d: %s; see defenseclaw config reference --format json-schema.", e.Version, retired)
 		}
 		key := strings.TrimPrefix(e.Path, "$.")
-		key = regexp.MustCompile(`\[[^]]+\]`).ReplaceAllString(key, "")
+		key = schemaV8ArrayIndexRE.ReplaceAllString(key, "")
 		if key == "" || key == "$" {
 			key = "config.yaml"
 		}
@@ -285,7 +283,12 @@ func validateV8Schema(source string, document *V8YAMLDocument) error {
 
 func loadObservabilityV8SchemaDoc() error {
 	observabilityV8SchemaOnce.Do(func() {
-		observabilityV8SchemaErr = json.Unmarshal(publicschemas.DefenseClawConfigV8Schema(), &observabilityV8SchemaDoc)
+		assets, err := v8SchemaAssetsLoaded()
+		if err != nil {
+			observabilityV8SchemaErr = err
+			return
+		}
+		observabilityV8SchemaErr = json.Unmarshal(assets.ConfigV8Schema(), &observabilityV8SchemaDoc)
 	})
 	return observabilityV8SchemaErr
 }
@@ -900,3 +903,5 @@ func v8SchemaDocumentVersion(document *V8YAMLDocument) int {
 	version, _ := strconv.Atoi(fmt.Sprint(document.Plain["config_version"]))
 	return version
 }
+
+var schemaV8ArrayIndexRE = lazyregexp.New(`\[[^]]+\]`)

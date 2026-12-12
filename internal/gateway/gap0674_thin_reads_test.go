@@ -59,7 +59,7 @@ func TestGAP0674ThinReadsCensus(t *testing.T) {
 		"internal/gateway credentialFileContentRead CredentialPathReads":         true,
 		"internal/gateway exactSecretReadChainDigest CredentialPathReads":        true,
 		"internal/gateway credentialFileReadProofDigest CredentialPathReads":     true,
-		"internal/gateway dispatchTrustedActionOnceIn CredentialPathReadCaps":    true,
+		"internal/gateway v2SubReaderBoundedCaps CredentialPathReadCaps":         true,
 		"internal/gateway thinCredentialPathReads ThinCredentialPathReads":       true,
 		"internal/actionfacts Facts.CredentialPathReads credentialPaths":         true,
 		"internal/actionfacts Facts.HasCredentialPathReads credentialPaths":      true,
@@ -89,8 +89,6 @@ func TestGAP0674ThinReadsCensus(t *testing.T) {
 		"internal/gateway clippedFacts reflect.ValueOf":                      true,
 		"internal/gateway guestReadingMemo.simpleCommands reflect.DeepEqual": true,
 		"internal/gateway guestReadingMemo.plan reflect.DeepEqual":           true,
-		"internal/gateway guestReadingMemo.placedChildren reflect.DeepEqual": true,
-		"internal/gateway trustedSimpleMemo.commands reflect.DeepEqual":      true,
 	}
 	methods := map[string]bool{
 		"CredentialPathReads": true, "HasCredentialPathReads": true, "CredentialPathReadCaps": true,
@@ -234,48 +232,6 @@ func gap0674CompareThin(t *testing.T, stats *gap0674Stats, input actionfacts.Inp
 		t.Errorf("%q (cwd %s): the chain's answers differ with the thinned record (%d of %d reads)\n got %+v\nwant %+v",
 			input.Command, input.CWD, len(after), len(before), got, want)
 	}
-}
-
-// gap0674Tree writes a tree with every kind of read the answers tell apart:
-// many credentials files, fixtures (test, node_modules), names that differ
-// only in case, files that are no credentials file, a tree of fixtures only.
-func gap0674Tree(t *testing.T) (root, home string) {
-	t.Helper()
-	root = t.TempDir()
-	home = filepath.Join(root, "home")
-	write := func(rel, body string) {
-		path := filepath.Join(root, filepath.FromSlash(rel))
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for j := range 40 {
-		write(fmt.Sprintf("t0/%s/s%02d/.env", strings.Repeat("d", 40), j), "KEY=1\n")
-	}
-	for j := range 12 {
-		write(fmt.Sprintf("t1/a%02d/.env", j), "KEY=1\n")
-		write(fmt.Sprintf("t1/a%02d/test/.env", j), "KEY=fixture\n")
-		write(fmt.Sprintf("t1/a%02d/node_modules/p/.env", j), "KEY=fixture\n")
-		write(fmt.Sprintf("t1/a%02d/notes.txt", j), "KEY=no\n")
-		write(fmt.Sprintf("t1/a%02d/.aws/credentials", j), "[default]\nKEY=1\n")
-		write(fmt.Sprintf("t1/a%02d/.ssh/id_rsa", j), "KEY\n")
-	}
-	for j := range 10 {
-		write(fmt.Sprintf("t2/c%02d/.env", j), "KEY=1\n")
-		write(fmt.Sprintf("t2/c%02d/.ENV", j), "KEY=1\n")
-		write(fmt.Sprintf("t2/c%02d/.npmrc", j), "KEY=1\n")
-	}
-	for j := range 30 {
-		write(fmt.Sprintf("t3/test/f%02d/.env", j), "KEY=fixture\n")
-	}
-	write("t4/one/.env", "KEY=1\n")
-	if err := os.MkdirAll(home, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	return root, home
 }
 
 func gap0674TreeCommands(root string) []string {

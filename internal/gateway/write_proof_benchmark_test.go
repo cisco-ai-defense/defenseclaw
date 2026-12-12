@@ -29,10 +29,9 @@ func BenchmarkExistingAuthorizedKeysWriteProof(b *testing.B) {
 	}
 	input := actionfacts.Input{Tool: "Bash", Command: `printf marker >> alias`, CWD: cwd, ActiveHome: home,
 		DialectHint: actionfacts.DialectPOSIX}
-	facts := actionfacts.Analyze(input)
 	request := trustedActionRequest{Input: input}
 	b.ResetTimer()
 	for b.Loop() {
-		trustedExistingAuthorizedKeysSymlinkWrite(request, facts)
+		v2ProvesAuthorizedKeysWrite(b.Context(), request)
 	}
 }

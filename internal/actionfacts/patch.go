@@ -657,7 +657,11 @@ func PatchNamesUnplacedTarget(input Input) bool {
 	view := patchView{cwd: patchCallCWD(input)}
 	var object map[string]any
 	if json.Unmarshal(args, &object) != nil {
-		return false
+		var text string
+		if json.Unmarshal(args, &text) != nil {
+			return false
+		}
+		return readPatchEnvelope(text, view).unplaced
 	}
 	for key, value := range object {
 		text, ok := value.(string)

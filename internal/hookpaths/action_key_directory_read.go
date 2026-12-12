@@ -7,6 +7,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"mvdan.cc/sh/v3/syntax"
 )
@@ -367,7 +368,7 @@ func actionCdSearchMayApply(file *syntax.File, home string) bool {
 			if len(node.Args) == 0 {
 				break
 			}
-			if program, static := StaticWord(node.Args[0], home); static && actionVariableSetters[programBase(program)] {
+			if program, static := StaticWord(node.Args[0], home); static && actionVariableSetters()[programBase(program)] {
 				for _, arg := range node.Args[1:] {
 					if _, static := StaticWord(arg, home); !static {
 						found = true
@@ -382,10 +383,12 @@ func actionCdSearchMayApply(file *syntax.File, home string) bool {
 
 // actionVariableSetters are the builtins that set a shell variable named by
 // an operand (actionCdSearchMayApply).
-var actionVariableSetters = map[string]bool{
-	"export": true, "declare": true, "typeset": true, "local": true, "readonly": true, "read": true,
-	"printf": true, "mapfile": true, "readarray": true, "getopts": true, "let": true, "unset": true,
-}
+var actionVariableSetters = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		"export": true, "declare": true, "typeset": true, "local": true, "readonly": true, "read": true,
+		"printf": true, "mapfile": true, "readarray": true, "getopts": true, "let": true, "unset": true,
+	}
+})
 
 // actionMayChangeDirectory reports a command that names a directory change
 // anywhere in its text, quoted shell bodies included: cd, pushd, popd,

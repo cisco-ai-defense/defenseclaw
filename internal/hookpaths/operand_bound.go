@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
@@ -164,14 +165,18 @@ func (p *operandLinkProbe) secondNameOfKeys(path string, info os.FileInfo) bool 
 // and the agent instruction files (InstructionFileNames). They are one
 // string, read as a list, because they are no argv words of a program for the
 // archive sweep of GAP-0055 to read.
-var protectedNameParts = strings.Fields(`key ssh authorized defenseclaw claw id_ rsa ed25519 ecdsa pem secret
+var protectedNameParts = sync.OnceValue(func() []string {
+	return strings.Fields(`key ssh authorized defenseclaw claw id_ rsa ed25519 ecdsa pem secret
 	token credential passw shadow sudoers kube aws netrc pgpass env profile bashrc zshrc zshenv zlogin bash_
 	cron systemd launch plist init.d rc.d rc.local startup sshd motd hook`)
+})
 
 // protectedSystemRoots are the top folders whose files the system reads as
 // its own settings, so that a path below one stays judged.
-var protectedSystemRoots = strings.Fields(`etc root boot usr var lib lib64 opt bin sbin proc sys dev private
+var protectedSystemRoots = sync.OnceValue(func() []string {
+	return strings.Fields(`etc root boot usr var lib lib64 opt bin sbin proc sys dev private
 	system library windows programdata`)
+})
 
 // plainOperandName reports a word that no protected file is called by once
 // the shell has decoded it, and that is no form the readers expand, and the
@@ -243,7 +248,7 @@ func plainDecodedName(word string, posix bool) bool {
 		return false
 	}
 	lower := strings.ToLower(word)
-	for _, part := range protectedNameParts {
+	for _, part := range protectedNameParts() {
 		if strings.Contains(lower, part) {
 			return false
 		}
@@ -266,7 +271,7 @@ func plainDecodedName(word string, posix bool) bool {
 				break
 			}
 		}
-		if slices.Contains(protectedSystemRoots, top) {
+		if slices.Contains(protectedSystemRoots(), top) {
 			return false
 		}
 	}

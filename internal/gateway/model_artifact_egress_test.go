@@ -93,10 +93,8 @@ func TestRecursiveModelArtifactEgressRejectsPythonStdinPipelines(t *testing.T) {
 }
 
 func TestRecursiveModelArtifactEgressContractIsCodeOwned(t *testing.T) {
-	contract, ok := exactFallbackContracts[modelArtifactEgressRuleID]
-	if !ok || contract.proves == nil || contract.boundedSubgraphProves == nil ||
-		!contract.requiresExactDetectionProof || !contract.codeOwnedDetection ||
-		contract.detectionOnly {
+	contract, ok := exactFallbackMetadata[modelArtifactEgressRuleID]
+	if !ok || contract.detectionOnly {
 		t.Fatalf("contract=%+v present=%t", contract, ok)
 	}
 }

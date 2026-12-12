@@ -6,11 +6,20 @@
 //
 //     http://www.apache.org/licenses/LICENSE-2.0
 //
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
 // SPDX-License-Identifier: Apache-2.0
 
 package observability
 
-import "github.com/defenseclaw/defenseclaw/internal/observability/taxonomy"
+import (
+	"github.com/defenseclaw/defenseclaw/internal/observability/taxonomy"
+	publicschemas "github.com/defenseclaw/defenseclaw/schemas"
+)
 
 // The v8 observability compile of internal/config reads the generated
 // registries through taxonomy.Registry, so internal/config links none of this
@@ -32,5 +41,11 @@ func init() {
 			_, err := NewTelemetryCustomResourceAttributes(values)
 			return err
 		},
+	})
+	taxonomy.RegisterSchemaAssets(taxonomy.SchemaAssets{
+		ConfigV8Schema:      publicschemas.DefenseClawConfigV8Schema,
+		TelemetryV8Catalog:  publicschemas.TelemetryV8Catalog,
+		TelemetryV8Registry: publicschemas.TelemetryV8Registry,
+		TelemetryV8Semconv:  publicschemas.TelemetryV8SemconvLock,
 	})
 }

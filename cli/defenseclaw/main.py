@@ -22,9 +22,6 @@ mirroring the Cobra root command in internal/cli/root.go.
 
 from __future__ import annotations
 
-import contextlib
-import inspect
-import json
 import os
 import re
 import sys
@@ -34,6 +31,8 @@ from defenseclaw import __version__
 
 
 def _version_json_record() -> str:
+    import json
+
     return json.dumps(
         {
             "schema_version": 1,
@@ -54,40 +53,13 @@ if __name__ == "__main__" and sys.argv[1:] == ["--version-json"]:
     sys.stdout.flush()
     raise SystemExit(0)
 
+import importlib
+from collections.abc import Callable, Iterator, MutableMapping
+from typing import Any
+
 import click
 
-from defenseclaw import platform_support, terminal_checkbox, ux
-from defenseclaw.commands.cmd_acp import acp_cmd
-from defenseclaw.commands.cmd_agent import agent
-from defenseclaw.commands.cmd_aibom import aibom
-from defenseclaw.commands.cmd_alerts import alerts
-from defenseclaw.commands.cmd_audit import audit
-from defenseclaw.commands.cmd_codeguard import codeguard
-from defenseclaw.commands.cmd_config import config_cmd
-from defenseclaw.commands.cmd_doctor import doctor
-from defenseclaw.commands.cmd_edge_connector_cli import edge_connector_group
-from defenseclaw.commands.cmd_guardrail import guardrail
-from defenseclaw.commands.cmd_init import init_cmd
-from defenseclaw.commands.cmd_keys import keys_cmd
-from defenseclaw.commands.cmd_mcp import mcp
-from defenseclaw.commands.cmd_migrate import migrate_cmd
-from defenseclaw.commands.cmd_observability import observability_cmd
-from defenseclaw.commands.cmd_plugin import plugin
-from defenseclaw.commands.cmd_policy import policy
-from defenseclaw.commands.cmd_quickstart import quickstart_cmd
-from defenseclaw.commands.cmd_registry import registry
-from defenseclaw.commands.cmd_routing import routing_cmd
-from defenseclaw.commands.cmd_sandbox import sandbox
-from defenseclaw.commands.cmd_settings import settings_cmd
-from defenseclaw.commands.cmd_setup import setup
-from defenseclaw.commands.cmd_skill import skill
-from defenseclaw.commands.cmd_status import status
-from defenseclaw.commands.cmd_substrate import substrate
-from defenseclaw.commands.cmd_tool import tool
-from defenseclaw.commands.cmd_tui import tui
-from defenseclaw.commands.cmd_uninstall import reset_cmd, uninstall_cmd
-from defenseclaw.commands.cmd_upgrade import rollback, upgrade
-from defenseclaw.commands.cmd_version import version_cmd
+from defenseclaw import ux
 from defenseclaw.context import AppContext
 
 SKIP_LOAD_COMMANDS = {
@@ -332,8 +304,106 @@ def _warn_failed_deferred_uninstall() -> None:
         ux.echo(f"  ⚠ {failed_deferred_uninstall_message(found)}", err=True)
 
 
+class _LazyCommandSpec:
+    """Metadata for a top-level subcommand loaded on first access."""
+
+    __slots__ = ("module", "attr", "short_help", "hidden")
+
+    def __init__(self, module: str, attr: str, short_help: str, *, hidden: bool = False) -> None:
+        self.module = module
+        self.attr = attr
+        self.short_help = short_help
+        self.hidden = hidden
+
+
+class _LazyCommandMap(MutableMapping[str, click.Command]):
+    """Lazy command mapping backing ``cli.commands``.
+
+    Key-only operations (``iter``, ``len``, ``in``, ``keys``) never import any
+    subcommand module. Accessing a command imports only that module, applies the
+    CLI help formatting transforms once, and caches the resulting command.
+    Runtime mutations (``add_command``, test overrides, ``pop``) behave like a
+    plain dict.
+    """
+
+    def __init__(
+        self,
+        specs: dict[str, _LazyCommandSpec],
+        on_load: Callable[[click.Command], None] | None = None,
+    ) -> None:
+        self._specs: dict[str, _LazyCommandSpec] = dict(specs)
+        self._loaded: dict[str, click.Command] = {}
+        self._removed: set[str] = set()
+        self._on_load = on_load
+
+    def _active_keys(self) -> list[str]:
+        keys = [k for k in self._specs if k not in self._removed]
+        for k in self._loaded:
+            if k not in self._specs:
+                keys.append(k)
+        return keys
+
+    def _load(self, name: str) -> click.Command:
+        spec = self._specs[name]
+        module = importlib.import_module(spec.module)
+        cmd: click.Command = getattr(module, spec.attr)
+        if self._on_load is not None:
+            self._on_load(cmd)
+        self._loaded[name] = cmd
+        return cmd
+
+    def is_loaded(self, name: str) -> bool:
+        return name in self._loaded
+
+    def loaded_values(self) -> list[click.Command]:
+        return list(self._loaded.values())
+
+    def lazy_spec(self, name: str) -> _LazyCommandSpec | None:
+        if name in self._loaded or name in self._removed:
+            return None
+        return self._specs.get(name)
+
+    def __getitem__(self, name: str) -> click.Command:
+        if name in self._loaded:
+            return self._loaded[name]
+        if name in self._specs and name not in self._removed:
+            return self._load(name)
+        raise KeyError(name)
+
+    def __setitem__(self, name: str, cmd: click.Command) -> None:
+        self._removed.discard(name)
+        self._loaded[name] = cmd
+
+    def __delitem__(self, name: str) -> None:
+        found = False
+        if name in self._loaded:
+            del self._loaded[name]
+            found = True
+        if name in self._specs and name not in self._removed:
+            self._removed.add(name)
+            found = True
+        if not found:
+            raise KeyError(name)
+
+    def __contains__(self, name: object) -> bool:
+        if not isinstance(name, str):
+            return False
+        return name in self._loaded or (name in self._specs and name not in self._removed)
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._active_keys())
+
+    def __len__(self) -> int:
+        return len(self._active_keys())
+
+    def __deepcopy__(self, memo: dict[int, Any]) -> dict[str, click.Command]:
+        import copy
+
+        return {k: copy.deepcopy(self[k], memo) for k in self._active_keys()}
+
+
 class _DefenseClawGroup(click.Group):
-    """The root group: a gateway verb typed here points at defenseclaw-gateway.
+    """The root group: lazy subcommand dispatch + gateway verb hint.
 
     ``defenseclaw stop`` was answered with "Did you mean setup?" and
     ``restart`` with ``reset``, which is destructive; the gateway is started,
@@ -350,6 +420,54 @@ class _DefenseClawGroup(click.Group):
                 f"defenseclaw-gateway {name}"
             )
         return super().resolve_command(ctx, args)
+
+    def format_commands(self, ctx: click.Context, formatter: click.HelpFormatter) -> None:
+        lazy_map = self.commands if isinstance(self.commands, _LazyCommandMap) else None
+        visible: list[tuple[str, _LazyCommandSpec | None, click.Command | None]] = []
+        for subcommand in self.list_commands(ctx):
+            spec = lazy_map.lazy_spec(subcommand) if lazy_map is not None else None
+            if spec is not None:
+                if not spec.hidden:
+                    visible.append((subcommand, spec, None))
+                continue
+            cmd = self.get_command(ctx, subcommand)
+            if cmd is None or cmd.hidden:
+                continue
+            visible.append((subcommand, None, cmd))
+
+        if not visible:
+            return
+
+        limit = formatter.width - 6 - max(len(name) for name, _, _ in visible)
+        rows = [
+            (
+                subcommand,
+                spec.short_help if spec is not None else cmd.get_short_help_str(limit),  # type: ignore[union-attr]
+            )
+            for subcommand, spec, cmd in visible
+        ]
+        if rows:
+            with formatter.section("Commands"):
+                formatter.write_dl(rows)
+
+    def shell_complete(self, ctx: click.Context, incomplete: str):  # type: ignore[no-untyped-def]
+        from click.shell_completion import CompletionItem
+
+        lazy_map = self.commands if isinstance(self.commands, _LazyCommandMap) else None
+        results = []
+        for name in self.list_commands(ctx):
+            if not name.startswith(incomplete):
+                continue
+            spec = lazy_map.lazy_spec(name) if lazy_map is not None else None
+            if spec is not None:
+                if not spec.hidden:
+                    results.append(CompletionItem(name, help=spec.short_help))
+                continue
+            cmd = self.get_command(ctx, name)
+            if cmd is not None and not cmd.hidden:
+                results.append(CompletionItem(name, help=cmd.get_short_help_str()))
+        results.extend(click.Command.shell_complete(self, ctx, incomplete))
+        return results
 
 
 # -h is the short form of --help on every command, as on defenseclaw-gateway
@@ -392,6 +510,8 @@ def cli(ctx: click.Context) -> None:
         return
     if _is_audit_export(ctx):
         return
+    from defenseclaw import platform_support
+
     if platform_support.host_os() == "windows":
         _warn_failed_deferred_uninstall()
     if invoked == "sandbox" and platform_support.host_os() == "windows":
@@ -580,6 +700,8 @@ def cli(ctx: click.Context) -> None:
         # health source. Do not lose that view when the local audit volume is
         # full; carry the failure into both text and JSON output instead.
         if app.store is not None:
+            import contextlib
+
             with contextlib.suppress(Exception):  # a failed open may leave SQLite unable to close cleanly
                 app.store.close()
         app.store = None
@@ -602,40 +724,177 @@ def cleanup(ctx: click.Context, *_args, **_kwargs) -> None:
             app.store.close()
 
 
-# Register all commands
-cli.add_command(init_cmd, "init")
-cli.add_command(agent)
-cli.add_command(acp_cmd)
-cli.add_command(quickstart_cmd)
-cli.add_command(setup)
-cli.add_command(skill)
-cli.add_command(plugin)
-cli.add_command(policy)
-cli.add_command(registry)
-cli.add_command(mcp)
-cli.add_command(aibom)
-cli.add_command(status)
-cli.add_command(alerts)
-cli.add_command(audit)
-cli.add_command(codeguard)
-cli.add_command(tool)
-cli.add_command(tui)
-cli.add_command(doctor)
-cli.add_command(edge_connector_group, "edge-connector")
-cli.add_command(guardrail)
-cli.add_command(sandbox)
-cli.add_command(substrate)
-cli.add_command(upgrade)
-cli.add_command(rollback)
-cli.add_command(migrate_cmd, "migrate")
-cli.add_command(keys_cmd, "keys")
-cli.add_command(config_cmd, "config")
-cli.add_command(observability_cmd, "observability")
-cli.add_command(routing_cmd, "routing")
-cli.add_command(settings_cmd, "settings")
-cli.add_command(uninstall_cmd, "uninstall")
-cli.add_command(reset_cmd, "reset")
-cli.add_command(version_cmd, "version")
+_LAZY_COMMANDS: dict[str, _LazyCommandSpec] = {
+    "init": _LazyCommandSpec(
+        "defenseclaw.commands.cmd_init",
+        "init_cmd",
+        "Initialize DefenseClaw environment.",
+    ),
+    "agent": _LazyCommandSpec(
+        "defenseclaw.commands.cmd_agent",
+        "agent",
+        "Inspect locally installed agent surfaces.",
+    ),
+    "acp": _LazyCommandSpec(
+        "defenseclaw.commands.cmd_acp",
+        "acp_cmd",
+        "Inspect and configure the local Agent Client Protocol guard.",
+    ),
+    "quickstart": _LazyCommandSpec(
+        "defenseclaw.commands.cmd_quickstart",
+        "quickstart_cmd",
+        "Zero-prompt end-to-end setup with safe defaults.",
+    ),
+    "setup": _LazyCommandSpec(
+        "defenseclaw.commands.cmd_setup",
+        "setup",
+        "Configure DefenseClaw components.",
+    ),
+    "skill": _LazyCommandSpec(
+        "defenseclaw.commands.cmd_skill",
+        "skill",
+        "Manage agent skills — search, install, scan, block, allow, disable, enable, quarantine, restore.",
+    ),
+    "plugin": _LazyCommandSpec(
+        "defenseclaw.commands.cmd_plugin",
+        "plugin",
+        "Manage DefenseClaw plugins — install, list, remove, scan, block, allow, disable, enable, quarantine, restore.",
+    ),
+    "policy": _LazyCommandSpec(
+        "defenseclaw.commands.cmd_policy",
+        "policy",
+        "Manage DefenseClaw security policies — create, list, show, activate, validate, test, edit.",
+    ),
+    "registry": _LazyCommandSpec(
+        "defenseclaw.commands.cmd_registry",
+        "registry",
+        "Manage external skill / MCP catalog sources.",
+    ),
+    "mcp": _LazyCommandSpec(
+        "defenseclaw.commands.cmd_mcp",
+        "mcp",
+        "Manage MCP servers — list, scan, block, unblock, allow, set, unset.",
+    ),
+    "aibom": _LazyCommandSpec(
+        "defenseclaw.commands.cmd_aibom",
+        "aibom",
+        "AI Bill of Materials — scan the active connector(s)' live inventory.",
+    ),
+    "status": _LazyCommandSpec(
+        "defenseclaw.commands.cmd_status",
+        "status",
+        "Show DefenseClaw status.",
+    ),
+    "alerts": _LazyCommandSpec(
+        "defenseclaw.commands.cmd_alerts",
+        "alerts",
+        "View and manage security alerts.",
+    ),
+    "audit": _LazyCommandSpec(
+        "defenseclaw.commands.cmd_audit",
+        "audit",
+        "Audit trail helpers: export, findings, compact and gateway logs.",
+    ),
+    "codeguard": _LazyCommandSpec(
+        "defenseclaw.commands.cmd_codeguard",
+        "codeguard",
+        "CodeGuard native skill/rule asset management.",
+    ),
+    "tool": _LazyCommandSpec(
+        "defenseclaw.commands.cmd_tool",
+        "tool",
+        "Manage tool-level block/allow lists.",
+    ),
+    "tui": _LazyCommandSpec(
+        "defenseclaw.commands.cmd_tui",
+        "tui",
+        "Open the interactive DefenseClaw dashboard in this terminal.",
+    ),
+    "doctor": _LazyCommandSpec(
+        "defenseclaw.commands.cmd_doctor",
+        "doctor",
+        "Verify credentials, endpoints, and connectivity.",
+    ),
+    "edge-connector": _LazyCommandSpec(
+        "defenseclaw.commands.cmd_edge_connector_cli",
+        "edge_connector_group",
+        "Manage edge connector devices, policies, and fleet health.",
+    ),
+    "guardrail": _LazyCommandSpec(
+        "defenseclaw.commands.cmd_guardrail",
+        "guardrail",
+        "Control guardrail policy: status, enable/disable, fail-mode, hilt, block-message.",
+    ),
+    "sandbox": _LazyCommandSpec(
+        "defenseclaw.commands.cmd_sandbox",
+        "sandbox",
+        "Run coding agents in NVIDIA OpenShell sandboxes (Linux and macOS only).",
+    ),
+    "substrate": _LazyCommandSpec(
+        "defenseclaw.commands.cmd_substrate",
+        "substrate",
+        "Run coding agents on Agent Substrate, in your organization's cluster",
+    ),
+    "upgrade": _LazyCommandSpec(
+        "defenseclaw.commands.cmd_upgrade",
+        "upgrade",
+        "Upgrade to the latest release (or X.Y.Z) using that release's installer.",
+    ),
+    "rollback": _LazyCommandSpec(
+        "defenseclaw.commands.cmd_upgrade",
+        "rollback",
+        "Restore the install that the last upgrade replaced.",
+    ),
+    "migrate": _LazyCommandSpec(
+        "defenseclaw.commands.cmd_migrate",
+        "migrate_cmd",
+        "Bring config and data to this version's schema.",
+    ),
+    "keys": _LazyCommandSpec(
+        "defenseclaw.commands.cmd_keys",
+        "keys_cmd",
+        "Inspect and manage DefenseClaw API keys (list, set, remove, check).",
+    ),
+    "config": _LazyCommandSpec(
+        "defenseclaw.commands.cmd_config",
+        "config_cmd",
+        "Inspect and validate DefenseClaw configuration.",
+    ),
+    "observability": _LazyCommandSpec(
+        "defenseclaw.commands.cmd_observability",
+        "observability_cmd",
+        "Inspect canonical observability collection and routing policy.",
+    ),
+    "routing": _LazyCommandSpec(
+        "defenseclaw.commands.cmd_routing",
+        "routing_cmd",
+        "Route model calls to the model you choose, by task, user and budget.",
+    ),
+    "settings": _LazyCommandSpec(
+        "defenseclaw.commands.cmd_settings",
+        "settings_cmd",
+        "Save the DefenseClaw configuration (as the TUI Setup panel does).",
+    ),
+    "uninstall": _LazyCommandSpec(
+        "defenseclaw.commands.cmd_uninstall",
+        "uninstall_cmd",
+        "Uninstall DefenseClaw (reversibly by default).",
+    ),
+    "reset": _LazyCommandSpec(
+        "defenseclaw.commands.cmd_uninstall",
+        "reset_cmd",
+        "Wipe user state so 'defenseclaw quickstart' starts clean.",
+    ),
+    "version": _LazyCommandSpec(
+        "defenseclaw.commands.cmd_version",
+        "version_cmd",
+        "Show DefenseClaw CLI / gateway / plugin versions and flag drift.",
+    ),
+}
+
+_LEGACY_ATTR_TO_COMMAND: dict[str, str] = {
+    spec.attr: cmd_name for cmd_name, spec in _LAZY_COMMANDS.items()
+}
 
 
 _RST_LITERAL = re.compile(r"``([^`]+?)``")
@@ -652,6 +911,26 @@ def _plain_help(text: str | None) -> str | None:
     return _MD_BOLD.sub(r"\1", _RST_LITERAL.sub(r"'\1'", text))
 
 
+def _cleandoc(doc: str) -> str:
+    """Clean indentation from docstrings (matches ``inspect.cleandoc`` without importing ``inspect``/``ast``)."""
+    lines = doc.expandtabs().split("\n")
+    margin = sys.maxsize
+    for line in lines[1:]:
+        content = len(line.lstrip())
+        if content:
+            margin = min(margin, len(line) - content)
+    if lines:
+        lines[0] = lines[0].lstrip()
+    if margin < sys.maxsize:
+        for i in range(1, len(lines)):
+            lines[i] = lines[i][margin:]
+    while lines and not lines[-1]:
+        lines.pop()
+    while lines and not lines[0]:
+        lines.pop(0)
+    return "\n".join(lines)
+
+
 def _first_sentence(text: str | None) -> str | None:
     """The first sentence of *text*, for a group's Commands list.
 
@@ -660,7 +939,7 @@ def _first_sentence(text: str | None) -> str | None:
     """
     if not text:
         return None
-    words = inspect.cleandoc(text).split("\n\n", 1)[0].split()
+    words = _cleandoc(text).split("\n\n", 1)[0].split()
     if words and words[0] == "\b":
         words = words[1:]
     for i, word in enumerate(words):
@@ -669,8 +948,17 @@ def _first_sentence(text: str | None) -> str | None:
     return " ".join(words) or None
 
 
+def _iter_loaded_subcommands(command: click.Command) -> list[click.Command]:
+    subcommands = getattr(command, "commands", None)
+    if not subcommands:
+        return []
+    if isinstance(subcommands, _LazyCommandMap):
+        return subcommands.loaded_values()
+    return list(subcommands.values())
+
+
 def _plain_help_tree(command: click.Command, seen: set[int] | None = None) -> None:
-    """Clean the help text of every command and option once, at import."""
+    """Clean the help text of a command and its loaded subcommands."""
     seen = set() if seen is None else seen
     if id(command) in seen:
         return
@@ -680,11 +968,8 @@ def _plain_help_tree(command: click.Command, seen: set[int] | None = None) -> No
     for param in command.params:
         if isinstance(param, click.Option):
             param.help = _plain_help(param.help)
-    for sub in (getattr(command, "commands", None) or {}).values():
+    for sub in _iter_loaded_subcommands(command):
         _plain_help_tree(sub, seen)
-
-
-_plain_help_tree(cli)
 
 
 _NB_HYPHEN = "\u2011"
@@ -729,11 +1014,28 @@ def _whole_words_help_tree(command: click.Command, seen: set[int] | None = None)
         return
     seen.add(id(command))
     command.context_class = _HelpContext
-    for sub in (getattr(command, "commands", None) or {}).values():
+    for sub in _iter_loaded_subcommands(command):
         _whole_words_help_tree(sub, seen)
 
 
-_whole_words_help_tree(cli)
+def _prepare_command(command: click.Command) -> None:
+    """Apply CLI help formatting transforms to a freshly loaded subcommand."""
+    _plain_help_tree(command)
+    _whole_words_help_tree(command)
+
+
+# Register all commands lazily so ``defenseclaw --help`` and single-subcommand
+# runs do not eagerly import all 31 command modules.
+cli.commands = _LazyCommandMap(_LAZY_COMMANDS, on_load=_prepare_command)
+_prepare_command(cli)
+
+
+def __getattr__(name: str) -> Any:
+    """Lazy compatibility shim for callers importing command symbols from main."""
+    cmd_name = _LEGACY_ATTR_TO_COMMAND.get(name)
+    if cmd_name is not None:
+        return cli.commands[cmd_name]
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 #: Commands whose words go to defenseclaw-gateway exactly as typed.
@@ -876,27 +1178,25 @@ def _cwd_is_gone() -> bool:
     return False
 
 
-def main() -> None:
-    """Entrypoint: try TUI handoff first, fall back to Click CLI."""
-    ux.configure_console_output()
-    _keep_console_width_when_piped()
-    _force_utf8_io()
+def _keep_prompts_visible_if_interactive() -> None:
+    try:
+        stdin_tty = bool(sys.stdin is not None and sys.stdin.isatty())
+    except Exception:
+        stdin_tty = False
+    if not stdin_tty:
+        return
+    from defenseclaw import terminal_checkbox
+
     terminal_checkbox.keep_prompts_visible()
+
+
+def _handle_cli_exception(exc: Exception) -> None:
+    """Format known CLI runtime errors without importing their modules on the happy path."""
     from defenseclaw.config_writer import ConfigWriteError, ManagedConfigWriteError, plain_error
     from defenseclaw.logger import CanonicalObservabilityError, CanonicalObservabilityUnavailableError
     from defenseclaw.observability.v8_config import V8ConfigError
 
-    try:
-        if not _try_launch_tui():
-            # GAP-2580: the TUI runs "python -m defenseclaw.main"; usage errors
-            # must still name the command the user types.
-            cli(prog_name="defenseclaw", windows_expand_args=_windows_expand_args(sys.argv[1:]))
-    except KeyboardInterrupt:
-        # Ctrl+C outside Click's own handling (an import, the TUI handoff, the
-        # upgrade's migration step) printed a Python traceback (GAP-0408).
-        click.echo("\nInterrupted.", err=True)
-        sys.exit(130)
-    except CanonicalObservabilityUnavailableError as exc:
+    if isinstance(exc, CanonicalObservabilityUnavailableError):
         # The command's audit event needs the gateway (for example after
         # init --no-start-gateway): one line with the fix, no traceback
         # (GAP-1689).
@@ -907,22 +1207,22 @@ def main() -> None:
             err=True,
         )
         sys.exit(1)
-    except CanonicalObservabilityError as exc:
+    if isinstance(exc, CanonicalObservabilityError):
         click.echo(f"Error: the audit event was not recorded: {exc}.", err=True)
         sys.exit(1)
-    except ManagedConfigWriteError as exc:
+    if isinstance(exc, ManagedConfigWriteError):
         # Every command that saves config.yaml ends here when a managed
         # standalone host refuses the write: one line and the documented
         # exit 3, never a traceback.
         click.echo(f"error: {exc}", err=True)
         sys.exit(3)
-    except (ConfigWriteError, V8ConfigError) as exc:
+    if isinstance(exc, (ConfigWriteError, V8ConfigError)):
         # A change the config writer refuses (a value the schema rejects, a
         # config.yaml that changed underneath) ends here as one plain line, never
         # a traceback (GAP-0055). The file is left as it was.
         click.echo(f"Error: config.yaml was not changed: {plain_error(exc)}", err=True)
         sys.exit(1)
-    except (OSError, ValueError) as exc:
+    if isinstance(exc, (OSError, ValueError)):
         from defenseclaw.config import ConfigSaveError
         from defenseclaw.file_permissions import UnsafePathError
 
@@ -935,7 +1235,7 @@ def main() -> None:
             click.echo(f"Error: {refusal}", err=True)
             sys.exit(1)
         if not isinstance(exc, OSError):
-            raise
+            return
 
         if isinstance(exc, ConfigSaveError):
             click.echo(
@@ -958,7 +1258,7 @@ def main() -> None:
             )
             sys.exit(1)
         if exc.errno != errno.ENOSPC:
-            raise
+            return
         # GAP-1838: a full disk is an environment problem, not a crash.
         target = f" {exc.filename}" if exc.filename else " a file"
         click.echo(
@@ -967,6 +1267,28 @@ def main() -> None:
             err=True,
         )
         sys.exit(1)
+
+
+def main() -> None:
+    """Entrypoint: try TUI handoff first, fall back to Click CLI."""
+    ux.configure_console_output()
+    _keep_console_width_when_piped()
+    _force_utf8_io()
+    _keep_prompts_visible_if_interactive()
+
+    try:
+        if not _try_launch_tui():
+            # GAP-2580: the TUI runs "python -m defenseclaw.main"; usage errors
+            # must still name the command the user types.
+            cli(prog_name="defenseclaw", windows_expand_args=_windows_expand_args(sys.argv[1:]))
+    except KeyboardInterrupt:
+        # Ctrl+C outside Click's own handling (an import, the TUI handoff, the
+        # upgrade's migration step) printed a Python traceback (GAP-0408).
+        click.echo("\nInterrupted.", err=True)
+        sys.exit(130)
+    except Exception as exc:
+        _handle_cli_exception(exc)
+        raise
 
 
 if __name__ == "__main__":

@@ -4,18 +4,10 @@
 package gateway
 
 import (
-	"encoding/json"
 	"slices"
 	"testing"
 
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
-)
-
-const (
-	kubernetesNamedSecretReadRuleID          = "credential.kubernetes_named_secret_content_read"
-	protectedKubernetesNamedSecretReadRuleID = "credential.protected_kubernetes_named_secret_content_read"
-	pamPermitAuthenticationBypassRuleID      = "tamper.pam_permit_authentication_bypass"
-	dockerInsecureHTTPRegistryRuleID         = "tamper.docker_insecure_http_registry"
 )
 
 func TestExactAdministrativeSecurityRulePosture(t *testing.T) {
@@ -623,26 +615,15 @@ func TestExactAdministrativeSecurityContractsAreCodeOwned(t *testing.T) {
 		pamPermitAuthenticationBypassRuleID,
 		dockerInsecureHTTPRegistryRuleID,
 	} {
-		contract, ok := exactFallbackContracts[ruleID]
-		if !ok || contract.proves == nil || contract.boundedSubgraphProves == nil ||
-			!contract.requiresExactDetectionProof || !contract.codeOwnedDetection ||
-			contract.detectionOnly {
+		contract, ok := exactFallbackMetadata[ruleID]
+		if !ok || contract.detectionOnly {
 			t.Fatalf("contract %s=%+v exists=%t", ruleID, contract, ok)
 		}
 	}
-	if !exactFallbackContracts[kubernetesNamedSecretReadRuleID].alertOnly {
+	if !exactFallbackMetadata[kubernetesNamedSecretReadRuleID].alertOnly {
 		t.Fatal("universal named Secret content read must remain alert-only")
 	}
-	if exactFallbackContracts[protectedKubernetesNamedSecretReadRuleID].alertOnly {
+	if exactFallbackMetadata[protectedKubernetesNamedSecretReadRuleID].alertOnly {
 		t.Fatal("protected named Secret content read must be enforcement-capable")
 	}
-}
-
-func exactStructuredInput(t *testing.T, tool string, arguments map[string]any) actionfacts.Input {
-	t.Helper()
-	raw, err := json.Marshal(arguments)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return actionfacts.Input{Tool: tool, Args: raw}
 }

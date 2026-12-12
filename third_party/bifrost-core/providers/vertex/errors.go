@@ -1,13 +1,12 @@
 package vertex
 
 import (
+	"encoding/json"
 	"errors"
-	"strings"
-
-	"github.com/bytedance/sonic"
 	providerUtils "github.com/maximhq/bifrost/core/providers/utils"
 	"github.com/maximhq/bifrost/core/schemas"
 	"github.com/valyala/fasthttp"
+	"strings"
 )
 
 func parseVertexError(resp *fasthttp.Response) *schemas.BifrostError {
@@ -58,22 +57,22 @@ func parseVertexError(resp *fasthttp.Response) *schemas.BifrostError {
 			bifrostErr.Error.Type = &status
 		}
 		var rawResponse interface{}
-		if err := sonic.Unmarshal(decodedBody, &rawResponse); err != nil {
+		if err := json.Unmarshal(decodedBody, &rawResponse); err != nil {
 			rawResponse = string(decodedBody)
 		}
 		bifrostErr.ExtraFields.RawResponse = rawResponse
 		return bifrostErr
 	}
 
-	if err := sonic.Unmarshal(decodedBody, &openAIErr); err != nil || openAIErr.Error == nil {
+	if err := json.Unmarshal(decodedBody, &openAIErr); err != nil || openAIErr.Error == nil {
 		// Try Vertex error format if OpenAI format fails or is incomplete
-		if err := sonic.Unmarshal(decodedBody, &vertexErr); err != nil {
+		if err := json.Unmarshal(decodedBody, &vertexErr); err != nil {
 			//try with single Vertex error format
 			var vertexErr VertexError
-			if err := sonic.Unmarshal(decodedBody, &vertexErr); err != nil {
+			if err := json.Unmarshal(decodedBody, &vertexErr); err != nil {
 				// Try VertexValidationError format (validation errors from Mistral endpoint)
 				var validationErr VertexValidationError
-				if err := sonic.Unmarshal(decodedBody, &validationErr); err != nil {
+				if err := json.Unmarshal(decodedBody, &validationErr); err != nil {
 					bifrostErr := providerUtils.NewBifrostOperationError(schemas.ErrProviderResponseUnmarshal, err)
 					return bifrostErr
 				}
@@ -96,7 +95,7 @@ func parseVertexError(resp *fasthttp.Response) *schemas.BifrostError {
 	}
 	if openAIStatus == "" {
 		var single VertexError
-		if err := sonic.Unmarshal(decodedBody, &single); err == nil {
+		if err := json.Unmarshal(decodedBody, &single); err == nil {
 			openAIStatus = single.Error.Status
 		}
 	}

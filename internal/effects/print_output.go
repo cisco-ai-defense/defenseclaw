@@ -62,6 +62,10 @@ func printEscape(s string, i int) (byte, int, bool) {
 // and it consumed at least one. Anything else (a width or precision, %b, %d
 // and the other conversions, -v VAR, an option) is not exact.
 func printfOutput(args []string) (string, bool) {
+	return printfOutputWith(args, false)
+}
+
+func printfOutputWith(args []string, allowB bool) (string, bool) {
 	if len(args) > 0 && args[0] == "--" {
 		args = args[1:]
 	}
@@ -91,6 +95,29 @@ func printfOutput(args []string) (string, bool) {
 				case 's':
 					if used < len(rest) {
 						out.WriteString(rest[used])
+					}
+					used++
+				case 'b':
+					if !allowB {
+						return "", false
+					}
+					if used < len(rest) {
+						arg := rest[used]
+						for j := 0; j < len(arg); j++ {
+							if arg[j] == '\\' {
+								if j+1 < len(arg) && arg[j+1] == 'c' {
+									return out.String(), true
+								}
+								b, n, ok := printEscape(arg, j)
+								if !ok {
+									return "", false
+								}
+								out.WriteByte(b)
+								j += n - 1
+								continue
+							}
+							out.WriteByte(arg[j])
+						}
 					}
 					used++
 				default:

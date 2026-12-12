@@ -19,6 +19,7 @@ package actionfacts
 import (
 	"slices"
 	"strings"
+	"sync"
 )
 
 // ripgrep 14.1's command line (substrate-1:GAP-0673). Every reading of an
@@ -34,35 +35,39 @@ import (
 // makes rg refuse the call; it is kept as a switch with no name.
 
 // rgShortOptions is the long name of every short option letter.
-var rgShortOptions = map[byte]string{
-	'.': "hidden", '0': "null", 'A': "after-context", 'B': "before-context",
-	'C': "context", 'E': "encoding", 'F': "fixed-strings", 'H': "with-filename",
-	'I': "no-filename", 'L': "follow", 'M': "max-columns", 'N': "no-line-number",
-	'P': "pcre2", 'S': "smart-case", 'T': "type-not", 'U': "multiline",
-	'V': "version", 'a': "text", 'b': "byte-offset", 'c': "count",
-	'd': "max-depth", 'e': "regexp", 'f': "file", 'g': "glob", 'h': "help",
-	'i': "ignore-case", 'j': "threads", 'l': "files-with-matches",
-	'm': "max-count", 'n': "line-number", 'o': "only-matching", 'p': "pretty",
-	'q': "quiet", 'r': "replace", 's': "case-sensitive", 't': "type",
-	'u': "unrestricted", 'v': "invert-match", 'w': "word-regexp",
-	'x': "line-regexp", 'z': "search-zip",
-}
+var rgShortOptions = sync.OnceValue(func() map[byte]string {
+	return map[byte]string{
+		'.': "hidden", '0': "null", 'A': "after-context", 'B': "before-context",
+		'C': "context", 'E': "encoding", 'F': "fixed-strings", 'H': "with-filename",
+		'I': "no-filename", 'L': "follow", 'M': "max-columns", 'N': "no-line-number",
+		'P': "pcre2", 'S': "smart-case", 'T': "type-not", 'U': "multiline",
+		'V': "version", 'a': "text", 'b': "byte-offset", 'c': "count",
+		'd': "max-depth", 'e': "regexp", 'f': "file", 'g': "glob", 'h': "help",
+		'i': "ignore-case", 'j': "threads", 'l': "files-with-matches",
+		'm': "max-count", 'n': "line-number", 'o': "only-matching", 'p': "pretty",
+		'q': "quiet", 'r': "replace", 's': "case-sensitive", 't': "type",
+		'u': "unrestricted", 'v': "invert-match", 'w': "word-regexp",
+		'x': "line-regexp", 'z': "search-zip",
+	}
+})
 
 // rgValueOptions is the long options that take a value. Every other option
 // is a switch.
-var rgValueOptions = map[string]bool{
-	"after-context": true, "before-context": true, "color": true, "colors": true,
-	"context": true, "context-separator": true, "dfa-size-limit": true,
-	"encoding": true, "engine": true, "field-context-separator": true,
-	"field-match-separator": true, "file": true, "generate": true, "glob": true,
-	"hostname-bin": true, "hyperlink-format": true, "iglob": true,
-	"ignore-file": true, "max-columns": true, "max-count": true,
-	"max-depth": true, "maxdepth": true, "max-filesize": true,
-	"path-separator": true, "pre": true, "pre-glob": true,
-	"regex-size-limit": true, "regexp": true, "replace": true, "sort": true,
-	"sortr": true, "threads": true, "type": true, "type-add": true,
-	"type-clear": true, "type-not": true,
-}
+var rgValueOptions = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		"after-context": true, "before-context": true, "color": true, "colors": true,
+		"context": true, "context-separator": true, "dfa-size-limit": true,
+		"encoding": true, "engine": true, "field-context-separator": true,
+		"field-match-separator": true, "file": true, "generate": true, "glob": true,
+		"hostname-bin": true, "hyperlink-format": true, "iglob": true,
+		"ignore-file": true, "max-columns": true, "max-count": true,
+		"max-depth": true, "maxdepth": true, "max-filesize": true,
+		"path-separator": true, "pre": true, "pre-glob": true,
+		"regex-size-limit": true, "regexp": true, "replace": true, "sort": true,
+		"sortr": true, "threads": true, "type": true, "type-add": true,
+		"type-clear": true, "type-not": true,
+	}
+})
 
 // rgOption is one option of an rg argv: its long name ("" for an option
 // rg does not know), its value and the argv index of the word its value
@@ -107,7 +112,7 @@ func parseRgCommandLine(argv []string) rgCommandLine {
 		line.optionWords = append(line.optionWords, i)
 		if strings.HasPrefix(arg, "--") {
 			name, value, attached := strings.Cut(arg[2:], "=")
-			if rgValueOptions[name] && !attached && i+1 < len(argv) {
+			if rgValueOptions()[name] && !attached && i+1 < len(argv) {
 				i++
 				value = argv[i]
 			}
@@ -115,8 +120,8 @@ func parseRgCommandLine(argv []string) rgCommandLine {
 			continue
 		}
 		for j := 1; j < len(arg); j++ {
-			name := rgShortOptions[arg[j]]
-			if !rgValueOptions[name] {
+			name := rgShortOptions()[arg[j]]
+			if !rgValueOptions()[name] {
 				line.options = append(line.options, rgOption{name: name, word: i})
 				continue
 			}
@@ -485,7 +490,7 @@ func rgWordMayBeOption(argument ArgumentFact) bool {
 		return !strings.Contains(prefix, "=")
 	case strings.HasPrefix(prefix, "-"):
 		for j := 1; j < len(prefix); j++ {
-			if rgValueOptions[rgShortOptions[prefix[j]]] {
+			if rgValueOptions()[rgShortOptions()[prefix[j]]] {
 				return false // the rest of the word is that option's value
 			}
 		}

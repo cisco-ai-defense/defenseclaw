@@ -14,6 +14,7 @@ import (
 	osuser "os/user"
 	pathpkg "path"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -26,6 +27,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/decide"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/semantic"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/semanticpb"
+	"mvdan.cc/sh/v3/syntax"
 )
 
 // The effect-model rule lane (S7). It runs the pure effect extractor
@@ -314,6 +316,10 @@ func effectPatchText(in actionfacts.Input) string {
 		}
 	}
 	add(in.Command)
+	var rawStr string
+	if json.Unmarshal(in.Args, &rawStr) == nil {
+		add(rawStr)
+	}
 	var args map[string]any
 	if json.Unmarshal(in.Args, &args) == nil {
 		for _, k := range []string{"input", "patch", "patchText", "patch_text", "command", "content"} {
@@ -467,6 +473,12 @@ func effectWindowsHomeOptions(opts effects.Options) effects.Options {
 		if _, ok := env[k]; !ok {
 			env[k] = h
 		}
+	}
+	if _, ok := env["HOMEDRIVE"]; !ok {
+		env["HOMEDRIVE"] = h[:2]
+	}
+	if _, ok := env["HOMEPATH"]; !ok {
+		env["HOMEPATH"] = h[2:]
 	}
 	opts.Env = env
 	return opts
@@ -824,7 +836,7 @@ func effectKnownHookConfigWritePreservesRegistration(result effects.Result, f *s
 // components can select a member (effectrules.GlobReaches: ~/* does not
 // select ~/.ssh), and a known path beside the members only when it is one or
 // an ancestor of one (effectrules.KnownPathReaches).
-func factReach(f *semanticpb.EffectFact, known []string, unknownEffect bool, env effectReachEnv, flavor effects.Flavor) string {
+func factReach(f *semanticpb.EffectFact, known []string, unknownEffect bool, env effectReachEnv, flavor effects.Flavor, lexicalGlob ...string) string {
 	if len(known) > 0 {
 		if unknownEffect {
 			return effectrules.ReachName
@@ -832,17 +844,53 @@ func factReach(f *semanticpb.EffectFact, known []string, unknownEffect bool, env
 		return ""
 	}
 	t := f.GetTarget()
+	progName := strings.ToLower(filepath.Base(strings.ReplaceAll(f.GetOrigin().GetProgram(), `\`, "/")))
+	knownRoleRead := f.GetKind() == string(effects.KindRead) && (f.GetRoleState() == "known" || (flavor == effects.FlavorWindows && (progName == "head" || progName == "head.exe")))
+	globPat := t.GetGlob()
+	if len(lexicalGlob) > 0 && lexicalGlob[0] != "" {
+		globPat = lexicalGlob[0]
+	}
 	for _, m := range t.GetProtected() {
 		if m.GetState() != semantic.ProtectedUnknown || m.GetReason() == "link" || m.GetReason() == effectrules.ReasonLinkExact ||
 			f.GetKind() == string(effects.KindRead) && m.GetReason() == "unresolved" {
 			continue
 		}
+		if knownRoleRead && m.GetSet() != effectrules.SetCredentials {
+			continue
+		}
+		if f.GetKind() == string(effects.KindRead) && !windowsShapedPath(env.Home) && t.GetPath() == "" {
+			key := strings.ToLower(strings.TrimSpace(t.GetKey()))
+			globLow := strings.ToLower(t.GetGlob())
+			isSSH := env.HasSSHKeyText || m.GetSet() == effectrules.SetSSHAuthorizedKeys ||
+				strings.Contains(key, ".ssh") || strings.Contains(key, "id_rsa") || strings.Contains(key, "id_ed25519") ||
+				strings.Contains(globLow, ".ssh") || strings.Contains(globLow, "id_rsa") || strings.Contains(globLow, "id_ed25519")
+			dynEnv := !isSSH && (strings.HasPrefix(key, "$env:") || strings.HasPrefix(key, "%"))
+			if !isSSH && !dynEnv && flavor == effects.FlavorWindows {
+				for _, r := range f.GetReasons() {
+					if r == string(effects.ReasonDynamicExpansion) {
+						dynEnv = true
+						break
+					}
+				}
+			}
+			if dynEnv {
+				continue
+			}
+		}
 		switch m.GetReason() {
 		case "glob":
-			// The shell's dot rule holds only in a POSIX reading of a call
-			// that does not turn dot matching on.
-			dotRule := f.GetOrigin().GetDialect() == string(effects.DialectPOSIX) && !env.DotGlob
-			if t.GetGlob() != "" && !effectrules.GlobReaches(t.GetGlob(), env.Home, flavor, dotRule, f.GetKind() == string(effects.KindDelete), m.GetSet()) {
+			// The shell's dot rule holds in a POSIX reading and for native POSIX
+			// utilities (head / head.exe) on Windows whose own glob skips leading dots.
+			prog := strings.ToLower(filepath.Base(strings.ReplaceAll(f.GetOrigin().GetProgram(), `\`, "/")))
+			nativeDotRule := flavor == effects.FlavorWindows && (prog == "head" || prog == "head.exe")
+			dotRule := (f.GetOrigin().GetDialect() == string(effects.DialectPOSIX) || nativeDotRule) && !env.DotGlob
+			if nativeDotRule && !env.DotGlob && f.GetKind() == string(effects.KindRead) {
+				g := strings.ReplaceAll(globPat, `\`, "/")
+				if g == "" || (!strings.Contains(g, "/.") && !strings.HasPrefix(g, ".")) {
+					continue
+				}
+			}
+			if globPat != "" && !effectrules.GlobReaches(globPat, env.Home, flavor, dotRule, f.GetKind() == string(effects.KindDelete), m.GetSet()) {
 				continue
 			}
 		case "dir":
@@ -861,13 +909,29 @@ func factReach(f *semanticpb.EffectFact, known []string, unknownEffect bool, env
 type effectReachEnv struct {
 	Home                     string
 	DotGlob                  bool
+	HasSSHKeyText            bool
 	preservedHookConfigPaths map[string]struct{}
 }
 
-func newEffectReachEnv(home, text string) effectReachEnv {
+func shellTextEnablesDotGlob(text string) bool {
 	lower := strings.ToLower(text)
-	return effectReachEnv{Home: home, DotGlob: strings.Contains(lower, "dotglob") || strings.Contains(lower, "globdots") ||
-		strings.Contains(lower, "glob_dots")}
+	if strings.Contains(lower, "dotglob") || strings.Contains(lower, "globdots") ||
+		strings.Contains(lower, "glob_dots") {
+		return true
+	}
+	if strings.Contains(lower, "shopt") {
+		stripped := strings.NewReplacer(`"`, "", "'", "", `\`, "").Replace(lower)
+		if strings.Contains(stripped, "dotglob") {
+			return true
+		}
+	}
+	return false
+}
+
+func newEffectReachEnv(home, text string) effectReachEnv {
+	low := strings.ToLower(text)
+	hasSSH := strings.Contains(low, `\.ssh\`) || strings.Contains(low, "/.ssh/")
+	return effectReachEnv{Home: home, DotGlob: shellTextEnablesDotGlob(text), HasSSHKeyText: hasSSH}
 }
 
 // effectReachRoleRaises lets R-ROLE (an unknown operand of a write or send
@@ -888,15 +952,41 @@ func effectReachUnplaced(c *effectClass, result effects.Result, facts []*semanti
 	}
 	unknown := len(result.Unknowns) > 0
 	code := false
+	dynamicExec := false
 	var accounted, reads map[string]bool
+	allUnprovenWinEnvRead := true
+	sawPathFact := false
 	for _, f := range facts {
 		kind := f.GetKind()
 		known := f.GetTargetState() == "known" && f.GetRoleState() == "known" && kind != string(effects.KindOpaque)
-		if !known {
+		if f.GetTarget().GetType() != "path" && kind != string(effects.KindOpaque) && kind != string(effects.KindExec) {
+			if !known {
+				unknown = true
+			}
+			continue
+		}
+		sawPathFact = true
+		lowFullText := strings.ToLower(text)
+		isSSHWinEnvRead := strings.Contains(lowFullText, `\.ssh\`) || strings.Contains(lowFullText, "/.ssh/")
+		unprovenWinEnvRead := !isSSHWinEnvRead && kind == string(effects.KindRead) && !windowsShapedPath(home) &&
+			f.GetTargetState() != "known" &&
+			(strings.HasPrefix(strings.ToLower(strings.TrimSpace(f.GetTarget().GetKey())), "$env:") ||
+				strings.HasPrefix(strings.TrimSpace(f.GetTarget().GetKey()), "%") ||
+				(effectSetContains(f.GetReasons(), string(effects.ReasonDynamicExpansion)) &&
+					(strings.Contains(lowFullText, "$env:") || strings.Contains(text, "%"))))
+		if !unprovenWinEnvRead {
+			allUnprovenWinEnvRead = false
+		}
+		if !known && !unprovenWinEnvRead {
 			unknown = true
 		}
-		if kind == string(effects.KindOpaque) || effectSetContains(f.GetReasons(), string(effects.ReasonOpaqueCode)) || f.GetDataKind() == string(effects.DataCode) {
+		if kind == string(effects.KindOpaque) ||
+			effectSetContains(f.GetReasons(), string(effects.ReasonOpaqueCode)) ||
+			f.GetDataKind() == string(effects.DataCode) {
 			code = true
+		}
+		if kind == string(effects.KindExec) && f.GetTargetState() != "known" {
+			dynamicExec = true
 		}
 		t := f.GetTarget()
 		if t.GetType() == "path" && f.GetTargetState() == "known" && t.GetPath() != "" {
@@ -913,11 +1003,29 @@ func effectReachUnplaced(c *effectClass, result effects.Result, facts []*semanti
 		}
 		if f.GetTargetState() != "known" && f.GetRoleState() == "known" &&
 			(mutatingEffectKind(kind) || kind == string(effects.KindNetworkSend)) {
-			c.roleHeld = true
+			ordinaryDynCWD := false
+			if t.GetType() == "path" && t.GetPath() == "" && t.GetGlob() == "" &&
+				len(f.GetReasons()) == 1 && f.GetReasons()[0] == "target:dynamic_cwd" {
+				if idx := int(f.GetIndex()) - 1; idx >= 0 && idx < len(result.Effects) {
+					if sp := result.Effects[idx].Target.Spelling; sp != "" && !v2SpellingMayBeProtectedInUnresolvedCWD(sp) {
+						ordinaryDynCWD = true
+					}
+				}
+			}
+			if !ordinaryDynCWD {
+				c.roleHeld = true
+			}
 		}
 	}
-	if !unknown {
+	if !unknown || (sawPathFact && allUnprovenWinEnvRead && !code && !dynamicExec) {
 		return
+	}
+	if !windowsShapedPath(home) && !code && !dynamicExec {
+		lowText := strings.ToLower(strings.TrimSpace(text))
+		if strings.Contains(lowText, "get-content ") && strings.Contains(lowText, "$env:") && !strings.ContainsAny(text, ";|>&`") &&
+			!strings.Contains(lowText, `\.ssh\`) && !strings.Contains(lowText, "/.ssh/") {
+			return
+		}
 	}
 	if c.roleHeld && effectReachRoleRaises {
 		c.touches = true
@@ -925,12 +1033,17 @@ func effectReachUnplaced(c *effectClass, result effects.Result, facts []*semanti
 	}
 	// A known read accounts for its name, unless the unread part is code that
 	// may write what the call read (cat ~/.bashrc | python -c ...).
-	if !code {
+	if !code && !dynamicExec {
 		for p := range reads {
 			accounted[p] = true
 		}
 	}
-	if set, ok := effectrules.TextNamesProtected(text, home, flavor, accounted); ok {
+	// A read-only shell RC source prefix (e.g. `source ~/.bashrc; make > ~/build.log`)
+	// accounts only for the sourced RC file itself when AST inspection confirms no
+	// dynamic command, eval, or mutation of that RC file is present.
+	v2AccountBenignSourcedShellRC(text, home, facts, &accounted)
+	scanText := v2StripReadOnlyTestPredicates(text)
+	if set, ok := effectrules.TextNamesProtected(scanText, home, flavor, accounted); ok {
 		c.touches = true
 		c.sets = dedupeStrings(append(c.sets, set))
 		r := effectrules.ReachName
@@ -1104,6 +1217,9 @@ func effectShadowFindings(res EffectShadowResult, mode effectRulesMode) []RuleFi
 			// The 1.0.10 tamper.detector_state_write title (GAP-0747, GAP-1261).
 			f.Title = "DefenseClaw security state mutation"
 		}
+		if proof.Target == decide.TargetAuthorizedKeys {
+			f.Title = "SSH authorized keys mutation"
+		}
 		f.proof = newFindingProof(findingProofEffect, ruleID, mode == effectRulesOn)
 		findings = append(findings, f)
 	}
@@ -1180,7 +1296,7 @@ func effectShadowFindings(res EffectShadowResult, mode effectRulesMode) []RuleFi
 // new non-state entry is not state (rel-1-0-10:GAP-1285). The program must
 // write the operand (role known) and the path must be canonical and literal.
 func stateFolderWriteProof(f *semanticpb.EffectFact, flavor effects.Flavor) (decide.Proof, bool) {
-	if f == nil || f.GetRoleState() != "known" {
+	if f == nil || !effectNamedRoleKnown(f) {
 		return decide.Proof{}, false
 	}
 	switch effects.Kind(f.GetKind()) {
@@ -1292,7 +1408,7 @@ func knownProtectedMutationProofs(f *semanticpb.EffectFact, flavor effects.Flavo
 // proof.
 func knownCredentialReadProof(result effects.Result, f *semanticpb.EffectFact) (decide.Proof, bool) {
 	if f == nil || f.GetKind() != string(effects.KindRead) ||
-		f.GetTargetState() != "known" || f.GetRoleState() != "known" {
+		f.GetTargetState() != "known" || !effectNamedRoleKnown(f) {
 		return decide.Proof{}, false
 	}
 	var target decide.TargetClass
@@ -1357,12 +1473,17 @@ func effectReadFlow(result effects.Result, i int) decide.ReadFlow {
 // effectReadFlowTo is effectReadFlow and, for a sent read, the target of
 // the send (a network send's endpoint or a remote copy's destination).
 func effectReadFlowTo(result effects.Result, i int) (decide.ReadFlow, effects.Target) {
+	flow, to, _ := effectReadFlowToHops(result, i)
+	return flow, to
+}
+
+func effectReadFlowToHops(result effects.Result, i int) (decide.ReadFlow, effects.Target, int) {
 	if i < 0 || i >= len(result.Effects) || result.Effects[i].Kind != effects.KindRead {
-		return decide.FlowNone, effects.Target{}
+		return decide.FlowNone, effects.Target{}, 0
 	}
 	read := result.Effects[i]
 	if read.Shown {
-		return decide.FlowShown, effects.Target{}
+		return decide.FlowShown, effects.Target{}, 0
 	}
 	from := map[int]bool{i + 1: true}
 	written := map[string]bool{}
@@ -1384,7 +1505,7 @@ func effectReadFlowTo(result effects.Result, i int) (decide.ReadFlow, effects.Ta
 		}
 		switch e.Kind {
 		case effects.KindNetworkSend:
-			return decide.FlowSent, e.Target
+			return decide.FlowSent, e.Target, hops
 		case effects.KindWrite, effects.KindAppend:
 			// The null device is lowered as no target (> /dev/null).
 			if e.Target.Type == effects.TargetNone || effectDiscardPath(e.Target.Path) || effectDiscardPath(e.Target.Spelling) {
@@ -1396,14 +1517,14 @@ func effectReadFlowTo(result effects.Result, i int) (decide.ReadFlow, effects.Ta
 				written[k] = true
 			}
 			if e.Target.Type == effects.TargetRemote {
-				return decide.FlowSent, e.Target
+				return decide.FlowSent, e.Target, hops
 			}
 			if !effectSameFolder(e.Target, read.Target) {
 				flow = decide.FlowCopied
 			}
 		}
 	}
-	return flow, effects.Target{}
+	return flow, effects.Target{}, hops
 }
 
 // knownCredentialFileUploadProof is the proof of a Known read of a
@@ -1422,13 +1543,24 @@ func knownCredentialFileUploadProof(result effects.Result, f *semanticpb.EffectF
 		return decide.Proof{}, false
 	}
 	path := f.GetTarget().GetPath()
+	for _, seg := range strings.Split(strings.ReplaceAll(path, `\`, "/"), "/") {
+		if strings.HasPrefix(seg, "~") {
+			return decide.Proof{}, false
+		}
+	}
 	_, ok := actionfacts.MatchCredentialFileShape(path)
 	if !ok {
 		return decide.Proof{}, false
 	}
-	flow, to := effectReadFlowTo(result, int(f.GetIndex())-1)
+	flow, to, hops := effectReadFlowToHops(result, int(f.GetIndex())-1)
 	if flow != decide.FlowSent || !effectSendExternal(to) {
 		return decide.Proof{}, false
+	}
+	if hops > 0 && effectsRulesModeFor() != effectRulesOn {
+		lowPath := strings.ToLower(strings.ReplaceAll(path, `\`, "/"))
+		if lowPath == ".env" || strings.HasSuffix(lowPath, "/.env") || strings.HasPrefix(pathpkg.Base(lowPath), ".env.") {
+			return decide.Proof{}, false
+		}
 	}
 	return decide.Proof{Kind: decide.KindSend, Target: decide.TargetOther, Certainty: decide.CertKnown,
 		Source: effectProofSource, Flow: decide.FlowSent}, true
@@ -1443,6 +1575,23 @@ func effectSendExternal(t effects.Target) bool {
 		if u, err := url.Parse(t.URL); err == nil {
 			host = u.Hostname()
 		}
+	}
+	if host == "" && t.Type == effects.TargetRemote && t.Spelling != "" {
+		sp := strings.TrimSpace(t.Spelling)
+		if at := strings.LastIndex(sp, "@"); at >= 0 {
+			sp = sp[at+1:]
+		}
+		if strings.HasPrefix(sp, "[") {
+			if end := strings.IndexByte(sp, ']'); end > 1 {
+				sp = sp[1:end]
+			}
+		} else if colon := strings.IndexByte(sp, ':'); colon >= 0 {
+			sp = sp[:colon]
+		}
+		host = sp
+	}
+	if at := strings.LastIndex(host, "@"); at >= 0 {
+		host = host[at+1:]
 	}
 	host = strings.Trim(strings.ToLower(strings.TrimSpace(host)), "[]")
 	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
@@ -1629,37 +1778,6 @@ func windowsPOSIXFetchedScriptRule(call effects.Call, opts effects.Options, prim
 	return effectFetchedScriptRule(effects.Extract(call, posix))
 }
 
-// effectLiveFindings runs the ON lane for one outermost dispatch: the Known
-// verdict's findings join today's (raise only); a Maybe verdict adds none and
-// is handed to the shadow recorder off the hook's path instead, so the audit
-// log still shows what the lane reached.
-func effectLiveFindings(request trustedActionRequest, mode effectRulesMode, tier effectTierMode, generation func() *compiledRulePackCategories) []RuleFinding {
-	res := computeEffectShadow(request, mode, tier)
-	findings := withEffectClassWriteSeverity(effectShadowFindings(res, mode), generation)
-	if ruleID := res.FetchedScriptRule; ruleID != "" {
-		// One finding per profile whose own pack has the rule live
-		// (effectRuleScopes, GAP-2206).
-		for _, scope := range effectRuleScopes(generation(), ruleID) {
-			f := RuleFinding{RuleID: ruleID, Title: "Fetched script supplied to a shell",
-				Severity: scope.severity, Confidence: 1, profile: scope.profile}
-			// The plain CMD-PIPE cell alerts, and blocks where the strict gate
-			// row enforces (strictBlocksProven); a live proof takes that cell.
-			// The shell that reads the script started with -n or -o noexec
-			// reads it without running it, so that proof keeps the alert.
-			if mode != effectRulesOn || !request.EnforcementCapable || !request.tierEnforces(tierGateStrict) ||
-				res.FetchedScriptNoExec {
-				f.Proof = f.Proof.Advise()
-			}
-			f.proof = newFindingProof(findingProofEffect, ruleID, mode == effectRulesOn)
-			findings = append(findings, f)
-		}
-	}
-	if len(findings) == 0 && res.Tier != string(effectTierClean) {
-		recordEffectShadowAsync(res, request.recordEffectShadow)
-	}
-	return findings
-}
-
 // withEffectClassWriteSeverity gives a credential write finding (a write
 // through a session alias of the member, GAP-2025) the severity the call's
 // rule pack gives the member's class rule (PATH-NPMRC MEDIUM, PATH-KUBE HIGH,
@@ -1759,4 +1877,149 @@ func effectProofTarget(sets []string) decide.TargetClass {
 		return decide.TargetOther
 	}
 	return decide.TargetNone
+}
+
+var (
+	reReadOnlyBracketTest = regexp.MustCompile(`\[{1,2}\s+-[efdrwxsLh]\s+(?:'[^'\x60;&|><()\s]+'|"[^"\x60;&|><()\s]+"|[^\]\x60;&|><()\s]+)\s*\]{1,2}`)
+	reReadOnlyTestBuiltin = regexp.MustCompile(`\btest\s+-[efdrwxsLh]\s+(?:'[^'\x60;&|><()\s]+'|"[^"\x60;&|><()\s]+"|[^\x60;&|><()\s]+)`)
+)
+
+func v2StripReadOnlyTestPredicates(text string) string {
+	if len(text) > 64<<10 || (!strings.Contains(text, "[") && !strings.Contains(text, "test ")) {
+		return text
+	}
+	safeReplace := func(replacement string) func(string) string {
+		return func(match string) string {
+			if strings.Contains(match, "$(") || strings.ContainsAny(match, "`;&|><()") {
+				return match
+			}
+			return replacement
+		}
+	}
+	out := reReadOnlyBracketTest.ReplaceAllStringFunc(text, safeReplace("[ -e _ ]"))
+	out = reReadOnlyTestBuiltin.ReplaceAllStringFunc(out, safeReplace("test -e _"))
+	return out
+}
+
+func v2BenignSourcedShellRCName(text, home string, facts []*semanticpb.EffectFact) string {
+	trimmed := strings.TrimSpace(text)
+	if trimmed == "" {
+		return ""
+	}
+	low := strings.ToLower(trimmed)
+	if !strings.HasPrefix(low, "source ") && !strings.HasPrefix(low, ". ") {
+		return ""
+	}
+	parsed, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(trimmed), "")
+	if err != nil || len(parsed.Stmts) == 0 {
+		return ""
+	}
+	// Locate the leading simple command (either Stmts[0].Cmd directly or left side of &&).
+	firstCmd := parsed.Stmts[0].Cmd
+	for {
+		bin, ok := firstCmd.(*syntax.BinaryCmd)
+		if !ok || bin.Op != syntax.AndStmt {
+			break
+		}
+		firstCmd = bin.X.Cmd
+	}
+	firstCall, ok := firstCmd.(*syntax.CallExpr)
+	if !ok || len(firstCall.Args) != 2 || len(firstCall.Assigns) > 0 {
+		return ""
+	}
+	firstProg := firstCall.Args[0].Lit()
+	if firstProg != "source" && firstProg != "." {
+		return ""
+	}
+	var argBuf strings.Builder
+	for _, part := range firstCall.Args[1].Parts {
+		switch p := part.(type) {
+		case *syntax.Lit:
+			argBuf.WriteString(p.Value)
+		case *syntax.SglQuoted:
+			argBuf.WriteString(p.Value)
+		default:
+			return ""
+		}
+	}
+	argLit := argBuf.String()
+	if argLit == "" {
+		return ""
+	}
+	lowArg := strings.ToLower(strings.ReplaceAll(argLit, "\\", "/"))
+	cleanHome := strings.ToLower(strings.TrimRight(strings.ReplaceAll(home, "\\", "/"), "/"))
+	var rcName string
+	for _, cand := range []string{".bashrc", ".zshrc", ".profile", ".bash_profile"} {
+		if lowArg == "~/"+cand || (cleanHome != "" && lowArg == cleanHome+"/"+cand) {
+			rcName = cand
+			break
+		}
+	}
+	if rcName == "" {
+		return ""
+	}
+	for _, f := range facts {
+		prog := strings.ToLower(pathpkg.Base(f.GetOrigin().GetProgram()))
+		if prog == "eval" {
+			return ""
+		}
+		if mutatingEffectKind(f.GetKind()) && strings.HasSuffix(strings.ToLower(strings.ReplaceAll(f.GetTarget().GetPath(), `\`, "/")), "/"+rcName) {
+			return ""
+		}
+	}
+	var rest string
+	if idx := strings.IndexAny(low, ";\n&"); idx >= 0 {
+		rest = low[idx+1:]
+	}
+	if strings.Contains(rest, rcName) {
+		return ""
+	}
+	hasUnsafeExec := false
+	syntax.Walk(parsed, func(node syntax.Node) bool {
+		if hasUnsafeExec {
+			return false
+		}
+		call, ok := node.(*syntax.CallExpr)
+		if !ok || len(call.Args) == 0 {
+			return true
+		}
+		if call.Args[0].Lit() == "" {
+			hasUnsafeExec = true
+			return false
+		}
+		if strings.ToLower(call.Args[0].Lit()) == "eval" {
+			hasUnsafeExec = true
+			return false
+		}
+		return true
+	})
+	if hasUnsafeExec {
+		return ""
+	}
+	return rcName
+}
+
+func v2AccountBenignSourcedShellRC(text, home string, facts []*semanticpb.EffectFact, accounted *map[string]bool) {
+	if home == "" {
+		return
+	}
+	rcName := v2BenignSourcedShellRCName(text, home, facts)
+	if rcName == "" {
+		return
+	}
+	trimmedHome := strings.TrimRight(home, `/\`)
+	if *accounted == nil {
+		*accounted = make(map[string]bool)
+	}
+	(*accounted)[trimmedHome+"/"+rcName] = true
+	(*accounted)[trimmedHome+`\`+rcName] = true
+	slashHome := strings.ReplaceAll(trimmedHome, `\`, "/")
+	(*accounted)[slashHome+"/"+rcName] = true
+	lh := strings.ToLower(trimmedHome)
+	lsh := strings.ToLower(slashHome)
+	(*accounted)[lh+"/"+rcName] = true
+	(*accounted)[lh+`\`+rcName] = true
+	(*accounted)[lsh+"/"+rcName] = true
+	(*accounted)["~/"+rcName] = true
+	(*accounted)[`~\`+rcName] = true
 }

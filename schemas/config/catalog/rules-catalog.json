@@ -19,12 +19,12 @@
         "privacy-high-assurance": 14
       },
       "can_block": {
-        "alerts_at_most": 43,
+        "alerts_at_most": 44,
         "content_only": 76,
         "no_effect": 8,
         "records_only": 32,
         "tool_calls": 97,
-        "tool_calls_with_proof": 65
+        "tool_calls_with_proof": 64
       },
       "judge_findings": 23,
       "groups": 16
@@ -2859,11 +2859,11 @@
       ],
       "protections": [],
       "protection_ids": [],
-      "can_block": "tool_calls_with_proof",
+      "can_block": "alerts_at_most",
       "can_block_by_preset": {
-        "default": "tool_calls_with_proof",
-        "permissive": "tool_calls_with_proof",
-        "strict": "tool_calls_with_proof"
+        "default": "alerts_at_most",
+        "permissive": "alerts_at_most",
+        "strict": "alerts_at_most"
       },
       "surfaces_by_preset": {
         "default": [
@@ -2879,13 +2879,13 @@
       "enforcement": {
         "class": "active",
         "content_surfaces": "not_scanned",
-        "tool_call_certainty": "code_proof_required",
+        "tool_call_certainty": "capped_at_alert",
         "code_owned": true
       },
       "enforcement_by_preset": {
-        "default": "code_proof_lanes",
-        "permissive": "code_proof_lanes",
-        "strict": "code_proof_lanes"
+        "default": "alert_only",
+        "permissive": "alert_only",
+        "strict": "alert_only"
       },
       "source": "policies/guardrail/default/rules/commands.yaml"
     },

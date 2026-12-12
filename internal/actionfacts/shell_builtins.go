@@ -3,6 +3,8 @@
 
 package actionfacts
 
+import "sync"
+
 // shellBuiltinNames are the builtins and reserved words of bash, zsh, ksh
 // and dash: they run in the shell itself, and many can bind a name (read,
 // printf -v, getopts, vared, zparseopts, eval, source). Any other static
@@ -27,16 +29,16 @@ var shellBuiltinNames = []string{
 	"zparseopts", "zprof", "zpty", "zregexparse", "zselect", "zsetattr", "zsocket", "zstyle", "zsystem", "ztcp",
 }
 
-var shellBuiltinSet = func() map[string]bool {
+var shellBuiltinSet = sync.OnceValue(func() map[string]bool {
 	set := make(map[string]bool, len(shellBuiltinNames))
 	for _, name := range shellBuiltinNames {
 		set[name] = true
 	}
 	return set
-}()
+})
 
 // ShellBuiltin reports a builtin or reserved word of bash, zsh, ksh or dash
 // (shellBuiltinNames).
 func ShellBuiltin(name string) bool {
-	return shellBuiltinSet[name]
+	return shellBuiltinSet()[name]
 }

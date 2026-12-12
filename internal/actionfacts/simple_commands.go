@@ -713,7 +713,7 @@ func simpleFunctionArgumentWriteReadings(source, cwd string, limit int) []Simple
 		stmt := block.Stmts[0]
 		var targets []*syntax.Word
 		if call, ok := stmt.Cmd.(*syntax.CallExpr); ok && len(call.Args) >= 2 {
-			if program, static := simpleStaticWord(call.Args[0], nil); static && unmodeledWriters[program] {
+			if program, static := simpleStaticWord(call.Args[0], nil); static && unmodeledWriters()[program] {
 				targets = unmodeledWriteTargets(program, call.Args[1:])
 			}
 		}
@@ -879,7 +879,7 @@ func simpleNamerefWriteReadings(source, cwd string, limit int) []SimpleCommand {
 		}
 		var targets []*syntax.Word
 		if call, ok := stmt.Cmd.(*syntax.CallExpr); ok && len(call.Args) >= 2 {
-			if program, static := simpleStaticWord(call.Args[0], nil); static && unmodeledWriters[program] {
+			if program, static := simpleStaticWord(call.Args[0], nil); static && unmodeledWriters()[program] {
 				targets = unmodeledWriteTargets(program, call.Args[1:])
 			}
 		}
@@ -1231,7 +1231,7 @@ func topLevelHereDocUnknownStateConsumer(call *syntax.CallExpr, bindings *hereDo
 	if program == "newgrp" {
 		return hereDocConsumerUnknown
 	}
-	if changed != hereDocConsumerKnown && (posixShellProgram(program) || hereDocExtraShells[program]) {
+	if changed != hereDocConsumerKnown && (posixShellProgram(program) || hereDocExtraShells()[program]) {
 		// A shell the changed PATH may rename: what runs the text is not
 		// known.
 		return hereDocConsumerUnknown
@@ -1240,7 +1240,7 @@ func topLevelHereDocUnknownStateConsumer(call *syntax.CallExpr, bindings *hereDo
 		return changed
 	}
 	for i, word := range words[1:] {
-		if static[i+1] && (posixShellProgram(commandProgram(word)) || hereDocExtraShells[commandProgram(word)]) {
+		if static[i+1] && (posixShellProgram(commandProgram(word)) || hereDocExtraShells()[commandProgram(word)]) {
 			return hereDocConsumerUnknown
 		}
 	}
@@ -1520,7 +1520,7 @@ func simpleCommands(input Input, facts Facts, depth int, interpreter string, inh
 							merged = unread
 						}
 					}
-					for name, kind := range loopScopeKinds {
+					for name, kind := range loopScopeKinds() {
 						if previousScope[index+1] == kind {
 							// A loop leaves its name the value of its last
 							// iteration, which the walk does not follow.
@@ -4397,7 +4397,7 @@ func simpleNestedScriptRun(args []*syntax.Word, vars map[string]string, depth, n
 		if childIndex <= 0 || childIndex >= len(args) {
 			return "", false, true, false
 		}
-		if _, contextNeutral := posixContextNeutralWrappers[wrapper]; contextNeutral {
+		if _, contextNeutral := posixContextNeutralWrappers()[wrapper]; contextNeutral {
 			if neutral++; neutral > InlineChainWrappers {
 				return "", false, true, false
 			}
@@ -4589,7 +4589,7 @@ func simpleWrapperChildIndex(argv []string, static []bool) int {
 // the external time program included) and the wrappers that change the
 // environment, the user or the root.
 func simpleNestedWrapper(program string) bool {
-	if _, contextNeutral := posixContextNeutralWrappers[program]; contextNeutral {
+	if _, contextNeutral := posixContextNeutralWrappers()[program]; contextNeutral {
 		return true
 	}
 	switch program {
@@ -4728,7 +4728,7 @@ func simpleWrappedProgram(wrapper string, argv []string, childIndex int, afterNe
 			assignments = append(assignments, name+"="+quoted)
 		}
 	}
-	_, contextNeutral := posixContextNeutralWrappers[wrapper]
+	_, contextNeutral := posixContextNeutralWrappers()[wrapper]
 	switch {
 	case contextNeutral, len(assignments) > 0:
 	case afterNeutral && wrapper != "chroot" && wrapper != "nsenter":
@@ -4812,7 +4812,7 @@ func simpleNeutralWrapperFreeReading(input Input, source string) (reading Simple
 			return true
 		}
 		head, known := simpleStaticWord(call.Args[0], vars)
-		if _, neutral := posixContextNeutralWrappers[filepath.Base(head)]; !known || !neutral {
+		if _, neutral := posixContextNeutralWrappers()[filepath.Base(head)]; !known || !neutral {
 			return true
 		}
 		var program *syntax.Word

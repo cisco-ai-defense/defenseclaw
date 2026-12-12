@@ -16,6 +16,8 @@ import (
 	"context"
 	"testing"
 	"time"
+
+	"github.com/defenseclaw/defenseclaw/internal/enterprisestatus"
 )
 
 // holdLockWhileApplying models the apply trigger an ensure starts: the
@@ -79,5 +81,80 @@ func TestGAP2413ProductionEnvWaitsForTheApplyTrigger(t *testing.T) {
 	}
 	if env.ApplyTriggerSettle < time.Minute || env.ApplyTriggerSettle <= DefaultLockWait {
 		t.Fatalf("apply trigger settle wait %v", env.ApplyTriggerSettle)
+	}
+}
+
+// darwinRunningApplyServices wraps a ServiceManager so an active labelApply
+// reports State "running" on darwin (matching launchctl print output).
+type darwinRunningApplyServices struct {
+	ServiceManager
+	fake *fakeServices
+}
+
+func (d darwinRunningApplyServices) Status(ctx context.Context, u Unit) (enterprisestatus.Service, error) {
+	st, err := d.ServiceManager.Status(ctx, u)
+	if err != nil {
+		return st, err
+	}
+	d.fake.mu.Lock()
+	activating := d.fake.activating[u.Name]
+	d.fake.mu.Unlock()
+	if u.Name == labelApply && activating {
+		st.State = "running"
+	}
+	return st, nil
+}
+
+// TestGAP2413VerifyAndUninstallSettleWhenApplyTriggerStartsDuringLockWait:
+// on macOS and Linux the launchd/systemd apply trigger can start right after
+// verify or uninstall's initial waitForApplyTriggerFor returned false, holding
+// the lifecycle lock for longer than LockTimeout (5 s). acquireLockSettlingApplyTrigger
+// must keep waiting within ApplyTriggerSettle instead of exiting 75 lifecycle_busy.
+func TestGAP2413VerifyAndUninstallSettleWhenApplyTriggerStartsDuringLockWait(t *testing.T) {
+	for _, goos := range []string{"linux", "darwin"} {
+		t.Run(goos, func(t *testing.T) {
+			h := newTestHost(t, goos)
+			if goos == "darwin" {
+				h.env.Services = darwinRunningApplyServices{ServiceManager: h.services, fake: h.services}
+			}
+			requireOK(t, h.run(Options{Action: ActionInstall, PayloadDir: h.payload("1.0.0")}))
+			h.env.LockTimeout = 200 * time.Millisecond
+			h.env.ApplyTriggerSettle = 5 * time.Second
+			writeFreshLedger(t, h)
+
+			unit := unitApplyService
+			if goos == "darwin" {
+				unit = labelApply
+			}
+			// Acquire lock first WITHOUT setting activating yet so the initial
+			// waitForApplyTriggerFor returns false; then mark the apply trigger
+			// running while the lock is held for 3x LockTimeout.
+			startLateApply := func() {
+				lock, err := h.env.acquireLock(context.Background())
+				if err != nil {
+					t.Fatal(err)
+				}
+				go func() {
+					time.Sleep(50 * time.Millisecond)
+					h.services.mu.Lock()
+					h.services.activating = map[string]bool{unit: true}
+					h.services.mu.Unlock()
+					time.Sleep(600 * time.Millisecond)
+					lock.release()
+					h.services.mu.Lock()
+					delete(h.services.activating, unit)
+					h.services.mu.Unlock()
+				}()
+			}
+
+			startLateApply()
+			if r := h.run(Options{Action: ActionVerify}); !r.OK {
+				t.Fatalf("verify failed during late-starting apply trigger: %+v", r.Errors)
+			}
+			startLateApply()
+			if r := h.run(Options{Action: ActionUninstall}); !r.OK {
+				t.Fatalf("uninstall failed during late-starting apply trigger: %+v", r.Errors)
+			}
+		})
 	}
 }

@@ -2,15 +2,14 @@ package gemini
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
-	"net/http"
-	"strings"
-	"time"
-
-	"github.com/bytedance/sonic"
 	providerUtils "github.com/maximhq/bifrost/core/providers/utils"
 	"github.com/maximhq/bifrost/core/schemas"
 	"github.com/valyala/fasthttp"
+	"net/http"
+	"strings"
+	"time"
 )
 
 // ToGeminiBatchGenerateContentRequest converts one Bifrost batch request body into the
@@ -25,7 +24,7 @@ func ToGeminiBatchGenerateContentRequest(body map[string]interface{}) (GeminiBat
 	if err != nil {
 		return geminiReq, fmt.Errorf("failed to marshal gemini request: %w", err)
 	}
-	if err := sonic.Unmarshal(requestBytes, &geminiReq); err != nil {
+	if err := json.Unmarshal(requestBytes, &geminiReq); err != nil {
 		return geminiReq, fmt.Errorf("failed to unmarshal gemini request: %w", err)
 	}
 
@@ -36,7 +35,7 @@ func ToGeminiBatchGenerateContentRequest(body map[string]interface{}) (GeminiBat
 			return geminiReq, fmt.Errorf("failed to marshal messages: %w", err)
 		}
 		var chatMessages []schemas.ChatMessage
-		if err := sonic.Unmarshal(messagesBytes, &chatMessages); err != nil {
+		if err := json.Unmarshal(messagesBytes, &chatMessages); err != nil {
 			return geminiReq, fmt.Errorf("failed to unmarshal messages: %w", err)
 		}
 		contents, systemInstruction, err := convertBifrostMessagesToGemini(chatMessages)
@@ -326,7 +325,7 @@ func (provider *GeminiProvider) downloadBatchResultsFile(ctx context.Context, ke
 
 	parseResult := providerUtils.ParseJSONL(body, func(line []byte) error {
 		var resultLine GeminiBatchFileResultLine
-		if err := sonic.Unmarshal(line, &resultLine); err != nil {
+		if err := json.Unmarshal(line, &resultLine); err != nil {
 			provider.logger.Warn("gemini batch results file parse error: " + err.Error())
 			return err
 		}

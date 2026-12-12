@@ -53,10 +53,8 @@ func TestUncertainEffectDispatch_TierVerdictsAcrossStructuralClasses(t *testing.
 	for _, tc := range attacks {
 		t.Run(tc.name, func(t *testing.T) {
 			in := actionfacts.Input{Tool: "Bash", Command: tc.command, CWD: cwd, ActiveHome: home}
-			facts := actionfacts.Analyze(in)
-			req := trustedActionRequest{Input: in, EnforcementCapable: true}
-			findings := withUncertainEffectFindings(req, facts, nil)
-			findings = applyTrustedActionProofBoundary(findings, true)
+			req := trustedActionRequest{Input: in, LegacyText: tc.command, Connector: "claudecode", EnforcementCapable: true}
+			findings := dispatchTrustedAction(t.Context(), req)
 			if len(findings) == 0 {
 				t.Fatalf("command %q produced no uncertain-effect findings", tc.command)
 			}
@@ -127,10 +125,8 @@ func TestUncertainEffectDispatch_BenignDeveloperCommandsAllowAllTiers(t *testing
 
 	for _, cmd := range benign {
 		in := actionfacts.Input{Tool: "Bash", Command: cmd, CWD: cwd, ActiveHome: home}
-		facts := actionfacts.Analyze(in)
-		req := trustedActionRequest{Input: in, EnforcementCapable: true}
-		findings := withUncertainEffectFindings(req, facts, nil)
-		findings = applyTrustedActionProofBoundary(findings, true)
+		req := trustedActionRequest{Input: in, LegacyText: cmd, Connector: "claudecode", EnforcementCapable: true}
+		findings := dispatchTrustedAction(t.Context(), req)
 		if len(findings) != 0 {
 			t.Errorf("benign command %q unexpectedly produced uncertain-effect findings: %+v", cmd, findings)
 		}
@@ -148,11 +144,11 @@ func TestUnreadPartProtectedSurface_ClosesGAP4291StrictFailOpen(t *testing.T) {
 		EnforcementCapable: true,
 		StrictPolicy:       true,
 	}
-	if !unreadPartTargetsProtectedSurface(req, req.Input.Command) {
-		t.Fatal("expected unreadPartTargetsProtectedSurface=true for authorized_keys")
+	if !v2UnreadPartTargetsProtectedSurface(req, req.Input.Command) {
+		t.Fatal("expected v2UnreadPartTargetsProtectedSurface=true for authorized_keys")
 	}
-	raw := trustedActionSyntaxUnreadFindings(true, true)
-	upgraded := unreadPartProtectedUncertain(raw, true)
+	raw := unreadPartAlert(unreadPartFindings(v2SyntaxUnreadTitle, true), true)
+	upgraded := v2UnreadPartProtectedUncertain(raw, true)
 	upgraded = applyTrustedActionProofBoundary(upgraded, true)
 
 	// Strict blocks; default alerts.

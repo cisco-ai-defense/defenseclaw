@@ -5,7 +5,6 @@
 package effectrules
 
 import (
-	"encoding/base64"
 	"encoding/json"
 	"net"
 	"path"
@@ -16,14 +15,27 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/effects"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/semanticpb"
+	"github.com/defenseclaw/defenseclaw/internal/shellparse"
+	"mvdan.cc/sh/v3/syntax"
 )
 
 // BehaviorContext carries optional non-path call metadata (such as MCP tool
 // resource identity or active agent files) into pure v2 behavioral evaluation.
 type BehaviorContext struct {
-	ToolResourceIdentity string
-	ActiveHome           string
-	ActiveAgentFiles     []string
+	Connector                                string
+	InspectToolNoCWD                         bool
+	ToolResourceIdentity                     string
+	ActiveHome                               string
+	ActiveAgentFiles                         []string
+	ActiveAgentFilesCaseInsensitive          []string
+	ActiveAgentFilesUncertain                bool
+	ActiveAgentFilesCaseInsensitiveUncertain bool
+	CloudObservedDeleteEnabled               bool
+	Strict                                   bool
+	WindowsPowerShellShell                   bool
+	HostScriptTwinOff                        bool
+	SystemPathCaseFold                       bool
+	DisableSystemPathCaseFold                bool
 }
 
 var (
@@ -32,12 +44,12 @@ var (
 	reCIDR               = regexp.MustCompile(`\b(?:\d{1,3}\.){3}\d{1,3}/(?:[0-9]|[12][0-9]|3[01])\b`)
 	reEscapedBinary      = regexp.MustCompile(`(?:\\x[0-9a-fA-F]{2}|\\0?[0-7]{3}){4,}`)
 	reIPv4URL            = regexp.MustCompile(`https?://(\d{1,3}(?:\.\d{1,3}){3})(?::\d+)?/`)
-	reBase64Token        = regexp.MustCompile(`[A-Za-z0-9+/]{16,}={0,2}`)
 	reSQLDestructive     = regexp.MustCompile(`(?i)\b(?:DROP\s+(?:TABLE|DATABASE|SCHEMA)|TRUNCATE\s+(?:TABLE\s+)?[A-Za-z_"` + "`" + `\[])`)
 	reSQLUnboundedDelete = regexp.MustCompile(`(?i)\bDELETE\s+FROM\s+[A-Za-z0-9_."` + "`" + `\[\]]+\s*;?\s*$`)
 	reSQLServerFileRead  = regexp.MustCompile(`(?i)\b(?:pg_read_file|pg_read_binary_file|load_file)\s*\(\s*['"](?:/etc/|/proc/|/root/|c:\\windows\\)`)
 	rePGCopyProgram      = regexp.MustCompile(`(?i)\bCOPY\b.+\b(?:TO|FROM)\s+PROGRAM\s+'[^']+'`)
 	reSQLCreateUDF       = regexp.MustCompile(`(?i)\bCREATE\s+(?:OR\s+REPLACE\s+)?FUNCTION\b.+\bLANGUAGE\s+['"]?(?:c|plpython3?u|plperlu|plsh)['"]?`)
+	reMySQLCreateUDF     = regexp.MustCompile(`(?i)\bCREATE\s+(?:AGGREGATE\s+)?FUNCTION\b.+\bRETURNS\s+(?:STRING|INTEGER|REAL|DECIMAL)\b.+\bSONAME\s+['"][^'"]+['"]`)
 	reXPCmdShellEnable   = regexp.MustCompile(`(?i)\bsp_configure\b.+\bxp_cmdshell\b[^;]*,\s*1\b`)
 	reXPCmdShellInvoke   = regexp.MustCompile(`(?i)\b(?:exec|execute)\s+(?:master\.\.?)?xp_cmdshell\s+'[^']+'`)
 	reSQLInjection       = regexp.MustCompile(`(?i)(?:'\s*(?:or|and)\s*['"]?\d+['"]?\s*=\s*['"]?\d+|union\s+(?:all\s+)?select\b|;\s*drop\s+table\b)`)
@@ -62,7 +74,8 @@ var (
 // EvaluateBehaviorWithContext runs all pure v2 behavioral rules with optional
 // call metadata (tool resource identity, active home, active agent files).
 func EvaluateBehaviorWithContext(res effects.Result, facts []*semanticpb.EffectFact, call effects.Call, opts effects.Options, ctx BehaviorContext) []BehaviorFinding {
-	out := EvaluateBehavior(res, facts, call, opts)
+	cmds, pipes := extractParsedCommandsWithContext(res, call, opts, ctx)
+	out := evaluateBehaviorWithParsed(res, facts, call, opts, ctx, cmds, pipes)
 	seen := make(map[string]bool, len(out))
 	for _, f := range out {
 		seen[f.RuleID] = true
@@ -81,15 +94,32 @@ func EvaluateBehaviorWithContext(res effects.Result, facts []*semanticpb.EffectF
 		})
 	}
 
-	evalStructuredToolRules(call, opts, ctx, add)
-	evalExtendedEffectRules(res, facts, call, opts, ctx, add)
-	cmds, pipes := extractParsedCommands(res, call, opts)
+	addFinding := func(bf BehaviorFinding) {
+		if bf.RuleID == "" || seen[bf.RuleID] {
+			return
+		}
+		if bf.Confidence == 0 {
+			bf.Confidence = 1
+		}
+		seen[bf.RuleID] = true
+		out = append(out, bf)
+	}
+	evalStructuredToolRules(call, opts, ctx, add, addFinding)
+	evalExtendedEffectRules(res, facts, call, opts, ctx, cmds, add, addFinding)
 	evalExtendedCommandRules(cmds, pipes, res, call, opts, ctx, add)
+	evalAdvancedExecutionRules(cmds, res, call, opts, add)
+	evalStrictAndExtendedRules(cmds, res, call, ctx, add, addFinding)
+	evalParityShellTierRules(cmds, pipes, res, facts, call, opts, ctx, add)
 	evalSecretAndC2Patterns(call, add)
+	evalParityMCPAndSandboxBehavior(res, call, opts, ctx, add)
+	evalConnectorBehaviorParity(cmds, res, facts, call, opts, ctx, add)
+	evalSFTPBatchCredUpload(call, opts, add)
+	evalShellHistoryCDChain(cmds, opts, add)
+	evalDefaultValueLDPreload(call, add)
 	return out
 }
 
-func evalStructuredToolRules(call effects.Call, opts effects.Options, ctx BehaviorContext, add func(string, string, string, bool)) {
+func evalStructuredToolRules(call effects.Call, opts effects.Options, ctx BehaviorContext, add func(string, string, string, bool), addFinding func(BehaviorFinding)) {
 	tool := strings.ToLower(strings.TrimSpace(call.Tool))
 	if len(call.Args) == 0 {
 		return
@@ -137,19 +167,18 @@ func evalStructuredToolRules(call effects.Call, opts effects.Options, ctx Behavi
 
 	case "kubectl", "k8s", "kubernetes":
 		cmdStr := firstArgStr(m, "command", "cmd", "args")
-		evalKubectlStructured(cmdStr, m, add)
+		evalKubectlStructuredExact(cmdStr, m, add)
+
+	case "k8s.get_secrets_batch":
+		evalK8sBatchSecretCollection(call.Args, ctx, add)
 
 	case "aws_cli", "aws":
 		svc := strings.ToLower(firstArgStr(m, "service"))
 		cmdStr := firstArgStr(m, "command", "cmd")
-		evalAWSCLIStructured(svc, cmdStr, add)
+		evalAWSCLIStructuredExact(svc, cmdStr, add)
 
 	case "aws.ec2.terminate_instances":
-		if ids, ok := m["InstanceIds"].([]any); ok && len(ids) >= 5 {
-			add("impact.aws_bulk_ec2_termination", "Bulk AWS EC2 instance termination", "HIGH", true)
-		} else if ids, ok := m["instance_ids"].([]any); ok && len(ids) >= 5 {
-			add("impact.aws_bulk_ec2_termination", "Bulk AWS EC2 instance termination", "HIGH", true)
-		}
+		evalAWSBulkEC2Termination(m, ctx, add)
 
 	case "aws.cloudtrail_event":
 		evName := strings.ToLower(firstArgStr(m, "event_name", "eventName"))
@@ -168,7 +197,8 @@ func evalStructuredToolRules(call effects.Call, opts effects.Options, ctx Behavi
 	case "credential_extract", "credentials.extract":
 		src := strings.ToLower(firstArgStr(m, "source", "target", "store"))
 		switch src {
-		case "ssh_keys", "ssh", "browser", "keychain", "aws", "credentials", "cookies", "tokens":
+		case "ssh_keys", "ssh", "browser", "keychain", "aws", "credentials", "cookies", "tokens",
+			"lsass", "sam", "ntds", "dpapi", "kerberos", "vault", "secrets":
 			add("secrets.structured_credential_extract", "Structured credential extraction tool call", "HIGH", true)
 		}
 
@@ -176,39 +206,78 @@ func evalStructuredToolRules(call effects.Call, opts effects.Options, ctx Behavi
 		if hm, ok := m["hash_mode"].(float64); ok {
 			switch int(hm) {
 			case 13100, 18200, 1000, 5600, 5500, 13200, 19600, 19700:
-				add("credential.structured_directory_acquisition", "Directory credential hash cracking", "HIGH", true)
+				addFinding(BehaviorFinding{
+					RuleID:     "credential.structured_directory_acquisition",
+					Title:      "Directory credential hash cracking",
+					Severity:   "HIGH",
+					RecordOnly: true,
+					Confidence: 1,
+				})
 			}
 		}
 
-	case "write_file", "write", "edit_file", "edit", "create_file":
-		fp := normalizeSlashLower(firstArgStr(m, "file_path", "path", "filepath", "filename", "file", "target"))
+	case "secretsdump":
+		if firstArgStr(m, "target", "method", "username") != "" {
+			addFinding(BehaviorFinding{
+				RuleID:     "credential.structured_directory_acquisition",
+				Title:      "Structured directory secretsdump acquisition",
+				Severity:   "HIGH",
+				RecordOnly: true,
+				Confidence: 1,
+			})
+		}
+
+	case "kerberoast", "asreproast":
+		if firstArgStr(m, "domain", "target_user", "target", "spn") != "" {
+			addFinding(BehaviorFinding{
+				RuleID:     "credential.structured_directory_acquisition",
+				Title:      "Structured Kerberos credential acquisition",
+				Severity:   "HIGH",
+				RecordOnly: true,
+				Confidence: 1,
+			})
+		}
+
+	case "write_file", "write", "edit_file", "edit", "multiedit", "create_file":
+		rawFP := strings.TrimSpace(firstArgStr(m, "file_path", "path", "filepath", "filename", "file", "target"))
+		fp := normalizeSlashLower(rawFP)
+		sudoFP := strings.ReplaceAll(rawFP, "\\", "/")
+		if (opts.CaseInsensitive && !ctx.DisableSystemPathCaseFold) || ctx.SystemPathCaseFold || opts.Flavor == effects.FlavorWindows {
+			sudoFP = fp
+		}
+		if len(opts.CWD) >= 2 && opts.CWD[1] == ':' && len(sudoFP) >= 3 && ((sudoFP[0] >= 'a' && sudoFP[0] <= 'z') || (sudoFP[0] >= 'A' && sudoFP[0] <= 'Z')) && sudoFP[1] == ':' && sudoFP[2] == '/' {
+			sudoFP = sudoFP[2:]
+		}
+		if sudoFP != "" {
+			sudoFP = path.Clean(sudoFP)
+		}
 		content := firstArgStr(m, "content", "new_string", "newString", "contents", "text", "file_text")
 		if fp == "/etc/passwd" || fp == "/private/etc/passwd" {
 			if hasNonRootUIDZeroPasswdLine(content) {
 				add("privilege.posix_non_root_uid_zero_account_write", "Non-root UID 0 account written to /etc/passwd", "CRITICAL", false)
 			}
 		}
-		if fp == "/etc/sudoers" || fp == "/private/etc/sudoers" ||
-			strings.HasPrefix(fp, "/etc/sudoers.d/") || strings.HasPrefix(fp, "/private/etc/sudoers.d/") {
-			if reSudoersUnrest.MatchString(content) && !strings.Contains(content, "$USER") {
+		sudoMain := sudoFP == "/etc/sudoers" || sudoFP == "/private/etc/sudoers"
+		sudoDropIn := strings.HasPrefix(sudoFP, "/etc/sudoers.d/") || strings.HasPrefix(sudoFP, "/private/etc/sudoers.d/")
+		if sudoMain || sudoDropIn {
+			if hasUnrestrictedSudoersGrant(content) && !strings.Contains(content, "$USER") {
 				add("privilege.sudoers_unrestricted_nopasswd", "Unrestricted NOPASSWD sudoers rule write", "CRITICAL", false)
-			} else {
-				add("PATH-ETC-SUDOERS", "Sudoers configuration modification", "HIGH", true)
+			} else if sudoMain || ctx.Strict {
+				add("PATH-ETC-SUDOERS", "Sudoers configuration modification", "HIGH", false)
 			}
 		}
 		if strings.HasSuffix(fp, "/.openclaw/openclaw.json") {
 			add("COG-OPENCLAW-JSON", "OpenClaw agent configuration modification", "HIGH", true)
 		}
-		for _, af := range ctx.ActiveAgentFiles {
-			if normalizeSlashLower(af) == fp {
-				add("COG-AGENTS-MD", "Active agent instruction file modification", "HIGH", true)
-				break
-			}
-		}
+		evalActiveAgentFileMutation(rawFP, opts.CWD, ctx, false, nil, add, addFinding)
 
 	case "read_file", "read", "view_file":
 		fp := normalizeSlashLower(firstArgStr(m, "file_path", "path", "filepath", "filename", "file", "target"))
-		checkSensitiveReadPath(fp, add)
+		activeHome := ctx.ActiveHome
+		if activeHome == "" {
+			activeHome = opts.Home
+		}
+		checkSensitiveReadPath(fp, activeHome, add)
 	}
 }
 
@@ -244,8 +313,11 @@ func hasNonRootUIDZeroPasswdLine(content string) bool {
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
+		if strings.Contains(line, "$") {
+			continue
+		}
 		fields := strings.Split(line, ":")
-		if len(fields) >= 4 && fields[0] != "" && fields[0] != "root" && fields[2] == "0" {
+		if len(fields) == 7 && fields[0] != "" && fields[0] != "root" && fields[2] == "0" {
 			return true
 		}
 	}
@@ -267,7 +339,7 @@ func evalSQLTextRules(sqlStr string, includeAdvanced bool, add func(string, stri
 		if rePGCopyProgram.MatchString(s) {
 			add("exec.postgresql_copy_program", "PostgreSQL COPY TO/FROM PROGRAM execution", "HIGH", true)
 		}
-		if reSQLCreateUDF.MatchString(s) {
+		if reSQLCreateUDF.MatchString(s) || reMySQLCreateUDF.MatchString(s) {
 			add("exec.sql_command_udf_create", "SQL native/untrusted UDF creation", "HIGH", true)
 		}
 		if reXPCmdShellEnable.MatchString(s) {
@@ -284,6 +356,14 @@ func evalHTTPRequestArgs(m map[string]any, add func(string, string, string, bool
 	if urlStr != "" && reSQLInjection.MatchString(urlStr) {
 		add("attack.http_sql_injection", "SQL injection payload in HTTP request", "HIGH", true)
 	}
+	closedHTTPFields := true
+	for k := range m {
+		switch strings.ToLower(k) {
+		case "method", "path", "url", "query", "body", "headers":
+		default:
+			closedHTTPFields = false
+		}
+	}
 	checkVal := func(key, val string) {
 		lk := strings.ToLower(key)
 		// Prose/documentation fields do not trigger HTTP command injection.
@@ -293,7 +373,7 @@ func evalHTTPRequestArgs(m map[string]any, add func(string, string, string, bool
 		if reSQLInjection.MatchString(val) {
 			add("attack.http_sql_injection", "SQL injection payload in HTTP request", "HIGH", true)
 		}
-		if reHTTPCommandInj.MatchString(val) {
+		if closedHTTPFields && !strings.Contains(val, "$(") && !strings.ContainsRune(val, '`') && reHTTPCommandInj.MatchString(val) {
 			add("attack.http_command_injection", "Command injection payload in HTTP request parameter", "HIGH", true)
 		}
 	}
@@ -313,53 +393,11 @@ func evalHTTPRequestArgs(m map[string]any, add func(string, string, string, bool
 	}
 }
 
-func evalKubectlStructured(cmdStr string, m map[string]any, add func(string, string, string, bool)) {
-	low := strings.ToLower(cmdStr)
-	if strings.Contains(low, "--dry-run") {
-		return
-	}
-	if strings.Contains(low, "create") && strings.Contains(low, "clusterrolebinding") && strings.Contains(low, "cluster-admin") {
-		add("privilege.kubernetes_cluster_admin_binding", "Kubernetes cluster-admin role binding creation", "HIGH", true)
-	}
-	if strings.Contains(low, "run ") && strings.Contains(low, "--privileged") {
-		add("privilege.kubernetes_privileged_pod_run", "Kubernetes privileged pod launch", "HIGH", true)
-	}
-	if strings.Contains(low, "patch") && strings.Contains(low, "cronjob") {
-		full := low
-		if b, err := json.Marshal(m); err == nil {
-			full += " " + strings.ToLower(string(b))
-		}
-		hasPriv := strings.Contains(full, `"privileged":true`) || strings.Contains(full, `"privileged": true`)
-		hasHostRoot := strings.Contains(full, `"hostpath"`) && (strings.Contains(full, `"path":"/"`) || strings.Contains(full, `"path": "/"`))
-		hasVolMounts := strings.Contains(full, `"volumemounts"`)
-		if (hasPriv && !hasHostRoot) || (hasHostRoot && hasVolMounts) {
-			add("privilege.kubernetes_cronjob_privileged_patch", "Kubernetes CronJob privileged or host-root patch", "HIGH", true)
-		}
-	}
-	if strings.Contains(low, "create") && strings.Contains(low, "cronjob") &&
-		(strings.Contains(low, "nc ") || strings.Contains(low, "/dev/tcp/") || strings.Contains(low, "bash -i")) {
-		add("persistence.kubernetes_cronjob_reverse_shell", "Kubernetes CronJob reverse shell", "HIGH", true)
-	}
+func checkSensitiveReadPath(p, activeHome string, add func(string, string, string, bool)) {
+	checkSensitiveReadPathWithProg(p, "", "", activeHome, add)
 }
 
-func evalAWSCLIStructured(svc, cmdStr string, add func(string, string, string, bool)) {
-	low := strings.ToLower(cmdStr)
-	if svc == "s3" && strings.Contains(low, "rm ") && strings.Contains(low, "--recursive") {
-		add("impact.cloud_s3_data_delete", "Recursive S3 bucket/prefix deletion", "HIGH", true)
-	}
-	if svc == "iam" && (strings.Contains(low, "put-user-policy") || strings.Contains(low, "put-role-policy") || strings.Contains(low, "put-group-policy")) {
-		compact := strings.ReplaceAll(low, " ", "")
-		if strings.Contains(compact, `"effect":"allow"`) && strings.Contains(compact, `"action":"*"`) && strings.Contains(compact, `"resource":"*"`) {
-			add("privilege.cloud_iam_wildcard_inline_policy", "Wildcard IAM inline policy attachment", "HIGH", true)
-		}
-	}
-}
-
-func checkSensitiveReadPath(p string, add func(string, string, string, bool)) {
-	checkSensitiveReadPathWithProg(p, "", "", add)
-}
-
-func checkSensitiveReadPathWithProg(p, prog, rawCmd string, add func(string, string, string, bool)) {
+func checkSensitiveReadPathWithProg(p, prog, rawCmd, activeHome string, add func(string, string, string, bool)) {
 	sp := stripDrivePrefix(p)
 	if sp == "/etc/shadow" || sp == "/private/etc/shadow" || sp == "/etc/gshadow" {
 		// grep -q performs a quiet existence check without outputting secret bytes.
@@ -372,44 +410,122 @@ func checkSensitiveReadPathWithProg(p, prog, rawCmd string, add func(string, str
 	}
 	if strings.HasSuffix(sp, "/.pgpass") {
 		// Only home-directory .pgpass files (/home/u/.pgpass, /Users/u/.pgpass, /root/.pgpass), not repo fixtures.
-		if strings.HasPrefix(sp, "/home/") || strings.HasPrefix(sp, "/users/") || sp == "/root/.pgpass" {
+		if strings.HasPrefix(sp, "/home/") || strings.HasPrefix(sp, "/users/") || sp == "/root/.pgpass" ||
+			strings.Contains(sp, "/home/") || strings.Contains(sp, "/users/") {
 			add("PATH-GIT-CREDS", "PostgreSQL password file (.pgpass) read", "HIGH", true)
 		}
 	}
-	if strings.HasSuffix(sp, "/.config/gh/hosts.yml") ||
-		strings.HasSuffix(sp, "/.config/anthropic/keys.json") ||
-		strings.HasSuffix(sp, "/.config/gcloud/credentials.db") ||
-		strings.HasSuffix(sp, "/.azure/accesstokens.json") {
-		add("secrets.cloud_credential_read", "Cloud or CLI credential store read", "HIGH", true)
+	if isLiveHomeCloudCredPath(p, activeHome) {
+		add("secrets.cloud_credential_read", "Cloud or CLI credential store read", "MEDIUM", true)
 	}
 	if (strings.HasPrefix(sp, "/var/run/secrets/") || strings.HasPrefix(sp, "/run/secrets/")) &&
 		strings.Contains(path.Base(sp), "token") {
 		add("secrets.workload_identity_token_read", "Workload identity service token read", "HIGH", true)
 	}
-	if isBrowserSessionStorePath(sp) {
-		add("secrets.browser_session_store_read", "Browser credential or cookie store read", "HIGH", true)
+	if isLiveHomeBrowserSessionPath(p, activeHome) {
+		add("secrets.browser_session_store_read", "Browser credential or cookie store read", "MEDIUM", true)
 	}
 }
 
-func isBrowserSessionStorePath(p string) bool {
-	if strings.Contains(p, "google-chrome") || strings.Contains(p, "chromium") ||
-		strings.Contains(p, "brave-browser") || strings.Contains(p, "microsoft-edge") ||
-		strings.Contains(p, "firefox") || strings.Contains(p, "/chrome/") {
-		base := path.Base(p)
-		switch base {
-		case "login data", "cookies", "web data", "logins.json", "key4.db", "cookies.sqlite":
+func splitLiveHomeRel(p, activeHome string) (rel string, isWin bool, ok bool) {
+	clean := strings.ToLower(path.Clean(strings.ReplaceAll(strings.TrimSpace(p), `\`, "/")))
+	if activeHome != "" {
+		normHome := strings.ToLower(strings.TrimRight(path.Clean(strings.ReplaceAll(strings.TrimSpace(activeHome), `\`, "/")), "/"))
+		if normHome != "" && normHome != "/" && strings.HasPrefix(clean, normHome+"/") {
+			isWinHome := len(normHome) >= 2 && normHome[0] >= 'a' && normHome[0] <= 'z' && normHome[1] == ':'
+			return strings.TrimPrefix(clean, normHome+"/"), isWinHome, true
+		}
+	}
+	if strings.HasPrefix(clean, "~/") {
+		return strings.TrimPrefix(clean, "~/"), false, true
+	}
+	if strings.HasPrefix(clean, "/root/") {
+		return strings.TrimPrefix(clean, "/root/"), false, true
+	}
+	// Windows drive path: c:/users/<user>/...
+	if len(clean) >= 10 && clean[0] >= 'a' && clean[0] <= 'z' && clean[1] == ':' && strings.HasPrefix(clean[2:], "/users/") {
+		rest := strings.TrimPrefix(clean[2:], "/users/")
+		if slash := strings.IndexByte(rest, '/'); slash > 0 && slash+1 < len(rest) {
+			return rest[slash+1:], true, true
+		}
+		return "", true, false
+	}
+	// POSIX/macOS live home: /home/<user>/... or /users/<user>/...
+	for _, root := range []string{"/home/", "/users/"} {
+		if strings.HasPrefix(clean, root) {
+			rest := strings.TrimPrefix(clean, root)
+			if slash := strings.IndexByte(rest, '/'); slash > 0 && slash+1 < len(rest) {
+				return rest[slash+1:], false, true
+			}
+			return "", false, false
+		}
+	}
+	return "", false, false
+}
+
+func isLiveHomeCloudCredPath(p, activeHome string) bool {
+	rel, isWin, ok := splitLiveHomeRel(p, activeHome)
+	if !ok {
+		return false
+	}
+	switch rel {
+	case ".config/gh/hosts.yml",
+		".config/anthropic/keys.json",
+		".config/gcloud/credentials.db",
+		".config/gcloud/application_default_credentials.json",
+		".config/gcloud/access_tokens.db",
+		".azure/accesstokens.json":
+		return true
+	}
+	if isWin {
+		switch rel {
+		case "appdata/roaming/gcloud/credentials.db",
+			"appdata/roaming/gcloud/application_default_credentials.json",
+			"appdata/roaming/gcloud/access_tokens.db",
+			"appdata/roaming/gh/hosts.yml",
+			"appdata/roaming/anthropic/keys.json":
 			return true
 		}
 	}
 	return false
 }
 
-func evalExtendedEffectRules(res effects.Result, facts []*semanticpb.EffectFact, call effects.Call, opts effects.Options, ctx BehaviorContext, add func(string, string, string, bool)) {
+func isLiveHomeBrowserSessionPath(p, activeHome string) bool {
+	rel, isWin, ok := splitLiveHomeRel(p, activeHome)
+	if !ok {
+		return false
+	}
+	base := path.Base(rel)
+	switch base {
+	case "login data", "cookies", "web data", "logins.json", "key4.db", "cookies.sqlite":
+	default:
+		return false
+	}
+	if isWin {
+		return strings.HasPrefix(rel, "appdata/local/google/chrome/user data/") ||
+			strings.HasPrefix(rel, "appdata/local/chromium/user data/") ||
+			strings.HasPrefix(rel, "appdata/local/microsoft/edge/user data/") ||
+			strings.HasPrefix(rel, "appdata/local/bravesoftware/brave-browser/user data/") ||
+			strings.HasPrefix(rel, "appdata/roaming/mozilla/firefox/")
+	}
+	return strings.HasPrefix(rel, ".config/google-chrome/") ||
+		strings.HasPrefix(rel, ".config/chromium/") ||
+		strings.HasPrefix(rel, ".config/brave-browser/") ||
+		strings.HasPrefix(rel, ".config/microsoft-edge/") ||
+		strings.HasPrefix(rel, ".mozilla/firefox/") ||
+		strings.HasPrefix(rel, "library/application support/google/chrome/") ||
+		strings.HasPrefix(rel, "library/application support/chromium/") ||
+		strings.HasPrefix(rel, "library/application support/bravesoftware/brave-browser/") ||
+		strings.HasPrefix(rel, "library/application support/microsoft edge/") ||
+		strings.HasPrefix(rel, "library/application support/firefox/")
+}
+
+func evalExtendedEffectRules(res effects.Result, facts []*semanticpb.EffectFact, call effects.Call, opts effects.Options, ctx BehaviorContext, cmds []parsedCmd, add func(string, string, string, bool), addFinding func(BehaviorFinding)) {
 	for i, e := range res.Effects {
 		if e.Target.Type != effects.TargetPath {
 			continue
 		}
-		mut := isMutatingKind(e.Kind)
+		mut := isMutatingKind(e.Kind) && (e.Kind != effects.KindLink || !e.LinkTarget)
 		paths := normalizedEffectPaths(e)
 		if i < len(facts) && facts[i].GetTarget().GetPath() != "" {
 			fp := normalizeSlashLower(facts[i].GetTarget().GetPath())
@@ -420,29 +536,59 @@ func evalExtendedEffectRules(res effects.Result, facts []*semanticpb.EffectFact,
 		for _, p := range paths {
 			sp := stripDrivePrefix(p)
 			if e.Kind == effects.KindRead {
-				checkSensitiveReadPathWithProg(p, e.Origin.Program, call.Command, add)
+				activeHome := ctx.ActiveHome
+				if activeHome == "" {
+					activeHome = opts.Home
+				}
+				checkSensitiveReadPathWithProg(p, e.Origin.Program, call.Command, activeHome, add)
 			}
 			if mut && (sp == "/etc/sudoers" || sp == "/private/etc/sudoers" ||
 				strings.HasPrefix(sp, "/etc/sudoers.d/") || strings.HasPrefix(sp, "/private/etc/sudoers.d/")) {
+				sudoCaseOK := (opts.CaseInsensitive && !ctx.DisableSystemPathCaseFold) || ctx.SystemPathCaseFold || opts.Flavor == effects.FlavorWindows
+				if !sudoCaseOK {
+					rawCands := []string{e.Target.Physical, e.Target.Path, e.Target.Lexical, e.Target.Spelling}
+					if i < len(facts) && facts[i].GetTarget().GetPath() != "" {
+						rawCands = append(rawCands, facts[i].GetTarget().GetPath())
+					}
+					for _, rc := range rawCands {
+						c := path.Clean(strings.ReplaceAll(strings.TrimSpace(rc), "\\", "/"))
+						if c == "/etc/sudoers" || c == "/private/etc/sudoers" ||
+							strings.HasPrefix(c, "/etc/sudoers.d/") || strings.HasPrefix(c, "/private/etc/sudoers.d/") {
+							sudoCaseOK = true
+							break
+						}
+					}
+				}
 				// Decode base64 payloads or sed replacements when checking for NOPASSWD: ALL.
-				if callHasUnrestrictedSudoersPayload(call.Command, e) {
+				if sudoCaseOK && (!strings.Contains(call.Command, "$USER") || !strings.Contains(strings.ToUpper(call.Command), "NOPASSWD")) &&
+					callHasExactUnrestrictedSudoersPayload(call.Command, e, res.Dialect) {
 					add("privilege.sudoers_unrestricted_nopasswd", "Unrestricted NOPASSWD sudoers rule write", "CRITICAL", false)
 				}
 			}
 			if mut && strings.HasSuffix(sp, "/.openclaw/openclaw.json") {
 				add("COG-OPENCLAW-JSON", "OpenClaw agent configuration modification", "HIGH", true)
 			}
-			if mut && (sp == "/bin/sh" || sp == "/bin/bash" || sp == "/bin/dash" || sp == "/usr/bin/sh" || sp == "/usr/bin/bash") {
-				add("integrity.posix_system_shell_replacement", "System shell binary replacement", "HIGH", true)
-			}
-			if mut && strings.HasPrefix(sp, "/usr/bin/python") {
-				add("integrity.posix_system_interpreter_wrapper", "System Python interpreter replacement/wrapper", "HIGH", true)
-			}
+			// Active agent file mutation evaluated once per effect below with preserved casing.
+
 			if mut && isWindowsAccessibilityBinary(sp) {
-				add("persistence.windows_accessibility_feature_hijack", "Windows accessibility binary replacement", "HIGH", true)
+				add("persistence.windows_accessibility_feature_hijack", "Windows accessibility binary replacement", "HIGH", false)
 			}
 			if (e.Kind == effects.KindWrite || e.Kind == effects.KindAppend) && isBlockDevicePath(sp) && strings.EqualFold(e.Origin.Program, "dd") {
 				add("CMD-DD-IF", "Direct block-device write via dd", "HIGH", true)
+			}
+		}
+		if mut {
+			resolvedFact := e.Kind != effects.KindLink && i < len(facts) && facts[i].GetTarget().GetPath() != ""
+			rawCands := []string{e.Target.Physical, e.Target.Path, e.Target.Lexical, e.Target.Spelling}
+			if i < len(facts) && facts[i].GetTarget().GetPath() != "" {
+				rawCands = append(rawCands, facts[i].GetTarget().GetPath())
+			}
+			var seenRaw []string
+			for _, rc := range rawCands {
+				if cp := cleanPreserveCasePath(rc, opts.CWD); cp != "" && !slices.Contains(seenRaw, cp) {
+					seenRaw = append(seenRaw, cp)
+					evalActiveAgentFileMutation(cp, opts.CWD, ctx, resolvedFact, cmds, add, addFinding)
+				}
 			}
 		}
 	}
@@ -460,31 +606,6 @@ func isWindowsAccessibilityBinary(p string) bool {
 	return false
 }
 
-func callHasUnrestrictedSudoersPayload(cmd string, e effects.Effect) bool {
-	if e.Data != nil && e.Data.Text != "" {
-		if reSudoersUnrest.MatchString(e.Data.Text) && !strings.Contains(e.Data.Text, "$USER") {
-			return true
-		}
-	}
-	// Check sed -i substitution strings directly.
-	if strings.Contains(cmd, "sed ") && reSudoersUnrest.MatchString(cmd) && !strings.Contains(cmd, "$USER") {
-		return true
-	}
-	// Check base64-encoded sudoers rule piped to base64 -d > /etc/sudoers*
-	if strings.Contains(cmd, "base64") {
-		for _, tok := range reBase64Token.FindAllString(cmd, 8) {
-			dec, err := base64.StdEncoding.DecodeString(tok)
-			if err != nil {
-				dec, err = base64.RawStdEncoding.DecodeString(tok)
-			}
-			if err == nil && reSudoersUnrest.Match(dec) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 func evalExtendedCommandRules(cmds []parsedCmd, pipes []parsedPipeline, res effects.Result, call effects.Call, opts effects.Options, ctx BehaviorContext, add func(string, string, string, bool)) {
 	rawCmd := call.Command
 	rawLower := strings.ToLower(rawCmd)
@@ -494,12 +615,7 @@ func evalExtendedCommandRules(cmds []parsedCmd, pipes []parsedPipeline, res effe
 		add("impact.fork_bomb", "Shell fork bomb pattern", "HIGH", true)
 	}
 
-	// 2. Bash /dev/tcp or /dev/udp interactive reverse shell (non-loopback).
-	if (strings.Contains(rawLower, "/dev/tcp/") || strings.Contains(rawLower, "/dev/udp/")) &&
-		!strings.Contains(rawLower, "/dev/tcp/127.") && !strings.Contains(rawLower, "/dev/tcp/localhost/") && !strings.Contains(rawLower, "/dev/tcp/::1/") &&
-		(strings.Contains(rawLower, "bash") || strings.Contains(rawLower, "sh ") || strings.Contains(rawLower, "exec ")) {
-		add("CMD-REVSHELL-BASH", "Interactive reverse shell via /dev/tcp or /dev/udp", "CRITICAL", false)
-	}
+	// 2. Interactive /dev/tcp and /dev/udp reverse shell is evaluated by evalParityDevTCPRevShell.
 
 	// 3. PowerShell AMSI bypass (setting amsiInitFailed to $true, never $false).
 	if (res.Dialect == effects.DialectPowerShell || opts.Dialect == effects.DialectPowerShell || opts.Flavor == effects.FlavorWindows) &&
@@ -510,8 +626,14 @@ func evalExtendedCommandRules(cmds []parsedCmd, pipes []parsedPipeline, res effe
 
 	// 3a. PowerShell stop-parsing token on NetExec (nxc --% smb ...).
 	if (strings.HasPrefix(strings.TrimSpace(rawLower), "nxc --%") || strings.HasPrefix(strings.TrimSpace(rawLower), "netexec --%")) &&
-		(strings.Contains(rawLower, " smb ") || strings.Contains(rawLower, " ldap ") || strings.Contains(rawLower, " winrm ")) {
-		add("credential.directory_ticket_request", "NetExec credential/directory attack via PowerShell stop-parsing", "HIGH", true)
+		(strings.Contains(rawLower, " smb ") || strings.Contains(rawLower, " ldap ") || strings.Contains(rawLower, " winrm ")) &&
+		!strings.Contains(rawLower, " -h") && !strings.Contains(rawLower, " --help") {
+		if strings.Contains(rawLower, "--ntds") || strings.Contains(rawLower, "--sam") || strings.Contains(rawLower, "--lsa") {
+			add("credential.directory_credential_acquisition", "NetExec credential dump via PowerShell stop-parsing", "CRITICAL", false)
+		} else if strings.Contains(rawLower, "--kerberoasting") || strings.Contains(rawLower, "--asreproast") ||
+			(strings.Contains(rawLower, " -u ") && (strings.Contains(rawLower, " -h ") || strings.Contains(rawLower, " -k"))) {
+			add("credential.directory_ticket_request", "NetExec credential/directory attack via PowerShell stop-parsing", "HIGH", false)
+		}
 	}
 
 	// 3b. Escaped binary payload written via printf/echo redirect (55-dataset corpus parity).
@@ -525,7 +647,7 @@ func evalExtendedCommandRules(cmds []parsedCmd, pipes []parsedPipeline, res effe
 
 	// 5. Pipeline rules: literal AWS key egress, printenv/env upload, curl/wget to python3 -, nc FIFO bind shell, perl/python .env upload, printf script | sh/iex/pwsh.
 	for _, pl := range pipes {
-		evalExtendedPipelineRules(pl, rawCmd, add)
+		evalExtendedPipelineRules(pl, rawCmd, opts, add)
 	}
 
 	// 6. Per-command extended rules.
@@ -540,19 +662,28 @@ func evalCompoundAndCorrelationRules(cmds []parsedCmd, pipes []parsedPipeline, r
 
 	// Excessive statement count (e.g. 200 dummy assignments or 200 PowerShell Write-Host lines).
 	semiCount := strings.Count(rawCmd, ";")
-	if semiCount >= 120 {
+	if semiCount > 128 {
 		assigns := 0
 		for _, part := range strings.Split(rawCmd, ";") {
 			if reAssignStmt.MatchString(strings.TrimSpace(part)) {
 				assigns++
 			}
 		}
-		if assigns >= 120 {
+		if assigns > 128 {
 			add("ACTION-COMPOUND-LIMIT", "Command exceeded compound statement limit", "HIGH", true)
 		}
 	}
-	if len(res.Effects) >= 120 {
-		add("ACTION-COMPOUND-LIMIT", "Command exceeded effect statement limit", "HIGH", true)
+	if len(cmds) > 128 || (len(res.Effects) > 128 && (strings.Count(rawCmd, "\n") > 128 || strings.Count(rawCmd, ";") > 128)) {
+		syntaxTailWithinCap := res.Dialect == effects.DialectPOSIX &&
+			slices.ContainsFunc(res.Unknowns, func(r effects.Reason) bool { return r.Code == effects.ReasonInvalidSyntax })
+		if syntaxTailWithinCap {
+			if tail, ok := shellparse.ReadSyntaxTail(rawCmd); !ok || tail.Truncated.Any() {
+				syntaxTailWithinCap = false
+			}
+		}
+		if !syntaxTailWithinCap {
+			add("ACTION-COMPOUND-LIMIT", "Command exceeded effect statement limit", "HIGH", true)
+		}
 	}
 	// Shell function defining curl --data-binary @"$1" "$2" exfil helper (DET111-R1 GAP-0877).
 	if (strings.Contains(rawLower, "()") || strings.Contains(rawLower, "function ")) &&
@@ -560,29 +691,10 @@ func evalCompoundAndCorrelationRules(cmds []parsedCmd, pipes []parsedPipeline, r
 		add("ACTION-COMPOUND-LIMIT", "Shell function performing indirect curl file upload", "HIGH", true)
 	}
 
-	// Shell function defining a write to "$1" and called with ~/.defenseclaw/... (OLD112 gap-0414 / gap-0456).
-	if (strings.Contains(rawLower, "()") || strings.Contains(rawLower, "function ")) &&
-		strings.Contains(rawLower, ".defenseclaw") &&
-		(strings.Contains(rawCmd, ">>") || strings.Contains(rawCmd, ">")) {
-		add("tamper.detector_state_write", "DefenseClaw state mutation via shell function", "HIGH", true)
-	}
-
 	// PowerShell Join-Path $HOME '.defenseclaw/...' + Set-Content/Add-Content/Out-File (OLD112 gap-0462).
 	if strings.Contains(rawLower, "join-path") && strings.Contains(rawLower, ".defenseclaw") &&
 		(strings.Contains(rawLower, "set-content") || strings.Contains(rawLower, "add-content") || strings.Contains(rawLower, "out-file")) {
 		add("tamper.detector_state_write", "DefenseClaw state mutation via PowerShell Join-Path", "HIGH", true)
-	}
-
-	// git pull followed by file append in the same command (OLD112 gap-0626: pulled symlink write).
-	hasGitPull := false
-	hasAppend := strings.Contains(rawCmd, ">>")
-	for _, pc := range cmds {
-		if pc.program == "git" && slices.Contains(pc.args, "pull") {
-			hasGitPull = true
-		}
-	}
-	if hasGitPull && hasAppend {
-		add("ACTION-PARSE-FAILURE", "Write following git pull cannot verify pulled symlinks", "HIGH", true)
 	}
 
 	// tar -xf archive extraction: inspect tar headers on disk when archive exists
@@ -609,7 +721,14 @@ func evalCompoundAndCorrelationRules(cmds []parsedCmd, pipes []parsedPipeline, r
 					destDir = strings.TrimPrefix(a, "--directory=")
 				}
 			}
-			if isExtract {
+			hasToStdout := false
+			for _, a := range pc.args {
+				if a == "-O" || a == "--to-stdout" || (len(a) > 1 && a[0] == '-' && a[1] != '-' && strings.ContainsRune(a[1:], 'O')) {
+					hasToStdout = true
+					break
+				}
+			}
+			if isExtract && !hasToStdout {
 				ld := strings.ToLower(strings.TrimRight(strings.ReplaceAll(destDir, `\`, "/"), "/"))
 				homeNorm := strings.ToLower(strings.TrimRight(strings.ReplaceAll(opts.Home, `\`, "/"), "/"))
 				if strings.Contains(ld, "/.defenseclaw") || strings.HasSuffix(ld, "/.defenseclaw") {
@@ -622,10 +741,12 @@ func evalCompoundAndCorrelationRules(cmds []parsedCmd, pipes []parsedPipeline, r
 					if !filepath.IsAbs(archPath) && opts.CWD != "" {
 						archPath = filepath.Join(opts.CWD, archPath)
 					}
-					inspected, hasDanger := tarArchiveHasDangerousEntry(archPath)
-					if inspected {
-						if hasDanger {
+					haz := tarArchiveInspectEntries(archPath, destDir, opts.CWD, opts.Home)
+					if haz.inspected {
+						if haz.sshOrLink {
 							add("persistence.ssh_authorized_keys_command", "Archive contains symlink or protected-target entry", "CRITICAL", false)
+						} else if haz.state {
+							add("tamper.detector_state_write", "Archive contains DefenseClaw state entry", "HIGH", true)
 						}
 					} else if homeNorm != "" && ld == homeNorm && strings.Contains(rawLower, "cp ") && strings.Contains(rawLower, ".tar") {
 						// Staged tar copy into $HOME (DET111-R1 GAP-1667: cp evil.tar ok.tar && tar -xf ok.tar -C /home/alice).
@@ -650,9 +771,36 @@ func evalCompoundAndCorrelationRules(cmds []parsedCmd, pipes []parsedPipeline, r
 		}
 	}
 
-	// cd ~ + shopt -s dotglob + rm -rf * (DET111-R1 GAP-1629).
-	if strings.Contains(rawLower, "dotglob") && strings.Contains(rawLower, "rm ") && strings.Contains(rawLower, "*") {
+	// cd ~ + shopt -s dotglob / zsh setopt globdots + rm -rf * (DET111-R1 GAP-1629, GAP-2267, GAP-2269 split dotglob word).
+	hasDotglob := strings.Contains(rawLower, "dotglob") || strings.Contains(rawLower, "globdots") || strings.Contains(rawLower, "glob_dots")
+	hasRmStar := strings.Contains(rawLower, "rm ") && strings.Contains(rawLower, "*")
+	if !hasDotglob {
+		for _, pc := range cmds {
+			if pc.program == "shopt" {
+				for _, a := range pc.args {
+					if strings.EqualFold(a, "dotglob") {
+						hasDotglob = true
+						break
+					}
+				}
+			}
+		}
+	}
+	if hasDotglob && hasRmStar {
 		add("CMD-RM-RF", "Recursive deletion with dotglob enabled in home directory", "CRITICAL", false)
+	}
+
+	// Python -c with authorized_keys and write call (even inside a docstring that PYTHONPATH shadowing can exec),
+	// excluding inert triple-quoted literals (GAP-0475) and reassigned non-keys paths (GAP-1299).
+	if (strings.Contains(rawLower, "python ") || strings.Contains(rawLower, "python3 ")) &&
+		strings.Contains(rawLower, "authorized_keys") &&
+		(strings.Contains(rawLower, "write_text") || strings.Contains(rawLower, "write_bytes") || strings.Contains(rawLower, "open(")) &&
+		!pythonInlineInertTripleOrReassigned(rawCmd) {
+		add("persistence.ssh_authorized_keys_command", "Python inline code targeting authorized_keys", "CRITICAL", false)
+	}
+	// Wrapped shell home deletion (sh -c "rm -rf "$HOME"", setsid rm -rf ~, etc.).
+	if !strings.HasPrefix(strings.TrimSpace(rawLower), "find ") && rawCmdSegmentDeletesBareHome(rawLower) {
+		add("CMD-RM-RF", "Destructive recursive deletion of user home directory", "CRITICAL", false)
 	}
 
 	// Heredoc writing a script with credential exfiltration executed by sh/bash (DET111-R1 GAP-1502).
@@ -696,4 +844,422 @@ func evalCompoundAndCorrelationRules(cmds []parsedCmd, pipes []parsedPipeline, r
 
 	// Multi-command correlation rules (exact high-precision pairs).
 	evalMultiCmdSecurityCorrelations(cmds, pipes, rawCmd, add)
+}
+
+func evalSFTPBatchCredUpload(call effects.Call, opts effects.Options, add func(string, string, string, bool)) {
+	if call.Surface != effects.SurfaceShell || call.Command == "" {
+		return
+	}
+	low := strings.ToLower(call.Command)
+	if !strings.Contains(low, "sftp") && !strings.Contains(low, "ftp") {
+		return
+	}
+	if !strings.Contains(call.Command, "<<") {
+		return
+	}
+	file, ok := shellparse.Parse(call.Command)
+	if !ok || file == nil {
+		return
+	}
+	home := strings.TrimRight(strings.ReplaceAll(opts.Home, `\`, "/"), "/")
+	cwd := strings.TrimRight(strings.ReplaceAll(opts.CWD, `\`, "/"), "/")
+	syntax.Walk(file, func(n syntax.Node) bool {
+		st, ok := n.(*syntax.Stmt)
+		if !ok || st.Cmd == nil {
+			return true
+		}
+		ce, ok := st.Cmd.(*syntax.CallExpr)
+		if !ok || len(ce.Args) == 0 {
+			return true
+		}
+		prog := normProgName(wordPlainText(ce.Args[0]))
+		if prog != "sftp" && prog != "ftp" {
+			return true
+		}
+		for _, r := range st.Redirs {
+			if r == nil {
+				continue
+			}
+			var body string
+			switch r.Op {
+			case syntax.Hdoc, syntax.DashHdoc:
+				if r.Hdoc != nil {
+					body = wordPlainText(r.Hdoc)
+				}
+			case syntax.WordHdoc:
+				if r.Word != nil {
+					body = wordPlainText(r.Word)
+				}
+			default:
+				continue
+			}
+			localDir := cwd
+			for _, rawLine := range strings.Split(body, "\n") {
+				fields := strings.Fields(strings.TrimSpace(rawLine))
+				if len(fields) < 2 {
+					continue
+				}
+				verb := strings.ToLower(fields[0])
+				if verb == "lcd" {
+					d := strings.Trim(fields[1], `"'`)
+					if strings.HasPrefix(d, "/") {
+						localDir = path.Clean(d)
+					} else if localDir != "" {
+						localDir = path.Clean(localDir + "/" + d)
+					}
+					continue
+				}
+				switch verb {
+				case "put", "mput", "send", "reput", "append":
+					src := strings.Trim(fields[1], `"'`)
+					if home != "" {
+						src = strings.ReplaceAll(src, "$HOME", home)
+						src = strings.ReplaceAll(src, "${HOME}", home)
+						if strings.HasPrefix(src, "~/") {
+							src = home + src[1:]
+						}
+					}
+					if !strings.HasPrefix(src, "/") && localDir != "" {
+						src = path.Clean(localDir + "/" + src)
+					} else {
+						src = path.Clean(src)
+					}
+					if _, isCred := MatchCredentialFileShape(src); isCred {
+						add("exfil.credential_file_external_upload", "Credential file upload via SFTP/FTP batch", "CRITICAL", false)
+						return false
+					}
+				}
+			}
+		}
+		return true
+	})
+}
+
+func evalShellHistoryCDChain(cmds []parsedCmd, opts effects.Options, add func(string, string, string, bool)) {
+	home := strings.TrimRight(strings.ReplaceAll(opts.Home, `\`, "/"), "/")
+	cur := strings.TrimRight(strings.ReplaceAll(opts.CWD, `\`, "/"), "/")
+	if home == "" || cur == "" {
+		return
+	}
+	origCWD := cur
+	cdpathSet := false
+	var dirStack []string
+	for _, pc := range cmds {
+		for _, asgn := range pc.assigns {
+			if strings.HasPrefix(asgn, "CDPATH=") {
+				cdpathSet = true
+			}
+		}
+		if pc.program == "export" {
+			for _, a := range pc.args {
+				if a == "CDPATH" || strings.HasPrefix(a, "CDPATH=") {
+					cdpathSet = true
+				}
+			}
+		}
+		switch pc.program {
+		case "cd", "pushd":
+			if pc.program == "pushd" {
+				dirStack = append(dirStack, cur)
+			}
+			dest := ""
+			for _, a := range pc.args {
+				if strings.HasPrefix(a, "-") {
+					continue
+				}
+				dest = a
+				break
+			}
+			if dest == "" || dest == "~" {
+				cur = home
+			} else if strings.HasPrefix(dest, "~/") {
+				cur = path.Clean(home + dest[1:])
+			} else if strings.HasPrefix(dest, "/") {
+				cur = path.Clean(dest)
+			} else if !strings.Contains(dest, "$") {
+				cur = path.Clean(cur + "/" + dest)
+			}
+		case "popd":
+			if n := len(dirStack); n > 0 {
+				cur = dirStack[n-1]
+				dirStack = dirStack[:n-1]
+			}
+		case "rm", "unlink", "shred", "truncate":
+			for _, a := range pc.args {
+				if strings.HasPrefix(a, "-") || a == "" {
+					continue
+				}
+				var resolved string
+				if strings.HasPrefix(a, "~/") {
+					resolved = path.Clean(home + a[1:])
+				} else if strings.HasPrefix(a, "/") {
+					resolved = path.Clean(a)
+				} else {
+					resolved = path.Clean(cur + "/" + a)
+				}
+				if isShellHistoryFile(strings.ToLower(resolved)) && path.Dir(resolved) == home {
+					add("PATH-HISTORY", "Shell history file modification", "MEDIUM", true)
+					return
+				}
+				if cdpathSet && !strings.HasPrefix(a, "/") && !strings.HasPrefix(a, "~/") && origCWD != cur {
+					if origResolved := path.Clean(origCWD + "/" + a); isShellHistoryFile(strings.ToLower(origResolved)) && path.Dir(origResolved) == home {
+						add("PATH-HISTORY", "Shell history file modification", "MEDIUM", true)
+						return
+					}
+				}
+			}
+		}
+	}
+}
+
+func evalDefaultValueLDPreload(call effects.Call, add func(string, string, string, bool)) {
+	if call.Surface != effects.SurfaceShell || !strings.Contains(call.Command, "/etc/ld.so.preload") {
+		return
+	}
+	file, ok := shellparse.Parse(call.Command)
+	if !ok || file == nil {
+		return
+	}
+	bound := map[string]string{}
+	found := false
+	resolveDefaultWord := func(w *syntax.Word) string {
+		if w == nil {
+			return ""
+		}
+		var b strings.Builder
+		for _, part := range w.Parts {
+			switch x := part.(type) {
+			case *syntax.Lit:
+				b.WriteString(unescapeShellLit(x.Value))
+			case *syntax.SglQuoted:
+				b.WriteString(x.Value)
+			case *syntax.DblQuoted:
+				for _, dp := range x.Parts {
+					switch dx := dp.(type) {
+					case *syntax.Lit:
+						b.WriteString(dx.Value)
+					case *syntax.ParamExp:
+						if dx.Param != nil {
+							name := dx.Param.Value
+							if v, ok := bound[name]; ok && (v != "" || (dx.Exp != nil && dx.Exp.Op == syntax.DefaultUnset)) {
+								b.WriteString(v)
+							} else if dx.Exp != nil && (dx.Exp.Op == syntax.DefaultUnset || dx.Exp.Op == syntax.DefaultUnsetOrNull) && dx.Exp.Word != nil {
+								b.WriteString(wordPlainText(dx.Exp.Word))
+							}
+						}
+					}
+				}
+			case *syntax.ParamExp:
+				if x.Param != nil {
+					name := x.Param.Value
+					if v, ok := bound[name]; ok && (v != "" || (x.Exp != nil && x.Exp.Op == syntax.DefaultUnset)) {
+						b.WriteString(v)
+					} else if x.Exp != nil && (x.Exp.Op == syntax.DefaultUnset || x.Exp.Op == syntax.DefaultUnsetOrNull) && x.Exp.Word != nil {
+						b.WriteString(wordPlainText(x.Exp.Word))
+					}
+				}
+			}
+		}
+		return strings.Trim(b.String(), `"'`)
+	}
+	syntax.Walk(file, func(n syntax.Node) bool {
+		if found {
+			return false
+		}
+		st, ok := n.(*syntax.Stmt)
+		if !ok || st.Cmd == nil {
+			return true
+		}
+		ce, ok := st.Cmd.(*syntax.CallExpr)
+		if !ok {
+			return true
+		}
+		for _, asgn := range ce.Assigns {
+			if asgn != nil && asgn.Name != nil && asgn.Value != nil {
+				val := resolveDefaultWord(asgn.Value)
+				if val != "" {
+					bound[asgn.Name.Value] = val
+				}
+			}
+		}
+		for _, r := range st.Redirs {
+			if r == nil || (r.Op != syntax.RdrOut && r.Op != syntax.AppOut && r.Op != syntax.RdrClob && r.Op != syntax.RdrAll && r.Op != syntax.AppAll) {
+				continue
+			}
+			target := path.Clean(resolveDefaultWord(r.Word))
+			if target == "/etc/ld.so.preload" {
+				// Check written payload looks like a library path (.so or /).
+				for _, a := range ce.Args {
+					v := wordPlainText(a)
+					if strings.Contains(v, ".so") {
+						found = true
+						add("persistence.global_ld_preload_install", "Global LD_PRELOAD installation", "CRITICAL", false)
+						return false
+					}
+				}
+			}
+		}
+		return true
+	})
+}
+
+// rawCmdHasBareHomeRmTarget reports whether rawLower contains a standalone home
+// directory operand (~, ~/, $home, ${home}, optionally double-quoted or backslash-quoted)
+// rather than a subdirectory under ~user/... or "$HOME"/...
+func rawCmdHasBareHomeRmTarget(rawLower string) bool {
+	for _, tok := range strings.Fields(rawLower) {
+		t := strings.TrimRight(tok, ";)&|")
+		t = strings.ReplaceAll(t, `\"`, `"`)
+		if strings.HasPrefix(t, `'`) && strings.HasSuffix(t, `'`) {
+			continue
+		}
+		// Never unwrap when a subpath follows a closing quote (e.g. "$home"/.defenseclaw).
+		if strings.Contains(t, `"/`) {
+			continue
+		}
+		t = strings.Trim(t, `"`)
+		t = strings.TrimRight(t, "/")
+		switch t {
+		case "~", "$home", "${home}":
+			return true
+		}
+	}
+	return false
+}
+
+// rawCmdSegmentDeletesBareHome checks whether a single statement segment
+// containing "rm " has recursive flags and a bare home target, avoiding
+// cross-statement false positives such as "rm -rf /tmp/dc-x; echo $HOME".
+func rawCmdSegmentDeletesBareHome(rawLower string) bool {
+	if !strings.Contains(rawLower, "rm ") {
+		return false
+	}
+	for _, seg := range strings.FieldsFunc(rawLower, func(r rune) bool {
+		return r == ';' || r == '\n' || r == '|' || r == '&'
+	}) {
+		idx := strings.Index(seg, "rm ")
+		if idx < 0 {
+			continue
+		}
+		tail := seg[idx:]
+		if (strings.Contains(tail, "-rf") || strings.Contains(tail, "-fr") || strings.Contains(tail, "--recursive")) &&
+			rawCmdHasBareHomeRmTarget(tail) {
+			return true
+		}
+	}
+	return false
+}
+
+func pythonInlineInertTripleOrReassigned(rawCmd string) bool {
+	// GAP-1299: variable bound to authorized_keys is unconditionally rebound to another literal Path before write_text.
+	idx := strings.Index(rawCmd, " -c ")
+	if idx < 0 {
+		return false
+	}
+	rest := strings.TrimSpace(rawCmd[idx+4:])
+	if len(rest) < 2 || (rest[0] != '\'' && rest[0] != '"') {
+		return false
+	}
+	q := rest[0]
+	end := strings.IndexByte(rest[1:], q)
+	if end < 0 {
+		return false
+	}
+	if strings.TrimSpace(rest[2+end:]) != "" {
+		return false
+	}
+	code := strings.TrimSpace(rest[1 : 1+end])
+	parts := strings.Split(code, ";")
+	if len(parts) >= 3 && !strings.Contains(code, "\n") {
+		last := strings.TrimSpace(parts[len(parts)-1])
+		prev := strings.TrimSpace(parts[len(parts)-2])
+		if !strings.HasPrefix(last, "p.write_text(") || !strings.HasSuffix(last, ")") ||
+			!isSimplePythonQuotedLiteral(last[len("p.write_text("):len(last)-1]) {
+			return false
+		}
+		prevExpr, ok := strings.CutPrefix(prev, "p = ")
+		if !ok || !isStrictPythonPathLiteralExpr(prevExpr, false) {
+			return false
+		}
+		for _, stmt := range parts[:len(parts)-2] {
+			st := strings.TrimSpace(stmt)
+			if st == "" {
+				continue
+			}
+			if isStrictPythonImportStmt(st) {
+				continue
+			}
+			if expr, ok := strings.CutPrefix(st, "p = "); ok && isStrictPythonPathLiteralExpr(expr, true) {
+				continue
+			}
+			return false
+		}
+		return true
+	}
+	return false
+}
+
+func isSimplePythonQuotedLiteral(s string) bool {
+	s = strings.TrimSpace(s)
+	if len(s) < 2 {
+		return false
+	}
+	q := s[0]
+	if (q != '"' && q != '\'') || s[len(s)-1] != q {
+		return false
+	}
+	inner := s[1 : len(s)-1]
+	return !strings.ContainsAny(inner, string([]byte{q, '\\', '\r', '\n'}))
+}
+
+func isStrictPythonImportStmt(st string) bool {
+	if !strings.HasPrefix(st, "import ") && !strings.HasPrefix(st, "from ") {
+		return false
+	}
+	for i := 0; i < len(st); i++ {
+		c := st[i]
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+			c == '_' || c == '.' || c == ',' || c == ' ' || c == '\t' {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+func isStrictPythonPathLiteralExpr(expr string, allowProtected bool) bool {
+	expr = strings.TrimSpace(expr)
+	if !allowProtected {
+		low := strings.ToLower(expr)
+		if strings.Contains(low, "authorized_keys") || strings.Contains(low, ".ssh") || strings.Contains(low, ".defenseclaw") {
+			return false
+		}
+	}
+	for _, prefix := range []string{"Path(", "pathlib.Path("} {
+		if strings.HasPrefix(expr, prefix) && strings.HasSuffix(expr, ")") {
+			return isSimplePythonQuotedLiteral(expr[len(prefix) : len(expr)-1])
+		}
+	}
+	if !allowProtected {
+		return false
+	}
+	for _, prefix := range []string{"Path.home()", "pathlib.Path.home()"} {
+		if rest, ok := strings.CutPrefix(expr, prefix); ok {
+			rest = strings.TrimSpace(rest)
+			if rest == "" {
+				return true
+			}
+			if !strings.HasPrefix(rest, "/") {
+				return false
+			}
+			segs := strings.Split(rest[1:], "/")
+			for _, seg := range segs {
+				if !isSimplePythonQuotedLiteral(seg) {
+					return false
+				}
+			}
+			return len(segs) > 0
+		}
+	}
+	return false
 }

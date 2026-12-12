@@ -5,8 +5,8 @@ package actionfacts
 
 import (
 	"path"
-	"regexp"
 	"strings"
+	"sync"
 
 	"github.com/defenseclaw/defenseclaw/internal/effects"
 )
@@ -40,16 +40,18 @@ func (h *HandedEntries) add(other HandedEntries) {
 // read option by option below. chmod, chown, chgrp and touch are not here
 // either: a find child changes the mode, owner or times of the entry it is
 // handed, which is a change of it (rel-1-0-10:GAP-0501).
-var findEmbeddedReaders = map[string]struct{}{
-	"basename": {}, "b2sum": {}, "cat": {}, "cksum": {}, "cmp": {}, "diff": {},
-	"dirname": {}, "du": {}, "echo": {}, "egrep": {}, "fgrep": {},
-	"grep": {}, "head": {}, "ls": {}, "md5": {}, "md5sum": {},
-	"more": {}, "od": {}, "printf": {}, "readlink": {}, "realpath": {},
-	"sha1sum": {}, "sha224sum": {}, "sha256sum": {}, "sha384sum": {},
-	"sha512sum": {}, "shasum": {}, "stat": {}, "strings": {}, "tail": {},
-	"test": {}, "[": {}, "true": {}, "false": {}, "wc": {},
-	"jq": {}, "cut": {}, "column": {}, "nl": {}, "tac": {}, "rev": {},
-}
+var findEmbeddedReaders = sync.OnceValue(func() map[string]struct{} {
+	return map[string]struct{}{
+		"basename": {}, "b2sum": {}, "cat": {}, "cksum": {}, "cmp": {}, "diff": {},
+		"dirname": {}, "du": {}, "echo": {}, "egrep": {}, "fgrep": {},
+		"grep": {}, "head": {}, "ls": {}, "md5": {}, "md5sum": {},
+		"more": {}, "od": {}, "printf": {}, "readlink": {}, "realpath": {},
+		"sha1sum": {}, "sha224sum": {}, "sha256sum": {}, "sha384sum": {},
+		"sha512sum": {}, "shasum": {}, "stat": {}, "strings": {}, "tail": {},
+		"test": {}, "[": {}, "true": {}, "false": {}, "wc": {},
+		"jq": {}, "cut": {}, "column": {}, "nl": {}, "tac": {}, "rev": {},
+	}
+})
 
 // FindEmbeddedCommandMayChange reports a find argv with an -exec, -execdir,
 // -ok or -okdir program that may change the entries it is handed or
@@ -191,7 +193,7 @@ func handedEntriesOf(words []string, inEntryDir bool) HandedEntries {
 	}
 	program := strings.ToLower(words[0][strings.LastIndex(words[0], "/")+1:])
 	args := words[1:]
-	if _, reader := findEmbeddedReaders[program]; reader {
+	if _, reader := findEmbeddedReaders()[program]; reader {
 		return HandedEntries{}
 	}
 	var only bool
@@ -504,7 +506,7 @@ func lessOnlyReads(args []string) bool {
 // sedSafeScript is a sed script of addresses (line numbers, $, /regex/)
 // and the print, quit, line-number and next commands only: no w/W file
 // write, no e command, no s///w or s///e.
-var sedSafeScript = regexp.MustCompile(`^(?:[0-9$,;!{}=pPqQnN \t\n+~]|/(?:[^/\\]|\\.)*/)*$`)
+var sedSafeScript = lazyMustCompile(`^(?:[0-9$,;!{}=pPqQnN \t\n+~]|/(?:[^/\\]|\\.)*/)*$`)
 
 // sedOnlyPrints reports a sed with no in-place edit and only safe scripts.
 func sedOnlyPrints(args []string) bool {
@@ -549,7 +551,7 @@ func sedOnlyPrints(args []string) bool {
 }
 
 // awkWrite is a print or printf to a file or a pipe in an awk program.
-var awkWrite = regexp.MustCompile(`\bprintf?\b[^;{}]*>`)
+var awkWrite = lazyMustCompile(`\bprintf?\b[^;{}]*>`)
 
 // awkOnlyPrints reports an awk whose program, given on the command line,
 // runs no command and writes no file.

@@ -41,14 +41,17 @@ func requireAllowedRead(t *testing.T, what string, code int, body string) {
 
 // The first tool call of a session whose SessionStart the agent sent first
 // (every real agent) takes no part in the arrival wait of the session start
-// gate: with the production one-second window, the first Read of a new
-// session is ALLOWED in well under 60 ms, like a later one (GAP-1005). A call
-// that overtakes its start waits for it at most the window, once, and then
-// runs on the verdict of the start judged in its place; that window protects
-// a start that is in flight and stays.
+// gate: with the production window, the first Read of a new session is ALLOWED
+// in well under 60 ms, like a later one (GAP-1005). A call that overtakes its
+// start waits for it at most the bounded production window (defaultSessionStartArrivalWait,
+// <= 200 ms, #1516 GAP-2361), once, and then runs on the verdict of the start
+// judged in its place; that window protects a start that is in flight and stays.
 func TestFirstToolCallOfAStartedSessionDoesNotWaitForTheStartWindow(t *testing.T) {
+	if defaultSessionStartArrivalWait <= 0 || defaultSessionStartArrivalWait > 200*time.Millisecond {
+		t.Fatalf("defaultSessionStartArrivalWait = %s, want (0, 200ms] (#1516)", defaultSessionStartArrivalWait)
+	}
 	saved := sessionStartArrivalWait
-	sessionStartArrivalWait = time.Second
+	sessionStartArrivalWait = defaultSessionStartArrivalWait
 	t.Cleanup(func() { sessionStartArrivalWait = saved })
 	api := instructionProtectionTestAPI(t, "claudecode", "action", "HIGH")
 	api.scannerCfg.DataDir = t.TempDir()
@@ -69,13 +72,13 @@ func TestFirstToolCallOfAStartedSessionDoesNotWaitForTheStartWindow(t *testing.T
 		t.Fatalf("the median first Read of a started session took %s (all: %v): it waited for a start that had arrived", median, firsts)
 	}
 
-	// A call that overtakes its start is bounded by the window, is ALLOWED
-	// on the start judged in its place, and the next call of the session
-	// does not wait.
+	// A call that overtakes its start is bounded by the production arrival
+	// window (well below the legacy 1.02s stall, #1516), is ALLOWED on the
+	// start judged in its place, and the next call of the session does not wait.
 	code, body, overtaking := firstCallLatencyCall(t, api, "PreToolUse", "first-call-no-start")
 	requireAllowedRead(t, "overtaking Read", code, body)
-	if overtaking > sessionStartArrivalWait+sessionStartGateMaxWait/2 {
-		t.Fatalf("a call without a start waited %s, past the arrival window %s", overtaking, sessionStartArrivalWait)
+	if overtaking > sessionStartArrivalWait+500*time.Millisecond {
+		t.Fatalf("a call without a start waited %s, past the bounded arrival window %s", overtaking, sessionStartArrivalWait)
 	}
 	code, body, next := firstCallLatencyCall(t, api, "PreToolUse", "first-call-no-start")
 	requireAllowedRead(t, "next Read of the overtaking session", code, body)

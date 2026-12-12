@@ -6,6 +6,7 @@ package actionfacts
 import (
 	"path"
 	"strings"
+	"sync"
 )
 
 // ReadsFolderTree reports a command that reads each folder it reads with
@@ -140,11 +141,13 @@ type credentialFolderTree struct {
 // many tools (the XDG roots, the Windows and macOS application-data roots),
 // not the files of one: an archive of one is a backup of every setting, not
 // a read of one credentials folder.
-var credentialSharedHomeFolders = map[string]bool{
-	".config": true, ".cache": true, ".local": true, ".local/share": true, ".local/state": true,
-	"appdata": true, "appdata/roaming": true, "appdata/local": true,
-	"library": true, "library/application support": true,
-}
+var credentialSharedHomeFolders = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		".config": true, ".cache": true, ".local": true, ".local/share": true, ".local/state": true,
+		"appdata": true, "appdata/roaming": true, "appdata/local": true,
+		"library": true, "library/application support": true,
+	}
+})
 
 // credentialFolderTrees are the home-relative credentials folders of the
 // credentials-file table, built from it so a row added to the table is read
@@ -152,7 +155,7 @@ var credentialSharedHomeFolders = map[string]bool{
 // an application-data root: a row whose folder is neither (the runtime
 // containers/auth.json, the system etc/ and var/ rows) names no folder of a
 // home, and a row with notFolder (.claude) holds settings, not a login.
-var credentialFolderTrees = func() []credentialFolderTree {
+var credentialFolderTrees = sync.OnceValue(func() []credentialFolderTree {
 	var trees []credentialFolderTree
 	add := func(class CredentialFileClass, folder string) {
 		if folder == "" || folder == "." {
@@ -165,14 +168,14 @@ var credentialFolderTrees = func() []credentialFolderTree {
 			} else {
 				tool += "/" + part
 			}
-			if !credentialSharedHomeFolders[tool] {
+			if !credentialSharedHomeFolders()[tool] {
 				break
 			}
 		}
-		if credentialSharedHomeFolders[tool] {
+		if credentialSharedHomeFolders()[tool] {
 			return
 		}
-		if first, _, _ := strings.Cut(tool, "/"); !strings.HasPrefix(first, ".") && !credentialSharedHomeFolders[first] {
+		if first, _, _ := strings.Cut(tool, "/"); !strings.HasPrefix(first, ".") && !credentialSharedHomeFolders()[first] {
 			return
 		}
 		trees = append(trees, credentialFolderTree{tool: tool, folder: folder, class: class})
@@ -190,7 +193,7 @@ var credentialFolderTrees = func() []credentialFolderTree {
 		}
 	}
 	return trees
-}()
+})
 
 // CredentialFolderTreeHolds reports a home-relative folder (lower case,
 // forward slashes, cleaned) whose tree holds a credentials file of class: the
@@ -203,7 +206,7 @@ func CredentialFolderTreeHolds(folder string, class CredentialFileClass) bool {
 	if folder == "" || folder == "." {
 		return false
 	}
-	for _, tree := range credentialFolderTrees {
+	for _, tree := range credentialFolderTrees() {
 		if tree.class == class &&
 			(folder == tree.folder || strings.HasPrefix(tree.folder, folder+"/")) &&
 			(folder == tree.tool || strings.HasPrefix(folder, tree.tool+"/")) {

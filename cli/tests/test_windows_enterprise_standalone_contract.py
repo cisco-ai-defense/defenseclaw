@@ -3438,3 +3438,25 @@ def test_ensure_verify_accepts_only_guardian_reported_target_failures() -> None:
     go = (ROOT / "internal" / "cli" / "windows_enterprise_standalone.go").read_text(encoding="utf-8")
     assert f'windowsEnterpriseEnsureVerifyDegradedVariable = "{variable}"' in go
     assert go.count("windowsEnterpriseEnsureVerifyDegradedKey{}, true)") == 2
+
+
+def test_standalone_verify_skips_duplicate_artifact_hash_pass_in_status() -> None:
+    """GAP-2416: standalone Verify already ran Assert-DefenseClawEnterpriseDeployment
+    (which calls Assert-DefenseClawInstalledArtifacts), so its trailing
+    Get-DefenseClawLifecycleStatus call skips repeating the binary hash pass on
+    standalone while keeping gateway service ACL checks, plain Status, and
+    Secure Client unchanged."""
+
+    module = _text(MODULE)
+    lifecycle = _function_body(module, "Invoke-DefenseClawEnterpriseLifecycle")
+    status_branch = lifecycle[lifecycle.index("if ($Action -eq 'Status') {") : lifecycle.index("if ($Action -eq 'Verify') {")]
+    assert "-SkipVerifiedArtifacts" not in status_branch
+
+    verify_branch = lifecycle[lifecycle.index("if ($Action -eq 'Verify') {") :]
+    verify_branch = verify_branch[: verify_branch.index("Assert-DefenseClawAdministrator")]
+    assert verify_branch.index("Assert-DefenseClawEnterpriseDeployment") < verify_branch.index("-SkipVerifiedArtifacts:(Test-DefenseClawStandaloneProfile)")
+
+    status_fn = _function_body(module, "Get-DefenseClawLifecycleStatus")
+    assert "[switch]$SkipVerifiedArtifacts" in status_fn
+    assert "if (-not $SkipVerifiedArtifacts)" in status_fn
+    assert status_fn.index("Assert-DefenseClawGatewayServiceAccess") < status_fn.index("if (-not $SkipVerifiedArtifacts)")

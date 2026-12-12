@@ -7,6 +7,7 @@ import (
 	"io"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"mvdan.cc/sh/v3/syntax"
 )
@@ -346,11 +347,13 @@ func (p *makeRecipeProof) selected() map[int]bool {
 
 // makeEvalDirectives are the makefile directives an --eval text may hold;
 // each one reads files, runs code or changes variables when make parses it.
-var makeEvalDirectives = map[string]bool{
-	"include": true, "-include": true, "sinclude": true, "define": true, "endef": true, "export": true,
-	"unexport": true, "override": true, "private": true, "vpath": true, "ifdef": true, "ifndef": true,
-	"ifeq": true, "ifneq": true, "else": true, "endif": true, "load": true, "-load": true, "undefine": true,
-}
+var makeEvalDirectives = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		"include": true, "-include": true, "sinclude": true, "define": true, "endef": true, "export": true,
+		"unexport": true, "override": true, "private": true, "vpath": true, "ifdef": true, "ifndef": true,
+		"ifeq": true, "ifneq": true, "else": true, "endif": true, "load": true, "-load": true, "undefine": true,
+	}
+})
 
 // actionInertMakeEvals returns the --eval words of a static make call when
 // every --eval text only defines plain rules (no $ expansion, assignment,
@@ -422,7 +425,7 @@ func makeEvalDefinesRulesOnly(text string) bool {
 		head, _, _ := strings.Cut(line, ";")
 		targets, rest, rule := strings.Cut(head, ":")
 		fields := strings.Fields(targets)
-		if !rule || len(fields) == 0 || strings.ContainsAny(head, "=%") || strings.HasPrefix(rest, ":") || makeEvalDirectives[fields[0]] {
+		if !rule || len(fields) == 0 || strings.ContainsAny(head, "=%") || strings.HasPrefix(rest, ":") || makeEvalDirectives()[fields[0]] {
 			return false
 		}
 		for _, target := range fields {

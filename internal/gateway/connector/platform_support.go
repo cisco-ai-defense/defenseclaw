@@ -18,26 +18,24 @@ package connector
 
 import (
 	"fmt"
+	"github.com/defenseclaw/defenseclaw/internal/gateway/connector/connectormeta"
 	"runtime"
 )
 
 // PlatformSupportStatus is the operator-facing availability state for a
 // connector on an operating system.
-type PlatformSupportStatus string
+type PlatformSupportStatus = connectormeta.PlatformSupportStatus
 
 const (
-	PlatformSupported    PlatformSupportStatus = "supported"
-	PlatformPreview      PlatformSupportStatus = "preview"
-	PlatformNotCertified PlatformSupportStatus = "not_certified"
-	PlatformUnsupported  PlatformSupportStatus = "unsupported"
+	PlatformSupported    PlatformSupportStatus = connectormeta.PlatformSupported
+	PlatformPreview      PlatformSupportStatus = connectormeta.PlatformPreview
+	PlatformNotCertified PlatformSupportStatus = connectormeta.PlatformNotCertified
+	PlatformUnsupported  PlatformSupportStatus = connectormeta.PlatformUnsupported
 )
 
 // PlatformSupport includes both the machine-readable state and the reason that
 // setup/presentation surfaces show to the operator.
-type PlatformSupport struct {
-	Status PlatformSupportStatus
-	Reason string
-}
+type PlatformSupport = connectormeta.PlatformSupport
 
 // proxyConnectors are the connectors built around DefenseClaw's local
 // guardrail proxy and an in-agent plugin (OpenClaw, ZeptoClaw). Membership is
@@ -45,64 +43,6 @@ type PlatformSupport struct {
 // traffic really goes through the proxy on this host follows the resolved
 // hook mode (UsesGuardrailProxy): OpenClaw on native Windows runs only its
 // native plugin hooks.
-var proxyConnectors = map[string]struct{}{
-	"openclaw":  {},
-	"zeptoclaw": {},
-}
-
-// windowsConnectorSupport is the Go source of truth for native Windows
-// connector availability. Keep it in exact parity with the Python
-// cli/defenseclaw/platform_support.py WINDOWS_CONNECTOR_SUPPORT mapping.
-var windowsConnectorSupport = map[string]PlatformSupport{
-	"codex": {
-		Status: PlatformSupported,
-		Reason: "Codex CLI and the DefenseClaw hook entrypoint are supported on native Windows x64.",
-	},
-	"kiro": {
-		Status: PlatformSupported,
-		Reason: "Kiro IDE and Kiro CLI share hooks; ACP stdio mediation is supported on native Windows x64 when kiro-cli is present.",
-	},
-	"claudecode": {
-		Status: PlatformSupported,
-		Reason: "Claude Code and the DefenseClaw native executable hook entrypoint are supported on native Windows x64.",
-	},
-	"cursor": {
-		Status: PlatformSupported,
-		Reason: "Cursor Agent and the DefenseClaw PowerShell hook adapter are supported on native Windows x64.",
-	},
-	"devin": {
-		Status: PlatformSupported,
-		Reason: "Native Devin CLI lifecycle hooks are supported on Windows x64 using the pinned 3000.4.25 CLI; cloud Devin, proxy, native OTLP, and managed higher-layer enforcement are not covered.",
-	},
-	"copilot": {
-		Status: PlatformSupported,
-		Reason: "The DefenseClaw GitHub Copilot CLI integration is supported on native Windows x64.",
-	},
-	"antigravity": {
-		Status: PlatformSupported,
-		Reason: "The Antigravity integration is supported on native Windows x64.",
-	},
-	"opencode": {
-		Status: PlatformSupported,
-		Reason: "OpenCode V2 and the DefenseClaw plugin are supported on native Windows x64 using the reviewed @opencode/cli contract.",
-	},
-	"amp": {
-		Status: PlatformSupported,
-		Reason: "Amp and the DefenseClaw system policy plugin are supported on native Windows x64.",
-	},
-	"hermes": {
-		Status: PlatformSupported,
-		Reason: "Hermes native shell hooks use a direct DefenseClaw executable on native Windows x64; restart any open Hermes session after setup so it loads them.",
-	},
-	"openclaw": {
-		Status: PlatformSupported,
-		Reason: "OpenClaw 2026.8.35 or later is supported on native Windows x64 through its native plugin hooks (no guardrail proxy, no model response scan); managed Windows is not in this release.",
-	},
-	"zeptoclaw": {
-		Status: PlatformUnsupported,
-		Reason: "ZeptoClaw publishes macOS/Linux builds and its DefenseClaw integration requires the guardrail proxy.",
-	},
-}
 
 // IsProxyConnector reports whether name is one of the proxy/plugin
 // connectors (OpenClaw, ZeptoClaw) as opposed to a hook-based connector. It
@@ -111,8 +51,7 @@ var windowsConnectorSupport = map[string]PlatformSupport{
 // connector's model traffic goes through the guardrail proxy on this host
 // (proxy binding, token selection, traffic mode) use UsesGuardrailProxy.
 func IsProxyConnector(name string) bool {
-	_, ok := proxyConnectors[name]
-	return ok
+	return connectormeta.IsProxyConnector(name)
 }
 
 // UsesGuardrailProxy reports whether name routes model traffic through
@@ -139,25 +78,7 @@ func UsesGuardrailProxyOnOS(name, goos string) bool {
 // classification with a human-readable reason. Unknown plugin connectors fail
 // closed on Windows pending separate certification.
 func ConnectorSupportOnOS(name, goos string) PlatformSupport {
-	if goos == "windows" {
-		if support, ok := windowsConnectorSupport[name]; ok {
-			return support
-		}
-		return PlatformSupport{
-			Status: PlatformNotCertified,
-			Reason: "This connector has not completed native Windows x64 certification.",
-		}
-	}
-	if name == "opencode" {
-		if goos == "linux" || goos == "darwin" {
-			return PlatformSupport{Status: PlatformSupported, Reason: "OpenCode V2 and the DefenseClaw plugin are supported on Linux and macOS using the reviewed @opencode/cli contract."}
-		}
-		return PlatformSupport{Status: PlatformPreview, Reason: "OpenCode V2 has not completed certification on this operating system."}
-	}
-	return PlatformSupport{
-		Status: PlatformSupported,
-		Reason: fmt.Sprintf("Connector setup is supported on %s.", goos),
-	}
+	return connectormeta.ConnectorSupportOnOS(name, goos)
 }
 
 // connectorSupportedOnOS reports whether setup/presentation may offer name on

@@ -540,66 +540,6 @@ func TestStaticPathOperandClassification(t *testing.T) {
 	}
 }
 
-func TestPOSIXHistoryTamperBuiltinGrammars(t *testing.T) {
-	if exactPOSIXHistoryClearArguments(nil) {
-		t.Fatal("empty history argv was accepted")
-	}
-	for _, argv := range [][]string{
-		{"history"},
-		{"unset", "HISTFILE"},
-		{"unset", "-f", "HISTFILE"},
-		{"unset", "-v", "HISTFILE"},
-		{"unset", "--", "HISTFILE"},
-		{"unset", "HISTSIZE", "HISTFILE"},
-		{"unset", "-fv", "HISTFILE"},
-		{"unset", "HISTSIZE"},
-	} {
-		out := classifyTestArgvAs(argv, DialectPOSIX)
-		if out.status != StatusComplete ||
-			out.commands[0].Effect != EffectExecute ||
-			!commandHasOperation(out.commands[0], OperationExecute) ||
-			len(out.paths) != 0 || len(out.network) != 0 {
-			t.Fatalf("argv=%v output=%#v", argv, out)
-		}
-	}
-
-	for _, argv := range [][]string{
-		{"history", "-c"},
-		{"history", "-a", "-c"},
-		{"history", "-ac"},
-		{"history", "-w", "-c"},
-		{"history", "-cw", "/dev/null"},
-		{"history", "-wc", "/dev/null"},
-		{"history", "-w", "/tmp/history"},
-		{"history", "-r", "/tmp/history"},
-		{"history", "-c", "not-a-history-file-mode"},
-		{"history", "--future-mode"},
-		{"unset", "--future-mode", "HISTFILE"},
-	} {
-		out := classifyTestArgvAs(argv, DialectPOSIX)
-		if out.status != StatusPartial ||
-			!containsIssue(out.issues, IssueUnknownOperandGrammar) {
-			t.Fatalf("argv=%v output=%#v", argv, out)
-		}
-	}
-}
-
-func TestPOSIXHistoryClearReloadOrdering(t *testing.T) {
-	for _, test := range []struct {
-		argv []string
-		want bool
-	}{
-		{[]string{"history", "-cr"}, false},
-		{[]string{"history", "-c", "-r"}, false},
-		{[]string{"history", "-rc"}, true},
-		{[]string{"history", "-r", "-c"}, true},
-	} {
-		if got := exactPOSIXHistoryClearArguments(test.argv); got != test.want {
-			t.Fatalf("argv=%v proof=%t want=%t", test.argv, got, test.want)
-		}
-	}
-}
-
 func TestPOSIXRemoveOwnsItsOptionGrammar(t *testing.T) {
 	for _, test := range []struct {
 		name string

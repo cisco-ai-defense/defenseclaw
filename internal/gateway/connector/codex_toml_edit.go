@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"github.com/defenseclaw/defenseclaw/internal/gateway/connector/connectormeta"
 	"strings"
 
 	"github.com/pelletier/go-toml/v2"
@@ -427,27 +428,10 @@ func (s *tomlEditSyntax) visible(line string) string {
 // error names its line and column (codexTOMLSyntaxError, GAP-0615), so every
 // refusal that quotes it points at the place to fix.
 func ParseCodexTOML(raw []byte, target interface{}) error {
-	err := toml.Unmarshal(bytes.TrimPrefix(raw, []byte{0xef, 0xbb, 0xbf}), target)
-	var decode *toml.DecodeError
-	if errors.As(err, &decode) {
-		line, column := decode.Position()
-		return &codexTOMLSyntaxError{Line: line, Column: column, err: err}
-	}
-	return err
+	return connectormeta.ParseCodexTOML(raw, target)
 }
 
-// codexTOMLSyntaxError is a Codex config.toml syntax error with the 1-based
-// line and column the parser stopped at. It unwraps to the parser's error.
-type codexTOMLSyntaxError struct {
-	Line, Column int
-	err          error
-}
-
-func (e *codexTOMLSyntaxError) Error() string {
-	return fmt.Sprintf("line %d, column %d: %v", e.Line, e.Column, e.err)
-}
-
-func (e *codexTOMLSyntaxError) Unwrap() error { return e.err }
+type codexTOMLSyntaxError = connectormeta.CodexTOMLSyntaxError
 
 // codexTOMLErrorLocation is path, followed by :line:column when err is a
 // syntax error ParseCodexTOML reported, the file:line:col form editors open.

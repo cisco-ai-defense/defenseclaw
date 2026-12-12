@@ -6,6 +6,7 @@ package hookpaths
 import (
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"mvdan.cc/sh/v3/syntax"
 )
@@ -13,9 +14,11 @@ import (
 // actionHereDocDataPrograms are the programs whose standard input is only
 // data: they print, count or order it and never read it as a command, a
 // script or a list of paths.
-var actionHereDocDataPrograms = map[string]bool{
-	"cat": true, "tee": true, "head": true, "tail": true, "wc": true, "sort": true, "uniq": true,
-}
+var actionHereDocDataPrograms = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		"cat": true, "tee": true, "head": true, "tail": true, "wc": true, "sort": true, "uniq": true,
+	}
+})
 
 // actionWindowsBlankHereDocData blanks, for the Windows target scan, the
 // glob words of the literal body text of a here-document that a top-level data program reads
@@ -45,7 +48,7 @@ func actionWindowsBlankHereDocData(command string) string {
 			continue
 		}
 		program, ok := plainLiteralWord(call.Args[0])
-		if !ok || !actionHereDocDataPrograms[programBase(program)] || !actionHereDocOutputsRunNothing(call, stmt) ||
+		if !ok || !actionHereDocDataPrograms()[programBase(program)] || !actionHereDocOutputsRunNothing(call, stmt) ||
 			actionHereDocOutputRunLater(command, stmt, statements[index+1:]) {
 			continue
 		}
@@ -201,7 +204,7 @@ func actionHereDocOutputRunLater(command string, stmt *syntax.Stmt, later []*syn
 			return true
 		}
 		base := programBase(program)
-		if strings.Contains(program, "/") || !actionHereDocDataPrograms[base] && base != "echo" && base != "printf" {
+		if strings.Contains(program, "/") || !actionHereDocDataPrograms()[base] && base != "echo" && base != "printf" {
 			for _, output := range outputs {
 				if strings.Contains(text, output) {
 					return true

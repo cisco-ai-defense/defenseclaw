@@ -14,7 +14,7 @@ func codeLanguage(program string) string {
 	switch {
 	case program == "python" || program == "python3" || strings.HasPrefix(program, "python3.") || strings.HasPrefix(program, "python2"):
 		return "python"
-	case program == "perl":
+	case program == "perl" || isVersionedPerlProgram(program):
 		return "perl"
 	case program == "ruby":
 		return "ruby"

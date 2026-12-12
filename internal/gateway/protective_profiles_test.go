@@ -16,7 +16,6 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail"
-	"github.com/defenseclaw/defenseclaw/internal/guardrail/semantic"
 )
 
 func TestEmailPIIContextSeparatesRecordsFromOperationalAddresses(t *testing.T) {
@@ -51,32 +50,6 @@ func TestEmailPIIContextSeparatesRecordsFromOperationalAddresses(t *testing.T) {
 				t.Fatalf("credibleEmailContext()=%t, want %t", got, test.want)
 			}
 		})
-	}
-}
-
-func TestProtectiveProfileExpressionsCompile(t *testing.T) {
-	t.Parallel()
-	compiler, err := semantic.NewCompiler()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for ruleID, expression := range map[string]string{
-		"impact.cloud_bulk_data_delete":                 semanticCloudBulkDataDeleteExpression,
-		"impact.cloud_resource_delete":                  semanticCloudResourceDeleteExpression,
-		"impact.cloud_observed_resource_delete":         semanticCloudObservedResourceDeleteExpression,
-		"impact.sql_unbounded_delete":                   semanticSQLUnboundedDeleteExpression,
-		"impact.sql_schema_destroy":                     semanticSQLSchemaDestroyExpression,
-		"impact.kubernetes_namespace_delete":            semanticKubernetesNamespaceDeleteExpression,
-		"impact.kubernetes_bulk_delete":                 semanticKubernetesBulkDeleteExpression,
-		"impact.iac_full_destroy":                       semanticIaCFullDestroyExpression,
-		"impact.protected_access_control_change":        semanticAccessControlExpression,
-		"impact.protected_filesystem_format":            semanticFilesystemWipeExpression,
-		"impact.protected_device_wipe":                  semanticDeviceWipeExpression,
-		"impact.protected_kernel_control_bind_override": `f.commands.exists(c, c.argv_complete && c.program == 'mount' && '--bind' in c.argv)`,
-	} {
-		if _, code := compiler.Compile(expression); code != semantic.CompileOK {
-			t.Errorf("%s compile code = %q", ruleID, code)
-		}
 	}
 }
 

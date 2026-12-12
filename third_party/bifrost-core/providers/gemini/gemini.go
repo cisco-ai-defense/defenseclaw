@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -15,9 +16,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/bytedance/sonic"
 	providerUtils "github.com/maximhq/bifrost/core/providers/utils"
 	schemas "github.com/maximhq/bifrost/core/schemas"
+	"github.com/tidwall/gjson"
 	"github.com/valyala/fasthttp"
 )
 
@@ -167,13 +168,13 @@ func (provider *GeminiProvider) completeRequest(ctx *schemas.BifrostContext, mod
 
 	// Parse Gemini's response
 	var geminiResponse GenerateContentResponse
-	if err := sonic.Unmarshal(body, &geminiResponse); err != nil {
+	if err := json.Unmarshal(body, &geminiResponse); err != nil {
 		return nil, nil, latency, providerResponseHeaders, providerUtils.NewBifrostOperationError(schemas.ErrProviderResponseUnmarshal, err)
 	}
 
 	var rawResponse interface{}
 	if providerUtils.ShouldSendBackRawResponse(ctx, provider.sendBackRawResponse) {
-		if err := sonic.Unmarshal(body, &rawResponse); err != nil {
+		if err := json.Unmarshal(body, &rawResponse); err != nil {
 			return nil, nil, latency, providerResponseHeaders, providerUtils.NewBifrostOperationError(schemas.ErrProviderResponseUnmarshal, err)
 		}
 	}
@@ -225,7 +226,7 @@ func (provider *GeminiProvider) listModelsByKey(ctx *schemas.BifrostContext, key
 	}
 	if len(geminiResponse.Models) == 0 {
 		var singleModel GeminiModel
-		if err := sonic.Unmarshal(resp.Body(), &singleModel); err == nil && singleModel.Name != "" {
+		if err := json.Unmarshal(resp.Body(), &singleModel); err == nil && singleModel.Name != "" {
 			geminiResponse.Models = []GeminiModel{singleModel}
 		}
 	}
@@ -804,7 +805,7 @@ func (provider *GeminiProvider) responsesWithLargeResponseDetection(
 
 	// Normal parse-and-convert path
 	var geminiResponse GenerateContentResponse
-	if unmarshalErr := sonic.Unmarshal(responseBody, &geminiResponse); unmarshalErr != nil {
+	if unmarshalErr := json.Unmarshal(responseBody, &geminiResponse); unmarshalErr != nil {
 		return nil, providerUtils.NewBifrostOperationError(schemas.ErrProviderResponseUnmarshal, unmarshalErr)
 	}
 	bifrostResponse := geminiResponse.ToResponsesBifrostResponsesResponse()
@@ -814,7 +815,7 @@ func (provider *GeminiProvider) responsesWithLargeResponseDetection(
 	}
 	if providerUtils.ShouldSendBackRawResponse(ctx, provider.sendBackRawResponse) {
 		var rawResponse interface{}
-		sonic.Unmarshal(responseBody, &rawResponse) //nolint:errcheck
+		json.Unmarshal(responseBody, &rawResponse) //nolint:errcheck
 		bifrostResponse.ExtraFields.RawResponse = rawResponse
 	}
 	return bifrostResponse, nil
@@ -823,17 +824,13 @@ func (provider *GeminiProvider) responsesWithLargeResponseDetection(
 // extractUsageFromResponsePrefetch extracts usage metadata from the response prefetch buffer.
 // Uses sonic.Get for O(1) extraction without parsing the full response.
 func extractUsageFromResponsePrefetch(data []byte) *schemas.ResponsesResponseUsage {
-	node, err := sonic.Get(data, "usageMetadata")
-	if err != nil {
-		return nil
-	}
-	raw, _ := node.Raw()
+	raw := gjson.GetBytes(data, "usageMetadata").Raw
 	if raw == "" {
 		return nil
 	}
 
 	var usageMeta GenerateContentResponseUsageMetadata
-	if err := sonic.UnmarshalString(raw, &usageMeta); err != nil {
+	if err := json.Unmarshal([]byte(raw), &usageMeta); err != nil {
 		return nil
 	}
 
@@ -2585,7 +2582,7 @@ func (provider *GeminiProvider) BatchCreate(ctx *schemas.BifrostContext, key sch
 
 	// Parse the batch job response
 	var geminiResp GeminiBatchJobResponse
-	if err := sonic.Unmarshal(body, &geminiResp); err != nil {
+	if err := json.Unmarshal(body, &geminiResp); err != nil {
 		provider.logger.Error("gemini batch create unmarshal error: " + err.Error())
 		return nil, providerUtils.EnrichError(ctx, providerUtils.NewBifrostOperationError(schemas.ErrProviderResponseUnmarshal, err), jsonData, body, provider.sendBackRawRequest, provider.sendBackRawResponse, latency)
 	}
@@ -2718,7 +2715,7 @@ func (provider *GeminiProvider) batchListByKey(ctx *schemas.BifrostContext, key 
 	}
 
 	var geminiResp GeminiBatchListResponse
-	if err := sonic.Unmarshal(body, &geminiResp); err != nil {
+	if err := json.Unmarshal(body, &geminiResp); err != nil {
 		return nil, latency, providerUtils.NewBifrostOperationError(schemas.ErrProviderResponseUnmarshal, err)
 	}
 
@@ -2864,7 +2861,7 @@ func (provider *GeminiProvider) batchRetrieveByKey(ctx *schemas.BifrostContext, 
 	}
 
 	var geminiResp GeminiBatchJobResponse
-	if err := sonic.Unmarshal(body, &geminiResp); err != nil {
+	if err := json.Unmarshal(body, &geminiResp); err != nil {
 		return nil, providerUtils.NewBifrostOperationError(schemas.ErrProviderResponseUnmarshal, err)
 	}
 
@@ -3101,11 +3098,11 @@ func processGeminiStreamChunk(jsonData []byte) (*GenerateContentResponse, error)
 	// Error chunks are rare; avoid a second decode in the common path.
 	if bytes.Contains(jsonData, []byte(`"error"`)) {
 		var errorResp GeminiGenerationError
-		if err := sonic.Unmarshal(jsonData, &errorResp); err == nil && errorResp.Error != nil {
+		if err := json.Unmarshal(jsonData, &errorResp); err == nil && errorResp.Error != nil {
 			return nil, &GeminiStreamAPIError{Err: errorResp.Error}
 		}
 		var errorCheck map[string]interface{}
-		if err := sonic.Unmarshal(jsonData, &errorCheck); err == nil {
+		if err := json.Unmarshal(jsonData, &errorCheck); err == nil {
 			if errValue, hasError := errorCheck["error"]; hasError {
 				return nil, fmt.Errorf("gemini api error: %v", errValue)
 			}
@@ -3113,7 +3110,7 @@ func processGeminiStreamChunk(jsonData []byte) (*GenerateContentResponse, error)
 	}
 
 	var geminiResponse GenerateContentResponse
-	if err := sonic.Unmarshal(jsonData, &geminiResponse); err != nil {
+	if err := json.Unmarshal(jsonData, &geminiResponse); err != nil {
 		return nil, fmt.Errorf("failed to parse Gemini stream response: %v", err)
 	}
 
@@ -3274,7 +3271,7 @@ func (provider *GeminiProvider) batchResultsByKey(ctx *schemas.BifrostContext, k
 	}
 
 	var geminiResp GeminiBatchJobResponse
-	if err := sonic.Unmarshal(body, &geminiResp); err != nil {
+	if err := json.Unmarshal(body, &geminiResp); err != nil {
 		return nil, providerUtils.NewBifrostOperationError(schemas.ErrProviderResponseUnmarshal, err)
 	}
 
@@ -3470,7 +3467,7 @@ func (provider *GeminiProvider) FileUpload(ctx *schemas.BifrostContext, key sche
 	var responseWrapper struct {
 		File GeminiFileResponse `json:"file"`
 	}
-	if err := sonic.Unmarshal(body, &responseWrapper); err != nil {
+	if err := json.Unmarshal(body, &responseWrapper); err != nil {
 		return nil, providerUtils.NewBifrostOperationError(schemas.ErrProviderResponseUnmarshal, err)
 	}
 
@@ -3559,7 +3556,7 @@ func (provider *GeminiProvider) fileListByKey(ctx *schemas.BifrostContext, key s
 	}
 
 	var geminiResp GeminiFileListResponse
-	if err := sonic.Unmarshal(body, &geminiResp); err != nil {
+	if err := json.Unmarshal(body, &geminiResp); err != nil {
 		return nil, latency, providerUtils.NewBifrostOperationError(schemas.ErrProviderResponseUnmarshal, err)
 	}
 
@@ -3722,7 +3719,7 @@ func (provider *GeminiProvider) fileRetrieveByKey(ctx *schemas.BifrostContext, k
 	}
 
 	var geminiResp GeminiFileResponse
-	if err := sonic.Unmarshal(body, &geminiResp); err != nil {
+	if err := json.Unmarshal(body, &geminiResp); err != nil {
 		return nil, providerUtils.NewBifrostOperationError(schemas.ErrProviderResponseUnmarshal, err)
 	}
 

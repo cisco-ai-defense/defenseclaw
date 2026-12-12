@@ -40,3 +40,41 @@ func TestNormalizePatchEnvelopeFields(t *testing.T) {
 		t.Errorf("two envelopes: effects do not name both files: %+v", r.Effects)
 	}
 }
+
+// TestGAP2390NormalizeDevinTopLevelStringPatch pins #1511 / rel-1-0-10:GAP-2390:
+// Devin CLI sends apply_patch with its V4A patch envelope as a raw top-level
+// JSON string argument rather than wrapped in an object field. Normalize must
+// extract the envelope into Call.Command on effects.SurfacePatch so downstream
+// extraction sees only the Add/Update/Delete File targets and never treats the
+// "***" marker lines as command globs.
+func TestGAP2390NormalizeDevinTopLevelStringPatch(t *testing.T) {
+	envelope := "*** Begin Patch\n*** Add File: C:\\Users\\alice\\proj\\README.md\n+hello\n*** End Patch\n"
+	raw, err := json.Marshal(envelope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := effects.Normalize("devin", "apply_patch", raw)
+	if c.Surface != effects.SurfacePatch {
+		t.Fatalf("Surface = %q, want %q", c.Surface, effects.SurfacePatch)
+	}
+	if !strings.Contains(c.Command, "*** Add File: C:\\Users\\alice\\proj\\README.md") {
+		t.Fatalf("Command = %q, want full V4A patch envelope", c.Command)
+	}
+	opts := effects.Options{
+		Flavor:          effects.FlavorWindows,
+		Home:            `C:\Users\alice`,
+		CWD:             `C:\Users\alice`,
+		Drive:           "C",
+		CaseInsensitive: true,
+	}
+	res := effects.Extract(c, opts)
+	if len(res.Effects) != 1 || res.Effects[0].Kind != effects.KindWrite || res.Effects[0].TargetState != effects.TargetStateKnown {
+		t.Fatalf("unexpected effects for Devin top-level string patch: effects=%+v unknowns=%+v", res.Effects, res.Unknowns)
+	}
+	if !strings.EqualFold(res.Effects[0].Target.Path, `C:\Users\alice\proj\README.md`) {
+		t.Fatalf("target path = %q, want C:\\Users\\alice\\proj\\README.md", res.Effects[0].Target.Path)
+	}
+	if len(res.Unknowns) != 0 {
+		t.Fatalf("unexpected unknowns: %+v", res.Unknowns)
+	}
+}

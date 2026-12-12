@@ -41,6 +41,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/audit"
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/copilotargs"
+	"github.com/defenseclaw/defenseclaw/internal/effects"
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector"
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector/hookexec"
 	"github.com/defenseclaw/defenseclaw/internal/gateway/notifier"
@@ -1009,7 +1010,7 @@ func (a *APIServer) handleAgentHook(connectorName string) http.HandlerFunc {
 					if finalization.Panicked {
 						enrichAgentHookSpanPanic(ctx)
 					}
-					if finalization.AuditPersisted {
+					if finalization.AuditPersisted && !finalization.ReceiptFinalized {
 						a.finalizeHookCorrelationReceiptBounded(persistCtx, req.CorrelationReceipt, connectorName, req.HookEventName)
 					}
 					a.settlePendingHook(persistCtx, pending, finalization)
@@ -1199,8 +1200,14 @@ func (a *APIServer) handleAgentHook(connectorName string) http.HandlerFunc {
 				resp,
 				time.Since(t0),
 			)
+			chainCtx := ctx
+			if delivery == nil && !isSubstrateActorRequest(ctx) {
+				if cfg := a.decisionConfig(ctx); cfg == nil || !cfg.SecureClientIntegration() {
+					chainCtx = audit.WithDeferToolChainPending(ctx)
+				}
+			}
 			resp, chainFinalization = a.safeApplyAgentHookToolChains(
-				ctx,
+				chainCtx,
 				profile,
 				req,
 				b,
@@ -1386,6 +1393,10 @@ func (a *APIServer) handleAgentHook(connectorName string) http.HandlerFunc {
 			body := a.hookAnswerBody(ctx, profile, connectorName, req,
 				a.hermesWireBlockText(ctx, connectorName, req, wireResp), pending.ID)
 			a.scheduleSandboxHookReceiptRecovery(pending.ID)
+			// Flush any writes queued on the call's batch (such as deferred
+			// tool-chain pending state or scan summaries) before answering the
+			// sandbox relay so commit-before-answer holds.
+			audit.FlushCallWrites(ctx)
 			// The first request is done; a later authenticated receipt owns
 			// this journal row. The bounded recovery pass may now inspect it.
 			pendingHooksInFlight.Delete(pending.ID)
@@ -1501,7 +1512,7 @@ func (a *APIServer) handleAgentHook(connectorName string) http.HandlerFunc {
 			fmt.Fprintf(os.Stderr, "[gateway] tool-call chain finalization failed connector=%s event=%s: %v\n",
 				connectorName, req.HookEventName, err)
 		}
-		if finalization.AuditPersisted {
+		if finalization.AuditPersisted && !finalization.ReceiptFinalized {
 			a.finalizeHookCorrelationReceiptBounded(persistCtx, req.CorrelationReceipt, connectorName, req.HookEventName)
 		}
 		a.settlePendingHook(persistCtx, pending, finalization)
@@ -1697,6 +1708,9 @@ func hookLLMEventExportable(req agentHookRequest) bool {
 
 type hookFinalizationResult struct {
 	AuditPersisted bool
+	// ReceiptFinalized reports whether the correlation receipt acceptance mark
+	// already committed atomically with the call's audit row in CallWriteBatch.
+	ReceiptFinalized bool
 	// DecisionSettled: the hook_decision record is persisted, or no retry
 	// can keep it (its collection is off, or it cannot be built).
 	DecisionSettled      bool
@@ -1923,6 +1937,20 @@ func (a *APIServer) finalizeAgentHookAnswer(
 				audit.AbandonCallWrites(decisionCtx, auditErr)
 				decisionInAudit = false
 			}
+			var deferredReceipt *audit.DeferredReceiptAcceptance
+			if auditErr == nil && req.CorrelationReceipt != nil && a.store != nil {
+				if cfg := a.decisionConfig(ctx); cfg == nil || !cfg.SecureClientIntegration() {
+					if repo, repoErr := a.store.CorrelationRepository(); repoErr == nil {
+						required := []*audit.CallWriteOutcome{auditOutcome}
+						if decisionInAudit && decisionOutcome != nil {
+							required = append(required, decisionOutcome)
+						}
+						deferredReceipt, _ = repo.DeferMarkOccurrenceCanonicalPersisted(
+							ctx, *req.CorrelationReceipt, time.Now().UTC(), required...,
+						)
+					}
+				}
+			}
 			audit.FlushCallWrites(ctx)
 			flushed = true
 			if auditErr == nil {
@@ -1935,6 +1963,7 @@ func (a *APIServer) finalizeAgentHookAnswer(
 				auditErr = decisionOutcome.Err()
 			}
 			result.AuditPersisted = auditErr == nil
+			result.ReceiptFinalized = result.AuditPersisted && deferredReceipt != nil && deferredReceipt.Accepted()
 			result.DecisionSettled = decisionInAudit && result.AuditPersisted
 		})
 		// A call backed by a journaled occurrence (w3-g3-obs; only a
@@ -4317,33 +4346,53 @@ func trustedUnparsedToolCallReason(reason string) bool {
 // made of the call, which the Windows hook readings reuse instead of parsing
 // the call again (windowsReadingTwinRequests).
 func selectWindowsShellDialectReading(tool, command string, input actionfacts.Input) (actionfacts.Dialect, *windowsHintedReading) {
+	dialect, reading, _ := selectWindowsShellDialectPlacement(tool, command, input)
+	return dialect, reading
+}
+
+// selectWindowsShellDialectPlacement is selectWindowsShellDialectReading that
+// also reports when PowerShell placement came solely from PowerShellGrammarOnly
+// so callers keep rule proofs and parse-failure alerts from the earlier
+// unhinted reading (grammarPlacementTwinRequest, GAP-1986).
+func selectWindowsShellDialectPlacement(tool, command string, input actionfacts.Input) (actionfacts.Dialect, *windowsHintedReading, bool) {
 	tool = strings.ToLower(strings.TrimSpace(tool))
 	if !windowsShellToolName(tool) {
-		return "", nil
+		return "", nil, false
 	}
 	if command == "" {
-		return "", nil
+		return "", nil, false
+	}
+	if v2LooksUnmistakablePOSIXOrZsh(command) ||
+		(tool == "bash" && v2CommandChangedDirIntoExistingSubdir(command, input.CWD) && !v2LooksNativePowerShellCommand(command) && !v2HasDriveBackslash(command)) ||
+		(runtime.GOOS == "windows" && windowsShapedPath(input.ActiveHome) && explicitPOSIXPathForHome(input.CWD, input.ActiveHome) && !v2HasDriveBackslash(command) && !v2LooksNativePowerShellCommand(command) && !soleCMDInvocation(command)) {
+		return "", nil, false
 	}
 	if soleCMDInvocation(command) {
-		return actionfacts.DialectCMD, nil
+		return actionfacts.DialectCMD, nil, false
 	}
 	input.DialectHint = actionfacts.DialectPowerShell
 	powerShell := actionfacts.Analyze(input)
 	powerShellInput := input
 	if powerShell.Authoritative() ||
 		actionfacts.InferredRawCommandDialect(command) == actionfacts.DialectPowerShell && !powerShellRejectsHereDocument(command, powerShell) {
-		return actionfacts.DialectPowerShell, nil
+		return actionfacts.DialectPowerShell, nil, false
 	}
 	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(command)), "cmd /d /c ") {
 		input.DialectHint = actionfacts.DialectCMD
 		if actionfacts.Analyze(input).Authoritative() {
-			return actionfacts.DialectCMD, nil
+			return actionfacts.DialectCMD, nil, false
 		}
 	}
 	if cappedPowerShellReading(powerShell) {
-		return actionfacts.DialectPowerShell, nil
+		return actionfacts.DialectPowerShell, nil, false
 	}
-	return "", &windowsHintedReading{input: powerShellInput, facts: powerShell}
+	// Straight-line text that only the PowerShell grammar reads (or that
+	// assigns a PowerShell variable/member) is PowerShell code even when the
+	// legacy model leaves it partial (rel-1-0-10:GAP-2411, GAP-2394).
+	if effects.PowerShellGrammarOnly(command) {
+		return actionfacts.DialectPowerShell, nil, true
+	}
+	return "", &windowsHintedReading{input: powerShellInput, facts: powerShell}, false
 }
 
 func windowsShellToolName(tool string) bool {
@@ -4413,11 +4462,16 @@ func agentHookWindowsShellDialect(input actionfacts.Input) actionfacts.Dialect {
 // PowerShell reading the selection made of a call it placed in no dialect
 // (selectWindowsShellDialectReading).
 func agentHookWindowsShellDialectReading(input actionfacts.Input) (actionfacts.Dialect, *windowsHintedReading) {
+	dialect, reading, _ := agentHookWindowsShellPlacement(input)
+	return dialect, reading
+}
+
+func agentHookWindowsShellPlacement(input actionfacts.Input) (actionfacts.Dialect, *windowsHintedReading, bool) {
 	command, ok := actionfacts.ShellCommandArgument(input.Args)
 	if !ok {
-		return "", nil
+		return "", nil, false
 	}
-	return selectWindowsShellDialectReading(input.Tool, command, input)
+	return selectWindowsShellDialectPlacement(input.Tool, command, input)
 }
 
 // withWindowsShellDialect gives a structured shell call the Windows hook's
@@ -4430,9 +4484,27 @@ func withWindowsShellDialect(action *trustedActionRequest, enabled bool) {
 	if !enabled {
 		return
 	}
+	if !windowsShellToolName(action.Input.Tool) && !v2IsShellTool(action.Input.Tool) &&
+		!trustedBashExecutionTool(action.Input.Tool) && !trustedPowerShellExecutionTool(action.Input.Tool) &&
+		!connector.IsShellTool(action.Connector, action.Input.Tool) {
+		action.Input.WindowsPowerShellShell = false
+		return
+	}
+	cmdText, _ := trustedBashCommandInput(action.Input)
+	if runtime.GOOS == "windows" && windowsShapedPath(action.Input.ActiveHome) &&
+		explicitPOSIXPathForHome(action.Input.CWD, action.Input.ActiveHome) &&
+		!v2HasDriveBackslash(cmdText) && !v2LooksNativePowerShellCommand(cmdText) && !soleCMDInvocation(cmdText) {
+		action.Input.WindowsPowerShellShell = false
+		return
+	}
+	if v2LooksUnmistakablePOSIXOrZsh(cmdText) {
+		action.Input.WindowsPowerShellShell = false
+		action.windowsDialectReadings = true
+		return
+	}
 	action.Input.WindowsPowerShellShell = action.Input.WindowsPowerShellShell ||
 		windowsToolRunsPowerShell(action.Connector, action.Input.Tool)
-	action.Input.DialectHint, action.windowsPowerShellReading = agentHookWindowsShellDialectReading(action.Input)
+	action.Input.DialectHint, action.windowsPowerShellReading, action.grammarPlacementTwin = agentHookWindowsShellPlacement(action.Input)
 	action.windowsShellDialect, action.windowsDialectReadings = true, true
 }
 
@@ -5287,11 +5359,12 @@ func (a *APIServer) provenActiveStateMutation(ctx context.Context, verdict *Tool
 		return false
 	}
 	for _, finding := range verdict.DetailedFindings {
-		if finding.RuleID == "tamper.detector_state_write" &&
+		if strings.EqualFold(finding.RuleID, "tamper.detector_state_write") &&
 			finding.contributesToEnforcement() && finding.proof.authorizes(finding.RuleID) &&
 			(finding.proof.kind == findingProofActionFactsSemantic ||
 				finding.proof.kind == findingProofActionFactsSubgraph ||
-				finding.proof.kind == findingProofActiveStateMutation) {
+				finding.proof.kind == findingProofActiveStateMutation ||
+				finding.proof.kind == findingProofEffect) {
 			return true
 		}
 	}
@@ -5319,7 +5392,8 @@ func (a *APIServer) provenHookActionMustEnforce(ctx context.Context, verdict *To
 		}
 		switch finding.proof.kind {
 		case findingProofActionFactsSemantic, findingProofActionFactsSubgraph,
-			findingProofExactFallback, findingProofResolvedTarget, findingProofActiveStateMutation:
+			findingProofExactFallback, findingProofResolvedTarget, findingProofActiveStateMutation,
+			findingProofEffect:
 			return true
 		}
 	}

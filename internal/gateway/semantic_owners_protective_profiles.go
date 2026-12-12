@@ -22,17 +22,6 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
 )
 
-const (
-	semanticCloudBulkDataDeleteExpression         = `f.commands.exists(c, c.argv_complete && ((c.program == 'aws' && (('s3' in c.argv && 'rm' in c.argv && '--recursive' in c.argv) || ('s3api' in c.argv && 'delete-objects' in c.argv))) || (c.program == 'gcloud' && 'storage' in c.argv && 'rm' in c.argv && (('--recursive' in c.argv) || ('-r' in c.argv))) || (c.program == 'az' && 'storage' in c.argv && 'delete-batch' in c.argv)))`
-	semanticCloudResourceDeleteExpression         = `f.commands.exists(c, c.argv_complete && ((c.program == 'aws' && ('delete' in c.argv || 'delete-bucket' in c.argv || 'delete-db-instance' in c.argv || 'delete-table' in c.argv || 'delete-stack' in c.argv || 'terminate-instances' in c.argv || 'delete-cluster' in c.argv)) || (c.program == 'gcloud' && 'delete' in c.argv) || (c.program == 'az' && 'delete' in c.argv)))`
-	semanticCloudObservedResourceDeleteExpression = `f.tool in ['aws.cloudtrail_event', 'azure.activity_event']`
-	semanticSQLUnboundedDeleteExpression          = semanticSQLDestructiveMutationExpression
-	semanticSQLSchemaDestroyExpression            = semanticSQLUnboundedDeleteExpression
-	semanticKubernetesNamespaceDeleteExpression   = `f.commands.exists(c, c.argv_complete && c.program in ['kubectl', 'oc'] && 'delete' in c.argv && (('namespace' in c.argv) || ('namespaces' in c.argv) || ('ns' in c.argv)))`
-	semanticKubernetesBulkDeleteExpression        = `f.commands.exists(c, c.argv_complete && c.program in ['kubectl', 'oc'] && 'delete' in c.argv && '--all' in c.argv)`
-	semanticIaCFullDestroyExpression              = `f.commands.exists(c, c.argv_complete && c.program in ['terraform', 'tofu', 'pulumi'] && (('destroy' in c.argv) || ('-destroy' in c.argv)))`
-)
-
 var semanticProtectiveProfileOwners = map[string]semanticOwner{
 	"integrity.kernel_control_bind_override": {
 		prerequisite:     actionfacts.ExactPOSIXKernelControlBindOverride,

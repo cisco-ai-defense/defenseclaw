@@ -135,9 +135,7 @@ func TestR104NestedShellProtectedPath(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			input := actionfacts.Input{Tool: "Bash", Command: tc.command, CWD: cwd,
 				ActiveHome: home, DialectHint: actionfacts.DialectPOSIX}
-			facts := actionfacts.Analyze(input)
-			write := trustedExistingAuthorizedKeysSymlinkWrite(trustedActionRequest{Input: input}, facts)
-			if got := trustedAuthorizedKeysWriteProof(input, facts, write, nil); got != tc.block {
+			if got := v2ProvesAuthorizedKeysWrite(t.Context(), trustedActionRequest{Input: input}); got != tc.block {
 				t.Fatalf("protected write = %v, want %v", got, tc.block)
 			}
 		})

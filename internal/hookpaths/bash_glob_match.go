@@ -6,6 +6,7 @@ package hookpaths
 import (
 	"slices"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 )
@@ -284,7 +285,9 @@ func isASCIILetter(c rune) bool { return c >= 'a' && c <= 'z' || c >= 'A' && c <
 // bracketClassNames are the [:name:] classes bash reads, in the order of the
 // class constants. One spec string, not a literal per name: the GAP-0749
 // bounded sweep reads every package string literal as a word.
-var bracketClassNames = strings.Fields("alpha digit alnum upper lower space blank punct xdigit cntrl graph print word")
+var bracketClassNames = sync.OnceValue(func() []string {
+	return strings.Fields("alpha digit alnum upper lower space blank punct xdigit cntrl graph print word")
+})
 
 const (
 	classAlpha = iota
@@ -318,7 +321,7 @@ func (r *bashGlobReading) classMember(kind rune, text string, c rune) bool {
 		r.doubt = true
 		return false
 	}
-	class := slices.Index(bracketClassNames, text)
+	class := slices.Index(bracketClassNames(), text)
 	if r.fold && (class == classUpper || class == classLower) {
 		r.doubt = true
 	}

@@ -37,6 +37,11 @@ import (
 // ancestors. Tests replace it to model root ownership inside a temp tree.
 var trustedOwner = func(uid uint32) bool { return uid == 0 }
 
+// trustedOwnerFor checks whether uid may own path. It delegates to
+// trustedOwner; tests may replace it to model a non-root leaf inside trusted
+// root-owned ancestors without requiring root privileges.
+var trustedOwnerFor = func(_ string, uid uint32) bool { return trustedOwner(uid) }
+
 // platformPath maps macOS's /etc, /var and /tmp compatibility symlinks to
 // their /private targets so the no-symlink ancestor walk sees real
 // directories. Other platforms and rooted test trees are unchanged.
@@ -73,7 +78,7 @@ func validateTrustedElement(path string, wantDir bool) error {
 	if !ok {
 		return fmt.Errorf("%s: cannot inspect owner", path)
 	}
-	if !trustedOwner(st.Uid) {
+	if !trustedOwnerFor(path, st.Uid) {
 		return fmt.Errorf("%s: owner uid %d is not root, so it is not trusted for machine policy; give it to root (chown root), then run repair", path, st.Uid)
 	}
 	return nil
@@ -106,12 +111,14 @@ func validateTrustedPolicyFile(opts Options, path string) error {
 	return validateTrustedAncestors(opts, path)
 }
 
-// restoreRecordedPolicyFileMode repairs a mode-only drift on a file whose
-// published bytes are still exactly the bytes in the root-owned record. It
-// atomically replaces the writable inode with those verified bytes, so an
-// account that opened the old inode for writing cannot change the repaired
-// policy afterward. Verify does not call this: it must report the drift.
-func restoreRecordedPolicyFileMode(opts Options, path, postimageSHA256 string) (bool, error) {
+// restoreRecordedPolicyFileTrust repairs a mode-only drift on a recorded
+// policy file, or an owner/mode drift on a DefenseClaw-owned Unix drop-in
+// (allowNonRootOwned, GAP-2346), when its published bytes are still exactly
+// the bytes in the root-owned record. It atomically replaces the untrusted
+// inode with those verified bytes, so an account that owns or opened the old
+// inode for writing cannot change the repaired policy afterward. Verify does
+// not call this: it must report the drift.
+func restoreRecordedPolicyFileTrust(opts Options, path, postimageSHA256 string, allowNonRootOwned bool) (bool, error) {
 	if opts.SkipTrustChecks || postimageSHA256 == "" {
 		return false, nil
 	}
@@ -123,14 +130,22 @@ func restoreRecordedPolicyFileMode(opts Options, path, postimageSHA256 string) (
 	if err != nil {
 		return false, err
 	}
-	if !info.Mode().IsRegular() || info.Mode().Perm()&0o022 == 0 {
+	if !info.Mode().IsRegular() {
+		return false, nil
+	}
+	writable := info.Mode().Perm()&0o022 != 0
+	owner, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return false, nil
+	}
+	ownerUntrusted := !trustedOwnerFor(path, owner.Uid)
+	if !writable && (!allowNonRootOwned || !ownerUntrusted) {
 		return false, nil
 	}
 	if err := validateTrustedAncestors(opts, path); err != nil {
 		return false, err
 	}
-	owner, ok := info.Sys().(*syscall.Stat_t)
-	if !ok || !trustedOwner(owner.Uid) {
+	if ownerUntrusted && !allowNonRootOwned {
 		return false, fmt.Errorf("%s: writable policy file is not administrator-owned", path)
 	}
 	file, err := openNoFollow(path)
@@ -143,7 +158,7 @@ func restoreRecordedPolicyFileMode(opts Options, path, postimageSHA256 string) (
 		return false, fmt.Errorf("%s changed while opening it: %v", path, err)
 	}
 	openedOwner, ok := opened.Sys().(*syscall.Stat_t)
-	if !ok || !trustedOwner(openedOwner.Uid) {
+	if !ok || (!allowNonRootOwned && !trustedOwnerFor(path, openedOwner.Uid)) {
 		return false, fmt.Errorf("%s: writable policy file is not administrator-owned", path)
 	}
 	data, err := readBounded(file, policyFileLimit)

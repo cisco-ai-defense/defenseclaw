@@ -130,7 +130,3 @@ func LocalModelRuntimeForPort(port int) (name string, corroborated bool) {
 	}
 	return runtime, !ambiguousLocalModelPorts[port]
 }
-
-// LocalModelPortIsAmbiguous reports whether a port in the table is one an
-// ordinary service uses too.
-func LocalModelPortIsAmbiguous(port int) bool { return ambiguousLocalModelPorts[port] }

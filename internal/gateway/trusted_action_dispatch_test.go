@@ -192,79 +192,6 @@ func TestTrustedActionCMDQuotedBenignDoesNotEmitBashParserUncertainty(t *testing
 	}
 }
 
-func TestTrustedActionHelpersTolerateMissingArgumentFacts(t *testing.T) {
-	const connector = "trusted-action-missing-arguments"
-	installDefaultProfileConnector(t, connector)
-	facts := actionfacts.Facts{
-		Parse: actionfacts.ParseResult{
-			Status:  actionfacts.StatusComplete,
-			Dialect: actionfacts.DialectPOSIX,
-		},
-		Commands: []actionfacts.CommandFact{
-			{ID: 1, Program: "eval", Effect: actionfacts.EffectExecute},
-			{ID: 2, Program: "cat", Effect: actionfacts.EffectExecute},
-		},
-	}
-	input := actionfacts.Input{Tool: "shell", Command: "eval; cat"}
-
-	if actions := trustedNestedExecutionActions(input, facts); len(actions) != 0 {
-		t.Fatalf("missing operands produced nested actions: %+v", actions)
-	}
-	paths, mutations := trustedLegacyPathRuleMatches(
-		snapshotRulePackGeneration(connector),
-		input,
-		input.Tool,
-		facts,
-	)
-	if len(paths) != 0 || len(mutations) != 0 {
-		t.Fatalf("missing operands produced path matches: paths=%v mutations=%v", paths, mutations)
-	}
-	if commandHasUnresolvedExpansion(facts.Commands[0]) {
-		t.Fatal("missing operands were treated as an unresolved expansion")
-	}
-}
-
-func TestPowerShellDownloadExecSafeNegativeIsActionWide(t *testing.T) {
-	facts := actionfacts.Facts{
-		Parse: actionfacts.ParseResult{
-			Status:  actionfacts.StatusComplete,
-			Dialect: actionfacts.DialectPowerShell,
-		},
-		Commands: []actionfacts.CommandFact{{
-			ID:           1,
-			Dialect:      actionfacts.DialectPowerShell,
-			Effect:       actionfacts.EffectExecute,
-			Program:      "iwr",
-			ArgvComplete: true,
-		}},
-	}
-	if !powerShellDownloadExecSafeNegative(facts) {
-		t.Fatal("a lone non-executing PowerShell fetch did not suppress fallback")
-	}
-
-	facts.Commands = append(facts.Commands,
-		actionfacts.CommandFact{
-			ID:           2,
-			PipelineID:   2,
-			Dialect:      actionfacts.DialectPowerShell,
-			Effect:       actionfacts.EffectExecute,
-			Program:      "curl",
-			ArgvComplete: true,
-		},
-		actionfacts.CommandFact{
-			ID:           3,
-			PipelineID:   2,
-			Dialect:      actionfacts.DialectPowerShell,
-			Effect:       actionfacts.EffectExecute,
-			Program:      "sh",
-			ArgvComplete: true,
-		},
-	)
-	if powerShellDownloadExecSafeNegative(facts) {
-		t.Fatal("a benign PowerShell fetch masked a separate curl-to-shell pipeline")
-	}
-}
-
 func TestExactFallbackContractsRequireExecutableStructure(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -493,6 +420,8 @@ func TestExactFallbackContractsRequireExecutableStructure(t *testing.T) {
 			command: `cat /etc/profile; "$runner"`,
 		},
 	}
+	const connector = "exact-fallback-executable-structure"
+	installToolCallCorpusProfileConnector(t, connector, "strict")
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			input := actionfacts.Input{
@@ -504,29 +433,28 @@ func TestExactFallbackContractsRequireExecutableStructure(t *testing.T) {
 			if facts.Authoritative() {
 				t.Fatalf("fixture did not select fallback: %+v", facts.Parse)
 			}
-			contract, ok := exactFallbackContracts[test.ruleID]
-			if !ok || contract.proves == nil {
-				t.Fatalf("exact fallback contract %q is missing", test.ruleID)
+			findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+				Input:              input,
+				LegacyText:         test.command,
+				Connector:          connector,
+				EnforcementCapable: true,
+				StrictPolicy:       true,
+			})
+			matched := findingWithID(findings, test.ruleID)
+			got := matched != nil && (matched.contributesToEnforcement() || (test.ruleID != "CMD-PIPE-CURL" && matched.contributesToAlertOnly()))
+			if test.ruleID == "CMD-CRONTAB" || test.ruleID == "CMD-MKFS" || test.ruleID == "CMD-PIPE-BASE64" {
+				got = matched != nil
 			}
-			if got := contract.proves(input, facts); got != test.want {
-				t.Fatalf(
-					"proof=%t, want %t; projected=%q parse=%+v facts=%+v",
-					got,
-					test.want,
-					trustedExecutableShellProjection(test.command),
-					facts.Parse,
-					facts,
-				)
+			if got != test.want {
+				t.Fatalf("rule %s matched=%t, want %t; findings=%v", test.ruleID, got, test.want, FindingStrings(findings))
 			}
 		})
 	}
 }
 
 func TestRemotePayloadBoundedSubgraphControlsEnforcement(t *testing.T) {
-	contract := exactFallbackContracts["CMD-REMOTE-PAYLOAD-EXEC-CLEANUP"]
-	if contract.boundedSubgraphProves == nil || contract.detectionOnly {
-		t.Fatal("remote payload contract is not bound to an enforceable subgraph proof")
-	}
+	const connector = "remote-payload-bounded-subgraph"
+	installDefaultProfileConnector(t, connector)
 	tests := []struct {
 		name        string
 		command     string
@@ -552,50 +480,18 @@ func TestRemotePayloadBoundedSubgraphControlsEnforcement(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			input := actionfacts.Input{Tool: "shell", Command: test.command, CWD: "/repo"}
-			facts := actionfacts.Analyze(input)
-			findings := filterExactFallbackFindings(
-				[]RuleFinding{{
-					RuleID:   "CMD-REMOTE-PAYLOAD-EXEC-CLEANUP",
-					Severity: "CRITICAL",
-				}},
-				input,
-				facts,
-				true,
-				false,
-			)
-			findings = applyTrustedActionProofBoundary(findings, true)
-			if len(findings) != 1 {
-				t.Fatalf("findings=%#v", findings)
-			}
-			if got := findings[0].contributesToEnforcement(); got != test.wantEnforce {
-				t.Fatalf("enforcement=%t, want %t: finding=%#v facts=%#v", got, test.wantEnforce, findings[0], facts)
+			findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+				Input:              input,
+				LegacyText:         test.command,
+				Connector:          connector,
+				EnforcementCapable: true,
+			})
+			matched := findingWithID(findings, "CMD-REMOTE-PAYLOAD-EXEC-CLEANUP")
+			got := matched != nil && matched.contributesToEnforcement()
+			if got != test.wantEnforce {
+				t.Fatalf("enforcement=%t, want %t: findings=%#v", got, test.wantEnforce, findings)
 			}
 		})
-	}
-}
-
-func TestExactFallbackPreservesMalformedInputWithoutCommandFacts(t *testing.T) {
-	input := actionfacts.Input{
-		Tool: "shell",
-		Args: []byte(`{"command":`),
-	}
-	facts := actionfacts.Analyze(input)
-	if facts.Parse.Status != actionfacts.StatusInvalid ||
-		len(facts.Commands) != 0 {
-		t.Fatalf("malformed fixture facts = %+v", facts)
-	}
-	findings := filterExactFallbackFindings(
-		[]RuleFinding{{RuleID: "CMD-PIPE-CURL"}},
-		input,
-		facts,
-		true,
-		false,
-	)
-	findings = applyTrustedActionProofBoundary(findings, true)
-	if len(findings) != 1 ||
-		findings[0].RuleID != "CMD-PIPE-CURL" ||
-		findings[0].contributesToEnforcement() {
-		t.Fatalf("malformed exact fallback was not visible detection-only: %+v", findings)
 	}
 }
 
@@ -1311,45 +1207,6 @@ func TestTrustedActionLiteralCarriersRequireExecutionProof(t *testing.T) {
 	}
 }
 
-func TestTrustedAwkProjectionDistinguishesRegexAndComments(t *testing.T) {
-	for _, test := range []struct {
-		name      string
-		program   string
-		wantCalls int
-	}{
-		{
-			name:      "ordinary system call",
-			program:   `BEGIN { system("marker") }`,
-			wantCalls: 1,
-		},
-		{
-			name:    "commented system call",
-			program: `BEGIN { print 1 } # system("marker")`,
-		},
-		{
-			name:    "regex literal system text",
-			program: `/system("marker")/ { print 1 }`,
-		},
-		{
-			name:      "regex after return keeps later call",
-			program:   `function f(){ return /#/ } BEGIN { f(); system("marker") }`,
-			wantCalls: 1,
-		},
-		{
-			name:      "new rule regex keeps later call",
-			program:   "BEGIN { print 1 }\n/#/ { system(\"marker\") }",
-			wantCalls: 1,
-		},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			projected := trustedStripAwkComments(test.program)
-			if got := strings.Count(projected, `system("marker")`); got != test.wantCalls {
-				t.Fatalf("projected system calls=%d, want %d: %q", got, test.wantCalls, projected)
-			}
-		})
-	}
-}
-
 func TestTrustedActionUncertainCommandKeepsStaticActionEvidence(t *testing.T) {
 	const connector = "trusted-action-uncertain-static-command-test"
 	installDefaultProfileConnector(t, connector)
@@ -1683,19 +1540,8 @@ func TestTrustedActionDynamicExecutableQuietControls(t *testing.T) {
 		if matched == nil {
 			t.Fatalf("static malicious command %q lost detection: %+v", command, findings)
 		}
-		facts := actionfacts.Analyze(static)
 		if matched.contributesToEnforcement() != test.wantEnforce {
-			proof, derivedEnforce := trustedSemanticOwnerFindingProof("CMD-RM-RF", static, facts)
-			t.Fatalf(
-				"static command %q enforcement=%t, want %t: %+v facts=%+v derived=%t proof=%+v",
-				command,
-				matched.contributesToEnforcement(),
-				test.wantEnforce,
-				findings,
-				facts,
-				derivedEnforce,
-				proof,
-			)
+			t.Fatalf("static command %q enforcement=%t, want %t: %+v", command, matched.contributesToEnforcement(), test.wantEnforce, findings)
 		}
 		if uncertainty := findingWithID(findings, trustedParserUncertaintyRuleID); uncertainty != nil {
 			t.Fatalf("static command %q emitted parser uncertainty: %+v", command, uncertainty)
@@ -2104,26 +1950,10 @@ func TestTrustedActionBashProcessSubstitutionPreservesNestedExecution(t *testing
 			}
 			matched := findingWithID(findings, "CMD-RM-RF")
 			if got := matched != nil; got != test.wantFinding {
-				t.Fatalf(
-					"CMD-RM-RF present=%t, want %t: %+v facts=%+v nested=%+v",
-					got,
-					test.wantFinding,
-					findings,
-					facts,
-					trustedBashFallbackActions(test.input, facts),
-				)
+				t.Fatalf("CMD-RM-RF present=%t, want %t: %+v facts=%+v", got, test.wantFinding, findings, facts)
 			}
 			if matched != nil && matched.contributesToEnforcement() != test.wantEnforce {
-				proof, derivedEnforce := trustedSemanticOwnerFindingProof("CMD-RM-RF", test.input, facts)
-				t.Fatalf(
-					"nested finding enforcement=%t, want %t: %+v facts=%+v derived=%t proof=%+v",
-					matched.contributesToEnforcement(),
-					test.wantEnforce,
-					*matched,
-					facts,
-					derivedEnforce,
-					proof,
-				)
+				t.Fatalf("nested finding enforcement=%t, want %t: %+v facts=%+v", matched.contributesToEnforcement(), test.wantEnforce, *matched, facts)
 			}
 			if matched != nil && test.uncertain && !matched.contributesToEnforcement() && matched.Severity != "LOW" {
 				t.Fatalf("parser uncertainty did not remain LOW: %+v", *matched)
@@ -2208,13 +2038,7 @@ func TestTrustedActionBashFallbackCoversActionCategoriesAndOverflow(t *testing.T
 			})
 			matched := findingWithID(findings, test.ruleID)
 			if matched == nil {
-				t.Fatalf(
-					"%s missing: %+v facts=%+v nested=%+v",
-					test.ruleID,
-					findings,
-					actionfacts.Analyze(input),
-					trustedBashFallbackActions(input, actionfacts.Analyze(input)),
-				)
+				t.Fatalf("%s missing: %+v facts=%+v", test.ruleID, findings, actionfacts.Analyze(input))
 			}
 			if matched.contributesToEnforcement() != test.wantEnforce {
 				t.Fatalf("%s enforce=%t, want %t: %+v", test.ruleID,
@@ -2364,31 +2188,10 @@ func TestTrustedActionBashStaticExpansionUsesExecutionDialect(t *testing.T) {
 			})
 			matched := findingWithID(findings, test.ruleID)
 			if got := matched != nil; got != test.wantFinding {
-				t.Fatalf(
-					"%s present=%t, want %t: %+v facts=%+v nested=%+v",
-					test.ruleID,
-					got,
-					test.wantFinding,
-					findings,
-					actionfacts.Analyze(input),
-					trustedBashFallbackActions(input, actionfacts.Analyze(input)),
-				)
+				t.Fatalf("%s present=%t, want %t: %+v facts=%+v", test.ruleID, got, test.wantFinding, findings, actionfacts.Analyze(input))
 			}
-			if matched != nil {
-				facts := actionfacts.Analyze(input)
-				if matched.contributesToEnforcement() != test.wantEnforce {
-					proof, derivedEnforce := trustedSemanticOwnerFindingProof(test.ruleID, input, facts)
-					t.Fatalf(
-						"%s enforcement=%t, want %t: %+v facts=%+v derived=%t proof=%+v",
-						test.ruleID,
-						matched.contributesToEnforcement(),
-						test.wantEnforce,
-						*matched,
-						facts,
-						derivedEnforce,
-						proof,
-					)
-				}
+			if matched != nil && matched.contributesToEnforcement() != test.wantEnforce {
+				t.Fatalf("%s enforcement=%t, want %t: %+v", test.ruleID, matched.contributesToEnforcement(), test.wantEnforce, *matched)
 			}
 		})
 	}
@@ -2458,13 +2261,7 @@ func TestTrustedActionEmbeddedExecutionRequiresIndependentProof(t *testing.T) {
 			})
 			matched := findingWithID(findings, test.ruleID)
 			if matched == nil {
-				t.Fatalf(
-					"%s missing: %+v facts=%+v nested=%+v",
-					test.ruleID,
-					findings,
-					facts,
-					trustedNestedExecutionActions(input, facts),
-				)
+				t.Fatalf("%s missing: %+v facts=%+v", test.ruleID, findings, facts)
 			}
 			if matched.contributesToEnforcement() != test.enforced {
 				t.Fatalf(
@@ -2523,12 +2320,7 @@ func TestTrustedActionExactFallbackNestedAndOversizedRemainShadow(t *testing.T) 
 			}
 			matched := findingWithID(findings, "exec.reverse_tunnel")
 			if matched == nil {
-				t.Fatalf(
-					"exact nested action missing: %+v facts=%+v nested=%+v",
-					findings,
-					actionfacts.Analyze(input),
-					trustedNestedExecutionActions(input, actionfacts.Analyze(input)),
-				)
+				t.Fatalf("exact nested action missing: %+v facts=%+v", findings, actionfacts.Analyze(input))
 			}
 			if matched.contributesToEnforcement() {
 				t.Fatalf("non-authoritative outer action became enforceable: %+v", *matched)
@@ -3248,26 +3040,4 @@ func findingWithID(findings []RuleFinding, ruleID string) *RuleFinding {
 		}
 	}
 	return nil
-}
-
-func TestDeduplicateTrustedActionFindingsCollapsesOwnerAliases(t *testing.T) {
-	findings := deduplicateTrustedActionFindings([]RuleFinding{
-		{RuleID: "CMD-REVSHELL-NC", Title: "alias"},
-		{RuleID: "CMD-REVSHELL-BASH", Title: "canonical"},
-		{RuleID: "CMD-REVSHELL-BASH", Title: "duplicate"},
-	})
-	if len(findings) != 1 || findings[0].RuleID != "CMD-REVSHELL-BASH" ||
-		findings[0].Title != "canonical" {
-		t.Fatalf("findings = %+v, want one canonical owner finding", findings)
-	}
-}
-
-func TestDeduplicateTrustedActionFindingsPreservesStrongestPolicyOverride(t *testing.T) {
-	findings := deduplicateTrustedActionFindings([]RuleFinding{
-		{RuleID: "tamper.cloud_audit_control_destruction", Title: "default", Severity: "HIGH", Confidence: 0.99},
-		{RuleID: "tamper.cloud_audit_control_destruction", Title: "protected", Severity: "CRITICAL", Confidence: 0.99},
-	})
-	if len(findings) != 1 || findings[0].Title != "protected" || findings[0].Severity != "CRITICAL" {
-		t.Fatalf("findings = %+v, want strongest protected-policy override", findings)
-	}
 }

@@ -7,9 +7,9 @@ import (
 	"errors"
 	"io"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode"
 
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
@@ -28,24 +28,26 @@ import (
 // data. It is not positive evidence of a protected write.
 const UnprovenReasonKey = "\x00unproven-write"
 
-var unprovenReasonTitles = map[string]string{
-	"trap":                   "A trap handler can write a protected file",
-	"function":               "A called function can write a protected file",
-	"dynamic-command":        "A dynamic command can write a protected file",
-	"dynamic-argument":       "A dynamic argument can select a protected file",
-	"eval-source":            "Evaluated or sourced code can write a protected file",
-	"interpreter-path":       "Interpreter file effects cannot be proved safe for the protected path",
-	"interpreter-argument":   "An interpreter has a dynamic argument after writable code",
-	"shell-parse":            "A shell parse error leaves a protected write unproved",
-	"shell-parse-bound":      "A shell parse exceeded the protected write proof bound",
-	UnprovenParserFault:      "The command could not be parsed safely",
-	UnprovenBoundedPaths:     "A write operand expanded past the path bound and may name a protected file",
-	"copy-directory":         "A copy into a directory can select a protected file",
-	"cdpath":                 "CDPATH can select a directory containing a protected file link",
-	"nested-shell":           "A nested shell or shell script can write a protected file",
-	UnprovenLinkUnread:       "A link the command makes or changes could not be read and may lead to a protected file",
-	UnprovenTargetUnresolved: "A write target could not be resolved and may be a protected file",
-}
+var unprovenReasonTitles = sync.OnceValue(func() map[string]string {
+	return map[string]string{
+		"trap":                   "A trap handler can write a protected file",
+		"function":               "A called function can write a protected file",
+		"dynamic-command":        "A dynamic command can write a protected file",
+		"dynamic-argument":       "A dynamic argument can select a protected file",
+		"eval-source":            "Evaluated or sourced code can write a protected file",
+		"interpreter-path":       "Interpreter file effects cannot be proved safe for the protected path",
+		"interpreter-argument":   "An interpreter has a dynamic argument after writable code",
+		"shell-parse":            "A shell parse error leaves a protected write unproved",
+		"shell-parse-bound":      "A shell parse exceeded the protected write proof bound",
+		UnprovenParserFault:      "The command could not be parsed safely",
+		UnprovenBoundedPaths:     "A write operand expanded past the path bound and may name a protected file",
+		"copy-directory":         "A copy into a directory can select a protected file",
+		"cdpath":                 "CDPATH can select a directory containing a protected file link",
+		"nested-shell":           "A nested shell or shell script can write a protected file",
+		UnprovenLinkUnread:       "A link the command makes or changes could not be read and may lead to a protected file",
+		UnprovenTargetUnresolved: "A write target could not be resolved and may be a protected file",
+	}
+})
 
 // linkCallText is link-making code this package does not evaluate:
 // interpreter, PowerShell and Windows link calls, wider than opaqueLink
@@ -405,13 +407,13 @@ const UnprovenParserFault = "parser-fault"
 
 // UnprovenWriteTitle gives the operator the class that prevented a proof.
 func UnprovenWriteTitle(reason string) string {
-	return unprovenReasonTitles[reason]
+	return unprovenReasonTitles()[reason]
 }
 
 // IsUnprovenWriteTitle recognizes only fixed, product-authored class titles.
 // Callers may show these titles without exposing command text or path data.
 func IsUnprovenWriteTitle(title string) bool {
-	for _, known := range unprovenReasonTitles {
+	for _, known := range unprovenReasonTitles() {
 		if title == known {
 			return true
 		}
@@ -421,9 +423,9 @@ func IsUnprovenWriteTitle(title string) bool {
 
 var (
 	unprovenPathToken  = lazyregexp.New(`[A-Za-z0-9_./~*?\[\]-]+`)
-	unprovenQuotedPath = []*regexp.Regexp{
-		regexp.MustCompile(`'([^']+)'`),
-		regexp.MustCompile(`"([^"]+)"`),
+	unprovenQuotedPath = []*lazyregexp.Regexp{
+		lazyregexp.New(`'([^']+)'`),
+		lazyregexp.New(`"([^"]+)"`),
 	}
 	unprovenWriter          = lazyregexp.New(`\b(?:open|openSync|sysopen|FileIO|writeFile\w*|appendFile\w*|File\.write|File\.binwrite|IO\.write|write_text|write_bytes|copy\w*|createWriteStream|truncate|rename|replace|move|unlink|remove)\s*\(`)
 	safeNodeRead            = lazyregexp.New(`^require\(['"]fs['"]\)\.readFile(?:Sync)?\(['"][^'"]+['"](?:,\s*\(\)=>\{\})?\)$`)
@@ -2171,4 +2173,33 @@ func cdPathProtectedReach(call *syntax.CallExpr, file *syntax.File, cwd, home st
 		}
 	}
 	return false
+}
+
+// recoveredWriteOperands collects concrete write operands from statements
+// recovered before a syntax error so a managed gateway behind ProtectHome can
+// verify each concrete target explicitly instead of trusting an empty map.
+func recoveredWriteOperands(command, cwd, home string) (redirects, literals []string) {
+	if command == "" || len(command) > MaxPayloadBytes || shellparse.TooDeep(command) {
+		return nil, nil
+	}
+	var trunc bounded.Truncated
+	recFile, recErr := shellparse.ParseRecovering(command, 8, &trunc)
+	if errors.Is(recErr, shellparse.ErrParserFault) || recFile == nil || trunc.Any() {
+		return nil, nil
+	}
+	literals, _ = literalWriteOperandsWithParsed(command, cwd, home, 0, recFile)
+	syntax.Walk(recFile, func(node syntax.Node) bool {
+		if rd, ok := node.(*syntax.Redirect); ok && rd.Word != nil {
+			switch rd.Op {
+			case syntax.RdrOut, syntax.AppOut, syntax.RdrClob, syntax.RdrAll, syntax.AppAll, syntax.RdrInOut:
+				if w, static := StaticWord(rd.Word, home); static && w != "" {
+					if op := OperandPath(w, cwd); rootedOperand(op) {
+						redirects = append(redirects, op)
+					}
+				}
+			}
+		}
+		return true
+	})
+	return redirects, literals
 }

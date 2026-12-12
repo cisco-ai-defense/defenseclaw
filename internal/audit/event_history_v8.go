@@ -784,8 +784,8 @@ func (writer *EventHistoryWriter) appendContextTxResolvedProfile(
 			// internal legacy.audit.* event name as the row text (GAP-2192).
 			legacyDetails = "details removed by redaction profile " + string(expectedProfile)
 		}
-		if encoded, err := json.Marshal(legacy.Structured); len(legacy.Structured) == 0 ||
-			(err == nil && projected["structured_json"] == string(encoded)) {
+		if len(legacy.Structured) == 0 ||
+			(structured.Valid && projected["structured_json"] == structured.String) {
 			legacyStructured = structured
 		}
 		legacySeverity = nullStr(legacy.Severity)

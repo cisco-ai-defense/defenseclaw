@@ -41,10 +41,6 @@ var (
 	date    = "unknown"
 )
 
-func run(args []string, input io.Reader, output io.Writer) error {
-	return runWithPeer(args, input, output, nil)
-}
-
 // runWithPeer is run; peer, when set, receives the process behind the
 // request's connection (hookexec.WithPerUserPeerRecord).
 func runWithPeer(args []string, input io.Reader, output io.Writer, peer *hookexec.PerUserPeerRecord) error {

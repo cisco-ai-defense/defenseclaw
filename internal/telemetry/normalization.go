@@ -185,28 +185,6 @@ func NormalizeMetricTextLabel(value string) string {
 	return out
 }
 
-// NormalizeMetricIdentityLabel preserves exact join identities while removing
-// control characters that are unsafe in metric label values.
-func NormalizeMetricIdentityLabel(value string) string {
-	trimmed := strings.TrimSpace(value)
-	if trimmed == "" {
-		return "unknown"
-	}
-	var b strings.Builder
-	for _, r := range trimmed {
-		if r < 0x20 || r == 0x7f {
-			b.WriteByte('_')
-			continue
-		}
-		b.WriteRune(r)
-	}
-	out := strings.TrimSpace(b.String())
-	if out == "" {
-		return "unknown"
-	}
-	return out
-}
-
 // AgentPhaseCode is the durable numeric vocabulary used by Grafana state
 // timelines. Existing values must never be renumbered.
 func AgentPhaseCode(phase string) int {

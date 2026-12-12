@@ -14,7 +14,7 @@ package hookcli
 
 import (
 	"fmt"
-	"regexp"
+	"github.com/defenseclaw/defenseclaw/internal/lazyregexp"
 	"strconv"
 	"strings"
 
@@ -98,33 +98,33 @@ func windowsWriterFix(path, sid string) string { return managed.StandaloneWriter
 // the SID, puts the mask in words and appends the icacls command that
 // clears the finding. Standalone results and managed config loads only.
 var windowsEnterprisePrincipalRewrites = []struct {
-	pattern *regexp.Regexp
+	pattern *lazyregexp.Regexp
 	rewrite func(match []string) string
 }{
 	{
 		// The lifecycle module: a writer it does not trust.
-		regexp.MustCompile(`untrusted principal (S-1-[0-9-]+) has write-like access to managed path: ([A-Za-z]:\\[^;)"]*)`),
+		lazyregexp.New(`untrusted principal (S-1-[0-9-]+) has write-like access to managed path: ([A-Za-z]:\\[^;)"]*)`),
 		func(m []string) string {
 			return WindowsPrincipalLabel(m[1]) + " has write access to " + m[2] +
 				", which only SYSTEM, Administrators and TrustedInstaller may change. Fix: " + windowsWriterFix(m[2], m[1])
 		},
 	},
 	{
-		regexp.MustCompile(`untrusted principal (S-1-[0-9-]+) can read protected managed path: ([A-Za-z]:\\[^;)"]*)`),
+		lazyregexp.New(`untrusted principal (S-1-[0-9-]+) can read protected managed path: ([A-Za-z]:\\[^;)"]*)`),
 		func(m []string) string {
 			return WindowsPrincipalLabel(m[1]) + " can read " + m[2] +
 				", which only SYSTEM, Administrators and the DefenseClaw services may read. Fix: icacls \"" + m[2] + "\" /remove:g *" + m[1]
 		},
 	},
 	{
-		regexp.MustCompile(`untrusted owner (S-1-[0-9-]+) on managed path: ([A-Za-z]:\\[^;)"]*)`),
+		lazyregexp.New(`untrusted owner (S-1-[0-9-]+) on managed path: ([A-Za-z]:\\[^;)"]*)`),
 		func(m []string) string {
 			return m[2] + " is owned by " + WindowsPrincipalLabel(m[1]) + ", not an administrator. Fix: icacls \"" + m[2] + "\" /setowner *S-1-5-32-544"
 		},
 	},
 	{
 		// The managed trust check: "<path>: untrusted Windows principal <sid> has write-like access mask 0x..".
-		regexp.MustCompile(`([A-Za-z]:\\[^:;"]*): untrusted Windows principal (S-1-[0-9-]+) has write-like access mask 0x([0-9a-fA-F]+)`),
+		lazyregexp.New(`([A-Za-z]:\\[^:;"]*): untrusted Windows principal (S-1-[0-9-]+) has write-like access mask 0x([0-9a-fA-F]+)`),
 		func(m []string) string {
 			return m[1] + ": " + WindowsPrincipalLabel(m[2]) + " has write access (" + windowsHexMaskWords(m[3]) +
 				"), which only SYSTEM, Administrators and TrustedInstaller may hold. Fix: " + windowsWriterFix(m[1], m[2])
@@ -132,14 +132,14 @@ var windowsEnterprisePrincipalRewrites = []struct {
 	},
 	{
 		// enterprise hooks: "... has write-like access mask 0x.. on <path>".
-		regexp.MustCompile(`untrusted Windows principal (S-1-[0-9-]+) has write-like access mask 0x([0-9a-fA-F]+) on ([A-Za-z]:\\[^;)"]*)`),
+		lazyregexp.New(`untrusted Windows principal (S-1-[0-9-]+) has write-like access mask 0x([0-9a-fA-F]+) on ([A-Za-z]:\\[^;)"]*)`),
 		func(m []string) string {
 			return WindowsPrincipalLabel(m[1]) + " has write access (" + windowsHexMaskWords(m[2]) + ") on " + m[3] +
 				", which only SYSTEM, Administrators and TrustedInstaller may hold. Fix: " + windowsWriterFix(m[3], m[1])
 		},
 	},
 	{
-		regexp.MustCompile(`([A-Za-z]:\\[^:;"]*): owner (S-1-[0-9-]+) is not trusted for ([^;]*?); expected ([^;]*)`),
+		lazyregexp.New(`([A-Za-z]:\\[^:;"]*): owner (S-1-[0-9-]+) is not trusted for ([^;]*?); expected ([^;]*)`),
 		func(m []string) string {
 			return m[1] + ": owner " + WindowsPrincipalLabel(m[2]) + " is not trusted for " + m[3] + "; expected " + m[4] +
 				". Fix: icacls \"" + m[1] + "\" /setowner *S-1-5-32-544"

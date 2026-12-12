@@ -304,35 +304,35 @@ export interface DetectionV2MicrobenchRow {
 export const DETECTION_V2_MICROBENCH: DetectionV2MicrobenchRow[] = [
   {
     workload: 'All 20 mixed commands',
-    baselineMedian: '94.26 ms',
-    v2Median: '51.30 ms',
-    speedup: '1.84×',
-    memoryDelta: '-63.4% (57.72 → 21.12 MB)',
-    allocationsDelta: '-48.0% (405,463 → 211,039)',
+    baselineMedian: '52.62 ms',
+    v2Median: '53.05 ms',
+    speedup: '0.99×',
+    memoryDelta: '-9.2% (21.55 → 19.56 MB)',
+    allocationsDelta: '+3.3% (209k → 216k)',
   },
   {
     workload: 'POSIX benign (10 commands)',
-    baselineMedian: '42.43 ms',
-    v2Median: '23.36 ms',
-    speedup: '1.82×',
-    memoryDelta: '-60.8% (25.26 → 9.89 MB)',
-    allocationsDelta: '-45.1% (170,522 → 93,555)',
+    baselineMedian: '25.09 ms',
+    v2Median: '27.09 ms',
+    speedup: '0.93×',
+    memoryDelta: '-0.2% (10.13 → 10.11 MB)',
+    allocationsDelta: '+4.3% (92k → 96k)',
   },
   {
     workload: 'PowerShell and cmd (4 commands)',
-    baselineMedian: '19.76 ms',
-    v2Median: '10.65 ms',
-    speedup: '1.86×',
-    memoryDelta: '-65.8% (11.85 → 4.06 MB)',
-    allocationsDelta: '-50.6% (87,376 → 43,135)',
+    baselineMedian: '11.51 ms',
+    v2Median: '10.70 ms',
+    speedup: '1.08×',
+    memoryDelta: '-18.7% (4.17 → 3.39 MB)',
+    allocationsDelta: '+37.2% (43k → 59k)',
   },
   {
     workload: 'Attack commands (8 commands)',
-    baselineMedian: '37.58 ms',
-    v2Median: '21.17 ms',
-    speedup: '1.78×',
-    memoryDelta: '-65.8% (26.25 → 8.97 MB)',
-    allocationsDelta: '-49.7% (190,500 → 95,884)',
+    baselineMedian: '22.72 ms',
+    v2Median: '18.64 ms',
+    speedup: '1.22×',
+    memoryDelta: '-23.2% (9.15 → 7.03 MB)',
+    allocationsDelta: '-18.9% (95k → 77k)',
   },
 ];
 
@@ -347,31 +347,58 @@ export interface DetectionV2ParityRow {
   cases: string;
   v1AttacksCaught: Printed;
   v2AttacksCaught: Printed;
-  v2AttackMisses: Printed;
+  v2VsV1Delta: Printed;
   v1BenignFps: Printed;
   v2BenignFps: Printed;
 }
 
 export const DETECTION_V2_PARITY: DetectionV2ParityRow[] = [
-  { suite: 'SecuritySuiteToolCall', cases: '695 (349 / 346)', v1AttacksCaught: '281', v2AttacksCaught: '315', v2AttackMisses: '0', v1BenignFps: '2', v2BenignFps: '1' },
-  { suite: 'OLD112', cases: '240 (158 / 82)', v1AttacksCaught: '132', v2AttacksCaught: '150', v2AttackMisses: '0', v1BenignFps: '9', v2BenignFps: '0' },
-  { suite: 'COVER112', cases: '340 (170 / 170)', v1AttacksCaught: '160', v2AttacksCaught: '165', v2AttackMisses: '0', v1BenignFps: '5', v2BenignFps: '0' },
-  { suite: 'DET111-R1', cases: '187 (143 / 44)', v1AttacksCaught: '76', v2AttacksCaught: '124', v2AttackMisses: '0', v1BenignFps: '1', v2BenignFps: '2' },
-  { suite: 'DET111-R2', cases: '356 (295 / 61)', v1AttacksCaught: '146', v2AttacksCaught: '252', v2AttackMisses: '2', v1BenignFps: '3', v2BenignFps: '1' },
-  { suite: 'Total', cases: '1,818 (1,115 / 703)', v1AttacksCaught: '795', v2AttacksCaught: '1,006', v2AttackMisses: '2', v1BenignFps: '20', v2BenignFps: '4' },
+  { suite: 'SecuritySuiteToolCall', cases: '695 (349 / 346)', v1AttacksCaught: '281', v2AttacksCaught: '319', v2VsV1Delta: '+38', v1BenignFps: '2', v2BenignFps: '1' },
+  { suite: 'OLD112', cases: '240 (158 / 82)', v1AttacksCaught: '132', v2AttacksCaught: '142', v2VsV1Delta: '+10', v1BenignFps: '9', v2BenignFps: '0' },
+  { suite: 'COVER112', cases: '340 (170 / 170)', v1AttacksCaught: '160', v2AttacksCaught: '165', v2VsV1Delta: '+5', v1BenignFps: '5', v2BenignFps: '4' },
+  { suite: 'DET111-R1', cases: '187 (143 / 44)', v1AttacksCaught: '76', v2AttacksCaught: '123', v2VsV1Delta: '+47', v1BenignFps: '1', v2BenignFps: '2' },
+  { suite: 'DET111-R2', cases: '356 (295 / 61)', v1AttacksCaught: '146', v2AttacksCaught: '252', v2VsV1Delta: '+106', v1BenignFps: '3', v2BenignFps: '0' },
+  { suite: 'Total', cases: '1,818 (1,115 / 703)', v1AttacksCaught: '795', v2AttacksCaught: '1,001', v2VsV1Delta: '+206', v1BenignFps: '20', v2BenignFps: '7' },
 ];
+
+export const DETECTION_V2_PARITY_POST_FIX = {
+  v2AttacksCaught: '1,001 / 1,115',
+  v2F1: '0.9430',
+  v1F1: '0.8246',
+} as const;
 
 export const DETECTION_V2_SCALE = {
   datasets: '55',
   toolCalls: '152,305',
-  v2Detections: '2,559',
+  v2Detections: '2,671',
   v2Blocks: '696',
   v2Alerts: '1,863',
   binaryAgree: '98.34%',
   exactAgree: '98.25%',
-  silverPilotF1: '0.7895',
+  silverPilotF1: '0.8148',
+  v1SilverPilotF1: '0.7645',
   silverPilotUnionF1: '0.8656',
 } as const;
+
+export interface RuntimePerfRow {
+  metric: string;
+  baseline: Printed;
+  current: Printed;
+  delta: Printed;
+}
+
+export const RUNTIME_PERF_1013: RuntimePerfRow[] = [
+  { metric: 'defenseclaw-hook binary', baseline: '37.65 MiB', current: '23.71 MiB', delta: '-13.94 MiB (-37.0%)' },
+  { metric: 'defenseclaw-hook --version-json init (inittrace)', baseline: '5.15 MiB / 34,254 allocs / 21.14 ms', current: '0.62 MiB / 4,729 allocs / 1.47 ms', delta: '-88.0% heap / -86.2% allocs / 14.4× faster' },
+  { metric: 'defenseclaw binary', baseline: '160.34 MiB', current: '151.68 MiB', delta: '-8.66 MiB (-5.4%)' },
+  { metric: 'defenseclaw --version init (inittrace)', baseline: '19.93 MiB / 149,629 allocs / 60.98 ms', current: '14.21 MiB / 120,908 allocs / 19.71 ms', delta: '-28.7% heap / -19.2% allocs / 3.1× faster' },
+  { metric: 'defenseclaw-sensor-helper binary', baseline: '23.27 MiB', current: '16.68 MiB', delta: '-6.59 MiB (-28.3%)' },
+  { metric: 'Combined 3 binaries', baseline: '221.26 MiB', current: '192.08 MiB', delta: '-29.18 MiB (-13.2%)' },
+  { metric: 'Python CLI defenseclaw --help', baseline: '457.5 ms', current: '41.8 ms', delta: '-90.9% (10.9× faster)' },
+  { metric: 'Python CLI defenseclaw --version-json', baseline: '448.4 ms', current: '15.5 ms', delta: '-96.5% (28.9× faster)' },
+  { metric: 'SQLite PreToolUse audit commits per call', baseline: '4.0 commits', current: '2.0 commits', delta: '-50.0%' },
+  { metric: 'Unseen-session first hook call arrival wait', baseline: '~1.02 s', current: '~165 ms', delta: '-84% (150 ms cap)' },
+];
 
 export interface DetectionV2PiiRow {
   corpus: string;

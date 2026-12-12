@@ -641,6 +641,11 @@ function Assert-CursorRegistration([string]$Config) {
 function Assert-AntigravityRegistration([string]$Config) {
     $document = $Config | ConvertFrom-Json
     $events = @('PreInvocation', 'PreToolUse', 'PostToolUse', 'PostInvocation', 'Stop')
+    $hook = Join-Path $script:Bin 'defenseclaw-hook.exe'
+    $guard = Join-Path $script:Bin 'defenseclaw-hook-guard.exe'
+    $directPathOk = ($hook -notmatch '[\s"''|<>]')
+    $hasGuard = $directPathOk -and (Test-Path -LiteralPath $guard -PathType Leaf)
+    $nativeCount = 0
     foreach ($hookEvent in $events) {
         $key = "defenseclaw-antigravity-$($hookEvent.ToLowerInvariant())"
         $outer = $document.PSObject.Properties[$key]
@@ -661,13 +666,32 @@ function Assert-AntigravityRegistration([string]$Config) {
         }
         $command = [string]$handlers[0].command
         if ($command -match "['`"]") { throw "Antigravity $hookEvent visible command contains quote characters" }
+        if ($directPathOk -and $hookEvent -ceq 'PreToolUse' -and $hasGuard) {
+            $expectedGuarded = "$guard launcher-guard-antigravity PreToolUse hook --connector antigravity --event PreToolUse"
+            if (-not [string]::Equals($command, $expectedGuarded, [StringComparison]::OrdinalIgnoreCase)) {
+                throw "Antigravity PreToolUse is not the exact direct guarded native command: $command (want $expectedGuarded)"
+            }
+            $nativeCount++
+            continue
+        }
+        if ($directPathOk -and $hookEvent -cne 'PreToolUse') {
+            $expectedDirect = "$hook hook --connector antigravity --event $hookEvent"
+            if (-not [string]::Equals($command, $expectedDirect, [StringComparison]::OrdinalIgnoreCase)) {
+                throw "Antigravity $hookEvent is not the exact direct native command: $command (want $expectedDirect)"
+            }
+            $nativeCount++
+            continue
+        }
         $bridge = Get-EncodedHookBridge $command "Antigravity $hookEvent"
         if ($null -eq $bridge -or (@($bridge.Arguments) -join "`0") -cne (@('hook', '--connector', 'antigravity', '--event', $hookEvent) -join "`0")) {
             throw "Antigravity $hookEvent does not use the exact synchronous event-bound native command"
         }
         Assert-InstalledHook $bridge.File "Antigravity $hookEvent"
     }
-    return '5 event-bound EncodedCommand bridges to the installed defenseclaw-hook.exe'
+    if ($nativeCount -eq $events.Count) {
+        return '5 event-bound direct/guarded native commands to the installed defenseclaw-hook.exe (no PowerShell)'
+    }
+    return "5 event-bound commands ($nativeCount direct native, $($events.Count - $nativeCount) EncodedCommand bridges) to the installed defenseclaw-hook.exe"
 }
 
 function Assert-DevinRegistration([string]$Config) {

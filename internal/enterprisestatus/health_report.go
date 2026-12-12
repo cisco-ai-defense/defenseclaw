@@ -13,9 +13,9 @@ package enterprisestatus
 import (
 	"encoding/json"
 	"errors"
+	"github.com/defenseclaw/defenseclaw/internal/lazyregexp"
 	"io/fs"
 	"os"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -52,9 +52,9 @@ const healthReportDefaultInterval = 30 * time.Minute
 const healthReportMaxReasonCodes = 32
 
 var (
-	healthReasonCodePattern = regexp.MustCompile(`^[A-Z][A-Z0-9_]{0,63}$`)
-	healthTriggerPattern    = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
-	healthClassPattern      = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]{0,63}$`)
+	healthReasonCodePattern = lazyregexp.New(`^[A-Z][A-Z0-9_]{0,63}$`)
+	healthTriggerPattern    = lazyregexp.New(`^[a-z][a-z0-9_]{0,31}$`)
+	healthClassPattern      = lazyregexp.New(`^[A-Za-z][A-Za-z0-9_]{0,63}$`)
 )
 
 // HealthReportState is the status "health_report" block: a summary of the

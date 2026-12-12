@@ -8,8 +8,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-
-	"github.com/bytedance/sonic"
 )
 
 type KeyStatusType string
@@ -608,7 +606,7 @@ func (ka *KeyAliases) UnmarshalJSON(data []byte) error {
 		return nil
 	}
 	var raw map[string]json.RawMessage
-	if err := sonic.Unmarshal(data, &raw); err != nil {
+	if err := json.Unmarshal(data, &raw); err != nil {
 		return err
 	}
 	result := make(KeyAliases, len(raw))
@@ -621,13 +619,13 @@ func (ka *KeyAliases) UnmarshalJSON(data []byte) error {
 		case '"':
 			// Legacy string value — promote to AliasConfig{ModelID: ...}.
 			var modelID string
-			if err := sonic.Unmarshal(entry, &modelID); err != nil {
+			if err := json.Unmarshal(entry, &modelID); err != nil {
 				return fmt.Errorf("alias %q: %w", k, err)
 			}
 			result[k] = AliasConfig{ModelID: modelID}
 		case '{':
 			var ac AliasConfig
-			if err := sonic.Unmarshal(entry, &ac); err != nil {
+			if err := json.Unmarshal(entry, &ac); err != nil {
 				return fmt.Errorf("alias %q: %w", k, err)
 			}
 			result[k] = ac
