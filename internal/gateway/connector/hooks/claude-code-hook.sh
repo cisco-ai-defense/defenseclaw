@@ -642,14 +642,22 @@ COWORK_HEADER_ARGS=()
 if [ "${CLAUDE_CODE_IS_COWORK:-}" = "1" ] && defenseclaw_cowork_engine; then
   _dc_cowork_session="${CLAUDE_CODE_SESSION_ID:-}"
   case "$_dc_cowork_session" in *[!A-Za-z0-9._:-]*) _dc_cowork_session= ;; esac
+  if [ "${#_dc_cowork_session}" -gt 128 ]; then
+    _dc_cowork_session=
+  fi
   # The raw folder list, base64 encoded (the gateway parses it): no shell
-  # quoting of an arbitrary value. Over 8 KiB it is left out.
+  # quoting of an arbitrary value. The gateway caps the encoded header value
+  # at 8 KiB. Drop the folders if needed and keep the session attribution.
   _dc_cowork_paths=
   if [ -n "${CLAUDE_CODE_WORKSPACE_HOST_PATHS:-}" ] && [ "${#CLAUDE_CODE_WORKSPACE_HOST_PATHS}" -le 8192 ]; then
     _dc_cowork_paths="$(printf '%s' "$CLAUDE_CODE_WORKSPACE_HOST_PATHS" | base64 2>/dev/null | tr -d '\r\n')" || _dc_cowork_paths=
     case "$_dc_cowork_paths" in *[!A-Za-z0-9+/=]*) _dc_cowork_paths= ;; esac
   fi
-  COWORK_HEADER_ARGS=(-H "X-DefenseClaw-Cowork: {\"session_id\":\"${_dc_cowork_session}\",\"workspace_host_paths_b64\":\"${_dc_cowork_paths}\"}")
+  _dc_cowork_header="{\"session_id\":\"${_dc_cowork_session}\",\"workspace_host_paths_b64\":\"${_dc_cowork_paths}\"}"
+  if [ "${#_dc_cowork_header}" -gt 8192 ]; then
+    _dc_cowork_header="{\"session_id\":\"${_dc_cowork_session}\"}"
+  fi
+  COWORK_HEADER_ARGS=(-H "X-DefenseClaw-Cowork: ${_dc_cowork_header}")
 fi
 {{end}}
 {{if .Sandbox}}# One short attempt plus one retry carrying the same idempotency key: the

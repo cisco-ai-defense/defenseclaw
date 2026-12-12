@@ -20,14 +20,14 @@ const secureClientShellRendersGoldenPath = "testdata/secure_client_shell_renders
 // Cowork context is an intentional change to the Secure Client Claude Code
 // hook. Pin each affected render here and keep the historical fixture intact.
 var secureClientCoworkShellPins = map[string]string{
-	"closed_legacy_delfalse/claudecode/claude-code-hook.sh": "535ed3c7f34ec76ba1ee6380f9ccc05a969a4a44954f802ab0ff4a359a3ed738",
-	"closed_legacy_deltrue/claudecode/claude-code-hook.sh":  "cc9dfdab9583c1b35476770c7986eddd2cb0754891c0b7052849ab0a6aaabdcd",
-	"closed_scoped_delfalse/claudecode/claude-code-hook.sh": "bdf8d14796cebcac46624e585adee1cc3356fabfa52d85ae2fe7b8d9aa685e25",
-	"closed_scoped_deltrue/claudecode/claude-code-hook.sh":  "26a5b4b8ef27dc3ee87899846e0c5613cf52e1748096c5597d126e65a0b9c85e",
-	"open_legacy_delfalse/claudecode/claude-code-hook.sh":   "c709f0d458af991595432bf962781aa66fdd052dd1b4f2e630e7b9c1524b6a58",
-	"open_legacy_deltrue/claudecode/claude-code-hook.sh":    "dbd4e57280c82293f3bf71ab75a9b6b241f94c679f87c42628b285cd5397e08d",
-	"open_scoped_delfalse/claudecode/claude-code-hook.sh":   "9e035ef8a2994b33b30d4cede265b6b85299b7577f772c3a0d1c38fa8abde687",
-	"open_scoped_deltrue/claudecode/claude-code-hook.sh":    "8d4c41e4f02e16a9125e5b21f33abb048dcdffad8fc3878a84dc3e87ed1d7930",
+	"closed_legacy_delfalse/claudecode/claude-code-hook.sh": "c0dad2e26617ec1c1afd3a3325c87eef41db87e6cc6b66b34bfc0d26fd2a8509",
+	"closed_legacy_deltrue/claudecode/claude-code-hook.sh":  "b8a352103a4f53c1e496470d0383edab3d67c748fe35954a25f5280e5252d198",
+	"closed_scoped_delfalse/claudecode/claude-code-hook.sh": "cc923a900a7743975282ca71927a4ea734172b1755e7f92862cd237699d68421",
+	"closed_scoped_deltrue/claudecode/claude-code-hook.sh":  "0c6ee6f26f565444488db08c116f12cf89dad06ab1ca46b7da5dd4dc635092d5",
+	"open_legacy_delfalse/claudecode/claude-code-hook.sh":   "0ed55dc8e3c6a13cd841ebcc0dc9f0f9fcb935026c8a7f9b23e84b285320b57d",
+	"open_legacy_deltrue/claudecode/claude-code-hook.sh":    "f5b6bd887e440ba3604019462485d3d4e84f8328045550c0e785f2b5dd931403",
+	"open_scoped_delfalse/claudecode/claude-code-hook.sh":   "c70fad76d29ec26fdd33194d1d1760c919dca0d0ce6c1a4c9be768a3005b7cfa",
+	"open_scoped_deltrue/claudecode/claude-code-hook.sh":    "8d69a2b9e05961fba96f258695e165c74f9083de1db359167dbf16c76412f611",
 }
 
 // TestSecureClientShellRendersKeepPrePerfBytes pins every Secure Client shell
@@ -106,6 +106,6 @@ func TestSecureClientShellRendersKeepPrePerfBytes(t *testing.T) {
 			t.Errorf("... and %d more", len(bad)-20)
 			break
 		}
-		t.Errorf("Secure Client render %s differs from its pinned bytes", key)
+		t.Errorf("Secure Client render %s differs from its pinned bytes: got %s, want %s", key, got[key], golden.Renders[key])
 	}
 }

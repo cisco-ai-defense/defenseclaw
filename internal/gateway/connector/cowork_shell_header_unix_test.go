@@ -140,6 +140,33 @@ func TestClaudeShellHookSendsTheCoworkContext(t *testing.T) {
 	}
 }
 
+func TestSecureClientCoworkShellHeaderKeepsSessionWithOversizedPaths(t *testing.T) {
+	engine := coworkEngineCopy(t, filepath.Join("Library", "Application Support", "Claude", "claude-code", "2.1.309"))
+	const session = "cowork-session"
+	var paths []string
+	for suffix := 'a'; suffix <= 'h'; suffix++ {
+		paths = append(paths, `"/`+strings.Repeat(string(suffix), 799)+`"`)
+	}
+	for _, count := range []int{7, 8} {
+		header := coworkShellHookRun(t, engine, []string{
+			hookexec.CoworkEnvFlag + "=1",
+			hookexec.CoworkEnvSessionID + "=" + session,
+			hookexec.CoworkEnvWorkspaceHostPaths + "=[" + strings.Join(paths[:count], ",") + "]",
+		}, true)
+		cowork, ok := hookexec.ParseCoworkHeader(header)
+		if !ok || cowork.SessionID != session {
+			t.Fatalf("%d paths: Cowork header (%d bytes) lost session attribution: %+v, %v", count, len(header), cowork, ok)
+		}
+		want := count
+		if count == 8 {
+			want = 0
+		}
+		if len(cowork.WorkspaceHostPaths) != want {
+			t.Fatalf("%d paths: gateway received %d paths, want %d", count, len(cowork.WorkspaceHostPaths), want)
+		}
+	}
+}
+
 // The shell hook's engine check is rendered from the tables the native runner
 // classifies by (GAP-0029): an engine in the engine folder of every Claude
 // Desktop data root of every OS, in any case, and the Desktop app markers are
