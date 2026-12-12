@@ -91,6 +91,16 @@ func v2LooksNativePowerShellCommand(cmd string) bool {
 		strings.Contains(trimmed, `'\''`) || strings.Contains(trimmed, "<<") || strings.Contains(trimmed, ` \;`) {
 		return false
 	}
+	if strings.Contains(low, "[system.io.") || strings.Contains(low, "[io.") ||
+		strings.Contains(low, "new-object ") || strings.Contains(low, "system.io.") ||
+		strings.Contains(trimmed, "@'") || strings.Contains(trimmed, `@"`) ||
+		strings.Contains(cmd, "<#") || strings.Contains(low, "$env:") || strings.Contains(low, "${env:") ||
+		!strings.Contains(low, "->") && (strings.Contains(low, "::open") || strings.Contains(low, "::writeall") ||
+			strings.Contains(low, "::appendall") || strings.Contains(low, "::create(") ||
+			strings.Contains(low, "::copy(") || strings.Contains(low, "::move(") ||
+			strings.Contains(low, "::delete(") || strings.Contains(low, "::readall")) {
+		return true
+	}
 	for _, verb := range []string{
 		"remove-item ", "get-content ", "set-content ", "add-content ", "out-file ",
 		"copy-item ", "move-item ", "new-item ", "clear-content ", "rename-item ",
@@ -151,15 +161,16 @@ func v2PatchTextWithRaw(tool, command string, rawArgs json.RawMessage) (string, 
 // replaces or renames a final-component symlink rather than writing through it,
 // whereas it ALWAYS follows an intermediate directory symlink (e.g. `mv a sdlink/config.yaml`).
 func v2IsMVReplaceSymlink(prog, kind, reason, targetPath string, flavor effects.Flavor, res ...fsres.Resolver) bool {
+	isMV := strings.EqualFold(prog, "mv") || strings.EqualFold(prog, "move-item") || strings.EqualFold(prog, "mi") || strings.EqualFold(prog, "move")
 	if (reason == "inode" || reason == "inode_glob") &&
 		(kind == string(effects.KindWrite) || (kind == string(effects.KindPermissionChange) && strings.EqualFold(prog, "install"))) &&
-		(strings.EqualFold(prog, "mv") || strings.EqualFold(prog, "install") || strings.EqualFold(prog, "sed")) {
+		(isMV || strings.EqualFold(prog, "install") || strings.EqualFold(prog, "sed")) {
 		return true
 	}
 	if kind != string(effects.KindWrite) {
 		return false
 	}
-	if !strings.EqualFold(prog, "mv") ||
+	if !isMV ||
 		(reason != effectrules.ReasonLinkExact && reason != "link") {
 		return false
 	}

@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"os"
 	"path"
-	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -402,7 +401,7 @@ func trustedSedBackupReading(request trustedActionRequest) (blocked, unresolved 
 	}
 	home := request.Input.ActiveHome
 	if home == "" {
-		if h, err := os.UserHomeDir(); err == nil {
+		if h, err := os.UserHomeDir(); err == nil && (!windowsShapedPath(h) || windowsShapedPath(request.Input.CWD) || request.Input.WindowsHookHost) {
 			home = h
 		}
 	}
@@ -420,7 +419,7 @@ func sedBackupUnresolvedFindings(request trustedActionRequest, findings []RuleFi
 		if cmd, ok := trustedBashCommandInput(request.Input); ok {
 			home := request.Input.ActiveHome
 			if home == "" {
-				if h, err := os.UserHomeDir(); err == nil {
+				if h, err := os.UserHomeDir(); err == nil && (!windowsShapedPath(h) || windowsShapedPath(request.Input.CWD) || request.Input.WindowsHookHost) {
 					home = h
 				}
 			}
@@ -496,14 +495,14 @@ func operandBoundReading(request trustedActionRequest, reduced string) trustedAc
 
 // in: the call's cwd, else the directory a static cd placed a simple command
 func dotDotWalkCWD(request trustedActionRequest) string {
-	if filepath.IsAbs(request.Input.CWD) {
+	if v2IsAbsPathAny(request.Input.CWD) {
 		return request.Input.CWD
 	}
-	if filepath.IsAbs(request.evidenceCWD) {
+	if v2IsAbsPathAny(request.evidenceCWD) {
 		return request.evidenceCWD
 	}
-	if cwd := request.ResolvedWriteTargets[hookpaths.CWDKey]; filepath.IsAbs(cwd) {
-		return filepath.Clean(cwd)
+	if cwd := request.ResolvedWriteTargets[hookpaths.CWDKey]; v2IsAbsPathAny(cwd) {
+		return v2CleanPathForFlavor(cwd)
 	}
 	return ""
 }

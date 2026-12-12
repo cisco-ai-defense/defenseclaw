@@ -54,6 +54,9 @@ func v2ApplyUncertainEffectParity(
 	if !ok || strings.TrimSpace(cmd) == "" || len(cmd) > 32768 {
 		return findings
 	}
+	if v2IsCopySourceDotDotSelfNoOp(effects.Call{Command: cmd}, request.Input.CWD, request.Input.ActiveHome) {
+		return findings
+	}
 	for _, f := range findings {
 		if f.RuleID != uncertainEffectRuleID && v2FindingDominatesUncertainEffect(f) {
 			return findings
@@ -174,6 +177,7 @@ func v2ScanASTUncertainEffects(file *syntax.File, rawCmd, cwd, home string, acti
 	onlyPathAndCatHdoc := v2IsOnlyPathAndCatQuotedHeredocFile(file)
 	pathReachCmd := v2StripQuotedHeredocBodies(file, rawCmd)
 	stmtOf := v2MapCallExprStmts(file)
+	hasReadBuiltin := v2HasReadBuiltin(file)
 	syntax.Walk(file, func(n syntax.Node) bool {
 		switch node := n.(type) {
 		case *syntax.DeclClause:
@@ -216,8 +220,9 @@ func v2ScanASTUncertainEffects(file *syntax.File, rawCmd, cwd, home string, acti
 						continue
 					}
 				}
-				if name == "IFS" && (v2IsInlineReadBuiltinCall(node.Args) ||
-					(v2IsEmptyStaticWord(assign.Value) && !v2HasProtectedSurfaceReach(rawCmd, cwd, home))) {
+				if name == "IFS" && !v2AssignHasDynamicValue(assign.Value) && (v2IsInlineReadBuiltinCall(node.Args) ||
+					(v2IsEmptyStaticWord(assign.Value) && !v2HasProtectedSurfaceReach(rawCmd, cwd, home)) ||
+					(hasReadBuiltin && (!v2HasProtectedSurfaceReach(rawCmd, cwd, home) || rawVal == ":"))) {
 					continue
 				}
 				if name == "PATH" && v2IsCatWithQuotedHeredoc(preArgv, stmtOf[node]) {
@@ -405,11 +410,15 @@ func v2CheckFindUncertain(
 	hasExec := false
 	hasComplex := false
 	type findExecCall struct {
-		argv []string
+		execFlag string
+		argIndex int
+		argv     []string
 	}
 	var roots []string
 	inRoots := true
 	var execCalls []findExecCall
+	var nameTests []v2FindNameTest
+	nextNegated := false
 	for i := 0; i < len(args); i++ {
 		tok := args[i]
 		if inRoots {
@@ -421,6 +430,14 @@ func v2CheckFindUncertain(
 			}
 		}
 		switch tok {
+		case "!", "-not":
+			nextNegated = !nextNegated
+			continue
+		case "-name", "-iname":
+			if i+1 < len(args) {
+				nameTests = append(nameTests, v2FindNameTest{argIndex: i, option: tok, pattern: args[i+1], negated: nextNegated})
+				i++
+			}
 		case "-o", "-or", "-L", "-follow", "-D", "-files0-from":
 			hasComplex = true
 		case "-exec", "-ok", "-execdir", "-okdir":
@@ -431,11 +448,12 @@ func v2CheckFindUncertain(
 				}
 				if end < len(args) && end > i+1 {
 					hasExec = true
-					execCalls = append(execCalls, findExecCall{argv: args[i+1 : end]})
+					execCalls = append(execCalls, findExecCall{execFlag: tok, argIndex: i, argv: args[i+1 : end]})
 				}
 				i = end
 			}
 		}
+		nextNegated = false
 	}
 	if !hasExec {
 		return
@@ -446,7 +464,11 @@ func v2CheckFindUncertain(
 		return
 	}
 	safeRoots := v2FindRootsSafeNonBroad(roots, cwd, home)
+	rootProtected := v2FindRootsProtected(roots, cwd, home)
+	allowPyRoots := v2FindRootsAllowReadOnlyPython(roots, cwd, home)
+	secretOrSysRoots := v2FindRootsHaveSecretOrSystemSurface(roots, cwd, home)
 	for _, ec := range execCalls {
+		notExecDir := ec.execFlag != "-execdir" && ec.execFlag != "-okdir"
 		unwrapped := actionfacts.UnwrapCanonicalWrapperArgv(ec.argv)
 		if unwrapped.Uncertain || len(unwrapped.EnvAssignments) > 0 || unwrapped.ChangedDir || len(unwrapped.InnerArgv) == 0 {
 			scope, _ := actionfacts.ProtectedSurfaceReach(rawCmd, cwd, home)
@@ -460,6 +482,21 @@ func v2CheckFindUncertain(
 		}
 		if (base == "awk" || base == "gawk" || base == "mawk" || base == "nawk") &&
 			safeRoots && v2IsSafeReadOnlyAwkArgv(unwrapped.InnerArgv, cwd, home) {
+			continue
+		}
+		if v2IsSafeArchiveStripFindExec(nameTests, ec.argIndex, unwrapped.InnerArgv, cwd, home) {
+			continue
+		}
+		if !rootProtected && !v2ArgvContainsBracePlaceholder(ec.argv) && v2IsStaticNoArgInlineShellSafe(unwrapped.InnerArgv, cwd, home) {
+			continue
+		}
+		if allowPyRoots && v2IsReadOnlyInlinePythonScript(unwrapped.InnerArgv, cwd, home) {
+			continue
+		}
+		if notExecDir && v2FindRootsAreNonBroadStatic(roots, cwd, home) && v2IsStaticReadCopyFromFindPlaceholder(unwrapped.InnerArgv, cwd, home) {
+			continue
+		}
+		if notExecDir && !secretOrSysRoots && v2IsReadOnlyMetadataInlineShellScript(unwrapped.InnerArgv, cwd, home) {
 			continue
 		}
 		if strings.HasPrefix(prog, "./") || strings.HasPrefix(prog, "../") ||

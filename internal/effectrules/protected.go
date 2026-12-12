@@ -94,9 +94,13 @@ func gradeTargetWithHome(t effects.Target, state effects.TargetState, kind effec
 				}
 			}
 		}
-		if flavor == effects.FlavorPOSIX && kind == effects.KindRead &&
-			!strings.Contains(pat, "/.") && !strings.HasPrefix(pat, ".") &&
-			!patternReachesSetNoDot(pat, set, flavor) {
+		noDotPat := strings.ReplaceAll(pat, `\`, "/")
+		for strings.HasPrefix(noDotPat, "./") {
+			noDotPat = noDotPat[2:]
+		}
+		if (flavor == effects.FlavorPOSIX || flavor == effects.FlavorWindows) && kind == effects.KindRead &&
+			!strings.Contains(noDotPat, "/.") && !strings.HasPrefix(noDotPat, ".") &&
+			!patternReachesSetNoDot(noDotPat, set, flavor) {
 			return gradeNo
 		}
 		if globReachesSet(pat, set, flavor) || patternReachesSet(pat, set, flavor) {
@@ -332,6 +336,15 @@ func isDriveRootedSpelling(p string) bool {
 
 func shapedHomeRoot(p string, flavor effects.Flavor) string {
 	if flavor == effects.FlavorWindows {
+		if strings.HasPrefix(p, "/") {
+			pparts := strings.Split(strings.Trim(p, "/"), "/")
+			if len(pparts) >= 3 && (pparts[0] == "home" || strings.EqualFold(pparts[0], "users")) && pparts[1] != "" {
+				return "/" + pparts[0] + "/" + pparts[1]
+			}
+			if len(pparts) >= 2 && pparts[0] == "root" {
+				return "/root"
+			}
+		}
 		sep := string([]byte{92})
 		clean := strings.ToLower(strings.ReplaceAll(p, "/", sep))
 		parts := strings.Split(clean, sep)

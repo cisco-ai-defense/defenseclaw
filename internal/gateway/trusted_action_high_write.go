@@ -523,7 +523,7 @@ const stateWriteRuleID = "tamper.detector_state_write"
 // BOUND RULE managed tier). The verdict is the profile's
 // (profileClassFloor).
 func stateWriteSeverityFor(request trustedActionRequest) string {
-	if request.StrictPolicy || v2ProfileForRequest(request) == "strict" {
+	if request.StrictPolicy {
 		return "CRITICAL"
 	}
 	return "HIGH"

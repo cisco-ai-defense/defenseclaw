@@ -134,7 +134,7 @@ func v2AllMutatingEffectsHaveCanonicalPath(res effects.Result) bool {
 			continue
 		}
 		sawMut = true
-		if e.Target.Path == "" || !strings.HasPrefix(e.Target.Path, "/") {
+		if e.Target.Path == "" || !v2IsAbsPathAny(e.Target.Path) {
 			return false
 		}
 	}

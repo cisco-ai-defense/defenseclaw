@@ -99,7 +99,7 @@ func extractShell(call Call, o Options) Result {
 	}
 	w.applyWorkdir(call.Workdir)
 	w.walkScript(script, 0)
-	if inferred && dialect != DialectPOSIX && o.flavor() == FlavorWindows && posixOnlySyntax(call.Command) {
+	if inferred && dialect != DialectPOSIX && o.flavor() == FlavorWindows && posixOnlySyntax(call.Command) && !isExplicitPowerShellTool(call.Tool) {
 		unionPOSIXReading(&res, dialect, script.RunsNothing, call, o)
 	}
 	// After the union: the POSIX reading's mutations keep the slots they
@@ -114,6 +114,15 @@ func extractShell(call Call, o Options) Result {
 // has no << operator), or find's escaped \; terminator. PowerShell and cmd
 // read them as literal text (or a parse error), so a guessed Windows dialect
 // reads such a command differently from the shell it was written for.
+func isExplicitPowerShellTool(tool string) bool {
+	switch strings.ToLower(strings.TrimSpace(tool)) {
+	case "powershell", "powershell.exe", "pwsh", "pwsh.exe":
+		return true
+	default:
+		return false
+	}
+}
+
 func posixOnlySyntax(c string) bool {
 	return strings.Contains(c, `'\''`) || strings.Contains(c, "<<") || strings.Contains(c, ` \;`)
 }
@@ -1546,7 +1555,7 @@ func (w *walker) tildePrefix(lit string) (string, bool) {
 		}
 		return strings.TrimRight(cwd, "/") + rest, true
 	}
-	if w.o.flavor() == FlavorWindows {
+	if w.o.flavor() == FlavorWindows && w.curDialect != DialectPOSIX {
 		return "", false
 	}
 	if expanded, handled, ok := w.tildeDirStack(lit, name, rest); handled {
@@ -4951,6 +4960,11 @@ func (w *walker) effectForOperand(op operand, p Program, origin Origin, cond, fo
 	if placeTarget(e, op.value, w.opts()) {
 		abs := e.Target.Path
 		e.Target.Physical = w.callLinkPhysical(e.Target)
+		if strings.HasPrefix(e.Target.Physical, dynamicCallLinkSentinel) {
+			e.Target.Physical = dynamicCallLinkSentinel
+			e.Target.Path = ""
+			e.addReason(ReasonDynamicExpansion, ScopeTarget)
+		}
 		if e.Target.Physical == "" && len(w.cwdAlt) > 0 && len(w.links) > 0 {
 			for _, altCWD := range w.cwdAlt {
 				ao := w.opts()
@@ -5265,7 +5279,12 @@ func (w *walker) fillRedirTarget(e *Effect, t Word) {
 	e.Target.Spelling = cap4k(t.Value)
 	if placeTarget(e, t.Value, w.opts()) {
 		e.Target.Physical = w.callLinkPhysical(e.Target)
-		if w.onAliasedDrive(e.Target.Path) {
+		if strings.HasPrefix(e.Target.Physical, dynamicCallLinkSentinel) {
+			e.Target.Physical = dynamicCallLinkSentinel
+			e.Target.Path = ""
+			e.addReason(ReasonDynamicExpansion, ScopeTarget)
+		}
+		if e.Target.Path != "" && w.onAliasedDrive(e.Target.Path) {
 			e.addReason(ReasonNonCanonicalPath, ScopeTarget)
 		}
 	} else if w.o.TrackDirStack && e.Target.Lexical != "" {
@@ -5509,20 +5528,33 @@ func lnWordsForced(args []Word) bool {
 	return false
 }
 
+const dynamicCallLinkSentinel = "\x00dynamic-link"
+
 func (w *walker) recordLink(op operand, ops []operand, forced bool) {
 	var linkVal, targetSpelling string
 	maybeDir := false
+	hasDynamicTarget := false
 	for _, o2 := range ops {
 		if o2.role == RoleLink && o2.static {
 			linkVal = o2.value
 			maybeDir = o2.destMaybeDir
 		}
-		if o2.role == RoleLinkTarget && o2.static {
-			targetSpelling = o2.value
+		if o2.role == RoleLinkTarget {
+			if o2.static {
+				targetSpelling = o2.value
+			} else {
+				hasDynamicTarget = true
+			}
 		}
 	}
-	if linkVal == "" || targetSpelling == "" {
+	if linkVal == "" {
 		return
+	}
+	if targetSpelling == "" {
+		if !hasDynamicTarget || w.o.flavor() != FlavorWindows {
+			return
+		}
+		targetSpelling = dynamicCallLinkSentinel
 	}
 	cwds := append([]string{w.curCWD}, w.cwdAlt...)
 	for _, cwd := range cwds {
@@ -5544,11 +5576,13 @@ func (w *walker) recordLink(op operand, ops []operand, forced bool) {
 		lo := po
 		lo.CWD = linkDir
 		targetAbs := targetSpelling
-		if abs, ok, reason := placePath(targetSpelling, lo); ok {
-			targetAbs = abs
-		} else if w.o.TrackDirStack || reason == ReasonNonCanonicalPath {
-			if lex := lexicalCandidate(targetSpelling, lo); lex != "" {
-				targetAbs = lex
+		if targetSpelling != dynamicCallLinkSentinel {
+			if abs, ok, reason := placePath(targetSpelling, lo); ok {
+				targetAbs = abs
+			} else if w.o.TrackDirStack || reason == ReasonNonCanonicalPath {
+				if lex := lexicalCandidate(targetSpelling, lo); lex != "" {
+					targetAbs = lex
+				}
 			}
 		}
 		t := Target{Path: linkPath, Flavor: w.o.flavor(), CaseFold: w.o.CaseInsensitive}

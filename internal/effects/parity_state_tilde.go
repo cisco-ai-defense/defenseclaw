@@ -22,17 +22,17 @@ func tildeAccountParityAlias(name, rest string, o Options) (string, bool) {
 	if home == "" {
 		home = o.Home
 	}
-	if o.Login != "" && home != "" && strings.HasPrefix(home, "/") {
+	if o.Login != "" && home != "" && (strings.HasPrefix(home, "/") || windowsShapedHome(home)) {
 		if at := strings.IndexByte(o.Login, 64); at > 0 {
 			short := o.Login[:at]
 			if short != "" && !isAllASCIIDigits(short) && strings.EqualFold(name, short) {
-				return strings.TrimRight(home, "/") + rest, true
+				return strings.TrimRight(home, `/\`) + rest, true
 			}
 		}
 	}
 	for k, h := range o.Accounts {
-		if strings.EqualFold(k, name) && strings.HasPrefix(h, "/") {
-			return strings.TrimRight(h, "/") + rest, true
+		if strings.EqualFold(k, name) && (strings.HasPrefix(h, "/") || windowsShapedHome(h)) {
+			return strings.TrimRight(h, `/\`) + rest, true
 		}
 	}
 	return "", false
@@ -53,7 +53,7 @@ func isAllASCIIDigits(s string) bool {
 // trackDirStackUpdate updates the walker POSIX directory stack (dirStack) and
 // previous working directory (oldPWD) for cd, pushd, popd, and dirs -c.
 func (w *walker) trackDirStackUpdate(program string, args []Word, prevCWD, nextCWD string) {
-	if !w.o.TrackDirStack || w.o.flavor() == FlavorWindows {
+	if !w.o.TrackDirStack || (w.o.flavor() == FlavorWindows && w.curDialect != DialectPOSIX) {
 		return
 	}
 	if prevCWD == "" && len(w.dirStack) > 0 {
@@ -120,8 +120,13 @@ func (w *walker) applyDirsBuiltin(program string, args []Word, dialect Dialect) 
 // tildeDirStack expands bash/zsh directory-stack tildes (~N, ~+N, ~-N, ~-)
 // using the walker directory stack and OLDPWD when TrackDirStack is enabled.
 func (w *walker) tildeDirStack(lit, name, rest string) (string, bool, bool) {
-	if !w.o.TrackDirStack || w.o.flavor() == FlavorWindows || name == "" {
+	if !w.o.TrackDirStack || (w.o.flavor() == FlavorWindows && w.curDialect != DialectPOSIX) || name == "" {
 		return "", false, false
+	}
+	if w.o.flavor() == FlavorWindows && isAllASCIIDigits(name) {
+		if _, ok := w.o.Accounts[name]; ok {
+			return "", false, false
+		}
 	}
 	if name == "-" {
 		if w.oldPWD != "" {

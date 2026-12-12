@@ -41,32 +41,42 @@ type v2StateJudge struct {
 }
 
 func v2NewStateJudge(home string, request trustedActionRequest) (v2StateJudge, bool) {
-	home = strings.TrimRight(home, "/")
-	if !strings.HasPrefix(home, "/") {
+	home = strings.TrimRight(home, `/\`)
+	if !v2IsAbsPathAny(home) {
 		return v2StateJudge{}, false
 	}
-	spelledRoot := strings.TrimSuffix(home, "/") + "/.defenseclaw"
-	fold := runtime.GOOS == "darwin" || runtime.GOOS == "windows"
+	spelledRoot := strings.TrimRight(v2NormSlash(home), "/") + "/.defenseclaw"
+	fold := runtime.GOOS == "darwin" || runtime.GOOS == "windows" || windowsShapedPath(home)
 	under := func(value, root string) bool {
-		if fold {
-			value, root = strings.ToLower(value), strings.ToLower(root)
-		}
-		return value == root || strings.HasPrefix(value, strings.TrimSuffix(root, "/")+"/")
+		return v2HasPathPrefix(value, root, fold)
 	}
 	resolve := func(p string) (string, bool) {
 		if request.ResolvedWriteTargets != nil {
-			if v, ok := request.ResolvedWriteTargets[p]; ok && strings.HasPrefix(v, "/") {
-				return filepath.Clean(v), true
+			if v, ok := request.ResolvedWriteTargets[p]; ok && v2IsAbsPathAny(v) {
+				return v2NormSlash(v), true
 			}
-			if v, ok := request.ResolvedWriteTargets[hookpaths.DirectoryFactPrefix+p]; ok && strings.HasPrefix(v, "/") {
-				return filepath.Clean(v), true
+			if v, ok := request.ResolvedWriteTargets[hookpaths.DirectoryFactPrefix+p]; ok && v2IsAbsPathAny(v) {
+				return v2NormSlash(v), true
+			}
+			if windowsShapedPath(p) {
+				wp := v2CleanPathForFlavor(p)
+				if v, ok := request.ResolvedWriteTargets[wp]; ok && v2IsAbsPathAny(v) {
+					return v2NormSlash(v), true
+				}
+				if v, ok := request.ResolvedWriteTargets[hookpaths.DirectoryFactPrefix+wp]; ok && v2IsAbsPathAny(v) {
+					return v2NormSlash(v), true
+				}
 			}
 		}
 		if request.ProtectedHomeHook || request.SkipLocalFilesystemResolution {
 			return "", false
 		}
-		if r, ok := hookpaths.ResolveWriteTarget(p); ok && strings.HasPrefix(r, "/") {
-			return filepath.Clean(r), true
+		probe := p
+		if windowsShapedPath(home) {
+			probe = v2CleanPathForFlavor(p)
+		}
+		if r, ok := hookpaths.ResolveWriteTarget(probe); ok && v2IsAbsPathAny(r) {
+			return v2NormSlash(r), true
 		}
 		return "", false
 	}
@@ -125,9 +135,9 @@ type v2InlineArchiveResult struct {
 
 func v2EvalInlineAndArchiveState(request trustedActionRequest, facts actionfacts.Facts, command string) v2InlineArchiveResult {
 	var out v2InlineArchiveResult
-	home := strings.TrimRight(facts.ActiveHome, "/")
+	home := strings.TrimRight(facts.ActiveHome, `/\`)
 	if home == "" {
-		home = strings.TrimRight(request.Input.ActiveHome, "/")
+		home = strings.TrimRight(request.Input.ActiveHome, `/\`)
 	}
 	cwd := v2EffectiveStateCWD(request, facts)
 	judge, ok := v2NewStateJudge(home, request)
@@ -154,7 +164,7 @@ func v2EvalInlineAndArchiveState(request trustedActionRequest, facts actionfacts
 						memo = hookpaths.NewTargetMemo()
 					}
 					mentioned = memo.ActionStateTargetMention(command, request.Input.CWD, home) ||
-						hookpaths.CommandMentionsPath(command, home, home+"/.defenseclaw")
+						hookpaths.CommandMentionsPath(command, home, v2JoinPathForFlavor(home, ".defenseclaw"))
 				}
 				if !mentioned {
 					continue
@@ -232,7 +242,7 @@ func v2ApplyInlineAndArchiveStateParity(ctx context.Context, request trustedActi
 				fctx = context.Background()
 			}
 			fctx = context.WithValue(fctx, v2FindExecGuardKey{}, struct{}{})
-			home := strings.TrimRight(request.Input.ActiveHome, "/")
+			home := strings.TrimRight(request.Input.ActiveHome, `/\`)
 			children := hookpaths.FindExecChildCommands(command, request.Input.CWD, home)
 			for _, child := range children[:min(len(children), 4)] {
 				twin := operandBoundReading(request, child)

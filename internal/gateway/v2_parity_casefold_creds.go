@@ -6,6 +6,7 @@ package gateway
 
 import (
 	"path"
+	"runtime"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -140,7 +141,11 @@ func v2AdjustCaseFoldAndWindowsCredentialWrites(
 							totalWinReads++
 							if opened, ok, err := windowsOpenedPath(cand, spellingVerbatim); ok && err == nil && opened != "" {
 								resolvedWinReads++
-								if spec, mok := v2MatchWindowsCredTarget(rawRead, activeHome, cwd, cwd, spellingVerbatim); mok {
+								spec, mok := v2MatchWindowsCredTarget(opened, activeHome, cwd, cwd, false)
+								if !mok {
+									spec, mok = v2MatchWindowsCredTarget(rawRead, activeHome, cwd, cwd, spellingVerbatim)
+								}
+								if mok {
 									if spec.ruleID == "PATH-NETRC" {
 										readNetrc = true
 									}
@@ -160,10 +165,12 @@ func v2AdjustCaseFoldAndWindowsCredentialWrites(
 			}
 			continue
 		}
-		if sp := strings.Trim(strings.TrimSpace(e.Target.Spelling), `"'`); len(sp) >= 3 &&
-			((sp[0] >= 'a' && sp[0] <= 'z') || (sp[0] >= 'A' && sp[0] <= 'Z')) &&
-			sp[1] == ':' && sp[2] != '\\' && sp[2] != '/' {
-			continue
+		if surf != effects.SurfacePatch {
+			if sp := strings.Trim(strings.TrimSpace(e.Target.Spelling), `"'`); len(sp) >= 3 &&
+				((sp[0] >= 'a' && sp[0] <= 'z') || (sp[0] >= 'A' && sp[0] <= 'Z')) &&
+				sp[1] == ':' && sp[2] != '\\' && sp[2] != '/' {
+				continue
+			}
 		}
 		totalMut++
 		effCWD := cwd
@@ -176,17 +183,44 @@ func v2AdjustCaseFoldAndWindowsCredentialWrites(
 				effCWD = path.Dir(e.Target.Path)
 			}
 		}
-		rawCandidates := []string{e.Target.Spelling, e.Target.Path, e.Target.Physical}
-		if !isWinHost && !request.ProtectedHomeHook && !request.SkipLocalFilesystemResolution &&
+		isNoFollowDelete := e.Kind == effects.KindDelete && !e.Target.Subtree
+		var rawCandidates []string
+		if isNoFollowDelete {
+			rawCandidates = []string{e.Target.Spelling, e.Target.Path}
+		} else {
+			rawCandidates = []string{e.Target.Spelling, e.Target.Path, e.Target.Physical}
+		}
+		if !request.ProtectedHomeHook && !request.SkipLocalFilesystemResolution &&
 			(surf == effects.SurfaceFileTool || surf == effects.SurfacePatch) {
 			rsv := v2Req.Resolver
 			if rsv == nil {
 				rsv = fsres.NewMemo(fsres.NewOS(cwd))
 			}
 			probe := firstNonEmpty(e.Target.Path, e.Target.Spelling)
-			if probe != "" && !v2IsWindowsPathSpelling(probe) {
-				if r := rsv.Resolve(probe, effects.FlavorPOSIX); !r.Unanswered && r.Physical != "" {
-					rawCandidates = append(rawCandidates, r.Physical)
+			if probe != "" {
+				if isWinHost && runtime.GOOS == "windows" {
+					if isNoFollowDelete {
+						dir, base := v2DirPathForFlavor(probe), path.Base(v2NormSlash(probe))
+						if base != "" && base != "." && base != "/" {
+							if r := rsv.Resolve(dir, effects.FlavorWindows); !r.Unanswered && r.Physical != "" {
+								rawCandidates = append(rawCandidates, v2JoinPathForFlavor(r.Physical, base))
+							}
+						}
+					} else if r := rsv.Resolve(probe, effects.FlavorWindows); !r.Unanswered && r.Physical != "" {
+						rawCandidates = append(rawCandidates, r.Physical)
+					}
+				} else if !isWinHost && !v2IsWindowsPathSpelling(probe) {
+					if isNoFollowDelete {
+						cleanProbe := path.Clean(strings.ReplaceAll(probe, `\`, "/"))
+						dir, base := path.Dir(cleanProbe), path.Base(cleanProbe)
+						if base != "" && base != "." && base != "/" {
+							if r := rsv.Resolve(dir, effects.FlavorPOSIX); !r.Unanswered && r.Physical != "" {
+								rawCandidates = append(rawCandidates, path.Join(r.Physical, base))
+							}
+						}
+					} else if r := rsv.Resolve(probe, effects.FlavorPOSIX); !r.Unanswered && r.Physical != "" {
+						rawCandidates = append(rawCandidates, r.Physical)
+					}
 				}
 			}
 		}

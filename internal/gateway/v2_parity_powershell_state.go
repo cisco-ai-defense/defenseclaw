@@ -22,6 +22,11 @@ import (
 // unknown reports no proven write but a .NET open that may write active state
 // by a mode or path known only at run time.
 func provenPowerShellStateWrite(request trustedActionRequest) (proven, unknown bool) {
+	if wdState, wdBenign := v2EvalPWSHWorkingDirState(request); wdState {
+		return true, false
+	} else if wdBenign {
+		return false, false
+	}
 	for _, command := range powerShellReadingCommands(request) {
 		written, maybe := provenPowerShellStateWriteOf(request, command)
 		if written {
@@ -124,10 +129,10 @@ func v2StateHomePath(value, home, cwd string) (string, bool) {
 			return "", false
 		}
 		return home + value[1:], true
-	case strings.HasPrefix(value, "/"):
+	case v2IsAbsPathAny(value):
 		return value, true
-	case cwd != "" && strings.HasPrefix(cwd, "/"):
-		return strings.TrimRight(cwd, "/") + "/" + value, true
+	case cwd != "" && v2IsAbsPathAny(cwd):
+		return v2JoinPathForFlavor(cwd, value), true
 	default:
 		return "", false
 	}
@@ -135,9 +140,9 @@ func v2StateHomePath(value, home, cwd string) (string, bool) {
 
 func v2DotDotWalkSpelling(candidate actionfacts.PathFact, request trustedActionRequest) (string, bool) {
 	cwd := ""
-	if filepath.IsAbs(request.Input.CWD) {
+	if v2IsAbsPathAny(request.Input.CWD) {
 		cwd = request.Input.CWD
-	} else if filepath.IsAbs(request.evidenceCWD) {
+	} else if v2IsAbsPathAny(request.evidenceCWD) {
 		cwd = request.evidenceCWD
 	}
 	raw, ok := hookpaths.RawDotDotOperandForFact(candidate, cwd)
@@ -369,7 +374,7 @@ func v2ApplyPowerShellCradleParity(request trustedActionRequest, ensureFacts fun
 		}
 		return out
 	}
-	if !completeEnforce && !trustedPowerShellExecutionTool(request.Input.Tool) && strings.Contains(rawCmd, ">") && !reducedRedirect {
+	if !completeEnforce && (!trustedPowerShellExecutionTool(request.Input.Tool) || (request.Connector == "codex" && v2IsPowerShellLauncherCmd(rawCmd))) && strings.Contains(rawCmd, ">") && !reducedRedirect {
 		if !facts.Authoritative() || facts.Parse.Status != actionfacts.StatusComplete {
 			return dropIWR(findings)
 		}
@@ -428,6 +433,10 @@ func v2DropPowerShellWhatIfPreviewFindings(request trustedActionRequest, ensureF
 	facts := ensureFacts()
 	if !facts.Authoritative() || facts.Parse.Status != actionfacts.StatusComplete ||
 		len(facts.Commands) != 1 || len(facts.Commands[0].Redirects) != 0 || facts.Commands[0].Effect != actionfacts.EffectPreview {
+		return findings
+	}
+	prog := strings.ToLower(strings.TrimSpace(facts.Commands[0].Program))
+	if prog == "copy-item" || prog == "cpi" || prog == "cp" {
 		return findings
 	}
 	return slices.DeleteFunc(findings, func(f RuleFinding) bool {

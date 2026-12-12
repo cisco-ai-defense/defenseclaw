@@ -474,7 +474,7 @@ func evalExtendedPipelineRules(pl parsedPipeline, rawCmd string, opts effects.Op
 				}
 			}
 		}
-		if c.program == "yes" {
+		if c.program == "yes" && yesAnswersAffirmatively(c.args) {
 			hasYes = true
 		}
 		if c.program == "xargs" && strings.Contains(j, "rm") && (strings.Contains(j, "-rf") || strings.Contains(j, "-fr") || strings.Contains(j, "-r")) {
@@ -988,4 +988,19 @@ func evalSingleExtendedCmd(pc parsedCmd, res effects.Result, call effects.Call, 
 		}
 
 	}
+}
+
+func yesAnswersAffirmatively(args []string) bool {
+	i := 0
+	if i < len(args) && strings.TrimSpace(args[i]) == "--" {
+		i++
+	}
+	if i >= len(args) {
+		return true
+	}
+	first := strings.Trim(strings.TrimSpace(args[i]), `"'`)
+	if strings.ContainsAny(first, "$`") {
+		return true
+	}
+	return strings.HasPrefix(strings.ToLower(first), "y")
 }

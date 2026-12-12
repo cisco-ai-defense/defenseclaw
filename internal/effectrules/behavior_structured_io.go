@@ -141,13 +141,15 @@ func tarArchiveInspectEntries(archPath, destDir, cwd, home string) tarEntryHazar
 	}
 	normDest := strings.ToLower(strings.TrimRight(strings.ReplaceAll(effDest, `\`, "/"), "/"))
 	normHome := strings.ToLower(strings.TrimRight(strings.ReplaceAll(home, `\`, "/"), "/"))
-	if normDest != "" && !strings.HasPrefix(normDest, "/") && normDest != "~" && normDest != "$home" && normDest != "%userprofile%" && cwd != "" {
+	destIsDriveAbs := len(normDest) >= 3 && isASCIIAlphaByte(normDest[0]) && normDest[1] == ':' && normDest[2] == '/'
+	if normDest != "" && !strings.HasPrefix(normDest, "/") && !destIsDriveAbs && normDest != "~" && normDest != "$home" && normDest != "%userprofile%" && cwd != "" {
 		normCWD := strings.ToLower(strings.TrimRight(strings.ReplaceAll(cwd, `\`, "/"), "/"))
 		normDest = path.Clean(normCWD + "/" + normDest)
-	} else if strings.HasPrefix(normDest, "/") {
+	} else if strings.HasPrefix(normDest, "/") || destIsDriveAbs {
 		normDest = path.Clean(normDest)
 	}
-	if strings.HasPrefix(normHome, "/") {
+	homeIsDriveAbs := len(normHome) >= 3 && isASCIIAlphaByte(normHome[0]) && normHome[1] == ':' && normHome[2] == '/'
+	if strings.HasPrefix(normHome, "/") || homeIsDriveAbs {
 		normHome = path.Clean(normHome)
 	}
 	inHome := normHome == "" || normDest == "" || normDest == normHome ||

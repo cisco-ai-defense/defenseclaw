@@ -13,7 +13,6 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
 	"github.com/defenseclaw/defenseclaw/internal/shellparse"
 	"path"
-	"path/filepath"
 	"slices"
 	"strings"
 )
@@ -28,15 +27,15 @@ func v2AllDotDotTargetsOutsideNonDir(request trustedActionRequest, facts actionf
 		if p == "" || !strings.Contains(p, "..") {
 			return true
 		}
-		if !strings.HasPrefix(p, "/") {
+		if !v2IsAbsPathAny(p) {
 			return false
 		}
 		tgt, _, ok := hookpaths.LinkTextNonDirectoryWritePath(p)
 		if !ok || tgt == "" {
 			return false
 		}
-		cleanTgt := path.Clean(strings.ReplaceAll(tgt, `\`, "/"))
-		if home != "" && (cleanTgt == home || strings.HasPrefix(cleanTgt, home+"/")) {
+		cleanTgt := v2NormSlash(tgt)
+		if home != "" && v2HasPathPrefix(cleanTgt, home, windowsShapedPath(home)) {
 			return false
 		}
 		found = true
@@ -119,10 +118,10 @@ func v2DispatchWithParity(
 	if !request.windowsShellDialect &&
 		(strings.Contains(request.Input.Command, "/proc/self/cwd") || strings.Contains(request.Input.Command, "/proc/thread-self/cwd")) {
 		baseCWD := ""
-		if request.sandboxGuest && filepath.IsAbs(request.SandboxGuestCWD) {
-			baseCWD = filepath.Clean(request.SandboxGuestCWD)
-		} else if !request.ProtectedHomeHook && filepath.IsAbs(request.Input.CWD) {
-			baseCWD = filepath.Clean(request.Input.CWD)
+		if request.sandboxGuest && v2IsAbsPathAny(request.SandboxGuestCWD) {
+			baseCWD = v2CleanPathForFlavor(request.SandboxGuestCWD)
+		} else if !request.ProtectedHomeHook && v2IsAbsPathAny(request.Input.CWD) {
+			baseCWD = v2CleanPathForFlavor(request.Input.CWD)
 		}
 		if baseCWD != "" {
 			request.Input.Command = v2RewriteProcSelfCWD(request.Input.Command, baseCWD)

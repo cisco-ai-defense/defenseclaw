@@ -494,6 +494,7 @@ func v2IsInPlaceReplaceSymlink(
 type v2ParityClientResolver struct {
 	client             *fsres.Client
 	evidence           map[string]string
+	winIdx             map[string]string
 	cwd                string
 	omittedPlain       map[string]bool
 	strict             bool
@@ -530,7 +531,7 @@ func v2NewProtectedHomeResolverForRequest(request trustedActionRequest, cwd stri
 		evidence[hookpaths.ActionDecisionKey] != hookpaths.ProtectedTargetDecision &&
 		evidence[hookpaths.UnprovenReasonKey] == "" &&
 		!v2HasOpaqueScope(evidence) &&
-		strings.HasPrefix(evidence[hookpaths.CWDKey], "/") {
+		v2IsAbsPathAny(evidence[hookpaths.CWDKey]) {
 		if bashCmd != "" && !strings.Contains(bashCmd, ">") &&
 			(!strict || evidence[hookpaths.BudgetKey] != "1" || len(strings.Fields(bashCmd)) > hookpaths.MaxWriteTargets) {
 			cleared = true
@@ -544,6 +545,7 @@ func v2NewProtectedHomeResolverForRequest(request trustedActionRequest, cwd stri
 		Resolver: fsres.NewMemo(&v2ParityClientResolver{
 			client:             client,
 			evidence:           evidence,
+			winIdx:             v2BuildWinEvidenceLookup(evidence),
 			cwd:                clientCWD,
 			omittedPlain:       hookpaths.OmittedPlainOperands(evidence),
 			strict:             strict,
@@ -563,16 +565,22 @@ func (r *v2ParityClientResolver) Resolve(p string, flavor effects.Flavor) fsres.
 	if !got.Unanswered || r.evidence == nil || p == "" {
 		return got
 	}
-	if v, explicit := r.evidence[p]; explicit && (v == "" || v == "?") {
-		hasLinkText := v == "" && (strings.Contains(p, "..") || (!r.strict && r.command == "")) && r.evidence[hookpaths.LinkTextFactPrefix+p] != "" && r.evidence[hookpaths.LinkTextFactPrefix+p] != "?"
+	if v, explicit := v2EvidenceGet(r.evidence, r.winIdx, "", p, flavor); explicit && (v == "" || v == "?") {
+		if v == "" {
+			if phys, ok := v2EvidenceResolveNonExistentOrdinaryLeaf(r.evidence, r.winIdx, p, r.cwd, flavor); ok {
+				return fsres.Resolution{Link: effects.LinkNone, Physical: phys, Exists: fsres.No, IsDir: fsres.No, IsSymlink: fsres.No}
+			}
+		}
+		ltVal, _ := v2EvidenceGet(r.evidence, r.winIdx, hookpaths.LinkTextFactPrefix, p, flavor)
+		hasLinkText := v == "" && (strings.Contains(p, "..") || (!r.strict && r.command == "")) && ltVal != "" && ltVal != "?"
 		canResolveLinkChild := v == "" &&
 			r.evidence[hookpaths.UnprovenReasonKey] == "" &&
 			r.evidence[hookpaths.ActionDecisionKey] == "" &&
 			v2CommandMayCreateLink(r.command) && !strings.ContainsAny(r.command, ";&|") &&
 			!v2TextMentionsSSHTarget(r.command)
-		if !hasLinkText && !canResolveLinkChild && (r.evidence[hookpaths.OpaqueScopeFactPrefix+p] != "c" ||
-			r.evidence[hookpaths.ReadingTargetPrefix+p] == "" ||
-			r.evidence[hookpaths.ReadingTargetPrefix+p] == "?") {
+		opqVal, _ := v2EvidenceGet(r.evidence, r.winIdx, hookpaths.OpaqueScopeFactPrefix, p, flavor)
+		rtVal, _ := v2EvidenceGet(r.evidence, r.winIdx, hookpaths.ReadingTargetPrefix, p, flavor)
+		if !hasLinkText && !canResolveLinkChild && (opqVal != "c" || rtVal == "" || rtVal == "?") {
 			return got
 		}
 	}
@@ -588,19 +596,17 @@ func (r *v2ParityClientResolver) Resolve(p string, flavor effects.Flavor) fsres.
 			IsSymlink: fsres.No,
 		}
 	}
-	if rt := r.evidence[hookpaths.ReadingTargetPrefix+p]; rt != "" && rt != "?" {
-		res := fsres.Resolution{Link: effects.LinkNone, Exists: fsres.Unknown, IsDir: fsres.Unknown, IsSymlink: fsres.Unknown}
-		if path.Clean(rt) != path.Clean(p) {
+	cleanP := v2CleanPathForFlavor(p)
+	if rt, ok := v2EvidenceGet(r.evidence, r.winIdx, hookpaths.ReadingTargetPrefix, p, flavor); ok && rt != "" && rt != "?" {
+		res := fsres.Resolution{Link: effects.LinkNone, Exists: fsres.Unknown, IsDir: fsres.Unknown, IsSymlink: fsres.Unknown, Physical: rt}
+		if v2NormalizeWinPathKey(rt) != v2NormalizeWinPathKey(cleanP) {
 			res.Link = effects.LinkFollowed
-			res.Physical = rt
-		} else {
-			res.Physical = rt
 		}
 		return res
 	}
-	if ip := r.evidence[hookpaths.InPlaceEntryFactPrefix+p]; ip != "" && ip != "?" {
+	if ip, ok := v2EvidenceGet(r.evidence, r.winIdx, hookpaths.InPlaceEntryFactPrefix, p, flavor); ok && ip != "" && ip != "?" {
 		link := effects.LinkNone
-		if path.Clean(ip) != path.Clean(p) {
+		if v2NormalizeWinPathKey(ip) != v2NormalizeWinPathKey(cleanP) {
 			link = effects.LinkFollowed
 		}
 		return fsres.Resolution{
@@ -611,7 +617,6 @@ func (r *v2ParityClientResolver) Resolve(p string, flavor effects.Flavor) fsres.
 			IsSymlink: fsres.Unknown,
 		}
 	}
-	cleanP := path.Clean(p)
 	explicitUnknown := false
 	if val, explicit := r.evidence[p]; explicit && (val == "" || val == "?") {
 		explicitUnknown = true
@@ -632,13 +637,14 @@ func (r *v2ParityClientResolver) Resolve(p string, flavor effects.Flavor) fsres.
 			}
 		}
 	}
-	if lt := r.evidence[hookpaths.LinkTextFactPrefix+p]; lt != "" && lt != "?" {
+	if lt, ok := v2EvidenceGet(r.evidence, r.winIdx, hookpaths.LinkTextFactPrefix, p, flavor); ok && lt != "" && lt != "?" {
 		target := lt
-		if !strings.HasPrefix(target, "/") {
-			target = path.Clean(path.Join(path.Dir(cleanP), target))
+		if !v2IsAbsPathAny(target) {
+			target = v2JoinPathForFlavor(v2DirPathForFlavor(cleanP), target)
 		}
+		lowTarget := strings.ToLower(v2NormSlash(target))
 		if !explicitUnknown || v2TextMentionsSSHTarget(target) || v2ParityIsSystemContentTarget(target) ||
-			strings.Contains(target, "/.defenseclaw/") || strings.HasSuffix(target, "/.defenseclaw") {
+			strings.Contains(lowTarget, "/.defenseclaw/") || strings.HasSuffix(lowTarget, "/.defenseclaw") {
 			return fsres.Resolution{
 				Link:      effects.LinkFollowed,
 				Physical:  target,
@@ -647,8 +653,8 @@ func (r *v2ParityClientResolver) Resolve(p string, flavor effects.Flavor) fsres.
 				IsSymlink: fsres.Unknown,
 			}
 		}
-		if explicitUnknown && strings.Contains(p, "..") && strings.HasPrefix(target, "/") &&
-			(target == cleanP || (!strings.Contains(target, "..") && path.Base(target) == path.Base(cleanP))) {
+		if explicitUnknown && strings.Contains(p, "..") && v2IsAbsPathAny(target) &&
+			(v2NormalizeWinPathKey(target) == v2NormalizeWinPathKey(cleanP) || (!strings.Contains(target, "..") && strings.EqualFold(path.Base(v2NormSlash(target)), path.Base(v2NormSlash(cleanP))))) {
 			return fsres.Resolution{
 				Link:      effects.LinkNone,
 				Physical:  target,
@@ -657,7 +663,7 @@ func (r *v2ParityClientResolver) Resolve(p string, flavor effects.Flavor) fsres.
 				IsSymlink: fsres.No,
 			}
 		}
-		if explicitUnknown && !r.strict && r.command == "" && strings.HasPrefix(target, "/") && !strings.Contains(target, "..") {
+		if explicitUnknown && !r.strict && r.command == "" && v2IsAbsPathAny(target) && !strings.Contains(target, "..") {
 			return fsres.Resolution{
 				Link:      effects.LinkFollowed,
 				Physical:  target,
@@ -686,11 +692,11 @@ func (r *v2ParityClientResolver) Resolve(p string, flavor effects.Flavor) fsres.
 		}
 		return got
 	}
-	if strings.HasPrefix(p, "/") {
+	if v2IsAbsPathAny(p) {
 		wk := hookpaths.WalkKey(p)
-		if wf := r.evidence[hookpaths.WalkFactPrefix+wk]; wf != "" && wf != "?" {
+		if wf, ok := v2EvidenceGet(r.evidence, r.winIdx, hookpaths.WalkFactPrefix, wk, flavor); ok && wf != "" && wf != "?" {
 			link := effects.LinkNone
-			if path.Clean(wf) != cleanP {
+			if v2NormalizeWinPathKey(wf) != v2NormalizeWinPathKey(cleanP) {
 				link = effects.LinkFollowed
 			}
 			return fsres.Resolution{
@@ -702,6 +708,8 @@ func (r *v2ParityClientResolver) Resolve(p string, flavor effects.Flavor) fsres.
 			}
 		}
 		// Longest-prefix walk fact match for operands descending from a walked link (e.g. dclink/../.defenseclaw/hooks).
+		normWK := v2NormSlash(wk)
+		fold := flavor == effects.FlavorWindows
 		bestPref, bestVal := "", ""
 		for k, v := range r.evidence {
 			if !strings.HasPrefix(k, hookpaths.WalkFactPrefix) || v == "" || v == "?" {
@@ -711,15 +719,16 @@ func (r *v2ParityClientResolver) Resolve(p string, flavor effects.Flavor) fsres.
 			if pref == "" || len(pref) <= len(bestPref) {
 				continue
 			}
-			if wk == pref || strings.HasPrefix(wk, pref+"/") {
-				bestPref, bestVal = pref, v
+			normPref := strings.TrimRight(v2NormSlash(pref), "/")
+			if v2HasPathPrefix(normWK, normPref, fold) {
+				bestPref, bestVal = normPref, v
 			}
 		}
 		if bestPref != "" {
-			tail := strings.TrimPrefix(wk, bestPref)
-			joined := path.Clean(bestVal + tail)
+			tail := normWK[len(bestPref):]
+			joined := v2JoinPathForFlavor(bestVal, strings.TrimPrefix(tail, "/"))
 			link := effects.LinkNone
-			if joined != cleanP {
+			if v2NormalizeWinPathKey(joined) != v2NormalizeWinPathKey(cleanP) {
 				link = effects.LinkFollowed
 			}
 			return fsres.Resolution{

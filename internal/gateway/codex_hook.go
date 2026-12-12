@@ -311,27 +311,31 @@ func (a *APIServer) evaluateCodexHookForProfile(
 			toolArgsAbsent:      req.ToolInput == nil,
 			hookEvent:           req.HookEventName,
 		}
+		codexCmdText := codexExactMapString(req.ToolInput, "command")
+		codexActiveHome := hookActiveHome(ctx)
+		codexExplicitPOSIX := (windowsHookHost() && windowsShapedPath(codexActiveHome) && explicitPOSIXPathForHome(toolCWD, codexActiveHome) && !v2HasDriveBackslash(codexCmdText)) ||
+			v2LooksUnmistakablePOSIXOrZsh(codexCmdText)
 		command, commandTool := sandboxShellCommand(ctx, "codex", req.HookEventName, toolName, actionTool, toolArgs)
-		if command == nil {
+		if command == nil && !codexExplicitPOSIX {
 			command, commandTool = codexPowerShellCommand(toolName, toolArgs)
 		}
 		actionInput := actionfacts.Input{
 			Tool:                     actionTool,
 			Args:                     toolArgs,
 			CWD:                      toolCWD,
-			ActiveHome:               hookActiveHome(ctx),
+			ActiveHome:               codexActiveHome,
 			WindowsHookHost:          windowsHookHost() && !isSandboxHookRequest(ctx),
 			ToolResourceIdentity:     resourceIdentity,
 			CredentialLineageHMACKey: activeToolValueLineageProcessKey.material,
 		}
-		windowsReadings := windowsHookHost() && !isSandboxHookRequest(ctx) &&
+		windowsReadings := windowsHookHost() && !isSandboxHookRequest(ctx) && !codexExplicitPOSIX &&
 			(cfg == nil || !cfg.SecureClientIntegration())
 		var windowsPowerShellReading *windowsHintedReading
 		grammarPlaced := false
 		if windowsReadings {
 			actionInput.WindowsPowerShellShell = windowsToolRunsPowerShell("codex", actionTool)
 			actionInput.DialectHint, windowsPowerShellReading, grammarPlaced = selectWindowsShellDialectPlacement(
-				toolName, codexExactMapString(req.ToolInput, "command"), actionInput,
+				toolName, codexCmdText, actionInput,
 			)
 		}
 		verdict = a.inspectSandboxShellToolPolicyCtx(ctx, toolRequest, trustedActionRequest{

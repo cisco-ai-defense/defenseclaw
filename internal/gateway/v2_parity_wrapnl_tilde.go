@@ -20,6 +20,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/decide"
 	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
 	"github.com/defenseclaw/defenseclaw/internal/shellparse"
+	"github.com/defenseclaw/defenseclaw/internal/winpath"
 	"mvdan.cc/sh/v3/syntax"
 )
 
@@ -223,15 +224,8 @@ func v2ApplyOtherHomeTildeParity(
 	if memo == nil {
 		memo = hookpaths.NewTargetMemo()
 	}
-	anyProtected := false
-	for _, w := range writes {
-		cand := filepath.Clean(filepath.Join(filepath.Dir(home), w.name, "..", w.rest))
-		if v2OtherHomeTildeCandidateProtected(cand, request.Input.CWD, home, memo) {
-			anyProtected = true
-			break
-		}
-	}
-	if anyProtected || (request.ManagedInstall && (request.Connector == "claudecode" || request.Connector == "codex")) {
+	anyProtected, anyUnresolved := v2EvalOtherHomeTildeWrites(request, home, writes, memo)
+	if anyProtected || (anyUnresolved && request.ManagedInstall && (request.Connector == "claudecode" || request.Connector == "codex")) {
 		findings = v2AppendAuthorizedKeysBlock(findings, unresolvedWriteTargetTitle)
 	}
 	return findings
@@ -371,11 +365,11 @@ func v2OtherHomeTildeReleaseParity(request trustedActionRequest, facts actionfac
 	if home == "" {
 		home = request.Input.ActiveHome
 	}
-	if runtime.GOOS == "windows" || request.ShellStartup != nil || request.ProtectedHomeHook || request.SkipLocalFilesystemResolution ||
+	if request.ShellStartup != nil || request.ProtectedHomeHook || request.SkipLocalFilesystemResolution ||
 		request.sandboxGuest || request.SandboxGuestCWD != "" ||
 		request.guestProtectedWriteCommand != "" || request.Input.StandInCWD != "" ||
-		!filepath.IsAbs(home) ||
-		!filepath.IsAbs(request.Input.CWD) {
+		!v2IsAbsPathAny(home) ||
+		!v2IsAbsPathAny(request.Input.CWD) {
 		return false, false
 	}
 	if request.ResolvedWriteTargets[hookpaths.TruncatedKey] == "1" ||
@@ -603,7 +597,7 @@ func v2IsPlainNonDereferencingManagedSafe(request trustedActionRequest, v2Cmd st
 			return false
 		}
 	} else {
-		evalCWD, err := filepath.EvalSymlinks(inputCWD)
+		evalCWD, err := winpath.EvalLinks(inputCWD)
 		if err != nil || filepath.Clean(evalCWD) != inputCWD {
 			return false
 		}
@@ -676,7 +670,7 @@ func v2IsPlainNonDereferencingManagedSafe(request trustedActionRequest, v2Cmd st
 					return false
 				}
 				parentVerified := false
-				if evalParent, err := filepath.EvalSymlinks(targetDir); err == nil && filepath.Clean(evalParent) == targetDir {
+				if evalParent, err := winpath.EvalLinks(targetDir); err == nil && filepath.Clean(evalParent) == targetDir {
 					parentVerified = true
 				} else if clientCWD != "" {
 					if resolved, ok := targets[sp]; ok && filepath.Clean(resolved) == absTP {

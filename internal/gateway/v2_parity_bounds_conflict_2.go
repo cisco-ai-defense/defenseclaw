@@ -462,15 +462,6 @@ func v2SplitPowerShellStatements(command string) []string {
 }
 
 func v2WithOverBudgetKitProofs(parent context.Context, request trustedActionRequest, facts *actionfacts.Facts, findings []RuleFinding) []RuleFinding {
-	if request.ProtectedHomeHook &&
-		request.ResolvedWriteTargets[hookpaths.TruncatedKey] == "1" &&
-		request.ResolvedWriteTargets[hookpaths.BudgetKey] != "1" &&
-		v2ClientEvidenceIncomplete(request.ResolvedWriteTargets) &&
-		!v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command") {
-		if cmd, ok := trustedBashCommandInput(request.Input); ok && len(cmd) <= 64<<10 && strings.Count(cmd, ">") >= hookpaths.MaxWriteTargets {
-			findings = v2AppendAuthorizedKeysBlock(findings, unreadWriteTargetTitle)
-		}
-	}
 	claims := substrateGuestClaimsFrom(parent)
 	if claims == nil {
 		return findings
@@ -545,7 +536,7 @@ func clientMapClearsKeyFiles(targets map[string]string, home string) bool {
 		if strings.HasPrefix(k, "\x00") || physical == "" || physical == "?" {
 			continue
 		}
-		if pathWithin(physical, filepath.Join(home, ".ssh")) || pathWithin(physical, filepath.Join(home, ".defenseclaw")) ||
+		if pathWithin(physical, v2JoinPathForFlavor(home, ".ssh")) || pathWithin(physical, v2JoinPathForFlavor(home, ".defenseclaw")) ||
 			slices.Contains(protected, physical) {
 			return false
 		}
@@ -560,7 +551,7 @@ func clientCarryIsUnknownMention(request trustedActionRequest, targets map[strin
 		strings.Contains(lowCmd, "scp ") || strings.Contains(lowCmd, "rsync ") {
 		return false
 	}
-	if !filepath.IsAbs(cwd) {
+	if !v2IsAbsPathAny(cwd) {
 		cwd = targets[hookpaths.CWDKey]
 	}
 	return !hookpaths.ActionMentionsNoWriteRole(command, cwd, home, dialect, targets) &&

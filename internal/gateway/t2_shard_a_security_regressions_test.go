@@ -77,10 +77,7 @@ func TestT2ShardASecurityReviewRegressions(t *testing.T) {
 		if err := os.MkdirAll(lockedProj, 0o700); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.Chmod(locked, 0); err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
+		denyDirectoryAccess(t, locked)
 		if v2IsProjectLocalShellRCControl(V2EvalRequest{CWD: lockedProj, ActiveHome: home}, call, shadow, res) {
 			t.Fatal("unreadable mode-0 CWD bypassed fail-closed ShellRC check")
 		}

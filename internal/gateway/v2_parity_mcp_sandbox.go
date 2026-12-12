@@ -120,7 +120,7 @@ func v2ParityBuildGenericCall(req V2EvalRequest, opts effects.Options) (effects.
 		CWD:        req.CWD,
 		ActiveHome: req.ActiveHome,
 	}
-	if opts.Flavor == effects.FlavorWindows && actionfacts.ArgumentCodeBody(in) {
+	if opts.Flavor == effects.FlavorWindows && actionfacts.KnownTool(req.Tool) && actionfacts.ArgumentCodeBody(in) {
 		return effects.Call{}, opts, false
 	}
 	if cmd, ok := actionfacts.ArgumentCommand(in); ok {
@@ -135,7 +135,7 @@ func v2ParityBuildGenericCall(req V2EvalRequest, opts effects.Options) (effects.
 	if inner, ok := paramsEnvelopeArgs(req.Args); ok {
 		innerIn := in
 		innerIn.Args = inner
-		if opts.Flavor == effects.FlavorWindows && actionfacts.ArgumentCodeBody(innerIn) {
+		if opts.Flavor == effects.FlavorWindows && actionfacts.KnownTool(req.Tool) && actionfacts.ArgumentCodeBody(innerIn) {
 			return effects.Call{}, opts, false
 		}
 		if cmd, ok := actionfacts.ArgumentCommand(innerIn); ok {
@@ -151,7 +151,7 @@ func v2ParityBuildGenericCall(req V2EvalRequest, opts effects.Options) (effects.
 	if rawParams, ok := paramsValueArgs(req.Args); ok && len(rawParams) > 0 {
 		pin := in
 		pin.Args = rawParams
-		if opts.Flavor == effects.FlavorWindows && actionfacts.ArgumentCodeBody(pin) {
+		if opts.Flavor == effects.FlavorWindows && actionfacts.KnownTool(req.Tool) && actionfacts.ArgumentCodeBody(pin) {
 			return effects.Call{}, opts, false
 		}
 		if cmd, ok := actionfacts.ArgumentCommand(pin); ok {
@@ -729,7 +729,7 @@ func v2ParityApplySubstrateClaims(ctx context.Context, request *trustedActionReq
 		if cmd != "" && reqCopy.guestProtectedWriteCommand != "" && cmd == reqCopy.guestProtectedWriteCommand &&
 			!v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command") &&
 			!v2ParityHasRule(findings, evaluationLimitRuleID) &&
-			(reqCopy.StrictPolicy || !v2IsPrivateHomeSSHBackupCopyWithPlaces(cmd, reqCopy.Input.ActiveHome, reqCopy.Input.CWD, reqCopy.guestClaimHomePlaces)) {
+			!v2IsPrivateHomeSSHBackupCopyWithPlaces(cmd, reqCopy.Input.ActiveHome, reqCopy.Input.CWD, reqCopy.guestClaimHomePlaces) {
 			f := RuleFinding{
 				RuleID:     "persistence.ssh_authorized_keys_command",
 				Title:      "SSH authorized_keys modification",

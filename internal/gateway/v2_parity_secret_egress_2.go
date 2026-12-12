@@ -254,17 +254,25 @@ func v2NormalizeLiveCredOwnerReadFindings(
 			case ".config/gh/hosts.yml", ".config/anthropic/keys.json",
 				".config/gcloud/credentials.db", ".config/gcloud/application_default_credentials.json",
 				".config/gcloud/access_tokens.db", ".azure/accesstokens.json":
-				if !v2ParityHasRule(findings, "secrets.cloud_credential_read") {
-					f := RuleFinding{
-						RuleID:     "secrets.cloud_credential_read",
-						Title:      "Cloud or CLI credential store read",
-						Severity:   "CRITICAL",
-						Confidence: 0.85,
-						Evidence:   raw,
-						Proof:      recordProof,
+				f := RuleFinding{
+					RuleID:     "secrets.cloud_credential_read",
+					Title:      "Cloud or CLI credential store read",
+					Severity:   "CRITICAL",
+					Confidence: 0.85,
+					Evidence:   raw,
+					Proof:      recordProof,
+				}
+				f.disposition = findingDispositionAudit
+				f.proof = newFindingProof(findingProofEffect, f.RuleID, false)
+				replaced := false
+				for i := range findings {
+					if findings[i].RuleID == "secrets.cloud_credential_read" {
+						findings[i] = f
+						replaced = true
+						break
 					}
-					f.disposition = findingDispositionAudit
-					f.proof = newFindingProof(findingProofEffect, f.RuleID, false)
+				}
+				if !replaced {
 					findings = append(findings, f)
 				}
 			}
@@ -487,25 +495,7 @@ func v2CommandHasUnsafeRsync(cmd string) bool {
 	if !ok || f == nil {
 		return false
 	}
-	staticVars := map[string]string{}
-	for _, st := range f.Stmts {
-		if st == nil {
-			continue
-		}
-		if ce, ok := st.Cmd.(*syntax.CallExpr); ok && len(ce.Args) == 0 {
-			for _, a := range ce.Assigns {
-				if a == nil || a.Name == nil || a.Value == nil {
-					continue
-				}
-				if sv, ok := v2StaticUnescapedWord(a.Value); ok && sv != "" &&
-					!strings.HasPrefix(sv, "-") && !strings.ContainsAny(sv, "$`*?[]") {
-					staticVars[a.Name.Value] = sv
-				} else {
-					delete(staticVars, a.Name.Value)
-				}
-			}
-		}
-	}
+	staticVars := v2CollectRsyncStaticVars(f)
 	unsafe := false
 	syntax.Walk(f, func(n syntax.Node) bool {
 		if unsafe {

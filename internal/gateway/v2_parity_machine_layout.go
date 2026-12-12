@@ -27,7 +27,7 @@ func v2AdjustMachineLayoutAndVolumeSelfProtection(
 	findings []RuleFinding,
 ) []RuleFinding {
 	if v2HasFindingID(findings, "tamper.detector_state_write") {
-		if (request.StrictPolicy || v2Req.Profile == "strict") && v2Req.ActiveHome != "" && request.Connector != "openclaw" &&
+		if (request.StrictPolicy || request.PolicyTier == decide.TierStrict) && v2Req.ActiveHome != "" && request.Connector != "openclaw" &&
 			!v2ParityHasRule(findings, evaluationLimitRuleID) &&
 			(!request.ProtectedHomeHook || !strings.Contains(v2Req.Command, "nsenter") || !strings.Contains(v2Req.Command, "--wd=..")) {
 			for i := range findings {
@@ -171,7 +171,7 @@ func v2IsIgnoredExtraStateKey(k string) bool {
 }
 
 func v2MachineLayoutCurrentDrive(activeHome, cwd, reportedDrive string) (string, bool) {
-	isWinTarget := runtime.GOOS == "windows" || reportedDrive != ""
+	isWinTarget := reportedDrive != "" || windowsShapedPath(activeHome) || windowsShapedPath(cwd)
 	if !isWinTarget {
 		for _, dir := range []string{activeHome, cwd} {
 			if _, _, ok := windowsVolumeAndNames(dir); ok && !strings.HasPrefix(dir, "/") {

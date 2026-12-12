@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/defenseclaw/defenseclaw/internal/lazyregexp"
+	"github.com/defenseclaw/defenseclaw/internal/managed"
 )
 
 // cmdProgramWord finds a word that starts cmd.exe in an agent's shell
@@ -121,7 +122,7 @@ func cmdQuotedWord(command string, i int, reading cmdOuterReading, budget *int) 
 			}
 			inner = command[i+size : j]
 			if single && reading == cmdReadingPowerShell {
-				inner = strings.ReplaceAll(inner, "''", "'")
+				inner = managed.PowerShellLiteralValue(inner)
 			}
 			return j + w, inner, true
 		}

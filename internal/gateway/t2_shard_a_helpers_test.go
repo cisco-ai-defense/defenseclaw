@@ -11,15 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
-
-	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
 )
-
-func holdKnownFolderReadsIdle(t testing.TB, hold func(folder string) bool, wait time.Duration) func() {
-	t.Helper()
-	return idleOverride(t, func() func() { return hookpaths.HoldKnownFolderReadsForTest(hold, wait) })
-}
 
 func gap1282Rows() []struct{ id, want, command string } {
 	return []struct{ id, want, command string }{

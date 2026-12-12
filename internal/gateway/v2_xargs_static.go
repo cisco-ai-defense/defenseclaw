@@ -52,7 +52,7 @@ func xargsStaticValue(word *syntax.Word, home string) (string, bool) {
 // as text, the argument Bash passes for a pattern that matches no entry (no
 // nullglob, no failglob); globbed reports such a character.
 func shellWordLiteralValue(word *syntax.Word, home string) (value string, globbed, ok bool) {
-	if word == nil || !strings.HasPrefix(home, "/") || strings.ContainsAny(home, " \t\n*?[") {
+	if word == nil || !v2IsAbsPathAny(home) || strings.ContainsAny(home, " \t\n*?[") {
 		return "", false, false
 	}
 	var text strings.Builder

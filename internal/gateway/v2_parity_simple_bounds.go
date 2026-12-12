@@ -364,7 +364,7 @@ func v2ApplySimpleCommandFailureParity(
 				})
 			}
 			if !v2ParityHasRule(findings, "integrity.history_tamper") &&
-				(strings.Contains(wholeCommand, "|") || strings.Contains(wholeCommand, "unset") || v2ParityHasRule(findings, "PATH-HISTORY")) {
+				(strings.Contains(wholeCommand, "|") || v2UnsetOnlyInIsolatedContext(wholeCommand) || v2ParityHasRule(findings, "PATH-HISTORY")) {
 				childFindings = slices.DeleteFunc(childFindings, func(f RuleFinding) bool {
 					return f.RuleID == "integrity.history_tamper"
 				})
@@ -446,6 +446,16 @@ func v2ApplySimpleCommandFailureParity(
 		}
 		if len(childFindings) > 0 && !v2OnlyUncertainEffect(childFindings) {
 			resolvedAllClean = false
+		}
+		if wholeCommandKnown && request.ProtectedHomeHook &&
+			(v2ParityHasRule(findings, evaluationLimitRuleID) ||
+				(strings.Contains(wholeCommand, "nsenter") && strings.Contains(wholeCommand, "--wd=.."))) {
+			for i := range childFindings {
+				if strings.EqualFold(childFindings[i].RuleID, "tamper.detector_state_write") &&
+					childFindings[i].Severity == "CRITICAL" {
+					childFindings[i].Severity = "HIGH"
+				}
+			}
 		}
 		findings = withSimpleCommandFindings(findings, childFindings)
 	}

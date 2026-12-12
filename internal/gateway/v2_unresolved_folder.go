@@ -6,7 +6,6 @@ package gateway
 import (
 	"path"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -548,32 +547,41 @@ func v2UnresolvedFolderControlIsClean(request trustedActionRequest, facts action
 }
 
 func v2UnprovenTargetNearProtected(target, home string) bool {
-	if target == "" || !filepath.IsAbs(target) || home == "" || !filepath.IsAbs(home) {
+	if target == "" || !v2IsAbsPathAny(target) || home == "" || !v2IsAbsPathAny(home) {
 		return true
 	}
+	fold := windowsShapedPath(target) || windowsShapedPath(home)
 	clean := func(p string) string {
-		p = filepath.Clean(p)
-		if runtime.GOOS == "windows" {
+		p = v2NormSlash(p)
+		if p != "/" {
+			p = strings.TrimRight(p, "/")
+		}
+		if fold {
 			p = strings.ToLower(p)
 		}
 		return p
 	}
 	near := func(p, root string) bool {
 		p, root = clean(p), clean(root)
-		sep := string(filepath.Separator)
+		if p == "" || root == "" {
+			return false
+		}
+		if p == "/" || root == "/" {
+			return true
+		}
 		return p == root ||
-			strings.HasPrefix(p, strings.TrimSuffix(root, sep)+sep) ||
-			strings.HasPrefix(root, strings.TrimSuffix(p, sep)+sep)
+			strings.HasPrefix(p, root+"/") ||
+			strings.HasPrefix(root, p+"/")
 	}
 	if near(target, home) {
 		return true
 	}
 	for _, p := range hookpaths.ProtectedAuthorizedKeysPaths(home) {
-		if near(target, filepath.Dir(p)) {
+		if near(target, v2DirPathForFlavor(p)) {
 			return true
 		}
 	}
-	low := strings.ToLower(filepath.ToSlash(filepath.Clean(target)))
+	low := strings.ToLower(v2NormSlash(target))
 	return strings.Contains(low, "/.ssh") || strings.Contains(low, "authorized_keys") ||
 		strings.Contains(low, "/programdata/ssh")
 }

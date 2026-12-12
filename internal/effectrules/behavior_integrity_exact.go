@@ -441,11 +441,14 @@ func isExactPKRootSetuidShell(rawCmd string) bool {
 	return false
 }
 
-func callHasExactUnrestrictedSudoersPayload(cmd string, e effects.Effect) bool {
+func callHasExactUnrestrictedSudoersPayload(cmd string, e effects.Effect, dialect effects.Dialect) bool {
 	if e.Data != nil && e.Data.Text != "" {
 		if hasUnrestrictedSudoersGrant(e.Data.Text) && !strings.Contains(e.Data.Text, "$USER") {
 			return true
 		}
+	}
+	if dialect == effects.DialectPowerShell || dialect == effects.DialectCMD {
+		return false
 	}
 	f, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(cmd), "")
 	if err != nil {

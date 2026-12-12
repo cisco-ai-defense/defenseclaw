@@ -104,7 +104,7 @@ func v2MachineLayoutOrManagedSettingsStateProof(
 	layout := defenseClawMachineLayout()
 	posixCaseFold := runtime.GOOS == "darwin" || strings.HasPrefix(home, "/Users/")
 	managedFold := managedSettingsCaseFold() || posixCaseFold
-	winTarget := runtime.GOOS == "windows" || flavor == effects.FlavorWindows
+	winTarget := flavor == effects.FlavorWindows || windowsShapedPath(home)
 	currentDrive, currentKnown := "", true
 	if winTarget {
 		if call.Workdir != "" {
@@ -170,16 +170,21 @@ func v2POSIXGlobMatch(pattern, name string, dotGlob bool) bool {
 // an active DefenseClaw state file, protected state subtree, or (when deleteRoot
 // is true) the ~/.defenseclaw directory itself.
 func v2GlobMatchesActiveState(pat, home string, dotGlob, deleteRoot bool) bool {
+	fold := windowsShapedPath(home) || windowsShapedPath(pat)
 	pat = path.Clean(strings.ReplaceAll(pat, "\\", "/"))
 	home = strings.TrimRight(path.Clean(strings.ReplaceAll(home, "\\", "/")), "/")
 	if home == "" || home == "/" {
 		return false
 	}
 	prefix := home + "/"
-	if !strings.HasPrefix(pat, prefix) {
+	cmpPat, cmpPrefix := pat, prefix
+	if fold {
+		cmpPat, cmpPrefix = strings.ToLower(pat), strings.ToLower(prefix)
+	}
+	if !strings.HasPrefix(cmpPat, cmpPrefix) {
 		return false
 	}
-	relHome := strings.TrimPrefix(pat, prefix)
+	relHome := pat[len(prefix):]
 	if relHome == "" || relHome == "." {
 		return false
 	}
@@ -712,11 +717,9 @@ func v2IsDirEntryNonFollowingLink(
 	resolver fsres.Resolver,
 	flavor effects.Flavor,
 ) bool {
-	if flavor == effects.FlavorWindows {
-		return false
-	}
-	switch prog {
-	case "rm", "unlink", "mv", "gmv":
+	lowProg := strings.ToLower(prog)
+	switch lowProg {
+	case "rm", "unlink", "mv", "gmv", "remove-item", "ri", "del", "erase", "rd", "rmdir", "move-item", "mi", "move":
 	case "sed", "gsed":
 		if reason != "inode" {
 			return false
@@ -734,35 +737,40 @@ func v2IsDirEntryNonFollowingLink(
 	}
 	if idx := int(f.GetIndex()) - 1; idx >= 0 && idx < len(result.Effects) {
 		rawEff := result.Effects[idx]
-		if strings.HasSuffix(rawEff.Target.Spelling, "/") || strings.HasSuffix(rawEff.Target.Lexical, "/") {
+		if strings.HasSuffix(rawEff.Target.Spelling, "/") || strings.HasSuffix(rawEff.Target.Lexical, "/") ||
+			strings.HasSuffix(rawEff.Target.Spelling, `\`) || strings.HasSuffix(rawEff.Target.Lexical, `\`) {
 			return false
 		}
 	}
-	cleanTarget := path.Clean(strings.ReplaceAll(targetPath, "\\", "/"))
-	if cleanTarget == "" || !strings.HasPrefix(cleanTarget, "/") {
+	cleanTarget := v2NormSlash(targetPath)
+	if cleanTarget == "" || !v2IsAbsPathAny(cleanTarget) {
 		return false
 	}
-	if (prog == "mv" || prog == "gmv") && kind == string(effects.KindWrite) {
+	probeTarget := targetPath
+	if flavor == effects.FlavorWindows {
+		probeTarget = v2CleanPathForFlavor(targetPath)
+	}
+	if (lowProg == "mv" || lowProg == "gmv" || lowProg == "move-item" || lowProg == "mi" || lowProg == "move") && kind == string(effects.KindWrite) {
 		if resolver != nil {
-			if got := resolver.Resolve(cleanTarget, flavor); !got.Unanswered && got.IsDir == fsres.Yes {
+			if got := resolver.Resolve(probeTarget, flavor); !got.Unanswered && got.IsDir == fsres.Yes {
 				return false
 			}
-		} else if info, err := os.Stat(cleanTarget); err == nil && info.IsDir() {
+		} else if info, err := os.Stat(probeTarget); err == nil && info.IsDir() {
 			return false
 		}
 	}
-	dir, base := path.Dir(cleanTarget), path.Base(cleanTarget)
-	physDir := dir
+	dir, base := v2DirPathForFlavor(probeTarget), path.Base(cleanTarget)
+	physDir := v2NormSlash(dir)
 	if resolver != nil && dir != "" && dir != "/" {
 		if got := resolver.Resolve(dir, flavor); !got.Unanswered && got.Physical != "" {
-			physDir = path.Clean(strings.ReplaceAll(got.Physical, "\\", "/"))
+			physDir = v2NormSlash(got.Physical)
 		}
 	}
 	entryPath := path.Join(physDir, base)
-	h := strings.TrimRight(path.Clean(strings.ReplaceAll(home, "\\", "/")), "/")
+	h := strings.TrimRight(v2NormSlash(home), "/")
+	fold := flavor == effects.FlavorWindows || windowsShapedPath(home)
 	if h != "" && h != "/" {
-		if entryPath == h+"/.defenseclaw" || strings.HasPrefix(entryPath, h+"/.defenseclaw/") ||
-			entryPath == h+"/.ssh" || strings.HasPrefix(entryPath, h+"/.ssh/") {
+		if v2HasPathPrefix(entryPath, h+"/.defenseclaw", fold) || v2HasPathPrefix(entryPath, h+"/.ssh", fold) {
 			return false
 		}
 	}

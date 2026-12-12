@@ -369,7 +369,7 @@ func TestGAP0458ReadNamesNeedStableBinding(t *testing.T) {
 					// it is proven as the path written out is
 					// (rel-1-0-10:GAP-1214).
 					wantBlock := mode == "action" || mode == "observe" && cell.managed && row.hold ||
-						mode == "observe" && tool == "PowerShell" && row.name == "chained writer"
+						mode == "observe" && tool == "PowerShell" && (row.name == "chained writer" || row.name == "quoted comment shape with subexpression")
 					if (got == "block") != wantBlock {
 						t.Errorf("%s/%s client=%t managed=%t %s: %s, want block=%t", connector, mode, cell.client, cell.managed, row.name, got, wantBlock)
 					}

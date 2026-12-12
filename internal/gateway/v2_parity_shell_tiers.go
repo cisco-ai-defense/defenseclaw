@@ -83,8 +83,7 @@ func v2ApplyGitBashDialect(req V2EvalRequest, flavor effects.Flavor, dialect eff
 			strings.Contains(lowCmd, "get-process") ||
 			strings.Contains(lowCmd, "set-mppreference") ||
 			strings.Contains(lowCmd, "add-mppreference") ||
-			((strings.Contains(cmd, `C:\`) || strings.Contains(cmd, `c:\`)) &&
-				!strings.Contains(cmd, `'C:\`) && !strings.Contains(cmd, `'c:\`)) {
+			(v2HasDriveBackslash(cmd) && !v2HasQuotedDriveBackslash(cmd)) {
 			return effects.DialectPowerShell
 		}
 		return effects.DialectPOSIX
@@ -101,7 +100,7 @@ func v2ApplyGitBashDialect(req V2EvalRequest, flavor effects.Flavor, dialect eff
 			return effects.DialectPowerShell
 		}
 	}
-	if v2IsShellTool(req.Tool) && (v2LooksPOSIXGitBashCommand(cmd) || (dialect == effects.DialectNone && v2IsPOSIXHereDocCommand(cmd))) {
+	if v2IsShellTool(req.Tool) && (v2LooksPOSIXGitBashCommand(cmd) || (dialect == effects.DialectNone && !trustedPowerShellExecutionTool(req.Tool) && v2IsPOSIXHereDocCommand(cmd))) {
 		return effects.DialectPOSIX
 	}
 	return dialect
@@ -149,20 +148,25 @@ func v2LooksPOSIXGitBashCommand(cmd string) bool {
 		return false
 	}
 	prog := strings.ToLower(path.Base(fields[0]))
-	if (strings.Contains(t, `'C:\`) || strings.Contains(t, `'c:\`)) &&
+	if v2HasQuotedDriveBackslash(t) &&
 		(prog == "rg" || prog == "cat" || prog == "grep" || prog == "egrep" || prog == "fgrep" ||
 			prog == "env" || prog == "nice" || prog == "timeout" || prog == "stdbuf" || prog == "command" || prog == "echo") {
 		return true
 	}
-	if strings.Contains(t, `C:\`) || strings.Contains(t, `c:\`) {
+	if v2HasDriveBackslash(t) {
 		return false
 	}
+	if prog == "dd" && (strings.Contains(t, "of=") || strings.Contains(t, "if=")) {
+		return true
+	}
 	switch prog {
-	case "cat", "grep", "egrep", "fgrep", "rg", "base64", "cp", "sudo", "find", "echo", "printf", "head", "tail", "sed", "awk", "sh", "bash",
+	case "cat", "grep", "egrep", "fgrep", "rg", "base64", "cp", "mv", "rm", "ln", "touch", "cd", "pushd", "source", ".", "sudo", "find", "echo", "printf", "head", "tail", "sed", "awk", "sh", "bash",
 		"env", "command", "nice", "stdbuf", "setsid", "taskset", "ionice", "timeout", "nohup", "exec", "time", "chrt", "curl", "wget":
 		if strings.Contains(t, "~/") || strings.Contains(t, "$HOME/") || strings.Contains(t, "${HOME}/") ||
-			strings.Contains(t, "/c/") || strings.Contains(t, "/d/") ||
-			strings.Contains(t, "/home/") || strings.Contains(t, "/tmp/") || strings.Contains(t, ":/") {
+			v2HasMSYSDriveMount(t) ||
+			strings.Contains(t, "/home/") || strings.Contains(t, "/tmp/") || strings.Contains(t, ":/") ||
+			(strings.Contains(t, "~") && (strings.Contains(t, "/.defenseclaw") || strings.Contains(t, "/.ssh"))) ||
+			((prog == "cd" || prog == "rm") && strings.Contains(t, "&&")) {
 			return true
 		}
 		if strings.Contains(t, `:\`) &&

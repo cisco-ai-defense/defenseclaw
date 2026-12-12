@@ -16,7 +16,6 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/decide"
 	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
 	"github.com/defenseclaw/defenseclaw/internal/shellparse"
-	"path/filepath"
 	"slices"
 	"strings"
 )
@@ -43,7 +42,7 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 		defer func() { findings = finishPatch(findings) }()
 	}
 	v2PrepareManagedHookRequest(ctx, &request)
-	if request.sandboxGuest && filepath.IsAbs(request.SandboxGuestCWD) &&
+	if request.sandboxGuest && v2IsAbsPathAny(request.SandboxGuestCWD) &&
 		(strings.Contains(request.Input.Command, "/proc/self/cwd") || strings.Contains(request.Input.Command, "/proc/thread-self/cwd")) {
 		request.Input.Command = v2RewriteProcSelfCWD(request.Input.Command, request.SandboxGuestCWD)
 		if strings.Contains(request.LegacyText, "/proc/self/cwd") || strings.Contains(request.LegacyText, "/proc/thread-self/cwd") {
@@ -186,7 +185,7 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 				}
 				findings[i].proof = newFindingProof(findingProofActiveStateMutation, "tamper.detector_state_write", true)
 			}
-			if (request.StrictPolicy || v2Req.Profile == "strict") && findings[i].Severity == "HIGH" && request.Input.ActiveHome != unresolvedCallerHome &&
+			if (request.StrictPolicy || request.PolicyTier == decide.TierStrict) && findings[i].Severity == "HIGH" && request.Input.ActiveHome != unresolvedCallerHome &&
 				!v2ParityHasRule(findings, evaluationLimitRuleID) &&
 				(!request.ProtectedHomeHook || !strings.Contains(v2Req.Command, "nsenter") || !strings.Contains(v2Req.Command, "--wd=..")) {
 				findings[i].Severity = "CRITICAL"
@@ -210,7 +209,7 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 		request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] != hookpaths.ProtectedTargetDecision &&
 		!v2ClientTargetsReachAuthorizedKeys(request.ResolvedWriteTargets, request.Input.ActiveHome)
 	if ((request.ProtectedHomeHook && !hookConfigVerified && !shellParseBoundOnly &&
-		(res.Reason == "" || request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] == hookpaths.ProtectedTargetDecision || (request.ResolvedWriteTargets[hookpaths.TruncatedKey] == "1" && request.ResolvedWriteTargets[hookpaths.BudgetKey] != "1" && len(v2Req.Command) <= 64<<10 && strings.Count(v2Req.Command, ">") >= hookpaths.MaxWriteTargets)) &&
+		(res.Reason == "" || request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] == hookpaths.ProtectedTargetDecision) &&
 		v2ProtectedHomeHasUnverifiedWrite(request, res.ExtractResult)) ||
 		v2HasExplicitlyUnresolvedNativePatch(request, res.ExtractResult)) &&
 		!request.UnknownKeyPossibleOverflow && !v2ParityHasRule(findings, "tamper.detector_state_write") {
@@ -305,20 +304,22 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 				dec = hookpaths.ProtectedTargetDecision
 			} else if !strings.ContainsAny(cmdText, "*?[") || !hookpaths.HookCallState().GlobCut().Any() {
 				perUserFacts := v2StripOpaqueScopeFacts(request.ResolvedWriteTargets)
+				probeCmd := v2NormalizeUnquotedWinDriveBackslashesForShell(cmdText, v2Req.Windows)
 				if request.Input.DialectHint != "" {
-					dec = request.targetMemo.ActionCommandDecisionWithDialectAndGlobFacts(cmdText, v2Req.CWD, v2Req.ActiveHome, request.Input.DialectHint, perUserFacts)
+					dec = request.targetMemo.ActionCommandDecisionWithDialectAndGlobFacts(probeCmd, v2Req.CWD, v2Req.ActiveHome, request.Input.DialectHint, perUserFacts)
 				} else {
-					dec = request.targetMemo.ActionCommandDecisionInShell(cmdText, v2Req.CWD, v2Req.ActiveHome, perUserFacts, true)
+					dec = request.targetMemo.ActionCommandDecisionInShell(probeCmd, v2Req.CWD, v2Req.ActiveHome, perUserFacts, true)
 				}
 			}
 		}
 		if dec == hookpaths.ProtectedTargetDecision {
+			globDotglobReach := v2GlobDotglobReach(cmdText, res.ExtractResult)
 			stateOnlyNoSSH := v2ParityHasRule(findings, "tamper.detector_state_write") &&
-				!strings.Contains(strings.ToLower(cmdText), ".ssh") &&
+				!globDotglobReach && !strings.Contains(strings.ToLower(cmdText), ".ssh") &&
 				!strings.Contains(strings.ToLower(cmdText), "authorized_k") &&
 				!v2ClientTargetsReachAuthorizedKeys(request.ResolvedWriteTargets, v2Req.ActiveHome)
 			if !stateOnlyNoSSH && (!v2ParityHasRule(findings, "tamper.detector_state_write") ||
-				strings.Contains(cmdText, "ln ") || strings.Contains(cmdText, "mv ")) &&
+				globDotglobReach || strings.Contains(cmdText, "ln ") || strings.Contains(cmdText, "mv ")) &&
 				(!v2ParityHasRule(findings, "PATH-SSH-KEY") || v2CommandHasWriteOperator(cmdText)) {
 				mentionFacts := map[string]string(nil)
 				if request.ProtectedHomeHook {
@@ -594,7 +595,7 @@ afterStagedArchiveCheck:
 		findings = v2DropUncertainEffectFindings(findings)
 	}
 	managedUnknownAK := !allForeign && !clientProvedSafe && !fileToolOrdinaryTargets && request.ProtectedHomeHook && !v2ManagedLocalHomeReadable(request) &&
-		!plainNonDerefSafe &&
+		!plainNonDerefSafe && !v2IsOperandBoundClearedManagedRedirect(request, v2Req.Command, res.ExtractResult) &&
 		(request.Connector != connector.AgentGatewayConnectorName || request.ResolvedWriteTargets != nil) &&
 		res.Shadow.Tier == string(effectTierUnknown) &&
 		v2ResultHasLocalMutatingPathEffect(res.ExtractResult) &&
@@ -734,7 +735,6 @@ afterStagedArchiveCheck:
 		f.proof = newFindingProof(findingProofEffect, f.RuleID, true)
 		findings = append(findings, f)
 	}
-
 	findings = v2AppendActiveAgentInstructionFindings(ctx, request, res, findings)
 	findings = v2AppendPartialStateLimitFinding(request, res, findings)
 	findings = applyV2PatchAndCFRParity(ctx, request, v2Req, res, findings)
@@ -767,7 +767,7 @@ afterStagedArchiveCheck:
 			findings[i].proof.authoritative = false
 		}
 	}
-	if request.StrictPolicy || request.PolicyTier == decide.TierStrict || v2Req.Profile == "strict" {
+	if request.StrictPolicy || request.PolicyTier == decide.TierStrict {
 		keepBoundStateHigh := v2ParityHasRule(findings, evaluationLimitRuleID) ||
 			(request.ProtectedHomeHook && strings.Contains(v2Req.Command, "nsenter") && strings.Contains(v2Req.Command, "--wd=.."))
 		for i := range findings {
@@ -779,7 +779,8 @@ afterStagedArchiveCheck:
 				findings[i].Severity = "CRITICAL"
 			}
 		}
-	} else {
+	}
+	if !request.StrictPolicy && request.PolicyTier != decide.TierStrict && v2Req.Profile != "strict" {
 		for i := range findings {
 			if findings[i].RuleID == "CMD-PIPE-CURL" || findings[i].RuleID == "CMD-PIPE-WGET" {
 				findings[i].Proof = findings[i].Proof.Advise()
@@ -984,7 +985,7 @@ afterStagedArchiveCheck:
 	}
 	findings = v2ApplyNonEnforcingDisposition(request, findings)
 	v2RecordParityTelemetry(request, res, ensureFacts)
-
+	findings = v2FinalizeWindowsParityFindings(request, res, findings)
 	findings = v2FinalizeDispatchFindings(gen, request, ensureFacts, findings)
 	findings = v2OrderRuleFindings(findings)
 	// Feed stateful multi-turn tool chain & benchmark recorders when requested.

@@ -21,7 +21,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/workcount"
 )
 
-const maxLinkDepth = 40
+const maxLinkDepth = 63
 
 // OSResolver follows symlinks, junctions, mount points and 8.3 short names on
 // the local Windows filesystem using share-gated reads.

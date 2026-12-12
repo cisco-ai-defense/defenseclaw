@@ -734,6 +734,8 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 		Strict:                                   strict,
 		WindowsPowerShellShell:                   req.WindowsPowerShellShell,
 		HostScriptTwinOff:                        req.HostScriptTwinOff,
+		SystemPathCaseFold:                       actionfacts.HostLinksEtcToPrivate,
+		DisableSystemPathCaseFold:                !actionfacts.HostLinksEtcToPrivate,
 	}
 	for _, bf := range effectrules.EvaluateBehaviorWithContext(result, facts, call, opts, bctx) {
 		if v2ParitySkipGenericArgvRule(req, call, bf.RuleID) {
@@ -1196,7 +1198,7 @@ func v2ResultTargetsAuthorizedKeysOrUnknownKey(res effects.Result, call effects.
 }
 
 func v2CallSetsDotGlob(cmd string) bool {
-	return strings.Contains(cmd, "dotglob") || strings.Contains(cmd, "GLOBIGNORE")
+	return strings.Contains(cmd, "dotglob") || strings.Contains(cmd, "GLOBIGNORE") || hookpaths.CommandMayDotglob(cmd)
 }
 
 func v2FetchCommandHasInvalidTimeout(cmd string) bool {

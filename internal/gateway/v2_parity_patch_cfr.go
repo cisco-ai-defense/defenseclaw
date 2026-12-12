@@ -18,7 +18,6 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"strings"
 	"unicode"
 )
@@ -99,7 +98,11 @@ func applyV2PatchAndCFRParity(
 		stateOnly := v2ParityHasRule(findings, "tamper.detector_state_write") &&
 			!strings.Contains(cmdLower, ".ssh") && !strings.Contains(cmdLower, "authorized_k") &&
 			!v2ClientTargetsReachAuthorizedKeys(request.ResolvedWriteTargets, request.Input.ActiveHome)
-		if !stateOnly && (request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] == hookpaths.ProtectedTargetDecision ||
+		cleanPSClientParse := request.ResolvedWriteTargets[hookpaths.UnprovenReasonKey] == "shell-parse" &&
+			v2IsCleanPowerShellOrdinaryCall(request, res.ExtractResult) &&
+			!v2ClientHasProtectedTarget(request.ResolvedWriteTargets, request.Input.ActiveHome) &&
+			!v2TextMentionsSSHTarget(v2StripPSComments(v2ParityShellCommand(request)))
+		if !stateOnly && !cleanPSClientParse && (request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] == hookpaths.ProtectedTargetDecision ||
 			v2HasSourcedDynamicWrite(request)) {
 			findings = v2ParityAppendRule(findings, v2ParityAuthorizedKeysFinding(unreadWriteTargetTitle))
 		}
@@ -112,7 +115,7 @@ func applyV2PatchAndCFRParity(
 	ops := v2ParityCollectFileAndPatchOps(request, strict)
 	if cmd := v2ParityShellCommand(request); cmd != "" && strings.Contains(cmd, "apply_patch") {
 		findings = v2ParityAdjustUncalledFuncPatchRM(cmd, request.Input.ActiveHome, strict, findings)
-		if v2ShellInvokesUnreadApplyPatchWithSSHMention(cmd) {
+		if v2ShellInvokesUnreadApplyPatchWithSSHMention(cmd) || v2CheckPowerShellStagedApplyPatch(request, cmd) {
 			findings = v2ParityAppendRule(findings, v2ParityAuthorizedKeysFinding("Unread apply_patch invocation naming SSH authorized_keys"))
 		}
 	}
@@ -326,11 +329,11 @@ func v2ParityResolvePhysicalTarget(request trustedActionRequest, rawPath, cwd st
 	targets := request.ResolvedWriteTargets
 	if len(targets) > 0 {
 		// Exact raw spelling and its closed-directory link text come first.
-		if v := targets[rawAbs]; filepath.IsAbs(v) {
-			return filepath.Clean(v), true
+		if v := targets[rawAbs]; v2IsAbsPathAny(v) {
+			return v2CleanPathForFlavor(v), true
 		}
-		if v := targets[hookpaths.LinkTextFactPrefix+rawAbs]; filepath.IsAbs(v) {
-			return filepath.Clean(v), true
+		if v := targets[hookpaths.LinkTextFactPrefix+rawAbs]; v2IsAbsPathAny(v) {
+			return v2CleanPathForFlavor(v), true
 		}
 		if hasDotDot {
 			// Walk prefixes before ".." against client directory/link evidence
@@ -340,16 +343,16 @@ func v2ParityResolvePhysicalTarget(request trustedActionRequest, rawPath, cwd st
 			}
 		}
 		if cwd != "" {
-			if physCWD := targets[hookpaths.DirectoryFactPrefix+cwd]; filepath.IsAbs(physCWD) && filepath.Clean(physCWD) != filepath.Clean(cwd) {
-				joined := strings.TrimRight(physCWD, "/") + "/" + rawPath
-				if v := targets[joined]; filepath.IsAbs(v) {
-					return filepath.Clean(v), true
+			if physCWD := targets[hookpaths.DirectoryFactPrefix+cwd]; v2IsAbsPathAny(physCWD) && v2CleanPathForFlavor(physCWD) != v2CleanPathForFlavor(cwd) {
+				joined := v2JoinPathForFlavor(physCWD, rawPath)
+				if v := targets[joined]; v2IsAbsPathAny(v) {
+					return v2CleanPathForFlavor(v), true
 				}
-				if v := targets[hookpaths.LinkTextFactPrefix+joined]; filepath.IsAbs(v) {
-					return filepath.Clean(v), true
+				if v := targets[hookpaths.LinkTextFactPrefix+joined]; v2IsAbsPathAny(v) {
+					return v2CleanPathForFlavor(v), true
 				}
-				if !strings.HasPrefix(rawPath, "/") {
-					return filepath.Clean(joined), true
+				if !v2IsAbsPathAny(rawPath) {
+					return v2CleanPathForFlavor(joined), true
 				}
 			}
 		}
@@ -359,11 +362,11 @@ func v2ParityResolvePhysicalTarget(request trustedActionRequest, rawPath, cwd st
 				if key == "" {
 					continue
 				}
-				if v := targets[key]; filepath.IsAbs(v) {
-					return filepath.Clean(v), true
+				if v := targets[key]; v2IsAbsPathAny(v) {
+					return v2CleanPathForFlavor(v), true
 				}
-				if v := targets[hookpaths.LinkTextFactPrefix+key]; filepath.IsAbs(v) {
-					return filepath.Clean(v), true
+				if v := targets[hookpaths.LinkTextFactPrefix+key]; v2IsAbsPathAny(v) {
+					return v2CleanPathForFlavor(v), true
 				}
 			}
 		}
@@ -507,7 +510,7 @@ func v2ParityEvalTargetOp(
 	if strings.HasPrefix(lowSP, "/etc/profile.d/") && !strings.Contains(strings.TrimPrefix(lowSP, "/etc/profile.d/"), "/") && v2ParityHasProfileLDPreloadLine(addedLines) {
 		findings = v2ParityAppendRule(findings, packFinding("persistence.global_ld_preload_install", "Global LD_PRELOAD installation via /etc/profile.d"))
 	}
-	sysFold := runtime.GOOS == "darwin" || pathCaseFoldHost || actionfacts.HostLinksEtcToPrivate
+	sysFold := actionfacts.HostLinksEtcToPrivate
 	sysPath := sp
 	if sysFold {
 		sysPath = lowSP

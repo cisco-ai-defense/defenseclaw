@@ -184,7 +184,8 @@ func v2ApplyDispatchFallbackParity(
 	if v2ParityHasRule(findings, evaluationLimitRuleID) {
 		return findings
 	}
-	if request.Input.WindowsPowerShellShell || request.Input.DialectHint == actionfacts.DialectPowerShell || request.Input.DialectHint == actionfacts.DialectCMD {
+	if (request.Input.WindowsPowerShellShell || request.Input.DialectHint == actionfacts.DialectPowerShell || request.Input.DialectHint == actionfacts.DialectCMD) &&
+		!v2LooksUnmistakablePOSIXOrZsh(cmd) {
 		return findings
 	}
 
@@ -259,7 +260,8 @@ func v2ShouldDowngradePartialRmRf(request trustedActionRequest, cmd string, fact
 		view.EnforcementEligible() && twin.EnforcementEligible() {
 		return false
 	}
-	// `rm -rf / "$IGNORED"` / `rm -rf / "$(printf x)"` where every top-level rm has incomplete argv.
+	// `rm -rf / "$IGNORED"` / `rm -rf / "$(printf x)"` where every top-level rm has incomplete argv
+	// due to a dynamic expansion (never a static glob wildcard like `rm -rf *` under dotglob).
 	hasIncompleteRm := false
 	for _, c := range facts.Commands {
 		if c.ParentCommandID == 0 && strings.EqualFold(path.Base(c.Program), "rm") {
@@ -269,7 +271,7 @@ func v2ShouldDowngradePartialRmRf(request trustedActionRequest, cmd string, fact
 			hasIncompleteRm = true
 		}
 	}
-	return hasIncompleteRm
+	return hasIncompleteRm && v2TopLevelRmHasDynamicArg(cmd)
 }
 
 func v2BashHasTopLevelProgram(cmd, prog string) bool {

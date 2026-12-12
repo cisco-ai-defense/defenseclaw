@@ -538,8 +538,8 @@ func v2ActiveLogin(ctx context.Context, in actionfacts.Input) string {
 			return name
 		}
 	}
-	if in.ActiveHome != "" && strings.HasPrefix(in.ActiveHome, "/") {
-		base := filepath.Base(filepath.Clean(in.ActiveHome))
+	if in.ActiveHome != "" && v2IsAbsPathAny(in.ActiveHome) {
+		base := path.Base(strings.TrimRight(v2NormSlash(in.ActiveHome), "/"))
 		if base != "" && base != "." && base != "/" {
 			if u := os.Getenv("USER"); u != "" && u == base {
 				return u
@@ -552,8 +552,8 @@ func v2ActiveLogin(ctx context.Context, in actionfacts.Input) string {
 	if logins := trustedActiveLogins(ctx, in.ActiveHome); len(logins) > 0 {
 		return logins[0]
 	}
-	if in.ActiveHome != "" && strings.HasPrefix(in.ActiveHome, "/") {
-		base := filepath.Base(filepath.Clean(in.ActiveHome))
+	if in.ActiveHome != "" && v2IsAbsPathAny(in.ActiveHome) {
+		base := path.Base(strings.TrimRight(v2NormSlash(in.ActiveHome), "/"))
 		if base != "" && base != "." && base != "/" {
 			return base
 		}
@@ -622,16 +622,22 @@ func v2AppendPartialStateLimitFinding(request trustedActionRequest, res V2EvalRe
 // active-home login aliases (e.g. ~<homeBase>) on effects.Options for
 // Detection Engine v2 standalone evaluation.
 func v2ApplyParityOptions(req V2EvalRequest, opts *effects.Options) {
-	if opts == nil || opts.Flavor != effects.FlavorPOSIX {
+	if opts == nil {
+		return
+	}
+	if opts.Dialect != effects.DialectPOSIX && (opts.Dialect != effects.DialectNone || opts.Flavor != effects.FlavorPOSIX) {
 		return
 	}
 	opts.TrackDirStack = true
-	home := strings.TrimRight(strings.TrimSpace(req.ActiveHome), "/")
-	if home == "" || !strings.HasPrefix(home, "/") {
+	home := strings.TrimRight(strings.TrimSpace(req.ActiveHome), `/\`)
+	if home == "" || !v2IsAbsPathAny(home) {
 		return
 	}
-	base := path.Base(home)
-	if base == "" || base == "." || base == "/" || v2IsAllDigits(base) {
+	base := path.Base(strings.TrimRight(v2NormSlash(home), "/"))
+	if base == "" || base == "." || base == "/" {
+		return
+	}
+	if v2IsAllDigits(base) && opts.Flavor != effects.FlavorWindows {
 		return
 	}
 	if opts.Accounts == nil {

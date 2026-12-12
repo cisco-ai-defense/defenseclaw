@@ -13,6 +13,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/effectrules"
 	"github.com/defenseclaw/defenseclaw/internal/effects"
 	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
+	"github.com/defenseclaw/defenseclaw/internal/winpath"
 	"mvdan.cc/sh/v3/syntax"
 )
 
@@ -281,8 +282,8 @@ func v2IsProjectLocalShellRCControl(req V2EvalRequest, call effects.Call, shadow
 	if len(res.Unknowns) > 0 || req.CWD == "" || req.ActiveHome == "" {
 		return false
 	}
-	realCWD, errCWD := filepath.EvalSymlinks(req.CWD)
-	realHome, errHome := filepath.EvalSymlinks(req.ActiveHome)
+	realCWD, errCWD := winpath.EvalLinks(req.CWD)
+	realHome, errHome := winpath.EvalLinks(req.ActiveHome)
 	if errCWD != nil || errHome != nil {
 		return false
 	}

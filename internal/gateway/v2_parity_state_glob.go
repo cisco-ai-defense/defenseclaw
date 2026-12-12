@@ -6,7 +6,6 @@ package gateway
 import (
 	"io/fs"
 	"path"
-	"path/filepath"
 	"slices"
 	"strings"
 
@@ -28,7 +27,7 @@ func v2TrustedPOSIXShellCall(input actionfacts.Input, facts actionfacts.Facts) b
 func managedLinkWalkView(request trustedActionRequest) (actionfacts.Facts, trustedActionRequest, bool) {
 	cwd, ok := protectedHomeClientDirectory(request)
 	if !ok {
-		if request.ProtectedHomeHook && filepath.IsAbs(request.Input.CWD) {
+		if request.ProtectedHomeHook && v2IsAbsPathAny(request.Input.CWD) {
 			cwd = request.Input.CWD
 			ok = true
 		} else if c, placed := protectedHomeReportedDirectory(request); placed {
@@ -55,17 +54,17 @@ func managedLinkWalkView(request trustedActionRequest) (actionfacts.Facts, trust
 // hook peer call, the gateway knows the cwd, or the directory is not an
 // absolute path without ".." and NUL.
 func protectedHomeReportedDirectory(request trustedActionRequest) (string, bool) {
-	if !request.ProtectedHomeHook || filepath.IsAbs(request.Input.CWD) {
+	if !request.ProtectedHomeHook || v2IsAbsPathAny(request.Input.CWD) {
 		return "", false
 	}
 	cwd := request.evidenceCWD
-	if !filepath.IsAbs(cwd) {
+	if !v2IsAbsPathAny(cwd) {
 		cwd = request.ResolvedWriteTargets[hookpaths.CWDKey]
 	}
-	if !filepath.IsAbs(cwd) || hasParentElement(cwd) || strings.ContainsRune(cwd, 0) {
+	if !v2IsAbsPathAny(cwd) || hasParentElement(cwd) || strings.ContainsRune(cwd, 0) {
 		return "", false
 	}
-	return filepath.Clean(cwd), true
+	return v2CleanPathForFlavor(cwd), true
 }
 
 func stateLinkResolver(request trustedActionRequest) func(string) (string, bool) {
@@ -88,18 +87,14 @@ func stateLinkResolver(request trustedActionRequest) func(string) (string, bool)
 }
 
 func stateRootOf(home string, resolve func(string) (string, bool)) (string, func(string) bool) {
-	spelled, separator := filepath.Join(home, ".defenseclaw"), string(filepath.Separator)
-	if strings.HasPrefix(home, "/") {
-		// A rooted slash home (a Git Bash drive view on Windows, GAP-2577)
-		// keeps its slash spelling.
-		spelled, separator = path.Join(home, ".defenseclaw"), "/"
-	}
+	spelled := v2JoinPathForFlavor(home, ".defenseclaw")
+	fold := windowsShapedPath(home)
 	root, ok := resolve(spelled)
 	if !ok {
 		root = spelled
 	}
 	return root, func(value string) bool {
-		return value == root || strings.HasPrefix(value, root+separator)
+		return v2HasPathPrefix(value, root, fold || windowsShapedPath(value))
 	}
 }
 
@@ -112,8 +107,8 @@ func stateRootOf(home string, resolve func(string) (string, bool)) (string, func
 // directory is physically in the state is judged by its ~/.defenseclaw
 // spelling.
 func globbedStateMutationThroughLink(facts actionfacts.Facts, request trustedActionRequest) bool {
-	home := strings.TrimRight(facts.ActiveHome, "/")
-	if !strings.HasPrefix(home, "/") {
+	home := strings.TrimRight(facts.ActiveHome, `/\`)
+	if !v2IsAbsPathAny(home) {
 		return false
 	}
 	resolve := stateLinkResolver(request)

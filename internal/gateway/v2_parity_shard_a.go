@@ -249,6 +249,9 @@ func v2WrapperUnwrapStateTwinRequest(request trustedActionRequest) (trustedActio
 	if !ok || rewritten == "" || rewritten == command {
 		return trustedActionRequest{}, false
 	}
+	if head := v2LeadingProgramBase(rewritten); head == "nsenter" || head == "chroot" {
+		return trustedActionRequest{}, false
+	}
 	if request.ProtectedHomeHook && strings.Count(rewritten, "( cd ") > strings.Count(command, "( cd ") &&
 		v2CommandRunsAnyProgram(rewritten, "ln", "gln", "link", "glink") {
 		return trustedActionRequest{}, false
@@ -339,7 +342,7 @@ func v2AppendCredentialFolderTreeReads(request trustedActionRequest, ensureFacts
 		otherRel, otherOK := "", false
 		if !ownOK {
 			value := canonicalSemanticPath(semanticPathValue(candidate))
-			if strings.HasPrefix(value, "/") && !integrityPathHasFixtureSegment(value) {
+			if v2IsAbsPathAny(value) && !integrityPathHasFixtureSegment(value) {
 				otherRel, otherOK = liveHomeRelative(value)
 				otherRel = strings.ToLower(otherRel)
 			}
@@ -483,8 +486,7 @@ func v2ApplyShellDirectoryAndArchiveLinkProof(request trustedActionRequest, v2Re
 		}
 	}
 	// 2. Archive runtime option / unplaced archive link check (GAP-0839, GAP-0946).
-	if strings.Contains(cmdText, "tar") || strings.Contains(cmdText, "cpio") ||
-		strings.Contains(cmdText, "unzip") || strings.Contains(cmdText, "7z") {
+	if v2CommandHasArchiveExtractor(cmdText) {
 		var linkFacts, opaqueFacts map[string]string
 		if request.ProtectedHomeHook {
 			linkFacts, opaqueFacts = hookpaths.SplitOpaqueScopeFacts(dirFacts)
@@ -516,6 +518,7 @@ func v2ApplyShellDirectoryAndArchiveLinkProof(request trustedActionRequest, v2Re
 				litSet[filepath.Clean(filepath.FromSlash(lit))] = true
 			}
 			operands, _, _ := hookpaths.ShellWriteOperands(cmdText, cwd, v2Req.ActiveHome)
+			var opaqueOps []string
 			for i, op := range operands {
 				k := filepath.Clean(filepath.FromSlash(op))
 				if k == "/dev/null" {
@@ -526,7 +529,7 @@ func v2ApplyShellDirectoryAndArchiveLinkProof(request trustedActionRequest, v2Re
 					continue
 				}
 				if !links.KnownOutsideScopes(op, false, opaqueFacts) {
-					return v2AppendAuthorizedKeysBlock(findings, unresolvedWriteTargetTitle)
+					opaqueOps = append(opaqueOps, op)
 				}
 			}
 			for _, op := range lits {
@@ -535,7 +538,7 @@ func v2ApplyShellDirectoryAndArchiveLinkProof(request trustedActionRequest, v2Re
 					ownCopies[op]--
 				}
 				if !links.KnownOutsideScopes(op, own, opaqueFacts) {
-					return v2AppendAuthorizedKeysBlock(findings, unresolvedWriteTargetTitle)
+					opaqueOps = append(opaqueOps, op)
 				}
 			}
 			firstExtractCmd := v2FirstArchiveExtractCmdIdx(res.Effects)
@@ -547,6 +550,7 @@ func v2ApplyShellDirectoryAndArchiveLinkProof(request trustedActionRequest, v2Re
 			}
 			for _, e := range res.Effects {
 				if extractCmds[e.Origin.Command] || v2IsArchiveExtractEffect(e) ||
+					strings.EqualFold(e.Origin.Program, "mkdir") ||
 					e.Target.Type != effects.TargetPath ||
 					e.Target.Path == "" || e.TargetState != effects.TargetStateKnown ||
 					e.Kind == effects.KindDelete ||
@@ -560,8 +564,11 @@ func v2ApplyShellDirectoryAndArchiveLinkProof(request trustedActionRequest, v2Re
 					continue
 				}
 				if !links.KnownOutsideScopes(e.Target.Path, copySet[k], opaqueFacts) {
-					return v2AppendAuthorizedKeysBlock(findings, unresolvedWriteTargetTitle)
+					opaqueOps = append(opaqueOps, e.Target.Path)
 				}
+			}
+			if len(opaqueOps) > 0 {
+				return v2AppendAuthorizedKeysWarnOrBlock(findings, request, cmdText, opaqueOps, v2Req.ActiveHome, unresolvedWriteTargetTitle)
 			}
 		}
 	}

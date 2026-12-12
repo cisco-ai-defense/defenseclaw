@@ -273,8 +273,8 @@ func tildeAccount(s string, o Options) (string, bool, ReasonCode) {
 		}
 		return strings.TrimRight(home, "/") + rest, true, ""
 	}
-	if h, ok := o.Accounts[name]; ok && strings.HasPrefix(h, "/") {
-		return strings.TrimRight(h, "/") + rest, true, ""
+	if h, ok := o.Accounts[name]; ok && (strings.HasPrefix(h, "/") || windowsShapedHome(h)) {
+		return strings.TrimRight(h, `/\`) + rest, true, ""
 	}
 	if h, ok := tildeAccountParityAlias(name, rest, o); ok {
 		return h, true, ""

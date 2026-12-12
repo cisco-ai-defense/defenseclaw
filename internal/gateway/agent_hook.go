@@ -4365,6 +4365,10 @@ func selectWindowsShellDialectPlacement(tool, command string, input actionfacts.
 	if command == "" {
 		return "", nil, false
 	}
+	if v2LooksUnmistakablePOSIXOrZsh(command) ||
+		(explicitPOSIXPathForHome(input.CWD, input.ActiveHome) && !v2HasDriveBackslash(command) && !v2LooksNativePowerShellCommand(command) && !soleCMDInvocation(command)) {
+		return "", nil, false
+	}
 	if soleCMDInvocation(command) {
 		return actionfacts.DialectCMD, nil, false
 	}

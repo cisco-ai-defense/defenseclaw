@@ -122,6 +122,14 @@ func v2ApplyShellTierParity(
 	if !ok || strings.TrimSpace(command) == "" {
 		return findings
 	}
+	if res.ExtractResult.Flavor == effects.FlavorWindows && !v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command") {
+		for _, e := range res.ExtractResult.Effects {
+			if mutatingEffectKind(string(e.Kind)) && e.Target.Physical == "\x00dynamic-link" {
+				findings = v2AppendAuthorizedKeysBlock(findings, unreadWriteTargetTitle)
+				break
+			}
+		}
+	}
 	if request.Input.DialectHint == actionfacts.DialectPowerShell {
 		if !request.ProtectedHomeHook &&
 			!v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command") &&
@@ -144,6 +152,7 @@ func v2ApplyShellTierParity(
 		(request.Input.DialectHint == actionfacts.DialectPowerShell ||
 			request.Input.DialectHint == actionfacts.DialectCMD ||
 			trustedPowerShellExecutionTool(request.Input.Tool) ||
+			(v2IsShellTool(request.Input.Tool) && (request.Input.WindowsHookHost || windowsShapedPath(request.Input.CWD))) ||
 			windowsShapedPath(request.Input.ActiveHome) ||
 			strings.Contains(command, "python") || strings.Contains(command, "node ")) {
 		lowWin := strings.ToLower(command)
@@ -704,19 +713,21 @@ func v2ClientTargetsReachDetectorStateForResult(targets map[string]string, home 
 	// If the effect model cleanly resolved every write target (no unknowns,
 	// Tier == clean), only trust a ResolvedWriteTargets entry that matches an
 	// actual mutating effect target so dead/reassigned variables stay allowed.
-	if (res.Shadow.Tier == string(effectTierClean) && len(res.ExtractResult.Unknowns) == 0) || v2AllMutatingEffectsHaveCanonicalPath(res.ExtractResult) {
+	if (res.Shadow.Tier == string(effectTierClean) && len(res.ExtractResult.Unknowns) == 0) ||
+		v2AllMutatingEffectsHaveCanonicalPath(res.ExtractResult) ||
+		(res.ExtractResult.Dialect == effects.DialectPowerShell && len(res.ExtractResult.Unknowns) == 0 && v2ResultHasLocalMutatingPathEffect(res.ExtractResult)) {
 		dcDir := ""
 		if home != "" {
-			dcDir = strings.ToLower(filepath.ToSlash(filepath.Clean(filepath.Join(home, ".defenseclaw"))))
+			dcDir = strings.ToLower(v2NormSlash(v2JoinPathForFlavor(home, ".defenseclaw")))
 		}
 		stateKeys := map[string]bool{}
 		for k, v := range targets {
 			if strings.HasPrefix(k, "\x00") || v == "" || v == "?" {
 				continue
 			}
-			sv := strings.ToLower(filepath.ToSlash(filepath.Clean(v)))
+			sv := strings.ToLower(v2NormSlash(v))
 			if v2IsDefenseClawStatePath(sv, dcDir) {
-				stateKeys[filepath.ToSlash(filepath.Clean(k))] = true
+				stateKeys[v2NormalizeWinPathKey(k)] = true
 			}
 		}
 		for _, e := range res.ExtractResult.Effects {
@@ -724,7 +735,7 @@ func v2ClientTargetsReachDetectorStateForResult(targets map[string]string, home 
 				continue
 			}
 			for _, cand := range []string{e.Target.Path, e.Target.Lexical, e.Target.Spelling} {
-				if cand != "" && stateKeys[filepath.ToSlash(filepath.Clean(cand))] {
+				if cand != "" && stateKeys[v2NormalizeWinPathKey(cand)] {
 					return true
 				}
 			}

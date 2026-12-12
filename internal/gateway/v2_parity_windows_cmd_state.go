@@ -430,7 +430,12 @@ func v2ApplyWindowsCMDStateWriteParity(request trustedActionRequest, findings []
 
 func v2WindowsCMDStateWriteMatches(request trustedActionRequest) bool {
 	command, known := trustedBashCommandInput(request.Input)
-	if !known || !strings.Contains(workcount.LowerText(command), ".defenseclaw") {
+	if !known {
+		return false
+	}
+	low := workcount.LowerText(command)
+	isArchiveHome := v2CommandHasArchiveExtractor(command) && (strings.Contains(low, "%userprofile%") || strings.Contains(low, "$home") || strings.Contains(low, "~/") || v2HasDriveBackslash(command) || v2HasMSYSDriveMount(command))
+	if !strings.Contains(low, ".defenseclaw") && !isArchiveHome {
 		return false
 	}
 	return provenCMDSlashCStateWrite(request)

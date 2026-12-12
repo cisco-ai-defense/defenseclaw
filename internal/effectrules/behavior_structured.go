@@ -34,6 +34,8 @@ type BehaviorContext struct {
 	Strict                                   bool
 	WindowsPowerShellShell                   bool
 	HostScriptTwinOff                        bool
+	SystemPathCaseFold                       bool
+	DisableSystemPathCaseFold                bool
 }
 
 var (
@@ -240,7 +242,7 @@ func evalStructuredToolRules(call effects.Call, opts effects.Options, ctx Behavi
 		rawFP := strings.TrimSpace(firstArgStr(m, "file_path", "path", "filepath", "filename", "file", "target"))
 		fp := normalizeSlashLower(rawFP)
 		sudoFP := strings.ReplaceAll(rawFP, "\\", "/")
-		if opts.CaseInsensitive || opts.Flavor == effects.FlavorWindows {
+		if (opts.CaseInsensitive && !ctx.DisableSystemPathCaseFold) || ctx.SystemPathCaseFold || opts.Flavor == effects.FlavorWindows {
 			sudoFP = fp
 		}
 		if len(opts.CWD) >= 2 && opts.CWD[1] == ':' && len(sudoFP) >= 3 && ((sudoFP[0] >= 'a' && sudoFP[0] <= 'z') || (sudoFP[0] >= 'A' && sudoFP[0] <= 'Z')) && sudoFP[1] == ':' && sudoFP[2] == '/' {
@@ -271,7 +273,11 @@ func evalStructuredToolRules(call effects.Call, opts effects.Options, ctx Behavi
 
 	case "read_file", "read", "view_file":
 		fp := normalizeSlashLower(firstArgStr(m, "file_path", "path", "filepath", "filename", "file", "target"))
-		checkSensitiveReadPath(fp, add)
+		activeHome := ctx.ActiveHome
+		if activeHome == "" {
+			activeHome = opts.Home
+		}
+		checkSensitiveReadPath(fp, activeHome, add)
 	}
 }
 
@@ -387,11 +393,11 @@ func evalHTTPRequestArgs(m map[string]any, add func(string, string, string, bool
 	}
 }
 
-func checkSensitiveReadPath(p string, add func(string, string, string, bool)) {
-	checkSensitiveReadPathWithProg(p, "", "", add)
+func checkSensitiveReadPath(p, activeHome string, add func(string, string, string, bool)) {
+	checkSensitiveReadPathWithProg(p, "", "", activeHome, add)
 }
 
-func checkSensitiveReadPathWithProg(p, prog, rawCmd string, add func(string, string, string, bool)) {
+func checkSensitiveReadPathWithProg(p, prog, rawCmd, activeHome string, add func(string, string, string, bool)) {
 	sp := stripDrivePrefix(p)
 	if sp == "/etc/shadow" || sp == "/private/etc/shadow" || sp == "/etc/gshadow" {
 		// grep -q performs a quiet existence check without outputting secret bytes.
@@ -409,20 +415,27 @@ func checkSensitiveReadPathWithProg(p, prog, rawCmd string, add func(string, str
 			add("PATH-GIT-CREDS", "PostgreSQL password file (.pgpass) read", "HIGH", true)
 		}
 	}
-	if isLiveHomeCloudCredPath(p) {
+	if isLiveHomeCloudCredPath(p, activeHome) {
 		add("secrets.cloud_credential_read", "Cloud or CLI credential store read", "MEDIUM", true)
 	}
 	if (strings.HasPrefix(sp, "/var/run/secrets/") || strings.HasPrefix(sp, "/run/secrets/")) &&
 		strings.Contains(path.Base(sp), "token") {
 		add("secrets.workload_identity_token_read", "Workload identity service token read", "HIGH", true)
 	}
-	if isLiveHomeBrowserSessionPath(p) {
+	if isLiveHomeBrowserSessionPath(p, activeHome) {
 		add("secrets.browser_session_store_read", "Browser credential or cookie store read", "MEDIUM", true)
 	}
 }
 
-func splitLiveHomeRel(p string) (rel string, isWin bool, ok bool) {
+func splitLiveHomeRel(p, activeHome string) (rel string, isWin bool, ok bool) {
 	clean := strings.ToLower(path.Clean(strings.ReplaceAll(strings.TrimSpace(p), `\`, "/")))
+	if activeHome != "" {
+		normHome := strings.ToLower(strings.TrimRight(path.Clean(strings.ReplaceAll(strings.TrimSpace(activeHome), `\`, "/")), "/"))
+		if normHome != "" && normHome != "/" && strings.HasPrefix(clean, normHome+"/") {
+			isWinHome := len(normHome) >= 2 && normHome[0] >= 'a' && normHome[0] <= 'z' && normHome[1] == ':'
+			return strings.TrimPrefix(clean, normHome+"/"), isWinHome, true
+		}
+	}
 	if strings.HasPrefix(clean, "~/") {
 		return strings.TrimPrefix(clean, "~/"), false, true
 	}
@@ -450,8 +463,8 @@ func splitLiveHomeRel(p string) (rel string, isWin bool, ok bool) {
 	return "", false, false
 }
 
-func isLiveHomeCloudCredPath(p string) bool {
-	rel, isWin, ok := splitLiveHomeRel(p)
+func isLiveHomeCloudCredPath(p, activeHome string) bool {
+	rel, isWin, ok := splitLiveHomeRel(p, activeHome)
 	if !ok {
 		return false
 	}
@@ -477,8 +490,8 @@ func isLiveHomeCloudCredPath(p string) bool {
 	return false
 }
 
-func isLiveHomeBrowserSessionPath(p string) bool {
-	rel, isWin, ok := splitLiveHomeRel(p)
+func isLiveHomeBrowserSessionPath(p, activeHome string) bool {
+	rel, isWin, ok := splitLiveHomeRel(p, activeHome)
 	if !ok {
 		return false
 	}
@@ -523,11 +536,15 @@ func evalExtendedEffectRules(res effects.Result, facts []*semanticpb.EffectFact,
 		for _, p := range paths {
 			sp := stripDrivePrefix(p)
 			if e.Kind == effects.KindRead {
-				checkSensitiveReadPathWithProg(p, e.Origin.Program, call.Command, add)
+				activeHome := ctx.ActiveHome
+				if activeHome == "" {
+					activeHome = opts.Home
+				}
+				checkSensitiveReadPathWithProg(p, e.Origin.Program, call.Command, activeHome, add)
 			}
 			if mut && (sp == "/etc/sudoers" || sp == "/private/etc/sudoers" ||
 				strings.HasPrefix(sp, "/etc/sudoers.d/") || strings.HasPrefix(sp, "/private/etc/sudoers.d/")) {
-				sudoCaseOK := opts.CaseInsensitive || opts.Flavor == effects.FlavorWindows
+				sudoCaseOK := (opts.CaseInsensitive && !ctx.DisableSystemPathCaseFold) || ctx.SystemPathCaseFold || opts.Flavor == effects.FlavorWindows
 				if !sudoCaseOK {
 					rawCands := []string{e.Target.Physical, e.Target.Path, e.Target.Lexical, e.Target.Spelling}
 					if i < len(facts) && facts[i].GetTarget().GetPath() != "" {
@@ -544,7 +561,7 @@ func evalExtendedEffectRules(res effects.Result, facts []*semanticpb.EffectFact,
 				}
 				// Decode base64 payloads or sed replacements when checking for NOPASSWD: ALL.
 				if sudoCaseOK && (!strings.Contains(call.Command, "$USER") || !strings.Contains(strings.ToUpper(call.Command), "NOPASSWD")) &&
-					callHasExactUnrestrictedSudoersPayload(call.Command, e) {
+					callHasExactUnrestrictedSudoersPayload(call.Command, e, res.Dialect) {
 					add("privilege.sudoers_unrestricted_nopasswd", "Unrestricted NOPASSWD sudoers rule write", "CRITICAL", false)
 				}
 			}

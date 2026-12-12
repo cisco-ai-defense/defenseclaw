@@ -385,8 +385,20 @@ func TestAuthorizedKeysWriteTargetCap(t *testing.T) {
 			}
 			input := actionfacts.Input{Tool: "Bash", Command: command, CWD: root, ActiveHome: home, DialectHint: actionfacts.DialectPOSIX}
 			request := trustedActionRequest{Input: input, Connector: "codex", ProtectedHomeHook: true, ResolvedWriteTargets: targets}
-			if !v2ProvesAuthorizedKeysWrite(t.Context(), request) {
-				t.Fatal("protected linked write was allowed")
+			if count < hookpaths.MaxWriteTargets {
+				if !v2ProvesAuthorizedKeysWrite(t.Context(), request) {
+					t.Fatal("protected linked write was allowed")
+				}
+			} else {
+				request.EnforcementCapable = true
+				fs := dispatchTrustedAction(t.Context(), request)
+				limit := findingWithID(fs, evaluationLimitRuleID)
+				if (limit == nil || !limit.contributesToEnforcement()) && !v2ProvesAuthorizedKeysWrite(t.Context(), request) {
+					t.Fatalf("over-budget protected linked write was not refused: %v", FindingStrings(fs))
+				}
+				if !v2FindingsWouldBlock(fs, "strict") {
+					t.Fatalf("over-budget protected linked write did not block in strict: %v", FindingStrings(fs))
+				}
 			}
 		})
 	}

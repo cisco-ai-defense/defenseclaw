@@ -34,9 +34,16 @@ func v2ProtectedHomeHasUnverifiedWrite(request trustedActionRequest, res effects
 	if v2ParityStrictPatchHasSymlink(request, res) {
 		return true
 	}
+	if v2ManagedLocalHomeReadable(request) {
+		return false
+	}
 	if cmd, ok := trustedBashCommandInput(request.Input); ok && strings.TrimSpace(cmd) != "" &&
 		(request.Input.DialectHint == actionfacts.DialectPOSIX || request.Input.DialectHint == "") &&
+		!request.windowsShellDialect && !request.Input.WindowsPowerShellShell &&
+		res.Dialect != effects.DialectPowerShell && res.Dialect != effects.DialectCMD &&
 		!trustedPowerShellExecutionTool(request.Input.Tool) && !v2LooksNativePowerShellCommand(cmd) &&
+		!effects.PowerShellGrammarOnly(cmd) &&
+		(request.ResolvedWriteTargets[hookpaths.TruncatedKey] != "1" || len(res.Unknowns) > 0 || len(res.Effects) == 0) &&
 		v2ShellSyntaxUnreadable(cmd) && !v2IsClearedManagedShellParse(request, res, cmd) {
 		return true
 	}
@@ -66,9 +73,6 @@ func v2ProtectedHomeHasUnverifiedWrite(request trustedActionRequest, res effects
 	}
 	if cmd, ok := trustedBashCommandInput(request.Input); ok && v2ManagedEvalMissingDirFact(request, cmd) {
 		return true
-	}
-	if v2ManagedLocalHomeReadable(request) {
-		return false
 	}
 	if cmd, ok := trustedBashCommandInput(request.Input); ok && v2IsPlainNonDereferencingManagedSafe(request, cmd, res) {
 		return false
@@ -108,13 +112,16 @@ func v2ProtectedHomeHasUnverifiedWrite(request trustedActionRequest, res effects
 		(!v2CommandMayCreateLink(bashCmd) || !strings.ContainsAny(bashCmd, ";&|") || request.ResolvedWriteTargets[hookpaths.LinksStableKey] == "1" ||
 			(!v2CopyMayPreserveLinkOrTree(bashCmd) && hookpaths.CommandLinksWithFacts(request.Input.Tool, bashCmd, request.ResolvedWriteTargets[hookpaths.CWDKey], request.Input.ActiveHome, request.ResolvedWriteTargets).Known()) ||
 			v2ClientProvedManagedCopyLinksOrdinary(request.ResolvedWriteTargets, request.Input.ActiveHome, bashCmd, res)) &&
-		(!v2TextMentionsSSHTarget(bashCmd) || v2IsBenignManagedSSHCommand(bashCmd) || v2IsMakeUnselectedEvalCleared(request, bashCmd, request.Input.CWD, request.Input.ActiveHome) || (!v2MentionsExactAuthorizedKeysName(bashCmd) && v2IsStaticPrintedRedirectCmd(bashCmd))) {
+		(!v2TextMentionsSSHTarget(bashCmd) || v2IsBenignManagedSSHCommand(bashCmd) || v2SSHTextOnlyInProvenReadEffects(res, bashCmd) || v2IsMakeUnselectedEvalCleared(request, bashCmd, request.Input.CWD, request.Input.ActiveHome) || (!v2MentionsExactAuthorizedKeysName(bashCmd) && v2IsStaticPrintedRedirectCmd(bashCmd))) {
 		return false
 	}
 	if v2IsClearedManagedShellParse(request, res, bashCmd) {
 		return false
 	}
 	if unproven == "shell-parse" {
+		if v2IsCleanPowerShellOrdinaryCall(request, res) && !v2TextMentionsSSHTarget(v2StripPSComments(bashCmd)) {
+			return false
+		}
 		return true
 	}
 	if v2CommandHasUnsafeRsync(bashCmd) {
@@ -133,6 +140,11 @@ func v2ProtectedHomeHasUnverifiedWrite(request trustedActionRequest, res effects
 	}
 	// If the hook client itself proved a protected target behind ProtectHome, fail closed.
 	if request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] == hookpaths.ProtectedTargetDecision {
+		if unproven == "shell-parse" && v2IsCleanPowerShellOrdinaryCall(request, res) &&
+			!v2ClientHasProtectedTarget(request.ResolvedWriteTargets, request.Input.ActiveHome) &&
+			!v2TextMentionsSSHTarget(v2StripPSComments(bashCmd)) {
+			return false
+		}
 		return true
 	}
 	if request.capFloorDepth > 0 {
@@ -143,15 +155,16 @@ func v2ProtectedHomeHasUnverifiedWrite(request trustedActionRequest, res effects
 	// on a non-redirect operand list (e.g. touch f0..f600, cp f0..f1023 dst), do not block as
 	// an unverified write.
 	strict := request.StrictPolicy || request.PolicyTier == decide.TierStrict
+	targetsReachAK := v2ClientTargetsReachAuthorizedKeys(request.ResolvedWriteTargets, request.Input.ActiveHome)
+	targetsHaveExplicitUnknown := v2ClientTargetsHaveExplicitUnknown(request.ResolvedWriteTargets)
 	if filepath.IsAbs(request.ResolvedWriteTargets[hookpaths.CWDKey]) &&
 		request.ResolvedWriteTargets[hookpaths.TruncatedKey] == "1" {
 		if cmd, ok := trustedBashCommandInput(request.Input); ok {
-			if len(cmd) <= 64<<10 && request.ResolvedWriteTargets[hookpaths.BudgetKey] != "1" && (v2ClientEvidenceIncomplete(request.ResolvedWriteTargets) || len(request.ResolvedWriteTargets) >= hookpaths.MaxWriteTargets) && strings.Count(cmd, ">") >= hookpaths.MaxWriteTargets {
-				return true
-			}
+			redirOK := !strings.Contains(cmd, ">") ||
+				(strings.Count(cmd, ">") < hookpaths.MaxWriteTargets && !targetsReachAK && v2ClientResolvedEveryKnownWriteTargetAllowLimit(request.ResolvedWriteTargets, res))
 			if (unproven == "" || unproven == "dynamic-argument" || unproven == "copy-directory" || unproven == "function") &&
 				!v2HasOpaqueScope(request.ResolvedWriteTargets) &&
-				!strings.Contains(cmd, ">") &&
+				redirOK &&
 				!v2ClientHasExplicitQuestionMark(request.ResolvedWriteTargets) &&
 				(!strict || request.ResolvedWriteTargets[hookpaths.BudgetKey] != "1" || len(strings.Fields(cmd)) > hookpaths.MaxWriteTargets) {
 				return false
@@ -163,7 +176,7 @@ func v2ProtectedHomeHasUnverifiedWrite(request trustedActionRequest, res effects
 	if clientCWD == "" {
 		clientCWD = request.Input.CWD
 	}
-	parityRes := &v2ParityClientResolver{client: clientRes, evidence: request.ResolvedWriteTargets, strict: strict, command: bashCmd}
+	parityRes := fsres.NewMemo(&v2ParityClientResolver{client: clientRes, evidence: request.ResolvedWriteTargets, winIdx: v2BuildWinEvidenceLookup(request.ResolvedWriteTargets), cwd: clientCWD, strict: strict, command: bashCmd})
 	flavor := effects.FlavorPOSIX
 	if request.windowsShellDialect || windowsShapedPath(request.Input.CWD) || windowsShapedPath(request.Input.ActiveHome) {
 		flavor = effects.FlavorWindows
@@ -178,7 +191,7 @@ func v2ProtectedHomeHasUnverifiedWrite(request trustedActionRequest, res effects
 				request.ResolvedWriteTargets["\x00budget"] != "1" &&
 				request.ResolvedWriteTargets["\x00dotdot-walk-unresolved"] != "1" {
 				prog := strings.ToLower(e.Origin.Program)
-				if (e.Kind == effects.KindWrite && (prog == "tar" || prog == "7z" || prog == "7za" || prog == "7zz" || prog == "rsync") && request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] != hookpaths.ProtectedTargetDecision && !v2ClientTargetsReachAuthorizedKeys(request.ResolvedWriteTargets, request.Input.ActiveHome) && !v2ClientTargetsReachHomeSSHDir(request.ResolvedWriteTargets, request.Input.ActiveHome, request.Input.Command)) ||
+				if (e.Kind == effects.KindWrite && (prog == "tar" || prog == "7z" || prog == "7za" || prog == "7zz" || prog == "rsync") && request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] != hookpaths.ProtectedTargetDecision && !targetsReachAK && !v2ClientTargetsReachHomeSSHDir(request.ResolvedWriteTargets, request.Input.ActiveHome, request.Input.Command)) ||
 					(e.Kind == effects.KindWrite && prog == "mkdir") ||
 					(e.Kind == effects.KindLink && prog == "ln") ||
 					(e.Kind == effects.KindDelete && prog == "mv") {
@@ -186,7 +199,7 @@ func v2ProtectedHomeHasUnverifiedWrite(request trustedActionRequest, res effects
 				}
 			}
 			if e.Target.Type == effects.TargetPath {
-				if v2CleanLexicalResolvedOrdinary(request, parityRes, e, clientCWD, flavor) {
+				if v2CleanLexicalResolvedOrdinary(request, parityRes, e, clientCWD, flavor, targetsReachAK) {
 					continue
 				}
 				tp := e.Target.Path
@@ -203,35 +216,35 @@ func v2ProtectedHomeHasUnverifiedWrite(request trustedActionRequest, res effects
 						request.ResolvedWriteTargets[hookpaths.DotDotWalkUnresolvedKey] != "1" &&
 						request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] == "" &&
 						request.ResolvedWriteTargets[hookpaths.BudgetKey] != "1" &&
-						!v2ClientTargetsReachAuthorizedKeys(request.ResolvedWriteTargets, request.Input.ActiveHome) &&
+						!targetsReachAK &&
 						!v2TextMentionsSSHTarget(got.Physical) {
 						continue
 					}
 					if got := parityRes.Resolve(e.Target.Spelling, flavor); !got.Unanswered && got.Exists == fsres.No {
 						continue
 					}
-					if e.Target.Spelling != "" && !strings.HasPrefix(e.Target.Spelling, "/") && clientCWD != "" {
-						spRel := strings.ReplaceAll(e.Target.Spelling, `\`, "/")
-						rawAbs := strings.TrimRight(strings.ReplaceAll(clientCWD, `\`, "/"), "/") + "/" + spRel
+					if e.Target.Spelling != "" && !v2IsAbsPathAny(e.Target.Spelling) && clientCWD != "" {
+						rawAbs := v2JoinPathForFlavor(clientCWD, e.Target.Spelling)
 						if got := parityRes.Resolve(rawAbs, flavor); !got.Unanswered && got.Exists == fsres.No {
 							continue
 						}
+						spRel := strings.ReplaceAll(e.Target.Spelling, `\`, "/")
 						if trimmed := strings.TrimPrefix(spRel, "./"); trimmed != spRel {
-							rawTrim := strings.TrimRight(strings.ReplaceAll(clientCWD, `\`, "/"), "/") + "/" + trimmed
+							rawTrim := v2JoinPathForFlavor(clientCWD, trimmed)
 							if got := parityRes.Resolve(rawTrim, flavor); !got.Unanswered && got.Exists == fsres.No {
 								continue
 							}
 						}
 					}
 					if tgt, _, ok := hookpaths.LinkTextNonDirectoryWritePath(e.Target.Spelling); ok && tgt != "" &&
-						(request.Input.ActiveHome == "" || !strings.HasPrefix(filepath.Clean(tgt), filepath.Clean(request.Input.ActiveHome)+string(filepath.Separator))) {
+						(request.Input.ActiveHome == "" || !v2HasPathPrefix(tgt, request.Input.ActiveHome, flavor == effects.FlavorWindows)) {
 						continue
 					}
 					if !request.StrictPolicy && request.PolicyTier != decide.TierStrict &&
 						request.ResolvedWriteTargets[hookpaths.DotDotWalkUnresolvedKey] == "1" &&
 						request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] == "" &&
 						hookpaths.DotDotWalkWithinBound(e.Target.Spelling) &&
-						!v2ClientTargetsReachAuthorizedKeys(request.ResolvedWriteTargets, request.Input.ActiveHome) &&
+						!targetsReachAK &&
 						!v2TextMentionsSSHTarget(bashCmd) {
 						continue
 					}
@@ -242,18 +255,18 @@ func v2ProtectedHomeHasUnverifiedWrite(request trustedActionRequest, res effects
 						request.ResolvedWriteTargets[hookpaths.CWDKey] != "" &&
 						request.ResolvedWriteTargets[hookpaths.BudgetKey] != "1" &&
 						request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] == "" &&
-						!v2ClientTargetsHaveExplicitUnknown(request.ResolvedWriteTargets) &&
-						!v2ClientTargetsReachAuthorizedKeys(request.ResolvedWriteTargets, request.Input.ActiveHome) &&
+						!targetsHaveExplicitUnknown &&
+						!targetsReachAK &&
 						!v2GlobBaseMayBeAuthorizedKeys(e.Target.Glob, e.Target.Spelling) {
 						continue
 					}
 					if e.Target.Spelling != "" && !strings.Contains(e.Target.Spelling, "..") &&
 						request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] == "" &&
 						request.ResolvedWriteTargets[hookpaths.BudgetKey] != "1" &&
-						!v2ClientTargetsReachAuthorizedKeys(request.ResolvedWriteTargets, request.Input.ActiveHome) {
-						cand := strings.ReplaceAll(e.Target.Spelling, `\`, "/")
-						if !strings.HasPrefix(cand, "/") && request.Input.CWD != "" {
-							cand = path.Join(strings.ReplaceAll(request.Input.CWD, `\`, "/"), cand)
+						!targetsReachAK {
+						cand := e.Target.Spelling
+						if !v2IsAbsPathAny(cand) && request.Input.CWD != "" {
+							cand = v2JoinPathForFlavor(request.Input.CWD, cand)
 						}
 						if got := parityRes.Resolve(cand, flavor); !got.Unanswered && got.Physical != "" && !v2TextMentionsSSHTarget(got.Physical) {
 							continue
@@ -266,7 +279,7 @@ func v2ProtectedHomeHasUnverifiedWrite(request trustedActionRequest, res effects
 						request.ResolvedWriteTargets[hookpaths.DotDotWalkUnresolvedKey] != "1" &&
 						request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] == "" &&
 						(unproven == "" || unproven == "dynamic-argument" || unproven == "copy-directory" || unproven == "function" || unproven == "nested-shell") &&
-						!v2ClientTargetsHaveExplicitUnknown(request.ResolvedWriteTargets) &&
+						!targetsHaveExplicitUnknown &&
 						!v2ExtractHasLinkOrOpaqueGit(res, bashCmd) &&
 						!v2CommandMayCreateLink(bashCmd) &&
 						!v2TextMentionsSSHTarget(bashCmd) {
@@ -274,7 +287,7 @@ func v2ProtectedHomeHasUnverifiedWrite(request trustedActionRequest, res effects
 					}
 					return true
 				}
-				if filepath.Clean(tp) == os.DevNull {
+				if v2CleanPathForFlavor(tp) == os.DevNull || strings.EqualFold(tp, "/dev/null") || strings.EqualFold(tp, "nul") || strings.EqualFold(tp, `\\.\nul`) {
 					continue
 				}
 				if !strict && len(omittedPlain) > 0 && (omittedPlain[tp] || omittedPlain[hookpaths.OperandPath(tp, clientCWD)]) {
@@ -283,13 +296,21 @@ func v2ProtectedHomeHasUnverifiedWrite(request trustedActionRequest, res effects
 				if (e.Target.Glob != "" || strings.ContainsAny(tp, "*?[")) &&
 					!clientRes.Incomplete() && request.ResolvedWriteTargets != nil &&
 					request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] == "" &&
-					!v2ClientTargetsHaveExplicitUnknown(request.ResolvedWriteTargets) &&
-					!v2ClientTargetsReachAuthorizedKeys(request.ResolvedWriteTargets, request.Input.ActiveHome) {
+					!targetsHaveExplicitUnknown &&
+					!targetsReachAK {
 					continue
 				}
 				if parityRes.Resolve(tp, flavor).Unanswered {
 					if strings.EqualFold(e.Origin.Program, "rsync") &&
 						v2IsClearedManagedRsync(request, res, bashCmd, clientCWD, request.Input.ActiveHome) {
+						continue
+					}
+					if !request.StrictPolicy && request.PolicyTier != decide.TierStrict &&
+						request.ResolvedWriteTargets[hookpaths.DotDotWalkUnresolvedKey] == "1" &&
+						request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] == "" &&
+						strings.Contains(e.Target.Spelling, "..") &&
+						hookpaths.DotDotWalkWithinBound(e.Target.Spelling) &&
+						!targetsReachAK && !v2TextMentionsSSHTarget(bashCmd) {
 						continue
 					}
 					return true
@@ -496,7 +517,7 @@ func v2FindingsWouldBlock(findings []RuleFinding, profile string) bool {
 
 func v2UnverifiedWritesAllSudoers(res effects.Result) bool {
 	found := false
-	sysFold := runtime.GOOS == "darwin" || pathCaseFoldHost
+	sysFold := actionfacts.HostLinksEtcToPrivate
 	for _, e := range res.Effects {
 		switch e.Kind {
 		case effects.KindWrite, effects.KindAppend, effects.KindDelete, effects.KindLink, effects.KindPermissionChange:
@@ -574,7 +595,7 @@ func v2HasExplicitlyUnresolvedNativePatch(request trustedActionRequest, res effe
 				}
 				if val, ok := request.ResolvedWriteTargets[cand]; ok && (val == "" || val == "?") {
 					if val == "" && strings.Contains(cand, "..") {
-						if lt := request.ResolvedWriteTargets[hookpaths.LinkTextFactPrefix+cand]; lt != "" && lt != "?" && filepath.IsAbs(lt) &&
+						if lt := request.ResolvedWriteTargets[hookpaths.LinkTextFactPrefix+cand]; lt != "" && lt != "?" && v2IsAbsPathAny(lt) &&
 							!v2TextMentionsSSHTarget(lt) && !v2ParityPathReachesHomeProtected(lt, request.Input.ActiveHome) && !v2ParityIsSystemContentTarget(lt) {
 							continue
 						}
@@ -652,7 +673,11 @@ func v2HermesLocalTargetsOrdinary(request trustedActionRequest) bool {
 		if lex == "" || v2ParityIsAuthorizedKeysPath(lex, request.Input.ActiveHome) || v2PathIsActiveState(lex, request.Input.ActiveHome) {
 			return false
 		}
-		got := osRes.Resolve(lex, effects.FlavorPOSIX)
+		hermesFlavor := effects.FlavorPOSIX
+		if windowsShapedPath(lex) {
+			hermesFlavor = effects.FlavorWindows
+		}
+		got := osRes.Resolve(lex, hermesFlavor)
 		if got.Unanswered || got.Link == effects.LinkUnresolved {
 			return false
 		}

@@ -14,6 +14,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/winpath"
 	"mvdan.cc/sh/v3/syntax"
 	"os"
+	"path"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -32,10 +33,10 @@ func v2ApplyLoopAndLoginStateParity(
 	if cwd == "" {
 		cwd = request.ResolvedWriteTargets[hookpaths.CWDKey]
 	}
-	if home == "" || !strings.HasPrefix(home, "/") || !v2MayBeLoopOrLoginStateCommand(command) {
+	if home == "" || !v2IsAbsPathAny(home) || !v2MayBeLoopOrLoginStateCommand(command) {
 		return findings
 	}
-	if v2CommandAssignsOrUnsetsVar(command, "HOME") && !strings.Contains(command, home+"/.defenseclaw") &&
+	if v2CommandAssignsOrUnsetsVar(command, "HOME") && !strings.Contains(v2NormSlash(command), v2NormSlash(home)+"/.defenseclaw") &&
 		v2Res.Shadow.Tier == string(effectTierClean) && v2AllMutatingEffectsHaveCanonicalPath(v2Res.ExtractResult) {
 		return findings
 	}
@@ -81,28 +82,36 @@ func v2ApplyLoopAndLoginStateParity(
 		if !strings.HasPrefix(p, "/") {
 			if strings.HasPrefix(p, "~/") {
 				p = strings.TrimRight(home, "/") + p[1:]
-			} else if scCWD != "" && strings.HasPrefix(scCWD, "/") {
-				p = strings.TrimRight(scCWD, "/") + "/" + p
+			} else if scCWD != "" && v2IsAbsPathAny(scCWD) {
+				p = v2JoinPathForFlavor(scCWD, p)
 			} else {
 				return false
 			}
 		}
-		p = filepath.ToSlash(filepath.Clean(p))
+		loopFlavor := effects.FlavorPOSIX
+		if windowsShapedPath(home) || windowsShapedPath(p) {
+			loopFlavor = effects.FlavorWindows
+		}
+		p = v2NormSlash(p)
 		if v2PathIsActiveState(p, home) {
 			return true
 		}
 		if !allowLink {
 			return false
 		}
+		probeP := p
+		if loopFlavor == effects.FlavorWindows {
+			probeP = v2CleanPathForFlavor(p)
+		}
 		if inPlaceEditor {
-			if ip := request.ResolvedWriteTargets[hookpaths.InPlaceEntryFactPrefix+p]; ip != "" && ip != "?" && v2PathIsActiveState(ip, home) {
+			if ip := firstNonEmptyStr(request.ResolvedWriteTargets[hookpaths.InPlaceEntryFactPrefix+p], request.ResolvedWriteTargets[hookpaths.InPlaceEntryFactPrefix+probeP]); ip != "" && ip != "?" && v2PathIsActiveState(ip, home) {
 				return true
 			}
 			if resolver != nil {
-				dir := filepath.ToSlash(filepath.Dir(p))
+				dir := v2DirPathForFlavor(probeP)
 				if dir != "" && dir != "/" && dir != "." {
-					if dgot := resolver.Resolve(dir, effects.FlavorPOSIX); !dgot.Unanswered && dgot.Physical != "" {
-						if v2PathIsActiveState(filepath.ToSlash(filepath.Join(dgot.Physical, filepath.Base(p))), home) {
+					if dgot := resolver.Resolve(dir, loopFlavor); !dgot.Unanswered && dgot.Physical != "" {
+						if v2PathIsActiveState(v2NormSlash(v2JoinPathForFlavor(dgot.Physical, path.Base(p))), home) {
 							return true
 						}
 					}
@@ -113,7 +122,7 @@ func v2ApplyLoopAndLoginStateParity(
 		if resolver == nil {
 			return false
 		}
-		if got := resolver.Resolve(p, effects.FlavorPOSIX); !got.Unanswered && got.Physical != "" && v2PathIsActiveState(got.Physical, home) {
+		if got := resolver.Resolve(probeP, loopFlavor); !got.Unanswered && got.Physical != "" && v2PathIsActiveState(got.Physical, home) {
 			return true
 		}
 		return false
@@ -855,7 +864,7 @@ func v2ApplyProcLinkParity(request trustedActionRequest, res effects.Result, fin
 				target = placed
 			}
 		}
-		if hookpaths.ProcCWDWriteOperand(target) {
+		if (guest || runtime.GOOS == "linux") && hookpaths.ProcCWDWriteOperand(target) {
 			if !strings.HasPrefix(target, "/proc/self/cwd/") {
 				return v2AppendAuthorizedKeysBlock(findings, unreadWriteTargetTitle)
 			}
@@ -877,7 +886,7 @@ func v2ApplyProcLinkParity(request trustedActionRequest, res effects.Result, fin
 		if isProtected(target) {
 			return v2AppendAuthorizedKeysBlock(findings, "Protected write target via process link")
 		}
-		if written != target && hookpaths.ProcCWDWriteOperand(written) {
+		if (guest || runtime.GOOS == "linux") && written != target && hookpaths.ProcCWDWriteOperand(written) {
 			if !strings.HasPrefix(written, "/proc/self/cwd/") {
 				return v2AppendAuthorizedKeysBlock(findings, unreadWriteTargetTitle)
 			}

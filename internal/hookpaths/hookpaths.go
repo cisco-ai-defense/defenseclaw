@@ -1859,7 +1859,7 @@ func clientPowerShellReading(connector, tool string, facts actionfacts.Facts) bo
 // (Claude Code's PowerShell tool).
 func clientPowerShellTool(tool string) bool {
 	switch strings.ToLower(strings.TrimSpace(tool)) {
-	case "powershell", "powershell.exe", "pwsh", "pwsh.exe":
+	case "powershell", "powershell.exe", "pwsh", "pwsh.exe", "execute_pwsh":
 		return true
 	}
 	return false

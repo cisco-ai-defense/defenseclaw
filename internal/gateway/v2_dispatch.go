@@ -87,11 +87,13 @@ func v2RequestFromTrustedAction(request trustedActionRequest) V2EvalRequest {
 			in.CWD = cwd
 		}
 	}
+	posixExplicit := explicitPOSIXPathForHome(in.CWD, in.ActiveHome) ||
+		(in.CWD == "" && in.Command == "" && v2ArgsHaveOnlyExplicitPOSIXPaths(in.Args, in.ActiveHome))
 	win := request.windowsShellDialect ||
 		in.DialectHint == actionfacts.DialectPowerShell ||
 		in.DialectHint == actionfacts.DialectCMD ||
 		windowsShapedPath(in.CWD) ||
-		windowsShapedPath(in.ActiveHome)
+		(!posixExplicit && windowsShapedPath(in.ActiveHome))
 	dialect := v2DialectFromActionFacts(in.DialectHint)
 	if !win && in.WindowsHookHost && in.DialectHint == "" {
 		if rawCmd, ok := trustedBashCommandInput(in); ok && v2IsPowerShellLauncherCmd(rawCmd) {
@@ -115,7 +117,7 @@ func v2RequestFromTrustedAction(request trustedActionRequest) V2EvalRequest {
 	localHomeReadable := request.ProtectedHomeHook && request.ResolvedWriteTargets == nil &&
 		in.ActiveHome != "" && v2ParityDirExists(in.ActiveHome) &&
 		(in.CWD == "" || v2ParityDirExistsOrMissingUnderReadableParent(in.CWD))
-	if localHomeReadable && !win && in.CWD != "" {
+	if localHomeReadable && in.CWD != "" {
 		if evalCWD, err := winpath.EvalLinks(in.CWD); err == nil && evalCWD != "" {
 			in.CWD = evalCWD
 			effectiveCWD = evalCWD
@@ -171,10 +173,10 @@ func v2RequestFromTrustedAction(request trustedActionRequest) V2EvalRequest {
 	}
 	if !win && (strings.Contains(cmd, "/proc/self/cwd") || strings.Contains(cmd, "/proc/thread-self/cwd")) {
 		baseCWD := ""
-		if request.sandboxGuest && filepath.IsAbs(request.SandboxGuestCWD) {
-			baseCWD = filepath.Clean(request.SandboxGuestCWD)
-		} else if !request.ProtectedHomeHook && filepath.IsAbs(in.CWD) {
-			baseCWD = filepath.Clean(in.CWD)
+		if request.sandboxGuest && v2IsAbsPathAny(request.SandboxGuestCWD) {
+			baseCWD = v2CleanPathForFlavor(request.SandboxGuestCWD)
+		} else if !request.ProtectedHomeHook && v2IsAbsPathAny(in.CWD) {
+			baseCWD = v2CleanPathForFlavor(in.CWD)
 		}
 		if baseCWD != "" {
 			cmd = v2RewriteProcSelfCWD(cmd, baseCWD)
@@ -186,9 +188,9 @@ func v2RequestFromTrustedAction(request trustedActionRequest) V2EvalRequest {
 		if strings.Contains(raw, "/home/user/") {
 			activeHome = "/home/user"
 		} else if strings.Contains(raw, "~/.") {
-			if h, err := os.UserHomeDir(); err == nil && h != "" {
+			if h, err := os.UserHomeDir(); err == nil && h != "" && !windowsShapedPath(h) {
 				activeHome = h
-			} else {
+			} else if runtime.GOOS != "windows" {
 				activeHome = "/home/user"
 			}
 		}

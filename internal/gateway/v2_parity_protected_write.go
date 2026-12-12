@@ -12,6 +12,7 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
 	"github.com/defenseclaw/defenseclaw/internal/effects"
+	"github.com/defenseclaw/defenseclaw/internal/effects/fsres"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/decide"
 	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
 	"github.com/defenseclaw/defenseclaw/internal/shellparse"
@@ -230,7 +231,8 @@ func v2IsMakeUnselectedEvalCleared(request trustedActionRequest, cmdText, cwd, h
 
 func v2IsClearedMakeOrPowerShellAKLiteral(call effects.Call, req V2EvalRequest) bool {
 	if req.Dialect == effects.DialectPowerShell {
-		if strings.Contains(call.Command, ">") && strings.Contains(call.Command, "$") {
+		uncommented := v2StripPowerShellComments(call.Command)
+		if strings.Contains(uncommented, ">") && strings.Contains(uncommented, "$") {
 			return false
 		}
 		return hookpaths.ActionCommandDecisionWithDialectAndGlobFacts(
@@ -507,10 +509,10 @@ func v2CheckArchiveOpaqueLaterWrite(request trustedActionRequest, res effects.Re
 	if request.SkipLocalFilesystemResolution || !v2CommandHasArchiveExtractor(cmdText) {
 		return false, false, false
 	}
-	if !filepath.IsAbs(cwd) && request.ResolvedWriteTargets != nil {
+	if !v2IsAbsPathAny(cwd) && request.ResolvedWriteTargets != nil {
 		cwd = request.ResolvedWriteTargets[hookpaths.CWDKey]
 	}
-	if !filepath.IsAbs(cwd) {
+	if !v2IsAbsPathAny(cwd) {
 		return false, false, false
 	}
 	var linkFacts, opaqueFacts map[string]string
@@ -616,14 +618,15 @@ func v2ApplyProtectedWriteParity(
 			return strings.EqualFold(f.RuleID, "persistence.ssh_authorized_keys_command")
 		})
 	}
-	if opaque, isArchive, allCleared := v2CheckArchiveOpaqueLaterWrite(request, res.ExtractResult, cmdText, v2Req.CWD, v2Req.ActiveHome); opaque {
+	if opaque, isArchive, allCleared, opaqueOps := v2CheckArchiveOpaqueLaterWriteOps(request, res.ExtractResult, cmdText, v2Req.CWD, v2Req.ActiveHome); opaque {
 		title := "Unverified symlink write chain"
 		if isArchive {
 			title = archiveBeforeWriteTitle
 		}
+		mayWarn := v2UnprovenKeyWriteMayWarn(request, cmdText, opaqueOps, v2Req.ActiveHome)
 		upgraded := false
 		for i := range findings {
-			if strings.EqualFold(findings[i].RuleID, "persistence.ssh_authorized_keys_command") && findings[i].contributesToEnforcement() {
+			if strings.EqualFold(findings[i].RuleID, "persistence.ssh_authorized_keys_command") && (findings[i].contributesToEnforcement() || mayWarn) {
 				if isArchive {
 					findings[i].Title = archiveBeforeWriteTitle
 				}
@@ -631,7 +634,7 @@ func v2ApplyProtectedWriteParity(
 			}
 		}
 		if !upgraded {
-			findings = v2AppendAuthorizedKeysBlock(findings, title)
+			findings = v2AppendAuthorizedKeysWarnOrBlock(findings, request, cmdText, opaqueOps, v2Req.ActiveHome, title)
 		}
 	} else if allCleared && !v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command") {
 		findings = slices.DeleteFunc(findings, func(f RuleFinding) bool {
@@ -671,10 +674,11 @@ func v2LinkDirAliasesReachProtected(cmdText string, v2Req V2EvalRequest, links h
 
 func v2CleanLexicalResolvedOrdinary(
 	request trustedActionRequest,
-	parityRes *v2ParityClientResolver,
+	parityRes fsres.Resolver,
 	e effects.Effect,
 	clientCWD string,
 	flavor effects.Flavor,
+	targetsReachAK bool,
 ) bool {
 	if request.ResolvedWriteTargets == nil {
 		return false
@@ -682,7 +686,7 @@ func v2CleanLexicalResolvedOrdinary(
 	if request.ResolvedWriteTargets[hookpaths.DotDotWalkUnresolvedKey] == "1" ||
 		request.ResolvedWriteTargets[hookpaths.ActionDecisionKey] != "" ||
 		request.ResolvedWriteTargets[hookpaths.BudgetKey] == "1" ||
-		v2ClientTargetsReachAuthorizedKeys(request.ResolvedWriteTargets, request.Input.ActiveHome) {
+		targetsReachAK {
 		return false
 	}
 	cand := e.Target.Path

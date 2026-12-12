@@ -82,9 +82,24 @@ type V2EvalResult struct {
 }
 
 func v2BuildCall(req V2EvalRequest) (effects.Call, effects.Options, bool) {
-	windows := req.Windows || windowsShapedPath(req.CWD) || windowsShapedPath(req.ActiveHome)
+	posixExplicit := explicitPOSIXPathForHome(req.CWD, req.ActiveHome) ||
+		(req.CWD == "" && v2ArgsHaveOnlyExplicitPOSIXPaths(req.Args, req.ActiveHome))
+	codeOnlyUnknownMCP := !req.Windows && req.Dialect == effects.DialectPOSIX &&
+		!actionfacts.KnownTool(req.Tool) && (actionfacts.ArgumentCodeBody(actionfacts.Input{Tool: req.Tool, Args: req.Args}) || v2HasCodeOnlyArgs(req.Args))
+	windows := req.Windows
+	if !codeOnlyUnknownMCP {
+		windows = windows || windowsShapedPath(req.CWD) || (!posixExplicit && windowsShapedPath(req.ActiveHome))
+	}
 	dialect := req.Dialect
-	windows, dialect = v2ApplyWindowsHints(req, windows, dialect)
+	if !codeOnlyUnknownMCP {
+		windows, dialect = v2ApplyWindowsHints(req, windows, dialect)
+	}
+	if posixExplicit && windowsShapedPath(req.ActiveHome) && !req.Windows &&
+		req.Dialect != effects.DialectPowerShell && req.Dialect != effects.DialectCMD &&
+		dialect != effects.DialectPowerShell && dialect != effects.DialectCMD &&
+		!windowsShapedPath(req.CWD) && !v2HasDriveBackslash(req.Command) && !v2ArgsContainWindowsPath(req.Args) {
+		windows = false
+	}
 	flavor := effects.FlavorPOSIX
 	if windows {
 		flavor = effects.FlavorWindows
@@ -99,19 +114,23 @@ func v2BuildCall(req V2EvalRequest) (effects.Call, effects.Options, bool) {
 	case effects.DialectPOSIX:
 	}
 	dialect = v2ApplyGitBashDialect(req, flavor, dialect)
+	effHome := req.ActiveHome
+	if flavor == effects.FlavorPOSIX && windowsShapedPath(effHome) {
+		effHome = v2POSIXFallbackHomeFromWindows(effHome)
+	}
 	opts := effects.Options{
 		Flavor:      flavor,
 		Dialect:     dialect,
-		Home:        req.ActiveHome,
+		Home:        effHome,
 		CWD:         req.CWD,
-		Account:     effects.AccountRecord{Home: req.ActiveHome, Shell: req.ActiveShell},
+		Account:     effects.AccountRecord{Home: effHome, Shell: req.ActiveShell},
 		BSDUserland: effectBSDUserland(effectHostGOOS, flavor),
 		MaxEffects:  1280,
 	}
 	if flavor == effects.FlavorWindows && windowsShapedPath(req.ActiveHome) {
 		opts.Env = map[string]string{"USERPROFILE": req.ActiveHome}
 	}
-	if flavor == effects.FlavorPOSIX && (pathCaseFoldHost || actionfacts.HostLinksEtcToPrivate) {
+	if flavor == effects.FlavorPOSIX && pathCaseFoldHost {
 		opts.CaseInsensitive = true
 	}
 	if (dialect == effects.DialectPOSIX || dialect == effects.DialectNone && flavor == effects.FlavorPOSIX) && req.ActiveHome != "" {
@@ -126,14 +145,14 @@ func v2BuildCall(req V2EvalRequest) (effects.Call, effects.Options, bool) {
 	case isPatch && patchText != "":
 		return effects.Call{Surface: effects.SurfacePatch, Tool: req.Tool, Command: patchText, Args: req.Args}, opts, true
 	case req.Command != "":
-		if len(req.Args) > 0 && flavor == effects.FlavorPOSIX {
+		if len(req.Args) > 0 {
 			var m map[string]any
 			if json.Unmarshal(req.Args, &m) == nil {
 				if wd, ok := m["workdir"].(string); ok && wd != "" && !strings.HasPrefix(wd, "~") {
-					if strings.HasPrefix(wd, "/") {
-						opts.CWD = path.Clean(wd)
+					if v2IsAbsPathAny(wd) {
+						opts.CWD = v2CleanPathForFlavor(wd)
 					} else if opts.CWD != "" {
-						opts.CWD = path.Clean(path.Join(opts.CWD, wd))
+						opts.CWD = v2JoinPathForFlavor(opts.CWD, wd)
 					}
 				}
 			}
@@ -382,7 +401,7 @@ func v2ProtectedSets(result effects.Result, f *semanticpb.EffectFact, t *semanti
 			!strings.Contains(strings.ToLower(t.GetKey()), ".cursor") &&
 			!strings.Contains(strings.ToLower(t.GetKey()), ".gemini"):
 		case m.GetSet() == effectrules.SetSelfProtection && reason == "glob" && t.GetGlob() != "" && home != "" &&
-			strings.HasPrefix(path.Clean(strings.ReplaceAll(t.GetGlob(), "\\", "/")), strings.TrimRight(strings.ReplaceAll(home, "\\", "/"), "/")+"/.defenseclaw/") &&
+			v2HasPathPrefix(t.GetGlob(), strings.TrimRight(v2NormSlash(home), "/")+"/.defenseclaw", flavor == effects.FlavorWindows || windowsShapedPath(home)) &&
 			!v2GlobMatchesActiveState(t.GetGlob(), home, v2CallSetsDotGlob(call.Command), kind == string(effects.KindDelete)):
 			// Non-matching glob directly inside ~/.defenseclaw (e.g. nomatch*.yaml).
 		case m.GetState() == semantic.ProtectedKnown:
@@ -610,7 +629,7 @@ func v2ClassifyEffects(result effects.Result, facts []*semanticpb.EffectFact, ca
 			strings.EqualFold(f.GetOrigin().GetProgram(), "remove-item") {
 			continue
 		}
-		if flavor == effects.FlavorWindows {
+		if flavor == effects.FlavorWindows && call.Surface != effects.SurfacePatch {
 			if idx := int(f.GetIndex()) - 1; idx >= 0 && idx < len(result.Effects) {
 				sp := strings.Trim(strings.TrimSpace(result.Effects[idx].Target.Spelling), `"'`)
 				if len(sp) >= 3 && ((sp[0] >= 'a' && sp[0] <= 'z') || (sp[0] >= 'A' && sp[0] <= 'Z')) &&
@@ -1371,10 +1390,10 @@ func v2IsCopySourceDotDotSelfNoOp(call effects.Call, cwd, home string) bool {
 			return path.Clean(cleanHome + "/" + t[6:])
 		case strings.HasPrefix(t, "${HOME}/"):
 			return path.Clean(cleanHome + "/" + t[8:])
-		case strings.HasPrefix(t, "/"):
-			return path.Clean(t)
+		case v2IsAbsPathAny(t):
+			return v2NormSlash(t)
 		default:
-			return path.Clean(cleanCWD + "/" + t)
+			return path.Clean(cleanCWD + "/" + strings.ReplaceAll(t, `\`, "/"))
 		}
 	}
 	facts := actionfacts.Analyze(actionfacts.Input{
@@ -1436,11 +1455,17 @@ func v2IsCopySourceDotDotSelfNoOp(call effects.Call, cwd, home string) bool {
 	} else {
 		return false
 	}
-	if len(srcs) == 0 || expand(dest) != cleanHome {
+	sameHome := func(p string) bool {
+		if windowsShapedPath(home) {
+			return strings.EqualFold(p, cleanHome)
+		}
+		return p == cleanHome
+	}
+	if len(srcs) == 0 || !sameHome(expand(dest)) {
 		return false
 	}
 	for _, s := range srcs {
-		if expand(s) != cleanHome {
+		if !sameHome(expand(s)) {
 			return false
 		}
 	}

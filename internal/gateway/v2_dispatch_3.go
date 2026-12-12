@@ -917,6 +917,7 @@ func v2ClientHasUnresolvedWriteTarget(targets map[string]string, res effects.Res
 	if !v2ClientHasUnresolvedTarget(targets) {
 		return false
 	}
+	omitted := hookpaths.OmittedPlainOperands(targets)
 	sawMutating := false
 	for _, e := range res.Effects {
 		if !mutatingEffectKind(string(e.Kind)) || e.Target.Type != effects.TargetPath {
@@ -947,10 +948,8 @@ func v2ClientHasUnresolvedWriteTarget(targets map[string]string, res effects.Res
 				resolved, ok = rt, true
 			}
 		}
-		if !ok && targets[hookpaths.OmittedPlainKey] != "" {
-			if omitted := hookpaths.OmittedPlainOperands(targets); omitted[path.Clean(tp)] {
-				resolved, ok = path.Clean(tp), true
-			}
+		if !ok && len(omitted) > 0 && omitted[path.Clean(tp)] {
+			resolved, ok = path.Clean(tp), true
 		}
 		if (!ok || (e.Kind == effects.KindLink && (resolved == "" || resolved == "?") &&
 			targets[hookpaths.ActionDecisionKey] == "" && targets[hookpaths.UnprovenReasonKey] == "")) &&

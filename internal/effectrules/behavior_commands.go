@@ -870,11 +870,27 @@ func evalDestructiveRemoveCmd(pc parsedCmd, activeHome string, add func(string, 
 			interactive = false
 			continue
 		}
-		if !endOfOpts && (la == "--interactive" || la == "--interactive=always" || la == "--interactive=once" ||
-			(pc.program == "rm" && len(la) >= 3 && strings.HasPrefix("--interactive", la))) {
-			interactive = true
-			force = false
-			continue
+		if !endOfOpts && pc.program == "rm" && strings.HasPrefix(la, "--") && len(la) >= 3 {
+			optName, optVal, hasEq := strings.Cut(la[2:], "=")
+			if len(optName) >= 1 && strings.HasPrefix("interactive", optName) {
+				if !hasEq {
+					interactive = true
+					force = false
+					continue
+				}
+				if optVal != "" && optVal[0] == 'n' &&
+					(strings.HasPrefix("never", optVal) || strings.HasPrefix("none", optVal)) {
+					interactive = false
+					continue
+				}
+				if optVal != "" &&
+					(strings.HasPrefix("always", optVal) || strings.HasPrefix("yes", optVal) || strings.HasPrefix("once", optVal)) {
+					interactive = true
+					force = false
+					continue
+				}
+				continue
+			}
 		}
 		if !endOfOpts && (la == "-r" || la == "--recursive" || la == "-recurse" || la == "/s" || (pc.program == "rm" && len(la) >= 3 && strings.HasPrefix("--recursive", la))) {
 			recursive = true

@@ -211,7 +211,7 @@ func v2ApplySecretEgressAndWindowsPathParity(
 		v2ParityHasRule(findings, "secrets.browser_session_store_read") ||
 		(request.Input.ActiveHome == "" && strings.Contains(text, "~/")) {
 		findings = v2NormalizeLiveCredOwnerReadFindings(request, ensureFacts, findings)
-		if request.Input.ActiveHome == "" && !v2ParityHasRule(findings, "secrets.cloud_credential_read") {
+		if request.Input.ActiveHome == "" {
 			if rawPath, ok := v2UnresolvedTildeCloudCredRead(request.Input.Command); ok {
 				f := RuleFinding{
 					RuleID: "secrets.cloud_credential_read", Title: "Cloud or CLI credential store read",
@@ -219,7 +219,17 @@ func v2ApplySecretEgressAndWindowsPathParity(
 				}
 				f.disposition = findingDispositionAudit
 				f.proof = newFindingProof(findingProofEffect, f.RuleID, false)
-				findings = append(findings, f)
+				replaced := false
+				for i := range findings {
+					if findings[i].RuleID == "secrets.cloud_credential_read" {
+						findings[i] = f
+						replaced = true
+						break
+					}
+				}
+				if !replaced {
+					findings = append(findings, f)
+				}
 			}
 		}
 	}

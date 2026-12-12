@@ -193,6 +193,11 @@ func TestGAP1913ConcurrentOverridesDoNotDeadlock(t *testing.T) {
 // setEffectResolverIdle and setEffectShadowFaultHookIdle only. A read of one
 // is fine.
 // TestMain sets its overrides before any test and marks the line gap1913-ok.
+func holdKnownFolderReadsIdle(t testing.TB, hold func(folder string) bool, wait time.Duration) func() {
+	t.Helper()
+	return idleOverride(t, func() func() { return hookpaths.HoldKnownFolderReadsForTest(hold, wait) })
+}
+
 func TestGAP1913GatewayTestsSetHookpathsOverridesIdle(t *testing.T) {
 	// The only files that may set an override: the wrappers themselves. The
 	// second holds the one wrapper whose caller is !windows (see its comment).

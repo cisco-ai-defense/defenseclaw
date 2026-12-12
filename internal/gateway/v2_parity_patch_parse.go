@@ -679,13 +679,16 @@ func v2ParityLexicalAbs(rawPath, cwd string) string {
 	if rawPath == "" {
 		return ""
 	}
-	if strings.HasPrefix(rawPath, "/") || windowsShapedPath(rawPath) {
-		return filepath.Clean(rawPath)
+	if explicitPOSIXPath(rawPath) {
+		return path.Clean(rawPath)
+	}
+	if windowsShapedPath(rawPath) {
+		return v2CleanPathForFlavor(rawPath)
 	}
 	if cwd == "" {
 		return rawPath
 	}
-	return filepath.Clean(strings.TrimRight(cwd, "/") + "/" + rawPath)
+	return v2JoinPathForFlavor(cwd, rawPath)
 }
 
 func v2ParityRawJoined(rawPath, cwd string) string {

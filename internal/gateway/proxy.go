@@ -5878,6 +5878,7 @@ func (p *GuardrailProxy) toolCallAction(ctx context.Context, toolName, args stri
 			ActiveHome:      hookActiveHome(ctx),
 			WindowsHookHost: windowsHookHost() && !p.toolCallSecureClient(ctx),
 			WindowsPowerShellShell: windowsHookHost() && !p.toolCallSecureClient(ctx) &&
+				!v2LooksUnmistakablePOSIXOrZsh(args) &&
 				windowsToolRunsPowerShell(connectorName, toolName),
 		},
 		LegacyText:         args,
@@ -5894,7 +5895,16 @@ func (p *GuardrailProxy) toolCallAction(ctx context.Context, toolName, args stri
 			)
 		},
 	}
-	withWindowsShellDialect(&action, windowsHookHost() && !p.toolCallSecureClient(ctx))
+	proxyWinDialect := windowsHookHost() && !p.toolCallSecureClient(ctx) && !v2LooksUnmistakablePOSIXOrZsh(args)
+	if cmdText, ok := trustedBashCommandInput(action.Input); ok && v2LooksUnmistakablePOSIXOrZsh(cmdText) {
+		proxyWinDialect = false
+		action.Input.WindowsPowerShellShell = false
+	}
+	if explicitPOSIXPathForHome(action.Input.CWD, action.Input.ActiveHome) && !v2HasDriveBackslash(args) {
+		proxyWinDialect = false
+		action.Input.WindowsPowerShellShell = false
+	}
+	withWindowsShellDialect(&action, proxyWinDialect)
 	return action
 }
 

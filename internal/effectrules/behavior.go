@@ -190,7 +190,7 @@ func evalEffectPathRules(res effects.Result, facts []*semanticpb.EffectFact, cal
 			}
 		}
 		// Case-aware sudoers check on POSIX; folded on Windows/CaseInsensitive.
-		sudoFold := opts.CaseInsensitive || opts.Flavor == effects.FlavorWindows
+		sudoFold := (opts.CaseInsensitive && !ctx.DisableSystemPathCaseFold) || ctx.SystemPathCaseFold || opts.Flavor == effects.FlavorWindows
 		skipMSYSFileTool := false
 		if call.Surface == effects.SurfaceFileTool {
 			rawSpell := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(e.Target.Spelling), `\`, "/"))
