@@ -8075,14 +8075,17 @@ function New-DefenseClawProtectedDirectory {
         }
         $sddl += "(D;;FA;;;$StagingMarkerSID)"
     }
-    $inheritance = if ($SecureClientSharedParent) { '' } else { 'OICI' }
-    $sddl += "(A;$inheritance;FA;;;SY)(A;$inheritance;FA;;;BA)"
-    if ($AllowUsersRead -and
-        [string]::IsNullOrWhiteSpace($StagingMarkerSID)) {
-        $sddl += "(A;$inheritance;0x1200a9;;;BU)"
+    if ($SecureClientSharedParent) {
+        $sddl += '(A;;FA;;;SY)(A;;FA;;;BA)(A;;0x1200a9;;;BU)'
     }
-    elseif ($SecureClientSharedParent -or $UsersReadThisFolder) {
-        $sddl += '(A;;0x1200a9;;;BU)'
+    else {
+        $sddl += '(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)'
+        if ($AllowUsersRead -and [string]::IsNullOrWhiteSpace($StagingMarkerSID)) {
+            $sddl += '(A;OICI;0x1200a9;;;BU)'
+        }
+        elseif ($UsersReadThisFolder) {
+            $sddl += '(A;;0x1200a9;;;BU)'
+        }
     }
     # Atomically assign the protected DACL at creation. A concurrent creator's
     # directory is validated without replacing its owner or DACL.
