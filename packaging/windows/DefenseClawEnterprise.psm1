@@ -8055,6 +8055,7 @@ function New-DefenseClawProtectedDirectory {
         # Read for BUILTIN\Users on the directory itself, not inherited by
         # anything created beneath it.
         [switch]$UsersReadThisFolder,
+        [switch]$SecureClientSharedParent,
         [string]$StagingMarkerSID
     )
     $parent = [IO.Path]::GetDirectoryName($Path)
@@ -8074,27 +8075,45 @@ function New-DefenseClawProtectedDirectory {
         }
         $sddl += "(D;;FA;;;$StagingMarkerSID)"
     }
-    $sddl += '(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)'
+    $inheritance = if ($SecureClientSharedParent) { '' } else { 'OICI' }
+    $sddl += "(A;$inheritance;FA;;;SY)(A;$inheritance;FA;;;BA)"
     if ($AllowUsersRead -and
         [string]::IsNullOrWhiteSpace($StagingMarkerSID)) {
-        $sddl += '(A;OICI;0x1200a9;;;BU)'
+        $sddl += "(A;$inheritance;0x1200a9;;;BU)"
     }
-    elseif ($UsersReadThisFolder) {
+    elseif ($SecureClientSharedParent -or $UsersReadThisFolder) {
         $sddl += '(A;;0x1200a9;;;BU)'
     }
-    # CreateDirectoryW receives the protected descriptor in SECURITY_ATTRIBUTES,
-    # so the object is never visible with an inherited permissive DACL. If
-    # another principal wins the absent->create race, ERROR_ALREADY_EXISTS is
-    # returned and the immediate strict validation rejects that object before
-    # ownership or ACLs are changed.
+    # Atomically assign the protected DACL at creation. A concurrent creator's
+    # directory is validated without replacing its owner or DACL.
     $created = $nativeSecurityType::CreateDirectorySecure($Path, $sddl)
     Assert-DefenseClawNoReparsePath -Path $Path
+    if ($SecureClientSharedParent -and -not $created) {
+        # Another module can create this shared folder while Setup starts.
+        if (-not (Microsoft.PowerShell.Management\Test-Path -LiteralPath $Path -PathType Container)) {
+            throw "shared Secure Client parent is not a directory: $Path"
+        }
+        Assert-DefenseClawTrustedAncestor -Path $Path
+        return $false
+    }
     Assert-DefenseClawPathAcl `
         -Path $Path `
         -AllowedWriterSIDs @($script:SystemSID, $script:AdministratorsSID, $script:TrustedInstallerSID) `
         -AllowUsersRead:($AllowUsersRead -and
             [string]::IsNullOrWhiteSpace($StagingMarkerSID))
     return [bool]$created
+}
+
+function Test-DefenseClawSecureClientSharedProgramDataDirectory {
+    param([Parameter(Mandatory)][string]$Path)
+    if ($script:DefenseClawEnterpriseProfile -cne 'SecureClient') {
+        return $false
+    }
+    $shared = [IO.Path]::GetDirectoryName([string](Get-DefenseClawProfileRoots).StateRoot)
+    $vendor = [IO.Path]::GetDirectoryName($shared)
+    $full = [IO.Path]::GetFullPath($Path).TrimEnd('\')
+    return ($full.Equals($shared, [StringComparison]::OrdinalIgnoreCase) -or
+        $full.Equals($vendor, [StringComparison]::OrdinalIgnoreCase))
 }
 
 # The standalone ProgramData vendor directory (C:\ProgramData\Cisco) holds the
@@ -8274,6 +8293,11 @@ function Grant-DefenseClawStateAncestorTraverse {
     )
     Assert-DefenseClawNoReparsePath -Path $Path
     Assert-DefenseClawTrustedAncestor -Path $Path
+    # The Secure Client gateway runs as LocalSystem. Leave existing shared ACLs
+    # intact, including legacy service grants retained for rollback.
+    if (Test-DefenseClawSecureClientSharedProgramDataDirectory -Path $Path) {
+        return
+    }
     try {
         [void](Set-DefenseClawSharedDirectoryRawAce `
             -Path $Path -SID $GatewayServiceSID -Action Replace `
@@ -8310,6 +8334,9 @@ function Assert-DefenseClawStateAncestorTraverse {
     # No untrusted principal may own the ancestor or hold rights that would let
     # it replace what sits underneath.
     Assert-DefenseClawTrustedAncestor -Path $Path
+    if (Test-DefenseClawSecureClientSharedProgramDataDirectory -Path $Path) {
+        return
+    }
     $required = $script:StateAncestorTraverseRights
     $granted = [Security.AccessControl.FileSystemRights]0
     $acl = Microsoft.PowerShell.Security\Get-Acl -LiteralPath $Path
@@ -8351,6 +8378,9 @@ function Revoke-DefenseClawStateAncestorTraverse {
     }
     Assert-DefenseClawNoReparsePath -Path $Path
     Assert-DefenseClawTrustedAncestor -Path $Path
+    if (Test-DefenseClawSecureClientSharedProgramDataDirectory -Path $Path) {
+        return
+    }
     try {
         [void](Set-DefenseClawSharedDirectoryRawAce `
             -Path $Path -SID $GatewayServiceSID -Action Remove)
@@ -8798,10 +8828,12 @@ function Initialize-DefenseClawManagedRoot {
         $current = Microsoft.PowerShell.Management\Join-Path $current $components[$index]
         $isLeaf = $index -eq $components.Count - 1
         if (-not (Microsoft.PowerShell.Management\Test-Path -LiteralPath $current)) {
+            $sharedParent = -not $isLeaf -and (Test-DefenseClawSecureClientSharedProgramDataDirectory -Path $current)
             $createdThisComponent = New-DefenseClawProtectedDirectory `
                 -Path $current `
                 -AllowUsersRead:$AllowUsersRead `
                 -UsersReadThisFolder:(Test-DefenseClawStandaloneVendorDirectory -Path $current) `
+                -SecureClientSharedParent:$sharedParent `
                 -StagingMarkerSID $(if ($isLeaf) {
                     $StagingMarkerSID
                 }
