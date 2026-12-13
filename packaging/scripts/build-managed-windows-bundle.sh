@@ -213,6 +213,11 @@ if [[ ! -f "${AI_COMMON_DIR}/cmid/go.mod" ]]; then
   echo "    ${AI_COMMON_DIR}/cmid/go.mod" >&2
   exit 1
 fi
+CMID_MODULE="$(awk '$1 == "module" { print $2; exit }' "${AI_COMMON_DIR}/cmid/go.mod")"
+if [[ -z "${CMID_MODULE}" ]]; then
+  echo "build-managed-windows-bundle: CMID go.mod does not declare a module" >&2
+  exit 1
+fi
 
 # ---- compute Go pseudo-version -----------------------------------------
 
@@ -263,7 +268,7 @@ echo "==> applying cloudreg overlay: ${OVERLAY_PATH}"
 cp "${OVERLAY_PATH}" "${CLOUDREG_TARGET}"
 
 echo "==> pinning managed cloud auth module @${CMID_VERSION}"
-( cd "${REPO_ROOT}" && go get "github.com/cisco-aispg/ai-common/cmid@${CMID_VERSION}" )
+( cd "${REPO_ROOT}" && go get "${CMID_MODULE}@${CMID_VERSION}" )
 
 # ---- cross-build gateway + hook + credential broker with -tags cmid ---
 
@@ -355,7 +360,6 @@ echo "==> stamping defenseclaw-sensor-helper.exe VERSIONINFO / icon"
 # embeds that module path in the binary (reflection / panic traces) even
 # with -trimpath. Both the gateway and the broker require the real overlay.
 # The hook runs as the agent's user and links only the hook command tree.
-CMID_MODULE='github.com/cisco-aispg/ai-common/cmid'
 count_cmid_references() {
     # grep exits 1 for a clean miss. Propagate read errors through pipefail.
     { grep -aFo "$CMID_MODULE" "$1" || [[ $? -eq 1 ]]; } | wc -l | tr -d ' '
