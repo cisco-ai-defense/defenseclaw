@@ -368,20 +368,23 @@ def test_linux_remaining_package_shards_plan_inside_the_shared_deadline() -> Non
 def test_linux_remaining_package_times_count_the_tests_of_the_shard_that_met_the_deadline() -> None:
     root = Path(__file__).resolve().parents[2]
     timings = json.loads((root / "scripts/test-timings/go-linux.json").read_text(encoding="utf-8"))["tests"]
-    # Seconds measured in shard 5 of run 43080425819. With no recorded time
-    # each weighed the fast-test mean ("*", under 0.2 s) of its package.
+    # Seconds measured on 1.0.13 (runs 49029312820 + 49025600210; originally
+    # missed in shard 5 of run 43080425819, where each weighed the fast-test
+    # mean "*", under 0.2 s, before 1.0.13 startup/hook speedups cut ~5 s off
+    # the slowest internal/cli and hookexec cases).
     observed_seconds = {
-        ("internal/cli", "TestWorkerRestoresTheScriptAndTheEntryDamagedInOneChange"): 40.7,
-        ("internal/cli", "TestWorkerRechecksARepairedTargetAndKeepsBothRestores"): 17.6,
-        ("internal/cli", "TestWorkerNamesNoChangeForAnElementFileTooLargeToRead"): 13.2,
-        ("internal/cli", "TestEnterpriseHookWorkerTimedOutInsideInstallKeepsTheRestore"): 11.2,
-        ("internal/gateway/connector/hookexec", "TestSlowOwnerReadOfTheOwnFrozenGatewayStaysAnOutage"): 14.7,
+        ("internal/cli", "TestWorkerRestoresTheScriptAndTheEntryDamagedInOneChange"): 35.2,
+        ("internal/cli", "TestWorkerRechecksARepairedTargetAndKeepsBothRestores"): 17.3,
+        ("internal/cli", "TestWorkerNamesNoChangeForAnElementFileTooLargeToRead"): 12.9,
+        ("internal/cli", "TestEnterpriseHookWorkerTimedOutInsideInstallKeepsTheRestore"): 6.7,
+        ("internal/gateway/connector/hookexec", "TestSlowOwnerReadOfTheOwnFrozenGatewayStaysAnOutage"): 9.6,
     }
     # A later refresh measures them again (to the 0.1 s the file rounds to,
     # and a run a little faster); what must not happen is the fast-test mean.
     for (package, name), seconds in observed_seconds.items():
         recorded = timings[package]
-        assert float(recorded.get(name, recorded["*"])) >= seconds - 0.15, (package, name)
+        assert name in recorded, (package, name)
+        assert float(recorded[name]) >= seconds - 0.15, (package, name)
 
 
 def test_connector_matrix_parts_balance_on_the_times_of_the_matrix_run() -> None:
