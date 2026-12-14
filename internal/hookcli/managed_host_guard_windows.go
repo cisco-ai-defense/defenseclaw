@@ -42,6 +42,9 @@ func init() {
 }
 
 var SecureClientHost = func() bool {
+	if service, err := WindowsSecureClientCertificationGatewayService(); service != "" || err != nil {
+		return err == nil
+	}
 	return ClassifySecureClientHost(SecureClientClassificationChecks{
 		Roots:              winpath.TrustedEnterpriseRoots,
 		Deployment:         winpath.InspectEnterpriseDeploymentAt,

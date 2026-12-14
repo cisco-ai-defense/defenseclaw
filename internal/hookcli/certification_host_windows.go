@@ -3,7 +3,7 @@
 
 //go:build windows
 
-package cli
+package hookcli
 
 import (
 	"fmt"
@@ -11,27 +11,32 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/defenseclaw/defenseclaw/internal/hookcli"
 	"github.com/defenseclaw/defenseclaw/internal/managed"
+	"github.com/defenseclaw/defenseclaw/internal/productlayout"
 	"github.com/defenseclaw/defenseclaw/internal/winpath"
 )
 
 const certificationGatewayExecutable = "defenseclaw-gateway.exe"
 
-// Setup runs status from the installed gateway. Its protected installation
-// and SCM registration identify the certification peer, even before Setup
-// commits the deployment record. The caller's environment selects no peer.
-func windowsCertificationGatewayService() (string, error) {
+// WindowsSecureClientCertificationGatewayService identifies a running
+// certification gateway image for Setup probes and Guardian policy renders.
+// The protected installation and SCM registration prove the scope before
+// Setup commits its deployment record.
+func WindowsSecureClientCertificationGatewayService() (string, error) {
 	executable, err := os.Executable()
 	if err != nil || !strings.EqualFold(filepath.Base(executable), certificationGatewayExecutable) {
 		return "", nil
 	}
-	roots, err := hookcli.WindowsManagedLayout.Roots(winpath.EnterpriseProfileSecureClient)
+	installRoot := filepath.Dir(filepath.Dir(executable))
+	if !strings.EqualFold(filepath.Base(filepath.Dir(installRoot)), productlayout.WindowsCertificationFolder) {
+		return "", nil
+	}
+	roots, err := WindowsManagedLayout.Roots(winpath.EnterpriseProfileSecureClient)
 	if err != nil {
 		return "", nil
 	}
 	return certificationGatewayServiceForExecutable(executable, roots,
-		managed.ValidateTrustedSecureClientHostFile, managed.ValidateTrustedInstallMarkerDir, hookcli.WindowsServiceImagePath)
+		managed.ValidateTrustedSecureClientHostFile, managed.ValidateTrustedCertificationInstallMarkerDir, WindowsServiceImagePath)
 }
 
 func certificationGatewayServiceForExecutable(
@@ -60,7 +65,7 @@ func certificationGatewayServiceForExecutable(
 	if err != nil {
 		return "", fmt.Errorf("query certification gateway service %s: %w", service, err)
 	}
-	if err := hookcli.StandaloneGatewayServiceImageMatches(image, executable); err != nil {
+	if err := StandaloneGatewayServiceImageMatches(image, executable); err != nil {
 		return "", fmt.Errorf("verify certification gateway service %s: %w", service, err)
 	}
 	return service, nil

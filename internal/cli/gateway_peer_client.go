@@ -38,7 +38,7 @@ const managedGatewayStartBudget = 30 * time.Second
 // gateway restarts another account can bind its port; it receives nothing.
 func gatewayPeerClient(c *config.Config, host string, port int, timeout time.Duration) (*http.Client, error) {
 	if c != nil && c.SecureClientIntegration() {
-		certificationService, err := windowsCertificationGatewayService()
+		certificationService, err := hookcli.WindowsSecureClientCertificationGatewayService()
 		if err != nil {
 			return nil, err
 		}
