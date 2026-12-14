@@ -71,7 +71,7 @@ func productInstallationFormFactor(kind string) string {
 		return "CLI"
 	case "editor_extension":
 		return "IDE_EXTENSION"
-	case "package":
+	case "package", "package_manifest":
 		return "PACKAGE"
 	default:
 		return ""

@@ -62,13 +62,16 @@ func (s *ContinuousDiscoveryService) agentInstallCollectionOn() bool {
 // collectAgentInstalls lists every install of a catalog agent with a
 // supported connector: its binaries on PATH and in each scanned home's and
 // the machine's agent bin folders (as detectBinaries finds them), its macOS
-// application bundles, and its editor extension folders. Each path is
-// stat'ed once; nothing is executed or read.
+// application bundles, and its editor extension folders. Paths retain their
+// discovered spelling. The collector can read app bundle version metadata.
 func (s *ContinuousDiscoveryService) collectAgentInstalls() []AgentInstall {
 	var out []AgentInstall
 	seen := map[string]bool{}
 	add := func(sig AISignature, kind, path string) {
-		path = filepath.Clean(path)
+		if !filepath.IsAbs(path) {
+			return
+		}
+		// Preserve the discovered spelling so IdFab can match the path to AVC.
 		key := sig.SupportedConnector + "\x00" + path
 		if seen[key] {
 			return

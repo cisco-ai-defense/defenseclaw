@@ -271,3 +271,28 @@ func TestProductSurfaceDeletionRequiresCompleteSnapshot(t *testing.T) {
 		t.Fatal("replayed tombstone changed its deletion time")
 	}
 }
+
+func TestProductSurfaceInstallationEvidence(t *testing.T) {
+	input := []inventory.AgentInstall{
+		{Connector: "codex", Kind: "application", Path: "/Applications/Codex.app", Version: "1.2.3"},
+		{Connector: "codex", Kind: "binary", Path: "/Users/élise/.local//bin/codex", Version: "2.3.4"},
+		{Connector: "codex", Kind: "editor_extension", Path: "/Users/élise/.vscode/extensions/openai.codex-3.0", Version: "3.0"},
+		{Connector: "codex", Kind: "package_manifest", Path: "/Users/élise/packages/Codex/package.json"},
+	}
+
+	surfaces := productInventorySurfaces("deviceA", input)
+	if len(surfaces) != 1 || len(surfaces[0].Installations) != len(input) {
+		t.Fatalf("expected one product surface with four distinct installations, got %#v", surfaces)
+	}
+	byLocation := make(map[string]avcagentid.ProductInstallation, len(input))
+	for _, installation := range surfaces[0].Installations {
+		byLocation[installation.Location] = installation
+	}
+	for i, formFactor := range []string{"APP", "CLI", "IDE_EXTENSION", "PACKAGE"} {
+		want := input[i]
+		got, ok := byLocation[want.Path]
+		if !ok || got.FormFactor != formFactor || got.Version != want.Version {
+			t.Fatalf("installation at %q = %#v, want %s with version %q", want.Path, got, formFactor, want.Version)
+		}
+	}
+}
