@@ -91,6 +91,18 @@ func TestCoworkHeaderRoundTrip(t *testing.T) {
 	}
 }
 
+func TestCoworkHeaderKeepsSessionWhenEscapedPathsExceedBudget(t *testing.T) {
+	const session = "cowork-session"
+	in := CoworkContext{SessionID: session, WorkspaceHostPaths: []string{
+		"/a/" + strings.Repeat("&", 800),
+		"/b/" + strings.Repeat("&", 800),
+	}}
+	got, ok := ParseCoworkHeader(in.HeaderValue())
+	if !ok || got.SessionID != session || len(got.WorkspaceHostPaths) != 0 {
+		t.Fatalf("oversized encoded paths: got %+v, %v, want only session %q", got, ok, session)
+	}
+}
+
 // The hook sends the Cowork context only on the claudecode route.
 func TestCoworkHeaderSentOnlyForClaudeCode(t *testing.T) {
 	cowork := &CoworkContext{SessionID: "s-1", WorkspaceHostPaths: []string{"/Users/a/Desktop/x"}}

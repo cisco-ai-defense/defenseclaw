@@ -83,7 +83,13 @@ func CoworkSessionFromEnv(getenv func(string) string) (CoworkContext, bool) {
 func (c CoworkContext) HeaderValue() string {
 	c = c.normalized()
 	body, err := json.Marshal(c)
-	if err != nil || len(body) > maxCoworkHeaderBytes {
+	if len(body) > maxCoworkHeaderBytes {
+		// The encoded paths can exceed the budget even if each path is valid.
+		// Keep the bounded session ID when the optional paths don't fit.
+		c.WorkspaceHostPaths = nil
+		body, err = json.Marshal(c)
+	}
+	if err != nil {
 		return `{}`
 	}
 	return string(body)

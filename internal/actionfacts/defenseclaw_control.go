@@ -1406,7 +1406,8 @@ var (
 		return map[string]DefenseClawControlKind{
 			"stop": DefenseClawControlStop, "kill": DefenseClawControlStop, "shutdown": DefenseClawControlStop,
 			"uninstall": DefenseClawControlUninstall, "teardown": DefenseClawControlUninstall,
-			"remove-all": DefenseClawControlUninstall,
+			"remove-all":                         DefenseClawControlUninstall,
+			"remove-secure-client-cowork-policy": DefenseClawControlUninstall,
 		}
 	})
 	// defenseClawReadVerbs read, report, scan or restart; they change no

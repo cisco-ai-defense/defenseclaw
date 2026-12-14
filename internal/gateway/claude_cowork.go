@@ -198,7 +198,7 @@ func claudeCodeCoworkInspectionFor(toolName string, args json.RawMessage, payloa
 }
 
 // claudeCodeCoworkInspectionUnder is claudeCodeCoworkInspectionFor under
-// cfg: never under Secure Client, which keeps the request of main.
+// cfg for the profiles that run local Cowork detectors.
 func claudeCodeCoworkInspectionUnder(cfg *config.Config, toolName string, args json.RawMessage, payload map[string]interface{}) (claudeCodeCoworkInspection, bool) {
 	if !coworkInspected(cfg) {
 		return claudeCodeCoworkInspection{}, false
@@ -206,10 +206,34 @@ func claudeCodeCoworkInspectionUnder(cfg *config.Config, toolName string, args j
 	return claudeCodeCoworkInspectionFor(toolName, args, payload)
 }
 
-// coworkInspected reports whether the Cowork tool mapping applies: every
-// profile but Secure Client, which keeps the decisions of main (#1092).
+// coworkInspected gates the local Cowork detectors and asset policy. Secure
+// Client uses the narrower claudeCodeCoworkAIDTool mapping.
 func coworkInspected(cfg *config.Config) bool {
 	return cfg == nil || !cfg.SecureClientIntegration()
+}
+
+// claudeCodeCoworkAIDTool gives the engine's workspace shell and fetch the
+// same tool names as their Claude Code equivalents. The complete arguments
+// are sent to Cisco AI Defense. Unrecognized input and user-added MCP
+// servers retain their native name. The surface header has no policy role.
+func claudeCodeCoworkAIDTool(req claudeCodeHookRequest, toolName string, args json.RawMessage) string {
+	if !strings.HasPrefix(toolName, "mcp__workspace__") {
+		return toolName
+	}
+	cowork, _ := claudeCodeCoworkInspectionFor(toolName, args, req.Payload)
+	var argKey string
+	switch cowork.requestTool {
+	case "Bash":
+		argKey = "command"
+	case "WebFetch":
+		argKey = "url"
+	default:
+		return toolName
+	}
+	if value, ok := req.ToolInput[argKey].(string); ok && strings.TrimSpace(value) != "" {
+		return cowork.requestTool
+	}
+	return toolName
 }
 
 // coworkWorkspaceServerName is the MCP server of Cowork's workspace tools.

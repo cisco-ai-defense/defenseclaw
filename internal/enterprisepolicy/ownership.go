@@ -26,7 +26,10 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/lazyregexp"
 )
 
-const ownershipSchemaVersion = 1
+const (
+	ownershipSchemaVersion   = 1
+	secureClientCoworkRecord = "secure-client-cowork"
+)
 
 // Flapping: this many rewrites of an owned file within the window means a
 // second writer (an MDM template, config management) keeps replacing it.
@@ -175,7 +178,8 @@ func deleteRecord(opts Options, connector string) error {
 // same way (claudeFloorKeptWhole); the Windows floor keeps its own rule, where
 // a changed floor is the administrator's.
 func reservedDropIn(opts Options, connector string) bool {
-	return connector == ConnectorClaudeCode || connector == claudeVersionFloorRecord && opts.goos() != "windows"
+	return connector == ConnectorClaudeCode || connector == secureClientCoworkRecord ||
+		connector == claudeVersionFloorRecord && opts.goos() != "windows"
 }
 
 // keepsRecordedPreimage reports whether a publish over a file changed since

@@ -275,13 +275,13 @@ func validatePolicyLeafDir(Options, string) error { return nil }
 
 // atomicWrite writes data to a same-directory temporary file and renames
 // it over path. public selects 0644 (vendor policy) versus 0600 (records).
-func atomicWrite(opts Options, path string, data []byte, public bool) error {
-	return atomicWriteChecked(opts, path, data, public, nil)
+func atomicWrite(_ Options, path string, data []byte, public bool) error {
+	return atomicWriteWithPublish(path, data, public, os.Rename)
 }
 
-// atomicWriteChecked is atomicWrite with check run just before the rename;
-// its error stops the write with path as it is.
-func atomicWriteChecked(_ Options, path string, data []byte, public bool, check func() error) error {
+// atomicWriteWithPublish stages a complete file before invoking publish to
+// commit it at path.
+func atomicWriteWithPublish(path string, data []byte, public bool, publish func(string, string) error) error {
 	dir := filepath.Dir(path)
 	suffix := make([]byte, 8)
 	if _, err := rand.Read(suffix); err != nil {
@@ -292,15 +292,18 @@ func atomicWriteChecked(_ Options, path string, data []byte, public bool, check 
 	if err != nil {
 		return err
 	}
-	cleanup := func() { _ = os.Remove(tmp) }
+	published := false
+	defer func() {
+		if !published {
+			_ = os.Remove(tmp)
+		}
+	}()
 	if _, err := file.Write(data); err != nil {
 		_ = file.Close()
-		cleanup()
 		return err
 	}
 	if err := file.Sync(); err != nil {
 		_ = file.Close()
-		cleanup()
 		return err
 	}
 	mode := os.FileMode(0o600)
@@ -309,30 +312,21 @@ func atomicWriteChecked(_ Options, path string, data []byte, public bool, check 
 	}
 	if err := file.Chmod(mode); err != nil {
 		_ = file.Close()
-		cleanup()
 		return err
 	}
 	if os.Geteuid() == 0 {
 		if err := file.Chown(0, 0); err != nil {
 			_ = file.Close()
-			cleanup()
 			return err
 		}
 	}
 	if err := file.Close(); err != nil {
-		cleanup()
 		return err
 	}
-	if check != nil {
-		if err := check(); err != nil {
-			cleanup()
-			return err
-		}
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		cleanup()
+	if err := publish(tmp, path); err != nil {
 		return err
 	}
+	published = true
 	if handle, err := os.Open(dir); err == nil {
 		_ = handle.Sync()
 		_ = handle.Close()
@@ -578,7 +572,7 @@ func listedPolicyDir(path string, index int) bool {
 		return false
 	}
 	switch filepath.Base(path) {
-	case DefenseClawDropInName, ClaudeVersionFloorDropInName:
+	case DefenseClawDropInName, ClaudeVersionFloorDropInName, secureClientCoworkDropInName:
 		return true
 	}
 	return false

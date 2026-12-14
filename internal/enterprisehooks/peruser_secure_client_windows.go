@@ -65,10 +65,9 @@ func removeEmptyWindowsCopilotFolders(directory string) {
 // windowsSecureClientAgentVersionExplain is a Secure Client row's version
 // from the sources the installer reads: the npm, bun and yarn packages, then,
 // for Claude Code and Codex, the machine's and the user's WinGet package (the
-// user's while the user's hive is loaded). The enumerator refreshes a known
-// row's version from it on every pass, so a source the installer reads but
-// this probe does not would erase the installer's version. Like every other
-// probe it only reads; nothing the user owns is executed.
+// user's while the user's hive is loaded). A Claude Desktop-only account
+// uses the version of its signed Claude Code engine. Like every other probe
+// it only reads; nothing the user owns is executed.
 func windowsSecureClientAgentVersionExplain(profileHome, sid, connectorName string) (string, string) {
 	version, reason := windowsAgentVersionExplain(profileHome, connectorName)
 	connectorName = strings.ToLower(strings.TrimSpace(connectorName))
@@ -91,8 +90,40 @@ func windowsSecureClientAgentVersionExplain(profileHome, sid, connectorName stri
 			}
 			reasons = append(reasons, userReason)
 		}
+		if connectorName == "claudecode" && secureClientHookDelivery() && filepath.IsAbs(profileHome) {
+			desktopVersion, err := windowsSecureClientClaudeDesktopVersion(profileHome, sid)
+			if desktopVersion != "" {
+				return desktopVersion, ""
+			}
+			if err != nil {
+				reasons = append(reasons, err.Error())
+			}
+		}
 	}
 	return "", strings.Join(nonEmptyStrings(reasons), "; ")
+}
+
+// Windows Desktop data belongs to the profile owner. Read it under their
+// token and select the oldest complete, signature-verified engine evidence
+// so a newer build in another data root cannot raise the contract floor.
+func windowsSecureClientClaudeDesktopVersion(home, sid string) (string, error) {
+	var version string
+	var scanErr error
+	err := windowsSurfaceReadAs(sid, home, func() error {
+		var surfaces []windowsDesktopSurface
+		surfaces, scanErr = discoverWindowsClaudeDesktop(home)
+		for _, desktop := range surfaces {
+			candidate := desktop.surface.EngineVersion
+			if desktop.complete && candidate != "" && (version == "" || compareWindowsEnterpriseVersion(candidate, version) < 0) {
+				version = candidate
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return "", err
+	}
+	return version, scanErr
 }
 
 // windowsSecureClientCopilotVersion is a Secure Client GitHub Copilot row's

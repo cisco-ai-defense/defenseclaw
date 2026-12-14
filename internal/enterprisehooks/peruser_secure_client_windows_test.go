@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/defenseclaw/defenseclaw/internal/codesig"
 	"github.com/defenseclaw/defenseclaw/internal/winpath"
 )
 
@@ -127,6 +128,57 @@ func TestWindowsCopilotAppCLIDiscovery(t *testing.T) {
 	}
 	if !windowsAgentPresence(home, "copilot") {
 		t.Fatal("the GitHub Copilot app's CLI is not Copilot presence")
+	}
+}
+
+func TestWindowsSecureClientEnrollmentDiscoversClaudeDesktopWithoutCLI(t *testing.T) {
+	useWindowsSecureClientForTest(t)
+	stubMachineWinGet(t, nil)
+	stubUserWinGet(t, nil)
+	const sid = "S-1-5-21-1-2-3-1001"
+	home := t.TempDir()
+	local := filepath.Join(home, "AppData", "Local")
+	windowsDesktopEngine(t, filepath.Join(local, "Claude-Data", "claude_1234"), "2.1.309")
+	windowsDesktopEngine(t, filepath.Join(local, "Claude-3p"), "2.1.317")
+	previousReadAs := windowsSurfaceReadAs
+	t.Cleanup(func() { windowsSurfaceReadAs = previousReadAs })
+	readingAsOwner := false
+	readCount := 0
+	windowsSurfaceReadAs = func(gotSID, gotHome string, fn func() error) error {
+		if gotSID != sid || gotHome != home {
+			t.Fatalf("Desktop discovery used SID %q and home %q", gotSID, gotHome)
+		}
+		readCount++
+		readingAsOwner = true
+		defer func() { readingAsOwner = false }()
+		return fn()
+	}
+	verify := true
+	stubWindowsEngineSignature(t, func(path string) codesig.Result {
+		if !readingAsOwner {
+			t.Fatal("Desktop engine checked outside the profile owner's context")
+		}
+		if verify {
+			return signedAsFolder(path)
+		}
+		return codesig.Result{Reason: "invalid test signature"}
+	})
+	newRow := func() ManifestTarget {
+		return ManifestTarget{UserHome: home, SID: sid, Connector: "claudecode"}
+	}
+	row := newRow()
+	if !applyPreviousRowState(&row, nil, nil) || row.AgentVersion != "2.1.309" || !row.IsEnabled() {
+		t.Fatalf("Desktop-only target = %+v", row)
+	}
+	verify = false
+	row = newRow()
+	if applyPreviousRowState(&row, nil, nil) {
+		t.Fatalf("target with unsigned Desktop builds was admitted: %+v", row)
+	}
+	writeWindowsAgentPackageJSON(t, filepath.Join(home, "AppData", "Roaming", "npm", "node_modules", "@anthropic-ai", "claude-code"), "2.1.233")
+	row = newRow()
+	if !applyPreviousRowState(&row, nil, nil) || row.AgentVersion != "2.1.233" || readCount != 2 {
+		t.Fatalf("CLI target = %+v after %d Desktop reads, want installed CLI version with no additional Desktop read", row, readCount)
 	}
 }
 
