@@ -223,6 +223,8 @@ _STRUCTURED_TYPE_IDS: Final = (
     "defenseclaw.inventory.agent_identifiers",
     "defenseclaw.inventory.agent_metadata_item",
     "defenseclaw.inventory.agent_metadata",
+    "defenseclaw.agent.installation",
+    "defenseclaw.agent.installations",
     "defenseclaw.health.reason",
     "defenseclaw.health.reasons",
     "defenseclaw.health.subsystem_item",
@@ -254,6 +256,7 @@ _STRUCTURED_EXPECTED_BINDINGS: Final = (
     ("defenseclaw.inventory.mcp.metadata", "defenseclaw.inventory.mcp_metadata", "sealed_typed", "native_json"),
     ("defenseclaw.inventory.agent.identifiers", "defenseclaw.inventory.agent_identifiers", "sealed_typed", "native_json"),
     ("defenseclaw.inventory.agent.metadata", "defenseclaw.inventory.agent_metadata", "sealed_typed", "native_json"),
+    ("defenseclaw.agent.installations", "defenseclaw.agent.installations", "sealed_typed", "native_json"),
     ("defenseclaw.health.reasons", "defenseclaw.health.reasons", "sealed_typed", "native_json"),
     ("defenseclaw.health.subsystems", "defenseclaw.health.subsystems", "sealed_typed", "native_json"),
     ("defenseclaw.health.hooks.connectors", "defenseclaw.health.hook_connectors", "sealed_typed", "native_json"),
@@ -357,6 +360,11 @@ _STRUCTURED_EXPECTED_OBJECT_FIELDS: Final = {
         ("config_path_hash", False, "scalar", "string"),
         ("binary_path_hash", False, "scalar", "string"),
     ),
+    "defenseclaw.agent.installation": (
+        ("location", True, "scalar", "string"),
+        ("version", False, "scalar", "string"),
+        ("form_factor", False, "scalar", "string"),
+    ),
     "defenseclaw.inventory.agent_metadata_item": (
         ("installed", True, "scalar", "boolean"),
         ("has_config", True, "scalar", "boolean"),
@@ -404,6 +412,7 @@ _STRUCTURED_SEALED_OBJECTS: Final = frozenset(
         "defenseclaw.inventory.mcp_metadata_item",
         "defenseclaw.inventory.agent_identifier",
         "defenseclaw.inventory.agent_metadata_item",
+        "defenseclaw.agent.installation",
         "defenseclaw.health.reason",
         "defenseclaw.health.subsystem_item",
         "defenseclaw.health.hook_connector",
@@ -421,6 +430,7 @@ _STRUCTURED_EXPECTED_ARRAYS: Final = {
     "defenseclaw.inventory.mcp_metadata": ("defenseclaw.inventory.mcp_metadata_item", 0, 256),
     "defenseclaw.inventory.agent_identifiers": ("defenseclaw.inventory.agent_identifier", 0, 64),
     "defenseclaw.inventory.agent_metadata": ("defenseclaw.inventory.agent_metadata_item", 0, 64),
+    "defenseclaw.agent.installations": ("defenseclaw.agent.installation", 0, 64),
     "defenseclaw.health.reasons": ("defenseclaw.health.reason", 0, 32),
     "defenseclaw.health.subsystems": ("defenseclaw.health.subsystem_item", 0, 16),
     "defenseclaw.health.hook_connectors": ("defenseclaw.health.hook_connector", 0, 16),
@@ -454,7 +464,7 @@ _STRUCTURED_EXPECTED_KNOWN_VALUES: Final = {
     ("gen_ai.uri_part", "modality"): ("image", "video", "audio", "document"),
 }
 _STRUCTURED_DISPOSITIONS_SHA256: Final = "19aa6a80165bed241ae9e427b9b4f7cea9d0b7001c11e5f6460b84c89bd4c0c3"
-_STRUCTURED_TYPES_SHA256: Final = "c707aa7692753bc921c4f407ab842a8f53fa361717b125ce94b92b7982bf85d4"
+_STRUCTURED_TYPES_SHA256: Final = "1cb9f67d8c29da6963191a668e0bdf1016a90c98be36d55bd019f70a283d7541"
 _STRUCTURAL_CONTRACT_SHA256: Final = "a5f1dcae714d17b138a130a9a8b99f754165370974dbaef994976d67a8f8abaa"
 _CANONICAL_JSON_LIMITS: Final = {
     "max_depth": 8,
@@ -6001,7 +6011,7 @@ def build_candidate_render_index(view: object) -> CandidateRenderIndex:
         attribute = attributes.get(ref)
         expected_field_types = (
             ("array",)
-            if ref.startswith(("defenseclaw.inventory.", "defenseclaw.health."))
+            if ref == "defenseclaw.agent.installations" or ref.startswith(("defenseclaw.inventory.", "defenseclaw.health."))
             else ("canonical_json",)
         )
         if attribute is None or attribute.field_types != expected_field_types:

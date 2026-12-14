@@ -2596,6 +2596,8 @@ groups:
     requirement_level: recommended
   - ref: defenseclaw.agent.avc.agent_id
     requirement_level: recommended
+  - ref: defenseclaw.agent.surface_id
+    requirement_level: recommended
   - ref: defenseclaw.agent.avc.resolution
     requirement_level: recommended
   - ref: defenseclaw.agent.class.id
@@ -2672,6 +2674,8 @@ groups:
   - ref: defenseclaw.user.name
     requirement_level: recommended
   - ref: defenseclaw.agent.avc.agent_id
+    requirement_level: recommended
+  - ref: defenseclaw.agent.surface_id
     requirement_level: recommended
   - ref: defenseclaw.agent.avc.resolution
     requirement_level: recommended

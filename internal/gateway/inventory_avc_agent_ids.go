@@ -7,7 +7,6 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
-	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -19,85 +18,27 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/useridentity"
 )
 
-// The discovery side of agent AVC agent IDs (avc_agent_id.go), under the AI
-// Defense 2.0 contracts only.
-//
-// Each full managed scan lists the agent installs it found with their
-// literal paths (inventory.AgentInstall). The inventory cycle derives each
-// install's AVC agent ID, registers the installs for runtime resolution, and
-// publishes one agent_install record per install. Every skill, plugin, MCP
-// server and MCP tool record then names the installs of its connector in
-// defenseclaw.agent.avc.agent_ids. Off the gate none of this runs and every
-// record keeps its bytes.
+// Products are prepared from unattended managed discovery. Product identity
+// is independent of the locations contained in the installation array.
+const endpointAgentInstallSource = "endpoint_agent_surface_inventory"
 
-// endpointAgentInstallSource is the collection of agent_install records.
-const endpointAgentInstallSource = "endpoint_agent_install_inventory"
-
-// avcAgentInstallsFrom derives the installs of a scan's install list on
-// the device cmid. An install of a connector with no known class, or one
-// whose location yields no valid AVC agent ID, is left out.
-func avcAgentInstallsFrom(goos, cmid string, found []inventory.AgentInstall) []avcagentid.Install {
-	byID := map[string]*avcagentid.Install{}
-	var order []string
-	for _, item := range found {
-		connector := canonicalConnectorRulePackKey(item.Connector)
-		location, typ, ok := avcagentid.Location(goos, item.Path)
-		if !ok {
-			continue
-		}
-		slug := avcagentid.InstallClassSlug(connector, location, typ)
-		if slug == "" {
-			continue
-		}
-		id, ok := avcagentid.ID(cmid, slug, location)
-		if !ok {
-			continue
-		}
-		install := byID[id]
-		if install == nil {
-			install = &avcagentid.Install{
-				Connector: connector, ID: id, ClassID: avcagentid.ClassID(slug), Location: location,
-				DisplayLocation: avcAgentDisplayLocation(item, location), Type: typ, Publisher: item.Vendor,
-				MatchLocations: []string{location},
-			}
-			byID[id] = install
-			order = append(order, id)
-		}
-		if item.Target != "" {
-			if target, _, ok := avcagentid.Location(goos, item.Target); ok && !slices.Contains(install.MatchLocations, target) {
-				install.MatchLocations = append(install.MatchLocations, target)
-			}
-		}
+func avcAgentInstallsFrom(_ string, cmid string, found []inventory.AgentInstall) []avcagentid.Install {
+	surfaces := productInventorySurfaces(cmid, found)
+	current := make([]avcagentid.Install, 0, len(surfaces))
+	for _, surface := range surfaces {
+		current = append(current, avcagentid.Install{
+			Connector: surface.Connector, ID: surface.ID, ClassID: surface.ProductKey,
+			Publisher: surface.Vendor, ProductInstallations: surface.Installations,
+		})
 	}
-	out := make([]avcagentid.Install, 0, len(order))
-	for _, id := range order {
-		out = append(out, *byID[id])
-	}
-	return out
-}
-
-// avcAgentDisplayLocation is the privacy-reduced form of location: the
-// scan's "~/rel" display of the found path, cut to the location when the
-// location is a folder above it.
-func avcAgentDisplayLocation(item inventory.AgentInstall, location string) string {
-	display := item.Display
-	if display == "" {
-		return ""
-	}
-	if location == item.Path {
-		return display
-	}
-	if rest, ok := strings.CutPrefix(item.Path, location); ok && strings.HasSuffix(display, rest) {
-		return strings.TrimSuffix(display, rest)
-	}
-	return ""
+	return current
 }
 
 // refreshAvcAgents registers the installs of a full scan's report. A
 // report that did not list installs (a process tick, or the gate was off
 // when it ran) keeps the registered ones.
 func refreshAvcAgents(report *inventory.AIDiscoveryReport) {
-	if !avcAgentActive() || report == nil || !report.AgentInstallsCollected {
+	if !avcAgentActive() || report == nil || !report.AgentInstallsCollected || report.Summary.Errors != 0 || report.Summary.Result == aiDiscoveryResultPartial {
 		return
 	}
 	defer func() {
@@ -121,10 +62,13 @@ func stampAvcAgentIDs(rows []endpointInventoryComponent) []endpointInventoryComp
 	out := make([]endpointInventoryComponent, len(rows))
 	copy(out, rows)
 	for i := range out {
-		if out[i].componentType == "agent_install" || len(out[i].avcAgentIDs) > 0 || out[i].agentConnector == "" {
+		if out[i].componentType == "agent_surface" || out[i].agentConnector == "" {
 			continue
 		}
-		out[i].avcAgentIDs = avcAgents.IDs(canonicalConnectorRulePackKey(out[i].agentConnector))
+		result := resolveProductSurface(out[i].agentConnector)
+		if result.Resolution == avcagentid.Resolved {
+			out[i].avcAgentID = result.ID
+		}
 	}
 	return out
 }
@@ -182,9 +126,9 @@ func agentInstallComponents(users map[string]map[string]struct{}, now time.Time)
 		}
 		installed := true
 		rows = append(rows, endpointInventoryComponent{
-			id:                          endpointInventoryComponentID("agent-install", install.ID),
-			componentType:               "agent_install",
-			signal:                      "agent_install_inventory",
+			id:                          endpointInventoryComponentID("agent-surface", install.ID),
+			componentType:               "agent_surface",
+			signal:                      "agent_surface_inventory",
 			product:                     install.Connector,
 			vendor:                      install.Publisher,
 			active:                      true,
@@ -198,6 +142,8 @@ func agentInstallComponents(users map[string]map[string]struct{}, now time.Time)
 			agentInstallDisplayLocation: install.DisplayLocation,
 			agentInstallType:            string(install.Type),
 			agentInstallFirstSeen:       known[install.ID].FirstSeen,
+			agentSurfaceLastSeen:        known[install.ID].LastSeen,
+			productInstallations:        install.ProductInstallations,
 			avcAgentUsers:               linked,
 		})
 	}
@@ -208,23 +154,24 @@ func agentInstallComponents(users map[string]map[string]struct{}, now time.Time)
 		}
 		// An ID of another device ID (the device was re-registered) is
 		// refused by AI Defense; its stale install ages out there.
-		idCMID, slug, location, ok := avcagentid.Parse(id)
+		idCMID, productKey, ok := avcagentid.ParseProductSurfaceID(id)
 		if !ok || idCMID != cmid {
 			continue
 		}
 		installed := false
 		rows = append(rows, endpointInventoryComponent{
-			id:                          endpointInventoryComponentID("agent-install", id),
-			componentType:               "agent_install",
-			signal:                      "agent_install_inventory",
+			id:                          endpointInventoryComponentID("agent-surface", id),
+			componentType:               "agent_surface",
+			signal:                      "agent_surface_inventory",
 			product:                     entry.Connector,
 			vendor:                      entry.Publisher,
 			itemName:                    entry.Connector,
 			agentConnector:              entry.Connector,
 			agentInstalled:              &installed,
 			avcAgentID:                  id,
-			agentClassID:                avcagentid.ClassID(slug),
-			agentInstallLocation:        location,
+			agentClassID:                productKey,
+			agentSurfaceDeletedAt:       entry.RemovedAt,
+			agentSurfaceLastSeen:        entry.LastSeen,
 			agentInstallDisplayLocation: entry.DisplayLocation,
 			agentInstallType:            entry.Type,
 			agentInstallFirstSeen:       entry.FirstSeen,
@@ -271,26 +218,22 @@ func applyAvcAgentComponentFields(input *observability.LogAIComponentObservedInp
 	if input == nil {
 		return
 	}
-	if ids := validAvcAgentIDs(component.avcAgentIDs); len(ids) > 0 {
-		input.DefenseClawAgentAvcAgentIds = observability.Present(ids)
+	if avcagentid.IsProductSurfaceID(component.avcAgentID) {
+		input.DefenseClawAgentSurfaceID = observability.Present(component.avcAgentID)
 	}
-	if avcagentid.ValidID(component.avcAgentID) {
-		input.DefenseClawAgentAvcAgentID = observability.Present(component.avcAgentID)
-	}
-	if component.agentClassID != "" {
-		input.DefenseClawAgentClassID = observability.Present(component.agentClassID)
-	}
-	if component.agentInstallLocation != "" {
-		input.DefenseClawAgentInstallLocation = observability.Present(component.agentInstallLocation)
-	}
-	if component.agentInstallDisplayLocation != "" {
-		input.DefenseClawAgentInstallDisplayLocation = observability.Present(component.agentInstallDisplayLocation)
-	}
-	if component.agentInstallType != "" {
-		input.DefenseClawAgentInstallType = observability.Present(component.agentInstallType)
-	}
-	if component.agentInstallFirstSeen != "" {
-		input.DefenseClawAgentInstallFirstSeen = observability.Present(component.agentInstallFirstSeen)
+	if component.componentType == "agent_surface" {
+		items := make([]observability.TelemetryStructuredDefenseClawAgentInstallation, 0, len(component.productInstallations))
+		for _, installation := range component.productInstallations {
+			items = append(items, observability.TelemetryStructuredDefenseClawAgentInstallation{
+				Location: installation.Location, Version: aiDiscoveryV8OptionalText(installation.Version),
+				FormFactor: aiDiscoveryV8OptionalText(installation.FormFactor),
+			})
+		}
+		input.DefenseClawAgentInstallations = observability.Present(observability.TelemetryStructuredDefenseClawAgentInstallations{Items: items})
+		input.DefenseClawAgentSurfaceSnapshotComplete = observability.Present(true)
+		input.DefenseClawAgentSurfaceDiscoveredAt = aiDiscoveryV8OptionalText(component.agentInstallFirstSeen)
+		input.DefenseClawAgentSurfaceLastSeenAt = aiDiscoveryV8OptionalText(component.agentSurfaceLastSeen)
+		input.DefenseClawAgentSurfaceDeletedAt = aiDiscoveryV8OptionalText(component.agentSurfaceDeletedAt)
 	}
 	if len(component.avcAgentUsers) > 0 {
 		input.DefenseClawAgentInstallUsers = observability.Present(component.avcAgentUsers)
@@ -298,21 +241,6 @@ func applyAvcAgentComponentFields(input *observability.LogAIComponentObservedInp
 	if component.mcpRuntimeFingerprint != "" {
 		input.DefenseClawInventoryMcpRuntimeFingerprint = observability.Present(component.mcpRuntimeFingerprint)
 	}
-}
-
-// maxAvcAgentIDsPerComponent is the registry's item limit of
-// defenseclaw.agent.avc.agent_ids.
-const maxAvcAgentIDsPerComponent = 16
-
-func validAvcAgentIDs(ids []string) []string {
-	var out []string
-	for _, id := range ids {
-		if avcagentid.ValidID(id) && len(out) < maxAvcAgentIDsPerComponent {
-			out = append(out, id)
-		}
-	}
-	sort.Strings(out)
-	return out
 }
 
 // avcAgentDigestFields are a row's AVC agent ID fields in the managed
@@ -323,9 +251,9 @@ func avcAgentDigestFields(component endpointInventoryComponent) []string {
 	if !avcAgentActive() {
 		return nil
 	}
+	installations, _ := json.Marshal(component.productInstallations)
 	return []string{
-		strings.Join(component.avcAgentIDs, ","), component.avcAgentID, component.agentClassID,
-		component.agentInstallLocation, component.agentInstallDisplayLocation, component.agentInstallType,
-		component.agentInstallFirstSeen, strings.Join(component.avcAgentUsers, ","), component.mcpRuntimeFingerprint,
+		component.avcAgentID, string(installations), component.agentSurfaceDeletedAt,
+		strings.Join(component.avcAgentUsers, ","), component.mcpRuntimeFingerprint,
 	}
 }

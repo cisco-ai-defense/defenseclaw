@@ -11,7 +11,14 @@ import (
 )
 
 // Install is one discovered agent installation with an AVC agent ID.
+type ProductInstallation struct {
+	Location   string `json:"location"`
+	Version    string `json:"version,omitempty"`
+	FormFactor string `json:"form_factor,omitempty"`
+}
+
 type Install struct {
+	ProductInstallations []ProductInstallation
 	// Connector is the DefenseClaw connector of the product.
 	Connector string
 	ID        string
@@ -74,11 +81,12 @@ func (r *Registry) Replace(installs []Install) bool {
 	next := make(map[string][]Install)
 	for _, install := range installs {
 		connector := strings.ToLower(strings.TrimSpace(install.Connector))
-		if connector == "" || !ValidID(install.ID) {
+		if connector == "" || (!ValidID(install.ID) && !IsProductSurfaceID(install.ID)) {
 			continue
 		}
 		install.Connector = connector
 		install.MatchLocations = slices.Clone(install.MatchLocations)
+		install.ProductInstallations = slices.Clone(install.ProductInstallations)
 		install.Users = slices.Clone(install.Users)
 		next[connector] = append(next[connector], install)
 	}
@@ -109,7 +117,7 @@ func sameInstalls(a, b map[string][]Install) bool {
 			if l.ID != r.ID || l.ClassID != r.ClassID || l.Location != r.Location ||
 				l.DisplayLocation != r.DisplayLocation || l.Type != r.Type || l.Version != r.Version ||
 				l.Publisher != r.Publisher || !slices.Equal(l.MatchLocations, r.MatchLocations) ||
-				!slices.Equal(l.Users, r.Users) {
+				!slices.Equal(l.Users, r.Users) || !slices.Equal(l.ProductInstallations, r.ProductInstallations) {
 				return false
 			}
 		}
@@ -143,6 +151,7 @@ func (r *Registry) Installs() []Install {
 	for _, connector := range connectors {
 		for _, install := range r.byConnector[connector] {
 			install.MatchLocations = slices.Clone(install.MatchLocations)
+			install.ProductInstallations = slices.Clone(install.ProductInstallations)
 			install.Users = slices.Clone(install.Users)
 			out = append(out, install)
 		}

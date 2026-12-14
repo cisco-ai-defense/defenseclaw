@@ -21,6 +21,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"github.com/defenseclaw/defenseclaw/internal/avcagentid"
 	"io/fs"
 	"math"
 	"net/url"
@@ -146,13 +147,15 @@ type endpointInventoryComponent struct {
 	// AI Defense 2.0 AVC agent ID fields (inventory_avc_agent_ids.go),
 	// empty off that gate. avcAgentIDs names the installs a component
 	// belongs to; the others describe an agent_install row.
-	avcAgentIDs                 []string
 	avcAgentID                  string
 	agentClassID                string
 	agentInstallLocation        string
 	agentInstallDisplayLocation string
 	agentInstallType            string
 	agentInstallFirstSeen       string
+	agentSurfaceLastSeen        string
+	agentSurfaceDeletedAt       string
+	productInstallations        []avcagentid.ProductInstallation
 	avcAgentUsers               []string
 	// mcpRuntimeFingerprint is a Cursor server's beforeMCPExecution name
 	// (cursorMCPRuntimeFingerprint).
@@ -467,8 +470,8 @@ func emitEndpointInventory(
 		}
 		toolState.recordMetric(ctx, "export", outcome, reason)
 	}
-	if avcAgentActive() {
-		// One agent_install record per discovered install, with the accounts
+	if avcAgentActive() && discoveryReport != nil && discoveryReport.AgentInstallsCollected && discoveryReport.Summary.Errors == 0 && discoveryReport.Summary.Result != aiDiscoveryResultPartial {
+		// One product surface record per discovered install, with the accounts
 		// whose user-scoped components link to it.
 		var linked [][]endpointInventoryComponent
 		linked = append(linked, perConnectorMCP)
@@ -1494,6 +1497,10 @@ func emitInventorySnapshot(
 		carrier = endpointInventoryCarrier{}
 		action = config.ObservabilityV8LocalInventoryDiagnosticAction
 	}
+	// Literal product installation paths belong only to managed discovery.
+	if source == endpointAgentInstallSource && action != config.ObservabilityV8ManagedAgentInventoryAction {
+		return nil
+	}
 	// Change gate. Deliberately after the action decision above: a snapshot that
 	// fell back to the local diagnostic action (partial, over-limit, or
 	// carrier-rejected) never reaches the managed AI Defense route, so it must
@@ -1505,7 +1512,7 @@ func emitInventorySnapshot(
 	switch {
 	case gated:
 		digest = managedInventoryComponentsDigest(source, components)
-		if !publish.cycle.shouldPublish(source, digest) && !hasRemovedSkill(components) && !hasSkillManifest(components) {
+		if source != endpointAgentInstallSource && !publish.cycle.shouldPublish(source, digest) && !hasRemovedSkill(components) && !hasSkillManifest(components) {
 			// Unchanged since the last successful publish and no bundle due:
 			// emit neither the summary nor any component record.
 			return nil
@@ -1698,11 +1705,11 @@ func endpointInventoryCarrierFor(
 			mcpMetadata:    observability.Present(observability.TelemetryStructuredDefenseClawInventoryMcpMetadata{Items: metadata}),
 		}, true
 	case config.ObservabilityV8ManagedAgentInventoryAction:
-		if len(components) > 0 && components[0].componentType == "agent_install" {
+		if len(components) > 0 && components[0].componentType == "agent_surface" {
 			// AI Defense 2.0 agent_install rows carry no aggregate carrier:
 			// each is its own ai_component.observed record.
 			for _, component := range components {
-				if component.componentType != "agent_install" || component.avcAgentID == "" {
+				if component.componentType != "agent_surface" || component.avcAgentID == "" {
 					return endpointInventoryCarrier{}, false
 				}
 			}

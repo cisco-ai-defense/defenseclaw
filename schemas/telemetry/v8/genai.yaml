@@ -437,6 +437,54 @@ attributes:
       pattern: "^[0-9a-f]{64}$"
     notes: Verified machine hash from agentidentity.HostMachineHash; never the raw /etc/machine-id, MachineGuid, or IOPlatformUUID; never a metric label
   introduced_in: telemetry-registry-v2
+- id: defenseclaw.agent.surface_id
+  type: string
+  brief: Stable DefenseClaw product surface on a device
+  examples: ['urn:cisco:defenseclaw:v1:cmid:abc123:product:openai.codex']
+  stability: stable
+  owner: defenseclaw
+  field_class: identifier
+  sensitivity: internal
+  cardinality: high
+  normalization:
+    id: identifier-v1
+    overrides:
+      max_utf8_bytes: 300
+      pattern: '^urn:cisco:defenseclaw:v1:cmid:[A-Za-z0-9._~-]{1,128}:product:[a-z0-9][a-z0-9.-]{0,127}$'
+    notes: Attribution for one product on a device. The identifier contains no installation paths.
+  introduced_in: telemetry-registry-v4
+- id: agent_surface_id
+  type: string
+  brief: DefenseClaw product surface correlated to Agent Observability inventory
+  examples: ['urn:cisco:defenseclaw:v1:cmid:abc123:product:openai.codex']
+  stability: stable
+  owner: defenseclaw
+  field_class: identifier
+  sensitivity: internal
+  cardinality: high
+  normalization:
+    id: identifier-v1
+    overrides:
+      max_utf8_bytes: 300
+      pattern: '^urn:cisco:defenseclaw:v1:cmid:[A-Za-z0-9._~-]{1,128}:product:[a-z0-9][a-z0-9.-]{0,127}$'
+    notes: Populated on resolved AI Defense 2.0 conversational traces.
+  introduced_in: telemetry-registry-v4
+- id: project_name
+  type: string
+  brief: Exact IdFab catalog key on a conversational trace
+  examples: ['openai.codex']
+  stability: stable
+  owner: defenseclaw
+  field_class: identifier
+  sensitivity: internal
+  cardinality: high
+  normalization:
+    id: identifier-v1
+    overrides:
+      max_utf8_bytes: 300
+      pattern: '^[a-z0-9][a-z0-9.-]{0,127}$'
+    notes: Populated on resolved AI Defense 2.0 conversational traces.
+  introduced_in: telemetry-registry-v4
 - id: defenseclaw.agent.avc.agent_id
   type: string
   brief: AVC agent ID of the agent installation a record is about, for one install of one agent product on one device
@@ -2990,6 +3038,12 @@ groups:
   - ref: host.id
     requirement_level: recommended
   - ref: defenseclaw.agent.avc.agent_id
+    requirement_level: recommended
+  - ref: defenseclaw.agent.surface_id
+    requirement_level: recommended
+  - ref: agent_surface_id
+    requirement_level: recommended
+  - ref: project_name
     requirement_level: recommended
   - ref: defenseclaw.agent.avc.resolution
     requirement_level: recommended

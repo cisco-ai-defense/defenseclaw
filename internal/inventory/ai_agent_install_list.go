@@ -33,6 +33,8 @@ type AgentInstall struct {
 	Display string
 	// Vendor is the catalog vendor of the signature.
 	Vendor string
+	// Version is optional evidence tied to this exact installation.
+	Version string
 }
 
 // SetAgentInstallCollection installs the gate that decides, on each full
@@ -75,6 +77,9 @@ func (s *ContinuousDiscoveryService) collectAgentInstalls() []AgentInstall {
 		install := AgentInstall{
 			Connector: sig.SupportedConnector, SignatureID: sig.ID, Kind: kind, Path: path,
 			Display: s.installLocation(path), Vendor: sig.Vendor,
+		}
+		if kind == "application" && runtime.GOOS == "darwin" {
+			install.Version = claudeDesktopBundleVersion(path)
 		}
 		if info, err := os.Lstat(path); err == nil && info.Mode()&os.ModeSymlink != 0 {
 			if target, err := filepath.EvalSymlinks(path); err == nil && target != path {

@@ -3237,6 +3237,70 @@ attributes:
       pattern: '^sha256:[0-9a-f]{64}$'
     notes: Validated digest only; the raw binary path is never accepted or retained
   introduced_in: telemetry-registry-v1
+- id: defenseclaw.agent.installations
+  type: array
+  brief: Installations of one DefenseClaw product on a device
+  examples: [[{location: '/Applications/Codex.app', form_factor: APP}]]
+  stability: stable
+  owner: defenseclaw
+  field_class: metadata
+  sensitivity: internal
+  cardinality: bounded
+  normalization:
+    id: structured-content-v1
+    overrides: {max_utf8_bytes: 65536, max_item_utf8_bytes: 4096, max_items: 256, max_depth: 2, max_properties: 192}
+    notes: Full paths used for matching to AVC in the authorized AI Defense 2.0 inventory path.
+  introduced_in: telemetry-registry-v4
+- id: defenseclaw.agent.surface.discovered_at
+  type: string
+  brief: Product surface discovered at timestamp in RFC3339
+  examples: ['2026-12-14T10:00:00Z']
+  stability: stable
+  owner: defenseclaw
+  field_class: metadata
+  sensitivity: safe
+  cardinality: high
+  normalization:
+    id: bounded-v1
+    overrides: {max_utf8_bytes: 64}
+  introduced_in: telemetry-registry-v4
+- id: defenseclaw.agent.surface.last_seen_at
+  type: string
+  brief: Product surface last seen at timestamp in RFC3339
+  examples: ['2026-12-14T10:00:00Z']
+  stability: stable
+  owner: defenseclaw
+  field_class: metadata
+  sensitivity: safe
+  cardinality: high
+  normalization:
+    id: bounded-v1
+    overrides: {max_utf8_bytes: 64}
+  introduced_in: telemetry-registry-v4
+- id: defenseclaw.agent.surface.deleted_at
+  type: string
+  brief: Product surface deleted at timestamp in RFC3339
+  examples: ['2026-12-14T10:00:00Z']
+  stability: stable
+  owner: defenseclaw
+  field_class: metadata
+  sensitivity: safe
+  cardinality: high
+  normalization:
+    id: bounded-v1
+    overrides: {max_utf8_bytes: 64}
+  introduced_in: telemetry-registry-v4
+- id: defenseclaw.agent.surface.snapshot_complete
+  type: boolean
+  brief: This row carries the full installation snapshot for one product
+  examples: [true]
+  stability: stable
+  owner: defenseclaw
+  field_class: metadata
+  sensitivity: safe
+  cardinality: low
+  normalization: {id: identity-v1}
+  introduced_in: telemetry-registry-v4
 - id: defenseclaw.agent.avc.agent_ids
   type: string[]
   brief: AVC agent IDs of the agent installations a discovered component belongs to
@@ -8038,7 +8102,19 @@ groups:
     requirement_level: recommended
   - ref: defenseclaw.agent.avc.agent_id
     requirement_level: recommended
+  - ref: defenseclaw.agent.surface_id
+    requirement_level: recommended
   - ref: defenseclaw.agent.avc.agent_ids
+    requirement_level: recommended
+  - ref: defenseclaw.agent.installations
+    requirement_level: recommended
+  - ref: defenseclaw.agent.surface.discovered_at
+    requirement_level: recommended
+  - ref: defenseclaw.agent.surface.last_seen_at
+    requirement_level: recommended
+  - ref: defenseclaw.agent.surface.deleted_at
+    requirement_level: recommended
+  - ref: defenseclaw.agent.surface.snapshot_complete
     requirement_level: recommended
   - ref: defenseclaw.agent.class.id
     requirement_level: recommended

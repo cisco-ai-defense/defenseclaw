@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/audit"
-	"github.com/defenseclaw/defenseclaw/internal/avcagentid"
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/managed"
 	"github.com/defenseclaw/defenseclaw/internal/useridentity"
@@ -64,10 +63,8 @@ type mcpToolInventory struct {
 	advertised         map[string][]mcpToolObservation
 	advertisedListedAt map[string]time.Time
 	observed           map[string]map[string]time.Time
-	// observedAvcAgentIDs holds, per observation key, the AI Defense 2.0
 	// AVC agent IDs the calls resolved to (in memory only; empty off that
 	// gate).
-	observedAvcAgentIDs         map[string]map[string]struct{}
 	observedOwners              map[string]llmEventUser
 	partial                     map[string]bool
 	advertisedVersion           map[string]uint64
@@ -430,9 +427,6 @@ func (a *APIServer) recordObservedMCPTool(ctx context.Context, req agentHookRequ
 	connectorName, server, tool, valid := observedMCPToolResource(ctx, req)
 	if valid {
 		user := observedMCPToolOwner(ctx, req.Payload)
-		if result, ok := avcAgentForRequest(ctx); ok && result.Resolution == avcagentid.Resolved {
-			a.mcpTools.noteObservedAvcAgentID(connectorName, server, user, result.ID)
-		}
 		if a.mcpTools.store != nil {
 			pending, recorded, queued, collectionOverflow := a.mcpTools.recordObservedAndBeginWrite(connectorName, server, tool, at, user)
 			if collectionOverflow {
@@ -947,30 +941,6 @@ func (m *mcpToolInventory) recordObservedAndBeginWrite(connector, server, rawNam
 	return pending, recorded, true, false
 }
 
-// maxObservedAvcAgentIDs bounds the AVC agent IDs kept per observation key.
-const maxObservedAvcAgentIDs = 16
-
-// noteObservedAvcAgentID records the install an observed call resolved to.
-func (m *mcpToolInventory) noteObservedAvcAgentID(connector, server string, user llmEventUser, id string) {
-	if m == nil || connector == "" || server == "" || !avcagentid.ValidID(id) {
-		return
-	}
-	key := mcpObservedToolKey(connector, user.ID, server)
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.observedAvcAgentIDs == nil {
-		m.observedAvcAgentIDs = make(map[string]map[string]struct{})
-	}
-	ids := m.observedAvcAgentIDs[key]
-	if ids == nil {
-		ids = make(map[string]struct{})
-		m.observedAvcAgentIDs[key] = ids
-	}
-	if len(ids) < maxObservedAvcAgentIDs {
-		ids[id] = struct{}{}
-	}
-}
-
 func firstObservedOwner(owners []llmEventUser) llmEventUser {
 	if len(owners) == 0 {
 		return llmEventUser{}
@@ -1250,11 +1220,6 @@ func (m *mcpToolInventory) observedComponents() ([]endpointInventoryComponent, b
 			names = append(names, name)
 		}
 		sort.Strings(names)
-		var avcAgentIDList []string
-		for id := range m.observedAvcAgentIDs[key] {
-			avcAgentIDList = append(avcAgentIDList, id)
-		}
-		sort.Strings(avcAgentIDList)
 		for _, name := range names {
 			if len(rows) >= maxMCPToolCollection {
 				partial = true
@@ -1267,7 +1232,6 @@ func (m *mcpToolInventory) observedComponents() ([]endpointInventoryComponent, b
 				mcpRuntimeServerName: serverName, mcpToolSource: "observed",
 				mcpToolObservedAt: m.observed[key][name].UTC().Format(time.RFC3339Nano),
 				userID:            owner.ID, userIDKind: owner.IDKind, userName: owner.Name,
-				avcAgentIDs: avcAgentIDList,
 			})
 		}
 	}

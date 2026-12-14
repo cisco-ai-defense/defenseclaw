@@ -19,7 +19,6 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/avcagentid"
 	"github.com/defenseclaw/defenseclaw/internal/config"
-	"github.com/defenseclaw/defenseclaw/internal/gateway/connector/hookexec"
 	"github.com/defenseclaw/defenseclaw/internal/managed/cloudreg"
 	"github.com/defenseclaw/defenseclaw/internal/observability"
 	"github.com/defenseclaw/defenseclaw/internal/safefile"
@@ -27,11 +26,9 @@ import (
 
 // Agent AVC agent IDs under the AI Defense 2.0 contracts.
 //
-// An AVC agent ID names one installation of one agent product on one device
-// (internal/avcagentid). Discovery registers each install it finds; a hook
-// request names the agent's executable (hookexec.AgentExecutableHeader),
-// which the gateway resolves against those installs only; inspections,
-// events and inventory records then carry the same ID.
+// An endpoint agent surface names one product on one device. Discovery
+// registers product groups, and the authenticated connector selects the
+// same group for inspections and runtime events.
 //
 // Everything here is attribution. It runs only under the AI Defense 2.0
 // gate (Secure Client plus ai_defense_generation "2" in env_config.json,
@@ -79,6 +76,7 @@ const avcAgentRemovedRetention = 7 * 24 * time.Hour
 // report its removal once it is no longer found.
 type avcAgentKnown struct {
 	FirstSeen       string `json:"first_seen"`
+	LastSeen        string `json:"last_seen,omitempty"`
 	Connector       string `json:"connector,omitempty"`
 	Type            string `json:"type,omitempty"`
 	DisplayLocation string `json:"display_location,omitempty"`
@@ -90,12 +88,12 @@ type avcAgentKnown struct {
 type avcAgentState struct {
 	Version  int                      `json:"version"`
 	CMID     string                   `json:"cmid,omitempty"`
-	Installs map[string]avcAgentKnown `json:"installs,omitempty"`
+	Installs map[string]avcAgentKnown `json:"surfaces,omitempty"`
 }
 
 // validAvcAgentKnown bounds an entry read from the state file.
 func validAvcAgentKnown(id string, known avcAgentKnown) bool {
-	return avcagentid.ValidID(id) && len(known.FirstSeen) <= 64 && len(known.RemovedAt) <= 64 &&
+	return avcagentid.IsProductSurfaceID(id) && len(known.LastSeen) <= 64 && len(known.FirstSeen) <= 64 && len(known.RemovedAt) <= 64 &&
 		len(known.Connector) <= 64 && len(known.Type) <= 32 && len(known.DisplayLocation) <= avcagentid.MaxIDBytes &&
 		len(known.Publisher) <= 256
 }
@@ -194,7 +192,7 @@ func avcAgentInstallStateFor(installs []avcagentid.Install, now time.Time) map[s
 	for _, install := range installs {
 		prior, ok := avcAgentKnownInstalls[install.ID]
 		known := avcAgentKnown{
-			FirstSeen: prior.FirstSeen, Connector: install.Connector, Type: string(install.Type),
+			FirstSeen: prior.FirstSeen, LastSeen: at, Connector: install.Connector, Type: string(install.Type),
 			DisplayLocation: install.DisplayLocation, Publisher: install.Publisher,
 		}
 		if known.FirstSeen == "" {
@@ -288,10 +286,9 @@ func withAvcAgentTokens(provider cloudreg.Provider) cloudreg.Provider {
 
 type avcAgentContextKey struct{}
 
-// withAvcAgent resolves the install of an authenticated hook request
-// from the executable its hook named. Off the gate, and after a panic, ctx
+// withAvcAgent resolves an authenticated hook request's product. Off the gate, and after a panic, ctx
 // is returned as it was.
-func withAvcAgent(ctx context.Context, connectorName string, header http.Header) (out context.Context) {
+func withAvcAgent(ctx context.Context, connectorName string, _ http.Header) (out context.Context) {
 	if ctx == nil || !avcAgentActive() {
 		return ctx
 	}
@@ -301,11 +298,7 @@ func withAvcAgent(ctx context.Context, connectorName string, header http.Header)
 			secureClientUserWarnf("AVC agent ID not resolved after a panic: %v", r)
 		}
 	}()
-	executable := ""
-	if header != nil {
-		executable = hookexec.AgentExecutableHeaderValue(header.Get(hookexec.AgentExecutableHeader))
-	}
-	result := avcAgents.Resolve(avcAgentGOOS, canonicalConnectorRulePackKey(connectorName), executable)
+	result := resolveProductSurface(connectorName)
 	return context.WithValue(ctx, avcAgentContextKey{}, result)
 }
 
@@ -329,7 +322,16 @@ func avcAgentForRequest(ctx context.Context) (result avcagentid.Result, ok bool)
 	if connectorName == "" {
 		return avcagentid.Result{}, false
 	}
-	return avcAgents.Resolve(avcAgentGOOS, connectorName, ""), true
+	return resolveProductSurface(connectorName), true
+}
+
+func resolveProductSurface(connector string) avcagentid.Result {
+	connector = canonicalSurfaceConnector(connector)
+	id := avcagentid.ProductSurfaceID(avcAgentCMID.CMID(), connector)
+	if id != "" && avcAgents.Resolve(avcAgentGOOS, connector, "").ID == id {
+		return avcagentid.Result{Resolution: avcagentid.Resolved, ID: id, ClassID: avcagentid.ProductKey(connector)}
+	}
+	return avcagentid.Result{Resolution: avcagentid.Unresolved}
 }
 
 // managedInspectConnector is the connector gateway authentication or a typed
@@ -372,7 +374,7 @@ func avcAgentFieldsOf(result avcagentid.Result) avcAgentFields {
 		resolution = avcagentid.Unresolved
 	}
 	fields := avcAgentFields{Resolution: observability.Present(string(resolution))}
-	if resolution == avcagentid.Resolved && avcagentid.ValidID(result.ID) {
+	if resolution == avcagentid.Resolved && avcagentid.IsProductSurfaceID(result.ID) {
 		fields.ID = observability.Present(result.ID)
 	} else if resolution == avcagentid.Resolved {
 		fields.Resolution = observability.Present(string(avcagentid.Unresolved))
@@ -386,7 +388,7 @@ func avcAgentFieldsOf(result avcagentid.Result) avcAgentFields {
 // avcAgentFieldNames are the generated builder input fields of the
 // AVC agent ID attributes; every family that carries them names them alike.
 var avcAgentFieldNames = [...]string{
-	"DefenseClawAgentAvcAgentID", "DefenseClawAgentAvcResolution", "DefenseClawAgentClassID",
+	"DefenseClawAgentSurfaceID", "DefenseClawAgentAvcResolution", "AgentSurfaceID", "ProjectName",
 }
 
 var avcAgentFieldIndex sync.Map // reflect.Type -> [len(avcAgentFieldNames)]int
@@ -417,7 +419,7 @@ func (f avcAgentFields) applyTo(input any) {
 		}
 		avcAgentFieldIndex.Store(t, indexes)
 	}
-	values := [...]observability.Optional[string]{f.ID, f.Resolution, f.ClassID}
+	values := [...]observability.Optional[string]{f.ID, f.Resolution, f.ID, f.ClassID}
 	for i, index := range indexes {
 		if index < 0 || !values[i].IsPresent() {
 			continue
@@ -455,7 +457,7 @@ func avcAgentInspectBlock(ctx context.Context) (block map[string]interface{}) {
 		block["agent_id"] = id
 	}
 	if classID, present := fields.ClassID.Get(); present {
-		block["agent_class_id"] = classID
+		block["product_key"] = classID
 	}
 	if result.Type != "" {
 		block["agent_type"] = string(result.Type)

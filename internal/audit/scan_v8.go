@@ -250,9 +250,8 @@ func scanFindingV8Operation(
 			UserID:                                optionalScanV8Identifier(correlation.UserID),
 			DefenseClawUserIDKind:                 optionalNetworkUserIDKind(correlation.UserIDKind),
 			DefenseClawUserName:                   observability.UserName(correlation.UserName, optionalScanV8Identifier),
-			DefenseClawAgentAvcAgentID:            optionalScanV8AvcAgent(correlation.AvcAgentID),
+			DefenseClawAgentSurfaceID:             optionalScanV8AvcAgent(correlation.AvcAgentID),
 			DefenseClawAgentAvcResolution:         optionalScanV8AvcAgent(correlation.AvcAgentResolution),
-			DefenseClawAgentClassID:               optionalScanV8AvcAgent(correlation.AgentClassID),
 		})
 		return verifyRuntimeV8Record(record, buildErr, event, false)
 	}
@@ -398,9 +397,8 @@ func scanSummaryV8Operation(
 			UserID:                        optionalScanV8Identifier(correlation.UserID),
 			DefenseClawUserIDKind:         optionalNetworkUserIDKind(correlation.UserIDKind),
 			DefenseClawUserName:           observability.UserName(correlation.UserName, optionalScanV8Identifier),
-			DefenseClawAgentAvcAgentID:    optionalScanV8AvcAgent(correlation.AvcAgentID),
+			DefenseClawAgentSurfaceID:     optionalScanV8AvcAgent(correlation.AvcAgentID),
 			DefenseClawAgentAvcResolution: optionalScanV8AvcAgent(correlation.AvcAgentResolution),
-			DefenseClawAgentClassID:       optionalScanV8AvcAgent(correlation.AgentClassID),
 		}
 		var record observability.Record
 		if eventName == observability.EventName(observability.TelemetryEventScanFailed) {
