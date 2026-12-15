@@ -409,7 +409,7 @@ func emitEndpointInventory(
 		if publish.cycle == nil {
 			fullParentSnapshotCovered = parentSnapshotErr == nil
 		} else {
-			digest := managedInventoryComponentsDigest(perConnectorMCPSource, perConnectorMCP)
+			digest := managedInventoryComponentsDigest(perConnectorMCPSource, stampAvcAgentIDs(perConnectorMCP))
 			fullParentSnapshotCovered = publish.cycle.covers(perConnectorMCPSource, digest)
 		}
 	}

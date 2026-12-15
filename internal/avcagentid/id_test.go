@@ -85,6 +85,20 @@ func TestIDRefusesAnIncompleteIdentity(t *testing.T) {
 	}
 }
 
+func TestValidIDRejectsMalformedSegments(t *testing.T) {
+	const suffix = ":agent_class_id:cursor:install_location:"
+	for _, id := range []string{
+		URNPrefix + suffix + "%2Fx",
+		URNPrefix + "device" + suffix + "%",
+		URNPrefix + "device" + suffix + "%2",
+		URNPrefix + "device" + suffix + "%GG",
+	} {
+		if ValidID(id) {
+			t.Errorf("accepted malformed ID %q", id)
+		}
+	}
+}
+
 func TestClassTable(t *testing.T) {
 	for connector, want := range map[string]string{
 		"claudecode": "claude-code", "ClaudeCode ": "claude-code", "cursor": "cursor", "copilot": "github-copilot",
