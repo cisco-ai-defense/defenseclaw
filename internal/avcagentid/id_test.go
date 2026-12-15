@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/defenseclaw/defenseclaw/internal/legacyconnector"
 )
 
 const testCMID = "c7a1e4f2-3b9d-4e8a-bf15-6d2c0a9e7b34"
@@ -20,8 +22,6 @@ func TestIDMatchesTheEndpointVisibilityAgentExamples(t *testing.T) {
 	for _, tc := range []struct{ slug, location, want string }{
 		{"cursor", "/Applications/Cursor.app",
 			"urn:cisco:avc:v1:cmid:c7a1e4f2-3b9d-4e8a-bf15-6d2c0a9e7b34:agent_class_id:cursor:install_location:%2FApplications%2FCursor.app"},
-		{"windsurf", "/Applications/Windsurf.app",
-			"urn:cisco:avc:v1:cmid:c7a1e4f2-3b9d-4e8a-bf15-6d2c0a9e7b34:agent_class_id:windsurf:install_location:%2FApplications%2FWindsurf.app"},
 		{"cursor", "/Users/alice/.local/share/cursor-agent",
 			"urn:cisco:avc:v1:cmid:c7a1e4f2-3b9d-4e8a-bf15-6d2c0a9e7b34:agent_class_id:cursor:install_location:%2FUsers%2Falice%2F.local%2Fshare%2Fcursor-agent"},
 		{"claude-code", "/opt/homebrew/bin/claude",
@@ -104,7 +104,7 @@ func TestClassTable(t *testing.T) {
 		"claudecode": "claude-code", "ClaudeCode ": "claude-code", "cursor": "cursor", "copilot": "github-copilot",
 		"codex": "openai-codex", "devin": "devin", "amp": "sourcegraph-amp", "antigravity": "antigravity",
 		"hermes": "hermes", "kiro": "kiro", "openclaw": "openclaw", "opencode": "opencode", "zeptoclaw": "zeptoclaw",
-		"windsurf": "", "openhands": "", "": "",
+		legacyconnector.RetiredDesktopID: "", "openhands": "", "": "",
 	} {
 		if got := ClassSlug(connector); got != want {
 			t.Errorf("ClassSlug(%q) = %q, want %q", connector, got, want)
@@ -168,7 +168,7 @@ func TestLocationTable(t *testing.T) {
 		{"windows", `C:\Users\alice\.vscode\extensions\anthropic.claude-code-2.0.1-win32-x64\resources\native-binary\claude.exe`, `C:\Users\alice\.vscode\extensions\anthropic.claude-code`, TypeIDEExtension},
 		// Windows apps: the install folder.
 		{"windows", `C:\Users\alice\AppData\Local\Programs\cursor\Cursor.exe`, `C:\Users\alice\AppData\Local\Programs\cursor`, TypeApp},
-		{"windows", `C:\Program Files\Windsurf\resources\app\bin\windsurf.exe`, `C:\Program Files\Windsurf`, TypeApp},
+		{"windows", `C:\Program Files\Cursor\resources\app\bin\Cursor.exe`, `C:\Program Files\Cursor`, TypeApp},
 		{"windows", `C:\Users\alice\.local\bin\claude.exe`, `C:\Users\alice\.local\bin\claude.exe`, TypeCLI},
 		{"windows", `C:/製品/Agent-1`, `C:\製品\Agent-1`, TypeCLI},
 	} {

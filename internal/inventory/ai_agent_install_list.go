@@ -11,6 +11,8 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+
+	"github.com/defenseclaw/defenseclaw/internal/legacyconnector"
 )
 
 // AgentInstall is one install of a supported coding agent that a managed
@@ -166,7 +168,7 @@ func (s *ContinuousDiscoveryService) editorExtensionFolders(ids []string) ([]str
 	var out []string
 	complete := true
 	for _, home := range s.homesToScan() {
-		for _, editor := range []string{".vscode", ".vscode-insiders", ".vscode-oss", ".vscode-server", ".vscode-server-insiders", ".vscodium", ".cursor", ".cursor-server", ".windsurf"} {
+		for _, editor := range []string{".vscode", ".vscode-insiders", ".vscode-oss", ".vscode-server", ".vscode-server-insiders", ".vscodium", ".cursor", ".cursor-server", legacyconnector.InventoryDotDirs[0]} {
 			root := filepath.Join(home, editor, "extensions")
 			children, err := os.ReadDir(root)
 			if err != nil {

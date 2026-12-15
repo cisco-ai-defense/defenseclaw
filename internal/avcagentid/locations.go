@@ -6,6 +6,8 @@ package avcagentid
 import (
 	"regexp"
 	"strings"
+
+	"github.com/defenseclaw/defenseclaw/internal/legacyconnector"
 )
 
 // LocationTableVersion names the revision of the install location rules
@@ -42,7 +44,8 @@ const (
 // holds editor extensions.
 var editorFolders = map[string]bool{
 	".vscode": true, ".vscode-insiders": true, ".vscodium": true, ".vscode-server": true,
-	".vscode-oss": true, ".cursor": true, ".cursor-server": true, ".windsurf": true,
+	".vscode-oss": true, ".cursor": true, ".cursor-server": true,
+	legacyconnector.InventoryDotDirs[0]: true,
 }
 
 // versionManagedRoots are the folder paths, below a home, whose
