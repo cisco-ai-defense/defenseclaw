@@ -10,10 +10,7 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
 	"github.com/defenseclaw/defenseclaw/internal/config"
-	"github.com/defenseclaw/defenseclaw/internal/guardrail/semantic"
 )
-
-const postgreSQLCopyProgramRuleID = "exec.postgresql_copy_program"
 
 func TestPostgreSQLCopyProgramPSQLCLIAlerts(t *testing.T) {
 	input := actionfacts.Input{
@@ -30,22 +27,15 @@ func TestPostgreSQLCopyProgramPSQLCLIAlerts(t *testing.T) {
 }
 
 func TestPostgreSQLCopyProgramSemanticOwnerAndCEL(t *testing.T) {
-	compiler, err := semantic.NewCompiler()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, code := compiler.Compile(semanticPostgreSQLCopyProgramExpression); code != semantic.CompileOK {
-		t.Fatalf("compile code=%s", code)
-	}
-	owner := semanticOwners[postgreSQLCopyProgramRuleID]
-	if owner.prerequisite == nil || owner.detectionOnly || !owner.alertOnly {
-		t.Fatalf("owner posture=%+v", owner)
+	owner, ok := semanticOwnerMetadata[postgreSQLCopyProgramRuleID]
+	if !ok || owner.detectionOnly || !owner.alertOnly {
+		t.Fatalf("owner posture=%+v ok=%t", owner, ok)
 	}
 
 	input := postgreSQLCopyProgramInput(t, "COPY (SELECT 1) TO PROGRAM 'id';")
 	facts := actionfacts.Analyze(input)
-	if !owner.eligible(facts) || !facts.Authoritative() {
-		t.Fatalf("exact structured action not owned: %+v", facts)
+	if !facts.Authoritative() {
+		t.Fatalf("exact structured action not authoritative: %+v", facts)
 	}
 	findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
 		Input: input, Connector: "", EnforcementCapable: true,

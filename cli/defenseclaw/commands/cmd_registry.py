@@ -695,6 +695,17 @@ def list_cmd(app: AppContext, emit_json: bool) -> None:
             )
 
 
+def _safe_error_detail(raw: str | None) -> str:
+    """Collapse whitespace and escape terminal control characters for display."""
+    collapsed = " ".join((raw or "").split())
+    if not collapsed:
+        return ""
+    return "".join(
+        f"\\x{ord(ch):02x}" if (ord(ch) < 0x20 or 0x7F <= ord(ch) <= 0x9F) else ch
+        for ch in collapsed
+    )
+
+
 @registry.command("show")
 @click.argument("source_id")
 @click.option("--json", "emit_json", is_flag=True, help="Print the result as JSON.")
@@ -724,6 +735,19 @@ def show_cmd(app: AppContext, source_id: str, emit_json: bool) -> None:
         f"{idx.clean_count} clean, {idx.warning_count} warning, "
         f"{idx.blocked_count} blocked, {idx.error_count} error, {idx.rejected_count} rejected",
     )
+    errors = [v for v in idx.verdicts if v.status == "error"]
+    if errors:
+        # Show the stored scan failure causes so `registry show` names why
+        # entries errored instead of only printing an error count (GAP-2369).
+        click.echo(f"    {ux.dim('Errors:')}")
+        for entry in errors[:5]:
+            detail = _safe_error_detail(entry.error) or "no error detail recorded"
+            click.echo(f"      - {entry.name} ({entry.type}): {detail}")
+        if len(errors) > 5:
+            click.echo(
+                f"      ... and {len(errors) - 5} more "
+                f"(run 'defenseclaw registry entries {source.id} --status error --json')"
+            )
     click.echo()
 
 
@@ -1562,6 +1586,10 @@ def entries_cmd(
         click.echo(
             f"  {v.name:<{name_w}} {v.type:<6} {v.status:<10} {(v.severity or '-'):<8} {a}{r}",
         )
+        if v.status == "error":
+            err_detail = _safe_error_detail(v.error)
+            if err_detail:
+                click.echo(f"    {ux.dim('error:')} {err_detail}")
     click.echo()
 
 

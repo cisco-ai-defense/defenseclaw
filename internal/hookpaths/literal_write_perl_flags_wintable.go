@@ -6,6 +6,7 @@ package hookpaths
 import (
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // perlWindowsFlags are the platform Fcntl names of a Windows Perl, beyond the
@@ -27,7 +28,7 @@ const perlWindowsFlagSpec = "O_NOFOLLOW O_NONBLOCK O_NDELAY O_CLOEXEC O_DIRECTOR
 	"O_RSYNC O_LARGEFILE O_NOATIME O_DIRECT O_EXCL O_ASYNC O_NOCTTY O_TMPFILE O_BINARY O_TEXT " +
 	"O_NOINHERIT O_RAW O_RANDOM O_SEQUENTIAL O_TEMPORARY=0x40"
 
-var perlWindowsFlags = func() []perlFlagConstant {
+var perlWindowsFlags = sync.OnceValue(func() []perlFlagConstant {
 	var flags []perlFlagConstant
 	for i, item := range strings.Fields(perlWindowsFlagSpec) {
 		name, fixed, found := strings.Cut(item, "=")
@@ -38,7 +39,7 @@ var perlWindowsFlags = func() []perlFlagConstant {
 		flags = append(flags, perlFlagConstant{name, value})
 	}
 	return flags
-}()
+})
 
 // A raw sysopen number on Windows is read with every value a Windows Perl may
 // give it, so a number that asks for a write under any of them is a write:

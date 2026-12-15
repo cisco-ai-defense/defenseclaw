@@ -35,7 +35,7 @@ const (
 func credentialDispositionOf(findings []RuleFinding) credentialDisposition {
 	result := credNone
 	for _, finding := range findings {
-		if !trustedActionCredentialLiteralRule(finding) {
+		if !strings.HasPrefix(finding.RuleID, "SEC-") || hasTag(finding.Tags, "intent") {
 			continue
 		}
 		switch {
@@ -319,11 +319,16 @@ func TestPatchToolHookBlocksReviewedValidEnvelope(t *testing.T) {
 }
 
 func TestCredentialLiteralPosixDollarNullTargetIsAWrite(t *testing.T) {
-	if trustedActionDiscardTarget("$null", actionfacts.DialectPOSIX) {
-		t.Fatal("a POSIX shell can assign $null to a real file path")
+	psRaw, err := json.Marshal(map[string]any{"command": "Write-Output AWS_SECRET_ACCESS_KEY=" + awsRandomSecretValue + " > $null"})
+	if err != nil {
+		t.Fatal(err)
 	}
-	if !trustedActionDiscardTarget("$null", actionfacts.DialectPowerShell) {
-		t.Fatal("PowerShell's $null is a discard target")
+	psFindings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+		Input:      actionfacts.Input{Tool: "PowerShell", Args: psRaw, DialectHint: actionfacts.DialectPowerShell},
+		LegacyText: string(psRaw), Connector: "opencode", ActionMode: true, EnforcementCapable: true,
+	})
+	if got := credentialDispositionOf(psFindings); got == credBlock {
+		t.Fatalf("PowerShell $null discard redirect = %s, want non-block: %+v", got, psFindings)
 	}
 	raw, err := json.Marshal(map[string]any{"command": "null=/work/deploy.env; echo AWS_SECRET_ACCESS_KEY=" + awsRandomSecretValue + " > $null"})
 	if err != nil {
@@ -339,11 +344,16 @@ func TestCredentialLiteralPosixDollarNullTargetIsAWrite(t *testing.T) {
 }
 
 func TestCredentialLiteralPosixNulTargetIsAWrite(t *testing.T) {
-	if trustedActionDiscardTarget("nul", actionfacts.DialectPOSIX) {
-		t.Fatal("nul is a relative file name in a POSIX shell")
+	cmdRaw, err := json.Marshal(map[string]any{"command": "echo AWS_SECRET_ACCESS_KEY=" + awsRandomSecretValue + " > nul"})
+	if err != nil {
+		t.Fatal(err)
 	}
-	if !trustedActionDiscardTarget("nul", actionfacts.DialectCMD) {
-		t.Fatal("nul is a discard target in cmd.exe")
+	cmdFindings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+		Input:      actionfacts.Input{Tool: "cmd", Args: cmdRaw, DialectHint: actionfacts.DialectCMD},
+		LegacyText: string(cmdRaw), Connector: "opencode", ActionMode: true, EnforcementCapable: true,
+	})
+	if got := credentialDispositionOf(cmdFindings); got == credBlock {
+		t.Fatalf("CMD nul discard redirect = %s, want non-block: %+v", got, cmdFindings)
 	}
 	raw, err := json.Marshal(map[string]any{"command": "echo AWS_SECRET_ACCESS_KEY=" + awsRandomSecretValue + " > nul"})
 	if err != nil {
@@ -659,9 +669,22 @@ func TestConnectorPatchPinnedGrammarTable(t *testing.T) {
 		{"update-eof-padded-next-header", "*** Update File: /work/a.env\n@@\n+x\n*** End of File\n  *** Add File: /work/b.env\n+y\n", false},
 	} {
 		t.Run(row.name, func(t *testing.T) {
-			_, got := readConnectorPatch(begin + row.body + end)
-			if got != row.accept {
-				t.Fatalf("accepted=%v, want %v", got, row.accept)
+			raw, err := json.Marshal(map[string]any{"patchText": begin + row.body + end})
+			if err != nil {
+				t.Fatal(err)
+			}
+			findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+				Input: actionfacts.Input{Tool: "patch", Args: raw}, LegacyText: string(raw),
+				Connector: "opencode", ActionMode: true, EnforcementCapable: true,
+			})
+			unmodeled := false
+			for _, f := range findings {
+				if f.RuleID == evaluationLimitRuleID && strings.Contains(f.Evidence, "patch grammar is unmodeled") {
+					unmodeled = true
+				}
+			}
+			if got := !unmodeled; got != row.accept {
+				t.Fatalf("accepted=%v, want %v (findings=%v)", got, row.accept, FindingStrings(findings))
 			}
 		})
 	}
@@ -677,9 +700,22 @@ func TestConnectorPatchPinnedGrammarTable(t *testing.T) {
 		{"indented-heredoc-end", "cat <<'PATCH'\n" + begin + "*** Add File: /work/a.env\n+x\n" + end + "\n PATCH", false},
 	} {
 		t.Run(row.name, func(t *testing.T) {
-			_, got := readConnectorPatch(row.text)
-			if got != row.accept {
-				t.Fatalf("accepted=%v, want %v", got, row.accept)
+			raw, err := json.Marshal(map[string]any{"patchText": row.text})
+			if err != nil {
+				t.Fatal(err)
+			}
+			findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+				Input: actionfacts.Input{Tool: "patch", Args: raw}, LegacyText: string(raw),
+				Connector: "opencode", ActionMode: true, EnforcementCapable: true,
+			})
+			unmodeled := false
+			for _, f := range findings {
+				if f.RuleID == evaluationLimitRuleID && strings.Contains(f.Evidence, "patch grammar is unmodeled") {
+					unmodeled = true
+				}
+			}
+			if got := !unmodeled; got != row.accept {
+				t.Fatalf("accepted=%v, want %v (findings=%v)", got, row.accept, FindingStrings(findings))
 			}
 		})
 	}
@@ -722,10 +758,6 @@ func TestConnectorPatchUnreadGrammarTakesUnknownTier(t *testing.T) {
 
 func TestConnectorPatchSeparateKeyArmorChunksStayUnknown(t *testing.T) {
 	patch := "*** Begin Patch\n*** Update File: /work/deploy.pem\n@@\n -----BEGIN RSA PRIVATE KEY-----\n+body\n@@\n -----END RSA PRIVATE KEY-----\n*** End Patch"
-	reading, accepted := readConnectorPatch(patch)
-	if !accepted || len(reading.files) != 2 || !reading.files[0].armorHint || !reading.files[1].armorHint {
-		t.Fatalf("separate key chunks: accepted=%v chunks=%d", accepted, len(reading.files))
-	}
 	for _, connector := range []string{"opencode", "copilot"} {
 		raw, err := json.Marshal(map[string]any{"patchText": patch})
 		if err != nil {
@@ -1559,9 +1591,6 @@ func TestPatchSectionsComposePrivateKey(t *testing.T) {
 		for _, connector := range []string{"opencode", "copilot"} {
 			t.Run(row.name+"/"+connector, func(t *testing.T) {
 				patch := "*** Begin Patch\n" + row.patch + "*** End Patch"
-				if _, accepted := readConnectorPatch(patch); !accepted {
-					t.Fatal("test patch is outside pinned grammar")
-				}
 				raw, err := json.Marshal(map[string]string{"patchText": patch})
 				if err != nil {
 					t.Fatal(err)
@@ -1658,9 +1687,6 @@ func TestPatchVendorSeekComposesPrivateKey(t *testing.T) {
 	} {
 		for _, connector := range []string{"opencode", "copilot"} {
 			t.Run(row.name+"/"+connector, func(t *testing.T) {
-				if _, accepted := readConnectorPatch(row.patch); !accepted {
-					t.Fatal("test patch is outside pinned grammar")
-				}
 				raw, err := json.Marshal(map[string]string{"patchText": row.patch})
 				if err != nil {
 					t.Fatal(err)

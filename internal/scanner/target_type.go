@@ -26,52 +26,6 @@ func InferTargetType(scannerName string) string {
 	}
 }
 
-// NormalizeScannerEnum maps a raw scanner name to the v7 gateway-event
-// schema enum. The enum is open to two families:
-//
-//   - "skill" | "mcp" | "plugin" | "aibom" | "codeguard": classic
-//     scanner-invocation sources (skill-scanner, mcp-scanner, etc.).
-//   - "hook-rules" | "inline-codeguard" | "ai-defense" |
-//     "asset-policy" | "tool-call-inspect" | "inspect-http" |
-//     "guardrail-llm" | "mid-stream" | "rescan": runtime
-//     finding-emitter sources fanned out through EmitInspectFindings.
-//
-// ClawShield family scanners are treated as codeguard siblings since
-// they ship builtin code/content detectors. Unknown scanners fall
-// back to "codeguard" (the most generic, always-schema-valid option)
-// rather than an empty string so that downstream SIEM pivots keep
-// working and we never drop a scan event for scanner-name-only
-// schema violations. Callers should prefer passing the Scanner()
-// Name() of the scanner struct.
-func NormalizeScannerEnum(scannerName string) string {
-	switch strings.TrimSpace(scannerName) {
-	case "skill", "skill-scanner", "skill_scanner":
-		return "skill"
-	case "mcp", "mcp-scanner", "mcp_scanner":
-		return "mcp"
-	case "plugin", "plugin-scanner", "plugin_scanner", "defenseclaw-plugin-scanner":
-		return "plugin"
-	case "aibom", "aibom-claw":
-		return "aibom"
-	case "codeguard",
-		"clawshield-vuln", "clawshield-secrets", "clawshield-pii",
-		"clawshield-malware", "clawshield-injection":
-		return "codeguard"
-	case "hook-rules",
-		"inline-codeguard",
-		"ai-defense",
-		"asset-policy",
-		"tool-call-inspect",
-		"inspect-http",
-		"guardrail-llm",
-		"mid-stream",
-		"rescan":
-		return scannerName
-	default:
-		return "codeguard"
-	}
-}
-
 // NormalizeTargetTypeEnum maps a raw target_type to the v7
 // gateway-event schema enum. Two families:
 //

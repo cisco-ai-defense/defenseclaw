@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"github.com/defenseclaw/defenseclaw/internal/connectorsurface"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -60,7 +61,7 @@ const ClaudeCodeLauncherMissingMessage = hookguard.MissingMessage
 
 // ClaudeCodeLauncherGuardSubcommand is the first argument of the PreToolUse
 // guard handler.
-const ClaudeCodeLauncherGuardSubcommand = hookguard.Subcommand
+const ClaudeCodeLauncherGuardSubcommand = connectorsurface.ClaudeCodeLauncherGuardSubcommand
 
 // claudeCodeWindowsCommandProcessor is the system cmd.exe the guard runs: the
 // one in the system directory the Windows API reports (windowsSystemCmdExe),

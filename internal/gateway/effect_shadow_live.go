@@ -530,16 +530,6 @@ func goEffectShadow(fn func()) {
 	}()
 }
 
-// recordEffectShadowAsync hands a finished run of the ON lane to record off
-// the hook's path, in the same bounded slots: the hook never waits for the
-// audit write.
-func recordEffectShadowAsync(res EffectShadowResult, record func(EffectShadowResult)) {
-	if record == nil || effectShadowLiveOff {
-		return
-	}
-	goEffectShadow(func() { record(res) })
-}
-
 // effectShadowRecordWorthy reports whether a finished run gets an audit row:
 // every run that has a tier above clean or a reason code, and a 1-in-N sample
 // of the clean ones.

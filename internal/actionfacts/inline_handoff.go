@@ -6,6 +6,7 @@ package actionfacts
 import (
 	"path"
 	"strings"
+	"sync"
 
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/bounded"
 )
@@ -16,9 +17,11 @@ import (
 // deno (eval takes no arguments) and perl, which the shell readers already
 // treat as reading unless it edits in place or writes a literal path
 // (perl -ne print FILE is a read of FILE, TestRegistrationWriteReachDestinationRoles).
-var inlineHandsWords = map[string]bool{
-	"python": true, "node": true, "bun": true, "ruby": true, "php": true,
-}
+var inlineHandsWords = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		"python": true, "node": true, "bun": true, "ruby": true, "php": true,
+	}
+})
 
 // InlineChainRounds bounds the prefix chain InlineCodeHandoff reads before an
 // inline interpreter: one round is a run of prefix wrappers (sudo, env,
@@ -95,7 +98,7 @@ func InlineCodeHandoff(argv []string) InlineHandoff {
 		return none
 	}
 	key, row, ok := inlineInterpreterRow(argv[0])
-	if !ok || !inlineHandsWords[key] {
+	if !ok || !inlineHandsWords()[key] {
 		return none
 	}
 	for index := 1; index < len(argv); index++ {
@@ -122,7 +125,7 @@ func InlineCodeHandoff(argv []string) InlineHandoff {
 			// The code is read from stdin (python3 - ARG <<EOF): its text is
 			// not in the words, so it is no proven read.
 			return InlineHandoff{From: offset + index + 1, Fed: fed, Access: InlineUnknown, CodeUnseen: true, Caps: caps}
-		case inlineValueOptions[key][word]:
+		case inlineValueOptions()[key][word]:
 			index++
 		case strings.HasPrefix(word, "-") && word != "-" && word != "--":
 		default:
@@ -226,7 +229,7 @@ func inlineRunnerChild(argv []string) int {
 		case word == "--":
 			return index + 1
 		case strings.HasPrefix(word, "--"):
-			if name, _, attached := strings.Cut(word, "="); !attached && inlineRunnerLongValues[name] {
+			if name, _, attached := strings.Cut(word, "="); !attached && inlineRunnerLongValues()[name] {
 				index++
 			}
 		case len(word) == 2 && word[0] == '-' && strings.IndexByte(valued, word[1]) >= 0:
@@ -239,10 +242,12 @@ func inlineRunnerChild(argv []string) int {
 	return -1
 }
 
-var inlineRunnerLongValues = map[string]bool{
-	"--arg-file": true, "--delimiter": true, "--eof": true, "--replace": true, "--max-lines": true,
-	"--max-args": true, "--max-procs": true, "--max-chars": true, "--jobs": true, "--sshlogin": true,
-}
+var inlineRunnerLongValues = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		"--arg-file": true, "--delimiter": true, "--eof": true, "--replace": true, "--max-lines": true,
+		"--max-args": true, "--max-procs": true, "--max-chars": true, "--jobs": true, "--sshlogin": true,
+	}
+})
 
 // InlineCodeHandedWords is the words InlineCodeHandedFrom hands on that can
 // be one fixed path: no option dash, space, quote or shell syntax, so text
@@ -262,11 +267,13 @@ func InlineCodeHandedWords(argv []string) []string {
 }
 
 // inlineValueOptions are the interpreter options that take the next word.
-var inlineValueOptions = map[string]map[string]bool{
-	"python": {"-X": true, "-W": true},
-	"node":   {"-r": true, "--require": true, "--import": true, "--loader": true, "--experimental-loader": true},
-	"ruby":   {"-I": true, "-r": true},
-}
+var inlineValueOptions = sync.OnceValue(func() map[string]map[string]bool {
+	return map[string]map[string]bool{
+		"python": {"-X": true, "-W": true},
+		"node":   {"-r": true, "--require": true, "--import": true, "--loader": true, "--experimental-loader": true},
+		"ruby":   {"-I": true, "-r": true},
+	}
+})
 
 // inlineCodeOption reports the word that introduces the inline code: an
 // option of the interpreter's row, or a short-option cluster that ends in it

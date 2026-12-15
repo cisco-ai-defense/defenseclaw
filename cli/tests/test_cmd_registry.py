@@ -33,6 +33,7 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")
 from click.testing import CliRunner
 from defenseclaw.commands.cmd_registry import registry
 from defenseclaw.models import Finding, ScanResult
+from defenseclaw.registries.cache import EntryVerdict, SourceIndex, save_index
 from defenseclaw.registries.manifest import parse_manifest
 
 from tests.helpers import cleanup_app, make_app_context
@@ -243,6 +244,98 @@ class TestRegistryListShow(RegistryCommandTestBase):
         payload = json.loads(result.output)
         self.assertIn("source", payload)
         self.assertIn("index", payload)
+
+    def test_show_surfaces_entry_error_causes(self):
+        # GAP-2369: `registry show` prints why failed entries errored, not only the error count.
+        idx = SourceIndex(
+            source_id="corp-skills",
+            verdicts=[
+                EntryVerdict(
+                    name="broken-skill",
+                    type="skill",
+                    status="error",
+                    error="skill scan failed for https://example.invalid/s.tgz: sha256 mismatch",
+                ),
+                EntryVerdict(name="mystery-skill", type="skill", status="error", error=""),
+            ],
+        )
+        idx.recount()
+        save_index(self.app.cfg.data_dir, "corp-skills", idx)
+
+        result = self.invoke(["show", "corp-skills"])
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.assertIn("Errors:", result.output)
+        self.assertIn(
+            "broken-skill (skill): skill scan failed for https://example.invalid/s.tgz: sha256 mismatch",
+            result.output,
+        )
+        self.assertIn("mystery-skill (skill): no error detail recorded", result.output)
+
+        entries_res = self.invoke(["entries", "corp-skills", "--status", "error"])
+        self.assertEqual(entries_res.exit_code, 0, entries_res.output)
+        self.assertIn("sha256 mismatch", entries_res.output)
+
+    def test_show_caps_error_listing_and_omits_when_clean(self):
+        clean_idx = SourceIndex(
+            source_id="corp-skills",
+            verdicts=[EntryVerdict(name="ok-skill", type="skill", status="clean")],
+        )
+        clean_idx.recount()
+        save_index(self.app.cfg.data_dir, "corp-skills", clean_idx)
+        clean_res = self.invoke(["show", "corp-skills"])
+        self.assertEqual(clean_res.exit_code, 0, clean_res.output)
+        self.assertNotIn("Errors:", clean_res.output)
+
+        many = SourceIndex(
+            source_id="corp-skills",
+            verdicts=[
+                EntryVerdict(name=f"bad-{i}", type="skill", status="error", error=f"cause-{i}")
+                for i in range(7)
+            ],
+        )
+        many.recount()
+        save_index(self.app.cfg.data_dir, "corp-skills", many)
+        many_res = self.invoke(["show", "corp-skills"])
+        self.assertEqual(many_res.exit_code, 0, many_res.output)
+        self.assertIn("bad-0 (skill): cause-0", many_res.output)
+        self.assertIn("bad-4 (skill): cause-4", many_res.output)
+        self.assertNotIn("bad-5 (skill): cause-5", many_res.output)
+        self.assertIn("... and 2 more", many_res.output)
+
+    def test_show_and_entries_escape_terminal_control_characters_in_errors(self):
+        idx = SourceIndex(
+            source_id="corp-skills",
+            verdicts=[
+                EntryVerdict(
+                    name="ansi-skill",
+                    type="skill",
+                    status="error",
+                    error="skill scan failed for https://example.invalid/\x1b[2J\x07s.tgz: bad\x9burl",
+                ),
+            ],
+        )
+        idx.recount()
+        save_index(self.app.cfg.data_dir, "corp-skills", idx)
+
+        show_res = self.invoke(["show", "corp-skills"])
+        self.assertEqual(show_res.exit_code, 0, show_res.output)
+        self.assertNotIn("\x1b[2J", show_res.output)
+        self.assertNotIn("\x07", show_res.output)
+        self.assertNotIn("\x9b", show_res.output)
+        self.assertIn("\\x1b[2J\\x07s.tgz: bad\\x9burl", show_res.output)
+
+        entries_res = self.invoke(["entries", "corp-skills", "--status", "error"])
+        self.assertEqual(entries_res.exit_code, 0, entries_res.output)
+        self.assertNotIn("\x1b[2J", entries_res.output)
+        self.assertIn("\\x1b[2J\\x07s.tgz: bad\\x9burl", entries_res.output)
+
+        json_res = self.invoke(["show", "corp-skills", "--json"])
+        self.assertEqual(json_res.exit_code, 0, json_res.output)
+        payload = json.loads(json_res.output)
+        self.assertEqual(
+            payload["index"]["verdicts"][0]["error"],
+            "skill scan failed for https://example.invalid/\x1b[2J\x07s.tgz: bad\x9burl",
+        )
 
     def test_show_unknown_source_errors(self):
         result = self.runner.invoke(

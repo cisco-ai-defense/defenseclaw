@@ -69,6 +69,22 @@ func provedHighWriteFindings(
 	request trustedActionRequest,
 	findings []RuleFinding,
 ) []RuleFinding {
+	return provedHighWriteFindingsOpts(ctx, request, findings, false)
+}
+
+func provedInstructionWriteFindings(
+	ctx context.Context,
+	request trustedActionRequest,
+) []RuleFinding {
+	return provedHighWriteFindingsOpts(ctx, request, nil, true)
+}
+
+func provedHighWriteFindingsOpts(
+	ctx context.Context,
+	request trustedActionRequest,
+	findings []RuleFinding,
+	instructionOnly bool,
+) []RuleFinding {
 	if !request.EnforcementCapable {
 		return findings
 	}
@@ -107,14 +123,24 @@ func provedHighWriteFindings(
 		// The directories this call works in or writes to are snapshotted
 		// before it is judged, the first time the session reaches them.
 		reached := hookpaths.StartupDirectories(request.Input.CWD, request.Input.ActiveHome)
+		seenReached := make(map[string]bool, len(reached)+4)
+		for _, dir := range reached {
+			seenReached[dir] = true
+		}
+		addReachedDir := func(dir string) {
+			if !seenReached[dir] {
+				seenReached[dir] = true
+				reached = append(reached, dir)
+			}
+		}
 		for _, target := range facts.Paths {
 			if target.Resolved != "" && target.Flavor == hostFlavor {
-				reached = append(reached, filepath.Dir(filepath.FromSlash(target.Resolved)))
+				addReachedDir(filepath.Dir(filepath.FromSlash(target.Resolved)))
 			}
 		}
 		for operand, resolved := range request.ResolvedWriteTargets {
 			if !strings.HasPrefix(operand, "\x00") && filepath.IsAbs(resolved) {
-				reached = append(reached, filepath.Dir(resolved))
+				addReachedDir(filepath.Dir(resolved))
 			}
 		}
 		startup = startupView.extend(reached)
@@ -244,12 +270,20 @@ func provedHighWriteFindings(
 		seenTargets[resolved] = true
 		instructionProof := instructionTarget(resolved, flavor)
 		instruction := instructionProof != instructionNotProved
+		if instructionOnly && !instruction {
+			return
+		}
 		matched := resolved
 		if rel, below := strings.CutPrefix(resolved, guestHome+"/"); guestHome != "" && below && flavor == actionfacts.PathFlavorPOSIX {
 			matched = "~/" + rel
 		}
 		for _, category := range generation.categories {
 			for _, rule := range category.Rules {
+				if instructionOnly {
+					if _, isInstr := instructionRuleFiles[rule.ID]; !isInstr {
+						continue
+					}
+				}
 				if selfOnly && rule.ID != stateWriteRuleID {
 					continue
 				}

@@ -68,6 +68,7 @@ func gap0749ResolveReaders(command, cwd, home string) {
 		powerShellQuotedPathOperands(script, cwd, home)
 	}
 	LiteralWriteOperands(command, cwd, home)
+	recoveredWriteOperands(command, cwd, home)
 	AdjacentAssignedWriteOperands(command, cwd, home)
 	DeclaredRedirectWriteOperands(command, cwd, home)
 	BoundedShellWriteOperands(command, cwd, home)
@@ -180,7 +181,7 @@ func gap0749ResolveReaders(command, cwd, home string) {
 var gap0749ResolveReaderCalls = []string{
 	"ActionCommandAuditReasonWithDialect", "clientCommandDecision", "AdjacentAssignedWriteOperands",
 	"BoundCommandOperands", "BudgetStateReading", "BoundedGlobLoopCopyDestinations", "BoundedLoopCopyDestinations", "BoundedShellWriteOperands",
-	"CopySourceGlobDestinations", "DeclaredRedirectWriteOperands", "LinkWalkFacts", "LiteralWriteOperands",
+	"CopySourceGlobDestinations", "DeclaredRedirectWriteOperands", "LinkWalkFacts", "LiteralWriteOperands", "recoveredWriteOperands",
 	"MayNameState", "NoDereferenceTouchShape", "QuotedDynamicCopyDestinations",
 	"SafeShellRedirectOccurrencesWithFacts", "ShellDirectoryWriteOperands", "ShellWriteOperands",
 	"StateNamingReading", "actionClientLoopCopyDestinationProtected", "actionClientProvedOverwrittenRedirect",

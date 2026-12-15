@@ -41,6 +41,9 @@ func TestLoginGuessReadingStateProofOnlyKeepsTheStateWriteVerdict(t *testing.T) 
 	t.Setenv("HOME", home)
 	t.Setenv("USER", "alice")
 	installDefaultProfileConnector(t, "claudecode")
+	loginGuessProvedFinding := func(finding RuleFinding) bool {
+		return trustedActionFindingKey(finding.RuleID) == canonicalTrustedRuleID("tamper.detector_state_write")
+	}
 	stateFindings := func(findings []RuleFinding) []RuleFinding {
 		return slices.DeleteFunc(slices.Clone(findings), func(f RuleFinding) bool { return !loginGuessProvedFinding(f) })
 	}

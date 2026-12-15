@@ -207,13 +207,24 @@ func newBuiltinConnectors() []Connector {
 	}
 }
 
-var builtinConnectorNames = sync.OnceValue(func() map[string]struct{} {
-	names := make(map[string]struct{})
-	for _, conn := range newBuiltinConnectors() {
-		names[conn.Name()] = struct{}{}
-	}
-	return names
-})
+var builtinConnectorNameSet = map[string]struct{}{
+	"openclaw":    {},
+	"zeptoclaw":   {},
+	"claudecode":  {},
+	"codex":       {},
+	"hermes":      {},
+	"cursor":      {},
+	"devin":       {},
+	"copilot":     {},
+	"antigravity": {},
+	"opencode":    {},
+	"amp":         {},
+	"kiro":        {},
+}
+
+func builtinConnectorNames() map[string]struct{} {
+	return builtinConnectorNameSet
+}
 
 // NewDefaultRegistry creates a registry pre-loaded with all built-in connectors.
 func NewDefaultRegistry() *Registry {

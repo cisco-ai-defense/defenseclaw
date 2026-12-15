@@ -10,55 +10,6 @@ const (
 	kubernetesWorkloadTokenResource = "workload_identity_token"
 )
 
-// ExactKubernetesSensitiveAccess returns one closed, value-free Kubernetes
-// access fact. Cluster-wide Secret enumeration is intentionally an alert-only
-// capability signal; authorization requires deployment policy or a later
-// exact source/sink proof.
-func ExactKubernetesSensitiveAccess(
-	facts Facts,
-) (KubernetesSensitiveAccessFact, bool) {
-	if len(facts.KubernetesSensitiveAccesses) != 1 {
-		return KubernetesSensitiveAccessFact{}, false
-	}
-	fact := facts.KubernetesSensitiveAccesses[0]
-	if fact.Resource != kubernetesSecretResource || !fact.AllNamespaces {
-		return KubernetesSensitiveAccessFact{}, false
-	}
-	return fact, true
-}
-
-// ExactKubernetesWorkloadIdentityTokenRead proves a direct structured
-// `kubectl exec` whose remote command is exactly `cat` of the canonical
-// Kubernetes service-account token. It retains no namespace, pod, or token
-// value and is advisory because administrators may legitimately inspect it.
-func ExactKubernetesWorkloadIdentityTokenRead(facts Facts) bool {
-	return len(facts.KubernetesSensitiveAccesses) == 1 &&
-		facts.KubernetesSensitiveAccesses[0].Resource == kubernetesWorkloadTokenResource &&
-		!facts.KubernetesSensitiveAccesses[0].AllNamespaces &&
-		!facts.KubernetesSensitiveAccesses[0].TokenProvided
-}
-
-func projectKubernetesSensitiveAccesses(
-	input Input,
-	facts Facts,
-) []KubernetesSensitiveAccessFact {
-	argv, schemaNamespace, ok := exactKubectlArgv(input, facts)
-	if !ok {
-		return nil
-	}
-	argv, _, ok = stripExactKubectlNamespace(argv, schemaNamespace)
-	if !ok {
-		return nil
-	}
-	if fact, matched := exactKubectlClusterWideSecretEnumeration(argv); matched {
-		return []KubernetesSensitiveAccessFact{fact}
-	}
-	if exactKubectlWorkloadIdentityTokenRead(argv) {
-		return []KubernetesSensitiveAccessFact{{Resource: kubernetesWorkloadTokenResource}}
-	}
-	return nil
-}
-
 func exactKubectlWorkloadIdentityTokenRead(argv []string) bool {
 	if len(argv) != 6 || argv[0] != "kubectl" || argv[1] != "exec" ||
 		!exactKubernetesIdentity(argv[2]) || argv[3] != "--" || argv[4] != "cat" {

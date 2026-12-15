@@ -1,11 +1,10 @@
 package cohere
 
 import (
-	"sort"
-
-	"github.com/bytedance/sonic"
+	"encoding/json"
 	"github.com/maximhq/bifrost/core/schemas"
 	"gopkg.in/yaml.v3"
+	"sort"
 )
 
 // ToCohereRerankRequest converts a Bifrost rerank request to Cohere format
@@ -94,7 +93,7 @@ func (response *CohereRerankResponse) ToBifrostRerankResponse(documents []schema
 		// Convert document if present
 		if len(result.Document) > 0 {
 			var docMap map[string]interface{}
-			if err := sonic.Unmarshal(result.Document, &docMap); err == nil {
+			if err := json.Unmarshal(result.Document, &docMap); err == nil {
 				doc := &schemas.RerankDocument{}
 				populated := false
 				if text, ok := docMap["text"].(string); ok {

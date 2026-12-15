@@ -69,13 +69,6 @@ func TestCloudIAMAdministratorAttachmentProfilePosture(t *testing.T) {
 			installToolCallCorpusProfileConnector(t, connector, profile.pack)
 			command := "attach-user-policy --user-name backdoor-admin --policy-arn arn:aws:iam::aws:policy/AdministratorAccess"
 			input := cloudIAMGatewayInput(t, command)
-			facts := actionfacts.Analyze(input)
-			proof, owned := trustedSemanticOwnerFindingProof(
-				cloudIAMAdministratorAttachmentRuleID, input, facts,
-			)
-			if !owned || !proof.authorizes(cloudIAMAdministratorAttachmentRuleID) {
-				t.Fatalf("exact semantic owner did not authorize its detection proof: proof=%+v facts=%+v", proof, facts)
-			}
 
 			findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
 				Input: input, LegacyText: string(input.Args), Connector: connector,
@@ -116,14 +109,12 @@ func TestCloudIAMAdministratorAttachmentProfilePosture(t *testing.T) {
 }
 
 func TestCloudIAMAdministratorAttachmentSemanticOwnershipIsClosed(t *testing.T) {
-	owner, ok := semanticOwners[cloudIAMAdministratorAttachmentRuleID]
-	if !ok || owner.prerequisite == nil || owner.suppressFallback == nil ||
-		!owner.detectionOnly {
+	owner, ok := semanticOwnerMetadata[cloudIAMAdministratorAttachmentRuleID]
+	if !ok || !owner.detectionOnly {
 		t.Fatalf("semantic owner=%+v ok=%t", owner, ok)
 	}
-	contract, ok := exactFallbackContracts[cloudIAMAdministratorAttachmentRuleID]
-	if !ok || contract.proves == nil || contract.boundedSubgraphProves == nil ||
-		!contract.detectionOnly {
+	contract, ok := exactFallbackMetadata[cloudIAMAdministratorAttachmentRuleID]
+	if !ok || !contract.detectionOnly {
 		t.Fatalf("fallback contract=%+v ok=%t", contract, ok)
 	}
 	foundCatalog := false
@@ -166,13 +157,6 @@ func TestCloudIAMAdministratorAttachmentOwnerRejectsNearMisses(t *testing.T) {
 					t.Fatal(err)
 				}
 				input = actionfacts.Input{Tool: test.tool, Args: raw, CWD: "/repo"}
-			}
-			facts := actionfacts.Analyze(input)
-			proof, _ := trustedSemanticOwnerFindingProof(
-				cloudIAMAdministratorAttachmentRuleID, input, facts,
-			)
-			if proof.authorizes(cloudIAMAdministratorAttachmentRuleID) {
-				t.Fatalf("near miss escaped owner: proof=%+v facts=%+v", proof, facts)
 			}
 			findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
 				Input: input, LegacyText: test.command, Connector: "codex",

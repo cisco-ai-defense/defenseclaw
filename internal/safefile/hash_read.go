@@ -14,14 +14,6 @@ import (
 // ErrReadLimit identifies a regular file larger than its read allowance.
 var ErrReadLimit = errors.New("safefile: file exceeds the read limit")
 
-// HashOpenedRegularFileBounded hashes a regular file opened for a stable read
-// at offset zero. It reports bytes consumed even if reading or the stability
-// check fails, and never reads more than limit. The caller owns the handle.
-func HashOpenedRegularFileBounded(file *os.File, limit int64) (digest [sha256.Size]byte, consumed int64, err error) {
-	digest, _, consumed, err = HashOpenedRegularFileBoundedCapture(file, limit, 0)
-	return digest, consumed, err
-}
-
 // HashOpenedRegularFileBoundedCapture additionally retains at most captureLimit
 // bytes from the same read that produced the digest. Zero disables retention.
 // Bytes are returned only after the opened-file stability check succeeds. Where

@@ -20,7 +20,3 @@ const (
 func parseMCPConfigBytesForNames(shape, source string, data []byte, limit int) (names []string, truncated bool, err error) {
 	return brokeredhomes.ParseMCPConfigBytesForNames(shape, source, data, limit)
 }
-
-func parseClaudeDiscoveryStateNames(raw []byte, limit int) (servers []string, truncated bool, err error) {
-	return brokeredhomes.ParseClaudeDiscoveryStateNames(raw, limit)
-}

@@ -17,7 +17,6 @@
 package actionfacts
 
 import (
-	"regexp"
 	"sort"
 	"strings"
 
@@ -282,7 +281,7 @@ func homeAnchoredLiteralWord(word *syntax.Word) (string, bool) {
 // -F name=@$HOME/f, -F "name=<$HOME/f", --data-urlencode name@$HOME/f name the
 // file the home path names, so the upload reader sees the absolute path
 // (rel-1-0-10:GAP-2364).
-var homeOptionKey = regexp.MustCompile(`^(?:-{0,2}[A-Za-z_][A-Za-z0-9_-]*=|(?:-{0,2}[A-Za-z_][A-Za-z0-9_-]*=)?[@<]|[A-Za-z_][A-Za-z0-9_-]*@)$`)
+var homeOptionKey = lazyMustCompile(`^(?:-{0,2}[A-Za-z_][A-Za-z0-9_-]*=|(?:-{0,2}[A-Za-z_][A-Za-z0-9_-]*=)?[@<]|[A-Za-z_][A-Za-z0-9_-]*@)$`)
 
 // optionHomeAnchoredWord splits a word that is a literal key ending at "="
 // followed by a home-anchored word ($HOME/..., ${HOME}/..., "$HOME/...")

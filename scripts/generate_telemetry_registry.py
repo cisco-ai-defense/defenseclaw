@@ -30,6 +30,7 @@ import urllib.parse
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, is_dataclass, replace
 from dataclasses import fields as dataclass_fields
+from json import encoder as _json_encoder
 from pathlib import Path, PurePosixPath
 from types import MappingProxyType, ModuleType
 from typing import Any, Final, TypeAlias
@@ -6472,31 +6473,17 @@ def _canonical_json_number(text: str) -> str:
     return "-" + result if negative else result
 
 
+_ENCODE_JSON_STRING = _json_encoder.encode_basestring
+
+
 def _canonical_json_string(value: str) -> str:
     """Mirror encoding/json with SetEscapeHTML(false) and literal line separators."""
-    result = ['"']
-    short_escapes = {
-        "\b": "\\b",
-        "\t": "\\t",
-        "\n": "\\n",
-        "\f": "\\f",
-        "\r": "\\r",
-        '"': '\\"',
-        "\\": "\\\\",
-    }
-    for character in value:
-        codepoint = ord(character)
-        if 0xD800 <= codepoint <= 0xDFFF:
-            raise ValueError("unpaired Unicode surrogate")
-        escaped = short_escapes.get(character)
-        if escaped is not None:
-            result.append(escaped)
-        elif codepoint < 0x20:
-            result.append(f"\\u{codepoint:04x}")
-        else:
-            result.append(character)
-    result.append('"')
-    return "".join(result)
+    if not value.isascii():
+        try:
+            value.encode("utf-8")
+        except UnicodeEncodeError as exc:
+            raise ValueError("unpaired Unicode surrogate") from exc
+    return _ENCODE_JSON_STRING(value)
 
 
 def _canonical_json_text(value: Any) -> str:

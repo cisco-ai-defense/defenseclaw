@@ -687,15 +687,28 @@ lane_drills() {
     "${HOME}/.local/bin/defenseclaw" status >/dev/null 2>&1 || fail "the upgrade did not repair the broken CLI"
 
     log "drills: an install killed mid-swap (power loss) is recovered by the next run"
-    local out="${ROOT}/killed-install.log" installer tries=0
-    bash "${ASSETS}/install.sh" --local "${ASSETS}" --yes > "${out}" 2>&1 &
+    local out="${ROOT}/killed-install.log" installer tries=0 drain=0
+    # Start the installer in its own process group so simulating power loss kills
+    # every child and grandchild (uv/python/tee) instead of leaving orphan writers
+    # racing the recovery run against ${DC_HOME}/.venv.
+    if command -v setsid >/dev/null 2>&1; then
+        setsid bash "${ASSETS}/install.sh" --local "${ASSETS}" --yes > "${out}" 2>&1 &
+    else
+        perl -MPOSIX=setsid -e 'POSIX::setsid() or die $!; exec @ARGV' --             bash "${ASSETS}/install.sh" --local "${ASSETS}" --yes > "${out}" 2>&1 &
+    fi
     installer=$!
     until grep -q "Installing DefenseClaw" "${out}" 2>/dev/null || [[ ${tries} -ge 900 ]]; do
         sleep 0.2; tries=$((tries + 1))
     done
+    kill -9 -- -"${installer}" 2>/dev/null || true
     pkill -9 -P "${installer}" 2>/dev/null || true
     kill -9 "${installer}" 2>/dev/null || true
     wait "${installer}" 2>/dev/null || true
+    while pgrep -g "${installer}" >/dev/null 2>&1 && [[ ${drain} -lt 50 ]]; do
+        kill -9 -- -"${installer}" 2>/dev/null || true
+        sleep 0.1
+        drain=$((drain + 1))
+    done
     [[ -f "${DC_HOME}/.repair/COMPLETE" ]] || fail "the killed install left no complete snapshot"
     rm -rf "${DC_HOME}/.install.lock"
     must install_candidate "${ASSETS}" || return 1

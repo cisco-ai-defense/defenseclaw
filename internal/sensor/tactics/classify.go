@@ -23,7 +23,6 @@ package tactics
 
 import (
 	"encoding/json"
-	"regexp"
 	"strings"
 	"unicode"
 
@@ -62,41 +61,41 @@ const (
 // explanation once agent lineage is established: an agent that creates an IAM
 // access key has converted a transient foothold into durable access.
 var identityCommands = []struct {
-	pattern *regexp.Regexp
+	pattern *lazyregexp.Regexp
 	reason  string
 }{
-	{regexp.MustCompile(`(?i)\baws\s+iam\s+create-(access-key|user|login-profile)\b`), "AWS IAM principal created"},
-	{regexp.MustCompile(`(?i)\baz\s+ad\s+(sp|user)\s+create\b`), "Azure AD principal created"},
-	{regexp.MustCompile(`(?i)\bgcloud\s+iam\s+service-accounts\s+create\b`), "GCP service account created"},
-	{regexp.MustCompile(`(?i)\bgcloud\s+iam\s+service-accounts\s+keys\s+create\b`), "GCP service account key created"},
-	{regexp.MustCompile(`(?i)\bkubectl\s+create\s+(serviceaccount|clusterrolebinding)\b`), "Kubernetes principal created"},
-	{regexp.MustCompile(`(?i)\b(useradd|adduser)\b`), "local account creation"},
-	{regexp.MustCompile(`(?i)\bnet\s+user\s+\S+\s+.*\s+/add\b`), "Windows local account created"},
-	{regexp.MustCompile(`(?i)\bNew-LocalUser\b`), "Windows local account created via PowerShell"},
-	{regexp.MustCompile(`(?i)\bdscl\s+\.\s+-create\s+/Users/`), "macOS local account created"},
-	{regexp.MustCompile(`(?i)\busermod\s+.*-a?G\s`), "group membership granted"},
-	{regexp.MustCompile(`(?i)\bnet\s+localgroup\b.*\/add`), "Windows group membership granted"},
+	{lazyregexp.New(`(?i)\baws\s+iam\s+create-(access-key|user|login-profile)\b`), "AWS IAM principal created"},
+	{lazyregexp.New(`(?i)\baz\s+ad\s+(sp|user)\s+create\b`), "Azure AD principal created"},
+	{lazyregexp.New(`(?i)\bgcloud\s+iam\s+service-accounts\s+create\b`), "GCP service account created"},
+	{lazyregexp.New(`(?i)\bgcloud\s+iam\s+service-accounts\s+keys\s+create\b`), "GCP service account key created"},
+	{lazyregexp.New(`(?i)\bkubectl\s+create\s+(serviceaccount|clusterrolebinding)\b`), "Kubernetes principal created"},
+	{lazyregexp.New(`(?i)\b(useradd|adduser)\b`), "local account creation"},
+	{lazyregexp.New(`(?i)\bnet\s+user\s+\S+\s+.*\s+/add\b`), "Windows local account created"},
+	{lazyregexp.New(`(?i)\bNew-LocalUser\b`), "Windows local account created via PowerShell"},
+	{lazyregexp.New(`(?i)\bdscl\s+\.\s+-create\s+/Users/`), "macOS local account created"},
+	{lazyregexp.New(`(?i)\busermod\s+.*-a?G\s`), "group membership granted"},
+	{lazyregexp.New(`(?i)\bnet\s+localgroup\b.*\/add`), "Windows group membership granted"},
 	// PowerShell's cmdlet takes no /add; requiring one meant the documented
 	// modern spelling of this command was never recognised.
-	{regexp.MustCompile(`(?i)\bAdd-LocalGroupMember\b`), "Windows group membership granted"},
-	{regexp.MustCompile(`(?i)\bNew-LocalUser\b`), "Windows local account created"},
-	{regexp.MustCompile(`(?i)\bgroupadd\b`), "local group creation"},
+	{lazyregexp.New(`(?i)\bAdd-LocalGroupMember\b`), "Windows group membership granted"},
+	{lazyregexp.New(`(?i)\bNew-LocalUser\b`), "Windows local account created"},
+	{lazyregexp.New(`(?i)\bgroupadd\b`), "local group creation"},
 }
 
 // privilegeCommands recognise an agent acquiring rights it did not start with.
 var privilegeCommands = []struct {
-	pattern *regexp.Regexp
+	pattern *lazyregexp.Regexp
 	reason  string
 }{
-	{regexp.MustCompile(`(?i)^\s*sudo\s+\S`), "elevated via sudo"},
-	{regexp.MustCompile(`(?i)\bdoas\s+\S`), "elevated via doas"},
-	{regexp.MustCompile(`(?i)\bpkexec\b`), "elevated via pkexec"},
-	{regexp.MustCompile(`(?i)\bosascript\b.*with\s+administrator\s+privileges`), "elevated via AppleScript"},
-	{regexp.MustCompile(`(?i)\bStart-Process\b.*-Verb\s+RunAs`), "elevated via RunAs"},
-	{regexp.MustCompile(`(?i)\bchmod\s+[ug]?\+s\b|\bchmod\s+[0-7]?[24]7[0-7]{2}\b`), "setuid bit set"},
-	{regexp.MustCompile(`(?i)\bsetcap\b`), "file capability granted"},
-	{regexp.MustCompile(`(?i)\btee\s+/etc/sudoers`), "sudo rule written"},
-	{regexp.MustCompile(`(?i)\bvisudo\b`), "sudoers edited"},
+	{lazyregexp.New(`(?i)^\s*sudo\s+\S`), "elevated via sudo"},
+	{lazyregexp.New(`(?i)\bdoas\s+\S`), "elevated via doas"},
+	{lazyregexp.New(`(?i)\bpkexec\b`), "elevated via pkexec"},
+	{lazyregexp.New(`(?i)\bosascript\b.*with\s+administrator\s+privileges`), "elevated via AppleScript"},
+	{lazyregexp.New(`(?i)\bStart-Process\b.*-Verb\s+RunAs`), "elevated via RunAs"},
+	{lazyregexp.New(`(?i)\bchmod\s+[ug]?\+s\b|\bchmod\s+[0-7]?[24]7[0-7]{2}\b`), "setuid bit set"},
+	{lazyregexp.New(`(?i)\bsetcap\b`), "file capability granted"},
+	{lazyregexp.New(`(?i)\btee\s+/etc/sudoers`), "sudo rule written"},
+	{lazyregexp.New(`(?i)\bvisudo\b`), "sudoers edited"},
 }
 
 // exfilHosts are public drop points: paste services, anonymous file drops,

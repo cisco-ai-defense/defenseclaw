@@ -28,6 +28,8 @@
 // Design: ~/dc-eh/plans/r110/streams/S7/EFFECTS.md (v2) and EFFECTS-REVIEW.md.
 package effects
 
+import "sync"
+
 // Kind is the closed vocabulary of effect kinds.
 type Kind string
 
@@ -136,32 +138,34 @@ const (
 
 // reasonPrecedence orders reasons so a composite unknown reports the most
 // structural cause first (review P2: precedence). Lower = earlier.
-var reasonPrecedence = map[ReasonCode]int{
-	ReasonParserFailure:      0,
-	ReasonInvalidSyntax:      1,
-	ReasonNestingLimit:       2,
-	ReasonLimit:              3,
-	ReasonUnparsedConstruct:  4,
-	ReasonConflictingSources: 5,
-	ReasonOpaqueCode:         6,
-	ReasonProgramShadowed:    7,
-	ReasonForeignContext:     8,
-	ReasonOperandsFromInput:  9,
-	ReasonUnmodeledProgram:   10,
-	ReasonUnknownFlag:        11,
-	ReasonDynamicCWD:         12,
-	ReasonDynamicExpansion:   13,
-	ReasonGlob:               14,
-	ReasonUnresolvedLink:     15,
-	ReasonMCPSemantics:       16,
-	ReasonUnknownTool:        17,
-	ReasonOpaqueArchive:      9,
-	ReasonNonCanonicalPath:   11,
-	ReasonDestMayBeDir:       12,
-	ReasonVirtualRoot:        10,
-	ReasonExecutionState:     6,
-	ReasonEnvInput:           18,
-}
+var reasonPrecedence = sync.OnceValue(func() map[ReasonCode]int {
+	return map[ReasonCode]int{
+		ReasonParserFailure:      0,
+		ReasonInvalidSyntax:      1,
+		ReasonNestingLimit:       2,
+		ReasonLimit:              3,
+		ReasonUnparsedConstruct:  4,
+		ReasonConflictingSources: 5,
+		ReasonOpaqueCode:         6,
+		ReasonProgramShadowed:    7,
+		ReasonForeignContext:     8,
+		ReasonOperandsFromInput:  9,
+		ReasonUnmodeledProgram:   10,
+		ReasonUnknownFlag:        11,
+		ReasonDynamicCWD:         12,
+		ReasonDynamicExpansion:   13,
+		ReasonGlob:               14,
+		ReasonUnresolvedLink:     15,
+		ReasonMCPSemantics:       16,
+		ReasonUnknownTool:        17,
+		ReasonOpaqueArchive:      9,
+		ReasonNonCanonicalPath:   11,
+		ReasonDestMayBeDir:       12,
+		ReasonVirtualRoot:        10,
+		ReasonExecutionState:     6,
+		ReasonEnvInput:           18,
+	}
+})
 
 // Reason is one closed reason with its scope.
 type Reason struct {

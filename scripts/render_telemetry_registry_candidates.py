@@ -31,6 +31,7 @@ import sys
 import unicodedata
 from collections import Counter
 from collections.abc import Mapping, Sequence
+from json import encoder as _json_encoder
 from pathlib import Path, PurePosixPath
 from types import MappingProxyType, ModuleType
 from typing import Any, Final, TypeAlias
@@ -1203,47 +1204,69 @@ def _canonical_json_number(text: str) -> str:
     return "-" + result if negative else result
 
 
+_ENCODE_JSON_STRING = _json_encoder.encode_basestring
+_DATACLASS_SORTED_FIELDS_CACHE: dict[type, tuple[tuple[str, str], ...]] = {}
+
+
 def _canonical_json_string(value: str) -> str:
-    result = ['"']
-    escapes = {"\b": "\\b", "\t": "\\t", "\n": "\\n", "\f": "\\f", "\r": "\\r", '"': '\\"', "\\": "\\\\"}
-    for character in value:
-        codepoint = ord(character)
-        if 0xD800 <= codepoint <= 0xDFFF:
-            raise CandidateRenderError("materialized view contains an invalid string")
-        if character in escapes:
-            result.append(escapes[character])
-        elif codepoint < 0x20:
-            result.append(f"\\u{codepoint:04x}")
-        else:
-            result.append(character)
-    result.append('"')
-    return "".join(result)
+    if not value.isascii():
+        try:
+            value.encode("utf-8")
+        except UnicodeEncodeError as exc:
+            raise CandidateRenderError("materialized view contains an invalid string") from exc
+    return _ENCODE_JSON_STRING(value)
 
 
 def _canonical_json_text(value: Any) -> str:
-    if value is None:
-        return "null"
-    if type(value) is bool:
-        return "true" if value else "false"
-    if type(value) is int:
-        return _canonical_json_number(str(value))
-    if type(value) is float:
-        if not math.isfinite(value):
-            raise CandidateRenderError("materialized view contains a non-finite number")
-        return "0" if value == 0 else _canonical_json_number(repr(value))
-    if isinstance(value, str):
-        return _canonical_json_string(value)
-    if isinstance(value, Mapping):
-        if any(not isinstance(key, str) for key in value):
-            raise CandidateRenderError("materialized view contains a non-string key")
-        return (
-            "{"
-            + ",".join(_canonical_json_string(key) + ":" + _canonical_json_text(value[key]) for key in sorted(value))
-            + "}"
-        )
-    if isinstance(value, (list, tuple)):
-        return "[" + ",".join(_canonical_json_text(item) for item in value) + "]"
-    raise CandidateRenderError("materialized view contains an unsupported value")
+    chunks: list[str] = []
+    append, c_enc, enc_str = chunks.append, _ENCODE_JSON_STRING, _canonical_json_string
+    mp, is_finite = MappingProxyType, math.isfinite
+
+    def visit(node: Any) -> None:
+        t = type(node)
+        if t is str:
+            append(c_enc(node) if node.isascii() else enc_str(node))
+        elif node is None:
+            append("null")
+        elif t is bool:
+            append("true" if node else "false")
+        elif t is tuple or t is list:
+            append("[")
+            for idx, item in enumerate(node):
+                if idx:
+                    append(",")
+                visit(item)
+            append("]")
+        elif t is dict or t is mp or isinstance(node, Mapping):
+            if any(type(k) is not str and not isinstance(k, str) for k in node):
+                raise CandidateRenderError("materialized view contains a non-string key")
+            append("{")
+            for idx, key in enumerate(sorted(node)):
+                if idx:
+                    append(",")
+                append((c_enc(key) if key.isascii() else enc_str(key)) + ":")
+                visit(node[key])
+            append("}")
+        elif t is int:
+            append(_canonical_json_number(str(node)))
+        elif t is float:
+            if not is_finite(node):
+                raise CandidateRenderError("materialized view contains a non-finite number")
+            append("0" if node == 0 else _canonical_json_number(repr(node)))
+        elif isinstance(node, str):
+            append(enc_str(node))
+        elif isinstance(node, (list, tuple)):
+            append("[")
+            for idx, item in enumerate(node):
+                if idx:
+                    append(",")
+                visit(item)
+            append("]")
+        else:
+            raise CandidateRenderError("materialized view contains an unsupported value")
+
+    visit(value)
+    return "".join(chunks)
 
 
 def _canonical_json_bytes(value: Any) -> bytes:
@@ -1251,27 +1274,36 @@ def _canonical_json_bytes(value: Any) -> bytes:
 
 
 def _typed_materialized_node(value: FrozenJSON) -> FrozenJSON:
+    t = type(value)
+    if t is str:
+        return ("string", value)
     if value is None:
         return ("null",)
-    if type(value) is bool:
+    if t is bool:
         return ("boolean", value)
-    if type(value) is int:
+    if t is tuple:
+        return ("array", tuple([_typed_materialized_node(item) for item in value]))
+    if t is dict or t is MappingProxyType or isinstance(value, Mapping):
+        if any(type(k) is not str and not isinstance(k, str) for k in value):
+            raise CandidateRenderError("materialized view contains a non-string key")
+        return ("object", tuple([(key, _typed_materialized_node(value[key])) for key in sorted(value)]))
+    if t is int:
         return ("int", str(value))
-    if type(value) is float:
+    if t is float:
         return ("double", _canonical_json_number(repr(value)) if value != 0 else "0")
-    if isinstance(value, bytes):
+    if t is bytes or isinstance(value, bytes):
         return ("bytes", value.hex())
     if isinstance(value, str):
         return ("string", value)
-    if isinstance(value, Mapping):
-        if any(not isinstance(key, str) for key in value):
-            raise CandidateRenderError("materialized view contains a non-string key")
-        return ("object", tuple((key, _typed_materialized_node(value[key])) for key in sorted(value)))
     if isinstance(value, tuple):
-        return ("array", tuple(_typed_materialized_node(item) for item in value))
+        return ("array", tuple([_typed_materialized_node(item) for item in value]))
     raise CandidateRenderError("materialized view contains a mutable or unsupported value")
 
 
+def _materialized_view_digest(value: FrozenJSON) -> str:
+    hasher = hashlib.sha256(MATERIALIZED_VIEW_DIGEST_DOMAIN)
+    _stream_typed_hash(hasher, value, allow_dataclass=False, error_prefix="materialized view")
+    return hasher.hexdigest()
 def _plain(value: FrozenJSON) -> Any:
     if isinstance(value, Mapping):
         return {key: _plain(value[key]) for key in sorted(value)}
@@ -1313,13 +1345,21 @@ def _semantic_digest_projection(value: FrozenJSON) -> FrozenJSON:
     return value
 
 
+_PRIMITIVE_FROZEN_TYPES = frozenset({bool, int, float, str, bytes})
+
+
 def _freeze(value: Any) -> Any:
+    t = type(value)
+    if value is None or t in _PRIMITIVE_FROZEN_TYPES:
+        return value
+    if t is tuple or t is list:
+        return tuple([_freeze(item) for item in value])
+    if t is dict or t is MappingProxyType:
+        return MappingProxyType({key: _freeze(value[key]) for key in sorted(value)})
     if isinstance(value, Mapping):
         return MappingProxyType({key: _freeze(value[key]) for key in sorted(value)})
     if isinstance(value, (list, tuple)):
-        return tuple(_freeze(item) for item in value)
-    if value is None or type(value) in {bool, int, float, str, bytes}:
-        return value
+        return tuple([_freeze(item) for item in value])
     raise CandidateRenderError("candidate render index contains an unsupported value")
 
 
@@ -3644,67 +3684,106 @@ def _descriptor_payload(value: Any) -> Any:
     raise CandidateRenderError("candidate render index digest contains an unsupported value")
 
 
+def _dataclass_sorted_fields(cls: type) -> tuple[tuple[str, str], ...]:
+    cached = _DATACLASS_SORTED_FIELDS_CACHE.get(cls)
+    if cached is None:
+        names = sorted(f.name for f in dataclasses.fields(cls))
+        cached = tuple((name, _canonical_json_string(name)) for name in names)
+        _DATACLASS_SORTED_FIELDS_CACHE[cls] = cached
+    return cached
+
+
+def _stream_typed_hash(hasher: Any, value: Any, *, allow_dataclass: bool, error_prefix: str) -> None:
+    """Hash typed-node canonical JSON in one buffered pass without building intermediate trees."""
+    chunks: list[str] = []
+    append, c_enc, enc_str = chunks.append, _ENCODE_JSON_STRING, _canonical_json_string
+    dc_cache, is_dc, mp = _DATACLASS_SORTED_FIELDS_CACHE, dataclasses.is_dataclass, MappingProxyType
+
+    def visit(node: Any) -> None:
+        t = type(node)
+        if t is str:
+            append('["string",' + (c_enc(node) if node.isascii() else enc_str(node)) + "]")
+        elif node is None:
+            append('["null"]')
+        elif t is bool:
+            append('["boolean",true]' if node else '["boolean",false]')
+        elif t is tuple:
+            append('["array",[')
+            for idx, item in enumerate(node):
+                if idx:
+                    append(",")
+                visit(item)
+            append("]]")
+            if len(chunks) >= 16384:
+                hasher.update("".join(chunks).encode("utf-8"))
+                chunks.clear()
+        elif t is dict or t is mp:
+            if any(type(k) is not str and not isinstance(k, str) for k in node):
+                raise CandidateRenderError(f"{error_prefix} contains a non-string key")
+            append('["object",[')
+            for idx, key in enumerate(sorted(node)):
+                if idx:
+                    append(",")
+                append("[" + (c_enc(key) if key.isascii() else enc_str(key)) + ",")
+                visit(node[key])
+                append("]")
+            append("]]")
+            if len(chunks) >= 16384:
+                hasher.update("".join(chunks).encode("utf-8"))
+                chunks.clear()
+        elif t is int:
+            append('["int","' + str(node) + '"]')
+        elif t is float:
+            append('["double",' + enc_str(_canonical_json_number(repr(node)) if node != 0 else "0") + "]")
+        elif t is bytes:
+            append('["bytes","' + node.hex() + '"]')
+        elif allow_dataclass and (t in dc_cache or (is_dc(node) and not isinstance(node, type))):
+            dc_fields = dc_cache.get(t) or _dataclass_sorted_fields(t)
+            append('["object",[')
+            for idx, (field_name, encoded_name) in enumerate(dc_fields):
+                if idx:
+                    append(",")
+                append("[" + encoded_name + ",")
+                visit(getattr(node, field_name))
+                append("]")
+            append("]]")
+            if len(chunks) >= 16384:
+                hasher.update("".join(chunks).encode("utf-8"))
+                chunks.clear()
+        elif isinstance(node, bytes):
+            append('["bytes",' + enc_str(node.hex()) + "]")
+        elif isinstance(node, str):
+            append('["string",' + enc_str(node) + "]")
+        elif isinstance(node, Mapping):
+            if any(not isinstance(k, str) for k in node):
+                raise CandidateRenderError(f"{error_prefix} contains a non-string key")
+            append('["object",[')
+            for idx, key in enumerate(sorted(node)):
+                if idx:
+                    append(",")
+                append("[" + enc_str(key) + ",")
+                visit(node[key])
+                append("]")
+            append("]]")
+        elif isinstance(node, tuple):
+            append('["array",[')
+            for idx, item in enumerate(node):
+                if idx:
+                    append(",")
+                visit(item)
+            append("]]")
+        else:
+            msg = "contains an unsupported value" if allow_dataclass else "contains a mutable or unsupported value"
+            raise CandidateRenderError(f"{error_prefix} {msg}")
+
+    visit(value)
+    if chunks:
+        hasher.update("".join(chunks).encode("utf-8"))
+
+
 def _stream_typed_materialized_hash(hasher: Any, value: Any) -> None:
     """Hash the existing typed-node canonical JSON without building its full tree."""
-
-    def write(text: str) -> None:
-        hasher.update(text.encode("utf-8"))
-
-    if dataclasses.is_dataclass(value) and not isinstance(value, type):
-        fields = {field.name: getattr(value, field.name) for field in dataclasses.fields(value)}
-        _stream_typed_materialized_hash(hasher, fields)
-        return
-    if value is None:
-        write('["null"]')
-        return
-    if type(value) is bool:
-        write('["boolean",true]' if value else '["boolean",false]')
-        return
-    if type(value) is int:
-        write('["int",')
-        write(_canonical_json_string(str(value)))
-        write("]")
-        return
-    if type(value) is float:
-        number = _canonical_json_number(repr(value)) if value != 0 else "0"
-        write('["double",')
-        write(_canonical_json_string(number))
-        write("]")
-        return
-    if isinstance(value, bytes):
-        write('["bytes",')
-        write(_canonical_json_string(value.hex()))
-        write("]")
-        return
-    if isinstance(value, str):
-        write('["string",')
-        write(_canonical_json_string(value))
-        write("]")
-        return
-    if isinstance(value, Mapping):
-        if any(not isinstance(key, str) for key in value):
-            raise CandidateRenderError("candidate render index digest contains a non-string key")
-        write('["object",[')
-        for position, key in enumerate(sorted(value)):
-            if position:
-                write(",")
-            write("[")
-            write(_canonical_json_string(key))
-            write(",")
-            _stream_typed_materialized_hash(hasher, value[key])
-            write("]")
-        write("]]")
-        return
-    if isinstance(value, tuple):
-        write('["array",[')
-        for position, item in enumerate(value):
-            if position:
-                write(",")
-            _stream_typed_materialized_hash(hasher, item)
-        write("]]")
-        return
-    raise CandidateRenderError("candidate render index digest contains an unsupported value")
-
+    _stream_typed_hash(hasher, value, allow_dataclass=True, error_prefix="candidate render index digest")
 
 def _go_declaration_values(
     table: CandidateGoSymbolTable,
@@ -5509,9 +5588,7 @@ def build_candidate_render_index(view: object) -> CandidateRenderIndex:
         raise CandidateRenderError("materialized view identity is invalid")
     if not isinstance(facts, Mapping):
         raise CandidateRenderError("materialized view facts are invalid")
-    observed_digest = hashlib.sha256(
-        MATERIALIZED_VIEW_DIGEST_DOMAIN + _canonical_json_bytes(_typed_materialized_node(facts))
-    ).hexdigest()
+    observed_digest = _materialized_view_digest(facts)
     if observed_digest != digest:
         raise CandidateRenderError("materialized view digest does not match facts")
     fields = _tagged(facts, "RegistryIR", _TOP_LEVEL_FIELDS)

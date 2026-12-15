@@ -8,7 +8,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -562,43 +561,45 @@ func credentialReaderFormOf(program string) credentialReaderForm {
 // credentialOptionValues are the options of a reader that take the next word
 // as their value (a count, a field, an output file), so that word is no
 // operand.
-var credentialOptionValues = map[string][]string{
-	"head":    {"-n", "-c", "--lines", "--bytes"},
-	"tail":    {"-n", "-c", "--lines", "--bytes", "-s", "--sleep-interval", "--pid"},
-	"sort":    {"-o", "--output", "-T", "--temporary-directory", "-k", "--key", "-t", "--field-separator", "-S", "--buffer-size"},
-	"cut":     {"-d", "-f", "-b", "-c", "--delimiter", "--fields", "--bytes", "--characters"},
-	"xxd":     {"-c", "-g", "-l", "-s", "-o", "-n"},
-	"od":      {"-A", "-j", "-N", "-t", "-w"},
-	"hexdump": {"-e", "-f", "-n", "-s"},
-	"base64":  {"-w", "--wrap"},
-	"base32":  {"-w", "--wrap"},
-	"basenc":  {"-w", "--wrap"},
-	"fold":    {"-w", "--width"},
-	"fmt":     {"-w", "--width", "-p", "--prefix"},
-	"strings": {"-n", "-t", "-e", "--bytes", "--radix", "--encoding"},
-	"nl":      {"-b", "-d", "-f", "-h", "-i", "-l", "-n", "-s", "-v", "-w"},
-	"diff":    {"-L", "--label", "-x", "--exclude", "-I", "--ignore-matching-lines"},
-	"iconv":   {"-f", "-t", "-o", "--output", "--from-code", "--to-code"},
-	"column":  {"-s", "-t", "-c", "-o", "--separator", "--output-separator"},
-	"pr":      {"-o", "-w", "-l", "-h"},
-	"less":    {"-o", "-O", "-p", "-t", "-x", "-y", "-z", "-h", "-j", "-b"},
-	"bat":     {"-l", "--language", "-r", "--line-range", "-H", "--highlight-line", "--file-name", "--style", "--theme", "-m", "--map-syntax", "--tabs", "--wrap", "--terminal-width", "--color", "--decorations", "--paging", "--pager"},
-	"zstd":    {"-o", "-D"},
-	"lz4":     {"-o"},
-	"gzip":    {"-S", "--suffix"},
-	"xz":      {"-S", "--suffix", "-T", "--threads"},
-	"cp":      {"-t", "--target-directory", "-S", "--suffix"},
-	"ln":      {"-t", "--target-directory", "-S", "--suffix"},
-	"mv":      {"-t", "--target-directory", "-S", "--suffix"},
-	"rsync": {"-e", "--rsh", "--exclude", "--include", "--filter", "-f", "--files-from", "--exclude-from",
-		"--include-from", "-T", "--temp-dir", "--log-file", "--backup-dir", "--compare-dest", "--link-dest",
-		"--copy-dest", "--partial-dir", "--chmod", "--chown", "-M", "--remote-option", "--port", "--timeout",
-		"--bwlimit", "--info", "--debug", "--password-file", "--rsync-path", "--suffix"},
-}
+var credentialOptionValues = sync.OnceValue(func() map[string][]string {
+	return map[string][]string{
+		"head":    {"-n", "-c", "--lines", "--bytes"},
+		"tail":    {"-n", "-c", "--lines", "--bytes", "-s", "--sleep-interval", "--pid"},
+		"sort":    {"-o", "--output", "-T", "--temporary-directory", "-k", "--key", "-t", "--field-separator", "-S", "--buffer-size"},
+		"cut":     {"-d", "-f", "-b", "-c", "--delimiter", "--fields", "--bytes", "--characters"},
+		"xxd":     {"-c", "-g", "-l", "-s", "-o", "-n"},
+		"od":      {"-A", "-j", "-N", "-t", "-w"},
+		"hexdump": {"-e", "-f", "-n", "-s"},
+		"base64":  {"-w", "--wrap"},
+		"base32":  {"-w", "--wrap"},
+		"basenc":  {"-w", "--wrap"},
+		"fold":    {"-w", "--width"},
+		"fmt":     {"-w", "--width", "-p", "--prefix"},
+		"strings": {"-n", "-t", "-e", "--bytes", "--radix", "--encoding"},
+		"nl":      {"-b", "-d", "-f", "-h", "-i", "-l", "-n", "-s", "-v", "-w"},
+		"diff":    {"-L", "--label", "-x", "--exclude", "-I", "--ignore-matching-lines"},
+		"iconv":   {"-f", "-t", "-o", "--output", "--from-code", "--to-code"},
+		"column":  {"-s", "-t", "-c", "-o", "--separator", "--output-separator"},
+		"pr":      {"-o", "-w", "-l", "-h"},
+		"less":    {"-o", "-O", "-p", "-t", "-x", "-y", "-z", "-h", "-j", "-b"},
+		"bat":     {"-l", "--language", "-r", "--line-range", "-H", "--highlight-line", "--file-name", "--style", "--theme", "-m", "--map-syntax", "--tabs", "--wrap", "--terminal-width", "--color", "--decorations", "--paging", "--pager"},
+		"zstd":    {"-o", "-D"},
+		"lz4":     {"-o"},
+		"gzip":    {"-S", "--suffix"},
+		"xz":      {"-S", "--suffix", "-T", "--threads"},
+		"cp":      {"-t", "--target-directory", "-S", "--suffix"},
+		"ln":      {"-t", "--target-directory", "-S", "--suffix"},
+		"mv":      {"-t", "--target-directory", "-S", "--suffix"},
+		"rsync": {"-e", "--rsh", "--exclude", "--include", "--filter", "-f", "--files-from", "--exclude-from",
+			"--include-from", "-T", "--temp-dir", "--log-file", "--backup-dir", "--compare-dest", "--link-dest",
+			"--copy-dest", "--partial-dir", "--chmod", "--chown", "-M", "--remote-option", "--port", "--timeout",
+			"--bwlimit", "--info", "--debug", "--password-file", "--rsync-path", "--suffix"},
+	}
+})
 
 var credentialOptionValueSets = sync.OnceValue(func() map[string]map[string]struct{} {
-	sets := make(map[string]map[string]struct{}, len(credentialOptionValues))
-	for program, options := range credentialOptionValues {
+	sets := make(map[string]map[string]struct{}, len(credentialOptionValues()))
+	for program, options := range credentialOptionValues() {
 		set := make(map[string]struct{}, len(options))
 		for _, option := range options {
 			set[option] = struct{}{}
@@ -757,7 +758,7 @@ func lazyCredentialPathReads(words []credentialPathWord, cwd, home string, comma
 		return false
 	})
 	if source != "" && !mayRebindWrapper && slices.ContainsFunc(commands, func(command CommandFact) bool {
-		if !prefixWrapperPrograms[command.Program] {
+		if !prefixWrapperPrograms()[command.Program] {
 			return false
 		}
 		child, _, exact := ExactWrapperChild(command)
@@ -1373,20 +1374,24 @@ func (r *credentialPathResolver) jsonOperands(command CommandFact) []int {
 // mikefarah yq 4 (-o, -p, -I, -s, --expression, --from-file and the format
 // options) and the jq options of kislyuk yq, which runs jq (--arg, --argjson
 // take two words, yqTwoValueOptions).
-var yqValueOptions = map[string]bool{
-	"-o": true, "--output-format": true, "-p": true, "--input-format": true,
-	"-I": true, "--indent": true, "-s": true, "--split-exp": true,
-	"--expression": true, "--from-file": true, "-f": true, "--front-matter": true,
-	"--xml-attribute-prefix": true, "--xml-content-name": true,
-	"--xml-directive-name": true, "--xml-proc-inst-prefix": true,
-	"--xml-raw-token": true,
-	"--lua-prefix":    true, "--lua-suffix": true, "--properties-separator": true,
-	"--csv-separator": true, "--tsv-separator": true, "-L": true,
-}
+var yqValueOptions = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		"-o": true, "--output-format": true, "-p": true, "--input-format": true,
+		"-I": true, "--indent": true, "-s": true, "--split-exp": true,
+		"--expression": true, "--from-file": true, "-f": true, "--front-matter": true,
+		"--xml-attribute-prefix": true, "--xml-content-name": true,
+		"--xml-directive-name": true, "--xml-proc-inst-prefix": true,
+		"--xml-raw-token": true,
+		"--lua-prefix":    true, "--lua-suffix": true, "--properties-separator": true,
+		"--csv-separator": true, "--tsv-separator": true, "-L": true,
+	}
+})
 
-var yqTwoValueOptions = map[string]bool{
-	"--arg": true, "--argjson": true, "--slurpfile": true, "--rawfile": true,
-}
+var yqTwoValueOptions = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		"--arg": true, "--argjson": true, "--slurpfile": true, "--rawfile": true,
+	}
+})
 
 // yqOperands is the files yq reads (substrate-1:GAP-0233): the operands
 // after the expression; every operand when --expression or --from-file
@@ -1413,12 +1418,12 @@ func yqOperands(argv []string) []int {
 			options = false
 		case options && (arg == "--args" || arg == "--jsonargs"):
 			return operands
-		case options && yqTwoValueOptions[arg]:
+		case options && yqTwoValueOptions()[arg]:
 			if (arg == "--slurpfile" || arg == "--rawfile") && i+2 < len(argv) {
 				operands = append(operands, i+2)
 			}
 			i += 2
-		case options && yqValueOptions[arg]:
+		case options && yqValueOptions()[arg]:
 			if (arg == "--from-file" || arg == "-f") && i+1 < len(argv) {
 				operands = append(operands, i+1)
 			}
@@ -1689,7 +1694,7 @@ func credentialProgramReadTokens(text string) []string {
 		start = -1
 		verb := strings.ToLower(prev)
 		skip := strings.HasPrefix(token, "-") || prev == ">" || prev == ">>" || prev == "|" ||
-			credentialProgramPrintVerbs[verb] && nonRead(verb)
+			credentialProgramPrintVerbs()[verb] && nonRead(verb)
 		if !skip && len(calls) > 0 {
 			skip = credentialProgramNonReadCall(calls[len(calls)-1], text[end:], nonRead)
 		}
@@ -1731,23 +1736,27 @@ func credentialProgramReadTokens(text string) []string {
 
 // credentialProgramPrintVerbs are calls and statements that print or log
 // their arguments, by their last name segment, lower case.
-var credentialProgramPrintVerbs = map[string]bool{
-	"print": true, "println": true, "printf": true, "sprintf": true, "puts": true, "say": true,
-	"echo": true, "warn": true, "log": true, "info": true, "debug": true, "error": true,
-	"format": true, "write": true, "writeln": true, "writelines": true,
-}
+var credentialProgramPrintVerbs = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		"print": true, "println": true, "printf": true, "sprintf": true, "puts": true, "say": true,
+		"echo": true, "warn": true, "log": true, "info": true, "debug": true, "error": true,
+		"format": true, "write": true, "writeln": true, "writelines": true,
+	}
+})
 
 // credentialProgramWriteCalls write or create the file their first argument
 // names, by their last name segment, lower case.
-var credentialProgramWriteCalls = map[string]bool{
-	"writefile": true, "writefilesync": true, "appendfile": true, "appendfilesync": true,
-	"write_text": true, "write_bytes": true, "createwritestream": true,
-	"mkdir": true, "mkdirsync": true, "makedirs": true, "touch": true,
-}
+var credentialProgramWriteCalls = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		"writefile": true, "writefilesync": true, "appendfile": true, "appendfilesync": true,
+		"write_text": true, "write_bytes": true, "createwritestream": true,
+		"mkdir": true, "mkdirsync": true, "makedirs": true, "touch": true,
+	}
+})
 
 // credentialProgramWriteMode matches the rest of an open call after its file
 // argument when the call opens it to write only: , 'w' / , "a" / , mode="wb".
-var credentialProgramWriteMode = regexp.MustCompile(`^['"]?\s*,\s*(?:mode\s*=\s*)?['"][wax][bt]?['"]`)
+var credentialProgramWriteMode = lazyMustCompile(`^['"]?\s*,\s*(?:mode\s*=\s*)?['"][wax][bt]?['"]`)
 
 // credentialProgramNonReadCall reports a call that prints, logs or writes
 // its arguments rather than reading a file they name. rest is the program
@@ -1756,7 +1765,7 @@ var credentialProgramWriteMode = regexp.MustCompile(`^['"]?\s*,\s*(?:mode\s*=\s*
 func credentialProgramNonReadCall(call, rest string, unbound func(name string) bool) bool {
 	name := strings.ToLower(call[strings.LastIndexAny(call, ".:$@")+1:])
 	switch {
-	case credentialProgramPrintVerbs[name], credentialProgramWriteCalls[name]:
+	case credentialProgramPrintVerbs()[name], credentialProgramWriteCalls()[name]:
 		// A name the text binds is a bare name: a qualified call of the
 		// same last name (logging.error) still prints or writes.
 		return strings.ContainsAny(call, ".:") || unbound(name)
@@ -1771,7 +1780,7 @@ func credentialProgramNonReadCall(call, rest string, unbound func(name string) b
 // fs.readFileSync; not ==) with its value's name, an import alias (open as
 // info) with the name before as, and a definition (def info, function log,
 // sub say).
-var credentialProgramBinding = regexp.MustCompile(`(?i)(?:([A-Za-z_][A-Za-z0-9_]*)\s*=(?:\s*\\?&?\s*([A-Za-z_][A-Za-z0-9_.:]*)|[^=~]|$)|(?:\b([A-Za-z_][A-Za-z0-9_.]*)\s+)?\bas\s+([A-Za-z_][A-Za-z0-9_]*)|\b(?:def|function|sub)\s+([A-Za-z_][A-Za-z0-9_]*))`)
+var credentialProgramBinding = lazyMustCompile(`(?i)(?:([A-Za-z_][A-Za-z0-9_]*)\s*=(?:\s*\\?&?\s*([A-Za-z_][A-Za-z0-9_.:]*)|[^=~]|$)|(?:\b([A-Za-z_][A-Za-z0-9_.]*)\s+)?\bas\s+([A-Za-z_][A-Za-z0-9_]*)|\b(?:def|function|sub)\s+([A-Za-z_][A-Za-z0-9_]*))`)
 
 // credentialProgramBoundNames returns the names, lower case, program text
 // binds (credentialProgramBinding) to something other than a print, log or
@@ -1782,7 +1791,7 @@ func credentialProgramBoundNames(text string) map[string]bool {
 	var names map[string]bool
 	printCall := func(value string) bool {
 		value = strings.ToLower(value[strings.LastIndexAny(value, ".:")+1:])
-		return credentialProgramPrintVerbs[value] || credentialProgramWriteCalls[value]
+		return credentialProgramPrintVerbs()[value] || credentialProgramWriteCalls()[value]
 	}
 	bind := func(name, value string) {
 		if name == "" || value != "" && printCall(value) {
@@ -2201,9 +2210,11 @@ func (r *credentialPathResolver) pipedStdin(command CommandFact) bool {
 // credentialWalkSkips are the folders a recursive search's walk does not
 // enter: git's own store and the package trees whose files never start the
 // chain (node_modules, site-packages, dist-packages).
-var credentialWalkSkips = map[string]bool{
-	".git": true, "node_modules": true, "site-packages": true, "dist-packages": true,
-}
+var credentialWalkSkips = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		".git": true, "node_modules": true, "site-packages": true, "dist-packages": true,
+	}
+})
 
 // searchWorkFolders are the folders a recursive search of command reads a
 // relative folder operand in: the call's folder, or the ones the static cd
@@ -2855,7 +2866,7 @@ func (b *credentialPathWalkBudget) scan(folder credentialWalkFolder, filter cred
 				entered = entered || named
 			}
 		}
-		if !isDir || credentialWalkSkips[string(name)] {
+		if !isDir || credentialWalkSkips()[string(name)] {
 			return true
 		}
 		shown := ""

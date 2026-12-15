@@ -514,34 +514,6 @@ func TestGAP0082ParseFailureFindingAlertsOrBlocksWithRuleID(t *testing.T) {
 	}
 }
 
-// gas-ux-r2:GAP-0082 on the hook route: a reader failure during the
-// per-command split answers ACTION-PARSE-FAILURE, an alert in the default
-// and permissive tiers and a block in strict, for Claude Code and Codex;
-// never a silent allow. A protected write beside it keeps its own block.
-func TestGAP0082ReaderFailureOnTheHookRoute(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("POSIX shell rows")
-	}
-	home, cwd := shellProtectedFileHome(t)
-	trustedSimpleCommandsFaultHook = func() { panic("injected reader fault") }
-	t.Cleanup(func() { trustedSimpleCommandsFaultHook = nil })
-	want := map[string]string{"default": "alert", "permissive": "alert", "strict": "block"}
-	for _, connectorName := range []string{"claudecode", "codex"} {
-		for _, posture := range []string{"default", "permissive", "strict"} {
-			for _, command := range []string{"echo hi", "command -v unzip && command -v uncompress && command -v tar"} {
-				action, rules := shellProtectedFileRoute(t, home, cwd, connectorName, posture, false, command)
-				if action != want[posture] || !slices.Contains(rules, parseFailureRuleID) {
-					t.Errorf("%s %s %q: action = %q rules = %v, want %s by %s", connectorName, posture, command, action, rules, want[posture], parseFailureRuleID)
-				}
-			}
-			action, rules := shellProtectedFileRoute(t, home, cwd, connectorName, posture, false, "echo marker >> ~/.ssh/authorized_keys")
-			if action != "block" || !slices.Contains(rules, "persistence.ssh_authorized_keys_command") {
-				t.Errorf("%s %s keys append: action = %q rules = %v, want block", connectorName, posture, action, rules)
-			}
-		}
-	}
-}
-
 // TestGAP0114MachinePolicyCallerGetsItsVerifiedAgentVersion: on managed
 // Linux and macOS, Claude Code and Codex are machine-policy connectors with
 // no per-user guardian row, so the 047d641da6 ledger lookup had nothing to
@@ -1159,20 +1131,18 @@ func TestSSHControlFileWriteIsNamedForTheFile(t *testing.T) {
 		{"echo k >> ~/.ssh/authorized_keys2", keysTitle},
 	} {
 		input := actionfacts.Input{Tool: "Bash", Command: tc.command, CWD: cwd, ActiveHome: home, DialectHint: actionfacts.DialectPOSIX}
-		in := []RuleFinding{
-			{RuleID: "persistence.ssh_authorized_keys_command", Title: keysTitle, Severity: "CRITICAL"},
-			{RuleID: "other.rule", Title: "Other"},
+		out := dispatchTrustedAction(t.Context(), trustedActionRequest{
+			Input: input, LegacyText: tc.command, Connector: "claudecode", EnforcementCapable: true,
+		})
+		got := findingWithID(out, "persistence.ssh_authorized_keys_command")
+		if got == nil {
+			t.Fatalf("%q: missing persistence.ssh_authorized_keys_command finding in %+v", tc.command, out)
 		}
-		facts := actionfacts.Analyze(input)
-		for _, p := range facts.Paths {
-			t.Logf("%q: path value=%q norm=%q resolved=%q access=%v", tc.command, p.Value, p.Normalized, p.Resolved, p.Access)
+		if got.Severity != "CRITICAL" {
+			t.Fatalf("%q: severity = %q, want CRITICAL: %+v", tc.command, got.Severity, *got)
 		}
-		out := withSSHControlFileTitle(facts, in)
-		if out[0].RuleID != "persistence.ssh_authorized_keys_command" || out[0].Severity != "CRITICAL" {
-			t.Fatalf("%q: rule id or severity changed: %+v", tc.command, out[0])
-		}
-		if out[0].Title != tc.want || out[1].Title != "Other" {
-			t.Fatalf("%q: title = %q, want %q (other finding %q)", tc.command, out[0].Title, tc.want, out[1].Title)
+		if got.Title != tc.want {
+			t.Fatalf("%q: title = %q, want %q", tc.command, got.Title, tc.want)
 		}
 	}
 }

@@ -536,3 +536,57 @@ def test_registry_result_summary_reads_the_json_result() -> None:
     )
     assert entry_status_label("pending").startswith("pending (no scan verdict yet")
     assert entry_status_label("clean") == "clean"
+
+
+def test_entry_detail_surfaces_stored_scan_error(tmp_path: Path) -> None:
+    """GAP-2369: failed registry entries show their stored error cause in the detail view."""
+    write_index(
+        tmp_path,
+        "corp-skills",
+        {
+            "source_id": "corp-skills",
+            "entry_count": 1,
+            "error_count": 1,
+            "verdicts": [
+                {
+                    "name": "broken-skill",
+                    "type": "skill",
+                    "status": "error",
+                    "error": "skill scan failed for https://example.invalid/s.tgz: sha256 mismatch",
+                }
+            ],
+        },
+    )
+    panel = new_panel(tmp_path)
+    panel.set_tab(RegistriesTab.ENTRIES)
+
+    detail = panel.selected_detail_info()
+    assert detail is not None
+    fields = dict(detail.fields)
+    assert fields["Status"] == "error"
+    assert fields["Error"] == "skill scan failed for https://example.invalid/s.tgz: sha256 mismatch"
+
+    from types import SimpleNamespace
+
+    from defenseclaw.tui.panels.registries import entry_detail_info
+
+    stub = SimpleNamespace(
+        source_id="corp-skills",
+        type="skill",
+        name="stub-skill",
+        status="clean",
+        severity="",
+        findings=0,
+        approved=False,
+        rejected=False,
+        transport="",
+        command="",
+        args=(),
+        url="",
+        source_url="",
+        location="",
+    )
+    assert "Error" not in dict(entry_detail_info(stub).fields)
+
+    esc_stub = SimpleNamespace(**{**stub.__dict__, "status": "error", "error": "bad \x1b[2J url"})
+    assert dict(entry_detail_info(esc_stub).fields)["Error"] == "bad \\x1b[2J url"

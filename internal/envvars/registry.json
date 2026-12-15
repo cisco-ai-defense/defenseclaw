@@ -103,7 +103,7 @@
         }
       ],
       "since": "0.7.0",
-      "security_note": "CGNAT egress guard — prevents SSRF into shared carrier-grade NAT / overlay-network address space (e.g. another tenant's Tailscale node)."
+      "security_note": "CGNAT egress guard \u2014 prevents SSRF into shared carrier-grade NAT / overlay-network address space (e.g. another tenant's Tailscale node)."
     },
     {
       "name": "DEFENSECLAW_ALLOW_HOOK_CONTRACT_DRIFT",
@@ -136,7 +136,7 @@
         }
       ],
       "since": "0.7.0",
-      "security_note": "Hook contract verification — prevents installing an enforcing hook whose request/response contract has drifted from the verified matrix (a silent guardrail bypass)."
+      "security_note": "Hook contract verification \u2014 prevents installing an enforcing hook whose request/response contract has drifted from the verified matrix (a silent guardrail bypass)."
     },
     {
       "name": "DEFENSECLAW_ALLOW_LOCAL_MCP_TARGETS",
@@ -157,7 +157,7 @@
         }
       ],
       "since": "0.7.0",
-      "security_note": "MCP scan-target SSRF guard — prevents a scan request from reaching IMDS / loopback / private hosts."
+      "security_note": "MCP scan-target SSRF guard \u2014 prevents a scan request from reaching IMDS / loopback / private hosts."
     },
     {
       "name": "DEFENSECLAW_ALLOW_PRIVATE_UPSTREAMS",
@@ -182,7 +182,7 @@
         }
       ],
       "since": "0.8.1",
-      "security_note": "Private-upstream SSRF guard exemption — allows operator-specified on-prem LLM gateways on RFC 1918 addresses to bypass the private-IP block. Each IP must be explicitly listed (no CIDR)."
+      "security_note": "Private-upstream SSRF guard exemption \u2014 allows operator-specified on-prem LLM gateways on RFC 1918 addresses to bypass the private-IP block. Each IP must be explicitly listed (no CIDR)."
     },
     {
       "name": "DEFENSECLAW_ANTHROPIC_PROBE_MODEL",
@@ -291,20 +291,22 @@
     {
       "name": "DEFENSECLAW_EFFECTS_STANDALONE_V2",
       "category": "debug",
-      "purpose": "Opt-in toggle for standalone Detection Engine v2 evaluation (internal/effects + internal/effects/fsres + internal/effectrules + internal/guardrail/decide) without v1 actionfacts/hookpaths. Default off; costs nothing when unset.",
-      "default": "unset (disabled)",
+      "purpose": "Deprecated Wave 5B transition toggle. Detection Engine v1 was retired in 1.0.13, so Detection Engine v2 is always active. Setting this variable to 0/false/off/no logs a one-time warning and has no effect.",
+      "default": "always active (no-op; v1 retired in 1.0.13)",
       "accepted_values": [
         "1",
         "true",
+        "0",
+        "false",
         "unset"
       ],
-      "security_impact": "medium",
+      "security_impact": "none",
       "surface_in_doctor": false,
       "managed": "ignore",
       "consumers": [
         {
           "location": "internal/gateway/effect_v2_standalone.go",
-          "description": "Gates V2StandaloneEnabled() and EvaluateV2StandaloneIfEnabled()"
+          "description": "Emits a one-time warning if explicitly set falsy; V2StandaloneEnabled() always returns true"
         }
       ],
       "since": "1.0.13"
@@ -722,7 +724,7 @@
         }
       ],
       "since": "0.7.0",
-      "security_note": "Hook PATH lockdown — a mis-baked value that widens PATH could re-admit attacker-writable directories to hook execution."
+      "security_note": "Hook PATH lockdown \u2014 a mis-baked value that widens PATH could re-admit attacker-writable directories to hook execution."
     },
     {
       "name": "DEFENSECLAW_BIN",
@@ -798,7 +800,7 @@
     {
       "name": "DEFENSECLAW_CISCO_CA_BUNDLE",
       "category": "test_fixture",
-      "purpose": "CI/test-only trust-root override for the POSIX Cisco Authenticode signature check in packaging/scripts/lib/assert-cisco-signature.sh. When set, `osslsigncode verify -CAfile <bundle>` uses the supplied bundle instead of the system trust store — the signing round-trip CI test sets this to a disposable CA that signs a `Cisco Systems, Inc.` CN so the assemble.sh flow can be exercised on Linux runners without a real production certificate. MUST remain unset for production AVC assembly and any release build; a rogue bundle here would let a non-Cisco signer pass the signature preflight (`assert-cisco-signature`). Enforced by convention only — there is no runtime check that refuses set-when-in-production because the assembler is not aware of environment class.",
+      "purpose": "CI/test-only trust-root override for the POSIX Cisco Authenticode signature check in packaging/scripts/lib/assert-cisco-signature.sh. When set, `osslsigncode verify -CAfile <bundle>` uses the supplied bundle instead of the system trust store \u2014 the signing round-trip CI test sets this to a disposable CA that signs a `Cisco Systems, Inc.` CN so the assemble.sh flow can be exercised on Linux runners without a real production certificate. MUST remain unset for production AVC assembly and any release build; a rogue bundle here would let a non-Cisco signer pass the signature preflight (`assert-cisco-signature`). Enforced by convention only \u2014 there is no runtime check that refuses set-when-in-production because the assembler is not aware of environment class.",
       "default": "unset",
       "accepted_values": [
         "<path to PEM bundle>",
@@ -939,7 +941,7 @@
         }
       ],
       "since": "0.9.0",
-      "security_note": "Authentication material path — the key bytes never belong in an environment variable, log, event, or diagnostic; the environment contains only its protected path."
+      "security_note": "Authentication material path \u2014 the key bytes never belong in an environment variable, log, event, or diagnostic; the environment contains only its protected path."
     },
     {
       "name": "DEFENSECLAW_CMID_BROKER_PIPE",
@@ -961,7 +963,7 @@
         }
       ],
       "since": "0.9.0",
-      "security_note": "Local IPC identity boundary — the installer pins this value in the protected gateway service registry environment; partial configuration fails closed."
+      "security_note": "Local IPC identity boundary \u2014 the installer pins this value in the protected gateway service registry environment; partial configuration fails closed."
     },
     {
       "name": "DEFENSECLAW_CMID_BROKER_SERVICE_NAME",
@@ -983,7 +985,7 @@
         }
       ],
       "since": "0.9.0",
-      "security_note": "SCM identity boundary — changing this value cannot redirect the client because only exact production and certification tuples are accepted."
+      "security_note": "SCM identity boundary \u2014 changing this value cannot redirect the client because only exact production and certification tuples are accepted."
     },
     {
       "name": "DEFENSECLAW_CODEX_LOOPBACK_TRUST",
@@ -1004,7 +1006,7 @@
         }
       ],
       "since": "0.5.0",
-      "security_note": "Per-bearer Codex authentication on loopback — prevents same-host user-to-user impersonation when multiple users share an OS account."
+      "security_note": "Per-bearer Codex authentication on loopback \u2014 prevents same-host user-to-user impersonation when multiple users share an OS account."
     },
     {
       "name": "DEFENSECLAW_CODEX_POLICY_ENTRY_PATH",
@@ -1193,7 +1195,7 @@
         }
       ],
       "since": "0.8.0",
-      "security_note": "Managed config path separation — lets system services read admin-owned policy without making the runtime data directory admin-writable."
+      "security_note": "Managed config path separation \u2014 lets system services read admin-owned policy without making the runtime data directory admin-writable."
     },
     {
       "name": "DEFENSECLAW_CONNECTOR",
@@ -1442,7 +1444,7 @@
         }
       ],
       "since": "0.8.0",
-      "security_note": "Immutable managed-mode boundary — prevents config replacement from disabling administrator-owned path and ownership checks. Deferred-config installs additionally use this pin as the deploy-mode probe BEFORE config.yaml loads, so a mis-set value would incorrectly hard-exit (OSS drift) or spin the wait loop (managed_enterprise drift) — the finite value set in accepted_values guards both cases. Refused from .env files: only the service definition may set it."
+      "security_note": "Immutable managed-mode boundary \u2014 prevents config replacement from disabling administrator-owned path and ownership checks. Deferred-config installs additionally use this pin as the deploy-mode probe BEFORE config.yaml loads, so a mis-set value would incorrectly hard-exit (OSS drift) or spin the wait loop (managed_enterprise drift) \u2014 the finite value set in accepted_values guards both cases. Refused from .env files: only the service definition may set it."
     },
     {
       "name": "DEFENSECLAW_DEV",
@@ -1738,7 +1740,7 @@
       "consumers": [
         {
           "location": "internal/config/env_config.go",
-          "description": "trustEnvConfigFile short-circuits when set — production installs must leave this unset so a non-root-authored / group-writable env_config.json is refused"
+          "description": "trustEnvConfigFile short-circuits when set \u2014 production installs must leave this unset so a non-root-authored / group-writable env_config.json is refused"
         },
         {
           "location": "internal/config/env_config_windows.go",
@@ -1872,7 +1874,7 @@
         }
       ],
       "since": "0.7.0",
-      "security_note": "Loopback-only enforcement — a non-loopback gateway address is rejected so a hook cannot be redirected to an off-box collector."
+      "security_note": "Loopback-only enforcement \u2014 a non-loopback gateway address is rejected so a hook cannot be redirected to an off-box collector."
     },
     {
       "name": "DEFENSECLAW_GATEWAY_BIN",
@@ -2684,7 +2686,7 @@
         }
       ],
       "since": "0.8.0",
-      "security_note": "Privileged repair authorization — must remain root/admin-owned and non-writable by the DefenseClaw service account."
+      "security_note": "Privileged repair authorization \u2014 must remain root/admin-owned and non-writable by the DefenseClaw service account."
     },
     {
       "name": "DEFENSECLAW_HOOK_HOME",
@@ -2775,7 +2777,7 @@
     {
       "name": "DEFENSECLAW_HOOK_PATH_TRUSTED",
       "category": "hook_internal",
-      "purpose": "Companion name to DEFENSECLAW_HOOK_PATH that an agent process might set. The hook-hardening preamble explicitly unsets it before locking down PATH, so a compromised agent cannot mark a hostile PATH as trusted. There is no read site — the variable is intentionally stripped.",
+      "purpose": "Companion name to DEFENSECLAW_HOOK_PATH that an agent process might set. The hook-hardening preamble explicitly unsets it before locking down PATH, so a compromised agent cannot mark a hostile PATH as trusted. There is no read site \u2014 the variable is intentionally stripped.",
       "default": "unset (always stripped before PATH lockdown)",
       "accepted_values": [
         "unset"
@@ -2790,7 +2792,7 @@
         }
       ],
       "since": "0.7.0",
-      "security_note": "Hook PATH lockdown — stripped so an agent-supplied 'trusted' flag cannot re-enable an attacker-controlled PATH."
+      "security_note": "Hook PATH lockdown \u2014 stripped so an agent-supplied 'trusted' flag cannot re-enable an attacker-controlled PATH."
     },
     {
       "name": "DEFENSECLAW_CODEX_NOTIFY_CHAINED",
@@ -3153,7 +3155,7 @@
         }
       ],
       "since": "0.8.4",
-      "security_note": "Local-only socket path override — managed_enterprise ignores the environment override, creates the resolved socket with a 0660 ceiling (0600 otherwise), and authenticates peers against the effective code-signing team, signing, and bundle-ID allowlists. Managed Windows also fixes the parent to the trusted Program Files DefenseClaw IPC directory."
+      "security_note": "Local-only socket path override \u2014 managed_enterprise ignores the environment override, creates the resolved socket with a 0660 ceiling (0600 otherwise), and authenticates peers against the effective code-signing team, signing, and bundle-ID allowlists. Managed Windows also fixes the parent to the trusted Program Files DefenseClaw IPC directory."
     },
     {
       "name": "DEFENSECLAW_JSONL_DISABLE",
@@ -3870,7 +3872,7 @@
         }
       ],
       "since": "0.8.0",
-      "security_note": "Managed enforcement fail-closed boundary — the value is generated by the privileged hook installer and is not an operator security opt-out."
+      "security_note": "Managed enforcement fail-closed boundary \u2014 the value is generated by the privileged hook installer and is not an operator security opt-out."
     },
     {
       "name": "DEFENSECLAW_MANAGED_TRUST_STRICT_ANCESTORS",
@@ -3890,7 +3892,7 @@
       "consumers": [
         {
           "location": "internal/managed/trust_advisory.go",
-          "description": "relaxAncestorTrustVerdict returns the verdict instead of warning when set; the Windows and unix trust walks route every ancestor owner/DACL/mode judgement through it. The walks only ask for the downgrade for ancestors inside PlatformInstallerOwnedRoots — an ancestor outside the Cisco tree (a temp, home, or third-party prefix) keeps its verdicts fatal regardless of this variable"
+          "description": "relaxAncestorTrustVerdict returns the verdict instead of warning when set; the Windows and unix trust walks route every ancestor owner/DACL/mode judgement through it. The walks only ask for the downgrade for ancestors inside PlatformInstallerOwnedRoots \u2014 an ancestor outside the Cisco tree (a temp, home, or third-party prefix) keeps its verdicts fatal regardless of this variable"
         },
         {
           "location": "packaging/windows/DefenseClawEnterprise.psm1",
@@ -3914,11 +3916,11 @@
         },
         {
           "location": "internal/managed/cmidbroker/key_windows.go",
-          "description": "LoadAuthKey repairs (broker) or accepts (gateway) owner/DACL drift on the broker auth key when unset — the repair re-stamps the protected DACL and changes the owner only when it is not SYSTEM or Administrators; set, any drift is fatal, no repair is attempted, and the key path walk uses the strict validator"
+          "description": "LoadAuthKey repairs (broker) or accepts (gateway) owner/DACL drift on the broker auth key when unset \u2014 the repair re-stamps the protected DACL and changes the owner only when it is not SYSTEM or Administrators; set, any drift is fatal, no repair is attempted, and the key path walk uses the strict validator"
         }
       ],
       "since": "0.8.6",
-      "security_note": "Inverted flag: setting it only hardens. The relaxation it disables is the AIFW-34262 default — an untrusted grant on a shared platform-owned parent no longer fails a managed install, which previously aborted after quiesce had disabled every service and left the endpoint unprotected. Set this on hosts where DefenseClaw owns the whole path chain and an untrusted ancestor must be treated as compromise."
+      "security_note": "Inverted flag: setting it only hardens. The relaxation it disables is the AIFW-34262 default \u2014 an untrusted grant on a shared platform-owned parent no longer fails a managed install, which previously aborted after quiesce had disabled every service and left the endpoint unprotected. Set this on hosts where DefenseClaw owns the whole path chain and an untrusted ancestor must be treated as compromise."
     },
     {
       "name": "DEFENSECLAW_MCPHUNT_PUBLIC_DIR",
@@ -4027,7 +4029,7 @@
         }
       ],
       "since": "0.8.0",
-      "security_note": "Executable selection — a non-default value changes which local program the compatibility bridge launches."
+      "security_note": "Executable selection \u2014 a non-default value changes which local program the compatibility bridge launches."
     },
     {
       "name": "DEFENSECLAW_OPENCLAW_MAIN",
@@ -4403,7 +4405,7 @@
         }
       ],
       "since": "0.8.0",
-      "security_note": "Installer-only override — treated as untrusted operator input, so the referenced plist must be root-owned and never group/world-writable. The bundled default plist next to install.sh is accepted regardless of extraction owner (content originates from the trusted bundle) but group/world-writable is still refused."
+      "security_note": "Installer-only override \u2014 treated as untrusted operator input, so the referenced plist must be root-owned and never group/world-writable. The bundled default plist next to install.sh is accepted regardless of extraction owner (content originates from the trusted bundle) but group/world-writable is still refused."
     },
     {
       "name": "DEFENSECLAW_PIN_REACHABILITY",
@@ -5174,7 +5176,7 @@
         }
       ],
       "since": "0.8.5",
-      "security_note": "Uninstaller-only executable override — uninstall.sh runs under sudo, so the referenced binary is exec'd as root. _scrub_bin() validates every override before use via the shared _scrub_bin_trusted helper: must be an absolute path, must be a regular file (not a symlink or directory), must be executable, must be root-owned, must not be group/other writable. Any check failing prints a WARN and falls through to auto-discovery. Intended for bundle-fixture and dev-tree tests; production installs should never set this."
+      "security_note": "Uninstaller-only executable override \u2014 uninstall.sh runs under sudo, so the referenced binary is exec'd as root. _scrub_bin() validates every override before use via the shared _scrub_bin_trusted helper: must be an absolute path, must be a regular file (not a symlink or directory), must be executable, must be root-owned, must not be group/other writable. Any check failing prints a WARN and falls through to auto-discovery. Intended for bundle-fixture and dev-tree tests; production installs should never set this."
     },
     {
       "name": "DEFENSECLAW_SENSOR_HELPER_SOCKET",
@@ -6993,7 +6995,7 @@
         }
       ],
       "since": "0.5.0",
-      "security_note": "Tight binary-discovery trust list — prevents PATH-shadow elevation where a malicious binary in a user-writable dir gets probed and treated as a real agent runtime. 'trusted-paths add' refuses world-writable and non-absolute directories unless --force."
+      "security_note": "Tight binary-discovery trust list \u2014 prevents PATH-shadow elevation where a malicious binary in a user-writable dir gets probed and treated as a real agent runtime. 'trusted-paths add' refuses world-writable and non-absolute directories unless --force."
     },
     {
       "name": "DEFENSECLAW_TRUSTED_PROXY_CIDRS",
@@ -7014,7 +7016,7 @@
         }
       ],
       "since": "0.7.0",
-      "security_note": "Client-IP attribution — trusting forwarded headers from an untrusted peer lets a caller spoof the source IP recorded in auth-failure and audit logs."
+      "security_note": "Client-IP attribution \u2014 trusting forwarded headers from an untrusted peer lets a caller spoof the source IP recorded in auth-failure and audit logs."
     },
     {
       "name": "DEFENSECLAW_TUI_SKIP_FIRST_RUN_PROMPT",
@@ -7065,7 +7067,7 @@
         }
       ],
       "since": "0.5.0",
-      "security_note": "Codex response guardrail enforcement — prevents model prompt/response traffic from silently bypassing observe/action policies unless the operator explicitly opts into an unguarded fallback.",
+      "security_note": "Codex response guardrail enforcement \u2014 prevents model prompt/response traffic from silently bypassing observe/action policies unless the operator explicitly opts into an unguarded fallback.",
       "replacement_hint": "Leave unset for normal guarded operation; use only while diagnosing proxy incompatibility."
     },
     {
@@ -7091,7 +7093,7 @@
         }
       ],
       "since": "0.8.6",
-      "security_note": "Unix managed-runtime writer identity — a misconfigured value silently drops trust for the real service account. Change only in coordinated custom-packaging setups; never expose to per-user shells."
+      "security_note": "Unix managed-runtime writer identity \u2014 a misconfigured value silently drops trust for the real service account. Change only in coordinated custom-packaging setups; never expose to per-user shells."
     },
     {
       "name": "DEFENSECLAW_UPDATE_CREDENTIAL_SEARCH_CELLS",
@@ -7863,7 +7865,7 @@
         }
       ],
       "since": "0.8.0",
-      "security_note": "Authenticated service evidence — only the signed installer may publish this marker after live WDAC or AppLocker certification. Its absence does not block managed-hook installation or reconciliation."
+      "security_note": "Authenticated service evidence \u2014 only the signed installer may publish this marker after live WDAC or AppLocker certification. Its absence does not block managed-hook installation or reconciliation."
     },
     {
       "name": "DEFENSECLAW_WINDOWS_CLAUDE_EFFECTIVE_POLICY_VERIFIED",
@@ -7888,7 +7890,7 @@
         }
       ],
       "since": "0.8.0",
-      "security_note": "Authenticated service evidence — protected local policy bytes alone do not establish which Claude managed-policy source is effective."
+      "security_note": "Authenticated service evidence \u2014 protected local policy bytes alone do not establish which Claude managed-policy source is effective."
     },
     {
       "name": "DEFENSECLAW_WINDOWS_CODEX_APPROVED_CLIENT_ENFORCED",
@@ -7909,7 +7911,7 @@
         }
       ],
       "since": "0.8.0",
-      "security_note": "Compatibility-only service claim — it is not a substitute for DEFENSECLAW_WINDOWS_APPROVED_AGENT_CLIENTS_ENFORCED or live application-control certification."
+      "security_note": "Compatibility-only service claim \u2014 it is not a substitute for DEFENSECLAW_WINDOWS_APPROVED_AGENT_CLIENTS_ENFORCED or live application-control certification."
     },
     {
       "name": "DEFENSECLAW_WINDOWS_ENTERPRISE_INSTALLER",
@@ -7930,7 +7932,7 @@
         }
       ],
       "since": "0.8.0",
-      "security_note": "Privileged code-selection boundary — the resolved installer and adjacent module must pass the native trust checks before elevation."
+      "security_note": "Privileged code-selection boundary \u2014 the resolved installer and adjacent module must pass the native trust checks before elevation."
     },
     {
       "name": "DEFENSECLAW_WINDOWS_GATEWAY_SERVICE_NAME",
@@ -7954,7 +7956,7 @@
         }
       ],
       "since": "0.8.0",
-      "security_note": "Service-identity boundary — changing this value changes which virtual service SID is authorized to read managed runtime secrets."
+      "security_note": "Service-identity boundary \u2014 changing this value changes which virtual service SID is authorized to read managed runtime secrets."
     },
     {
       "name": "DEFENSECLAW_WINDOWS_PROCESS_HELPER",
@@ -8023,7 +8025,7 @@
         }
       ],
       "since": "0.8.0",
-      "security_note": "Managed-runtime writer identity — only the installer-pinned gateway service SID may receive the corresponding write grants."
+      "security_note": "Managed-runtime writer identity \u2014 only the installer-pinned gateway service SID may receive the corresponding write grants."
     },
     {
       "name": "DEFENSECLAW_WINDOWS_SERVICE_LOG",
@@ -8048,7 +8050,7 @@
         }
       ],
       "since": "0.8.0",
-      "security_note": "Service output path — the enterprise installer pins this in protected SCM configuration and hardens its parent directory."
+      "security_note": "Service output path \u2014 the enterprise installer pins this in protected SCM configuration and hardens its parent directory."
     },
     {
       "name": "DEFENSECLAW_WINDOWS_SERVICE_NAME",
@@ -8069,7 +8071,7 @@
         }
       ],
       "since": "0.8.0",
-      "security_note": "Installer-owned service switch — production values belong in the protected per-service registry Environment value, not an interactive user environment."
+      "security_note": "Installer-owned service switch \u2014 production values belong in the protected per-service registry Environment value, not an interactive user environment."
     },
     {
       "name": "DEFENSECLAW_WINDOWS_UNINSTALL_PURGE_USER_STATE",
@@ -8280,7 +8282,7 @@
     {
       "name": "DEFENSECLAW_ASSEMBLER_PAYLOAD_PATH",
       "category": "runtime_path",
-      "purpose": "Internal IPC channel: the standalone Windows AVC assembler (cmd/windows-avc-assembler) sets this before spawning powershell.exe so the child PS script can locate the payload file to inspect via `$env:DEFENSECLAW_ASSEMBLER_PAYLOAD_PATH`. Used because PowerShell's `-Command <script>` does not populate `$args` with trailing argv; env-var passing is the safe channel that also keeps the payload path out of the script literal (removes any shell-injection surface on pathological file names). Set exclusively by the assembler process for the lifetime of a single Get-AuthenticodeSignature call — internal variable, not intended for user configuration; the entry appears in the generated env-vars catalog for completeness only.",
+      "purpose": "Internal IPC channel: the standalone Windows AVC assembler (cmd/windows-avc-assembler) sets this before spawning powershell.exe so the child PS script can locate the payload file to inspect via `$env:DEFENSECLAW_ASSEMBLER_PAYLOAD_PATH`. Used because PowerShell's `-Command <script>` does not populate `$args` with trailing argv; env-var passing is the safe channel that also keeps the payload path out of the script literal (removes any shell-injection surface on pathological file names). Set exclusively by the assembler process for the lifetime of a single Get-AuthenticodeSignature call \u2014 internal variable, not intended for user configuration; the entry appears in the generated env-vars catalog for completeness only.",
       "default": "unset (set only by DefenseClawAssembler.exe)",
       "accepted_values": [
         "<absolute path to Authenticode-signed payload file>",

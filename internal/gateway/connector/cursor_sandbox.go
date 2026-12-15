@@ -35,10 +35,6 @@ func cursorSandboxHookScript() string {
 	return path.Join(SandboxHookDir, "cursor-hook.sh")
 }
 
-func init() {
-	registerHookOnlySandboxRenderer("cursor", renderCursorSandboxArtifacts)
-}
-
 // renderCursorSandboxArtifacts renders the Cursor Agent overlay: the sandbox
 // hook scripts and the root-owned enterprise hooks.json that registers the
 // hook for every event of the resolved contract with failClosed, so a hook

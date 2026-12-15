@@ -50,6 +50,7 @@ class RegistryEntryRow:
     args: tuple[str, ...] = ()
     url: str = ""
     source_url: str = ""
+    error: str = ""
 
     @property
     def approval_marker(self) -> str:
@@ -160,6 +161,7 @@ def _entry_from_raw(source_id: str, raw: dict[str, Any]) -> RegistryEntryRow:
         args=tuple(_str(arg) for arg in args) if isinstance(args, list) else (),
         url=_str(raw.get("url")),
         source_url=_str(raw.get("source_url")),
+        error=_str(raw.get("error")),
     )
 
 

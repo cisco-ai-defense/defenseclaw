@@ -12,3 +12,5 @@ var perlPlatformFlags = [...]perlFlagConstant{}
 // perlPlatformWriteBits are the open flag bits beyond the access mode that
 // change the path.
 const perlPlatformWriteBits = uint64(os.O_CREATE | os.O_TRUNC | os.O_APPEND)
+
+func getPerlPlatformFlags() []perlFlagConstant { return perlPlatformFlags[:] }

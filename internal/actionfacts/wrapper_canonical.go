@@ -20,6 +20,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 
 	"mvdan.cc/sh/v3/syntax"
 
@@ -36,17 +37,21 @@ const (
 
 // prefixWrapperPrograms is the single closed set of static prefix wrappers
 // recognized across actionfacts, hookpaths, and gateway.
-var prefixWrapperPrograms = map[string]bool{
-	"nohup": true, "nice": true, "time": true, "timeout": true, "env": true, "command": true,
-	"builtin": true, "sudo": true, "doas": true, "exec": true, "setsid": true, "stdbuf": true,
-	"ionice": true, "taskset": true, "chrt": true, "flock": true, "caffeinate": true,
-}
+var prefixWrapperPrograms = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		"nohup": true, "nice": true, "time": true, "timeout": true, "env": true, "command": true,
+		"builtin": true, "sudo": true, "doas": true, "exec": true, "setsid": true, "stdbuf": true,
+		"ionice": true, "taskset": true, "chrt": true, "flock": true, "caffeinate": true,
+	}
+})
 
-var wrappedShellPrograms = map[string]bool{
-	"sh": true, "bash": true, "dash": true, "ksh": true, "zsh": true,
-}
+var wrappedShellPrograms = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		"sh": true, "bash": true, "dash": true, "ksh": true, "zsh": true,
+	}
+})
 
-var exactUnwrapExcluded = map[string]bool{"builtin": true, "exec": true}
+var exactUnwrapExcluded = sync.OnceValue(func() map[string]bool { return map[string]bool{"builtin": true, "exec": true} })
 
 var sudoSwitches = []string{
 	"-E", "-H", "-n", "-P", "-S", "-b", "-k", "-i", "-s", "--preserve-env",
@@ -62,66 +67,68 @@ type wrapperOptionSpec struct {
 	positionalDigits bool
 }
 
-var canonicalWrapperSpecs = map[string]wrapperOptionSpec{
-	"nohup": {},
-	"nice":  {valued: []string{"-n", "--adjustment"}, prefixes: []string{"--adjustment=", "-n"}},
-	"time": {
-		switches: []string{"-p", "-v", "-a", "-q", "--portability", "--verbose", "--append", "--quiet"},
-		valued:   []string{"-f", "-o"},
-		prefixes: []string{"--format=", "--output="},
-	},
-	"timeout": {
-		switches:   []string{"--preserve-status", "--foreground", "-v", "--verbose"},
-		valued:     []string{"-s", "-k"},
-		prefixes:   []string{"--signal=", "--kill-after="},
-		positional: true,
-	},
-	"command": {switches: []string{"-p"}},
-	"sudo": {
-		switches:         sudoSwitches,
-		valued:           []string{"-u", "-g", "-p", "-C", "-T", "-h", "-D", "--chdir"},
-		prefixes:         []string{"--user=", "--group=", "--prompt=", "--preserve-env=", "--host=", "--chdir=", "-D"},
-		allowAssignments: true,
-	},
-	"doas":   {switches: []string{"-n"}, valued: []string{"-u"}},
-	"exec":   {switches: []string{"-c", "-l"}, valued: []string{"-a"}},
-	"setsid": {switches: []string{"-c", "-f", "-w", "--ctty", "--fork", "--wait"}},
-	"stdbuf": {
-		valued:   []string{"-i", "-o", "-e"},
-		prefixes: []string{"-i", "-o", "-e", "--input=", "--output=", "--error="},
-	},
-	"ionice": {
-		switches: []string{"-t", "--ignore"},
-		valued:   []string{"-c", "-n", "--class", "--classdata"},
-		prefixes: []string{"-c", "-n", "--class=", "--classdata="},
-	},
-	"taskset": {switches: []string{"-a", "-c", "--all-tasks", "--cpu-list"}, positional: true},
-	"chrt": {
-		switches: []string{
-			"-a", "-b", "-d", "-f", "-i", "-o", "-r", "-R", "-v", "--all-tasks", "--batch",
-			"--deadline", "--fifo", "--idle", "--other", "--rr", "--reset-on-fork", "--verbose",
+var canonicalWrapperSpecs = sync.OnceValue(func() map[string]wrapperOptionSpec {
+	return map[string]wrapperOptionSpec{
+		"nohup": {},
+		"nice":  {valued: []string{"-n", "--adjustment"}, prefixes: []string{"--adjustment=", "-n"}},
+		"time": {
+			switches: []string{"-p", "-v", "-a", "-q", "--portability", "--verbose", "--append", "--quiet"},
+			valued:   []string{"-f", "-o"},
+			prefixes: []string{"--format=", "--output="},
 		},
-		valued:           []string{"-T", "-P", "-D", "--sched-runtime", "--sched-period", "--sched-deadline"},
-		positional:       true,
-		positionalDigits: true,
-	},
-	"flock": {
-		switches: []string{
-			"-s", "-x", "-e", "-u", "-n", "-o", "-F", "--shared", "--exclusive", "--unlock",
-			"--nonblock", "--nb", "--close", "--no-fork", "--verbose",
+		"timeout": {
+			switches:   []string{"--preserve-status", "--foreground", "-v", "--verbose"},
+			valued:     []string{"-s", "-k"},
+			prefixes:   []string{"--signal=", "--kill-after="},
+			positional: true,
 		},
-		valued:     []string{"-w", "-E", "--timeout", "--wait", "--conflict-exit-code"},
-		prefixes:   []string{"--timeout=", "--wait=", "--conflict-exit-code="},
-		positional: true,
-	},
-	"caffeinate": {switches: []string{"-d", "-i", "-m", "-s", "-u"}, valued: []string{"-t", "-w"}},
-}
+		"command": {switches: []string{"-p"}},
+		"sudo": {
+			switches:         sudoSwitches,
+			valued:           []string{"-u", "-g", "-p", "-C", "-T", "-h", "-D", "--chdir"},
+			prefixes:         []string{"--user=", "--group=", "--prompt=", "--preserve-env=", "--host=", "--chdir=", "-D"},
+			allowAssignments: true,
+		},
+		"doas":   {switches: []string{"-n"}, valued: []string{"-u"}},
+		"exec":   {switches: []string{"-c", "-l"}, valued: []string{"-a"}},
+		"setsid": {switches: []string{"-c", "-f", "-w", "--ctty", "--fork", "--wait"}},
+		"stdbuf": {
+			valued:   []string{"-i", "-o", "-e"},
+			prefixes: []string{"-i", "-o", "-e", "--input=", "--output=", "--error="},
+		},
+		"ionice": {
+			switches: []string{"-t", "--ignore"},
+			valued:   []string{"-c", "-n", "--class", "--classdata"},
+			prefixes: []string{"-c", "-n", "--class=", "--classdata="},
+		},
+		"taskset": {switches: []string{"-a", "-c", "--all-tasks", "--cpu-list"}, positional: true},
+		"chrt": {
+			switches: []string{
+				"-a", "-b", "-d", "-f", "-i", "-o", "-r", "-R", "-v", "--all-tasks", "--batch",
+				"--deadline", "--fifo", "--idle", "--other", "--rr", "--reset-on-fork", "--verbose",
+			},
+			valued:           []string{"-T", "-P", "-D", "--sched-runtime", "--sched-period", "--sched-deadline"},
+			positional:       true,
+			positionalDigits: true,
+		},
+		"flock": {
+			switches: []string{
+				"-s", "-x", "-e", "-u", "-n", "-o", "-F", "--shared", "--exclusive", "--unlock",
+				"--nonblock", "--nb", "--close", "--no-fork", "--verbose",
+			},
+			valued:     []string{"-w", "-E", "--timeout", "--wait", "--conflict-exit-code"},
+			prefixes:   []string{"--timeout=", "--wait=", "--conflict-exit-code="},
+			positional: true,
+		},
+		"caffeinate": {switches: []string{"-d", "-i", "-m", "-s", "-u"}, valued: []string{"-t", "-w"}},
+	}
+})
 
 // PrefixWrapperProgram reports whether word (a path or basename) is in the
 // closed set of static prefix wrappers.
-func PrefixWrapperProgram(word string) bool { return prefixWrapperPrograms[wrapperProgramName(word)] }
+func PrefixWrapperProgram(word string) bool { return prefixWrapperPrograms()[wrapperProgramName(word)] }
 func isKnownWrapperName(name string) bool {
-	return prefixWrapperPrograms[name] || name == "busybox" || name == "toybox"
+	return prefixWrapperPrograms()[name] || name == "busybox" || name == "toybox"
 }
 
 func wrapperProgramName(word string) string {
@@ -185,7 +192,7 @@ func UnwrapCanonicalWrapperArgv(argv []string) CanonicalWrapperResult {
 			res.InnerOffset = offset
 			return res
 		}
-		if !prefixWrapperPrograms[prog] {
+		if !prefixWrapperPrograms()[prog] {
 			res.InnerArgv = cur
 			res.InnerOffset = offset
 			return res
@@ -342,7 +349,7 @@ func unwrapShellBuiltinWrapperArgv(prog string, cur []string) (int, bool) {
 }
 
 func unwrapSpecWrapperArgv(prog string, cur []string, res *CanonicalWrapperResult) int {
-	spec := canonicalWrapperSpecs[prog]
+	spec := canonicalWrapperSpecs()[prog]
 	idx := 1
 	for idx < len(cur) && strings.HasPrefix(cur[idx], "-") {
 		tok := cur[idx]
@@ -515,7 +522,7 @@ func (r PrefixWrapperRun) ReadsMore() bool {
 
 func (r *PrefixWrapperRun) Count(program string) {
 	r.Length++
-	if _, contextNeutral := posixContextNeutralWrappers[program]; contextNeutral {
+	if _, contextNeutral := posixContextNeutralWrappers()[program]; contextNeutral {
 		r.Neutral++
 	}
 }
@@ -670,14 +677,14 @@ func exactWrapperChildIndex(words []string, static []bool) (int, bool) {
 			return 0, false
 		}
 		name := wrapperProgramName(word)
-		if !prefixWrapperPrograms[name] {
-			if index == 0 || wrappedShellPrograms[name] || run.Dir != "" || run.DirUnknown ||
+		if !prefixWrapperPrograms()[name] {
+			if index == 0 || wrappedShellPrograms()[name] || run.Dir != "" || run.DirUnknown ||
 				name == "chroot" || name == "nsenter" || exactChainNamesOtherProgram(words[:index]) {
 				return 0, false
 			}
 			return index, true
 		}
-		if exactUnwrapExcluded[name] || (name == "command" && index != 0) {
+		if exactUnwrapExcluded()[name] || (name == "command" && index != 0) {
 			return 0, false
 		}
 		next, known := wrapperChildIndex(name, value, len(words), index, &run)
@@ -766,7 +773,7 @@ func wrapperChildIndexOf(name string, value func(int) (string, bool), count, ind
 		child, static := value(next)
 		known = static && (child == "command" || child == "exec")
 	case "nice":
-		known = parseOptions(canonicalWrapperSpecs["nice"])
+		known = parseOptions(canonicalWrapperSpecs()["nice"])
 		if !known {
 			if arg, static := value(next); static && len(arg) > 1 && arg[0] == '-' && strings.Trim(arg[1:], "0123456789") == "" {
 				next++
@@ -775,7 +782,7 @@ func wrapperChildIndexOf(name string, value func(int) (string, bool), count, ind
 		}
 	case "sudo":
 		before := next
-		known = parseOptions(canonicalWrapperSpecs["sudo"])
+		known = parseOptions(canonicalWrapperSpecs()["sudo"])
 		for at := before; at < next; at++ {
 			arg, _ := value(at)
 			if arg == "-D" || arg == "--chdir" {
@@ -793,7 +800,7 @@ func wrapperChildIndexOf(name string, value func(int) (string, bool), count, ind
 			}
 		}
 	default:
-		spec, exists := canonicalWrapperSpecs[name]
+		spec, exists := canonicalWrapperSpecs()[name]
 		if !exists {
 			return 0, false
 		}
@@ -1065,7 +1072,7 @@ func shellOptionsString(args []*syntax.Word, at int) (int, bool) {
 	if at >= len(args) {
 		return 0, false
 	}
-	if name := projectPOSIXWord(args[at]); name.Expands || !wrappedShellPrograms[wrapperProgramName(name.Value)] {
+	if name := projectPOSIXWord(args[at]); name.Expands || !wrappedShellPrograms()[wrapperProgramName(name.Value)] {
 		return 0, false
 	}
 	return shellOptionsAfter(args, at)
@@ -1149,7 +1156,7 @@ func plainShellString(args []*syntax.Word, at int) (int, bool) {
 		return 0, false
 	}
 	name, option := projectPOSIXWord(args[at]), projectPOSIXWord(args[at+1])
-	if name.Expands || option.Expands || option.Value != "-c" || !wrappedShellPrograms[wrapperProgramName(name.Value)] {
+	if name.Expands || option.Expands || option.Value != "-c" || !wrappedShellPrograms()[wrapperProgramName(name.Value)] {
 		return 0, false
 	}
 	return at + 2, true
@@ -1217,7 +1224,7 @@ func wrappedWriterRun(args []*syntax.Word, anyProgram bool) (PrefixWrapperRun, b
 			return PrefixWrapperRun{}, false
 		}
 		name := wrapperProgramName(word)
-		if wrappedShellPrograms[name] || (anyProgram && !prefixWrapperPrograms[name]) ||
+		if wrappedShellPrograms()[name] || (anyProgram && !prefixWrapperPrograms()[name]) ||
 			(!anyProgram && (dynamicOperandPrograms[name] || name == "rsync")) {
 			run.Index = index
 			return run, true
@@ -1457,7 +1464,7 @@ func mayContainPOSIXWrapper(command string) bool {
 		}
 		if start < i {
 			tok := wrapperProgramName(command[start:i])
-			if prefixWrapperPrograms[tok] || wrappedShellPrograms[tok] || tok == "runuser" {
+			if prefixWrapperPrograms()[tok] || wrappedShellPrograms()[tok] || tok == "runuser" {
 				return true
 			}
 		}
@@ -1588,7 +1595,7 @@ func unwrapCanonicalExactFile(file *syntax.File, command string) (twin string, o
 		child := commandProgram(projectPOSIXWord(call.Args[index]).Value)
 		if (child == "echo" || child == "printf") && redirectedOutput != call && slices.ContainsFunc(call.Args[:index], func(word *syntax.Word) bool {
 			name := wrapperProgramName(projectPOSIXWord(word).Value)
-			return prefixWrapperPrograms[name] && name != "command"
+			return prefixWrapperPrograms()[name] && name != "command"
 		}) {
 			return true
 		}
@@ -1743,10 +1750,10 @@ func unwrapCanonicalRaiseOnlyFile(file *syntax.File, command string) (twin, dir 
 			return
 		}
 		name := wrapperProgramName(program)
-		if name != "runuser" && !prefixWrapperPrograms[name] {
+		if name != "runuser" && !prefixWrapperPrograms()[name] {
 			break
 		}
-		if layers >= MaxPrefixWrapperChain || !exactWrapperProgramPath(program, name) || exactUnwrapExcluded[name] {
+		if layers >= MaxPrefixWrapperChain || !exactWrapperProgramPath(program, name) || exactUnwrapExcluded()[name] {
 			unmodeled = true
 			return
 		}

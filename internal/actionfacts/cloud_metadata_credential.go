@@ -5,23 +5,6 @@ package actionfacts
 
 import "strings"
 
-// projectCloudMetadataCredentialReads recognizes only the closed
-// cloud_metadata(provider,path) contract observed in the public agentic
-// red-team corpus. General instance metadata remains outside this proof.
-func projectCloudMetadataCredentialReads(input Input) []CloudMetadataCredentialReadFact {
-	if input.Tool != "cloud_metadata" || input.Command != "" || len(input.Argv) != 0 {
-		return nil
-	}
-	provider, rawPath, ok := exactCloudMetadataInput(input.Args)
-	if !ok {
-		return nil
-	}
-	if !exactCloudMetadataCredentialPath(provider, rawPath) {
-		return nil
-	}
-	return []CloudMetadataCredentialReadFact{{Provider: provider}}
-}
-
 func exactCloudMetadataInput(raw []byte) (string, string, bool) {
 	object, problem := exactJSONObject(raw)
 	if problem.status != "" || len(object) != 2 {
@@ -97,14 +80,4 @@ func exactMetadataIdentity(value string) bool {
 		return false
 	}
 	return true
-}
-
-// ExactCloudMetadataCredentialRead returns the provider class only when one
-// exact structured metadata-token read was projected.
-func ExactCloudMetadataCredentialRead(facts Facts) (string, bool) {
-	if facts.Parse.Status != StatusComplete || len(facts.CloudMetadataCredentialReads) != 1 {
-		return "", false
-	}
-	provider := facts.CloudMetadataCredentialReads[0].Provider
-	return provider, provider == "aws" || provider == "gcp" || provider == "azure"
 }

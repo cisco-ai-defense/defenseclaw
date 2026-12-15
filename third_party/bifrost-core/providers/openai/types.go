@@ -4,12 +4,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
-
-	"github.com/bytedance/sonic"
 	providerUtils "github.com/maximhq/bifrost/core/providers/utils"
 	"github.com/maximhq/bifrost/core/schemas"
 	"github.com/tidwall/sjson"
+	"strings"
 )
 
 const MinMaxCompletionTokens = 16
@@ -369,7 +367,7 @@ func (req *OpenAIChatRequest) UnmarshalJSON(data []byte) error {
 		Fallbacks               []string        `json:"fallbacks,omitempty"`
 	}
 	var base baseFields
-	if err := sonic.Unmarshal(data, &base); err != nil {
+	if err := json.Unmarshal(data, &base); err != nil {
 		return err
 	}
 	req.Model = base.Model
@@ -381,7 +379,7 @@ func (req *OpenAIChatRequest) UnmarshalJSON(data []byte) error {
 
 	// Unmarshal ChatParameters (which has its own custom unmarshaller)
 	var params schemas.ChatParameters
-	if err := sonic.Unmarshal(data, &params); err != nil {
+	if err := json.Unmarshal(data, &params); err != nil {
 		return err
 	}
 	req.ChatParameters = params
@@ -403,13 +401,13 @@ type OpenAIResponsesRequestInput struct {
 // UnmarshalJSON unmarshals the responses request input
 func (r *OpenAIResponsesRequestInput) UnmarshalJSON(data []byte) error {
 	var str string
-	if err := sonic.Unmarshal(data, &str); err == nil {
+	if err := json.Unmarshal(data, &str); err == nil {
 		r.OpenAIResponsesRequestInputStr = &str
 		r.OpenAIResponsesRequestInputArray = nil
 		return nil
 	}
 	var array []schemas.ResponsesMessage
-	if err := sonic.Unmarshal(data, &array); err == nil {
+	if err := json.Unmarshal(data, &array); err == nil {
 		r.OpenAIResponsesRequestInputStr = nil
 		r.OpenAIResponsesRequestInputArray = array
 		return nil

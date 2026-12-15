@@ -163,7 +163,7 @@ func TestMigrateConnectorSelectionLeavesSecureClientPrimaryUnchanged(t *testing.
 		cfg.Guardrail.Connectors = map[string]PerConnectorGuardrailConfig{"codex": {}, "kiro": {}}
 		return cfg
 	}
-	// The load passes resolvesToSecureClient(cfg, pin) as the second argument.
+	// The load passes resolvesToSecureClientOn(host, cfg, pin) as the second argument.
 	sc := build()
 	migrateConnectorSelection(sc, true)
 	if got := sc.activeConnector(); got != "codex" {

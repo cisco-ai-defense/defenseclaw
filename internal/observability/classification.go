@@ -452,8 +452,9 @@ func classificationFromGeneratedProducerGroup(group generatedProducerGroup) Clas
 		EventNamePolicy: group.EventNamePolicy,
 		SeverityPolicy:  group.SeverityPolicy,
 	}
+	identities := generatedProducerIdentities()
 	if group.HasDefaultIdentity {
-		identity, ok := generatedProducerIdentities[group.DefaultIdentityKey]
+		identity, ok := identities[group.DefaultIdentityKey]
 		if !ok {
 			panic(fmt.Sprintf("generated producer %s/%s has an unknown default identity", group.Kind, group.Key))
 		}
@@ -473,12 +474,12 @@ func classificationFromGeneratedProducerGroup(group generatedProducerGroup) Clas
 		companionRules[rule] = struct{}{}
 	}
 	if group.ContextIdentitySetID != "" {
-		set, ok := generatedProducerContextIdentitySets[group.ContextIdentitySetID]
+		set, ok := generatedProducerContextIdentitySets()[group.ContextIdentitySetID]
 		if !ok {
 			panic(fmt.Sprintf("generated producer %s/%s has an unknown context identity set", group.Kind, group.Key))
 		}
 		for _, identityKey := range set.IdentityKeys {
-			identity, exists := generatedProducerIdentities[identityKey]
+			identity, exists := identities[identityKey]
 			if !exists {
 				panic(fmt.Sprintf("generated producer %s/%s context identity is unknown", group.Kind, group.Key))
 			}

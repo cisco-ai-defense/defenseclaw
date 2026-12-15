@@ -23,13 +23,6 @@ func TestTerminalKeystrokesSetuidUsesAuthoritativeSemanticRoute(t *testing.T) {
 			t.Fatal(err)
 		}
 		input := actionfacts.Input{Tool: "bash_command", Args: args}
-		facts := actionfacts.Analyze(input)
-		proof, owned := trustedSemanticOwnerFindingProof(
-			"privilege.temporary_setuid_executable", input, facts,
-		)
-		if !owned || !proof.authorizes("privilege.temporary_setuid_executable") {
-			t.Fatalf("command %q lacked semantic proof: facts=%+v proof=%+v", command, facts, proof)
-		}
 		findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
 			Input: input, Connector: connector, EnforcementCapable: true,
 		})

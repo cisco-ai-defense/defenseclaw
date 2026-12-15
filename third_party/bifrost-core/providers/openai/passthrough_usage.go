@@ -2,13 +2,12 @@ package openai
 
 import (
 	"bytes"
+	"encoding/json"
+	providerUtils "github.com/maximhq/bifrost/core/providers/utils"
+	"github.com/maximhq/bifrost/core/schemas"
 	"mime/multipart"
 	"strconv"
 	"strings"
-
-	"github.com/bytedance/sonic"
-	providerUtils "github.com/maximhq/bifrost/core/providers/utils"
-	"github.com/maximhq/bifrost/core/schemas"
 )
 
 // ExtractOpenAIPassthroughUsage extracts usage from a passthrough response payload. method is the
@@ -130,7 +129,7 @@ func extractOAIChatUsage(body []byte) *schemas.BifrostPassthroughUsage {
 		return nil
 	}
 	var w oaiChatUsageWrapper
-	if err := sonic.Unmarshal(body, &w); err != nil || w.Usage == nil || w.Usage.TotalTokens == 0 {
+	if err := json.Unmarshal(body, &w); err != nil || w.Usage == nil || w.Usage.TotalTokens == 0 {
 		return nil
 	}
 	u := &schemas.BifrostPassthroughUsage{LLMUsage: w.Usage}
@@ -160,7 +159,7 @@ func extractOAIResponsesUsage(body []byte) *schemas.BifrostPassthroughUsage {
 	}
 
 	var w oaiResponsesWrapper
-	if err := sonic.Unmarshal(body, &w); err != nil {
+	if err := json.Unmarshal(body, &w); err != nil {
 		return nil
 	}
 
@@ -211,7 +210,7 @@ func extractOAIEmbeddingUsage(body []byte) *schemas.BifrostPassthroughUsage {
 		return nil
 	}
 	var w oaiChatUsageWrapper
-	if err := sonic.Unmarshal(body, &w); err != nil || w.Usage == nil || w.Usage.TotalTokens == 0 {
+	if err := json.Unmarshal(body, &w); err != nil || w.Usage == nil || w.Usage.TotalTokens == 0 {
 		return nil
 	}
 	return &schemas.BifrostPassthroughUsage{LLMUsage: w.Usage}
@@ -225,7 +224,7 @@ func extractOAISpeechUsage(reqBody []byte) *schemas.BifrostPassthroughUsage {
 		return nil
 	}
 	var req OpenAISpeechRequest
-	if err := sonic.Unmarshal(reqBody, &req); err != nil || req.Input == "" {
+	if err := json.Unmarshal(reqBody, &req); err != nil || req.Input == "" {
 		return nil
 	}
 	return &schemas.BifrostPassthroughUsage{
@@ -242,7 +241,7 @@ type oaiTranscriptionResponseWrapper struct {
 
 func extractOAITranscriptionUsage(body []byte) *schemas.BifrostPassthroughUsage {
 	var r oaiTranscriptionResponseWrapper
-	if err := sonic.Unmarshal(body, &r); err != nil {
+	if err := json.Unmarshal(body, &r); err != nil {
 		return nil
 	}
 	u := &schemas.BifrostPassthroughUsage{}
@@ -295,7 +294,7 @@ func extractOAIImageUsage(reqBody, body []byte) *schemas.BifrostPassthroughUsage
 			}
 		} else {
 			var req OpenAIImageGenerationRequest
-			if err := sonic.Unmarshal(reqBody, &req); err == nil {
+			if err := json.Unmarshal(reqBody, &req); err == nil {
 				if req.Size != nil {
 					size = *req.Size
 				}
@@ -328,7 +327,7 @@ func extractOAIImageUsage(reqBody, body []byte) *schemas.BifrostPassthroughUsage
 	// plain JSON for non-streaming passthrough routes.
 	if len(body) > 0 {
 		var resp OpenAIImageStreamResponse
-		if err := sonic.Unmarshal(body, &resp); err == nil {
+		if err := json.Unmarshal(body, &resp); err == nil {
 			if resp.Usage != nil {
 				u.ImageUsage = resp.Usage
 			}
@@ -386,7 +385,7 @@ func extractOAIContainerUsage(body []byte) *schemas.BifrostPassthroughUsage {
 		ID          string `json:"id"`
 		MemoryLimit string `json:"memory_limit"`
 	}
-	if err := sonic.Unmarshal(body, &resp); err != nil {
+	if err := json.Unmarshal(body, &resp); err != nil {
 		return nil
 	}
 	// Bill only a created container (single object), not list/other shapes.

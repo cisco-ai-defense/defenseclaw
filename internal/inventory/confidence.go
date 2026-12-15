@@ -39,7 +39,7 @@ import (
 // where LR_i is read from `params.Policy.Detectors[signal.Detector]`,
 // quality_i is `signal.Evidence[*].Quality` (or 1.0 when unset), and
 // specificity_i is the signature's `Specificity` (defaults to 0.7
-// from normalizeAISignature). Presence additionally multiplies the
+// from aicatalog.NormalizeAISignature). Presence additionally multiplies the
 // LR exponent by an exponential recency factor based on
 // `Now - signal.LastSeen` (or `signal.LastActiveAt` if set).
 //

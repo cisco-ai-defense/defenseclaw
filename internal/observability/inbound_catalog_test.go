@@ -272,7 +272,9 @@ func TestInboundCatalogImportContextsAreOrdinaryAndConcrete(t *testing.T) {
 			t.Fatalf("context %q descriptor identity mismatch", view.ID())
 		}
 		typeOf := reflect.TypeOf(context.descriptor)
-		if typeOf.Kind() != reflect.Struct || typeOf.NumField() != 0 || typeOf.String() != context.descriptorType {
+		if typeOf.Kind() != reflect.Struct || typeOf != reflect.TypeOf(generatedLogDescriptor{}) ||
+			typeOf.NumField() != 1 || typeOf.Field(0).PkgPath == "" || typeOf.Field(0).Type.Kind() != reflect.String ||
+			typeOf.String() != context.descriptorType {
 			t.Fatalf("context %q descriptor binding = %v/%q", view.ID(), typeOf, context.descriptorType)
 		}
 	}

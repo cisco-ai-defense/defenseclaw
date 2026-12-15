@@ -25,12 +25,14 @@ import (
 
 // hookAuditCommitBudget is the most audit.db commits one Claude Code
 // PreToolUse may make (B-26 writes). At 9747dbd11f a call made 25 commits and
-// wrote 548 WAL frames: one per generated metric among them. A metric batch
-// now commits the correlation observations of all its records at once, so a
-// call makes 16. A change that adds a commit per call fails here: under a
-// flood every commit is more WAL for the checkpoint to copy while it holds
-// the audit writer (GAP-0247).
-const hookAuditCommitBudget = 16
+// wrote 548 WAL frames: one per generated metric among them. CallWriteBatch
+// brought it to 4 commits, and coalescing ToolChainRepository.PreparePending
+// and correlation receipt acceptance into the call's batch flush (#1384)
+// brought it to 2 commits per call (correlation occurrence + batched audit
+// flush). A change that adds a commit per call fails here: under a flood every
+// commit is more WAL for the checkpoint to copy while it holds the audit
+// writer (GAP-0247).
+const hookAuditCommitBudget = 2
 
 // walCommits counts the commit frames a WAL file gained from before to after.
 // ok is false when the log restarted in between (a new salt), so the frames

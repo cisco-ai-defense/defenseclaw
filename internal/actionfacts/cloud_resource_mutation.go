@@ -111,7 +111,7 @@ func exactCloudAuditResourceMutationInput(tool string, raw json.RawMessage) []Cl
 	var operation CloudResourceMutationOperation
 	switch tool {
 	case "aws.cloudtrail_event":
-		if !exactObjectKeys(object, cloudAuditOuterKeys) || exactString(object["provider"]) != "aws" ||
+		if !exactObjectKeys(object, cloudAuditOuterKeys()) || exactString(object["provider"]) != "aws" ||
 			exactString(object["event_source"]) != "ec2.amazonaws.com" || exactString(object["event_name"]) != "DeleteVolume" ||
 			!successfulCloudAuditStatus(object["status"]) {
 			return nil

@@ -6,15 +6,13 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"strings"
-	"sync"
-	"time"
-
-	"github.com/bytedance/sonic"
 	"github.com/google/uuid"
 	"github.com/maximhq/bifrost/core/providers/anthropic"
 	providerUtils "github.com/maximhq/bifrost/core/providers/utils"
 	"github.com/maximhq/bifrost/core/schemas"
+	"strings"
+	"sync"
+	"time"
 )
 
 // BedrockResponsesStreamState tracks state during streaming conversion for responses API
@@ -1965,12 +1963,12 @@ func (request *BedrockConverseRequest) ToBifrostResponsesRequest(ctx *schemas.Bi
 				// Handle different types for InputSchema.JSON
 				if len(tool.ToolSpec.InputSchema.JSON) > 0 {
 					var params schemas.ToolFunctionParameters
-					if err := sonic.Unmarshal(tool.ToolSpec.InputSchema.JSON, &params); err == nil {
+					if err := json.Unmarshal(tool.ToolSpec.InputSchema.JSON, &params); err == nil {
 						bifrostTool.ResponsesToolFunction.Parameters = &params
 					} else {
 						// Fallback: unmarshal as map and convert
 						var paramsMap map[string]interface{}
-						if err := sonic.Unmarshal(tool.ToolSpec.InputSchema.JSON, &paramsMap); err == nil {
+						if err := json.Unmarshal(tool.ToolSpec.InputSchema.JSON, &paramsMap); err == nil {
 							params := convertMapToToolFunctionParameters(paramsMap)
 							bifrostTool.ResponsesToolFunction.Parameters = params
 						}
@@ -2862,12 +2860,12 @@ func extractBedrockTrace(v interface{}) *BedrockConverseTrace {
 	if t, ok := v.(*BedrockConverseTrace); ok {
 		return t
 	}
-	b, err := sonic.Marshal(v)
+	b, err := json.Marshal(v)
 	if err != nil {
 		return nil
 	}
 	var t BedrockConverseTrace
-	if err := sonic.Unmarshal(b, &t); err != nil {
+	if err := json.Unmarshal(b, &t); err != nil {
 		return nil
 	}
 	return &t

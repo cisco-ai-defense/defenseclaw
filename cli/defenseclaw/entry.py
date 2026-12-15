@@ -104,10 +104,29 @@ def main() -> None:
         sys.exit(run(argv))
     if argv == ["--version"]:
         # Click's --version answer for the root group, without importing
-        # every command module first (about 330 ms).
+        # Click or any command module first.
         from defenseclaw import __version__
 
         sys.stdout.write(f"defenseclaw, version {__version__}\n")
+        sys.stdout.flush()
+        _notice(argv)
+        sys.exit(0)
+    if argv == ["--version-json"]:
+        # Installer/setup version probe without importing Click or the command tree.
+        import json
+
+        from defenseclaw import __version__
+
+        record = json.dumps(
+            {
+                "schema_version": 1,
+                "name": "defenseclaw-cli",
+                "version": __version__,
+            },
+            separators=(",", ":"),
+            sort_keys=True,
+        )
+        sys.stdout.write(record + "\n")
         sys.stdout.flush()
         _notice(argv)
         sys.exit(0)
@@ -128,6 +147,11 @@ def _notice(argv: list[str]) -> None:
     # so the notice module may be gone by now: a finished uninstall printed a
     # ModuleNotFoundError traceback and exited 1.
     if argv and argv[0] == "uninstall":
+        return
+    try:
+        if not (sys.stdout.isatty() and sys.stderr.isatty()):
+            return
+    except Exception:  # noqa: BLE001 - closed or custom stream
         return
     try:
         from defenseclaw.update_notice import maybe_print

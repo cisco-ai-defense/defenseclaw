@@ -3,12 +3,10 @@ package anthropic
 import (
 	"encoding/json"
 	"fmt"
-	"strings"
-	"time"
-
-	"github.com/bytedance/sonic"
 	providerUtils "github.com/maximhq/bifrost/core/providers/utils"
 	"github.com/maximhq/bifrost/core/schemas"
+	"strings"
+	"time"
 )
 
 // convertFunctionToolToAnthropic turns an OpenAI-style function tool
@@ -307,7 +305,7 @@ func ToAnthropicChatRequest(ctx *schemas.BifrostContext, bifrostReq *schemas.Bif
 		// feedback on malformed config instead of a silent drop.
 		if len(bifrostReq.Params.ContextManagement) > 0 {
 			var cm ContextManagement
-			if err := sonic.Unmarshal(bifrostReq.Params.ContextManagement, &cm); err != nil {
+			if err := json.Unmarshal(bifrostReq.Params.ContextManagement, &cm); err != nil {
 				return nil, fmt.Errorf("context_management: failed to parse: %w", err)
 			}
 			anthropicReq.ContextManagement = &cm
@@ -317,7 +315,7 @@ func ToAnthropicChatRequest(ctx *schemas.BifrostContext, bifrostReq *schemas.Bif
 				anthropicReq.ContextManagement = cm
 			} else if data, err := providerUtils.MarshalSorted(cmVal); err == nil {
 				var cm ContextManagement
-				if sonic.Unmarshal(data, &cm) == nil {
+				if json.Unmarshal(data, &cm) == nil {
 					delete(anthropicReq.ExtraParams, "context_management")
 					anthropicReq.ContextManagement = &cm
 				}
@@ -370,7 +368,7 @@ func ToAnthropicChatRequest(ctx *schemas.BifrostContext, bifrostReq *schemas.Bif
 			default:
 				if data, err := providerUtils.MarshalSorted(v); err == nil {
 					var d AnthropicDiagnostics
-					if sonic.Unmarshal(data, &d) == nil {
+					if json.Unmarshal(data, &d) == nil {
 						anthropicReq.Diagnostics = &d
 						parsed = true
 					}
@@ -393,7 +391,7 @@ func ToAnthropicChatRequest(ctx *schemas.BifrostContext, bifrostReq *schemas.Bif
 				natives = v
 			default:
 				if data, err := providerUtils.MarshalSorted(v); err == nil {
-					_ = sonic.Unmarshal(data, &natives)
+					_ = json.Unmarshal(data, &natives)
 				}
 			}
 			if len(natives) > 0 {

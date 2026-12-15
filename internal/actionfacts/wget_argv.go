@@ -20,6 +20,7 @@ import (
 	"math"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 type wgetArgvValue struct {
@@ -188,114 +189,118 @@ type wgetOptionSpec struct {
 	validateFinal bool
 }
 
-var wgetShortOptionSpecs = map[byte]wgetOptionSpec{
-	'A': wgetValueSpec("--accept", true, nil),
-	'B': wgetValueSpec("--base", false, nil),
-	'D': wgetValueSpec("--domains", true, nil),
-	'E': wgetFlagSpec("--adjust-extension", wgetEffectNone, true),
-	'F': wgetFlagSpec("--force-html", wgetEffectNone, true),
-	'H': wgetFlagSpec("--span-hosts", wgetEffectNone, true),
-	'I': wgetValueSpec("--include-directories", true, nil),
-	'K': wgetFlagSpec("--backup-converted", wgetEffectNone, true),
-	'L': wgetFlagSpec("--relative", wgetEffectNone, true),
-	'N': wgetFlagSpec("--timestamping", wgetEffectTimestamping, true),
-	'O': wgetFinalEffectValueSpec("--output-document", wgetEffectOutputDocument, nil),
-	'P': wgetValueSpec("--directory-prefix", false, nil),
-	'Q': wgetValueSpec("--quota", false, validWgetBytes),
-	'R': wgetValueSpec("--reject", true, nil),
-	'S': wgetFlagSpec("--server-response", wgetEffectNone, true),
-	'T': wgetValueSpec("--timeout", false, validWgetTime),
-	'U': wgetValueSpec("--user-agent", true, validWgetUserAgent),
-	'V': wgetFlagSpec("--version", wgetEffectPreview, true),
-	'X': wgetValueSpec("--exclude-directories", true, nil),
-	'Y': wgetEffectValueSpec("--proxy", false, wgetEffectProxy, validWgetBoolean),
-	'a': wgetFinalEffectValueSpec("--append-output", wgetEffectLogOutput, nil),
-	'b': wgetFlagSpec("--background", wgetEffectBackground, true),
-	'c': wgetFlagSpec("--continue", wgetEffectNone, true),
-	'd': wgetFlagSpec("--debug", wgetEffectNone, true),
-	'e': wgetEffectValueSpec("--execute", false, wgetEffectExecute, nil),
-	'h': wgetFlagSpec("--help", wgetEffectPreview, true),
-	'i': wgetFinalEffectValueSpec("--input-file", wgetEffectInputFile, nil),
-	'k': wgetFlagSpec("--convert-links", wgetEffectConvertLinks, true),
-	'l': wgetValueSpec("--level", false, validWgetCount),
-	'm': wgetFlagSpec("--mirror", wgetEffectMirror, true),
-	'n': wgetEffectValueSpec("--no", false, wgetEffectNoBundle, validWgetNoBundle),
-	'o': wgetFinalEffectValueSpec("--output-file", wgetEffectLogOutput, nil),
-	'p': wgetFlagSpec("--page-requisites", wgetEffectPageRequisites, true),
-	'q': wgetFlagSpec("--quiet", wgetEffectQuiet, true),
-	'r': wgetFlagSpec("--recursive", wgetEffectRecursive, true),
-	't': wgetValueSpec("--tries", false, validWgetCount),
-	'v': wgetFlagSpec("--verbose", wgetEffectVerbose, true),
-	'w': wgetValueSpec("--wait", false, validWgetTime),
-	'x': wgetFlagSpec("--force-directories", wgetEffectNone, true),
-	'4': wgetFlagSpec("--inet4-only", wgetEffectIPv4, true),
-	'6': wgetFlagSpec("--inet6-only", wgetEffectIPv6, true),
-}
+var wgetShortOptionSpecs = sync.OnceValue(func() map[byte]wgetOptionSpec {
+	return map[byte]wgetOptionSpec{
+		'A': wgetValueSpec("--accept", true, nil),
+		'B': wgetValueSpec("--base", false, nil),
+		'D': wgetValueSpec("--domains", true, nil),
+		'E': wgetFlagSpec("--adjust-extension", wgetEffectNone, true),
+		'F': wgetFlagSpec("--force-html", wgetEffectNone, true),
+		'H': wgetFlagSpec("--span-hosts", wgetEffectNone, true),
+		'I': wgetValueSpec("--include-directories", true, nil),
+		'K': wgetFlagSpec("--backup-converted", wgetEffectNone, true),
+		'L': wgetFlagSpec("--relative", wgetEffectNone, true),
+		'N': wgetFlagSpec("--timestamping", wgetEffectTimestamping, true),
+		'O': wgetFinalEffectValueSpec("--output-document", wgetEffectOutputDocument, nil),
+		'P': wgetValueSpec("--directory-prefix", false, nil),
+		'Q': wgetValueSpec("--quota", false, validWgetBytes),
+		'R': wgetValueSpec("--reject", true, nil),
+		'S': wgetFlagSpec("--server-response", wgetEffectNone, true),
+		'T': wgetValueSpec("--timeout", false, validWgetTime),
+		'U': wgetValueSpec("--user-agent", true, validWgetUserAgent),
+		'V': wgetFlagSpec("--version", wgetEffectPreview, true),
+		'X': wgetValueSpec("--exclude-directories", true, nil),
+		'Y': wgetEffectValueSpec("--proxy", false, wgetEffectProxy, validWgetBoolean),
+		'a': wgetFinalEffectValueSpec("--append-output", wgetEffectLogOutput, nil),
+		'b': wgetFlagSpec("--background", wgetEffectBackground, true),
+		'c': wgetFlagSpec("--continue", wgetEffectNone, true),
+		'd': wgetFlagSpec("--debug", wgetEffectNone, true),
+		'e': wgetEffectValueSpec("--execute", false, wgetEffectExecute, nil),
+		'h': wgetFlagSpec("--help", wgetEffectPreview, true),
+		'i': wgetFinalEffectValueSpec("--input-file", wgetEffectInputFile, nil),
+		'k': wgetFlagSpec("--convert-links", wgetEffectConvertLinks, true),
+		'l': wgetValueSpec("--level", false, validWgetCount),
+		'm': wgetFlagSpec("--mirror", wgetEffectMirror, true),
+		'n': wgetEffectValueSpec("--no", false, wgetEffectNoBundle, validWgetNoBundle),
+		'o': wgetFinalEffectValueSpec("--output-file", wgetEffectLogOutput, nil),
+		'p': wgetFlagSpec("--page-requisites", wgetEffectPageRequisites, true),
+		'q': wgetFlagSpec("--quiet", wgetEffectQuiet, true),
+		'r': wgetFlagSpec("--recursive", wgetEffectRecursive, true),
+		't': wgetValueSpec("--tries", false, validWgetCount),
+		'v': wgetFlagSpec("--verbose", wgetEffectVerbose, true),
+		'w': wgetValueSpec("--wait", false, validWgetTime),
+		'x': wgetFlagSpec("--force-directories", wgetEffectNone, true),
+		'4': wgetFlagSpec("--inet4-only", wgetEffectIPv4, true),
+		'6': wgetFlagSpec("--inet6-only", wgetEffectIPv6, true),
+	}
+})
 
-var wgetLongOptionSpecs = map[string]wgetOptionSpec{
-	"accept":               wgetValueSpec("--accept", true, nil),
-	"adjust-extension":     wgetBooleanSpec("--adjust-extension", wgetEffectNone),
-	"append-output":        wgetFinalEffectValueSpec("--append-output", wgetEffectLogOutput, nil),
-	"background":           wgetBooleanSpec("--background", wgetEffectBackground),
-	"backup-converted":     wgetBooleanSpec("--backup-converted", wgetEffectNone),
-	"base":                 wgetValueSpec("--base", false, nil),
-	"bind-address":         wgetValueSpec("--bind-address", false, nil),
-	"body-data":            wgetEffectValueSpec("--body-data", true, wgetEffectBodyData, nil),
-	"body-file":            wgetFinalEffectValueSpec("--body-file", wgetEffectBodyFile, nil),
-	"config":               wgetEffectValueSpec("--config", false, wgetEffectConfigFile, nil),
-	"content-disposition":  wgetBooleanSpec("--content-disposition", wgetEffectNone),
-	"continue":             wgetBooleanSpec("--continue", wgetEffectNone),
-	"convert-links":        wgetBooleanSpec("--convert-links", wgetEffectConvertLinks),
-	"debug":                wgetBooleanSpec("--debug", wgetEffectNone),
-	"directory-prefix":     wgetValueSpec("--directory-prefix", false, nil),
-	"domains":              wgetValueSpec("--domains", true, nil),
-	"execute":              wgetEffectValueSpec("--execute", false, wgetEffectExecute, nil),
-	"exclude-directories":  wgetValueSpec("--exclude-directories", true, nil),
-	"force-directories":    wgetBooleanSpec("--force-directories", wgetEffectNone),
-	"force-html":           wgetBooleanSpec("--force-html", wgetEffectNone),
-	"ftp-password":         wgetValueSpec("--ftp-password", true, nil),
-	"ftp-user":             wgetValueSpec("--ftp-user", true, nil),
-	"header":               wgetValueSpec("--header", true, validWgetHeader),
-	"help":                 wgetFlagSpec("--help", wgetEffectPreview, true),
-	"http-password":        wgetValueSpec("--http-password", true, nil),
-	"http-user":            wgetValueSpec("--http-user", true, nil),
-	"include-directories":  wgetValueSpec("--include-directories", true, nil),
-	"inet4-only":           wgetBooleanSpec("--inet4-only", wgetEffectIPv4),
-	"inet6-only":           wgetBooleanSpec("--inet6-only", wgetEffectIPv6),
-	"input-file":           wgetFinalEffectValueSpec("--input-file", wgetEffectInputFile, nil),
-	"level":                wgetValueSpec("--level", false, validWgetCount),
-	"method":               wgetFinalEffectValueSpec("--method", wgetEffectMethod, validWgetMethod),
-	"mirror":               wgetBooleanSpec("--mirror", wgetEffectMirror),
-	"no-check-certificate": wgetFlagSpec("--no-check-certificate", wgetEffectNone, true),
-	"no-clobber":           wgetBooleanSpec("--no-clobber", wgetEffectNoClobber),
-	"no-config":            wgetBooleanSpec("--no-config", wgetEffectNone),
-	"output-document":      wgetFinalEffectValueSpec("--output-document", wgetEffectOutputDocument, nil),
-	"output-file":          wgetFinalEffectValueSpec("--output-file", wgetEffectLogOutput, nil),
-	"page-requisites":      wgetBooleanSpec("--page-requisites", wgetEffectPageRequisites),
-	"password":             wgetValueSpec("--password", true, nil),
-	"post-data":            wgetEffectValueSpec("--post-data", true, wgetEffectPostData, nil),
-	"post-file":            wgetFinalEffectValueSpec("--post-file", wgetEffectPostFile, nil),
-	"proxy":                wgetBooleanSpec("--proxy", wgetEffectProxy),
-	"proxy-password":       wgetValueSpec("--proxy-password", true, nil),
-	"proxy-user":           wgetValueSpec("--proxy-user", true, nil),
-	"quiet":                wgetBooleanSpec("--quiet", wgetEffectQuiet),
-	"quota":                wgetValueSpec("--quota", false, validWgetBytes),
-	"recursive":            wgetBooleanSpec("--recursive", wgetEffectRecursive),
-	"referer":              wgetValueSpec("--referer", true, nil),
-	"reject":               wgetValueSpec("--reject", true, nil),
-	"relative":             wgetBooleanSpec("--relative", wgetEffectNone),
-	"server-response":      wgetBooleanSpec("--server-response", wgetEffectNone),
-	"span-hosts":           wgetBooleanSpec("--span-hosts", wgetEffectNone),
-	"spider":               wgetBooleanSpec("--spider", wgetEffectSpider),
-	"timestamping":         wgetBooleanSpec("--timestamping", wgetEffectTimestamping),
-	"timeout":              wgetValueSpec("--timeout", false, validWgetTime),
-	"tries":                wgetValueSpec("--tries", false, validWgetCount),
-	"user":                 wgetValueSpec("--user", true, nil),
-	"user-agent":           wgetValueSpec("--user-agent", true, validWgetUserAgent),
-	"verbose":              wgetBooleanSpec("--verbose", wgetEffectVerbose),
-	"version":              wgetFlagSpec("--version", wgetEffectPreview, true),
-	"wait":                 wgetValueSpec("--wait", false, validWgetTime),
-}
+var wgetLongOptionSpecs = sync.OnceValue(func() map[string]wgetOptionSpec {
+	return map[string]wgetOptionSpec{
+		"accept":               wgetValueSpec("--accept", true, nil),
+		"adjust-extension":     wgetBooleanSpec("--adjust-extension", wgetEffectNone),
+		"append-output":        wgetFinalEffectValueSpec("--append-output", wgetEffectLogOutput, nil),
+		"background":           wgetBooleanSpec("--background", wgetEffectBackground),
+		"backup-converted":     wgetBooleanSpec("--backup-converted", wgetEffectNone),
+		"base":                 wgetValueSpec("--base", false, nil),
+		"bind-address":         wgetValueSpec("--bind-address", false, nil),
+		"body-data":            wgetEffectValueSpec("--body-data", true, wgetEffectBodyData, nil),
+		"body-file":            wgetFinalEffectValueSpec("--body-file", wgetEffectBodyFile, nil),
+		"config":               wgetEffectValueSpec("--config", false, wgetEffectConfigFile, nil),
+		"content-disposition":  wgetBooleanSpec("--content-disposition", wgetEffectNone),
+		"continue":             wgetBooleanSpec("--continue", wgetEffectNone),
+		"convert-links":        wgetBooleanSpec("--convert-links", wgetEffectConvertLinks),
+		"debug":                wgetBooleanSpec("--debug", wgetEffectNone),
+		"directory-prefix":     wgetValueSpec("--directory-prefix", false, nil),
+		"domains":              wgetValueSpec("--domains", true, nil),
+		"execute":              wgetEffectValueSpec("--execute", false, wgetEffectExecute, nil),
+		"exclude-directories":  wgetValueSpec("--exclude-directories", true, nil),
+		"force-directories":    wgetBooleanSpec("--force-directories", wgetEffectNone),
+		"force-html":           wgetBooleanSpec("--force-html", wgetEffectNone),
+		"ftp-password":         wgetValueSpec("--ftp-password", true, nil),
+		"ftp-user":             wgetValueSpec("--ftp-user", true, nil),
+		"header":               wgetValueSpec("--header", true, validWgetHeader),
+		"help":                 wgetFlagSpec("--help", wgetEffectPreview, true),
+		"http-password":        wgetValueSpec("--http-password", true, nil),
+		"http-user":            wgetValueSpec("--http-user", true, nil),
+		"include-directories":  wgetValueSpec("--include-directories", true, nil),
+		"inet4-only":           wgetBooleanSpec("--inet4-only", wgetEffectIPv4),
+		"inet6-only":           wgetBooleanSpec("--inet6-only", wgetEffectIPv6),
+		"input-file":           wgetFinalEffectValueSpec("--input-file", wgetEffectInputFile, nil),
+		"level":                wgetValueSpec("--level", false, validWgetCount),
+		"method":               wgetFinalEffectValueSpec("--method", wgetEffectMethod, validWgetMethod),
+		"mirror":               wgetBooleanSpec("--mirror", wgetEffectMirror),
+		"no-check-certificate": wgetFlagSpec("--no-check-certificate", wgetEffectNone, true),
+		"no-clobber":           wgetBooleanSpec("--no-clobber", wgetEffectNoClobber),
+		"no-config":            wgetBooleanSpec("--no-config", wgetEffectNone),
+		"output-document":      wgetFinalEffectValueSpec("--output-document", wgetEffectOutputDocument, nil),
+		"output-file":          wgetFinalEffectValueSpec("--output-file", wgetEffectLogOutput, nil),
+		"page-requisites":      wgetBooleanSpec("--page-requisites", wgetEffectPageRequisites),
+		"password":             wgetValueSpec("--password", true, nil),
+		"post-data":            wgetEffectValueSpec("--post-data", true, wgetEffectPostData, nil),
+		"post-file":            wgetFinalEffectValueSpec("--post-file", wgetEffectPostFile, nil),
+		"proxy":                wgetBooleanSpec("--proxy", wgetEffectProxy),
+		"proxy-password":       wgetValueSpec("--proxy-password", true, nil),
+		"proxy-user":           wgetValueSpec("--proxy-user", true, nil),
+		"quiet":                wgetBooleanSpec("--quiet", wgetEffectQuiet),
+		"quota":                wgetValueSpec("--quota", false, validWgetBytes),
+		"recursive":            wgetBooleanSpec("--recursive", wgetEffectRecursive),
+		"referer":              wgetValueSpec("--referer", true, nil),
+		"reject":               wgetValueSpec("--reject", true, nil),
+		"relative":             wgetBooleanSpec("--relative", wgetEffectNone),
+		"server-response":      wgetBooleanSpec("--server-response", wgetEffectNone),
+		"span-hosts":           wgetBooleanSpec("--span-hosts", wgetEffectNone),
+		"spider":               wgetBooleanSpec("--spider", wgetEffectSpider),
+		"timestamping":         wgetBooleanSpec("--timestamping", wgetEffectTimestamping),
+		"timeout":              wgetValueSpec("--timeout", false, validWgetTime),
+		"tries":                wgetValueSpec("--tries", false, validWgetCount),
+		"user":                 wgetValueSpec("--user", true, nil),
+		"user-agent":           wgetValueSpec("--user-agent", true, validWgetUserAgent),
+		"verbose":              wgetBooleanSpec("--verbose", wgetEffectVerbose),
+		"version":              wgetFlagSpec("--version", wgetEffectPreview, true),
+		"wait":                 wgetValueSpec("--wait", false, validWgetTime),
+	}
+})
 
 func wgetFlagSpec(name string, effect wgetOptionEffect, value bool) wgetOptionSpec {
 	return wgetOptionSpec{
@@ -436,7 +441,7 @@ func scanWgetConfigPrepass(argv []string) (disabled bool, indirect bool) {
 		}
 
 		for offset := 1; offset < len(argument); offset++ {
-			spec, known := wgetShortOptionSpecs[argument[offset]]
+			spec, known := wgetShortOptionSpecs()[argument[offset]]
 			if !known {
 				continue
 			}
@@ -531,14 +536,14 @@ func parseWgetLongOption(
 }
 
 func lookupWgetLongOption(name string) (wgetOptionSpec, bool) {
-	if spec, ok := wgetLongOptionSpecs[name]; ok {
+	if spec, ok := wgetLongOptionSpecs()[name]; ok {
 		return spec, true
 	}
 	base, negated := strings.CutPrefix(name, "no-")
 	if !negated {
 		return wgetOptionSpec{}, false
 	}
-	spec, ok := wgetLongOptionSpecs[base]
+	spec, ok := wgetLongOptionSpecs()[base]
 	if !ok || spec.arity != wgetOptionOptionalBoolean {
 		return wgetOptionSpec{}, false
 	}
@@ -558,7 +563,7 @@ func parseWgetShortOptions(
 	optionIndex := *index
 	argument := argv[*index]
 	for offset := 1; offset < len(argument); offset++ {
-		spec, ok := wgetShortOptionSpecs[argument[offset]]
+		spec, ok := wgetShortOptionSpecs()[argument[offset]]
 		if !ok {
 			parsed.Complete = false
 			return false

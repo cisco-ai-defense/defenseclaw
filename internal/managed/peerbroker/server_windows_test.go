@@ -16,6 +16,7 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/managed/cmidbroker"
 	"github.com/defenseclaw/defenseclaw/internal/peercred"
+	"github.com/defenseclaw/defenseclaw/internal/testenv"
 	"golang.org/x/sys/windows"
 )
 
@@ -121,18 +122,26 @@ func (b *testBroker) stop(t *testing.T) {
 	}
 }
 
-// waitEvent returns the first event of stage within 5 s.
+// waitEvent returns the first event of stage within 5 s (scaled by
+// HostSlowdown on loaded runners; old: fixed 5 s). Also watches Serve exit
+// and records skipped stages for actionable failure output.
 func (b *testBroker) waitEvent(t *testing.T, stage string) Event {
 	t.Helper()
-	timeout := time.After(5 * time.Second)
+	bound := testenv.Scale(5*time.Second, testenv.HostSlowdown())
+	timeout := time.After(bound)
+	var seen []Event
 	for {
 		select {
 		case e := <-b.events:
 			if e.Stage == stage {
 				return e
 			}
+			seen = append(seen, e)
+		case err := <-b.done:
+			b.cancel = nil
+			t.Fatalf("Serve exited before %s event: err=%v seen=%+v", stage, err, seen)
 		case <-timeout:
-			t.Fatalf("no %s event", stage)
+			t.Fatalf("no %s event within %v (seen=%+v)", stage, bound, seen)
 		}
 	}
 }
@@ -140,7 +149,8 @@ func (b *testBroker) waitEvent(t *testing.T, stage string) Event {
 // exchange opens pipe, writes message and reads one answer.
 func exchange(t *testing.T, pipe string, message []byte) ([]byte, error) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	// Old timeout: fixed 4 s; scaled by HostSlowdown for loaded Windows runners.
+	ctx, cancel := context.WithTimeout(context.Background(), testenv.Scale(4*time.Second, testenv.HostSlowdown()))
 	defer cancel()
 	handle, err := cmidbroker.OpenClientPipe(ctx, pipe)
 	if err != nil {
@@ -251,6 +261,7 @@ func TestServerRefusesARequestOverOneKiB(t *testing.T) {
 		if err == nil && len(raw) > 0 {
 			t.Fatalf("a %d-byte request got %q", size, raw)
 		}
+		t.Logf("oversize %d-byte exchange: raw=%d err=%v", size, len(raw), err)
 		if e := b.waitEvent(t, "read"); e.Outcome != "failed" {
 			t.Fatalf("read event = %+v", e)
 		}

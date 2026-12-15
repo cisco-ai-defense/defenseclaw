@@ -10,6 +10,7 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"sync"
 	"unicode"
 )
 
@@ -197,7 +198,7 @@ func UnknownKeyTwins(input Input, facts Facts) ([]UnknownKeyTwin, bool) {
 			}
 		}
 		for _, key := range slices.Sorted(maps.Keys(reduced)) {
-			if !slices.Contains(unknownKeyTargetKeys, key) && !fileToolTextKeys[key] {
+			if !slices.Contains(unknownKeyTargetKeys, key) && !fileToolTextKeys()[key] {
 				collect(reduced[key])
 			}
 		}
@@ -311,23 +312,27 @@ func FileToolPathKeys() []string { return slices.Clone(unknownKeyTargetKeys) }
 
 // closedFileToolArgumentKeys are the keys the closed coding-agent file-tool
 // schemas review (extractClosedCodingAgentArgs) and the patch fields.
-var closedFileToolArgumentKeys = map[string]bool{
-	"filePath": true, "file_path": true, "path": true, "notebook_path": true, "root": true,
-	"content": true, "old_string": true, "new_string": true, "replace_all": true,
-	"oldString": true, "newString": true, "replaceAll": true, "old_str": true, "new_str": true,
-	"file_text": true, "edits": true, "new_source": true, "cell_id": true, "cell_type": true,
-	"edit_mode": true, "limit": true, "offset": true, "pages": true, "pattern": true, "glob": true,
-	"type": true, "output_mode": true, "context": true, "head_limit": true, "-n": true, "-i": true,
-	"max_results": true, "patch": true, "patchText": true, "patch_text": true,
-}
+var closedFileToolArgumentKeys = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		"filePath": true, "file_path": true, "path": true, "notebook_path": true, "root": true,
+		"content": true, "old_string": true, "new_string": true, "replace_all": true,
+		"oldString": true, "newString": true, "replaceAll": true, "old_str": true, "new_str": true,
+		"file_text": true, "edits": true, "new_source": true, "cell_id": true, "cell_type": true,
+		"edit_mode": true, "limit": true, "offset": true, "pages": true, "pattern": true, "glob": true,
+		"type": true, "output_mode": true, "context": true, "head_limit": true, "-n": true, "-i": true,
+		"max_results": true, "patch": true, "patchText": true, "patch_text": true,
+	}
+})
 
 // fileToolTextKeys are the reviewed keys whose value is text the tool
 // writes or matches, never a target.
-var fileToolTextKeys = map[string]bool{
-	"content": true, "old_string": true, "new_string": true, "oldString": true, "newString": true,
-	"old_str": true, "new_str": true, "file_text": true, "new_source": true, "edits": true,
-	"pattern": true, "glob": true, "patch": true, "patchText": true, "patch_text": true, "command": true,
-}
+var fileToolTextKeys = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		"content": true, "old_string": true, "new_string": true, "oldString": true, "newString": true,
+		"old_str": true, "new_str": true, "file_text": true, "new_source": true, "edits": true,
+		"pattern": true, "glob": true, "patch": true, "patchText": true, "patch_text": true, "command": true,
+	}
+})
 
 // reviewedFileToolArgumentKey follows the file tool's own argument contract.
 // A generic parser field such as cwd, command or input is not thereby a
@@ -366,9 +371,9 @@ func reviewedFileToolArgumentKey(tool, key string, object map[string]any) bool {
 	case "create", "createfile", "create_file", "create-file":
 		return key == pathKey || key == "file_text" || key == "content"
 	case "grep", "glob", "search_code":
-		return closedFileToolArgumentKeys[key]
+		return closedFileToolArgumentKeys()[key]
 	default:
-		return slices.Contains(unknownKeyTargetKeys, key) || fileToolTextKeys[key]
+		return slices.Contains(unknownKeyTargetKeys, key) || fileToolTextKeys()[key]
 	}
 }
 

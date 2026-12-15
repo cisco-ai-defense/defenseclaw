@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
 	"github.com/defenseclaw/defenseclaw/internal/effects"
@@ -862,7 +863,7 @@ func actionExecTruthAssignmentMayRebind(words []string) bool {
 		if strings.HasPrefix(word, "-") {
 			return true
 		}
-		if strings.HasPrefix(word, "BASH_") || strings.HasPrefix(word, "ZSH_") || word == "" || actionExecTruthShellStateName[word] {
+		if strings.HasPrefix(word, "BASH_") || strings.HasPrefix(word, "ZSH_") || word == "" || actionExecTruthShellStateName()[word] {
 			return true
 		}
 		for i, r := range word {
@@ -893,11 +894,13 @@ func actionExecPlainScalarAssignName(name string) bool {
 
 // These names can change command lookup or shell option state when assigned
 // as a scalar or through a shell-specific array interface.
-var actionExecTruthShellStateName = map[string]bool{
-	"aliases": true, "commands": true, "functions": true, "builtins": true,
-	"modules": true, "options": true, "reswords": true, "path": true,
-	"fpath": true, "PATH": true, "FPATH": true, "ENV": true,
-}
+var actionExecTruthShellStateName = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		"aliases": true, "commands": true, "functions": true, "builtins": true,
+		"modules": true, "options": true, "reswords": true, "path": true,
+		"fpath": true, "PATH": true, "FPATH": true, "ENV": true,
+	}
+})
 
 // actionExecRebindsOutput reports an exec with no program whose output
 // redirect sends a descriptor of the rest of the script into a file (exec >

@@ -50,16 +50,6 @@ var SkillScannerPolicyPresets = []string{"strict", "balanced", "permissive", "lo
 
 var scannerSeverityRank = map[string]int{"INFO": 0, "LOW": 1, "MEDIUM": 2, "HIGH": 3, "CRITICAL": 4}
 
-// IsSkillScannerPolicyPreset reports whether name is a shipped preset.
-func IsSkillScannerPolicyPreset(name string) bool {
-	for _, preset := range SkillScannerPolicyPresets {
-		if name == preset {
-			return true
-		}
-	}
-	return false
-}
-
 // EffectivePolicy is the policy the scanner runs with: "" is the
 // recommended quiet preset. A v8 source may still hold a policy file path
 // here; it is returned unchanged.

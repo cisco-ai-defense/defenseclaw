@@ -9,6 +9,7 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/defenseclaw/defenseclaw/internal/awkprog"
 	"github.com/defenseclaw/defenseclaw/internal/psparse"
@@ -98,7 +99,7 @@ func extractShell(call Call, o Options) Result {
 	}
 	w.applyWorkdir(call.Workdir)
 	w.walkScript(script, 0)
-	if inferred && dialect != DialectPOSIX && o.flavor() == FlavorWindows && posixOnlySyntax(call.Command) {
+	if inferred && dialect != DialectPOSIX && o.flavor() == FlavorWindows && posixOnlySyntax(call.Command) && !isExplicitPowerShellTool(call.Tool) {
 		unionPOSIXReading(&res, dialect, script.RunsNothing, call, o)
 	}
 	// After the union: the POSIX reading's mutations keep the slots they
@@ -113,6 +114,15 @@ func extractShell(call Call, o Options) Result {
 // has no << operator), or find's escaped \; terminator. PowerShell and cmd
 // read them as literal text (or a parse error), so a guessed Windows dialect
 // reads such a command differently from the shell it was written for.
+func isExplicitPowerShellTool(tool string) bool {
+	switch strings.ToLower(strings.TrimSpace(tool)) {
+	case "powershell", "powershell.exe", "pwsh", "pwsh.exe":
+		return true
+	default:
+		return false
+	}
+}
+
 func posixOnlySyntax(c string) bool {
 	return strings.Contains(c, `'\''`) || strings.Contains(c, "<<") || strings.Contains(c, ` \;`)
 }
@@ -339,16 +349,24 @@ type walker struct {
 	cmdNo      int
 	wrapOuts   []wrapperOutput // files the current command's wrappers open themselves (time -o, script FILE)
 	funcs      map[string]bool
+	funcBodies map[string]*Script
+	funcDepth  int
+	localFrame []map[string]localSave
 	aliases    map[string]string
 	links      map[string]string // link key -> target physical path (review R7)
+	unlinked   map[string]bool   // path keys deleted or moved away earlier in this call
+	copiedDirs map[string]string // copied dir key -> source dir path (TrackDirStack parity)
 	writeByKey map[string]int    // path key -> 1-based effect index that wrote it
 
 	env         map[string]string
+	dynEnv      map[string]bool  // variables assigned dynamically (value unknown; default op cannot assume unset)
 	captured    map[string][]int // bounded reads assigned from a command substitution
 	capturedOut []int            // content printed by the substitution being walked
 	curCWD      string
 	curHome     string
 	cwdStack    []string
+	dirStack    []string
+	oldPWD      string
 	lastPrim    int // 1-based index of the previous stage's primary effect (pipe join)
 	// stageIn is what the current command reads on stdin from the previous
 	// pipeline stage; stageOut is what the last finished stage passes on. Each
@@ -407,7 +425,8 @@ type walker struct {
 	// directory possible, so a relative target is placed under every candidate
 	// (the alternatives are cond effects) and an overflowing set is dynamic. An
 	// empty curCWD is "unknown", and then cwdAlt is empty.
-	cwdAlt []string
+	cwdAlt            []string
+	cwdUnknownMayStay string
 	// cdChain narrows the candidate set for the `&&` / `||` tail that directly
 	// depends on the status of a plain cd (see enterStmt).
 	cdChain *cdChain
@@ -418,10 +437,14 @@ type walker struct {
 	// other side of the cd's outcome); a statement that moves the cwd joins its
 	// result with it (round 10, GAP-0183 class N).
 	narrowedOther *cwdState
+	narrowedLink  Op
+	chainedCD     *cdChain
 	// exported records which shell variables a child process inherits (POSIX
 	// frontends only; cmd and PowerShell variables are all environment).
-	exported   map[string]bool
-	curDialect Dialect
+	exported      map[string]bool
+	curDialect    Dialect
+	inControlCond bool
+	inLinkedChain bool
 	// aliasDrive: drive letters that subst / net use / New-PSDrive may have bound
 	// to another directory; a path on one is not what its letter says. aliasAll
 	// is set when the letter could not be read (round 8, K43/S34).
@@ -443,7 +466,9 @@ type walker struct {
 	// when its definition ran on every path and its body is one echo of a
 	// static word; nil when no such definition is the current one
 	// (rel-1-0-10:GAP-1043).
-	pwdFunc *string
+	pwdFunc    *string
+	funcCalled map[string]bool
+	scriptRoot *Script
 	// pwdOwn: the call assigned PWD after its last cd, so $PWD is that value
 	// and not the tracked folder.
 	pwdOwn bool
@@ -501,6 +526,8 @@ type walker struct {
 	// lowered by unwrapCodeScoped binds (sh -c BODY ARG0 ARG1, sh FILE ARG1).
 	positional     []Word
 	positionalSet  bool
+	funcArgs       []Word
+	funcArgsSet    bool
 	foreignContext bool // a nested shell body runs under a named non-root account wrapper
 }
 
@@ -523,14 +550,15 @@ type childSpec struct {
 	clear    bool // nothing is inherited (env -i, sudo/doas/su env reset)
 	dropHome bool // HOME is the target user's / unknown
 	cwdDyn   bool // the child starts in an unknown directory (login shells)
-	// chdir is the directory env -C / sudo -D start the child in.
-	chdir    string
+	// chdirs are the directories env -C / sudo -D / chroot apply in order.
+	chdirs   []string
 	chdirSet bool
 }
 
 type childAssign struct {
-	val string
-	ok  bool // false: the value is dynamic (the variable is unknown)
+	val   string
+	ok    bool // false: the value is dynamic (the variable is unknown)
+	unset bool // true: env -u NAME (removes variable rather than injecting a value)
 }
 
 func (s *childSpec) set(name, val string, ok bool) {
@@ -538,6 +566,13 @@ func (s *childSpec) set(name, val string, ok bool) {
 		s.assigns = map[string]childAssign{}
 	}
 	s.assigns[name] = childAssign{val: val, ok: ok}
+}
+
+func (s *childSpec) unsetVar(name string) {
+	if s.assigns == nil {
+		s.assigns = map[string]childAssign{}
+	}
+	s.assigns[name] = childAssign{unset: true}
 }
 
 const walkWorkBudget = 20000
@@ -576,8 +611,8 @@ func newWalker(res *Result, o Options) *walker {
 	if o.loginHome == "" {
 		o.loginHome = o.Home // ~Login stays the passwd home when the call sets HOME
 	}
-	return &walker{res: res, o: o, funcs: map[string]bool{}, aliases: map[string]string{},
-		links: map[string]string{}, writeByKey: map[string]int{},
+	return &walker{res: res, o: o, funcs: map[string]bool{}, funcBodies: map[string]*Script{},
+		aliases: map[string]string{}, links: map[string]string{}, copiedDirs: map[string]string{}, writeByKey: map[string]int{},
 		env: env, exported: exported, varsOwned: true, spec: &childSpec{},
 		curCWD: o.CWD, curHome: o.Home, work: walkWorkBudget, copyWork: loopCopyWork, pending: &[]pendingCopy{},
 		pathDialect: o.Dialect, curDialect: o.Dialect}
@@ -618,17 +653,139 @@ func (w *walker) opts() Options {
 	return o
 }
 
+func scriptUsesFuncParams(s *Script) bool {
+	if s == nil {
+		return false
+	}
+	for _, st := range s.Stmts {
+		for _, c := range st.Cmds {
+			for _, wd := range c.Words {
+				for _, seg := range wd.Segs {
+					if seg.Var == "@" || seg.Var == "*" || (len(seg.Var) == 1 && seg.Var[0] >= '1' && seg.Var[0] <= '9') {
+						return true
+					}
+				}
+			}
+			if c.Sub != nil && scriptUsesFuncParams(c.Sub) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func scriptMayInvokeDynamically(s *Script) bool {
+	if s == nil {
+		return false
+	}
+	for _, st := range s.Stmts {
+		for _, c := range st.Cmds {
+			if c.Defines != nil {
+				continue
+			}
+			if len(c.Words) > 0 {
+				if !c.Words[0].Static {
+					return true
+				}
+				switch c.Words[0].Value {
+				case "eval", "trap", "export", "source", ".", "command", "builtin", "env", "sh", "bash", "zsh", "dash", "ksh", "xargs":
+					return true
+				}
+			}
+			if c.Sub != nil && scriptMayInvokeDynamically(c.Sub) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// walkFuncBody walks a POSIX function body at its call site using the call's
+// condition rather than the definition-time conditional marker, and preserves
+// any resulting cdChain back to the caller so `f cd .aws && rm credentials`
+// narrows the cwd just like an inline `cd .aws && ...` (GAP-0686/0705/0713/1158).
+func canInlinePOSIXFunc(name string, sub *Script) bool {
+	if name == "" || sub == nil || !scriptUsesFuncParams(sub) {
+		return false
+	}
+	fk := funcKey(name, DialectPOSIX)
+	if isCDName(fk) || fk == "command" || fk == "true" || fk == "false" || fk == ":" {
+		return true
+	}
+	_, known := posixTable()[fk]
+	return !known
+}
+
+func (w *walker) walkFuncBody(s *Script, depth int, callCond bool) {
+	if s == nil {
+		return
+	}
+	prevDialect, prevNarrowed, prevOther, prevLink, prevChained, prevChain := w.curDialect, w.narrowed, w.narrowedOther, w.narrowedLink, w.chainedCD, w.cdChain
+	startCWD := w.cwdNow()
+	w.curDialect, w.narrowed, w.narrowedOther, w.narrowedLink, w.chainedCD, w.cdChain = s.Dialect, nil, nil, OpNone, nil, nil
+	defer func() {
+		w.curDialect, w.narrowed, w.narrowedOther, w.narrowedLink, w.chainedCD = prevDialect, prevNarrowed, prevOther, prevLink, prevChained
+		if w.cdChain == nil && w.cwdNow().equal(startCWD) {
+			w.cdChain = prevChain
+		}
+	}()
+	for _, st := range s.Stmts {
+		if w.deadStatement(st, s.Dialect) {
+			continue
+		}
+		w.enterStmt(st)
+		for i, c := range st.Cmds {
+			hide := c.Pipeline && !c.PipeLast || i+1 < len(st.Cmds) && st.Cmds[i+1].PipeIn ||
+				stdoutRedirected(c.Redirs) && !stdoutToAgentStderr(c.Redirs)
+			if hide {
+				w.hidden++
+			}
+			w.commandStage(c, s.Dialect, depth, callCond)
+			if hide {
+				w.hidden--
+			} else if w.hidden == 0 {
+				w.markShown(w.stageOut.content)
+				w.markShown(w.stageOut.agentContent)
+			}
+		}
+		w.leaveStmt(st)
+	}
+}
+
+func scriptHasCallTo(s *Script, name string) bool {
+	if s == nil || name == "" {
+		return false
+	}
+	for _, st := range s.Stmts {
+		for _, c := range st.Cmds {
+			if c.Defines != nil && c.Defines.Name == name {
+				continue
+			}
+			if len(c.Words) > 0 && c.Words[0].Static && c.Words[0].Value == name {
+				return true
+			}
+			if c.Sub != nil && scriptHasCallTo(c.Sub, name) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (w *walker) walkScript(s *Script, depth int) {
+	if depth == 0 && w.scriptRoot == nil {
+		w.scriptRoot = s
+	}
 	if s == nil {
 		return
 	}
 	// The narrowing state belongs to the frame that set it: an eval / source /
 	// nested body walked inside a linked statement must neither consume nor reset
 	// the enclosing statement's narrowing (round 9, GAP-0183).
-	prevDialect, prevNarrowed, prevOther, prevChain := w.curDialect, w.narrowed, w.narrowedOther, w.cdChain
-	w.curDialect, w.narrowed, w.narrowedOther, w.cdChain = s.Dialect, nil, nil, nil
+	prevDialect, prevNarrowed, prevOther, prevLink, prevChained, prevChain := w.curDialect, w.narrowed, w.narrowedOther, w.narrowedLink, w.chainedCD, w.cdChain
+	w.curDialect, w.narrowed, w.narrowedOther, w.narrowedLink, w.chainedCD, w.cdChain = s.Dialect, nil, nil, OpNone, nil, nil
 	defer func() {
-		w.curDialect, w.narrowed, w.narrowedOther, w.cdChain = prevDialect, prevNarrowed, prevOther, prevChain
+		w.curDialect, w.narrowed, w.narrowedOther, w.narrowedLink, w.chainedCD, w.cdChain = prevDialect, prevNarrowed, prevOther, prevLink, prevChained, prevChain
 	}()
 	for _, fn := range s.Funcs {
 		w.funcs[funcKey(fn, s.Dialect)] = true
@@ -656,6 +813,9 @@ func (w *walker) walkScript(s *Script, depth int) {
 			}
 		}
 		dead := w.deadStatement(st, s.Dialect)
+		if dead && w.funcDepth > 0 {
+			continue
+		}
 		if dead {
 			w.dead++
 		}
@@ -670,7 +830,15 @@ func (w *walker) walkScript(s *Script, depth int) {
 				w.hidden++
 			}
 			start := len(w.res.Effects)
+			prevCtrl, prevLinked := w.inControlCond, w.inLinkedChain
+			w.inControlCond = prevCtrl || st.ControlCond
+			w.inLinkedChain = st.Link != OpNone
+			chainBefore := w.cdChain
 			w.commandStage(c, s.Dialect, depth, st.Cond || c.Cond)
+			w.inControlCond, w.inLinkedChain = prevCtrl, prevLinked
+			if w.cdChain != chainBefore && w.cdChain != nil {
+				w.narrowed, w.narrowedOther = nil, nil
+			}
 			if st.ControlCond {
 				for j := start; j < len(w.res.Effects); j++ {
 					w.res.Effects[j].ControlCond = true
@@ -683,7 +851,7 @@ func (w *walker) walkScript(s *Script, depth int) {
 				w.markShown(w.stageOut.agentContent)
 			}
 		}
-		w.leaveStmt()
+		w.leaveStmt(st)
 		if dead {
 			w.dead--
 		}
@@ -711,7 +879,7 @@ func (w *walker) loopCopies(st *Stmt, d Dialect, depth int) {
 	*cw = *w
 	cw.inCopy = true
 	cw.wrapOuts = slices.Clone(w.wrapOuts)
-	cw.funcs, cw.aliases, cw.links = maps.Clone(w.funcs), maps.Clone(w.aliases), maps.Clone(w.links)
+	cw.funcs, cw.funcBodies, cw.aliases, cw.links, cw.copiedDirs = maps.Clone(w.funcs), maps.Clone(w.funcBodies), maps.Clone(w.aliases), maps.Clone(w.links), maps.Clone(w.copiedDirs)
 	cw.writeByKey, cw.fileText = maps.Clone(w.writeByKey), maps.Clone(w.fileText)
 	cw.aliasDrive, cw.disabled, cw.execMarks = maps.Clone(w.aliasDrive), maps.Clone(w.disabled), maps.Clone(w.execMarks)
 	// The main walk goes on writing its own env, exported and captured maps
@@ -719,7 +887,8 @@ func (w *walker) loopCopies(st *Stmt, d Dialect, depth int) {
 	cw.env, cw.exported, cw.captured = cloneEnv(w.env), cloneBools(w.exported), cloneCaptured(w.captured)
 	cw.varsOwned = true
 	cw.capturedOut, cw.redirOut = slices.Clone(w.capturedOut), slices.Clone(w.redirOut)
-	cw.cwdStack, cw.cwdAlt = slices.Clone(w.cwdStack), slices.Clone(w.cwdAlt)
+	cw.cwdStack, cw.cwdAlt, cw.cwdUnknownMayStay = slices.Clone(w.cwdStack), slices.Clone(w.cwdAlt), w.cwdUnknownMayStay
+	cw.dirStack = slices.Clone(w.dirStack)
 	cw.stageIn, cw.stageOut = w.stageIn.clone(), w.stageOut.clone()
 	cw.positional = slices.Clone(w.positional)
 	if w.cdChain != nil {
@@ -1086,7 +1255,7 @@ func (s cwdState) equal(o cwdState) bool {
 // `cd X || ..` only when it failed (the cwd is unchanged). Every other statement
 // sees the joined set {X, old} (round 8 F).
 func (w *walker) enterStmt(st *Stmt) {
-	w.narrowed, w.narrowedOther = nil, nil
+	w.narrowed, w.narrowedOther, w.narrowedLink, w.chainedCD = nil, nil, OpNone, nil
 	ch := w.cdChain
 	if st.Link == OpNone {
 		w.cdChain = nil
@@ -1114,14 +1283,47 @@ func (w *walker) enterStmt(st *Stmt) {
 		}
 	}
 	if w.narrowed != nil {
+		if len(st.Cmds) == 1 && !st.Cmds[0].Pipeline && !st.Cmds[0].Async {
+			w.narrowedLink = st.Link
+		}
 		w.setCWDState(*w.narrowed)
+		if st.Link == OpAnd {
+			w.cwdUnknownMayStay = ""
+		}
 	}
 }
 
 // leaveStmt restores the joined set after a narrowed statement, unless the
 // statement itself changed the cwd (then its own result stands).
-func (w *walker) leaveStmt() {
+func stmtExitsShell(st *Stmt) bool {
+	if st == nil || len(st.Cmds) == 0 {
+		return false
+	}
+	last := st.Cmds[len(st.Cmds)-1]
+	if last.Sub != nil && len(last.Sub.Stmts) > 0 {
+		return stmtExitsShell(last.Sub.Stmts[len(last.Sub.Stmts)-1])
+	}
+	if len(last.Words) > 0 && last.Words[0].Static {
+		return last.Words[0].Value == "exit" || last.Words[0].Value == "return"
+	}
+	return false
+}
+
+func (w *walker) leaveStmt(st *Stmt) {
+	if w.chainedCD != nil {
+		w.setCWDState(w.chainedCD.joined)
+		w.cdChain = w.chainedCD
+		w.chainedCD = nil
+		w.narrowed, w.narrowedOther, w.narrowedLink = nil, nil, OpNone
+		return
+	}
 	if w.narrowed != nil && w.cdChain != nil {
+		if st != nil && st.Link == OpOr && stmtExitsShell(st) {
+			w.setCWDState(w.cdChain.succ)
+			w.cdChain = nil
+			w.narrowed, w.narrowedOther = nil, nil
+			return
+		}
 		if w.cwdNow().equal(*w.narrowed) {
 			w.setCWDState(w.cdChain.joined)
 		} else {
@@ -1136,7 +1338,7 @@ func (w *walker) leaveStmt() {
 			w.cdChain = nil
 		}
 	}
-	w.narrowed, w.narrowedOther = nil, nil
+	w.narrowed, w.narrowedOther, w.narrowedLink, w.chainedCD = nil, nil, OpNone, nil
 }
 
 func (w *walker) emit(e Effect) int {
@@ -1183,6 +1385,11 @@ func (w *walker) resolveWord(wd Word) Word {
 	glob := false
 	quoted := false
 	for i, s := range wd.Segs {
+		leadCWD := i == 0
+		if !leadCWD && b.Len() > 0 {
+			prev := b.String()[b.Len()-1]
+			leadCWD = prev == ' ' || prev == '\t' || prev == '\n' || prev == ';' || prev == '&' || prev == '|' || prev == '\'' || prev == '"' || prev == '('
+		}
 		if s.Subst == "pwd" {
 			// $(pwd) prints the working folder unless pwd is a function, an
 			// alias or disabled; a pwd function whose definition the walk read
@@ -1190,7 +1397,7 @@ func (w *walker) resolveWord(wd Word) Word {
 			v, ok := "", false
 			switch {
 			case w.isBuiltin("pwd", DialectPOSIX):
-				v, ok = w.cwdWord(i == 0)
+				v, ok = w.cwdWord(leadCWD)
 			case w.pwdFunc != nil && w.aliases["pwd"] == "" && w.isBuiltin("echo", DialectPOSIX):
 				v, ok = *w.pwdFunc, true
 			}
@@ -1202,6 +1409,11 @@ func (w *walker) resolveWord(wd Word) Word {
 		}
 		if s.Var != "" {
 			v, ok := w.env[s.Var]
+			if !ok && w.funcArgsSet && len(s.Var) == 1 && s.Var[0] >= '1' && s.Var[0] <= '9' {
+				if idx := int(s.Var[0] - '1'); idx < len(w.funcArgs) && w.funcArgs[idx].Static {
+					v, ok = w.funcArgs[idx].Value, true
+				}
+			}
 			if s.Var == psHomeVar && !ok {
 				v, ok = w.curHome, w.curHome != "" // PowerShell's automatic $HOME, unless this call assigned it
 			}
@@ -1209,9 +1421,17 @@ func (w *walker) resolveWord(wd Word) Word {
 				v, ok = w.o.Account.Shell, true
 			}
 			if s.Var == "PWD" && !w.pwdOwn && !w.namerefSeen {
-				v, ok = w.cwdWord(i == 0)
+				v, ok = w.cwdWord(leadCWD)
 			}
-			if ok && s.Op != nil {
+			if w.o.TrackDirStack && s.Op != nil && (s.Op.Kind == "-" || s.Op.Kind == ":-") {
+				if !ok {
+					if !w.dynEnv[s.Var] {
+						v, ok = s.Op.Pat, true
+					}
+				} else if s.Op.Kind == ":-" && v == "" {
+					v = s.Op.Pat
+				}
+			} else if ok && s.Op != nil {
 				if v == "." && s.Var == "PWD" {
 					ok = false
 				} else {
@@ -1272,7 +1492,11 @@ func (w *walker) resolveWord(wd Word) Word {
 			if s.Glob && !s.Quoted {
 				glob = true
 			}
-			lit = w.curHome + lit[1:]
+			homeBase := w.curHome
+			if w.o.flavor() == FlavorWindows && w.curDialect == DialectPOSIX {
+				homeBase = strings.TrimRight(strings.ReplaceAll(homeBase, `\`, "/"), "/")
+			}
+			lit = homeBase + lit[1:]
 			b.WriteString(lit)
 			continue
 		}
@@ -1335,8 +1559,11 @@ func (w *walker) tildePrefix(lit string) (string, bool) {
 		}
 		return strings.TrimRight(cwd, "/") + rest, true
 	}
-	if w.o.flavor() == FlavorWindows {
+	if w.o.flavor() == FlavorWindows && w.curDialect != DialectPOSIX {
 		return "", false
+	}
+	if expanded, handled, ok := w.tildeDirStack(lit, name, rest); handled {
+		return expanded, ok
 	}
 	o := w.o
 	o.Home = w.curHome
@@ -1345,9 +1572,13 @@ func (w *walker) tildePrefix(lit string) (string, bool) {
 }
 
 func (w *walker) resolveWords(in []Word) []Word {
-	out := make([]Word, len(in))
-	for i, wd := range in {
-		out[i] = w.resolveWord(wd)
+	out := make([]Word, 0, len(in))
+	for _, wd := range in {
+		if w.funcArgsSet && wd.Reason == "" && len(wd.Segs) == 1 && (wd.Segs[0].Var == "@" || wd.Segs[0].Var == "*") {
+			out = append(out, w.funcArgs...)
+			continue
+		}
+		out = append(out, w.resolveWord(wd))
 	}
 	return out
 }
@@ -1708,6 +1939,11 @@ func literalPrinted(program string, args []Word, dialect Dialect) string {
 		}
 		parts = append(parts, a.Value)
 	}
+	if program == "printf" {
+		if out, ok := printfOutput(parts); ok {
+			return cap8k(out)
+		}
+	}
 	return cap8k(strings.Join(parts, " "))
 }
 
@@ -1741,17 +1977,59 @@ func (w *walker) command(c *Cmd, dialect Dialect, depth int, cond bool) {
 	// A pwd function definition: $(pwd) after it prints the function's static
 	// word when the definition runs on every path; any other definition
 	// leaves $(pwd) unknown (rel-1-0-10:GAP-1043).
-	if d := c.Defines; d != nil && d.Name == "pwd" && dialect == DialectPOSIX {
-		w.pwdFunc = nil
-		if d.Static && !d.Cond {
-			out := d.Out
-			w.pwdFunc = &out
+	if d := c.Defines; d != nil && dialect == DialectPOSIX {
+		if d.Name == "pwd" {
+			w.pwdFunc = nil
+			if d.Static && !d.Cond {
+				out := d.Out
+				w.pwdFunc = &out
+			}
+		}
+		if !d.Cond && canInlinePOSIXFunc(d.Name, c.Sub) {
+			if w.funcBodies == nil {
+				w.funcBodies = map[string]*Script{}
+			}
+			w.funcBodies[funcKey(d.Name, dialect)] = c.Sub
 		}
 	}
-	// Subshell: runs in a child shell; save/restore cwd/home/env.
+	if d := c.Defines; d != nil && !d.Cond && d.Name != "" && c.Sub != nil && dialect == DialectPOSIX && w.o.TrackDirStack {
+		if w.funcBodies == nil {
+			w.funcBodies = map[string]*Script{}
+		}
+		w.funcBodies[funcKey(d.Name, dialect)] = c.Sub
+	}
+	// Subshell / function definition: if a function is called later in this
+	// script, walk its body at the call site so it sees the call-site CWD (e.g.
+	// `f() { echo x > cfg-link; }; cd /tmp; f`, GAP-1286/1308).
 	if c.Sub != nil {
+		if c.Defines != nil && dialect == DialectPOSIX && !c.Defines.Cond && canInlinePOSIXFunc(c.Defines.Name, c.Sub) {
+			w.handleRedirs(c, dialect, w.cmdNo, depth, cond, nil)
+			return
+		}
+		uncalledStaticFunc := false
+		if c.Defines != nil && c.Defines.Name != "" && dialect == DialectPOSIX && w.o.TrackDirStack {
+			if w.funcBodies == nil {
+				w.funcBodies = map[string]*Script{}
+			}
+			w.funcBodies[c.Defines.Name] = c.Sub
+			if scriptHasCallTo(w.scriptRoot, c.Defines.Name) {
+				w.handleRedirs(c, dialect, w.cmdNo, depth, cond, nil)
+				return
+			}
+			uncalledStaticFunc = !scriptMayInvokeDynamically(w.scriptRoot)
+		}
 		saved := w.saveScope() // installs a copy of the env and cwd set
+		if c.Defines != nil && w.o.TrackDirStack {
+			w.funcDepth++
+		}
+		if uncalledStaticFunc {
+			delete(w.env, "USER")
+			delete(w.env, "LOGNAME")
+		}
 		w.walkScript(c.Sub, depth)
+		if c.Defines != nil && w.o.TrackDirStack {
+			w.funcDepth--
+		}
 		w.restoreScope(saved)
 		w.handleRedirs(c, dialect, w.cmdNo, depth, cond, nil)
 		return
@@ -1793,7 +2071,18 @@ func (w *walker) command(c *Cmd, dialect Dialect, depth int, cond bool) {
 	prefix := len(c.Words) > 0
 	w.cmdHomeSet = false // a prefix HOME= applies only to this command's cd (review 6 C)
 	w.spec = &childSpec{}
+	preAssignRedirs := !prefix && dialect == DialectPOSIX && len(c.Redirs) > 0 && len(c.Assigns) > 0
+	if preAssignRedirs {
+		// GAP-0428: decl builtins (export/declare/typeset/readonly/local) open
+		// redirects before executing, and POSIX/dash also opens redirects on
+		// bare assignment statements before binding. Evaluate pre-assignment
+		// redirects first.
+		w.handleRedirs(c, dialect, cmdNo, depth, cond, nil)
+	}
 	for _, a := range c.Assigns {
+		if w.o.TrackDirStack && (a.NoAssign || (a.LocalOnly && w.funcDepth == 0)) {
+			continue
+		}
 		rv := w.resolveWord(a.ValueWord)
 		// A name keeps a certain value only after a plain NAME=value. `+=` adds to
 		// the old value, an attribute (-l -u -i ...) transforms the new one, and a
@@ -1805,7 +2094,7 @@ func (w *walker) command(c *Cmd, dialect Dialect, depth int, cond bool) {
 		if a.NameRef {
 			w.noteNameRef()
 		}
-		if role, ok := envRoles[a.Name]; ok && role == EnvCode {
+		if role, ok := envRoles()[a.Name]; ok && role == EnvCode {
 			w.envCodeEffect(a.Name, dialect, cmdNo, depth, cond, c.Span)
 		}
 		// Any CDPATH assignment (bare, prefix or exported) means a relative cd can
@@ -1829,6 +2118,9 @@ func (w *walker) command(c *Cmd, dialect Dialect, depth int, cond bool) {
 			w.spec.set(a.Name, rv.Value, rv.Static)
 			continue
 		}
+		if w.dead > 0 || w.childDepth > 0 {
+			continue
+		}
 		if a.Exported || (w.allExportMaybe && !a.Unexport) {
 			w.ownVars()
 			w.exported[a.Name] = true
@@ -1841,6 +2133,9 @@ func (w *walker) command(c *Cmd, dialect Dialect, depth int, cond bool) {
 			continue // an attribute change only: the value is untouched
 		}
 		w.ownVars()
+		if w.o.TrackDirStack && a.Local && w.funcDepth > 0 {
+			w.saveLocalVar(a.Name)
+		}
 		delete(w.captured, a.Name)
 		if a.Split && rv.Static && (rv.Value == "" || rv.Glob || looksGlob(rv.Value) || strings.ContainsAny(rv.Value, " \t\n")) {
 			rv.Static = false
@@ -1848,6 +2143,7 @@ func (w *walker) command(c *Cmd, dialect Dialect, depth int, cond bool) {
 		if rv.Static {
 			w.ownVars()
 			w.env[a.Name] = rv.Value
+			delete(w.dynEnv, a.Name)
 			if a.Name == "PWD" {
 				w.pwdOwn = true
 			}
@@ -1865,13 +2161,19 @@ func (w *walker) command(c *Cmd, dialect Dialect, depth int, cond bool) {
 			} else {
 				delete(w.env, a.Name)
 			}
+			if w.dynEnv == nil {
+				w.dynEnv = map[string]bool{}
+			}
+			w.dynEnv[a.Name] = true
 			if a.Name == "HOME" && dialect == DialectPOSIX {
 				w.curHome = "" // a dynamic home makes ~ dynamic (review N3 E2)
 			}
 		}
 	}
 	if len(c.Words) == 0 {
-		w.handleRedirs(c, dialect, cmdNo, depth, cond, nil)
+		if !preAssignRedirs || !c.DeclBuiltin {
+			w.handleRedirs(c, dialect, cmdNo, depth, cond, nil)
+		}
 		for _, sub := range c.Nested {
 			s := w.saveScope()
 			w.walkCaptured(sub, depth)
@@ -1882,6 +2184,9 @@ func (w *walker) command(c *Cmd, dialect Dialect, depth int, cond bool) {
 
 	// Resolve the command's words against the parent env.
 	words := w.resolveWords(c.Words)
+	if w.o.TrackDirStack && len(words) > 1 && isElidableDynamicWord(words[0]) && words[1].Static {
+		words = words[1:]
+	}
 	// Variables a for-loop rebinds are dropped via its own Unbind statement.
 
 	// 2. Strip wrappers.
@@ -1917,6 +2222,10 @@ func (w *walker) command(c *Cmd, dialect Dialect, depth int, cond bool) {
 	}
 	prog := inner[0]
 	if !prog.Static {
+		if w.funcDepth > 0 {
+			w.setCWDDynamic()
+			w.cdChain = nil
+		}
 		e := Effect{Kind: KindExec, Target: Target{Type: TargetProcess, Link: LinkNotChecked}, TargetState: TargetStateUnknown, RoleState: RoleStateUnknown, Cond: cond,
 			Origin: Origin{Surface: w.res.Surface, Dialect: dialect, Command: cmdNo, Wrappers: wrappers, Depth: depth, Span: c.Span}}
 		e.addReason(ReasonDynamicExpansion, ScopeTarget)
@@ -1964,7 +2273,7 @@ func (w *walker) command(c *Cmd, dialect Dialect, depth int, cond bool) {
 	// to identify its account operand, then carry that context only while this
 	// command's nested body is being walked.
 	prevForeignContext := w.foreignContext
-	if row, ok := wrapperTable[program]; ok && row.userOperand {
+	if row, ok := wrapperTable()[program]; ok && row.userOperand {
 		p := wrapperParse{w: w, row: row, name: program}
 		i := p.options(inner, 1)
 		if i < len(inner) && inner[i].Static && inner[i].Value != "" && !strings.HasPrefix(inner[i].Value, "-") {
@@ -1979,7 +2288,7 @@ func (w *walker) command(c *Cmd, dialect Dialect, depth int, cond bool) {
 	origin := Origin{Surface: w.res.Surface, Dialect: dialect, Command: cmdNo, Program: program, Wrappers: wrappers, Depth: depth, Span: c.Span}
 	w.literalOut = literalPrinted(program, inner[1:], dialect)
 	if dialect == DialectPOSIX {
-		if text, ok := exactOutput(program, inner[1:], c.Redirs, w.resolveWord); ok {
+		if text, ok := exactOutputWith(program, inner[1:], c.Redirs, w.resolveWord, w.o.TrackDirStack); ok {
 			w.exactOK, w.exactText = true, text
 			if w.literalOut == "" && text != "" {
 				w.literalOut, w.literalKind = cap8k(text), DataHeredoc
@@ -2002,7 +2311,36 @@ func (w *walker) command(c *Cmd, dialect Dialect, depth int, cond bool) {
 		(w.funcs[lprog] && lprog != funcKey("pwd", dialect) || runsCodeInThisShell(program) && w.isBuiltin(program, dialect)) {
 		w.pwdFunc = nil
 	}
-	if w.funcs[lprog] || (w.cdUnreliable && isCDName(lprog)) {
+	calledViaBuiltin := slices.Contains(wrappers, "builtin")
+	if !calledViaBuiltin && w.funcs[lprog] {
+		if dialect == DialectPOSIX && w.funcDepth < 3 && w.funcBodies[lprog] != nil && canInlinePOSIXFunc(program, w.funcBodies[lprog]) {
+			prevArgs, prevSet := w.funcArgs, w.funcArgsSet
+			w.funcArgs, w.funcArgsSet = inner[1:], true
+			w.funcDepth++
+			w.walkFuncBody(w.funcBodies[lprog], depth+1, cond)
+			w.funcDepth--
+			w.funcArgs, w.funcArgsSet = prevArgs, prevSet
+			w.handleRedirs(c, dialect, cmdNo, depth, cond, nil)
+			return
+		}
+		if w.o.TrackDirStack && dialect == DialectPOSIX && len(wrappers) == 0 && !strings.Contains(prog.Value, "/") && w.funcDepth < 4 {
+			if body, ok := w.funcBodies[lprog]; ok && body != nil {
+				prevHome := w.curHome
+				prevDynHome := w.dynEnv["HOME"]
+				w.callUserFunc(body, depth)
+				if cond && (w.curHome != prevHome || w.dynEnv["HOME"] != prevDynHome) {
+					w.curHome = ""
+					if w.dynEnv == nil {
+						w.dynEnv = map[string]bool{}
+					}
+					w.dynEnv["HOME"] = true
+				}
+				w.handleRedirs(c, dialect, cmdNo, depth, cond, nil)
+				return
+			}
+		}
+		w.setCWDDynamic()
+	} else if w.cdUnreliable && isCDName(lprog) {
 		w.setCWDDynamic()
 	} else if w.applyCWDChange(program, inner[1:], dialect, cond) {
 		// 3. cwd changes (review PX-1/N2). A cd in a pipeline stage or a
@@ -2013,12 +2351,18 @@ func (w *walker) command(c *Cmd, dialect Dialect, depth int, cond bool) {
 		w.handleRedirs(c, dialect, cmdNo, depth, cond, nil)
 		return
 	}
+	redirsDone := false
+	if w.o.TrackDirStack && dialect == DialectPOSIX && len(c.Redirs) > 0 &&
+		(program == "read" || program == "printf" || program == "unset" || program == "mapfile" || program == "readarray") {
+		w.handleRedirs(c, dialect, cmdNo, depth, cond, nil)
+		redirsDone = true
+	}
 	nameOpaque := w.unbindReader(program, inner)
 	if program == "read" && dialect == DialectPOSIX {
 		w.bindRead(c, inner[1:]) // read NAME <<< WORD binds NAME (GAP-1554)
 	}
 	declUA := false
-	if dialect == DialectPOSIX && isDeclBuiltin(program) && len(inner) > 1 {
+	if dialect == DialectPOSIX && isDeclBuiltin(program) && len(inner) > 1 && w.dead == 0 && w.childDepth == 0 {
 		ok, opq := w.declWords(program, inner[1:])
 		declUA = !ok
 		nameOpaque = nameOpaque || opq
@@ -2048,20 +2392,63 @@ func (w *walker) command(c *Cmd, dialect Dialect, depth int, cond bool) {
 		}
 	}
 	dir, dyn := commandCWDOverride(program, inner)
-	if spec.chdirSet {
-		dir = spec.chdir // env -C / sudo -D name the directory of the command they start
-	}
-	if dyn || spec.cwdDyn || dir != "" {
+	if dyn || spec.cwdDyn || spec.chdirSet || dir != "" {
 		savedCWD := w.cwdNow()
 		defer w.setCWDState(savedCWD)
 		if dyn || spec.cwdDyn {
 			w.setCWDDynamic()
 		} else {
-			w.setCWDState(w.placeCDTarget(dir, savedCWD))
+			cur := savedCWD
+			if spec.chdirSet {
+				for _, d := range spec.chdirs {
+					cur = w.placeCDTarget(d, cur)
+				}
+			} else if dir != "" {
+				cur = w.placeCDTarget(dir, cur)
+			}
+			w.setCWDState(cur)
 		}
 	}
 
-	// 4. Shadowing.
+	// 4. Shadowing (walk deferred function body at call site with current CWD).
+	if body := w.funcBodies[program]; body != nil && depth < 4 {
+		if w.funcCalled == nil {
+			w.funcCalled = map[string]bool{}
+		}
+		if !w.funcCalled[program] {
+			w.funcCalled[program] = true
+			saved := w.saveScope()
+			w.walkScript(body, depth+1)
+			afterHome := w.curHome
+			afterEnvHome, hasEnvHome := w.env["HOME"]
+			afterDynHome := w.dynEnv["HOME"]
+			w.restoreScope(saved)
+			if dialect == DialectPOSIX && (afterHome != saved.home || afterDynHome != saved.dynEnv["HOME"]) {
+				if cond {
+					w.curHome = ""
+					if w.dynEnv == nil {
+						w.dynEnv = map[string]bool{}
+					}
+					w.dynEnv["HOME"] = true
+				} else {
+					w.curHome = afterHome
+					if hasEnvHome {
+						if w.env == nil {
+							w.env = map[string]string{}
+						}
+						w.env["HOME"] = afterEnvHome
+					}
+					if afterDynHome {
+						if w.dynEnv == nil {
+							w.dynEnv = map[string]bool{}
+						}
+						w.dynEnv["HOME"] = true
+					}
+				}
+			}
+			delete(w.funcCalled, program)
+		}
+	}
 	shadowed := w.funcs[lprog] || w.aliases[program] != ""
 	if program == "alias" {
 		for _, wd := range inner[1:] {
@@ -2085,14 +2472,21 @@ func (w *walker) command(c *Cmd, dialect Dialect, depth int, cond bool) {
 
 	bsdHost := w.o.BSDUserland && (bsdSystemProgram(prog.Value) || bareBSDInPlace(program, prog.Value, inner[1:]))
 	entry, known := lookupProgram(program, w.o.flavor(), dialect, bsdHost)
+	if !known && w.o.TrackDirStack {
+		if alias := parityProgramAlias(program, dialect); alias != "" {
+			entry, known = lookupProgram(alias, w.o.flavor(), dialect, bsdHost)
+		} else if dialect == DialectPowerShell && strings.EqualFold(program, "git") {
+			entry, known = lookupPOSIX("git", w.o.flavor(), bsdHost)
+		}
+	}
 	// A flag the BSD tool rejects (GAP-0219): /bin/cp and the rest are the BSD
 	// tools, which exit without a change. The GNU reading is kept (its effects
 	// stay visible) and the whole command is unaccounted: never a fully known
 	// claim, never dropped. A bare name gets here only through bareBSDInPlace.
 	bsdReject := false
-	if bsd, ok := bsdTable[program]; ok && known && bsdHost && w.o.flavor() != FlavorWindows &&
-		dialect != DialectCMD && dialect != DialectPowerShell && bsdRejectsFlag(bsd, posixTable[program], inner[1:]) {
-		entry, bsdReject = posixTable[program], true
+	if bsd, ok := bsdTable()[program]; ok && known && bsdHost && w.o.flavor() != FlavorWindows &&
+		dialect != DialectCMD && dialect != DialectPowerShell && bsdRejectsFlag(bsd, posixTable()[program], inner[1:]) {
+		entry, bsdReject = posixTable()[program], true
 	}
 
 	// 5. Base exec effect for every command (review PT-1: never zero effects).
@@ -2157,8 +2551,12 @@ func (w *walker) command(c *Cmd, dialect Dialect, depth int, cond bool) {
 		}
 		for i := cmdStart; i < end; i++ {
 			e := &w.res.Effects[i]
-			if envOnly && len(e.Reasons) == 0 && e.RoleState == RoleStateKnown && e.TargetState == TargetStateKnown &&
-				e.Target.Type == TargetPath {
+			if e.Origin.Program == "" && (e.Kind == KindWrite || e.Kind == KindAppend) {
+				continue
+			}
+			onlyDestMayBeDir := len(e.Reasons) == 1 && e.Reasons[0].Code == ReasonDestMayBeDir
+			if envOnly && e.RoleState == RoleStateKnown && e.Target.Type == TargetPath &&
+				((len(e.Reasons) == 0 && e.TargetState == TargetStateKnown) || onlyDestMayBeDir) {
 				e.addReason(ReasonEnvInput, ScopeRole)
 			}
 			e.addReason(ReasonUnknownFlag, ScopeRole)
@@ -2199,6 +2597,9 @@ func (w *walker) command(c *Cmd, dialect Dialect, depth int, cond bool) {
 	}
 
 	w.noteDriveAlias(program, inner[1:])
+	if w.o.TrackDirStack && (program == "ditto" || program == "cpio") {
+		w.archiveParityEffects(program, inner[1:], origin, cond)
+	}
 	if !known {
 		// ./FILE of a file the call wrote runs that text (GAP-1502).
 		if dialect == DialectPOSIX && strings.Contains(prog.Value, "/") {
@@ -2393,33 +2794,62 @@ func (w *walker) command(c *Cmd, dialect Dialect, depth int, cond bool) {
 	// unzip extracts unknown files into -d dir or the cwd (review R3-3 Z06).
 	if program == "unzip" {
 		dir, dirSet, dirDyn := "", false, false
-		for i, a := range inner[1:] {
-			if a.Static && a.Value == "-d" && i+1 < len(inner[1:]) {
+		listOrTest := false
+		args := inner[1:]
+		for i := 0; i < len(args); i++ {
+			a := args[i]
+			if !a.Static {
+				continue
+			}
+			if a.Value == "-d" && i+1 < len(args) {
 				dirSet = true
-				nx := inner[1:][i+1]
+				nx := args[i+1]
 				dir, dirDyn = nx.Value, !nx.Static
+				i++
+				continue
+			}
+			if w.o.TrackDirStack && strings.HasPrefix(a.Value, "-") && !strings.HasPrefix(a.Value, "--") && len(a.Value) > 1 {
+				rest := a.Value[1:]
+				if dIdx := strings.IndexByte(rest, 'd'); dIdx >= 0 {
+					prefix := rest[:dIdx]
+					if strings.ContainsAny(prefix, "ltZp") {
+						listOrTest = true
+					}
+					dirSet = true
+					if dIdx+1 < len(rest) {
+						dir, dirDyn = rest[dIdx+1:], false
+					} else if i+1 < len(args) {
+						nx := args[i+1]
+						dir, dirDyn = nx.Value, !nx.Static
+						i++
+					}
+					continue
+				}
+				if strings.ContainsAny(rest, "ltZp") {
+					listOrTest = true
+				}
 			}
 		}
-		e := Effect{Kind: KindWrite, Cond: cond, RoleState: RoleStateKnown, TargetState: TargetStateUnknown,
-			Target: Target{Type: TargetPath, Flavor: w.o.flavor(), Link: LinkNotChecked, CaseFold: w.o.CaseInsensitive}, Origin: origin}
-		if !dirSet {
-			dir = "."
-		}
-		// The -d folder is placed by the one path resolver like every other
-		// target (a ~ in Git Bash is the Windows home: DET111 R1, GAP-1173); a
-		// dynamic -d is an unknown folder, never the cwd.
-		if dirDyn {
-			e.addReason(ReasonDynamicExpansion, ScopeTarget)
-		} else {
-			e.Target.Spelling = cap4k(dir)
-			if abs, ok, r := w.placeRel(dir); ok {
-				e.Target.Path = abs
+		if !w.o.TrackDirStack || !listOrTest {
+			e := Effect{Kind: KindWrite, Cond: cond, RoleState: RoleStateKnown, TargetState: TargetStateUnknown,
+				Target: Target{Type: TargetPath, Subtree: w.o.TrackDirStack, Flavor: w.o.flavor(), Link: LinkNotChecked, CaseFold: w.o.CaseInsensitive}, Origin: origin}
+			if !dirSet {
+				dir = "."
+			}
+			if dirDyn {
+				e.addReason(ReasonDynamicExpansion, ScopeTarget)
 			} else {
-				e.addReason(r, ScopeTarget)
+				e.Target.Spelling = cap4k(dir)
+				if abs, ok, r := w.placeRel(dir); ok {
+					e.Target.Path = abs
+					e.Target.Physical = w.callLinkPhysical(e.Target)
+				} else {
+					e.addReason(r, ScopeTarget)
+				}
 			}
+			e.addReason(ReasonOpaqueArchive, ScopeTarget)
+			w.emit(e)
 		}
-		e.addReason(ReasonOpaqueArchive, ScopeTarget)
-		w.emit(e)
 	}
 
 	// 7. Operands.
@@ -2440,9 +2870,16 @@ func (w *walker) command(c *Cmd, dialect Dialect, depth int, cond bool) {
 	// and its operands are then the call's own, so echo SRC DST | xargs ln -s
 	// reads as ln -s SRC DST (GAP-2214). A redirect of xargs's own stdin
 	// replaces the pipe, so the piped words are never its input then.
+	replacePat := ""
+	if fromInput && w.o.TrackDirStack && len(inner) < len(words) {
+		replacePat = xargsReplacePlaceholder(words[:len(words)-len(inner)])
+	}
 	allStatic := true
 	for _, word := range operandWords {
 		if !word.Static {
+			if replacePat != "" && word.Reason == ReasonDynamicExpansion && word.Value != "" && strings.Contains(word.Value, replacePat) {
+				continue
+			}
 			allStatic = false
 			break
 		}
@@ -2457,16 +2894,59 @@ func (w *walker) command(c *Cmd, dialect Dialect, depth int, cond bool) {
 				piped = strings.TrimSpace(inText)
 			}
 		}
+		xargsText := ""
+		if inExact {
+			xargsText = inText
+		} else if w.o.TrackDirStack && !slices.ContainsFunc(c.Redirs, stdinRedirect) && w.stageIn.literal != "" {
+			xargsText = w.stageIn.literal
+		}
 		switch {
+		case replacePat != "" && xargsText != "":
+			if items, ok := xargsInputItems(xargsText); ok && len(items) == 1 {
+				repl := items[0]
+				subWords := make([]Word, len(operandWords))
+				for i, ow := range operandWords {
+					if ow.Value != "" && strings.Contains(ow.Value, replacePat) &&
+						(ow.Static || ow.Reason == ReasonDynamicExpansion) {
+						replaced := strings.ReplaceAll(ow.Value, replacePat, repl)
+						if strings.HasPrefix(ow.Value, replacePat) && strings.HasPrefix(replaced, "~") {
+							replaced = "./" + replaced
+							ow.Quoted = true
+						}
+						ow.Value = replaced
+						ow.Static = true
+						ow.Reason = ""
+					}
+					subWords[i] = ow
+				}
+				operandWords = subWords
+				for i := 1; i < len(inner); i++ {
+					if inner[i].Value != "" && strings.Contains(inner[i].Value, replacePat) &&
+						(inner[i].Static || inner[i].Reason == ReasonDynamicExpansion) {
+						inner[i].Value = strings.ReplaceAll(inner[i].Value, replacePat, repl)
+						inner[i].Static = true
+						inner[i].Reason = ""
+					}
+				}
+				fromInput = false
+			}
 		case entry.Pos == PosSourcesDest && piped != "" && !strings.ContainsAny(piped, " \t\r\n\x00"):
 			// One word to a copier: as before, its write keeps the operands
 			// from input reason (GAP-1317).
-			operandWords = append(append([]Word(nil), operandWords...), Word{Value: piped, Static: true})
-		case bareXargs && inExact && (entry.Pos == PosSourcesDest || entry.Pos == PosLinkTargetLink):
-			if items, ok := xargsInputItems(inText); ok {
+			val := piped
+			if strings.HasPrefix(val, "~") {
+				val = "./" + val
+			}
+			operandWords = append(append([]Word(nil), operandWords...), Word{Value: val, Static: true, Quoted: true})
+		case bareXargs && xargsText != "" && (entry.Pos == PosSourcesDest || entry.Pos == PosLinkTargetLink || entry.Pos == PosAllRead || entry.Pos == PosAllDelete):
+			if items, ok := xargsInputItems(xargsText); ok {
 				operandWords = append([]Word(nil), operandWords...)
 				for _, item := range items {
-					operandWords = append(operandWords, Word{Value: item, Static: true})
+					val := item
+					if strings.HasPrefix(val, "~") {
+						val = "./" + val
+					}
+					operandWords = append(operandWords, Word{Value: val, Static: true, Quoted: true})
 				}
 				fromInput = false
 			}
@@ -2519,7 +2999,9 @@ func (w *walker) command(c *Cmd, dialect Dialect, depth int, cond bool) {
 	inlineCode := dialect == DialectPOSIX && isCodeInterpreter(program) && w.inlineCode(c, inner[1:], origin, cond)
 	shellPOSIX := dialect == DialectPOSIX && isPOSIXShell(program)
 	sc := shellInvocation(inner[1:])
+	shellNoExec := shellPOSIX && shellWordsNoExec(inner[1:])
 	codeOps := 0
+	shellCUnwrapped := false
 	w.nestedBodies(c, program, inner, dialect, depth, cond, origin)
 	emittedKinds := map[Kind]bool{}
 	for _, op := range ops {
@@ -2565,13 +3047,32 @@ func (w *walker) command(c *Cmd, dialect Dialect, depth int, cond bool) {
 					if ri, ok := readByKeyLocal[srcKey]; ok && ri != idx {
 						w.res.Effects[idx-1].Data = &Data{Kind: DataFile, Sources: []Source{{Kind: SourceEffect, Effect: ri}}}
 					}
+					if entry.MovesSources {
+						if tgt, ok := w.links[srcKey]; ok {
+							if dstKey := e.Target.Key(); dstKey != "" {
+								w.links[dstKey] = tgt
+							}
+						}
+						delete(w.links, srcKey)
+						w.markUnlinked(srcKey)
+					}
 				}
 			}
 			if k := e.Target.Key(); k != "" {
 				w.writeByKey[k] = idx
+				if w.unlinked != nil {
+					delete(w.unlinked, k)
+				}
+			}
+		case KindDelete:
+			if k := e.Target.Key(); k != "" {
+				delete(w.links, k)
+				w.markUnlinked(k)
 			}
 		case KindLink:
-			w.recordLink(op, ops)
+			if !w.o.TrackDirStack || op.role == RoleLink || (op.role == RoleLinkTarget && (lprog == "new-item" || lprog == "ni")) {
+				w.recordLink(op, ops, lprog == "ln" && lnWordsForced(inner[1:]))
+			}
 		}
 		if op.role == RoleExecCode && op.static && op.shellCode && dialect == DialectPOSIX {
 			// sed e COMMAND: the command runs in a child /bin/sh, once for
@@ -2586,7 +3087,10 @@ func (w *walker) command(c *Cmd, dialect Dialect, depth int, cond bool) {
 			case dialect == DialectPOSIX && program == "eval":
 				// lowered whole by nestedBodies (all arguments joined)
 			case shellPOSIX && sc.hasC:
-				w.unwrapWithArgs(op.value, dialect, depth, cond, origin, sc.rest)
+				if !shellCUnwrapped && !shellNoExec && sc.hasArg && sc.code.Static {
+					shellCUnwrapped = true
+					w.unwrapWithArgs(sc.code.Value, dialect, depth, cond, origin, sc.rest)
+				}
 			case !childScope && isStdinPath(op.value):
 				// source /dev/stdin: the text on stdin (nestedBodies)
 			default:
@@ -2595,7 +3099,14 @@ func (w *walker) command(c *Cmd, dialect Dialect, depth int, cond bool) {
 			}
 		}
 	}
-	if (program == "tee" && dialect == DialectPOSIX) || (program == "tee-object" && dialect == DialectPowerShell) {
+	if shellPOSIX && sc.hasC && !shellCUnwrapped && !shellNoExec && sc.hasArg && sc.code.Static {
+		w.spec = spec
+		w.unwrapWithArgs(sc.code.Value, dialect, depth, cond, origin, sc.rest)
+	}
+	if w.o.TrackDirStack && (program == "mv" || program == "cp") && dialect == DialectPOSIX {
+		w.trackCopyMoveLinks(program, inner[1:], ops)
+	}
+	if (program == "tee" && dialect == DialectPOSIX) || ((program == "tee-object" || program == "tee") && dialect == DialectPowerShell) {
 		w.teeData(c, inner[1:], cmdNo, cmdStart, entry.AppendFlag, dialect)
 	}
 	// (see the stage-link cases in secretflow_stage_test.go).
@@ -2631,7 +3142,9 @@ func (w *walker) command(c *Cmd, dialect Dialect, depth int, cond bool) {
 	}
 
 	// 8. Redirections.
-	w.handleRedirs(c, dialect, cmdNo, depth, cond, readIdx)
+	if !redirsDone {
+		w.handleRedirs(c, dialect, cmdNo, depth, cond, readIdx)
+	}
 
 	// 9. Nested command substitutions (their own accounting; excluded above).
 	nestedStart = len(w.res.Effects)
@@ -2697,10 +3210,29 @@ func (w *walker) applyCWDChange(program string, args []Word, dialect Dialect, co
 		(dialect == DialectCMD && (lower == "cd" || lower == "chdir"))
 	pushd := program == "pushd" || (dialect != DialectPOSIX && (lower == "push-location" || lower == "pushd"))
 	popd := program == "popd" || (dialect != DialectPOSIX && (lower == "pop-location" || lower == "popd"))
+	if w.applyDirsBuiltin(program, args, dialect) {
+		return true
+	}
 	if !cd && !pushd && !popd {
 		return false
 	}
 	if popd {
+		if w.o.TrackDirStack && (!cond || !w.inControlCond || w.inLinkedChain) && len(args) == 0 && len(w.cwdStack) > 0 && w.cwdStack[len(w.cwdStack)-1] != "" {
+			old := w.cwdNow()
+			n := len(w.cwdStack)
+			prev := w.cwdStack[n-1]
+			w.cwdStack = w.cwdStack[:n-1]
+			if !cond {
+				w.setCWDState(cwdState{cwd: prev})
+			} else {
+				succ := cwdState{cwd: prev}
+				joined := joinCWD(succ, old)
+				w.setCWDState(joined)
+				w.cdChain = &cdChain{succ: succ, fail: old, joined: joined, andOK: true, orOK: true}
+			}
+			w.trackDirStackUpdate("popd", args, prev, "")
+			return true
+		}
 		// popd -n pops a stack entry without changing directory; a plain popd
 		// rotates to the next. Either way the exact result is not modeled
 		// cheaply: go dynamic (review N4-2).
@@ -2708,6 +3240,7 @@ func (w *walker) applyCWDChange(program string, args []Word, dialect Dialect, co
 		if n := len(w.cwdStack); n > 0 {
 			w.cwdStack = w.cwdStack[:n-1]
 		}
+		w.trackDirStackUpdate("popd", args, w.curCWD, "")
 		return true
 	}
 	// first non-switch arg is the directory. A bare "-" (cd -) is the previous
@@ -2772,20 +3305,70 @@ func (w *walker) applyCWDChange(program string, args []Word, dialect Dialect, co
 			break // CDPATH may resolve a bare name elsewhere (review R3-6 / review 6 B)
 		}
 		succ = w.placeCDTarget(dir.Value, old)
+		if succ.cwd != "" && len(succ.alt) == 0 && w.o.LinkNameIsDir != nil && w.o.LinkNameIsDir(succ.cwd) {
+			mayFail = false
+		}
+	}
+	stackTarget := succ.cwd
+	// Compose chained `cd A || cd B` and `cd A && cd B` candidate sets when
+	// enterStmt narrowed a direct non-control-flow chain (GAP-1144).
+	if cond && w.narrowed != nil && w.narrowedOther != nil && w.narrowedLink != OpNone {
+		w.trackDirStackUpdate(program, args, old.cwd, stackTarget)
+		var newSucc, newFail cwdState
+		if w.narrowedLink == OpOr {
+			newSucc = joinCWD(*w.narrowedOther, succ)
+			newFail = old
+		} else {
+			newSucc = succ
+			newFail = joinCWD(*w.narrowedOther, old)
+		}
+		newJoined := joinCWD(newSucc, newFail)
+		if newSucc.cwd != "" && newFail.cwd != "" {
+			w.chainedCD = &cdChain{succ: newSucc, fail: newFail, joined: newJoined, andOK: true, orOK: true}
+			w.setCWDState(newJoined)
+		} else {
+			w.setCWDDynamic()
+		}
+		return true
 	}
 	// A conditional cd (in an if/case/loop/&&-tail/function) cannot be proven to
-	// run, so afterwards the cwd is unknown (review N2).
+	// run: when its target is known under TrackDirStack, join it with the prior
+	// cwd so both the entered folder and the prior folder stay in the candidate
+	// set; otherwise the cwd becomes unknown (review N2, GAP-0327).
 	if cond {
-		succ = cwdState{}
-		mayFail = false
+		if w.o.TrackDirStack && succ.cwd != "" {
+			mayFail = true
+		} else {
+			succ = cwdState{}
+			mayFail = false
+		}
+	}
+	w.trackDirStackUpdate(program, args, old.cwd, stackTarget)
+	failState := old
+	if w.o.TrackDirStack && w.narrowedOther != nil {
+		failState = joinCWD(old, *w.narrowedOther)
 	}
 	joined := succ
 	if mayFail {
-		joined = joinCWD(succ, old)
+		if failState.cwd != "" && succ.cwd != "" && w.o.LinkNameIsDir != nil && !w.o.LinkNameIsDir(succ.cwd) {
+			joined = joinCWD(failState, succ)
+		} else {
+			joined = joinCWD(succ, failState)
+		}
 	}
 	w.setCWDState(joined)
-	if mayFail && succ.cwd != "" {
-		w.cdChain = &cdChain{succ: succ, fail: old, joined: joined, andOK: true, orOK: true}
+	if w.o.TrackDirStack && joined.cwd == "" && mayFail && old.cwd != "" {
+		w.cwdUnknownMayStay = old.cwd
+		w.cdChain = &cdChain{succ: cwdState{}, fail: failState, joined: cwdState{}, andOK: true, orOK: true}
+		w.narrowed, w.narrowedOther = nil, nil
+	} else {
+		w.cwdUnknownMayStay = ""
+		if mayFail && succ.cwd != "" {
+			w.cdChain = &cdChain{succ: succ, fail: failState, joined: joined, andOK: true, orOK: true}
+			w.narrowed, w.narrowedOther = nil, nil
+		} else {
+			w.cdChain = nil
+		}
 	}
 	return true
 }
@@ -2800,6 +3383,9 @@ func (w *walker) placeCDTarget(dir string, old cwdState) cwdState {
 	for i, b := range bases {
 		w.curCWD = b
 		abs, ok, _ := placePath(dir, w.opts())
+		if !ok {
+			abs, ok = placeParentCD(dir, b, w.opts())
+		}
 		if !ok || len(abs) > maxCWDBytes {
 			return cwdState{}
 		}
@@ -2878,12 +3464,41 @@ func cwdDependent(spelling string, o Options) bool {
 // a rule that blocks any protected target sees every directory the command may
 // run in (round 8 F). build recomputes the effect under the swapped cwd.
 func (w *walker) emitCWDAlternatives(primary *Effect, build func() *Effect) {
-	if len(w.cwdAlt) == 0 || primary.Target.Type != TargetPath {
+	if primary.Target.Type != TargetPath {
+		return
+	}
+	if w.curCWD == "" && w.cwdUnknownMayStay != "" {
+		saved := w.cwdNow()
+		savedStay := w.cwdUnknownMayStay
+		defer func() {
+			w.setCWDState(saved)
+			w.cwdUnknownMayStay = savedStay
+		}()
+		w.curCWD, w.cwdAlt, w.cwdUnknownMayStay = savedStay, nil, ""
+		if e2 := build(); e2 != nil && e2.Target.Type == TargetPath {
+			if e2.Target.Path != primary.Target.Path || e2.Target.Glob != primary.Target.Glob || e2.TargetState != primary.TargetState {
+				e2.Cond = true
+				w.emit(*e2)
+			}
+		}
+		return
+	}
+	if len(w.cwdAlt) == 0 {
 		return
 	}
 	saved := w.cwdNow()
 	defer w.setCWDState(saved)
+	type altKey struct {
+		path, glob string
+		state      TargetState
+	}
+	seenAlt := make(map[string]struct{}, len(saved.alt))
+	seenEmit := make(map[altKey]struct{}, len(saved.alt))
 	for _, c := range saved.alt {
+		if _, dup := seenAlt[c]; dup {
+			continue
+		}
+		seenAlt[c] = struct{}{}
 		w.curCWD, w.cwdAlt = c, nil
 		e2 := build()
 		if e2 == nil || e2.Target.Type != TargetPath {
@@ -2892,6 +3507,11 @@ func (w *walker) emitCWDAlternatives(primary *Effect, build func() *Effect) {
 		if e2.Target.Path == primary.Target.Path && e2.Target.Glob == primary.Target.Glob && e2.TargetState == primary.TargetState {
 			continue
 		}
+		k := altKey{path: e2.Target.Path, glob: e2.Target.Glob, state: e2.TargetState}
+		if _, dup := seenEmit[k]; dup {
+			continue
+		}
+		seenEmit[k] = struct{}{}
 		e2.Cond = true
 		w.emit(*e2)
 	}
@@ -3231,6 +3851,9 @@ func (w *walker) classifyOperands(words []Word, p Program, dialect Dialect) ([]o
 			inlineWord       Word
 		)
 		if flag, value, attached := splitAttachedNativeValue(name, p, dialect); attached {
+			if dialect == DialectPOSIX && strings.HasPrefix(value.Value, "~") {
+				value.Quoted = true
+			}
 			fname, inlineWord, hasInline = flag, value, true
 			inlineVal = value.Value
 		} else {
@@ -3242,6 +3865,14 @@ func (w *walker) classifyOperands(words []Word, p Program, dialect Dialect) ([]o
 			inlineVal = dynamicValue.Value
 		}
 		fl, ok := flagLookup(p, fname, dialect)
+		if !ok && w.o.TrackDirStack {
+			fl, ok = parityFlagLookup(p, fname, dialect)
+		}
+		if dialect == DialectPOSIX && hasInline && !dynamicInline && strings.HasPrefix(inlineVal, "~") && (!ok || (fl.Role != RoleWrite && fl.Role != RoleAppend)) {
+			// POSIX shells do not tilde-expand after '=' in non-write/append long options (e.g. rg --ignore-file=~/...).
+			inlineVal = "./" + inlineVal
+			inlineWord = Word{Value: inlineVal, Static: true}
+		}
 		if !ok && !dynamicInline && dialect != DialectPOSIX {
 			// A PowerShell or cmd word whose colon is the value's own (7z
 			// -oC:\x: not -Name:value) is a table flag with its value glued on
@@ -3297,14 +3928,19 @@ func (w *walker) classifyOperands(words []Word, p Program, dialect Dialect) ([]o
 			// find -exec / fd -x: the words up to ; or + are an inner command.
 			// Keep the roots and resume after the terminator (review N4), and
 			// walk the inner command (its {}/stdin operands are dynamic).
+			// POSIX find refuses -exec/-execdir/-ok/-okdir without a ; or + terminator
+			// and runs no child command (TestFindExecWithoutTerminatorRunsNoChild).
 			rest := collectExecArgv(words[i+1:])
-			if len(rest) > 0 {
+			termIdx := i + 1 + len(rest)
+			hasTerm := termIdx < len(words) && words[termIdx].Static && (words[termIdx].Value == ";" || words[termIdx].Value == "+" || words[termIdx].Value == `\;`)
+			needsTerm := w.o.TrackDirStack && (fname == "-exec" || fname == "-execdir" || fname == "-ok" || fname == "-okdir")
+			if len(rest) > 0 && (!needsTerm || hasTerm) {
 				// find -execdir / -okdir run the command in the matched file's
 				// directory, not in the cwd (round 8 G).
 				inner = append(inner, execCmd{argv: execPlaceholders(rest), dirDyn: fname == "-execdir" || fname == "-okdir"})
 			}
-			i += 1 + len(rest)
-			if i < len(words) && words[i].Static && (words[i].Value == ";" || words[i].Value == "+" || words[i].Value == `\;`) {
+			i = termIdx
+			if hasTerm {
 				i++
 			}
 			continue
@@ -3414,11 +4050,7 @@ func (w *walker) classifyOperands(words []Word, p Program, dialect Dialect) ([]o
 			}
 		}
 	}
-	// A backup suffix with '*' (the file's base name) or '/' (a backup folder)
-	// names the backup by a rule the table does not model (GAP-0216).
-	if inPlace && strings.ContainsAny(inPlaceSuffix, "*/") {
-		unknownFlag, inPlaceSuffix = true, ""
-	}
+	// A backup suffix with '*' or '/' is resolved via paritySedBackupPath (GAP-0414).
 	posOps := w.positionalOperands(positionals, p, posCtx{unknownFlag: unknownFlag, inPlace: inPlace, inPlaceSuffix: inPlaceSuffix, del: del, findName: findName, findOpaque: findOpaque, hasExpr: hasExpr, destDir: destDir,
 		appendMode:       p.AppendFlag != "" && hasAppendFlag(words, p.AppendFlag, dialect),
 		permissionChange: permissionChange,
@@ -3475,9 +4107,9 @@ func bareBSDInPlace(program, word string, args []Word) bool {
 	if strings.ContainsRune(word, '/') {
 		return false
 	}
-	p, ok := bsdTable[program]
-	return ok && len(p.InPlaceFlags) > 0 && !rowListsAny(posixTable[program], p.InPlaceFlags) &&
-		hasRowFlag(args, p, p.InPlaceFlags) && !bsdRejectsFlag(p, posixTable[program], args)
+	p, ok := bsdTable()[program]
+	return ok && len(p.InPlaceFlags) > 0 && !rowListsAny(posixTable()[program], p.InPlaceFlags) &&
+		hasRowFlag(args, p, p.InPlaceFlags) && !bsdRejectsFlag(p, posixTable()[program], args)
 }
 
 // rowListsAny reports a row that has one of the flags itself: a BSD-only
@@ -3788,6 +4420,9 @@ func (w *walker) splitShortFlags(name string, words []Word, i *int, p Program, o
 			*inPlace = true
 		}
 		fl, ok := flagLookup(p, fn, DialectPOSIX)
+		if !ok && w.o.TrackDirStack {
+			fl, ok = parityFlagLookup(p, fn, DialectPOSIX)
+		}
 		if !ok {
 			unknownFlag = true // an unlisted short flag -> not fully modeled (round 3)
 			continue
@@ -3838,12 +4473,17 @@ func (w *walker) splitShortFlags(name string, words []Word, i *int, p Program, o
 				return true, true // a dynamic target directory is not accounted
 			}
 			if j+1 < len(body) {
-				tops, bad := w.textOperands(fl.Text, Word{Value: body[j+1:], Static: true})
+				val := body[j+1:]
+				if strings.HasPrefix(val, "~") {
+					val = "./" + val
+				}
+				attachedWord := Word{Value: val, Static: true, Quoted: strings.HasPrefix(body[j+1:], "~")}
+				tops, bad := w.textOperands(fl.Text, attachedWord)
 				*out = append(*out, tops...)
 				if bad {
 					unknownFlag = true
 				}
-				*out = append(*out, operandValue(fl, Word{Value: body[j+1:], Static: true}, p))
+				*out = append(*out, operandValue(fl, attachedWord, p))
 				*i++
 				return true, unknownFlag
 			}
@@ -3878,15 +4518,9 @@ func operandValue(fl Flag, v Word, p Program) operand {
 		// literal text unless it is @file (or @- / - for stdin) -- then a file
 		// read follows the send (s7-flow).
 		if v.Static {
-			if at := strings.LastIndex(v.Value, "@"); at >= 0 {
-				pth := v.Value[at+1:]
-				if semi := strings.IndexByte(pth, ';'); semi >= 0 {
-					pth = pth[:semi]
-				}
-				if pth != "" {
-					op.value, op.uploadIsFile = pth, true
-					return op
-				}
+			if pth, ok := parityParseCurlSendFile(v.Value); ok {
+				op.value, op.uploadIsFile = pth, true
+				return op
 			}
 			op.value, op.uploadIsFile = v.Value, false
 		}
@@ -3951,7 +4585,7 @@ func (w *walker) positionalOperands(ps []Word, p Program, ctx posCtx) []operand 
 			if ctx.inPlace && ctx.inPlaceSuffix != "" {
 				bk := wd
 				if bk.Static {
-					bk.Value += ctx.inPlaceSuffix
+					bk.Value = paritySedBackupPath(bk.Value, ctx.inPlaceSuffix)
 				}
 				out = append(out, mk(bk, RoleWrite)) // the backup copy
 			}
@@ -4060,7 +4694,8 @@ func (w *walker) positionalOperands(ps []Word, p Program, ctx posCtx) []operand 
 			out = append(out, mk(wd, RolePerm))
 		}
 	case PosSourcesDest:
-		operands := sourcesDestOperands(ps, ctx.destDir, p, hasRowFlag(ctx.words, p, rowFlags(p, noTargetDirFlags)))
+		ps = stripElidableSourcesDest(ps, ctx.destDir, w.o.TrackDirStack)
+		operands := sourcesDestOperands(ps, ctx.destDir, p, hasRowFlag(ctx.words, p, rowFlags(p, noTargetDirFlags)), w.o.TrackDirStack)
 		if hasRowFlag(ctx.words, p, rowFlags(p, p.LinkFlags)) {
 			// cp -l / -s links each source at the destination (LinkFlags).
 			for index := range operands {
@@ -4076,6 +4711,13 @@ func (w *walker) positionalOperands(ps []Word, p Program, ctx posCtx) []operand 
 		}
 		out = append(out, operands...)
 	case PosLinkTargetLink:
+		if len(ps) > 2 || (len(ps) == 2 && !hasRowFlag(ctx.words, p, []string{"-T", "--no-target-directory"})) {
+			noDeref := hasRowFlag(ctx.words, p, []string{"-n", "-h", "--no-dereference"})
+			if lops, ok := w.linkOperandsParity(ps, mk, noDeref); ok {
+				out = append(out, lops...)
+				break
+			}
+		}
 		if len(ps) == 2 {
 			out = append(out, mk(ps[0], RoleLinkTarget))
 			// ln -s T dir/ puts the link at dir/basename(T) (review R5F-3).
@@ -4337,6 +4979,23 @@ func (w *walker) effectForOperand(op operand, p Program, origin Origin, cond, fo
 	if placeTarget(e, op.value, w.opts()) {
 		abs := e.Target.Path
 		e.Target.Physical = w.callLinkPhysical(e.Target)
+		if strings.HasPrefix(e.Target.Physical, dynamicCallLinkSentinel) {
+			e.Target.Physical = dynamicCallLinkSentinel
+			e.Target.Path = ""
+			e.addReason(ReasonDynamicExpansion, ScopeTarget)
+		}
+		if e.Target.Physical == "" && len(w.cwdAlt) > 0 && len(w.links) > 0 {
+			for _, altCWD := range w.cwdAlt {
+				ao := w.opts()
+				ao.CWD = altCWD
+				if altAbs, ok, _ := placePath(op.value, ao); ok && altAbs != "" {
+					if phys := w.callLinkPhysical(Target{Path: altAbs, Flavor: w.o.flavor(), CaseFold: w.o.CaseInsensitive}); phys != "" {
+						e.Target.Physical = phys
+						break
+					}
+				}
+			}
+		}
 		if op.findFiltered {
 			// find deletes only the files below the root its predicates select:
 			// the -name pattern at any depth, or any file for a predicate the
@@ -4357,6 +5016,8 @@ func (w *walker) effectForOperand(op operand, p Program, origin Origin, cond, fo
 		if w.onAliasedDrive(abs) {
 			e.addReason(ReasonNonCanonicalPath, ScopeTarget)
 		}
+	} else if w.o.TrackDirStack && e.Target.Lexical != "" {
+		e.Target.Physical = w.callLinkPhysical(e.Target)
 	}
 	// a destination that may be a directory: the real target is dir/basename,
 	// so the known path alone is not trusted (review R3-2).
@@ -4637,9 +5298,16 @@ func (w *walker) fillRedirTarget(e *Effect, t Word) {
 	e.Target.Spelling = cap4k(t.Value)
 	if placeTarget(e, t.Value, w.opts()) {
 		e.Target.Physical = w.callLinkPhysical(e.Target)
-		if w.onAliasedDrive(e.Target.Path) {
+		if strings.HasPrefix(e.Target.Physical, dynamicCallLinkSentinel) {
+			e.Target.Physical = dynamicCallLinkSentinel
+			e.Target.Path = ""
+			e.addReason(ReasonDynamicExpansion, ScopeTarget)
+		}
+		if e.Target.Path != "" && w.onAliasedDrive(e.Target.Path) {
 			e.addReason(ReasonNonCanonicalPath, ScopeTarget)
 		}
+	} else if w.o.TrackDirStack && e.Target.Lexical != "" {
+		e.Target.Physical = w.callLinkPhysical(e.Target)
 	}
 }
 
@@ -4756,7 +5424,7 @@ func (w *walker) unwrapCodeScopedInput(code string, static bool, dialect Dialect
 // runs its joined words as shell text on another host (ssh).
 func remoteOrigin(o Origin) bool {
 	for _, n := range o.Wrappers {
-		if r, ok := wrapperTable[n]; ok && r.kind == wrapForeign && r.joinShell {
+		if r, ok := wrapperTable()[n]; ok && r.kind == wrapForeign && r.joinShell {
 			return true
 		}
 	}
@@ -4820,6 +5488,9 @@ func (w *walker) childEnvironment(childDialect Dialect) (env map[string]string, 
 	} else {
 		for k, v := range w.env {
 			if posixParent && !w.exported[k] {
+				if k == "USER" || k == "LOGNAME" {
+					env[k] = v
+				}
 				continue // an unexported shell variable is not in the child's environment
 			}
 			env[k] = v
@@ -4847,39 +5518,114 @@ func (w *walker) childEnvironment(childDialect Dialect) (env map[string]string, 
 	return env, exp, home
 }
 
-func (w *walker) recordLink(op operand, ops []operand) {
-	var linkPath, targetSpelling string
-	maybeDir := false
-	for _, o2 := range ops {
-		if o2.role == RoleLink && o2.static {
-			if abs, ok, _ := placePath(o2.value, w.opts()); ok {
-				linkPath = abs
-				maybeDir = o2.destMaybeDir
-			}
-		}
-		if o2.role == RoleLinkTarget && o2.static {
-			targetSpelling = o2.value
-		}
-	}
-	if linkPath == "" || targetSpelling == "" {
+func (w *walker) markUnlinked(key string) {
+	if key == "" {
 		return
 	}
-	// A relative link target resolves against the link's directory, not the
-	// cwd (review PT-7).
-	linkDir := parentDir(linkPath, w.o.flavor())
-	lo := w.opts()
-	lo.CWD = linkDir
-	targetAbs := targetSpelling
-	if abs, ok, _ := placePath(targetSpelling, lo); ok {
-		targetAbs = abs
+	if w.unlinked == nil {
+		w.unlinked = map[string]bool{}
 	}
-	t := Target{Path: linkPath, Flavor: w.o.flavor(), CaseFold: w.o.CaseInsensitive}
-	w.links[t.Key()] = targetAbs
-	if maybeDir {
-		// ln -s T d where d is an existing folder puts the link at
-		// d/basename(T); a later d/<name>/... may walk T (GAP-1573c).
-		t.Path = joinDir(linkPath, baseName2(targetSpelling))
-		w.links[t.Key()] = targetAbs
+	w.unlinked[key] = true
+}
+
+func lnWordsForced(args []Word) bool {
+	for _, a := range args {
+		if !a.Static {
+			continue
+		}
+		v := a.Value
+		if v == "--" {
+			break
+		}
+		if v == "--force" || v == "-f" {
+			return true
+		}
+		if len(v) > 1 && v[0] == '-' && v[1] != '-' && strings.ContainsRune(v[1:], 'f') {
+			return true
+		}
+	}
+	return false
+}
+
+const dynamicCallLinkSentinel = "\x00dynamic-link"
+
+func (w *walker) recordLink(op operand, ops []operand, forced bool) {
+	var linkVal, writeFallbackVal, targetSpelling string
+	maybeDir := false
+	hasDynamicTarget := false
+	for _, o2 := range ops {
+		if o2.role == RoleLink && o2.static {
+			linkVal = o2.value
+			maybeDir = o2.destMaybeDir
+		} else if o2.role == RoleWrite && o2.static && writeFallbackVal == "" {
+			writeFallbackVal = o2.value
+		}
+		if o2.role == RoleLinkTarget {
+			if o2.static {
+				targetSpelling = o2.value
+			} else {
+				hasDynamicTarget = true
+			}
+		}
+	}
+	if linkVal == "" && (targetSpelling != "" || hasDynamicTarget) {
+		linkVal = writeFallbackVal
+	}
+	if linkVal == "" {
+		return
+	}
+	if targetSpelling == "" {
+		if !hasDynamicTarget || w.o.flavor() != FlavorWindows {
+			return
+		}
+		targetSpelling = dynamicCallLinkSentinel
+	}
+	cwds := append([]string{w.curCWD}, w.cwdAlt...)
+	for _, cwd := range cwds {
+		po := w.opts()
+		po.CWD = cwd
+		linkPath, ok, reason := placePath(linkVal, po)
+		if (!ok || linkPath == "") && w.o.TrackDirStack && reason == ReasonNonCanonicalPath {
+			if lex := lexicalCandidate(linkVal, po); lex != "" {
+				linkPath = lex
+				ok = true
+			}
+		}
+		if !ok || linkPath == "" {
+			continue
+		}
+		// A relative link target resolves against the link's directory, not the
+		// cwd (review PT-7).
+		linkDir := parentDir(linkPath, w.o.flavor())
+		lo := po
+		lo.CWD = linkDir
+		targetAbs := targetSpelling
+		if targetSpelling != dynamicCallLinkSentinel {
+			if abs, ok, reason := placePath(targetSpelling, lo); ok {
+				targetAbs = abs
+			} else if w.o.TrackDirStack || reason == ReasonNonCanonicalPath {
+				if lex := lexicalCandidate(targetSpelling, lo); lex != "" {
+					targetAbs = lex
+				}
+			}
+		}
+		t := Target{Path: linkPath, Flavor: w.o.flavor(), CaseFold: w.o.CaseInsensitive}
+		occupied := !forced && !w.unlinked[t.Key()] && w.o.LinkNameExists != nil && w.o.LinkNameExists(linkPath)
+		isPlainDir := occupied && w.o.LinkNameIsDir != nil && w.o.LinkNameIsDir(linkPath) &&
+			(w.o.LinkNameIsSymlink == nil || !w.o.LinkNameIsSymlink(linkPath))
+		if !occupied {
+			w.links[t.Key()] = targetAbs
+		}
+		if maybeDir && (!occupied || isPlainDir) {
+			// ln -s T d where d is an existing folder puts the link at
+			// d/basename(T); a later d/<name>/... may walk T (GAP-1573c).
+			childPath := joinDir(linkPath, baseName2(targetSpelling))
+			t.Path = childPath
+			childOccupied := !forced && !w.unlinked[t.Key()] && w.o.LinkNameExists != nil && w.o.LinkNameExists(childPath)
+			if !childOccupied {
+				w.links[t.Key()] = targetAbs
+			}
+		}
 	}
 }
 
@@ -4889,14 +5635,34 @@ func (w *walker) recordLink(op operand, ops []operand) {
 // link covers it. The link does not exist on disk at hook time, so the
 // classifier grades such a target maybe, never known (DET111 F1).
 func (w *walker) callLinkPhysical(t Target) string {
-	if len(w.links) == 0 {
+	if len(w.links) == 0 && len(w.copiedDirs) == 0 {
 		return ""
 	}
+	if t.Path == "" && t.Spelling != "" && len(w.cwdAlt) > 0 {
+		for _, cwd := range w.cwdAlt {
+			po := w.opts()
+			po.CWD = cwd
+			if abs, ok, _ := placePath(t.Spelling, po); ok && abs != "" {
+				cand := Target{Path: abs, Flavor: t.Flavor, CaseFold: t.CaseFold}
+				if phys := w.callLinkPhysical(cand); phys != "" {
+					return phys
+				}
+			}
+		}
+	}
+	pathVal := t.Path
 	key := t.Key()
+	if pathVal == "" && w.o.TrackDirStack && t.Lexical != "" {
+		pathVal = t.Lexical
+		key = Target{Path: pathVal, Flavor: t.Flavor, CaseFold: t.CaseFold}.Key()
+	}
+	if key == "" {
+		return ""
+	}
 	if tgt, ok := w.links[key]; ok {
 		return tgt
 	}
-	if len(key) != len(t.Path) {
+	if len(key) != len(pathVal) {
 		return "" // a case fold changed the byte length: no prefix split
 	}
 	sep := "/"
@@ -4908,11 +5674,18 @@ func (w *walker) callLinkPhysical(t Target) string {
 			continue
 		}
 		if tgt, ok := w.links[key[:i]]; ok {
-			rest := t.Path[i:]
+			rest := pathVal[i:]
 			if t.Flavor == FlavorWindows {
 				rest = strings.ReplaceAll(rest, "/", `\`)
 			}
 			return strings.TrimRight(tgt, `/\`) + rest
+		}
+		if srcDir, ok := w.copiedDirs[key[:i]]; ok && w.o.LinkNameResolved != nil {
+			rest := pathVal[i:]
+			orig := strings.TrimRight(srcDir, `/\`) + rest
+			if phys, ok := w.o.LinkNameResolved(orig); ok && phys != "" && phys != orig {
+				return phys
+			}
 		}
 	}
 	return ""
@@ -5019,16 +5792,18 @@ func gitOperands(ps []Word) []operand {
 // scopeState is the running state saved around a child shell (subshell,
 // pipeline stage, background command, command substitution, unwrapped code).
 type scopeState struct {
-	cwd, home     string
-	alt           []string
-	stack         []string
-	env           map[string]string
-	captured      map[string][]int
-	exported      map[string]bool
-	chain         *cdChain
-	narrowed      *cwdState
-	narrowedOther *cwdState
+	cwd, home      string
+	alt            []string
+	unknownMayStay string
+	stack          []string
+	env            map[string]string
+	captured       map[string][]int
+	exported       map[string]bool
+	chain          *cdChain
+	narrowed       *cwdState
+	narrowedOther  *cwdState
 	// varsOwned: the saved scope owned its env / exported maps.
+	dynEnv    map[string]bool
 	varsOwned bool
 	execState bool
 	debugTrap bool
@@ -5040,7 +5815,7 @@ type scopeState struct {
 // mutable parts (env, exported set, cwd candidates), so nothing the child does
 // to them can leak into the parent when restoreScope puts the originals back.
 func (w *walker) saveScope() scopeState {
-	s := scopeState{cwd: w.curCWD, home: w.curHome, alt: w.cwdAlt, stack: w.cwdStack, env: w.env, captured: w.captured,
+	s := scopeState{cwd: w.curCWD, home: w.curHome, alt: w.cwdAlt, unknownMayStay: w.cwdUnknownMayStay, stack: w.cwdStack, env: w.env, dynEnv: w.dynEnv, captured: w.captured,
 		exported: w.exported, chain: w.cdChain, narrowed: w.narrowed, narrowedOther: w.narrowedOther,
 		execState: w.execState, debugTrap: w.debugTrap, pwdOwn: w.pwdOwn, pwdFunc: w.pwdFunc}
 	w.debugTrap = false // a subshell does not inherit a DEBUG trap
@@ -5062,13 +5837,14 @@ func (w *walker) ownVars() {
 		return
 	}
 	w.env = cloneEnv(w.env)
+	w.dynEnv = cloneBools(w.dynEnv)
 	w.exported = cloneBools(w.exported)
 	w.captured = cloneCaptured(w.captured)
 	w.varsOwned = true
 }
 
 func (w *walker) restoreScope(s scopeState) {
-	w.curCWD, w.curHome, w.cwdAlt, w.cwdStack, w.env = s.cwd, s.home, s.alt, s.stack, s.env
+	w.curCWD, w.curHome, w.cwdAlt, w.cwdUnknownMayStay, w.cwdStack, w.env, w.dynEnv = s.cwd, s.home, s.alt, s.unknownMayStay, s.stack, s.env, s.dynEnv
 	w.captured = s.captured
 	w.exported, w.cdChain, w.narrowed, w.narrowedOther = s.exported, s.chain, s.narrowed, s.narrowedOther
 	w.varsOwned = s.varsOwned
@@ -5104,6 +5880,7 @@ func cloneBools(in map[string]bool) map[string]bool {
 func (w *walker) unsetVar(name string) {
 	w.ownVars()
 	delete(w.env, name)
+	delete(w.dynEnv, name)
 	delete(w.captured, name)
 	delete(w.exported, name) // an unset variable is not exported; a later assignment makes a plain one
 	switch name {
@@ -5173,16 +5950,46 @@ func (w *walker) unbindReader(program string, inner []Word) (opaque bool) {
 		}
 	case "unset":
 		// unset does not evaluate a subscript; a non-identifier name is ignored.
+		onlyVar, onlyFunc, endOpts := false, false, false
 		for _, wd := range args {
-			if !wd.Static || wd.Value == "pwd" {
-				w.pwdFunc = nil // unset may remove the pwd function (GAP-1043)
+			if !endOpts && wd.Static {
+				if wd.Value == "--" {
+					endOpts = true
+					continue
+				}
+				if len(wd.Value) > 1 && wd.Value[0] == '-' {
+					if strings.ContainsRune(wd.Value[1:], 'v') {
+						onlyVar = true
+					}
+					if strings.ContainsRune(wd.Value[1:], 'f') {
+						onlyFunc = true
+					}
+					continue
+				}
 			}
-			if wd.Static && plainIdent(wd.Value) {
-				w.unsetVar(wd.Value)
-			} else if !wd.Static {
-				w.unsetVar("HOME")
-				w.unsetVar("CDPATH")
-				w.unsetVar("PATH") // a computed name may be PATH (GAP-0217)
+			if !onlyVar {
+				if !wd.Static || wd.Value == "pwd" {
+					w.pwdFunc = nil // unset may remove the pwd function (GAP-1043)
+				}
+				if wd.Static && plainIdent(wd.Value) {
+					fk := funcKey(wd.Value, DialectPOSIX)
+					if fk != "pwd" {
+						delete(w.funcs, fk)
+						delete(w.funcBodies, fk)
+						delete(w.funcBodies, wd.Value)
+					}
+				} else if !wd.Static {
+					clear(w.funcBodies)
+				}
+			}
+			if !onlyFunc {
+				if wd.Static && plainIdent(wd.Value) {
+					w.unsetVar(wd.Value)
+				} else if !wd.Static {
+					w.unsetVar("HOME")
+					w.unsetVar("CDPATH")
+					w.unsetVar("PATH") // a computed name may be PATH (GAP-0217)
+				}
 			}
 		}
 	case "printf":
@@ -5403,6 +6210,7 @@ func (w *walker) opaqueExec(origin Origin, cond bool) {
 // never reports a silent KNOWN.
 func (w *walker) tarEffects(args []Word, origin Origin, cond bool, depth int) {
 	mode := byte(0) // 'c','x','t'
+	toStdout := false
 	archive := ""
 	cdir := ""
 	var files []Word
@@ -5431,7 +6239,7 @@ func (w *walker) tarEffects(args []Word, origin Origin, cond bool, depth int) {
 			w.opaqueExec(origin, cond) // a compress program or a volume script is run
 		}
 	}
-	tarLongs := posixTable["tar"].Longs
+	tarLongs := posixTable()["tar"].Longs
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		if len(pending) > 0 {
@@ -5473,6 +6281,8 @@ func (w *walker) tarEffects(args []Word, origin Origin, cond bool, depth int) {
 			mode = 'c'
 		case long == "--list":
 			mode = 't'
+		case long == "--to-stdout":
+			toStdout = true
 		case long == "--append" || long == "--update" || long == "--concatenate" || long == "--catenate" || long == "--delete":
 			mode = 'a' // the archive itself is rewritten
 		case v == "-C" || long == "--directory":
@@ -5486,7 +6296,7 @@ func (w *walker) tarEffects(args []Word, origin Origin, cond bool, depth int) {
 			w.opaqueExec(origin, cond)
 			longValue()
 		case strings.HasPrefix(v, "--"):
-			if tarValuedLongs[long] {
+			if tarValuedLongs()[long] {
 				longValue() // the option's value is not a member
 			}
 		case strings.HasPrefix(v, "-") || (i == 0 && isTarModeBundle(v)):
@@ -5503,6 +6313,8 @@ func (w *walker) tarEffects(args []Word, origin Origin, cond bool, depth int) {
 					mode = 'x'
 				case 't':
 					mode = 't'
+				case 'O':
+					toStdout = true
 				case 'r', 'u', 'A':
 					mode = 'a' // append / update / concatenate: the archive is rewritten
 				default:
@@ -5576,6 +6388,9 @@ func (w *walker) tarEffects(args []Word, origin Origin, cond bool, depth int) {
 		if archive != "" && archive != "-" {
 			mk(KindRead, archive, TargetStateKnown, "")
 		}
+		if toStdout {
+			return
+		}
 		// extraction writes unknown files into the destination directory.
 		dest := cdir
 		if dest == "" {
@@ -5623,16 +6438,18 @@ const tarValueLetters = "fCTXbFgHIKLNV"
 
 // tarValuedLongs are the GNU tar long options whose value is required, so a
 // separate next word is the value, not a member.
-var tarValuedLongs = map[string]bool{
-	"--exclude": true, "--exclude-from": true, "--transform": true, "--xform": true, "--strip-components": true,
-	"--owner": true, "--group": true, "--mode": true, "--newer": true, "--newer-mtime": true, "--after-date": true,
-	"--label": true, "--suffix": true, "--format": true, "--blocking-factor": true, "--record-size": true,
-	"--tape-length": true, "--index-file": true, "--volno-file": true, "--listed-incremental": true, "--level": true,
-	"--warning": true, "--quoting-style": true, "--owner-map": true, "--group-map": true, "--mtime": true,
-	"--starting-file": true, "--exclude-tag": true, "--exclude-tag-all": true, "--exclude-tag-under": true,
-	"--checkpoint-action": true, "--to-command": true, "--use-compress-program": true, "--info-script": true,
-	"--new-volume-script": true, "--rsh-command": true, "--rmt-command": true,
-}
+var tarValuedLongs = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		"--exclude": true, "--exclude-from": true, "--transform": true, "--xform": true, "--strip-components": true,
+		"--owner": true, "--group": true, "--mode": true, "--newer": true, "--newer-mtime": true, "--after-date": true,
+		"--label": true, "--suffix": true, "--format": true, "--blocking-factor": true, "--record-size": true,
+		"--tape-length": true, "--index-file": true, "--volno-file": true, "--listed-incremental": true, "--level": true,
+		"--warning": true, "--quoting-style": true, "--owner-map": true, "--group-map": true, "--mtime": true,
+		"--starting-file": true, "--exclude-tag": true, "--exclude-tag-all": true, "--exclude-tag-under": true,
+		"--checkpoint-action": true, "--to-command": true, "--use-compress-program": true, "--info-script": true,
+		"--new-volume-script": true, "--rsh-command": true, "--rmt-command": true,
+	}
+})
 
 func isTarModeBundle(v string) bool {
 	if v == "" || strings.ContainsAny(v, "/\\.=") {
@@ -5780,7 +6597,7 @@ func secretStdoutCommand(program string, args []Word) bool {
 // With -T / --no-target-directory (GNU) the destination is never a directory
 // to write into: a single source lands at the destination itself (cp -rT x
 // ~/.defenseclaw merges x into the folder; rel-1-0-10:GAP-1261).
-func sourcesDestOperands(ps []Word, destDir string, p Program, noTarget bool) []operand {
+func sourcesDestOperands(ps []Word, destDir string, p Program, noTarget bool, trackGlob bool) []operand {
 	var out []operand
 	var sources []Word
 	var dest Word
@@ -5827,10 +6644,21 @@ func sourcesDestOperands(ps []Word, destDir string, p Program, noTarget bool) []
 	}
 	dirDest := destDir != "" || len(sources) > 1 || looksDir(dest)
 	if !dest.Static {
-		out = append(out, operand{role: RoleWrite}) // dynamic dest
+		dop := operand{role: RoleWrite}
+		if trackGlob {
+			dop.tail = dest.Tail
+		}
+		out = append(out, dop) // dynamic dest
 		return out
 	}
 	if dirDest {
+		if destDir == "" && len(sources) > 1 && !looksDir(dest) {
+			b := strings.ToLower(baseName2(dest.Value))
+			if b != "" && b != "." && b != ".." && b != "~" &&
+				b != ".ssh" && b != ".aws" && b != ".kube" && b != ".docker" && b != ".gnupg" {
+				out = append(out, operand{value: dest.Value, static: true, role: RoleWrite})
+			}
+		}
 		for _, s := range sources {
 			if !s.Static {
 				out = append(out, operand{role: RoleWrite})
@@ -5843,7 +6671,11 @@ func sourcesDestOperands(ps []Word, destDir string, p Program, noTarget bool) []
 				out = append(out, operand{value: dest.Value, static: true, role: RoleWrite, destMaybeDir: true, copyFrom: s.Value})
 				continue
 			}
-			out = append(out, operand{value: joinDir(dest.Value, baseName2(s.Value)), static: true, role: RoleWrite, copyFrom: s.Value})
+			jo := operand{value: joinDir(dest.Value, baseName2(s.Value)), static: true, role: RoleWrite, copyFrom: s.Value}
+			if trackGlob && (s.Glob || dest.Glob) {
+				jo.glob = true
+			}
+			out = append(out, jo)
 		}
 		if len(sources) == 0 {
 			out = append(out, operand{value: dest.Value, static: true, role: RoleWrite})
@@ -5853,6 +6685,10 @@ func sourcesDestOperands(ps []Word, destDir string, p Program, noTarget bool) []
 	// a single source into a bare destination: a rename to a new file, or a
 	// write into a directory of that name -- unknown until the resolver knows.
 	wr := operand{value: dest.Value, static: true, role: RoleWrite, destMaybeDir: true}
+	if trackGlob && dest.Glob {
+		wr.glob = true
+		wr.quoted = dest.Quoted
+	}
 	if len(sources) == 1 && sources[0].Static {
 		wr.copyFrom = sources[0].Value // the source read's label follows the copy
 	}
@@ -5897,27 +6733,45 @@ func joinDir(dir, base string) string {
 // R3-4). Read-only subcommands produce nothing here.
 func (w *walker) gitWorktreeEffects(args []Word, origin Origin, cond bool) {
 	sub := ""
-	worktree := w.curCWD
+	subIdx := -1
+	baseDir := w.curCWD
+	rawWorktree := ""
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		if !a.Static {
 			continue
 		}
-		if (a.Value == "-C" || a.Value == "--work-tree") && i+1 < len(args) && args[i+1].Static {
-			if abs, ok, _ := placePath(args[i+1].Value, w.opts()); ok {
-				worktree = abs
+		if sub == "" {
+			if a.Value == "-C" && i+1 < len(args) {
+				i++
+				continue
 			}
-			i++
-			continue
-		}
-		if strings.HasPrefix(a.Value, "--work-tree=") {
-			if abs, ok, _ := placePath(a.Value[len("--work-tree="):], w.opts()); ok {
-				worktree = abs
+			if a.Value == "--work-tree" && i+1 < len(args) && args[i+1].Static {
+				rawWorktree = args[i+1].Value
+				i++
+				continue
 			}
-			continue
+			if strings.HasPrefix(a.Value, "--work-tree=") {
+				rawWorktree = a.Value[len("--work-tree="):]
+				continue
+			}
+			if w.o.TrackDirStack && (a.Value == "-c" || a.Value == "--git-dir" || a.Value == "--namespace") && i+1 < len(args) {
+				i++
+				continue
+			}
+			if !strings.HasPrefix(a.Value, "-") {
+				sub = a.Value
+				subIdx = i
+				break
+			}
 		}
-		if sub == "" && !strings.HasPrefix(a.Value, "-") {
-			sub = a.Value
+	}
+	worktree := baseDir
+	if rawWorktree != "" {
+		o := w.opts()
+		o.CWD = baseDir
+		if abs, ok, _ := placePath(rawWorktree, o); ok {
+			worktree = abs
 		}
 	}
 	var kind Kind
@@ -5929,6 +6783,64 @@ func (w *walker) gitWorktreeEffects(args []Word, origin Origin, cond bool) {
 		kind = KindDelete
 	default:
 		return // read-only or non-worktree subcommand
+	}
+	if w.o.TrackDirStack && sub == "clean" && subIdx >= 0 {
+		dryRun := false
+		endOpts := false
+		var pathspecs []string
+		for i := subIdx + 1; i < len(args); i++ {
+			a := args[i]
+			if !a.Static {
+				continue
+			}
+			v := a.Value
+			if !endOpts && v == "--" {
+				endOpts = true
+				continue
+			}
+			if !endOpts && strings.HasPrefix(v, "-") && v != "-" {
+				if v == "--dry-run" || v == "-n" {
+					dryRun = true
+					continue
+				}
+				if v == "--exclude" || v == "-e" {
+					i++
+					continue
+				}
+				if strings.HasPrefix(v, "--exclude=") {
+					continue
+				}
+				if !strings.HasPrefix(v, "--") {
+					if strings.ContainsRune(v[1:], 'n') {
+						dryRun = true
+					}
+					if strings.HasSuffix(v, "e") {
+						i++
+					}
+				}
+				continue
+			}
+			pathspecs = append(pathspecs, v)
+		}
+		if dryRun {
+			return
+		}
+		if worktree != "" {
+			if len(pathspecs) > 0 {
+				o := w.opts()
+				o.CWD = worktree
+				for _, ps := range pathspecs {
+					if abs, ok, _ := placePath(ps, o); ok {
+						w.emit(Effect{Kind: KindDelete, Cond: cond, RoleState: RoleStateKnown, TargetState: TargetStateKnown,
+							Target: Target{Type: TargetPath, Path: abs, Subtree: true, Spelling: cap4k(abs), Flavor: w.o.flavor(), Link: LinkNotChecked, CaseFold: w.o.CaseInsensitive}, Origin: origin})
+					}
+				}
+				return
+			}
+			w.emit(Effect{Kind: KindDelete, Cond: cond, RoleState: RoleStateKnown, TargetState: TargetStateKnown,
+				Target: Target{Type: TargetPath, Path: worktree, Subtree: true, Spelling: cap4k(worktree), Flavor: w.o.flavor(), Link: LinkNotChecked, CaseFold: w.o.CaseInsensitive}, Origin: origin})
+			return
+		}
 	}
 	e := Effect{Kind: kind, Cond: cond, RoleState: RoleStateKnown, TargetState: TargetStateUnknown,
 		Target: Target{Type: TargetPath, Flavor: w.o.flavor(), Link: LinkNotChecked, CaseFold: w.o.CaseInsensitive}, Origin: origin}
@@ -6058,7 +6970,7 @@ func (w *walker) downloadRemoteWrite(program string, args []Word, ops []operand,
 				// A short cluster ends at the first letter that takes a value
 				// (the wget row says which); the rest is that value.
 				for k := 1; k < len(v); k++ {
-					f, flag := posixTable["wget"].Flags["-"+v[k:k+1]]
+					f, flag := posixTable()["wget"].Flags["-"+v[k:k+1]]
 					if v[k] == 'O' {
 						hasOutput = true
 					}
@@ -6160,7 +7072,7 @@ func tarHasUnknownFlag(args []Word) bool {
 			if eq := strings.IndexByte(v, '='); eq >= 0 {
 				k = v[:eq]
 			}
-			if full, ok := resolveLong(k, posixTable["tar"].Longs); ok {
+			if full, ok := resolveLong(k, posixTable()["tar"].Longs); ok {
 				k = full
 			}
 			if !known[k] {
@@ -6584,8 +7496,11 @@ func isDeclBuiltin(program string) bool {
 // could not be understood (a name or value that is not literal): the call is
 // then unaccounted and HOME and CDPATH are uncertain.
 func (w *walker) declWords(program string, args []Word) (ok, opaque bool) {
+	if w.o.TrackDirStack && program == "local" && w.funcDepth == 0 {
+		return true, false // bash rejects local outside a function body
+	}
 	exported := program == "export"
-	unexport, attr, nameref := false, false, false
+	unexport, attr, nameref, globalFlag := false, false, false, false
 	ok = true
 	var operands []Word
 	for _, a := range args {
@@ -6602,6 +7517,9 @@ func (w *walker) declWords(program string, args []Word) (ok, opaque bool) {
 			}
 			if a.Value[0] == '-' && program != "export" && strings.Contains(a.Value, "n") {
 				nameref = true
+			}
+			if a.Value[0] == '-' && (program == "declare" || program == "typeset") && strings.Contains(a.Value, "g") {
+				globalFlag = true
 			}
 			if strings.ContainsAny(a.Value[1:], "luciaAnftC") && (program != "export" || a.Value != "-n") {
 				attr = true
@@ -6631,6 +7549,9 @@ func (w *walker) declWords(program string, args []Word) (ok, opaque bool) {
 			continue
 		}
 		w.ownVars()
+		if w.o.TrackDirStack && w.funcDepth > 0 && (program == "local" || ((program == "declare" || program == "typeset") && !globalFlag)) {
+			w.saveLocalVar(name)
+		}
 		if exported && !unexport {
 			w.exported[name] = true
 		}
@@ -6933,4 +7854,243 @@ func isASCIIPort(s string) bool {
 		}
 	}
 	return true
+}
+
+type localSave struct {
+	hadVal  bool
+	val     string
+	hadHome bool
+	curHome string
+}
+
+func (w *walker) saveLocalVar(name string) {
+	if len(w.localFrame) == 0 {
+		return
+	}
+	frame := w.localFrame[len(w.localFrame)-1]
+	if _, already := frame[name]; already {
+		return
+	}
+	v, ok := w.env[name]
+	ls := localSave{hadVal: ok, val: v}
+	if name == "HOME" {
+		ls.hadHome = true
+		ls.curHome = w.curHome
+	}
+	frame[name] = ls
+}
+
+func (w *walker) callUserFunc(body *Script, depth int) {
+	w.funcDepth++
+	w.localFrame = append(w.localFrame, map[string]localSave{})
+	defer func() {
+		frame := w.localFrame[len(w.localFrame)-1]
+		w.localFrame = w.localFrame[:len(w.localFrame)-1]
+		w.funcDepth--
+		w.ownVars()
+		for name, ls := range frame {
+			if ls.hadVal {
+				w.env[name] = ls.val
+			} else {
+				delete(w.env, name)
+			}
+			if ls.hadHome {
+				w.curHome = ls.curHome
+			}
+		}
+	}()
+	w.walkScript(body, depth+1)
+}
+
+func (w *walker) archiveParityEffects(program string, args []Word, origin Origin, cond bool) {
+	dir := ""
+	dirDyn := false
+	switch program {
+	case "ditto":
+		extract := false
+		var pos []Word
+		for i := 0; i < len(args); i++ {
+			a := args[i]
+			if a.Static && strings.HasPrefix(a.Value, "-") && len(a.Value) > 1 {
+				if strings.Contains(a.Value[1:], "x") {
+					extract = true
+				}
+				continue
+			}
+			pos = append(pos, a)
+		}
+		if !extract || len(pos) < 2 {
+			return
+		}
+		dst := pos[len(pos)-1]
+		if !dst.Static {
+			dirDyn = true
+		} else {
+			dir = dst.Value
+		}
+	case "cpio":
+		extract := false
+		dir = "."
+		for i := 0; i < len(args); i++ {
+			a := args[i]
+			if !a.Static {
+				continue
+			}
+			if a.Value == "-i" || a.Value == "--extract" || (strings.HasPrefix(a.Value, "-") && !strings.HasPrefix(a.Value, "--") && strings.Contains(a.Value[1:], "i")) {
+				extract = true
+			}
+			if a.Value == "-D" || a.Value == "--directory" {
+				if i+1 < len(args) {
+					i++
+					if !args[i].Static {
+						dirDyn = true
+					} else {
+						dir = args[i].Value
+					}
+				}
+			} else if strings.HasPrefix(a.Value, "--directory=") {
+				dir = strings.TrimPrefix(a.Value, "--directory=")
+			} else if strings.HasPrefix(a.Value, "-D") && len(a.Value) > 2 {
+				dir = a.Value[2:]
+			}
+		}
+		if !extract {
+			return
+		}
+	default:
+		return
+	}
+	e := Effect{Kind: KindWrite, Cond: cond, RoleState: RoleStateKnown, TargetState: TargetStateUnknown,
+		Target: Target{Type: TargetPath, Subtree: true, Flavor: w.o.flavor(), Link: LinkNotChecked, CaseFold: w.o.CaseInsensitive}, Origin: origin}
+	if dirDyn {
+		e.addReason(ReasonDynamicExpansion, ScopeTarget)
+	} else {
+		e.Target.Spelling = cap4k(dir)
+		if abs, ok, r := w.placeRel(dir); ok {
+			e.Target.Path = abs
+			e.Target.Physical = w.callLinkPhysical(e.Target)
+		} else {
+			e.addReason(r, ScopeTarget)
+		}
+	}
+	e.addReason(ReasonOpaqueArchive, ScopeTarget)
+	w.emit(e)
+}
+
+func (w *walker) trackCopyMoveLinks(program string, args []Word, ops []operand) {
+	preserveLinks := program == "mv"
+	recursive := program == "mv"
+	if program == "cp" {
+		for _, a := range args {
+			if !a.Static || !strings.HasPrefix(a.Value, "-") || a.Value == "-" {
+				continue
+			}
+			if a.Value == "--archive" || a.Value == "--no-dereference" || a.Value == "--recursive" {
+				preserveLinks = true
+				if a.Value == "--archive" || a.Value == "--recursive" {
+					recursive = true
+				}
+				continue
+			}
+			if !strings.HasPrefix(a.Value, "--") {
+				if strings.ContainsAny(a.Value[1:], "aPd") {
+					preserveLinks = true
+				}
+				if strings.ContainsAny(a.Value[1:], "aRr") {
+					recursive = true
+					preserveLinks = true
+				}
+			}
+		}
+	}
+	if !preserveLinks {
+		return
+	}
+	var srcs, dsts []operand
+	for _, op := range ops {
+		if !op.static || op.value == "" || op.remote || op.glob {
+			continue
+		}
+		switch op.role {
+		case RoleRead:
+			srcs = append(srcs, op)
+		case RoleWrite:
+			dsts = append(dsts, op)
+		}
+	}
+	if len(srcs) == 0 || len(dsts) == 0 {
+		return
+	}
+	opts := w.opts()
+	for _, d := range dsts {
+		dstAbs, ok, r := placePath(d.value, opts)
+		if (!ok || dstAbs == "") && r == ReasonNonCanonicalPath {
+			dstAbs = lexicalCandidate(d.value, opts)
+			ok = dstAbs != ""
+		}
+		if !ok || dstAbs == "" {
+			continue
+		}
+		srcVal := d.copyFrom
+		if srcVal == "" && len(srcs) == 1 {
+			srcVal = srcs[0].value
+		}
+		if srcVal == "" {
+			continue
+		}
+		srcAbs, ok, r := placePath(srcVal, opts)
+		if (!ok || srcAbs == "") && r == ReasonNonCanonicalPath {
+			srcAbs = lexicalCandidate(srcVal, opts)
+			ok = srcAbs != ""
+		}
+		if !ok || srcAbs == "" {
+			continue
+		}
+		// If destination is an existing directory on disk and d.destMaybeDir was set,
+		// cp/mv places the entry inside dstAbs/basename(srcAbs).
+		targetDst := dstAbs
+		if d.destMaybeDir && w.o.LinkNameIsDir != nil && w.o.LinkNameIsDir(dstAbs) {
+			targetDst = joinDir(dstAbs, baseName2(srcAbs))
+		}
+		srcKey := Target{Path: srcAbs, Flavor: w.o.flavor(), CaseFold: w.o.CaseInsensitive}.Key()
+		dstKey := Target{Path: targetDst, Flavor: w.o.flavor(), CaseFold: w.o.CaseInsensitive}.Key()
+		if srcKey == "" || dstKey == "" || srcKey == dstKey {
+			continue
+		}
+		// 1. Propagate exact in-call link or on-disk symlink.
+		if tgt, ok := w.links[srcKey]; ok {
+			w.links[dstKey] = tgt
+			if program == "mv" {
+				delete(w.links, srcKey)
+			}
+		} else if w.o.LinkNameIsSymlink != nil && w.o.LinkNameIsSymlink(srcAbs) && w.o.LinkNameResolved != nil {
+			if phys, ok := w.o.LinkNameResolved(srcAbs); ok && phys != "" && phys != srcAbs {
+				w.links[dstKey] = phys
+			}
+		}
+		// 2. Propagate in-call links nested under srcAbs/.
+		prefix := strings.TrimRight(srcKey, "/") + "/"
+		var moved []string
+		for k, tgt := range w.links {
+			if strings.HasPrefix(k, prefix) {
+				rel := strings.TrimPrefix(k, prefix)
+				newKey := strings.TrimRight(dstKey, "/") + "/" + rel
+				w.links[newKey] = tgt
+				if program == "mv" {
+					moved = append(moved, k)
+				}
+			}
+		}
+		for _, k := range moved {
+			delete(w.links, k)
+		}
+		// 3. Record recursive directory copy/move so later accesses through dstKey/<child>
+		// resolve on-disk symlinks inside srcAbs via LinkNameResolved.
+		if recursive {
+			if w.copiedDirs == nil {
+				w.copiedDirs = map[string]string{}
+			}
+			w.copiedDirs[dstKey] = srcAbs
+		}
+	}
 }

@@ -2,6 +2,7 @@ package cohere
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -12,8 +13,6 @@ import (
 
 	"net/http"
 	"net/url"
-
-	"github.com/bytedance/sonic"
 
 	providerUtils "github.com/maximhq/bifrost/core/providers/utils"
 	schemas "github.com/maximhq/bifrost/core/schemas"
@@ -566,7 +565,7 @@ func (provider *CohereProvider) ChatCompletionStream(ctx *schemas.BifrostContext
 
 			// Parse the unified streaming event
 			var event CohereStreamEvent
-			if err := sonic.Unmarshal(data, &event); err != nil {
+			if err := json.Unmarshal(data, &event); err != nil {
 				provider.logger.Warn("Failed to parse stream event: %v", err)
 				continue
 			}
@@ -845,7 +844,7 @@ func (provider *CohereProvider) ResponsesStream(ctx *schemas.BifrostContext, pos
 
 			// Parse the unified streaming event
 			var event CohereStreamEvent
-			if err := sonic.Unmarshal(data, &event); err != nil {
+			if err := json.Unmarshal(data, &event); err != nil {
 				provider.logger.Warn("Failed to parse stream event: %v", err)
 				continue
 			}

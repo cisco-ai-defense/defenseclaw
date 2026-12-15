@@ -758,6 +758,10 @@ func TestGAP0245EmergencyCopyYieldsWriterWithinBound(t *testing.T) {
 	originalPhase := walWriterPhaseHook
 	walWriterPhaseHook = func(context.Context) { time.Sleep(700 * time.Millisecond) }
 	t.Cleanup(func() { walWriterPhaseHook = originalPhase })
+	// Keep settle rounds off wall-clock disk sync jitter (GAP-1262): slow
+	// Windows runner syncs otherwise run extra settle copies that restart the
+	// WAL below WALEmergencyArmBytes before the emergency hold is selected.
+	useFakeWALClock(t)
 
 	pass, err := store.CheckpointWALIfLarge(context.Background(), 0, testWALWriterBudget)
 	if err != nil || !pass.Bounded || !pass.WriterDeferred || pass.WriterHeld <= 0 ||
@@ -789,6 +793,10 @@ func TestGAP0245IntermediateEmergencyCopyRestartsWAL(t *testing.T) {
 	// for the lock and the copy itself under -race (450 ms left 20 ms).
 	walWriterPhaseHook = func(context.Context) { time.Sleep(3 * walCatchUpCap) }
 	t.Cleanup(func() { walWriterPhaseHook = originalPhase })
+	// Keep settle rounds off wall-clock disk sync jitter (GAP-1262): on a slow
+	// Windows runner, f.Sync() exceeding walSettledSpan ran extra settle copies
+	// that restarted the WAL under WALEmergencyArmBytes on every attempt.
+	useFakeWALClock(t)
 	// A slow pass can bring the log to its end in its settle rounds; SQLite
 	// then starts it again short, and the next pass rightly measures it under
 	// the emergency arm and holds the writer for the ordinary 100 ms only.

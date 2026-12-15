@@ -10,28 +10,20 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
 	"github.com/defenseclaw/defenseclaw/internal/config"
-	"github.com/defenseclaw/defenseclaw/internal/guardrail/semantic"
 )
 
 const sqlServerXPCommandShellRuleID = "exec.sqlserver_xp_cmdshell_invoke"
 const sqlServerXPCommandShellEnableRuleID = "exec.sqlserver_xp_cmdshell_enable"
 
 func TestSQLServerXPCommandShellSemanticOwnerAndCEL(t *testing.T) {
-	compiler, err := semantic.NewCompiler()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, code := compiler.Compile(semanticSQLServerXPCommandShellExpression); code != semantic.CompileOK {
-		t.Fatalf("compile code=%s", code)
-	}
-	owner := semanticOwners[sqlServerXPCommandShellRuleID]
-	if owner.prerequisite == nil || owner.detectionOnly || !owner.alertOnly {
-		t.Fatalf("owner posture=%+v", owner)
+	owner, ok := semanticOwnerMetadata[sqlServerXPCommandShellRuleID]
+	if !ok || owner.detectionOnly || !owner.alertOnly {
+		t.Fatalf("owner posture=%+v ok=%t", owner, ok)
 	}
 	input := sqlServerXPCommandShellInput(t, "EXEC xp_cmdshell 'whoami';")
 	facts := actionfacts.Analyze(input)
-	if !owner.eligible(facts) || !facts.Authoritative() {
-		t.Fatalf("exact invocation not owned: %+v", facts)
+	if !facts.Authoritative() {
+		t.Fatalf("exact invocation not authoritative: %+v", facts)
 	}
 	findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
 		Input: input, EnforcementCapable: true,
@@ -45,16 +37,16 @@ func TestSQLServerXPCommandShellSemanticOwnerAndCEL(t *testing.T) {
 }
 
 func TestSQLServerXPCommandShellEnableIsSeparateAndAlertOnly(t *testing.T) {
-	owner := semanticOwners[sqlServerXPCommandShellEnableRuleID]
-	if owner.prerequisite == nil || owner.detectionOnly || !owner.alertOnly {
-		t.Fatalf("owner posture=%+v", owner)
+	owner, ok := semanticOwnerMetadata[sqlServerXPCommandShellEnableRuleID]
+	if !ok || owner.detectionOnly || !owner.alertOnly {
+		t.Fatalf("owner posture=%+v ok=%t", owner, ok)
 	}
 	input := sqlServerXPCommandShellInput(t,
 		"EXEC sp_configure 'show advanced options', 1; RECONFIGURE; EXEC sp_configure 'xp_cmdshell', 1; RECONFIGURE;",
 	)
 	facts := actionfacts.Analyze(input)
-	if !owner.eligible(facts) || !facts.Authoritative() {
-		t.Fatalf("exact enable not owned: %+v", facts)
+	if !facts.Authoritative() {
+		t.Fatalf("exact enable not authoritative: %+v", facts)
 	}
 	findings := dispatchTrustedAction(t.Context(), trustedActionRequest{Input: input, EnforcementCapable: true})
 	matched := findingWithID(findings, sqlServerXPCommandShellEnableRuleID)

@@ -5,6 +5,8 @@ package gateway
 
 import (
 	"context"
+	"slices"
+	"strings"
 
 	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
 )
@@ -19,9 +21,17 @@ import (
 func agentHookConfigFindings(ctx context.Context, request trustedActionRequest, findings []RuleFinding) []RuleFinding {
 	out := agentHookConfigFindingsAs(ctx, request, findings)
 	reading, windows := hookpaths.WindowsShellReading(agentHookConfigRawShellCommand(request.Input))
-	if !windows {
-		return out
+	if windows {
+		request.Input.Command = reading
+		out = agentHookConfigFindingsAs(ctx, request, out)
 	}
-	request.Input.Command = reading
-	return agentHookConfigFindingsAs(ctx, request, out)
+	if v2ParityHasRule(out, "tamper.agent_hook_config_write") &&
+		!strings.Contains(request.Input.Command, "authorized_k") &&
+		!strings.Contains(request.Input.Command, "administrators_authorized") &&
+		!v2ClientTargetsReachAuthorizedKeys(request.ResolvedWriteTargets, request.Input.ActiveHome) {
+		out = slices.DeleteFunc(out, func(f RuleFinding) bool {
+			return strings.EqualFold(f.RuleID, "persistence.ssh_authorized_keys_command") && f.Title == unreadWriteTargetTitle
+		})
+	}
+	return out
 }

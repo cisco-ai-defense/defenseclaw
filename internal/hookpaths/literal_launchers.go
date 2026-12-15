@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/defenseclaw/defenseclaw/internal/awkprog"
 	"mvdan.cc/sh/v3/syntax"
@@ -876,12 +877,12 @@ type entryChangeOptions struct {
 	lastOnly bool
 }
 
-var (
-	entryChangeOwnerOptions = entryChangeOptions{leading: true, long: map[string]int{
+var entryChangeGrammars = sync.OnceValue(func() map[string]entryChangeOptions {
+	entryChangeOwnerOptions := entryChangeOptions{leading: true, long: map[string]int{
 		"changes": 0, "dereference": 0, "no-dereference": 0, "from": 1, "no-preserve-root": 0,
 		"preserve-root": 0, "quiet": 0, "silent": 0, "reference": 1, "recursive": 0, "verbose": 0, "help": 0, "version": 0,
 	}}
-	entryChangeGrammars = map[string]entryChangeOptions{
+	return map[string]entryChangeOptions{
 		"rm": {long: map[string]int{
 			"force": 0, "interactive": 2, "one-file-system": 0, "no-preserve-root": 0, "preserve-root": 2,
 			"recursive": 0, "dir": 0, "verbose": 0, "help": 0, "version": 0,
@@ -912,7 +913,7 @@ var (
 			"verbose": 0, "preserve-context": 0, "context": 2, "debug": 0, "help": 0, "version": 0,
 		}},
 	}
-)
+})
 
 // entryChangeLongOption resolves a long option name, or its unambiguous
 // prefix, the way getopt_long does.
@@ -953,11 +954,11 @@ func knownEntryChangeOperands(words []string, cwd string) []string {
 		}
 		return names
 	}
-	grammar, ok := entryChangeGrammars[program]
+	grammar, ok := entryChangeGrammars()[program]
 	if !ok {
 		// The GNU g-prefixed names of a BSD system.
 		program = strings.TrimPrefix(program, "g")
-		if grammar, ok = entryChangeGrammars[program]; !ok {
+		if grammar, ok = entryChangeGrammars()[program]; !ok {
 			return nil
 		}
 	}

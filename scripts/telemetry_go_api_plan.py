@@ -3554,15 +3554,32 @@ def _validate_condition_closure(
             )
 
 
+_CANONICAL_DC_FIELDS: dict[type, tuple[str, tuple[str, ...]]] = {}
+
+
 def _canonical_node(value: Any) -> Any:
-    if dataclasses.is_dataclass(value):
+    t = type(value)
+    if t is str or value is None or t is int or t is bool:
+        return value
+    if t is tuple:
+        return [_canonical_node(item) for item in value]
+    if t is float:
+        if math.isfinite(value):
+            return value
+        raise GoAPIPlanError("Go API plan contains a non-canonical value")
+    cached = _CANONICAL_DC_FIELDS.get(t)
+    if cached is not None or (dataclasses.is_dataclass(value) and not isinstance(value, type)):
+        if cached is None:
+            cached = (t.__name__, tuple(field.name for field in dataclasses.fields(t)))
+            _CANONICAL_DC_FIELDS[t] = cached
+        type_name, field_names = cached
         return {
-            "$type": type(value).__name__,
-            "fields": {field.name: _canonical_node(getattr(value, field.name)) for field in dataclasses.fields(value)},
+            "$type": type_name,
+            "fields": {name: _canonical_node(getattr(value, name)) for name in field_names},
         }
     if isinstance(value, tuple):
         return [_canonical_node(item) for item in value]
-    if value is None or isinstance(value, (str, int, bool)):
+    if isinstance(value, (str, int, bool)):
         return value
     if isinstance(value, float) and math.isfinite(value):
         return value

@@ -5,6 +5,7 @@ package actionfacts
 
 import (
 	"strings"
+	"sync"
 
 	"github.com/defenseclaw/defenseclaw/internal/shellparse"
 	"mvdan.cc/sh/v3/syntax"
@@ -35,13 +36,17 @@ var grepLongOptions = []string{
 }
 
 // grepFileSelection are the grep options that choose which files are read.
-var grepFileSelection = map[string]bool{
-	"include": true, "exclude": true, "exclude-from": true, "exclude-dir": true,
-	"recursive": true, "dereference-recursive": true, "file": true,
-}
+var grepFileSelection = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		"include": true, "exclude": true, "exclude-from": true, "exclude-dir": true,
+		"recursive": true, "dereference-recursive": true, "file": true,
+	}
+})
 
 // rgFileSelection are the rg options that choose which files are read.
-var rgFileSelection = map[string]bool{"glob": true, "iglob": true, "type": true, "type-add": true}
+var rgFileSelection = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{"glob": true, "iglob": true, "type": true, "type-add": true}
+})
 
 // rgLongOptionTakesValue reports an rg long option other than the file
 // selection ones whose value is the next word.
@@ -178,7 +183,7 @@ func readerCallOptionWordsUnmodeled(args []*syntax.Word) bool {
 				if !known {
 					continue
 				}
-				if grepFileSelection[option] {
+				if grepFileSelection()[option] {
 					selects = true
 					if abbreviated {
 						return true
@@ -192,7 +197,7 @@ func readerCallOptionWordsUnmodeled(args []*syntax.Word) bool {
 				skipNext = !hasValue && searchOptionConsumesValue("grep", "--"+option)
 				continue
 			}
-			if rgFileSelection[name] {
+			if rgFileSelection()[name] {
 				selects = true
 				if hasValue && expanded {
 					fromVariable = true

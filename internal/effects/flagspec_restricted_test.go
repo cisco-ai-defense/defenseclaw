@@ -127,7 +127,7 @@ func TestRestrictedFlagSpecMatchesTables(t *testing.T) {
 	}
 	// Every BSD row is one of the covered programs, and the BSD rows are used
 	// only when the caller says the host runs the BSD tools.
-	for name := range bsdTable {
+	for name := range bsdTable() {
 		found := false
 		for _, q := range restrictedSpecPrograms["bsd"] {
 			found = found || q == name

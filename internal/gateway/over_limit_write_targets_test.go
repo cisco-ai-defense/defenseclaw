@@ -409,7 +409,6 @@ func TestOverLimitNativeWritesKeepTheirPathRules(t *testing.T) {
 func TestOverLimitWriteTargetsInTheTrustedFallback(t *testing.T) {
 	home, project := hermesPatchHome(t)
 	generation := snapshotRulePackGenerationFor(t.Context(), "claudecode")
-	options := ruleScanOptions{includeToolCallOnly: true, excludeTrustExploit: true}
 	doc := "see /etc/shadow\n" + overLimitWriteText
 	for name, row := range map[string]struct {
 		target, content string
@@ -425,9 +424,9 @@ func TestOverLimitWriteTargetsInTheTrustedFallback(t *testing.T) {
 			if facts.Authoritative() || !actionfacts.LimitExceededWriteTool(input, facts) {
 				t.Fatalf("facts are not limit-exceeded: %+v", facts.Parse)
 			}
-			findings, _ := dispatchTrustedFallback(generation, trustedActionRequest{
-				Input: input, LegacyText: string(args), Connector: "claudecode", EnforcementCapable: true,
-			}, facts, options)
+			findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+				Input: input, LegacyText: string(args), Connector: "claudecode", EnforcementCapable: true, generation: generation,
+			})
 			finding := findingWithID(findings, "PATH-ETC-SHADOW")
 			if got := finding != nil && finding.contributesToEnforcement(); got != row.want {
 				t.Fatalf("PATH-ETC-SHADOW enforces = %t, want %t: %v", got, row.want, FindingStrings(findings))

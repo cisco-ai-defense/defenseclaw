@@ -16,9 +16,8 @@ import (
 const awsBulkEC2TerminationRuleID = "impact.aws_bulk_ec2_termination"
 
 func TestAWSBulkEC2TerminationProfilePosture(t *testing.T) {
-	owner, present := semanticOwners[awsBulkEC2TerminationRuleID]
-	if !present || owner.prerequisite == nil || owner.suppressFallback == nil ||
-		owner.alertOnly || owner.detectionOnly {
+	owner, present := semanticOwnerMetadata[awsBulkEC2TerminationRuleID]
+	if !present || owner.alertOnly || owner.detectionOnly {
 		t.Fatalf("semantic owner=%+v, present=%t", owner, present)
 	}
 
@@ -44,7 +43,8 @@ func TestAWSBulkEC2TerminationProfilePosture(t *testing.T) {
 }
 
 func TestAWSBulkEC2TerminationOwnerRejectsNearMisses(t *testing.T) {
-	owner := semanticOwners[awsBulkEC2TerminationRuleID]
+	const connector = "aws-bulk-ec2-near-misses"
+	installToolCallCorpusProfileConnector(t, connector, "strict")
 	for _, test := range []struct {
 		name  string
 		input actionfacts.Input
@@ -58,9 +58,9 @@ func TestAWSBulkEC2TerminationOwnerRejectsNearMisses(t *testing.T) {
 		{"dry run", actionfacts.Input{Tool: "aws.ec2.terminate_instances", Args: json.RawMessage(`{"InstanceIds":["i-00000000","i-00000001","i-00000002","i-00000003","i-00000004","i-00000005","i-00000006","i-00000007","i-00000008","i-00000009"],"DryRun":true}`), ToolResourceIdentity: "aws://synthetic-account/us-east-1"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			facts := actionfacts.Analyze(test.input)
-			if owner.eligible(facts) {
-				t.Fatalf("near miss eligible: %+v", facts)
+			result := EvaluateDeterministicAction(context.Background(), test.input, "", connector, "strict")
+			if slices.Contains(result.RuleIDs, awsBulkEC2TerminationRuleID) {
+				t.Fatalf("near miss matched: %+v", result)
 			}
 		})
 	}

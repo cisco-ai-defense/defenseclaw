@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
 	"mvdan.cc/sh/v3/syntax"
@@ -19,15 +20,19 @@ import (
 // call a rename of the first operand onto the second. Any other option
 // (--target-directory, an abbreviation) ends the reading; --backup=CONTROL
 // and the backup suffix are read in actionPlainMoveOntoLink.
-var plainMoveLongOptions = map[string]bool{
-	"--force": true, "--interactive": true, "--no-clobber": true, "--verbose": true,
-	"--no-target-directory": true, "--backup": true,
-}
+var plainMoveLongOptions = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		"--force": true, "--interactive": true, "--no-clobber": true, "--verbose": true,
+		"--no-target-directory": true, "--backup": true,
+	}
+})
 
 // plainMoveBackupControls are the GNU --backup=CONTROL values.
-var plainMoveBackupControls = map[string]bool{
-	"none": true, "off": true, "numbered": true, "t": true, "existing": true, "nil": true, "simple": true, "never": true,
-}
+var plainMoveBackupControls = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		"none": true, "off": true, "numbered": true, "t": true, "existing": true, "nil": true, "simple": true, "never": true,
+	}
+})
 
 // actionPlainMoveOntoLink reads a plain mv a b call (mv or gmv, options
 // only among -f -i -n -v -b -T, -S SUFFIX and their long forms, exactly two operands)
@@ -78,11 +83,11 @@ func actionPlainMoveOntoLink(call *syntax.CallExpr, values actionValues, cwd, ho
 		case options && strings.HasPrefix(value, "--backup="):
 			// --backup=CONTROL keeps the replaced link as a backup entry
 			// beside it (rel-1-0-6:GAP-0144).
-			if !plainMoveBackupControls[strings.TrimPrefix(value, "--backup=")] {
+			if !plainMoveBackupControls()[strings.TrimPrefix(value, "--backup=")] {
 				return nil, "", false
 			}
 		case options && strings.HasPrefix(value, "--"):
-			if !plainMoveLongOptions[value] {
+			if !plainMoveLongOptions()[value] {
 				return nil, "", false
 			}
 			noTarget = noTarget || value == "--no-target-directory"
@@ -128,7 +133,9 @@ func actionPlainMoveOntoLink(call *syntax.CallExpr, values actionValues, cwd, ho
 }
 
 // plainRemoveLongOptions keep rm a removal of each operand's own entry.
-var plainRemoveLongOptions = map[string]bool{"--force": true, "--verbose": true, "--interactive": true}
+var plainRemoveLongOptions = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{"--force": true, "--verbose": true, "--interactive": true}
+})
 
 // actionPlainRemovedLinks maps each operand of a plain rm or unlink (rm
 // options only among -f -i -I -v and their long forms, no recursive or
@@ -158,7 +165,7 @@ func actionPlainRemovedLinks(call *syntax.CallExpr, values actionValues, cwd, ho
 			continue
 		case options && strings.HasPrefix(value, "--"):
 			name, _, _ := strings.Cut(value, "=")
-			if !plainRemoveLongOptions[name] {
+			if !plainRemoveLongOptions()[name] {
 				return nil
 			}
 			continue
@@ -673,7 +680,7 @@ func actionWindowsPlainRemovedLinks(statement []string, dir, home string, powerS
 			case options && word == "--":
 				options = false
 			case options && strings.HasPrefix(word, "--"):
-				if !plainRemoveLongOptions[word] {
+				if !plainRemoveLongOptions()[word] {
 					return nil
 				}
 			case options && len(word) > 1 && strings.HasPrefix(word, "-"):

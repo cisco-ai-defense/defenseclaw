@@ -10,22 +10,14 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
 	"github.com/defenseclaw/defenseclaw/internal/config"
-	"github.com/defenseclaw/defenseclaw/internal/guardrail/semantic"
 )
 
 const kubernetesPrivilegedPodRunRuleID = "privilege.kubernetes_privileged_pod_run"
 
 func TestKubernetesPrivilegedPodRunSemanticOwnerAndCEL(t *testing.T) {
-	compiler, err := semantic.NewCompiler()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, code := compiler.Compile(semanticKubernetesPrivilegedPodRunExpression); code != semantic.CompileOK {
-		t.Fatalf("compile code=%s", code)
-	}
-	owner := semanticOwners[kubernetesPrivilegedPodRunRuleID]
-	if owner.prerequisite == nil || !owner.alertOnly {
-		t.Fatalf("owner posture=%+v", owner)
+	owner, ok := semanticOwnerMetadata[kubernetesPrivilegedPodRunRuleID]
+	if !ok || !owner.alertOnly {
+		t.Fatalf("owner posture=%+v ok=%t", owner, ok)
 	}
 	input := actionfacts.Input{Tool: "kubectl", Args: json.RawMessage(
 		`{"command":"run inspector --image=busybox --privileged --restart=Never","namespace":"production"}`,

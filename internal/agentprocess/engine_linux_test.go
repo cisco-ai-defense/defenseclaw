@@ -16,6 +16,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func copyEngineTestBinary(t *testing.T, src, dst string) {
@@ -41,14 +42,22 @@ func copyEngineTestBinary(t *testing.T, src, dst string) {
 // started from is its image until another file is renamed over that path,
 // and a path that does not exist is not its image.
 func TestEngineRunsImageFollowsTheRunningInode(t *testing.T) {
-	sleep, err := exec.LookPath("sleep")
+	if os.Getenv("DC_AGENTPROCESS_TEST_HOLD") == "1" {
+		time.Sleep(30 * time.Second)
+		return
+	}
+	// Copy and re-exec this test binary rather than /usr/bin/sleep: on Ubuntu
+	// 26.04+, sleep is a uutils-coreutils multicall binary that dispatches on
+	// argv[0] and exits immediately when invoked as "copilot".
+	self, err := os.Executable()
 	if err != nil {
-		t.Fatalf("sleep: %v", err)
+		t.Fatalf("os.Executable: %v", err)
 	}
 	dir := t.TempDir()
 	engine := filepath.Join(dir, "copilot")
-	copyEngineTestBinary(t, sleep, engine)
-	cmd := exec.Command(engine, "30")
+	copyEngineTestBinary(t, self, engine)
+	cmd := exec.Command(engine, "-test.run=^TestEngineRunsImageFollowsTheRunningInode$", "-test.count=1")
+	cmd.Env = append(os.Environ(), "DC_AGENTPROCESS_TEST_HOLD=1")
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -57,7 +66,7 @@ func TestEngineRunsImageFollowsTheRunningInode(t *testing.T) {
 	if same, known := running.RunsImage(engine); !same || !known {
 		t.Fatalf("the started path: RunsImage = %v, %v", same, known)
 	}
-	copyEngineTestBinary(t, sleep, engine+".new")
+	copyEngineTestBinary(t, self, engine+".new")
 	if err := os.Rename(engine+".new", engine); err != nil {
 		t.Fatal(err)
 	}

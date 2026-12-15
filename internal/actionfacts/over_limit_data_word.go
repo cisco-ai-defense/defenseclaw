@@ -557,8 +557,8 @@ func overLimitTransparentWrapper(program string) bool {
 // source and the dot, the wrappers of the layout reading, the programs that
 // run argument words as shell text, and find.
 func overLimitCodeProgram(program string) bool {
-	return posixShellProgram(program) || layoutShells[program] || layoutWrappers[program] ||
-		layoutInShell[program] || simpleShellTextRunner(program) || program == "find" ||
+	return posixShellProgram(program) || layoutShells()[program] || layoutWrappers()[program] ||
+		layoutInShell()[program] || simpleShellTextRunner(program) || program == "find" ||
 		program == "powershell" || program == "pwsh" || program == "cmd" || program == "nsenter"
 }
 

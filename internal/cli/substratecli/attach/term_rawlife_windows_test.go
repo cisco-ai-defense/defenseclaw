@@ -102,7 +102,9 @@ func rawLifeHelper(mode string) int {
 	case "line-first":
 		term = newTerminal(in, out)
 		term.enableVT()
-		hub = newInputHub(in, term.guard)
+		// The reader starts before raw mode, as it did before openKeyboard.
+		hub = newIdleInputHub(in, term.guard)
+		hub.start()
 		time.Sleep(300 * time.Millisecond)
 		if term.raw() != nil {
 			return 4

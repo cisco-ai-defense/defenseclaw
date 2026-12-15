@@ -701,12 +701,5 @@ func memberList(principals []string) []string {
 	return out
 }
 
-func orNone(s []string) []string {
-	if len(s) == 0 {
-		return []string{"no atespace"}
-	}
-	return s
-}
-
 // StepTimeout bounds one hook step.
 const StepTimeout = 8 * time.Minute

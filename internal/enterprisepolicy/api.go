@@ -34,6 +34,9 @@ type Result struct {
 	// policy (disabled, ownership: off, or moved off the route).
 	Retired []State `json:"retired,omitempty"`
 	Changed bool    `json:"changed"`
+	// PublicPolicyChanged reports whether WritePublicPolicy rewrote
+	// PublicPolicyPath during this Publish pass (internal; not serialized).
+	PublicPolicyChanged bool `json:"-"`
 	// PublicPolicyProblem (verify) is why the hook's trust check refuses the
 	// public machine policy summary, which denies every managed hook call
 	// (a mode or owner another account could use), or "" (GAP-2387).
@@ -101,7 +104,7 @@ func Publish(opts Options, connectors []string) (Result, error) {
 				if dirs, _ := restoreWritablePublishedDirs(opts, record.Path); len(dirs) > 0 {
 					restoredDirs = appendUnique(restoredDirs, dirs...)
 				}
-				fixed, fixErr := restoreRecordedPolicyFileMode(opts, record.Path, record.PostimageSHA256)
+				fixed, fixErr := restoreRecordedPolicyFileTrust(opts, record.Path, record.PostimageSHA256, unixOwnedDropInRecord(recordName))
 				if fixErr != nil {
 					if recordName == claudeVersionFloorRecord && errors.Is(fixErr, errRecordedPolicyBytesChanged) {
 						continue // a changed floor drop-in: the administrator's on Windows; on Linux and macOS the next publish puts its bytes back
@@ -143,9 +146,16 @@ func Publish(opts Options, connectors []string) (Result, error) {
 		if err != nil {
 			errs = append(errs, fmt.Errorf("public machine policy summary: %w", err))
 		}
+		result.PublicPolicyChanged = changed
 		result.Changed = result.Changed || changed
 	}
 	return result, errors.Join(errs...)
+}
+
+// unixOwnedDropInRecord names the ownership records of drop-in files
+// DefenseClaw owns whole on Linux and macOS (never shared admin files).
+func unixOwnedDropInRecord(recordName string) bool {
+	return recordName == claudeConnector || recordName == copilotConnector || recordName == claudeVersionFloorRecord
 }
 
 func targetNames() []string {

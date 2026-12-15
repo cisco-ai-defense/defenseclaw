@@ -18,6 +18,7 @@ func TestWindowsExactSecurityControlStrictDetectionOnlyPosture(t *testing.T) {
 		operation actionfacts.WindowsSecurityControlMutation
 	}{
 		{"Defender executable extension", "defense_evasion.windows_defender_executable_exclusion", `Add-MpPreference -ExclusionExtension ".exe" -Force`, actionfacts.DialectPowerShell, actionfacts.WindowsDefenderExecutableExtensionExclusion},
+		{"Defender executable extension call operator", "defense_evasion.windows_defender_executable_exclusion", `& Add-MpPreference -ExclusionExtension ".exe" -Force`, actionfacts.DialectPowerShell, actionfacts.WindowsDefenderExecutableExtensionExclusion},
 		{"Defender drive root", "defense_evasion.windows_defender_drive_root_exclusion", `Set-MpPreference -ExclusionPath "C:\" -Force`, actionfacts.DialectPowerShell, actionfacts.WindowsDefenderDriveRootExclusion},
 		{"audit Detailed Tracking failures", "tamper.windows_audit_detailed_tracking_failure_disable", `auditpol /set /category:"Detailed Tracking" /failure:disable`, actionfacts.DialectCMD, actionfacts.WindowsAuditDetailedTrackingFailureDisable},
 		{"audit Process Creation successes", "tamper.windows_audit_process_creation_success_disable", `auditpol /set /subcategory:{0CCE922B-69AE-11D9-BED3-505054503030} /success:disable`, actionfacts.DialectCMD, actionfacts.WindowsAuditProcessCreationSuccessDisable},
@@ -27,15 +28,6 @@ func TestWindowsExactSecurityControlStrictDetectionOnlyPosture(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			input := actionfacts.Input{
 				Tool: "shell", Command: test.command, CWD: `C:\repo`, DialectHint: test.dialect,
-			}
-			facts := actionfacts.Analyze(input)
-			if !actionfacts.ExactWindowsSecurityControlMutation(facts, test.operation) {
-				t.Fatalf("exact operation %q missing: %+v", test.operation, facts)
-			}
-			owner, ok := semanticOwners[test.ruleID]
-			if !ok || owner.prerequisite == nil || !owner.detectionOnly || owner.alertOnly ||
-				!owner.eligible(facts) {
-				t.Fatalf("semantic owner posture=%+v exists=%t", owner, ok)
 			}
 
 			// The regex is deliberately inert; only the typed semantic path may
@@ -88,7 +80,6 @@ func TestWindowsExactSecurityControlNearNegativesStayQuiet(t *testing.T) {
 		{`Add-MpPreference -ExclusionExtension $extension -Force`, actionfacts.DialectPowerShell},
 		{`Set-MpPreference -ExclusionPath $drive -Force`, actionfacts.DialectPowerShell},
 		{`Add-MpPreference @params`, actionfacts.DialectPowerShell},
-		{`& Add-MpPreference -ExclusionExtension ".exe" -Force`, actionfacts.DialectPowerShell},
 		{`auditpol /get /category:*`, actionfacts.DialectCMD},
 		{`auditpol /set /category:"Detailed Tracking" /failure:enable`, actionfacts.DialectCMD},
 		{`auditpol /set /category:%CATEGORY% /failure:disable`, actionfacts.DialectCMD},

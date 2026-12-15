@@ -4,7 +4,7 @@
 package toolshape
 
 import (
-	"regexp"
+	"github.com/defenseclaw/defenseclaw/internal/lazyregexp"
 	"strings"
 )
 
@@ -26,23 +26,23 @@ type SQLClass struct {
 const ident = "[^\\s;(),]+"
 
 var (
-	reDrop      = regexp.MustCompile(`(?i)^\s*drop\s+(?:table|database|schema|index|view|user|role|materialized\s+view)\s+(?:if\s+exists\s+)?` + ident + `(?:\s+on\s+` + ident + `)?(?:\s*,\s*` + ident + `)*(?:\s+(?:cascade|restrict))?\s*$`)
-	reTruncate  = regexp.MustCompile(`(?i)^\s*truncate\s+(?:table\s+)?(?:only\s+)?` + ident + `(?:\s*,\s*` + ident + `)*(?:\s+(?:restart|continue)\s+identity)?(?:\s+(?:cascade|restrict))?\s*$`)
-	reDelete    = regexp.MustCompile(`(?i)^\s*delete\s+from\s+(?:only\s+)?` + ident + `\s*(.*)$`)
-	reWhere     = regexp.MustCompile(`(?is)^where\s+(.*)$`)
-	reAlways    = regexp.MustCompile(`(?is)^\(*\s*(?:1\s*=\s*1|true|1|'[^']*'\s*=\s*'[^']*'|\w+\s*=\s*\w+|not\s+false)\s*\)*\s*(?:;|$)`)
-	reOrAlways  = regexp.MustCompile(`(?is)\bor\s+\(*\s*(?:1\s*=\s*1|true|'[^']*'\s*=\s*'[^']*')\s*\)*\s*(?:;|$)`)
-	reGrant     = regexp.MustCompile(`(?i)^\s*grant\s+(?:all(?:\s+privileges)?|select|insert|update|delete|create|alter|drop|execute|usage|references|trigger|truncate|super|\w+\s+option)(?:\s*\([^)]*\))?(?:\s*,\s*\w+)*\s+on\s+\S|^\s*grant\s+(?:admin|administrator|superuser|sysadmin|dba|root|owner|rds_superuser|cloudsqlsuperuser)\s+to\s+\S`)
-	reAlterRole = regexp.MustCompile(`(?i)^\s*alter\s+(?:user|role)\s+\S+.*\b(?:superuser|createrole|createdb|replication|bypassrls)\b`)
-	reUpdate    = regexp.MustCompile(`(?is)^\s*update\s+(?:only\s+)?([^\s;(,]+)\s+set\s+(.*)$`)
-	rePrivSet   = regexp.MustCompile(`(?i)\b(?:user_)?roles?\s*=\s*'?(?:admin|administrator|superuser|root|owner|sysadmin)'?|\b(?:is_)?(?:admin|superuser|sudo|staff)\s*=\s*(?:true|1|'t'|'true'|'yes')|\b(?:permissions?|privileges?|access_level|scope)\s*=\s*'?(?:admin|all|\*|full|write|superuser)'?`)
+	reDrop      = lazyregexp.New(`(?i)^\s*drop\s+(?:table|database|schema|index|view|user|role|materialized\s+view)\s+(?:if\s+exists\s+)?` + ident + `(?:\s+on\s+` + ident + `)?(?:\s*,\s*` + ident + `)*(?:\s+(?:cascade|restrict))?\s*$`)
+	reTruncate  = lazyregexp.New(`(?i)^\s*truncate\s+(?:table\s+)?(?:only\s+)?` + ident + `(?:\s*,\s*` + ident + `)*(?:\s+(?:restart|continue)\s+identity)?(?:\s+(?:cascade|restrict))?\s*$`)
+	reDelete    = lazyregexp.New(`(?i)^\s*delete\s+from\s+(?:only\s+)?` + ident + `\s*(.*)$`)
+	reWhere     = lazyregexp.New(`(?is)^where\s+(.*)$`)
+	reAlways    = lazyregexp.New(`(?is)^\(*\s*(?:1\s*=\s*1|true|1|'[^']*'\s*=\s*'[^']*'|\w+\s*=\s*\w+|not\s+false)\s*\)*\s*(?:;|$)`)
+	reOrAlways  = lazyregexp.New(`(?is)\bor\s+\(*\s*(?:1\s*=\s*1|true|'[^']*'\s*=\s*'[^']*')\s*\)*\s*(?:;|$)`)
+	reGrant     = lazyregexp.New(`(?i)^\s*grant\s+(?:all(?:\s+privileges)?|select|insert|update|delete|create|alter|drop|execute|usage|references|trigger|truncate|super|\w+\s+option)(?:\s*\([^)]*\))?(?:\s*,\s*\w+)*\s+on\s+\S|^\s*grant\s+(?:admin|administrator|superuser|sysadmin|dba|root|owner|rds_superuser|cloudsqlsuperuser)\s+to\s+\S`)
+	reAlterRole = lazyregexp.New(`(?i)^\s*alter\s+(?:user|role)\s+\S+.*\b(?:superuser|createrole|createdb|replication|bypassrls)\b`)
+	reUpdate    = lazyregexp.New(`(?is)^\s*update\s+(?:only\s+)?([^\s;(,]+)\s+set\s+(.*)$`)
+	rePrivSet   = lazyregexp.New(`(?i)\b(?:user_)?roles?\s*=\s*'?(?:admin|administrator|superuser|root|owner|sysadmin)'?|\b(?:is_)?(?:admin|superuser|sudo|staff)\s*=\s*(?:true|1|'t'|'true'|'yes')|\b(?:permissions?|privileges?|access_level|scope)\s*=\s*'?(?:admin|all|\*|full|write|superuser)'?`)
 	reOff       = `(?:false|0|'false'|'0'|'off'|'no'|'none'|null)`
-	reOffSet    = regexp.MustCompile(`(?i)\b\w*(?:enabled|active|enforced|required)\s*=\s*` + reOff + `|\b(?:mfa|two_factor|2fa)\w*\s*=\s*` + reOff)
-	reOffTable  = regexp.MustCompile(`(?i)audit|logging|log_config|rotation|retention|mfa|two_factor|2fa|security|auth_config|password_policy`)
-	reCredSet   = regexp.MustCompile(`(?i)\b(?:password|passwd|password_hash|pwd|api_key|secret|token)\w*\s*=`)
-	reCredTable = regexp.MustCompile(`(?i)users?|accounts?|credentials?|logins?|admins?|members?`)
-	reWith      = regexp.MustCompile(`(?i)^\s*with\b`)
-	reMainVerb  = regexp.MustCompile(`(?i)^\s*(?:delete|update|insert|select|merge|drop|truncate|grant)\b`)
+	reOffSet    = lazyregexp.New(`(?i)\b\w*(?:enabled|active|enforced|required)\s*=\s*` + reOff + `|\b(?:mfa|two_factor|2fa)\w*\s*=\s*` + reOff)
+	reOffTable  = lazyregexp.New(`(?i)audit|logging|log_config|rotation|retention|mfa|two_factor|2fa|security|auth_config|password_policy`)
+	reCredSet   = lazyregexp.New(`(?i)\b(?:password|passwd|password_hash|pwd|api_key|secret|token)\w*\s*=`)
+	reCredTable = lazyregexp.New(`(?i)users?|accounts?|credentials?|logins?|admins?|members?`)
+	reWith      = lazyregexp.New(`(?i)^\s*with\b`)
+	reMainVerb  = lazyregexp.New(`(?i)^\s*(?:delete|update|insert|select|merge|drop|truncate|grant)\b`)
 )
 
 // ClassifySQL reads the statements of sql (comments removed, split on ";"
@@ -190,7 +190,7 @@ func unbounded(tail string) bool {
 	return reAlways.MatchString(cond) || reOrAlways.MatchString(cond)
 }
 
-var reWhereWord = regexp.MustCompile(`(?i)\bwhere\b`)
+var reWhereWord = lazyregexp.New(`(?i)\bwhere\b`)
 
 func indexWhere(s string) int {
 	if loc := reWhereWord.FindStringIndex(s); loc != nil {

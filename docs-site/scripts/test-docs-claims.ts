@@ -2177,14 +2177,14 @@ describe('authorized_keys writes block in action mode and alert in observe (GAP-
 // shell-command protected-file class the gateway decides by posture.
 describe('shell-command protected-file class matches the pages (rel-1-0-6 GAP-0675)', () => {
   it('lists the same four rules in the gateway and the CHANGELOG', () => {
-    const go = source('internal/gateway/shell_protected_file_profile.go');
+    const proof = source('internal/guardrail/decide/proof.go');
+    const decision = source('internal/gateway/decision.go');
     const changelog = source('CHANGELOG.md');
     for (const rule of ['persistence.ssh_authorized_keys_command', 'PATH-SSH-DIR', 'persistence.shell_profile_write', 'persistence.git_hook_write']) {
-      assert.ok(go.split('\n').some((line) => line.trim().replace(/\s+/g, ' ') === `"${rule.toUpperCase()}": true,`), `gateway class lacks ${rule}`);
+      assert.ok(proof.includes(`"${rule.toUpperCase()}"`), `decide proof lacks ${rule}`);
       assert.ok(changelog.includes(`\`${rule}\``), `CHANGELOG lacks ${rule}`);
     }
-    const classBlock = go.split('var shellProtectedFileRules = map[string]bool{\n')[1]?.split('\n}\n')[0] ?? '';
-    assert.equal((classBlock.match(/^\t"[A-Z0-9_.-]+":\s+true,$/gm) ?? []).length, 4, 'the gateway class changed: re-check the pages and the CHANGELOG');
+    assert.match(decision, /func shellProtectedFileTarget\(canonicalID string\) decide\.TargetClass \{[\s\S]*?case "PERSISTENCE\.SSH_AUTHORIZED_KEYS_COMMAND":[\s\S]*?case "PATH-SSH-DIR":[\s\S]*?return decide\.TargetAutostart/, 'the gateway protected-file target class changed: re-check the pages and the CHANGELOG');
   });
 });
 
@@ -2612,8 +2612,9 @@ describe('policy test leaves unblocks out without --sandbox (GAP-2495)', () => {
 
 describe('a local credential read alerts, an SSH private key read is denied (GAP-2502)', () => {
   it('the gateway still makes a plain credential-path read an alert', () => {
-    const disp = source('internal/gateway/trusted_action_context_disposition.go');
-    assert.ok(disp.includes('// A local read of a credential path is MEDIUM: alert, do not') && disp.includes('finding.Proof = finding.Proof.Advise()') && disp.includes('trustedActionActiveSSHPrivateKeyContentRead(findingFacts)'), 'credential-read disposition changed: re-check segmentation.mdx Credential files (GAP-2502)');
+    const table = source('internal/guardrail/decide/table.go');
+    assert.match(table, /ID: RowReadSSHPrivateKey,[\s\S]*?uniform\(Cell\{Levels: true, Severity: SevCritical\}\)/, 'SSH private key read disposition changed: re-check segmentation.mdx Credential files (GAP-2502)');
+    assert.match(table, /ID: RowReadCredential,[\s\S]*?Cells:\s*\[deploymentCount\]\[tierCount\]Cell\{uniform\(alertMedium\), uniform\(alertMedium\)\}/, 'credential-read disposition changed: re-check segmentation.mdx Credential files (GAP-2502)');
   });
 });
 
@@ -2750,7 +2751,7 @@ describe('saved installer protection matches the rule packs (GAP-1922)', () => {
     // (stateWriteSeverityFor, 97806707e1).
     assert.ok(!text.includes('is reported, not blocked, in both modes'), 'GAP-0675: the permissive report-only sentence is back');
     assert.ok(page('guardrail/recipes.mdx').includes('guardrail/setup#modes'), 'GAP-0675: recipes step 2 lost the link to the self-protection rule');
-    assert.match(source('internal/gateway/shell_protected_file_profile.go'), /var selfProtectionRules = map\[string\]bool\{\n\t"TAMPER.DETECTOR_STATE_WRITE": true,\n\}/, 'GAP-0675: the every-pack self-protection rule changed; re-check the pages');
+    assert.match(source('internal/gateway/trusted_action_shared_14.go'), /var selfProtectionRules = map\[string\]bool\{\n\t"TAMPER.DETECTOR_STATE_WRITE": true,\n\}/, 'GAP-0675: the every-pack self-protection rule changed; re-check the pages');
     assert.match(source('internal/gateway/trusted_action_high_write.go'), /\nfunc stateWriteSeverityFor\(request trustedActionRequest\) string \{\n\tif request\.StrictPolicy \{\n\t\treturn "CRITICAL"\n\t\}\n\treturn "HIGH"\n\}\n/, 'GAP-0747: the proven state-write severity by tier changed; re-check the per-pack sentences');
     // GAP-0046: the shipped severity against the posture thresholds: HIGH
     // alerts in default and permissive and blocks in strict (GAP-0747).

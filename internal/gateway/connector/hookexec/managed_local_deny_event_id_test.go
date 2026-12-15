@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -21,6 +22,10 @@ import (
 // and a call whose row could not be written, name none.
 func TestManagedLocalDenyNamesTheEventIDOfItsRecord(t *testing.T) {
 	shortRestartBudget(t)
+	// Isolate from host EventLog/syslog latency and the answer watchdog; this
+	// test verifies event_id recording/rendering, not watchdog expiry.
+	shortAnswerBudget(t, time.Minute)
+	captureManagedHookDecisions(t)
 	for _, connector := range []string{"claudecode", "codex"} {
 		for _, mode := range []string{"closed", "open"} {
 			userHome := t.TempDir()

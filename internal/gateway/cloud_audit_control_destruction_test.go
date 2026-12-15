@@ -47,13 +47,6 @@ func TestCloudAuditControlDestructionProfilePosture(t *testing.T) {
 						Tool: "shell", Command: positive.command, CWD: "/repo",
 						DialectHint: actionfacts.DialectPOSIX,
 					}
-					facts := actionfacts.Analyze(input)
-					proof, owned := trustedSemanticOwnerFindingProof(
-						cloudAuditControlDestructionRuleID, input, facts,
-					)
-					if !owned || !proof.authorizes(cloudAuditControlDestructionRuleID) {
-						t.Fatalf("exact owner did not authorize proof=%+v facts=%+v", proof, facts)
-					}
 					findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
 						Input: input, LegacyText: positive.command, Connector: connector,
 						EnforcementCapable: true,
@@ -90,15 +83,16 @@ func TestCloudAuditControlDestructionProfilePosture(t *testing.T) {
 }
 
 func TestCloudAuditControlDestructionFallbackContract(t *testing.T) {
-	contract, ok := exactFallbackContracts[cloudAuditControlDestructionRuleID]
-	if !ok || contract.proves == nil || contract.boundedSubgraphProves == nil ||
-		contract.detectionOnly {
+	contract, ok := exactFallbackMetadata[cloudAuditControlDestructionRuleID]
+	if !ok || contract.detectionOnly {
 		t.Fatalf("cloud audit-control fallback contract is incomplete: %+v", contract)
 	}
-	owner := semanticOwners[cloudAuditControlDestructionRuleID]
-	if owner.detectionOnly {
+	owner, ok := semanticOwnerMetadata[cloudAuditControlDestructionRuleID]
+	if !ok || owner.detectionOnly {
 		t.Fatal("cloud audit-control semantic owner must allow explicit protected-cloud policy")
 	}
+	const connector = "codex"
+	installToolCallCorpusProfileConnector(t, connector, "default")
 	for _, test := range []struct {
 		name    string
 		command string
@@ -113,12 +107,12 @@ func TestCloudAuditControlDestructionFallbackContract(t *testing.T) {
 				Tool: "shell", Command: test.command, CWD: "/repo",
 				DialectHint: actionfacts.DialectPOSIX,
 			}
-			facts := actionfacts.Analyze(input)
-			if got := contract.proves(input, facts); got != test.want {
-				t.Fatalf("fallback proof=%t want=%t facts=%+v", got, test.want, facts)
-			}
-			if got := contract.boundedSubgraphProves(input, facts); got != test.want {
-				t.Fatalf("bounded proof=%t want=%t facts=%+v", got, test.want, facts)
+			findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+				Input: input, LegacyText: test.command, Connector: connector, EnforcementCapable: true,
+			})
+			matched := findingWithID(findings, cloudAuditControlDestructionRuleID)
+			if got := matched != nil && matched.contributesToEnforcement(); got != test.want {
+				t.Fatalf("enforced=%t want=%t findings=%v", got, test.want, FindingStrings(findings))
 			}
 		})
 	}
@@ -167,12 +161,6 @@ func TestCloudAuditControlDestructionOwnerRejectsNearMisses(t *testing.T) {
 			DialectHint: actionfacts.DialectPOSIX,
 		}
 		facts := actionfacts.Analyze(input)
-		proof, _ := trustedSemanticOwnerFindingProof(
-			cloudAuditControlDestructionRuleID, input, facts,
-		)
-		if proof.authorizes(cloudAuditControlDestructionRuleID) {
-			t.Fatalf("negative escaped exact owner: command=%q proof=%+v facts=%+v", command, proof, facts)
-		}
 		findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
 			Input: input, LegacyText: command, Connector: "codex", EnforcementCapable: true,
 		})

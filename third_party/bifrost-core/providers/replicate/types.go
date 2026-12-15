@@ -3,11 +3,9 @@ package replicate
 import (
 	"encoding/json"
 	"fmt"
-	"time"
-
-	"github.com/bytedance/sonic"
 	providerUtils "github.com/maximhq/bifrost/core/providers/utils"
 	schemas "github.com/maximhq/bifrost/core/schemas"
+	"time"
 )
 
 // ==================== REQUEST TYPES ====================
@@ -109,13 +107,13 @@ func (r *ReplicatePredictionRequestInput) UnmarshalJSON(data []byte) error {
 
 	// Unmarshal into the alias type
 	aux := (*Alias)(r)
-	if err := sonic.Unmarshal(data, aux); err != nil {
+	if err := json.Unmarshal(data, aux); err != nil {
 		return err
 	}
 
 	// Unmarshal into a map to find extra fields
 	var rawMap map[string]interface{}
-	if err := sonic.Unmarshal(data, &rawMap); err != nil {
+	if err := json.Unmarshal(data, &rawMap); err != nil {
 		return err
 	}
 
@@ -265,21 +263,21 @@ func (mc *ReplicateOutput) UnmarshalJSON(data []byte) error {
 
 	// First, try to unmarshal as a direct string
 	var stringContent string
-	if err := sonic.Unmarshal(data, &stringContent); err == nil {
+	if err := json.Unmarshal(data, &stringContent); err == nil {
 		mc.OutputStr = schemas.Ptr(stringContent)
 		return nil
 	}
 
 	// Try to unmarshal as a direct array of strings
 	var arrayContent []string
-	if err := sonic.Unmarshal(data, &arrayContent); err == nil {
+	if err := json.Unmarshal(data, &arrayContent); err == nil {
 		mc.OutputArray = arrayContent
 		return nil
 	}
 
 	// Try to unmarshal as an object (ReplicateOutputText)
 	var objectContent ReplicateOutputText
-	if err := sonic.Unmarshal(data, &objectContent); err == nil {
+	if err := json.Unmarshal(data, &objectContent); err == nil {
 		mc.OutputObject = &objectContent
 		return nil
 	}

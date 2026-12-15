@@ -968,10 +968,10 @@ External skill and MCP catalogs. See [Registries](/docs/scanning/registries).
 | `defenseclaw registry wizard` | Interactive add-and-sync for a first catalog. `defenseclaw setup registry` runs the same wizard. |
 | `defenseclaw registry add [SOURCE_ID] --kind K --url U [--content skill\|mcp\|both] [--auth-env NAME] [--non-interactive]` | Register a source. Kinds: `clawhub`, `smithery`, `skills_sh`, `http_yaml`, `http_json`, `git`, `file`. |
 | `defenseclaw registry edit SOURCE_ID ...` / `remove SOURCE_ID [--keep-cache]` | Change only the flags you pass, or delete a source and its cache. |
-| `defenseclaw registry list` / `show SOURCE_ID` | List sources, or show one with a summary of its verdicts. |
+| `defenseclaw registry list` / `show SOURCE_ID` | List sources, or show one with its verdict summary and up to five stored scan error causes. |
 | `defenseclaw registry test SOURCE_ID [--show-entries]` | Fetch and parse a source's manifest without writing the cache. |
 | `defenseclaw registry sync [SOURCE_ID...] [--all] [--scan/--no-scan] [--no-promote]` | Fetch, scan, and promote entries from one or more sources. |
-| `defenseclaw registry entries SOURCE_ID [--type T] [--status S]` | Show the cached entries of a source after a sync. |
+| `defenseclaw registry entries SOURCE_ID [--type T] [--status S]` | Show the cached entries of a source after a sync, including stored scan error causes for failed entries. |
 | `defenseclaw registry approve\|reject SOURCE_ID ENTRY_NAME [--type skill\|mcp]` | Approve an entry so it promotes despite warnings, or reject it so it never promotes. |
 | `defenseclaw registry require --type skill\|mcp --enabled\|--disabled [--connector C]` | Require skills or MCP servers to come from a registry (`asset_policy.<type>.registry_required`). The running gateway applies the asset policy without a restart. |
 

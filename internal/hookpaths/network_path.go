@@ -255,7 +255,7 @@ func (call *hookCall) stat(name string) (os.FileInfo, error) {
 func (call *hookCall) targets() *TargetMemo {
 	if call.memo == nil {
 		call.memo = newTargetMemo()
-		call.memo.owner = call
+		call.memo.owner.Store(call)
 	}
 	return call.memo
 }
@@ -882,7 +882,7 @@ func pathBodyUnanswered(cwd, relative string) bool {
 // target is blocked by the rules that name it and is not affected. Windows
 // reports the bound through the share walk, which stops at the same limit.
 func noteBodyLinkLimit(err error) {
-	if err == nil || !errors.Is(err, syscall.ELOOP) {
+	if err == nil || (!errors.Is(err, syscall.ELOOP) && (runtime.GOOS != "windows" || !errors.Is(err, syscall.Errno(1921)))) {
 		return
 	}
 	if call := currentHookCall(); call != nil {

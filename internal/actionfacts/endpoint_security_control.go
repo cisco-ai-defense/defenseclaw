@@ -3,21 +3,26 @@
 
 package actionfacts
 
-import "strings"
+import (
+	"strings"
+	"sync"
+)
 
 const endpointProcessIdentityDomain = "defenseclaw/actionfacts/endpoint-process/v1"
 
-var endpointSecurityEventKeys = map[string]bool{
-	"audit_policy_changes": true, "category_id": true, "client_process_id": true,
-	"details": true, "event_id": true, "host": true, "new_value": true,
-	"logon_id": true, "old_value": true, "operation": true,
-	"parent_image": true, "parent_process_guid": true, "parent_process_id": true,
-	"process_guid": true, "process_id": true,
-	"process_image": true, "provider": true, "record_id": true,
-	"profile": true, "resource": true, "rule_id": true, "rule_name": true,
-	"subcategory_guid": true, "subcategory_id": true,
-	"timestamp": true, "user": true, "user_domain": true,
-}
+var endpointSecurityEventKeys = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		"audit_policy_changes": true, "category_id": true, "client_process_id": true,
+		"details": true, "event_id": true, "host": true, "new_value": true,
+		"logon_id": true, "old_value": true, "operation": true,
+		"parent_image": true, "parent_process_guid": true, "parent_process_id": true,
+		"process_guid": true, "process_id": true,
+		"process_image": true, "provider": true, "record_id": true,
+		"profile": true, "resource": true, "rule_id": true, "rule_name": true,
+		"subcategory_guid": true, "subcategory_id": true,
+		"timestamp": true, "user": true, "user_domain": true,
+	}
+})
 
 func ExactEndpointSecurityControlMutations(facts Facts) []EndpointSecurityControlMutationFact {
 	result := make([]EndpointSecurityControlMutationFact, 0, len(facts.EndpointSecurityControlMutations))
@@ -85,7 +90,7 @@ func projectEndpointSecurityControlRequest(input Input) []EndpointSecurityContro
 
 func exactEndpointProcessMetadataInput(raw []byte) string {
 	object, problem := exactJSONObject(raw)
-	if problem.status != "" || !exactObjectKeys(object, endpointSecurityEventKeys) ||
+	if problem.status != "" || !exactObjectKeys(object, endpointSecurityEventKeys()) ||
 		exactString(object["provider"]) != "Microsoft-Windows-Sysmon" || exactString(object["event_id"]) != "1" {
 		return ""
 	}
@@ -149,7 +154,7 @@ func ExactEndpointSecurityControlLineageOperation(facts Facts) (EndpointSecurity
 
 func exactEndpointSecurityControlMutationInput(raw []byte) (EndpointSecurityControlMutation, bool) {
 	object, problem := exactJSONObject(raw)
-	if problem.status != "" || !exactObjectKeys(object, endpointSecurityEventKeys) {
+	if problem.status != "" || !exactObjectKeys(object, endpointSecurityEventKeys()) {
 		return "", false
 	}
 	provider, eventID := exactString(object["provider"]), exactString(object["event_id"])

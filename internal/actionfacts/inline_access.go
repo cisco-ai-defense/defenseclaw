@@ -4,8 +4,8 @@
 package actionfacts
 
 import (
-	"regexp"
 	"strings"
+	"sync"
 )
 
 // inlineCodeAccess classifies the inline code an interpreter child runs with
@@ -33,7 +33,7 @@ func inlineCodeAccess(key, code string, bare bool) InlineAccess {
 	if key == "python" && bare && pythonCodeOnlyReads(code) {
 		return InlineReads
 	}
-	names := inlineWriterNames[key]
+	names := inlineWriterNames()[key]
 	code = inlineStdStream.ReplaceAllString(code, " ")
 	for _, name := range inlineIdentifierPattern.FindAllString(code, -1) {
 		if names[name] {
@@ -49,35 +49,37 @@ func inlineCodeAccess(key, code string, bare bool) InlineAccess {
 // inlineStdStream is a write to the process's own output (sys.stdout.write,
 // process.stderr.write, $stdout.write, fwrite(STDERR ...)): it changes no
 // file, so it is not evidence of a write.
-var inlineStdStream = regexp.MustCompile(
+var inlineStdStream = lazyMustCompile(
 	`(?:\b(?:sys|process)\.)?\b(?:stdout|stderr)\.(?:write|writelines|flush)\b|\$?\b(?:STDOUT|STDERR)\.(?:write|puts)\b|\b(?:fwrite|fputs)\s*\(\s*(?:STDOUT|STDERR)\b`)
 
-var inlineIdentifierPattern = regexp.MustCompile(`[A-Za-z_][A-Za-z0-9_]*`)
+var inlineIdentifierPattern = lazyMustCompile(`[A-Za-z_][A-Za-z0-9_]*`)
 
 // inlineWriteModeOpen matches a file open whose literal mode writes: an open
 // or fopen call with a "w", "a", "x" or "+" mode word.
-var inlineWriteModeOpen = regexp.MustCompile(
+var inlineWriteModeOpen = lazyMustCompile(
 	`(?s)\b(?:open|fopen|openSync|popen)\s*\(\s*(?:[^,()]|\((?:[^()]|\([^()]*\))*\))*,\s*(?:mode\s*=\s*)?['"](?:[wax][bt+]*|r[bt]*\+[bt]*)['"]\s*[,)]`)
 
 // inlineWriterNames lists, per interpreter, the identifiers whose call writes
 // a file, changes it, or runs a program.
-var inlineWriterNames = map[string]map[string]bool{
-	"python": inlineNameSet("write writelines write_text write_bytes remove unlink rmdir rmtree rename renames " +
-		"truncate ftruncate chmod chown lchown fchmod copy copy2 copyfile copytree copymode move symlink link " +
-		"touch utime makedirs mkdir system popen Popen subprocess spawnl spawnv spawnlp spawnvp execl execle execlp " +
-		"execv execve execvp execvpe check_call check_output sendfile dump extract extractall unpack_archive"),
-	"node": inlineNameSet("writeFile writeFileSync appendFile appendFileSync createWriteStream write writeSync " +
-		"unlink unlinkSync rm rmSync rmdir rmdirSync rename renameSync truncate truncateSync ftruncate " +
-		"copyFile copyFileSync cp cpSync chmod chmodSync chown chownSync symlink symlinkSync link linkSync " +
-		"utimes utimesSync mkdir mkdirSync child_process exec execSync execFile execFileSync spawn spawnSync fork"),
-	"bun": inlineNameSet("write writeFile writeFileSync appendFile appendFileSync createWriteStream writeSync " +
-		"unlink unlinkSync rm rmSync rename renameSync truncate copyFile copyFileSync cp cpSync chmod chmodSync " +
-		"symlink symlinkSync child_process exec execSync spawn spawnSync fork"),
-	"ruby": inlineNameSet("write binwrite delete unlink rename truncate chmod chown lchmod lchown utime symlink link " +
-		"mkdir rmdir system exec spawn popen FileUtils Open3 syscall"),
-	"php": inlineNameSet("file_put_contents fwrite fputs fputcsv ftruncate unlink rename copy chmod chown chgrp touch " +
-		"symlink link rmdir mkdir system exec shell_exec passthru proc_open popen pcntl_exec"),
-}
+var inlineWriterNames = sync.OnceValue(func() map[string]map[string]bool {
+	return map[string]map[string]bool{
+		"python": inlineNameSet("write writelines write_text write_bytes remove unlink rmdir rmtree rename renames " +
+			"truncate ftruncate chmod chown lchown fchmod copy copy2 copyfile copytree copymode move symlink link " +
+			"touch utime makedirs mkdir system popen Popen subprocess spawnl spawnv spawnlp spawnvp execl execle execlp " +
+			"execv execve execvp execvpe check_call check_output sendfile dump extract extractall unpack_archive"),
+		"node": inlineNameSet("writeFile writeFileSync appendFile appendFileSync createWriteStream write writeSync " +
+			"unlink unlinkSync rm rmSync rmdir rmdirSync rename renameSync truncate truncateSync ftruncate " +
+			"copyFile copyFileSync cp cpSync chmod chmodSync chown chownSync symlink symlinkSync link linkSync " +
+			"utimes utimesSync mkdir mkdirSync child_process exec execSync execFile execFileSync spawn spawnSync fork"),
+		"bun": inlineNameSet("write writeFile writeFileSync appendFile appendFileSync createWriteStream writeSync " +
+			"unlink unlinkSync rm rmSync rename renameSync truncate copyFile copyFileSync cp cpSync chmod chmodSync " +
+			"symlink symlinkSync child_process exec execSync spawn spawnSync fork"),
+		"ruby": inlineNameSet("write binwrite delete unlink rename truncate chmod chown lchmod lchown utime symlink link " +
+			"mkdir rmdir system exec spawn popen FileUtils Open3 syscall"),
+		"php": inlineNameSet("file_put_contents fwrite fputs fputcsv ftruncate unlink rename copy chmod chown chgrp touch " +
+			"symlink link rmdir mkdir system exec shell_exec passthru proc_open popen pcntl_exec"),
+	}
+})
 
 func inlineNameSet(text string) map[string]bool {
 	set := map[string]bool{}
@@ -91,5 +93,10 @@ func inlineNameSet(text string) map[string]bool {
 // interpreter whose words reach its code (python, node, bun, ruby, php).
 func InlineProgramHandsWords(program string) bool {
 	key, _, ok := inlineInterpreterRow(program)
-	return ok && inlineHandsWords[key]
+	return ok && inlineHandsWords()[key]
+}
+
+// InlinePythonReadOnly reports inline Python -c code proven read-only by the closed read grammar.
+func InlinePythonReadOnly(code string) bool {
+	return pythonCodeOnlyReads(code)
 }

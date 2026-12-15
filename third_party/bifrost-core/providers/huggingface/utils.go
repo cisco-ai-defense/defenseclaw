@@ -2,16 +2,15 @@ package huggingface
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	providerUtils "github.com/maximhq/bifrost/core/providers/utils"
+	schemas "github.com/maximhq/bifrost/core/schemas"
+	"github.com/valyala/fasthttp"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
-
-	"github.com/bytedance/sonic"
-	providerUtils "github.com/maximhq/bifrost/core/providers/utils"
-	schemas "github.com/maximhq/bifrost/core/schemas"
-	"github.com/valyala/fasthttp"
 )
 
 const (
@@ -261,7 +260,7 @@ func (provider *HuggingFaceProvider) getModelInferenceProviderMapping(ctx contex
 	}
 
 	var mappingResp HuggingFaceInferenceProviderMappingResponse
-	if err := sonic.Unmarshal(body, &mappingResp); err != nil {
+	if err := json.Unmarshal(body, &mappingResp); err != nil {
 		return nil, providerUtils.NewBifrostOperationError(schemas.ErrProviderResponseDecode, err)
 	}
 

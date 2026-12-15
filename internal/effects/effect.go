@@ -138,7 +138,7 @@ func (e *Effect) addReason(code ReasonCode, scope ReasonScope) {
 	}
 	e.Reasons = append(e.Reasons, Reason{Code: code, Scope: scope})
 	sort.SliceStable(e.Reasons, func(i, j int) bool {
-		return reasonPrecedence[e.Reasons[i].Code] < reasonPrecedence[e.Reasons[j].Code]
+		return reasonPrecedence()[e.Reasons[i].Code] < reasonPrecedence()[e.Reasons[j].Code]
 	})
 	// A reason always demotes the matching state unless it is already lower.
 	switch scope {
@@ -159,7 +159,7 @@ func (r *Result) addUnknown(code ReasonCode) {
 	}
 	r.Unknowns = append(r.Unknowns, Reason{Code: code, Scope: ScopeStructure})
 	sort.SliceStable(r.Unknowns, func(i, j int) bool {
-		return reasonPrecedence[r.Unknowns[i].Code] < reasonPrecedence[r.Unknowns[j].Code]
+		return reasonPrecedence()[r.Unknowns[i].Code] < reasonPrecedence()[r.Unknowns[j].Code]
 	})
 }
 

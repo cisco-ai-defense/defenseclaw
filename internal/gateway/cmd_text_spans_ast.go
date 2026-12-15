@@ -393,6 +393,20 @@ func cmdASTClassifyReceiver(call *syntax.CallExpr) (runs, cmdFeed bool) {
 	if !cmdStatic {
 		return true, true
 	}
+	for _, arg := range call.Args {
+		syntax.Walk(arg, func(n syntax.Node) bool {
+			if ps, ok := n.(*syntax.ProcSubst); ok && ps.Op == syntax.CmdOut {
+				for _, s := range ps.Stmts {
+					r, f := cmdASTCheckStmtReceivers(s)
+					runs, cmdFeed = runs || r, cmdFeed || f
+				}
+			}
+			return true
+		})
+	}
+	if runs || cmdFeed {
+		return runs, cmdFeed
+	}
 	prog := args[0]
 	if cmdTextConsumerStatement(args) || cmdGitMessageStatement(args) {
 		return false, false

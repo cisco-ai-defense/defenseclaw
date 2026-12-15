@@ -1010,11 +1010,10 @@ func antigravityHookInvocationCommandForEvent(goos, event, unixCommand string) s
 // does: its guardian restores the launcher. Both forms stay owned.
 func antigravityHookCommandForEvent(goos, event, unixCommand string, managed bool) string {
 	if goos == "windows" {
-		var answer *launcherStartAnswer
-		if !managed {
-			answer = antigravityLauncherStartAnswer(event)
+		if managed {
+			return windowsAnsweringPowerShellHookCommand("antigravity", event, "", defenseclawHookBinary(), nil)
 		}
-		return windowsAnsweringPowerShellHookCommand("antigravity", event, "", defenseclawHookBinary(), answer)
+		return windowsAntigravityPerUserHookCommand(event, defenseclawHookBinary())
 	}
 	return strings.TrimSpace(unixCommand) + " " + event
 }

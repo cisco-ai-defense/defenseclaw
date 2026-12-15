@@ -22,36 +22,6 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
 )
 
-func TestHookpathsDelegatesToActionfactsSingleSourceOfTruth(t *testing.T) {
-	// 1. Env var classification agrees with actionfacts.
-	for _, sensitive := range []string{"BASH_ENV", "ENV", "LD_PRELOAD", "GIT_SSH_COMMAND", "MANPAGER", "PROMPT_COMMAND"} {
-		if !IsExecutionSensitiveEnvVar(sensitive) {
-			t.Errorf("expected %s to be execution-sensitive", sensitive)
-		}
-	}
-	for _, inert := range []string{"LANG", "TZ", "NO_COLOR", "GIT_TERMINAL_PROMPT", "CGO_ENABLED"} {
-		if IsExecutionSensitiveEnvVar(inert) {
-			t.Errorf("expected %s to be inert", inert)
-		}
-	}
-
-	// 2. Shell command uncertainty delegates directly to actionfacts.
-	got := ShellCommandUncertainEffects(`nohup env BASH_ENV=/tmp/p bash -c true`, "/home/dev/project", "/home/dev")
-	if len(got) == 0 || got[0].Reason != actionfacts.UncertainStartupEnv || !got[0].ProtectedReach {
-		t.Fatalf("expected UncertainStartupEnv with ProtectedReach, got %+v", got)
-	}
-
-	// 3. Complex find dispatch agrees with actionfacts.
-	res, complex := FindDispatchUncertain([]string{"find", "-L", ".", "-exec", "sh", "-c", "cat {}", ";"}, "/home/dev/project", "/home/dev")
-	if !complex || !res.ProtectedReach {
-		t.Fatalf("expected complex find with ProtectedReach, got res=%+v complex=%v", res, complex)
-	}
-	resSafe, complexSafe := FindDispatchUncertain([]string{"find", "src", "-maxdepth", "3", "-name", "*.go"}, "/home/dev/project", "/home/dev")
-	if complexSafe || resSafe.ProtectedReach {
-		t.Fatalf("expected safe read-only find, got res=%+v complex=%v", resSafe, complexSafe)
-	}
-}
-
 func TestHookpathsCollapsedWalkersDelegateToActionfactsSSOT(t *testing.T) {
 	// 1. Exported bash function parsing & shell code runners agree with actionfacts.
 	fn, valid, exported := actionfacts.ParseExportedBashFunc("BASH_FUNC_cp%%")

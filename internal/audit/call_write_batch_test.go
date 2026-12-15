@@ -5,7 +5,10 @@ package audit
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -13,10 +16,11 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/defenseclaw/defenseclaw/internal/scanner"
-
+	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
+	"github.com/defenseclaw/defenseclaw/internal/guardrail"
 	"github.com/defenseclaw/defenseclaw/internal/observability"
 	observabilityredaction "github.com/defenseclaw/defenseclaw/internal/observability/redaction"
+	"github.com/defenseclaw/defenseclaw/internal/scanner"
 )
 
 // GAP-0503: a stalled SQLite connection cannot retain hook-call flushes after
@@ -302,5 +306,283 @@ func TestRuntimeScanDoesNotWaitOnTheFindingLifecycleLock(t *testing.T) {
 		locked = false
 		<-done
 		t.Fatal("a runtime scan waited on the finding lifecycle lock")
+	}
+}
+
+// #1384: ToolChainRepository.PreparePending (with WithDeferToolChainPending),
+// the call's event-history append + correlation observation, and
+// DeferMarkOccurrenceCanonicalPersisted all commit in one hook_call_transaction.
+func TestCallWriteBatchCoalescesPreparePendingAndReceiptAcceptance(t *testing.T) {
+	fixture := newToolChainFixture(t, filepath.Join(t.TempDir(), "audit.db"))
+	writer, err := NewEventHistoryWriter(fixture.store, &testProjectionSigner{keyID: "integrity-key-v1"},
+		&testEventHistoryHealthReporter{}, testLocalProfileResolver{profile: observabilityredaction.ProfileNone})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := fixture.now
+	inputFP := correlationDigest("pre-tool-body")
+	event := receiptAcceptanceEvent(t, fixture.instance, CorrelationRailHook, "tool.call", now)
+	event.FingerprintSHA256 = inputFP
+	claim := CorrelationReceiptClaim{
+		SourceKeyDigest:   correlationDigest("receipt-coalesce"),
+		FingerprintSHA256: inputFP,
+		ReceivedAt:        now,
+		ExpiresAt:         now.Add(time.Hour),
+	}
+
+	transactions := observeTransactions(t)
+	occurrence, err := fixture.correl.RunOccurrence(t.Context(), CorrelationOccurrenceInput{
+		Event: event, Receipt: &claim,
+	}, func(txCtx context.Context, tx *CorrelationTx, occ CorrelationOccurrenceResult) error {
+		_, err := tx.PutIdentifier(txCtx, CorrelationIdentifier{
+			SemanticEventID: occ.SemanticEventID, ConnectorInstanceID: fixture.instance.ConnectorInstanceID,
+			Namespace: "fixture", Kind: CorrelationIdentifierSession,
+			ValueDigest: correlationDigest("sess-coalesce"), NormalizedValue: "sess-coalesce",
+			SourceField: "session", Origin: CorrelationOriginReported,
+			ProfileVersion: fixture.instance.ProfileVersion, ObservedAt: now,
+		})
+		return err
+	})
+	if err != nil || occurrence.Receipt == nil {
+		t.Fatalf("RunOccurrence: occ=%+v err=%v", occurrence, err)
+	}
+	if got := transactions(); len(got) != 1 || got[0] != "hook_call_transaction" {
+		t.Fatalf("after RunOccurrence transactions = %v, want 1 hook_call_transaction", got)
+	}
+
+	ctx := WithCallWriteBatch(t.Context(), fixture.store)
+	// Queue PreparePending on the call's batch.
+	prepareInput := ToolChainPreparePendingInput{
+		ConnectorInstanceID:  fixture.instance.ConnectorInstanceID,
+		ToolInvocationDigest: correlationDigest("tool-inv-1"),
+		PreSemanticEventID:   occurrence.SemanticEventID,
+		PreInputFingerprint:  inputFP,
+		RulesetFingerprint:   correlationDigest("ruleset-coalesce"),
+		Projection:           guardrail.ToolChainProjection{ParseStatus: actionfacts.StatusComplete},
+	}
+	if res, err := fixture.chain.PreparePending(WithDeferToolChainPending(ctx), prepareInput); err != nil || res.Status != ToolChainPendingPrepared {
+		t.Fatalf("PreparePending deferred: res=%+v err=%v", res, err)
+	}
+	// Queue audit row + export-eligible observation + deferred receipt acceptance.
+	auditCtx, auditOutcome := WithCallWriteOutcome(ctx)
+	record := newV8HistoryRecord(t, "call-coalesce-1", "private")
+	if err := writer.AppendContext(auditCtx, record, projectV8HistoryRecord(t, record, observabilityredaction.ProfileNone)); err != nil {
+		t.Fatalf("append: %v", err)
+	}
+	if err := fixture.correl.RecordObservations(auditCtx, CorrelationObservation{
+		RecordID:        uuid.Must(uuid.NewV7()).String(),
+		SemanticEventID: occurrence.SemanticEventID,
+		Signal:          CorrelationSignalLogs,
+		Bucket:          "guardrail.evaluation",
+		EventName:       "hook_decision",
+		ObservedAt:      now,
+		Status:          CorrelationObservationExportEligible,
+	}); err != nil {
+		t.Fatalf("RecordObservations: %v", err)
+	}
+	receiptStatus, queued := fixture.correl.DeferMarkOccurrenceCanonicalPersisted(
+		ctx, *occurrence.Receipt, now.Add(time.Millisecond), auditOutcome,
+	)
+	if !queued || receiptStatus == nil {
+		t.Fatal("DeferMarkOccurrenceCanonicalPersisted did not join the open CallWriteBatch")
+	}
+
+	// Nothing from the batch should be committed before FlushCallWrites.
+	var pendingCount, acceptedCount int
+	if err := fixture.store.db.QueryRow(`SELECT COUNT(*) FROM guardrail_chain_pending_actions`).Scan(&pendingCount); err != nil {
+		t.Fatal(err)
+	}
+	if err := fixture.store.db.QueryRow(`SELECT COUNT(*) FROM correlation_receipts WHERE accepted_time_unix_nano IS NOT NULL`).Scan(&acceptedCount); err != nil {
+		t.Fatal(err)
+	}
+	if pendingCount != 0 || acceptedCount != 0 || receiptStatus.Accepted() {
+		t.Fatalf("before flush: pending=%d accepted=%d status=%t, want 0/0/false", pendingCount, acceptedCount, receiptStatus.Accepted())
+	}
+
+	FlushCallWrites(ctx)
+	if err := auditOutcome.Err(); err != nil {
+		t.Fatalf("auditOutcome.Err() = %v", err)
+	}
+	if !receiptStatus.Accepted() {
+		t.Fatal("deferred receipt was not marked accepted after flush")
+	}
+	if err := fixture.store.db.QueryRow(`SELECT COUNT(*) FROM guardrail_chain_pending_actions`).Scan(&pendingCount); err != nil {
+		t.Fatal(err)
+	}
+	if err := fixture.store.db.QueryRow(`SELECT COUNT(*) FROM correlation_receipts WHERE accepted_time_unix_nano IS NOT NULL`).Scan(&acceptedCount); err != nil {
+		t.Fatal(err)
+	}
+	if pendingCount != 1 || acceptedCount != 1 || countAuditEvents(t, fixture.store, "call-coalesce-1") != 1 {
+		t.Fatalf("after flush: pending=%d accepted=%d audit=%d, want 1/1/1", pendingCount, acceptedCount, countAuditEvents(t, fixture.store, "call-coalesce-1"))
+	}
+	// Exactly 2 total hook_call_transactions: RunOccurrence + single FlushCallWrites.
+	if got := transactions(); len(got) != 2 || got[0] != "hook_call_transaction" || got[1] != "hook_call_transaction" {
+		t.Fatalf("transactions = %v, want 2 hook_call_transactions", got)
+	}
+	CloseCallWrites(ctx)
+}
+
+// Fail-closed invariant: when a required audit outcome fails inside the batch
+// transaction, DeferMarkOccurrenceCanonicalPersisted must skip receipt
+// acceptance even if an earlier observation is already present.
+func TestCallWriteBatchSkipsReceiptAcceptanceWhenRequiredOutcomeFails(t *testing.T) {
+	store, repo := newCorrelationTestStore(t)
+	instance := mustCorrelationInstance(t, repo, "claudecode", ConnectorCustodyHookOnly)
+	now := time.Now().UTC()
+	inputFP := correlationDigest("fail-closed-body")
+	event := receiptAcceptanceEvent(t, instance, CorrelationRailHook, "tool.call", now)
+	event.FingerprintSHA256 = inputFP
+	claim := CorrelationReceiptClaim{
+		SourceKeyDigest:   correlationDigest("receipt-fail-closed"),
+		FingerprintSHA256: inputFP,
+		ReceivedAt:        now,
+		ExpiresAt:         now.Add(time.Hour),
+	}
+	occ, err := repo.RunOccurrence(t.Context(), CorrelationOccurrenceInput{Event: event, Receipt: &claim}, nil)
+	if err != nil || occ.Receipt == nil {
+		t.Fatalf("RunOccurrence: occ=%+v err=%v", occ, err)
+	}
+	// Pre-seed an earlier observation (e.g., scan observation) to prove the
+	// outcome gate blocks receipt acceptance even when SQL EXISTS would match.
+	if err := repo.RecordObservations(t.Context(), CorrelationObservation{
+		RecordID:        uuid.Must(uuid.NewV7()).String(),
+		SemanticEventID: occ.SemanticEventID,
+		Signal:          CorrelationSignalLogs,
+		Bucket:          "security.scan",
+		EventName:       "scan",
+		ObservedAt:      now,
+		Status:          CorrelationObservationExportEligible,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := WithCallWriteBatch(t.Context(), store)
+	batch := deferringBatch(ctx, store)
+	auditCtx, auditOutcome := WithCallWriteOutcome(ctx)
+	sentinel := errors.New("simulated audit write failure")
+	batch.add(&deferredCallWrite{
+		ctx:     auditCtx,
+		outcome: auditOutcome,
+		run:     func(context.Context, *sql.Tx) error { return sentinel },
+		alone:   func(context.Context) error { return sentinel },
+	})
+	receiptStatus, queued := repo.DeferMarkOccurrenceCanonicalPersisted(
+		ctx, *occ.Receipt, now.Add(time.Millisecond), auditOutcome,
+	)
+	if !queued || receiptStatus == nil {
+		t.Fatal("DeferMarkOccurrenceCanonicalPersisted did not queue")
+	}
+	FlushCallWrites(ctx)
+	if !errors.Is(auditOutcome.Err(), sentinel) {
+		t.Fatalf("auditOutcome.Err() = %v, want %v", auditOutcome.Err(), sentinel)
+	}
+	if receiptStatus.Accepted() {
+		t.Fatal("receipt was marked accepted despite required audit outcome failing")
+	}
+	var acceptedCount int
+	if err := store.db.QueryRow(`SELECT COUNT(*) FROM correlation_receipts WHERE accepted_time_unix_nano IS NOT NULL`).Scan(&acceptedCount); err != nil {
+		t.Fatal(err)
+	}
+	if acceptedCount != 0 {
+		t.Fatalf("accepted_time_unix_nano set on %d receipts, want 0", acceptedCount)
+	}
+	CloseCallWrites(ctx)
+}
+
+// Secure Client invariant: secureClientSchema disables both deferred
+// PreparePending and deferred receipt acceptance, keeping Secure Client's
+// transaction boundaries byte-identical.
+func TestCallWriteBatchSecureClientSkipsCoalescing(t *testing.T) {
+	fixture := newToolChainFixture(t, filepath.Join(t.TempDir(), "audit.db"))
+	fixture.store.secureClientSchema = true
+	now := fixture.now
+	inputFP := correlationDigest("sc-body")
+	event := receiptAcceptanceEvent(t, fixture.instance, CorrelationRailHook, "tool.call", now)
+	event.FingerprintSHA256 = inputFP
+	claim := CorrelationReceiptClaim{
+		SourceKeyDigest:   correlationDigest("sc-receipt"),
+		FingerprintSHA256: inputFP,
+		ReceivedAt:        now,
+		ExpiresAt:         now.Add(time.Hour),
+	}
+	occ, err := fixture.correl.RunOccurrence(t.Context(), CorrelationOccurrenceInput{Event: event, Receipt: &claim},
+		func(txCtx context.Context, tx *CorrelationTx, occ CorrelationOccurrenceResult) error {
+			_, err := tx.PutIdentifier(txCtx, CorrelationIdentifier{
+				SemanticEventID: occ.SemanticEventID, ConnectorInstanceID: fixture.instance.ConnectorInstanceID,
+				Namespace: "fixture", Kind: CorrelationIdentifierSession,
+				ValueDigest: correlationDigest("sc-sess"), NormalizedValue: "sc-sess",
+				SourceField: "session", Origin: CorrelationOriginReported,
+				ProfileVersion: fixture.instance.ProfileVersion, ObservedAt: now,
+			})
+			return err
+		})
+	if err != nil || occ.Receipt == nil {
+		t.Fatalf("RunOccurrence (SC): occ=%+v err=%v", occ, err)
+	}
+	ctx := WithCallWriteBatch(t.Context(), fixture.store)
+	if _, queued := fixture.correl.DeferMarkOccurrenceCanonicalPersisted(ctx, *occ.Receipt, now); queued {
+		t.Fatal("Secure Client deferred receipt acceptance")
+	}
+	prepareInput := ToolChainPreparePendingInput{
+		ConnectorInstanceID:  fixture.instance.ConnectorInstanceID,
+		ToolInvocationDigest: correlationDigest("sc-tool-inv"),
+		PreSemanticEventID:   occ.SemanticEventID,
+		PreInputFingerprint:  inputFP,
+		RulesetFingerprint:   correlationDigest("sc-ruleset"),
+		Projection:           guardrail.ToolChainProjection{ParseStatus: actionfacts.StatusComplete},
+	}
+	if res, err := fixture.chain.PreparePending(WithDeferToolChainPending(ctx), prepareInput); err != nil || res.Status != ToolChainPendingPrepared {
+		t.Fatalf("PreparePending (SC): res=%+v err=%v", res, err)
+	}
+	// Must have committed immediately without waiting for FlushCallWrites.
+	var pendingCount int
+	if err := fixture.store.db.QueryRow(`SELECT COUNT(*) FROM guardrail_chain_pending_actions`).Scan(&pendingCount); err != nil {
+		t.Fatal(err)
+	}
+	if pendingCount != 1 {
+		t.Fatalf("Secure Client PreparePending pendingCount = %d before flush, want 1", pendingCount)
+	}
+	CloseCallWrites(ctx)
+}
+
+// RunOccurrence rolls back cleanly on callback error and handles exact replay.
+func TestRunOccurrenceRollsBackOnErrorAndHandlesReplay(t *testing.T) {
+	store, repo := newCorrelationTestStore(t)
+	instance := mustCorrelationInstance(t, repo, "claudecode", ConnectorCustodyHookOnly)
+	now := time.Now().UTC()
+	inputFP := correlationDigest("run-occ-body")
+	event := receiptAcceptanceEvent(t, instance, CorrelationRailHook, "tool.call", now)
+	event.FingerprintSHA256 = inputFP
+	claim := CorrelationReceiptClaim{
+		SourceKeyDigest:   correlationDigest("run-occ-receipt"),
+		FingerprintSHA256: inputFP,
+		ReceivedAt:        now,
+		ExpiresAt:         now.Add(time.Hour),
+	}
+	sentinel := errors.New("abort occurrence callback")
+	if _, err := repo.RunOccurrence(t.Context(), CorrelationOccurrenceInput{Event: event, Receipt: &claim},
+		func(context.Context, *CorrelationTx, CorrelationOccurrenceResult) error {
+			return sentinel
+		}); !errors.Is(err, sentinel) {
+		t.Fatalf("RunOccurrence error = %v, want %v", err, sentinel)
+	}
+	var events int
+	if err := store.db.QueryRow(`SELECT COUNT(*) FROM correlation_events`).Scan(&events); err != nil {
+		t.Fatal(err)
+	}
+	if events != 0 {
+		t.Fatalf("rolled-back RunOccurrence left %d correlation_events", events)
+	}
+	first, err := repo.RunOccurrence(t.Context(), CorrelationOccurrenceInput{Event: event, Receipt: &claim}, nil)
+	if err != nil || first.Status != CorrelationOccurrenceNew {
+		t.Fatalf("first RunOccurrence: %+v err=%v", first, err)
+	}
+	replayEvent := receiptAcceptanceEvent(t, instance, CorrelationRailHook, "tool.call", now.Add(time.Second))
+	replayEvent.FingerprintSHA256 = inputFP
+	replayClaim := claim
+	replayClaim.ReceivedAt = now.Add(time.Second)
+	second, err := repo.RunOccurrence(t.Context(), CorrelationOccurrenceInput{Event: replayEvent, Receipt: &replayClaim}, nil)
+	if err != nil || second.Status != CorrelationOccurrenceReplay || second.DeliveryCount != 2 || second.SemanticEventID != first.SemanticEventID {
+		t.Fatalf("replay RunOccurrence: %+v err=%v", second, err)
 	}
 }

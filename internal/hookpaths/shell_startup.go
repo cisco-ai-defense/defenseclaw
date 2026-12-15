@@ -187,38 +187,6 @@ func (s ShellStartup) mayChange(programs ...string) bool {
 	return false
 }
 
-// shellStartupUnknown reports a shell startup that can change what a
-// statement runs: a startup file (BASH_ENV, ENV), an exported function for
-// which calls reports true (bash runs a function instead of the program or
-// builtin of that name; it accepts slashes in a function name, so
-// /usr/bin/touch can be one), or command_not_found_handle, which runs for a
-// missing program. An export spelled neither name%% (bash 4.3+) nor name()
-// (older patched bash) is unknown. A function no statement calls changes
-// nothing, so an unrelated export (environment-modules' module, an
-// account's own helpers) leaves a proof intact (rel-1-0-10:GAP-0276). It
-// reads this process's environment, for the variable-target and
-// overwritten-redirect proofs (shellStartupUnknownForCommand); the touch -h
-// and replace-verb proofs read a ShellStartup (mayChange), which a per-user
-// gateway takes from the client's header.
-// ShellCommandUncertainEffects delegates shell startup, PATH, wrapper,
-// dynamic-dispatch, and complex-find uncertainty analysis to the single
-// authoritative implementation in actionfacts so hookpaths and actionfacts
-// never drift.
-func ShellCommandUncertainEffects(command, cwd, home string) []actionfacts.UncertainEffect {
-	return actionfacts.EvaluateUncertainEffects(actionfacts.Input{
-		Tool:       "Bash",
-		Command:    command,
-		CWD:        cwd,
-		ActiveHome: home,
-	}, actionfacts.Facts{})
-}
-
-// IsExecutionSensitiveEnvVar delegates environment-variable classification to
-// actionfacts.ClassifyEnvVarRole (single source of truth).
-func IsExecutionSensitiveEnvVar(name string) bool {
-	return actionfacts.ClassifyEnvVarRole(name).IsExecutionSensitive()
-}
-
 func shellStartupUnknown(calls func(function string) bool) bool {
 	for _, entry := range os.Environ() {
 		name, val, _ := strings.Cut(entry, "=")
