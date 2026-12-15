@@ -1213,6 +1213,27 @@ func TestDiscoveredMCPEntryIncludesRuntimeServerName(t *testing.T) {
 	}
 }
 
+func TestDiscoveredMCPEntriesExcludeRemovedServersFromProductUsers(t *testing.T) {
+	current := inventory.AISignal{
+		Category: inventory.SignalMCPServer, SignatureID: "codex", SupportedConnector: "codex",
+		State: inventory.AIStateSeen, UserID: "501",
+		Evidence: []inventory.AIEvidence{{Type: "mcp_server", Basename: "notes", PathHash: "current"}},
+	}
+	removed := current
+	removed.State, removed.UserID = inventory.AIStateGone, "502"
+	removed.Evidence = []inventory.AIEvidence{{Type: "mcp_server", Basename: "old-notes", PathHash: "removed"}}
+	components := discoveredMCPEntriesFromReport(inventory.AIDiscoveryReport{
+		Signals: []inventory.AISignal{removed, current},
+	})
+	if len(components) != 1 || components[0].itemName != "notes" {
+		t.Fatalf("current MCP inventory = %+v", components)
+	}
+	owners := avcAgentUsersOf(components)["codex"]
+	if _, linked := owners[discoveryUserIDKind(current.UserID)+":"+current.UserID]; !linked || len(owners) != 1 {
+		t.Fatalf("product linked users = %v", owners)
+	}
+}
+
 func TestEndpointLocalMCPIdentityRemainsStableAcrossConfigurationChanges(t *testing.T) {
 	key := []byte("0123456789abcdef0123456789abcdef")
 	component := func(name, command string, args ...string) endpointInventoryComponent {

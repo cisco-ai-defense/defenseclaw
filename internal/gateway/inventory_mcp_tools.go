@@ -904,7 +904,11 @@ func (m *mcpToolInventory) restoreObserved(tools []audit.MCPObservedTool) {
 		if !m.admitObservedGroupLocked(key) {
 			continue
 		}
-		m.rememberObservedOwnerLocked(key, llmEventUser{ID: tool.UserID, IDKind: tool.UserIDKind, Name: tool.UserName})
+		// A restore retry can race with live observations. Durable rows carry
+		// attribution fields but cannot replace an owner verified in memory.
+		if !m.observedOwners[key].observedOwnerVerified {
+			m.rememberObservedOwnerLocked(key, llmEventUser{ID: tool.UserID, IDKind: tool.UserIDKind, Name: tool.UserName})
+		}
 		m.restoreToolLocked(key, tool)
 	}
 }

@@ -315,6 +315,32 @@ func TestProductSurfaceDeletionRequiresCompleteSnapshot(t *testing.T) {
 	}
 }
 
+func TestProductSurfaceOversizedEvidenceDoesNotRetainExpiredTombstone(t *testing.T) {
+	withAvcAgentGate(t, true)
+	at := time.Now().UTC().Truncate(time.Second)
+	removed := avcagentid.Install{ID: "urn:cisco:defenseclaw:v1:cmid:" + testAvcAgentCMID + ":product:openai.codex", Connector: "codex"}
+	active := avcagentid.Install{ID: "urn:cisco:defenseclaw:v1:cmid:" + testAvcAgentCMID + ":product:github.copilot", Connector: "copilot"}
+	avcAgentInstallStateFor([]avcagentid.Install{removed, active}, at)
+	removedAt := at.Add(time.Hour)
+	previous := avcAgentInstallStateFor([]avcagentid.Install{active}, removedAt)
+	removed.ProductInstallations = make([]avcagentid.ProductInstallation, 65)
+	active.ProductInstallations = make([]avcagentid.ProductInstallation, 65)
+	oversized := []avcagentid.Install{removed, active}
+	expiry := removedAt.Add(avcAgentRemovedRetention)
+
+	before := avcAgentInstallStateFor(oversized, expiry.Add(-time.Second))
+	if !reflect.DeepEqual(before, previous) || before[removed.ID].RemovedAt != removedAt.Format(time.RFC3339) {
+		t.Fatalf("oversized evidence disturbed the retained lifecycle state: %#v", before)
+	}
+	after := avcAgentInstallStateFor(oversized, expiry)
+	if _, exists := after[removed.ID]; exists {
+		t.Fatal("oversized evidence kept an expired tombstone")
+	}
+	if len(after) != 1 || after[active.ID] != previous[active.ID] {
+		t.Fatalf("oversized evidence disturbed the last valid active state: %#v", after)
+	}
+}
+
 func TestProductSurfaceTimestampComesFromItsOwnReport(t *testing.T) {
 	withAvcAgentGate(t, true)
 	observeAvcAgentToken(avcAgentToken(t, map[string]any{"UCID": testAvcAgentCMID}))

@@ -656,6 +656,48 @@ func TestAdvertisedRestoreFailureDoesNotDegradeObservedInventory(t *testing.T) {
 	}
 }
 
+func TestObservedMCPToolRestoreRetryPreservesVerifiedOwner(t *testing.T) {
+	withAvcAgentGate(t, true)
+	at := time.Now().UTC()
+	durable := audit.MCPObservedTool{
+		ObservationGroupID: "live-group", Connector: "codex", ServerName: "notes", ToolName: "search",
+		UserID: "501", UserIDKind: "posix_uid", UserName: "stored-name", LastObservedAt: at.Add(-time.Minute),
+	}
+	startupOnly := durable
+	startupOnly.ObservationGroupID, startupOnly.ServerName = "stored-group", "archive"
+	store := &testMCPObservedToolStore{
+		tools: []audit.MCPObservedTool{durable, startupOnly}, advertisedListErr: fmt.Errorf("advertised table busy"),
+	}
+	tools := &mcpToolInventory{store: store}
+	if err := tools.restoreFromStore(t.Context()); err == nil {
+		t.Fatal("advertised restore unexpectedly succeeded")
+	}
+	owner := llmEventUser{ID: durable.UserID, IDKind: durable.UserIDKind, Name: "live-name", observedOwnerVerified: true}
+	if _, recorded := tools.recordObserved(durable.Connector, durable.ServerName, durable.ToolName, at, owner); !recorded {
+		t.Fatal("live observation was not recorded")
+	}
+	store.advertisedListErr = nil
+	tools.retryRestoreFromStore(t.Context())
+
+	rows, partial := tools.observedComponents()
+	if partial || len(rows) != 2 {
+		t.Fatalf("restored observations: rows=%+v partial=%t", rows, partial)
+	}
+	byServer := make(map[string]endpointInventoryComponent, len(rows))
+	for _, row := range rows {
+		byServer[row.mcpRuntimeServerName] = row
+	}
+	live := byServer[durable.ServerName]
+	if !live.observedMCPOwnerVerified || live.userID != owner.ID || live.userName != owner.Name ||
+		live.mcpToolObservedAt != at.Format(time.RFC3339Nano) {
+		t.Fatalf("restore retry replaced the verified observation: %+v", live)
+	}
+	startup := byServer[startupOnly.ServerName]
+	if startup.mcpRuntimeServerName == "" || startup.observedMCPOwnerVerified || startup.userID != "" {
+		t.Fatalf("startup-only observation gained ownership: %+v", startup)
+	}
+}
+
 func TestObservedRestoreOverflowSurvivesFullLiveSet(t *testing.T) {
 	var tools mcpToolInventory
 	key := mcpObservedToolKey("claudecode", "", "notes")

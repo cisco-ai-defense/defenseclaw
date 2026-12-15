@@ -197,7 +197,7 @@ func avcAgentInstallStateFor(installs []avcagentid.Install, now time.Time) map[s
 	for _, install := range installs {
 		prior, ok := avcAgentKnownInstalls[install.ID]
 		if !agentSurfaceInstallationsFit(install.ProductInstallations) {
-			if ok && len(next) < maxAvcAgentKnown {
+			if ok && len(next) < maxAvcAgentKnown && !avcAgentTombstoneExpired(prior.RemovedAt, now) {
 				next[install.ID] = prior
 			}
 			continue
@@ -223,7 +223,7 @@ func avcAgentInstallStateFor(installs []avcagentid.Install, now time.Time) map[s
 		if prior.RemovedAt == "" {
 			prior.RemovedAt = at
 			changed = true
-		} else if removed, err := time.Parse(time.RFC3339, prior.RemovedAt); err != nil || now.Sub(removed) >= avcAgentRemovedRetention {
+		} else if avcAgentTombstoneExpired(prior.RemovedAt, now) {
 			changed = true
 			continue
 		}
@@ -243,6 +243,14 @@ func avcAgentInstallStateFor(installs []avcagentid.Install, now time.Time) map[s
 		saveAvcAgentState()
 	}
 	return out
+}
+
+func avcAgentTombstoneExpired(removedAt string, now time.Time) bool {
+	if removedAt == "" {
+		return false
+	}
+	removed, err := time.Parse(time.RFC3339, removedAt)
+	return err != nil || now.Sub(removed) >= avcAgentRemovedRetention
 }
 
 // avcAgentSaveMu serializes state saves, so a save that read older state

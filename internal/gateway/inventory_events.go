@@ -2363,7 +2363,7 @@ func discoveredMCPEntriesFromReport(
 ) []endpointInventoryComponent {
 	components := make([]endpointInventoryComponent, 0)
 	for _, signal := range report.Signals {
-		if signal.Category != inventory.SignalMCPServer {
+		if signal.Category != inventory.SignalMCPServer || signal.State == inventory.AIStateGone {
 			continue
 		}
 		connectorSlug := inventoryStableToken(signal.SupportedConnector, 128)
