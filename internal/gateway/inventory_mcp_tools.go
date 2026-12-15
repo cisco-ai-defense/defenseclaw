@@ -426,7 +426,7 @@ func observedMCPToolResource(ctx context.Context, req agentHookRequest) (connect
 	if !probe.Matched || !cursorMCPProbeServerName(probe.ServerName) || !exactToolResourceComponent(probe.ToolName) {
 		return "", "", "", false
 	}
-	argv, literal := cursorMCPInventoryArgv(payloadString(req.Payload, "command"))
+	argv, literal := cursorMCPInventoryArgv(payloadString(req.Payload, "command"), avcAgentGOOS)
 	if !literal {
 		return connectorName, "unparsed-" + probe.ServerName, probe.ToolName, true
 	}

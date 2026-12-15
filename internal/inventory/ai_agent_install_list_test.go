@@ -126,3 +126,62 @@ func TestSecureClientAgentInstallScanIncludesProductExtensions(t *testing.T) {
 		t.Fatalf("missing product extensions: %v", want)
 	}
 }
+
+func TestAgentInstallScanDistinguishesLookupFailureAndRemoval(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fixture uses Unix executable permissions and symlinks")
+	}
+	oldBinaryDirs := agentBinaryDirs
+	t.Cleanup(func() { agentBinaryDirs = oldBinaryDirs })
+	for _, source := range []string{"PATH", "fallback", "agent bin"} {
+		t.Run(source, func(t *testing.T) {
+			root := t.TempDir()
+			binDir := filepath.Join(root, "agent-bin")
+			if err := os.MkdirAll(binDir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			const bin = "dc-install-scan-fixture"
+			binary := filepath.Join(binDir, bin)
+			if err := os.WriteFile(binary, []byte("#!/bin/sh\n"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			agentBinaryDirs = func(string) []string { return nil }
+			t.Setenv("PATH", root)
+			svc := NewContinuousDiscoveryServiceWithOptions(AIDiscoveryOptions{
+				Enabled: true, DataDir: t.TempDir(), HomeDir: root, HomeDirs: []string{root},
+				ManagedEnterprise: true, SecureClient: true,
+			}, []AISignature{{ID: bin, SupportedConnector: "codex", BinaryNames: []string{bin}}})
+			cleanupPreparedDiscoveryService(t, svc)
+			svc.binaryFallbackDirs = []string{}
+			switch source {
+			case "PATH":
+				t.Setenv("PATH", binDir)
+			case "fallback":
+				svc.binaryFallbackDirs = []string{binDir}
+			case "agent bin":
+				agentBinaryDirs = func(string) []string { return []string{binDir} }
+			}
+			if installs, complete := svc.collectAgentInstalls(); !complete || len(installs) != 1 || installs[0].Path != binary {
+				t.Fatalf("initial inventory installs=%+v complete=%t", installs, complete)
+			}
+
+			// A loop at the former candidate yields ELOOP independently of the
+			// test user's privilege. The scan did not observe a removal.
+			if err := os.Remove(binary); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(bin, binary); err != nil {
+				t.Fatal(err)
+			}
+			if _, complete := svc.collectAgentInstalls(); complete {
+				t.Fatal("lookup failure marked the snapshot complete")
+			}
+			if err := os.Remove(binary); err != nil {
+				t.Fatal(err)
+			}
+			if installs, complete := svc.collectAgentInstalls(); !complete || len(installs) != 0 {
+				t.Fatalf("removed binary installs=%+v complete=%t", installs, complete)
+			}
+		})
+	}
+}

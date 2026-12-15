@@ -316,7 +316,7 @@ func mapInboundTraceCustomResourceV8(
 	customValues := make(map[string]string)
 	var sealed observability.TelemetryCustomResourceAttributes
 	for _, key := range leaf.resource.attributes.keys() {
-		if _, fixedOrTransport := known[key]; fixedOrTransport {
+		if _, fixedOrTransport := known[key]; fixedOrTransport || endpointProductIdentityFieldV8(key) {
 			continue
 		}
 		value, state := leaf.resource.attributes.stringValue(key)

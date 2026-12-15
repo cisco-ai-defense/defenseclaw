@@ -3156,7 +3156,8 @@ func (s *ContinuousDiscoveryService) detectBinaries() []AISignal {
 				seen[filepath.Clean(path)] = true
 				out = append(out, s.signalFromPath(sig, SignalAICLI, "binary", path))
 			}
-			for _, path := range s.agentInstalls(bin) {
+			installs, _ := s.agentInstalls(bin)
+			for _, path := range installs {
 				if !seen[path] {
 					seen[path] = true
 					out = append(out, s.signalFromPath(sig, SignalAICLI, "binary", path))

@@ -879,6 +879,9 @@ func TestOTLPInboundTraceCustomResourceNativeAndExternalBoundaries(t *testing.T)
 	}
 	nativeLeaf, _ := inboundFixtureLeafForMatch(t, native)
 	setInboundFixtureResourceAttribute(&nativeLeaf, "operator.profile", "soc")
+	setInboundFixtureResourceAttribute(&nativeLeaf, "defenseclaw.agent.surface_id", "fixture-surface")
+	setInboundFixtureResourceAttribute(&nativeLeaf, "agent_surface_id", "fixture-surface")
+	setInboundFixtureResourceAttribute(&nativeLeaf, "project_name", "fixture-product")
 	custom, preserved, err := mapInboundTraceCustomResourceV8(
 		nativeLeaf, native, native.Targets()[0], wire,
 	)
@@ -886,10 +889,10 @@ func TestOTLPInboundTraceCustomResourceNativeAndExternalBoundaries(t *testing.T)
 		t.Fatal(err)
 	}
 	sealed, present := custom.Get()
-	if !present || sealed.Values()["operator.profile"] != "soc" {
+	if !present || sealed.Values()["operator.profile"] != "soc" || len(sealed.Values()) != 1 {
 		t.Fatalf("native custom = %#v present=%v", sealed.Values(), present)
 	}
-	if _, present := preserved["operator.profile"]; !present {
+	if _, present := preserved["operator.profile"]; !present || len(preserved) != 1 {
 		t.Fatal("native custom key counted as dropped")
 	}
 
@@ -925,6 +928,9 @@ func TestOTLPInboundTraceCustomResourceNativeAndExternalBoundaries(t *testing.T)
 	}
 	externalLeaf, _ := inboundFixtureLeafForMatch(t, external)
 	setInboundFixtureResourceAttribute(&externalLeaf, "operator.profile", "external")
+	setInboundFixtureResourceAttribute(&externalLeaf, "defenseclaw.agent.surface_id", "fixture-surface")
+	setInboundFixtureResourceAttribute(&externalLeaf, "agent_surface_id", "fixture-surface")
+	setInboundFixtureResourceAttribute(&externalLeaf, "project_name", "fixture-product")
 	externalAttributes := inboundFixtureResourceAttributes(&externalLeaf)
 	externalAttributes = append(externalAttributes,
 		&commonpb.KeyValue{Key: "operator.level", Value: &commonpb.AnyValue{Value: &commonpb.AnyValue_IntValue{IntValue: 7}}},

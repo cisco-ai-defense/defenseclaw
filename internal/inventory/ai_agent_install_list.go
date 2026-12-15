@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -95,10 +96,20 @@ func (s *ContinuousDiscoveryService) collectAgentInstalls() ([]AgentInstall, boo
 			continue
 		}
 		for _, bin := range sig.BinaryNames {
-			if path, err := s.lookPath(bin); err == nil && path != "" {
+			path, lookupErr := s.lookPathForInventory(bin)
+			complete = complete && !binaryLookupIncomplete(lookupErr)
+			if path != "" && !errors.Is(lookupErr, exec.ErrDot) {
 				add(sig, "binary", path)
 			}
-			for _, path := range s.agentInstalls(bin) {
+			if s.sandbox == nil {
+				// LookPath skips unreadable PATH entries. Check the entries it
+				// could have searched before selecting a binary.
+				_, pathErr := lookPathInDirs(bin, filepath.SplitList(os.Getenv("PATH")))
+				complete = complete && !binaryLookupIncomplete(pathErr)
+			}
+			installs, installErr := s.agentInstalls(bin)
+			complete = complete && installErr == nil
+			for _, path := range installs {
 				add(sig, "binary", path)
 			}
 		}

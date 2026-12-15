@@ -16,6 +16,7 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/avcagentid"
 	"github.com/defenseclaw/defenseclaw/internal/config"
+	"github.com/defenseclaw/defenseclaw/internal/effects"
 	"github.com/defenseclaw/defenseclaw/internal/inventory"
 	"github.com/defenseclaw/defenseclaw/internal/observability"
 	"github.com/defenseclaw/defenseclaw/internal/useridentity"
@@ -341,22 +342,29 @@ func cursorMCPInventoryFingerprint(url string, argv []string) string {
 	return fmt.Sprintf("%s-sha256:%x", kind, sha256.Sum256(encoded))
 }
 
-// cursorMCPInventoryArgv accepts literal shell words only. It never
-// expands, escapes, or evaluates shell input.
-func cursorMCPInventoryArgv(line string) ([]string, bool) {
-	if strings.ContainsAny(line, "\x00\r\n\\$`") {
+// cursorMCPInventoryArgv reads literal arguments using the local host's
+// launch syntax. It never expands variables or evaluates the command.
+func cursorMCPInventoryArgv(line, goos string) ([]string, bool) {
+	if strings.ContainsAny(line, "\x00\r\n$`") {
+		return nil, false
+	}
+	if goos == "windows" {
+		return cursorMCPWindowsInventoryArgv(line)
+	}
+	if strings.ContainsRune(line, '\\') {
 		return nil, false
 	}
 	var argv []string
-	valid := true
-	err := syntax.NewParser().Words(strings.NewReader(line), func(word *syntax.Word) bool {
+	for word, err := range syntax.NewParser().WordsSeq(strings.NewReader(line)) {
+		if err != nil {
+			return nil, false
+		}
 		var text strings.Builder
 		for _, part := range word.Parts {
 			switch part := part.(type) {
 			case *syntax.Lit:
 				if strings.ContainsAny(part.Value, "*?[]~{}#") {
-					valid = false
-					return false
+					return nil, false
 				}
 				text.WriteString(part.Value)
 			case *syntax.SglQuoted:
@@ -365,20 +373,42 @@ func cursorMCPInventoryArgv(line string) ([]string, bool) {
 				for _, quoted := range part.Parts {
 					literal, ok := quoted.(*syntax.Lit)
 					if !ok {
-						valid = false
-						return false
+						return nil, false
 					}
 					text.WriteString(literal.Value)
 				}
 			default:
-				valid = false
-				return false
+				return nil, false
 			}
 		}
 		argv = append(argv, text.String())
-		return true
-	})
-	return argv, valid && err == nil && (line == "" || len(argv) != 0 && argv[0] != "")
+	}
+	return argv, line == "" || len(argv) != 0 && argv[0] != ""
+}
+
+// Cursor's Windows hook reports the native process launch string. Use the
+// Windows argv rules, including literal backslashes in drive and UNC paths.
+// Leave ambiguous shell syntax and unterminated quotes parentless.
+func cursorMCPWindowsInventoryArgv(line string) ([]string, bool) {
+	if strings.ContainsAny(line, "|&<>;^%!'") {
+		return nil, false
+	}
+	quoted, escaped := false, false
+	for _, char := range line {
+		if char == '\\' {
+			escaped = !escaped
+			continue
+		}
+		if char == '"' && !escaped {
+			quoted = !quoted
+		}
+		escaped = false
+	}
+	if quoted {
+		return nil, false
+	}
+	argv := effects.WindowsCommandLineArgv(line)
+	return argv, line == "" || len(argv) != 0 && argv[0] != ""
 }
 
 // applyAvcAgentComponentFields sets the AVC agent ID fields of a row on its

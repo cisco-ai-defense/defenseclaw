@@ -470,14 +470,45 @@ func TestCursorInventoryFingerprintPreservesArgumentBoundaries(t *testing.T) {
 	withAvcAgentGate(t, true)
 	server := config.MCPServerEntry{Command: "node", Args: []string{"my server.js"}}
 	want := cursorMCPRuntimeFingerprint("cursor", server)
-	argv, ok := cursorMCPInventoryArgv(`node "my server.js"`)
+	argv, ok := cursorMCPInventoryArgv(`node "my server.js"`, "darwin")
 	if !ok || want == "" || cursorMCPInventoryFingerprint("", argv) != want {
 		t.Fatalf("literal hook command does not match the configured server: %q, %v", argv, ok)
 	}
 	if want == cursorMCPInventoryFingerprint("", []string{"node", "my", "server.js"}) {
 		t.Fatal("different argument boundaries use the same fingerprint")
 	}
-	if _, ok := cursorMCPInventoryArgv(`node script | other`); ok {
+	if _, ok := cursorMCPInventoryArgv(`node script | other`, "darwin"); ok {
 		t.Fatal("compound command was treated as literal argv")
+	}
+}
+
+func TestCursorInventoryWindowsFingerprintMatchesConfiguredArgv(t *testing.T) {
+	withAvcAgentGate(t, true)
+	avcAgentGOOS = "windows"
+	ctx := withAuthenticatedHookConnector(t.Context(), "cursor")
+	for _, test := range []struct {
+		command, arg, line string
+	}{
+		{"node", "server.js", "node server.js"},
+		{`C:\Tools\node.exe`, "server.js", `C:\Tools\node.exe server.js`},
+		{`C:\Program Files\Node\node.exe`, `C:\Program Files\Server\server.js`, `"C:\Program Files\Node\node.exe" "C:\Program Files\Server\server.js"`},
+		{`\\server\share\node.exe`, "server.js", `\\server\share\node.exe server.js`},
+	} {
+		t.Run(test.command, func(t *testing.T) {
+			entry := config.MCPServerEntry{Command: test.command, Args: []string{test.arg}}
+			want := cursorMCPRuntimeFingerprint("cursor", entry)
+			_, got, _, ok := observedMCPToolResource(ctx, agentHookRequest{
+				ConnectorName: "cursor", HookEventName: "beforeMCPExecution", ToolName: "search",
+				Payload: map[string]interface{}{"command": test.line},
+			})
+			if !ok || want == "" || got != want {
+				t.Fatalf("Windows launch fingerprint = %q, accepted = %t, want %q", got, ok, want)
+			}
+		})
+	}
+	for _, line := range []string{`node "server.js`, `node server.js | other`, `%NODE_PATH%\node.exe server.js`} {
+		if _, ok := cursorMCPInventoryArgv(line, "windows"); ok {
+			t.Errorf("ambiguous launch string %q was accepted", line)
+		}
 	}
 }
