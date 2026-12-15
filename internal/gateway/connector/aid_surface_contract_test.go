@@ -158,6 +158,40 @@ func TestHookProfileCarriesAIDToolCall(t *testing.T) {
 	}
 }
 
+// A tool output is sent as the tool message answering its call only for
+// a profile that carries the tool call and declares the tool_result surface.
+// antigravity-hooks-v2 declares tool_call alone: its PostToolUse holds no tool
+// output.
+func TestHookProfileCarriesAIDToolResult(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		profile HookProfile
+		want    bool
+	}{
+		{"declared", HookProfile{AIDSurfaces: []string{"tool_call", "tool_result"}, AIDWireVersion: AIDWireVersionChatToolCalls}, true},
+		{"no contract", HookProfile{Name: "claudecode"}, false},
+		{"tool_call only", HookProfile{AIDSurfaces: []string{"tool_call"}, AIDWireVersion: AIDWireVersionChatToolCalls}, false},
+		{"tool_result only", HookProfile{AIDSurfaces: []string{"tool_result"}, AIDWireVersion: AIDWireVersionChatToolCalls}, false},
+		{"other wire version", HookProfile{AIDSurfaces: []string{"tool_call", "tool_result"}, AIDWireVersion: "chat-tool-calls-v2"}, false},
+	} {
+		if got := HookProfileCarriesAIDToolResult(test.profile); got != test.want {
+			t.Errorf("%s: got %v want %v", test.name, got, test.want)
+		}
+	}
+	for name, want := range map[string]bool{"claudecode": true, "codex": true, "cursor": true, "antigravity": false} {
+		contracts := KnownHookContracts(name)
+		if len(contracts) == 0 {
+			t.Fatalf("no %s contract", name)
+		}
+		for _, contract := range contracts {
+			profile := HookProfile{AIDSurfaces: contract.AIDSurfaces, AIDWireVersion: contract.AIDWireVersion}
+			if got := HookProfileCarriesAIDToolResult(profile); got != want {
+				t.Errorf("%s carries tool results=%v, want %v", contract.ContractID, got, want)
+			}
+		}
+	}
+}
+
 // Every declared tool-call shape belongs to a real contract that sends tool
 // calls, names a tool once, and uses the closed surface vocabulary; a shell
 // tool names the argument that holds its command.

@@ -120,6 +120,9 @@ type codexHookRequest struct {
 	// aidToolCallDeclared comes from the hook contract the dispatcher
 	// resolved for this request, never from the body.
 	aidToolCallDeclared bool
+	// aidToolResultDeclared likewise, for a tool result sent as the tool
+	// message answering its call (HookProfileCarriesAIDToolResult).
+	aidToolResultDeclared bool
 }
 
 // withTrustedActiveHome records the request's trusted home so helpers that
@@ -1008,6 +1011,33 @@ func structuredHookContentString(v interface{}) string {
 	}
 }
 
+// aidToolOutputText is a tool output as the tool message sent to AID carries
+// it: once. A string goes as it is. An object or array goes as its string
+// leaves, one per line, without the compact JSON structuredHookContentString
+// adds after them; as that JSON alone when it has no string leaf, or when the
+// leaf walk stopped at its bounds and would drop part of the output.
+func aidToolOutputText(v interface{}) string {
+	switch t := v.(type) {
+	case string:
+		return t
+	case nil:
+		return ""
+	}
+	b, err := json.Marshal(v)
+	if err != nil {
+		return ""
+	}
+	var decoded interface{}
+	if err := json.Unmarshal(b, &decoded); err != nil {
+		return string(b)
+	}
+	leaves := make([]string, 0, 8)
+	if !collectHookContentStrings(decoded, &leaves, 0) || len(leaves) == 0 {
+		return string(b)
+	}
+	return strings.Join(leaves, "\n")
+}
+
 // collectHookContentStrings returns false when its traversal bounds prevent it
 // from examining the complete value. Ordinary detector projections may still
 // use the collected prefix, but source-provenance callers must fail closed.
@@ -1076,68 +1106,96 @@ func (a *APIServer) inspectCodexToolResult(
 	}
 	// The tool-result judges get the call this output answers (judge_packet.go).
 	ctx = withToolResultCall(ctx, req.ToolName, req.ToolInput)
+	call := a.codexAIDToolResultCall(ctx, req)
+	output := aidToolOutputText(req.ToolResponse)
 	if sandboxToolResultUntrusted(ctx) {
-		return a.inspectMessageContent(ctx, codexToolResultInspectRequest(content, ruleContentScopeUntrusted))
+		return a.inspectMessageContent(ctx, codexToolResultInspectRequest(content, ruleContentScopeUntrusted, call, output))
 	}
 	strictScope := codexToolResultContentScope(req)
 	if mode == "action" || strictScope == ruleContentScopeSource {
-		return a.inspectMessageContent(ctx, codexToolResultInspectRequest(content, strictScope))
+		return a.inspectMessageContent(ctx, codexToolResultInspectRequest(content, strictScope, call, output))
 	}
 
 	proof := codexObserveWorkspaceSourceProofForRequest(req)
 	switch proof {
 	case codexObserveSourceComplete:
-		return a.inspectMessageContent(ctx, codexToolResultInspectRequest(content, ruleContentScopeSource))
+		return a.inspectMessageContent(ctx, codexToolResultInspectRequest(content, ruleContentScopeSource, call, output))
 	case codexObserveSourceMixedStatus:
 		source, untrusted, ok := codexSplitAttributedSourceResult(req.ToolResponse, req.CWD)
-		return a.inspectCodexSegmentedToolResult(ctx, content, source, untrusted, ok)
+		return a.inspectCodexSegmentedToolResult(ctx, content, output, source, untrusted, ok, call)
 	case codexObserveSourceVerifiedDiff:
 		pathspecs, ok := codexObserveGitDiffPathspecsForRequest(req)
 		if !ok {
 			return a.inspectMessageContent(
-				ctx, codexToolResultInspectRequest(content, ruleContentScopeUntrusted),
+				ctx, codexToolResultInspectRequest(content, ruleContentScopeUntrusted, call, output),
 			)
 		}
 		source, untrusted, ok := codexSplitVerifiedGitDiffResult(
 			req.ToolResponse, req.CWD, pathspecs,
 		)
-		return a.inspectCodexSegmentedToolResult(ctx, content, source, untrusted, ok)
+		return a.inspectCodexSegmentedToolResult(ctx, content, output, source, untrusted, ok, call)
 	default:
-		return a.inspectMessageContent(ctx, codexToolResultInspectRequest(content, ruleContentScopeUntrusted))
+		return a.inspectMessageContent(ctx, codexToolResultInspectRequest(content, ruleContentScopeUntrusted, call, output))
 	}
 }
 
 func (a *APIServer) inspectCodexSegmentedToolResult(
 	ctx context.Context,
-	fallback, source, untrusted string,
+	fallback, output, source, untrusted string,
 	ok bool,
+	call *ToolInspectRequest,
 ) *ToolInspectVerdict {
 	if !ok {
 		return a.inspectMessageContent(
-			ctx, codexToolResultInspectRequest(fallback, ruleContentScopeUntrusted),
+			ctx, codexToolResultInspectRequest(fallback, ruleContentScopeUntrusted, call, output),
 		)
 	}
 	var sourceVerdict, untrustedVerdict *ToolInspectVerdict
 	if source != "" {
-		sourceVerdict = a.inspectMessageContent(
-			ctx, codexToolResultInspectRequest(source, ruleContentScopeSource),
-		)
+		sourceReq := codexToolResultInspectRequest(source, ruleContentScopeSource, call, "")
+		sourceReq.toolResultSegment = true
+		sourceVerdict = a.inspectMessageContent(ctx, sourceReq)
 	}
 	if untrusted != "" {
-		untrustedVerdict = a.inspectMessageContent(
-			ctx, codexToolResultInspectRequest(untrusted, ruleContentScopeUntrusted),
-		)
+		untrustedReq := codexToolResultInspectRequest(untrusted, ruleContentScopeUntrusted, call, "")
+		untrustedReq.toolResultSegment = true
+		untrustedVerdict = a.inspectMessageContent(ctx, untrustedReq)
 	}
 	return mergeCodexToolResultVerdicts(sourceVerdict, untrustedVerdict)
 }
 
-func codexToolResultInspectRequest(content string, scope ruleContentScope) *ToolInspectRequest {
+// codexToolResultInspectRequest is the tool-result request for content,
+// answering call (nil when AID is not sent tool results). output is the text
+// AID's tool message carries in place of content ("" for content itself).
+func codexToolResultInspectRequest(content string, scope ruleContentScope, call *ToolInspectRequest, output string) *ToolInspectRequest {
 	return &ToolInspectRequest{
-		Tool:         "message",
-		Content:      content,
-		Direction:    "tool_result",
-		Connector:    "codex",
-		contentScope: scope,
+		Tool:          "message",
+		Content:       content,
+		Direction:     "tool_result",
+		Connector:     "codex",
+		contentScope:  scope,
+		toolResultOf:  call,
+		aidToolOutput: output,
+	}
+}
+
+// codexAIDToolResultCall is the call a PostToolUse answers, as the PreToolUse
+// branch of evaluateCodexHookForProfile describes it to AID; nil when the AID
+// hook lane is off.
+func (a *APIServer) codexAIDToolResultCall(ctx context.Context, req codexHookRequest) *ToolInspectRequest {
+	if !a.aidHookSurfaceWired(ctx) {
+		return nil
+	}
+	return &ToolInspectRequest{
+		Tool:                codexToolName(req),
+		Args:                codexToolArgs(req),
+		Direction:           "tool_call",
+		Connector:           "codex",
+		toolUseID:           req.ToolUseID,
+		aidToolCallDeclared: req.aidToolResultDeclared,
+		toolNameIsLabel:     strings.TrimSpace(req.ToolName) == "",
+		toolArgsAbsent:      req.ToolInput == nil,
+		hookEvent:           req.HookEventName,
 	}
 }
 

@@ -3990,6 +3990,24 @@ func reportedToolInvocationID(req agentHookRequest) string {
 	return req.ToolInvocationID
 }
 
+// agentHookAIDToolResultCall is the call a result-like event answers, as
+// inspectAgentHookToolCall describes that call's PreToolUse to AID. Arguments
+// the raw decoder could not project are not the call's.
+func agentHookAIDToolResultCall(req agentHookRequest, profile connector.HookProfile) *ToolInspectRequest {
+	return &ToolInspectRequest{
+		Tool:                    req.ToolName,
+		Args:                    req.ToolArgs,
+		Direction:               "tool_call",
+		Connector:               req.ConnectorName,
+		toolUseID:               reportedToolInvocationID(req),
+		toolArgsAreHookEnvelope: req.ToolArgsAreHookEnvelope,
+		aidToolCallDeclared:     connector.HookProfileCarriesAIDToolResult(profile),
+		toolNameIsLabel:         req.ToolNameIsLabel,
+		toolArgsAbsent:          req.ToolArgsProjectionUncertain,
+		hookEvent:               req.HookEventName,
+	}
+}
+
 func (a *APIServer) evaluateAgentHook(ctx context.Context, req agentHookRequest) agentHookResponse {
 	if hookEvaluatorPanicHook != nil {
 		hookEvaluatorPanicHook()
@@ -4066,7 +4084,10 @@ func (a *APIServer) evaluateAgentHook(ctx context.Context, req agentHookRequest)
 			callArgs = req.ToolArgs
 		}
 		resultCtx := withToolResultRemoteParty(withToolResultCall(ctx, callTool, callArgs), req.ConnectorName)
-		verdict = a.inspectMessageContent(resultCtx, &ToolInspectRequest{Tool: req.ToolName, Content: req.Content, Direction: "tool_result", Connector: req.ConnectorName})
+		verdict = a.inspectMessageContent(resultCtx, &ToolInspectRequest{
+			Tool: req.ToolName, Content: req.Content, Direction: "tool_result", Connector: req.ConnectorName,
+			toolResultOf: agentHookAIDToolResultCall(req, profile),
+		})
 		// Asset policy still runs on result-shaped events so a
 		// PostToolUse referencing an unregistered MCP server gets
 		// captured in audit / would-block telemetry. mergeAssetDecision

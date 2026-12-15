@@ -980,3 +980,305 @@ func TestHookAIDToolCall_OversizedSendsTextFormAlone(t *testing.T) {
 		})
 	}
 }
+
+// Pins the API-key tool-output wire shape: the same two messages as the
+// managed lane, with content as a bare string.
+func TestCiscoInspectClient_ToolResultWireShape(t *testing.T) {
+	var gotBody []byte
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotBody, _ = io.ReadAll(r.Body)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"is_safe":true,"action":"Allow","rules":[]}`)
+	}))
+	t.Cleanup(srv.Close)
+
+	client := newCiscoInspectTestClient(t, srv.URL, "TEST_CISCO_TOOL_RESULT_SHAPE")
+	client.client = srv.Client()
+	const toolCalls = `[{"function":{"arguments":"{\"command\":\"ls\"}","name":"shell"},"id":"call_01Result","type":"function"}]`
+	if v := client.Inspect(t.Context(), []ChatMessage{
+		{Role: "assistant", ToolCalls: json.RawMessage(toolCalls)},
+		{Role: "tool", ToolCallID: "call_01Result", Content: "total 0"},
+	}); v == nil {
+		t.Fatal("expected non-nil verdict on 200 response")
+	}
+	var payload struct {
+		Messages []json.RawMessage `json:"messages"`
+	}
+	if err := json.Unmarshal(gotBody, &payload); err != nil {
+		t.Fatalf("unmarshal body: %v (body=%s)", err, gotBody)
+	}
+	want := []string{
+		`{"content":"","role":"assistant","tool_calls":` + toolCalls + `}`,
+		`{"content":"total 0","role":"tool","tool_call_id":"call_01Result"}`,
+	}
+	if len(payload.Messages) != len(want) {
+		t.Fatalf("messages = %d, want %d (body=%s)", len(payload.Messages), len(want), gotBody)
+	}
+	for i := range want {
+		if string(payload.Messages[i]) != want[i] {
+			t.Errorf("message %d = %s, want %s", i, payload.Messages[i], want[i])
+		}
+	}
+}
+
+// A tool output has no size bound beyond the text path's: the tool message
+// replaces the text, so a large output still goes as the tool message. Its
+// call keeps the PreToolUse bound, aidToolCallMaxBytes: past it the output goes
+// as the text alone, exactly as without a call.
+func TestHookAIDToolResult_OversizedSendsTextFormAlone(t *testing.T) {
+	var gotBody []byte
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotBody, _ = io.ReadAll(r.Body)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"is_safe":true,"action":"Allow","rules":[]}`)
+	}))
+	t.Cleanup(srv.Close)
+
+	api := testAPIServerWithConfig(t, "action")
+	client := newCiscoInspectTestClient(t, srv.URL, "TEST_TOOL_RESULT_OVERSIZED")
+	client.client = srv.Client()
+	api.SetCiscoInspector(client)
+
+	messages := func(send func()) []json.RawMessage {
+		t.Helper()
+		gotBody = nil
+		send()
+		var payload struct {
+			Messages []json.RawMessage `json:"messages"`
+		}
+		if err := json.Unmarshal(gotBody, &payload); err != nil {
+			t.Fatalf("unmarshal: %v", err)
+		}
+		return payload.Messages
+	}
+	call := aidToolCall{Name: "Read", ID: "toolu_big", Args: json.RawMessage(`{"file_path":"big.txt"}`), Result: true}
+	bigOutput := strings.Repeat("a", aidToolCallMaxBytes)
+	if sent := messages(func() { api.hookAIDInspectToolResult(t.Context(), call, bigOutput) }); len(sent) != 2 {
+		t.Fatalf("large output: messages = %d, want the tool call and the tool message", len(sent))
+	}
+
+	bigCall := call
+	bigCall.Args = json.RawMessage(`{"file_path":"` + strings.Repeat("b", aidToolCallMaxBytes) + `"}`)
+	textOnly := messages(func() { api.hookAIDInspect(t.Context(), "message", "small output") })
+	var sent []json.RawMessage
+	log := captureStderr(t, func() {
+		sent = messages(func() { api.hookAIDInspectToolResult(t.Context(), bigCall, "small output") })
+	})
+	if len(sent) != 1 || !bytes.Equal(sent[0], textOnly[0]) {
+		t.Fatalf("oversized call: messages = %d, want the text form alone", len(sent))
+	}
+	if !strings.Contains(log, "[aid] Tool output sent as text only:") || !strings.Contains(log, "reason=oversized_call") {
+		t.Errorf("log = %.300q, want reason=oversized_call", log)
+	}
+}
+
+// The PreToolUse wire is unchanged on both clients, byte for byte: the tool
+// call and the text form, and no tool message or tool_call_id.
+func TestHookAIDToolCall_PreToolUseWireUnchanged(t *testing.T) {
+	var gotBody []byte
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotBody, _ = io.ReadAll(r.Body)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"is_safe":true,"action":"Allow","rules":[]}`)
+	}))
+	t.Cleanup(srv.Close)
+
+	apiKey := testAPIServerWithConfig(t, "action")
+	apiKeyClient := newCiscoInspectTestClient(t, srv.URL, "TEST_PRE_TOOL_USE_UNCHANGED")
+	apiKeyClient.client = srv.Client()
+	apiKey.SetCiscoInspector(apiKeyClient)
+	managedClient := NewCiscoDefenseClawInspectClient(&config.CiscoAIDefenseConfig{
+		Endpoint:  srv.URL,
+		TimeoutMs: 3000,
+	}, newFakeCloudProvider("cmid-token-1"))
+	if managedClient == nil {
+		t.Fatal("expected managed client")
+	}
+	const toolCalls = `[{"function":{"arguments":"{\"command\":\"rm -rf /\"}","name":"Bash"},"id":"toolu_1","type":"function"}]`
+	for _, lane := range []struct {
+		name string
+		api  *APIServer
+		want []string
+	}{
+		{name: "api-key", api: apiKey, want: []string{
+			`{"content":"","role":"assistant","tool_calls":` + toolCalls + `}`,
+			`{"content":"Tool call: Bash\n{\"command\":\"rm -rf /\"}","role":"user"}`,
+		}},
+		{name: "managed", api: managedHookServer(managedClient), want: []string{
+			`{"content":{"text":""},"role":"assistant","tool_calls":` + toolCalls + `}`,
+			`{"content":{"text":"Tool call: Bash\n{\"command\":\"rm -rf /\"}"},"role":"user"}`,
+		}},
+	} {
+		t.Run(lane.name, func(t *testing.T) {
+			gotBody = nil
+			_ = lane.api.inspectToolPolicy(&ToolInspectRequest{
+				Tool: "Bash", Args: json.RawMessage(`{"command":"rm -rf /"}`), Direction: "tool_call",
+				Connector: "claudecode", toolUseID: "toolu_1", aidToolCallDeclared: true, hookEvent: "PreToolUse",
+			})
+			var payload struct {
+				Messages []json.RawMessage `json:"messages"`
+			}
+			if err := json.Unmarshal(gotBody, &payload); err != nil {
+				t.Fatalf("unmarshal: %v (body=%s)", err, gotBody)
+			}
+			if len(payload.Messages) != len(lane.want) {
+				t.Fatalf("messages = %s, want %v", payload.Messages, lane.want)
+			}
+			for i := range lane.want {
+				if string(payload.Messages[i]) != lane.want[i] {
+					t.Errorf("message %d = %s, want %s", i, payload.Messages[i], lane.want[i])
+				}
+			}
+		})
+	}
+}
+
+// The non-managed hook lane sends a PostToolUse as the tool call and tool
+// message too, for Claude Code, Codex and Cursor through their own hook routes,
+// with no user message after them.
+func TestCiscoInspectClient_NonManagedHookSendsToolResult(t *testing.T) {
+	for _, test := range []struct {
+		connector string
+		headers   map[string]string
+		edit      func(map[string]interface{})
+	}{
+		{connector: "claudecode", edit: func(p map[string]interface{}) {
+			p["hook_event_name"], p["tool_response"], p["tool_use_id"] = "PostToolUse", "total 0", "toolu_nonmanaged"
+		}},
+		{connector: "codex", headers: map[string]string{
+			"X-DefenseClaw-Hook-Event":    "PostToolUse",
+			"X-DefenseClaw-Hook-Contract": defaultTestCodexHookContract,
+		}, edit: func(p map[string]interface{}) {
+			p["hook_event_name"], p["tool_response"], p["tool_use_id"] = "PostToolUse", "total 0", "call_nonmanaged"
+		}},
+		{connector: "cursor", edit: func(p map[string]interface{}) {
+			p["hook_event_name"], p["tool_output"] = "postToolUse", "total 0"
+		}},
+	} {
+		t.Run(test.connector, func(t *testing.T) {
+			payload := loadGoldenHookPayload(t, test.connector, "pre_tool_block")
+			test.edit(payload)
+			body := captureAIDPayloadForConnector(t, test.connector, payload, test.headers)
+			var wire struct {
+				Messages []struct {
+					Role       string          `json:"role"`
+					Content    string          `json:"content"`
+					ToolCallID string          `json:"tool_call_id"`
+					ToolCalls  json.RawMessage `json:"tool_calls"`
+				} `json:"messages"`
+			}
+			if err := json.Unmarshal(body, &wire); err != nil {
+				t.Fatalf("unmarshal: %v (body=%s)", err, body)
+			}
+			if len(wire.Messages) != 2 {
+				t.Fatalf("messages = %d, want the tool call and the tool message (body=%s)", len(wire.Messages), body)
+			}
+			var calls []struct {
+				ID string `json:"id"`
+			}
+			if err := json.Unmarshal(wire.Messages[0].ToolCalls, &calls); err != nil || len(calls) != 1 || calls[0].ID == "" {
+				t.Fatalf("tool calls = %s, want one with an id", wire.Messages[0].ToolCalls)
+			}
+			if result := wire.Messages[1]; result.Role != "tool" || result.ToolCallID != calls[0].ID || result.Content != "total 0" {
+				t.Errorf("tool message = %+v, want the output answering %q", result, calls[0].ID)
+			}
+		})
+	}
+}
+
+// A tool output goes as the PreToolUse's tool call followed by the tool message
+// answering it, which is last and carries the output once: the content the
+// text path sends, or the single-copy Output when the adapter set one. No user
+// message is added, and a blank output is not sent.
+func TestHookAIDToolResult_OutputOnceInTheLastMessage(t *testing.T) {
+	var gotBody []byte
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotBody, _ = io.ReadAll(r.Body)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"is_safe":true,"action":"Allow","rules":[]}`)
+	}))
+	t.Cleanup(srv.Close)
+
+	apiKey := testAPIServerWithConfig(t, "action")
+	apiKeyClient := newCiscoInspectTestClient(t, srv.URL, "TEST_TOOL_RESULT_OUTPUT_ONCE")
+	apiKeyClient.client = srv.Client()
+	apiKey.SetCiscoInspector(apiKeyClient)
+	managedClient := NewCiscoDefenseClawInspectClient(&config.CiscoAIDefenseConfig{
+		Endpoint:  srv.URL,
+		TimeoutMs: 3000,
+	}, newFakeCloudProvider("cmid-token-1"))
+	if managedClient == nil {
+		t.Fatal("expected managed client")
+	}
+
+	const args = `{"command":"cat notes.txt"}`
+	const output = "line one\n\"quoted\" <b>tag</b>\ttab \\ end"
+	call := aidToolCall{Name: "Bash", ID: "toolu_1", Args: json.RawMessage(args), Result: true}
+	for _, lane := range []struct {
+		name    string
+		api     *APIServer
+		content func(text string) string
+	}{
+		{name: "api-key", api: apiKey, content: func(text string) string {
+			b, _ := json.Marshal(text)
+			return string(b)
+		}},
+		{name: "managed", api: managedHookServer(managedClient), content: func(text string) string {
+			b, _ := json.Marshal(map[string]string{"text": text})
+			return string(b)
+		}},
+	} {
+		t.Run(lane.name, func(t *testing.T) {
+			messages := func(send func()) []json.RawMessage {
+				t.Helper()
+				gotBody = nil
+				send()
+				if gotBody == nil {
+					return nil
+				}
+				var payload struct {
+					Messages []json.RawMessage `json:"messages"`
+				}
+				if err := json.Unmarshal(gotBody, &payload); err != nil {
+					t.Fatalf("unmarshal: %v (body=%s)", err, gotBody)
+				}
+				return payload.Messages
+			}
+			toolMessage := func(raw json.RawMessage) map[string]json.RawMessage {
+				t.Helper()
+				var m map[string]json.RawMessage
+				if err := json.Unmarshal(raw, &m); err != nil {
+					t.Fatal(err)
+				}
+				return m
+			}
+			withResult := messages(func() { lane.api.hookAIDInspectToolResult(t.Context(), call, output) })
+			preToolUse := messages(func() {
+				preCall := call
+				preCall.Result = false
+				lane.api.hookAIDInspectToolCall(t.Context(), preCall, args)
+			})
+			if len(withResult) != 2 || len(preToolUse) != 2 {
+				t.Fatalf("messages = %d and %d, want 2 and 2", len(withResult), len(preToolUse))
+			}
+			if !bytes.Equal(withResult[0], preToolUse[0]) {
+				t.Errorf("tool call = %s, want the PreToolUse tool call %s", withResult[0], preToolUse[0])
+			}
+			result := toolMessage(withResult[1])
+			if string(result["role"]) != `"tool"` || string(result["tool_call_id"]) != `"toolu_1"` ||
+				string(result["content"]) != lane.content(output) {
+				t.Errorf("tool message = %s, want role tool, tool_call_id toolu_1 and the output", withResult[1])
+			}
+
+			once := call
+			once.Output = "line one"
+			withOutput := messages(func() { lane.api.hookAIDInspectToolResult(t.Context(), once, output+"\n{\"stdout\":\"line one\"}") })
+			if len(withOutput) != 2 || string(toolMessage(withOutput[1])["content"]) != lane.content("line one") {
+				t.Errorf("messages = %s, want the tool message with Output in place of the content", withOutput)
+			}
+			if blank := messages(func() { lane.api.hookAIDInspectToolResult(t.Context(), call, " \n") }); blank != nil {
+				t.Errorf("blank output reached AID: %s", blank)
+			}
+		})
+	}
+}
