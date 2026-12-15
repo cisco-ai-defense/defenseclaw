@@ -209,9 +209,11 @@ func TestProductSurfaceGroupsInstallsAndCorrelatesHooks(t *testing.T) {
 		inventory.AgentInstall{Connector: "codex", Kind: "binary", Path: "/Users/élise/.local/bin/codex", Version: "2.3"},
 		inventory.AgentInstall{Connector: "claudecode", Kind: "binary", Path: "/bin/claude"},
 		inventory.AgentInstall{Connector: "cowork", Kind: "application", Path: "/Applications/Claude.app"},
+		inventory.AgentInstall{Connector: "copilot", Kind: "editor_extension", Path: "/Users/élise/.vscode/extensions/github.copilot"},
+		inventory.AgentInstall{Connector: "zeptoclaw", Kind: "binary", Path: "/bin/zeptoclaw"},
 	)
 	rows, ok := agentInstallComponents(nil, time.Now())
-	if !ok || len(rows) != 2 {
+	if !ok || len(rows) != 3 {
 		t.Fatalf("product records = %d, complete = %t", len(rows), ok)
 	}
 	byConnector := make(map[string]endpointInventoryComponent)
@@ -239,6 +241,13 @@ func TestProductSurfaceGroupsInstallsAndCorrelatesHooks(t *testing.T) {
 	}
 	if got := resolveProductSurface("cowork").ID; got != byConnector["claudecode"].avcAgentID {
 		t.Fatalf("Cowork identity = %q", got)
+	}
+	copilotID := "urn:cisco:defenseclaw:v1:cmid:" + testAvcAgentCMID + ":product:github.copilot"
+	if got := byConnector["copilot"].avcAgentID; got != copilotID {
+		t.Fatalf("GitHub Copilot inventory surface = %q, want %q", got, copilotID)
+	}
+	if got := resolveProductSurface("copilot").ID; got != copilotID {
+		t.Fatalf("GitHub Copilot hook surface = %q, want %q", got, copilotID)
 	}
 	rows = stampAvcAgentIDs([]endpointInventoryComponent{{componentType: "coding_agent", agentConnector: "codex"}})
 	if rows[0].avcAgentID != want {

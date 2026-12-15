@@ -7,19 +7,29 @@ import "strings"
 
 const productSurfacePrefix = "urn:cisco:defenseclaw:v1:cmid:"
 
+// productKeys follows the connector mappings in Spec 018 and the IdFab catalog.
+var productKeys = map[string]string{
+	"amp":           "amp.amp",
+	"antigravity":   "google.antigravity",
+	"claudecode":    "anthropic.claude-code",
+	"claudedesktop": "anthropic.claude-desktop",
+	"codex":         "openai.codex",
+	"copilot":       "github.copilot",
+	"cursor":        "anysphere.cursor",
+	"devin":         "cognition.devin",
+	"hermes":        "nousresearch.hermes-agent",
+	"kiro":          "amazon.kiro",
+	"openclaw":      "openclaw.openclaw",
+	"opencode":      "opencode.opencode",
+}
+
 // ProductKey maps approved DefenseClaw product groups to IdFab catalog keys.
 // Products with pending catalog entries stay unresolved.
 func ProductKey(connector string) string {
-	switch connector {
-	case "claudecode", "cowork", "claudecowork":
-		return "anthropic.claude-code"
-	case "codex":
-		return "openai.codex"
-	case "cursor":
-		return "anysphere.cursor"
-	default:
-		return ""
+	if connector == "cowork" || connector == "claudecowork" {
+		connector = "claudecode"
 	}
+	return productKeys[connector]
 }
 
 // ProductSurfaceID identifies a product on a device. The CMID keeps its case.
@@ -41,8 +51,8 @@ func ParseProductSurfaceID(id string) (cmid, product string, ok bool) {
 	if !ok || cmid == "" || NormalizeCMID(cmid) != cmid {
 		return "", "", false
 	}
-	for _, connector := range []string{"claudecode", "codex", "cursor"} {
-		if ProductKey(connector) == product {
+	for _, catalogKey := range productKeys {
+		if catalogKey == product {
 			return cmid, product, true
 		}
 	}

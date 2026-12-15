@@ -89,7 +89,9 @@ surface. Removing the last install produces a removal record that the
 endpoint replays for seven days. Incomplete scans preserve the last complete
 inventory. A hook uses its authenticated connector to find the product
 surface. It reports unresolved attribution while discovery or the CMID is
-unavailable.
+unavailable. DefenseClaw uses the published IdFab product key for each
+cataloged connector. Local Claude Cowork shares Claude Code's key. A connector
+without a published key, such as ZeptoClaw, remains unresolved.
 
 The Secure Client machine config selects AI Defense 2.0 with
 `"ai_defense_generation": "2"`. Leave it off until the receiving deployment
