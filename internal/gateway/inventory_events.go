@@ -21,7 +21,6 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
-	"github.com/defenseclaw/defenseclaw/internal/avcagentid"
 	"io/fs"
 	"math"
 	"net/url"
@@ -34,6 +33,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/defenseclaw/defenseclaw/internal/avcagentid"
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector"
 	"github.com/defenseclaw/defenseclaw/internal/inventory"
@@ -452,7 +452,7 @@ func emitEndpointInventory(
 			toolState.recordMetric(ctx, "export", outcome, reason)
 		}
 		rows, toolPartial := toolState.observedComponents()
-		rows = bindObservedMCPToolParents(rows, perConnectorMCP)
+		rows = bindObservedMCPToolParents(rows, perConnectorMCP, managedParentIDs)
 		snapshotPartial := observedReadPartial || toolPartial
 		err := emitEndpointInventorySnapshot(ctx, emitter, "endpoint_mcp_observed_tool_inventory", rows, snapshotPartial,
 			inventoryAction(config.ObservabilityV8ManagedMCPInventoryAction), publish)
@@ -471,7 +471,7 @@ func emitEndpointInventory(
 		toolState.recordMetric(ctx, "export", outcome, reason)
 	}
 	if avcAgentActive() && discoveryReport != nil && discoveryReport.AgentInstallsCollected && discoveryReport.Summary.Errors == 0 && discoveryReport.Summary.Result != aiDiscoveryResultPartial {
-		// One product surface record per discovered install, with the accounts
+		// One product surface record per discovered product, with the accounts
 		// whose user-scoped components link to it.
 		var linked [][]endpointInventoryComponent
 		linked = append(linked, perConnectorMCP)
@@ -481,14 +481,34 @@ func emitEndpointInventory(
 				discoveredEntriesFromReport(*discoveryReport, inventory.SignalPlugin, "plugin"),
 				discoveredMCPEntriesFromReport(*discoveryReport))
 		}
-		if installs, ok := agentInstallComponents(avcAgentUsersOf(linked...), time.Now()); ok {
-			if err := emitEndpointInventorySnapshot(ctx, emitter, endpointAgentInstallSource, installs, false,
+		observedAt := discoveryReport.Summary.ScannedAt
+		if observedAt.IsZero() {
+			observedAt = time.Now()
+		}
+		if installs, ok := agentInstallComponents(avcAgentUsersOf(linked...), observedAt); ok {
+			if err := emitAgentSurfaceInventory(ctx, emitter, installs,
 				inventoryAction(config.ObservabilityV8ManagedAgentInventoryAction), publish); err != nil && firstErr == nil {
 				firstErr = err
 			}
 		}
 	}
 	return firstErr
+}
+
+func emitAgentSurfaceInventory(ctx context.Context, emitter sidecarRuntimeEmitter, rows []endpointInventoryComponent, action observability.ProducerKey, publish endpointInventoryCycle) error {
+	complete := slices.DeleteFunc(slices.Clone(rows), func(row endpointInventoryComponent) bool {
+		return !agentSurfaceInstallationsFit(row.productInstallations)
+	})
+	if len(complete) == len(rows) {
+		return emitEndpointInventorySnapshot(ctx, emitter, endpointAgentInstallSource, complete, false, action, publish)
+	}
+	// Publish independently complete products without claiming that this is a
+	// complete collection. The receiver keeps the prior oversized product.
+	if publish.cycle != nil {
+		publish.cycle.markDegraded()
+	}
+	_, err := emitEndpointInventoryComponents(ctx, emitter, endpointAgentInstallSource, complete, action, publish)
+	return err
 }
 
 func managedMCPParentIDs(

@@ -64,7 +64,10 @@ var (
 const avcAgentStateFile = "avc_agent_id_state.json"
 
 // maxAvcAgentKnown bounds the installs kept in the state.
-const maxAvcAgentKnown = 256
+const (
+	maxAvcAgentKnown      = 256
+	maxAvcAgentStateBytes = 256 << 10
+)
 
 // avcAgentRemovedRetention is how long an install that is no longer found
 // stays in the state. Its removal is part of every install snapshot until
@@ -117,8 +120,7 @@ func setAvcAgentPosture(cfg *config.Config) {
 	on := cfg.AIDefense2()
 	avcAgentOn.Store(on)
 	if !on {
-		avcAgents.Replace(nil)
-		avcAgentsScanned.Store(false)
+		clearAvcAgentDiscovery()
 		return
 	}
 	path := ""
@@ -135,7 +137,7 @@ func setAvcAgentPosture(cfg *config.Config) {
 	if path == "" {
 		return
 	}
-	raw, err := safefile.ReadRegularFileBounded(path, 256<<10)
+	raw, err := safefile.ReadRegularFileBounded(path, maxAvcAgentStateBytes)
 	if err != nil {
 		return
 	}
@@ -170,6 +172,9 @@ func observeAvcAgentToken(token string) {
 		}
 	}()
 	if _, changed := avcAgentCMID.Observe(token); changed {
+		avcAgentDiscovery.Lock()
+		refreshAvcAgentDiscoveryLocked()
+		avcAgentDiscovery.Unlock()
 		avcAgentSaves.Add(1)
 		go func() {
 			defer avcAgentSaves.Done()
@@ -254,6 +259,9 @@ func saveAvcAgentState() {
 		return
 	}
 	raw, err := json.Marshal(state)
+	if err == nil && len(raw) > maxAvcAgentStateBytes {
+		err = fmt.Errorf("agent surface state exceeds %d bytes", maxAvcAgentStateBytes)
+	}
 	if err == nil {
 		err = safefile.Write(path, raw)
 	}

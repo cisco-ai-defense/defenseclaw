@@ -1458,7 +1458,7 @@ func (s *ContinuousDiscoveryService) runScanOnce(ctx context.Context, full bool,
 	}
 	report := s.classifyAndPersist(scanID, source, start, signals, stats, prev, full)
 	if full && s.agentInstallCollectionOn() {
-		report.AgentInstalls, report.AgentInstallsCollected = s.collectAgentInstalls(), true
+		report.AgentInstalls, report.AgentInstallsCollected = s.collectAgentInstalls()
 	}
 
 	// The IDE inventory is published on its own (IDEInventory) so the

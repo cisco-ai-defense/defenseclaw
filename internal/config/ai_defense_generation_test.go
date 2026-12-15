@@ -61,3 +61,11 @@ func TestAIDefense2NeedsSecureClientAndGeneration2(t *testing.T) {
 		}
 	}
 }
+func TestAIDefenseGenerationSurvivesDeepCopy(t *testing.T) {
+	cfg := &Config{DeploymentMode: "managed_enterprise"}
+	cfg.CiscoAIDefense.SetAIDefenseGeneration(AIDefenseGeneration2)
+	clone, err := cfg.DeepCopy()
+	if err != nil || !clone.AIDefense2() {
+		t.Fatalf("generation lost in clone: %v", err)
+	}
+}

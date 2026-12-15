@@ -391,14 +391,15 @@ func projectManagedVerdictAvcAgent(body map[string]any, projection *managedCompa
 	if id := managedString(body, "defenseclaw.agent.surface_id", 300); avcagentid.IsProductSurfaceID(id) {
 		projection.attributes = append(projection.attributes, managedStringAttribute("defenseclaw.agent.surface_id", id))
 	}
-	if id := managedString(body, "defenseclaw.agent.avc.agent_id", 1024); strings.HasPrefix(id, "urn:cisco:avc:v1:cmid:") {
+	if id := managedString(body, "defenseclaw.agent.avc.agent_id", 1024); avcagentid.ValidID(id) {
 		projection.attributes = append(projection.attributes, managedStringAttribute("defenseclaw.agent.avc.agent_id", id))
 	}
 	switch resolution := managedString(body, "defenseclaw.agent.avc.resolution", 16); resolution {
 	case "resolved", "ambiguous", "unresolved":
 		projection.attributes = append(projection.attributes, managedStringAttribute("defenseclaw.agent.avc.resolution", resolution))
 	}
-	if class := managedString(body, "defenseclaw.agent.class.id", 90); strings.HasPrefix(class, "urn:cisco:avc:agent-class:") {
+	class := managedString(body, "defenseclaw.agent.class.id", 90)
+	if slug, ok := strings.CutPrefix(class, avcagentid.ClassIDPrefix); ok && avcagentid.ClassID(slug) == class {
 		projection.attributes = append(projection.attributes, managedStringAttribute("defenseclaw.agent.class.id", class))
 	}
 }

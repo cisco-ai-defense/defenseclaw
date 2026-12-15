@@ -7,9 +7,12 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/defenseclaw/defenseclaw/internal/avcagentid"
 	"github.com/defenseclaw/defenseclaw/internal/config"
@@ -21,6 +24,31 @@ import (
 // Products are prepared from unattended managed discovery. Product identity
 // is independent of the locations contained in the installation array.
 const endpointAgentInstallSource = "endpoint_agent_surface_inventory"
+
+var avcAgentDiscovery struct {
+	sync.Mutex
+	complete bool
+	installs []inventory.AgentInstall
+}
+
+func clearAvcAgentDiscovery() {
+	avcAgentDiscovery.Lock()
+	defer avcAgentDiscovery.Unlock()
+	avcAgentDiscovery.complete, avcAgentDiscovery.installs = false, nil
+	avcAgents.Replace(nil)
+	avcAgentsScanned.Store(false)
+}
+
+// refreshAvcAgentDiscoveryLocked reuses the last complete discovery when the
+// credential provider learns the device identity after the initial scan.
+func refreshAvcAgentDiscoveryLocked() {
+	if !avcAgentActive() || !avcAgentDiscovery.complete {
+		return
+	}
+	cmid := avcAgentCMID.CMID()
+	avcAgents.Replace(avcAgentInstallsFrom(avcAgentGOOS, cmid, avcAgentDiscovery.installs))
+	avcAgentsScanned.Store(cmid != "")
+}
 
 func avcAgentInstallsFrom(_ string, cmid string, found []inventory.AgentInstall) []avcagentid.Install {
 	surfaces := productInventorySurfaces(cmid, found)
@@ -46,11 +74,28 @@ func refreshAvcAgents(report *inventory.AIDiscoveryReport) {
 			secureClientUserWarnf("agent installs not registered after a panic: %v", r)
 		}
 	}()
-	cmid := avcAgentCMID.CMID()
-	avcAgents.Replace(avcAgentInstallsFrom(avcAgentGOOS, cmid, report.AgentInstalls))
-	// Without a device ID no install gets an ID, so the empty registry says
-	// nothing about which installs are gone.
-	avcAgentsScanned.Store(cmid != "")
+	avcAgentDiscovery.Lock()
+	defer avcAgentDiscovery.Unlock()
+	if avcAgentActive() {
+		avcAgentDiscovery.complete = true
+		avcAgentDiscovery.installs = slices.Clone(report.AgentInstalls)
+		refreshAvcAgentDiscoveryLocked()
+	}
+}
+
+// A complete product row must fit the same installation limits as the
+// telemetry encoder and AI Defense ingest. An unrepresentable location
+// makes that product's snapshot incomplete.
+func agentSurfaceInstallationsFit(installations []avcagentid.ProductInstallation) bool {
+	if len(installations) > 64 {
+		return false
+	}
+	for _, item := range installations {
+		if len(item.Location) > 4096 || !utf8.ValidString(item.Location) || strings.ContainsRune(item.Location, 0) {
+			return false
+		}
+	}
+	return true
 }
 
 // stampAvcAgentIDs sets defenseclaw.agent.avc.agent_ids on every row of a
@@ -215,7 +260,7 @@ func cursorMCPRuntimeFingerprint(connectorName string, server config.MCPServerEn
 // ai_component.observed record. A row without them, which is every row off
 // the AI Defense 2.0 gate, leaves the record as it was.
 func applyAvcAgentComponentFields(input *observability.LogAIComponentObservedInput, component endpointInventoryComponent) {
-	if input == nil {
+	if input == nil || !avcAgentActive() {
 		return
 	}
 	if avcagentid.IsProductSurfaceID(component.avcAgentID) {
@@ -224,8 +269,12 @@ func applyAvcAgentComponentFields(input *observability.LogAIComponentObservedInp
 	if component.componentType == "agent_surface" {
 		items := make([]observability.TelemetryStructuredDefenseClawAgentInstallation, 0, len(component.productInstallations))
 		for _, installation := range component.productInstallations {
+			version := installation.Version
+			if len(version) > 256 || !utf8.ValidString(version) || strings.ContainsRune(version, 0) {
+				version = ""
+			}
 			items = append(items, observability.TelemetryStructuredDefenseClawAgentInstallation{
-				Location: installation.Location, Version: aiDiscoveryV8OptionalText(installation.Version),
+				Location: installation.Location, Version: aiDiscoveryV8OptionalText(version),
 				FormFactor: aiDiscoveryV8OptionalText(installation.FormFactor),
 			})
 		}

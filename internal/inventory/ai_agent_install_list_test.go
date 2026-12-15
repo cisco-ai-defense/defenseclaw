@@ -61,7 +61,10 @@ func TestFullManagedScanListsAgentInstallsOnlyWhenAsked(t *testing.T) {
 		t.Fatal("installs not collected with the gate on")
 	}
 
-	installs := svc.collectAgentInstalls()
+	installs, complete := svc.collectAgentInstalls()
+	if !complete {
+		t.Fatal("expected a complete installation inventory")
+	}
 	byPath := map[string]AgentInstall{}
 	for _, install := range installs {
 		byPath[install.Path] = install

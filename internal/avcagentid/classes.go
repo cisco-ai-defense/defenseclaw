@@ -65,11 +65,20 @@ func InstallClassSlug(connector, location string, typ Type) string {
 	}
 	switch typ {
 	case TypeIDEExtension:
-		id := location
+		id := strings.ToLower(location)
 		if i := strings.LastIndexAny(id, `/\`); i >= 0 {
 			id = id[i+1:]
 		}
-		return extensionClassSlugs[strings.ToLower(id)]
+		if slug := extensionClassSlugs[id]; slug != "" {
+			return slug
+		}
+		for extension, slug := range extensionClassSlugs {
+			version, found := strings.CutPrefix(id, extension+"-")
+			if found && version != "" && version[0] >= '0' && version[0] <= '9' {
+				return slug
+			}
+		}
+		return ""
 	case TypeApp:
 		if slug, ok := applicationClassSlugs[connector]; ok && strings.HasSuffix(strings.ToLower(location), ".app") {
 			return slug

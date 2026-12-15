@@ -107,7 +107,7 @@ func ValidID(id string) bool {
 		return false
 	}
 	cmid, rest, ok := strings.Cut(rest, ":agent_class_id:")
-	if !ok || NormalizeCMID(cmid) != cmid {
+	if !ok || cmid == "" || NormalizeCMID(cmid) != cmid {
 		return false
 	}
 	slug, location, ok := strings.Cut(rest, ":install_location:")
@@ -119,7 +119,8 @@ func ValidID(id string) bool {
 			return false
 		}
 	}
-	return true
+	_, err := url.PathUnescape(location)
+	return err == nil
 }
 
 // Parse splits a valid AVC agent ID into its device segment, class slug and

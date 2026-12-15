@@ -39,6 +39,10 @@ func TestProjectManagedVerdictWithoutAvcAgentIsUnchanged(t *testing.T) {
 			"defenseclaw.agent.avc.resolution": "maybe",
 			"defenseclaw.agent.class.id":       "claude-code",
 		},
+		"invalid URN segments": {
+			"defenseclaw.agent.avc.agent_id": "urn:cisco:avc:v1:cmid:dev-1:agent_class_id:claude-code:install_location:%GG",
+			"defenseclaw.agent.class.id":     "urn:cisco:avc:agent-class:Foo Bar",
+		},
 	} {
 		var event gatewaylog.Event
 		var projection managedCompatibilityProjection

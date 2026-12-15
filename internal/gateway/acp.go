@@ -231,6 +231,7 @@ func (a *APIServer) handleACPEvaluate(w http.ResponseWriter, r *http.Request) {
 		path = profilePathHook
 	}
 	ctx := withProfilePath(acpEvaluationContext(r.Context(), req, agent.ConnectorID, cfg.SecureClientIntegration()), path)
+	ctx = withAvcAgent(ctx, agent.ConnectorID, nil)
 	// Resolve the identity-based guardrail profile once, with the ACP
 	// agent's connector, as the hook, proxy and inspect paths do: resolved
 	// lazily, the request had no connector, so a connectors assignment never

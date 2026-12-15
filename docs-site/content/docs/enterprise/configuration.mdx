@@ -77,26 +77,6 @@ AI Defense uses an enabled policy attached to the matching class connection when
 
 The existing inspection controls continue to govern when remote inspection runs. OSS and API-key inspection do not send this managed class field.
 
-## Agent installs under AI Defense 2.0
-
-An enrolled Secure Client uses one endpoint agent surface per device and IdFab
-catalog product in AI Defense 2.0. The endpoint retains each install as an
-entry on that surface, including the path used to match it to AVC. Claude
-Code and local Cowork share the Claude Code product on the device.
-
-A complete scan that finds an additional install adds an entry to the same
-surface. Removing the last install produces a removal record that the
-endpoint replays for seven days. Incomplete scans preserve the last complete
-inventory. A hook uses its authenticated connector to find the product
-surface. It reports unresolved attribution while discovery or the CMID is
-unavailable. DefenseClaw uses the published IdFab product key for each
-cataloged connector. Local Claude Cowork shares Claude Code's key. A connector
-without a published key, such as ZeptoClaw, remains unresolved.
-
-The Secure Client machine config selects AI Defense 2.0 with
-`"ai_defense_generation": "2"`. Leave it off until the receiving deployment
-supports the product inventory contract.
-
 ## Choose the agents to protect
 
 List each agent under `guardrail.connectors`. The key is the connector name. An empty value (`{}`) enables it with the defaults, and only `enabled: false` turns a listed agent off. A config without this map protects nothing, and `verify` fails on it (`no_connectors_enabled`).

@@ -45,7 +45,7 @@ func withAvcAgentGate(t *testing.T, on bool) string {
 	reset := func() {
 		avcAgentSaves.Wait()
 		avcAgentOn.Store(false)
-		avcAgents.Replace(nil)
+		clearAvcAgentDiscovery()
 		avcAgentCMID = avcagentid.CMIDCache{}
 		avcAgentStateMu.Lock()
 		avcAgentStatePath, avcAgentKnownInstalls = "", nil
@@ -187,17 +187,21 @@ func TestCursorObservedMCPToolBindsByRuntimeFingerprint(t *testing.T) {
 		{id: "srv-bob", componentType: "mcp_server", agentConnector: "cursor", userID: "502", mcpRuntimeServerName: "notes", mcpRuntimeFingerprint: fingerprint},
 		{id: "srv-codex-1", componentType: "mcp_server", agentConnector: "codex", userID: "501", mcpRuntimeServerName: "dup"},
 		{id: "srv-codex-2", componentType: "mcp_server", agentConnector: "codex", userID: "501", mcpRuntimeServerName: "dup"},
+		{id: "srv-unknown", componentType: "mcp_server", agentConnector: "cursor", mcpRuntimeServerName: "notes"},
 	}
 	rows := bindObservedMCPToolParents([]endpointInventoryComponent{
 		{componentType: "mcp_tool", mcpToolSource: "observed", agentConnector: "cursor", userID: "501", mcpRuntimeServerName: probe.ServerName},
 		{componentType: "mcp_tool", mcpToolSource: "observed", agentConnector: "cursor", userID: "502", mcpRuntimeServerName: "notes"},
 		{componentType: "mcp_tool", mcpToolSource: "observed", agentConnector: "codex", userID: "501", mcpRuntimeServerName: "dup"},
-	}, servers)
-	if rows[0].mcpToolParentID != "srv-alice" || rows[1].mcpToolParentID != "srv-bob" || rows[2].mcpToolParentID != "" {
-		t.Fatalf("parents = %q %q %q", rows[0].mcpToolParentID, rows[1].mcpToolParentID, rows[2].mcpToolParentID)
+		{componentType: "mcp_tool", mcpToolSource: "observed", agentConnector: "cursor", mcpRuntimeServerName: "notes"},
+	}, servers, map[string]struct{}{"srv-alice": {}, "srv-codex-1": {}, "srv-unknown": {}})
+	for i, want := range []string{"srv-alice", "", "", ""} {
+		if rows[i].mcpToolParentID != want {
+			t.Errorf("row %d parent = %q, want %q", i, rows[i].mcpToolParentID, want)
+		}
 	}
 	avcAgentOn.Store(false)
-	if got := bindObservedMCPToolParents(rows[:1:1], servers); &got[0] != &rows[0] {
+	if got := bindObservedMCPToolParents(rows[:1:1], servers, nil); &got[0] != &rows[0] {
 		t.Fatal("rows rebound off the gate")
 	}
 }
@@ -281,15 +285,60 @@ func TestProductSurfaceDeletionRequiresCompleteSnapshot(t *testing.T) {
 	}
 }
 
+func TestProductSurfaceResolvesWhenCMIDArrivesAfterDiscovery(t *testing.T) {
+	withAvcAgentGate(t, true)
+	refreshAvcAgents(&inventory.AIDiscoveryReport{
+		AgentInstallsCollected: true,
+		AgentInstalls:          []inventory.AgentInstall{{Connector: "codex", Kind: "binary", Path: "/bin/codex"}},
+	})
+	if got := resolveProductSurface("codex"); got.Resolution != avcagentid.Unresolved {
+		t.Fatalf("identity before CMID: %+v", got)
+	}
+	observeAvcAgentToken(avcAgentToken(t, map[string]any{"UCID": testAvcAgentCMID}))
+	if got := resolveProductSurface("codex"); got.ID != avcagentid.ProductSurfaceID(testAvcAgentCMID, "codex") {
+		t.Fatalf("identity after CMID: %+v", got)
+	}
+}
+
+func TestAgentSurfaceInventoryBounds(t *testing.T) {
+	rows := make([]avcagentid.ProductInstallation, 64)
+	for i := range rows {
+		rows[i].Location = "/usr/local/bin/codex"
+	}
+	if !agentSurfaceInstallationsFit(rows) || agentSurfaceInstallationsFit(append(rows, rows[0])) {
+		t.Fatal("installation evidence must fit the managed ingestion limit")
+	}
+	rows[0].Location = "/example/\xff/codex"
+	if agentSurfaceInstallationsFit(rows) {
+		t.Fatal("invalid UTF-8 location cannot be published as complete evidence")
+	}
+}
+
+func TestAgentSurfacePendingDecisionKeepsOriginalAttribution(t *testing.T) {
+	withAvcAgentGate(t, true)
+	surface := avcagentid.ProductSurfaceID(testAvcAgentCMID, "codex")
+	pending := pendingHookProvenance{AgentSurfaceID: surface, AgentResolution: string(avcagentid.Resolved)}
+	got := pending.decisionMeta(llmEventMeta{}).AvcAgent
+	if id, _ := got.ID.Get(); id != surface {
+		t.Fatalf("recovered product surface = %q, want %q", id, surface)
+	}
+	avcAgentOn.Store(false)
+	if pending.decisionMeta(llmEventMeta{}).AvcAgent.ID.IsPresent() {
+		t.Fatal("recovered product identity escaped the generation gate")
+	}
+}
+
 func TestProductSurfaceInstallationEvidence(t *testing.T) {
 	input := []inventory.AgentInstall{
 		{Connector: "codex", Kind: "application", Path: "/Applications/Codex.app", Version: "1.2.3"},
 		{Connector: "codex", Kind: "binary", Path: "/Users/élise/.local//bin/codex", Version: "2.3.4"},
-		{Connector: "codex", Kind: "editor_extension", Path: "/Users/élise/.vscode/extensions/openai.codex-3.0", Version: "3.0"},
+		{Connector: "codex", Kind: "editor_extension", Path: "/Users/élise/.vscode/extensions/openai.chatgpt-3.0", Version: "3.0"},
 		{Connector: "codex", Kind: "package_manifest", Path: "/Users/élise/packages/Codex/package.json"},
 	}
 
-	surfaces := productInventorySurfaces("deviceA", input)
+	surfaces := productInventorySurfaces("deviceA", append(input,
+		inventory.AgentInstall{Connector: "cursor", Kind: "editor_extension", Path: "/Users/élise/.cursor/extensions/anysphere.cursorpyright-1.2.3"},
+	))
 	if len(surfaces) != 1 || len(surfaces[0].Installations) != len(input) {
 		t.Fatalf("expected one product surface with four distinct installations, got %#v", surfaces)
 	}

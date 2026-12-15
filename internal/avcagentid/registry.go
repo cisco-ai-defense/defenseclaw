@@ -61,7 +61,8 @@ type Result struct {
 const maxCachedResolutions = 512
 
 type resolutionKey struct {
-	connector, location string
+	goos, connector, location string
+	claimType                 Type
 }
 
 // Registry holds the installs the latest discovery cycle found and resolves
@@ -206,7 +207,7 @@ func (r *Registry) Resolve(goos, connector, executable string) Result {
 	if r == nil {
 		return Result{Resolution: Unresolved, ClassID: ClassID(slug), Type: claimType}
 	}
-	key := resolutionKey{connector: connector, location: claim}
+	key := resolutionKey{goos: goos, connector: connector, location: claim, claimType: claimType}
 	r.mu.RLock()
 	if r.cacheGen == r.generation {
 		if cached, ok := r.cache[key]; ok {

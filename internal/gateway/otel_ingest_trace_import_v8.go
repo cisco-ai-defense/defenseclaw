@@ -392,6 +392,13 @@ func mapInboundFieldsFromCapabilitiesExcludingV8(
 		if exclude[field.FieldRef()] {
 			continue
 		}
+		// Endpoint product identity belongs to authenticated gateway
+		// discovery, independently of the sender's OTLP credentials.
+		switch field.FieldRef() {
+		case "defenseclaw.agent.surface_id", "agent_surface_id", "project_name",
+			"defenseclaw.agent.avc.agent_id", "defenseclaw.agent.avc.resolution", "defenseclaw.agent.class.id":
+			continue
+		}
 		if _, supported := target.MappedValueKind(field); !supported {
 			continue
 		}

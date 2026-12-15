@@ -4,6 +4,8 @@
 package inventory
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -12,9 +14,9 @@ import (
 )
 
 // AgentInstall is one install of a supported coding agent that a managed
-// full scan found, with its literal path. The gateway derives the
-// install's AVC agent ID from it under the AI Defense 2.0 contracts. It is
-// never persisted and never serialized: the path can name a user's home.
+// full scan found, with its literal path. The gateway groups the observations
+// by product for AI Defense 2.0. The discovery report itself does not serialize
+// this field because the path can name a user's home.
 type AgentInstall struct {
 	// Connector is the supported connector of the agent's signature.
 	Connector   string
@@ -64,8 +66,9 @@ func (s *ContinuousDiscoveryService) agentInstallCollectionOn() bool {
 // the machine's agent bin folders (as detectBinaries finds them), its macOS
 // application bundles, and its editor extension folders. Paths retain their
 // discovered spelling. The collector can read app bundle version metadata.
-func (s *ContinuousDiscoveryService) collectAgentInstalls() []AgentInstall {
+func (s *ContinuousDiscoveryService) collectAgentInstalls() ([]AgentInstall, bool) {
 	var out []AgentInstall
+	complete := true
 	seen := map[string]bool{}
 	add := func(sig AISignature, kind, path string) {
 		if !filepath.IsAbs(path) {
@@ -104,11 +107,15 @@ func (s *ContinuousDiscoveryService) collectAgentInstalls() []AgentInstall {
 			}
 		}
 		if runtime.GOOS == "darwin" {
-			for _, path := range s.applicationBundles(sig.ApplicationNames) {
+			paths, readable := s.applicationBundles(sig.ApplicationNames)
+			complete = complete && readable
+			for _, path := range paths {
 				add(sig, "application", path)
 			}
 		}
-		for _, path := range s.editorExtensionFolders(sig.ExtensionIDs) {
+		paths, readable := s.editorExtensionFolders(sig.ExtensionIDs)
+		complete = complete && readable
+		for _, path := range paths {
 			add(sig, "editor_extension", path)
 		}
 	}
@@ -118,23 +125,25 @@ func (s *ContinuousDiscoveryService) collectAgentInstalls() []AgentInstall {
 		}
 		return out[i].Path < out[j].Path
 	})
-	return out
+	return out, complete
 }
 
 // applicationBundles lists the macOS .app bundles in /Applications and each
 // scanned home's Applications folder whose name matches one of names.
-func (s *ContinuousDiscoveryService) applicationBundles(names []string) []string {
+func (s *ContinuousDiscoveryService) applicationBundles(names []string) ([]string, bool) {
 	if len(names) == 0 {
-		return nil
+		return nil, true
 	}
 	roots := []string{"/Applications"}
 	for _, home := range s.homesToScan() {
 		roots = append(roots, filepath.Join(home, "Applications"))
 	}
 	var out []string
+	complete := true
 	for _, root := range roots {
 		children, err := os.ReadDir(root)
 		if err != nil {
+			complete = complete && errors.Is(err, fs.ErrNotExist)
 			continue
 		}
 		for _, child := range children {
@@ -151,22 +160,24 @@ func (s *ContinuousDiscoveryService) applicationBundles(names []string) []string
 			}
 		}
 	}
-	return out
+	return out, complete
 }
 
 // editorExtensionFolders lists the editor extension folders, in each
 // scanned home's VS Code family extensions folders, whose extension id is
 // one of ids.
-func (s *ContinuousDiscoveryService) editorExtensionFolders(ids []string) []string {
+func (s *ContinuousDiscoveryService) editorExtensionFolders(ids []string) ([]string, bool) {
 	if len(ids) == 0 {
-		return nil
+		return nil, true
 	}
 	var out []string
+	complete := true
 	for _, home := range s.homesToScan() {
-		for _, editor := range []string{".vscode", ".vscode-insiders", ".vscodium", ".cursor", ".windsurf"} {
+		for _, editor := range []string{".vscode", ".vscode-insiders", ".vscode-oss", ".vscode-server", ".vscode-server-insiders", ".vscodium", ".cursor", ".cursor-server", ".windsurf"} {
 			root := filepath.Join(home, editor, "extensions")
 			children, err := os.ReadDir(root)
 			if err != nil {
+				complete = complete && errors.Is(err, fs.ErrNotExist)
 				continue
 			}
 			for _, child := range children {
@@ -183,5 +194,5 @@ func (s *ContinuousDiscoveryService) editorExtensionFolders(ids []string) []stri
 			}
 		}
 	}
-	return out
+	return out, complete
 }

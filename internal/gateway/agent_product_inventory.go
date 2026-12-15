@@ -34,6 +34,9 @@ func productInventorySurfaces(cmid string, found []inventory.AgentInstall) []pro
 		if key == "" || strings.TrimSpace(item.Path) == "" {
 			continue
 		}
+		if item.Kind == "editor_extension" && avcagentid.InstallClassSlug(connector, item.Path, avcagentid.TypeIDEExtension) == "" {
+			continue
+		}
 		id := avcagentid.ProductSurfaceID(cmid, connector)
 		if id == "" {
 			continue

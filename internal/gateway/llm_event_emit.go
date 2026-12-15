@@ -1795,6 +1795,7 @@ func (a *APIServer) prepareHookLifecycleTransition(meta llmEventMeta) (llmEventM
 	if cached, ok := a.hookPhaseStates[canonicalKey]; ok && cached.canonical {
 		canonical := cached.canonicalMeta
 		canonical.TraceEventID = meta.TraceEventID
+		canonical.AvcAgent = meta.AvcAgent
 		return canonical, false
 	}
 

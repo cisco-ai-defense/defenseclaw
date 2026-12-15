@@ -86,88 +86,7 @@ type mcpToolInventory struct {
 	// partial (rel-1-0-10:GAP-1857).
 	parentSince        map[string]time.Time
 	listingSourceSince time.Time
-	// sharedParents holds, per alias, the configured servers that share one
-	// alias and one definition (sharedMCPToolParents); the alias's parent is
-	// then the group's canonical server.
-	sharedParents map[string]sharedMCPToolParent
-	now           func() time.Time
-}
-
-// sharedMCPToolParent is a group of configured servers, of different users,
-// that one listing describes.
-type sharedMCPToolParent struct {
-	canonical string
-	members   map[string]struct{}
-}
-
-func (g sharedMCPToolParent) has(id string) bool {
-	_, ok := g.members[id]
-	return ok
-}
-
-// sharedMCPToolParents finds, under the AI Defense 2.0 contracts, the
-// aliases whose configured servers collide only because several users of
-// one device configured the same server: every server of the alias is
-// owned by a different user and all have the same definition (transport,
-// command and argument fingerprints, URL). The watcher's admission scan
-// lists a server per connector and alias, so such a listing describes each
-// user's server alike, and is no reason to withhold it from all of them.
-// Any other collision (one user listing an alias twice, or two definitions)
-// stays withheld. Every other deployment, Secure Client with AI Defense 1.0
-// included, keeps withholding every colliding alias.
-func sharedMCPToolParents(servers []endpointInventoryComponent, counts map[string]int) map[string]sharedMCPToolParent {
-	if !avcAgentActive() {
-		return nil
-	}
-	type candidate struct {
-		definition string
-		users      map[string]struct{}
-		group      sharedMCPToolParent
-		broken     bool
-	}
-	candidates := make(map[string]*candidate)
-	for _, server := range servers {
-		key := mcpToolServerKey(server.agentConnector, server.itemName)
-		if counts[key] < 2 {
-			continue
-		}
-		c := candidates[key]
-		if c == nil {
-			c = &candidate{users: map[string]struct{}{}, group: sharedMCPToolParent{members: map[string]struct{}{}}}
-			candidates[key] = c
-		}
-		definition := mcpToolServerDefinition(server)
-		_, sameUser := c.users[server.userID]
-		if c.broken || definition == "" || server.userID == "" || sameUser ||
-			(c.definition != "" && c.definition != definition) {
-			c.broken = true
-			continue
-		}
-		c.definition = definition
-		c.users[server.userID] = struct{}{}
-		c.group.members[server.id] = struct{}{}
-		if c.group.canonical == "" || server.id < c.group.canonical {
-			c.group.canonical = server.id
-		}
-	}
-	shared := make(map[string]sharedMCPToolParent)
-	for key, c := range candidates {
-		if !c.broken && len(c.group.members) == counts[key] {
-			shared[key] = c.group
-		}
-	}
-	return shared
-}
-
-// mcpToolServerDefinition is what makes two configured servers one server
-// to a listing, or "" when the row says too little to tell.
-func mcpToolServerDefinition(server endpointInventoryComponent) string {
-	if server.mcpCommandFingerprint == "" && server.mcpServerURL == "" {
-		return ""
-	}
-	return strings.Join([]string{
-		server.mcpTransport, server.mcpCommandFingerprint, server.mcpArgumentsFingerprint, server.mcpServerURL,
-	}, "\x00")
+	now                func() time.Time
 }
 
 // mcpToolFirstListingWindow is how long a current parent with no listing
@@ -239,13 +158,9 @@ func (m *mcpToolInventory) refreshCompleteParents(servers []endpointInventoryCom
 		counts[key]++
 		next[key] = server.id
 	}
-	shared := sharedMCPToolParents(servers, counts)
 	for key, count := range counts {
 		if count != 1 {
 			delete(next, key)
-			if group, ok := shared[key]; ok {
-				next[key] = group.canonical
-			}
 		}
 	}
 	m.mu.Lock()
@@ -253,7 +168,6 @@ func (m *mcpToolInventory) refreshCompleteParents(servers []endpointInventoryCom
 	if m.blockedAdvertised == nil {
 		m.blockedAdvertised = make(map[string]bool)
 	}
-	m.sharedParents = shared
 	// Advertised tools/list data remains tied to a configured server. An
 	// incomplete read may retain that last-known parent, but a visible collision
 	// prevents a new listing from being attributed to either server.
@@ -264,9 +178,6 @@ func (m *mcpToolInventory) refreshCompleteParents(servers []endpointInventoryCom
 		}
 	}
 	for key, count := range counts {
-		if _, ok := shared[key]; ok {
-			continue
-		}
 		if count != 1 {
 			m.blockedAdvertised[key] = true
 			// Retain the last complete identity and evidence while refusing new
@@ -353,7 +264,7 @@ func (m *mcpToolInventory) refreshCompleteParents(servers []endpointInventoryCom
 		if _, incomplete := incompleteConnectors[connector]; incomplete {
 			continue
 		}
-		if _, ok := shared[key]; counts[key] > 1 && !ok {
+		if counts[key] > 1 {
 			continue
 		}
 		current := m.parents[key]
@@ -1144,12 +1055,11 @@ func (m *mcpToolInventory) advertisedComponents(servers []endpointInventoryCompo
 			continue
 		}
 		key := mcpToolServerKey(server.agentConnector, server.itemName)
-		group, sharedKey := m.sharedParents[key]
-		if counts[key] != 1 && (!sharedKey || !group.has(server.id)) {
+		if counts[key] != 1 {
 			partial = true
 			continue
 		}
-		if parent := m.parents[key]; parent != server.id && (!sharedKey || parent != group.canonical || !group.has(server.id)) {
+		if m.parents[key] != server.id {
 			if len(m.advertised[key]) > 0 || m.partial[key] {
 				partial = true
 			}
@@ -1245,7 +1155,7 @@ func (m *mcpToolInventory) observedComponents() ([]endpointInventoryComponent, b
 // carried. A row that matches no server or several keeps no parent; AI
 // Defense can still join it by runtime server name. Every other deployment
 // keeps parentless observed rows.
-func bindObservedMCPToolParents(rows, servers []endpointInventoryComponent) []endpointInventoryComponent {
+func bindObservedMCPToolParents(rows, servers []endpointInventoryComponent, managedParents map[string]struct{}) []endpointInventoryComponent {
 	if !avcAgentActive() || len(rows) == 0 || len(servers) == 0 {
 		return rows
 	}
@@ -1261,7 +1171,7 @@ func bindObservedMCPToolParents(rows, servers []endpointInventoryComponent) []en
 	out := make([]endpointInventoryComponent, len(rows))
 	copy(out, rows)
 	for index, row := range out {
-		if row.mcpToolSource != "observed" || row.mcpToolParentID != "" || row.mcpRuntimeServerName == "" {
+		if row.mcpToolSource != "observed" || row.mcpToolParentID != "" || row.mcpRuntimeServerName == "" || row.userID == "" {
 			continue
 		}
 		found := ""
@@ -1275,7 +1185,9 @@ func bindObservedMCPToolParents(rows, servers []endpointInventoryComponent) []en
 			}
 			found = server.id
 		}
-		out[index].mcpToolParentID = found
+		if _, published := managedParents[found]; published {
+			out[index].mcpToolParentID = found
+		}
 	}
 	return out
 }
