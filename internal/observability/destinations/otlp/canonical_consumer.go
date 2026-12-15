@@ -84,12 +84,13 @@ type CanonicalTraceAdapter interface {
 }
 
 type CanonicalTraceConsumerOptions struct {
-	Destination config.ObservabilityV8EffectiveDestination
-	Generation  uint64
-	Pipeline    *pipeline.TraceProjectionPipeline
-	Adapter     CanonicalTraceAdapter
-	Dispatcher  delivery.Config
-	Observer    CanonicalObserver
+	Destination       config.ObservabilityV8EffectiveDestination
+	Generation        uint64
+	Pipeline          *pipeline.TraceProjectionPipeline
+	Adapter           CanonicalTraceAdapter
+	Dispatcher        delivery.Config
+	Observer          CanonicalObserver
+	AOActivityParents *ManagedAOActivityParents
 }
 
 type canonicalConsumerState uint32
@@ -106,6 +107,7 @@ const (
 // SDK ReadOnlySpan, raw-record, or pre-redaction enqueue surface.
 type CanonicalTraceConsumer struct {
 	destination string
+	managedAO   bool
 	generation  uint64
 	pipeline    *pipeline.TraceProjectionPipeline
 	adapter     CanonicalTraceAdapter
@@ -148,18 +150,22 @@ func NewCanonicalTraceConsumer(options CanonicalTraceConsumerOptions) (*Canonica
 		return nil, &CanonicalConsumerError{code: CanonicalConsumerErrorInvalidDispatcher}
 	}
 	consumer := &CanonicalTraceConsumer{
-		destination: options.Destination.Name, generation: options.Generation,
+		destination: options.Destination.Name, managedAO: config.IsManagedAODestination(options.Destination), generation: options.Generation,
 		pipeline: options.Pipeline, adapter: options.Adapter, dispatcher: dispatcher,
 		observer: options.Observer, shutdown: make(chan struct{}, 1),
 	}
 	consumer.shutdown <- struct{}{}
 	consumer.process = options.Pipeline.Process
+	var aoParents *ManagedAOActivityParents
+	if consumer.managedAO && consumer.destination == config.ObservabilityV8ManagedAOControl {
+		aoParents = options.AOActivityParents
+	}
 	consumer.payload = func(work pipeline.ProjectedDelivery) (delivery.Payload, error) {
 		identity := work.Identity()
 		return newCanonicalTracePayload(work.Projection(), delivery.RoutingIdentity{
 			RecordID: identity.RecordID(), Bucket: string(identity.Bucket()), Signal: string(identity.Signal()),
 			EventName: string(identity.EventName()), OriginDestination: identity.OriginDestination(),
-		})
+		}, aoParents)
 	}
 	consumer.state.Store(uint32(canonicalConsumerPrepared))
 	return consumer, nil
@@ -172,7 +178,7 @@ func validGeneralCanonicalDestination(destination config.ObservabilityV8Effectiv
 		!destination.Capabilities.Supports(observability.SignalTraces) {
 		return false
 	}
-	if !validOpenInferenceCapability(destination) {
+	if !config.IsManagedAODestination(destination) && !validOpenInferenceCapability(destination) {
 		return false
 	}
 	for _, signal := range destination.SelectedSignals {
@@ -269,6 +275,10 @@ func (consumer *CanonicalTraceConsumer) tryEnqueueRecord(record observability.Re
 			consumer.routeDropped.Add(1)
 			return telemetry.V8CanonicalSpanEnqueueDropped
 		}
+	}
+	if consumer.managedAO && !managedAORecordEligible(record, consumer.destination) {
+		consumer.routeDropped.Add(1)
+		return telemetry.V8CanonicalSpanEnqueueDropped
 	}
 	outcome, err := consumer.process(record)
 	if err != nil {

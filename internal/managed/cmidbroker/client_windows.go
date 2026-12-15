@@ -11,7 +11,7 @@ import (
 	"fmt"
 	"runtime"
 	"strings"
-	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/managed"
@@ -26,8 +26,8 @@ type ClientProvider struct {
 	config ClientConfig
 	key    [AuthKeyBytes]byte
 
-	mu                sync.Mutex
-	pendingInvalidate bool
+	operations        chan struct{}
+	pendingInvalidate atomic.Bool
 }
 
 func NewClientProvider(config ClientConfig) (*ClientProvider, error) {
@@ -49,17 +49,16 @@ func NewClientProvider(config ClientConfig) (*ClientProvider, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &ClientProvider{config: config, key: key}, nil
+	return &ClientProvider{config: config, key: key, operations: make(chan struct{}, 1)}, nil
 }
 
 func (provider *ClientProvider) Token(ctx context.Context) (string, error) {
-	provider.mu.Lock()
-	defer provider.mu.Unlock()
-	if provider.pendingInvalidate {
-		if _, err := provider.exchange(ctx, OperationInvalidate); err != nil {
-			return "", err
-		}
-		provider.pendingInvalidate = false
+	if err := provider.beginOperation(ctx); err != nil {
+		return "", err
+	}
+	defer func() { <-provider.operations }()
+	if err := provider.flushInvalidation(ctx); err != nil {
+		return "", err
 	}
 	response, err := provider.exchange(ctx, OperationToken)
 	if err != nil {
@@ -73,26 +72,48 @@ func (provider *ClientProvider) Token(ctx context.Context) (string, error) {
 }
 
 func (provider *ClientProvider) Refresh(ctx context.Context) error {
-	provider.mu.Lock()
-	defer provider.mu.Unlock()
-	if provider.pendingInvalidate {
-		if _, err := provider.exchange(ctx, OperationInvalidate); err != nil {
-			return err
-		}
-		provider.pendingInvalidate = false
+	if err := provider.beginOperation(ctx); err != nil {
+		return err
+	}
+	defer func() { <-provider.operations }()
+	if err := provider.flushInvalidation(ctx); err != nil {
+		return err
 	}
 	_, err := provider.exchange(ctx, OperationRefresh)
 	return err
 }
 
+// Invalidate records the request without holding the shared token cache
+// across an IPC exchange. The next broker read sends the invalidation first,
+// using that read's context for both operations.
 func (provider *ClientProvider) Invalidate() {
-	provider.mu.Lock()
-	defer provider.mu.Unlock()
-	ctx, cancel := context.WithTimeout(context.Background(), defaultOperationTimeout)
-	defer cancel()
-	if _, err := provider.exchange(ctx, OperationInvalidate); err != nil {
-		provider.pendingInvalidate = true
+	provider.pendingInvalidate.Store(true)
+}
+
+func (provider *ClientProvider) beginOperation(ctx context.Context) error {
+	if ctx == nil {
+		ctx = context.Background()
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	select {
+	case provider.operations <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (provider *ClientProvider) flushInvalidation(ctx context.Context) error {
+	if !provider.pendingInvalidate.Swap(false) {
+		return nil
+	}
+	if _, err := provider.exchange(ctx, OperationInvalidate); err != nil {
+		provider.pendingInvalidate.Store(true)
+		return err
+	}
+	return nil
 }
 
 func (provider *ClientProvider) exchange(ctx context.Context, operation string) (Response, error) {

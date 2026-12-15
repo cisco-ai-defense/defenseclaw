@@ -337,6 +337,30 @@ The inspection request includes the product surface ID once the
 authenticated connector and discovered product resolve with a valid CMID.
 Until then the request reports unresolved attribution.
 
+### Splunk AO trace export
+
+Set `cisco_ai_defense_otel_proxy_endpoint` in `env_config.json` to the AO proxy
+origin. For remote delivery, use HTTPS and a hostname ending in `.cisco.com`.
+DefenseClaw sends traces to `/v1/traces` with the existing CMID credential.
+Leave the field absent to disable AO export.
+
+DefenseClaw exports activity and inspection control spans only for connectors
+with a resolved product surface. See
+[Agent inventory in AI Defense 2.0](#agent-inventory-in-ai-defense-20) for
+discovery requirements and Windows `PATH` guidance.
+
+DefenseClaw chooses the parent before it queues a reportable inspection control
+span. If the AO proxy has yet to acknowledge its activity parent, DefenseClaw
+sends a minimal parent with the control span. Delivery and retries use that
+same parent even if the proxy acknowledges the activity span later. The
+minimal parent carries only operation metadata, timing, and trace identifiers.
+
+The synthetic trace canary cannot target managed AO destinations because it
+has no enrolled product identity.
+
+For a local test deployment, the proxy can listen on an HTTP loopback origin
+such as `http://127.0.0.1:4318`.
+
 ## What differs from standalone
 
 <Accordions>

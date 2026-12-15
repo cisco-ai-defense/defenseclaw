@@ -239,9 +239,13 @@ func (s *Sidecar) ReloadObservabilityRuntime(
 			sidecarObservabilityV8BootstrapCompile, candidateErr,
 		)
 	}
-	if managedErr := applySidecarObservabilityV8ManagedDestination(
-		compiled, sidecarObservabilityV8ManagedOptionsFromConfig(candidateConfig, raw),
-	); managedErr != nil {
+	options := sidecarObservabilityV8ManagedOptionsFromConfig(candidateConfig, raw)
+	if candidateConfig.SecureClientIntegration() {
+		// This reload receives only config.yaml. AO mode and the enrolled
+		// origin still come from the already-applied machine overlay.
+		options.AOConfig = s.currentConfig()
+	}
+	if managedErr := applySidecarObservabilityV8ManagedDestination(compiled, options); managedErr != nil {
 		return runtimegraph.ReloadResult{}, newSidecarObservabilityV8BootstrapError(sidecarObservabilityV8BootstrapCompile, managedErr)
 	}
 	result, reloadErr := owner.reload(ctx, compiled.Plan, owner.retainJudgeBodies)
@@ -1067,8 +1071,8 @@ func applySidecarObservabilityV8ManagedDestination(
 	if err != nil {
 		return err
 	}
-	compiled.Plan = plan
-	return nil
+	compiled.Plan, err = config.WithObservabilityV8ManagedAO(plan, options.AOConfig)
+	return err
 }
 
 func sidecarObservabilityV8ManagedOptionsFromConfig(
@@ -1083,6 +1087,7 @@ func sidecarObservabilityV8ManagedOptionsFromConfig(
 		Profile:           cfg.EnterpriseProfile(),
 		Endpoint:          cfg.CiscoAIDefense.Endpoint,
 		SourceContentHash: config.ObservabilityV8SourceContentHash(raw),
+		AOConfig:          cfg,
 	}
 }
 
@@ -1099,6 +1104,10 @@ func sidecarObservabilityV8ManagedReloadCandidate(
 		compiled.Plan,
 		sidecarObservabilityV8ManagedOptionsFromConfig(candidateConfig, raw),
 	)
+	if err != nil {
+		return nil, false, err
+	}
+	candidate, err = config.WithObservabilityV8ManagedAO(candidate, candidateConfig)
 	if err != nil {
 		return nil, false, err
 	}

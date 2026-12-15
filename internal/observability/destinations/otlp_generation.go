@@ -23,6 +23,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/observability/delivery"
 	galileodestination "github.com/defenseclaw/defenseclaw/internal/observability/destinations/galileo"
 	"github.com/defenseclaw/defenseclaw/internal/observability/destinations/localobservability"
+	"github.com/defenseclaw/defenseclaw/internal/observability/destinations/managedaid"
 	"github.com/defenseclaw/defenseclaw/internal/observability/destinations/otlp"
 	"github.com/defenseclaw/defenseclaw/internal/observability/pipeline"
 	"github.com/defenseclaw/defenseclaw/internal/observability/router"
@@ -169,6 +170,7 @@ func (factory *Factory) PrepareOTLPGenerationPipelines(
 	}
 	preparedWarnings := make([]config.ObservabilityV8EffectiveDestination, 0, len(candidates))
 	var traceProjection *pipeline.TraceProjectionPipeline
+	var aoActivityParents otlp.ManagedAOActivityParents
 	canonicalConsumers := make([]*galileodestination.CanonicalTraceConsumer, 0)
 	localConsumers := make([]*localobservability.Consumer, 0)
 	generalCanonicalConsumers := make([]*otlp.CanonicalTraceConsumer, 0)
@@ -176,10 +178,14 @@ func (factory *Factory) PrepareOTLPGenerationPipelines(
 		prepared, err := factory.prepareOTLPTelemetryFactory(
 			ctx, candidate.destination, candidate.signals, metricSpec, canaryRegistry,
 		)
+		managedAO := config.IsManagedAODestination(candidate.destination)
 		if err != nil {
 			// Name the destination and the cause: the runtime reduces this
 			// to runtime_unavailable (GAP-0272).
 			factory.noteFailure(ctx, candidate.destination, err)
+			if managedAO && ctx.Err() == nil {
+				continue
+			}
 			return fail(err)
 		}
 		factory.noteOTLPDeferrals(candidate.destination, prepared)
@@ -278,7 +284,17 @@ func (factory *Factory) PrepareOTLPGenerationPipelines(
 					return fail(newError(ErrorAdapterPrepare))
 				}
 			}
-			adapter, adapterErr := prepared.NewCanonicalTraceAdapter(ctx)
+			var adapter *otlp.ProjectedTraceAdapter
+			var adapterErr error
+			if managedAO {
+				adapter, adapterErr = managedaid.NewAOTraceAdapter(ctx, factory.secureClient, prepared, factory.managedProvider, &aoActivityParents)
+				if adapterErr != nil || adapter == nil {
+					factory.noteFailure(ctx, candidate.destination, newError(ErrorAdapterPrepare))
+					continue
+				}
+			} else {
+				adapter, adapterErr = prepared.NewCanonicalTraceAdapter(ctx)
+			}
 			if adapterErr != nil {
 				return fail(newError(ErrorAdapterPrepare))
 			}
@@ -292,6 +308,7 @@ func (factory *Factory) PrepareOTLPGenerationPipelines(
 			consumer, consumerErr := otlp.NewCanonicalTraceConsumer(otlp.CanonicalTraceConsumerOptions{
 				Destination: candidate.destination, Generation: generation, Pipeline: traceProjection,
 				Adapter: adapter, Dispatcher: dispatcher, Observer: factory.otlpObserver,
+				AOActivityParents: &aoActivityParents,
 			})
 			if consumerErr != nil {
 				_ = closeOTLPCanonicalAdapter(adapter)
@@ -355,6 +372,10 @@ func (factory *Factory) PrepareOTLPGenerationPipelines(
 	}
 	if err := ctx.Err(); err != nil {
 		return fail(err)
+	}
+	if len(pipelines.SpanPipelines) == 0 {
+		factory.unregisterOTLPCanaryRegistry(generation, canaryRegistry)
+		pipelines.CanaryAcknowledged = nil
 	}
 	for _, destination := range preparedWarnings {
 		// Log-capable destinations already emit the same warning set when their

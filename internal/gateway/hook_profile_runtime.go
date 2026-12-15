@@ -78,8 +78,8 @@ func codexHookProfileRuntime(profile connector.HookProfile) hookProfileRuntime {
 		RememberRawEvents: func(a *APIServer, ctx context.Context, req agentHookRequest, rawBody []byte, payload map[string]interface{}) []string {
 			return a.rememberCodexRawHookEvents(decodeCodexRequestForContext(ctx, rawBody, payload), req.SemanticEventID)
 		},
-		EmitLLMEvent: func(a *APIServer, ctx context.Context, _ agentHookRequest, rawBody []byte, payload map[string]interface{}, rawEventIDs []string) {
-			a.emitCodexHookLLMEvent(ctx, decodeCodexRequestForContext(ctx, rawBody, payload), rawEventIDs, rawBody)
+		EmitLLMEvent: func(a *APIServer, ctx context.Context, req agentHookRequest, rawBody []byte, payload map[string]interface{}, _ []string) {
+			a.emitCodexHookLLMEvent(ctx, decodeCodexRequestForContext(ctx, rawBody, payload), &req, rawBody)
 		},
 		Evaluate: func(a *APIServer, ctx context.Context, _ agentHookRequest, rawBody []byte, payload map[string]interface{}) agentHookResponse {
 			cxReq := decodeCodexRequestForContext(ctx, rawBody, payload)
@@ -96,8 +96,8 @@ func claudeCodeHookProfileRuntime(profile connector.HookProfile) hookProfileRunt
 		RememberRawEvents: func(a *APIServer, ctx context.Context, req agentHookRequest, rawBody []byte, payload map[string]interface{}) []string {
 			return a.rememberClaudeCodeRawHookEvents(decodeClaudeCodeRequestForContext(ctx, rawBody, payload), req.SemanticEventID)
 		},
-		EmitLLMEvent: func(a *APIServer, ctx context.Context, _ agentHookRequest, rawBody []byte, payload map[string]interface{}, rawEventIDs []string) {
-			a.emitClaudeCodeHookLLMEvent(ctx, decodeClaudeCodeRequestForContext(ctx, rawBody, payload), rawEventIDs, rawBody)
+		EmitLLMEvent: func(a *APIServer, ctx context.Context, req agentHookRequest, rawBody []byte, payload map[string]interface{}, _ []string) {
+			a.emitClaudeCodeHookLLMEvent(ctx, decodeClaudeCodeRequestForContext(ctx, rawBody, payload), &req, rawBody)
 		},
 		Evaluate: func(a *APIServer, ctx context.Context, _ agentHookRequest, rawBody []byte, payload map[string]interface{}) agentHookResponse {
 			ccReq := decodeClaudeCodeRequestForContext(ctx, rawBody, payload)

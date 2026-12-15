@@ -548,6 +548,64 @@ func TestConfigManagerManagedNoOpUsesEffectiveGeneratedPlan(t *testing.T) {
 	}
 }
 
+func TestConfigManagerReloadsManagedAOProxyOrigin(t *testing.T) {
+	t.Setenv("DEFENSECLAW_ENV_CONFIG_SKIP_TRUST", "1")
+	dir := t.TempDir()
+	path := filepath.Join(dir, config.DefaultConfigName)
+	writeConfigForManagerTest(t, path, dir, "observe")
+	initial, err := config.LoadRuntimeV8File(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	initial.DeploymentMode = "managed_enterprise"
+
+	applies := 0
+	manager := newConfigManagerWithSnapshot(path, initial, nil, nil, "",
+		func(context.Context, *config.Config, *config.Config, ConfigDiff, configReloadSource) error {
+			applies++
+			return nil
+		},
+	)
+	loadSnapshot := manager.loadSnapshot
+	manager.loadSnapshot = func(source string, snapshot []byte) (*config.Config, error) {
+		candidate, err := loadSnapshot(source, snapshot)
+		if err == nil {
+			candidate.DeploymentMode = "managed_enterprise"
+		}
+		return candidate, err
+	}
+	envPath := filepath.Join(dir, "env_config.json")
+	manager.SetEnvConfigPath(envPath)
+	const inspect = "https://inspect.example.cisco.com"
+	for i, tc := range []struct{ proxy, want string }{
+		{"http://localhost:4318", "http://127.0.0.1:4318"},
+		{"http://localhost:4319", "http://127.0.0.1:4319"},
+		{"http://otel.example.cisco.com", ""},
+	} {
+		body := fmt.Sprintf(`{"cisco_ai_defense_endpoint":%q,"ai_defense_generation":"2","cisco_ai_defense_otel_proxy_endpoint":%q}`, inspect, tc.proxy)
+		if err := os.WriteFile(envPath, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := manager.Reload(t.Context(), "env_config"); err != nil {
+			t.Fatal(err)
+		}
+		if applies != i+1 {
+			t.Fatalf("reload %d did not publish a new generation", i)
+		}
+		candidate := manager.Current()
+		if candidate.CiscoAIDefense.Endpoint != inspect || !candidate.AIDefense2() {
+			t.Fatal("AO reload changed the inspection configuration")
+		}
+		if got := candidate.CiscoAIDefense.AOProxyEndpoint(); got != tc.want {
+			t.Fatalf("configured AO proxy = %q, want %q", got, tc.want)
+		}
+		destination, present := manager.v8Plan.RuntimeDestination(config.ObservabilityV8ManagedAOControl)
+		if present != (tc.want != "") || destination.Transport.Endpoint != tc.want {
+			t.Fatalf("planned AO proxy = %q, present = %t, want %q", destination.Transport.Endpoint, present, tc.want)
+		}
+	}
+}
+
 func TestConfigManagerManagedExactSourceChangePublishesNewGeneration(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, config.DefaultConfigName)
