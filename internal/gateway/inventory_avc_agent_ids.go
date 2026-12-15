@@ -19,6 +19,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/inventory"
 	"github.com/defenseclaw/defenseclaw/internal/observability"
 	"github.com/defenseclaw/defenseclaw/internal/useridentity"
+	"mvdan.cc/sh/v3/syntax"
 )
 
 // Products are prepared from unattended managed discovery. Product identity
@@ -27,12 +28,13 @@ const endpointAgentInstallSource = "endpoint_agent_surface_inventory"
 
 var avcAgentDiscovery struct {
 	sync.Mutex
-	complete   bool
-	installs   []inventory.AgentInstall
-	observedAt time.Time
-	scanID     string
-	cmid       string
-	revision   uint64
+	complete       bool
+	installs       []inventory.AgentInstall
+	observedAt     time.Time
+	scanID         string
+	cmid           string
+	revision       uint64
+	publishPending func()
 }
 
 func clearAvcAgentDiscovery() {
@@ -41,6 +43,7 @@ func clearAvcAgentDiscovery() {
 	avcAgentDiscovery.complete, avcAgentDiscovery.installs = false, nil
 	avcAgentDiscovery.observedAt, avcAgentDiscovery.scanID, avcAgentDiscovery.cmid = time.Time{}, "", ""
 	avcAgentDiscovery.revision++
+	avcAgentDiscovery.publishPending = nil
 	avcAgents.Replace(nil)
 	avcAgentsScanned.Store(false)
 }
@@ -106,8 +109,24 @@ func refreshAvcAgents(report *inventory.AIDiscoveryReport) (revision uint64) {
 	avcAgentDiscovery.observedAt, avcAgentDiscovery.scanID = at, scanID
 	avcAgentDiscovery.installs = slices.Clone(report.AgentInstalls)
 	avcAgentDiscovery.revision++
+	avcAgentDiscovery.publishPending = nil
 	refreshAvcAgentDiscoveryLocked()
 	return avcAgentDiscovery.revision
+}
+
+// deferAgentSurfacePublication stores a retry for the latest complete scan
+// when it finishes before the first device credential arrives.
+func deferAgentSurfacePublication(revision uint64, publish func()) bool {
+	avcAgentDiscovery.Lock()
+	defer avcAgentDiscovery.Unlock()
+	if !avcAgentActive() || revision != avcAgentDiscovery.revision {
+		return true
+	}
+	if avcAgentsScanned.Load() {
+		return false
+	}
+	avcAgentDiscovery.publishPending = publish
+	return true
 }
 
 // A complete product row must fit the same installation limits as the
@@ -196,12 +215,17 @@ var agentSurfacePublishMu sync.Mutex
 // still-current revision, its timestamp, and its product registry.
 func agentInstallComponents(users map[string]map[string]struct{}, revision uint64) ([]endpointInventoryComponent, bool) {
 	avcAgentDiscovery.Lock()
-	defer avcAgentDiscovery.Unlock()
 	if revision == 0 || revision != avcAgentDiscovery.revision || !avcAgentActive() || !avcAgentsScanned.Load() {
+		avcAgentDiscovery.Unlock()
 		return nil, false
 	}
 	installs := avcAgents.Installs()
-	known := avcAgentInstallStateFor(installs, avcAgentDiscovery.observedAt)
+	known, changed := avcAgentInstallStateFor(installs, avcAgentDiscovery.observedAt)
+	cmid := avcAgentDiscovery.cmid
+	avcAgentDiscovery.Unlock()
+	if changed {
+		saveAvcAgentState()
+	}
 	rows := make([]endpointInventoryComponent, 0, len(known))
 	for _, install := range installs {
 		var linked []string
@@ -235,7 +259,6 @@ func agentInstallComponents(users map[string]map[string]struct{}, revision uint6
 			avcAgentUsers:               linked,
 		})
 	}
-	cmid := avcAgentDiscovery.cmid
 	for id, entry := range known {
 		if entry.RemovedAt == "" || entry.Connector == "" {
 			continue
@@ -266,6 +289,12 @@ func agentInstallComponents(users map[string]map[string]struct{}, revision uint6
 		})
 	}
 	sort.Slice(rows, func(i, j int) bool { return rows[i].id < rows[j].id })
+	avcAgentDiscovery.Lock()
+	current := avcAgentActive() && revision == avcAgentDiscovery.revision && cmid == avcAgentDiscovery.cmid
+	avcAgentDiscovery.Unlock()
+	if !current {
+		return nil, false
+	}
 	return rows, true
 }
 
@@ -278,25 +307,78 @@ func cursorMCPRuntimeFingerprint(connectorName string, server config.MCPServerEn
 	if !avcAgentActive() || canonicalConnectorRulePackKey(connectorName) != "cursor" {
 		return ""
 	}
-	url := strings.TrimSpace(server.URL)
-	commandLine := strings.TrimSpace(strings.Join(append([]string{server.Command}, server.Args...), " "))
-	if url == "" && commandLine == "" {
+	var argv []string
+	if server.Command != "" {
+		argv = append([]string{server.Command}, server.Args...)
+	}
+	return cursorMCPInventoryFingerprint(strings.TrimSpace(server.URL), argv)
+}
+
+// cursorMCPInventoryFingerprint keeps the existing digest for simple
+// commands and uses an argv array when joining would erase boundaries.
+func cursorMCPInventoryFingerprint(url string, argv []string) string {
+	if url == "" && len(argv) == 0 {
 		return ""
 	}
 	kind := "endpoint"
 	if url == "" {
 		kind = "command"
-	} else if commandLine != "" {
+	} else if len(argv) != 0 {
 		kind = "endpoint-command"
 	}
-	material, err := json.Marshal(struct {
-		URL     string `json:"url"`
-		Command string `json:"command"`
-	}{URL: url, Command: commandLine})
-	if err != nil {
-		return ""
+	material := struct {
+		URL     string   `json:"url"`
+		Command string   `json:"command"`
+		Argv    []string `json:"argv,omitempty"`
+	}{URL: url, Command: strings.Join(argv, " ")}
+	for _, arg := range argv {
+		if arg == "" || len(strings.Fields(arg)) != 1 || strings.TrimSpace(arg) != arg {
+			material.Command, material.Argv = "", argv
+			break
+		}
 	}
-	return fmt.Sprintf("%s-sha256:%x", kind, sha256.Sum256(material))
+	encoded, _ := json.Marshal(material)
+	return fmt.Sprintf("%s-sha256:%x", kind, sha256.Sum256(encoded))
+}
+
+// cursorMCPInventoryArgv accepts literal shell words only. It never
+// expands, escapes, or evaluates shell input.
+func cursorMCPInventoryArgv(line string) ([]string, bool) {
+	if strings.ContainsAny(line, "\x00\r\n\\$`") {
+		return nil, false
+	}
+	var argv []string
+	valid := true
+	err := syntax.NewParser().Words(strings.NewReader(line), func(word *syntax.Word) bool {
+		var text strings.Builder
+		for _, part := range word.Parts {
+			switch part := part.(type) {
+			case *syntax.Lit:
+				if strings.ContainsAny(part.Value, "*?[]~{}#") {
+					valid = false
+					return false
+				}
+				text.WriteString(part.Value)
+			case *syntax.SglQuoted:
+				text.WriteString(part.Value)
+			case *syntax.DblQuoted:
+				for _, quoted := range part.Parts {
+					literal, ok := quoted.(*syntax.Lit)
+					if !ok {
+						valid = false
+						return false
+					}
+					text.WriteString(literal.Value)
+				}
+			default:
+				valid = false
+				return false
+			}
+		}
+		argv = append(argv, text.String())
+		return true
+	})
+	return argv, valid && err == nil && (line == "" || len(argv) != 0 && argv[0] != "")
 }
 
 // applyAvcAgentComponentFields sets the AVC agent ID fields of a row on its

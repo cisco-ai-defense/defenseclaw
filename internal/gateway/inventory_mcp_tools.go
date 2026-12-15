@@ -66,6 +66,7 @@ type mcpToolInventory struct {
 	// AVC agent IDs the calls resolved to (in memory only; empty off that
 	// gate).
 	observedOwners              map[string]llmEventUser
+	observedVerifiedOwners      map[string]map[string]llmEventUser
 	partial                     map[string]bool
 	advertisedVersion           map[string]uint64
 	pendingAdvertised           map[string]uint64
@@ -425,7 +426,11 @@ func observedMCPToolResource(ctx context.Context, req agentHookRequest) (connect
 	if !probe.Matched || !cursorMCPProbeServerName(probe.ServerName) || !exactToolResourceComponent(probe.ToolName) {
 		return "", "", "", false
 	}
-	return connectorName, probe.ServerName, probe.ToolName, true
+	argv, literal := cursorMCPInventoryArgv(payloadString(req.Payload, "command"))
+	if !literal {
+		return connectorName, "unparsed-" + probe.ServerName, probe.ToolName, true
+	}
+	return connectorName, cursorMCPInventoryFingerprint(probe.URL, argv), probe.ToolName, true
 }
 
 // cursorMCPProbeServerName reports the exact form cursorMCPProbeFromPayload
@@ -435,7 +440,7 @@ func cursorMCPProbeServerName(name string) bool {
 	if !found || len(digest) != 64 {
 		return false
 	}
-	switch kind {
+	switch strings.TrimPrefix(kind, "unparsed-") {
 	case "endpoint", "command", "endpoint-command":
 	default:
 		return false
@@ -826,7 +831,7 @@ func (m *mcpToolInventory) recordObserved(connector, server, rawName string, at 
 		return key, false
 	}
 	m.rememberObservedOwnerLocked(key, user)
-	return m.recordObservedLocked(key, name, at)
+	return m.recordObservedLocked(key, name, at, user)
 }
 
 func (m *mcpToolInventory) recordObservedAndBeginWrite(connector, server, rawName string, at time.Time, owners ...llmEventUser) (pendingMCPObservedTool, bool, bool, bool) {
@@ -846,7 +851,7 @@ func (m *mcpToolInventory) recordObservedAndBeginWrite(connector, server, rawNam
 		return pending, true, false, collectionOverflow
 	}
 	m.rememberObservedOwnerLocked(key, user)
-	_, recorded := m.recordObservedLocked(key, name, at)
+	_, recorded := m.recordObservedLocked(key, name, at, user)
 	return pending, recorded, true, false
 }
 
@@ -864,7 +869,7 @@ func (m *mcpToolInventory) rememberObservedOwnerLocked(key string, user llmEvent
 	m.observedOwners[key] = user
 }
 
-func (m *mcpToolInventory) recordObservedLocked(key, name string, at time.Time) (string, bool) {
+func (m *mcpToolInventory) recordObservedLocked(key, name string, at time.Time, user llmEventUser) (string, bool) {
 	if m.observed == nil {
 		m.observed = make(map[string]map[string]time.Time)
 	}
@@ -879,8 +884,19 @@ func (m *mcpToolInventory) recordObservedLocked(key, name string, at time.Time) 
 		return key, true
 	}
 	observedAt := at.UTC()
-	if current := m.observed[key][name]; current.IsZero() || observedAt.After(current) {
+	if current := m.observed[key][name]; !observedAt.Before(current) {
 		m.observed[key][name] = observedAt
+		if user.observedOwnerVerified {
+			if m.observedVerifiedOwners == nil {
+				m.observedVerifiedOwners = make(map[string]map[string]llmEventUser)
+			}
+			if m.observedVerifiedOwners[key] == nil {
+				m.observedVerifiedOwners[key] = make(map[string]llmEventUser)
+			}
+			m.observedVerifiedOwners[key][name] = user
+		} else if observedAt.After(current) {
+			delete(m.observedVerifiedOwners[key], name)
+		}
 	}
 	return key, true
 }
@@ -953,6 +969,7 @@ func (m *mcpToolInventory) restoreToolLocked(key string, tool audit.MCPObservedT
 	restoredAt := tool.LastObservedAt.UTC()
 	if current := m.observed[key][tool.ToolName]; current.IsZero() || restoredAt.After(current) {
 		m.observed[key][tool.ToolName] = restoredAt
+		delete(m.observedVerifiedOwners[key], tool.ToolName)
 	}
 }
 
@@ -1125,9 +1142,11 @@ func (m *mcpToolInventory) observedComponents() ([]endpointInventoryComponent, b
 			continue
 		}
 		connectorName, serverName := parts[0], parts[2]
-		owner := m.observedOwners[key]
-		if avcAgentActive() && !owner.observedOwnerVerified {
-			owner = llmEventUser{}
+		aid2 := avcAgentActive()
+		// Fingerprint names cannot come from the ordinary named MCP path.
+		// Recognize them after restoration using the durable server name.
+		if !aid2 && connectorName == "cursor" && cursorMCPProbeServerName(serverName) {
+			continue
 		}
 		partial = partial || m.observedPartial[key] || len(m.pendingObserved[key]) > 0
 		names := make([]string, 0, len(m.observed[key]))
@@ -1136,6 +1155,10 @@ func (m *mcpToolInventory) observedComponents() ([]endpointInventoryComponent, b
 		}
 		sort.Strings(names)
 		for _, name := range names {
+			owner := m.observedOwners[key]
+			if aid2 {
+				owner = m.observedVerifiedOwners[key][name]
+			}
 			if len(rows) >= maxMCPToolCollection {
 				partial = true
 				break

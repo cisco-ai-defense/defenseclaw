@@ -174,11 +174,16 @@ func observeAvcAgentToken(token string) {
 	if _, changed := avcAgentCMID.Observe(token); changed {
 		avcAgentDiscovery.Lock()
 		refreshAvcAgentDiscoveryLocked()
+		publish := avcAgentDiscovery.publishPending
+		avcAgentDiscovery.publishPending = nil
 		avcAgentDiscovery.Unlock()
 		avcAgentSaves.Add(1)
 		go func() {
 			defer avcAgentSaves.Done()
 			saveAvcAgentState()
+			if publish != nil {
+				publish()
+			}
 		}()
 	}
 }
@@ -189,7 +194,7 @@ func observeAvcAgentToken(token string) {
 // forgotten; one found again is current again. It returns every install the
 // state keeps (current and removed) and saves the state when it changed.
 // Called by the discovery cycle only.
-func avcAgentInstallStateFor(installs []avcagentid.Install, now time.Time) map[string]avcAgentKnown {
+func avcAgentInstallStateFor(installs []avcagentid.Install, now time.Time) (map[string]avcAgentKnown, bool) {
 	at := now.UTC().Format(time.RFC3339)
 	avcAgentStateMu.Lock()
 	next := make(map[string]avcAgentKnown, len(installs))
@@ -239,10 +244,7 @@ func avcAgentInstallStateFor(installs []avcagentid.Install, now time.Time) map[s
 		out[id] = known
 	}
 	avcAgentStateMu.Unlock()
-	if changed {
-		saveAvcAgentState()
-	}
-	return out
+	return out, changed
 }
 
 func avcAgentTombstoneExpired(removedAt string, now time.Time) bool {

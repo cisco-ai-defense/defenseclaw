@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 
@@ -108,7 +109,11 @@ func (s *ContinuousDiscoveryService) collectAgentInstalls() ([]AgentInstall, boo
 				add(sig, "application", path)
 			}
 		}
-		paths, readable := s.editorExtensionFolders(sig.ExtensionIDs)
+		extensionIDs := sig.ExtensionIDs
+		if extra := s.agentInstallExtensions[sig.ID]; extra != "" && sig.SupportedConnector == sig.ID {
+			extensionIDs = append(slices.Clone(extensionIDs), extra)
+		}
+		paths, readable := s.editorExtensionFolders(extensionIDs)
 		complete = complete && readable
 		for _, path := range paths {
 			add(sig, "editor_extension", path)

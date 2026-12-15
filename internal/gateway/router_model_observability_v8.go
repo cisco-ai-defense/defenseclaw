@@ -238,6 +238,9 @@ func eventRouterModelMeta(
 	model string,
 ) llmEventMeta {
 	meta := streamLLMEventMeta(r, sessionID, runID, provider, model, "")
+	if avcAgentActive() {
+		meta.AvcAgent = avcAgentFieldsOf(resolveProductSurface(eventRouterToolConnector))
+	}
 	meta.MessageID = proxyV8StableID(messageID)
 	meta.SourceEventID = meta.MessageID
 	meta.SourceSequence = intString(sequence)

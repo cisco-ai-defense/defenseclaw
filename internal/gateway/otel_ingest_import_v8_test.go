@@ -1731,3 +1731,28 @@ func TestOTLPInboundNativeProjectedLogRejectsIdentityClaims(t *testing.T) {
 		t.Fatalf("native correlation identity claim persisted %d records", len(events))
 	}
 }
+
+func TestOTLPInboundNativeProjectedLogDropsSenderProductIdentity(t *testing.T) {
+	classifier := mustOTLPInboundClassifierV8(t)
+	match, ok := classifier.catalog.Match("otlp.codex.response_completed.v1.log.model.response")
+	if !ok {
+		t.Fatal("model response match missing")
+	}
+	leaf, _ := inboundFixtureLeafForMatch(t, match)
+	leaf.logRecord.Body = inboundProjectedLogBody(t, leaf)
+	mutateInboundProjectedLogBody(t, &leaf, func(wire map[string]any) {
+		wire["body"] = map[string]any{
+			"defenseclaw.agent.surface_id": "urn:cisco:defenseclaw:v1:cmid:fixture:product:openai.codex",
+			"agent_surface_id":             "urn:cisco:defenseclaw:v1:cmid:fixture:product:openai.codex",
+			"project_name":                 "openai.codex",
+			"gen_ai.response.id":           "fixture-response",
+		}
+	})
+	target := match.Targets()[0]
+	for _, stripSender := range []bool{true, false} {
+		mapped, err := mapInboundNativeLogV8(leaf, target, observability.InboundImportedLogInput{}, stripSender)
+		if err != nil || len(mapped.Fields) != 1 {
+			t.Fatalf("strip sender=%t: mapped %d fields, want only the response ID, error=%v", stripSender, len(mapped.Fields), err)
+		}
+	}
+}

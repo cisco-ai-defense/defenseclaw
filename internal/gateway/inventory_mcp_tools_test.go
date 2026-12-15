@@ -1433,3 +1433,40 @@ func TestMCPToolInventoryExportsOnlyBoundedNamesAndLineage(t *testing.T) {
 		t.Fatal("no exported tool component")
 	}
 }
+
+func TestObservedMCPToolProofAndGenerationStayWithObservation(t *testing.T) {
+	withAvcAgentGate(t, true)
+	fingerprint := cursorMCPInventoryFingerprint("", []string{"node", "notes.js"})
+	now := time.Now().UTC()
+	tools := &mcpToolInventory{}
+	tools.restoreObserved([]audit.MCPObservedTool{
+		{ObservationGroupID: "restore-probe", Connector: "cursor", ServerName: fingerprint, ToolName: "search",
+			UserID: "501", UserIDKind: "uid", FirstObservedAt: now, LastObservedAt: now},
+		{ObservationGroupID: "restore-named", Connector: "cursor", ServerName: "notes", ToolName: "named",
+			UserID: "501", UserIDKind: "uid", FirstObservedAt: now, LastObservedAt: now},
+	})
+	verified := llmEventUser{ID: "501", IDKind: "uid", observedOwnerVerified: true}
+	tools.recordObserved("cursor", fingerprint, "list", now, verified)
+	check := func(name string, want bool) {
+		t.Helper()
+		rows, _ := tools.observedComponents()
+		for _, row := range rows {
+			if row.itemName == name {
+				if row.observedMCPOwnerVerified != want {
+					t.Fatalf("%s owner proof = %t, want %t", name, row.observedMCPOwnerVerified, want)
+				}
+				return
+			}
+		}
+		t.Fatalf("missing observation %s", name)
+	}
+	check("list", true)
+	check("search", false)
+	tools.recordObserved("cursor", fingerprint, "search", now.Add(time.Second), verified)
+	check("search", true)
+	avcAgentOn.Store(false)
+	rows, _ := tools.observedComponents()
+	if len(rows) != 1 || rows[0].itemName != "named" {
+		t.Fatalf("off gate inventory includes generation-2 rows: %+v", rows)
+	}
+}

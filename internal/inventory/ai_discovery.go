@@ -605,7 +605,9 @@ type ContinuousDiscoveryService struct {
 	// the owners (refreshHomeOwnerNames).
 	homeOwnersMu sync.RWMutex
 	catalog      []AISignature
-	store        *AIStateStore
+	// Product inspection needs the extension IDs removed from legacy Secure Client signals.
+	agentInstallExtensions map[string]string
+	store                  *AIStateStore
 	// lifecycleMu makes claiming Run and retiring a prepared-but-never-run
 	// service atomic. Sidecar config reload uses this to close an intermediate
 	// generation that was superseded before the restart worker could run it,
@@ -765,6 +767,9 @@ func NewContinuousDiscoveryService(cfg *config.Config) (*ContinuousDiscoveryServ
 	}
 	opts := AIDiscoveryOptionsFromConfig(cfg)
 	svc := NewContinuousDiscoveryServiceWithOptions(opts, catalog)
+	if opts.SecureClient {
+		svc.agentInstallExtensions = postReleaseExtensionIDs
+	}
 	svc.processOwners = perUserProcessOwners(opts)
 	svc.account = perUserAccount(opts)
 	return svc, nil

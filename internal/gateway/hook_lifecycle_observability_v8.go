@@ -313,6 +313,10 @@ func hookLifecycleV8EventInput(base observability.LogCompatSessionStartInput) ob
 		HostID:                              base.HostID,
 		DefenseClawSandboxID:                base.DefenseClawSandboxID,
 		DefenseClawSandboxName:              base.DefenseClawSandboxName,
+		DefenseClawAgentSurfaceID:           base.DefenseClawAgentSurfaceID,
+		DefenseClawAgentAvcResolution:       base.DefenseClawAgentAvcResolution,
+		AgentSurfaceID:                      base.AgentSurfaceID,
+		ProjectName:                         base.ProjectName,
 	}
 }
 

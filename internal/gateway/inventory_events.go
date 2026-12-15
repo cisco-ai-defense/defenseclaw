@@ -476,8 +476,22 @@ func emitEndpointInventory(
 			discoveredEntriesFromReport(*discoveryReport, inventory.SignalSkill, "skill"),
 			discoveredEntriesFromReport(*discoveryReport, inventory.SignalPlugin, "plugin"),
 			discoveredMCPEntriesFromReport(*discoveryReport))
-		if err := publishAgentSurfaceRevision(ctx, emitter, linked, agentSurfaceRevision,
-			inventoryAction(config.ObservabilityV8ManagedAgentInventoryAction), publish); err != nil && firstErr == nil {
+		action := inventoryAction(config.ObservabilityV8ManagedAgentInventoryAction)
+		deferred := deferAgentSurfacePublication(agentSurfaceRevision, func() {
+			// A credential can arrive after the discovery callback and its
+			// context have ended. Use a bounded, independent publication cycle.
+			retryCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+			defer cancel()
+			retry := endpointInventoryCycle{
+				scanID: publish.scanID,
+				cycle:  gate.beginCycle(discoveryScanID, time.Now().UTC(), false),
+			}
+			defer retry.cycle.commit()
+			_ = publishAgentSurfaceRevision(retryCtx, emitter, linked, agentSurfaceRevision, action, retry)
+		})
+		if deferred {
+			publish.cycle.markDegraded()
+		} else if err := publishAgentSurfaceRevision(ctx, emitter, linked, agentSurfaceRevision, action, publish); err != nil && firstErr == nil {
 			firstErr = err
 		}
 	}

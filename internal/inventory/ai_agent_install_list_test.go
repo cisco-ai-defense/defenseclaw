@@ -7,7 +7,10 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"testing"
+
+	"github.com/defenseclaw/defenseclaw/internal/config"
 )
 
 func TestFullManagedScanListsAgentInstallsOnlyWhenAsked(t *testing.T) {
@@ -84,5 +87,42 @@ func TestFullManagedScanListsAgentInstallsOnlyWhenAsked(t *testing.T) {
 	clone := cloneAIDiscoveryReport(report)
 	if len(clone.AgentInstalls) != len(installs) || !clone.AgentInstallsCollected {
 		t.Fatalf("clone dropped the installs: %+v", clone)
+	}
+}
+
+func TestSecureClientAgentInstallScanIncludesProductExtensions(t *testing.T) {
+	home := t.TempDir()
+	cfg := &config.Config{DataDir: t.TempDir(), DeploymentMode: "managed_enterprise"}
+	cfg.AIDiscovery.Enabled = true
+	cfg.AIDiscovery.HomeDirs = []string{home}
+	want := map[string]string{}
+	for connector, extension := range postReleaseExtensionIDs {
+		path := filepath.Join(home, ".vscode", "extensions", extension+"-1.0.0")
+		if err := os.MkdirAll(path, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		want[path] = connector
+	}
+	svc, err := NewContinuousDiscoveryService(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cleanupPreparedDiscoveryService(t, svc)
+	for _, sig := range svc.catalog {
+		if id := postReleaseExtensionIDs[sig.ID]; id != "" && slices.Contains(sig.ExtensionIDs, id) {
+			t.Fatalf("legacy signal catalog contains the product-only extension %s", id)
+		}
+	}
+	installs, _ := svc.collectAgentInstalls()
+	for _, install := range installs {
+		if connector := want[install.Path]; connector != "" {
+			if install.Connector != connector || install.Kind != "editor_extension" {
+				t.Fatalf("invalid product extension inventory: %+v", install)
+			}
+			delete(want, install.Path)
+		}
+	}
+	if len(want) != 0 {
+		t.Fatalf("missing product extensions: %v", want)
 	}
 }

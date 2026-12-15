@@ -105,8 +105,9 @@ func TestAvcAgentIsOffOutsideAIDefense2(t *testing.T) {
 		}(),
 	} {
 		t.Run(name, func(t *testing.T) {
-			withAvcAgentGate(t, false)
+			cfg.DataDir = withAvcAgentGate(t, false)
 			setAvcAgentPosture(cfg)
+			observeAvcAgentToken(avcAgentToken(t, map[string]any{"UCID": testAvcAgentCMID}))
 			if avcAgentActive() {
 				t.Fatal("gate on")
 			}
@@ -145,7 +146,7 @@ func TestAvcAgentIsOffOutsideAIDefense2(t *testing.T) {
 			if got := cursorMCPRuntimeFingerprint("cursor", config.MCPServerEntry{URL: "https://mcp.example.com"}); got != "" {
 				t.Fatalf("runtime fingerprint off the gate: %q", got)
 			}
-			if _, err := os.Stat(filepath.Join(cfg.DataDir, avcAgentStateFile)); cfg.DataDir != "" && !os.IsNotExist(err) {
+			if _, err := os.Stat(filepath.Join(cfg.DataDir, avcAgentStateFile)); !os.IsNotExist(err) {
 				t.Fatalf("state file written off the gate: %v", err)
 			}
 		})
@@ -322,17 +323,17 @@ func TestProductSurfaceOversizedEvidenceDoesNotRetainExpiredTombstone(t *testing
 	active := avcagentid.Install{ID: "urn:cisco:defenseclaw:v1:cmid:" + testAvcAgentCMID + ":product:github.copilot", Connector: "copilot"}
 	avcAgentInstallStateFor([]avcagentid.Install{removed, active}, at)
 	removedAt := at.Add(time.Hour)
-	previous := avcAgentInstallStateFor([]avcagentid.Install{active}, removedAt)
+	previous, _ := avcAgentInstallStateFor([]avcagentid.Install{active}, removedAt)
 	removed.ProductInstallations = make([]avcagentid.ProductInstallation, 65)
 	active.ProductInstallations = make([]avcagentid.ProductInstallation, 65)
 	oversized := []avcagentid.Install{removed, active}
 	expiry := removedAt.Add(avcAgentRemovedRetention)
 
-	before := avcAgentInstallStateFor(oversized, expiry.Add(-time.Second))
+	before, _ := avcAgentInstallStateFor(oversized, expiry.Add(-time.Second))
 	if !reflect.DeepEqual(before, previous) || before[removed.ID].RemovedAt != removedAt.Format(time.RFC3339) {
 		t.Fatalf("oversized evidence disturbed the retained lifecycle state: %#v", before)
 	}
-	after := avcAgentInstallStateFor(oversized, expiry)
+	after, _ := avcAgentInstallStateFor(oversized, expiry)
 	if _, exists := after[removed.ID]; exists {
 		t.Fatal("oversized evidence kept an expired tombstone")
 	}
@@ -377,14 +378,30 @@ func TestAIDefense2ObservedMCPToolRequiresVerifiedOwner(t *testing.T) {
 
 func TestProductSurfaceResolvesWhenCMIDArrivesAfterDiscovery(t *testing.T) {
 	withAvcAgentGate(t, true)
-	refreshAvcAgents(agentInstallTestReport(time.Now(), "initial",
+	revision := refreshAvcAgents(agentInstallTestReport(time.Now(), "initial",
 		inventory.AgentInstall{Connector: "codex", Kind: "binary", Path: "/bin/codex"}))
 	if got := resolveProductSurface("codex"); got.Resolution != avcagentid.Unresolved {
 		t.Fatalf("identity before CMID: %+v", got)
 	}
+	published := make(chan []endpointInventoryComponent, 1)
+	if !deferAgentSurfacePublication(revision, func() {
+		rows, _ := agentInstallComponents(nil, revision)
+		published <- rows
+	}) {
+		t.Fatal("inventory should wait for the CMID")
+	}
 	observeAvcAgentToken(avcAgentToken(t, map[string]any{"UCID": testAvcAgentCMID}))
-	if got := resolveProductSurface("codex"); got.ID != avcagentid.ProductSurfaceID(testAvcAgentCMID, "codex") {
+	want := avcagentid.ProductSurfaceID(testAvcAgentCMID, "codex")
+	if got := resolveProductSurface("codex"); got.ID != want {
 		t.Fatalf("identity after CMID: %+v", got)
+	}
+	select {
+	case rows := <-published:
+		if len(rows) != 1 || rows[0].avcAgentID != want {
+			t.Fatalf("deferred publication did not use the current product surface: %+v", rows)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("CMID arrival did not retry inventory publication")
 	}
 }
 
@@ -446,5 +463,21 @@ func TestProductSurfaceInstallationEvidence(t *testing.T) {
 		if !ok || got.FormFactor != formFactor || got.Version != want.Version {
 			t.Fatalf("installation at %q = %#v, want %s with version %q", want.Path, got, formFactor, want.Version)
 		}
+	}
+}
+
+func TestCursorInventoryFingerprintPreservesArgumentBoundaries(t *testing.T) {
+	withAvcAgentGate(t, true)
+	server := config.MCPServerEntry{Command: "node", Args: []string{"my server.js"}}
+	want := cursorMCPRuntimeFingerprint("cursor", server)
+	argv, ok := cursorMCPInventoryArgv(`node "my server.js"`)
+	if !ok || want == "" || cursorMCPInventoryFingerprint("", argv) != want {
+		t.Fatalf("literal hook command does not match the configured server: %q, %v", argv, ok)
+	}
+	if want == cursorMCPInventoryFingerprint("", []string{"node", "my", "server.js"}) {
+		t.Fatal("different argument boundaries use the same fingerprint")
+	}
+	if _, ok := cursorMCPInventoryArgv(`node script | other`); ok {
+		t.Fatal("compound command was treated as literal argv")
 	}
 }

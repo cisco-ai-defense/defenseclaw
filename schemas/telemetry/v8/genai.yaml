@@ -504,7 +504,7 @@ attributes:
   introduced_in: telemetry-registry-v4
 - id: defenseclaw.agent.avc.resolution
   type: string
-  brief: How far a runtime record's agent installation is known
+  brief: Whether the runtime record resolves to a discovered agent product surface
   examples:
   - resolved
   stability: stable
@@ -519,7 +519,7 @@ attributes:
       - resolved
       - ambiguous
       - unresolved
-    notes: resolved when the hook's claimed executable, or the connector's only install, names one discovered install; ambiguous for several installs and no deciding claim; unresolved before discovery, without a device ID, for an unknown class or for a claim no discovered install matches. Set only under the AI Defense 2.0 contracts
+    notes: resolved when the authenticated connector names a discovered product with a device ID. Multiple installations can share that product surface. unresolved when discovery, device identity or the product mapping is missing. ambiguous is retained for compatibility with older records. Set only under the AI Defense 2.0 contracts
   introduced_in: telemetry-registry-v4
 - id: defenseclaw.agent.class.id
   type: string

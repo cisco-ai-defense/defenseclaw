@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/defenseclaw/defenseclaw/internal/avcagentid"
 	"github.com/defenseclaw/defenseclaw/internal/gatewaylog"
 )
 
@@ -16,6 +17,7 @@ func TestProjectManagedVerdictCarriesAvcAgent(t *testing.T) {
 	var event gatewaylog.Event
 	var projection managedCompatibilityProjection
 	body := verdictBody(map[string]any{
+		"defenseclaw.agent.surface_id":     avcagentid.ProductSurfaceID("dev-1", "claudecode"),
 		"defenseclaw.agent.avc.agent_id":   testAvcAgentID,
 		"defenseclaw.agent.avc.resolution": "resolved",
 		"defenseclaw.agent.class.id":       "urn:cisco:avc:agent-class:claude-code",
@@ -35,6 +37,7 @@ func TestProjectManagedVerdictWithoutAvcAgentIsUnchanged(t *testing.T) {
 	for name, extra := range map[string]map[string]any{
 		"none": nil,
 		"malformed": {
+			"defenseclaw.agent.surface_id":     "urn:cisco:defenseclaw:v1:cmid:dev-1:product:invalid product",
 			"defenseclaw.agent.avc.agent_id":   "agt-0123456789abcdef",
 			"defenseclaw.agent.avc.resolution": "maybe",
 			"defenseclaw.agent.class.id":       "claude-code",
