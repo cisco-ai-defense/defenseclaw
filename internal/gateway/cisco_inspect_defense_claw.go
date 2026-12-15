@@ -299,6 +299,12 @@ func (c *CiscoDefenseClawInspectClient) Inspect(ctx context.Context, messages []
 	// outcome (onOutcome below) is what tells /health and the endpoint
 	// health report whether inspection works, as for the standalone client.
 
+	// An AI Defense 2.0 tenant inspects a step from a resolved agent product
+	// through Agent Inspect; every other request takes the v1 path below.
+	if body, agentID, ok := agentInspectTarget(ctx, messages); ok {
+		return c.inspectAgent(ctx, runtime, tok, body, agentID)
+	}
+
 	// Body: messages[].content is the DefenseClaw MessageContent shape
 	// ({"text": ...}), matching the proto and the sample curl in the
 	// task description. No device_id — cloud derives the device from the
@@ -355,18 +361,7 @@ func (c *CiscoDefenseClawInspectClient) Inspect(ctx context.Context, messages []
 		onValidationError: defenseClawInspectUserFallback(sentUser, payload, &identityRetry),
 		validationRetries: validationRetries,
 		onOutcome:         c.notifyAvailability,
-		onUnauthorized: func(retryCtx context.Context) bool {
-			c.provider.Invalidate()
-			ctx, cancel := context.WithTimeout(retryCtx, c.timeout)
-			defer cancel()
-			fresh, err := c.provider.Token(ctx)
-			if err != nil || fresh == "" || fresh == currentToken {
-				// No new credential available; don't loop.
-				return false
-			}
-			currentToken = fresh
-			return true
-		},
+		onUnauthorized:    c.refreshTokenOnUnauthorized(&currentToken),
 	})
 	identityRetry.recordRejection(verdict, c.endpoint)
 	if verdict == nil {

@@ -646,6 +646,13 @@ func (a *APIServer) logAIDToolCallTextOnly(
 	if nameIsLabel || strings.TrimSpace(toolName) == "" {
 		tool = "<none>"
 	}
+	if agentInspectRoutesToolCall(ctx) {
+		// Agent Inspect takes the arguments as a string when they are not a
+		// JSON object, so the call keeps its tool step there.
+		fmt.Fprintf(os.Stderr, "[aid] PreToolUse sent to Agent Inspect as a tool call: connector=%s event=%s tool=%s v1_text_reason=%s\n",
+			connectorName, aidLogEvent(event), tool, reason)
+		return
+	}
 	fmt.Fprintf(os.Stderr, "[aid] PreToolUse sent as text only: connector=%s event=%s tool=%s reason=%s\n",
 		connectorName, aidLogEvent(event), tool, reason)
 }
@@ -688,7 +695,7 @@ func aidLogQuoted(s string) string {
 // logAIDToolCallCarried records the shape of a tool call sent to AID: the
 // tool name, the id and whether the agent reported it, the argument keys and
 // the message order. Never argument values, which carry commands and content.
-func logAIDToolCallCarried(call aidToolCall, wireID string) {
+func logAIDToolCallCarried(ctx context.Context, call aidToolCall, wireID string) {
 	idSource := "agent"
 	if call.ID == "" {
 		idSource = "derived"
@@ -710,9 +717,13 @@ func logAIDToolCallCarried(call aidToolCall, wireID string) {
 	}
 	// The name, id and argument keys come from the agent: aidLogQuoted quotes
 	// and bounds them.
-	fmt.Fprintf(os.Stderr, "[aid] PreToolUse sent as a tool call: connector=%s event=%s tool=%s id=%s (%s) arg_keys=[%s]%s wire=%s messages=[assistant:tool_calls, user:text]\n",
+	wire := connector.AIDWireVersionChatToolCalls + " messages=[assistant:tool_calls, user:text]"
+	if agentInspectRoutesToolCall(ctx) {
+		wire = "agent-inspect hook_point=" + agentHookPreTool + " step=" + agentStepToolCall
+	}
+	fmt.Fprintf(os.Stderr, "[aid] PreToolUse sent as a tool call: connector=%s event=%s tool=%s id=%s (%s) arg_keys=[%s]%s wire=%s\n",
 		call.Connector, aidLogEvent(call.Event), aidLogQuoted(call.Name), aidLogQuoted(wireID), idSource,
-		strings.Join(keys, " "), moreKeys, connector.AIDWireVersionChatToolCalls)
+		strings.Join(keys, " "), moreKeys, wire)
 }
 
 // hookAIDInspectTool sends the invocation as a tool call ahead of the text form,
@@ -821,7 +832,7 @@ func (a *APIServer) hookAIDInspectToolCallWithSubmission(
 		a.logAIDToolCallTextOnly(ctx, call.Connector, call.Event, call.Name, false, "oversized")
 		return a.hookAIDInspectWithSubmission(ctx, call.Name, content)
 	}
-	logAIDToolCallCarried(call, wireID)
+	logAIDToolCallCarried(ctx, call, wireID)
 	defer yieldHookRunSlot(ctx)()
 	return inspector.Inspect(ctx, []ChatMessage{
 		{Role: "assistant", ToolCalls: toolCalls},
@@ -1302,6 +1313,7 @@ func (a *APIServer) inspectTrustedToolPolicyCtx(
 			// AID reads this call on its own reading (skipAID).
 			return &ToolInspectVerdict{Action: "allow", Severity: "NONE", Findings: []string{}}
 		}
+		ctx = withAgentInspectStep(ctx, agentToolCallStep(req.Tool, req.toolUseID, req.Args, req.toolNameIsLabel))
 		if reason := toolCallNotCarriedReason(req); reason != "" {
 			a.logAIDToolCallTextOnly(ctx, req.Connector, req.hookEvent, req.Tool, req.toolNameIsLabel, reason)
 			return a.inspectManagedAIDOnly(ctx, req.Tool, string(req.Args))
@@ -2278,6 +2290,9 @@ func (a *APIServer) inspectMessageContent(ctx context.Context, req *ToolInspectR
 	// Skip the connector regex packs and the judge lane; AID inspects the
 	// message content directly and a nil AID verdict fails open.
 	if a.managedAIDOnly() {
+		if step, ok := agentMessageStep(ctx, req); ok {
+			ctx = withAgentInspectStep(ctx, step)
+		}
 		verdict := a.inspectManagedAIDOnly(ctx, "message", content)
 		if req.contentScope == ruleContentScopeSource {
 			clampSourceScopeVerdict(verdict)

@@ -866,6 +866,9 @@ func (g *GuardrailInspector) inspectStrategySingle(ctx context.Context, strategy
 		// the sole decision-maker. Local regex, judge, and OPA are all
 		// skipped; a request AID cannot decide fails open. See
 		// inspectManagedAIDOnly.
+		if step, ok := agentModelStep(direction); ok {
+			ctx = withAgentInspectStep(ctx, step)
+		}
 		return g.inspectManagedAIDOnly(
 			ctx,
 			direction,
