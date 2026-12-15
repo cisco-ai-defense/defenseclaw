@@ -3322,7 +3322,7 @@ attributes:
   examples: [/opt/homebrew/bin/claude, /Applications/Cursor.app]
   stability: stable
   owner: defenseclaw
-  field_class: metadata
+  field_class: path
   sensitivity: internal
   cardinality: high
   normalization:

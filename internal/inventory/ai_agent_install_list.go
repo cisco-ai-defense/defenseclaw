@@ -28,8 +28,6 @@ type AgentInstall struct {
 	// folder, an application bundle, or an editor extension folder. It is
 	// never resolved through links.
 	Path string
-	// Target is the file a linked Path points at, "" when Path is no link.
-	Target string
 	// Display is the privacy-reduced location (installLocation): "~/rel"
 	// under a scanned home, else an absolute system path, else "".
 	Display string
@@ -86,11 +84,6 @@ func (s *ContinuousDiscoveryService) collectAgentInstalls() ([]AgentInstall, boo
 		}
 		if kind == "application" && runtime.GOOS == "darwin" {
 			install.Version = claudeDesktopBundleVersion(path)
-		}
-		if info, err := os.Lstat(path); err == nil && info.Mode()&os.ModeSymlink != 0 {
-			if target, err := filepath.EvalSymlinks(path); err == nil && target != path {
-				install.Target = target
-			}
 		}
 		out = append(out, install)
 	}

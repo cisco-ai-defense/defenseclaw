@@ -306,13 +306,19 @@ Enable it when the receiving deployment supports product inventory.
 
 DefenseClaw reports one agent surface per device and published IdFab product
 key. Each entry on the surface preserves the discovered installation path for
-matching with AVC. Claude Code and local Cowork share one surface. Connectors
-without a published product key remain unresolved.
+matching with AVC. Claude Code and local Cowork share one surface. The Claude
+desktop app has its own surface. Connectors without a published product key
+remain unresolved.
 
 A complete scan updates the surface and its installation list. When the last
 installation disappears, DefenseClaw retains the removal record for seven days
 and can resend it during that period. Incomplete scans preserve the last complete
-inventory. The inspection request includes the product surface ID once the
+inventory.
+
+On Windows, the managed scan finds native binaries on the gateway service's
+PATH. A native binary installed only in a user profile can remain unresolved.
+
+The inspection request includes the product surface ID once the
 authenticated connector and discovered product resolve with a valid CMID.
 Until then the request reports unresolved attribution.
 

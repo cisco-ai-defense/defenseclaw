@@ -30,6 +30,9 @@ func productInventorySurfaces(cmid string, found []inventory.AgentInstall) []pro
 	seenLocations := make(map[[2]string]struct{})
 	for _, item := range found {
 		connector := canonicalSurfaceConnector(item.Connector)
+		if item.Kind == "application" && avcagentid.InstallClassSlug(connector, item.Path, avcagentid.TypeApp) == "claude-desktop" {
+			connector = "claudedesktop"
+		}
 		key := avcagentid.ProductKey(connector)
 		if key == "" || strings.TrimSpace(item.Path) == "" {
 			continue

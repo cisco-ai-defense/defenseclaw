@@ -196,6 +196,12 @@ func avcAgentInstallStateFor(installs []avcagentid.Install, now time.Time) map[s
 	changed := false
 	for _, install := range installs {
 		prior, ok := avcAgentKnownInstalls[install.ID]
+		if !agentSurfaceInstallationsFit(install.ProductInstallations) {
+			if ok && len(next) < maxAvcAgentKnown {
+				next[install.ID] = prior
+			}
+			continue
+		}
 		known := avcAgentKnown{
 			FirstSeen: prior.FirstSeen, LastSeen: at, Connector: install.Connector, Type: string(install.Type),
 			DisplayLocation: install.DisplayLocation, Publisher: install.Publisher,

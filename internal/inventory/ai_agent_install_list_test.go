@@ -69,10 +69,10 @@ func TestFullManagedScanListsAgentInstallsOnlyWhenAsked(t *testing.T) {
 	for _, install := range installs {
 		byPath[install.Path] = install
 	}
-	if got := byPath[link]; got.Target == "" || got.Connector != "codex" || got.Kind != "binary" || got.Vendor != "OpenAI" {
+	if got := byPath[link]; got.Path != link || got.Connector != "codex" || got.Kind != "binary" || got.Vendor != "OpenAI" {
 		t.Fatalf("linked install = %+v (all %+v)", got, installs)
 	}
-	if got := byPath[filepath.Join(home, ".local", "bin", "dc-test-agent")]; got.Target != "" || got.Display != "~/.local/bin/dc-test-agent" {
+	if got := byPath[filepath.Join(home, ".local", "bin", "dc-test-agent")]; got.Display != "~/.local/bin/dc-test-agent" {
 		t.Fatalf("home install = %+v", got)
 	}
 	if got := byPath[extension]; got.Kind != "editor_extension" {

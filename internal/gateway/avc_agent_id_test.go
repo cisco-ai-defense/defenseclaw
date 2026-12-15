@@ -18,9 +18,9 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/avcagentid"
 	"github.com/defenseclaw/defenseclaw/internal/config"
-	"github.com/defenseclaw/defenseclaw/internal/gateway/connector/hookexec"
 	"github.com/defenseclaw/defenseclaw/internal/inventory"
 	"github.com/defenseclaw/defenseclaw/internal/observability"
+	"github.com/defenseclaw/defenseclaw/internal/useridentity"
 )
 
 const testAvcAgentCMID = "c7a1e4f2-3b9d-4e8a-bf15-6d2c0a9e7b34"
@@ -71,16 +71,24 @@ func withAvcAgentGate(t *testing.T, on bool) string {
 
 var defaultAvcAgentGOOS = avcAgentGOOS
 
-func registerTestInstalls(t *testing.T, installs ...inventory.AgentInstall) {
+func registerTestInstalls(t *testing.T, installs ...inventory.AgentInstall) uint64 {
 	t.Helper()
 	observeAvcAgentToken(avcAgentToken(t, map[string]any{"UCID": testAvcAgentCMID}))
-	refreshAvcAgents(&inventory.AIDiscoveryReport{AgentInstalls: installs, AgentInstallsCollected: true})
+	return refreshAvcAgents(agentInstallTestReport(time.Now(), "current", installs...))
+}
+
+func agentInstallTestReport(at time.Time, scanID string, installs ...inventory.AgentInstall) *inventory.AIDiscoveryReport {
+	return &inventory.AIDiscoveryReport{
+		Summary:                inventory.AIDiscoverySummary{ScanID: scanID, ScannedAt: at},
+		AgentInstallsCollected: true,
+		AgentInstalls:          installs,
+	}
 }
 
 func hookHeader(executable string) http.Header {
 	header := http.Header{}
 	if executable != "" {
-		header.Set(hookexec.AgentExecutableHeader, executable)
+		header.Set("X-DefenseClaw-Agent-Executable", executable)
 	}
 	return header
 }
@@ -190,12 +198,13 @@ func TestCursorObservedMCPToolBindsByRuntimeFingerprint(t *testing.T) {
 		{id: "srv-unknown", componentType: "mcp_server", agentConnector: "cursor", mcpRuntimeServerName: "notes"},
 	}
 	rows := bindObservedMCPToolParents([]endpointInventoryComponent{
-		{componentType: "mcp_tool", mcpToolSource: "observed", agentConnector: "cursor", userID: "501", mcpRuntimeServerName: probe.ServerName},
-		{componentType: "mcp_tool", mcpToolSource: "observed", agentConnector: "cursor", userID: "502", mcpRuntimeServerName: "notes"},
-		{componentType: "mcp_tool", mcpToolSource: "observed", agentConnector: "codex", userID: "501", mcpRuntimeServerName: "dup"},
+		{componentType: "mcp_tool", mcpToolSource: "observed", agentConnector: "cursor", userID: "501", mcpRuntimeServerName: probe.ServerName, observedMCPOwnerVerified: true},
+		{componentType: "mcp_tool", mcpToolSource: "observed", agentConnector: "cursor", userID: "502", mcpRuntimeServerName: "notes", observedMCPOwnerVerified: true},
+		{componentType: "mcp_tool", mcpToolSource: "observed", agentConnector: "codex", userID: "501", mcpRuntimeServerName: "dup", observedMCPOwnerVerified: true},
 		{componentType: "mcp_tool", mcpToolSource: "observed", agentConnector: "cursor", mcpRuntimeServerName: "notes"},
+		{componentType: "mcp_tool", mcpToolSource: "observed", agentConnector: "cursor", userID: "501", mcpRuntimeServerName: probe.ServerName},
 	}, servers, map[string]struct{}{"srv-alice": {}, "srv-codex-1": {}, "srv-unknown": {}})
-	for i, want := range []string{"srv-alice", "", "", ""} {
+	for i, want := range []string{"srv-alice", "", "", "", ""} {
 		if rows[i].mcpToolParentID != want {
 			t.Errorf("row %d parent = %q, want %q", i, rows[i].mcpToolParentID, want)
 		}
@@ -208,16 +217,16 @@ func TestCursorObservedMCPToolBindsByRuntimeFingerprint(t *testing.T) {
 
 func TestProductSurfaceGroupsInstallsAndCorrelatesHooks(t *testing.T) {
 	withAvcAgentGate(t, true)
-	registerTestInstalls(t,
+	revision := registerTestInstalls(t,
 		inventory.AgentInstall{Connector: "codex", Kind: "application", Path: "/Applications/Codex.app", Version: "1.1"},
 		inventory.AgentInstall{Connector: "codex", Kind: "binary", Path: "/Users/élise/.local/bin/codex", Version: "2.3"},
 		inventory.AgentInstall{Connector: "claudecode", Kind: "binary", Path: "/bin/claude"},
-		inventory.AgentInstall{Connector: "cowork", Kind: "application", Path: "/Applications/Claude.app"},
+		inventory.AgentInstall{Connector: "claudecode", Kind: "application", Path: "/Applications/Claude.app"},
 		inventory.AgentInstall{Connector: "copilot", Kind: "editor_extension", Path: "/Users/élise/.vscode/extensions/github.copilot"},
 		inventory.AgentInstall{Connector: "zeptoclaw", Kind: "binary", Path: "/bin/zeptoclaw"},
 	)
-	rows, ok := agentInstallComponents(nil, time.Now())
-	if !ok || len(rows) != 3 {
+	rows, ok := agentInstallComponents(nil, revision)
+	if !ok || len(rows) != 4 {
 		t.Fatalf("product records = %d, complete = %t", len(rows), ok)
 	}
 	byConnector := make(map[string]endpointInventoryComponent)
@@ -243,6 +252,12 @@ func TestProductSurfaceGroupsInstallsAndCorrelatesHooks(t *testing.T) {
 	if block := avcAgentInspectBlock(ctx); block["agent_id"] != want || block["product_key"] != "openai.codex" {
 		t.Fatalf("product attribution = %#v", block)
 	}
+	desktop := byConnector["claudedesktop"]
+	if desktop.agentClassID != "anthropic.claude-desktop" || len(desktop.productInstallations) != 1 ||
+		desktop.productInstallations[0].Location != "/Applications/Claude.app" ||
+		len(byConnector["claudecode"].productInstallations) != 1 {
+		t.Fatalf("Desktop and CLI must be distinct surfaces: %#v", byConnector)
+	}
 	if got := resolveProductSurface("cowork").ID; got != byConnector["claudecode"].avcAgentID {
 		t.Fatalf("Cowork identity = %q", got)
 	}
@@ -261,36 +276,83 @@ func TestProductSurfaceGroupsInstallsAndCorrelatesHooks(t *testing.T) {
 
 func TestProductSurfaceDeletionRequiresCompleteSnapshot(t *testing.T) {
 	withAvcAgentGate(t, true)
+	observeAvcAgentToken(avcAgentToken(t, map[string]any{"UCID": testAvcAgentCMID}))
 	item := inventory.AgentInstall{Connector: "codex", Kind: "binary", Path: "/opt/bin/codex"}
-	registerTestInstalls(t, item)
 	at := time.Now().UTC()
-	initial, _ := agentInstallComponents(nil, at)
-	refreshAvcAgents(&inventory.AIDiscoveryReport{
-		AgentInstallsCollected: true,
-		Summary:                inventory.AIDiscoverySummary{Result: aiDiscoveryResultPartial, Errors: 1},
-	})
-	partial, _ := agentInstallComponents(nil, at.Add(time.Minute))
-	if len(partial) != 1 || partial[0].agentSurfaceDeletedAt != "" {
+	initialReport := agentInstallTestReport(at, "initial", item)
+	revision := refreshAvcAgents(initialReport)
+	initial, ok := agentInstallComponents(nil, revision)
+	if !ok || len(initial) != 1 {
+		t.Fatalf("initial product snapshot = %#v", initial)
+	}
+
+	partial := agentInstallTestReport(at.Add(time.Minute), "partial")
+	partial.Summary.Result = aiDiscoveryResultPartial
+	if got := refreshAvcAgents(partial); got != 0 {
+		t.Fatalf("a partial scan registered revision %d", got)
+	}
+	stillActive, _ := agentInstallComponents(nil, revision)
+	if len(stillActive) != 1 || stillActive[0].agentSurfaceDeletedAt != "" {
 		t.Fatal("a partial scan retired the product")
 	}
-	registerTestInstalls(t)
-	removed, _ := agentInstallComponents(nil, at.Add(time.Hour))
-	if len(removed) != 1 || removed[0].agentSurfaceDeletedAt == "" ||
+
+	removedReport := agentInstallTestReport(at.Add(time.Hour), "removed")
+	removedRevision := refreshAvcAgents(removedReport)
+	if _, ok := agentInstallComponents(nil, revision); ok {
+		t.Fatal("an older callback can still commit after a newer report registers")
+	}
+	removed, _ := agentInstallComponents(nil, removedRevision)
+	if len(removed) != 1 || removed[0].agentSurfaceDeletedAt != at.Add(time.Hour).Format(time.RFC3339) ||
 		removed[0].avcAgentID != initial[0].avcAgentID || len(removed[0].productInstallations) != 0 {
 		t.Fatal("missing last install did not produce a product tombstone")
 	}
-	replay, _ := agentInstallComponents(nil, at.Add(2*time.Hour))
-	if len(replay) != 1 || replay[0].agentSurfaceDeletedAt != removed[0].agentSurfaceDeletedAt {
-		t.Fatal("replayed tombstone changed its deletion time")
+	if got := refreshAvcAgents(initialReport); got != 0 || resolveProductSurface("codex").Resolution == avcagentid.Resolved {
+		t.Fatal("an older complete report revived a removed product")
+	}
+	retry := refreshAvcAgents(removedReport)
+	if replay, ok := agentInstallComponents(nil, retry); !ok || !reflect.DeepEqual(replay, removed) {
+		t.Fatal("an unchanged scan must still be able to retry publishing its tombstone")
+	}
+}
+
+func TestProductSurfaceTimestampComesFromItsOwnReport(t *testing.T) {
+	withAvcAgentGate(t, true)
+	observeAvcAgentToken(avcAgentToken(t, map[string]any{"UCID": testAvcAgentCMID}))
+	at := time.Now().UTC().Truncate(time.Second)
+	older := refreshAvcAgents(agentInstallTestReport(at, "empty"))
+	newer := refreshAvcAgents(agentInstallTestReport(at.Add(time.Second), "found",
+		inventory.AgentInstall{Connector: "codex", Kind: "binary", Path: "/bin/codex"}))
+	if _, ok := agentInstallComponents(nil, older); ok {
+		t.Fatal("superseded callback obtained the newer registry")
+	}
+	rows, ok := agentInstallComponents(nil, newer)
+	want := at.Add(time.Second).Format(time.RFC3339)
+	if !ok || len(rows) != 1 || rows[0].agentInstallFirstSeen != want || rows[0].agentSurfaceLastSeen != want {
+		t.Fatalf("new observation timestamps = %#v, want %s", rows, want)
+	}
+}
+
+func TestAIDefense2ObservedMCPToolRequiresVerifiedOwner(t *testing.T) {
+	withAvcAgentGate(t, true)
+	previous := secureClientUserAttribution.Load()
+	setSecureClientUserAttribution(true)
+	t.Cleanup(func() { setSecureClientUserAttribution(previous) })
+	user := secureClientUser{ID: "501", IDKind: useridentity.KindPOSIXUID, Assurance: useridentity.AssuranceClaimed}
+	ctx := context.WithValue(context.Background(), secureClientUserContextKey{}, user)
+	if owner := observedMCPToolOwner(ctx, nil); owner.ID != "" || owner.observedOwnerVerified {
+		t.Fatalf("claimed owner reached inventory: %+v", owner)
+	}
+	user.Assurance = useridentity.AssuranceVerified
+	ctx = context.WithValue(ctx, secureClientUserContextKey{}, user)
+	if owner := observedMCPToolOwner(ctx, nil); owner.ID != user.ID || !owner.observedOwnerVerified {
+		t.Fatalf("verified owner = %+v", owner)
 	}
 }
 
 func TestProductSurfaceResolvesWhenCMIDArrivesAfterDiscovery(t *testing.T) {
 	withAvcAgentGate(t, true)
-	refreshAvcAgents(&inventory.AIDiscoveryReport{
-		AgentInstallsCollected: true,
-		AgentInstalls:          []inventory.AgentInstall{{Connector: "codex", Kind: "binary", Path: "/bin/codex"}},
-	})
+	refreshAvcAgents(agentInstallTestReport(time.Now(), "initial",
+		inventory.AgentInstall{Connector: "codex", Kind: "binary", Path: "/bin/codex"}))
 	if got := resolveProductSurface("codex"); got.Resolution != avcagentid.Unresolved {
 		t.Fatalf("identity before CMID: %+v", got)
 	}
@@ -307,6 +369,12 @@ func TestAgentSurfaceInventoryBounds(t *testing.T) {
 	}
 	if !agentSurfaceInstallationsFit(rows) || agentSurfaceInstallationsFit(append(rows, rows[0])) {
 		t.Fatal("installation evidence must fit the managed ingestion limit")
+	}
+	for i := range rows {
+		rows[i] = avcagentid.ProductInstallation{Location: "/example/" + strings.Repeat("\\", 600), Version: "1.2", FormFactor: "CLI"}
+	}
+	if agentSurfaceInstallationsFit(rows) {
+		t.Fatal("encoded JSON can exceed the byte budget even when all individual paths fit")
 	}
 	rows[0].Location = "/example/\xff/codex"
 	if agentSurfaceInstallationsFit(rows) {

@@ -27,14 +27,20 @@ const endpointAgentInstallSource = "endpoint_agent_surface_inventory"
 
 var avcAgentDiscovery struct {
 	sync.Mutex
-	complete bool
-	installs []inventory.AgentInstall
+	complete   bool
+	installs   []inventory.AgentInstall
+	observedAt time.Time
+	scanID     string
+	cmid       string
+	revision   uint64
 }
 
 func clearAvcAgentDiscovery() {
 	avcAgentDiscovery.Lock()
 	defer avcAgentDiscovery.Unlock()
 	avcAgentDiscovery.complete, avcAgentDiscovery.installs = false, nil
+	avcAgentDiscovery.observedAt, avcAgentDiscovery.scanID, avcAgentDiscovery.cmid = time.Time{}, "", ""
+	avcAgentDiscovery.revision++
 	avcAgents.Replace(nil)
 	avcAgentsScanned.Store(false)
 }
@@ -47,6 +53,7 @@ func refreshAvcAgentDiscoveryLocked() {
 	}
 	cmid := avcAgentCMID.CMID()
 	avcAgents.Replace(avcAgentInstallsFrom(avcAgentGOOS, cmid, avcAgentDiscovery.installs))
+	avcAgentDiscovery.cmid = cmid
 	avcAgentsScanned.Store(cmid != "")
 }
 
@@ -62,25 +69,45 @@ func avcAgentInstallsFrom(_ string, cmid string, found []inventory.AgentInstall)
 	return current
 }
 
-// refreshAvcAgents registers the installs of a full scan's report. A
-// report that did not list installs (a process tick, or the gate was off
-// when it ran) keeps the registered ones.
-func refreshAvcAgents(report *inventory.AIDiscoveryReport) {
-	if !avcAgentActive() || report == nil || !report.AgentInstallsCollected || report.Summary.Errors != 0 || report.Summary.Result == aiDiscoveryResultPartial {
-		return
+// refreshAvcAgents registers a complete report and returns its revision.
+// Replaying the same report can retry publication without advancing discovery.
+func refreshAvcAgents(report *inventory.AIDiscoveryReport) (revision uint64) {
+	if !avcAgentActive() || report == nil || !report.AgentInstallsCollected ||
+		report.Summary.Errors != 0 || report.Summary.Result == aiDiscoveryResultPartial {
+		return 0
 	}
 	defer func() {
 		if r := recover(); r != nil {
+			revision = 0
 			secureClientUserWarnf("agent installs not registered after a panic: %v", r)
 		}
 	}()
 	avcAgentDiscovery.Lock()
 	defer avcAgentDiscovery.Unlock()
-	if avcAgentActive() {
-		avcAgentDiscovery.complete = true
-		avcAgentDiscovery.installs = slices.Clone(report.AgentInstalls)
-		refreshAvcAgentDiscoveryLocked()
+	if !avcAgentActive() {
+		return 0
 	}
+	at, scanID := report.Summary.ScannedAt, report.Summary.ScanID
+	if at.IsZero() {
+		return 0
+	}
+	if avcAgentDiscovery.complete {
+		switch {
+		case at.Before(avcAgentDiscovery.observedAt):
+			return 0
+		case at.Equal(avcAgentDiscovery.observedAt):
+			if scanID == avcAgentDiscovery.scanID {
+				return avcAgentDiscovery.revision
+			}
+			return 0
+		}
+	}
+	avcAgentDiscovery.complete = true
+	avcAgentDiscovery.observedAt, avcAgentDiscovery.scanID = at, scanID
+	avcAgentDiscovery.installs = slices.Clone(report.AgentInstalls)
+	avcAgentDiscovery.revision++
+	refreshAvcAgentDiscoveryLocked()
+	return avcAgentDiscovery.revision
 }
 
 // A complete product row must fit the same installation limits as the
@@ -90,12 +117,28 @@ func agentSurfaceInstallationsFit(installations []avcagentid.ProductInstallation
 	if len(installations) > 64 {
 		return false
 	}
+	type entry struct {
+		Location   string `json:"location"`
+		Version    string `json:"version,omitempty"`
+		FormFactor string `json:"form_factor,omitempty"`
+	}
+	items := make([]entry, 0, len(installations))
 	for _, item := range installations {
 		if len(item.Location) > 4096 || !utf8.ValidString(item.Location) || strings.ContainsRune(item.Location, 0) {
 			return false
 		}
+		items = append(items, entry{item.Location, agentSurfaceInstallationVersion(item.Version), item.FormFactor})
 	}
-	return true
+	encoded, err := json.Marshal(items)
+	// Matches defenseclaw.agent.installations in the telemetry registry.
+	return err == nil && len(encoded) <= 65536
+}
+
+func agentSurfaceInstallationVersion(version string) string {
+	if len(version) > 256 || !utf8.ValidString(version) || strings.ContainsRune(version, 0) {
+		return ""
+	}
+	return strings.TrimSpace(version)
 }
 
 // stampAvcAgentIDs sets defenseclaw.agent.avc.agent_ids on every row of a
@@ -144,21 +187,21 @@ func avcAgentUsersOf(collections ...[]endpointInventoryComponent) map[string]map
 // maxAvcAgentUsers bounds defenseclaw.agent.install.users.
 const maxAvcAgentUsers = 32
 
-// agentInstallComponents is one agent_install row per registered install,
-// with the accounts whose components link to it and the time it was first
-// discovered, plus one removal row (defenseclaw.agent.discovery.installed
-// false) per install of this device that an earlier scan reported and the
-// latest full scan did not find. That is how the endpoint visibility agent
-// reports an install that went away or whose ID changed (a new class or
-// location rule): the old ID is removed and the new one installed. It
-// reports false, and no rows, until a full scan registered installs under a
-// known device ID in this process.
-func agentInstallComponents(users map[string]map[string]struct{}, now time.Time) ([]endpointInventoryComponent, bool) {
-	if !avcAgentsScanned.Load() {
+// Serialize publication of product surfaces so a delayed older callback
+// cannot emit after a newer observation. This lock is only on the AID 2.0
+// inventory path and is independent of the hot-path registry.
+var agentSurfacePublishMu sync.Mutex
+
+// agentInstallComponents computes lifecycle changes and rows using only the
+// still-current revision, its timestamp, and its product registry.
+func agentInstallComponents(users map[string]map[string]struct{}, revision uint64) ([]endpointInventoryComponent, bool) {
+	avcAgentDiscovery.Lock()
+	defer avcAgentDiscovery.Unlock()
+	if revision == 0 || revision != avcAgentDiscovery.revision || !avcAgentActive() || !avcAgentsScanned.Load() {
 		return nil, false
 	}
 	installs := avcAgents.Installs()
-	known := avcAgentInstallStateFor(installs, now)
+	known := avcAgentInstallStateFor(installs, avcAgentDiscovery.observedAt)
 	rows := make([]endpointInventoryComponent, 0, len(known))
 	for _, install := range installs {
 		var linked []string
@@ -192,7 +235,7 @@ func agentInstallComponents(users map[string]map[string]struct{}, now time.Time)
 			avcAgentUsers:               linked,
 		})
 	}
-	cmid := avcAgentCMID.CMID()
+	cmid := avcAgentDiscovery.cmid
 	for id, entry := range known {
 		if entry.RemovedAt == "" || entry.Connector == "" {
 			continue
@@ -267,14 +310,12 @@ func applyAvcAgentComponentFields(input *observability.LogAIComponentObservedInp
 		input.DefenseClawAgentSurfaceID = observability.Present(component.avcAgentID)
 	}
 	if component.componentType == "agent_surface" {
+		// The managed inventory action is reserved to AI Defense. AVC
+		// matching needs the verbatim path in this installation array.
 		items := make([]observability.TelemetryStructuredDefenseClawAgentInstallation, 0, len(component.productInstallations))
 		for _, installation := range component.productInstallations {
-			version := installation.Version
-			if len(version) > 256 || !utf8.ValidString(version) || strings.ContainsRune(version, 0) {
-				version = ""
-			}
 			items = append(items, observability.TelemetryStructuredDefenseClawAgentInstallation{
-				Location: installation.Location, Version: aiDiscoveryV8OptionalText(version),
+				Location: installation.Location, Version: aiDiscoveryV8OptionalText(agentSurfaceInstallationVersion(installation.Version)),
 				FormFactor: aiDiscoveryV8OptionalText(installation.FormFactor),
 			})
 		}

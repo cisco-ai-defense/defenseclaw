@@ -448,16 +448,14 @@ func cursorMCPProbeServerName(name string) bool {
 	return true
 }
 
-// observedMCPToolOwner is the account an observed MCP tool call is recorded
-// for. Under the AI Defense 2.0 contracts the account the kernel named as
-// the hook's caller wins over the hook's own header, which may name another
-// one. Otherwise the hook header's account; a payload-only
-// identity is not sufficient for a multi-user inventory join, so the
-// connector and runtime server are kept without it rather than attributed
-// to a claimed account.
+// observedMCPToolOwner uses verified Secure Client ownership for AI Defense
+// 2.0 joins. Other deployments retain their existing attribution.
 func observedMCPToolOwner(ctx context.Context, payload map[string]interface{}) llmEventUser {
-	if user, ok := secureClientUserFromContext(ctx); ok && avcAgentActive() && user.Assurance == useridentity.AssuranceVerified {
-		return llmEventUser{ID: user.ID, IDKind: user.IDKind, Name: user.Name}
+	if avcAgentActive() {
+		if user, ok := secureClientUserFromContext(ctx); ok && user.Assurance == useridentity.AssuranceVerified {
+			return llmEventUser{ID: user.ID, IDKind: user.IDKind, Name: user.Name, observedOwnerVerified: true}
+		}
+		return llmEventUser{}
 	}
 	user := resolveHookUser(ctx, payload)
 	if user.IDKind == "" {
@@ -1124,6 +1122,9 @@ func (m *mcpToolInventory) observedComponents() ([]endpointInventoryComponent, b
 		}
 		connectorName, serverName := parts[0], parts[2]
 		owner := m.observedOwners[key]
+		if avcAgentActive() && !owner.observedOwnerVerified {
+			owner = llmEventUser{}
+		}
 		partial = partial || m.observedPartial[key] || len(m.pendingObserved[key]) > 0
 		names := make([]string, 0, len(m.observed[key]))
 		for name := range m.observed[key] {
@@ -1142,6 +1143,7 @@ func (m *mcpToolInventory) observedComponents() ([]endpointInventoryComponent, b
 				mcpRuntimeServerName: serverName, mcpToolSource: "observed",
 				mcpToolObservedAt: m.observed[key][name].UTC().Format(time.RFC3339Nano),
 				userID:            owner.ID, userIDKind: owner.IDKind, userName: owner.Name,
+				observedMCPOwnerVerified: owner.observedOwnerVerified,
 			})
 		}
 	}
@@ -1171,7 +1173,7 @@ func bindObservedMCPToolParents(rows, servers []endpointInventoryComponent, mana
 	out := make([]endpointInventoryComponent, len(rows))
 	copy(out, rows)
 	for index, row := range out {
-		if row.mcpToolSource != "observed" || row.mcpToolParentID != "" || row.mcpRuntimeServerName == "" || row.userID == "" {
+		if row.mcpToolSource != "observed" || row.mcpToolParentID != "" || row.mcpRuntimeServerName == "" || row.userID == "" || !row.observedMCPOwnerVerified {
 			continue
 		}
 		found := ""

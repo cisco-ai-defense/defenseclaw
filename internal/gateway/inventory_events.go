@@ -97,6 +97,7 @@ type endpointInventoryComponent struct {
 	mcpToolParentID             string
 	mcpToolSource               string
 	mcpToolObservedAt           string
+	observedMCPOwnerVerified    bool
 	mcpURLHost                  string
 	mcpAuthProviderType         string
 	mcpDisabled                 *bool
@@ -286,7 +287,7 @@ func emitEndpointInventory(
 	defer publish.cycle.commit()
 	// Under the AI Defense 2.0 contracts a full scan's installs are
 	// registered before any row names them.
-	refreshAvcAgents(discoveryReport)
+	agentSurfaceRevision := refreshAvcAgents(discoveryReport)
 
 	connectorComponents, connectorPartial := endpointConnectorComponents(reg)
 	firstErr := emitEndpointInventorySnapshot(
@@ -470,29 +471,31 @@ func emitEndpointInventory(
 		}
 		toolState.recordMetric(ctx, "export", outcome, reason)
 	}
-	if avcAgentActive() && discoveryReport != nil && discoveryReport.AgentInstallsCollected && discoveryReport.Summary.Errors == 0 && discoveryReport.Summary.Result != aiDiscoveryResultPartial {
-		// One product surface record per discovered product, with the accounts
-		// whose user-scoped components link to it.
-		var linked [][]endpointInventoryComponent
-		linked = append(linked, perConnectorMCP)
-		if discoveryReport != nil {
-			linked = append(linked,
-				discoveredEntriesFromReport(*discoveryReport, inventory.SignalSkill, "skill"),
-				discoveredEntriesFromReport(*discoveryReport, inventory.SignalPlugin, "plugin"),
-				discoveredMCPEntriesFromReport(*discoveryReport))
-		}
-		observedAt := discoveryReport.Summary.ScannedAt
-		if observedAt.IsZero() {
-			observedAt = time.Now()
-		}
-		if installs, ok := agentInstallComponents(avcAgentUsersOf(linked...), observedAt); ok {
-			if err := emitAgentSurfaceInventory(ctx, emitter, installs,
-				inventoryAction(config.ObservabilityV8ManagedAgentInventoryAction), publish); err != nil && firstErr == nil {
-				firstErr = err
-			}
+	if secureClient && agentSurfaceRevision != 0 {
+		linked := avcAgentUsersOf(perConnectorMCP,
+			discoveredEntriesFromReport(*discoveryReport, inventory.SignalSkill, "skill"),
+			discoveredEntriesFromReport(*discoveryReport, inventory.SignalPlugin, "plugin"),
+			discoveredMCPEntriesFromReport(*discoveryReport))
+		if err := publishAgentSurfaceRevision(ctx, emitter, linked, agentSurfaceRevision,
+			inventoryAction(config.ObservabilityV8ManagedAgentInventoryAction), publish); err != nil && firstErr == nil {
+			firstErr = err
 		}
 	}
 	return firstErr
+}
+
+func publishAgentSurfaceRevision(ctx context.Context, emitter sidecarRuntimeEmitter, users map[string]map[string]struct{},
+	revision uint64, action observability.ProducerKey, publish endpointInventoryCycle) error {
+	agentSurfacePublishMu.Lock()
+	defer agentSurfacePublishMu.Unlock()
+	rows, ok := agentInstallComponents(users, revision)
+	if !ok {
+		if publish.cycle != nil {
+			publish.cycle.markDegraded()
+		}
+		return nil
+	}
+	return emitAgentSurfaceInventory(ctx, emitter, rows, action, publish)
 }
 
 func emitAgentSurfaceInventory(ctx context.Context, emitter sidecarRuntimeEmitter, rows []endpointInventoryComponent, action observability.ProducerKey, publish endpointInventoryCycle) error {
