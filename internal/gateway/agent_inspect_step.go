@@ -84,15 +84,24 @@ func agentModelStep(direction string) (agentInspectStep, bool) {
 // name leaves toolName empty, which keeps the call on the v1 endpoint.
 func agentToolCallStep(name, callID string, args json.RawMessage, nameIsLabel bool) agentInspectStep {
 	step := agentInspectStep{hookPoint: agentHookPreTool, stepType: agentStepToolCall, callID: callID, toolArgs: args}
-	if name = strings.TrimSpace(name); !nameIsLabel && name != "message" {
+	if name = strings.TrimSpace(name); !nameIsLabel && !isMessagePlaceholder(name) {
 		step.toolName = name
 	}
 	return step
 }
 
+// isMessagePlaceholder matches the tool name the inspect handlers dispatch as
+// a message, which they compare case-insensitively.
+func isMessagePlaceholder(name string) bool {
+	return strings.EqualFold(strings.TrimSpace(name), "message")
+}
+
 // agentToolResultStep is the step of a tool output. ctx supplies the call the
 // output answers when the hook gave one.
 func agentToolResultStep(ctx context.Context, name, callID, result string) agentInspectStep {
+	if isMessagePlaceholder(name) {
+		name = ""
+	}
 	return agentInspectStep{
 		hookPoint:  agentHookPostTool,
 		stepType:   agentStepToolResult,

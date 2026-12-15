@@ -147,7 +147,15 @@ const agentAccessDenyFindingID = "CISCO-ACCESS-POLICY-DENY"
 // that: an access-policy deny blocks with its own reason, and an action this
 // client does not handle blocks, as the contract requires.
 func normalizeAgentInspectResponse(data map[string]interface{}) *ScanVerdict {
-	verdict := normalizeCiscoResponse(data)
+	action := agentInspectAction(data["action"])
+	// normalizeCiscoResponse reads only an untrimmed string action, so it
+	// gets a copy carrying the canonical one.
+	canonical := make(map[string]interface{}, len(data))
+	for k, v := range data {
+		canonical[k] = v
+	}
+	canonical["action"] = action
+	verdict := normalizeCiscoResponse(canonical)
 	policy, _ := data["policy"].(map[string]interface{})
 	access, _ := policy["access"].(string)
 
@@ -164,7 +172,7 @@ func normalizeAgentInspectResponse(data map[string]interface{}) *ScanVerdict {
 		}
 	}
 
-	switch agentInspectAction(data["action"]) {
+	switch action {
 	case "allow":
 		if policy != nil && len(stringList(policy["profiles_run"])) == 0 {
 			logAgentAllowWithoutProfiles()

@@ -275,9 +275,12 @@ func TestAgentInspect_UntypedToolStepsStayOnV1(t *testing.T) {
 	}{
 		{"blank tool name", agentToolCallStep("  ", "", json.RawMessage(`{}`), false)},
 		{"placeholder tool name", agentToolCallStep("message", "", json.RawMessage(`{}`), false)},
+		{"placeholder tool name upper case", agentToolCallStep("MESSAGE", "", json.RawMessage(`{}`), false)},
+		{"placeholder tool name padded", agentToolCallStep(" Message ", "", json.RawMessage(`{}`), false)},
 		{"label tool name", agentToolCallStep("Bash", "", json.RawMessage(`{}`), true)},
 		{"oversized arguments", agentToolCallStep("Write", "", json.RawMessage(`"`+strings.Repeat("a", aidToolCallMaxBytes)+`"`), false)},
 		{"tool result without a tool", agentToolResultStep(context.Background(), "message", "", "out")},
+		{"tool result placeholder upper case", agentToolResultStep(context.Background(), "MESSAGE", "", "out")},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -290,6 +293,13 @@ func TestAgentInspect_UntypedToolStepsStayOnV1(t *testing.T) {
 				t.Fatalf("requests = %+v, want one v1 request", seen)
 			}
 		})
+	}
+}
+
+func TestAgentInspect_ToolResultPlaceholderKeepsHookTool(t *testing.T) {
+	ctx := withToolResultCall(context.Background(), "Bash", nil)
+	if got := agentToolResultStep(ctx, "MESSAGE", "", "out").toolName; got != "Bash" {
+		t.Fatalf("toolName = %q, want the hook's tool Bash", got)
 	}
 }
 
@@ -326,6 +336,10 @@ func TestNormalizeAgentInspectResponse(t *testing.T) {
 		{"unknown action blocks", `{"is_safe":true,"action":"Quarantine"}`, "block", "", nil},
 		{"missing action blocks", `{"is_safe":true}`, "block", "", nil},
 		{"numeric allow", `{"is_safe":true,"action":2}`, "allow", "", nil},
+		{"numeric block when safe", `{"is_safe":true,"action":1}`, "block", "", nil},
+		{"numeric block when unsafe", `{"is_safe":false,"action":1}`, "block", "", nil},
+		{"padded block when safe", `{"is_safe":true,"action":" Block "}`, "block", "", nil},
+		{"padded block when unsafe", `{"is_safe":false,"action":" Block "}`, "block", "", nil},
 		{"redaction directive", `{"is_safe":true,"action":"Allow","is_redaction_enabled":false}`, "allow", "", boolPtr(false)},
 	}
 	for _, tc := range cases {
@@ -346,6 +360,14 @@ func TestNormalizeAgentInspectResponse(t *testing.T) {
 				t.Errorf("RedactionEnabled = %v, want %v", v.RedactionEnabled, tc.wantRedact)
 			}
 		})
+	}
+}
+
+func TestNormalizeAgentInspectResponse_LeavesCallerMapUnchanged(t *testing.T) {
+	data := map[string]interface{}{"is_safe": false, "action": float64(1)}
+	normalizeAgentInspectResponse(data)
+	if data["action"] != float64(1) {
+		t.Fatalf("action = %#v, want the caller's numeric 1", data["action"])
 	}
 }
 func TestAgentInspect_RefreshesTokenOn401(t *testing.T) {
