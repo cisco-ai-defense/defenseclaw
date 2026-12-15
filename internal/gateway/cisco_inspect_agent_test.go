@@ -84,16 +84,35 @@ func newAgentInspectTestClient(t *testing.T, s *agentInspectServer, tokens ...st
 // useAgentInspect turns the route on with the given identity for one test.
 func useAgentInspect(t *testing.T, on bool, id, resolution string) {
 	t.Helper()
-	prevOn := agentInspectRouteActive()
+	prevActive := agentInspectRouteActive
 	prevIdentity := agentInspectIdentity
-	setAgentInspectRoute(on)
+	agentInspectRouteActive = func() bool { return on }
 	agentInspectIdentity = func(context.Context) (string, string, bool) {
 		return id, resolution, id != "" || resolution != ""
 	}
 	t.Cleanup(func() {
-		setAgentInspectRoute(prevOn)
+		agentInspectRouteActive = prevActive
 		agentInspectIdentity = prevIdentity
 	})
+}
+
+// Until the AI Defense 2.0 gate of #1550 is wired in, no install routes to
+// Agent Inspect.
+func TestAgentInspect_OffWithoutAIDefense2Gate(t *testing.T) {
+	if agentInspectRouteActive() {
+		t.Fatal("route must be off until the AI Defense 2.0 gate is wired in")
+	}
+	if _, _, ok := agentInspectIdentity(context.Background()); ok {
+		t.Fatal("no request may have an identity before the resolver is wired in")
+	}
+	s := &agentInspectServer{v1Body: allowV1, v2Body: allowV2}
+	c := newAgentInspectTestClient(t, s)
+	ctx := withAgentInspectStep(t.Context(), agentToolCallStep("Bash", "", json.RawMessage(`{}`), false))
+	c.Inspect(ctx, []ChatMessage{{Role: "user", Content: "x"}})
+	seen := s.seen()
+	if len(seen) != 1 || seen[0].path != "/api/v1/inspect/defense_claw" {
+		t.Fatalf("requests = %+v, want one v1 request", seen)
+	}
 }
 
 const allowV2 = `{"is_safe":true,"action":"Allow","policy":{"access":"allow","profiles_run":["p1"]}}`
