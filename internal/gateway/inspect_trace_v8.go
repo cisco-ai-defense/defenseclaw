@@ -14,7 +14,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/telemetry"
 )
 
-const inspectTraceV8Producer = "gateway.inspect.trace"
+const inspectTraceV8Producer = observability.ManagedAOInspectionProducer
 
 type inspectTraceV8Runtime interface {
 	StartGuardrailApplyTrace(

@@ -12,12 +12,17 @@ package otlp
 
 import (
 	"bytes"
+	"encoding/hex"
 	"strings"
 	"testing"
 
 	collectortracepb "go.opentelemetry.io/proto/otlp/collector/trace/v1"
+	commonpb "go.opentelemetry.io/proto/otlp/common/v1"
+	resourcepb "go.opentelemetry.io/proto/otlp/resource/v1"
+	tracepb "go.opentelemetry.io/proto/otlp/trace/v1"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/observability/delivery"
 )
 
@@ -107,7 +112,7 @@ func TestProjectedTraceAllRejectedPartialSuccessNamesTheReason(t *testing.T) {
 			RejectedSpans: 2,
 			ErrorMessage:  `Group 0: Validation error: "field": ["agent", "input", "str"], "message": "Input should be a valid string"`,
 		},
-	}, 2, nil)
+	}, 2, ProjectedTraceRequest{})
 	if result.Outcome != delivery.OutcomePermanentPayload || result.FailureCode != delivery.FailureCodeHTTPRejected {
 		t.Fatalf("result = %+v, want permanent payload with http_rejected", result)
 	}
@@ -119,5 +124,40 @@ func TestProjectedTraceAllRejectedPartialSuccessNamesTheReason(t *testing.T) {
 		if !strings.Contains(line, want) {
 			t.Fatalf("log %q lacks %q", line, want)
 		}
+	}
+}
+
+func TestManagedAOActivityParentIsRememberedBeforeDeliveryObservation(t *testing.T) {
+	const project = "openai.codex"
+	span := &tracepb.Span{TraceId: []byte("0123456789abcdef"), SpanId: []byte("01234567")}
+	key := aoActivityKey{trace: hex.EncodeToString(span.TraceId), span: hex.EncodeToString(span.SpanId), product: project}
+	parents := &ManagedAOActivityParents{}
+	adapter := &ProjectedTraceAdapter{
+		destination: config.ObservabilityV8ManagedAOActivity, aoActivityParents: parents,
+	}
+	observed := false
+	adapter.config.observer = SignalObserverFunc(func(event SignalEvent) {
+		if event.Outcome != SignalOutcomeExported {
+			return
+		}
+		observed = true
+		if !parents.contains(key) {
+			t.Error("the parent was unavailable when activity delivery became observable")
+		}
+	})
+	projected := ProjectedTraceRequest{Request: &collectortracepb.ExportTraceServiceRequest{
+		ResourceSpans: []*tracepb.ResourceSpans{{
+			Resource:   &resourcepb.Resource{Attributes: []*commonpb.KeyValue{aoString(aoProject, project)}},
+			ScopeSpans: []*tracepb.ScopeSpans{{Spans: []*tracepb.Span{span}}},
+		}},
+	}}
+	rejected := &collectortracepb.ExportTraceServiceResponse{
+		PartialSuccess: &collectortracepb.ExportTracePartialSuccess{RejectedSpans: 1},
+	}
+	if result := adapter.classifyTraceResponse(rejected, 1, projected); result.Outcome != delivery.OutcomePermanentPayload || parents.contains(key) {
+		t.Fatalf("the rejected span became an eligible parent: %+v", result)
+	}
+	if result := adapter.classifyTraceResponse(&collectortracepb.ExportTraceServiceResponse{}, 1, projected); result.Outcome != delivery.OutcomeDelivered || !observed {
+		t.Fatalf("delivery was not observed: %+v", result)
 	}
 }

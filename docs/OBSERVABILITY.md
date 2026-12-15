@@ -39,6 +39,50 @@ The exhaustive generated configuration-field reference is
 [`schemas/config/v8/reference/observability.md`](../schemas/config/v8/reference/observability.md).
 It is a schema artifact, not a second operator guide.
 
+## Hook prompt and response correlation
+
+The gateway keeps a bounded set of pending prompts per connector, caller,
+session, agent, and execution. A completion uses matching request or reported
+turn identity when available. If the events lack a matching identity, a prompt
+can be paired only when a single compatible pending input remains. An ambiguous
+completion still produces telemetry with input marked `not_reported`. Prompt
+matching by order resumes after possible delayed completions have drained.
+Prompt events remain independently observable, including when the connector queues
+multiple inputs before reporting one completion. The same redaction policy
+continues to apply to any matched prompt and response.
+
+## Managed Splunk AO spans
+
+The managed AO exporter changes the `defenseclaw.` prefix on activity and
+control telemetry to `agent_control.`. It preserves attribute suffixes, values,
+and OTLP types, including resource, scope, event, and link attributes. Activity
+spans keep their shared operation and conversation attributes, redacted input
+and output, surface ID, and trace relationships. When a renamed attribute shares
+a key with a control field, the shared control value takes precedence.
+
+The managed AO exporter uses the shared `agent_control.*` vocabulary on
+inspection control spans, with `galileo.span.kind` identifying the control and
+`gen_ai.conversation.id` grouping it into its session when available. Enforced
+blocks use action `deny` and outcome `BLOCK`. Redaction uses `steer` and `ALLOW`.
+Reportable observe decisions use `observe` and `ALLOW`. The inspection target
+supplies the check stage, selector path, and operation type. Prompt and
+tool-call checks use `pre` and `input`. Completion and tool-response checks use
+`post` and `output`. A matched rule or positive finding count sets
+`agent_control.matched` independently of enforcement. Latency maps to
+`agent_control.execution_duration_ms` when reported.
+
+The raw action, enforcement mode, rule IDs, reason, and severity keep their
+`guardrail.*` suffixes in AO. Structured policy profile results require their
+own source evidence. Local telemetry uses the original `defenseclaw.*` keys.
+
+The control span shares the protected operation's OTLP `trace_id` and sets
+`parent_span_id` to that operation's `span_id`. A blocked tool hook finishes
+the exact attempted tool span and emits its control decision even when the
+tool never executes. The export uses the activity parent when the proxy has
+acknowledged it for the matching project before the control is queued. Pending,
+rejected, and unavailable activity parents lead to a minimal parent with
+operation metadata only. Retries use the parent selected before enqueue.
+
 ## Bundled integrations
 
 - [Local OpenTelemetry, Prometheus, Loki, Tempo, and Grafana](https://cisco-ai-defense.github.io/defenseclaw/docs/observability/local-observability/)

@@ -204,6 +204,11 @@ func generatedHookLatencyRecord(
 
 func generatedModelChatRecord(t *testing.T, provider *telemetry.Provider) observability.Record {
 	t.Helper()
+	return generatedModelChatRecordWithAO(t, provider, observability.Absent[string](), observability.Absent[string]())
+}
+
+func generatedModelChatRecordWithAO(t *testing.T, provider *telemetry.Provider, surface, project observability.Optional[string]) observability.Record {
+	t.Helper()
 	digest, generation, ok := provider.V8PlanBinding()
 	if !ok || digest == "" || generation == 0 {
 		t.Fatalf("provider binding digest=%q generation=%d ok=%v", digest, generation, ok)
@@ -235,7 +240,8 @@ func generatedModelChatRecord(t *testing.T, provider *telemetry.Provider) observ
 		Resource:            observability.TraceResourceInput{SchemaURL: "https://opentelemetry.io/schemas/1.42.0"},
 		ResourceServiceName: "defenseclaw", ResourceServiceNamespace: "cisco.ai-defense",
 		ResourceServiceInstanceID: "instance-xor", ResourceDeploymentEnvironmentName: "test",
-		ResourceDefenseClawInstanceID:       "instance-xor",
+		ResourceDefenseClawInstanceID: "instance-xor",
+		AgentSurfaceID:                surface, ProjectName: project,
 		DefenseClawAgentReportedCostPresent: false,
 		DefenseClawContentInputState:        "not_reported", DefenseClawTelemetryInputReported: false,
 		DefenseClawContentOutputState: "not_reported", DefenseClawTelemetryOutputReported: false,

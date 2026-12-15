@@ -27,9 +27,11 @@ import (
 // canonicalTraceProjectedBuilder implements the generated defenseclaw-otlp-v1
 // direct-span representation. Its input is already destination-routed and
 // redacted immutable bytes; it has no path back to a canonical producer record.
-type canonicalTraceProjectedBuilder struct{}
+type canonicalTraceProjectedBuilder struct {
+	managedAO bool
+}
 
-func (canonicalTraceProjectedBuilder) BuildProjectedTraceRequest(
+func (builder canonicalTraceProjectedBuilder) BuildProjectedTraceRequest(
 	destination string,
 	batch delivery.Batch,
 ) (ProjectedTraceRequest, bool) {
@@ -39,6 +41,7 @@ func (canonicalTraceProjectedBuilder) BuildProjectedTraceRequest(
 	resources := make([]*tracepb.ResourceSpans, 0, batch.Len())
 	traceCounts := make(map[string]int)
 	canaries := make(map[string][]canonicalProjectedSpan)
+	var aoBatch aoTracePartition
 	for _, item := range batch.Items() {
 		wire, ok := decodeCanonicalTraceProjection(item.Bytes())
 		if !ok || wire.recordID != item.RecordID() || wire.bucket != item.Identity().Bucket ||
@@ -49,7 +52,6 @@ func (canonicalTraceProjectedBuilder) BuildProjectedTraceRequest(
 		if !ok {
 			return ProjectedTraceRequest{}, false
 		}
-		resources = append(resources, converted.resource)
 		traceID := hex.EncodeToString(converted.span.TraceId)
 		traceCounts[traceID]++
 		if marked, valid := converted.canary(destination); marked {
@@ -58,6 +60,10 @@ func (canonicalTraceProjectedBuilder) BuildProjectedTraceRequest(
 			}
 			canaries[traceID] = append(canaries[traceID], converted)
 		}
+		if builder.managedAO && (!managedAOProfile(wire.projection) || !aoBatch.project(converted)) {
+			return ProjectedTraceRequest{}, false
+		}
+		resources = append(resources, converted.resource)
 	}
 	acknowledged := make([]string, 0, len(canaries))
 	for traceID, spans := range canaries {
@@ -75,6 +81,7 @@ func (canonicalTraceProjectedBuilder) BuildProjectedTraceRequest(
 func newCanonicalTracePayload(
 	projection redaction.Projection,
 	identity delivery.RoutingIdentity,
+	aoParents *ManagedAOActivityParents,
 ) (delivery.Payload, error) {
 	encoded, err := projection.Bytes()
 	if err != nil {
@@ -85,6 +92,25 @@ func newCanonicalTracePayload(
 		string(wire.family) != identity.EventName || identity.Signal != string(observability.SignalTraces) {
 		return delivery.Payload{}, newError(ErrorInvalidConfig, nil)
 	}
+	if aoParents != nil && string(wire.family) == observability.TelemetryFamilyGuardrailApply {
+		attributes, _ := object(wire.body, "attributes")
+		parentID := text(wire.body, "parent_span_id")
+		if parentID != "" {
+			if _, valid := exactHex(parentID, 8); !valid {
+				return delivery.Payload{}, newError(ErrorInvalidConfig, nil)
+			}
+			key := aoActivityKey{trace: text(wire.correlation, "trace_id"), span: parentID, product: text(attributes, "project_name")}
+			if !aoParents.contains(key) {
+				// The proxy has not acknowledged that parent. Freeze the choice
+				// before enqueue so control retries use the same fallback.
+				delete(wire.body, "parent_span_id")
+				encoded, err = json.Marshal(wire.root)
+				if err != nil {
+					return delivery.Payload{}, newError(ErrorInvalidConfig, nil)
+				}
+			}
+		}
+	}
 	payload, err := delivery.NewPayload(encoded, identity)
 	if err != nil {
 		return delivery.Payload{}, newError(ErrorInvalidConfig, nil)
@@ -93,6 +119,7 @@ func newCanonicalTracePayload(
 }
 
 type canonicalTraceWire struct {
+	root        map[string]any
 	recordID    string
 	bucket      string
 	family      observability.EventName
@@ -134,7 +161,7 @@ func decodeCanonicalTraceProjection(encoded []byte) (canonicalTraceWire, bool) {
 		return canonicalTraceWire{}, false
 	}
 	return canonicalTraceWire{
-		recordID: recordID, bucket: bucket, family: family, spanName: spanName,
+		root: root, recordID: recordID, bucket: bucket, family: family, spanName: spanName,
 		traceID: traceID, spanID: spanID, correlation: correlation, body: body, projection: projection,
 	}, true
 }

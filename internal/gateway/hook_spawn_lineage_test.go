@@ -697,8 +697,9 @@ func TestSpawnIntentDoesNotCrossAgentIdentity(t *testing.T) {
 	}
 	ctxA := ContextWithAgentIdentity(t.Context(), AgentIdentity{IdentityID: "agt-a"})
 	ctxB := ContextWithAgentIdentity(t.Context(), AgentIdentity{IdentityID: "agt-b"})
-	api.rememberHookPromptID(ctxA, "claudecode", "shared-session", "", "prompt-a")
-	if prompt := api.lastHookPromptID(ctxB, "claudecode", "shared-session"); prompt != "" {
+	meta := llmEventMeta{Source: "claudecode", SessionID: "shared-session", PromptID: "prompt-a"}
+	api.rememberHookLLMSpanPrompt(ctxA, meta, "first agent's prompt")
+	if prompt := api.pendingHookPromptID(ctxB, meta); prompt != "" {
 		t.Fatalf("another identity inherited prompt %q", prompt)
 	}
 }

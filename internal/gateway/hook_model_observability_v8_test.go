@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/defenseclaw/defenseclaw/internal/gateway/connector"
 	"github.com/defenseclaw/defenseclaw/internal/observability"
 	observabilityruntime "github.com/defenseclaw/defenseclaw/internal/observability/runtime"
 	oteltrace "go.opentelemetry.io/otel/trace"
@@ -339,14 +340,12 @@ func ageHookModelV8Prompt(t *testing.T, api *APIServer, meta llmEventMeta, age t
 	api.llmPromptMu.Lock()
 	defer api.llmPromptMu.Unlock()
 	startedAt := time.Now().UTC().Add(-age)
-	for _, key := range hookLLMSpanPromptKeys(meta) {
-		snapshot, ok := api.hookLLMSpanPrompts[key]
-		if !ok {
-			t.Fatalf("prompt cache missing key %q", key)
-		}
-		snapshot.startedAt = startedAt
-		api.hookLLMSpanPrompts[key] = snapshot
+	scope := hookLLMPromptScope(t.Context(), meta)
+	pending := api.hookLLMSpanPrompts[scope]
+	if len(pending.items) != 1 {
+		t.Fatalf("expected one pending prompt, got %d", len(pending.items))
 	}
+	pending.items[0].startedAt = startedAt
 }
 
 func TestHookModelV8EmitsGeneratedAgentModelHierarchyAndAllLegacyMetrics(t *testing.T) {
@@ -452,6 +451,144 @@ func TestHookModelV8EmitsGeneratedAgentModelHierarchyAndAllLegacyMetrics(t *test
 	traceRequests, _ := capture.snapshot()
 	if got := len(hookModelV8CapturedSpans(traceRequests)); got != 4 {
 		t.Fatalf("same-content completion emitted %d spans, want two independent agent+model observations", got)
+	}
+}
+
+func TestHookModelV8OverlappingPrompts(t *testing.T) {
+	type hookEvent func(*APIServer, context.Context, bool, string, string)
+	tests := []struct {
+		name  string
+		emit  hookEvent
+		exact bool
+	}{
+		{name: "Claude Code without turns", emit: func(api *APIServer, ctx context.Context, prompt bool, _ string, content string) {
+			req := claudeCodeHookRequest{SessionID: "overlap", Model: "claude-haiku-4-5", HookEventName: "Stop", LastAssistantMessage: content}
+			if prompt {
+				req.HookEventName, req.Prompt, req.LastAssistantMessage = "UserPromptSubmit", content, ""
+			}
+			api.emitClaudeCodeHookLLMEvent(ctx, req, nil, nil)
+		}},
+		{name: "Codex with turn IDs", exact: true, emit: func(api *APIServer, ctx context.Context, prompt bool, turn, content string) {
+			req := codexHookRequest{SessionID: "overlap", TurnID: turn, Model: "gpt-5", HookEventName: "Stop", LastAssistantMessage: content}
+			if prompt {
+				req.HookEventName, req.Prompt, req.LastAssistantMessage = "UserPromptSubmit", content, ""
+			}
+			api.emitCodexHookLLMEvent(ctx, req, nil, nil)
+		}},
+		{name: "generic hook with inferred turns", emit: func(api *APIServer, ctx context.Context, prompt bool, turn, content string) {
+			event := "Stop"
+			if prompt {
+				event = "UserPromptSubmit"
+			}
+			api.emitAgentHookLLMEvent(ctx, agentHookRequest{
+				ConnectorName: "copilot", SessionID: "overlap", TurnID: turn, HookEventName: event,
+				CorrelationOrigins: map[connector.CorrelationTarget]connector.CorrelationOrigin{
+					connector.CorrelationTargetTurn: connector.CorrelationOriginInferred,
+				},
+				Content: content, Payload: map[string]any{"model": "gpt-5"},
+			}, nil)
+		}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			api, capture := bindHookModelV8Runtime(t, []string{"logs", "traces"})
+			ctx := t.Context()
+			tc.emit(api, ctx, true, "turn-1", "first prompt")
+			tc.emit(api, ctx, true, "turn-2", "second prompt")
+			// A later completion can arrive first. With inferred or absent
+			// IDs, this must produce a response with unreported input.
+			tc.emit(api, ctx, false, "turn-2", "second response")
+			want := map[string]string{"second response": ""}
+			wantPrompts := 3
+			if tc.exact {
+				tc.emit(api, ctx, false, "turn-1", "first response")
+				want["second response"] = "second prompt"
+				want["first response"] = "first prompt"
+			}
+			tc.emit(api, ctx, true, "turn-3", "next prompt")
+			if !tc.exact {
+				// The first Stop emptied the prompt window. A delayed Stop
+				// for the first input arrives after the next prompt is queued.
+				tc.emit(api, ctx, false, "turn-1", "first response")
+				want["first response"] = ""
+			}
+			tc.emit(api, ctx, false, "turn-3", "next response")
+			want["next response"] = "next prompt"
+			if !tc.exact {
+				want["next response"] = ""
+				tc.emit(api, ctx, true, "turn-4", "sequential prompt")
+				tc.emit(api, ctx, false, "turn-4", "sequential response")
+				want["sequential response"] = "sequential prompt"
+				wantPrompts++
+			}
+
+			var chats []*tracepb.Span
+			var promptLogs, responseLogs []*logspb.LogRecord
+			deadline := time.Now().Add(3 * time.Second)
+			for time.Now().Before(deadline) {
+				chats, promptLogs, responseLogs = nil, nil, nil
+				for _, span := range hookModelV8CapturedSpansFromCapture(capture) {
+					if gatewayProtoAttribute(span.Attributes, "defenseclaw.span.family") == observability.TelemetryFamilyModelChat {
+						chats = append(chats, span)
+					}
+				}
+				for _, record := range hookModelV8CapturedLogs(capture.logSnapshot()) {
+					switch logStringAttribute(record.Attributes, "defenseclaw.event.name") {
+					case observability.TelemetryEventModelRequest:
+						promptLogs = append(promptLogs, record)
+					case observability.TelemetryEventModelResponse:
+						responseLogs = append(responseLogs, record)
+					}
+				}
+				if len(chats) >= len(want) && len(promptLogs) >= wantPrompts && len(responseLogs) >= len(want) {
+					break
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			if len(chats) != len(want) || len(promptLogs) != wantPrompts || len(responseLogs) != len(want) {
+				t.Fatalf("captured %d chat spans, %d prompt logs, and %d response logs", len(chats), len(promptLogs), len(responseLogs))
+			}
+			for _, span := range chats {
+				var input, output string
+				for _, attr := range span.Attributes {
+					switch attr.Key {
+					case "gen_ai.input.messages":
+						input = protojson.Format(attr.Value)
+					case "gen_ai.output.messages":
+						output = protojson.Format(attr.Value)
+					}
+				}
+				for response, prompt := range want {
+					if !strings.Contains(output, response) {
+						continue
+					}
+					delete(want, response)
+					if prompt == "" {
+						if input != "" || gatewayProtoAttribute(span.Attributes, "defenseclaw.content.input.state") != "not_reported" {
+							t.Fatalf("ambiguous completion paired with input %s", input)
+						}
+						logCorrelated := false
+						for _, record := range responseLogs {
+							if bytes.Equal(record.GetSpanId(), span.GetSpanId()) {
+								logCorrelated = true
+								if logStringAttribute(record.Attributes, "defenseclaw.model.request.id") != "" {
+									t.Fatal("ambiguous response log retained a prompt ID")
+								}
+							}
+						}
+						if !logCorrelated {
+							t.Fatal("ambiguous response log did not share the generated span context")
+						}
+					} else if !strings.Contains(input, prompt) {
+						t.Fatalf("completion %q paired with %s, want %q", response, input, prompt)
+					}
+					break
+				}
+			}
+			if len(want) != 0 {
+				t.Fatalf("missing model completions: %v", want)
+			}
+		})
 	}
 }
 
@@ -731,8 +868,8 @@ func TestHookModelV8ContentFitsEncodedContractAndPreservesOriginalPromptFacts(t 
 	meta := richHookModelV8Meta()
 	original := strings.Repeat("\x00\\\"界", 9000)
 	api.rememberHookLLMSpanPrompt(t.Context(), meta, original)
-	snapshot, ok := api.takeHookLLMSpanPrompt(meta, "response")
-	if !ok {
+	snapshot := api.takeHookLLMSpanPrompt(t.Context(), meta)
+	if snapshot.content == "" {
 		t.Fatal("cached prompt was unavailable")
 	}
 	message, originalBytes, reported, state, structured := hookModelV8InputMessages(

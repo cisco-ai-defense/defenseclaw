@@ -10,6 +10,7 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/observability"
 	"github.com/defenseclaw/defenseclaw/internal/redaction"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // hookGuardrailOutcome is the guardrail action a hook decision imposed on
@@ -79,6 +80,9 @@ type hookToolCallCapture struct {
 	// promptMeta is the prompt this request remembered for its turn.
 	promptMeta llmEventMeta
 	promptOK   bool
+	toolSpan   trace.SpanContext
+	modelSpan  trace.SpanContext
+	agentSpan  trace.SpanContext
 }
 
 type hookToolCallCaptureKey struct{}
@@ -107,12 +111,47 @@ func captureHookPrompt(ctx context.Context, meta llmEventMeta) {
 	}
 }
 
+// Capture an ended operation from this request. Session identity alone does
+// not identify the operation that a hook decision protected.
+func captureHookControlParent(ctx context.Context, family string, operation context.Context) {
+	if operation == nil {
+		return
+	}
+	capture, _ := ctx.Value(hookToolCallCaptureKey{}).(*hookToolCallCapture)
+	if capture == nil {
+		return
+	}
+	parent := trace.SpanContextFromContext(operation)
+	switch family {
+	case observability.TelemetryFamilyToolExecute:
+		capture.toolSpan = parent
+	case observability.TelemetryFamilyModelChat:
+		capture.modelSpan = parent
+	case observability.TelemetryFamilyAgentInvoke:
+		capture.agentSpan = parent
+	}
+}
+
+func (capture *hookToolCallCapture) controlParent(target string) trace.SpanContext {
+	if capture != nil {
+		switch target {
+		case "tool_call", "tool_response":
+			return capture.toolSpan
+		case "completion":
+			return capture.modelSpan
+		case "prompt":
+			return capture.agentSpan
+		}
+	}
+	return trace.SpanContext{}
+}
+
 // emitHookGuardrailOutcomeV8 puts a block, ask or alert decision on a span.
 // A tool call this request remembered carries it on its tool span: a blocked
 // call never runs, so its span ends now with an ERROR status and the reason
 // as the result the agent saw; an asked or alerted call keeps it until the
-// connector reports the result. Any other decision (a prompt, a tool result)
-// gets an apply_guardrail span.
+// connector reports the result. Managed AO also receives a control span for
+// a blocked attempt.
 func (a *APIServer) emitHookGuardrailOutcomeV8(
 	ctx context.Context,
 	req agentHookRequest,
@@ -123,28 +162,38 @@ func (a *APIServer) emitHookGuardrailOutcomeV8(
 		return
 	}
 	outcome, ok := hookGuardrailOutcomeFor(resp.Action, resp.Severity, hookSourceReason(resp), resp.RuleIDs)
-	if !ok {
-		return
-	}
+	hasAOSurface := avcAgentFieldsFor(ctx).ID.IsPresent()
 	capture, _ := ctx.Value(hookToolCallCaptureKey{}).(*hookToolCallCapture)
-	if capture != nil && capture.ok {
-		meta := capture.meta
-		meta.Guardrail = outcome
-		if outcome.Action == "block" {
-			meta.LifecycleOutcome = "blocked"
-			a.emitHookToolSpanFor(ctx, meta, capture.tool, capture.invocationID, capture.arguments, redaction.ForSinkReason(resp.Reason), nil)
+	// Observe-mode allows can carry a reportable would-block even when
+	// there is no activity annotation to apply.
+	if !ok || (capture != nil && capture.ok && outcome.Action != "block") {
+		if ok {
+			a.annotateHookToolInvocation(capture.meta, capture.tool, capture.invocationID, outcome)
+		}
+		if !hasAOSurface || !observability.ManagedAOReportableDecision(resp.Action, resp.WouldBlock) {
 			return
 		}
-		a.annotateHookToolInvocation(meta, capture.tool, capture.invocationID, outcome)
-		return
+		cfg := a.runtimeConfigSnapshot()
+		if !cfg.AIDefense2() || cfg.CiscoAIDefense.AOProxyEndpoint() == "" {
+			return
+		}
 	}
-	verdict := &ToolInspectVerdict{
-		Action: resp.Action, RawAction: resp.RawAction, Severity: resp.Severity,
-		Reason: hookSourceReason(resp), Mode: resp.Mode, WouldBlock: resp.WouldBlock,
+	target, tool := hookTargetTypeForEvent(req.HookEventName), req.ToolName
+	if hasAOSurface && target == "inspect" {
+		target = managedHookControlTarget(req, capture)
 	}
-	evaluation := hookEvaluationContext{EvaluationID: resp.EvaluationID, RuleIDs: resp.RuleIDs}
-	a.emitGuardrailApplyTraceV8(ctx, req.ConnectorName, req.ToolName,
-		hookTargetTypeForEvent(req.HookEventName), verdict, elapsed, evaluation)
+	if capture != nil && capture.ok {
+		if outcome.Action == "block" {
+			meta := capture.meta
+			meta.Guardrail = outcome
+			meta.LifecycleOutcome = "blocked"
+			a.emitHookToolSpanFor(ctx, meta, capture.tool, capture.invocationID, capture.arguments, redaction.ForSinkReason(resp.Reason), nil)
+			if !hasAOSurface {
+				return
+			}
+		}
+		target, tool = "tool_call", capture.tool
+	}
 	if capture != nil && capture.promptOK && outcome.Action == "block" {
 		// A blocked prompt never reaches the model, so no Stop ends its turn
 		// and Galileo, which has no span type for apply_guardrail, showed
@@ -158,6 +207,33 @@ func (a *APIServer) emitHookGuardrailOutcomeV8(
 			reply = "DefenseClaw blocked this prompt"
 		}
 		a.emitHookLLMSpan(ctx, meta, reply)
+	}
+	if parent := capture.controlParent(target); parent.IsValid() {
+		ctx = trace.ContextWithSpanContext(ctx, parent)
+	}
+	verdict := &ToolInspectVerdict{
+		Action: resp.Action, RawAction: resp.RawAction, Severity: resp.Severity,
+		Reason: hookSourceReason(resp), Mode: resp.Mode, WouldBlock: resp.WouldBlock,
+	}
+	evaluation := hookEvaluationContext{EvaluationID: resp.EvaluationID, RuleIDs: resp.RuleIDs}
+	a.emitGuardrailApplyTraceV8(ctx, req.ConnectorName, tool, target, verdict, elapsed, evaluation)
+}
+
+// Native names omitted from the audit target table still use the shared hook
+// classifiers so AO can attach the control to the operation that was emitted.
+func managedHookControlTarget(req agentHookRequest, capture *hookToolCallCapture) string {
+	event := req.HookEventName
+	switch {
+	case isPromptLikeEvent(event):
+		return "prompt"
+	case capture.controlParent("completion").IsValid(), isModelCompletionEvent(event):
+		return "completion"
+	case isGenericToolInspectionEvent(event):
+		return "tool_call"
+	case capture.controlParent("tool_response").IsValid(), isResultLikeEvent(event) && req.ToolName != "":
+		return "tool_response"
+	default:
+		return "inspect"
 	}
 }
 

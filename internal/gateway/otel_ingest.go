@@ -887,18 +887,12 @@ func (a *APIServer) emitCodexNotifyTurnCompleteLLMEvents(ctx context.Context, r 
 		provider = "codex"
 	}
 	user := resolveHTTPUserIdentity(r, nil)
-	promptID := firstNonEmpty(
-		a.lastHookPromptIDForTurn(ctx, "codex", sessionID, turnID),
-		a.lastHookPromptID(ctx, "codex", sessionID),
-		promptIDForTurn("codex", sessionID, turnID),
-	)
 	meta := llmEventMeta{
 		Source:     codexNotifyTurnCompleteSource,
 		Provider:   provider,
 		Model:      model,
 		SessionID:  sessionID,
 		TurnID:     turnID,
-		PromptID:   promptID,
 		AgentID:    a.codexNotifyAgentID(ctx, sessionID),
 		AgentName:  "codex",
 		AgentType:  "codex",
@@ -911,25 +905,34 @@ func (a *APIServer) emitCodexNotifyTurnCompleteLLMEvents(ctx context.Context, r 
 	}
 	meta = a.joinCodexNotifyLineage(meta)
 
-	if prompt := codexNotifyPrompt(payload); prompt != "" {
-		emittedPromptID := a.emitLLMPromptEventV8(ctx, meta, prompt, nil)
-		if emittedPromptID != "" {
-			meta.PromptID = emittedPromptID
-			a.rememberHookPromptID(ctx, "codex", sessionID, turnID, emittedPromptID)
+	prompt := codexNotifyPrompt(payload)
+	if prompt != "" {
+		meta.PromptID = a.emitLLMPromptEventV8(ctx, meta, prompt, nil)
+	}
+	response := codexNotifyResponse(payload)
+	if response == "" {
+		if prompt != "" {
+			meta.Source = "codex"
+			a.rememberHookLLMSpanPrompt(ctx, meta, prompt)
 		}
-		spanMeta := meta
-		spanMeta.Source = "codex"
-		a.rememberHookLLMSpanPrompt(ctx, spanMeta, prompt)
+		return
 	}
-	if response := codexNotifyResponse(payload); response != "" {
-		meta.ResponseID = stableLLMEventID("response", "codex", sessionID, turnID)
-		finishReasons := codexNotifyFinishReasons(payload)
-		meta.FinishReasons = append([]string(nil), finishReasons...)
-		a.emitLLMResponseEventV8(ctx, meta, response, "", finishReasons)
-		spanMeta := meta
-		spanMeta.Source = "codex"
-		a.emitHookLLMSpan(ctx, spanMeta, response)
+
+	meta.ResponseID = stableLLMEventID("response", "codex", sessionID, turnID)
+	finishReasons := codexNotifyFinishReasons(payload)
+	meta.FinishReasons = append([]string(nil), finishReasons...)
+	spanMeta := meta
+	spanMeta.Source = "codex"
+	snapshot := a.takeHookLLMSpanPrompt(ctx, spanMeta)
+	// A turn-complete payload can supply both sides of the interaction. Use
+	// that pairing directly, even when a hook cached the same prompt earlier.
+	if prompt != "" {
+		snapshot = newHookLLMSpanPrompt(ctx, spanMeta, prompt)
 	}
+	spanMeta.PromptID = snapshot.meta.PromptID
+	meta.PromptID = spanMeta.PromptID
+	a.emitLLMResponseEventV8(ctx, meta, response, "", finishReasons)
+	a.emitHookLLMSpanWithPrompt(ctx, spanMeta, snapshot, response)
 }
 
 // joinCodexNotifyLineage gives a notify model log the lineage the hook path

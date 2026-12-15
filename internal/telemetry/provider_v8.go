@@ -285,6 +285,7 @@ const (
 	V8ProviderErrorReaderInitialization    V8ProviderErrorCode = "reader_initialization_failed"
 	V8ProviderErrorPipelineInitialization  V8ProviderErrorCode = "signal_pipeline_initialization_failed"
 	V8ProviderErrorCanary                  V8ProviderErrorCode = "canary_failed"
+	V8ProviderErrorCanaryUnsupported       V8ProviderErrorCode = "canary_destination_unsupported"
 	V8ProviderErrorFlush                   V8ProviderErrorCode = "flush_failed"
 	V8ProviderErrorShutdown                V8ProviderErrorCode = "shutdown_failed"
 )
@@ -1330,19 +1331,20 @@ func V8ProviderFromLease(lease *runtimegraph.Lease) (*Provider, bool) {
 }
 
 const (
-	v8SamplingReasonAlwaysOn        = "always_on"
-	v8SamplingReasonAlwaysOff       = "always_off"
-	v8SamplingReasonTraceIDRatio    = "trace_id_ratio"
-	v8SamplingReasonParentSampled   = "parent_sampled"
-	v8SamplingReasonParentUnsampled = "parent_unsampled"
-	v8SamplingReasonTargetedCanary  = "targeted_canary"
-	v8SamplingDecisionSampled       = "sampled"
-	v8SamplingDecisionUnsampled     = "unsampled"
+	v8SamplingReasonAlwaysOn         = "always_on"
+	v8SamplingReasonAlwaysOff        = "always_off"
+	v8SamplingReasonTraceIDRatio     = "trace_id_ratio"
+	v8SamplingReasonParentSampled    = "parent_sampled"
+	v8SamplingReasonParentUnsampled  = "parent_unsampled"
+	v8SamplingReasonTargetedCanary   = "targeted_canary"
+	v8SamplingReasonManagedAOControl = "managed_ao_control"
+	v8SamplingDecisionSampled        = "sampled"
+	v8SamplingDecisionUnsampled      = "unsampled"
 )
 
 type v8SamplingDebug struct {
 	observer func(SamplingDecisionDebug)
-	counts   [12]atomic.Uint64
+	counts   [2 * len(v8SamplingReasons)]atomic.Uint64
 }
 
 func newV8SamplingDebug(observer func(SamplingDecisionDebug)) *v8SamplingDebug {
@@ -1356,6 +1358,7 @@ var v8SamplingReasons = [...]string{
 	v8SamplingReasonParentSampled,
 	v8SamplingReasonParentUnsampled,
 	v8SamplingReasonTargetedCanary,
+	v8SamplingReasonManagedAOControl,
 }
 
 func (debug *v8SamplingDebug) record(reason string, decision sdktrace.SamplingDecision) {
@@ -1437,37 +1440,57 @@ func newV8Sampler(name, argument string, debug *v8SamplingDebug) (sdktrace.Sampl
 	return sampler, nil
 }
 
+type managedAOControlSamplingKey struct{}
+
+// This marker belongs to the local SDK handoff only. It is never projected
+// into the canonical record or exported as a span attribute.
+const managedAOOnlySamplingAttribute = "defenseclaw.internal.managed_ao_only"
+
+// WithManagedAOControlSampling requests sampling of one required inspection
+// control span selected by an active managed AO plan.
+func WithManagedAOControlSampling(ctx context.Context) context.Context {
+	return context.WithValue(ctx, managedAOControlSamplingKey{}, true)
+}
+
 func (sampler *v8Sampler) ShouldSample(parameters sdktrace.SamplingParameters) sdktrace.SamplingResult {
 	if v8TargetedCanary(parameters) {
-		return sampler.result(parameters.ParentContext, v8SamplingReasonTargetedCanary, sdktrace.RecordAndSample)
+		result := v8SamplingResult(parameters.ParentContext, sdktrace.RecordAndSample)
+		sampler.debug.record(v8SamplingReasonTargetedCanary, result.Decision)
+		return result
 	}
+	result, reason := sampler.sampleOrdinarily(parameters)
+	if result.Decision == sdktrace.Drop && parameters.ParentContext.Value(managedAOControlSamplingKey{}) == true {
+		result = v8SamplingResult(parameters.ParentContext, sdktrace.RecordAndSample)
+		result.Attributes = []attribute.KeyValue{attribute.Bool(managedAOOnlySamplingAttribute, true)}
+		reason = v8SamplingReasonManagedAOControl
+	}
+	sampler.debug.record(reason, result.Decision)
+	return result
+}
+
+func (sampler *v8Sampler) sampleOrdinarily(parameters sdktrace.SamplingParameters) (sdktrace.SamplingResult, string) {
 	parent := trace.SpanContextFromContext(parameters.ParentContext)
 	if sampler.parent && parent.IsValid() {
 		if parent.IsSampled() {
-			return sampler.result(parameters.ParentContext, v8SamplingReasonParentSampled, sdktrace.RecordAndSample)
+			return v8SamplingResult(parameters.ParentContext, sdktrace.RecordAndSample), v8SamplingReasonParentSampled
 		}
-		return sampler.result(parameters.ParentContext, v8SamplingReasonParentUnsampled, sdktrace.Drop)
+		return v8SamplingResult(parameters.ParentContext, sdktrace.Drop), v8SamplingReasonParentUnsampled
 	}
 	switch sampler.root {
 	case "always_on":
-		return sampler.result(parameters.ParentContext, v8SamplingReasonAlwaysOn, sdktrace.RecordAndSample)
-	case "always_off":
-		return sampler.result(parameters.ParentContext, v8SamplingReasonAlwaysOff, sdktrace.Drop)
+		return v8SamplingResult(parameters.ParentContext, sdktrace.RecordAndSample), v8SamplingReasonAlwaysOn
 	case "traceidratio":
-		result := sampler.ratio.ShouldSample(parameters)
-		sampler.debug.record(v8SamplingReasonTraceIDRatio, result.Decision)
-		return result
+		return sampler.ratio.ShouldSample(parameters), v8SamplingReasonTraceIDRatio
 	default:
-		return sampler.result(parameters.ParentContext, v8SamplingReasonAlwaysOff, sdktrace.Drop)
+		return v8SamplingResult(parameters.ParentContext, sdktrace.Drop), v8SamplingReasonAlwaysOff
 	}
 }
 
-func (sampler *v8Sampler) result(parentContext context.Context, reason string, decision sdktrace.SamplingDecision) sdktrace.SamplingResult {
+func v8SamplingResult(parentContext context.Context, decision sdktrace.SamplingDecision) sdktrace.SamplingResult {
 	result := sdktrace.SamplingResult{Decision: decision}
 	if parent := trace.SpanContextFromContext(parentContext); parent.IsValid() {
 		result.Tracestate = parent.TraceState()
 	}
-	sampler.debug.record(reason, decision)
 	return result
 }
 

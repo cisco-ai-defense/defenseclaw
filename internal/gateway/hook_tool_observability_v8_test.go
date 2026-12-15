@@ -5,6 +5,7 @@ package gateway
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -12,7 +13,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/defenseclaw/defenseclaw/internal/avcagentid"
+	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/observability"
+	observabilityruntime "github.com/defenseclaw/defenseclaw/internal/observability/runtime"
 	tracepb "go.opentelemetry.io/proto/otlp/trace/v1"
 )
 
@@ -34,6 +38,147 @@ func emitRichHookToolV8(t *testing.T, api *APIServer, exitCode int) {
 	api.rememberHookToolInvocation(meta, "shell", arguments)
 	api.emitHookToolSpan(t.Context(), meta, "shell", arguments,
 		`{"stdout":"private.person@example.com"}`, &exitCode)
+}
+
+func TestHookBlockedToolControlLinksExactAttempt(t *testing.T) {
+	capture := &hookModelV8OTLPCapture{}
+	changed := make(chan struct{}, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		capture.handler(w, r)
+		select {
+		case changed <- struct{}{}:
+		default:
+		}
+	}))
+	t.Cleanup(server.Close)
+	fixture := newSidecarV8BootstrapFixture(t, 8, "")
+	api := &APIServer{}
+	fixture.sidecar.setAPIServer(api)
+	raw := hookModelV8BootstrapRaw(fixture.dataDir, server.URL, []string{"traces"})
+	if bound, err := fixture.sidecar.BootstrapObservabilityRuntime(t.Context(), fixture.configPath, raw); err != nil || !bound {
+		t.Fatalf("bootstrap bound=%t error=%v", bound, err)
+	}
+
+	withAvcAgentGate(t, true)
+	resolution := avcagentid.Result{Resolution: avcagentid.Resolved, ID: "urn:cisco:defenseclaw:v1:cmid:Device-A:product:openai.codex"}
+	ctx := context.WithValue(t.Context(), avcAgentContextKey{}, resolution)
+	ctx = withHookToolCallCapture(ctx, &hookToolCallCapture{})
+	meta := richHookToolV8Meta()
+	meta.ToolID = ""
+	meta.AvcAgent = avcAgentFieldsFor(ctx)
+	const tool = "read_file"
+	older := api.rememberHookToolInvocation(meta, tool, `{"path":"earlier.txt"}`)
+	const blocked = `{"path":"blocked.txt"}`
+	attempt := api.rememberHookToolInvocation(meta, tool, blocked)
+	captureHookToolCall(ctx, meta, tool, blocked, attempt)
+	api.emitHookGuardrailOutcomeV8(ctx,
+		agentHookRequest{ConnectorName: "codex", HookEventName: "PreToolUse", ToolName: tool},
+		agentHookResponse{Action: "block", RawAction: "block", Severity: "HIGH", Reason: "fixture decision", Mode: "action"},
+		time.Millisecond,
+	)
+	if _, found := api.takeHookToolInvocation(meta, tool, older); !found {
+		t.Fatal("the earlier same-name call was consumed by the block")
+	}
+
+	timeout := time.NewTimer(5 * time.Second)
+	defer timeout.Stop()
+	for {
+		spans := hookModelV8CapturedSpansFromCapture(capture)
+		var attemptSpan, control *tracepb.Span
+		for _, span := range spans {
+			switch span.GetName() {
+			case "execute_tool read_file":
+				if attemptSpan != nil {
+					t.Fatal("blocked operation emitted duplicate tool spans")
+				}
+				attemptSpan = span
+			case "apply_guardrail inspect tool_call":
+				if control != nil {
+					t.Fatal("blocked operation emitted duplicate control spans")
+				}
+				control = span
+			}
+		}
+		if attemptSpan != nil && control != nil {
+			if !bytes.Equal(attemptSpan.GetTraceId(), control.GetTraceId()) ||
+				!bytes.Equal(attemptSpan.GetSpanId(), control.GetParentSpanId()) {
+				t.Fatalf("control trace/parent %x/%x does not match attempted tool %x/%x",
+					control.GetTraceId(), control.GetParentSpanId(), attemptSpan.GetTraceId(), attemptSpan.GetSpanId())
+			}
+			if attemptSpan.GetStatus().GetCode() != tracepb.Status_STATUS_CODE_ERROR {
+				t.Fatal("blocked tool attempt has no error status")
+			}
+			return
+		}
+		select {
+		case <-changed:
+		case <-timeout.C:
+			t.Fatalf("did not receive both the blocked tool and its control span: %v", spans)
+		}
+	}
+}
+
+type capturedToolControlRuntime struct {
+	sidecarRuntimeEmitter
+	started []observability.SpanGuardrailApplyInput
+}
+
+func (runtime *capturedToolControlRuntime) StartGuardrailApplyTrace(
+	ctx context.Context, input observability.SpanGuardrailApplyInput,
+) (context.Context, *observabilityruntime.GuardrailApplyTrace, error) {
+	runtime.started = append(runtime.started, input)
+	return ctx, nil, nil
+}
+
+func TestHookCapturedToolReportsAOControl(t *testing.T) {
+	withAvcAgentGate(t, true)
+	for _, tc := range []struct {
+		name, action                string
+		ao, wouldBlock, wantControl bool
+	}{
+		{name: "configured alert", action: "alert", ao: true, wantControl: true},
+		{name: "alert without AO", action: "alert"},
+		{name: "configured would-block", action: "allow", ao: true, wouldBlock: true, wantControl: true},
+		{name: "clean allow", action: "allow", ao: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := &config.Config{DeploymentMode: "managed_enterprise"}
+			cfg.CiscoAIDefense.SetAIDefenseGeneration(config.AIDefenseGeneration2)
+			if tc.ao {
+				cfg.CiscoAIDefense.SetAOProxyEndpoint("http://127.0.0.1:4318")
+			}
+			runtime := &capturedToolControlRuntime{}
+			api := &APIServer{observabilityV8: runtime, configSnapshot: func() *config.Config { return cfg }}
+			resolution := avcagentid.Result{Resolution: avcagentid.Resolved, ID: "urn:cisco:defenseclaw:v1:cmid:Device-A:product:openai.codex"}
+			ctx := context.WithValue(t.Context(), avcAgentContextKey{}, resolution)
+			ctx = withHookToolCallCapture(ctx, &hookToolCallCapture{})
+			meta := richHookToolV8Meta()
+			meta.ToolID = ""
+			const tool = "read_file"
+			const arguments = `{"path":"fixture.txt"}`
+			invocation := api.rememberHookToolInvocation(meta, tool, arguments)
+			captureHookToolCall(ctx, meta, tool, arguments, invocation)
+			api.emitHookGuardrailOutcomeV8(ctx,
+				agentHookRequest{ConnectorName: "codex", HookEventName: "PreToolUse", ToolName: tool},
+				agentHookResponse{Action: tc.action, Severity: "HIGH", Mode: "observe", WouldBlock: tc.wouldBlock},
+				time.Millisecond,
+			)
+			if len(runtime.started) > 1 || (len(runtime.started) == 1) != tc.wantControl {
+				t.Fatalf("started %d controls, want control=%t", len(runtime.started), tc.wantControl)
+			}
+			if tc.wantControl {
+				control := runtime.started[0]
+				if action, _ := control.DefenseClawGuardrailEffectiveAction.Get(); action != tc.action ||
+					control.DefenseClawGuardrailTargetType != "tool_call" {
+					t.Fatalf("control action=%q target=%q", action, control.DefenseClawGuardrailTargetType)
+				}
+			}
+			pending, found := api.takeHookToolInvocation(meta, tool, invocation)
+			if !found || (tc.action == "alert" && pending.meta.Guardrail.Action != "alert") {
+				t.Fatalf("pending tool invocation lost its annotation: %+v", pending)
+			}
+		})
+	}
 }
 
 func TestHookToolV8EmitsGeneratedAgentToolHierarchyAndMetrics(t *testing.T) {

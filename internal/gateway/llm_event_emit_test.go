@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/defenseclaw/defenseclaw/internal/gateway/connector"
 	"github.com/defenseclaw/defenseclaw/internal/gatewaylog"
 	"github.com/defenseclaw/defenseclaw/internal/observability"
 	observabilityruntime "github.com/defenseclaw/defenseclaw/internal/observability/runtime"
@@ -872,13 +873,13 @@ func TestHookLLMSpanPromptCacheIsBoundedAndCorrelatesOverlappingTurns(t *testing
 	turn2 := llmEventMeta{Source: "codex", SessionID: "shared", TurnID: "2", PromptID: "p2"}
 	overlap.rememberHookLLMSpanPrompt(t.Context(), turn1, "first")
 	overlap.rememberHookLLMSpanPrompt(t.Context(), turn2, "second")
-	first, ok := overlap.takeHookLLMSpanPrompt(turn1, "response one")
-	if !ok || first.content != "first" {
-		t.Fatalf("first turn snapshot=%+v emit=%v", first, ok)
+	first := overlap.takeHookLLMSpanPrompt(t.Context(), turn1)
+	if first.content != "first" {
+		t.Fatalf("first turn snapshot=%+v", first)
 	}
-	second, ok := overlap.takeHookLLMSpanPrompt(turn2, "response two")
-	if !ok || second.content != "second" {
-		t.Fatalf("second turn snapshot=%+v emit=%v", second, ok)
+	second := overlap.takeHookLLMSpanPrompt(t.Context(), turn2)
+	if second.content != "second" {
+		t.Fatalf("second turn snapshot=%+v", second)
 	}
 }
 
@@ -888,11 +889,157 @@ func TestHookLLMSpanPromptFallbackDoesNotConsumeDifferentKnownTurn(t *testing.T)
 	api.rememberHookLLMSpanPrompt(t.Context(), turn2, "second")
 
 	turn1 := llmEventMeta{Source: "codex", SessionID: "shared", TurnID: "1", PromptID: "p1"}
-	if snapshot, ok := api.takeHookLLMSpanPrompt(turn1, "response one"); !ok || snapshot.content != "" {
-		t.Fatalf("different-turn fallback snapshot=%+v emit=%v, want empty snapshot", snapshot, ok)
+	if snapshot := api.takeHookLLMSpanPrompt(t.Context(), turn1); snapshot.content != "" {
+		t.Fatalf("different-turn fallback snapshot=%+v, want empty snapshot", snapshot)
 	}
-	if snapshot, ok := api.takeHookLLMSpanPrompt(turn2, "response two"); !ok || snapshot.content != "second" {
-		t.Fatalf("matching turn snapshot=%+v emit=%v, want retained prompt", snapshot, ok)
+	if snapshot := api.takeHookLLMSpanPrompt(t.Context(), turn2); snapshot.content != "second" {
+		t.Fatalf("matching turn snapshot=%+v, want retained prompt", snapshot)
+	}
+}
+
+func TestHookLLMSpanPromptMatchingEvidence(t *testing.T) {
+	t.Run("request identity disambiguates the same turn", func(t *testing.T) {
+		api := &APIServer{}
+		first := llmEventMeta{Source: "cursor", SessionID: "s", TurnID: "turn", PromptModelRequestID: "model-1"}
+		second := first
+		second.PromptModelRequestID = "model-2"
+		api.rememberHookLLMSpanPrompt(t.Context(), first, "first")
+		api.rememberHookLLMSpanPrompt(t.Context(), second, "second")
+		ambiguous := first
+		ambiguous.PromptModelRequestID = ""
+		if got := api.takeHookLLMSpanPrompt(t.Context(), ambiguous).content; got != "" {
+			t.Fatalf("turn alone must not select one of two prompts: %q", got)
+		}
+		if got := api.takeHookLLMSpanPrompt(t.Context(), second).content; got != "second" {
+			t.Fatalf("second model request matched %q", got)
+		}
+		if got := api.takeHookLLMSpanPrompt(t.Context(), first).content; got != "first" {
+			t.Fatalf("first model request matched %q", got)
+		}
+	})
+	t.Run("reused HTTP request ID does not override the turn", func(t *testing.T) {
+		api := &APIServer{}
+		first := llmEventMeta{Source: "codex", SessionID: "s", RequestID: "reused", TurnID: "turn-1"}
+		second := first
+		second.TurnID = "turn-2"
+		api.rememberHookLLMSpanPrompt(t.Context(), first, "first")
+		api.rememberHookLLMSpanPrompt(t.Context(), second, "second")
+		if got := api.takeHookLLMSpanPrompt(t.Context(), second).content; got != "second" {
+			t.Fatalf("second turn matched %q", got)
+		}
+		if got := api.takeHookLLMSpanPrompt(t.Context(), first).content; got != "first" {
+			t.Fatalf("first turn matched %q", got)
+		}
+	})
+	t.Run("block matches its own hook delivery", func(t *testing.T) {
+		api := &APIServer{}
+		blocked := llmEventMeta{
+			Source: "claudecode", SessionID: "s", RequestID: "reused", PromptID: "repeated-prompt",
+			TraceEventID: "blocked-delivery",
+		}
+		queued := blocked
+		queued.TraceEventID = "queued-delivery"
+		api.rememberHookLLMSpanPrompt(t.Context(), queued, "queued")
+		api.rememberHookLLMSpanPrompt(t.Context(), blocked, "blocked")
+		if got := api.takeHookLLMSpanPrompt(t.Context(), blocked).content; got != "blocked" {
+			t.Fatalf("local block matched %q", got)
+		}
+		if got := api.takeHookLLMSpanPrompt(t.Context(), queued).content; got != "queued" {
+			t.Fatalf("queue lost the separate input: %q", got)
+		}
+	})
+	t.Run("overflow cannot create a false singleton", func(t *testing.T) {
+		api := &APIServer{}
+		meta := llmEventMeta{Source: "claudecode", SessionID: "s"}
+		api.rememberHookLLMSpanPrompt(t.Context(), meta, strings.Repeat("a", hookLLMSpanMaxContentBytes))
+		api.rememberHookLLMSpanPrompt(t.Context(), meta, "input omitted from cache because of its byte budget")
+		if got := api.takeHookLLMSpanPrompt(t.Context(), meta).content; got != "" {
+			t.Fatalf("overflowed queue chose an unproven match (%d bytes)", len(got))
+		}
+		if got := api.takeHookLLMSpanPrompt(t.Context(), meta).content; got != "" {
+			t.Fatalf("delayed completion after overflow chose %q", got)
+		}
+		api.rememberHookLLMSpanPrompt(t.Context(), meta, "next")
+		if got := api.takeHookLLMSpanPrompt(t.Context(), meta).content; got != "next" {
+			t.Fatalf("overflowed window prevented the next sequential match: %q", got)
+		}
+	})
+	t.Run("verified callers with the same session remain isolated", func(t *testing.T) {
+		api := &APIServer{}
+		meta := llmEventMeta{Source: "claudecode", SessionID: "s"}
+		first := context.WithValue(t.Context(), managedHookPeerContextKey{}, managedHookPeer{UID: 1001})
+		second := context.WithValue(t.Context(), managedHookPeerContextKey{}, managedHookPeer{UID: 1002})
+		api.rememberHookLLMSpanPrompt(first, meta, "first caller")
+		api.rememberHookLLMSpanPrompt(second, meta, "second caller")
+		if got := api.takeHookLLMSpanPrompt(second, meta).content; got != "second caller" {
+			t.Fatalf("second caller matched %q", got)
+		}
+		if got := api.takeHookLLMSpanPrompt(first, meta).content; got != "first caller" {
+			t.Fatalf("first caller matched %q", got)
+		}
+	})
+}
+
+func TestHookPromptKeepsCurrentDeliveryModelRequest(t *testing.T) {
+	tests := []struct {
+		name string
+		emit func(*APIServer, context.Context, agentHookRequest)
+	}{
+		{name: "Codex", emit: func(api *APIServer, ctx context.Context, req agentHookRequest) {
+			api.emitCodexHookLLMEvent(ctx, codexHookRequest{
+				SessionID: req.SessionID, TurnID: req.TurnID, Model: "gpt-5",
+				HookEventName: req.HookEventName, Prompt: req.Content,
+			}, &req, nil)
+		}},
+		{name: "Claude Code", emit: func(api *APIServer, ctx context.Context, req agentHookRequest) {
+			api.emitClaudeCodeHookLLMEvent(ctx, claudeCodeHookRequest{
+				SessionID: req.SessionID, TurnID: req.TurnID, Model: "claude-haiku-4-5",
+				HookEventName: req.HookEventName, Prompt: req.Content,
+			}, &req, nil)
+		}},
+		{name: "generic connector", emit: func(api *APIServer, ctx context.Context, req agentHookRequest) {
+			req.ConnectorName = "copilot"
+			api.emitAgentHookLLMEvent(ctx, req, nil)
+		}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			api := &APIServer{}
+			ctx := ContextWithRequestID(t.Context(), "reused")
+			req := agentHookRequest{
+				SessionID: "session", TurnID: "turn", HookEventName: "UserPromptSubmit",
+				CorrelationOrigins: map[connector.CorrelationTarget]connector.CorrelationOrigin{
+					connector.CorrelationTargetTurn:         connector.CorrelationOriginReported,
+					connector.CorrelationTargetModelRequest: connector.CorrelationOriginReported,
+				},
+			}
+			first, second, unkeyed := &hookToolCallCapture{}, &hookToolCallCapture{}, &hookToolCallCapture{}
+			req.ModelRequestID, req.Content = "model-1", "first"
+			tc.emit(api, withHookToolCallCapture(ctx, first), req)
+			req.ModelRequestID, req.Content = "model-2", "second"
+			tc.emit(api, withHookToolCallCapture(ctx, second), req)
+			req.ModelRequestID, req.Content = "", "unkeyed"
+			delete(req.CorrelationOrigins, connector.CorrelationTargetModelRequest)
+			tc.emit(api, withHookToolCallCapture(ctx, unkeyed), req)
+
+			if first.promptMeta.LifecycleDedupe == "" ||
+				first.promptMeta.LifecycleDedupe != second.promptMeta.LifecycleDedupe ||
+				first.promptMeta.TraceEventID == second.promptMeta.TraceEventID {
+				t.Fatal("expected separate deliveries of the same lifecycle transition")
+			}
+			if got := unkeyed.promptMeta.PromptModelRequestID; got != "" {
+				t.Fatalf("unkeyed delivery inherited model request ID %q", got)
+			}
+			stop := second.promptMeta
+			stop.PromptID, stop.TraceEventID, stop.PromptModelRequestID = "", "stop-delivery", "model-2"
+			if got := api.takeHookLLMSpanPrompt(ctx, stop).content; got != "second" {
+				t.Fatalf("second model request matched %q", got)
+			}
+			stop.TraceEventID, stop.PromptModelRequestID = "earlier-stop-delivery", "model-1"
+			if got := api.takeHookLLMSpanPrompt(ctx, stop).content; got != "first" {
+				t.Fatalf("first model request matched %q", got)
+			}
+		})
 	}
 }
 
@@ -908,13 +1055,13 @@ func TestHookLLMSpanPromptCacheIsExecutionScoped(t *testing.T) {
 	api.rememberHookLLMSpanPrompt(t.Context(), executionA, "prompt from execution A")
 	api.rememberHookLLMSpanPrompt(t.Context(), executionB, "prompt from execution B")
 
-	first, ok := api.takeHookLLMSpanPrompt(executionA, "response from execution A")
-	if !ok || first.content != "prompt from execution A" {
-		t.Fatalf("execution A snapshot=%+v emit=%v", first, ok)
+	first := api.takeHookLLMSpanPrompt(t.Context(), executionA)
+	if first.content != "prompt from execution A" {
+		t.Fatalf("execution A snapshot=%+v", first)
 	}
-	second, ok := api.takeHookLLMSpanPrompt(executionB, "response from execution B")
-	if !ok || second.content != "prompt from execution B" {
-		t.Fatalf("execution B snapshot=%+v emit=%v", second, ok)
+	second := api.takeHookLLMSpanPrompt(t.Context(), executionB)
+	if second.content != "prompt from execution B" {
+		t.Fatalf("execution B snapshot=%+v", second)
 	}
 }
 
@@ -1015,45 +1162,6 @@ func TestHookLLMSpanUsageCacheIsExecutionScoped(t *testing.T) {
 	if usageB.promptTokens != 21 || usageB.completionTokens != 22 {
 		t.Fatalf("execution B usage=%+v", usageB)
 	}
-}
-
-func TestHookLLMSpanCompletionDoesNotSuppressWithoutExactReceipt(t *testing.T) {
-	t.Run("execution", func(t *testing.T) {
-		api := &APIServer{}
-		executionA := llmEventMeta{
-			Source: "codex", SessionID: "shared", AgentID: "agent", TurnID: "turn",
-			PromptID: "prompt", ExecutionID: "execution-a",
-		}
-		executionB := executionA
-		executionB.ExecutionID = "execution-b"
-
-		if _, ok := api.takeHookLLMSpanPrompt(executionA, "same response"); !ok {
-			t.Fatal("first execution completion was suppressed")
-		}
-		if _, ok := api.takeHookLLMSpanPrompt(executionA, "same response"); !ok {
-			t.Fatal("same-content completion without an exact receipt was suppressed")
-		}
-		if _, ok := api.takeHookLLMSpanPrompt(executionB, "same response"); !ok {
-			t.Fatal("second execution completion was suppressed by the first")
-		}
-	})
-
-	t.Run("agent", func(t *testing.T) {
-		api := &APIServer{}
-		agentA := llmEventMeta{
-			Source: "codex", SessionID: "shared", AgentID: "agent-a", TurnID: "turn",
-			PromptID: "prompt", ExecutionID: "execution",
-		}
-		agentB := agentA
-		agentB.AgentID = "agent-b"
-
-		if _, ok := api.takeHookLLMSpanPrompt(agentA, "same response"); !ok {
-			t.Fatal("first agent completion was suppressed")
-		}
-		if _, ok := api.takeHookLLMSpanPrompt(agentB, "same response"); !ok {
-			t.Fatal("second agent completion was suppressed by the first")
-		}
-	})
 }
 
 func TestBoundedHookLLMSpanContent(t *testing.T) {

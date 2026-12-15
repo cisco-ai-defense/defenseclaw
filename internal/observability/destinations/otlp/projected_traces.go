@@ -61,17 +61,19 @@ type ProjectedTraceRequestBuilder interface {
 // back around destination routing/redaction. The common delivery dispatcher owns
 // queueing, batching, and retry.
 type ProjectedTraceAdapter struct {
-	config        signalConfig
-	destination   string
-	builder       ProjectedTraceRequestBuilder
-	httpClient    *http.Client
-	httpTransport *http.Transport
-	connection    *grpc.ClientConn
-	grpcClient    collectortracepb.TraceServiceClient
-	maxBytes      int
-	counters      mutableCounters
-	gate          chan struct{}
-	closed        bool
+	config            signalConfig
+	destination       string
+	builder           ProjectedTraceRequestBuilder
+	aoBearer          func(context.Context, string) (string, delivery.DeliveryOutcome)
+	aoActivityParents *ManagedAOActivityParents
+	httpClient        *http.Client
+	httpTransport     *http.Transport
+	connection        *grpc.ClientConn
+	grpcClient        collectortracepb.TraceServiceClient
+	maxBytes          int
+	counters          mutableCounters
+	gate              chan struct{}
+	closed            bool
 }
 
 // NewProjectedTraceAdapter claims one protobuf trace transport. The caller
@@ -138,6 +140,7 @@ func (adapter *ProjectedTraceAdapter) Deliver(ctx context.Context, batch deliver
 	}
 	projected, ok := buildProjectedTraceRequestSafely(adapter.builder, adapter.destination, batch)
 	if !ok || projected.Request == nil || countTraceSpans(projected.Request) != batch.Len() ||
+		(adapter.aoBearer != nil && !adapter.ensureAOInspectionParent(projected.Request)) ||
 		proto.Size(projected.Request) > estimate {
 		return deliveryResult(delivery.OutcomePermanentPayload)
 	}
@@ -180,44 +183,35 @@ func (adapter *ProjectedTraceAdapter) deliverHTTP(
 		adapter.recordTraceFailure(spanCount)
 		return deliveryResult(delivery.OutcomePermanentPayload)
 	}
-	request, err := http.NewRequestWithContext(
-		ctx, http.MethodPost, signalURL(adapter.config), bytes.NewReader(encoded),
-	)
-	if err != nil {
-		adapter.recordTraceFailure(spanCount)
-		return deliveryResult(delivery.OutcomePermanentPayload)
-	}
-	request.Header.Set("Content-Type", "application/x-protobuf")
-	for key, value := range adapter.config.headers {
-		request.Header.Set(key, value)
-	}
-	var wroteRequest atomic.Bool
-	request = request.WithContext(httptrace.WithClientTrace(request.Context(), &httptrace.ClientTrace{
-		WroteRequest: func(httptrace.WroteRequestInfo) { wroteRequest.Store(true) },
-	}))
-	dialSequence := adapter.config.tracker.snapshot()
-	response, err := adapter.httpClient.Do(request)
-	if err != nil {
-		if response != nil && response.Body != nil {
-			_ = response.Body.Close()
+	var token string
+	if adapter.aoBearer != nil {
+		var outcome delivery.DeliveryOutcome
+		token, outcome = adapter.aoBearer(ctx, "")
+		if outcome != "" {
+			return deliveryResult(outcome)
 		}
-		switch {
-		case adapter.config.tracker.unsafeSince(dialSequence),
-			errors.Is(err, netguard.ErrV8AddressProhibited),
-			errors.Is(err, netguard.ErrV8EndpointInvalid),
-			errors.Is(err, netguard.ErrV8RedirectBlocked):
-			return failedResult(delivery.OutcomeUnsafeEndpoint, delivery.FailureCodeEndpointProhibited)
-		case wroteRequest.Load():
-			return failedResult(delivery.OutcomeAmbiguous, delivery.FailureCodeAcknowledgementLost)
-		default:
-			code := transportFailureCode(err)
-			endpoint, proxied := transportRoute(adapter.config)
-			logTransportFailure(adapter.destination, observability.SignalTraces, code, spanCount, endpoint, proxied)
-			return failedResult(delivery.OutcomeTransient, code)
+		if token == "" {
+			return deliveryResult(delivery.OutcomeAuthentication)
 		}
 	}
+	response, failure := adapter.postProjectedTraceHTTP(ctx, encoded, token, spanCount)
 	if response == nil {
-		return failedResult(delivery.OutcomeAmbiguous, delivery.FailureCodeAcknowledgementLost)
+		return failure
+	}
+	if response.StatusCode == http.StatusUnauthorized && adapter.aoBearer != nil {
+		_ = response.Body.Close()
+		rejected := token
+		fresh, outcome := adapter.aoBearer(ctx, rejected)
+		if outcome != "" {
+			return deliveryResult(outcome)
+		}
+		if fresh == "" || fresh == rejected {
+			return deliveryResult(delivery.OutcomeAuthentication)
+		}
+		response, failure = adapter.postProjectedTraceHTTP(ctx, encoded, fresh, spanCount)
+		if response == nil {
+			return failure
+		}
 	}
 	defer response.Body.Close()
 	if response.StatusCode == http.StatusUnauthorized || response.StatusCode == http.StatusForbidden {
@@ -236,11 +230,63 @@ func (adapter *ProjectedTraceAdapter) deliverHTTP(
 	if readErr != nil || len(body) > maxTraceResponseBodyBytes {
 		return deliveryResult(delivery.OutcomeAmbiguous)
 	}
-	result, ok := decodeProjectedTraceHTTPResponse(response.Header.Get("Content-Type"), body)
+	contentType := response.Header.Get("Content-Type")
+	result, ok := decodeProjectedTraceHTTPResponse(contentType, body)
 	if !ok {
-		return deliveryResult(delivery.OutcomeAmbiguous)
+		if adapter.aoBearer == nil || !managedAOAcknowledged(contentType, body, countTraceSpans(projected.Request)) {
+			return deliveryResult(delivery.OutcomeAmbiguous)
+		}
+		result = &collectortracepb.ExportTraceServiceResponse{}
 	}
-	return adapter.classifyTraceResponse(result, spanCount, projected.CanaryTraceIDs)
+	return adapter.classifyTraceResponse(result, spanCount, projected)
+}
+
+func (adapter *ProjectedTraceAdapter) postProjectedTraceHTTP(
+	ctx context.Context, encoded []byte, token string, spanCount int,
+) (*http.Response, delivery.DeliveryResult) {
+	request, err := http.NewRequestWithContext(
+		ctx, http.MethodPost, signalURL(adapter.config), bytes.NewReader(encoded),
+	)
+	if err != nil {
+		adapter.recordTraceFailure(spanCount)
+		return nil, deliveryResult(delivery.OutcomePermanentPayload)
+	}
+	request.Header.Set("Content-Type", "application/x-protobuf")
+	for key, value := range adapter.config.headers {
+		request.Header.Set(key, value)
+	}
+	if token != "" {
+		request.Header.Set("Authorization", "Bearer "+token)
+	}
+	var wroteRequest atomic.Bool
+	request = request.WithContext(httptrace.WithClientTrace(request.Context(), &httptrace.ClientTrace{
+		WroteRequest: func(httptrace.WroteRequestInfo) { wroteRequest.Store(true) },
+	}))
+	dialSequence := adapter.config.tracker.snapshot()
+	response, err := adapter.httpClient.Do(request)
+	if err != nil {
+		if response != nil && response.Body != nil {
+			_ = response.Body.Close()
+		}
+		switch {
+		case adapter.config.tracker.unsafeSince(dialSequence),
+			errors.Is(err, netguard.ErrV8AddressProhibited),
+			errors.Is(err, netguard.ErrV8EndpointInvalid),
+			errors.Is(err, netguard.ErrV8RedirectBlocked):
+			return nil, failedResult(delivery.OutcomeUnsafeEndpoint, delivery.FailureCodeEndpointProhibited)
+		case wroteRequest.Load():
+			return nil, failedResult(delivery.OutcomeAmbiguous, delivery.FailureCodeAcknowledgementLost)
+		default:
+			code := transportFailureCode(err)
+			endpoint, proxied := transportRoute(adapter.config)
+			logTransportFailure(adapter.destination, observability.SignalTraces, code, spanCount, endpoint, proxied)
+			return nil, failedResult(delivery.OutcomeTransient, code)
+		}
+	}
+	if response == nil {
+		return nil, failedResult(delivery.OutcomeAmbiguous, delivery.FailureCodeAcknowledgementLost)
+	}
+	return response, delivery.DeliveryResult{}
 }
 
 // decodeProjectedTraceHTTPResponse accepts the two OTLP/HTTP response
@@ -318,13 +364,13 @@ func (adapter *ProjectedTraceAdapter) deliverGRPC(
 	if response == nil {
 		return deliveryResult(delivery.OutcomeAmbiguous)
 	}
-	return adapter.classifyTraceResponse(response, spanCount, projected.CanaryTraceIDs)
+	return adapter.classifyTraceResponse(response, spanCount, projected)
 }
 
 func (adapter *ProjectedTraceAdapter) classifyTraceResponse(
 	result *collectortracepb.ExportTraceServiceResponse,
 	spanCount int,
-	canaryTraceIDs []string,
+	projected ProjectedTraceRequest,
 ) delivery.DeliveryResult {
 	if result == nil {
 		return deliveryResult(delivery.OutcomeAmbiguous)
@@ -346,8 +392,9 @@ func (adapter *ProjectedTraceAdapter) classifyTraceResponse(
 		// for spans it cannot read). Name it as a refusal, not "unspecified".
 		return failedResult(delivery.OutcomePermanentPayload, delivery.FailureCodeHTTPRejected)
 	}
+	adapter.acknowledgeAOActivity(projected.Request)
 	adapter.recordTraceSuccess(spanCount, 0)
-	for _, traceID := range canaryTraceIDs {
+	for _, traceID := range projected.CanaryTraceIDs {
 		observeCanaryAcknowledgement(adapter.config.canary, CanaryAcknowledgement{
 			Destination: adapter.destination, TraceID: traceID,
 		})

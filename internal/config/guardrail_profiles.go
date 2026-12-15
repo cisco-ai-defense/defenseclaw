@@ -835,6 +835,7 @@ func (c *Config) DeepCopy() (*Config, error) {
 	out.Guardrail.Cascade.ignored, out.Guardrail.Cascade.candidateErr = c.Guardrail.Cascade.ignored, c.Guardrail.Cascade.candidateErr
 	aid := c.CiscoAIDefense
 	out.CiscoAIDefense.aiDefenseGeneration = aid.aiDefenseGeneration
+	out.CiscoAIDefense.aoProxyEndpoint = aid.aoProxyEndpoint
 	out.CiscoAIDefense.protectedCredentialRequired = aid.protectedCredentialRequired
 	out.CiscoAIDefense.protectedCredential, out.CiscoAIDefense.protectedSecretsDir = aid.protectedCredential, aid.protectedSecretsDir
 	return &out, nil

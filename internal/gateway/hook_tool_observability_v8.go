@@ -163,6 +163,7 @@ func emitGeneratedToolSpanV8(
 				if endErr := tool.End(toolInput); endErr != nil {
 					return
 				}
+				captureHookControlParent(ctx, observability.TelemetryFamilyToolExecute, toolContext)
 			} else {
 				recordGeneratedToolMetricsV8(metricContext, agent, observation)
 				metricsPinned = true
@@ -205,6 +206,7 @@ func emitGeneratedToolSpanV8(
 	if endErr := tool.End(toolInput); endErr != nil {
 		return
 	}
+	captureHookControlParent(ctx, observability.TelemetryFamilyToolExecute, toolContext)
 	if toolContext != nil {
 		correlated = toolContext
 	} else if startedContext != nil {
