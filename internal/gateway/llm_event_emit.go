@@ -2778,7 +2778,10 @@ func (a *APIServer) rememberHookLLMSpanPromptEvent(ctx context.Context, meta llm
 		a.hookLLMSpanPrompts = make(map[hookPromptScope]pendingHookPrompts)
 	}
 	pending, exists := a.hookLLMSpanPrompts[scope]
-	if event == "UserPromptExpansion" && !pending.latestSubmissionOmitted && len(pending.items) > 0 {
+	if event == "UserPromptExpansion" && pending.latestSubmissionOmitted {
+		return
+	}
+	if event == "UserPromptExpansion" && len(pending.items) > 0 {
 		lastIndex := len(pending.items) - 1
 		last := pending.items[lastIndex]
 		if (last.promptEvent == "UserPromptSubmit" || last.promptEvent == "UserPromptExpansion") &&

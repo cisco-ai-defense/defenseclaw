@@ -1026,17 +1026,20 @@ func TestClaudePromptExpansionDeliveryIdentityAliasesLogicalPrompt(t *testing.T)
 
 func TestClaudePromptExpansionDoesNotAliasOmittedSubmission(t *testing.T) {
 	tests := []struct {
-		name string
-		fill func(*APIServer, context.Context, llmEventMeta)
+		name          string
+		retainedCount int
+		fill          func(*APIServer, context.Context, llmEventMeta)
 	}{
 		{
-			name: "byte budget",
+			name:          "byte budget",
+			retainedCount: 1,
 			fill: func(api *APIServer, ctx context.Context, meta llmEventMeta) {
 				api.rememberHookLLMSpanPromptEvent(ctx, meta, strings.Repeat("a", hookLLMSpanMaxContentBytes), "UserPromptSubmit")
 			},
 		},
 		{
-			name: "prompt count",
+			name:          "prompt count",
+			retainedCount: maxPendingHookPrompts,
 			fill: func(api *APIServer, ctx context.Context, meta llmEventMeta) {
 				for i := 0; i < maxPendingHookPrompts; i++ {
 					retained := meta
@@ -1067,6 +1070,19 @@ func TestClaudePromptExpansionDoesNotAliasOmittedSubmission(t *testing.T) {
 
 			if got := api.takeHookLLMSpanPrompt(ctx, expansion).content; got != "" {
 				t.Fatalf("omitted expansion matched the previous retained prompt: %q", got)
+			}
+			for i := 0; i < tt.retainedCount; i++ {
+				if got := api.takeHookLLMSpanPrompt(ctx, base).content; got != "" {
+					t.Fatalf("completion %d after overflow matched a retained prompt: %q", i, got)
+				}
+			}
+
+			next := base
+			next.TraceEventID = "next-delivery"
+			next.PromptID = "next-prompt"
+			api.rememberHookLLMSpanPromptEvent(ctx, next, "next", "UserPromptSubmit")
+			if got := api.takeHookLLMSpanPrompt(ctx, next).content; got != "next" {
+				t.Fatalf("matching did not recover after actual completions drained: %q", got)
 			}
 		})
 	}
