@@ -996,6 +996,34 @@ func TestClaudePromptExpansionSharesOnePendingCompletion(t *testing.T) {
 	}
 }
 
+func TestClaudePromptExpansionDeliveryIdentityAliasesLogicalPrompt(t *testing.T) {
+	api := &APIServer{}
+	ctx := t.Context()
+	first := llmEventMeta{
+		Source: "claudecode", SessionID: "overlapping-slash-commands",
+		TraceEventID: "delivery-first", PromptID: "prompt-first",
+	}
+	second := llmEventMeta{
+		Source: "claudecode", SessionID: "overlapping-slash-commands",
+		TraceEventID: "delivery-second", PromptID: "prompt-second",
+	}
+	expansion := llmEventMeta{
+		Source: "claudecode", SessionID: "overlapping-slash-commands",
+		TraceEventID: "delivery-expansion", PromptID: "prompt-expansion",
+	}
+
+	api.rememberHookLLMSpanPromptEvent(ctx, first, "/first", "UserPromptSubmit")
+	api.rememberHookLLMSpanPromptEvent(ctx, second, "/second", "UserPromptSubmit")
+	api.rememberHookLLMSpanPromptEvent(ctx, expansion, "expanded second prompt", "UserPromptExpansion")
+
+	if got := api.takeHookLLMSpanPrompt(ctx, expansion).content; got != "/second" {
+		t.Fatalf("expansion delivery matched %q, want its submitted logical prompt", got)
+	}
+	if got := api.takeHookLLMSpanPrompt(ctx, first).content; got != "/first" {
+		t.Fatalf("first delivery matched %q after expansion, want its independent prompt", got)
+	}
+}
+
 func TestCodexNotifyUsesNativeHookPromptIdentityScope(t *testing.T) {
 	const (
 		identityID = "agt-notify-prompt"

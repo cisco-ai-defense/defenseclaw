@@ -1448,10 +1448,53 @@ type hookLLMSpanPrompt struct {
 	meta             llmEventMeta
 	content          string
 	promptEvent      string
+	deliveryAliases  []hookPromptDeliveryIdentity
 	redactionEnabled *bool
 	originalBytes    int64
 	truncated        bool
 	startedAt        time.Time
+}
+
+type hookPromptDeliveryIdentity struct {
+	traceEventID string
+	promptID     string
+}
+
+const maxHookPromptDeliveryAliases = 8
+
+func hookPromptDeliveryIdentityFromMeta(meta llmEventMeta) (hookPromptDeliveryIdentity, bool) {
+	identity := hookPromptDeliveryIdentity{
+		traceEventID: strings.TrimSpace(meta.TraceEventID),
+		promptID:     strings.TrimSpace(meta.PromptID),
+	}
+	return identity, identity.traceEventID != "" && identity.promptID != ""
+}
+
+func (prompt *hookLLMSpanPrompt) rememberDeliveryAlias(meta llmEventMeta) {
+	identity, ok := hookPromptDeliveryIdentityFromMeta(meta)
+	if !ok {
+		return
+	}
+	for _, alias := range prompt.deliveryAliases {
+		if alias == identity {
+			return
+		}
+	}
+	if len(prompt.deliveryAliases) >= maxHookPromptDeliveryAliases {
+		prompt.deliveryAliases = slices.Delete(prompt.deliveryAliases, 0, 1)
+	}
+	prompt.deliveryAliases = append(prompt.deliveryAliases, identity)
+}
+
+func (prompt hookLLMSpanPrompt) matchesDelivery(meta llmEventMeta) bool {
+	identity, ok := hookPromptDeliveryIdentityFromMeta(meta)
+	if !ok {
+		return false
+	}
+	if candidate, candidateOK := hookPromptDeliveryIdentityFromMeta(prompt.meta); candidateOK && candidate == identity {
+		return true
+	}
+	return slices.Contains(prompt.deliveryAliases, identity)
 }
 
 // hookLLMSpanUsage is the bounded correlation bridge between connector-native
@@ -2735,9 +2778,13 @@ func (a *APIServer) rememberHookLLMSpanPromptEvent(ctx context.Context, meta llm
 	}
 	pending, exists := a.hookLLMSpanPrompts[scope]
 	if event == "UserPromptExpansion" && len(pending.items) > 0 {
-		last := pending.items[len(pending.items)-1]
+		lastIndex := len(pending.items) - 1
+		last := pending.items[lastIndex]
 		if (last.promptEvent == "UserPromptSubmit" || last.promptEvent == "UserPromptExpansion") &&
 			sameHookPromptLogicalTurn(last.meta, meta) {
+			last.rememberDeliveryAlias(meta)
+			pending.items[lastIndex] = last
+			a.hookLLMSpanPrompts[scope] = pending
 			return
 		}
 	}
@@ -2798,8 +2845,7 @@ func hookPromptTurn(meta llmEventMeta) string {
 // account for a single, compatible pending input.
 func (pending pendingHookPrompts) match(meta llmEventMeta) int {
 	for i, candidate := range pending.items {
-		if meta.TraceEventID != "" && candidate.meta.TraceEventID == meta.TraceEventID &&
-			meta.PromptID != "" && candidate.meta.PromptID == meta.PromptID {
+		if candidate.matchesDelivery(meta) {
 			return i
 		}
 	}
