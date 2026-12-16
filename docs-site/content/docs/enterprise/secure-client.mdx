@@ -318,6 +318,10 @@ installation disappears, DefenseClaw retains the removal record for seven days
 and can resend it during that period. Incomplete scans preserve the last complete
 inventory.
 
+DefenseClaw publishes up to 64 installations per product. If a scan finds more,
+DefenseClaw keeps the previous inventory for that product and can still publish
+updates for other products.
+
 During binary discovery, a file where a bin directory is expected or a directory
 where an executable is expected counts as a completed check. On macOS, a file
 at a scanned user's `~/Applications` path leaves application discovery incomplete.
