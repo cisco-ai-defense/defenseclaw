@@ -316,9 +316,11 @@ Connectors without a published product key remain unresolved.
 A complete scan updates the surface and its installation list. When the last
 installation disappears, DefenseClaw retains the removal record for seven days
 and can resend it during that period. Incomplete scans preserve the last complete
-inventory. A search location that is a file, or an executable candidate that is
-a directory, counts as a completed check. Unreadable locations can leave the scan
-incomplete.
+inventory.
+
+During binary discovery, a file where a bin directory is expected or a directory
+where an executable is expected counts as a completed check. On macOS, a file
+at a scanned user's `~/Applications` path leaves application discovery incomplete.
 
 On Windows, the managed scan finds native binaries on the gateway service's
 PATH. A native binary installed only in a user profile can remain unresolved.
