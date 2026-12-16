@@ -2546,7 +2546,15 @@ func (a *APIServer) inspectMessageContent(ctx context.Context, req *ToolInspectR
 	}
 
 	if !req.blockMessageEchoNormalized && (req.Direction == "response" || req.Direction == "tool_result") {
-		content = withoutBlockMessageEcho(a.decisionConfig(ctx), req.Connector, content)
+		echoCfg := a.decisionConfig(ctx)
+		content = withoutBlockMessageEcho(echoCfg, req.Connector, content)
+		// AID's tool message carries aidToolOutput in place of content, so
+		// it drops the echoed block message too.
+		if req.aidToolOutput != "" {
+			view := *req
+			view.aidToolOutput = withoutBlockMessageEcho(echoCfg, req.Connector, req.aidToolOutput)
+			req = &view
+		}
 	}
 	if content == "" {
 		return &ToolInspectVerdict{Action: "allow", Severity: "NONE", Findings: []string{}}
