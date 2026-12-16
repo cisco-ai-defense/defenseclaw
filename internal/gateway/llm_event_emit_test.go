@@ -980,6 +980,61 @@ func TestHookLLMSpanPromptMatchingEvidence(t *testing.T) {
 	})
 }
 
+func TestClaudePromptExpansionSharesOnePendingCompletion(t *testing.T) {
+	api := &APIServer{}
+	meta := llmEventMeta{Source: "claudecode", SessionID: "slash-command"}
+	api.rememberHookLLMSpanPromptEvent(t.Context(), meta, "/review", "UserPromptSubmit")
+	api.rememberHookLLMSpanPromptEvent(t.Context(), meta, "expanded review instructions", "UserPromptExpansion")
+	if got := api.takeHookLLMSpanPrompt(t.Context(), meta).content; got != "/review" {
+		t.Fatalf("slash-command completion matched %q, want the submitted prompt", got)
+	}
+
+	api.rememberHookLLMSpanPromptEvent(t.Context(), meta, "same text", "UserPromptSubmit")
+	api.rememberHookLLMSpanPromptEvent(t.Context(), meta, "same text", "UserPromptSubmit")
+	if got := api.takeHookLLMSpanPrompt(t.Context(), meta).content; got != "" {
+		t.Fatalf("independent identical prompts were collapsed into %q", got)
+	}
+}
+
+func TestCodexNotifyUsesNativeHookPromptIdentityScope(t *testing.T) {
+	const (
+		identityID = "agt-notify-prompt"
+		sessionID  = "thread-notify-prompt"
+		turnID     = "turn-notify-prompt"
+	)
+	sharedRegMu.Lock()
+	previous := sharedReg
+	sharedReg = NewAgentRegistry("", "")
+	registry := sharedReg
+	sharedRegMu.Unlock()
+	t.Cleanup(func() {
+		sharedRegMu.Lock()
+		sharedReg = previous
+		sharedRegMu.Unlock()
+	})
+
+	registry.ResolveForAgentIdentity(t.Context(), identityID, sessionID, "")
+	hookCtx := ContextWithAgentIdentity(t.Context(), AgentIdentity{
+		IdentityID: identityID, IdentityVerified: true,
+	})
+	api := &APIServer{}
+	meta := llmEventMeta{
+		Source: "codex", SessionID: sessionID, TurnID: turnID,
+		AgentID: agentNodeID(identityID, "codex", sessionID, "root"),
+	}
+	api.rememberHookLLMSpanPrompt(hookCtx, meta, "prompt from native hook")
+
+	notifyCtx := ContextWithSessionID(t.Context(), sessionID)
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/codex/notify", nil).WithContext(notifyCtx)
+	api.emitCodexNotifyTurnCompleteLLMEvents(notifyCtx, request, codexNotifyPayload{
+		Type: "agent-turn-complete", ThreadID: sessionID, TurnID: turnID,
+	}, map[string]any{"last-assistant-message": "response from notify"})
+
+	if got := api.takeHookLLMSpanPrompt(hookCtx, meta).content; got != "" {
+		t.Fatalf("response-only notify left the native hook prompt unmatched: %q", got)
+	}
+}
+
 func TestHookPromptKeepsCurrentDeliveryModelRequest(t *testing.T) {
 	tests := []struct {
 		name string

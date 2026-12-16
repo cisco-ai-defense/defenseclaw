@@ -904,6 +904,7 @@ func (a *APIServer) emitCodexNotifyTurnCompleteLLMEvents(ctx context.Context, r 
 		AgentIdentityID: agentIdentityIDForTraffic(ctx, AgentIdentityFromContext(ctx)),
 	}
 	meta = a.joinCodexNotifyLineage(meta)
+	promptCtx := codexNotifyPromptContext(ctx, meta.AgentIdentityID)
 
 	prompt := codexNotifyPrompt(payload)
 	if prompt != "" {
@@ -913,7 +914,7 @@ func (a *APIServer) emitCodexNotifyTurnCompleteLLMEvents(ctx context.Context, r 
 	if response == "" {
 		if prompt != "" {
 			meta.Source = "codex"
-			a.rememberHookLLMSpanPrompt(ctx, meta, prompt)
+			a.rememberHookLLMSpanPrompt(promptCtx, meta, prompt)
 		}
 		return
 	}
@@ -923,16 +924,30 @@ func (a *APIServer) emitCodexNotifyTurnCompleteLLMEvents(ctx context.Context, r 
 	meta.FinishReasons = append([]string(nil), finishReasons...)
 	spanMeta := meta
 	spanMeta.Source = "codex"
-	snapshot := a.takeHookLLMSpanPrompt(ctx, spanMeta)
+	snapshot := a.takeHookLLMSpanPrompt(promptCtx, spanMeta)
 	// A turn-complete payload can supply both sides of the interaction. Use
 	// that pairing directly, even when a hook cached the same prompt earlier.
 	if prompt != "" {
-		snapshot = newHookLLMSpanPrompt(ctx, spanMeta, prompt)
+		snapshot = newHookLLMSpanPrompt(promptCtx, spanMeta, prompt)
 	}
 	spanMeta.PromptID = snapshot.meta.PromptID
 	meta.PromptID = spanMeta.PromptID
 	a.emitLLMResponseEventV8(ctx, meta, response, "", finishReasons)
 	a.emitHookLLMSpanWithPrompt(ctx, spanMeta, snapshot, response)
+}
+
+// codexNotifyPromptContext reuses only the connector identity that the trusted
+// session registry joined to this notify. It does not mark this request as
+// identity-verified or widen its caller and sandbox scope.
+func codexNotifyPromptContext(ctx context.Context, identityID string) context.Context {
+	identityID = strings.TrimSpace(identityID)
+	if identityID == "" {
+		return ctx
+	}
+	identity := AgentIdentityFromContext(ctx)
+	identity.IdentityID = identityID
+	identity.IdentityVerified = false
+	return ContextWithAgentIdentity(ctx, identity)
 }
 
 // joinCodexNotifyLineage gives a notify model log the lineage the hook path

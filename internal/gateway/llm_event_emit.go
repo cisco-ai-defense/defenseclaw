@@ -890,7 +890,7 @@ func (a *APIServer) emitClaudeCodeHookLLMEvent(ctx context.Context, req claudeCo
 		prompt := claudeCodePromptContent(req)
 		meta.PromptID = hookPromptID("claudecode", req.SessionID, "", prompt, rawPayload)
 		a.emitLLMPromptEventV8(ctx, meta, prompt, rawPayload)
-		a.rememberHookLLMSpanPrompt(ctx, meta, prompt)
+		a.rememberHookLLMSpanPromptEvent(ctx, meta, prompt, req.HookEventName)
 		captureHookPrompt(ctx, meta)
 		a.rememberHookSessionState(ctx, meta)
 	case "MessageDisplay":
@@ -1447,6 +1447,7 @@ const hookLLMSpanMaxContentBytes = 32 * 1024
 type hookLLMSpanPrompt struct {
 	meta             llmEventMeta
 	content          string
+	promptEvent      string
 	redactionEnabled *bool
 	originalBytes    int64
 	truncated        bool
@@ -2709,9 +2710,15 @@ func newHookLLMSpanPrompt(ctx context.Context, meta llmEventMeta, prompt string)
 	}
 }
 
-// rememberHookLLMSpanPrompt retains each observed input in arrival order.
+// rememberHookLLMSpanPrompt retains each logical input in arrival order.
 // Its content still passes through the destination's existing redaction.
 func (a *APIServer) rememberHookLLMSpanPrompt(ctx context.Context, meta llmEventMeta, prompt string) {
+	a.rememberHookLLMSpanPromptEvent(ctx, meta, prompt, "")
+}
+
+// rememberHookLLMSpanPromptEvent keeps Claude Code's separately observable
+// slash-command submission and expansion in one pending completion slot.
+func (a *APIServer) rememberHookLLMSpanPromptEvent(ctx context.Context, meta llmEventMeta, prompt, event string) {
 	if a == nil || strings.TrimSpace(prompt) == "" {
 		return
 	}
@@ -2720,12 +2727,20 @@ func (a *APIServer) rememberHookLLMSpanPrompt(ctx context.Context, meta llmEvent
 		return
 	}
 	snapshot := newHookLLMSpanPrompt(ctx, meta, prompt)
+	snapshot.promptEvent = event
 	a.llmPromptMu.Lock()
 	defer a.llmPromptMu.Unlock()
 	if a.hookLLMSpanPrompts == nil {
 		a.hookLLMSpanPrompts = make(map[hookPromptScope]pendingHookPrompts)
 	}
 	pending, exists := a.hookLLMSpanPrompts[scope]
+	if event == "UserPromptExpansion" && len(pending.items) > 0 {
+		last := pending.items[len(pending.items)-1]
+		if (last.promptEvent == "UserPromptSubmit" || last.promptEvent == "UserPromptExpansion") &&
+			sameHookPromptLogicalTurn(last.meta, meta) {
+			return
+		}
+	}
 	if !exists {
 		if len(a.hookLLMSpanPrompts) >= hookPromptCacheMaxEntries {
 			delete(a.hookLLMSpanPrompts, a.hookLLMSpanPromptOrder[0])
@@ -2740,6 +2755,20 @@ func (a *APIServer) rememberHookLLMSpanPrompt(ctx context.Context, meta llmEvent
 		pending.bytes += len(snapshot.content)
 	}
 	a.hookLLMSpanPrompts[scope] = pending
+}
+
+func sameHookPromptLogicalTurn(first, second llmEventMeta) bool {
+	firstTurn, secondTurn := hookPromptTurn(first), hookPromptTurn(second)
+	if firstTurn != "" || secondTurn != "" {
+		if firstTurn == "" || firstTurn != secondTurn {
+			return false
+		}
+	}
+	firstRequest, secondRequest := first.PromptModelRequestID, second.PromptModelRequestID
+	if firstRequest != "" || secondRequest != "" {
+		return firstRequest != "" && firstRequest == secondRequest
+	}
+	return true
 }
 
 func (meta *llmEventMeta) applyHookPromptEvidence(req *agentHookRequest) {
