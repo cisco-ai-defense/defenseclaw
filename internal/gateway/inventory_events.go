@@ -120,6 +120,7 @@ type endpointInventoryComponent struct {
 	userName   string
 	userEmail  string
 	// Skill rows only (inventory.AISkillFacts).
+	skillScanPathHash  string // local package lookup, never exported
 	skillContentHash   string
 	skillContentStatus string
 	skillState         string
@@ -2167,7 +2168,7 @@ func discoveredEntriesFromReport(
 			scope := endpointInventoryScopeFromEvidence(signal.Evidence)
 			shared[scope+"/"+name] = append(shared[scope+"/"+name], len(components))
 			components = append(components, endpointInventoryComponent{
-				id:             endpointInventoryComponentID(kind+"-entry", signal.SignatureID+"/"+scope+"/"+name),
+				id:             discoveredInventoryEntryID(kind, signal.SignatureID, scope, name),
 				componentType:  kind,
 				signal:         inventoryStableToken(signal.SignatureID, 128),
 				product:        inventoryStableToken(signal.Product, 128),
@@ -2187,6 +2188,7 @@ func discoveredEntriesFromReport(
 			})
 			if facts := evidence.Skill; facts != nil {
 				row := &components[len(components)-1]
+				row.skillScanPathHash = evidence.PathHash
 				row.skillContentHash, row.skillContentStatus = facts.ContentHash, facts.ContentStatus
 				row.skillScope, row.skillLocation = facts.Scope, facts.Location
 				row.skillManifestHash = facts.ManifestHash
@@ -2220,6 +2222,10 @@ func discoveredEntriesFromReport(
 // applySkillPublisher names the best publisher evidence the endpoint has: the
 // agent vendor for a skill it ships, the plugin manifest author for a plugin
 // skill, else the skill's own SKILL.md claim.
+func discoveredInventoryEntryID(kind, signatureID, scope, name string) string {
+	return endpointInventoryComponentID(kind+"-entry", signatureID+"/"+scope+"/"+name)
+}
+
 func applySkillPublisher(row *endpointInventoryComponent, vendor string, facts inventory.AISkillFacts) {
 	row.skillPublisherSource = "unknown"
 	if plugin := facts.Plugin; plugin != nil {
