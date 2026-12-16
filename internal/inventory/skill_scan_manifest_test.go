@@ -13,7 +13,7 @@ import (
 func TestSkillScanArchiveRejectsDuplicateRootManifestAliases(t *testing.T) {
 	entries, err := fs.ReadDir(fstest.MapFS{
 		"SKILL.md": {},
-		"ſKILL.md": {},
+		"skill.md": {},
 	}, ".")
 	if err != nil {
 		t.Fatal(err)
@@ -34,6 +34,18 @@ func TestSkillScanArchiveRejectsDuplicateRootManifestAliases(t *testing.T) {
 				t.Fatalf("second manifest error = %v, want %v", err, ErrSkillScanPackageUnsupported)
 			}
 		})
+	}
+}
+
+func TestSkillScanArchiveRejectsNonASCIIManifestAlias(t *testing.T) {
+	entries, err := fs.ReadDir(fstest.MapFS{"ſKILL.md": {}}, ".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	archive := skillScanArchive{names: make(map[string]struct{})}
+	entry := entries[0]
+	if err := archive.acceptEntry(entry.Name(), entry); !errors.Is(err, ErrSkillScanPackageUnsupported) {
+		t.Fatalf("non-ASCII manifest error = %v, want %v", err, ErrSkillScanPackageUnsupported)
 	}
 }
 
