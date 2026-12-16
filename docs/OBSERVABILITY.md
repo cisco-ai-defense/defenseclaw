@@ -48,8 +48,9 @@ can be paired only when a single compatible pending input remains. An ambiguous
 completion still produces telemetry with input marked `not_reported`. Prompt
 matching by order resumes after possible delayed completions have drained.
 Prompt events remain independently observable. A Claude Code prompt submission
-and its slash-command expansion count as one pending logical input, while
-the expansion's exact delivery identity remains an alias for that input.
+and its slash-command expansion count as one pending logical input. When the
+submission is retained, the expansion's exact delivery identity remains an
+alias for that input; an omitted submission never aliases the preceding input.
 Independent submissions remain separate even when their text matches. Codex
 completion notifications reuse the hook path's caller-scoped connector identity
 when they join a cached prompt. The same redaction policy continues to apply to

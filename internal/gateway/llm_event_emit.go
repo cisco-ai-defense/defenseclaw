@@ -2722,10 +2722,11 @@ type hookPromptScope struct {
 }
 
 type pendingHookPrompts struct {
-	items          []hookLLMSpanPrompt
-	bytes          int
-	omitted        int
-	unmatchedStops int // discarded inputs that may still produce an unkeyed Stop
+	items                   []hookLLMSpanPrompt
+	bytes                   int
+	omitted                 int
+	latestSubmissionOmitted bool
+	unmatchedStops          int // discarded inputs that may still produce an unkeyed Stop
 }
 
 func hookLLMPromptScope(ctx context.Context, meta llmEventMeta) hookPromptScope {
@@ -2777,7 +2778,7 @@ func (a *APIServer) rememberHookLLMSpanPromptEvent(ctx context.Context, meta llm
 		a.hookLLMSpanPrompts = make(map[hookPromptScope]pendingHookPrompts)
 	}
 	pending, exists := a.hookLLMSpanPrompts[scope]
-	if event == "UserPromptExpansion" && len(pending.items) > 0 {
+	if event == "UserPromptExpansion" && !pending.latestSubmissionOmitted && len(pending.items) > 0 {
 		lastIndex := len(pending.items) - 1
 		last := pending.items[lastIndex]
 		if (last.promptEvent == "UserPromptSubmit" || last.promptEvent == "UserPromptExpansion") &&
@@ -2797,9 +2798,11 @@ func (a *APIServer) rememberHookLLMSpanPromptEvent(ctx context.Context, meta llm
 	}
 	if len(pending.items) >= maxPendingHookPrompts || pending.bytes+len(snapshot.content) > hookLLMSpanMaxContentBytes {
 		pending.omitted++
+		pending.latestSubmissionOmitted = true
 	} else {
 		pending.items = append(pending.items, snapshot)
 		pending.bytes += len(snapshot.content)
+		pending.latestSubmissionOmitted = false
 	}
 	a.hookLLMSpanPrompts[scope] = pending
 }

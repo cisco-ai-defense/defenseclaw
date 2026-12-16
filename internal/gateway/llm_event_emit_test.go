@@ -1024,6 +1024,54 @@ func TestClaudePromptExpansionDeliveryIdentityAliasesLogicalPrompt(t *testing.T)
 	}
 }
 
+func TestClaudePromptExpansionDoesNotAliasOmittedSubmission(t *testing.T) {
+	tests := []struct {
+		name string
+		fill func(*APIServer, context.Context, llmEventMeta)
+	}{
+		{
+			name: "byte budget",
+			fill: func(api *APIServer, ctx context.Context, meta llmEventMeta) {
+				api.rememberHookLLMSpanPromptEvent(ctx, meta, strings.Repeat("a", hookLLMSpanMaxContentBytes), "UserPromptSubmit")
+			},
+		},
+		{
+			name: "prompt count",
+			fill: func(api *APIServer, ctx context.Context, meta llmEventMeta) {
+				for i := 0; i < maxPendingHookPrompts; i++ {
+					retained := meta
+					retained.TraceEventID = "retained-delivery-" + strconv.Itoa(i)
+					retained.PromptID = "retained-prompt-" + strconv.Itoa(i)
+					api.rememberHookLLMSpanPromptEvent(ctx, retained, "retained", "UserPromptSubmit")
+				}
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			api := &APIServer{}
+			ctx := t.Context()
+			base := llmEventMeta{Source: "claudecode", SessionID: "omitted-slash-command"}
+			tt.fill(api, ctx, base)
+
+			omitted := base
+			omitted.TraceEventID = "omitted-delivery"
+			omitted.PromptID = "omitted-prompt"
+			api.rememberHookLLMSpanPromptEvent(ctx, omitted, "/omitted", "UserPromptSubmit")
+
+			expansion := base
+			expansion.TraceEventID = "omitted-expansion-delivery"
+			expansion.PromptID = "omitted-expansion-prompt"
+			api.rememberHookLLMSpanPromptEvent(ctx, expansion, "expanded omitted prompt", "UserPromptExpansion")
+
+			if got := api.takeHookLLMSpanPrompt(ctx, expansion).content; got != "" {
+				t.Fatalf("omitted expansion matched the previous retained prompt: %q", got)
+			}
+		})
+	}
+}
+
 func TestCodexNotifyUsesNativeHookPromptIdentityScope(t *testing.T) {
 	const (
 		identityID = "agt-notify-prompt"
