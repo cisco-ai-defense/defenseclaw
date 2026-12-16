@@ -47,9 +47,12 @@ turn identity when available. If the events lack a matching identity, a prompt
 can be paired only when a single compatible pending input remains. An ambiguous
 completion still produces telemetry with input marked `not_reported`. Prompt
 matching by order resumes after possible delayed completions have drained.
-Prompt events remain independently observable, including when the connector queues
-multiple inputs before reporting one completion. The same redaction policy
-continues to apply to any matched prompt and response.
+Prompt events remain independently observable. A Claude Code prompt submission
+and its slash-command expansion count as one pending logical input, while
+independent submissions remain separate even when their text matches. Codex
+completion notifications reuse the hook path's caller-scoped connector identity
+when they join a cached prompt. The same redaction policy continues to apply to
+any matched prompt and response.
 
 ## Managed Splunk AO spans
 
