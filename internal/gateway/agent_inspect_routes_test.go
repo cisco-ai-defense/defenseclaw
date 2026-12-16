@@ -24,8 +24,8 @@ func onlyV2Request(t *testing.T, s *agentInspectServer) agentInspectRequestSeen 
 	if len(seen) != 1 || seen[0].path != agentInspectURLPath {
 		t.Fatalf("requests = %+v, want one Agent Inspect request", seen)
 	}
-	if seen[0].agentID != testSurfaceID || seen[0].resolution != agentIDResolved {
-		t.Fatalf("identity headers = %q / %q", seen[0].agentID, seen[0].resolution)
+	if seen[0].agentID != testSurfaceID || seen[0].profile != clientProfileDefenseClaw {
+		t.Fatalf("routing headers = %q / %q", seen[0].agentID, seen[0].profile)
 	}
 	return seen[0]
 }

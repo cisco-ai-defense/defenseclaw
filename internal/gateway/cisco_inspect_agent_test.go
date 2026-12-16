@@ -33,6 +33,7 @@ type agentInspectRequestSeen struct {
 	path       string
 	auth       string
 	agentID    string
+	profile    string
 	resolution string
 	body       map[string]interface{}
 }
@@ -46,7 +47,8 @@ func (s *agentInspectServer) handler(w http.ResponseWriter, r *http.Request) {
 		path:       r.URL.Path,
 		auth:       r.Header.Get("Authorization"),
 		agentID:    r.Header.Get(agentIDHeader),
-		resolution: r.Header.Get(agentIDResolutionHeader),
+		profile:    r.Header.Get(clientProfileHeader),
+		resolution: r.Header.Get("X-Cisco-DefenseClaw-Agent-Id-Resolution"),
 		body:       body,
 	})
 	s.mu.Unlock()
@@ -167,8 +169,14 @@ func TestAgentInspect_WireShapeAndHeaders(t *testing.T) {
 	if got.auth != "Bearer cmid-token-1" {
 		t.Errorf("Authorization = %q", got.auth)
 	}
-	if got.agentID != testSurfaceID || got.resolution != agentIDResolved {
-		t.Errorf("identity headers = %q / %q", got.agentID, got.resolution)
+	if got.agentID != testSurfaceID {
+		t.Errorf("agent id header = %q", got.agentID)
+	}
+	if got.profile != clientProfileDefenseClaw {
+		t.Errorf("client profile header = %q, want %q", got.profile, clientProfileDefenseClaw)
+	}
+	if got.resolution != "" {
+		t.Errorf("resolution header = %q, want none", got.resolution)
 	}
 	if got.body["hook_point"] != agentHookPreModel {
 		t.Errorf("hook_point = %v, want pre_model", got.body["hook_point"])

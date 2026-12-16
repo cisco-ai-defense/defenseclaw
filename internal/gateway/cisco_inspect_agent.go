@@ -26,8 +26,12 @@ const (
 	ciscoAIDefenseAPIV2Path = "/api/v2"
 	agentInspectURLPath     = ciscoAIDefenseAPIV2Path + "/inspect/agent"
 
-	agentIDHeader           = "X-Cisco-DefenseClaw-Agent-Id"
-	agentIDResolutionHeader = "X-Cisco-DefenseClaw-Agent-Id-Resolution"
+	agentIDHeader = "X-Cisco-DefenseClaw-Agent-Id"
+
+	// The AI Defense load balancer sends a request to the DefenseClaw gateway
+	// only when this header carries exactly this value.
+	clientProfileHeader      = "X-Cisco-AI-Defense-Client-Profile"
+	clientProfileDefenseClaw = "defenseclaw"
 
 	agentIDResolved = "resolved"
 )
@@ -130,7 +134,7 @@ func (c *CiscoDefenseClawInspectClient) inspectAgent(
 		setAuth: func(req *http.Request) {
 			req.Header.Set("Authorization", "Bearer "+currentToken)
 			req.Header.Set(agentIDHeader, agentID)
-			req.Header.Set(agentIDResolutionHeader, agentIDResolved)
+			req.Header.Set(clientProfileHeader, clientProfileDefenseClaw)
 		},
 		onOutcome:      c.notifyAvailability,
 		onUnauthorized: c.refreshTokenOnUnauthorized(&currentToken),
