@@ -303,8 +303,8 @@ closed.
 Cisco Secure Client's AVC component selects AI Defense 2.0 with
 `"ai_defense_generation": "2"` in its machine-managed `env_config.json`.
 Enable it when the receiving deployment supports product inventory.
-If AI Defense 2.0 is enabled after the gateway starts, the reload queues a
-full discovery scan to resolve product surfaces ahead of the next scheduled scan.
+If you enable AI Defense 2.0 after the gateway starts, the reload requests a
+full discovery scan to resolve product surfaces.
 
 DefenseClaw reports one agent surface per device and published IdFab product
 key. Each entry on the surface preserves the discovered installation path for
@@ -315,13 +315,12 @@ Connectors without a published product key remain unresolved.
 
 A complete scan updates the surface and its installation list. When the last
 installation disappears, DefenseClaw retains the removal record for seven days
-and can resend it during that period. Incomplete scans preserve the last complete
-inventory.
+and can resend it during that period. An incomplete installation scan skips the
+agent-surface snapshot update.
 
 Each product's installation list can contain up to 64 entries and occupy up to
-65,536 bytes when encoded as JSON. If the list exceeds either limit,
-DefenseClaw keeps the previous inventory for that product and can still publish
-updates for other products.
+65,536 bytes when encoded as JSON. If a list exceeds either limit, DefenseClaw
+omits that product's update and can still publish updates for other products.
 
 During binary discovery, a file where a bin directory is expected or a directory
 where an executable is expected counts as a completed check. On macOS, a file
