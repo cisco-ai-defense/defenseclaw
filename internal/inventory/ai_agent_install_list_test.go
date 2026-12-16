@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
@@ -145,6 +146,17 @@ func TestAgentInstallScanDistinguishesLookupFailureAndRemoval(t *testing.T) {
 			if err := os.WriteFile(binary, []byte("#!/bin/sh\n"), 0o700); err != nil {
 				t.Fatal(err)
 			}
+			fileEntry := filepath.Join(root, "not-a-directory")
+			if err := os.WriteFile(fileEntry, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			dirEntry := filepath.Join(root, "contains-directory-candidate")
+			if err := os.MkdirAll(filepath.Join(dirEntry, bin), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			// Both earlier candidates are conclusive misses. Keep them in
+			// the search after the real candidate fails or disappears.
+			dirs := []string{fileEntry, dirEntry, binDir}
 			agentBinaryDirs = func(string) []string { return nil }
 			t.Setenv("PATH", root)
 			svc := NewContinuousDiscoveryServiceWithOptions(AIDiscoveryOptions{
@@ -155,11 +167,11 @@ func TestAgentInstallScanDistinguishesLookupFailureAndRemoval(t *testing.T) {
 			svc.binaryFallbackDirs = []string{}
 			switch source {
 			case "PATH":
-				t.Setenv("PATH", binDir)
+				t.Setenv("PATH", strings.Join(dirs, string(os.PathListSeparator)))
 			case "fallback":
-				svc.binaryFallbackDirs = []string{binDir}
+				svc.binaryFallbackDirs = dirs
 			case "agent bin":
-				agentBinaryDirs = func(string) []string { return []string{binDir} }
+				agentBinaryDirs = func(string) []string { return dirs }
 			}
 			if installs, complete := svc.collectAgentInstalls(); !complete || len(installs) != 1 || installs[0].Path != binary {
 				t.Fatalf("initial inventory installs=%+v complete=%t", installs, complete)

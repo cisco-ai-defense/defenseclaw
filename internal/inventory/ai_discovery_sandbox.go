@@ -24,6 +24,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
@@ -626,7 +627,10 @@ func lookPathInDirs(name string, dirs []string) (string, error) {
 }
 
 func binaryLookupIncomplete(err error) bool {
-	return err != nil && !errors.Is(err, exec.ErrNotFound) && !errors.Is(err, fs.ErrNotExist)
+	// A file in the directory path or a directory at the candidate path
+	// rules out that executable just as conclusively as a missing file.
+	return err != nil && !errors.Is(err, exec.ErrNotFound) && !errors.Is(err, fs.ErrNotExist) &&
+		!errors.Is(err, syscall.ENOTDIR) && !errors.Is(err, syscall.EISDIR)
 }
 
 func windowsBinaryLookupError(path string) error {

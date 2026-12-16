@@ -11,8 +11,6 @@
 package inventory
 
 import (
-	"errors"
-	"io/fs"
 	"os"
 	"path/filepath"
 )
@@ -33,7 +31,7 @@ func (s *ContinuousDiscoveryService) agentInstalls(bin string) ([]string, error)
 			path := filepath.Join(dir, bin)
 			info, err := os.Stat(path)
 			if err != nil {
-				if lookupErr == nil && !errors.Is(err, fs.ErrNotExist) {
+				if lookupErr == nil && binaryLookupIncomplete(err) {
 					lookupErr = err
 				}
 			} else if info.Mode().IsRegular() && info.Mode().Perm()&0o111 != 0 {
