@@ -288,7 +288,8 @@ func TestBuildSkillScanPackageUsesMatchingDiscoveredSkill(t *testing.T) {
 		t.Fatal(err)
 	}
 	reader, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
-	if err != nil || len(reader.File) != 2 || reader.File[0].Name != "SKILL.md" {
+	if err != nil || len(reader.File) != 2 || reader.File[0].Name != "SKILL.md" ||
+		reader.Comment != "defenseclaw-manifest-name:skill.md" {
 		t.Fatalf("lowercase manifest was not normalized in ZIP: %v", err)
 	}
 

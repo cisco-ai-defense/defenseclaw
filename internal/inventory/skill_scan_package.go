@@ -97,7 +97,7 @@ func (s *ContinuousDiscoveryService) BuildSkillScanPackage(pathHash, expectedHas
 		}
 		return nil, ErrSkillScanPackageUnavailable
 	}
-	if !archive.rootManifest {
+	if archive.manifestName == "" {
 		return nil, ErrSkillScanPackageUnsupported
 	}
 	if walk.contentHash() != expectedHash {
@@ -110,6 +110,13 @@ func (s *ContinuousDiscoveryService) BuildSkillScanPackage(pathHash, expectedHas
 	var buffer bytes.Buffer
 	buffer.Grow(int(walk.consumed))
 	writer := zip.NewWriter(&buffer)
+	if archive.manifestName != "SKILL.md" {
+		// The scanner requires SKILL.md. Preserve the original ASCII casing
+		// so the service can independently reproduce the discovery digest.
+		if err := writer.SetComment("defenseclaw-manifest-name:" + archive.manifestName); err != nil {
+			return nil, ErrSkillScanPackageUnsupported
+		}
+	}
 	archiveTime := time.Date(1980, time.January, 1, 0, 0, 0, 0, time.UTC)
 	for _, file := range archive.files {
 		// Store omits compressor-dependent bytes. The fixed timestamp
@@ -139,7 +146,7 @@ type skillScanFile struct {
 type skillScanArchive struct {
 	root         *os.File
 	names        map[string]struct{}
-	rootManifest bool
+	manifestName string
 	files        []skillScanFile
 }
 
@@ -163,12 +170,29 @@ func (archive *skillScanArchive) acceptEntry(rel string, entry fs.DirEntry) erro
 		return ErrSkillScanPackageUnsupported
 	}
 	if strings.EqualFold(path.Base(rel), "SKILL.md") {
-		if archive.rootManifest || strings.Contains(rel, "/") {
+		if archive.manifestName != "" || strings.Contains(rel, "/") || !validSkillScanManifestName(rel) {
 			return ErrSkillScanPackageUnsupported
 		}
-		archive.rootManifest = true
+		archive.manifestName = rel
 	}
 	return nil
+}
+
+func validSkillScanManifestName(name string) bool {
+	const canonical = "skill.md"
+	if len(name) != len(canonical) {
+		return false
+	}
+	for i := range len(canonical) {
+		b := name[i]
+		if b >= 'A' && b <= 'Z' {
+			b += 'a' - 'A'
+		}
+		if b != canonical[i] {
+			return false
+		}
+	}
+	return true
 }
 
 func (archive *skillScanArchive) addFile(rel string, data []byte) {

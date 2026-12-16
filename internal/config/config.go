@@ -599,6 +599,17 @@ func (f FleetConfig) EffectiveVerdictCacheSize() int {
 	return 4096
 }
 
+// DiscoveredSkillScanConfig controls submission of new and changed Secure
+// Client skill packages. The upload origin is a separately approved HTTPS origin.
+type DiscoveredSkillScanConfig struct {
+	ScanNewAndChanged bool   `mapstructure:"enabled" yaml:"enabled"`
+	UploadOrigin      string `mapstructure:"upload_origin" yaml:"upload_origin,omitempty"`
+}
+
+func (c *DiscoveredSkillScanConfig) Enabled() bool {
+	return c != nil && c.ScanNewAndChanged && c.UploadOrigin != ""
+}
+
 // AIDiscoveryConfig controls continuous, sidecar-native visibility for
 // supported connectors and broader "shadow AI" usage signals. Outbound
 // telemetry is sanitized by the inventory service. Local inspection is the
@@ -670,6 +681,8 @@ type AIDiscoveryConfig struct {
 	// managed skill inventory, once per file version. Off by default: it is
 	// file content from the endpoint.
 	IncludeSkillManifests bool `mapstructure:"include_skill_manifests" yaml:"include_skill_manifests,omitempty"`
+	// SkillScan authorizes sending new and changed skill ZIPs.
+	SkillScan *DiscoveredSkillScanConfig `mapstructure:"skill_scan" yaml:"skill_scan,omitempty"`
 	// TrustedADChildDomains lists the child domains of the joined Active
 	// Directory realm whose SSSD accounts DefenseClaw verifies on Linux
 	// (emea.corp.example.com on a host joined to corp.example.com). An

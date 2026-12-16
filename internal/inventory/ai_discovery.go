@@ -903,6 +903,7 @@ func AIDiscoveryOptionsFromConfig(cfg *config.Config) AIDiscoveryOptions {
 		IncludeShellHistory:         ad.IncludeShellHistory,
 		IncludePackageManifests:     ad.IncludePackageManifests,
 		DisableSkillContentHashes:   !ad.EffectiveIncludeSkillContentHashes(),
+		TrackSkillScanSources:       cfg.SecureClientIntegration() && ad.SkillScan.Enabled() && ad.EffectiveIncludeSkillContentHashes(),
 		IncludeEnvVarNames:          ad.IncludeEnvVarNames,
 		IncludeNetworkDomains:       ad.IncludeNetworkDomains,
 		LookupModelProvenanceOnline: ad.LookupModelProvenanceOnline,
