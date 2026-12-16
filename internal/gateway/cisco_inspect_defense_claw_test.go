@@ -531,3 +531,49 @@ func TestDefenseClawInspect_ToolCallWireShape(t *testing.T) {
 		t.Errorf("arguments.command = %q", parsed.Command)
 	}
 }
+
+// Pins the tool-output wire shape: the assistant tool call, then the tool
+// message with its tool_call_id and the DefenseClaw content shape, last.
+func TestDefenseClawInspect_ToolResultWireShape(t *testing.T) {
+	var gotBody []byte
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotBody, _ = io.ReadAll(r.Body)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"is_safe":true,"action":"Allow","rules":[]}`)
+	}))
+	t.Cleanup(srv.Close)
+
+	c := NewCiscoDefenseClawInspectClient(&config.CiscoAIDefenseConfig{
+		Endpoint:  srv.URL,
+		TimeoutMs: 3000,
+	}, newFakeCloudProvider("cmid-token-1"))
+	if c == nil {
+		t.Fatal("expected non-nil client")
+	}
+	const toolCalls = `[{"function":{"arguments":"{\"command\":\"ls\"}","name":"Bash"},"id":"toolu_01Result","type":"function"}]`
+	if v := c.Inspect(t.Context(), []ChatMessage{
+		{Role: "assistant", ToolCalls: json.RawMessage(toolCalls)},
+		{Role: "tool", ToolCallID: "toolu_01Result", Content: "total 0"},
+	}); v == nil {
+		t.Fatal("expected non-nil verdict on 200 response")
+	}
+
+	var payload struct {
+		Messages []json.RawMessage `json:"messages"`
+	}
+	if err := json.Unmarshal(gotBody, &payload); err != nil {
+		t.Fatalf("unmarshal body: %v (body=%s)", err, gotBody)
+	}
+	want := []string{
+		`{"content":{"text":""},"role":"assistant","tool_calls":` + toolCalls + `}`,
+		`{"content":{"text":"total 0"},"role":"tool","tool_call_id":"toolu_01Result"}`,
+	}
+	if len(payload.Messages) != len(want) {
+		t.Fatalf("messages = %d, want %d (body=%s)", len(payload.Messages), len(want), gotBody)
+	}
+	for i := range want {
+		if string(payload.Messages[i]) != want[i] {
+			t.Errorf("message %d = %s, want %s", i, payload.Messages[i], want[i])
+		}
+	}
+}

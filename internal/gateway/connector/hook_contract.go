@@ -1642,6 +1642,16 @@ func HookProfileCarriesAIDToolCall(profile HookProfile) bool {
 		HookProfileAIDSurfaceEnabled(profile, AIDSurfaceToolCall)
 }
 
+// HookProfileCarriesAIDToolResult reports whether a tool output is sent to
+// AID as the tool message answering its call: the contract carries the tool
+// call and also declares the tool_result surface. A contract whose
+// PostToolUse holds no tool output (antigravity-hooks-v2) declares tool_call
+// only, so its content goes as text alone.
+func HookProfileCarriesAIDToolResult(profile HookProfile) bool {
+	return HookProfileCarriesAIDToolCall(profile) &&
+		HookProfileAIDSurfaceEnabled(profile, AIDSurfaceToolResult)
+}
+
 func normalizeConnectorName(name string) string {
 	name = strings.TrimSpace(strings.ToLower(name))
 	switch name {
