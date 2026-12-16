@@ -1282,3 +1282,48 @@ func TestHookAIDToolResult_OutputOnceInTheLastMessage(t *testing.T) {
 		})
 	}
 }
+
+// On the API-key lane, a tool output that quotes DefenseClaw's own block
+// message reaches AID without it, as the text form does (GAP-0400): the
+// single-copy output drops the echo as the content does.
+func TestHookAIDToolResult_OutputDropsEchoedBlockMessage(t *testing.T) {
+	var gotBody []byte
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotBody, _ = io.ReadAll(r.Body)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"is_safe":true,"action":"Allow","rules":[]}`)
+	}))
+	t.Cleanup(srv.Close)
+
+	const blockMessage = "Blocked by ACME SecOps policy. Ticket secops@acme.example"
+	api := testAPIServerWithConfig(t, "action")
+	api.scannerCfg.Guardrail.BlockMessage = blockMessage
+	client := newCiscoInspectTestClient(t, srv.URL, "TEST_TOOL_RESULT_BLOCK_ECHO")
+	client.client = srv.Client()
+	api.SetCiscoInspector(client)
+
+	call := &ToolInspectRequest{
+		Tool: "Bash", Args: json.RawMessage(`{"command":"ls"}`), Direction: "tool_call",
+		Connector: "claudecode", toolUseID: "toolu_1", aidToolCallDeclared: true, hookEvent: "PostToolUse",
+	}
+	output := "denied: " + blockMessage
+	api.inspectMessageContent(t.Context(), &ToolInspectRequest{
+		Tool: "message", Content: output + "\n{\"stdout\":\"" + output + "\"}", Direction: "tool_result",
+		Connector: "claudecode", toolResultOf: call, aidToolOutput: output,
+	})
+	var wire struct {
+		Messages []struct {
+			Role    string `json:"role"`
+			Content string `json:"content"`
+		} `json:"messages"`
+	}
+	if err := json.Unmarshal(gotBody, &wire); err != nil {
+		t.Fatalf("unmarshal: %v (body=%s)", err, gotBody)
+	}
+	if len(wire.Messages) != 2 || wire.Messages[1].Role != "tool" {
+		t.Fatalf("messages = %+v, want the tool call and the tool message", wire.Messages)
+	}
+	if got := wire.Messages[1].Content; strings.Contains(got, blockMessage) || !strings.Contains(got, "denied:") {
+		t.Errorf("tool message content = %q, want the output without the block message", got)
+	}
+}
