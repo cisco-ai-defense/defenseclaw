@@ -121,6 +121,7 @@ uv.lock
 # Go files with the most managed branches. Any Go change already runs the
 # enterprise lanes; listing these also runs the Windows enterprise smokes.
 internal/gateway/sidecar.go
+internal/inventory/ai_discovery.go
 internal/gateway/api.go
 internal/gateway/ai_runtime.go
 internal/gateway/config_manager.go

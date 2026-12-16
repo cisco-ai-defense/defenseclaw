@@ -630,7 +630,7 @@ type ContinuousDiscoveryService struct {
 	mu              sync.RWMutex
 	last            AIDiscoveryReport
 	lastErr         error
-	triggers        chan chan scanResponse
+	triggers        chan chan scanResponse // nil response channel requests an asynchronous agent install refresh
 	observerMu      sync.RWMutex
 	reportObservers []AIDiscoveryReportObserver
 	// managedInventoryEmit is the sidecar-owned connector/MCP snapshot hook.
@@ -1224,6 +1224,12 @@ func (s *ContinuousDiscoveryService) runClaimed(ctx context.Context) (runErr err
 			processTimer.Reset(s.nextScheduledDelay(s.opts.ProcessInterval))
 			_, _ = s.runScan(ctx, false, "process")
 		case resp := <-s.triggers:
+			if resp == nil {
+				if s.agentInstallCollectionOn() {
+					_, _ = s.runScan(ctx, true, "config_reload")
+				}
+				continue
+			}
 			report, err := s.runScan(ctx, true, "api")
 			resp <- scanResponse{report: report, err: err}
 		}

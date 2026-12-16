@@ -19,11 +19,17 @@ package gateway
 import (
 	"context"
 	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
+	"github.com/defenseclaw/defenseclaw/internal/avcagentid"
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/inventory"
+	"github.com/defenseclaw/defenseclaw/internal/managed"
 )
 
 const aiDiscoveryLifecycleTestTimeout = 5 * time.Second
@@ -58,6 +64,107 @@ func newGatewayLifecycleDiscovery(t *testing.T) *inventory.ContinuousDiscoverySe
 		ScanInterval:    time.Hour,
 		ProcessInterval: time.Hour,
 	}, nil)
+}
+
+func TestSidecarLateAIDefense2EnvConfigRefreshesAgentInstalls(t *testing.T) {
+	if managed.IsStandaloneProfile(managed.DefaultEnterpriseProfile(runtime.GOOS)) {
+		t.Skip("Secure Client is unavailable on this OS")
+	}
+	withAvcAgentGate(t, false)
+	t.Setenv("DEFENSECLAW_ENV_CONFIG_SKIP_TRUST", "1")
+	fixture := newSidecarV8BootstrapFixture(t, 8, "")
+	const endpoint = "https://127.0.0.1:1"
+	raw := []byte(fmt.Sprintf(
+		"config_version: 8\ndeployment_mode: managed_enterprise\nenterprise:\n  profile: secure_client\ndata_dir: %q\nobservability: {}\ncisco_ai_defense:\n  endpoint: %q\n",
+		fixture.dataDir, endpoint,
+	))
+	if err := os.WriteFile(fixture.configPath, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	initial, err := config.LoadRuntimeV8InspectionCandidateFromBytes(fixture.configPath, raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sidecar := fixture.sidecar
+	sidecar.publishConfig(initial)
+	if bound, err := sidecar.BootstrapObservabilityRuntime(t.Context(), fixture.configPath, raw); err != nil || !bound {
+		t.Fatalf("bootstrap bound=%t error=%v", bound, err)
+	}
+	manager := newConfigManagerWithSnapshot(fixture.configPath, initial, nil, sidecar.health,
+		sidecar.observabilityV8ActivePlanDigest(), sidecar.applyConfigReloadSnapshot)
+	manager.bindInitialObservabilityV8Plan(sidecar.observabilityV8ActivePlan())
+	// The managed config fixture lives in a test-owned directory. Keep the
+	// real reload and env overlay while decoding the candidate as a test user.
+	manager.loadSnapshot = config.LoadRuntimeV8InspectionCandidateFromBytes
+	envPath := filepath.Join(fixture.dataDir, "env_config.json")
+	manager.SetEnvConfigPath(envPath)
+
+	home := t.TempDir()
+	binary := "dc-avc-refresh-claude"
+	if runtime.GOOS == "windows" {
+		binary += ".exe"
+	}
+	if err := os.WriteFile(filepath.Join(home, binary), []byte("#!/bin/sh\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", home+string(os.PathListSeparator)+os.Getenv("PATH"))
+	discovery := inventory.NewContinuousDiscoveryServiceWithOptions(inventory.AIDiscoveryOptions{
+		Enabled: true, ManagedEnterprise: true, SecureClient: true,
+		DataDir: fixture.dataDir, HomeDir: home, HomeDirs: []string{home}, ScanRoots: []string{home},
+		ScanInterval: time.Hour, ProcessInterval: time.Hour, PublishJitter: time.Nanosecond,
+	}, []inventory.AISignature{{
+		ID: "claudecode", Vendor: "Anthropic", Category: inventory.SignalSupportedConnector,
+		SupportedConnector: "claudecode", BinaryNames: []string{binary},
+	}})
+	sidecar.swapAIDiscovery(discovery)
+	discovery.SetAgentInstallCollection(avcAgentActive)
+	ctx, cancel := context.WithCancel(t.Context())
+	reports := make(chan inventory.AIDiscoveryReport, 1)
+	discovery.AddReportObserver(func(_ context.Context, report inventory.AIDiscoveryReport) {
+		select {
+		case reports <- report:
+		case <-ctx.Done():
+		}
+	})
+	done := make(chan error, 1)
+	go func() { done <- discovery.Run(ctx) }()
+	t.Cleanup(func() {
+		cancel()
+		if err := awaitAIDiscoveryResult(t, done, "discovery shutdown"); !errors.Is(err, context.Canceled) {
+			t.Errorf("discovery shutdown error = %v", err)
+		}
+	})
+	select {
+	case first := <-reports:
+		if first.Summary.Source != "startup" || first.AgentInstallsCollected {
+			t.Fatalf("expected startup scan with install collection off, got source=%q collected=%t",
+				first.Summary.Source, first.AgentInstallsCollected)
+		}
+	case <-time.After(aiDiscoveryLifecycleTestTimeout):
+		t.Fatal("startup discovery scan did not finish")
+	}
+	avcAgentCMID.Seed(testAvcAgentCMID)
+	if err := os.WriteFile(envPath, []byte(`{"cisco_ai_defense_endpoint":"`+endpoint+`","ai_defense_generation":"2"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.Reload(ctx, "fsnotify:env_config"); err != nil {
+		t.Fatal(err)
+	}
+	if !sidecar.currentConfig().AIDefense2() || sidecar.aiDiscoverySnapshot() != discovery {
+		t.Fatal("AID 2.0 did not enable on the live discovery service")
+	}
+	select {
+	case refreshed := <-reports:
+		if refreshed.Summary.Source != "config_reload" || !refreshed.AgentInstallsCollected || refreshed.Summary.Errors != 0 {
+			t.Fatalf("incomplete install refresh: summary=%+v collected=%t", refreshed.Summary, refreshed.AgentInstallsCollected)
+		}
+		want := avcagentid.ProductSurfaceID(testAvcAgentCMID, "claudecode")
+		if got := resolveProductSurface("claudecode"); got.ID != want || got.Resolution != avcagentid.Resolved {
+			t.Fatalf("Claude Code surface after reload = %+v, want resolved %q", got, want)
+		}
+	case <-time.After(aiDiscoveryLifecycleTestTimeout):
+		t.Fatal("enabling AID 2.0 did not trigger discovery")
+	}
 }
 
 func TestSidecarAIDiscoveryClaimPreventsActiveCloseButRetiresCoalescedService(t *testing.T) {

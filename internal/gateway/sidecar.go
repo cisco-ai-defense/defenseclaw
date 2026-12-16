@@ -2804,6 +2804,12 @@ func (s *Sidecar) applyConfigReloadSnapshot(
 			svc.SetManagedInventoryEmitHook(inventoryEmit)
 		}
 		inventoryEmit(ctx)
+		// A scan from before AI Defense 2.0 was enabled has no agent
+		// installs. Request a fresh scan after binding the live inventory
+		// hook. A replacement discovery service runs its own startup scan.
+		if svc != nil && !aiRestart && !current.AIDefense2() && appliedCfg.AIDefense2() {
+			svc.RequestAgentInstallScan()
+		}
 	} else if svc := s.aiDiscoverySnapshot(); svc != nil {
 		// The discovery service can survive a deployment-mode-only reload.
 		// Clear the generation-owned callback so later scan cadences cannot

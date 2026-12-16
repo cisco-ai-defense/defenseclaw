@@ -53,6 +53,21 @@ func (s *ContinuousDiscoveryService) SetAgentInstallCollection(on func() bool) {
 	s.managedInventoryEmitMu.Unlock()
 }
 
+// RequestAgentInstallScan queues a full scan on the running discovery worker
+// when collection is enabled by a config reload. A pending full scan already
+// covers the request. A service that has yet to run uses its startup scan.
+func (s *ContinuousDiscoveryService) RequestAgentInstallScan() {
+	s.lifecycleMu.Lock()
+	running := s.lifecycleState == aiDiscoveryRunning
+	s.lifecycleMu.Unlock()
+	if running {
+		select {
+		case s.triggers <- nil:
+		default:
+		}
+	}
+}
+
 func (s *ContinuousDiscoveryService) agentInstallCollectionOn() bool {
 	if s == nil || !s.opts.ManagedEnterprise || s.sandbox != nil {
 		return false
