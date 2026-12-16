@@ -318,7 +318,8 @@ installation disappears, DefenseClaw retains the removal record for seven days
 and can resend it during that period. Incomplete scans preserve the last complete
 inventory.
 
-DefenseClaw publishes up to 64 installations per product. If a scan finds more,
+Each product's installation list can contain up to 64 entries and occupy up to
+65,536 bytes when encoded as JSON. If the list exceeds either limit,
 DefenseClaw keeps the previous inventory for that product and can still publish
 updates for other products.
 
