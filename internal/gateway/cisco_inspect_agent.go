@@ -54,9 +54,19 @@ var agentInspectIdentity = func(ctx context.Context) (id, resolution string, ok 
 	return result.ID, string(result.Resolution), ok
 }
 
-// agentInspectTarget reports whether this inspection goes to Agent Inspect and
-// with which identity and body. Only a resolved surface ID is sent; any other
-// request keeps the v1 endpoint.
+// agentInspectProducts mirrors the AI Defense Agent Inspect product allowlist.
+// Agent Inspect refuses a surface ID of any other product, so those requests
+// stay on v1 until it accepts them.
+var agentInspectProducts = map[string]struct{}{
+	"anthropic.claude-code": {},
+	"openai.codex":          {},
+	"anysphere.cursor":      {},
+}
+
+// agentInspectTarget reports where this inspection goes, and with which
+// identity and body. A resolved surface ID of an accepted product goes to
+// Agent Inspect, or is not sent when Agent Inspect cannot receive its step;
+// any other request keeps the v1 endpoint.
 //
 // TODO(endpoint-contracts A2): once AI Defense decides how Agent Inspect
 // treats unresolved and ambiguous identities, and whether connectors with no
@@ -79,11 +89,14 @@ func agentInspectTarget(ctx context.Context, messages []ChatMessage) (body map[s
 			body["user"] = key
 		}
 	}
+	if !agentInspectBodyFits(body) {
+		return nil, "", agentStepTooLarge
+	}
 	return body, id, agentStepToAgentInspect
 }
 
-// agentInspectResolvedIdentity is the request's surface ID when the route is on
-// and the ID is resolved.
+// agentInspectResolvedIdentity is the request's surface ID when the route is
+// on, the ID is resolved, and Agent Inspect accepts its product.
 func agentInspectResolvedIdentity(ctx context.Context) (string, bool) {
 	if !agentInspectRouteActive() {
 		return "", false
@@ -92,21 +105,45 @@ func agentInspectResolvedIdentity(ctx context.Context) (string, bool) {
 	if !ok || resolution != agentIDResolved || strings.TrimSpace(id) == "" {
 		return "", false
 	}
+	_, product, ok := avcagentid.ParseProductSurfaceID(id)
+	if !ok {
+		return "", false
+	}
+	if _, ok := agentInspectProducts[product]; !ok {
+		return "", false
+	}
 	return id, true
 }
 
-// agentInspectRoutesToolCall reports whether the tool call recorded on ctx goes
-// to Agent Inspect, so the hook lane's wire log names the route it takes.
-func agentInspectRoutesToolCall(ctx context.Context) bool {
+// agentInspectToolCallRoute is the route of the tool call recorded on ctx, so
+// the hook lane's wire log names the route it takes. The body is measured
+// without the user field agentInspectTarget adds.
+func agentInspectToolCallRoute(ctx context.Context) agentStepRoute {
 	if _, ok := agentInspectResolvedIdentity(ctx); !ok {
-		return false
+		return agentStepToV1
 	}
 	step, ok := agentInspectStepFromContext(ctx)
 	if !ok || step.stepType != agentStepToolCall {
-		return false
+		return agentStepToV1
 	}
-	_, route := buildAgentInspectRequest(ctx, nil)
-	return route == agentStepToAgentInspect
+	body, route := buildAgentInspectRequest(ctx, nil)
+	if route == agentStepToAgentInspect && !agentInspectBodyFits(body) {
+		return agentStepTooLarge
+	}
+	return route
+}
+
+// agentStepSkipReason names, for logs, why a step Agent Inspect takes is not
+// sent.
+func agentStepSkipReason(route agentStepRoute) string {
+	switch route {
+	case agentStepNoToolName:
+		return "no_tool_name"
+	case agentStepTooLarge:
+		return "body_too_large"
+	default:
+		return "no_content"
+	}
 }
 
 // inspectAgent sends one step to Agent Inspect. Timeout, token refresh on 401

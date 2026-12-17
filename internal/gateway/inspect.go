@@ -646,15 +646,19 @@ func (a *APIServer) logAIDToolCallTextOnly(
 	if nameIsLabel || strings.TrimSpace(toolName) == "" {
 		tool = "<none>"
 	}
-	if agentInspectRoutesToolCall(ctx) {
+	switch route := agentInspectToolCallRoute(ctx); route {
+	case agentStepToAgentInspect:
 		// Agent Inspect takes the arguments as a string when they are not a
 		// JSON object, so the call keeps its tool step there.
 		fmt.Fprintf(os.Stderr, "[aid] PreToolUse sent to Agent Inspect as a tool call: connector=%s event=%s tool=%s v1_text_reason=%s\n",
 			connectorName, aidLogEvent(event), tool, reason)
-		return
+	case agentStepToV1:
+		fmt.Fprintf(os.Stderr, "[aid] PreToolUse sent as text only: connector=%s event=%s tool=%s reason=%s\n",
+			connectorName, aidLogEvent(event), tool, reason)
+	default:
+		fmt.Fprintf(os.Stderr, "[aid] PreToolUse not sent: Agent Inspect cannot receive it: connector=%s event=%s tool=%s reason=%s\n",
+			connectorName, aidLogEvent(event), tool, agentStepSkipReason(route))
 	}
-	fmt.Fprintf(os.Stderr, "[aid] PreToolUse sent as text only: connector=%s event=%s tool=%s reason=%s\n",
-		connectorName, aidLogEvent(event), tool, reason)
 }
 
 func aidLogEvent(event string) string {
@@ -718,8 +722,14 @@ func logAIDToolCallCarried(ctx context.Context, call aidToolCall, wireID string)
 	// The name, id and argument keys come from the agent: aidLogQuoted quotes
 	// and bounds them.
 	wire := connector.AIDWireVersionChatToolCalls + " messages=[assistant:tool_calls, user:text]"
-	if agentInspectRoutesToolCall(ctx) {
+	switch route := agentInspectToolCallRoute(ctx); route {
+	case agentStepToAgentInspect:
 		wire = "agent-inspect hook_point=" + agentHookPreTool + " step=" + agentStepToolCall
+	case agentStepToV1:
+	default:
+		fmt.Fprintf(os.Stderr, "[aid] PreToolUse not sent: Agent Inspect cannot receive it: connector=%s event=%s tool=%s reason=%s\n",
+			call.Connector, aidLogEvent(call.Event), aidLogQuoted(call.Name), agentStepSkipReason(route))
+		return
 	}
 	fmt.Fprintf(os.Stderr, "[aid] PreToolUse sent as a tool call: connector=%s event=%s tool=%s id=%s (%s) arg_keys=[%s]%s wire=%s\n",
 		call.Connector, aidLogEvent(call.Event), aidLogQuoted(call.Name), aidLogQuoted(wireID), idSource,

@@ -129,23 +129,42 @@ func agentMessageStep(ctx context.Context, req *ToolInspectRequest) (agentInspec
 type agentStepRoute int
 
 const (
-	// agentStepToV1: DefenseClaw cannot type the step, so it stays on v1.
+	// agentStepToV1: the request is not one Agent Inspect takes (the route is
+	// off, or the agent product is not resolved to one it accepts), so the v1
+	// endpoint inspects it.
 	agentStepToV1 agentStepRoute = iota
 	// agentStepToAgentInspect: the body is sent to Agent Inspect.
 	agentStepToAgentInspect
+	// The routes below are for a request Agent Inspect takes but whose step it
+	// cannot receive. The step is not sent, and the inspection returns no
+	// verdict, which is what v1 returns when AI Defense rejects a request.
+	//
 	// agentStepNotSendable: the step has no content Agent Inspect accepts.
-	// It is not sent, and the inspection returns no verdict, which is what
-	// v1 returns when AI Defense rejects such a request.
 	agentStepNotSendable
+	// agentStepNoToolName: a tool step names no tool.
+	agentStepNoToolName
+	// agentStepTooLarge: the encoded body is past agentInspectMaxBodyBytes.
+	agentStepTooLarge
 )
 
+// agentInspectMaxBodyBytes is AI Defense's default request body limit. A
+// larger body is refused there, which would leave the step uninspected.
+const agentInspectMaxBodyBytes = 10 << 20
+
+// agentInspectBodyFits reports whether body, encoded as doInspectHTTP sends
+// it, is within agentInspectMaxBodyBytes.
+func agentInspectBodyFits(body map[string]interface{}) bool {
+	raw, err := json.Marshal(body)
+	return err == nil && len(raw) <= agentInspectMaxBodyBytes
+}
+
 // buildAgentInspectRequest builds the AgentInspectRequest body for messages.
-// The route is agentStepToV1 when the step cannot be typed (a tool step with
-// no tool name, or tool arguments past aidToolCallMaxBytes).
+// A step Agent Inspect cannot receive gets the route that says why, never
+// agentStepToV1. The arguments go out once, so a tool call is bounded by the
+// body limit (agentInspectBodyFits), not by v1's aidToolCallMaxBytes.
 //
-// TODO(endpoint-contracts D3): steps DefenseClaw cannot type, such as a blank
-// tool name or oversized arguments, stay on v1 until AI Defense decides how
-// Agent Inspect should receive them.
+// TODO(endpoint-contracts D3): revisit steps with no tool name once AI Defense
+// decides how Agent Inspect should receive them.
 func buildAgentInspectRequest(ctx context.Context, messages []ChatMessage) (map[string]interface{}, agentStepRoute) {
 	step, ok := agentInspectStepFromContext(ctx)
 	if !ok {
@@ -157,8 +176,8 @@ func buildAgentInspectRequest(ctx context.Context, messages []ChatMessage) (map[
 	body := map[string]interface{}{"hook_point": step.hookPoint}
 	switch step.stepType {
 	case agentStepToolCall:
-		if step.toolName == "" || len(step.toolArgs) > aidToolCallMaxBytes {
-			return nil, agentStepToV1
+		if step.toolName == "" {
+			return nil, agentStepNoToolName
 		}
 		tool := map[string]interface{}{"name": step.toolName, "arguments": agentToolArguments(step.toolArgs)}
 		if step.callID != "" {
@@ -167,7 +186,7 @@ func buildAgentInspectRequest(ctx context.Context, messages []ChatMessage) (map[
 		body["step"] = map[string]interface{}{"type": agentStepToolCall, "tool": tool}
 	case agentStepToolResult:
 		if step.toolName == "" {
-			return nil, agentStepToV1
+			return nil, agentStepNoToolName
 		}
 		result := step.toolResult
 		if result == "" {

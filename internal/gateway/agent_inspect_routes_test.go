@@ -125,6 +125,26 @@ func TestAgentInspectRoutes_TextOnlyToolCallKeepsToolStep(t *testing.T) {
 	}
 }
 
+func TestAgentInspectRoutes_ToolCallWithoutToolIsNotSent(t *testing.T) {
+	useAgentInspect(t, true, testSurfaceID, agentIDResolved)
+	s := &agentInspectServer{v1Body: allowV1, v2Body: allowV2}
+	a := managedHookServer(newAgentInspectTestClient(t, s))
+
+	log := captureStderr(t, func() {
+		_ = a.inspectToolPolicy(&ToolInspectRequest{
+			Tool: " ", Args: json.RawMessage(`{"command":"ls"}`), Direction: "tool_call", Connector: "claudecode",
+		})
+	})
+
+	if seen := s.seen(); len(seen) != 0 {
+		t.Fatalf("requests = %+v, want none", seen)
+	}
+	const want = `[aid] PreToolUse not sent: Agent Inspect cannot receive it: connector=claudecode event=<unknown> tool=<none> reason=no_tool_name`
+	if !strings.Contains(log, want) || strings.Contains(log, "sent as text only") {
+		t.Errorf("log = %q, want %q", log, want)
+	}
+}
+
 func TestAgentInspectRoutes_InspectEndpoints(t *testing.T) {
 	cases := []struct {
 		name      string

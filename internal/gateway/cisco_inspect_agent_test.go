@@ -435,7 +435,7 @@ func TestAgentInspect_NotSendableModelStepIsNotSent(t *testing.T) {
 	}
 }
 
-func TestAgentInspect_UntypedToolStepsStayOnV1(t *testing.T) {
+func TestAgentInspect_ToolStepWithoutToolIsNotSent(t *testing.T) {
 	cases := []struct {
 		name string
 		step agentInspectStep
@@ -445,7 +445,6 @@ func TestAgentInspect_UntypedToolStepsStayOnV1(t *testing.T) {
 		{"placeholder tool name upper case", agentToolCallStep("MESSAGE", "", json.RawMessage(`{}`), false)},
 		{"placeholder tool name padded", agentToolCallStep(" Message ", "", json.RawMessage(`{}`), false)},
 		{"label tool name", agentToolCallStep("Bash", "", json.RawMessage(`{}`), true)},
-		{"oversized arguments", agentToolCallStep("Write", "", json.RawMessage(`"`+strings.Repeat("a", aidToolCallMaxBytes)+`"`), false)},
 		{"tool result without a tool", agentToolResultStep(context.Background(), "message", "", "out")},
 		{"tool result placeholder upper case", agentToolResultStep(context.Background(), "MESSAGE", "", "out")},
 	}
@@ -454,10 +453,88 @@ func TestAgentInspect_UntypedToolStepsStayOnV1(t *testing.T) {
 			useAgentInspect(t, true, testSurfaceID, agentIDResolved)
 			s := &agentInspectServer{v1Body: allowV1, v2Body: allowV2}
 			c := newAgentInspectTestClient(t, s)
-			c.Inspect(withAgentInspectStep(t.Context(), tc.step), []ChatMessage{{Role: "user", Content: "x"}})
+			if v := c.Inspect(withAgentInspectStep(t.Context(), tc.step), []ChatMessage{{Role: "user", Content: "x"}}); v != nil {
+				t.Fatalf("verdict = %+v, want none", v)
+			}
+			if seen := s.seen(); len(seen) != 0 {
+				t.Fatalf("requests = %+v, want none", seen)
+			}
+		})
+	}
+}
+
+// v2 sends the arguments once, so v1's aidToolCallMaxBytes does not apply.
+func TestAgentInspect_ToolArgumentsPastV1LimitGoToAgentInspect(t *testing.T) {
+	useAgentInspect(t, true, testSurfaceID, agentIDResolved)
+	s := &agentInspectServer{v1Body: allowV1, v2Body: allowV2}
+	c := newAgentInspectTestClient(t, s)
+	content := strings.Repeat("a", aidToolCallMaxBytes+1)
+	step := agentToolCallStep("Write", "", json.RawMessage(`{"content":"`+content+`"}`), false)
+
+	if v := c.Inspect(withAgentInspectStep(t.Context(), step), []ChatMessage{{Role: "user", Content: "x"}}); v == nil {
+		t.Fatal("expected an Agent Inspect verdict")
+	}
+	seen := s.seen()
+	if len(seen) != 1 || seen[0].path != agentInspectURLPath {
+		t.Fatalf("requests = %d, want one Agent Inspect request", len(seen))
+	}
+	stepBody, _ := seen[0].body["step"].(map[string]interface{})
+	tool, _ := stepBody["tool"].(map[string]interface{})
+	args, _ := tool["arguments"].(map[string]interface{})
+	if args["content"] != content {
+		t.Fatalf("arguments were not sent whole (content length %d)", len(fmt.Sprint(args["content"])))
+	}
+}
+
+// The body is measured encoded: each '<' is sent as \u003c, so 2 MiB of them
+// encode past AI Defense's 10 MiB limit.
+func TestAgentInspect_ToolCallPastBodyLimitIsNotSent(t *testing.T) {
+	useAgentInspect(t, true, testSurfaceID, agentIDResolved)
+	s := &agentInspectServer{v1Body: allowV1, v2Body: allowV2}
+	c := newAgentInspectTestClient(t, s)
+	step := agentToolCallStep("Write", "", json.RawMessage(`"`+strings.Repeat("<", aidToolCallMaxBytes)+`"`), false)
+	ctx := withAgentInspectStep(t.Context(), step)
+
+	if got := agentInspectToolCallRoute(ctx); got != agentStepTooLarge {
+		t.Fatalf("route = %v, want agentStepTooLarge", got)
+	}
+	if v := c.Inspect(ctx, []ChatMessage{{Role: "user", Content: "x"}}); v != nil {
+		t.Fatalf("verdict = %+v, want none", v)
+	}
+	if seen := s.seen(); len(seen) != 0 {
+		t.Fatalf("requests = %d, want none", len(seen))
+	}
+}
+
+func TestAgentInspect_RoutesOnlyAcceptedProducts(t *testing.T) {
+	const prefix = "urn:cisco:defenseclaw:v1:cmid:device-1:product:"
+	cases := []struct {
+		id       string
+		wantPath string
+	}{
+		{prefix + "anthropic.claude-code", agentInspectURLPath},
+		{prefix + "openai.codex", agentInspectURLPath},
+		{prefix + "anysphere.cursor", agentInspectURLPath},
+		{prefix + "github.copilot", "/api/v1/inspect/defense_claw"},
+		{prefix + "anthropic.claude-desktop", "/api/v1/inspect/defense_claw"},
+		{prefix + "amazon.kiro", "/api/v1/inspect/defense_claw"},
+		{prefix + "unknown.product", "/api/v1/inspect/defense_claw"},
+		{"not-a-surface-id", "/api/v1/inspect/defense_claw"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.id, func(t *testing.T) {
+			useAgentInspect(t, true, tc.id, agentIDResolved)
+			s := &agentInspectServer{v1Body: allowV1, v2Body: allowV2}
+			c := newAgentInspectTestClient(t, s)
+			if v := c.Inspect(t.Context(), []ChatMessage{{Role: "user", Content: "hello"}}); v == nil {
+				t.Fatal("expected a verdict")
+			}
 			seen := s.seen()
-			if len(seen) != 1 || seen[0].path != "/api/v1/inspect/defense_claw" {
-				t.Fatalf("requests = %+v, want one v1 request", seen)
+			if len(seen) != 1 || seen[0].path != tc.wantPath {
+				t.Fatalf("requests = %+v, want one to %s", seen, tc.wantPath)
+			}
+			if tc.wantPath == agentInspectURLPath && seen[0].agentID != tc.id {
+				t.Errorf("agent id header = %q, want %q", seen[0].agentID, tc.id)
 			}
 		})
 	}
