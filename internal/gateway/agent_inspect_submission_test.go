@@ -67,6 +67,7 @@ func TestAgentInspectSubmission_ManagedHook(t *testing.T) {
 			a := managedHookServer(newAgentInspectTestClient(t, s))
 			ctx := deferManagedAIDFailOpenAccounting(t.Context())
 			ctx = withAgentInspectStep(ctx, agentToolCallStep(tc.call.Name, "", tc.call.Args, false))
+			attemptsBefore := managedAIDInspectionAttemptCount()
 
 			verdict := a.inspectManagedAIDOnlyCall(ctx, tc.call.Name, string(tc.call.Args), &tc.call)
 
@@ -75,6 +76,15 @@ func TestAgentInspectSubmission_ManagedHook(t *testing.T) {
 			}
 			if verdict.managedAIDFailOpenReason != tc.wantReason {
 				t.Errorf("fail-open reason = %q, want %q", verdict.managedAIDFailOpenReason, tc.wantReason)
+			}
+			// A no-content skip is not an inspection attempt; every other
+			// case is one, whether or not it got a verdict.
+			wantAttempts := uint64(1)
+			if tc.wantReason == aidFailOpenNoContent {
+				wantAttempts = 0
+			}
+			if got := managedAIDInspectionAttemptCount() - attemptsBefore; got != wantAttempts {
+				t.Errorf("inspection attempts = %d, want %d", got, wantAttempts)
 			}
 			if got := len(s.seen()); got != tc.wantRequests {
 				t.Errorf("requests = %d, want %d", got, tc.wantRequests)

@@ -414,9 +414,6 @@ func (a *APIServer) inspectManagedAIDOnlyCall(
 		!cfg.CiscoAIDefense.HookSurfaceEnabled() {
 		failOpenReason = aidFailOpenUnwired
 	}
-	if failOpenReason != aidFailOpenNoContent {
-		managedAIDInspectionAttempts.Add(1)
-	}
 	var aid *ScanVerdict
 	var submitted bool
 	inspectCtx, skip := withAgentInspectSkip(ctx)
@@ -429,6 +426,9 @@ func (a *APIServer) inspectManagedAIDOnlyCall(
 		// The client found nothing Agent Inspect can receive: the skip v1's
 		// hook makes before it calls the client.
 		failOpenReason = aidFailOpenNoContent
+	}
+	if failOpenReason != aidFailOpenNoContent {
+		managedAIDInspectionAttempts.Add(1)
 	}
 	if aid == nil {
 		// Fail-open surface: managed_enterprise's local detectors are
