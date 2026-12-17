@@ -593,8 +593,15 @@ func NewCiscoInspectClient(cfg *config.CiscoAIDefenseConfig, dotenvPath string) 
 		endpoint:     endpoint,
 		timeout:      timeout,
 		enabledRules: rules,
-		client:       &http.Client{Timeout: timeout},
+		client:       &http.Client{Timeout: timeout, CheckRedirect: refuseInspectRedirect},
 	}
+}
+
+// refuseInspectRedirect returns a 3xx as the response: a verdict is only read
+// from the configured endpoint, and the step and credential are sent nowhere
+// else.
+func refuseInspectRedirect(*http.Request, []*http.Request) error {
+	return http.ErrUseLastResponse
 }
 
 // ciscoMessageToolCallHasTextForm recognizes the unlabelled text form used by

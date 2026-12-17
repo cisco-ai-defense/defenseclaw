@@ -121,7 +121,7 @@ func NewCiscoDefenseClawInspectClient(cfg *config.CiscoAIDefenseConfig, provider
 		provider: provider,
 		endpoint: endpoint,
 		timeout:  timeout,
-		client:   &http.Client{Timeout: timeout},
+		client:   &http.Client{Timeout: timeout, CheckRedirect: refuseInspectRedirect},
 	}
 }
 
