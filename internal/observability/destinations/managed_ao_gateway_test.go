@@ -431,10 +431,11 @@ func generatedAOControlRecord(t *testing.T, provider *telemetry.Provider, id, pr
 		DefenseClawGuardrailEffectiveAction: observability.Present("block"),
 		ConditionOperationTerminal:          true,
 	}
-	if target == "tool_call" {
+	switch target {
+	case "tool_call":
 		input.GenAIToolName = observability.Present("read_file")
 		input.DefenseClawGuardrailTargetRef = observability.Present("read_file")
-	} else if target == "completion" {
+	case "completion":
 		input.DefenseClawGuardrailTargetRef = observability.Present("gpt-xor")
 	}
 	if parentID != "" {
