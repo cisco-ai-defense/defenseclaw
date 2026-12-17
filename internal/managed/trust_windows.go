@@ -632,6 +632,16 @@ func ValidateTrustedServiceRuntimeFilePath(path, label, serviceAccount string) e
 	return validateTrustedWindowsFilePath(path, label, serviceSID, windowsTrustLeaf, windowsAncestorScope)
 }
 
+// ValidateTrustedServiceRuntimeFilePathStrictAncestors permits the exact
+// gateway service to write a runtime file but keeps ancestor verdicts fatal.
+func ValidateTrustedServiceRuntimeFilePathStrictAncestors(path, label, serviceAccount string) error {
+	serviceSID, err := windowsVirtualServiceSID(serviceAccount)
+	if err != nil {
+		return err
+	}
+	return validateTrustedWindowsFilePath(path, label, serviceSID, windowsTrustStrictLeaf, windowsStrictAncestorScope)
+}
+
 // windowsRulePackTreeMaxEntries bounds the walk of an administrator rule pack.
 const windowsRulePackTreeMaxEntries = 20000
 
