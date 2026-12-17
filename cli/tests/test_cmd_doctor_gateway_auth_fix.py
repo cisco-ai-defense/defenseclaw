@@ -267,7 +267,9 @@ def test_gateway_auth_names_an_unreadable_dotenv_and_fix_keeps_it(tmp_path):
     assert dotenv.read_text(encoding="utf-8") == "DEFENSECLAW_GATEWAY_TOKEN=" + "cd" * 32 + "\nOTHER_SECRET=x\n"
 
 
-def test_gateway_auth_probes_status_with_bearer_without_rendering_token(tmp_path):
+def test_gateway_auth_probes_status_with_bearer_without_rendering_token(tmp_path, monkeypatch):
+    monkeypatch.delenv("DEFENSECLAW_GATEWAY_TOKEN", raising=False)
+    monkeypatch.delenv("OPENCLAW_GATEWAY_TOKEN", raising=False)
     result = _DoctorResult()
     secret = "never-render-this-token"
 
