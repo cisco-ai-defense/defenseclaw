@@ -335,8 +335,12 @@ func gatewayNoAnswer(ctx context.Context) bool {
 // function reads nothing itself, because a watchdog renders its answer
 // before its deadline is armed. A managed call follows an administrator's open only after a
 // stopped-service proof; strict, unusable and unclassified calls stay closed.
-// Secure Client retains its established behavior.
+// A Secure Client hook is open: a gateway that did not answer in time never
+// blocks its call (secureClientFailsOpen).
 func noAnswerFailMode(opts Options, failMode string) string {
+	if secureClientFailsOpen(opts) {
+		return "open"
+	}
 	if opts.SecureClient {
 		if opts.answerSpentLocally || opts.answeredErrorStatus != 0 || opts.ManagedEnterprise {
 			return "closed"

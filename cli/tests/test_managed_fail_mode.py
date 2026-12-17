@@ -6,7 +6,8 @@
 Mirrors internal/config/hook_fail_mode_matrix_test.go: for every connector,
 per-user, managed standalone and Secure Client, in observe and action mode.
 An administrator's explicit open or closed wins on a managed computer, and
-an unset OSS mode follows its tier. Secure Client keeps its open default (#1163). On the
+an unset OSS mode follows its tier. Secure Client is always open: its hooks never
+fail closed, so an explicit closed is not honored there. On the
 standalone profile no connector is lowered to an upstream fail-open: its
 managed hooks block through the native deny.
 """
@@ -75,7 +76,7 @@ def _config(deployment: str, mode: str, global_mode: str, connector: str, connec
 )
 def test_hook_fail_mode_matrix(connector, deployment, mode, global_mode, connector_mode, want):
     cfg = _config(deployment, mode, global_mode, connector, connector_mode)
-    if want is None:
+    if want is None or deployment == "secure-client":
         want = DEPLOYMENTS[deployment][2]
     assert cfg.guardrail.effective_hook_fail_mode(connector) == want
     assert cfg.managed_outside_secure_client() is (deployment == "standalone")

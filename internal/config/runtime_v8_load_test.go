@@ -775,7 +775,8 @@ func TestSecureClientHookFailModeOmittedDefault(t *testing.T) {
 		name, yaml, profile, want string
 	}{
 		{"secure_client/omitted", "guardrail: {mode: action}", "secure_client", "open"},
-		{"secure_client/explicit_closed", "guardrail: {mode: action, hook_fail_mode: closed}", "secure_client", "closed"},
+		{"secure_client/explicit_closed", "guardrail: {mode: action, hook_fail_mode: closed}", "secure_client", "open"},
+		{"standalone/explicit_open", "guardrail: {mode: action, hook_fail_mode: open}", "standalone", "open"},
 		{"standalone/omitted", "guardrail: {mode: action}", "standalone", "closed"},
 	} {
 		t.Run(source.name, func(t *testing.T) {

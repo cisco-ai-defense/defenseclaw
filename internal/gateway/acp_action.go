@@ -749,6 +749,10 @@ func (a *APIServer) inspectACPFrameAction(
 		cwd := acpCallDirectory(req.SessionCWD, call.cwd)
 		if call.unread {
 			judged = acpUnreadToolCallVerdict(connectorName)
+			if a.secureClientHookChecksFailOpen(ctx) {
+				// Secure Client never fails closed: recorded, not refused.
+				judged.Action, judged.Reason = "alert", secureClientUnreadACPActionReason(connectorName)
+			}
 		} else {
 			if acpCallNeedsDirectory(call) && !acpAbsolute(cwd) {
 				// A command runs in the directory the frame names, else in
@@ -892,6 +896,17 @@ func acpUnreadToolCallVerdict(connectorName string) *ToolInspectVerdict {
 			Severity: "HIGH", Confidence: 1.0, Tags: []string{"tool-arguments"},
 		}},
 	}
+}
+
+// secureClientUnreadACPActionReason is the Secure Client answer to an ACP
+// action the frame does not carry in its documented shape: allowed and
+// recorded (secureClientHookChecksFailOpen).
+func secureClientUnreadACPActionReason(connectorName string) string {
+	if unparsedToolCallReasonConnector.MatchString(connectorName) {
+		return "DefenseClaw could not read the action in this " + connectorName +
+			" ACP frame; it was allowed and recorded for review."
+	}
+	return "DefenseClaw could not read the action in this ACP frame; it was allowed and recorded for review."
 }
 
 // acpReportBlockedRuleID is the finding of a permission for a tool call whose

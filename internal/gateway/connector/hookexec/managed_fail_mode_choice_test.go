@@ -643,9 +643,9 @@ func TestStandaloneManagedAuthRetryKeepsAnsweredErrorClosed(t *testing.T) {
 
 // GAP-0826: the "refusals that ignore the fail mode" list in
 // reference/fail-modes.mdx is a managed standalone rule. A Secure Client hook
-// keeps its effective fail mode for an authentication refusal (HTTP 401 or
-// 403): open lets the call run and logs fail_open, closed blocks. A
-// standalone hook blocks the same refusal in open.
+// never fails closed on an authentication refusal (HTTP 401 or 403): the call
+// runs and logs fail_open, even with a closed mode. A standalone hook blocks
+// the same refusal in open.
 func TestSecureClientAuthRefusalFollowsTheEffectiveFailMode(t *testing.T) {
 	shortAuthRetryDelay(t)
 	for _, status := range []int{http.StatusUnauthorized, http.StatusForbidden} {
@@ -661,7 +661,7 @@ func TestSecureClientAuthRefusalFollowsTheEffectiveFailMode(t *testing.T) {
 			wantBlocked  bool
 		}{
 			{"secure client open", true, "open", false},
-			{"secure client closed", true, "closed", true},
+			{"secure client closed", true, "closed", false},
 			{"standalone open", false, "open", true},
 		} {
 			result := run(t, "codex", refuse(), func(o *Options) {

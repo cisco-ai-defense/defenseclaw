@@ -869,10 +869,11 @@ func TestHookPanicResponseFailModeMatrix(t *testing.T) {
 				for _, failSource := range failSources {
 					cfg := newConfig(t, d, mode, failSource, connectorName)
 					api := &APIServer{scannerCfg: cfg}
-					// Only Secure Client can open a local evaluation failure.
-					// The managed administrator's open choice is for a verified
-					// gateway connection outage, which this panic is not.
-					open := failSource != "closed" && d == secureClient
+					// Only Secure Client opens a local evaluation failure, and
+					// it always does (its hooks never fail closed). The managed
+					// administrator's open choice is for a verified gateway
+					// connection outage, which this panic is not.
+					open := d == secureClient
 					for _, event := range append(append([]string{}, blocking...), lifecycle...) {
 						name := strings.Join([]string{dName, connectorName, event, mode, failSource}, "/")
 						req := agentHookRequest{ConnectorName: connectorName, HookEventName: event}
@@ -1115,10 +1116,11 @@ func TestClaudePostToolBatchEvaluatorPanicStopsContinuation(t *testing.T) {
 	t.Setenv("USERPROFILE", home)
 	t.Setenv("DEFENSECLAW_HOME", home)
 	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
+	// A Secure Client hook never fails closed, so it has no closed
+	// PostToolBatch answer (TestHookPanicResponseFailModeMatrix allows it).
 	for _, deployment := range []struct{ name, mode, profile string }{
 		{"per-user", "", ""},
 		{"standalone", managed.DeploymentModeManagedEnterprise, managed.ProfileStandalone},
-		{"secure-client", managed.DeploymentModeManagedEnterprise, managed.ProfileSecureClient},
 	} {
 		for _, mode := range []string{"observe", "action"} {
 			t.Run(deployment.name+"/"+mode, func(t *testing.T) {

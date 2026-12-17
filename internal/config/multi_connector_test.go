@@ -266,7 +266,8 @@ func TestUnsetHookFailModeIsClosedOutsideSecureClient(t *testing.T) {
 		{name: "standalone, global open", deployment: "managed_enterprise", profile: "standalone", global: "open", want: "open"},
 		{name: "standalone, global open, connector closed", deployment: "managed_enterprise", profile: "standalone", global: "open", connector: "closed", want: "closed"},
 		{name: "secure client, nothing set", deployment: "managed_enterprise", profile: "secure_client", want: "open"},
-		{name: "secure client, connector closed", deployment: "managed_enterprise", profile: "secure_client", connector: "closed", want: "closed"},
+		{name: "secure client, connector closed", deployment: "managed_enterprise", profile: "secure_client", connector: "closed", want: "open"},
+		{name: "secure client, global closed", deployment: "managed_enterprise", profile: "secure_client", global: "closed", want: "open"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			cfg := &Config{DeploymentMode: test.deployment}

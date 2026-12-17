@@ -13,10 +13,10 @@ import (
 )
 
 // Under Secure Client a managed hook's local availability gaps (a payload
-// over the cap, a missing or empty token) follow the configured fail mode:
-// open lets the event through uninspected and records it as degraded, closed
-// and strict availability block and record a boundary. Every other managed
-// hook stays closed whatever the fail mode.
+// over the cap, a missing or empty token) never fail closed: the event goes
+// through uninspected and is recorded as degraded, whatever the configured
+// mode or strict availability say. Every other managed hook stays closed
+// whatever the fail mode.
 func TestSecureClientAvailabilityGapsFollowFailMode(t *testing.T) {
 	big := `{"hook_event_name":"PreToolUse","tool_input":"` + strings.Repeat("x", int(defaultMaxBody)) + `"}`
 	gaps := []struct {
@@ -62,8 +62,10 @@ func TestSecureClientAvailabilityGapsFollowFailMode(t *testing.T) {
 			allowed      bool
 		}{
 			{name: "secure client open", secureClient: true, failMode: "open", allowed: true},
-			{name: "secure client closed", secureClient: true, failMode: "closed"},
-			{name: "secure client strict", secureClient: true, failMode: "open", strict: true},
+			// A Secure Client hook never fails closed: a closed mode and
+			// strict availability let the call run as well.
+			{name: "secure client closed", secureClient: true, failMode: "closed", allowed: true},
+			{name: "secure client strict", secureClient: true, failMode: "open", strict: true, allowed: true},
 			{name: "managed open", failMode: "open"},
 			// A standalone hook is not a Secure Client hook (secureClientHook)
 			// even when the host also reports Secure Client.

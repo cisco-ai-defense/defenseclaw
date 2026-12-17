@@ -31,10 +31,11 @@ const (
 	codexClosedSession  = `{"continue":false,"stopReason":"DefenseClaw hook failed closed"}` + "\n"
 )
 
-// A Secure Client Codex hook that fails closed answers with Codex's own block
-// for its bound event: Codex treats a non-zero exit as "hook failed" and runs
-// the prompt or tool unchecked. Its stderr carries only the fixed sentence;
-// the reason is in the durable record.
+// A managed standalone Codex hook that fails closed answers with Codex's own
+// block for its bound event: Codex treats a non-zero exit as "hook failed"
+// and runs the prompt or tool unchecked. A Secure Client hook never fails
+// closed: the same failures let the call run silently, and the reason is in
+// the durable record.
 func TestManagedCodexFailClosedAnswersWithCodexBlock(t *testing.T) {
 	events := []struct {
 		event      string
@@ -94,32 +95,41 @@ func TestManagedCodexFailClosedAnswersWithCodexBlock(t *testing.T) {
 				// gateway contact (validateCodexInvocationBinding).
 				continue
 			}
-			t.Run(path.name+"/"+tc.event, func(t *testing.T) {
-				records := captureManagedHookDecisions(t)
-				payload := `{}`
-				if tc.event != "" {
-					payload = `{"hook_event_name":"` + tc.event + `","session_id":"s"}`
-				}
-				r := run(t, "codex", path.rt(), func(o *Options) {
-					o.Event = tc.event
-					o.ManagedEnterprise = true
-					o.SecureClient = true
-					token := "authenticated-token"
-					o.AuthenticatedManagedToken = &token
-					o.Stdin = strings.NewReader(payload)
-					path.mutate(t, o)
+			for _, secureClient := range []bool{false, true} {
+				profile := map[bool]string{false: "standalone", true: "secure-client"}[secureClient]
+				t.Run(path.name+"/"+tc.event+"/"+profile, func(t *testing.T) {
+					records := captureManagedHookDecisions(t)
+					payload := `{}`
+					if tc.event != "" {
+						payload = `{"hook_event_name":"` + tc.event + `","session_id":"s"}`
+					}
+					r := run(t, "codex", path.rt(), func(o *Options) {
+						o.Event = tc.event
+						o.ManagedEnterprise = true
+						o.SecureClient = secureClient
+						token := "authenticated-token"
+						o.AuthenticatedManagedToken = &token
+						o.Stdin = strings.NewReader(payload)
+						path.mutate(t, o)
+					})
+					if len(*records) == 0 {
+						t.Fatal("no durable decision record")
+					}
+					if secureClient {
+						if r.code != 0 || r.stdout != "" {
+							t.Fatalf("code = %d stdout = %q, want the Secure Client allow", r.code, r.stdout)
+						}
+						requireQuietManagedStderr(t, r.stderr)
+						return
+					}
+					if r.code != tc.wantCode {
+						t.Fatalf("code = %d, want %d; stdout=%q stderr=%q", r.code, tc.wantCode, r.stdout, r.stderr)
+					}
+					if r.stdout != tc.wantStdout {
+						t.Fatalf("stdout = %q, want %q", r.stdout, tc.wantStdout)
+					}
 				})
-				if r.code != tc.wantCode {
-					t.Fatalf("code = %d, want %d; stdout=%q stderr=%q", r.code, tc.wantCode, r.stdout, r.stderr)
-				}
-				if r.stdout != tc.wantStdout {
-					t.Fatalf("stdout = %q, want %q", r.stdout, tc.wantStdout)
-				}
-				requireManagedStderr(t, r.stderr, true)
-				if len(*records) == 0 {
-					t.Fatal("no durable decision record")
-				}
-			})
+			}
 		}
 	}
 }
@@ -128,7 +138,6 @@ func TestManagedCodexFailClosedPrefersBoundEvent(t *testing.T) {
 	r := run(t, "codex", ok(`{"action":"allow"}`), func(o *Options) {
 		o.Event = "PreToolUse"
 		o.ManagedEnterprise = true
-		o.SecureClient = true
 		token := "authenticated-token"
 		o.AuthenticatedManagedToken = &token
 		o.ManagedRuntimeFailure = managedRuntimeStateInvalidReason
@@ -183,7 +192,6 @@ func TestCodexFailClosedReplyLeavesOtherPathsUnchanged(t *testing.T) {
 		r := run(t, "claudecode", ok(`{"action":"allow"}`), func(o *Options) {
 			o.Event = ""
 			o.ManagedEnterprise = true
-			o.SecureClient = true
 			o.ManagedRuntimeFailure = managedRuntimeStateInvalidReason
 			o.Stdin = strings.NewReader(`{"hook_event_name":"UserPromptSubmit"}`)
 		})
@@ -193,10 +201,10 @@ func TestCodexFailClosedReplyLeavesOtherPathsUnchanged(t *testing.T) {
 	})
 }
 
-// An oversized Secure Client Codex payload under a closed fail mode is denied
-// with its bound event's own block: a top-level decision does not deny a
-// PermissionRequest or PreToolUse. (Under the open fail mode it is allowed;
-// see TestSecureClientAvailabilityGapsFollowFailMode.)
+// An oversized managed standalone Codex payload is denied with its bound
+// event's own block: a top-level decision does not deny a PermissionRequest
+// or PreToolUse. (A Secure Client hook allows it; see
+// TestSecureClientAvailabilityGapsFollowFailMode.)
 func TestManagedCodexOversizedAnswersWithCodexBlockForEvent(t *testing.T) {
 	big := strings.Repeat("x", 64)
 	for _, tc := range []struct {
@@ -220,7 +228,6 @@ func TestManagedCodexOversizedAnswersWithCodexBlockForEvent(t *testing.T) {
 			r := run(t, "codex", ok(`{"action":"allow"}`), func(o *Options) {
 				o.Event = tc.event
 				o.ManagedEnterprise = true
-				o.SecureClient = true
 				o.FailMode = "closed"
 				token := "authenticated-token"
 				o.AuthenticatedManagedToken = &token

@@ -529,13 +529,21 @@ func TestRunAuthenticatedManagedTokenSnapshotEmptyFailsClosedWithoutFallback(t *
 				}
 				opts.ManagedEnterprise = true
 				opts.SecureClient = secureClient
-				// Closed fail mode: a Secure Client hook follows it for an
-				// empty token (open allows; see
-				// TestSecureClientAvailabilityGapsFollowFailMode).
+				// Closed fail mode: a Secure Client hook never fails closed,
+				// so it allows the empty token anyway.
 				opts.FailMode = "closed"
 				empty := "  "
 				opts.AuthenticatedManagedToken = &empty
 			})
+			if secureClient {
+				if result.code != 0 || result.stdout != "" || result.rt.requests != 0 {
+					t.Fatalf("Secure Client empty token: code=%d stdout=%q requests=%d, want an allow without gateway contact",
+						result.code, result.stdout, result.rt.requests)
+				}
+				requireManagedRecordReason(t, *records, managedRuntimeTokenEmptyReason)
+				requireQuietManagedStderr(t, result.stderr)
+				return
+			}
 			if result.code != 0 {
 				t.Fatalf("Run code = %d, want structured fail-closed exit 0; stderr=%s", result.code, result.stderr)
 			}
@@ -547,12 +555,6 @@ func TestRunAuthenticatedManagedTokenSnapshotEmptyFailsClosedWithoutFallback(t *
 				t.Fatalf("gateway requests = %d, want 0", result.rt.requests)
 			}
 			requireManagedRecordReason(t, *records, managedRuntimeTokenEmptyReason)
-			if secureClient {
-				// A Secure Client hook keeps the reason off the agent's
-				// stderr; it is in the durable record.
-				requireManagedStderr(t, result.stderr, true)
-				return
-			}
 			if !strings.Contains(result.stderr, "authenticated managed runtime token is empty") {
 				t.Fatalf("stderr = %q, want authenticated-snapshot diagnostic", result.stderr)
 			}
@@ -2410,18 +2412,31 @@ func TestManagedEnterpriseMissingOrDisabledHomeFailsClosed(t *testing.T) {
 						Stderr:             &errb,
 						HTTPClient:         &http.Client{Transport: rt},
 					})
-					if code != failClosedExit(connectorName) {
-						t.Fatalf("code = %d, want fail-closed %d; stdout=%q stderr=%q", code, failClosedExit(connectorName), out.String(), errb.String())
+					// A Secure Client hook ignores (and records) the
+					// user-writable .disabled sentinel and checks the call;
+					// every other missing or disabled home skips the gateway.
+					// (This Codex payload names no event, so the hook answers
+					// it before any gateway contact either way.)
+					wantRequests := 0
+					if secureClient && tc.name == "disabled" && connectorName == "claudecode" {
+						wantRequests = 1
 					}
-					if rt.requests != 0 {
-						t.Fatalf("gateway called %d times, want 0", rt.requests)
+					if rt.requests != wantRequests {
+						t.Fatalf("gateway called %d times, want %d", rt.requests, wantRequests)
 					}
 					requireManagedRecordReason(t, *records, tc.diagnostic)
 					if secureClient {
-						// The reason is in the durable record, not on the
-						// agent's stderr.
-						requireManagedStderr(t, errb.String(), true)
+						// A Secure Client hook never fails closed: the call
+						// runs, and the reason is in the durable record, not
+						// on the agent's stderr.
+						if code != 0 || out.Len() != 0 {
+							t.Fatalf("code = %d stdout=%q, want the Secure Client silent allow", code, out.String())
+						}
+						requireQuietManagedStderr(t, errb.String())
 						return
+					}
+					if code != failClosedExit(connectorName) {
+						t.Fatalf("code = %d, want fail-closed %d; stdout=%q stderr=%q", code, failClosedExit(connectorName), out.String(), errb.String())
 					}
 					if !strings.Contains(errb.String(), tc.diagnostic) {
 						t.Fatalf("stderr = %q, want stable diagnostic %q", errb.String(), tc.diagnostic)
@@ -2570,10 +2585,10 @@ func TestManagedEnterpriseResolverFailureBlocksBeforeRuntimeOrGateway(t *testing
 // and the next step instead of "defenseclaw: blocking claude-code tool: this
 // account is not enrolled in DefenseClaw on t...".
 // A Secure Client account that is not enrolled yet (absent from the target
-// set, or registered without a published runtime) follows the hook's fail
-// mode, open by default, without contacting the gateway. Closed, strict
-// availability, any other runtime failure, and the same account outside
-// Secure Client still block.
+// set, or registered without a published runtime) is allowed without
+// contacting the gateway: a Secure Client hook never fails closed, so a
+// closed mode, strict availability and any other runtime failure allow it
+// too. The same account outside Secure Client still blocks.
 func TestSecureClientUnenrolledAccountFollowsFailMode(t *testing.T) {
 	events := map[string]string{
 		"codex": "PreToolUse", "claudecode": "PreToolUse",
@@ -2590,10 +2605,10 @@ func TestSecureClientUnenrolledAccountFollowsFailMode(t *testing.T) {
 				wantOpen bool
 			}{
 				{"open", func(*Options) {}, true},
-				{"closed", func(o *Options) { o.FailMode = "closed" }, false},
-				{"strict", func(o *Options) { o.StrictAvailability = true }, false},
+				{"closed", func(o *Options) { o.FailMode = "closed" }, true},
+				{"strict", func(o *Options) { o.StrictAvailability = true }, true},
 				{"not secure client", func(o *Options) { o.SecureClient = false }, false},
-				{"state invalid", func(o *Options) { o.ManagedRuntimeFailure = "enterprise_managed_runtime_state_invalid" }, false},
+				{"state invalid", func(o *Options) { o.ManagedRuntimeFailure = "enterprise_managed_runtime_state_invalid" }, true},
 			} {
 				name := connector + " " + reason + " " + tc.name
 				rt := ok(`{"action":"block"}`)
@@ -3277,10 +3292,11 @@ func TestManagedCopilotHookDeniesWhenDefenseClawCannotDecide(t *testing.T) {
 	}
 }
 
-// A Secure Client GitHub Copilot hook follows its authenticated delivery mode
-// (#1163): open allows an unreachable gateway or an unreadable response and
-// logs fail_open; closed, strict availability and an enrollment refusal
-// still deny in Copilot's own shape.
+// A Secure Client GitHub Copilot hook never fails closed: an unreachable
+// gateway, an unreadable response, another program on the gateway port and
+// strict availability all allow the call and log fail_open. An enrollment
+// refusal (which Run gives only the Windows standalone binary) still denies
+// in Copilot's own shape.
 func TestSecureClientCopilotHookFollowsItsDeliveryMode(t *testing.T) {
 	sp := specs["copilot"]
 	run := func(mutate func(*Options), fail func(Options) int) (int, string, string) {
@@ -3305,13 +3321,20 @@ func TestSecureClientCopilotHookFollowsItsDeliveryMode(t *testing.T) {
 		t.Fatalf("open, unreadable response: code=%d stdout=%q failures=%q", code, stdout, failures)
 	}
 	closed := func(opts Options) int { return failUnreachable(opts, sp, "closed", managedGatewayPortHeldReason) }
-	if code, stdout, failures := run(open, closed); code != 0 || !strings.Contains(stdout, `"permissionDecision":"deny"`) ||
-		!strings.Contains(failures, `"outcome":"fail_closed"`) {
+	if code, stdout, failures := run(open, closed); code != 0 || strings.Contains(stdout, "deny") ||
+		!strings.Contains(failures, `"outcome":"fail_open"`) {
 		t.Fatalf("closed, port held: code=%d stdout=%q failures=%q", code, stdout, failures)
 	}
 	strict := func(opts *Options) { opts.StrictAvailability = true }
-	if _, stdout, _ := run(strict, unreachable); !strings.Contains(stdout, `"permissionDecision":"deny"`) {
-		t.Fatalf("strict availability allowed a stopped gateway: %q", stdout)
+	if _, stdout, _ := run(strict, unreachable); strings.Contains(stdout, "deny") {
+		t.Fatalf("strict availability denied a stopped gateway: %q", stdout)
+	}
+	missingToken := func(opts Options) int {
+		return handleMissingToken(opts, sp, "open", filepath.Join(opts.Home, ".token"))
+	}
+	if code, stdout, failures := run(open, missingToken); code != 0 || strings.Contains(stdout, "deny") ||
+		!strings.Contains(failures, `"outcome":"fail_open"`) {
+		t.Fatalf("missing token: code=%d stdout=%q failures=%q", code, stdout, failures)
 	}
 	unenrolled := func(opts Options) int { return failEnrollmentRefusal(opts, sp, managedUIDUnregisteredReason) }
 	if _, stdout, _ := run(open, unenrolled); !strings.Contains(stdout, `"permissionDecision":"deny"`) {

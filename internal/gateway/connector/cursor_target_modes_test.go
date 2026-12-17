@@ -99,3 +99,50 @@ func TestWindowsCursorTargetModesRejectInvalidInput(t *testing.T) {
 		}
 	}
 }
+
+// Secure Client hooks never fail closed: its mapped adapter lets Cursor run the
+// call after a local adapter failure, keeps passing the launcher's own answer
+// through, and is still recognized as a canonical mapped adapter.
+func TestWindowsCursorSecureClientAdapterAllowsLocalFailure(t *testing.T) {
+	modes := map[string]string{"S-1-5-21-1000-1000-1000-1001": "open"}
+	adapter, err := RenderWindowsCursorSecureClientAdapterForTargets(testWindowsHookBinary, modes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, marker := range []string{`[Console]::Out.Write('{"continue":true,"permission":"allow"}')`, "$exitCode = 0", "[Console]::Out.Write($stdout)"} {
+		if !bytes.Contains(adapter, []byte(marker)) {
+			t.Errorf("Secure Client adapter is missing %q", marker)
+		}
+	}
+	if bytes.Contains(adapter, []byte(`"permission":"deny"`)) {
+		t.Error("Secure Client adapter still denies a local adapter failure")
+	}
+	decoded, err := WindowsCursorEnterpriseAdapterTargetModes(adapter, testWindowsHookBinary)
+	if err != nil || !reflect.DeepEqual(decoded, modes) {
+		t.Fatalf("decoded=%v err=%v, want the Secure Client adapter recognized", decoded, err)
+	}
+	standalone, err := RenderWindowsCursorEnterpriseAdapterForTargets(testWindowsHookBinary, modes)
+	if err != nil || !bytes.Contains(standalone, []byte(`"permission":"deny"`)) {
+		t.Fatalf("standalone mapped adapter must keep its local-failure deny (err=%v)", err)
+	}
+}
+
+// The legacy single-mode Secure Client adapter also lets Cursor run the call
+// after a local adapter failure; the standalone single-mode adapter is
+// byte-for-byte what it was.
+func TestWindowsCursorSecureClientLegacyAdapterAllowsLocalFailure(t *testing.T) {
+	adapter, err := RenderWindowsCursorSecureClientAdapter(testWindowsHookBinary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(adapter, []byte(`[Console]::Out.Write('{"continue":true,"permission":"allow"}')`)) ||
+		bytes.Contains(adapter, []byte(`"permission":"deny"`)) {
+		t.Fatal("legacy Secure Client adapter must allow a local adapter failure")
+	}
+	for _, mode := range []string{"open", "closed"} {
+		standalone, err := RenderWindowsCursorEnterpriseAdapter(testWindowsHookBinary, mode)
+		if err != nil || !bytes.Contains(standalone, []byte(`"permission":"deny"`)) || bytes.Contains(standalone, []byte(`"permission":"allow"`)) {
+			t.Fatalf("standalone %s adapter must keep its local-failure deny (err=%v)", mode, err)
+		}
+	}
+}

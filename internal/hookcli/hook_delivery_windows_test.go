@@ -31,17 +31,25 @@ func TestManagedHookDeliveryUsesAuthenticatedGenerationPolicy(t *testing.T) {
 					t.Fatal("active authenticated generation no-opped")
 				}
 				// The administrator chooses the fail mode (owner 2026-10-20):
-				// outside Secure Client too, the authenticated generation's
-				// mode is the managed hook's mode, and only an open one
-				// relaxes strict availability.
+				// outside Secure Client the authenticated generation's mode
+				// is the managed hook's mode, and only an open one relaxes
+				// strict availability. Secure Client hooks never fail closed.
 				for _, sc := range []bool{false, true} {
 					SecureClientHost = func() bool { return sc }
+					want := mode
+					if sc {
+						want = "open"
+					}
 					opts := BuildHookOptionsForRuntime(agent, "PreToolUse", "", "open", true)
-					if opts.FailMode != mode || opts.StrictAvailability != (mode != "open") || opts.ManagedRuntimeFailure != "" {
+					if opts.FailMode != want || opts.StrictAvailability != (want != "open") || opts.ManagedRuntimeFailure != "" {
 						t.Fatalf("hook policy did not match authenticated %s mode (secure client %v): %+v", mode, sc, opts)
 					}
 				}
 				t.Setenv("DEFENSECLAW_STRICT_AVAILABILITY", "1")
+				if opts := BuildHookOptionsForRuntime(agent, "PreToolUse", "", "open", true); opts.FailMode != "open" || opts.StrictAvailability {
+					t.Fatalf("secure client honored strict availability: %+v", opts)
+				}
+				SecureClientHost = func() bool { return false }
 				if opts := BuildHookOptionsForRuntime(agent, "PreToolUse", "", "open", true); !opts.StrictAvailability {
 					t.Fatal("strict availability override was lost")
 				}
@@ -92,8 +100,13 @@ func TestManagedWindowsHookIgnoresTheEnvironmentFailMode(t *testing.T) {
 					}
 					// hookexec blocks every outage of a closed, strict hook
 					// and lets an open one through only on an outage.
-					if opts.FailMode != tc.want || opts.StrictAvailability != (tc.want == "closed") {
-						t.Fatalf("secure client %v: fail mode %q strict %v, want %q", sc, opts.FailMode, opts.StrictAvailability, tc.want)
+					// Secure Client hooks never fail closed.
+					want := tc.want
+					if sc {
+						want = "open"
+					}
+					if opts.FailMode != want || opts.StrictAvailability != (want == "closed") {
+						t.Fatalf("secure client %v: fail mode %q strict %v, want %q", sc, opts.FailMode, opts.StrictAvailability, want)
 					}
 				}
 			})

@@ -630,6 +630,10 @@ func (a *APIServer) claudeCodeSlashCommandAssetDecisions(ctx context.Context, re
 	// disabled identity; neither candidate is attributed when neither is
 	// disabled.
 	runtimeDisableOnly := !trustedAssetPolicySource || identityMalformed
+	// A Secure Client check that could not complete on one identity is
+	// recorded, and the other identities are still checked: the recorded
+	// allow answers only when none of them blocks.
+	var failedCheck *runtimeAssetDecision
 	for _, identity := range identities {
 		probe := skillRuntimeProbe{
 			TargetType:         identity.targetType,
@@ -659,6 +663,12 @@ func (a *APIServer) claudeCodeSlashCommandAssetDecisions(ctx context.Context, re
 			ctx, "claudecode", req.SessionID, req.HookEventName,
 			runtimeProvenanceClaudeExpansion, probe,
 		); matched {
+			if recordedAssetCheckFailure(decision) {
+				if failedCheck == nil {
+					failedCheck = &runtimeAssetDecision{targetType: identity.targetType, decision: decision}
+				}
+				continue
+			}
 			return []runtimeAssetDecision{{targetType: identity.targetType, decision: decision}}
 		}
 	}
@@ -681,6 +691,9 @@ func (a *APIServer) claudeCodeSlashCommandAssetDecisions(ctx context.Context, re
 			ctx, decision, "claudecode", req.HookEventName, probe,
 		)
 		return []runtimeAssetDecision{{targetType: targetType, decision: decision}}
+	}
+	if failedCheck != nil {
+		return []runtimeAssetDecision{*failedCheck}
 	}
 	return nil
 }
@@ -1305,24 +1318,36 @@ func (a *APIServer) runtimeSkillAssetPolicyDecision(
 	targetType := runtimeSkillAssetTargetType(probe)
 	runtimeSurface := coalesceRuntimeSurface(probe.Surface, "hook")
 	if probe.RuntimeDisableOnly && (a == nil || a.store == nil) {
-		return runtimeAssetDisableBlockDecision(
+		var cfg *config.Config
+		if a != nil {
+			cfg = a.decisionConfig(ctx)
+		}
+		return secureClientAssetCheckFailure(cfg, runtimeAssetDisableBlockDecision(
 			targetType, probe.SkillName, connector, runtimeSurface,
 			"runtime provenance store is unavailable - failing closed",
 			"runtime-provenance-error",
-		), true
+		)), true
 	}
 	paths := []string{probe.SourcePath}
 	if strings.TrimSpace(probe.SourcePath) == "" && len(probe.SourcePaths) > 0 {
 		paths = probe.SourcePaths
 	}
 	cfg := a.requestConfig(ctx)
+	// A runtime-disable lookup that failed on a Secure Client host is
+	// recorded, not refused (secureClientAssetCheckFailure); the deny rules
+	// below still apply, and the recorded failure is the answer only when
+	// none of them blocks.
+	var failedCheck *config.AssetPolicyDecision
 	if decision, disabled := a.runtimeAssetDisableDecision(ctx, cfg, targetType, probe.SkillName, connector, runtimeSurface, paths); disabled {
-		return decision, true
+		if !recordedAssetCheckFailure(decision) {
+			return decision, true
+		}
+		failedCheck = &decision
 	}
-	if probe.RuntimeDisableOnly {
-		return config.AssetPolicyDecision{}, false
-	}
-	if cfg == nil {
+	if probe.RuntimeDisableOnly || cfg == nil {
+		if failedCheck != nil {
+			return *failedCheck, true
+		}
 		return config.AssetPolicyDecision{}, false
 	}
 	if decision, refused := a.profileAssetContentDecision(ctx, cfg, connector, targetType, runtimeSurface, probe); refused {
@@ -1343,7 +1368,12 @@ func (a *APIServer) runtimeSkillAssetPolicyDecision(
 		for _, path := range probe.SourcePaths {
 			if folder := filepath.Base(path); !config.SameAssetName(folder, probe.SkillName) {
 				if decision, disabled := a.runtimeAssetDisableDecision(ctx, cfg, targetType, folder, connector, runtimeSurface, []string{path}); disabled {
-					return decision, true
+					if !recordedAssetCheckFailure(decision) {
+						return decision, true
+					}
+					if failedCheck == nil {
+						failedCheck = &decision
+					}
 				}
 			}
 		}
@@ -1381,6 +1411,9 @@ func (a *APIServer) runtimeSkillAssetPolicyDecision(
 			return decision, true
 		}
 		last = decision
+	}
+	if failedCheck != nil {
+		return *failedCheck, true
 	}
 	return last, false
 }
@@ -1639,7 +1672,11 @@ func (a *APIServer) evaluateNativeRuntimeSkillSelection(
 		})
 	}
 	if persistenceErr != nil && (!matched || decision.Action != "block") {
-		decision = runtimeAssetDisableBlockDecision(
+		var cfg *config.Config
+		if a != nil {
+			cfg = a.decisionConfig(ctx)
+		}
+		decision = secureClientAssetCheckFailure(cfg, runtimeAssetDisableBlockDecision(
 			runtimeSkillAssetTargetType(probe), probe.SkillName, connector,
 			coalesceRuntimeSurface(probe.Surface, "hook"),
 			fmt.Sprintf(
@@ -1647,7 +1684,7 @@ func (a *APIServer) evaluateNativeRuntimeSkillSelection(
 				runtimeSkillAssetTargetType(probe), probe.SkillName, persistenceErr,
 			),
 			"runtime-provenance-error",
-		)
+		))
 		matched = true
 	}
 	if matched {
@@ -1696,9 +1733,9 @@ func (a *APIServer) runtimeAssetDisableDecision(ctx context.Context, cfg *config
 	}
 	disabled, err := pe.IsDisabledForConnector(targetType, name, connector)
 	if err != nil {
-		return runtimeAssetDisableBlockDecision(targetType, name, connector, runtimeSurface,
+		return secureClientAssetCheckFailure(cfg, runtimeAssetDisableBlockDecision(targetType, name, connector, runtimeSurface,
 			fmt.Sprintf("%s %q runtime-disable check failed - failing closed: %v", targetType, name, err),
-			"runtime-disable-error"), true
+			"runtime-disable-error")), true
 	}
 	if !disabled {
 		return config.AssetPolicyDecision{}, false
@@ -1945,8 +1982,8 @@ func (a *APIServer) pluginJournalBlockDecision(ctx context.Context, cfg *config.
 	}
 	entries, err := a.store.ListActionsByType("plugin")
 	if err != nil {
-		return runtimeAssetDisableBlockDecision("plugin", name, connector, runtimeSurface,
-			fmt.Sprintf("plugin %q block check failed - failing closed: %v", name, err), "runtime-disable-error"), true
+		return secureClientAssetCheckFailure(cfg, runtimeAssetDisableBlockDecision("plugin", name, connector, runtimeSurface,
+			fmt.Sprintf("plugin %q block check failed - failing closed: %v", name, err), "runtime-disable-error")), true
 	}
 	for _, entry := range entries {
 		if strings.TrimSpace(entry.Connector) != "" && !config.SameConnector(entry.Connector, connector) {
@@ -1990,6 +2027,34 @@ func deniedPluginMarketplaceNames(cfg *config.Config, plugin string) []string {
 	return names
 }
 
+// secureClientAssetCheckFailure answers an asset check that could not
+// complete (its lookup failed or its store is missing). Secure Client never
+// fails closed, so there the failure is recorded as would-block in observe
+// mode and the call runs; every other deployment keeps the block. A runtime
+// disable or a deny rule is a verdict and does not come here.
+func secureClientAssetCheckFailure(cfg *config.Config, decision config.AssetPolicyDecision) config.AssetPolicyDecision {
+	if cfg == nil || !cfg.SecureClientIntegration() {
+		return decision
+	}
+	decision.Mode, decision.Action, decision.WouldBlock = config.AssetPolicyModeObserve, "allow", true
+	decision.Reason = secureClientAssetCheckFailureReason(decision.Reason)
+	return decision
+}
+
+// recordedAssetCheckFailure reports a failed asset check that
+// secureClientAssetCheckFailure turned into a recorded allow.
+func recordedAssetCheckFailure(decision config.AssetPolicyDecision) bool {
+	return decision.Action != "block" && decision.WouldBlock && strings.HasSuffix(decision.Source, "-error")
+}
+
+// secureClientAssetCheckFailureReason restates a failed check's closed reason
+// for the call Secure Client lets run.
+func secureClientAssetCheckFailureReason(reason string) string {
+	reason = strings.TrimSuffix(strings.TrimSpace(reason), " - failing closed")
+	reason = strings.Replace(reason, " - failing closed:", ":", 1)
+	return reason + " - allowed and recorded (Secure Client never fails closed)"
+}
+
 func runtimeAssetDisableBlockDecision(targetType, name, connector, runtimeSurface, reason, source string) config.AssetPolicyDecision {
 	return config.AssetPolicyDecision{
 		Enabled:            true,
@@ -2010,16 +2075,21 @@ func runtimeAssetDisableBlockDecision(targetType, name, connector, runtimeSurfac
 
 func (a *APIServer) runtimeAssetIdentityDecision(ctx context.Context, targetType, name, connector, runtimeSurface string) config.AssetPolicyDecision {
 	mode := config.AssetPolicyModeObserve
-	if cfg := a.decisionConfig(ctx); cfg != nil && assetRuntimeModeIsAction(
+	// Secure Client never fails closed: an identity it cannot read is
+	// recorded as would-block, not refused.
+	if cfg := a.decisionConfig(ctx); cfg != nil && !cfg.SecureClientIntegration() && assetRuntimeModeIsAction(
 		cfg.EffectiveAssetPolicyModeForConnector(connector),
 	) {
 		mode = config.AssetPolicyModeAction
 	}
 	action := "allow"
 	wouldBlock := true
+	reason := "Claude Code slash-command asset identity is missing, malformed, or inconsistent - failing closed"
 	if mode == config.AssetPolicyModeAction {
 		action = "block"
 		wouldBlock = false
+	} else if cfg := a.decisionConfig(ctx); cfg != nil && cfg.SecureClientIntegration() {
+		reason = secureClientAssetCheckFailureReason(reason)
 	}
 	return config.AssetPolicyDecision{
 		Enabled:            true,
@@ -2027,7 +2097,7 @@ func (a *APIServer) runtimeAssetIdentityDecision(ctx context.Context, targetType
 		Action:             action,
 		RawAction:          "block",
 		WouldBlock:         wouldBlock,
-		Reason:             "Claude Code slash-command asset identity is missing, malformed, or inconsistent - failing closed",
+		Reason:             reason,
 		Source:             "runtime-identity-error",
 		RegistryStatus:     "invalid",
 		RegistryConfigured: false,

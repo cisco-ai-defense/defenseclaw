@@ -244,16 +244,14 @@ class TestEffectiveResolvers(unittest.TestCase):
         g.hook_fail_mode = "open"
         self.assertEqual(g.effective_hook_fail_mode("claudecode"), "open")
         self.assertEqual(g.effective_hook_fail_mode("codex"), "closed")
-        # Under Secure Client an explicit value wins too: the global closed
-        # closes a connector without its own value, and an unset global is
-        # open (#1163).
+        # Secure Client hooks never fail closed: no saved value closes them.
         g.hook_fail_mode = "closed"
         g._secure_client = True
-        self.assertEqual(g.effective_hook_fail_mode("claudecode"), "closed")
-        self.assertEqual(g.effective_hook_fail_mode("codex"), "closed")
+        self.assertEqual(g.effective_hook_fail_mode("claudecode"), "open")
+        self.assertEqual(g.effective_hook_fail_mode("codex"), "open")
         g.hook_fail_mode = ""
         self.assertEqual(g.effective_hook_fail_mode("claudecode"), "open")
-        self.assertEqual(g.effective_hook_fail_mode("codex"), "closed")
+        self.assertEqual(g.effective_hook_fail_mode("codex"), "open")
 
     def _load_hook_fail_mode(
         self, document: str, connector: str, *, pins: dict[str, str] | None = None
@@ -288,11 +286,11 @@ class TestEffectiveResolvers(unittest.TestCase):
                 document = base + f"guardrail: {{{saved}rule_pack: {pack}}}\n"
                 self.assertEqual(self._load_hook_fail_mode(document, "codex"), expected)
 
-    def test_secure_client_unset_hook_fail_mode_is_open(self):
-        # #1163 (owner rule: hooks fail open under Secure Client): an unset
-        # fail mode loads as open for every connector, Codex and Claude Code
-        # included, in observe and action mode alike, and an explicit closed
-        # (global or per connector) is always kept, as in Go.
+    def test_secure_client_hook_fail_mode_is_always_open(self):
+        # Secure Client hooks never fail closed: every connector, Codex and
+        # Claude Code included, loads as open in observe and action mode
+        # alike, and a saved closed (global or per connector) does not apply,
+        # as in Go.
         base = "config_version: 8\ndeployment_mode: managed_enterprise\nenterprise: {profile: secure_client}\n"
         for mode in ("observe", "action"):
             for connector in ("amp", "codex", "claudecode"):
@@ -301,12 +299,12 @@ class TestEffectiveResolvers(unittest.TestCase):
                     self.assertEqual(self._load_hook_fail_mode(doc, connector), "open")
             with self.subTest(mode=mode, policy="closed"):
                 doc = base + f"guardrail: {{mode: {mode}, hook_fail_mode: closed}}\n"
-                self.assertEqual(self._load_hook_fail_mode(doc, "amp"), "closed")
+                self.assertEqual(self._load_hook_fail_mode(doc, "amp"), "open")
             with self.subTest(mode=mode, policy="override-closed"):
                 doc = base + (
                     f"guardrail: {{mode: {mode}, connectors: {{amp: {{hook_fail_mode: closed}}}}}}\n"
                 )
-                self.assertEqual(self._load_hook_fail_mode(doc, "amp"), "closed")
+                self.assertEqual(self._load_hook_fail_mode(doc, "amp"),"open")
 
     def test_missing_enterprise_profile_uses_platform_default_and_pin(self):
         # Observe mode tells the profiles apart: only Secure Client keeps an
