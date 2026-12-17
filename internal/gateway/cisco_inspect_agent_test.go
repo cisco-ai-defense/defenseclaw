@@ -15,6 +15,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/defenseclaw/defenseclaw/internal/avcagentid"
 	"github.com/defenseclaw/defenseclaw/internal/config"
 )
 
@@ -99,14 +100,13 @@ func useAgentInspect(t *testing.T, on bool, id, resolution string) {
 	})
 }
 
-// Until the AI Defense 2.0 gate of #1550 is wired in, no install routes to
-// Agent Inspect.
+// Off the AI Defense 2.0 gate, no install routes to Agent Inspect.
 func TestAgentInspect_OffWithoutAIDefense2Gate(t *testing.T) {
 	if agentInspectRouteActive() {
-		t.Fatal("route must be off until the AI Defense 2.0 gate is wired in")
+		t.Fatal("route must be off without the AI Defense 2.0 gate")
 	}
 	if _, _, ok := agentInspectIdentity(context.Background()); ok {
-		t.Fatal("no request may have an identity before the resolver is wired in")
+		t.Fatal("no request may have an identity without the AI Defense 2.0 gate")
 	}
 	s := &agentInspectServer{v1Body: allowV1, v2Body: allowV2}
 	c := newAgentInspectTestClient(t, s)
@@ -115,6 +115,39 @@ func TestAgentInspect_OffWithoutAIDefense2Gate(t *testing.T) {
 	seen := s.seen()
 	if len(seen) != 1 || seen[0].path != "/api/v1/inspect/defense_claw" {
 		t.Fatalf("requests = %+v, want one v1 request", seen)
+	}
+}
+
+// On the AI Defense 2.0 gate, a request whose product surface resolved goes to
+// Agent Inspect with that surface ID; any other resolution stays on v1.
+func TestAgentInspect_FollowsAIDefense2GateAndResolution(t *testing.T) {
+	prev := avcAgentOn.Load()
+	avcAgentOn.Store(true)
+	t.Cleanup(func() { avcAgentOn.Store(prev) })
+
+	cases := []struct {
+		name     string
+		result   avcagentid.Result
+		wantPath string
+	}{
+		{"resolved", avcagentid.Result{Resolution: avcagentid.Resolved, ID: testSurfaceID}, agentInspectURLPath},
+		{"ambiguous", avcagentid.Result{Resolution: avcagentid.Ambiguous}, "/api/v1/inspect/defense_claw"},
+		{"unresolved", avcagentid.Result{Resolution: avcagentid.Unresolved}, "/api/v1/inspect/defense_claw"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s := &agentInspectServer{v1Body: allowV1, v2Body: allowV2}
+			c := newAgentInspectTestClient(t, s)
+			ctx := context.WithValue(t.Context(), avcAgentContextKey{}, tc.result)
+			c.Inspect(ctx, []ChatMessage{{Role: "user", Content: "hello"}})
+			seen := s.seen()
+			if len(seen) != 1 || seen[0].path != tc.wantPath {
+				t.Fatalf("requests = %+v, want one to %s", seen, tc.wantPath)
+			}
+			if tc.wantPath == agentInspectURLPath && seen[0].agentID != testSurfaceID {
+				t.Errorf("agent id header = %q, want %q", seen[0].agentID, testSurfaceID)
+			}
+		})
 	}
 }
 

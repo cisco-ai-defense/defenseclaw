@@ -415,6 +415,9 @@ func TestDefenseClawInspectAgentRejectionKeepsUser(t *testing.T) {
 	t.Cleanup(func() { defenseClawInspectAgentRejected.Delete(srv.URL) })
 	c := NewCiscoDefenseClawInspectClient(&config.CiscoAIDefenseConfig{Endpoint: srv.URL, TimeoutMs: 3000}, newFakeCloudProvider("tok"))
 	ctx := withAvcAgent(attachSecureClientUser(claimedRequestContext(testSCSID, "alice")), "codex", nil)
+	// A resolved install's steps go to Agent Inspect; one it cannot type, such
+	// as a tool call with no name, takes the v1 request this test covers.
+	ctx = withAgentInspectStep(ctx, agentToolCallStep("", "", json.RawMessage(`{}`), false))
 	for range 2 {
 		if c.Inspect(ctx, []ChatMessage{{Role: "user", Content: "hi"}}) == nil {
 			t.Fatal("missing verdict after agent rejection")

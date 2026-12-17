@@ -17,6 +17,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"github.com/defenseclaw/defenseclaw/internal/avcagentid"
 )
 
 // Agent Inspect is the AI Defense 2.0 inspection API. A managed install on an
@@ -33,32 +35,23 @@ const (
 	clientProfileHeader      = "X-Cisco-AI-Defense-Client-Profile"
 	clientProfileDefenseClaw = "defenseclaw"
 
-	agentIDResolved = "resolved"
+	agentIDResolved = string(avcagentid.Resolved)
 )
 
 // agentInspectRouteActive reports whether the AI Defense 2.0 contracts apply,
 // which routes managed inspections to Agent Inspect. While it is off, the v1
-// defense_claw endpoint is the only route.
-//
-// TODO(#1550): after rebasing onto #1550, make this `return avcAgentActive()`.
-// That gate is on only for a Secure Client endpoint whose env_config.json
-// names "ai_defense_generation": "2" (config.Config.AIDefense2), and the
-// gateway applies it with each committed config. Until then it is off.
-var agentInspectRouteActive = func() bool { return false }
+// defense_claw endpoint is the only route. The gate is on only for a Secure
+// Client endpoint whose env_config.json names "ai_defense_generation": "2"
+// (config.Config.AIDefense2), and the gateway applies it with each committed
+// config.
+var agentInspectRouteActive = avcAgentActive
 
 // agentInspectIdentity returns the request's surface ID and how far it was
-// resolved. ok is false when the request names no agent product.
-//
-// TODO(#1550): after rebasing onto #1550, make this
-//
-//	r, ok := avcAgentForRequest(ctx)
-//	return r.ID, string(r.Resolution), ok
-//
-// and compare against string(avcagentid.Resolved) in place of
-// agentIDResolved. Until then no request has an identity, so every
-// inspection stays on v1.
-var agentInspectIdentity = func(context.Context) (id, resolution string, ok bool) {
-	return "", "", false
+// resolved. ok is false off the gate and when the request names no agent
+// product.
+var agentInspectIdentity = func(ctx context.Context) (id, resolution string, ok bool) {
+	result, ok := avcAgentForRequest(ctx)
+	return result.ID, string(result.Resolution), ok
 }
 
 // agentInspectTarget reports whether this inspection goes to Agent Inspect and
