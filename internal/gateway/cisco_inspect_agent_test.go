@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -419,6 +420,8 @@ func TestAgentInspect_NotSendableModelStepIsNotSent(t *testing.T) {
 		{"response with no messages", response, nil},
 		{"response with blank text", response, []ChatMessage{{Role: "user", Content: "q"}, {Role: "assistant", Content: "  "}}},
 		{"prompt ending in a blank assistant message", prompt, []ChatMessage{{Role: "user", Content: "q"}, {Role: "assistant"}}},
+		{"response with blank text and empty tool calls", response, []ChatMessage{{Role: "assistant", ToolCalls: json.RawMessage(`[]`)}}},
+		{"response with blank text and null tool calls", response, []ChatMessage{{Role: "assistant", ToolCalls: json.RawMessage(`null`)}}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -433,6 +436,97 @@ func TestAgentInspect_NotSendableModelStepIsNotSent(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Messages carry their tool calls as the v1 body does, and an assistant
+// message that only calls tools is a model_output Agent Inspect takes.
+func TestAgentInspect_MessagesCarryToolCalls(t *testing.T) {
+	const calls = `[{"id":"call_1","type":"function","function":{"name":"Bash","arguments":"{\"command\":\"ls\"}"}}]`
+	toolCalls := func(t *testing.T, msg interface{}) {
+		t.Helper()
+		m, _ := msg.(map[string]interface{})
+		var want interface{}
+		if err := json.Unmarshal([]byte(calls), &want); err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(m["tool_calls"], want) {
+			t.Errorf("tool_calls = %v, want %s (message=%v)", m["tool_calls"], calls, m)
+		}
+		if _, ok := m["tool_call_id"]; ok {
+			t.Errorf("message = %v, want no tool_call_id, as v1 sends none", m)
+		}
+	}
+
+	t.Run("history", func(t *testing.T) {
+		useAgentInspect(t, true, testSurfaceID, agentIDResolved)
+		s := &agentInspectServer{v2Body: allowV2}
+		c := newAgentInspectTestClient(t, s)
+		c.Inspect(t.Context(), []ChatMessage{
+			{Role: "user", Content: "list files"},
+			{Role: "assistant", ToolCalls: json.RawMessage(calls)},
+			{Role: "tool", Content: "a.txt", ToolCallID: "call_1"},
+		})
+		got := onlyV2Request(t, s)
+		history, _ := got.body["history"].([]interface{})
+		if len(history) != 2 {
+			t.Fatalf("history = %v, want the user and assistant messages", history)
+		}
+		toolCalls(t, history[1])
+		if user, _ := history[0].(map[string]interface{}); user["tool_calls"] != nil {
+			t.Errorf("user message = %v, want no tool_calls", user)
+		}
+		turn, _ := stepOf(t, got, agentHookPreModel, agentStepModelInput)["messages"].([]interface{})
+		if len(turn) != 1 {
+			t.Fatalf("turn = %v, want the tool message", turn)
+		}
+		if tool, _ := turn[0].(map[string]interface{}); tool["role"] != "tool" {
+			t.Errorf("turn message = %v, want the tool message", tool)
+		}
+	})
+
+	t.Run("model output with only tool calls", func(t *testing.T) {
+		useAgentInspect(t, true, testSurfaceID, agentIDResolved)
+		s := &agentInspectServer{v2Body: allowV2}
+		c := newAgentInspectTestClient(t, s)
+		response, _ := agentModelStep("response")
+		ctx, skip := withAgentInspectSkip(withAgentInspectStep(t.Context(), response))
+		if v := c.Inspect(ctx, []ChatMessage{
+			{Role: "user", Content: "list files"},
+			{Role: "assistant", Content: " ", ToolCalls: json.RawMessage(calls)},
+		}); v == nil || v.Action != "allow" {
+			t.Fatalf("verdict = %+v, want allow", v)
+		}
+		if skip.skipped.Load() {
+			t.Error("step recorded as not sent")
+		}
+		step := stepOf(t, onlyV2Request(t, s), agentHookPostModel, agentStepModelOutput)
+		msg, _ := step["message"].(map[string]interface{})
+		if msg["role"] != "assistant" {
+			t.Errorf("message = %v, want the assistant message", msg)
+		}
+		toolCalls(t, msg)
+	})
+
+	t.Run("body limit covers tool calls", func(t *testing.T) {
+		useAgentInspect(t, true, testSurfaceID, agentIDResolved)
+		s := &agentInspectServer{v1Body: allowV1, v2Body: allowV2}
+		c := newAgentInspectTestClient(t, s)
+		big := `[{"id":"call_1","type":"function","function":{"name":"Write","arguments":"` +
+			strings.Repeat("<", aidToolCallMaxBytes) + `"}}]`
+		ctx, skip := withAgentInspectSkip(t.Context())
+		if v := c.Inspect(ctx, []ChatMessage{
+			{Role: "user", Content: "write"},
+			{Role: "assistant", ToolCalls: json.RawMessage(big)},
+		}); v != nil {
+			t.Fatalf("verdict = %+v, want none", v)
+		}
+		if !skip.skipped.Load() {
+			t.Error("step not recorded as skipped")
+		}
+		if seen := s.seen(); len(seen) != 0 {
+			t.Fatalf("requests = %d, want none", len(seen))
+		}
+	})
 }
 
 func TestAgentInspect_ToolStepWithoutToolIsNotSent(t *testing.T) {

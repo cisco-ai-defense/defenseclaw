@@ -198,10 +198,13 @@ func buildAgentInspectRequest(ctx context.Context, messages []ChatMessage) (map[
 		}
 		body["step"] = map[string]interface{}{"type": agentStepToolResult, "tool": tool}
 	case agentStepModelOutput:
-		if len(messages) == 0 || strings.TrimSpace(messages[len(messages)-1].Content) == "" {
+		if len(messages) == 0 {
 			return nil, agentStepNotSendable
 		}
 		last := messages[len(messages)-1]
+		if strings.TrimSpace(last.Content) == "" && !hasAgentToolCalls(last.ToolCalls) {
+			return nil, agentStepNotSendable
+		}
 		// The hook lane sends response text as a user message; the step is
 		// the assistant's output whatever role carried it here.
 		last.Role = "assistant"
@@ -277,13 +280,23 @@ func agentMessages(messages []ChatMessage) []map[string]interface{} {
 }
 
 // agentMessage is the Message shape the defense_claw endpoint already takes:
-// content as {"text": ...}. Tool calls are left out, as on the v1 proxy lane
-// (inspectCisco).
+// content as {"text": ...}, and tool_calls as the v1 body sends them.
 func agentMessage(m ChatMessage) map[string]interface{} {
-	return map[string]interface{}{
+	msg := map[string]interface{}{
 		"role":    m.Role,
 		"content": map[string]interface{}{"text": m.Content},
 	}
+	if len(m.ToolCalls) > 0 {
+		msg["tool_calls"] = m.ToolCalls
+	}
+	return msg
+}
+
+// hasAgentToolCalls reports whether toolCalls is a non-empty JSON array, which
+// Agent Inspect counts as a message's content.
+func hasAgentToolCalls(toolCalls json.RawMessage) bool {
+	var calls []json.RawMessage
+	return json.Unmarshal(toolCalls, &calls) == nil && len(calls) > 0
 }
 
 func lastMessageContent(messages []ChatMessage) string {
