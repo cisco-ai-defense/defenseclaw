@@ -425,6 +425,7 @@ func copilotDedupedResponse(profile connector.HookProfile, req agentHookRequest,
 	next.EvaluationID = earlier.EvaluationID
 	next.RuleIDs = append([]string(nil), earlier.RuleIDs...)
 	next.RedactionEnabled = earlier.RedactionEnabled
+	next.agentInspectSSPResults = earlier.agentInspectSSPResults
 	next.laneVerdict = earlier.laneVerdict
 	return next
 }

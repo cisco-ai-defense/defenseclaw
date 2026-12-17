@@ -194,6 +194,7 @@ func normalizeAgentInspectResponse(data map[string]interface{}) *ScanVerdict {
 	}
 	canonical["action"] = action
 	verdict := normalizeCiscoResponse(canonical)
+	verdict.agentInspectSSPResults = agentInspectSSPResults(data["profile_results"])
 	policy, _ := data["policy"].(map[string]interface{})
 	access, _ := policy["access"].(string)
 
@@ -224,13 +225,14 @@ func normalizeAgentInspectResponse(data map[string]interface{}) *ScanVerdict {
 		return verdict
 	}
 	return &ScanVerdict{
-		Action:           "block",
-		Severity:         "HIGH",
-		Reason:           "Cisco AI Defense returned an action this client does not handle",
-		Findings:         verdict.Findings,
-		findingNames:     verdict.findingNames,
-		Scanner:          "ai-defense",
-		RedactionEnabled: verdict.RedactionEnabled,
+		Action:                 "block",
+		Severity:               "HIGH",
+		Reason:                 "Cisco AI Defense returned an action this client does not handle",
+		agentInspectSSPResults: verdict.agentInspectSSPResults,
+		Findings:               verdict.Findings,
+		findingNames:           verdict.findingNames,
+		Scanner:                "ai-defense",
+		RedactionEnabled:       verdict.RedactionEnabled,
 	}
 }
 

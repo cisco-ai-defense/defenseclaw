@@ -197,8 +197,9 @@ type ToolInspectRequest struct {
 // and claude-code hook responses use so a future generic inspect
 // hook script can read .raw_action / .would_block uniformly.
 type ToolInspectVerdict struct {
-	Action    string `json:"action"`
-	RawAction string `json:"raw_action,omitempty"`
+	agentInspectSSPResults string
+	Action                 string `json:"action"`
+	RawAction              string `json:"raw_action,omitempty"`
 	// profileMeetRawAction is the one pre-downgrade action hooks must keep
 	// after the observing-member meet. RawAction can be stale after later lanes.
 	profileMeetRawAction string
@@ -875,8 +876,13 @@ func managedAIDHookContentIsInspectable(toolName, content string) bool {
 // Used by the hook-lane callers below.
 func mergeWithAIDVerdict(local *ToolInspectVerdict, aid *ScanVerdict) *ToolInspectVerdict {
 	merged := mergeWithLaneVerdict(local, aid, "ai-defense:")
-	if merged != nil && aid != nil && strings.EqualFold(strings.TrimSpace(aid.Action), "block") {
-		merged.aiDefenseBlock = true
+	if merged != nil && aid != nil {
+		if aid.agentInspectSSPResults != "" {
+			merged.agentInspectSSPResults = aid.agentInspectSSPResults
+		}
+		if strings.EqualFold(strings.TrimSpace(aid.Action), "block") {
+			merged.aiDefenseBlock = true
+		}
 	}
 	return merged
 }
@@ -2386,8 +2392,11 @@ func (a *APIServer) inspectMessageContent(ctx context.Context, req *ToolInspectR
 		// may match where the bundled regex pack didn't.
 		if aid, submitted := a.hookAIDInspectWithSubmission(ctx, "message", content); submitted {
 			verdict.aiDefenseSubmitted = true
-			if aid != nil && aid.RedactionEnabled != nil {
-				verdict.RedactionEnabled = aid.RedactionEnabled
+			if aid != nil {
+				verdict.agentInspectSSPResults = aid.agentInspectSSPResults
+				if aid.RedactionEnabled != nil {
+					verdict.RedactionEnabled = aid.RedactionEnabled
+				}
 			}
 			if aid != nil && aid.Action != "allow" && aid.Action != "" {
 				verdict = mergeWithAIDVerdict(verdict, aid)

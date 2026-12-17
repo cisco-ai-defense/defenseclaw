@@ -651,3 +651,32 @@ func TestAgentInspect_NonOKFailsOpen(t *testing.T) {
 		})
 	}
 }
+
+func TestAgentInspectSSPEvidenceReachesVerdicts(t *testing.T) {
+	payload := map[string]interface{}{
+		"action": "Block", "is_safe": false,
+		"profile_results": []any{map[string]any{
+			"agent_control.profile_type":   "SSP_PROFILE",
+			"agent_control.profile_ids":    []any{"profile-1"},
+			"agent_control.profile_names":  []any{"Standard guardrails"},
+			"agent_control.profile.action": "BLOCK",
+			"raw_content":                  "never export",
+			"agent_control.ssp_details.rules": []any{map[string]any{
+				"name": "Prompt Injection", "classification": "SECURITY_VIOLATION", "matched_text": "never export",
+			}},
+		}},
+	}
+	got := normalizeAgentInspectResponse(payload)
+	hook := mergeWithAIDVerdict(nil, got)
+	if got.Action != "block" || hook.Action != "block" || hook.agentInspectSSPResults == "" ||
+		!strings.Contains(hook.agentInspectSSPResults, "Prompt Injection") ||
+		strings.Contains(hook.agentInspectSSPResults, "never export") {
+		t.Fatalf("SSP evidence did not follow the verdict: %q", hook.agentInspectSSPResults)
+	}
+	for _, withoutSSP := range []any{nil, []any{}, []any{map[string]any{"agent_control.profile_type": "DLP_PROFILE"}}} {
+		payload["profile_results"] = withoutSSP
+		if v := normalizeAgentInspectResponse(payload); v.Action != "block" || v.agentInspectSSPResults != "" {
+			t.Fatal("missing or unsupported profile data changed the block verdict")
+		}
+	}
+}

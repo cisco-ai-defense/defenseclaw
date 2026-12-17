@@ -208,15 +208,16 @@ func hookActionCommandAuditExtra(req agentHookRequest, home string) map[string]s
 }
 
 type agentHookResponse struct {
-	Action            string                 `json:"action"`
-	RawAction         string                 `json:"raw_action,omitempty"`
-	Severity          string                 `json:"severity"`
-	Reason            string                 `json:"reason,omitempty"`
-	Findings          []string               `json:"findings,omitempty"`
-	Mode              string                 `json:"mode"`
-	WouldBlock        bool                   `json:"would_block"`
-	AdditionalContext string                 `json:"additional_context,omitempty"`
-	HookOutput        map[string]interface{} `json:"hook_output,omitempty"`
+	agentInspectSSPResults string
+	Action                 string                 `json:"action"`
+	RawAction              string                 `json:"raw_action,omitempty"`
+	Severity               string                 `json:"severity"`
+	Reason                 string                 `json:"reason,omitempty"`
+	Findings               []string               `json:"findings,omitempty"`
+	Mode                   string                 `json:"mode"`
+	WouldBlock             bool                   `json:"would_block"`
+	AdditionalContext      string                 `json:"additional_context,omitempty"`
+	HookOutput             map[string]interface{} `json:"hook_output,omitempty"`
 	// KernelBlocksTold are the ids of the kernel denials the answer told the
 	// agent of, for the audit row (kernel_blocks_told); never on the wire.
 	KernelBlocksTold []string `json:"-"`
@@ -4187,6 +4188,7 @@ func (a *APIServer) evaluateAgentHook(ctx context.Context, req agentHookRequest)
 	resp.RuleIDs = hookResponseRuleIDs(evalCtx.RuleIDs, rawActionBeforeAssets, assetDecisions)
 	resp.RuleNames = hookResponseRuleNames(resp.RuleIDs, evalCtx)
 	resp.RedactionEnabled = verdict.RedactionEnabled
+	resp.agentInspectSSPResults = verdict.agentInspectSSPResults
 	resp.laneVerdict = verdict.laneVerdict
 	resp.SuppressNotification = hookNotificationCoveredByAssetPolicy(rawActionBeforeAssets, assetDecisions)
 	resp.aiDefenseEnforced = aiDefenseEnforced && resp.Action == "block"

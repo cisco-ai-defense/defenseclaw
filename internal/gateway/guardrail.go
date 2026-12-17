@@ -63,15 +63,16 @@ var defaultLogWriter io.Writer = currentStderrWriter{}
 
 // ScanVerdict is the result of a guardrail inspection.
 type ScanVerdict struct {
-	Action         string   `json:"action"`
-	Severity       string   `json:"severity"`
-	Reason         string   `json:"reason"`
-	Findings       []string `json:"findings"`
-	EntityCount    int      `json:"entity_count,omitempty"`
-	Scanner        string   `json:"scanner,omitempty"`
-	ScannerSources []string `json:"scanner_sources,omitempty"`
-	CiscoElapsedMs float64  `json:"cisco_elapsed_ms,omitempty"`
-	JudgeFailed    bool     `json:"-"`
+	agentInspectSSPResults string   // Optional AO evidence. Never serialized as a gateway verdict.
+	Action                 string   `json:"action"`
+	Severity               string   `json:"severity"`
+	Reason                 string   `json:"reason"`
+	Findings               []string `json:"findings"`
+	EntityCount            int      `json:"entity_count,omitempty"`
+	Scanner                string   `json:"scanner,omitempty"`
+	ScannerSources         []string `json:"scanner_sources,omitempty"`
+	CiscoElapsedMs         float64  `json:"cisco_elapsed_ms,omitempty"`
+	JudgeFailed            bool     `json:"-"`
 	// judgeDegraded is set when some, not all, of the judges merged into
 	// the verdict failed (mergeJudgeVerdicts); the inspection is degraded
 	// (GAP-0255). In-process only.
