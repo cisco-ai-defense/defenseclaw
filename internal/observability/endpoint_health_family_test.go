@@ -160,7 +160,7 @@ func TestEndpointHealthReportMaximalBodyFitsTheWireBudget(t *testing.T) {
 func TestEndpointHealthReportRejectsUnknownBodyKeys(t *testing.T) {
 	input := endpointHealthMaximalInput()
 	_, err := endpointHealthTestBuilder(t).buildGeneratedResolvedLog(
-		generatedLogEndpointHealthReportedDescriptor{}, resolveGeneratedLogMandatory(false),
+		generatedLogDescriptor{id: TelemetryFamilyEndpointHealthReported}, resolveGeneratedLogMandatory(false),
 		familyLogBuildInput{
 			envelope: input.Envelope, severity: input.Severity, logLevel: input.LogLevel,
 			outcome: Present(OutcomeCompleted),
@@ -217,7 +217,7 @@ func TestEndpointHealthReportRequiresItsIdentityFields(t *testing.T) {
 	}
 
 	_, err := builder.buildGeneratedResolvedLog(
-		generatedLogEndpointHealthReportedDescriptor{}, resolveGeneratedLogMandatory(false),
+		generatedLogDescriptor{id: TelemetryFamilyEndpointHealthReported}, resolveGeneratedLogMandatory(false),
 		familyLogBuildInput{
 			envelope: minimal.Envelope, outcome: Present(OutcomeCompleted),
 			values: familyFieldValues{

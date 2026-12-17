@@ -672,6 +672,27 @@ func portFree(addr string) bool {
 	return true
 }
 
+// waitPortFree polls briefly for a just-closed listener loopback port to
+// complete kernel socket teardown (matching production idlePortConflict
+// re-probe; old: single instant portFree check with zero retry, new: 1 s poll).
+func waitPortFree(t *testing.T, addr string) {
+	t.Helper()
+	deadline := time.Now().Add(time.Second)
+	var lastErr error
+	for {
+		ln, err := net.Listen("tcp", addr)
+		if err == nil {
+			_ = ln.Close()
+			return
+		}
+		lastErr = err
+		if time.Now().After(deadline) {
+			t.Fatalf("port %s is still bound after listener release: %v", addr, lastErr)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 // A failed startup List does not mean that the listeners are lost. Once
 // OpenShell answers again, the daemon can bind free ports for the sandbox
 // that survived its restart without stopping it.
@@ -793,9 +814,8 @@ func TestSandboxDaemonLazyPortsAndProcessConflict(t *testing.T) {
 	if stop, _ := f.d.check(context.Background()); stop || f.d.listening() {
 		t.Fatal("ports kept with no sandbox running")
 	}
-	if !portFree(ingress) || !portFree(egressAddr) {
-		t.Fatal("the ports are still bound")
-	}
+	waitPortFree(t, ingress)
+	waitPortFree(t, egressAddr)
 
 	squatter, err := net.Listen("tcp", ingress)
 	if err != nil {
@@ -807,9 +827,10 @@ func TestSandboxDaemonLazyPortsAndProcessConflict(t *testing.T) {
 	if !errors.As(err, &apiErr) || apiErr.Detail != SandboxPortBusyReason || !strings.Contains(apiErr.Message, "another process") {
 		t.Fatalf("busy port: %v", err)
 	}
-	if strings.Contains(apiErr.Message, "uid") || f.d.listening() || !portFree(egressAddr) {
+	if strings.Contains(apiErr.Message, "uid") || f.d.listening() {
 		t.Fatalf("busy refusal leaked or kept a port: %+v", apiErr)
 	}
+	waitPortFree(t, egressAddr)
 }
 
 // An upgrade waits for the user's sandboxes to stop; then the daemon exits

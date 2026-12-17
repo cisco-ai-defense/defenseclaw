@@ -30,6 +30,7 @@ import urllib.parse
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, is_dataclass, replace
 from dataclasses import fields as dataclass_fields
+from json import encoder as _json_encoder
 from pathlib import Path, PurePosixPath
 from types import MappingProxyType, ModuleType
 from typing import Any, Final, TypeAlias
@@ -230,6 +231,8 @@ EXPECTED_STRUCTURED_TYPE_IDS: Final = (
     "defenseclaw.inventory.agent_identifiers",
     "defenseclaw.inventory.agent_metadata_item",
     "defenseclaw.inventory.agent_metadata",
+    "defenseclaw.agent.installation",
+    "defenseclaw.agent.installations",
     "defenseclaw.health.reason",
     "defenseclaw.health.reasons",
     "defenseclaw.health.subsystem_item",
@@ -281,6 +284,7 @@ EXPECTED_STRUCTURED_BINDINGS: Final = (
         "native_json",
     ),
     ("defenseclaw.inventory.agent.metadata", "defenseclaw.inventory.agent_metadata", "sealed_typed", "native_json"),
+    ("defenseclaw.agent.installations", "defenseclaw.agent.installations", "sealed_typed", "native_json"),
     ("defenseclaw.health.reasons", "defenseclaw.health.reasons", "sealed_typed", "native_json"),
     ("defenseclaw.health.subsystems", "defenseclaw.health.subsystems", "sealed_typed", "native_json"),
     ("defenseclaw.health.hooks.connectors", "defenseclaw.health.hook_connectors", "sealed_typed", "native_json"),
@@ -434,7 +438,7 @@ _GO_RESERVED_IDENTIFIERS: Final = frozenset(
         "uintptr",
     }
 )
-EXPECTED_AUTHORED_STRUCTURED_TYPES_SHA256: Final = "610b046847cfc4366ff592188b64df4eea86ababffe04f68d866c0f5aed00dc5"
+EXPECTED_AUTHORED_STRUCTURED_TYPES_SHA256: Final = "6a18a378c8c0fdbdd14a889ee14be7ab50879e0fa40f3197eaad0180d2614c63"
 EXPECTED_MESSAGE_PART_VARIANTS: Final = (
     ("text", "gen_ai.text_part"),
     ("tool_call", "gen_ai.tool_call_request_part"),
@@ -528,6 +532,11 @@ EXPECTED_STRUCTURED_OBJECT_FIELDS: Final = {
         ("config_path_hash", False, "scalar", "string"),
         ("binary_path_hash", False, "scalar", "string"),
     ),
+    "defenseclaw.agent.installation": (
+        ("location", True, "scalar", "string"),
+        ("version", False, "scalar", "string"),
+        ("form_factor", False, "scalar", "string"),
+    ),
     "defenseclaw.inventory.agent_metadata_item": (
         ("installed", True, "scalar", "boolean"),
         ("has_config", True, "scalar", "boolean"),
@@ -575,6 +584,7 @@ EXPECTED_SEALED_STRUCTURED_OBJECTS: Final = frozenset(
         "defenseclaw.inventory.mcp_metadata_item",
         "defenseclaw.inventory.agent_identifier",
         "defenseclaw.inventory.agent_metadata_item",
+        "defenseclaw.agent.installation",
         "defenseclaw.health.reason",
         "defenseclaw.health.subsystem_item",
         "defenseclaw.health.hook_connector",
@@ -592,6 +602,7 @@ EXPECTED_STRUCTURED_ARRAYS: Final = {
     "defenseclaw.inventory.mcp_metadata": ("defenseclaw.inventory.mcp_metadata_item", 0, 256),
     "defenseclaw.inventory.agent_identifiers": ("defenseclaw.inventory.agent_identifier", 0, 64),
     "defenseclaw.inventory.agent_metadata": ("defenseclaw.inventory.agent_metadata_item", 0, 64),
+    "defenseclaw.agent.installations": ("defenseclaw.agent.installation", 0, 64),
     "defenseclaw.health.reasons": ("defenseclaw.health.reason", 0, 32),
     "defenseclaw.health.subsystems": ("defenseclaw.health.subsystem_item", 0, 16),
     "defenseclaw.health.hook_connectors": ("defenseclaw.health.hook_connector", 0, 16),
@@ -6462,31 +6473,17 @@ def _canonical_json_number(text: str) -> str:
     return "-" + result if negative else result
 
 
+_ENCODE_JSON_STRING = _json_encoder.encode_basestring
+
+
 def _canonical_json_string(value: str) -> str:
     """Mirror encoding/json with SetEscapeHTML(false) and literal line separators."""
-    result = ['"']
-    short_escapes = {
-        "\b": "\\b",
-        "\t": "\\t",
-        "\n": "\\n",
-        "\f": "\\f",
-        "\r": "\\r",
-        '"': '\\"',
-        "\\": "\\\\",
-    }
-    for character in value:
-        codepoint = ord(character)
-        if 0xD800 <= codepoint <= 0xDFFF:
-            raise ValueError("unpaired Unicode surrogate")
-        escaped = short_escapes.get(character)
-        if escaped is not None:
-            result.append(escaped)
-        elif codepoint < 0x20:
-            result.append(f"\\u{codepoint:04x}")
-        else:
-            result.append(character)
-    result.append('"')
-    return "".join(result)
+    if not value.isascii():
+        try:
+            value.encode("utf-8")
+        except UnicodeEncodeError as exc:
+            raise ValueError("unpaired Unicode surrogate") from exc
+    return _ENCODE_JSON_STRING(value)
 
 
 def _canonical_json_text(value: Any) -> str:
@@ -10614,6 +10611,8 @@ def compile_registry(root: Path) -> RegistryIR:
         "defenseclaw.inventory.mcp.metadata": ("metadata", "internal"),
         "defenseclaw.inventory.agent.identifiers": ("identifier", "internal"),
         "defenseclaw.inventory.agent.metadata": ("metadata", "internal"),
+        "defenseclaw.agent.installations": ("metadata", "internal"),
+
         "defenseclaw.health.reasons": ("metadata", "internal"),
         "defenseclaw.health.subsystems": ("metadata", "internal"),
         "defenseclaw.health.hooks.connectors": ("metadata", "internal"),

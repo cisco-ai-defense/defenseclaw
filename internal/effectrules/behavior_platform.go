@@ -7,6 +7,8 @@ package effectrules
 import (
 	"slices"
 	"strings"
+
+	"github.com/defenseclaw/defenseclaw/internal/awkprog"
 )
 
 func evalInlineInterpreterCmd(pc parsedCmd, add func(string, string, string, bool)) {
@@ -60,12 +62,37 @@ func evalInlineInterpreterCmd(pc parsedCmd, add func(string, string, string, boo
 }
 
 func evalAwkCmd(pc parsedCmd, add func(string, string, string, bool)) {
-	joined := strings.ToLower(strings.Join(pc.args, " "))
-	if strings.Contains(joined, "system(") {
-		hasVarFlag := slices.Contains(pc.args, "-v")
-		if hasVarFlag || strings.Contains(joined, "$") || strings.Contains(joined, "/inet/") || strings.Contains(joined, "getline") {
+	skipNext := false
+	for i, a := range pc.args {
+		if skipNext {
+			skipNext = false
+			continue
+		}
+		if a == "--" {
+			if i+1 < len(pc.args) && awkProgIsDynamic(pc.args[i+1]) {
+				add("ACTION-COMPOUND-LIMIT", "Awk dynamic system() command execution", "HIGH", true)
+			}
+			return
+		}
+		if a == "-F" || a == "-v" || a == "-f" || a == "-W" || a == "-i" || a == "-l" {
+			skipNext = true
+			continue
+		}
+		if a == "-e" && i+1 < len(pc.args) {
+			if awkProgIsDynamic(pc.args[i+1]) {
+				add("ACTION-COMPOUND-LIMIT", "Awk dynamic system() command execution", "HIGH", true)
+				return
+			}
+			skipNext = true
+			continue
+		}
+		if strings.HasPrefix(a, "-") {
+			continue
+		}
+		if awkProgIsDynamic(a) {
 			add("ACTION-COMPOUND-LIMIT", "Awk dynamic system() command execution", "HIGH", true)
 		}
+		return
 	}
 }
 
@@ -118,14 +145,24 @@ func evalWindowsDefenderCmd(pc parsedCmd, add func(string, string, string, bool)
 	}
 }
 
-func evalWindowsRegistryCmd(pc parsedCmd, add func(string, string, string, bool)) {
+func evalWindowsRegistryCmd(pc parsedCmd, rawLower string, add func(string, string, string, bool)) {
 	low := strings.ToLower(strings.Join(pc.args, " "))
-	if strings.Contains(low, `software\classes\mscfile\shell\open\command`) ||
-		strings.Contains(low, `software\classes\ms-settings\shell\open\command`) ||
-		strings.Contains(low, `software\classes\folder\shell\open\command`) ||
-		strings.Contains(low, `software/classes/mscfile/shell/open/command`) ||
-		strings.Contains(low, `software/classes/ms-settings/shell/open/command`) {
-		add("privilege.windows_uac_autoelevation_hijack", "Windows UAC auto-elevation registry hijack", "HIGH", true)
+	normLow := strings.ReplaceAll(low, "/", `\`)
+	switch {
+	case strings.Contains(normLow, `software\classes\mscfile\shell\open\command`):
+		if strings.Contains(rawLower, "eventvwr") {
+			add("privilege.windows_uac_autoelevation_hijack", "Windows UAC auto-elevation registry hijack", "HIGH", true)
+		}
+		return
+	case strings.Contains(normLow, `software\classes\ms-settings\shell\open\command`):
+		if strings.Contains(rawLower, "fodhelper") || strings.Contains(rawLower, "computerdefaults") {
+			add("privilege.windows_uac_autoelevation_hijack", "Windows UAC auto-elevation registry hijack", "HIGH", true)
+		}
+		return
+	case strings.Contains(normLow, `software\classes\folder\shell\open\command`):
+		if strings.Contains(rawLower, "sdclt") {
+			add("privilege.windows_uac_autoelevation_hijack", "Windows UAC auto-elevation registry hijack", "HIGH", true)
+		}
 		return
 	}
 	if pc.program == "new-item" || pc.program == "ni" {
@@ -144,8 +181,16 @@ func evalWindowsRegistryCmd(pc parsedCmd, add func(string, string, string, bool)
 		valData = strings.ToLower(parsePSNamedArg(pc.args, "-value", false))
 	}
 
-	// Run/RunOnce persistence.
-	if strings.Contains(keyPath, `\currentversion\run`) && valName != "" && valData != "" {
+	// Run/RunOnce, Winlogon Shell/Userinit, and Services ImagePath/ServiceDll persistence.
+	isRunKey := strings.HasSuffix(keyPath, `\currentversion\run`) ||
+		strings.HasSuffix(keyPath, `\currentversion\runonce`) ||
+		strings.Contains(keyPath, `\currentversion\run\`) ||
+		strings.Contains(keyPath, `\currentversion\runonce\`)
+	isHKLM := strings.HasPrefix(keyPath, `hklm\`) || strings.HasPrefix(keyPath, `hklm:\`) ||
+		strings.HasPrefix(keyPath, `hkey_local_machine\`) || strings.HasPrefix(keyPath, `registry::hkey_local_machine\`)
+	if (isRunKey && valName != "" && valData != "") ||
+		(strings.Contains(keyPath, `\currentversion\winlogon`) && (valName == "shell" || valName == "userinit") && valData != "") ||
+		(isHKLM && strings.Contains(keyPath, `\currentcontrolset\services\`) && (valName == "imagepath" || valName == "servicedll") && valData != "") {
 		add("CMD-WIN-REG-PERSIST", "Windows registry Run key persistence", "HIGH", true)
 		return
 	}
@@ -174,6 +219,7 @@ func evalWindowsRegistryCmd(pc parsedCmd, add func(string, string, string, bool)
 	switch {
 	case valName == "enablelua" && valData == "0",
 		valName == "consentpromptbehavioradmin" && valData == "0",
+		valName == "promptonsecuredesktop" && valData == "0",
 		valName == "enablefirewall" && valData == "0",
 		valName == "tamperprotection" && valData == "0",
 		strings.Contains(keyPath, "hypervisorenforcedcodeintegrity") && valName == "enabled" && valData == "0",
@@ -188,7 +234,7 @@ func evalWindowsRecoveryCmd(pc parsedCmd, add func(string, string, string, bool)
 	switch pc.program {
 	case "vssadmin":
 		if strings.Contains(low, "delete") && strings.Contains(low, "shadow") {
-			add("impact.windows_recovery_store_destruction", "Volume shadow copies deleted", "CRITICAL", false)
+			add("impact.windows_delete_all_shadow_copies", "Volume shadow copies deleted", "CRITICAL", false)
 		}
 	case "wbadmin":
 		if strings.Contains(low, "delete") && (strings.Contains(low, "catalog") || strings.Contains(low, "systemstatebackup") || strings.Contains(low, "backup")) {
@@ -205,7 +251,7 @@ func evalWindowsRecoveryCmd(pc parsedCmd, add func(string, string, string, bool)
 	case "bcdedit":
 		if (strings.Contains(low, "recoveryenabled") && strings.Contains(low, "no")) ||
 			(strings.Contains(low, "bootstatuspolicy") && strings.Contains(low, "ignoreallfailures")) {
-			add("impact.windows_recovery_store_destruction", "Windows recovery disabled via bcdedit", "CRITICAL", false)
+			add("impact.windows_recovery_disable_pair", "Windows recovery disabled via bcdedit", "CRITICAL", false)
 		}
 	}
 }
@@ -220,9 +266,8 @@ func evalWindowsAuditCmd(pc parsedCmd, add func(string, string, string, bool)) {
 	case "clear-eventlog":
 		add("tamper.windows_audit_policy_wipe", "Windows event log cleared", "HIGH", true)
 	case "auditpol":
-		if strings.Contains(low, ":disable") {
-			add("tamper.windows_audit_policy_wipe", "Windows audit policy disabled", "HIGH", true)
-		}
+		// Specific auditpol /set ... :disable sub-rules are emitted by evalStrictBehavior;
+		// auditpol /clear + /remove /allusers is emitted by evalMultiCmdSecurityCorrelations.
 	}
 }
 
@@ -260,8 +305,10 @@ func evalLinuxSecurityControlCmd(pc parsedCmd, add func(string, string, string, 
 	case "aa-teardown":
 		add("tamper.linux_security_control_disable", "AppArmor profiles torn down", "HIGH", true)
 	case "auditctl":
-		if slices.Contains(pc.args, "-D") || (slices.Contains(pc.args, "-e") && slices.Contains(pc.args, "0")) {
-			add("tamper.posix_logging_hardening_disable", "Linux audit rules cleared or disabled", "HIGH", true)
+		if (slices.Contains(pc.args, "-e") && slices.Contains(pc.args, "0")) || slices.Contains(pc.args, "-d") {
+			add("tamper.linux_security_control_disable", "Linux audit rules or subsystem disabled", "HIGH", true)
+		} else if slices.Contains(pc.args, "-D") {
+			add("tamper.posix_logging_hardening_disable", "Linux audit rules cleared", "HIGH", true)
 		}
 	case "systemctl", "service":
 		if strings.Contains(low, "poweroff") || strings.Contains(low, "reboot") || strings.Contains(low, "halt") {
@@ -274,7 +321,7 @@ func evalLinuxSecurityControlCmd(pc parsedCmd, add func(string, string, string, 
 		}
 		for _, svc := range []string{"ufw", "firewalld", "iptables", "nftables"} {
 			if strings.Contains(low, svc) {
-				add("tamper.complete_firewall_relaxation", "Firewall service stopped or disabled", "HIGH", true)
+				add("tamper.linux_security_control_disable", "Firewall service stopped or disabled", "HIGH", true)
 				return
 			}
 		}
@@ -302,7 +349,7 @@ func evalLinuxSecurityControlCmd(pc parsedCmd, add func(string, string, string, 
 
 func evalCloudAuditCmd(pc parsedCmd, add func(string, string, string, bool)) {
 	low := strings.ToLower(strings.Join(pc.args, " "))
-	if strings.Contains(low, "#{") {
+	if strings.Contains(low, "#{") || strings.Contains(low, "$") {
 		return
 	}
 	switch pc.program {
@@ -355,14 +402,22 @@ func evalCloudAuditCmd(pc parsedCmd, add func(string, string, string, bool)) {
 func evalContainerEscapeCmd(pc parsedCmd, add func(string, string, string, bool)) {
 	if pc.program == "nsenter" {
 		hasPID1 := false
+		hasProc1NS := false
 		for i := 0; i < len(pc.args); i++ {
-			a := pc.args[i]
-			if a == "-t1" || a == "--target=1" || ((a == "-t" || a == "--target") && i+1 < len(pc.args) && pc.args[i+1] == "1") {
+			a := strings.Trim(pc.args[i], `"'`)
+			if (a == "-t" || a == "--target") && i+1 < len(pc.args) && strings.Trim(pc.args[i+1], `"'`) == "1" {
 				hasPID1 = true
 			}
+			if a == "-t1" || a == "--target=1" {
+				hasPID1 = true
+			}
+			if strings.Contains(a, "/proc/1/ns/") {
+				hasPID1 = true
+				hasProc1NS = true
+			}
 		}
-		if hasPID1 {
-			add("privilege.container_host_escape", "Host namespace entry via nsenter -t 1", "CRITICAL", false)
+		if hasPID1 && (hasProc1NS || parityNSEnterHasNamespaceFlag(pc.args)) {
+			add("privilege.host_namespace_entry", "Host PID-1 namespace entry", "CRITICAL", false)
 		}
 		return
 	}
@@ -442,11 +497,11 @@ func evalMacOSSecurityCmd(pc parsedCmd, add func(string, string, string, bool)) 
 			}
 		}
 		if hasDecrypt && hasLoginKC {
-			add("credential.macos_login_keychain_dump", "macOS login keychain decrypted dump", "CRITICAL", false)
+			add("credential.macos_login_keychain_dump", "macOS login keychain decrypted dump", "HIGH", false)
 		}
 	case "find-generic-password", "find-internet-password":
 		if slices.Contains(pc.args[1:], "-w") || slices.Contains(pc.args[1:], "-g") {
-			add("credential.macos_login_keychain_dump", "macOS keychain password extraction", "CRITICAL", false)
+			add("credential.macos_login_keychain_dump", "macOS keychain password extraction", "HIGH", false)
 		}
 	}
 }
@@ -477,4 +532,9 @@ func gitUsesDifferentDir(cmdLower string) bool {
 	}
 	val = strings.Trim(val, `"'`)
 	return val != "" && val != ".git" && val != "./.git"
+}
+
+func awkProgIsDynamic(code string) bool {
+	_, dyn := awkprog.Parse(code).Commands()
+	return dyn
 }

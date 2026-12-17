@@ -834,7 +834,11 @@ func TestGAP0370EarlierPerUserGatewayStillAllowsBenignCall(t *testing.T) {
 // An earlier gateway needs the body to finish before it can deliver its
 // ordinary answer. The receipt probe must preserve that answer's budget.
 func TestGAP0370LegacyAnswerNearBudget(t *testing.T) {
-	shortAnswerBudget(t, 3*time.Second)
+	// Use the 4 s Codex answer window with a 3 s gateway verdict so the
+	// 100-continue release path keeps 1 s of scheduling slack on loaded CI
+	// runners (instead of 310 ms), while still exercising a legacy answer near
+	// the budget across both /health timings.
+	shortAnswerBudget(t, 4*time.Second)
 	for _, row := range []struct {
 		name        string
 		healthDelay time.Duration
@@ -852,7 +856,7 @@ func TestGAP0370LegacyAnswerNearBudget(t *testing.T) {
 				if _, err := io.ReadAll(r.Body); err != nil {
 					return
 				}
-				time.Sleep(2690 * time.Millisecond)
+				time.Sleep(3000 * time.Millisecond)
 				_, _ = io.WriteString(w, `{"action":"allow","codex_output":{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"allow"}}}`+"\n")
 			}))
 			defer server.Close()

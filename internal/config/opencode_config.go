@@ -25,7 +25,7 @@ import (
 	"sort"
 	"strings"
 
-	gatewayconnector "github.com/defenseclaw/defenseclaw/internal/gateway/connector"
+	gatewayconnector "github.com/defenseclaw/defenseclaw/internal/gateway/connector/connectormeta"
 )
 
 const maxOpenCodeInventoryConfigBytes int64 = 1 << 20

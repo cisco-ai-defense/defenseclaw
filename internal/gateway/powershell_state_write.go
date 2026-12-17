@@ -13,57 +13,6 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
 )
 
-// provenPowerShellStateWrite judges the PowerShell reading of a Windows-home
-// command for the state-write proof (GAP-2414). Codex names its PowerShell
-// tool Bash and shell_command may run PowerShell, and one statement the
-// parser does not model (” | Out-File, an expression, a .NET call) leaves
-// the whole command partial, so a write of DefenseClaw state next to it had
-// no proof. Each statement and pipeline element that names DefenseClaw is
-// read as a PowerShell command of its own, and each file an expression
-// writes (a redirect target, a provider-path variable assignment
-// ${C:\...} = x, the path of a .NET file write) is read as the write
-// Set-Content -LiteralPath <target> it is. Only a twin whose own reading
-// proves the mutation of active state counts. The caller has already seen a
-// DefenseClaw state mention. A command that reaches the state only through a
-// link (a junction onto the state directory) does not spell DefenseClaw: it
-// is read when the mention scan, which walks the link on the file system as
-// the cmdlet route does, places it in the state, and the reading then follows
-// the text and values that scan places there (GAP-1023 IB34). A managed
-// gateway cannot walk the user's links: there the text and values are those
-// that spell a path the hook client lists in the state tree, as the user's
-// walk placed it (clientStateSpellings).
-// unknown reports no proven write but a .NET open that may write active
-// state by a mode or path known only at run time (powerShellWriteReading).
-func provenPowerShellStateWrite(request trustedActionRequest) (proven, unknown bool) {
-	for _, command := range powerShellReadingCommands(request) {
-		written, maybe := provenPowerShellStateWriteOf(request, command)
-		if written {
-			return true, false
-		}
-		unknown = unknown || maybe
-	}
-	return false, unknown
-}
-
-// provenPowerShellStateWriteOf is provenPowerShellStateWrite for one
-// PowerShell reading command of the call.
-func provenPowerShellStateWriteOf(request trustedActionRequest, command powerShellReadingCommand) (proven, unknown bool) {
-	home := request.Input.ActiveHome
-	var mentions func(string) bool
-	if !strings.Contains(strings.ToLower(command.text), "defenseclaw") {
-		cwd := request.Input.CWD
-		mentions = func(text string) bool { return request.targetMemo.ActionStateTargetMention(text, cwd, home) }
-		if request.ProtectedHomeHook {
-			spellings := clientStateSpellings(request.ResolvedWriteTargets, home)
-			mentions = func(text string) bool { return psSpellsAny(text, spellings) }
-		}
-		if !mentions(command.text) {
-			return false, false
-		}
-	}
-	return powerShellWriteReading(request, command, mentions, provenStateMutationPath, psStateProtectedPaths(home))
-}
-
 // powerShellReadingCommand is one command text the PowerShell reading judges
 // (powerShellReadingCommands).
 type powerShellReadingCommand struct {

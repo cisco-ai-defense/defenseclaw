@@ -25,13 +25,13 @@ func readTestStmt(t *testing.T, text string) *syntax.Stmt {
 // TestReadOptionEffectsCoverTheGrammar: every letter of the one grammar of
 // read has an effect, and the model knows no letter the grammar does not.
 func TestReadOptionEffectsCoverTheGrammar(t *testing.T) {
-	letters := hereDocBuiltinOptionTable["read"].letters
+	letters := hereDocBuiltinOptionTable()["read"].letters
 	for index := 0; index < len(letters); index++ {
-		if _, ok := readOptionEffects[letters[index]]; !ok {
+		if _, ok := readOptionEffects()[letters[index]]; !ok {
 			t.Errorf("letter -%c of the read grammar has no effect", letters[index])
 		}
 	}
-	for letter := range readOptionEffects {
+	for letter := range readOptionEffects() {
 		if !strings.ContainsRune(letters, rune(letter)) {
 			t.Errorf("effect for -%c, a letter the read grammar does not have", letter)
 		}

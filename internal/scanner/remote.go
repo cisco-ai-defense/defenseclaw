@@ -113,11 +113,6 @@ func NewRemoteSkillScanner(cfg config.SkillScannerConfig, timeout time.Duration)
 	return &RemoteScanner{Kind: RemoteKindSkill, Dir: DefaultScanDir, Timeout: timeout, Settings: st}, nil
 }
 
-// NewRemotePluginScanner is the plugin scan through the sidecar.
-func NewRemotePluginScanner(timeout time.Duration) *RemoteScanner {
-	return &RemoteScanner{Kind: RemoteKindPlugin, Dir: DefaultScanDir, Timeout: timeout}
-}
-
 func (r *RemoteScanner) Name() string {
 	if r.Kind == RemoteKindPlugin {
 		return "plugin-scanner"

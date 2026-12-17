@@ -132,7 +132,7 @@ func TestGeneratedClassificationDefaultIdentityBehaviorIsExhaustive(t *testing.T
 		if err != nil {
 			t.Fatalf("default producer %s/%s failed: %v", group.Kind, group.Key, err)
 		}
-		identity, ok := generatedProducerIdentities[group.DefaultIdentityKey]
+		identity, ok := generatedProducerIdentities()[group.DefaultIdentityKey]
 		if !ok {
 			t.Fatalf("default producer %s/%s references an unknown identity", group.Kind, group.Key)
 		}
@@ -210,7 +210,7 @@ func expectedGeneratedClassificationForTest(
 		EventNamePolicy: group.EventNamePolicy, SeverityPolicy: group.SeverityPolicy,
 	}
 	if group.HasDefaultIdentity {
-		identity, ok := generatedProducerIdentities[group.DefaultIdentityKey]
+		identity, ok := generatedProducerIdentities()[group.DefaultIdentityKey]
 		if !ok {
 			t.Fatalf("producer %s/%s default identity is unknown", group.Kind, group.Key)
 		}
@@ -224,12 +224,12 @@ func expectedGeneratedClassificationForTest(
 	mandatory := make(map[MandatoryRule]struct{})
 	companions := make(map[CompanionRule]struct{})
 	if group.ContextIdentitySetID != "" {
-		set, ok := generatedProducerContextIdentitySets[group.ContextIdentitySetID]
+		set, ok := generatedProducerContextIdentitySets()[group.ContextIdentitySetID]
 		if !ok {
 			t.Fatalf("producer %s/%s context set is unknown", group.Kind, group.Key)
 		}
 		for _, key := range set.IdentityKeys {
-			identity, exists := generatedProducerIdentities[key]
+			identity, exists := generatedProducerIdentities()[key]
 			if !exists {
 				t.Fatalf("producer %s/%s context identity is unknown", group.Kind, group.Key)
 			}

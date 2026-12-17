@@ -16,6 +16,12 @@
 
 package firewall
 
+import (
+	"crypto/sha256"
+	"fmt"
+	"strings"
+)
+
 // Compiler generates platform-specific firewall rules from a FirewallConfig.
 // Implementations must be pure Go — no privileged operations.
 type Compiler interface {
@@ -36,4 +42,16 @@ type Compiler interface {
 	// RemoveCommand returns the shell command an administrator should run
 	// to remove the firewall rules. Never executes it.
 	RemoveCommand() string
+}
+
+// RulesHash returns a SHA-256 fingerprint of compiled rules so drift can be detected.
+func RulesHash(rules []string) string {
+	h := sha256.New()
+	for _, r := range rules {
+		if strings.HasPrefix(r, "#") {
+			continue // Ignore comments — they don't affect enforcement.
+		}
+		fmt.Fprintln(h, r)
+	}
+	return fmt.Sprintf("%x", h.Sum(nil))[:12]
 }

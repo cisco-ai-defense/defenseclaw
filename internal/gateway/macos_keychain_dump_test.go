@@ -33,10 +33,6 @@ func TestMacOSLoginKeychainDumpProfilePosture(t *testing.T) {
 			if !actionfacts.ExactMacOSLoginKeychainDump(facts) {
 				t.Fatalf("exact ActionFacts proof did not match: %+v", facts)
 			}
-			proof, owned := trustedSemanticOwnerFindingProof(macOSLoginKeychainDumpRuleID, input, facts)
-			if !owned || !proof.authorizes(macOSLoginKeychainDumpRuleID) {
-				t.Fatalf("exact owner did not authorize proof=%+v facts=%+v", proof, facts)
-			}
 			cfg := &config.Config{}
 			cfg.Guardrail.Mode = "action"
 			cfg.Guardrail.Connector = connector
@@ -64,11 +60,6 @@ func TestMacOSLoginKeychainDumpOwnerRejectsNearMisses(t *testing.T) {
 		`echo 'security dump-keychain -d login.keychain'`,
 	} {
 		input := actionfacts.Input{Tool: "shell", Command: command, CWD: "/repo", DialectHint: actionfacts.DialectPOSIX}
-		facts := actionfacts.Analyze(input)
-		proof, _ := trustedSemanticOwnerFindingProof(macOSLoginKeychainDumpRuleID, input, facts)
-		if proof.authorizes(macOSLoginKeychainDumpRuleID) {
-			t.Fatalf("negative escaped exact owner: command=%q proof=%+v facts=%+v", command, proof, facts)
-		}
 		findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
 			Input: input, LegacyText: command, Connector: "codex", EnforcementCapable: true,
 		})

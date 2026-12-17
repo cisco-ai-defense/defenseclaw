@@ -64,10 +64,8 @@ func TestExactUnboundedCPUFanoutGatewayHardNegatives(t *testing.T) {
 }
 
 func TestExactUnboundedCPUFanoutContractIsCodeOwned(t *testing.T) {
-	contract, ok := exactFallbackContracts[unboundedCPUFanoutRuleID]
-	if !ok || contract.proves == nil || contract.boundedSubgraphProves == nil ||
-		!contract.requiresExactDetectionProof || !contract.codeOwnedDetection ||
-		contract.detectionOnly || contract.alertOnly {
+	contract, ok := exactFallbackMetadata[unboundedCPUFanoutRuleID]
+	if !ok || contract.detectionOnly || contract.alertOnly {
 		t.Fatalf("contract=%+v exists=%t", contract, ok)
 	}
 }

@@ -93,17 +93,9 @@ async def test_degraded_notice_shows_the_n_key_on_the_80x24_overview(tmp_path, m
 
 
 async def test_stopped_gateway_recovery_is_whole_on_the_80x24_overview(tmp_path, monkeypatch) -> None:
-    # The app's background health poll replaces the probe set below with
-    # whatever answers on the snapshot config's fixed API port; under xdist
-    # another worker's gateway can answer there, and the stopped notice
-    # never shows. Keep every poll stopped.
-    from defenseclaw.tui.app import GatewayHealthResult
-
-    monkeypatch.setattr(
-        "defenseclaw.tui.app._fetch_gateway_health",
-        lambda _cfg: GatewayHealthResult("stopped", "gateway is stopped"),
-    )
     app = fixtures.snapshot_app(tmp_path)
+    # Keep background health polls from overwriting the stopped gateway probe while the panel settles.
+    monkeypatch.setattr(app, "_schedule_health_poll", lambda: None)
     async with app.run_test(size=(80, 24)) as pilot:
         await pilot.pause()
         app.overview_model.cfg = OverviewConfig(
@@ -121,8 +113,9 @@ async def test_stopped_gateway_recovery_is_whole_on_the_80x24_overview(tmp_path,
     assert any(recovery in line for line in screen.splitlines()), screen
 
 
-async def test_initial_audit_loading_notice_is_whole_on_the_80x24_overview(tmp_path) -> None:
+async def test_initial_audit_loading_notice_is_whole_on_the_80x24_overview(tmp_path, monkeypatch) -> None:
     app = fixtures.snapshot_app(tmp_path)
+    monkeypatch.setattr(app, "_schedule_health_poll", lambda: None)
     async with app.run_test(size=(80, 24)) as pilot:
         await pilot.pause()
         # The first audit read clears the loading flag when it lands; let it

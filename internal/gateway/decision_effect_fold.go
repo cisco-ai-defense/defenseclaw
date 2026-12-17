@@ -184,6 +184,9 @@ func foldsClassEffectIntoLegacy(f RuleFinding, other []RuleFinding) bool {
 // finding (2) over one that may neither block nor alert on its own (1: the
 // proof boundary records it, applyTrustedActionProofBoundary).
 func findingEnforcementRank(f RuleFinding) int {
+	if decide.ShadowOnly(decideFinding(f)) {
+		return 1
+	}
 	switch {
 	case f.contributesToEnforcement() && f.proof.authorizes(f.RuleID):
 		return 3
@@ -373,6 +376,9 @@ func withReadingFinding(findings []RuleFinding, f RuleFinding) []RuleFinding {
 	case held:
 		return findings
 	case index >= 0:
+		if findings[index].contributesToEnforcement() && !f.contributesToEnforcement() {
+			return findings
+		}
 		findings[index] = f
 		return findings
 	}

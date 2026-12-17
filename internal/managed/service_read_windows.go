@@ -11,6 +11,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sync"
+	"sync/atomic"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -68,8 +70,9 @@ func ValidateServiceCanReadTree(root, label, serviceAccount string) error {
 				label, root, serviceAccount, parent, parent, serviceGrantPrincipal(serviceAccount), beforeServiceExistsParentHint(parent, serviceAccount), parent)
 		}
 	}
+	var paths []string
 	entries := 0
-	return filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
+	_ = filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return nil
 		}
@@ -79,19 +82,61 @@ func ValidateServiceCanReadTree(root, label, serviceAccount string) error {
 		if !entry.IsDir() && !entry.Type().IsRegular() {
 			return nil
 		}
-		if serviceHasAccess(path, sids, serviceTreeAccess) {
-			return nil
-		}
-		// A grant with /T does not reach a file whose permissions do not
-		// inherit (an (OI)(CI) entry does not apply to a file), so the old
-		// remedy left a pack that icacls /inheritance:r /T had emptied
-		// unreadable and Setup refused it again (GAP-1112): grant the pack
-		// folder, then let everything in it inherit again.
+		paths = append(paths, path)
+		return nil
+	})
+	if len(paths) == 0 {
+		return nil
+	}
+	// A grant with /T does not reach a file whose permissions do not
+	// inherit (an (OI)(CI) entry does not apply to a file), so the old
+	// remedy left a pack that icacls /inheritance:r /T had emptied
+	// unreadable and Setup refused it again (GAP-1112): grant the pack
+	// folder, then let everything in it inherit again.
+	failFor := func(path string) error {
 		return fmt.Errorf(
 			"%s %s: the gateway service account %s cannot read %s; grant it Read & execute on the folder and let everything in it inherit that, "+
 				"for example: icacls \"%s\" /grant \"%s\"%s and then icacls \"%s\\*\" /reset /T /C",
 			label, root, serviceAccount, path, root, RulePackServiceReadGrant(serviceAccount), beforeServiceExistsHint(root, serviceAccount), root)
-	})
+	}
+	// Mirror ValidateTrustedRuntimeCodeTree (GAP-2416): fan out NTFS DACL
+	// reads across bounded workers while preserving exact per-entry checks
+	// and deterministic walk-order error reporting.
+	workers := min(runtimeCodeTreeWorkers(), len(paths))
+	if workers <= 1 {
+		for _, path := range paths {
+			if !serviceHasAccess(path, sids, serviceTreeAccess) {
+				return failFor(path)
+			}
+		}
+		return nil
+	}
+	var next atomic.Int64
+	var first atomic.Int64
+	first.Store(int64(len(paths)))
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				i := next.Add(1) - 1
+				if i >= first.Load() {
+					return
+				}
+				if !serviceHasAccess(paths[i], sids, serviceTreeAccess) {
+					for prev := first.Load(); i < prev && !first.CompareAndSwap(prev, i); prev = first.Load() {
+					}
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	if idx := first.Load(); idx < int64(len(paths)) {
+		return failFor(paths[idx])
+	}
+	return nil
 }
 
 // ValidateServiceCanWriteFile reports a file the gateway NT SERVICE virtual

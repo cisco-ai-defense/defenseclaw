@@ -225,19 +225,7 @@ func (c *CiscoDefenseClawInspectClient) warnTokenUnavailable(err error) {
 // established by gateway authentication or a typed hook adapter. An untrusted
 // connector assertion in a request body never selects a cloud connection.
 func managedInspectAgentClass(ctx context.Context) string {
-	if ctx == nil {
-		return ""
-	}
-	hookClass := authenticatedHookConnector(ctx)
-	inspectClass := authenticatedInspectConnector(ctx)
-	if hookClass != "" && inspectClass != "" && hookClass != inspectClass {
-		return ""
-	}
-	connector := hookClass
-	if connector == "" {
-		connector = inspectClass
-	}
-	switch connector {
+	switch managedInspectConnector(ctx) {
 	case "codex":
 		return "DEFENSE_CLAW_AGENT_CLASS_CODEX"
 	case "cursor":
@@ -345,7 +333,11 @@ func (c *CiscoDefenseClawInspectClient) Inspect(ctx context.Context, messages []
 	// gets the request again without them (onValidationError below), so
 	// they can never cost an inspection.
 	sentUser := attachDefenseClawInspectUser(ctx, payload, c.endpoint)
-	userRetried := false
+	identityRetry := defenseClawInspectIdentityRetry{}
+	validationRetries := 1
+	if metadata, _ := payload["dc_metadata"].(map[string]interface{}); metadata["agent"] != nil && metadata["user"] != nil {
+		validationRetries = 2
+	}
 
 	// currentToken is captured by both setAuth and onUnauthorized so
 	// the retry can attach the refreshed token without re-invoking
@@ -360,7 +352,8 @@ func (c *CiscoDefenseClawInspectClient) Inspect(ctx context.Context, messages []
 		setAuth: func(req *http.Request) {
 			req.Header.Set("Authorization", "Bearer "+currentToken)
 		},
-		onValidationError: defenseClawInspectUserFallback(sentUser, payload, &userRetried),
+		onValidationError: defenseClawInspectUserFallback(sentUser, payload, &identityRetry),
+		validationRetries: validationRetries,
 		onOutcome:         c.notifyAvailability,
 		onUnauthorized: func(retryCtx context.Context) bool {
 			c.provider.Invalidate()
@@ -375,7 +368,7 @@ func (c *CiscoDefenseClawInspectClient) Inspect(ctx context.Context, messages []
 			return true
 		},
 	})
-	recordDefenseClawInspectUserRejection(userRetried, verdict, c.endpoint)
+	identityRetry.recordRejection(verdict, c.endpoint)
 	if verdict == nil {
 		// Any nil verdict from doInspectHTTP means the AID call did
 		// not produce an enforceable decision (marshal error, request

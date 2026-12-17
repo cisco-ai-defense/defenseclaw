@@ -292,16 +292,6 @@ func (p *GuardrailProxy) requestIDMiddleware(next http.Handler) http.Handler {
 	return requestIDMiddleware(next)
 }
 
-const maxUserAgentLogLength = 256
-
-// TruncateUserAgent256 bounds user-agent strings for auth-failure payloads.
-func TruncateUserAgent256(ua string) string {
-	if len(ua) <= maxUserAgentLogLength {
-		return ua
-	}
-	return ua[:maxUserAgentLogLength]
-}
-
 // trustedProxyEnvVar names the env var holding a comma-separated list
 // of CIDRs whose immediate-peer X-Forwarded-For headers we trust. When
 // unset (the default), forwarded headers are ignored entirely and the
@@ -458,7 +448,7 @@ func ScanCorrelationFromContext(ctx context.Context) audit.ScanCorrelation {
 	if !ManagedEnterpriseActive() {
 		caller = auditCallerIdentity(ctx)
 	}
-	return audit.ScanCorrelation{
+	correlation := audit.ScanCorrelation{
 		RunID:           envelope.RunID,
 		RequestID:       firstNonEmpty(RequestIDFromContext(ctx), envelope.RequestID),
 		SessionID:       firstNonEmpty(SessionIDFromContext(ctx), envelope.SessionID),
@@ -472,4 +462,10 @@ func ScanCorrelationFromContext(ctx context.Context) audit.ScanCorrelation {
 		UserIDKind:      caller.IDKind,
 		UserName:        caller.Name,
 	}
+	// The agent install of the request under the AI Defense 2.0 contracts.
+	avc := avcAgentFieldsFor(ctx)
+	correlation.AvcAgentID, _ = avc.ID.Get()
+	correlation.AvcAgentResolution, _ = avc.Resolution.Get()
+	correlation.AgentClassID, _ = avc.ClassID.Get()
+	return correlation
 }

@@ -64,7 +64,7 @@ func (o shellGlobOptions) unmodeled() bool {
 func shellGlobOptionsFromEnv(getenv func(string) string) shellGlobOptions {
 	var o shellGlobOptions
 	for _, name := range strings.Split(getenv("BASHOPTS"), ":") {
-		bit, glob := shoptGlobBits[name]
+		bit, glob := shoptGlobBits()[name]
 		if glob && bit == 0 {
 			o.extGlob = true
 		}

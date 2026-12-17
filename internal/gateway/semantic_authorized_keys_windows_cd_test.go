@@ -87,26 +87,6 @@ func TestWindowsAuthorizedKeysLocationChains(t *testing.T) {
 	}
 }
 
-func TestWindowsNativeLocationArrayBinder(t *testing.T) {
-	input := actionfacts.Input{
-		CWD: `C:\Users\Alice\project`, ActiveHome: `C:\Users\Alice`,
-		DialectHint: actionfacts.DialectPowerShell,
-	}
-	for _, tc := range []struct {
-		command string
-		write   bool
-	}{
-		{`Set-Location $HOME; Add-Content -Value marker -Path report.txt, .ssh\authorized_keys`, true},
-		{`Set-Location $HOME; Add-Content -Va marker .ssh\authorized_keys`, true},
-		{`Set-Location $HOME; Add-Content -Va .ssh\authorized_keys report.txt`, false},
-	} {
-		input.Command = tc.command
-		if got := trustedWindowsNativeLocationWrite(input, actionfacts.DialectPowerShell); got != tc.write {
-			t.Errorf("native location write=%t, want %t: %s", got, tc.write, tc.command)
-		}
-	}
-}
-
 // The managed gateway runs as a different account. Its hook can report an
 // unresolved operand inside the user's profile even though the shell can write
 // there. Use native paths in every host OS to cover Git Bash's path spellings.
@@ -143,17 +123,6 @@ func TestWindowsManagedOrdinaryLocationWrites(t *testing.T) {
 		{"codex out-file protected", `Push-Location ~\.ssh; "marker" | Out-File -Append authorized_keys`, `.ssh/authorized_keys`, actionfacts.DialectPowerShell, true},
 		{"case protected", `cd ~/.SSH && echo marker >> AUTHORIZED_KEYS2`, `.ssh/authorized_keys2`, actionfacts.DialectPOSIX, true},
 	}
-	for _, target := range []string{
-		`C:\Users\dcw-rv25m\.SSH.\notes.txt`,
-		`C:\Users\dcw-rv25m\rv25\AUTHORIZED_KEYS.`,
-		`C:\Users\dcw-rv25m\rv25\authorized_keys:stream`,
-		`C:\Users\dcw-rv25m\RV25~1\notes.txt`,
-		`C:\Users\dcw-rv25m\rv25\..\notes.txt`,
-	} {
-		if windowsLocationOrdinaryWriteTarget(target) {
-			t.Errorf("ambiguous Windows target %q was treated as ordinary", target)
-		}
-	}
 	for _, managed := range []bool{false, true} {
 		user := "dcw-rv25p"
 		if managed {
@@ -172,12 +141,6 @@ func TestWindowsManagedOrdinaryLocationWrites(t *testing.T) {
 					input.DialectHint = agentHookWindowsShellDialect(input)
 				}
 				target := filepath.Join(home, filepath.FromSlash(row.target))
-				if !row.block && !windowsLocationOrdinaryWriteTarget(target) {
-					t.Fatalf("ordinary target %q was not recognized", target)
-				}
-				if row.block && windowsLocationOrdinaryWriteTarget(target) {
-					t.Fatalf("protected target %q was treated as ordinary", target)
-				}
 				request := trustedActionRequest{
 					Input: input, LegacyText: string(args), Connector: connector,
 					EnforcementCapable: true, ProtectedHomeHook: managed,

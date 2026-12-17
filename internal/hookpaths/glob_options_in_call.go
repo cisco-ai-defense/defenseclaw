@@ -5,6 +5,7 @@ package hookpaths
 
 import (
 	"strings"
+	"sync"
 
 	"mvdan.cc/sh/v3/expand"
 	"mvdan.cc/sh/v3/syntax"
@@ -37,7 +38,7 @@ var globMayFields = []struct {
 // shoptGlobNames are the shopt names that change pathname expansion, in the
 // order of shoptGlobOrder. One spec string, not a literal per name: the
 // GAP-0749 bounded sweep reads every package string literal as a word.
-var shoptGlobNames = strings.Fields("dotglob nocaseglob nullglob failglob globstar extglob")
+var shoptGlobNames = sync.OnceValue(func() []string { return strings.Fields("dotglob nocaseglob nullglob failglob globstar extglob") })
 
 // shoptGlobOrder is the bit of each shoptGlobNames name (extglob changes only
 // the parse: an extglob word is never modeled, so it needs no bit).
@@ -45,13 +46,14 @@ var shoptGlobOrder = []uint8{globMayDot, globMayNoCase, globMayNull, globMayFail
 
 // shoptGlobBits are the shopt names that change pathname expansion and the
 // bit of each.
-var shoptGlobBits = func() map[string]uint8 {
-	bits := make(map[string]uint8, len(shoptGlobNames))
-	for i, name := range shoptGlobNames {
+var shoptGlobBits = sync.OnceValue(func() map[string]uint8 {
+	names := shoptGlobNames()
+	bits := make(map[string]uint8, len(names))
+	for i, name := range names {
 		bits[name] = shoptGlobOrder[i]
 	}
 	return bits
-}()
+})
 
 // globOptionsInCall reads the statements of command that change the glob
 // options of the shell that runs it, wherever they stand (rel-1-0-10:
@@ -215,7 +217,7 @@ func globOptionsShopt(args []string, o *shellGlobOptions) {
 			}
 			continue
 		}
-		if bit, glob := shoptGlobBits[name]; glob {
+		if bit, glob := shoptGlobBits()[name]; glob {
 			o.may |= bit
 		}
 	}

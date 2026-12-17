@@ -812,6 +812,7 @@ func (facts proxyGuardrailV8Facts) traceInput(ctx context.Context) (observabilit
 		input.DefenseClawUserName = v8UserName(caller.Name, hookV8OptionalIdentifier)
 	}
 	caller.Identity.applyTo(&input)
+	avcAgentFieldsFor(ctx).applyTo(&input)
 	return input, true
 }
 
@@ -884,6 +885,7 @@ func (facts proxyGuardrailV8Facts) emitEvaluationLog(ctx context.Context, runtim
 			input.DefenseClawUserName = v8UserName(caller.Name, hookV8OptionalIdentifier)
 		}
 		caller.Identity.applyTo(&input)
+		avcAgentFieldsFor(ctx).applyTo(&input)
 		return builder.BuildLogGuardrailEvaluationCompleted(input)
 	})
 	return err

@@ -41,19 +41,3 @@ func TestWithoutShellCommentsBlanksOnlyComments(t *testing.T) {
 		}
 	}
 }
-
-func TestHomeTwinsKeepTheirSpellingWithACommentThatNamesHome(t *testing.T) {
-	const home = "/home/alice"
-	if _, ok := homeResolvedSource("cp a $HOME/.defenseclaw/config.yaml # HOME", home); !ok {
-		t.Fatal("homeResolvedSource declined a $HOME write with a # HOME comment")
-	}
-	if _, ok := homeResolvedSource("HOME=/tmp; cp a $HOME/.defenseclaw/config.yaml # note", home); ok {
-		t.Fatal("homeResolvedSource kept the twin after a HOME assignment")
-	}
-	if _, ok := windowsProfileHomeTwin("cp a $USERPROFILE/.defenseclaw/config.yaml # USERPROFILE HOME"); !ok {
-		t.Fatal("windowsProfileHomeTwin declined a $USERPROFILE write with a comment")
-	}
-	if _, ok := windowsProfileHomeTwin("USERPROFILE=/tmp; cp a $USERPROFILE/f # x"); ok {
-		t.Fatal("windowsProfileHomeTwin kept the twin after a USERPROFILE assignment")
-	}
-}

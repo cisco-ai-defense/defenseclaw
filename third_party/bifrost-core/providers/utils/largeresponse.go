@@ -2,12 +2,11 @@ package utils
 
 import (
 	"bytes"
-	"io"
-	"math"
-
-	"github.com/bytedance/sonic"
+	"encoding/json"
 	"github.com/maximhq/bifrost/core/schemas"
 	"github.com/valyala/fasthttp"
+	"io"
+	"math"
 )
 
 // LargeResponseReader wraps an io.Reader and releases the fasthttp response on Close.
@@ -293,7 +292,7 @@ func ParseOpenAIUsageFromBytes(data []byte) *schemas.BifrostLLMUsage {
 		InputTokens  int `json:"input_tokens"`
 		OutputTokens int `json:"output_tokens"`
 	}
-	if err := sonic.Unmarshal(data, &usage); err != nil {
+	if err := json.Unmarshal(data, &usage); err != nil {
 		return nil
 	}
 

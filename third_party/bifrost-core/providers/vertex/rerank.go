@@ -1,13 +1,12 @@
 package vertex
 
 import (
+	"encoding/json"
 	"fmt"
+	"github.com/maximhq/bifrost/core/schemas"
 	"sort"
 	"strconv"
 	"strings"
-
-	"github.com/bytedance/sonic"
-	"github.com/maximhq/bifrost/core/schemas"
 )
 
 func buildVertexRankingConfig(projectID, rankingConfigOverride string) (string, error) {
@@ -270,7 +269,7 @@ func parseDiscoveryEngineErrorMessage(responseBody []byte) string {
 	}
 
 	var errorResponse map[string]interface{}
-	if err := sonic.Unmarshal(responseBody, &errorResponse); err == nil {
+	if err := json.Unmarshal(responseBody, &errorResponse); err == nil {
 		if rawError, exists := errorResponse["error"]; exists {
 			if errorMap, ok := rawError.(map[string]interface{}); ok {
 				if message, ok := schemas.SafeExtractString(errorMap["message"]); ok && strings.TrimSpace(message) != "" {

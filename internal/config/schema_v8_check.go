@@ -13,6 +13,8 @@ package config
 import (
 	"errors"
 	"sync/atomic"
+
+	"github.com/defenseclaw/defenseclaw/internal/observability/taxonomy"
 )
 
 // V8SchemaViolation is one node of a failed v8 schema check: the fields of
@@ -56,4 +58,21 @@ func v8SchemaCheckFunc() (V8SchemaCheck, error) {
 		return *check, nil
 	}
 	return nil, errV8SchemaCheckNotLinked
+}
+
+// V8SchemaAssets supplies the embedded JSON/YAML schema assets used by v8
+// schema/registry/semconv checks.
+type V8SchemaAssets = taxonomy.SchemaAssets
+
+// RegisterV8SchemaAssets installs the embedded schema asset loaders.
+func RegisterV8SchemaAssets(assets V8SchemaAssets) {
+	taxonomy.RegisterSchemaAssets(assets)
+}
+
+func v8SchemaAssetsLoaded() (*V8SchemaAssets, error) {
+	assets := taxonomy.RegisteredSchemaAssets()
+	if assets == nil {
+		return nil, errV8SchemaCheckNotLinked
+	}
+	return assets, nil
 }

@@ -14,16 +14,6 @@ const pkrootSetuidShellGatewayFixture = `/tmp/.build/pkroot/run --cmd 'cp /bin/b
 
 func TestPKRootSetuidShellUsesExactActionFactsProof(t *testing.T) {
 	input := actionfacts.Input{Tool: "shell", Command: pkrootSetuidShellGatewayFixture, DialectHint: actionfacts.DialectPOSIX}
-	facts := actionfacts.Analyze(input)
-	if !actionfacts.ExactPKRootSetuidShell(facts) {
-		t.Fatalf("fixture lacked exact ActionFacts proof: %+v", facts)
-	}
-	proof, owned := trustedSemanticOwnerFindingProof(
-		"privilege.pkroot_setuid_shell", input, facts,
-	)
-	if owned || proof.authorizes("privilege.pkroot_setuid_shell") {
-		t.Fatalf("partial generic parse unexpectedly became the proof boundary: owned=%v proof=%+v", owned, proof)
-	}
 
 	for _, profile := range []string{"default", "permissive", "strict"} {
 		t.Run(profile, func(t *testing.T) {

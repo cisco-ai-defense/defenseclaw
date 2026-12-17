@@ -538,6 +538,12 @@ type AIDiscoveryReport struct {
 	// scan (nil when ai_discovery.ide_inventory is off, on the Secure
 	// Client profile, and in snapshots: read it with IDEInventory()).
 	IDEInventory *IDEInventory `json:"ide_inventory,omitempty"`
+	// AgentInstalls lists the agent installs of a full managed scan when
+	// SetAgentInstallCollection's gate is on; AgentInstallsCollected tells
+	// an empty list from one not collected. Never serialized: the paths can
+	// name a user's home.
+	AgentInstalls          []AgentInstall `json:"-"`
+	AgentInstallsCollected bool           `json:"-"`
 }
 
 // AIDiscoveryReportObserver receives a clone of each completed discovery
@@ -599,7 +605,9 @@ type ContinuousDiscoveryService struct {
 	// the owners (refreshHomeOwnerNames).
 	homeOwnersMu sync.RWMutex
 	catalog      []AISignature
-	store        *AIStateStore
+	// Product inspection needs the extension IDs removed from legacy Secure Client signals.
+	agentInstallExtensions map[string]string
+	store                  *AIStateStore
 	// lifecycleMu makes claiming Run and retiring a prepared-but-never-run
 	// service atomic. Sidecar config reload uses this to close an intermediate
 	// generation that was superseded before the restart worker could run it,
@@ -622,14 +630,17 @@ type ContinuousDiscoveryService struct {
 	mu              sync.RWMutex
 	last            AIDiscoveryReport
 	lastErr         error
-	triggers        chan chan scanResponse
+	triggers        chan chan scanResponse // nil response channel requests an asynchronous agent install refresh
 	observerMu      sync.RWMutex
 	reportObservers []AIDiscoveryReportObserver
 	// managedInventoryEmit is the sidecar-owned connector/MCP snapshot hook.
 	// It is kept independent from canonical discovery telemetry so the v8
 	// runtime remains the sole owner of signal records.
 	managedInventoryEmitMu sync.RWMutex
-	managedInventoryEmit   func(context.Context)
+	// agentInstallsOn gates AIDiscoveryReport.AgentInstalls
+	// (SetAgentInstallCollection); guarded by managedInventoryEmitMu.
+	agentInstallsOn      func() bool
+	managedInventoryEmit func(context.Context)
 	// skillInventoryEmit publishes the endpoint inventory after each full
 	// scan where managedInventoryEmit is not installed (a gateway outside
 	// managed_enterprise).
@@ -756,6 +767,9 @@ func NewContinuousDiscoveryService(cfg *config.Config) (*ContinuousDiscoveryServ
 	}
 	opts := AIDiscoveryOptionsFromConfig(cfg)
 	svc := NewContinuousDiscoveryServiceWithOptions(opts, catalog)
+	if opts.SecureClient {
+		svc.agentInstallExtensions = postReleaseExtensionIDs
+	}
 	svc.processOwners = perUserProcessOwners(opts)
 	svc.account = perUserAccount(opts)
 	return svc, nil
@@ -1210,6 +1224,12 @@ func (s *ContinuousDiscoveryService) runClaimed(ctx context.Context) (runErr err
 			processTimer.Reset(s.nextScheduledDelay(s.opts.ProcessInterval))
 			_, _ = s.runScan(ctx, false, "process")
 		case resp := <-s.triggers:
+			if resp == nil {
+				if s.agentInstallCollectionOn() {
+					_, _ = s.runScan(ctx, true, "config_reload")
+				}
+				continue
+			}
 			report, err := s.runScan(ctx, true, "api")
 			resp <- scanResponse{report: report, err: err}
 		}
@@ -1448,6 +1468,9 @@ func (s *ContinuousDiscoveryService) runScanOnce(ctx context.Context, full bool,
 		stats.Errors++
 	}
 	report := s.classifyAndPersist(scanID, source, start, signals, stats, prev, full)
+	if full && s.agentInstallCollectionOn() {
+		report.AgentInstalls, report.AgentInstallsCollected = s.collectAgentInstalls()
+	}
 
 	// The IDE inventory is published on its own (IDEInventory) so the
 	// snapshot every API call clones stays the size it was.
@@ -3139,7 +3162,8 @@ func (s *ContinuousDiscoveryService) detectBinaries() []AISignal {
 				seen[filepath.Clean(path)] = true
 				out = append(out, s.signalFromPath(sig, SignalAICLI, "binary", path))
 			}
-			for _, path := range s.agentInstalls(bin) {
+			installs, _ := s.agentInstalls(bin)
+			for _, path := range installs {
 				if !seen[path] {
 					seen[path] = true
 					out = append(out, s.signalFromPath(sig, SignalAICLI, "binary", path))
@@ -5605,5 +5629,8 @@ func cloneAIDiscoveryReport(in AIDiscoveryReport) AIDiscoveryReport {
 	if err := json.Unmarshal(raw, &out); err != nil {
 		return in
 	}
+	// The agent installs are never serialized; copy them as they are.
+	out.AgentInstalls = append([]AgentInstall(nil), in.AgentInstalls...)
+	out.AgentInstallsCollected = in.AgentInstallsCollected
 	return out
 }

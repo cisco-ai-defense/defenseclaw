@@ -8,11 +8,13 @@ import (
 	"encoding/hex"
 	"fmt"
 	"os"
+	"runtime/debug"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/sensor/plane"
+	"github.com/defenseclaw/defenseclaw/internal/testenv"
 )
 
 // R108-COWORK-3 (cowork-1-0-8 GAP-0006): a Claude Code client whose own
@@ -105,8 +107,21 @@ func TestForgedClientVersionsNeverStallTheHostPlane(t *testing.T) {
 	}
 	host.handle(plane.Event{Kind: plane.KindExec, PID: 1<<30 + 500, PPID: 1, Name: "cat",
 		Cmdline: "cat /home/u/.aws/credentials", UID: &uid})
-	if elapsed := time.Since(started); elapsed > 2*time.Second {
-		t.Fatalf("201 events took %v with the manifest fetch blocked", elapsed)
+	elapsed := time.Since(started)
+	scale := testenv.HostSlowdown()
+	// Keep the 2 s bound on an idle non-race host; Go's race detector adds
+	// per-event instrumentation cost that HostSlowdown does not measure.
+	if info, ok := debug.ReadBuildInfo(); ok {
+		for _, setting := range info.Settings {
+			if setting.Key == "-race" && setting.Value == "true" {
+				scale *= 2
+				break
+			}
+		}
+	}
+	bound := testenv.Scale(2*time.Second, scale)
+	if elapsed > bound {
+		t.Fatalf("201 events took %v with the manifest fetch blocked (bound %v)", elapsed, bound)
 	}
 	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
 		if classified, _, _, _ := host.stats(); classified >= 200 {

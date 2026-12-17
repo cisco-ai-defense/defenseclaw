@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"reflect"
 	"runtime"
 	"slices"
 	"strings"
@@ -829,6 +830,7 @@ func (set *guardrailProfileSet) groupWarningsPassWith(exists func(context.Contex
 	if set == nil {
 		return nil
 	}
+	health = capturedDirectoryCacheHealth(health)
 	check := &set.groupCheck
 	check.mu.Lock()
 	if health().Failing > 0 {
@@ -937,7 +939,7 @@ func (set *guardrailProfileSet) logProfileWarnings() {
 		fmt.Fprintf(os.Stderr, "[guardrail] %s\n", warning)
 	}
 	exists, qualify := matcherFoldedGroupChecks(currentIdentitySpoolDir())
-	silent, unmatchedUser, health := profileBareGroupsDirectorySilent(validateManagedGuardianAuthorization), profileUserEntryUnmatched(), directoryCacheHealth
+	silent, unmatchedUser, health := profileBareGroupsDirectorySilent(validateManagedGuardianAuthorization), profileUserEntryUnmatched(), capturedDirectoryCacheHealth(directoryCacheHealth)
 	budget := profileGroupCheckBudget
 	go func() {
 		if runtime.GOOS == "windows" && set.base != nil && !set.base.StandaloneEnterprise() {
@@ -1567,9 +1569,23 @@ func explainCacheViewOf(set *guardrailProfileSet, explained *profileSubject, dec
 // and the age of the facts still served, to explain, status and doctor
 // (GAP-0145).
 
+func defaultDirectoryCacheHealth() identityCacheHealth { return peerDirectoryCache().health() }
+
 // directoryCacheHealth reads the health of the cache requests use. Tests
 // replace it.
-var directoryCacheHealth = func() identityCacheHealth { return peerDirectoryCache().health() }
+var directoryCacheHealth = defaultDirectoryCacheHealth
+
+// capturedDirectoryCacheHealth returns a health reader safe for a background
+// group-warnings pass that may outlive its caller: when the default reader is
+// active, it binds peerDirectoryCache() synchronously so the goroutine never
+// reads the package global managedHookPeerHomes after the caller returns.
+func capturedDirectoryCacheHealth(health func() identityCacheHealth) func() identityCacheHealth {
+	if health != nil && reflect.ValueOf(health).Pointer() == reflect.ValueOf(defaultDirectoryCacheHealth).Pointer() {
+		cache := peerDirectoryCache()
+		return cache.health
+	}
+	return health
+}
 
 // directoryHealthSummary is the "directory" object of the unauthenticated
 // /health document on the standalone profile: how many accounts fail since

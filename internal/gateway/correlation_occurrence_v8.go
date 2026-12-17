@@ -454,7 +454,8 @@ func (a *APIServer) correlateHookOccurrenceOnce(
 			spec, instance.ConnectorInstanceID, audit.CorrelationRailHook, lifecycle, allValues,
 		)
 	}
-	tx, occurrence, err := repo.BeginOccurrence(ctx, audit.CorrelationOccurrenceInput{
+	var relationships []audit.CorrelationRelationship
+	occurrence, err := repo.RunOccurrence(ctx, audit.CorrelationOccurrenceInput{
 		Event: audit.CorrelationEvent{
 			SemanticEventID: semantic, LogicalEventID: logical, Connector: req.ConnectorName,
 			ConnectorInstanceID: instance.ConnectorInstanceID, Rail: audit.CorrelationRailHook,
@@ -464,17 +465,143 @@ func (a *APIServer) correlateHookOccurrenceOnce(
 			Completeness: correlationCompleteness(spec.Completeness),
 		},
 		Receipt: receipt, ExactIdentityClaims: exactIdentityClaims,
+	}, func(txCtx context.Context, tx *audit.CorrelationTx, occurrence audit.CorrelationOccurrenceResult) error {
+		relationships = nil
+		if occurrence.Status == audit.CorrelationOccurrenceReplay {
+			return nil
+		}
+		occSemantic := occurrence.SemanticEventID
+		occLogical := occurrence.LogicalEventID
+		if occurrence.Status == audit.CorrelationOccurrenceConflict {
+			occLogical = audit.LogicalEventID(occSemantic)
+		}
+		occReq := req
+		occReq.SemanticEventID = string(occSemantic)
+		occReq.LogicalEventID = string(occLogical)
+		occReq.ConnectorInstanceID = string(instance.ConnectorInstanceID)
+		occReq.CorrelationReceipt = occurrence.Receipt
+
+		for _, value := range allValues {
+			digest := correlationValueDigest(instance.ConnectorInstanceID, value)
+			kind, ok := auditIdentifierKind(value)
+			if digest == "" || !ok || value.Target == connector.CorrelationTargetSemanticEvent ||
+				!correlationIdentifierStored(kind) {
+				continue
+			}
+			// The tool identifier of a per-user hook could only join a native
+			// leaf of the same call (a mirror match or same_as), and a per-user
+			// gateway has none; the call's PostToolUse finds its start through
+			// the pending operation (S8 R5).
+			if nativePerUserHookOnly && kind == audit.CorrelationIdentifierTool {
+				continue
+			}
+			if _, err := tx.PutIdentifier(txCtx, audit.CorrelationIdentifier{
+				SemanticEventID: occSemantic, ConnectorInstanceID: instance.ConnectorInstanceID,
+				Namespace: typedCorrelationNamespace(value), Kind: kind, ValueDigest: digest,
+				NormalizedValue: value.Value, SourceField: value.Path,
+				Origin: correlationIdentityOrigin(value.Origin), ProfileVersion: string(spec.ProfileVersion), ObservedAt: now,
+			}); err != nil {
+				return err
+			}
+		}
+		var attemptRelationships []audit.CorrelationRelationship
+		matchRelationships, err := putCorrelationMatchRelationships(txCtx, tx, occSemantic, occurrence, match, now)
+		if err != nil {
+			return err
+		}
+		attemptRelationships = append(attemptRelationships, matchRelationships...)
+		traceRelationships, err := putCorrelationTraceTopology(txCtx, tx, occSemantic, traceID, spanID, now)
+		if err != nil {
+			return err
+		}
+		attemptRelationships = append(attemptRelationships, traceRelationships...)
+		stateAdmissible := occurrence.Status != audit.CorrelationOccurrenceConflict
+		if stateAdmissible {
+			identityRelationships, identityErr := putHookIdentityRelationships(txCtx, tx, occSemantic, occReq, spec, lifecycle, now)
+			if identityErr != nil {
+				return identityErr
+			}
+			attemptRelationships = append(attemptRelationships, identityRelationships...)
+		}
+		if stateAdmissible && occReq.SessionID != "" && occReq.AgentID != "" && hasLifecycle {
+			nextCursor := nextHookCorrelationCursor(cursor, hasCursor, instance.ConnectorInstanceID, occReq, spec, lifecycle, occSemantic, now)
+			if err := tx.PutCursor(txCtx, nextCursor); err != nil {
+				return err
+			}
+		}
+		if stateAdmissible && lifecycle == connector.CorrelationLifecycleToolStart && occReq.ToolInvocationID != "" {
+			identity := hookSessionOperationIdentityForValue(instance.ConnectorInstanceID, occReq.SessionID,
+				occReq.CorrelationValues[connector.CorrelationTargetTool], connector.CorrelationTargetTool)
+			if !identity.valid() {
+				return errors.New("tool start is missing a typed pending-operation identity")
+			}
+			if err := tx.PutPendingOperation(txCtx, audit.CorrelationPendingOperation{
+				ConnectorInstanceID: instance.ConnectorInstanceID, Namespace: identity.namespace,
+				Kind: identity.kind, OperationID: occReq.ToolInvocationID,
+				Type: audit.CorrelationOperationTool, Name: occReq.ToolName, SessionID: occReq.SessionID,
+				ScopeKind: identity.scopeKind, ScopeID: identity.scopeID,
+				TurnID: occReq.TurnID, AgentID: occReq.AgentID, ExecutionID: occReq.ExecutionID,
+				StartSemanticEventID: occSemantic, StartedAt: now, InputDigest: fingerprintHex,
+				Status: audit.CorrelationOperationActive, UpdatedAt: now,
+			}); err != nil {
+				return err
+			}
+		}
+		if stateAdmissible && lifecycle == connector.CorrelationLifecycleModelStart && occReq.ModelRequestID != "" {
+			identity := hookSessionOperationIdentityForValue(instance.ConnectorInstanceID, occReq.SessionID,
+				occReq.CorrelationValues[connector.CorrelationTargetModelRequest], connector.CorrelationTargetModelRequest)
+			if !identity.valid() {
+				return errors.New("model start is missing a typed pending-operation identity")
+			}
+			if err := tx.PutPendingOperation(txCtx, audit.CorrelationPendingOperation{
+				ConnectorInstanceID: instance.ConnectorInstanceID, Namespace: identity.namespace,
+				Kind: identity.kind, OperationID: occReq.ModelRequestID,
+				Type: audit.CorrelationOperationModel, SessionID: occReq.SessionID, TurnID: occReq.TurnID,
+				ScopeKind: identity.scopeKind, ScopeID: identity.scopeID,
+				AgentID: occReq.AgentID, ExecutionID: occReq.ExecutionID, StartSemanticEventID: occSemantic,
+				StartedAt: now, InputDigest: fingerprintHex, Status: audit.CorrelationOperationActive, UpdatedAt: now,
+			}); err != nil {
+				return err
+			}
+		}
+		if stateAdmissible && lifecycle == connector.CorrelationLifecycleToolEnd && pendingLocator != nil &&
+			pendingLocator.OperationID != "" {
+			terminalStatus := hookToolCorrelationTerminalStatus(profile, occReq)
+			resolveErr := tx.ResolvePendingOperation(txCtx, *pendingLocator, occSemantic, terminalStatus, now)
+			if resolveErr != nil && !errors.Is(resolveErr, audit.ErrCorrelationStale) &&
+				!errors.Is(resolveErr, audit.ErrCorrelationNotFound) {
+				return resolveErr
+			}
+			// The end settled the call it resolved: its start's own hook receipt
+			// (the key the PreToolUse claimed) expires soon (SettleReceipt).
+			if resolveErr == nil && settledStart != "" {
+				if startReceipt := correlationReceiptForHook(spec, instance.ConnectorInstanceID,
+					hookReceiptCaller(txCtx), reviewedHookToolRetryDigest(spec, instance.ConnectorInstanceID, occReq,
+						connector.CorrelationLifecycleToolStart), fingerprintHex, now); startReceipt != nil {
+					if err := tx.SettleReceipt(txCtx, instance.ConnectorInstanceID, startReceipt.SourceKeyDigest,
+						settledStart, now.Add(correlationSettledReceiptTTL)); err != nil {
+						return err
+					}
+				}
+			}
+		}
+		if stateAdmissible && lifecycle == connector.CorrelationLifecycleModelEnd && pendingLocator != nil &&
+			pendingLocator.OperationID != "" {
+			if resolveErr := tx.ResolvePendingOperation(txCtx, *pendingLocator,
+				occSemantic, audit.CorrelationOperationCompleted, now); resolveErr != nil &&
+				!errors.Is(resolveErr, audit.ErrCorrelationStale) &&
+				!errors.Is(resolveErr, audit.ErrCorrelationNotFound) {
+				return resolveErr
+			}
+		}
+		relationships = attemptRelationships
+		return nil
 	})
+	release()
 	if err != nil {
 		return ctx, req, err
 	}
-	defer tx.Rollback() //nolint:errcheck
 	if occurrence.Status == audit.CorrelationOccurrenceReplay {
-		err := tx.Commit()
-		release()
-		if err != nil {
-			return ctx, req, err
-		}
 		resolved, resolveErr := repo.MatchOccurrence(ctx, audit.CorrelationMatchInput{
 			ConnectorInstanceID: instance.ConnectorInstanceID, SemanticEventID: occurrence.SemanticEventID,
 		})
@@ -499,125 +626,6 @@ func (a *APIServer) correlateHookOccurrenceOnce(
 	req.LogicalEventID = string(logical)
 	req.ConnectorInstanceID = string(instance.ConnectorInstanceID)
 	req.CorrelationReceipt = occurrence.Receipt
-
-	for _, value := range dedupeCorrelationValues(req.CorrelationIdentifiers, req.CorrelationValues) {
-		digest := correlationValueDigest(instance.ConnectorInstanceID, value)
-		kind, ok := auditIdentifierKind(value)
-		if digest == "" || !ok || value.Target == connector.CorrelationTargetSemanticEvent ||
-			!correlationIdentifierStored(kind) {
-			continue
-		}
-		// The tool identifier of a per-user hook could only join a native
-		// leaf of the same call (a mirror match or same_as), and a per-user
-		// gateway has none; the call's PostToolUse finds its start through
-		// the pending operation (S8 R5).
-		if nativePerUserHookOnly && kind == audit.CorrelationIdentifierTool {
-			continue
-		}
-		if _, err := tx.PutIdentifier(ctx, audit.CorrelationIdentifier{
-			SemanticEventID: semantic, ConnectorInstanceID: instance.ConnectorInstanceID,
-			Namespace: typedCorrelationNamespace(value), Kind: kind, ValueDigest: digest,
-			NormalizedValue: value.Value, SourceField: value.Path,
-			Origin: correlationIdentityOrigin(value.Origin), ProfileVersion: string(spec.ProfileVersion), ObservedAt: now,
-		}); err != nil {
-			return ctx, req, err
-		}
-	}
-	var relationships []audit.CorrelationRelationship
-	matchRelationships, err := putCorrelationMatchRelationships(ctx, tx, semantic, occurrence, match, now)
-	if err != nil {
-		return ctx, req, err
-	}
-	relationships = append(relationships, matchRelationships...)
-	traceRelationships, err := putCorrelationTraceTopology(ctx, tx, semantic, traceID, spanID, now)
-	if err != nil {
-		return ctx, req, err
-	}
-	relationships = append(relationships, traceRelationships...)
-	stateAdmissible := occurrence.Status != audit.CorrelationOccurrenceConflict
-	if stateAdmissible {
-		identityRelationships, identityErr := putHookIdentityRelationships(ctx, tx, semantic, req, spec, lifecycle, now)
-		if identityErr != nil {
-			return ctx, req, identityErr
-		}
-		relationships = append(relationships, identityRelationships...)
-	}
-	if stateAdmissible && req.SessionID != "" && req.AgentID != "" && hasLifecycle {
-		cursor = nextHookCorrelationCursor(cursor, hasCursor, instance.ConnectorInstanceID, req, spec, lifecycle, semantic, now)
-		if err := tx.PutCursor(ctx, cursor); err != nil {
-			return ctx, req, err
-		}
-	}
-	if stateAdmissible && lifecycle == connector.CorrelationLifecycleToolStart && req.ToolInvocationID != "" {
-		identity := hookSessionOperationIdentityForValue(instance.ConnectorInstanceID, req.SessionID,
-			req.CorrelationValues[connector.CorrelationTargetTool], connector.CorrelationTargetTool)
-		if !identity.valid() {
-			return ctx, req, errors.New("tool start is missing a typed pending-operation identity")
-		}
-		if err := tx.PutPendingOperation(ctx, audit.CorrelationPendingOperation{
-			ConnectorInstanceID: instance.ConnectorInstanceID, Namespace: identity.namespace,
-			Kind: identity.kind, OperationID: req.ToolInvocationID,
-			Type: audit.CorrelationOperationTool, Name: req.ToolName, SessionID: req.SessionID,
-			ScopeKind: identity.scopeKind, ScopeID: identity.scopeID,
-			TurnID: req.TurnID, AgentID: req.AgentID, ExecutionID: req.ExecutionID,
-			StartSemanticEventID: semantic, StartedAt: now, InputDigest: fingerprintHex,
-			Status: audit.CorrelationOperationActive, UpdatedAt: now,
-		}); err != nil {
-			return ctx, req, err
-		}
-	}
-	if stateAdmissible && lifecycle == connector.CorrelationLifecycleModelStart && req.ModelRequestID != "" {
-		identity := hookSessionOperationIdentityForValue(instance.ConnectorInstanceID, req.SessionID,
-			req.CorrelationValues[connector.CorrelationTargetModelRequest], connector.CorrelationTargetModelRequest)
-		if !identity.valid() {
-			return ctx, req, errors.New("model start is missing a typed pending-operation identity")
-		}
-		if err := tx.PutPendingOperation(ctx, audit.CorrelationPendingOperation{
-			ConnectorInstanceID: instance.ConnectorInstanceID, Namespace: identity.namespace,
-			Kind: identity.kind, OperationID: req.ModelRequestID,
-			Type: audit.CorrelationOperationModel, SessionID: req.SessionID, TurnID: req.TurnID,
-			ScopeKind: identity.scopeKind, ScopeID: identity.scopeID,
-			AgentID: req.AgentID, ExecutionID: req.ExecutionID, StartSemanticEventID: semantic,
-			StartedAt: now, InputDigest: fingerprintHex, Status: audit.CorrelationOperationActive, UpdatedAt: now,
-		}); err != nil {
-			return ctx, req, err
-		}
-	}
-	if stateAdmissible && lifecycle == connector.CorrelationLifecycleToolEnd && pendingLocator != nil &&
-		pendingLocator.OperationID != "" {
-		terminalStatus := hookToolCorrelationTerminalStatus(profile, req)
-		resolveErr := tx.ResolvePendingOperation(ctx, *pendingLocator, semantic, terminalStatus, now)
-		if resolveErr != nil && !errors.Is(resolveErr, audit.ErrCorrelationStale) &&
-			!errors.Is(resolveErr, audit.ErrCorrelationNotFound) {
-			return ctx, req, resolveErr
-		}
-		// The end settled the call it resolved: its start's own hook receipt
-		// (the key the PreToolUse claimed) expires soon (SettleReceipt).
-		if resolveErr == nil && settledStart != "" {
-			if startReceipt := correlationReceiptForHook(spec, instance.ConnectorInstanceID,
-				hookReceiptCaller(ctx), reviewedHookToolRetryDigest(spec, instance.ConnectorInstanceID, req,
-					connector.CorrelationLifecycleToolStart), fingerprintHex, now); startReceipt != nil {
-				if err := tx.SettleReceipt(ctx, instance.ConnectorInstanceID, startReceipt.SourceKeyDigest,
-					settledStart, now.Add(correlationSettledReceiptTTL)); err != nil {
-					return ctx, req, err
-				}
-			}
-		}
-	}
-	if stateAdmissible && lifecycle == connector.CorrelationLifecycleModelEnd && pendingLocator != nil &&
-		pendingLocator.OperationID != "" {
-		if resolveErr := tx.ResolvePendingOperation(ctx, *pendingLocator,
-			semantic, audit.CorrelationOperationCompleted, now); resolveErr != nil &&
-			!errors.Is(resolveErr, audit.ErrCorrelationStale) &&
-			!errors.Is(resolveErr, audit.ErrCorrelationNotFound) {
-			return ctx, req, resolveErr
-		}
-	}
-	commitErr := tx.Commit()
-	release()
-	if commitErr != nil {
-		return ctx, req, commitErr
-	}
 	correlatedCtx := contextWithHookCorrelation(ctx, req, traceID)
 	if emitErr := a.emitCorrelationRelationshipsV8(
 		correlatedCtx, observability.SourceConnector, req.ConnectorName, semantic, logical,

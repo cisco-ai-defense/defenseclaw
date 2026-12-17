@@ -90,10 +90,16 @@ func (l *lifecycle) readOnly(ctx context.Context) int {
 	if l.opts.Action == ActionVerify {
 		// The daily verify can start while another run changes the
 		// deployment: ensure restarts the timer, and a Persistent timer past
-		// its daily time fires at once. verify waits for that run like any
-		// lifecycle action, then releases the lock so it never holds up a
-		// change; a run that outlasts the wait is busy, not a failed check.
-		lock, err := env.acquireLock(ctx)
+		// its daily time fires at once. On macOS the launchd apply trigger can
+		// also start just after waitForApplyTriggerFor above returned, before
+		// verify takes the lock (GAP-2413, GAP-2371): if the lock is held by
+		// the apply trigger, keep waiting within ApplyTriggerSettle instead of
+		// failing exit 75 after LockTimeout.
+		lock, stillApplying, err := env.acquireLockSettlingApplyTrigger(ctx, applyWait)
+		if stillApplying {
+			r.AddError(codeBusy, applyingConfigChange(ActionVerify))
+			return enterprisestatus.BusyExitCode(env.GOOS)
+		}
 		if errors.Is(err, errLockBusy) {
 			r.AddError(codeBusy, err.Error()+"; "+readOnlyBusyNextStep(env.LockTimeout, ActionVerify))
 			return enterprisestatus.BusyExitCode(env.GOOS)
@@ -337,6 +343,30 @@ func (e *Env) waitForApplyTriggerFor(ctx context.Context, wait time.Duration) bo
 		}
 	}
 	return false
+}
+
+// acquireLockSettlingApplyTrigger acquires the lifecycle lock while tolerating
+// an apply trigger that starts right before or during lock acquisition
+// (GAP-2413, GAP-2371). When another non-apply lifecycle run holds the lock it
+// still returns errLockBusy after env.LockTimeout without extra delay.
+func (e *Env) acquireLockSettlingApplyTrigger(ctx context.Context, settleWait time.Duration) (*lifecycleLock, bool, error) {
+	deadline := e.Now().Add(max(e.LockTimeout, settleWait))
+	for {
+		lock, err := e.acquireLock(ctx)
+		if !errors.Is(err, errLockBusy) {
+			return lock, false, err
+		}
+		if !e.applyTriggerRunning(ctx) {
+			return nil, false, err
+		}
+		remaining := deadline.Sub(e.Now())
+		if remaining <= 0 {
+			return nil, true, errLockBusy
+		}
+		if e.waitForApplyTriggerFor(ctx, remaining) {
+			return nil, true, errLockBusy
+		}
+	}
 }
 
 // applyingConfigChange is the lifecycle_busy message of a status or verify

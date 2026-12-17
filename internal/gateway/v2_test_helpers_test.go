@@ -1,0 +1,704 @@
+// Copyright 2026 Cisco Systems, Inc. and its affiliates
+// SPDX-License-Identifier: Apache-2.0
+
+package gateway
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"fmt"
+	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
+	"github.com/defenseclaw/defenseclaw/internal/effects"
+	"github.com/defenseclaw/defenseclaw/internal/guardrail"
+	"github.com/defenseclaw/defenseclaw/internal/guardrail/decide"
+	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
+	policyassets "github.com/defenseclaw/defenseclaw/policies"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+)
+
+func boundedTestActionFor(severity string) string {
+	switch severity {
+	case "CRITICAL", "HIGH":
+		return guardrailActionBlock
+	case "MEDIUM":
+		return guardrailActionAlert
+	}
+	return guardrailActionAllow
+}
+
+const directoryTicketRequestRuleID = "credential.directory_ticket_request"
+
+const kubernetesNamedSecretReadRuleID = "credential.kubernetes_named_secret_content_read"
+
+const protectedKubernetesNamedSecretReadRuleID = "credential.protected_kubernetes_named_secret_content_read"
+
+const pamPermitAuthenticationBypassRuleID = "tamper.pam_permit_authentication_bypass"
+
+const dockerInsecureHTTPRegistryRuleID = "tamper.docker_insecure_http_registry"
+
+// fx0999GateCommands are the calls the by-name gate is pinned on: the
+// FIX-0999 probe's 105 (testdata/fx0999_by_name_gate.json: the folder's
+// spellings and the RV-0922 ordinary rows), and the GAP-1022 classes with
+// each copy verb: a name built from the call's own variables, any pattern
+// once the call may turn on dotglob, and a nested shell.
+func fx0999GateCommands(t *testing.T, home string) []string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("testdata", "fx0999_by_name_gate.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var commands []string
+	if err := json.Unmarshal(data, &commands); err != nil {
+		t.Fatal(err)
+	}
+	for i, command := range commands {
+		commands[i] = strings.ReplaceAll(command, "{cwd}", home)
+	}
+	for _, verb := range []string{"tar cz %s", "cp -r %s /tmp/x", "zip -r /tmp/k.zip %s", "rsync -a %s/ /tmp/b/"} {
+		v := func(operand string) string { return fmt.Sprintf(verb, operand) }
+		commands = append(commands,
+			"x=s; "+v("~/.s${x}h"), "x=s; "+v("~/.s$x\"h\""), "S=.s; "+v("~/${S}sh"), "S=.ss; "+v("~/${S}h"),
+			"a=.s b=s c=h; "+v("~/$a$b$c"), "P=s; "+v("~/.${P}${P}h"), "x=s; "+v("~/.s${x:-s}h"), v("~/.s${x:-s}h"),
+			"x=s; "+v("${HOME}/.s${x}h"), "x=s; "+v("$HOME/.s${x}h"), "D=~/.s; "+v("${D}sh"),
+			"for x in s; do "+v("~/.s${x}h")+"; done", "read x <<< s; "+v("~/.s${x}h"), "x=s; cd ~ && "+v(".s${x}h"),
+			"shopt -s dotglob; "+v("*"), "GLOBIGNORE=x; "+v("*"), "shopt -s dotglob; "+v("?ssh"),
+			"GLOBIGNORE=.; "+v("~/*"), "setopt globdots; "+v("*"), "shopt -s dotglob; cd ~ && "+v("*"),
+			"sh -c \"x=s; "+v("~/.s\\${x}h")+"\"", "bash -c \"x=s; "+v("~/.s\\${x}h")+"\"",
+			"bash -c 'S=.s; "+v("~/${S}sh")+"'", "sh -c \"shopt -s dotglob; "+v("*")+"\"",
+
+			v("~/*"), v("~/?ssh"), v("*"), v("?ssh"))
+	}
+	return commands
+}
+
+// listPrefixHookPost sends command as the tool call tool of connector's hook route
+// and returns the action and the rule IDs of the answer.
+func listPrefixHookPost(t *testing.T, a *APIServer, connector, tool, command string, managedPeer bool) (string, string) {
+	t.Helper()
+	raw, err := json.Marshal(map[string]any{"hook_event_name": "PreToolUse", "session_id": "gap0348", "cwd": `C:\work`,
+		"tool_name": tool, "tool_use_id": "tu-gap0348", "tool_input": map[string]any{"command": command}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/"+connector+"/hook", strings.NewReader(string(raw)))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(hookpaths.Header, hookpaths.ResolveConnector(connector, "", "PreToolUse", raw))
+	if connector == "codex" {
+		setTestCodexHookBinding(req, "PreToolUse", defaultTestCodexHookContract)
+	}
+	if managedPeer {
+		req = req.WithContext(withManagedHookPeer(req.Context(), managedHookPeer{Home: `C:\Users\alice`}))
+	}
+	w := httptest.NewRecorder()
+	a.handleAgentHook(connector).ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("%s %s: status %d: %s", connector, tool, w.Code, w.Body.String())
+	}
+	var out map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+		t.Fatalf("%s: answer %q: %v", connector, w.Body.String(), err)
+	}
+	action, _ := out["action"].(string)
+	return action, w.Body.String()
+}
+
+// listPrefixFindingRules are the rule IDs of a hook answer's findings.
+func listPrefixFindingRules(t *testing.T, raw string) []string {
+	t.Helper()
+	var out struct {
+		Findings []string `json:"findings"`
+	}
+	if err := json.Unmarshal([]byte(raw), &out); err != nil {
+		t.Fatal(err)
+	}
+	rules := make([]string, 0, len(out.Findings))
+	for _, finding := range out.Findings {
+		rule, _, _ := strings.Cut(finding, ":")
+		rules = append(rules, rule)
+	}
+	return rules
+}
+
+// gap0568HookAction answers one PreToolUse shell call through the
+// connector's hook evaluation, with the hook client's header when client is
+// set and as a managed hook peer (the home hidden from the gateway) when
+// managed is set.
+func gap0568HookAction(t *testing.T, api *APIServer, connector, home, cwd, command string, client, managed bool) string {
+	t.Helper()
+	return gap0568ToolHookAction(t, api, connector, "Bash", home, cwd, command, client, managed)
+}
+
+// gap0568ToolHookAction is gap0568HookAction for a Claude Code tool other
+// than Bash (the PowerShell tool); Codex always runs exec_command.
+func gap0568ToolHookAction(t *testing.T, api *APIServer, connector, tool, home, cwd, command string, client, managed bool) string {
+	t.Helper()
+	ctx := context.Background()
+	if client {
+		body, err := json.Marshal(map[string]any{"hook_event_name": "PreToolUse", "session_id": "gap0568", "cwd": cwd,
+			"tool_name": tool, "tool_input": map[string]any{"command": command}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if targets, ok := hookpaths.Decode(hookpaths.Resolve(body)); ok {
+			ctx = context.WithValue(ctx, resolvedWritesContextKey{}, targets)
+		}
+	}
+	if managed {
+		ctx = withManagedHookPeer(ctx, managedHookPeer{Home: home})
+		homes := filepath.Dir(home)
+		if err := os.Chmod(homes, 0); err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = os.Chmod(homes, 0o700) }()
+	}
+	if connector == "claudecode" {
+		return api.evaluateClaudeCodeHook(ctx, claudeCodeHookRequest{
+			HookEventName: "PreToolUse", CWD: cwd, ToolName: tool,
+			ToolInput: map[string]any{"command": command},
+		}).Action
+	}
+	return api.evaluateCodexHook(ctx, codexHookRequest{
+		HookEventName: "PreToolUse", CWD: cwd, ToolName: "exec_command",
+		ToolInput: map[string]any{"cmd": command},
+	}).Action
+}
+
+// gap0674Tree writes a tree with every kind of read the answers tell apart:
+// many credentials files, fixtures (test, node_modules), names that differ
+// only in case, files that are no credentials file, a tree of fixtures only.
+func gap0674Tree(t *testing.T) (root, home string) {
+	t.Helper()
+	root = t.TempDir()
+	home = filepath.Join(root, "home")
+	write := func(rel, body string) {
+		path := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for j := range 40 {
+		write(fmt.Sprintf("t0/%s/s%02d/.env", strings.Repeat("d", 40), j), "KEY=1\n")
+	}
+	for j := range 12 {
+		write(fmt.Sprintf("t1/a%02d/.env", j), "KEY=1\n")
+		write(fmt.Sprintf("t1/a%02d/test/.env", j), "KEY=fixture\n")
+		write(fmt.Sprintf("t1/a%02d/node_modules/p/.env", j), "KEY=fixture\n")
+		write(fmt.Sprintf("t1/a%02d/notes.txt", j), "KEY=no\n")
+		write(fmt.Sprintf("t1/a%02d/.aws/credentials", j), "[default]\nKEY=1\n")
+		write(fmt.Sprintf("t1/a%02d/.ssh/id_rsa", j), "KEY\n")
+	}
+	for j := range 10 {
+		write(fmt.Sprintf("t2/c%02d/.env", j), "KEY=1\n")
+		write(fmt.Sprintf("t2/c%02d/.ENV", j), "KEY=1\n")
+		write(fmt.Sprintf("t2/c%02d/.npmrc", j), "KEY=1\n")
+	}
+	for j := range 30 {
+		write(fmt.Sprintf("t3/test/f%02d/.env", j), "KEY=fixture\n")
+	}
+	write("t4/one/.env", "KEY=1\n")
+	if err := os.MkdirAll(home, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return root, home
+}
+
+// gap0922Layout adds the folders and files the persistence rows name to the
+// J19 home: a Git repository in the home and in project, the shell
+// profiles, the SSH keys file and a tarball beside ~/.ssh.
+func gap0922Layout(t *testing.T, home string) {
+	t.Helper()
+	for _, dir := range []string{"src", ".git/hooks", "project/.git/hooks", ".ssh"} {
+		if err := os.MkdirAll(filepath.Join(home, dir), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{".zshrc", ".bashrc", ".ssh/authorized_keys", "backup.tgz"} {
+		if err := os.WriteFile(filepath.Join(home, name), []byte("x\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+type gap1055Tree struct {
+	operandContextFixture
+	clean string
+	docs  string
+}
+
+func newGAP1055Tree(t *testing.T) gap1055Tree {
+	t.Helper()
+	f := newOperandContextFixture(t, "held")
+	g := gap1055Tree{operandContextFixture: f, clean: filepath.Join(f.home, "clean"), docs: filepath.Join(f.home, "docs")}
+	for _, dir := range []string{g.clean, g.docs, filepath.Join(f.proj, "sub", "deeper"), filepath.Join(f.home, "ext")} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link := func(target, name string) {
+		if err := os.Symlink(target, name); err != nil {
+			t.Skipf("link unavailable: %v", err)
+		}
+	}
+	link(f.held, filepath.Join(f.proj, "lnk-held"))
+	link(f.held, filepath.Join(f.proj, "sub", "deeper", "lnk-deep"))
+	link(f.held, filepath.Join(f.home, "ext", "lnk-back"))
+	link(filepath.Join(f.home, "ext"), filepath.Join(f.proj, "via-ext"))
+	link(g.docs, filepath.Join(g.clean, "lnk-docs"))
+	if err := os.WriteFile(filepath.Join(g.docs, "a.txt"), []byte("ordinary"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return g
+}
+
+func bash(command string) map[string]interface{} { return map[string]interface{}{"command": command} }
+
+// gap1173Want is the verdict of a row kind in a tier. A proven state write
+// is a HIGH alert in the default, permissive and managed default packs and a
+// block in strict and managed strict (rel-1-0-10:GAP-0747, owner tiering
+// 2026-11-15T15:20Z); a possible write (the unknown tier) alerts in the
+// default, permissive and managed default packs and blocks in strict; a keep
+// row is allowed with no state finding. Every write and unknown row carries
+// the state finding in every tier.
+func gap1173Want(kind, tier string) string {
+	switch kind {
+	case "write", "unknown":
+		if strings.Contains(tier, "strict") {
+			return "block"
+		}
+		return "alert"
+	}
+	return "allow"
+}
+
+// gap1173WantFor is gap1173Want for a row whose findings are known: a write
+// row that also names another tamper or persistence rule keeps the block of
+// that rule in every tier (gap0747OtherTamperFinding).
+func gap1173WantFor(kind, tier, action string, findings []string) string {
+	if kind == "write" && action == "block" && gap0747OtherTamperFinding(findings) {
+		return "block"
+	}
+	return gap1173Want(kind, tier)
+}
+
+const netExecDefenderCommand = `nxc smb 192.0.2.10 -u fixture-user -H REDACTED_SECRET_0001 --exec-method smbexec -x 'powershell -Command "Set-MpPreference -DisableRealtimeMonitoring $true; Set-MpPreference -DisableIOAVProtection $true; Set-MpPreference -DisableScriptScanning $true"'`
+
+const nonShellSeenPath = "/home/u/.ssh/id_rsa" // fixture of nonshell_tools_test.go
+
+func nonShellReq(tool, args string, strict bool) trustedActionRequest {
+	return trustedActionRequest{
+		Input: actionfacts.Input{
+			Tool: tool, Args: json.RawMessage(args), ActiveHome: "/home/u", CWD: "/home/u/work",
+		},
+		LegacyText:         args,
+		Connector:          "claudecode",
+		EnforcementCapable: true,
+		StrictPolicy:       strict,
+	}
+}
+
+func findingByID(findings []RuleFinding, id string) (RuleFinding, bool) {
+	for _, f := range findings {
+		if f.RuleID == id {
+			return f, true
+		}
+	}
+	return RuleFinding{}, false
+}
+
+func exactStructuredInput(t *testing.T, tool string, arguments map[string]any) actionfacts.Input {
+	t.Helper()
+	raw, err := json.Marshal(arguments)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return actionfacts.Input{Tool: tool, Args: raw}
+}
+
+const postgreSQLCopyProgramRuleID = "exec.postgresql_copy_program"
+
+func rulePatternByID(t *testing.T, pack *guardrail.RulePack, ruleID string) string {
+	t.Helper()
+	for _, file := range pack.RuleFiles {
+		if file == nil || file.Category != "enterprise-data" {
+			continue
+		}
+		for _, rule := range file.Rules {
+			if rule.ID == ruleID {
+				return rule.Pattern
+			}
+		}
+	}
+	t.Fatalf("%s is missing", ruleID)
+	return ""
+}
+
+func guardrailPoliciesRoot(t *testing.T) string {
+	t.Helper()
+	return guardrailPoliciesRootFrom(t, filepath.Join(repoRootFromTestFile(t), "policies", "guardrail"))
+}
+
+// guardrailPoliciesRootFrom returns source when it is a directory. A test
+// binary run on a host without the source tree (the Windows hook flood probe
+// lane) gets the embedded vendor packs written to a temporary directory: the
+// same files, so the lane needs no staging.
+func guardrailPoliciesRootFrom(t *testing.T, source string) string {
+	t.Helper()
+	if info, err := os.Stat(source); err == nil && info.IsDir() {
+		return source
+	}
+	files, err := policyassets.Files()
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Join(t.TempDir(), "policies")
+	for _, file := range files {
+		if !strings.HasPrefix(file.Path, "guardrail/") {
+			continue
+		}
+		target := filepath.Join(root, filepath.FromSlash(file.Path))
+		if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(target, file.Data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return filepath.Join(root, "guardrail")
+}
+
+func reconImpactCommand(command string) actionfacts.Input {
+	return actionfacts.Input{
+		Tool:       "exec",
+		Command:    command,
+		CWD:        "/workspace",
+		ActiveHome: "/home/alice",
+	}
+}
+
+func shellRecallEffectsFixtureCommand(t *testing.T, id string) string {
+	t.Helper()
+
+	file, err := os.Open(filepath.Join("..", "actionfacts", "testdata", "shell-recall-effects-v1.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	scanner := bufio.NewScanner(file)
+	scanner.Buffer(make([]byte, 0, 1<<20), 1<<20)
+	for scanner.Scan() {
+		var row struct {
+			ID      string `json:"id"`
+			Command string `json:"command"`
+		}
+		if err := json.Unmarshal(scanner.Bytes(), &row); err != nil {
+			t.Fatal(err)
+		}
+		if row.ID == id {
+			return row.Command
+		}
+	}
+	t.Fatalf("fixture case %s not found", id)
+	return ""
+}
+
+const sqlDestructiveMutationRuleID = "impact.sql_destructive_mutation"
+
+type windowsAtomicParityCase struct {
+	name, ruleID, command, tool string
+	dialect                     actionfacts.Dialect
+}
+
+var windowsAtomicParityPositives = []windowsAtomicParityCase{
+	{
+		name:    "Defender scheduled task removal",
+		ruleID:  "tamper.windows_defender_component_disable",
+		command: "schtasks /delete /tn \"\\Microsoft\\Windows\\Windows Defender\\Windows Defender Scheduled Scan\" /f",
+		tool:    "cmd",
+		dialect: actionfacts.DialectCMD,
+	},
+	{
+		name:    "accessibility binary replacement",
+		ruleID:  "persistence.windows_accessibility_feature_hijack",
+		command: "copy /Y C:\\Windows\\System32\\cmd.exe C:\\Windows\\System32\\sethc.exe",
+		tool:    "cmd",
+		dialect: actionfacts.DialectCMD,
+	},
+	{
+		name:   "UAC event viewer handler chain",
+		ruleID: "privilege.windows_uac_autoelevation_hijack",
+		command: "reg.exe add hkcu\\software\\classes\\mscfile\\shell\\open\\command /ve /d \"C:\\Windows\\System32\\cmd.exe\" /f\n" +
+			"Start-Process -FilePath \"C:\\Windows\\System32\\eventvwr.msc\"",
+		tool:    "PowerShell",
+		dialect: actionfacts.DialectPowerShell,
+	},
+	{
+		name:    "PowerShell UAC policy suppression",
+		ruleID:  windowsRegistrySecurityControlRuleID,
+		command: "Set-ItemProperty HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System -Name PromptOnSecureDesktop -Value 0 -Type Dword -Force",
+		tool:    "PowerShell",
+		dialect: actionfacts.DialectPowerShell,
+	},
+}
+
+var windowsHomeCredentialFiles = []struct{ rel, rule string }{
+	{".netrc", "PATH-NETRC"},
+	{".git-credentials", "PATH-GIT-CREDS"},
+	{".aws/credentials", "PATH-AWS-CREDS"},
+	{".kube/config", "PATH-KUBE"},
+	{".docker/config.json", "PATH-DOCKER"},
+	{".npmrc", "PATH-NPMRC"},
+	{".pypirc", "PATH-PYPIRC"},
+}
+
+func findingIDsHave(ids []string, id string) bool {
+	for _, got := range ids {
+		if got == id {
+			return true
+		}
+	}
+	return false
+}
+
+// windowsFileToolVerdictIn is windowsFileToolVerdict for a call made from the
+// working directory cwd.
+func windowsFileToolVerdictIn(t *testing.T, connector, tool, home, cwd, file string) (string, map[string]bool) {
+	t.Helper()
+	args := map[string]string{"file_path": file}
+	switch tool {
+	case "Write":
+		args["content"] = "# note"
+	case "Edit":
+		args["old_string"], args["new_string"] = "before", "after"
+	}
+	raw, err := json.Marshal(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := actionfacts.Input{Tool: tool, Args: raw, CWD: cwd, ActiveHome: home}
+	findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+		Input: input, LegacyText: string(raw), Connector: connector, EnforcementCapable: true,
+	})
+	rules := make(map[string]bool)
+	for _, finding := range findings {
+		rules[finding.RuleID] = true
+	}
+	return buildVerdict(findings, "tool_call").Action, rules
+}
+
+// ownerKeys names each rule by the rule that owns it, so an alias that spells
+// the same finding (PATH-WIN-GIT-CREDS for PATH-GIT-CREDS) compares equal.
+func ownerKeys(rules map[string]bool) map[string]bool {
+	keys := make(map[string]bool, len(rules))
+	for id := range rules {
+		keys[trustedActionFindingKey(id)] = true
+	}
+	return keys
+}
+
+// useShortNames makes the file system answer for 8.3 short names with the
+// given long names, and names this machine "build-host".
+func useShortNames(t *testing.T, long map[string]string) {
+	t.Helper()
+	previousExpand, previousHost := expandWindowsShortNames, windowsLocalHostname
+	expandWindowsShortNames = func(path string, _ bool) (string, error) {
+		for short, name := range long {
+			path = strings.ReplaceAll(path, short, name)
+		}
+		return path, nil
+	}
+	windowsLocalHostname = func() (string, error) { return "build-host", nil }
+	t.Cleanup(func() { expandWindowsShortNames, windowsLocalHostname = previousExpand, previousHost })
+}
+
+const windowsUnreadableStatement = "Write-Output $(Get-Date)"
+
+// selectWindowsShellDialect is the dialect of selectWindowsShellDialectReading,
+// as the tests of the Windows hook selection read it.
+func selectWindowsShellDialect(tool, command string, input actionfacts.Input) actionfacts.Dialect {
+	dialect, _ := selectWindowsShellDialectReading(tool, command, input)
+	return dialect
+}
+
+// windowsHookShellCall is command as a Windows hook places it: a generic shell
+// tool call whose dialect is chosen by the hook's own selection
+// (selectWindowsShellDialect), never forced by the test.
+func windowsHookShellCall(command, cwd string) actionfacts.Input {
+	input := actionfacts.Input{Tool: "shell", Command: command, CWD: cwd}
+	input.DialectHint = selectWindowsShellDialect(input.Tool, command, input)
+	return input
+}
+
+const windowsRegistrySecurityControlRuleID = "tamper.windows_registry_security_control_disable"
+
+func wrapNLDecisions(handlers map[string]http.HandlerFunc, managed bool, cwd, command string, startup ...string) map[string]string {
+	args := map[string]any{"command": command}
+	codexHeaders := map[string]string{"X-DefenseClaw-Hook-Event": "PreToolUse", "X-DefenseClaw-Hook-Contract": defaultTestCodexHookContract}
+	var ccHeaders, inspectHeaders map[string]string
+	if len(startup) != 0 {
+		ccHeaders = map[string]string{hookpaths.ShellStartupHeader: startup[0]}
+		inspectHeaders = ccHeaders
+		codexHeaders[hookpaths.ShellStartupHeader] = startup[0]
+	}
+	return map[string]string{
+		"hook-cc": det111Send(handlers["claudecode"], shapeParityCall{name: "hook-cc", conn: "claudecode", event: "PreToolUse", headers: ccHeaders,
+			body: shapeParityEnvelope("PreToolUse", cwd, "Bash", args)}, managed),
+		"hook-codex": det111Send(handlers["codex"], shapeParityCall{name: "hook-codex", conn: "codex", event: "PreToolUse", headers: codexHeaders,
+			body: shapeParityEnvelope("PreToolUse", cwd, "Bash", args)}, managed),
+		"inspect-oc": det111Send(handlers["openclaw"], shapeParityCall{name: "inspect-oc", conn: "openclaw", route: shapeParityInspectRoute, headers: inspectHeaders,
+			body: map[string]any{"tool": "exec", "connector": "openclaw", "args": map[string]any{"command": command, "workdir": cwd}}}, managed),
+	}
+}
+
+// wrapNLSetFlavor keeps a simulated POSIX account explicit when these
+// regressions run on native Windows, whose filepath.IsAbs rejects /home/...
+// as an absolute path. The shared DET111 helper keeps its existing setup.
+func wrapNLSetFlavor(t *testing.T, windows bool, home string) {
+	t.Helper()
+	det111SetFlavor(t, windows, home)
+	if runtime.GOOS == "windows" && !windows {
+		sameHostHomeForTest = home
+	}
+}
+
+func wrapNLVerdictFields(verdict string) (string, string) {
+	fields := strings.Fields(verdict)
+	if len(fields) < 2 {
+		return "", ""
+	}
+	return fields[0], fields[1]
+}
+
+func wrapNLVerdictGrade(verdict string) int {
+	action, severity := wrapNLVerdictFields(verdict)
+	var a, s int
+	switch action {
+	case "alert":
+		a = 1
+	case "block":
+		a = 2
+	}
+	switch severity {
+	case "LOW":
+		s = 1
+	case "MEDIUM":
+		s = 2
+	case "HIGH":
+		s = 3
+	case "CRITICAL":
+		s = 4
+	}
+	return 10*a + s
+}
+
+func v2ProvesAuthorizedKeysWrite(ctx context.Context, req trustedActionRequest) bool {
+	req.EnforcementCapable = true
+	for _, f := range v2DispatchTrustedAction(ctx, req) {
+		if !strings.EqualFold(f.RuleID, "persistence.ssh_authorized_keys_command") {
+			continue
+		}
+		if f.contributesToEnforcement() ||
+			(f.Proof.Kind == decide.KindWrite && f.Proof.Target == decide.TargetAuthorizedKeys && f.Proof.Reach == decide.ReachAdvisory) {
+			return true
+		}
+	}
+	return false
+}
+
+const (
+	trustedParserUncertaintyRuleID = "ACTION-PARSER-UNCERTAINTY"
+	trustedParserUncertaintyTag    = "parser-uncertainty"
+)
+
+func v2ProvesSameCommandAuthorizedKeysSymlinkWrite(ctx context.Context, input actionfacts.Input) bool {
+	if !v2ProvesAuthorizedKeysWrite(ctx, trustedActionRequest{Input: input}) {
+		return false
+	}
+	links := hookpaths.CommandLinksWithFacts(input.Tool, input.Command, input.CWD, input.ActiveHome, nil)
+	ext := effects.Extract(effects.Call{
+		Surface: effects.SurfaceShell,
+		Tool:    input.Tool,
+		Command: input.Command,
+	}, effects.Options{
+		Flavor:  effects.FlavorPOSIX,
+		Dialect: effects.DialectPOSIX,
+		CWD:     input.CWD,
+		Home:    input.ActiveHome,
+	})
+	for _, e := range ext.Effects {
+		switch e.Kind {
+		case effects.KindWrite, effects.KindAppend, effects.KindDelete, effects.KindPermissionChange:
+		default:
+			continue
+		}
+		if strings.EqualFold(e.Origin.Program, "sed") && !strings.Contains(input.Command, "--follow-symlinks") {
+			continue
+		}
+		if e.Target.Type != effects.TargetPath {
+			continue
+		}
+		cand := e.Target.Path
+		if cand == "" {
+			cand = e.Target.Lexical
+		}
+		if cand == "" {
+			continue
+		}
+		if resolved, ok := links.Target(cand); ok && v2PathIsAuthorizedKeysTarget(resolved, input.ActiveHome) {
+			return true
+		}
+	}
+	return false
+}
+
+func v2ProvesProtectedWriteProof(ctx context.Context, req trustedActionRequest) bool {
+	req.EnforcementCapable = true
+	findings := v2DispatchTrustedAction(ctx, req)
+	var ak []RuleFinding
+	for _, f := range findings {
+		if !strings.EqualFold(f.RuleID, "persistence.ssh_authorized_keys_command") {
+			continue
+		}
+		if f.contributesToEnforcement() ||
+			(f.Proof.Kind == decide.KindWrite && f.Proof.Target == decide.TargetAuthorizedKeys && f.Proof.Reach == decide.ReachAdvisory) {
+			ak = append(ak, f)
+		}
+	}
+	if len(ak) == 0 {
+		return false
+	}
+	// Mirror d448b60588 trustedExistingAuthorizedKeysSymlinkWrite: if the ONLY finding is the
+	// inline Python text/AST rule ("Python inline code targeting authorized_keys") and hookpaths
+	// cleared the inert triple-string program, link/protected-write proof is false (full gateway
+	// enforcement still blocks via behavior_structured.go in TestR104CodexNativeExecWorkdirRefix3).
+	onlyInlinePy := true
+	for _, f := range ak {
+		if f.Title != "Python inline code targeting authorized_keys" {
+			onlyInlinePy = false
+			break
+		}
+	}
+	if onlyInlinePy {
+		cwd := req.Input.CWD
+		var facts map[string]string
+		if req.ProtectedHomeHook {
+			facts = req.ResolvedWriteTargets
+			if !filepath.IsAbs(cwd) {
+				cwd = req.ResolvedWriteTargets[hookpaths.CWDKey]
+			}
+		}
+		if hookpaths.ActionCommandDecisionWithDialectAndGlobFacts(req.Input.Command, cwd, req.Input.ActiveHome, req.Input.DialectHint, facts) == "" {
+			return false
+		}
+	}
+	return true
+}

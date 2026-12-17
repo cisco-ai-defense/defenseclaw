@@ -26,7 +26,7 @@ verifies it and rolls back on failure. These are the waits for the lock:
 | deb and rpm removal scripts | 8 minutes | Fails without deleting anything |
 | A busy lifecycle run on Windows | Depends on the action | Exits `1618` |
 | `status` on Linux and macOS | 5 seconds, also for an apply trigger that an `ensure` started | Exits `75` (`lifecycle_busy`, with `pending_apply` for a config change), which is not a failure |
-| `verify` and `uninstall` on Linux and macOS | 5 seconds for another run; up to 2 minutes for an apply trigger that an `ensure` started | `verify` exits `75` (`lifecycle_busy`), which is not a failure. `uninstall` then waits for the lock as above |
+| `verify` and `uninstall` on Linux and macOS | 5 seconds for another run; up to 2 minutes (including a brief post-`ensure` settle window for late-starting launchd/systemd triggers) for an apply trigger that an `ensure` started | `verify` exits `75` (`lifecycle_busy`), which is not a failure. `uninstall` then waits for the lock as above |
 
 **Package upgrades.** A deb or rpm upgrade holds the apply trigger from before the package
 manager replaces any file until its postinstall has applied the package. A `config.yaml`

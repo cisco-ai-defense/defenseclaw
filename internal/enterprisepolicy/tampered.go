@@ -174,6 +174,48 @@ func TamperedOpenCodeConfig(opts Options) (string, bool) {
 	return "", false
 }
 
+// TamperedPublicPolicy reports opts.PublicPolicyPath when DefenseClaw's
+// public machine-policy summary on Linux or macOS is missing, fails its trust
+// check (for example mode 0666 or non-root owner, GAP-2387), or no longer
+// holds the bytes BuildPublicPolicy renders for connectors. The hook guardian
+// checks it between lifecycle runs so administrator drift on
+// machine-policy.json is healed back to root-owned 0644 instead of leaving
+// every managed hook call denied until a manual repair.
+func TamperedPublicPolicy(opts Options, connectors []string) (string, bool) {
+	if opts.PublicPolicyPath == "" || opts.goos() == "windows" {
+		return "", false
+	}
+	current, exists, err := readPolicyFile(opts, opts.PublicPolicyPath)
+	if err != nil || !exists {
+		return opts.PublicPolicyPath, true
+	}
+	summary := BuildPublicPolicy(opts, connectors)
+	want, err := MarshalPublicPolicy(summary)
+	if err != nil {
+		return "", false
+	}
+	if bytes.Equal(current, want) {
+		return "", false
+	}
+	// BuildPublicPolicy reads opencode.json via publicRoute, so an external
+	// edit or unparseable opencode.json temporarily drops OpenCode's computed
+	// route off machine_policy even though machine-policy.json itself was
+	// untouched (GAP-2409). Keep the published machine_policy summary clean
+	// until opencode.json is resolved instead of flagging machine-policy.json
+	// as tampered.
+	if oc, ok := summary.Connectors[ConnectorOpenCode]; ok &&
+		oc.Route != RouteMachinePolicy &&
+		opts.Route(ConnectorOpenCode) == RouteMachinePolicy &&
+		opts.PolicyFor(ConnectorOpenCode).Ownership != config.MachinePolicyOwnershipOff {
+		oc.Route = RouteMachinePolicy
+		summary.Connectors[ConnectorOpenCode] = oc
+		if published, err := MarshalPublicPolicy(summary); err == nil && bytes.Equal(current, published) {
+			return "", false
+		}
+	}
+	return opts.PublicPolicyPath, true
+}
+
 // CodexRequirementsDrifted reports whether DefenseClaw published the Codex
 // requirements file and its bytes are no longer the ones it wrote, or it is
 // gone. It reads only the ownership record and the file, so the guardian

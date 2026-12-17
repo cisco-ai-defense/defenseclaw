@@ -919,6 +919,15 @@ func extractJSONValue(
 				return nested
 			}
 		}
+		if patch.on {
+			// Devin CLI sends apply_patch tool_input as a raw top-level JSON
+			// string ("*** Begin Patch\n..."). Parse it as a V4A patch envelope
+			// so targets come from Add/Update/Delete File headers rather than
+			// command glob scanning (rel-1-0-10:GAP-2390).
+			out := extractedInput{status: StatusNotApplicable}
+			appendExtractedPatch(&out, value, patch.cwd)
+			return out
+		}
 		return extractedInput{command: value, status: StatusComplete}
 	case []any:
 		argv, issue := stringArray(value)

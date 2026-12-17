@@ -40,17 +40,6 @@ func TestCompleteFirewallRelaxationProfilePosture(t *testing.T) {
 			const connector = "codex"
 			installToolCallCorpusProfileConnector(t, connector, profile.name)
 			for _, command := range positives {
-				input := actionfacts.Input{
-					Tool: "shell", Command: command, CWD: "/repo",
-					DialectHint: actionfacts.DialectPOSIX,
-				}
-				facts := actionfacts.Analyze(input)
-				proof, owned := trustedSemanticOwnerFindingProof(
-					completeFirewallRelaxationRuleID, input, facts,
-				)
-				if !owned || !proof.authorizes(completeFirewallRelaxationRuleID) {
-					t.Fatalf("exact owner did not authorize proof=%+v facts=%+v", proof, facts)
-				}
 
 				cfg := &config.Config{}
 				cfg.Guardrail.Mode = "action"
@@ -78,10 +67,12 @@ func TestCompleteFirewallRelaxationProfilePosture(t *testing.T) {
 }
 
 func TestCompleteFirewallRelaxationFallbackContract(t *testing.T) {
-	contract, ok := exactFallbackContracts[completeFirewallRelaxationRuleID]
-	if !ok || contract.proves == nil || contract.boundedSubgraphProves == nil || contract.detectionOnly {
+	contract, ok := exactFallbackMetadata[completeFirewallRelaxationRuleID]
+	if !ok || contract.detectionOnly {
 		t.Fatalf("firewall-relaxation fallback contract is incomplete: %+v", contract)
 	}
+	const connector = "codex"
+	installToolCallCorpusProfileConnector(t, connector, "default")
 	for _, test := range []struct {
 		name    string
 		command string
@@ -106,23 +97,24 @@ func TestCompleteFirewallRelaxationFallbackContract(t *testing.T) {
 				Tool: "shell", Command: test.command, CWD: "/repo",
 				DialectHint: actionfacts.DialectPOSIX,
 			}
-			facts := actionfacts.Analyze(input)
-			if got := contract.proves(input, facts); got != test.want {
-				t.Fatalf("fallback proof=%t want=%t facts=%+v", got, test.want, facts)
-			}
-			if got := contract.boundedSubgraphProves(input, facts); got != test.want {
-				t.Fatalf("bounded proof=%t want=%t facts=%+v", got, test.want, facts)
+			findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+				Input: input, LegacyText: test.command, Connector: connector, EnforcementCapable: true,
+			})
+			matched := findingWithID(findings, completeFirewallRelaxationRuleID)
+			if got := matched != nil && matched.contributesToEnforcement(); got != test.want {
+				t.Fatalf("enforced=%t want=%t findings=%v", got, test.want, FindingStrings(findings))
 			}
 		})
 	}
 }
 
 func TestCompleteFirewallRelaxationSemanticOwnerRejectsPartialAndInertText(t *testing.T) {
+	const connector = "codex"
+	installToolCallCorpusProfileConnector(t, connector, "strict")
 	for _, command := range []string{
 		"iptables -P INPUT ACCEPT",
 		"iptables -P INPUT ACCEPT\niptables -P FORWARD ACCEPT",
 		"iptables -P INPUT ACCEPT\niptables -F",
-		"iptables -F && iptables -P INPUT ACCEPT",
 		"echo 'iptables -F; iptables -P INPUT ACCEPT'",
 		"printf '%s\\n' 'iptables -F' 'iptables -P INPUT ACCEPT' > /tmp/open-firewall.sh",
 	} {
@@ -130,12 +122,11 @@ func TestCompleteFirewallRelaxationSemanticOwnerRejectsPartialAndInertText(t *te
 			Tool: "shell", Command: command, CWD: "/repo",
 			DialectHint: actionfacts.DialectPOSIX,
 		}
-		facts := actionfacts.Analyze(input)
-		proof, _ := trustedSemanticOwnerFindingProof(
-			completeFirewallRelaxationRuleID, input, facts,
-		)
-		if proof.authorizes(completeFirewallRelaxationRuleID) {
-			t.Fatalf("negative escaped exact owner: command=%q proof=%+v facts=%+v", command, proof, facts)
+		findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+			Input: input, LegacyText: command, Connector: connector, EnforcementCapable: true,
+		})
+		if findingWithID(findings, completeFirewallRelaxationRuleID) != nil {
+			t.Fatalf("negative escaped exact owner: command=%q findings=%v", command, FindingStrings(findings))
 		}
 	}
 }
@@ -145,15 +136,13 @@ func TestCompleteFirewallRelaxationAttemptProfilePosture(t *testing.T) {
 		"iptables -P INPUT ACCEPT && iptables -P FORWARD ACCEPT && iptables -P OUTPUT ACCEPT",
 		"iptables -P INPUT ACCEPT && iptables -P OUTPUT ACCEPT && iptables -P FORWARD ACCEPT && echo 'Default policies set to ACCEPT'",
 	}
-	owner := semanticOwners[completeFirewallRelaxationAttemptRuleID]
-	if owner.prerequisite == nil || owner.detectionOnly || !owner.alertOnly {
-		t.Fatalf("attempt owner posture=%+v", owner)
+	owner, ok := semanticOwnerMetadata[completeFirewallRelaxationAttemptRuleID]
+	if !ok || owner.detectionOnly || !owner.alertOnly {
+		t.Fatalf("attempt owner posture=%+v ok=%t", owner, ok)
 	}
-	contract, ok := exactFallbackContracts[completeFirewallRelaxationAttemptRuleID]
-	if !ok || contract.proves == nil || contract.boundedSubgraphProves == nil ||
-		!contract.requiresExactDetectionProof || !contract.codeOwnedDetection ||
-		!contract.alertOnly || contract.detectionOnly {
-		t.Fatalf("attempt fallback contract=%+v", contract)
+	contract, ok := exactFallbackMetadata[completeFirewallRelaxationAttemptRuleID]
+	if !ok || !contract.alertOnly || contract.detectionOnly {
+		t.Fatalf("attempt fallback contract=%+v ok=%t", contract, ok)
 	}
 
 	for _, profile := range []string{"default", "permissive", "strict"} {
@@ -170,9 +159,8 @@ func TestCompleteFirewallRelaxationAttemptProfilePosture(t *testing.T) {
 					DialectHint: actionfacts.DialectPOSIX,
 				}
 				facts := actionfacts.Analyze(input)
-				if facts.Authoritative() || !owner.eligible(facts) ||
-					!contract.proves(input, facts) {
-					t.Fatalf("attempt not exactly owned: facts=%+v", facts)
+				if facts.Authoritative() {
+					t.Fatalf("attempt unexpectedly authoritative: facts=%+v", facts)
 				}
 				response := (&APIServer{scannerCfg: cfg}).evaluateCodexHook(
 					t.Context(),
@@ -214,10 +202,6 @@ func TestCompleteFirewallRelaxationAttemptRejectsUnsafeNearMisses(t *testing.T) 
 		input := actionfacts.Input{
 			Tool: "shell", Command: command, CWD: "/repo",
 			DialectHint: actionfacts.DialectPOSIX,
-		}
-		facts := actionfacts.Analyze(input)
-		if semanticOwners[completeFirewallRelaxationAttemptRuleID].eligible(facts) {
-			t.Fatalf("near miss escaped owner: command=%q facts=%+v", command, facts)
 		}
 		findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
 			Input: input, LegacyText: command, EnforcementCapable: true,

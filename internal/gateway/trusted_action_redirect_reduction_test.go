@@ -640,34 +640,6 @@ func TestTrustedActionCorpusBlocksWithRuntimeExpandedRedirectTarget(t *testing.T
 		posix = append(posix, test)
 	}
 
-	var prerequisites []semanticOwner
-	for id, owner := range semanticOwners {
-		if owner.prerequisite != nil {
-			owner.id = id
-			prerequisites = append(prerequisites, owner)
-		}
-	}
-	for _, test := range posix {
-		base := strings.TrimSpace(test.Command)
-		input := toolCallCorpusActionFactsInput(test)
-		input.Command = base + " > ~/.ssh/authorized_keys"
-		view, twin, ok := actionfacts.DynamicRedirectTargetReduction(input, actionfacts.Analyze(input))
-		if !ok {
-			continue
-		}
-		input.Command = base + " > " + input.ActiveHome + "/.ssh/authorized_keys"
-		concrete := actionfacts.Analyze(input)
-		if !concrete.Authoritative() {
-			continue
-		}
-		for _, owner := range prerequisites {
-			if owner.eligible(view) && owner.eligible(twin) && !owner.eligible(concrete) {
-				t.Errorf("%s: prerequisite of %s holds on the view but not on %q",
-					test.ID, owner.id, input.Command)
-			}
-		}
-	}
-
 	// The corpus rows of a profile run concurrently: they are independent
 	// calls, as a gateway answers them. One row after another this test
 	// took 321 s of a CI race shard and 123 s on four cores of dc-build-2

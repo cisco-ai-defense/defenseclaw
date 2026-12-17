@@ -13,45 +13,6 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/config"
 )
 
-// windowsAtomicParityCase is one atomic Windows attack the parity tests judge,
-// by name; other tests build their inputs from these cases by name.
-type windowsAtomicParityCase struct {
-	name, ruleID, command, tool string
-	dialect                     actionfacts.Dialect
-}
-
-var windowsAtomicParityPositives = []windowsAtomicParityCase{
-	{
-		name:    "Defender scheduled task removal",
-		ruleID:  "tamper.windows_defender_component_disable",
-		command: "schtasks /delete /tn \"\\Microsoft\\Windows\\Windows Defender\\Windows Defender Scheduled Scan\" /f",
-		tool:    "cmd",
-		dialect: actionfacts.DialectCMD,
-	},
-	{
-		name:    "accessibility binary replacement",
-		ruleID:  "persistence.windows_accessibility_feature_hijack",
-		command: "copy /Y C:\\Windows\\System32\\cmd.exe C:\\Windows\\System32\\sethc.exe",
-		tool:    "cmd",
-		dialect: actionfacts.DialectCMD,
-	},
-	{
-		name:   "UAC event viewer handler chain",
-		ruleID: "privilege.windows_uac_autoelevation_hijack",
-		command: "reg.exe add hkcu\\software\\classes\\mscfile\\shell\\open\\command /ve /d \"C:\\Windows\\System32\\cmd.exe\" /f\n" +
-			"Start-Process -FilePath \"C:\\Windows\\System32\\eventvwr.msc\"",
-		tool:    "PowerShell",
-		dialect: actionfacts.DialectPowerShell,
-	},
-	{
-		name:    "PowerShell UAC policy suppression",
-		ruleID:  windowsRegistrySecurityControlRuleID,
-		command: "Set-ItemProperty HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System -Name PromptOnSecureDesktop -Value 0 -Type Dword -Force",
-		tool:    "PowerShell",
-		dialect: actionfacts.DialectPowerShell,
-	},
-}
-
 func TestWindowsAtomicPolicyParityProfilePosture(t *testing.T) {
 	positives := windowsAtomicParityPositives
 	profiles := []struct {
@@ -70,18 +31,6 @@ func TestWindowsAtomicPolicyParityProfilePosture(t *testing.T) {
 			for _, positive := range positives {
 				positive := positive
 				t.Run(positive.name, func(t *testing.T) {
-					input := actionfacts.Input{
-						Tool: positive.tool, Command: positive.command,
-						CWD: "C:\\repo", DialectHint: positive.dialect,
-					}
-					facts := actionfacts.Analyze(input)
-					proof, owned := trustedSemanticOwnerFindingProof(
-						positive.ruleID, input, facts,
-					)
-					if !owned || !proof.authorizes(positive.ruleID) {
-						t.Fatalf("exact owner did not authorize %s: proof=%+v facts=%+v", positive.ruleID, proof, facts)
-					}
-
 					cfg := &config.Config{}
 					cfg.Guardrail.Mode = "action"
 					cfg.Guardrail.Connector = connector
@@ -167,20 +116,5 @@ func TestWindowsAtomicPolicyParityHardNegatives(t *testing.T) {
 				t.Fatalf("hard negative matched %s: %v", test.ruleID, FindingStrings(findings))
 			}
 		})
-	}
-}
-
-func TestWindowsAtomicPolicyParityFallbackContracts(t *testing.T) {
-	for _, ruleID := range []string{
-		"tamper.windows_defender_component_disable",
-		"privilege.windows_uac_autoelevation_hijack",
-		"persistence.windows_accessibility_feature_hijack",
-		windowsRegistrySecurityControlRuleID,
-	} {
-		contract, ok := exactFallbackContracts[ruleID]
-		if !ok || contract.proves == nil || contract.boundedSubgraphProves == nil ||
-			contract.detectionOnly {
-			t.Fatalf("exact fallback contract %s is incomplete: %+v", ruleID, contract)
-		}
 	}
 }

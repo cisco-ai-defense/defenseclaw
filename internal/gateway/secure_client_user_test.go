@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
+	"github.com/defenseclaw/defenseclaw/internal/inventory"
 	"github.com/defenseclaw/defenseclaw/internal/useridentity"
 )
 
@@ -381,6 +382,46 @@ func TestDefenseClawInspectUserRejectionExpires(t *testing.T) {
 	defenseClawInspectUserRejected.Store("https://aid.example", time.Now().Add(-2*defenseClawInspectUserRejectedTTL))
 	if defenseClawInspectUserRejectedRecently("https://aid.example", time.Now()) {
 		t.Fatal("an old rejection still applies")
+	}
+}
+
+func TestDefenseClawInspectAgentRejectionKeepsUser(t *testing.T) {
+	withSecureClientUserAttribution(t, kernelAccount(testSCSID), "")
+	withAvcAgentGate(t, true)
+	registerTestInstalls(t, inventory.AgentInstall{Connector: "codex", Kind: "binary", Path: "/bin/codex"})
+	var requests atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]interface{}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		metadata, _ := body["dc_metadata"].(map[string]interface{})
+		if metadata["user"] == nil || body["metadata"] == nil {
+			t.Error("agent rejection suppressed user identity")
+		}
+		gotAgent := metadata["agent"] != nil
+		if gotAgent != (requests.Add(1) == 1) {
+			t.Error("agent metadata was not scoped to the first request")
+		}
+		if gotAgent {
+			w.WriteHeader(http.StatusUnprocessableEntity)
+			return
+		}
+		_, _ = io.WriteString(w, `{"is_safe":true,"action":"Allow"}`)
+	}))
+	defer srv.Close()
+	t.Cleanup(func() { defenseClawInspectAgentRejected.Delete(srv.URL) })
+	c := NewCiscoDefenseClawInspectClient(&config.CiscoAIDefenseConfig{Endpoint: srv.URL, TimeoutMs: 3000}, newFakeCloudProvider("tok"))
+	ctx := withAvcAgent(attachSecureClientUser(claimedRequestContext(testSCSID, "alice")), "codex", nil)
+	for range 2 {
+		if c.Inspect(ctx, []ChatMessage{{Role: "user", Content: "hi"}}) == nil {
+			t.Fatal("missing verdict after agent rejection")
+		}
+	}
+	if requests.Load() != 3 {
+		t.Fatalf("expected one retry across two inspections, got %d requests", requests.Load())
 	}
 }
 

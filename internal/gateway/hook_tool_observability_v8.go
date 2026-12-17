@@ -378,6 +378,7 @@ func applyGeneratedToolV8Identity(input *observability.SpanToolExecuteInput, obs
 	input.DefenseClawUserEmail = v8UserEmail(meta.UserEmail)
 	meta.applyAgentIdentityTo(input)
 	meta.Identity.applyTo(input)
+	meta.AvcAgent.applyTo(input)
 	input.DefenseClawGuardrailProfileName, input.DefenseClawGuardrailProfileDigest = meta.Profile.Name, meta.Profile.Digest
 	input.DefenseClawGuardrailProfileMatch, input.DefenseClawGuardrailProfileMatchedGroup = meta.Profile.Match, meta.Profile.MatchedGroup
 	input.DefenseClawPolicyID = hookModelV8OptionalID(meta.PolicyID)

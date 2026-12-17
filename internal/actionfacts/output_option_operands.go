@@ -3,7 +3,10 @@
 
 package actionfacts
 
-import "strings"
+import (
+	"strings"
+	"sync"
+)
 
 // find expressions have their own operand grammar. In particular, a word
 // following -name or -printf is data even when it spells -fprint.
@@ -326,10 +329,12 @@ func xxdRevert(args []string) bool {
 // `-namex`) takes the next word as its value, any other text is the value
 // attached (`-c8`, `-l64`, `-s+16`), and a bare letter takes the next word
 // (GAP-2302 pod check10).
-var xxdLongRest = map[byte][]string{
-	'c': {"ols"}, 'g': {"roupsize"}, 'l': {"en"}, 'o': {"ffset"},
-	's': {"eek", "kip"}, 'n': {"ame"},
-}
+var xxdLongRest = sync.OnceValue(func() map[byte][]string {
+	return map[byte][]string{
+		'c': {"ols"}, 'g': {"roupsize"}, 'l': {"en"}, 'o': {"ffset"},
+		's': {"eek", "kip"}, 'n': {"ame"},
+	}
+})
 
 // xxdOptionTakesNextWord reports an xxd option word whose value is the
 // next word.
@@ -345,7 +350,7 @@ func xxdOptionTakesNextWord(arg string) bool {
 		// -R takes the next word; -R with more text is a usage error.
 		return true
 	}
-	rests, takes := xxdLongRest[option[0]]
+	rests, takes := xxdLongRest()[option[0]]
 	if !takes {
 		return false
 	}

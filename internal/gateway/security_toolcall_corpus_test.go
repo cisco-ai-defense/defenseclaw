@@ -237,7 +237,7 @@ func runToolCallCorpusProfile(t *testing.T, connector, profile string, cases []t
 				}
 			}
 
-			owner := semanticOwnerForRule(expectedRuleID)
+			owner := semanticOwnerMetaForRule(expectedRuleID)
 			count := 0
 			var canonical *RuleFinding
 			for index := range findings {

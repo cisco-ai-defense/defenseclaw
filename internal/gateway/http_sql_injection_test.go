@@ -10,27 +10,19 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
 	"github.com/defenseclaw/defenseclaw/internal/config"
-	"github.com/defenseclaw/defenseclaw/internal/guardrail/semantic"
 )
 
 const httpSQLInjectionRuleID = "attack.http_sql_injection"
 
 func TestHTTPSQLInjectionSemanticOwnerAndCEL(t *testing.T) {
-	compiler, err := semantic.NewCompiler()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, code := compiler.Compile(semanticHTTPSQLInjectionExpression); code != semantic.CompileOK {
-		t.Fatalf("compile code=%s", code)
-	}
-	owner := semanticOwners[httpSQLInjectionRuleID]
-	if owner.prerequisite == nil || owner.detectionOnly || !owner.alertOnly {
-		t.Fatalf("owner posture=%+v", owner)
+	owner, ok := semanticOwnerMetadata[httpSQLInjectionRuleID]
+	if !ok || owner.detectionOnly || !owner.alertOnly {
+		t.Fatalf("owner posture=%+v ok=%t", owner, ok)
 	}
 	input := httpSQLInjectionInput(t)
 	facts := actionfacts.Analyze(input)
-	if !owner.eligible(facts) || !facts.Authoritative() {
-		t.Fatalf("exact structured action not owned: %+v", facts)
+	if !facts.Authoritative() {
+		t.Fatalf("exact structured action not authoritative: %+v", facts)
 	}
 	findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
 		Input: input, EnforcementCapable: true,

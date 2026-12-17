@@ -291,11 +291,15 @@ func (l *lifecycle) restoreTamperedHookBinary(ctx context.Context, record *Deplo
 func (l *lifecycle) restoreTamperedMachinePolicy(record *Deployment) bool {
 	env := l.env
 	raw, err := readBounded(env.P(env.Layout.ConfigPath), maxInputBytes)
-	if err != nil || sha256Bytes(raw) != record.ConfigSHA256 || len(record.MachinePolicyConnectors) == 0 {
+	if err != nil || sha256Bytes(raw) != record.ConfigSHA256 {
 		return false
 	}
 	validated, err := env.validateConfig(raw)
 	if err != nil {
+		return false
+	}
+	publicTampered := env.publicPolicyTampered(validated) != ""
+	if len(record.MachinePolicyConnectors) == 0 && !publicTampered {
 		return false
 	}
 	intended, err := env.MachinePolicy.Intended(validated.Loaded)
@@ -308,11 +312,11 @@ func (l *lifecycle) restoreTamperedMachinePolicy(record *Deployment) bool {
 	// The guardian detects byte drift in the drop-ins DefenseClaw owns whole
 	// (Claude Code and Copilot); use those same ownership records before
 	// deciding that ensure is a no-op.
-	tamperedDropIn := false
+	tamperedDropIn := publicTampered
 	if contains(want, enterprisepolicy.ConnectorClaudeCode) || contains(want, enterprisepolicy.ConnectorCopilot) {
 		if manager, ok := env.MachinePolicy.(*policyManager); ok {
 			if opts, err := manager.options(nil); err == nil {
-				tamperedDropIn = len(enterprisepolicy.TamperedDropIns(opts)) != 0
+				tamperedDropIn = tamperedDropIn || len(enterprisepolicy.TamperedDropIns(opts)) != 0
 			}
 		}
 	}
@@ -330,7 +334,7 @@ func (l *lifecycle) restoreTamperedMachinePolicy(record *Deployment) bool {
 		tamperedDropIn = true
 	}
 	result, err := env.MachinePolicy.Verify(validated.Loaded)
-	if isCoded(err, codeMachinePolicy) || (sameStrings(coveredMachinePolicy(want, result), want) && missingClaudeVersionFloor(result) == "" && !tamperedDropIn) {
+	if isCoded(err, codeMachinePolicy) || (sameStrings(coveredMachinePolicy(want, result), want) && missingClaudeVersionFloor(result) == "" && result.PublicPolicyProblem == "" && !tamperedDropIn) {
 		return false
 	}
 	published, err := env.MachinePolicy.Publish(validated.Loaded)
@@ -345,6 +349,12 @@ func (l *lifecycle) restoreTamperedMachinePolicy(record *Deployment) bool {
 				state.Connector, strings.Join(state.Paths, ", "))))
 			restored = true
 		}
+	}
+	if published.PublicPolicyChanged {
+		l.result.Changes = append(l.result.Changes, fmt.Sprintf(
+			"put back DefenseClaw's machine policy summary (%s), which was missing, changed or had untrusted permissions",
+			enterprisepolicy.PublicPolicyPathFor(env.Layout)))
+		restored = true
 	}
 	return restored
 }
@@ -375,6 +385,9 @@ func (e *Env) TamperedFiles() []string {
 		}
 	}
 	if path, ok := enterprisepolicy.TamperedOpenCodeConfig(opts); ok {
+		tampered = append(tampered, path)
+	}
+	if path := e.publicPolicyTampered(nil); path != "" {
 		tampered = append(tampered, path)
 	}
 	for _, path := range tampered {
@@ -420,6 +433,35 @@ func (e *Env) codexRequirementsTampered(validated *validatedConfig) string {
 		return ""
 	}
 	path, _ := enterprisepolicy.TamperedCodexRequirements(opts)
+	return path
+}
+
+// publicPolicyTampered reports the public machine-policy summary path when
+// machine-policy.json is missing, untrusted (for example mode 0666 or
+// non-root owner, GAP-2387) or differs from what the deployed config renders.
+func (e *Env) publicPolicyTampered(validated *validatedConfig) string {
+	manager, ok := e.MachinePolicy.(*policyManager)
+	if !ok {
+		return ""
+	}
+	if validated == nil {
+		record, err := e.loadDeployment()
+		if err != nil || record == nil {
+			return ""
+		}
+		raw, err := readBounded(e.P(e.Layout.ConfigPath), maxInputBytes)
+		if err != nil || sha256Bytes(raw) != record.ConfigSHA256 {
+			return ""
+		}
+		if validated, err = e.validateConfig(raw); err != nil {
+			return ""
+		}
+	}
+	opts, err := manager.options(validated.Loaded)
+	if err != nil {
+		return ""
+	}
+	path, _ := enterprisepolicy.TamperedPublicPolicy(opts, enterprisepolicy.StandaloneConnectors(validated.Loaded))
 	return path
 }
 

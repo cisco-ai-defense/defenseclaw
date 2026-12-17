@@ -1,16 +1,15 @@
 package gemini
 
 import (
+	"encoding/json"
 	"fmt"
+	"github.com/tidwall/sjson"
+	"github.com/valyala/fasthttp"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/bytedance/sonic"
-	"github.com/tidwall/sjson"
-	"github.com/valyala/fasthttp"
 
 	providerUtils "github.com/maximhq/bifrost/core/providers/utils"
 	"github.com/maximhq/bifrost/core/schemas"
@@ -222,7 +221,7 @@ func (provider *GeminiProvider) CachedContentCreate(ctx *schemas.BifrostContext,
 		}
 
 		var err error
-		jsonBody, err = sonic.Marshal(body)
+		jsonBody, err = json.Marshal(body)
 		if err != nil {
 			return nil, providerUtils.NewBifrostOperationError("failed to marshal cached content create body", err)
 		}
@@ -258,7 +257,7 @@ func (provider *GeminiProvider) CachedContentCreate(ctx *schemas.BifrostContext,
 	}
 
 	var geminiResp geminiCachedContent
-	if err := sonic.Unmarshal(respBody, &geminiResp); err != nil {
+	if err := json.Unmarshal(respBody, &geminiResp); err != nil {
 		return nil, providerUtils.NewBifrostOperationError(schemas.ErrProviderResponseUnmarshal, err)
 	}
 
@@ -322,7 +321,7 @@ func (provider *GeminiProvider) cachedContentListByKey(ctx *schemas.BifrostConte
 	}
 
 	var geminiList geminiCachedContentList
-	if err := sonic.Unmarshal(respBody, &geminiList); err != nil {
+	if err := json.Unmarshal(respBody, &geminiList); err != nil {
 		return nil, latency, providerUtils.NewBifrostOperationError(schemas.ErrProviderResponseUnmarshal, err)
 	}
 
@@ -391,7 +390,7 @@ func (provider *GeminiProvider) cachedContentRetrieveByKey(ctx *schemas.BifrostC
 	}
 
 	var geminiResp geminiCachedContent
-	if err := sonic.Unmarshal(respBody, &geminiResp); err != nil {
+	if err := json.Unmarshal(respBody, &geminiResp); err != nil {
 		return nil, latency, providerUtils.NewBifrostOperationError(schemas.ErrProviderResponseUnmarshal, err)
 	}
 
@@ -450,7 +449,7 @@ func (provider *GeminiProvider) cachedContentUpdateByKey(ctx *schemas.BifrostCon
 	jsonBody, useRaw := providerUtils.CheckAndGetRawRequestBody(ctx, request)
 	if !useRaw || len(jsonBody) == 0 {
 		var marshalErr error
-		jsonBody, marshalErr = sonic.Marshal(body)
+		jsonBody, marshalErr = json.Marshal(body)
 		if marshalErr != nil {
 			return nil, 0, providerUtils.NewBifrostOperationError("failed to marshal cached content update body", marshalErr)
 		}
@@ -491,7 +490,7 @@ func (provider *GeminiProvider) cachedContentUpdateByKey(ctx *schemas.BifrostCon
 	}
 
 	var geminiResp geminiCachedContent
-	if err := sonic.Unmarshal(respBody, &geminiResp); err != nil {
+	if err := json.Unmarshal(respBody, &geminiResp); err != nil {
 		return nil, latency, providerUtils.NewBifrostOperationError(schemas.ErrProviderResponseUnmarshal, err)
 	}
 

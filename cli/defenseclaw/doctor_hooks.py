@@ -611,8 +611,55 @@ def _guard_launcher(guard: str) -> str:
     return guard[: len(guard) - len(name)] + "defenseclaw-hook.exe"
 
 
+# The guarded Antigravity start (hookguard.AntigravitySubcommand, issue #1553):
+# per-user Setup writes it on PreToolUse when the guard sits beside a
+# whitespace-free launcher path, avoiding PowerShell -EncodedCommand.
+_ANTIGRAVITY_GUARD_SUBCOMMAND = "launcher-guard-antigravity"
+_ANTIGRAVITY_GUARDED_EVENTS = frozenset({"PreToolUse"})
+
+
+def _antigravity_guarded_start(command: str) -> tuple[str, str] | None:
+    """The guard program and event of an exact guarded Antigravity command, or None.
+
+    The command must be byte for byte what Setup renders: a whitespace-free
+    absolute guard path followed by the event-bound guard argv.
+    """
+    value = command.strip()
+    parts = value.split()
+    if (
+        len(parts) != 8
+        or parts[1] != _ANTIGRAVITY_GUARD_SUBCOMMAND
+        or parts[2] not in _ANTIGRAVITY_GUARDED_EVENTS
+        or parts[3:] != ["hook", "--connector", "antigravity", "--event", parts[2]]
+    ):
+        return None
+    guard, event = parts[0], parts[2]
+    is_drive_abs = (
+        len(guard) >= 3
+        and guard[0].isascii()
+        and guard[0].isalpha()
+        and guard[1] == ":"
+        and guard[2] in "\\/"
+    )
+    if (
+        any(ch in guard for ch in "\"'\r\n\x00|<>")
+        or ntpath.basename(guard).casefold() != HOOK_GUARD_NAME
+        or not (is_drive_abs or (os.name != "nt" and guard.startswith("/")))
+        or not _CMD_DIRECT_TOKEN.fullmatch(event)
+    ):
+        return None
+    if value != " ".join(
+        [guard, _ANTIGRAVITY_GUARD_SUBCOMMAND, event, "hook", "--connector", "antigravity", "--event", event]
+    ):
+        return None
+    return guard, event
+
+
 def _hook_guard_start(command: str, connector: str) -> str:
-    """The hook guard program a guarded Codex or Devin command starts, else ""."""
+    """The hook guard program a guarded Antigravity, Codex or Devin command starts, else ""."""
+    if connector == "antigravity":
+        guarded = _antigravity_guarded_start(command)
+        return guarded[0] if guarded else ""
     if connector == "devin":
         guarded = _devin_guarded_start(command)
         return guarded[0] if guarded else ""
@@ -3506,6 +3553,12 @@ def _command_target(
             # The guarded start reads as the launcher beside the guard; the
             # matrix checks the event it is registered under.
             parts = [_guard_launcher(guarded[0]), *_DEVIN_HOOK_ARGS]
+    elif connector == "antigravity":
+        guarded = _antigravity_guarded_start(value)
+        if guarded is not None:
+            parts = [_guard_launcher(guarded[0]), "hook", "--connector", "antigravity", "--event", guarded[1]]
+        else:
+            parts = _split_windows(value)
     else:
         parts = _split_windows(value)
     if not parts:

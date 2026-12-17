@@ -18,10 +18,10 @@ package connector
 
 import (
 	"fmt"
+	"github.com/defenseclaw/defenseclaw/internal/gateway/connector/connectormeta"
 	"runtime"
 	"strconv"
 	"strings"
-	"sync/atomic"
 
 	"github.com/defenseclaw/defenseclaw/internal/lazyregexp"
 )
@@ -168,22 +168,17 @@ var knownBrokenAgentVersions = map[string][]KnownBrokenAgentVersion{
 // its commit ("Hermes Agent vgit.5bba024 (2026.9.24)").
 var gitBuildReleaseDateRE = lazyregexp.New(`\(([0-9]{4}\.[0-9]{1,2}\.[0-9]{1,2})(?:\.[0-9]+)?\)`)
 
-// strictHookContractResolution restores exact-range matching: a version
-// outside every tested range stays unknown. The Secure Client profile sets
-// it so its version gating does not change.
-var strictHookContractResolution atomic.Bool
-
 // SetStrictHookContractResolution turns exact-range hook contract matching
 // on for this process. The config loader sets it for the Secure Client
 // profile.
 func SetStrictHookContractResolution(enabled bool) {
-	strictHookContractResolution.Store(enabled)
+	connectormeta.SetStrictHookContractResolution(enabled)
 }
 
 // StrictHookContractResolution reports whether this process refuses agent
 // versions newer than every tested range.
 func StrictHookContractResolution() bool {
-	return strictHookContractResolution.Load()
+	return connectormeta.StrictHookContractResolution()
 }
 
 // gitBuildVersionRE matches source-build version strings such as Hermes
@@ -1022,6 +1017,7 @@ func KnownHookContracts(connectorName string) []HookContract {
 }
 
 func hookContractsForOS(connectorName, goos string) []HookContract {
+	ensureBuiltinHookContractsAID()
 	name := normalizeConnectorName(connectorName)
 	contracts := builtinHookContracts[name]
 	out := make([]HookContract, len(contracts))

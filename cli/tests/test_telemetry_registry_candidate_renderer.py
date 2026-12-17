@@ -121,10 +121,7 @@ def _span_record_for_family(
 
 
 def _retagged_view(renderer: ModuleType, view: Any, facts: Mapping[str, Any]) -> Any:
-    typed = renderer._typed_materialized_node(facts)
-    digest = hashlib.sha256(
-        renderer.MATERIALIZED_VIEW_DIGEST_DOMAIN + renderer._canonical_json_bytes(typed)
-    ).hexdigest()
+    digest = renderer._materialized_view_digest(facts)
     return dataclasses.replace(view, facts=facts, typed_canonical_json_sha256=digest)
 
 
@@ -436,7 +433,7 @@ def test_candidate_enrichment_is_complete_typed_and_recursively_immutable(
         "registry_relative",
     }
     structured_fields = [item for item in index.enriched_fields.values() if item.context == "structured"]
-    assert len(structured_fields) == 92
+    assert len(structured_fields) == 95
     assert all(
         item.path_kind == "registry_relative"
         and item.input_placement == "structured_input"

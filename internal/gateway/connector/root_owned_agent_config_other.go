@@ -55,32 +55,21 @@ func RootOwnedAgentConfigPaths(dataDir string) []string {
 	opts := SetupOpts{DataDir: dataDir}
 	seen := map[string]struct{}{}
 	var found []string
-	registry := NewDefaultRegistry()
-	for _, name := range registry.Names() {
-		conn, ok := registry.Get(name)
-		if !ok {
+	for _, path := range builtinAgentConfigCandidatePaths(opts) {
+		path = filepath.Clean(path)
+		if !filepath.IsAbs(path) || path == home || !managedPathWithin(path, home) {
 			continue
 		}
-		candidates := HookConfigPathsForConnector(conn, opts)
-		if provider, ok := conn.(AgentPathProvider); ok {
-			candidates = append(candidates, provider.AgentPaths(opts).PatchedFiles...)
+		rel, err := filepath.Rel(home, path)
+		if err != nil {
+			continue
 		}
-		for _, path := range candidates {
-			path = filepath.Clean(path)
-			if !filepath.IsAbs(path) || path == home || !managedPathWithin(path, home) {
-				continue
-			}
-			rel, err := filepath.Rel(home, path)
-			if err != nil {
-				continue
-			}
-			owned := rootOwnedUnder(physicalHome, strings.Split(rel, string(filepath.Separator)))
-			if _, dup := seen[owned]; owned == "" || dup {
-				continue
-			}
-			seen[owned] = struct{}{}
-			found = append(found, owned)
+		owned := rootOwnedUnder(physicalHome, strings.Split(rel, string(filepath.Separator)))
+		if _, dup := seen[owned]; owned == "" || dup {
+			continue
 		}
+		seen[owned] = struct{}{}
+		found = append(found, owned)
 	}
 	sort.Strings(found)
 	return found
@@ -114,4 +103,40 @@ func rootOwnedUnder(dir string, names []string) string {
 		}
 	}
 	return ""
+}
+
+// builtinAgentConfigCandidatePaths lists the user-home hook config and patched
+// files of every built-in connector without instantiating NewDefaultRegistry,
+// so defenseclaw-hook does not link connector Setup/Teardown or embedded
+// templates. Parity is pinned by TestRootOwnedAgentConfigCandidatePathsMatchesRegistry.
+func builtinAgentConfigCandidatePaths(opts SetupOpts) []string {
+	candidates := []string{
+		resolveOpenClawPaths(opts.OpenClawHome, opts.OpenClawConfigPath, opts.OpenClawPluginDir).config,
+		zeptoClawConfigPath(),
+		claudeCodeSettingsPath(),
+		codexConfigPath(),
+		cursorHooksPath(opts),
+		devinHooksPath(opts),
+		copilotHooksPath(opts),
+		antigravityHooksPath(opts),
+		opencodePluginPath(opts),
+		ampPluginPath(opts),
+		kiroHooksPath(opts),
+		kiroManagedAgentPath(),
+		kiroSettingsPath(),
+	}
+	if workspace := kiroWorkspaceHooksPath(opts); workspace != "" && !kiroManaged(opts) {
+		candidates = append(candidates, workspace)
+	}
+	if custom := kiroConfiguredDefaultAgentPath(); custom != "" && !kiroManaged(opts) {
+		candidates = append(candidates, custom)
+	}
+	if hermesCfg := hermesConfigPath(opts); hermesCfg != "" && validateHermesWindowsConfigPath(hermesCfg) == nil {
+		candidates = append(candidates,
+			hermesCfg,
+			filepath.Join(filepath.Dir(hermesCfg), HermesAllowlistFileName),
+		)
+		candidates = append(candidates, hermesProfileConfigPaths(opts)...)
+	}
+	return uniqueNonEmptyStrings(candidates)
 }

@@ -1411,7 +1411,11 @@ func (s *Sidecar) readEndpointHealthCMID(ctx context.Context) (ok bool, lastSucc
 	}
 	// Read the last consumer token before probing, so the probe's own token
 	// does not stand in for a consumer's.
-	lastSuccess = cloudreg.LastTokenAt(provider)
+	cached := provider
+	if attributable, ok := provider.(avcAgentTokenProvider); ok {
+		cached = attributable.Provider
+	}
+	lastSuccess = cloudreg.LastTokenAt(cached)
 	_, err := endpointHealthRead(ctx, endpointHealthSourceTimeout, func(ctx context.Context) (struct{}, error) {
 		// The token itself is discarded here.
 		_, err := provider.Token(ctx)

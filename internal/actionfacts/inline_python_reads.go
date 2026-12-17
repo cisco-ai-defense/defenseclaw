@@ -3,7 +3,10 @@
 
 package actionfacts
 
-import "strings"
+import (
+	"strings"
+	"sync"
+)
 
 // pythonCodeOnlyReads reports inline Python code that is PROVEN to write
 // nothing (rel-1-0-10:GAP-0104, GAP-0244, GAP-0269). The proof is a match
@@ -51,10 +54,12 @@ var (
 	// sys.path for -c and stdin code, the same trust the shell tools carry.
 	pythonReadModules = pythonReadSet("json sys tomllib pathlib hashlib")
 	// pythonReadFromImports lists the names "from module import name" may bind.
-	pythonReadFromImports = map[string]map[string]bool{
-		"pathlib": pythonReadSet("Path"),
-		"hashlib": pythonReadSet("sha256"),
-	}
+	pythonReadFromImports = sync.OnceValue(func() map[string]map[string]bool {
+		return map[string]map[string]bool{
+			"pathlib": pythonReadSet("Path"),
+			"hashlib": pythonReadSet("sha256"),
+		}
+	})
 	// pythonReadCallees are the dotted module functions that may be called.
 	pythonReadCallees = pythonReadSet("json.load json.loads tomllib.load tomllib.loads pathlib.Path hashlib.sha256")
 	// pythonReadBuiltins are the builtins that may be called. open is
@@ -239,7 +244,7 @@ func (p *pythonReadParser) statement() bool {
 		}
 	case p.word("from"):
 		module, ok := p.name()
-		names := pythonReadFromImports[module]
+		names := pythonReadFromImports()[module]
 		if !ok || names == nil || !p.word("import") {
 			return false
 		}

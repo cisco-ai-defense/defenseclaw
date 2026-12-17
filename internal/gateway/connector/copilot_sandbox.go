@@ -46,10 +46,6 @@ var copilotSandboxStartupEnv = map[string]string{
 	"COPILOT_AUTO_UPDATE": "false",
 }
 
-func init() {
-	registerHookOnlySandboxRenderer("copilot", renderCopilotSandboxArtifacts)
-}
-
 // renderCopilotSandboxArtifacts renders the Copilot overlay: the sandbox hook
 // scripts, the root-owned policy.d hook document for every event of the
 // resolved contract, the managed settings that admit only managed hooks, and

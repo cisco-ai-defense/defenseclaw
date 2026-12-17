@@ -9,53 +9,44 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
 	"github.com/defenseclaw/defenseclaw/internal/config"
-	"github.com/defenseclaw/defenseclaw/internal/guardrail/semantic"
 )
 
 func TestSQLClientShellEscapeSemanticOwnersAndCEL(t *testing.T) {
 	tests := []struct {
-		name       string
-		ruleID     string
-		expression string
-		command    string
-		client     actionfacts.SQLClientShellEscapeClient
+		name    string
+		ruleID  string
+		command string
+		client  actionfacts.SQLClientShellEscapeClient
 	}{
 		{
 			name: "SQLite", ruleID: "exec.sqlite_client_shell_escape",
-			expression: semanticSQLiteClientShellEscapeExpression,
-			command:    `sqlite3 app.db '.shell /bin/sh'`, client: actionfacts.SQLClientShellEscapeSQLite,
+			command: `sqlite3 app.db '.shell /bin/sh'`, client: actionfacts.SQLClientShellEscapeSQLite,
 		},
 		{
 			name: "MySQL", ruleID: "exec.mysql_client_shell_escape",
-			expression: semanticMySQLClientShellEscapeExpression,
-			command:    `mysql --database=app --execute='\! /bin/bash'`, client: actionfacts.SQLClientShellEscapeMySQL,
+			command: `mysql --database=app --execute='\! /bin/bash'`, client: actionfacts.SQLClientShellEscapeMySQL,
 		},
-	}
-	compiler, err := semantic.NewCompiler()
-	if err != nil {
-		t.Fatal(err)
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			if _, code := compiler.Compile(test.expression); code != semantic.CompileOK {
-				t.Fatalf("compile code=%s", code)
-			}
-			owner, ok := semanticOwners[test.ruleID]
-			if !ok || owner.prerequisite == nil || !owner.alertOnly || owner.detectionOnly {
+			owner, ok := semanticOwnerMetadata[test.ruleID]
+			if !ok || !owner.alertOnly || owner.detectionOnly {
 				t.Fatalf("owner=%+v exists=%t", owner, ok)
 			}
 			input := actionfacts.Input{Tool: "shell", Command: test.command, CWD: "/repo"}
 			facts := actionfacts.Analyze(input)
-			if !owner.eligible(facts) || !facts.Authoritative() || !facts.EnforcementEligible() {
-				t.Fatalf("exact escape not owned/enforceable: %+v", facts)
+			if !facts.Authoritative() || !facts.EnforcementEligible() {
+				t.Fatalf("exact escape not authoritative/enforceable: %+v", facts)
 			}
 			escapes := actionfacts.ExactSQLClientShellEscapes(facts)
 			if len(escapes) != 1 || escapes[0].Client != test.client {
 				t.Fatalf("escapes=%+v", escapes)
 			}
-			proof, owned := trustedSemanticOwnerFindingProof(test.ruleID, input, facts)
-			if !owned || !proof.authorizes(test.ruleID) {
-				t.Fatalf("semantic proof=%+v owned=%t", proof, owned)
+			findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+				Input: input, LegacyText: test.command, EnforcementCapable: true,
+			})
+			if matched := findingWithID(findings, test.ruleID); matched == nil || !matched.contributesToAlertOnly() || matched.contributesToEnforcement() {
+				t.Fatalf("semantic finding=%+v all=%v", matched, FindingStrings(findings))
 			}
 			if findingWithID(scanTrustedRulesForProfile(t, "strict", test.command, "shell"), test.ruleID) != nil {
 				t.Fatalf("raw text scanner authorized %s", test.ruleID)

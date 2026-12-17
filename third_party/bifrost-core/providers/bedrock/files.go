@@ -1,14 +1,13 @@
 package bedrock
 
 import (
+	"encoding/json"
 	"fmt"
+	"github.com/maximhq/bifrost/core/schemas"
 	"html"
 	"net/url"
 	"strings"
 	"time"
-
-	"github.com/bytedance/sonic"
-	"github.com/maximhq/bifrost/core/schemas"
 )
 
 // escapeS3KeyForURL escapes each segment of an S3 key path individually.
@@ -60,7 +59,7 @@ type S3Object struct {
 func parseS3ListResponse(body []byte, resp *S3ListObjectsResponse) error {
 	// S3 returns XML, so we need to parse it
 	// Try JSON first (some S3-compatible services return JSON)
-	if err := sonic.Unmarshal(body, resp); err == nil && len(resp.Contents) > 0 {
+	if err := json.Unmarshal(body, resp); err == nil && len(resp.Contents) > 0 {
 		return nil
 	}
 

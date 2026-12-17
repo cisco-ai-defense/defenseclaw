@@ -482,7 +482,7 @@ func TestGAP0535UnresolvedShellBodyIsRecorded(t *testing.T) {
 				}
 			}
 			// A shell running a script whose path is dynamic has no -c body.
-			if out := gap0437Hook(t, hook, cwd, p.name+"script", `bash "$f"`); gap0526Names(out, unresolvedBodyTitle) {
+			if out := gap0437Hook(t, hook, cwd, p.name+"script", `bash "$f"`); gap0526Names(out, v2UnresolvedBodyTitle) {
 				t.Errorf("%s: a script run is recorded as an unresolved body: %v", p.name, out)
 			}
 		})

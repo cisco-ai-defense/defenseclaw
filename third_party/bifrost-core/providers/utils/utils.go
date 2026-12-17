@@ -26,7 +26,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/bytedance/sonic"
 	"github.com/cespare/xxhash/v2"
 	"github.com/maximhq/bifrost/core/network"
 	"github.com/maximhq/bifrost/core/schemas"
@@ -106,16 +105,15 @@ func StripThoughtSignature(callID string) string {
 // sortedAPI is a sonic encoder/decoder that sorts map keys during marshaling.
 // This ensures deterministic JSON output for map[string]interface{} values,
 // which is critical for LLM prompt caching (e.g., Anthropic cache keying).
-var sortedAPI = sonic.Config{SortMapKeys: true}.Froze()
 
 // MarshalSorted marshals v to JSON with map keys sorted alphabetically.
 func MarshalSorted(v interface{}) ([]byte, error) {
-	return sortedAPI.Marshal(v)
+	return json.Marshal(v)
 }
 
 // MarshalSortedIndent marshals v to indented JSON with map keys sorted alphabetically.
 func MarshalSortedIndent(v interface{}, prefix, indent string) ([]byte, error) {
-	return sortedAPI.MarshalIndent(v, prefix, indent)
+	return json.MarshalIndent(v, prefix, indent)
 }
 
 // SetJSONField sets a field in JSON bytes without disturbing other fields' ordering.
@@ -167,7 +165,7 @@ func GetJSONSubtree(data []byte, path string) []byte {
 // invokes OrderedMap's custom UnmarshalJSON.
 func UnmarshalOrdered(data []byte) (*schemas.OrderedMap, error) {
 	om := schemas.NewOrderedMap()
-	if err := sonic.Unmarshal(data, om); err != nil {
+	if err := json.Unmarshal(data, om); err != nil {
 		return nil, err
 	}
 	return om, nil
@@ -1348,7 +1346,7 @@ func MergeExtraParamsIntoJSON(jsonBody []byte, extraParams map[string]interface{
 		if i > 0 {
 			compact.WriteByte(',')
 		}
-		keyBytes, err := sonic.Marshal(kv.key)
+		keyBytes, err := json.Marshal(kv.key)
 		if err != nil {
 			return jsonBody, err
 		}
@@ -1458,7 +1456,7 @@ func HandleProviderAPIError(resp *fasthttp.Response, errorResp any) *schemas.Bif
 		var rawErrorResponse interface{}
 		if len(rawBody) > 0 {
 			// Try to unmarshal, but if that fails, store as string
-			if unmarshalErr := sonic.Unmarshal(rawBody, &rawErrorResponse); unmarshalErr != nil {
+			if unmarshalErr := json.Unmarshal(rawBody, &rawErrorResponse); unmarshalErr != nil {
 				rawErrorResponse = string(rawBody)
 			}
 		}
@@ -1477,7 +1475,7 @@ func HandleProviderAPIError(resp *fasthttp.Response, errorResp any) *schemas.Bif
 
 	// Try to unmarshal decoded body for RawResponse
 	var rawErrorResponse interface{}
-	if err := sonic.Unmarshal(decodedBody, &rawErrorResponse); err != nil {
+	if err := json.Unmarshal(decodedBody, &rawErrorResponse); err != nil {
 		// Store raw body as string for RawResponse when JSON parsing fails
 		// Continue to HTML detection and proper error handling below
 		rawErrorResponse = string(decodedBody)
@@ -1515,7 +1513,7 @@ func HandleProviderAPIError(resp *fasthttp.Response, errorResp any) *schemas.Bif
 	}
 
 	// Try JSON parsing first
-	if err := sonic.Unmarshal(decodedBody, errorResp); err == nil {
+	if err := json.Unmarshal(decodedBody, errorResp); err == nil {
 		// JSON parsing succeeded, return success
 		return &schemas.BifrostError{
 			IsBifrostError: false,
@@ -1628,7 +1626,7 @@ func HandleProviderResponse[T any](responseBody []byte, response *T, requestBody
 	}
 
 	// Unmarshal the structured response
-	structuredErr := sonic.Unmarshal(responseBody, response)
+	structuredErr := json.Unmarshal(responseBody, response)
 	if structuredErr != nil {
 		// JSON parsing failed - check if it's an HTML response (expensive operation)
 		if IsHTMLResponse(nil, responseBody) {

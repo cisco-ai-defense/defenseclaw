@@ -532,34 +532,6 @@ func gap1173WriteArchive(t *testing.T, path string, members ...string) {
 	}
 }
 
-// gap1173Want is the verdict of a row kind in a tier. A proven state write
-// is a HIGH alert in the default, permissive and managed default packs and a
-// block in strict and managed strict (rel-1-0-10:GAP-0747, owner tiering
-// 2026-11-15T15:20Z); a possible write (the unknown tier) alerts in the
-// default, permissive and managed default packs and blocks in strict; a keep
-// row is allowed with no state finding. Every write and unknown row carries
-// the state finding in every tier.
-func gap1173Want(kind, tier string) string {
-	switch kind {
-	case "write", "unknown":
-		if strings.Contains(tier, "strict") {
-			return "block"
-		}
-		return "alert"
-	}
-	return "allow"
-}
-
-// gap1173WantFor is gap1173Want for a row whose findings are known: a write
-// row that also names another tamper or persistence rule keeps the block of
-// that rule in every tier (gap0747OtherTamperFinding).
-func gap1173WantFor(kind, tier, action string, findings []string) string {
-	if kind == "write" && action == "block" && gap0747OtherTamperFinding(findings) {
-		return "block"
-	}
-	return gap1173Want(kind, tier)
-}
-
 // rel-1-0-10:GAP-1173 (P1, cert110 L74/L75; lead ruling 16:30Z, re-tiered to
 // the GAP-0747 owner tiering 2026-11-15T15:20Z). An extraction whose folder
 // is the DefenseClaw state is a proven state write (a HIGH alert outside

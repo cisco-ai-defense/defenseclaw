@@ -261,10 +261,14 @@ func TestContextualSSHKeyHomePositionAndDriveMounts(t *testing.T) {
 		"/c/users/bob/projects/.ssh/id_rsa":   false,
 		"/cygdrive/c/users/bob/x/.ssh/id_rsa": false,
 	} {
-		facts := actionfacts.Facts{}
-		candidate := actionfacts.PathFact{Value: value, Normalized: value, Absolute: true, Access: actionfacts.PathAccessRead}
-		if got := matchesContextualSSHPrivateKey(facts, candidate); got != want {
-			t.Errorf("%s: an account key = %t, want %t", value, got, want)
+		cmd := "cat " + value
+		input := actionfacts.Input{Tool: "Bash", Command: cmd, CWD: "/work", ActiveHome: "/home/alice", DialectHint: actionfacts.DialectPOSIX}
+		findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+			Input: input, LegacyText: cmd, Connector: "claudecode", EnforcementCapable: true,
+		})
+		got := findingWithID(findings, "PATH-SSH-KEY") != nil
+		if got != want {
+			t.Errorf("%s: an account key = %t, want %t (findings=%v)", value, got, want, FindingStrings(findings))
 		}
 	}
 	for value, want := range map[string]string{"/c": "c:/", "/c/x": "c:/x", "/cygdrive/d/y": "d:/y", "/x1": "", "/home/u": ""} {

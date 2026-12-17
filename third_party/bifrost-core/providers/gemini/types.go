@@ -2,6 +2,7 @@
 package gemini
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -12,7 +13,6 @@ import (
 	"time"
 
 	"cloud.google.com/go/civil"
-	"github.com/bytedance/sonic"
 	providerUtils "github.com/maximhq/bifrost/core/providers/utils"
 	"github.com/maximhq/bifrost/core/schemas"
 )
@@ -333,7 +333,7 @@ func (i *Interval) UnmarshalJSON(data []byte) error {
 		Alias: (*Alias)(i),
 	}
 
-	if err := sonic.Unmarshal(data, &aux); err != nil {
+	if err := json.Unmarshal(data, &aux); err != nil {
 		return err
 	}
 
@@ -396,7 +396,7 @@ func (g *GoogleSearch) UnmarshalJSON(data []byte) error {
 		Alias: (*Alias)(g),
 	}
 
-	if err := sonic.Unmarshal(data, aux); err != nil {
+	if err := json.Unmarshal(data, aux); err != nil {
 		return err
 	}
 
@@ -780,7 +780,7 @@ func (t *Tool) UnmarshalJSON(data []byte) error {
 		Alias: (*Alias)(t),
 	}
 
-	if err := sonic.Unmarshal(data, aux); err != nil {
+	if err := json.Unmarshal(data, aux); err != nil {
 		return err
 	}
 
@@ -999,19 +999,23 @@ type Schema struct {
 
 type flexibleSchemaInt64 int64
 
-var schemaIntegerJSON = sonic.Config{UseInt64: true}.Froze()
-
 func (i *flexibleSchemaInt64) UnmarshalJSON(data []byte) error {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
 	var value any
-	if err := schemaIntegerJSON.Unmarshal(data, &value); err != nil {
+	if err := dec.Decode(&value); err != nil {
 		return fmt.Errorf("invalid schema integer constraint: %w", err)
 	}
 
 	switch typedValue := value.(type) {
 	case nil:
 		return nil
-	case int64:
-		*i = flexibleSchemaInt64(typedValue)
+	case json.Number:
+		parsed, err := typedValue.Int64()
+		if err != nil {
+			return fmt.Errorf("invalid schema integer constraint %q: %w", typedValue.String(), err)
+		}
+		*i = flexibleSchemaInt64(parsed)
 		return nil
 	case string:
 		parsed, err := strconv.ParseInt(typedValue, 10, 64)
@@ -1049,7 +1053,7 @@ func (s *Schema) UnmarshalJSON(data []byte) error {
 
 	var aux schemaAlias
 	withConstraints := schemaWithFlexibleConstraints{schemaAlias: &aux}
-	if err := sonic.Unmarshal(data, &withConstraints); err != nil {
+	if err := json.Unmarshal(data, &withConstraints); err != nil {
 		return err
 	}
 
@@ -1119,7 +1123,7 @@ func (p *PrebuiltVoiceConfig) UnmarshalJSON(data []byte) error {
 		VoiceName string `json:"voice_name,omitempty"`
 	}
 	var aux Alias
-	if err := sonic.Unmarshal(data, &aux); err != nil {
+	if err := json.Unmarshal(data, &aux); err != nil {
 		return err
 	}
 	p.VoiceName = aux.VoiceName
@@ -1148,7 +1152,7 @@ func (v *VoiceConfig) UnmarshalJSON(data []byte) error {
 		PrebuiltVoiceConfig *PrebuiltVoiceConfig `json:"prebuilt_voice_config,omitempty"`
 	}
 	var aux Alias
-	if err := sonic.Unmarshal(data, &aux); err != nil {
+	if err := json.Unmarshal(data, &aux); err != nil {
 		return err
 	}
 	v.PrebuiltVoiceConfig = aux.PrebuiltVoiceConfig
@@ -1216,7 +1220,7 @@ func (tc *GenerationConfigThinkingConfig) UnmarshalJSON(data []byte) error {
 	}
 
 	var aux Alias
-	if err := sonic.Unmarshal(data, &aux); err != nil {
+	if err := json.Unmarshal(data, &aux); err != nil {
 		return err
 	}
 
@@ -1370,7 +1374,7 @@ func (p *Part) UnmarshalJSON(data []byte) error {
 	}
 
 	var aux PartAlias
-	if err := sonic.Unmarshal(data, &aux); err != nil {
+	if err := json.Unmarshal(data, &aux); err != nil {
 		return err
 	}
 
@@ -1438,7 +1442,7 @@ func (b *Blob) UnmarshalJSON(data []byte) error {
 	}
 
 	var aux BlobAlias
-	if err := sonic.Unmarshal(data, &aux); err != nil {
+	if err := json.Unmarshal(data, &aux); err != nil {
 		return err
 	}
 
@@ -1541,7 +1545,7 @@ func (f *FileData) UnmarshalJSON(data []byte) error {
 	}
 
 	var aux FileDataAlias
-	if err := sonic.Unmarshal(data, &aux); err != nil {
+	if err := json.Unmarshal(data, &aux); err != nil {
 		return err
 	}
 
@@ -1711,7 +1715,7 @@ type dateJSON civil.Date
 
 func (d *dateJSON) UnmarshalJSON(data []byte) error {
 	m := make(map[string]int)
-	if err := sonic.Unmarshal(data, &m); err != nil {
+	if err := json.Unmarshal(data, &m); err != nil {
 		return fmt.Errorf("failed to unmarshal date from map: %w", err)
 	}
 
@@ -1758,7 +1762,7 @@ func (c *Citation) UnmarshalJSON(data []byte) error {
 		Alias: (*Alias)(c),
 	}
 
-	if err := sonic.Unmarshal(data, &aux); err != nil {
+	if err := json.Unmarshal(data, &aux); err != nil {
 		return err
 	}
 
@@ -2088,7 +2092,7 @@ func (g *GenerateContentResponse) UnmarshalJSON(data []byte) error {
 		Alias: (*Alias)(g),
 	}
 
-	if err := sonic.Unmarshal(data, &aux); err != nil {
+	if err := json.Unmarshal(data, &aux); err != nil {
 		return err
 	}
 
@@ -2226,7 +2230,7 @@ func (g *GeminiBatchStats) UnmarshalJSON(data []byte) error {
 		PendingRequestCount    string `json:"pendingRequestCount"`
 		SuccessfulRequestCount string `json:"successfulRequestCount"`
 	}
-	if err := sonic.Unmarshal(data, &raw); err != nil {
+	if err := json.Unmarshal(data, &raw); err != nil {
 		return err
 	}
 	if raw.RequestCount != "" {
@@ -2588,7 +2592,7 @@ func (v *VideoImageData) UnmarshalJSON(data []byte) error {
 	}
 
 	var aux VideoImageDataAlias
-	if err := sonic.Unmarshal(data, &aux); err != nil {
+	if err := json.Unmarshal(data, &aux); err != nil {
 		return err
 	}
 
@@ -2886,7 +2890,7 @@ func (f *GeminiFileUploadHandlerReqFile) UnmarshalJSON(data []byte) error {
 		DisplayNameSnake string `json:"display_name"`
 	}
 	var alias Alias
-	if err := sonic.Unmarshal(data, &alias); err != nil {
+	if err := json.Unmarshal(data, &alias); err != nil {
 		return err
 	}
 	// Prefer camelCase over snake_case

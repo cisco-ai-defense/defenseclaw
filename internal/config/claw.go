@@ -36,7 +36,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/agentpaths"
 	"github.com/defenseclaw/defenseclaw/internal/claudecodepath"
 	"github.com/defenseclaw/defenseclaw/internal/envvars"
-	gatewayconnector "github.com/defenseclaw/defenseclaw/internal/gateway/connector"
+	gatewayconnector "github.com/defenseclaw/defenseclaw/internal/gateway/connector/connectormeta"
 	"github.com/defenseclaw/defenseclaw/internal/hermespath"
 	"github.com/defenseclaw/defenseclaw/internal/jsonc"
 	"github.com/defenseclaw/defenseclaw/internal/legacyconnector"

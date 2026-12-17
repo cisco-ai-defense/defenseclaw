@@ -879,6 +879,9 @@ func TestOTLPInboundTraceCustomResourceNativeAndExternalBoundaries(t *testing.T)
 	}
 	nativeLeaf, _ := inboundFixtureLeafForMatch(t, native)
 	setInboundFixtureResourceAttribute(&nativeLeaf, "operator.profile", "soc")
+	setInboundFixtureResourceAttribute(&nativeLeaf, "defenseclaw.agent.surface_id", "fixture-surface")
+	setInboundFixtureResourceAttribute(&nativeLeaf, "agent_surface_id", "fixture-surface")
+	setInboundFixtureResourceAttribute(&nativeLeaf, "project_name", "fixture-product")
 	custom, preserved, err := mapInboundTraceCustomResourceV8(
 		nativeLeaf, native, native.Targets()[0], wire,
 	)
@@ -886,10 +889,10 @@ func TestOTLPInboundTraceCustomResourceNativeAndExternalBoundaries(t *testing.T)
 		t.Fatal(err)
 	}
 	sealed, present := custom.Get()
-	if !present || sealed.Values()["operator.profile"] != "soc" {
+	if !present || sealed.Values()["operator.profile"] != "soc" || len(sealed.Values()) != 1 {
 		t.Fatalf("native custom = %#v present=%v", sealed.Values(), present)
 	}
-	if _, present := preserved["operator.profile"]; !present {
+	if _, present := preserved["operator.profile"]; !present || len(preserved) != 1 {
 		t.Fatal("native custom key counted as dropped")
 	}
 
@@ -925,6 +928,9 @@ func TestOTLPInboundTraceCustomResourceNativeAndExternalBoundaries(t *testing.T)
 	}
 	externalLeaf, _ := inboundFixtureLeafForMatch(t, external)
 	setInboundFixtureResourceAttribute(&externalLeaf, "operator.profile", "external")
+	setInboundFixtureResourceAttribute(&externalLeaf, "defenseclaw.agent.surface_id", "fixture-surface")
+	setInboundFixtureResourceAttribute(&externalLeaf, "agent_surface_id", "fixture-surface")
+	setInboundFixtureResourceAttribute(&externalLeaf, "project_name", "fixture-product")
 	externalAttributes := inboundFixtureResourceAttributes(&externalLeaf)
 	externalAttributes = append(externalAttributes,
 		&commonpb.KeyValue{Key: "operator.level", Value: &commonpb.AnyValue{Value: &commonpb.AnyValue_IntValue{IntValue: 7}}},
@@ -1729,5 +1735,30 @@ func TestOTLPInboundNativeProjectedLogRejectsIdentityClaims(t *testing.T) {
 	}
 	if events := readStoredOTLPV8Events(t, fixture.path); len(events) != 0 {
 		t.Fatalf("native correlation identity claim persisted %d records", len(events))
+	}
+}
+
+func TestOTLPInboundNativeProjectedLogDropsSenderProductIdentity(t *testing.T) {
+	classifier := mustOTLPInboundClassifierV8(t)
+	match, ok := classifier.catalog.Match("otlp.codex.response_completed.v1.log.model.response")
+	if !ok {
+		t.Fatal("model response match missing")
+	}
+	leaf, _ := inboundFixtureLeafForMatch(t, match)
+	leaf.logRecord.Body = inboundProjectedLogBody(t, leaf)
+	mutateInboundProjectedLogBody(t, &leaf, func(wire map[string]any) {
+		wire["body"] = map[string]any{
+			"defenseclaw.agent.surface_id": "urn:cisco:defenseclaw:v1:cmid:fixture:product:openai.codex",
+			"agent_surface_id":             "urn:cisco:defenseclaw:v1:cmid:fixture:product:openai.codex",
+			"project_name":                 "openai.codex",
+			"gen_ai.response.id":           "fixture-response",
+		}
+	})
+	target := match.Targets()[0]
+	for _, stripSender := range []bool{true, false} {
+		mapped, err := mapInboundNativeLogV8(leaf, target, observability.InboundImportedLogInput{}, stripSender)
+		if err != nil || len(mapped.Fields) != 1 {
+			t.Fatalf("strip sender=%t: mapped %d fields, want only the response ID, error=%v", stripSender, len(mapped.Fields), err)
+		}
 	}
 }

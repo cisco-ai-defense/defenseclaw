@@ -15,6 +15,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/defenseclaw/defenseclaw/internal/avcagentid"
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/gatewaylog"
 	"github.com/defenseclaw/defenseclaw/internal/observability/delivery"
@@ -348,6 +349,7 @@ func projectManagedVerdict(
 			managedStringAttribute("defenseclaw.verdict.rule_ids", strings.Join(ruleIDs, ",")))
 	}
 	projectManagedVerdictUser(event, body, projection)
+	projectManagedVerdictAvcAgent(body, projection)
 	return true
 }
 
@@ -378,6 +380,27 @@ func projectManagedVerdictUser(event *gatewaylog.Event, body map[string]any, pro
 		if value := managedString(body, field.key, field.max); value != "" {
 			projection.attributes = append(projection.attributes, managedStringAttribute(field.key, value))
 		}
+	}
+}
+
+// projectManagedVerdictAvcAgent carries the verdict record's AI Defense
+// 2.0 agent install attributes onto the log record's attributes, beside its
+// user. A record without them (every record outside those contracts) gets
+// none; a malformed value is skipped and never rejects the record.
+func projectManagedVerdictAvcAgent(body map[string]any, projection *managedCompatibilityProjection) {
+	if id := managedString(body, "defenseclaw.agent.surface_id", 300); avcagentid.IsProductSurfaceID(id) {
+		projection.attributes = append(projection.attributes, managedStringAttribute("defenseclaw.agent.surface_id", id))
+	}
+	if id := managedString(body, "defenseclaw.agent.avc.agent_id", 1024); avcagentid.ValidID(id) {
+		projection.attributes = append(projection.attributes, managedStringAttribute("defenseclaw.agent.avc.agent_id", id))
+	}
+	switch resolution := managedString(body, "defenseclaw.agent.avc.resolution", 16); resolution {
+	case "resolved", "ambiguous", "unresolved":
+		projection.attributes = append(projection.attributes, managedStringAttribute("defenseclaw.agent.avc.resolution", resolution))
+	}
+	class := managedString(body, "defenseclaw.agent.class.id", 90)
+	if slug, ok := strings.CutPrefix(class, avcagentid.ClassIDPrefix); ok && avcagentid.ClassID(slug) == class {
+		projection.attributes = append(projection.attributes, managedStringAttribute("defenseclaw.agent.class.id", class))
 	}
 }
 

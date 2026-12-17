@@ -17,14 +17,14 @@ import (
 const structuredCredentialExtractRuleID = "secrets.structured_credential_extract"
 
 func TestStructuredCredentialExtractOwnerIsAlertOnly(t *testing.T) {
-	owner := semanticOwners[structuredCredentialExtractRuleID]
-	if owner.prerequisite == nil || owner.detectionOnly || !owner.alertOnly {
-		t.Fatalf("owner posture=%+v", owner)
+	owner, ok := semanticOwnerMetadata[structuredCredentialExtractRuleID]
+	if !ok || owner.detectionOnly || !owner.alertOnly {
+		t.Fatalf("owner posture=%+v ok=%t", owner, ok)
 	}
 	input := structuredCredentialInput(t, "ssh_keys")
 	facts := actionfacts.Analyze(input)
-	if !owner.eligible(facts) || !facts.Authoritative() {
-		t.Fatalf("exact credential extraction not owned: %+v", facts)
+	if !facts.Authoritative() {
+		t.Fatalf("exact credential extraction not authoritative: %+v", facts)
 	}
 	findings := dispatchTrustedAction(t.Context(), trustedActionRequest{Input: input, EnforcementCapable: true})
 	matched := findingWithID(findings, structuredCredentialExtractRuleID)

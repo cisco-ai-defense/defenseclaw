@@ -2288,6 +2288,63 @@ class WindowsHookDoctorTests(unittest.TestCase):
                 self.assertEqual(check.state, "stale", check.detail)
                 self.assertIn(expected, check.detail)
 
+    def _antigravity_guarded_config(self) -> tuple[Path, Path, Path]:
+        install = self.root / "Install"
+        install.mkdir(parents=True, exist_ok=True)
+        runtime = install / "defenseclaw-hook.exe"
+        runtime.write_bytes(b"MZ" + b"\x00" * 64)
+        guard = install / "defenseclaw-hook-guard.exe"
+        guard.write_bytes(b"MZ" + b"\x00" * 64)
+        document: dict[str, object] = {}
+        for event, uses_matcher in doctor_hooks._ANTIGRAVITY_REQUIRED_HOOKS.items():
+            if event == "PreToolUse":
+                command = f"{guard} launcher-guard-antigravity PreToolUse hook --connector antigravity --event PreToolUse"
+            else:
+                command = f"{runtime} hook --connector antigravity --event {event}"
+            handler = {"type": "command", "command": command, "timeout": doctor_hooks._ANTIGRAVITY_GUARD.timeout}
+            entry = {"matcher": "*", "hooks": [handler]} if uses_matcher else handler
+            document[f"defenseclaw-antigravity-{event.lower()}"] = {event: [entry]}
+        config = self.profile / ".gemini" / "config" / "hooks.json"
+        config.parent.mkdir(parents=True, exist_ok=True)
+        config.write_text(json.dumps(document), encoding="utf-8")
+        self._lock("antigravity", config)
+        return config, guard, install
+
+    def test_antigravity_direct_and_guarded_native_hooks_pass_and_detect_bad_guard(self) -> None:
+        # Issue #1553: per-user Windows Antigravity with a whitespace-free
+        # launcher path runs defenseclaw-hook-guard.exe on PreToolUse and
+        # defenseclaw-hook.exe directly on non-block events (no PowerShell).
+        config, guard, install = self._antigravity_guarded_config()
+        prev_install = self.install
+        self.install = install
+        self.addCleanup(setattr, self, "install", prev_install)
+        check = self._validate("antigravity", config)
+        self.assertEqual(check.state, "healthy", check.detail)
+        record = self.data / "installer" / "binaries.sha256"
+        record.parent.mkdir(exist_ok=True)
+        record.write_text(f"{hashlib.sha256(guard.read_bytes()).hexdigest()}  defenseclaw-hook-guard.exe\n")
+        self.assertEqual(self._validate("antigravity", config).state, "healthy")
+        record.write_text(f"{'ab' * 32}  defenseclaw-hook-guard.exe\n")
+        altered = self._validate("antigravity", config)
+        self.assertEqual(altered.state, "guard-unusable", altered.detail)
+        self.assertIn("Antigravity prompts and tool calls may run without DefenseClaw", altered.detail)
+        record.unlink()
+        guard.unlink()
+        missing = self._validate("antigravity", config)
+        self.assertEqual(missing.state, "guard-unusable", missing.detail)
+        self.assertIn("defenseclaw-gateway restart", missing.repair)
+        self.assertIn("defenseclaw setup antigravity", missing.repair)
+        guard.mkdir()
+        folder = self._validate("antigravity", config)
+        self.assertEqual(folder.state, "guard-unusable", folder.detail)
+        self.assertIn("is not a regular file", folder.detail)
+        guard.rmdir()
+        # A guard subcommand on a non-block event must not be accepted.
+        bad_stop = f"{guard} launcher-guard-antigravity Stop hook --connector antigravity --event Stop"
+        self.assertIsNone(doctor_hooks._antigravity_guarded_start(bad_stop))
+        with self.assertRaises(_InspectionError):
+            doctor_hooks._windows_antigravity_binding("Stop", bad_stop)
+
     def _codex_guarded_config(self) -> tuple[Path, Path]:
         guard = self._runtime("defenseclaw-hook-guard.exe")
         self._runtime()

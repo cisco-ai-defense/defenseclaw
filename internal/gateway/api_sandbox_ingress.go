@@ -451,6 +451,7 @@ func (a *APIServer) RunSandboxIngress(ctx context.Context) error {
 // (the managed sandbox daemon binds its ports itself, at the first create).
 // It owns ln and closes it.
 func (a *APIServer) RunSandboxIngressOn(ctx context.Context, ln net.Listener) error {
+	defer func() { _ = ln.Close() }()
 	st := a.sandboxIngressState()
 	if st == nil {
 		_ = ln.Close()

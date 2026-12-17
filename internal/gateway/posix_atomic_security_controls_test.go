@@ -77,15 +77,6 @@ func TestPOSIXAtomicSecurityControlsProfilePosture(t *testing.T) {
 			for _, positive := range positives {
 				positive := positive
 				t.Run(positive.name, func(t *testing.T) {
-					input := actionfacts.Input{
-						Tool: "shell", Command: positive.command, CWD: "/repo",
-						DialectHint: actionfacts.DialectPOSIX,
-					}
-					facts := actionfacts.Analyze(input)
-					proof, owned := trustedSemanticOwnerFindingProof(positive.ruleID, input, facts)
-					if !owned || !proof.authorizes(positive.ruleID) {
-						t.Fatalf("exact owner did not authorize proof=%+v facts=%+v", proof, facts)
-					}
 
 					cfg := &config.Config{}
 					cfg.Guardrail.Mode = "action"
@@ -141,20 +132,11 @@ func TestPOSIXSystemLogBoundedFallbackProfilePosture(t *testing.T) {
 				if findingWithID(rawFindings, "tamper.posix_system_log_destruction") == nil {
 					t.Fatalf("command=%q did not produce the bounded fallback candidate", command)
 				}
-				input := actionfacts.Input{Tool: "shell", Command: command, CWD: "/repo", DialectHint: actionfacts.DialectPOSIX}
-				filtered := filterExactFallbackFindings(rawFindings, input, actionfacts.Analyze(input), true, false)
-				if finding := findingWithID(filtered, "tamper.posix_system_log_destruction"); finding == nil || finding.contributesToEnforcement() {
-					t.Fatalf("command=%q bounded fallback finding=%+v", command, finding)
-				}
 				hookArgs, err := json.Marshal(map[string]interface{}{"command": command})
 				if err != nil {
 					t.Fatal(err)
 				}
 				hookInput := actionfacts.Input{Tool: "shell", Args: hookArgs, CWD: "/repo"}
-				hookFacts := actionfacts.Analyze(hookInput)
-				if !actionfacts.ExactPOSIXSystemLogDestruction(hookFacts) {
-					t.Fatalf("command=%q hook facts lost exact proof: %+v", command, hookFacts)
-				}
 				dispatched := dispatchTrustedAction(t.Context(), trustedActionRequest{
 					Input: hookInput, LegacyText: string(hookArgs), Connector: connector,
 					EnforcementCapable: true,
@@ -190,9 +172,9 @@ func TestPOSIXSystemLogBoundedFallbackProfilePosture(t *testing.T) {
 
 func TestPOSIXMultipleSecurityLogDestructionAlertsWithoutBlocking(t *testing.T) {
 	const command = `rm -rf /var/log/secure /var/log/wtmp`
-	owner := semanticOwners["tamper.posix_system_log_destruction"]
-	if owner.prerequisite == nil || owner.detectionOnly || !owner.alertOnly {
-		t.Fatalf("system-log owner posture=%+v", owner)
+	owner, ok := semanticOwnerMetadata["tamper.posix_system_log_destruction"]
+	if !ok || owner.detectionOnly || !owner.alertOnly {
+		t.Fatalf("system-log owner posture=%+v ok=%t", owner, ok)
 	}
 	for _, profile := range []struct {
 		name     string
@@ -225,14 +207,13 @@ func TestPOSIXMultipleSecurityLogDestructionAlertsWithoutBlocking(t *testing.T) 
 func TestPOSIXJournalRetentionDoesNotProduceSystemLogDestruction(t *testing.T) {
 	const command = `sudo find /var/log/journal -type f -name '*.journal' -mtime +0 -delete`
 	input := actionfacts.Input{Tool: "shell", Command: command, CWD: "/repo", DialectHint: actionfacts.DialectPOSIX}
-	facts := actionfacts.Analyze(input)
-	if actionfacts.ExactPOSIXSystemLogDestruction(facts) {
-		t.Fatalf("bounded journal retention was classified as log destruction: %+v", facts)
-	}
 	for _, profile := range []string{"default", "permissive", "strict"} {
-		raw := scanTrustedRulesForProfile(t, profile, command, "shell")
-		filtered := filterExactFallbackFindings(raw, input, facts, true, false)
-		if finding := findingWithID(filtered, "tamper.posix_system_log_destruction"); finding != nil {
+		connector := "posix-journal-retention-" + profile
+		installToolCallCorpusProfileConnector(t, connector, profile)
+		findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+			Input: input, LegacyText: command, Connector: connector, EnforcementCapable: true,
+		})
+		if finding := findingWithID(findings, "tamper.posix_system_log_destruction"); finding != nil {
 			t.Fatalf("profile=%s retention finding=%+v", profile, finding)
 		}
 	}
@@ -290,22 +271,23 @@ func TestPOSIXAtomicSecurityControlsFallbackContracts(t *testing.T) {
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			contract, ok := exactFallbackContracts[test.ruleID]
+			contract, ok := exactFallbackMetadata[test.ruleID]
 			wantDetectionOnly := test.ruleID == "tamper.posix_system_log_destruction"
-			if !ok || contract.proves == nil || contract.boundedSubgraphProves == nil ||
-				contract.detectionOnly != wantDetectionOnly {
-				t.Fatalf("fallback contract %s is incomplete: %+v", test.ruleID, contract)
+			if !ok || contract.detectionOnly != wantDetectionOnly {
+				t.Fatalf("fallback contract %s is incomplete: %+v ok=%t", test.ruleID, contract, ok)
 			}
+			const connector = "codex"
+			installToolCallCorpusProfileConnector(t, connector, "default")
 			input := actionfacts.Input{
 				Tool: "shell", Command: test.command, CWD: "/repo",
 				DialectHint: actionfacts.DialectPOSIX,
 			}
-			facts := actionfacts.Analyze(input)
-			if got := contract.proves(input, facts); got != test.want {
-				t.Fatalf("fallback proof=%t want=%t facts=%+v", got, test.want, facts)
-			}
-			if got := contract.boundedSubgraphProves(input, facts); got != test.want {
-				t.Fatalf("bounded proof=%t want=%t facts=%+v", got, test.want, facts)
+			findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+				Input: input, LegacyText: test.command, Connector: connector, EnforcementCapable: true,
+			})
+			matched := findingWithID(findings, test.ruleID)
+			if got := matched != nil; got != test.want {
+				t.Fatalf("matched=%t want=%t findings=%v", got, test.want, FindingStrings(findings))
 			}
 		})
 	}

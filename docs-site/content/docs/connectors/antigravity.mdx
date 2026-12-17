@@ -19,15 +19,15 @@ DefenseClaw registers five hook handlers in Antigravity's global `hooks.json`, u
 | Platform | Open source | Notes |
 | --- | --- | --- |
 | macOS and Linux | **Supported** | DefenseClaw installs the portable `antigravity-hook.sh` runtime and writes the five documented handlers to `~/.gemini/config/hooks.json`. |
-| Native Windows x64 | **Supported** | The native x64 `agy.exe` client. A system Windows PowerShell launcher starts the protected `defenseclaw-hook.exe` for each registered event. Google's minimum is Windows 10 64-bit. Windows ARM64 is not supported. |
+| Native Windows x64 | **Supported** | The native x64 `agy.exe` client. Per-user installs on whitespace-free paths run `defenseclaw-hook-guard.exe` (`PreToolUse`) and `defenseclaw-hook.exe` (other events) directly without PowerShell; installs on paths with spaces, guardless `PreToolUse` installs, and managed installs use a system Windows PowerShell launcher. Google's minimum is Windows 10 64-bit. Windows ARM64 is not supported. |
 
 The hook contract covers `agy` `>=1.1.8` ([compatibility](/docs/connectors/compatibility)). Google's [install page](https://antigravity.google/docs/cli/install) documents the native clients, and its [CLI releases](https://github.com/google-antigravity/antigravity-cli/releases) list the current version.
 
 <Accordions>
 <Accordion title="How the hook runs on Windows">
 
-- The chain is `agy.exe` → system Windows PowerShell 5.1 → `defenseclaw-hook.exe` → loopback gateway.
-- The registered command uses `-EncodedCommand`, so paths with spaces stay out of Antigravity's command tokenizer. The script starts the hook with .NET `Process.Start`; under Constrained Language mode (WDAC or AppLocker) it uses the call operator. Enforcement does not depend on the exit status.
+- On a per-user install whose hook path contains no spaces or quotes (the standard install), Antigravity starts native executables directly with no PowerShell hop: `agy.exe` → `defenseclaw-hook-guard.exe` (`launcher-guard-antigravity`) → `defenseclaw-hook.exe` → loopback gateway on `PreToolUse` (preserving fail-closed deny when the hook cannot start), and `agy.exe` → `defenseclaw-hook.exe` → loopback gateway on the other four events.
+- When the hook path contains spaces or quotes, when `defenseclaw-hook-guard.exe` is absent on `PreToolUse`, or on managed Windows installs, DefenseClaw falls back to a system Windows PowerShell 5.1 launcher using `-EncodedCommand` so paths with spaces stay out of Antigravity's command tokenizer. That script starts the hook with .NET `Process.Start`; under Constrained Language mode (WDAC or AppLocker) it uses the call operator. Enforcement does not depend on the exit status.
 - The vendor installer (`irm https://antigravity.google/cli/install.ps1 | iex`) puts `agy.exe` under `%LOCALAPPDATA%\agy\bin`. DefenseClaw discovery accepts only that Known Folder path, checks its ACL and a stable SHA-512 across the version probe, and claims no vendor signer pin.
 - Sign-in uses Windows Credential Manager, with Google's browser flow as the fallback. Google documents no configuration-home override, so setup always writes `%USERPROFILE%\.gemini\config\hooks.json`.
 

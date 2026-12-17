@@ -433,6 +433,7 @@ func applyHookModelV8AgentFacts(
 	input.DefenseClawUserEmail = v8UserEmail(meta.UserEmail)
 	meta.applyAgentIdentityTo(input)
 	meta.Identity.applyTo(input)
+	meta.AvcAgent.applyTo(input)
 	input.DefenseClawPolicyID = hookModelV8OptionalID(meta.PolicyID)
 	input.DefenseClawDestinationApp = hookModelV8OptionalID(meta.DestinationApp)
 	input.GenAIConversationID = observability.Present(observation.sessionID)
@@ -488,6 +489,7 @@ func applyHookModelV8ModelFacts(input *observability.SpanModelChatInput, observa
 	input.DefenseClawUserEmail = v8UserEmail(meta.UserEmail)
 	meta.applyAgentIdentityTo(input)
 	meta.Identity.applyTo(input)
+	meta.AvcAgent.applyTo(input)
 	input.DefenseClawGuardrailProfileName, input.DefenseClawGuardrailProfileDigest = meta.Profile.Name, meta.Profile.Digest
 	input.DefenseClawGuardrailProfileMatch, input.DefenseClawGuardrailProfileMatchedGroup = meta.Profile.Match, meta.Profile.MatchedGroup
 	input.DefenseClawGuardrailProfileSelection = meta.Profile.Selection

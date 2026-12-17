@@ -5,7 +5,6 @@ package gateway
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"math"
 	"net/http"
@@ -22,120 +21,6 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/version"
 	"go.opentelemetry.io/otel/trace"
 )
-
-// isDefenseClawSelfExport recognizes only the markers emitted by DefenseClaw's
-// own v8 OTLP exporters. Such a batch is acknowledged and dropped without
-// producing another ingest record; emitting a rejection would itself be routed
-// back to the same destination and recreate the loop.
-func isDefenseClawSelfExport(body []byte, signal otelIngestSignal) bool {
-	switch signal {
-	case otelSignalLogs:
-		var envelope struct {
-			ResourceLogs []struct {
-				Resource struct {
-					Attributes []otlpAttribute `json:"attributes"`
-				} `json:"resource"`
-				ScopeLogs []struct {
-					LogRecords []struct {
-						Attributes []otlpAttribute `json:"attributes"`
-					} `json:"logRecords"`
-				} `json:"scopeLogs"`
-			} `json:"resourceLogs"`
-		}
-		if json.Unmarshal(body, &envelope) != nil {
-			return false
-		}
-		total, self := 0, 0
-		for _, resource := range envelope.ResourceLogs {
-			resourceAttributes := otlpAttributesToMap(resource.Resource.Attributes)
-			ownedResource := otlpString(resourceAttributes, "defenseclaw.instance.id") != ""
-			for _, scope := range resource.ScopeLogs {
-				for _, record := range scope.LogRecords {
-					total++
-					attributes := otlpAttributesToMap(record.Attributes)
-					bucket := observability.Bucket(otlpString(attributes, "defenseclaw.bucket"))
-					eventName := observability.EventName(otlpString(attributes, "defenseclaw.event.name"))
-					if ownedResource && otlpString(attributes, "defenseclaw.record.id") != "" &&
-						observability.IsBucket(bucket) &&
-						otlpString(attributes, "defenseclaw.signal") == string(observability.SignalLogs) &&
-						observability.IsRegisteredEventNameForSignal(observability.SignalLogs, eventName) {
-						self++
-					}
-				}
-			}
-		}
-		return total > 0 && self == total
-	case otelSignalTraces:
-		var envelope struct {
-			ResourceSpans []struct {
-				Resource struct {
-					Attributes []otlpAttribute `json:"attributes"`
-				} `json:"resource"`
-				ScopeSpans []struct {
-					Spans []struct {
-						Attributes []otlpAttribute `json:"attributes"`
-					} `json:"spans"`
-				} `json:"scopeSpans"`
-			} `json:"resourceSpans"`
-		}
-		if json.Unmarshal(body, &envelope) != nil {
-			return false
-		}
-		total, self := 0, 0
-		for _, resource := range envelope.ResourceSpans {
-			resourceAttributes := otlpAttributesToMap(resource.Resource.Attributes)
-			ownedResource := otlpString(resourceAttributes, "defenseclaw.instance.id") != ""
-			for _, scope := range resource.ScopeSpans {
-				for _, span := range scope.Spans {
-					total++
-					attributes := otlpAttributesToMap(span.Attributes)
-					bucket := observability.Bucket(otlpString(attributes, "defenseclaw.bucket"))
-					family := observability.EventName(otlpString(attributes, "defenseclaw.span.family"))
-					_, hasGeneration := attributes["defenseclaw.config.generation"]
-					if ownedResource && observability.IsBucket(bucket) && hasGeneration &&
-						observability.IsRegisteredEventNameForSignal(observability.SignalTraces, family) {
-						self++
-					}
-				}
-			}
-		}
-		return total > 0 && self == total
-	case otelSignalMetrics:
-		var envelope struct {
-			ResourceMetrics []struct {
-				Resource struct {
-					Attributes []otlpAttribute `json:"attributes"`
-				} `json:"resource"`
-				ScopeMetrics []struct {
-					Metrics []struct {
-						Name string `json:"name"`
-					} `json:"metrics"`
-				} `json:"scopeMetrics"`
-			} `json:"resourceMetrics"`
-		}
-		if json.Unmarshal(body, &envelope) != nil {
-			return false
-		}
-		total, self := 0, 0
-		for _, resource := range envelope.ResourceMetrics {
-			resourceAttributes := otlpAttributesToMap(resource.Resource.Attributes)
-			ownedResource := otlpString(resourceAttributes, "defenseclaw.instance.id") != ""
-			for _, scope := range resource.ScopeMetrics {
-				for _, metric := range scope.Metrics {
-					total++
-					if ownedResource && strings.HasPrefix(metric.Name, "defenseclaw.") &&
-						observability.IsRegisteredEventNameForSignal(
-							observability.SignalMetrics, observability.EventName(metric.Name),
-						) {
-						self++
-					}
-				}
-			}
-		}
-		return total > 0 && self == total
-	}
-	return false
-}
 
 type otlpIngestV8ErrorCode string
 

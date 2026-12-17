@@ -6,6 +6,7 @@ package actionfacts
 import (
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/defenseclaw/defenseclaw/internal/shellparse"
 	"mvdan.cc/sh/v3/syntax"
@@ -33,11 +34,13 @@ const unmodeledMaxBodies = 8
 var unmodeledPrefilter = []string{"read", "mapfile", "printf", "setopt", "unsetopt", "emulate", "IFS", "=(", "]=", "]+=", "|&", "eval", "alias", "declare -n", "local -n", "typeset -n"}
 
 // unmodeledWriters are programs whose operands are write targets.
-var unmodeledWriters = map[string]bool{
-	"cp": true, "mv": true, "ln": true, "tee": true, "install": true, "rm": true, "unlink": true, "touch": true,
-	"chmod": true, "chown": true, "chgrp": true, "dd": true, "truncate": true, "sed": true, "gsed": true, "perl": true,
-	"mkdir": true, "rmdir": true, "rsync": true, "tar": true, "curl": true, "wget": true, "patch": true,
-}
+var unmodeledWriters = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		"cp": true, "mv": true, "ln": true, "tee": true, "install": true, "rm": true, "unlink": true, "touch": true,
+		"chmod": true, "chown": true, "chgrp": true, "dd": true, "truncate": true, "sed": true, "gsed": true, "perl": true,
+		"mkdir": true, "rmdir": true, "rsync": true, "tar": true, "curl": true, "wget": true, "patch": true,
+	}
+})
 
 // unmodeledOptions are the options of the shell a body runs in.
 type unmodeledOptions struct {
@@ -423,7 +426,7 @@ func simpleUnmodeledIn(source string, flavors ShellFlavors, options unmodeledOpt
 							if lit, ok := part.(*syntax.Lit); ok {
 								for _, line := range strings.Split(lit.Value, "\n") {
 									words := strings.Fields(strings.TrimSpace(line))
-									writer = writer || len(words) != 0 && unmodeledWriters[words[0]]
+									writer = writer || len(words) != 0 && unmodeledWriters()[words[0]]
 								}
 							}
 							syntax.Walk(part, func(child syntax.Node) bool {
@@ -1159,7 +1162,7 @@ func unmodeledReachesWriteBy(file *syntax.File, match func(*syntax.ParamExp) boo
 						continue
 					}
 					words := strings.Fields(body)
-					if len(words) != 0 && unmodeledWriters[words[0]] {
+					if len(words) != 0 && unmodeledWriters()[words[0]] {
 						aliasTargets[name] = int(call.Pos().Offset())
 					}
 				}
@@ -1180,7 +1183,7 @@ func unmodeledReachesWriteBy(file *syntax.File, match func(*syntax.ParamExp) boo
 				}
 			case *syntax.CallExpr:
 				if len(typed.Args) >= 2 {
-					if program, known := simpleStaticWord(typed.Args[0], nil); known && unmodeledWriters[program] {
+					if program, known := simpleStaticWord(typed.Args[0], nil); known && unmodeledWriters()[program] {
 						targets = unmodeledWriteTargets(program, typed.Args[1:])
 					}
 				}
@@ -1223,7 +1226,7 @@ func unmodeledReachesWriteBy(file *syntax.File, match func(*syntax.ParamExp) boo
 			if len(typed.Args) < 2 || int(typed.Pos().Offset()) < after {
 				return true
 			}
-			if program, known := simpleStaticWord(typed.Args[0], nil); known && unmodeledWriters[program] {
+			if program, known := simpleStaticWord(typed.Args[0], nil); known && unmodeledWriters()[program] {
 				for _, arg := range unmodeledWriteTargets(program, typed.Args[1:]) {
 					if expands(arg) {
 						reached = true
@@ -1240,7 +1243,7 @@ func unmodeledReachesWriteBy(file *syntax.File, match func(*syntax.ParamExp) boo
 					return true
 				})
 				words := strings.Fields(prefix)
-				if len(words) != 0 && unmodeledWriters[words[0]] && expands(typed.Args[1]) {
+				if len(words) != 0 && unmodeledWriters()[words[0]] && expands(typed.Args[1]) {
 					reached = true
 				}
 			} else if known {

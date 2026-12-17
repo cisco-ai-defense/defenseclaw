@@ -20,9 +20,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
+	"math"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
 	"github.com/defenseclaw/defenseclaw/internal/config"
@@ -166,12 +170,36 @@ func (a *APIServer) inspectSandboxShellToolPolicyCtx(
 		// Any parse that is not complete: partial or ambiguous with extra
 		// keys, and invalid or not applicable when the command key is
 		// missing or holds no command string (a number, null, blank text,
-		// an object).
-		return mergeSandboxShellCommandVerdict(ctx, a.decisionConfig(ctx), connectorName, verdict,
-			[]RuleFinding{unverifiedShellCommandFinding(action.EnforcementCapable)})
+		// an object). Also evaluate any case-variant command/cmd string values
+		// so proven command rules (e.g. CMD-RM-RF) stay beside TOOL-ARGS-UNVERIFIED.
+		extra := []RuleFinding{unverifiedShellCommandFinding(action.EnforcementCapable)}
+		var rawMap map[string]any
+		if json.Unmarshal(action.Input.Args, &rawMap) == nil {
+			for k, v := range rawMap {
+				lk := strings.ToLower(strings.TrimSpace(k))
+				if lk != "command" && lk != "cmd" {
+					continue
+				}
+				cmdStr, ok := v.(string)
+				if !ok || strings.TrimSpace(cmdStr) == "" {
+					continue
+				}
+				twin := action
+				twin.Input.Tool = "Bash"
+				twin.Input.Command = cmdStr
+				if encoded, err := json.Marshal(map[string]string{"command": cmdStr}); err == nil {
+					twin.Input.Args = encoded
+				}
+				twin.record = nil
+				extra = append(extra, dispatchTrustedAction(ctx, twin)...)
+			}
+		}
+		return mergeSandboxShellCommandVerdict(ctx, a.decisionConfig(ctx), connectorName, verdict, extra)
 	}
 	powerShell := kiroPowerShellCommand(ctx, connectorName, req, commandTool)
-	sameReading := commandTool == action.Input.Tool && bytes.Equal(command, action.Input.Args)
+	sameReading := commandTool == action.Input.Tool &&
+		(bytes.Equal(command, action.Input.Args) ||
+			sameClosedShellPlainReading(action, command, commandTool))
 	if sameReading && !powerShell {
 		return verdict
 	}
@@ -428,4 +456,130 @@ func withSandboxShellCommandFindings(verdict *ToolInspectVerdict, deciding []Rul
 		}
 	}
 	return &out
+}
+
+// sameClosedShellPlainReading reports when action already ran the exact same
+// closed-schema Bash/PowerShell command with only valid ignored metadata fields
+// (description, timeout, run_in_background), so judging command alone in the
+// same tool and dialect would repeat the exact same analysis.
+func sameClosedShellPlainReading(action trustedActionRequest, command json.RawMessage, commandTool string) bool {
+	if commandTool != action.Input.Tool {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(action.Input.Tool)) {
+	case "bash", "powershell":
+	default:
+		return false
+	}
+	if action.LegacyText != "" && action.LegacyText != string(action.Input.Args) {
+		return false
+	}
+	if len(action.Input.Args) == 0 || len(action.Input.Args) > actionfacts.MaxArgsJSONBytes ||
+		len(command) == 0 || len(command) > actionfacts.MaxArgsJSONBytes ||
+		!utf8.Valid(action.Input.Args) || !utf8.Valid(command) {
+		return false
+	}
+	argsCmd, ok := closedShellPlainCommandValue(action.Input.Args, true)
+	if !ok {
+		return false
+	}
+	if action.Input.Command != "" && action.Input.Command != argsCmd {
+		return false
+	}
+	plainCmd, ok := closedShellPlainCommandValue(command, false)
+	if !ok || plainCmd != argsCmd {
+		return false
+	}
+	if action.windowsShellDialect {
+		plainInput := action.Input
+		plainInput.Tool, plainInput.Args = commandTool, command
+		if agentHookWindowsShellDialect(plainInput) != action.Input.DialectHint {
+			return false
+		}
+	}
+	return true
+}
+
+func closedShellPlainCommandValue(raw json.RawMessage, allowMetadata bool) (string, bool) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	tok, err := dec.Token()
+	if err != nil {
+		return "", false
+	}
+	delim, ok := tok.(json.Delim)
+	if !ok || delim != '{' {
+		return "", false
+	}
+	seen := make(map[string]struct{}, 4)
+	var cmd string
+	hasCmd := false
+	for dec.More() {
+		keyTok, err := dec.Token()
+		if err != nil {
+			return "", false
+		}
+		key, ok := keyTok.(string)
+		if !ok {
+			return "", false
+		}
+		if _, dup := seen[key]; dup {
+			return "", false
+		}
+		seen[key] = struct{}{}
+		valTok, err := dec.Token()
+		if err != nil {
+			return "", false
+		}
+		switch key {
+		case "command":
+			s, ok := valTok.(string)
+			if !ok || s == "" || len(s) > actionfacts.MaxCommandBytes || strings.IndexByte(s, 0) >= 0 {
+				return "", false
+			}
+			cmd, hasCmd = s, true
+		case "description":
+			if !allowMetadata {
+				return "", false
+			}
+			d, ok := valTok.(string)
+			if !ok || len(d) > 4096 || strings.IndexByte(d, 0) >= 0 ||
+				strings.ContainsRune(d, utf8.RuneError) ||
+				strings.Contains(d, "$") || strings.Contains(d, "/proc/") {
+				return "", false
+			}
+		case "timeout":
+			if !allowMetadata {
+				return "", false
+			}
+			num, ok := valTok.(json.Number)
+			if !ok {
+				return "", false
+			}
+			v, err := strconv.ParseFloat(num.String(), 64)
+			if err != nil || math.IsInf(v, 0) || math.IsNaN(v) || v <= 0 {
+				return "", false
+			}
+		case "run_in_background":
+			if !allowMetadata {
+				return "", false
+			}
+			if _, ok := valTok.(bool); !ok {
+				return "", false
+			}
+		default:
+			return "", false
+		}
+	}
+	endTok, err := dec.Token()
+	if err != nil {
+		return "", false
+	}
+	if d, ok := endTok.(json.Delim); !ok || d != '}' {
+		return "", false
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return "", false
+	}
+	return cmd, hasCmd
 }

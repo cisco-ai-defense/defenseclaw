@@ -3,11 +3,9 @@ package bedrock
 import (
 	"encoding/json"
 	"fmt"
-	"time"
-
-	"github.com/bytedance/sonic"
 	providerUtils "github.com/maximhq/bifrost/core/providers/utils"
 	"github.com/maximhq/bifrost/core/schemas"
+	"time"
 )
 
 // BedrockBatchJobRequest represents a request to create a batch inference job.
@@ -155,7 +153,7 @@ func parseBatchResultsJSONL(content []byte, provider *BedrockProvider) ([]schema
 
 	parseResult := providerUtils.ParseJSONL(content, func(line []byte) error {
 		var bedrockResult BedrockBatchResultRecord
-		if err := sonic.Unmarshal(line, &bedrockResult); err != nil {
+		if err := json.Unmarshal(line, &bedrockResult); err != nil {
 			provider.logger.Warn(fmt.Sprintf("failed to parse batch result line: %v", err))
 			return err
 		}
@@ -167,7 +165,7 @@ func parseBatchResultsJSONL(content []byte, provider *BedrockProvider) ([]schema
 
 		if bedrockResult.ModelOutput != nil {
 			var bodyMap map[string]interface{}
-			if err := sonic.Unmarshal(bedrockResult.ModelOutput, &bodyMap); err == nil {
+			if err := json.Unmarshal(bedrockResult.ModelOutput, &bodyMap); err == nil {
 				resultItem.Response = &schemas.BatchResultResponse{
 					StatusCode: 200,
 					Body:       bodyMap,

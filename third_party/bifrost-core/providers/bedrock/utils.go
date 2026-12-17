@@ -6,13 +6,11 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"github.com/cespare/xxhash/v2"
+	"github.com/tidwall/sjson"
 	"mime"
 	"regexp"
 	"strings"
-
-	"github.com/bytedance/sonic"
-	"github.com/cespare/xxhash/v2"
-	"github.com/tidwall/sjson"
 
 	"github.com/maximhq/bifrost/core/providers/anthropic"
 	providerUtils "github.com/maximhq/bifrost/core/providers/utils"
@@ -2273,7 +2271,7 @@ const bedrockToolResultEnvelopeKey = "__bifrost_bedrock_tool_result_content__"
 // sentinel-wrapped JSON object that decodeBedrockToolResultEnvelope can recover.
 func encodeBedrockToolResultEnvelope(content []BedrockContentBlock) (string, error) {
 	envelope := map[string]any{bedrockToolResultEnvelopeKey: content}
-	b, err := sonic.Marshal(envelope)
+	b, err := json.Marshal(envelope)
 	if err != nil {
 		return "", err
 	}
@@ -2288,7 +2286,7 @@ func decodeBedrockToolResultEnvelope(s string) ([]BedrockContentBlock, bool) {
 		return nil, false
 	}
 	var envelope map[string]json.RawMessage
-	if err := sonic.UnmarshalString(s, &envelope); err != nil {
+	if err := json.Unmarshal([]byte(s), &envelope); err != nil {
 		return nil, false
 	}
 	raw, ok := envelope[bedrockToolResultEnvelopeKey]
@@ -2296,7 +2294,7 @@ func decodeBedrockToolResultEnvelope(s string) ([]BedrockContentBlock, bool) {
 		return nil, false
 	}
 	var blocks []BedrockContentBlock
-	if err := sonic.Unmarshal(raw, &blocks); err != nil {
+	if err := json.Unmarshal(raw, &blocks); err != nil {
 		return nil, false
 	}
 	return blocks, true

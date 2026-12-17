@@ -11,7 +11,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
 	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
 )
 
@@ -152,12 +151,25 @@ func TestUnknownParentPWDChildReadingCannotInventCredentialAlias(t *testing.T) {
 }
 
 func TestUnrelatedStartupFunctionLeavesParentPwdKnown(t *testing.T) {
-	cwd := t.TempDir()
-	request := trustedActionRequest{Input: actionfacts.Input{Tool: "Bash", Command: "runuser -u root -- env -C " + cwd + " cat $(pwd)/notes.txt", CWD: cwd, ActiveHome: cwd, DialectHint: actionfacts.DialectPOSIX}}
-	startup := hookpaths.ShellStartup{Functions: []string{"unrelated"}}
-	request.ShellStartup = &startup
-	twin, ok, unknown := wrapperRaiseOnlyTwinRequest(request)
-	if !ok || unknown || strings.Contains(twin.Input.Command, "$(pwd)") {
-		t.Fatalf("unrelated startup function made pwd unknown: %+v, %t, %t", twin.Input, ok, unknown)
+	prevHost, prevSame := windowsHookHost, sameHostHomeForTest
+	t.Cleanup(func() { windowsHookHost, sameHostHomeForTest = prevHost, prevSame })
+	home := t.TempDir()
+	parent, child := filepath.Join(home, "parent"), filepath.Join(home, "child")
+	for _, dir := range []string{parent, child} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("DEFENSECLAW_HOME", t.TempDir())
+	det111SetFlavor(t, false, home)
+	unrelated := hookpaths.ShellStartup{Functions: []string{"unrelated"}}.Encode()
+	command := "runuser -u root -- env -C " + child + " cat $(pwd)/notes.txt"
+	for _, pack := range gap0437Packs {
+		handlers, _ := det111Handlers(t, pack)
+		for route, got := range wrapNLDecisions(handlers, pack.managed, parent, command, unrelated) {
+			if got != "allow NONE " {
+				t.Errorf("%s %s: unrelated startup function made pwd unknown: %q", pack.name, route, got)
+			}
+		}
 	}
 }

@@ -7,6 +7,8 @@ import (
 	"os"
 	"strings"
 
+	"golang.org/x/text/unicode/norm"
+
 	"github.com/defenseclaw/defenseclaw/internal/effects"
 	"github.com/defenseclaw/defenseclaw/internal/effects/fsres"
 )
@@ -39,13 +41,17 @@ func caseFoldToSets(p string, sets map[string]protectedSet) string {
 	if p == "" {
 		return p
 	}
+	p = norm.NFC.String(p)
 	best := ""
+	bestLen := 0
 	for _, set := range sets {
 		for _, group := range [...][]string{set.files, set.dirs, set.trees} {
 			for _, m := range group {
-				if len(m) > len(best) && len(p) >= len(m) && strings.EqualFold(p[:len(m)], m) &&
-					(len(p) == len(m) || p[len(m)] == '/') {
+				mn := norm.NFC.String(m)
+				if len(mn) > bestLen && len(p) >= len(mn) && strings.EqualFold(p[:len(mn)], mn) &&
+					(len(p) == len(mn) || p[len(mn)] == '/') {
 					best = m
+					bestLen = len(mn)
 				}
 			}
 		}
@@ -53,7 +59,7 @@ func caseFoldToSets(p string, sets map[string]protectedSet) string {
 	if best == "" {
 		return p
 	}
-	return best + p[len(best):]
+	return best + p[bestLen:]
 }
 
 // settleFolderLink places a Known target whose folder is reached through a

@@ -4,10 +4,10 @@
 package connector
 
 import (
-	"encoding/json"
 	"io"
 	"os"
 
+	"github.com/defenseclaw/defenseclaw/internal/connectorsurface"
 	"github.com/defenseclaw/defenseclaw/internal/hookguard"
 )
 
@@ -35,62 +35,11 @@ func ClaudeCodeGatewayPreToolGuard(goos string, args []string, stdin *os.File, s
 
 // StdinIsPiped reports a stdin that is a pipe or file, not a console.
 func StdinIsPiped(stdin *os.File) bool {
-	if stdin == nil {
-		return false
-	}
-	info, err := stdin.Stat()
-	return err == nil && info.Mode()&os.ModeCharDevice == 0
+	return connectorsurface.StdinIsPiped(stdin)
 }
 
 // IsCursorHookEvent reports whether r holds one JSON object with a top-level
-// cursor_version string, the marker of every Cursor hook event (the same
-// marker hookexec reads for an imported Claude Code call). The object is read
-// as a stream, value by value, so a large tool input is not held whole.
+// cursor_version string, the marker of every Cursor hook event.
 func IsCursorHookEvent(r io.Reader) bool {
-	decoder := json.NewDecoder(r)
-	if token, err := decoder.Token(); err != nil || token != json.Delim('{') {
-		return false
-	}
-	found := false
-	for decoder.More() {
-		token, err := decoder.Token()
-		if err != nil {
-			return false
-		}
-		if key, _ := token.(string); key == "cursor_version" {
-			var value string
-			if decoder.Decode(&value) != nil {
-				return false
-			}
-			found = found || value != ""
-			continue
-		}
-		if !skipJSONValue(decoder) {
-			return false
-		}
-	}
-	if token, err := decoder.Token(); err != nil || token != json.Delim('}') {
-		return false
-	}
-	return found
-}
-
-// skipJSONValue reads one JSON value token by token.
-func skipJSONValue(decoder *json.Decoder) bool {
-	depth := 0
-	for {
-		token, err := decoder.Token()
-		if err != nil {
-			return false
-		}
-		switch token {
-		case json.Delim('{'), json.Delim('['):
-			depth++
-		case json.Delim('}'), json.Delim(']'):
-			depth--
-		}
-		if depth == 0 {
-			return true
-		}
-	}
+	return connectorsurface.IsCursorHookEvent(r)
 }

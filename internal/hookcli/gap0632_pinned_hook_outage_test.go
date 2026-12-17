@@ -12,7 +12,7 @@ import (
 	"testing"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
-	"github.com/defenseclaw/defenseclaw/internal/guardrail"
+	"github.com/defenseclaw/defenseclaw/internal/rulepackcheck"
 )
 
 func TestGAP0632PinnedStandaloneHookOutageUsesValidatedPosture(t *testing.T) {
@@ -26,7 +26,7 @@ func TestGAP0632PinnedStandaloneHookOutageUsesValidatedPosture(t *testing.T) {
 			if err := os.CopyFS(dir, os.DirFS(filepath.Join("..", "..", "policies", "guardrail", source))); err != nil {
 				t.Fatal(err)
 			}
-			pin, err := guardrail.RulePackDigest(dir)
+			pin, err := rulepackcheck.RulePackDigest(dir)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -49,7 +49,7 @@ func TestGAP0632PinnedStandaloneHookOutageUsesValidatedPosture(t *testing.T) {
 			if source != "strict" {
 				return
 			}
-			if err := os.WriteFile(filepath.Join(dir, guardrail.PackManifestFile), []byte(`{"posture":"default"}`), 0o600); err != nil {
+			if err := os.WriteFile(filepath.Join(dir, rulepackcheck.PackManifestFile), []byte(`{"posture":"default"}`), 0o600); err != nil {
 				t.Fatal(err)
 			}
 			loaded, _, err := LoadHookRuntimeConfig(filepath.Join(home, "config.yaml"))
@@ -81,7 +81,7 @@ func TestGAP0632PinnedStandaloneHookOutageRejectsInvalidPack(t *testing.T) {
 					t.Fatal(err)
 				}
 				var err error
-				pin, err = guardrail.RulePackDigest(dir)
+				pin, err = rulepackcheck.RulePackDigest(dir)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -91,7 +91,7 @@ func TestGAP0632PinnedStandaloneHookOutageRejectsInvalidPack(t *testing.T) {
 				}
 				manifest := []byte(`{"posture":"default"}`)
 				rule := []byte("version: 1\ncategory: command\nrules: [\n")
-				if err := os.WriteFile(filepath.Join(dir, guardrail.PackManifestFile), manifest, 0o600); err != nil {
+				if err := os.WriteFile(filepath.Join(dir, rulepackcheck.PackManifestFile), manifest, 0o600); err != nil {
 					t.Fatal(err)
 				}
 				if err := os.WriteFile(filepath.Join(dir, "rules", "invalid.yaml"), rule, 0o600); err != nil {
@@ -99,7 +99,7 @@ func TestGAP0632PinnedStandaloneHookOutageRejectsInvalidPack(t *testing.T) {
 				}
 				manifestSum, ruleSum := sha256.Sum256(manifest), sha256.Sum256(rule)
 				hash := sha256.New()
-				_, _ = fmt.Fprintf(hash, "%s\n%s\nrules/invalid.yaml\n%s\n", guardrail.PackManifestFile,
+				_, _ = fmt.Fprintf(hash, "%s\n%s\nrules/invalid.yaml\n%s\n", rulepackcheck.PackManifestFile,
 					hex.EncodeToString(manifestSum[:]), hex.EncodeToString(ruleSum[:]))
 				pin = hex.EncodeToString(hash.Sum(nil))
 			}
@@ -114,7 +114,7 @@ func TestGAP0632PinnedStandaloneHookOutageRejectsInvalidPack(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if _, err := guardrail.RulePackDigest(dir); err == nil {
+			if _, err := rulepackcheck.RulePackDigest(dir); err == nil {
 				t.Fatal("invalid pack unexpectedly loadable")
 			}
 			if got := HookOutageFailModeNow("codex", hooks); got != "closed" {
@@ -139,7 +139,7 @@ func TestGAP0632BrokenCustomPackIsConfigErrorNotOutage(t *testing.T) {
 				if err := os.CopyFS(dir, os.DirFS(filepath.Join("..", "..", "policies", "guardrail", "default"))); err != nil {
 					t.Fatal(err)
 				}
-				pin, err := guardrail.RulePackDigest(dir)
+				pin, err := rulepackcheck.RulePackDigest(dir)
 				if err != nil {
 					t.Fatal(err)
 				}

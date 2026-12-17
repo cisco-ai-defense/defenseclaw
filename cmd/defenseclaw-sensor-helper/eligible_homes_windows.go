@@ -10,7 +10,7 @@
 
 package main
 
-import "github.com/defenseclaw/defenseclaw/internal/enterprisehooks"
+import enterprisehooks "github.com/defenseclaw/defenseclaw/internal/enterprisehooks/ehmanifest"
 
 // eligibleFileScope adds nothing from the Unix enrollment manifest on Windows.
 func eligibleFileScope(string, enterprisehooks.Manifest) ([]string, []string, bool, error) {

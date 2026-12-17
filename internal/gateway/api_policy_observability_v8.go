@@ -263,6 +263,7 @@ func (operation *apiPolicyEvaluationV8Operation) emitCompleted(
 			input.DefenseClawUserName = v8UserName(caller.Name, hookV8OptionalIdentifier)
 		}
 		caller.Identity.applyTo(&input)
+		avcAgentFieldsFor(operation.signalCtx).applyTo(&input)
 		return builder.BuildLogGuardrailEvaluationCompleted(input)
 	})
 	return err
@@ -337,6 +338,7 @@ func (operation *apiPolicyEvaluationV8Operation) emitFailed(
 			input.DefenseClawUserName = v8UserName(caller.Name, hookV8OptionalIdentifier)
 		}
 		caller.Identity.applyTo(&input)
+		avcAgentFieldsFor(operation.signalCtx).applyTo(&input)
 		return builder.BuildLogGuardrailEvaluationFailed(input)
 	})
 	return err
@@ -496,6 +498,7 @@ func (operation *apiPolicyEvaluationV8Operation) traceInput(
 		input.DefenseClawUserName = v8UserName(caller.Name, hookV8OptionalIdentifier)
 	}
 	caller.Identity.applyTo(&input)
+	avcAgentFieldsFor(operation.signalCtx).applyTo(&input)
 	return input
 }
 

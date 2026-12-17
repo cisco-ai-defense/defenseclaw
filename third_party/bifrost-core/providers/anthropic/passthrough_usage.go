@@ -1,11 +1,10 @@
 package anthropic
 
 import (
-	"strings"
-
-	"github.com/bytedance/sonic"
+	"encoding/json"
 	providerUtils "github.com/maximhq/bifrost/core/providers/utils"
 	"github.com/maximhq/bifrost/core/schemas"
+	"strings"
 )
 
 // ExtractAnthropicPassthroughUsage extracts usage from a passthrough response payload. path is
@@ -106,7 +105,7 @@ type AnthropicPassthroughStreamUsage struct {
 // the running usage (nil until any usage-bearing event is seen).
 func (a *AnthropicPassthroughStreamUsage) ObserveEvent(event []byte) *schemas.BifrostPassthroughUsage {
 	var evt AnthropicStreamEvent
-	if err := sonic.Unmarshal(event, &evt); err != nil {
+	if err := json.Unmarshal(event, &evt); err != nil {
 		return a.usage()
 	}
 	// message_delta carries usage at the top level; message_start nests it under message.usage.
@@ -183,7 +182,7 @@ func extractAnthropicMessagesUsage(body []byte) *schemas.BifrostPassthroughUsage
 		return nil
 	}
 	var resp AnthropicMessageResponse
-	if err := sonic.Unmarshal(body, &resp); err != nil || resp.Usage == nil {
+	if err := json.Unmarshal(body, &resp); err != nil || resp.Usage == nil {
 		return nil
 	}
 	return buildAnthropicPassthroughUsage(resp.Usage)
@@ -200,7 +199,7 @@ func extractAnthropicCompleteUsage(body []byte) *schemas.BifrostPassthroughUsage
 			OutputTokens int `json:"output_tokens"`
 		} `json:"usage"`
 	}
-	if err := sonic.Unmarshal(body, &resp); err != nil || resp.Usage == nil {
+	if err := json.Unmarshal(body, &resp); err != nil || resp.Usage == nil {
 		return nil
 	}
 	total := resp.Usage.InputTokens + resp.Usage.OutputTokens

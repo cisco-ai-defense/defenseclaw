@@ -11,28 +11,20 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
 	"github.com/defenseclaw/defenseclaw/internal/config"
-	"github.com/defenseclaw/defenseclaw/internal/guardrail/semantic"
 )
 
 const sqlCredentialExternalOutputRuleID = "exfil.sql_credential_external_output"
 
 func TestSQLCredentialExternalOutputSemanticOwnerAndCEL(t *testing.T) {
-	compiler, err := semantic.NewCompiler()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, code := compiler.Compile(semanticSQLCredentialExternalOutputExpression); code != semantic.CompileOK {
-		t.Fatalf("compile code=%s", code)
-	}
-	owner := semanticOwners[sqlCredentialExternalOutputRuleID]
-	if owner.prerequisite == nil || owner.detectionOnly || owner.alertOnly {
-		t.Fatalf("owner posture=%+v", owner)
+	owner, ok := semanticOwnerMetadata[sqlCredentialExternalOutputRuleID]
+	if !ok || owner.detectionOnly || owner.alertOnly {
+		t.Fatalf("owner posture=%+v ok=%t", owner, ok)
 	}
 
 	input := gatewaySQLCredentialExternalOutputInput(t)
 	facts := actionfacts.Analyze(input)
-	if !owner.eligible(facts) || !facts.Authoritative() || !facts.EnforcementEligible() {
-		t.Fatalf("exact source-to-sink action not owned: %+v", facts)
+	if !facts.Authoritative() || !facts.EnforcementEligible() {
+		t.Fatalf("exact source-to-sink action not authoritative/enforceable: %+v", facts)
 	}
 	const connector = "codex"
 	installToolCallCorpusProfileConnector(t, connector, "default")

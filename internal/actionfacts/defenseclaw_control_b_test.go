@@ -43,7 +43,7 @@ func TestDefenseClawConfigRootsAreClassified(t *testing.T) {
 	}
 	var unclassified, both, stale []string
 	for name := range roots {
-		guard, neutral := defenseClawGuardConfigRoots[name], defenseClawNeutralConfigRoots[name]
+		guard, neutral := defenseClawGuardConfigRoots()[name], defenseClawNeutralConfigRoots[name]
 		switch {
 		case guard && neutral:
 			both = append(both, name)
@@ -51,8 +51,8 @@ func TestDefenseClawConfigRootsAreClassified(t *testing.T) {
 			unclassified = append(unclassified, name)
 		}
 	}
-	for name := range defenseClawGuardConfigRoots {
-		if !roots[name] && !defenseClawLegacyConfigRoots[name] {
+	for name := range defenseClawGuardConfigRoots() {
+		if !roots[name] && !defenseClawLegacyConfigRoots()[name] {
 			stale = append(stale, name)
 		}
 	}
@@ -83,7 +83,7 @@ func TestDefenseClawExtensionGroupsAreRegisteredGroups(t *testing.T) {
 	root := filepath.Join("..", "..")
 	skipWithoutRepo(t, root)
 	names, _ := registeredCLICommands(t, root)
-	for group := range defenseClawExtensionGroups {
+	for group := range defenseClawExtensionGroups() {
 		if !names[group] {
 			t.Errorf("%q is listed as an extension group but the CLI registers no such command", group)
 		}

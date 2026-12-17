@@ -26,16 +26,18 @@ import (
 // f7142cb7ba a call of this test wrote 369 frames, 1.4 MiB, in 15 commits:
 // at 10 calls a second the log grew about 17 MiB/s on a slow disk and passed
 // its 256 MiB alarm (GAP-1303, GAP-0614). With the partial sparse-key
-// indexes a call wrote 256 in 15 commits; with the call's event-history rows
-// and observations in one transaction (audit.CallWriteBatch, GAP-1791) it
-// writes about 163 in 6.
-const hookAuditWALFramesPerCall = 175
+// indexes a call wrote 256 in 15 commits; with CallWriteBatch (GAP-1791) and
+// row-of-record + correlation trim (#1384) it wrote ~78 frames in 4 commits;
+// coalescing PreparePending and receipt acceptance into CallWriteBatch (#1384)
+// holds it at ~78 frames in 2 commits (and shares transactions across
+// concurrent calls via callGroup).
+const hookAuditWALFramesPerCall = 85
 
 // hookAuditCommitsPerCall bounds the commits of that call: the correlation
-// ledger, the tool chain, the call's batch at its audit row (with the rule
-// scan's summary since GAP-1790) and at its hook_decision, and the receipt
-// (GAP-1791).
-const hookAuditCommitsPerCall = 5
+// ledger occurrence (RunOccurrence via callGroup) and the call's single
+// batched flush carrying tool-chain pending state, scan summary, audit row of
+// record, correlation observations, and receipt acceptance (#1384).
+const hookAuditCommitsPerCall = 2
 
 // TestHookCallWALFramesBounded drives the real hook handler, audit store and
 // v8 runtime over five sessions and counts the log frames of the measured

@@ -25,7 +25,8 @@ it there. ``is_proxy_connector`` names the proxy/plugin family on every OS;
 ``uses_guardrail_proxy`` says whether model traffic goes through the proxy on
 the host (Go ``UsesGuardrailProxy``).
 
-This module mirrors ``internal/gateway/connector/platform_support.go``.  Tests
+This module mirrors ``internal/gateway/connector/connectormeta/meta.go``
+(re-exported via ``internal/gateway/connector/platform_support.go``).  Tests
 pin the two taxonomies and all Python presentation lists together. Retired
 built-ins are unavailable on every operating system but remain resolvable by
 the teardown/uninstall compatibility path.

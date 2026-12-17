@@ -61,8 +61,55 @@ func ActionCommandDecisionWithDialectAndGlobFacts(command, cwd, home string, dia
 
 // ActionCommandDecisionWithDialectAndGlobFacts is the package function of
 // that name, with the file system answers of the evaluation m (nil: none).
+type targetDecisionKey struct {
+	command, cwd, home string
+	dialect            actionfacts.Dialect
+	posixShell         bool
+	startup            *ShellStartup
+	callDots           bool
+}
+
+func (m *TargetMemo) cachedActionTargetDecision(command, cwd, home string, dialect actionfacts.Dialect, posixShell bool, facts map[string]string) string {
+	if m == nil || len(facts) != 0 || fixturefs.Unreadable() ||
+		m.excuseNonWrites || m.excuseUnknownRoles || m.windowsGlobFree {
+		return actionTargetDecision(command, cwd, home, dialect, posixShell, facts, m)
+	}
+	store := m
+	if m.call != nil {
+		store = m.call
+	}
+	key := targetDecisionKey{
+		command:    command,
+		cwd:        cwd,
+		home:       home,
+		dialect:    dialect,
+		posixShell: posixShell,
+		startup:    m.ShellStartup(),
+		callDots:   m.callMayDotglob(),
+	}
+	store.mu.Lock()
+	if dec, ok := store.cmdDecisions[key]; ok {
+		store.mu.Unlock()
+		return dec
+	}
+	store.mu.Unlock()
+	mark := m.cutMark()
+	dec := actionTargetDecision(command, cwd, home, dialect, posixShell, facts, m)
+	if m.cutMark() == mark {
+		store.mu.Lock()
+		if store.cmdDecisions == nil {
+			store.cmdDecisions = make(map[targetDecisionKey]string, 4)
+		}
+		if len(store.cmdDecisions) < 256 {
+			store.cmdDecisions[key] = dec
+		}
+		store.mu.Unlock()
+	}
+	return dec
+}
+
 func (m *TargetMemo) ActionCommandDecisionWithDialectAndGlobFacts(command, cwd, home string, dialect actionfacts.Dialect, facts map[string]string) string {
-	return actionTargetDecision(command, cwd, home, dialect, dialect == actionfacts.DialectPOSIX, facts, m)
+	return m.cachedActionTargetDecision(command, cwd, home, dialect, dialect == actionfacts.DialectPOSIX, facts)
 }
 
 // ActionCommandDecisionInShell is ActionCommandDecisionWithGlobFacts for a
@@ -75,7 +122,7 @@ func ActionCommandDecisionInShell(command, cwd, home string, facts map[string]st
 // ActionCommandDecisionInShell is the package function of that name, with
 // the file system answers of the evaluation m (nil: none).
 func (m *TargetMemo) ActionCommandDecisionInShell(command, cwd, home string, facts map[string]string, posixShell bool) string {
-	return actionTargetDecision(command, cwd, home, "", posixShell, facts, m)
+	return m.cachedActionTargetDecision(command, cwd, home, "", posixShell, facts)
 }
 
 // unreadDecisionKey is the input of one UnreadCommandDecision.

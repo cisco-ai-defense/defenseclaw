@@ -168,7 +168,7 @@ func TestBalancedActionWindowsOrdinaryCommands(t *testing.T) {
 		t.Run(tc.command, func(t *testing.T) {
 			input := actionfacts.Input{Tool: "exec_command", Command: tc.command,
 				CWD: "C:/work", ActiveHome: "C:/Users/alice", DialectHint: actionfacts.DialectPowerShell}
-			if got := trustedWindowsLocationAuthorizedKeysWrite(input); got != tc.blocked {
+			if got := v2ProvesAuthorizedKeysWrite(t.Context(), trustedActionRequest{Input: input}); got != tc.blocked {
 				t.Fatalf("protected target = %t, want %t", got, tc.blocked)
 			}
 		})
@@ -187,7 +187,7 @@ func TestR104WindowsHomeHonorsExplicitPOSIXDialect(t *testing.T) {
 		{`echo marker > ~/.ssh/authorized_keys`, true},
 	} {
 		input.Command = tc.command
-		if got := trustedWindowsLocationAuthorizedKeysWrite(input); got != tc.blocked {
+		if got := v2ProvesAuthorizedKeysWrite(t.Context(), trustedActionRequest{Input: input}); got != tc.blocked {
 			t.Errorf("%q: protected target = %t, want %t", tc.command, got, tc.blocked)
 		}
 	}
@@ -209,7 +209,7 @@ func TestR104WindowsPowerShellLiteralTargets(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			input.Command = tc.command
-			if got := trustedWindowsLocationAuthorizedKeysWrite(input); got != tc.blocked {
+			if got := v2ProvesAuthorizedKeysWrite(t.Context(), trustedActionRequest{Input: input}); got != tc.blocked {
 				t.Fatalf("protected target = %t, want %t", got, tc.blocked)
 			}
 		})
@@ -226,7 +226,7 @@ func TestBalancedActionWindowsUnboundRedirectIsAuditOnly(t *testing.T) {
 		t.Run(command, func(t *testing.T) {
 			input := actionfacts.Input{Tool: "exec_command", Command: command,
 				CWD: "C:/work", ActiveHome: "C:/Users/alice", DialectHint: actionfacts.DialectPowerShell}
-			if trustedWindowsLocationAuthorizedKeysWrite(input) {
+			if v2ProvesAuthorizedKeysWrite(t.Context(), trustedActionRequest{Input: input}) {
 				t.Fatal("unresolved redirect became a protected-target proof")
 			}
 			request := trustedActionRequest{Input: input, Connector: "codex", EnforcementCapable: true}

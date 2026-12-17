@@ -18,8 +18,10 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"unsafe"
 
 	"github.com/defenseclaw/defenseclaw/internal/winpath"
@@ -365,8 +367,12 @@ func ValidateTrustedRuntimeCodeTree(root, label string) error {
 		return err
 	}
 	const maxEntries = 200000
-	entries := 0
-	return filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
+	type treeItem struct {
+		path  string
+		isDir bool
+	}
+	var items []treeItem
+	err = filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
@@ -380,12 +386,65 @@ func ValidateTrustedRuntimeCodeTree(root, label string) error {
 				}
 			}
 		}
-		if entries++; entries > maxEntries {
+		if len(items) >= maxEntries {
 			return fmt.Errorf("%s has more than %d entries", root, maxEntries)
 		}
-		return validateTrustedWindowsPathElementWithWriter(path, entry.IsDir(), label, nil, windowsTrustSystemAdminOnly)
+		items = append(items, treeItem{path: path, isDir: entry.IsDir()})
+		return nil
 	})
+	if err != nil {
+		return err
+	}
+	if len(items) == 0 {
+		return nil
+	}
+	// Checking thousands of scanner Python files one by one against
+	// GetNamedSecurityInfo dominated compliant Windows Setup /ensure runs
+	// (GAP-2416). Fan out across bounded workers while preserving exact
+	// per-element checks and deterministic walk-order error reporting.
+	workers := min(runtimeCodeTreeWorkers(), len(items))
+	if workers <= 1 {
+		for _, item := range items {
+			if err := validateTrustedWindowsPathElementWithWriter(item.path, item.isDir, label, nil, windowsTrustSystemAdminOnly); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	errs := make([]error, len(items))
+	var next atomic.Int64
+	var first atomic.Int64
+	first.Store(int64(len(items)))
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				i := next.Add(1) - 1
+				if i >= first.Load() {
+					return
+				}
+				item := items[i]
+				if checkErr := validateTrustedWindowsPathElementWithWriter(item.path, item.isDir, label, nil, windowsTrustSystemAdminOnly); checkErr != nil {
+					errs[i] = checkErr
+					for prev := first.Load(); i < prev && !first.CompareAndSwap(prev, i); prev = first.Load() {
+					}
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	if idx := first.Load(); idx < int64(len(items)) {
+		return errs[idx]
+	}
+	return nil
 }
+
+// runtimeCodeTreeWorkers bounds concurrent NTFS descriptor checks during
+// ValidateTrustedRuntimeCodeTree (replaced in tests).
+var runtimeCodeTreeWorkers = func() int { return min(max(runtime.NumCPU(), 1), 16) }
 
 // ValidateTrustedFilePathTolerant walks exactly like ValidateTrustedFilePath,
 // with the same per-element masks, but downgrades every permission verdict —

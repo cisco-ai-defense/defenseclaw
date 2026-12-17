@@ -21,19 +21,11 @@ type InlineSecretSpan struct {
 	End   int
 }
 
-// FindInlineSecretSpans returns every non-overlapping credential with a
-// well-known issuer shape in text, in order. It uses the same shapes as
-// FindInlineSecret (private-key PEM blocks are not included: they span
-// lines and are not single values). A body made of one repeated character
-// is a placeholder, not a secret, and is skipped.
-func FindInlineSecretSpans(text string) []InlineSecretSpan {
-	return FindInlineSecretSpansOf(text, nil)
-}
-
-// FindInlineSecretSpansOf is FindInlineSecretSpans over the shapes whose
-// label keep accepts (nil: every shape). Overlaps are resolved among those
-// shapes only, so a shape the caller does not want (a JWT whose last
-// segment runs into a following key) cannot hide one it does.
+// FindInlineSecretSpansOf returns every non-overlapping credential with a
+// well-known issuer shape in text whose label keep accepts (nil: every shape),
+// in order. Overlaps are resolved among those shapes only, so a shape the
+// caller does not want (a JWT whose last segment runs into a following key)
+// cannot hide one it does.
 func FindInlineSecretSpansOf(text string, keep func(label string) bool) []InlineSecretSpan {
 	var spans []InlineSecretSpan
 	for _, shape := range inlineCredentialShapes {

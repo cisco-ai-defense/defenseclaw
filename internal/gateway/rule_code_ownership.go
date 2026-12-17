@@ -45,10 +45,10 @@ type RuleCodeOwnership struct {
 // RuleCodeOwnershipFor reports the code registry entries of ruleID.
 func RuleCodeOwnershipFor(ruleID string) RuleCodeOwnership {
 	var out RuleCodeOwnership
-	owner, ok := semanticOwners[ruleID]
+	owner, ok := semanticOwnerMetadata[ruleID]
 	if !ok {
 		if alias, found := semanticAliasOwner(ruleID); found {
-			owner, ok = semanticOwners[alias], true
+			owner, ok = semanticOwnerMetadata[alias], true
 			out.AliasOf = alias
 		}
 	}
@@ -59,13 +59,13 @@ func RuleCodeOwnershipFor(ruleID string) RuleCodeOwnership {
 		out.SemanticStrictEnforced = owner.strictEnforced
 		out.SemanticStrictBlocksProven = owner.strictBlocksProven
 	}
-	if contract, ok := exactFallbackContracts[ruleID]; ok {
+	if contract, ok := exactFallbackMetadata[ruleID]; ok {
 		out.Exact = true
 		out.ExactDetectionOnly = contract.detectionOnly
 		out.ExactAlertOnly = contract.alertOnly
 		out.ExactStrictBlocksProven = contract.strictBlocksProven
 	}
-	out.SensitivePath = trustedActionSensitivePathRule(ruleID)
+	out.SensitivePath = sensitivePathRuleIDs[ruleID]
 	out.CodeAlertOnly = ruleID == pageScriptSessionEgressRuleID
 	return out
 }
@@ -73,13 +73,13 @@ func RuleCodeOwnershipFor(ruleID string) RuleCodeOwnership {
 // semanticAliasOwner is the first owner, by rule ID, whose finding claims
 // ruleID.
 func semanticAliasOwner(ruleID string) (string, bool) {
-	ids := make([]string, 0, len(semanticOwners))
-	for id := range semanticOwners {
+	ids := make([]string, 0, len(semanticOwnerMetadata))
+	for id := range semanticOwnerMetadata {
 		ids = append(ids, id)
 	}
 	sort.Strings(ids)
 	for _, id := range ids {
-		owner := semanticOwners[id]
+		owner := semanticOwnerMetadata[id]
 		for _, claims := range [][]string{owner.equivalentAliases, owner.matchedOnlyAliases, owner.unmatchedClaims} {
 			for _, claimed := range claims {
 				if claimed == ruleID {

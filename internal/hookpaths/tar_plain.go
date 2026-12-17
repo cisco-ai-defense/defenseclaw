@@ -13,6 +13,7 @@ import (
 	"io"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"mvdan.cc/sh/v3/syntax"
 )
@@ -229,10 +230,12 @@ func extractionFolder(program string, args []string, static []bool, cwd string) 
 }
 
 // archiveShellStartupNames are the shell startup files of a home folder.
-var archiveShellStartupNames = map[string]bool{
-	".bashrc": true, ".bash_profile": true, ".bash_login": true, ".bash_aliases": true, ".profile": true,
-	".zshenv": true, ".zprofile": true, ".zshrc": true, ".zlogin": true,
-}
+var archiveShellStartupNames = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		".bashrc": true, ".bash_profile": true, ".bash_login": true, ".bash_aliases": true, ".profile": true,
+		".zshenv": true, ".zprofile": true, ".zshrc": true, ".zlogin": true,
+	}
+})
 
 // archiveLandsProtected reports a member file that lands on a protected
 // name below folder: a protected file (authorized keys, the SSH control and
@@ -261,7 +264,7 @@ func archiveLandsProtected(members []string, folder, home string, wide bool) boo
 
 // archiveNamesProtected reads a landing path by its names.
 func archiveNamesProtected(target, home string) bool {
-	if archiveShellStartupNames[strings.ToLower(filepath.Base(target))] && filepath.Dir(target) == filepath.Clean(home) {
+	if archiveShellStartupNames()[strings.ToLower(filepath.Base(target))] && filepath.Dir(target) == filepath.Clean(home) {
 		return true
 	}
 	components := strings.Split(strings.ToLower(filepath.ToSlash(target)), "/")
@@ -269,7 +272,7 @@ func archiveNamesProtected(target, home string) bool {
 		if component == "sudoers" || component == "sudoers.d" {
 			return true
 		}
-		if i+1 < len(components) && boundAgentFolders[component] && boundFolderNames[components[i+1]] {
+		if i+1 < len(components) && boundAgentFolders()[component] && boundFolderNames()[components[i+1]] {
 			return true
 		}
 	}

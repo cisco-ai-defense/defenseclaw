@@ -41,6 +41,13 @@ func claimedRootRow(t *testing.T, store *inventory.InventoryStore, agentID, hint
 	return inventory.AgentIdentityRecord{}, rows
 }
 
+func newSteppedRecorder(start time.Time) (*agentIdentityRecorder, func(time.Duration)) {
+	cur := start.UTC()
+	r := newAgentIdentityRecorder()
+	r.nowFn = func() time.Time { return cur }
+	return r, func(d time.Duration) { cur = cur.Add(d) }
+}
+
 // r113:GAP-0003: after a gateway restart, a resumed session's hooks that name
 // no config root stay on the claimed root inventory.db counted it on, and
 // proxy traffic adds no default root to an agent that ran only claimed roots.
@@ -98,12 +105,12 @@ func TestAgentIdentityEvictedClaimedRootCountsTheSessionThatBringsItBack(t *test
 		f.InstallHint = fmt.Sprintf("/home/a/codex-%02d", i)
 		return f
 	}
-	r := newAgentIdentityRecorder()
+	r, advance := newSteppedRecorder(time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC))
 	r.observe(rootOf(0), "s-old", true)
 	if err := r.flush(ctx, store); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(2 * time.Millisecond)
+	advance(time.Second)
 	for i := 1; i <= inventory.MaxClaimedRootsPerAgent; i++ {
 		r.observe(rootOf(i), fmt.Sprintf("s-%02d", i), true)
 	}
@@ -113,7 +120,7 @@ func TestAgentIdentityEvictedClaimedRootCountsTheSessionThatBringsItBack(t *test
 	if row, rows := claimedRootRow(t, store, facts.ID, rootOf(0).InstallHint); row.AgentID != "" || len(rows) == 0 || rows[0].DroppedRoots != 1 {
 		t.Fatalf("root 00 not evicted as the oldest: %+v", rows)
 	}
-	time.Sleep(2 * time.Millisecond)
+	advance(time.Second)
 	r.observe(rootOf(0), "s-old", false)
 	if err := r.flush(ctx, store); err != nil {
 		t.Fatal(err)
@@ -134,20 +141,20 @@ func TestAgentIdentityEvictedClaimedRootCountsAHookDuringTheWrite(t *testing.T) 
 		f.InstallHint = fmt.Sprintf("/home/a/codex-%02d", i)
 		return f
 	}
-	r := newAgentIdentityRecorder()
+	r, advance := newSteppedRecorder(time.Date(2026, 12, 1, 1, 0, 0, 0, time.UTC))
 	r.observe(rootOf(0), "s-old", true)
 	r.observe(rootOf(0), "s-quiet", true)
 	if err := r.flush(ctx, store); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(2 * time.Millisecond)
+	advance(time.Second)
 	for i := 1; i <= inventory.MaxClaimedRootsPerAgent; i++ {
 		r.observe(rootOf(i), "", false)
 	}
 	batch, excluded, subagents, dropped, _ := r.take()
-	// A coarse clock (Windows) must not give the hook the batch roots' time:
-	// on a tie the store evicts the lowest root key, root 00.
-	time.Sleep(2 * time.Millisecond)
+	// Advance the explicit clock so the during-write hook is strictly newer
+	// than the batch roots without relying on wall-clock sleeps (M-TST-3).
+	advance(time.Second)
 	r.observe(rootOf(0), "s-old", false) // while the write runs
 	evicted, err := store.UpsertAgentIdentityBatch(ctx, batch, excluded, subagents, dropped)
 	if err != nil {
@@ -181,14 +188,14 @@ func TestAgentIdentityWarmSessionRootsBounds(t *testing.T) {
 		f.InstallHint = hint
 		return f
 	}
-	w := newAgentIdentityRecorder()
+	w, advance := newSteppedRecorder(time.Date(2026, 12, 1, 2, 0, 0, 0, time.UTC))
 	w.observe(hinted("/home/a/codex-a"), "s-1", true)
 	w.observe(hinted("/home/a/codex-a"), "s-2", true)
 	w.observe(facts, "s-default", true)
 	if err := w.flush(ctx, store); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(2 * time.Millisecond)
+	advance(time.Second)
 	w.observe(hinted("/home/a/codex-b"), "s-2", false) // s-2 moved to codex-b last
 	if err := w.flush(ctx, store); err != nil {
 		t.Fatal(err)
@@ -244,13 +251,13 @@ func TestAgentIdentityRestartRestoresTheNewestRootOfAMovedSession(t *testing.T) 
 	facts := agentIdentityFacts{ID: "agt-00000000000000f5", UserID: "1001", Connector: "codex", InstallFP: "/home/a/.codex", MachineHash: "m"}
 	a, b := facts, facts
 	a.InstallHint, b.InstallHint = "/home/a/codex-a", "/home/a/codex-b"
-	r := newAgentIdentityRecorder()
+	r, advance := newSteppedRecorder(time.Date(2026, 12, 1, 3, 0, 0, 0, time.UTC))
 	for i, f := range []agentIdentityFacts{a, b, a} {
 		r.observe(f, "s-1", i == 0)
 		if err := r.flush(ctx, store); err != nil {
 			t.Fatal(err)
 		}
-		time.Sleep(2 * time.Millisecond)
+		advance(time.Second)
 	}
 	if row, rows := claimedRootRow(t, store, facts.ID, a.InstallHint); row.SessionsSeen != 1 {
 		t.Fatalf("root A counted s-1 %d times: %+v", row.SessionsSeen, rows)
@@ -316,12 +323,12 @@ func TestAgentIdentityEvictedRootDoesNotRecountAHeldChildSession(t *testing.T) {
 		f.InstallHint = fmt.Sprintf("/home/a/codex-%02d", i)
 		return f
 	}
-	r := newAgentIdentityRecorder()
+	r, advance := newSteppedRecorder(time.Date(2026, 12, 1, 4, 0, 0, 0, time.UTC))
 	r.observe(rootOf(0), "s-child", true)
 	if err := r.flush(ctx, store); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(2 * time.Millisecond)
+	advance(time.Second)
 	for i := 1; i <= inventory.MaxClaimedRootsPerAgent; i++ {
 		r.observe(rootOf(i), "", false)
 	}
@@ -336,5 +343,187 @@ func TestAgentIdentityEvictedRootDoesNotRecountAHeldChildSession(t *testing.T) {
 	pending, _, _ := r.snapshot()
 	if row := pending[evicted[0]]; row.SessionsSeen != 0 || row.LastSessionID != "" {
 		t.Fatalf("a child session was counted on the recreated root: %+v", row)
+	}
+}
+
+// Review of #1557: another session hooking an older root in the same flush
+// window (or during a failed-write recovery / eviction write) must not advance
+// a moved session's sighting time on that older root.
+func TestAgentIdentityOtherSessionOnOldRootDoesNotInvertRestoredRoot(t *testing.T) {
+	ctx := context.Background()
+	store := openRootsTestStore(t)
+	facts := agentIdentityFacts{ID: "agt-00000000000000f8", UserID: "1001", Connector: "codex", InstallFP: "/home/a/.codex", MachineHash: "m"}
+	a, b := facts, facts
+	a.InstallHint, b.InstallHint = "/home/a/codex-a", "/home/a/codex-b"
+
+	r, advance := newSteppedRecorder(time.Date(2026, 12, 1, 5, 0, 0, 0, time.UTC))
+
+	// Flush 1: s-move is counted on both A and B.
+	r.observe(a, "s-move", true)
+	advance(time.Second)
+	r.observe(b, "s-move", false)
+	if err := r.flush(ctx, store); err != nil {
+		t.Fatal(err)
+	}
+
+	// Case 1 (same flush window): s-move returns to A, moves to B, then
+	// s-other hooks A later in the same window.
+	advance(time.Second)
+	r.observe(a, "s-move", false)
+	advance(time.Second)
+	r.observe(b, "s-move", false)
+	advance(time.Second)
+	r.observe(a, "s-other", true)
+
+	// Case 2 (newly counted session in same window): s-new starts on A,
+	// moves to B, then s-other-2 hooks A later in the same window.
+	advance(time.Second)
+	r.observe(a, "s-new", true)
+	advance(time.Second)
+	r.observe(b, "s-new", false)
+	advance(time.Second)
+	r.observe(a, "s-other-2", true)
+
+	if err := r.flush(ctx, store); err != nil {
+		t.Fatal(err)
+	}
+	assertRestored := func(label, session, wantRoot string) {
+		t.Helper()
+		after := newAgentIdentityRecorder()
+		after.setStoreSource(func() *inventory.InventoryStore { return store }, nil, nil)
+		if !after.warmSessionRoots(ctx) {
+			t.Fatalf("%s: restore not done", label)
+		}
+		if got := after.sessionClaimedRoot(facts.ID, session, ""); got != wantRoot {
+			t.Fatalf("%s: session %s restored on %q, want %q", label, session, got, wantRoot)
+		}
+	}
+	assertRestored("same-window moved session", "s-move", b.InstallHint)
+	assertRestored("same-window new session", "s-new", b.InstallHint)
+
+	// Case 3 (failed-write merge / restore): s-move goes A -> B, batch is
+	// taken, s-other-3 hooks A at a later time while the write fails, restore
+	// merges old A into newer pending A, then flush succeeds.
+	advance(time.Second)
+	r.observe(a, "s-move", false)
+	advance(time.Second)
+	r.observe(b, "s-move", false)
+	batch, excluded, subagents, dropped, overflow := r.take()
+	advance(time.Second)
+	r.observe(a, "s-other-3", true)
+	r.endWrite(nil)
+	r.restore(batch, excluded, subagents, dropped, overflow)
+	if err := r.flush(ctx, store); err != nil {
+		t.Fatal(err)
+	}
+	assertRestored("failed-write restore merge", "s-move", b.InstallHint)
+
+	// Case 4 (same-window round-trip A -> B -> A, then unrelated hook on B):
+	// A's sighting time for s-move must advance past B's, and s-other-4 on B
+	// must not pull s-move back to B.
+	advance(time.Second)
+	r.observe(a, "s-move", false)
+	advance(time.Second)
+	r.observe(b, "s-move", false)
+	advance(time.Second)
+	r.observe(a, "s-move", false)
+	advance(time.Second)
+	r.observe(b, "s-other-4", true)
+	if err := r.flush(ctx, store); err != nil {
+		t.Fatal(err)
+	}
+	assertRestored("same-window A->B->A with noise on B", "s-move", a.InstallHint)
+}
+
+// Review of #1557: a session held during an evicting write preserves its own
+// sighting timestamp on the recreated root even when another session later
+// hooks that recreated root before endWrite runs.
+func TestAgentIdentityHeldEvictedSessionKeepsOwnSightingTime(t *testing.T) {
+	ctx := context.Background()
+	store := openRootsTestStore(t)
+	facts := agentIdentityFacts{ID: "agt-00000000000000f9", UserID: "1001", Connector: "codex", InstallFP: "/home/a/.codex", MachineHash: "m"}
+	rootOf := func(i int) agentIdentityFacts {
+		f := facts
+		f.InstallHint = fmt.Sprintf("/home/a/codex-%02d", i)
+		return f
+	}
+	r, advance := newSteppedRecorder(time.Date(2026, 12, 1, 6, 0, 0, 0, time.UTC))
+	r.observe(rootOf(0), "s-held", true)
+	if err := r.flush(ctx, store); err != nil {
+		t.Fatal(err)
+	}
+	advance(time.Second)
+	for i := 1; i <= inventory.MaxClaimedRootsPerAgent; i++ {
+		r.observe(rootOf(i), fmt.Sprintf("s-%02d", i), true)
+	}
+	batch, excluded, subagents, dropped, _ := r.take()
+	// During the write that evicts root 0: s-held hooks root 0, then moves to
+	// root 1, then an unrelated session hooks root 0 later.
+	advance(time.Second)
+	r.observe(rootOf(0), "s-held", false)
+	advance(time.Second)
+	r.observe(rootOf(1), "s-held", false)
+	advance(time.Second)
+	r.observe(rootOf(0), "s-later", true)
+
+	evicted, err := store.UpsertAgentIdentityBatch(ctx, batch, excluded, subagents, dropped)
+	if err != nil || len(evicted) != 1 {
+		t.Fatalf("evicted %+v, %v", evicted, err)
+	}
+	r.endWrite(evicted)
+	if err := r.flush(ctx, store); err != nil {
+		t.Fatal(err)
+	}
+	after := newAgentIdentityRecorder()
+	after.setStoreSource(func() *inventory.InventoryStore { return store }, nil, nil)
+	if !after.warmSessionRoots(ctx) {
+		t.Fatal("restore not done")
+	}
+	if got := after.sessionClaimedRoot(facts.ID, "s-held", ""); got != rootOf(1).InstallHint {
+		t.Fatalf("s-held restored on %q, want %q", got, rootOf(1).InstallHint)
+	}
+}
+
+// Review of #1561: re-hooking an older session before its batch flushes
+// advances its last_seen without changing its first_seen, so later excluding
+// a newer child session restores the newest actual chat rather than the old one.
+func TestAgentIdentityRehookedOldSessionPreservesCreationOrderOnChildExclusion(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name string
+		hint string
+	}{
+		{"default root", ""},
+		{"claimed root", "/home/a/codex-work"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := openRootsTestStore(t)
+			facts := agentIdentityFacts{
+				ID: "agt-00000000000000fa", UserID: "1001", Connector: "codex",
+				InstallFP: "/home/a/.codex", InstallHint: tc.hint, MachineHash: "m",
+			}
+			r, advance := newSteppedRecorder(time.Date(2026, 12, 1, 7, 0, 0, 0, time.UTC))
+			r.observe(facts, "s-old", true)
+			advance(time.Second)
+			r.observe(facts, "s-new", true)
+			advance(time.Second)
+			r.observe(facts, "s-child", true)
+			advance(time.Second)
+			// Re-hook s-old before the batch flushes.
+			r.observe(facts, "s-old", false)
+			if err := r.flush(ctx, store); err != nil {
+				t.Fatal(err)
+			}
+
+			// Late child link identifies s-child as a sub-agent.
+			r.markSubagentSession(facts.ID, "s-child")
+			if err := r.flush(ctx, store); err != nil {
+				t.Fatal(err)
+			}
+			row, rows := claimedRootRow(t, store, facts.ID, tc.hint)
+			if row.SessionsSeen != 2 || row.LastSessionID != "s-new" {
+				t.Fatalf("after excluding s-child: sessions=%d last=%q (want 2, s-new): %+v", row.SessionsSeen, row.LastSessionID, rows)
+			}
+		})
 	}
 }

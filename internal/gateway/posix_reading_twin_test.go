@@ -7,8 +7,6 @@ package gateway
 
 import (
 	"testing"
-
-	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
 )
 
 // TestPOSIXReadingTwinOnlyForAShellToolThatNamesNoShell: agy run_command
@@ -34,32 +32,6 @@ func TestPOSIXReadingTwinOnlyForAShellToolThatNamesNoShell(t *testing.T) {
 		}
 	}
 
-	request := trustedActionRequest{
-		Input:               actionfacts.Input{Tool: "run_command", DialectHint: actionfacts.DialectPowerShell},
-		windowsShellDialect: true, windowsDialectReadings: true, posixReadingTwin: true,
-		windowsPowerShellReading: &windowsHintedReading{},
-		record:                   func(actionfacts.Facts, []RuleFinding) {},
-	}
-	twin, ok := posixReadingTwinRequest(request)
-	if !ok {
-		t.Fatal("no POSIX reading for a Windows-dialect run_command call")
-	}
-	if twin.Input.DialectHint != "" || twin.windowsShellDialect || twin.windowsDialectReadings ||
-		twin.windowsPowerShellReading != nil || twin.posixReadingTwin || !twin.readingTwin || twin.record != nil {
-		t.Errorf("POSIX reading twin = %+v, want the unhinted reading as a twin that records nothing and reads no further", twin)
-	}
-	for name, mutate := range map[string]func(*trustedActionRequest){
-		"flag off":        func(r *trustedActionRequest) { r.posixReadingTwin = false },
-		"a twin":          func(r *trustedActionRequest) { r.readingTwin = true },
-		"no Windows hint": func(r *trustedActionRequest) { r.windowsShellDialect = false },
-		"already POSIX":   func(r *trustedActionRequest) { r.Input.DialectHint = actionfacts.DialectPOSIX },
-	} {
-		r := request
-		mutate(&r)
-		if _, ok := posixReadingTwinRequest(r); ok {
-			t.Errorf("%s: a POSIX reading twin was made", name)
-		}
-	}
 }
 
 // TestWindowsHostAntigravityCredentialOperandPastTheArgvBound: the

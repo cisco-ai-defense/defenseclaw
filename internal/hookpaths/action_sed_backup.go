@@ -124,6 +124,12 @@ func (m *TargetMemo) SedInPlaceBackupUnresolved(command, cwd, home string) bool 
 	return unresolved && !blocked
 }
 
+// SedInPlaceBackupReading returns whether an in-place sed/perl command
+// proves a protected write (blocked) or leaves an unresolved backup target.
+func (m *TargetMemo) SedInPlaceBackupReading(command, cwd, home string) (blocked, unresolved bool) {
+	return actionSedInPlaceReading(command, cwd, home, m, false)
+}
+
 func actionSedInPlaceReading(command, cwd, home string, memo *TargetMemo, backupOnly bool) (blocked, unresolved bool) {
 	if command == "" || home == "" || len(command) > MaxPayloadBytes || !filepath.IsAbs(cwd) || actionWindowsHome(home) {
 		return false, false // an in-place editor is a POSIX path; a Windows home has its own readers

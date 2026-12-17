@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
 	"github.com/defenseclaw/defenseclaw/internal/asciifold"
@@ -378,18 +379,21 @@ func isApplyPatchToolName(tool string) bool {
 // ConnectorActionTool is the action-parser name of a connector native tool,
 // shared by the hook client (ResolveConnector) and the gateway
 // (agentHookTrustedActionTool) so both read the call as the same tool.
-// OpenCode V2 names its native patch tool "patch" and sends the reviewed
-// apply_patch envelope in patchText (GAP-0073). agy's send_command_input
-// writes text to the stdin of a command run_command started, and is judged
-// as run_command input (antigravityargs.TrustedShellArgs). Any other name is
-// returned unchanged.
+// OpenCode V2 and Devin name their native patch tool "patch" and send the
+// reviewed apply_patch envelope (patchText / input / patch; GAP-0073,
+// GAP-2390). agy's send_command_input writes text to the stdin of a command
+// run_command started, and is judged as run_command input
+// (antigravityargs.TrustedShellArgs). Any other name is returned unchanged.
 func ConnectorActionTool(connector, tool string) string {
-	if strings.EqualFold(strings.TrimSpace(connector), "opencode") && tool == "patch" {
-		return "apply_patch"
-	}
-	if strings.EqualFold(strings.TrimSpace(connector), "antigravity") &&
-		strings.EqualFold(strings.TrimSpace(tool), "send_command_input") {
-		return "run_command"
+	switch strings.ToLower(strings.TrimSpace(connector)) {
+	case "opencode", "devin":
+		if tool == "patch" {
+			return "apply_patch"
+		}
+	case "antigravity":
+		if strings.EqualFold(strings.TrimSpace(tool), "send_command_input") {
+			return "run_command"
+		}
 	}
 	return tool
 }
@@ -602,7 +606,7 @@ func patchShellInvocationsKnown(text string) (known bool, calls int, fedBody []b
 // leaving out a name that is part of a file name or a word (applypatch.go,
 // apply_patch.md, my-apply-patch): such a word names a file the line reads,
 // not a call the patch walk must account for (rel-1-0-10:GAP-0018).
-var patchProgramSuffixes = strings.Fields("exe cmd bat ps1 com")
+var patchProgramSuffixes = sync.OnceValue(func() []string { return strings.Fields("exe cmd bat ps1 com") })
 
 func patchProgramWordCount(line string) int {
 	count := 0
@@ -618,7 +622,7 @@ func patchProgramWordCount(line string) int {
 				length++
 			}
 			// A Windows program suffix is still the program.
-			if length > 0 && (line[end] != '.' || !slices.Contains(patchProgramSuffixes, strings.ToLower(rest[:length]))) {
+			if length > 0 && (line[end] != '.' || !slices.Contains(patchProgramSuffixes(), strings.ToLower(rest[:length]))) {
 				continue
 			}
 		}
