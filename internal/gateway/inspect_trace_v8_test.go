@@ -47,7 +47,10 @@ func TestInspectTraceV8ExportsRichGeneratedGuardrailSpanWithoutLegacyProvider(t 
 	}
 	input, inputOK := api.inspectTraceV8Input(
 		ctx, "write_file", "tool_call", verdict, 12*time.Millisecond+500*time.Microsecond,
-		hookEvaluationContext{EvaluationID: "evaluation-inspect-1", RuleIDs: []string{"CG-EXEC-001"}},
+		hookEvaluationContext{
+			EvaluationID: "evaluation-inspect-1", RuleIDs: []string{"CG-EXEC-001"},
+			protectedTraceID: spanContext.TraceID().String(), protectedSpanID: spanContext.SpanID().String(),
+		},
 	)
 	if !inputOK {
 		t.Fatal("generated inspect trace input was rejected")
@@ -87,6 +90,11 @@ func TestInspectTraceV8ExportsRichGeneratedGuardrailSpanWithoutLegacyProvider(t 
 	traceID, parentID := spanContext.TraceID(), spanContext.SpanID()
 	if string(span.TraceId) != string(traceID[:]) || string(span.ParentSpanId) != string(parentID[:]) {
 		t.Fatalf("generated inspect W3C trace=%x parent=%x want=%s/%s", span.TraceId, span.ParentSpanId, traceID, parentID)
+	}
+	if links := span.GetLinks(); len(links) != 1 ||
+		string(links[0].GetTraceId()) != string(traceID[:]) || string(links[0].GetSpanId()) != string(parentID[:]) ||
+		inspectTraceV8ProtoAttributes(links[0].GetAttributes())["defenseclaw.link.relation"] != "derived_from" {
+		t.Fatalf("generated inspect protected-operation link = %v", links)
 	}
 	attributes := inspectTraceV8ProtoAttributes(span.Attributes)
 	for key, want := range map[string]string{

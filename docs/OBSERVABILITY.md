@@ -58,39 +58,35 @@ any matched prompt and response.
 
 ## Managed Splunk AO spans
 
-The managed AO exporter changes the `defenseclaw.` prefix on activity and
-control telemetry to `agent_control.`. It preserves attribute suffixes, values,
-and OTLP types, including resource, scope, event, and link attributes. Activity
-spans keep their shared operation and conversation attributes, redacted input
-and output, surface ID, and trace relationships. When a renamed attribute shares
-a key with a control field, the shared control value takes precedence.
+Activity spans keep their shared operation and conversation attributes,
+redacted input and output, surface ID, and trace relationships. The managed AO
+activity exporter maps the `defenseclaw.` diagnostic prefix to
+`agent_control.`.
 
-The managed AO exporter uses the shared `agent_control.*` vocabulary on
-inspection control spans, with `galileo.span.kind` identifying the control and
-`gen_ai.conversation.id` grouping it into its session when available. Enforced
-blocks use action `deny` and outcome `BLOCK`. Redaction uses `steer` and `ALLOW`.
-Reportable observe decisions use `observe` and `ALLOW`. The inspection target
-supplies the check stage, selector path, and operation type. Prompt and
-tool-call checks use `pre` and `input`. Completion and tool-response checks use
-`post` and `output`. A matched rule or positive finding count sets
-`agent_control.matched` independently of enforcement. Latency maps to
-`agent_control.execution_duration_ms` when reported.
+Inspection control spans use an explicit projection of the AI Detections
+schema. `galileo.span.kind` identifies the control, and
+`gen_ai.conversation.id` groups it into a session when available. Enforced
+blocks have outcome `BLOCK`. Reportable observe and redaction decisions have
+outcome `ALLOW`. Prompt and tool-call checks use stage `pre` and selector
+`input`. Completion and tool-response checks use `post` and `output`.
+When the hook reports the protected model or tool, the exporter uses its name
+as `agent_control.control_name` and in the matching destination field.
 
-The raw action, enforcement mode, rule IDs, and reason keep their `guardrail.*`
-suffixes in AO. Severity uses `agent_control.security.severity`. Structured
-policy profile results require their own source evidence. Local telemetry uses
-the original `defenseclaw.*` keys.
+Control span diagnostics such as raw action, rule IDs, and reason stay in local
+telemetry under their original `defenseclaw.*` keys. The legacy inspection
+response provides an aggregate verdict and individual rule information. It
+does not provide the structured per-profile results needed for
+`agent_control.profile_results`.
 
-The control span shares the protected operation's OTLP `trace_id` and sets
-`parent_span_id` to that operation's `span_id`. A blocked tool hook finishes
-the exact attempted tool span and emits its control decision even when the
-tool never executes. The export uses the activity parent when the proxy has
-acknowledged it for the matching project before the control is queued. Pending,
-rejected, and unavailable activity parents lead to a minimal parent with
-operation metadata only. In that fallback, including after bounded-index
-eviction, AO derives the exported `parent_span_id` from the control span ID;
-it is not the unavailable original activity parent ID. Retries use the parent
-selected before enqueue.
+An inspection control span shares the protected operation's trace and parent
+when the AO proxy acknowledges that operation for the same project before
+the control is queued. If the acknowledged operation is a root, both spans
+are roots on the same trace. A blocked tool hook still finishes the exact
+attempted tool span and emits the control decision even when the tool never
+executes. When the protected operation is pending, rejected, or unavailable,
+the exporter sends a minimal parent with operation metadata only. In the
+fallback, including after bounded-index eviction, the parent ID is derived
+from the control span ID. Retries use the topology selected before enqueue.
 
 ## Bundled integrations
 

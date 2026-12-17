@@ -38,8 +38,10 @@ const (
 	aoControlOutcome         = "agent_control.outcome"
 	aoControlAppliesTo       = "agent_control.applies_to"
 	aoControlCheckStage      = "agent_control.check_stage"
-	aoControlAgentName       = "agent_control.agent_name"
-	aoControlDestinationTool = "agent_control.destination_tool.name"
+	aoControlDestinationTool = "agent_control.destination_tool.tool_name"
+	aoControlDestinationLLM  = "agent_control.destination_llm.name"
+	aoControlDestinationAPI  = "agent_control.destination_api.name"
+	aoRootControlPayload     = "managed_ao_root_control"
 )
 
 // NewManagedAOTraceAdapter uses the projected OTLP transport for a
@@ -86,16 +88,16 @@ func (adapter *ProjectedTraceAdapter) acknowledgeAOActivity(request *collectortr
 			for _, span := range scope.GetSpans() {
 				adapter.aoActivityParents.remember(aoActivityKey{
 					trace: hex.EncodeToString(span.GetTraceId()), span: hex.EncodeToString(span.GetSpanId()), product: product,
-				})
+				}, hex.EncodeToString(span.GetParentSpanId()))
 			}
 		}
 	}
 }
 
-// ensureAOInspectionParent preserves the activity parent selected before
-// enqueue, or co-exports a content-free parent for the inspected operation.
+// ensureAOInspectionParent preserves sibling topology selected before enqueue
+// or co-exports a content-free parent when the operation was unavailable.
 // Both span IDs stay stable across retries.
-func (adapter *ProjectedTraceAdapter) ensureAOInspectionParent(request *collectortracepb.ExportTraceServiceRequest) bool {
+func (adapter *ProjectedTraceAdapter) ensureAOInspectionParent(request *collectortracepb.ExportTraceServiceRequest, rootControl bool) bool {
 	if adapter.destination != config.ObservabilityV8ManagedAOControl {
 		return true
 	}
@@ -111,7 +113,7 @@ func (adapter *ProjectedTraceAdapter) ensureAOInspectionParent(request *collecto
 	if len(control.GetSpanId()) != 8 || aoAttribute(control.GetAttributes(), aoSpanKind) != "control" {
 		return false
 	}
-	if len(control.GetParentSpanId()) != 0 {
+	if rootControl || len(control.GetParentSpanId()) != 0 {
 		return true
 	}
 	// The canonical projector has validated the original nonzero span ID.
@@ -137,7 +139,7 @@ func minimalAOInspectionParent(control *tracepb.Span, id []byte) *tracepb.Span {
 	case "llm_call":
 		if aoAttribute(attributes, aoControlCheckStage) == "pre" {
 			operation, kind, nameKey = "invoke_agent", "AGENT", "gen_ai.agent.name"
-			name = aoAttribute(attributes, aoControlAgentName)
+			name = aoAttribute(attributes, "gen_ai.agent.name")
 		} else {
 			operation, kind, nameKey, name = "chat", "LLM", "", ""
 		}
@@ -169,7 +171,7 @@ type ManagedAOActivityParents struct {
 	mu     sync.Mutex
 	next   int
 	recent []aoActivityKey
-	known  map[aoActivityKey]struct{}
+	known  map[aoActivityKey]string
 }
 
 const managedAOParentCapacity = 2048
@@ -178,14 +180,14 @@ type aoActivityKey struct {
 	trace, span, product string
 }
 
-func (parents *ManagedAOActivityParents) remember(key aoActivityKey) {
+func (parents *ManagedAOActivityParents) remember(key aoActivityKey, parentID string) {
 	parents.mu.Lock()
 	defer parents.mu.Unlock()
 	if _, known := parents.known[key]; known {
 		return
 	}
 	if parents.known == nil {
-		parents.known = make(map[aoActivityKey]struct{}, managedAOParentCapacity)
+		parents.known = make(map[aoActivityKey]string, managedAOParentCapacity)
 		parents.recent = make([]aoActivityKey, 0, managedAOParentCapacity)
 	}
 	if len(parents.recent) < managedAOParentCapacity {
@@ -195,14 +197,14 @@ func (parents *ManagedAOActivityParents) remember(key aoActivityKey) {
 		parents.recent[parents.next] = key
 		parents.next = (parents.next + 1) % managedAOParentCapacity
 	}
-	parents.known[key] = struct{}{}
+	parents.known[key] = parentID
 }
 
-func (parents *ManagedAOActivityParents) contains(key aoActivityKey) bool {
+func (parents *ManagedAOActivityParents) parent(key aoActivityKey) (string, bool) {
 	parents.mu.Lock()
 	defer parents.mu.Unlock()
-	_, known := parents.known[key]
-	return known
+	parentID, known := parents.known[key]
+	return parentID, known
 }
 
 // One adapter belongs to one managed enrollment. Its dispatcher must keep
@@ -230,48 +232,50 @@ func (partition *aoTracePartition) project(converted canonicalProjectedSpan) boo
 		key := attribute.GetKey()
 		return aoRoutingAttribute(key) || strings.HasPrefix(key, aoControlPrefix)
 	})
-	renameAODiagnostics(resource.Attributes)
-	resource.Attributes = append(resource.Attributes, aoString(aoProject, product), aoString(aoLogstream, aoStreamName))
-	for _, scope := range converted.resource.GetScopeSpans() {
-		renameAODiagnostics(scope.Scope.Attributes)
-	}
-	for _, link := range converted.span.GetLinks() {
-		renameAODiagnostics(link.Attributes)
-	}
-	for _, event := range converted.span.GetEvents() {
-		event.Name = aoDiagnosticName(event.GetName())
-		renameAODiagnostics(event.Attributes)
-	}
-
 	if control {
+		resource.Attributes = removeAOControlDiagnostics(resource.Attributes)
+		for _, scope := range converted.resource.GetScopeSpans() {
+			scope.Scope.Attributes = removeAOControlDiagnostics(scope.Scope.Attributes)
+		}
 		projectAOControl(converted.span, surfaceID)
 	} else {
+		renameAODiagnostics(resource.Attributes)
+		for _, scope := range converted.resource.GetScopeSpans() {
+			renameAODiagnostics(scope.Scope.Attributes)
+		}
+		for _, link := range converted.span.GetLinks() {
+			renameAODiagnostics(link.Attributes)
+		}
+		for _, event := range converted.span.GetEvents() {
+			event.Name = aoDiagnosticName(event.GetName())
+			renameAODiagnostics(event.Attributes)
+		}
 		converted.span.Attributes = slices.DeleteFunc(attributes, func(attribute *commonpb.KeyValue) bool {
 			key := attribute.GetKey()
 			return aoRoutingAttribute(key) || strings.HasPrefix(key, aoControlPrefix)
 		})
 		renameAODiagnostics(converted.span.Attributes)
 	}
+	resource.Attributes = append(resource.Attributes, aoString(aoProject, product), aoString(aoLogstream, aoStreamName))
 	return true
 }
 
+// projectAOControl emits an explicit policy schema projection. Diagnostic
+// keys stay in the canonical record for local audit and operator destinations.
 func projectAOControl(span *tracepb.Span, surfaceID string) {
 	source := span.GetAttributes()
-	action, outcome := "observe", "ALLOW"
+	outcome := "ALLOW"
 	switch aoAttribute(source, "defenseclaw.guardrail.effective_action") {
 	case "block", "deny":
-		action, outcome = "deny", "BLOCK"
-	case "redact":
-		action = "steer"
+		outcome = "BLOCK"
 	}
 	attributes := []*commonpb.KeyValue{
 		aoString(aoSpanKind, "control"), aoString(aoControlID, surfaceID),
-		aoString("agent_control.action", action), aoString(aoControlOutcome, outcome),
-		aoString("agent_control.enforcement_point.name", "endpoint_agent"),
-		aoString("agent_control.control_name", aoAttribute(source, "defenseclaw.guardrail.name")),
+		aoString(aoControlOutcome, outcome),
 	}
 
-	var stage, selector, operation string
+	var stage, selector, operation, destinationKey string
+	var destinationName string
 	switch aoAttribute(source, "defenseclaw.guardrail.target_type") {
 	case "prompt":
 		stage, selector, operation = "pre", "input", "llm_call"
@@ -281,51 +285,46 @@ func projectAOControl(span *tracepb.Span, surfaceID string) {
 		stage, selector, operation = "pre", "input", "tool_call"
 	case "tool_response":
 		stage, selector, operation = "post", "output", "tool_call"
+	case "api_call":
+		stage, selector, operation = "pre", "input", "api_call"
+	case "api_response":
+		stage, selector, operation = "post", "output", "api_call"
 	}
 	if stage != "" {
 		attributes = append(attributes, aoString(aoControlCheckStage, stage),
 			aoString("agent_control.selector_path", selector), aoString(aoControlAppliesTo, operation))
 	}
-	if operation == "tool_call" {
-		if tool := aoAttribute(source, "gen_ai.tool.name"); tool != "" {
-			attributes = append(attributes, aoString(aoControlDestinationTool, tool))
-		}
+	switch operation {
+	case "llm_call":
+		destinationKey, destinationName = aoControlDestinationLLM, aoAttribute(source, "defenseclaw.guardrail.target_ref")
+	case "tool_call":
+		destinationKey, destinationName = aoControlDestinationTool, aoAttribute(source, "defenseclaw.guardrail.target_ref")
+	case "api_call":
+		destinationKey, destinationName = aoControlDestinationAPI, aoAttribute(source, "defenseclaw.guardrail.target_ref")
 	}
-	for _, field := range [...]struct{ from, to string }{
-		{"gen_ai.conversation.id", "gen_ai.conversation.id"},
-		{"gen_ai.agent.name", aoControlAgentName},
-		{"defenseclaw.guardrail.latency_ms", "agent_control.execution_duration_ms"},
-		{"defenseclaw.guardrail.confidence", "agent_control.confidence"},
-	} {
-		if value := aoAttributeValue(source, field.from); value != nil {
-			attributes = append(attributes, &commonpb.KeyValue{Key: field.to, Value: value})
-		}
+	if destinationName != "" {
+		attributes = append(attributes, aoString("agent_control.control_name", destinationName), aoString(destinationKey, destinationName))
 	}
-
-	rules := aoAttributeValue(source, "defenseclaw.guardrail.rule_ids").GetArrayValue().GetValues()
-	count, reported := aoAttributeValue(source, "defenseclaw.guardrail.finding_count").GetValue().(*commonpb.AnyValue_IntValue)
-	if len(rules) > 0 || reported {
-		matched := len(rules) > 0 || (reported && count.IntValue > 0)
-		attributes = append(attributes, &commonpb.KeyValue{
-			Key: "agent_control.matched", Value: &commonpb.AnyValue{Value: &commonpb.AnyValue_BoolValue{BoolValue: matched}},
-		})
-	}
-	sharedAttributes := keyValuesByName(attributes)
-	for _, attribute := range source {
-		key := attribute.GetKey()
-		if !strings.HasPrefix(key, localAOPrefix) {
-			continue
-		}
-		name := aoDiagnosticName(key)
-		if _, shared := sharedAttributes[name]; !shared {
-			attribute.Key = name
-			attributes = append(attributes, attribute)
+	for _, key := range []string{"gen_ai.conversation.id", "gen_ai.agent.name"} {
+		if value := aoAttributeValue(source, key); value != nil {
+			attributes = append(attributes, &commonpb.KeyValue{Key: key, Value: value})
 		}
 	}
 	span.Attributes = attributes
+	span.Events = nil
+	for _, link := range span.GetLinks() {
+		link.Attributes = removeAOControlDiagnostics(link.Attributes)
+	}
 	if span.Status != nil {
 		span.Status.Message = ""
 	}
+}
+
+func removeAOControlDiagnostics(attributes []*commonpb.KeyValue) []*commonpb.KeyValue {
+	return slices.DeleteFunc(attributes, func(attribute *commonpb.KeyValue) bool {
+		key := attribute.GetKey()
+		return strings.HasPrefix(key, localAOPrefix) || strings.HasPrefix(key, aoControlPrefix)
+	})
 }
 
 func renameAODiagnostics(attributes []*commonpb.KeyValue) {

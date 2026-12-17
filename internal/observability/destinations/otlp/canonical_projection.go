@@ -42,6 +42,7 @@ func (builder canonicalTraceProjectedBuilder) BuildProjectedTraceRequest(
 	traceCounts := make(map[string]int)
 	canaries := make(map[string][]canonicalProjectedSpan)
 	var aoBatch aoTracePartition
+	var rootControl bool
 	for _, item := range batch.Items() {
 		wire, ok := decodeCanonicalTraceProjection(item.Bytes())
 		if !ok || wire.recordID != item.RecordID() || wire.bucket != item.Identity().Bucket ||
@@ -63,6 +64,9 @@ func (builder canonicalTraceProjectedBuilder) BuildProjectedTraceRequest(
 		if builder.managedAO && (!managedAOProfile(wire.projection) || !aoBatch.project(converted)) {
 			return ProjectedTraceRequest{}, false
 		}
+		if builder.managedAO && string(converted.family) == observability.TelemetryFamilyGuardrailApply {
+			rootControl, _ = wire.root[aoRootControlPayload].(bool)
+		}
 		resources = append(resources, converted.resource)
 	}
 	acknowledged := make([]string, 0, len(canaries))
@@ -75,6 +79,7 @@ func (builder canonicalTraceProjectedBuilder) BuildProjectedTraceRequest(
 	return ProjectedTraceRequest{
 		Request:        &collectortracepb.ExportTraceServiceRequest{ResourceSpans: resources},
 		CanaryTraceIDs: acknowledged,
+		aoRootControl:  rootControl,
 	}, true
 }
 
@@ -100,14 +105,26 @@ func newCanonicalTracePayload(
 				return delivery.Payload{}, newError(ErrorInvalidConfig, nil)
 			}
 			key := aoActivityKey{trace: text(wire.correlation, "trace_id"), span: parentID, product: text(attributes, "project_name")}
-			if !aoParents.contains(key) {
-				// The proxy has not acknowledged that parent. Freeze the choice
-				// before enqueue so control retries use the same fallback.
+			parent, acknowledged := aoParents.parent(key)
+			switch {
+			case !acknowledged:
 				delete(wire.body, "parent_span_id")
-				encoded, err = json.Marshal(wire.root)
-				if err != nil {
-					return delivery.Payload{}, newError(ErrorInvalidConfig, nil)
+			case wire.linksProtectedOperation(key):
+				if parent == "" {
+					delete(wire.body, "parent_span_id")
+					// This stays in the delivery payload, not on the exported span.
+					wire.root[aoRootControlPayload] = true
+				} else {
+					wire.body["parent_span_id"] = parent
 				}
+			default:
+				// With no protected-operation link, the acknowledged span
+				// is already the intended parent. Keep it as supplied.
+				return delivery.NewPayload(encoded, identity)
+			}
+			encoded, err = json.Marshal(wire.root)
+			if err != nil {
+				return delivery.Payload{}, newError(ErrorInvalidConfig, nil)
 			}
 		}
 	}
@@ -129,6 +146,21 @@ type canonicalTraceWire struct {
 	correlation map[string]any
 	body        map[string]any
 	projection  map[string]any
+}
+
+// A normal ambient parent is distinct from a captured operation. Only the
+// latter carries a matching derived-from link from the gateway.
+func (wire canonicalTraceWire) linksProtectedOperation(key aoActivityKey) bool {
+	links, _ := wire.body["links"].([]any)
+	for _, raw := range links {
+		link, _ := raw.(map[string]any)
+		attributes, _ := object(link, "attributes")
+		if text(link, "trace_id") == key.trace && text(link, "span_id") == key.span &&
+			text(attributes, "defenseclaw.link.relation") == "derived_from" {
+			return true
+		}
+	}
+	return false
 }
 
 func decodeCanonicalTraceProjection(encoded []byte) (canonicalTraceWire, bool) {

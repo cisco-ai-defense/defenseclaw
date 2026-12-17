@@ -141,7 +141,7 @@ func TestManagedAOActivityParentIsRememberedBeforeDeliveryObservation(t *testing
 			return
 		}
 		observed = true
-		if !parents.contains(key) {
+		if _, known := parents.parent(key); !known {
 			t.Error("the parent was unavailable when activity delivery became observable")
 		}
 	})
@@ -154,7 +154,8 @@ func TestManagedAOActivityParentIsRememberedBeforeDeliveryObservation(t *testing
 	rejected := &collectortracepb.ExportTraceServiceResponse{
 		PartialSuccess: &collectortracepb.ExportTracePartialSuccess{RejectedSpans: 1},
 	}
-	if result := adapter.classifyTraceResponse(rejected, 1, projected); result.Outcome != delivery.OutcomePermanentPayload || parents.contains(key) {
+	result := adapter.classifyTraceResponse(rejected, 1, projected)
+	if _, known := parents.parent(key); result.Outcome != delivery.OutcomePermanentPayload || known {
 		t.Fatalf("the rejected span became an eligible parent: %+v", result)
 	}
 	if result := adapter.classifyTraceResponse(&collectortracepb.ExportTraceServiceResponse{}, 1, projected); result.Outcome != delivery.OutcomeDelivered || !observed {

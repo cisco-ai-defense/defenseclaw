@@ -204,10 +204,10 @@ func generatedHookLatencyRecord(
 
 func generatedModelChatRecord(t *testing.T, provider *telemetry.Provider) observability.Record {
 	t.Helper()
-	return generatedModelChatRecordWithAO(t, provider, observability.Absent[string](), observability.Absent[string]())
+	return generatedModelChatRecordWithAO(t, provider, observability.Absent[string](), observability.Absent[string](), "")
 }
 
-func generatedModelChatRecordWithAO(t *testing.T, provider *telemetry.Provider, surface, project observability.Optional[string]) observability.Record {
+func generatedModelChatRecordWithAO(t *testing.T, provider *telemetry.Provider, surface, project observability.Optional[string], parent string) observability.Record {
 	t.Helper()
 	digest, generation, ok := provider.V8PlanBinding()
 	if !ok || digest == "" || generation == 0 {
@@ -220,7 +220,7 @@ func generatedModelChatRecordWithAO(t *testing.T, provider *telemetry.Provider, 
 	if err != nil {
 		t.Fatal(err)
 	}
-	record, err := builder.BuildSpanModelChat(observability.SpanModelChatInput{
+	input := observability.SpanModelChatInput{
 		Envelope: observability.FamilyEnvelopeInput{
 			Source: observability.SourceGateway,
 			Correlation: observability.Correlation{
@@ -248,7 +248,11 @@ func generatedModelChatRecordWithAO(t *testing.T, provider *telemetry.Provider, 
 		GenAIOperationName: observability.Present("chat"), GenAIProviderName: observability.Present("openai"),
 		GenAIRequestModel: "gpt-xor", DefenseClawTelemetryTokensReported: observability.Present(false),
 		ConditionOperationTerminal: true,
-	})
+	}
+	if parent != "" {
+		input.ParentSpanID = observability.Present(parent)
+	}
+	record, err := builder.BuildSpanModelChat(input)
 	if err != nil {
 		t.Fatal(err)
 	}

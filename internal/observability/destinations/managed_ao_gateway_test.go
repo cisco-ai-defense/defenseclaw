@@ -81,28 +81,31 @@ func TestManagedAOGatewayExportsBothSpanTypes(t *testing.T) {
 	const child = "AO_GATEWAY_TEST_CHILD"
 	if os.Getenv(child) != "1" {
 		t.Run("loopback tunnel", func(t *testing.T) {
-			testManagedAOGatewayExportsBothSpanTypes(t, false, true, "", "", http.StatusOK)
+			testManagedAOGatewayExportsBothSpanTypes(t, false, true, "", "", http.StatusOK, "")
 		})
 		t.Run("activity parent available", func(t *testing.T) {
-			testManagedAOGatewayExportsBothSpanTypes(t, false, true, "", "1234567890abcdef", http.StatusOK)
+			testManagedAOGatewayExportsBothSpanTypes(t, false, true, "", "1234567890abcdef", http.StatusOK, "3234567890abcdef")
+		})
+		t.Run("acknowledged root operation", func(t *testing.T) {
+			testManagedAOGatewayExportsBothSpanTypes(t, false, true, "", "1234567890abcdef", http.StatusOK, "")
 		})
 		t.Run("activity parent awaiting acknowledgement", func(t *testing.T) {
-			testManagedAOGatewayExportsBothSpanTypes(t, false, true, "", "1234567890abcdef", pendingAOActivityResponse)
+			testManagedAOGatewayExportsBothSpanTypes(t, false, true, "", "1234567890abcdef", pendingAOActivityResponse, "")
 		})
 		t.Run("activity parent rejected by proxy", func(t *testing.T) {
-			testManagedAOGatewayExportsBothSpanTypes(t, false, true, "", "1234567890abcdef", http.StatusBadRequest)
+			testManagedAOGatewayExportsBothSpanTypes(t, false, true, "", "1234567890abcdef", http.StatusBadRequest, "")
 		})
 		t.Run("sampled parent with root sampling off", func(t *testing.T) {
-			testManagedAOGatewayExportsBothSpanTypes(t, false, true, "parentbased_always_off", "1234567890abcdef", http.StatusOK)
+			testManagedAOGatewayExportsBothSpanTypes(t, false, true, "parentbased_always_off", "1234567890abcdef", http.StatusOK, "")
 		})
 		t.Run("parent not exported to AO", func(t *testing.T) {
-			testManagedAOGatewayExportsBothSpanTypes(t, false, true, "", "3234567890abcdef", http.StatusOK)
+			testManagedAOGatewayExportsBothSpanTypes(t, false, true, "", "3234567890abcdef", http.StatusOK, "")
 		})
 		t.Run("activity collection off", func(t *testing.T) {
-			testManagedAOGatewayExportsBothSpanTypes(t, false, false, "", "", http.StatusOK)
+			testManagedAOGatewayExportsBothSpanTypes(t, false, false, "", "", http.StatusOK, "")
 		})
 		t.Run("activity sampler off", func(t *testing.T) {
-			testManagedAOGatewayExportsBothSpanTypes(t, false, true, "always_off", "1234567890abcdef", http.StatusOK)
+			testManagedAOGatewayExportsBothSpanTypes(t, false, true, "always_off", "1234567890abcdef", http.StatusOK, "")
 		})
 		// The HTTPS proxy uses a Cisco test hostname. Isolate the
 		// test root pool so every other test can keep its normal roots.
@@ -117,10 +120,10 @@ func TestManagedAOGatewayExportsBothSpanTypes(t *testing.T) {
 		}
 		return
 	}
-	testManagedAOGatewayExportsBothSpanTypes(t, true, true, "", "", http.StatusOK)
+	testManagedAOGatewayExportsBothSpanTypes(t, true, true, "", "", http.StatusOK, "")
 }
 
-func testManagedAOGatewayExportsBothSpanTypes(t *testing.T, remote, collectActivity bool, sampler, parentID string, parentResponse int) {
+func testManagedAOGatewayExportsBothSpanTypes(t *testing.T, remote, collectActivity bool, sampler, parentID string, parentResponse int, activityParent string) {
 	t.Helper()
 	ackParent := make(chan struct{})
 	releaseParent := sync.OnceFunc(func() { close(ackParent) })
@@ -236,7 +239,7 @@ func testManagedAOGatewayExportsBothSpanTypes(t *testing.T, remote, collectActiv
 	}
 	var received []*tracev1.ExportTraceServiceRequest
 	if activityEnabled {
-		export(generatedModelChatRecordWithAO(t, provider, observability.Present(id), observability.Present(project)))
+		export(generatedModelChatRecordWithAO(t, provider, observability.Present(id), observability.Present(project), activityParent))
 		received = append(received, readRequest())
 		if parentResponse != pendingAOActivityResponse {
 			drainGeneratedProvider(t, lease)
@@ -300,9 +303,14 @@ func testManagedAOGatewayExportsBothSpanTypes(t *testing.T, remote, collectActiv
 			if !hasInspectionParent {
 				parent := traceRequestSpans(received[0])[0]
 				if !bytes.Equal(parent.GetTraceId(), span.GetTraceId()) ||
-					!bytes.Equal(parent.GetSpanId(), span.GetParentSpanId()) {
-					t.Fatal("control span did not preserve the trace and span IDs of its existing parent")
+					!bytes.Equal(parent.GetParentSpanId(), span.GetParentSpanId()) {
+					t.Fatal("control span and its protected operation must have the same trace and parent IDs")
 				}
+			}
+			if target == "completion" &&
+				(protoAttribute(span.Attributes, "agent_control.destination_llm.name") != "gpt-xor" ||
+					protoAttribute(span.Attributes, "agent_control.control_name") != "gpt-xor") {
+				t.Fatal("control did not report the inspected model")
 			}
 			controlSeen = protoAttribute(span.Attributes, "agent_control.agent_surface_id") == id &&
 				protoAttribute(span.Attributes, "agent_control.outcome") == "BLOCK"
@@ -396,9 +404,19 @@ func generatedAOControlRecord(t *testing.T, provider *telemetry.Provider, id, pr
 	}
 	if target == "tool_call" {
 		input.GenAIToolName = observability.Present("read_file")
+		input.DefenseClawGuardrailTargetRef = observability.Present("read_file")
+	} else if target == "completion" {
+		input.DefenseClawGuardrailTargetRef = observability.Present("gpt-xor")
 	}
 	if parentID != "" {
 		input.ParentSpanID = observability.Present(parentID)
+		link, err := observability.NewSpanGuardrailApplyDerivedFromLink(observability.SpanGuardrailApplyDerivedFromLinkInput{
+			TraceID: input.Envelope.Correlation.TraceID, SpanID: parentID,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		input.Links = []observability.TraceLinkInput{link}
 	}
 	record, err := builder.BuildSpanGuardrailApply(input)
 	if err != nil {

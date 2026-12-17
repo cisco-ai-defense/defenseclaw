@@ -82,6 +82,7 @@ type hookToolCallCapture struct {
 	promptOK   bool
 	toolSpan   trace.SpanContext
 	modelSpan  trace.SpanContext
+	modelName  string
 	agentSpan  trace.SpanContext
 }
 
@@ -208,14 +209,28 @@ func (a *APIServer) emitHookGuardrailOutcomeV8(
 		}
 		a.emitHookLLMSpan(ctx, meta, reply)
 	}
-	if parent := capture.controlParent(target); parent.IsValid() {
-		ctx = trace.ContextWithSpanContext(ctx, parent)
+	protected := capture.controlParent(target)
+	if protected.IsValid() {
+		ctx = trace.ContextWithSpanContext(ctx, protected)
 	}
 	verdict := &ToolInspectVerdict{
 		Action: resp.Action, RawAction: resp.RawAction, Severity: resp.Severity,
 		Reason: hookSourceReason(resp), Mode: resp.Mode, WouldBlock: resp.WouldBlock,
 	}
 	evaluation := hookEvaluationContext{EvaluationID: resp.EvaluationID, RuleIDs: resp.RuleIDs}
+	if hasAOSurface && protected.IsValid() {
+		evaluation.protectedTraceID = protected.TraceID().String()
+		evaluation.protectedSpanID = protected.SpanID().String()
+	}
+	if hasAOSurface && (target == "prompt" || target == "completion") {
+		model := telemetryModelID(payloadString(req.Payload, "model"))
+		if capture != nil {
+			model = firstNonEmpty(capture.modelName, model, capture.promptMeta.Model)
+		}
+		evaluation.inspectedTarget = model
+	} else if hasAOSurface && (target == "tool_call" || target == "tool_response") && !req.ToolNameIsLabel {
+		evaluation.inspectedTarget = tool
+	}
 	a.emitGuardrailApplyTraceV8(ctx, req.ConnectorName, tool, target, verdict, elapsed, evaluation)
 }
 

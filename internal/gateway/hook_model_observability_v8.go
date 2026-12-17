@@ -68,6 +68,9 @@ func (a *APIServer) emitHookLLMSpanV8(
 		return
 	}
 	observation := a.hookModelV8Observation(snapshot, meta, response)
+	if capture, _ := ctx.Value(hookToolCallCaptureKey{}).(*hookToolCallCapture); capture != nil {
+		capture.modelName = firstNonEmpty(observation.responseModel, observation.model)
+	}
 	agentInput, hasAgent := hookModelV8AgentInput(observation)
 	metricContext := ctx
 	metricsPinned := false

@@ -349,11 +349,13 @@ with a resolved product surface. See
 [Agent inventory in AI Defense 2.0](#agent-inventory-in-ai-defense-20) for
 discovery requirements and Windows `PATH` guidance.
 
-DefenseClaw chooses the parent before it queues a reportable inspection control
-span. If the AO proxy has yet to acknowledge its activity parent, DefenseClaw
-sends a minimal parent with the control span. Delivery and retries use that
-same parent even if the proxy acknowledges the activity span later. The
-minimal parent is content-free: it omits prompts, responses, and tool arguments.
+DefenseClaw chooses the trace relationship before it queues an inspection
+control span. If the AO proxy has acknowledged the protected operation, the
+control and operation share the same parent. If the acknowledged operation is
+a root, both spans are roots on the same trace. If the operation is unavailable
+or still awaiting acknowledgement, DefenseClaw sends a minimal parent with the
+control span. That parent carries no prompts, responses, or tool arguments.
+Retries preserve the selected trace relationship.
 
 The synthetic trace canary cannot target managed AO destinations because it
 has no enrolled product identity.

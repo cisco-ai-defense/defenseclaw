@@ -46,6 +46,7 @@ const (
 type ProjectedTraceRequest struct {
 	Request        *collectortracepb.ExportTraceServiceRequest
 	CanaryTraceIDs []string
+	aoRootControl  bool
 }
 
 // ProjectedTraceRequestBuilder is the explicit boundary between central
@@ -140,7 +141,7 @@ func (adapter *ProjectedTraceAdapter) Deliver(ctx context.Context, batch deliver
 	}
 	projected, ok := buildProjectedTraceRequestSafely(adapter.builder, adapter.destination, batch)
 	if !ok || projected.Request == nil || countTraceSpans(projected.Request) != batch.Len() ||
-		(adapter.aoBearer != nil && !adapter.ensureAOInspectionParent(projected.Request)) ||
+		(adapter.aoBearer != nil && !adapter.ensureAOInspectionParent(projected.Request, projected.aoRootControl)) ||
 		proto.Size(projected.Request) > estimate {
 		return deliveryResult(delivery.OutcomePermanentPayload)
 	}

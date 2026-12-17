@@ -261,9 +261,17 @@ func assertAODiagnosticPrefixes(t *testing.T, resource *tracepb.ResourceSpans, s
 	t.Helper()
 	resourceAttrs := resource.GetResource().GetAttributes()
 	scopeAttrs := resource.GetScopeSpans()[0].GetScope().GetAttributes()
-	if aoFixtureValue(resourceAttrs, "agent_control.instance.id") == nil ||
-		aoFixtureValue(scopeAttrs, "agent_control.trace.schema_version") == nil {
-		t.Error("AO export must retain renamed resource and scope attributes")
+	control := aoFixtureAttribute(span.GetAttributes(), "galileo.span.kind") == "control"
+	for _, check := range []struct {
+		attributes []*commonpb.KeyValue
+		key        string
+	}{
+		{resourceAttrs, "agent_control.instance.id"},
+		{scopeAttrs, "agent_control.trace.schema_version"},
+	} {
+		if present := aoFixtureValue(check.attributes, check.key) != nil; present != !control {
+			t.Errorf("AO attribute %s present=%t on control=%t", check.key, present, control)
+		}
 	}
 	attributeSets := [][]*commonpb.KeyValue{
 		span.GetAttributes(), resourceAttrs, scopeAttrs,
@@ -294,60 +302,26 @@ func assertAOControlPayload(t *testing.T, span *tracepb.Span, surface string) {
 	wantStrings := map[string]string{
 		"galileo.span.kind":                        "control",
 		"gen_ai.conversation.id":                   "session-1",
-		"agent_control.agent_name":                 "fixture-agent",
+		"gen_ai.agent.name":                        "fixture-agent",
 		"agent_control.agent_surface_id":           surface,
-		"agent_control.enforcement_point.name":     "endpoint_agent",
-		"agent_control.control_name":               "inspection",
-		"agent_control.action":                     "deny",
+		"agent_control.control_name":               "read_file",
 		"agent_control.outcome":                    "BLOCK",
 		"agent_control.check_stage":                "pre",
 		"agent_control.selector_path":              "input",
 		"agent_control.applies_to":                 "tool_call",
-		"agent_control.destination_tool.name":      "read_file",
-		"agent_control.guardrail.action":           "block",
-		"agent_control.guardrail.decision":         "block",
-		"agent_control.guardrail.direction":        "tool",
-		"agent_control.guardrail.effective_action": "block",
-		"agent_control.guardrail.mode":             "enforce",
-		"agent_control.guardrail.name":             "inspection",
-		"agent_control.guardrail.phase":            "finalize",
-		"agent_control.guardrail.raw_action":       "block",
-		"agent_control.guardrail.reason":           "fixture diagnostic reason",
-		"agent_control.guardrail.rule_id":          "fixture-rule",
-		"agent_control.guardrail.severity":         "HIGH",
-		"agent_control.guardrail.stage":            "finalize",
-		"agent_control.guardrail.target_type":      "tool_call",
+		"agent_control.destination_tool.tool_name": "read_file",
 	}
 	attributes := span.GetAttributes()
+	if len(attributes) != len(wantStrings) {
+		t.Errorf("AO control attribute count = %d, want %d", len(attributes), len(wantStrings))
+	}
 	for key, want := range wantStrings {
 		if got := aoFixtureAttribute(attributes, key); got != want {
 			t.Errorf("%s = %q, want %q", key, got, want)
 		}
 	}
-	if !aoFixtureValue(attributes, "agent_control.matched").GetBoolValue() {
-		t.Error("AO control span did not report its matched rule")
-	}
-	if duration := aoFixtureValue(attributes, "agent_control.execution_duration_ms"); duration.GetDoubleValue() != 12.5 {
-		t.Errorf("unexpected AO control duration: %v", duration)
-	}
-	if confidence := aoFixtureValue(attributes, "agent_control.confidence"); confidence.GetDoubleValue() != 0.75 {
-		t.Errorf("unexpected AO control confidence: %v", confidence)
-	}
-	if duration := aoFixtureValue(attributes, "agent_control.guardrail.latency_ms"); duration.GetDoubleValue() != 12.5 {
-		t.Errorf("unexpected renamed control latency: %v", duration)
-	}
-	if count, ok := aoFixtureValue(attributes, "agent_control.guardrail.finding_count").GetValue().(*commonpb.AnyValue_IntValue); !ok || count.IntValue != 0 {
-		t.Error("AO control export must preserve its integer finding count")
-	}
-	if wouldBlock, ok := aoFixtureValue(attributes, "agent_control.guardrail.would_block").GetValue().(*commonpb.AnyValue_BoolValue); !ok || wouldBlock.BoolValue {
-		t.Error("AO control export must preserve its false would-block flag")
-	}
-	if rules := aoFixtureValue(attributes, "agent_control.guardrail.rule_ids").GetArrayValue().GetValues(); len(rules) != 1 || rules[0].GetStringValue() != "fixture-rule" {
-		t.Errorf("unexpected renamed rule IDs: %v", rules)
-	}
-	if events := span.GetEvents(); len(events) != 1 || events[0].GetName() != "agent_control.guardrail.block" ||
-		aoFixtureAttribute(events[0].GetAttributes(), "agent_control.guardrail.severity") != "HIGH" {
-		t.Error("AO control export must preserve its renamed block event")
+	if len(span.GetEvents()) != 0 {
+		t.Error("AO control exported local diagnostic events")
 	}
 	if span.GetStatus().GetMessage() != "" ||
 		span.GetStatus().GetCode() != tracepb.Status_STATUS_CODE_ERROR {
@@ -458,6 +432,7 @@ func aoTestSpans(t *testing.T, surface, project string) []observability.Record {
 		ProjectName: observability.Present(project), DefenseClawGuardrailName: "inspection",
 		GenAIConversationID: observability.Present("session-1"), GenAIAgentName: observability.Present("fixture-agent"),
 		GenAIToolName:                  observability.Present("read_file"),
+		DefenseClawGuardrailTargetRef:  observability.Present("read_file"),
 		DefenseClawGuardrailTargetType: "tool_call", DefenseClawGuardrailEffectiveAction: observability.Present("block"),
 		DefenseClawGuardrailAction:       observability.Present("block"),
 		DefenseClawGuardrailDecision:     observability.Present("block"),
