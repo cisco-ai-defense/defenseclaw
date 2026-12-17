@@ -503,7 +503,7 @@ for `hilt`). Elsewhere they apply without a restart.
 | Cursor | `failClosed` is always off, so Cursor runs the call when the hook process never answers; an explicit `closed` is not honored ([Hook fail mode](#what-differs-from-standalone)) |
 | GitHub Copilot | The hook stays open |
 | Antigravity | The hook stays open |
-| Hermes | The hook stays open: a hook failure lets the call run and is recorded. A policy block on `pre_llm_call` still ends the turn from Hermes 0.22.6, so it refuses the prompt |
+| Hermes | The hook stays open: a hook failure lets the call run and is recorded. A blocking rule is enforced on `pre_tool_call`; on `pre_llm_call` a match only adds a notice to the model's context and does not refuse the prompt |
 | Amp | The plugin's native helper verifies the gateway service and blocks an unverified peer in every fail mode |
 | OpenCode | The plugin follows the fail mode for transport and HTTP failures; a missing credential blocks an actionable call |
 | ACP guard | The enrollment reports `defenseclaw acp setup ... --managed --runtime-data-dir <dir>`. A user undoes it with `defenseclaw acp remove --managed --client <client> --agent <agent>` and the same `--runtime-data-dir`; this removes only the user-side files (the editor entry and the contract lock), not the central policy |
