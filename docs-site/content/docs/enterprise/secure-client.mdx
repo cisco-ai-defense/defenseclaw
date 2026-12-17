@@ -503,7 +503,7 @@ for `hilt`). Elsewhere they apply without a restart.
 | Cursor | `failClosed` is always off, so Cursor runs the call when the hook process never answers; an explicit `closed` is not honored ([Hook fail mode](#what-differs-from-standalone)) |
 | GitHub Copilot | The hook stays open |
 | Antigravity | The hook stays open |
-| Hermes | A hook that fails closed answers a block on every event, so from Hermes 0.22.6, which ends the turn on a `pre_llm_call` block, it also refuses the prompt |
+| Hermes | The hook stays open: a hook failure lets the call run and is recorded. A policy block on `pre_llm_call` still ends the turn from Hermes 0.22.6, so it refuses the prompt |
 | Amp | The plugin's native helper verifies the gateway service and blocks an unverified peer in every fail mode |
 | OpenCode | The plugin follows the fail mode for transport and HTTP failures; a missing credential blocks an actionable call |
 | ACP guard | The enrollment reports `defenseclaw acp setup ... --managed --runtime-data-dir <dir>`. A user undoes it with `defenseclaw acp remove --managed --client <client> --agent <agent>` and the same `--runtime-data-dir`; this removes only the user-side files (the editor entry and the contract lock), not the central policy |
@@ -697,10 +697,6 @@ Two conditions do not count against a device on their own:
 - **An account that has not signed in since install** (a setup or administrator account, an unused
   profile). Its hooks are written when it first signs in, and it cannot run an agent before that. It
   appears in the report's pending hook targets only and never makes the device degraded or unhealthy.
-  A pending account that is still signed in, such as a disconnected Windows session that can run
-  agents, is a protection gap: it raises `HOOKS_PARTIAL` with error class `SESSION_DISCONNECTED`.
-  When the session list cannot name every user, an unnamed pending account reads
-  `ACCOUNT_UNAVAILABLE` and the report adds `SUBSYSTEM_DEGRADED` for `session_users`.
 - **A Cisco AI Defense token that is not ready while the machine starts.** Inspection reads `unknown`
   instead of unavailable until the first inspection or token failure records its real state. The
   report still probes the token provider on its own. It adds `CMID_UNAVAILABLE` only when that probe

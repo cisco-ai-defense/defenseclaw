@@ -101,11 +101,20 @@ func TestEndpointHealthV8InputBuildsValidRecord(t *testing.T) {
 	src.Guardian.Targets = append(src.Guardian.Targets, endpointHealthGuardianTarget{
 		Connector: "codex", UserID: "S-1-5-21-1-2-3-1002", Error: "permission denied writing hooks.json",
 	})
+	src.AttemptedSinceLast, src.FailOpenSinceLast = 42, 3
 	report := buildEndpointHealthReport(src, endpointHealthTestMeta)
 	if len(report.HooksFailingTargets) == 0 || report.Status == "healthy" {
 		t.Fatalf("fixture did not produce a failing target: %+v", report)
 	}
 	input := endpointHealthV8Input(report)
+	// Distinct counts catch an omitted attempt count and a swap with the
+	// fail-open count in the emitted record.
+	if attempted, ok := input.DefenseClawHealthInspectionAttemptedSinceLast.Get(); !ok || attempted != 42 {
+		t.Fatalf("attempted_since_last = %d (present %t), want 42", attempted, ok)
+	}
+	if failOpen, ok := input.DefenseClawHealthInspectionFailOpenSinceLast.Get(); !ok || failOpen != 3 {
+		t.Fatalf("fail_open_since_last = %d (present %t), want 3", failOpen, ok)
+	}
 	severity, level := endpointHealthSeverity(report.Status)
 	input.Severity, input.LogLevel = observability.Present(severity), observability.Present(level)
 	input.Envelope = observability.FamilyEnvelopeInput{

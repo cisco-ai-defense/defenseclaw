@@ -6,7 +6,6 @@ package gateway
 import (
 	"context"
 	"errors"
-	"strings"
 	"testing"
 
 	"github.com/defenseclaw/defenseclaw/internal/managed"
@@ -80,95 +79,5 @@ func TestEnsureCMIDProviderRefreshFailureLeavesInspectionUnknown(t *testing.T) {
 	src.InspectionAvailable, src.InspectionDetail, src.InspectionObserved = available, detail, observed
 	if report := buildEndpointHealthReport(src, endpointHealthTestMeta); report.InspectionAIDefense != endpointHealthInspectionUnknown {
 		t.Fatalf("inspection = %q, want %q", report.InspectionAIDefense, endpointHealthInspectionUnknown)
-	}
-}
-
-// A pending target of a signed-out account never degrades the host; one whose
-// account is still signed in (a disconnected Windows session can run agents)
-// is a protection gap and raises HOOKS_PARTIAL with SESSION_DISCONNECTED.
-func TestEndpointHealthPendingTargetOfASignedInAccountIsAGap(t *testing.T) {
-	const sid = "S-1-5-21-1-2-3-1001"
-	src := healthyEndpointHealthSources()
-	src.Guardian.Targets = append(src.Guardian.Targets,
-		endpointHealthGuardianTarget{Connector: "codex", UserID: sid, Pending: true})
-	hasPartial := func(r endpointHealthReport) bool {
-		for _, reason := range r.Reasons {
-			if reason.Code == endpointHealthReasonHooksPartial {
-				return true
-			}
-		}
-		return false
-	}
-	signedOut := buildEndpointHealthReport(src, endpointHealthTestMeta)
-	if hasPartial(signedOut) || signedOut.HooksFailingTargets[len(signedOut.HooksFailingTargets)-1].ErrorClass != endpointHealthErrorClassAccountSignedOut {
-		t.Fatalf("signed-out pending target: reasons=%+v failing=%+v, want no HOOKS_PARTIAL", signedOut.Reasons, signedOut.HooksFailingTargets)
-	}
-	// The manifest may spell the SID in lowercase; the session reader returns
-	// it canonical.
-	src.Guardian.Targets[len(src.Guardian.Targets)-1].UserID = strings.ToLower(sid)
-	saved := endpointHealthSessionUsers
-	t.Cleanup(func() { endpointHealthSessionUsers = saved })
-	endpointHealthSessionUsers = func() (map[string]bool, error) { return map[string]bool{sid: true}, nil }
-	var err error
-	if src.Guardian.SignedIn, err = endpointHealthSignedInUsers(context.Background(), src.Guardian); err != nil {
-		t.Fatal(err)
-	}
-	signedIn := buildEndpointHealthReport(src, endpointHealthTestMeta)
-	if !hasPartial(signedIn) {
-		t.Fatalf("signed-in pending target: reasons=%+v, want HOOKS_PARTIAL", signedIn.Reasons)
-	}
-	if got := signedIn.HooksFailingTargets[len(signedIn.HooksFailingTargets)-1].ErrorClass; got != endpointHealthErrorClassSessionDisconnected {
-		t.Fatalf("signed-in pending target error class = %q, want %q", got, endpointHealthErrorClassSessionDisconnected)
-	}
-	if signedIn.HooksPending != signedOut.HooksPending {
-		t.Fatalf("pending count changed: %d vs %d", signedIn.HooksPending, signedOut.HooksPending)
-	}
-}
-
-// The signed-in users are read only while a target is pending.
-func TestEndpointHealthSignedInUsersReadOnlyWhenPending(t *testing.T) {
-	saved := endpointHealthSessionUsers
-	t.Cleanup(func() { endpointHealthSessionUsers = saved })
-	calls := 0
-	endpointHealthSessionUsers = func() (map[string]bool, error) {
-		calls++
-		return map[string]bool{"S-1-5-21-1-2-3-1001": true}, errors.New("one session unidentified")
-	}
-	if got, err := endpointHealthSignedInUsers(context.Background(), endpointHealthGuardianSource{
-		Targets: []endpointHealthGuardianTarget{{Connector: "codex", OK: true}},
-	}); got != nil || err != nil || calls != 0 {
-		t.Fatalf("no pending target: users=%v calls=%d, want no read", got, calls)
-	}
-	got, err := endpointHealthSignedInUsers(context.Background(), endpointHealthGuardianSource{
-		Targets: []endpointHealthGuardianTarget{{Connector: "codex", Pending: true}},
-	})
-	if !got["S-1-5-21-1-2-3-1001"] || err == nil || calls != 1 {
-		t.Fatalf("pending target: users=%v err=%v calls=%d, want the identified users and the read error", got, err, calls)
-	}
-}
-
-// An incomplete session read never judges an unnamed pending account signed
-// out: it is ACCOUNT_UNAVAILABLE and the session_users source is degraded.
-func TestEndpointHealthIncompleteSessionReadIsNotSignedOut(t *testing.T) {
-	saved := endpointHealthSessionUsers
-	t.Cleanup(func() { endpointHealthSessionUsers = saved })
-	endpointHealthSessionUsers = func() (map[string]bool, error) {
-		return map[string]bool{"S-1-5-21-1-2-3-1002": true}, errors.New("one session unidentified")
-	}
-	src := healthyEndpointHealthSources()
-	src.Guardian.Targets = append(src.Guardian.Targets,
-		endpointHealthGuardianTarget{Connector: "codex", UserID: "S-1-5-21-1-2-3-1001", Pending: true})
-	var err error
-	src.Guardian.SignedIn, err = endpointHealthSignedInUsers(context.Background(), src.Guardian)
-	if err != nil {
-		src.Guardian.SignedInIncomplete = true
-		src.SourceErrors = append(src.SourceErrors, endpointHealthSourceSessionUsers)
-	}
-	report := buildEndpointHealthReport(src, endpointHealthTestMeta)
-	if got := report.HooksFailingTargets[len(report.HooksFailingTargets)-1].ErrorClass; got != endpointHealthErrorClassAccountUnavailable {
-		t.Fatalf("unnamed pending account error class = %q, want %q", got, endpointHealthErrorClassAccountUnavailable)
-	}
-	if report.Status == endpointHealthStatusHealthy {
-		t.Fatalf("an incomplete session read reported healthy: %+v", report.Reasons)
 	}
 }
