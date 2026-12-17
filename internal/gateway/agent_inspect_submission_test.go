@@ -83,6 +83,42 @@ func TestAgentInspectSubmission_ManagedHook(t *testing.T) {
 	}
 }
 
+// A step Agent Inspect cannot receive is decided before the token, so a token
+// failure leaves it unsubmitted; a sendable step that cannot get a token is a
+// submitted failure, as in v1.
+func TestAgentInspectSubmission_TokenFailure(t *testing.T) {
+	cases := []struct {
+		name          string
+		call          aidToolCall
+		wantSubmitted bool
+		wantReason    string
+	}{
+		{"no tool name", aidToolCall{Name: " ", Args: json.RawMessage(`{"command":"ls"}`)}, false, aidFailOpenNoContent},
+		{"sendable", aidToolCall{Name: "Bash", Args: json.RawMessage(`{"command":"ls"}`)}, true, aidFailOpenUnavailable},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			useAgentInspect(t, true, testSurfaceID, agentIDResolved)
+			s := &agentInspectServer{v2Body: allowV2}
+			a := managedHookServer(newAgentInspectTestClient(t, s, ""))
+			ctx := deferManagedAIDFailOpenAccounting(t.Context())
+			ctx = withAgentInspectStep(ctx, agentToolCallStep(tc.call.Name, "", tc.call.Args, false))
+
+			verdict := a.inspectManagedAIDOnlyCall(ctx, tc.call.Name, string(tc.call.Args), &tc.call)
+
+			if verdict.aiDefenseSubmitted != tc.wantSubmitted {
+				t.Errorf("aiDefenseSubmitted = %v, want %v", verdict.aiDefenseSubmitted, tc.wantSubmitted)
+			}
+			if verdict.managedAIDFailOpenReason != tc.wantReason {
+				t.Errorf("fail-open reason = %q, want %q", verdict.managedAIDFailOpenReason, tc.wantReason)
+			}
+			if got := len(s.seen()); got != 0 {
+				t.Errorf("requests = %d, want 0", got)
+			}
+		})
+	}
+}
+
 // The content sites (tool policy and message lanes) read submitted from
 // hookAIDInspectWithSubmission.
 func TestAgentInspectSubmission_HookContent(t *testing.T) {

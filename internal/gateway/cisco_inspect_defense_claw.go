@@ -263,6 +263,23 @@ func (c *CiscoDefenseClawInspectClient) Inspect(ctx context.Context, messages []
 	}
 	runtime := ciscoInspectRuntimeFromContext(ctx, c.observabilityV8Runtime())
 
+	// An AI Defense 2.0 tenant inspects a step from a resolved agent product
+	// through Agent Inspect; every other request takes the v1 path below. A
+	// step Agent Inspect cannot receive is not sent, decided before the token
+	// as v1's hook decides it before calling the client, so a token failure
+	// does not turn it into a submitted failure.
+	agentBody, agentID, agentRoute := agentInspectTarget(ctx, messages)
+	switch agentRoute {
+	case agentStepNotSendable:
+		recordAgentInspectSkip(ctx)
+		logManagedAIDSkip("aid-agent-step-not-sendable", "the step has no content Agent Inspect accepts")
+		return nil
+	case agentStepNoToolName:
+		recordAgentInspectSkip(ctx)
+		logManagedAIDSkip("aid-agent-step-no-tool-name", "the tool step names no tool, which Agent Inspect requires")
+		return nil
+	}
+
 	// Refresh the token per call — cheap in-memory cache read after
 	// the first successful load. Caching semantics live in the managed
 	// cloud auth module registered via internal/managed/cloudreg.
@@ -299,19 +316,9 @@ func (c *CiscoDefenseClawInspectClient) Inspect(ctx context.Context, messages []
 	// outcome (onOutcome below) is what tells /health and the endpoint
 	// health report whether inspection works, as for the standalone client.
 
-	// An AI Defense 2.0 tenant inspects a step from a resolved agent product
-	// through Agent Inspect; every other request takes the v1 path below.
-	switch body, agentID, route := agentInspectTarget(ctx, messages); route {
+	switch agentRoute {
 	case agentStepToAgentInspect:
-		return c.inspectAgent(ctx, runtime, tok, body, agentID)
-	case agentStepNotSendable:
-		recordAgentInspectSkip(ctx)
-		logManagedAIDSkip("aid-agent-step-not-sendable", "the step has no content Agent Inspect accepts")
-		return nil
-	case agentStepNoToolName:
-		recordAgentInspectSkip(ctx)
-		logManagedAIDSkip("aid-agent-step-no-tool-name", "the tool step names no tool, which Agent Inspect requires")
-		return nil
+		return c.inspectAgent(ctx, runtime, tok, agentBody, agentID)
 	case agentStepTooLarge:
 		c.reportAgentStepTooLarge(ctx, runtime)
 		return nil
