@@ -2727,6 +2727,65 @@ type pendingHookPrompts struct {
 	omitted                 int
 	latestSubmissionOmitted bool
 	unmatchedStops          int // discarded inputs that may still produce an unkeyed Stop
+	discardedEvidence       []hookLLMSpanPrompt
+}
+
+func (pending *pendingHookPrompts) rememberDiscardedEvidence(snapshot hookLLMSpanPrompt) {
+	snapshot.content = ""
+	snapshot.originalBytes = 0
+	snapshot.redactionEnabled = nil
+	if len(pending.discardedEvidence) >= maxPendingHookPrompts {
+		pending.discardedEvidence = slices.Delete(pending.discardedEvidence, 0, 1)
+	}
+	pending.discardedEvidence = append(pending.discardedEvidence, snapshot)
+}
+
+func (prompt hookLLMSpanPrompt) matchesReportedCompletion(meta llmEventMeta) bool {
+	if prompt.matchesDelivery(meta) {
+		return true
+	}
+	request, candidateRequest := strings.TrimSpace(meta.PromptModelRequestID), strings.TrimSpace(prompt.meta.PromptModelRequestID)
+	if request != "" && candidateRequest != "" {
+		return request == candidateRequest
+	}
+	turn, candidateTurn := hookPromptTurn(meta), hookPromptTurn(prompt.meta)
+	return turn != "" && candidateTurn != "" && turn == candidateTurn
+}
+
+func (pending *pendingHookPrompts) retireDiscardedEvidence(meta llmEventMeta) bool {
+	match := -1
+	for i, candidate := range pending.discardedEvidence {
+		if !candidate.matchesReportedCompletion(meta) {
+			continue
+		}
+		if match >= 0 {
+			return false
+		}
+		match = i
+	}
+	if match < 0 || pending.unmatchedStops == 0 {
+		return false
+	}
+	pending.discardedEvidence = slices.Delete(pending.discardedEvidence, match, match+1)
+	pending.unmatchedStops--
+	if pending.unmatchedStops == 0 {
+		pending.discardedEvidence = nil
+	}
+	return true
+}
+
+func (pending *pendingHookPrompts) retireUnkeyedDiscarded() bool {
+	if pending.unmatchedStops == 0 {
+		return false
+	}
+	pending.unmatchedStops--
+	if len(pending.discardedEvidence) > 0 {
+		pending.discardedEvidence = slices.Delete(pending.discardedEvidence, 0, 1)
+	}
+	if pending.unmatchedStops == 0 {
+		pending.discardedEvidence = nil
+	}
+	return true
 }
 
 func hookLLMPromptScope(ctx context.Context, meta llmEventMeta) hookPromptScope {
@@ -2801,6 +2860,7 @@ func (a *APIServer) rememberHookLLMSpanPromptEvent(ctx context.Context, meta llm
 	}
 	if len(pending.items) >= maxPendingHookPrompts || pending.bytes+len(snapshot.content) > hookLLMSpanMaxContentBytes {
 		pending.omitted++
+		pending.rememberDiscardedEvidence(snapshot)
 		pending.latestSubmissionOmitted = true
 	} else {
 		pending.items = append(pending.items, snapshot)
@@ -2846,21 +2906,28 @@ func hookPromptTurn(meta llmEventMeta) string {
 	return strings.TrimSpace(meta.TurnID)
 }
 
-// match prefers the gateway's delivery ID for a prompt blocked in that same
-// hook, then a reported model request or turn. A session alone can only
-// account for a single, compatible pending input.
-func (pending pendingHookPrompts) match(meta llmEventMeta) int {
-	for i, candidate := range pending.items {
-		if candidate.matchesDelivery(meta) {
-			return i
-		}
-	}
+// matchReported prefers the gateway's delivery ID for a prompt blocked in that
+// same hook, then a reported model request or turn. It never uses session-only
+// fallback.
+func (pending pendingHookPrompts) matchReported(meta llmEventMeta) int {
 	if pending.omitted > 0 {
 		return -1
 	}
+	match := -1
+	for i, candidate := range pending.items {
+		if candidate.matchesDelivery(meta) {
+			if match >= 0 {
+				return -1
+			}
+			match = i
+		}
+	}
+	if match >= 0 {
+		return match
+	}
 	turn := hookPromptTurn(meta)
 	modelRequest := meta.PromptModelRequestID
-	match, rank := -1, 0
+	rank := 0
 	for i, candidate := range pending.items {
 		candidateTurn := hookPromptTurn(candidate.meta)
 		candidateRequest := candidate.meta.PromptModelRequestID
@@ -2874,8 +2941,6 @@ func (pending pendingHookPrompts) match(meta llmEventMeta) int {
 			if turn == candidateTurn {
 				candidateRank = 2
 			}
-		case len(pending.items) == 1 && pending.unmatchedStops == 0:
-			candidateRank = 1
 		}
 		if candidateRank > rank {
 			match, rank = i, candidateRank
@@ -2884,6 +2949,25 @@ func (pending pendingHookPrompts) match(meta llmEventMeta) int {
 		}
 	}
 	return match
+}
+
+// match adds session-only fallback only for a single compatible input after
+// every completion debt from discarded inputs has drained.
+func (pending pendingHookPrompts) match(meta llmEventMeta) int {
+	if match := pending.matchReported(meta); match >= 0 {
+		return match
+	}
+	if pending.omitted > 0 || pending.unmatchedStops > 0 || len(pending.items) != 1 {
+		return -1
+	}
+	candidate := pending.items[0]
+	if request, candidateRequest := meta.PromptModelRequestID, candidate.meta.PromptModelRequestID; request != "" && candidateRequest != "" {
+		return -1
+	}
+	if turn, candidateTurn := hookPromptTurn(meta), hookPromptTurn(candidate.meta); turn != "" && candidateTurn != "" {
+		return -1
+	}
+	return 0
 }
 
 func (a *APIServer) pendingHookPromptID(ctx context.Context, meta llmEventMeta) string {
@@ -2895,6 +2979,36 @@ func (a *APIServer) pendingHookPromptID(ctx context.Context, meta llmEventMeta) 
 		return pending.items[i].meta.PromptID
 	}
 	return ""
+}
+
+// takeHookLLMSpanPromptWithEvidence consumes a pending prompt only when the
+// completion reports delivery, request, or turn evidence. It is used when a
+// notification already carries its own prompt so session-only fallback cannot
+// consume an unrelated native-hook prompt.
+func (a *APIServer) takeHookLLMSpanPromptWithEvidence(ctx context.Context, meta llmEventMeta) hookLLMSpanPrompt {
+	scope := hookLLMPromptScope(ctx, meta)
+	a.llmPromptMu.Lock()
+	defer a.llmPromptMu.Unlock()
+	pending, exists := a.hookLLMSpanPrompts[scope]
+	if !exists {
+		return hookLLMSpanPrompt{}
+	}
+	i := pending.matchReported(meta)
+	if i < 0 {
+		return hookLLMSpanPrompt{}
+	}
+	snapshot := pending.items[i]
+	pending.items = slices.Delete(pending.items, i, i+1)
+	pending.bytes -= len(snapshot.content)
+	if len(pending.items) == 0 && pending.omitted == 0 && pending.unmatchedStops == 0 {
+		delete(a.hookLLMSpanPrompts, scope)
+		if orderIndex := slices.Index(a.hookLLMSpanPromptOrder, scope); orderIndex >= 0 {
+			a.hookLLMSpanPromptOrder = slices.Delete(a.hookLLMSpanPromptOrder, orderIndex, orderIndex+1)
+		}
+	} else {
+		a.hookLLMSpanPrompts[scope] = pending
+	}
+	return snapshot
 }
 
 // takeHookLLMSpanPrompt consumes only a proven match. An unkeyed terminal
@@ -2919,6 +3033,9 @@ func (a *APIServer) takeHookLLMSpanPrompt(ctx context.Context, meta llmEventMeta
 	} else if pending.omitted > 0 || unkeyed {
 		if pending.omitted > 0 {
 			// A discarded input may match any completion in this window.
+			for _, item := range pending.items {
+				pending.rememberDiscardedEvidence(item)
+			}
 			pending.unmatchedStops += len(pending.items) + pending.omitted
 			pending.items, pending.bytes, pending.omitted = nil, 0, 0
 		} else {
@@ -2928,14 +3045,18 @@ func (a *APIServer) takeHookLLMSpanPrompt(ctx context.Context, meta llmEventMeta
 				}
 				pending.bytes -= len(item.content)
 				pending.unmatchedStops++
+				pending.rememberDiscardedEvidence(item)
 				return true
 			})
 		}
+		retiredReported := pending.retireDiscardedEvidence(meta)
 		// An unkeyed Stop can account for one discarded input only when
 		// there is no other retained turn it could be reporting.
-		if unkeyed && len(pending.items) == 0 && pending.unmatchedStops > 0 {
-			pending.unmatchedStops--
+		if !retiredReported && unkeyed && len(pending.items) == 0 {
+			pending.retireUnkeyedDiscarded()
 		}
+	} else {
+		pending.retireDiscardedEvidence(meta)
 	}
 	if len(pending.items) == 0 && pending.omitted == 0 && pending.unmatchedStops == 0 {
 		delete(a.hookLLMSpanPrompts, scope)

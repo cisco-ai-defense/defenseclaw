@@ -154,6 +154,18 @@ func testAOActivityAndControlSendSameSurface(t *testing.T, project string, initi
 	if err := dispatcher.Drain(t.Context()); err != nil {
 		t.Fatal(err)
 	}
+	wantRetried, wantFailed := uint64(1), uint64(2)
+	if rotate {
+		// Credential reminting happens inside the adapter, so only the
+		// deliberately rejected projection increments the dispatcher failure.
+		wantRetried, wantFailed = 0, 1
+	}
+	if counters := dispatcher.Counters(); counters.Accepted != 5 || counters.Delivered != 4 ||
+		counters.Retried != wantRetried || counters.Dropped != 0 ||
+		counters.Rejected != 1 || counters.Failed != wantFailed {
+		t.Fatalf("AO delivery counters = %+v, want accepted=5 delivered=4 retried=%d rejected=1 failed=%d",
+			counters, wantRetried, wantFailed)
+	}
 	if err := dispatcher.Close(t.Context()); err != nil {
 		t.Fatal(err)
 	}

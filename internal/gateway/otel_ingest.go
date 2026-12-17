@@ -924,7 +924,15 @@ func (a *APIServer) emitCodexNotifyTurnCompleteLLMEvents(ctx context.Context, r 
 	meta.FinishReasons = append([]string(nil), finishReasons...)
 	spanMeta := meta
 	spanMeta.Source = "codex"
-	snapshot := a.takeHookLLMSpanPrompt(promptCtx, spanMeta)
+	var snapshot hookLLMSpanPrompt
+	if prompt == "" {
+		snapshot = a.takeHookLLMSpanPrompt(promptCtx, spanMeta)
+	} else {
+		// A self-contained notify may remove a native-hook duplicate only
+		// with request or turn evidence. Session-only fallback belongs to
+		// response-only notifications and must stay available for its Stop.
+		a.takeHookLLMSpanPromptWithEvidence(promptCtx, spanMeta)
+	}
 	// A turn-complete payload can supply both sides of the interaction. Use
 	// that pairing directly, even when a hook cached the same prompt earlier.
 	if prompt != "" {

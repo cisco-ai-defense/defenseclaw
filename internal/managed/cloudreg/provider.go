@@ -28,6 +28,7 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"time"
 )
 
 // Provider is the credential source consumed by the sidecar's managed
@@ -41,6 +42,14 @@ type Provider interface {
 	// Invalidate drops the cached token; the next Token call re-fetches.
 	// Call this on HTTP 401 from the consuming API.
 	Invalidate()
+}
+
+// InvalidationTokenProvider gives a provider with deferred invalidation a
+// separate bounded invalidation step and token-fetch step. Callers pass the
+// request context (for cancellation) and the budget for each operation.
+type InvalidationTokenProvider interface {
+	Provider
+	TokenAfterInvalidation(ctx context.Context, operationTimeout time.Duration) (string, error)
 }
 
 // Config is the per-instance settings passed by the sidecar to whatever

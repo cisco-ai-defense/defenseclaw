@@ -28,6 +28,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/managed/cloudreg"
 	"github.com/defenseclaw/defenseclaw/internal/observability"
+	"github.com/defenseclaw/defenseclaw/internal/observability/delivery"
 	"github.com/defenseclaw/defenseclaw/internal/observability/destinations/managedaid"
 	"github.com/defenseclaw/defenseclaw/internal/telemetry"
 	tracev1 "go.opentelemetry.io/proto/otlp/collector/trace/v1"
@@ -56,8 +57,20 @@ func TestManagedAOReleasesRegistryWhenAllDestinationsAreSkipped(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(pipelines.SpanPipelines) != 0 || pipelines.CanaryAcknowledged != nil {
-			t.Fatal("skipped destinations retained an acknowledgement registry")
+		if len(pipelines.SpanPipelines) != 0 || pipelines.CanaryAcknowledged != nil || len(pipelines.HealthSources) != 2 {
+			t.Fatalf("skipped destinations retained %d preparation-health sources, want 2", len(pipelines.HealthSources))
+		}
+		seen := map[string]bool{}
+		for _, source := range pipelines.HealthSources {
+			health := source.DeliveryHealthSnapshot()
+			seen[health.Destination] = true
+			if health.State != delivery.HealthFailing || health.Reason != string(delivery.HealthReasonDeliveryFailed) ||
+				health.LastFailureCode != delivery.FailureCodeAdapterInputInvalid || health.Counters.Rejected != 1 {
+				t.Fatalf("skipped managed AO health = %+v", health)
+			}
+		}
+		if !seen[config.ObservabilityV8ManagedAOActivity] || !seen[config.ObservabilityV8ManagedAOControl] {
+			t.Fatalf("skipped managed AO health destinations = %v", seen)
 		}
 	}
 }

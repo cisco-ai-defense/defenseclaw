@@ -5,6 +5,7 @@ package gateway
 
 import (
 	"bytes"
+	"context"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -16,10 +17,26 @@ import (
 	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/acp"
+	"github.com/defenseclaw/defenseclaw/internal/avcagentid"
 	"github.com/defenseclaw/defenseclaw/internal/config"
+	"github.com/defenseclaw/defenseclaw/internal/observability"
+	observabilityruntime "github.com/defenseclaw/defenseclaw/internal/observability/runtime"
 	"github.com/defenseclaw/defenseclaw/internal/useridentity"
 	tracepb "go.opentelemetry.io/proto/otlp/trace/v1"
 )
+
+type acpGuardrailStartCapture struct {
+	*observabilityruntime.Runtime
+	input observability.SpanGuardrailApplyInput
+}
+
+func (capture *acpGuardrailStartCapture) StartGuardrailApplyTrace(
+	ctx context.Context,
+	input observability.SpanGuardrailApplyInput,
+) (context.Context, *observabilityruntime.GuardrailApplyTrace, error) {
+	capture.input = input
+	return capture.Runtime.StartGuardrailApplyTrace(ctx, input)
+}
 
 func acpWordingTestConfig() *config.Config {
 	return &config.Config{ACP: config.ACPConfig{
@@ -107,6 +124,67 @@ func TestACPEvaluateBlockUsesAgentWordingAndEmitsGuardrailSpan(t *testing.T) {
 	// GAP-0010: the agent span names the driven connector's agent identity.
 	if id := attributes["defenseclaw.agent.identity.id"]; !agentIdentityIDPattern.MatchString(id) {
 		t.Fatalf("invoke_agent agent.identity.id=%q, want the connector's agt- identity", id)
+	}
+}
+
+func TestACPReportableDecisionSuppliesAOFieldsBeforeSampling(t *testing.T) {
+	withAvcAgentGate(t, true)
+	runtime, _ := newProxyGeneratedTraceRuntimeWithSampler(t, "always_off")
+	capture := &acpGuardrailStartCapture{Runtime: runtime}
+	api := &APIServer{}
+	api.bindObservabilityV8Runtimes(capture, nil, nil, capture)
+	const project = "anthropic.claude-code"
+	const surface = "urn:cisco:defenseclaw:v1:cmid:Device-A:product:" + project
+	ctx := context.WithValue(t.Context(), avcAgentContextKey{}, avcagentid.Result{
+		Resolution: avcagentid.Resolved, ID: surface, ClassID: project,
+	})
+	verdict := &ToolInspectVerdict{Action: "block", WouldBlock: true, Severity: "HIGH", Reason: "test block"}
+	api.traceACPDecisionV8(ctx, "claudecode", acp.Evaluation{Direction: acp.ClientToAgent}, verdict,
+		time.Now().Add(-time.Millisecond), func(context.Context) hookEvaluationContext {
+			return hookEvaluationContext{EvaluationID: "evaluation-1", RuleIDs: []string{"RULE-1"}}
+		})
+
+	input := capture.input
+	gotDefenseSurface, _ := input.DefenseClawAgentSurfaceID.Get()
+	gotSurface, _ := input.AgentSurfaceID.Get()
+	gotProject, _ := input.ProjectName.Get()
+	gotAction, _ := input.DefenseClawGuardrailEffectiveAction.Get()
+	gotWouldBlock, _ := input.DefenseClawGuardrailWouldBlock.Get()
+	if input.Envelope.Provenance.Producer != observability.ManagedAOInspectionProducer ||
+		gotDefenseSurface != surface || gotSurface != surface || gotProject != project || gotAction != "block" || !gotWouldBlock {
+		t.Fatalf("ACP sampling input producer/defense-surface/AO-surface/project/action/would-block = %q/%q/%q/%q/%q/%t",
+			input.Envelope.Provenance.Producer, gotDefenseSurface, gotSurface, gotProject, gotAction, gotWouldBlock)
+	}
+	if input.DefenseClawEvaluationID.IsPresent() || input.DefenseClawGuardrailRuleIds.IsPresent() {
+		t.Fatalf("ACP sampling input included post-evaluation fields: %+v", input)
+	}
+}
+
+func TestACPProductionEmitterExportsIdFabSurfaceAndClassProject(t *testing.T) {
+	withAvcAgentGate(t, true)
+	runtime, capture := newProxyGeneratedTraceRuntimeWithSampler(t, "always_on")
+	api := &APIServer{}
+	api.bindObservabilityV8Runtimes(runtime, nil, nil, runtime)
+	const project = "openai.codex"
+	const surface = "urn:cisco:defenseclaw:v1:cmid:Device-A:product:" + project
+	ctx := context.WithValue(t.Context(), avcAgentContextKey{}, avcagentid.Result{
+		Resolution: avcagentid.Resolved, ID: surface, ClassID: project,
+	})
+	verdict := &ToolInspectVerdict{Action: "block", WouldBlock: true, Severity: "HIGH", Reason: "test block"}
+	api.traceACPDecisionV8(ctx, "codex", acp.Evaluation{Direction: acp.ClientToAgent}, verdict,
+		time.Now().Add(-time.Millisecond), func(context.Context) hookEvaluationContext {
+			return hookEvaluationContext{EvaluationID: "evaluation-export", RuleIDs: []string{"RULE-EXPORT"}}
+		})
+
+	spans := proxyGeneratedSpansForFamily(capture.snapshot(), observability.TelemetryFamilyGuardrailApply)
+	if len(spans) != 1 {
+		t.Fatalf("production ACP guardrail spans = %d, want 1", len(spans))
+	}
+	attributes := proxyCanonicalAttributes(t, spans[0].Record())
+	if spans[0].Record().Provenance().Producer != observability.ManagedAOInspectionProducer ||
+		attributes["defenseclaw.agent.surface_id"] != surface || attributes["agent_surface_id"] != surface ||
+		attributes["project_name"] != project {
+		t.Fatalf("production ACP IdFab/AO attributes = %v provenance=%+v", attributes, spans[0].Record().Provenance())
 	}
 }
 

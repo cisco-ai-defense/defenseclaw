@@ -545,10 +545,17 @@ func (a *APIServer) traceACPDecisionV8(
 	if agentSpan != nil {
 		defer agentSpan.Abort()
 	}
-	guardCtx, guardSpan, err := runtime.StartGuardrailApplyTrace(agentCtx, observability.SpanGuardrailApplyInput{
-		Kind: "INTERNAL", StartTimeUnixNano: uint64(started.UnixNano()),
-		DefenseClawGuardrailName: "inspect", DefenseClawGuardrailTargetType: targetType,
-	})
+	guardInput, inputOK := a.guardrailApplyTraceV8Input(
+		agentCtx, connector, "", targetType, verdict, time.Since(started), hookEvaluationContext{},
+	)
+	if inputOK {
+		guardInput.StartTimeUnixNano = uint64(started.UnixNano())
+	}
+	var guardCtx context.Context
+	var guardSpan *observabilityruntime.GuardrailApplyTrace
+	if inputOK {
+		guardCtx, guardSpan, err = runtime.StartGuardrailApplyTrace(agentCtx, guardInput)
+	}
 	if err != nil || guardCtx == nil {
 		guardCtx, guardSpan = agentCtx, nil
 	}

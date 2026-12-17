@@ -964,6 +964,30 @@ func TestHookLLMSpanPromptMatchingEvidence(t *testing.T) {
 			t.Fatalf("overflowed window prevented the next sequential match: %q", got)
 		}
 	})
+	t.Run("reported turns retire discarded completion debt", func(t *testing.T) {
+		api := &APIServer{}
+		retained := llmEventMeta{Source: "codex", SessionID: "s", TurnID: "retained"}
+		omitted := llmEventMeta{Source: "codex", SessionID: "s", TurnID: "omitted"}
+		api.rememberHookLLMSpanPrompt(t.Context(), retained, strings.Repeat("a", hookLLMSpanMaxContentBytes))
+		api.rememberHookLLMSpanPrompt(t.Context(), omitted, "omitted by byte budget")
+
+		if got := api.takeHookLLMSpanPrompt(t.Context(), omitted).content; got != "" {
+			t.Fatalf("omitted turn matched %q", got)
+		}
+		unrelated := llmEventMeta{Source: "codex", SessionID: "s", TurnID: "unrelated"}
+		api.takeHookLLMSpanPrompt(t.Context(), unrelated)
+		scope := hookLLMPromptScope(t.Context(), retained)
+		if debt := api.hookLLMSpanPrompts[scope].unmatchedStops; debt != 1 {
+			t.Fatalf("unrelated delayed Stop changed completion debt to %d", debt)
+		}
+		api.takeHookLLMSpanPrompt(t.Context(), retained)
+
+		next := llmEventMeta{Source: "codex", SessionID: "s"}
+		api.rememberHookLLMSpanPrompt(t.Context(), next, "recovered singleton")
+		if got := api.takeHookLLMSpanPrompt(t.Context(), next).content; got != "recovered singleton" {
+			t.Fatalf("reported turns did not restore singleton fallback: %q", got)
+		}
+	})
 	t.Run("verified callers with the same session remain isolated", func(t *testing.T) {
 		api := &APIServer{}
 		meta := llmEventMeta{Source: "claudecode", SessionID: "s"}
@@ -1124,6 +1148,48 @@ func TestCodexNotifyUsesNativeHookPromptIdentityScope(t *testing.T) {
 
 	if got := api.takeHookLLMSpanPrompt(hookCtx, meta).content; got != "" {
 		t.Fatalf("response-only notify left the native hook prompt unmatched: %q", got)
+	}
+}
+
+func TestCodexNotifyWithPromptDoesNotConsumeNativeSingletonFallback(t *testing.T) {
+	const (
+		identityID = "agt-notify-self-contained"
+		sessionID  = "thread-notify-self-contained"
+		turnID     = "native-turn"
+	)
+	sharedRegMu.Lock()
+	previous := sharedReg
+	sharedReg = NewAgentRegistry("", "")
+	registry := sharedReg
+	sharedRegMu.Unlock()
+	t.Cleanup(func() {
+		sharedRegMu.Lock()
+		sharedReg = previous
+		sharedRegMu.Unlock()
+	})
+
+	registry.ResolveForAgentIdentity(t.Context(), identityID, sessionID, "")
+	hookCtx := ContextWithAgentIdentity(t.Context(), AgentIdentity{
+		IdentityID: identityID, IdentityVerified: true,
+	})
+	api := &APIServer{}
+	meta := llmEventMeta{
+		Source: "codex", SessionID: sessionID, TurnID: turnID,
+		AgentID: agentNodeID(identityID, "codex", sessionID, "root"),
+	}
+	api.rememberHookLLMSpanPrompt(hookCtx, meta, "native prompt A")
+
+	notifyCtx := ContextWithSessionID(t.Context(), sessionID)
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/codex/notify", nil).WithContext(notifyCtx)
+	api.emitCodexNotifyTurnCompleteLLMEvents(notifyCtx, request, codexNotifyPayload{
+		Type: "agent-turn-complete", ThreadID: sessionID,
+	}, map[string]any{
+		"input-messages":         []any{"notify prompt B"},
+		"last-assistant-message": "notify response B",
+	})
+
+	if got := api.takeHookLLMSpanPrompt(hookCtx, meta).content; got != "native prompt A" {
+		t.Fatalf("self-contained notify consumed native prompt fallback: %q", got)
 	}
 }
 

@@ -60,6 +60,32 @@ func (provider *ClientProvider) Token(ctx context.Context) (string, error) {
 	if err := provider.flushInvalidation(ctx); err != nil {
 		return "", err
 	}
+	return provider.fetchToken(ctx)
+}
+
+// TokenAfterInvalidation gives a deferred broker invalidation and the token
+// fetch independent bounded operation windows while preserving cancellation
+// from the inspection request that owns both steps.
+func (provider *ClientProvider) TokenAfterInvalidation(ctx context.Context, operationTimeout time.Duration) (string, error) {
+	if err := provider.beginOperation(ctx); err != nil {
+		return "", err
+	}
+	defer func() { <-provider.operations }()
+	if operationTimeout <= 0 {
+		operationTimeout = defaultOperationTimeout
+	}
+	invalidateCtx, cancelInvalidate := context.WithTimeout(ctx, operationTimeout)
+	err := provider.flushInvalidation(invalidateCtx)
+	cancelInvalidate()
+	if err != nil {
+		return "", err
+	}
+	fetchCtx, cancelFetch := context.WithTimeout(ctx, operationTimeout)
+	defer cancelFetch()
+	return provider.fetchToken(fetchCtx)
+}
+
+func (provider *ClientProvider) fetchToken(ctx context.Context) (string, error) {
 	response, err := provider.exchange(ctx, OperationToken)
 	if err != nil {
 		return "", err

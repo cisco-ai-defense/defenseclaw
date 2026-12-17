@@ -12,6 +12,7 @@ package destinations
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"sort"
 	"sync"
@@ -47,6 +48,34 @@ type otlpGenerationCandidate struct {
 	galileo     bool
 	local       bool
 	metrics     map[string]struct{}
+}
+
+type preparationFailureHealthSource struct {
+	snapshot delivery.HealthSnapshot
+}
+
+func (source preparationFailureHealthSource) DeliveryHealthSnapshot() delivery.HealthSnapshot {
+	return source.snapshot
+}
+
+func managedAOPreparationFailureHealth(
+	destination config.ObservabilityV8EffectiveDestination,
+	generation uint64,
+	err error,
+) delivery.SnapshotSource {
+	code := delivery.FailureCodeAdapterInputInvalid
+	switch {
+	case errors.Is(err, context.Canceled):
+		code = delivery.FailureCodeRequestCanceled
+	case errors.Is(err, context.DeadlineExceeded):
+		code = delivery.FailureCodeRequestTimeout
+	}
+	return preparationFailureHealthSource{snapshot: delivery.HealthSnapshot{
+		Destination: destination.Name, Generation: generation, Signal: string(observability.SignalTraces),
+		State: delivery.HealthFailing, Reason: string(delivery.HealthReasonDeliveryFailed),
+		CircuitState: delivery.CircuitClosed, LastFailureCode: code,
+		Counters: delivery.Counters{Rejected: 1}, LastFailure: time.Now().UTC(),
+	}}
 }
 
 // OTLPGenerationPipelineFactory returns the process-stable callback installed
@@ -184,6 +213,8 @@ func (factory *Factory) PrepareOTLPGenerationPipelines(
 			// to runtime_unavailable (GAP-0272).
 			factory.noteFailure(ctx, candidate.destination, err)
 			if managedAO && ctx.Err() == nil {
+				pipelines.HealthSources = append(pipelines.HealthSources,
+					managedAOPreparationFailureHealth(candidate.destination, generation, err))
 				continue
 			}
 			return fail(err)
@@ -289,7 +320,10 @@ func (factory *Factory) PrepareOTLPGenerationPipelines(
 			if managedAO {
 				adapter, adapterErr = managedaid.NewAOTraceAdapter(ctx, factory.secureClient, prepared, factory.managedProvider, &aoActivityParents)
 				if adapterErr != nil || adapter == nil {
-					factory.noteFailure(ctx, candidate.destination, newError(ErrorAdapterPrepare))
+					prepareErr := newError(ErrorAdapterPrepare)
+					factory.noteFailure(ctx, candidate.destination, prepareErr)
+					pipelines.HealthSources = append(pipelines.HealthSources,
+						managedAOPreparationFailureHealth(candidate.destination, generation, prepareErr))
 					continue
 				}
 			} else {

@@ -76,9 +76,10 @@ tool-call checks use `pre` and `input`. Completion and tool-response checks use
 `agent_control.matched` independently of enforcement. Latency maps to
 `agent_control.execution_duration_ms` when reported.
 
-The raw action, enforcement mode, rule IDs, reason, and severity keep their
-`guardrail.*` suffixes in AO. Structured policy profile results require their
-own source evidence. Local telemetry uses the original `defenseclaw.*` keys.
+The raw action, enforcement mode, rule IDs, and reason keep their `guardrail.*`
+suffixes in AO. Severity uses `agent_control.security.severity`. Structured
+policy profile results require their own source evidence. Local telemetry uses
+the original `defenseclaw.*` keys.
 
 The control span shares the protected operation's OTLP `trace_id` and sets
 `parent_span_id` to that operation's `span_id`. A blocked tool hook finishes
@@ -86,7 +87,10 @@ the exact attempted tool span and emits its control decision even when the
 tool never executes. The export uses the activity parent when the proxy has
 acknowledged it for the matching project before the control is queued. Pending,
 rejected, and unavailable activity parents lead to a minimal parent with
-operation metadata only. Retries use the parent selected before enqueue.
+operation metadata only. In that fallback, including after bounded-index
+eviction, AO derives the exported `parent_span_id` from the control span ID;
+it is not the unavailable original activity parent ID. Retries use the parent
+selected before enqueue.
 
 ## Bundled integrations
 
