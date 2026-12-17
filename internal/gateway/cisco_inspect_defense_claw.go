@@ -301,8 +301,12 @@ func (c *CiscoDefenseClawInspectClient) Inspect(ctx context.Context, messages []
 
 	// An AI Defense 2.0 tenant inspects a step from a resolved agent product
 	// through Agent Inspect; every other request takes the v1 path below.
-	if body, agentID, ok := agentInspectTarget(ctx, messages); ok {
+	switch body, agentID, route := agentInspectTarget(ctx, messages); route {
+	case agentStepToAgentInspect:
 		return c.inspectAgent(ctx, runtime, tok, body, agentID)
+	case agentStepNotSendable:
+		logManagedAIDSkip("aid-agent-step-not-sendable", "the step has no content Agent Inspect accepts")
+		return nil
 	}
 
 	// Body: messages[].content is the DefenseClaw MessageContent shape

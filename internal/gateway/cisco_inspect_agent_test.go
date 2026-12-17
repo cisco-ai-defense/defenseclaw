@@ -7,6 +7,7 @@ package gateway
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -294,6 +295,112 @@ func TestAgentInspect_StepTypes(t *testing.T) {
 }
 
 func ptrStep(step agentInspectStep) *agentInspectStep { return &step }
+
+// A prompt with no input after the model's last answer is sent as that
+// answer's model_output, the split v1 inspection makes, because Agent Inspect
+// rejects it as a model_input.
+func TestAgentInspect_PromptEndingInModelOutput(t *testing.T) {
+	prompt, _ := agentModelStep("prompt")
+	cases := []struct {
+		name        string
+		step        *agentInspectStep
+		messages    []ChatMessage
+		wantMessage string
+		wantHistory []string
+	}{
+		{
+			name:        "prompt ending in an assistant message",
+			step:        &prompt,
+			messages:    []ChatMessage{{Role: "user", Content: "q"}, {Role: "assistant", Content: "a"}},
+			wantMessage: "a",
+			wantHistory: []string{"user:q"},
+		},
+		{
+			name: "prompt with a system note after the assistant message",
+			step: &prompt,
+			messages: []ChatMessage{
+				{Role: "user", Content: "q"}, {Role: "assistant", Content: "a"}, {Role: "system", Content: "note"},
+			},
+			wantMessage: "note",
+			wantHistory: []string{"user:q", "assistant:a"},
+		},
+		{
+			name:        "no hint, only system messages",
+			messages:    []ChatMessage{{Role: "system", Content: "s1"}, {Role: "system", Content: "s2"}},
+			wantMessage: "s2",
+			wantHistory: []string{"system:s1"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			useAgentInspect(t, true, testSurfaceID, agentIDResolved)
+			s := &agentInspectServer{v2Body: allowV2}
+			c := newAgentInspectTestClient(t, s)
+			ctx := t.Context()
+			if tc.step != nil {
+				ctx = withAgentInspectStep(ctx, *tc.step)
+			}
+			if v := c.Inspect(ctx, tc.messages); v == nil || v.Action != "allow" {
+				t.Fatalf("verdict = %+v, want allow", v)
+			}
+			seen := s.seen()
+			if len(seen) != 1 || seen[0].path != agentInspectURLPath {
+				t.Fatalf("requests = %+v, want one v2 request", seen)
+			}
+			body := seen[0].body
+			if body["hook_point"] != agentHookPostModel {
+				t.Errorf("hook_point = %v, want post_model", body["hook_point"])
+			}
+			step, _ := body["step"].(map[string]interface{})
+			msg, _ := step["message"].(map[string]interface{})
+			content, _ := msg["content"].(map[string]interface{})
+			if step["type"] != agentStepModelOutput || msg["role"] != "assistant" || content["text"] != tc.wantMessage {
+				t.Errorf("step = %v, want model_output of %q", step, tc.wantMessage)
+			}
+			history, _ := body["history"].([]interface{})
+			var got []string
+			for _, h := range history {
+				m, _ := h.(map[string]interface{})
+				c, _ := m["content"].(map[string]interface{})
+				got = append(got, fmt.Sprintf("%v:%v", m["role"], c["text"]))
+			}
+			if strings.Join(got, ",") != strings.Join(tc.wantHistory, ",") {
+				t.Errorf("history = %v, want %v", got, tc.wantHistory)
+			}
+		})
+	}
+}
+
+// A model step with nothing Agent Inspect accepts is not sent anywhere and
+// yields no verdict, as v1 does when AI Defense rejects the request. The
+// tenant's generation, not the step, picks the endpoint.
+func TestAgentInspect_NotSendableModelStepIsNotSent(t *testing.T) {
+	prompt, _ := agentModelStep("prompt")
+	response, _ := agentModelStep("response")
+	cases := []struct {
+		name     string
+		step     agentInspectStep
+		messages []ChatMessage
+	}{
+		{"prompt with no messages", prompt, nil},
+		{"response with no messages", response, nil},
+		{"response with blank text", response, []ChatMessage{{Role: "user", Content: "q"}, {Role: "assistant", Content: "  "}}},
+		{"prompt ending in a blank assistant message", prompt, []ChatMessage{{Role: "user", Content: "q"}, {Role: "assistant"}}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			useAgentInspect(t, true, testSurfaceID, agentIDResolved)
+			s := &agentInspectServer{v1Body: allowV1, v2Body: allowV2}
+			c := newAgentInspectTestClient(t, s)
+			if v := c.Inspect(withAgentInspectStep(t.Context(), tc.step), tc.messages); v != nil {
+				t.Fatalf("verdict = %+v, want none", v)
+			}
+			if seen := s.seen(); len(seen) != 0 {
+				t.Fatalf("requests = %+v, want none", seen)
+			}
+		})
+	}
+}
 
 func TestAgentInspect_UntypedToolStepsStayOnV1(t *testing.T) {
 	cases := []struct {

@@ -68,14 +68,14 @@ var agentInspectIdentity = func(context.Context) (id, resolution string, ok bool
 // TODO(endpoint-contracts A2): once AI Defense decides how Agent Inspect
 // treats unresolved and ambiguous identities, and whether connectors with no
 // catalog product (Copilot and others) move to it, revisit the v1 fallback.
-func agentInspectTarget(ctx context.Context, messages []ChatMessage) (body map[string]interface{}, agentID string, ok bool) {
+func agentInspectTarget(ctx context.Context, messages []ChatMessage) (body map[string]interface{}, agentID string, route agentStepRoute) {
 	id, ok := agentInspectResolvedIdentity(ctx)
 	if !ok {
-		return nil, "", false
+		return nil, "", agentStepToV1
 	}
-	body, ok = buildAgentInspectRequest(ctx, messages)
-	if !ok {
-		return nil, "", false
+	body, route = buildAgentInspectRequest(ctx, messages)
+	if route != agentStepToAgentInspect {
+		return nil, "", route
 	}
 	if user, ok := secureClientUserFromContext(ctx); ok {
 		key := user.UPN
@@ -86,7 +86,7 @@ func agentInspectTarget(ctx context.Context, messages []ChatMessage) (body map[s
 			body["user"] = key
 		}
 	}
-	return body, id, true
+	return body, id, agentStepToAgentInspect
 }
 
 // agentInspectResolvedIdentity is the request's surface ID when the route is on
@@ -112,8 +112,8 @@ func agentInspectRoutesToolCall(ctx context.Context) bool {
 	if !ok || step.stepType != agentStepToolCall {
 		return false
 	}
-	_, ok = buildAgentInspectRequest(ctx, nil)
-	return ok
+	_, route := buildAgentInspectRequest(ctx, nil)
+	return route == agentStepToAgentInspect
 }
 
 // inspectAgent sends one step to Agent Inspect. Timeout, token refresh on 401

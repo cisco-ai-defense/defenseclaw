@@ -125,23 +125,40 @@ func agentMessageStep(ctx context.Context, req *ToolInspectRequest) (agentInspec
 	return agentModelStep(req.Direction)
 }
 
+// agentStepRoute is what buildAgentInspectRequest decided for a step.
+type agentStepRoute int
+
+const (
+	// agentStepToV1: DefenseClaw cannot type the step, so it stays on v1.
+	agentStepToV1 agentStepRoute = iota
+	// agentStepToAgentInspect: the body is sent to Agent Inspect.
+	agentStepToAgentInspect
+	// agentStepNotSendable: the step has no content Agent Inspect accepts.
+	// It is not sent, and the inspection returns no verdict, which is what
+	// v1 returns when AI Defense rejects such a request.
+	agentStepNotSendable
+)
+
 // buildAgentInspectRequest builds the AgentInspectRequest body for messages.
-// ok is false when the step cannot be typed (a tool step with no tool name,
-// or tool arguments past aidToolCallMaxBytes); the caller then uses v1.
+// The route is agentStepToV1 when the step cannot be typed (a tool step with
+// no tool name, or tool arguments past aidToolCallMaxBytes).
 //
 // TODO(endpoint-contracts D3): steps DefenseClaw cannot type, such as a blank
 // tool name or oversized arguments, stay on v1 until AI Defense decides how
 // Agent Inspect should receive them.
-func buildAgentInspectRequest(ctx context.Context, messages []ChatMessage) (map[string]interface{}, bool) {
+func buildAgentInspectRequest(ctx context.Context, messages []ChatMessage) (map[string]interface{}, agentStepRoute) {
 	step, ok := agentInspectStepFromContext(ctx)
 	if !ok {
 		step = agentStepFromMessages(messages)
+	}
+	if step.stepType == agentStepModelInput && endsWithModelOutput(messages) {
+		step = agentInspectStep{hookPoint: agentHookPostModel, stepType: agentStepModelOutput}
 	}
 	body := map[string]interface{}{"hook_point": step.hookPoint}
 	switch step.stepType {
 	case agentStepToolCall:
 		if step.toolName == "" || len(step.toolArgs) > aidToolCallMaxBytes {
-			return nil, false
+			return nil, agentStepToV1
 		}
 		tool := map[string]interface{}{"name": step.toolName, "arguments": agentToolArguments(step.toolArgs)}
 		if step.callID != "" {
@@ -150,7 +167,7 @@ func buildAgentInspectRequest(ctx context.Context, messages []ChatMessage) (map[
 		body["step"] = map[string]interface{}{"type": agentStepToolCall, "tool": tool}
 	case agentStepToolResult:
 		if step.toolName == "" {
-			return nil, false
+			return nil, agentStepToV1
 		}
 		result := step.toolResult
 		if result == "" {
@@ -162,8 +179,8 @@ func buildAgentInspectRequest(ctx context.Context, messages []ChatMessage) (map[
 		}
 		body["step"] = map[string]interface{}{"type": agentStepToolResult, "tool": tool}
 	case agentStepModelOutput:
-		if len(messages) == 0 {
-			return nil, false
+		if len(messages) == 0 || strings.TrimSpace(messages[len(messages)-1].Content) == "" {
+			return nil, agentStepNotSendable
 		}
 		last := messages[len(messages)-1]
 		// The hook lane sends response text as a user message; the step is
@@ -176,14 +193,14 @@ func buildAgentInspectRequest(ctx context.Context, messages []ChatMessage) (map[
 	default:
 		turn, history := splitAgentModelInput(messages)
 		if len(turn) == 0 {
-			return nil, false
+			return nil, agentStepNotSendable
 		}
 		body["step"] = map[string]interface{}{"type": agentStepModelInput, "messages": agentMessages(turn)}
 		if len(history) > 0 {
 			body["history"] = agentMessages(history)
 		}
 	}
-	return body, true
+	return body, agentStepToAgentInspect
 }
 
 // agentStepFromMessages types a request no caller described: a list ending in
@@ -195,15 +212,28 @@ func agentStepFromMessages(messages []ChatMessage) agentInspectStep {
 	return agentInspectStep{hookPoint: agentHookPreModel, stepType: agentStepModelInput}
 }
 
+// endsWithModelOutput reports whether a prompt carries no input after the
+// model's last answer: its last message other than system notes is an
+// assistant message, or it has only system messages. Agent Inspect rejects
+// such a model_input, so it is sent as a model_output of the last message
+// with the rest as history. That is the split v1 inspection makes for a
+// list that does not end in a user or tool message.
+func endsWithModelOutput(messages []ChatMessage) bool {
+	if len(messages) == 0 {
+		return false
+	}
+	last := len(messages) - 1
+	for last >= 0 && messages[last].Role == "system" {
+		last--
+	}
+	return last < 0 || messages[last].Role == "assistant"
+}
+
 // splitAgentModelInput splits a prompt into the new turn (the user and tool
-// messages after the last assistant message) and the history before it. A
-// list ending in an assistant message sends that message as the turn.
+// messages after the last assistant message) and the history before it.
 func splitAgentModelInput(messages []ChatMessage) (turn, history []ChatMessage) {
 	start := len(messages)
 	for start > 0 && messages[start-1].Role != "assistant" {
-		start--
-	}
-	if start == len(messages) && start > 0 {
 		start--
 	}
 	return messages[start:], messages[:start]
