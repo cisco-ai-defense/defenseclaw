@@ -297,12 +297,15 @@ func assertAODiagnosticPrefixes(t *testing.T, resource *tracepb.ResourceSpans, s
 	}
 }
 
+const expectedSSPProfiles = `[{"agent_control.profile_type":"SSP_PROFILE","agent_control.profile_ids":["ssp-1"],"agent_control.profile.action":"BLOCK","agent_control.ssp_details.rules":[{"name":"Prompt Injection","classification":"SECURITY_VIOLATION"}]}]`
+
 func assertAOControlPayload(t *testing.T, span *tracepb.Span, surface string) {
 	t.Helper()
 	wantStrings := map[string]string{
 		"galileo.span.kind":                        "control",
 		"gen_ai.conversation.id":                   "session-1",
 		"gen_ai.agent.name":                        "fixture-agent",
+		"agent_control.profile_results":            expectedSSPProfiles,
 		"agent_control.agent_surface_id":           surface,
 		"agent_control.control_name":               "read_file",
 		"agent_control.outcome":                    "BLOCK",
@@ -431,9 +434,10 @@ func aoTestSpans(t *testing.T, surface, project string) []observability.Record {
 		ResourceDeploymentEnvironmentName: "test", AgentSurfaceID: observability.Present(surface),
 		ProjectName: observability.Present(project), DefenseClawGuardrailName: "inspection",
 		GenAIConversationID: observability.Present("session-1"), GenAIAgentName: observability.Present("fixture-agent"),
-		GenAIToolName:                  observability.Present("read_file"),
-		DefenseClawGuardrailTargetRef:  observability.Present("read_file"),
-		DefenseClawGuardrailTargetType: "tool_call", DefenseClawGuardrailEffectiveAction: observability.Present("block"),
+		GenAIToolName:                         observability.Present("read_file"),
+		DefenseClawGuardrailTargetRef:         observability.Present("read_file"),
+		DefenseClawGuardrailSspProfileResults: observability.Present(expectedSSPProfiles),
+		DefenseClawGuardrailTargetType:        "tool_call", DefenseClawGuardrailEffectiveAction: observability.Present("block"),
 		DefenseClawGuardrailAction:       observability.Present("block"),
 		DefenseClawGuardrailDecision:     observability.Present("block"),
 		DefenseClawGuardrailDirection:    observability.Present("tool"),

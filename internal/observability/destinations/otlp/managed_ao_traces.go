@@ -310,6 +310,9 @@ func projectAOControl(span *tracepb.Span, surfaceID string) {
 			attributes = append(attributes, &commonpb.KeyValue{Key: key, Value: value})
 		}
 	}
+	if profiles := aoAttribute(source, "defenseclaw.guardrail.ssp_profile_results"); profiles != "" {
+		attributes = append(attributes, aoString("agent_control.profile_results", profiles))
+	}
 	span.Attributes = attributes
 	span.Events = nil
 	for _, link := range span.GetLinks() {

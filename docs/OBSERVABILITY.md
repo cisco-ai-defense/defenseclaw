@@ -73,10 +73,11 @@ When the hook reports the protected model or tool, the exporter uses its name
 as `agent_control.control_name` and in the matching destination field.
 
 Control span diagnostics such as raw action, rule IDs, and reason stay in local
-telemetry under their original `defenseclaw.*` keys. The legacy inspection
-response provides an aggregate verdict and individual rule information. It
-does not provide the structured per-profile results needed for
-`agent_control.profile_results`.
+telemetry under their original `defenseclaw.*` keys. When Agent Inspect returns matched SSP profiles, the
+control includes them as the `agent_control.profile_results` JSON string.
+It carries profile and rule metadata without inspected content. Older
+inspection responses and PDP-only denials still produce their usual verdict
+without the profile attribute.
 
 An inspection control span shares the protected operation's trace and parent
 when the AO proxy acknowledges that operation for the same project before

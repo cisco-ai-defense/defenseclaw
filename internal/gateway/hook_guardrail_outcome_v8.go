@@ -216,6 +216,7 @@ func (a *APIServer) emitHookGuardrailOutcomeV8(
 	verdict := &ToolInspectVerdict{
 		Action: resp.Action, RawAction: resp.RawAction, Severity: resp.Severity,
 		Reason: hookSourceReason(resp), Mode: resp.Mode, WouldBlock: resp.WouldBlock,
+		agentInspectSSPResults: resp.agentInspectSSPResults,
 	}
 	evaluation := hookEvaluationContext{EvaluationID: resp.EvaluationID, RuleIDs: resp.RuleIDs}
 	if hasAOSurface && protected.IsValid() {

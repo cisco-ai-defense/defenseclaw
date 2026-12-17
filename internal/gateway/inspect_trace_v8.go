@@ -226,6 +226,7 @@ func (a *APIServer) guardrailApplyTraceV8Input(
 	avc.applyTo(&input)
 	if avc.ID.IsPresent() {
 		input.DefenseClawGuardrailTargetRef = hookV8OptionalText(evaluation.inspectedTarget, 4096)
+		input.DefenseClawGuardrailSspProfileResults = hookV8OptionalText(verdict.agentInspectSSPResults, maxAgentInspectSSPBytes)
 	}
 	if outcome, ok := hookGuardrailOutcomeFor(verdict.Action, verdict.Severity, verdict.Reason, evaluation.RuleIDs); ok {
 		applyGuardrailApplyOutcome(&input, outcome, caller, envelopeConnector, finishedAt)
