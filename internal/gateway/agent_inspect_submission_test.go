@@ -14,8 +14,10 @@ import (
 )
 
 // A step the client decides not to send is recorded as v1 records content its
-// hook does not send: not submitted, and a no-content fail-open. A step that
-// was sent stays submitted whatever the response.
+// hook does not send: not submitted, and a no-content fail-open. A step past
+// the body limit is recorded as v1 records AI Defense's 413 for it: submitted,
+// and an unavailable fail-open. A step that was sent stays submitted whatever
+// the response.
 func TestAgentInspectSubmission_ManagedHook(t *testing.T) {
 	bigArgs := json.RawMessage(`{"content":"` + strings.Repeat("<", aidToolCallMaxBytes) + `"}`)
 	cases := []struct {
@@ -35,7 +37,7 @@ func TestAgentInspectSubmission_ManagedHook(t *testing.T) {
 		{
 			name: "v2 body past the limit", routeOn: true, server: &agentInspectServer{v2Body: allowV2},
 			call:          aidToolCall{Name: "Write", Args: bigArgs},
-			wantSubmitted: false, wantReason: aidFailOpenNoContent,
+			wantSubmitted: true, wantReason: aidFailOpenUnavailable,
 		},
 		{
 			name: "v2 sent", routeOn: true, server: &agentInspectServer{v2Body: allowV2},
@@ -95,6 +97,10 @@ func TestAgentInspectSubmission_HookContent(t *testing.T) {
 	if _, submitted := a.hookAIDInspectWithSubmission(t.Context(), "message", "hello"); !submitted {
 		t.Error("a sent prompt was reported not submitted")
 	}
+	tooLarge := withAgentInspectStep(t.Context(), agentToolResultStep(context.Background(), "Read", "", strings.Repeat("<", aidToolCallMaxBytes)))
+	if _, submitted := a.hookAIDInspectWithSubmission(tooLarge, "Read", "out"); !submitted {
+		t.Error("a tool result past the body limit was reported not submitted")
+	}
 	if got := len(s.seen()); got != 1 {
 		t.Errorf("requests = %d, want 1", got)
 	}
@@ -102,13 +108,15 @@ func TestAgentInspectSubmission_HookContent(t *testing.T) {
 
 func TestAgentInspectSubmission_ProxyLaneFailOpenReason(t *testing.T) {
 	cases := []struct {
-		name       string
-		server     *agentInspectServer
-		answer     string
-		wantReason string
+		name         string
+		server       *agentInspectServer
+		answer       string
+		wantReason   string
+		wantRequests int
 	}{
-		{"model output with no content", &agentInspectServer{v2Body: allowV2}, " ", aidFailOpenNoContent},
-		{"non-200", &agentInspectServer{v2Status: http.StatusInternalServerError}, "answer", aidFailOpenUnavailable},
+		{"model output with no content", &agentInspectServer{v2Body: allowV2}, " ", aidFailOpenNoContent, 0},
+		{"non-200", &agentInspectServer{v2Status: http.StatusInternalServerError}, "answer", aidFailOpenUnavailable, 1},
+		{"body past the limit", &agentInspectServer{v2Body: allowV2}, strings.Repeat("<", aidToolCallMaxBytes), aidFailOpenUnavailable, 0},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -134,6 +142,9 @@ func TestAgentInspectSubmission_ProxyLaneFailOpenReason(t *testing.T) {
 			defer mu.Unlock()
 			if len(reasons) != 1 || reasons[0] != tc.wantReason {
 				t.Errorf("fail-open reasons = %v, want [%s]", reasons, tc.wantReason)
+			}
+			if got := len(s.seen()); got != tc.wantRequests {
+				t.Errorf("requests = %d, want %d", got, tc.wantRequests)
 			}
 		})
 	}

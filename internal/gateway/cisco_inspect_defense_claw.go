@@ -313,8 +313,7 @@ func (c *CiscoDefenseClawInspectClient) Inspect(ctx context.Context, messages []
 		logManagedAIDSkip("aid-agent-step-no-tool-name", "the tool step names no tool, which Agent Inspect requires")
 		return nil
 	case agentStepTooLarge:
-		recordAgentInspectSkip(ctx)
-		logManagedAIDSkip("aid-agent-step-too-large", "the Agent Inspect request is past AI Defense's request body limit")
+		c.reportAgentStepTooLarge(ctx, runtime)
 		return nil
 	}
 

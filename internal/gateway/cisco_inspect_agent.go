@@ -12,6 +12,7 @@ package gateway
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -19,6 +20,8 @@ import (
 	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/avcagentid"
+	"github.com/defenseclaw/defenseclaw/internal/gatewaylog"
+	"github.com/defenseclaw/defenseclaw/internal/observability"
 )
 
 // Agent Inspect is the AI Defense 2.0 inspection API. A managed install on an
@@ -163,6 +166,21 @@ func inspectAndReportSent(ctx context.Context, inspector Inspector, messages []C
 	ctx, skip := withAgentInspectSkip(ctx)
 	verdict := inspector.Inspect(ctx, messages)
 	return verdict, !skip.skipped.Load()
+}
+
+// agentStepTooLargeDetail is the diagnostic of a step past the body limit. It
+// names no payload content.
+const agentStepTooLargeDetail = "request exceeded the 10 MiB body limit"
+
+// reportAgentStepTooLarge reports a step past the body limit as v1 reports
+// AI Defense's 413 for it: an AI Defense failure with no verdict, counted in
+// metrics and availability. The skip is not recorded, so callers see a sent
+// call that returned no verdict. The request is not sent.
+func (c *CiscoDefenseClawInspectClient) reportAgentStepTooLarge(ctx context.Context, runtime hookLifecycleMetricV8Runtime) {
+	EmitCiscoError(ctx, gatewaylog.ErrCodeInvalidResponse, agentStepTooLargeDetail)
+	recordCiscoInspectV8(ctx, runtime, -1, observability.OutcomeFailed, gatewaylog.ErrCodeInvalidResponse)
+	c.notifyAvailability(errors.New(agentStepTooLargeDetail))
+	logManagedAIDSkip("aid-agent-step-too-large", "the Agent Inspect "+agentStepTooLargeDetail)
 }
 
 // agentStepSkipReason names, for logs, why a step Agent Inspect takes is not

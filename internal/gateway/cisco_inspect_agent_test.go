@@ -18,6 +18,8 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/avcagentid"
 	"github.com/defenseclaw/defenseclaw/internal/config"
+	"github.com/defenseclaw/defenseclaw/internal/gatewaylog"
+	"github.com/defenseclaw/defenseclaw/internal/observability"
 )
 
 const testSurfaceID = "urn:cisco:defenseclaw:v1:cmid:device-1:product:openai.codex"
@@ -520,8 +522,8 @@ func TestAgentInspect_MessagesCarryToolCalls(t *testing.T) {
 		}); v != nil {
 			t.Fatalf("verdict = %+v, want none", v)
 		}
-		if !skip.skipped.Load() {
-			t.Error("step not recorded as skipped")
+		if skip.skipped.Load() {
+			t.Error("step recorded as not sent; want it reported as a failed call")
 		}
 		if seen := s.seen(); len(seen) != 0 {
 			t.Fatalf("requests = %d, want none", len(seen))
@@ -581,13 +583,20 @@ func TestAgentInspect_ToolArgumentsPastV1LimitGoToAgentInspect(t *testing.T) {
 }
 
 // The body is measured encoded: each '<' is sent as \u003c, so 2 MiB of them
-// encode past AI Defense's 10 MiB limit.
+// encode past AI Defense's 10 MiB limit. The step is not sent and is reported
+// as v1 reports AI Defense's 413: a failure in metrics and availability, with
+// no skip recorded.
 func TestAgentInspect_ToolCallPastBodyLimitIsNotSent(t *testing.T) {
 	useAgentInspect(t, true, testSurfaceID, agentIDResolved)
 	s := &agentInspectServer{v1Body: allowV1, v2Body: allowV2}
 	c := newAgentInspectTestClient(t, s)
+	runtime, capture := newProxyGeneratedTraceRuntime(t)
+	c.bindObservabilityV8(runtime)
+	var availability []error
+	c.bindAvailabilityObserver(func(err error) { availability = append(availability, err) })
 	step := agentToolCallStep("Write", "", json.RawMessage(`"`+strings.Repeat("<", aidToolCallMaxBytes)+`"`), false)
-	ctx := withAgentInspectStep(t.Context(), step)
+	correlated, _ := ciscoCorrelatedContext(t)
+	ctx, skip := withAgentInspectSkip(withAgentInspectStep(correlated, step))
 
 	if got := agentInspectToolCallRoute(ctx); got != agentStepTooLarge {
 		t.Fatalf("route = %v, want agentStepTooLarge", got)
@@ -597,6 +606,20 @@ func TestAgentInspect_ToolCallPastBodyLimitIsNotSent(t *testing.T) {
 	}
 	if seen := s.seen(); len(seen) != 0 {
 		t.Fatalf("requests = %d, want none", len(seen))
+	}
+	if skip.skipped.Load() {
+		t.Error("step recorded as not sent; want it reported as a failed call")
+	}
+	if len(availability) != 1 || availability[0] == nil || availability[0].Error() != agentStepTooLargeDetail {
+		t.Errorf("availability outcomes = %v, want one %q failure", availability, agentStepTooLargeDetail)
+	}
+	metrics := ciscoMetricMap(capture.metricSnapshot())
+	errorsMetric := metrics[observability.TelemetryInstrumentDefenseClawCiscoErrors]
+	if len(errorsMetric) != 1 || errorsMetric[0].Attributes()["defenseclaw.metric.code"] != string(gatewaylog.ErrCodeInvalidResponse) {
+		t.Fatalf("Cisco error metrics = %v, want one invalid_response failure", metrics)
+	}
+	if connector := errorsMetric[0].CanonicalRecord().Connector(); connector != "codex" {
+		t.Errorf("metric connector = %q, want codex", connector)
 	}
 }
 
