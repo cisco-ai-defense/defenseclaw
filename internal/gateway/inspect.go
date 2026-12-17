@@ -225,8 +225,9 @@ type ToolInspectVerdict struct {
 	aiDefenseBlock bool
 	// aiDefenseSubmitted is trusted in-process provenance set when content is
 	// submitted to the configured Cisco AI Defense hook client, including
-	// transport/error paths that return no verdict. Local rules and the optional
-	// judge must not set it.
+	// transport/error paths that return no verdict, but not when the client
+	// decides an Agent Inspect step is not sendable. Local rules and the
+	// optional judge must not set it.
 	aiDefenseSubmitted bool
 	// managedAIDFailOpenReason is an internal accounting marker. The generic
 	// HTTP handler consumes it only after selecting an allow result, so
@@ -415,10 +416,16 @@ func (a *APIServer) inspectManagedAIDOnlyCall(
 	}
 	var aid *ScanVerdict
 	var submitted bool
+	inspectCtx, skip := withAgentInspectSkip(ctx)
 	if call != nil {
-		aid, submitted = a.hookAIDInspectToolCallWithSubmission(ctx, *call, content)
+		aid, submitted = a.hookAIDInspectToolCallWithSubmission(inspectCtx, *call, content)
 	} else {
-		aid, submitted = a.hookAIDInspectWithSubmission(ctx, toolName, content)
+		aid, submitted = a.hookAIDInspectWithSubmission(inspectCtx, toolName, content)
+	}
+	if skip.skipped.Load() {
+		// The client found nothing Agent Inspect can receive: the skip v1's
+		// hook makes before it calls the client.
+		failOpenReason = aidFailOpenNoContent
 	}
 	if aid == nil {
 		// Fail-open surface: managed_enterprise's local detectors are
@@ -564,7 +571,8 @@ func (a *APIServer) hookAIDInspect(ctx context.Context, toolName string, content
 
 // hookAIDInspectWithSubmission separates request provenance from the returned
 // verdict. submitted becomes true exactly when the configured AID client is
-// invoked, including transport/error paths where Inspect returns nil.
+// invoked, including transport/error paths where Inspect returns nil, and is
+// false when the client decides an Agent Inspect step is not sendable.
 func (a *APIServer) hookAIDInspectWithSubmission(ctx context.Context, toolName string, content string) (*ScanVerdict, bool) {
 	inspector := a.currentCiscoInspector()
 	if inspector == nil {
@@ -582,9 +590,9 @@ func (a *APIServer) hookAIDInspectWithSubmission(ctx context.Context, toolName s
 	// content as a free-text user message; the structured tool name
 	// would otherwise be lost on the wire.
 	defer yieldHookRunSlot(ctx)()
-	return inspector.Inspect(ctx, []ChatMessage{
+	return inspectAndReportSent(ctx, inspector, []ChatMessage{
 		{Role: "user", Content: hookAIDToolText(toolName, content)},
-	}), true
+	})
 }
 
 // toolCallArgsCarryable reports whether the invocation can stand as tool-call
@@ -845,10 +853,10 @@ func (a *APIServer) hookAIDInspectToolCallWithSubmission(
 	}
 	logAIDToolCallCarried(ctx, call, wireID)
 	defer yieldHookRunSlot(ctx)()
-	return inspector.Inspect(ctx, []ChatMessage{
+	return inspectAndReportSent(ctx, inspector, []ChatMessage{
 		{Role: "assistant", ToolCalls: toolCalls},
 		{Role: "user", Content: hookAIDToolText(call.Name, content)},
-	}), true
+	})
 }
 
 // hookAIDToolText is the flattened form AID's text classifiers read.

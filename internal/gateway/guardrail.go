@@ -917,10 +917,17 @@ func (g *GuardrailInspector) inspectManagedAIDOnly(ctx context.Context, directio
 	}
 	t0 := time.Now()
 	ciscoCtx, endCisco := g.startPhaseSpan(ctx, "cisco_ai_defense")
+	ciscoCtx, skip := withAgentInspectSkip(ciscoCtx)
 	v := inspectCisco(ciscoCtx, ciscoClient, messages)
 	duration := time.Since(t0)
 	elapsed := float64(duration) / float64(time.Millisecond)
 	endCisco(phaseAction(v), phaseSeverity(v), duration)
+	if v == nil && skip.skipped.Load() {
+		// The client found nothing Agent Inspect can receive: the same
+		// benign skip as the no-content check above.
+		g.recordManagedAIDFailOpen(ctx, aidFailOpenNoContent, direction)
+		return allowVerdict("ai-defense")
+	}
 	if v == nil {
 		// AID down / timeout / token failure → fail open. The client
 		// already emitted EmitCiscoError for the underlying transport

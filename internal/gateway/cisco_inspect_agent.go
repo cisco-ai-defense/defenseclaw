@@ -133,6 +133,38 @@ func agentInspectToolCallRoute(ctx context.Context) agentStepRoute {
 	return route
 }
 
+type agentInspectSkipContextKey struct{}
+
+// agentInspectSkip records that the client decided not to send a step. v1's
+// hook decides sendability before it calls the client; Agent Inspect decides
+// it inside the client, so this carries the decision back to the caller.
+type agentInspectSkip struct{ skipped atomic.Bool }
+
+// withAgentInspectSkip returns ctx with a recorder, reusing one ctx already
+// carries so a caller that wraps another sees the same decision.
+func withAgentInspectSkip(ctx context.Context) (context.Context, *agentInspectSkip) {
+	if skip, ok := ctx.Value(agentInspectSkipContextKey{}).(*agentInspectSkip); ok {
+		return ctx, skip
+	}
+	skip := &agentInspectSkip{}
+	return context.WithValue(ctx, agentInspectSkipContextKey{}, skip), skip
+}
+
+func recordAgentInspectSkip(ctx context.Context) {
+	if skip, ok := ctx.Value(agentInspectSkipContextKey{}).(*agentInspectSkip); ok {
+		skip.skipped.Store(true)
+	}
+}
+
+// inspectAndReportSent calls inspector and reports whether it sent the
+// request: false only when the client decided the step is not sendable. A
+// timeout or error still counts as sent, as in v1.
+func inspectAndReportSent(ctx context.Context, inspector Inspector, messages []ChatMessage) (*ScanVerdict, bool) {
+	ctx, skip := withAgentInspectSkip(ctx)
+	verdict := inspector.Inspect(ctx, messages)
+	return verdict, !skip.skipped.Load()
+}
+
 // agentStepSkipReason names, for logs, why a step Agent Inspect takes is not
 // sent.
 func agentStepSkipReason(route agentStepRoute) string {
