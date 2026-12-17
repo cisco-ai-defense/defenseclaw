@@ -115,7 +115,13 @@ func newCanonicalTracePayload(
 					// This stays in the delivery payload, not on the exported span.
 					wire.root[aoRootControlPayload] = true
 				} else {
-					wire.body["parent_span_id"] = parent
+					key.span = parent
+					if _, acknowledged := aoParents.parent(key); acknowledged {
+						wire.body["parent_span_id"] = parent
+					} else {
+						// Acknowledging the operation does not acknowledge its parent.
+						delete(wire.body, "parent_span_id")
+					}
 				}
 			default:
 				// With no protected-operation link, the acknowledged span

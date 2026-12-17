@@ -75,37 +75,44 @@ func TestManagedAOReleasesRegistryWhenAllDestinationsAreSkipped(t *testing.T) {
 	}
 }
 
-const pendingAOActivityResponse = 0
+const (
+	pendingAOActivityResponse = 0
+	aoTestOperationSpanID     = "1234567890abcdef"
+	aoTestReplacementSpanID   = "3234567890abcdef"
+)
 
 func TestManagedAOGatewayExportsBothSpanTypes(t *testing.T) {
 	const child = "AO_GATEWAY_TEST_CHILD"
 	if os.Getenv(child) != "1" {
 		t.Run("loopback tunnel", func(t *testing.T) {
-			testManagedAOGatewayExportsBothSpanTypes(t, false, true, "", "", http.StatusOK, "")
+			testManagedAOGatewayExportsBothSpanTypes(t, false, true, "", "", http.StatusOK, "", 0)
 		})
 		t.Run("activity parent available", func(t *testing.T) {
-			testManagedAOGatewayExportsBothSpanTypes(t, false, true, "", "1234567890abcdef", http.StatusOK, "3234567890abcdef")
+			testManagedAOGatewayExportsBothSpanTypes(t, false, true, "", "1234567890abcdef", http.StatusOK, aoTestReplacementSpanID, http.StatusOK)
+		})
+		t.Run("replacement parent rejected by proxy", func(t *testing.T) {
+			testManagedAOGatewayExportsBothSpanTypes(t, false, true, "", aoTestOperationSpanID, http.StatusOK, aoTestReplacementSpanID, http.StatusBadRequest)
 		})
 		t.Run("acknowledged root operation", func(t *testing.T) {
-			testManagedAOGatewayExportsBothSpanTypes(t, false, true, "", "1234567890abcdef", http.StatusOK, "")
+			testManagedAOGatewayExportsBothSpanTypes(t, false, true, "", "1234567890abcdef", http.StatusOK, "", 0)
 		})
 		t.Run("activity parent awaiting acknowledgement", func(t *testing.T) {
-			testManagedAOGatewayExportsBothSpanTypes(t, false, true, "", "1234567890abcdef", pendingAOActivityResponse, "")
+			testManagedAOGatewayExportsBothSpanTypes(t, false, true, "", "1234567890abcdef", pendingAOActivityResponse, "", 0)
 		})
 		t.Run("activity parent rejected by proxy", func(t *testing.T) {
-			testManagedAOGatewayExportsBothSpanTypes(t, false, true, "", "1234567890abcdef", http.StatusBadRequest, "")
+			testManagedAOGatewayExportsBothSpanTypes(t, false, true, "", "1234567890abcdef", http.StatusBadRequest, "", 0)
 		})
 		t.Run("sampled parent with root sampling off", func(t *testing.T) {
-			testManagedAOGatewayExportsBothSpanTypes(t, false, true, "parentbased_always_off", "1234567890abcdef", http.StatusOK, "")
+			testManagedAOGatewayExportsBothSpanTypes(t, false, true, "parentbased_always_off", "1234567890abcdef", http.StatusOK, "", 0)
 		})
 		t.Run("parent not exported to AO", func(t *testing.T) {
-			testManagedAOGatewayExportsBothSpanTypes(t, false, true, "", "3234567890abcdef", http.StatusOK, "")
+			testManagedAOGatewayExportsBothSpanTypes(t, false, true, "", "3234567890abcdef", http.StatusOK, "", 0)
 		})
 		t.Run("activity collection off", func(t *testing.T) {
-			testManagedAOGatewayExportsBothSpanTypes(t, false, false, "", "", http.StatusOK, "")
+			testManagedAOGatewayExportsBothSpanTypes(t, false, false, "", "", http.StatusOK, "", 0)
 		})
 		t.Run("activity sampler off", func(t *testing.T) {
-			testManagedAOGatewayExportsBothSpanTypes(t, false, true, "always_off", "1234567890abcdef", http.StatusOK, "")
+			testManagedAOGatewayExportsBothSpanTypes(t, false, true, "always_off", "1234567890abcdef", http.StatusOK, "", 0)
 		})
 		// The HTTPS proxy uses a Cisco test hostname. Isolate the
 		// test root pool so every other test can keep its normal roots.
@@ -120,10 +127,10 @@ func TestManagedAOGatewayExportsBothSpanTypes(t *testing.T) {
 		}
 		return
 	}
-	testManagedAOGatewayExportsBothSpanTypes(t, true, true, "", "", http.StatusOK, "")
+	testManagedAOGatewayExportsBothSpanTypes(t, true, true, "", "", http.StatusOK, "", 0)
 }
 
-func testManagedAOGatewayExportsBothSpanTypes(t *testing.T, remote, collectActivity bool, sampler, parentID string, parentResponse int, activityParent string) {
+func testManagedAOGatewayExportsBothSpanTypes(t *testing.T, remote, collectActivity bool, sampler, parentID string, parentResponse int, activityParent string, replacementResponse int) {
 	t.Helper()
 	ackParent := make(chan struct{})
 	releaseParent := sync.OnceFunc(func() { close(ackParent) })
@@ -153,7 +160,11 @@ func testManagedAOGatewayExportsBothSpanTypes(t *testing.T, remote, collectActiv
 		}
 		spans := traceRequestSpans(request)
 		if len(spans) == 1 && protoAttribute(spans[0].GetAttributes(), "galileo.span.kind") != "control" {
-			switch parentResponse {
+			response := parentResponse
+			if activityParent != "" && fmt.Sprintf("%x", spans[0].GetSpanId()) == activityParent {
+				response = replacementResponse
+			}
+			switch response {
 			case pendingAOActivityResponse:
 				select {
 				case <-ackParent:
@@ -161,7 +172,7 @@ func testManagedAOGatewayExportsBothSpanTypes(t *testing.T, remote, collectActiv
 					return
 				}
 			case http.StatusBadRequest:
-				w.WriteHeader(parentResponse)
+				w.WriteHeader(response)
 				return
 			}
 		}
@@ -239,14 +250,20 @@ func testManagedAOGatewayExportsBothSpanTypes(t *testing.T, remote, collectActiv
 	}
 	var received []*tracev1.ExportTraceServiceRequest
 	if activityEnabled {
-		export(generatedModelChatRecordWithAO(t, provider, observability.Present(id), observability.Present(project), activityParent))
+		export(generatedModelChatRecordWithAO(t, provider, observability.Present(id), observability.Present(project), aoTestOperationSpanID, activityParent))
 		received = append(received, readRequest())
 		if parentResponse != pendingAOActivityResponse {
 			drainGeneratedProvider(t, lease)
 		}
+		if activityParent != "" {
+			export(generatedModelChatRecordWithAO(t, provider, observability.Present(id), observability.Present(project), activityParent, ""))
+			received = append(received, readRequest())
+			drainGeneratedProvider(t, lease)
+		}
 	}
-	matchingActivity := activityEnabled && parentID == "1234567890abcdef"
-	hasActivityParent := matchingActivity && parentResponse == http.StatusOK
+	matchingActivity := activityEnabled && parentID == aoTestOperationSpanID
+	hasActivityParent := matchingActivity && parentResponse == http.StatusOK &&
+		(activityParent == "" || replacementResponse == http.StatusOK)
 	target := "tool_call"
 	minimalName, minimalOperation, minimalAttrs := "execute_tool read_file", "execute_tool", 4
 	if matchingActivity {

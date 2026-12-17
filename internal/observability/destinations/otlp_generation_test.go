@@ -204,10 +204,10 @@ func generatedHookLatencyRecord(
 
 func generatedModelChatRecord(t *testing.T, provider *telemetry.Provider) observability.Record {
 	t.Helper()
-	return generatedModelChatRecordWithAO(t, provider, observability.Absent[string](), observability.Absent[string](), "")
+	return generatedModelChatRecordWithAO(t, provider, observability.Absent[string](), observability.Absent[string](), aoTestOperationSpanID, "")
 }
 
-func generatedModelChatRecordWithAO(t *testing.T, provider *telemetry.Provider, surface, project observability.Optional[string], parent string) observability.Record {
+func generatedModelChatRecordWithAO(t *testing.T, provider *telemetry.Provider, surface, project observability.Optional[string], spanID, parent string) observability.Record {
 	t.Helper()
 	digest, generation, ok := provider.V8PlanBinding()
 	if !ok || digest == "" || generation == 0 {
@@ -215,7 +215,7 @@ func generatedModelChatRecordWithAO(t *testing.T, provider *telemetry.Provider, 
 	}
 	builder, err := observability.NewFamilyBuilder(
 		observability.ClockFunc(func() time.Time { return time.Unix(600, 0).UTC() }),
-		observability.OccurrenceIDGeneratorFunc(func() (string, error) { return "generic-galileo-xor", nil }),
+		observability.OccurrenceIDGeneratorFunc(func() (string, error) { return "generic-galileo-xor-" + spanID, nil }),
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -225,7 +225,7 @@ func generatedModelChatRecordWithAO(t *testing.T, provider *telemetry.Provider, 
 			Source: observability.SourceGateway,
 			Correlation: observability.Correlation{
 				RunID: "run-xor", TurnID: "turn-xor",
-				TraceID: "1234567890abcdef1234567890abcdef", SpanID: "1234567890abcdef",
+				TraceID: "1234567890abcdef1234567890abcdef", SpanID: spanID,
 			},
 			Provenance: observability.FamilyProvenanceInput{
 				Producer: "defenseclaw", BinaryVersion: "generation-test",

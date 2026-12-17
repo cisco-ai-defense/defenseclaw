@@ -80,14 +80,15 @@ inspection responses and PDP-only denials still produce their usual verdict
 without the profile attribute.
 
 An inspection control span shares the protected operation's trace and parent
-when the AO proxy acknowledges that operation for the same project before
-the control is queued. If the acknowledged operation is a root, both spans
-are roots on the same trace. A blocked tool hook still finishes the exact
-attempted tool span and emits the control decision even when the tool never
-executes. When the protected operation is pending, rejected, or unavailable,
-the exporter sends a minimal parent with operation metadata only. In the
-fallback, including after bounded-index eviction, the parent ID is derived
-from the control span ID. Retries use the topology selected before enqueue.
+when the AO proxy acknowledges that operation and its parent for the same
+project before the control is queued. If the acknowledged operation is a root,
+both spans are roots on the same trace. A blocked tool hook still finishes the
+exact attempted tool span and emits the control decision even when the tool
+never executes. When the protected operation or its parent is pending, rejected,
+or unavailable, the exporter sends a minimal parent with operation metadata
+only. This includes eviction from the bounded acknowledgement index. The
+fallback parent ID is derived from the control span ID. Retries use the
+topology selected before enqueue.
 
 ## Bundled integrations
 
