@@ -21,6 +21,7 @@ import (
 	"strings"
 	"sync/atomic"
 
+	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/netguard"
 	"github.com/defenseclaw/defenseclaw/internal/observability"
 	"github.com/defenseclaw/defenseclaw/internal/observability/delivery"
@@ -232,12 +233,18 @@ func (adapter *ProjectedTraceAdapter) deliverHTTP(
 		return deliveryResult(delivery.OutcomeAmbiguous)
 	}
 	contentType := response.Header.Get("Content-Type")
-	result, ok := decodeProjectedTraceHTTPResponse(contentType, body)
-	if !ok {
-		if adapter.aoBearer == nil || !managedAOAcknowledged(contentType, body, countTraceSpans(projected.Request)) {
+	if adapter.aoBearer != nil {
+		if managedAOAcknowledged(contentType, body, countTraceSpans(projected.Request)) {
+			return adapter.classifyTraceResponse(&collectortracepb.ExportTraceServiceResponse{}, spanCount, projected)
+		}
+		// Activity spans can become parents only after the proxy confirms receipt.
+		if adapter.destination == config.ObservabilityV8ManagedAOActivity {
 			return deliveryResult(delivery.OutcomeAmbiguous)
 		}
-		result = &collectortracepb.ExportTraceServiceResponse{}
+	}
+	result, ok := decodeProjectedTraceHTTPResponse(contentType, body)
+	if !ok {
+		return deliveryResult(delivery.OutcomeAmbiguous)
 	}
 	return adapter.classifyTraceResponse(result, spanCount, projected)
 }

@@ -5,6 +5,7 @@ package managedaid
 
 import (
 	"bytes"
+	"context"
 	"encoding/pem"
 	"io"
 	"net/http"
@@ -98,8 +99,8 @@ func testAOActivityAndControlSendSameSurface(t *testing.T, project string, initi
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
-		w.Header().Set("Content-Type", "application/x-protobuf")
-		w.WriteHeader(http.StatusOK)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"valid":1}`)
 	}))
 	t.Cleanup(server.Close)
 
@@ -130,6 +131,13 @@ func testAOActivityAndControlSendSameSurface(t *testing.T, project string, initi
 	if err != nil || adapter == nil {
 		t.Fatalf("prepare AO adapter: %v", err)
 	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := adapter.Close(ctx); err != nil {
+			t.Error(err)
+		}
+	})
 	dispatcher, err := delivery.NewDispatcher(delivery.Config{
 		Destination: destination, Enabled: true,
 		MaxQueueItems: 5, MaxQueueBytes: 1 << 20, MaxBatchItems: 1, MaxBatchBytes: 1 << 20,
@@ -139,6 +147,13 @@ func testAOActivityAndControlSendSameSurface(t *testing.T, project string, initi
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := dispatcher.Close(ctx); err != nil {
+			t.Error(err)
+		}
+	})
 	dispatcher.Activate()
 	for _, record := range aoTestSpans(t, surface, project) {
 		payload := aoTestPayload(t, record)
@@ -165,12 +180,6 @@ func testAOActivityAndControlSendSameSurface(t *testing.T, project string, initi
 		counters.Rejected != 1 || counters.Failed != wantFailed {
 		t.Fatalf("AO delivery counters = %+v, want accepted=5 delivered=4 retried=%d rejected=1 failed=%d",
 			counters, wantRetried, wantFailed)
-	}
-	if err := dispatcher.Close(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	if err := adapter.Close(t.Context()); err != nil {
-		t.Fatal(err)
 	}
 	if attempts := resolver.calls.Load(); attempts != int64(wantRequests) || len(requests) != wantRequests {
 		t.Fatalf("CMID resolutions = %d, proxy requests = %d, want %d", attempts, len(requests), wantRequests)

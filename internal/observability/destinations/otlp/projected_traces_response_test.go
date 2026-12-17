@@ -162,3 +162,25 @@ func TestManagedAOActivityParentIsRememberedBeforeDeliveryObservation(t *testing
 		t.Fatalf("delivery was not observed: %+v", result)
 	}
 }
+
+func TestManagedAOAcknowledgementRequiresSingleMatchingCount(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+		want       bool
+	}{
+		{name: "matching count", body: " { \"valid\": 1 }\n", want: true},
+		{name: "missing body"},
+		{name: "missing count", body: "{}"},
+		{name: "wrong count", body: `{"valid":0}`},
+		{name: "duplicate counts", body: `{"valid":0,"valid":1}`},
+		{name: "additional field", body: `{"valid":1,"other":0}`},
+		{name: "noninteger count", body: `{"valid":1.0}`},
+		{name: "trailing object", body: `{"valid":1} {}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := managedAOAcknowledged("application/json; charset=utf-8", []byte(tc.body), 1); got != tc.want {
+				t.Fatalf("acknowledged = %t, want %t", got, tc.want)
+			}
+		})
+	}
+}

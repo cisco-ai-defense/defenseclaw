@@ -99,10 +99,13 @@ func TestManagedAOGatewayExportsBothSpanTypes(t *testing.T) {
 		t.Run("activity parent awaiting acknowledgement", func(t *testing.T) {
 			testManagedAOGatewayExportsBothSpanTypes(t, false, true, "", "1234567890abcdef", pendingAOActivityResponse, "", 0)
 		})
+		t.Run("activity response without acknowledgement", func(t *testing.T) {
+			testManagedAOGatewayExportsBothSpanTypes(t, false, true, "", aoTestOperationSpanID, http.StatusNoContent, "", 0)
+		})
 		t.Run("activity parent rejected by proxy", func(t *testing.T) {
 			testManagedAOGatewayExportsBothSpanTypes(t, false, true, "", "1234567890abcdef", http.StatusBadRequest, "", 0)
 		})
-		t.Run("sampled parent with root sampling off", func(t *testing.T) {
+		t.Run("canonical import with root sampling off", func(t *testing.T) {
 			testManagedAOGatewayExportsBothSpanTypes(t, false, true, "parentbased_always_off", "1234567890abcdef", http.StatusOK, "", 0)
 		})
 		t.Run("parent not exported to AO", func(t *testing.T) {
@@ -135,7 +138,7 @@ func testManagedAOGatewayExportsBothSpanTypes(t *testing.T, remote, collectActiv
 	ackParent := make(chan struct{})
 	releaseParent := sync.OnceFunc(func() { close(ackParent) })
 	defer releaseParent()
-	requests := make(chan *tracev1.ExportTraceServiceRequest, 2)
+	requests := make(chan *tracev1.ExportTraceServiceRequest, 4)
 	proxy := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/traces" || r.Method != http.MethodPost ||
 			r.Header.Get("Authorization") != "Bearer gateway-cmid-fixture" ||
@@ -171,7 +174,7 @@ func testManagedAOGatewayExportsBothSpanTypes(t *testing.T, remote, collectActiv
 				case <-r.Context().Done():
 					return
 				}
-			case http.StatusBadRequest:
+			case http.StatusBadRequest, http.StatusNoContent:
 				w.WriteHeader(response)
 				return
 			}
@@ -254,6 +257,15 @@ func testManagedAOGatewayExportsBothSpanTypes(t *testing.T, remote, collectActiv
 		received = append(received, readRequest())
 		if parentResponse != pendingAOActivityResponse {
 			drainGeneratedProvider(t, lease)
+		}
+		if parentResponse == http.StatusNoContent {
+			// Missing acknowledgements can be retried. Drain the identical
+			// activity attempts before sending the control span.
+			for len(requests) > 0 {
+				if retry := <-requests; !proto.Equal(retry, received[0]) {
+					t.Fatal("activity retry changed the OTLP request")
+				}
+			}
 		}
 		if activityParent != "" {
 			export(generatedModelChatRecordWithAO(t, provider, observability.Present(id), observability.Present(project), activityParent, ""))

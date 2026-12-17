@@ -43,8 +43,10 @@ It is a schema artifact, not a second operator guide.
 
 The gateway keeps a bounded set of pending prompts per connector, caller,
 session, agent, and execution. A completion uses matching request or reported
-turn identity when available. If the events lack a matching identity, a prompt
-can be paired only when a single compatible pending input remains. An ambiguous
+turn identity when available. If the pending limit omitted an input, the
+completion can report `not_reported` even when its request or turn ID matches
+a retained prompt. If the events lack a matching identity, a prompt can be
+paired only when a single compatible pending input remains. An ambiguous
 completion still produces telemetry with input marked `not_reported`. Prompt
 matching by order resumes after possible delayed completions have drained.
 Prompt events remain independently observable. A Claude Code prompt submission
@@ -79,10 +81,12 @@ It carries profile and rule metadata without inspected content. Older
 inspection responses and PDP-only denials still produce their usual verdict
 without the profile attribute.
 
-An inspection control span shares the protected operation's trace and parent
-when the AO proxy acknowledges that operation and its parent for the same
-project before the control is queued. If the acknowledged operation is a root,
-both spans are roots on the same trace. A blocked tool hook still finishes the
+Managed activity delivery requires a JSON reply with one `valid` count equal
+to the number of spans sent. An empty success response leaves delivery
+unconfirmed. An inspection control span shares the protected operation's trace
+and parent when the AO proxy acknowledges the operation and its parent for the
+same project before the control is queued. If the acknowledged operation is a
+root, both spans are roots on the same trace. A blocked tool hook still finishes the
 exact attempted tool span and emits the control decision even when the tool
 never executes. When the protected operation or its parent is pending, rejected,
 or unavailable, the exporter sends a minimal parent with operation metadata

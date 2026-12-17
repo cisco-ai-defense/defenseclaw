@@ -4,10 +4,12 @@
 package otlp
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"io"
 	"mime"
 	"net/netip"
 	"slices"
@@ -417,12 +419,23 @@ func managedAORecordEligible(record observability.Record, destination string) bo
 // count is evidence of receipt only. It cannot prove the destination.
 func managedAOAcknowledged(contentType string, body []byte, spanCount int) bool {
 	mt, _, err := mime.ParseMediaType(contentType)
-	if err != nil || mt != "application/json" {
+	if err != nil || mt != "application/json" || spanCount <= 0 {
 		return false
 	}
-	var result map[string]int
-	if json.Unmarshal(body, &result) != nil || len(result) != 1 {
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	if token, err := decoder.Token(); err != nil || token != json.Delim('{') {
 		return false
 	}
-	return spanCount > 0 && result["valid"] == spanCount
+	if token, err := decoder.Token(); err != nil || token != "valid" {
+		return false
+	}
+	var accepted int
+	if err := decoder.Decode(&accepted); err != nil || accepted != spanCount {
+		return false
+	}
+	if token, err := decoder.Token(); err != nil || token != json.Delim('}') {
+		return false
+	}
+	_, err = decoder.Token()
+	return err == io.EOF
 }
