@@ -37,8 +37,17 @@ const managedGatewayStartBudget = 30 * time.Second
 // for a per-user gateway, the gateway service for a managed one. While a
 // gateway restarts another account can bind its port; it receives nothing.
 func gatewayPeerClient(c *config.Config, host string, port int, timeout time.Duration) (*http.Client, error) {
-	if c != nil && c.SecureClientIntegration() && hookcli.SecureClientHost() {
-		return managedGatewayClientFactory(timeout, net.JoinHostPort(host, strconv.Itoa(port)), hookcli.ManagedServiceName(true))
+	if c != nil && c.SecureClientIntegration() {
+		certificationService, err := hookcli.WindowsSecureClientCertificationGatewayService()
+		if err != nil {
+			return nil, err
+		}
+		if certificationService != "" {
+			return managedGatewayClientFactory(timeout, net.JoinHostPort(host, strconv.Itoa(port)), certificationService)
+		}
+		if hookcli.SecureClientHost() {
+			return managedGatewayClientFactory(timeout, net.JoinHostPort(host, strconv.Itoa(port)), hookcli.ManagedServiceName(true))
+		}
 	}
 	if _, present := hookcli.ManagedHostWindowsStandalone(); present &&
 		(c == nil || c.StandaloneEnterprise() || managed.IsManagedEnterprise(c.DeploymentMode)) {

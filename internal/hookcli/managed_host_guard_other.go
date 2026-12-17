@@ -37,3 +37,6 @@ var ManagedHostWindowsMarkerUncertain = func() bool { return false }
 // ManagedHostRecordTrusted accepts every record outside Windows: the unix
 // descriptor lives in a root-owned directory no standard user can write.
 var ManagedHostRecordTrusted = func(string) error { return nil }
+
+// WindowsSecureClientCertificationGatewayService has no peer outside Windows.
+func WindowsSecureClientCertificationGatewayService() (string, error) { return "", nil }

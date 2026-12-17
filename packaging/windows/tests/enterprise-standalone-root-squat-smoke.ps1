@@ -319,14 +319,20 @@ try {
             }
             Reset-TestRoots
             Set-DefenseClawEnterpriseProfile -EnterpriseProfile SecureClient
+            $secureClientLock = [IO.Path]::Combine($vendor, 'Cisco Secure Client', 'DefenseClaw-Lifecycle')
             try {
-                Initialize-DefenseClawManagedRoot -Path ([IO.Path]::Combine($vendor, 'Cisco Secure Client', 'DefenseClaw-Lifecycle')) -Label 'lifecycle lock directory' -RequiredBase $Root
+                Initialize-DefenseClawManagedRoot -Path $secureClientLock -Label 'lifecycle lock directory' -RequiredBase $Root
             }
             finally {
                 Set-DefenseClawEnterpriseProfile -EnterpriseProfile Standalone
             }
-            if (@(Get-TestUsersRules $vendor).Count -ne 0) {
-                $failures.Add('the Secure Client profile gave its vendor directory a Users entry')
+            $usersRules = @(Get-TestUsersRules $vendor)
+            if ($usersRules.Count -ne 1 -or $usersRules[0].IsInherited -or
+                $usersRules[0].AccessControlType -ne [Security.AccessControl.AccessControlType]::Allow -or
+                $usersRules[0].InheritanceFlags -ne [Security.AccessControl.InheritanceFlags]::None -or
+                [int]$usersRules[0].FileSystemRights -ne 0x1200a9 -or
+                @(Get-TestUsersRules $secureClientLock).Count -ne 0) {
+                $failures.Add('the Secure Client vendor directory must grant folder-only Users read/execute without granting access to the lifecycle directory')
             }
             Reset-TestRoots
 

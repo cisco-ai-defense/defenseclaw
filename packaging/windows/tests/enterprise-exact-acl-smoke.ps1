@@ -423,6 +423,157 @@ foreach ($property in $ancestorCases.psobject.Properties) {
     }
 }
 
+# Use a private ProgramData fixture so the real Secure Client path classifier
+# and native ACL code run without touching any installed product or service.
+$flashpointParentAclsChecked = & $module {
+    param($LegacyGatewaySID, $NewGatewaySID)
+    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    $principal = [Security.Principal.WindowsPrincipal]::new($identity)
+    if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+        return $false
+    }
+
+    $savedProgramData = $script:ProgramData
+    $savedProfile = $script:DefenseClawEnterpriseProfile
+    $fixture = [IO.Path]::Combine(
+        $savedProgramData, 'DefenseClaw-SharedParentAcl-' + [Guid]::NewGuid().ToString('N')
+    )
+    $ownedSddl = 'O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)'
+    $freshShared = [Security.AccessControl.DirectorySecurity]::new()
+    $freshShared.SetSecurityDescriptorSddlForm(
+        'O:BAG:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;0x1200a9;;;BU)'
+    )
+    $owned = New-DefenseClawCanonicalPathAcl `
+        -IsDirectory $true -Kind AdminDirectory -GatewayServiceSID $LegacyGatewaySID
+    $legacySddl = $ownedSddl + "(A;OICI;0x1200a9;;;BU)(A;;0x1200a9;;;$LegacyGatewaySID)"
+    $native = Initialize-DefenseClawNativeSecurity
+    $assertExactAcl = {
+        param($Path, $Expected)
+        $actual = [Security.AccessControl.RawSecurityDescriptor]::new(
+            $native::GetFileSecurityDescriptor($Path), 0
+        )
+        if (-not (Test-DefenseClawCanonicalRawPathAcl -Actual $actual -Expected $Expected)) {
+            throw "unexpected Secure Client directory ACL: $Path"
+        }
+    }
+    $fixtureCreated = $false
+    try {
+        Assert-DefenseClawTrustedAncestor -Path $savedProgramData
+        $fixtureCreated = $native::CreateDirectorySecure($fixture, $ownedSddl)
+        if (-not $fixtureCreated) {
+            throw 'could not create a unique Secure Client shared-parent ACL fixture'
+        }
+        $script:DefenseClawEnterpriseProfile = 'SecureClient'
+        foreach ($mode in @('fresh', 'one-existing-parent', 'upgrade')) {
+            $caseRoot = [IO.Path]::Combine($fixture, $mode)
+            if (-not $native::CreateDirectorySecure($caseRoot, $ownedSddl)) {
+                throw "could not create Secure Client shared-parent fixture case: $mode"
+            }
+            $script:ProgramData = $caseRoot
+            $roots = Get-DefenseClawProfileRoots
+            $shared = [IO.Path]::GetDirectoryName($roots.StateRoot)
+            $vendor = [IO.Path]::GetDirectoryName($shared)
+            $parents = @($vendor, $shared)
+            $existing = @()
+            if ($mode -ne 'fresh') { $existing += $vendor }
+            if ($mode -eq 'upgrade') { $existing += $shared }
+            foreach ($path in $existing) {
+                if (-not $native::CreateDirectorySecure($path, $legacySddl)) {
+                    throw "could not seed existing shared parent: $path"
+                }
+            }
+
+            $before = @{}
+            $sentinel = $null
+            if ($existing.Count -gt 0) {
+                $vpn = [IO.Path]::Combine($existing[-1], 'Synthetic VPN')
+                [void][IO.Directory]::CreateDirectory($vpn)
+                $sentinel = [IO.Path]::Combine($vpn, 'profile.txt')
+                [IO.File]::WriteAllText($sentinel, 'synthetic VPN fixture')
+                $sentinelHash = (Microsoft.PowerShell.Utility\Get-FileHash -LiteralPath $sentinel).Hash
+                $sentinelIdentity = $native::GetFileIdentity($sentinel)
+                $sentinelDescriptor = [Security.AccessControl.RawSecurityDescriptor]::new(
+                    $native::GetFileSecurityDescriptor($sentinel), 0
+                )
+                $inheritedUsers = @($sentinelDescriptor.DiscretionaryAcl |
+                    Microsoft.PowerShell.Core\Where-Object {
+                        $_ -is [Security.AccessControl.KnownAce] -and
+                        $_.SecurityIdentifier.Value -ceq $script:UsersSID -and
+                        ([int]$_.AceFlags -band [int][Security.AccessControl.AceFlags]::Inherited) -ne 0
+                    })
+                if ($inheritedUsers.Count -ne 1) {
+                    throw "synthetic VPN fixture lacks its inherited Users ACE: $mode"
+                }
+                foreach ($path in ($existing + @($vpn, $sentinel))) {
+                    $before[$path] = [Convert]::ToBase64String($native::GetFileSecurityDescriptor($path))
+                }
+            }
+            $assertPreserved = {
+                param($Phase)
+                foreach ($savedPath in $before.Keys) {
+                    $descriptor = [Convert]::ToBase64String($native::GetFileSecurityDescriptor($savedPath))
+                    if ($before[$savedPath] -cne $descriptor) {
+                        throw "Secure Client $mode $Phase changed an existing security descriptor: $savedPath"
+                    }
+                }
+                if ($null -ne $sentinel -and
+                    ($native::GetFileIdentity($sentinel) -cne $sentinelIdentity -or
+                    (Microsoft.PowerShell.Utility\Get-FileHash -LiteralPath $sentinel).Hash -cne $sentinelHash)) {
+                    throw "Secure Client $mode $Phase changed the synthetic VPN file"
+                }
+            }
+
+            foreach ($parent in $existing) {
+                if (New-DefenseClawProtectedDirectory -Path $parent -SecureClientSharedParent) {
+                    throw "existing Secure Client parent unexpectedly reported as created: $parent"
+                }
+            }
+            & $assertPreserved 'concurrent creation'
+
+            foreach ($leaf in @($roots.LifecycleDirectory, $roots.StateRoot)) {
+                Initialize-DefenseClawManagedRoot `
+                    -Path $leaf -Label 'Secure Client shared-parent ACL smoke' -RequiredBase $caseRoot
+                & $assertExactAcl $leaf $owned
+            }
+            & $assertPreserved 'root initialization'
+
+            foreach ($parent in $parents) {
+                if ($parent -notin $existing) {
+                    & $assertExactAcl $parent $freshShared
+                    $before[$parent] = [Convert]::ToBase64String($native::GetFileSecurityDescriptor($parent))
+                    $child = [IO.Path]::Combine($parent, 'UnconfiguredChild')
+                    [void][IO.Directory]::CreateDirectory($child)
+                    $childAcl = Microsoft.PowerShell.Security\Get-Acl -LiteralPath $child
+                    if (@($childAcl.Access | Microsoft.PowerShell.Core\Where-Object {
+                        $_.IsInherited -and (ConvertTo-DefenseClawSID -Identity $_.IdentityReference) -eq $script:UsersSID
+                    }).Count -ne 0) {
+                        throw "new child inherited Secure Client Users access: $child"
+                    }
+                }
+            }
+            foreach ($parent in $parents) {
+                foreach ($sid in @($LegacyGatewaySID, $NewGatewaySID)) {
+                    Grant-DefenseClawStateAncestorTraverse `
+                        -Path $parent -GatewayServiceSID $sid -Scope $roots.StateRoot
+                    & $assertPreserved 'traverse grant'
+                    Assert-DefenseClawStateAncestorTraverse -Path $parent -GatewayServiceSID $sid
+                    Revoke-DefenseClawStateAncestorTraverse -Path $parent -GatewayServiceSID $sid
+                    & $assertPreserved 'traverse revoke'
+                }
+            }
+        }
+        return $true
+    }
+    finally {
+        $script:ProgramData = $savedProgramData
+        $script:DefenseClawEnterpriseProfile = $savedProfile
+        if ($fixtureCreated) {
+            Remove-DefenseClawManagedTree `
+                -Path $fixture -RequiredBase $savedProgramData -Label 'Secure Client shared-parent ACL fixture'
+        }
+    }
+} $serviceSID 'S-1-5-80-6-7-8-9-10'
+
 # The fixed AVC IPC directory outlives a certification scope. Purge removes
 # only scope A's virtual-service SID; every ACE for another active installation
 # and every shared baseline ACE must survive byte-for-byte before scope B
@@ -1006,6 +1157,7 @@ if ($null -eq $nativeDescriptor.DiscretionaryAcl) {
     state_ancestor_grant_is_additive = $true
     widened_prior_grant_collapsed = [bool]$ancestorCases.widened_prior_grant_collapsed
     tree_not_seized = [bool]$ancestorCases.tree_not_seized
+    secure_client_shared_parent_acls_checked = $flashpointParentAclsChecked
     managed_ipc_scope_cleanup_exact = $true
     managed_ipc_other_service_ace_preserved = $true
     managed_ipc_cleanup_idempotent = $true

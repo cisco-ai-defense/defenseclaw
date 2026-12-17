@@ -299,6 +299,12 @@ func ValidateTrustedInstallMarkerDir(path, label string) error {
 	return validateTrustedWindowsPathElementWithWriter(path, true, label, nil, windowsTrustSystemOwned)
 }
 
+// ValidateTrustedCertificationInstallMarkerDir checks the SYSTEM-owned
+// certification marker without consulting the host classification it proves.
+func ValidateTrustedCertificationInstallMarkerDir(path, label string) error {
+	return validateTrustedWindowsRuntimeDirWith(path, label, nil, windowsTrustSystemOwned, windowsStrictAncestorScope)
+}
+
 // ValidateTrustedRuntimeImage checks an executable that an elevated process
 // or a service runs from a protected runtime folder (the scanner runtime and
 // the Python under it): root and image keep every verdict fatal, and every

@@ -842,6 +842,7 @@ def test_every_managed_path_kind_has_an_exact_descriptor(engine: str) -> None:
         "state_ancestor_grant_is_additive": True,
         "widened_prior_grant_collapsed": True,
         "tree_not_seized": True,
+        "secure_client_shared_parent_acls_checked": True,
         "managed_ipc_scope_cleanup_exact": True,
         "managed_ipc_other_service_ace_preserved": True,
         "managed_ipc_cleanup_idempotent": True,
