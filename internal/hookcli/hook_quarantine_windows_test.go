@@ -29,9 +29,9 @@ func TestNativeAgentQuarantineUsesOnlyItsSecureClientInstallation(t *testing.T) 
 		name, install, service, serviceInstall, want string
 		secureClient                                 bool
 	}{
-		{"production", secure.InstallRoot, winpath.EnterpriseGatewayServiceName, "", secure.StateRoot, true},
+		{"production", secure.InstallRoot, winpath.EnterpriseGatewayServiceName, "", filepath.Join(secure.InstallRoot, "quarantine", "hooks.json"), true},
 		{"unproven production", secure.InstallRoot, winpath.EnterpriseGatewayServiceName, "", "", false},
-		{"certification", cert, certService, cert, filepath.Join(secure.CertificationStateBase, runID), false},
+		{"certification", cert, certService, cert, filepath.Join(cert, "quarantine", "hooks.json"), false},
 		{"wrong certification service", cert, winpath.EnterpriseGatewayServiceName, secure.InstallRoot, "", true},
 		{"wrong certification image", cert, certService, secure.InstallRoot, "", true},
 		{"standalone", standalone.InstallRoot, winpath.EnterpriseGatewayServiceName, "", "", true},
@@ -44,8 +44,8 @@ func TestNativeAgentQuarantineUsesOnlyItsSecureClientInstallation(t *testing.T) 
 				return `"` + filepath.Join(tc.serviceInstall, "bin", NativeHookGatewayName) + `"`, nil
 			}
 			executable := filepath.Join(tc.install, "bin", NativeHookLauncherName)
-			if got := nativeAgentQuarantineStateRoot(secure, executable, tc.service, tc.secureClient, image); got != tc.want {
-				t.Fatalf("state root = %q, want %q", got, tc.want)
+			if got := nativeAgentQuarantinePath(secure, executable, tc.service, tc.secureClient, image); got != tc.want {
+				t.Fatalf("projection path = %q, want %q", got, tc.want)
 			}
 		})
 	}

@@ -12,8 +12,9 @@ import (
 )
 
 // WindowsHookBlocks reads the protected machine projection for a supported
-// managed hook. The caller derives path and serviceAccount from the resolved
-// installation, never from hook input or the user's environment.
+// managed hook. The caller derives path and serviceAccount from the attested
+// install root, where users can inspect the ancestor ACLs. The private
+// machine state root isn't part of the launcher read path.
 func WindowsHookBlocks(path, serviceAccount, connector, event string) bool {
 	if path == "" || !CanBlockHook(connector, event) {
 		return false

@@ -28,18 +28,16 @@ func applyNativeAgentQuarantine(opts *hookexec.Options) {
 		if err != nil {
 			return false
 		}
-		stateRoot := nativeAgentQuarantineStateRoot(roots, winpath.LongName(nativeHookExecutable()), serviceName, secureClient, WindowsServiceImagePath)
-		if stateRoot == "" {
-			return false
-		}
-		return agentquarantine.WindowsHookBlocks(filepath.Join(stateRoot, "quarantine", "hooks.json"), `NT SERVICE\`+serviceName, connector, event)
+		path := nativeAgentQuarantinePath(roots, winpath.LongName(nativeHookExecutable()), serviceName, secureClient, WindowsServiceImagePath)
+		return agentquarantine.WindowsHookBlocks(path, `NT SERVICE\`+serviceName, connector, event)
 	}
 }
 
-// nativeAgentQuarantineStateRoot binds the Windows control to the authenticated
-// hook installation. Certification uses a distinct service and state root and
-// must never read another run's or the production installation's control.
-func nativeAgentQuarantineStateRoot(roots winpath.EnterpriseRoots, executable, serviceName string, secureClient bool, serviceImage func(string) (string, error)) string {
+// nativeAgentQuarantinePath binds the projection to the authenticated
+// install and service. Standard users can inspect the install ancestors
+// without opening the installation's private state root. Each certification
+// run has its own projection under its exact install root.
+func nativeAgentQuarantinePath(roots winpath.EnterpriseRoots, executable, serviceName string, secureClient bool, serviceImage func(string) (string, error)) string {
 	bin := filepath.Dir(executable)
 	if !strings.EqualFold(filepath.Base(bin), "bin") || !strings.EqualFold(filepath.Base(executable), NativeHookLauncherName) {
 		return ""
@@ -50,17 +48,17 @@ func nativeAgentQuarantineStateRoot(roots winpath.EnterpriseRoots, executable, s
 		return ""
 	}
 	if strings.EqualFold(installRoot, roots.InstallRoot) {
-		if secureClient {
-			return roots.StateRoot
+		if !secureClient {
+			return ""
 		}
-		return ""
+	} else {
+		// SecureClientHost attests the production service. For a certification
+		// run attest the exact run-scoped service here without changing the
+		// launcher's existing profile or outage behavior.
+		image, err := serviceImage(wantService)
+		if err != nil || StandaloneGatewayServiceImageMatches(image, filepath.Join(bin, NativeHookGatewayName)) != nil {
+			return ""
+		}
 	}
-	// SecureClientHost attests the production service. For a certification
-	// run attest the exact run-scoped service here without changing the
-	// launcher's existing profile or outage behavior.
-	image, err := serviceImage(wantService)
-	if err != nil || StandaloneGatewayServiceImageMatches(image, filepath.Join(bin, NativeHookGatewayName)) != nil {
-		return ""
-	}
-	return filepath.Join(roots.CertificationStateBase, filepath.Base(installRoot))
+	return filepath.Join(installRoot, "quarantine", "hooks.json")
 }
