@@ -33,14 +33,22 @@ func TestOversizedWriteReviewIsNeverAllowedAsInspected(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		name, mode, body, want string
+		secureClient           bool
 	}{
-		{"observe allows the write with the warning", "observe", review, "allow"},
-		{"action blocks the write", "action", review, "block"},
-		{"observe allows an unmarked review with the warning", "observe", unmarked, "allow"},
-		{"action blocks an unmarked review", "action", unmarked, "block"},
+		{"observe allows the write with the warning", "observe", review, "allow", false},
+		{"action blocks the write", "action", review, "block", false},
+		{"observe allows an unmarked review with the warning", "observe", unmarked, "allow", false},
+		{"action blocks an unmarked review", "action", unmarked, "block", false},
+		// Secure Client never fails closed: the call it could not inspect
+		// whole runs and is recorded.
+		{"secure client action allows the write with the warning", "action", review, "allow", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := &config.Config{}
+			if tc.secureClient {
+				cfg.DeploymentMode = "managed_enterprise"
+				cfg.Enterprise.Profile = "secure_client"
+			}
 			cfg.Guardrail.Mode = tc.mode
 			cfg.Guardrail.Connector = "claudecode"
 			store, logger := testStoreAndLogger(t)

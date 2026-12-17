@@ -131,7 +131,7 @@ func TestHookCapacityManagedCallsCountOnlyDeadlineEvidence(t *testing.T) {
 			api.noteHookCallCapacity(receipt(""), "claudecode", agentHookResponse{Action: "block", Reason: "policy"}, false)
 			api.noteHookCallCapacity(ctx, "claudecode", unconfirmedHookDelivery(allow), false)
 			api.noteHookCallCapacity(context.WithValue(ctx, hookCapacityExcludedContextKey{}, true), "claudecode",
-				pendingFailureHookDecision(allow), false)
+				pendingFailureHookDecision(allow, false), false)
 			// A client that left before the answer follows the fail mode.
 			api.noteHookCallCapacity(ctx, "claudecode", unconfirmedHookDelivery(allow), true)
 			if got := hookCapacity.snapshot().Window; got != tc.want {

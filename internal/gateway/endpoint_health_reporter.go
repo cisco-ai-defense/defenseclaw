@@ -473,6 +473,7 @@ func endpointHealthV8Input(report endpointHealthReport) observability.LogEndpoin
 		DefenseClawHealthInspectionCmidToken:          text(report.InspectionCMIDToken),
 		DefenseClawHealthInspectionCmidLastSuccessAt:  text(report.InspectionCMIDLastSuccessAt),
 		DefenseClawHealthInspectionFailOpenSinceLast:  observability.Present(count(report.InspectionFailOpenSinceLast)),
+		DefenseClawHealthInspectionAttemptedSinceLast: observability.Present(count(report.InspectionAttemptedSinceLast)),
 		DefenseClawHealthCloudDeliveryState:           text(report.CloudDeliveryState),
 		DefenseClawHealthCloudDeliveryCircuit:         text(report.CloudDeliveryCircuit),
 		DefenseClawHealthCloudDeliveryConsecutiveFailures: observability.Present(

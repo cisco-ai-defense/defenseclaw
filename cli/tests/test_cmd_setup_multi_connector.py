@@ -1860,10 +1860,11 @@ class TestWriteConnectorIdentityUnit(unittest.TestCase):
         self.assertEqual(gc.connectors["claudecode"].hook_fail_mode, "")
         # The saved global closed choice applies to the seeded connector.
         self.assertEqual(gc.effective_hook_fail_mode("claudecode"), "closed")
+        # Secure Client hooks never fail closed, whatever is saved.
         gc._secure_client = True
-        self.assertEqual(gc.effective_hook_fail_mode("claudecode"), "closed")
+        self.assertEqual(gc.effective_hook_fail_mode("claudecode"), "open")
         gc.connectors["claudecode"].mode = "action"
-        self.assertEqual(gc.effective_hook_fail_mode("claudecode"), "closed")
+        self.assertEqual(gc.effective_hook_fail_mode("claudecode"), "open")
 
     def test_add_does_not_seed_proxy_predecessor(self):
         gc = self.app.cfg.guardrail

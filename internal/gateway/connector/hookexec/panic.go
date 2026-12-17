@@ -20,20 +20,25 @@ const managedHookInternalErrorReason = "managed hook internal error"
 // diagnostic is discarded. An unmanaged hook prints one line and exits 2, the
 // exit status an unrecovered panic had.
 //
-// The caller's Secure Client host check (opts.SecureClient) chooses only the
-// sentence, as on every other managed failure path
-// (quietManagedFailureStderr): ManagedHookBlockMessage on a Secure Client
-// hook, DefenseClaw's own text otherwise (GAP-0074). The decision, exit
-// status, stdout and record do not depend on it: they are computed without
-// SecureClient, as before the host check was passed in, so a Secure Client
-// host answers a panic exactly as it did (a Hermes panic stays closed).
+// A Secure Client hook (opts.SecureClient) never fails closed
+// (secureClientFailsOpen): its panic is recorded and the call is allowed,
+// with nothing on the agent's stderr.
 func HookPanicExit(opts Options, recovered any) int {
 	opts = withDefaults(opts)
 	if !opts.ManagedEnterprise {
 		fmt.Fprintf(opts.Stderr, "defenseclaw: hook internal error: %q\n", fmt.Sprint(recovered))
 		return blockExit
 	}
+	if secureClientFailsOpen(opts) {
+		sp, ok := specFor(opts.Connector)
+		if !ok {
+			return 0
+		}
+		return failUnreachable(opts, sp, "open", managedHookInternalErrorReason)
+	}
 	message := managedHookPanicMessage(opts)
+	// Every other managed hook answers as before the Secure Client host
+	// check was passed in (GAP-0074).
 	opts.SecureClient = false
 	stderr := opts.Stderr
 	sp, ok := specFor(opts.Connector)
@@ -47,15 +52,11 @@ func HookPanicExit(opts Options, recovered any) int {
 	return code
 }
 
-// managedHookPanicMessage is the block sentence of a managed hook that
-// panicked: the Secure Client sentence on a Secure Client hook, otherwise
-// DefenseClaw's own text that the check failed internally. It is not one of
-// managedStandaloneFailClosedText's causes: that text is also the stdout
-// reason some connectors (Hermes) give on every managed host.
+// managedHookPanicMessage is the block sentence of a standalone managed hook
+// that panicked: DefenseClaw's own text that the check failed internally. It
+// is not one of managedStandaloneFailClosedText's causes: that text is also
+// the stdout reason some connectors (Hermes) give on every managed host.
 func managedHookPanicMessage(opts Options) string {
-	if quietManagedFailureStderr(opts) {
-		return ManagedHookBlockMessage
-	}
 	return "DefenseClaw blocked this " + hookEventSubject(opts.Event) +
 		": the DefenseClaw hook stopped on an internal error before it could finish checking it." +
 		" Try again; if this continues, contact your administrator."

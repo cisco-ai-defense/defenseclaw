@@ -186,7 +186,8 @@ describe('Cursor observe outage mode', () => {
     if (selected) {
       const managed = source('internal/enterprisehooks/managed_cursor_windows.go');
       const mode = managed.split('func cursorMachineHookFlagMode(')[1]?.split('\n}')[0] ?? '';
-      assert.match(mode, /if secureClientHookDelivery\(\) \{\s*return failMode\s*\}\s*return "closed"/);
+      // Secure Client hooks never fail closed: its flag is always open.
+      assert.match(mode, /if secureClientHookDelivery\(\) \{\s*return "open"\s*\}\s*return "closed"/);
       assert.match(managed, /SpliceWindowsCursorEnterpriseHooksInPlace\(base, adapterPath, cursorMachineHookFlagMode\(failMode\)\)/);
     }
   });
@@ -575,6 +576,10 @@ describe('fail mode of Copilot CLI and Antigravity hooks', () => {
     assert.ok(source('cli/defenseclaw/migrations.py').includes('defenseclaw config unset {path}'));
     assert.ok(page('get-started/upgrade.mdx').includes('An answered or local failure blocks'));
     assert.ok(page('reference/fail-modes.mdx').includes('A per-user hook reads `config.yaml` next to its own hooks on each call'));
+    assert.ok(page('enterprise/secure-client.mdx').includes('Secure Client hooks never fail closed. Every Secure Client hook is `open`'));
+    assert.ok(page('enterprise/secure-client.mdx').includes('an explicit `closed` in `guardrail.hook_fail_mode` (global or per connector)'));
+    assert.ok(page('enterprise/secure-client.mdx').includes('(`HOOK-TOOL-CALL-UNPARSED`)'));
+    assert.ok(page('enterprise/secure-client.mdx').includes('writes `failClosed` off, whatever the policy mode'));
     assert.ok(page('reference/fail-modes.mdx').includes('A per-user (OSS) install honors a saved connector or global'));
   });
 });

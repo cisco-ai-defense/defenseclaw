@@ -79,7 +79,7 @@ def test_secure_client_unset_mode_is_reported_as_default_not_saved():
         "guardrail": {"connector": "codex", "mode": "action"},
     }
     _apply_secure_client_hook_fail_default(cfg, raw)
-    assert cfg.guardrail.hook_fail_mode_resolution("codex") == ("open", "secure-client-default")
+    assert cfg.guardrail.hook_fail_mode_resolution("codex") == ("open", "secure-client")
     assert connector_fail_mode_report(cfg, "codex", inspect_effective_policy=False)["configured"] is None
 
 

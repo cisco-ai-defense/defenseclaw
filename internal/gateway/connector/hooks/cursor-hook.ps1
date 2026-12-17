@@ -138,19 +138,25 @@ end {
     catch {
         [Console]::Error.WriteLine("defenseclaw: Cursor hook adapter failed: " + $_.Exception.Message)
 {{if .CursorTargetModesJSON64}}        if (-not $responseWritten) {
-            if ($failMode -ceq 'open') {
+{{if .CursorSecureClientOpen}}            [Console]::Error.WriteLine('defenseclaw: Secure Client hooks never fail closed; the call runs after a local Cursor adapter failure')
+            [Console]::Out.Write('{"continue":true,"permission":"allow"}')
+            $exitCode = 0
+{{else}}            if ($failMode -ceq 'open') {
                 [Console]::Error.WriteLine('defenseclaw: open gateway-outage mode does not apply to local Cursor adapter failure')
             }
             [Console]::Out.Write('{"continue":false,"permission":"deny","user_message":"DefenseClaw hook failed closed","agent_message":"DefenseClaw hook failed closed"}')
             $exitCode = 2
-        }
+{{end}}        }
 {{else}}        if (-not $responseWritten) {
-{{if eq .FailMode "open"}}
+{{if .CursorSecureClientOpen}}            [Console]::Error.WriteLine('defenseclaw: Secure Client hooks never fail closed; the call runs after a local Cursor adapter failure')
+            [Console]::Out.Write('{"continue":true,"permission":"allow"}')
+            $exitCode = 0
+{{else}}{{if eq .FailMode "open"}}
             [Console]::Error.WriteLine('defenseclaw: open gateway-outage mode does not apply to local Cursor adapter failure')
 {{end}}
             [Console]::Out.Write('{"continue":false,"permission":"deny","user_message":"DefenseClaw hook failed closed","agent_message":"DefenseClaw hook failed closed"}')
             $exitCode = 2
-        }
+{{end}}        }
 {{end}}
     }
     # powershell.exe -Command reduces a non-zero exit from an invoked script

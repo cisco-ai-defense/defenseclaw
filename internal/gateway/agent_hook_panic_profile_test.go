@@ -243,10 +243,8 @@ func TestRecoveredHookFailModeByDeployment(t *testing.T) {
 						response, _ := postPanicTestHook(t, server, name, event)
 						want, wantMode := "block", "action"
 						reason := "a closed failed check blocks in every mode"
-						if deployment.name == "secure_client" && failMode == "closed" {
-							reason = "an explicit closed wins under Secure Client too"
-						} else if deployment.name == "secure_client" {
-							want, wantMode, reason = "allow", mode, "Secure Client's unset or open fail mode allows recovered errors"
+						if deployment.name == "secure_client" {
+							want, wantMode, reason = "allow", mode, "Secure Client never fails closed: a recovered error is allowed whatever is saved"
 						} else if failMode == "open" {
 							reason = "saved per-user open and managed outage-open do not allow an internal failure"
 						}
@@ -373,9 +371,11 @@ func TestHookPanicResponseNativeFallbackAfterResponderPanic(t *testing.T) {
 			registry.RegisterBuiltin(panickingResponderConnector{
 				Connector: original, provider: provider, panicked: &panicked,
 			})
+			// The managed standalone profile: a Secure Client hook never
+			// fails closed, so only standalone renders this closed answer.
 			cfg := config.DefaultConfig()
 			cfg.DeploymentMode = managed.DeploymentModeManagedEnterprise
-			cfg.Enterprise.Profile = managed.ProfileSecureClient
+			cfg.Enterprise.Profile = managed.ProfileStandalone
 			cfg.Guardrail.Mode = "observe"
 			cfg.Guardrail.HookFailMode = "closed"
 			api := &APIServer{scannerCfg: cfg, connectorRegistry: registry}

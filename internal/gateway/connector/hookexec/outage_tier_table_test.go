@@ -62,21 +62,21 @@ func outageTableModes(t *testing.T, tier, install, saved string) (string, func()
 // decision. The expectation is the owner decision of 2026-10-23 written out
 // here: an explicit saved mode wins; unset, an OSS install opens an outage
 // in the default and permissive tiers and closes it in strict, a managed
-// install closes it and Secure Client keeps its open default. A gateway that
-// answered (even unusably) is never an outage.
+// install closes it. Secure Client hooks never fail closed: every cell is
+// open there, whatever is saved. Elsewhere a gateway that answered (even
+// unusably) is never an outage.
 func TestNativeOutageTierInstallAnswerSavedModeTable(t *testing.T) {
 	for _, tier := range []string{"permissive", "default", "strict"} {
 		for _, install := range []string{"oss", "managed", "secure_client"} {
 			for _, saved := range []string{"", "open", "closed"} {
-				ruleOpen := saved == "open" ||
-					(saved == "" && (install == "secure_client" || (install == "oss" && tier != "strict")))
+				ruleOpen := install == "secure_client" || saved == "open" ||
+					(saved == "" && install == "oss" && tier != "strict")
 				for _, answer := range []string{"up", "down", "timeout", "truncated", "malformed"} {
 					t.Run(tier+"/"+install+"/"+saved+"/"+answer, func(t *testing.T) {
 						failMode, outageNow := outageTableModes(t, tier, install, saved)
-						// Secure Client's open mode also covers an unanswered
-						// or unusable answer (#1163, unchanged).
-						want := answer == "up" || (answer == "down" && ruleOpen) ||
-							(install == "secure_client" && ruleOpen && (answer == "timeout" || answer == "malformed"))
+						// A Secure Client hook allows every cell, an
+						// unanswered or unusable answer included.
+						want := answer == "up" || (answer == "down" && ruleOpen) || install == "secure_client"
 						if got := hookexec.NativeOutageCellAllowsForTest(t, install, answer, failMode, outageNow); got != want {
 							t.Fatalf("allow=%v, want %v (render mode %q)", got, want, failMode)
 						}

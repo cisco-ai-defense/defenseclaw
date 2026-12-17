@@ -451,17 +451,35 @@ func TestPendingHookRecoveryLeavesLiveHandlersOfThisProcessAlone(t *testing.T) {
 // A journal write failure answers 503 without offering the evaluated
 // answer; the managed hook resolves that closed in every fail mode.
 func TestPendingFailureHookDecisionIsTheClosedFallback(t *testing.T) {
-	allow := pendingFailureHookDecision(agentHookResponse{Action: "allow", Reason: "evaluated"})
+	allow := pendingFailureHookDecision(agentHookResponse{Action: "allow", Reason: "evaluated"}, false)
 	if allow.Action != "block" || allow.RawAction != "allow" || allow.Reason != hookexec.ManagedGatewayNoAnswerReason {
 		t.Fatalf("allow after journal failure = %+v, want closed fallback", allow)
 	}
-	block := pendingFailureHookDecision(agentHookResponse{Action: "block", Reason: "policy rule"})
+	block := pendingFailureHookDecision(agentHookResponse{Action: "block", Reason: "policy rule"}, false)
 	if block.Action != "block" || block.Reason != "policy rule" {
 		t.Fatalf("policy block after journal failure = %+v, want the policy block", block)
 	}
 	for _, action := range []string{"alert", "warn", hookActionUnconfirmed} {
-		if got := pendingFailureHookDecision(agentHookResponse{Action: action}); got.Action != "block" {
+		if got := pendingFailureHookDecision(agentHookResponse{Action: action}, false); got.Action != "block" {
 			t.Fatalf("%s after journal failure = %q, want block", action, got.Action)
+		}
+	}
+}
+
+// A Secure Client hook runs the call on the journal-failure 503 (it never
+// fails closed), so the record is that open answer, never a block: would_block
+// marks an evaluated block it did not enforce.
+func TestSecureClientPendingFailureRecordsTheOpenAnswer(t *testing.T) {
+	for _, tc := range []struct {
+		action     string
+		observed   bool // the evaluated answer already carried would_block
+		wouldBlock bool
+	}{{"allow", false, false}, {"alert", false, false}, {"block", false, true}, {"allow", true, true}} {
+		got := pendingFailureHookDecision(agentHookResponse{Action: tc.action, Reason: "evaluated", WouldBlock: tc.observed}, true)
+		if got.Action != "allow" || got.RawAction != tc.action || got.WouldBlock != tc.wouldBlock ||
+			got.Reason != hookexec.ManagedGatewayNoAnswerReason {
+			t.Fatalf("%s after a Secure Client journal failure = %+v, want allow (raw %s, would_block %v)",
+				tc.action, got, tc.action, tc.wouldBlock)
 		}
 	}
 }
@@ -739,8 +757,8 @@ func TestPendingHookRecoveryTakesAStoredRecordAsTheAuthority(t *testing.T) {
 	}{
 		{"connector row allow", pendingAllow, false, "allow", "allow/ok"},
 		{"hook_decision allow", pendingAllow, true, "allow", "allow/ok"},
-		{"connector row closed fallback", pendingFailureHookDecision(pendingAllow), false, "block/no_answer", "block/ok"},
-		{"hook_decision closed fallback", pendingFailureHookDecision(pendingAllow), true, "block/no_answer", "block/ok"},
+		{"connector row closed fallback", pendingFailureHookDecision(pendingAllow, false), false, "block/no_answer", "block/ok"},
+		{"hook_decision closed fallback", pendingFailureHookDecision(pendingAllow, false), true, "block/no_answer", "block/ok"},
 		{"connector row unconfirmed", unconfirmedHookDelivery(pendingAllow), false, "unconfirmed/no_answer", "unconfirmed/ok"},
 		{"hook_decision unconfirmed", unconfirmedHookDelivery(pendingAllow), true, "unconfirmed/no_answer", "unconfirmed/ok"},
 	} {

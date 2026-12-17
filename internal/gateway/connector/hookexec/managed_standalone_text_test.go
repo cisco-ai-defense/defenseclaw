@@ -212,9 +212,11 @@ func TestWindowsStandaloneStoppedGatewayFailsClosedWithAPlainReason(t *testing.T
 		!strings.Contains(failures, managedGatewayNotRunningReason) || !strings.Contains(failures, `"outcome":"fail_open"`) {
 		t.Fatalf("secure client open: code = %d stdout = %q failures = %q, want an allow logged as not running", code, stdout, failures)
 	}
-	_, stdout, _, failures = run(false, "closed")
-	if !strings.Contains(stdout, failedClosed) || !strings.Contains(failures, managedGatewayNotRunningReason) {
-		t.Fatalf("secure client closed: stdout = %q failures = %q, want the generic text and the not-running reason", stdout, failures)
+	// A Secure Client hook never fails closed, a closed mode included.
+	code, stdout, _, failures = run(false, "closed")
+	if code != 0 || strings.Contains(stdout, "deny") || strings.Contains(stdout, failedClosed) ||
+		!strings.Contains(failures, managedGatewayNotRunningReason) || !strings.Contains(failures, `"outcome":"fail_open"`) {
+		t.Fatalf("secure client closed: code = %d stdout = %q failures = %q, want an allow logged as not running", code, stdout, failures)
 	}
 }
 

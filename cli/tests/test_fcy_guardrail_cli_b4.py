@@ -75,4 +75,5 @@ def test_fail_mode_with_the_guardrail_off_reads_as_saved_not_active(
     assert "reconcile stale runtime" not in result.output
     assert "will now BLOCK" not in result.output
     assert "Once the guardrail is enabled" in result.output
-    assert cfg.guardrail.effective_hook_fail_mode("claudecode") == "closed"
+    # Saved, but Secure Client hooks never fail closed.
+    assert cfg.guardrail.effective_hook_fail_mode("claudecode") == "open"
