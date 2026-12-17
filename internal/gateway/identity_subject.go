@@ -501,6 +501,9 @@ func applyIdentityPosture(cfg *config.Config) {
 	// Under Secure Client the end user's verified UPN is the principal
 	// Cisco AI Defense keys per-user policy on (secure_client_user.go).
 	setSecureClientUserAttribution(!enabled)
+	// The AI Defense 2.0 agent AVC agent IDs (avc_agent_id.go) switch with the
+	// same committed config.
+	setAvcAgentPosture(cfg)
 	SetUserPrincipalCollectionEnabled(enabled && cfg.AIDiscovery.IncludeUserPrincipal || !enabled)
 	// An account of a child AD domain is verified only when
 	// ai_discovery.trusted_ad_child_domains lists its domain (GAP-1255). A

@@ -298,6 +298,45 @@ closed.
 </Accordion>
 </Accordions>
 
+## Agent inventory in AI Defense 2.0
+
+Cisco Secure Client's AVC component selects AI Defense 2.0 with
+`"ai_defense_generation": "2"` in its machine-managed `env_config.json`.
+Enable it when the receiving deployment supports product inventory.
+
+Product inventory requires `ai_discovery.enabled` set to `true`. If you enable
+AI Defense 2.0 while discovery is running, the gateway requests a full scan to
+resolve product surfaces.
+
+DefenseClaw reports one agent surface per device and published IdFab product
+key. Each entry on the surface preserves the discovered installation path for
+matching with AVC. Claude Code and local Cowork share one surface. The Claude
+desktop app has its own surface.
+
+Connectors without a published product key remain unresolved.
+
+A complete scan updates the surface and its installation list. When the last
+installation disappears, DefenseClaw retains the removal record for seven days
+and can resend it during that period. An incomplete installation scan skips the
+agent-surface snapshot update.
+
+Each product's installation list can contain up to 64 entries and occupy up to
+65,536 bytes when encoded as JSON. Each installation path must use valid UTF-8,
+fit within 4,096 bytes, and exclude NUL bytes. DefenseClaw skips the update for
+a product whose installation list exceeds a limit or contains an invalid path.
+Other products can still publish their updates.
+
+During binary discovery, a file where a bin directory is expected or a directory
+where an executable is expected counts as a completed check. On macOS, a file
+at a scanned user's `~/Applications` path leaves application discovery incomplete.
+
+On Windows, the managed scan finds native binaries on the gateway service's
+PATH. A native binary installed only in a user profile can remain unresolved.
+
+The inspection request includes the product surface ID once the
+authenticated connector and discovered product resolve with a valid CMID.
+Until then the request reports unresolved attribution.
+
 ## What differs from standalone
 
 <Accordions>

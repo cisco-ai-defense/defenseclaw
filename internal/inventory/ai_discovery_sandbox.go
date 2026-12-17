@@ -24,6 +24,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
@@ -543,6 +544,14 @@ func (s *ContinuousDiscoveryService) processes() ([]processInfo, error) {
 }
 
 func (s *ContinuousDiscoveryService) lookPath(name string) (string, error) {
+	path, err := s.lookPathForInventory(name)
+	if path != "" && !errors.Is(err, exec.ErrDot) {
+		return path, nil
+	}
+	return path, err
+}
+
+func (s *ContinuousDiscoveryService) lookPathForInventory(name string) (string, error) {
 	if s.sandbox != nil {
 		if p, ok := s.sandbox.executables[name]; ok {
 			return p, nil
@@ -553,7 +562,8 @@ func (s *ContinuousDiscoveryService) lookPath(name string) (string, error) {
 	if dirs == nil && runtime.GOOS == "darwin" {
 		dirs = macOSDiscoveryBinaryDirs(s.opts.HomeDir)
 	}
-	if found, err := exec.LookPath(name); err == nil {
+	found, err := exec.LookPath(name)
+	if err == nil {
 		if !s.userHomeScan || dirs == nil ||
 			evidenceInsideHome([]AIEvidence{{RawPath: found}}, []string{s.opts.HomeDir}) ||
 			evidenceInSystemBinaryDirs([]AIEvidence{{Type: "binary", RawPath: found}}, dirs) {
@@ -565,7 +575,11 @@ func (s *ContinuousDiscoveryService) lookPath(name string) (string, error) {
 	// launchd services inherit a sparse PATH. Probe the conventional macOS
 	// install locations and the scanned user's bins without changing PATH or
 	// executing the candidate. The sandbox branch above stays isolated.
-	return lookPathInDirs(name, dirs)
+	fallback, fallbackErr := lookPathInDirs(name, dirs)
+	if binaryLookupIncomplete(err) && !errors.Is(err, exec.ErrDot) && !binaryLookupIncomplete(fallbackErr) {
+		return fallback, err
+	}
+	return fallback, fallbackErr
 }
 
 func macOSDiscoveryBinaryDirs(home string) []string {
@@ -588,12 +602,57 @@ func lookPathInDirs(name string, dirs []string) (string, error) {
 	if name == "" || name != filepath.Base(name) || name == "." || name == ".." {
 		return "", exec.ErrNotFound
 	}
+	var lookupErr error
 	for _, dir := range dirs {
-		if found, err := exec.LookPath(filepath.Join(dir, name)); err == nil {
-			return found, nil
+		path := filepath.Join(dir, name)
+		if path == name {
+			path = "." + string(filepath.Separator) + name
+		}
+		found, err := exec.LookPath(path)
+		if err == nil {
+			return found, lookupErr
+		}
+		if runtime.GOOS == "windows" && !binaryLookupIncomplete(err) {
+			// Windows LookPath can turn stat errors into ErrNotFound.
+			err = windowsBinaryLookupError(path)
+		}
+		if lookupErr == nil && binaryLookupIncomplete(err) {
+			lookupErr = err
 		}
 	}
+	if lookupErr != nil {
+		return "", lookupErr
+	}
 	return "", exec.ErrNotFound
+}
+
+func binaryLookupIncomplete(err error) bool {
+	// A file in the directory path or a directory at the candidate path
+	// rules out that executable just as conclusively as a missing file.
+	return err != nil && !errors.Is(err, exec.ErrNotFound) && !errors.Is(err, fs.ErrNotExist) &&
+		!errors.Is(err, syscall.ENOTDIR) && !errors.Is(err, syscall.EISDIR)
+}
+
+func windowsBinaryLookupError(path string) error {
+	if _, err := os.Stat(path); binaryLookupIncomplete(err) {
+		return err
+	}
+	extensions := os.Getenv("PATHEXT")
+	if extensions == "" {
+		extensions = ".com;.exe;.bat;.cmd"
+	}
+	for extension := range strings.SplitSeq(extensions, ";") {
+		if extension == "" {
+			continue
+		}
+		if !strings.HasPrefix(extension, ".") {
+			extension = "." + extension
+		}
+		if _, err := os.Stat(path + extension); binaryLookupIncomplete(err) {
+			return err
+		}
+	}
+	return exec.ErrNotFound
 }
 
 // environment is the process environment as KEY=VALUE pairs; a sandbox

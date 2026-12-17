@@ -18,6 +18,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/defenseclaw/defenseclaw/internal/audit"
+	"github.com/defenseclaw/defenseclaw/internal/avcagentid"
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector/hookexec"
 	"github.com/defenseclaw/defenseclaw/internal/observability"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell/manager"
@@ -256,6 +257,8 @@ type pendingHookProvenance struct {
 	// Envelope is the agent phase of the connector audit row, Decision that
 	// of the hook_decision record.
 	Envelope, Decision pendingHookPhase
+	AgentSurfaceID     string `json:",omitempty"`
+	AgentResolution    string `json:",omitempty"`
 	// PolicyGeneration, PolicyDigest, Profile, Sandbox and Exempt are the
 	// policy the hook_decision record names: the gateway policy, the
 	// guardrail profile, the managed sandbox registration and its sandbox
@@ -330,6 +333,8 @@ func (a *APIServer) pendingHookProvenanceFor(ctx context.Context, req agentHookR
 			Phase: meta.Phase, PreviousPhase: meta.PreviousPhase, Sequence: meta.Sequence,
 			LifecycleID: meta.LifecycleID, ExecutionID: meta.ExecutionID, OperationID: meta.OperationID,
 		}
+		prov.AgentSurfaceID, _ = meta.AvcAgent.ID.Get()
+		prov.AgentResolution, _ = meta.AvcAgent.Resolution.Get()
 	}
 	policy := hookDecisionPolicyFor(ctx)
 	prov.PolicyGeneration, _ = policy.generation.Get()
@@ -368,6 +373,14 @@ func (p *pendingHookProvenance) stamp(env *HookAuditEnvelope) {
 func (p *pendingHookProvenance) decisionMeta(meta llmEventMeta) llmEventMeta {
 	meta.Phase, meta.PreviousPhase, meta.Sequence = p.Decision.Phase, p.Decision.PreviousPhase, p.Decision.Sequence
 	meta.LifecycleID, meta.ExecutionID, meta.OperationID = p.Decision.LifecycleID, p.Decision.ExecutionID, p.Decision.OperationID
+	meta.AvcAgent = avcAgentFields{}
+	if avcAgentActive() {
+		if _, product, valid := avcagentid.ParseProductSurfaceID(p.AgentSurfaceID); valid && p.AgentResolution == string(avcagentid.Resolved) {
+			meta.AvcAgent = avcAgentFieldsOf(avcagentid.Result{Resolution: avcagentid.Resolved, ID: p.AgentSurfaceID, ClassID: product})
+		} else if p.AgentResolution == string(avcagentid.Unresolved) {
+			meta.AvcAgent = avcAgentFieldsOf(avcagentid.Result{Resolution: avcagentid.Unresolved})
+		}
+	}
 	return meta
 }
 

@@ -551,7 +551,7 @@ func managedInventoryComponentsDigest(key string, components []endpointInventory
 			// Sent once (hasRemovedSkill); the collection then settles.
 			continue
 		}
-		rows = append(rows, strings.Join([]string{
+		fields := []string{
 			component.id,
 			component.componentType,
 			component.signal,
@@ -598,7 +598,10 @@ func managedInventoryComponentsDigest(key string, components []endpointInventory
 			component.vendor,
 			component.skillVersion,
 			strconv.FormatInt(component.skillManifestSize, 10),
-		}, managedInventoryFieldSeparator))
+		}
+		// The AI Defense 2.0 AVC agent ID fields; none off that gate.
+		fields = append(fields, avcAgentDigestFields(component)...)
+		rows = append(rows, strings.Join(fields, managedInventoryFieldSeparator))
 	}
 	return managedInventoryDigest(key, rows)
 }

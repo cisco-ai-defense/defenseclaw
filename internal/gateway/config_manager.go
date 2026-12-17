@@ -1623,14 +1623,18 @@ func (m *ConfigManager) reload(ctx context.Context, reason string, assets bool, 
 	// validate step defends against.
 	var envOverlayErr error
 	if envPath := m.getEnvConfigPath(); envPath != "" {
-		ep, envErr := config.LoadEnvConfigEndpoint(envPath)
+		env, envErr := config.LoadEnvConfig(envPath)
 		switch {
 		case envErr == nil:
 			// The strings.TrimRight("/", ...) call inside
 			// NewCiscoDefenseClawInspectClient tolerates a trailing
 			// slash; we don't normalise here so the diff engine can
 			// see exactly what's on disk.
-			next.CiscoAIDefense.Endpoint = ep
+			next.CiscoAIDefense.Endpoint = env.Endpoint
+			// The AI Defense generation travels with the endpoint, so the
+			// 2.0 contracts switch with the generation this reload
+			// publishes (config.Config.AIDefense2).
+			next.CiscoAIDefense.SetAIDefenseGeneration(env.AIDefenseGeneration)
 			m.envOverlayApplied.Store(true)
 			m.envConfigRejected.Store(false)
 		case errors.Is(envErr, config.ErrEnvConfigMissing) && m.envOverlayApplied.Load():
@@ -1642,6 +1646,7 @@ func (m *ConfigManager) reload(ctx context.Context, reason string, assets bool, 
 			// operator signal.
 			if oldCfg != nil {
 				next.CiscoAIDefense.Endpoint = oldCfg.CiscoAIDefense.Endpoint
+				next.CiscoAIDefense.SetAIDefenseGeneration(oldCfg.CiscoAIDefense.AIDefenseGeneration())
 			}
 			fmt.Fprintf(os.Stderr, "[config] env_config overlay disappeared after prior successful apply: retaining current endpoint\n")
 			envOverlayErr = fmt.Errorf("env_config overlay disappeared after prior successful apply: %w", envErr)
@@ -1667,6 +1672,7 @@ func (m *ConfigManager) reload(ctx context.Context, reason string, assets bool, 
 			// state.
 			if oldCfg != nil {
 				next.CiscoAIDefense.Endpoint = oldCfg.CiscoAIDefense.Endpoint
+				next.CiscoAIDefense.SetAIDefenseGeneration(oldCfg.CiscoAIDefense.AIDefenseGeneration())
 			}
 			fmt.Fprintf(os.Stderr, "[config] env_config overlay rejected: %v (retaining current endpoint)\n", envErr)
 			envOverlayErr = envErr

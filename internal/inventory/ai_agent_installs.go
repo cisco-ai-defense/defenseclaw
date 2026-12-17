@@ -18,21 +18,28 @@ import (
 // agentInstalls lists, on a managed scan, every copy of the agent binary bin
 // in the bin folders of each scanned home and the machine prefixes, so an
 // agent installed in several places is reported once per install. The
-// generic name "agent" proves nothing on its own and is not searched.
-func (s *ContinuousDiscoveryService) agentInstalls(bin string) []string {
+// generic name "agent" proves nothing on its own and is not searched. A
+// failed stat can make the set incomplete even when other copies are found.
+func (s *ContinuousDiscoveryService) agentInstalls(bin string) ([]string, error) {
 	if !s.opts.ManagedEnterprise || s.sandbox != nil || bin == "agent" || bin != filepath.Base(bin) {
-		return nil
+		return nil, nil
 	}
 	var out []string
+	var lookupErr error
 	for _, home := range s.homesToScan() {
 		for _, dir := range agentBinaryDirs(home) {
 			path := filepath.Join(dir, bin)
-			if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o111 != 0 {
+			info, err := os.Stat(path)
+			if err != nil {
+				if lookupErr == nil && binaryLookupIncomplete(err) {
+					lookupErr = err
+				}
+			} else if info.Mode().IsRegular() && info.Mode().Perm()&0o111 != 0 {
 				out = append(out, path)
 			}
 		}
 	}
-	return out
+	return out, lookupErr
 }
 
 // installLocation is where an install is, on a managed scan: "~/rel" under

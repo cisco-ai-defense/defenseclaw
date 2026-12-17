@@ -208,6 +208,13 @@ type ScanCorrelation struct {
 	// (scanner.ScanResult.JudgeModel). The install watcher sets it, so an
 	// auditor sees from the row that the judge ran (GAP-0575).
 	JudgeModel string
+
+	// AvcAgentID, AvcAgentResolution and AgentClassID name the
+	// agent install of the request the scan inspected under the AI Defense
+	// 2.0 contracts; empty elsewhere and for scans no request started.
+	AvcAgentID         string
+	AvcAgentResolution string
+	AgentClassID       string
 }
 
 // LogScan persists the forensic scan rows and emits the canonical v8 finding,

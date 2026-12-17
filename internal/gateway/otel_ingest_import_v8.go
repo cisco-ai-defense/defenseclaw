@@ -349,6 +349,17 @@ func senderStrippedOTLPKeyV8(name string) bool {
 	return false
 }
 
+// endpointProductIdentityFieldV8 recognizes attribution supplied only by gateway discovery.
+func endpointProductIdentityFieldV8(field string) bool {
+	switch field {
+	case "defenseclaw.agent.surface_id", "agent_surface_id", "project_name",
+		"defenseclaw.agent.avc.agent_id", "defenseclaw.agent.avc.resolution", "defenseclaw.agent.class.id":
+		return true
+	default:
+		return false
+	}
+}
+
 func withoutSenderUserIDV8(leaf otlpDecodedLeaf) otlpDecodedLeaf {
 	for _, key := range senderStrippedOTLPKeysV8 {
 		leaf = withoutSenderAttributeV8(leaf, key)
@@ -1310,7 +1321,8 @@ func mapInboundNativeLogV8(
 		return observability.InboundImportedLogInput{}, err
 	}
 	for _, field := range target.Fields() {
-		if _, supported := target.MappedValueKind(field); !supported || (stripSender && senderStrippedOTLPKeyV8(field.FieldRef())) {
+		if _, supported := target.MappedValueKind(field); !supported || endpointProductIdentityFieldV8(field.FieldRef()) ||
+			(stripSender && senderStrippedOTLPKeyV8(field.FieldRef())) {
 			continue
 		}
 		raw, present := inboundJSONMember(members, field.FieldRef())

@@ -492,6 +492,7 @@ def _domain_sources() -> dict[str, dict[str, Any]]:
         "defenseclaw.inventory.mcp.metadata",
         "defenseclaw.inventory.agent.identifiers",
         "defenseclaw.inventory.agent.metadata",
+        "defenseclaw.agent.installations",
         "defenseclaw.health.reasons",
         "defenseclaw.health.subsystems",
         "defenseclaw.health.hooks.connectors",

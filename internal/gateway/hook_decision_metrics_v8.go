@@ -272,6 +272,7 @@ func (a *APIServer) emitHookDecisionLogV8(
 			identityInput.AteActorUid = sub.ActorUID
 		}
 		meta.Identity.applyTo(&identityInput)
+		meta.AvcAgent.applyTo(&identityInput)
 		if cfg := a.decisionConfig(ctx); cfg != nil && cfg.SecureClientIntegration() {
 			// Secure Client records keep the shape of main (#1092): its
 			// connector-hook row stays local and holds these facts.

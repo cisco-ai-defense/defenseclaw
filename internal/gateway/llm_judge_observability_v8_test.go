@@ -11,8 +11,10 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/defenseclaw/defenseclaw/internal/avcagentid"
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail"
+	"github.com/defenseclaw/defenseclaw/internal/inventory"
 	"github.com/defenseclaw/defenseclaw/internal/observability"
 	observabilityruntime "github.com/defenseclaw/defenseclaw/internal/observability/runtime"
 	"github.com/defenseclaw/defenseclaw/internal/telemetry"
@@ -284,6 +286,37 @@ func TestJudgeV8TerminalMapsDenyToBlocked(t *testing.T) {
 	_, hasErrorType := errorType.Get()
 	if outcome != observability.OutcomeBlocked || status.Code() != observability.TraceStatusOK || hasErrorType || technicalFailure {
 		t.Fatalf("deny terminal facts=%s/%+v/%+v/%v", outcome, status, errorType, technicalFailure)
+	}
+}
+
+func TestJudgeSpanCarriesProductSurface(t *testing.T) {
+	withAvcAgentGate(t, true)
+	registerTestInstalls(t, inventory.AgentInstall{Connector: "codex", Kind: "binary", Path: "/bin/codex"})
+	runtime, capture := newProxyGeneratedTraceRuntime(t)
+	finishReason := "stop"
+	judge := &LLMJudge{
+		cfg:   &config.JudgeConfig{Enabled: true, Injection: true},
+		model: "openai/gpt-judge", providerName: "openai",
+		provider: &mockLLMProvider{response: &ChatResponse{
+			ID: "judge-response", Model: "openai/gpt-judge",
+			Choices: []ChatChoice{{Message: &ChatMessage{
+				Role: "assistant", Content: allFalseInjectionJSON,
+			}, FinishReason: &finishReason}},
+		}},
+		rp: &guardrail.RulePack{Suppressions: &guardrail.SuppressionsConfig{}},
+	}
+	judge.bindJudgeTraceV8(runtime)
+	judge.runInjectionJudge(withAvcAgent(t.Context(), "codex", nil), strings.Repeat("i", 40), false)
+
+	spans := capture.snapshot()
+	if len(spans) != 1 {
+		t.Fatalf("generated judge spans = %d, want 1", len(spans))
+	}
+	attributes := proxyCanonicalAttributes(t, spans[0].Record())
+	want := avcagentid.ProductSurfaceID(testAvcAgentCMID, "codex")
+	if attributes["defenseclaw.agent.surface_id"] != want || attributes["defenseclaw.agent.avc.resolution"] != "resolved" {
+		t.Fatalf("judge product attribution = %v / %v, want %q / resolved",
+			attributes["defenseclaw.agent.surface_id"], attributes["defenseclaw.agent.avc.resolution"], want)
 	}
 }
 

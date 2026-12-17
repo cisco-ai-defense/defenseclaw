@@ -26,6 +26,8 @@ type llmEventUser struct {
 	IDKind string
 	Name   string
 	Email  string
+	// observedOwnerVerified is set only from the live, verified Secure Client caller.
+	observedOwnerVerified bool
 	// Identity is the directory and session attribution of the same
 	// account (identity_subject.go); empty under Secure Client.
 	Identity *llmEventIdentity

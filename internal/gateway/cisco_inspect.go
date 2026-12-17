@@ -160,10 +160,10 @@ type inspectCall struct {
 	payload        map[string]interface{}     // mutated on 400 retry (delete "config")
 	setAuth        func(req *http.Request)    // set auth header on each attempt
 	onUnauthorized func(context.Context) bool // nil: 401 is terminal (opensource default)
-	// onValidationError switches an API-key tool-call request to its text
-	// form, or returns an already inspected text verdict. Managed callers
-	// leave it nil.
+	// onValidationError can change the request for a compatibility retry
+	// or return an already inspected verdict. By default it runs once.
 	onValidationError func() *ScanVerdict
+	validationRetries int
 	// acceptShapeValidation records a cached structured shape's 400/422 as
 	// a rejected format, leaving the concurrently inspected text verdict.
 	acceptShapeValidation bool
@@ -211,11 +211,12 @@ func doInspectHTTP(ctx context.Context, runtime hookLifecycleMetricV8Runtime, ca
 	if call.onUnauthorized != nil {
 		maxAttempts = 3
 	}
+	validationRetries := 0
 	if call.onValidationError != nil {
-		maxAttempts = 3
+		validationRetries = max(1, call.validationRetries)
+		maxAttempts = 2 + validationRetries
 	}
 	retriedAfter401 := false
-	retriedAsText := false
 	for attempt := 0; attempt < maxAttempts; attempt++ {
 		body, err := json.Marshal(call.payload)
 		if err != nil {
@@ -318,14 +319,14 @@ func doInspectHTTP(ctx context.Context, runtime hookLifecycleMetricV8Runtime, ca
 			}
 		}
 		if (resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusUnprocessableEntity) &&
-			call.onValidationError != nil && !retriedAsText && attempt+1 < maxAttempts {
+			validationRetries > 0 && attempt+1 < maxAttempts {
 			fallbackVerdict := call.onValidationError()
 			recordCiscoInspectV8(ctx, runtime, elapsed, observability.OutcomeRejected, "")
 			if fallbackVerdict != nil {
 				report(nil)
 				return fallbackVerdict
 			}
-			retriedAsText = true
+			validationRetries--
 			continue
 		}
 		if (resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusUnprocessableEntity) &&

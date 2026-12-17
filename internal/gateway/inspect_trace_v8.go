@@ -211,6 +211,7 @@ func (a *APIServer) guardrailApplyTraceV8Input(
 	}
 	agentIdentityV8FactsFromIdentity(agentID, AgentIdentityFromContext(ctx)).applyTo(&input)
 	caller.Identity.applyTo(&input)
+	avcAgentFieldsFor(ctx).applyTo(&input)
 	if outcome, ok := hookGuardrailOutcomeFor(verdict.Action, verdict.Severity, verdict.Reason, evaluation.RuleIDs); ok {
 		applyGuardrailApplyOutcome(&input, outcome, caller, envelopeConnector, finishedAt)
 	}

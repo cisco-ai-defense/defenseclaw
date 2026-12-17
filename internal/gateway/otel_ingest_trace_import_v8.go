@@ -316,7 +316,7 @@ func mapInboundTraceCustomResourceV8(
 	customValues := make(map[string]string)
 	var sealed observability.TelemetryCustomResourceAttributes
 	for _, key := range leaf.resource.attributes.keys() {
-		if _, fixedOrTransport := known[key]; fixedOrTransport {
+		if _, fixedOrTransport := known[key]; fixedOrTransport || endpointProductIdentityFieldV8(key) {
 			continue
 		}
 		value, state := leaf.resource.attributes.stringValue(key)
@@ -390,6 +390,11 @@ func mapInboundFieldsFromCapabilitiesExcludingV8(
 	selected := make(map[string]bool)
 	for _, field := range capabilities {
 		if exclude[field.FieldRef()] {
+			continue
+		}
+		// Endpoint product identity belongs to authenticated gateway
+		// discovery, independently of the sender's OTLP credentials.
+		if endpointProductIdentityFieldV8(field.FieldRef()) {
 			continue
 		}
 		if _, supported := target.MappedValueKind(field); !supported {

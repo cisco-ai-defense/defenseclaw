@@ -33,6 +33,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/defenseclaw/defenseclaw/internal/avcagentid"
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector"
 	"github.com/defenseclaw/defenseclaw/internal/inventory"
@@ -96,6 +97,7 @@ type endpointInventoryComponent struct {
 	mcpToolParentID             string
 	mcpToolSource               string
 	mcpToolObservedAt           string
+	observedMCPOwnerVerified    bool
 	mcpURLHost                  string
 	mcpAuthProviderType         string
 	mcpDisabled                 *bool
@@ -143,6 +145,22 @@ type endpointInventoryComponent struct {
 	skillManifest      string
 	skillManifestPart  int
 	skillManifestParts int
+	// AI Defense 2.0 AVC agent ID fields (inventory_avc_agent_ids.go),
+	// empty off that gate. avcAgentIDs names the installs a component
+	// belongs to; the others describe an agent_install row.
+	avcAgentID                  string
+	agentClassID                string
+	agentInstallLocation        string
+	agentInstallDisplayLocation string
+	agentInstallType            string
+	agentInstallFirstSeen       string
+	agentSurfaceLastSeen        string
+	agentSurfaceDeletedAt       string
+	productInstallations        []avcagentid.ProductInstallation
+	avcAgentUsers               []string
+	// mcpRuntimeFingerprint is a Cursor server's beforeMCPExecution name
+	// (cursorMCPRuntimeFingerprint).
+	mcpRuntimeFingerprint string
 }
 
 // endpointInventoryCarrier is an atomic, typed snapshot split into parallel
@@ -267,6 +285,9 @@ func emitEndpointInventory(
 	}
 	// One write per cycle at most, and none at all in steady state.
 	defer publish.cycle.commit()
+	// Under the AI Defense 2.0 contracts a full scan's installs are
+	// registered before any row names them.
+	agentSurfaceRevision := refreshAvcAgents(discoveryReport)
 
 	connectorComponents, connectorPartial := endpointConnectorComponents(reg)
 	firstErr := emitEndpointInventorySnapshot(
@@ -389,7 +410,7 @@ func emitEndpointInventory(
 		if publish.cycle == nil {
 			fullParentSnapshotCovered = parentSnapshotErr == nil
 		} else {
-			digest := managedInventoryComponentsDigest(perConnectorMCPSource, perConnectorMCP)
+			digest := managedInventoryComponentsDigest(perConnectorMCPSource, stampAvcAgentIDs(perConnectorMCP))
 			fullParentSnapshotCovered = publish.cycle.covers(perConnectorMCPSource, digest)
 		}
 	}
@@ -432,6 +453,7 @@ func emitEndpointInventory(
 			toolState.recordMetric(ctx, "export", outcome, reason)
 		}
 		rows, toolPartial := toolState.observedComponents()
+		rows = bindObservedMCPToolParents(rows, perConnectorMCP, managedParentIDs)
 		snapshotPartial := observedReadPartial || toolPartial
 		err := emitEndpointInventorySnapshot(ctx, emitter, "endpoint_mcp_observed_tool_inventory", rows, snapshotPartial,
 			inventoryAction(config.ObservabilityV8ManagedMCPInventoryAction), publish)
@@ -449,7 +471,61 @@ func emitEndpointInventory(
 		}
 		toolState.recordMetric(ctx, "export", outcome, reason)
 	}
+	if secureClient && agentSurfaceRevision != 0 {
+		linked := avcAgentUsersOf(perConnectorMCP,
+			discoveredEntriesFromReport(*discoveryReport, inventory.SignalSkill, "skill"),
+			discoveredEntriesFromReport(*discoveryReport, inventory.SignalPlugin, "plugin"),
+			discoveredMCPEntriesFromReport(*discoveryReport))
+		action := inventoryAction(config.ObservabilityV8ManagedAgentInventoryAction)
+		deferred := deferAgentSurfacePublication(agentSurfaceRevision, func() {
+			// A credential can arrive after the discovery callback and its
+			// context have ended. Use a bounded, independent publication cycle.
+			retryCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+			defer cancel()
+			retry := endpointInventoryCycle{
+				scanID: publish.scanID,
+				cycle:  gate.beginCycle(discoveryScanID, time.Now().UTC(), false),
+			}
+			defer retry.cycle.commit()
+			_ = publishAgentSurfaceRevision(retryCtx, emitter, linked, agentSurfaceRevision, action, retry)
+		})
+		if deferred {
+			publish.cycle.markDegraded()
+		} else if err := publishAgentSurfaceRevision(ctx, emitter, linked, agentSurfaceRevision, action, publish); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
 	return firstErr
+}
+
+func publishAgentSurfaceRevision(ctx context.Context, emitter sidecarRuntimeEmitter, users map[string]map[string]struct{},
+	revision uint64, action observability.ProducerKey, publish endpointInventoryCycle) error {
+	agentSurfacePublishMu.Lock()
+	defer agentSurfacePublishMu.Unlock()
+	rows, ok := agentInstallComponents(users, revision)
+	if !ok {
+		if publish.cycle != nil {
+			publish.cycle.markDegraded()
+		}
+		return nil
+	}
+	return emitAgentSurfaceInventory(ctx, emitter, rows, action, publish)
+}
+
+func emitAgentSurfaceInventory(ctx context.Context, emitter sidecarRuntimeEmitter, rows []endpointInventoryComponent, action observability.ProducerKey, publish endpointInventoryCycle) error {
+	complete := slices.DeleteFunc(slices.Clone(rows), func(row endpointInventoryComponent) bool {
+		return !agentSurfaceInstallationsFit(row.productInstallations)
+	})
+	if len(complete) == len(rows) {
+		return emitEndpointInventorySnapshot(ctx, emitter, endpointAgentInstallSource, complete, false, action, publish)
+	}
+	// Publish independently complete products without claiming that this is a
+	// complete collection. The receiver keeps the prior oversized product.
+	if publish.cycle != nil {
+		publish.cycle.markDegraded()
+	}
+	_, err := emitEndpointInventoryComponents(ctx, emitter, endpointAgentInstallSource, complete, action, publish)
+	return err
 }
 
 func managedMCPParentIDs(
@@ -731,6 +807,7 @@ func perConnectorMCPEntriesForOSWithHomeGuardStatus(cfg *config.Config, reg *con
 				mcpSourceScope:          inventoryStableToken(server.SourceScope, 64),
 				mcpServerURL:            serverURL,
 				mcpRuntimeServerName:    runtimeName,
+				mcpRuntimeFingerprint:   cursorMCPRuntimeFingerprint(connectorName, server),
 				mcpIsRemote:             server.URL != "",
 				mcpURLHost:              host,
 				mcpAuthProviderType:     inventoryStableToken(server.AuthProviderType, 64),
@@ -1396,7 +1473,7 @@ func emitEndpointInventoryComponents(
 	if scanID == "" {
 		scanID = "inventory-" + uuid.NewString()
 	}
-	components = append([]endpointInventoryComponent(nil), components...)
+	components = stampAvcAgentIDs(append([]endpointInventoryComponent(nil), components...))
 	sort.SliceStable(components, func(left, right int) bool {
 		if components[left].itemName != components[right].itemName {
 			return components[left].itemName < components[right].itemName
@@ -1437,7 +1514,7 @@ func emitInventorySnapshot(
 	if scanID == "" {
 		scanID = "inventory-" + uuid.NewString()
 	}
-	components = append([]endpointInventoryComponent(nil), components...)
+	components = stampAvcAgentIDs(append([]endpointInventoryComponent(nil), components...))
 	sort.SliceStable(components, func(left, right int) bool {
 		if components[left].itemName != components[right].itemName {
 			return components[left].itemName < components[right].itemName
@@ -1457,6 +1534,10 @@ func emitInventorySnapshot(
 		carrier = endpointInventoryCarrier{}
 		action = config.ObservabilityV8LocalInventoryDiagnosticAction
 	}
+	// Literal product installation paths belong only to managed discovery.
+	if source == endpointAgentInstallSource && action != config.ObservabilityV8ManagedAgentInventoryAction {
+		return nil
+	}
 	// Change gate. Deliberately after the action decision above: a snapshot that
 	// fell back to the local diagnostic action (partial, over-limit, or
 	// carrier-rejected) never reaches the managed AI Defense route, so it must
@@ -1468,7 +1549,7 @@ func emitInventorySnapshot(
 	switch {
 	case gated:
 		digest = managedInventoryComponentsDigest(source, components)
-		if !publish.cycle.shouldPublish(source, digest) && !hasRemovedSkill(components) && !hasSkillManifest(components) {
+		if source != endpointAgentInstallSource && !publish.cycle.shouldPublish(source, digest) && !hasRemovedSkill(components) && !hasSkillManifest(components) {
 			// Unchanged since the last successful publish and no bundle due:
 			// emit neither the summary nor any component record.
 			return nil
@@ -1661,6 +1742,16 @@ func endpointInventoryCarrierFor(
 			mcpMetadata:    observability.Present(observability.TelemetryStructuredDefenseClawInventoryMcpMetadata{Items: metadata}),
 		}, true
 	case config.ObservabilityV8ManagedAgentInventoryAction:
+		if len(components) > 0 && components[0].componentType == "agent_surface" {
+			// AI Defense 2.0 agent_install rows carry no aggregate carrier:
+			// each is its own ai_component.observed record.
+			for _, component := range components {
+				if component.componentType != "agent_surface" || component.avcAgentID == "" {
+					return endpointInventoryCarrier{}, false
+				}
+			}
+			return endpointInventoryCarrier{}, true
+		}
 		identifiers := make([]observability.TelemetryStructuredDefenseClawInventoryAgentIdentifier, 0, len(components))
 		metadata := make([]observability.TelemetryStructuredDefenseClawInventoryAgentMetadataItem, 0, len(components))
 		for _, component := range components {
@@ -1873,6 +1964,7 @@ func emitEndpointInventoryComponent(
 		if len(component.skillAgents) > 0 {
 			input.DefenseClawInventorySkillAgents = observability.Present(component.skillAgents)
 		}
+		applyAvcAgentComponentFields(&input, component)
 		if component.skillManifestHash != "" {
 			input.DefenseClawInventorySkillManifestHash = observability.Present(component.skillManifestHash)
 			input.DefenseClawInventorySkillManifestSize = observability.Present(component.skillManifestSize)
@@ -2285,7 +2377,7 @@ func discoveredMCPEntriesFromReport(
 ) []endpointInventoryComponent {
 	components := make([]endpointInventoryComponent, 0)
 	for _, signal := range report.Signals {
-		if signal.Category != inventory.SignalMCPServer {
+		if signal.Category != inventory.SignalMCPServer || signal.State == inventory.AIStateGone {
 			continue
 		}
 		connectorSlug := inventoryStableToken(signal.SupportedConnector, 128)

@@ -59,6 +59,15 @@ func envConfigTrustWaived() bool {
 // resolve_aid_endpoint() at packaging/macos/lib/installer_lib.sh.
 const envConfigEndpointKey = "cisco_ai_defense_endpoint"
 
+// envConfigGenerationKey names the AI Defense generation of the tenant the
+// endpoint enrolled in. Only Secure Client delivers env_config.json, so only
+// a Secure Client gateway reads it (Config.AIDefense2).
+const envConfigGenerationKey = "ai_defense_generation"
+
+// AIDefenseGeneration2 is the ai_defense_generation value of an AI Defense
+// 2.0 tenant.
+const AIDefenseGeneration2 = "2"
+
 // ErrEnvConfigMissing signals that env_config.json was not present on
 // disk. Callers should treat this as "no override — fall through to the
 // config.yaml value" rather than a hard failure; the AVC packaging
@@ -79,8 +88,27 @@ var ErrEnvConfigMissing = errors.New("env_config: file not present")
 // hostile env_config could otherwise exfiltrate tokens by pointing the
 // bearer-authenticated inspect POSTs at an attacker-controlled host.
 func LoadEnvConfigEndpoint(path string) (string, error) {
+	env, err := LoadEnvConfig(path)
+	return env.Endpoint, err
+}
+
+// EnvConfig is what the gateway reads from env_config.json.
+type EnvConfig struct {
+	// Endpoint is cisco_ai_defense_endpoint, validated.
+	Endpoint string
+	// AIDefenseGeneration is ai_defense_generation: AIDefenseGeneration2
+	// when the tenant runs AI Defense 2.0, "" for every other value or
+	// when the key is absent (AI Defense 1.0).
+	AIDefenseGeneration string
+}
+
+// LoadEnvConfig is LoadEnvConfigEndpoint with every value the gateway reads.
+// The generation never fails a load: a missing, non-string or unknown value
+// is AI Defense 1.0, so an older or malformed key leaves the tenant on the
+// contract it has today. On any error the result is empty.
+func LoadEnvConfig(path string) (EnvConfig, error) {
 	if strings.TrimSpace(path) == "" {
-		return "", ErrEnvConfigMissing
+		return EnvConfig{}, ErrEnvConfigMissing
 	}
 	// Open once with no-symlink-follow so trust metadata and payload
 	// come from the same inode. An attacker with write access on the
@@ -93,14 +121,14 @@ func LoadEnvConfigEndpoint(path string) (string, error) {
 	f, err := openEnvConfig(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return "", ErrEnvConfigMissing
+			return EnvConfig{}, ErrEnvConfigMissing
 		}
-		return "", fmt.Errorf("env_config: open %s: %w", path, err)
+		return EnvConfig{}, fmt.Errorf("env_config: open %s: %w", path, err)
 	}
 	defer f.Close()
 	info, err := f.Stat()
 	if err != nil {
-		return "", fmt.Errorf("env_config: fstat %s: %w", path, err)
+		return EnvConfig{}, fmt.Errorf("env_config: fstat %s: %w", path, err)
 	}
 	// Trust check parallels _assert_trusted_env_config_file_or_die in
 	// packaging/macos/install.sh: a bearer-token target endpoint is
@@ -108,32 +136,40 @@ func LoadEnvConfigEndpoint(path string) (string, error) {
 	// world/group writable. Non-Unix stat is skipped — the managed
 	// deploy target is macOS + Linux only.
 	if err := trustEnvConfigFile(info); err != nil {
-		return "", fmt.Errorf("env_config: %s: %w", path, err)
+		return EnvConfig{}, fmt.Errorf("env_config: %s: %w", path, err)
 	}
 	data, err := io.ReadAll(f)
 	if err != nil {
-		return "", fmt.Errorf("env_config: read %s: %w", path, err)
+		return EnvConfig{}, fmt.Errorf("env_config: read %s: %w", path, err)
 	}
 	var payload map[string]any
 	if err := json.Unmarshal(data, &payload); err != nil {
-		return "", fmt.Errorf("env_config: parse %s: %w", path, err)
+		return EnvConfig{}, fmt.Errorf("env_config: parse %s: %w", path, err)
 	}
 	raw, ok := payload[envConfigEndpointKey]
 	if !ok {
-		return "", fmt.Errorf("env_config: %s missing %q", path, envConfigEndpointKey)
+		return EnvConfig{}, fmt.Errorf("env_config: %s missing %q", path, envConfigEndpointKey)
 	}
 	endpoint, ok := raw.(string)
 	if !ok {
-		return "", fmt.Errorf("env_config: %s field %q is not a string", path, envConfigEndpointKey)
+		return EnvConfig{}, fmt.Errorf("env_config: %s field %q is not a string", path, envConfigEndpointKey)
 	}
 	endpoint = strings.TrimSpace(endpoint)
 	if endpoint == "" {
-		return "", fmt.Errorf("env_config: %s field %q is empty", path, envConfigEndpointKey)
+		return EnvConfig{}, fmt.Errorf("env_config: %s field %q is empty", path, envConfigEndpointKey)
 	}
 	if err := validateAIDefenseEndpoint(endpoint); err != nil {
-		return "", fmt.Errorf("env_config: %s field %q: %w", path, envConfigEndpointKey, err)
+		return EnvConfig{}, fmt.Errorf("env_config: %s field %q: %w", path, envConfigEndpointKey, err)
 	}
-	return endpoint, nil
+	return EnvConfig{Endpoint: endpoint, AIDefenseGeneration: envConfigGeneration(payload[envConfigGenerationKey])}, nil
+}
+
+// envConfigGeneration accepts only the string "2"; anything else is 1.0.
+func envConfigGeneration(raw any) string {
+	if value, ok := raw.(string); ok && strings.TrimSpace(value) == AIDefenseGeneration2 {
+		return AIDefenseGeneration2
+	}
+	return ""
 }
 
 // validateAIDefenseEndpoint accepts only https://host[:port] with no

@@ -240,6 +240,7 @@ func applyHookToolRequestedLogIdentity(input *observability.LogToolInvocationReq
 	input.DefenseClawUserEmail = v8UserEmail(meta.UserEmail)
 	meta.applyAgentIdentityTo(input)
 	meta.Identity.applyTo(input)
+	meta.AvcAgent.applyTo(input)
 	input.DefenseClawPolicyID = hookModelV8OptionalID(meta.PolicyID)
 	input.DefenseClawDestinationApp = hookModelV8OptionalID(meta.DestinationApp)
 	input.GenAIConversationID = hookModelV8OptionalID(meta.SessionID)
@@ -290,6 +291,7 @@ func applyHookToolCompletedLogIdentity(input *observability.LogToolInvocationCom
 	input.DefenseClawAgentInstallClaimedRoot = requested.DefenseClawAgentInstallClaimedRoot
 	input.HostID = requested.HostID
 	meta.Identity.applyTo(input)
+	meta.AvcAgent.applyTo(input)
 	input.DefenseClawPolicyID = requested.DefenseClawPolicyID
 	input.DefenseClawDestinationApp = requested.DefenseClawDestinationApp
 	input.GenAIConversationID = requested.GenAIConversationID
