@@ -77,12 +77,7 @@ func (s State) Apply(enrollment Enrollment, directive Directive) (State, error) 
 // passes the connector and event bound by the managed hook, never a surface ID
 // asserted by the hook payload.
 func (s State) Blocks(enrollment Enrollment, connector, event string) bool {
-	if s.enrollment != enrollment {
-		return false
-	}
-	switch event {
-	case "UserPromptSubmit", "PreToolUse":
-	default:
+	if s.enrollment != enrollment || !CanBlockHook(connector, event) {
 		return false
 	}
 
