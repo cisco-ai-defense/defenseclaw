@@ -388,7 +388,7 @@ func TestDefenseClawInspectUserRejectionExpires(t *testing.T) {
 func TestDefenseClawInspectAgentRejectionKeepsUser(t *testing.T) {
 	withSecureClientUserAttribution(t, kernelAccount(testSCSID), "")
 	withAvcAgentGate(t, true)
-	registerTestInstalls(t, inventory.AgentInstall{Connector: "codex", Kind: "binary", Path: "/bin/codex"})
+	registerTestInstalls(t, inventory.AgentInstall{Connector: "copilot", Kind: "binary", Path: "/bin/copilot"})
 	var requests atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body map[string]interface{}
@@ -414,7 +414,9 @@ func TestDefenseClawInspectAgentRejectionKeepsUser(t *testing.T) {
 	defer srv.Close()
 	t.Cleanup(func() { defenseClawInspectAgentRejected.Delete(srv.URL) })
 	c := NewCiscoDefenseClawInspectClient(&config.CiscoAIDefenseConfig{Endpoint: srv.URL, TimeoutMs: 3000}, newFakeCloudProvider("tok"))
-	ctx := withAvcAgent(attachSecureClientUser(claimedRequestContext(testSCSID, "alice")), "codex", nil)
+	// A resolved product Agent Inspect does not accept takes the v1 request
+	// this test covers.
+	ctx := withAvcAgent(attachSecureClientUser(claimedRequestContext(testSCSID, "alice")), "copilot", nil)
 	for range 2 {
 		if c.Inspect(ctx, []ChatMessage{{Role: "user", Content: "hi"}}) == nil {
 			t.Fatal("missing verdict after agent rejection")

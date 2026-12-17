@@ -160,6 +160,7 @@ func decodeCodexRequestForContext(ctx context.Context, rawBody []byte, payload m
 
 func claudeCodeResponseToAgentHookResponse(resp claudeCodeHookResponse) agentHookResponse {
 	return agentHookResponse{
+		agentInspectSSPResults:    resp.agentInspectSSPResults,
 		Action:                    resp.Action,
 		RawAction:                 resp.RawAction,
 		Severity:                  resp.Severity,
@@ -188,22 +189,23 @@ func claudeCodeResponseToAgentHookResponse(resp claudeCodeHookResponse) agentHoo
 
 func codexResponseToAgentHookResponse(resp codexHookResponse) agentHookResponse {
 	return agentHookResponse{
-		Action:               resp.Action,
-		RawAction:            resp.RawAction,
-		Severity:             resp.Severity,
-		Reason:               resp.Reason,
-		Findings:             resp.Findings,
-		Mode:                 resp.Mode,
-		WouldBlock:           resp.WouldBlock,
-		AdditionalContext:    resp.AdditionalContext,
-		HookOutput:           resp.CodexOutput,
-		EvaluationID:         resp.EvaluationID,
-		RuleIDs:              resp.RuleIDs,
-		RuleNames:            resp.RuleNames,
-		RedactionEnabled:     resp.RedactionEnabled,
-		SourceReason:         resp.SourceReason,
-		SuppressNotification: resp.SuppressNotification,
-		aiDefenseEnforced:    resp.aiDefenseEnforced,
-		laneVerdict:          resp.laneVerdict,
+		agentInspectSSPResults: resp.agentInspectSSPResults,
+		Action:                 resp.Action,
+		RawAction:              resp.RawAction,
+		Severity:               resp.Severity,
+		Reason:                 resp.Reason,
+		Findings:               resp.Findings,
+		Mode:                   resp.Mode,
+		WouldBlock:             resp.WouldBlock,
+		AdditionalContext:      resp.AdditionalContext,
+		HookOutput:             resp.CodexOutput,
+		EvaluationID:           resp.EvaluationID,
+		RuleIDs:                resp.RuleIDs,
+		RuleNames:              resp.RuleNames,
+		RedactionEnabled:       resp.RedactionEnabled,
+		SourceReason:           resp.SourceReason,
+		SuppressNotification:   resp.SuppressNotification,
+		aiDefenseEnforced:      resp.aiDefenseEnforced,
+		laneVerdict:            resp.laneVerdict,
 	}
 }

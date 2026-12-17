@@ -235,8 +235,9 @@ func (a *APIServer) handleInspectRequest(w http.ResponseWriter, r *http.Request)
 
 	var verdict *ToolInspectVerdict
 	if managedAIDOnly {
+		stepCtx := withAgentInspectStep(r.Context(), agentInspectStep{hookPoint: agentHookPreModel, stepType: agentStepModelInput})
 		verdict = a.inspectManagedAIDOnly(
-			deferManagedAIDFailOpenAccounting(r.Context()), "message", req.Content,
+			deferManagedAIDFailOpenAccounting(stepCtx), "message", req.Content,
 		)
 	} else {
 		ruleFindings, err := scanWithTimeout(r.Context(), req.Content, "user-request", a.inspectScanBudget())
@@ -345,8 +346,9 @@ func (a *APIServer) handleInspectResponse(w http.ResponseWriter, r *http.Request
 
 	var verdict *ToolInspectVerdict
 	if managedAIDOnly {
+		stepCtx := withAgentInspectStep(r.Context(), agentInspectStep{hookPoint: agentHookPostModel, stepType: agentStepModelOutput})
 		verdict = a.inspectManagedAIDOnly(
-			deferManagedAIDFailOpenAccounting(r.Context()), "message", req.Content,
+			deferManagedAIDFailOpenAccounting(stepCtx), "message", req.Content,
 		)
 	} else {
 		ruleFindings, err := scanWithTimeout(r.Context(), req.Content, "llm-response", a.inspectScanBudget())
@@ -450,8 +452,9 @@ func (a *APIServer) handleInspectToolResponse(w http.ResponseWriter, r *http.Req
 		if strings.TrimSpace(outputStr) != "" {
 			aidContent = fmt.Sprintf("Tool call: %s\n%s", req.Tool, outputStr)
 		}
+		stepCtx := withAgentInspectStep(r.Context(), agentToolResultStep(r.Context(), req.Tool, "", outputStr))
 		verdict = a.inspectManagedAIDOnly(
-			deferManagedAIDFailOpenAccounting(r.Context()), "message", aidContent,
+			deferManagedAIDFailOpenAccounting(stepCtx), "message", aidContent,
 		)
 	default:
 		cfg := a.decisionConfig(r.Context())

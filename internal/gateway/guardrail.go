@@ -63,15 +63,16 @@ var defaultLogWriter io.Writer = currentStderrWriter{}
 
 // ScanVerdict is the result of a guardrail inspection.
 type ScanVerdict struct {
-	Action         string   `json:"action"`
-	Severity       string   `json:"severity"`
-	Reason         string   `json:"reason"`
-	Findings       []string `json:"findings"`
-	EntityCount    int      `json:"entity_count,omitempty"`
-	Scanner        string   `json:"scanner,omitempty"`
-	ScannerSources []string `json:"scanner_sources,omitempty"`
-	CiscoElapsedMs float64  `json:"cisco_elapsed_ms,omitempty"`
-	JudgeFailed    bool     `json:"-"`
+	agentInspectSSPResults string   // Optional AO evidence. Never serialized as a gateway verdict.
+	Action                 string   `json:"action"`
+	Severity               string   `json:"severity"`
+	Reason                 string   `json:"reason"`
+	Findings               []string `json:"findings"`
+	EntityCount            int      `json:"entity_count,omitempty"`
+	Scanner                string   `json:"scanner,omitempty"`
+	ScannerSources         []string `json:"scanner_sources,omitempty"`
+	CiscoElapsedMs         float64  `json:"cisco_elapsed_ms,omitempty"`
+	JudgeFailed            bool     `json:"-"`
 	// judgeDegraded is set when some, not all, of the judges merged into
 	// the verdict failed (mergeJudgeVerdicts); the inspection is degraded
 	// (GAP-0255). In-process only.
@@ -866,6 +867,9 @@ func (g *GuardrailInspector) inspectStrategySingle(ctx context.Context, strategy
 		// the sole decision-maker. Local regex, judge, and OPA are all
 		// skipped; a request AID cannot decide fails open. See
 		// inspectManagedAIDOnly.
+		if step, ok := agentModelStep(direction); ok {
+			ctx = withAgentInspectStep(ctx, step)
+		}
 		return g.inspectManagedAIDOnly(
 			ctx,
 			direction,
@@ -913,10 +917,17 @@ func (g *GuardrailInspector) inspectManagedAIDOnly(ctx context.Context, directio
 	}
 	t0 := time.Now()
 	ciscoCtx, endCisco := g.startPhaseSpan(ctx, "cisco_ai_defense")
+	ciscoCtx, skip := withAgentInspectSkip(ciscoCtx)
 	v := inspectCisco(ciscoCtx, ciscoClient, messages)
 	duration := time.Since(t0)
 	elapsed := float64(duration) / float64(time.Millisecond)
 	endCisco(phaseAction(v), phaseSeverity(v), duration)
+	if v == nil && skip.skipped.Load() {
+		// The client found nothing Agent Inspect can receive: the same
+		// benign skip as the no-content check above.
+		g.recordManagedAIDFailOpen(ctx, aidFailOpenNoContent, direction)
+		return allowVerdict("ai-defense")
+	}
 	if v == nil {
 		// AID down / timeout / token failure → fail open. The client
 		// already emitted EmitCiscoError for the underlying transport

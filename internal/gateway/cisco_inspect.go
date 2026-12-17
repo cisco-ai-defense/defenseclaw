@@ -171,6 +171,9 @@ type inspectCall struct {
 	// failure otherwise. nil: nothing is reported (every client but the
 	// standalone AI Defense client, whose outcomes feed /health).
 	onOutcome func(error)
+	// normalize maps a 200 response body to a verdict. nil:
+	// normalizeCiscoResponse (the v1 response shape).
+	normalize func(map[string]interface{}) *ScanVerdict
 }
 
 // doInspectHTTP executes an AID inspection HTTP call, applying the shared
@@ -373,6 +376,9 @@ func doInspectHTTP(ctx context.Context, runtime hookLifecycleMetricV8Runtime, ca
 		}
 		recordCiscoInspectV8(ctx, runtime, elapsed, observability.OutcomeCompleted, "")
 		report(nil)
+		if call.normalize != nil {
+			return call.normalize(data)
+		}
 		return normalizeCiscoResponse(data)
 	}
 	report(errors.New("no verdict after retrying"))
@@ -587,8 +593,15 @@ func NewCiscoInspectClient(cfg *config.CiscoAIDefenseConfig, dotenvPath string) 
 		endpoint:     endpoint,
 		timeout:      timeout,
 		enabledRules: rules,
-		client:       &http.Client{Timeout: timeout},
+		client:       &http.Client{Timeout: timeout, CheckRedirect: refuseInspectRedirect},
 	}
+}
+
+// refuseInspectRedirect returns a 3xx as the response: a verdict is only read
+// from the configured endpoint, and the step and credential are sent nowhere
+// else.
+func refuseInspectRedirect(*http.Request, []*http.Request) error {
+	return http.ErrUseLastResponse
 }
 
 // ciscoMessageToolCallHasTextForm recognizes the unlabelled text form used by
