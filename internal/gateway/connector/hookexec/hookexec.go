@@ -750,6 +750,9 @@ func runHook(ctx context.Context, opts Options) int {
 		overflow = true
 	}
 	if overflow {
+		if code, denied := denyQuarantinedOversizedAgent(opts, sp, payload); denied {
+			return code
+		}
 		opts.Event = managedHermesPrefixEvent(opts, sp, payload)
 		return handleOversized(ctx, opts, sp, failMode, payload, startedAt)
 	}
