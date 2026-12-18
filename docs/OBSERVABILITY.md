@@ -39,6 +39,61 @@ The exhaustive generated configuration-field reference is
 [`schemas/config/v8/reference/observability.md`](../schemas/config/v8/reference/observability.md).
 It is a schema artifact, not a second operator guide.
 
+## Hook prompt and response correlation
+
+The gateway keeps a bounded set of pending prompts per connector, caller,
+session, agent, and execution. A completion uses matching request or reported
+turn identity when available. If the pending limit omitted an input, the
+completion can report `not_reported` even when its request or turn ID matches
+a retained prompt. If the events lack a matching identity, a prompt can be
+paired only when a single compatible pending input remains. An ambiguous
+completion still produces telemetry with input marked `not_reported`. Prompt
+matching by order resumes after possible delayed completions have drained.
+Prompt events remain independently observable. A Claude Code prompt submission
+and its slash-command expansion count as one pending logical input. When the
+submission is retained, the expansion's exact delivery identity remains an
+alias for that input; an omitted submission never aliases the preceding input.
+Independent submissions remain separate even when their text matches. Codex
+completion notifications reuse the hook path's caller-scoped connector identity
+when they join a cached prompt. The same redaction policy continues to apply to
+any matched prompt and response.
+
+## Managed Splunk AO spans
+
+Activity spans keep their shared operation and conversation attributes,
+redacted input and output, surface ID, and trace relationships. The managed AO
+activity exporter maps the `defenseclaw.` diagnostic prefix to
+`agent_control.`.
+
+Inspection control spans use an explicit projection of the AI Detections
+schema. `galileo.span.kind` identifies the control, and
+`gen_ai.conversation.id` groups it into a session when available. Enforced
+blocks have outcome `BLOCK`. Reportable observe and redaction decisions have
+outcome `ALLOW`. Prompt and tool-call checks use stage `pre` and selector
+`input`. Completion and tool-response checks use `post` and `output`.
+When the hook reports the protected model or tool, the exporter uses its name
+as `agent_control.control_name` and in the matching destination field.
+
+Control span diagnostics such as raw action, rule IDs, and reason stay in local
+telemetry under their original `defenseclaw.*` keys. When Agent Inspect returns matched SSP profiles, the
+control includes them as the `agent_control.profile_results` JSON string.
+It carries profile and rule metadata without inspected content. Older
+inspection responses and PDP-only denials still produce their usual verdict
+without the profile attribute.
+
+Managed activity delivery requires a JSON reply with one `valid` count equal
+to the number of spans sent. An empty success response leaves delivery
+unconfirmed. An inspection control span shares the protected operation's trace
+and parent when the AO proxy acknowledges the operation and its parent for the
+same project before the control is queued. If the acknowledged operation is a
+root, both spans are roots on the same trace. A blocked tool hook still finishes the
+exact attempted tool span and emits the control decision even when the tool
+never executes. When the protected operation or its parent is pending, rejected,
+or unavailable, the exporter sends a minimal parent with operation metadata
+only. This includes eviction from the bounded acknowledgement index. The
+fallback parent ID is derived from the control span ID. Retries use the
+topology selected before enqueue.
+
 ## Bundled integrations
 
 - [Local OpenTelemetry, Prometheus, Loki, Tempo, and Grafana](https://cisco-ai-defense.github.io/defenseclaw/docs/observability/local-observability/)

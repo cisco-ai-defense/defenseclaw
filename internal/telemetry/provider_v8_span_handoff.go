@@ -17,6 +17,7 @@ import (
 	"math"
 	"math/big"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -27,6 +28,7 @@ import (
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/trace"
 
+	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/observability"
 )
 
@@ -532,9 +534,16 @@ func (processor *v8CompositeSpanProcessor) OnEnd(span sdktrace.ReadOnlySpan) {
 	}
 	defer processor.endCallback()
 	canonical, hasCanonical := processor.handoff.consume(span)
+	if !hasCanonical {
+		return
+	}
+	aoOnly := canonical.family == observability.TelemetryFamilyGuardrailApply &&
+		slices.ContainsFunc(span.Attributes(), func(value attribute.KeyValue) bool {
+			return value.Key == managedAOOnlySamplingAttribute && value.Value.AsBool()
+		})
 	for index := range processor.pipelines {
 		pipeline := processor.pipelines[index]
-		if pipeline.Canonical != nil && hasCanonical {
+		if pipeline.Canonical != nil && (!aoOnly || pipeline.Destination == config.ObservabilityV8ManagedAOControl) {
 			v8CallCanonicalEnqueue(pipeline.Canonical, canonical)
 		}
 	}

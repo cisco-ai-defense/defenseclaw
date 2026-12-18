@@ -432,7 +432,7 @@ func compileObservabilityV8Destination(
 	if source.Name == ObservabilityV8LocalDestinationName {
 		return ObservabilityV8EffectiveDestination{}, 0, fmt.Errorf("%s.name: %q is reserved for the generated local store", path, source.Name)
 	}
-	if source.Name == ObservabilityV8ManagedAIDDestinationName {
+	if source.Name == ObservabilityV8ManagedAIDDestinationName || isManagedAODestinationName(source.Name) {
 		return ObservabilityV8EffectiveDestination{}, 0, fmt.Errorf("%s.name: %q is reserved for the generated managed-enterprise sink", path, source.Name)
 	}
 	capabilities, err := observabilityV8Capabilities(source.Kind, source.Preset)

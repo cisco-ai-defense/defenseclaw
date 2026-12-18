@@ -21,6 +21,7 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/avcagentid"
 	"github.com/defenseclaw/defenseclaw/internal/gatewaylog"
+	"github.com/defenseclaw/defenseclaw/internal/managed/cloudreg"
 	"github.com/defenseclaw/defenseclaw/internal/observability"
 )
 
@@ -358,10 +359,17 @@ func logAgentAllowWithoutProfiles() {
 func (c *CiscoDefenseClawInspectClient) refreshTokenOnUnauthorized(currentToken *string) func(context.Context) bool {
 	return func(retryCtx context.Context) bool {
 		c.provider.Invalidate()
-		ctx, cancel := context.WithTimeout(retryCtx, c.timeout)
-		defer cancel()
-		fresh, err := c.provider.Token(ctx)
+		var fresh string
+		var err error
+		if provider, ok := c.provider.(cloudreg.InvalidationTokenProvider); ok {
+			fresh, err = provider.TokenAfterInvalidation(retryCtx, c.timeout)
+		} else {
+			ctx, cancel := context.WithTimeout(retryCtx, c.timeout)
+			defer cancel()
+			fresh, err = c.provider.Token(ctx)
+		}
 		if err != nil || fresh == "" || fresh == *currentToken {
+			// No new credential available; don't loop.
 			return false
 		}
 		*currentToken = fresh

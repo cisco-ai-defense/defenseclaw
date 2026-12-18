@@ -64,6 +64,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/scanoutput"
 	"github.com/defenseclaw/defenseclaw/internal/sensor"
 	"github.com/defenseclaw/defenseclaw/internal/systemd"
+	"github.com/defenseclaw/defenseclaw/internal/telemetry"
 	"github.com/defenseclaw/defenseclaw/internal/version"
 	"github.com/defenseclaw/defenseclaw/internal/watcher"
 	"github.com/defenseclaw/defenseclaw/internal/winpath"
@@ -373,33 +374,29 @@ type APIServer struct {
 	codexAdditionalContextOrder []codexAdditionalContextEntry
 	// claudeCodePreActionEvals lets a Claude Code PermissionRequest reuse
 	// the evaluation of its PreToolUse instead of alerting twice.
-	claudeCodePreActionEvals          claudeCodePreActionEvalCache
-	rawTelemetryMu                    sync.RWMutex
-	rawTelemetryDedupe                *rawTelemetryDeduper
-	llmPromptMu                       sync.Mutex
-	llmPromptBySourceSession          map[string]string
-	llmPromptBySourceSessionOrder     []string
-	llmPromptBySourceSessionTurn      map[string]string
-	llmPromptBySourceSessionTurnOrder []string
-	hookLLMSpanPrompts                map[string]hookLLMSpanPrompt
-	hookLLMSpanPromptOrder            []string
-	hookLLMSpanUsage                  map[string]hookLLMSpanUsage
-	hookLLMSpanUsageOrder             []string
-	hookLifecycleTransitions          map[string]struct{}
-	hookLifecycleTransitionOrder      []string
-	hookReportedCostTotals            map[string]float64
-	hookReportedCostTotalOrder        []string
-	hookToolInvocations               map[string][]hookToolInvocation
-	hookToolInvocationOrder           []string
-	hookSpawnLineageMu                sync.Mutex
-	hookSpawnIntents                  map[string]hookSpawnIntent
-	hookSpawnIntentOrder              []string
-	hookSpawnTakenCalls               map[string]time.Time
-	hookChildThreads                  map[string]hookChildThread
-	hookChildThreadOrder              []string
-	copilotSubagents                  []copilotPendingSubagent
-	hookSessionStates                 map[string]hookSessionState
-	hookSessionStateOrder             []string
+	claudeCodePreActionEvals     claudeCodePreActionEvalCache
+	rawTelemetryMu               sync.RWMutex
+	rawTelemetryDedupe           *rawTelemetryDeduper
+	llmPromptMu                  sync.Mutex
+	hookLLMSpanPrompts           map[hookPromptScope]pendingHookPrompts
+	hookLLMSpanPromptOrder       []hookPromptScope
+	hookLLMSpanUsage             map[string]hookLLMSpanUsage
+	hookLLMSpanUsageOrder        []string
+	hookLifecycleTransitions     map[string]struct{}
+	hookLifecycleTransitionOrder []string
+	hookReportedCostTotals       map[string]float64
+	hookReportedCostTotalOrder   []string
+	hookToolInvocations          map[string][]hookToolInvocation
+	hookToolInvocationOrder      []string
+	hookSpawnLineageMu           sync.Mutex
+	hookSpawnIntents             map[string]hookSpawnIntent
+	hookSpawnIntentOrder         []string
+	hookSpawnTakenCalls          map[string]time.Time
+	hookChildThreads             map[string]hookChildThread
+	hookChildThreadOrder         []string
+	copilotSubagents             []copilotPendingSubagent
+	hookSessionStates            map[string]hookSessionState
+	hookSessionStateOrder        []string
 	// hookLifecycleHistoryRead holds the session keys whose signed lifecycle
 	// history this process has read once (restoreHookSessionLifecycle).
 	hookLifecycleHistoryRead      map[string]struct{}
@@ -1948,7 +1945,10 @@ func (a *APIServer) handleTelemetryCanary(w http.ResponseWriter, r *http.Request
 		payload["error"] = err.Error()
 	}
 	status := http.StatusOK
-	if err != nil || !result.Acknowledged {
+	var providerErr *telemetry.V8ProviderError
+	if errors.As(err, &providerErr) && providerErr.Code() == telemetry.V8ProviderErrorCanaryUnsupported {
+		status = http.StatusBadRequest
+	} else if err != nil || !result.Acknowledged {
 		status = http.StatusBadGateway
 	}
 	a.writeJSON(w, status, payload)

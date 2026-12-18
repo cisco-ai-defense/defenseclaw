@@ -40,7 +40,7 @@ func TestCanonicalTraceProjectionPreservesDirectOTLPContract(t *testing.T) {
 		RecordID: record.RecordID(), Bucket: string(record.Bucket()), Signal: string(record.Signal()),
 		EventName: string(record.EventName()), OriginDestination: "upstream-collector",
 	}
-	payload, err := newCanonicalTracePayload(projection, identity)
+	payload, err := newCanonicalTracePayload(projection, identity, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,7 +154,7 @@ func TestCanonicalProjectedTraceAdapterDeliversCompleteGRPCShapeAndHeaders(t *te
 	payload, err := newCanonicalTracePayload(projection, delivery.RoutingIdentity{
 		RecordID: record.RecordID(), Bucket: string(record.Bucket()), Signal: string(record.Signal()),
 		EventName: string(record.EventName()), OriginDestination: "inbound-upstream",
-	})
+	}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -227,7 +227,7 @@ func TestCanonicalTraceProjectionRejectsIdentityAndTypeForgery(t *testing.T) {
 		EventName: string(record.EventName()),
 	}
 	identity.Bucket = string(observability.BucketToolActivity)
-	if _, err := newCanonicalTracePayload(projection, identity); err == nil {
+	if _, err := newCanonicalTracePayload(projection, identity, nil); err == nil {
 		t.Fatal("mismatched delivery identity accepted")
 	}
 	encoded, err := projection.Bytes()
@@ -273,7 +273,7 @@ func TestCanonicalTraceProjectionPreservesStrictRedactionArrayPositions(t *testi
 	payload, err := newCanonicalTracePayload(projection, delivery.RoutingIdentity{
 		RecordID: record.RecordID(), Bucket: string(record.Bucket()), Signal: string(record.Signal()),
 		EventName: string(record.EventName()),
-	})
+	}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

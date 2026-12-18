@@ -893,12 +893,14 @@ func TestSandboxInMemorySessionStateIsPerBinding(t *testing.T) {
 	}
 
 	api := &APIServer{}
-	api.rememberHookPromptID(host, "codex", session, "turn-1", "prompt-host")
-	if got := api.lastHookPromptID(ctxA, "codex", session); got != "" {
+	meta := llmEventMeta{Source: "codex", SessionID: session, TurnID: "turn-1", PromptID: "prompt-host"}
+	api.rememberHookLLMSpanPrompt(host, meta, "host prompt")
+	if got := api.pendingHookPromptID(ctxA, meta); got != "" {
 		t.Fatalf("sandbox read the host prompt id %q", got)
 	}
-	api.rememberHookPromptID(ctxA, "codex", session, "turn-1", "prompt-a")
-	if got := api.lastHookPromptIDForTurn(host, "codex", session, "turn-1"); got != "prompt-host" {
+	meta.PromptID = "prompt-a"
+	api.rememberHookLLMSpanPrompt(ctxA, meta, "sandbox prompt")
+	if got := api.pendingHookPromptID(host, meta); got != "prompt-host" {
 		t.Fatalf("host prompt id = %q after a sandbox wrote its own", got)
 	}
 

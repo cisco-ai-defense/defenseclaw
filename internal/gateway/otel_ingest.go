@@ -887,18 +887,12 @@ func (a *APIServer) emitCodexNotifyTurnCompleteLLMEvents(ctx context.Context, r 
 		provider = "codex"
 	}
 	user := resolveHTTPUserIdentity(r, nil)
-	promptID := firstNonEmpty(
-		a.lastHookPromptIDForTurn(ctx, "codex", sessionID, turnID),
-		a.lastHookPromptID(ctx, "codex", sessionID),
-		promptIDForTurn("codex", sessionID, turnID),
-	)
 	meta := llmEventMeta{
 		Source:     codexNotifyTurnCompleteSource,
 		Provider:   provider,
 		Model:      model,
 		SessionID:  sessionID,
 		TurnID:     turnID,
-		PromptID:   promptID,
 		AgentID:    a.codexNotifyAgentID(ctx, sessionID),
 		AgentName:  "codex",
 		AgentType:  "codex",
@@ -910,26 +904,58 @@ func (a *APIServer) emitCodexNotifyTurnCompleteLLMEvents(ctx context.Context, r 
 		AgentIdentityID: agentIdentityIDForTraffic(ctx, AgentIdentityFromContext(ctx)),
 	}
 	meta = a.joinCodexNotifyLineage(meta)
+	promptCtx := codexNotifyPromptContext(ctx, meta.AgentIdentityID)
 
-	if prompt := codexNotifyPrompt(payload); prompt != "" {
-		emittedPromptID := a.emitLLMPromptEventV8(ctx, meta, prompt, nil)
-		if emittedPromptID != "" {
-			meta.PromptID = emittedPromptID
-			a.rememberHookPromptID(ctx, "codex", sessionID, turnID, emittedPromptID)
+	prompt := codexNotifyPrompt(payload)
+	if prompt != "" {
+		meta.PromptID = a.emitLLMPromptEventV8(ctx, meta, prompt, nil)
+	}
+	response := codexNotifyResponse(payload)
+	if response == "" {
+		if prompt != "" {
+			meta.Source = "codex"
+			a.rememberHookLLMSpanPrompt(promptCtx, meta, prompt)
 		}
-		spanMeta := meta
-		spanMeta.Source = "codex"
-		a.rememberHookLLMSpanPrompt(ctx, spanMeta, prompt)
+		return
 	}
-	if response := codexNotifyResponse(payload); response != "" {
-		meta.ResponseID = stableLLMEventID("response", "codex", sessionID, turnID)
-		finishReasons := codexNotifyFinishReasons(payload)
-		meta.FinishReasons = append([]string(nil), finishReasons...)
-		a.emitLLMResponseEventV8(ctx, meta, response, "", finishReasons)
-		spanMeta := meta
-		spanMeta.Source = "codex"
-		a.emitHookLLMSpan(ctx, spanMeta, response)
+
+	meta.ResponseID = stableLLMEventID("response", "codex", sessionID, turnID)
+	finishReasons := codexNotifyFinishReasons(payload)
+	meta.FinishReasons = append([]string(nil), finishReasons...)
+	spanMeta := meta
+	spanMeta.Source = "codex"
+	var snapshot hookLLMSpanPrompt
+	if prompt == "" {
+		snapshot = a.takeHookLLMSpanPrompt(promptCtx, spanMeta)
+	} else {
+		// A self-contained notify may remove a native-hook duplicate only
+		// with request or turn evidence. Session-only fallback belongs to
+		// response-only notifications and must stay available for its Stop.
+		a.takeHookLLMSpanPromptWithEvidence(promptCtx, spanMeta)
 	}
+	// A turn-complete payload can supply both sides of the interaction. Use
+	// that pairing directly, even when a hook cached the same prompt earlier.
+	if prompt != "" {
+		snapshot = newHookLLMSpanPrompt(promptCtx, spanMeta, prompt)
+	}
+	spanMeta.PromptID = snapshot.meta.PromptID
+	meta.PromptID = spanMeta.PromptID
+	a.emitLLMResponseEventV8(ctx, meta, response, "", finishReasons)
+	a.emitHookLLMSpanWithPrompt(ctx, spanMeta, snapshot, response)
+}
+
+// codexNotifyPromptContext reuses only the connector identity that the trusted
+// session registry joined to this notify. It does not mark this request as
+// identity-verified or widen its caller and sandbox scope.
+func codexNotifyPromptContext(ctx context.Context, identityID string) context.Context {
+	identityID = strings.TrimSpace(identityID)
+	if identityID == "" {
+		return ctx
+	}
+	identity := AgentIdentityFromContext(ctx)
+	identity.IdentityID = identityID
+	identity.IdentityVerified = false
+	return ContextWithAgentIdentity(ctx, identity)
 }
 
 // joinCodexNotifyLineage gives a notify model log the lineage the hook path

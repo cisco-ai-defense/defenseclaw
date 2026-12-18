@@ -32,6 +32,42 @@ func writeEnvConfig(t *testing.T, dir, name, body string) string {
 	return p
 }
 
+func TestLoadEnvConfigAOProxyEndpoint(t *testing.T) {
+	const inspect = "https://inspect.example.cisco.com"
+	const base = `{"cisco_ai_defense_endpoint":"` + inspect + `","ai_defense_generation":"2"`
+	for _, tc := range []struct {
+		name, value, want string
+		rejected          bool
+	}{
+		{name: "absent"},
+		{name: "clear", value: `""`},
+		{name: "Cisco HTTPS", value: `"https://otel.example.cisco.com/"`, want: "https://otel.example.cisco.com"},
+		{name: "localhost", value: `"http://localhost:4318"`, want: "http://127.0.0.1:4318"},
+		{name: "IPv6 loopback", value: `"http://[::1]:4318"`, want: "http://[::1]:4318"},
+		{name: "remote HTTP", value: `"http://otel.example.cisco.com:4318"`, rejected: true},
+		{name: "private HTTP", value: `"http://192.168.0.2:4318"`, rejected: true},
+		{name: "unapproved host", value: `"https://otel.example.com"`, rejected: true},
+		{name: "embedded credentials", value: `"https://local@otel.example.cisco.com"`, rejected: true},
+		{name: "path", value: `"http://127.0.0.1:4318/v1/traces"`, rejected: true},
+		{name: "query", value: `"http://127.0.0.1:4318?"`, rejected: true},
+		{name: "non-string", value: "2", rejected: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := base
+			if tc.value != "" {
+				body += `,"cisco_ai_defense_otel_proxy_endpoint":` + tc.value
+			}
+			env, err := LoadEnvConfig(writeEnvConfig(t, t.TempDir(), "env_config.json", body+"}"))
+			if err != nil || env.Endpoint != inspect || env.AIDefenseGeneration != AIDefenseGeneration2 {
+				t.Fatalf("inspection and generation = %+v, %v", env, err)
+			}
+			if env.AOProxyEndpoint != tc.want || env.AOProxyEndpointRejected != tc.rejected {
+				t.Fatalf("AO endpoint = %q, rejected = %v; want %q, %v", env.AOProxyEndpoint, env.AOProxyEndpointRejected, tc.want, tc.rejected)
+			}
+		})
+	}
+}
+
 func TestLoadEnvConfigEndpointHappyPath(t *testing.T) {
 	dir := t.TempDir()
 	p := writeEnvConfig(t, dir, "env_config.json",

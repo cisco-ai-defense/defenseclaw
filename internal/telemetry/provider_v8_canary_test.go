@@ -6,6 +6,7 @@ package telemetry
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -196,6 +197,31 @@ func TestEmitV8GeneratedCanaryBuildsExactContentFreePairAndAcknowledges(t *testi
 				t.Fatalf("resource[%s]=%v want %q", key, resourceAttributes[key], value)
 			}
 		}
+	}
+}
+
+func TestEmitV8GeneratedCanaryRejectsManagedAO(t *testing.T) {
+	cfg := &config.Config{DeploymentMode: "managed_enterprise"}
+	cfg.CiscoAIDefense.SetAIDefenseGeneration(config.AIDefenseGeneration2)
+	cfg.CiscoAIDefense.SetAOProxyEndpoint("https://otel.example.cisco.com")
+	plan, err := config.WithObservabilityV8ManagedAO(generatedCanaryPlan(t), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	consumer := &generatedCanaryConsumer{}
+	manager := generatedCanaryManager(t, plan, consumer, nil)
+	provider, lease := providerFromGraph(t, manager)
+	defer lease.Release()
+
+	for _, destination := range []string{config.ObservabilityV8ManagedAOActivity, config.ObservabilityV8ManagedAOControl} {
+		t.Run(destination, func(t *testing.T) {
+			result, err := provider.EmitV8GeneratedCanary(t.Context(), lease, destination)
+			var providerErr *V8ProviderError
+			if !errors.As(err, &providerErr) || providerErr.Code() != V8ProviderErrorCanaryUnsupported ||
+				result.TraceID != "" || result.Acknowledged || len(consumer.snapshot()) != 0 {
+				t.Fatalf("managed AO canary result=%+v err=%v", result, err)
+			}
+		})
 	}
 }
 

@@ -204,23 +204,28 @@ func generatedHookLatencyRecord(
 
 func generatedModelChatRecord(t *testing.T, provider *telemetry.Provider) observability.Record {
 	t.Helper()
+	return generatedModelChatRecordWithAO(t, provider, observability.Absent[string](), observability.Absent[string](), aoTestOperationSpanID, "")
+}
+
+func generatedModelChatRecordWithAO(t *testing.T, provider *telemetry.Provider, surface, project observability.Optional[string], spanID, parent string) observability.Record {
+	t.Helper()
 	digest, generation, ok := provider.V8PlanBinding()
 	if !ok || digest == "" || generation == 0 {
 		t.Fatalf("provider binding digest=%q generation=%d ok=%v", digest, generation, ok)
 	}
 	builder, err := observability.NewFamilyBuilder(
 		observability.ClockFunc(func() time.Time { return time.Unix(600, 0).UTC() }),
-		observability.OccurrenceIDGeneratorFunc(func() (string, error) { return "generic-galileo-xor", nil }),
+		observability.OccurrenceIDGeneratorFunc(func() (string, error) { return "generic-galileo-xor-" + spanID, nil }),
 	)
 	if err != nil {
 		t.Fatal(err)
 	}
-	record, err := builder.BuildSpanModelChat(observability.SpanModelChatInput{
+	input := observability.SpanModelChatInput{
 		Envelope: observability.FamilyEnvelopeInput{
 			Source: observability.SourceGateway,
 			Correlation: observability.Correlation{
 				RunID: "run-xor", TurnID: "turn-xor",
-				TraceID: "1234567890abcdef1234567890abcdef", SpanID: "1234567890abcdef",
+				TraceID: "1234567890abcdef1234567890abcdef", SpanID: spanID,
 			},
 			Provenance: observability.FamilyProvenanceInput{
 				Producer: "defenseclaw", BinaryVersion: "generation-test",
@@ -235,14 +240,19 @@ func generatedModelChatRecord(t *testing.T, provider *telemetry.Provider) observ
 		Resource:            observability.TraceResourceInput{SchemaURL: "https://opentelemetry.io/schemas/1.42.0"},
 		ResourceServiceName: "defenseclaw", ResourceServiceNamespace: "cisco.ai-defense",
 		ResourceServiceInstanceID: "instance-xor", ResourceDeploymentEnvironmentName: "test",
-		ResourceDefenseClawInstanceID:       "instance-xor",
+		ResourceDefenseClawInstanceID: "instance-xor",
+		AgentSurfaceID:                surface, ProjectName: project,
 		DefenseClawAgentReportedCostPresent: false,
 		DefenseClawContentInputState:        "not_reported", DefenseClawTelemetryInputReported: false,
 		DefenseClawContentOutputState: "not_reported", DefenseClawTelemetryOutputReported: false,
 		GenAIOperationName: observability.Present("chat"), GenAIProviderName: observability.Present("openai"),
 		GenAIRequestModel: "gpt-xor", DefenseClawTelemetryTokensReported: observability.Present(false),
 		ConditionOperationTerminal: true,
-	})
+	}
+	if parent != "" {
+		input.ParentSpanID = observability.Present(parent)
+	}
+	record, err := builder.BuildSpanModelChat(input)
 	if err != nil {
 		t.Fatal(err)
 	}

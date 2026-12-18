@@ -18,6 +18,7 @@ import (
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
 
+	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/observability"
 	"github.com/defenseclaw/defenseclaw/internal/observability/runtimegraph"
 )
@@ -62,6 +63,11 @@ func (p *Provider) EmitV8GeneratedCanary(
 		return result, newV8ProviderError(V8ProviderErrorCanary, nil)
 	}
 	destinationPlan, exists := graph.Plan().Destination(destination)
+	if exists && destinationPlan.Enabled && (destination == config.ObservabilityV8ManagedAOActivity ||
+		destination == config.ObservabilityV8ManagedAOControl) {
+		// A synthetic canary has no enrolled product identity for AO routing.
+		return result, newV8ProviderError(V8ProviderErrorCanaryUnsupported, nil)
+	}
 	if !exists || !destinationPlan.Enabled ||
 		!destinationPlan.Capabilities.Supports(observability.SignalTraces) ||
 		!v8CanarySignalSelected(destinationPlan.SelectedSignals, observability.SignalTraces) {
