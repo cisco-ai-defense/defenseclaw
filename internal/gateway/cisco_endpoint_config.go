@@ -27,7 +27,7 @@ import (
 )
 
 const (
-	endpointConfigPath     = "/api/v2/defenseclaw/endpoint-config"
+	endpointConfigPath     = "/api/v1/defenseclaw/config"
 	endpointConfigTimeout  = 10 * time.Second
 	endpointConfigMaxBytes = 16 << 10
 )
@@ -70,7 +70,7 @@ func fetchAIDEndpointConfig(ctx context.Context, client *http.Client, provider c
 	}
 	var wire struct {
 		TenantType string `json:"tenant_type"`
-		AOProxy    string `json:"otel_proxy_endpoint"`
+		AOProxy    string `json:"otlp_endpoint"`
 	}
 	if err := json.Unmarshal(data, &wire); err != nil {
 		return aidEndpointConfig{}, errors.New("invalid AI Defense config response")

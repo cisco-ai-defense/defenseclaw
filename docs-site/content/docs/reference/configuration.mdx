@@ -544,7 +544,7 @@ An inspection in which a stage failed open (AI Defense unreachable, a failed jud
 
 ### Cisco AI Defense API-key rule selection
 
-Secure Client uses its CMID credential to fetch endpoint config from `GET /api/v2/defenseclaw/endpoint-config` on the configured AI Defense origin. Allow that HTTPS route through the firewall. The response supplies the tenant type and, for an AI Defense 2.0 tenant, an optional HTTPS OTEL proxy origin. When AVC provides `env_config.json`, its inspection origin and any tenant-generation or proxy settings it supplies take precedence. A failed poll preserves the last accepted API response for the current origin.
+Secure Client uses its CMID credential to fetch endpoint config from `GET /api/v1/defenseclaw/config` on the configured AI Defense origin. Allow that HTTPS route through the firewall. The response supplies the tenant type and, for an AI Defense 2.0 tenant, an optional HTTPS OTEL proxy origin in `otlp_endpoint`. When AVC provides `env_config.json`, its inspection origin and any tenant-generation or proxy settings it supplies take precedence. A failed poll preserves the last accepted API response for the current origin.
 
 For an API-key inspection sent to `/api/v1/inspect/chat`, an unset, null or empty `cisco_ai_defense.enabled_rules` sends no `config` or `enabled_rules`, and the AI Defense connection's own policy applies. A nonempty list sends only the named cloud rules, in the configured order.
 

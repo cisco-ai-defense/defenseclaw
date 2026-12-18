@@ -37,16 +37,16 @@ func TestFetchAIDEndpointConfig(t *testing.T) {
 		name, body, generation, aoProxy string
 		reject                          bool
 	}{
-		{name: "AID 2.0", body: `{"tenant_type":"AID_2_0","otel_proxy_endpoint":"https://otel.example.cisco.com"}`, generation: config.AIDefenseGeneration2, aoProxy: proxy},
+		{name: "AID 2.0", body: `{"tenant_type":"AID_2_0","otlp_endpoint":"https://otel.example.cisco.com"}`, generation: config.AIDefenseGeneration2, aoProxy: proxy},
 		{name: "AID 2.0 without AO", body: `{"tenant_type":"AID_2_0"}`, generation: config.AIDefenseGeneration2},
 		{name: "AID 1.0", body: `{"tenant_type":"AID_1_0"}`},
 		{name: "unknown type", body: `{"tenant_type":"2"}`, reject: true},
-		{name: "loopback proxy", body: `{"tenant_type":"AID_2_0","otel_proxy_endpoint":"http://localhost:4318"}`, reject: true},
-		{name: "cleartext proxy", body: `{"tenant_type":"AID_2_0","otel_proxy_endpoint":"http://otel.example.cisco.com"}`, reject: true},
+		{name: "loopback proxy", body: `{"tenant_type":"AID_2_0","otlp_endpoint":"http://localhost:4318"}`, reject: true},
+		{name: "cleartext proxy", body: `{"tenant_type":"AID_2_0","otlp_endpoint":"http://otel.example.cisco.com"}`, reject: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			client := &http.Client{Transport: ciscoRoundTripFunc(func(r *http.Request) (*http.Response, error) {
-				if r.Method != http.MethodGet || r.URL.Path != endpointConfigPath ||
+				if r.Method != http.MethodGet || r.URL.Path != "/api/v1/defenseclaw/config" ||
 					r.Header.Get("Authorization") != "Bearer test-token" {
 					t.Error("unexpected config request")
 				}
