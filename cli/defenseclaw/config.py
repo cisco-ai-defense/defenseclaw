@@ -1667,6 +1667,8 @@ def cisco_ai_defense_api_base(endpoint: str) -> str:
 class CiscoAIDefenseConfig:
     """Shared Cisco AI Defense configuration used by scanners and guardrail."""
 
+    config_poll_interval_seconds: int | None = None
+
     endpoint: str = "https://us.api.inspect.aidefense.security.cisco.com"
     api_key: str = ""
     api_key_env: str = ""
@@ -6663,6 +6665,8 @@ def _config_to_dict(cfg: Config) -> dict[str, Any]:
     d.pop("_loaded_v8_modeled_snapshot", None)
     d.pop("enterprise_openshell", None)
     d.pop("enterprise_cowork_vm_sensor", None)
+    if d["cisco_ai_defense"]["config_poll_interval_seconds"] is None:
+        d["cisco_ai_defense"].pop("config_poll_interval_seconds")
     gw = d.get("gateway")
     if gw and not gw.get("token"):
         gw.pop("token", None)
@@ -8113,6 +8117,7 @@ def _merge_cisco_ai_defense(raw: dict[str, Any] | None) -> CiscoAIDefenseConfig:
     if not raw:
         return CiscoAIDefenseConfig()
     return CiscoAIDefenseConfig(
+        config_poll_interval_seconds=raw.get("config_poll_interval_seconds"),
         endpoint=raw.get("endpoint", "https://us.api.inspect.aidefense.security.cisco.com"),
         api_key=raw.get("api_key", ""),
         api_key_env=raw.get("api_key_env", ""),

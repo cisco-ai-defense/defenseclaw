@@ -1344,6 +1344,7 @@ func (s *Sidecar) Run(ctx context.Context) (runErr error) {
 			return fmt.Errorf("resolve managed env_config path: %w", err)
 		}
 		s.configMgr.SetEnvConfigPath(envConfigPath)
+		s.configMgr.aidEndpointConfigWake = make(chan struct{}, 1)
 	}
 	configStartupReady := make(chan error, 1)
 	wg.Add(1)
@@ -1359,6 +1360,13 @@ func (s *Sidecar) Run(ctx context.Context) (runErr error) {
 		runCancel()
 		wg.Wait()
 		return fmt.Errorf("sidecar: reconcile observability v8 config: %w", err)
+	}
+	if s.configMgr.aidEndpointConfigWake != nil {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			s.runAIDEndpointConfigPoller(runCtx)
+		}()
 	}
 	if routingHealthChecker != nil {
 		wg.Add(1)

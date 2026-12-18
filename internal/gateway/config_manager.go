@@ -228,7 +228,9 @@ type ConfigManager struct {
 	// Reload overlay). The Provider interface's doc contract says
 	// SetEnvConfigPath after Run has started must "still be picked up
 	// on the next Reload"; plain field access would race on that path.
-	envConfigPath atomic.Pointer[string]
+	envConfigPath         atomic.Pointer[string]
+	aidEndpointConfig     atomic.Pointer[aidEndpointConfig]
+	aidEndpointConfigWake chan struct{}
 
 	// envOverlayApplied flips to true the first time we successfully
 	// apply an endpoint from env_config.json. Once true, a subsequent
@@ -1622,6 +1624,7 @@ func (m *ConfigManager) reload(ctx context.Context, reason string, assets bool, 
 	// hostile env_config is precisely the exfiltration vector the
 	// validate step defends against.
 	var envOverlayErr error
+	var aidEnv config.EnvConfig
 	if envPath := m.getEnvConfigPath(); envPath != "" {
 		env, envErr := config.LoadEnvConfig(envPath)
 		switch {
@@ -1630,6 +1633,7 @@ func (m *ConfigManager) reload(ctx context.Context, reason string, assets bool, 
 			// NewCiscoDefenseClawInspectClient tolerates a trailing
 			// slash; we don't normalise here so the diff engine can
 			// see exactly what's on disk.
+			aidEnv = env
 			next.CiscoAIDefense.Endpoint = env.Endpoint
 			// The AI Defense generation travels with the endpoint, so the
 			// 2.0 contracts switch with the generation this reload
@@ -1696,6 +1700,9 @@ func (m *ConfigManager) reload(ctx context.Context, reason string, assets bool, 
 				envOverlayErr = fmt.Errorf("env_config_rejected: %w", envErr)
 			}
 		}
+	}
+	if envOverlayErr == nil {
+		m.applyAIDEndpointConfig(next, aidEnv)
 	}
 	// managed_enterprise: carry boot-time-derived runtime Gateway
 	// fields forward onto the freshly-loaded snapshot BEFORE we diff.
@@ -1992,6 +1999,17 @@ func (m *ConfigManager) reload(ctx context.Context, reason string, assets bool, 
 		version.BumpGeneration()
 	}
 	m.current.Store(cloneConfig(next))
+	if oldCfg != nil && (oldCfg.CiscoAIDefense.Endpoint != next.CiscoAIDefense.Endpoint ||
+		oldCfg.CiscoAIDefense.ConfigPollInterval() != next.CiscoAIDefense.ConfigPollInterval()) {
+		if remote := m.aidEndpointConfig.Load(); remote != nil &&
+			(remote.origin != next.CiscoAIDefense.Endpoint || next.CiscoAIDefense.ConfigPollInterval() <= 0) {
+			m.aidEndpointConfig.CompareAndSwap(remote, nil)
+		}
+		select {
+		case m.aidEndpointConfigWake <- struct{}{}:
+		default:
+		}
+	}
 	exportCandidateKey()
 	recordHandEdit(ctx, next, m.path, source.raw)
 	if source.compiledV8 != nil && source.compiledV8.Plan != nil {
