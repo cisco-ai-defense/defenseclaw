@@ -42,15 +42,21 @@ func TestHookAssetFactsReportsUnmodeledLinkFollowingReach(t *testing.T) {
 
 func TestHookAssetFactsCarryEachWalkBoundCause(t *testing.T) {
 	f := newLinkReachFixture(t)
+	// The folder too wide to list in full is a subfolder of the walked tree,
+	// and the link is in the tree's root: a listing cut at its bound keeps
+	// the entries in the order the file system returns them, not by name
+	// (hashed on ext4), so a link among the wide folder's own entries was
+	// left out of the listed part, and never met, in some runs.
 	wide := filepath.Join(f.home, "wide")
+	crowded := filepath.Join(wide, "crowded")
 	ordinary := filepath.Join(f.home, "ordinary")
-	for _, dir := range []string{wide, ordinary} {
+	for _, dir := range []string{crowded, ordinary} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
 	for i := 0; i < 9000; i++ {
-		if err := os.WriteFile(filepath.Join(wide, fmt.Sprintf("f%05d.txt", i)), nil, 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(crowded, fmt.Sprintf("f%05d.txt", i)), nil, 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
