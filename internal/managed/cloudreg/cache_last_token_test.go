@@ -12,9 +12,24 @@ package cloudreg
 
 import (
 	"context"
+	"sync/atomic"
 	"testing"
 	"time"
 )
+
+type invalidationAwareProvider struct {
+	fakeProvider
+	calls   atomic.Int32
+	budget  time.Duration
+	ctxDone <-chan struct{}
+}
+
+func (p *invalidationAwareProvider) TokenAfterInvalidation(ctx context.Context, budget time.Duration) (string, error) {
+	p.calls.Add(1)
+	p.budget = budget
+	p.ctxDone = ctx.Done()
+	return p.Token(ctx)
+}
 
 func TestLastTokenAtTracksCachedAndFetchedTokens(t *testing.T) {
 	inner := &fakeProvider{token: "t"}
@@ -47,5 +62,23 @@ func TestLastTokenAtTracksCachedAndFetchedTokens(t *testing.T) {
 	}
 	if !LastTokenAt(cached).Equal(at) {
 		t.Fatal("an empty token advanced the token time")
+	}
+}
+
+func TestTokenCacheForwardsInvalidationRecoveryBudget(t *testing.T) {
+	inner := &invalidationAwareProvider{fakeProvider: fakeProvider{token: "fresh"}}
+	cached := WithTokenCache(inner, time.Minute)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	provider, ok := cached.(InvalidationTokenProvider)
+	if !ok {
+		t.Fatal("token cache hid invalidation-aware provider capability")
+	}
+	token, err := provider.TokenAfterInvalidation(ctx, 250*time.Millisecond)
+	if err != nil || token != "fresh" {
+		t.Fatalf("TokenAfterInvalidation = %q, %v", token, err)
+	}
+	if inner.calls.Load() != 1 || inner.budget != 250*time.Millisecond || inner.ctxDone != ctx.Done() {
+		t.Fatalf("forwarded calls/budget/context = %d/%s/%t", inner.calls.Load(), inner.budget, inner.ctxDone == ctx.Done())
 	}
 }

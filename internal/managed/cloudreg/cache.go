@@ -114,6 +114,10 @@ func LastTokenAt(p Provider) time.Time {
 }
 
 func (c *cachingProvider) Token(ctx context.Context) (string, error) {
+	return c.cachedToken(func() (string, error) { return c.inner.Token(ctx) })
+}
+
+func (c *cachingProvider) cachedToken(fetch func() (string, error)) (string, error) {
 	c.mu.Lock()
 	if c.token != "" && time.Since(c.at) < c.ttl {
 		cached := c.token
@@ -125,7 +129,7 @@ func (c *cachingProvider) Token(ctx context.Context) (string, error) {
 	// the value we're about to fetch — see cachingProvider.generation.
 	generation := c.generation
 	c.mu.Unlock()
-	token, err := c.inner.Token(ctx)
+	token, err := fetch()
 	if err != nil || token == "" {
 		return token, err
 	}
@@ -142,6 +146,20 @@ func (c *cachingProvider) Token(ctx context.Context) (string, error) {
 	c.mu.Unlock()
 	c.lastTokenAt.Store(time.Now().UnixNano())
 	return token, nil
+}
+
+func (c *cachingProvider) TokenAfterInvalidation(ctx context.Context, operationTimeout time.Duration) (string, error) {
+	return c.cachedToken(func() (string, error) {
+		if provider, ok := c.inner.(InvalidationTokenProvider); ok {
+			return provider.TokenAfterInvalidation(ctx, operationTimeout)
+		}
+		if operationTimeout <= 0 {
+			return c.inner.Token(ctx)
+		}
+		fetchCtx, cancel := context.WithTimeout(ctx, operationTimeout)
+		defer cancel()
+		return c.inner.Token(fetchCtx)
+	})
 }
 
 func (c *cachingProvider) Refresh(ctx context.Context) error {

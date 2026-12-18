@@ -43,7 +43,11 @@ type hookEvaluationContext struct {
 	// evaluation, capped so SIEM queries don't explode.
 	RuleIDs []string
 	// RuleNames are bounded display labels index-aligned with RuleIDs.
-	RuleNames []string
+	RuleNames       []string
+	inspectedTarget string
+	// The hook sets these IDs only when this evaluation protected a specific span.
+	protectedTraceID string
+	protectedSpanID  string
 }
 
 func topRuleIDsAndNames(findings []scanner.InspectFinding, n int) ([]string, []string) {

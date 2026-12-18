@@ -1635,6 +1635,10 @@ func (m *ConfigManager) reload(ctx context.Context, reason string, assets bool, 
 			// 2.0 contracts switch with the generation this reload
 			// publishes (config.Config.AIDefense2).
 			next.CiscoAIDefense.SetAIDefenseGeneration(env.AIDefenseGeneration)
+			next.CiscoAIDefense.SetAOProxyEndpoint(env.AOProxyEndpoint)
+			if env.AOProxyEndpointRejected {
+				fmt.Fprintln(os.Stderr, "[config] invalid cisco_ai_defense_otel_proxy_endpoint in env_config: AO export disabled")
+			}
 			m.envOverlayApplied.Store(true)
 			m.envConfigRejected.Store(false)
 		case errors.Is(envErr, config.ErrEnvConfigMissing) && m.envOverlayApplied.Load():
@@ -1647,6 +1651,7 @@ func (m *ConfigManager) reload(ctx context.Context, reason string, assets bool, 
 			if oldCfg != nil {
 				next.CiscoAIDefense.Endpoint = oldCfg.CiscoAIDefense.Endpoint
 				next.CiscoAIDefense.SetAIDefenseGeneration(oldCfg.CiscoAIDefense.AIDefenseGeneration())
+				next.CiscoAIDefense.SetAOProxyEndpoint(oldCfg.CiscoAIDefense.AOProxyEndpoint())
 			}
 			fmt.Fprintf(os.Stderr, "[config] env_config overlay disappeared after prior successful apply: retaining current endpoint\n")
 			envOverlayErr = fmt.Errorf("env_config overlay disappeared after prior successful apply: %w", envErr)
@@ -1673,6 +1678,7 @@ func (m *ConfigManager) reload(ctx context.Context, reason string, assets bool, 
 			if oldCfg != nil {
 				next.CiscoAIDefense.Endpoint = oldCfg.CiscoAIDefense.Endpoint
 				next.CiscoAIDefense.SetAIDefenseGeneration(oldCfg.CiscoAIDefense.AIDefenseGeneration())
+				next.CiscoAIDefense.SetAOProxyEndpoint(oldCfg.CiscoAIDefense.AOProxyEndpoint())
 			}
 			fmt.Fprintf(os.Stderr, "[config] env_config overlay rejected: %v (retaining current endpoint)\n", envErr)
 			envOverlayErr = envErr

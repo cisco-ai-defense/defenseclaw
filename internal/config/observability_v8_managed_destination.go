@@ -87,6 +87,7 @@ type ObservabilityV8ManagedAIDOptions struct {
 	// It is a runtime-generation binding, not a user-configurable destination
 	// field and not the masked observability plan digest.
 	SourceContentHash string
+	AOConfig          *Config
 }
 
 // WithObservabilityV8ManagedMetricTemporality selects the managed default at

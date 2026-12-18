@@ -15,6 +15,7 @@ package managedaid
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -93,10 +94,9 @@ type Adapter struct {
 	hostname    string
 	contentHash string
 
-	remintMu   sync.Mutex
-	lastRemint time.Time
-	closed     atomic.Bool
-	available  bool
+	cmidReminter
+	closed    atomic.Bool
+	available bool
 }
 
 var _ delivery.Adapter = (*Adapter)(nil)
@@ -418,21 +418,32 @@ func (adapter *Adapter) post(ctx context.Context, body []byte, token string) (in
 	return response.StatusCode, ""
 }
 
-func (adapter *Adapter) remint(
+type cmidReminter struct {
+	mu            sync.Mutex
+	lastRemint    time.Time
+	perCredential bool
+	lastRejected  [sha256.Size]byte
+}
+
+func (remint *cmidReminter) remint(
 	ctx context.Context,
 	provider cloudreg.Provider,
 	current string,
 ) (string, delivery.DeliveryOutcome) {
-	adapter.remintMu.Lock()
-	defer adapter.remintMu.Unlock()
-	if !adapter.lastRemint.IsZero() && time.Since(adapter.lastRemint) < remintMinimumInterval {
+	remint.mu.Lock()
+	defer remint.mu.Unlock()
+	var rejected [sha256.Size]byte
+	if remint.perCredential {
+		rejected = sha256.Sum256([]byte(current))
+	}
+	if remint.lastRejected == rejected && time.Since(remint.lastRemint) < remintMinimumInterval {
 		token, err := providerToken(ctx, provider)
 		return classifyRemintedToken(token, current, err)
 	}
 	if !invalidateProvider(provider) {
 		return "", delivery.OutcomeTransient
 	}
-	adapter.lastRemint = time.Now()
+	remint.lastRemint, remint.lastRejected = time.Now(), rejected
 	token, err := providerToken(ctx, provider)
 	return classifyRemintedToken(token, current, err)
 }

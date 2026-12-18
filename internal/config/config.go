@@ -1783,6 +1783,18 @@ type CiscoAIDefenseConfig struct {
 	// the gateway's config manager sets with the endpoint, never read from
 	// config.yaml, so a user cannot select the contract.
 	aiDefenseGeneration string
+	// aoProxyEndpoint is runtime state from the trusted Secure Client overlay.
+	aoProxyEndpoint string
+}
+
+// SetAOProxyEndpoint records the managed AO proxy origin for this generation.
+func (c *CiscoAIDefenseConfig) SetAOProxyEndpoint(origin string) {
+	c.aoProxyEndpoint, _ = managedAOProxyOrigin(origin)
+}
+
+// AOProxyEndpoint returns the managed AO proxy origin.
+func (c *CiscoAIDefenseConfig) AOProxyEndpoint() string {
+	return c.aoProxyEndpoint
 }
 
 // SetAIDefenseGeneration records the AI Defense generation the Secure Client

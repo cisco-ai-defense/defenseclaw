@@ -89,6 +89,7 @@ type generatedTracePipelines struct {
 	mu                      sync.Mutex
 	consumers               map[uint64]*generatedTraceConsumer
 	withoutSpanDestinations bool
+	managedAOConsumer       *generatedTraceConsumer
 }
 
 func (pipelines *generatedTracePipelines) build(
@@ -104,9 +105,13 @@ func (pipelines *generatedTracePipelines) build(
 	pipelines.mu.Lock()
 	pipelines.consumers[generation] = consumer
 	pipelines.mu.Unlock()
-	return telemetry.V8GenerationPipelines{SpanPipelines: []telemetry.V8GenerationSpanPipeline{{
-		Destination: "otlp-all", Canonical: consumer,
-	}}}, nil
+	destinations := []telemetry.V8GenerationSpanPipeline{{Destination: "otlp-all", Canonical: consumer}}
+	if pipelines.managedAOConsumer != nil {
+		destinations = append(destinations, telemetry.V8GenerationSpanPipeline{
+			Destination: config.ObservabilityV8ManagedAOControl, Canonical: pipelines.managedAOConsumer,
+		})
+	}
+	return telemetry.V8GenerationPipelines{SpanPipelines: destinations}, nil
 }
 
 func (pipelines *generatedTracePipelines) consumer(t *testing.T, generation uint64) *generatedTraceConsumer {
@@ -1545,4 +1550,76 @@ func generatedTraceRecordAttributes(t *testing.T, record observability.Record) m
 		t.Fatalf("record attributes=%T", body["attributes"])
 	}
 	return attributes
+}
+
+func TestManagedAORequiredControlRespectsOperatorSampling(t *testing.T) {
+	for _, sampler := range []string{"always_off", "always_on", "parentbased_always_off"} {
+		t.Run(sampler, func(t *testing.T) {
+			testManagedAORequiredControlRespectsOperatorSampling(t, sampler)
+		})
+	}
+}
+
+func testManagedAORequiredControlRespectsOperatorSampling(t *testing.T, sampler string) {
+	t.Helper()
+	dependencies := newRuntimeTestDependencies(t)
+	base := generatedTracePlan(t, dependencies, 30, sampler, []observability.Bucket{observability.BucketGuardrailEvaluation})
+	cfg := &config.Config{DeploymentMode: "managed_enterprise"}
+	cfg.CiscoAIDefense.Endpoint = "https://inspect.example.cisco.com"
+	cfg.CiscoAIDefense.SetAOProxyEndpoint("https://otel.example.cisco.com")
+	cfg.CiscoAIDefense.SetAIDefenseGeneration(config.AIDefenseGeneration2)
+	plan, err := config.WithObservabilityV8ManagedAO(base, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ao := &generatedTraceConsumer{}
+	pipelines := &generatedTracePipelines{
+		consumers: make(map[uint64]*generatedTraceConsumer), managedAOConsumer: ao,
+	}
+	runtime := newGeneratedTraceRuntime(t, dependencies, pipelines, plan)
+	start := time.Now().UTC().Add(-time.Millisecond)
+	input := generatedGuardrailApplyInput(start, start.Add(time.Millisecond))
+	input.Envelope.Provenance.Producer = observability.ManagedAOInspectionProducer
+	input.AgentSurfaceID = observability.Present("urn:cisco:defenseclaw:v1:cmid:Device-A:product:openai.codex")
+	input.ProjectName = observability.Present("openai.codex")
+
+	ctx := t.Context()
+	if sampler == "parentbased_always_off" {
+		parent := trace.NewSpanContext(trace.SpanContextConfig{
+			TraceID: trace.TraceID{1}, SpanID: trace.SpanID{2}, TraceFlags: trace.FlagsSampled,
+		})
+		ctx = trace.ContextWithSpanContext(ctx, parent)
+	}
+	_, span, err := runtime.StartGuardrailApplyTrace(ctx, input)
+	if err != nil || span == nil {
+		t.Fatalf("required control was not sampled: %v", err)
+	}
+	if err := span.End(input); err != nil {
+		t.Fatal(err)
+	}
+	if spans := ao.snapshot(); len(spans) != 1 {
+		t.Fatalf("required control span count = %d, want 1", len(spans))
+	}
+	operator := pipelines.consumer(t, 1)
+	wantOperatorSpans := 1
+	if sampler == "always_off" {
+		wantOperatorSpans = 0
+	}
+	if count := len(operator.snapshot()); count != wantOperatorSpans {
+		t.Fatalf("operator inspection span count = %d, want %d for %s", count, wantOperatorSpans, sampler)
+	}
+
+	input.DefenseClawGuardrailEffectiveAction = observability.Present("allow")
+	_, allowed, err := runtime.StartGuardrailApplyTrace(t.Context(), input)
+	if err != nil || (allowed != nil) != (sampler == "always_on") {
+		t.Fatalf("clean allow did not follow ordinary root sampling: %v", err)
+	}
+	if allowed != nil {
+		if err := allowed.End(input); err != nil {
+			t.Fatal(err)
+		}
+		if len(operator.snapshot()) != 2 {
+			t.Fatal("sampled clean allow was lost from the operator destination")
+		}
+	}
 }

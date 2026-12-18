@@ -10,9 +10,11 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"go.opentelemetry.io/otel/attribute"
@@ -32,25 +34,28 @@ const (
 )
 
 type llmEventMeta struct {
-	Source             string
-	Provider           string
-	Model              string
-	ResponseModel      string
-	SessionID          string
-	RequestID          string
-	RunID              string
-	TurnID             string
-	MessageID          string
-	SourceEventID      string
-	SourceSequence     string
-	PromptID           string
-	ResponseID         string
-	ResponseIDReported bool
-	AgentID            string
-	AgentName          string
-	AgentType          string
-	RootAgentID        string
-	ParentAgentID      string
+	Source        string
+	Provider      string
+	Model         string
+	ResponseModel string
+	SessionID     string
+	RequestID     string
+	RunID         string
+	TurnID        string
+	// Inferred turn boundaries describe hook order, not a reported completion identity.
+	PromptTurnInferred   bool
+	PromptModelRequestID string
+	MessageID            string
+	SourceEventID        string
+	SourceSequence       string
+	PromptID             string
+	ResponseID           string
+	ResponseIDReported   bool
+	AgentID              string
+	AgentName            string
+	AgentType            string
+	RootAgentID          string
+	ParentAgentID        string
 	// ParentAgentReported distinguishes an upstream-native parent identity from
 	// the deterministic placeholder synthesized for parent-session-only hooks.
 	ParentAgentReported bool
@@ -619,8 +624,9 @@ func streamLLMEventMeta(r *EventRouter, sessionID, runID, provider, model, agent
 	}
 }
 
-func (a *APIServer) emitCodexHookLLMEvent(ctx context.Context, req codexHookRequest, _ []string, rawPayload []byte) {
+func (a *APIServer) emitCodexHookLLMEvent(ctx context.Context, req codexHookRequest, normalized *agentHookRequest, rawPayload []byte) {
 	meta := hookLLMEventMeta(ctx, "codex", req.SessionID, req.TurnID, req.Model, req.Source, req.AgentID, payloadString(req.Payload, "agent_name"), req.AgentType, req.Payload)
+	meta.applyHookPromptEvidence(normalized)
 	meta.ToolID = req.ToolUseID
 	meta.ToolName = codexToolName(req)
 	meta = applyHookEventMeta(meta, req.HookEventName, req.Payload)
@@ -658,8 +664,7 @@ func (a *APIServer) emitCodexHookLLMEvent(ctx context.Context, req codexHookRequ
 		a.rememberHookSessionState(ctx, meta)
 	case "UserPromptSubmit":
 		meta.PromptID = hookPromptID("codex", req.SessionID, req.TurnID, req.Prompt, rawPayload)
-		promptID := a.emitLLMPromptEventV8(ctx, meta, req.Prompt, rawPayload)
-		a.rememberHookPromptID(ctx, "codex", req.SessionID, req.TurnID, promptID)
+		a.emitLLMPromptEventV8(ctx, meta, req.Prompt, rawPayload)
 		a.rememberHookLLMSpanPrompt(ctx, meta, req.Prompt)
 		captureHookPrompt(ctx, meta)
 		a.rememberHookSessionState(ctx, meta)
@@ -673,7 +678,7 @@ func (a *APIServer) emitCodexHookLLMEvent(ctx context.Context, req codexHookRequ
 		a.rememberHookLLMSpanPrompt(ctx, meta, prompt)
 		a.rememberHookSessionState(ctx, meta)
 	case "PreToolUse", "PermissionRequest":
-		meta.PromptID = firstNonEmpty(a.lastHookPromptIDForTurn(ctx, "codex", req.SessionID, req.TurnID), a.lastHookPromptID(ctx, "codex", req.SessionID), promptIDForTurn("codex", req.SessionID, req.TurnID))
+		meta.PromptID = a.pendingHookPromptID(ctx, meta)
 		meta.ToolID = req.ToolUseID
 		meta.DestinationApp = hookToolDestinationApp(payloadString(req.Payload, "mcp_server_name"), codexToolName(req))
 		a.emitToolInvocationEventV8(ctx, meta, "call", codexToolName(req), stringFromJSONRaw(codexToolArgs(req)), "", nil)
@@ -682,7 +687,7 @@ func (a *APIServer) emitCodexHookLLMEvent(ctx context.Context, req codexHookRequ
 		invocationID := a.rememberHookToolInvocation(meta, codexToolName(req), stringFromJSONRaw(codexToolArgs(req)))
 		captureHookToolCall(ctx, meta, codexToolName(req), stringFromJSONRaw(codexToolArgs(req)), invocationID)
 	case "PostToolUse":
-		meta.PromptID = firstNonEmpty(a.lastHookPromptIDForTurn(ctx, "codex", req.SessionID, req.TurnID), a.lastHookPromptID(ctx, "codex", req.SessionID), promptIDForTurn("codex", req.SessionID, req.TurnID))
+		meta.PromptID = a.pendingHookPromptID(ctx, meta)
 		meta.ToolID = req.ToolUseID
 		meta.DestinationApp = hookToolDestinationApp(payloadString(req.Payload, "mcp_server_name"), codexToolName(req))
 		arguments := stringFromJSONRaw(codexToolArgs(req))
@@ -697,10 +702,8 @@ func (a *APIServer) emitCodexHookLLMEvent(ctx context.Context, req codexHookRequ
 		if strings.TrimSpace(req.LastAssistantMessage) == "" {
 			return
 		}
-		meta.PromptID = firstNonEmpty(a.lastHookPromptIDForTurn(ctx, "codex", req.SessionID, req.TurnID), a.lastHookPromptID(ctx, "codex", req.SessionID), promptIDForTurn("codex", req.SessionID, req.TurnID))
 		meta.ResponseID = stableLLMEventID("response", "codex", req.SessionID, req.TurnID)
-		completionContext := a.emitHookLLMSpan(ctx, meta, req.LastAssistantMessage)
-		a.emitLLMResponseEventV8(completionContext, meta, req.LastAssistantMessage, string(rawPayload), nil)
+		a.emitHookLLMCompletion(ctx, meta, req.LastAssistantMessage, string(rawPayload), nil)
 	}
 }
 
@@ -735,6 +738,7 @@ func (a *APIServer) emitAgentHookLLMEvent(ctx context.Context, req agentHookRequ
 	}
 	model := payloadString(req.Payload, "model")
 	meta := hookLLMEventMeta(ctx, source, req.SessionID, req.TurnID, model, source, req.AgentID, req.AgentName, req.AgentType, req.Payload)
+	meta.applyHookPromptEvidence(&req)
 	meta.ToolID = firstString(req.Payload, "tool_use_id", "toolUseId", "tool_call_id", "toolCallId")
 	meta.ToolName = req.ToolName
 	meta = applyHookEventMeta(meta, req.HookEventName, req.Payload)
@@ -776,8 +780,7 @@ func (a *APIServer) emitAgentHookLLMEvent(ctx context.Context, req agentHookRequ
 	case isPromptLikeEvent(req.HookEventName):
 		prompt := req.Content
 		meta.PromptID = hookPromptID(source, req.SessionID, req.TurnID, prompt, rawPayload)
-		promptID := a.emitLLMPromptEventV8(ctx, meta, prompt, rawPayload)
-		a.rememberHookPromptID(ctx, source, req.SessionID, req.TurnID, promptID)
+		a.emitLLMPromptEventV8(ctx, meta, prompt, rawPayload)
 		a.rememberHookLLMSpanPrompt(ctx, meta, prompt)
 		captureHookPrompt(ctx, meta)
 		a.rememberHookSessionState(ctx, meta)
@@ -786,20 +789,10 @@ func (a *APIServer) emitAgentHookLLMEvent(ctx context.Context, req agentHookRequ
 		if response == "" {
 			return
 		}
-		meta.PromptID = firstNonEmpty(
-			a.lastHookPromptIDForTurn(ctx, source, req.SessionID, req.TurnID),
-			a.lastHookPromptID(ctx, source, req.SessionID),
-			promptIDForTurn(source, req.SessionID, req.TurnID),
-		)
 		meta.ResponseID = stableLLMEventID("response", source, req.SessionID, req.TurnID)
-		completionContext := a.emitHookLLMSpan(ctx, meta, response)
-		a.emitLLMResponseEventV8(completionContext, meta, response, string(rawPayload), nil)
+		a.emitHookLLMCompletion(ctx, meta, response, string(rawPayload), nil)
 	case isGenericToolInspectionEvent(req.HookEventName):
-		meta.PromptID = firstNonEmpty(
-			a.lastHookPromptIDForTurn(ctx, source, req.SessionID, req.TurnID),
-			a.lastHookPromptID(ctx, source, req.SessionID),
-			promptIDForTurn(source, req.SessionID, req.TurnID),
-		)
+		meta.PromptID = a.pendingHookPromptID(ctx, meta)
 		meta.ToolID = firstString(req.Payload, "tool_use_id", "toolUseId", "tool_call_id", "toolCallId")
 		meta.DestinationApp = hookToolDestinationApp(payloadString(req.Payload, "mcp_server_name"), req.ToolName)
 		a.emitToolInvocationEventV8(ctx, meta, "call", req.ToolName, stringFromJSONRaw(req.ToolArgs), "", nil)
@@ -809,11 +802,7 @@ func (a *APIServer) emitAgentHookLLMEvent(ctx context.Context, req agentHookRequ
 		captureHookToolCall(ctx, meta, req.ToolName, stringFromJSONRaw(req.ToolArgs), invocationID)
 		a.emitInferredDelegatedAgentTransitions(ctx, meta, req.ToolName, stringFromJSONRaw(req.ToolArgs), true)
 	case isResultLikeEvent(req.HookEventName):
-		meta.PromptID = firstNonEmpty(
-			a.lastHookPromptIDForTurn(ctx, source, req.SessionID, req.TurnID),
-			a.lastHookPromptID(ctx, source, req.SessionID),
-			promptIDForTurn(source, req.SessionID, req.TurnID),
-		)
+		meta.PromptID = a.pendingHookPromptID(ctx, meta)
 		meta.ToolID = firstString(req.Payload, "tool_use_id", "toolUseId", "tool_call_id", "toolCallId")
 		meta.DestinationApp = hookToolDestinationApp(payloadString(req.Payload, "mcp_server_name"), req.ToolName)
 		spawnPhase := hookSpawnIntentCompleted
@@ -829,13 +818,14 @@ func (a *APIServer) emitAgentHookLLMEvent(ctx context.Context, req agentHookRequ
 	}
 }
 
-func (a *APIServer) emitClaudeCodeHookLLMEvent(ctx context.Context, req claudeCodeHookRequest, _ []string, rawPayload []byte) {
+func (a *APIServer) emitClaudeCodeHookLLMEvent(ctx context.Context, req claudeCodeHookRequest, normalized *agentHookRequest, rawPayload []byte) {
 	if req.HookEventName != "MessageDisplay" {
 		// Any other event of the session ends the messages it displayed:
 		// write them before this event's own records (GAP-0511).
 		a.flushClaudeCodeDisplays(ctx, req.SessionID)
 	}
 	meta := hookLLMEventMeta(ctx, "claudecode", req.SessionID, req.TurnID, req.Model, req.Source, req.AgentID, payloadString(req.Payload, "agent_name"), req.AgentType, req.Payload)
+	meta.applyHookPromptEvidence(normalized)
 	meta.ToolID = req.ToolUseID
 	meta.ToolName = claudeCodeToolName(req)
 	var batchCalls []claudeCodeBatchCall
@@ -899,9 +889,8 @@ func (a *APIServer) emitClaudeCodeHookLLMEvent(ctx context.Context, req claudeCo
 	case "UserPromptSubmit", "UserPromptExpansion":
 		prompt := claudeCodePromptContent(req)
 		meta.PromptID = hookPromptID("claudecode", req.SessionID, "", prompt, rawPayload)
-		promptID := a.emitLLMPromptEventV8(ctx, meta, prompt, rawPayload)
-		a.rememberHookPromptID(ctx, "claudecode", req.SessionID, "", promptID)
-		a.rememberHookLLMSpanPrompt(ctx, meta, prompt)
+		a.emitLLMPromptEventV8(ctx, meta, prompt, rawPayload)
+		a.rememberHookLLMSpanPromptEvent(ctx, meta, prompt, req.HookEventName)
 		captureHookPrompt(ctx, meta)
 		a.rememberHookSessionState(ctx, meta)
 	case "MessageDisplay":
@@ -909,7 +898,7 @@ func (a *APIServer) emitClaudeCodeHookLLMEvent(ctx context.Context, req claudeCo
 		if req.Delta == "" && !req.DisplayFinal {
 			return
 		}
-		meta.PromptID = a.lastHookPromptID(ctx, "claudecode", req.SessionID)
+		meta.PromptID = a.pendingHookPromptID(ctx, meta)
 		meta.ResponseID = firstNonEmpty(req.MessageID, stableLLMEventID("response", "claudecode", req.SessionID, req.TurnID))
 		meta.ResponseIDReported = strings.TrimSpace(req.MessageID) != ""
 		// One row per message, not per chunk: redaction runs per record,
@@ -923,7 +912,7 @@ func (a *APIServer) emitClaudeCodeHookLLMEvent(ctx context.Context, req claudeCo
 		a.rememberHookLLMSpanPrompt(ctx, meta, prompt)
 		a.rememberHookSessionState(ctx, meta)
 	case "PreToolUse", "PermissionRequest":
-		meta.PromptID = a.lastHookPromptID(ctx, "claudecode", req.SessionID)
+		meta.PromptID = a.pendingHookPromptID(ctx, meta)
 		meta.ToolID = req.ToolUseID
 		meta.DestinationApp = hookToolDestinationApp(req.MCPServerName, claudeCodeToolName(req))
 		a.emitToolInvocationEventV8(ctx, meta, "call", claudeCodeToolName(req), stringFromJSONRaw(claudeCodeToolArgs(req)), "", nil)
@@ -932,7 +921,7 @@ func (a *APIServer) emitClaudeCodeHookLLMEvent(ctx context.Context, req claudeCo
 		invocationID := a.rememberHookToolInvocation(meta, claudeCodeToolName(req), stringFromJSONRaw(claudeCodeToolArgs(req)))
 		captureHookToolCall(ctx, meta, claudeCodeToolName(req), stringFromJSONRaw(claudeCodeToolArgs(req)), invocationID)
 	case "PermissionDenied":
-		meta.PromptID = a.lastHookPromptID(ctx, "claudecode", req.SessionID)
+		meta.PromptID = a.pendingHookPromptID(ctx, meta)
 		meta.ToolID = req.ToolUseID
 		meta.DestinationApp = hookToolDestinationApp(req.MCPServerName, claudeCodeToolName(req))
 		arguments := stringFromJSONRaw(claudeCodeToolArgs(req))
@@ -941,7 +930,7 @@ func (a *APIServer) emitClaudeCodeHookLLMEvent(ctx context.Context, req claudeCo
 		completionContext := a.emitHookToolSpan(ctx, meta, claudeCodeToolName(req), arguments, output, nil)
 		a.emitToolInvocationEventV8(completionContext, meta, "result", claudeCodeToolName(req), arguments, output, nil)
 	case "PostToolUse", "PostToolUseFailure":
-		meta.PromptID = a.lastHookPromptID(ctx, "claudecode", req.SessionID)
+		meta.PromptID = a.pendingHookPromptID(ctx, meta)
 		meta.ToolID = req.ToolUseID
 		meta.DestinationApp = hookToolDestinationApp(req.MCPServerName, claudeCodeToolName(req))
 		arguments := stringFromJSONRaw(claudeCodeToolArgs(req))
@@ -964,7 +953,7 @@ func (a *APIServer) emitClaudeCodeHookLLMEvent(ctx context.Context, req claudeCo
 		// A tool_batch record listing its calls (claudeCodeToolBatch). It
 		// spawns nothing: the Agent calls it lists had their own PreToolUse
 		// and PostToolUse.
-		meta.PromptID = a.lastHookPromptID(ctx, "claudecode", req.SessionID)
+		meta.PromptID = a.pendingHookPromptID(ctx, meta)
 		meta.DestinationApp = hookToolDestinationApp(req.MCPServerName, meta.ToolName)
 		arguments := claudeCodeToolBatchArguments(batchCalls)
 		output := redactReturnedCredentialTelemetry(claudeCodeToolOutput(req))
@@ -972,19 +961,15 @@ func (a *APIServer) emitClaudeCodeHookLLMEvent(ctx context.Context, req claudeCo
 		a.emitToolInvocationEventV8(completionContext, meta, "result", meta.ToolName, arguments, output, nil)
 	case "StopFailure":
 		if strings.TrimSpace(req.LastAssistantMessage) != "" {
-			meta.PromptID = a.lastHookPromptID(ctx, "claudecode", req.SessionID)
 			meta.ResponseID = stableLLMEventID("response", "claudecode", req.SessionID, req.TurnID, "failure")
-			completionContext := a.emitHookLLMSpan(ctx, meta, req.LastAssistantMessage)
-			a.emitLLMResponseEventV8(completionContext, meta, req.LastAssistantMessage, string(rawPayload), []string{"error"})
+			a.emitHookLLMCompletion(ctx, meta, req.LastAssistantMessage, string(rawPayload), []string{"error"})
 		}
 	case "Stop", "SubagentStop", "SessionEnd":
 		if strings.TrimSpace(req.LastAssistantMessage) == "" {
 			return
 		}
-		meta.PromptID = a.lastHookPromptID(ctx, "claudecode", req.SessionID)
 		meta.ResponseID = stableLLMEventID("response", "claudecode", req.SessionID)
-		completionContext := a.emitHookLLMSpan(ctx, meta, req.LastAssistantMessage)
-		a.emitLLMResponseEventV8(completionContext, meta, req.LastAssistantMessage, string(rawPayload), nil)
+		a.emitHookLLMCompletion(ctx, meta, req.LastAssistantMessage, string(rawPayload), nil)
 	}
 }
 
@@ -1462,10 +1447,54 @@ const hookLLMSpanMaxContentBytes = 32 * 1024
 type hookLLMSpanPrompt struct {
 	meta             llmEventMeta
 	content          string
+	promptEvent      string
+	deliveryAliases  []hookPromptDeliveryIdentity
 	redactionEnabled *bool
 	originalBytes    int64
 	truncated        bool
 	startedAt        time.Time
+}
+
+type hookPromptDeliveryIdentity struct {
+	traceEventID string
+	promptID     string
+}
+
+const maxHookPromptDeliveryAliases = 8
+
+func hookPromptDeliveryIdentityFromMeta(meta llmEventMeta) (hookPromptDeliveryIdentity, bool) {
+	identity := hookPromptDeliveryIdentity{
+		traceEventID: strings.TrimSpace(meta.TraceEventID),
+		promptID:     strings.TrimSpace(meta.PromptID),
+	}
+	return identity, identity.traceEventID != "" && identity.promptID != ""
+}
+
+func (prompt *hookLLMSpanPrompt) rememberDeliveryAlias(meta llmEventMeta) {
+	identity, ok := hookPromptDeliveryIdentityFromMeta(meta)
+	if !ok {
+		return
+	}
+	for _, alias := range prompt.deliveryAliases {
+		if alias == identity {
+			return
+		}
+	}
+	if len(prompt.deliveryAliases) >= maxHookPromptDeliveryAliases {
+		prompt.deliveryAliases = slices.Delete(prompt.deliveryAliases, 0, 1)
+	}
+	prompt.deliveryAliases = append(prompt.deliveryAliases, identity)
+}
+
+func (prompt hookLLMSpanPrompt) matchesDelivery(meta llmEventMeta) bool {
+	identity, ok := hookPromptDeliveryIdentityFromMeta(meta)
+	if !ok {
+		return false
+	}
+	if candidate, candidateOK := hookPromptDeliveryIdentityFromMeta(prompt.meta); candidateOK && candidate == identity {
+		return true
+	}
+	return slices.Contains(prompt.deliveryAliases, identity)
 }
 
 // hookLLMSpanUsage is the bounded correlation bridge between connector-native
@@ -1777,7 +1806,7 @@ func hookSnapshotIsSameOperation(snapshot, meta llmEventMeta) bool {
 // prepareHookLifecycleTransition atomically decides whether a normalized
 // lifecycle transition is first-seen before advancing its per-execution phase
 // cursor. Exact replays reuse the first transition's logical metadata while
-// retaining the current delivery's trace anchor for raw lifecycle logging.
+// retaining the current delivery's trace anchor and prompt-matching evidence.
 func (a *APIServer) prepareHookLifecycleTransition(meta llmEventMeta) (llmEventMeta, bool) {
 	meta = hookPhaseDefaults(meta)
 	cursorKey := hookPhaseStateKey(meta)
@@ -1796,6 +1825,8 @@ func (a *APIServer) prepareHookLifecycleTransition(meta llmEventMeta) (llmEventM
 		canonical := cached.canonicalMeta
 		canonical.TraceEventID = meta.TraceEventID
 		canonical.AvcAgent = meta.AvcAgent
+		canonical.PromptModelRequestID = meta.PromptModelRequestID
+		canonical.PromptTurnInferred = meta.PromptTurnInferred || canonical.TurnID != meta.TurnID
 		return canonical, false
 	}
 
@@ -2541,7 +2572,18 @@ func boundedHookLLMSpanContent(content string) string {
 	if len(content) <= hookLLMSpanMaxContentBytes {
 		return content
 	}
-	return strings.ToValidUTF8(content[:hookLLMSpanMaxContentBytes], "\uFFFD")
+	prefix := content[:hookLLMSpanMaxContentBytes]
+	clipped := strings.ToValidUTF8(prefix, "\uFFFD")
+	if len(clipped) <= hookLLMSpanMaxContentBytes {
+		return clipped
+	}
+	// A clipped rune can expand to a three-byte replacement.
+	for i := hookLLMSpanMaxContentBytes; i > 0; i-- {
+		if utf8.RuneStart(clipped[i]) {
+			return clipped[:i]
+		}
+	}
+	return ""
 }
 
 func hookLLMSpanPromptKeys(meta llmEventMeta) []string {
@@ -2646,23 +2688,6 @@ func (a *APIServer) takeHookLLMSpanUsage(meta llmEventMeta) hookLLMSpanUsage {
 	return selected
 }
 
-func putBoundedHookLLMSpanPrompt(
-	m map[string]hookLLMSpanPrompt,
-	order *[]string,
-	key string,
-	value hookLLMSpanPrompt,
-) {
-	if _, exists := m[key]; !exists {
-		for len(m) >= hookPromptCacheMaxEntries && len(*order) > 0 {
-			oldest := (*order)[0]
-			*order = (*order)[1:]
-			delete(m, oldest)
-		}
-		*order = append(*order, key)
-	}
-	m[key] = value
-}
-
 func putBoundedStructKey(m map[string]struct{}, order *[]string, key string, maxEntries int) {
 	if _, exists := m[key]; exists {
 		return
@@ -2688,92 +2713,380 @@ func putBoundedFloatKey(m map[string]float64, order *[]string, key string, maxEn
 	*order = append(*order, key)
 }
 
-func deleteHookLLMSpanPrompt(m map[string]hookLLMSpanPrompt, order *[]string, key string) {
-	if _, exists := m[key]; !exists {
-		return
+// The byte budget is per execution, so overlaps cannot multiply the previous
+// prompt cache's retained content. The count also bounds small prompt metadata.
+const maxPendingHookPrompts = 8
+
+type hookPromptScope struct {
+	source, session, agent, execution, account string
+}
+
+type pendingHookPrompts struct {
+	items                   []hookLLMSpanPrompt
+	bytes                   int
+	omitted                 int
+	latestSubmissionOmitted bool
+	unmatchedStops          int // discarded inputs that may still produce an unkeyed Stop
+	discardedEvidence       []hookLLMSpanPrompt
+}
+
+func (pending *pendingHookPrompts) rememberDiscardedEvidence(snapshot hookLLMSpanPrompt) {
+	snapshot.content = ""
+	snapshot.originalBytes = 0
+	snapshot.redactionEnabled = nil
+	if len(pending.discardedEvidence) >= maxPendingHookPrompts {
+		pending.discardedEvidence = slices.Delete(pending.discardedEvidence, 0, 1)
 	}
-	delete(m, key)
-	for i, candidate := range *order {
-		if candidate == key {
-			copy((*order)[i:], (*order)[i+1:])
-			*order = (*order)[:len(*order)-1]
-			return
+	pending.discardedEvidence = append(pending.discardedEvidence, snapshot)
+}
+
+func (prompt hookLLMSpanPrompt) matchesReportedCompletion(meta llmEventMeta) bool {
+	if prompt.matchesDelivery(meta) {
+		return true
+	}
+	request, candidateRequest := strings.TrimSpace(meta.PromptModelRequestID), strings.TrimSpace(prompt.meta.PromptModelRequestID)
+	if request != "" && candidateRequest != "" {
+		return request == candidateRequest
+	}
+	turn, candidateTurn := hookPromptTurn(meta), hookPromptTurn(prompt.meta)
+	return turn != "" && candidateTurn != "" && turn == candidateTurn
+}
+
+func (pending *pendingHookPrompts) retireDiscardedEvidence(meta llmEventMeta) bool {
+	match := -1
+	for i, candidate := range pending.discardedEvidence {
+		if !candidate.matchesReportedCompletion(meta) {
+			continue
 		}
+		if match >= 0 {
+			return false
+		}
+		match = i
+	}
+	if match < 0 || pending.unmatchedStops == 0 {
+		return false
+	}
+	pending.discardedEvidence = slices.Delete(pending.discardedEvidence, match, match+1)
+	pending.unmatchedStops--
+	if pending.unmatchedStops == 0 {
+		pending.discardedEvidence = nil
+	}
+	return true
+}
+
+func (pending *pendingHookPrompts) retireUnkeyedDiscarded() bool {
+	if pending.unmatchedStops == 0 {
+		return false
+	}
+	pending.unmatchedStops--
+	if len(pending.discardedEvidence) > 0 {
+		pending.discardedEvidence = slices.Delete(pending.discardedEvidence, 0, 1)
+	}
+	if pending.unmatchedStops == 0 {
+		pending.discardedEvidence = nil
+	}
+	return true
+}
+
+func hookLLMPromptScope(ctx context.Context, meta llmEventMeta) hookPromptScope {
+	source, session := strings.TrimSpace(meta.Source), strings.TrimSpace(meta.SessionID)
+	if source == "" || session == "" {
+		return hookPromptScope{}
+	}
+	scope := hookPromptScope{
+		source:    source,
+		session:   hookPromptSessionKey(ctx, session),
+		agent:     firstNonEmpty(meta.AgentID, agentNodeID(meta.AgentIdentityID, source, session, "root")),
+		execution: strings.TrimSpace(meta.ExecutionID),
+	}
+	if user := hookAgentIdentityUser(ctx); user.Verified {
+		scope.account = user.ID
+	}
+	return scope
+}
+
+func newHookLLMSpanPrompt(ctx context.Context, meta llmEventMeta, prompt string) hookLLMSpanPrompt {
+	bounded := boundedHookLLMSpanContent(prompt)
+	return hookLLMSpanPrompt{
+		meta: meta, content: bounded, redactionEnabled: redactionDecisionFromContext(ctx),
+		originalBytes: int64(len(prompt)), truncated: len(bounded) < len(prompt), startedAt: time.Now(),
 	}
 }
 
-// rememberHookLLMSpanPrompt retains the latest prompt only until the matching
-// Stop event arrives. Content remains in process memory, is size-bounded, and
-// still passes through telemetry.SetGenAIInput's persistent-sink redaction
-// before it can enter an exported span.
+// rememberHookLLMSpanPrompt retains each logical input in arrival order.
+// Its content still passes through the destination's existing redaction.
 func (a *APIServer) rememberHookLLMSpanPrompt(ctx context.Context, meta llmEventMeta, prompt string) {
+	a.rememberHookLLMSpanPromptEvent(ctx, meta, prompt, "")
+}
+
+// rememberHookLLMSpanPromptEvent keeps Claude Code's separately observable
+// slash-command submission and expansion in one pending completion slot.
+func (a *APIServer) rememberHookLLMSpanPromptEvent(ctx context.Context, meta llmEventMeta, prompt, event string) {
 	if a == nil || strings.TrimSpace(prompt) == "" {
 		return
 	}
-	keys := hookLLMSpanPromptKeys(meta)
-	if len(keys) == 0 {
+	scope := hookLLMPromptScope(ctx, meta)
+	if scope.source == "" || scope.session == "" {
 		return
 	}
-	bounded := boundedHookLLMSpanContent(prompt)
-	snapshot := hookLLMSpanPrompt{
-		meta: meta, content: bounded, redactionEnabled: redactionDecisionFromContext(ctx), originalBytes: int64(len(prompt)),
-		truncated: len(bounded) < len(prompt), startedAt: time.Now(),
-	}
+	snapshot := newHookLLMSpanPrompt(ctx, meta, prompt)
+	snapshot.promptEvent = event
 	a.llmPromptMu.Lock()
 	defer a.llmPromptMu.Unlock()
 	if a.hookLLMSpanPrompts == nil {
-		a.hookLLMSpanPrompts = make(map[string]hookLLMSpanPrompt)
+		a.hookLLMSpanPrompts = make(map[hookPromptScope]pendingHookPrompts)
 	}
-	for _, key := range keys {
-		putBoundedHookLLMSpanPrompt(
-			a.hookLLMSpanPrompts, &a.hookLLMSpanPromptOrder, key, snapshot,
-		)
+	pending, exists := a.hookLLMSpanPrompts[scope]
+	if event == "UserPromptExpansion" && pending.latestSubmissionOmitted {
+		return
+	}
+	if event == "UserPromptExpansion" && len(pending.items) > 0 {
+		lastIndex := len(pending.items) - 1
+		last := pending.items[lastIndex]
+		if (last.promptEvent == "UserPromptSubmit" || last.promptEvent == "UserPromptExpansion") &&
+			sameHookPromptLogicalTurn(last.meta, meta) {
+			last.rememberDeliveryAlias(meta)
+			pending.items[lastIndex] = last
+			a.hookLLMSpanPrompts[scope] = pending
+			return
+		}
+	}
+	if !exists {
+		if len(a.hookLLMSpanPrompts) >= hookPromptCacheMaxEntries {
+			delete(a.hookLLMSpanPrompts, a.hookLLMSpanPromptOrder[0])
+			a.hookLLMSpanPromptOrder = slices.Delete(a.hookLLMSpanPromptOrder, 0, 1)
+		}
+		a.hookLLMSpanPromptOrder = append(a.hookLLMSpanPromptOrder, scope)
+	}
+	if len(pending.items) >= maxPendingHookPrompts || pending.bytes+len(snapshot.content) > hookLLMSpanMaxContentBytes {
+		pending.omitted++
+		pending.rememberDiscardedEvidence(snapshot)
+		pending.latestSubmissionOmitted = true
+	} else {
+		pending.items = append(pending.items, snapshot)
+		pending.bytes += len(snapshot.content)
+		pending.latestSubmissionOmitted = false
+	}
+	a.hookLLMSpanPrompts[scope] = pending
+}
+
+func sameHookPromptLogicalTurn(first, second llmEventMeta) bool {
+	firstTurn, secondTurn := hookPromptTurn(first), hookPromptTurn(second)
+	if firstTurn != "" || secondTurn != "" {
+		if firstTurn == "" || firstTurn != secondTurn {
+			return false
+		}
+	}
+	firstRequest, secondRequest := first.PromptModelRequestID, second.PromptModelRequestID
+	if firstRequest != "" || secondRequest != "" {
+		return firstRequest != "" && firstRequest == secondRequest
+	}
+	return true
+}
+
+func (meta *llmEventMeta) applyHookPromptEvidence(req *agentHookRequest) {
+	if req == nil {
+		return
+	}
+	switch req.CorrelationOrigins[connector.CorrelationTargetTurn] {
+	case connector.CorrelationOriginReported, connector.CorrelationOriginTraceExact:
+		meta.TurnID = firstNonEmpty(req.TurnID, meta.TurnID)
+	case connector.CorrelationOriginInferred, connector.CorrelationOriginDerived, connector.CorrelationOriginMinted:
+		meta.PromptTurnInferred = meta.TurnID == req.TurnID
+	}
+	if req.CorrelationOrigins[connector.CorrelationTargetModelRequest] == connector.CorrelationOriginReported {
+		meta.PromptModelRequestID = req.ModelRequestID
 	}
 }
 
-// takeHookLLMSpanPrompt atomically takes the best prompt snapshot: exact
-// source/session/turn first, then the latest source/session prompt. It does not
-// suppress repeated completions. Only the durable correlation receipt layer
-// may suppress an exact delivery replay; without an exact, profile-declared
-// receipt key, identical responses are independent observations.
-func (a *APIServer) takeHookLLMSpanPrompt(meta llmEventMeta, response string) (hookLLMSpanPrompt, bool) {
+func hookPromptTurn(meta llmEventMeta) string {
+	if meta.PromptTurnInferred {
+		return ""
+	}
+	return strings.TrimSpace(meta.TurnID)
+}
+
+// matchReported prefers the gateway's delivery ID for a prompt blocked in that
+// same hook, then a reported model request or turn. It never uses session-only
+// fallback.
+func (pending pendingHookPrompts) matchReported(meta llmEventMeta) int {
+	if pending.omitted > 0 {
+		return -1
+	}
+	match := -1
+	for i, candidate := range pending.items {
+		if candidate.matchesDelivery(meta) {
+			if match >= 0 {
+				return -1
+			}
+			match = i
+		}
+	}
+	if match >= 0 {
+		return match
+	}
+	turn := hookPromptTurn(meta)
+	modelRequest := meta.PromptModelRequestID
+	rank := 0
+	for i, candidate := range pending.items {
+		candidateTurn := hookPromptTurn(candidate.meta)
+		candidateRequest := candidate.meta.PromptModelRequestID
+		candidateRank := 0
+		switch {
+		case modelRequest != "" && candidateRequest != "":
+			if modelRequest == candidateRequest {
+				candidateRank = 3
+			}
+		case turn != "" && candidateTurn != "":
+			if turn == candidateTurn {
+				candidateRank = 2
+			}
+		}
+		if candidateRank > rank {
+			match, rank = i, candidateRank
+		} else if candidateRank != 0 && candidateRank == rank {
+			match = -1
+		}
+	}
+	return match
+}
+
+// match adds session-only fallback only for a single compatible input after
+// every completion debt from discarded inputs has drained.
+func (pending pendingHookPrompts) match(meta llmEventMeta) int {
+	if match := pending.matchReported(meta); match >= 0 {
+		return match
+	}
+	if pending.omitted > 0 || pending.unmatchedStops > 0 || len(pending.items) != 1 {
+		return -1
+	}
+	candidate := pending.items[0]
+	if request, candidateRequest := meta.PromptModelRequestID, candidate.meta.PromptModelRequestID; request != "" && candidateRequest != "" {
+		return -1
+	}
+	if turn, candidateTurn := hookPromptTurn(meta), hookPromptTurn(candidate.meta); turn != "" && candidateTurn != "" {
+		return -1
+	}
+	return 0
+}
+
+func (a *APIServer) pendingHookPromptID(ctx context.Context, meta llmEventMeta) string {
+	scope := hookLLMPromptScope(ctx, meta)
+	a.llmPromptMu.Lock()
+	defer a.llmPromptMu.Unlock()
+	pending := a.hookLLMSpanPrompts[scope]
+	if i := pending.match(meta); i >= 0 {
+		return pending.items[i].meta.PromptID
+	}
+	return ""
+}
+
+// takeHookLLMSpanPromptWithEvidence consumes a pending prompt only when the
+// completion reports delivery, request, or turn evidence. It is used when a
+// notification already carries its own prompt so session-only fallback cannot
+// consume an unrelated native-hook prompt.
+func (a *APIServer) takeHookLLMSpanPromptWithEvidence(ctx context.Context, meta llmEventMeta) hookLLMSpanPrompt {
+	scope := hookLLMPromptScope(ctx, meta)
+	a.llmPromptMu.Lock()
+	defer a.llmPromptMu.Unlock()
+	pending, exists := a.hookLLMSpanPrompts[scope]
+	if !exists {
+		return hookLLMSpanPrompt{}
+	}
+	i := pending.matchReported(meta)
+	if i < 0 {
+		return hookLLMSpanPrompt{}
+	}
+	snapshot := pending.items[i]
+	pending.items = slices.Delete(pending.items, i, i+1)
+	pending.bytes -= len(snapshot.content)
+	if len(pending.items) == 0 && pending.omitted == 0 && pending.unmatchedStops == 0 {
+		delete(a.hookLLMSpanPrompts, scope)
+		if orderIndex := slices.Index(a.hookLLMSpanPromptOrder, scope); orderIndex >= 0 {
+			a.hookLLMSpanPromptOrder = slices.Delete(a.hookLLMSpanPromptOrder, orderIndex, orderIndex+1)
+		}
+	} else {
+		a.hookLLMSpanPrompts[scope] = pending
+	}
+	return snapshot
+}
+
+// takeHookLLMSpanPrompt consumes only a proven match. An unkeyed terminal
+// event with ambiguous inputs ends their fallback window. Keep a count of
+// discarded inputs until their possible Stops drain, including across an
+// empty prompt window. Reported turns can still match explicit evidence.
+func (a *APIServer) takeHookLLMSpanPrompt(ctx context.Context, meta llmEventMeta) hookLLMSpanPrompt {
+	scope := hookLLMPromptScope(ctx, meta)
 	a.llmPromptMu.Lock()
 	defer a.llmPromptMu.Unlock()
 
-	turnID := strings.TrimSpace(meta.TurnID)
-	var snapshot hookLLMSpanPrompt
-	for _, key := range hookLLMSpanPromptKeys(meta) {
-		candidate, exists := a.hookLLMSpanPrompts[key]
-		candidateTurnID := strings.TrimSpace(candidate.meta.TurnID)
-		if exists && turnID != "" && candidateTurnID != "" && candidateTurnID != turnID {
-			continue
-		}
-		if snapshot.content == "" && exists {
-			snapshot = candidate
-		}
-		// A later overlapping turn may already own the session-level key.
-		// Only consume aliases that still refer to the selected prompt.
-		if exists && candidate.meta.PromptID == snapshot.meta.PromptID {
-			deleteHookLLMSpanPrompt(
-				a.hookLLMSpanPrompts, &a.hookLLMSpanPromptOrder, key,
-			)
-		}
+	pending, exists := a.hookLLMSpanPrompts[scope]
+	if !exists {
+		return hookLLMSpanPrompt{}
 	}
-	return snapshot, true
+	var snapshot hookLLMSpanPrompt
+	unkeyed := hookPromptTurn(meta) == "" && meta.PromptModelRequestID == ""
+	if i := pending.match(meta); i >= 0 {
+		snapshot = pending.items[i]
+		pending.items = slices.Delete(pending.items, i, i+1)
+		pending.bytes -= len(snapshot.content)
+	} else if pending.omitted > 0 || unkeyed {
+		if pending.omitted > 0 {
+			// A discarded input may match any completion in this window.
+			for _, item := range pending.items {
+				pending.rememberDiscardedEvidence(item)
+			}
+			pending.unmatchedStops += len(pending.items) + pending.omitted
+			pending.items, pending.bytes, pending.omitted = nil, 0, 0
+		} else {
+			pending.items = slices.DeleteFunc(pending.items, func(item hookLLMSpanPrompt) bool {
+				if hookPromptTurn(item.meta) != "" || item.meta.PromptModelRequestID != "" {
+					return false
+				}
+				pending.bytes -= len(item.content)
+				pending.unmatchedStops++
+				pending.rememberDiscardedEvidence(item)
+				return true
+			})
+		}
+		retiredReported := pending.retireDiscardedEvidence(meta)
+		// An unkeyed Stop can account for one discarded input only when
+		// there is no other retained turn it could be reporting.
+		if !retiredReported && unkeyed && len(pending.items) == 0 {
+			pending.retireUnkeyedDiscarded()
+		}
+	} else {
+		pending.retireDiscardedEvidence(meta)
+	}
+	if len(pending.items) == 0 && pending.omitted == 0 && pending.unmatchedStops == 0 {
+		delete(a.hookLLMSpanPrompts, scope)
+		if i := slices.Index(a.hookLLMSpanPromptOrder, scope); i >= 0 {
+			a.hookLLMSpanPromptOrder = slices.Delete(a.hookLLMSpanPromptOrder, i, i+1)
+		}
+	} else {
+		a.hookLLMSpanPrompts[scope] = pending
+	}
+	return snapshot
 }
 
-// emitHookLLMSpan converts the prompt/Stop lifecycle exposed by Codex and
-// Claude Code hooks into one canonical GenAI chat span. General OTLP
-// destinations keep the complete operational graph; Galileo's destination
-// profile accepts this interoperable inference projection.
+func (a *APIServer) emitHookLLMCompletion(ctx context.Context, meta llmEventMeta, response, raw string, reasons []string) {
+	snapshot := a.takeHookLLMSpanPrompt(ctx, meta)
+	meta.PromptID = snapshot.meta.PromptID
+	correlated := a.emitHookLLMSpanWithPrompt(ctx, meta, snapshot, response)
+	a.emitLLMResponseEventV8(correlated, meta, response, raw, reasons)
+}
+
+// emitHookLLMSpan emits a canonical chat span for the current hook.
 func (a *APIServer) emitHookLLMSpan(ctx context.Context, meta llmEventMeta, response string) context.Context {
 	if a == nil || strings.TrimSpace(response) == "" {
 		return ctx
 	}
-	snapshot, emit := a.takeHookLLMSpanPrompt(meta, response)
-	if !emit {
-		return ctx
-	}
+	snapshot := a.takeHookLLMSpanPrompt(ctx, meta)
+	meta.PromptID = snapshot.meta.PromptID
+	return a.emitHookLLMSpanWithPrompt(ctx, meta, snapshot, response)
+}
+
+func (a *APIServer) emitHookLLMSpanWithPrompt(ctx context.Context, meta llmEventMeta, snapshot hookLLMSpanPrompt, response string) context.Context {
 	completionDirective := redactionDecisionFromContext(ctx)
 	spanCtx := ctx
 	// A chat span contains both the cached prompt and this completion. Apply the
@@ -2810,28 +3123,6 @@ func stricterHookRedactionDirective(first, second *bool) *bool {
 	return &enabled
 }
 
-// putBoundedPromptID inserts key=>value into m, ordered by insertion
-// in `order`. When the map exceeds maxSize, the oldest insert is
-// evicted. Caller must hold a.llmPromptMu.
-func putBoundedPromptID(m map[string]string, order *[]string, key, value string, maxSize int) {
-	if _, exists := m[key]; !exists {
-		if len(m) >= maxSize {
-			// Evict oldest. order may have stale entries that
-			// were already deleted; skip those.
-			for len(*order) > 0 {
-				oldest := (*order)[0]
-				*order = (*order)[1:]
-				if _, stillThere := m[oldest]; stillThere {
-					delete(m, oldest)
-					break
-				}
-			}
-		}
-		*order = append(*order, key)
-	}
-	m[key] = value
-}
-
 // Prompt correlation is scoped to the bound agent identity and sandbox.
 // An empty identity keeps Secure Client's existing cache behavior.
 func hookPromptSessionKey(ctx context.Context, sessionID string) string {
@@ -2841,47 +3132,6 @@ func hookPromptSessionKey(ctx context.Context, sessionID string) string {
 	}
 	return key
 }
-func (a *APIServer) rememberHookPromptID(ctx context.Context, source, sessionID, turnID, promptID string) {
-	if a == nil || source == "" || sessionID == "" || promptID == "" {
-		return
-	}
-	sessionID = hookPromptSessionKey(ctx, sessionID)
-	a.llmPromptMu.Lock()
-	defer a.llmPromptMu.Unlock()
-	if a.llmPromptBySourceSession == nil {
-		a.llmPromptBySourceSession = map[string]string{}
-	}
-	putBoundedPromptID(a.llmPromptBySourceSession, &a.llmPromptBySourceSessionOrder,
-		source+"\x00"+sessionID, promptID, hookPromptCacheMaxEntries)
-	if turnID != "" {
-		if a.llmPromptBySourceSessionTurn == nil {
-			a.llmPromptBySourceSessionTurn = map[string]string{}
-		}
-		putBoundedPromptID(a.llmPromptBySourceSessionTurn, &a.llmPromptBySourceSessionTurnOrder,
-			source+"\x00"+sessionID+"\x00"+turnID, promptID, hookPromptCacheMaxEntries)
-	}
-}
-
-func (a *APIServer) lastHookPromptID(ctx context.Context, source, sessionID string) string {
-	if a == nil || source == "" || sessionID == "" {
-		return ""
-	}
-	sessionID = hookPromptSessionKey(ctx, sessionID)
-	a.llmPromptMu.Lock()
-	defer a.llmPromptMu.Unlock()
-	return a.llmPromptBySourceSession[source+"\x00"+sessionID]
-}
-
-func (a *APIServer) lastHookPromptIDForTurn(ctx context.Context, source, sessionID, turnID string) string {
-	if a == nil || source == "" || sessionID == "" || turnID == "" {
-		return ""
-	}
-	sessionID = hookPromptSessionKey(ctx, sessionID)
-	a.llmPromptMu.Lock()
-	defer a.llmPromptMu.Unlock()
-	return a.llmPromptBySourceSessionTurn[source+"\x00"+sessionID+"\x00"+turnID]
-}
-
 func stringMapValue(m map[string]interface{}, key string) string {
 	v, ok := m[key]
 	if !ok || v == nil {

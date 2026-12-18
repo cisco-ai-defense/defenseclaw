@@ -28,6 +28,8 @@ type fakeCloudProvider struct {
 	mu              chan struct{}
 	tokens          []string
 	invalidateCount int32
+	afterInvalidate int32
+	operationBudget time.Duration
 }
 
 func newFakeCloudProvider(tokens ...string) *fakeCloudProvider {
@@ -52,6 +54,12 @@ func (p *fakeCloudProvider) Token(_ context.Context) (string, error) {
 }
 
 func (p *fakeCloudProvider) Refresh(_ context.Context) error { return nil }
+
+func (p *fakeCloudProvider) TokenAfterInvalidation(ctx context.Context, operationTimeout time.Duration) (string, error) {
+	atomic.AddInt32(&p.afterInvalidate, 1)
+	p.operationBudget = operationTimeout
+	return p.Token(ctx)
+}
 
 func (p *fakeCloudProvider) Invalidate() {
 	atomic.AddInt32(&p.invalidateCount, 1)
@@ -261,6 +269,9 @@ func TestDefenseClawInspect_UnauthorizedRefreshAndRetry(t *testing.T) {
 	}
 	if got := atomic.LoadInt32(&prov.invalidateCount); got != 1 {
 		t.Errorf("invalidateCount = %d, want 1", got)
+	}
+	if got := atomic.LoadInt32(&prov.afterInvalidate); got != 1 || prov.operationBudget != 3*time.Second {
+		t.Errorf("TokenAfterInvalidation calls/budget = %d/%s, want 1/3s", got, prov.operationBudget)
 	}
 	if len(seenAuths) != 2 {
 		t.Fatalf("captured auths = %v, want 2 entries", seenAuths)
