@@ -232,11 +232,21 @@ func (c *CiscoDefenseClawInspectClient) inspectAgent(
 const agentAccessDenyFindingID = "CISCO-ACCESS-POLICY-DENY"
 
 // normalizeAgentInspectResponse maps an AgentInspectResponse to a verdict.
-// Classifications, rules and is_redaction_enabled read as in v1. On top of
-// that: an access-policy deny blocks with its own reason, and an action this
-// client does not handle blocks, as the contract requires.
+// Classifications, rules and is_redaction_enabled read as in v1, and an
+// access-policy deny blocks with its own reason. A response whose action is
+// missing, or is one this client does not handle, is malformed: it yields no
+// verdict, and doInspectHTTP reports it as an invalid response, so the step
+// fails open as for any other AI Defense failure. Blocking it would hold every
+// step of a tenant hostage to a response shape this client does not know.
 func normalizeAgentInspectResponse(data map[string]interface{}) *ScanVerdict {
 	action := agentInspectAction(data["action"])
+	policy, _ := data["policy"].(map[string]interface{})
+	access, _ := policy["access"].(string)
+	denied := strings.EqualFold(strings.TrimSpace(access), "deny")
+	if !denied && action == "" {
+		logAgentUnhandledAction(data["action"])
+		return nil
+	}
 	// normalizeCiscoResponse reads only an untrimmed string action, so it
 	// gets a copy carrying the canonical one.
 	canonical := make(map[string]interface{}, len(data))
@@ -246,10 +256,8 @@ func normalizeAgentInspectResponse(data map[string]interface{}) *ScanVerdict {
 	canonical["action"] = action
 	verdict := normalizeCiscoResponse(canonical)
 	verdict.agentInspectSSPResults = agentInspectSSPResults(data["profile_results"])
-	policy, _ := data["policy"].(map[string]interface{})
-	access, _ := policy["access"].(string)
 
-	if strings.EqualFold(strings.TrimSpace(access), "deny") {
+	if denied {
 		logAgentAccessDeny(policy)
 		return &ScanVerdict{
 			Action:           "block",
@@ -262,37 +270,26 @@ func normalizeAgentInspectResponse(data map[string]interface{}) *ScanVerdict {
 		}
 	}
 
-	switch action {
-	case "allow":
-		if policy != nil && len(stringList(policy["profiles_run"])) == 0 {
-			logAgentAllowWithoutProfiles()
-		}
-		return verdict
-	case "block":
-		return verdict
-	case "redact":
-		// TODO(redact-action): v1 treats Redact as an alert, and so does this
-		// client. Applying redacted_content to the step is an open decision.
-		return verdict
+	if action == "allow" && policy != nil && len(stringList(policy["profiles_run"])) == 0 {
+		logAgentAllowWithoutProfiles()
 	}
-	return &ScanVerdict{
-		Action:                 "block",
-		Severity:               "HIGH",
-		Reason:                 "Cisco AI Defense returned an action this client does not handle",
-		agentInspectSSPResults: verdict.agentInspectSSPResults,
-		Findings:               verdict.Findings,
-		findingNames:           verdict.findingNames,
-		Scanner:                "ai-defense",
-		RedactionEnabled:       verdict.RedactionEnabled,
-	}
+	// TODO(redact-action): v1 treats Redact as an alert, and so does this
+	// client. Applying redacted_content to the step is an open decision.
+	return verdict
 }
 
-// agentInspectAction is the response action in lower case: the enum name, or
-// its number when a response encodes enums as numbers.
+// agentInspectAction is the response action in lower case: "allow", "block"
+// or "redact", from the enum name (with or without its ACTION_ prefix, in any
+// case) or from its number when a response encodes enums as numbers. Any
+// other value, a missing one included, is "".
 func agentInspectAction(value interface{}) string {
 	switch v := value.(type) {
 	case string:
-		return strings.ToLower(strings.TrimSpace(v))
+		action := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(v)), "action_")
+		switch action {
+		case "allow", "block", "redact":
+			return action
+		}
 	case float64:
 		switch v {
 		case 1:
@@ -304,6 +301,33 @@ func agentInspectAction(value interface{}) string {
 		}
 	}
 	return ""
+}
+
+// agentUnhandledActionLast throttles the diagnostic for a response action this
+// client cannot read, which repeats on every step while AI Defense sends it.
+// The cooldown is agentAllowWithoutProfilesCooldown's.
+var agentUnhandledActionLast atomic.Int64
+
+// logAgentUnhandledAction notes a response action this client cannot read.
+// The action comes from the cloud: aidLogQuoted quotes and bounds it.
+func logAgentUnhandledAction(value interface{}) {
+	now := time.Now().UnixNano()
+	last := agentUnhandledActionLast.Load()
+	if last != 0 && time.Duration(now-last) < agentAllowWithoutProfilesCooldown {
+		return
+	}
+	if !agentUnhandledActionLast.CompareAndSwap(last, now) {
+		return
+	}
+	shown := "<missing>"
+	switch v := value.(type) {
+	case nil:
+	case string:
+		shown = aidLogQuoted(v)
+	default:
+		shown = aidLogQuoted(fmt.Sprint(v))
+	}
+	fmt.Fprintf(defaultLogWriter, "  [cisco-ai-defense] Agent Inspect returned an action this client does not handle (action=%s); failing open\n", shown)
 }
 
 func stringList(value interface{}) []string {

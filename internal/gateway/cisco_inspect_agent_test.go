@@ -333,8 +333,8 @@ func TestAgentInspect_StepTypes(t *testing.T) {
 func ptrStep(step agentInspectStep) *agentInspectStep { return &step }
 
 // Agent Inspect requires every model_input message to have content: a blank
-// one is left out of the turn, and a blank turn with no model answer before it
-// is not sent.
+// one is left out of the turn and of the history, and a blank turn with no
+// system note and no model answer before it is not sent.
 func TestAgentInspect_BlankMessagesInCurrentTurn(t *testing.T) {
 	prompt, _ := agentModelStep("prompt")
 	t.Run("blank message beside content", func(t *testing.T) {
@@ -367,7 +367,8 @@ func TestAgentInspect_BlankMessagesInCurrentTurn(t *testing.T) {
 		name     string
 		messages []ChatMessage
 	}{
-		{"blank turn alone", []ChatMessage{{Role: "system", Content: "s"}, {Role: "user", Content: "  "}}},
+		{"blank turn alone", []ChatMessage{{Role: "user", Content: "  "}}},
+		{"blank turn with a blank system note", []ChatMessage{{Role: "system", Content: " "}, {Role: "user", Content: "  "}}},
 		{"blank turn after a blank answer", []ChatMessage{{Role: "user", Content: "q"}, {Role: "assistant", Content: ""}, {Role: "user", Content: " "}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -383,6 +384,86 @@ func TestAgentInspect_BlankMessagesInCurrentTurn(t *testing.T) {
 			}
 			if got := len(s.seen()); got != 0 {
 				t.Errorf("requests = %d, want 0", got)
+			}
+		})
+	}
+}
+
+// Blank messages are left out of the history as well as the turn: Agent
+// Inspect rejects a request with any message that has no content, and a
+// multi-turn conversation carries empty assistant and tool messages.
+func TestAgentInspect_BlankMessagesInHistory(t *testing.T) {
+	const calls = `[{"id":"call_1","type":"function","function":{"name":"Bash","arguments":"{}"}}]`
+	prompt, _ := agentModelStep("prompt")
+	response, _ := agentModelStep("response")
+	cases := []struct {
+		name        string
+		step        agentInspectStep
+		messages    []ChatMessage
+		wantType    string
+		wantHistory []string
+	}{
+		{
+			name: "model_input",
+			step: prompt,
+			messages: []ChatMessage{
+				{Role: "system", Content: ""}, {Role: "user", Content: "q"}, {Role: "assistant", Content: "  "},
+				{Role: "tool", Content: ""}, {Role: "assistant", ToolCalls: json.RawMessage(calls)},
+				{Role: "tool", Content: "\n"}, {Role: "assistant", Content: "a"}, {Role: "user", Content: "next"},
+			},
+			wantType:    agentStepModelInput,
+			wantHistory: []string{"user:q", "assistant:", "assistant:a"},
+		},
+		{
+			name: "model_output",
+			step: response,
+			messages: []ChatMessage{
+				{Role: "user", Content: "q"}, {Role: "assistant", Content: ""}, {Role: "tool", Content: " "},
+				{Role: "user", Content: "q2"}, {Role: "assistant", Content: "a2"},
+			},
+			wantType:    agentStepModelOutput,
+			wantHistory: []string{"user:q", "user:q2"},
+		},
+		{
+			name:        "only blank history",
+			step:        prompt,
+			messages:    []ChatMessage{{Role: "assistant", Content: " "}, {Role: "user", Content: "q"}},
+			wantType:    agentStepModelInput,
+			wantHistory: nil,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			useAgentInspect(t, true, testSurfaceID, agentIDResolved)
+			s := &agentInspectServer{v2Body: allowV2}
+			c := newAgentInspectTestClient(t, s)
+			if v := c.Inspect(withAgentInspectStep(t.Context(), tc.step), tc.messages); v == nil || v.Action != "allow" {
+				t.Fatalf("verdict = %+v, want allow", v)
+			}
+			got := onlyV2Request(t, s)
+			if step, _ := got.body["step"].(map[string]interface{}); step["type"] != tc.wantType {
+				t.Fatalf("step = %v, want %s", step, tc.wantType)
+			}
+			raw, present := got.body["history"]
+			if len(tc.wantHistory) == 0 {
+				if present {
+					t.Fatalf("history = %v, want none", raw)
+				}
+				return
+			}
+			history, _ := raw.([]interface{})
+			var roles []string
+			for _, h := range history {
+				m, _ := h.(map[string]interface{})
+				content, _ := m["content"].(map[string]interface{})
+				text, _ := content["text"].(string)
+				if strings.TrimSpace(text) == "" && m["tool_calls"] == nil {
+					t.Errorf("history message %v has no content", m)
+				}
+				roles = append(roles, fmt.Sprintf("%v:%s", m["role"], text))
+			}
+			if strings.Join(roles, ",") != strings.Join(tc.wantHistory, ",") {
+				t.Errorf("history = %v, want %v", roles, tc.wantHistory)
 			}
 		})
 	}
@@ -430,14 +511,63 @@ func TestAgentInspect_PromptEndingInModelOutput(t *testing.T) {
 			wantHistory: []string{"user:q"},
 		},
 		{
+			// The note is not dropped: the step is what the list ending in it
+			// sends, as in "prompt with a system note after the assistant
+			// message". The blank tool message is left out of the history.
 			name: "blank current turn with a system note",
 			step: &prompt,
 			messages: []ChatMessage{
 				{Role: "user", Content: "q"}, {Role: "assistant", Content: "a"},
 				{Role: "tool", Content: ""}, {Role: "system", Content: "note"}, {Role: "user", Content: "\n"},
 			},
-			wantMessage: "a",
-			wantHistory: []string{"user:q"},
+			wantMessage: "note",
+			wantHistory: []string{"user:q", "assistant:a"},
+		},
+		{
+			name: "blank current turn with two system notes",
+			step: &prompt,
+			messages: []ChatMessage{
+				{Role: "user", Content: "q"}, {Role: "assistant", Content: "a"}, {Role: "system", Content: "n1"},
+				{Role: "tool", Content: " "}, {Role: "system", Content: "n2"}, {Role: "user", Content: ""}, {Role: "system", Content: " "},
+			},
+			wantMessage: "n2",
+			wantHistory: []string{"user:q", "assistant:a", "system:n1"},
+		},
+		{
+			name:        "blank turn after a system prompt",
+			step:        &prompt,
+			messages:    []ChatMessage{{Role: "system", Content: "s"}, {Role: "user", Content: "  "}},
+			wantMessage: "s",
+		},
+		{
+			name: "blank turn after a blank answer keeps the earlier answer",
+			step: &prompt,
+			messages: []ChatMessage{
+				{Role: "user", Content: "q1"}, {Role: "assistant", Content: "a1"}, {Role: "user", Content: "q2"},
+				{Role: "assistant", Content: ""}, {Role: "user", Content: " "},
+			},
+			wantMessage: "a1",
+			wantHistory: []string{"user:q1"},
+		},
+		{
+			name: "prompt ending in blank trailing system note keeps earlier note",
+			step: &prompt,
+			messages: []ChatMessage{
+				{Role: "user", Content: "q"}, {Role: "assistant", Content: "a"},
+				{Role: "system", Content: "note"}, {Role: "system", Content: " "},
+			},
+			wantMessage: "note",
+			wantHistory: []string{"user:q", "assistant:a"},
+		},
+		{
+			name: "prompt ending in blank trailing assistant message keeps earlier answer",
+			step: &prompt,
+			messages: []ChatMessage{
+				{Role: "user", Content: "q1"}, {Role: "assistant", Content: "a1"},
+				{Role: "user", Content: "q2"}, {Role: "assistant", Content: ""},
+			},
+			wantMessage: "a1",
+			wantHistory: []string{"user:q1"},
 		},
 	}
 	for _, tc := range cases {
@@ -604,7 +734,10 @@ func TestAgentInspect_MessagesCarryToolCalls(t *testing.T) {
 	})
 }
 
-func TestAgentInspect_ToolStepWithoutToolIsNotSent(t *testing.T) {
+// A tool step that names no tool cannot be typed for Agent Inspect, so the v1
+// endpoint inspects its text, as it did before Agent Inspect: it is neither
+// dropped nor recorded as a benign skip.
+func TestAgentInspect_ToolStepWithoutToolGoesToV1(t *testing.T) {
 	cases := []struct {
 		name string
 		step agentInspectStep
@@ -616,14 +749,58 @@ func TestAgentInspect_ToolStepWithoutToolIsNotSent(t *testing.T) {
 		{"label tool name", agentToolCallStep("Bash", "", json.RawMessage(`{}`), true)},
 		{"tool result without a tool", agentToolResultStep(context.Background(), "message", "", "out")},
 		{"tool result placeholder upper case", agentToolResultStep(context.Background(), "MESSAGE", "", "out")},
+		{"tool result without a result", agentToolResultStep(context.Background(), "", "", "")},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			useAgentInspect(t, true, testSurfaceID, agentIDResolved)
 			s := &agentInspectServer{v1Body: allowV1, v2Body: allowV2}
 			c := newAgentInspectTestClient(t, s)
-			if v := c.Inspect(withAgentInspectStep(t.Context(), tc.step), []ChatMessage{{Role: "user", Content: "x"}}); v != nil {
+			ctx, skip := withAgentInspectSkip(withAgentInspectStep(t.Context(), tc.step))
+			if v := c.Inspect(ctx, []ChatMessage{{Role: "user", Content: "x"}}); v == nil || v.Action != "allow" {
+				t.Fatalf("verdict = %+v, want the v1 allow", v)
+			}
+			if skip.skipped.Load() {
+				t.Error("step recorded as not sent; want it inspected by v1")
+			}
+			if seen := s.seen(); len(seen) != 1 || seen[0].path != "/api/v1/inspect/defense_claw" {
+				t.Fatalf("requests = %+v, want one v1 request", seen)
+			}
+		})
+	}
+	t.Run("route of a tool call", func(t *testing.T) {
+		useAgentInspect(t, true, testSurfaceID, agentIDResolved)
+		ctx := withAgentInspectStep(t.Context(), agentToolCallStep(" ", "", json.RawMessage(`{"command":"ls"}`), false))
+		if got := agentInspectToolCallRoute(ctx); got != agentStepToV1 {
+			t.Fatalf("route = %v, want agentStepToV1", got)
+		}
+	})
+}
+
+// A tool step that names no tool and carries nothing to inspect is not sent
+// and is recorded as the benign skip.
+func TestAgentInspect_ToolStepWithoutToolOrContentIsNotSent(t *testing.T) {
+	cases := []struct {
+		name     string
+		step     agentInspectStep
+		messages []ChatMessage
+	}{
+		{"tool call with no arguments or messages", agentToolCallStep(" ", "", nil, false), nil},
+		{"tool call with blank arguments and message", agentToolCallStep("message", "", json.RawMessage("  "), false), []ChatMessage{{Role: "user", Content: " "}}},
+		{"tool result with no result or messages", agentToolResultStep(context.Background(), "message", "", ""), nil},
+		{"tool result with a blank result", agentToolResultStep(context.Background(), "", "", "\n"), []ChatMessage{{Role: "tool", Content: ""}}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			useAgentInspect(t, true, testSurfaceID, agentIDResolved)
+			s := &agentInspectServer{v1Body: allowV1, v2Body: allowV2}
+			c := newAgentInspectTestClient(t, s)
+			ctx, skip := withAgentInspectSkip(withAgentInspectStep(t.Context(), tc.step))
+			if v := c.Inspect(ctx, tc.messages); v != nil {
 				t.Fatalf("verdict = %+v, want none", v)
+			}
+			if !skip.skipped.Load() {
+				t.Error("the step was not recorded as not sent")
 			}
 			if seen := s.seen(); len(seen) != 0 {
 				t.Fatalf("requests = %+v, want none", seen)
@@ -755,6 +932,10 @@ func TestAgentInspect_FirstStepWins(t *testing.T) {
 	}
 }
 
+// An action this client cannot read yields no verdict: the step fails open,
+// as v1 does and as Secure Client requires, instead of blocking every step of a
+// tenant whose responses this client does not understand. wantAction "" means
+// no verdict.
 func TestNormalizeAgentInspectResponse(t *testing.T) {
 	cases := []struct {
 		name       string
@@ -766,14 +947,33 @@ func TestNormalizeAgentInspectResponse(t *testing.T) {
 		{"allow", allowV2, "allow", "", nil},
 		{"block with rule", `{"is_safe":false,"action":"Block","rules":[{"rule_name":"Prompt Injection"}]}`, "block", "CISCO-PROMPT-INJECTION", nil},
 		{"access deny", `{"is_safe":false,"action":"Block","policy":{"decision_id":"d-1","access":"deny","matched_rule_ids":["r-1"]}}`, "block", agentAccessDenyFindingID, nil},
+		{"access deny without an action", `{"policy":{"access":"deny"}}`, "block", agentAccessDenyFindingID, nil},
+		{"access deny with an unknown action", `{"is_safe":true,"action":"Quarantine","policy":{"access":"DENY"}}`, "block", agentAccessDenyFindingID, nil},
 		{"redact keeps v1 alert", `{"is_safe":false,"action":"Redact","redacted_content":"[x]"}`, "alert", "", nil},
-		{"unknown action blocks", `{"is_safe":true,"action":"Quarantine"}`, "block", "", nil},
-		{"missing action blocks", `{"is_safe":true}`, "block", "", nil},
+		{"unknown action fails open", `{"is_safe":true,"action":"Quarantine"}`, "", "", nil},
+		{"unknown action when unsafe fails open", `{"is_safe":false,"action":"Quarantine","rules":[{"rule_name":"Prompt Injection"}]}`, "", "", nil},
+		{"missing action fails open", `{"is_safe":true}`, "", "", nil},
+		{"missing action when unsafe fails open", `{"is_safe":false,"rules":[{"rule_name":"Prompt Injection"}]}`, "", "", nil},
+		{"empty response fails open", `{}`, "", "", nil},
+		{"null action fails open", `{"is_safe":true,"action":null}`, "", "", nil},
+		{"blank action fails open", `{"is_safe":true,"action":"  "}`, "", "", nil},
+		{"unspecified enum fails open", `{"is_safe":true,"action":"ACTION_UNSPECIFIED"}`, "", "", nil},
+		{"bare prefix fails open", `{"is_safe":true,"action":"ACTION_"}`, "", "", nil},
+		{"numeric unspecified fails open", `{"is_safe":true,"action":0}`, "", "", nil},
+		{"numeric unknown fails open", `{"is_safe":false,"action":9}`, "", "", nil},
+		{"non-string action fails open", `{"is_safe":true,"action":{"name":"Allow"}}`, "", "", nil},
 		{"numeric allow", `{"is_safe":true,"action":2}`, "allow", "", nil},
 		{"numeric block when safe", `{"is_safe":true,"action":1}`, "block", "", nil},
 		{"numeric block when unsafe", `{"is_safe":false,"action":1}`, "block", "", nil},
+		{"numeric redact keeps v1 alert", `{"is_safe":false,"action":3}`, "alert", "", nil},
 		{"padded block when safe", `{"is_safe":true,"action":" Block "}`, "block", "", nil},
 		{"padded block when unsafe", `{"is_safe":false,"action":" Block "}`, "block", "", nil},
+		{"enum allow", `{"is_safe":true,"action":"ACTION_ALLOW"}`, "allow", "", nil},
+		{"enum block when safe", `{"is_safe":true,"action":"ACTION_BLOCK"}`, "block", "", nil},
+		{"enum block with rule", `{"is_safe":false,"action":"ACTION_BLOCK","rules":[{"rule_name":"Prompt Injection"}]}`, "block", "CISCO-PROMPT-INJECTION", nil},
+		{"enum redact keeps v1 alert", `{"is_safe":false,"action":"ACTION_REDACT"}`, "alert", "", nil},
+		{"enum in lower case, padded", `{"is_safe":true,"action":" action_allow "}`, "allow", "", nil},
+		{"enum in mixed case", `{"is_safe":true,"action":"Action_Block"}`, "block", "", nil},
 		{"redaction directive", `{"is_safe":true,"action":"Allow","is_redaction_enabled":false}`, "allow", "", boolPtr(false)},
 	}
 	for _, tc := range cases {
@@ -783,6 +983,15 @@ func TestNormalizeAgentInspectResponse(t *testing.T) {
 				t.Fatal(err)
 			}
 			v := normalizeAgentInspectResponse(data)
+			if tc.wantAction == "" {
+				if v != nil {
+					t.Fatalf("verdict = %+v, want none (fail open)", v)
+				}
+				return
+			}
+			if v == nil {
+				t.Fatalf("verdict = nil, want %q", tc.wantAction)
+			}
 			if v.Action != tc.wantAction {
 				t.Errorf("action = %q, want %q", v.Action, tc.wantAction)
 			}
@@ -792,6 +1001,68 @@ func TestNormalizeAgentInspectResponse(t *testing.T) {
 			if (tc.wantRedact == nil) != (v.RedactionEnabled == nil) ||
 				tc.wantRedact != nil && *tc.wantRedact != *v.RedactionEnabled {
 				t.Errorf("RedactionEnabled = %v, want %v", v.RedactionEnabled, tc.wantRedact)
+			}
+		})
+	}
+}
+
+// A 200 response whose action this client cannot read reaches the caller as a
+// failed call with no verdict, as v1 reports a body it cannot decode: an
+// invalid_response Cisco error, a failed availability outcome, and no skip, so
+// the managed lane fails the step open as AI Defense unavailable.
+func TestAgentInspect_UnhandledActionFailsOpen(t *testing.T) {
+	for _, body := range []string{
+		`{}`,
+		`{"is_safe":true}`,
+		`{"is_safe":false,"rules":[{"rule_name":"Prompt Injection"}]}`,
+		`{"is_safe":true,"action":"Quarantine"}`,
+		`{"is_safe":true,"action":"ACTION_UNSPECIFIED"}`,
+	} {
+		t.Run(body, func(t *testing.T) {
+			useAgentInspect(t, true, testSurfaceID, agentIDResolved)
+			s := &agentInspectServer{v1Body: allowV1, v2Body: body}
+			c := newAgentInspectTestClient(t, s)
+			runtime, capture := newProxyGeneratedTraceRuntime(t)
+			c.bindObservabilityV8(runtime)
+			var availability []error
+			c.bindAvailabilityObserver(func(err error) { availability = append(availability, err) })
+			correlated, _ := ciscoCorrelatedContext(t)
+			ctx, skip := withAgentInspectSkip(correlated)
+
+			if v := c.Inspect(ctx, []ChatMessage{{Role: "user", Content: "hi"}}); v != nil {
+				t.Fatalf("verdict = %+v, want none (fail open)", v)
+			}
+			if seen := s.seen(); len(seen) != 1 || seen[0].path != agentInspectURLPath {
+				t.Fatalf("requests = %+v, want one Agent Inspect request and no v1 retry", seen)
+			}
+			if skip.skipped.Load() {
+				t.Error("step recorded as not sent; want it reported as a failed call")
+			}
+			if len(availability) != 1 || availability[0] == nil || availability[0].Error() != ciscoInspectNoVerdictDetail {
+				t.Errorf("availability outcomes = %v, want one %q failure", availability, ciscoInspectNoVerdictDetail)
+			}
+			metrics := ciscoMetricMap(capture.metricSnapshot())
+			errorsMetric := metrics[observability.TelemetryInstrumentDefenseClawCiscoErrors]
+			if len(errorsMetric) != 1 || errorsMetric[0].Attributes()["defenseclaw.metric.code"] != string(gatewaylog.ErrCodeInvalidResponse) {
+				t.Fatalf("Cisco error metrics = %v, want one invalid_response failure", metrics)
+			}
+		})
+	}
+}
+
+// Enum-named actions read as their short names end to end.
+func TestAgentInspect_EnumActionsReadAsShortNames(t *testing.T) {
+	for body, want := range map[string]string{
+		`{"is_safe":true,"action":"ACTION_ALLOW"}`:   "allow",
+		`{"is_safe":false,"action":"ACTION_BLOCK"}`:  "block",
+		`{"is_safe":false,"action":"ACTION_REDACT"}`: "alert",
+	} {
+		t.Run(body, func(t *testing.T) {
+			useAgentInspect(t, true, testSurfaceID, agentIDResolved)
+			s := &agentInspectServer{v2Body: body}
+			c := newAgentInspectTestClient(t, s)
+			if v := c.Inspect(t.Context(), []ChatMessage{{Role: "user", Content: "hi"}}); v == nil || v.Action != want {
+				t.Fatalf("verdict = %+v, want %s", v, want)
 			}
 		})
 	}

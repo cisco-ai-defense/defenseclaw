@@ -20,8 +20,7 @@
 #   scripts/test-install-lifecycle.sh --assets DIR [--previous-assets DIR]
 #       [--lanes "fresh upgrade-previous downgrade-fresh sandbox-rollback upgrade-no-agent-runtime upgrade-0.8.10 handoff drills macos-app"] [--keep]
 #
-# upgrade-0.X.Y upgrades from any published 0.x release (upgrade-0.8.4 imports
-# a pre-v8 configuration).
+# upgrade-0.X.Y upgrades from any published 0.x release.
 #
 # Every lane runs in its own throwaway HOME with the gateway on a free port,
 # so it never touches the real install. DIR holds release-shaped assets
