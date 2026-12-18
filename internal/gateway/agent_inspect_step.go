@@ -173,6 +173,23 @@ func buildAgentInspectRequest(ctx context.Context, messages []ChatMessage) (map[
 	if step.stepType == agentStepModelInput && endsWithModelOutput(messages) {
 		step = agentInspectStep{hookPoint: agentHookPostModel, stepType: agentStepModelOutput}
 	}
+	if step.stepType == agentStepModelInput {
+		// A turn with no content gives the model nothing new; Agent Inspect
+		// rejects it. The model's last answer before it is the step, as for a
+		// prompt that ends in that answer.
+		turn, history := splitAgentModelInput(messages)
+		if !agentTurnHasInput(turn) {
+			last := len(history) - 1
+			for last >= 0 && (history[last].Role != "assistant" || !agentMessageHasContent(history[last])) {
+				last--
+			}
+			if last < 0 {
+				return nil, agentStepNotSendable
+			}
+			messages = messages[:last+1]
+			step = agentInspectStep{hookPoint: agentHookPostModel, stepType: agentStepModelOutput}
+		}
+	}
 	body := map[string]interface{}{"hook_point": step.hookPoint}
 	switch step.stepType {
 	case agentStepToolCall:
@@ -202,7 +219,7 @@ func buildAgentInspectRequest(ctx context.Context, messages []ChatMessage) (map[
 			return nil, agentStepNotSendable
 		}
 		last := messages[len(messages)-1]
-		if strings.TrimSpace(last.Content) == "" && !hasAgentToolCalls(last.ToolCalls) {
+		if !agentMessageHasContent(last) {
 			return nil, agentStepNotSendable
 		}
 		// The hook lane sends response text as a user message; the step is
@@ -214,9 +231,9 @@ func buildAgentInspectRequest(ctx context.Context, messages []ChatMessage) (map[
 		}
 	default:
 		turn, history := splitAgentModelInput(messages)
-		if len(turn) == 0 {
-			return nil, agentStepNotSendable
-		}
+		// Agent Inspect requires every turn message to have content; a blank
+		// one carries nothing to inspect.
+		turn = agentMessagesWithContent(turn)
 		body["step"] = map[string]interface{}{"type": agentStepModelInput, "messages": agentMessages(turn)}
 		if len(history) > 0 {
 			body["history"] = agentMessages(history)
@@ -290,6 +307,33 @@ func agentMessage(m ChatMessage) map[string]interface{} {
 		msg["tool_calls"] = m.ToolCalls
 	}
 	return msg
+}
+
+// agentMessageHasContent reports whether m has text or tool calls, what Agent
+// Inspect counts as a message's content.
+func agentMessageHasContent(m ChatMessage) bool {
+	return strings.TrimSpace(m.Content) != "" || hasAgentToolCalls(m.ToolCalls)
+}
+
+// agentTurnHasInput reports whether turn has a message other than a system
+// note with content, which a model_input step needs.
+func agentTurnHasInput(turn []ChatMessage) bool {
+	for _, m := range turn {
+		if m.Role != "system" && agentMessageHasContent(m) {
+			return true
+		}
+	}
+	return false
+}
+
+func agentMessagesWithContent(messages []ChatMessage) []ChatMessage {
+	out := make([]ChatMessage, 0, len(messages))
+	for _, m := range messages {
+		if agentMessageHasContent(m) {
+			out = append(out, m)
+		}
+	}
+	return out
 }
 
 // hasAgentToolCalls reports whether toolCalls is a non-empty JSON array, which

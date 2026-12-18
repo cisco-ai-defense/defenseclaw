@@ -332,6 +332,62 @@ func TestAgentInspect_StepTypes(t *testing.T) {
 
 func ptrStep(step agentInspectStep) *agentInspectStep { return &step }
 
+// Agent Inspect requires every model_input message to have content: a blank
+// one is left out of the turn, and a blank turn with no model answer before it
+// is not sent.
+func TestAgentInspect_BlankMessagesInCurrentTurn(t *testing.T) {
+	prompt, _ := agentModelStep("prompt")
+	t.Run("blank message beside content", func(t *testing.T) {
+		useAgentInspect(t, true, testSurfaceID, agentIDResolved)
+		s := &agentInspectServer{v2Body: allowV2}
+		c := newAgentInspectTestClient(t, s)
+		messages := []ChatMessage{
+			{Role: "user", Content: "q"}, {Role: "assistant", Content: "a"},
+			{Role: "tool", Content: "out"}, {Role: "user", Content: " "},
+		}
+		if v := c.Inspect(withAgentInspectStep(t.Context(), prompt), messages); v == nil {
+			t.Fatal("missing verdict")
+		}
+		seen := s.seen()
+		if len(seen) != 1 {
+			t.Fatalf("requests = %d, want 1", len(seen))
+		}
+		step, _ := seen[0].body["step"].(map[string]interface{})
+		turn, _ := step["messages"].([]interface{})
+		if step["type"] != agentStepModelInput || len(turn) != 1 {
+			t.Fatalf("step = %v, want a model_input of the tool message alone", step)
+		}
+		msg, _ := turn[0].(map[string]interface{})
+		content, _ := msg["content"].(map[string]interface{})
+		if msg["role"] != "tool" || content["text"] != "out" {
+			t.Errorf("turn = %v, want tool:out", turn)
+		}
+	})
+	for _, tc := range []struct {
+		name     string
+		messages []ChatMessage
+	}{
+		{"blank turn alone", []ChatMessage{{Role: "system", Content: "s"}, {Role: "user", Content: "  "}}},
+		{"blank turn after a blank answer", []ChatMessage{{Role: "user", Content: "q"}, {Role: "assistant", Content: ""}, {Role: "user", Content: " "}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			useAgentInspect(t, true, testSurfaceID, agentIDResolved)
+			s := &agentInspectServer{v2Body: allowV2}
+			c := newAgentInspectTestClient(t, s)
+			ctx, skip := withAgentInspectSkip(withAgentInspectStep(t.Context(), prompt))
+			if v := c.Inspect(ctx, tc.messages); v != nil {
+				t.Errorf("verdict = %+v, want none", v)
+			}
+			if !skip.skipped.Load() {
+				t.Error("the step was not recorded as not sent")
+			}
+			if got := len(s.seen()); got != 0 {
+				t.Errorf("requests = %d, want 0", got)
+			}
+		})
+	}
+}
+
 // A prompt with no input after the model's last answer is sent as that
 // answer's model_output, the split v1 inspection makes, because Agent Inspect
 // rejects it as a model_input.
@@ -365,6 +421,23 @@ func TestAgentInspect_PromptEndingInModelOutput(t *testing.T) {
 			messages:    []ChatMessage{{Role: "system", Content: "s1"}, {Role: "system", Content: "s2"}},
 			wantMessage: "s2",
 			wantHistory: []string{"system:s1"},
+		},
+		{
+			name:        "history followed by a blank current turn",
+			step:        &prompt,
+			messages:    []ChatMessage{{Role: "user", Content: "q"}, {Role: "assistant", Content: "a"}, {Role: "user", Content: "  "}},
+			wantMessage: "a",
+			wantHistory: []string{"user:q"},
+		},
+		{
+			name: "blank current turn with a system note",
+			step: &prompt,
+			messages: []ChatMessage{
+				{Role: "user", Content: "q"}, {Role: "assistant", Content: "a"},
+				{Role: "tool", Content: ""}, {Role: "system", Content: "note"}, {Role: "user", Content: "\n"},
+			},
+			wantMessage: "a",
+			wantHistory: []string{"user:q"},
 		},
 	}
 	for _, tc := range cases {
