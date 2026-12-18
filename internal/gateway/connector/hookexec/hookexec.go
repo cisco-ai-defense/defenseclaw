@@ -488,6 +488,10 @@ type Options struct {
 	ManagedEnterprise bool
 	// SecureClient pins the pre-1.0 hook response behavior for that profile.
 	SecureClient bool
+	// AgentQuarantined checks protected local state for a registered connector
+	// and event. Only the authenticated Windows Secure Client launcher sets it,
+	// including in its isolated certification scope.
+	AgentQuarantined func(connector, event string) bool
 	// AgentHost is the name of the process that started the agent; it is
 	// sent (AgentHostHeader) only with ManagedEnterprise.
 	AgentHost string
@@ -746,6 +750,9 @@ func runHook(ctx context.Context, opts Options) int {
 		overflow = true
 	}
 	if overflow {
+		if code, denied := denyQuarantinedOversizedAgent(opts, sp, payload); denied {
+			return code
+		}
 		opts.Event = managedHermesPrefixEvent(opts, sp, payload)
 		return handleOversized(ctx, opts, sp, failMode, payload, startedAt)
 	}
@@ -785,6 +792,9 @@ func runHook(ctx context.Context, opts Options) int {
 				return failHermesEventConflict(conflict, sp)
 			}
 		}
+	}
+	if code, denied := denyQuarantinedAgent(opts, sp); denied {
+		return code
 	}
 	sp = copilotLocalBindingCLIDelivery(&opts, sp, payload)
 	if opts.Connector == "copilot" && !validCopilotEventForOptions(opts) {
