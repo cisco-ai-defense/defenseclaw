@@ -242,6 +242,9 @@ func testAOActivityAndControlSendSameSurface(t *testing.T, project string, initi
 			if aoFixtureAttribute(span.GetAttributes(), "galileo.span.kind") == "control" {
 				t.Error("renamed fields must preserve the activity span type")
 			}
+			if aoFixtureValue(span.GetAttributes(), "agent_control.source.name") != nil {
+				t.Error("AO activity span contains the endpoint inspection source")
+			}
 		}
 		if item.request == activity {
 			events, links := span.GetEvents(), span.GetLinks()
@@ -318,6 +321,7 @@ func assertAOControlPayload(t *testing.T, span *tracepb.Span, surface string) {
 		"agent_control.agent_surface_id":           surface,
 		"agent_control.control_name":               "read_file",
 		"agent_control.outcome":                    "BLOCK",
+		"agent_control.source.name":                "endpoint_agent",
 		"agent_control.check_stage":                "pre",
 		"agent_control.selector_path":              "input",
 		"agent_control.applies_to":                 "tool_call",

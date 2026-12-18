@@ -274,6 +274,7 @@ func projectAOControl(span *tracepb.Span, surfaceID string) {
 	attributes := []*commonpb.KeyValue{
 		aoString(aoSpanKind, "control"), aoString(aoControlID, surfaceID),
 		aoString(aoControlOutcome, outcome),
+		aoString("agent_control.source.name", "endpoint_agent"),
 	}
 
 	var stage, selector, operation, destinationKey string

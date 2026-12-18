@@ -68,9 +68,11 @@ activity exporter maps the `defenseclaw.` diagnostic prefix to
 Inspection control spans use an explicit projection of the AI Detections
 schema. `galileo.span.kind` identifies the control, and
 `gen_ai.conversation.id` groups it into a session when available. Enforced
-blocks have outcome `BLOCK`. Reportable observe and redaction decisions have
-outcome `ALLOW`. Prompt and tool-call checks use stage `pre` and selector
-`input`. Completion and tool-response checks use `post` and `output`.
+blocks have outcome `BLOCK`. Endpoint inspection control spans identify their
+source with `agent_control.source.name=endpoint_agent`. Reportable observe and
+redaction decisions have outcome `ALLOW`. Prompt and tool-call checks use
+stage `pre` and selector `input`. Completion and tool-response checks use
+`post` and `output`.
 When the hook reports the protected model or tool, the exporter uses its name
 as `agent_control.control_name` and in the matching destination field.
 
