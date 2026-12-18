@@ -27,7 +27,7 @@ import (
 )
 
 const (
-	endpointConfigPath     = "/api/v1/defenseclaw/config"
+	endpointConfigPath     = "/api/v2/defenseclaw/config"
 	endpointConfigTimeout  = 10 * time.Second
 	endpointConfigMaxBytes = 16 << 10
 )
@@ -180,6 +180,12 @@ func (m *ConfigManager) acceptAIDEndpointConfig(ctx context.Context, result aidE
 		return false, nil
 	}
 	previous := m.aidEndpointConfig.Load()
+	// An omitted OTLP endpoint means keep the current setting in the API
+	// contract. Retain only an accepted proxy from this same origin; AVC
+	// overrides still take precedence when the snapshot is applied.
+	if result.aoProxy == "" && previous != nil && previous.origin == result.origin {
+		result.aoProxy = previous.aoProxy
+	}
 	if previous != nil && *previous == result {
 		return false, nil
 	}

@@ -60,6 +60,12 @@ not a claim that all behavior is contained in one file.
 
 ## Secure Client endpoint configuration reloads
 
+The config request is `GET /api/v2/defenseclaw/config` on the inspection
+origin, authenticated with the CMID bearer credential. The response contains
+`tenant_type` (`AID_1_0` or `AID_2_0`) and an optional `otlp_endpoint` origin.
+An omitted proxy retains the previously accepted API proxy for the same origin;
+it never carries a proxy across an origin change. AVC overrides still win.
+
 Endpoint configuration is fetched outside the configuration reload lock.
 Publishing a response, checking the current origin and polling switch, applying
 the reload, and restoring the previous response on failure share one reload

@@ -46,7 +46,7 @@ func TestFetchAIDEndpointConfig(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			client := &http.Client{Transport: ciscoRoundTripFunc(func(r *http.Request) (*http.Response, error) {
-				if r.Method != http.MethodGet || r.URL.Path != "/api/v1/defenseclaw/config" ||
+				if r.Method != http.MethodGet || r.URL.Path != "/api/v2/defenseclaw/config" ||
 					r.Header.Get("Authorization") != "Bearer test-token" {
 					t.Error("unexpected config request")
 				}
@@ -334,5 +334,33 @@ func TestAIDEndpointConfigRejectsIneligibleResults(t *testing.T) {
 				t.Fatalf("ineligible result accepted: activated=%v err=%v", activated, err)
 			}
 		})
+	}
+}
+
+func TestAIDEndpointConfigOmittedProxyRetainsCurrent(t *testing.T) {
+	m, _, _ := newAIDEndpointConfigManager(t)
+	origin := m.Current().CiscoAIDefense.Endpoint
+	const proxy = "https://otel.example.cisco.com"
+	initial := aidEndpointConfig{origin: origin, generation: config.AIDefenseGeneration2, aoProxy: proxy}
+	if _, err := m.acceptAIDEndpointConfig(t.Context(), initial, 0); err != nil {
+		t.Fatal(err)
+	}
+	s := &Sidecar{configMgr: m, cmidProviderInst: endpointConfigTestProvider{}}
+	for _, response := range []struct {
+		body string
+		aid2 bool
+	}{
+		{`{"tenant_type":"AID_2_0","future_setting":true}`, true},
+		{`{"tenant_type":"AID_1_0"}`, false},
+		{`{"tenant_type":"AID_2_0"}`, true},
+	} {
+		client := &http.Client{Transport: ciscoRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(response.body))}, nil
+		})}
+		s.pollAIDEndpointConfig(t.Context(), client, origin)
+		cfg := m.Current()
+		if cfg.AIDefense2() != response.aid2 || cfg.CiscoAIDefense.AOProxyEndpoint() != proxy {
+			t.Fatalf("response %s changed retained proxy or tenant generation: aid2=%v proxy=%q", response.body, cfg.AIDefense2(), cfg.CiscoAIDefense.AOProxyEndpoint())
+		}
 	}
 }

@@ -301,7 +301,7 @@ closed.
 ## Endpoint configuration
 
 The gateway uses its CMID credential to fetch endpoint config from
-`GET /api/v1/defenseclaw/config` on the configured AI Defense origin.
+`GET /api/v2/defenseclaw/config` on the configured AI Defense origin.
 Allow that HTTPS route through the firewall.
 The response supplies the tenant type and, for an AI Defense 2.0 tenant,
 an optional HTTPS OTEL proxy origin in `otlp_endpoint`.
@@ -309,6 +309,8 @@ an optional HTTPS OTEL proxy origin in `otlp_endpoint`.
 When AVC provides `env_config.json`, its inspection origin and any
 tenant-generation or proxy settings it supplies take precedence.
 A failed poll preserves the last accepted API response for the current origin.
+If a successful response omits `otlp_endpoint`, the gateway keeps the previously
+accepted API proxy for that origin.
 
 | Setting in `config.yaml` | Default | Effect |
 | --- | --- | --- |
