@@ -64,6 +64,7 @@ func TestFetchAIDEndpointConfig(t *testing.T) {
 }
 
 func TestReloadAIDEndpointConfigWithAVCOverride(t *testing.T) {
+	restoreGatewayProcessPosture(t)
 	t.Setenv("DEFENSECLAW_ENV_CONFIG_SKIP_TRUST", "1")
 	dir := t.TempDir()
 	path := filepath.Join(dir, config.DefaultConfigName)
@@ -140,6 +141,7 @@ func TestReloadAIDEndpointConfigWithAVCOverride(t *testing.T) {
 // while avoiding machine-specific Secure Client enrollment and CMID discovery.
 func newAIDEndpointConfigManager(t *testing.T) (*ConfigManager, string, []byte) {
 	t.Helper()
+	restoreGatewayProcessPosture(t)
 	dir := t.TempDir()
 	path := filepath.Join(dir, config.DefaultConfigName)
 	writeConfigForManagerTest(t, path, dir, "observe")
