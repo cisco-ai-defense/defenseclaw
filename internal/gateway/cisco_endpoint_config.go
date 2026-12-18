@@ -140,6 +140,9 @@ func (s *Sidecar) runAIDEndpointConfigPoller(ctx context.Context) {
 
 func (s *Sidecar) pollAIDEndpointConfig(ctx context.Context, client *http.Client, origin string) {
 	m := s.configMgr
+	m.mu.Lock()
+	epoch := m.aidEndpointConfigEpoch
+	m.mu.Unlock()
 	requestCtx, cancel := context.WithTimeout(ctx, endpointConfigTimeout)
 	defer cancel()
 	provider, err := s.ensureCMIDProvider(requestCtx)
@@ -153,23 +156,37 @@ func (s *Sidecar) pollAIDEndpointConfig(ctx context.Context, client *http.Client
 		}
 		return
 	}
-	current := m.Current()
-	if ctx.Err() != nil || !current.SecureClientIntegration() || current.CiscoAIDefense.Endpoint != origin ||
-		current.CiscoAIDefense.ConfigPollInterval() <= 0 || m.EnvConfigRejected() {
+	activated, err := m.acceptAIDEndpointConfig(ctx, result, epoch)
+	if err != nil {
 		return
 	}
-	previous := m.aidEndpointConfig.Load()
-	if previous != nil && *previous == result {
-		return
-	}
-	m.aidEndpointConfig.Store(&result)
-	if err := m.Reload(ctx, "aid_endpoint_config"); err != nil {
-		m.aidEndpointConfig.CompareAndSwap(&result, previous)
-		return
-	}
-	if !current.AIDefense2() && m.Current().AIDefense2() {
+	if activated {
 		// The provider observes device identity only after the 2.0 gate is active.
 		// The cached token can resolve inventory before the next poll or hook.
 		_, _ = provider.Token(requestCtx)
 	}
+}
+
+// acceptAIDEndpointConfig publishes and applies a response in one reload
+// transaction. Watchers cannot accept it before a failed poll reload rolls back,
+// and an in-flight response cannot undo a disabling reload's cache invalidation.
+func (m *ConfigManager) acceptAIDEndpointConfig(ctx context.Context, result aidEndpointConfig, epoch uint64) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	current := m.Current()
+	if ctx.Err() != nil || epoch != m.aidEndpointConfigEpoch ||
+		!current.SecureClientIntegration() || current.CiscoAIDefense.Endpoint != result.origin ||
+		current.CiscoAIDefense.ConfigPollInterval() <= 0 || m.EnvConfigRejected() {
+		return false, nil
+	}
+	previous := m.aidEndpointConfig.Load()
+	if previous != nil && *previous == result {
+		return false, nil
+	}
+	m.aidEndpointConfig.Store(&result)
+	if err := m.reloadLocked(ctx, "aid_endpoint_config", false, nil); err != nil {
+		m.aidEndpointConfig.Store(previous)
+		return false, err
+	}
+	return !current.AIDefense2() && m.Current().AIDefense2(), nil
 }

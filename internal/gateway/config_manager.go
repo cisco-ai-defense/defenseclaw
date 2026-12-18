@@ -231,6 +231,8 @@ type ConfigManager struct {
 	envConfigPath         atomic.Pointer[string]
 	aidEndpointConfig     atomic.Pointer[aidEndpointConfig]
 	aidEndpointConfigWake chan struct{}
+	// Guarded by mu; invalidates requests spanning an origin or interval change.
+	aidEndpointConfigEpoch uint64
 
 	// envOverlayApplied flips to true the first time we successfully
 	// apply an endpoint from env_config.json. Once true, a subsequent
@@ -1476,6 +1478,13 @@ func (m *ConfigManager) reload(ctx context.Context, reason string, assets bool, 
 	if m == nil {
 		return nil
 	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.reloadLocked(ctx, reason, assets, admit)
+}
+
+// reloadLocked runs a reload transaction with mu held by the caller.
+func (m *ConfigManager) reloadLocked(ctx context.Context, reason string, assets bool, admit func() (bool, error)) (reloadErr error) {
 	started := time.Now()
 	var applyElapsed, auditElapsed time.Duration
 	hot := true
@@ -1485,8 +1494,6 @@ func (m *ConfigManager) reload(ctx context.Context, reason string, assets bool, 
 				time.Since(started).Milliseconds(), applyElapsed.Milliseconds(), auditElapsed.Milliseconds())
 		}
 	}()
-	m.mu.Lock()
-	defer m.mu.Unlock()
 	if admit != nil {
 		load, err := admit()
 		if err != nil || !load {
@@ -2001,6 +2008,7 @@ func (m *ConfigManager) reload(ctx context.Context, reason string, assets bool, 
 	m.current.Store(cloneConfig(next))
 	if oldCfg != nil && (oldCfg.CiscoAIDefense.Endpoint != next.CiscoAIDefense.Endpoint ||
 		oldCfg.CiscoAIDefense.ConfigPollInterval() != next.CiscoAIDefense.ConfigPollInterval()) {
+		m.aidEndpointConfigEpoch++
 		if remote := m.aidEndpointConfig.Load(); remote != nil &&
 			(remote.origin != next.CiscoAIDefense.Endpoint || next.CiscoAIDefense.ConfigPollInterval() <= 0) {
 			m.aidEndpointConfig.CompareAndSwap(remote, nil)
