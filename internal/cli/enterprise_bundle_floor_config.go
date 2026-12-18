@@ -119,6 +119,7 @@ var newerConfigKeys = []struct {
 	{"guardrail.profiles.*.priority", [3]int{1, 0, 13}},
 	{"guardrail.profiles.*.machine_overlay", [3]int{1, 0, 13}},
 	{"enterprise.owner_selection", [3]int{1, 0, 13}},
+	{"emergency_stop", [3]int{1, 0, 14}},
 	{"enterprise.openshell.allow_downgrade", [3]int{1, 0, 11}},
 	// config_version 10 (1.0.12): the sandbox keys under sandbox: and
 	// enterprise.sandbox.openshell (openshell: and enterprise.openshell in 9).

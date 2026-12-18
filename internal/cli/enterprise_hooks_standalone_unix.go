@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -35,6 +36,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
+	"github.com/defenseclaw/defenseclaw/internal/emergencystop"
+	"github.com/defenseclaw/defenseclaw/internal/emergencystop/contain"
 	"github.com/defenseclaw/defenseclaw/internal/enterprisehooks"
 	"github.com/defenseclaw/defenseclaw/internal/enterprisehooks/guardianstate"
 	"github.com/defenseclaw/defenseclaw/internal/enterprisepolicy"
@@ -1875,4 +1878,90 @@ func dropEnterpriseHookAccountHomeWatchDirs(watchDirs map[string]struct{}, targe
 			drop(job.Account.Home)
 		}
 	}
+}
+
+// Emergency Stop Layer 4 (continuous process containment) on the standalone
+// Unix guardian. The guardian loop selects on Guardian.SweepC and ExpiryC,
+// which are nil channels (no timer, no goroutine) while nothing is engaged.
+
+// drainEmergencyStopInboxPlatform is a no-op on Unix, where the signed
+// Emergency Stop drop-in inbox is drained by its dedicated systemd path unit
+// or launchd WatchPaths job.
+func drainEmergencyStopInboxPlatform(context.Context, io.Writer) bool { return false }
+
+// emergencyStopInboxWatchDirPlatform is "" on Unix: the guardian adds no
+// inbox watch, the path unit or WatchPaths job drains the inbox.
+func emergencyStopInboxWatchDirPlatform() string { return "" }
+
+// newEnterpriseHookEmergencyStopGuard returns the guardian's containment
+// controller, or nil outside the standalone Unix profile.
+func newEnterpriseHookEmergencyStopGuard(w io.Writer) *contain.Guardian {
+	if !enterpriseHooksStandaloneUnixActive() {
+		return nil
+	}
+	layout, err := managed.StandaloneLayoutFor(runtime.GOOS)
+	if err != nil || layout.EmergencyStopDir == "" {
+		return nil
+	}
+	return newEmergencyStopGuardian(emergencystop.ManagedLayout(
+		layout.EmergencyStopDir,
+		layout.EmergencyStopLockPath,
+		layout.EmergencyStopLatchPath,
+		layout.EmergencyStopContainedPath,
+		layout.GuardianAuthDir,
+	), managed.ValidateTrustedFilePath, w)
+}
+
+// emergencyStopManagedInstallRoots are the DefenseClaw install roots of a
+// standalone Unix host; no executable under them is ever signaled.
+func emergencyStopManagedInstallRoots() []string {
+	layout, err := managed.StandaloneLayoutFor(runtime.GOOS)
+	if err != nil {
+		return nil
+	}
+	return []string{layout.InstallRoot, layout.BinDir}
+}
+
+// postEmergencyStopEnforcementManaged sends one zero-PII process-layer row to
+// the gateway over the root-owned hook socket; the route accepts only a
+// kernel-verified peer UID 0 (the guardian or the root Z0 CLI).
+func postEmergencyStopEnforcementManaged(ctx context.Context, row contain.EnforcementReport) error {
+	socket, serviceUID, err := enterpriseHookStandaloneHookTransport()
+	if err != nil {
+		return err
+	}
+	client, err := guardianAuditClientFactory(2*time.Second, socket, serviceUID)
+	if err != nil {
+		return err
+	}
+	if transport, ok := client.Transport.(*http.Transport); ok {
+		defer transport.CloseIdleConnections()
+	}
+	body, err := json.Marshal(row)
+	if err != nil {
+		return fmt.Errorf("%w: %v", contain.ErrRejected, err)
+	}
+	reportCtx, cancel := guardianAuditReportContext(ctx)
+	defer cancel()
+	request, err := http.NewRequestWithContext(reportCtx, http.MethodPost,
+		"http://defenseclaw-hook"+emergencyStopEnforcementAPIPath, bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("X-DefenseClaw-Client", "hook-guardian")
+	response, err := client.Do(request)
+	if err != nil {
+		return err
+	}
+	defer response.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 4096))
+	if response.StatusCode == http.StatusOK {
+		return nil
+	}
+	err = fmt.Errorf("gateway answered HTTP %d", response.StatusCode)
+	if emergencyStopEnforcementStatusRejected(response.StatusCode) {
+		return fmt.Errorf("%w: %v", contain.ErrRejected, err)
+	}
+	return err
 }

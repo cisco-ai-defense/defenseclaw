@@ -71,20 +71,20 @@ _BRIDGE_PUBLICATION_SCHEMA = {
 # bridge_host), and the copy the Secure Client profile renders
 # (internal/gateway/connector/hooks/*-secure-client.*), which its release pins.
 _BRIDGE_STANDALONE_TEMPLATE_DIGESTS = {
-    "amp": "80aa6470bd8f1082c679e0ba47ad5cc2e4af52b7a4bc52b9853a667195d6b52d",
-    "opencode": "51afafa276959efcefec383441a206b2d5b7eb9a6ea6a653c93b82cbde2ac7c2",
+    "amp": "0e48c3c2ce9099279020cd88972af1b265644d5f0b12229f9bfd298a02899629",
+    "opencode": "d55c10553d265ca24ad1aed93dbb7d64335eeb959624621dedf65bea7adbfca4",
 }
 _BRIDGE_TEMPLATE_DIGESTS = {
     "amp": frozenset(
         {
-            "3917fa791d8d430f68526b0e06b915fa4a3890c10aa56f62a242c771443a0c25",  # amp-plugin.ts
+            "8bd8e745f7e92e53f75770fcab855ed03ca17d392479b298ab1f3e8f0f84a62d",  # amp-plugin.ts
             _BRIDGE_STANDALONE_TEMPLATE_DIGESTS["amp"],
             "cf00f9f404c0711357f55535dd1062667d398acbf7603dfa15fa951d212b4d4b",  # amp-plugin-secure-client.ts
         }
     ),
     "opencode": frozenset(
         {
-            "91020240b26fabb4f4e2e4d427ea7df84258d0c8084ff576ef9fc8f1cf99c91f",  # opencode-plugin.js
+            "85b12d3ca005b5352bbc5b3f7a79eb9ebd3e951300eb99ccfeb18f6d3642ec3d",  # opencode-plugin.js
             _BRIDGE_STANDALONE_TEMPLATE_DIGESTS["opencode"],
             "0936244525aaca642a7e580528064b388ae2501dbe16383eb9e77a18f6fb29be",  # opencode-plugin-secure-client.js
         }
@@ -159,6 +159,12 @@ _BRIDGE_DYNAMIC_LINES = {
             "lifecycle",
         ),
         (
+            b'const DC_EMERGENCY_LATCH: string = "',
+            b'"\n',
+            b'const DC_EMERGENCY_LATCH: string = "{{.EmergencyLatchJS}}"\n',
+            "emergency_latch",
+        ),
+        (
             b'const DC_LISTENER_PROOF: string = "',
             b'"\n',
             b'const DC_LISTENER_PROOF: string = "{{.ListenerProofJS}}"\n',
@@ -231,6 +237,12 @@ _BRIDGE_DYNAMIC_LINES = {
             b'";\n',
             b'const DC_LIFECYCLE_MARKER = "{{.LifecycleMarkerJS}}";\n',
             "lifecycle",
+        ),
+        (
+            b'const DC_EMERGENCY_LATCH = "',
+            b'";\n',
+            b'const DC_EMERGENCY_LATCH = "{{.EmergencyLatchJS}}";\n',
+            "emergency_latch",
         ),
         (
             b'const DC_LISTENER_PROOF = "',
@@ -550,7 +562,7 @@ def _valid_bridge_dynamic_value(
         return value in {b"open", b"closed"}
     if kind == "powershell":
         return _valid_bridge_powershell(value)
-    if kind in {"socket", "guard", "marker", "native", "lifecycle"}:
+    if kind in {"socket", "guard", "marker", "native", "lifecycle", "emergency_latch"}:
         return _valid_bridge_managed_path(kind, value)
     if kind == "gateway":
         return _valid_bridge_gateway_binary(value)
@@ -588,7 +600,7 @@ def _matches_immutable_bridge_template(
             for index, line in enumerate(lines)
             if line.startswith(prefix) and line.endswith(suffix)
         ]
-        if not matches and kind in {"native", "proof", "mode", "lifecycle", "powershell", "gateway"}:
+        if not matches and kind in {"native", "proof", "mode", "lifecycle", "emergency_latch", "powershell", "gateway"}:
             # Current and Secure Client templates have distinct fields, each
             # still covered by its exact pinned digest.
             continue
@@ -605,16 +617,21 @@ def _matches_immutable_bridge_template(
             return False
         dynamic_values[kind] = value
         lines[index] = canonical
-    # A different lifecycle marker, including an empty one on a Unix
-    # standalone bridge, could hide an active upgrade from the plugin.
+    # A different lifecycle marker or emergency-stop latch, including an empty
+    # one on a Unix standalone bridge, could hide an active upgrade or stop.
     socket = dynamic_values.get("socket", b"")
     if sys.platform == "darwin" and socket == b"/opt/cisco/defenseclaw/run/hook.sock":
         required_lifecycle = b"/var/run/defenseclaw-lifecycle.active"
+        required_emergency_latch = b"/opt/cisco/defenseclaw/etc/emergency-stop-latch"
     elif sys.platform == "linux" and socket == b"/run/defenseclaw-hook/hook.sock":
         required_lifecycle = b"/run/defenseclaw-lifecycle.active"
+        required_emergency_latch = b"/etc/defenseclaw/emergency-stop-latch"
     else:
         required_lifecycle = b""
+        required_emergency_latch = b""
     if dynamic_values.get("lifecycle", b"") != required_lifecycle:
+        return False
+    if dynamic_values.get("emergency_latch", b"") != required_emergency_latch:
         return False
 
     def standalone_socket_matches(digest: str) -> bool:

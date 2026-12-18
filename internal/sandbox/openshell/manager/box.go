@@ -93,6 +93,21 @@ type liveSandbox struct {
 	// (noteEgressOff).
 	egressOff    string
 	egressSynced bool
+	// egressHold is why the sandbox's egress stays suspended whatever its
+	// policy (HoldEgress, EmergencySuspend: an Emergency Stop, or a managed
+	// registration that ended), "" while none; ReleaseEgress clears it.
+	egressHold string
+	// egressHoldEmergency says egressHold is an Emergency Stop's own hold
+	// (EmergencySuspend), which ends with the stop: a start the gate no
+	// longer covers clears it (releaseStaleEmergencyHold). A HoldEgress
+	// hold (a managed registration that ended, or a daemon's suspension)
+	// stays until ReleaseEgress.
+	egressHoldEmergency bool
+	// emergencyNetworkClosed says the network withdrawal recorded in
+	// rec.OldSupervisorNetworkClosed was an Emergency Stop's
+	// (EmergencySuspend), not a legacy guest's containment, so the proxy's
+	// refusal names it until the next start restores the network.
+	emergencyNetworkClosed bool
 	// unrecorded marks a live sandbox adopted from its labels because the
 	// daemon has no readable record of it: the pack, profile and run flags
 	// it was created with are unknown, so it fails closed (see

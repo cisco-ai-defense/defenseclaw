@@ -67,6 +67,9 @@ SKIP_LOAD_COMMANDS = {
     "routing",
     "agent",
     "config",
+    # emergency-stop hands its command line to defenseclaw-gateway, which reads
+    # the configuration itself and engages a stop even when config.yaml is missing.
+    "emergency-stop",
     "init",
     "migrate",
     "observability",
@@ -108,7 +111,7 @@ LEGACY_CONFIG_BOUNDARY_COMMANDS = {
 # First-run/read-only groups may run before config.yaml exists, but must reject
 # an existing non-v8 document. The actual write boundary is independently
 # protected by Config.save().
-ALLOW_MISSING_V8_PREFLIGHT = {"agent", "config", "observability", "quickstart", "substrate", "tui"}
+ALLOW_MISSING_V8_PREFLIGHT = {"agent", "config", "emergency-stop", "observability", "quickstart", "substrate", "tui"}
 
 
 def _cli_audit_db(cfg) -> str:
@@ -160,7 +163,10 @@ def _is_help_invocation(ctx: click.Context) -> bool:
 #: Commands a managed device still runs for an account with a leftover
 #: per-user install: removing it, the version, and doctor (which reports the
 #: device as managed and names the leftover).
-MANAGED_LEFTOVER_COMMANDS = {"uninstall", "version", "doctor"}
+# emergency-stop is here because the gateway it runs finds the managed
+# deployment itself and never reads the per-user leftover: a standard account
+# still reads the stop's status, and an administrator still engages one.
+MANAGED_LEFTOVER_COMMANDS = {"uninstall", "version", "doctor", "emergency-stop"}
 
 
 def _refuse_managed_leftover(ctx: click.Context) -> None:
@@ -819,6 +825,11 @@ _LAZY_COMMANDS: dict[str, _LazyCommandSpec] = {
         "defenseclaw.commands.cmd_edge_connector_cli",
         "edge_connector_group",
         "Manage edge connector devices, policies, and fleet health.",
+    ),
+    "emergency-stop": _LazyCommandSpec(
+        "defenseclaw.commands.cmd_emergency_stop",
+        "emergency_stop",
+        "Engage, release or inspect Emergency Stop.",
     ),
     "guardrail": _LazyCommandSpec(
         "defenseclaw.commands.cmd_guardrail",

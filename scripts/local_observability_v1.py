@@ -67,6 +67,7 @@ EXPECTED_DASHBOARD_UIDS = {
     "defenseclaw-blocked-events",
     "defenseclaw-connector-detail",
     "defenseclaw-connectors",
+    "defenseclaw-emergency-stop",
     "defenseclaw-findings",
     "defenseclaw-fleet",
     "defenseclaw-hitl",

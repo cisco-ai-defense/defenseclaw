@@ -128,6 +128,12 @@ const (
 	ErrCodeOpenShellListenerFailed     ErrorCode = "OPENSHELL_LISTENER_FAILED"
 	ErrCodeOpenShellEgressAuthFailed   ErrorCode = "OPENSHELL_EGRESS_AUTH_FAILED"
 	ErrCodeOpenShellTelemetryFailed    ErrorCode = "OPENSHELL_TELEMETRY_FAILED"
+
+	// Emergency Stop subsystem — local emergency-stop store, sequence, and layer errors.
+	ErrCodeEmergencyStopStateInvalid ErrorCode = "EMERGENCY_STOP_STATE_INVALID"
+	ErrCodeEmergencyStopReplay       ErrorCode = "EMERGENCY_STOP_REPLAY"
+	ErrCodeEmergencyStopChainGap     ErrorCode = "EMERGENCY_STOP_CHAIN_GAP"
+	ErrCodeEmergencyStopLayerFailed  ErrorCode = "EMERGENCY_STOP_LAYER_FAILED"
 )
 
 // Subsystem is the v7 standardized vocabulary for the `subsystem` field
@@ -173,7 +179,8 @@ const (
 	SubsystemPlugin Subsystem = "plugin"
 	// Gatewaylog subsystem — owned by the structured writer itself
 	// (runtime schema validation, fanout panics, forced drops).
-	SubsystemGatewaylog Subsystem = "gatewaylog"
+	SubsystemGatewaylog    Subsystem = "gatewaylog"
+	SubsystemEmergencyStop Subsystem = "emergency-stop"
 )
 
 // AllErrorCodes returns every registered ErrorCode. Callers that need
@@ -217,6 +224,10 @@ func AllErrorCodes() []ErrorCode {
 		ErrCodeOpenShellListenerFailed,
 		ErrCodeOpenShellEgressAuthFailed,
 		ErrCodeOpenShellTelemetryFailed,
+		ErrCodeEmergencyStopStateInvalid,
+		ErrCodeEmergencyStopReplay,
+		ErrCodeEmergencyStopChainGap,
+		ErrCodeEmergencyStopLayerFailed,
 	}
 }
 
@@ -248,5 +259,6 @@ func AllSubsystems() []Subsystem {
 		SubsystemConfigMutation,
 		SubsystemPlugin,
 		SubsystemGatewaylog,
+		SubsystemEmergencyStop,
 	}
 }

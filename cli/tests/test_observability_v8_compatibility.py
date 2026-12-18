@@ -166,13 +166,15 @@ def test_valid_narrow_artifact_exposes_exact_immutable_queries() -> None:
 def test_packaged_loader_reads_the_checked_generated_artifact() -> None:
     selection = load_packaged_v7_compatibility_selection()
 
-    audit_selector = next(
-        selector for selector in selection.exporter_selectors("audit_sink", "logs") if selector.actions
-    )
-    assert len(audit_selector.actions) == registered_audit_action_count()
-    assert "fleet.device.credential_provision_authorized" in audit_selector.actions
-    assert "fleet.device.decommission_authorized" in audit_selector.actions
-    assert "setup-redaction-policy" in audit_selector.actions
+    audit_action_chunks = [
+        selector.actions for selector in selection.exporter_selectors("audit_sink", "logs") if selector.actions
+    ]
+    assert audit_action_chunks and all(1 <= len(chunk) <= 256 for chunk in audit_action_chunks)
+    audit_actions = [action for chunk in audit_action_chunks for action in chunk]
+    assert len(audit_actions) == len(set(audit_actions)) == registered_audit_action_count()
+    assert "fleet.device.credential_provision_authorized" in audit_actions
+    assert "fleet.device.decommission_authorized" in audit_actions
+    assert "setup-redaction-policy" in audit_actions
     gateway_events = selection.exporter_selectors("gateway_jsonl", "logs")[0].event_names
     assert {
         "guardrail.evaluation.completed",

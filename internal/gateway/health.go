@@ -178,6 +178,7 @@ type HealthSnapshot struct {
 	AIRuntime             SubsystemHealth  `json:"ai_runtime"`
 	ApplicationProtection SubsystemHealth  `json:"application_protection"`
 	Sandbox               *SubsystemHealth `json:"sandbox,omitempty"`
+	EmergencyStop         *SubsystemHealth `json:"emergency_stop,omitempty"`
 	// Configuration is the overall daemon+guardian readiness state,
 	// distinct from the per-subsystem Config/Gateway fields above.
 	// Populated only in managed_enterprise deployments;
@@ -279,6 +280,7 @@ type SidecarHealth struct {
 	aiRuntime                              SubsystemHealth
 	applicationProtection                  SubsystemHealth
 	sandbox                                *SubsystemHealth
+	emergencyStop                          *SubsystemHealth
 	startedAt                              time.Time
 	observabilityV8Source                  observabilityV8HealthSource
 	observabilityV8ActiveGeneration        uint64
@@ -1435,6 +1437,18 @@ func (h *SidecarHealth) SetSandbox(state SubsystemState, lastErr string, details
 	h.notifySubscribers()
 }
 
+func (h *SidecarHealth) SetEmergencyStop(state SubsystemState, lastErr string, details map[string]interface{}) {
+	h.mu.Lock()
+	h.emergencyStop = &SubsystemHealth{
+		State:     state,
+		Since:     time.Now(),
+		LastError: lastErr,
+		Details:   details,
+	}
+	h.mu.Unlock()
+	h.notifySubscribers()
+}
+
 // SetManaged records the current state of the local UDS gRPC server
 // (internal/ipc) that serves the DefenseClaw ↔ AVC contract. Called
 // from the IPC package as it moves through Starting → Running → Stopped
@@ -1854,6 +1868,7 @@ func (h *SidecarHealth) Snapshot() HealthSnapshot {
 		AIRuntime:             h.aiRuntime,
 		ApplicationProtection: h.applicationProtection,
 		Sandbox:               h.sandbox,
+		EmergencyStop:         h.emergencyStop,
 		Managed:               h.managed,
 		// Enumerator is deep-cloned so a caller mutating the returned
 		// pointer's Details map cannot race with a concurrent

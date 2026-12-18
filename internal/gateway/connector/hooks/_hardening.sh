@@ -1910,17 +1910,128 @@ defenseclaw_managed_lifecycle_held() {
   return 1
 }
 
+# defenseclaw_managed_emergency_latch_path sets _DC_EMERGENCY_LATCH_PATH to
+# this computer's standalone managed Emergency Stop outage latch
+# (managed.StandaloneLayoutFor: EmergencyStopLatchPath): the root-owned,
+# world-readable, zero-PII file the store keeps while a stop is engaged.
+defenseclaw_managed_emergency_latch_path() {
+  case "${OSTYPE:-}" in
+    darwin*) _DC_EMERGENCY_LATCH_PATH=/opt/cisco/defenseclaw/etc/emergency-stop-latch ;;
+    *) _DC_EMERGENCY_LATCH_PATH=/etc/defenseclaw/emergency-stop-latch ;;
+  esac
+}
+
+# defenseclaw_emergency_latch_owner_trusted UID returns 0 (true) when UID may
+# own the managed latch: root only, as latch.ReadFile (RequireTrustedOwner)
+# and the managed plugins require.
+defenseclaw_emergency_latch_owner_trusted() {
+  [ "${1:-}" = 0 ]
+}
+
+# defenseclaw_emergency_latch_held PATH CONNECTOR returns 0 (true) when the
+# emergency-stop-latch-v1 file at PATH holds CONNECTOR, the shell twin of
+# latch.Check: an unexpired "all" or "scoped" line, or a "connectors:" line
+# naming CONNECTOR (any line when CONNECTOR is empty). No file returns 1. A
+# file that is a symlink or not a regular file, not owned by root, writable
+# by group or others, over 4096 bytes, or not a strict v1 latch fails
+# closed (0): an unreadable stop is still a stop.
+defenseclaw_emergency_latch_held() {
+  local path="${1:-}" connector="${2:-}" owner="" mode="" size="" line="" exp="" scope="" token="" now="" matched=1 lines=0
+  local -a tokens=()
+  [ -n "$path" ] || return 1
+  if [ ! -e "$path" ] && [ ! -L "$path" ]; then
+    return 1
+  fi
+  if [ -L "$path" ] || [ ! -f "$path" ]; then
+    return 0
+  fi
+  defenseclaw_stat_into '%u %a %s' '%u %Lp %z' "$path" || return 0
+  read -r owner mode size <<<"$_DC_STAT_OUT"
+  defenseclaw_emergency_latch_owner_trusted "$owner" || return 0
+  case "$mode" in ''|*[!0-7]*) return 0 ;; esac
+  (( (8#$mode & 8#022) == 0 )) || return 0
+  case "$size" in ''|*[!0-9]*) return 0 ;; esac
+  [ "${#size}" -le 5 ] && [ "$size" -le 4096 ] && [ "$size" -gt 0 ] || return 0
+  # bash 5 has EPOCHSECONDS; the macOS system bash 3.2 asks date, which runs
+  # only while a latch file exists.
+  now="${EPOCHSECONDS:-}"
+  [ -n "$now" ] || now="$(exec date +%s 2>/dev/null)"
+  case "$now" in ''|*[!0-9]*) now="" ;; esac
+  while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in *$'\r'*) return 0 ;; esac
+    if [ "$lines" -eq 0 ]; then
+      case "$line" in
+        "emergency-stop-latch-v1 "[1-9]*) ;;
+        *) return 0 ;;
+      esac
+      exp="${line#emergency-stop-latch-v1 }"
+      case "$exp" in *[!0-9]*) return 0 ;; esac
+      lines=1
+      continue
+    fi
+    lines=$((lines + 1))
+    [ "$lines" -le 65 ] || return 0
+    case "$line" in *" "*" "*|" "*|*" ") return 0 ;; *" "*) ;; *) return 0 ;; esac
+    exp="${line%% *}"
+    scope="${line#* }"
+    case "$exp" in ''|*[!0-9]*) return 0 ;; esac
+    [ "${#exp}" -le 18 ] || return 0
+    # active is 0 (true) for an unexpired line: expiry 0 is persistent, and
+    # an unknown clock keeps every line active.
+    local active=1
+    if [ "$exp" = 0 ] || [ -z "$now" ] || [ "$now" -lt "$((10#$exp))" ]; then
+      active=0
+    fi
+    case "$scope" in
+      all|scoped)
+        [ "$active" -ne 0 ] || matched=0
+        ;;
+      connectors:?*)
+        IFS=, read -r -a tokens <<<"${scope#connectors:}"
+        case "$scope" in *,|*,,*) return 0 ;; esac
+        [ "${#tokens[@]}" -gt 0 ] || return 0
+        for token in "${tokens[@]}"; do
+          [ "${#token}" -le 64 ] || return 0
+          case "$token" in ''|*[!a-z0-9_-]*) return 0 ;; esac
+          if [ "$active" -eq 0 ] && { [ -z "$connector" ] || [ "$token" = "$connector" ]; }; then
+            matched=0
+          fi
+        done
+        ;;
+      *) return 0 ;;
+    esac
+  done < "$path" || return 0
+  [ "$lines" -ge 2 ] || return 0
+  return "$matched"
+}
+
+# defenseclaw_managed_emergency_latch_held returns 0 (true) while the
+# standalone managed outage latch holds this hook's connector, so a managed
+# hook whose administrator chose hook_fail_mode open still fails closed in a
+# gateway outage while an Emergency Stop is engaged (the native hook's
+# latch.HeldWithin, and the managed plugins, apply the same file). The
+# shared inspect hooks name no connector and are held by any line.
+defenseclaw_managed_emergency_latch_held() {
+  local connector="${DEFENSECLAW_HOOK_CONNECTOR:-}"
+  case "$connector" in inspect|unknown) connector="" ;; esac
+  defenseclaw_managed_emergency_latch_path
+  defenseclaw_emergency_latch_held "${_DC_EMERGENCY_LATCH_PATH:-}" "$connector"
+}
+
 # defenseclaw_install_in_progress returns 0 (true) while this account is
 # being installed or upgraded (defenseclaw_install_held of its data
 # directories). A managed hook outside Secure Client reads its computer's
-# lifecycle instead (defenseclaw_managed_lifecycle_held): an administrator's
-# open covers an outage, never an install, upgrade or lifecycle restart. A
-# Secure Client hook keeps its delivery policy and returns 1.
+# lifecycle instead (defenseclaw_managed_lifecycle_held), and its Emergency
+# Stop outage latch (defenseclaw_managed_emergency_latch_held): an
+# administrator's open covers an outage, never an install, upgrade or
+# lifecycle restart, nor an engaged Emergency Stop. A Secure Client hook
+# keeps its delivery policy and returns 1.
 defenseclaw_install_in_progress() {
   case "${DEFENSECLAW_MANAGED_HOOK:-0}" in
     1|true|TRUE|yes|YES)
       [ "${_DC_SECURE_CLIENT_HOOK:-0}" != 1 ] || return 1
-      defenseclaw_managed_lifecycle_held
+      defenseclaw_managed_lifecycle_held && return 0
+      defenseclaw_managed_emergency_latch_held
       return
       ;;
   esac

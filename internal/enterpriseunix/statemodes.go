@@ -157,6 +157,20 @@ func (e *Env) stateTrees(account Account) []stateTree {
 				return stateMode{mode: 0o600, owner: rootOwner()}
 			}
 		}},
+		{dir: e.Layout.EmergencyStopDir, rule: func(rel string, dir bool) stateMode {
+			name := strings.Split(rel, string(filepath.Separator))[0]
+			switch {
+			case name == "inbox" || strings.HasPrefix(name, ".staging-"):
+				if dir {
+					return stateMode{mode: 0o700, owner: rootOwner()}
+				}
+				return stateMode{mode: 0o600, owner: rootOwner()}
+			case dir:
+				return stateMode{mode: 0o750, owner: rootService, need: 0o050}
+			default:
+				return stateMode{mode: 0o640, owner: rootService, need: 0o040}
+			}
+		}},
 		{dir: e.Layout.DataDir, rule: func(rel string, dir bool) stateMode {
 			switch {
 			case dir:
@@ -218,7 +232,8 @@ func (e *Env) stateTrees(account Account) []stateTree {
 			case rel == managed.HookGuardianCredentialAttestationFile, rel == managed.HookGuardianCredentialTransactionFile,
 				rel == managed.HookGuardianReconcileLockFile, rel == enterprisehooks.UnixCopilotVSCodeAccountsFileName,
 				rel == enterprisehooks.UnixOpenCodeServicePortsFileName,
-				rel == "unix_target_bindings.json", rel == retainedMarkerName:
+				rel == "unix_target_bindings.json", rel == retainedMarkerName,
+				rel == "emergency-contained.json", rel == "emergency-enforcement-queue.json":
 				return stateMode{mode: 0o600, owner: rootService} // root-only guardian records
 			case rel == managed.HookGuardianAuthorizationFile:
 				// The gateway reads the authorization ledger through its group:
@@ -259,11 +274,18 @@ type stateFile struct {
 // of a migrated config.
 func (e *Env) configStateFiles(account Account) []stateFile {
 	rootService := fileOwner{UID: 0, GID: account.GID}
-	return []stateFile{
+	files := []stateFile{
 		{path: configwrite.GenerationPath(e.Layout.ConfigPath), stateMode: stateMode{mode: 0o640, owner: rootService}},
 		{path: e.Layout.ConfigPath + config.ConfigV8BackupSuffix, stateMode: stateMode{mode: 0o600, owner: rootOwner()}},
 		{path: config.MigrationRecordPath(e.Layout.ConfigPath), stateMode: stateMode{mode: 0o640, owner: rootService}},
 	}
+	if e.Layout.EmergencyStopLatchPath != "" {
+		files = append(files, stateFile{
+			path:      e.Layout.EmergencyStopLatchPath,
+			stateMode: stateMode{mode: 0o644, owner: rootOwner()},
+		})
+	}
+	return files
 }
 
 // writerTemporary reports a file a writer stages before it renames it into

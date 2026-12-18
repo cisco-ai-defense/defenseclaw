@@ -96,6 +96,9 @@ func (c *Controller) pass(ctx context.Context, trigger string) {
 			c.st.Warnings = addUnique(c.st.Warnings, WarnForeignName+":"+lp.Name)
 		}
 	}
+	// The Emergency Stop first and on its own: no plan cap, pause, burn-in
+	// or approval applies to it, and nothing below touches its names.
+	c.reconcileEmergency(callCtx, g, agent, listed, c.emergencyDemand())
 
 	plan := MakePlan(PlanInput{
 		Intent:     intent,
@@ -160,6 +163,7 @@ func (c *Controller) unreachable(err error) {
 	c.st.Tetragon.Reason = err.Error()
 	c.st.InSync = false
 	c.warn(WarnTetragonUnavailable)
+	c.noteEmergencyUnreachable()
 	// What is already loaded keeps running with frozen anchors; nothing can
 	// be changed from here, and nothing is guessed.
 	c.persist()
@@ -228,6 +232,11 @@ func (c *Controller) detectOverrides(listed []LoadedPolicy, agent Agent) {
 	}
 	for _, name := range sortedApplied(c.st.Applied) {
 		applied := c.st.Applied[name]
+		if isEmergencyFamily(applied.Family) {
+			// reconcileEmergency tells a restart from an operator's delete
+			// for its own names, keyed by the Emergency Stop's epoch.
+			continue
+		}
 		lp, present := byName[name]
 		switch {
 		case applied.PID != agent.PID:
@@ -327,7 +336,9 @@ func (c *Controller) configure(ctx context.Context, g guardedClient, agent Agent
 // know; the mode travels in the YAML, so a policy that should monitor is never
 // loaded enforcing.
 func (c *Controller) load(ctx context.Context, g guardedClient, agent Agent, p Policy) error {
-	if p.Mode == PolicyEnforce && ReadPause(c.cfg.Dirs, c.cfg.Now()).Active() {
+	// A pause holds the controls in monitor; the Emergency Stop's policy is
+	// immune to it (it is the stronger break-glass).
+	if p.Mode == PolicyEnforce && !isEmergencyFamily(p.Family) && ReadPause(c.cfg.Dirs, c.cfg.Now()).Active() {
 		monitor, err := p.withMode(PolicyMonitor)
 		if err != nil {
 			return err
@@ -484,6 +495,9 @@ func (c *Controller) apply(ctx context.Context, g guardedClient, agent Agent, li
 			if c.retained[name] > 0 {
 				continue
 			}
+			if family, _ := FamilyOfName(name); isEmergencyFamily(family) {
+				continue // reconcileEmergency's alone
+			}
 			_, present := byName[name]
 			if err := c.remove(ctx, g, name, present); err != nil {
 				failed = true
@@ -495,7 +509,9 @@ func (c *Controller) apply(ctx context.Context, g guardedClient, agent Agent, li
 
 // failSafe moves every enforcing policy the helper loaded to monitor mode.
 // A replaced policy kept for its sessions is no longer kept: in monitor it
-// denies nothing, and the next pass that succeeds deletes it.
+// denies nothing, and the next pass that succeeds deletes it. The Emergency
+// Stop's policy is not a controls policy and is never demoted here: a failed
+// controls step must not lift an engaged stop.
 func (c *Controller) failSafe(ctx context.Context, g guardedClient, agent Agent) {
 	c.retained, c.retainedRoots = nil, nil
 	listed, err := g.ListTracingPolicies(ctx)
@@ -589,7 +605,7 @@ func (c *Controller) finish(ctx context.Context, g guardedClient, agent Agent, c
 				if lp.Mode.Enforcing() {
 					mode = PolicyEnforce
 				}
-				if !isControlsFamily(family) {
+				if !isControlsFamily(family) && !isEmergencyFamily(family) {
 					mode = ""
 				}
 				c.markApplied(name, family, mode, agent.PID, false)
@@ -611,6 +627,8 @@ func (c *Controller) finish(ctx context.Context, g guardedClient, agent Agent, c
 			}
 		} else if n := c.retained[name]; n > 0 {
 			status.DesiredMode, status.RetainedSessions = PolicyEnforce, n
+		} else if c.emergencyWant != nil && c.emergencyWant.Name == name {
+			status.DesiredMode = PolicyEnforce
 		}
 		if lp, ok := byName[name]; ok {
 			status.ObservedMode, status.State, status.Error = lp.Mode, lp.State, lp.Error

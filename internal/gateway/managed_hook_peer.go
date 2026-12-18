@@ -754,7 +754,7 @@ func (a *APIServer) managedHookPeerAuth(authorizer *managedHookAuthorizer, next 
 			next.ServeHTTP(w, r)
 			return
 		}
-		if r.URL.Path == managed.LaunchCoverageReportPath {
+		if r.URL.Path == managed.LaunchCoverageReportPath || r.URL.Path == managedEmergencyStopEnforcementPath {
 			if peer.UID != 0 {
 				writeManagedHookRefusal(w, http.StatusForbidden, managedHookReasonGuardianOnly)
 				return
@@ -956,6 +956,7 @@ func (a *APIServer) managedHookSocketMux() http.Handler {
 	mux.HandleFunc(managedGuardianRepairAuditPath, a.handleManagedGuardianRepairAudit)
 	mux.HandleFunc(managedGuardianAccountRemovedAuditPath, a.handleManagedGuardianAccountRemovedAudit)
 	mux.HandleFunc(managed.LaunchCoverageReportPath, a.handleManagedLaunchCoverageAudit)
+	mux.HandleFunc(managedEmergencyStopEnforcementPath, a.handleManagedEmergencyStopEnforcement)
 	mux.HandleFunc(connector.UserScopedRotationProofPath, a.serveRotationListenerProof)
 	a.registerSandboxAuthorityRoutes(mux)
 	a.registerSandboxRelayRoutes(mux)

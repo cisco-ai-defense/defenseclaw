@@ -1,0 +1,194 @@
+---
+title: Emergency Stop
+description: Block every agent, or chosen connectors and accounts, at once with defenseclaw emergency-stop, then release the stop when the incident is over.
+keywords:
+  - DefenseClaw emergency stop
+  - DefenseClaw kill switch
+  - defenseclaw emergency-stop engage
+  - defenseclaw emergency-stop release
+  - stop all AI agents
+  - block agent tool calls
+---
+
+**Preview.** The commands, modes and audit rows may change.
+
+Emergency Stop blocks agent activity at once: tool calls, prompts, model requests and ACP traffic, for every agent or for the connectors and accounts you name. It applies on top of the guardrail rules. A gateway restart, a config reload or a policy change does not clear it; it holds until you release it or its time runs out.
+
+It is the opposite of [turning off the guardrail](/docs/guardrail/disabling): `defenseclaw guardrail disable` turns inspection off, and Emergency Stop blocks.
+
+## Before you start
+
+- On a per-user install, run the commands as the account your agents run as.
+- On a standalone managed computer, an administrator runs them; see [On a managed computer](#on-a-managed-computer).
+- `emergency_stop.enabled` is `true`, the default. When it is `false`, `engage` refuses with `EMERGENCY_STOP_DISABLED`; `release` still works.
+
+## Stop every agent
+
+```bash
+defenseclaw emergency-stop engage --reason "pause agents during incident review"
+```
+
+```text
+Emergency Stop ENGAGED (id=es-1766077200-1a2b3c4d mode=deny epoch=1 active=1)
+```
+
+The command writes the stop to disk, then tells the running gateway to reload it. Keep the `id`: you release this stop with it. If the gateway cannot be reached, the output adds `Note: gateway reload could not be reached; outage latch is active on disk.` and the stop still holds (see [While the gateway is down](#while-the-gateway-is-down)).
+
+## Stop chosen connectors or accounts
+
+```bash
+defenseclaw emergency-stop engage --connector codex --ttl 2h --reason "pause Codex"
+defenseclaw emergency-stop engage --user alice --mode halt --reason "pause one account"
+```
+
+With no scope flag, a stop covers every agent. Repeat a flag for more values: the values of one flag combine with OR, and different flags combine with AND. Several active stops add up, and the strictest mode that matches a call applies.
+
+| Flag | Matches |
+| --- | --- |
+| `--connector NAME` | Calls through that connector, for example `claudecode` or `codex`. |
+| `--user NAME` | An OS account. When the account exists here, its uid (Linux, macOS) or SID (Windows) is matched too. |
+| `--uid UID` | A Linux or macOS uid. |
+| `--sid SID` | A Windows SID. |
+| `--ttl DURATION` | Not a scope: the stop ends by itself after `30m`, `2h` and so on, at most 7 days. Without it the stop holds until you release it. |
+
+A call whose account DefenseClaw cannot confirm matches every account-scoped stop.
+
+## Modes
+
+Each mode includes the ones before it. `deny` is the default.
+
+| Mode | What it does |
+| --- | --- |
+| `deny` | Blocks tool calls, prompts and permission requests at the hooks, model requests through the guardrail proxy, the inspect and guardrail evaluate API, and ACP requests. |
+| `halt` | Also ends the agent's turn on Claude Code, Codex, GitHub Copilot CLI and Cursor (`continue: false`), refuses ACP sessions, refuses new sandbox starts, and suspends egress (including open tunnels) on running sandboxes. |
+| `contain` | Also stops matching sandboxes, freezes (`SIGSTOP` / Windows job suspend) matching host agent process trees with continuous re-enforcement on managed devices, and (on Linux with Tetragon 1.7 + BPF-LSM) loads a kernel `bprm_check_security` emergency policy blocking agent child execs and respawns. |
+| `terminate` | Also gracefully stops (`SIGTERM` with 3 s grace, then `SIGKILL` / `TerminateProcess`) matching host agent process trees with continuous respawn containment and Linux kernel enforcement. |
+
+Session start, stop and session end events are let through in every mode, so an agent can end its turn instead of looping.
+
+## What the agent sees
+
+| Where | Answer |
+| --- | --- |
+| Agent hooks | The connector's own block answer. The reason reads `EMERGENCY_STOP (<mode>): <reason> [<id>]`. |
+| Guardrail proxy | A block response in the provider's format with status `200`, streamed when the request streamed, so SDKs do not retry it. |
+| ACP guard | In `deny`, a block verdict for each request. From `halt` on, a refusal that ends the session. Cancel, shutdown and exit messages pass. |
+
+## Check it worked
+
+```bash
+defenseclaw emergency-stop status --verbose
+```
+
+`status` prints `Emergency Stop: ENGAGED (epoch=N active=N)` and `View: live (gateway reachable)`. When the gateway is down, it reads the state on disk and prints `View: degraded`. `--verbose` adds each stop, the outage latch and the issuer floors; `--json` prints the same as JSON.
+
+| Command | Shows |
+| --- | --- |
+| `defenseclaw emergency-stop list` | Each active stop: id, mode, scope, issuer and sequence, expiry, reason. |
+| `defenseclaw emergency-stop events` | The newest Emergency Stop audit rows (`--limit`, default 50, at most 500). |
+| `defenseclaw alerts` | Every engage, release, expiry, refusal and invalid store, and each block a stop made (rule `EMERGENCY-STOP`). |
+
+The audit actions are `emergency-stop-engage`, `emergency-stop-release`, `emergency-stop-expire`, `emergency-stop-refuse`, `emergency-stop-invalid` and `emergency-stop-enforced`. Telemetry carries `log.emergency_stop.state_changed` records, the `defenseclaw.emergency_stop.active` gauge and the `defenseclaw.emergency_stop.enforcements` counter.
+
+## Release a stop
+
+```bash
+defenseclaw emergency-stop release --id es-1766077200-1a2b3c4d --reason "incident closed"
+defenseclaw emergency-stop release --all --reason "incident closed"
+```
+
+Repeat `--id` to release several stops. `release` prints `Emergency Stop RELEASED (epoch=N released=N remaining=N)`; agents run again once `remaining` is `0`.
+
+## While the gateway is down
+
+A stop also writes a small latch file that names no accounts. While the gateway cannot be reached, the hooks read it and fail closed for the connectors it names, even when the [hook fail mode](/docs/reference/fail-modes) is `open`. On a managed computer the ACP guard reads it too.
+
+| Install | Latch file |
+| --- | --- |
+| Per-user | `~/.defenseclaw/.emergency-stop` (in the DefenseClaw data folder) |
+| Managed Linux | `/etc/defenseclaw/emergency-stop-latch` |
+| Managed macOS | `/opt/cisco/defenseclaw/etc/emergency-stop-latch` |
+| Managed Windows | `C:\ProgramData\Cisco\DefenseClaw-HookRuntime\.defenseclaw-emergency-stop` |
+
+A latch that cannot be read, has the wrong owner or does not parse holds every hook closed. Expired lines do not count.
+
+## Recover a damaged store
+
+The stop's state lives in an `emergency-stop` folder next to the latch: `~/.defenseclaw/emergency-stop/` per user, `/etc/defenseclaw/emergency-stop/`, `/opt/cisco/defenseclaw/etc/emergency-stop/` or `C:\ProgramData\Cisco\DefenseClaw\etc\emergency-stop\` on a managed computer. If its state or the latch is corrupt or untrusted, the store is invalid. `status` then prints `INVALID (FAIL-CLOSED)`, and every agent is blocked as if by a global `deny`.
+
+```bash
+defenseclaw emergency-stop release --all --reset-store --reason "store repaired"
+```
+
+`--reset-store` moves the damaged files to `quarantine/<UTC time>/` in that folder and releases the fail-closed stop. Each issuer's sequence floor and the epoch are kept, so an old stop cannot be replayed.
+
+Each stop carries an issuer (`local-admin` unless you pass `--issuer`) and a sequence number above that issuer's floor. If an issuer's stops are refused with `EMERGENCY_STOP_CHAIN_GAP`, raise its floor; a floor is never lowered:
+
+```bash
+defenseclaw emergency-stop resync --issuer local-admin --accept-seq 42
+```
+
+## On a managed computer
+
+An administrator runs the same verbs and flags on the Go binary, as root on Linux and macOS and from an elevated prompt on Windows:
+
+<Tabs items={['Linux', 'macOS', 'Windows']}>
+<Tab value="Linux">
+
+```bash
+sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise emergency-stop engage --reason "pause agents"
+```
+
+</Tab>
+<Tab value="macOS">
+
+```bash
+sudo /opt/cisco/defenseclaw/bin/defenseclaw-gateway enterprise emergency-stop engage --reason "pause agents"
+```
+
+</Tab>
+<Tab value="Windows">
+
+```powershell
+& "C:\Program Files\Cisco\DefenseClaw\bin\defenseclaw.exe" enterprise emergency-stop engage --reason "pause agents"
+```
+
+</Tab>
+</Tabs>
+
+The managed gateway only reads the stop: it never engages or releases one, and refuses a request to with an `emergency-stop-refuse` audit row. On Windows a standard account can read `defenseclaw emergency-stop status`; see [Managed commands](/docs/enterprise/managed-commands).
+
+### Signed drop-in inbox (standalone enterprise)
+
+When `emergency_stop.signed_inbox: true`, standalone managed hosts accept signed `emergency-stop-signed-v1` directive envelopes (Ed25519 or ECDSA P-256) verified against `<etc>/trust/emergency-stop-anchors.json` with separate `engage` and `release` key purposes, strict `prev_seq` chaining, and `not_after` windows:
+
+- Drop signed envelopes atomically into `<emergency-stop>/inbox/` (watched by `defenseclaw-emergency-stop.path` on Linux, `com.cisco.defenseclaw.emergency-stop` on macOS, and the guardian loop on Windows), or run `/opt/defenseclaw/bin/defenseclaw-gateway enterprise emergency-stop ingest --file <path>` (Linux), `/opt/cisco/defenseclaw/bin/defenseclaw-gateway enterprise emergency-stop ingest --file <path>` (macOS), or `& 'C:\Program Files\Cisco\DefenseClaw\bin\defenseclaw.exe' enterprise emergency-stop ingest --file <path>` (Windows).
+- Applied directives move to `processed/`; refused envelopes move to `rejected/` with `.receipt.json` files and update `inbox-receipt.json`.
+
+## Settings
+
+| Key | Default | Effect |
+| --- | --- | --- |
+| `emergency_stop.enabled` | `true` | `false` makes `engage` refuse (`release` still works). |
+| `emergency_stop.layers.sandbox` | `auto` | `auto` or `off`. Controls Layer 3 sandbox start refusal, egress suspension and sandbox stop. |
+| `emergency_stop.layers.process` | `auto` | `auto` or `off`. Controls Layer 4 host process freeze/termination and continuous containment. |
+| `emergency_stop.layers.kernel` | `auto` | `auto` or `off`. Controls Layer 5 Linux Tetragon BPF-LSM emergency exec denial. |
+| `emergency_stop.layers.egress` | `off` | `auto` or `off`. Reserved for optional host egress firewall integration (off by default). |
+| `emergency_stop.signed_inbox` | `false` | Enables the signed drop-in inbox trigger and automatic inbox draining on standalone managed hosts. |
+
+Engaged stops are not in `config.yaml`, so changing or pushing the config never clears one.
+
+## Limits
+
+- Host egress firewall (`emergency_stop.layers.egress`) is off by default and not part of this release.
+- On Linux, Layer 5 kernel enforcement requires Tetragon 1.7 with BPF-LSM and `keep-sensors-on-exit=false`; directives scoped only to groups, profiles, sessions, tools, MCP servers or skills report `not_applicable` at the kernel layer and are enforced by Layers 1–4.
+- While the gateway is down, a stop scoped only to accounts holds every connector's hooks closed for every account, because the latch names no accounts.
+- Process containment targets verified DefenseClaw-enrolled CLI agent binaries only; shells, interpreters, IDEs and DefenseClaw's own binaries are never signaled.
+
+Cisco Secure Client deployments: see [Secure Client](/docs/enterprise/secure-client).
+
+## Next
+
+- [Turn off the guardrail](/docs/guardrail/disabling)
+- [Fail modes](/docs/reference/fail-modes)
+- [CLI commands](/docs/reference/cli#emergency-stop)

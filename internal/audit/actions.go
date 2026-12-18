@@ -433,6 +433,14 @@ const (
 	ActionFleetDeviceKeyRotated                    Action = "fleet.device.key_rotated"
 	ActionFleetDeviceCredentialProvisionAuthorized Action = "fleet.device.credential_provision_authorized"
 	ActionFleetDeviceDecommissionAuthorized        Action = "fleet.device.decommission_authorized"
+
+	// Local Emergency Stop lifecycle and out-of-band enforcement rows.
+	ActionEmergencyStopEngage   Action = "emergency-stop-engage"
+	ActionEmergencyStopRelease  Action = "emergency-stop-release"
+	ActionEmergencyStopExpire   Action = "emergency-stop-expire"
+	ActionEmergencyStopRefuse   Action = "emergency-stop-refuse"
+	ActionEmergencyStopInvalid  Action = "emergency-stop-invalid"
+	ActionEmergencyStopEnforced Action = "emergency-stop-enforced"
 )
 
 // AllActions returns every registered audit action. Used by
@@ -692,6 +700,12 @@ func AllActions() []Action {
 		ActionFleetDeviceKeyRotated,
 		ActionFleetDeviceCredentialProvisionAuthorized,
 		ActionFleetDeviceDecommissionAuthorized,
+		ActionEmergencyStopEngage,
+		ActionEmergencyStopRelease,
+		ActionEmergencyStopExpire,
+		ActionEmergencyStopRefuse,
+		ActionEmergencyStopInvalid,
+		ActionEmergencyStopEnforced,
 	}
 }
 

@@ -93,6 +93,15 @@ type Config struct {
 	Customer  CustomerSource
 	Now       func() time.Time
 	Intervals Intervals
+	// Emergency reads the Emergency Stop store for the kernel layer
+	// (emergency.go); nil is no layer.
+	Emergency EmergencySource
+	// EmergencyDial opens the session the emergency policy is added over in
+	// consume, whose ordinary session may only list and delete; nil is Dial.
+	EmergencyDial DialFunc
+	// EmergencyOwnBinaries are DefenseClaw's executables the emergency
+	// policy always lets run (its first selector).
+	EmergencyOwnBinaries []string
 }
 
 // Hit is a kernel event from a DefenseClaw controls policy: an open that the
@@ -223,6 +232,13 @@ type Controller struct {
 	// pid and start time so a reused pid is never one of them. Loop-owned;
 	// kept in the state file, so a helper restart does not forget them.
 	confirmed map[rootKey]bool
+
+	// The Emergency Stop's kernel layer (emergency_reconcile.go), loop-owned:
+	// the policy the last pass wanted and the earliest kernel directive's
+	// expiry. poke wakes the loop (Poke, SIGUSR1).
+	emergencyWant   *Policy
+	emergencyExpiry time.Time
+	poke            chan struct{}
 }
 
 // StreamStatus is what the helper's event stream knows about Tetragon.
@@ -270,6 +286,7 @@ func New(cfg Config) *Controller {
 		ticks:       map[int][]time.Time{},
 		progressAt:  map[int]time.Time{},
 		nudge:       make(chan struct{}, 1),
+		poke:        make(chan struct{}, 1),
 		burn:        LoadBurnin(cfg.Dirs),
 		names:       map[string]known{},
 		totals:      map[string]int64{},
@@ -560,6 +577,13 @@ func (c *Controller) publish() {
 	for family, o := range c.st.Overrides {
 		snap.Overrides[family] = o
 	}
+	if c.st.Emergency != nil {
+		emergency := *c.st.Emergency
+		emergency.DirectiveIDs = append([]string(nil), emergency.DirectiveIDs...)
+		emergency.UIDs = append([]int(nil), emergency.UIDs...)
+		emergency.Notes = append([]string(nil), emergency.Notes...)
+		snap.Emergency = &emergency
+	}
 	snap.Loaded = sortedKeys(c.recorded)
 	c.snapshot.Store(&snap)
 }
@@ -798,7 +822,28 @@ func (c *Controller) Run(ctx context.Context) error {
 		return nil
 	}
 	iv := c.cfg.Intervals
-	c.pass(ctx, "start")
+	// The Emergency Stop's expiry timer exists only while a kernel
+	// directive with a TTL is engaged; disengaged, the loop has no timer
+	// beyond its own.
+	var expiry *time.Timer
+	var expiryC <-chan time.Time
+	defer func() {
+		if expiry != nil {
+			expiry.Stop()
+		}
+	}()
+	pass := func(trigger string) {
+		c.pass(ctx, trigger)
+		if expiry != nil {
+			expiry.Stop()
+			expiry, expiryC = nil, nil
+		}
+		if wait, ok := c.emergencyExpiryWait(); ok {
+			expiry = time.NewTimer(wait)
+			expiryC = expiry.C
+		}
+	}
+	pass("start")
 	reconcile := time.NewTicker(iv.Reconcile)
 	scan := time.NewTicker(iv.Scan)
 	accrue := time.NewTicker(iv.Accrue)
@@ -822,19 +867,25 @@ func (c *Controller) Run(ctx context.Context) error {
 			c.persist()
 			return nil
 		case <-reconcile.C:
-			c.pass(ctx, "interval")
+			pass("interval")
 		case <-scan.C:
 			if c.rescan() {
 				arm()
 			}
 		case <-c.nudge:
 			arm()
+		case <-c.poke:
+			// An engage or release: at once, not after the debounce.
+			pass("emergency_stop")
+		case <-expiryC:
+			expiry, expiryC = nil, nil
+			pass("emergency_stop_expiry")
 		case <-debounce:
 			debounce = nil
-			c.pass(ctx, "nudge")
+			pass("nudge")
 		case <-pauseCheck.C:
 			if c.pauseChanged() {
-				c.pass(ctx, "pause")
+				pass("pause")
 			}
 		case <-accrue.C:
 			c.accrue()
@@ -873,10 +924,12 @@ func (c *Controller) pauseChanged() bool {
 }
 
 // runRetire is the whole of off and consume: retire the names this helper
-// recorded, if any, and never load anything. Tetragon may be down at start,
-// so it retries until the record is empty, at once when the event stream
-// connects again. Off then returns; consume keeps publishing what the event
-// stream says about Tetragon until ctx ends.
+// recorded, if any, and load nothing but, in consume, the Emergency Stop's
+// own policy while a stop is engaged (emergencyRetirePass, which also
+// removes it on release). Tetragon may be down at start, so it retries until
+// the record is empty, at once when the event stream connects again. Off
+// then returns; consume keeps publishing what the event stream says about
+// Tetragon until ctx ends.
 func (c *Controller) runRetire(ctx context.Context) error {
 	c.st.Effective = string(c.cfg.Intent.Mode)
 	// What a previous mode published (its policies, users, warnings and the
@@ -891,8 +944,30 @@ func (c *Controller) runRetire(ctx context.Context) error {
 	// the event stream runs and nothing else writes the state).
 	flush := time.NewTicker(c.cfg.Intervals.Flush)
 	defer flush.Stop()
+	// The Emergency Stop's pass (emergency_reconcile.go): at start, on a
+	// poke, when the event stream sees Tetragon again, and on a timer that
+	// exists only while a stop is engaged.
+	var emergency *time.Timer
+	var emergencyC <-chan time.Time
+	defer func() {
+		if emergency != nil {
+			emergency.Stop()
+		}
+	}()
+	emergencyPass := func(trigger string) {
+		c.emergencyRetirePass(ctx, trigger)
+		if emergency != nil {
+			emergency.Stop()
+			emergency, emergencyC = nil, nil
+		}
+		if wait, ok := c.emergencyRetireWait(); ok {
+			emergency = time.NewTimer(wait)
+			emergencyC = emergency.C
+		}
+	}
+	emergencyPass("start")
 	for {
-		if len(c.recorded) > 0 && retry == nil {
+		if c.retirable() > 0 && retry == nil {
 			err := c.retireOnce(ctx)
 			switch {
 			case err != nil && !orphaned:
@@ -910,7 +985,7 @@ func (c *Controller) runRetire(ctx context.Context) error {
 			if err != nil {
 				c.cfg.Logger.Warn("retiring recorded tetragon policies failed; will retry", "error", err)
 			}
-			if len(c.recorded) > 0 {
+			if c.retirable() > 0 {
 				retry = time.After(c.cfg.Intervals.Reconcile)
 			}
 		}
@@ -925,9 +1000,17 @@ func (c *Controller) runRetire(ctx context.Context) error {
 			retry = nil
 		case <-flush.C:
 			c.persist()
+		case <-c.poke:
+			emergencyPass("poke")
+		case <-emergencyC:
+			emergency, emergencyC = nil, nil
+			emergencyPass("timer")
 		case <-c.nudge:
 			if c.noteStream() {
 				retry = nil // Tetragon answers again: retire now
+				if c.st.Emergency != nil {
+					emergencyPass("stream") // and put an engaged stop back
+				}
 			}
 		}
 	}
@@ -968,7 +1051,7 @@ func (c *Controller) retireOnce(ctx context.Context) error {
 	if closeFn != nil {
 		defer closeFn()
 	}
-	result, err := Cleanup(callCtx, client, c.cfg.Dirs)
+	result, err := cleanup(callCtx, client, c.cfg.Dirs, c.keepOnRetire)
 	for _, name := range append(append([]string(nil), result.Removed...), result.Missing...) {
 		delete(c.recorded, name)
 		c.noteRecorded()

@@ -5,6 +5,7 @@
     "setup",
     "multi-connector",
     "disabling",
+    "emergency-stop",
     "---Detection engine---",
     "deterministic-rules",
     "cel",

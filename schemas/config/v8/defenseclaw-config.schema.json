@@ -247,6 +247,9 @@
     "connectors": {
       "$ref": "#/$defs/connectors"
     },
+    "emergency_stop": {
+      "$ref": "#/$defs/emergencyStop"
+    },
     "substrate": {
       "$ref": "#/$defs/substrate"
     }
@@ -9255,6 +9258,58 @@
                 "off"
               ],
               "default": "auto"
+            }
+          }
+        }
+      }
+    },
+    "emergencyStopLayerMode": {
+      "type": "string",
+      "enum": [
+        "auto",
+        "off"
+      ],
+      "description": "Whether an emergency-stop enforcement layer runs automatically when supported (auto) or stays off (off)."
+    },
+    "emergencyStop": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Local Emergency Stop controls. Engaged directives are stored outside config.yaml in the host emergency-stop store.",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Whether local emergency-stop directives may be engaged. Defaults to true."
+        },
+        "signed_inbox": {
+          "type": "boolean",
+          "default": false,
+          "description": "Whether to ingest signed drop-in emergency-stop directives from the local inbox directory."
+        },
+        "layers": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Per-layer switches for local emergency-stop enforcement.",
+          "properties": {
+            "sandbox": {
+              "$ref": "#/$defs/emergencyStopLayerMode",
+              "default": "auto",
+              "description": "Suspend and stop OpenShell and Box sandboxes on emergency stop (auto or off)."
+            },
+            "process": {
+              "$ref": "#/$defs/emergencyStopLayerMode",
+              "default": "auto",
+              "description": "Continuously freeze or terminate verified host CLI agent processes on contain/terminate stops (auto or off)."
+            },
+            "kernel": {
+              "$ref": "#/$defs/emergencyStopLayerMode",
+              "default": "auto",
+              "description": "Apply Linux Tetragon BPF-LSM emergency exec-deny policy when supported (auto or off)."
+            },
+            "egress": {
+              "$ref": "#/$defs/emergencyStopLayerMode",
+              "default": "off",
+              "description": "Apply optional isolated host egress containment when supported (auto or off; default off)."
             }
           }
         }

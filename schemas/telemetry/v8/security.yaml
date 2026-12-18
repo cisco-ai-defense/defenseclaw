@@ -2,6 +2,169 @@ schema_version: 1
 domain: security
 attribute_extensions: []
 attributes:
+- id: defenseclaw.emergency_stop.directive_id
+  type: string
+  brief: Primary Emergency Stop directive identifier for log correlation (never a metric label).
+  examples:
+  - es-01J123
+  stability: stable
+  owner: defenseclaw
+  field_class: identifier
+  sensitivity: internal
+  cardinality: high
+  normalization:
+    id: identifier-v1
+    notes: nonempty bounded directive identifier; log-only, never a metric label
+  introduced_in: telemetry-registry-v5
+- id: defenseclaw.emergency_stop.directive_ids
+  type: string[]
+  brief: Bounded list of matching Emergency Stop directive identifiers (at most 8, log-only).
+  examples:
+  - - es-01J123
+  stability: stable
+  owner: defenseclaw
+  field_class: identifier
+  sensitivity: internal
+  cardinality: bounded
+  normalization:
+    id: bounded-v1
+    overrides:
+      max_utf8_bytes: 2048
+      max_item_utf8_bytes: 128
+      max_items: 8
+    notes: at most eight directive IDs; log-only
+  introduced_in: telemetry-registry-v5
+- id: defenseclaw.emergency_stop.epoch
+  type: int64
+  brief: Monotonic Emergency Stop store epoch (log-only, never a metric label).
+  examples:
+  - 7
+  stability: stable
+  owner: defenseclaw
+  field_class: metadata
+  sensitivity: safe
+  cardinality: bounded
+  normalization:
+    id: numeric-range-v1
+    overrides:
+      min: 0
+      max: 9223372036854775807
+    notes: non-negative monotonic epoch
+  introduced_in: telemetry-registry-v5
+- id: defenseclaw.emergency_stop.mode
+  type: string
+  brief: Cumulative Emergency Stop enforcement mode (deny, halt, contain, or terminate).
+  examples:
+  - deny
+  - contain
+  stability: stable
+  owner: defenseclaw
+  field_class: metadata
+  sensitivity: safe
+  cardinality: low
+  normalization:
+    id: enum-v1
+    overrides:
+      enum:
+      - deny
+      - halt
+      - contain
+      - terminate
+    notes: cumulative enforcement ladder mode
+  introduced_in: telemetry-registry-v5
+- id: defenseclaw.emergency_stop.layer
+  type: string
+  brief: DefenseClaw enforcement layer that evaluated or enforced an Emergency Stop directive.
+  examples:
+  - hook
+  - sandbox
+  - process
+  - kernel
+  stability: stable
+  owner: defenseclaw
+  field_class: metadata
+  sensitivity: safe
+  cardinality: low
+  normalization:
+    id: enum-v1
+    overrides:
+      enum:
+      - hook
+      - proxy
+      - acp
+      - inspect
+      - evaluate
+      - sandbox
+      - hook_outage
+      - process
+      - kernel
+      - egress
+    notes: pinned lowercase enforcement layer token
+  introduced_in: telemetry-registry-v5
+- id: defenseclaw.emergency_stop.layer_state
+  type: string
+  brief: Current operational state of an Emergency Stop enforcement layer.
+  examples:
+  - active
+  - idle
+  - degraded
+  stability: stable
+  owner: defenseclaw
+  field_class: metadata
+  sensitivity: safe
+  cardinality: low
+  normalization:
+    id: enum-v1
+    overrides:
+      enum:
+      - active
+      - idle
+      - degraded
+      - unavailable
+      - disabled
+    notes: pinned lowercase layer readiness token
+  introduced_in: telemetry-registry-v5
+- id: defenseclaw.emergency_stop.action
+  type: string
+  brief: Emergency Stop lifecycle transition or enforcement action.
+  examples:
+  - engage
+  - release
+  - enforced
+  stability: stable
+  owner: defenseclaw
+  field_class: metadata
+  sensitivity: safe
+  cardinality: low
+  normalization:
+    id: enum-v1
+    overrides:
+      enum:
+      - engage
+      - release
+      - expire
+      - refuse
+      - invalid
+      - enforced
+    notes: pinned lowercase lifecycle action token
+  introduced_in: telemetry-registry-v5
+- id: defenseclaw.emergency_stop.count
+  type: int64
+  brief: Aggregated enforcement or active directive count in an Emergency Stop summary.
+  examples:
+  - 3
+  stability: stable
+  owner: defenseclaw
+  field_class: metadata
+  sensitivity: safe
+  cardinality: bounded
+  normalization:
+    id: numeric-range-v1
+    overrides:
+      min: 0
+      max: 9223372036854775807
+    notes: non-negative integer count
+  introduced_in: telemetry-registry-v5
 - id: defenseclaw.evaluation.id
   type: string
   brief: Guardrail evaluation identity
@@ -3522,7 +3685,17 @@ groups:
   introduced_in: telemetry-registry-v1
   extends:
   - body.enforcement.kernel_block
-  attributes: []
+  attributes:
+  - ref: defenseclaw.emergency_stop.directive_id
+    requirement_level: recommended
+  - ref: defenseclaw.emergency_stop.directive_ids
+    requirement_level: recommended
+  - ref: defenseclaw.emergency_stop.epoch
+    requirement_level: recommended
+  - ref: defenseclaw.emergency_stop.mode
+    requirement_level: recommended
+  - ref: defenseclaw.emergency_stop.layer
+    requirement_level: recommended
   body_fields: []
   log:
     event_name: enforcement.block.applied
@@ -3540,6 +3713,45 @@ groups:
     legacy_bindings:
     - source: internal/observability/event_registry.go
       disposition: preserved
+- id: log.emergency_stop.enforcement_summary
+  type: log
+  brief: Aggregated out-of-band Emergency Stop enforcement summary from sandbox, process guardian, outage latch, or kernel layers.
+  stability: stable
+  introduced_in: telemetry-registry-v5
+  extends:
+  - body.enforcement.action
+  attributes:
+  - ref: defenseclaw.emergency_stop.directive_id
+    requirement_level: recommended
+  - ref: defenseclaw.emergency_stop.directive_ids
+    requirement_level: recommended
+  - ref: defenseclaw.emergency_stop.epoch
+    requirement_level: required
+  - ref: defenseclaw.emergency_stop.mode
+    requirement_level: required
+  - ref: defenseclaw.emergency_stop.layer
+    requirement_level: required
+  - ref: defenseclaw.emergency_stop.count
+    requirement_level: recommended
+  - ref: defenseclaw.connector.source
+    requirement_level: recommended
+  body_fields: []
+  log:
+    event_name: emergency_stop.enforcement_summary
+  x-defenseclaw:
+    bucket: enforcement.action
+    family_schema_version: 1
+    outcome_requirement: required
+    allowed_outcomes:
+    - applied
+    - blocked
+    - completed
+    - failed
+    route_selector: true
+    mandatory_floor:
+    - enforced_outcome
+    compatibility_profiles:
+    - local-observability-v1
 - id: log.enforcement.block.failed
   type: log
   brief: Canonical enforcement.block.failed log identity.
@@ -5214,5 +5426,99 @@ groups:
     legacy_bindings:
     - source: schemas/otel/metrics.schema.json x-emitted-metrics
       disposition: preserved
+- id: metric.defenseclaw.emergency_stop.active
+  type: metric
+  brief: Whether any local Emergency Stop directive is currently engaged (1 active, 0 disengaged).
+  stability: stable
+  introduced_in: telemetry-registry-v5
+  extends: []
+  attributes: []
+  body_fields: []
+  metric:
+    instrument_name: defenseclaw.emergency_stop.active
+    instrument_type: gauge
+    value_type: int64
+    unit: '1'
+    description: Whether any local Emergency Stop directive is currently engaged (1 active, 0 disengaged).
+    temporality: unspecified
+    empty_labels_reason: Host-level binary gauge (1 engaged, 0 disengaged); directive_id and epoch remain log-only to keep metric cardinality bounded.
+  x-defenseclaw:
+    bucket: platform.health
+    family_schema_version: 1
+    route_selector: true
+    compatibility_profiles:
+    - local-observability-v1
+- id: metric.defenseclaw.emergency_stop.enforcements
+  type: metric
+  brief: Count of Emergency Stop enforcement actions by layer, connector, mode, and outcome.
+  stability: stable
+  introduced_in: telemetry-registry-v5
+  extends: []
+  attributes:
+  - ref: defenseclaw.emergency_stop.layer
+    requirement_level: required
+  - ref: defenseclaw.connector.source
+    requirement_level: recommended
+  - ref: defenseclaw.emergency_stop.mode
+    requirement_level: required
+  - ref: defenseclaw.outcome
+    requirement_level: required
+  body_fields: []
+  metric:
+    instrument_name: defenseclaw.emergency_stop.enforcements
+    instrument_type: counter
+    value_type: int64
+    unit: '{enforcement}'
+    description: Count of Emergency Stop enforcement actions by layer, connector, mode, and outcome.
+    temporality: delta
+    label_projections:
+    - profile: local-observability-v1
+      mappings:
+      - ref: defenseclaw.emergency_stop.layer
+        label: layer
+      - ref: defenseclaw.connector.source
+        label: connector
+      - ref: defenseclaw.emergency_stop.mode
+        label: mode
+      - ref: defenseclaw.outcome
+        label: outcome
+  x-defenseclaw:
+    bucket: enforcement.action
+    family_schema_version: 1
+    route_selector: true
+    compatibility_profiles:
+    - local-observability-v1
+- id: metric.defenseclaw.emergency_stop.layer.state
+  type: metric
+  brief: Operational state of each Emergency Stop enforcement layer (1 in reported state, 0 otherwise).
+  stability: stable
+  introduced_in: telemetry-registry-v5
+  extends: []
+  attributes:
+  - ref: defenseclaw.emergency_stop.layer
+    requirement_level: required
+  - ref: defenseclaw.emergency_stop.layer_state
+    requirement_level: required
+  body_fields: []
+  metric:
+    instrument_name: defenseclaw.emergency_stop.layer.state
+    instrument_type: gauge
+    value_type: int64
+    unit: '1'
+    description: Operational state of each Emergency Stop enforcement layer (1 in reported state, 0 otherwise).
+    temporality: unspecified
+    label_projections:
+    - profile: local-observability-v1
+      mappings:
+      - ref: defenseclaw.emergency_stop.layer
+        label: layer
+      - ref: defenseclaw.emergency_stop.layer_state
+        label: state
+  x-defenseclaw:
+    bucket: platform.health
+    family_schema_version: 1
+    route_selector: true
+    compatibility_profiles:
+    - local-observability-v1
 producer_identity_sets: []
 producer_mappings: []

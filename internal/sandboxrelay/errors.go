@@ -71,6 +71,12 @@ const (
 	// Its status is 403, which an older daemon treats as transient: it
 	// keeps its registrations and does not mark them confirmed.
 	ReasonDaemonOutdated = "sandbox_daemon_outdated"
+	// ReasonEmergencyStop: an Emergency Stop directive covers the caller's
+	// registration or the sandbox it asks for. Its status is 410, like a
+	// revocation, but it is reversible: the registration stays, and a
+	// DaemonContract 3 daemon handles it as a suspension
+	// (CurrentPolicy.Suspended), never as the end of the registration.
+	ReasonEmergencyStop = sandboxapi.ReasonEmergencyStop
 )
 
 // UnavailableSetupChanging is DaemonSettings.Unavailable while the
@@ -90,7 +96,7 @@ func ReasonStatus(reason string) int {
 	switch reason {
 	case ReasonRegistrationUnknown:
 		return http.StatusNotFound
-	case ReasonRegistrationRevoked, ReasonRegistrationExpired:
+	case ReasonRegistrationRevoked, ReasonRegistrationExpired, ReasonEmergencyStop:
 		return http.StatusGone
 	case ReasonConnectorMismatch, ReasonNotAllowed, ReasonDecisionRefused, ReasonRegistrationStopped, ReasonDaemonOutdated:
 		return http.StatusForbidden

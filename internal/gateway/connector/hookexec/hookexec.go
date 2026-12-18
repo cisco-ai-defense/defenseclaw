@@ -376,6 +376,10 @@ type Options struct {
 	// for this call found it held. The answer rendered from it with no home
 	// (the watchdog's prepared answer) still names the install (GAP-2440).
 	installWindowSeen bool
+	// emergencyLatchSeen records that the zero-PII public Emergency Stop latch
+	// forced this call fail-closed during a gateway outage.
+	emergencyLatchSeen  bool
+	emergencyLatchEpoch uint64
 	// lateOrdinaryOpen is set once lateOrdinaryLook proved this per-user
 	// call ordinary under an open outage tier (noAnswerFailMode).
 	lateOrdinaryOpen bool
@@ -722,6 +726,14 @@ func runHook(ctx context.Context, opts Options) int {
 			// off, and Secure Client never fails closed: the sentinel is
 			// recorded and ignored, and the call is checked as usual.
 			recordManagedHookDecision(opts, sp, managedRuntimeDisableSentinelReason, "runtime", "open", false)
+		} else if res := emergencyLatchCheck(opts); res.Held {
+			// An active Emergency Stop outage latch overrides <home>/.disabled
+			// so a local sentinel cannot bypass an engaged stop.
+			opts.emergencyLatchSeen = true
+			opts.emergencyLatchEpoch = res.Epoch
+			opts.FailMode = "closed"
+			opts.StrictAvailability = true
+			return failUnreachable(opts, sp, "closed", "EMERGENCY_STOP")
 		} else {
 			if opts.ManagedEnterprise {
 				resolveManagedStandaloneFailureEvent(&opts, sp)
@@ -972,7 +984,9 @@ func RunCodexNotify(ctx context.Context, opts Options, payload []byte) int {
 		return 0
 	}
 	if _, err := os.Stat(filepath.Join(opts.Home, ".disabled")); err == nil {
-		return 0
+		if !emergencyLatchActive(opts) {
+			return 0
+		}
 	}
 	if len(payload) == 0 || int64(len(payload)) > opts.MaxBody {
 		return 0
@@ -3738,11 +3752,16 @@ func closeDuringInstall(opts *Options, failMode string) string {
 		return secureClientOpen(opts, failMode)
 	}
 	perUser := perUserInstallInProgress(*opts)
-	if !perUser && !managedLifecycleActive(*opts) {
+	esRes := emergencyLatchCheck(*opts)
+	if !perUser && !managedLifecycleActive(*opts) && !esRes.Held {
 		return failMode
 	}
 	if perUser {
 		opts.installWindowSeen = true
+	}
+	if esRes.Held {
+		opts.emergencyLatchSeen = true
+		opts.emergencyLatchEpoch = esRes.Epoch
 	}
 	opts.FailMode = "closed"
 	opts.StrictAvailability = true

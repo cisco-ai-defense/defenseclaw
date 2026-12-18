@@ -56,7 +56,11 @@ ReadWritePaths=-/var/lib/sss/db -/var/lib/sss/mc
 # drops CAP_SETUID from a User= service that filters system calls unless it
 # is in the ambient set, and the per-user workers need both. The kernel
 # clears the ambient set when a worker switches to the user's uid.
-CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH CAP_KILL CAP_SETGID CAP_SETUID
+# CAP_SYS_PTRACE is in the bounding set only, never ambient: under
+# ProtectProc=invisible the Emergency Stop process layer needs it to see
+# other accounts' /proc/<pid> and read /proc/<pid>/exe before it freezes or
+# ends a verified agent. ~@debug below still refuses ptrace(2) itself.
+CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH CAP_KILL CAP_SETGID CAP_SETUID CAP_SYS_PTRACE
 AmbientCapabilities=CAP_SETGID CAP_SETUID
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 # The Hermes Verify probe runs the registered hook as PID 1's child in a PID

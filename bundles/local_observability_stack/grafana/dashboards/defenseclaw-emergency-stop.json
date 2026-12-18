@@ -1,0 +1,1072 @@
+{
+  "annotations": {
+    "list": []
+  },
+  "description": "Emergency Stop (kill switch) posture and proof of enforcement: whether a stop is engaged, enforcement actions by layer, connector, mode and outcome, the readiness of every enforcement layer, and the correlated lifecycle, enforcement summary and layer state log stream. Directive IDs and epochs stay in logs only.",
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 1,
+  "id": null,
+  "liveNow": false,
+  "links": [
+    {
+      "title": "Blocked Events",
+      "type": "link",
+      "url": "/d/defenseclaw-blocked-events?${__url_time_range}",
+      "icon": "external link",
+      "targetBlank": false
+    },
+    {
+      "title": "Sandboxes",
+      "type": "link",
+      "url": "/d/defenseclaw-sandboxes?${__url_time_range}",
+      "icon": "external link",
+      "targetBlank": false
+    },
+    {
+      "title": "AI Discovery Runtime Planes",
+      "type": "link",
+      "url": "/d/defenseclaw-ai-runtime?${__url_time_range}",
+      "icon": "external link",
+      "targetBlank": false
+    }
+  ],
+  "panels": [
+    {
+      "id": 1,
+      "type": "row",
+      "title": "Emergency Stop state",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Emergency Stop engaged",
+      "description": "Whether any host in the Host box has an Emergency Stop engaged now, from the defenseclaw.emergency_stop.active gauge (1 engaged, 0 disengaged). The gateway exports the gauge every 60 seconds only while a directive is engaged and sends one final 0 on release, so a host that was never engaged reports nothing (shown as Disengaged). An unreadable or tampered store fails closed as a global deny and also reads 1: see Store invalid transitions.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "defenseclaw-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 1,
+        "w": 5,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "defenseclaw-prometheus"
+          },
+          "expr": "max(last_over_time(defenseclaw_emergency_stop_active_ratio{host_name=~\"$host\"}[5m]))",
+          "refId": "A",
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "noValue": "Disengaged",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "Disengaged",
+                  "color": "green",
+                  "index": 0
+                },
+                "1": {
+                  "text": "ENGAGED",
+                  "color": "red",
+                  "index": 1
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "textMode": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Hosts engaged",
+      "description": "Hosts whose latest defenseclaw.emergency_stop.active sample in the last five minutes is 1.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "defenseclaw-prometheus"
+      },
+      "gridPos": {
+        "x": 5,
+        "y": 1,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "defenseclaw-prometheus"
+          },
+          "expr": "count(max by (host_name) (last_over_time(defenseclaw_emergency_stop_active_ratio{host_name=~\"$host\"}[5m])) > 0) or on() vector(0)",
+          "refId": "A",
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "noValue": "0",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "textMode": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Enforcements in range",
+      "description": "Emergency Stop enforcement actions in the time range across every layer (hook, proxy, ACP, inspect, evaluate, sandbox, outage latch, process guardian, kernel and egress), from defenseclaw.emergency_stop.enforcements. Follows Host, Connector and Layer.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "defenseclaw-prometheus"
+      },
+      "gridPos": {
+        "x": 9,
+        "y": 1,
+        "w": 5,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "defenseclaw-prometheus"
+          },
+          "expr": "sum(increase(defenseclaw_emergency_stop_enforcements_total{host_name=~\"$host\", connector=~\"$connector\", layer=~\"$layer\"}[$__range])) or on() vector(0)",
+          "refId": "A",
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "noValue": "0",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "textMode": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
+    },
+    {
+      "id": 5,
+      "type": "stat",
+      "title": "Layers degraded or unavailable",
+      "description": "Host and layer pairs whose current defenseclaw.emergency_stop.layer.state is degraded or unavailable. A layer reports unavailable when its host prerequisites do not hold (for example no BPF-LSM for the kernel layer) and degraded when it is armed but cannot fully enforce. Follows Host and Layer.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "defenseclaw-prometheus"
+      },
+      "gridPos": {
+        "x": 14,
+        "y": 1,
+        "w": 5,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "defenseclaw-prometheus"
+          },
+          "expr": "count(max by (host_name, layer) (last_over_time(defenseclaw_emergency_stop_layer_state_ratio{host_name=~\"$host\", layer=~\"$layer\", state=~\"degraded|unavailable\"}[5m])) > 0) or on() vector(0)",
+          "refId": "A",
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "noValue": "0",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "textMode": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
+    },
+    {
+      "id": 6,
+      "type": "stat",
+      "title": "Store invalid transitions",
+      "description": "emergency_stop.state_changed records with action invalid in the time range: state.json or the outage latch was unreadable, corrupt, untrusted or behind the latch epoch, so the gateway failed closed as a global deny. Only the Emergency Stop CLI on the host clears it. Follows Host and Directive.",
+      "datasource": {
+        "type": "loki",
+        "uid": "defenseclaw-loki"
+      },
+      "gridPos": {
+        "x": 19,
+        "y": 1,
+        "w": 5,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "defenseclaw-loki"
+          },
+          "expr": "sum(count_over_time({service_name=\"defenseclaw\"} |~ \"$directive\" | host_name=~\"$host\" | defenseclaw_event_name=\"emergency_stop.state_changed\" | json | __error__=\"\" | body_defenseclaw_emergency_stop_action=\"invalid\" [$__range])) or vector(0)",
+          "refId": "A",
+          "instant": true,
+          "queryType": "instant"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "noValue": "0",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "textMode": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
+    },
+    {
+      "id": 7,
+      "type": "row",
+      "title": "Enforcement",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 5,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "Enforcements by layer and outcome",
+      "description": "Emergency Stop enforcement actions per minute by enforcement layer and outcome (blocked, terminated, failed and so on). Gateway layers count every blocked call; out-of-band layers (sandbox, process guardian, outage latch, kernel, egress) report coalesced counts. Follows Host, Connector and Layer.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "defenseclaw-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 6,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "defenseclaw-prometheus"
+          },
+          "expr": "sum by (layer, outcome) (rate(defenseclaw_emergency_stop_enforcements_total{host_name=~\"$host\", connector=~\"$connector\", layer=~\"$layer\"}[$__rate_interval])) * 60",
+          "refId": "A",
+          "legendFormat": "{{layer}} · {{outcome}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 40,
+            "lineWidth": 1,
+            "stacking": {
+              "mode": "normal",
+              "group": "A"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "max",
+            "lastNotNull"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "Enforcements by connector and mode",
+      "description": "Emergency Stop enforcement actions per minute by connector and the enforced mode (deny, halt, contain or terminate). An empty connector is an enforcement no connector was attributed to (for example a process sweep). Follows Host, Connector and Layer.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "defenseclaw-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 6,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "defenseclaw-prometheus"
+          },
+          "expr": "sum by (connector, mode) (rate(defenseclaw_emergency_stop_enforcements_total{host_name=~\"$host\", connector=~\"$connector\", layer=~\"$layer\"}[$__rate_interval])) * 60",
+          "refId": "A",
+          "legendFormat": "{{connector}} · {{mode}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 40,
+            "lineWidth": 1,
+            "stacking": {
+              "mode": "normal",
+              "group": "A"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "max",
+            "lastNotNull"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 10,
+      "type": "table",
+      "title": "Enforcements by layer, mode, outcome and connector (range)",
+      "description": "Total Emergency Stop enforcement actions in the time range for each layer, mode, outcome and connector. Follows Host, Connector and Layer.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "defenseclaw-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 14,
+        "w": 24,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "defenseclaw-prometheus"
+          },
+          "expr": "sum by (layer, mode, outcome, connector) (increase(defenseclaw_emergency_stop_enforcements_total{host_name=~\"$host\", connector=~\"$connector\", layer=~\"$layer\"}[$__range])) > 0",
+          "refId": "A",
+          "instant": true,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "renameByName": {
+              "layer": "Layer",
+              "mode": "Mode",
+              "outcome": "Outcome",
+              "connector": "Connector",
+              "Value": "Enforcements"
+            },
+            "indexByName": {
+              "layer": 0,
+              "mode": 1,
+              "outcome": 2,
+              "connector": 3,
+              "Value": 4
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "No Emergency Stop enforcements in range",
+          "custom": {
+            "align": "left"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true,
+        "sortBy": [
+          {
+            "displayName": "Enforcements",
+            "desc": true
+          }
+        ]
+      }
+    },
+    {
+      "id": 11,
+      "type": "row",
+      "title": "Layer health",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 22,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "id": 12,
+      "type": "table",
+      "title": "Current layer state per host",
+      "description": "The state each Emergency Stop enforcement layer reports now on each host (active, idle, degraded, unavailable or disabled), from the defenseclaw.emergency_stop.layer.state gauge: one series per state, value 1 for the current state. Follows Host and Layer.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "defenseclaw-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 23,
+        "w": 10,
+        "h": 9
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "defenseclaw-prometheus"
+          },
+          "expr": "max by (host_name, layer, state) (last_over_time(defenseclaw_emergency_stop_layer_state_ratio{host_name=~\"$host\", layer=~\"$layer\"}[5m])) == 1",
+          "refId": "A",
+          "instant": true,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "Value": true
+            },
+            "renameByName": {
+              "host_name": "Host",
+              "layer": "Layer",
+              "state": "State"
+            },
+            "indexByName": {
+              "host_name": 0,
+              "layer": 1,
+              "state": 2
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "No layer state reported in the last five minutes",
+          "custom": {
+            "align": "left"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true,
+        "sortBy": [
+          {
+            "displayName": "Host",
+            "desc": true
+          }
+        ]
+      }
+    },
+    {
+      "id": 13,
+      "type": "timeseries",
+      "title": "Layers degraded or unavailable over time",
+      "description": "Host and layer pairs in the degraded or unavailable state over time (1 while in that state). Follows Host and Layer.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "defenseclaw-prometheus"
+      },
+      "gridPos": {
+        "x": 10,
+        "y": 23,
+        "w": 14,
+        "h": 9
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "defenseclaw-prometheus"
+          },
+          "expr": "max by (host_name, layer, state) (defenseclaw_emergency_stop_layer_state_ratio{host_name=~\"$host\", layer=~\"$layer\", state=~\"degraded|unavailable\"})",
+          "refId": "A",
+          "legendFormat": "{{host_name}} · {{layer}} · {{state}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "lineWidth": 1,
+            "showPoints": "never"
+          },
+          "noValue": "No degraded or unavailable layer in range"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "max",
+            "lastNotNull"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 14,
+      "type": "row",
+      "title": "Correlated logs",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 32,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "id": 15,
+      "type": "table",
+      "title": "Lifecycle transitions by action and mode (range)",
+      "description": "emergency_stop.state_changed records in the time range by lifecycle action (engage, release, expire, refuse, invalid), mode and outcome. Follows Host and Directive.",
+      "datasource": {
+        "type": "loki",
+        "uid": "defenseclaw-loki"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 33,
+        "w": 10,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "defenseclaw-loki"
+          },
+          "expr": "sum by (action, mode, outcome) (count_over_time({service_name=\"defenseclaw\"} |~ \"$directive\" | host_name=~\"$host\" | defenseclaw_event_name=\"emergency_stop.state_changed\" | json | __error__=\"\" | label_format action=\"{{.body_defenseclaw_emergency_stop_action}}\", mode=\"{{.body_defenseclaw_emergency_stop_mode}}\" [$__range]))",
+          "refId": "A",
+          "instant": true,
+          "queryType": "instant"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "renameByName": {
+              "action": "Action",
+              "mode": "Mode",
+              "outcome": "Outcome",
+              "Value": "Records",
+              "Value #A": "Records"
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "No Emergency Stop transitions in range",
+          "custom": {
+            "align": "left"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true,
+        "sortBy": [
+          {
+            "displayName": "Records",
+            "desc": true
+          }
+        ]
+      }
+    },
+    {
+      "id": 16,
+      "type": "table",
+      "title": "Out-of-band enforcement summaries by layer (range)",
+      "description": "emergency_stop.enforcement_summary records in the time range by layer, mode and outcome, with the enforcement count they carry summed. These come from the sandbox manager, process guardian, outage latch and kernel layers. Follows Host, Layer and Directive.",
+      "datasource": {
+        "type": "loki",
+        "uid": "defenseclaw-loki"
+      },
+      "gridPos": {
+        "x": 10,
+        "y": 33,
+        "w": 14,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "defenseclaw-loki"
+          },
+          "expr": "sum by (layer, mode, outcome) (sum_over_time({service_name=\"defenseclaw\"} |~ \"$directive\" | host_name=~\"$host\" | defenseclaw_event_name=\"emergency_stop.enforcement_summary\" | json | __error__=\"\" | body_defenseclaw_emergency_stop_layer=~\"$layer\" | label_format layer=\"{{.body_defenseclaw_emergency_stop_layer}}\", mode=\"{{.body_defenseclaw_emergency_stop_mode}}\" | unwrap body_defenseclaw_emergency_stop_count | __error__=\"\" [$__range]))",
+          "refId": "A",
+          "instant": true,
+          "queryType": "instant"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "renameByName": {
+              "layer": "Layer",
+              "mode": "Mode",
+              "outcome": "Outcome",
+              "Value": "Enforcements",
+              "Value #A": "Enforcements"
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "No out-of-band enforcement summaries in range",
+          "custom": {
+            "align": "left"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true,
+        "sortBy": [
+          {
+            "displayName": "Enforcements",
+            "desc": true
+          }
+        ]
+      }
+    },
+    {
+      "id": 17,
+      "type": "logs",
+      "title": "Correlated Emergency Stop log stream",
+      "description": "Every Emergency Stop record in time order: lifecycle transitions (emergency_stop.state_changed), out-of-band enforcement summaries (emergency_stop.enforcement_summary) and layer readiness changes (emergency_stop.layer_state). Put a directive ID in the Directive box to follow one stop across layers; layer readiness records carry no directive and drop out when it is set. Follows Host and Directive.",
+      "datasource": {
+        "type": "loki",
+        "uid": "defenseclaw-loki"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 41,
+        "w": 24,
+        "h": 12
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "defenseclaw-loki"
+          },
+          "expr": "{service_name=\"defenseclaw\"} |~ \"$directive\" | host_name=~\"$host\" | defenseclaw_event_name=~\"emergency_stop[.](state_changed|enforcement_summary|layer_state)\" | json | __error__=\"\" | line_format \"{{.event_name}} outcome={{.outcome}} action={{.body_defenseclaw_emergency_stop_action}} mode={{.body_defenseclaw_emergency_stop_mode}} layer={{.body_defenseclaw_emergency_stop_layer}} state={{.body_defenseclaw_emergency_stop_layer_state}} connector={{.body_defenseclaw_connector_source}} count={{.body_defenseclaw_emergency_stop_count}} epoch={{.body_defenseclaw_emergency_stop_epoch}} directive={{.body_defenseclaw_emergency_stop_directive_id}}\"",
+          "refId": "A"
+        }
+      ],
+      "options": {
+        "showTime": true,
+        "showLabels": false,
+        "showCommonLabels": false,
+        "wrapLogMessage": true,
+        "prettifyLogMessage": false,
+        "enableLogDetails": true,
+        "dedupStrategy": "none",
+        "sortOrder": "Descending"
+      }
+    }
+  ],
+  "refresh": "30s",
+  "schemaVersion": 39,
+  "style": "dark",
+  "tags": [
+    "defenseclaw",
+    "security",
+    "emergency-stop",
+    "kill-switch"
+  ],
+  "templating": {
+    "list": [
+      {
+        "name": "host",
+        "label": "Host regex",
+        "type": "textbox",
+        "query": ".*",
+        "description": "Regex over host.name. Narrows every panel on this board. .* shows every host.",
+        "current": {
+          "text": ".*",
+          "value": ".*",
+          "selected": true
+        },
+        "options": [
+          {
+            "text": ".*",
+            "value": ".*",
+            "selected": true
+          }
+        ],
+        "hide": 0
+      },
+      {
+        "name": "connector",
+        "label": "Connector",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "defenseclaw-prometheus"
+        },
+        "description": "Connector of the enforcement metric. Applies to the enforcement metric panels only; lifecycle and layer records are not per connector.",
+        "definition": "label_values(defenseclaw_emergency_stop_enforcements_total, connector)",
+        "query": {
+          "query": "label_values(defenseclaw_emergency_stop_enforcements_total, connector)",
+          "refId": "PrometheusVariableQueryEditor-VariableQuery"
+        },
+        "refresh": 2,
+        "sort": 1,
+        "multi": true,
+        "includeAll": true,
+        "allValue": ".*",
+        "current": {
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ],
+          "selected": true
+        },
+        "options": [
+          {
+            "text": "All",
+            "value": "$__all",
+            "selected": true
+          }
+        ],
+        "skipUrlSync": false,
+        "hide": 0
+      },
+      {
+        "name": "layer",
+        "label": "Layer",
+        "type": "custom",
+        "query": "hook,proxy,acp,inspect,evaluate,sandbox,hook_outage,process,kernel,egress",
+        "description": "Emergency Stop enforcement layer. Applies to the enforcement metric, layer state and enforcement summary panels; lifecycle transitions are not per layer.",
+        "multi": true,
+        "includeAll": true,
+        "allValue": ".*",
+        "current": {
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ],
+          "selected": true
+        },
+        "options": [
+          {
+            "text": "All",
+            "value": "$__all",
+            "selected": true
+          },
+          {
+            "text": "hook",
+            "value": "hook",
+            "selected": false
+          },
+          {
+            "text": "proxy",
+            "value": "proxy",
+            "selected": false
+          },
+          {
+            "text": "acp",
+            "value": "acp",
+            "selected": false
+          },
+          {
+            "text": "inspect",
+            "value": "inspect",
+            "selected": false
+          },
+          {
+            "text": "evaluate",
+            "value": "evaluate",
+            "selected": false
+          },
+          {
+            "text": "sandbox",
+            "value": "sandbox",
+            "selected": false
+          },
+          {
+            "text": "hook_outage",
+            "value": "hook_outage",
+            "selected": false
+          },
+          {
+            "text": "process",
+            "value": "process",
+            "selected": false
+          },
+          {
+            "text": "kernel",
+            "value": "kernel",
+            "selected": false
+          },
+          {
+            "text": "egress",
+            "value": "egress",
+            "selected": false
+          }
+        ],
+        "skipUrlSync": false,
+        "hide": 0
+      },
+      {
+        "name": "directive",
+        "label": "Directive ID regex",
+        "type": "textbox",
+        "query": ".*",
+        "description": "Regex matched against the raw log line before JSON parsing, so it finds a directive ID in directive_id and directive_ids. Applies to the Loki panels only: directive IDs are never metric labels.",
+        "current": {
+          "text": ".*",
+          "value": ".*",
+          "selected": true
+        },
+        "options": [
+          {
+            "text": ".*",
+            "value": ".*",
+            "selected": true
+          }
+        ],
+        "hide": 0
+      }
+    ]
+  },
+  "time": {
+    "from": "now-24h",
+    "to": "now"
+  },
+  "timepicker": {
+    "refresh_intervals": [
+      "5s",
+      "10s",
+      "30s",
+      "1m",
+      "5m",
+      "15m",
+      "30m",
+      "1h"
+    ],
+    "time_options": [
+      "5m",
+      "15m",
+      "1h",
+      "6h",
+      "12h",
+      "24h",
+      "2d",
+      "7d",
+      "30d"
+    ]
+  },
+  "timezone": "browser",
+  "title": "DefenseClaw — Emergency Stop",
+  "uid": "defenseclaw-emergency-stop",
+  "version": 1,
+  "weekStart": ""
+}

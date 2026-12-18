@@ -914,6 +914,9 @@ func observeRefuses(opts ProxyOptions, state *proxyState, msg Message, err error
 	if opts.Mode != ModeObserve || errors.Is(err, ErrACPDisabled) {
 		return false
 	}
+	if acpEmergencyLatchHeld(opts) {
+		return true
+	}
 	if state.profileFailsClosed() {
 		return true
 	}

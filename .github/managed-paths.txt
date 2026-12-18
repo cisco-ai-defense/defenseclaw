@@ -164,6 +164,16 @@ internal/sandbox/sandboxcli/doctor.go
 internal/sandbox/sandboxcli/lifecycle.go
 internal/sandbox/sandboxcli/run.go
 
+# Emergency Stop: one store, latch and writer for the managed administrator
+# command (enterprise emergency-stop), the managed gateway's read-only gate and
+# the per-user CLI that runs the same Go commands.
+internal/emergencystop/
+internal/gateway/emergency_stop*.go
+internal/cli/emergency_stop*.go
+internal/config/emergency_stop*.go
+internal/acp/emergency_latch*.go
+cli/defenseclaw/commands/cmd_emergency_stop.py
+
 # The shared OpenCode adapter is embedded into the managed plugin too.
 internal/opencodebridge/
 internal/gateway/connector/hooks/opencode-plugin.js
