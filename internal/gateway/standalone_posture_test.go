@@ -24,6 +24,7 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/audit"
 	"github.com/defenseclaw/defenseclaw/internal/config"
+	"github.com/defenseclaw/defenseclaw/internal/gateway/connector"
 	"github.com/defenseclaw/defenseclaw/internal/gatewaylog"
 	"github.com/defenseclaw/defenseclaw/internal/managed"
 	"github.com/defenseclaw/defenseclaw/internal/testenv"
@@ -65,6 +66,7 @@ func withRestoredManagedPosture(t *testing.T) {
 func restoreGatewayProcessPosture(t *testing.T) {
 	t.Helper()
 	restoreConnectorRuleRegistry(t)
+	strictHooks := connector.StrictHookContractResolution()
 	aidOnly, standalone, hosted := ManagedEnterpriseActive(), standaloneEnterpriseActive.Load(), managedServiceHosted.Load()
 	email, identityConfig, retain := UserEmailCollectionEnabled(), agentIdentityConfig.Load(), retainJudgeBodies.Load()
 	generation, profiles := liveGeneration.Load(), liveGuardrailProfiles.Load()
@@ -88,6 +90,7 @@ func restoreGatewayProcessPosture(t *testing.T) {
 	hmacKey := gatewaylog.SwapTelemetryHMACKeyForTest(nil)
 	gatewaylog.SwapTelemetryHMACKeyForTest(hmacKey)
 	t.Cleanup(func() {
+		connector.SetStrictHookContractResolution(strictHooks)
 		setProviderRegistryManagedEnterprise(providerManaged)
 		setIdentityFactsEnabled(facts)
 		setSecureClientUserAttribution(attribution)

@@ -543,6 +543,8 @@ An inspection in which a stage failed open (AI Defense unreachable, a failed jud
 
 ### Cisco AI Defense API-key rule selection
 
+Cisco Secure Client deployments: see [Secure Client](/docs/enterprise/secure-client).
+
 For an API-key inspection sent to `/api/v1/inspect/chat`, an unset, null or empty `cisco_ai_defense.enabled_rules` sends no `config` or `enabled_rules`, and the AI Defense connection's own policy applies. A nonempty list sends only the named cloud rules, in the configured order.
 
 ### Guardrail profiles and identity keys

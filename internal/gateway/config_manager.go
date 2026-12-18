@@ -228,7 +228,11 @@ type ConfigManager struct {
 	// Reload overlay). The Provider interface's doc contract says
 	// SetEnvConfigPath after Run has started must "still be picked up
 	// on the next Reload"; plain field access would race on that path.
-	envConfigPath atomic.Pointer[string]
+	envConfigPath         atomic.Pointer[string]
+	aidEndpointConfig     atomic.Pointer[aidEndpointConfig]
+	aidEndpointConfigWake chan struct{}
+	// Guarded by mu; invalidates requests spanning an origin or interval change.
+	aidEndpointConfigEpoch uint64
 
 	// envOverlayApplied flips to true the first time we successfully
 	// apply an endpoint from env_config.json. Once true, a subsequent
@@ -1474,6 +1478,13 @@ func (m *ConfigManager) reload(ctx context.Context, reason string, assets bool, 
 	if m == nil {
 		return nil
 	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.reloadLocked(ctx, reason, assets, admit)
+}
+
+// reloadLocked runs a reload transaction with mu held by the caller.
+func (m *ConfigManager) reloadLocked(ctx context.Context, reason string, assets bool, admit func() (bool, error)) (reloadErr error) {
 	started := time.Now()
 	var applyElapsed, auditElapsed time.Duration
 	hot := true
@@ -1483,8 +1494,6 @@ func (m *ConfigManager) reload(ctx context.Context, reason string, assets bool, 
 				time.Since(started).Milliseconds(), applyElapsed.Milliseconds(), auditElapsed.Milliseconds())
 		}
 	}()
-	m.mu.Lock()
-	defer m.mu.Unlock()
 	if admit != nil {
 		load, err := admit()
 		if err != nil || !load {
@@ -1622,6 +1631,7 @@ func (m *ConfigManager) reload(ctx context.Context, reason string, assets bool, 
 	// hostile env_config is precisely the exfiltration vector the
 	// validate step defends against.
 	var envOverlayErr error
+	var aidEnv config.EnvConfig
 	if envPath := m.getEnvConfigPath(); envPath != "" {
 		env, envErr := config.LoadEnvConfig(envPath)
 		switch {
@@ -1630,6 +1640,7 @@ func (m *ConfigManager) reload(ctx context.Context, reason string, assets bool, 
 			// NewCiscoDefenseClawInspectClient tolerates a trailing
 			// slash; we don't normalise here so the diff engine can
 			// see exactly what's on disk.
+			aidEnv = env
 			next.CiscoAIDefense.Endpoint = env.Endpoint
 			// The AI Defense generation travels with the endpoint, so the
 			// 2.0 contracts switch with the generation this reload
@@ -1696,6 +1707,9 @@ func (m *ConfigManager) reload(ctx context.Context, reason string, assets bool, 
 				envOverlayErr = fmt.Errorf("env_config_rejected: %w", envErr)
 			}
 		}
+	}
+	if envOverlayErr == nil {
+		m.applyAIDEndpointConfig(next, aidEnv)
 	}
 	// managed_enterprise: carry boot-time-derived runtime Gateway
 	// fields forward onto the freshly-loaded snapshot BEFORE we diff.
@@ -1992,6 +2006,18 @@ func (m *ConfigManager) reload(ctx context.Context, reason string, assets bool, 
 		version.BumpGeneration()
 	}
 	m.current.Store(cloneConfig(next))
+	if oldCfg != nil && (oldCfg.CiscoAIDefense.Endpoint != next.CiscoAIDefense.Endpoint ||
+		oldCfg.CiscoAIDefense.ConfigPollInterval() != next.CiscoAIDefense.ConfigPollInterval()) {
+		m.aidEndpointConfigEpoch++
+		if remote := m.aidEndpointConfig.Load(); remote != nil &&
+			(remote.origin != next.CiscoAIDefense.Endpoint || next.CiscoAIDefense.ConfigPollInterval() <= 0) {
+			m.aidEndpointConfig.CompareAndSwap(remote, nil)
+		}
+		select {
+		case m.aidEndpointConfigWake <- struct{}{}:
+		default:
+		}
+	}
 	exportCandidateKey()
 	recordHandEdit(ctx, next, m.path, source.raw)
 	if source.compiledV8 != nil && source.compiledV8.Plan != nil {

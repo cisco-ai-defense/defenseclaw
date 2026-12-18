@@ -298,6 +298,31 @@ closed.
 </Accordion>
 </Accordions>
 
+## Endpoint configuration
+
+The gateway uses its CMID credential to fetch endpoint config from
+`GET /api/v2/defenseclaw/config` on the configured AI Defense origin.
+Allow that HTTPS route through the firewall.
+The response supplies the tenant type and, for an AI Defense 2.0 tenant,
+an optional HTTPS OTEL proxy origin in `otlp_endpoint`.
+
+When AVC provides `env_config.json`, its inspection origin and any
+tenant-generation or proxy settings it supplies take precedence.
+A failed poll preserves the last accepted API response for the current origin.
+If a successful response omits `otlp_endpoint`, the gateway keeps the previously
+accepted API proxy for that origin.
+
+| Setting in `config.yaml` | Default | Effect |
+| --- | --- | --- |
+| `cisco_ai_defense.config_poll_interval_seconds` | `300` | Seconds between endpoint config requests. Set to `0` to stop polling. Hot reload. |
+
+Setting the interval to `0` also clears the cached API response and removes
+API-derived settings. If AVC omits the generation, the gateway returns to
+AI Defense 1.0; if AVC omits the proxy, managed AO export stops.
+To retain AI Defense 2.0 and AO export without polling, supply
+`"ai_defense_generation": "2"` and `cisco_ai_defense_otel_proxy_endpoint`
+in AVC's `env_config.json` before disabling polling.
+
 ## Agent inventory in AI Defense 2.0
 
 Cisco Secure Client's AVC component selects AI Defense 2.0 with
@@ -342,7 +367,9 @@ Until then the request reports unresolved attribution.
 Set `cisco_ai_defense_otel_proxy_endpoint` in `env_config.json` to the AO proxy
 origin. For remote delivery, use HTTPS and a hostname ending in `.cisco.com`.
 DefenseClaw sends traces to `/v1/traces` with the existing CMID credential.
-Leave the field absent to disable AO export.
+
+Set the field to an empty string to disable AO export. When it is absent,
+the endpoint config can supply the proxy origin.
 
 DefenseClaw exports activity and inspection control spans only for connectors
 with a resolved product surface. See

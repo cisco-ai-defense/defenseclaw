@@ -57,3 +57,28 @@ not a claim that all behavior is contained in one file.
   behavior changes.
 - Run the relevant Go package tests plus the schema/telemetry parity gates
   described in [`../TESTING.md`](../TESTING.md).
+
+## Secure Client endpoint configuration reloads
+
+The config request is `GET /api/v2/defenseclaw/config` on the inspection
+origin, authenticated with the CMID bearer credential. The response contains
+`tenant_type` (`AID_1_0` or `AID_2_0`) and an optional `otlp_endpoint` origin.
+An omitted proxy retains the previously accepted API proxy for the same origin;
+it never carries a proxy across an origin change. AVC overrides still win.
+
+Endpoint configuration is fetched outside the configuration reload lock.
+Publishing a response, checking the current origin and polling switch, applying
+the reload, and restoring the previous response on failure share one reload
+transaction. A watcher cannot commit the response between publication and a
+failed poll reload's rollback. Responses from requests that crossed an origin
+or polling-interval change are discarded, including a disable/re-enable cycle.
+
+Disabling polling removes the API-derived generation and AO proxy from the
+runtime and clears the cached response. Explicit AVC values remain in effect;
+re-enabling polling requires a fresh response before API-derived values apply.
+
+The polling interval key first ships in 1.0.13. Downgrades to an older
+supported release set that key aside through the shared downgrade registry,
+so the older closed schema can load the remaining configuration. Managed
+package downgrades instead refuse a configuration that sets the key before
+replacing files, using the mirrored managed version-floor registry.

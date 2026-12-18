@@ -766,6 +766,13 @@
         "enabled_rules": {
           "$ref": "#/$defs/stringList"
         },
+        "config_poll_interval_seconds": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 86400,
+          "default": 300,
+          "description": "Secure Client endpoint config polling interval in seconds. Zero disables polling."
+        },
         "scan_hook_surface": {
           "type": "boolean",
           "default": true

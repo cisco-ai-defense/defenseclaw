@@ -95,6 +95,7 @@ RUNTIME_DISCOVERY_EXTENSIONS_SINCE = (1, 0, 13)
 # (routing.models[0].bedrock) and the name of the item it came from, so
 # migrate puts it back only on that item (rel-1-0-10:GAP-0644).
 NEWER_CONFIG_KEYS = (
+    ("cisco_ai_defense.config_poll_interval_seconds", (1, 0, 13)),
     ("openshell.trusted_ca_bundle", (1, 0, 3)),
     # These image settings first ship in 1.0.12. Older releases cannot parse them.
     ("openshell.image.pull_policy", (1, 0, 12)),

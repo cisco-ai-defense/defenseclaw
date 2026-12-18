@@ -331,17 +331,8 @@ func boundedClosedLinkCall(t *testing.T, count, pad int) func(home, project stri
 // test finds the bound on the system it runs on (the most redirects the map
 // holds whole, then the first pad that makes that map incomplete) and must
 // cross it, or it would not hold the case it names.
-func TestManagedShellWriteThroughAClosedFolderLinkStaysBlockedWhenTheClientMapIsAtItsBound(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("requires an unprivileged POSIX link walk")
-	}
-	root := t.TempDir()
-	home := filepath.Join(root, "home")
-	project := filepath.Join(home, "proj")
-	if err := os.MkdirAll(project, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("HOME", home)
+func closedLinkMapBoundary(t *testing.T, home, project string) (count, past int) {
+	t.Helper()
 	closed := filepath.Join(project, "closed")
 	t.Cleanup(func() { _ = os.Chmod(closed, 0o700) })
 	alias := filepath.Join(project, "alias")
@@ -382,7 +373,7 @@ func TestManagedShellWriteThroughAClosedFolderLinkStaysBlockedWhenTheClientMapIs
 	const redirectCap = 400
 	whole := func(count int) bool { return resolve(count, 0)[hookpaths.TruncatedKey] == "" }
 	first, second := encodedSize(1, 0), encodedSize(2, 0)
-	count := min(max(1+(mapBound-first)/max(second-first, 1), 1), redirectCap-1)
+	count = min(max(1+(mapBound-first)/max(second-first, 1), 1), redirectCap-1)
 	for count > 0 && !whole(count) {
 		count--
 	}
@@ -410,7 +401,8 @@ func TestManagedShellWriteThroughAClosedFolderLinkStaysBlockedWhenTheClientMapIs
 	if incomplete(0) || !incomplete(last) {
 		t.Fatalf("%d redirects: the pad did not cross the bound between pad 0 and pad %d", count, last)
 	}
-	held, past := 0, last
+	held := 0
+	past = last
 	for past-held > 1 {
 		if middle := (held + past) / 2; incomplete(middle) {
 			past = middle
@@ -419,7 +411,14 @@ func TestManagedShellWriteThroughAClosedFolderLinkStaysBlockedWhenTheClientMapIs
 		}
 	}
 	t.Logf("the map holds %d redirects; pad %d is the last whole map, pad %d the first incomplete one", count, held, past)
+	return count, past
+}
+
+func TestManagedShellWriteThroughAClosedFolderLinkStaysBlockedWhenTheClientMapIsAtItsBound(t *testing.T) {
 	blocked, body := postManagedHookBehindProtectHome(t, "default", func(home, project string) map[string]any {
+		// Different home/project lengths shift the encoded-map boundary.
+		// Measure in the fixture that submits the actual hook evidence.
+		count, past := closedLinkMapBoundary(t, home, project)
 		call := boundedClosedLinkCall(t, count, past)(home, project)
 		if err := os.Chmod(filepath.Join(project, "closed"), 0); err != nil {
 			t.Fatal(err)
