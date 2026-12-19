@@ -89,12 +89,20 @@ func ossEmergencyStopProcessLayerOn(cfg *config.Config) bool {
 // emergency_stop.layers.process is off, or when the gateway's own account
 // cannot be identified. ctx bounds every sweep; Stop also ends it.
 func newOSSEmergencyStopContain(ctx context.Context, rt *EmergencyStopRuntime, cfgSource func() *config.Config) *ossEmergencyStopContain {
-	if rt == nil || rt.Store() == nil || cfgSource == nil || !esContainLayerEnabled(cfgSource()) {
+	if rt == nil || rt.Store() == nil || cfgSource == nil {
 		return nil
 	}
 	layout := rt.Store().Layout()
 	if layout.Managed || layout.ContainedPath == "" {
 		return nil
+	}
+	enabled := esContainLayerEnabled(cfgSource())
+	if !enabled {
+		// Even with layers.process: off, resume any previously frozen
+		// processes still recorded in contained.json on release/TTL expiry.
+		if _, err := os.Stat(layout.ContainedPath); err != nil {
+			return nil
+		}
 	}
 	uid, sid := esContainOwner()
 	if uid == nil && sid == "" {
@@ -103,12 +111,17 @@ func newOSSEmergencyStopContain(ctx context.Context, rt *EmergencyStopRuntime, c
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	disabled := ""
+	if !enabled {
+		disabled = contain.UnavailableLayerOff
+	}
 	engine := &contain.Engine{
 		List:           esContainLister(),
 		Signaler:       esContainSignaler(),
 		Ledger:         contain.Ledger{Path: layout.ContainedPath},
 		Storms:         contain.NewStormTracker(),
 		TerminateGrace: contain.DefaultTerminateGrace,
+		Disabled:       disabled,
 	}
 	// Own account only: the per-user gateway never signals another user's
 	// processes, whatever the directive scope says.

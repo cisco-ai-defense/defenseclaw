@@ -28,7 +28,6 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
-	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -42,7 +41,6 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/emergencystop"
 	"github.com/defenseclaw/defenseclaw/internal/emergencystop/latch"
 	"github.com/defenseclaw/defenseclaw/internal/hookcli"
-	"github.com/defenseclaw/defenseclaw/internal/managed"
 )
 
 const (
@@ -748,22 +746,6 @@ func collectEmergencyStopStatus(ctx context.Context, ectx *emergencyStopContext,
 		applyManagedLatchStatus(out, emergencyStopNowFn().UTC())
 	}
 	return out
-}
-
-// defaultEmergencyStopManagedLatch is the standalone managed outage latch
-// and how to trust it: root-owned and not group/world-writable on Unix,
-// managed.ValidateTrustedFilePath on Windows (as the ACP guard reads it).
-func defaultEmergencyStopManagedLatch() (string, latch.Options) {
-	layout, err := managed.StandaloneLayoutFor(runtime.GOOS)
-	if err != nil {
-		return "", latch.Options{}
-	}
-	if runtime.GOOS == "windows" {
-		return layout.EmergencyStopLatchPath, latch.Options{
-			TrustCheck: func(p string) error { return managed.ValidateTrustedFilePath(p, "emergency-stop latch") },
-		}
-	}
-	return layout.EmergencyStopLatchPath, latch.Options{RequireTrustedOwner: true}
 }
 
 // applyManagedLatchStatus fills the degraded status of a standard user on a

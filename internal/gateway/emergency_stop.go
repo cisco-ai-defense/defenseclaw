@@ -338,14 +338,19 @@ func (r *EmergencyStopRuntime) syncActiveGaugeLocked(snap *emergencystop.Snapsho
 			case <-ticker.C:
 				cur := r.snap.Load()
 				if cur == nil || !cur.HasActiveAt(r.now()) {
-					r.emitActiveGaugeV8(loopCtx, 0)
 					r.mu.Lock()
-					if r.activeGaugeCancel != nil {
-						r.activeGaugeCancel()
-						r.activeGaugeCancel = nil
+					latest := r.snap.Load()
+					if latest == nil || !latest.HasActiveAt(r.now()) {
+						if r.activeGaugeCancel != nil {
+							r.activeGaugeCancel()
+							r.activeGaugeCancel = nil
+						}
+						r.mu.Unlock()
+						r.emitActiveGaugeV8(loopCtx, 0)
+						return
 					}
+					cur = latest
 					r.mu.Unlock()
-					return
 				}
 				r.emitActiveGaugeV8(loopCtx, 1)
 				r.mu.Lock()

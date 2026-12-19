@@ -22,6 +22,9 @@ var acpManagedEmergencyLatchPath = func() string {
 }
 
 func acpEmergencyLatchHeld(opts ProxyOptions) bool {
+	if secureClientHost() {
+		return false
+	}
 	conn := ""
 	if agent, err := LookupAgent(opts.AgentID); err == nil {
 		conn = agent.ConnectorID

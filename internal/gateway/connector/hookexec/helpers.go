@@ -282,7 +282,7 @@ func logHookFailureOf(opts Options, sp spec, reason, category, failMode string, 
 		}
 		defer close(done)
 	}
-	if blocked && (opts.emergencyLatchSeen || emergencyLatchActive(opts)) {
+	if blocked && opts.emergencyLatchSeen {
 		reason = "EMERGENCY_STOP"
 		category = "emergency_stop"
 	}

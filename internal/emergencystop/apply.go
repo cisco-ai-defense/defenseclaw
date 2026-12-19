@@ -103,7 +103,14 @@ func Apply(ctx context.Context, dir *Directive, opts ApplyOptions) (*ApplyResult
 	if err != nil {
 		return nil, err
 	}
-	defer unlock()
+	unlocked := false
+	releaseLock := func() {
+		if !unlocked {
+			unlocked = true
+			unlock()
+		}
+	}
+	defer releaseLock()
 
 	state, stateExisted, stateErr := opts.Store.LoadState()
 	latchDoc, latchExisted, latchErr := opts.Store.ReadLatch()
@@ -120,7 +127,7 @@ func Apply(ctx context.Context, dir *Directive, opts ApplyOptions) (*ApplyResult
 		latchAtReleasedEpoch
 
 	if storeInvalid {
-		if !(opts.ResetStore && d.Action == ActionRelease && d.Scope.All) {
+		if !opts.ResetStore || d.Action != ActionRelease || !d.Scope.All {
 			reason := "corrupt or inconsistent emergency-stop store"
 			switch {
 			case stateErr != nil:
@@ -172,6 +179,9 @@ func Apply(ctx context.Context, dir *Directive, opts ApplyOptions) (*ApplyResult
 		state.Floors = recoveredFloors
 	} else if !stateExisted {
 		state = NewEmptyState()
+		// Preserve issuer anti-replay floors even if state.json was removed
+		// outside --reset-store (manual cleanup or interrupted reset).
+		state.Floors = recoverFloors(opts.Store, nil)
 	}
 
 	// Anti-replay & chained sequence check (floors are NEVER lowered).
@@ -331,13 +341,9 @@ func Apply(ctx context.Context, dir *Directive, opts ApplyOptions) (*ApplyResult
 		}
 	}
 
-	if opts.AfterStateCommitted != nil {
-		if aerr := opts.AfterStateCommitted(ctx, snap, res); aerr != nil {
-			res.Warnings = append(res.Warnings, aerr.Error())
-		}
-	}
-
-	// Final Step: persist receipt.json (the history entry is already written).
+	// Persist the initial receipt under the store lock before releasing it for
+	// slow follow-up layer sweeps (sandbox stop / process termination), so a
+	// concurrent `release --all` never blocks behind an 8-minute fan-out.
 	receipt := Receipt{
 		Schema:       ReceiptSchema,
 		Epoch:        state.Epoch,
@@ -354,6 +360,28 @@ func Apply(ctx context.Context, dir *Directive, opts ApplyOptions) (*ApplyResult
 	}
 	if rerr := opts.Store.WriteReceipt(receipt); rerr != nil {
 		res.Warnings = append(res.Warnings, "write receipt: "+rerr.Error())
+	}
+	committedEpoch := state.Epoch
+	releaseLock()
+
+	if opts.AfterStateCommitted != nil {
+		if aerr := opts.AfterStateCommitted(ctx, snap, res); aerr != nil {
+			res.Warnings = append(res.Warnings, aerr.Error())
+		}
+		if len(res.LayerResults) > 0 {
+			// Best-effort merge of LayerResults into receipt.json only if no
+			// newer epoch has committed while the fan-out ran.
+			if relock, lerr := opts.Store.Lock(ctx); lerr == nil {
+				cur, ok, serr := opts.Store.LoadState()
+				if serr == nil && ok && cur != nil && cur.Epoch == committedEpoch {
+					receipt.LayerResults = res.LayerResults
+					if rerr := opts.Store.WriteReceipt(receipt); rerr != nil {
+						res.Warnings = append(res.Warnings, "update receipt: "+rerr.Error())
+					}
+				}
+				relock()
+			}
+		}
 	}
 	return res, nil
 }

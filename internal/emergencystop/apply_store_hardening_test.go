@@ -249,3 +249,78 @@ func TestAppendHistoryPrunesBeyondRetentionKeepingEveryIssuer(t *testing.T) {
 		t.Fatalf("recovered floors after pruning = %v", floors)
 	}
 }
+
+// A slow AfterStateCommitted fan-out (sandbox stop / process termination) must
+// NOT hold the store lock, so a concurrent release --all succeeds immediately
+// and its newer epoch receipt is never clobbered when the earlier fan-out ends.
+func TestApplyReleasesLockBeforeAfterStateCommittedSoConcurrentReleaseSucceeds(t *testing.T) {
+	dir := t.TempDir()
+	store := NewFileStore(FileStoreOptions{Layout: OSSLayout(dir)})
+	started := make(chan struct{})
+	unblock := make(chan struct{})
+	engageDone := make(chan error, 1)
+
+	go func() {
+		_, err := Apply(context.Background(), &Directive{
+			Schema: DirectiveSchema, ID: "es-slow", Issuer: LocalAdminIssuer, Seq: 1,
+			Action: ActionEngage, Mode: ModeTerminate, Scope: Scope{All: true}, Reason: "slow",
+		}, ApplyOptions{
+			Store: store,
+			AfterStateCommitted: func(context.Context, *Snapshot, *ApplyResult) error {
+				close(started)
+				<-unblock
+				return nil
+			},
+		})
+		engageDone <- err
+	}()
+
+	<-started
+	relCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	relRes, err := Apply(relCtx, &Directive{
+		Schema: DirectiveSchema, ID: "es-rel-now", Issuer: LocalAdminIssuer, Seq: 2,
+		Action: ActionRelease, Scope: Scope{All: true}, Reason: "abort",
+	}, ApplyOptions{Store: store})
+	if err != nil {
+		close(unblock)
+		t.Fatalf("concurrent release during AfterStateCommitted failed: %v", err)
+	}
+	if relRes.Epoch != 2 || relRes.ActiveCount != 0 {
+		close(unblock)
+		t.Fatalf("release result = %+v, want epoch 2 active 0", relRes)
+	}
+
+	close(unblock)
+	if err := <-engageDone; err != nil {
+		t.Fatalf("engage failed: %v", err)
+	}
+	rec, ok, err := store.ReadReceipt()
+	if err != nil || !ok || rec.Epoch != 2 || rec.Action != ActionRelease {
+		t.Fatalf("receipt after late engage finish = (%+v, %v, %v), want epoch 2 release", rec, ok, err)
+	}
+}
+
+// Even if state.json is deleted outside --reset-store, Apply recovers issuer
+// anti-replay floors from history so old sequences cannot be replayed.
+func TestApplyMissingStateStillRecoversAntiReplayFloors(t *testing.T) {
+	dir := t.TempDir()
+	store := NewFileStore(FileStoreOptions{Layout: OSSLayout(dir)})
+	if _, err := Apply(context.Background(), &Directive{
+		Schema: DirectiveSchema, ID: "es-1", Issuer: "cp-1", Seq: 7,
+		Action: ActionEngage, Mode: ModeDeny, Scope: Scope{All: true}, Reason: "x",
+	}, ApplyOptions{Store: store}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(store.Layout().StatePath); err != nil {
+		t.Fatal(err)
+	}
+	_ = store.RemoveLatch()
+	_, err := Apply(context.Background(), &Directive{
+		Schema: DirectiveSchema, ID: "es-replay", Issuer: "cp-1", Seq: 7,
+		Action: ActionEngage, Mode: ModeDeny, Scope: Scope{All: true}, Reason: "replay",
+	}, ApplyOptions{Store: store})
+	if !errors.Is(err, ErrReplay) {
+		t.Fatalf("replay after state.json removal: err = %v, want ErrReplay", err)
+	}
+}

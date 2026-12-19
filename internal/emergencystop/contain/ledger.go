@@ -100,7 +100,19 @@ func (l Ledger) Load() ([]ContainedEntry, error) {
 	dec.DisallowUnknownFields()
 	var doc containedFile
 	if err := dec.Decode(&doc); err != nil || doc.Schema != ContainedSchema || len(doc.Entries) > MaxContainedEntries {
-		return nil, l.quarantine("does not decode")
+		// Best-effort lenient recovery before moving the corrupt file aside:
+		// resume is strictly identity-verified (PID + StartIdentity + owner),
+		// so recovering valid entries prevents stranding frozen processes.
+		var partial containedFile
+		var recovered []ContainedEntry
+		if json.Unmarshal(raw, &partial) == nil && len(partial.Entries) <= MaxContainedEntries {
+			for _, e := range partial.Entries {
+				if e.PID > 1 && e.StartIdentity != "" && (e.UID != nil || e.SID != "") {
+					recovered = append(recovered, e)
+				}
+			}
+		}
+		return recovered, l.quarantine("does not decode")
 	}
 	valid := doc.Entries[:0]
 	for _, e := range doc.Entries {

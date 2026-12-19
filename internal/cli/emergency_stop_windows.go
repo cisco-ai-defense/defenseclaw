@@ -25,6 +25,7 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/emergencystop"
+	"github.com/defenseclaw/defenseclaw/internal/emergencystop/latch"
 	"github.com/defenseclaw/defenseclaw/internal/managed"
 )
 
@@ -70,4 +71,16 @@ func resolvePlatformUserID(username string) (uid, sid string) {
 		return "", u.Uid
 	}
 	return "", ""
+}
+
+// defaultEmergencyStopManagedLatch returns the standalone managed Windows
+// outage latch path and ACL trust check.
+func defaultEmergencyStopManagedLatch() (string, latch.Options) {
+	layout, err := managed.StandaloneWindowsLayout()
+	if err != nil {
+		return "", latch.Options{}
+	}
+	return layout.EmergencyStopLatchPath, latch.Options{
+		TrustCheck: func(p string) error { return managed.ValidateTrustedFilePath(p, "emergency-stop latch") },
+	}
 }

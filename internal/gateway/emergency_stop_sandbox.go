@@ -471,6 +471,14 @@ func (b *emergencyStopSandboxBridge) apply() {
 	list, err := mgr.List(ctx)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "[emergency-stop] sandbox layer: list sandboxes: %v\n", err)
+		// Re-arm a short retry timer so a transient List error during a
+		// partial release or expiry never strands held sandboxes.
+		b.mu.Lock()
+		if b.rt != nil && b.es != nil {
+			b.stopExpiryLocked()
+			b.expiry = time.AfterFunc(5*time.Second, b.kick)
+		}
+		b.mu.Unlock()
 		return
 	}
 	seen := make(map[string]bool, len(list))

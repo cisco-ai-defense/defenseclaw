@@ -28,6 +28,7 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/emergencystop"
+	"github.com/defenseclaw/defenseclaw/internal/emergencystop/latch"
 	"github.com/defenseclaw/defenseclaw/internal/managed"
 )
 
@@ -37,6 +38,16 @@ func resolveManagedEmergencyStopStore() (emergencystop.Store, string, error) {
 		return nil, "", err
 	}
 	return newManagedEmergencyStopFileStore(layout), filepath.Join(layout.DataDir, config.DefaultAuditDBName), nil
+}
+
+// defaultEmergencyStopManagedLatch returns the standalone managed Unix outage
+// latch path and root-owner trust rule.
+func defaultEmergencyStopManagedLatch() (string, latch.Options) {
+	layout, err := managed.StandaloneLayoutFor(runtime.GOOS)
+	if err != nil {
+		return "", latch.Options{}
+	}
+	return layout.EmergencyStopLatchPath, latch.Options{RequireTrustedOwner: true}
 }
 
 // newManagedEmergencyStopFileStore is the root CLI's store of a standalone
