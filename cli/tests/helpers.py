@@ -53,6 +53,11 @@ from defenseclaw.models import Event, ScanResult
 # The PowerShell the tests launch, found once. None where it is not installed.
 POWERSHELL = shutil.which("powershell.exe") or shutil.which("pwsh.exe") or shutil.which("pwsh")
 
+# Minimum subprocess timeout (seconds) for PowerShell invocations on hosted
+# Windows CI runners, where parallel pytest-xdist workers can stall legacy
+# powershell.exe (.NET 4.x CLR cold start) past a 30 s test bound.
+_WINDOWS_CI_MIN_POWERSHELL_TIMEOUT_SECONDS = 90
+
 
 def run_powershell(arguments, *, interpreter=None, **kwargs) -> subprocess.CompletedProcess:
     """The one place a test starts PowerShell.
@@ -65,6 +70,10 @@ def run_powershell(arguments, *, interpreter=None, **kwargs) -> subprocess.Compl
     shell = POWERSHELL if interpreter is None else interpreter
     if shell is None:
         pytest.skip("PowerShell is not installed")
+    if sys.platform == "win32" and os.environ.get("CI"):
+        timeout = kwargs.get("timeout")
+        if isinstance(timeout, (int, float)) and timeout < _WINDOWS_CI_MIN_POWERSHELL_TIMEOUT_SECONDS:
+            kwargs = {**kwargs, "timeout": _WINDOWS_CI_MIN_POWERSHELL_TIMEOUT_SECONDS}
     return subprocess.run([shell, *arguments], **kwargs)
 
 
