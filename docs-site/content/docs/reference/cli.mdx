@@ -487,9 +487,8 @@ Each pack has `name`, `title`, `summary` (the README's first paragraph),
 | `defenseclaw emergency-stop list [--json]` | The active stops: id, mode, scope, issuer and sequence, expiry and reason. |
 | `defenseclaw emergency-stop events [--limit N] [--json]` | The newest Emergency Stop audit rows (default 50, at most 500), read-only from `audit.db`. `defenseclaw alerts` lists them too on per-user installs. |
 | `defenseclaw emergency-stop resync --issuer ISSUER --accept-seq N [--json]` | Raise an issuer's anti-replay floor to `N` after a gap in its sequence. A floor is never lowered. |
-| `defenseclaw-gateway enterprise emergency-stop ingest --file PATH \| --inbox [--anchors PATH] [--json]` | Standalone managed only (root or elevated Administrator). Verify and apply signed `emergency-stop-signed-v1` directives from one file (`--file`) or drain the drop-in inbox (`--inbox`, requires `emergency_stop.signed_inbox: true`). Moves applied files to `processed/` and refused files to `rejected/` with `.receipt.json` sidecars. |
 
-On a standalone managed computer an administrator runs `/opt/defenseclaw/bin/defenseclaw-gateway enterprise emergency-stop` (Linux), `/opt/cisco/defenseclaw/bin/defenseclaw-gateway enterprise emergency-stop` (macOS), or `& 'C:\Program Files\Cisco\DefenseClaw\bin\defenseclaw.exe' enterprise emergency-stop` (Windows) with the same verbs and flags; the managed gateway never engages or releases a stop.
+On a standalone managed computer an administrator runs `/opt/defenseclaw/bin/defenseclaw-gateway enterprise emergency-stop` (Linux), `/opt/cisco/defenseclaw/bin/defenseclaw-gateway enterprise emergency-stop` (macOS), or `& 'C:\Program Files\Cisco\DefenseClaw\bin\defenseclaw.exe' enterprise emergency-stop` (Windows) with the same verbs and flags plus `ingest` for signed drop-in bundles (see [Emergency Stop (managed)](#emergency-stop-managed)); the managed gateway never engages or releases a stop.
 
 ## Policies
 
@@ -1093,7 +1092,7 @@ Commands for administrator-owned [enterprise deployments](/docs/enterprise). The
 | `enterprise identity refresh` | [Re-read directory facts](#re-read-directory-facts-enterprise-identity-refresh) |
 | `enterprise hooks` | [Per-user hooks](#per-user-hooks-enterprise-hooks) |
 | `enterprise acp enroll` | [ACP](#acp) |
-| `enterprise emergency-stop` | [Emergency Stop](#emergency-stop) |
+| `enterprise emergency-stop` | [Emergency Stop (managed)](#emergency-stop-managed) |
 
 ### Standalone lifecycle on Linux and macOS
 
@@ -1304,6 +1303,15 @@ mutations run only in the LocalSystem guardian.
 ### ACP
 
 In enterprise managed mode an administrator enrolls ACP (Agent Client Protocol) editors with `/opt/defenseclaw/bin/defenseclaw-gateway enterprise acp enroll` (`/opt/cisco/defenseclaw/bin/defenseclaw-gateway` on macOS; Preview).
+
+### Emergency Stop (managed)
+
+On standalone managed computers, administrators run every [Emergency Stop](#emergency-stop) verb (`engage`, `release`, `status`, `list`, `events`, `resync`) under `enterprise emergency-stop`, plus `ingest` for signed drop-in bundles (see [Signed drop-in inbox](/docs/guardrail/emergency-stop#signed-drop-in-inbox-enterprise-managed)):
+
+| Command | Use it for |
+| --- | --- |
+| `defenseclaw-gateway enterprise emergency-stop engage\|release\|status\|list\|events\|resync` | Same flags and behavior as per-user `defenseclaw emergency-stop`, run as root (Linux/macOS) or elevated Administrator (Windows). |
+| `defenseclaw-gateway enterprise emergency-stop ingest --file PATH \| --inbox [--anchors PATH] [--json]` | Verify and apply signed `emergency-stop-signed-v1` directives from one file (`--file`) or drain the drop-in inbox (`--inbox`, requires `emergency_stop.signed_inbox: true`). Moves applied files to `processed/` and refused files to `rejected/` with `.receipt.json` sidecars. |
 
 ## Discoverability
 
