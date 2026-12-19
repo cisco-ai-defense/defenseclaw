@@ -16,6 +16,7 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/audit"
 	"github.com/defenseclaw/defenseclaw/internal/config"
+	"github.com/defenseclaw/defenseclaw/internal/managed"
 	"github.com/defenseclaw/defenseclaw/internal/version"
 )
 
@@ -463,6 +464,24 @@ func TestManagedAuditStoreOpensReadOnly(t *testing.T) {
 	managedAuditStoreTrustCheck = func(string) error { return errors.New("owner uid 1000 is not trusted") }
 	if _, err := openManagedAuditStoreReadOnly(path); err == nil || !strings.Contains(err.Error(), "managed audit store") {
 		t.Fatalf("an untrusted managed audit store opened: %v", err)
+	}
+}
+
+func TestManagedAuditStoreServiceAccount(t *testing.T) {
+	t.Setenv(managed.WindowsServiceAccountEnv, "")
+	if got := managedAuditStoreServiceAccount("linux"); got != "" {
+		t.Fatalf("linux service account = %q, want empty", got)
+	}
+	if got := managedAuditStoreServiceAccount("darwin"); got != "" {
+		t.Fatalf("darwin service account = %q, want empty", got)
+	}
+	wantDefault := `NT SERVICE\` + managed.StandaloneWindowsGatewaySvc
+	if got := managedAuditStoreServiceAccount("windows"); got != wantDefault {
+		t.Fatalf("windows default service account = %q, want %q", got, wantDefault)
+	}
+	t.Setenv(managed.WindowsServiceAccountEnv, `NT SERVICE\CustomGateway`)
+	if got := managedAuditStoreServiceAccount("windows"); got != `NT SERVICE\CustomGateway` {
+		t.Fatalf("windows pinned service account = %q, want NT SERVICE\\CustomGateway", got)
 	}
 }
 
