@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"reflect"
 	"strconv"
 	"sync"
 
@@ -318,4 +319,74 @@ func (c *ossEmergencyStopContain) Stop() {
 	c.mu.Lock()
 	c.g.Stop()
 	c.mu.Unlock()
+}
+
+// initOSSEmergencyStopContain binds the sidecar lifetime context and lazily
+// attaches the OSS process containment controller when layers.process is on
+// (or a contained.json ledger already exists).
+func (s *Sidecar) initOSSEmergencyStopContain(ctx context.Context) {
+	if s == nil || s.emergencyStop == nil {
+		return
+	}
+	s.esContainMu.Lock()
+	s.esContainCtx = ctx
+	c := newOSSEmergencyStopContain(ctx, s.emergencyStop, s.currentConfig)
+	s.esContain = c
+	s.esContainMu.Unlock()
+	if c != nil {
+		s.emergencyStop.OnChange(c.onChange)
+		c.onChange(s.emergencyStop.Snapshot())
+	}
+}
+
+func (s *Sidecar) stopOSSEmergencyStopContain() {
+	if s == nil {
+		return
+	}
+	s.esContainMu.Lock()
+	c := s.esContain
+	s.esContain = nil
+	s.esContainCtx = nil
+	s.esContainMu.Unlock()
+	if c != nil {
+		c.Stop()
+	}
+}
+
+// reconcileEmergencyStopOnConfigReload applies hot-reloaded emergency_stop.*
+// changes to live Layer 3 sandbox holds and Layer 4 OSS process containment:
+//   - Turning layers.sandbox off immediately drops active sandbox egress holds
+//     instead of leaving running sandboxes suspended until restart.
+//   - Turning layers.process on after starting with it off initializes the OSS
+//     containment controller immediately; turning it off kicks it so any frozen
+//     processes resume at once.
+func (s *Sidecar) reconcileEmergencyStopOnConfigReload(ctx context.Context, oldCfg, appliedCfg *config.Config) {
+	if s == nil || s.emergencyStop == nil || oldCfg == nil || appliedCfg == nil {
+		return
+	}
+	if reflect.DeepEqual(oldCfg.EmergencyStop, appliedCfg.EmergencyStop) {
+		return
+	}
+	snap := s.emergencyStop.Snapshot()
+	s.esSandboxes.onChange(snap)
+
+	var c *ossEmergencyStopContain
+	var newlyCreated bool
+	s.esContainMu.Lock()
+	if s.esContain == nil && s.esContainCtx != nil && esContainLayerEnabled(appliedCfg) {
+		s.esContain = newOSSEmergencyStopContain(s.esContainCtx, s.emergencyStop, s.currentConfig)
+		newlyCreated = s.esContain != nil
+	}
+	c = s.esContain
+	s.esContainMu.Unlock()
+	if c != nil {
+		if newlyCreated {
+			s.emergencyStop.OnChange(c.onChange)
+			c.onChange(snap)
+		} else {
+			c.Kick()
+		}
+	}
+	// Refresh layer state gauges/health against the updated layer switches.
+	s.emergencyStop.Reload(ctx, "config-reload")
 }

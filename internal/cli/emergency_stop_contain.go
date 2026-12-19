@@ -69,10 +69,20 @@ func emergencyStopContainAfterCommit(ctx context.Context, managedHost bool, snap
 			res.LayerResults[emergencystop.LayerProcess] = v
 		}
 	}
-	layout, loadedCfg, err := emergencyStopContainLayout(managedHost)
+	store, layout, loadedCfg, err := emergencyStopContainStoreAndLayout(managedHost)
 	if err != nil {
 		setResult("unavailable")
 		return fmt.Errorf("process layer: %w", err)
+	}
+	// Refresh the committed snapshot right before sweeping: Apply releases the
+	// store lock before AfterStateCommitted runs (and the sandbox fan-out may
+	// run for minutes ahead of this layer), so a concurrent release can already
+	// have cleared the stop. Never freeze or terminate processes from a stale
+	// engage snapshot once a newer committed state exists on disk.
+	if store != nil {
+		if freshSnap, status := emergencystop.LoadSnapshot(store, time.Now()); status.StateExisted || status.LatchExisted || status.Invalid {
+			snap = freshSnap
+		}
 	}
 	engine := newEmergencyStopContainEngine(layout, managedHost, loadedCfg)
 	// A guardian mid-sweep holds the containment lock; it enforces this
@@ -114,21 +124,23 @@ func emergencyStopContainAfterCommit(ctx context.Context, managedHost bool, snap
 	return nil
 }
 
-// emergencyStopContainLayout resolves the Emergency Stop layout and config
-// of this host the same way resolveEmergencyStopContext does.
-func emergencyStopContainLayout(managedHost bool) (emergencystop.Layout, *config.Config, error) {
+// emergencyStopContainStoreAndLayout resolves the Emergency Stop store,
+// layout, and config of this host the same way resolveEmergencyStopContext does.
+func emergencyStopContainStoreAndLayout(managedHost bool) (emergencystop.Store, emergencystop.Layout, *config.Config, error) {
 	if managedHost {
 		store, _, err := emergencyStopManagedStoreFn()
 		if err != nil {
-			return emergencystop.Layout{}, nil, err
+			return nil, emergencystop.Layout{}, nil, err
 		}
-		return store.Layout(), tryLoadEmergencyStopConfig(true), nil
+		return store, store.Layout(), tryLoadEmergencyStopConfig(true), nil
 	}
 	dataDir, loadedCfg, err := emergencyStopOSSDataDirFn()
 	if err != nil {
-		return emergencystop.Layout{}, nil, err
+		return nil, emergencystop.Layout{}, nil, err
 	}
-	return emergencystop.OSSLayout(dataDir), loadedCfg, nil
+	layout := emergencystop.OSSLayout(dataDir)
+	store := emergencystop.NewFileStore(emergencystop.FileStoreOptions{Layout: layout})
+	return store, layout, loadedCfg, nil
 }
 
 // newEmergencyStopContainEngine builds the process-layer engine shared by the

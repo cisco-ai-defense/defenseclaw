@@ -141,7 +141,13 @@ type Sidecar struct {
 	// esSandboxes puts the Emergency Stop sandbox layer in force on the
 	// sandbox runtime this process runs (emergency_stop_sandbox.go).
 	esSandboxes emergencyStopSandboxBridge
-	modelRouter ModelRouter
+	// esContainMu guards esContain and esContainCtx for the OSS per-user
+	// process layer (emergency_stop_contain.go) so hot-reloading
+	// emergency_stop.layers.process off <-> auto can initialize or disarm it.
+	esContainMu  sync.Mutex
+	esContain    *ossEmergencyStopContain
+	esContainCtx context.Context
+	modelRouter  ModelRouter
 
 	// inventoryPublish is the endpoint inventory change gate (new, changed,
 	// removed; a daily resend), in every product. It lives here, not inside the emitter
@@ -1379,12 +1385,9 @@ func (s *Sidecar) Run(ctx context.Context) (runErr error) {
 		// directive is active and resume them on release or TTL expiry.
 		// Managed hosts run it in the hook guardian. No timer or goroutine
 		// while nothing is engaged or recorded; nil when
-		// emergency_stop.layers.process is off.
-		if esContain := newOSSEmergencyStopContain(runCtx, s.emergencyStop, s.currentConfig); esContain != nil {
-			s.emergencyStop.OnChange(esContain.onChange)
-			esContain.onChange(s.emergencyStop.Snapshot())
-			defer esContain.Stop()
-		}
+		// emergency_stop.layers.process is off until hot-reloaded on.
+		s.initOSSEmergencyStopContain(runCtx)
+		defer s.stopOSSEmergencyStopContain()
 		registerKernelEmergencyStop(s.emergencyStop)
 		defer registerKernelEmergencyStop(nil)
 	}
@@ -2757,6 +2760,7 @@ func (s *Sidecar) applyConfigReloadSnapshot(
 	s.applyModelUsage(appliedCfg)
 	s.applyRoutingAdmin(appliedCfg)
 	s.refreshRoutingHealthOnReload(oldCfg.Routing, appliedCfg.Routing)
+	s.reconcileEmergencyStopOnConfigReload(ctx, oldCfg, appliedCfg)
 
 	if aiRestart {
 		if nextAIDiscovery != nil {

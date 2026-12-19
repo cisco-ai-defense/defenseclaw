@@ -250,3 +250,35 @@ func TestEmergencyStopEnforcementRejectedStatuses(t *testing.T) {
 		t.Fatal("status mapping")
 	}
 }
+
+func TestEmergencyStopContainAfterCommitRefreshesStaleSnapshotAfterRelease(t *testing.T) {
+	uid, sid := containTestOwner(t)
+	h := &containTestHost{procs: []contain.Proc{containTestAgent(10, uid, sid)}}
+	dataDir := withContainTestSeams(t, h, nil)
+
+	// Commit a newer release (epoch 6, no active directives) to the on-disk
+	// store before an earlier engage's AfterStateCommitted process sweep runs.
+	store := emergencystop.NewFileStore(emergencystop.FileStoreOptions{
+		Layout: emergencystop.OSSLayout(dataDir),
+	})
+	if _, err := store.WriteState(&emergencystop.State{
+		Schema:           emergencystop.StateSchema,
+		Epoch:            6,
+		Floors:           map[string]uint64{emergencystop.LocalAdminIssuer: 2},
+		ActiveDirectives: nil,
+	}); err != nil {
+		t.Fatalf("WriteState: %v", err)
+	}
+
+	staleEngageSnap := containTestSnapshot(emergencystop.ModeContain) // epoch 5
+	res := &emergencystop.ApplyResult{LayerResults: map[string]string{}}
+	if err := emergencyStopContainAfterCommit(context.Background(), false, staleEngageSnap, res); err != nil {
+		t.Fatalf("emergencyStopContainAfterCommit: %v", err)
+	}
+	if len(h.ops) != 0 {
+		t.Fatalf("stale engage snapshot signaled processes after release: ops=%v", h.ops)
+	}
+	if got := res.LayerResults[emergencystop.LayerProcess]; got != "not_applicable" {
+		t.Fatalf("layer result = %q, want not_applicable", got)
+	}
+}

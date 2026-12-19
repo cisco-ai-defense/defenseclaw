@@ -19,6 +19,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -101,5 +102,32 @@ func TestEmergencyStopConfigRefusedUnderSecureClient(t *testing.T) {
 	cfg.EmergencyStop.SignedInbox = true
 	if err := cfg.ValidateEmergencyStop(); err == nil || !strings.Contains(err.Error(), "Secure Client") {
 		t.Fatalf("non-default emergency_stop under Secure Client = %v, want Secure Client refusal", err)
+	}
+}
+
+func TestEmergencyStopDeclaredSurvivesDeepCopy(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("DEFENSECLAW_HOME", dir)
+	path := filepath.Join(dir, DefaultConfigName)
+	raw := "config_version: 9\nemergency_stop:\n  signed_inbox: true\n"
+	if err := os.WriteFile(path, []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadFromFile(path)
+	if err != nil {
+		t.Fatalf("LoadFromFile: %v", err)
+	}
+	if !cfg.EmergencyStop.declared {
+		t.Fatal("expected declared=true after loading explicit emergency_stop block")
+	}
+	cp, err := cfg.DeepCopy()
+	if err != nil {
+		t.Fatalf("DeepCopy: %v", err)
+	}
+	if !cp.EmergencyStop.declared {
+		t.Fatal("DeepCopy dropped EmergencyStop.declared")
+	}
+	if !reflect.DeepEqual(cfg.EmergencyStop, cp.EmergencyStop) {
+		t.Fatalf("DeepCopy EmergencyStop differs: got %#v want %#v", cp.EmergencyStop, cfg.EmergencyStop)
 	}
 }

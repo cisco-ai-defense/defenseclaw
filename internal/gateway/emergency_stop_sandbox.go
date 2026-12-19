@@ -435,7 +435,7 @@ const emergencyBridgeTimeout = 5 * time.Minute
 // gets its egress back.
 func (b *emergencyStopSandboxBridge) apply() {
 	b.mu.Lock()
-	rt, es, mgr := b.rt, b.es, b.mgr
+	rt, es, mgr, cfgFn := b.rt, b.es, b.mgr, b.cfg
 	var snap *emergencystop.Snapshot
 	if es != nil {
 		snap = es.Snapshot()
@@ -449,7 +449,8 @@ func (b *emergencyStopSandboxBridge) apply() {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), emergencyBridgeTimeout)
 	defer cancel()
-	if snap == nil || !snap.HasActiveAt(b.clock()) {
+	layerOff := cfgFn != nil && !sandboxEmergencyLayerOn(cfgFn())
+	if snap == nil || !snap.HasActiveAt(b.clock()) || layerOff {
 		// Fully released (or every directive expired): every hold is lifted
 		// before anything else, so a manager that cannot list its
 		// sandboxes now never strands one without egress, and every

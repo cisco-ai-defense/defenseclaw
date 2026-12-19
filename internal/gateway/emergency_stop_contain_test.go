@@ -19,6 +19,8 @@ package gateway
 import (
 	"context"
 	"io"
+	"os"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"sync"
@@ -28,6 +30,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/emergencystop"
 	"github.com/defenseclaw/defenseclaw/internal/emergencystop/contain"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 )
 
 const (
@@ -285,5 +288,116 @@ func TestOSSEmergencyStopContainReleaseAndStop(t *testing.T) {
 	c.Kick() // a kick after Stop starts nothing
 	if c.isRunning() {
 		t.Fatal("a stopped process layer must not restart")
+	}
+}
+
+// Hot-reloading emergency_stop.layers.process from off -> auto initializes OSS
+// process containment without a restart, and toggling auto -> off thaws frozen
+// processes immediately.
+func TestSidecarReconcileEmergencyStopOnConfigReloadProcessOffToAuto(t *testing.T) {
+	h := newESContainTestHost()
+	withESContainTestSeams(t, h)
+
+	cur := config.DefaultConfig()
+	cur.EmergencyStop.Layers.Process = config.EmergencyStopLayerOff
+	rt := newESContainTestRuntime(t, cur)
+
+	s := &Sidecar{emergencyStop: rt}
+	s.publishConfig(cur)
+	s.initOSSEmergencyStopContain(context.Background())
+	t.Cleanup(s.stopOSSEmergencyStopContain)
+
+	s.esContainMu.Lock()
+	initial := s.esContain
+	s.esContainMu.Unlock()
+	if initial != nil {
+		t.Fatal("expected nil esContain when started with layers.process: off")
+	}
+
+	// Hot-reload layers.process: off -> auto.
+	next, err := cur.DeepCopy()
+	if err != nil {
+		t.Fatal(err)
+	}
+	next.EmergencyStop.Layers.Process = config.EmergencyStopLayerAuto
+	s.publishConfig(next)
+	s.reconcileEmergencyStopOnConfigReload(context.Background(), cur, next)
+
+	engageTestStop(t, rt, &emergencystop.Directive{
+		Schema: emergencystop.DirectiveSchema, ID: "es-reload-on", Issuer: emergencystop.LocalAdminIssuer, Seq: 1,
+		Action: emergencystop.ActionEngage, Mode: emergencystop.ModeContain, Scope: emergencystop.Scope{All: true},
+		Reason: "reloaded on",
+	})
+	waitESContain(t, "lazily initialized process layer to freeze own agent", 5*time.Second, func() bool { return h.isFrozen(70001) })
+
+	// Hot-reload layers.process: auto -> off must thaw frozen processes.
+	offAgain, err := next.DeepCopy()
+	if err != nil {
+		t.Fatal(err)
+	}
+	offAgain.EmergencyStop.Layers.Process = config.EmergencyStopLayerOff
+	s.publishConfig(offAgain)
+	s.reconcileEmergencyStopOnConfigReload(context.Background(), next, offAgain)
+	waitESContain(t, "turning layers.process off to thaw agent", 5*time.Second, func() bool { return !h.isFrozen(70001) })
+}
+
+// Hot-reloading emergency_stop.layers.sandbox to off reconciles esSandboxes
+// immediately and drops existing egress holds.
+func TestSidecarReconcileEmergencyStopOnConfigReloadSandboxOffDropsHold(t *testing.T) {
+	cur := config.DefaultConfig()
+	rt := newESContainTestRuntime(t, cur)
+	mgr := &fakeEmergencySandboxManager{
+		boxes: []sandboxapi.Sandbox{{Name: "sbx-1", Harness: "claudecode"}},
+		held:  map[string]string{},
+	}
+	s := &Sidecar{emergencyStop: rt}
+	s.publishConfig(cur)
+	s.esSandboxes = emergencyStopSandboxBridge{
+		es: rt, rt: &sandboxRuntime{}, mgr: mgr, cfg: s.currentConfig,
+		self: currentEmergencySandboxSelf(), held: map[string]string{},
+	}
+	rt.OnChange(s.esSandboxes.onChange)
+
+	engageTestStop(t, rt, &emergencystop.Directive{
+		Schema: emergencystop.DirectiveSchema, ID: "es-sbx-halt", Issuer: emergencystop.LocalAdminIssuer, Seq: 1,
+		Action: emergencystop.ActionEngage, Mode: emergencystop.ModeHalt, Scope: emergencystop.Scope{All: true},
+		Reason: "halt sandboxes",
+	})
+	waitESContain(t, "sandbox hold applied", 5*time.Second, func() bool { return mgr.holds() == 1 })
+
+	off, err := cur.DeepCopy()
+	if err != nil {
+		t.Fatal(err)
+	}
+	off.EmergencyStop.Layers.Sandbox = config.EmergencyStopLayerOff
+	s.publishConfig(off)
+	s.reconcileEmergencyStopOnConfigReload(context.Background(), cur, off)
+	waitESContain(t, "sandbox hold dropped after layers.sandbox=off reload", 5*time.Second, func() bool { return mgr.holds() == 0 })
+}
+
+// GAP-0001 regression: a managed config declaring an explicit emergency_stop
+// block must compare equal to its DeepCopy under diffConfigs so startup
+// reconcile (proveUnchanged) never rejects it.
+func TestDiffConfigsEmergencyStopDeclaredUnchangedAfterDeepCopy(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("DEFENSECLAW_HOME", dir)
+	cfgPath := filepath.Join(dir, config.DefaultConfigName)
+	raw := "config_version: 9\nemergency_stop:\n  signed_inbox: true\n"
+	if err := os.WriteFile(cfgPath, []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := config.LoadFromFile(cfgPath)
+	if err != nil {
+		t.Fatalf("LoadFromFile: %v", err)
+	}
+	copied, err := loaded.DeepCopy()
+	if err != nil {
+		t.Fatalf("DeepCopy: %v", err)
+	}
+	diff := diffConfigs(copied, loaded)
+	for _, field := range diff.Changed {
+		if field == "emergency_stop" {
+			t.Fatalf("diffConfigs reported spurious emergency_stop change after DeepCopy: %+v", diff)
+		}
 	}
 }
