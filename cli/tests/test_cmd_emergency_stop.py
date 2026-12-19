@@ -25,7 +25,10 @@ from defenseclaw.commands import cmd_emergency_stop
 from tests.os_view import os_view
 
 GATEWAY = "/opt/dc/defenseclaw-gateway"
-GO_SOURCE = Path(__file__).resolve().parents[2] / "internal" / "cli" / "emergency_stop.go"
+GO_SOURCES = (
+    Path(__file__).resolve().parents[2] / "internal" / "cli" / "emergency_stop.go",
+    Path(__file__).resolve().parents[2] / "internal" / "cli" / "emergency_stop_status.go",
+)
 
 
 @pytest.fixture
@@ -201,12 +204,12 @@ def test_a_gateway_that_cannot_start_is_a_click_error(monkeypatch: pytest.Monkey
 
 
 def _go_flags(constructor: str) -> set[str]:
-    source = GO_SOURCE.read_text(encoding="utf-8")
+    source = "\n".join(p.read_text(encoding="utf-8") for p in GO_SOURCES)
     body = source.split(f"func {constructor}(", 1)[1].split("\nfunc ", 1)[0]
     return set(re.findall(r'cmd\.Flags\(\)\.\w+Var\(&\w+, "([a-z-]+)"', body))
 
 
-@pytest.mark.skipif(not GO_SOURCE.exists(), reason="the Go command tree is not in this checkout")
+@pytest.mark.skipif(not all(p.exists() for p in GO_SOURCES), reason="the Go command tree is not in this checkout")
 @pytest.mark.parametrize(
     ("verb", "constructor"),
     [
