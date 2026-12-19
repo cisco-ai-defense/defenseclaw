@@ -1,0 +1,22 @@
+# Applies signed Emergency Stop directives dropped in the signed inbox
+# (emergency_stop.signed_inbox). It is its own trigger, never the
+# defenseclaw-enterprise-apply.path ensure run, so an emergency stop never
+# waits behind a full configuration apply. Writers create the envelope
+# elsewhere on the same file system (or as a dot-file in the inbox) and
+# rename it into place; every drain leaves the inbox empty (refused files
+# move to ../rejected), so DirectoryNotEmpty never re-fires on one file.
+
+[Unit]
+Description=Ingest signed DefenseClaw Emergency Stop directives
+Documentation=https://cisco-ai-defense.github.io/defenseclaw/docs/enterprise/linux/
+
+[Path]
+DirectoryNotEmpty=/etc/defenseclaw/emergency-stop/inbox
+Unit=defenseclaw-emergency-stop.service
+# Generous: hitting the limit fails this unit and stops the watch, and a
+# burst of directives is exactly when it must keep watching.
+TriggerLimitIntervalSec=60s
+TriggerLimitBurst=30
+
+[Install]
+WantedBy=multi-user.target

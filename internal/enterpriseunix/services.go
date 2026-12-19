@@ -179,22 +179,28 @@ func newServiceManager(env *Env) ServiceManager {
 
 // Linux unit names.
 const (
-	unitGateway           = "defenseclaw-gateway.service"
-	unitAPISocket         = "defenseclaw-gateway-api.socket"
-	unitHookSocket        = "defenseclaw-gateway-hook.socket"
-	unitGuardian          = "defenseclaw-hook-guardian.service"
-	unitGuardianOneshot   = "defenseclaw-hook-guardian-reconcile.service"
-	unitEnumerator        = "defenseclaw-hook-enumerator.service"
-	unitSensorHelper      = "defenseclaw-sensor-helper.service"
-	unitShirudoStatus     = "defenseclaw-shirudo-status.service"
-	unitShirudoTimer      = "defenseclaw-shirudo-status.timer"
-	unitApplyPath         = "defenseclaw-enterprise-apply.path"
-	unitApplyService      = "defenseclaw-enterprise-apply.service"
-	unitVerifyTimer       = "defenseclaw-enterprise-verify.timer"
-	unitVerifyService     = "defenseclaw-enterprise-verify.service"
-	minimumSystemd        = 239
-	loadCredentialSystemd = 247
+	unitGateway              = "defenseclaw-gateway.service"
+	unitAPISocket            = "defenseclaw-gateway-api.socket"
+	unitHookSocket           = "defenseclaw-gateway-hook.socket"
+	unitGuardian             = "defenseclaw-hook-guardian.service"
+	unitGuardianOneshot      = "defenseclaw-hook-guardian-reconcile.service"
+	unitEnumerator           = "defenseclaw-hook-enumerator.service"
+	unitSensorHelper         = "defenseclaw-sensor-helper.service"
+	unitShirudoStatus        = "defenseclaw-shirudo-status.service"
+	unitShirudoTimer         = "defenseclaw-shirudo-status.timer"
+	unitApplyPath            = "defenseclaw-enterprise-apply.path"
+	unitApplyService         = "defenseclaw-enterprise-apply.service"
+	unitVerifyTimer          = "defenseclaw-enterprise-verify.timer"
+	unitVerifyService        = "defenseclaw-enterprise-verify.service"
+	unitEmergencyStopPath    = "defenseclaw-emergency-stop.path"
+	unitEmergencyStopService = "defenseclaw-emergency-stop.service"
+	minimumSystemd           = 239
+	loadCredentialSystemd    = 247
 )
+
+func isOptionalEmergencyStopUnit(name string) bool {
+	return name == unitEmergencyStopPath || name == unitEmergencyStopService || name == labelEmergencyStop
+}
 
 // linuxUnits is the standalone unit set in activation order.
 var linuxUnits = []Unit{
@@ -208,9 +214,11 @@ var linuxUnits = []Unit{
 	{Name: unitEnumerator, Kind: "enumerator", Required: true, Activate: true, Stage: 5},
 	{Name: unitApplyPath, Kind: "path", Required: true, Activate: true, Stage: 6},
 	{Name: unitVerifyTimer, Kind: "timer", Required: true, Activate: true, Stage: 6},
+	{Name: unitEmergencyStopPath, Kind: "path", Activate: true, Stage: 6},
 	{Name: unitGuardianOneshot, Kind: "oneshot", Stage: 7},
 	{Name: unitApplyService, Kind: "oneshot", Stage: 7},
 	{Name: unitVerifyService, Kind: "oneshot", Stage: 7},
+	{Name: unitEmergencyStopService, Kind: "oneshot", Stage: 7},
 }
 
 type systemdManager struct {
@@ -221,7 +229,7 @@ type systemdManager struct {
 func (m *systemdManager) Units() []Unit { return append([]Unit{}, linuxUnits...) }
 
 func (m *systemdManager) DefinitionPath(unit Unit, channel string) string {
-	if unit.Name == unitShirudoStatus || unit.Name == unitShirudoTimer {
+	if unit.Name == unitShirudoStatus || unit.Name == unitShirudoTimer || isOptionalEmergencyStopUnit(unit.Name) {
 		// Package deployments render these optional units only when selected.
 		return filepath.Join("/etc/systemd/system", unit.Name)
 	}
@@ -410,12 +418,13 @@ func (m *systemdManager) Sandbox(ctx context.Context, unit string) map[string]st
 
 // macOS job labels.
 const (
-	labelGateway      = "com.cisco.defenseclaw.gateway"
-	labelGuardian     = "com.cisco.defenseclaw.hook-guardian"
-	labelEnumerator   = "com.cisco.defenseclaw.hook-enumerator"
-	labelSensorHelper = "com.cisco.defenseclaw.sensor-helper"
-	labelApply        = "com.cisco.defenseclaw.apply"
-	labelVerify       = "com.cisco.defenseclaw.verify"
+	labelGateway       = "com.cisco.defenseclaw.gateway"
+	labelGuardian      = "com.cisco.defenseclaw.hook-guardian"
+	labelEnumerator    = "com.cisco.defenseclaw.hook-enumerator"
+	labelSensorHelper  = "com.cisco.defenseclaw.sensor-helper"
+	labelApply         = "com.cisco.defenseclaw.apply"
+	labelVerify        = "com.cisco.defenseclaw.verify"
+	labelEmergencyStop = "com.cisco.defenseclaw.emergency-stop"
 )
 
 var darwinUnits = []Unit{
@@ -425,6 +434,7 @@ var darwinUnits = []Unit{
 	{Name: labelEnumerator, Kind: "enumerator", Required: true, Activate: true, Stage: 5},
 	{Name: labelApply, Kind: "path", Activate: true, Stage: 6},
 	{Name: labelVerify, Kind: "timer", Activate: true, Stage: 6},
+	{Name: labelEmergencyStop, Kind: "path", Activate: true, Stage: 6},
 }
 
 type launchdManager struct {

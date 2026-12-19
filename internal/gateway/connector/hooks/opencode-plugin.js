@@ -56,6 +56,7 @@ const DC_HOOK_SOCKET = "";
 const DC_FOREIGN_GUARD = "";
 const DC_INSTALL_MARKER = "";
 const DC_LIFECYCLE_MARKER = "";
+const DC_EMERGENCY_LATCH = "";
 {{else}}const DC_TOKEN_FILE = "{{.TokenFileJS}}";
 const DC_FAIL_MODE = "{{if and .Managed .SecureClient}}{{.FailMode}}{{else}}closed{{end}}"; // per-user and standalone hooks stay closed
 // The installed mode is the fail mode: DEFENSECLAW_FAIL_MODE in the process
@@ -85,6 +86,10 @@ const DC_INSTALL_MARKER = "{{.InstallMarkerJS}}";
 // The standalone Unix lifecycle publishes this public, root-owned marker
 // before it can stop the gateway and removes it after readiness or recovery.
 const DC_LIFECYCLE_MARKER = "{{.LifecycleMarkerJS}}";
+// Standalone managed installs publish this zero-PII outage latch while an
+// Emergency Stop is engaged so gateway outages stay closed for matching
+// connectors and non-purge uninstalls do not reopen enforcement.
+const DC_EMERGENCY_LATCH = "{{.EmergencyLatchJS}}";
 // Windows standalone installs reach the gateway over loopback TCP, where a
 // local user can hold the port while the gateway restarts, and this plugin
 // cannot compare the listener with the gateway service the way the hook
@@ -266,6 +271,7 @@ function defenseclawSanitizeMCPName(value) {
 }
 
 async function defenseclawDeploymentRemoved() {
+  if (await defenseclawEmergencyLatchHeld()) return false;
   if (!DC_INSTALL_MARKER) return false;
   try {
     await lstat(DC_INSTALL_MARKER);
@@ -274,6 +280,55 @@ async function defenseclawDeploymentRemoved() {
     return !!err && err.code === "ENOENT";
   }
 }
+
+const DC_EMERGENCY_STOP_OUTAGE_TEXT = "DefenseClaw blocked this tool call: emergency stop is active and the DefenseClaw gateway is unreachable.";
+
+async function defenseclawEmergencyLatchHeld() {
+{{if .Sandbox}}  return false;
+{{else}}  if (!DC_EMERGENCY_LATCH) return false;
+  let info;
+  try {
+    info = await lstat(DC_EMERGENCY_LATCH);
+  } catch (err) {
+    return !err || err.code !== "ENOENT";
+  }
+  if (!info.isFile() || info.size > 4096) return true;
+  if (process.platform !== "win32" && (info.uid !== 0 || (info.mode & 0o022) !== 0)) return true;
+  try {
+    const text = String(readFileSync(DC_EMERGENCY_LATCH, "utf8"));
+    if (text.length === 0 || text.includes("\0") || text.includes("\r")) return true;
+    const lines = text.split("\n");
+    if (lines.length > 0 && lines[lines.length - 1] === "") lines.pop();
+    if (lines.length < 2 || lines.length - 1 > 64) return true;
+    const header = lines[0].split(" ");
+    if (header.length !== 2 || header[0] !== "emergency-stop-latch-v1" || !/^[1-9][0-9]*$/.test(header[1])) return true;
+    const nowUnix = Math.floor(Date.now() / 1000);
+    let matched = false;
+    for (let i = 1; i < lines.length; i++) {
+      const parts = lines[i].split(" ");
+      if (parts.length !== 2 || !/^[0-9]+$/.test(parts[0])) return true;
+      const exp = Number(parts[0]);
+      if (!Number.isSafeInteger(exp) || exp < 0) return true;
+      const active = exp === 0 || nowUnix < exp;
+      const scope = parts[1];
+      if (scope === "all" || scope === "scoped") {
+        if (active) matched = true;
+      } else if (scope.startsWith("connectors:")) {
+        const list = scope.slice("connectors:".length).split(",");
+        if (list.length === 0) return true;
+        for (const token of list) {
+          if (!/^[a-z0-9_-]{1,64}$/.test(token)) return true;
+          if (active && token === "opencode") matched = true;
+        }
+      } else {
+        return true;
+      }
+    }
+    return matched;
+  } catch (_) {
+    return true;
+  }
+{{end}}}
 
 async function defenseclawManagedLifecycleHeld() {
   if (!DC_LIFECYCLE_MARKER) return false;
@@ -1245,6 +1300,7 @@ async function defenseclawPost(event, toolName, toolInput, cwd, context, toolRes
     // Missing, unreadable, or malformed credentials are never safe at a
     // pre-execution boundary, even when transport fail-open was selected,
     // unless the managed deployment itself was uninstalled.
+    if (actionable && await defenseclawEmergencyLatchHeld()) return { reason: DC_EMERGENCY_STOP_OUTAGE_TEXT };
     if (await defenseclawDeploymentRemoved()) return null;
     if (actionable) return { reason: "DefenseClaw hook credential is unavailable." };
     return null;
@@ -1303,6 +1359,7 @@ async function defenseclawPost(event, toolName, toolInput, cwd, context, toolRes
       if (oversizedReview) return { reason: "DefenseClaw hook failed closed (gateway refused bounded payload review)" };
 {{end}}      // Gateway answered with a bad status (auth/5xx). Honor fail mode. A 5xx
       // is an outage, as in the shell hooks, so strict availability closes it.
+      if (actionable && await defenseclawEmergencyLatchHeld()) return { reason: DC_EMERGENCY_STOP_OUTAGE_TEXT };
       if (await defenseclawFailModeNow(res.status >= 500 ? DC_TRANSPORT_FAIL_MODE : DC_FAIL_MODE, actionable) === "closed") {
 {{if and (not .Sandbox) (not .Managed) (not .SecureClient)}}        if (res.status >= 500) return { reason: await defenseclawPerUserGatewayDownText(null, res.status) };
 {{end}}        return { reason: "DefenseClaw hook failed closed (HTTP " + res.status + ")" };
@@ -1361,6 +1418,7 @@ async function defenseclawPost(event, toolName, toolInput, cwd, context, toolRes
     if (DC_PER_USER_NATIVE_POST) return { reason: "DefenseClaw hook failed closed (per-user gateway peer unverified)" };
 {{end}}    // Transport failure (gateway unreachable / timeout). Honor fail mode:
     // closed → block, open → allow. An uninstalled deployment allows.
+    if (actionable && await defenseclawEmergencyLatchHeld()) return { reason: DC_EMERGENCY_STOP_OUTAGE_TEXT };
     if (await defenseclawDeploymentRemoved()) return null;
 {{if and (not .Sandbox) (not .Managed) (not .SecureClient)}}    if (actionable && await defenseclawInstallLockHeld()) return { reason: DC_INSTALL_WINDOW_TEXT };
 {{end}}    if (await defenseclawFailModeNow(DC_TRANSPORT_FAIL_MODE, actionable) === "closed") {

@@ -2887,6 +2887,9 @@ func resolveConnector(connector, surface, event string, payload []byte, watch **
 			}
 		}
 		if size+entry+linkCost > maxEncodedTargets {
+			if linkText != "" || (ok && protected.has(resolved)) {
+				protectedDecision = true
+			}
 			truncated, overBudget = true, true
 			return
 		}
@@ -3328,6 +3331,15 @@ func resolveConnector(connector, surface, event string, payload []byte, watch **
 			targets[ReachedInstructionsKey] = value
 			size += entry
 			break
+		}
+	}
+	if protectedDecision && targets[ActionDecisionKey] == "" {
+		entry := len(jsonString(ActionDecisionKey)) + 1 + len(jsonString(ProtectedTargetDecision)) + 1
+		if size+entry <= maxEncodedTargets {
+			targets[ActionDecisionKey] = ProtectedTargetDecision
+			size += entry
+		} else {
+			return incompleteEvidenceKeeping(cwd, true)
 		}
 	}
 	if truncated {

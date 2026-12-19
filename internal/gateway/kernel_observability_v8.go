@@ -14,16 +14,19 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
 	"github.com/defenseclaw/defenseclaw/internal/audit"
+	"github.com/defenseclaw/defenseclaw/internal/emergencystop"
 	"github.com/defenseclaw/defenseclaw/internal/gateway/notifier"
 	"github.com/defenseclaw/defenseclaw/internal/observability"
 	observabilityrouter "github.com/defenseclaw/defenseclaw/internal/observability/router"
 	observabilityruntime "github.com/defenseclaw/defenseclaw/internal/observability/runtime"
 	"github.com/defenseclaw/defenseclaw/internal/sensor"
 	"github.com/defenseclaw/defenseclaw/internal/sensor/acquire"
+	"github.com/defenseclaw/defenseclaw/internal/sensor/kernelpolicy"
 	"github.com/defenseclaw/defenseclaw/internal/sensor/plane"
 	"github.com/defenseclaw/defenseclaw/internal/sensor/platform"
 	"github.com/defenseclaw/defenseclaw/internal/sensor/tactics"
@@ -329,12 +332,82 @@ func findingActivity(finding sensor.Finding, tactic tactics.Tactic) (sensor.Runt
 	return sensor.RuntimeActivity{}, false
 }
 
+// The Emergency Stop's kernel layer (Layer 5): the sensor helper's
+// emergency policy (defenseclaw-emergency-<8 hex>) refuses execs, and the
+// mapper reports each as control kernel.emergency_stop_exec. Its denials are
+// kernel blocks like the controls', attributed to emergency_stop layer
+// kernel, rule EMERGENCY-STOP and, while the gateway's runtime is
+// registered, the live directive ids, epoch and mode.
+const (
+	// kernelEmergencyControl is tetragon.ControlEmergencyStopExec.
+	kernelEmergencyControl = "kernel.emergency_stop_exec"
+	// kernelEmergencyPolicyPrefix is the emergency policy's name shape.
+	kernelEmergencyPolicyPrefix = "defenseclaw-emergency-"
+)
+
+// kernelEmergencyStop is the gateway's Emergency Stop runtime, for the
+// attribution of kernel denials (registerKernelEmergencyStop).
+var kernelEmergencyStop atomic.Pointer[EmergencyStopRuntime]
+
+// registerKernelEmergencyStop makes the Emergency Stop's kernel denials carry
+// the live directive ids, epoch and mode, and count in
+// defenseclaw.emergency_stop.enforcements. The sidecar calls it once its
+// runtime exists; nil unregisters. Without it the denials still carry layer
+// kernel and rule EMERGENCY-STOP.
+func registerKernelEmergencyStop(rt *EmergencyStopRuntime) { kernelEmergencyStop.Store(rt) }
+
+// isKernelEmergencyEvent reports a denial of the Emergency Stop's policy.
+func isKernelEmergencyEvent(event sensor.KernelEvent) bool {
+	return event.Control == kernelEmergencyControl || strings.HasPrefix(event.Policy, kernelEmergencyPolicyPrefix)
+}
+
+// kernelEmergencyFacts are the Emergency Stop attributes of a kernel denial:
+// the layer always; the directive ids, epoch and strictest mode of the
+// directives the kernel layer enforces when the runtime is registered and
+// engaged. One directive id is also the record's directive_id.
+type kernelEmergencyFacts struct {
+	layer        observability.Optional[string]
+	directiveID  observability.Optional[string]
+	directiveIDs observability.Optional[[]string]
+	epoch        observability.Optional[int64]
+	mode         observability.Optional[string]
+	// metricMode is the mode the enforcement metric counts under.
+	metricMode emergencystop.Mode
+}
+
+func kernelEmergencyFactsAt(rt *EmergencyStopRuntime, now time.Time) kernelEmergencyFacts {
+	facts := kernelEmergencyFacts{
+		layer: observability.Present(emergencystop.LayerKernel), directiveID: observability.Absent[string](),
+		directiveIDs: observability.Absent[[]string](), epoch: observability.Absent[int64](), mode: observability.Absent[string](),
+		metricMode: emergencystop.ModeContain,
+	}
+	demand := kernelpolicy.EmergencyDemandFromSnapshot(rt.Snapshot(), now)
+	if demand.Epoch > 0 && demand.Epoch <= math.MaxInt64 {
+		facts.epoch = observability.Present(int64(demand.Epoch))
+	}
+	if !demand.Active() {
+		return facts
+	}
+	ids := demand.DirectiveIDs()
+	if len(ids) > emergencystop.MaxCorrelationDirectiveIDs {
+		ids = ids[:emergencystop.MaxCorrelationDirectiveIDs]
+	}
+	facts.directiveIDs = observability.Present(ids)
+	if len(ids) == 1 {
+		facts.directiveID = observability.Present(ids[0])
+	}
+	mode := demand.StrictestMode()
+	facts.mode, facts.metricMode = observability.Present(string(mode)), mode
+	return facts
+}
+
 // emitKernelBlocks reports the denials DefenseClaw's kernel controls returned
 // since the previous poll. A would-block (control in monitor mode) is not an
 // enforcement: it rides on the activity records instead.
 func (adapter *aiRuntimeV8Adapter) emitKernelBlocks(ctx context.Context, snapshot sensor.Snapshot) error {
 	var firstErr error
 	emitted := 0
+	rt := kernelEmergencyStop.Load()
 	for _, event := range snapshot.KernelEvents {
 		if event.Outcome != plane.OutcomeBlocked {
 			continue
@@ -345,6 +418,10 @@ func (adapter *aiRuntimeV8Adapter) emitKernelBlocks(ctx context.Context, snapsho
 		emitted++
 		if err := adapter.emitKernelBlock(ctx, snapshot, event); err != nil && firstErr == nil {
 			firstErr = err
+		}
+		if isKernelEmergencyEvent(event) && rt != nil {
+			facts := kernelEmergencyFactsAt(rt, time.Now())
+			rt.emitEnforcementMetricV8(ctx, emergencystop.LayerKernel, event.Connector, facts.metricMode, "blocked", 1)
 		}
 	}
 	return firstErr
@@ -387,8 +464,8 @@ func kernelBlockNotification(event sensor.KernelEvent) notifier.BlockEvent {
 		Connector: event.Connector,
 		Event:     kernelNotificationLabel,
 	}
-	if event.RuleID != "" {
-		ev.RuleIDs = []string{event.RuleID}
+	if ruleID := kernelBlockRuleID(event); ruleID != "" {
+		ev.RuleIDs = []string{ruleID}
 	}
 	return ev
 }
@@ -406,8 +483,19 @@ func kernelDenialText(control string) string {
 		return "Tetragon denied an agent's process a write to a shell profile or user autostart entry"
 	case "kernel.ssh_authorized_keys_write":
 		return "Tetragon denied an agent's process a change to an SSH authorized keys file"
+	case kernelEmergencyControl:
+		return "Emergency Stop: Tetragon denied an agent's process a new program"
 	}
 	return "Tetragon denied an agent's process an open"
+}
+
+// kernelBlockRuleID is the denial's rule: the control's, or EMERGENCY-STOP
+// for the Emergency Stop's kernel layer.
+func kernelBlockRuleID(event sensor.KernelEvent) string {
+	if event.RuleID == "" && isKernelEmergencyEvent(event) {
+		return emergencystop.RuleID
+	}
+	return event.RuleID
 }
 
 // kernelEnforcementID is a stable, content-free id for one denial. The path
@@ -531,6 +619,13 @@ func (adapter *aiRuntimeV8Adapter) emitKernelBlock(
 			AgentIdentityID: kernelAgentIdentityID(event),
 		})
 		digest, generation := kernelGenerationFacts(helperPolicy)
+		emergency := kernelEmergencyFacts{
+			layer: observability.Absent[string](), directiveID: observability.Absent[string](),
+			directiveIDs: observability.Absent[[]string](), epoch: observability.Absent[int64](), mode: observability.Absent[string](),
+		}
+		if isKernelEmergencyEvent(event) {
+			emergency = kernelEmergencyFactsAt(kernelEmergencyStop.Load(), observedAt)
+		}
 		input := observability.LogEnforcementBlockAppliedInput{
 			Envelope: observability.FamilyEnvelopeInput{
 				ObservedAt: observability.Present(observedAt),
@@ -556,7 +651,7 @@ func (adapter *aiRuntimeV8Adapter) emitKernelBlock(
 			DefenseClawPolicyEffectiveDigest:      digest,
 			DefenseClawPolicyGeneration:           generation,
 			DefenseClawAgentIdentityID:            identity.AgentIdentityID,
-			DefenseClawGuardrailRuleID:            runtimeIdentifier(event.RuleID),
+			DefenseClawGuardrailRuleID:            runtimeIdentifier(kernelBlockRuleID(event)),
 			DefenseClawAIRuntimeKernelControl:     runtimeEnum(event.Control, kernelControls),
 			// The process's basename and the file relative to the user's
 			// home (OD-5): an analyst can triage a denial without logging in
@@ -568,7 +663,14 @@ func (adapter *aiRuntimeV8Adapter) emitKernelBlock(
 			DefenseClawUserIDKind:            identity.IDKind,
 			DefenseClawUserName:              identity.UserName,
 			DefenseClawUserLoginID:           identity.LoginID,
-			MandatoryEnforcedOutcome:         true,
+			// The Emergency Stop's kernel layer (absent on a controls
+			// denial).
+			DefenseClawEmergencyStopLayer:        emergency.layer,
+			DefenseClawEmergencyStopDirectiveID:  emergency.directiveID,
+			DefenseClawEmergencyStopDirectiveIds: emergency.directiveIDs,
+			DefenseClawEmergencyStopEpoch:        emergency.epoch,
+			DefenseClawEmergencyStopMode:         emergency.mode,
+			MandatoryEnforcedOutcome:             true,
 		}
 		identity.Directory.applyTo(&input)
 		return builder.BuildLogEnforcementBlockApplied(input)

@@ -68,7 +68,7 @@ gateway=/opt/defenseclaw/bin/defenseclaw-gateway
 state=/var/lib/defenseclaw-enterprise
 helper=/opt/defenseclaw/bin/defenseclaw-sensor-helper
 sensor_state=/var/lib/defenseclaw-sensor
-policy_names='defenseclaw-(observe|connect|controls|controls-burnin)-[0-9a-f]{8}'
+policy_names='defenseclaw-(observe|connect|controls|controls-burnin|descendants|descendants-burnin|emergency)-[0-9a-f]{8}'
 # Every systemd unit the package ships in /usr/lib/systemd/system (the
 # packaging tests compare the list with .goreleaser.yaml).
 package_units="defenseclaw-enterprise-apply.path defenseclaw-enterprise-verify.timer

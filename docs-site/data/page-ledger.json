@@ -187,6 +187,7 @@
   "guardrail/deterministic-rules",
   "guardrail/deterministic-rules/reference",
   "guardrail/disabling",
+  "guardrail/emergency-stop",
   "guardrail/false-blocks",
   "guardrail/how-it-works",
   "guardrail/human-approval",

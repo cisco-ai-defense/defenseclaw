@@ -7380,7 +7380,7 @@ def _guardrail_wizard_fields_for(
             "--disable",
             value="no",
             default="no",
-            hint="Explicit global kill switch: affects every active connector.",
+            hint="Turns off inspection for every active connector.",
             visible_when=global_scope,
         ),
     )

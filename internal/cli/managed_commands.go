@@ -278,6 +278,27 @@ var managedCommands = []managedCommand{
 		Note: "Every other per-user command (acp, agent, aibom, codeguard, edge-connector, init, keys, migrate, observability, quickstart, registry, reset, settings, uninstall) belongs to the per-user install; each answers with the managed message and changes nothing.",
 	},
 	{
+		// The Go binary serves emergency-stop itself (internal/cli/emergency_stop.go),
+		// so the managed Windows binary runs it; a standard account gets the
+		// status read only (resolveEmergencyStopContext). The Linux and macOS
+		// launcher keeps only sandbox, substrate and version (prepareLauncherRoot),
+		// so it has no pattern here.
+		Command: "defenseclaw emergency-stop status",
+		Windows: managedOffered,
+		Probes:  [][]string{{"emergency-stop", "status"}},
+		PerUser: perUserEverywhere, PerUserPath: []string{"emergency-stop", "status"},
+		Note: "Shows whether an Emergency Stop is engaged on this computer. On Windows a standard account reads it; on Linux and macOS an administrator runs `/opt/defenseclaw/bin/defenseclaw-gateway enterprise emergency-stop status` (Linux) or `/opt/cisco/defenseclaw/bin/defenseclaw-gateway enterprise emergency-stop status` (macOS) as root.",
+	},
+	{
+		// No probe: TestManagedCommandsMatchTheWindowsBinary checks an
+		// Administrators-only row with the audit and policy elevation checks,
+		// not with emergencyStopPrivilegedFn.
+		Command: "defenseclaw emergency-stop ...",
+		Windows: managedAdminOnly,
+		PerUser: perUserEverywhere, PerUserPath: []string{"emergency-stop", "engage"},
+		Note: "Engage, release, list, events and resync change or read the managed stop store, so an administrator runs `/opt/defenseclaw/bin/defenseclaw-gateway enterprise emergency-stop` (Linux) or `/opt/cisco/defenseclaw/bin/defenseclaw-gateway enterprise emergency-stop` (macOS) as root, or the managed CLI from an elevated prompt on Windows; a standard account is told so.",
+	},
+	{
 		Command: "defenseclaw policy show",
 		Windows: managedAdminOnly,
 		Probes:  [][]string{{"policy", "show"}},

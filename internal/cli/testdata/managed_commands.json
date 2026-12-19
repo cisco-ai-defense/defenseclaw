@@ -203,6 +203,24 @@
       "note": "Every other per-user command (acp, agent, aibom, codeguard, edge-connector, init, keys, migrate, observability, quickstart, registry, reset, settings, uninstall) belongs to the per-user install; each answers with the managed message and changes nothing."
     },
     {
+      "command": "defenseclaw emergency-stop status",
+      "managed_linux": "Refused",
+      "managed_macos": "Refused",
+      "managed_windows": "Offered",
+      "per_user": "Linux, macOS, Windows",
+      "per_user_path": "emergency-stop status",
+      "note": "Shows whether an Emergency Stop is engaged on this computer. On Windows a standard account reads it; on Linux and macOS an administrator runs `/opt/defenseclaw/bin/defenseclaw-gateway enterprise emergency-stop status` (Linux) or `/opt/cisco/defenseclaw/bin/defenseclaw-gateway enterprise emergency-stop status` (macOS) as root."
+    },
+    {
+      "command": "defenseclaw emergency-stop ...",
+      "managed_linux": "Refused",
+      "managed_macos": "Refused",
+      "managed_windows": "Administrators only",
+      "per_user": "Linux, macOS, Windows",
+      "per_user_path": "emergency-stop engage",
+      "note": "Engage, release, list, events and resync change or read the managed stop store, so an administrator runs `/opt/defenseclaw/bin/defenseclaw-gateway enterprise emergency-stop` (Linux) or `/opt/cisco/defenseclaw/bin/defenseclaw-gateway enterprise emergency-stop` (macOS) as root, or the managed CLI from an elevated prompt on Windows; a standard account is told so."
+    },
+    {
       "command": "defenseclaw policy show",
       "managed_linux": "Refused",
       "managed_macos": "Refused",

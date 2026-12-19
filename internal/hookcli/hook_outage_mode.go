@@ -10,10 +10,12 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"gopkg.in/yaml.v3"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
+	"github.com/defenseclaw/defenseclaw/internal/emergencystop/latch"
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector/hookexec"
 	"github.com/defenseclaw/defenseclaw/internal/managed"
 	"github.com/defenseclaw/defenseclaw/internal/pathidentity"
@@ -98,6 +100,9 @@ func HookOutageFailModeFor(connectorName, hookDir string, installWindow bool) st
 		return movedDataDirOutageMode(name, dataDir, configFile, ownDataDir, installWindow)
 	}
 	if !installWindow && hookOutageInstallHeld(dataDir) {
+		return "closed"
+	}
+	if latch.Held(filepath.Join(dataDir, ".emergency-stop"), name, time.Now(), latch.Options{}) {
 		return "closed"
 	}
 	if loaded.EffectiveHookOutageFailModeForConnector(name) == "open" && !accountConfigClosesOutage(name, dataDir, configFile) {
@@ -285,6 +290,9 @@ func movedDataDirOutageMode(name, dataDir, configFile, ownDataDir string, instal
 		return "closed"
 	}
 	if !installWindow && hookOutageInstallHeld(dataDir) {
+		return "closed"
+	}
+	if latch.Held(filepath.Join(dataDir, ".emergency-stop"), name, time.Now(), latch.Options{}) {
 		return "closed"
 	}
 	// The new folder's config (its own config.yaml, or the account's when it

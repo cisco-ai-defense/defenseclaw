@@ -66,6 +66,7 @@ locals {
       { property = "connector", alias = "hook connector" },
       { property = "policy.domain", alias = "policy domain" },
       { property = "verdict.stage", alias = "verdict stage" },
+      { property = "layer", alias = "emergency stop layer" },
     ])
     token_economics = [
       { property = "deployment.environment.name", alias = "environment" },
@@ -377,6 +378,30 @@ locals {
         B = data('defenseclaw.gateway.judge.errors', extrapolation='zero', rollup='latest')
         C = A.delta()
         D = (A if C is not None else B).sum().sum(over=Args.get('ui.dashboard_window', '31d')).publish(label='Judge errors')
+      EOT
+    }
+    estop_hosts_engaged = {
+      name        = "Emergency Stop: hosts engaged"
+      description = "Hosts whose latest defenseclaw.emergency_stop.active value is 1: an Emergency Stop directive is engaged there, or the store is invalid and fails closed. The gauge is exported every 60s only while engaged and drops to 0 on release."
+      program     = <<-EOT
+        A = data('defenseclaw.emergency_stop.active', rollup='latest').max(by=['host.name']).sum().publish(label='Hosts engaged')
+      EOT
+    }
+    estop_enforcements_31d = {
+      name        = "Emergency Stop enforcements"
+      description = "Emergency Stop enforcement actions across every layer (hook, proxy, ACP, inspect, evaluate, sandbox, outage latch, process guardian, kernel, egress) in the selected time range."
+      program     = <<-EOT
+        A = data('defenseclaw.emergency_stop.enforcements', extrapolation='zero', rollup='delta')
+        B = data('defenseclaw.emergency_stop.enforcements', extrapolation='zero', rollup='latest')
+        C = A.delta()
+        D = (A if C is not None else B).sum().sum(over=Args.get('ui.dashboard_window', '31d')).publish(label='Emergency Stop enforcements')
+      EOT
+    }
+    estop_layers_degraded = {
+      name        = "Emergency Stop layers degraded or unavailable"
+      description = "Host and layer pairs whose current defenseclaw.emergency_stop.layer.state is degraded or unavailable (latest value)."
+      program     = <<-EOT
+        A = data('defenseclaw.emergency_stop.layer.state', filter=filter('state', 'degraded', 'unavailable'), rollup='latest').max(by=['host.name', 'layer']).sum().publish(label='Layers degraded or unavailable')
       EOT
     }
     token_records = {
@@ -1712,6 +1737,46 @@ locals {
         A = data('defenseclaw.scanner.queue.depth', rollup='latest').max(by=['scanner']).publish(label='Scanner queue depth')
       EOT
     }
+    estop_active_by_host = {
+      name        = "Emergency Stop engaged by host"
+      description = "defenseclaw.emergency_stop.active by host (1 engaged or invalid store, 0 released). Directive IDs and epochs are never metric dimensions: follow them in the Emergency Stop log records."
+      plot_type   = "LineChart"
+      stacked     = false
+      axis_label  = "engaged"
+      program     = <<-EOT
+        A = data('defenseclaw.emergency_stop.active', rollup='latest').max(by=['host.name']).publish(label='Emergency Stop engaged')
+      EOT
+    }
+    estop_enforcements_by_layer = {
+      name        = "Emergency Stop enforcements by layer and outcome"
+      description = "Emergency Stop enforcement actions per minute grouped by enforcement layer and outcome (blocked, terminated, failed and so on)."
+      plot_type   = "ColumnChart"
+      stacked     = true
+      axis_label  = "enforcements / min"
+      program     = <<-EOT
+        A = data('defenseclaw.emergency_stop.enforcements', rollup='rate').sum(by=['layer', 'outcome']).scale(60).publish(label='Enforcements / min')
+      EOT
+    }
+    estop_enforcements_by_connector = {
+      name        = "Emergency Stop enforcements by connector and mode"
+      description = "Emergency Stop enforcement actions per minute grouped by connector and enforced mode (deny, halt, contain, terminate)."
+      plot_type   = "ColumnChart"
+      stacked     = true
+      axis_label  = "enforcements / min"
+      program     = <<-EOT
+        A = data('defenseclaw.emergency_stop.enforcements', rollup='rate').sum(by=['connector', 'mode']).scale(60).publish(label='Enforcements / min')
+      EOT
+    }
+    estop_layer_degraded = {
+      name        = "Emergency Stop layers degraded or unavailable"
+      description = "defenseclaw.emergency_stop.layer.state series in the degraded or unavailable state by host and layer (1 while in that state)."
+      plot_type   = "LineChart"
+      stacked     = false
+      axis_label  = "layers"
+      program     = <<-EOT
+        A = data('defenseclaw.emergency_stop.layer.state', filter=filter('state', 'degraded', 'unavailable'), rollup='latest').max(by=['host.name', 'layer', 'state']).publish(label='Layer state')
+      EOT
+    }
   }
 
   time_chart_legend_dimensions = {
@@ -1779,9 +1844,24 @@ locals {
     scanner_findings_by_severity    = "severity"
     quarantine_actions              = "quarantine.op"
     scanner_queue_depth             = "scanner"
+    estop_active_by_host            = "host.name"
+    estop_enforcements_by_layer     = "layer"
+    estop_enforcements_by_connector = "connector"
+    estop_layer_degraded            = "layer"
   }
 
   table_charts = {
+    estop_enforcement_mix = {
+      name        = "Emergency Stop enforcements by layer, mode, outcome and connector"
+      description = "Emergency Stop enforcement totals by layer, mode, outcome and connector in the selected time range."
+      group_by    = ["layer", "mode", "outcome", "connector"]
+      program     = <<-EOT
+        A = data('defenseclaw.emergency_stop.enforcements', extrapolation='zero', rollup='delta')
+        B = data('defenseclaw.emergency_stop.enforcements', extrapolation='zero', rollup='latest')
+        C = A.delta()
+        D = (A if C is not None else B).sum(by=['layer', 'mode', 'outcome', 'connector']).sum(over=Args.get('ui.dashboard_window', '31d')).publish(label='Emergency Stop enforcements')
+      EOT
+    }
     sandbox_egress_mix = {
       name        = "Sandbox egress by connector, source and decision"
       description = "Sandbox egress decision totals by harness connector, egress source, and decision in the selected time range."
@@ -1992,6 +2072,14 @@ locals {
       { type = "time", key = "egress_by_decision", row = 7, column = 8, width = 4, height = 2 },
       { type = "time", key = "alerts_by_type_severity", row = 9, column = 0, width = 4, height = 2 },
       { type = "time", key = "egress_blocks_by_source", row = 9, column = 4, width = 4, height = 2 },
+      { type = "single", key = "estop_hosts_engaged", row = 11, column = 0, width = 4, height = 1 },
+      { type = "single", key = "estop_enforcements_31d", row = 11, column = 4, width = 4, height = 1 },
+      { type = "single", key = "estop_layers_degraded", row = 11, column = 8, width = 4, height = 1 },
+      { type = "time", key = "estop_active_by_host", row = 12, column = 0, width = 4, height = 2 },
+      { type = "time", key = "estop_enforcements_by_layer", row = 12, column = 4, width = 4, height = 2 },
+      { type = "time", key = "estop_enforcements_by_connector", row = 12, column = 8, width = 4, height = 2 },
+      { type = "time", key = "estop_layer_degraded", row = 14, column = 0, width = 6, height = 2 },
+      { type = "table", key = "estop_enforcement_mix", row = 14, column = 6, width = 6, height = 2 },
     ]
     token_economics = [
       { type = "single", key = "token_records", row = 0, column = 0, width = 2, height = 1 },
@@ -2224,7 +2312,7 @@ resource "signalfx_dashboard" "connector_ingest" {
 
 resource "signalfx_dashboard" "security_policy" {
   name            = "Security and Policy${local.display_name_suffix}"
-  description     = "Gateway verdicts, policy decisions, findings, egress decisions, alerts, judge latency/errors, and external security integrations."
+  description     = "Gateway verdicts, policy decisions, findings, egress decisions, alerts, judge latency/errors, external security integrations, and Emergency Stop engagement, enforcements and layer health."
   dashboard_group = signalfx_dashboard_group.defenseclaw_o11y.id
   time_range      = "-1h"
   tags            = ["defenseclaw", "security", "policy", "otel"]

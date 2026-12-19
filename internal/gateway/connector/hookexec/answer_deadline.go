@@ -349,7 +349,8 @@ func noAnswerFailMode(opts Options, failMode string) string {
 	}
 	if opts.ManagedEnterprise {
 		if opts.managedOutageOpen && OrdinaryNoAnswerPayload(opts.failurePayload) && opts.answeredErrorStatus == 0 && !opts.StrictAvailability &&
-			normalizeFailMode(failMode) == "open" && !managedLifecycleHeldWithin(opts, installLockCheckWait) {
+			normalizeFailMode(failMode) == "open" && !managedLifecycleHeldWithin(opts, installLockCheckWait) &&
+			!opts.emergencyLatchSeen && !emergencyLatchHeldWithin(opts, installLockCheckWait) {
 			return "open"
 		}
 		return "closed"
@@ -357,7 +358,8 @@ func noAnswerFailMode(opts Options, failMode string) string {
 	// The install window is the bounded look at arming (installWindowSeen)
 	// and at the deadline (renderInstallAnswer of the open answer).
 	if !opts.lateOrdinaryOpen || opts.answeredErrorStatus != 0 || opts.ManagedUnixSocket != "" ||
-		opts.StrictAvailability || opts.installWindowSeen {
+		opts.StrictAvailability || opts.installWindowSeen || opts.emergencyLatchSeen ||
+		emergencyLatchHeldWithin(opts, installLockCheckWait) {
 		return "closed"
 	}
 	return "open"

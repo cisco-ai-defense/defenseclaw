@@ -1418,12 +1418,13 @@ func (e *Env) archivePaths(archive string, paths []string) error {
 
 // plan is the complete desired state of one apply.
 type plan struct {
-	account       Account
-	channel       string
-	version       string
-	payload       *payload
-	config        *validatedConfig
-	shirudoStatus bool
+	account            Account
+	channel            string
+	version            string
+	payload            *payload
+	config             *validatedConfig
+	shirudoStatus      bool
+	emergencyStopInbox bool
 	// configFromInstalled is set when config came from the installed file.
 	configFromInstalled bool
 	// configWritable says how an account other than root could write the
@@ -1707,6 +1708,7 @@ func (l *lifecycle) buildPlan(ctx context.Context, record *Deployment, account A
 	p.configWritable = writable
 	p.config = validated
 	p.shirudoStatus = env.GOOS == "linux" && validated.Tetragon.helperMode() != "off" && env.shirudoTarget(ctx, validated.Tetragon) != nil
+	p.emergencyStopInbox = validated.Loaded != nil && validated.Loaded.EmergencyStop.SignedInbox
 
 	p.secrets, p.secretsSHA, err = env.listSecrets()
 	if err != nil {
@@ -1727,6 +1729,12 @@ func (l *lifecycle) buildPlan(ctx context.Context, record *Deployment, account A
 	}
 
 	p.dirs = env.managedDirs(account, loadCredential)
+	if p.emergencyStopInbox && env.Layout.EmergencyStopDir != "" {
+		p.dirs = append(p.dirs,
+			desiredDir{Path: env.Layout.EmergencyStopDir, Mode: 0o750, Owner: fileOwner{UID: 0, GID: account.GID}},
+			desiredDir{Path: filepath.Join(env.Layout.EmergencyStopDir, "inbox"), Mode: 0o700, Owner: rootOwner()},
+		)
+	}
 	if p.payload.CompilerSHA != "" {
 		p.dirs = append(p.dirs,
 			desiredDir{Path: filepath.Join(env.Layout.InstallRoot, "lib"), Mode: 0o755, Owner: rootOwner()},
@@ -1743,7 +1751,7 @@ func (l *lifecycle) buildPlan(ctx context.Context, record *Deployment, account A
 
 	p.render = renderInputs{
 		Account: account, Channel: p.channel, Version: p.version, InstalledAt: p.installedAt,
-		Config: validated, ShirudoStatus: p.shirudoStatus, Secrets: p.secrets, LoadCredential: loadCredential,
+		Config: validated, ShirudoStatus: p.shirudoStatus, EmergencyStopInbox: p.emergencyStopInbox, Secrets: p.secrets, LoadCredential: loadCredential,
 		MachinePolicy: p.machinePolicy,
 	}
 	files, err := env.renderFiles(p.render)
@@ -1754,7 +1762,7 @@ func (l *lifecycle) buildPlan(ctx context.Context, record *Deployment, account A
 	if p.channel == ChannelPackage && env.GOOS == "linux" {
 		p.packageUnits = map[string]string{}
 		for _, unit := range env.Services.Units() {
-			if unit.Name == unitShirudoStatus || unit.Name == unitShirudoTimer {
+			if unit.Name == unitShirudoStatus || unit.Name == unitShirudoTimer || isOptionalEmergencyStopUnit(unit.Name) {
 				continue // lifecycle owns these conditional /etc units, not the package
 			}
 			path := env.Services.DefinitionPath(unit, ChannelPackage)
@@ -2434,6 +2442,18 @@ func (l *lifecycle) applyAdopting(ctx context.Context, record *Deployment, adopt
 	if env.GOOS == "linux" && !p.shirudoStatus {
 		for _, unit := range units {
 			if unit.Name == unitShirudoTimer {
+				if unitEnabled(ctx, env.Services, unit) || exists(env.P(env.Services.DefinitionPath(unit, p.channel))) {
+					if err := env.Services.Disable(ctx, unit); err != nil {
+						return failAndRollback(codeApply, fmt.Errorf("disable %s: %w", unit.Name, err))
+					}
+				}
+				break
+			}
+		}
+	}
+	if env.GOOS == "linux" && !p.emergencyStopInbox {
+		for _, unit := range units {
+			if unit.Name == unitEmergencyStopPath {
 				if unitEnabled(ctx, env.Services, unit) || exists(env.P(env.Services.DefinitionPath(unit, p.channel))) {
 					if err := env.Services.Disable(ctx, unit); err != nil {
 						return failAndRollback(codeApply, fmt.Errorf("disable %s: %w", unit.Name, err))
@@ -3132,6 +3152,9 @@ func (l *lifecycle) activate(ctx context.Context, units []Unit, restartSockets m
 		if (unit.Name == unitShirudoStatus || unit.Name == unitShirudoTimer) && !p.shirudoStatus {
 			continue
 		}
+		if isOptionalEmergencyStopUnit(unit.Name) && !p.emergencyStopInbox {
+			continue
+		}
 		// systemd refuses to enable or start a masked unit; the error said
 		// neither "masked" nor how to undo it (GAP-0475).
 		if unitMasked(ctx, env.Services, unit) {
@@ -3151,6 +3174,9 @@ func (l *lifecycle) activate(ctx context.Context, units []Unit, restartSockets m
 	}
 	for _, unit := range ordered {
 		if (unit.Name == unitShirudoStatus || unit.Name == unitShirudoTimer) && !p.shirudoStatus {
+			continue
+		}
+		if isOptionalEmergencyStopUnit(unit.Name) && !p.emergencyStopInbox {
 			continue
 		}
 		if !unit.Activate {
@@ -4322,12 +4348,25 @@ func (l *lifecycle) uninstall(ctx context.Context, record *Deployment) int {
 		l.removeKitRotationJournal()
 		for _, dir := range []string{env.Layout.ConfigDir, env.Layout.DataDir, env.Layout.GuardianAuthDir, env.Layout.LogDir} {
 			var err error
-			if dir == env.Layout.ConfigDir && !l.opts.Purge && env.GOOS == "linux" {
-				// The administrator policies (custom rule packs, Rego) are
-				// inputs the administrator wrote, not machine state: the
-				// config that names them turns the deployment on again
-				// (GAP-0960). A purge removes them.
-				l.policiesKept, err = removeAllExcept(env.P(dir), env.P(env.Layout.PolicyDir))
+			if dir == env.Layout.ConfigDir && !l.opts.Purge {
+				// Preserve administrator policies (Linux, GAP-0960) and any
+				// active/retained emergency-stop state and public latch; only
+				// --purge removes emergency-stop state.
+				var keeps []string
+				if env.GOOS == "linux" {
+					keeps = append(keeps, env.P(env.Layout.PolicyDir))
+				}
+				if env.Layout.EmergencyStopDir != "" {
+					keeps = append(keeps, env.P(env.Layout.EmergencyStopDir))
+				}
+				if env.Layout.EmergencyStopLatchPath != "" {
+					keeps = append(keeps, env.P(env.Layout.EmergencyStopLatchPath))
+				}
+				kept, rmErr := removeAllExceptPaths(env.P(dir), keeps...)
+				err = rmErr
+				if env.GOOS == "linux" {
+					l.policiesKept = kept[env.P(env.Layout.PolicyDir)]
+				}
 			} else if dir == env.Layout.DataDir && l.keepSandboxStore() {
 				// The sandboxes the accounts keep need the gateway's
 				// registrations of them and their key at the next
@@ -4564,28 +4603,42 @@ func (l *lifecycle) uninstallSummary(record *Deployment) []string {
 	return lines
 }
 
-// removeAllExcept removes dir, or, when keep is a direct child of dir that
-// is a directory, not a symlink to one, with a file somewhere below it,
-// everything in dir but keep. The folders below keep that hold no file go,
-// as does a keep with none (the empty folder the install created, or
-// folders staged for a rule pack that never got one): left behind, an empty
-// pack folder makes a later re-enable refuse it (GAP-1582). It reports
-// whether keep stayed.
-func removeAllExcept(dir, keep string) (bool, error) {
-	if info, err := os.Lstat(keep); filepath.Dir(keep) != dir || err != nil || !info.IsDir() || !pruneEmptyDirs(keep) {
-		return false, os.RemoveAll(dir)
+// removeAllExceptPaths removes dir, or, when any keep entry is a direct child
+// of dir (directory with a file below it or a regular file, never a symlink),
+// everything in dir except those kept paths. Empty folders below a kept dir go,
+// as does a kept dir with no files (GAP-1582). It reports which keeps stayed.
+func removeAllExceptPaths(dir string, keeps ...string) (map[string]bool, error) {
+	kept := make(map[string]bool, len(keeps))
+	for _, keep := range keeps {
+		if keep == "" || filepath.Dir(keep) != dir {
+			continue
+		}
+		info, err := os.Lstat(keep)
+		if err != nil {
+			continue
+		}
+		if info.IsDir() {
+			if pruneEmptyDirs(keep) {
+				kept[keep] = true
+			}
+			continue
+		}
+		kept[keep] = true
+	}
+	if len(kept) == 0 {
+		return kept, os.RemoveAll(dir)
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return false, err
+		return kept, err
 	}
 	var errs []error
 	for _, entry := range entries {
-		if path := filepath.Join(dir, entry.Name()); path != keep {
-			errs = append(errs, os.RemoveAll(path))
+		if p := filepath.Join(dir, entry.Name()); !kept[p] {
+			errs = append(errs, os.RemoveAll(p))
 		}
 	}
-	return true, errors.Join(errs...)
+	return kept, errors.Join(errs...)
 }
 
 // pruneEmptyDirs removes, deepest first, every directory in the tree at

@@ -48,3 +48,7 @@ func nativeWindowsPathHasNoReparsePoints(path string) bool {
 	info, err := os.Lstat(path)
 	return err == nil && info.Mode()&os.ModeSymlink == 0
 }
+
+func managedWindowsEmergencyLatchPath(_ string) string {
+	return ""
+}

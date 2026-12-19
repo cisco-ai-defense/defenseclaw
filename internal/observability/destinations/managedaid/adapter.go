@@ -44,6 +44,11 @@ import (
 const (
 	defaultTimeout        = 10 * time.Second
 	remintMinimumInterval = 30 * time.Second
+	// perCredentialRemintBurst caps how often distinct rejected credentials
+	// may drop the shared CMID cache in one remintMinimumInterval. A rotation
+	// needs one or two; a proxy that rejects every token would otherwise drop
+	// the cache inspection shares on every batch.
+	perCredentialRemintBurst = 2
 	// AI Defense returns one result per record (about 173 bytes), so a full
 	// 512-record batch is acknowledged with about 89 KB.
 	maxResponseBytes     = 1 << 20
@@ -423,6 +428,11 @@ type cmidReminter struct {
 	lastRemint    time.Time
 	perCredential bool
 	lastRejected  [sha256.Size]byte
+	// windowStart and windowRemints bound the invalidations of a
+	// perCredential reminter to perCredentialRemintBurst per
+	// remintMinimumInterval, whichever credential was rejected.
+	windowStart   time.Time
+	windowRemints int
 }
 
 func (remint *cmidReminter) remint(
@@ -430,20 +440,32 @@ func (remint *cmidReminter) remint(
 	provider cloudreg.Provider,
 	current string,
 ) (string, delivery.DeliveryOutcome) {
-	remint.mu.Lock()
-	defer remint.mu.Unlock()
 	var rejected [sha256.Size]byte
 	if remint.perCredential {
 		rejected = sha256.Sum256([]byte(current))
 	}
-	if remint.lastRejected == rejected && time.Since(remint.lastRemint) < remintMinimumInterval {
-		token, err := providerToken(ctx, provider)
-		return classifyRemintedToken(token, current, err)
+	shouldInvalidate := false
+	remint.mu.Lock()
+	now := time.Now()
+	if remint.lastRejected == rejected && now.Sub(remint.lastRemint) < remintMinimumInterval {
+		// Same rejected credential within the cooldown window: reuse cached token.
+	} else if remint.perCredential && now.Sub(remint.windowStart) < remintMinimumInterval && remint.windowRemints >= perCredentialRemintBurst {
+		// Per-credential burst cap hit within the cooldown window: reuse cached token.
+	} else {
+		if remint.perCredential && now.Sub(remint.windowStart) >= remintMinimumInterval {
+			remint.windowStart, remint.windowRemints = now, 0
+		}
+		shouldInvalidate = true
+		if remint.perCredential {
+			remint.windowRemints++
+		}
+		remint.lastRemint, remint.lastRejected = now, rejected
 	}
-	if !invalidateProvider(provider) {
+	remint.mu.Unlock()
+
+	if shouldInvalidate && !invalidateProvider(provider) {
 		return "", delivery.OutcomeTransient
 	}
-	remint.lastRemint, remint.lastRejected = time.Now(), rejected
 	token, err := providerToken(ctx, provider)
 	return classifyRemintedToken(token, current, err)
 }

@@ -69,7 +69,9 @@ edge-connector
 edit
 effective
 emergency
+emergency-stop
 emit-trace-canary
+engage
 enroll
 enterprise
 entries
@@ -103,6 +105,7 @@ identities
 identity
 image
 import
+ingest
 inherit
 init
 inspect-cowork
@@ -190,6 +193,7 @@ reset
 resolve-writes
 rest
 restore
+resync
 retire
 review
 revoke

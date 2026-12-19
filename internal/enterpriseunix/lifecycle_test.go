@@ -81,8 +81,8 @@ func TestLinuxInstallCreatesTheStandaloneDeployment(t *testing.T) {
 		t.Fatalf("descriptor: %+v", descriptor)
 	}
 	for _, unit := range h.services.Units() {
-		if unit.Name == unitShirudoStatus || unit.Name == unitShirudoTimer {
-			continue // an ordinary install has no Shirudo backend
+		if unit.Name == unitShirudoStatus || unit.Name == unitShirudoTimer || isOptionalEmergencyStopUnit(unit.Name) {
+			continue // optional units are rendered only when enabled
 		}
 		path := h.services.DefinitionPath(unit, ChannelPayload)
 		if !exists(h.env.P(path)) {

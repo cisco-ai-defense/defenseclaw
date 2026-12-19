@@ -626,13 +626,25 @@ func (m *Manager) lockStart() (func(), error) {
 // (containUnsynced) after the create's or start's first check is so
 // refused here, and one contained while the call runs is recorded only
 // once it returned: that sandbox then ran before it, as one already
-// running does. The caller unlocks right after the call.
-func (m *Manager) lockRun(except string) (func(), error) {
+// running does. The caller unlocks right after the call. run is the
+// record of the sandbox the call runs: while Emergency Stop covers it the
+// run is refused (emergencyRunRefusal), checked here last so a directive
+// engaged during a create's preparation still stops it before OpenShell
+// runs anything.
+func (m *Manager) lockRun(except string, run record) (func(), error) {
+	if err := m.emergencyRunRefusal(run.Name, run.Harness); err != nil {
+		return nil, err
+	}
 	unlockStart, err := m.lockStart()
 	if err != nil {
 		return nil, err
 	}
 	m.runGate.RLock()
+	if err := m.emergencyRunRefusal(run.Name, run.Harness); err != nil {
+		m.runGate.RUnlock()
+		unlockStart()
+		return nil, err
+	}
 	if err := m.unprotectedRunRefusal(except); err != nil {
 		m.runGate.RUnlock()
 		unlockStart()
@@ -1184,7 +1196,7 @@ func (m *Manager) start(ctx context.Context, b *liveSandbox, req sandboxapi.Star
 	}
 	// Not while DefenseClaw restarts or upgrades the gateway, nor beside a
 	// guest contained since the run check above (lockRun).
-	unlockRun, err := m.lockRun(rec.Name)
+	unlockRun, err := m.lockRun(rec.Name, rec)
 	if err != nil {
 		return err
 	}
@@ -1250,9 +1262,10 @@ func (m *Manager) start(ctx context.Context, b *liveSandbox, req sandboxapi.Star
 	b.rulesAdded, b.autoApproved = 0, nil
 	m.mu.Unlock()
 	m.lifecycle(ctx, b, auditPhase(sb.Status.Phase), audit.SandboxTriggerStart, false, nil, nil)
-	if restoreLegacyNetwork {
-		m.syncCredential(b, eff)
-	}
+	// The gate let this start run (lockRun): an Emergency Stop hold left
+	// from a stop that has since expired or been released ends here.
+	m.releaseStaleEmergencyHold(b)
+	m.syncCredential(b, eff)
 	m.observeNow(b)
 	m.startWatch(b)
 	m.enforceApprovedRules(ctx, gw, b, eff)

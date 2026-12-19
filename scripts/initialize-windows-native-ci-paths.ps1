@@ -130,3 +130,41 @@ $lines.Add("DC_WINDOWS_NATIVE_BASE_ROOT=$stateBase")
 $lines.Add("DC_STATE_ROOT=$stateRoot")
 $lines.Add("DC_DIAGNOSTICS=$([IO.Path]::GetFullPath((Join-Path $env:RUNNER_TEMP $DiagnosticsLeaf)))")
 [IO.File]::AppendAllLines([IO.Path]::GetFullPath($env:GITHUB_ENV), $lines)
+
+if ($env:RUNNER_ENVIRONMENT -eq 'github-hosted') {
+    # Disposable hosted Windows runners scan newly written test binaries,
+    # scripts, and SQLite temp trees under Windows Defender real-time
+    # protection, causing multi-second I/O stalls and intermittent 30s
+    # subprocess timeouts under parallel Go/pytest-xdist load. Exclude the
+    # runner's ephemeral CI roots best-effort; self-hosted runners are left
+    # untouched.
+    $exclusionCandidates = @(
+        $stateBase,
+        $env:RUNNER_TEMP,
+        $env:GITHUB_WORKSPACE,
+        $env:UV_CACHE_DIR,
+        $env:UV_PYTHON_INSTALL_DIR,
+        $env:UV_TOOL_DIR,
+        $env:UV_TOOL_BIN_DIR
+    )
+    if (-not [string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
+        $exclusionCandidates += (Join-Path $env:LOCALAPPDATA 'go-build')
+    }
+    if (-not [string]::IsNullOrWhiteSpace($env:USERPROFILE)) {
+        $exclusionCandidates += (Join-Path $env:USERPROFILE 'go')
+    }
+    $exclusions = @(
+        $exclusionCandidates |
+            Where-Object { -not [string]::IsNullOrWhiteSpace($_) } |
+            ForEach-Object { [IO.Path]::GetFullPath($_).TrimEnd('\') } |
+            Sort-Object -Unique
+    )
+    if ($exclusions.Count -gt 0 -and (Get-Command Add-MpPreference -ErrorAction SilentlyContinue)) {
+        try {
+            Add-MpPreference -ExclusionPath $exclusions -ErrorAction Stop
+            Write-Host "Added Windows Defender CI exclusions ($($exclusions.Count) paths)"
+        } catch {
+            Write-Host "Skipped Windows Defender CI exclusions: $($_.Exception.Message)"
+        }
+    }
+}

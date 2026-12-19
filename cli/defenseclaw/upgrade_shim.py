@@ -197,6 +197,7 @@ NEWER_CONFIG_KEYS = (
     ("guardrail.profiles.*.priority", (1, 0, 13)),
     ("guardrail.profiles.*.machine_overlay", (1, 0, 13)),
     ("enterprise.owner_selection", (1, 0, 13)),
+    ("emergency_stop", (1, 0, 14)),
 )
 # More keys added after 1.0.9, in the same path language: a "*" segment is
 # one entry of a map of named entries (a connector, a profile). 1.0.9

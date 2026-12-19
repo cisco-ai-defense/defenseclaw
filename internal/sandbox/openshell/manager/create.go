@@ -115,6 +115,11 @@ func (m *Manager) Create(ctx context.Context, req sandboxapi.CreateRequest) (*sa
 	if !ok {
 		return nil, sandboxapi.Errorf(sandboxapi.CodeInvalid, "unknown harness %q (supported: %s)", req.Harness, strings.Join(harness.Names(), ", "))
 	}
+	// Refused before any work while Emergency Stop covers it; lockRun
+	// checks again once the name is final.
+	if err := m.emergencyRunRefusal(strings.TrimSpace(req.Name), spec.Name); err != nil {
+		return nil, err
+	}
 	project, err := realProject(req.Project)
 	if err != nil {
 		return nil, err
@@ -595,7 +600,7 @@ func (m *Manager) create(ctx context.Context, gw *Gateway, b *liveSandbox, in cr
 	// Not while DefenseClaw restarts or upgrades the gateway, whose check
 	// of its sandboxes came before this one, nor beside a guest contained
 	// since the run check of Create (lockRun).
-	unlockRun, err := m.lockRun("")
+	unlockRun, err := m.lockRun("", rec)
 	if err != nil {
 		return nil, err
 	}
@@ -628,7 +633,16 @@ func (m *Manager) create(ctx context.Context, gw *Gateway, b *liveSandbox, in cr
 		return nil, sandboxapi.Errorf(sandboxapi.CodeInternal, "record the sandbox id on its binding: %v", err)
 	}
 	if cred.Username != "" {
-		_ = m.creds.Register(cred, m.principal(binding.ID, scopeID(sb.ID, name), name, egressDec, eff))
+		if why := m.emergencyGateFor(name, rec.Harness); why != "" {
+			// Emergency Stop engaged while OpenShell created it: the
+			// sandbox never gets web egress until the stop is released.
+			if m.creds.Suspend(cred, m.principal(binding.ID, scopeID(sb.ID, name), name, nil, nil), emergencyEgressDecision(why)) != nil {
+				m.creds.Revoke(binding.ID)
+			}
+			m.recheckEgress(binding.ID)
+		} else {
+			_ = m.creds.Register(cred, m.principal(binding.ID, scopeID(sb.ID, name), name, egressDec, eff))
+		}
 	}
 	if err := settle(ctx, m.opts.SettleDelay); err != nil {
 		return nil, err

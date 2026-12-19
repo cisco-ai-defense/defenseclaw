@@ -63,6 +63,8 @@ const (
 	RefusalCredentialBinding = "acp_credential_binding"
 	// RefusalBinding: the binding is disabled or outside its profile.
 	RefusalBinding = "acp_binding_refused"
+	// RefusalEmergencyStop: an active Emergency Stop directive halted this session.
+	RefusalEmergencyStop = "emergency_stop"
 )
 
 // BindingRefusedError is ErrBindingRefused with what the gateway said.

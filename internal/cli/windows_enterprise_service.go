@@ -19,6 +19,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -34,6 +36,8 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/cliusage"
 	"github.com/defenseclaw/defenseclaw/internal/config"
+	"github.com/defenseclaw/defenseclaw/internal/emergencystop"
+	"github.com/defenseclaw/defenseclaw/internal/emergencystop/contain"
 	"github.com/defenseclaw/defenseclaw/internal/hookcli"
 	"github.com/defenseclaw/defenseclaw/internal/managed"
 	"github.com/defenseclaw/defenseclaw/internal/managed/refusalpipe"
@@ -2477,4 +2481,86 @@ func setTemporaryEnvironment(values map[string]string) func() {
 			}
 		}
 	}
+}
+
+// Emergency Stop Layer 4 (continuous process containment) on the standalone
+// Windows guardian. The guardian loop selects on Guardian.SweepC and
+// ExpiryC, which are nil channels (no timer, no goroutine) while nothing is
+// engaged. The M5 signed inbox trigger reuses Guardian.Kick.
+
+// newEnterpriseHookEmergencyStopGuard returns the guardian's containment
+// controller, or nil outside the standalone Windows profile.
+func newEnterpriseHookEmergencyStopGuard(w io.Writer) *contain.Guardian {
+	if cfg == nil || !cfg.StandaloneEnterprise() || cfg.SecureClientIntegration() {
+		return nil
+	}
+	layout, err := hookcli.WindowsManagedLayout.Standalone()
+	if err != nil || layout.EmergencyStopDir == "" {
+		return nil
+	}
+	return newEmergencyStopGuardian(emergencystop.ManagedLayout(
+		layout.EmergencyStopDir,
+		layout.EmergencyStopLockPath,
+		layout.EmergencyStopLatchPath,
+		layout.EmergencyStopContainedPath,
+		layout.GuardianAuthDir,
+	), managed.ValidateTrustedFilePath, w)
+}
+
+// emergencyStopManagedInstallRoots are the DefenseClaw install roots of a
+// standalone Windows host; no image under them is ever signaled.
+func emergencyStopManagedInstallRoots() []string {
+	layout, err := hookcli.WindowsManagedLayout.Standalone()
+	if err != nil {
+		return nil
+	}
+	return []string{layout.InstallRoot, layout.BinDir}
+}
+
+// postEmergencyStopEnforcementManaged sends one zero-PII process-layer row to
+// the managed gateway's loopback API with the administrator token, to the
+// gateway service's own socket only (as postWindowsManagedAuditEvent does).
+func postEmergencyStopEnforcementManaged(ctx context.Context, row contain.EnforcementReport) error {
+	base, token, managedHost, err := windowsManagedLaunchAuditEndpoint()
+	if err != nil {
+		return err
+	}
+	if !managedHost || token == "" {
+		return errors.New("managed gateway enforcement endpoint is unavailable")
+	}
+	target, err := url.Parse(base)
+	if err != nil || target.Scheme != "http" || target.User != nil || target.Path != "" {
+		return errors.New("managed gateway enforcement endpoint is invalid")
+	}
+	body, err := json.Marshal(row)
+	if err != nil {
+		return fmt.Errorf("%w: %v", contain.ErrRejected, err)
+	}
+	reportCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+	defer cancel()
+	request, err := http.NewRequestWithContext(reportCtx, http.MethodPost, base+emergencyStopEnforcementAPIPath, bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	request.Header.Set("Authorization", "Bearer "+token)
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("X-DefenseClaw-Client", "hook-guardian")
+	client, err := managedGatewayClientFactory(3*time.Second, target.Host, managed.StandaloneWindowsGatewaySvc)
+	if err != nil {
+		return err
+	}
+	response, err := client.Do(request)
+	if err != nil {
+		return err
+	}
+	defer response.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 4096))
+	if response.StatusCode == http.StatusOK {
+		return nil
+	}
+	err = fmt.Errorf("gateway answered HTTP %d", response.StatusCode)
+	if emergencyStopEnforcementStatusRejected(response.StatusCode) {
+		return fmt.Errorf("%w: %v", contain.ErrRejected, err)
+	}
+	return err
 }

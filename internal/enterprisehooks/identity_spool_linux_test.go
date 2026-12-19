@@ -135,7 +135,7 @@ func TestTheGuardianUnitLetsSSSCacheFlush(t *testing.T) {
 		}
 	}
 	for _, want := range []string{"ProtectSystem=strict", "NoNewPrivileges=true", "PrivateDevices=true",
-		"CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH CAP_KILL CAP_SETGID CAP_SETUID"} {
+		"CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH CAP_KILL CAP_SETGID CAP_SETUID CAP_SYS_PTRACE"} {
 		if !settings[want] {
 			t.Errorf("guardian unit lost %s", want)
 		}

@@ -23,7 +23,7 @@ import (
 // Tetragon runs on Linux only. Managed macOS and Windows accept the
 // enterprise.tetragon block and ignore it; main reaches neither stub there.
 
-func startKernelPolicy(context.Context, *slog.Logger, []string, string) *acquire.TetragonConfig {
+func startKernelPolicy(context.Context, *slog.Logger, []string, string, *emergencyPoke) *acquire.TetragonConfig {
 	return nil
 }
 

@@ -137,7 +137,17 @@ type Sidecar struct {
 	appProtection *applicationProtectionController
 	osNotifier    *notifier.Dispatcher
 	configMgr     *ConfigManager
-	modelRouter   ModelRouter
+	emergencyStop *EmergencyStopRuntime
+	// esSandboxes puts the Emergency Stop sandbox layer in force on the
+	// sandbox runtime this process runs (emergency_stop_sandbox.go).
+	esSandboxes emergencyStopSandboxBridge
+	// esContainMu guards esContain and esContainCtx for the OSS per-user
+	// process layer (emergency_stop_contain.go) so hot-reloading
+	// emergency_stop.layers.process off <-> auto can initialize or disarm it.
+	esContainMu  sync.Mutex
+	esContain    *ossEmergencyStopContain
+	esContainCtx context.Context
+	modelRouter  ModelRouter
 
 	// inventoryPublish is the endpoint inventory change gate (new, changed,
 	// removed; a daily resend), in every product. It lives here, not inside the emitter
@@ -1345,6 +1355,42 @@ func (s *Sidecar) Run(ctx context.Context) (runErr error) {
 		}
 		s.configMgr.SetEnvConfigPath(envConfigPath)
 	}
+	// Initialize and load Emergency Stop store BEFORE any API, hook, proxy, or
+	// ACP listener begins serving, and attach its state directory to
+	// ConfigManager's existing fsnotify watcher (zero idle goroutines).
+	if esStore := EmergencyStopStoreForConfig(s.currentConfig()); esStore != nil {
+		s.emergencyStop = NewEmergencyStopRuntime(
+			esStore,
+			s.logger,
+			s.health,
+			s.currentConfig,
+			func() sidecarRuntimeEmitter {
+				e, _ := s.observabilityV8LifecycleRuntime().(sidecarRuntimeEmitter)
+				return e
+			},
+		)
+		s.emergencyStop.SetBaseContext(runCtx)
+		s.emergencyStop.Reload(runCtx, "startup")
+		defer s.emergencyStop.Stop()
+		s.configMgr.SetEmergencyStopWatch(esStore.Layout().StateDir, func() {
+			s.emergencyStop.Reload(runCtx, "fsnotify")
+		})
+		// Layer 3 (sandboxes): every engage and release reaches the
+		// in-process sandboxes at once. The managed sandbox routes read
+		// the live snapshot on every call, so a daemon's next answer
+		// carries the suspension and its moved generation.
+		s.emergencyStop.OnChange(s.esSandboxes.onChange)
+		// Layer 4 (processes), OSS per-user install only: keep the
+		// gateway's own agent trees contained while a contain/terminate
+		// directive is active and resume them on release or TTL expiry.
+		// Managed hosts run it in the hook guardian. No timer or goroutine
+		// while nothing is engaged or recorded; nil when
+		// emergency_stop.layers.process is off until hot-reloaded on.
+		s.initOSSEmergencyStopContain(runCtx)
+		defer s.stopOSSEmergencyStopContain()
+		registerKernelEmergencyStop(s.emergencyStop)
+		defer registerKernelEmergencyStop(nil)
+	}
 	configStartupReady := make(chan error, 1)
 	wg.Add(1)
 	go func() {
@@ -1359,6 +1405,11 @@ func (s *Sidecar) Run(ctx context.Context) (runErr error) {
 		runCancel()
 		wg.Wait()
 		return fmt.Errorf("sidecar: reconcile observability v8 config: %w", err)
+	}
+	// Now that the observability v8 runtime is reconciled, import any
+	// emergency-stop history entries written while the gateway was down.
+	if s.emergencyStop != nil {
+		s.emergencyStop.Reload(runCtx, "v8-ready")
 	}
 	if routingHealthChecker != nil {
 		wg.Add(1)
@@ -2714,6 +2765,7 @@ func (s *Sidecar) applyConfigReloadSnapshot(
 	s.applyModelUsage(appliedCfg)
 	s.applyRoutingAdmin(appliedCfg)
 	s.refreshRoutingHealthOnReload(oldCfg.Routing, appliedCfg.Routing)
+	s.reconcileEmergencyStopOnConfigReload(ctx, oldCfg, appliedCfg)
 
 	if aiRestart {
 		if nextAIDiscovery != nil {
@@ -5689,6 +5741,7 @@ func (s *Sidecar) runGuardrail(ctx context.Context) error {
 	}
 	if err == nil && proxy != nil {
 		proxy.SetSecureClientIntegration(s.currentConfig().SecureClientIntegration())
+		proxy.SetEmergencyStop(s.emergencyStop)
 		proxy.SetModelRouter(s.modelRouter)
 		s.setGuardrailProxy(proxy)
 		defer s.setGuardrailProxy(nil)
@@ -9568,6 +9621,7 @@ func (s *Sidecar) runAIDiscovery(ctx context.Context) error {
 func (s *Sidecar) runAPI(ctx context.Context) error {
 	addr := apiListenAddr(s.currentConfig())
 	api := newAPIServer(addr, s.health, s.client, s.store, s.logger, cloneConfig(s.currentConfig()))
+	api.SetEmergencyStop(s.emergencyStop)
 	api.SetShutdownRequester(s.requestProcessShutdown)
 	api.SetMCPAdmissionStatus(func(connector, server, home, cwd string) watcher.MCPAdmissionStatus {
 		return s.installWatcher.Load().MCPAdmissionStatus(watcher.MCPAdmissionQuery{
@@ -9898,6 +9952,7 @@ func (s *Sidecar) runAPI(ctx context.Context) error {
 		fmt.Fprintf(os.Stderr, "[sidecar] sandbox subsystem: %v\n", err)
 		s.health.SetSandbox(StateError, err.Error(), nil)
 	} else if rt != nil {
+		defer s.esSandboxes.attach(s.emergencyStop, rt, s.currentConfig)()
 		return rt.run(ctx, api.Run)
 	}
 	if s.substrateBuild != nil {

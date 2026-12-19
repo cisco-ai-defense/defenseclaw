@@ -701,7 +701,13 @@ def test_v7_exporter_selection_is_schema_valid_derived_and_non_wildcard(
 
     gateway_events = document["exporters"]["gateway_jsonl"]["logs"][0]["event_names"]
     console_events = document["exporters"]["gateway_console"]["logs"][0]["event_names"]
-    audit_actions = document["exporters"]["audit_sink"]["logs"][0]["actions"]
+    audit_action_chunks = [
+        selector["actions"]
+        for selector in document["exporters"]["audit_sink"]["logs"]
+        if "actions" in selector
+    ]
+    assert audit_action_chunks and all(1 <= len(chunk) <= 256 for chunk in audit_action_chunks)
+    audit_actions = [action for chunk in audit_action_chunks for action in chunk]
     assert gateway_events == console_events == sorted(gateway_events)
     assert gateway_events
     assert audit_actions == sorted(set(audit_actions))

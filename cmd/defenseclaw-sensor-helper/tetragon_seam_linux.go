@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/envvars"
+	"github.com/defenseclaw/defenseclaw/internal/managed"
 	"github.com/defenseclaw/defenseclaw/internal/sensor/acquire"
 	"github.com/defenseclaw/defenseclaw/internal/sensor/kernelbackend"
 	"github.com/defenseclaw/defenseclaw/internal/sensor/kernelbackend/shirudo"
@@ -60,7 +61,7 @@ func policyDialer(scope tetragon.Scope) kernelpolicy.DialFunc {
 // One ledger counts the events of the host's own Tetragon policies for the
 // helper's lifetime: the event sessions write it, the reconciler publishes
 // it in the state file and kernel_status reads it as it is now.
-func startKernelPolicy(ctx context.Context, logger *slog.Logger, homes []string, manifest string) *acquire.TetragonConfig {
+func startKernelPolicy(ctx context.Context, logger *slog.Logger, homes []string, manifest string, poke *emergencyPoke) *acquire.TetragonConfig {
 	asked := kernelPolicyIntent(envvars.Lookup, logger)
 	// Auto takes Shirudo on a Shirudo-enforcing host, else Tetragon; mode
 	// off selects nothing and probes nothing.
@@ -72,7 +73,23 @@ func startKernelPolicy(ctx context.Context, logger *slog.Logger, homes []string,
 		scope = tetragon.ScopePolicy
 	}
 	ledger := tetragon.NewCustomerLedger()
-	controller := kernelPolicyStart(ctx, logger, intent, policyDialer(scope), manifest, customerSource(ledger))
+	// The Emergency Stop's kernel layer reads the managed store; its policy
+	// is added over a policy-scoped session even in consume, whose own
+	// session may only list and delete (kernelpolicy guards the add to the
+	// emergency family). emergency_stop.layers.kernel: off (the drop-in's
+	// DEFENSECLAW_EMERGENCY_STOP_KERNEL_LAYER) leaves no source, and the
+	// session still retires a policy an earlier run loaded.
+	layout, layoutErr := managed.StandaloneLayoutFor("linux")
+	if layoutErr != nil {
+		logger.Warn("emergency stop kernel layer unavailable: no managed layout", "error", layoutErr)
+	}
+	emergency := kernelEmergency{
+		source:      kernelEmergencySource(envvars.Lookup, layout, logger),
+		dial:        policyDialer(tetragon.ScopePolicy),
+		ownBinaries: emergencyOwnBinaries(helperBinDir()),
+	}
+	controller := kernelPolicyStart(ctx, logger, intent, policyDialer(scope), manifest, customerSource(ledger), emergency)
+	poke.Bind(controller.Poke)
 	// The ledger's and the controller's counts begin with this process: the
 	// epoch the gateway tells a restarted helper by (cowork-1-0-8 GAP-0080).
 	countersEpoch := kernelpolicy.NewEpoch()

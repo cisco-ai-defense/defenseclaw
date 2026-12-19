@@ -113,6 +113,9 @@ type APIServer struct {
 	hookDeliveryProcessID string
 	// sandboxAuthority is owned by this server and initialized on first use.
 	sandboxAuthority sandboxAuthorityHolder
+	// emergencyStop holds the live lock-free Emergency Stop runtime shared
+	// across hooks, inspect, evaluate, ACP, and loopback admin routes.
+	emergencyStop *EmergencyStopRuntime
 	// installWindowWarned is set once this per-user gateway has logged the
 	// install-window warning of strictInstallWindowGate; it clears when a
 	// call finds no install lock.
@@ -1537,6 +1540,10 @@ func (a *APIServer) Run(ctx context.Context) error {
 		mux.HandleFunc("/api/v1/guardrail/profiles/resolve", awaitConfigReload(a.handleGuardrailProfileResolve))
 		// enterprise identity refresh (root or SYSTEM, managed only).
 		mux.HandleFunc(identityRefreshPath, awaitConfigReload(a.handleIdentityRefresh))
+		// Local Emergency Stop status/write/reload/enforcement routes (excluded on Secure Client in M1-M4).
+		mux.HandleFunc(emergencyStopAPIPath, a.handleEmergencyStop)
+		mux.HandleFunc(emergencyStopAdminReloadPath, a.handleEmergencyStopReload)
+		mux.HandleFunc(managedEmergencyStopEnforcementPath, a.handleManagedEmergencyStopEnforcement)
 	}
 	mux.HandleFunc("/api/v1/acp/challenge", a.handleACPChallenge)
 	mux.HandleFunc("/api/v1/acp/evaluate", a.handleACPEvaluate)
@@ -4304,13 +4311,19 @@ func (a *APIServer) handleGuardrailEvaluate(w http.ResponseWriter, r *http.Reque
 	}
 
 	startedAt := time.Now().UTC()
-	out, err := a.evaluateGuardrailPolicy(r.Context(), input)
-	completedAt := time.Now().UTC()
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "[guardrail] evaluate error: %v\n", err)
-		a.writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": err.Error()})
-		return
+	var out *policy.GuardrailOutput
+	if esOut, blocked := a.emergencyStopGuardrailEvaluate(r.Context()); blocked {
+		out = esOut
+	} else {
+		var evalErr error
+		out, evalErr = a.evaluateGuardrailPolicy(r.Context(), input)
+		if evalErr != nil {
+			fmt.Fprintf(os.Stderr, "[guardrail] evaluate error: %v\n", evalErr)
+			a.writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": evalErr.Error()})
+			return
+		}
 	}
+	completedAt := time.Now().UTC()
 	facts, err = facts.complete(out, startedAt, completedAt)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "[guardrail] evaluate invalid output: %v\n", err)
