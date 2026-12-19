@@ -37,9 +37,9 @@ copilot_deny() {
 copilot_native_answer_agrees() {
   local agrees=true
   case "${COPILOT_HOOK_EVENT:-}:${ACTION:-}" in
-    preToolUse:block) agrees=$(echo "$OUTPUT" | _dc_jq -r '.permissionDecision == "deny" or (.continue == false and ((.stopReason // "") | type) == "string" and ((.stopReason // "") | length) > 0)' 2>/dev/null) || agrees=false ;;
+    preToolUse:block) agrees=$(echo "$OUTPUT" | _dc_jq -r '.permissionDecision == "deny" or (.permissionDecision == null and .continue == false and ((.stopReason // "") | type) == "string" and ((.stopReason // "") | length) > 0)' 2>/dev/null) || agrees=false ;;
     preToolUse:confirm) agrees=$(echo "$OUTPUT" | _dc_jq -r '.permissionDecision == "ask"' 2>/dev/null) || agrees=false ;;
-    permissionRequest:block) agrees=$(echo "$OUTPUT" | _dc_jq -r '.behavior == "deny" or (.continue == false and ((.stopReason // "") | type) == "string" and ((.stopReason // "") | length) > 0)' 2>/dev/null) || agrees=false ;;
+    permissionRequest:block) agrees=$(echo "$OUTPUT" | _dc_jq -r '.behavior == "deny" or (.behavior == null and .continue == false and ((.stopReason // "") | type) == "string" and ((.stopReason // "") | length) > 0)' 2>/dev/null) || agrees=false ;;
     permissionRequest:confirm) agrees=$(echo "$OUTPUT" | _dc_jq -r '.behavior == "ask"' 2>/dev/null) || agrees=false ;;
   esac
   [ "$agrees" = "true" ]
@@ -726,8 +726,8 @@ if { [ -z "$OUTPUT" ] || [ "$OUTPUT" = "null" ]; } && { [ "$ACTION" = "block" ] 
 fi
 if [ "$ACTION" = "block" ]; then
   case "$COPILOT_HOOK_EVENT" in
-    preToolUse) NATIVE_DENY=$(echo "$OUTPUT" | _dc_jq -r '.permissionDecision == "deny"' 2>/dev/null) || fail_response "invalid native output in gateway response" ;;
-    permissionRequest) NATIVE_DENY=$(echo "$OUTPUT" | _dc_jq -r '.behavior == "deny"' 2>/dev/null) || fail_response "invalid native output in gateway response" ;;
+    preToolUse) NATIVE_DENY=$(echo "$OUTPUT" | _dc_jq -r '.permissionDecision == "deny" or (.permissionDecision == null and .continue == false and ((.stopReason // "") | type) == "string" and ((.stopReason // "") | length) > 0)' 2>/dev/null) || fail_response "invalid native output in gateway response" ;;
+    permissionRequest) NATIVE_DENY=$(echo "$OUTPUT" | _dc_jq -r '.behavior == "deny" or (.behavior == null and .continue == false and ((.stopReason // "") | type) == "string" and ((.stopReason // "") | length) > 0)' 2>/dev/null) || fail_response "invalid native output in gateway response" ;;
     # The replaced prompt is the block of a prompt (GAP-1730), checked by
     # copilot_prompt_unreplaced above (GAP-1752).
     userPromptTransformed) NATIVE_DENY=true ;;

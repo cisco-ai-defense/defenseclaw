@@ -2608,21 +2608,19 @@ func nativeOutputAgrees(sp spec, event, action, output string) bool {
 	}
 	switch sp.connector {
 	case "claudecode", "codex":
-		if action == "block" {
-			// Emergency Stop mode>=halt (and recovered terminal stops) end the
-			// turn universally via {"continue":false,"stopReason":"..."}.
+		if sp.style == styleClaudeCode && action == "block" && claudeTerminalStopEvent(event) {
+			// A recovered gateway panic ends the turn without another
+			// Stop callback. This universal field takes precedence over
+			// the event's retrying decision:block response.
 			if raw, present := fields["continue"]; present {
-				if bytes.Equal(bytes.TrimSpace(raw), []byte("false")) &&
-					rawStringOr(fields, "stopReason", "") != "" {
-					return true
-				}
-				if sp.style == styleClaudeCode && claudeTerminalStopEvent(event) {
-					return false
-				}
+				return bytes.Equal(bytes.TrimSpace(raw), []byte("false")) &&
+					rawStringOr(fields, "stopReason", "") != ""
 			}
 		}
+		rawNested, hasNested := fields["hookSpecificOutput"]
+		hasNested = hasNested && !bytes.Equal(bytes.TrimSpace(rawNested), []byte("null"))
 		var nested map[string]json.RawMessage
-		if json.Unmarshal(fields["hookSpecificOutput"], &nested) == nil && nested != nil {
+		if json.Unmarshal(rawNested, &nested) == nil && nested != nil {
 			if outputEvent := rawStringOr(nested, "hookEventName", ""); outputEvent != "" && outputEvent != event {
 				return false
 			}
@@ -2640,6 +2638,15 @@ func nativeOutputAgrees(sp spec, event, action, output string) bool {
 				if sp.style == styleCodex && rawStringOr(nested, "permissionDecision", "") == want {
 					return true
 				}
+			}
+		}
+		// Emergency Stop mode>=halt ends the turn universally via
+		// {"continue":false,"stopReason":"..."} when no hookSpecificOutput is present.
+		if !hasNested && action == "block" {
+			if raw, present := fields["continue"]; present &&
+				bytes.Equal(bytes.TrimSpace(raw), []byte("false")) &&
+				rawStringOr(fields, "stopReason", "") != "" {
+				return true
 			}
 		}
 		if event == "PreToolUse" || event == "PermissionRequest" || event == "Elicitation" || event == "ElicitationResult" {
@@ -2660,8 +2667,9 @@ func nativeOutputAgrees(sp spec, event, action, output string) bool {
 		return rawStringOr(fields, "decision", "") == "block"
 	case "cursor":
 		if action == "block" {
-			if raw, present := fields["continue"]; present &&
-				bytes.Equal(bytes.TrimSpace(raw), []byte("false")) &&
+			rawPerm, hasPerm := fields["permission"]
+			if (!hasPerm || bytes.Equal(bytes.TrimSpace(rawPerm), []byte("null"))) &&
+				bytes.Equal(bytes.TrimSpace(fields["continue"]), []byte("false")) &&
 				rawStringOr(fields, "stopReason", "") != "" {
 				return true
 			}
@@ -2673,8 +2681,12 @@ func nativeOutputAgrees(sp spec, event, action, output string) bool {
 		return rawStringOr(fields, "permission", "") == want
 	case "copilot":
 		if action == "block" {
-			if raw, present := fields["continue"]; present &&
-				bytes.Equal(bytes.TrimSpace(raw), []byte("false")) &&
+			hasNative := func(k string) bool {
+				raw, ok := fields[k]
+				return ok && !bytes.Equal(bytes.TrimSpace(raw), []byte("null"))
+			}
+			if !hasNative("hookSpecificOutput") && !hasNative("permissionDecision") && !hasNative("behavior") &&
+				bytes.Equal(bytes.TrimSpace(fields["continue"]), []byte("false")) &&
 				rawStringOr(fields, "stopReason", "") != "" {
 				return true
 			}

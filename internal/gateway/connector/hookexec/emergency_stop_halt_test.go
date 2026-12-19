@@ -52,4 +52,19 @@ func TestNativeOutputAgreesAcceptsEmergencyStopHaltContinueFalse(t *testing.T) {
 			}
 		})
 	}
+
+	// A malformed or contradictory hookSpecificOutput beside continue:false must
+	// still be rejected (preserves PermissionRequest / PreToolUse golden contracts).
+	malformedPermReq := `{"hookSpecificOutput":{"hookEventName":"PermissionRequest","permissionDecision":"deny"},"continue":false,"stopReason":"golden block"}`
+	if nativeOutputAgrees(spec{connector: "codex", style: styleCodex}, "PermissionRequest", "block", malformedPermReq) {
+		t.Fatalf("expected malformed PermissionRequest hookSpecificOutput beside continue:false to be rejected")
+	}
+	contradictedPreTool := `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"allow"},"continue":false,"stopReason":"contradicted"}`
+	if nativeOutputAgrees(spec{connector: "claudecode", style: styleClaudeCode}, "PreToolUse", "block", contradictedPreTool) {
+		t.Fatalf("expected contradicted PreToolUse allow beside continue:false to be rejected")
+	}
+	contradictedCopilot := `{"permissionDecision":"allow","continue":false,"stopReason":"contradicted"}`
+	if nativeOutputAgrees(spec{connector: "copilot", style: styleHookEcho}, "preToolUse", "block", contradictedCopilot) {
+		t.Fatalf("expected contradicted Copilot allow beside continue:false to be rejected")
+	}
 }

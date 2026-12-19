@@ -16,6 +16,14 @@ Emergency Stop blocks agent activity at once: tool calls, prompts, model request
 
 It is the opposite of [turning off the guardrail](/docs/guardrail/disabling): `defenseclaw guardrail disable` turns inspection off, and Emergency Stop blocks.
 
+## See it run
+
+<Video
+  src="emergency-stop-enterprise"
+  aspect="16/9"
+  caption="Emergency Stop on a managed Linux host: baseline privilege separation, user-scoped deny with multi-user isolation, on-disk outage latch during a gateway stop, OpenShell sandbox halt and egress suspension, Process Guardian containment and bottom-up thaw, Linux Tetragon BPF-LSM kernel exec denial, Ed25519 signed drop-in directives, and post-release audit events."
+/>
+
 ## Before you start
 
 - On a per-user install, run the commands as the account your agents run as.
