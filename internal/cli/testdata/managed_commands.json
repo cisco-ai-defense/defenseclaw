@@ -218,7 +218,7 @@
       "managed_windows": "Administrators only",
       "per_user": "Linux, macOS, Windows",
       "per_user_path": "emergency-stop engage",
-      "note": "Engage, release, list, events and resync change or read the managed stop store, so an administrator runs `/opt/defenseclaw/bin/defenseclaw-gateway enterprise emergency-stop` (Linux) or `/opt/cisco/defenseclaw/bin/defenseclaw-gateway enterprise emergency-stop` (macOS) as root, or `& 'C:\\Program Files\\Cisco\\DefenseClaw\\bin\\defenseclaw.exe' enterprise emergency-stop` from an elevated prompt on Windows; a standard account is told so."
+      "note": "Engage, release, list, events and resync change or read the managed stop store, so an administrator runs `/opt/defenseclaw/bin/defenseclaw-gateway enterprise emergency-stop` (Linux) or `/opt/cisco/defenseclaw/bin/defenseclaw-gateway enterprise emergency-stop` (macOS) as root, or the managed CLI from an elevated prompt on Windows; a standard account is told so."
     },
     {
       "command": "defenseclaw policy show",

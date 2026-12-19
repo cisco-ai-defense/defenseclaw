@@ -296,7 +296,7 @@ var managedCommands = []managedCommand{
 		Command: "defenseclaw emergency-stop ...",
 		Windows: managedAdminOnly,
 		PerUser: perUserEverywhere, PerUserPath: []string{"emergency-stop", "engage"},
-		Note: "Engage, release, list, events and resync change or read the managed stop store, so an administrator runs `/opt/defenseclaw/bin/defenseclaw-gateway enterprise emergency-stop` (Linux) or `/opt/cisco/defenseclaw/bin/defenseclaw-gateway enterprise emergency-stop` (macOS) as root, or `& 'C:\\Program Files\\Cisco\\DefenseClaw\\bin\\defenseclaw.exe' enterprise emergency-stop` from an elevated prompt on Windows; a standard account is told so.",
+		Note: "Engage, release, list, events and resync change or read the managed stop store, so an administrator runs `/opt/defenseclaw/bin/defenseclaw-gateway enterprise emergency-stop` (Linux) or `/opt/cisco/defenseclaw/bin/defenseclaw-gateway enterprise emergency-stop` (macOS) as root, or the managed CLI from an elevated prompt on Windows; a standard account is told so.",
 	},
 	{
 		Command: "defenseclaw policy show",

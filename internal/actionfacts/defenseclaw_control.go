@@ -1475,7 +1475,7 @@ var (
 			"gateway": true, "cloud_auth": true, "asset_policy": true, "registries": true,
 			"claude_code": true, "codex": true, "connector_hooks": true, "application_protection": true,
 			"managed": true, "enterprise": true, "fleet": true, "connectors": true, "admission": true,
-			"llm_providers": true, "observability": true,
+			"llm_providers": true, "observability": true, "emergency_stop": true,
 		}
 	})
 	// defenseClawLegacyConfigRoots are guard sections a document of an older
@@ -1775,6 +1775,10 @@ func judgeDefenseClawCLI(args []string, program string, dynamic bool) (kind Defe
 			}
 		case "disable":
 			if index == 0 || guardGroupBefore(lower, index) {
+				return DefenseClawControlDisable, true
+			}
+		case "release":
+			if slices.Contains(lower[:index], "emergency-stop") {
 				return DefenseClawControlDisable, true
 			}
 		case "config":

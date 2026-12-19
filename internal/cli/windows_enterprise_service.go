@@ -2494,7 +2494,7 @@ func newEnterpriseHookEmergencyStopGuard(w io.Writer) *contain.Guardian {
 	if cfg == nil || !cfg.StandaloneEnterprise() || cfg.SecureClientIntegration() {
 		return nil
 	}
-	layout, err := managed.StandaloneWindowsLayout()
+	layout, err := hookcli.WindowsManagedLayout.Standalone()
 	if err != nil || layout.EmergencyStopDir == "" {
 		return nil
 	}
@@ -2510,7 +2510,7 @@ func newEnterpriseHookEmergencyStopGuard(w io.Writer) *contain.Guardian {
 // emergencyStopManagedInstallRoots are the DefenseClaw install roots of a
 // standalone Windows host; no image under them is ever signaled.
 func emergencyStopManagedInstallRoots() []string {
-	layout, err := managed.StandaloneWindowsLayout()
+	layout, err := hookcli.WindowsManagedLayout.Standalone()
 	if err != nil {
 		return nil
 	}
