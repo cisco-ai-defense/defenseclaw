@@ -2067,6 +2067,12 @@ defenseclaw_native_output_agrees() {
   local style="${1:-}" event="${2:-}" action="${3:-}" output="${4:-}" want=deny nested="" value=""
   [ "$action" != "confirm" ] || want=ask
   case "$output" in "{"*) ;; *) return 1 ;; esac
+  # Emergency Stop mode>=halt (and recovered terminal stops) end the turn
+  # universally via {"continue":false,"stopReason":"..."} on action=block.
+  if [ "$action" = "block" ]; then
+    value="$(printf '%s' "$output" | _dc_jq -r 'if .continue == false and ((.stopReason // "") | type) == "string" and ((.stopReason // "") | length) > 0 then "halt" else "" end' 2>/dev/null)" || return 1
+    [ "$value" != "halt" ] || return 0
+  fi
   nested="$(printf '%s' "$output" | _dc_jq -c '.hookSpecificOutput // empty' 2>/dev/null)" || return 1
   case "$nested" in
     "{"*)

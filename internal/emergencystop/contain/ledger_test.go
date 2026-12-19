@@ -74,3 +74,53 @@ func TestLedgerCapRefusesFreezesItCannotRecord(t *testing.T) {
 		t.Fatalf("a full ledger must refuse new freezes: ops %v report %+v", h.ops, rep)
 	}
 }
+
+func TestLedgerPublishRunsBeforeRenameAndFailsClosed(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "emergency-contained.json")
+	published := ""
+	l := Ledger{
+		Path: path,
+		Publish: func(tmpPath string) error {
+			if tmpPath == path {
+				t.Fatalf("Publish must receive staged temp file, got destination %s", tmpPath)
+			}
+			published = tmpPath
+			return nil
+		},
+	}
+	entry := ContainedEntry{
+		PID:           4242,
+		StartIdentity: "100",
+		UID:           u32(1001),
+		Connector:     "claudecode",
+		DirectiveID:   "es-pub",
+		Epoch:         1,
+	}
+	if err := l.Save([]ContainedEntry{entry}); err != nil {
+		t.Fatalf("Save with Publish: %v", err)
+	}
+	if published == "" {
+		t.Fatal("Publish hook was not called")
+	}
+	if _, err := os.Stat(published); !os.IsNotExist(err) {
+		t.Fatalf("staged temp file %s should be renamed away", published)
+	}
+	got, err := l.Load()
+	if err != nil || len(got) != 1 || got[0].PID != 4242 {
+		t.Fatalf("Load after Publish = %+v, %v", got, err)
+	}
+
+	// Failing Publish must leave existing ledger untouched.
+	lFail := Ledger{
+		Path:    path,
+		Publish: func(string) error { return os.ErrPermission },
+	}
+	if err := lFail.Save([]ContainedEntry{{PID: 9999, StartIdentity: "200", UID: u32(1001), Connector: "codex"}}); err == nil {
+		t.Fatal("expected Save error when Publish fails")
+	}
+	got, err = l.Load()
+	if err != nil || len(got) != 1 || got[0].PID != 4242 {
+		t.Fatalf("existing ledger modified after Publish failure: %+v, %v", got, err)
+	}
+}

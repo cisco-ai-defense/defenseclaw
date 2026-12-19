@@ -30,7 +30,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/defenseclaw/defenseclaw/internal/audit"
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/emergencystop"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
@@ -209,18 +208,22 @@ func (r *EmergencyStopRuntime) recordSandboxEnforcement(ctx context.Context, rou
 		return
 	}
 	r.emitEnforcementMetricV8(ctx, emergencystop.LayerSandbox, connectorName, dec.Mode, outcome, 1)
-	if r.logger == nil {
-		return
-	}
 	emit, suppressed := r.coalescer.allow(emergencyStopCoalesceKey{
 		layer: emergencystop.LayerSandbox + ":" + route, connector: connectorName, directiveID: dec.DirectiveID, subject: subject,
 	})
 	if !emit {
 		return
 	}
-	details := fmt.Sprintf("layer=%s route=%s outcome=%s mode=%s rule_id=%s directive_id=%s epoch=%d uid=%s suppressed=%d",
-		emergencystop.LayerSandbox, route, outcome, sandboxEmergencyModeLabel(dec), emergencystop.RuleID, dec.DirectiveID, dec.Epoch, subject, suppressed)
-	_ = r.logger.LogActionSeverityConnector(string(audit.ActionEmergencyStopEnforced), connectorName, details, "HIGH", connectorName)
+	r.emitEnforcementSummaryV8(ctx, EmergencyStopEnforcementReport{
+		Epoch:       dec.Epoch,
+		DirectiveID: dec.DirectiveID,
+		Mode:        sandboxEmergencyModeLabel(dec),
+		Layer:       emergencystop.LayerSandbox,
+		Connector:   connectorName,
+		Outcome:     outcome,
+		Count:       1 + suppressed,
+		Summary:     route,
+	})
 }
 
 // --- The per-user gateway's in-process sandboxes ---

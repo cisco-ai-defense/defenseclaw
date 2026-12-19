@@ -37,9 +37,9 @@ copilot_deny() {
 copilot_native_answer_agrees() {
   local agrees=true
   case "${COPILOT_HOOK_EVENT:-}:${ACTION:-}" in
-    preToolUse:block) agrees=$(echo "$OUTPUT" | _dc_jq -r '.permissionDecision == "deny"' 2>/dev/null) || agrees=false ;;
+    preToolUse:block) agrees=$(echo "$OUTPUT" | _dc_jq -r '.permissionDecision == "deny" or (.continue == false and ((.stopReason // "") | type) == "string" and ((.stopReason // "") | length) > 0)' 2>/dev/null) || agrees=false ;;
     preToolUse:confirm) agrees=$(echo "$OUTPUT" | _dc_jq -r '.permissionDecision == "ask"' 2>/dev/null) || agrees=false ;;
-    permissionRequest:block) agrees=$(echo "$OUTPUT" | _dc_jq -r '.behavior == "deny"' 2>/dev/null) || agrees=false ;;
+    permissionRequest:block) agrees=$(echo "$OUTPUT" | _dc_jq -r '.behavior == "deny" or (.continue == false and ((.stopReason // "") | type) == "string" and ((.stopReason // "") | length) > 0)' 2>/dev/null) || agrees=false ;;
     permissionRequest:confirm) agrees=$(echo "$OUTPUT" | _dc_jq -r '.behavior == "ask"' 2>/dev/null) || agrees=false ;;
   esac
   [ "$agrees" = "true" ]

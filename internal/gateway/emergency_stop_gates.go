@@ -82,13 +82,15 @@ func buildEmergencyStopRequestContext(
 		case "sid", "windows_sid":
 			req.SID = strings.TrimSpace(subject.UserID)
 		}
-		switch {
-		case strings.TrimSpace(subject.UserName) != "":
-			req.Username = strings.TrimSpace(subject.UserName)
-		case strings.TrimSpace(subject.Principal) != "":
-			req.Username = strings.TrimSpace(subject.Principal)
-		case strings.TrimSpace(subject.UPN) != "":
-			req.Username = strings.TrimSpace(subject.UPN)
+		req.Username = strings.TrimSpace(subject.UserName)
+		req.Principal = strings.TrimSpace(subject.Principal)
+		req.UPN = strings.TrimSpace(subject.UPN)
+		if req.Username == "" {
+			if req.Principal != "" {
+				req.Username = req.Principal
+			} else if req.UPN != "" {
+				req.Username = req.UPN
+			}
 		}
 		req.Groups = subject.Groups
 		req.GroupsUnresolved = subject.GroupsUnknown || subject.LookupFailed || len(subject.unconfirmedGroups) > 0
@@ -751,11 +753,6 @@ func (a *APIServer) handleManagedEmergencyStopEnforcement(w http.ResponseWriter,
 	}
 	if rep.Mode == "" {
 		rep.Mode = string(emergencystop.ModeContain)
-	}
-	if a.logger != nil {
-		details := fmt.Sprintf("layer=%s mode=%s outcome=%s count=%d epoch=%d directive_id=%s summary=%s",
-			rep.Layer, rep.Mode, rep.Outcome, rep.Count, rep.Epoch, rep.DirectiveID, strconv.Quote(truncate(rep.Summary, 256)))
-		_ = a.logger.LogActionSeverityConnector(string(audit.ActionEmergencyStopEnforced), rep.Layer, details, "HIGH", rep.Connector)
 	}
 	if a.emergencyStop != nil {
 		a.emergencyStop.emitEnforcementSummaryV8(r.Context(), rep)

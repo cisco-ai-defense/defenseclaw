@@ -2608,13 +2608,17 @@ func nativeOutputAgrees(sp spec, event, action, output string) bool {
 	}
 	switch sp.connector {
 	case "claudecode", "codex":
-		if sp.style == styleClaudeCode && action == "block" && claudeTerminalStopEvent(event) {
-			// A recovered gateway panic ends the turn without another
-			// Stop callback. This universal field takes precedence over
-			// the event's retrying decision:block response.
+		if action == "block" {
+			// Emergency Stop mode>=halt (and recovered terminal stops) end the
+			// turn universally via {"continue":false,"stopReason":"..."}.
 			if raw, present := fields["continue"]; present {
-				return bytes.Equal(bytes.TrimSpace(raw), []byte("false")) &&
-					rawStringOr(fields, "stopReason", "") != ""
+				if bytes.Equal(bytes.TrimSpace(raw), []byte("false")) &&
+					rawStringOr(fields, "stopReason", "") != "" {
+					return true
+				}
+				if sp.style == styleClaudeCode && claudeTerminalStopEvent(event) {
+					return false
+				}
 			}
 		}
 		var nested map[string]json.RawMessage
@@ -2655,12 +2659,26 @@ func nativeOutputAgrees(sp spec, event, action, output string) bool {
 		}
 		return rawStringOr(fields, "decision", "") == "block"
 	case "cursor":
+		if action == "block" {
+			if raw, present := fields["continue"]; present &&
+				bytes.Equal(bytes.TrimSpace(raw), []byte("false")) &&
+				rawStringOr(fields, "stopReason", "") != "" {
+				return true
+			}
+		}
 		if event == "beforeSubmitPrompt" {
 			var continued bool
 			return action == "block" && json.Unmarshal(fields["continue"], &continued) == nil && !continued
 		}
 		return rawStringOr(fields, "permission", "") == want
 	case "copilot":
+		if action == "block" {
+			if raw, present := fields["continue"]; present &&
+				bytes.Equal(bytes.TrimSpace(raw), []byte("false")) &&
+				rawStringOr(fields, "stopReason", "") != "" {
+				return true
+			}
+		}
 		if sp.dialect == copilotVSCodeLocalSurface {
 			if event == "UserPromptSubmit" {
 				var continued bool

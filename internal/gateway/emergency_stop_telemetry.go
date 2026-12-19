@@ -20,6 +20,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -191,6 +192,7 @@ func (r *EmergencyStopRuntime) emitEnforcementMetricV8(ctx context.Context, laye
 
 func (r *EmergencyStopRuntime) emitStateChangedV8(
 	ctx context.Context,
+	auditAction audit.Action,
 	actionToken, directiveID string,
 	directiveIDs []string,
 	epoch uint64,
@@ -206,22 +208,28 @@ func (r *EmergencyStopRuntime) emitStateChangedV8(
 	if emitter == nil {
 		return
 	}
+	actionKey := strings.TrimSpace(string(auditAction))
+	if actionKey == "" {
+		actionKey = "emergency-stop-" + actionToken
+	}
 	metadata, err := router.NewClassifiedLogMetadata(
 		observability.ProducerAuditAction,
-		observability.ProducerKey("emergency-stop-"+actionToken),
+		observability.ProducerKey(actionKey),
 		observability.ClassificationContext{
-			Bucket:      observability.BucketComplianceActivity,
-			EventName:   observability.EventName(observability.TelemetryEventEmergencyStopStateChanged),
-			RawSeverity: severity,
+			Bucket:         observability.BucketComplianceActivity,
+			EventName:      observability.EventName(observability.TelemetryEventEmergencyStopStateChanged),
+			RawSeverity:    severity,
+			MandatoryFacts: observability.MandatoryFacts{ControlPlaneMutation: true},
 		},
-		emergencyStopV8Producer,
+		observability.SourceGateway,
 		"",
-		observability.ProducerKey("emergency_stop"),
+		observability.ProducerKey(actionKey),
 	)
 	if err != nil {
+		fmt.Fprintf(os.Stderr, "[emergency-stop] v8 state_changed metadata error (%s): %v\n", actionKey, err)
 		return
 	}
-	_, _ = emitter.Emit(ctx, metadata, func(snapshot observabilityruntime.EmitContext, admission router.Admission) (observability.Record, error) {
+	if _, emitErr := emitter.Emit(ctx, metadata, func(snapshot observabilityruntime.EmitContext, admission router.Admission) (observability.Record, error) {
 		if admission != router.AdmissionOrdinary || snapshot.Generation() > math.MaxInt64 {
 			return observability.Record{}, &sidecarObservabilityError{code: sidecarObservabilityBuildFailed}
 		}
@@ -229,7 +237,7 @@ func (r *EmergencyStopRuntime) emitStateChangedV8(
 		if buildErr != nil {
 			return observability.Record{}, buildErr
 		}
-		env := emergencyStopEmitEnvelope(ctx, snapshot, actionToken)
+		env := emergencyStopEmitEnvelope(ctx, snapshot, actionKey, actionToken)
 		sev := observability.SeverityInfo
 		lvl := observability.LogLevelInfo
 		if strings.EqualFold(severity, "HIGH") || strings.EqualFold(severity, "CRITICAL") {
@@ -260,7 +268,7 @@ func (r *EmergencyStopRuntime) emitStateChangedV8(
 			Severity:                             observability.Present(sev),
 			LogLevel:                             observability.Present(lvl),
 			Outcome:                              outcome,
-			DefenseClawAdminOperation:            "emergency-stop-" + actionToken,
+			DefenseClawAdminOperation:            actionKey,
 			DefenseClawAdminReason:               reasonOpt,
 			DefenseClawEmergencyStopAction:       actionToken,
 			DefenseClawEmergencyStopDirectiveID:  dirOpt,
@@ -270,7 +278,9 @@ func (r *EmergencyStopRuntime) emitStateChangedV8(
 			DefenseClawEmergencyStopCount:        observability.Present(count),
 			MandatoryControlPlaneMutation:        true,
 		})
-	})
+	}); emitErr != nil {
+		fmt.Fprintf(os.Stderr, "[emergency-stop] v8 state_changed emit error (%s): %v\n", actionKey, emitErr)
+	}
 }
 
 func (r *EmergencyStopRuntime) emitEnforcementSummaryV8(ctx context.Context, rep EmergencyStopEnforcementReport) {
@@ -281,22 +291,26 @@ func (r *EmergencyStopRuntime) emitEnforcementSummaryV8(ctx context.Context, rep
 	if emitter == nil {
 		return
 	}
+	actionKey := string(audit.ActionEmergencyStopEnforced)
 	metadata, err := router.NewClassifiedLogMetadata(
 		observability.ProducerAuditAction,
-		observability.ProducerKey(string(audit.ActionEmergencyStopEnforced)),
+		observability.ProducerKey(actionKey),
 		observability.ClassificationContext{
-			Bucket:      observability.BucketEnforcementAction,
-			EventName:   observability.EventName(observability.TelemetryEventEmergencyStopEnforcementSummary),
-			RawSeverity: "HIGH",
+			Bucket:         observability.BucketEnforcementAction,
+			EventName:      observability.EventName(observability.TelemetryEventEmergencyStopEnforcementSummary),
+			RawSeverity:    "HIGH",
+			MandatoryFacts: observability.MandatoryFacts{EnforcedOutcome: true},
+			Enforced:       true,
 		},
-		emergencyStopV8Producer,
+		observability.SourceGateway,
 		rep.Connector,
-		observability.ProducerKey("emergency_stop"),
+		observability.ProducerKey(actionKey),
 	)
 	if err != nil {
+		fmt.Fprintf(os.Stderr, "[emergency-stop] v8 enforcement_summary metadata error: %v\n", err)
 		return
 	}
-	_, _ = emitter.Emit(ctx, metadata, func(snapshot observabilityruntime.EmitContext, admission router.Admission) (observability.Record, error) {
+	if _, emitErr := emitter.Emit(ctx, metadata, func(snapshot observabilityruntime.EmitContext, admission router.Admission) (observability.Record, error) {
 		if admission != router.AdmissionOrdinary || snapshot.Generation() > math.MaxInt64 {
 			return observability.Record{}, &sidecarObservabilityError{code: sidecarObservabilityBuildFailed}
 		}
@@ -304,7 +318,8 @@ func (r *EmergencyStopRuntime) emitEnforcementSummaryV8(ctx context.Context, rep
 		if buildErr != nil {
 			return observability.Record{}, buildErr
 		}
-		env := emergencyStopEmitEnvelope(ctx, snapshot, rep.Layer)
+		env := emergencyStopEmitEnvelope(ctx, snapshot, actionKey, rep.Layer)
+		env.Connector = rep.Connector
 		outcome := observability.OutcomeApplied
 		switch rep.Outcome {
 		case "blocked":
@@ -350,7 +365,9 @@ func (r *EmergencyStopRuntime) emitEnforcementSummaryV8(ctx context.Context, rep
 			DefenseClawConnectorSource:            connOpt,
 			MandatoryEnforcedOutcome:              true,
 		})
-	})
+	}); emitErr != nil {
+		fmt.Fprintf(os.Stderr, "[emergency-stop] v8 enforcement_summary emit error: %v\n", emitErr)
+	}
 }
 
 func recordEmergencyStopMetricV8(
@@ -373,15 +390,18 @@ func recordEmergencyStopMetricV8(
 		if buildErr != nil {
 			return observability.Record{}, buildErr
 		}
-		return build(builder, emergencyStopEmitEnvelope(ctx, snapshot, "metrics"))
+		return build(builder, emergencyStopEmitEnvelope(ctx, snapshot, "emergency_stop", "metrics"))
 	})
 	return err
 }
 
-func emergencyStopEmitEnvelope(ctx context.Context, snapshot observabilityruntime.EmitContext, phase string) observability.FamilyEnvelopeInput {
+func emergencyStopEmitEnvelope(ctx context.Context, snapshot observabilityruntime.EmitContext, action, phase string) observability.FamilyEnvelopeInput {
+	if strings.TrimSpace(action) == "" {
+		action = "emergency_stop"
+	}
 	return observability.FamilyEnvelopeInput{
 		Source: observability.SourceGateway,
-		Action: "emergency_stop",
+		Action: action,
 		Phase:  phase,
 		Correlation: observability.Correlation{
 			RunID:             gatewaylog.ProcessRunID(),

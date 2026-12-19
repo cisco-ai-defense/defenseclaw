@@ -483,3 +483,63 @@ func ResyncFloor(ctx context.Context, store Store, issuer string, acceptSeq uint
 	}
 	return state.Epoch, nil
 }
+
+// PruneExpired removes directives whose TTL has elapsed at now from state.json
+// and updates or removes the public outage latch under the store lock. It is a
+// no-op when no active directive has expired and no stale latch remains, and it
+// never clears an invalid/corrupt store.
+func PruneExpired(ctx context.Context, store Store, now time.Time) ([]ActiveDirective, uint64, error) {
+	if store == nil {
+		return nil, 0, errors.New("emergencystop: Store is required")
+	}
+	now = now.UTC()
+	unlock, err := store.Lock(ctx)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer unlock()
+
+	state, stateExisted, stateErr := store.LoadState()
+	latchDoc, latchExisted, latchErr := store.ReadLatch()
+	if stateErr != nil || latchErr != nil ||
+		(!stateExisted && latchExisted) ||
+		(stateExisted && latchExisted && state != nil && latchDoc.Epoch > state.Epoch) {
+		return nil, 0, ErrStateInvalid
+	}
+	if !stateExisted || state == nil {
+		return nil, 0, nil
+	}
+	nowUnix := now.Unix()
+	var kept, expired []ActiveDirective
+	for _, ad := range state.ActiveDirectives {
+		if ad.ExpiresAtUnix > 0 && nowUnix >= ad.ExpiresAtUnix {
+			expired = append(expired, ad)
+		} else {
+			kept = append(kept, ad)
+		}
+	}
+	if len(expired) == 0 {
+		if len(kept) == 0 && latchExisted {
+			if err := store.RemoveLatch(); err != nil {
+				return nil, state.Epoch, err
+			}
+		}
+		return nil, state.Epoch, nil
+	}
+	state.Epoch++
+	state.ActiveDirectives = kept
+	if _, err := store.WriteState(state); err != nil {
+		return nil, state.Epoch, err
+	}
+	snap := CompileSnapshot(state)
+	if entries := snap.LatchEntries(now); len(entries) > 0 {
+		if err := store.WriteLatch(state.Epoch, entries); err != nil {
+			return expired, state.Epoch, err
+		}
+	} else {
+		if err := store.RemoveLatch(); err != nil {
+			return expired, state.Epoch, err
+		}
+	}
+	return expired, state.Epoch, nil
+}

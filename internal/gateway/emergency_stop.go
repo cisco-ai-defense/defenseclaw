@@ -82,6 +82,9 @@ type EmergencyStopRuntime struct {
 	lastLoadStatus     emergencystop.LoadStatus
 	lastInvalidAlerted bool
 	activeGaugeCancel  context.CancelFunc
+	expiryTimer        *time.Timer
+	knownTTLDirectives map[string]emergencystop.ActiveDirective
+	expiredEmitted     map[string]struct{}
 	baseCtx            context.Context
 	coalescer          *emergencyStopAuditCoalescer
 }
@@ -95,13 +98,15 @@ func NewEmergencyStopRuntime(
 	emitter func() sidecarRuntimeEmitter,
 ) *EmergencyStopRuntime {
 	rt := &EmergencyStopRuntime{
-		store:     store,
-		logger:    logger,
-		health:    health,
-		cfgSource: cfgSource,
-		emitter:   emitter,
-		now:       time.Now,
-		baseCtx:   context.Background(),
+		store:              store,
+		logger:             logger,
+		health:             health,
+		cfgSource:          cfgSource,
+		emitter:            emitter,
+		now:                time.Now,
+		knownTTLDirectives: make(map[string]emergencystop.ActiveDirective),
+		expiredEmitted:     make(map[string]struct{}),
+		baseCtx:            context.Background(),
 	}
 	rt.coalescer = newEmergencyStopAuditCoalescer(rt.now)
 	return rt
@@ -217,12 +222,13 @@ func (r *EmergencyStopRuntime) Reload(ctx context.Context, reason string) emerge
 	r.mu.Lock()
 	now := r.now().UTC()
 	snap, status := emergencystop.LoadSnapshot(r.store, now)
-	r.snap.Store(snap)
 	r.lastLoadStatus = status
 	r.updateHealthLocked(snap, status, now)
 	r.syncActiveGaugeLocked(snap, now)
 	r.emitLayerStatesLocked(ctx, snap, status, now)
-	r.importMissedHistoryLocked(ctx, status)
+	r.importMissedHistoryLocked(ctx, status, now)
+	r.syncExpiryTimerLocked(ctx, snap, status, now)
+	r.snap.Store(snap)
 	if status.Invalid && !r.lastInvalidAlerted {
 		r.lastInvalidAlerted = true
 		r.recordStateChangedLocked(ctx, audit.ActionEmergencyStopInvalid, "invalid", "state-invalid", nil, status.StateEpoch, emergencystop.ModeDeny, 0, status.InvalidReason, "HIGH", observability.OutcomeFailed)
@@ -263,7 +269,85 @@ func (r *EmergencyStopRuntime) Stop() {
 		r.activeGaugeCancel()
 		r.activeGaugeCancel = nil
 	}
+	if r.expiryTimer != nil {
+		r.expiryTimer.Stop()
+		r.expiryTimer = nil
+	}
 	r.mu.Unlock()
+}
+
+// syncExpiryTimerLocked tracks TTL-bounded directives, emits one
+// emergency-stop-expire lifecycle row when any expires, and arms a single
+// precision timer for the next upcoming expiry (zero timers when idle).
+func (r *EmergencyStopRuntime) syncExpiryTimerLocked(ctx context.Context, snap *emergencystop.Snapshot, status emergencystop.LoadStatus, now time.Time) {
+	if r.expiryTimer != nil {
+		r.expiryTimer.Stop()
+		r.expiryTimer = nil
+	}
+	if status.Invalid {
+		return
+	}
+	// Remember currently active TTL directives so we can emit exact expire rows
+	// once their TTL elapses, even if LoadSnapshot drops them first.
+	if snap != nil {
+		for _, ad := range snap.ActiveDirectives(now) {
+			if ad.ExpiresAtUnix > 0 && ad.Directive.ID != "" {
+				r.knownTTLDirectives[ad.Directive.ID] = ad
+			}
+		}
+	}
+	// Emit expire rows for any tracked TTL directives that have reached expiry
+	// (only once the v8 emitter is bound, if an emitter factory is configured).
+	emitterReady := r.emitter == nil || r.emitter() != nil
+	if emitterReady && len(r.knownTTLDirectives) > 0 {
+		nowUnix := now.Unix()
+		for id, ad := range r.knownTTLDirectives {
+			if ad.ExpiresAtUnix <= 0 || nowUnix < ad.ExpiresAtUnix {
+				continue
+			}
+			delete(r.knownTTLDirectives, id)
+			if _, seen := r.expiredEmitted[id]; seen {
+				continue
+			}
+			r.expiredEmitted[id] = struct{}{}
+			r.recordStateChangedLocked(
+				ctx, audit.ActionEmergencyStopExpire, "expire",
+				ad.Directive.ID, []string{ad.Directive.ID},
+				status.StateEpoch, ad.Directive.Mode, 1,
+				ad.Directive.Reason, "INFO", observability.OutcomeCompleted,
+			)
+		}
+	}
+	if snap == nil {
+		return
+	}
+	if nextExp, ok := snap.NextExpiry(now); ok {
+		wait := nextExp.Sub(now) + 25*time.Millisecond
+		if wait < 25*time.Millisecond {
+			wait = 25 * time.Millisecond
+		}
+		r.expiryTimer = time.AfterFunc(wait, r.onTTLExpired)
+	}
+}
+
+func (r *EmergencyStopRuntime) onTTLExpired() {
+	r.mu.Lock()
+	base := r.baseCtx
+	store := r.store
+	r.mu.Unlock()
+	if base == nil {
+		base = context.Background()
+	}
+	if base.Err() != nil {
+		return
+	}
+	// On OSS per-user installs the gateway shares the user's state directory,
+	// so prune expired directives and remove stale .emergency-stop latches
+	// immediately upon TTL expiry without waiting for a manual CLI command.
+	if store != nil && !store.Layout().Managed {
+		_, _, _ = emergencystop.PruneExpired(base, store, r.now().UTC())
+	}
+	r.Reload(base, "ttl-expire")
 }
 
 func (r *EmergencyStopRuntime) updateHealthLocked(snap *emergencystop.Snapshot, status emergencystop.LoadStatus, now time.Time) {
@@ -353,7 +437,13 @@ func (r *EmergencyStopRuntime) syncActiveGaugeLocked(snap *emergencystop.Snapsho
 // The cursor persists in the gateway's data directory
 // (emergencyStopHistoryCursorFile), so a restarted gateway never imports an
 // engage or release into audit.db and the SIEM a second time.
-func (r *EmergencyStopRuntime) importMissedHistoryLocked(ctx context.Context, status emergencystop.LoadStatus) {
+func (r *EmergencyStopRuntime) importMissedHistoryLocked(ctx context.Context, status emergencystop.LoadStatus, now time.Time) {
+	if r.emitter != nil && r.emitter() == nil {
+		// Early startup Reload runs before the observability v8 runtime is
+		// reconciled; defer history import until v8-ready Reload so no
+		// offline engage/release audit rows are skipped.
+		return
+	}
 	if !r.cursorLoaded {
 		r.cursorLoaded = true
 		r.lastImportedEpoch = r.loadHistoryCursorLocked(status)
@@ -368,6 +458,7 @@ func (r *EmergencyStopRuntime) importMissedHistoryLocked(ctx context.Context, st
 			r.saveHistoryCursorLocked()
 		}
 	}()
+	nowUnix := now.Unix()
 	for _, h := range entries {
 		action := audit.ActionEmergencyStopEngage
 		actionToken := "engage"
@@ -376,6 +467,18 @@ func (r *EmergencyStopRuntime) importMissedHistoryLocked(ctx context.Context, st
 			action = audit.ActionEmergencyStopRelease
 			actionToken = "release"
 			severity = "INFO"
+			for _, relID := range h.ReleasedIDs {
+				if ad, ok := r.knownTTLDirectives[relID]; ok && (ad.ExpiresAtUnix == 0 || nowUnix < ad.ExpiresAtUnix) {
+					delete(r.knownTTLDirectives, relID)
+				}
+			}
+			if h.Directive.Scope.All {
+				for id, ad := range r.knownTTLDirectives {
+					if ad.ExpiresAtUnix == 0 || nowUnix < ad.ExpiresAtUnix {
+						delete(r.knownTTLDirectives, id)
+					}
+				}
+			}
 		}
 		reason := h.Directive.Reason
 		if reason == "" && h.ResetStore {
@@ -485,10 +588,5 @@ func (r *EmergencyStopRuntime) recordStateChangedLocked(
 	severity string,
 	outcome observability.Outcome,
 ) {
-	if r.logger != nil {
-		details := fmt.Sprintf("action=%s epoch=%d directive_id=%s mode=%s count=%d reason=%s",
-			actionToken, epoch, directiveID, mode, count, strconv.Quote(truncate(reason, 200)))
-		_ = r.logger.LogActionSeverityConnector(string(auditAction), "emergency-stop", details, severity, "")
-	}
-	r.emitStateChangedV8(ctx, actionToken, directiveID, directiveIDs, epoch, mode, int64(count), reason, severity, outcome)
+	r.emitStateChangedV8(ctx, auditAction, actionToken, directiveID, directiveIDs, epoch, mode, int64(count), reason, severity, outcome)
 }

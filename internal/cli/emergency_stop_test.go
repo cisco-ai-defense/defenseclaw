@@ -226,3 +226,46 @@ func TestEmergencyStopCLISecureClientAndManagedPrivilegeRefusals(t *testing.T) {
 		t.Fatalf("privileged enterprise engage failed: %v", err)
 	}
 }
+
+func TestEmergencyStopManagedEventsUsesReadOnlyTrustedStore(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "audit.db")
+	st, err := audit.NewStore(dbPath)
+	if err != nil {
+		t.Fatalf("NewStore: %v", err)
+	}
+	if err := st.Init(); err != nil {
+		t.Fatalf("Init: %v", err)
+	}
+	if err := st.LogEvent(audit.Event{
+		ID:        "evt-es-1",
+		Timestamp: time.Now().UTC(),
+		Action:    string(audit.ActionEmergencyStopEngage),
+		Target:    "emergency-stop",
+		Actor:     "gateway.emergency_stop",
+		Details:   `action=engage epoch=1 directive_id=es-1 mode=deny reason="cert"`,
+		Severity:  "HIGH",
+	}); err != nil {
+		t.Fatalf("LogEvent: %v", err)
+	}
+	_ = st.Close()
+
+	prevCheck := managedAuditStoreTrustCheck
+	t.Cleanup(func() { managedAuditStoreTrustCheck = prevCheck })
+	checked := ""
+	managedAuditStoreTrustCheck = func(p string) error {
+		checked = p
+		return nil
+	}
+
+	events, err := loadEmergencyStopAuditEvents(dbPath, true, 10)
+	if err != nil {
+		t.Fatalf("loadEmergencyStopAuditEvents(managed=true): %v", err)
+	}
+	if checked != dbPath {
+		t.Fatalf("managedAuditStoreTrustCheck called with %q, want %q", checked, dbPath)
+	}
+	if len(events) != 1 || events[0].Action != string(audit.ActionEmergencyStopEngage) {
+		t.Fatalf("unexpected events: %+v", events)
+	}
+}

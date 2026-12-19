@@ -427,3 +427,103 @@ func BenchmarkEmergencyStopGateDisengaged(b *testing.B) {
 		}
 	}
 }
+
+func TestMatchesUserADPrincipalAndUPN(t *testing.T) {
+	now := time.Date(2026, 12, 19, 4, 0, 0, 0, time.UTC)
+	st := NewEmptyState()
+	st.Epoch = 1
+	st.ActiveDirectives = []ActiveDirective{{
+		Directive: Directive{
+			Schema:   DirectiveSchema,
+			ID:       "es-ad-upn",
+			Issuer:   LocalAdminIssuer,
+			Seq:      1,
+			Action:   ActionEngage,
+			Mode:     ModeDeny,
+			Scope:    Scope{Users: []UserSelector{{Name: "dcad-r102-eng1@dclab.test"}}},
+			Surfaces: []string{SurfaceAll},
+			Reason:   "incident-42",
+		},
+	}}
+	snap := CompileSnapshot(st)
+	// Verified AD user whose UserName is bare but Principal/UPN carries @domain.
+	if dec := snap.Evaluate(RequestContext{
+		Surface:   SurfaceHook,
+		Connector: "claudecode",
+		Username:  "dcad-r102-eng1",
+		Principal: "dcad-r102-eng1@dclab.test",
+		UPN:       "dcad-r102-eng1@dclab.test",
+	}, now); !dec.Matched {
+		t.Fatalf("expected UPN selector to match verified Principal/UPN: %+v", dec)
+	}
+	// Different AD user in same domain must not match.
+	if dec := snap.Evaluate(RequestContext{
+		Surface:   SurfaceHook,
+		Connector: "claudecode",
+		Username:  "dcad-r102-eng2",
+		Principal: "dcad-r102-eng2@dclab.test",
+		UPN:       "dcad-r102-eng2@dclab.test",
+	}, now); dec.Matched {
+		t.Fatalf("other AD user unexpectedly matched: %+v", dec)
+	}
+	// Same bare name in a different domain must not match.
+	if dec := snap.Evaluate(RequestContext{
+		Surface:   SurfaceHook,
+		Connector: "claudecode",
+		Username:  "dcad-r102-eng1",
+		Principal: "dcad-r102-eng1@other.test",
+		UPN:       "dcad-r102-eng1@other.test",
+	}, now); dec.Matched {
+		t.Fatalf("different-domain user unexpectedly matched: %+v", dec)
+	}
+	// Verified user with only bare username (no domain) still matches when no UID/SID pinned.
+	if dec := snap.Evaluate(RequestContext{
+		Surface:   SurfaceHook,
+		Connector: "claudecode",
+		Username:  "dcad-r102-eng1",
+	}, now); !dec.Matched {
+		t.Fatalf("bare verified username without domain should not fail open: %+v", dec)
+	}
+}
+
+func TestPruneExpiredRemovesExpiredDirectivesAndLatch(t *testing.T) {
+	dir := t.TempDir()
+	store := NewFileStore(FileStoreOptions{Layout: OSSLayout(dir)})
+	base := time.Date(2026, 12, 19, 4, 0, 0, 0, time.UTC)
+
+	if _, err := Apply(context.Background(), &Directive{
+		Schema:     DirectiveSchema,
+		ID:         "es-ttl-1",
+		Issuer:     LocalAdminIssuer,
+		Seq:        1,
+		Action:     ActionEngage,
+		Mode:       ModeDeny,
+		Scope:      Scope{All: true},
+		TTLSeconds: 60,
+		Reason:     "cert-ttl",
+	}, ApplyOptions{Store: store, Now: func() time.Time { return base }}); err != nil {
+		t.Fatalf("Apply engage: %v", err)
+	}
+	if _, existed, err := store.ReadLatch(); err != nil || !existed {
+		t.Fatalf("expected latch before expiry, existed=%v err=%v", existed, err)
+	}
+
+	// Before expiry: no-op.
+	expired, _, err := PruneExpired(context.Background(), store, base.Add(30*time.Second))
+	if err != nil || len(expired) != 0 {
+		t.Fatalf("PruneExpired before expiry = %v, %v; want empty", expired, err)
+	}
+
+	// After expiry: directive pruned, epoch advanced, latch removed.
+	expired, epoch, err := PruneExpired(context.Background(), store, base.Add(65*time.Second))
+	if err != nil || len(expired) != 1 || expired[0].Directive.ID != "es-ttl-1" || epoch != 2 {
+		t.Fatalf("PruneExpired after expiry = len=%d epoch=%d err=%v", len(expired), epoch, err)
+	}
+	if _, existed, err := store.ReadLatch(); err != nil || existed {
+		t.Fatalf("expected expired latch removed, existed=%v err=%v", existed, err)
+	}
+	st, existed, err := store.LoadState()
+	if err != nil || !existed || len(st.ActiveDirectives) != 0 {
+		t.Fatalf("expected empty active directives after prune, existed=%v active=%d err=%v", existed, len(st.ActiveDirectives), err)
+	}
+}

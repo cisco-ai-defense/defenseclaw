@@ -355,7 +355,7 @@ func newEmergencyStopEventsCommand(enterpriseOnly bool) *cobra.Command {
 			if limit > 500 {
 				limit = 500
 			}
-			events, err := loadEmergencyStopAuditEvents(ectx.auditDBPath, limit)
+			events, err := loadEmergencyStopAuditEvents(ectx.auditDBPath, ectx.managed, limit)
 			if err != nil {
 				return emitEmergencyStopError(cmd, asJSON, "events", err)
 			}
@@ -382,14 +382,22 @@ func newEmergencyStopEventsCommand(enterpriseOnly bool) *cobra.Command {
 	return cmd
 }
 
-func loadEmergencyStopAuditEvents(dbPath string, limit int) ([]emergencyStopEventView, error) {
+func loadEmergencyStopAuditEvents(dbPath string, managedHost bool, limit int) ([]emergencyStopEventView, error) {
 	if strings.TrimSpace(dbPath) == "" {
 		return []emergencyStopEventView{}, nil
 	}
 	if _, err := os.Stat(dbPath); errors.Is(err, os.ErrNotExist) {
 		return []emergencyStopEventView{}, nil
 	}
-	store, err := audit.NewStore(dbPath)
+	var (
+		store *audit.Store
+		err   error
+	)
+	if managedHost {
+		store, err = openManagedAuditStoreReadOnly(dbPath)
+	} else {
+		store, err = audit.OpenReadOnlyStore(dbPath)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("open audit database %s: %w", dbPath, err)
 	}
@@ -408,7 +416,9 @@ func loadEmergencyStopAuditEvents(dbPath string, limit int) ([]emergencyStopEven
 	}
 	out := make([]emergencyStopEventView, 0, limit)
 	for _, r := range rows {
-		if !strings.HasPrefix(r.Action, "emergency-stop-") && !strings.Contains(r.Details, "EMERGENCY-STOP") {
+		if !strings.HasPrefix(r.Action, "emergency-stop-") &&
+			!strings.Contains(r.Details, "EMERGENCY-STOP") &&
+			!strings.Contains(r.Details, "EMERGENCY_STOP") {
 			continue
 		}
 		out = append(out, emergencyStopEventView{

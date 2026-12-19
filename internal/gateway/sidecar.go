@@ -1406,6 +1406,11 @@ func (s *Sidecar) Run(ctx context.Context) (runErr error) {
 		wg.Wait()
 		return fmt.Errorf("sidecar: reconcile observability v8 config: %w", err)
 	}
+	// Now that the observability v8 runtime is reconciled, import any
+	// emergency-stop history entries written while the gateway was down.
+	if s.emergencyStop != nil {
+		s.emergencyStop.Reload(runCtx, "v8-ready")
+	}
 	if routingHealthChecker != nil {
 		wg.Add(1)
 		go func() {

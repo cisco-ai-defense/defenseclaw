@@ -30,6 +30,24 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/managed"
 )
 
+func defaultEmergencyStopManagedHost() bool {
+	if bundleManagedDevice() {
+		return true
+	}
+	if _, present := hookcli.ManagedHostWindowsStandalone(); present {
+		return true
+	}
+	return bundleDeviceRecordUnreadable()
+}
+
+func managedContainLedgerPublish() func(string) error {
+	serviceSID := managed.WindowsServiceSIDString(managed.StandaloneWindowsGatewaySvc)
+	sddl := windowsConfigFileSDDL(serviceSID)
+	return func(tmpPath string) error {
+		return applyWindowsBundleSDDL(tmpPath, sddl)
+	}
+}
+
 func resolveManagedEmergencyStopStore() (emergencystop.Store, string, error) {
 	layout, err := hookcli.WindowsManagedLayout.Standalone()
 	if err != nil {

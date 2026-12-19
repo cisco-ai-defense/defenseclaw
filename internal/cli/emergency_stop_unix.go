@@ -19,18 +19,30 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/user"
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"strings"
+	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/emergencystop"
 	"github.com/defenseclaw/defenseclaw/internal/emergencystop/latch"
 	"github.com/defenseclaw/defenseclaw/internal/managed"
+	"github.com/defenseclaw/defenseclaw/internal/unixidentity"
 )
+
+func defaultEmergencyStopManagedHost() bool {
+	return bundleManagedDevice()
+}
+
+func managedContainLedgerPublish() func(string) error {
+	return nil
+}
 
 func resolveManagedEmergencyStopStore() (emergencystop.Store, string, error) {
 	layout, err := managed.StandaloneLayoutFor(runtime.GOOS)
@@ -126,7 +138,20 @@ func lookupUnixServiceGID(groupName, userName string) int {
 }
 
 func resolvePlatformUserID(username string) (uid, sid string) {
-	if u, err := user.Lookup(username); err == nil && u.Uid != "" {
+	name := strings.TrimSpace(username)
+	if name == "" {
+		return "", ""
+	}
+	// Resolve through NSS / SSSD / OpenDirectory first so directory accounts
+	// (e.g. user@domain) pin their numeric UID even when built with CGO_ENABLED=0.
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if acc, err := unixidentity.LookupAccountSpelling(
+		unixidentity.Default(ctx), name, unixidentity.DirectoryFactsFunc(ctx),
+	); err == nil && acc.UID >= 0 {
+		return strconv.Itoa(acc.UID), ""
+	}
+	if u, err := user.Lookup(name); err == nil && u.Uid != "" {
 		return u.Uid, ""
 	}
 	return "", ""

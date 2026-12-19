@@ -45,7 +45,7 @@ const (
 // Test seams for emergency-stop CLI commands.
 var (
 	emergencyStopSecureClientFn = func() bool { return hookcli.SecureClientHost() }
-	emergencyStopManagedHostFn  = func() bool { return bundleManagedDevice() }
+	emergencyStopManagedHostFn  = defaultEmergencyStopManagedHost
 	emergencyStopPrivilegedFn   = func() bool { return identityRefreshPrivileged() }
 	emergencyStopNowFn          = time.Now
 	emergencyStopManagedStoreFn = resolveManagedEmergencyStopStore

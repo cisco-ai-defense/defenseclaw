@@ -31,6 +31,8 @@ type RequestContext struct {
 	UID               *uint32
 	SID               string
 	Username          string
+	Principal         string
+	UPN               string
 	UnverifiedUser    bool
 	Groups            []string
 	GroupsUnresolved  bool
@@ -331,20 +333,46 @@ func (cd *compiledDirective) matchesUser(req RequestContext) bool {
 			return true
 		}
 	}
-	if req.Username != "" && len(cd.usernames) > 0 {
-		u := strings.ToLower(strings.TrimSpace(req.Username))
-		if _, ok := cd.usernames[u]; ok {
-			return true
-		}
-		// Match bare username against DOMAIN\user or user@domain when verified.
-		if idx := strings.LastIndexByte(u, '\\'); idx >= 0 && idx+1 < len(u) {
-			if _, ok := cd.usernames[u[idx+1:]]; ok {
+	if len(cd.usernames) > 0 {
+		candidates := [3]string{req.Username, req.Principal, req.UPN}
+		reqHasDomain := false
+		for _, raw := range candidates {
+			u := strings.ToLower(strings.TrimSpace(raw))
+			if u == "" {
+				continue
+			}
+			if _, ok := cd.usernames[u]; ok {
 				return true
 			}
+			// Match bare username selector against DOMAIN\user or user@domain when verified.
+			if idx := strings.LastIndexByte(u, '\\'); idx >= 0 && idx+1 < len(u) {
+				reqHasDomain = true
+				if _, ok := cd.usernames[u[idx+1:]]; ok {
+					return true
+				}
+			}
+			if idx := strings.IndexByte(u, '@'); idx > 0 {
+				reqHasDomain = true
+				if _, ok := cd.usernames[u[:idx]]; ok {
+					return true
+				}
+			}
 		}
-		if idx := strings.IndexByte(u, '@'); idx > 0 {
-			if _, ok := cd.usernames[u[:idx]]; ok {
-				return true
+		// If the verified caller carries only a bare username (no domain on any
+		// verified field) and a directive named user@domain or DOMAIN\user
+		// without a pinned UID/SID (e.g. a remote signed directive), match the
+		// bare portion so directory accounts never fail open.
+		if !reqHasDomain && len(cd.uids) == 0 && len(cd.sids) == 0 {
+			bare := strings.ToLower(strings.TrimSpace(req.Username))
+			if bare != "" {
+				for sel := range cd.usernames {
+					if idx := strings.LastIndexByte(sel, '\\'); idx >= 0 && sel[idx+1:] == bare {
+						return true
+					}
+					if idx := strings.IndexByte(sel, '@'); idx > 0 && sel[:idx] == bare {
+						return true
+					}
+				}
 			}
 		}
 	}

@@ -65,6 +65,10 @@ type containedFile struct {
 // Callers hold the containment lock (Engine does) for read-modify-write.
 type Ledger struct {
 	Path string
+	// Publish optionally adjusts ownership or ACLs on the staged temp file
+	// before it is atomically renamed over Path (for example, granting both
+	// SYSTEM and BUILTIN\Administrators access on managed Windows).
+	Publish func(tmpPath string) error
 }
 
 // Load reads the ledger. A missing file is an empty ledger. A corrupt file is
@@ -160,9 +164,60 @@ func (l Ledger) Save(entries []ContainedEntry) error {
 	if err := os.MkdirAll(filepath.Dir(l.Path), 0o700); err != nil {
 		return fmt.Errorf("contain: create ledger dir: %w", err)
 	}
-	if err := safefile.Write(l.Path, append(raw, '\n')); err != nil {
+	data := append(raw, '\n')
+	if l.Publish != nil {
+		if err := l.saveWithPublish(data); err != nil {
+			return fmt.Errorf("contain: write %s: %w", l.Path, err)
+		}
+		return nil
+	}
+	if err := safefile.Write(l.Path, data); err != nil {
 		return fmt.Errorf("contain: write %s: %w", l.Path, err)
 	}
+	return nil
+}
+
+func (l Ledger) saveWithPublish(data []byte) error {
+	if info, err := os.Lstat(l.Path); err == nil {
+		if info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("%w: %s", safefile.ErrSymlinkRefused, l.Path)
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	dir := filepath.Dir(l.Path)
+	tmp, err := os.CreateTemp(dir, ".emergency-contained-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Chmod(tmpPath, 0o600); err != nil {
+		return err
+	}
+	if err := l.Publish(tmpPath); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpPath, l.Path); err != nil {
+		return err
+	}
+	cleanup = false
 	return nil
 }
 

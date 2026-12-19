@@ -146,10 +146,14 @@ func emergencyStopContainStoreAndLayout(managedHost bool) (emergencystop.Store, 
 // newEmergencyStopContainEngine builds the process-layer engine shared by the
 // Z0 CLI first sweep and the Z1 guardian.
 func newEmergencyStopContainEngine(layout emergencystop.Layout, managedHost bool, loadedCfg *config.Config) *contain.Engine {
+	ledger := contain.Ledger{Path: layout.ContainedPath}
+	if managedHost {
+		ledger.Publish = managedContainLedgerPublish()
+	}
 	engine := &contain.Engine{
 		List:           emergencyStopContainLister(),
 		Signaler:       emergencyStopContainSignaler(),
-		Ledger:         contain.Ledger{Path: layout.ContainedPath},
+		Ledger:         ledger,
 		Storms:         contain.NewStormTracker(),
 		TerminateGrace: contain.DefaultTerminateGrace,
 	}

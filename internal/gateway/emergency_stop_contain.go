@@ -18,14 +18,12 @@ package gateway
 
 import (
 	"context"
-	"fmt"
 	"io"
 	"os"
 	"reflect"
 	"strconv"
 	"sync"
 
-	"github.com/defenseclaw/defenseclaw/internal/audit"
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/emergencystop"
 	"github.com/defenseclaw/defenseclaw/internal/emergencystop/contain"
@@ -191,11 +189,6 @@ func (r *EmergencyStopRuntime) recordProcessEnforcement(ctx context.Context, rep
 	}
 	if rep.Mode == "" {
 		rep.Mode = string(emergencystop.ModeContain)
-	}
-	if r.logger != nil {
-		details := fmt.Sprintf("layer=%s mode=%s outcome=%s count=%d epoch=%d directive_id=%s summary=%s",
-			rep.Layer, rep.Mode, rep.Outcome, rep.Count, rep.Epoch, rep.DirectiveID, strconv.Quote(truncate(rep.Summary, 256)))
-		_ = r.logger.LogActionSeverityConnector(string(audit.ActionEmergencyStopEnforced), rep.Layer, details, "HIGH", rep.Connector)
 	}
 	r.emitEnforcementSummaryV8(ctx, rep)
 	if rep.Count > 0 {

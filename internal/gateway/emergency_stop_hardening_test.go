@@ -27,6 +27,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/defenseclaw/defenseclaw/internal/audit"
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/emergencystop"
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector"
@@ -37,6 +38,7 @@ import (
 	observabilityruntime "github.com/defenseclaw/defenseclaw/internal/observability/runtime"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxauth"
 	"github.com/defenseclaw/defenseclaw/internal/telemetry"
+	"github.com/defenseclaw/defenseclaw/internal/useridentity"
 )
 
 // A request no verified subject vouches for (an OSS sandbox hook) matches
@@ -393,5 +395,124 @@ func TestManagedEmergencyStopEnforcementRefusesSecureClient(t *testing.T) {
 	api.handleManagedEmergencyStopEnforcement(rec, req)
 	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "not_supported_secure_client") {
 		t.Fatalf("Secure Client enforcement report = %d %q, want 403 not_supported_secure_client", rec.Code, rec.Body.String())
+	}
+}
+
+func TestEmergencyStopUserScopedADUPNMatchesVerifiedPrincipal(t *testing.T) {
+	dir := t.TempDir()
+	cfg := config.DefaultConfig()
+	cfg.DataDir = dir
+	store := emergencystop.NewFileStore(emergencystop.FileStoreOptions{Layout: emergencystop.OSSLayout(dir)})
+	rt := NewEmergencyStopRuntime(store, nil, NewSidecarHealth(), func() *config.Config { return cfg }, nil)
+	defer rt.Stop()
+	engageTestStop(t, rt, &emergencystop.Directive{
+		Schema: emergencystop.DirectiveSchema, ID: "es-ad", Issuer: emergencystop.LocalAdminIssuer, Seq: 1,
+		Action: emergencystop.ActionEngage, Mode: emergencystop.ModeDeny,
+		Scope: emergencystop.Scope{Users: []emergencystop.UserSelector{{Name: "dcad-r102-eng1@dclab.test"}}}, Reason: "incident-42",
+	})
+	eng1Ctx := withVerifiedSubject(context.Background(), VerifiedSubject{
+		IDKind: "posix_uid", UserID: "94404116", UserName: "dcad-r102-eng1",
+		Directory: useridentity.DirectoryFacts{
+			Principal: "dcad-r102-eng1@dclab.test",
+			UPN:       "dcad-r102-eng1@dclab.test",
+		},
+		Source: subjectSourcePeerCredentials,
+	})
+	eng1Req := buildEmergencyStopRequestContext(eng1Ctx, emergencystop.SurfaceHook, "claudecode", nil, nil, nil, "", "", false)
+	if dec := rt.Evaluate(eng1Req); !dec.Matched {
+		t.Fatalf("AD UPN stop failed open for eng1: req=%+v dec=%+v", eng1Req, dec)
+	}
+	eng2Ctx := withVerifiedSubject(context.Background(), VerifiedSubject{
+		IDKind: "posix_uid", UserID: "94404117", UserName: "dcad-r102-eng2",
+		Directory: useridentity.DirectoryFacts{
+			Principal: "dcad-r102-eng2@dclab.test",
+			UPN:       "dcad-r102-eng2@dclab.test",
+		},
+		Source: subjectSourcePeerCredentials,
+	})
+	eng2Req := buildEmergencyStopRequestContext(eng2Ctx, emergencystop.SurfaceHook, "claudecode", nil, nil, nil, "", "", false)
+	if dec := rt.Evaluate(eng2Req); dec.Matched {
+		t.Fatalf("AD UPN stop unexpectedly matched eng2: req=%+v dec=%+v", eng2Req, dec)
+	}
+}
+
+func TestEmergencyStopV8PersistsEngageExpireReleaseAndEnforcedToAuditDB(t *testing.T) {
+	fixture := newOTLPV8MetricFixture(t)
+	dir := t.TempDir()
+	cfg := config.DefaultConfig()
+	cfg.DataDir = dir
+	store := emergencystop.NewFileStore(emergencystop.FileStoreOptions{Layout: emergencystop.OSSLayout(dir)})
+
+	var emitter sidecarRuntimeEmitter
+	rt := NewEmergencyStopRuntime(store, nil, NewSidecarHealth(), func() *config.Config { return cfg }, func() sidecarRuntimeEmitter { return emitter })
+	defer rt.Stop()
+
+	// Offline engage before v8 emitter is bound must be deferred until v8-ready reload.
+	if _, err := emergencystop.Apply(context.Background(), &emergencystop.Directive{
+		Schema: emergencystop.DirectiveSchema, ID: "es-audit-ttl", Issuer: emergencystop.LocalAdminIssuer, Seq: 1,
+		Action: emergencystop.ActionEngage, Mode: emergencystop.ModeContain, Scope: emergencystop.Scope{All: true},
+		TTLSeconds: 1, Reason: "audit-cert-ttl",
+	}, emergencystop.ApplyOptions{Store: store}); err != nil {
+		t.Fatalf("Apply engage: %v", err)
+	}
+	rt.Reload(context.Background(), "early-startup-before-v8")
+
+	// Bind real v8 runtime backed by SQLite audit.db and reload.
+	emitter = fixture.runtime
+	rt.Reload(context.Background(), "v8-ready")
+
+	// Record one process enforcement summary via the runtime path.
+	rt.recordProcessEnforcement(context.Background(), EmergencyStopEnforcementReport{
+		Epoch: 1, DirectiveID: "es-audit-ttl", Mode: "contain", Layer: emergencystop.LayerProcess,
+		Connector: "claudecode", Outcome: "applied", Count: 2, Summary: "frozen=2",
+	})
+
+	// Wait for precision TTL expiry timer to fire, emit emergency-stop-expire, and prune OSS latch.
+	deadline := time.Now().Add(4 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, existed, _ := store.ReadLatch(); !existed && rt.Snapshot() == nil {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if _, existed, err := store.ReadLatch(); err != nil || existed {
+		t.Fatalf("expected OSS expired latch pruned automatically, existed=%v err=%v", existed, err)
+	}
+
+	// Engage + release explicitly to also verify emergency-stop-release row.
+	if _, err := emergencystop.Apply(context.Background(), &emergencystop.Directive{
+		Schema: emergencystop.DirectiveSchema, ID: "es-audit-rel", Issuer: emergencystop.LocalAdminIssuer, Seq: 2,
+		Action: emergencystop.ActionRelease, Scope: emergencystop.Scope{All: true}, Reason: "audit-cert-done",
+	}, emergencystop.ApplyOptions{Store: store}); err != nil {
+		t.Fatalf("Apply release: %v", err)
+	}
+	rt.Reload(context.Background(), "release")
+
+	ro, err := audit.OpenReadOnlyStore(fixture.path)
+	if err != nil {
+		t.Fatalf("OpenReadOnlyStore: %v", err)
+	}
+	defer func() { _ = ro.Close() }()
+	rows, err := ro.ListEvents(100)
+	if err != nil {
+		t.Fatalf("ListEvents: %v", err)
+	}
+	seen := map[string]audit.Event{}
+	for _, r := range rows {
+		seen[r.Action] = r
+	}
+	for _, want := range []audit.Action{
+		audit.ActionEmergencyStopEngage,
+		audit.ActionEmergencyStopExpire,
+		audit.ActionEmergencyStopRelease,
+		audit.ActionEmergencyStopEnforced,
+	} {
+		ev, ok := seen[string(want)]
+		if !ok {
+			t.Fatalf("missing audit_events row for %s; saw actions=%v", want, seen)
+		}
+		if strings.TrimSpace(ev.Target) == "" || strings.TrimSpace(ev.Details) == "" {
+			t.Fatalf("audit row %s missing target/details: %+v", want, ev)
+		}
 	}
 }
