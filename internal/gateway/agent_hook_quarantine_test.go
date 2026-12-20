@@ -21,6 +21,25 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/sandboxauth"
 )
 
+func TestSecureClientQuarantineKeepsCursorImportsOutOfClaudeScope(t *testing.T) {
+	for _, tc := range []struct {
+		name, connector, event string
+		payload                map[string]any
+		wantEligible           bool
+	}{
+		{"Claude tool", "claudecode", "PreToolUse", map[string]any{"hook_event_name": "PreToolUse"}, true},
+		{"Cursor using an imported Claude hook", "claudecode", "PreToolUse", map[string]any{"hook_event_name": "PreToolUse", "cursor_version": "3.10.17"}, false},
+		{"Cursor using its own hook", "cursor", "preToolUse", map[string]any{"hook_event_name": "preToolUse", "cursor_version": "3.10.17"}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := agentHookRequest{ConnectorName: tc.connector, HookEventName: tc.event, Payload: tc.payload}
+			if got := secureClientQuarantineNativeEvent(t.Context(), req, ""); got != tc.wantEligible {
+				t.Fatalf("native eligibility = %v, want %v", got, tc.wantEligible)
+			}
+		})
+	}
+}
+
 func TestSecureClientHookQuarantine(t *testing.T) {
 	installCorrelationHMACForTest(t)
 	hostOS := "windows"

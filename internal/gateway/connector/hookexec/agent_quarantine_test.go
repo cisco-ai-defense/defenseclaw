@@ -321,6 +321,74 @@ func TestAgentQuarantineObservesEngagementBeforeReply(t *testing.T) {
 	}
 }
 
+func TestAgentQuarantineRejectsContradictoryNativeGatewayBlocks(t *testing.T) {
+	for _, test := range []struct {
+		name, connector, marker, body    string
+		initialVersion                   int
+		initiallyBlocked, finallyBlocked bool
+		wantQuarantine                   bool
+		wantReads                        int32
+	}{
+		{"Claude block with native allow cannot skip a new local denial", "claudecode", "2",
+			`{"action":"block","claude_code_output":{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"allow"}}}`,
+			2, false, true, true, 2},
+		{"Codex block with native allow cannot clear a known local denial", "codex", "2",
+			`{"action":"block","codex_output":{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"allow"}}}`,
+			2, true, false, true, 1},
+		{"Codex block with unsupported stop fields cannot clear a known local denial", "codex", "2",
+			`{"action":"block","codex_output":{"continue":false,"stopReason":"stop","hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny"}}}`,
+			2, true, false, true, 1},
+		{"duplicate native decision cannot clear a known local denial", "claudecode", "2",
+			`{"action":"block","claude_code_output":{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"allow","permissionDecision":"deny"}}}`,
+			2, true, false, true, 1},
+		{"a matching marker alone cannot clear a known local denial", "codex", "2",
+			`{"action":"unknown"}`, 2, true, false, true, 1},
+		{"verified release preserves a valid Gateway denial", "codex", "2",
+			`{"action":"block","codex_output":{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"Gateway policy denied this call"}}}`,
+			2, true, false, false, 2},
+		{"no projection or marker leaves ordinary response handling alone", "claudecode", "",
+			`{"action":"block","claude_code_output":{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"allow"}}}`,
+			0, false, true, false, 1},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var reads atomic.Int32
+			rt := &stubRT{onRequest: func(_ *stubRT, req *http.Request) (*http.Response, error) {
+				header := make(http.Header)
+				if test.marker != "" {
+					header.Set(agentquarantine.CheckedHeader, test.marker)
+				}
+				return &http.Response{
+					StatusCode: http.StatusOK, Header: header, Request: req,
+					Body: io.NopCloser(strings.NewReader(test.body)),
+				}, nil
+			}}
+			result := run(t, test.connector, rt, func(opts *Options) {
+				opts.Event, opts.ManagedEnterprise, opts.SecureClient = "PreToolUse", true, true
+				opts.HookContractID = "codex-hooks-v4"
+				token := "authenticated-token"
+				opts.AuthenticatedManagedToken = &token
+				opts.Stdin = strings.NewReader(`{"hook_event_name":"PreToolUse","session_id":"test"}`)
+				opts.AgentQuarantined = func(_, _ string) (int, bool) {
+					if reads.Add(1) == 1 {
+						return test.initialVersion, test.initiallyBlocked
+					}
+					return 2, test.finallyBlocked
+				}
+			})
+			if result.code != 0 || reads.Load() != test.wantReads || strings.Contains(result.stdout, agentquarantine.Message) != test.wantQuarantine {
+				t.Fatalf("exit=%d reads=%d stdout=%q stderr=%q", result.code, reads.Load(), result.stdout, result.stderr)
+			}
+			if test.wantQuarantine && (!strings.Contains(result.stdout, `"permissionDecision":"deny"`) ||
+				strings.Contains(result.stdout, `"permissionDecision":"allow"`)) {
+				t.Fatalf("expected only the native local denial, got %q", result.stdout)
+			}
+			if !test.wantQuarantine && test.initiallyBlocked && !strings.Contains(result.stdout, "Gateway policy denied this call") {
+				t.Fatalf("the verified release did not preserve the Gateway denial: %q", result.stdout)
+			}
+		})
+	}
+}
+
 func TestAgentQuarantineUsesCursorAndCopilotNativeDecisions(t *testing.T) {
 	const oldCopilotTool = `{"sessionId":"session","timestamp":1,"cwd":"/work","toolName":"shell","toolArgs":{"command":"echo hi"}}`
 	for _, test := range []struct {

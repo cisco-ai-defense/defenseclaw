@@ -1555,11 +1555,17 @@ func doRequest(ctx context.Context, opts Options, sp spec, failMode string, payl
 		// (GAP-1007).
 		return failResponse(opts, sp, "closed", "a patch target changed after DefenseClaw reviewed it")
 	}
-	if delivery == nil && opts.AgentQuarantined != nil &&
-		(opts.quarantineProjectionVersion > 0 || checkedProjection != "") && !gatewayBlocked(body) &&
-		agentQuarantineEngagedBeforeReply(opts, sp) {
-		// A quarantine may arrive after the gateway made its decision.
-		return emitAgentQuarantine(opts, sp)
+	if delivery == nil && opts.AgentQuarantined != nil && (opts.quarantineProjectionVersion > 0 || checkedProjection != "") {
+		if opts.quarantineFallbackVersion > 0 && !quarantineGatewayReplyUsable(sp, opts.Event, body) {
+			// The marker alone cannot clear a known denial when the
+			// gateway's response is malformed or contradicts its action.
+			return emitAgentQuarantine(opts, sp)
+		}
+		if agentQuarantineEngagedBeforeReply(opts, sp) {
+			// A quarantine may arrive after the gateway made its decision.
+			// The generic Gateway action cannot replace this local check.
+			return emitAgentQuarantine(opts, sp)
+		}
 	}
 	code := sp.decide(opts, body)
 	if code == 0 && patchWatch != nil && gatewayAllowed(body) {
@@ -1650,6 +1656,35 @@ func gatewayAction(body []byte) (action string, ambiguous bool) {
 	}
 	action, _ = rawString(fields, "action")
 	return action, ambiguous
+}
+
+// quarantineGatewayReplyUsable checks whether a response can clear a cached
+// local denial after the Gateway reports the matching projection version.
+func quarantineGatewayReplyUsable(sp spec, event string, body []byte) bool {
+	if !validUniqueGatewayResponse(body) {
+		return false
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(body, &fields); err != nil {
+		return false
+	}
+	switch rawStringOr(fields, "action", "") {
+	case "allow", "alert", "confirm":
+		return true
+	case "block":
+		output := compactField(fields, sp.outputField)
+		if sp.connector == "codex" && event == "PreToolUse" {
+			// Codex rejects the universal stop fields on PreToolUse, even
+			// when the same object carries a tool denial.
+			var native map[string]json.RawMessage
+			if json.Unmarshal([]byte(output), &native) != nil || native["continue"] != nil || native["stopReason"] != nil {
+				return false
+			}
+		}
+		return nativeOutputAgrees(sp, event, "block", output)
+	default:
+		return false
+	}
 }
 
 // gatewayBlocked reports a gateway answer whose one unambiguous action is a

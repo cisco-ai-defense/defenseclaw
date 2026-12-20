@@ -42,6 +42,13 @@ func (a *APIServer) secureClientHookQuarantineEligible(
 }
 
 func secureClientQuarantineNativeEvent(ctx context.Context, req agentHookRequest, registeredEvent string) bool {
+	if req.ConnectorName == "claudecode" {
+		// Cursor stamps imported Claude hook events with its version. Leave
+		// ordinary inspection in place and reserve quarantine for native hooks.
+		if version, _ := req.Payload["cursor_version"].(string); version != "" {
+			return false
+		}
+	}
 	if value, present := req.Payload["event"]; present {
 		alternate, ok := value.(string)
 		if !ok || (strings.TrimSpace(alternate) != "" && strings.TrimSpace(alternate) != req.HookEventName) {
