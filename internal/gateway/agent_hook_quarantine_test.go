@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/defenseclaw/defenseclaw/internal/agentquarantine"
+	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector"
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector/hookexec"
 	"github.com/defenseclaw/defenseclaw/internal/managed"
@@ -309,6 +310,92 @@ func TestSecureClientProductNativeQuarantine(t *testing.T) {
 					}
 					if test.connector == "copilot" && test.boundEvent == "permissionRequest" && native["interrupt"] != true {
 						t.Fatalf("missing Copilot interruption alongside the permission denial: %s", w.Body)
+					}
+				})
+			}
+		})
+	}
+}
+
+func TestSecureClientQuarantineIsolatesEachEnrolledProduct(t *testing.T) {
+	installCorrelationHMACForTest(t)
+	hostOS := ""
+	previous := secureClientQuarantineHostOS
+	secureClientQuarantineHostOS = func() string { return hostOS }
+	t.Cleanup(func() { secureClientQuarantineHostOS = previous })
+
+	registry := connector.NewRegistry()
+	registry.RegisterBuiltin(connector.NewClaudeCodeConnector())
+	registry.RegisterBuiltin(connector.NewCodexConnector())
+	registry.RegisterBuiltin(connector.NewCursorConnector())
+	registry.RegisterBuiltin(connector.NewCopilotConnector())
+	hooks := []struct {
+		product, path, body string
+		headers             map[string]string
+	}{
+		{"claudecode", "/api/v1/claude-code/hook", `{"hook_event_name":"UserPromptSubmit","session_id":"claude-session","prompt":"Make a bookmark."}`, nil},
+		{"codex", "/api/v1/codex/hook", `{"hook_event_name":"UserPromptSubmit","session_id":"codex-session","prompt":"Make a bookmark."}`,
+			map[string]string{"X-DefenseClaw-Hook-Event": "UserPromptSubmit", "X-DefenseClaw-Hook-Contract": defaultTestCodexHookContract}},
+		{"cursor", "/api/v1/cursor/hook", `{"hook_event_name":"beforeSubmitPrompt","conversation_id":"cursor-session","prompt":"Make a bookmark."}`, nil},
+		{"copilot", "/api/v1/copilot/hook", `{"sessionId":"copilot-session","toolName":"bash","toolArgs":"{\"command\":\"echo hi\"}"}`,
+			map[string]string{"X-DefenseClaw-Copilot-Event": "preToolUse"}},
+	}
+	tokens := make(map[string]string, len(hooks))
+	guardrails := make(map[string]config.PerConnectorGuardrailConfig, len(hooks))
+	for _, hook := range hooks {
+		tokens[hook.product] = hook.product + "-hook-token"
+		guardrails[hook.product] = config.PerConnectorGuardrailConfig{}
+	}
+
+	for _, platform := range []string{"windows", "darwin"} {
+		t.Run(platform, func(t *testing.T) {
+			hostOS = platform
+			for _, target := range hooks {
+				t.Run(target.product, func(t *testing.T) {
+					inspector := &stubAIDInspector{verdict: &ScanVerdict{Action: "allow", Severity: "NONE", Scanner: "ai-defense"}}
+					api := managedHookServer(inspector)
+					api.scannerCfg.Enterprise.Profile = managed.ProfileSecureClient
+					api.scannerCfg.Gateway.Token = "test-gateway-token"
+					api.scannerCfg.Guardrail.Mode = "observe"
+					api.scannerCfg.Guardrail.Connectors = guardrails
+					api.SetConnectorRegistry(registry)
+					api.SetHookAPITokens(tokens)
+					api.secureClientQuarantineProjection = func() (agentquarantine.HookProjection, bool) {
+						return agentquarantine.HookProjection{
+							Version: 2, ClaudeCode: target.product == "claudecode", Codex: target.product == "codex",
+							Cursor: target.product == "cursor", Copilot: target.product == "copilot",
+						}, true
+					}
+					mux := http.NewServeMux()
+					api.registerConnectorHookRoutes(mux, api.tokenAuth)
+					for _, hook := range hooks {
+						t.Run(hook.product, func(t *testing.T) {
+							req := httptest.NewRequest(http.MethodPost, hook.path, strings.NewReader(hook.body))
+							req.RemoteAddr = "127.0.0.1:41213"
+							req.Header.Set("Authorization", "Bearer "+tokens[hook.product])
+							for name, value := range hook.headers {
+								req.Header.Set(name, value)
+							}
+							w := httptest.NewRecorder()
+							mux.ServeHTTP(w, req)
+							if w.Code != http.StatusOK || w.Header().Get(agentquarantine.CheckedHeader) != "2" {
+								t.Fatalf("hook did not verify the projection: status %d, headers %v, body %s", w.Code, w.Header(), w.Body)
+							}
+							var response struct {
+								Action string `json:"action"`
+								Reason string `json:"reason"`
+							}
+							if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil {
+								t.Fatal(err)
+							}
+							if hook.product == target.product {
+								if response.Action != "block" || response.Reason != agentquarantine.Message {
+									t.Fatalf("targeted product was not quarantined: %s", w.Body)
+								}
+							} else if response.Action != "allow" || response.Reason == agentquarantine.Message {
+								t.Fatalf("quarantine changed the answer for another product: %s", w.Body)
+							}
+						})
 					}
 				})
 			}
