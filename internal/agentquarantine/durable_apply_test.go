@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/defenseclaw/defenseclaw/internal/avcagentid"
+	"github.com/defenseclaw/defenseclaw/internal/config/configwrite"
 	"github.com/defenseclaw/defenseclaw/internal/safefile"
 )
 
@@ -244,14 +245,51 @@ func TestDirectiveApplyChecksInstalledPrivateStatePolicy(t *testing.T) {
 	}
 }
 
-func testApplyFiles(t *testing.T) protectedApplyFiles {
+func TestProvisionedDirectiveStoreRequiresDurableWriter(t *testing.T) {
+	binding := testProvisionedDirectiveFiles(t)
+	binding.WriteDurablePublished = nil
+	if store, err := NewProvisionedDirectiveStore(binding); store != nil || err == nil {
+		t.Fatalf("constructed a quarantine store without its durable writer: %v, %v", store, err)
+	}
+}
+
+func TestProvisionedDirectiveStoreDoesNotPublishUnprotectedProjection(t *testing.T) {
+	binding := testProvisionedDirectiveFiles(t)
+	wantErr := errors.New("projection protection failed")
+	var protectionErr error
+	binding.ProtectProjection = func(path string) error {
+		if protectionErr != nil {
+			return protectionErr
+		}
+		return safefile.ProtectFile(path)
+	}
+	files := openTestApplyFiles(t, binding)
+	enrollment := Enrollment{TenantID: "tenant", CMID: "endpoint1"}
+	applier := reconciledTestApplier(t, files, enrollment)
+	directive := testVerifiedDirective(enrollment, "codex", 1, true)
+
+	protectionErr = wantErr
+	if receipt, err := applier.ApplyVerified(directive); receipt != (DirectiveReceipt{}) || !errors.Is(err, wantErr) {
+		t.Fatalf("apply with failed protection returned %+v, %v", receipt, err)
+	}
+	if got := readAppliedProjection(t, files); got.Codex {
+		t.Fatalf("projection changed despite failed protection: %+v", got)
+	}
+	protectionErr = nil
+	applyAndCheckReceipt(t, applier, enrollment, directive)
+	if got := readAppliedProjection(t, files); !got.Codex {
+		t.Fatalf("projection did not change after retry: %+v", got)
+	}
+}
+
+func testProvisionedDirectiveFiles(t *testing.T) ProvisionedDirectiveFiles {
 	t.Helper()
 	private := t.TempDir()
 	preparePrivateApplyTestDirectory(t, private)
 	if err := safefile.ProtectDirectory(private); err != nil {
 		t.Fatal(err)
 	}
-	store, err := NewProvisionedDirectiveStore(ProvisionedDirectiveFiles{
+	return ProvisionedDirectiveFiles{
 		PrivateDirectory: private, ProjectionDirectory: t.TempDir(),
 		ValidateDirectory: func(path string) error {
 			f, err := safefile.OpenDirectoryNoFollow(path)
@@ -262,7 +300,18 @@ func testApplyFiles(t *testing.T) protectedApplyFiles {
 		},
 		ValidatePrivateState: safefile.ValidatePrivateFile,
 		ProtectProjection:    safefile.ProtectFile, ValidateProjection: safefile.ValidatePrivateFile,
-	})
+		WriteDurablePublished: configwrite.WriteFileDurablePublished,
+	}
+}
+
+func testApplyFiles(t *testing.T) protectedApplyFiles {
+	t.Helper()
+	return openTestApplyFiles(t, testProvisionedDirectiveFiles(t))
+}
+
+func openTestApplyFiles(t *testing.T, binding ProvisionedDirectiveFiles) protectedApplyFiles {
+	t.Helper()
+	store, err := NewProvisionedDirectiveStore(binding)
 	if err != nil {
 		t.Fatal(err)
 	}

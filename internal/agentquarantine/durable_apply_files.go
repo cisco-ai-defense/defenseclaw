@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/defenseclaw/defenseclaw/internal/config/configwrite"
 	"github.com/defenseclaw/defenseclaw/internal/safefile"
 )
 
@@ -21,14 +20,18 @@ const persistedStateName = "directive-state-v1.json"
 // also checks private permissions on state. ProtectProjection sets the hook's
 // permissions on a temporary file before publication. These paths and callbacks
 // are install-bound capabilities supplied by the trusted lifecycle, never by a
-// directive or its transport.
+// directive or its transport. WriteDurablePublished must run publish on a
+// temporary file before atomically replacing the destination, preserve the
+// destination on callback failure, and flush the file and replacement before
+// returning success. The installed writer can use configwrite.WriteFileDurablePublished.
 type ProvisionedDirectiveFiles struct {
-	PrivateDirectory     string
-	ProjectionDirectory  string
-	ValidateDirectory    func(string) error
-	ValidatePrivateState func(string) error
-	ProtectProjection    func(string) error
-	ValidateProjection   func(string) error
+	PrivateDirectory      string
+	ProjectionDirectory   string
+	ValidateDirectory     func(string) error
+	ValidatePrivateState  func(string) error
+	ProtectProjection     func(string) error
+	ValidateProjection    func(string) error
+	WriteDurablePublished func(path string, data []byte, mode os.FileMode, publish func(tmp string) error) error
 }
 
 // NewProvisionedDirectiveStore binds fixed state and projection filenames in
@@ -42,10 +45,14 @@ func NewProvisionedDirectiveStore(binding ProvisionedDirectiveFiles) (VerifiedDi
 		binding.ProtectProjection == nil || binding.ValidateProjection == nil {
 		return nil, errors.New("installed quarantine ownership policy is required")
 	}
+	if binding.WriteDurablePublished == nil {
+		return nil, errors.New("installed durable quarantine writer is required")
+	}
 	files := protectedApplyFiles{
 		privateDir: binding.PrivateDirectory, projectionDir: binding.ProjectionDirectory,
 		validateDirectory: binding.ValidateDirectory, validatePrivateState: binding.ValidatePrivateState,
 		protectProjection: binding.ProtectProjection, validateProjection: binding.ValidateProjection,
+		writeDurablePublished: binding.WriteDurablePublished,
 	}
 	if err := files.checkPrivateDirectory(); err != nil {
 		return nil, err
@@ -57,12 +64,13 @@ func NewProvisionedDirectiveStore(binding ProvisionedDirectiveFiles) (VerifiedDi
 }
 
 type protectedApplyFiles struct {
-	privateDir           string
-	projectionDir        string
-	validateDirectory    func(string) error
-	validatePrivateState func(string) error
-	protectProjection    func(string) error
-	validateProjection   func(string) error
+	privateDir            string
+	projectionDir         string
+	validateDirectory     func(string) error
+	validatePrivateState  func(string) error
+	protectProjection     func(string) error
+	validateProjection    func(string) error
+	writeDurablePublished func(path string, data []byte, mode os.FileMode, publish func(tmp string) error) error
 }
 
 func (files protectedApplyFiles) checkPrivateDirectory() error {
@@ -98,7 +106,7 @@ func (files protectedApplyFiles) WriteState(data []byte) error {
 		return err
 	}
 	path := filepath.Join(files.privateDir, persistedStateName)
-	return configwrite.WriteFileDurablePublished(path, data, 0o600, func(candidate string) error {
+	return files.writeDurablePublished(path, data, 0o600, func(candidate string) error {
 		if err := safefile.ProtectFile(candidate); err != nil {
 			return err
 		}
@@ -120,7 +128,7 @@ func (files protectedApplyFiles) PublishProjection(projection HookProjection) er
 		}
 		return files.validateProjection(candidate)
 	}
-	return configwrite.WriteFileDurablePublished(filepath.Join(files.projectionDir, HookProjectionName), data, 0o644, protectAndValidate)
+	return files.writeDurablePublished(filepath.Join(files.projectionDir, HookProjectionName), data, 0o644, protectAndValidate)
 }
 
 func (files protectedApplyFiles) ReadProjection() (HookProjection, error) {
