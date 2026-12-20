@@ -1414,23 +1414,6 @@ func (a *APIServer) handleAgentHook(connectorName string) http.HandlerFunc {
 			runtime.EmitLLMEvent(a, telemetryCtx, req, b, payload, rawEventIDs)
 		}
 
-		if quarantineEligible && resp.Action != "block" {
-			// Check again after the policy stages and companion emission, so an
-			// engagement during them affects both the audited and wire decision.
-			// A panic fallback may be denied, but cannot attest an allow.
-			projection, verified := a.currentSecureClientQuarantineProjection()
-			verified = verified && projection.VerifiedFor(connectorName)
-			blocked := verified && projection.Blocks(connectorName, req.HookEventName)
-			if blocked {
-				resp = secureClientQuarantineHookResponse(profile, req)
-			}
-			if blocked || (verified && !panicked) {
-				w.Header().Set(agentquarantine.CheckedHeader, strconv.Itoa(projection.Version))
-			} else {
-				w.Header().Del(agentquarantine.CheckedHeader)
-			}
-		}
-
 		// A managed answer is only an evaluated proposal until the hook
 		// commits it to its agent: the audit row, hook_decision and
 		// dedupe get the decision the agent was given (GAP-0286).
@@ -1553,7 +1536,6 @@ func (a *APIServer) handleAgentHook(connectorName string) http.HandlerFunc {
 			resp = unreceipted(resp)
 		}
 		elapsed := time.Since(t0)
-		enrichAgentHookSpan(ctx, req, resp, elapsed)
 		persistCtx := telemetryPersistenceCtx
 		var cancelPersist context.CancelFunc
 		if persistCtx == nil {
@@ -1583,6 +1565,26 @@ func (a *APIServer) handleAgentHook(connectorName string) http.HandlerFunc {
 			// What the receipt said is the deadline evidence of the call.
 			persistCtx = context.WithValue(persistCtx, hookCapacityReceiptContextKey{}, *capacityReceipt)
 		}
+		if delivery == nil && quarantineEligible && resp.Action != "block" {
+			// Secure Client answers synchronously. Recheck after all policy and
+			// persistence preparation so the audit and reply use one verdict.
+			// A panic fallback can be denied, but cannot attest an allow.
+			hookStageForTest(ctx, "secure_client_quarantine_before_audit")
+			projection, verified := a.currentSecureClientQuarantineProjection()
+			verified = verified && projection.VerifiedFor(connectorName)
+			blocked := verified && projection.Blocks(connectorName, req.HookEventName)
+			if blocked {
+				resp = secureClientQuarantineHookResponse(profile, req)
+				wireResp = resp
+				delete(auditExtra, kernelBlocksToldExtra)
+			}
+			if blocked || (verified && !panicked) {
+				w.Header().Set(agentquarantine.CheckedHeader, strconv.Itoa(projection.Version))
+			} else {
+				w.Header().Del(agentquarantine.CheckedHeader)
+			}
+		}
+		enrichAgentHookSpan(ctx, req, resp, elapsed)
 		// A managed answer offered on the receipt channel is already on the
 		// wire: finalization records it as delivered and cannot replace it.
 		finalization := a.finalizeAgentHookAnswer(a.pendingHookDecidedContext(persistCtx, pending, resp),

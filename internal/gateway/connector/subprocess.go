@@ -117,7 +117,7 @@ type templateData struct {
 	// SecureClientDelivery marks a Secure Client render on a verified install.
 	// Every shell hook uses the installed mode, never the agent environment.
 	SecureClientDelivery bool
-	// SecureClientQuarantineSH is the local outage check used by the verified
+	// SecureClientQuarantineSH is the local check used by the verified macOS
 	// Secure Client shell hooks. Sandbox and OSS hooks do not render it.
 	SecureClientQuarantineSH string
 	TokenFile                string

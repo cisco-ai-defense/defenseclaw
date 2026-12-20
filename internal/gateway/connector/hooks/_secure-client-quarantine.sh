@@ -1,9 +1,14 @@
-# The Secure Client hooks use this on a failed Gateway check. They only
-# consume a native block from the administrator-owned installed binary.
+# The Secure Client hooks use this on a failed Gateway check and before
+# forwarding a completed answer. The installed binary only emits native blocks.
 defenseclaw_secure_client_quarantine() {
   case "${OSTYPE:-}" in darwin*) ;; *) return 1 ;; esac
   local selector="$1" payload="$2"
   shift 2
+  local reply
+  if [ "$selector" = --reply ]; then
+    reply="$1"
+    shift
+  fi
   local root=/opt/cisco/secureclient/defenseclaw
   local binary="$root/bin/defenseclaw-gateway"
   [ -f "$root/quarantine/hooks-v2.json" ] || [ -f "$root/quarantine/hooks.json" ] || return 1
@@ -31,7 +36,14 @@ defenseclaw_secure_client_quarantine() {
     }
   ' <<< "$acl" || return 1
 
-  answer="$(printf '%s' "$payload" | /usr/bin/env -i PATH=/usr/bin:/bin LANG=C \
+  answer="$(
+    # The reply probe may stop reading at its cap. Preserve its exit status
+    # even if the writer gets SIGPIPE on a larger reply.
+    if [ "$selector" = --reply ]; then set +o pipefail; fi
+    {
+      printf '%s' "$payload"
+      if [ "$selector" = --reply ]; then printf '\0%s' "$reply"; fi
+    } | /usr/bin/env -i PATH=/usr/bin:/bin LANG=C \
     "$binary" hook-quarantine "$selector" "$@" 2>/dev/null)" || return 1
   [ -n "$answer" ] || return 1
   printf '%s\n' "$answer"

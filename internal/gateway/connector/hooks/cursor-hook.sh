@@ -677,6 +677,7 @@ if [ "$ACTION" = "block" ]; then
   fi
   exit 0
 {{end}}fi
+{{end}}{{if .SecureClientQuarantineSH}}defenseclaw_secure_client_quarantine --reply "$PAYLOAD" "$RESULT" cursor && exit 0
 {{end}}if [ -n "$OUTPUT" ] && [ "$OUTPUT" != "null" ]; then
   echo "$OUTPUT"
 else
