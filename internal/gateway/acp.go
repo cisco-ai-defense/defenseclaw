@@ -237,6 +237,11 @@ func (a *APIServer) handleACPEvaluate(w http.ResponseWriter, r *http.Request) {
 	// lazily, the request had no connector, so a connectors assignment never
 	// selected ACP traffic (GAP-0311).
 	ctx = a.withGuardrailProfileDecision(ctx, agent.ConnectorID)
+	// Local Emergency Stop pre-gate runs before profile refusal and method
+	// policy; cancel/shutdown/exit frames stay open.
+	if a.emergencyStopACP(ctx, w, req, agent.ConnectorID, profileName, mode, profile, frameAction, isAction, started, refuse) {
+		return
+	}
 	// Identity uncertainty refuses in every mode; an ACP method denial
 	// continues to use the mode's normal observe/action behavior.
 	blockReason, refused := "", profileRefusal(ctx)
@@ -545,10 +550,17 @@ func (a *APIServer) traceACPDecisionV8(
 	if agentSpan != nil {
 		defer agentSpan.Abort()
 	}
-	guardCtx, guardSpan, err := runtime.StartGuardrailApplyTrace(agentCtx, observability.SpanGuardrailApplyInput{
-		Kind: "INTERNAL", StartTimeUnixNano: uint64(started.UnixNano()),
-		DefenseClawGuardrailName: "inspect", DefenseClawGuardrailTargetType: targetType,
-	})
+	guardInput, inputOK := a.guardrailApplyTraceV8Input(
+		agentCtx, connector, "", targetType, verdict, time.Since(started), hookEvaluationContext{},
+	)
+	if inputOK {
+		guardInput.StartTimeUnixNano = uint64(started.UnixNano())
+	}
+	var guardCtx context.Context
+	var guardSpan *observabilityruntime.GuardrailApplyTrace
+	if inputOK {
+		guardCtx, guardSpan, err = runtime.StartGuardrailApplyTrace(agentCtx, guardInput)
+	}
 	if err != nil || guardCtx == nil {
 		guardCtx, guardSpan = agentCtx, nil
 	}

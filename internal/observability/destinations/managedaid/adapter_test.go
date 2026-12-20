@@ -1045,3 +1045,60 @@ func TestSanitizeTransportErrorDoesNotLeakEndpoint(t *testing.T) {
 		t.Fatalf("sanitizeTransportError(nil) must return nil")
 	}
 }
+
+// An AO proxy that rejects every token must not drop the CMID cache that
+// inspection shares on every batch: distinct rejected credentials remint at
+// most perCredentialRemintBurst times per remintMinimumInterval. A rotation
+// (two distinct rejections) still remints both times.
+func TestPerCredentialRemintCapsSharedInvalidation(t *testing.T) {
+	provider := &testProvider{token: "fixture-cmid", fresh: "fixture-cmid-fresh"}
+	reminter := &cmidReminter{perCredential: true}
+	ctx := context.Background()
+
+	for i, rejected := range []string{"rejected-1", "rejected-2"} {
+		if token, outcome := reminter.remint(ctx, provider, rejected); token != "fixture-cmid-fresh" || outcome != "" {
+			t.Fatalf("rotation remint %d = %q, %q; want the fresh token", i, token, outcome)
+		}
+	}
+	if _, invalidations := provider.snapshot(); invalidations != perCredentialRemintBurst {
+		t.Fatalf("invalidations after a rotation = %d, want %d", invalidations, perCredentialRemintBurst)
+	}
+
+	// The storm: every further distinct rejection inside the window reads the
+	// cached token instead of dropping it.
+	for i := 0; i < 20; i++ {
+		token, outcome := reminter.remint(ctx, provider, "storm-"+strings.Repeat("x", i+1))
+		if token != "fixture-cmid-fresh" || outcome != "" {
+			t.Fatalf("capped remint %d = %q, %q; want the cached token", i, token, outcome)
+		}
+	}
+	if token, outcome := reminter.remint(ctx, provider, "fixture-cmid-fresh"); token != "" || outcome != delivery.OutcomeAuthentication {
+		t.Fatalf("capped remint of the cached token = %q, %q; want an authentication failure", token, outcome)
+	}
+	if _, invalidations := provider.snapshot(); invalidations != perCredentialRemintBurst {
+		t.Fatalf("invalidations during the storm = %d, want %d", invalidations, perCredentialRemintBurst)
+	}
+
+	// A new window allows a remint again.
+	reminter.mu.Lock()
+	reminter.windowStart = reminter.windowStart.Add(-remintMinimumInterval)
+	reminter.mu.Unlock()
+	if _, outcome := reminter.remint(ctx, provider, "after-window"); outcome != "" {
+		t.Fatalf("remint after the window = %q, want success", outcome)
+	}
+	if _, invalidations := provider.snapshot(); invalidations != perCredentialRemintBurst+1 {
+		t.Fatalf("invalidations after the window = %d, want %d", invalidations, perCredentialRemintBurst+1)
+	}
+}
+
+// The shared reminter keeps its single remint per interval.
+func TestSharedRemintStaysOncePerInterval(t *testing.T) {
+	provider := &testProvider{token: "fixture-cmid", fresh: "fixture-cmid-fresh"}
+	reminter := &cmidReminter{}
+	for _, rejected := range []string{"rejected-1", "rejected-2", "rejected-3"} {
+		_, _ = reminter.remint(context.Background(), provider, rejected)
+	}
+	if _, invalidations := provider.snapshot(); invalidations != 1 {
+		t.Fatalf("invalidations = %d, want 1", invalidations)
+	}
+}

@@ -59,6 +59,8 @@ func envConfigTrustWaived() bool {
 // resolve_aid_endpoint() at packaging/macos/lib/installer_lib.sh.
 const envConfigEndpointKey = "cisco_ai_defense_endpoint"
 
+const envConfigAOProxyEndpointKey = "cisco_ai_defense_otel_proxy_endpoint"
+
 // envConfigGenerationKey names the AI Defense generation of the tenant the
 // endpoint enrolled in. Only Secure Client delivers env_config.json, so only
 // a Secure Client gateway reads it (Config.AIDefense2).
@@ -96,6 +98,10 @@ func LoadEnvConfigEndpoint(path string) (string, error) {
 type EnvConfig struct {
 	// Endpoint is cisco_ai_defense_endpoint, validated.
 	Endpoint string
+	// AOProxyEndpoint is the optional managed AO proxy origin.
+	AOProxyEndpoint string
+	// AOProxyEndpointRejected reports an invalid AO override without rejecting inspection.
+	AOProxyEndpointRejected bool
 	// AIDefenseGeneration is ai_defense_generation: AIDefenseGeneration2
 	// when the tenant runs AI Defense 2.0, "" for every other value or
 	// when the key is absent (AI Defense 1.0).
@@ -161,7 +167,13 @@ func LoadEnvConfig(path string) (EnvConfig, error) {
 	if err := validateAIDefenseEndpoint(endpoint); err != nil {
 		return EnvConfig{}, fmt.Errorf("env_config: %s field %q: %w", path, envConfigEndpointKey, err)
 	}
-	return EnvConfig{Endpoint: endpoint, AIDefenseGeneration: envConfigGeneration(payload[envConfigGenerationKey])}, nil
+	env := EnvConfig{Endpoint: endpoint, AIDefenseGeneration: envConfigGeneration(payload[envConfigGenerationKey])}
+	if raw, present := payload[envConfigAOProxyEndpointKey]; present {
+		value, ok := raw.(string)
+		env.AOProxyEndpoint, _ = managedAOProxyOrigin(value)
+		env.AOProxyEndpointRejected = !ok || (strings.TrimSpace(value) != "" && env.AOProxyEndpoint == "")
+	}
+	return env, nil
 }
 
 // envConfigGeneration accepts only the string "2"; anything else is 1.0.

@@ -199,12 +199,13 @@ func TestLaunchdStatusRendersFullJobStates(t *testing.T) {
 	}}}
 	manager := &launchdManager{env: env}
 	want := map[string]string{
-		labelApply:        "on demand, idle",
-		labelVerify:       "scheduled, idle",
-		labelGateway:      "running",
-		labelGuardian:     "not running",
-		labelEnumerator:   "spawn scheduled",
-		labelSensorHelper: "not_loaded",
+		labelApply:         "on demand, idle",
+		labelVerify:        "scheduled, idle",
+		labelGateway:       "running",
+		labelGuardian:      "not running",
+		labelEnumerator:    "spawn scheduled",
+		labelSensorHelper:  "not_loaded",
+		labelEmergencyStop: "not_loaded",
 	}
 	for _, unit := range darwinUnits {
 		status, err := manager.Status(context.Background(), unit)

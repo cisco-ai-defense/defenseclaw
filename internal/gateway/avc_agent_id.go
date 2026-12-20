@@ -300,6 +300,23 @@ func (p avcAgentTokenProvider) Token(ctx context.Context) (string, error) {
 	return token, err
 }
 
+func (p avcAgentTokenProvider) TokenAfterInvalidation(ctx context.Context, operationTimeout time.Duration) (string, error) {
+	provider, ok := p.Provider.(cloudreg.InvalidationTokenProvider)
+	if !ok {
+		if operationTimeout <= 0 {
+			return p.Token(ctx)
+		}
+		fetchCtx, cancel := context.WithTimeout(ctx, operationTimeout)
+		defer cancel()
+		return p.Token(fetchCtx)
+	}
+	token, err := provider.TokenAfterInvalidation(ctx, operationTimeout)
+	if err == nil {
+		observeAvcAgentToken(token)
+	}
+	return token, err
+}
+
 // withAvcAgentTokens wraps the gateway's credential provider.
 func withAvcAgentTokens(provider cloudreg.Provider) cloudreg.Provider {
 	if provider == nil {

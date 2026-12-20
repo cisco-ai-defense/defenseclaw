@@ -418,6 +418,7 @@ type Config struct {
 	Observability         ObservabilityConfig         `mapstructure:"observability"    yaml:"observability,omitempty"`
 	AIDiscovery           AIDiscoveryConfig           `mapstructure:"ai_discovery"     yaml:"ai_discovery,omitempty"`
 	ApplicationProtection ApplicationProtectionConfig `mapstructure:"application_protection" yaml:"application_protection,omitempty"`
+	EmergencyStop         EmergencyStopConfig         `mapstructure:"emergency_stop"   yaml:"emergency_stop,omitempty"`
 	Notifications         NotificationsConfig         `mapstructure:"notifications"    yaml:"notifications,omitempty"`
 	// Managed configures the local UDS gRPC server consumed by AVC
 	// (Cisco Secure Client). Only active when ManagedIPCEnabled()
@@ -1783,6 +1784,18 @@ type CiscoAIDefenseConfig struct {
 	// the gateway's config manager sets with the endpoint, never read from
 	// config.yaml, so a user cannot select the contract.
 	aiDefenseGeneration string
+	// aoProxyEndpoint is runtime state from the trusted Secure Client overlay.
+	aoProxyEndpoint string
+}
+
+// SetAOProxyEndpoint records the managed AO proxy origin for this generation.
+func (c *CiscoAIDefenseConfig) SetAOProxyEndpoint(origin string) {
+	c.aoProxyEndpoint, _ = managedAOProxyOrigin(origin)
+}
+
+// AOProxyEndpoint returns the managed AO proxy origin.
+func (c *CiscoAIDefenseConfig) AOProxyEndpoint() string {
+	return c.aoProxyEndpoint
 }
 
 // SetAIDefenseGeneration records the AI Defense generation the Secure Client
@@ -3490,6 +3503,7 @@ func loadConfigSourceCheckedWithLayout(
 	cfg.ConfigFilePath = configFile
 	cfg.offlineInspection = inspection
 	cfg.rulePackDirDeclared = viper.InConfig("guardrail.rule_pack_dir")
+	cfg.EmergencyStop.declared = viper.InConfig("emergency_stop")
 	cfg.CheckCustomRulePacks()
 	cfg.openShellPackDirDeclared = viper.InConfig(SandboxKey + ".pack_dir")
 	cfg.legacyConnectorRouteSelectors = legacyConnectorRouteSelectorPaths(viper.Get("observability.destinations"))
@@ -3640,6 +3654,12 @@ func loadConfigSourceCheckedWithLayout(
 	if err := cfg.ValidateIdentityChainSettings(); err != nil {
 		if ReportConfigLoadError != nil {
 			ReportConfigLoadError(context.Background(), "connectors_invalid")
+		}
+		return nil, err
+	}
+	if err := cfg.ValidateEmergencyStop(); err != nil {
+		if ReportConfigLoadError != nil {
+			ReportConfigLoadError(context.Background(), "emergency_stop_invalid")
 		}
 		return nil, err
 	}
@@ -4452,6 +4472,13 @@ func setDefaultsForPlatform(dataDir, goos string, deterministic bool) {
 	viper.SetDefault("application_protection.guardrail.mode", "observe")
 	viper.SetDefault("application_protection.asset_policy.mode", AssetPolicyModeObserve)
 	viper.SetDefault("application_protection.connectors", map[string]any{})
+
+	viper.SetDefault("emergency_stop.enabled", true)
+	viper.SetDefault("emergency_stop.signed_inbox", false)
+	viper.SetDefault("emergency_stop.layers.sandbox", EmergencyStopLayerAuto)
+	viper.SetDefault("emergency_stop.layers.process", EmergencyStopLayerAuto)
+	viper.SetDefault("emergency_stop.layers.kernel", EmergencyStopLayerAuto)
+	viper.SetDefault("emergency_stop.layers.egress", EmergencyStopLayerOff)
 
 	viper.SetDefault("guardrail.enabled", false)
 	viper.SetDefault("guardrail.mode", "observe")

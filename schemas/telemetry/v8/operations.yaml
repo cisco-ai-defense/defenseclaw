@@ -15637,6 +15637,73 @@ groups:
     - control_plane_mutation
     compatibility_profiles:
     - local-observability-v1
+- id: log.emergency_stop.state_changed
+  type: log
+  brief: Canonical emergency_stop.state_changed log identity for engage, release, expire, refuse, and invalid store transitions.
+  stability: stable
+  introduced_in: telemetry-registry-v5
+  extends:
+  - body.compliance.activity
+  attributes:
+  - ref: defenseclaw.emergency_stop.action
+    requirement_level: required
+  - ref: defenseclaw.emergency_stop.directive_id
+    requirement_level: recommended
+  - ref: defenseclaw.emergency_stop.directive_ids
+    requirement_level: recommended
+  - ref: defenseclaw.emergency_stop.epoch
+    requirement_level: required
+  - ref: defenseclaw.emergency_stop.mode
+    requirement_level: recommended
+  - ref: defenseclaw.emergency_stop.count
+    requirement_level: recommended
+  body_fields: []
+  log:
+    event_name: emergency_stop.state_changed
+  x-defenseclaw:
+    bucket: compliance.activity
+    family_schema_version: 1
+    outcome_requirement: required
+    allowed_outcomes:
+    - applied
+    - completed
+    - failed
+    - rejected
+    route_selector: true
+    mandatory_floor:
+    - control_plane_mutation
+    compatibility_profiles:
+    - local-observability-v1
+- id: log.emergency_stop.layer_state
+  type: log
+  brief: Canonical emergency_stop.layer_state log identity emitted when an enforcement layer changes readiness or degrades.
+  stability: stable
+  introduced_in: telemetry-registry-v5
+  extends:
+  - body.platform.health
+  attributes:
+  - ref: defenseclaw.emergency_stop.layer
+    requirement_level: required
+  - ref: defenseclaw.emergency_stop.layer_state
+    requirement_level: required
+  - ref: defenseclaw.emergency_stop.epoch
+    requirement_level: recommended
+  body_fields: []
+  log:
+    event_name: emergency_stop.layer_state
+  x-defenseclaw:
+    bucket: platform.health
+    family_schema_version: 1
+    outcome_requirement: required
+    allowed_outcomes:
+    - completed
+    - failed
+    - partial
+    route_selector: true
+    mandatory_floor:
+    - durable_health_transition
+    compatibility_profiles:
+    - local-observability-v1
 - id: log.config.secret.changed
   type: log
   brief: 'Canonical config.secret.changed log identity; one record per protected credential set or removed on a standalone managed device. It never carries the value or a hash of it.'
@@ -18269,6 +18336,16 @@ producer_identity_sets:
   - event_name: config.secret.change_failed
     bucket: compliance.activity
     family: log.config.secret.change_failed
+- id: identity_set.emergency_stop_state_changed
+  identities:
+  - event_name: emergency_stop.state_changed
+    bucket: compliance.activity
+    family: log.emergency_stop.state_changed
+- id: identity_set.emergency_stop_enforcement_summary
+  identities:
+  - event_name: emergency_stop.enforcement_summary
+    bucket: enforcement.action
+    family: log.emergency_stop.enforcement_summary
 - id: identity_set.fleet_alert
   identities:
   - event_name: fleet.alert
@@ -22962,4 +23039,76 @@ producer_mappings:
   companion_rules: []
   compatibility:
     introduced_in: telemetry-registry-v2
+    disposition: translate_to_v8
+- producer: audit_action
+  key: emergency-stop-engage
+  source: internal/audit/actions.go
+  event_name_policy: context_required
+  allowed_context_identity_set: identity_set.emergency_stop_state_changed
+  severity_policy: canonical_or_info
+  mandatory_rules:
+  - control_plane_mutation
+  companion_rules: []
+  compatibility:
+    introduced_in: telemetry-registry-v5
+    disposition: translate_to_v8
+- producer: audit_action
+  key: emergency-stop-release
+  source: internal/audit/actions.go
+  event_name_policy: context_required
+  allowed_context_identity_set: identity_set.emergency_stop_state_changed
+  severity_policy: canonical_or_info
+  mandatory_rules:
+  - control_plane_mutation
+  companion_rules: []
+  compatibility:
+    introduced_in: telemetry-registry-v5
+    disposition: translate_to_v8
+- producer: audit_action
+  key: emergency-stop-expire
+  source: internal/audit/actions.go
+  event_name_policy: context_required
+  allowed_context_identity_set: identity_set.emergency_stop_state_changed
+  severity_policy: canonical_or_info
+  mandatory_rules:
+  - control_plane_mutation
+  companion_rules: []
+  compatibility:
+    introduced_in: telemetry-registry-v5
+    disposition: translate_to_v8
+- producer: audit_action
+  key: emergency-stop-refuse
+  source: internal/audit/actions.go
+  event_name_policy: context_required
+  allowed_context_identity_set: identity_set.emergency_stop_state_changed
+  severity_policy: canonical_or_info
+  mandatory_rules:
+  - control_plane_mutation
+  companion_rules: []
+  compatibility:
+    introduced_in: telemetry-registry-v5
+    disposition: translate_to_v8
+- producer: audit_action
+  key: emergency-stop-invalid
+  source: internal/audit/actions.go
+  event_name_policy: context_required
+  allowed_context_identity_set: identity_set.emergency_stop_state_changed
+  severity_policy: failure_or_source
+  mandatory_rules:
+  - control_plane_mutation
+  companion_rules: []
+  compatibility:
+    introduced_in: telemetry-registry-v5
+    disposition: translate_to_v8
+- producer: audit_action
+  key: emergency-stop-enforced
+  source: internal/audit/actions.go
+  event_name_policy: context_required
+  allowed_context_identity_set: identity_set.emergency_stop_enforcement_summary
+  severity_policy: canonical_or_info
+  mandatory_rules:
+  - enforced_outcome
+  companion_rules: []
+  compatibility:
+    introduced_in: telemetry-registry-v5
     disposition: translate_to_v8

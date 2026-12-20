@@ -211,6 +211,9 @@ func (a *APIServer) handleInspectRequest(w http.ResponseWriter, r *http.Request)
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
+	if a.emergencyStopInspect(w, r, "/api/v1/inspect/request", "inspect-request-block", "pre-request", "") {
+		return
+	}
 	if a.refuseProfileInspect(w, r, "/api/v1/inspect/request", "inspect-request-block", "pre-request") {
 		return
 	}
@@ -235,8 +238,9 @@ func (a *APIServer) handleInspectRequest(w http.ResponseWriter, r *http.Request)
 
 	var verdict *ToolInspectVerdict
 	if managedAIDOnly {
+		stepCtx := withAgentInspectStep(r.Context(), agentInspectStep{hookPoint: agentHookPreModel, stepType: agentStepModelInput})
 		verdict = a.inspectManagedAIDOnly(
-			deferManagedAIDFailOpenAccounting(r.Context()), "message", req.Content,
+			deferManagedAIDFailOpenAccounting(stepCtx), "message", req.Content,
 		)
 	} else {
 		ruleFindings, err := scanWithTimeout(r.Context(), req.Content, "user-request", a.inspectScanBudget())
@@ -321,6 +325,9 @@ func (a *APIServer) handleInspectResponse(w http.ResponseWriter, r *http.Request
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
+	if a.emergencyStopInspect(w, r, "/api/v1/inspect/response", "inspect-response-block", "post-response", "") {
+		return
+	}
 	if a.refuseProfileInspect(w, r, "/api/v1/inspect/response", "inspect-response-block", "post-response") {
 		return
 	}
@@ -345,8 +352,9 @@ func (a *APIServer) handleInspectResponse(w http.ResponseWriter, r *http.Request
 
 	var verdict *ToolInspectVerdict
 	if managedAIDOnly {
+		stepCtx := withAgentInspectStep(r.Context(), agentInspectStep{hookPoint: agentHookPostModel, stepType: agentStepModelOutput})
 		verdict = a.inspectManagedAIDOnly(
-			deferManagedAIDFailOpenAccounting(r.Context()), "message", req.Content,
+			deferManagedAIDFailOpenAccounting(stepCtx), "message", req.Content,
 		)
 	} else {
 		ruleFindings, err := scanWithTimeout(r.Context(), req.Content, "llm-response", a.inspectScanBudget())
@@ -414,6 +422,9 @@ func (a *APIServer) handleInspectToolResponse(w http.ResponseWriter, r *http.Req
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
+	if a.emergencyStopInspect(w, r, "/api/v1/inspect/tool-response", "inspect-tool-response-block", "tool", "") {
+		return
+	}
 	if a.refuseProfileInspect(w, r, "/api/v1/inspect/tool-response", "inspect-tool-response-block", "tool") {
 		return
 	}
@@ -425,6 +436,9 @@ func (a *APIServer) handleInspectToolResponse(w http.ResponseWriter, r *http.Req
 	}
 	if req.Tool == "" {
 		a.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "tool is required"})
+		return
+	}
+	if a.emergencyStopInspect(w, r, "/api/v1/inspect/tool-response", "inspect-tool-response-block", req.Tool, req.Tool) {
 		return
 	}
 
@@ -450,8 +464,9 @@ func (a *APIServer) handleInspectToolResponse(w http.ResponseWriter, r *http.Req
 		if strings.TrimSpace(outputStr) != "" {
 			aidContent = fmt.Sprintf("Tool call: %s\n%s", req.Tool, outputStr)
 		}
+		stepCtx := withAgentInspectStep(r.Context(), agentToolResultStep(r.Context(), req.Tool, "", outputStr))
 		verdict = a.inspectManagedAIDOnly(
-			deferManagedAIDFailOpenAccounting(r.Context()), "message", aidContent,
+			deferManagedAIDFailOpenAccounting(stepCtx), "message", aidContent,
 		)
 	default:
 		cfg := a.decisionConfig(r.Context())

@@ -33,8 +33,8 @@ def test_ci_shards_python_once_and_does_not_repeat_unified_corpus() -> None:
     exhaustive = (ROOT / ".github/workflows/telemetry-registry.yml").read_text(encoding="utf-8")
 
     assert "name: Python Test (shard ${{ matrix.shard }})" in workflow
-    assert "shard: [0, 1, 2, 3]" in workflow
-    assert "PYTHON_TEST_SHARDS: 4" in workflow
+    assert "shard: [0, 1, 2, 3, 4, 5, 6, 7]" in workflow
+    assert "PYTHON_TEST_SHARDS: 8" in workflow
     assert "-n auto --dist=worksteal" in workflow
     assert "python3 scripts/python_test_shards.py" in workflow
     assert "--timings scripts/test-timings/python-linux.json" in workflow
@@ -53,7 +53,7 @@ def test_ci_shards_python_once_and_does_not_repeat_unified_corpus() -> None:
     assert "needs: [changes, python-test, python-lint]" in workflow
     assert workflow.count("run: make py-lint") == 1
     assert "pattern: python-coverage-part-*" in workflow
-    assert 'test "${#coverage_parts[@]}" -eq 4' in workflow
+    assert 'test "${#coverage_parts[@]}" -eq 8' in workflow
     assert ".venv/bin/coverage combine" in workflow
     assert "run: make test" not in workflow
 
@@ -81,7 +81,7 @@ def test_windows_shards_never_carry_the_exhaustive_telemetry_suites() -> None:
     assert "env" not in shard_job or "WINDOWS_TELEMETRY_REGISTRY_MODE" not in shard_job["env"]
     shard_step = next(step for step in shard_job["steps"] if "python_test_shards.py" in step.get("run", ""))
     shard_run = shard_step["run"]
-    assert "'scripts/python_test_shards.py', '--shard-count', '6'" in shard_run
+    assert "'scripts/python_test_shards.py', '--shard-count', '8'" in shard_run
     assert "'-n', 'auto', '--dist=worksteal'" in shard_run
     for test_file in exhaustive_files:
         assert f"'{test_file}'" in shard_run
@@ -123,6 +123,7 @@ def test_windows_shards_never_carry_the_exhaustive_telemetry_suites() -> None:
     pytest_timeout = int(re.search(r"-TimeoutSeconds (\d+)", run).group(1))
     assert pytest_timeout < int(telemetry_job["timeout-minutes"]) * 60
     assert "windows-telemetry-registry" in jobs["windows-native-required"]["needs"]
+    assert "windows-python-splunk" in jobs["windows-native-required"]["needs"]
 
 
 def test_ci_preserves_make_test_context_without_repeating_test_work() -> None:
@@ -161,7 +162,7 @@ def test_ci_shards_slow_gateway_package_and_combines_go_coverage(tmp_path, capsy
     assert "--package-dir internal/audit" in workflow
     assert "name: Go Test (remaining packages / shard ${{ matrix.shard }})" in workflow
     assert "GO_PACKAGE_SHARD: ${{ matrix.shard }}" in workflow
-    assert "GO_PACKAGE_SHARDS: 32" in workflow
+    assert "GO_PACKAGE_SHARDS: 48" in workflow
     assert "GO_TEST_SHARDS: 88" in workflow
     assert "GO_TEST_SHARDS: 14" in workflow
     assert "GO_TEST_SHARDS: 84" in workflow
@@ -191,7 +192,7 @@ def test_ci_shards_slow_gateway_package_and_combines_go_coverage(tmp_path, capsy
         len(jobs[name]["strategy"]["matrix"]["shard"])
         for name in ("go-test-gateway-coverage", "go-test-audit", "go-test-other")
     )
-    assert profiles == 78
+    assert profiles == 94
     # The frozen-gateway job adds one more profile (it runs the three tests
     # that no longer run in the shards); PRs omit the 40 duplicate gateway
     # coverage shards (39 parts) while main/nightly/dispatch run all 79.
@@ -606,9 +607,10 @@ def test_connector_matrix_runs_the_gateway_matrix_tests_in_guarded_parts() -> No
     include = job["strategy"]["matrix"]["include"]
     assert include[0] == {"part": "packages", "label": "packages and CLI"}
     assert include[1:5] == [{"part": f"gateway-{i}", "label": f"gateway {i + 1} of 4"} for i in range(4)]
-    assert [entry["part"] for entry in include[5:]] == ["0", "1", "2", "3"]
+    assert [entry["part"] for entry in include[5:]] == ["0", "1", "2", "3", "4", "5"]
     run = next(step["run"] for step in job["steps"] if "connector-matrix-test" in step.get("run", ""))
     assert "CONNECTOR_MATRIX_GATEWAY_PARTS=4" in run
+    assert "CONNECTOR_MATRIX_CONNECTOR_PARTS=6" in run
     makefile = (ROOT / "Makefile").read_text(encoding="utf-8")
     packages = makefile.split("else ifeq ($(CONNECTOR_MATRIX_PART),packages)", 1)[1].split("else ifneq", 1)[0]
     assert "./internal/gateway" not in packages
@@ -732,3 +734,38 @@ def test_windows_enterprise_lane_parts_run_every_step_once(job_id: str) -> None:
     assert ("-UpgradeFrom" in lanes[0]["run"]) is (lane == "upgrade")
     uploads = [step for step in job["steps"] if str(step.get("uses", "")).startswith("actions/upload-artifact@")]
     assert uploads and all("${{ matrix.key }}" in step["with"]["name"] for step in uploads)
+
+
+def test_run_powershell_applies_windows_ci_timeout_floor(monkeypatch: pytest.MonkeyPatch) -> None:
+    from tests import helpers
+
+    recorded: list[dict] = []
+
+    def fake_run(cmd, **kwargs):
+        recorded.append(kwargs)
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr(helpers, "POWERSHELL", "powershell.exe")
+    monkeypatch.setattr(helpers.subprocess, "run", fake_run)
+
+    monkeypatch.setattr(helpers.sys, "platform", "win32")
+    monkeypatch.setenv("CI", "true")
+    helpers.run_powershell(["-Command", "1"], timeout=30)
+    helpers.run_powershell(["-Command", "1"], timeout=120)
+    helpers.run_powershell(["-Command", "1"])
+
+    monkeypatch.delenv("CI", raising=False)
+    helpers.run_powershell(["-Command", "1"], timeout=30)
+
+    monkeypatch.setattr(helpers.sys, "platform", "linux")
+    monkeypatch.setenv("CI", "true")
+    helpers.run_powershell(["-Command", "1"], timeout=30)
+
+    assert [call.get("timeout") for call in recorded] == [90, 120, None, 30, 30]
+
+
+def test_windows_ci_paths_script_excludes_ephemeral_roots_only_on_hosted_runners() -> None:
+    script = (ROOT / "scripts/initialize-windows-native-ci-paths.ps1").read_text(encoding="utf-8")
+    assert "if ($env:RUNNER_ENVIRONMENT -eq 'github-hosted')" in script
+    assert "Add-MpPreference -ExclusionPath $exclusions -ErrorAction Stop" in script
+    assert script.index("if ($env:RUNNER_ENVIRONMENT -eq 'github-hosted')") < script.index("Add-MpPreference")

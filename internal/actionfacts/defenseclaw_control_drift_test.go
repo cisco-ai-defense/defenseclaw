@@ -181,6 +181,9 @@ func TestDefenseClawStopVerbsFollowTheCLI(t *testing.T) {
 		}
 	}
 	known["disable"] = true
+	// `emergency-stop release` disables an active Emergency Stop and is
+	// classified explicitly in judgeDefenseClawCLI.
+	known["release"] = true
 	snapshot := filepath.Join("testdata", "defenseclaw_cli_commands.txt")
 	if os.Getenv("DEFENSECLAW_WRITE_CLI_SNAPSHOT") == "1" {
 		var neutral []string

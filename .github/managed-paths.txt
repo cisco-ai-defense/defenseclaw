@@ -132,7 +132,18 @@ internal/gateway/sandbox_availability.go
 internal/gateway/inventory_events.go
 internal/gateway/inventory_mcp_tools.go
 internal/gateway/cisco_inspect_defense_claw_user.go
+internal/gateway/hook_guardrail_outcome_v8.go
+internal/gateway/sidecar_observability_v8_bootstrap.go
 internal/config/env_config.go
+internal/config/observability_v8_compile.go
+internal/observability/destinations/otlp_generation.go
+internal/observability/destinations/otlp/canonical_consumer.go
+internal/observability/destinations/otlp/canonical_projection.go
+internal/observability/destinations/otlp/projected_traces.go
+internal/observability/runtime/generated_trace.go
+internal/telemetry/provider_v8.go
+internal/telemetry/provider_v8_canary.go
+internal/telemetry/provider_v8_span_handoff.go
 internal/hookcli/hook.go
 internal/gateway/connector/hookexec/
 internal/gateway/connector/user_state_ownership.go
@@ -152,6 +163,16 @@ internal/sandbox/sandboxapi/types.go
 internal/sandbox/sandboxcli/doctor.go
 internal/sandbox/sandboxcli/lifecycle.go
 internal/sandbox/sandboxcli/run.go
+
+# Emergency Stop: one store, latch and writer for the managed administrator
+# command (enterprise emergency-stop), the managed gateway's read-only gate and
+# the per-user CLI that runs the same Go commands.
+internal/emergencystop/
+internal/gateway/emergency_stop*.go
+internal/cli/emergency_stop*.go
+internal/config/emergency_stop*.go
+internal/acp/emergency_latch*.go
+cli/defenseclaw/commands/cmd_emergency_stop.py
 
 # The shared OpenCode adapter is embedded into the managed plugin too.
 internal/opencodebridge/

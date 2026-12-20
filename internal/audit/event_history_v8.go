@@ -1409,6 +1409,12 @@ func projectedCompatibilityTarget(payload map[string]any) string {
 	if subsystem, _ := payload["defenseclaw.health.subsystem"].(string); subsystem == string(gatewaylog.SubsystemOpenShell) {
 		return subsystem
 	}
+	if layer, _ := payload["defenseclaw.emergency_stop.layer"].(string); strings.TrimSpace(layer) != "" {
+		return strings.TrimSpace(layer)
+	}
+	if esAction, _ := payload["defenseclaw.emergency_stop.action"].(string); strings.TrimSpace(esAction) != "" {
+		return "emergency-stop"
+	}
 	return ""
 }
 
@@ -1446,6 +1452,43 @@ func projectedCompatibilityDetails(payload map[string]any, fallback, connector s
 			details += "; " + recovery
 		}
 		return details
+	}
+	if fallback == observability.TelemetryEventEmergencyStopStateChanged {
+		var parts []string
+		for _, field := range []struct{ key, name string }{
+			{"defenseclaw.emergency_stop.action", "action"},
+			{"defenseclaw.emergency_stop.epoch", "epoch"},
+			{"defenseclaw.emergency_stop.directive_id", "directive_id"},
+			{"defenseclaw.emergency_stop.mode", "mode"},
+			{"defenseclaw.emergency_stop.count", "count"},
+		} {
+			if value, present := payload[field.key]; present && value != nil && fmt.Sprint(value) != "" {
+				parts = append(parts, field.name+"="+fmt.Sprint(value))
+			}
+		}
+		if reason := projectedCompatibilityString(payload, "defenseclaw.admin.reason"); reason != "" {
+			parts = append(parts, fmt.Sprintf("reason=%q", reason))
+		}
+		if len(parts) > 0 {
+			return strings.Join(parts, " ")
+		}
+	}
+	if fallback == observability.TelemetryEventEmergencyStopEnforcementSummary {
+		var parts []string
+		for _, field := range []struct{ key, name string }{
+			{"defenseclaw.emergency_stop.layer", "layer"},
+			{"defenseclaw.emergency_stop.mode", "mode"},
+			{"defenseclaw.emergency_stop.count", "count"},
+			{"defenseclaw.emergency_stop.epoch", "epoch"},
+			{"defenseclaw.emergency_stop.directive_id", "directive_id"},
+		} {
+			if value, present := payload[field.key]; present && value != nil && fmt.Sprint(value) != "" {
+				parts = append(parts, field.name+"="+fmt.Sprint(value))
+			}
+		}
+		if len(parts) > 0 {
+			return strings.Join(parts, " ")
+		}
 	}
 	for _, field := range []string{"message", "description", "reason"} {
 		if value, ok := payload[field].(string); ok && value != "" {

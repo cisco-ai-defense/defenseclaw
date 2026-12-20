@@ -352,6 +352,14 @@ ACTION_FLEET_DEVICE_KEY_ROTATED: Final[str]  = "fleet.device.key_rotated"
 ACTION_FLEET_DEVICE_CREDENTIAL_PROVISION_AUTHORIZED: Final[str] = "fleet.device.credential_provision_authorized"
 ACTION_FLEET_DEVICE_DECOMMISSION_AUTHORIZED: Final[str] = "fleet.device.decommission_authorized"
 
+# Local Emergency Stop lifecycle and out-of-band enforcement rows.
+ACTION_EMERGENCY_STOP_ENGAGE: Final[str]   = "emergency-stop-engage"
+ACTION_EMERGENCY_STOP_RELEASE: Final[str]  = "emergency-stop-release"
+ACTION_EMERGENCY_STOP_EXPIRE: Final[str]   = "emergency-stop-expire"
+ACTION_EMERGENCY_STOP_REFUSE: Final[str]   = "emergency-stop-refuse"
+ACTION_EMERGENCY_STOP_INVALID: Final[str]  = "emergency-stop-invalid"
+ACTION_EMERGENCY_STOP_ENFORCED: Final[str] = "emergency-stop-enforced"
+
 
 ALL_ACTIONS: Final[tuple[str, ...]] = (
     ACTION_INIT,
@@ -601,6 +609,12 @@ ALL_ACTIONS: Final[tuple[str, ...]] = (
     ACTION_FLEET_DEVICE_KEY_ROTATED,
     ACTION_FLEET_DEVICE_CREDENTIAL_PROVISION_AUTHORIZED,
     ACTION_FLEET_DEVICE_DECOMMISSION_AUTHORIZED,
+    ACTION_EMERGENCY_STOP_ENGAGE,
+    ACTION_EMERGENCY_STOP_RELEASE,
+    ACTION_EMERGENCY_STOP_EXPIRE,
+    ACTION_EMERGENCY_STOP_REFUSE,
+    ACTION_EMERGENCY_STOP_INVALID,
+    ACTION_EMERGENCY_STOP_ENFORCED,
 )
 
 

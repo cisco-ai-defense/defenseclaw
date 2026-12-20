@@ -1,0 +1,57 @@
+# Drains the signed Emergency Stop inbox once: verifies every envelope
+# against <etc>/trust/emergency-stop-anchors.json, commits it through the
+# single emergency-stop writer (state.json, then the public latch), pokes the
+# gateway, and archives it to processed/ or rejected/ with a receipt.
+# Started by defenseclaw-emergency-stop.path.
+
+[Unit]
+Description=Ingest signed DefenseClaw Emergency Stop directives
+Documentation=https://cisco-ai-defense.github.io/defenseclaw/docs/enterprise/linux/
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+Environment=DEFENSECLAW_HOME=/var/lib/defenseclaw
+Environment=DEFENSECLAW_CONFIG=/etc/defenseclaw/config.yaml
+Environment=DEFENSECLAW_DEPLOYMENT_MODE=managed_enterprise
+Environment=DEFENSECLAW_ENTERPRISE_PROFILE=standalone
+ExecStart=/opt/defenseclaw/bin/defenseclaw-gateway enterprise emergency-stop ingest --inbox --json
+# A drain waits up to 30s for an in-progress dot-file and 5s per store lock.
+TimeoutStartSec=2min
+UMask=0077
+
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectClock=true
+ProtectControlGroups=true
+ProtectHostname=true
+ProtectKernelLogs=true
+ProtectKernelModules=true
+ProtectKernelTunables=true
+ProtectProc=invisible
+ReadOnlyPaths=/opt/defenseclaw
+# /etc/defenseclaw: the emergency-stop store and inbox, and the public latch
+# (/etc/defenseclaw/emergency-stop-latch, written by an atomic rename in that
+# folder). /var/lib/defenseclaw-enterprise: the dedicated emergency-stop
+# lock. /var/lib/defenseclaw-hook-guardian: the guardian enforcement queue.
+ReadWritePaths=/etc/defenseclaw /var/lib/defenseclaw-enterprise /var/lib/defenseclaw-hook-guardian
+# CAP_SYS_PTRACE (bounding set only, like the hook guardian's): under
+# ProtectProc=invisible the process layer's first sweep of an engaged
+# contain or terminate needs it to see other accounts' /proc/<pid> and read
+# /proc/<pid>/exe before it freezes or ends a verified agent. ~@debug below
+# still refuses ptrace(2) itself.
+CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH CAP_FOWNER CAP_KILL CAP_SYS_PTRACE
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+RemoveIPC=true
+LockPersonality=true
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@clock @cpu-emulation @debug @module @mount @obsolete @raw-io @reboot @swap
+SystemCallErrorNumber=EPERM

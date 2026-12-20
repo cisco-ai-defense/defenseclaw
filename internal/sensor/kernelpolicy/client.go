@@ -135,6 +135,9 @@ type guardedClient struct {
 	inner    Client
 	allowed  map[string]bool
 	mayTouch func(name string) bool
+	// emergencyOnly limits Add to emergency-family policies (consume's
+	// Emergency Stop pass, guardEmergency).
+	emergencyOnly bool
 }
 
 func guard(inner Client, mode Mode, mayTouch func(string) bool) guardedClient {
@@ -169,6 +172,11 @@ func (g guardedClient) ListTracingPolicies(ctx context.Context) ([]LoadedPolicy,
 func (g guardedClient) AddTracingPolicy(ctx context.Context, yaml []byte) error {
 	if err := g.check(RPCAdd); err != nil {
 		return err
+	}
+	if g.emergencyOnly {
+		if err := emergencyOnlyAdd(yaml); err != nil {
+			return err
+		}
 	}
 	return g.inner.AddTracingPolicy(ctx, yaml)
 }

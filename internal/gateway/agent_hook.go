@@ -209,15 +209,16 @@ func hookActionCommandAuditExtra(req agentHookRequest, home string) map[string]s
 }
 
 type agentHookResponse struct {
-	Action            string                 `json:"action"`
-	RawAction         string                 `json:"raw_action,omitempty"`
-	Severity          string                 `json:"severity"`
-	Reason            string                 `json:"reason,omitempty"`
-	Findings          []string               `json:"findings,omitempty"`
-	Mode              string                 `json:"mode"`
-	WouldBlock        bool                   `json:"would_block"`
-	AdditionalContext string                 `json:"additional_context,omitempty"`
-	HookOutput        map[string]interface{} `json:"hook_output,omitempty"`
+	agentInspectSSPResults string
+	Action                 string                 `json:"action"`
+	RawAction              string                 `json:"raw_action,omitempty"`
+	Severity               string                 `json:"severity"`
+	Reason                 string                 `json:"reason,omitempty"`
+	Findings               []string               `json:"findings,omitempty"`
+	Mode                   string                 `json:"mode"`
+	WouldBlock             bool                   `json:"would_block"`
+	AdditionalContext      string                 `json:"additional_context,omitempty"`
+	HookOutput             map[string]interface{} `json:"hook_output,omitempty"`
 	// KernelBlocksTold are the ids of the kernel denials the answer told the
 	// agent of, for the audit row (kernel_blocks_told); never on the wire.
 	KernelBlocksTold []string `json:"-"`
@@ -1169,9 +1170,14 @@ func (a *APIServer) handleAgentHook(connectorName string) http.HandlerFunc {
 			req.ToolCallUnparsed = copilotCallsUnproven(req, nativeCalls, writeProofCWD,
 				hookActiveHome(r.Context()), copilotManagedPatchEvidence(r.Context()))
 		}
+		// Local Emergency Stop pre-gate runs before profile refusal and all
+		// evaluation lanes, flowing through finalizeAgentHookAnswer.
+		resp, gated := a.emergencyStopHook(ctx, profile, connectorName, req, b, payload, nativeCalls)
 		// An uncertain identity refuses before any profile-specific gate can
 		// replace its missing-fact explanation.
-		resp, gated := a.refuseProfileHook(ctx, profile, connectorName, req, b, payload)
+		if !gated {
+			resp, gated = a.refuseProfileHook(ctx, profile, connectorName, req, b, payload)
+		}
 		quarantineEligible := !gated && a.secureClientHookQuarantineEligible(ctx, req, rawBody, registeredEvent)
 		quarantineVerified := false
 		if quarantineEligible {
@@ -4270,6 +4276,7 @@ func (a *APIServer) evaluateAgentHook(ctx context.Context, req agentHookRequest)
 	resp.RuleIDs = hookResponseRuleIDs(evalCtx.RuleIDs, rawActionBeforeAssets, assetDecisions)
 	resp.RuleNames = hookResponseRuleNames(resp.RuleIDs, evalCtx)
 	resp.RedactionEnabled = verdict.RedactionEnabled
+	resp.agentInspectSSPResults = verdict.agentInspectSSPResults
 	resp.laneVerdict = verdict.laneVerdict
 	resp.SuppressNotification = hookNotificationCoveredByAssetPolicy(rawActionBeforeAssets, assetDecisions)
 	resp.aiDefenseEnforced = aiDefenseEnforced && resp.Action == "block"

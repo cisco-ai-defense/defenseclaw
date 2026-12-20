@@ -171,6 +171,10 @@ type inspectCall struct {
 	// failure otherwise. nil: nothing is reported (every client but the
 	// standalone AI Defense client, whose outcomes feed /health).
 	onOutcome func(error)
+	// normalize maps a 200 response body to a verdict. nil:
+	// normalizeCiscoResponse (the v1 response shape). A nil verdict means
+	// the body is malformed: the call fails as an invalid response.
+	normalize func(map[string]interface{}) *ScanVerdict
 }
 
 // doInspectHTTP executes an AID inspection HTTP call, applying the shared
@@ -371,13 +375,28 @@ func doInspectHTTP(ctx context.Context, runtime hookLifecycleMetricV8Runtime, ca
 			report(errors.New("response is not valid JSON"))
 			return nil
 		}
+		normalize := call.normalize
+		if normalize == nil {
+			normalize = normalizeCiscoResponse
+		}
+		verdict := normalize(data)
+		if verdict == nil {
+			EmitCiscoError(ctx, gatewaylog.ErrCodeInvalidResponse, ciscoInspectNoVerdictDetail)
+			recordCiscoInspectV8(ctx, runtime, elapsed, observability.OutcomeFailed, gatewaylog.ErrCodeInvalidResponse)
+			report(errors.New(ciscoInspectNoVerdictDetail))
+			return nil
+		}
 		recordCiscoInspectV8(ctx, runtime, elapsed, observability.OutcomeCompleted, "")
 		report(nil)
-		return normalizeCiscoResponse(data)
+		return verdict
 	}
 	report(errors.New("no verdict after retrying"))
 	return nil
 }
+
+// ciscoInspectNoVerdictDetail is the diagnostic of a 200 response that names
+// no action the client handles. It names no payload content.
+const ciscoInspectNoVerdictDetail = "response named no action this client handles"
 
 // ciscoInspectHTTPStatusError retains the status so a cached format check can
 // distinguish shape validation from an unavailable inspection endpoint.
@@ -587,8 +606,15 @@ func NewCiscoInspectClient(cfg *config.CiscoAIDefenseConfig, dotenvPath string) 
 		endpoint:     endpoint,
 		timeout:      timeout,
 		enabledRules: rules,
-		client:       &http.Client{Timeout: timeout},
+		client:       &http.Client{Timeout: timeout, CheckRedirect: refuseInspectRedirect},
 	}
+}
+
+// refuseInspectRedirect returns a 3xx as the response: a verdict is only read
+// from the configured endpoint, and the step and credential are sent nowhere
+// else.
+func refuseInspectRedirect(*http.Request, []*http.Request) error {
+	return http.ErrUseLastResponse
 }
 
 // ciscoMessageToolCallHasTextForm recognizes the unlabelled text form used by

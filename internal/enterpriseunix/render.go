@@ -23,9 +23,11 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/enterprisehooks"
 	"github.com/defenseclaw/defenseclaw/internal/enterprisepolicy"
 	"github.com/defenseclaw/defenseclaw/internal/managed"
+	"github.com/defenseclaw/defenseclaw/internal/sensor/kernelpolicy"
 	launchdstandalone "github.com/defenseclaw/defenseclaw/packaging/launchd-standalone"
 	systemdunits "github.com/defenseclaw/defenseclaw/packaging/systemd"
 	policyassets "github.com/defenseclaw/defenseclaw/policies"
@@ -40,18 +42,22 @@ const (
 	dropinAgents      = "40-defenseclaw-agent-prefixes.conf"
 	// dropinTetragon carries enterprise.tetragon to the sensor helper.
 	dropinTetragon = "30-defenseclaw-tetragon.conf"
+	// dropinEmergencyStop turns the sensor helper's Emergency Stop kernel
+	// layer off (emergency_stop.layers.kernel: off).
+	dropinEmergencyStop = "35-defenseclaw-emergency-stop.conf"
 )
 
 // renderInputs are the host-specific values rendering needs.
 type renderInputs struct {
-	Account        Account
-	Channel        string
-	Version        string
-	InstalledAt    string
-	Config         *validatedConfig
-	ShirudoStatus  bool
-	Secrets        []string // credential names present in the secrets dir
-	LoadCredential bool
+	Account            Account
+	Channel            string
+	Version            string
+	InstalledAt        string
+	Config             *validatedConfig
+	ShirudoStatus      bool
+	EmergencyStopInbox bool
+	Secrets            []string // credential names present in the secrets dir
+	LoadCredential     bool
 	// MachinePolicy are the connectors the descriptor records as protected
 	// by vendor machine policy.
 	MachinePolicy         []string
@@ -93,6 +99,9 @@ func (e *Env) renderFiles(in renderInputs) ([]desiredFile, error) {
 				if (unit.Name == unitShirudoStatus || unit.Name == unitShirudoTimer) && !in.ShirudoStatus {
 					continue
 				}
+				if isOptionalEmergencyStopUnit(unit.Name) && !in.EmergencyStopInbox {
+					continue
+				}
 				data, err := systemdunits.ReadFile(unit.Name)
 				if err != nil {
 					return nil, fmt.Errorf("embedded unit %s: %w", unit.Name, err)
@@ -120,11 +129,24 @@ func (e *Env) renderFiles(in renderInputs) ([]desiredFile, error) {
 				add(e.Services.DefinitionPath(unit, in.Channel), data, 0o644, root, "unit")
 			}
 		}
+		if in.Channel == ChannelPackage && in.EmergencyStopInbox {
+			for _, name := range []string{unitEmergencyStopPath, unitEmergencyStopService} {
+				unit := Unit{Name: name}
+				data, err := systemdunits.ReadFile(name)
+				if err != nil {
+					return nil, fmt.Errorf("embedded unit %s: %w", name, err)
+				}
+				add(e.Services.DefinitionPath(unit, in.Channel), data, 0o644, root, "unit")
+			}
+		}
 		for _, dropin := range e.renderDropins(in) {
 			add(dropin.Path, dropin.Data, 0o644, root, "dropin")
 		}
 	case "darwin":
 		for _, unit := range e.Services.Units() {
+			if isOptionalEmergencyStopUnit(unit.Name) && !in.EmergencyStopInbox {
+				continue
+			}
 			data, err := launchdstandalone.ReadPlist(unit.Name)
 			if err != nil {
 				return nil, fmt.Errorf("embedded plist %s: %w", unit.Name, err)
@@ -214,7 +236,26 @@ func (e *Env) renderDropins(in renderInputs) []renderedDropin {
 			out = append(out, renderedDropin{Path: dropinPath(unitSensorHelper, dropinTetragon), Data: data})
 		}
 	}
+	// emergency_stop.layers.kernel reaches the helper the same way. Only off
+	// renders a drop-in (the helper's default is on); turning the layer back
+	// on removes it, and the restarted helper loads the store again.
+	if data := emergencyStopKernelDropin(in.Config); data != nil {
+		out = append(out, renderedDropin{Path: dropinPath(unitSensorHelper, dropinEmergencyStop), Data: data})
+	}
 	return out
+}
+
+// emergencyStopKernelDropin renders 35-defenseclaw-emergency-stop.conf when
+// emergency_stop.layers.kernel is off, else nil. The helper then loads no
+// emergency policy and retires one an earlier run loaded.
+func emergencyStopKernelDropin(cfg *validatedConfig) []byte {
+	if cfg == nil || cfg.Loaded == nil || cfg.Loaded.EmergencyStop.EffectiveKernelLayer() != config.EmergencyStopLayerOff {
+		return nil
+	}
+	var b strings.Builder
+	b.WriteString("# Written by the DefenseClaw enterprise lifecycle. Do not edit.\n# emergency_stop.layers.kernel: off\n[Service]\n")
+	fmt.Fprintf(&b, "Environment=%s\n", systemdQuote(kernelpolicy.EnvEmergencyStopKernelLayer+"="+config.EmergencyStopLayerOff))
+	return []byte(b.String())
 }
 
 // guardianWritablePaths are the extra paths the guardian sandbox must allow.

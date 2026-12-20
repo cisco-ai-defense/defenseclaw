@@ -711,6 +711,11 @@ func apiError(err error) error {
 	case sandboxapi.CodeDisabled:
 		return &DisabledError{Message: e.Message + sandboxRuntimeMissing()}
 	case sandboxapi.CodeAdminViolation:
+		if sandboxapi.IsEmergencyStop(e) {
+			// The Emergency Stop sentence is complete: it names the stop,
+			// its reason and that a release lifts it.
+			return &refusalError{text: e.Message, err: e}
+		}
 		if sandboxapi.IsPolicyRefusal(e.Message) {
 			// A managed refusal is complete (sandboxapi.AccessRefusedWhy):
 			// framing it again named the sandbox.admin key (GAP-0508).

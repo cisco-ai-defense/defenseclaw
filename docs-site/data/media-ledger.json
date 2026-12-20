@@ -180,6 +180,16 @@
       "replays": "The setup wizard replay was recorded on 1.0.4 and its picker and prompts were not re-recorded for 1.0.11. The Setup page lists the same steps and flags as text."
     }
   },
+  "guardrail/emergency-stop": {
+    "videos": [
+      "emergency-stop-enterprise"
+    ],
+    "images": [
+      "/images/posters/emergency-stop-enterprise.jpg"
+    ],
+    "demos": [],
+    "replays": 0
+  },
   "guardrail/multi-connector": {
     "videos": [
       "multi-connector"

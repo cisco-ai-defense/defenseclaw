@@ -3464,8 +3464,10 @@ audit_sinks:
         },
         "redaction_profile": "v7-compatible",
     }
-    action_selector = routes[1]["selector"]["actions"]
-    assert len(action_selector) == registered_audit_action_count()
+    action_chunks = [route["selector"]["actions"] for route in routes[1:]]
+    assert action_chunks and all(1 <= len(chunk) <= 256 for chunk in action_chunks)
+    action_selector = [action for chunk in action_chunks for action in chunk]
+    assert len(action_selector) == len(set(action_selector)) == registered_audit_action_count()
     assert "fleet.device.credential_provision_authorized" in action_selector
     assert "fleet.device.decommission_authorized" in action_selector
     assert "setup-redaction-policy" in action_selector

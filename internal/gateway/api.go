@@ -65,6 +65,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/scanoutput"
 	"github.com/defenseclaw/defenseclaw/internal/sensor"
 	"github.com/defenseclaw/defenseclaw/internal/systemd"
+	"github.com/defenseclaw/defenseclaw/internal/telemetry"
 	"github.com/defenseclaw/defenseclaw/internal/version"
 	"github.com/defenseclaw/defenseclaw/internal/watcher"
 	"github.com/defenseclaw/defenseclaw/internal/winpath"
@@ -117,6 +118,9 @@ type APIServer struct {
 	// reader before the server starts, for hook decision tests.
 	secureClientQuarantineProjection func() (agentquarantine.HookProjection, bool)
 	secureClientQuarantineWork       hookWorkCancellation
+	// emergencyStop holds the live lock-free Emergency Stop runtime shared
+	// across hooks, inspect, evaluate, ACP, and loopback admin routes.
+	emergencyStop *EmergencyStopRuntime
 	// installWindowWarned is set once this per-user gateway has logged the
 	// install-window warning of strictInstallWindowGate; it clears when a
 	// call finds no install lock.
@@ -378,33 +382,29 @@ type APIServer struct {
 	codexAdditionalContextOrder []codexAdditionalContextEntry
 	// claudeCodePreActionEvals lets a Claude Code PermissionRequest reuse
 	// the evaluation of its PreToolUse instead of alerting twice.
-	claudeCodePreActionEvals          claudeCodePreActionEvalCache
-	rawTelemetryMu                    sync.RWMutex
-	rawTelemetryDedupe                *rawTelemetryDeduper
-	llmPromptMu                       sync.Mutex
-	llmPromptBySourceSession          map[string]string
-	llmPromptBySourceSessionOrder     []string
-	llmPromptBySourceSessionTurn      map[string]string
-	llmPromptBySourceSessionTurnOrder []string
-	hookLLMSpanPrompts                map[string]hookLLMSpanPrompt
-	hookLLMSpanPromptOrder            []string
-	hookLLMSpanUsage                  map[string]hookLLMSpanUsage
-	hookLLMSpanUsageOrder             []string
-	hookLifecycleTransitions          map[string]struct{}
-	hookLifecycleTransitionOrder      []string
-	hookReportedCostTotals            map[string]float64
-	hookReportedCostTotalOrder        []string
-	hookToolInvocations               map[string][]hookToolInvocation
-	hookToolInvocationOrder           []string
-	hookSpawnLineageMu                sync.Mutex
-	hookSpawnIntents                  map[string]hookSpawnIntent
-	hookSpawnIntentOrder              []string
-	hookSpawnTakenCalls               map[string]time.Time
-	hookChildThreads                  map[string]hookChildThread
-	hookChildThreadOrder              []string
-	copilotSubagents                  []copilotPendingSubagent
-	hookSessionStates                 map[string]hookSessionState
-	hookSessionStateOrder             []string
+	claudeCodePreActionEvals     claudeCodePreActionEvalCache
+	rawTelemetryMu               sync.RWMutex
+	rawTelemetryDedupe           *rawTelemetryDeduper
+	llmPromptMu                  sync.Mutex
+	hookLLMSpanPrompts           map[hookPromptScope]pendingHookPrompts
+	hookLLMSpanPromptOrder       []hookPromptScope
+	hookLLMSpanUsage             map[string]hookLLMSpanUsage
+	hookLLMSpanUsageOrder        []string
+	hookLifecycleTransitions     map[string]struct{}
+	hookLifecycleTransitionOrder []string
+	hookReportedCostTotals       map[string]float64
+	hookReportedCostTotalOrder   []string
+	hookToolInvocations          map[string][]hookToolInvocation
+	hookToolInvocationOrder      []string
+	hookSpawnLineageMu           sync.Mutex
+	hookSpawnIntents             map[string]hookSpawnIntent
+	hookSpawnIntentOrder         []string
+	hookSpawnTakenCalls          map[string]time.Time
+	hookChildThreads             map[string]hookChildThread
+	hookChildThreadOrder         []string
+	copilotSubagents             []copilotPendingSubagent
+	hookSessionStates            map[string]hookSessionState
+	hookSessionStateOrder        []string
 	// hookLifecycleHistoryRead holds the session keys whose signed lifecycle
 	// history this process has read once (restoreHookSessionLifecycle).
 	hookLifecycleHistoryRead      map[string]struct{}
@@ -1545,6 +1545,10 @@ func (a *APIServer) Run(ctx context.Context) error {
 		mux.HandleFunc("/api/v1/guardrail/profiles/resolve", awaitConfigReload(a.handleGuardrailProfileResolve))
 		// enterprise identity refresh (root or SYSTEM, managed only).
 		mux.HandleFunc(identityRefreshPath, awaitConfigReload(a.handleIdentityRefresh))
+		// Local Emergency Stop status/write/reload/enforcement routes (excluded on Secure Client in M1-M4).
+		mux.HandleFunc(emergencyStopAPIPath, a.handleEmergencyStop)
+		mux.HandleFunc(emergencyStopAdminReloadPath, a.handleEmergencyStopReload)
+		mux.HandleFunc(managedEmergencyStopEnforcementPath, a.handleManagedEmergencyStopEnforcement)
 	}
 	mux.HandleFunc("/api/v1/acp/challenge", a.handleACPChallenge)
 	mux.HandleFunc("/api/v1/acp/evaluate", a.handleACPEvaluate)
@@ -1953,7 +1957,10 @@ func (a *APIServer) handleTelemetryCanary(w http.ResponseWriter, r *http.Request
 		payload["error"] = err.Error()
 	}
 	status := http.StatusOK
-	if err != nil || !result.Acknowledged {
+	var providerErr *telemetry.V8ProviderError
+	if errors.As(err, &providerErr) && providerErr.Code() == telemetry.V8ProviderErrorCanaryUnsupported {
+		status = http.StatusBadRequest
+	} else if err != nil || !result.Acknowledged {
 		status = http.StatusBadGateway
 	}
 	a.writeJSON(w, status, payload)
@@ -4309,13 +4316,19 @@ func (a *APIServer) handleGuardrailEvaluate(w http.ResponseWriter, r *http.Reque
 	}
 
 	startedAt := time.Now().UTC()
-	out, err := a.evaluateGuardrailPolicy(r.Context(), input)
-	completedAt := time.Now().UTC()
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "[guardrail] evaluate error: %v\n", err)
-		a.writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": err.Error()})
-		return
+	var out *policy.GuardrailOutput
+	if esOut, blocked := a.emergencyStopGuardrailEvaluate(r.Context()); blocked {
+		out = esOut
+	} else {
+		var evalErr error
+		out, evalErr = a.evaluateGuardrailPolicy(r.Context(), input)
+		if evalErr != nil {
+			fmt.Fprintf(os.Stderr, "[guardrail] evaluate error: %v\n", evalErr)
+			a.writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": evalErr.Error()})
+			return
+		}
 	}
+	completedAt := time.Now().UTC()
 	facts, err = facts.complete(out, startedAt, completedAt)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "[guardrail] evaluate invalid output: %v\n", err)

@@ -1818,6 +1818,44 @@ class UpdateConfig:
     source: str = ""
 
 
+EMERGENCY_STOP_LAYER_MODES = ("auto", "off")
+
+
+@dataclass
+class EmergencyStopLayersConfig:
+    """Per-layer enforcement switches under ``emergency_stop.layers``."""
+
+    sandbox: str = "auto"
+    process: str = "auto"
+    kernel: str = "auto"
+    egress: str = "off"
+
+    def validate(self) -> None:
+        for name, value in (
+            ("sandbox", self.sandbox),
+            ("process", self.process),
+            ("kernel", self.kernel),
+            ("egress", self.egress),
+        ):
+            v = str(value or "").strip()
+            if v not in EMERGENCY_STOP_LAYER_MODES:
+                raise ValueError(
+                    f"emergency_stop.layers.{name} must be 'auto' or 'off' (got {value!r})"
+                )
+
+
+@dataclass
+class EmergencyStopConfig:
+    """``emergency_stop:`` local Emergency Stop policy switches."""
+
+    enabled: bool = True
+    signed_inbox: bool = False
+    layers: EmergencyStopLayersConfig = field(default_factory=EmergencyStopLayersConfig)
+
+    def validate(self) -> None:
+        self.layers.validate()
+
+
 DECISION_MODEL_KEY_ENV = "DEFENSECLAW_DECISION_MODEL_KEY"
 DECISION_MODEL_DEFAULT_ALLOW_THRESHOLD = 0.30
 DECISION_MODEL_DEFAULT_BLOCK_THRESHOLD = 0.75
@@ -5874,6 +5912,7 @@ class Config:
     _loaded_v8_modeled_snapshot: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
     ai_discovery: AIDiscoveryConfig = field(default_factory=AIDiscoveryConfig)
     application_protection: ApplicationProtectionConfig = field(default_factory=ApplicationProtectionConfig)
+    emergency_stop: EmergencyStopConfig = field(default_factory=EmergencyStopConfig)
     notifications: NotificationsConfig = field(default_factory=lambda: NotificationsConfig())
     routing: RoutingConfig = field(default_factory=RoutingConfig)
     fleet: FleetConfig = field(default_factory=FleetConfig)
@@ -6785,6 +6824,8 @@ def _config_to_dict(cfg: Config) -> dict[str, Any]:
         d.pop("application_protection", None)
     else:
         _serialize_application_protection(cfg, d.get("application_protection"))
+    if d.get("emergency_stop") == _default_emergency_stop_dict():
+        d.pop("emergency_stop", None)
     # Mirror Go's ``yaml:"notifications,omitempty"`` — when the
     # block is at full defaults (master switch off, every category /
     # source still on, default throttles) drop it so legacy configs
@@ -7630,6 +7671,12 @@ def _default_application_protection_dict() -> dict[str, Any]:
     from dataclasses import asdict
 
     return asdict(ApplicationProtectionConfig())
+
+
+def _default_emergency_stop_dict() -> dict[str, Any]:
+    from dataclasses import asdict
+
+    return asdict(EmergencyStopConfig())
 
 
 def _serialize_application_protection(cfg: Config, block: Any) -> None:
@@ -9085,6 +9132,23 @@ def _merge_update(raw: Any) -> UpdateConfig:
     )
 
 
+def _merge_emergency_stop(raw: Any) -> EmergencyStopConfig:
+    raw = _mapping(raw)
+    layers_raw = _mapping(raw.get("layers"))
+    enabled = _optional_bool(raw.get("enabled"))
+    signed_inbox = _optional_bool(raw.get("signed_inbox"))
+    return EmergencyStopConfig(
+        enabled=True if enabled is None else enabled,
+        signed_inbox=False if signed_inbox is None else signed_inbox,
+        layers=EmergencyStopLayersConfig(
+            sandbox=str(layers_raw.get("sandbox") or "auto").strip() or "auto",
+            process=str(layers_raw.get("process") or "auto").strip() or "auto",
+            kernel=str(layers_raw.get("kernel") or "auto").strip() or "auto",
+            egress=str(layers_raw.get("egress") or "off").strip() or "off",
+        ),
+    )
+
+
 def _merge_skill_scanner_analyzers(skill_raw: Any) -> SkillScannerAnalyzers:
     """``scanners.skill_scanner.analyzers``, with the v8 spellings a config_version 8
     source still holds (``use_virustotal``, ``use_aidefense``, ``virustotal_api_key_env``)
@@ -10267,6 +10331,7 @@ def load(
         observability=_merge_observability(raw.get("observability")),
         ai_discovery=_merge_ai_discovery(raw.get("ai_discovery")),
         application_protection=_merge_application_protection(raw.get("application_protection")),
+        emergency_stop=_merge_emergency_stop(raw.get("emergency_stop")),
         notifications=_merge_notifications(raw.get("notifications")),
         routing=_merge_routing(raw.get("routing")),
         substrate=_merge_substrate(raw.get("substrate")),
@@ -10319,6 +10384,16 @@ def load(
     # validated by their respective writers at write time.
     cfg.observability.validate()
     cfg.application_protection.validate()
+    cfg.emergency_stop.validate()
+    if (
+        "emergency_stop" in raw
+        and (
+            _is_managed_enterprise_mode(cfg.deployment_mode)
+            or _is_managed_enterprise_mode(os.environ.get(DEPLOYMENT_MODE_ENV))
+        )
+        and not cfg.managed_outside_secure_client()
+    ):
+        raise ValueError("emergency_stop is not supported with the Secure Client integration")
     if is_current_schema(source_config_version):
         cfg._loaded_v8_modeled_snapshot = copy.deepcopy(_config_to_dict(cfg))
     return cfg

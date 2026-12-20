@@ -85,6 +85,11 @@ type templateData struct {
 	// LifecycleMarkerJS is the standalone Unix lifecycle's public, root-owned
 	// run marker. Plugins close promptly while install or upgrade holds it.
 	LifecycleMarkerJS string
+	// EmergencyLatchJS is the standalone managed zero-PII Emergency Stop
+	// outage latch path. Plugins fail closed with an emergency-stop reason on
+	// gateway outage while the latch applies to their connector, and never
+	// treat the deployment as uninstalled while the latch is active.
+	EmergencyLatchJS string
 	// ServiceUID is the standalone gateway's service uid trusted as the
 	// hook socket owner (with root); 0 when unused.
 	ServiceUID int

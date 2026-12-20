@@ -68,6 +68,9 @@ func (a *APIServer) emitHookLLMSpanV8(
 		return
 	}
 	observation := a.hookModelV8Observation(snapshot, meta, response)
+	if capture, _ := ctx.Value(hookToolCallCaptureKey{}).(*hookToolCallCapture); capture != nil {
+		capture.modelName = firstNonEmpty(observation.responseModel, observation.model)
+	}
 	agentInput, hasAgent := hookModelV8AgentInput(observation)
 	metricContext := ctx
 	metricsPinned := false
@@ -101,6 +104,7 @@ func (a *APIServer) emitHookLLMSpanV8(
 				if endErr := agent.End(agentInput); endErr != nil {
 					return
 				}
+				captureHookControlParent(ctx, observability.TelemetryFamilyAgentInvoke, agentContext)
 				if agentContext != nil {
 					correlated = agentContext
 				}
@@ -125,6 +129,7 @@ func (a *APIServer) emitHookLLMSpanV8(
 				if endErr := model.End(modelInput); endErr != nil {
 					return
 				}
+				captureHookControlParent(ctx, observability.TelemetryFamilyModelChat, modelContext)
 			} else {
 				a.recordHookModelMetricsV8(metricContext, agent, observation)
 				metricsPinned = true
@@ -132,6 +137,7 @@ func (a *APIServer) emitHookLLMSpanV8(
 			if endErr := agent.End(agentInput); endErr != nil {
 				return
 			}
+			captureHookControlParent(ctx, observability.TelemetryFamilyAgentInvoke, agentContext)
 			if recordingContext != nil {
 				correlated = recordingContext
 			}
@@ -170,6 +176,7 @@ func (a *APIServer) emitHookLLMSpanV8(
 	if endErr := model.End(modelInput); endErr != nil {
 		return
 	}
+	captureHookControlParent(ctx, observability.TelemetryFamilyModelChat, modelContext)
 	if modelContext != nil {
 		correlated = modelContext
 	} else if startedContext != nil {

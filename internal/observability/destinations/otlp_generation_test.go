@@ -144,12 +144,20 @@ func traceSend(name, endpoint string, buckets []observability.Bucket) config.Obs
 		},
 		TLS:           config.ObservabilityV8TLSSource{Insecure: true},
 		NetworkSafety: config.ObservabilityV8NetworkSafetySource{AllowPrivateNetworks: true},
-		// Keep the generated root/child release canary in one batch under the
-		// race detector. Tests that exercise split acknowledgement set the
-		// maximum batch size to one explicitly.
-		Batch: config.ObservabilityV8BatchSource{ScheduledDelayMS: 100},
+		// Export only when the test flushes (the canary's ForceFlush, Drain,
+		// shutdown). The trace processor exports whatever is queued on every
+		// ScheduledDelay tick, so a tick landing between the canary's child
+		// and root span ends sent them in two requests: a short delay made
+		// the root/child pair, and so the request count and acknowledgement,
+		// depend on scheduling. Tests that exercise split acknowledgement set
+		// the maximum batch size to one explicitly.
+		Batch: config.ObservabilityV8BatchSource{ScheduledDelayMS: traceSendScheduledDelayMS},
 	}
 }
+
+// traceSendScheduledDelayMS is the longest batch delay the plan compiler
+// accepts: no tick fires while a test runs.
+const traceSendScheduledDelayMS = 600_000
 
 func metricSend(name, endpoint string, buckets []observability.Bucket) config.ObservabilityV8DestinationSource {
 	return config.ObservabilityV8DestinationSource{
@@ -204,23 +212,28 @@ func generatedHookLatencyRecord(
 
 func generatedModelChatRecord(t *testing.T, provider *telemetry.Provider) observability.Record {
 	t.Helper()
+	return generatedModelChatRecordWithAO(t, provider, observability.Absent[string](), observability.Absent[string](), aoTestOperationSpanID, "")
+}
+
+func generatedModelChatRecordWithAO(t *testing.T, provider *telemetry.Provider, surface, project observability.Optional[string], spanID, parent string) observability.Record {
+	t.Helper()
 	digest, generation, ok := provider.V8PlanBinding()
 	if !ok || digest == "" || generation == 0 {
 		t.Fatalf("provider binding digest=%q generation=%d ok=%v", digest, generation, ok)
 	}
 	builder, err := observability.NewFamilyBuilder(
 		observability.ClockFunc(func() time.Time { return time.Unix(600, 0).UTC() }),
-		observability.OccurrenceIDGeneratorFunc(func() (string, error) { return "generic-galileo-xor", nil }),
+		observability.OccurrenceIDGeneratorFunc(func() (string, error) { return "generic-galileo-xor-" + spanID, nil }),
 	)
 	if err != nil {
 		t.Fatal(err)
 	}
-	record, err := builder.BuildSpanModelChat(observability.SpanModelChatInput{
+	input := observability.SpanModelChatInput{
 		Envelope: observability.FamilyEnvelopeInput{
 			Source: observability.SourceGateway,
 			Correlation: observability.Correlation{
 				RunID: "run-xor", TurnID: "turn-xor",
-				TraceID: "1234567890abcdef1234567890abcdef", SpanID: "1234567890abcdef",
+				TraceID: "1234567890abcdef1234567890abcdef", SpanID: spanID,
 			},
 			Provenance: observability.FamilyProvenanceInput{
 				Producer: "defenseclaw", BinaryVersion: "generation-test",
@@ -235,14 +248,19 @@ func generatedModelChatRecord(t *testing.T, provider *telemetry.Provider) observ
 		Resource:            observability.TraceResourceInput{SchemaURL: "https://opentelemetry.io/schemas/1.42.0"},
 		ResourceServiceName: "defenseclaw", ResourceServiceNamespace: "cisco.ai-defense",
 		ResourceServiceInstanceID: "instance-xor", ResourceDeploymentEnvironmentName: "test",
-		ResourceDefenseClawInstanceID:       "instance-xor",
+		ResourceDefenseClawInstanceID: "instance-xor",
+		AgentSurfaceID:                surface, ProjectName: project,
 		DefenseClawAgentReportedCostPresent: false,
 		DefenseClawContentInputState:        "not_reported", DefenseClawTelemetryInputReported: false,
 		DefenseClawContentOutputState: "not_reported", DefenseClawTelemetryOutputReported: false,
 		GenAIOperationName: observability.Present("chat"), GenAIProviderName: observability.Present("openai"),
 		GenAIRequestModel: "gpt-xor", DefenseClawTelemetryTokensReported: observability.Present(false),
 		ConditionOperationTerminal: true,
-	})
+	}
+	if parent != "" {
+		input.ParentSpanID = observability.Present(parent)
+	}
+	record, err := builder.BuildSpanModelChat(input)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1363,7 +1381,8 @@ func TestOTLPGenerationAssemblerKeepsReloadGenerationsIsolated(t *testing.T) {
 	}
 
 	secondDestination := traceSend("reload-traces", server.URL, generationCanaryBuckets())
-	secondDestination.Batch.ScheduledDelayMS = 200
+	// A different batch delay makes the second plan a new generation.
+	secondDestination.Batch.ScheduledDelayMS = traceSendScheduledDelayMS / 2
 	secondPlan := compileGenerationRuntimePlan(t, directory, secondDestination)
 	result, reloadErr := manager.Reload(t.Context(), runtimegraph.ConfigFromPlan(secondPlan, false))
 	if reloadErr != nil || result.Status() != runtimegraph.ReloadApplied {

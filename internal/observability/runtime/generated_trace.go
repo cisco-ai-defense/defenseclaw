@@ -22,6 +22,8 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/defenseclaw/defenseclaw/internal/audit"
+	"github.com/defenseclaw/defenseclaw/internal/avcagentid"
+	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/observability"
 	"github.com/defenseclaw/defenseclaw/internal/observability/runtimegraph"
 	"github.com/defenseclaw/defenseclaw/internal/telemetry"
@@ -288,9 +290,14 @@ func (runtime *Runtime) StartGuardrailApplyTrace(
 	if !valid {
 		return ctx, nil, generatedTraceError(GeneratedTraceInvalidInput)
 	}
-	startedContext, session, node, err := runtime.startGeneratedTrace(
+	surface, _ := input.AgentSurfaceID.Get()
+	action, _ := input.DefenseClawGuardrailEffectiveAction.Get()
+	wouldBlock, _ := input.DefenseClawGuardrailWouldBlock.Get()
+	requiredAOControl := input.Envelope.Provenance.Producer == observability.ManagedAOInspectionProducer &&
+		avcagentid.IsProductSurfaceID(surface) && observability.ManagedAOReportableDecision(action, wouldBlock)
+	startedContext, session, node, err := runtime.startGeneratedTraceWithAOControl(
 		ctx, observability.BucketGuardrailEvaluation, observability.TelemetryFamilyGuardrailApply,
-		input.Kind, nameKey, input.StartTimeUnixNano,
+		input.Kind, nameKey, input.StartTimeUnixNano, requiredAOControl,
 	)
 	if err != nil || node == nil {
 		return startedContext, nil, err
@@ -403,6 +410,16 @@ func (runtime *Runtime) startGeneratedTrace(
 	family, kind, nameKey string,
 	startNanos uint64,
 ) (context.Context, *generatedTraceSession, *generatedTraceNode, error) {
+	return runtime.startGeneratedTraceWithAOControl(ctx, bucket, family, kind, nameKey, startNanos, false)
+}
+
+func (runtime *Runtime) startGeneratedTraceWithAOControl(
+	ctx context.Context,
+	bucket observability.Bucket,
+	family, kind, nameKey string,
+	startNanos uint64,
+	requiredAOControl bool,
+) (context.Context, *generatedTraceSession, *generatedTraceNode, error) {
 	if runtime == nil || runtime.manager == nil || ctx == nil || nameKey == "" ||
 		!generatedTraceFamilyKind(family, kind) {
 		return ctx, nil, nil, generatedTraceError(GeneratedTraceInvalidInput)
@@ -441,9 +458,20 @@ func (runtime *Runtime) startGeneratedTrace(
 	if name == "" {
 		return ctx, nil, nil, generatedTraceError(GeneratedTraceInvalidInput)
 	}
+	samplingContext := ctx
+	if requiredAOControl {
+		if destination, found := graph.Plan().RuntimeDestination(config.ObservabilityV8ManagedAOControl); found &&
+			config.IsManagedAODestination(destination) {
+			samplingContext = telemetry.WithManagedAOControlSampling(ctx)
+		}
+	}
 	startedContext, span := startGeneratedPhysicalSpan(
-		provider, ctx, bucket, family, name, kind, start, generation,
+		provider, samplingContext, bucket, family, name, kind, start, generation,
 	)
+	if requiredAOControl {
+		// Keep the sampling override local to this one decision span.
+		startedContext = trace.ContextWithSpan(ctx, span)
+	}
 	started = span
 	spanContext := span.SpanContext()
 	if !span.IsRecording() || !provider.TraceExportEligible(bucket, spanContext) {

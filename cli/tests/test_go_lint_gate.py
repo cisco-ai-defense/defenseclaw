@@ -189,6 +189,37 @@ def test_lints_only_lines_changed_since_the_merge_base(tmp_path: Path) -> None:
 
 
 @needs_make
+def test_lints_only_changed_go_packages_when_base_differs(tmp_path: Path) -> None:
+    # When a commit changes Go files (and not go.mod/go.sum/.golangci.yml),
+    # go-lint-analyzers narrows golangci-lint to those package directories so
+    # --new-from-rev does not re-analyze unchanged packages across the repo.
+    parent_proc = subprocess.run(["git", "rev-parse", "HEAD~1"], cwd=ROOT, capture_output=True, text=True)
+    if parent_proc.returncode != 0:
+        pytest.skip("shallow checkout without HEAD~1")
+    diff = subprocess.run(
+        ["git", "diff", "--name-only", "HEAD~1", "HEAD", "--", "go.mod", "go.sum", ".golangci.yml"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    go_diff = subprocess.run(
+        ["git", "diff", "--name-only", "HEAD~1", "HEAD", "--", "*.go"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.splitlines()
+    proc, argv = _run(tmp_path, "exit 0", "HEAD~1")
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    parent = parent_proc.stdout.strip()
+    assert argv.startswith(f"run --new-from-rev={parent}")
+    if not diff and go_diff:
+        tokens = argv.split()[2:]
+        assert tokens and all(tok == "." or tok.startswith("./") for tok in tokens)
+
+
+@needs_make
 def test_an_empty_base_lints_the_whole_tree(tmp_path: Path) -> None:
     _head()
     proc, argv = _run(tmp_path, "exit 0", "")

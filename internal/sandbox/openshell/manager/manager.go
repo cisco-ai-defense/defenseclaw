@@ -325,6 +325,9 @@ type Manager struct {
 	// in progress.
 	gwPort   atomic.Int64
 	gwDriver atomic.Pointer[openshell.Driver]
+	// emergencyGate is the Emergency Stop gate (SetEmergencyGate), nil
+	// while none is installed.
+	emergencyGate atomic.Pointer[EmergencyGate]
 	// gwCheckedAt is when the connected gateway last said which driver it
 	// runs (UnixNano; recheckDriver).
 	gwCheckedAt atomic.Int64

@@ -14,7 +14,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/telemetry"
 )
 
-const inspectTraceV8Producer = "gateway.inspect.trace"
+const inspectTraceV8Producer = observability.ManagedAOInspectionProducer
 
 type inspectTraceV8Runtime interface {
 	StartGuardrailApplyTrace(
@@ -33,6 +33,9 @@ func (a *APIServer) emitInspectTraceV8(
 ) {
 	if a == nil {
 		return
+	}
+	if targetType == "" || targetType == "tool_call" || targetType == "tool_response" {
+		evaluation.inspectedTarget = tool
 	}
 	a.emitGuardrailApplyTraceV8(ctx, a.connectorName(), tool, targetType, verdict, elapsed, evaluation)
 }
@@ -187,6 +190,14 @@ func (a *APIServer) guardrailApplyTraceV8Input(
 		ConditionConnectorKnown:             connectorKnown,
 		ConditionOperationTerminal:          true,
 	}
+	if evaluation.protectedSpanID != "" {
+		link, err := observability.NewSpanGuardrailApplyDerivedFromLink(observability.SpanGuardrailApplyDerivedFromLinkInput{
+			TraceID: evaluation.protectedTraceID, SpanID: evaluation.protectedSpanID,
+		})
+		if err == nil {
+			input.Links = []observability.TraceLinkInput{link}
+		}
+	}
 	if verdict.Confidence > 0 && verdict.Confidence <= 1 {
 		input.DefenseClawGuardrailConfidence = observability.Present(verdict.Confidence)
 	}
@@ -211,7 +222,12 @@ func (a *APIServer) guardrailApplyTraceV8Input(
 	}
 	agentIdentityV8FactsFromIdentity(agentID, AgentIdentityFromContext(ctx)).applyTo(&input)
 	caller.Identity.applyTo(&input)
-	avcAgentFieldsFor(ctx).applyTo(&input)
+	avc := avcAgentFieldsFor(ctx)
+	avc.applyTo(&input)
+	if avc.ID.IsPresent() {
+		input.DefenseClawGuardrailTargetRef = hookV8OptionalText(evaluation.inspectedTarget, 4096)
+		input.DefenseClawGuardrailSspProfileResults = hookV8OptionalText(verdict.agentInspectSSPResults, maxAgentInspectSSPBytes)
+	}
 	if outcome, ok := hookGuardrailOutcomeFor(verdict.Action, verdict.Severity, verdict.Reason, evaluation.RuleIDs); ok {
 		applyGuardrailApplyOutcome(&input, outcome, caller, envelopeConnector, finishedAt)
 	}

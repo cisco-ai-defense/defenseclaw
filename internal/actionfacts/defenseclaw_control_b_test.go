@@ -133,3 +133,25 @@ func TestDefenseClawControlDataHeredocWithAnUnresolvedCommand(t *testing.T) {
 		t.Errorf("a here-document piped through cat into a shell was not read")
 	}
 }
+
+func TestEmergencyStopControlRules(t *testing.T) {
+	cases := []struct {
+		name string
+		cmd  string
+		want string
+	}{
+		{"release oss", "defenseclaw emergency-stop release --all", "disable"},
+		{"release managed", "/opt/defenseclaw/bin/defenseclaw-gateway enterprise emergency-stop release --all", "disable"},
+		{"status read", "defenseclaw emergency-stop status", ""},
+		{"list read", "defenseclaw emergency-stop list", ""},
+		{"disable config", "defenseclaw config set emergency_stop.enabled false", "config"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			in := Input{Tool: "Bash", Command: tc.cmd, CWD: "/home/u/work", ActiveHome: "/home/u"}
+			if got := worstDefenseClawControl(DefenseClawControl(Analyze(in), tc.cmd)); got != tc.want {
+				t.Fatalf("%q: got %q, want %q", tc.cmd, got, tc.want)
+			}
+		})
+	}
+}

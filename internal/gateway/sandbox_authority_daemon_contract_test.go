@@ -81,6 +81,9 @@ func TestSandboxAuthorityRefusesOutdatedDaemon(t *testing.T) {
 		{sandboxrelay.DaemonContractHeader: ""},
 		{sandboxrelay.DaemonContractHeader: "1"},
 		{sandboxrelay.DaemonContractHeader: "two"},
+		// Contract 2 (1.0.13 and earlier) ignores CurrentPolicy.Suspended
+		// and reads an Emergency Stop 410 as a revocation.
+		{sandboxrelay.DaemonContractHeader: "2"},
 	} {
 		isOutdated("resolve", f.do(sbxAlice, http.MethodPost, sandboxrelay.PathPolicyResolve, claudeResolve(),
 			with(old, sandboxrelay.ConnectorHeader, "claudecode")))
@@ -93,7 +96,7 @@ func TestSandboxAuthorityRefusesOutdatedDaemon(t *testing.T) {
 		isOutdated("packs", f.do(sbxAlice, http.MethodGet, sandboxrelay.PathPolicyPacks, nil, with(old, sandboxrelay.ConnectorHeader, "claudecode")))
 	}
 	mu.Lock()
-	if len(refused) != 3 || refused[0] != "contractors:"+sandboxrelay.ReasonDaemonOutdated {
+	if len(refused) != 4 || refused[0] != "contractors:"+sandboxrelay.ReasonDaemonOutdated {
 		t.Fatalf("recorded resolve refusals: %v", refused)
 	}
 	mu.Unlock()

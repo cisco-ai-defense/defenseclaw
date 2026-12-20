@@ -126,6 +126,10 @@ type hookFailureLine struct {
 	Reason   string `json:"reason"`
 	Category string `json:"category"`
 	FailMode string `json:"fail_mode"`
+	// EmergencyStopEpoch and Layer are populated by OSS hooks when the local
+	// Emergency Stop outage latch blocked a call while the gateway was down.
+	EmergencyStopEpoch uint64 `json:"emergency_stop_epoch,omitempty"`
+	Layer              string `json:"layer,omitempty"`
 	// Outcome is what the call got: fail_open (it ran unchecked),
 	// fail_closed (it was blocked), unconfirmed (a gateway line for a call
 	// whose client left: no delivery proved) or diagnostic (a record that is no
@@ -594,6 +598,9 @@ func hookFailureRow(call hookFailureCall) (action, target, details, severity str
 	}
 	var what string
 	switch {
+	case call.entry.Category == "emergency_stop" || strings.HasPrefix(strings.ToUpper(reason), "EMERGENCY_STOP"):
+		what = fmt.Sprintf("hook blocked the call itself via local Emergency Stop outage latch (rule_id=EMERGENCY-STOP layer=hook_outage epoch=%d, %s)",
+			call.entry.EmergencyStopEpoch, event)
 	case call.entry.auditGap():
 		what = fmt.Sprintf("the gateway blocked the call (%s) and could not write its audit record when it did", event)
 	case event == "":

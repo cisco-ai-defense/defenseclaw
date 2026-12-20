@@ -138,15 +138,16 @@ func (r codexHookRequest) resolvedActiveHome() string {
 }
 
 type codexHookResponse struct {
-	Action            string                 `json:"action"`
-	RawAction         string                 `json:"raw_action,omitempty"`
-	Severity          string                 `json:"severity"`
-	Reason            string                 `json:"reason,omitempty"`
-	Findings          []string               `json:"findings,omitempty"`
-	Mode              string                 `json:"mode"`
-	WouldBlock        bool                   `json:"would_block"`
-	AdditionalContext string                 `json:"additional_context,omitempty"`
-	CodexOutput       map[string]interface{} `json:"codex_output,omitempty"`
+	agentInspectSSPResults string
+	Action                 string                 `json:"action"`
+	RawAction              string                 `json:"raw_action,omitempty"`
+	Severity               string                 `json:"severity"`
+	Reason                 string                 `json:"reason,omitempty"`
+	Findings               []string               `json:"findings,omitempty"`
+	Mode                   string                 `json:"mode"`
+	WouldBlock             bool                   `json:"would_block"`
+	AdditionalContext      string                 `json:"additional_context,omitempty"`
+	CodexOutput            map[string]interface{} `json:"codex_output,omitempty"`
 	// EvaluationID + RuleIDs join this hook response to the
 	// matching scan_findings rows / audit row. Additive — older
 	// connector hook scripts ignore the fields.
@@ -495,6 +496,7 @@ func (a *APIServer) evaluateCodexHookForProfile(
 	resp.RuleIDs = hookResponseRuleIDs(evalCtx.RuleIDs, rawActionBeforeAssets, assetDecisions)
 	resp.RuleNames = hookResponseRuleNames(resp.RuleIDs, evalCtx)
 	resp.RedactionEnabled = verdict.RedactionEnabled
+	resp.agentInspectSSPResults = verdict.agentInspectSSPResults
 	resp.laneVerdict = verdict.laneVerdict
 	resp.SuppressNotification = hookNotificationCoveredByAssetPolicy(rawActionBeforeAssets, assetDecisions)
 	resp.aiDefenseEnforced = aiDefenseEnforced && resp.Action == "block"

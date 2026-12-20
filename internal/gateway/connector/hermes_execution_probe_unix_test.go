@@ -297,29 +297,59 @@ sleep 1
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			timeout := tc.timeout
 			if runtime.GOOS == "darwin" {
-				timeout = 500 * time.Millisecond
-			}
-			setHermesExecutionProbeBounds(t, timeout, 500*time.Millisecond)
-			pidFile := filepath.Join(testenv.PrivateTempDir(t), "escaped.pid")
-			script := writeHermesProbeScript(t, "PIDFILE='"+pidFile+"'\n"+tc.body)
-			ok := runHermesExecutionProbe(script, []string{"--defenseclaw-execution-probe"})
-			if runtime.GOOS == "darwin" {
+				setHermesExecutionProbeBounds(t, 500*time.Millisecond, 500*time.Millisecond)
+				pidFile := filepath.Join(testenv.PrivateTempDir(t), "escaped.pid")
+				script := writeHermesProbeScript(t, "PIDFILE='"+pidFile+"'\n"+tc.body)
+				_ = runHermesExecutionProbe(script, []string{"--defenseclaw-execution-probe"})
 				if pid := optionalHermesProbePID(pidFile); pid > 0 && hermesProbeProcessRunning(pid) {
 					_ = syscall.Kill(pid, syscall.SIGKILL)
 					t.Fatalf("forkless Verify started descendant %d", pid)
 				}
 				return
 			}
-			pid := readHermesProbePID(t, pidFile)
-			running := hermesProbeProcessRunning(pid)
-			_ = syscall.Kill(pid, syscall.SIGKILL)
-			if running {
-				t.Fatalf("Verify's probe left descendant %d running", pid)
+			// A short probe timeout can fire before the hook has even started
+			// its escaping child (the contained run, perl and sh starting on a
+			// loaded runner): that run had no descendant to end and proves
+			// nothing either way, so it runs again with twice the time, up to
+			// 8 s. A child a run left behind that writes its pid late still
+			// fails below.
+			var unstarted []string
+			t.Cleanup(func() {
+				for _, pidFile := range unstarted {
+					if pid := optionalHermesProbePID(pidFile); pid > 0 {
+						_ = syscall.Kill(pid, syscall.SIGKILL)
+					}
+				}
+			})
+			for timeout := tc.timeout; ; timeout *= 2 {
+				setHermesExecutionProbeBounds(t, timeout, 500*time.Millisecond)
+				pidFile := filepath.Join(testenv.PrivateTempDir(t), "escaped.pid")
+				script := writeHermesProbeScript(t, "PIDFILE='"+pidFile+"'\n"+tc.body)
+				ok := runHermesExecutionProbe(script, []string{"--defenseclaw-execution-probe"})
+				if optionalHermesProbePID(pidFile) == 0 && timeout < 8*time.Second {
+					unstarted = append(unstarted, pidFile)
+					continue
+				}
+				pid := readHermesProbePID(t, pidFile)
+				running := hermesProbeProcessRunning(pid)
+				_ = syscall.Kill(pid, syscall.SIGKILL)
+				if running {
+					t.Fatalf("Verify's probe left descendant %d running", pid)
+				}
+				if ok != tc.proves {
+					t.Fatalf("probe = %v, want %v", ok, tc.proves)
+				}
+				break
 			}
-			if ok != tc.proves {
-				t.Fatalf("probe = %v, want %v", ok, tc.proves)
+			for _, pidFile := range unstarted {
+				if pid := optionalHermesProbePID(pidFile); pid > 0 {
+					running := hermesProbeProcessRunning(pid)
+					_ = syscall.Kill(pid, syscall.SIGKILL)
+					if running {
+						t.Fatalf("a probe that timed out before its child wrote its pid left descendant %d running", pid)
+					}
+				}
 			}
 		})
 	}

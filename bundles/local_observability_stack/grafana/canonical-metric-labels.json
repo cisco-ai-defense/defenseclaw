@@ -378,6 +378,22 @@
     "source": "defenseclaw_metric_source",
     "connector": "defenseclaw_connector_source"
   },
+  "defenseclaw_emergency_stop_active": {},
+  "defenseclaw_emergency_stop_active_ratio": {},
+  "defenseclaw_emergency_stop_enforcements": {
+    "connector": "defenseclaw_connector_source",
+    "layer": "defenseclaw_emergency_stop_layer",
+    "mode": "defenseclaw_emergency_stop_mode",
+    "outcome": "defenseclaw_outcome"
+  },
+  "defenseclaw_emergency_stop_layer_state": {
+    "layer": "defenseclaw_emergency_stop_layer",
+    "state": "defenseclaw_emergency_stop_layer_state"
+  },
+  "defenseclaw_emergency_stop_layer_state_ratio": {
+    "layer": "defenseclaw_emergency_stop_layer",
+    "state": "defenseclaw_emergency_stop_layer_state"
+  },
   "defenseclaw_gateway_errors": {
     "error.code": "defenseclaw_metric_error_code",
     "error_code": "defenseclaw_metric_error_code",

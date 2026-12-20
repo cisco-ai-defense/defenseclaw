@@ -2905,8 +2905,12 @@ def _materialize_v7_exporter_selection(
             () if mapping.default_identity is None else (mapping.default_identity,)
         ) + mapping.allowed_context_identities
         forwarded_event_names.update(identity.event_name for identity in identities)
+    audit_actions = sorted(producer_inventory["audit_action"])
     audit_profile["logs"] = [
-        {"actions": sorted(producer_inventory["audit_action"])},
+        *(
+            {"actions": audit_actions[offset : offset + 256]}
+            for offset in range(0, len(audit_actions), 256)
+        ),
         {"event_names": sorted(forwarded_event_names)},
     ]
 

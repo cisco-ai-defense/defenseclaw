@@ -214,6 +214,28 @@ def _config_writer_python_validation(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(config_writer, "_use_go_validator", lambda: False)
 
 
+_GATEWAY_TOKEN_ENV_NAMES = ("DEFENSECLAW_GATEWAY_TOKEN", "OPENCLAW_GATEWAY_TOKEN")
+
+
+@pytest.fixture(autouse=True)
+def _gateway_token_env_restored():
+    """Give every test the gateway token variables it started with.
+
+    Production code writes these into ``os.environ`` on purpose (the
+    ``.env`` loader, Doctor's token rotation, setup's token writes), and some
+    tests assign them directly. Under ``--dist=worksteal`` the value one test
+    left behind reached a later, unrelated test on the same worker, whose
+    Doctor then reported a CLI-vs-daemon token mismatch.
+    """
+    saved = {name: os.environ.get(name) for name in _GATEWAY_TOKEN_ENV_NAMES}
+    yield
+    for name, value in saved.items():
+        if value is None:
+            os.environ.pop(name, None)
+        else:
+            os.environ[name] = value
+
+
 @pytest.fixture(autouse=True)
 def _config_v9_migration_stand_in(monkeypatch: pytest.MonkeyPatch):
     """Stand in for ``defenseclaw-gateway config migrate --to 9`` and ``--to 10``.

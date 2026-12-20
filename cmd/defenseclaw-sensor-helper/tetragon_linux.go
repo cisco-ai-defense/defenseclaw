@@ -61,7 +61,7 @@ func kernelPolicyIntent(lookup kernelpolicy.Lookup, logger *slog.Logger) kernelp
 // In modes off and consume the controller only retires the names an earlier
 // run recorded, then stops talking to Tetragon.
 func kernelPolicyStart(ctx context.Context, logger *slog.Logger, intent kernelpolicy.Intent, dial kernelpolicy.DialFunc,
-	manifestPath string, customer kernelpolicy.CustomerSource) *kernelpolicy.Controller {
+	manifestPath string, customer kernelpolicy.CustomerSource, emergency kernelEmergency) *kernelpolicy.Controller {
 	controller := kernelpolicy.New(kernelpolicy.Config{
 		Intent: intent,
 		Dirs:   kernelpolicy.DefaultDirs(),
@@ -70,8 +70,11 @@ func kernelPolicyStart(ctx context.Context, logger *slog.Logger, intent kernelpo
 		Enrollment: func() (kernelpolicy.Enrollment, error) {
 			return loadKernelEnrollment(manifestPath, intent.MachinePolicyConnectors)
 		},
-		ExtraPrefixes: agentPrefixes(os.LookupEnv),
-		Customer:      customer,
+		ExtraPrefixes:        agentPrefixes(os.LookupEnv),
+		Customer:             customer,
+		Emergency:            emergency.source,
+		EmergencyDial:        emergency.dial,
+		EmergencyOwnBinaries: emergency.ownBinaries,
 	})
 	logger.Info("kernel policy controller starting", "mode", intent.Mode, "kernel_policy", intent.Digest(), "opt_in_controls", intent.Controls,
 		"burn_in", intent.BurnIn.String(), "enforce_ack_set", len(intent.EnforceAcks) > 0, "approval", intent.Approval(),
@@ -83,6 +86,16 @@ func kernelPolicyStart(ctx context.Context, logger *slog.Logger, intent kernelpo
 		}
 	}()
 	return controller
+}
+
+// kernelEmergency wires the Emergency Stop's kernel layer into the
+// controller: the store it reads, the session it adds its policy over in
+// consume, and DefenseClaw's own binaries the policy always lets run. The
+// zero value is no layer.
+type kernelEmergency struct {
+	source      kernelpolicy.EmergencySource
+	dial        kernelpolicy.DialFunc
+	ownBinaries []string
 }
 
 // loadKernelEnrollment is the guardian manifest's enabled rows and, for the

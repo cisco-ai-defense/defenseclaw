@@ -121,7 +121,7 @@ func NewCiscoDefenseClawInspectClient(cfg *config.CiscoAIDefenseConfig, provider
 		provider: provider,
 		endpoint: endpoint,
 		timeout:  timeout,
-		client:   &http.Client{Timeout: timeout},
+		client:   &http.Client{Timeout: timeout, CheckRedirect: refuseInspectRedirect},
 	}
 }
 
@@ -263,6 +263,23 @@ func (c *CiscoDefenseClawInspectClient) Inspect(ctx context.Context, messages []
 	}
 	runtime := ciscoInspectRuntimeFromContext(ctx, c.observabilityV8Runtime())
 
+	// An AI Defense 2.0 tenant inspects a step from a resolved agent product
+	// through Agent Inspect; every other request takes the v1 path below. A
+	// step Agent Inspect cannot receive is not sent, decided before the token
+	// as v1's hook decides it before calling the client, so a token failure
+	// does not turn it into a submitted failure.
+	agentBody, agentID, agentRoute := agentInspectTarget(ctx, messages)
+	switch agentRoute {
+	case agentStepNotSendable:
+		recordAgentInspectSkip(ctx)
+		logManagedAIDSkip("aid-agent-step-not-sendable", "the step has no content Agent Inspect accepts")
+		return nil
+	case agentStepNoToolName:
+		recordAgentInspectSkip(ctx)
+		logManagedAIDSkip("aid-agent-step-no-tool-name", "the tool step names no tool and carries no content to inspect")
+		return nil
+	}
+
 	// Refresh the token per call — cheap in-memory cache read after
 	// the first successful load. Caching semantics live in the managed
 	// cloud auth module registered via internal/managed/cloudreg.
@@ -298,6 +315,14 @@ func (c *CiscoDefenseClawInspectClient) Inspect(ctx context.Context, messages []
 	// A token alone proves nothing about AI Defense: the request's final
 	// outcome (onOutcome below) is what tells /health and the endpoint
 	// health report whether inspection works, as for the standalone client.
+
+	switch agentRoute {
+	case agentStepToAgentInspect:
+		return c.inspectAgent(ctx, runtime, tok, agentBody, agentID)
+	case agentStepTooLarge:
+		c.reportAgentStepTooLarge(ctx, runtime)
+		return nil
+	}
 
 	// Body: messages[].content is the DefenseClaw MessageContent shape
 	// ({"text": ...}), matching the proto and the sample curl in the
@@ -355,18 +380,7 @@ func (c *CiscoDefenseClawInspectClient) Inspect(ctx context.Context, messages []
 		onValidationError: defenseClawInspectUserFallback(sentUser, payload, &identityRetry),
 		validationRetries: validationRetries,
 		onOutcome:         c.notifyAvailability,
-		onUnauthorized: func(retryCtx context.Context) bool {
-			c.provider.Invalidate()
-			ctx, cancel := context.WithTimeout(retryCtx, c.timeout)
-			defer cancel()
-			fresh, err := c.provider.Token(ctx)
-			if err != nil || fresh == "" || fresh == currentToken {
-				// No new credential available; don't loop.
-				return false
-			}
-			currentToken = fresh
-			return true
-		},
+		onUnauthorized:    c.refreshTokenOnUnauthorized(&currentToken),
 	})
 	identityRetry.recordRejection(verdict, c.endpoint)
 	if verdict == nil {

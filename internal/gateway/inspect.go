@@ -197,8 +197,9 @@ type ToolInspectRequest struct {
 // and claude-code hook responses use so a future generic inspect
 // hook script can read .raw_action / .would_block uniformly.
 type ToolInspectVerdict struct {
-	Action    string `json:"action"`
-	RawAction string `json:"raw_action,omitempty"`
+	agentInspectSSPResults string
+	Action                 string `json:"action"`
+	RawAction              string `json:"raw_action,omitempty"`
 	// profileMeetRawAction is the one pre-downgrade action hooks must keep
 	// after the observing-member meet. RawAction can be stale after later lanes.
 	profileMeetRawAction string
@@ -224,8 +225,9 @@ type ToolInspectVerdict struct {
 	aiDefenseBlock bool
 	// aiDefenseSubmitted is trusted in-process provenance set when content is
 	// submitted to the configured Cisco AI Defense hook client, including
-	// transport/error paths that return no verdict. Local rules and the optional
-	// judge must not set it.
+	// transport/error paths that return no verdict, but not when the client
+	// decides an Agent Inspect step is not sendable. Local rules and the
+	// optional judge must not set it.
 	aiDefenseSubmitted bool
 	// managedAIDFailOpenReason is an internal accounting marker. The generic
 	// HTTP handler consumes it only after selecting an allow result, so
@@ -412,15 +414,21 @@ func (a *APIServer) inspectManagedAIDOnlyCall(
 		!cfg.CiscoAIDefense.HookSurfaceEnabled() {
 		failOpenReason = aidFailOpenUnwired
 	}
-	if failOpenReason != aidFailOpenNoContent {
-		managedAIDInspectionAttempts.Add(1)
-	}
 	var aid *ScanVerdict
 	var submitted bool
+	inspectCtx, skip := withAgentInspectSkip(ctx)
 	if call != nil {
-		aid, submitted = a.hookAIDInspectToolCallWithSubmission(ctx, *call, content)
+		aid, submitted = a.hookAIDInspectToolCallWithSubmission(inspectCtx, *call, content)
 	} else {
-		aid, submitted = a.hookAIDInspectWithSubmission(ctx, toolName, content)
+		aid, submitted = a.hookAIDInspectWithSubmission(inspectCtx, toolName, content)
+	}
+	if skip.skipped.Load() {
+		// The client found nothing Agent Inspect can receive: the skip v1's
+		// hook makes before it calls the client.
+		failOpenReason = aidFailOpenNoContent
+	}
+	if failOpenReason != aidFailOpenNoContent {
+		managedAIDInspectionAttempts.Add(1)
 	}
 	if aid == nil {
 		// Fail-open surface: managed_enterprise's local detectors are
@@ -566,7 +574,8 @@ func (a *APIServer) hookAIDInspect(ctx context.Context, toolName string, content
 
 // hookAIDInspectWithSubmission separates request provenance from the returned
 // verdict. submitted becomes true exactly when the configured AID client is
-// invoked, including transport/error paths where Inspect returns nil.
+// invoked, including transport/error paths where Inspect returns nil, and is
+// false when the client decides an Agent Inspect step is not sendable.
 func (a *APIServer) hookAIDInspectWithSubmission(ctx context.Context, toolName string, content string) (*ScanVerdict, bool) {
 	inspector := a.currentCiscoInspector()
 	if inspector == nil {
@@ -584,9 +593,9 @@ func (a *APIServer) hookAIDInspectWithSubmission(ctx context.Context, toolName s
 	// content as a free-text user message; the structured tool name
 	// would otherwise be lost on the wire.
 	defer yieldHookRunSlot(ctx)()
-	return inspector.Inspect(ctx, []ChatMessage{
+	return inspectAndReportSent(ctx, inspector, []ChatMessage{
 		{Role: "user", Content: hookAIDToolText(toolName, content)},
-	}), true
+	})
 }
 
 // toolCallArgsCarryable reports whether the invocation can stand as tool-call
@@ -649,8 +658,19 @@ func (a *APIServer) logAIDToolCallTextOnly(
 	if nameIsLabel || strings.TrimSpace(toolName) == "" {
 		tool = "<none>"
 	}
-	fmt.Fprintf(os.Stderr, "[aid] PreToolUse sent as text only: connector=%s event=%s tool=%s reason=%s\n",
-		connectorName, aidLogEvent(event), tool, reason)
+	switch route := agentInspectToolCallRoute(ctx); route {
+	case agentStepToAgentInspect:
+		// Agent Inspect takes the arguments as a string when they are not a
+		// JSON object, so the call keeps its tool step there.
+		fmt.Fprintf(os.Stderr, "[aid] PreToolUse sent to Agent Inspect as a tool call: connector=%s event=%s tool=%s v1_text_reason=%s\n",
+			connectorName, aidLogEvent(event), tool, reason)
+	case agentStepToV1:
+		fmt.Fprintf(os.Stderr, "[aid] PreToolUse sent as text only: connector=%s event=%s tool=%s reason=%s\n",
+			connectorName, aidLogEvent(event), tool, reason)
+	default:
+		fmt.Fprintf(os.Stderr, "[aid] PreToolUse not sent: Agent Inspect cannot receive it: connector=%s event=%s tool=%s reason=%s\n",
+			connectorName, aidLogEvent(event), tool, agentStepSkipReason(route))
+	}
 }
 
 func aidLogEvent(event string) string {
@@ -691,7 +711,7 @@ func aidLogQuoted(s string) string {
 // logAIDToolCallCarried records the shape of a tool call sent to AID: the
 // tool name, the id and whether the agent reported it, the argument keys and
 // the message order. Never argument values, which carry commands and content.
-func logAIDToolCallCarried(call aidToolCall, wireID string) {
+func logAIDToolCallCarried(ctx context.Context, call aidToolCall, wireID string) {
 	idSource := "agent"
 	if call.ID == "" {
 		idSource = "derived"
@@ -713,9 +733,19 @@ func logAIDToolCallCarried(call aidToolCall, wireID string) {
 	}
 	// The name, id and argument keys come from the agent: aidLogQuoted quotes
 	// and bounds them.
-	fmt.Fprintf(os.Stderr, "[aid] PreToolUse sent as a tool call: connector=%s event=%s tool=%s id=%s (%s) arg_keys=[%s]%s wire=%s messages=[assistant:tool_calls, user:text]\n",
+	wire := connector.AIDWireVersionChatToolCalls + " messages=[assistant:tool_calls, user:text]"
+	switch route := agentInspectToolCallRoute(ctx); route {
+	case agentStepToAgentInspect:
+		wire = "agent-inspect hook_point=" + agentHookPreTool + " step=" + agentStepToolCall
+	case agentStepToV1:
+	default:
+		fmt.Fprintf(os.Stderr, "[aid] PreToolUse not sent: Agent Inspect cannot receive it: connector=%s event=%s tool=%s reason=%s\n",
+			call.Connector, aidLogEvent(call.Event), aidLogQuoted(call.Name), agentStepSkipReason(route))
+		return
+	}
+	fmt.Fprintf(os.Stderr, "[aid] PreToolUse sent as a tool call: connector=%s event=%s tool=%s id=%s (%s) arg_keys=[%s]%s wire=%s\n",
 		call.Connector, aidLogEvent(call.Event), aidLogQuoted(call.Name), aidLogQuoted(wireID), idSource,
-		strings.Join(keys, " "), moreKeys, connector.AIDWireVersionChatToolCalls)
+		strings.Join(keys, " "), moreKeys, wire)
 }
 
 // hookAIDInspectTool sends the invocation as a tool call ahead of the text form,
@@ -824,12 +854,12 @@ func (a *APIServer) hookAIDInspectToolCallWithSubmission(
 		a.logAIDToolCallTextOnly(ctx, call.Connector, call.Event, call.Name, false, "oversized")
 		return a.hookAIDInspectWithSubmission(ctx, call.Name, content)
 	}
-	logAIDToolCallCarried(call, wireID)
+	logAIDToolCallCarried(ctx, call, wireID)
 	defer yieldHookRunSlot(ctx)()
-	return inspector.Inspect(ctx, []ChatMessage{
+	return inspectAndReportSent(ctx, inspector, []ChatMessage{
 		{Role: "assistant", ToolCalls: toolCalls},
 		{Role: "user", Content: hookAIDToolText(call.Name, content)},
-	}), true
+	})
 }
 
 // hookAIDToolText is the flattened form AID's text classifiers read.
@@ -857,8 +887,13 @@ func managedAIDHookContentIsInspectable(toolName, content string) bool {
 // Used by the hook-lane callers below.
 func mergeWithAIDVerdict(local *ToolInspectVerdict, aid *ScanVerdict) *ToolInspectVerdict {
 	merged := mergeWithLaneVerdict(local, aid, "ai-defense:")
-	if merged != nil && aid != nil && strings.EqualFold(strings.TrimSpace(aid.Action), "block") {
-		merged.aiDefenseBlock = true
+	if merged != nil && aid != nil {
+		if aid.agentInspectSSPResults != "" {
+			merged.agentInspectSSPResults = aid.agentInspectSSPResults
+		}
+		if strings.EqualFold(strings.TrimSpace(aid.Action), "block") {
+			merged.aiDefenseBlock = true
+		}
 	}
 	return merged
 }
@@ -1305,6 +1340,7 @@ func (a *APIServer) inspectTrustedToolPolicyCtx(
 			// AID reads this call on its own reading (skipAID).
 			return &ToolInspectVerdict{Action: "allow", Severity: "NONE", Findings: []string{}}
 		}
+		ctx = withAgentInspectStep(ctx, agentToolCallStep(req.Tool, req.toolUseID, req.Args, req.toolNameIsLabel))
 		if reason := toolCallNotCarriedReason(req); reason != "" {
 			a.logAIDToolCallTextOnly(ctx, req.Connector, req.hookEvent, req.Tool, req.toolNameIsLabel, reason)
 			return a.inspectManagedAIDOnly(ctx, req.Tool, string(req.Args))
@@ -2281,6 +2317,9 @@ func (a *APIServer) inspectMessageContent(ctx context.Context, req *ToolInspectR
 	// Skip the connector regex packs and the judge lane; AID inspects the
 	// message content directly and a nil AID verdict fails open.
 	if a.managedAIDOnly() {
+		if step, ok := agentMessageStep(ctx, req); ok {
+			ctx = withAgentInspectStep(ctx, step)
+		}
 		verdict := a.inspectManagedAIDOnly(ctx, "message", content)
 		if req.contentScope == ruleContentScopeSource {
 			clampSourceScopeVerdict(verdict)
@@ -2364,8 +2403,11 @@ func (a *APIServer) inspectMessageContent(ctx context.Context, req *ToolInspectR
 		// may match where the bundled regex pack didn't.
 		if aid, submitted := a.hookAIDInspectWithSubmission(ctx, "message", content); submitted {
 			verdict.aiDefenseSubmitted = true
-			if aid != nil && aid.RedactionEnabled != nil {
-				verdict.RedactionEnabled = aid.RedactionEnabled
+			if aid != nil {
+				verdict.agentInspectSSPResults = aid.agentInspectSSPResults
+				if aid.RedactionEnabled != nil {
+					verdict.RedactionEnabled = aid.RedactionEnabled
+				}
 			}
 			if aid != nil && aid.Action != "allow" && aid.Action != "" {
 				verdict = mergeWithAIDVerdict(verdict, aid)
@@ -3261,6 +3303,9 @@ func (a *APIServer) handleInspectTool(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
+	if a.emergencyStopInspect(w, r, "/api/v1/inspect/tool", "inspect-tool-block", "tool", "") {
+		return
+	}
 	if a.refuseProfileInspect(w, r, "/api/v1/inspect/tool", "inspect-tool-block", "tool") {
 		return
 	}
@@ -3286,6 +3331,9 @@ func (a *APIServer) handleInspectTool(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.Connector = serverConnector
+	if a.emergencyStopInspect(w, r, "/api/v1/inspect/tool", "inspect-tool-block", req.Tool, req.Tool) {
+		return
+	}
 	// The scanner may finish before the HTTP route applies cascade, mode,
 	// approval and install-window policy. Only session-scoped calls need a
 	// recorder: a needless one bypasses the trusted dispatch memo.

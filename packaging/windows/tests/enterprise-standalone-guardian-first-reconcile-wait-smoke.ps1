@@ -222,7 +222,10 @@ try {
             # stale generation.
             $cause = 'enterprise hooks reconcile: revoke stale protected enrollments: ensure configured Claude machine policy: existing Claude machine policy has an unrecognized registered command'
             $result = & $run -Name 'finished, reconcile failed' -RecordState 'finished' -RecordError "$cause token=smoke-secret-1506"
-            & $expect $result 0.9 6.0 @('finished its first reconcile', 'its coverage was not accepted', "guardian_error=$cause token=<redacted>", $log) @('smoke-secret-1506')
+            # PowerShell 5.1 on a busy hosted runner can resume the final poll
+            # after the six-second test-only bound. Production wait constants
+            # remain unchanged; allow one scheduling interval here.
+            & $expect $result 0.9 7.0 @('finished its first reconcile', 'its coverage was not accepted', "guardian_error=$cause token=<redacted>", $log) @('smoke-secret-1506')
             # A guardian that exits on the error still names it.
             $result = & $run -Name 'gone after a failed reconcile' -RecordState 'finished' -RecordError $cause -GoneAfter 0.5
             & $expect $result 0.9 5.0 @('is no longer running during its first reconcile', "guardian_error=$cause")

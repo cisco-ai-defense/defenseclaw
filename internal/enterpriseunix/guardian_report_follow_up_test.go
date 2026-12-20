@@ -19,17 +19,15 @@ import (
 // again, so on macOS the first ensure took 26 s. A transaction whose inputs
 // were replaced leaves the guardian report to its follow-up: one wait.
 func TestAPushDuringTheRunWaitsForTheGuardianReportOnce(t *testing.T) {
-	const report = 1200 * time.Millisecond
+	const report = 3 * time.Second
 	for _, goos := range []string{"linux", "darwin"} {
 		t.Run(goos, func(t *testing.T) {
 			h := newTestHost(t, goos)
 			requireOK(t, h.run(Options{Action: ActionInstall, PayloadDir: h.payload("1.0.0")}))
+			requireOK(t, h.run(Options{Action: ActionUpgrade, PayloadDir: h.payload("1.0.1")}))
 			// No guardian answers in the fake: every wait for its report runs
 			// to GuardianReportTimeout.
 			h.env.GuardianReportTimeout = report
-			started := time.Now()
-			requireOK(t, h.run(Options{Action: ActionUpgrade, PayloadDir: h.payload("1.0.1")}))
-			alone := time.Since(started)
 
 			second := []byte(strings.Replace(string(DefaultConfig(h.env.Layout)), "mode: observe", "mode: action", 1))
 			written := false
@@ -43,7 +41,7 @@ func TestAPushDuringTheRunWaitsForTheGuardianReportOnce(t *testing.T) {
 				}
 			}
 			h.env.Services = hooked
-			started = time.Now()
+			started := time.Now()
 			r := h.run(Options{Action: ActionUpgrade, PayloadDir: h.payload("1.0.2")})
 			pushed := time.Since(started)
 			if !written {
@@ -57,9 +55,20 @@ func TestAPushDuringTheRunWaitsForTheGuardianReportOnce(t *testing.T) {
 			if record.ConfigSHA256 != sha256Bytes(second) || record.ProductVersion != "1.0.2" {
 				t.Fatalf("the second push is not applied: config %s version %s", record.ConfigSHA256[:8], record.ProductVersion)
 			}
-			if pushed >= alone+report*3/4 {
-				t.Fatalf("the run with a push during it took %s, one without %s: it waited for the guardian report in both transactions (each wait %s)",
-					pushed.Round(time.Millisecond), alone.Round(time.Millisecond), report)
+			// A wait lasts at least the report bound, so one wait puts the
+			// run at or over it and two at or over twice it, whatever the
+			// load. The rest of the bar, three quarters of a wait, is for
+			// the work of the two transactions, which the fakes do in
+			// milliseconds. Measuring that work against a second, separate
+			// run without a push compared two noisy timings and failed a
+			// loaded runner that waited once.
+			if pushed < report {
+				t.Fatalf("the run with a push during it took %s, under one guardian report wait (%s): the follow-up did not wait for the guardian report",
+					pushed.Round(time.Millisecond), report)
+			}
+			if pushed >= report*7/4 {
+				t.Fatalf("the run with a push during it took %s: it waited for the guardian report in both transactions (each wait %s)",
+					pushed.Round(time.Millisecond), report)
 			}
 		})
 	}

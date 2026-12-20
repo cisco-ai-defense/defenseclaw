@@ -835,7 +835,12 @@ func (c *Config) DeepCopy() (*Config, error) {
 	out.Guardrail.Cascade.ignored, out.Guardrail.Cascade.candidateErr = c.Guardrail.Cascade.ignored, c.Guardrail.Cascade.candidateErr
 	aid := c.CiscoAIDefense
 	out.CiscoAIDefense.aiDefenseGeneration = aid.aiDefenseGeneration
+	out.CiscoAIDefense.aoProxyEndpoint = aid.aoProxyEndpoint
 	out.CiscoAIDefense.protectedCredentialRequired = aid.protectedCredentialRequired
 	out.CiscoAIDefense.protectedCredential, out.CiscoAIDefense.protectedSecretsDir = aid.protectedCredential, aid.protectedSecretsDir
+	// Preserve whether emergency_stop was explicitly declared in YAML so
+	// managed startup reconcile (diffConfigs) does not see a spurious change
+	// against DeepCopy() when emergency_stop: is present in managed config.yaml.
+	out.EmergencyStop.declared = c.EmergencyStop.declared
 	return &out, nil
 }

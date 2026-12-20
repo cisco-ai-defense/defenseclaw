@@ -12,6 +12,7 @@ package destinations
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"sort"
 	"sync"
@@ -23,6 +24,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/observability/delivery"
 	galileodestination "github.com/defenseclaw/defenseclaw/internal/observability/destinations/galileo"
 	"github.com/defenseclaw/defenseclaw/internal/observability/destinations/localobservability"
+	"github.com/defenseclaw/defenseclaw/internal/observability/destinations/managedaid"
 	"github.com/defenseclaw/defenseclaw/internal/observability/destinations/otlp"
 	"github.com/defenseclaw/defenseclaw/internal/observability/pipeline"
 	"github.com/defenseclaw/defenseclaw/internal/observability/router"
@@ -46,6 +48,34 @@ type otlpGenerationCandidate struct {
 	galileo     bool
 	local       bool
 	metrics     map[string]struct{}
+}
+
+type preparationFailureHealthSource struct {
+	snapshot delivery.HealthSnapshot
+}
+
+func (source preparationFailureHealthSource) DeliveryHealthSnapshot() delivery.HealthSnapshot {
+	return source.snapshot
+}
+
+func managedAOPreparationFailureHealth(
+	destination config.ObservabilityV8EffectiveDestination,
+	generation uint64,
+	err error,
+) delivery.SnapshotSource {
+	code := delivery.FailureCodeAdapterInputInvalid
+	switch {
+	case errors.Is(err, context.Canceled):
+		code = delivery.FailureCodeRequestCanceled
+	case errors.Is(err, context.DeadlineExceeded):
+		code = delivery.FailureCodeRequestTimeout
+	}
+	return preparationFailureHealthSource{snapshot: delivery.HealthSnapshot{
+		Destination: destination.Name, Generation: generation, Signal: string(observability.SignalTraces),
+		State: delivery.HealthFailing, Reason: string(delivery.HealthReasonDeliveryFailed),
+		CircuitState: delivery.CircuitClosed, LastFailureCode: code,
+		Counters: delivery.Counters{Rejected: 1}, LastFailure: time.Now().UTC(),
+	}}
 }
 
 // OTLPGenerationPipelineFactory returns the process-stable callback installed
@@ -169,6 +199,7 @@ func (factory *Factory) PrepareOTLPGenerationPipelines(
 	}
 	preparedWarnings := make([]config.ObservabilityV8EffectiveDestination, 0, len(candidates))
 	var traceProjection *pipeline.TraceProjectionPipeline
+	var aoActivityParents otlp.ManagedAOActivityParents
 	canonicalConsumers := make([]*galileodestination.CanonicalTraceConsumer, 0)
 	localConsumers := make([]*localobservability.Consumer, 0)
 	generalCanonicalConsumers := make([]*otlp.CanonicalTraceConsumer, 0)
@@ -176,10 +207,16 @@ func (factory *Factory) PrepareOTLPGenerationPipelines(
 		prepared, err := factory.prepareOTLPTelemetryFactory(
 			ctx, candidate.destination, candidate.signals, metricSpec, canaryRegistry,
 		)
+		managedAO := config.IsManagedAODestination(candidate.destination)
 		if err != nil {
 			// Name the destination and the cause: the runtime reduces this
 			// to runtime_unavailable (GAP-0272).
 			factory.noteFailure(ctx, candidate.destination, err)
+			if managedAO && ctx.Err() == nil {
+				pipelines.HealthSources = append(pipelines.HealthSources,
+					managedAOPreparationFailureHealth(candidate.destination, generation, err))
+				continue
+			}
 			return fail(err)
 		}
 		factory.noteOTLPDeferrals(candidate.destination, prepared)
@@ -278,7 +315,20 @@ func (factory *Factory) PrepareOTLPGenerationPipelines(
 					return fail(newError(ErrorAdapterPrepare))
 				}
 			}
-			adapter, adapterErr := prepared.NewCanonicalTraceAdapter(ctx)
+			var adapter *otlp.ProjectedTraceAdapter
+			var adapterErr error
+			if managedAO {
+				adapter, adapterErr = managedaid.NewAOTraceAdapter(ctx, factory.secureClient, prepared, factory.managedProvider, &aoActivityParents)
+				if adapterErr != nil || adapter == nil {
+					prepareErr := newError(ErrorAdapterPrepare)
+					factory.noteFailure(ctx, candidate.destination, prepareErr)
+					pipelines.HealthSources = append(pipelines.HealthSources,
+						managedAOPreparationFailureHealth(candidate.destination, generation, prepareErr))
+					continue
+				}
+			} else {
+				adapter, adapterErr = prepared.NewCanonicalTraceAdapter(ctx)
+			}
 			if adapterErr != nil {
 				return fail(newError(ErrorAdapterPrepare))
 			}
@@ -292,6 +342,7 @@ func (factory *Factory) PrepareOTLPGenerationPipelines(
 			consumer, consumerErr := otlp.NewCanonicalTraceConsumer(otlp.CanonicalTraceConsumerOptions{
 				Destination: candidate.destination, Generation: generation, Pipeline: traceProjection,
 				Adapter: adapter, Dispatcher: dispatcher, Observer: factory.otlpObserver,
+				AOActivityParents: &aoActivityParents,
 			})
 			if consumerErr != nil {
 				_ = closeOTLPCanonicalAdapter(adapter)
@@ -355,6 +406,10 @@ func (factory *Factory) PrepareOTLPGenerationPipelines(
 	}
 	if err := ctx.Err(); err != nil {
 		return fail(err)
+	}
+	if len(pipelines.SpanPipelines) == 0 {
+		factory.unregisterOTLPCanaryRegistry(generation, canaryRegistry)
+		pipelines.CanaryAcknowledged = nil
 	}
 	for _, destination := range preparedWarnings {
 		// Log-capable destinations already emit the same warning set when their

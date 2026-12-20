@@ -229,6 +229,10 @@ type ConfigManager struct {
 	// SetEnvConfigPath after Run has started must "still be picked up
 	// on the next Reload"; plain field access would race on that path.
 	envConfigPath atomic.Pointer[string]
+	// emergencyStopDir and emergencyStopOnChange watch the Emergency Stop state
+	// directory on ConfigManager's existing fsnotify watcher (zero extra goroutines).
+	emergencyStopDir      string
+	emergencyStopOnChange func()
 
 	// envOverlayApplied flips to true the first time we successfully
 	// apply an endpoint from env_config.json. Once true, a subsequent
@@ -483,6 +487,19 @@ func newConfigManagerWithSnapshot(
 	return m
 }
 
+// SetEmergencyStopWatch registers the Emergency Stop state directory on
+// ConfigManager's existing fsnotify watcher so atomic renames of state.json
+// trigger an immediate reload without spawning an extra goroutine.
+func (m *ConfigManager) SetEmergencyStopWatch(dir string, onChange func()) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	m.emergencyStopDir = filepath.Clean(strings.TrimSpace(dir))
+	m.emergencyStopOnChange = onChange
+	m.mu.Unlock()
+}
+
 // SetEnvConfigPath wires the AVC env_config.json path onto an existing
 // ConfigManager. Callers (managed_enterprise sidecar boot) invoke this
 // after NewConfigManager and BEFORE Run — the fsnotify watch on the
@@ -700,6 +717,29 @@ func (m *ConfigManager) run(ctx context.Context, startupReady chan<- error) erro
 	// call after Run has started.
 	ensureEnvConfigWatched()
 
+	emergencyStopWatchedDir := ""
+	emergencyStopWatchedAncestor := ""
+	ensureEmergencyStopWatched := func() {
+		m.mu.Lock()
+		want := m.emergencyStopDir
+		m.mu.Unlock()
+		if want == "" || want == "." || emergencyStopWatchedDir == want {
+			return
+		}
+		if err := fsw.Add(want); err == nil {
+			emergencyStopWatchedDir = want
+			emergencyStopWatchedAncestor = ""
+			return
+		}
+		for anc := filepath.Dir(want); anc != "" && anc != "/" && anc != filepath.Dir(anc); anc = filepath.Dir(anc) {
+			if err := fsw.Add(anc); err == nil {
+				emergencyStopWatchedAncestor = anc
+				return
+			}
+		}
+	}
+	ensureEmergencyStopWatched()
+
 	// Independent retry ticker. Without this, the env_config watch
 	// only re-tries when SOME OTHER watched file (config.yaml) fires
 	// a reload event — but env_config is meant to be the trigger
@@ -746,6 +786,24 @@ func (m *ConfigManager) run(ctx context.Context, startupReady chan<- error) erro
 			}
 			return ctx.Err()
 		case event := <-fsw.Events:
+			m.mu.Lock()
+			esDir, esCB := m.emergencyStopDir, m.emergencyStopOnChange
+			m.mu.Unlock()
+			if esDir != "" && esCB != nil {
+				cleanName := filepath.Clean(event.Name)
+				if cleanName == esDir || filepath.Dir(cleanName) == esDir {
+					if emergencyStopWatchedDir != esDir {
+						ensureEmergencyStopWatched()
+					}
+					if event.Op&(fsnotify.Write|fsnotify.Create|fsnotify.Rename|fsnotify.Remove) != 0 {
+						esCB()
+					}
+					continue
+				}
+				if emergencyStopWatchedAncestor != "" && event.Op&fsnotify.Create != 0 && filepath.Dir(cleanName) == emergencyStopWatchedAncestor {
+					ensureEmergencyStopWatched()
+				}
+			}
 			if event.Op&(fsnotify.Remove|fsnotify.Rename) != 0 {
 				watchedAssets.removed(event.Name)
 			}
@@ -1635,6 +1693,10 @@ func (m *ConfigManager) reload(ctx context.Context, reason string, assets bool, 
 			// 2.0 contracts switch with the generation this reload
 			// publishes (config.Config.AIDefense2).
 			next.CiscoAIDefense.SetAIDefenseGeneration(env.AIDefenseGeneration)
+			next.CiscoAIDefense.SetAOProxyEndpoint(env.AOProxyEndpoint)
+			if env.AOProxyEndpointRejected {
+				fmt.Fprintln(os.Stderr, "[config] invalid cisco_ai_defense_otel_proxy_endpoint in env_config: AO export disabled")
+			}
 			m.envOverlayApplied.Store(true)
 			m.envConfigRejected.Store(false)
 		case errors.Is(envErr, config.ErrEnvConfigMissing) && m.envOverlayApplied.Load():
@@ -1647,6 +1709,7 @@ func (m *ConfigManager) reload(ctx context.Context, reason string, assets bool, 
 			if oldCfg != nil {
 				next.CiscoAIDefense.Endpoint = oldCfg.CiscoAIDefense.Endpoint
 				next.CiscoAIDefense.SetAIDefenseGeneration(oldCfg.CiscoAIDefense.AIDefenseGeneration())
+				next.CiscoAIDefense.SetAOProxyEndpoint(oldCfg.CiscoAIDefense.AOProxyEndpoint())
 			}
 			fmt.Fprintf(os.Stderr, "[config] env_config overlay disappeared after prior successful apply: retaining current endpoint\n")
 			envOverlayErr = fmt.Errorf("env_config overlay disappeared after prior successful apply: %w", envErr)
@@ -1673,6 +1736,7 @@ func (m *ConfigManager) reload(ctx context.Context, reason string, assets bool, 
 			if oldCfg != nil {
 				next.CiscoAIDefense.Endpoint = oldCfg.CiscoAIDefense.Endpoint
 				next.CiscoAIDefense.SetAIDefenseGeneration(oldCfg.CiscoAIDefense.AIDefenseGeneration())
+				next.CiscoAIDefense.SetAOProxyEndpoint(oldCfg.CiscoAIDefense.AOProxyEndpoint())
 			}
 			fmt.Fprintf(os.Stderr, "[config] env_config overlay rejected: %v (retaining current endpoint)\n", envErr)
 			envOverlayErr = envErr
@@ -2418,6 +2482,7 @@ func diffConfigs(oldCfg, newCfg *config.Config) ConfigDiff {
 	add("observability", oldCfg.Observability, newCfg.Observability)
 	add("ai_discovery", oldCfg.AIDiscovery, newCfg.AIDiscovery)
 	add("application_protection", oldCfg.ApplicationProtection, newCfg.ApplicationProtection)
+	add("emergency_stop", oldCfg.EmergencyStop, newCfg.EmergencyStop)
 	add("notifications", oldCfg.Notifications, newCfg.Notifications)
 	add("routing", oldCfg.Routing, newCfg.Routing)
 	// The vLLM Semantic Router container (classifier vllm_sr) is the only
@@ -2547,6 +2612,7 @@ func diffConfigs(oldCfg, newCfg *config.Config) ConfigDiff {
 		// input; its enablement and connector filters apply when the
 		// rebuilt discovery service reports (aiDiscoveryNeedsRestart).
 		"application_protection": {},
+		"emergency_stop":         {},
 		// The AI Defense clients are rebuilt in place (inspectorNeedsRebuild
 		// in applyConfigReload: the hook lane, and the proxy's) and the OTel
 		// log sink folds the endpoint (otelNeedsReload).

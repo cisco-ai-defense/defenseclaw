@@ -377,6 +377,10 @@ type Options struct {
 	// for this call found it held. The answer rendered from it with no home
 	// (the watchdog's prepared answer) still names the install (GAP-2440).
 	installWindowSeen bool
+	// emergencyLatchSeen records that the zero-PII public Emergency Stop latch
+	// forced this call fail-closed during a gateway outage.
+	emergencyLatchSeen  bool
+	emergencyLatchEpoch uint64
 	// lateOrdinaryOpen is set once lateOrdinaryLook proved this per-user
 	// call ordinary under an open outage tier (noAnswerFailMode).
 	lateOrdinaryOpen bool
@@ -729,6 +733,14 @@ func runHook(ctx context.Context, opts Options) int {
 			// off, and Secure Client never fails closed: the sentinel is
 			// recorded and ignored, and the call is checked as usual.
 			recordManagedHookDecision(opts, sp, managedRuntimeDisableSentinelReason, "runtime", "open", false)
+		} else if res := emergencyLatchCheck(opts); res.Held {
+			// An active Emergency Stop outage latch overrides <home>/.disabled
+			// so a local sentinel cannot bypass an engaged stop.
+			opts.emergencyLatchSeen = true
+			opts.emergencyLatchEpoch = res.Epoch
+			opts.FailMode = "closed"
+			opts.StrictAvailability = true
+			return failUnreachable(opts, sp, "closed", "EMERGENCY_STOP")
 		} else {
 			if opts.ManagedEnterprise {
 				resolveManagedStandaloneFailureEvent(&opts, sp)
@@ -988,7 +1000,9 @@ func RunCodexNotify(ctx context.Context, opts Options, payload []byte) int {
 		return 0
 	}
 	if _, err := os.Stat(filepath.Join(opts.Home, ".disabled")); err == nil {
-		return 0
+		if !emergencyLatchActive(opts) {
+			return 0
+		}
 	}
 	if len(payload) == 0 || int64(len(payload)) > opts.MaxBody {
 		return 0
@@ -2625,8 +2639,10 @@ func nativeOutputAgrees(sp spec, event, action, output string) bool {
 					rawStringOr(fields, "stopReason", "") != ""
 			}
 		}
+		rawNested, hasNested := fields["hookSpecificOutput"]
+		hasNested = hasNested && !bytes.Equal(bytes.TrimSpace(rawNested), []byte("null"))
 		var nested map[string]json.RawMessage
-		if json.Unmarshal(fields["hookSpecificOutput"], &nested) == nil && nested != nil {
+		if json.Unmarshal(rawNested, &nested) == nil && nested != nil {
 			if outputEvent := rawStringOr(nested, "hookEventName", ""); outputEvent != "" && outputEvent != event {
 				return false
 			}
@@ -2646,6 +2662,15 @@ func nativeOutputAgrees(sp spec, event, action, output string) bool {
 				}
 			}
 		}
+		// Emergency Stop mode>=halt ends the turn universally via
+		// {"continue":false,"stopReason":"..."} when no hookSpecificOutput is present.
+		if !hasNested && action == "block" {
+			if raw, present := fields["continue"]; present &&
+				bytes.Equal(bytes.TrimSpace(raw), []byte("false")) &&
+				rawStringOr(fields, "stopReason", "") != "" {
+				return true
+			}
+		}
 		if event == "PreToolUse" || event == "PermissionRequest" || event == "Elicitation" || event == "ElicitationResult" {
 			return false
 		}
@@ -2663,12 +2688,31 @@ func nativeOutputAgrees(sp spec, event, action, output string) bool {
 		}
 		return rawStringOr(fields, "decision", "") == "block"
 	case "cursor":
+		if action == "block" {
+			rawPerm, hasPerm := fields["permission"]
+			if (!hasPerm || bytes.Equal(bytes.TrimSpace(rawPerm), []byte("null"))) &&
+				bytes.Equal(bytes.TrimSpace(fields["continue"]), []byte("false")) &&
+				rawStringOr(fields, "stopReason", "") != "" {
+				return true
+			}
+		}
 		if event == "beforeSubmitPrompt" {
 			var continued bool
 			return action == "block" && json.Unmarshal(fields["continue"], &continued) == nil && !continued
 		}
 		return rawStringOr(fields, "permission", "") == want
 	case "copilot":
+		if action == "block" {
+			hasNative := func(k string) bool {
+				raw, ok := fields[k]
+				return ok && !bytes.Equal(bytes.TrimSpace(raw), []byte("null"))
+			}
+			if !hasNative("hookSpecificOutput") && !hasNative("permissionDecision") && !hasNative("behavior") &&
+				bytes.Equal(bytes.TrimSpace(fields["continue"]), []byte("false")) &&
+				rawStringOr(fields, "stopReason", "") != "" {
+				return true
+			}
+		}
 		if sp.dialect == copilotVSCodeLocalSurface {
 			if event == "UserPromptSubmit" {
 				var continued bool
@@ -3766,11 +3810,16 @@ func closeDuringInstall(opts *Options, failMode string) string {
 		return secureClientOpen(opts, failMode)
 	}
 	perUser := perUserInstallInProgress(*opts)
-	if !perUser && !managedLifecycleActive(*opts) {
+	esRes := emergencyLatchCheck(*opts)
+	if !perUser && !managedLifecycleActive(*opts) && !esRes.Held {
 		return failMode
 	}
 	if perUser {
 		opts.installWindowSeen = true
+	}
+	if esRes.Held {
+		opts.emergencyLatchSeen = true
+		opts.emergencyLatchEpoch = esRes.Epoch
 	}
 	opts.FailMode = "closed"
 	opts.StrictAvailability = true

@@ -198,11 +198,13 @@ from defenseclaw.observability.schema_resources import (
 from defenseclaw.observability.v8_compatibility import load_packaged_v7_compatibility_selection
 raw = v7_exporter_selection_bytes()
 selection = load_packaged_v7_compatibility_selection()
-audit_selector = next(selector for selector in selection.exporter_selectors('audit_sink', 'logs') if selector.actions)
-assert len(audit_selector.actions) == {registered_audit_action_count()}
-assert 'fleet.device.credential_provision_authorized' in audit_selector.actions
-assert 'fleet.device.decommission_authorized' in audit_selector.actions
-assert 'setup-redaction-policy' in audit_selector.actions
+audit_action_chunks = [selector.actions for selector in selection.exporter_selectors('audit_sink', 'logs') if selector.actions]
+assert audit_action_chunks and all(1 <= len(chunk) <= 256 for chunk in audit_action_chunks)
+audit_actions = [action for chunk in audit_action_chunks for action in chunk]
+assert len(audit_actions) == len(set(audit_actions)) == {registered_audit_action_count()}
+assert 'fleet.device.credential_provision_authorized' in audit_actions
+assert 'fleet.device.decommission_authorized' in audit_actions
+assert 'setup-redaction-policy' in audit_actions
 print(json.dumps({{
     'v7-exporter-selection': hashlib.sha256(raw).hexdigest(),
     **{{profile_id: hashlib.sha256(telemetry_v8_compatibility_profile_bytes(profile_id)).hexdigest()

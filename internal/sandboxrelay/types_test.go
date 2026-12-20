@@ -141,7 +141,10 @@ func TestReasonStatus(t *testing.T) {
 		ReasonDecisionRefused:       http.StatusForbidden,
 		// 403, never 404/409/410: an older daemon treats those as the end of
 		// its registration (GAP-0182).
-		ReasonDaemonOutdated:              http.StatusForbidden,
+		ReasonDaemonOutdated: http.StatusForbidden,
+		// 410 like a revocation, but a contract-3 daemon takes it as a
+		// reversible suspension, never as the end of its registration.
+		ReasonEmergencyStop:               http.StatusGone,
 		DetailSetupChanging:               http.StatusServiceUnavailable,
 		"enterprise_managed_rate_limited": 0,
 	} {

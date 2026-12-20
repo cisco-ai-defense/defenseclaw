@@ -605,10 +605,17 @@ func renderInstallAnswer(opts Options, sp spec, failMode string) (check func() b
 	switch {
 	case managedNativeDecision(opts):
 		managedOpts := opts
-		check = func() bool { return managedLifecycleHeldWithin(managedOpts, installLockCheckWait) }
+		check = func() bool {
+			return managedLifecycleHeldWithin(managedOpts, installLockCheckWait) ||
+				emergencyLatchHeldWithin(managedOpts, installLockCheckWait)
+		}
 	case !opts.ManagedEnterprise && !opts.SecureClient && opts.Home != "":
+		ossOpts := opts
 		home := opts.Home
-		check = func() bool { return installLockHeldWithin(home, installLockCheckWait) }
+		check = func() bool {
+			return installLockHeldWithin(home, installLockCheckWait) ||
+				emergencyLatchHeldWithin(ossOpts, installLockCheckWait)
+		}
 	default:
 		return nil, watchdogAnswer{}
 	}
