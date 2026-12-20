@@ -69,7 +69,7 @@ func (a *DirectiveApplier) SyncVerified(ctx context.Context, source VerifiedDire
 		if err := ctx.Err(); err != nil {
 			return errors.Join(append(failures, err)...)
 		}
-		receipt, err := a.ApplyVerified(directive)
+		receipt, err := a.applyVerified(ctx, directive)
 		if err != nil {
 			failures = append(failures, fmt.Errorf("apply verified quarantine directive: %w", err))
 			continue

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestSyncVerifiedRetriesTheSameReceiptAfterRestart(t *testing.T) {
@@ -173,4 +174,85 @@ func TestSyncVerifiedCancellationBeforeAndAfterPublication(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestSyncVerifiedCancellationWhileWaitingToApply(t *testing.T) {
+	enrollment := Enrollment{TenantID: "tenant", CMID: "endpoint1"}
+	files := testApplyFiles(t)
+	applier := reconciledTestApplier(t, files, enrollment)
+	directive := testVerifiedDirective(enrollment, "cursor", 1, true)
+	deadline, stop := context.WithTimeout(t.Context(), 5*time.Second)
+	defer stop()
+	ctx, cancel := context.WithCancel(deadline)
+	defer cancel()
+
+	sourceEntered := make(chan struct{})
+	returnSource := make(chan struct{})
+	checkedBeforeApply := make(chan struct{})
+	sourceReturned := false
+	checksAfterSource := 0
+	observed := syncAdmissionContext{Context: ctx, afterErr: func() {
+		if sourceReturned {
+			checksAfterSource++
+			if checksAfterSource == 2 {
+				close(checkedBeforeApply)
+			}
+		}
+	}}
+	reported := false
+	done := make(chan error, 1)
+	go func() {
+		done <- applier.SyncVerified(observed, func(sourceCtx context.Context, _ Enrollment) ([]Directive, error) {
+			close(sourceEntered)
+			select {
+			case <-returnSource:
+			case <-sourceCtx.Done():
+				return nil, sourceCtx.Err()
+			}
+			sourceReturned = true
+			return []Directive{directive}, nil
+		}, func(context.Context, Enrollment, DirectiveReceipt) error {
+			reported = true
+			return nil
+		})
+	}()
+	select {
+	case <-sourceEntered:
+	case <-deadline.Done():
+		t.Fatal("sync did not reach its verified source")
+	}
+	applier.mu.Lock()
+	close(returnSource)
+	select {
+	case <-checkedBeforeApply:
+		// Sync has read a live context at its admission check. Cancel
+		// while the shared lock still prevents it from applying.
+		cancel()
+	case <-deadline.Done():
+		applier.mu.Unlock()
+		t.Fatal("sync did not reach the apply admission check")
+	}
+	applier.mu.Unlock()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("sync returned %v, want cancellation", err)
+		}
+	case <-deadline.Done():
+		t.Fatal("sync did not finish after releasing the apply lock")
+	}
+	if got := readAppliedProjection(t, files); got.Cursor || reported {
+		t.Fatalf("canceled sync published or reported: projection=%+v reported=%t", got, reported)
+	}
+}
+
+type syncAdmissionContext struct {
+	context.Context
+	afterErr func()
+}
+
+func (c syncAdmissionContext) Err() error {
+	err := c.Context.Err()
+	c.afterErr()
+	return err
 }
