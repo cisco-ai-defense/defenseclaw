@@ -1484,17 +1484,25 @@ go-vet: sync-openclaw-extension
 # supports: `go vet ./...` (make go-vet, which go-lint runs first) is then
 # the Go lint.
 go-lint-analyzers:
-	@base='$(GOLANGCI_LINT_BASE)'; flags=""; \
+	@base='$(GOLANGCI_LINT_BASE)'; flags=""; pkgs=""; \
 	if [ -n "$$base" ]; then \
 		mb=$$(git merge-base HEAD "$$base" 2>/dev/null) || { \
 			echo "go-lint: no merge base with $$base. Fetch it (git fetch origin main) or run with GOLANGCI_LINT_BASE= to lint the whole tree."; \
 			exit 2; \
 		}; \
 		flags="--new-from-rev=$$mb"; \
+		if ! git diff --name-only "$$mb" HEAD -- go.mod go.sum .golangci.yml | grep -q .; then \
+			changed_dirs=$$(git diff --name-only "$$mb" HEAD -- '*.go' | while IFS= read -r f; do dirname "$$f"; done | sort -u); \
+			for d in $$changed_dirs; do \
+				if [ -d "$$d" ] && find "$$d" -maxdepth 1 -name '*.go' -print -quit | grep -q .; then \
+					if [ "$$d" = "." ]; then pkgs="$$pkgs ."; else pkgs="$$pkgs ./$$d"; fi; \
+				fi; \
+			done; \
+		fi; \
 	fi; \
 	tmp=$$(mktemp); \
 	status=0; \
-	$(GOLANGCI_LINT) run $$flags >"$$tmp" 2>&1 || status=$$?; \
+	$(GOLANGCI_LINT) run $$flags $$pkgs >"$$tmp" 2>&1 || status=$$?; \
 	cat "$$tmp"; \
 	if [ $$status -ne 0 ] && grep -qE "used to build golangci-lint is lower than the targeted Go version|package requires newer Go version" "$$tmp"; then \
 		echo "golangci-lint $(GOLANGCI_LINT_VERSION) does not support this Go toolchain yet; 'go vet ./...' (make go-vet) is the Go lint for this run."; \

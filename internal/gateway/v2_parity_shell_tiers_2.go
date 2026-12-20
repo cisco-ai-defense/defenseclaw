@@ -14,6 +14,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 func v2IsUnknownCredentialSender(cmd string) bool {
@@ -238,10 +240,19 @@ func v2CheckCurlUploadSymlinkOrUnknownSource(req V2EvalRequest, call effects.Cal
 	return findings
 }
 
+// v2ContainsASCIIFold reports whether s contains lowerNeedle, an ASCII needle
+// in lower case, under case folding. An ASCII s takes the allocation-free byte
+// window. Any other s is folded rune by rune first, because a case-insensitive
+// file system folds a non-ASCII spelling to the ASCII one: APFS opens
+// "authorized_\u212Aeys" (KELVIN SIGN) as authorized_keys, and the byte window
+// cannot match a three-byte rune against one byte.
 func v2ContainsASCIIFold(s, lowerNeedle string) bool {
 	n := len(lowerNeedle)
 	if n == 0 {
 		return true
+	}
+	if !v2IsASCII(s) {
+		return strings.Contains(strings.Map(v2FoldRune, s), strings.Map(v2FoldRune, lowerNeedle))
 	}
 	if len(s) < n {
 		return false
@@ -261,6 +272,29 @@ func v2ContainsASCIIFold(s, lowerNeedle string) bool {
 		}
 	}
 	return false
+}
+
+func v2IsASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= utf8.RuneSelf {
+			return false
+		}
+	}
+	return true
+}
+
+// v2FoldRune maps r to the ASCII letter it case-folds to, when it folds to
+// one (U+212A KELVIN SIGN to k, U+017F LATIN SMALL LETTER LONG S to s), and to
+// its lower case otherwise.
+func v2FoldRune(r rune) rune {
+	if r >= utf8.RuneSelf {
+		for f := unicode.SimpleFold(r); f != r; f = unicode.SimpleFold(f) {
+			if f < utf8.RuneSelf {
+				return unicode.ToLower(f)
+			}
+		}
+	}
+	return unicode.ToLower(r)
 }
 
 func v2HasNonSystemReaderOnSSH(call effects.Call, lowHome string) bool {

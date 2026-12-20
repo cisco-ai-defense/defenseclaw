@@ -36,22 +36,35 @@ import (
 // semantics (measured on the host): a token approves a chunk only while the
 // sandbox policy is unchanged since the token was read; the single call
 // answers Conflict for a stale token, the bulk call skips the chunk without
-// an error.
+// an error. Each sandbox has its own policy revision, as in OpenShell: an
+// approval landing in one sandbox leaves every other sandbox's tokens valid,
+// so batches of different sandboxes flushing at once do not race.
 type fakeApplier struct {
-	mu      sync.Mutex
-	version uint32
-	chunks  map[string]*openshell.PolicyChunk // by sandbox/id
-	order   []string
-	bulk    [][]string
-	single  []string
-	err     error
+	mu sync.Mutex
+	// versions is the policy revision by sandbox; a sandbox not in it is at
+	// revision 1.
+	versions map[string]uint32
+	chunks   map[string]*openshell.PolicyChunk // by sandbox/id
+	order    []string
+	bulk     [][]string
+	single   []string
+	err      error
 	// race lands another policy change after each of the next race inbox
 	// reads, so the tokens just read are stale.
 	race int
 }
 
 func newFakeApplier() *fakeApplier {
-	return &fakeApplier{version: 1, chunks: map[string]*openshell.PolicyChunk{}}
+	return &fakeApplier{versions: map[string]uint32{}, chunks: map[string]*openshell.PolicyChunk{}}
+}
+
+// version is sandbox's policy revision; the caller holds f.mu.
+func (f *fakeApplier) version(sandbox string) uint32 { return max(f.versions[sandbox], 1) }
+
+// bump lands n policy changes in sandbox; the caller holds f.mu.
+func (f *fakeApplier) bump(sandbox string, n uint32) uint32 {
+	f.versions[sandbox] = f.version(sandbox) + n
+	return f.versions[sandbox]
 }
 
 // add drafts a pending chunk and returns its content digest.
@@ -73,8 +86,8 @@ func (f *fakeApplier) change(fn func()) {
 	fn()
 }
 
-func (f *fakeApplier) token(c *openshell.PolicyChunk) string {
-	return fmt.Sprintf("%s@v%d", c.ID, f.version)
+func (f *fakeApplier) token(sandbox string, c *openshell.PolicyChunk) string {
+	return fmt.Sprintf("%s@v%d", c.ID, f.version(sandbox))
 }
 
 func (f *fakeApplier) status(sandbox, id string) string {
@@ -99,12 +112,12 @@ func (f *fakeApplier) GetDraft(_ context.Context, sandbox, status string) (*open
 			continue
 		}
 		cp := *c
-		cp.ReviewToken = f.token(c)
+		cp.ReviewToken = f.token(sandbox, c)
 		out.Chunks = append(out.Chunks, cp)
 	}
 	if f.race > 0 {
 		f.race--
-		f.version++
+		f.bump(sandbox, 1)
 	}
 	return out, nil
 }
@@ -124,7 +137,7 @@ func (f *fakeApplier) ApproveDraftChunks(_ context.Context, sandbox string, appr
 		if c == nil || c.Status != "pending" {
 			return nil, &types.StatusError{Code: types.ErrorConflict, Message: "chunk is not pending"}
 		}
-		if a.ReviewToken != f.token(c) || c.SecurityNotes != "" {
+		if a.ReviewToken != f.token(sandbox, c) || c.SecurityNotes != "" {
 			res.ChunksSkipped++
 			continue
 		}
@@ -137,8 +150,7 @@ func (f *fakeApplier) ApproveDraftChunks(_ context.Context, sandbox string, appr
 	for _, c := range picked {
 		c.Status = "approved"
 	}
-	f.version++
-	res.PolicyVersion, res.ChunksApproved = f.version, uint32(len(picked))
+	res.PolicyVersion, res.ChunksApproved = f.bump(sandbox, 1), uint32(len(picked))
 	return res, nil
 }
 
@@ -153,12 +165,11 @@ func (f *fakeApplier) ApproveDraftChunk(_ context.Context, sandbox, chunkID, tok
 	if c == nil {
 		return nil, &types.StatusError{Code: types.ErrorNotFound, Message: "no chunk"}
 	}
-	if c.Status != "pending" || token != f.token(c) {
+	if c.Status != "pending" || token != f.token(sandbox, c) {
 		return nil, &types.StatusError{Code: types.ErrorConflict, Message: "review token does not match the fetched proposal"}
 	}
 	c.Status = "approved"
-	f.version++
-	return &openshell.ApproveResult{PolicyVersion: f.version}, nil
+	return &openshell.ApproveResult{PolicyVersion: f.bump(sandbox, 1)}, nil
 }
 
 func (f *fakeApplier) calls() ([][]string, []string) {
@@ -300,7 +311,7 @@ func TestBatcherReviewTokens(t *testing.T) {
 			for _, id := range tc.ids {
 				items = append(items, item(apply, "box", id))
 			}
-			apply.change(func() { apply.version += uint32(tc.bump); apply.race = tc.race })
+			apply.change(func() { apply.bump("box", uint32(tc.bump)); apply.race = tc.race })
 			for _, it := range items {
 				b.Enqueue(it)
 			}

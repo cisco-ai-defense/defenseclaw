@@ -4058,6 +4058,24 @@ func runEnterpriseHooksWatch(cmd *cobra.Command, _ []string) error {
 	defer enterpriseHookGuardianWatching.Store(false)
 	standaloneConfigFingerprint := enterpriseHookStandaloneConfigFingerprint()
 	startEnterpriseHookQuarantineRemovals(cmd.Context(), cmd.ErrOrStderr())
+	esGuard := newEnterpriseHookEmergencyStopGuard(cmd.ErrOrStderr())
+	defer esGuard.Stop()
+	// The signed Emergency Stop inbox the Windows guardian watches while
+	// emergency_stop.signed_inbox is on, so a dropped directive drains at
+	// once rather than on the next interval tick. Always "" on Unix (a
+	// systemd path unit or launchd WatchPaths job drains it) and while the
+	// inbox is off: no extra watch.
+	esInboxDir := ""
+	esWatchDirs := func(dirs []string) []string {
+		if d := esGuard.WatchDir(); d != "" {
+			dirs = append(dirs, d)
+		}
+		esInboxDir = emergencyStopInboxWatchDirPlatform()
+		if esInboxDir != "" {
+			dirs = append(dirs, esInboxDir)
+		}
+		return dirs
+	}
 	startEnterpriseHookPeerBroker(cmd.Context(), cmd.ErrOrStderr())
 	fsw, err := fsnotify.NewWatcher()
 	if err != nil {
@@ -4211,7 +4229,7 @@ func runEnterpriseHooksWatch(cmd *cobra.Command, _ []string) error {
 			writeGuardianStateOrLog(cmd.ErrOrStderr(), guardianstate.StateReady)
 		}
 		enterpriseHookAfterWatchReconcile(cmd.Context(), cmd.ErrOrStderr(), run)
-		dirs := append([]string{filepath.Dir(filepath.Clean(enterpriseHookManifest))}, run.WatchDirs...)
+		dirs := esWatchDirs(append([]string{filepath.Dir(filepath.Clean(enterpriseHookManifest))}, run.WatchDirs...))
 		if err := syncEnterpriseHookWatchDirs(fsw, watched, dirs); err != nil &&
 			!enterpriseHookWatchFailureToleratedPlatform(err) {
 			// Match the runEnterpriseHookReconcileOnce error path: mark
@@ -4374,7 +4392,8 @@ func runEnterpriseHooksWatch(cmd *cobra.Command, _ []string) error {
 				"reason":    "startup reconcile failed: " + startupErr.Error(),
 			})
 			manifestPath := filepath.Clean(enterpriseHookManifest)
-			if err := syncEnterpriseHookWatchDirs(fsw, watched, []string{filepath.Dir(manifestPath)}); err != nil {
+			degradedDirs := esWatchDirs([]string{filepath.Dir(manifestPath)})
+			if err := syncEnterpriseHookWatchDirs(fsw, watched, degradedDirs); err != nil {
 				fmt.Fprintf(cmd.ErrOrStderr(), "[hook-guardian] degraded: could not watch manifest folder: %s\n", err)
 			}
 			exclusiveOwned[manifestPath] = struct{}{}
@@ -4522,6 +4541,34 @@ func runEnterpriseHooksWatch(cmd *cobra.Command, _ []string) error {
 		debounceReason = "fsnotify"
 	}
 	handleWatchEvent := func(event fsnotify.Event) {
+		if emergencyStopInboxEventPath(event.Name, esInboxDir) {
+			// A directive dropped (created or written) in the signed inbox.
+			// The drain's own moves out of the inbox are renames and
+			// removes, which never re-trigger it.
+			if event.Op&(fsnotify.Create|fsnotify.Write) != 0 &&
+				(drainEmergencyStopInboxPlatform(cmd.Context(), cmd.ErrOrStderr()) || !esGuard.Armed()) {
+				esGuard.Kick()
+			}
+			return
+		}
+		if esGuard.Owns(event.Name) {
+			if d := esGuard.WatchDir(); d != "" {
+				if _, ok := watched[d]; !ok && fsw.Add(d) == nil {
+					watched[d] = struct{}{}
+				}
+			}
+			// The inbox folder may appear after the guardian started: watch
+			// it from then on and drain what is already in it.
+			if d := emergencyStopInboxWatchDirPlatform(); d != "" && d != esInboxDir {
+				if _, ok := watched[d]; ok || fsw.Add(d) == nil {
+					watched[d] = struct{}{}
+					esInboxDir = d
+					drainEmergencyStopInboxPlatform(cmd.Context(), cmd.ErrOrStderr())
+				}
+			}
+			esGuard.Kick()
+			return
+		}
 		event.Name = enterpriseHookWatchOwnedPath(event.Name, windowsOwnedPaths)
 		if !enterpriseHookWatchEventRelevant(event) {
 			return
@@ -4663,6 +4710,9 @@ func runEnterpriseHooksWatch(cmd *cobra.Command, _ []string) error {
 			return false
 		}
 		hostChecks.Run()
+		if drainEmergencyStopInboxPlatform(cmd.Context(), cmd.ErrOrStderr()) || !esGuard.Armed() {
+			esGuard.Kick()
+		}
 		if repairRetryNeeded() {
 			scheduleRepairRetry()
 		} else {
@@ -4673,6 +4723,8 @@ func runEnterpriseHooksWatch(cmd *cobra.Command, _ []string) error {
 		}
 		return false
 	}
+
+	esGuard.Start()
 
 	for {
 		if intervalDeferred && !debouncePending {
@@ -4866,6 +4918,10 @@ func runEnterpriseHooksWatch(cmd *cobra.Command, _ []string) error {
 			if debounceReason == "" {
 				debounceReason = "account database change"
 			}
+		case <-esGuard.SweepC():
+			esGuard.OnSweep(cmd.Context())
+		case <-esGuard.ExpiryC():
+			esGuard.OnExpiry(cmd.Context())
 		case <-intervalTicks:
 			if !legacyWatch && replayPending && debouncePending {
 				intervalDeferred = true

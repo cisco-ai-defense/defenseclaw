@@ -305,6 +305,56 @@ locals {
         detect(when(R > 0.10, '10m')).publish('DefenseClawConnectorTelemetryMalformed')
       EOT
     }
+    emergency_stop_engaged = {
+      name             = "DefenseClaw - Emergency Stop engaged"
+      severity         = "Warning"
+      detect_label     = "DefenseClawEmergencyStopEngaged"
+      description      = "An Emergency Stop directive (or a fail-closed invalid store) is holding AI agents on a host."
+      rule_description = "Emergency Stop is engaged: hooks, proxy, ACP and inspection refuse new agent work, and contain or terminate also freeze or kill agent processes. Release it with defenseclaw-gateway emergency-stop release (managed hosts: defenseclaw-gateway enterprise emergency-stop release) once the incident is over. Open Security and Policy -> Emergency Stop charts."
+      tags             = ["security", "emergency-stop"]
+      program          = <<-EOT
+        A = data('defenseclaw.emergency_stop.active', rollup='latest').max(by=['host.name']).publish(label='Emergency Stop engaged')
+        detect(when(A > 0, '1m')).publish('DefenseClawEmergencyStopEngaged')
+      EOT
+    }
+    emergency_stop_layer_degraded = {
+      name             = "DefenseClaw - Emergency Stop layer degraded"
+      severity         = "Warning"
+      detect_label     = "DefenseClawEmergencyStopLayerDegraded"
+      description      = "An Emergency Stop enforcement layer is degraded, or unavailable while a stop is engaged, for 5 minutes."
+      rule_description = "An Emergency Stop layer cannot fully enforce: degraded always alerts, unavailable (missing host prerequisite) alerts only while a stop is engaged on the host. Run defenseclaw-gateway emergency-stop status --verbose on the host for the reason code."
+      tags             = ["security", "emergency-stop"]
+      program          = <<-EOT
+        D = data('defenseclaw.emergency_stop.layer.state', filter=filter('state', 'degraded'), rollup='latest').max(by=['host.name']).publish(label='Layers degraded')
+        U = data('defenseclaw.emergency_stop.layer.state', filter=filter('state', 'unavailable'), rollup='latest').max(by=['host.name']).publish(label='Layers unavailable')
+        E = data('defenseclaw.emergency_stop.active', rollup='latest').max(by=['host.name']).publish(label='Emergency Stop engaged')
+        detect(when(D > 0, '5m') or when(U * E > 0, '5m')).publish('DefenseClawEmergencyStopLayerDegraded')
+      EOT
+    }
+    emergency_stop_state_invalid = {
+      name             = "DefenseClaw - Emergency Stop store invalid"
+      severity         = "Critical"
+      detect_label     = "DefenseClawEmergencyStopStateInvalid"
+      description      = "The Emergency Stop store is invalid and the gateway fails closed as a global deny."
+      rule_description = "state.json or the outage latch is unreadable, corrupt, untrusted or behind the latch epoch, so every agent on the host is denied. Only the host's Emergency Stop CLI clears it: inspect defenseclaw-gateway emergency-stop status --verbose and the store files, then repair."
+      tags             = ["security", "emergency-stop"]
+      program          = <<-EOT
+        A = data('defenseclaw.gateway.errors', filter=filter('error.subsystem', 'emergency-stop') and filter('error.code', 'EMERGENCY_STOP_STATE_INVALID'), rollup='rate').sum(by=['host.name']).scale(60).publish(label='Invalid store errors / min')
+        detect(when(A > 0)).publish('DefenseClawEmergencyStopStateInvalid')
+      EOT
+    }
+    emergency_stop_respawn_storm = {
+      name             = "DefenseClaw - Emergency Stop respawn storm"
+      severity         = "Warning"
+      detect_label     = "DefenseClawEmergencyStopRespawnStorm"
+      description      = "The process guardian terminated, killed or reported a respawn storm of agent processes more than five times per 5 minutes for 10 minutes under an Emergency Stop."
+      rule_description = "A supervisor, IDE or scheduled task keeps relaunching the agent. The stop still holds; find and disable the launcher. Open Security and Policy -> Emergency Stop enforcements by connector and mode."
+      tags             = ["security", "emergency-stop"]
+      program          = <<-EOT
+        A = data('defenseclaw.emergency_stop.enforcements', filter=filter('layer', 'process') and filter('outcome', 'terminated', 'killed', 'respawn_storm'), rollup='rate').sum(by=['host.name', 'connector']).scale(300).publish(label='Respawn kills / 5 min')
+        detect(when(A > 5, '10m')).publish('DefenseClawEmergencyStopRespawnStorm')
+      EOT
+    }
   }
 }
 

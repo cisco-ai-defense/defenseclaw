@@ -395,7 +395,11 @@ func managedErrorText(e *sandboxapi.Error, m *sandboxapi.ManagedStatus) (string,
 		return sandboxapi.ManagedRefusal(adminKeyNote.ReplaceAllString(why, ""), profile, quote, access), true
 	}
 	sentence, code := managedSentence(e)
-	if sentence != "" && (code == sandboxrelay.ReasonDaemonOutdated || code == sandboxrelay.DetailSetupChanging) {
+	// The daemon-outdated and setup-changing notices, and an Emergency
+	// Stop refusal (the gateway's sentence names the stop and its reason),
+	// are complete as they are.
+	if sentence != "" && (code == sandboxrelay.ReasonDaemonOutdated || code == sandboxrelay.DetailSetupChanging ||
+		code == sandboxrelay.ReasonEmergencyStop) {
 		return sentence, true
 	}
 	switch e.Code {

@@ -276,7 +276,7 @@ func (c *CiscoDefenseClawInspectClient) Inspect(ctx context.Context, messages []
 		return nil
 	case agentStepNoToolName:
 		recordAgentInspectSkip(ctx)
-		logManagedAIDSkip("aid-agent-step-no-tool-name", "the tool step names no tool, which Agent Inspect requires")
+		logManagedAIDSkip("aid-agent-step-no-tool-name", "the tool step names no tool and carries no content to inspect")
 		return nil
 	}
 

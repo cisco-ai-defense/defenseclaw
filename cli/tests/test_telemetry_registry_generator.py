@@ -7699,9 +7699,15 @@ def test_v7_exporter_selection_is_derived_from_exhaustive_producer_mappings() ->
 
     gateway_events = selection["exporters"]["gateway_jsonl"]["logs"][0]["event_names"]
     console_events = selection["exporters"]["gateway_console"]["logs"][0]["event_names"]
-    audit_actions = selection["exporters"]["audit_sink"]["logs"][0]["actions"]
+    audit_action_chunks = [
+        selector["actions"]
+        for selector in selection["exporters"]["audit_sink"]["logs"]
+        if "actions" in selector
+    ]
+    assert audit_action_chunks and all(1 <= len(chunk) <= 256 for chunk in audit_action_chunks)
+    audit_actions = tuple(action for chunk in audit_action_chunks for action in chunk)
     assert gateway_events == console_events == tuple(sorted(gateway_events))
-    assert gateway_events and audit_actions == tuple(sorted(audit_actions))
+    assert gateway_events and audit_actions == tuple(sorted(set(audit_actions)))
     assert {
         "guardrail.evaluation.completed",
         "finding.observed",

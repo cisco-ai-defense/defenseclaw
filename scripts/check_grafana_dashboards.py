@@ -84,6 +84,19 @@ ROUTING_DECISION_LABELS = {
     "filtered_by", "listener", "deny_reason", "budget_id",
 }
 BUDGET_LABELS = {"budget_id", "scope", "period"}
+EMERGENCY_STOP_ENFORCEMENT_LABELS = {"layer", "connector", "mode", "outcome"}
+# Enum overrides of defenseclaw.emergency_stop.layer / .mode / .layer_state
+# (schemas/telemetry/v8/security.yaml) and defenseclaw.outcome (genai.yaml).
+EMERGENCY_STOP_LAYERS = {
+    "hook", "proxy", "acp", "inspect", "evaluate", "sandbox", "hook_outage", "process", "kernel", "egress",
+}
+EMERGENCY_STOP_MODES = {"deny", "halt", "contain", "terminate"}
+EMERGENCY_STOP_LAYER_STATES = {"active", "idle", "degraded", "unavailable", "disabled"}
+CANONICAL_OUTCOMES = {
+    "allowed", "applied", "approved", "attempted", "blocked", "cancelled", "completed", "denied", "failed",
+    "no_change", "partial", "quarantined", "redacted", "rejected", "released", "revoked", "skipped",
+    "terminated", "timed_out", "validated",
+}
 PROMETHEUS_METRIC_LABELS = {
     "defenseclaw_approval_count_total": {"result", "auto", "dangerous"},
     "defenseclaw_approval_lifecycle_total": {"connector", "result", "surface"},
@@ -136,6 +149,13 @@ PROMETHEUS_METRIC_LABELS = {
     "defenseclaw_stream_bytes_sent_bucket": {"le", "outcome"},
     "defenseclaw_stream_duration_ms_milliseconds_bucket": {"le", "outcome"},
     "defenseclaw_stream_lifecycle_total": {"outcome", "transition"},
+    # Emergency Stop: label_projections of metric.defenseclaw.emergency_stop.*
+    # in schemas/telemetry/v8/security.yaml. The unitless gauges take the
+    # `_ratio` suffix from Prometheus remote write. Directive IDs and epochs are
+    # log-only, so the active gauge has no instrument labels at all.
+    "defenseclaw_emergency_stop_active_ratio": set(),
+    "defenseclaw_emergency_stop_enforcements_total": EMERGENCY_STOP_ENFORCEMENT_LABELS,
+    "defenseclaw_emergency_stop_layer_state_ratio": {"layer", "state"},
 }
 PROMETHEUS_EXACT_LABEL_VALUES = {
     ("defenseclaw_model_tokens_total", "kind"): {"input", "cache_read", "cache_creation", "output", "reasoning"},
@@ -143,6 +163,11 @@ PROMETHEUS_EXACT_LABEL_VALUES = {
     ("defenseclaw_inventory_ide_plugins", "defenseclaw_ide_plugin_enabled"): {
         "client_side_unknown", "disabled", "enabled", "unknown",
     },
+    ("defenseclaw_emergency_stop_enforcements_total", "layer"): EMERGENCY_STOP_LAYERS,
+    ("defenseclaw_emergency_stop_enforcements_total", "mode"): EMERGENCY_STOP_MODES,
+    ("defenseclaw_emergency_stop_enforcements_total", "outcome"): CANONICAL_OUTCOMES,
+    ("defenseclaw_emergency_stop_layer_state_ratio", "layer"): EMERGENCY_STOP_LAYERS,
+    ("defenseclaw_emergency_stop_layer_state_ratio", "state"): EMERGENCY_STOP_LAYER_STATES,
     ("defenseclaw_approval_lifecycle_total", "surface"): {"chat", "exec", "native"},
     ("defenseclaw_approval_lifecycle_total", "result"): {
         "approved",

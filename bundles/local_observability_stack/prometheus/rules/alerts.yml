@@ -566,3 +566,97 @@ groups:
             process below an AI agent. DefenseClaw reads those policies'
             events and never changes the policies. Open AI Discovery Runtime
             Planes -> "Your Tetragon policies: events from AI agents".
+
+  - name: defenseclaw.emergency_stop
+    rules:
+      # Emergency Stop (kill switch). defenseclaw_emergency_stop_active_ratio
+      # is exported every 60s only while a directive is engaged (or the store
+      # is invalid and fails closed) and drops to a final 0 on release;
+      # defenseclaw_emergency_stop_layer_state_ratio is one series per
+      # (layer, state), value 1 for the current state. Directive IDs and
+      # epochs are log-only: follow them on the Emergency Stop dashboard.
+      - alert: DefenseClawEmergencyStopEngaged
+        expr: max by (host_name) (defenseclaw_emergency_stop_active_ratio) > 0
+        for: 1m
+        labels:
+          severity: warning
+          surface: emergency_stop
+        annotations:
+          summary: "Emergency Stop is engaged on {{ $labels.host_name }}"
+          description: |
+            An Emergency Stop directive (or a fail-closed invalid store) is
+            holding AI agents on this host: hooks, proxy, ACP and inspection
+            refuse new work, and contain or terminate modes also freeze or
+            kill agent processes. This is expected while an incident is
+            being handled; release it once it is over with
+            `defenseclaw-gateway emergency-stop release` (managed hosts:
+            `defenseclaw-gateway enterprise emergency-stop release` as root
+            or Administrator). Open Emergency Stop -> "Enforcements by layer
+            and outcome" and "Correlated Emergency Stop log stream".
+
+      - alert: DefenseClawEmergencyStopLayerDegraded
+        expr: |
+          max by (host_name, layer, state) (defenseclaw_emergency_stop_layer_state_ratio{state="degraded"}) > 0
+          or
+          (
+            max by (host_name, layer, state) (defenseclaw_emergency_stop_layer_state_ratio{state="unavailable"}) > 0
+            and on (host_name)
+            max by (host_name) (defenseclaw_emergency_stop_active_ratio) > 0
+          )
+        for: 5m
+        labels:
+          severity: warning
+          surface: emergency_stop
+        annotations:
+          summary: "Emergency Stop layer {{ $labels.layer }} is {{ $labels.state }} on {{ $labels.host_name }}"
+          description: |
+            An Emergency Stop enforcement layer cannot fully enforce. A
+            degraded layer always alerts; an unavailable layer (missing host
+            prerequisite such as BPF-LSM for the kernel layer) alerts only
+            while a stop is engaged on that host, because then the stop is
+            weaker than its mode asks. Run `defenseclaw-gateway
+            emergency-stop status --verbose` on the host (managed hosts:
+            `defenseclaw-gateway enterprise emergency-stop status --verbose`)
+            for the reason code. Open Emergency Stop -> "Current layer state
+            per host".
+
+      - alert: DefenseClawEmergencyStopStateInvalid
+        expr: |
+          sum by (host_name) (
+            increase(defenseclaw_gateway_errors_total{error_subsystem="emergency-stop", error_code="EMERGENCY_STOP_STATE_INVALID"}[10m])
+          ) > 0
+        for: 0m
+        labels:
+          severity: critical
+          surface: emergency_stop
+        annotations:
+          summary: "Emergency Stop store is invalid on {{ $labels.host_name }}"
+          description: |
+            state.json or the outage latch is unreadable, corrupt, untrusted
+            or behind the latch epoch, so the gateway fails closed as a
+            global deny for every agent on the host. Only the host's
+            Emergency Stop CLI clears it. Inspect `defenseclaw-gateway
+            emergency-stop status --verbose` (managed hosts: `defenseclaw-gateway
+            enterprise emergency-stop status --verbose`) and the store files,
+            then repair. Open Emergency Stop -> "Store invalid transitions".
+
+      - alert: DefenseClawEmergencyStopRespawnStorm
+        expr: |
+          sum by (host_name, connector) (
+            increase(defenseclaw_emergency_stop_enforcements_total{layer="process", outcome=~"terminated|killed|respawn_storm"}[5m])
+          ) > 5
+        for: 10m
+        labels:
+          severity: warning
+          surface: emergency_stop
+        annotations:
+          summary: "Agents keep respawning under an Emergency Stop on {{ $labels.host_name }} ({{ $labels.connector }})"
+          description: |
+            The process guardian terminated or killed respawned agent
+            processes, or reported a respawn storm, more than five times in
+            each five-minute window for ten minutes (a storm is reported in
+            any mode that contains processes, not only terminate). A
+            supervisor, IDE or scheduled task keeps relaunching the agent;
+            the stop still holds, but find and disable the launcher. Open
+            Emergency Stop -> "Enforcements by connector and mode" and
+            "Out-of-band enforcement summaries by layer (range)".

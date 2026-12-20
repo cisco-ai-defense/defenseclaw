@@ -239,6 +239,10 @@ func runHelper(
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	// The Emergency Stop poke (SIGUSR1 on Linux) is caught from here on,
+	// before any controller binds to it: an early poke is dropped, never
+	// the default action of killing the helper.
+	poke := startEmergencyPoke(ctx, logger)
 	if homesFromManifest != "" {
 		ctx = watchManifest(ctx, homesFromManifest, manifestDigest, 30*time.Second, logger)
 	}
@@ -248,7 +252,7 @@ func runHelper(
 	// state when the manifest watcher restarts the helper.
 	var tetragonConfig *acquire.TetragonConfig
 	if managedEnterprise && runtime.GOOS == "linux" {
-		tetragonConfig = startKernelPolicy(ctx, logger, homes, homesFromManifest)
+		tetragonConfig = startKernelPolicy(ctx, logger, homes, homesFromManifest, poke)
 	}
 
 	// Under the Windows SCM there is no console and no signal: the service

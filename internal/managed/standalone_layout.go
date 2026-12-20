@@ -65,6 +65,16 @@ type StandaloneLayout struct {
 	// lifecycle transaction).
 	LifecycleMarkerPath string
 
+	// Emergency Stop state paths. EmergencyStopDir sits in Z3 (root writes,
+	// gateway service reads); EmergencyStopLockPath is a dedicated lock inside
+	// LifecycleDir (never shared with the lifecycle lock);
+	// EmergencyStopLatchPath is the zero-PII public outage latch that survives
+	// reboot; EmergencyStopContainedPath records guardian-frozen PIDs.
+	EmergencyStopDir           string
+	EmergencyStopLockPath      string
+	EmergencyStopLatchPath     string
+	EmergencyStopContainedPath string
+
 	// Service-owned runtime state.
 	DataDir         string // gateway state (audit DB, runtime tokens)
 	GuardianAuthDir string // root-owned authorization ledger, readable by the gateway
@@ -150,7 +160,11 @@ func StandaloneLayoutFor(goos string) (StandaloneLayout, error) {
 			ServiceGroup:    StandaloneLinuxServiceUser,
 			APIAddr:         StandaloneAPIAddr,
 
-			LifecycleMarkerPath: "/run/defenseclaw-lifecycle.active",
+			LifecycleMarkerPath:        "/run/defenseclaw-lifecycle.active",
+			EmergencyStopDir:           "/etc/defenseclaw/emergency-stop",
+			EmergencyStopLockPath:      "/var/lib/defenseclaw-enterprise/emergency-stop.lock",
+			EmergencyStopLatchPath:     "/etc/defenseclaw/emergency-stop-latch",
+			EmergencyStopContainedPath: "/var/lib/defenseclaw-hook-guardian/emergency-contained.json",
 		}, nil
 	case "darwin":
 		const root = "/opt/cisco/defenseclaw"
@@ -179,7 +193,11 @@ func StandaloneLayoutFor(goos string) (StandaloneLayout, error) {
 			ServiceGroup:    StandaloneDarwinServiceUser,
 			APIAddr:         StandaloneAPIAddr,
 
-			LifecycleMarkerPath: "/var/run/defenseclaw-lifecycle.active",
+			LifecycleMarkerPath:        "/var/run/defenseclaw-lifecycle.active",
+			EmergencyStopDir:           root + "/etc/emergency-stop",
+			EmergencyStopLockPath:      root + "/lifecycle/emergency-stop.lock",
+			EmergencyStopLatchPath:     root + "/etc/emergency-stop-latch",
+			EmergencyStopContainedPath: root + "/lifecycle/emergency-contained.json",
 		}, nil
 	default:
 		return StandaloneLayout{}, fmt.Errorf("no unix standalone layout for %q", goos)
@@ -200,27 +218,31 @@ func StandaloneWindowsLayoutForRoots(programFiles, programData string) (Standalo
 	install := programFiles + `\Cisco\DefenseClaw`
 	state := programData + `\Cisco\DefenseClaw`
 	return StandaloneLayout{
-		GOOS:            "windows",
-		InstallRoot:     install,
-		BinDir:          install + `\bin`,
-		ConfigDir:       state + `\etc`,
-		ConfigPath:      state + `\etc\config.yaml`,
-		PolicyDir:       state + `\policies`,
-		VendorPolicyDir: install + `\share\policies`,
-		SecretsDir:      state + `\secrets`,
-		ManifestPath:    state + `\hook-guardian\targets.yaml`,
-		DescriptorPath:  state + `\etc\managed-runtime.json`,
-		LifecycleDir:    state + `\install`,
-		DataDir:         state + `\runtime`,
-		GuardianAuthDir: state + `\hook-guardian-state`,
-		LogDir:          state + `\logs`,
-		HookSocketDir:   install + `\ipc`,
-		HookSocketPath:  "",
-		HookRuntimeDir:  programData + `\Cisco\` + StandaloneWindowsHookRuntimeDirName,
-		SensorSocketDir: install + `\ipc`,
-		ServiceUser:     `NT SERVICE\` + StandaloneWindowsGatewaySvc,
-		ServiceGroup:    "",
-		APIAddr:         StandaloneAPIAddr,
+		GOOS:                       "windows",
+		InstallRoot:                install,
+		BinDir:                     install + `\bin`,
+		ConfigDir:                  state + `\etc`,
+		ConfigPath:                 state + `\etc\config.yaml`,
+		PolicyDir:                  state + `\policies`,
+		VendorPolicyDir:            install + `\share\policies`,
+		SecretsDir:                 state + `\secrets`,
+		ManifestPath:               state + `\hook-guardian\targets.yaml`,
+		DescriptorPath:             state + `\etc\managed-runtime.json`,
+		LifecycleDir:               state + `\install`,
+		DataDir:                    state + `\runtime`,
+		GuardianAuthDir:            state + `\hook-guardian-state`,
+		LogDir:                     state + `\logs`,
+		HookSocketDir:              install + `\ipc`,
+		HookSocketPath:             "",
+		HookRuntimeDir:             programData + `\Cisco\` + StandaloneWindowsHookRuntimeDirName,
+		SensorSocketDir:            install + `\ipc`,
+		ServiceUser:                `NT SERVICE\` + StandaloneWindowsGatewaySvc,
+		ServiceGroup:               "",
+		APIAddr:                    StandaloneAPIAddr,
+		EmergencyStopDir:           state + `\etc\emergency-stop`,
+		EmergencyStopLockPath:      state + `\install\emergency-stop.lock`,
+		EmergencyStopLatchPath:     programData + `\Cisco\` + StandaloneWindowsHookRuntimeDirName + `\.defenseclaw-emergency-stop`,
+		EmergencyStopContainedPath: state + `\install\emergency-contained.json`,
 	}, nil
 }
 
@@ -313,6 +335,7 @@ func (l StandaloneLayout) Validate() error {
 		l.InstallRoot, l.BinDir, l.ConfigDir, l.ConfigPath, l.PolicyDir, l.VendorPolicyDir, l.SecretsDir,
 		l.ManifestPath, l.DescriptorPath, l.LifecycleDir, l.DataDir, l.GuardianAuthDir,
 		l.LogDir, l.HookSocketDir, l.HookSocketPath, l.SensorSocketDir,
+		l.EmergencyStopDir, l.EmergencyStopLockPath, l.EmergencyStopLatchPath, l.EmergencyStopContainedPath,
 	} {
 		if value == "" || !path.IsAbs(value) || path.Clean(value) != value {
 			return fmt.Errorf("standalone layout path %q is not absolute and clean", value)

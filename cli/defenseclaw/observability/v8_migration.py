@@ -2418,9 +2418,11 @@ def _audit_selector_routes(
         raise _compatibility_query_error(ctx, "$.exporters.audit_sink") from None
     requested = set(requested_actions)
     routes: list[dict[str, Any]] = []
-    for selector in selectors:
-        merged: dict[str, Any] = _selector_mapping(selector)
-        if requested:
+    if requested:
+        matched_actions: list[str] = []
+        seen_actions: set[str] = set()
+        for selector in selectors:
+            merged = _selector_mapping(selector)
             base_actions = tuple(merged.get("actions", ()))
             # Legacy sink action filters also excluded the separately mirrored
             # gatewaylog.* records.  A selector for those native gateway
@@ -2429,10 +2431,28 @@ def _audit_selector_routes(
             # unrelated action onto the event-name selector.
             if not base_actions:
                 continue
-            actions = tuple(action for action in base_actions if action.strip().casefold() in requested)
-            if not actions:
-                continue
-            merged["actions"] = list(actions)
+            for action in base_actions:
+                if action.strip().casefold() in requested and action not in seen_actions:
+                    seen_actions.add(action)
+                    matched_actions.append(action)
+        matched_actions.sort()
+        for offset in range(0, len(matched_actions), 256):
+            merged = {"actions": matched_actions[offset : offset + 256]}
+            if connector:
+                merged["connectors"] = [connector]
+            if min_severity:
+                merged["min_severity"] = min_severity
+            routes.append(
+                _raw_route(
+                    _bounded_name(f"legacy-audit-logs-{len(routes) + 1}"),
+                    ("logs",),
+                    merged,
+                    profile=profile,
+                )
+            )
+        return routes
+    for selector in selectors:
+        merged = _selector_mapping(selector)
         if connector:
             merged["connectors"] = [connector]
         if min_severity:

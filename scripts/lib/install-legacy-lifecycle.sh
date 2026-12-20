@@ -11,9 +11,9 @@ install_legacy() {
         "https://github.com/cisco-ai-defense/defenseclaw/releases/download/${LEGACY_VERSION}/install.sh" \
         || curl -fsSL -o "${installer}" \
         "https://raw.githubusercontent.com/cisco-ai-defense/defenseclaw/${LEGACY_VERSION}/scripts/install.sh"
-    # The 0.8.4 installer refuses to run without cosign on PATH. Retry only
-    # an upstream HTTP 5xx response while fetching release assets; a failed
-    # checksum or an installer error must still fail this lane immediately.
+    # Retry only an upstream HTTP 5xx response while fetching release assets;
+    # a failed checksum or an installer error must still fail this lane
+    # immediately.
     local output attempt rc
     output="$(mktemp "${ROOT}/legacy-install.XXXXXX")" || return 1
     for attempt in 1 2 3; do

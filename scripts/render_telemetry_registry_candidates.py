@@ -1999,10 +1999,17 @@ def _validate_v7_exporter_selection_materialized(
             signals[signal] for signal in ("logs", "traces", "metrics") if signal != selected_signal
         ):
             raise CandidateRenderError("materialized v7 conditional collection coverage is invalid")
+    expected_audit_logs = [
+        *(
+            {"actions": audit_actions[offset : offset + 256]}
+            for offset in range(0, len(audit_actions), 256)
+        ),
+        {"event_names": forwarded_event_names},
+    ]
     if (
         exporters["gateway_jsonl"]["logs"] != expected_gateway_selector
         or exporters["gateway_console"]["logs"] != expected_gateway_selector
-        or exporters["audit_sink"]["logs"] != [{"actions": audit_actions}, {"event_names": forwarded_event_names}]
+        or exporters["audit_sink"]["logs"] != expected_audit_logs
         or exporters["generic_otlp"]["logs"] != expected_all_bucket_selector
         or exporters["generic_otlp"]["traces"] != expected_all_span_selector
         or exporters["generic_otlp"]["metrics"] != expected_all_bucket_selector

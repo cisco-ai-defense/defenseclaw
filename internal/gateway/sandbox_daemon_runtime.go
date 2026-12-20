@@ -272,6 +272,10 @@ type SandboxDaemon struct {
 	// the Start's own final report stands (GAP-0433).
 	startsEnded atomic.Uint64
 	startEnded  sync.Map
+	// failedStops holds, per sandbox name, the revoked registration id
+	// whose sandbox's stop failed (stopRevoked): the next poll stops it
+	// again (retryFailedStops).
+	failedStops sync.Map
 }
 
 // NewSandboxDaemon prepares the daemon: the sandbox runtime in forwarding
@@ -369,6 +373,11 @@ func NewSandboxDaemon(opts SandboxDaemonOptions) (*SandboxDaemon, error) {
 		return nil, err
 	}
 	d.rt = rt
+	if rt != nil && rt.manager != nil {
+		// No run of a sandbox whose registration Emergency Stop suspends,
+		// and no credential sync revives its egress (applySuspension).
+		rt.manager.SetEmergencyGate(d.emergencyGate)
+	}
 	return d, nil
 }
 
@@ -1207,9 +1216,13 @@ func (d *SandboxDaemon) pollLoop(ctx context.Context) {
 }
 
 func (d *SandboxDaemon) pollOnce(ctx context.Context) {
+	// The stops that failed before this poll are tried again after the
+	// ones it finds: a failed stop is never dropped.
+	pending := d.pendingFailedStops()
 	for _, r := range d.pollRegistrations(ctx, true) {
 		d.stopRevoked(ctx, r)
 	}
+	d.retryFailedStops(ctx, pending)
 }
 
 // pollRegistrations asks policy/current for every live registration. A
@@ -1241,6 +1254,10 @@ func (d *SandboxDaemon) pollRegistrations(ctx context.Context, adopt bool) []dae
 	// Unasked, a registration stays as it was (at start: unconfirmed, under
 	// the closed floor) and the next poll asks again.
 	silent := false
+	// suspendedStops are the registrations whose answer suspends them with
+	// Stop while their sandbox may run: stopped once the adoption is done.
+	var suspendedStops []policyAnswer
+	var suspendedRegs []daemonRegistration
 	for _, r := range d.regs.list() {
 		if r.Revoked || silent {
 			continue
@@ -1297,6 +1314,13 @@ func (d *SandboxDaemon) pollRegistrations(ctx context.Context, adopt bool) []dae
 		}
 		moved = moved || ans.moved
 		answered = append(answered, ans)
+		if ans.suspended != nil && ans.suspended.Stop {
+			_, starting := d.starting.Load(r.Sandbox)
+			if !listed || starting || sandboxMayRun(phases[r.Sandbox]) {
+				suspendedStops = append(suspendedStops, ans)
+				suspendedRegs = append(suspendedRegs, r)
+			}
+		}
 	}
 	if moved {
 		sctx, cancel := context.WithTimeout(ctx, d.gatewayCallTimeout())
@@ -1316,6 +1340,12 @@ func (d *SandboxDaemon) pollRegistrations(ctx context.Context, adopt bool) []dae
 				d.leases.renew(a.id, a.sent)
 			}
 		}
+	}
+	// Emergency Stop at contain or terminate: the sandboxes of the
+	// suspended registrations stop (their egress was cut by the answer).
+	// One whose stop fails is found suspended and running by the next poll.
+	for i, a := range suspendedStops {
+		d.emergencyStopSuspended(ctx, suspendedRegs[i], a.suspended)
 	}
 	regs := d.regs.list()
 	d.leases.prune(regs)
@@ -1493,9 +1523,13 @@ func (d *SandboxDaemon) reportStopped(ctx context.Context, name string) {
 // 410 revoked or expired, 409 sandbox_subject_changed. Every other refusal
 // (the 429 budget, the CSRF 403, a 5xx) and every transport failure is
 // transient.
+//
+// An Emergency Stop refusal (410 sandbox_emergency_stop) is no end: the
+// registration stays and runs again once the stop is released
+// (DaemonContract 3).
 func registrationGone(err error) (string, bool) {
 	var refused *sandboxrelay.Error
-	if !errors.As(err, &refused) {
+	if !errors.As(err, &refused) || refused.Reason == sandboxrelay.ReasonEmergencyStop {
 		return "", false
 	}
 	switch refused.Status {
@@ -1736,10 +1770,17 @@ const sandboxPolicyStopReason = "policy_stop"
 // revoked; it never starts again from this registration. A MicroVM whose
 // disk cannot be synced first is contained instead (GAP-0902).
 func (d *SandboxDaemon) stopRevoked(ctx context.Context, r daemonRegistration) {
+	// Its egress is cut first, whatever the stop does (holdGoneEgress
+	// did so already when the answer came; a revocation the start-up
+	// confirmation or the status found is cut here).
+	d.rt.manager.HoldEgress(r.Sandbox, sandboxEgressNotCovered)
 	if _, err := d.rt.manager.Stop(manager.WithEmergencyStop(ctx, "its managed registration was revoked"), r.Sandbox); err != nil {
 		d.logf("stop %s after its registration was revoked: %v", r.Sandbox, err)
+		// Tried again on the next poll (retryFailedStops), never dropped.
+		d.failedStops.Store(r.Sandbox, r.ID)
 		return
 	}
+	d.failedStops.Delete(r.Sandbox)
 	d.logf("stopped %s: its managed registration was revoked (%s)", r.Sandbox, r.RevokedReason)
 	d.notePolicyStop(r)
 	// A stop a re-match asked for (allowed false, a harness no longer
@@ -3011,6 +3052,13 @@ func (c *managedSandboxController) Start(ctx context.Context, name string, req s
 		return nil, managedPolicyUnloadable(err)
 	}
 	d.regs.applyOrdered(r, seq, cp)
+	// The answer says whether Emergency Stop still suspends it: a release
+	// the poll has not seen yet lifts the hold before the start, and a
+	// suspension refuses it (the manager's gate would too).
+	d.applySuspension(r, seq, cp.Suspended)
+	if cp.Suspended != nil {
+		return nil, sandboxapi.EmergencyStopRefusal(suspensionWhy(cp.Suspended))
+	}
 	// A sandbox that starts again runs under the profile minimum of the
 	// person's floor now, not the looser one it registered under (GAP-0224).
 	d.regs.applyStartFloor(name, r.ID, cp)
@@ -3463,6 +3511,10 @@ type daemonRegistration struct {
 	// registration in this daemon's lifetime (a create, or policy/current),
 	// so its floor may be adopted.
 	Confirmed bool `json:"-"`
+	// Suspended is the Emergency Stop suspension the managed gateway's last
+	// answer carried (CurrentPolicy.Suspended), nil while none. It is never
+	// persisted: a restarted daemon asks again (applySuspension).
+	Suspended *sandboxrelay.SuspendedPolicy `json:"-"`
 }
 
 // daemonRegistrations is the daemon's registrations by sandbox name, kept

@@ -30,9 +30,10 @@ func TestAgentInspectSubmission_ManagedHook(t *testing.T) {
 		wantRequests  int
 	}{
 		{
-			name: "v2 tool call with no tool name", routeOn: true, server: &agentInspectServer{v2Body: allowV2},
+			// Agent Inspect cannot type it, so v1 inspects its text.
+			name: "v2 tool call with no tool name", routeOn: true, server: &agentInspectServer{v1Body: allowV1, v2Body: allowV2},
 			call:          aidToolCall{Name: " ", Args: json.RawMessage(`{"command":"ls"}`)},
-			wantSubmitted: false, wantReason: aidFailOpenNoContent,
+			wantSubmitted: true, wantRequests: 1,
 		},
 		{
 			name: "v2 body past the limit", routeOn: true, server: &agentInspectServer{v2Body: allowV2},
@@ -93,9 +94,9 @@ func TestAgentInspectSubmission_ManagedHook(t *testing.T) {
 	}
 }
 
-// A step Agent Inspect cannot receive is decided before the token, so a token
-// failure leaves it unsubmitted; a sendable step that cannot get a token is a
-// submitted failure, as in v1.
+// A sendable step that cannot get a token is a submitted failure, as in v1,
+// whichever endpoint it was going to: a tool call with no tool name goes to
+// v1, so it is one too.
 func TestAgentInspectSubmission_TokenFailure(t *testing.T) {
 	cases := []struct {
 		name          string
@@ -103,7 +104,7 @@ func TestAgentInspectSubmission_TokenFailure(t *testing.T) {
 		wantSubmitted bool
 		wantReason    string
 	}{
-		{"no tool name", aidToolCall{Name: " ", Args: json.RawMessage(`{"command":"ls"}`)}, false, aidFailOpenNoContent},
+		{"no tool name", aidToolCall{Name: " ", Args: json.RawMessage(`{"command":"ls"}`)}, true, aidFailOpenUnavailable},
 		{"sendable", aidToolCall{Name: "Bash", Args: json.RawMessage(`{"command":"ls"}`)}, true, aidFailOpenUnavailable},
 	}
 	for _, tc := range cases {
@@ -133,12 +134,12 @@ func TestAgentInspectSubmission_TokenFailure(t *testing.T) {
 // hookAIDInspectWithSubmission.
 func TestAgentInspectSubmission_HookContent(t *testing.T) {
 	useAgentInspect(t, true, testSurfaceID, agentIDResolved)
-	s := &agentInspectServer{v2Body: allowV2}
+	s := &agentInspectServer{v1Body: allowV1, v2Body: allowV2}
 	a := managedHookServer(newAgentInspectTestClient(t, s))
 
-	notSendable := withAgentInspectStep(t.Context(), agentToolResultStep(context.Background(), "message", "", "out"))
-	if _, submitted := a.hookAIDInspectWithSubmission(notSendable, "message", "out"); submitted {
-		t.Error("a tool result with no tool was reported submitted")
+	untyped := withAgentInspectStep(t.Context(), agentToolResultStep(context.Background(), "message", "", "out"))
+	if v, submitted := a.hookAIDInspectWithSubmission(untyped, "message", "out"); !submitted || v == nil {
+		t.Errorf("a tool result with no tool: verdict %+v, submitted %v; want v1's verdict", v, submitted)
 	}
 	if _, submitted := a.hookAIDInspectWithSubmission(t.Context(), "message", "hello"); !submitted {
 		t.Error("a sent prompt was reported not submitted")
@@ -147,8 +148,9 @@ func TestAgentInspectSubmission_HookContent(t *testing.T) {
 	if _, submitted := a.hookAIDInspectWithSubmission(tooLarge, "Read", "out"); !submitted {
 		t.Error("a tool result past the body limit was reported not submitted")
 	}
-	if got := len(s.seen()); got != 1 {
-		t.Errorf("requests = %d, want 1", got)
+	seen := s.seen()
+	if len(seen) != 2 || seen[0].path != "/api/v1/inspect/defense_claw" || seen[1].path != agentInspectURLPath {
+		t.Errorf("requests = %+v, want the tool result on v1 and the prompt on Agent Inspect", seen)
 	}
 }
 

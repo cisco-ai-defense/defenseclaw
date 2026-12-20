@@ -94,6 +94,8 @@ var releaseKeyFloors = []struct{ path, version string }{
 	{"guardrail.detection_strategy_tool_result", "1.0.13"},
 	{"guardrail.profile_selection", "1.0.13"},
 	{"guardrail.semantic_tool_result_threshold", "1.0.13"},
+	// 1.0.14
+	{"emergency_stop", "1.0.14"},
 }
 
 // releaseValueFloors are values added to an existing key's closed list

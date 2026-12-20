@@ -622,10 +622,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Six shards balanced on Windows module times
+        # Eight shards balanced on Windows module times
         # (scripts/test-timings/python-windows.json), each running ordinary
         # test modules in parallel with pytest-xdist (-n auto --dist=worksteal).
-        shard: [1, 2, 3, 4, 5, 6]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
@@ -646,21 +646,7 @@ jobs:
         run: uv sync --frozen --python 3.12
       - name: Stage packaged runtime data with PowerShell
         run: ./scripts/windows-native-ci.ps1 -Operation stage-package-data
-      - name: Validate registered Windows Codex and Claude hook commands
-        if: ${{ matrix.shard == 1 }}
-        run: |
-          . ./scripts/windows-native-ci.ps1 -NoRun
-          Initialize-WindowsNativeTestEnvironment $env:DC_STATE_ROOT | Out-Null
-          $uv = (Get-Command uv.exe -ErrorAction Stop).Source
-          Invoke-WindowsNativeProcess $uv @('run', '--frozen', 'python', '-m', 'pytest', 'cli/tests/test_cmd_doctor_windows_hooks.py', '-q') -TimeoutSeconds 300 -LogPath (Join-Path $env:DC_STATE_ROOT 'pytest-doctor-windows-hooks.log') | Out-Null
-      - name: Run native Windows Local Splunk certification regressions
-        if: ${{ matrix.shard == 1 }}
-        run: |
-          . ./scripts/windows-native-ci.ps1 -NoRun
-          Initialize-WindowsNativeTestEnvironment $env:DC_STATE_ROOT | Out-Null
-          $uv = (Get-Command uv.exe -ErrorAction Stop).Source
-          Invoke-WindowsNativeProcess $uv @('run', '--frozen', 'python', '-m', 'pytest', 'cli/tests/test_local_splunk_controller.py', 'cli/tests/test_local_splunk_transaction.py', 'cli/tests/test_local_splunk_packaging.py', 'cli/tests/test_windows_local_observability_gates.py', '-q') -TimeoutSeconds 900 -LogPath (Join-Path $env:DC_STATE_ROOT 'pytest-local-splunk.log') | Out-Null
-      - name: Run Python test shard ${{ matrix.shard }} of 6
+      - name: Run Python test shard ${{ matrix.shard }} of 8
         run: |
           . ./scripts/windows-native-ci.ps1 -NoRun
           Initialize-WindowsNativeTestEnvironment $env:DC_STATE_ROOT | Out-Null
@@ -683,7 +669,7 @@ jobs:
           }
           # Balance whole test files (the TUI suite included) across the
           # shards by recorded Windows time, as the Linux coverage shards do.
-          $shardSelectionArgs = @('run', '--frozen', 'python', 'scripts/python_test_shards.py', '--shard-count', '6', '--shard-index', [string]$shardIndex, '--timings', 'scripts/test-timings/python-windows.json')
+          $shardSelectionArgs = @('run', '--frozen', 'python', 'scripts/python_test_shards.py', '--shard-count', '8', '--shard-index', [string]$shardIndex, '--timings', 'scripts/test-timings/python-windows.json')
           foreach ($telemetryFile in $exhaustiveTelemetryFiles) {
             $shardSelectionArgs += @('--exclude', $telemetryFile)
           }
@@ -781,6 +767,58 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: windows-native-python-diagnostics-${{ matrix.shard }}
+          path: ${{ env.DC_DIAGNOSTICS }}\**
+          if-no-files-found: ignore
+          retention-days: 5
+      - name: Always clean isolated processes, listeners, and temp state
+        if: ${{ always() }}
+        run: ./scripts/windows-native-ci.ps1 -Operation cleanup -StateRoot $env:DC_STATE_ROOT
+
+  windows-python-splunk:
+    # Isolated Windows hook-command and Local Splunk certification checks run in
+    # parallel with the ordinary shards instead of stacking on shard 1.
+    name: Windows Python suite / hooks and local splunk
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.windows_python != 'false' }}
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-go
+      - name: Initialize isolated paths
+        run: ./scripts/initialize-windows-native-ci-paths.ps1 -Leaf 'py-splunk' -DiagnosticsLeaf 'windows-native-diagnostics-python-splunk'
+      - uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+        with:
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
+          version: "0.11.28"
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - name: Sync locked Python environment
+        run: uv sync --frozen --python 3.12
+      - name: Stage packaged runtime data with PowerShell
+        run: ./scripts/windows-native-ci.ps1 -Operation stage-package-data
+      - name: Validate registered Windows Codex and Claude hook commands
+        run: |
+          . ./scripts/windows-native-ci.ps1 -NoRun
+          Initialize-WindowsNativeTestEnvironment $env:DC_STATE_ROOT | Out-Null
+          $uv = (Get-Command uv.exe -ErrorAction Stop).Source
+          Invoke-WindowsNativeProcess $uv @('run', '--frozen', 'python', '-m', 'pytest', 'cli/tests/test_cmd_doctor_windows_hooks.py', '-q') -TimeoutSeconds 300 -LogPath (Join-Path $env:DC_STATE_ROOT 'pytest-doctor-windows-hooks.log') | Out-Null
+      - name: Run native Windows Local Splunk certification regressions
+        run: |
+          . ./scripts/windows-native-ci.ps1 -NoRun
+          Initialize-WindowsNativeTestEnvironment $env:DC_STATE_ROOT | Out-Null
+          $uv = (Get-Command uv.exe -ErrorAction Stop).Source
+          Invoke-WindowsNativeProcess $uv @('run', '--frozen', 'python', '-m', 'pytest', 'cli/tests/test_local_splunk_controller.py', 'cli/tests/test_local_splunk_transaction.py', 'cli/tests/test_local_splunk_packaging.py', 'cli/tests/test_windows_local_observability_gates.py', '-q') -TimeoutSeconds 900 -LogPath (Join-Path $env:DC_STATE_ROOT 'pytest-local-splunk.log') | Out-Null
+      - name: Capture bounded diagnostics
+        if: ${{ failure() || cancelled() }}
+        run: ./scripts/windows-native-ci.ps1 -Operation capture -StateRoot $env:DC_STATE_ROOT -DiagnosticsRoot $env:DC_DIAGNOSTICS
+      - name: Upload diagnostics on failure
+        if: ${{ failure() || cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: windows-native-python-splunk-diagnostics
           path: ${{ env.DC_DIAGNOSTICS }}\**
           if-no-files-found: ignore
           retention-days: 5
@@ -1160,6 +1198,7 @@ jobs:
       - changes
       - windows-go
       - windows-python
+      - windows-python-splunk
       - windows-telemetry-registry
       - powershell-static
       - contract-assets

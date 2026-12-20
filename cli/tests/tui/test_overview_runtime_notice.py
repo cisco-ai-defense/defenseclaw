@@ -109,7 +109,10 @@ async def test_stopped_gateway_recovery_is_whole_on_the_80x24_overview(tmp_path,
         await fixtures.settle_panel(app, pilot)
         screen = fixtures.screen_text(app)
         notices = app.overview_model.build_notices()
-    recovery = next(notice.message for notice in notices if "Gateway is not running" in notice.message)
+    # A bare next() raised StopIteration inside this coroutine, which surfaced
+    # as "RuntimeError: coroutine raised StopIteration" and hid the notices.
+    recovery = next((notice.message for notice in notices if "Gateway is not running" in notice.message), None)
+    assert recovery is not None, [notice.message for notice in notices]
     assert any(recovery in line for line in screen.splitlines()), screen
 
 
@@ -127,7 +130,8 @@ async def test_initial_audit_loading_notice_is_whole_on_the_80x24_overview(tmp_p
         # before the deferred Overview render landed.
         await fixtures.settle_panel(app, pilot)
         notices = app.overview_model.build_notices()
-        loading = next(notice.message for notice in notices if "Loading the audit history" in notice.message)
+        loading = next((notice.message for notice in notices if "Loading the audit history" in notice.message), None)
+        assert loading is not None, [notice.message for notice in notices]
         screen = fixtures.screen_text(app)
     assert any(loading in line for line in screen.splitlines()), screen
 

@@ -9,6 +9,7 @@
   "config",
   "doctor",
   "edge-connector",
+  "emergency-stop",
   "guardrail",
   "init",
   "keys",

@@ -193,6 +193,7 @@ func DefaultConfig() *Config {
 			TrustedBinaryPrefixes:     []string{},
 		},
 		ApplicationProtection: DefaultApplicationProtectionConfig(),
+		EmergencyStop:         DefaultEmergencyStopConfig(),
 		Firewall: FirewallConfig{
 			ConfigFile: filepath.Join(dataDir, "firewall.yaml"),
 			RulesFile:  filepath.Join(dataDir, "firewall.pf.conf"),

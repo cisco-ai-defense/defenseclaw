@@ -282,6 +282,10 @@ func logHookFailureOf(opts Options, sp spec, reason, category, failMode string, 
 		}
 		defer close(done)
 	}
+	if blocked && opts.emergencyLatchSeen {
+		reason = "EMERGENCY_STOP"
+		category = "emergency_stop"
+	}
 	if opts.ManagedEnterprise && !opts.renderOnly {
 		recordManagedHookDecision(opts, sp, reason, category, loggedFailMode(opts, sp, failMode), blocked)
 	}
@@ -328,6 +332,10 @@ func logHookFailureOf(opts Options, sp spec, reason, category, failMode string, 
 		FailMode:  failMode,
 		Outcome:   outcome,
 		EventID:   eventID,
+	}
+	if category == "emergency_stop" {
+		entry.EmergencyStopEpoch = opts.emergencyLatchEpoch
+		entry.Layer = "hook_outage"
 	}
 	if reason == perUserGatewayNoAnswerReason && perUserRestartWindowCall(opts, sp) {
 		entry.RestartProof = opts.failureLog.getRestartReason()
@@ -496,6 +504,10 @@ type hookFailureEntry struct {
 	// gateway, which writes the audit log, did not decide it); the
 	// hook's answer names the same id (managedLocalDenyEventID).
 	EventID string `json:"event_id,omitempty"`
+	// EmergencyStopEpoch and Layer are stamped when the local Emergency Stop
+	// outage latch forced this OSS hook fail-closed while the gateway was down.
+	EmergencyStopEpoch uint64 `json:"emergency_stop_epoch,omitempty"`
+	Layer              string `json:"layer,omitempty"`
 }
 
 // noteUnrecordedLocalDeny names the event id of a managed refusal that no

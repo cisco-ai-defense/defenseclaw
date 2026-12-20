@@ -8,7 +8,7 @@ keywords:
   - dashboard catalog
 ---
 
-DefenseClaw provisions 21 Grafana dashboards into a **DefenseClaw** folder. The optional IoT Fleet board is the 22nd: it is not in the installed package and is added with the separate Fleet assets ([Fleet dashboard](/docs/edge-connector/api-reference#prometheus-metrics)). Start the stack with [Run Grafana locally](/docs/observability/local-observability); the links on this page assume `localhost:3000`.
+DefenseClaw provisions 22 Grafana dashboards into a **DefenseClaw** folder. The optional IoT Fleet board is the 23rd: it is not in the installed package and is added with the separate Fleet assets ([Fleet dashboard](/docs/edge-connector/api-reference#prometheus-metrics)). Start the stack with [Run Grafana locally](/docs/observability/local-observability); the links on this page assume `localhost:3000`.
 
 **Preview:** To import these boards into your own Grafana, run
 `defenseclaw observability dashboards export ./defenseclaw-dashboards` and import
@@ -29,6 +29,7 @@ you need for those views.
 | **DefenseClaw — Identity & Users** (`defenseclaw-identity`) | Who runs which agents, how verified is the identity, and which guardrail profile decided? | Loki |
 | **DefenseClaw — Agent360** (`defenseclaw-agent-360`) | What happened inside one agent, one execution, or a whole descendant tree? See [Agent360](/docs/observability/agent360). | Prometheus, Loki, Tempo |
 | **DefenseClaw — Blocked Events & Analysis** (`defenseclaw-blocked-events`) | What was blocked, by which rules, and what recurs? Who was blocked on which machine, under which guardrail profile and directory group. Includes kernel denials on Linux with Tetragon. | Prometheus, Loki |
+| **DefenseClaw — Emergency Stop** (`defenseclaw-emergency-stop`) | Is Emergency Stop engaged, which layers enforced or degraded, and what lifecycle state changes or enforcement summaries occurred? See [Emergency Stop](/docs/guardrail/emergency-stop). | Prometheus, Loki |
 | **DefenseClaw — AI Agent Usage & Detection** (`defenseclaw-ai-discovery`) | Which AI products, skills, MCP servers, IDE plugins and dependencies exist? | Prometheus, Loki, Tempo |
 | **DefenseClaw — AI Discovery Runtime Planes** (`defenseclaw-ai-runtime`) | What did those AI runtimes run on this host? Coverage first, so a blind host is not read as clean. | Prometheus, Loki |
 | **DefenseClaw — Hook Connectors** (`defenseclaw-connectors`) | Which connectors are active, quiet, slow or drifting? | Prometheus, Loki |

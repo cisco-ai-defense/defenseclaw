@@ -254,11 +254,29 @@ def test_systemd_enumerator_can_publish_refused_surfaces():
     assert "CAP_CHOWN" in _unit_values(lines, "CapabilityBoundingSet")
 
 
+def test_systemd_emergency_stop_ingest_can_see_other_accounts_processes():
+    # The signed inbox drain runs the process layer's first sweep (Z0) of an
+    # engaged contain or terminate. Under ProtectProc=invisible it sees other
+    # accounts' /proc/<pid> only with CAP_SYS_PTRACE in the bounding set, the
+    # way the hook guardian does; without it every other user's agent is
+    # invisible and nothing is frozen or ended until the guardian's next tick.
+    lines = _unit("defenseclaw-emergency-stop.service")
+    assert "ProtectProc=invisible" in lines
+    bounding = _unit_values(lines, "CapabilityBoundingSet")
+    assert {"CAP_SYS_PTRACE", "CAP_KILL"} <= bounding
+    assert "CAP_SYS_PTRACE" in _unit_values(_unit("defenseclaw-hook-guardian.service"), "CapabilityBoundingSet")
+    # Bounding set only: never ambient, and ptrace(2) itself stays filtered.
+    assert "CAP_SYS_PTRACE" not in _unit_values(lines, "AmbientCapabilities")
+    assert "@debug" in " ".join(line for line in lines if line.startswith("SystemCallFilter=~"))
+    assert "User=root" in lines and "NoNewPrivileges=true" in lines
+
+
 def test_launchd_standalone_daemons():
     directory = ROOT / "packaging" / "launchd-standalone"
     labels = sorted(p.stem for p in directory.glob("*.plist"))
     assert labels == [
         "com.cisco.defenseclaw.apply",
+        "com.cisco.defenseclaw.emergency-stop",
         "com.cisco.defenseclaw.gateway",
         "com.cisco.defenseclaw.hook-enumerator",
         "com.cisco.defenseclaw.hook-guardian",
@@ -279,7 +297,7 @@ def test_launchd_standalone_daemons():
     assert env["DEFENSECLAW_DEPLOYMENT_MODE"] == "managed_enterprise"
     assert env["DEFENSECLAW_UNIX_SERVICE_ACCOUNT"] == "_defenseclaw"
     assert env["DEFENSECLAW_CONFIG"] == "/opt/cisco/defenseclaw/etc/config.yaml"
-    for root_job in ("com.cisco.defenseclaw.hook-guardian", "com.cisco.defenseclaw.hook-enumerator", "com.cisco.defenseclaw.sensor-helper"):
+    for root_job in ("com.cisco.defenseclaw.emergency-stop", "com.cisco.defenseclaw.hook-guardian", "com.cisco.defenseclaw.hook-enumerator", "com.cisco.defenseclaw.sensor-helper"):
         with (directory / f"{root_job}.plist").open("rb") as fh:
             assert "UserName" not in plistlib.load(fh)
 
@@ -403,11 +421,14 @@ def test_enterprise_package_ships_every_systemd_unit_at_0644() -> None:
         for pattern in ("*.service", "*.socket", "*.timer", "*.path")
         for p in [*SYSTEMD.glob(pattern), *(SYSTEMD / "user").glob(pattern)]
     }
-    # The Shirudo Preview status units are rendered only when that backend is
-    # selected. The managed lifecycle owns them under /etc, not the package.
+    # The Shirudo Preview status units and signed Emergency Stop inbox units
+    # are rendered only when enabled in config. The managed lifecycle owns
+    # them under /etc, not the package.
     conditional = {
         "packaging/systemd/defenseclaw-shirudo-status.service",
         "packaging/systemd/defenseclaw-shirudo-status.timer",
+        "packaging/systemd/defenseclaw-emergency-stop.path",
+        "packaging/systemd/defenseclaw-emergency-stop.service",
     }
     assert conditional <= units
     package_units = units - conditional

@@ -473,6 +473,35 @@
       "since": "1.0.6"
     },
     {
+      "name": "DEFENSECLAW_EMERGENCY_STOP_KERNEL_LAYER",
+      "category": "discovery",
+      "purpose": "Turns the managed Linux sensor helper's Emergency Stop kernel layer off (emergency_stop.layers.kernel: off): the helper reads no Emergency Stop store, loads no defenseclaw-emergency policy and retires one an earlier run loaded. Rendered by the enterprise lifecycle into the helper's systemd drop-in 35-defenseclaw-emergency-stop.conf only when the layer is off; read only by defenseclaw-sensor-helper --managed-enterprise.",
+      "default": "unset (on)",
+      "accepted_values": [
+        "off",
+        "unset"
+      ],
+      "security_impact": "medium",
+      "surface_in_doctor": false,
+      "managed": "allow",
+      "consumers": [
+        {
+          "location": "internal/enterpriseunix/render.go",
+          "description": "The lifecycle renders it from emergency_stop.layers.kernel (the only writer)"
+        },
+        {
+          "location": "internal/sensor/kernelpolicy/emergency.go",
+          "description": "EmergencyKernelLayerOff reads it; only off turns the layer off"
+        },
+        {
+          "location": "cmd/defenseclaw-sensor-helper/emergency_stop_linux.go",
+          "description": "kernelEmergencySource leaves the kernel layer without a source when it is off"
+        }
+      ],
+      "since": "1.0.12",
+      "security_note": "Read from the root-owned drop-in only; the helper never reads config.yaml. Only the exact value off disables the layer: any other value keeps it on, so a malformed drop-in never lifts an engaged stop's exec deny. The gateway, hook, sandbox and process layers still enforce the stop."
+    },
+    {
       "name": "DEFENSECLAW_SENSOR_KERNEL_BACKEND",
       "category": "discovery",
       "purpose": "The kernel backend the managed Linux sensor helper uses for DefenseClaw's kernel controls (enterprise.kernel.backend): tetragon (the host's Tetragon), shirudo (a Shirudo-enforcing host, Preview) or native (cn_proc and fanotify, observation only). Unset is auto, which uses the host's Tetragon in this release. A named backend the host lacks, or a value this build does not know, is never replaced by another one: the helper opens no Tetragon session and reports kernel_backend_unavailable. Rendered by the enterprise lifecycle into the helper's systemd drop-in 30-defenseclaw-tetragon.conf only when it is not auto; read only by defenseclaw-sensor-helper --managed-enterprise.",

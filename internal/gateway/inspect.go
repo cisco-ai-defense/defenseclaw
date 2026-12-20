@@ -3303,6 +3303,9 @@ func (a *APIServer) handleInspectTool(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
+	if a.emergencyStopInspect(w, r, "/api/v1/inspect/tool", "inspect-tool-block", "tool", "") {
+		return
+	}
 	if a.refuseProfileInspect(w, r, "/api/v1/inspect/tool", "inspect-tool-block", "tool") {
 		return
 	}
@@ -3328,6 +3331,9 @@ func (a *APIServer) handleInspectTool(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.Connector = serverConnector
+	if a.emergencyStopInspect(w, r, "/api/v1/inspect/tool", "inspect-tool-block", req.Tool, req.Tool) {
+		return
+	}
 	// The scanner may finish before the HTTP route applies cascade, mode,
 	// approval and install-window policy. Only session-scoped calls need a
 	// recorder: a needless one bypasses the trusted dispatch memo.

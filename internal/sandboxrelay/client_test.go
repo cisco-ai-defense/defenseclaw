@@ -195,7 +195,7 @@ func TestRelayForwardsOnlyTheAllowlist(t *testing.T) {
 		}
 	}
 	if got.Header.Get(RegistrationHeader) != "reg-own" || got.Header.Get(ClientHeader) != ClientHeaderValue ||
-		got.Header.Get(AgentSurfaceHeader) != AgentSurfaceValue || got.Header.Get(DaemonContractHeader) != "2" {
+		got.Header.Get(AgentSurfaceHeader) != AgentSurfaceValue || got.Header.Get(DaemonContractHeader) != "3" {
 		t.Fatalf("relay-set headers: %v", got.Header)
 	}
 	if resp.Status != http.StatusOK || string(resp.Body) != `{"decision":"block"}` {
@@ -394,7 +394,7 @@ func TestEveryCallSendsTheClientHeader(t *testing.T) {
 		if s.client != ClientHeaderValue {
 			t.Fatalf("%s %s without the client header (%q)", s.method, s.path, s.client)
 		}
-		if s.contract != "2" {
+		if s.contract != "3" {
 			t.Fatalf("%s %s without the floor contract (%q)", s.method, s.path, s.contract)
 		}
 	}

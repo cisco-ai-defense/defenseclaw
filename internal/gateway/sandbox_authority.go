@@ -710,6 +710,17 @@ func (a *APIServer) sandboxRelayAdmit(w http.ResponseWriter, r *http.Request, ro
 	if !sandboxAdmitsCalls(w, auth, reg) {
 		return nil, reg, false
 	}
+	// A registration Emergency Stop covers admits no relayed call: 410
+	// ReasonEmergencyStop, which a current daemon handles as a suspension.
+	// The answer carries the suspended view generation, so the daemon polls
+	// policy/current at once (observeGeneration) and cuts the sandbox's
+	// egress without waiting for its next minute's poll.
+	if dec, covered := a.sandboxEmergencyDecision(r.Context(), cfg, sandboxEmergencySubjectOf(reg)); covered {
+		gen := sandboxSuspendedGeneration(a.sandboxViewGeneration(cfg, reg), sandboxSuspendedPolicy(dec))
+		w.Header().Set(sandboxrelay.GenerationHeader, strconv.FormatUint(gen, 10))
+		a.refuseSandboxEmergency(r.Context(), w, "relay", sandboxEmergencySubjectOf(reg), dec)
+		return nil, reg, false
+	}
 	a.sandboxGuestSignal(r.Context(), auth, reg, audit.SandboxGuestRelayWithoutGuest)
 	w.Header().Set(sandboxrelay.ProfileHeader, reg.Profile)
 	w.Header().Set(sandboxrelay.GenerationHeader, strconv.FormatUint(a.sandboxViewGeneration(cfg, reg), 10))
@@ -719,7 +730,9 @@ func (a *APIServer) sandboxRelayAdmit(w http.ResponseWriter, r *http.Request, ro
 // sandboxAdmitsCalls answers the refusal of a registration, as a re-match
 // left it, that admits no call: revoked (410), or stopped (403) because its
 // daemon reports its sandbox stopped or no longer reports it running, which
-// runs nothing that could make the call (GAP-0505, GAP-0446).
+// runs nothing that could make the call (GAP-0505, GAP-0446). A relayed
+// call is also refused while Emergency Stop covers the registration
+// (sandboxRelayAdmit, sandboxEmergencyDecision).
 func sandboxAdmitsCalls(w http.ResponseWriter, auth *sandboxAuthority, reg sandboxreg.Registration) bool {
 	switch {
 	case reg.State == sandboxreg.StateRevoked:
