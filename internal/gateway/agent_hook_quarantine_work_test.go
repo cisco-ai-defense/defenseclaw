@@ -150,6 +150,28 @@ func TestSecureClientQuarantineRechecksBeforeAllow(t *testing.T) {
 	}
 }
 
+func TestSecureClientQuarantineRechecksAfterPolicyStages(t *testing.T) {
+	var engaged atomic.Bool
+	previous := hookStagePanicHook
+	hookStagePanicHook = func(_ context.Context, stage string) {
+		if stage == "chain" {
+			engaged.Store(true)
+		}
+	}
+	t.Cleanup(func() { hookStagePanicHook = previous })
+	mux, req := secureClientQuarantineTestHook(t, t.Context(), quarantineTestInspector(func(context.Context) *ScanVerdict {
+		return &ScanVerdict{Action: "allow", Severity: "NONE", Scanner: "ai-defense"}
+	}), func() (agentquarantine.HookProjection, bool) {
+		return agentquarantine.HookProjection{Version: 2, ClaudeCode: engaged.Load()}, true
+	})
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, req)
+	requireQuarantinePromptBlock(t, w)
+	if header := w.Header().Get(agentquarantine.CheckedHeader); header != "2" {
+		t.Fatalf("projection verification header = %q, want 2", header)
+	}
+}
+
 func requireQuarantinePromptBlock(t *testing.T, w *httptest.ResponseRecorder) {
 	t.Helper()
 	var response struct {

@@ -301,6 +301,9 @@ func TestSecureClientProductNativeQuarantine(t *testing.T) {
 						if w.Header().Get(agentquarantine.CheckedHeader) != "" || wire["reason"] == agentquarantine.Message {
 							t.Fatalf("out-of-scope hook received quarantine: status %d %v %s", w.Code, w.Header(), w.Body)
 						}
+						if platform == "linux" && test.output != "" && (w.Code != http.StatusOK || wire["action"] != "allow") {
+							t.Fatalf("registered Linux hook should receive normal allow: status %d %s", w.Code, w.Body)
+						}
 						return
 					}
 					native, _ := wire[test.output].(map[string]any)

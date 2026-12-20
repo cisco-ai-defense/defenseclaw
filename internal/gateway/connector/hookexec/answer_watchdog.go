@@ -15,6 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/defenseclaw/defenseclaw/internal/agentquarantine"
 	"github.com/defenseclaw/defenseclaw/internal/proofclock"
 )
 
@@ -516,11 +517,24 @@ func prepareAnswerWatchdog(opts *Options, sp spec, failMode string, ceiling time
 func renderNoAnswer(opts Options, sp spec, failMode string) watchdogAnswer {
 	if opts.quarantineFallbackVersion > 0 {
 		var out, errb bytes.Buffer
-		opts.Stdout, opts.Stderr = &out, &errb
+		rendered := opts
+		rendered.Stdout, rendered.Stderr = &out, &errb
+		rendered.answerWatch = nil
+		rendered.renderOnly = true
+		code := emitAgentQuarantine(rendered, sp)
+
 		opts.answerWatch = nil
-		opts.renderOnly = true
-		code := emitAgentQuarantine(opts, sp)
-		return watchdogAnswer{out: out.Bytes(), err: errb.Bytes(), code: code, mode: "closed", blocked: true}
+		opts.Stderr = io.Discard
+		// An explicit quarantine is a policy denial even for a connector
+		// whose ordinary transport failures fail open.
+		sp.failOpenOnly = false
+		return watchdogAnswer{
+			out: out.Bytes(), err: errb.Bytes(), code: code, mode: "closed", blocked: true,
+			reason: agentquarantine.Message, category: "policy",
+			logFailure: func() {
+				logHookFailure(opts, sp, agentquarantine.Message, "policy", "closed", true)
+			},
+		}
 	}
 	// The row and the rendered decision must use the same effective mode.
 	failMode, reason, blocked := lateAnswerOutcome(opts, sp, failMode)

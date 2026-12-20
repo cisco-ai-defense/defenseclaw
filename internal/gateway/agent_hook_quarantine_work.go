@@ -15,7 +15,7 @@ import (
 
 const quarantineWorkPollInterval = 250 * time.Millisecond
 
-var errAgentHookQuarantined = errors.New(agentquarantine.Message)
+var errAgentHookQuarantined = errors.New("agent hook quarantined")
 
 type quarantineProjectionReader func() (agentquarantine.HookProjection, bool)
 

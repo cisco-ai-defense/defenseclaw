@@ -74,6 +74,7 @@ func secureClientQuarantineHookResponse(profile connector.HookProfile, req agent
 	resp := agentHookResponse{
 		Action: "block", RawAction: "block", Mode: "action", Severity: "HIGH",
 		Reason: agentquarantine.Message, SourceReason: agentquarantine.Message,
+		secureClientQuarantined: true,
 	}
 	resp.HookOutput = failedCheckFallbackOutput(profile, req, resp.Action, resp.RawAction, resp.Reason, "")
 	agentquarantine.AddNativeTurnStop(req.ConnectorName, req.HookEventName, resp.HookOutput)
