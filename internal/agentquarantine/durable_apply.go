@@ -67,14 +67,11 @@ func (a *DirectiveApplier) ApplyVerified(directive Directive) (DirectiveReceipt,
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
-	current, err := a.load()
+	current, err := a.loadReconciledState()
 	if err != nil {
 		return DirectiveReceipt{}, err
 	}
-	if current.state.enrollment != a.enrollment || !current.ready {
-		return DirectiveReceipt{}, errors.New("quarantine enrollment has not been reconciled")
-	}
-	next, err := current.state.Apply(a.enrollment, directive)
+	next, err := current.Apply(a.enrollment, directive)
 	if err != nil {
 		return DirectiveReceipt{}, err
 	}
@@ -84,6 +81,18 @@ func (a *DirectiveApplier) ApplyVerified(directive Directive) (DirectiveReceipt,
 	return DirectiveReceipt{
 		SurfaceID: directive.SurfaceID, Revision: directive.Revision, Engaged: directive.Engaged,
 	}, nil
+}
+
+// The caller holds a.mu.
+func (a *DirectiveApplier) loadReconciledState() (State, error) {
+	current, err := a.load()
+	if err != nil {
+		return State{}, err
+	}
+	if current.state.enrollment != a.enrollment || !current.ready {
+		return State{}, errors.New("quarantine enrollment has not been reconciled")
+	}
+	return current.state, nil
 }
 
 // ReconcileVerified initializes the bound enrollment on first use and repairs
