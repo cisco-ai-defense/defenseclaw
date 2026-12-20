@@ -12,33 +12,44 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/agentquarantine"
 )
 
-// RunDarwinQuarantineProbe is the installed Secure Client shell hook's
-// local fallback. Exit 0 commits one native JSON denial. Exit 1 leaves the
-// shell hook to its ordinary response path. The shell uses --oversized
-// only when it captured the prefix of an oversized input.
+// RunDarwinQuarantineProbe is the installed Secure Client shell hook's local
+// gate. Exit 0 commits one native JSON denial. Exit 1 leaves the shell hook to
+// its ordinary response path. The shell uses --reply for a completed Gateway
+// answer and --oversized when it captured only the input prefix.
 func RunDarwinQuarantineProbe(args []string, stdin io.Reader, stdout io.Writer) int {
 	executable, err := os.Executable()
 	if err != nil || !agentquarantine.DarwinSecureClientGatewayTrusted(executable) {
 		return 1
 	}
-	projection, verified := agentquarantine.ReadDarwinHookProjection()
-	if !verified {
-		return 1
-	}
-	return renderDarwinQuarantineProbe(args, stdin, stdout, projection)
+	return renderDarwinQuarantineProbe(args, stdin, stdout, agentquarantine.ReadDarwinHookProjection)
 }
 
-func renderDarwinQuarantineProbe(args []string, stdin io.Reader, stdout io.Writer, projection agentquarantine.HookProjection) int {
+func renderDarwinQuarantineProbe(args []string, stdin io.Reader, stdout io.Writer, readProjection func() (agentquarantine.HookProjection, bool)) int {
 	oversized := len(args) > 0 && args[0] == "--oversized"
-	if oversized {
+	completedReply := len(args) > 0 && args[0] == "--reply"
+	if oversized || completedReply {
 		args = args[1:]
 	}
-	if len(args) == 0 || !agentquarantine.SupportsConnectorOn("darwin", args[0]) || !projection.VerifiedFor(args[0]) {
+	if len(args) == 0 || !agentquarantine.SupportsConnectorOn("darwin", args[0]) {
 		return 1
 	}
-	payload, err := io.ReadAll(io.LimitReader(stdin, defaultMaxBody+1))
-	if err != nil || int64(len(payload)) > defaultMaxBody {
+	limit := defaultMaxBody
+	if completedReply {
+		// JSON cannot contain a raw NUL. Bound the two parts independently
+		// as well as the overall read.
+		limit = 2*defaultMaxBody + 1
+	}
+	payload, err := io.ReadAll(io.LimitReader(stdin, limit+1))
+	if err != nil || int64(len(payload)) > limit {
 		return 1
+	}
+	var reply []byte
+	if completedReply {
+		var separated bool
+		payload, reply, separated = bytes.Cut(payload, []byte{0})
+		if !separated || int64(len(payload)) > defaultMaxBody || int64(len(reply)) > defaultMaxBody {
+			return 1
+		}
 	}
 	var answer bytes.Buffer
 	opts := Options{Connector: args[0], Stdout: &answer, Stderr: io.Discard}
@@ -63,6 +74,10 @@ func renderDarwinQuarantineProbe(args []string, stdin io.Reader, stdout io.Write
 		if opts.Connector == "claudecode" && payloadPrefixFields(payload)["cursor_version"] != "" {
 			return 1
 		}
+		projection, verified := readProjection()
+		if !verified || !projection.VerifiedFor(opts.Connector) {
+			return 1
+		}
 		opts.ManagedEnterprise = true
 		opts.failurePayload = payload
 		opts.AgentQuarantined = func(connectorName, event string) (int, bool) {
@@ -72,9 +87,22 @@ func renderDarwinQuarantineProbe(args []string, stdin io.Reader, stdout io.Write
 			return 1
 		}
 	} else {
-		if !darwinQuarantineUnambiguousEvent(&opts, payload) || !projection.Blocks(opts.Connector, opts.Event) {
+		if !darwinQuarantineUnambiguousEvent(&opts, payload) || !agentquarantine.CanBlockHook(opts.Connector, opts.Event) {
 			return 1
 		}
+		allows := func() bool {
+			projection, verified := readProjection()
+			return !verified || !projection.Blocks(opts.Connector, opts.Event)
+		}
+		if completedReply {
+			if darwinQuarantineGatewayBlocked(sp, opts.Event, reply) || heldWithin(allows, quarantineReplyCheckWait) {
+				return 1
+			}
+		} else if allows() {
+			return 1
+		}
+		// A completed Gateway reply keeps its own audit decision. This gives
+		// the harness the current local veto.
 		if emitAgentQuarantine(opts, sp) != 0 {
 			return 1
 		}
@@ -86,6 +114,17 @@ func renderDarwinQuarantineProbe(args []string, stdin io.Reader, stdout io.Write
 		return 1
 	}
 	return 0
+}
+
+func darwinQuarantineGatewayBlocked(sp spec, event string, reply []byte) bool {
+	_, nativeBlock := quarantineGatewayReply(sp, event, reply)
+	if !nativeBlock || (sp.connector != "cursor" && (sp.connector != "codex" || event != "PreToolUse")) {
+		return nativeBlock
+	}
+	// Unlike the native runner, these shell paths do not synthesize the
+	// required native denial from a bare Gateway block.
+	var fields map[string]json.RawMessage
+	return json.Unmarshal(reply, &fields) == nil && compactField(fields, sp.outputField) != ""
 }
 
 func darwinQuarantineUnambiguousEvent(opts *Options, payload []byte) bool {

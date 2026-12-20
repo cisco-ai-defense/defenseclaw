@@ -777,7 +777,8 @@ fi
 {{end}}if [ -n "$UNPARSED_WARNING" ]; then
   printf 'defenseclaw: %s\n' "$UNPARSED_WARNING" >&2
 fi
-if [ -n "$OUTPUT" ] && [ "$OUTPUT" != "null" ]; then
+{{if .SecureClientQuarantineSH}}defenseclaw_secure_client_quarantine --reply "$PAYLOAD" "$RESULT" copilot "$COPILOT_HOOK_EVENT" && exit 0
+{{end}}if [ -n "$OUTPUT" ] && [ "$OUTPUT" != "null" ]; then
   echo "$OUTPUT"
 fi
 exit 0

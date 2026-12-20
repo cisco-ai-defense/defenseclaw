@@ -835,6 +835,7 @@ if [ -n "$OUTPUT" ] && [ "$OUTPUT" != "null" ]; then
       ;;
   esac
 fi
+{{end}}{{if .SecureClientQuarantineSH}}defenseclaw_secure_client_quarantine --reply "$PAYLOAD" "$RESULT" codex "$BOUND_EVENT" "$BOUND_CONTRACT" && exit 0
 {{end}}{{if not .Sandbox}}if [ -n "$OUTPUT" ] && [ "$OUTPUT" != "null" ]; then
   echo "$OUTPUT"
 fi
