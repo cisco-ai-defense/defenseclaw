@@ -143,7 +143,8 @@ type Sidecar struct {
 	// removed; a daily resend), in every product. It lives here, not inside the emitter
 	// closures, because those closures are rebuilt on every config reload while
 	// the publish memory must survive reloads.
-	inventoryPublish *managedInventoryPublishState
+	inventoryPublish   *managedInventoryPublishState
+	managedSkillScanMu sync.Mutex
 
 	// ipcRunner is injected by the CLI layer to avoid a gateway/ipc import
 	// cycle. A nil runner disables the managed UDS server.
@@ -1145,7 +1146,7 @@ func (s *Sidecar) Run(ctx context.Context) (runErr error) {
 		)
 		if discovery != nil {
 			s.inventoryPublish.SetSkillManifestReader(discovery.SkillManifest)
-			discovery.SetManagedInventoryEmitHook(inventoryEmit)
+			discovery.SetManagedInventoryEmitHook(s.withManagedSkillScan(discovery, inventoryEmit))
 		}
 		initialInventoryEmit = inventoryEmit
 	} else if discovery := s.aiDiscoverySnapshot(); discovery != nil {
@@ -2776,7 +2777,7 @@ func (s *Sidecar) applyConfigReloadSnapshot(
 		if svc != nil {
 			s.inventoryPublish.SetSkillManifestReader(svc.SkillManifest)
 			svc.SetSkillInventoryEmitHook(nil)
-			svc.SetManagedInventoryEmitHook(inventoryEmit)
+			svc.SetManagedInventoryEmitHook(s.withManagedSkillScan(svc, inventoryEmit))
 		}
 		inventoryEmit(ctx)
 	} else if svc := s.aiDiscoverySnapshot(); svc != nil {

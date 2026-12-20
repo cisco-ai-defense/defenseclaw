@@ -163,6 +163,9 @@ type AIDiscoveryOptions struct {
 	// HomeDir is kept for backward compatibility and continues to
 	// anchor "~" expansion in candidate paths.
 	HomeDirs []string
+	// TrackSkillScanSources retains local folder references for the last skill
+	// discovery. Enable only for a caller authorized to package skills.
+	TrackSkillScanSources bool
 	// ManagedEnterprise mirrors deployment_mode == managed_enterprise at
 	// construction time. It is a static hint, not the live cadence gate:
 	// the sidecar can install/clear the managed endpoint-inventory callback
@@ -642,6 +645,8 @@ type ContinuousDiscoveryService struct {
 	skillFactsSeen map[string]AISkillFacts
 	skillBytesRead int64
 	skillManifests map[string]string // SKILL.md hash -> exact root manifest leaf path
+	// skillScanSources keeps opt-in local references for the last discovery.
+	skillScanSources map[skillScanSourceKey]skillScanSource
 	// skillHashCache keeps each skill folder's hash across scans while the
 	// folder is unchanged (GAP-1816).
 	skillHashCache map[string]skillHashCacheEntry
@@ -898,6 +903,7 @@ func AIDiscoveryOptionsFromConfig(cfg *config.Config) AIDiscoveryOptions {
 		IncludeShellHistory:         ad.IncludeShellHistory,
 		IncludePackageManifests:     ad.IncludePackageManifests,
 		DisableSkillContentHashes:   !ad.EffectiveIncludeSkillContentHashes(),
+		TrackSkillScanSources:       cfg.SecureClientIntegration() && ad.SkillScan.Enabled() && ad.EffectiveIncludeSkillContentHashes(),
 		IncludeEnvVarNames:          ad.IncludeEnvVarNames,
 		IncludeNetworkDomains:       ad.IncludeNetworkDomains,
 		LookupModelProvenanceOnline: ad.LookupModelProvenanceOnline,
@@ -2785,12 +2791,12 @@ func (s *ContinuousDiscoveryService) detectPlugins() []AISignal {
 // Evidence is capped at maxEvidencePerSignal so a pathological skill
 // directory with thousands of children cannot blow up payload size.
 func (s *ContinuousDiscoveryService) signalFromDirectoryChildren(sig AISignature, category, detector, path string) AISignal {
-	return s.signalFromDirectoryChildrenIdentity(sig, category, detector, path, path)
+	return s.signalFromDirectoryChildrenIdentity(sig, category, detector, path, path, nil)
 }
 
 // signalFromDirectoryChildrenIdentity separates an installed plugin's stable
 // identity from its versioned cache directory. All actual reads still use path.
-func (s *ContinuousDiscoveryService) signalFromDirectoryChildrenIdentity(sig AISignature, category, detector, path, identityPath string) AISignal {
+func (s *ContinuousDiscoveryService) signalFromDirectoryChildrenIdentity(sig AISignature, category, detector, path, identityPath string, plugin *installedPlugin) AISignal {
 	base := AIEvidence{Type: detector, Basename: filepath.Base(path), PathHash: hashPath(identityPath)}
 	if s.keepEvidencePath() {
 		base.RawPath = path
@@ -2866,7 +2872,8 @@ func (s *ContinuousDiscoveryService) signalFromDirectoryChildrenIdentity(sig AIS
 					(strings.EqualFold(strings.TrimSpace(sig.ID), "codex") || s.isCodexBundledSkillContainer(filepath.Join(path, entry.Name()))) {
 					systemDir := filepath.Join(path, entry.Name())
 					bundled := s.isCodexBundledSkillContainer(systemDir)
-					if childPartial, childReason := s.appendSystemSkillChildren(&evidence, systemDir, bundled); childPartial {
+					identityDir := filepath.Join(identityPath, entry.Name())
+					if childPartial, childReason := s.appendSystemSkillChildren(&evidence, systemDir, identityDir, bundled, plugin); childPartial {
 						partial = true
 						if coverageReason == "" {
 							coverageReason = childReason
@@ -2874,8 +2881,12 @@ func (s *ContinuousDiscoveryService) signalFromDirectoryChildrenIdentity(sig AIS
 					}
 					continue
 				}
-				ev := s.directoryChildEvidence(detector, path, entry.Name(), name)
-				ev.PathHash = hashPath(filepath.Join(identityPath, entry.Name()))
+				ev := s.childEvidenceRow(detector, path, entry.Name(), name)
+				identity := filepath.Join(identityPath, entry.Name())
+				ev.PathHash = hashPath(identity)
+				if detector == "skill" {
+					ev.Skill = s.skillFactsAt(filepath.Join(path, entry.Name()), identity, false, plugin)
+				}
 				evidence = append(evidence, ev)
 			}
 		}
@@ -2902,19 +2913,8 @@ func (s *ContinuousDiscoveryService) signalFromDirectoryChildrenIdentity(sig AIS
 	return out
 }
 
-// directoryChildEvidence is the evidence row of the child entry (named name
-// once sanitized) of the skills / rules / plugins folder at parent.
-func (s *ContinuousDiscoveryService) directoryChildEvidence(detector, parent, entry, name string) AIEvidence {
-	ev := s.childEvidenceRow(detector, parent, entry, name)
-	if detector == "skill" {
-		ev.Skill = s.skillFacts(filepath.Join(parent, entry), false)
-	}
-	return ev
-}
-
-// childEvidenceRow is directoryChildEvidence without the skill folder facts.
-// A brokered home's row uses it: the gateway never opens a file in a home
-// the sensor helper reads for it (brokered_homes.go).
+// childEvidenceRow builds a child entry without opening its files. The gateway
+// uses it for brokered homes, where only the broker may read skill files.
 func (s *ContinuousDiscoveryService) childEvidenceRow(detector, parent, entry, name string) AIEvidence {
 	child := filepath.Join(parent, entry)
 	ev := AIEvidence{
@@ -3026,7 +3026,7 @@ func isHiddenSkillStateFile(entry os.DirEntry) bool {
 // truncation state up to the outer signal — a bundled read error
 // leaves the operator's snapshot incomplete just as a user-skill
 // read error does.
-func (s *ContinuousDiscoveryService) appendSystemSkillChildren(evidence *[]AIEvidence, systemDir string, bundled bool) (bool, string) {
+func (s *ContinuousDiscoveryService) appendSystemSkillChildren(evidence *[]AIEvidence, systemDir, identityDir string, bundled bool, plugin *installedPlugin) (bool, string) {
 	entries, err := os.ReadDir(systemDir)
 	if err != nil {
 		switch {
@@ -3050,6 +3050,7 @@ func (s *ContinuousDiscoveryService) appendSystemSkillChildren(evidence *[]AIEvi
 			continue
 		}
 		child := filepath.Join(systemDir, entry.Name())
+		identity := filepath.Join(identityDir, entry.Name())
 		origin := "user"
 		if bundled {
 			origin = "bundled"
@@ -3057,10 +3058,10 @@ func (s *ContinuousDiscoveryService) appendSystemSkillChildren(evidence *[]AIEvi
 		ev := AIEvidence{
 			Type:     "skill_entry",
 			Basename: name,
-			PathHash: hashPath(child),
+			PathHash: hashPath(identity),
 			Origin:   origin,
 			Bundled:  bundled,
-			Skill:    s.skillFacts(child, bundled),
+			Skill:    s.skillFactsAt(child, identity, bundled, plugin),
 		}
 		if s.keepEvidencePath() {
 			ev.RawPath = child
