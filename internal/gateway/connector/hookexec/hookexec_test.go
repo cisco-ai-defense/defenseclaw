@@ -36,6 +36,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/defenseclaw/defenseclaw/internal/agentquarantine"
 	"github.com/defenseclaw/defenseclaw/internal/managed/refusalpipe"
 	"github.com/defenseclaw/defenseclaw/internal/useridentity"
 )
@@ -748,6 +749,34 @@ func TestClaudeCodeSuppressesCursorCompatibilityImport(t *testing.T) {
 			}
 			if result.stdout != "" || result.stderr != "" {
 				t.Fatalf("unexpected hook output: stdout=%q stderr=%q", result.stdout, result.stderr)
+			}
+		})
+	}
+}
+
+func TestAgentQuarantineDoesNotBlockCursorThroughTheClaudeHook(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+		wantBlock  bool
+	}{
+		{"Claude action", `{"hook_event_name":"PreToolUse","tool_input":{"cursor_version":"anything"}}`, true},
+		{"Cursor imports Claude hook", `{"hook_event_name":"PreToolUse","cursor_version":"3.10.17"}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			gateway := &stubRT{err: errors.New("gateway unreachable")}
+			result := run(t, "claudecode", gateway, func(opts *Options) {
+				opts.ManagedEnterprise = true
+				opts.SecureClient = true
+				opts.Event = "PreToolUse"
+				opts.Stdin = strings.NewReader(tc.body)
+				token := "authenticated-token"
+				opts.AuthenticatedManagedToken = &token
+				opts.AgentQuarantined = func(connector, event string) (int, bool) {
+					return 2, connector == "claudecode" && event == "PreToolUse"
+				}
+			})
+			if gateway.requests != 1 || result.code != 0 || strings.Contains(result.stdout, agentquarantine.Message) != tc.wantBlock {
+				t.Fatalf("gateway requests = %d, exit = %d, output = %q", gateway.requests, result.code, result.stdout)
 			}
 		})
 	}

@@ -22,6 +22,8 @@ func TestAgentQuarantineBeforeOversizedFallback(t *testing.T) {
 		{"Claude unbound tool", "claudecode", "", "", `"hook_event_name":"PreToolUse",`, `"permissionDecision":"deny"`},
 		{"Claude unbound prompt", "claudecode", "", "", `"hook_event_name":"UserPromptSubmit",`, `"decision":"block"`},
 		{"Claude bound prompt", "claudecode", "UserPromptSubmit", "", "", `"decision":"block"`},
+		{"Cursor import with a bound Claude event", "claudecode", "PreToolUse", "", `"hook_event_name":"PreToolUse","cursor_version":"3.10.17",`, ""},
+		{"Cursor import without a bound Claude event", "claudecode", "", "", `"hook_event_name":"PreToolUse","cursor_version":"3.10.17",`, ""},
 		{"Claude missing event", "claudecode", "", "", "", ""},
 		{"Claude lifecycle event", "claudecode", "", "", `"hook_event_name":"Stop",`, ""},
 		{"Claude duplicate event", "claudecode", "", "", `"hook_event_name":"Stop","hook_event_name":"PreToolUse",`, ""},
