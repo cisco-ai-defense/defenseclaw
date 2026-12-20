@@ -6,6 +6,7 @@
 package connector
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -27,7 +28,8 @@ const secureClientShellRendersGoldenPath = "testdata/secure_client_shell_renders
 // regenerated from this tree. The one Secure Client change since then is the
 // macOS managed shell guard (#1407), which has its own tests
 // (managed_hook_failmode_unix_test.go); the pin covers every other byte, so it
-// renders with the guard off on every host.
+// renders with the guard off on every host. The local quarantine probe is
+// included only with that macOS guard and verified Secure Client delivery.
 func TestSecureClientShellRendersKeepPrePerfBytes(t *testing.T) {
 	previousGuardGOOS := managedShellGuardGOOS
 	managedShellGuardGOOS = "linux"
@@ -89,5 +91,35 @@ func TestSecureClientShellRendersKeepPrePerfBytes(t *testing.T) {
 			break
 		}
 		t.Errorf("Secure Client render %s is not the pre-1.0.7 byte-for-byte render", key)
+	}
+}
+
+func TestSecureClientQuarantineProbeUsesTheMacManagedRender(t *testing.T) {
+	for _, name := range []string{"claude-code-hook.sh", "codex-hook.sh", "cursor-hook.sh", "copilot-hook.sh"} {
+		t.Run(name, func(t *testing.T) {
+			for _, tt := range []struct {
+				name                     string
+				guard, delivery, sandbox bool
+				wantProbe                bool
+			}{
+				{"verified macOS delivery", true, true, false, true},
+				{"pinned legacy render", false, true, false, false},
+				{"unverified delivery", true, false, false, false},
+				{"sandbox", true, true, true, false},
+			} {
+				t.Run(tt.name, func(t *testing.T) {
+					script, err := renderHookTemplate(name, templateData{
+						Managed: true, SecureClient: true, ManagedShellGuard: tt.guard,
+						SecureClientDelivery: tt.delivery, Sandbox: tt.sandbox,
+					})
+					if err != nil {
+						t.Fatal(err)
+					}
+					if hasProbe := bytes.Contains(script, []byte("defenseclaw_secure_client_quarantine()")); hasProbe != tt.wantProbe {
+						t.Fatalf("quarantine probe rendered = %t, want %t", hasProbe, tt.wantProbe)
+					}
+				})
+			}
+		})
 	}
 }
