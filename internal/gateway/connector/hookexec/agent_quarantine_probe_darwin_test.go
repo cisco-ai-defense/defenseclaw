@@ -94,7 +94,7 @@ func TestDarwinQuarantineCompletedReplyKeepsExistingDecision(t *testing.T) {
 		{"projection released", payload + "\x00" + allow, agentquarantine.HookProjection{Version: 2}},
 		{"other product selected", payload + "\x00" + allow, agentquarantine.HookProjection{Version: 2, Codex: true}},
 		{"missing separator", payload + allow, engaged},
-		{"oversized response", payload + "\x00" + allow + strings.Repeat(" ", int(defaultMaxBody)), engaged},
+		{"oversized response after release", payload + "\x00" + allow + strings.Repeat(" ", int(2*defaultMaxBody)), agentquarantine.HookProjection{Version: 2}},
 		{"oversized request", payload + strings.Repeat(" ", int(defaultMaxBody)) + "\x00" + allow, engaged},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -118,6 +118,8 @@ func TestDarwinQuarantineCompletedReplyRequiresEffectiveNativeDenial(t *testing.
 		{"Codex tool block lacks native denial", `{"hook_event_name":"PreToolUse"}`, `{"action":"block"}`, `"permissionDecision":"deny"`, []string{"codex", "PreToolUse", "codex-hooks-v4"}},
 		{"contradictory Copilot block", `{}`, `{"action":"block","hook_output":{"permissionDecision":"allow"}}`, `"permissionDecision":"deny"`, []string{"copilot", "preToolUse"}},
 		{"ambiguous Gateway action", `{"hook_event_name":"UserPromptSubmit"}`, `{"action":"block","action":"allow"}`, `"decision":"block"`, []string{"claudecode"}},
+		{"oversized response", `{"hook_event_name":"preToolUse"}`, `{"action":"allow","large":"` + strings.Repeat("x", int(2*defaultMaxBody)) + `"}`, `"permission":"deny"`, []string{"cursor"}},
+		{"oversized response beginning with a native block", `{"hook_event_name":"preToolUse"}`, `{"action":"block","hook_output":{"permission":"deny"}}` + strings.Repeat(" ", int(2*defaultMaxBody)), `"permission":"deny"`, []string{"cursor"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			projection := agentquarantine.HookProjection{Version: 2, ClaudeCode: true, Codex: true, Cursor: true, Copilot: true}

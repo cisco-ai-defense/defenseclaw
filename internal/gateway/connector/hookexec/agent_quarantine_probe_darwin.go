@@ -40,16 +40,23 @@ func renderDarwinQuarantineProbe(args []string, stdin io.Reader, stdout io.Write
 		limit = 2*defaultMaxBody + 1
 	}
 	payload, err := io.ReadAll(io.LimitReader(stdin, limit+1))
-	if err != nil || int64(len(payload)) > limit {
+	if err != nil {
 		return 1
 	}
 	var reply []byte
 	if completedReply {
 		var separated bool
 		payload, reply, separated = bytes.Cut(payload, []byte{0})
-		if !separated || int64(len(payload)) > defaultMaxBody || int64(len(reply)) > defaultMaxBody {
+		if !separated || int64(len(payload)) > defaultMaxBody {
 			return 1
 		}
+		if int64(len(reply)) > defaultMaxBody {
+			// An oversized reply cannot prove a native denial. The complete
+			// request can still be denied by a verified local projection.
+			reply = nil
+		}
+	} else if int64(len(payload)) > defaultMaxBody {
+		return 1
 	}
 	var answer bytes.Buffer
 	opts := Options{Connector: args[0], Stdout: &answer, Stderr: io.Discard}
