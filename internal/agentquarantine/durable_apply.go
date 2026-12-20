@@ -5,6 +5,7 @@ package agentquarantine
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -64,9 +65,16 @@ func NewDirectiveApplier(store VerifiedDirectiveStore, enrollment Enrollment) (*
 // its flags. If publication fails, replaying this revision repairs the
 // projection. No receipt is produced for a partial apply.
 func (a *DirectiveApplier) ApplyVerified(directive Directive) (DirectiveReceipt, error) {
+	return a.applyVerified(context.Background(), directive)
+}
+
+func (a *DirectiveApplier) applyVerified(ctx context.Context, directive Directive) (DirectiveReceipt, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
+	if err := ctx.Err(); err != nil {
+		return DirectiveReceipt{}, err
+	}
 	current, err := a.loadReconciledState()
 	if err != nil {
 		return DirectiveReceipt{}, err
