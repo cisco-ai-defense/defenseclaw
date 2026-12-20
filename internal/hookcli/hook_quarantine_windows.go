@@ -17,19 +17,17 @@ func applyNativeAgentQuarantine(opts *hookexec.Options) {
 		opts.ManagedRuntimeFailure != "" || opts.AuthenticatedManagedToken == nil {
 		return
 	}
-	switch opts.Connector {
-	case "claudecode", "codex":
-	default:
+	if !agentquarantine.SupportsConnectorOn("windows", opts.Connector) {
 		return
 	}
 	serviceName, secureClient := opts.ManagedGatewayServiceName, opts.SecureClient
-	opts.AgentQuarantined = func(connector, event string) bool {
+	opts.AgentQuarantined = func(connector, event string) (int, bool) {
 		roots, err := winpath.TrustedEnterpriseRoots(winpath.EnterpriseProfileSecureClient)
 		if err != nil {
-			return false
+			return 0, false
 		}
 		path := nativeAgentQuarantinePath(roots, winpath.LongName(nativeHookExecutable()), serviceName, secureClient, WindowsServiceImagePath)
-		return agentquarantine.WindowsHookBlocks(path, `NT SERVICE\`+serviceName, connector, event)
+		return agentquarantine.WindowsHookDecision(path, `NT SERVICE\`+serviceName, connector, event)
 	}
 }
 
@@ -60,5 +58,5 @@ func nativeAgentQuarantinePath(roots winpath.EnterpriseRoots, executable, servic
 			return ""
 		}
 	}
-	return filepath.Join(installRoot, "quarantine", "hooks.json")
+	return filepath.Join(installRoot, "quarantine", agentquarantine.LegacyHookProjectionName)
 }

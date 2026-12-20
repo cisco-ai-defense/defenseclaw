@@ -16,13 +16,16 @@ func TestStateBlocksOnlyTheTargetSurface(t *testing.T) {
 	for _, test := range []struct {
 		selected string
 		other    string
+		event    string
 	}{
-		{selected: "claudecode", other: "codex"},
-		{selected: "codex", other: "claudecode"},
+		{selected: "claudecode", other: "codex", event: "PreToolUse"},
+		{selected: "codex", other: "claudecode", event: "UserPromptSubmit"},
+		{selected: "cursor", other: "copilot", event: "preToolUse"},
+		{selected: "copilot", other: "cursor", event: "preToolUse"},
 	} {
 		t.Run(test.selected, func(t *testing.T) {
 			var state State
-			if state.Blocks(enrollment, test.selected, "PreToolUse") {
+			if state.Blocks(enrollment, test.selected, test.event) {
 				t.Fatal("empty state blocks")
 			}
 			target := avcagentid.ProductSurfaceID(cmid, test.selected)
@@ -30,14 +33,12 @@ func TestStateBlocksOnlyTheTargetSurface(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			for _, event := range []string{"UserPromptSubmit", "PreToolUse"} {
-				if !state.Blocks(enrollment, test.selected, event) {
-					t.Errorf("quarantined product allowed %s", event)
-				}
-				if state.Blocks(enrollment, test.other, event) || state.Blocks(Enrollment{TenantID: enrollment.TenantID, CMID: "labendpoint"}, test.selected, event) ||
-					state.Blocks(Enrollment{TenantID: enrollment.TenantID}, test.selected, event) || state.Blocks(enrollment, "cursor", event) {
-					t.Errorf("quarantine affected another product or device at %s", event)
-				}
+			if !state.Blocks(enrollment, test.selected, test.event) {
+				t.Errorf("quarantined product allowed %s", test.event)
+			}
+			if state.Blocks(enrollment, test.other, test.event) || state.Blocks(Enrollment{TenantID: enrollment.TenantID, CMID: "labendpoint"}, test.selected, test.event) ||
+				state.Blocks(Enrollment{TenantID: enrollment.TenantID}, test.selected, test.event) {
+				t.Errorf("quarantine affected another product or device at %s", test.event)
 			}
 			for _, event := range []string{"SessionStart", "PostToolUse", "Stop", ""} {
 				if state.Blocks(enrollment, test.selected, event) {
@@ -71,7 +72,7 @@ func TestStateReleasePreservesLatestRevisionAndOtherProduct(t *testing.T) {
 		{TenantID: enrollment.TenantID, SurfaceID: claude.SurfaceID, Revision: release.Revision, Engaged: true},
 		{TenantID: enrollment.TenantID, SurfaceID: claude.SurfaceID, Engaged: true},
 		{TenantID: enrollment.TenantID, SurfaceID: avcagentid.ProductSurfaceID("endpoint2", "claudecode"), Revision: 3, Engaged: true},
-		{TenantID: enrollment.TenantID, SurfaceID: avcagentid.ProductSurfaceID(cmid, "cursor"), Revision: 3, Engaged: true},
+		{TenantID: enrollment.TenantID, SurfaceID: avcagentid.ProductSurfaceID(cmid, "openclaw"), Revision: 3, Engaged: true},
 		{TenantID: enrollment.TenantID, SurfaceID: "legacy-install-id", Revision: 3, Engaged: true},
 	} {
 		next, err := state.Apply(enrollment, rejected)

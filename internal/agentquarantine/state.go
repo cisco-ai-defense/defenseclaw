@@ -27,11 +27,10 @@ type Directive struct {
 }
 
 // State holds the latest control for each supported product. Its zero value
-// allows both products. A released directive retains its revision.
+// allows all products. A released directive retains its revision.
 type State struct {
 	enrollment Enrollment
-	claudeCode Directive
-	codex      Directive
+	directives [productCount]Directive
 }
 
 // Apply returns the new state after validating the target and its revision
@@ -49,46 +48,41 @@ func (s State) Apply(enrollment Enrollment, directive Directive) (State, error) 
 	if s.enrollment != enrollment {
 		next = State{enrollment: enrollment}
 	}
-	var current *Directive
-	switch product {
-	case avcagentid.ProductKey("claudecode"):
-		current = &next.claudeCode
-	case avcagentid.ProductKey("codex"):
-		current = &next.codex
-	default:
-		return s, errors.New("quarantine target product is unsupported")
-	}
 	if directive.Revision == 0 {
 		return s, errors.New("quarantine revision must be positive")
 	}
-	if current.SurfaceID == directive.SurfaceID {
-		if directive.Revision < current.Revision {
-			return s, errors.New("quarantine revision is stale")
+	for index, connector := range productConnectors {
+		if product != avcagentid.ProductKey(connector) {
+			continue
 		}
-		if directive.Revision == current.Revision && directive != *current {
-			return s, errors.New("quarantine revision conflicts with current state")
+		current := &next.directives[index]
+		if current.SurfaceID == directive.SurfaceID {
+			if directive.Revision < current.Revision {
+				return s, errors.New("quarantine revision is stale")
+			}
+			if directive.Revision == current.Revision && directive != *current {
+				return s, errors.New("quarantine revision conflicts with current state")
+			}
 		}
+		*current = directive
+		return next, nil
 	}
-	*current = directive
-	return next, nil
+	return s, errors.New("quarantine target product is unsupported")
 }
 
 // Blocks reports whether the registered hook must deny the action. The caller
 // passes the connector and event bound by the managed hook, never a surface ID
 // asserted by the hook payload.
 func (s State) Blocks(enrollment Enrollment, connector, event string) bool {
-	if s.enrollment != enrollment || !CanBlockHook(connector, event) {
+	product, known := connectorProduct(connector)
+	if !known || !CanBlockHook(connector, event) {
 		return false
 	}
+	return s.engaged(enrollment, product)
+}
 
-	var current Directive
-	switch connector {
-	case "claudecode":
-		current = s.claudeCode
-	case "codex":
-		current = s.codex
-	default:
-		return false
-	}
-	return current.Engaged && current.SurfaceID == avcagentid.ProductSurfaceID(enrollment.CMID, connector)
+func (s State) engaged(enrollment Enrollment, product quarantineProduct) bool {
+	current := s.directives[product]
+	return s.enrollment == enrollment && current.Engaged &&
+		current.SurfaceID == avcagentid.ProductSurfaceID(enrollment.CMID, productConnectors[product])
 }

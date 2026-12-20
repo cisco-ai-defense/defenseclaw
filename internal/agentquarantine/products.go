@@ -1,0 +1,73 @@
+// Copyright 2026 Cisco Systems, Inc. and its affiliates
+//
+// SPDX-License-Identifier: Apache-2.0
+
+package agentquarantine
+
+type quarantineProduct int
+
+const (
+	productClaudeCode quarantineProduct = iota
+	productCodex
+	productCursor
+	productCopilot
+	productCount
+)
+
+var productConnectors = [productCount]string{
+	productClaudeCode: "claudecode",
+	productCodex:      "codex",
+	productCursor:     "cursor",
+	productCopilot:    "copilot",
+}
+
+func connectorProduct(connector string) (quarantineProduct, bool) {
+	for product, name := range productConnectors {
+		if name == connector {
+			return quarantineProduct(product), true
+		}
+	}
+	return 0, false
+}
+
+// SupportsConnectorOn lists products with a managed Secure Client hook on the
+// platform. Discovery and inventory also report products outside this list.
+func SupportsConnectorOn(goos, connector string) bool {
+	_, ok := connectorProduct(connector)
+	return ok && (goos == "darwin" || goos == "windows")
+}
+
+// CanBlockHook covers the native hooks that can prevent a new action. Callers
+// also enforce the installed platform and the authenticated hook contract.
+func CanBlockHook(connector, event string) bool {
+	switch connector {
+	case "claudecode", "codex":
+		return event == "UserPromptSubmit" || event == "PreToolUse"
+	case "cursor":
+		switch event {
+		case "beforeSubmitPrompt", "preToolUse", "beforeShellExecution", "beforeMCPExecution",
+			"beforeReadFile", "beforeTabFileRead":
+			return true
+		}
+	case "copilot":
+		return event == "preToolUse" || event == "permissionRequest"
+	}
+	return false
+}
+
+// AddNativeTurnStop asks the harness to stop at the current hook when its
+// protocol supports that alongside a native denial. Other events retain their
+// normal block output. In particular, Codex treats continue on PreToolUse as
+// an invalid reply even if the same reply also denies the tool.
+func AddNativeTurnStop(connector, event string, output map[string]any) {
+	if output == nil {
+		return
+	}
+	switch {
+	case connector == "claudecode" && event == "PreToolUse":
+		output["continue"] = false
+		output["stopReason"] = Message
+	case connector == "copilot" && event == "permissionRequest":
+		output["interrupt"] = true
+	}
+}

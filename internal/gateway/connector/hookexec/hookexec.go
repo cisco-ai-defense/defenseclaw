@@ -489,13 +489,12 @@ type Options struct {
 	ManagedEnterprise bool
 	// SecureClient pins the pre-1.0 hook response behavior for that profile.
 	SecureClient bool
-	// AgentQuarantined checks protected local state for a registered connector
-	// and event. Only the authenticated Windows Secure Client launcher sets it,
-	// including in its isolated certification scope.
-	AgentQuarantined func(connector, event string) bool
-	// quarantineFallback holds the local decision captured after event binding.
-	// The watchdog can use it without doing file I/O at the answer deadline.
-	quarantineFallback bool
+	// AgentQuarantined reads protected local state for a registered connector
+	// and event. The authenticated Secure Client launcher sets it.
+	AgentQuarantined func(connector, event string) (projectionVersion int, blocked bool)
+	// A positive quarantineFallbackVersion identifies the trusted snapshot
+	// that blocks this call. The watchdog uses it without file I/O at its deadline.
+	quarantineFallbackVersion int
 	// AgentHost is the name of the process that started the agent; it is
 	// sent (AgentHostHeader) only with ManagedEnterprise.
 	AgentHost string
@@ -801,7 +800,7 @@ func runHook(ctx context.Context, opts Options) int {
 		if suppressCursorCompatibilityImport(opts, payload) {
 			return 0
 		}
-		opts.quarantineFallback = agentIsQuarantined(opts, sp)
+		opts.quarantineFallbackVersion = agentQuarantineVersion(opts, sp)
 	}
 	sp = copilotLocalBindingCLIDelivery(&opts, sp, payload)
 	if opts.Connector == "copilot" && !validCopilotEventForOptions(opts) {
@@ -1519,9 +1518,10 @@ func doRequest(ctx context.Context, opts Options, sp spec, failMode string, payl
 		// are read again, so the reading is the last step before the answer.
 		_ = resp.Body.Close()
 	}
-	if opts.quarantineFallback && resp.Header.Get(agentquarantine.CheckedHeader) != "1" && !gatewayBlocked(body) {
-		// During an upgrade, an earlier gateway may give an ordinary allow
-		// without having checked quarantine. A known local deny still holds.
+	if opts.quarantineFallbackVersion > 0 &&
+		resp.Header.Get(agentquarantine.CheckedHeader) != strconv.Itoa(opts.quarantineFallbackVersion) {
+		// A gateway running a different projection version cannot clear
+		// this local denial during a rolling upgrade.
 		return emitAgentQuarantine(opts, sp)
 	}
 	patchWatch := opts.requestFacts.watch()
@@ -3046,7 +3046,7 @@ func perUserOutageMode(opts *Options, failMode string) string {
 }
 
 func failUnreachable(opts Options, sp spec, failMode, reason string) int {
-	if opts.quarantineFallback {
+	if opts.quarantineFallbackVersion > 0 {
 		return emitAgentQuarantine(opts, sp)
 	}
 	failMode = closeDuringInstall(&opts, failMode)
@@ -3700,7 +3700,7 @@ func rawString(fields map[string]json.RawMessage, key string) (string, bool) {
 
 // failResponse mirrors the response-layer failure path: honor FAIL_MODE.
 func failResponse(opts Options, sp spec, failMode, reason string) int {
-	if opts.quarantineFallback {
+	if opts.quarantineFallbackVersion > 0 {
 		return emitAgentQuarantine(opts, sp)
 	}
 	failMode = closeDuringInstall(&opts, failMode)

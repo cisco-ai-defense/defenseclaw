@@ -36,9 +36,9 @@ func secureClientQuarantineTestHook(
 ) (*http.ServeMux, *http.Request) {
 	t.Helper()
 	installCorrelationHMACForTest(t)
-	previous := windowsHookHost
-	windowsHookHost = func() bool { return true }
-	t.Cleanup(func() { windowsHookHost = previous })
+	previous := secureClientQuarantineHostOS
+	secureClientQuarantineHostOS = func() string { return "windows" }
+	t.Cleanup(func() { secureClientQuarantineHostOS = previous })
 	api := managedHookServer(inspector)
 	api.scannerCfg.Enterprise.Profile = managed.ProfileSecureClient
 	api.scannerCfg.Gateway.Token = "test-gateway-token"
@@ -106,16 +106,48 @@ func TestSecureClientQuarantineCancelsInFlightHookInspection(t *testing.T) {
 }
 
 func TestSecureClientQuarantineRechecksBeforeAllow(t *testing.T) {
-	var engaged atomic.Bool
-	mux, req := secureClientQuarantineTestHook(t, t.Context(), quarantineTestInspector(func(context.Context) *ScanVerdict {
-		engaged.Store(true)
-		return &ScanVerdict{Action: "allow", Severity: "NONE", Scanner: "ai-defense"}
-	}), func() (agentquarantine.HookProjection, bool) {
-		return agentquarantine.HookProjection{Version: 1, ClaudeCode: engaged.Load()}, true
-	})
-	w := httptest.NewRecorder()
-	mux.ServeHTTP(w, req)
-	requireQuarantinePromptBlock(t, w)
+	for _, test := range []struct {
+		name       string
+		projection agentquarantine.HookProjection
+		verified   bool
+		wantHeader string
+		wantBlock  bool
+	}{
+		{"engaged", agentquarantine.HookProjection{Version: 1, ClaudeCode: true}, true, "1", true},
+		{"upgraded and inactive", agentquarantine.HookProjection{Version: 2}, true, "2", false},
+		{"unavailable", agentquarantine.HookProjection{}, false, "", false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var evaluated atomic.Bool
+			mux, req := secureClientQuarantineTestHook(t, t.Context(), quarantineTestInspector(func(context.Context) *ScanVerdict {
+				evaluated.Store(true)
+				return &ScanVerdict{Action: "allow", Severity: "NONE", Scanner: "ai-defense"}
+			}), func() (agentquarantine.HookProjection, bool) {
+				if evaluated.Load() {
+					return test.projection, test.verified
+				}
+				return agentquarantine.HookProjection{Version: 1}, true
+			})
+			w := httptest.NewRecorder()
+			mux.ServeHTTP(w, req)
+			if header := w.Header().Get(agentquarantine.CheckedHeader); header != test.wantHeader {
+				t.Fatalf("projection verification header = %q, want %q; body %s", header, test.wantHeader, w.Body)
+			}
+			if test.wantBlock {
+				requireQuarantinePromptBlock(t, w)
+				return
+			}
+			var response struct {
+				Action string `json:"action"`
+			}
+			if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil {
+				t.Fatal(err)
+			}
+			if w.Code != http.StatusOK || response.Action != "allow" {
+				t.Fatalf("quarantine changed an unblocked hook: %d %s", w.Code, w.Body)
+			}
+		})
+	}
 }
 
 func requireQuarantinePromptBlock(t *testing.T, w *httptest.ResponseRecorder) {
