@@ -995,6 +995,7 @@ func (a *APIServer) handleAgentHook(connectorName string) http.HandlerFunc {
 				if answered != nil {
 					resp = *answered
 				} else {
+					w.Header().Del(agentquarantine.CheckedHeader)
 					resp = a.hookPanicResponse(ctx, connectorName, req, b, payload)
 					if pending != nil && attemptedWrite {
 						// The proposal may have reached the hook; nothing
@@ -1180,13 +1181,13 @@ func (a *APIServer) handleAgentHook(connectorName string) http.HandlerFunc {
 		if !gated {
 			resp, gated = a.refuseProfileHook(ctx, profile, connectorName, req, b, payload)
 		}
-		quarantineEligible := !gated && a.secureClientHookQuarantineEligible(ctx, req, rawBody)
+		quarantineEligible := !gated && a.secureClientHookQuarantineEligible(ctx, req, rawBody, registeredEvent)
 		quarantineVerified := false
 		if quarantineEligible {
 			projection, verified := a.currentSecureClientQuarantineProjection()
-			quarantineVerified = verified
+			quarantineVerified = verified && projection.VerifiedFor(connectorName)
 			if quarantineVerified {
-				w.Header().Set(agentquarantine.CheckedHeader, "1")
+				w.Header().Set(agentquarantine.CheckedHeader, strconv.Itoa(projection.Version))
 				if projection.Blocks(connectorName, req.HookEventName) {
 					resp, gated = secureClientQuarantineHookResponse(profile, req), true
 				}
@@ -1250,19 +1251,24 @@ func (a *APIServer) handleAgentHook(connectorName string) http.HandlerFunc {
 				defer finish()
 			}
 			resp, panicked, req = a.safeEvaluateHookCalls(workCtx, connectorName, req, nativeCalls, b, payload, runtime)
-			quarantined := finish()
-			if quarantineVerified && !quarantined && !panicked && resp.Action != "block" {
-				// Close the interval between a polling read and successful
-				// evaluation. A verified engage wins over the ordinary
-				// verdict, including one evaluated in observe mode.
-				projection, verified := a.currentSecureClientQuarantineProjection()
-				if !verified {
-					w.Header().Del(agentquarantine.CheckedHeader)
-				}
-				quarantined = verified && projection.Blocks(connectorName, req.HookEventName)
-			}
-			if quarantined {
+			if finish() {
 				resp, gated, panicked = secureClientQuarantineHookResponse(profile, req), true, false
+			}
+		}
+		if quarantineEligible && panicked {
+			w.Header().Del(agentquarantine.CheckedHeader)
+		}
+		if quarantineEligible && !panicked && resp.Action != "block" {
+			// Close the interval between the initial or polling read and an
+			// ordinary verdict, including an unparsed observe-mode allow.
+			projection, verified := a.currentSecureClientQuarantineProjection()
+			if verified && projection.VerifiedFor(connectorName) {
+				w.Header().Set(agentquarantine.CheckedHeader, strconv.Itoa(projection.Version))
+				if projection.Blocks(connectorName, req.HookEventName) {
+					resp, gated = secureClientQuarantineHookResponse(profile, req), true
+				}
+			} else {
+				w.Header().Del(agentquarantine.CheckedHeader)
 			}
 		}
 		var chainFinalization toolChainHookFinalization

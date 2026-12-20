@@ -27,6 +27,12 @@ func TestAgentQuarantineBeforeOversizedFallback(t *testing.T) {
 		{"Claude duplicate event", "claudecode", "", "", `"hook_event_name":"Stop","hook_event_name":"PreToolUse",`, ""},
 		{"Claude conflicting event aliases", "claudecode", "", "", `"hook_event_name":"PreToolUse","event":"Stop",`, ""},
 		{"Claude malformed event", "claudecode", "", "", `"hook_event_name":123,"event":"PreToolUse",`, ""},
+		{"Cursor prompt from canonical event", "cursor", "", "", `"hook_event_name":"beforeSubmitPrompt",`, `"continue":false`},
+		{"Cursor tool from canonical event", "cursor", "", "", `"hook_event_name":"preToolUse",`, `"permission":"deny"`},
+		{"Cursor conflicting event casing", "cursor", "", "", `"hook_event_name":"beforeSubmitPrompt","event":"BeforeSubmitPrompt",`, ""},
+		{"Copilot from protected tool event", "copilot", "preToolUse", "", "", `"permissionDecision":"deny"`},
+		{"Copilot from protected permission event", "copilot", "permissionRequest", "", "", `"behavior":"deny"`},
+		{"Copilot cannot choose an event from its body", "copilot", "", "", `"hook_event_name":"preToolUse",`, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rt := ok(`{"action":"allow"}`)
@@ -39,7 +45,7 @@ func TestAgentQuarantineBeforeOversizedFallback(t *testing.T) {
 				token := "authenticated-token"
 				o.AuthenticatedManagedToken = &token
 				o.Stdin = strings.NewReader(`{` + tc.fields + `"tool_input":"` + strings.Repeat("x", 256) + `"}`)
-				o.AgentQuarantined = func(_, _ string) bool { return true }
+				o.AgentQuarantined = func(_, _ string) (int, bool) { return 2, true }
 			})
 			if result.code != 0 || rt.requests != 0 {
 				t.Fatalf("exit = %d, gateway requests = %d", result.code, rt.requests)

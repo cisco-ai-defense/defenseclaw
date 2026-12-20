@@ -514,7 +514,7 @@ func prepareAnswerWatchdog(opts *Options, sp spec, failMode string, ceiling time
 // renderNoAnswer renders the answer of a call whose gateway did not answer
 // in time, and the failure log line it writes when it is given.
 func renderNoAnswer(opts Options, sp spec, failMode string) watchdogAnswer {
-	if opts.quarantineFallback {
+	if opts.quarantineFallbackVersion > 0 {
 		var out, errb bytes.Buffer
 		opts.Stdout, opts.Stderr = &out, &errb
 		opts.answerWatch = nil

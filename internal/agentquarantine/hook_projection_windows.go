@@ -11,25 +11,31 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/safefile"
 )
 
-// WindowsHookBlocks reads the protected machine projection for a supported
+// WindowsHookDecision reads the protected machine projection for a supported
 // managed hook. The caller derives path and serviceAccount from the attested
-// install root, where users can inspect the ancestor ACLs. The private
-// machine state root isn't part of the launcher read path.
-func WindowsHookBlocks(path, serviceAccount, connector, event string) bool {
-	if !CanBlockHook(connector, event) {
-		return false
+// install root, where users can inspect the ancestor ACLs. Zero version
+// means no verified decision for the product.
+func WindowsHookDecision(path, serviceAccount, connector, event string) (int, bool) {
+	if !SupportsConnectorOn("windows", connector) || !CanBlockHook(connector, event) {
+		return 0, false
 	}
 	projection, ok := ReadWindowsHookProjection(path, serviceAccount)
-	return ok && projection.Blocks(connector, event)
+	if !ok || !projection.VerifiedFor(connector) {
+		return 0, false
+	}
+	return projection.Version, projection.Blocks(connector, event)
 }
 
 // ReadWindowsHookProjection distinguishes a verified release from missing or
 // untrusted state. Callers must derive the path and service from the installed
 // Secure Client scope before loading the projection.
 func ReadWindowsHookProjection(path, serviceAccount string) (HookProjection, bool) {
-	if path == "" {
-		return HookProjection{}, false
-	}
+	return readInstalledHookProjection(path, func(path string) (HookProjection, bool) {
+		return readWindowsHookProjectionFile(path, serviceAccount)
+	})
+}
+
+func readWindowsHookProjectionFile(path, serviceAccount string) (HookProjection, bool) {
 	if _, err := os.Lstat(path); err != nil {
 		return HookProjection{}, false
 	}
