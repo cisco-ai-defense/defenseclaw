@@ -362,12 +362,15 @@ DEFENSECLAW_HOOK_CONNECTOR="claudecode"
 DEFENSECLAW_HOOK_NAME="claude-code-hook"
 export DEFENSECLAW_HOOK_CONNECTOR DEFENSECLAW_HOOK_NAME
 
-{{if and .Managed (not .SecureClient) (not .Sandbox)}}# A standalone managed hook blocks input too large to inspect in every
+{{.SecureClientQuarantineSH}}{{if and .Managed (not .SecureClient) (not .Sandbox)}}# A standalone managed hook blocks input too large to inspect in every
 # fail mode: the agent chooses the size.
 {{end}}{{if .SecureClient}}PAYLOAD="$(defenseclaw_read_stdin_capped "$(defenseclaw_hook_delivery_outcome response "{{if and .Managed (not .SecureClient) (not .Sandbox)}}closed{{else}}$FAIL_MODE{{end}}")")" || {
 {{else}}defenseclaw_read_hook_stdin PAYLOAD response "{{if and .Managed (not .SecureClient) (not .Sandbox)}}closed{{else}}$FAIL_MODE{{end}}" || {
 {{end}}  _DC_STDIN_RC=$?
-{{if and (not .Managed) (not .Sandbox)}}  defenseclaw_close_during_install
+{{if .SecureClientQuarantineSH}}  if [ "$_DC_STDIN_RC" = 3 ]; then
+    defenseclaw_secure_client_quarantine --oversized "$PAYLOAD" claudecode && exit 0
+  fi
+{{end}}{{if and (not .Managed) (not .Sandbox)}}  defenseclaw_close_during_install
   if defenseclaw_prepare_oversized_stdin "$_DC_STDIN_RC"; then
     : # the normal gateway path judges the bounded review payload
   else
@@ -423,7 +426,8 @@ fi
 unset CURSOR_ORIGIN_VERSION CURSOR_HOOK_MARKER _CURSOR_HOOK_LINE
 
 {{if .Sandbox}}defenseclaw_sandbox_require_token claudecode claude-code-hook "claude-code tool"{{else}}if [ ! -f "${HOOK_DIR}/{{.TokenFile}}" ] && [ -z "${DEFENSECLAW_GATEWAY_TOKEN:-}" ]; then
-  defenseclaw_handle_missing_token claudecode claude-code-hook "claude-code tool" "${HOOK_DIR}/{{.TokenFile}}" "" "$PAYLOAD"
+{{if .SecureClientQuarantineSH}}  defenseclaw_secure_client_quarantine claudecode "$PAYLOAD" && exit 0
+{{end}}  defenseclaw_handle_missing_token claudecode claude-code-hook "claude-code tool" "${HOOK_DIR}/{{.TokenFile}}" "" "$PAYLOAD"
 fi{{end}}
 
 API_ADDR="{{.APIAddr}}"
@@ -504,7 +508,8 @@ claude_fail_closed_decision() {
 }
 
 {{end}}fail_unreachable() {
-  # A blocked stop event only keeps Claude Code running (#1140).
+{{if .SecureClientQuarantineSH}}  defenseclaw_secure_client_quarantine claudecode "${PAYLOAD:-}" && exit 0
+{{end}}  # A blocked stop event only keeps Claude Code running (#1140).
   if defenseclaw_should_fail_closed_on_unreachable; then
     defenseclaw_allow_failed_stop_event claudecode claude-code-hook "" "${PAYLOAD:-}" "$1" transport
   fi
@@ -556,7 +561,8 @@ claude_fail_closed_decision() {
 }
 
 fail_response() {
-{{if and (not .Managed) (not .Sandbox)}}  defenseclaw_close_during_install
+{{if .SecureClientQuarantineSH}}  defenseclaw_secure_client_quarantine claudecode "${PAYLOAD:-}" && exit 0
+{{end}}{{if and (not .Managed) (not .Sandbox)}}  defenseclaw_close_during_install
 {{end}}{{if and (not .SecureClient) (not .Sandbox)}}  # Outside Secure Client the open fail mode covers a gateway outage only
   # (the service not running, restarting or giving no answer in time). A
   # refusal, an error status or an unusable answer blocks.

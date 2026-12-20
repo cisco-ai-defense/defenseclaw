@@ -21,6 +21,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"runtime"
 	"strings"
 )
 
@@ -99,6 +100,9 @@ func renderHookTemplate(name string, data templateData) ([]byte, error) {
 	}
 	if data.Managed && !data.SecureClient && !data.Sandbox {
 		data.ManagedHTTPFailureSH = managedShellHTTPFailure
+	}
+	if runtime.GOOS == "darwin" && data.SecureClientDelivery && !data.Sandbox {
+		data.SecureClientQuarantineSH = secureClientShellQuarantine
 	}
 	rendered, err := renderTemplate(string(content), data)
 	if err != nil {
