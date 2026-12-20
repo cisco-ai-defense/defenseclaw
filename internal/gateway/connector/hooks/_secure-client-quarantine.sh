@@ -37,6 +37,9 @@ defenseclaw_secure_client_quarantine() {
   ' <<< "$acl" || return 1
 
   answer="$(
+    # The reply probe may stop reading at its cap. Preserve its exit status
+    # even if the writer gets SIGPIPE on a larger reply.
+    if [ "$selector" = --reply ]; then set +o pipefail; fi
     {
       printf '%s' "$payload"
       if [ "$selector" = --reply ]; then printf '\0%s' "$reply"; fi
