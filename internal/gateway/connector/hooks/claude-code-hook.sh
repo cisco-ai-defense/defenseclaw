@@ -836,6 +836,7 @@ elif [ "$ACTION" = "confirm" ]; then
   [ "$FAIL_MODE" = "closed" ] || FAIL_MODE=closed
   fail_response "confirm without native output in gateway response"
 fi
+{{end}}{{if .SecureClientQuarantineSH}}defenseclaw_secure_client_quarantine --reply "$PAYLOAD" "$RESULT" claudecode && exit 0
 {{end}}{{if not .Sandbox}}if [ -n "$OUTPUT" ] && [ "$OUTPUT" != "null" ]; then
   printf '%s\n' "$OUTPUT"
 fi

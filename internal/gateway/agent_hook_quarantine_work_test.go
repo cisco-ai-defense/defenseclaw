@@ -11,11 +11,13 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/agentquarantine"
+	"github.com/defenseclaw/defenseclaw/internal/audit"
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector"
 	"github.com/defenseclaw/defenseclaw/internal/managed"
 )
@@ -33,7 +35,7 @@ func secureClientQuarantineTestHook(
 	ctx context.Context,
 	inspector Inspector,
 	projection quarantineProjectionReader,
-) (*http.ServeMux, *http.Request) {
+) (*http.ServeMux, *http.Request, *APIServer) {
 	t.Helper()
 	installCorrelationHMACForTest(t)
 	previous := secureClientQuarantineHostOS
@@ -56,7 +58,7 @@ func secureClientQuarantineTestHook(
 		bytes.NewBufferString(`{"hook_event_name":"UserPromptSubmit","session_id":"quarantine-in-flight","prompt":"Make a bookmark."}`))
 	req.RemoteAddr = "127.0.0.1:41213"
 	req.Header.Set("Authorization", "Bearer claude-quarantine-hook-token")
-	return mux, req
+	return mux, req, api
 }
 
 func TestSecureClientQuarantineCancelsInFlightHookInspection(t *testing.T) {
@@ -64,7 +66,7 @@ func TestSecureClientQuarantineCancelsInFlightHookInspection(t *testing.T) {
 	defer cancel()
 	started := make(chan context.Context, 1)
 	var engaged atomic.Bool
-	mux, req := secureClientQuarantineTestHook(t, ctx, quarantineTestInspector(func(ctx context.Context) *ScanVerdict {
+	mux, req, _ := secureClientQuarantineTestHook(t, ctx, quarantineTestInspector(func(ctx context.Context) *ScanVerdict {
 		select {
 		case started <- ctx:
 		case <-ctx.Done():
@@ -119,7 +121,7 @@ func TestSecureClientQuarantineRechecksBeforeAllow(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			var evaluated atomic.Bool
-			mux, req := secureClientQuarantineTestHook(t, t.Context(), quarantineTestInspector(func(context.Context) *ScanVerdict {
+			mux, req, _ := secureClientQuarantineTestHook(t, t.Context(), quarantineTestInspector(func(context.Context) *ScanVerdict {
 				evaluated.Store(true)
 				return &ScanVerdict{Action: "allow", Severity: "NONE", Scanner: "ai-defense"}
 			}), func() (agentquarantine.HookProjection, bool) {
@@ -159,7 +161,7 @@ func TestSecureClientQuarantineRechecksAfterPolicyStages(t *testing.T) {
 		}
 	}
 	t.Cleanup(func() { hookStagePanicHook = previous })
-	mux, req := secureClientQuarantineTestHook(t, t.Context(), quarantineTestInspector(func(context.Context) *ScanVerdict {
+	mux, req, _ := secureClientQuarantineTestHook(t, t.Context(), quarantineTestInspector(func(context.Context) *ScanVerdict {
 		return &ScanVerdict{Action: "allow", Severity: "NONE", Scanner: "ai-defense"}
 	}), func() (agentquarantine.HookProjection, bool) {
 		return agentquarantine.HookProjection{Version: 2, ClaudeCode: engaged.Load()}, true
@@ -169,6 +171,69 @@ func TestSecureClientQuarantineRechecksAfterPolicyStages(t *testing.T) {
 	requireQuarantinePromptBlock(t, w)
 	if header := w.Header().Get(agentquarantine.CheckedHeader); header != "2" {
 		t.Fatalf("projection verification header = %q, want 2", header)
+	}
+}
+
+func TestSecureClientDarwinQuarantineRechecksBeforeAudit(t *testing.T) {
+	for _, test := range []struct {
+		name       string
+		engage     agentquarantine.HookProjection
+		wantAction string
+	}{
+		{"selected product", agentquarantine.HookProjection{Version: 2, ClaudeCode: true}, "block"},
+		{"sibling product", agentquarantine.HookProjection{Version: 2, Codex: true}, "allow"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var engaged atomic.Bool
+			previous := hookStagePanicHook
+			hookStagePanicHook = func(_ context.Context, stage string) {
+				if stage == "secure_client_quarantine_before_audit" {
+					engaged.Store(true)
+				}
+			}
+			t.Cleanup(func() { hookStagePanicHook = previous })
+
+			mux, req, api := secureClientQuarantineTestHook(t, t.Context(), quarantineTestInspector(func(context.Context) *ScanVerdict {
+				return &ScanVerdict{Action: "allow", Severity: "NONE", Scanner: "ai-defense"}
+			}), func() (agentquarantine.HookProjection, bool) {
+				if engaged.Load() {
+					return test.engage, true
+				}
+				return agentquarantine.HookProjection{Version: 2}, true
+			})
+			secureClientQuarantineHostOS = func() string { return "darwin" }
+			store, err := audit.NewStore(filepath.Join(t.TempDir(), "audit.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = store.Close() })
+			api.store, api.logger = store, audit.NewLogger(store)
+
+			w := httptest.NewRecorder()
+			mux.ServeHTTP(w, req)
+			if !engaged.Load() || w.Code != http.StatusOK || w.Header().Get(agentquarantine.CheckedHeader) != "2" {
+				t.Fatalf("final projection not checked: status=%d headers=%v body=%s", w.Code, w.Header(), w.Body)
+			}
+			var response struct {
+				Action string `json:"action"`
+			}
+			if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil {
+				t.Fatal(err)
+			}
+			if response.Action != test.wantAction {
+				t.Fatalf("response action=%q, want %q: %s", response.Action, test.wantAction, w.Body)
+			}
+			row := newestHookDecision(t, store, "quarantine-in-flight")
+			if row.Structured["action"] != response.Action {
+				t.Fatalf("audited action=%v, want wire action %q", row.Structured["action"], response.Action)
+			}
+			if test.wantAction == "block" {
+				requireQuarantinePromptBlock(t, w)
+				if row.Structured["reason"] != agentquarantine.Message {
+					t.Fatalf("audited reason=%v, want quarantine reason", row.Structured["reason"])
+				}
+			}
+		})
 	}
 }
 
