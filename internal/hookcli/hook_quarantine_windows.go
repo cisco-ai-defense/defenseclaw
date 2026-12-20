@@ -21,6 +21,14 @@ func applyNativeAgentQuarantine(opts *hookexec.Options) {
 		return
 	}
 	serviceName, secureClient := opts.ManagedGatewayServiceName, opts.SecureClient
+	if secureClient && strings.EqualFold(strings.TrimSpace(opts.Connector), "claudecode") {
+		opts.ManagedCursorBridge = func() bool {
+			cursor, err := enterpriseManagedRuntimeResolver(nativeHookExecutable(), "cursor")
+			return err == nil && cursor.PolicyActive && cursor.Registered &&
+				strings.EqualFold(cursor.GatewayServiceName, serviceName) &&
+				validEnterpriseManagedRuntimeGenerationID(cursor.GenerationID) && strings.TrimSpace(cursor.ScopedToken) != ""
+		}
+	}
 	opts.AgentQuarantined = func(connector, event string) (int, bool) {
 		roots, err := winpath.TrustedEnterpriseRoots(winpath.EnterpriseProfileSecureClient)
 		if err != nil {

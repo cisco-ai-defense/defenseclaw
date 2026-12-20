@@ -496,6 +496,9 @@ type Options struct {
 	// AgentQuarantined reads protected local state for a registered connector
 	// and event. The authenticated Secure Client launcher sets it.
 	AgentQuarantined func(connector, event string) (projectionVersion int, blocked bool)
+	// ManagedCursorBridge confirms that the current Windows account still has
+	// an authenticated Cursor hook for this Secure Client installation.
+	ManagedCursorBridge func() bool
 	// quarantineProjectionVersion is the initial verified version for this
 	// product, including a verified release.
 	quarantineProjectionVersion int
@@ -768,6 +771,10 @@ func runHook(ctx context.Context, opts Options) int {
 		overflow = true
 	}
 	if overflow {
+		if opts.ManagedCursorBridge != nil && sp.connector == "claudecode" &&
+			payloadPrefixFields(payload)["cursor_version"] != "" && managedCursorBridgeActive(opts) {
+			return 0
+		}
 		if code, denied := denyQuarantinedOversizedAgent(opts, sp, payload); denied {
 			return code
 		}
@@ -1556,14 +1563,15 @@ func doRequest(ctx context.Context, opts Options, sp spec, failMode string, payl
 		return failResponse(opts, sp, "closed", "a patch target changed after DefenseClaw reviewed it")
 	}
 	if delivery == nil && opts.AgentQuarantined != nil && (opts.quarantineProjectionVersion > 0 || checkedProjection != "") {
-		if opts.quarantineFallbackVersion > 0 && !quarantineGatewayReplyUsable(sp, opts.Event, body) {
+		usable, nativeBlock := quarantineGatewayReply(sp, opts.Event, body)
+		if opts.quarantineFallbackVersion > 0 && !usable {
 			// The marker alone cannot clear a known denial when the
 			// gateway's response is malformed or contradicts its action.
 			return emitAgentQuarantine(opts, sp)
 		}
-		if agentQuarantineEngagedBeforeReply(opts, sp) {
-			// A quarantine may arrive after the gateway made its decision.
-			// The generic Gateway action cannot replace this local check.
+		if !nativeBlock && agentQuarantineEngagedBeforeReply(opts, sp) {
+			// Recheck a reply that may let the action run. Preserve the
+			// Gateway's reason and stop behavior when it already denied it.
 			return emitAgentQuarantine(opts, sp)
 		}
 	}
@@ -1658,32 +1666,48 @@ func gatewayAction(body []byte) (action string, ambiguous bool) {
 	return action, ambiguous
 }
 
-// quarantineGatewayReplyUsable checks whether a response can clear a cached
-// local denial after the Gateway reports the matching projection version.
-func quarantineGatewayReplyUsable(sp spec, event string, body []byte) bool {
-	if !validUniqueGatewayResponse(body) {
-		return false
+// quarantineGatewayReply checks whether the response can clear a cached local
+// denial and whether it carries an effective denial in the product's format.
+func quarantineGatewayReply(sp spec, event string, body []byte) (usable, nativeBlock bool) {
+	action, ambiguous := gatewayAction(body)
+	if ambiguous {
+		return false, false
 	}
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(body, &fields); err != nil {
-		return false
-	}
-	switch rawStringOr(fields, "action", "") {
+	switch action {
 	case "allow", "alert", "confirm":
-		return true
+		return true, false
 	case "block":
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(body, &fields); err != nil {
+			return false, false
+		}
 		output := compactField(fields, sp.outputField)
+		if output == "" {
+			// These hooks synthesize a native denial for a generic block.
+			// Copilot needs the Gateway to supply its native response.
+			switch sp.connector {
+			case "claudecode", "codex", "cursor":
+				nativeBlock = agentquarantine.CanBlockHook(sp.connector, event)
+			}
+			return nativeBlock, nativeBlock
+		}
+		if sp.connector == "cursor" && event == "beforeSubmitPrompt" {
+			var native map[string]json.RawMessage
+			nativeBlock = json.Unmarshal([]byte(output), &native) == nil && bytes.Equal(native["continue"], []byte("false"))
+			return nativeBlock, nativeBlock
+		}
 		if sp.connector == "codex" && event == "PreToolUse" {
 			// Codex rejects the universal stop fields on PreToolUse, even
 			// when the same object carries a tool denial.
 			var native map[string]json.RawMessage
 			if json.Unmarshal([]byte(output), &native) != nil || native["continue"] != nil || native["stopReason"] != nil {
-				return false
+				return false, false
 			}
 		}
-		return nativeOutputAgrees(sp, event, "block", output)
+		nativeBlock = nativeOutputAgrees(sp, event, "block", output)
+		return nativeBlock, nativeBlock
 	default:
-		return false
+		return false, false
 	}
 }
 
@@ -5264,10 +5288,19 @@ func suppressCursorCompatibilityImport(opts Options, payload []byte) bool {
 	if err := json.Unmarshal(payload, &origin); err != nil || origin.CursorVersion == "" {
 		return false
 	}
+	if opts.ManagedCursorBridge != nil {
+		return managedCursorBridgeActive(opts)
+	}
 	if !fileExists(filepath.Join(opts.HookDir, ".hook-cursor.token")) {
 		return false
 	}
 	return liveManagedCursorHook(filepath.Join(opts.HookDir, "cursor-hook.sh"))
+}
+
+func managedCursorBridgeActive(opts Options) bool {
+	// Suppression requires positive proof. An absent or stalled enrollment
+	// read leaves the authenticated Claude hook on its normal path.
+	return !heldWithin(func() bool { return !opts.ManagedCursorBridge() }, quarantineReplyCheckWait)
 }
 
 // liveManagedCursorHook reads only the bounded script header and accepts the

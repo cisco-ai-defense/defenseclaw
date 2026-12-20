@@ -23,13 +23,8 @@ func readAgentQuarantine(opts Options, sp spec) (version int, blocked bool) {
 	}
 	switch sp.connector {
 	case "claudecode", "cursor":
-		if !opts.eventBound || sp.connector == "claudecode" {
-			event, cursorOrigin := quarantineEventFromPrefix(opts.failurePayload)
-			// Cursor can invoke an imported Claude hook. Only the native
-			// Cursor hook can enforce Cursor's product quarantine.
-			if (!opts.eventBound && event != opts.Event) || (sp.connector == "claudecode" && cursorOrigin) {
-				return 0, false
-			}
+		if !opts.eventBound && quarantineEventFromPrefix(opts.failurePayload) != opts.Event {
+			return 0, false
 		}
 	case "codex":
 		if !opts.eventBound {
@@ -105,7 +100,7 @@ func denyQuarantinedOversizedAgent(opts Options, sp spec, prefix []byte) (int, b
 		}
 	case "claudecode", "cursor":
 		if !opts.eventBound {
-			opts.Event, _ = quarantineEventFromPrefix(prefix)
+			opts.Event = quarantineEventFromPrefix(prefix)
 		}
 	}
 	if _, blocked := readAgentQuarantine(opts, sp); !blocked {
@@ -114,19 +109,18 @@ func denyQuarantinedOversizedAgent(opts Options, sp spec, prefix []byte) (int, b
 	return emitAgentQuarantine(opts, sp), true
 }
 
-func quarantineEventFromPrefix(prefix []byte) (event string, cursorOrigin bool) {
+func quarantineEventFromPrefix(prefix []byte) string {
 	fields, ambiguous := scanPayloadPrefixFields(prefix)
-	cursorOrigin = fields["cursor_version"] != ""
 	if ambiguous {
-		return "", cursorOrigin
+		return ""
 	}
-	event = strings.TrimSpace(fields["hook_event_name"])
+	event := strings.TrimSpace(fields["hook_event_name"])
 	alternate := strings.TrimSpace(fields["event"])
 	if event == "" {
-		return alternate, cursorOrigin
+		return alternate
 	}
 	if alternate != "" && alternate != event {
-		return "", cursorOrigin
+		return ""
 	}
-	return event, cursorOrigin
+	return event
 }
