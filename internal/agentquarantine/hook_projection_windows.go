@@ -16,16 +16,30 @@ import (
 // install root, where users can inspect the ancestor ACLs. The private
 // machine state root isn't part of the launcher read path.
 func WindowsHookBlocks(path, serviceAccount, connector, event string) bool {
-	if path == "" || !CanBlockHook(connector, event) {
+	if !CanBlockHook(connector, event) {
 		return false
 	}
+	projection, ok := ReadWindowsHookProjection(path, serviceAccount)
+	return ok && projection.Blocks(connector, event)
+}
+
+// ReadWindowsHookProjection distinguishes a verified release from missing or
+// untrusted state. Callers must derive the path and service from the installed
+// Secure Client scope before loading the projection.
+func ReadWindowsHookProjection(path, serviceAccount string) (HookProjection, bool) {
+	if path == "" {
+		return HookProjection{}, false
+	}
 	if _, err := os.Lstat(path); err != nil {
-		return false
+		return HookProjection{}, false
 	}
 	const label = "agent quarantine projection"
 	if err := managed.ValidateTrustedServiceRuntimeFilePathStrictAncestors(path, label, serviceAccount); err != nil {
-		return false
+		return HookProjection{}, false
 	}
 	raw, err := safefile.ReadRegularFileBounded(path, maxHookProjectionSize)
-	return err == nil && projectionBlocks(raw, connector, event)
+	if err != nil {
+		return HookProjection{}, false
+	}
+	return decodeHookProjection(raw)
 }

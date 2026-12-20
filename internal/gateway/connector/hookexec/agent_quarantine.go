@@ -9,25 +9,25 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/agentquarantine"
 )
 
-const agentQuarantineMessage = "AI Defense quarantined this agent."
-
-func denyQuarantinedAgent(opts Options, sp spec) (int, bool) {
+func agentIsQuarantined(opts Options, sp spec) bool {
 	if opts.AgentQuarantined == nil || !opts.ManagedEnterprise || opts.ManagedStandalone || opts.ExplainUnenrolledAccount {
-		return 0, false
+		return false
 	}
-	if !agentquarantine.CanBlockHook(sp.connector, opts.Event) || !opts.AgentQuarantined(sp.connector, opts.Event) {
-		return 0, false
+	if !agentquarantine.CanBlockHook(sp.connector, opts.Event) {
+		return false
 	}
 	if sp.connector == "claudecode" && !opts.eventBound && quarantineEventFromPrefix(opts.failurePayload) != opts.Event {
-		return 0, false
+		return false
 	}
-	// This is an explicit decision, so it takes the native deny path even
-	// when an unavailable Secure Client gateway would usually allow the call.
+	return opts.AgentQuarantined(sp.connector, opts.Event)
+}
+
+func emitAgentQuarantine(opts Options, sp spec) int {
 	opts.answerWatch.answered()
 	if sp.connector == "claudecode" {
-		return emitManagedClaudeBlock(opts, agentQuarantineMessage), true
+		return emitManagedClaudeBlock(opts, agentquarantine.Message)
 	}
-	return emitCodexBlock(opts, agentQuarantineMessage), true
+	return emitCodexBlock(opts, agentquarantine.Message)
 }
 
 // denyQuarantinedOversizedAgent runs before the usual Secure Client oversized
@@ -49,7 +49,10 @@ func denyQuarantinedOversizedAgent(opts Options, sp spec, prefix []byte) (int, b
 			opts.Event = quarantineEventFromPrefix(prefix)
 		}
 	}
-	return denyQuarantinedAgent(opts, sp)
+	if !agentIsQuarantined(opts, sp) {
+		return 0, false
+	}
+	return emitAgentQuarantine(opts, sp), true
 }
 
 func quarantineEventFromPrefix(prefix []byte) string {

@@ -42,6 +42,7 @@ import (
 	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/acp"
+	"github.com/defenseclaw/defenseclaw/internal/agentquarantine"
 	"github.com/defenseclaw/defenseclaw/internal/assetfacts"
 	"github.com/defenseclaw/defenseclaw/internal/audit"
 	"github.com/defenseclaw/defenseclaw/internal/config"
@@ -116,6 +117,10 @@ type APIServer struct {
 	// emergencyStop holds the live lock-free Emergency Stop runtime shared
 	// across hooks, inspect, evaluate, ACP, and loopback admin routes.
 	emergencyStop *EmergencyStopRuntime
+	// secureClientQuarantineProjection can replace the installed projection
+	// reader before the server starts, for hook decision tests.
+	secureClientQuarantineProjection func() (agentquarantine.HookProjection, bool)
+	secureClientQuarantineWork       hookWorkCancellation
 	// installWindowWarned is set once this per-user gateway has logged the
 	// install-window warning of strictInstallWindowGate; it clears when a
 	// call finds no install lock.
