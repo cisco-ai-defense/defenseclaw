@@ -40,12 +40,16 @@ func TestProjectionPreservesProductScope(t *testing.T) {
 			if strings.Contains(string(raw), enrollment.TenantID) || strings.Contains(string(raw), enrollment.CMID) {
 				t.Fatal("projection discloses enrollment details")
 			}
+			projection, ok := decodeHookProjection(raw)
+			if !ok {
+				t.Fatal("projected state did not decode")
+			}
 			for _, event := range []string{"UserPromptSubmit", "PreToolUse"} {
-				if !projectionBlocks(raw, test.selected, event) || projectionBlocks(raw, test.other, event) {
+				if !projection.Blocks(test.selected, event) || projection.Blocks(test.other, event) {
 					t.Errorf("projection did not isolate the target for %s", event)
 				}
 			}
-			if projectionBlocks(raw, test.selected, "Stop") {
+			if projection.Blocks(test.selected, "Stop") {
 				t.Error("projection blocked Stop")
 			}
 			directive.Revision++
@@ -54,9 +58,8 @@ func TestProjectionPreservesProductScope(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			released, err := json.Marshal(state.Project(enrollment))
-			if err != nil || projectionBlocks(released, test.selected, "PreToolUse") {
-				t.Errorf("release did not remove the hook block: %v", err)
+			if state.Project(enrollment).Blocks(test.selected, "PreToolUse") {
+				t.Error("release did not remove the hook block")
 			}
 		})
 	}
@@ -65,13 +68,22 @@ func TestProjectionPreservesProductScope(t *testing.T) {
 func TestProjectionRequiresRecognizedSmallDocument(t *testing.T) {
 	for _, raw := range []string{
 		"",
-		`{"claude_code":true}`,
-		`{"version":2,"claude_code":true}`,
-		`{"version":1,"claude_code":"true"}`,
-		strings.Repeat(" ", maxHookProjectionSize) + `{"version":1,"claude_code":true}`,
+		`{"claude_code":true,"codex":true}`,
+		`{"version":2,"claude_code":true,"codex":false}`,
+		`{"version":1,"claude_code":"true","codex":false}`,
+		`{"version":1,"claude_code":true}`,
+		`{"version":1,"claude_code":true,"codex":null}`,
+		`{"version":1,"claude_code":true,"codex":false,"codex":true}`,
+		`{"version":1,"claude_code":true,"codex":false,"extra":true}`,
+		`{"version":1,"claude_code":true,"codex":false} {}`,
+		strings.Repeat(" ", maxHookProjectionSize) + `{"version":1,"claude_code":true,"codex":false}`,
 	} {
-		if projectionBlocks([]byte(raw), "claudecode", "UserPromptSubmit") {
-			t.Errorf("invalid projection caused a block (bytes: %d)", len(raw))
+		if _, ok := decodeHookProjection([]byte(raw)); ok {
+			t.Errorf("accepted an invalid projection (bytes: %d)", len(raw))
 		}
+	}
+	projection, ok := decodeHookProjection([]byte(`{"codex":false,"claude_code":false,"version":1}`))
+	if !ok || projection != (HookProjection{Version: 1}) {
+		t.Fatal("explicit release should be trusted")
 	}
 }

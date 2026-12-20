@@ -48,6 +48,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/defenseclaw/defenseclaw/internal/agentquarantine"
 	"github.com/defenseclaw/defenseclaw/internal/assetfacts"
 	"github.com/defenseclaw/defenseclaw/internal/copilotargs"
 	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
@@ -492,6 +493,9 @@ type Options struct {
 	// and event. Only the authenticated Windows Secure Client launcher sets it,
 	// including in its isolated certification scope.
 	AgentQuarantined func(connector, event string) bool
+	// quarantineFallback holds the local decision captured after event binding.
+	// The watchdog can use it without doing file I/O at the answer deadline.
+	quarantineFallback bool
 	// AgentHost is the name of the process that started the agent; it is
 	// sent (AgentHostHeader) only with ManagedEnterprise.
 	AgentHost string
@@ -793,8 +797,11 @@ func runHook(ctx context.Context, opts Options) int {
 			}
 		}
 	}
-	if code, denied := denyQuarantinedAgent(opts, sp); denied {
-		return code
+	if opts.AgentQuarantined != nil {
+		if suppressCursorCompatibilityImport(opts, payload) {
+			return 0
+		}
+		opts.quarantineFallback = agentIsQuarantined(opts, sp)
 	}
 	sp = copilotLocalBindingCLIDelivery(&opts, sp, payload)
 	if opts.Connector == "copilot" && !validCopilotEventForOptions(opts) {
@@ -905,7 +912,7 @@ func sendToGateway(ctx context.Context, opts Options, sp spec, failMode string, 
 	// the same event is not also attributed to Claude Code. Keep this before the
 	// missing-token branch: a missing Claude token must not fail-closed an
 	// imported Cursor copy that the Cursor bridge is already handling.
-	if suppressCursorCompatibilityImport(opts, payload) {
+	if (opts.AgentQuarantined == nil || opts.oversizedReview) && suppressCursorCompatibilityImport(opts, payload) {
 		return 0
 	}
 	payload = enrichClaudeCodeStopTranscriptUsage(opts, payload)
@@ -1511,6 +1518,11 @@ func doRequest(ctx context.Context, opts Options, sp spec, failMode string, payl
 		// The answer is complete: release the connection before the targets
 		// are read again, so the reading is the last step before the answer.
 		_ = resp.Body.Close()
+	}
+	if opts.quarantineFallback && resp.Header.Get(agentquarantine.CheckedHeader) != "1" && !gatewayBlocked(body) {
+		// During an upgrade, an earlier gateway may give an ordinary allow
+		// without having checked quarantine. A known local deny still holds.
+		return emitAgentQuarantine(opts, sp)
 	}
 	patchWatch := opts.requestFacts.watch()
 	if patchWatch != nil && !gatewayBlocked(body) && patchWatch.Changed() {
@@ -3034,6 +3046,9 @@ func perUserOutageMode(opts *Options, failMode string) string {
 }
 
 func failUnreachable(opts Options, sp spec, failMode, reason string) int {
+	if opts.quarantineFallback {
+		return emitAgentQuarantine(opts, sp)
+	}
 	failMode = closeDuringInstall(&opts, failMode)
 	failMode = managedNonOutageMode(&opts, failMode)
 	failMode = perUserOutageMode(&opts, failMode)
@@ -3685,6 +3700,9 @@ func rawString(fields map[string]json.RawMessage, key string) (string, bool) {
 
 // failResponse mirrors the response-layer failure path: honor FAIL_MODE.
 func failResponse(opts Options, sp spec, failMode, reason string) int {
+	if opts.quarantineFallback {
+		return emitAgentQuarantine(opts, sp)
+	}
 	failMode = closeDuringInstall(&opts, failMode)
 	if sp.connector == "copilot" && perUserInstallWindow(opts) {
 		if code, blocked := blockPerUserCopilotInstall(opts, sp); blocked {

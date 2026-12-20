@@ -38,6 +38,7 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
 	"github.com/defenseclaw/defenseclaw/internal/agentidentity"
+	"github.com/defenseclaw/defenseclaw/internal/agentquarantine"
 	"github.com/defenseclaw/defenseclaw/internal/audit"
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/copilotargs"
@@ -1170,6 +1171,18 @@ func (a *APIServer) handleAgentHook(connectorName string) http.HandlerFunc {
 		// An uncertain identity refuses before any profile-specific gate can
 		// replace its missing-fact explanation.
 		resp, gated := a.refuseProfileHook(ctx, profile, connectorName, req, b, payload)
+		quarantineEligible := !gated && a.secureClientHookQuarantineEligible(ctx, req, rawBody)
+		quarantineVerified := false
+		if quarantineEligible {
+			projection, verified := a.currentSecureClientQuarantineProjection()
+			quarantineVerified = verified
+			if quarantineVerified {
+				w.Header().Set(agentquarantine.CheckedHeader, "1")
+				if projection.Blocks(connectorName, req.HookEventName) {
+					resp, gated = secureClientQuarantineHookResponse(profile, req), true
+				}
+			}
+		}
 		// An unparsed call is answered without evaluation. Its block stands
 		// at once; any other answer (the observe allow of an unreadable
 		// Copilot call) is given only after the live require-sandbox gate,
@@ -1219,7 +1232,29 @@ func (a *APIServer) handleAgentHook(connectorName string) http.HandlerFunc {
 		}
 		panicked := false
 		if !gated {
-			resp, panicked, req = a.safeEvaluateHookCalls(evaluationCtx, connectorName, req, nativeCalls, b, payload, runtime)
+			workCtx, finish := evaluationCtx, finishUntrackedQuarantineWork
+			if quarantineVerified {
+				workCtx, finish = a.secureClientQuarantineWork.begin(
+					evaluationCtx, connectorName, req.HookEventName,
+					a.currentSecureClientQuarantineProjection, quarantineWorkPollInterval,
+				)
+				defer finish()
+			}
+			resp, panicked, req = a.safeEvaluateHookCalls(workCtx, connectorName, req, nativeCalls, b, payload, runtime)
+			quarantined := finish()
+			if quarantineVerified && !quarantined && !panicked && resp.Action != "block" {
+				// Close the interval between a polling read and successful
+				// evaluation. A verified engage wins over the ordinary
+				// verdict, including one evaluated in observe mode.
+				projection, verified := a.currentSecureClientQuarantineProjection()
+				if !verified {
+					w.Header().Del(agentquarantine.CheckedHeader)
+				}
+				quarantined = verified && projection.Blocks(connectorName, req.HookEventName)
+			}
+			if quarantined {
+				resp, gated, panicked = secureClientQuarantineHookResponse(profile, req), true, false
+			}
 		}
 		var chainFinalization toolChainHookFinalization
 		if !panicked && !gated {

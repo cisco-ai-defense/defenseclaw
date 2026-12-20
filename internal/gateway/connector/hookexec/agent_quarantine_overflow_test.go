@@ -6,6 +6,8 @@ package hookexec
 import (
 	"strings"
 	"testing"
+
+	"github.com/defenseclaw/defenseclaw/internal/agentquarantine"
 )
 
 func TestAgentQuarantineBeforeOversizedFallback(t *testing.T) {
@@ -42,7 +44,7 @@ func TestAgentQuarantineBeforeOversizedFallback(t *testing.T) {
 			if result.code != 0 || rt.requests != 0 {
 				t.Fatalf("exit = %d, gateway requests = %d", result.code, rt.requests)
 			}
-			gotQuarantine := strings.Contains(result.stdout, agentQuarantineMessage)
+			gotQuarantine := strings.Contains(result.stdout, agentquarantine.Message)
 			if tc.want == "" {
 				if gotQuarantine {
 					t.Fatalf("ordinary fallback was replaced: %q", result.stdout)
