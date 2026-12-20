@@ -5,10 +5,49 @@ package hookcli
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 
+	"github.com/defenseclaw/defenseclaw/internal/enterprisehooks"
+	"github.com/defenseclaw/defenseclaw/internal/gateway/connector/hookexec"
 	"github.com/defenseclaw/defenseclaw/internal/winpath"
 )
+
+func TestNativeAgentQuarantineConfirmsTheEnrolledCursorBridge(t *testing.T) {
+	const service = "test-secure-client-gateway"
+	token := "authenticated-claude-token"
+	for _, test := range []struct {
+		name, gateway, generation string
+		policyActive, registered  bool
+		want                      bool
+	}{
+		{"verified", service, strings.Repeat("a", 32), true, true, true},
+		{"inactive", service, strings.Repeat("a", 32), false, true, false},
+		{"other account", service, strings.Repeat("a", 32), true, false, false},
+		{"other installation", "other-gateway", strings.Repeat("a", 32), true, true, false},
+		{"invalid generation", service, "unverified", true, true, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			stubEnterpriseManagedRuntimeResolver(t, func(_ string, connector string) (enterprisehooks.WindowsManagedHookRuntime, error) {
+				if connector != "cursor" {
+					t.Fatalf("resolved %q instead of Cursor", connector)
+				}
+				return enterprisehooks.WindowsManagedHookRuntime{
+					PolicyActive: test.policyActive, Registered: test.registered,
+					GatewayServiceName: test.gateway, GenerationID: test.generation, ScopedToken: "authenticated-cursor-token",
+				}, nil
+			})
+			opts := hookexec.Options{
+				Connector: "claudecode", ManagedEnterprise: true, SecureClient: true,
+				AuthenticatedManagedToken: &token, ManagedGatewayServiceName: service,
+			}
+			applyNativeAgentQuarantine(&opts)
+			if opts.ManagedCursorBridge == nil || opts.ManagedCursorBridge() != test.want {
+				t.Fatalf("expected enrolled Cursor bridge = %v", test.want)
+			}
+		})
+	}
+}
 
 func TestNativeAgentQuarantineUsesOnlyItsSecureClientInstallation(t *testing.T) {
 	secure, err := winpath.EnterpriseRootsFor(winpath.EnterpriseProfileSecureClient, `C:\Program Files`, `C:\ProgramData`)

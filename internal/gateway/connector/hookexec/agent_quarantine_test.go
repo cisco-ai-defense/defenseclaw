@@ -343,9 +343,18 @@ func TestAgentQuarantineRejectsContradictoryNativeGatewayBlocks(t *testing.T) {
 			2, true, false, true, 1},
 		{"a matching marker alone cannot clear a known local denial", "codex", "2",
 			`{"action":"unknown"}`, 2, true, false, true, 1},
+		{"mixed-case action cannot clear a known local denial", "codex", "2",
+			`{"action":"allow","Action":"block"}`, 2, true, false, true, 1},
+		{"Cursor prompt requires a literal false in the native denial", "cursor", "2",
+			`{"action":"block","hook_output":{"continue":null}}`, 2, true, false, true, 1},
+		{"generic Gateway deny keeps its native renderer and reason", "codex", "2",
+			`{"action":"block","reason":"Gateway policy denied this call"}`, 2, true, true, false, 1},
 		{"verified release preserves a valid Gateway denial", "codex", "2",
 			`{"action":"block","codex_output":{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"Gateway policy denied this call"}}}`,
-			2, true, false, false, 2},
+			2, true, false, false, 1},
+		{"engaged quarantine preserves a valid Gateway denial", "codex", "2",
+			`{"action":"block","codex_output":{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"Gateway policy denied this call"}}}`,
+			2, true, true, false, 1},
 		{"no projection or marker leaves ordinary response handling alone", "claudecode", "",
 			`{"action":"block","claude_code_output":{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"allow"}}}`,
 			0, false, true, false, 1},
@@ -363,11 +372,15 @@ func TestAgentQuarantineRejectsContradictoryNativeGatewayBlocks(t *testing.T) {
 				}, nil
 			}}
 			result := run(t, test.connector, rt, func(opts *Options) {
-				opts.Event, opts.ManagedEnterprise, opts.SecureClient = "PreToolUse", true, true
+				event := "PreToolUse"
+				if test.connector == "cursor" {
+					event = "beforeSubmitPrompt"
+				}
+				opts.Event, opts.ManagedEnterprise, opts.SecureClient = event, true, true
 				opts.HookContractID = "codex-hooks-v4"
 				token := "authenticated-token"
 				opts.AuthenticatedManagedToken = &token
-				opts.Stdin = strings.NewReader(`{"hook_event_name":"PreToolUse","session_id":"test"}`)
+				opts.Stdin = strings.NewReader(`{"hook_event_name":"` + event + `","session_id":"test"}`)
 				opts.AgentQuarantined = func(_, _ string) (int, bool) {
 					if reads.Add(1) == 1 {
 						return test.initialVersion, test.initiallyBlocked
@@ -378,12 +391,16 @@ func TestAgentQuarantineRejectsContradictoryNativeGatewayBlocks(t *testing.T) {
 			if result.code != 0 || reads.Load() != test.wantReads || strings.Contains(result.stdout, agentquarantine.Message) != test.wantQuarantine {
 				t.Fatalf("exit=%d reads=%d stdout=%q stderr=%q", result.code, reads.Load(), result.stdout, result.stderr)
 			}
-			if test.wantQuarantine && (!strings.Contains(result.stdout, `"permissionDecision":"deny"`) ||
+			wantNative := `"permissionDecision":"deny"`
+			if test.connector == "cursor" {
+				wantNative = `"continue":false`
+			}
+			if test.wantQuarantine && (!strings.Contains(result.stdout, wantNative) ||
 				strings.Contains(result.stdout, `"permissionDecision":"allow"`)) {
 				t.Fatalf("expected only the native local denial, got %q", result.stdout)
 			}
 			if !test.wantQuarantine && test.initiallyBlocked && !strings.Contains(result.stdout, "Gateway policy denied this call") {
-				t.Fatalf("the verified release did not preserve the Gateway denial: %q", result.stdout)
+				t.Fatalf("the valid Gateway denial was replaced: %q", result.stdout)
 			}
 		})
 	}
