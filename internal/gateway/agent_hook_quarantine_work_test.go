@@ -11,13 +11,11 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/agentquarantine"
-	"github.com/defenseclaw/defenseclaw/internal/audit"
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector"
 	"github.com/defenseclaw/defenseclaw/internal/managed"
 )
@@ -202,12 +200,8 @@ func TestSecureClientDarwinQuarantineRechecksBeforeAudit(t *testing.T) {
 				return agentquarantine.HookProjection{Version: 2}, true
 			})
 			secureClientQuarantineHostOS = func() string { return "darwin" }
-			store, err := audit.NewStore(filepath.Join(t.TempDir(), "audit.db"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { _ = store.Close() })
-			api.store, api.logger = store, audit.NewLogger(store)
+			fixture := newManagedHookAuditFixture(t, nil)
+			api.store, api.logger = fixture.store, fixture.api.logger
 
 			w := httptest.NewRecorder()
 			mux.ServeHTTP(w, req)
@@ -223,7 +217,7 @@ func TestSecureClientDarwinQuarantineRechecksBeforeAudit(t *testing.T) {
 			if response.Action != test.wantAction {
 				t.Fatalf("response action=%q, want %q: %s", response.Action, test.wantAction, w.Body)
 			}
-			row := newestHookDecision(t, store, "quarantine-in-flight")
+			row := newestHookDecision(t, fixture.store, "quarantine-in-flight")
 			if row.Structured["action"] != response.Action {
 				t.Fatalf("audited action=%v, want wire action %q", row.Structured["action"], response.Action)
 			}
