@@ -386,13 +386,13 @@ func (a *APIServer) copilotDedupePolicy(ctx context.Context) string {
 }
 
 // copilotDedupeReplayable reports whether an earlier delivery's verdict may
-// answer this delivery without its own evaluation. A block always may. Any
-// other verdict only while the gates that run before evaluation pass now: a
-// refused guardrail profile or a require-sandbox floor that refuses this
-// host run (read live) sends the delivery through the whole hook path. A
-// gate that panics here sends it there too.
+// answer this delivery without its own evaluation. Ordinary policy blocks
+// bypass the profile and sandbox replay checks. Other verdicts require both
+// live gates to pass.
+// A gate that panics sends the delivery through the whole hook path. The
+// caller also checks the current Secure Client quarantine projection.
 func (a *APIServer) copilotDedupeReplayable(ctx context.Context, connectorName string, req agentHookRequest, surface string, earlier agentHookResponse) (ok bool) {
-	if earlier.Action == "block" {
+	if earlier.Action == "block" && !earlier.secureClientQuarantined {
 		return true
 	}
 	defer func() {
@@ -413,9 +413,37 @@ func (a *APIServer) copilotDedupeReplayable(ctx context.Context, connectorName s
 	return !a.requireSandboxDecision(ctx, connectorName, req.HookEventName, cwd, surface).refuses()
 }
 
+// copilotDedupeQuarantineReplay checks the live Secure Client projection
+// before a cached verdict leaves the gateway. A projection-only denial
+// stops being replayable when its product is released or cannot be verified.
+func (a *APIServer) copilotDedupeQuarantineReplay(
+	ctx context.Context,
+	req agentHookRequest,
+	rawBody []byte,
+	registeredEvent string,
+	earlier agentHookResponse,
+) (version int, replay bool) {
+	if !a.secureClientHookQuarantineEligible(ctx, req, rawBody, registeredEvent) {
+		return 0, !earlier.secureClientQuarantined
+	}
+	projection, verified := a.currentSecureClientQuarantineProjection()
+	if !verified || !projection.VerifiedFor(req.ConnectorName) {
+		return 0, !earlier.secureClientQuarantined
+	}
+	if earlier.Action == "block" && !earlier.secureClientQuarantined {
+		return projection.Version, true
+	}
+	return projection.Version, projection.Blocks(req.ConnectorName, req.HookEventName) == earlier.secureClientQuarantined
+}
+
 // copilotDedupedResponse re-renders an earlier delivery's verdict for this
 // delivery's profile (the CLI and Local dialects answer differently).
 func copilotDedupedResponse(profile connector.HookProfile, req agentHookRequest, earlier agentHookResponse) agentHookResponse {
+	if earlier.secureClientQuarantined {
+		response := secureClientQuarantineHookResponse(profile, req)
+		response.EvaluationID = earlier.EvaluationID
+		return response
+	}
 	next := agentHookResponseForProfile(
 		profile,
 		req,

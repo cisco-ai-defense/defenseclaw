@@ -7,38 +7,51 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/agentquarantine"
 )
 
-func agentQuarantineVersion(opts Options, sp spec) int {
+const quarantineReplyCheckWait = 100 * time.Millisecond
+
+func readAgentQuarantine(opts Options, sp spec) (version int, blocked bool) {
 	if opts.AgentQuarantined == nil || !opts.ManagedEnterprise || opts.ManagedStandalone || opts.ExplainUnenrolledAccount {
-		return 0
+		return 0, false
 	}
 	if !agentquarantine.CanBlockHook(sp.connector, opts.Event) {
-		return 0
+		return 0, false
 	}
 	switch sp.connector {
 	case "claudecode", "cursor":
 		if !opts.eventBound && quarantineEventFromPrefix(opts.failurePayload) != opts.Event {
-			return 0
+			return 0, false
 		}
 	case "codex":
 		if !opts.eventBound {
-			return 0
+			return 0, false
 		}
 	case "copilot":
 		if !opts.eventBound || sp.dialect != "" || !validCopilotEventForOptions(opts) {
-			return 0
+			return 0, false
 		}
 	default:
-		return 0
+		return 0, false
 	}
-	version, blocked := opts.AgentQuarantined(sp.connector, opts.Event)
-	if !blocked || version <= 0 {
-		return 0
+	version, blocked = opts.AgentQuarantined(sp.connector, opts.Event)
+	if version <= 0 {
+		return 0, false
 	}
-	return version
+	return version, blocked
+}
+
+func agentQuarantineEngagedBeforeReply(opts Options, sp spec) bool {
+	// A fresh, verified denial can supersede an allow. A stalled read
+	// leaves the authenticated gateway response in force.
+	useGateway := heldWithin(func() bool {
+		_, blocked := readAgentQuarantine(opts, sp)
+		return !blocked
+	}, quarantineReplyCheckWait)
+	return !useGateway
 }
 
 func emitAgentQuarantine(opts Options, sp spec) int {
@@ -90,7 +103,7 @@ func denyQuarantinedOversizedAgent(opts Options, sp spec, prefix []byte) (int, b
 			opts.Event = quarantineEventFromPrefix(prefix)
 		}
 	}
-	if agentQuarantineVersion(opts, sp) == 0 {
+	if _, blocked := readAgentQuarantine(opts, sp); !blocked {
 		return 0, false
 	}
 	return emitAgentQuarantine(opts, sp), true

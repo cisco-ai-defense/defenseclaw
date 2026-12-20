@@ -272,6 +272,9 @@ type agentHookResponse struct {
 	// verdict before local asset-policy merging. It is never accepted from or
 	// serialized to a connector hook.
 	aiDefenseEnforced bool
+	// secureClientQuarantined identifies a local projection decision so
+	// dedupe can check that it is still in force before reusing it.
+	secureClientQuarantined bool
 }
 
 const sqlAlertOnlyHookNotice = " Rule impact.sql_destructive_mutation is alert-only; block_at does not turn it into a block."
@@ -849,16 +852,21 @@ func (a *APIServer) handleAgentHook(connectorName string) http.HandlerFunc {
 		// rendered for its own profile, and is not evaluated or audited
 		// again. The verdict was decided under the same generation and
 		// guardrail profile (the keys carry them); an allow is replayed only
-		// when the live profile and require-sandbox gates pass now, else the
-		// delivery is evaluated on its own.
+		// when the live profile, require-sandbox, and quarantine gates still
+		// permit it; otherwise the delivery is decided on its own.
 		earlier, deduped, dedupeTicket := a.copilotDedupe.begin(r.Context(), connectorName, req, a.copilotDedupePolicy(r.Context()))
 		defer dedupeTicket.release()
 		if deduped && a.copilotDedupeReplayable(r.Context(), connectorName, req, requireSandboxSurface(r.Context(), r.Header), earlier) {
-			dedupedResp := copilotDedupedResponse(profile, req, earlier)
-			startVerdictBlocked, startVerdictReason = sessionStartVerdictBlocks(dedupedResp), dedupedResp.Reason
-			a.writeHookAnswer(w, a.hookAnswerBody(r.Context(), profile, connectorName, req,
-				a.hermesWireBlockText(r.Context(), connectorName, req, dedupedResp), ""))
-			return
+			if version, replay := a.copilotDedupeQuarantineReplay(r.Context(), req, rawBody, registeredEvent, earlier); replay {
+				if version != 0 {
+					w.Header().Set(agentquarantine.CheckedHeader, strconv.Itoa(version))
+				}
+				dedupedResp := copilotDedupedResponse(profile, req, earlier)
+				startVerdictBlocked, startVerdictReason = sessionStartVerdictBlocks(dedupedResp), dedupedResp.Reason
+				a.writeHookAnswer(w, a.hookAnswerBody(r.Context(), profile, connectorName, req,
+					a.hermesWireBlockText(r.Context(), connectorName, req, dedupedResp), ""))
+				return
+			}
 		}
 		// From here on the hook is accepted. A managed native hook confirms
 		// delivery before the hook_decision and audit row claim enforcement.
@@ -1255,19 +1263,6 @@ func (a *APIServer) handleAgentHook(connectorName string) http.HandlerFunc {
 		if quarantineEligible && panicked {
 			w.Header().Del(agentquarantine.CheckedHeader)
 		}
-		if quarantineEligible && !panicked && resp.Action != "block" {
-			// Close the interval between the initial or polling read and an
-			// ordinary verdict, including an unparsed observe-mode allow.
-			projection, verified := a.currentSecureClientQuarantineProjection()
-			if verified && projection.VerifiedFor(connectorName) {
-				w.Header().Set(agentquarantine.CheckedHeader, strconv.Itoa(projection.Version))
-				if projection.Blocks(connectorName, req.HookEventName) {
-					resp, gated = secureClientQuarantineHookResponse(profile, req), true
-				}
-			} else {
-				w.Header().Del(agentquarantine.CheckedHeader)
-			}
-		}
 		var chainFinalization toolChainHookFinalization
 		if !panicked && !gated {
 			resp = a.safeApplyExperimentalArtifactPromotion(
@@ -1417,6 +1412,23 @@ func (a *APIServer) handleAgentHook(connectorName string) http.HandlerFunc {
 			}
 			telemetryCtx = withRedactionDecision(telemetryCtx, hookLLMEventRedactionDirective(resp))
 			runtime.EmitLLMEvent(a, telemetryCtx, req, b, payload, rawEventIDs)
+		}
+
+		if quarantineEligible && resp.Action != "block" {
+			// Check again after the policy stages and companion emission, so an
+			// engagement during them affects both the audited and wire decision.
+			// A panic fallback may be denied, but cannot attest an allow.
+			projection, verified := a.currentSecureClientQuarantineProjection()
+			verified = verified && projection.VerifiedFor(connectorName)
+			blocked := verified && projection.Blocks(connectorName, req.HookEventName)
+			if blocked {
+				resp = secureClientQuarantineHookResponse(profile, req)
+			}
+			if blocked || (verified && !panicked) {
+				w.Header().Set(agentquarantine.CheckedHeader, strconv.Itoa(projection.Version))
+			} else {
+				w.Header().Del(agentquarantine.CheckedHeader)
+			}
 		}
 
 		// A managed answer is only an evaluated proposal until the hook

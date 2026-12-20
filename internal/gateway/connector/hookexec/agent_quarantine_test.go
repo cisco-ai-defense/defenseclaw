@@ -8,7 +8,10 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/agentquarantine"
 )
@@ -18,6 +21,7 @@ func TestAgentQuarantineUsesGatewayBeforeLocalFallback(t *testing.T) {
 		for _, connector := range []string{"claudecode", "codex"} {
 			for _, event := range []string{"UserPromptSubmit", "PreToolUse"} {
 				t.Run(target+"/"+connector+"/"+event, func(t *testing.T) {
+					var released atomic.Bool
 					configure := func(o *Options) {
 						o.Event = event
 						o.HookContractID = "codex-hooks-v4"
@@ -30,10 +34,11 @@ func TestAgentQuarantineUsesGatewayBeforeLocalFallback(t *testing.T) {
 							if registeredConnector != connector || boundEvent != event {
 								t.Fatalf("quarantine looked up %q/%q", registeredConnector, boundEvent)
 							}
-							return 1, registeredConnector == target
+							return 1, registeredConnector == target && !released.Load()
 						}
 					}
 					healthy := &stubRT{onRequest: func(_ *stubRT, req *http.Request) (*http.Response, error) {
+						released.Store(true)
 						header := make(http.Header)
 						header.Set(agentquarantine.CheckedHeader, "1")
 						return &http.Response{
@@ -47,6 +52,7 @@ func TestAgentQuarantineUsesGatewayBeforeLocalFallback(t *testing.T) {
 					if healthy.requests != 1 || result.code != 0 || strings.Contains(result.stdout, agentquarantine.Message) {
 						t.Fatalf("healthy gateway made %d requests, exit %d, output %q", healthy.requests, result.code, result.stdout)
 					}
+					released.Store(false)
 
 					legacy := ok(`{"action":"allow"}`)
 					result = run(t, connector, legacy, configure)
@@ -89,7 +95,7 @@ func TestAgentQuarantineSkipsLifecycleAndOtherDeploymentModes(t *testing.T) {
 		{AgentQuarantined: check, ManagedEnterprise: true, SecureClient: true, Event: "Stop"},
 		{ManagedEnterprise: true, SecureClient: true, Event: "PreToolUse"},
 	} {
-		if agentQuarantineVersion(opts, sp) != 0 {
+		if version, blocked := readAgentQuarantine(opts, sp); version != 0 || blocked {
 			t.Fatal("quarantine denied an ineligible event or deployment mode")
 		}
 	}
@@ -109,6 +115,123 @@ func TestAgentQuarantineDoesNotFailOpenAtAnswerDeadline(t *testing.T) {
 	}
 }
 
+func TestAgentQuarantineWatchdogDeliversAndRecordsDeadlineDeny(t *testing.T) {
+	shortAnswerBudget(t, 500*time.Millisecond)
+	records := captureManagedHookDecisions(t)
+	release := make(chan struct{})
+	entered := make(chan struct{}, 1)
+	exited := make(chan int, 1)
+	returned := make(chan struct{})
+	var releaseOnce sync.Once
+	unblock := func() { releaseOnce.Do(func() { close(release) }) }
+	defer func() {
+		unblock()
+		select {
+		case <-returned:
+		case <-time.After(5 * time.Second):
+			t.Error("hook did not return once the transport was released")
+		}
+	}()
+
+	token := "authenticated-token"
+	stdout := &firstWriteRecorder{}
+	var returnCode int
+	go func() {
+		defer close(returned)
+		returnCode = run(t, "copilot", &stubRT{
+			onRequest: func(*stubRT, *http.Request) (*http.Response, error) {
+				select {
+				case entered <- struct{}{}:
+				default:
+				}
+				<-release
+				return nil, errors.New("gateway did not answer")
+			},
+		}, func(opts *Options) {
+			// A run-scoped Windows Secure Client certification hook can
+			// authenticate its projection before the production SC flag is set.
+			opts.ManagedEnterprise = true
+			opts.AuthenticatedManagedToken = &token
+			opts.Stdin = strings.NewReader(`{"sessionId":"session","toolName":"shell","toolArgs":{"command":"echo hi"}}`)
+			opts.Stdout = stdout
+			opts.Exit = func(code int) { exited <- code }
+			opts.AgentQuarantined = func(_, _ string) (int, bool) { return 2, true }
+		}).code
+	}()
+
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("hook never reached the waiting gateway")
+	}
+	select {
+	case code := <-exited:
+		if code != 0 {
+			t.Fatalf("deadline exit = %d, want 0 for a native Copilot denial", code)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("watchdog did not answer while the gateway was still waiting")
+	}
+	unblock()
+	select {
+	case <-returned:
+		if returnCode != 0 {
+			t.Fatalf("hook returned %d after the watchdog answered", returnCode)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("hook did not return once the transport was released")
+	}
+	out, _ := stdout.read()
+	if !copilotCLIDeny(out) || !strings.Contains(out, agentquarantine.Message) || strings.Count(out, "\n") != 1 {
+		t.Fatalf("stdout = %q, want exactly one native Copilot quarantine denial", out)
+	}
+	if len(*records) != 1 || !strings.Contains((*records)[0].line, `category="policy"`) ||
+		!strings.Contains((*records)[0].line, `decision="block"`) ||
+		!strings.Contains((*records)[0].line, `fail_mode="closed"`) {
+		t.Fatalf("durable records = %+v, want one blocked quarantine policy decision", *records)
+	}
+	requireManagedRecordReason(t, *records, agentquarantine.Message)
+}
+
+func TestAgentQuarantineUsesNormalizedCopilotDelivery(t *testing.T) {
+	for _, tc := range []struct {
+		name, fixture, sentEvent, sentSurface string
+		wantQuarantine                        bool
+	}{
+		{"legacy CLI delivery", "1.0.18-PreToolUse.json", "preToolUse", "", true},
+		{"genuine Local delivery", "1.0.21-PreToolUse.json", "PreToolUse", copilotVSCodeLocalSurface, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			payload := copilotCLIPascalFixture(t, tc.fixture)
+			rt := &stubRT{err: errors.New("gateway unavailable")}
+			lookups := 0
+			result := run(t, "copilot", rt, func(opts *Options) {
+				opts.Event, opts.HookSurface = "PreToolUse", copilotVSCodeLocalSurface
+				opts.ManagedEnterprise, opts.SecureClient = true, true
+				token := "authenticated-token"
+				opts.AuthenticatedManagedToken = &token
+				opts.Stdin = strings.NewReader(payload)
+				opts.AgentQuarantined = func(connector, event string) (int, bool) {
+					lookups++
+					if connector != "copilot" || event != tc.sentEvent {
+						t.Fatalf("quarantine looked up %q/%q, want copilot/%s", connector, event, tc.sentEvent)
+					}
+					return 2, true
+				}
+			})
+			if rt.gotReq == nil || rt.gotReq.Header.Get("X-DefenseClaw-Copilot-Event") != tc.sentEvent ||
+				rt.gotReq.Header.Get(HookDialectHeader) != tc.sentSurface {
+				t.Fatalf("gateway request = %+v, want Copilot event %q and dialect %q", rt.gotReq, tc.sentEvent, tc.sentSurface)
+			}
+			if result.code != 0 || (lookups == 1) != tc.wantQuarantine ||
+				copilotCLIDeny(result.stdout) != tc.wantQuarantine ||
+				strings.Contains(result.stdout, agentquarantine.Message) != tc.wantQuarantine {
+				t.Fatalf("lookups=%d, exit=%d, stdout=%q, stderr=%q", lookups, result.code, result.stdout, result.stderr)
+			}
+		})
+	}
+}
+
 func TestAgentQuarantineRequiresMatchingProjectionVersion(t *testing.T) {
 	for _, test := range []struct {
 		name, marker, action string
@@ -123,7 +246,9 @@ func TestAgentQuarantineRequiresMatchingProjectionVersion(t *testing.T) {
 		{"old Copilot block without a native denial keeps quarantine", "1", "block", 2, true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
+			var released atomic.Bool
 			rt := &stubRT{onRequest: func(_ *stubRT, req *http.Request) (*http.Response, error) {
+				released.Store(true)
 				header := make(http.Header)
 				if test.marker != "" {
 					header.Set(agentquarantine.CheckedHeader, test.marker)
@@ -138,11 +263,59 @@ func TestAgentQuarantineRequiresMatchingProjectionVersion(t *testing.T) {
 				token := "authenticated-token"
 				opts.AuthenticatedManagedToken = &token
 				opts.Stdin = strings.NewReader(`{"sessionId":"session","toolName":"shell","toolArgs":{"command":"echo hi"}}`)
-				opts.AgentQuarantined = func(_, _ string) (int, bool) { return test.localVersion, true }
+				opts.AgentQuarantined = func(_, _ string) (int, bool) { return test.localVersion, !released.Load() }
 			})
 			if blocked := strings.Contains(result.stdout, agentquarantine.Message); result.code != 0 || blocked != test.wantBlocked ||
 				blocked != strings.Contains(result.stdout, `"permissionDecision":"deny"`) {
 				t.Fatalf("exit=%d, stdout=%q, stderr=%q", result.code, result.stdout, result.stderr)
+			}
+		})
+	}
+}
+
+func TestAgentQuarantineObservesEngagementBeforeReply(t *testing.T) {
+	for _, tc := range []struct {
+		name, marker   string
+		initialVersion int
+		initial, final bool
+		wantBlocked    bool
+		wantReads      int32
+	}{
+		{"engage before allow", "2", 2, false, true, true, 2},
+		{"release before allow", "2", 2, true, false, false, 2},
+		{"reengage after the gateway verified release", "2", 2, true, true, true, 2},
+		{"verified clear rechecks an unmarked panic allow", "", 2, false, true, true, 2},
+		{"gateway marker triggers a read after no local projection", "2", 0, false, true, true, 2},
+		{"legacy answer keeps rolling fallback", "1", 2, true, false, true, 1},
+		{"no projection or marker skips the final read", "", 0, false, true, false, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var reads atomic.Int32
+			rt := &stubRT{onRequest: func(_ *stubRT, req *http.Request) (*http.Response, error) {
+				header := make(http.Header)
+				if tc.marker != "" {
+					header.Set(agentquarantine.CheckedHeader, tc.marker)
+				}
+				return &http.Response{
+					StatusCode: http.StatusOK, Header: header,
+					Body: io.NopCloser(strings.NewReader(`{"action":"allow"}`)), Request: req,
+				}, nil
+			}}
+			result := run(t, "copilot", rt, func(opts *Options) {
+				opts.Event, opts.ManagedEnterprise, opts.SecureClient = "preToolUse", true, true
+				token := "authenticated-token"
+				opts.AuthenticatedManagedToken = &token
+				opts.Stdin = strings.NewReader(`{"sessionId":"session","toolName":"shell","toolArgs":{"command":"echo hi"}}`)
+				opts.AgentQuarantined = func(_, _ string) (int, bool) {
+					if reads.Add(1) == 1 {
+						return tc.initialVersion, tc.initial
+					}
+					return 2, tc.final
+				}
+			})
+			if result.code != 0 || reads.Load() != tc.wantReads || copilotCLIDeny(result.stdout) != tc.wantBlocked ||
+				strings.Contains(result.stdout, agentquarantine.Message) != tc.wantBlocked {
+				t.Fatalf("exit=%d reads=%d stdout=%q stderr=%q", result.code, reads.Load(), result.stdout, result.stderr)
 			}
 		})
 	}

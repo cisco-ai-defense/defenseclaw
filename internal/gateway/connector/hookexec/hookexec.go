@@ -496,6 +496,9 @@ type Options struct {
 	// AgentQuarantined reads protected local state for a registered connector
 	// and event. The authenticated Secure Client launcher sets it.
 	AgentQuarantined func(connector, event string) (projectionVersion int, blocked bool)
+	// quarantineProjectionVersion is the initial verified version for this
+	// product, including a verified release.
+	quarantineProjectionVersion int
 	// A positive quarantineFallbackVersion identifies the trusted snapshot
 	// that blocks this call. The watchdog uses it without file I/O at its deadline.
 	quarantineFallbackVersion int
@@ -808,12 +811,6 @@ func runHook(ctx context.Context, opts Options) int {
 			}
 		}
 	}
-	if opts.AgentQuarantined != nil {
-		if suppressCursorCompatibilityImport(opts, payload) {
-			return 0
-		}
-		opts.quarantineFallbackVersion = agentQuarantineVersion(opts, sp)
-	}
 	sp = copilotLocalBindingCLIDelivery(&opts, sp, payload)
 	if opts.Connector == "copilot" && !validCopilotEventForOptions(opts) {
 		// Copilot's official camelCase stdin bodies do not identify the
@@ -824,6 +821,16 @@ func runHook(ctx context.Context, opts Options) int {
 		// only a Secure Client hook gives Copilot its documented fail-open
 		// result for this local integration failure.
 		return failResponse(opts, sp, nonOutageFailMode(opts, failMode), "missing or unsupported Copilot hook event binding")
+	}
+	if opts.AgentQuarantined != nil {
+		if suppressCursorCompatibilityImport(opts, payload) {
+			return 0
+		}
+		version, blocked := readAgentQuarantine(opts, sp)
+		opts.quarantineProjectionVersion = version
+		if blocked {
+			opts.quarantineFallbackVersion = version
+		}
 	}
 	deadline := answerDeadline(opts, startedAt)
 	// The work before the gateway request (the foreign-hook scan and
@@ -1532,8 +1539,8 @@ func doRequest(ctx context.Context, opts Options, sp spec, failMode string, payl
 		// are read again, so the reading is the last step before the answer.
 		_ = resp.Body.Close()
 	}
-	if opts.quarantineFallbackVersion > 0 &&
-		resp.Header.Get(agentquarantine.CheckedHeader) != strconv.Itoa(opts.quarantineFallbackVersion) {
+	checkedProjection := resp.Header.Get(agentquarantine.CheckedHeader)
+	if opts.quarantineFallbackVersion > 0 && checkedProjection != strconv.Itoa(opts.quarantineFallbackVersion) {
 		// A gateway running a different projection version cannot clear
 		// this local denial during a rolling upgrade.
 		return emitAgentQuarantine(opts, sp)
@@ -1547,6 +1554,12 @@ func doRequest(ctx context.Context, opts Options, sp spec, failMode string, payl
 		// target that is itself a protected file reads as changed here
 		// (GAP-1007).
 		return failResponse(opts, sp, "closed", "a patch target changed after DefenseClaw reviewed it")
+	}
+	if delivery == nil && opts.AgentQuarantined != nil &&
+		(opts.quarantineProjectionVersion > 0 || checkedProjection != "") && !gatewayBlocked(body) &&
+		agentQuarantineEngagedBeforeReply(opts, sp) {
+		// A quarantine may arrive after the gateway made its decision.
+		return emitAgentQuarantine(opts, sp)
 	}
 	code := sp.decide(opts, body)
 	if code == 0 && patchWatch != nil && gatewayAllowed(body) {
