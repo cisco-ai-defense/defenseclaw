@@ -473,12 +473,15 @@ DEFENSECLAW_HOOK_CONNECTOR="codex"
 DEFENSECLAW_HOOK_NAME="codex-hook"
 export DEFENSECLAW_HOOK_CONNECTOR DEFENSECLAW_HOOK_NAME
 
-{{if and .Managed (not .SecureClient) (not .Sandbox)}}# A standalone managed hook blocks input too large to inspect in every
+{{.SecureClientQuarantineSH}}{{if and .Managed (not .SecureClient) (not .Sandbox)}}# A standalone managed hook blocks input too large to inspect in every
 # fail mode: the agent chooses the size.
 {{end}}{{if .SecureClient}}PAYLOAD="$(defenseclaw_read_stdin_capped "$(defenseclaw_hook_delivery_outcome response "{{if and .Managed (not .SecureClient) (not .Sandbox)}}closed{{else}}$FAIL_MODE{{end}}")")" || {
 {{else}}defenseclaw_read_hook_stdin PAYLOAD response "{{if and .Managed (not .SecureClient) (not .Sandbox)}}closed{{else}}$FAIL_MODE{{end}}" || {
 {{end}}  _DC_STDIN_RC=$?
-{{if and (not .Managed) (not .Sandbox)}}  defenseclaw_close_during_install
+{{if .SecureClientQuarantineSH}}  if [ "$_DC_STDIN_RC" = 3 ]; then
+    defenseclaw_secure_client_quarantine --oversized "$PAYLOAD" codex "$BOUND_EVENT" "$BOUND_CONTRACT" && exit 0
+  fi
+{{end}}{{if and (not .Managed) (not .Sandbox)}}  defenseclaw_close_during_install
   if defenseclaw_prepare_oversized_stdin "$_DC_STDIN_RC"; then
     : # the normal gateway path judges the bounded review payload
   else
@@ -516,7 +519,8 @@ fi
 {{if .Sandbox}}_DC_CODEX_BLOCK_REASON="DefenseClaw blocked this because this sandbox has no valid DefenseClaw binding token: the user runs defenseclaw sandbox doctor on their machine."
 defenseclaw_sandbox_require_token codex codex-hook "codex tool"
 _DC_CODEX_BLOCK_REASON=""{{else}}if [ ! -f "${HOOK_DIR}/{{.TokenFile}}" ] && [ -z "${DEFENSECLAW_GATEWAY_TOKEN:-}" ]; then
-  defenseclaw_handle_missing_token codex codex-hook "codex tool" "${HOOK_DIR}/{{.TokenFile}}" "$BOUND_EVENT" ""
+{{if .SecureClientQuarantineSH}}  defenseclaw_secure_client_quarantine codex "$PAYLOAD" "$BOUND_EVENT" "$BOUND_CONTRACT" && exit 0
+{{end}}  defenseclaw_handle_missing_token codex codex-hook "codex tool" "${HOOK_DIR}/{{.TokenFile}}" "$BOUND_EVENT" ""
 fi{{end}}
 
 API_ADDR="{{.APIAddr}}"
@@ -545,7 +549,8 @@ unset DEFENSECLAW_GATEWAY_TOKEN
 # refused, the request timed out, or the gateway answered with 5xx.
 # Follow FAIL_MODE; strict availability is an additional force-closed override.
 fail_unreachable() {
-{{if and (not .Managed) (not .Sandbox)}}  defenseclaw_close_during_install
+{{if .SecureClientQuarantineSH}}  defenseclaw_secure_client_quarantine codex "${PAYLOAD:-}" "$BOUND_EVENT" "$BOUND_CONTRACT" && exit 0
+{{end}}{{if and (not .Managed) (not .Sandbox)}}  defenseclaw_close_during_install
   # The same cause and next step as the Claude Code block and the open-mode
   # warning: a stopped gateway names the start step (GAP-2253).
   _DC_CODEX_BLOCK_REASON="DefenseClaw blocked this because it could not reach its gateway ($1). Run defenseclaw-gateway status to check it."
@@ -596,7 +601,8 @@ fail_unreachable() {
 
 # A gateway response that cannot be used is a failed check, not an outage.
 fail_response() {
-{{if and (not .Managed) (not .Sandbox)}}  defenseclaw_close_during_install
+{{if .SecureClientQuarantineSH}}  defenseclaw_secure_client_quarantine codex "${PAYLOAD:-}" "$BOUND_EVENT" "$BOUND_CONTRACT" && exit 0
+{{end}}{{if and (not .Managed) (not .Sandbox)}}  defenseclaw_close_during_install
   _DC_CODEX_BLOCK_REASON="DefenseClaw blocked this because its gateway's answer could not be used (fail mode closed). Run defenseclaw doctor to see why."
 {{end}}{{if and (not .SecureClient) (not .Sandbox)}}  # Outside Secure Client the open fail mode covers a gateway outage only
   # (the service not running, restarting or giving no answer in time). A
@@ -748,9 +754,9 @@ if [ "$CURL_STATUS" -eq 0 ]; then
 {{else}}  defenseclaw_retry_busy codex_gateway_post_response || CURL_STATUS=$?
 {{end}}fi
 API_TOKEN=
-{{if .SecureClient}}PAYLOAD=
+{{if and .SecureClient (not .SecureClientQuarantineSH)}}PAYLOAD=
 {{end}}AUTH_HEADER_ARGS=()
-unset API_TOKEN{{if .SecureClient}} PAYLOAD{{end}}
+unset API_TOKEN{{if and .SecureClient (not .SecureClientQuarantineSH)}} PAYLOAD{{end}}
 # fail_unreachable reads the session id from PAYLOAD for the one outage
 # warning per session and the per-call audit row, as in the Claude Code hook:
 # drop the event only after it (GAP-1350, GAP-1352).
