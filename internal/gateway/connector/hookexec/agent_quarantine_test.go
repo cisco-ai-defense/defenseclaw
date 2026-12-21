@@ -74,9 +74,10 @@ func TestAgentQuarantineUsesGatewayBeforeLocalFallback(t *testing.T) {
 						return
 					}
 					wantDecision := `"decision":"block"`
-					if event == "PreToolUse" {
+					switch event {
+					case "PreToolUse":
 						wantDecision = `"permissionDecision":"deny"`
-					} else if event == "PermissionRequest" {
+					case "PermissionRequest":
 						wantDecision = `"behavior":"deny"`
 					}
 					if rt.requests != 1 || result.code != 0 || !strings.Contains(result.stdout, wantDecision) ||
