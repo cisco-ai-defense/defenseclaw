@@ -46,11 +46,14 @@ func TestSecureClientHookQuarantine(t *testing.T) {
 	}{
 		{"Claude prompt session one", "claudecode", "claude-hook-token", "UserPromptSubmit", "one", "claudecode", "", 200, true, true},
 		{"Claude prompt session two", "claudecode", "claude-hook-token", "UserPromptSubmit", "two", "claudecode", "", 200, true, true},
+		{"Claude prompt expansion", "claudecode", "claude-hook-token", "UserPromptExpansion", "expansion", "claudecode", "", 200, true, true},
 		{"Claude tool", "claudecode", "claude-hook-token", "PreToolUse", "three", "claudecode", "", 200, true, true},
+		{"Claude permission", "claudecode", "claude-hook-token", "PermissionRequest", "claude-permission", "claudecode", "", 200, true, true},
 		{"Codex continues while Claude quarantined", "codex", "codex-hook-token", "UserPromptSubmit", "four", "claudecode", "", 200, true, false},
 		{"Codex prompt session one", "codex", "codex-hook-token", "UserPromptSubmit", "one", "codex", "", 200, true, true},
 		{"Codex prompt session two", "codex", "codex-hook-token", "UserPromptSubmit", "two", "codex", "", 200, true, true},
 		{"Codex tool", "codex", "codex-hook-token", "PreToolUse", "five", "codex", "", 200, true, true},
+		{"Codex permission", "codex", "codex-hook-token", "PermissionRequest", "codex-permission", "codex", "", 200, true, true},
 		{"Claude continues while Codex quarantined", "claudecode", "claude-hook-token", "UserPromptSubmit", "six", "codex", "", 200, true, false},
 		{"Codex released", "codex", "codex-hook-token", "UserPromptSubmit", "seven", "", "", 200, true, false},
 		{"No verified projection", "codex", "codex-hook-token", "UserPromptSubmit", "thirteen", "unavailable", "", 200, true, false},
@@ -83,7 +86,7 @@ func TestSecureClientHookQuarantine(t *testing.T) {
 				"hook_event_name": test.event, "session_id": test.session,
 				"prompt": "Make a bookmark.",
 			}
-			if test.event == "PreToolUse" {
+			if test.event == "PreToolUse" || test.event == "PermissionRequest" {
 				payload["tool_name"] = "Bash"
 				if test.connector == "codex" {
 					payload["tool_name"] = "shell"
@@ -146,9 +149,13 @@ func TestSecureClientHookQuarantine(t *testing.T) {
 				Continue           *bool  `json:"continue"`
 				StopReason         string `json:"stopReason"`
 				HookSpecificOutput struct {
-					Event    string `json:"hookEventName"`
-					Decision string `json:"permissionDecision"`
-					Reason   string `json:"permissionDecisionReason"`
+					Event      string `json:"hookEventName"`
+					Decision   string `json:"permissionDecision"`
+					Reason     string `json:"permissionDecisionReason"`
+					Permission struct {
+						Behavior string `json:"behavior"`
+						Message  string `json:"message"`
+					} `json:"decision"`
 				} `json:"hookSpecificOutput"`
 			}
 			if err := json.Unmarshal(wire[outputKey], &native); err != nil {
@@ -165,6 +172,11 @@ func TestSecureClientHookQuarantine(t *testing.T) {
 				}
 				if test.connector == "codex" && (native.Continue != nil || native.StopReason != "") {
 					t.Fatalf("Codex PreToolUse received unsupported turn-stop fields: %s", w.Body)
+				}
+			} else if test.event == "PermissionRequest" {
+				output := native.HookSpecificOutput
+				if output.Event != test.event || output.Permission.Behavior != "deny" || output.Permission.Message != agentquarantine.Message {
+					t.Fatalf("missing native permission denial: %s", w.Body)
 				}
 			} else if native.Decision != "block" || native.Reason != agentquarantine.Message {
 				t.Fatalf("missing native prompt denial: %s", w.Body)
@@ -232,6 +244,9 @@ func TestSecureClientProductNativeQuarantine(t *testing.T) {
 					"hook_output", "continue", false, false},
 				{"Cursor tool", "cursor", "/api/v1/cursor/hook", "", "",
 					`{"hook_event_name":"beforeShellExecution","conversation_id":"four","command":"echo hi"}`,
+					"hook_output", "permission", "deny", false},
+				{"Cursor subagent start", "cursor", "/api/v1/cursor/hook", "", "",
+					`{"hook_event_name":"subagentStart","conversation_id":"cursor-parent","subagent_id":"child","task":"Make a bookmark."}`,
 					"hook_output", "permission", "deny", false},
 				{"Copilot tool", "copilot", "/api/v1/copilot/hook", "preToolUse", "",
 					`{"sessionId":"five","toolName":"bash","toolArgs":"{\"command\":\"echo hi\"}"}`,

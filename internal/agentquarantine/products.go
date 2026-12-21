@@ -41,12 +41,14 @@ func SupportsConnectorOn(goos, connector string) bool {
 // also enforce the installed platform and the authenticated hook contract.
 func CanBlockHook(connector, event string) bool {
 	switch connector {
-	case "claudecode", "codex":
-		return event == "UserPromptSubmit" || event == "PreToolUse"
+	case "claudecode":
+		return event == "UserPromptSubmit" || event == "UserPromptExpansion" || event == "PreToolUse" || event == "PermissionRequest"
+	case "codex":
+		return event == "UserPromptSubmit" || event == "PreToolUse" || event == "PermissionRequest"
 	case "cursor":
 		switch event {
 		case "beforeSubmitPrompt", "preToolUse", "beforeShellExecution", "beforeMCPExecution",
-			"beforeReadFile", "beforeTabFileRead":
+			"beforeReadFile", "beforeTabFileRead", "subagentStart":
 			return true
 		}
 	case "copilot":

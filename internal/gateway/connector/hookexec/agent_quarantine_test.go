@@ -20,7 +20,11 @@ import (
 func TestAgentQuarantineUsesGatewayBeforeLocalFallback(t *testing.T) {
 	for _, target := range []string{"claudecode", "codex"} {
 		for _, connector := range []string{"claudecode", "codex"} {
-			for _, event := range []string{"UserPromptSubmit", "PreToolUse"} {
+			events := []string{"UserPromptSubmit", "PreToolUse", "PermissionRequest"}
+			if connector == "claudecode" {
+				events = append(events, "UserPromptExpansion")
+			}
+			for _, event := range events {
 				t.Run(target+"/"+connector+"/"+event, func(t *testing.T) {
 					var released atomic.Bool
 					configure := func(o *Options) {
@@ -72,6 +76,8 @@ func TestAgentQuarantineUsesGatewayBeforeLocalFallback(t *testing.T) {
 					wantDecision := `"decision":"block"`
 					if event == "PreToolUse" {
 						wantDecision = `"permissionDecision":"deny"`
+					} else if event == "PermissionRequest" {
+						wantDecision = `"behavior":"deny"`
 					}
 					if rt.requests != 1 || result.code != 0 || !strings.Contains(result.stdout, wantDecision) ||
 						!strings.Contains(result.stdout, agentquarantine.Message) {

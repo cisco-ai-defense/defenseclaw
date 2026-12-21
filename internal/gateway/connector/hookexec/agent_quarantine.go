@@ -84,13 +84,16 @@ func emitAgentQuarantine(opts Options, sp spec) int {
 func renderAgentQuarantine(opts Options, sp spec) int {
 	switch sp.connector {
 	case "claudecode":
-		if opts.Event == "PreToolUse" {
+		switch opts.Event {
+		case "PreToolUse":
 			output := map[string]any{"hookSpecificOutput": map[string]string{
 				"hookEventName": opts.Event, "permissionDecision": "deny", "permissionDecisionReason": agentquarantine.Message,
 			}}
 			agentquarantine.AddNativeTurnStop(sp.connector, opts.Event, output)
 			_ = json.NewEncoder(opts.Stdout).Encode(output)
 			return 0
+		case "PermissionRequest":
+			return emitPermissionRequestBlock(opts, agentquarantine.Message)
 		}
 		return emitManagedClaudeBlock(opts, agentquarantine.Message)
 	case "codex":
