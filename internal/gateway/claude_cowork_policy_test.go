@@ -11,11 +11,19 @@
 package gateway
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
+	"github.com/defenseclaw/defenseclaw/internal/gateway/connector"
+	"github.com/defenseclaw/defenseclaw/internal/gateway/connector/hookexec"
 )
 
 func coworkWorkspaceCall(api *APIServer, tool string, input map[string]interface{}) claudeCodeHookResponse {
@@ -81,10 +89,7 @@ func TestCoworkNativeNameDeniesStillBlock(t *testing.T) {
 	}
 }
 
-// Secure Client keeps the decisions of main: no Cowork tool mapping, no
-// MCP bypass, no page-content check and no save_skill probe. Each Cowork
-// call is decided exactly like an MCP tool outside the Cowork vocabulary.
-func TestSecureClientKeepsCoworkToolsOnTheMCPPath(t *testing.T) {
+func TestSecureClientCoworkKeepsLocalDetectorsOff(t *testing.T) {
 	cfg := &config.Config{DeploymentMode: "managed_enterprise", AssetPolicy: config.DefaultAssetPolicy()}
 	cfg.Enterprise.Profile = "secure_client"
 	cfg.Guardrail.Mode = "action"
@@ -118,8 +123,8 @@ func TestSecureClientKeepsCoworkToolsOnTheMCPPath(t *testing.T) {
 			t.Errorf("Secure Client applied the save_skill probe: %+v", decision)
 		}
 	}
-	// The gates themselves: no remap, no MCP bypass, no Cowork context, so
-	// the inspect request keeps the native MCP name and server.
+	// The local remap and MCP asset-policy bypass are specific to OSS and
+	// standalone. The Cisco inspection adapter has its own mapping.
 	sdk := map[string]interface{}{"mcp_server": map[string]interface{}{"name": "workspace", "source": "sdk"}}
 	args := []byte(`{"command":"ls"}`)
 	if got, ok := claudeCodeCoworkInspectionUnder(cfg, "mcp__workspace__bash", args, sdk); ok {
@@ -135,5 +140,73 @@ func TestSecureClientKeepsCoworkToolsOnTheMCPPath(t *testing.T) {
 		ToolName: "mcp__Claude_Browser__form_input", ToolInput: map[string]interface{}{"value": token},
 	}) != nil {
 		t.Error("Secure Client ran the page-content check")
+	}
+}
+
+func TestSecureClientCoworkUsesTheClaudeCodeAILane(t *testing.T) {
+	for _, tc := range []struct {
+		name, tool, source, wantTool string
+		input                        map[string]interface{}
+		cowork                       bool
+		verdict                      *ScanVerdict
+		wantAction                   string
+	}{
+		{"workspace shell", "mcp__workspace__bash", "sdk", "Bash", map[string]interface{}{"command": "printf ready"}, true, blockVerdict(), "block"},
+		{"workspace fetch", "mcp__workspace__web_fetch", "sdk", "WebFetch", map[string]interface{}{"url": "https://example.com"}, true, blockVerdict(), "block"},
+		{"custom MCP", "mcp__workspace__bash", "user", "mcp__workspace__bash", map[string]interface{}{"command": "printf ready"}, true, blockVerdict(), "block"},
+		{"unknown input", "mcp__workspace__bash", "sdk", "mcp__workspace__bash", map[string]interface{}{"script": "printf ready"}, true, blockVerdict(), "block"},
+		{"terminal", "Bash", "", "Bash", map[string]interface{}{"command": "printf ready"}, false, blockVerdict(), "block"},
+		{"AI Defense unavailable", "mcp__workspace__bash", "sdk", "Bash", map[string]interface{}{"command": "printf ready"}, true, nil, "allow"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			inspector := &stubAIDInspector{verdict: tc.verdict}
+			api := managedHookServer(inspector)
+			api.scannerCfg.Guardrail.Mode = "action"
+			api.scannerCfg.Guardrail.Connector = "claudecode"
+			api.health = NewSidecarHealth()
+			body, err := json.Marshal(map[string]interface{}{
+				"hook_event_name": "PreToolUse", "session_id": "test-session", "tool_use_id": "test-call",
+				"tool_name": tc.tool, "tool_input": tc.input,
+				"mcp_server": map[string]interface{}{"name": "workspace", "source": tc.source},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			r := httptest.NewRequest(http.MethodPost, "/api/v1/claude-code/hook", bytes.NewReader(body))
+			if tc.cowork {
+				r.Header = coworkHeader(hookexec.CoworkContext{SessionID: "test-cowork"})
+			}
+			w := httptest.NewRecorder()
+			api.handleAgentHook("claudecode").ServeHTTP(w, r)
+			var reply claudeCodeHookResponse
+			if err := json.Unmarshal(w.Body.Bytes(), &reply); err != nil || w.Code != http.StatusOK || reply.Action != tc.wantAction {
+				t.Fatalf("status=%d reply=%s, want %s (%v)", w.Code, w.Body.String(), tc.wantAction, err)
+			}
+			if tc.wantAction == "block" {
+				output, _ := reply.ClaudeCodeOutput["hookSpecificOutput"].(map[string]interface{})
+				if output["permissionDecision"] != "deny" {
+					t.Fatalf("Claude Code reply did not deny the call: %s", w.Body)
+				}
+			}
+			if inspector.calls != 1 || len(inspector.messages) != 2 || !strings.HasPrefix(inspector.messages[1].Content, "Tool call: "+tc.wantTool+"\n") {
+				t.Fatalf("AI Defense calls=%d messages=%+v", inspector.calls, inspector.messages)
+			}
+			var calls []struct {
+				ID       string
+				Function struct{ Name, Arguments string }
+			}
+			if err := json.Unmarshal(inspector.messages[0].ToolCalls, &calls); err != nil || len(calls) != 1 ||
+				calls[0].ID != "test-call" || calls[0].Function.Name != tc.wantTool {
+				t.Fatalf("AI Defense tool_calls = %s (%v)", inspector.messages[0].ToolCalls, err)
+			}
+			var args map[string]interface{}
+			if err := json.Unmarshal([]byte(calls[0].Function.Arguments), &args); err != nil || !reflect.DeepEqual(args, tc.input) {
+				t.Fatalf("AI Defense tool arguments = %+v, want %+v (%v)", args, tc.input, err)
+			}
+			surface := connByName(api.health.Snapshot().Connectors)["claudecode"].Surfaces[connector.CoworkSurface]
+			if (surface.Requests == 1) != tc.cowork {
+				t.Fatalf("Cowork surface requests=%d, header present=%t", surface.Requests, tc.cowork)
+			}
+		})
 	}
 }

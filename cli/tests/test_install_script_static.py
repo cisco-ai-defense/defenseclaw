@@ -1433,6 +1433,54 @@ def test_a_full_disk_is_checked_before_the_lock() -> None:
     assert 'rm -rf "${STAGING}"' in text[text.index("if ! snapshot; then") :][:200]
 
 
+@pytest.mark.parametrize("probe", ("cache", "staging", "transient-data", "unreadable-data"))
+def test_free_space_preflight_handles_a_failed_size_probe(tmp_path: Path, probe: str) -> None:
+    home = tmp_path / "data"
+    cache, staging, venv = home / ".uv" / "cache", home / ".staging", home / ".venv"
+    entry = home / "audit.db-wal"
+    for folder in (cache, staging):
+        folder.mkdir(parents=True)
+    credit = probe in {"cache", "staging"}
+    if not credit:
+        venv.mkdir()
+        entry.touch()
+
+    fake = tmp_path / "fake"
+    fake.mkdir()
+    free_kb = (600 if credit else 2000) * 1024
+    (fake / "df").write_text(f"#!/bin/sh\necho head\necho fs 1 1 {free_kb} 1% /\n", encoding="utf-8")
+    target = {"cache": cache, "staging": staging}.get(probe, entry)
+    remove_entry = 'rm -- "$2"\n' if probe == "transient-data" else ""
+    (fake / "du").write_text(
+        f'#!/bin/sh\nif [ "$2" = {shlex.quote(str(target))} ]; then\n'
+        + remove_entry
+        + 'printf "716800\\t%s\\n" "$2"\nexit 1\nfi\nexec /usr/bin/du "$@"\n',
+        encoding="utf-8",
+    )
+    for name in ("df", "du"):
+        (fake / name).chmod(0o755)
+
+    script = tmp_path / "disk.sh"
+    script.write_text(
+        'set -euo pipefail\nerr() { echo "$*" >&2; }\ndie() { err "$@"; exit 1; }\ninfo() { :; }\n'
+        + _install_sh_functions("is_machinery", "data_entries", "name_removable", "require_free_space")
+        + f'DEFENSECLAW_HOME="{home}" STAGING="{staging}" VENV="{venv}"\n'
+        + f'PATH="{fake}:/usr/bin:/bin"\nNOT_DATA=".uv .staging .venv"\n'
+        + 'false || require_free_space\necho continued\n',
+        encoding="utf-8",
+    )
+    result = _run([str(script)], tmp_path)
+    if credit:
+        assert result.returncode == 1, result.stdout + result.stderr
+        assert "needs about 1100 MB and 600 MB is free" in result.stderr
+    elif probe == "transient-data":
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert result.stdout == "continued\n"
+    else:
+        assert result.returncode == 1, result.stdout + result.stderr
+        assert f"Could not measure {entry} for a rollback copy; nothing was changed" in result.stderr
+
+
 def test_a_staging_copy_that_fails_on_a_full_disk_says_so_and_cleans_up(tmp_path: Path) -> None:
     # GAP-1307: "Could not get <asset>" and partial .staging files that used the last free space.
     text = INSTALL_SH.read_text(encoding="utf-8")

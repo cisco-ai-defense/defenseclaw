@@ -274,12 +274,12 @@ sudo launchctl kickstart -k system/com.cisco.secureclient.defenseclaw
 sudo launchctl kickstart -k system/com.cisco.secureclient.defenseclaw.hook-guardian
 ```
 
-`sudo ./uninstall.sh` removes the module and keeps runtime state, so a reinstall keeps
-the audit history. `--purge` also deletes the config, runtime and logs, each managed
-user's `~/.defenseclaw`, and DefenseClaw's entries in the agents' own config files
-(other entries are kept). `--keep-agent-configs` skips that scrub; use it only when you
-reinstall at once, because the agents' hooks then point at removed scripts and fail
-closed.
+`sudo ./uninstall.sh` removes the module and the Cowork machine policy while
+keeping runtime state, so a reinstall keeps the audit history. `--purge` also deletes
+the config, runtime and logs, each managed user's `~/.defenseclaw`, and DefenseClaw's
+entries in the agents' own config files (other entries are kept). `--keep-agent-configs`
+skips that scrub. Use it only when you reinstall at once, because it leaves hook
+commands that point at removed scripts.
 
 </Accordion>
 <Accordion title="Production checklist">
@@ -445,7 +445,7 @@ for `hilt`). Elsewhere they apply without a restart.
 | --- | --- |
 | Codex | DefenseClaw registers its top-level `notify` entry as the turn-complete bridge (no other install does). If the entry changes or is deleted, DefenseClaw writes it back. On Windows the bridge still runs a notifier you set yourself |
 | Claude Code | On Windows the managed hooks keep the exec form; enrollment goes through machine policy (next item) |
-| Claude Cowork | Cowork tools keep the generic MCP path; the Cowork tool mapping does not apply. `enterprise.cowork_vm_sensor` is refused |
+| Claude Cowork | Cisco AI Defense inspects [local sessions on macOS and Windows](#claude-cowork). The built-in workspace shell and fetch are inspected as `Bash` and `WebFetch` |
 | Cursor | `failClosed` follows the resolved fail mode: `open`, the default, lets Cursor run the call when the hook process never answers; `closed` writes `failClosed: true` |
 | GitHub Copilot | The hook stays open |
 | Antigravity | The hook stays open |
@@ -493,6 +493,29 @@ runtime files stay behind, inert.
 
 </Accordion>
 </Accordions>
+
+### Claude Cowork
+
+Secure Client inspects local Cowork sessions in Claude Desktop on macOS and
+Windows through the Claude Code connector. Enable the connector, let the guardian
+install the managed hooks, then start a new local session in Claude Desktop.
+The hooks come from Claude Code machine policy, so no account plugin is required.
+
+On Windows, Cowork uses the existing Claude Code managed-settings drop-in. On
+macOS, the guardian supplies the Cowork hooks through
+`/Library/Application Support/ClaudeCode/managed-settings.d/90-defenseclaw-secure-client-cowork.json`.
+
+Cisco AI Defense inspects the prompts and tool calls that reach the endpoint.
+The endpoint audit records local Cowork events under the `cowork` surface of the
+`claudecode` connector. Secure Client lets a call run when the gateway or AI
+Defense cannot complete the check. See the [hook fail mode](#what-differs-from-standalone).
+
+Cloud-hosted sessions run on Anthropic's infrastructure, outside the endpoint
+hook's coverage. The [Cowork VM sensor](/docs/connectors/cowork/vm-sensor) is
+available for managed standalone deployments. Local sessions must allow device
+policy. Claude Desktop's `requireCoworkFullVmSandbox` setting prevents it from
+reading those hooks. See [Anthropic's Team and Enterprise Cowork settings](https://support.claude.com/en/articles/13455879-use-claude-cowork-on-team-and-enterprise-plans)
+and [Claude Code settings](https://code.claude.com/docs/en/settings).
 
 ## Discovery, inventory and the AI Defense export
 

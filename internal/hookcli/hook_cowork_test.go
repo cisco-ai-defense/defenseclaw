@@ -21,6 +21,7 @@ func TestApplyCoworkContextNeedsTheFlagAndTheDesktopEngine(t *testing.T) {
 	t.Cleanup(func() { hookGetenv, hookAgentExecutable = oldEnv, oldExe })
 	const macEngine = "/Users/alice/Library/Application Support/Claude/claude-code/2.1.309/5af865b9901c/claude.app/Contents/MacOS/claude"
 	const winEngine = `C:\Users\alice\AppData\Roaming\Claude\claude-code\2.1.309\claude.exe`
+	const winModernEngine = `C:\Users\alice\AppData\Local\Claude-Data\claude_pzs8sxrjxfjjc\claude-code\2.1.317\claude.exe`
 	cases := []struct {
 		name, connector, flag, exe string
 		secureClient               bool
@@ -33,7 +34,9 @@ func TestApplyCoworkContextNeedsTheFlagAndTheDesktopEngine(t *testing.T) {
 		{"flag from a CLI build", "claudecode", "1", "/Users/alice/.local/share/claude/versions/2.1.309", false, false},
 		{"engine unknown", "claudecode", "1", "", false, false},
 		{"other connector", "codex", "1", macEngine, false, false},
-		{"Secure Client keeps main", "claudecode", "1", macEngine, true, false},
+		{"macOS Secure Client Cowork engine", "claudecode", "1", macEngine, true, true},
+		{"Windows Secure Client Cowork engine", "claudecode", "1", winEngine, true, true},
+		{"Windows Secure Client MSIX data root", "claudecode", "1", winModernEngine, true, true},
 	}
 	for _, tc := range cases {
 		hookGetenv = func(key string) string {

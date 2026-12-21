@@ -28,9 +28,9 @@ var hookGetenv = os.Getenv
 // bundle). The process lookup runs only when the flag is set, so other
 // calls pay nothing. A call whose engine cannot be named is not tagged. The
 // tag is attribution for the audit; the user identity still comes from the
-// operating system. Secure Client hooks keep the request of main.
+// operating system.
 func applyCoworkContext(opts *hookexec.Options) {
-	if opts == nil || opts.SecureClient || !strings.EqualFold(strings.TrimSpace(opts.Connector), "claudecode") {
+	if opts == nil || !strings.EqualFold(strings.TrimSpace(opts.Connector), "claudecode") {
 		return
 	}
 	cowork, ok := hookexec.CoworkSessionFromEnv(hookGetenv)
