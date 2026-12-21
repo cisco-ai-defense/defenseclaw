@@ -53,8 +53,19 @@ func agentQuarantineEngagedBeforeReply(opts Options, sp spec) bool {
 	return !useGateway
 }
 
+func recordAgentQuarantineDecision(opts Options, sp spec) {
+	if !opts.ManagedEnterprise || opts.renderOnly {
+		return
+	}
+	// Explicit quarantine is a policy denial even when transport fails open.
+	sp.failOpenOnly = false
+	logHookFailure(opts, sp, agentquarantine.Message, "policy", "closed", true)
+}
+
 func emitAgentQuarantine(opts Options, sp spec) int {
 	opts.answerWatch.answered()
+	// Let the watchdog's failure-log claim settle a race with its deadline.
+	recordAgentQuarantineDecision(opts, sp)
 	switch sp.connector {
 	case "claudecode":
 		if opts.Event == "PreToolUse" {
