@@ -521,7 +521,7 @@ func renderNoAnswer(opts Options, sp spec, failMode string) watchdogAnswer {
 		rendered.Stdout, rendered.Stderr = &out, &errb
 		rendered.answerWatch = nil
 		rendered.renderOnly = true
-		code := emitAgentQuarantine(rendered, sp)
+		code := renderAgentQuarantine(rendered, sp)
 
 		opts.answerWatch = nil
 		opts.Stderr = io.Discard
