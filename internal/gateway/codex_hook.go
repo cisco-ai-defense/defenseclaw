@@ -1107,7 +1107,12 @@ func (a *APIServer) inspectCodexToolResult(
 	// The tool-result judges get the call this output answers (judge_packet.go).
 	ctx = withToolResultCall(ctx, req.ToolName, req.ToolInput)
 	call := a.codexAIDToolResultCall(ctx, req)
-	output := aidToolOutputText(req.ToolResponse)
+	// The output once is built only for the call AID gets it as the answer of:
+	// with the AID lane off there is none, and the hook path does no extra work.
+	output := ""
+	if call != nil {
+		output = aidToolOutputText(req.ToolResponse)
+	}
 	if sandboxToolResultUntrusted(ctx) {
 		return a.inspectMessageContent(ctx, codexToolResultInspectRequest(content, ruleContentScopeUntrusted, call, output))
 	}

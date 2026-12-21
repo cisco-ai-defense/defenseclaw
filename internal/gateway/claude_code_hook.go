@@ -1103,7 +1103,12 @@ func (a *APIServer) inspectClaudeCodeToolResult(
 	// The tool-result judges get the call this output answers (judge_packet.go).
 	ctx = withToolResultCall(ctx, req.ToolName, req.ToolInput)
 	call := a.claudeCodeAIDToolResultCall(ctx, req)
-	output := claudeCodeAIDToolOutput(req)
+	// The output once is built only for the call AID gets it as the answer of:
+	// with the AID lane off there is none, and the hook path does no extra work.
+	output := ""
+	if call != nil {
+		output = claudeCodeAIDToolOutput(req)
+	}
 	if sandboxToolResultUntrusted(ctx) || req.HookEventName != "PostToolUse" || req.ToolResponse == nil ||
 		req.ToolCalls != nil || strings.TrimSpace(req.Error) != "" ||
 		strings.TrimSpace(req.ErrorDetails) != "" || strings.TrimSpace(req.ToolName) == "" {
