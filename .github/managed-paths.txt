@@ -156,6 +156,7 @@ internal/hookpaths/hookpaths.go
 internal/hookpaths/action_client_overwritten.go
 internal/hookpaths/action_client_loop_copy.go
 internal/config/config.go
+internal/config/mcp_command_line.go
 internal/config/migrate_v9.go
 internal/sensor/
 cmd/defenseclaw-sensor-helper/

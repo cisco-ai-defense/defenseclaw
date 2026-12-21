@@ -13,6 +13,7 @@ package config
 import (
 	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 )
@@ -69,6 +70,46 @@ func CommandLineMCPServer(connector string, args []string, dir, workspaceDir, se
 	default:
 		return CommandLineMCP{}, false, nil
 	}
+}
+
+// ReadEffectiveHookMCPServers reads the MCP definitions visible to a Claude
+// Code or Codex hook. accountHome is the invoking account's home, which may
+// differ from the hook process's scratch HOME. launchDir resolves relative
+// Claude Code --mcp-config paths.
+func ReadEffectiveHookMCPServers(connector, accountHome, workspaceDir, launchDir string, args []string) ([]MCPServerEntry, error) {
+	if accountHome == "" {
+		accountHome, _ = os.UserHomeDir()
+	}
+	if !filepath.IsAbs(accountHome) {
+		return nil, nil
+	}
+	switch connector {
+	case "claudecode":
+		configs, exclusive := claudeMCPConfigArgs(args)
+		overrides, err := readClaudeMCPConfigArgs(configs, launchDir)
+		if err != nil || exclusive {
+			return overrides, err
+		}
+		claudeDir := connectorEnvHomeForAccount("CLAUDE_CONFIG_DIR", ".claude", accountHome)
+		statePath := filepath.Join(accountHome, ".claude.json")
+		if strings.TrimSpace(os.Getenv("CLAUDE_CONFIG_DIR")) != "" {
+			statePath = filepath.Join(claudeDir, ".claude.json")
+		}
+		entries := readMCPServersClaudeCodeAt(statePath, filepath.Join(claudeDir, "settings.json"), workspaceDir)
+		plugins, _ := ReadClaudePluginMCPServersUnder(claudeDir)
+		return dedupMCPEntries(append(append(overrides, entries...), plugins...)), nil
+	case "codex":
+		codexDir := connectorEnvHomeForAccount("CODEX_HOME", ".codex", accountHome)
+		entries, err := readMCPServersCodexLayers(filepath.Join(codexDir, "config.toml"), workspaceDir, true)
+		if err != nil {
+			return nil, err
+		}
+		if overrides := codexConfigOverrides(args); len(overrides) != 0 {
+			entries, _, _, err = applyCodexMCPOverrides(entries, overrides)
+		}
+		return entries, err
+	}
+	return nil, nil
 }
 
 // claudeMCPConfigArgs returns the --mcp-config values of a Claude Code

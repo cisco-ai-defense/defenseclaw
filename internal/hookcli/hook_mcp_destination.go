@@ -6,13 +6,15 @@ package hookcli
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
-	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
+	"github.com/defenseclaw/defenseclaw/internal/agentprocess"
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector/hookexec"
 	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
@@ -72,68 +74,92 @@ func resolveAgentInspectMCPDestination(connector, event, agentHome string, raw [
 		return ""
 	}
 	tool := strings.TrimSpace(payload.ToolName)
-	server, toolName := mcpDestinationNames(connector, tool, payload.ServerName)
-	if toolName == "" || (connector != "cursor" && server == "") {
-		return ""
-	}
-	destination := hookexec.MCPDestination{InvokedTool: tool, ToolName: toolName}
+	destination := hookexec.MCPDestination{InvokedTool: tool, ToolName: tool}
 	if connector == "cursor" {
 		if strings.TrimSpace(payload.Command) != "" {
 			return ""
 		}
 		destination.ServerURL = strings.TrimSpace(payload.URL)
-	} else {
-		entry, ok := agentInspectMCPServer(connector, agentHome, strings.TrimSpace(payload.CWD), server)
-		if !ok || entry.Disabled || strings.TrimSpace(entry.Command) != "" || strings.EqualFold(entry.Transport, "stdio") {
+		return destination.HeaderValue()
+	}
+	explicitServer := strings.TrimSpace(payload.ServerName)
+	if tool == "" || (explicitServer == "" && !strings.HasPrefix(tool, "mcp__") && !strings.HasPrefix(tool, "mcp:")) {
+		return ""
+	}
+	return mcpDestinationWithinBudget(250*time.Millisecond, func() string {
+		defer hookpaths.HookCall()()
+		args, dir, err := hookAgentCommandLine()
+		if err != nil && !errors.Is(err, agentprocess.ErrNoAgent) {
+			return ""
+		}
+		cwd := strings.TrimSpace(payload.CWD)
+		if strings.TrimSpace(dir) == "" {
+			dir = cwd
+		}
+		entries, err := config.ReadEffectiveHookMCPServers(connector, agentHome, cwd, dir, args)
+		if err != nil {
+			return ""
+		}
+		entry, toolName := matchMCPDestination(connector, tool, explicitServer, entries)
+		if toolName == "" || entry.Disabled || strings.TrimSpace(entry.Command) != "" || strings.EqualFold(entry.Transport, "stdio") {
 			return ""
 		}
 		destination.ServerName = entry.Name
 		destination.ServerURL = strings.TrimSpace(entry.URL)
-	}
-	return destination.HeaderValue()
+		destination.ToolName = toolName
+		return destination.HeaderValue()
+	})
 }
 
-func mcpDestinationNames(connector, tool, explicitServer string) (server, name string) {
-	explicitServer = strings.TrimSpace(explicitServer)
-	if qualified, ok := strings.CutPrefix(tool, "mcp__"); ok {
-		// An explicit alias can itself contain the tool-name separator.
-		for _, alias := range []string{explicitServer, config.MCPToolServerName(connector, explicitServer)} {
-			if name, ok := strings.CutPrefix(qualified, alias+"__"); alias != "" && ok {
-				return explicitServer, name
+// MCP metadata is optional. A slow process or config lookup must not spend
+// the hook's inspection budget. The short-lived hook process owns the worker.
+func mcpDestinationWithinBudget(budget time.Duration, resolve func() string) string {
+	result := make(chan string, 1)
+	timer := time.NewTimer(budget)
+	defer timer.Stop()
+	go func() { result <- resolve() }()
+	select {
+	case value := <-result:
+		return value
+	case <-timer.C:
+		return ""
+	}
+}
+
+// matchMCPDestination matches the qualified tool against each configured
+// alias. Multiple matches are ambiguous even if a server is local or disabled.
+func matchMCPDestination(connector, tool, explicitServer string, entries []config.MCPServerEntry) (config.MCPServerEntry, string) {
+	qualified, sep := tool, ""
+	if rest, ok := strings.CutPrefix(tool, "mcp__"); ok {
+		qualified, sep = rest, "__"
+	} else if rest, ok := strings.CutPrefix(tool, "mcp:"); ok {
+		qualified, sep = rest, ":"
+	}
+
+	var match config.MCPServerEntry
+	var toolName string
+	for _, entry := range entries {
+		if explicitServer != "" && !config.SameMCPToolServer(connector, entry.Name, explicitServer) {
+			continue
+		}
+		name := qualified
+		if sep != "" {
+			var ok bool
+			name, ok = strings.CutPrefix(qualified, entry.Name+sep)
+			if !ok {
+				name, ok = strings.CutPrefix(qualified, config.MCPToolServerName(connector, entry.Name)+sep)
+			}
+			if !ok {
+				continue
 			}
 		}
-		server, name, _ = strings.Cut(qualified, "__")
-	} else if qualified, ok := strings.CutPrefix(tool, "mcp:"); ok {
-		server, name, _ = strings.Cut(qualified, ":")
-	} else {
-		return explicitServer, tool
-	}
-	if explicitServer != "" {
-		if !config.SameMCPToolServer(connector, explicitServer, server) {
-			return "", ""
+		if name = strings.TrimSpace(name); name == "" {
+			continue
 		}
-		server = explicitServer
-	}
-	return strings.TrimSpace(server), strings.TrimSpace(name)
-}
-
-func agentInspectMCPServer(connector, agentHome, cwd, name string) (config.MCPServerEntry, bool) {
-	defer hookpaths.HookCall()()
-	entry, source, ok := hookCommandLineMCPServer(connector, cwd, name)
-	if source == unprovenMCPSource {
-		return config.MCPServerEntry{}, false
-	}
-	if ok {
-		return entry, true
-	}
-	if connector == "codex" {
-		if config.CodexHomeRelocated() || agentHome == "" {
-			return config.LookupEffectiveCodexMCPToolServer(cwd, name)
+		if toolName != "" {
+			return config.MCPServerEntry{}, ""
 		}
-		return config.LookupEffectiveCodexMCPToolServerAt(filepath.Join(agentHome, ".codex", "config.toml"), cwd, name)
+		match, toolName = entry, name
 	}
-	if agentHome == "" || filepath.IsAbs(os.Getenv("CLAUDE_CONFIG_DIR")) {
-		return (*config.Config)(nil).LookupMCPToolServerForConnector(connector, cwd, name)
-	}
-	return config.LookupMCPServerUnderHome(connector, agentHome, cwd, name)
+	return match, toolName
 }

@@ -284,7 +284,8 @@ defenseclaw_harden_resources() {
   ulimit -S -t 5     2>/dev/null || true
   # Go reserves more virtual address space than this shell budget even when
   # its resident memory is small. Keep the hook capped, and restore this
-  # account's original soft limit only in the verified native POST child.
+  # account's original soft limit only in the native POST or Secure Client
+  # MCP resolver child.
   # The forkless Hermes execution probe (no process may start) makes no
   # native POST, so it skips the command substitution.
   if [ "${_DC_FORKLESS_PROBE:-}" != "1" ]; then
@@ -4397,8 +4398,13 @@ _dc_gateway_post_once() {
     case "$_dc_mcp_connector:$_dc_post_body" in
       cursor:*MCPExecution*|claudecode:*mcp__*|codex:*mcp__*|\
       claudecode:*mcp:*|codex:*mcp:*|claudecode:*'"mcp_server_name"'*|codex:*'"mcp_server_name"'*)
-        _dc_mcp_destination="$(/opt/cisco/secureclient/defenseclaw/bin/defenseclaw-gateway hook mcp-destination "$_dc_mcp_connector" "$DEFENSECLAW_AGENT_HOME" \
-          < <(printf '%s' "$_dc_post_body") 2>/dev/null)" || _dc_mcp_destination=""
+        _dc_mcp_destination="$(
+          if [ -n "${_DC_HOOK_NATIVE_VMEM_LIMIT:-}" ]; then
+            ulimit -S -v "$_DC_HOOK_NATIVE_VMEM_LIMIT" 2>/dev/null || exit 1
+          fi
+          exec /opt/cisco/secureclient/defenseclaw/bin/defenseclaw-gateway hook mcp-destination "$_dc_mcp_connector" "$DEFENSECLAW_AGENT_HOME" \
+            < <(printf '%s' "$_dc_post_body") 2>/dev/null
+        )" || _dc_mcp_destination=""
         ;;
     esac
   fi

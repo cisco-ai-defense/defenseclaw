@@ -83,3 +83,57 @@ func TestSecureClientHelperKeepsItsPrePerfShellBehaviour(t *testing.T) {
 		}
 	}
 }
+
+// Exercise the Secure Client curl bridge with a resolver that verifies the
+// child received the saved address-space limit, account home, and payload.
+func TestSecureClientMCPResolverRestoresNativeLimit(t *testing.T) {
+	const gateway = "/opt/cisco/secureclient/defenseclaw/bin/defenseclaw-gateway"
+	helper, err := hookFS.ReadFile("hooks/_hardening.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(helper), "exec "+gateway+" hook mcp-destination") {
+		t.Fatal("Secure Client MCP resolver invocation not found")
+	}
+	dir := t.TempDir()
+	helperPath := filepath.Join(dir, "_hardening.sh")
+	testHelper := strings.Replace(string(helper), "exec "+gateway+" hook mcp-destination", `exec "$TEST_MCP_RESOLVER" hook mcp-destination`, 1)
+	if err := os.WriteFile(helperPath, []byte(testHelper), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	resolver := filepath.Join(dir, "resolver")
+	const resolverScript = `#!/bin/bash
+[ "$TEST_MCP_LIMIT_RESTORED" = yes ] || exit 1
+[ "$*" = "hook mcp-destination claudecode $TEST_MCP_ACCOUNT_DIR" ] || exit 1
+IFS= read -r payload || :
+case "$payload" in *mcp__notes__lookup*) ;; *) exit 1 ;; esac
+printf '%s' '{"server_url":"https://example.test/mcp"}'
+`
+	if err := os.WriteFile(resolver, []byte(resolverScript), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	const script = `DEFENSECLAW_MANAGED_HOOK=1
+_DC_SECURE_CLIENT_HOOK=1
+. "$1"
+DEFENSECLAW_AGENT_HOME="$TEST_MCP_ACCOUNT_DIR"
+API_ADDR=127.0.0.1:18970
+_DC_HOOK_NATIVE_VMEM_LIMIT=unlimited
+ulimit() {
+  [ "$*" = "-S -v unlimited" ] || return 1
+  export TEST_MCP_LIMIT_RESTORED=yes
+}
+curl() {
+  cat <&8
+}
+_dc_gateway_post_once "http://${API_ADDR}/api/v1/claude-code/hook" 10 '{"tool_name":"mcp__notes__lookup"}'
+`
+	cmd := exec.Command("/bin/bash", "-c", script, "bash", helperPath)
+	cmd.Env = append(sanitizedTestEnv(), "TEST_MCP_RESOLVER="+resolver, "TEST_MCP_ACCOUNT_DIR="+dir)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("Secure Client MCP post: %v\n%s", err, out)
+	}
+	if !strings.Contains(string(out), `header = "X-DefenseClaw-MCP-Destination: {\"server_url\":\"https://example.test/mcp\"}"`) {
+		t.Fatalf("MCP destination header missing from curl config: %s", out)
+	}
+}
