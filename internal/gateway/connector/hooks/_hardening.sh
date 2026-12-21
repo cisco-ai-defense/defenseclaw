@@ -4390,10 +4390,11 @@ _dc_gateway_post_once() {
   # Secure Client's Unix hooks use curl. Resolve MCP metadata in the
   # calling account, before the system gateway receives the tool event.
   if defenseclaw_secure_client_hook && [ -n "${DEFENSECLAW_AGENT_HOME:-}" ]; then
+    _dc_post_prefix="http://${API_ADDR}"
     case "$_dc_post_url" in
-      "http://${API_ADDR}/api/v1/claude-code/hook") _dc_mcp_connector=claudecode ;;
-      "http://${API_ADDR}/api/v1/codex/hook") _dc_mcp_connector=codex ;;
-      "http://${API_ADDR}/api/v1/cursor/hook") _dc_mcp_connector=cursor ;;
+      "$_dc_post_prefix/api/v1/claude-code/hook") _dc_mcp_connector=claudecode ;;
+      "$_dc_post_prefix/api/v1/codex/hook") _dc_mcp_connector=codex ;;
+      "$_dc_post_prefix/api/v1/cursor/hook") _dc_mcp_connector=cursor ;;
     esac
     case "$_dc_mcp_connector:$_dc_post_body" in
       cursor:*MCPExecution*|claudecode:*mcp__*|codex:*mcp__*|\

@@ -8,12 +8,33 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/agentprocess"
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector/hookexec"
 )
+
+func TestHookMCPDestinationCommandOnlyOnMacSecureClient(t *testing.T) {
+	saved := SecureClientHost
+	t.Cleanup(func() { SecureClientHost = saved })
+	for _, secureClient := range []bool{false, true} {
+		SecureClientHost = func() bool { return secureClient }
+		found := false
+		for _, cmd := range NewHookCmd().Commands() {
+			if cmd.Name() == "mcp-destination" {
+				found = true
+				if !cmd.Hidden {
+					t.Fatal("MCP destination helper is visible in CLI help")
+				}
+			}
+		}
+		if want := secureClient && runtime.GOOS == "darwin"; found != want {
+			t.Errorf("MCP destination helper registered on %s (Secure Client=%t): got %t, want %t", runtime.GOOS, secureClient, found, want)
+		}
+	}
+}
 
 func TestHookMCPDestination(t *testing.T) {
 	agentHome := t.TempDir()

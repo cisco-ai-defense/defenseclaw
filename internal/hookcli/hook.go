@@ -206,7 +206,12 @@ func NewHookCmd() *cobra.Command {
 	cmd.SetFlagErrorFunc(func(_ *cobra.Command, err error) error {
 		return hookFailure(HookFailureContext{Connector: connector}, err)
 	})
-	cmd.AddCommand(newHookSessionFactsCmd(), newHookMCPDestinationCmd())
+	cmd.AddCommand(newHookSessionFactsCmd())
+	// Only the macOS Secure Client shell hooks invoke the resolver command.
+	// Native hooks resolve MCP destinations in-process.
+	if runtime.GOOS == "darwin" && SecureClientHost() {
+		cmd.AddCommand(newHookMCPDestinationCmd())
+	}
 	cmd.AddCommand(&cobra.Command{
 		Use: "resolve-writes", Hidden: true, Args: cobra.NoArgs,
 		Annotations: map[string]string{SecureClientAbsentAnnotation: "true"},
