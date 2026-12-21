@@ -275,19 +275,20 @@ func TestAgentQuarantineRequiresMatchingProjectionVersion(t *testing.T) {
 
 func TestAgentQuarantineObservesEngagementBeforeReply(t *testing.T) {
 	for _, tc := range []struct {
-		name, marker   string
-		initialVersion int
-		initial, final bool
-		wantBlocked    bool
-		wantReads      int32
+		name, marker                 string
+		initialVersion, finalVersion int
+		initial, final               bool
+		wantBlocked                  bool
+		wantReads                    int32
 	}{
-		{"engage before allow", "2", 2, false, true, true, 2},
-		{"release before allow", "2", 2, true, false, false, 2},
-		{"reengage after the gateway verified release", "2", 2, true, true, true, 2},
-		{"verified clear rechecks an unmarked panic allow", "", 2, false, true, true, 2},
-		{"gateway marker triggers a read after no local projection", "2", 0, false, true, true, 2},
-		{"legacy answer keeps rolling fallback", "1", 2, true, false, true, 1},
-		{"no projection or marker skips the final read", "", 0, false, true, false, 1},
+		{"engage before allow", "2", 2, 2, false, true, true, 2},
+		{"release before allow", "2", 2, 2, true, false, false, 2},
+		{"reengage after the gateway verified release", "2", 2, 2, true, true, true, 2},
+		{"verified clear rechecks an unmarked panic allow", "", 2, 2, false, true, true, 2},
+		{"gateway marker triggers a read after no local projection", "2", 0, 2, false, true, true, 2},
+		{"legacy answer keeps rolling fallback", "1", 2, 2, true, false, true, 1},
+		{"first projection is published before an unmarked allow", "", 0, 2, false, true, true, 2},
+		{"no verified projection still allows an unmarked reply", "", 0, 0, false, false, false, 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var reads atomic.Int32
@@ -310,7 +311,7 @@ func TestAgentQuarantineObservesEngagementBeforeReply(t *testing.T) {
 					if reads.Add(1) == 1 {
 						return tc.initialVersion, tc.initial
 					}
-					return 2, tc.final
+					return tc.finalVersion, tc.final
 				}
 			})
 			if result.code != 0 || reads.Load() != tc.wantReads || copilotCLIDeny(result.stdout) != tc.wantBlocked ||
@@ -355,9 +356,9 @@ func TestAgentQuarantineRejectsContradictoryNativeGatewayBlocks(t *testing.T) {
 		{"engaged quarantine preserves a valid Gateway denial", "codex", "2",
 			`{"action":"block","codex_output":{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"Gateway policy denied this call"}}}`,
 			2, true, true, false, 1},
-		{"no projection or marker leaves ordinary response handling alone", "claudecode", "",
+		{"contradictory native output cannot skip the first published quarantine", "claudecode", "",
 			`{"action":"block","claude_code_output":{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"allow"}}}`,
-			0, false, true, false, 1},
+			0, false, true, true, 2},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			var reads atomic.Int32

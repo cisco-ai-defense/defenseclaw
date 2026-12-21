@@ -10,7 +10,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -85,5 +87,29 @@ func TestSecureClientShellChecksLateQuarantineBeforeOutput(t *testing.T) {
 				t.Fatalf("exit %d, stdout %q, stderr %q, Gateway requests %d", exit, stdout, stderr, requests.Load())
 			}
 		})
+	}
+}
+
+func TestSecureClientQuarantineHostCheckIgnoresInheritedOSTYPE(t *testing.T) {
+	// Isolate the real host guard from the installed-path custody checks.
+	guard, _, ok := strings.Cut(secureClientShellQuarantine, "  local selector=")
+	if !ok {
+		t.Fatal("quarantine probe host guard is missing")
+	}
+	cmd := exec.Command("/bin/bash", "-c", guard+"  return 0\n}\ndefenseclaw_secure_client_quarantine\n")
+	ostype := "darwin"
+	if runtime.GOOS == "darwin" {
+		ostype = "linux-gnu"
+	}
+	cmd.Env = []string{"OSTYPE=" + ostype, "BASH_VERSINFO=spoof"}
+	out, err := cmd.CombinedOutput()
+	if runtime.GOOS == "darwin" {
+		if err != nil {
+			t.Fatalf("macOS quarantine guard rejected the host: %v, %s", err, out)
+		}
+		return
+	}
+	if exit, ok := err.(*exec.ExitError); !ok || exit.ExitCode() != 1 {
+		t.Fatalf("quarantine guard should reject this host: %v, %s", err, out)
 	}
 }

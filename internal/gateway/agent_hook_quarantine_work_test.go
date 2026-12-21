@@ -60,49 +60,63 @@ func secureClientQuarantineTestHook(
 }
 
 func TestSecureClientQuarantineCancelsInFlightHookInspection(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
-	started := make(chan context.Context, 1)
-	var engaged atomic.Bool
-	mux, req, _ := secureClientQuarantineTestHook(t, ctx, quarantineTestInspector(func(ctx context.Context) *ScanVerdict {
-		select {
-		case started <- ctx:
-		case <-ctx.Done():
-		}
-		<-ctx.Done()
-		return nil
-	}), func() (agentquarantine.HookProjection, bool) {
-		return agentquarantine.HookProjection{Version: 1, ClaudeCode: engaged.Load()}, true
-	})
-	w := httptest.NewRecorder()
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		mux.ServeHTTP(w, req)
-	}()
-	defer func() {
-		cancel()
-		<-done
-	}()
+	for _, test := range []struct {
+		name              string
+		initialProjection agentquarantine.HookProjection
+		initialVerified   bool
+	}{
+		{"verified inactive", agentquarantine.HookProjection{Version: 1}, true},
+		{"initially unavailable", agentquarantine.HookProjection{}, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			started := make(chan context.Context, 1)
+			var engaged atomic.Bool
+			mux, req, _ := secureClientQuarantineTestHook(t, ctx, quarantineTestInspector(func(ctx context.Context) *ScanVerdict {
+				select {
+				case started <- ctx:
+				case <-ctx.Done():
+				}
+				<-ctx.Done()
+				return nil
+			}), func() (agentquarantine.HookProjection, bool) {
+				if engaged.Load() {
+					return agentquarantine.HookProjection{Version: 2, ClaudeCode: true}, true
+				}
+				return test.initialProjection, test.initialVerified
+			})
+			w := httptest.NewRecorder()
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				mux.ServeHTTP(w, req)
+			}()
+			defer func() {
+				cancel()
+				<-done
+			}()
 
-	var inspecting context.Context
-	select {
-	case inspecting = <-started:
-	case <-done:
-		t.Fatalf("hook finished without inspecting: %d %s", w.Code, w.Body)
-	case <-ctx.Done():
-		t.Fatal("hook inspection did not start")
+			var inspecting context.Context
+			select {
+			case inspecting = <-started:
+			case <-done:
+				t.Fatalf("hook finished without inspecting: %d %s", w.Code, w.Body)
+			case <-ctx.Done():
+				t.Fatal("hook inspection did not start")
+			}
+			engaged.Store(true)
+			select {
+			case <-done:
+			case <-ctx.Done():
+				t.Fatal("hook did not answer after quarantine")
+			}
+			if !errors.Is(context.Cause(inspecting), errAgentHookQuarantined) || ctx.Err() != nil {
+				t.Fatalf("inspection cause = %v, request error = %v", context.Cause(inspecting), ctx.Err())
+			}
+			requireQuarantinePromptBlock(t, w)
+		})
 	}
-	engaged.Store(true)
-	select {
-	case <-done:
-	case <-ctx.Done():
-		t.Fatal("hook did not answer after quarantine")
-	}
-	if !errors.Is(context.Cause(inspecting), errAgentHookQuarantined) || ctx.Err() != nil {
-		t.Fatalf("inspection cause = %v, request error = %v", context.Cause(inspecting), ctx.Err())
-	}
-	requireQuarantinePromptBlock(t, w)
 }
 
 func TestSecureClientQuarantineRechecksBeforeAllow(t *testing.T) {

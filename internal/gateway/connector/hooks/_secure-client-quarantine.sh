@@ -1,7 +1,8 @@
 # The Secure Client hooks use this on a failed Gateway check and before
 # forwarding a completed answer. The installed binary only emits native blocks.
 defenseclaw_secure_client_quarantine() {
-  case "${OSTYPE:-}" in darwin*) ;; *) return 1 ;; esac
+  # Bash supplies this read-only build target. The launcher can override OSTYPE.
+  case "${BASH_VERSINFO[5]}" in *-apple-darwin*) ;; *) return 1 ;; esac
   local selector="$1" payload="$2"
   shift 2
   local reply
