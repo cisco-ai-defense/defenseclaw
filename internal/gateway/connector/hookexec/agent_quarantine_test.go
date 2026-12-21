@@ -62,15 +62,21 @@ func TestAgentQuarantineUsesGatewayBeforeLocalFallback(t *testing.T) {
 
 					legacy := ok(`{"action":"allow"}`)
 					result = run(t, connector, legacy, configure)
-					if legacy.requests != 1 || strings.Contains(result.stdout, agentquarantine.Message) != (connector == target) {
-						t.Fatalf("previous gateway did not preserve the known quarantine: %q", result.stdout)
+					if legacy.requests != 1 || result.code != 0 || strings.Contains(result.stdout, agentquarantine.Message) != (connector == target) {
+						t.Fatalf("previous gateway made %d requests, exit %d, output %q", legacy.requests, result.code, result.stdout)
 					}
 
 					rt := &stubRT{err: errors.New("gateway unavailable")}
 					result = run(t, connector, rt, configure)
 					if connector != target {
-						if rt.requests != 1 || strings.Contains(result.stdout, agentquarantine.Message) {
-							t.Fatalf("untargeted hook made %d gateway requests, output %q", rt.requests, result.stdout)
+						baseline := run(t, connector, &stubRT{err: rt.err}, func(opts *Options) {
+							configure(opts)
+							opts.AgentQuarantined = nil
+						})
+						if rt.requests != 1 || result.code != baseline.code || result.stdout != baseline.stdout ||
+							strings.Contains(result.stdout, agentquarantine.Message) {
+							t.Fatalf("untargeted hook made %d gateway requests, got exit %d, output %q; want exit %d, output %q",
+								rt.requests, result.code, result.stdout, baseline.code, baseline.stdout)
 						}
 						return
 					}
@@ -628,9 +634,14 @@ func TestAgentQuarantineUsesCursorAndCopilotNativeDecisions(t *testing.T) {
 			rt := &stubRT{err: errors.New("gateway unavailable")}
 			result := run(t, test.connector, rt, configure)
 			if test.wantOutput == "" {
-				if lookups != 0 || strings.Contains(result.stdout, agentquarantine.Message) ||
-					strings.Contains(result.stdout, `"deny"`) || strings.Contains(result.stdout, `"continue":false`) {
-					t.Fatalf("ineligible event read quarantine or produced a denial: %d reads, output %q", lookups, result.stdout)
+				baseline := run(t, test.connector, &stubRT{err: rt.err}, func(opts *Options) {
+					configure(opts)
+					opts.AgentQuarantined = nil
+				})
+				if lookups != 0 || result.code != baseline.code || result.stdout != baseline.stdout ||
+					strings.Contains(result.stdout, agentquarantine.Message) {
+					t.Fatalf("ineligible event read quarantine %d times, got exit %d, output %q; want exit %d, output %q",
+						lookups, result.code, result.stdout, baseline.code, baseline.stdout)
 				}
 				return
 			}
