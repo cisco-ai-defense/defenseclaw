@@ -200,6 +200,7 @@ func testBuildSkillScanPackageFollowsPluginVersion(t *testing.T, agent string, l
 	install("1.0.0", "Original reference\n", stamp)
 	first := discover()
 	assertReference(first, "Original reference\n")
+	testSkillScanPackageDuringProfileRefresh(t, svc, home, first.PathHash, first.Skill.ContentHash)
 	if agent == "cursor" {
 		incomplete := filepath.Join(cache, "incomplete")
 		writeSkillFiles(t, incomplete, map[string]string{"skills/review/SKILL.md": "Downloading\n"})
@@ -249,10 +250,85 @@ func TestBuildSkillScanPackageRefusesUnsafeOrAmbiguousContent(t *testing.T) {
 			if facts == nil || facts.ContentStatus != SkillContentOK {
 				t.Fatalf("could not discover test fixture: %+v", facts)
 			}
-			if data, err := svc.BuildSkillScanPackage(hashPath(root), facts.ContentHash); data != nil || !errors.Is(err, ErrSkillScanPackageUnsupported) {
+			want := ErrSkillScanPackageUnsupported
+			if kind == "hardlink" {
+				want = ErrSkillScanPackageUnavailable
+			}
+			if data, err := svc.BuildSkillScanPackage(hashPath(root), facts.ContentHash); data != nil || !errors.Is(err, want) {
 				t.Fatalf("%s returned bytes or wrong error: %v", kind, err)
 			}
 		})
+	}
+}
+
+func TestBuildSkillScanPackageRetriesAfterHardLinkRemoved(t *testing.T) {
+	home := t.TempDir()
+	root := filepath.Join(home, "test-skill")
+	writeSkillFiles(t, root, map[string]string{
+		"SKILL.md": "A local test skill\n", "reference.txt": "Local reference\n",
+	})
+	link := filepath.Join(home, "external-link.txt")
+	if err := os.Link(filepath.Join(root, "reference.txt"), link); err != nil {
+		t.Skipf("hard links unavailable on this host: %v", err)
+	}
+	svc := &ContinuousDiscoveryService{opts: AIDiscoveryOptions{HomeDir: home, TrackSkillScanSources: true}}
+	facts := svc.skillFacts(root, false)
+	if facts == nil || facts.ContentStatus != SkillContentOK {
+		t.Fatalf("could not discover hard-linked fixture: %+v", facts)
+	}
+	if data, err := svc.BuildSkillScanPackage(hashPath(root), facts.ContentHash); data != nil || !errors.Is(err, ErrSkillScanPackageUnavailable) {
+		t.Fatalf("unsafe metadata returned bytes or a permanent rejection: %v", err)
+	}
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	if hash := mustHashSkill(t, root); hash != facts.ContentHash {
+		t.Fatal("removing an external hard link changed the discovered content hash")
+	}
+	if data, err := svc.BuildSkillScanPackage(hashPath(root), facts.ContentHash); err != nil || len(data) == 0 {
+		t.Fatalf("same version did not recover after metadata repair: %v", err)
+	}
+}
+
+func TestBuildSkillScanPackageConcurrentProfileRefresh(t *testing.T) {
+	home := t.TempDir()
+	root := filepath.Join(home, "test-skill")
+	writeSkillFiles(t, root, map[string]string{"SKILL.md": "A local test skill\n"})
+	svc := &ContinuousDiscoveryService{opts: AIDiscoveryOptions{HomeDir: home, TrackSkillScanSources: true}}
+	facts := svc.skillFacts(root, false)
+	if facts == nil || facts.ContentStatus != SkillContentOK {
+		t.Fatalf("could not discover fixture: %+v", facts)
+	}
+	testSkillScanPackageDuringProfileRefresh(t, svc, home, hashPath(root), facts.ContentHash)
+}
+
+// Full discovery replaces the profile context under scanMu while the gateway
+// packages skills asynchronously. Exercise the actual packaging reads so -race
+// also covers trust lookups in plugin registration and cache checks.
+func testSkillScanPackageDuringProfileRefresh(t *testing.T, svc *ContinuousDiscoveryService, home, pathHash, contentHash string) {
+	t.Helper()
+	started, stop, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		close(started)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			svc.scanMu.Lock()
+			svc.opts.applyPlatformHomeOwners([]discoveryHomeOwner{{Home: home}})
+			svc.scanMu.Unlock()
+			runtime.Gosched()
+		}
+	}()
+	defer func() { close(stop); <-done }()
+	<-started
+	for range 20 {
+		if data, err := svc.BuildSkillScanPackage(pathHash, contentHash); err != nil || len(data) == 0 {
+			t.Fatalf("profile refresh interrupted packaging: %v", err)
+		}
 	}
 }
 

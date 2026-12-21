@@ -154,6 +154,44 @@ func TestManagedSkillScanRetriesStartAndRecoversExpiredUpload(t *testing.T) {
 	}
 }
 
+func TestManagedSkillScanRetriesUnavailablePackage(t *testing.T) {
+	key := "endpoint-skill-entry-" + strings.Repeat("a", 64)
+	hash := "sha256:" + strings.Repeat("b", 64)
+	state := managedSkillScanState{Scope: "test", Skills: map[string]managedSkillScanCheckpoint{}}
+	var uploads, starts, packages int
+	client := &testDiscoveredSkillScanClient{
+		register: func(string, []byte, *managedaid.SkillScanDiscovery) (string, error) {
+			uploads++
+			return "upload", nil
+		},
+		start: func(string) (managedaid.SkillScanRun, error) {
+			starts++
+			return managedaid.SkillScanRun{Status: "COMPLETED"}, nil
+		},
+	}
+	run := func() error {
+		return runManagedSkillScanCycle(t.Context(), client, map[string]managedSkillScanSource{key: {hash, "skill"}}, state,
+			func() bool { return true },
+			func(next managedSkillScanState) error { state = next; return nil },
+			func(string, string) ([]byte, error) {
+				packages++
+				if packages == 1 {
+					return nil, inventory.ErrSkillScanPackageUnavailable
+				}
+				return []byte("zip"), nil
+			})
+	}
+	if err := run(); !errors.Is(err, inventory.ErrSkillScanPackageUnavailable) {
+		t.Fatalf("unavailable package error = %v", err)
+	}
+	if state.Skills[key].Rejected || uploads != 0 || starts != 0 {
+		t.Fatal("unavailable package was permanently rejected or submitted")
+	}
+	if err := run(); err != nil || uploads != 1 || starts != 1 || !state.Skills[key].terminal() {
+		t.Fatalf("same version did not resume after repair: uploads %d, starts %d, error %v", uploads, starts, err)
+	}
+}
+
 func TestManagedSkillScanCheckpointRejectsCorruptionAndScopesResume(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "scans.json")
 	if _, err := loadManagedSkillScanState(path, "first"); err != nil {

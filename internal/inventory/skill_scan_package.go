@@ -21,7 +21,8 @@ import (
 
 var (
 	// ErrSkillScanPackageUnavailable means the discovered skill can no longer
-	// be read as the requested version or exceeds discovery's size limits.
+	// be read safely as the requested version or exceeds discovery's size
+	// limits. Ownership and link metadata failures remain retryable.
 	ErrSkillScanPackageUnavailable = errors.New("skill version unavailable for packaging")
 	// ErrSkillScanPackageUnsupported means the skill cannot be represented
 	// safely as a single-skill archive.
@@ -66,18 +67,16 @@ func (s *ContinuousDiscoveryService) BuildSkillScanPackage(pathHash, expectedHas
 	if s.opts.DisableSkillContentHashes || !s.opts.TrackSkillScanSources {
 		return nil, ErrSkillScanPackageUnavailable
 	}
-	s.skillFactsMu.Lock()
-	source, ok := s.skillScanSources[skillScanSourceKey{pathHash: pathHash, contentHash: expectedHash}]
-	s.skillFactsMu.Unlock()
-	if !ok || !s.skillScanPluginCurrent(source.plugin) {
+	source, profile, ok := s.skillScanPackageContext(pathHash, expectedHash)
+	if !ok || !profile.skillScanPluginCurrent(source.plugin) {
 		return nil, ErrSkillScanPackageUnavailable
 	}
 	folder := source.folder
-	trusted := s.skillFolderTrust(folder)
+	trusted := profile.skillFolderTrust(folder)
 	opened := folder
 	var root *os.File
 	var err error
-	if source.plugin != nil && s.opts.ManagedEnterprise {
+	if source.plugin != nil && profile.opts.ManagedEnterprise {
 		root, err = safefile.OpenDirectoryNoFollow(folder)
 	} else {
 		root, opened, _, err = openSkillFolder(folder, trusted)
@@ -87,12 +86,12 @@ func (s *ContinuousDiscoveryService) BuildSkillScanPackage(pathHash, expectedHas
 	}
 	defer root.Close()
 	if !trusted(root, opened) {
-		return nil, ErrSkillScanPackageUnsupported
+		return nil, ErrSkillScanPackageUnavailable
 	}
 	archive := skillScanArchive{root: root, names: make(map[string]struct{})}
 	walk := skillHashWalk{limit: maxSkillBytes, root: opened, trusted: trusted, archive: &archive}
 	if err := walk.readDir(root, "", 0); err != nil {
-		if errors.Is(err, ErrSkillScanPackageUnsupported) || errors.Is(err, errSkillUntrusted) {
+		if errors.Is(err, ErrSkillScanPackageUnsupported) {
 			return nil, ErrSkillScanPackageUnsupported
 		}
 		return nil, ErrSkillScanPackageUnavailable
@@ -132,10 +131,29 @@ func (s *ContinuousDiscoveryService) BuildSkillScanPackage(pathHash, expectedHas
 	if err := writer.Close(); err != nil {
 		return nil, ErrSkillScanPackageUnsupported
 	}
-	if !s.skillScanPluginCurrent(source.plugin) {
+	if !profile.skillScanPluginCurrent(source.plugin) {
 		return nil, ErrSkillScanPackageUnavailable
 	}
 	return buffer.Bytes(), nil
+}
+
+// skillScanPackageContext captures the source and the profile state together,
+// using discovery's scanMu -> skillFactsMu lock order. The private service
+// holds only immutable trust inputs, including Windows profile owner records.
+// Filesystem and plugin checks use it after releasing both discovery locks.
+func (s *ContinuousDiscoveryService) skillScanPackageContext(pathHash, expectedHash string) (skillScanSource, *ContinuousDiscoveryService, bool) {
+	s.scanMu.Lock()
+	defer s.scanMu.Unlock()
+	profile := &ContinuousDiscoveryService{opts: AIDiscoveryOptions{
+		HomeDir:           s.opts.HomeDir,
+		HomeDirs:          append([]string(nil), s.opts.HomeDirs...),
+		homeOwners:        append([]discoveryHomeOwner(nil), s.opts.homeOwners...),
+		ManagedEnterprise: s.opts.ManagedEnterprise,
+	}}
+	s.skillFactsMu.Lock()
+	defer s.skillFactsMu.Unlock()
+	source, ok := s.skillScanSources[skillScanSourceKey{pathHash: pathHash, contentHash: expectedHash}]
+	return source, profile, ok
 }
 
 type skillScanFile struct {

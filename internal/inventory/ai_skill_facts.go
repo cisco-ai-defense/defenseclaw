@@ -501,7 +501,7 @@ func (walk *skillHashWalk) readEntry(parent *os.File, entry fs.DirEntry, rel str
 		}
 		if walk.archive != nil {
 			if !skillArchiveFileOwned(file, walk.archive.root) {
-				return ErrSkillScanPackageUnsupported
+				return ErrSkillScanPackageUnavailable
 			}
 			captureLimit = int(walk.limit - walk.consumed)
 		}
@@ -525,7 +525,7 @@ func (walk *skillHashWalk) readEntry(parent *os.File, entry fs.DirEntry, rel str
 		}
 		if walk.archive != nil {
 			if !skillArchiveFileOwned(current, walk.archive.root) {
-				return ErrSkillScanPackageUnsupported
+				return ErrSkillScanPackageUnavailable
 			}
 			walk.archive.addFile(rel, retained)
 		}

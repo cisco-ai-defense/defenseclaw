@@ -1,0 +1,26 @@
+# Running change summary
+
+## Secure Client skill scan forward-port and review fixes
+
+PR #1585 forward-ports `be141de` from the enterprise release branch to main.
+It preserves main's agent-install collection and runtime compatibility entries.
+The review fixes keep ownership and hard-link metadata failures retryable,
+capture an immutable profile context for asynchronous packaging, and shorten
+the operator documentation paragraphs. The config catalog is regenerated for
+the schema additions already in the port.
+
+Implementation and regression coverage are in `internal/inventory/`,
+`internal/gateway/managed_skill_scan_submission_test.go`, and
+`docs/SKILL_SCAN_PACKAGING.md`. Secure Client authorization, the off switch,
+no-follow reads, owner checks, content-hash matching and plugin-currentness
+checks remain enforced. Discovery locks are released before package I/O.
+
+Both inline review findings were reproduced before the fixes. Focused inventory
+and gateway regressions pass under `-race`; the docs Python suite passes 49
+tests. Broader verification results are recorded in the PR. No numeric PRS was
+provided by this review.
+
+The additional CMID checkpoint concern is unverified: the credential provider
+exposes token acquisition and invalidation, without a stable enrollment-owner
+identity. This change makes no re-enrollment isolation guarantee and does not
+derive checkpoint identity from a rotating token.

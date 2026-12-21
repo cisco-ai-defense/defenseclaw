@@ -20,6 +20,7 @@ const maxSkillPluginCacheEntries = 4096
 
 // skillScanPluginCurrent checks the exact registration captured at discovery.
 // It ignores unrelated plugin changes and never opens another skill's files.
+// Its receiver is the immutable profile from skillScanPackageContext.
 func (s *ContinuousDiscoveryService) skillScanPluginCurrent(plugin *installedPlugin) bool {
 	if plugin == nil {
 		return true
