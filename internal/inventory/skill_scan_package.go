@@ -96,11 +96,11 @@ func (s *ContinuousDiscoveryService) BuildSkillScanPackage(pathHash, expectedHas
 		}
 		return nil, ErrSkillScanPackageUnavailable
 	}
-	if archive.manifestName == "" {
-		return nil, ErrSkillScanPackageUnsupported
-	}
 	if walk.contentHash() != expectedHash {
 		return nil, ErrSkillScanPackageUnavailable
+	}
+	if archive.manifestName == "" {
+		return nil, ErrSkillScanPackageUnsupported
 	}
 
 	sort.Slice(archive.files, func(i, j int) bool {

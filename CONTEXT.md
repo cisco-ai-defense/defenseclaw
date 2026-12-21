@@ -5,7 +5,8 @@
 PR #1585 forward-ports `be141de` from the enterprise release branch to main.
 It preserves main's agent-install collection and runtime compatibility entries.
 The review fixes keep ownership and hard-link metadata failures retryable,
-capture an immutable profile context for asynchronous packaging, and shorten
+capture an immutable profile context for asynchronous packaging, retry a
+discovered version after its missing manifest is restored, and shorten
 the operator documentation paragraphs. The config catalog is regenerated for
 the schema additions already in the port.
 
@@ -15,8 +16,9 @@ Implementation and regression coverage are in `internal/inventory/`,
 no-follow reads, owner checks, content-hash matching and plugin-currentness
 checks remain enforced. Discovery locks are released before package I/O.
 
-Both inline review findings were reproduced before the fixes. Focused inventory
-and gateway regressions pass under `-race`; the docs Python suite passes 49
+The metadata, profile-race and missing-manifest findings were reproduced before
+their fixes. Focused inventory and gateway regressions pass under `-race`;
+the docs Python suite passes 49
 tests. Broader verification results are recorded in the PR. No numeric PRS was
 provided by this review.
 

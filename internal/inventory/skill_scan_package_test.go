@@ -290,6 +290,35 @@ func TestBuildSkillScanPackageRetriesAfterHardLinkRemoved(t *testing.T) {
 	}
 }
 
+func TestBuildSkillScanPackageRetriesAfterManifestRestored(t *testing.T) {
+	home := t.TempDir()
+	root := filepath.Join(home, "test-skill")
+	writeSkillFiles(t, root, map[string]string{
+		"SKILL.md": "A local test skill\n", "reference.txt": "Local reference\n",
+	})
+	svc := &ContinuousDiscoveryService{opts: AIDiscoveryOptions{HomeDir: home, TrackSkillScanSources: true}}
+	facts := svc.skillFacts(root, false)
+	if facts == nil || facts.ContentStatus != SkillContentOK {
+		t.Fatalf("could not discover fixture: %+v", facts)
+	}
+	manifest, saved := filepath.Join(root, "SKILL.md"), filepath.Join(home, "saved-manifest.md")
+	if err := os.Rename(manifest, saved); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := svc.BuildSkillScanPackage(hashPath(root), facts.ContentHash); data != nil || !errors.Is(err, ErrSkillScanPackageUnavailable) {
+		t.Fatalf("missing manifest returned bytes or a permanent rejection: %v", err)
+	}
+	if err := os.Rename(saved, manifest); err != nil {
+		t.Fatal(err)
+	}
+	if hash := mustHashSkill(t, root); hash != facts.ContentHash {
+		t.Fatal("restoring the manifest did not restore the discovered content hash")
+	}
+	if data, err := svc.BuildSkillScanPackage(hashPath(root), facts.ContentHash); err != nil || len(data) == 0 {
+		t.Fatalf("same version did not recover after restoring its manifest: %v", err)
+	}
+}
+
 func TestBuildSkillScanPackageConcurrentProfileRefresh(t *testing.T) {
 	home := t.TempDir()
 	root := filepath.Join(home, "test-skill")
