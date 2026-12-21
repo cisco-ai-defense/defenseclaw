@@ -63,9 +63,25 @@ func recordAgentQuarantineDecision(opts Options, sp spec) {
 }
 
 func emitAgentQuarantine(opts Options, sp spec) int {
+	code := renderAgentQuarantine(opts, sp)
+	if !opts.ManagedEnterprise || opts.renderOnly {
+		return code
+	}
+	// The denial is ready. The watchdog's failure-log claim still prevents a
+	// second record if its deadline already supplied the answer.
 	opts.answerWatch.answered()
-	// Let the watchdog's failure-log claim settle a race with its deadline.
-	recordAgentQuarantineDecision(opts, sp)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		recordAgentQuarantineDecision(opts, sp)
+	}()
+	// Secure Client hooks have no answer watchdog. Bound their audit wait as
+	// well, so a stalled recorder or account lookup cannot hold the denial.
+	waitForLog(done)
+	return code
+}
+
+func renderAgentQuarantine(opts Options, sp spec) int {
 	switch sp.connector {
 	case "claudecode":
 		if opts.Event == "PreToolUse" {

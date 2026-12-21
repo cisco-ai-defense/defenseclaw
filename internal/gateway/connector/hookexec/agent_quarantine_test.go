@@ -140,6 +140,80 @@ func TestAgentQuarantineRecordsNativeLocalDenials(t *testing.T) {
 	}
 }
 
+func TestAgentQuarantineDeniesWhenTheAuditStalls(t *testing.T) {
+	for _, stalled := range []string{"durable recorder", "failure log home"} {
+		t.Run(stalled, func(t *testing.T) {
+			release := make(chan struct{})
+			entered := make(chan struct{})
+			exited := make(chan struct{})
+			var releaseOnce sync.Once
+			unblock := func() { releaseOnce.Do(func() { close(release) }) }
+			defer unblock()
+			stall := func() {
+				close(entered)
+				<-release
+				close(exited)
+			}
+			records := make(chan managedDecisionRecord, 2)
+			result := make(chan runResult, 1)
+			go func() {
+				result <- run(t, "copilot", &stubRT{err: errors.New("gateway unavailable")}, func(opts *Options) {
+					token := "authenticated-token"
+					opts.AuthenticatedManagedToken = &token
+					opts.ManagedEnterprise, opts.SecureClient = true, true
+					opts.Stdin = strings.NewReader(`{"sessionId":"local-session","toolName":"shell","toolArgs":{"command":"private-payload-marker"}}`)
+					opts.AgentQuarantined = func(_, _ string) (int, bool) { return 2, true }
+					opts.FailureLogHome = func() string {
+						if stalled == "failure log home" {
+							stall()
+						}
+						return ""
+					}
+					opts.failureLog = &preparedFailureLog{record: func(source, marker, line string) {
+						if stalled == "durable recorder" {
+							stall()
+						}
+						records <- managedDecisionRecord{source: source, marker: marker, line: line}
+					}}
+				})
+			}()
+
+			select {
+			case <-entered:
+			case <-time.After(5 * time.Second):
+				t.Fatal("audit did not enter the stalled operation")
+			}
+			select {
+			case result := <-result:
+				if result.code != 0 || !copilotCLIDeny(result.stdout) ||
+					!strings.Contains(result.stdout, agentquarantine.Message) || strings.Count(result.stdout, "\n") != 1 {
+					t.Fatalf("exit=%d, stdout=%q, want one native Copilot quarantine denial", result.code, result.stdout)
+				}
+			case <-time.After(time.Second):
+				t.Fatal("quarantine did not answer while its audit was stalled")
+			}
+			unblock()
+			select {
+			case <-exited:
+			case <-time.After(5 * time.Second):
+				t.Fatal("stalled operation did not resume")
+			}
+			select {
+			case record := <-records:
+				requireOneManagedRecord(t, []managedDecisionRecord{record}, managed.MarkerDegraded, `category="policy"`, `decision="block"`, `fail_mode="closed"`)
+				requireManagedRecordReason(t, []managedDecisionRecord{record}, agentquarantine.Message)
+			case <-time.After(5 * time.Second):
+				t.Fatal("audit did not record the local denial after resuming")
+			}
+			select {
+			case extra := <-records:
+				t.Fatalf("recorded the quarantine twice: %+v", extra)
+			default:
+			}
+		})
+	}
+}
+
 func TestAgentQuarantineSkipsLifecycleAndOtherDeploymentModes(t *testing.T) {
 	sp, _ := specFor("codex")
 	check := func(connector, event string) (int, bool) {
