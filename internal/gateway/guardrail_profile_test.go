@@ -1482,9 +1482,18 @@ func TestGroupCheckThatRanOutOfTimeIsRetriedSoon(t *testing.T) {
 	t.Cleanup(func() { profileGroupCheckBudget = saved })
 	var slow atomic.Bool
 	slow.Store(true)
+	// answer holds the directory's answer until the test has seen the retry
+	// pass running: a pass that answers at once can finish, and clear
+	// running, before the test looks (a Windows CI flake).
+	answer := make(chan struct{})
 	exists := func(ctx context.Context, name string) (bool, error) {
 		if slow.Load() {
 			<-ctx.Done()
+			return false, ctx.Err()
+		}
+		select {
+		case <-answer:
+		case <-ctx.Done():
 			return false, ctx.Err()
 		}
 		return name == "devs@corp.example.com", nil
@@ -1500,6 +1509,10 @@ func TestGroupCheckThatRanOutOfTimeIsRetriedSoon(t *testing.T) {
 		t.Fatalf("first pass = %q; want the incomplete-check note", first)
 	}
 	slow.Store(false)
+	// The retry pass waits on answer, so its budget must outlast the time
+	// the test takes to look at it on a loaded runner; the first pass, which
+	// ran out of its 50 ms, is over.
+	profileGroupCheckBudget = time.Minute
 	set.groupCheck.mu.Lock()
 	set.groupCheck.checkedAt = set.groupCheck.checkedAt.Add(-profileGroupCheckRetry - time.Second)
 	set.groupCheck.mu.Unlock()
@@ -1508,8 +1521,10 @@ func TestGroupCheckThatRanOutOfTimeIsRetriedSoon(t *testing.T) {
 	running := set.groupCheck.running
 	set.groupCheck.mu.Unlock()
 	if running == nil {
+		close(answer)
 		t.Fatal("an incomplete pass older than profileGroupCheckRetry must start a new pass")
 	}
+	close(answer)
 	<-running
 	got := set.unknownGroupWarningsWith(exists, nil, nil, unmatched, health, 0)
 	if len(got) != 1 || !strings.Contains(got[0], `assignment 2: group "renamed@corp.example.com" is not known to this host`) {

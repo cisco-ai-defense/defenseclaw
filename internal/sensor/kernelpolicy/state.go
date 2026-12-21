@@ -283,6 +283,9 @@ type FileState struct {
 	// stream).
 	CustomerPolicies []CustomerPolicy `json:"customer_policies,omitempty"`
 	CustomerEvents   *CustomerEvents  `json:"customer_events,omitempty"`
+	// Emergency is the Emergency Stop's kernel layer (emergency.go); absent
+	// while no stop is engaged.
+	Emergency *EmergencyStatus `json:"emergency_stop,omitempty"`
 	// ConfirmedSessions are the live agent sessions ("pid:start ticks")
 	// whose start Tetragon reported on the event stream. Only those count as
 	// anchored by the binaries anchor (GAP-0166); keeping them here carries

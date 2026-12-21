@@ -282,13 +282,20 @@ func boundedClosedLinkCall(t *testing.T, count, pad int) func(home, project stri
 			}
 		}
 		// Four folders, then "/f000" and the longest pad of one name.
-		width := (boundedOperandPathBytes - len(project) - 4*3 - len("/f000") - boundedPadPerName) / 4
+		// Distribute any remainder across the first folders so every project
+		// path length produces the exact same redirect path length.
+		total := boundedOperandPathBytes - len(project) - 4*3 - len("/f000") - boundedPadPerName
+		width, rem := total/4, total%4
 		if width < 1 || width > 200 {
 			t.Fatalf("the project path %q leaves no usable folder name size (%d)", project, width)
 		}
 		filler := project
 		for part := 0; part < 4; part++ {
-			filler = filepath.Join(filler, fmt.Sprintf("d%d", part)+strings.Repeat("q", width))
+			extra := 0
+			if part < rem {
+				extra = 1
+			}
+			filler = filepath.Join(filler, fmt.Sprintf("d%d", part)+strings.Repeat("q", width+extra))
 		}
 		if err := os.MkdirAll(filler, 0o700); err != nil {
 			t.Fatal(err)

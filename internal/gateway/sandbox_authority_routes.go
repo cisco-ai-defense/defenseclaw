@@ -26,6 +26,7 @@ import (
 	"reflect"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -680,6 +681,14 @@ func (a *APIServer) handleSandboxResolve(w http.ResponseWriter, r *http.Request)
 	}
 	attempt.Profile, attempt.ProfileMatch, attempt.MatchedGroup = match.decision.Name, match.decision.Match, match.decision.MatchedGroup
 	attempt.ProfileDigest, attempt.Provisional = match.decision.Digest, match.provisional
+	// No new sandbox while Emergency Stop covers the caller (halt and up,
+	// or the fail-closed state): recorded like every refused resolution.
+	esSubject := sandboxEmergencySubject{uid: peer.UID, user: accountName, connector: req.Connector, profile: match.decision.Name}
+	if dec, covered := a.sandboxEmergencyDecision(r.Context(), cfg, esSubject); covered {
+		a.emergencyStop.recordSandboxEnforcement(r.Context(), "resolve", req.Connector, strconv.Itoa(peer.UID), "blocked", dec)
+		refuse(sandboxrelay.ReasonEmergencyStop, sandboxapi.EmergencyStopMessage(sandboxEmergencyWhy(dec)), baseAccess)
+		return
+	}
 	floor, floorDigest, err := sandboxFloorFor(cfg, match.decision.Name)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "[sandbox-authority] floor uid=%d profile=%q: %v\n", peer.UID, match.decision.Name, err)
@@ -847,6 +856,14 @@ func (a *APIServer) handleSandboxBind(w http.ResponseWriter, r *http.Request) {
 		writeSandboxRefusal(w, http.StatusBadRequest, "invalid_request", sandboxTextBadRequest)
 		return
 	}
+	// Emergency Stop engaged between the resolve and the bind: the daemon
+	// deletes the sandbox it just created, which never ran its agent.
+	esSubject := sandboxEmergencySubjectOf(reg)
+	esSubject.sandbox = req.SandboxName
+	if dec, covered := a.sandboxEmergencyDecision(r.Context(), a.liveBaseConfig(r.Context()), esSubject); covered {
+		a.refuseSandboxEmergency(r.Context(), w, "bind", esSubject, dec)
+		return
+	}
 	live, err := auth.store.Bind(peer.UID, reg.ID, req)
 	switch {
 	case err == nil:
@@ -962,6 +979,13 @@ func (a *APIServer) handleSandboxRestart(w http.ResponseWriter, r *http.Request)
 	}
 	if reg = a.sandboxRematchIfDue(r.Context(), auth, peer, reg); reg.State == sandboxreg.StateRevoked {
 		writeSandboxReason(w, sandboxrelay.ReasonRegistrationRevoked, sandboxRevokedText(auth, reg))
+		return
+	}
+	// A sandbox Emergency Stop covers does not start again; its
+	// registration stays as it is (410 ReasonEmergencyStop is no
+	// revocation), so it starts once the stop is released.
+	if dec, covered := a.sandboxEmergencyDecision(r.Context(), a.liveBaseConfig(r.Context()), sandboxEmergencySubjectOf(reg)); covered {
+		a.refuseSandboxEmergency(r.Context(), w, "restart", sandboxEmergencySubjectOf(reg), dec)
 		return
 	}
 	facts, _ := sandboxPeerDirectory(r.Context(), peer.UID, sandboxResolveWait)
@@ -1092,6 +1116,17 @@ func (a *APIServer) serveSandboxCurrent(w http.ResponseWriter, r *http.Request, 
 	}
 	minProfile := floor.MinProfile
 	current.MinProfile = &minProfile
+	// Emergency Stop: a reversible suspension, never a revocation. The
+	// floor and the registration stay; the daemon (contract 3) cuts the
+	// sandbox's egress, open tunnels included, and with Stop stops it. The
+	// generation moves with the suspension both ways, so the daemon's next
+	// relayed answer or confirmation polls again (sandboxSuspendedGeneration).
+	if reg.State != sandboxreg.StateRevoked {
+		if dec, covered := a.sandboxEmergencyDecision(r.Context(), cfg, sandboxEmergencySubjectOf(reg)); covered {
+			current.Suspended = sandboxSuspendedPolicy(dec)
+			current.Generation = sandboxSuspendedGeneration(current.Generation, current.Suspended)
+		}
+	}
 	switch {
 	case reg.State == sandboxreg.StateRevoked:
 		current.Revoked, current.RevokedReason = true, sandboxRevokedText(auth, reg)

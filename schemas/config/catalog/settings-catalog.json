@@ -6,29 +6,29 @@
     "baseline_release": "1.0.12",
     "schema_path": "schemas/config/v8/defenseclaw-config.schema.json",
     "schema_id": "https://schemas.defenseclaw.dev/config/v9/defenseclaw-config.schema.json",
-    "schema_sha256": "bbb84a75d8bd28957beab05be24f2a777694b37913611b72da492f44cda318a0",
+    "schema_sha256": "faaeb7bb43bfeb8b0c32689219bf4f614147065c9e0344a11685ea5dfe0beb0c",
     "config_version": 10,
     "managed_bundle_config_version": 9,
     "counts": {
-      "settings": 1919,
-      "leaves": 1862,
+      "settings": 1925,
+      "leaves": 1868,
       "object_lists": 57,
       "scope": {
         "both": 174,
-        "machine": 1623,
+        "machine": 1629,
         "profile": 122
       },
       "locked": {
         "device_identity": 13,
         "env_secret": 9,
         "inline_secret": 9,
-        "none": 1699,
+        "none": 1705,
         "pinned": 7,
         "removed_in_version": 62,
         "unsupported_config_version": 101,
         "wrong_sandbox_scope": 19
       },
-      "unreleased": 10
+      "unreleased": 16
     }
   },
   "settings": [
@@ -10550,6 +10550,166 @@
       "locked_reason": null,
       "owner_overlay_allowed": true,
       "min_product_version": "1.0.0",
+      "removed_in": null,
+      "secret_reference": false,
+      "deprecated": false
+    },
+    {
+      "path": "emergency_stop.enabled",
+      "kind": "boolean",
+      "type": "boolean",
+      "value_schema": {
+        "default": true,
+        "description": "Whether local emergency-stop directives may be engaged. Defaults to true.",
+        "type": "boolean"
+      },
+      "default": true,
+      "description": "Whether local emergency-stop directives may be engaged. Defaults to true.",
+      "scope": "machine",
+      "config_versions": [
+        8,
+        9,
+        10
+      ],
+      "locked_reason": null,
+      "owner_overlay_allowed": false,
+      "min_product_version": null,
+      "removed_in": null,
+      "secret_reference": false,
+      "deprecated": false
+    },
+    {
+      "path": "emergency_stop.layers.egress",
+      "kind": "enum",
+      "type": "string",
+      "value_schema": {
+        "$ref": "#/$defs/emergencyStopLayerMode",
+        "default": "off",
+        "description": "Apply optional isolated host egress containment when supported (auto or off; default off)."
+      },
+      "default": "off",
+      "enum": [
+        "auto",
+        "off"
+      ],
+      "description": "Apply optional isolated host egress containment when supported (auto or off; default off).",
+      "scope": "machine",
+      "config_versions": [
+        8,
+        9,
+        10
+      ],
+      "locked_reason": null,
+      "owner_overlay_allowed": false,
+      "min_product_version": null,
+      "removed_in": null,
+      "secret_reference": false,
+      "deprecated": false
+    },
+    {
+      "path": "emergency_stop.layers.kernel",
+      "kind": "enum",
+      "type": "string",
+      "value_schema": {
+        "$ref": "#/$defs/emergencyStopLayerMode",
+        "default": "auto",
+        "description": "Apply Linux Tetragon BPF-LSM emergency exec-deny policy when supported (auto or off)."
+      },
+      "default": "auto",
+      "enum": [
+        "auto",
+        "off"
+      ],
+      "description": "Apply Linux Tetragon BPF-LSM emergency exec-deny policy when supported (auto or off).",
+      "scope": "machine",
+      "config_versions": [
+        8,
+        9,
+        10
+      ],
+      "locked_reason": null,
+      "owner_overlay_allowed": false,
+      "min_product_version": null,
+      "removed_in": null,
+      "secret_reference": false,
+      "deprecated": false
+    },
+    {
+      "path": "emergency_stop.layers.process",
+      "kind": "enum",
+      "type": "string",
+      "value_schema": {
+        "$ref": "#/$defs/emergencyStopLayerMode",
+        "default": "auto",
+        "description": "Continuously freeze or terminate verified host CLI agent processes on contain/terminate stops (auto or off)."
+      },
+      "default": "auto",
+      "enum": [
+        "auto",
+        "off"
+      ],
+      "description": "Continuously freeze or terminate verified host CLI agent processes on contain/terminate stops (auto or off).",
+      "scope": "machine",
+      "config_versions": [
+        8,
+        9,
+        10
+      ],
+      "locked_reason": null,
+      "owner_overlay_allowed": false,
+      "min_product_version": null,
+      "removed_in": null,
+      "secret_reference": false,
+      "deprecated": false
+    },
+    {
+      "path": "emergency_stop.layers.sandbox",
+      "kind": "enum",
+      "type": "string",
+      "value_schema": {
+        "$ref": "#/$defs/emergencyStopLayerMode",
+        "default": "auto",
+        "description": "Suspend and stop OpenShell and Box sandboxes on emergency stop (auto or off)."
+      },
+      "default": "auto",
+      "enum": [
+        "auto",
+        "off"
+      ],
+      "description": "Suspend and stop OpenShell and Box sandboxes on emergency stop (auto or off).",
+      "scope": "machine",
+      "config_versions": [
+        8,
+        9,
+        10
+      ],
+      "locked_reason": null,
+      "owner_overlay_allowed": false,
+      "min_product_version": null,
+      "removed_in": null,
+      "secret_reference": false,
+      "deprecated": false
+    },
+    {
+      "path": "emergency_stop.signed_inbox",
+      "kind": "boolean",
+      "type": "boolean",
+      "value_schema": {
+        "default": false,
+        "description": "Whether to ingest signed drop-in emergency-stop directives from the local inbox directory.",
+        "type": "boolean"
+      },
+      "default": false,
+      "description": "Whether to ingest signed drop-in emergency-stop directives from the local inbox directory.",
+      "scope": "machine",
+      "config_versions": [
+        8,
+        9,
+        10
+      ],
+      "locked_reason": null,
+      "owner_overlay_allowed": false,
+      "min_product_version": null,
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -53726,6 +53886,58 @@
       "enum": [
         "restricted",
         "full"
+      ],
+      "type": "string"
+    },
+    "emergencyStop": {
+      "additionalProperties": false,
+      "description": "Local Emergency Stop controls. Engaged directives are stored outside config.yaml in the host emergency-stop store.",
+      "properties": {
+        "enabled": {
+          "default": true,
+          "description": "Whether local emergency-stop directives may be engaged. Defaults to true.",
+          "type": "boolean"
+        },
+        "layers": {
+          "additionalProperties": false,
+          "description": "Per-layer switches for local emergency-stop enforcement.",
+          "properties": {
+            "egress": {
+              "$ref": "#/$defs/emergencyStopLayerMode",
+              "default": "off",
+              "description": "Apply optional isolated host egress containment when supported (auto or off; default off)."
+            },
+            "kernel": {
+              "$ref": "#/$defs/emergencyStopLayerMode",
+              "default": "auto",
+              "description": "Apply Linux Tetragon BPF-LSM emergency exec-deny policy when supported (auto or off)."
+            },
+            "process": {
+              "$ref": "#/$defs/emergencyStopLayerMode",
+              "default": "auto",
+              "description": "Continuously freeze or terminate verified host CLI agent processes on contain/terminate stops (auto or off)."
+            },
+            "sandbox": {
+              "$ref": "#/$defs/emergencyStopLayerMode",
+              "default": "auto",
+              "description": "Suspend and stop OpenShell and Box sandboxes on emergency stop (auto or off)."
+            }
+          },
+          "type": "object"
+        },
+        "signed_inbox": {
+          "default": false,
+          "description": "Whether to ingest signed drop-in emergency-stop directives from the local inbox directory.",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "emergencyStopLayerMode": {
+      "description": "Whether an emergency-stop enforcement layer runs automatically when supported (auto) or stays off (off).",
+      "enum": [
+        "auto",
+        "off"
       ],
       "type": "string"
     },

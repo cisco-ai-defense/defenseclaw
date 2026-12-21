@@ -43,6 +43,14 @@ from defenseclaw.alert_semantics import (
     ALERT_LEGACY_FINDING_ACTIONS,
     ALERT_NON_ALLOW_OUTCOMES,
 )
+from defenseclaw.audit_actions import (
+    ACTION_EMERGENCY_STOP_ENFORCED,
+    ACTION_EMERGENCY_STOP_ENGAGE,
+    ACTION_EMERGENCY_STOP_EXPIRE,
+    ACTION_EMERGENCY_STOP_INVALID,
+    ACTION_EMERGENCY_STOP_REFUSE,
+    ACTION_EMERGENCY_STOP_RELEASE,
+)
 from defenseclaw.hook_metrics import (
     CONNECTOR_HOOK_ACTION,
     CONNECTOR_HOOK_SYNTHETIC_ACTION,
@@ -1513,6 +1521,45 @@ class Store:
             ELSE COALESCE(severity, 'INFO')
         END"""
 
+    # Emergency Stop lifecycle rows (internal/gateway/emergency_stop.go). The
+    # gateway files them as compliance activity, so no bucket rule below
+    # reaches them; an operator still needs every engage, release, expiry,
+    # refusal and invalid store in the alerts list.
+    _EMERGENCY_STOP_ALERT_ACTIONS = (
+        ACTION_EMERGENCY_STOP_ENGAGE,
+        ACTION_EMERGENCY_STOP_RELEASE,
+        ACTION_EMERGENCY_STOP_EXPIRE,
+        ACTION_EMERGENCY_STOP_REFUSE,
+        ACTION_EMERGENCY_STOP_INVALID,
+        ACTION_EMERGENCY_STOP_ENFORCED,
+    )
+    # The rule id every Emergency Stop layer writes into its block rows
+    # (internal/emergencystop/directive.go RuleID).
+    _EMERGENCY_STOP_RULE_ID = "EMERGENCY-STOP"
+
+    def _emergency_stop_alert_clause(self, columns: frozenset[str], *, actionable: bool, severity_clause: str) -> str:
+        """Emergency Stop rows: its lifecycle actions, and blocks it made.
+
+        A lifecycle row is an alert at any severity (a release is INFO, and
+        is the all-clear for the engage it ends); the actionable view keeps
+        only the actionable severities. A block row of another action (a
+        disabled connector's hook, a direct inspect, a hook's outage latch)
+        names the rule in its details; an allow there (a lifecycle event let
+        through so the agent can stop) is not an alert.
+        """
+
+        lifecycle = f"LOWER(COALESCE(action, '')) IN ({self._sql_string_values(self._EMERGENCY_STOP_ALERT_ACTIONS)})"
+        if actionable:
+            lifecycle = f"({lifecycle} AND {severity_clause})"
+        if "details" not in columns:
+            return lifecycle
+        enforced = f"""(
+            instr(COALESCE(details, ''), '{self._EMERGENCY_STOP_RULE_ID}') > 0
+            AND instr(LOWER(COALESCE(details, '')), 'action=allow') = 0
+            AND {severity_clause}
+        )"""
+        return f"({lifecycle} OR {enforced})"
+
     def _alert_where_clause(self, *, actionable: bool) -> str:
         """Build the one alert-eligibility predicate used by lists/counts.
 
@@ -1530,6 +1577,9 @@ class Store:
 
         legacy_explicit = self._legacy_explicit_alert_clause(columns)
         connector_hook = self._connector_hook_alert_clause(columns)
+        emergency_stop = self._emergency_stop_alert_clause(
+            columns, actionable=actionable, severity_clause=severity_clause
+        )
         legacy_actions = self._sql_string_values(ALERT_LEGACY_FINDING_ACTIONS)
         legacy_finding = f"""(
             {severity_clause}
@@ -1586,10 +1636,10 @@ class Store:
             )"""
             eligible = (
                 f"({finding} OR {canonical_action} OR {connector_hook} "
-                f"OR {health_failure} OR {legacy} OR {compat_finding})"
+                f"OR {health_failure} OR {legacy} OR {compat_finding} OR {emergency_stop})"
             )
         else:
-            eligible = f"({legacy_finding} OR {legacy_explicit})"
+            eligible = f"({legacy_finding} OR {legacy_explicit} OR {emergency_stop})"
 
         predicates = [eligible, "action NOT LIKE 'dismiss%'"]
         if "request_id" in columns:

@@ -82,11 +82,19 @@ func processExists(pid int) bool {
 		// An unreaped zombie still accepts signal 0. It has already exited, and
 		// waiting for PID 1 to reap it can make gateway stop time out in a
 		// container. Only a positively identified Z state overrides signal 0.
-		if stat, readErr := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid)); readErr == nil {
+		stat, readErr := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+		if readErr == nil {
 			endComm := strings.LastIndexByte(string(stat), ')')
 			if endComm >= 0 && endComm+2 < len(stat) && stat[endComm+2] == 'Z' {
 				return false
 			}
+		} else if again := proc.Signal(syscall.Signal(0)); again != nil && !errors.Is(again, syscall.EPERM) {
+			// The zombie was reaped between signal 0 and the read (the
+			// Start exit-watcher's cmd.Wait does that at any moment): the
+			// process is gone. Asking again, rather than reading a failed
+			// read as "running", keeps an unreadable /proc entry of a live
+			// process (hidepid) counted as running.
+			return false
 		}
 	}
 	return true

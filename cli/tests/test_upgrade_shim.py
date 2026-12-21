@@ -3805,9 +3805,9 @@ def test_recovery_watcher_puts_the_packs_back_after_a_failure_and_leaves_an_edit
     assert (done_backup / "default").is_dir()
 
 
-@pytest.mark.parametrize("target", [(1, 0, 9), (1, 0, 10), (1, 0, 11), (1, 0, 12)])
+@pytest.mark.parametrize("target", [(1, 0, 9), (1, 0, 10), (1, 0, 11), (1, 0, 12), (1, 0, 13)])
 @pytest.mark.parametrize("interval", [0, 300])
 def test_downgrade_sets_aside_endpoint_config_poll_interval(target: tuple[int, int, int], interval: int) -> None:
     config = {"cisco_ai_defense": {"endpoint": "https://inspect.example.cisco.com", "config_poll_interval_seconds": interval}}
     assert upgrade_shim.newer_config_values(config, target) == {"cisco_ai_defense.config_poll_interval_seconds": interval}
-    assert upgrade_shim.newer_config_values(config, (1, 0, 13)) == {}
+    assert upgrade_shim.newer_config_values(config, (1, 0, 14)) == {}

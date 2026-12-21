@@ -1168,9 +1168,14 @@ func (a *APIServer) handleAgentHook(connectorName string) http.HandlerFunc {
 			req.ToolCallUnparsed = copilotCallsUnproven(req, nativeCalls, writeProofCWD,
 				hookActiveHome(r.Context()), copilotManagedPatchEvidence(r.Context()))
 		}
+		// Local Emergency Stop pre-gate runs before profile refusal and all
+		// evaluation lanes, flowing through finalizeAgentHookAnswer.
+		resp, gated := a.emergencyStopHook(ctx, profile, connectorName, req, b, payload, nativeCalls)
 		// An uncertain identity refuses before any profile-specific gate can
 		// replace its missing-fact explanation.
-		resp, gated := a.refuseProfileHook(ctx, profile, connectorName, req, b, payload)
+		if !gated {
+			resp, gated = a.refuseProfileHook(ctx, profile, connectorName, req, b, payload)
+		}
 		// An unparsed call is answered without evaluation. Its block stands
 		// at once; any other answer (the observe allow of an unreadable
 		// Copilot call) is given only after the live require-sandbox gate,

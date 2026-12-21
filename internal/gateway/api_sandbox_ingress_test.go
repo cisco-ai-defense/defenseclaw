@@ -1226,6 +1226,7 @@ func mainAPIRoutePaths(t *testing.T) []string {
 		"/policy/evaluate", "/policy/reload", "/skills", "/mcps", "/tools/catalog",
 		"/v1/skill/scan", "/v1/plugin/scan", "/v1/mcp/scan", "/v1/skill/fetch", "/v1/guardrail/event",
 		"/v1/guardrail/evaluate", "/v1/guardrail/secret-flow", "/v1/guardrail/config", "/api/v1/guardrail/profiles/resolve", identityRefreshPath,
+		emergencyStopAPIPath, emergencyStopAdminReloadPath, managedEmergencyStopEnforcementPath,
 		"/api/v1/acp/challenge", "/api/v1/acp/evaluate",
 		"/v1/acp/catalog", "/v1/acp/profiles", "/api/v1/inspect/tool", "/api/v1/inspect/request",
 		"/api/v1/inspect/response", "/api/v1/inspect/tool-response", "/api/v1/scan/code", openClawRuntimePath,
@@ -1286,6 +1287,9 @@ func routesRegisteredInRun(t *testing.T) []string {
 		"destinationtest.EndpointPath":                  destinationtest.EndpointPath,
 		"enterprisepolicy.ForeignHookSessionPathPrefix": enterprisepolicy.ForeignHookSessionPathPrefix,
 		"identityRefreshPath":                           identityRefreshPath,
+		"emergencyStopAPIPath":                          emergencyStopAPIPath,
+		"emergencyStopAdminReloadPath":                  emergencyStopAdminReloadPath,
+		"managedEmergencyStopEnforcementPath":           managedEmergencyStopEnforcementPath,
 		"openClawRuntimePath":                           openClawRuntimePath,
 	}
 	var resolve func(ast.Expr) string

@@ -1441,6 +1441,23 @@ func managedPluginLifecycleMarker(opts SetupOpts) string {
 	return layout.LifecycleMarkerPath
 }
 
+// managedPluginEmergencyLatch returns the standalone managed zero-PII
+// Emergency Stop outage latch path when opts targets a standalone managed
+// deployment, or "" for per-user, sandbox, or Secure Client installs.
+func managedPluginEmergencyLatch(opts SetupOpts) string {
+	if !opts.ManagedEnterprise || pluginSecureClientProfile(opts) {
+		return ""
+	}
+	if socket, _ := managedPluginHookSocket(opts); socket != "" {
+		layout, err := managed.StandaloneLayoutFor(runtime.GOOS)
+		if err != nil || socket != layout.HookSocketPath {
+			return ""
+		}
+		return layout.EmergencyStopLatchPath
+	}
+	return managedWindowsEmergencyLatchPath(managedPluginInstallMarker(opts))
+}
+
 // managedPluginForeignHookGuard returns the administrator-owned hook binary
 // a standalone managed plugin runs for the foreign-hook guard, or "" for
 // any other install.
@@ -1552,6 +1569,7 @@ func (c *hookOnlyConnector) renderPluginArtifact(opts SetupOpts) ([]byte, error)
 		ForeignHookGuardJS:  javaScriptStringContent(managedPluginForeignHookGuard(opts)),
 		InstallMarkerJS:     javaScriptStringContent(managedPluginInstallMarker(opts)),
 		LifecycleMarkerJS:   javaScriptStringContent(managedPluginLifecycleMarker(opts)),
+		EmergencyLatchJS:    javaScriptStringContent(managedPluginEmergencyLatch(opts)),
 		ListenerProofJS:     managedPluginListenerProofJS(opts),
 		WindowsPowerShellJS: javaScriptStringContent(windowsSystemPowerShellExe()),
 		FailMode:            failMode,

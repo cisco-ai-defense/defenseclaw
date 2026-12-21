@@ -379,6 +379,9 @@ func (a *APIServer) copilotDedupePolicy(ctx context.Context) string {
 	if resolved := resolvedGuardrailProfileFrom(ctx); resolved != nil {
 		parts = append(parts, resolved.decision.Name, resolved.decision.Digest, resolved.decision.Refused)
 	}
+	if epoch := a.emergencyStopEpoch(); epoch > 0 {
+		parts = append(parts, "es:"+strconv.FormatUint(epoch, 10))
+	}
 	return strings.Join(parts, "\x00")
 }
 
@@ -398,6 +401,9 @@ func (a *APIServer) copilotDedupeReplayable(ctx context.Context, connectorName s
 		}
 	}()
 	if a.profileRefused(ctx) != "" {
+		return false
+	}
+	if a.emergencyStop != nil && a.emergencyStop.Snapshot() != nil {
 		return false
 	}
 	cwd := req.ReportedCWD

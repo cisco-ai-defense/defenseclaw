@@ -1107,7 +1107,7 @@ def status_cmd(app: AppContext, connector_flag: str | None, as_json: bool = Fals
             else True
         )
         # A connector only enforces when the GLOBAL guardrail is on AND it
-        # has not been individually disabled. Folding the global kill switch
+        # has not been individually disabled. Folding the global off switch
         # in here stops the roster from rendering a green "enabled" connector
         # while the top-level line (and the gateway, which tears every
         # connector down when guardrail.enabled is false) report it off.
@@ -1285,8 +1285,8 @@ def disable_cmd(
 ) -> None:
     """Disable the LLM guardrail and run connector teardown.
 
-    Without ``--connector`` this is the global kill switch: it sets
-    ``guardrail.enabled = false`` in ~/.defenseclaw/config.yaml and (when
+    Without ``--connector`` this turns inspection off for every connector:
+    it sets ``guardrail.enabled = false`` in ~/.defenseclaw/config.yaml and (when
     --restart is on, the default) restarts the gateway so the sidecar boot
     path runs ``Connector.Teardown`` for EVERY active connector.
 

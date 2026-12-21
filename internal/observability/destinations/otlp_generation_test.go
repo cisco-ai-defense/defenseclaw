@@ -144,12 +144,20 @@ func traceSend(name, endpoint string, buckets []observability.Bucket) config.Obs
 		},
 		TLS:           config.ObservabilityV8TLSSource{Insecure: true},
 		NetworkSafety: config.ObservabilityV8NetworkSafetySource{AllowPrivateNetworks: true},
-		// Keep the generated root/child release canary in one batch under the
-		// race detector. Tests that exercise split acknowledgement set the
-		// maximum batch size to one explicitly.
-		Batch: config.ObservabilityV8BatchSource{ScheduledDelayMS: 100},
+		// Export only when the test flushes (the canary's ForceFlush, Drain,
+		// shutdown). The trace processor exports whatever is queued on every
+		// ScheduledDelay tick, so a tick landing between the canary's child
+		// and root span ends sent them in two requests: a short delay made
+		// the root/child pair, and so the request count and acknowledgement,
+		// depend on scheduling. Tests that exercise split acknowledgement set
+		// the maximum batch size to one explicitly.
+		Batch: config.ObservabilityV8BatchSource{ScheduledDelayMS: traceSendScheduledDelayMS},
 	}
 }
+
+// traceSendScheduledDelayMS is the longest batch delay the plan compiler
+// accepts: no tick fires while a test runs.
+const traceSendScheduledDelayMS = 600_000
 
 func metricSend(name, endpoint string, buckets []observability.Bucket) config.ObservabilityV8DestinationSource {
 	return config.ObservabilityV8DestinationSource{
@@ -1373,7 +1381,8 @@ func TestOTLPGenerationAssemblerKeepsReloadGenerationsIsolated(t *testing.T) {
 	}
 
 	secondDestination := traceSend("reload-traces", server.URL, generationCanaryBuckets())
-	secondDestination.Batch.ScheduledDelayMS = 200
+	// A different batch delay makes the second plan a new generation.
+	secondDestination.Batch.ScheduledDelayMS = traceSendScheduledDelayMS / 2
 	secondPlan := compileGenerationRuntimePlan(t, directory, secondDestination)
 	result, reloadErr := manager.Reload(t.Context(), runtimegraph.ConfigFromPlan(secondPlan, false))
 	if reloadErr != nil || result.Status() != runtimegraph.ReloadApplied {

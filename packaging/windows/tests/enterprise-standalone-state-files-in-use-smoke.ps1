@@ -284,6 +284,23 @@ Start-Sleep -Milliseconds $HoldMilliseconds
             $layout = New-TestState 'hook-shares-delete'
             $layout.HookPath = [IO.Path]::Combine($layout.BinDirectory, 'defenseclaw-hook.exe')
             $reader = Start-TestReader $layout.HookPath 120000 'ReadWrite, Delete'
+            # The hook was written a moment ago and the reader has just opened
+            # it, so a scanner on a busy runner can still hold it briefly
+            # without delete sharing. The check then rightly asks Restart
+            # Manager, which took 9 s once. Time it only when the reader is the
+            # one holder left, which the delete probe shows.
+            $settle = [Diagnostics.Stopwatch]::StartNew()
+            $settled = $false
+            while ($settle.ElapsedMilliseconds -lt 30000) {
+                if (Test-DefenseClawHookSharesDelete -Path ([string]$layout.HookPath)) {
+                    $settled = $true
+                    break
+                }
+                Microsoft.PowerShell.Utility\Start-Sleep -Milliseconds 100
+            }
+            if (-not $settled) {
+                $failures.Add('a hook held only with delete sharing never passed the delete probe in 30 s')
+            }
             $clock = [Diagnostics.Stopwatch]::StartNew()
             Test-Accepted 'hook held with delete sharing' { Assert-DefenseClawHookNotHeld -Layout $layout -TimeoutSeconds 3 }
             if ($clock.ElapsedMilliseconds -ge 3000) {

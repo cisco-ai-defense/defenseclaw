@@ -211,6 +211,9 @@ func (a *APIServer) handleInspectRequest(w http.ResponseWriter, r *http.Request)
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
+	if a.emergencyStopInspect(w, r, "/api/v1/inspect/request", "inspect-request-block", "pre-request", "") {
+		return
+	}
 	if a.refuseProfileInspect(w, r, "/api/v1/inspect/request", "inspect-request-block", "pre-request") {
 		return
 	}
@@ -322,6 +325,9 @@ func (a *APIServer) handleInspectResponse(w http.ResponseWriter, r *http.Request
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
+	if a.emergencyStopInspect(w, r, "/api/v1/inspect/response", "inspect-response-block", "post-response", "") {
+		return
+	}
 	if a.refuseProfileInspect(w, r, "/api/v1/inspect/response", "inspect-response-block", "post-response") {
 		return
 	}
@@ -416,6 +422,9 @@ func (a *APIServer) handleInspectToolResponse(w http.ResponseWriter, r *http.Req
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
+	if a.emergencyStopInspect(w, r, "/api/v1/inspect/tool-response", "inspect-tool-response-block", "tool", "") {
+		return
+	}
 	if a.refuseProfileInspect(w, r, "/api/v1/inspect/tool-response", "inspect-tool-response-block", "tool") {
 		return
 	}
@@ -427,6 +436,9 @@ func (a *APIServer) handleInspectToolResponse(w http.ResponseWriter, r *http.Req
 	}
 	if req.Tool == "" {
 		a.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "tool is required"})
+		return
+	}
+	if a.emergencyStopInspect(w, r, "/api/v1/inspect/tool-response", "inspect-tool-response-block", req.Tool, req.Tool) {
 		return
 	}
 

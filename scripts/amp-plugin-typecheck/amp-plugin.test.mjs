@@ -31,6 +31,7 @@ async function renderAmpPlugin(values = {}) {
 		.replaceAll("{{.ForeignHookGuardJS}}", values.foreignGuard ?? "")
 		.replaceAll("{{.InstallMarkerJS}}", values.installMarker ?? "")
 		.replaceAll("{{.LifecycleMarkerJS}}", values.lifecycleMarker ?? "")
+		.replaceAll("{{.EmergencyLatchJS}}", values.emergencyLatch ?? "")
 		.replaceAll("{{.ListenerProofJS}}", values.listenerProof ?? "")
 		.replaceAll("{{.WindowsPowerShellJS}}", values.windowsPowerShell ?? "C:\\\\Windows\\\\System32\\\\WindowsPowerShell\\\\v1.0\\\\powershell.exe")
 		// perUserPluginGatewayBinary: "" keeps the .gateway-helper record (install.sh, install.ps1).

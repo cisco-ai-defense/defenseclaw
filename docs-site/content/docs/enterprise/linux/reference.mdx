@@ -138,7 +138,7 @@ devices and `/tmp`, `ProtectProc=invisible`, no SUID or namespace changes, and t
 | Service | Capability bounding set |
 | --- | --- |
 | Gateway | Empty |
-| Guardian | `CAP_CHOWN CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH CAP_KILL CAP_SETGID CAP_SETUID` |
+| Guardian | `CAP_CHOWN CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH CAP_KILL CAP_SETGID CAP_SETUID CAP_SYS_PTRACE` (`CAP_SYS_PTRACE` bounding only, never ambient; `~@debug` still blocks `ptrace(2)`) |
 | Enumerator | The guardian's set without `CAP_DAC_OVERRIDE` |
 
 Do not edit the units. Put host-specific settings in a drop-in, and never widen the

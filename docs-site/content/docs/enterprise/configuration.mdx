@@ -284,6 +284,19 @@ enterprise:
     mode: observe
 ```
 
+### Emergency Stop
+
+Configure Emergency Stop layers and the offline signed drop-in inbox under top-level `emergency_stop:` in the administrator's `config.yaml`. Active stops are stored separately from `config.yaml`, so running `ensure` or pushing a new config never clears an engaged stop. See [Emergency Stop](/docs/guardrail/emergency-stop).
+
+| Key | Values and default | What it does |
+| --- | --- | --- |
+| `emergency_stop.enabled` | `true`, `false`. Default: `true` | When `false`, `enterprise emergency-stop engage` refuses with `EMERGENCY_STOP_DISABLED`; `release` still works. |
+| `emergency_stop.layers.sandbox` | `auto`, `off`. Default: `auto` | Enables or disables Layer 3 managed OpenShell sandbox start refusal, egress suspension (`egress_off`) and sandbox stop. |
+| `emergency_stop.layers.process` | `auto`, `off`. Default: `auto` | Enables or disables Layer 4 guardian freeze (`SIGSTOP` / `NtSuspendProcess`), termination and continuous respawn containment. |
+| `emergency_stop.layers.kernel` | `auto`, `off`. Default: `auto` | **Linux.** Enables or disables Layer 5 Tetragon 1.7 BPF-LSM `bprm_check_security` emergency exec denial. |
+| `emergency_stop.layers.egress` | `auto`, `off`. Default: `off` | Reserved for optional host egress firewall integration. |
+| `emergency_stop.signed_inbox` | `true`, `false`. Default: `false` | Enables automatic draining of signed Ed25519 / ECDSA P-256 envelopes dropped into `<emergency-stop>/inbox/` using `<etc>/trust/emergency-stop-anchors.json`. |
+
 ### Trust, coexistence and network
 
 | Key | Values and default | What it does |

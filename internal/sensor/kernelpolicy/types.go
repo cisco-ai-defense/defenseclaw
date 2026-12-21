@@ -104,7 +104,10 @@ const (
 	FamilyDescendantsBurnin Family = "descendants-burnin"
 )
 
-// Families lists every family in load order.
+// Families lists every family in load order. FamilyEmergency
+// (emergency.go) is not among them: the Emergency Stop's policy has its own
+// plan and apply step (reconcileEmergency), outside MakePlan, the pause, the
+// burn-in and the operator-override intent key.
 var Families = []Family{FamilyObserve, FamilyConnect, FamilyControls, FamilyBurnin, FamilyDescendants, FamilyDescendantsBurnin}
 
 // isEnforcingFamily reports a family that denies in enforce mode: controls,
@@ -212,7 +215,7 @@ const (
 
 // policyNamePattern is the only shape of name the helper may ever delete,
 // and only when its own state also recorded it.
-var policyNamePattern = lazyregexp.New(`^defenseclaw-(observe|connect|controls|controls-burnin|descendants|descendants-burnin)-[0-9a-f]{8}$`)
+var policyNamePattern = lazyregexp.New(`^defenseclaw-(observe|connect|controls|controls-burnin|descendants|descendants-burnin|emergency)-[0-9a-f]{8}$`)
 
 // IsDefenseClawName reports whether name has the shape of a policy this
 // package loads. Matching the shape is necessary, never sufficient, to touch

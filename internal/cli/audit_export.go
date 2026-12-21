@@ -14,6 +14,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -83,10 +84,23 @@ func auditPersistentPreRunE(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
+// managedAuditStoreServiceAccount returns the Windows gateway service account
+// allowed to hold Modify access on the managed audit database (empty on Unix,
+// where POSIX root/service-user checks govern).
+func managedAuditStoreServiceAccount(goos string) string {
+	if goos != "windows" {
+		return ""
+	}
+	if pinned := strings.TrimSpace(os.Getenv(managed.WindowsServiceAccountEnv)); pinned != "" {
+		return pinned
+	}
+	return `NT SERVICE\` + managed.StandaloneWindowsGatewaySvc
+}
+
 // managedAuditStoreTrustCheck validates the managed audit database as a
 // service runtime file. A seam for tests.
 var managedAuditStoreTrustCheck = func(path string) error {
-	return managed.ValidateTrustedServiceRuntimeFilePath(path, "managed audit database", "")
+	return managed.ValidateTrustedServiceRuntimeFilePath(path, "managed audit database", managedAuditStoreServiceAccount(runtime.GOOS))
 }
 
 // openManagedAuditStoreReadOnly opens the managed gateway's audit store

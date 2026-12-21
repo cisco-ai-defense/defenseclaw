@@ -279,6 +279,12 @@ classes:
       ActionFleetDeviceKeyRotated: "fleet.device.key_rotated"
       ActionFleetDeviceCredentialProvisionAuthorized: "fleet.device.credential_provision_authorized"
       ActionFleetDeviceDecommissionAuthorized: "fleet.device.decommission_authorized"
+      ActionEmergencyStopEngage: "emergency-stop-engage"
+      ActionEmergencyStopRelease: "emergency-stop-release"
+      ActionEmergencyStopExpire: "emergency-stop-expire"
+      ActionEmergencyStopRefuse: "emergency-stop-refuse"
+      ActionEmergencyStopInvalid: "emergency-stop-invalid"
+      ActionEmergencyStopEnforced: "emergency-stop-enforced"
 
   emitted_metrics:
     items:

@@ -24,6 +24,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/defenseclaw/defenseclaw/internal/lazyregexp"
 	"github.com/defenseclaw/defenseclaw/internal/redaction"
 	"github.com/defenseclaw/defenseclaw/internal/sensor/plane"
 	kernel "github.com/defenseclaw/defenseclaw/policies/kernel"
@@ -43,7 +44,20 @@ const (
 	// ControlSSHAuthorizedKeysWrite is the authorized keys control: write
 	// opens, hard links and renames of the files and renames of .ssh.
 	ControlSSHAuthorizedKeysWrite = "kernel.ssh_authorized_keys_write"
+	// ControlEmergencyStopExec is the Emergency Stop's kernel layer: an exec
+	// its emergency policy (defenseclaw-emergency-<8 hex>, one
+	// bprm_check_security hook) refused. The gateway attributes it to the
+	// emergency_stop layer "kernel" and rule EMERGENCY-STOP.
+	ControlEmergencyStopExec = "kernel.emergency_stop_exec"
 )
+
+// emergencyPolicyName is the shape of the Emergency Stop's policy name. Like
+// every DefenseClaw name it is only a candidate: MapperConfig.Owns decides.
+var emergencyPolicyName = lazyregexp.New(`^defenseclaw-emergency-[0-9a-f]{8}$`)
+
+// IsEmergencyPolicy reports a name in the shape of the Emergency Stop's
+// kernel policy.
+func IsEmergencyPolicy(name string) bool { return emergencyPolicyName.MatchString(name) }
 
 // MapperConfig configures a Mapper.
 type MapperConfig struct {
@@ -345,6 +359,9 @@ func (m *Mapper) mapHook(hook hookEvent, at time.Time) []plane.Event {
 		}
 	}
 
+	if IsEmergencyPolicy(hook.policy) {
+		return m.mapEmergency(hook, event)
+	}
 	if remote, ok := connectPeer(hook.args); ok {
 		event.Kind, event.Remote, event.Outcome = plane.KindConnect, remote, plane.OutcomeObserved
 		return []plane.Event{event}
@@ -389,6 +406,41 @@ func (m *Mapper) mapHook(hook hookEvent, at time.Time) []plane.Event {
 	}
 	if write {
 		event.Kind = plane.KindFileWrite
+	}
+	return []plane.Event{event}
+}
+
+// mapEmergency maps an exec the Emergency Stop's policy refused. Path is the
+// binary that was to run (the binprm); Control is ControlEmergencyStopExec.
+// The kind stays a file kind, as for every DefenseClaw control: the program
+// never ran, so it is no exec of the process. The outcome is blocked unless
+// the helper's own record or listing has the policy in monitor (an
+// operator's set-mode), or the event says no override happened.
+func (m *Mapper) mapEmergency(hook hookEvent, event plane.Event) []plane.Event {
+	binary := ""
+	for _, arg := range hook.args {
+		if binprm := arg.GetLinuxBinprmArg(); binprm != nil && binprm.GetPath() != "" {
+			binary = binprm.GetPath()
+			break
+		}
+	}
+	if binary == "" {
+		binary, _ = fileArgument(hook.function, hook.args)
+	}
+	event.Kind = plane.KindFileRead
+	event.Path = binary
+	event.Control = ControlEmergencyStopExec
+	mode := ""
+	if m.config.PolicyMode != nil {
+		mode = m.config.PolicyMode(hook.policy)
+	}
+	switch {
+	case mode == "monitor" || mode == "monitor_only":
+		event.Outcome = plane.OutcomeWouldBlock
+	case mode == "enforce" || hook.action == pb.KprobeAction_KPROBE_ACTION_OVERRIDE:
+		event.Outcome = plane.OutcomeBlocked
+	default:
+		event.Outcome = plane.OutcomeWouldBlock
 	}
 	return []plane.Event{event}
 }

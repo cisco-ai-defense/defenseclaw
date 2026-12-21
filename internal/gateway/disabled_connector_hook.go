@@ -63,6 +63,12 @@ func (a *APIServer) answerDisabledConnectorHook(ctx context.Context, w http.Resp
 	if a.requireSandboxDecision(ctx, connectorName, req.HookEventName, cwd, requireSandboxSurface(ctx, header)).refuses() {
 		return false
 	}
+	// If an active emergency stop matches (or state is invalid), return the
+	// native block immediately with a content-free audit row without falling
+	// through to codexStartRegistrationRefusal (GAP-0325 r2).
+	if a.emergencyStopDisabledConnectorHook(ctx, w, profile, connectorName, req) {
+		return true
+	}
 	resp := agentHookResponseForProfile(profile, req, "allow", "allow", "NONE", "", nil,
 		a.agentHookMode(ctx, connectorName), false, profile.Capabilities)
 	a.writeHookAnswer(w, a.hookAnswerBody(ctx, profile, connectorName, req, resp, ""))

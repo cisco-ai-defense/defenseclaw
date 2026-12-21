@@ -155,11 +155,14 @@ type GuardrailProxy struct {
 	// generationSource is the gateway's published generation; each request
 	// pins it in withProxyAgent. nil outside a gateway.
 	generationSource func() *Generation
-	cfg              *config.GuardrailConfig
-	logger           *audit.Logger
-	health           *SidecarHealth
-	store            *audit.Store
-	dataDir          string
+	// emergencyStop holds the live lock-free Emergency Stop runtime shared
+	// with Sidecar/APIServer (nil when unconfigured or disengaged).
+	emergencyStop *EmergencyStopRuntime
+	cfg           *config.GuardrailConfig
+	logger        *audit.Logger
+	health        *SidecarHealth
+	store         *audit.Store
+	dataDir       string
 
 	observabilityV8Mu                  sync.RWMutex
 	observabilityV8Trace               lifecycleV8Runtime
@@ -1106,6 +1109,11 @@ func (p *GuardrailProxy) handleReadOnlyPassthrough(w http.ResponseWriter, r *htt
 		writeOpenAIError(w, http.StatusUnauthorized, "invalid API key")
 		return
 	}
+	// A read-only call is agent traffic too: an active Emergency Stop
+	// refuses it before anything is forwarded.
+	if p.emergencyStopReadOnlyProxy(w, r) {
+		return
+	}
 	targetOrigin := strings.TrimRight(r.Header.Get("X-DC-Target-URL"), "/")
 	if !isKnownProviderDomain(targetOrigin + r.URL.Path) {
 		fmt.Fprintf(os.Stderr, "[guardrail] BLOCKED %s passthrough to unknown domain: %s (path=%s)\n", r.Method, scrubURLSecrets(targetOrigin), r.URL.Path)
@@ -1369,6 +1377,9 @@ func (p *GuardrailProxy) handlePassthrough(w http.ResponseWriter, r *http.Reques
 
 	provider := inferProviderFromURL(targetForMatch)
 	label := provider + r.URL.Path // e.g. "anthropic/v1/messages"
+	if p.emergencyStopProxy(r.Context(), w, label, provider, partial.Model, partial.Stream, r.URL.Path, true) {
+		return
+	}
 
 	// The message view the inspectors read, and the user and turn text
 	// (passthroughBody.promptView). After a history redaction the view is
@@ -2871,6 +2882,9 @@ func (p *GuardrailProxy) handleChatCompletion(w http.ResponseWriter, r *http.Req
 		return
 	}
 	p.recordProxyConnectorRequest()
+	if p.emergencyStopProxy(r.Context(), w, "chat-completions", "", req.Model, req.Stream, r.URL.Path, false) {
+		return
+	}
 	req.RawBody = body
 	req.ExtraParams = extractExtraParams(body)
 

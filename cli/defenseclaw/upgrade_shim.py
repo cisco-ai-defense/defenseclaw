@@ -95,7 +95,7 @@ RUNTIME_DISCOVERY_EXTENSIONS_SINCE = (1, 0, 13)
 # (routing.models[0].bedrock) and the name of the item it came from, so
 # migrate puts it back only on that item (rel-1-0-10:GAP-0644).
 NEWER_CONFIG_KEYS = (
-    ("cisco_ai_defense.config_poll_interval_seconds", (1, 0, 13)),
+    ("cisco_ai_defense.config_poll_interval_seconds", (1, 0, 14)),
     ("openshell.trusted_ca_bundle", (1, 0, 3)),
     # These image settings first ship in 1.0.12. Older releases cannot parse them.
     ("openshell.image.pull_policy", (1, 0, 12)),
@@ -198,6 +198,7 @@ NEWER_CONFIG_KEYS = (
     ("guardrail.profiles.*.priority", (1, 0, 13)),
     ("guardrail.profiles.*.machine_overlay", (1, 0, 13)),
     ("enterprise.owner_selection", (1, 0, 13)),
+    ("emergency_stop", (1, 0, 14)),
 )
 # More keys added after 1.0.9, in the same path language: a "*" segment is
 # one entry of a map of named entries (a connector, a profile). 1.0.9

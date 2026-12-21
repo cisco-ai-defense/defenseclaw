@@ -125,7 +125,8 @@ func TestAgentInspectRoutes_TextOnlyToolCallKeepsToolStep(t *testing.T) {
 	}
 }
 
-func TestAgentInspectRoutes_ToolCallWithoutToolIsNotSent(t *testing.T) {
+// A tool call that names no tool goes to v1 as text, and the wire log says so.
+func TestAgentInspectRoutes_ToolCallWithoutToolGoesToV1(t *testing.T) {
 	useAgentInspect(t, true, testSurfaceID, agentIDResolved)
 	s := &agentInspectServer{v1Body: allowV1, v2Body: allowV2}
 	a := managedHookServer(newAgentInspectTestClient(t, s))
@@ -136,11 +137,11 @@ func TestAgentInspectRoutes_ToolCallWithoutToolIsNotSent(t *testing.T) {
 		})
 	})
 
-	if seen := s.seen(); len(seen) != 0 {
-		t.Fatalf("requests = %+v, want none", seen)
+	if seen := s.seen(); len(seen) != 1 || seen[0].path != "/api/v1/inspect/defense_claw" {
+		t.Fatalf("requests = %+v, want one v1 request", seen)
 	}
-	const want = `[aid] PreToolUse not sent: Agent Inspect cannot receive it: connector=claudecode event=<unknown> tool=<none> reason=no_tool_name`
-	if !strings.Contains(log, want) || strings.Contains(log, "sent as text only") {
+	const want = `[aid] PreToolUse sent as text only: connector=claudecode event=<unknown> tool=<none> reason=contract_undeclared`
+	if !strings.Contains(log, want) || strings.Contains(log, "Agent Inspect cannot receive it") {
 		t.Errorf("log = %q, want %q", log, want)
 	}
 }

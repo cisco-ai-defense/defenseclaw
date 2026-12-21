@@ -77,7 +77,7 @@ Disabling polling removes the API-derived generation and AO proxy from the
 runtime and clears the cached response. Explicit AVC values remain in effect;
 re-enabling polling requires a fresh response before API-derived values apply.
 
-The polling interval key first ships in 1.0.13. Downgrades to an older
+The polling interval key first ships in 1.0.14. Downgrades to an older
 supported release set that key aside through the shared downgrade registry,
 so the older closed schema can load the remaining configuration. Managed
 package downgrades instead refuse a configuration that sets the key before

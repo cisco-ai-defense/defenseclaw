@@ -55,7 +55,9 @@ import (
 //     decided by the decider in force once its Refresh returned.
 //   - An answer that ended the registration stays on its egress lease until
 //     the poll marks it revoked and stops the sandbox. A later gateway error
-//     cannot allow another connection.
+//     cannot allow another connection. The tunnels its sandbox has open
+//     close at once too (holdGoneEgress): before, they stayed open until the
+//     stop, and for good when the stop failed.
 const (
 	// sandboxEgressLease is how long a confirmation decides the new
 	// connections of a registration's sandbox, and how long the verdict of
@@ -259,6 +261,9 @@ type policyAnswer struct {
 	// registration (registrationGone), whose reason is a code.
 	stopText       string
 	changed, moved bool
+	// suspended is the Emergency Stop suspension the answer carried
+	// (CurrentPolicy.Suspended), nil while none (applySuspension).
+	suspended *sandboxrelay.SuspendedPolicy
 }
 
 // askPolicy asks the managed gateway for r's policy, policy/current or with
@@ -273,6 +278,8 @@ func (d *SandboxDaemon) askPolicy(ctx context.Context, r daemonRegistration, rep
 		ans.gone, ans.reason = true, reason
 		if d.leases.markGone(r.ID) {
 			d.logf("sandbox %s: its managed registration ended (%s)", r.Sandbox, reason)
+			// The tunnels it has open close now, not at the stop.
+			d.holdGoneEgress(r)
 		}
 	}
 	turn := d.leases.lease(r.ID).turn
@@ -326,6 +333,13 @@ func (d *SandboxDaemon) askPolicy(ctx context.Context, r daemonRegistration, rep
 	}
 	ans.moved = cp.Generation != 0 && cp.Generation != r.Generation
 	ans.changed = d.regs.applyOrdered(r, seq, cp)
+	// Emergency Stop: the egress of a suspended sandbox is cut in this
+	// turn, before any connection the answer would otherwise allow, and a
+	// release gives it back (DaemonContract 3).
+	ans.suspended = cp.Suspended
+	if engaged, released := d.applySuspension(r, seq, cp.Suspended); engaged || released {
+		ans.changed = true
+	}
 	if ans.moved || ans.changed {
 		// The managed gateway caps the saved decisions by the floor now: an
 		// allow the new floor no longer keeps leaves the running sandbox
@@ -499,6 +513,10 @@ func (d *SandboxDaemon) confirmOnce(ctx context.Context, r daemonRegistration, c
 	case ans.gone:
 		d.askPoll()
 		return false, sandboxEgressRevoked(), true
+	case ans.err == nil && ans.suspended != nil:
+		// Suspended by Emergency Stop: refused, and asked again once the
+		// verdict's lease ran out, so a release reaches the next connection.
+		return false, sandboxEgressEmergency(ans.suspended), true
 	case ans.err != nil:
 		if changing || policyUnloadable(ans.err) {
 			d.logf("confirm the changed policy of sandbox %s: %v", r.Sandbox, ans.err)

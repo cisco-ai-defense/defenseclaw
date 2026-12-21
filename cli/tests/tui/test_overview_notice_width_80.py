@@ -136,10 +136,13 @@ def test_removed_destination_notice_keeps_its_refresh_hint_at_80_columns() -> No
     assert messages and all(len(m) <= NOTICE_WIDTH_AT_80 for m in messages), messages
 
 
-async def test_stale_failure_notice_shows_its_refresh_hint_at_80x24(tmp_path) -> None:
+async def test_stale_failure_notice_shows_its_refresh_hint_at_80x24(tmp_path, monkeypatch) -> None:
     # GAP-0566: "[>] Doctor cache shows 1 stale failure(s) that /health
     # disagrees with -" ended at column 80 and "press [d] to refresh" was cut.
     app = snapshot_app(tmp_path)
+    # The on-mount and 3 s health polls find no gateway on a test runner and
+    # would replace the "running" probe this test sets, removing the notice.
+    monkeypatch.setattr(app, "_schedule_health_poll", lambda: None)
     async with app.run_test(size=(80, 24)) as pilot:
         await pilot.pause()
         app.action_switch_panel("policies")

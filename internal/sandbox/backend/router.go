@@ -23,6 +23,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxbackend"
@@ -41,6 +42,41 @@ type Router struct {
 	runMu      sync.Mutex
 	runStarted bool
 	closeOnce  sync.Once
+	// emergencyGate is the Emergency Stop gate (SetEmergencyGate), nil
+	// while none is installed.
+	emergencyGate atomic.Pointer[EmergencyGate]
+}
+
+// EmergencyGate reports why Emergency Stop covers a new run of the sandbox
+// name of harness (its connector) now, "" when it does not. name is "" for
+// a create that names none yet, and harness "" for a start (the backend
+// that holds the sandbox knows it, not the router).
+type EmergencyGate func(name, harness string) string
+
+// SetEmergencyGate installs (nil removes) the Emergency Stop gate: while it
+// covers a sandbox, Create and Start are refused on every backend (Box
+// included) with sandboxapi.EmergencyStopRefusal before the backend is
+// asked. Stop, Delete and the reads stay open, so a person can still stop
+// and pull a sandbox while the stop is engaged.
+func (r *Router) SetEmergencyGate(g EmergencyGate) {
+	if g == nil {
+		r.emergencyGate.Store(nil)
+		return
+	}
+	r.emergencyGate.Store(&g)
+}
+
+// emergencyRefusal is the gate's refusal of a new run of name of harness,
+// nil while it does not cover it.
+func (r *Router) emergencyRefusal(name, harness string) error {
+	g := r.emergencyGate.Load()
+	if g == nil || *g == nil {
+		return nil
+	}
+	if why := (*g)(name, harness); why != "" {
+		return sandboxapi.EmergencyStopRefusal(why)
+	}
+	return nil
 }
 
 var _ Controller = (*Router)(nil)
@@ -329,6 +365,9 @@ const generateTries = 8
 // be free on every other backend, and every backend must be able to read
 // its records, before that backend creates it under exactly that name.
 func (r *Router) Create(ctx context.Context, req sandboxapi.CreateRequest) (*sandboxapi.Sandbox, error) {
+	if err := r.emergencyRefusal(strings.TrimSpace(req.Name), req.Harness); err != nil {
+		return nil, err
+	}
 	target := r.configured
 	if req.Backend != "" {
 		t, err := r.named(req.Backend)
@@ -351,6 +390,11 @@ func (r *Router) Create(ctx context.Context, req sandboxapi.CreateRequest) (*san
 		}
 		if holder == nil {
 			req.Name = name
+			// The name is final now: a directive that names this
+			// sandbox refuses it too.
+			if err := r.emergencyRefusal(name, req.Harness); err != nil {
+				return nil, err
+			}
 			return target.Create(ctx, req)
 		}
 		if !generated || try == generateTries {
@@ -403,6 +447,11 @@ func (r *Router) Stop(ctx context.Context, name string) (*sandboxapi.Sandbox, er
 }
 
 func (r *Router) Start(ctx context.Context, name string, req sandboxapi.StartRequest) (*sandboxapi.Sandbox, error) {
+	if !req.RefreshOnly {
+		if err := r.emergencyRefusal(name, ""); err != nil {
+			return nil, err
+		}
+	}
 	b, err := r.owner(name)
 	if err != nil {
 		return nil, err

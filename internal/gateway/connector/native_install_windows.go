@@ -135,3 +135,14 @@ func nativeWindowsPathHasNoReparsePoints(path string) bool {
 		current = parent
 	}
 }
+
+func managedWindowsEmergencyLatchPath(installMarker string) string {
+	if strings.TrimSpace(installMarker) == "" {
+		return ""
+	}
+	layout, err := managed.StandaloneWindowsLayout()
+	if err != nil || !sameWindowsInstallPath(installMarker, layout.HookRuntimeDir) {
+		return ""
+	}
+	return layout.EmergencyStopLatchPath
+}

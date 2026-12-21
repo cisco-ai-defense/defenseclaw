@@ -641,10 +641,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # 19 shards planned up to 543 s of recorded package time each (shard 3
-        # of #1490 on 447e0e8b09: 11.9 min in the test step); 32 plan at most
-        # 329 s.
-        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31]
+        # 32 shards ran up to 759 s when enterprisebundle and gateway/connector
+        # shared a shard; 48 keep every remaining-package shard well below 10 min.
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47]
     steps:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
@@ -664,7 +663,7 @@ jobs:
         timeout-minutes: 18
         env:
           GO_PACKAGE_SHARD: ${{ matrix.shard }}
-          GO_PACKAGE_SHARDS: 32
+          GO_PACKAGE_SHARDS: 48
         run: |
           set -euo pipefail
           go list ./... > "$RUNNER_TEMP/go-packages.txt"
@@ -1041,11 +1040,11 @@ jobs:
           mapfile -t coverage_parts < <(
             find coverage-parts -type f -name 'coverage-go-*.out' -print | sort
           )
-          # On pull requests: 6 audit + 32 remaining-package + 1 frozen-gateway = 39.
-          # On main/nightly/dispatch: + 40 gateway coverage shards = 79.
-          expected_parts=79
+          # On pull requests: 6 audit + 48 remaining-package + 1 frozen-gateway = 55.
+          # On main/nightly/dispatch: + 40 gateway coverage shards = 95.
+          expected_parts=95
           if [ "${{ github.event_name }}" = pull_request ]; then
-            expected_parts=39
+            expected_parts=55
           fi
           test "${#coverage_parts[@]}" -eq "$expected_parts"
           python3 scripts/merge_go_coverage.py \
@@ -1115,7 +1114,7 @@ jobs:
       matrix:
         # Balanced on recorded module times (scripts/test-timings/python-linux.json)
         # with pytest-xdist (-n auto --dist=worksteal across the runner cores).
-        shard: [0, 1, 2, 3]
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]
     steps:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
@@ -1133,7 +1132,7 @@ jobs:
       - name: Run Python coverage shard
         env:
           PYTHON_TEST_SHARD: ${{ matrix.shard }}
-          PYTHON_TEST_SHARDS: 4
+          PYTHON_TEST_SHARDS: 8
           # Empty for the full suite. Otherwise the only modules to run: the
           # TUI tests and the tests that name a changed file.
           PY_SELECT: ${{ needs.changes.outputs.py_select }}
@@ -1250,7 +1249,7 @@ jobs:
           mapfile -t coverage_parts < <(
             find coverage-parts -type f -name 'coverage-py-*' -print | sort
           )
-          test "${#coverage_parts[@]}" -eq 4
+          test "${#coverage_parts[@]}" -eq 8
           .venv/bin/coverage combine "${coverage_parts[@]}"
           .venv/bin/coverage xml -o coverage-py.xml
       - uses: actions/upload-artifact@b4b15b8c7c6ac21ea08fcf65892d2ee8f75cf882 # v4.4.3
@@ -1715,13 +1714,17 @@ jobs:
           - part: gateway-3
             label: gateway 4 of 4
           - part: "0"
-            label: connector 1 of 4
+            label: connector 1 of 6
           - part: "1"
-            label: connector 2 of 4
+            label: connector 2 of 6
           - part: "2"
-            label: connector 3 of 4
+            label: connector 3 of 6
           - part: "3"
-            label: connector 4 of 4
+            label: connector 4 of 6
+          - part: "4"
+            label: connector 5 of 6
+          - part: "5"
+            label: connector 6 of 6
     steps:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
@@ -1734,18 +1737,20 @@ jobs:
           cache: npm
           cache-dependency-path: extensions/defenseclaw/package-lock.json
       - uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+        if: ${{ matrix.part == 'packages' }}
         with:
           enable-cache: true
           # Only main writes the uv cache; other refs restore it.
           save-cache: ${{ github.ref == 'refs/heads/main' }}
       - run: make plugin
-      - run: make dev-pycli
+      - if: ${{ matrix.part == 'packages' }}
+        run: make dev-pycli
       # go test stops itself at 14 minutes, inside the 20-minute job limit
       # (about 1.5 minutes go to the steps above): a run that overruns prints
       # the goroutine dump that names its test, and its log is kept. The
       # Makefile default of 60 minutes outlived the job, so a hung connector
       # part left no log at all (GAP-0834).
-      - run: make connector-matrix-test CONNECTOR_MATRIX_PART=${{ matrix.part }} CONNECTOR_MATRIX_CONNECTOR_PARTS=4 CONNECTOR_MATRIX_GATEWAY_PARTS=4 GO_TEST_TIMEOUT=14m
+      - run: make connector-matrix-test CONNECTOR_MATRIX_PART=${{ matrix.part }} CONNECTOR_MATRIX_CONNECTOR_PARTS=6 CONNECTOR_MATRIX_GATEWAY_PARTS=4 GO_TEST_TIMEOUT=14m
         timeout-minutes: 18
 
   # The Secure Client profile hook hardening flow (a synthetic target home and

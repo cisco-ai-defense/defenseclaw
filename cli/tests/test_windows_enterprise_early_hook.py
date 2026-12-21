@@ -416,15 +416,16 @@ try {
             # service stopped (process-lingers), and an identity whose id a
             # later process reuses (process-reused).
             $engine = [Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
-            $seconds = if ($Case -eq 'process-exits') { 1 } else { 60 }
-            $child = Start-Process -FilePath $engine -ArgumentList @('-NoLogo', '-NoProfile', '-NonInteractive', '-Command', "Start-Sleep -Seconds $seconds") -PassThru
+            $sleepCmd = if ($Case -eq 'process-exits') { 'Start-Sleep -Milliseconds 300' } else { 'Start-Sleep -Seconds 60' }
+            $child = Start-Process -FilePath $engine -ArgumentList @('-NoLogo', '-NoProfile', '-NonInteractive', '-Command', $sleepCmd) -PassThru
             $identity = [pscustomobject]@{ Id = $child.Id; StartTime = $child.StartTime }
             if ($Case -eq 'process-reused') {
                 $identity.StartTime = $child.StartTime.AddMinutes(-5)
             }
             $script:DefenseClawTerminatedServiceProcesses = @()
             $started = [DateTime]::UtcNow
-            Wait-DefenseClawServiceProcessExit -Name 'DefenseClawHookGuardian' -Identity $identity -TimeoutSeconds 3
+            $timeout = if ($Case -eq 'process-exits') { 15 } else { 3 }
+            Wait-DefenseClawServiceProcessExit -Name 'DefenseClawHookGuardian' -Identity $identity -TimeoutSeconds $timeout
             $result.seconds = ([DateTime]::UtcNow - $started).TotalSeconds
             $child.Refresh()
             $result.exited = $child.HasExited

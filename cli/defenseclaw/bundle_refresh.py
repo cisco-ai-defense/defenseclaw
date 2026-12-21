@@ -382,6 +382,7 @@ _LOCAL_OBSERVABILITY_DASHBOARD_UIDS: tuple[str, ...] = (
     "defenseclaw-blocked-events",
     "defenseclaw-connector-detail",
     "defenseclaw-connectors",
+    "defenseclaw-emergency-stop",
     "defenseclaw-findings",
     "defenseclaw-hitl",
     "defenseclaw-identity",

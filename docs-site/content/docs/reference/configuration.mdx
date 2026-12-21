@@ -1256,6 +1256,19 @@ A `custom-providers.json` marked `_derived_from` is rendered from this section o
 | `substrate.bundles.oci.auth_hosts` | none | **Preview.** Hosts (`host` or `host:port`, at most 16) a registry may name as its token realm besides itself, for example `auth.docker.io` for Docker Hub. A realm on any other host is refused and gets no request. |
 | `substrate.bundles.oci.timeout` | `30s` | **Preview.** How long one pull may take (5s to 2m). The stages are pulled side by side after the active bundles are re-verified, so a refresh waits about one timeout at most. A pull that fails is a warning event, never stops the controller from starting, changes nothing and is tried again at the next refresh. |
 
+## Emergency Stop settings (`emergency_stop.*`)
+
+Controls the local Emergency Stop kill switch and its optional layers. See [Emergency Stop](/docs/guardrail/emergency-stop). Engaged directives live in the separate Emergency Stop state store, never in `config.yaml`, so editing or reloading `config.yaml` does not clear an active stop.
+
+| Key | Default | What it does |
+| --- | --- | --- |
+| `emergency_stop.enabled` | `true` | When `false`, `emergency-stop engage` refuses with `EMERGENCY_STOP_DISABLED`; `release`, `status`, `list`, `events` and `resync` still work. |
+| `emergency_stop.layers.sandbox` | `auto` | `auto` or `off`. Controls Layer 3 sandbox start refusal, egress suspension and sandbox stop. Hot-reloadable on per-user gateways; turning it `off` immediately lifts active emergency egress holds. |
+| `emergency_stop.layers.process` | `auto` | `auto` or `off`. Controls Layer 4 host CLI agent process freeze (`SIGSTOP` / `NtSuspendProcess`), termination (`SIGTERM`/`SIGKILL` / `TerminateProcess`) and continuous respawn containment. Hot-reloadable on per-user gateways. |
+| `emergency_stop.layers.kernel` | `auto` | `auto` or `off`. Controls Layer 5 Linux Tetragon 1.7 BPF-LSM `bprm_check_security` emergency exec denial on standalone managed hosts. On managed Linux, `enterprise linux ensure` writes `DEFENSECLAW_EMERGENCY_STOP_KERNEL_LAYER=off` into the sensor-helper drop-in when set to `off`. |
+| `emergency_stop.layers.egress` | `off` | `auto` or `off`. Reserved for optional host egress firewall integration (off by default). |
+| `emergency_stop.signed_inbox` | `false` | Standalone managed only. When `true`, enables the signed drop-in inbox trigger (`defenseclaw-emergency-stop.path` on Linux, `com.cisco.defenseclaw.emergency-stop` on macOS, guardian loop on Windows) to verify and apply `emergency-stop-signed-v1` envelopes automatically. |
+
 ## Environment variables
 
 Every variable DefenseClaw reads, with defaults and its managed-host policy, is on [Environment variables](/docs/reference/env-vars). Two settings people look for there live in `config.yaml` instead:

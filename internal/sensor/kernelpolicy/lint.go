@@ -139,7 +139,9 @@ func isNoPost(sel tpSelector) bool {
 //     path in an Override selector;
 //  5. no exec hook, no kprobe Override, nothing but file_open, path_link,
 //     path_rename, path_symlink and tcp_connect (and, in a descendants
-//     policy, path_unlink and path_truncate);
+//     policy, path_unlink and path_truncate). The emergency family is the
+//     one exception: exactly one bprm_check_security hook, linted by
+//     lintEmergency instead of the rules below;
 //  6. every path is absolute, clean, inside an enrolled home (or a listed
 //     system path) and free of symlinks (a dentry value of a descendants
 //     policy may end in one: it names the link itself);
@@ -189,6 +191,12 @@ func Lint(data []byte, opts LintOptions) []Violation {
 		add(7, -1, -1, "policy has no hook")
 	}
 	family, _ := FamilyOfName(tp.Metadata.Name)
+	if isEmergencyFamily(family) {
+		// The one family-scoped exception to rule 5: the Emergency Stop's
+		// single bprm_check_security hook, in exactly the shape
+		// lintEmergency allows. No other family may hook exec.
+		return append(out, lintEmergency(tp, enforcing)...)
+	}
 	descendants := family == FamilyDescendants || family == FamilyDescendantsBurnin
 	if descendants && len(tp.Spec.Kprobes) > 0 {
 		add(5, -1, -1, "a descendants policy has LSM hooks only")

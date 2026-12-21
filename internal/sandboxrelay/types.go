@@ -114,8 +114,15 @@ const (
 // registration confirmed; contract 2 adopts the complete Floor and
 // RequiredPack and refuses an answer without them. The managed gateway
 // refuses new sandboxes, renewals and policy confirmations to a daemon
-// below this contract with ReasonDaemonOutdated (GAP-0182).
-const DaemonContract = 2
+// below this contract with ReasonDaemonOutdated (GAP-0182). Contract 3
+// also honors CurrentPolicy.Suspended (Emergency Stop): it cuts the
+// sandbox's web egress, open tunnels included, stops the sandbox when the
+// answer says so, and restores the egress when the suspension clears; and
+// it never takes a ReasonEmergencyStop refusal (410) for a revocation. A
+// contract-2 daemon would read the 410 of a start refused under Emergency
+// Stop as the end of the registration and ignore the suspension, so the
+// gateway refuses it with ReasonDaemonOutdated.
+const DaemonContract = 3
 
 // ForwardHeaders is the allowlist of request headers the relay copies from
 // the sandbox's request to the gateway (canonical MIME form). Nothing else
@@ -566,6 +573,14 @@ type CurrentPolicy struct {
 	Generation        uint64            `json:"generation"`
 	Revoked           bool              `json:"revoked,omitempty"`
 	RevokedReason     string            `json:"revoked_reason,omitempty"`
+	// Suspended is set while an Emergency Stop directive covers the
+	// registration (DaemonContract 3). It is reversible, unlike Revoked:
+	// the registration and its sandbox ids stay, the daemon cuts the
+	// sandbox's web egress (open tunnels included) and, with Stop, stops
+	// the sandbox; once an answer no longer carries it, the egress is
+	// restored and the sandbox may start again. nil while no directive
+	// covers it.
+	Suspended *SuspendedPolicy `json:"suspended,omitempty"`
 	// Floor is the complete gateway-owned policy floor. A managed daemon
 	// adopts it after confirmation instead of its user-writable cache.
 	Floor *config.SandboxAdminConfig `json:"floor,omitempty"`
@@ -600,6 +615,20 @@ type CurrentPolicy struct {
 	// UpdatedAt is when the registration's policy last changed
 	// (sandboxreg.PolicyUpdatedAt), the age the daemon's status shows.
 	UpdatedAt time.Time `json:"updated_at,omitzero"`
+}
+
+// SuspendedPolicy is CurrentPolicy.Suspended: why the registration is
+// suspended now. Reason is ReasonEmergencyStop; Message is the user
+// sentence (sandboxapi.EmergencyStopMessage); DirectiveID and Mode name the
+// directive that covers it (Mode is the emergencystop ladder step, or
+// "invalid" while the Emergency Stop state is unreadable and fails closed);
+// Stop says the sandbox is to be stopped, not only cut off the network.
+type SuspendedPolicy struct {
+	Reason      string `json:"reason"`
+	Message     string `json:"message,omitempty"`
+	DirectiveID string `json:"directive_id,omitempty"`
+	Mode        string `json:"mode,omitempty"`
+	Stop        bool   `json:"stop,omitempty"`
 }
 
 // Decision kinds and scopes (DecisionRequest).

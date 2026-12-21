@@ -13,6 +13,7 @@ package gateway
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 )
 
@@ -33,7 +34,7 @@ const (
 // interface carries only chat messages, so the caller that knows the point
 // (a hook adapter or the proxy lane) records it on the context and the Agent
 // Inspect client types the step from it. A tool step without a tool name
-// cannot be typed and goes to the v1 endpoint instead.
+// cannot be typed: v1 inspects its text instead (agentUntypedToolStepRoute).
 type agentInspectStep struct {
 	hookPoint string
 	stepType  string
@@ -130,8 +131,8 @@ type agentStepRoute int
 
 const (
 	// agentStepToV1: the request is not one Agent Inspect takes (the route is
-	// off, or the agent product is not resolved to one it accepts), so the v1
-	// endpoint inspects it.
+	// off, the agent product is not resolved to one it accepts, or a tool step
+	// with content names no tool), so the v1 endpoint inspects it.
 	agentStepToV1 agentStepRoute = iota
 	// agentStepToAgentInspect: the body is sent to Agent Inspect.
 	agentStepToAgentInspect
@@ -141,7 +142,8 @@ const (
 	//
 	// agentStepNotSendable: the step has no content Agent Inspect accepts.
 	agentStepNotSendable
-	// agentStepNoToolName: a tool step names no tool.
+	// agentStepNoToolName: a tool step names no tool and carries no content,
+	// so v1 has nothing to inspect either.
 	agentStepNoToolName
 	// agentStepTooLarge: the encoded body is past agentInspectMaxBodyBytes.
 	agentStepTooLarge
@@ -163,26 +165,23 @@ func agentInspectBodyFits(body map[string]interface{}) bool {
 // agentStepToV1. The arguments go out once, so a tool call is bounded by the
 // body limit (agentInspectBodyFits), not by v1's aidToolCallMaxBytes.
 //
-// TODO(endpoint-contracts D3): revisit steps with no tool name once AI Defense
-// decides how Agent Inspect should receive them.
+// TODO(endpoint-contracts D3): a tool step with no tool name goes to v1 as
+// text (agentUntypedToolStepRoute); revisit once AI Defense decides how Agent
+// Inspect should receive it.
 func buildAgentInspectRequest(ctx context.Context, messages []ChatMessage) (map[string]interface{}, agentStepRoute) {
 	step, ok := agentInspectStepFromContext(ctx)
 	if !ok {
 		step = agentStepFromMessages(messages)
 	}
-	if step.stepType == agentStepModelInput && endsWithModelOutput(messages) {
-		step = agentInspectStep{hookPoint: agentHookPostModel, stepType: agentStepModelOutput}
-	}
 	if step.stepType == agentStepModelInput {
 		// A turn with no content gives the model nothing new; Agent Inspect
-		// rejects it. The model's last answer before it is the step, as for a
-		// prompt that ends in that answer.
+		// rejects it. The step is then what a prompt ending there would send:
+		// the turn's last system note with content, as for a list that ends in
+		// one, else the model's last answer before the turn. Blank messages
+		// after the step are dropped; a note is never dropped.
 		turn, history := splitAgentModelInput(messages)
 		if !agentTurnHasInput(turn) {
-			last := len(history) - 1
-			for last >= 0 && (history[last].Role != "assistant" || !agentMessageHasContent(history[last])) {
-				last--
-			}
+			last := agentBlankTurnStepIndex(messages, len(history))
 			if last < 0 {
 				return nil, agentStepNotSendable
 			}
@@ -194,7 +193,7 @@ func buildAgentInspectRequest(ctx context.Context, messages []ChatMessage) (map[
 	switch step.stepType {
 	case agentStepToolCall:
 		if step.toolName == "" {
-			return nil, agentStepNoToolName
+			return nil, agentUntypedToolStepRoute(step, messages)
 		}
 		tool := map[string]interface{}{"name": step.toolName, "arguments": agentToolArguments(step.toolArgs)}
 		if step.callID != "" {
@@ -203,7 +202,7 @@ func buildAgentInspectRequest(ctx context.Context, messages []ChatMessage) (map[
 		body["step"] = map[string]interface{}{"type": agentStepToolCall, "tool": tool}
 	case agentStepToolResult:
 		if step.toolName == "" {
-			return nil, agentStepNoToolName
+			return nil, agentUntypedToolStepRoute(step, messages)
 		}
 		result := step.toolResult
 		if result == "" {
@@ -226,20 +225,51 @@ func buildAgentInspectRequest(ctx context.Context, messages []ChatMessage) (map[
 		// the assistant's output whatever role carried it here.
 		last.Role = "assistant"
 		body["step"] = map[string]interface{}{"type": agentStepModelOutput, "message": agentMessage(last)}
-		if history := agentMessages(messages[:len(messages)-1]); len(history) > 0 {
-			body["history"] = history
+		// Agent Inspect requires every message to have content, history
+		// included; a blank one carries nothing to inspect.
+		if history := agentMessagesWithContent(messages[:len(messages)-1]); len(history) > 0 {
+			body["history"] = agentMessages(history)
 		}
 	default:
 		turn, history := splitAgentModelInput(messages)
-		// Agent Inspect requires every turn message to have content; a blank
-		// one carries nothing to inspect.
+		// Agent Inspect requires every message to have content, in the turn
+		// and in the history; a blank one carries nothing to inspect.
 		turn = agentMessagesWithContent(turn)
 		body["step"] = map[string]interface{}{"type": agentStepModelInput, "messages": agentMessages(turn)}
-		if len(history) > 0 {
+		if history = agentMessagesWithContent(history); len(history) > 0 {
 			body["history"] = agentMessages(history)
 		}
 	}
 	return body, agentStepToAgentInspect
+}
+
+// agentUntypedToolStepRoute is the route of a tool step that names no tool.
+// Agent Inspect cannot type it, so the v1 endpoint inspects its text, as it
+// did before Agent Inspect, rather than the step going uninspected. With no
+// arguments, result or message content there is nothing to inspect anywhere.
+func agentUntypedToolStepRoute(step agentInspectStep, messages []ChatMessage) agentStepRoute {
+	if strings.TrimSpace(string(step.toolArgs)) != "" || strings.TrimSpace(step.toolResult) != "" ||
+		slices.ContainsFunc(messages, agentMessageHasContent) {
+		return agentStepToV1
+	}
+	return agentStepNoToolName
+}
+
+// agentBlankTurnStepIndex is the index of the model_output step of a prompt
+// whose turn, messages[turnStart:], has no input: the turn's last system note
+// with content, else the last assistant message with content before the turn.
+// It is -1 when there is neither.
+func agentBlankTurnStepIndex(messages []ChatMessage, turnStart int) int {
+	for i := len(messages) - 1; i >= 0; i-- {
+		m := messages[i]
+		if !agentMessageHasContent(m) {
+			continue
+		}
+		if m.Role == "assistant" || (i >= turnStart && m.Role == "system") {
+			return i
+		}
+	}
+	return -1
 }
 
 // agentStepFromMessages types a request no caller described: a list ending in
@@ -249,23 +279,6 @@ func agentStepFromMessages(messages []ChatMessage) agentInspectStep {
 		return agentInspectStep{hookPoint: agentHookPostModel, stepType: agentStepModelOutput}
 	}
 	return agentInspectStep{hookPoint: agentHookPreModel, stepType: agentStepModelInput}
-}
-
-// endsWithModelOutput reports whether a prompt carries no input after the
-// model's last answer: its last message other than system notes is an
-// assistant message, or it has only system messages. Agent Inspect rejects
-// such a model_input, so it is sent as a model_output of the last message
-// with the rest as history. That is the split v1 inspection makes for a
-// list that does not end in a user or tool message.
-func endsWithModelOutput(messages []ChatMessage) bool {
-	if len(messages) == 0 {
-		return false
-	}
-	last := len(messages) - 1
-	for last >= 0 && messages[last].Role == "system" {
-		last--
-	}
-	return last < 0 || messages[last].Role == "assistant"
 }
 
 // splitAgentModelInput splits a prompt into the new turn (the user and tool

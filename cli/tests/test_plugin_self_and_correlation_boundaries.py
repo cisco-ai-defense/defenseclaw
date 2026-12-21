@@ -133,6 +133,7 @@ def _render_bridge_publication(
     foreign_guard: str = "",
     install_marker: str = "",
     lifecycle_marker: str = "",
+    emergency_latch: str = "",
     hook_socket: str = "",
     listener_proof: str = "",
     windows_powershell: str | None = None,
@@ -164,6 +165,7 @@ def _render_bridge_publication(
         .replace("{{.ForeignHookGuardJS}}", json.dumps(foreign_guard)[1:-1])
         .replace("{{.InstallMarkerJS}}", json.dumps(install_marker)[1:-1])
         .replace("{{.LifecycleMarkerJS}}", json.dumps(lifecycle_marker)[1:-1])
+        .replace("{{.EmergencyLatchJS}}", json.dumps(emergency_latch)[1:-1])
         .replace("{{.ListenerProofJS}}", listener_proof)
         .replace(
             "{{.WindowsPowerShellJS}}",
@@ -723,10 +725,16 @@ def test_managed_bridge_identity_requires_the_native_lifecycle_marker(
         if sys.platform == "darwin"
         else "/run/defenseclaw-hook/hook.sock"
     )
+    emergency_latch = (
+        "/opt/cisco/defenseclaw/etc/emergency-stop-latch"
+        if sys.platform == "darwin"
+        else "/etc/defenseclaw/emergency-stop-latch"
+    )
     data_dir = tmp_path / "home/.defenseclaw"
     published = _render_bridge_publication(
         repository_root, data_dir, connector=connector, managed=True,
         hook_socket=hook_socket, lifecycle_marker=lifecycle_marker,
+        emergency_latch=emergency_latch,
     )
     assert self_identity._matches_immutable_bridge_template(
         connector, published, data_dir=str(data_dir)
@@ -811,9 +819,15 @@ def test_managed_connector_bridge_stays_first_party(
         else "/run/defenseclaw-lifecycle.active" if sys.platform == "linux"
         else ""
     )
+    emergency_latch = (
+        "/opt/cisco/defenseclaw/etc/emergency-stop-latch" if sys.platform == "darwin"
+        else "/etc/defenseclaw/emergency-stop-latch" if sys.platform == "linux"
+        else ""
+    )
     published = _render_bridge_publication(
         repository_root, data_dir, connector=connector, managed=True,
         hook_socket=hook_socket, lifecycle_marker=lifecycle_marker,
+        emergency_latch=emergency_latch,
     )
     _write_bridge_publication(data_dir, target, connector=connector, payload=published)
     assert first_party_self_reason(target) == "installed DefenseClaw connector bridge"

@@ -210,7 +210,15 @@ func (m *Manager) RefreshPolicies() { m.refreshEgress() }
 // the sandbox altogether instead of serving it under another policy, with a
 // 403 that says why rather than the 407 of an unknown credential, and the
 // feed says so once. Without a decider the credential is revoked.
+//
+// A sandbox Emergency Stop covers (the gate, or a hold) is suspended first,
+// whatever its policy: no refresh, adoption or start re-registers its
+// credential until the stop is released (ReleaseEgress, the gate clears).
 func (m *Manager) syncCredential(b *liveSandbox, eff *packs.Effective) {
+	if why := m.emergencyHoldOf(b); why != "" {
+		m.suspendEmergencyEgress(b, why)
+		return
+	}
 	m.mu.Lock()
 	cred, rec, d, phase := b.cred, b.rec, b.decider, b.phase
 	if b.sb != nil {
@@ -261,14 +269,17 @@ const containedEgressOff = containedUnprotected + ": DefenseClaw had to stop it 
 // lives.
 func (m *Manager) suspendOldSupervisorEgress(b *liveSandbox) {
 	m.mu.Lock()
-	cred, rec, phase := b.cred, b.rec, b.phase
+	cred, rec, phase, emergencyClosed := b.cred, b.rec, b.phase, b.emergencyNetworkClosed
 	m.mu.Unlock()
 	if rec.BindingID == "" {
 		return
 	}
 	reason := oldSupervisorEgressOff
-	if rec.Contained != "" && !oldSupervisorLive(phase, rec) {
+	switch {
+	case rec.Contained != "" && !oldSupervisorLive(phase, rec):
 		reason = containedEgressOff
+	case emergencyClosed && !oldSupervisorLive(phase, rec):
+		reason = emergencyNetworkEgressOff
 	}
 	why := egress.Decision{Category: egress.CategoryEgressOff, Source: egress.SourceDefault, Reason: reason}
 	if cred.Username == "" || m.creds.Suspend(cred, m.principal(rec.BindingID, scopeID(rec.ID, rec.Name), rec.Name, nil, nil), why) != nil {
@@ -685,6 +696,7 @@ func (m *Manager) restoreOldSupervisorNetwork(ctx context.Context, gw *Gateway, 
 	b.rec.OldSupervisorNetworkRestore = false
 	b.rec.Contained = ""
 	b.oldSupervisorNetworkErr = ""
+	b.emergencyNetworkClosed = false
 	m.mu.Unlock()
 	if err := m.saveRecord(b); err != nil {
 		m.mu.Lock()

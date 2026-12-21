@@ -36,13 +36,21 @@ type CleanupResult struct {
 
 // Cleanup is the retire step and the whole of `--tetragon-cleanup`. It
 // deletes only names that are both in the helper's own record and shaped
-// defenseclaw-(observe|connect|controls|controls-burnin)-<8 hex>, calling
+// defenseclaw-<family>-<8 hex> (types.go policyNamePattern), calling
 // nothing but ListTracingPolicies and DeleteTracingPolicy. It runs with the
 // binary that loaded the policies, before binaries or state go away.
 //
 // An error from Tetragon leaves the record as it was for the names it could
 // not delete.
 func Cleanup(ctx context.Context, client Client, dirs Dirs) (CleanupResult, error) {
+	return cleanup(ctx, client, dirs, nil)
+}
+
+// cleanup is Cleanup that leaves alone the recorded names keep reports: the
+// consume retire step keeps the Emergency Stop's own policy, which its own
+// pass removes on release (keepOnRetire). They stay recorded and are never
+// touched; nil keeps nothing.
+func cleanup(ctx context.Context, client Client, dirs Dirs, keep func(name string) bool) (CleanupResult, error) {
 	var result CleanupResult
 	recorded, err := readLoaded(dirs)
 	if err != nil {
@@ -66,8 +74,11 @@ func Cleanup(ctx context.Context, client Client, dirs Dirs) (CleanupResult, erro
 	}
 	sort.Strings(result.Foreign)
 	var errs []error
+	var retained []string
 	for _, name := range recorded {
 		switch {
+		case keep != nil && keep(name):
+			retained = append(retained, name)
 		case !present[name]:
 			result.Missing = append(result.Missing, name)
 		default:
@@ -79,7 +90,7 @@ func Cleanup(ctx context.Context, client Client, dirs Dirs) (CleanupResult, erro
 			result.Removed = append(result.Removed, name)
 		}
 	}
-	if err := writeLoaded(dirs, result.Kept); err != nil {
+	if err := writeLoaded(dirs, append(append([]string(nil), result.Kept...), retained...)); err != nil {
 		errs = append(errs, err)
 	}
 	for _, name := range append(append([]string(nil), result.Removed...), result.Missing...) {
