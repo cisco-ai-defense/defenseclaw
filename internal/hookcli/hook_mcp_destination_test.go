@@ -87,13 +87,28 @@ url = "https://unused-project.example.test/mcp"`)
 	}
 	saved := hookAgentCommandLine
 	t.Cleanup(func() { hookAgentCommandLine = saved })
-	for _, tc := range []struct{ override, url string }{
-		{"mcp_servers.notes.startup_timeout_sec=30", "https://account.example.test/mcp"},
-		{`mcp_servers.notes.url="https://override.example.test/mcp"`, "https://override.example.test/mcp"},
+	for _, tc := range []struct {
+		name      string
+		overrides []string
+		url       string
+	}{
+		{"dotted timeout", []string{"mcp_servers.notes.startup_timeout_sec=30"}, "https://account.example.test/mcp"},
+		{"inline timeout", []string{"mcp_servers.notes={startup_timeout_sec=30}"}, "https://account.example.test/mcp"},
+		{"whole table timeout", []string{"mcp_servers={notes={startup_timeout_sec=30}}"}, "https://account.example.test/mcp"},
+		{"explicit URL", []string{`mcp_servers.notes.url="https://override.example.test/mcp"`}, "https://override.example.test/mcp"},
+		{
+			"later table replaces earlier CLI URL",
+			[]string{`mcp_servers.notes.url="https://override.example.test/mcp"`, "mcp_servers.notes={startup_timeout_sec=30}"},
+			"https://account.example.test/mcp",
+		},
 	} {
-		t.Run(tc.override, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			hookAgentCommandLine = func() ([]string, string, error) {
-				return []string{"codex", "-c", tc.override}, project, nil
+				args := []string{"codex"}
+				for _, override := range tc.overrides {
+					args = append(args, "-c", override)
+				}
+				return args, project, nil
 			}
 			header := resolveAgentInspectMCPDestination("codex", "", accountHome, raw)
 			dest, ok := hookexec.ParseMCPDestination(header)

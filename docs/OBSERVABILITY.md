@@ -85,14 +85,15 @@ without the profile attribute.
 
 For AI Defense 2.0, Agent Inspect tool steps can include an MCP destination
 with the server URL and the MCP tool name. Claude Code and Codex hooks resolve
-the server from the calling agent's configuration. Cursor uses the URL from
-its MCP hook event when present. DefenseClaw omits the destination when the
-server cannot be resolved within the hook's metadata lookup deadline, when
-more than one configured alias matches, or when the server uses stdio or
-has a URL with user information, a query, or a fragment. The inspection
-request still goes through without destination metadata. The URL path identifies
-the configured MCP endpoint. MCP authentication headers are never included
-in the destination.
+the server from the calling agent's configuration. Codex command-line table
+overrides inherit fields from the configuration files when left unspecified.
+Cursor uses the URL from its MCP hook event when present. DefenseClaw omits
+the destination when the server cannot be resolved within the hook's metadata
+lookup deadline, when more than one configured alias matches, or when the
+server uses stdio or has a URL with user information, a query, or a fragment.
+The inspection request still goes through without destination metadata. The
+URL path identifies the configured MCP endpoint. MCP authentication headers
+are never included in the destination.
 
 Managed activity delivery requires a JSON reply with one `valid` count equal
 to the number of spans sent. An empty success response leaves delivery
