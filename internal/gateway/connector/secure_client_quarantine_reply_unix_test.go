@@ -24,7 +24,7 @@ func TestSecureClientShellChecksLateQuarantineBeforeOutput(t *testing.T) {
 		product, script, outputField, input string
 		args                                []string
 	}{
-		{"claudecode", "claude-code-hook.sh", "claude_code_output", `{"hook_event_name":"UserPromptSubmit","prompt":"fixture"}`, nil},
+		{"claudecode", "claude-code-hook.sh", "claude_code_output", `{"hook_event_name":"UserPromptSubmit","cursor_version":"3","prompt":"fixture"}`, nil},
 		{"codex", "codex-hook.sh", "codex_output", `{"hook_event_name":"UserPromptSubmit","prompt":"fixture"}`,
 			[]string{"--event", "UserPromptSubmit", "--hook-contract", "codex-hooks-v4"}},
 		{"cursor", "cursor-hook.sh", "hook_output", `{"hook_event_name":"beforeSubmitPrompt","cursor_version":"3","prompt":"fixture"}`, nil},
@@ -57,6 +57,16 @@ func TestSecureClientShellChecksLateQuarantineBeforeOutput(t *testing.T) {
 			if err := writeHookScriptsCommonWithTransport(hooks, strings.TrimPrefix(server.URL, "http://"), managedHookTestToken,
 				"open", HookFailModeSourceConfig, []string{test.script}, true, test.product, true, "", "", true, true); err != nil {
 				t.Fatal(err)
+			}
+			if test.product == "claudecode" {
+				// A user can create both legacy bridge markers. Neither proves
+				// that this Claude hook can leave enforcement to Cursor.
+				if err := os.WriteFile(filepath.Join(hooks, ".hook-cursor.token"), []byte("unverified-token\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(hooks, "cursor-hook.sh"), []byte("#!/bin/bash\n# defenseclaw-managed-hook v7\n"), 0o700); err != nil {
+					t.Fatal(err)
+				}
 			}
 			path := filepath.Join(hooks, test.script)
 			render, err := os.ReadFile(path)

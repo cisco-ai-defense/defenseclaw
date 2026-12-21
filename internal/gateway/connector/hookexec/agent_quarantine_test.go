@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/agentquarantine"
+	"github.com/defenseclaw/defenseclaw/internal/managed"
 )
 
 func TestAgentQuarantineUsesGatewayBeforeLocalFallback(t *testing.T) {
@@ -79,6 +80,63 @@ func TestAgentQuarantineUsesGatewayBeforeLocalFallback(t *testing.T) {
 				})
 			}
 		}
+	}
+}
+
+func TestAgentQuarantineRecordsNativeLocalDenials(t *testing.T) {
+	const payload = `{"sessionId":"local-session","toolName":"shell","toolArgs":{"command":"private-payload-marker"}}`
+	for _, test := range []struct {
+		name        string
+		oversized   bool
+		unreachable bool
+		late        bool
+		renderOnly  bool
+	}{
+		{name: "oversized request", oversized: true},
+		{name: "gateway unavailable", unreachable: true},
+		{name: "incompatible gateway reply"},
+		{name: "quarantine arrived before reply", late: true},
+		{name: "render only", unreachable: true, renderOnly: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			records := captureManagedHookDecisions(t)
+			var engaged atomic.Bool
+			engaged.Store(!test.late)
+			rt := &stubRT{onRequest: func(_ *stubRT, req *http.Request) (*http.Response, error) {
+				if test.unreachable {
+					return nil, errors.New("gateway unavailable")
+				}
+				engaged.Store(true)
+				return &http.Response{
+					StatusCode: http.StatusOK, Request: req,
+					Body: io.NopCloser(strings.NewReader(`{"action":"allow"}`)),
+				}, nil
+			}}
+			result := run(t, "copilot", rt, func(opts *Options) {
+				token := "authenticated-token"
+				opts.AuthenticatedManagedToken = &token
+				opts.ManagedEnterprise, opts.SecureClient = true, true
+				opts.renderOnly = test.renderOnly
+				opts.Stdin = strings.NewReader(payload)
+				if test.oversized {
+					opts.MaxBody = int64(len(payload) - 1)
+				}
+				opts.AgentQuarantined = func(_, _ string) (int, bool) {
+					return 2, engaged.Load()
+				}
+			})
+			if result.code != 0 || !copilotCLIDeny(result.stdout) || !strings.Contains(result.stdout, agentquarantine.Message) {
+				t.Fatalf("exit=%d, stdout=%q, want native Copilot quarantine denial", result.code, result.stdout)
+			}
+			if test.renderOnly {
+				if len(*records) != 0 {
+					t.Fatalf("rendering recorded a decision: %+v", *records)
+				}
+				return
+			}
+			requireOneManagedRecord(t, *records, managed.MarkerDegraded, `category="policy"`, `decision="block"`, `fail_mode="closed"`)
+			requireManagedRecordReason(t, *records, agentquarantine.Message)
+		})
 	}
 }
 

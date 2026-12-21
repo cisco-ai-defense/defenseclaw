@@ -151,7 +151,6 @@ func TestDarwinQuarantineProbeRequiresMatchingProductAndEvent(t *testing.T) {
 		{"conflicting Codex bound event", []string{"codex", "PreToolUse", "codex-hooks-v4"}, `{"hook_event_name":"UserPromptSubmit"}`, agentquarantine.HookProjection{Version: 2, Codex: true}},
 		{"unsupported Codex contract", []string{"codex", "PreToolUse", "unsupported"}, `{"hook_event_name":"PreToolUse"}`, agentquarantine.HookProjection{Version: 2, Codex: true}},
 		{"Codex without native event", []string{"codex", "PreToolUse", "codex-hooks-v4"}, `{}`, agentquarantine.HookProjection{Version: 2, Codex: true}},
-		{"Claude invoked by Cursor import", []string{"claudecode"}, `{"hook_event_name":"PreToolUse","cursor_version":"3"}`, agentquarantine.HookProjection{Version: 2, ClaudeCode: true}},
 		{"event alias only", []string{"claudecode"}, `{"event":"PreToolUse"}`, agentquarantine.HookProjection{Version: 2, ClaudeCode: true}},
 		{"conflicting alias", []string{"cursor"}, `{"hook_event_name":"preToolUse","event":"postToolUse"}`, agentquarantine.HookProjection{Version: 2, Cursor: true}},
 		{"duplicate event", []string{"cursor"}, `{"hook_event_name":"postToolUse","hook_event_name":"preToolUse"}`, agentquarantine.HookProjection{Version: 2, Cursor: true}},
@@ -163,6 +162,34 @@ func TestDarwinQuarantineProbeRequiresMatchingProductAndEvent(t *testing.T) {
 			code := renderDarwinQuarantineProbe(test.args, strings.NewReader(test.payload), &out, testDarwinQuarantineProjection(test.projection))
 			if code != 1 || out.Len() != 0 {
 				t.Fatalf("expected silent no decision, exit %d, output %q", code, &out)
+			}
+		})
+	}
+}
+
+func TestDarwinQuarantineProbeKeepsClaudeScopeForAnUnverifiedImport(t *testing.T) {
+	const payload = `{"hook_event_name":"PreToolUse","cursor_version":"3"}`
+	for _, test := range []struct {
+		name    string
+		args    []string
+		payload string
+	}{
+		{"ordinary", []string{"claudecode"}, payload},
+		{"completed response", []string{"--reply", "claudecode"}, payload + "\x00" + `{"action":"allow"}`},
+		{"oversized", []string{"--oversized", "claudecode"}, strings.TrimSuffix(payload, "}") + `,"tool_input":"truncated`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var out bytes.Buffer
+			blocked := testDarwinQuarantineProjection(agentquarantine.HookProjection{Version: 2, ClaudeCode: true})
+			if code := renderDarwinQuarantineProbe(test.args, strings.NewReader(test.payload), &out, blocked); code != 0 ||
+				!validUniqueGatewayResponse(out.Bytes()) || !strings.Contains(out.String(), `"permissionDecision":"deny"`) {
+				t.Fatalf("unverified import skipped Claude quarantine: exit %d, output %q", code, &out)
+			}
+
+			out.Reset()
+			sibling := testDarwinQuarantineProjection(agentquarantine.HookProjection{Version: 2, Cursor: true})
+			if code := renderDarwinQuarantineProbe(test.args, strings.NewReader(test.payload), &out, sibling); code != 1 || out.Len() != 0 {
+				t.Fatalf("Cursor quarantine changed a Claude hook decision: exit %d, output %q", code, &out)
 			}
 		})
 	}
@@ -189,7 +216,6 @@ func TestDarwinQuarantineProbeUsesNativeEventsOnOverflow(t *testing.T) {
 		{"Copilot bound permission", "", `"interrupt":true`, []string{"copilot", "permissionRequest"}},
 		{"Copilot advisory", "", "", []string{"copilot", "userPromptSubmitted"}},
 		{"Claude Code native tool", `"hook_event_name":"PreToolUse",`, `"continue":false`, []string{"claudecode"}},
-		{"Claude Code Cursor import", `"hook_event_name":"PreToolUse","cursor_version":"3",`, "", []string{"claudecode"}},
 		{"Claude Code missing event", "", "", []string{"claudecode"}},
 		{"Cursor native prompt", `"hook_event_name":"beforeSubmitPrompt",`, `"continue":false`, []string{"cursor"}},
 		{"Cursor conflicting aliases", `"hook_event_name":"preToolUse","event":"postToolUse",`, "", []string{"cursor"}},

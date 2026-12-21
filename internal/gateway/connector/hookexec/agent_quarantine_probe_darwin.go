@@ -59,7 +59,7 @@ func renderDarwinQuarantineProbe(args []string, stdin io.Reader, stdout io.Write
 		return 1
 	}
 	var answer bytes.Buffer
-	opts := Options{Connector: args[0], Stdout: &answer, Stderr: io.Discard}
+	opts := Options{Connector: args[0], Stdout: &answer, Stderr: io.Discard, renderOnly: true}
 	switch opts.Connector {
 	case "claudecode", "cursor":
 		if len(args) != 1 {
@@ -77,10 +77,9 @@ func renderDarwinQuarantineProbe(args []string, stdin io.Reader, stdout io.Write
 		opts.Event, opts.eventBound = args[1], true
 	}
 	sp, _ := specFor(opts.Connector)
+	// An import marker cannot prove the user's Cursor bridge is enrolled.
+	// Use the registered connector even when the payload names Cursor.
 	if oversized {
-		if opts.Connector == "claudecode" && payloadPrefixFields(payload)["cursor_version"] != "" {
-			return 1
-		}
 		projection, verified := readProjection()
 		if !verified || !projection.VerifiedFor(opts.Connector) {
 			return 1
@@ -140,11 +139,6 @@ func darwinQuarantineUnambiguousEvent(opts *Options, payload []byte) bool {
 	}
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(payload, &fields); err != nil {
-		return false
-	}
-	if opts.Connector == "claudecode" && fields["cursor_version"] != nil {
-		// Cursor can import Claude's hook. Its own installed hook owns
-		// that event and must use the Cursor projection bit.
 		return false
 	}
 	if opts.Connector == "copilot" {

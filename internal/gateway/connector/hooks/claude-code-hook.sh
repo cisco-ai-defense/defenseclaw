@@ -386,7 +386,7 @@ export DEFENSECLAW_HOOK_CONNECTOR DEFENSECLAW_HOOK_NAME
 {{end}}
 }
 
-# Cursor 2.4+ can import Claude Code hooks from ~/.claude/settings.json while
+{{if not .SecureClientQuarantineSH}}# Cursor 2.4+ can import Claude Code hooks from ~/.claude/settings.json while
 # also running its native ~/.cursor/hooks.json hooks. Imported invocations are
 # still Cursor sessions: Cursor stamps their payload with cursor_version. If
 # DefenseClaw's Cursor hook is installed, let that native hook be the sole
@@ -424,7 +424,9 @@ if [ -n "$CURSOR_ORIGIN_VERSION" ] && [ -f "${HOOK_DIR}/.hook-cursor.token" ]; t
   esac
 fi
 unset CURSOR_ORIGIN_VERSION CURSOR_HOOK_MARKER _CURSOR_HOOK_LINE
-
+{{else}}# The protected Secure Client probe cannot attest a Cursor bridge from the
+# user's token and script files. Keep enforcing the registered Claude hook.
+{{end}}
 {{if .Sandbox}}defenseclaw_sandbox_require_token claudecode claude-code-hook "claude-code tool"{{else}}if [ ! -f "${HOOK_DIR}/{{.TokenFile}}" ] && [ -z "${DEFENSECLAW_GATEWAY_TOKEN:-}" ]; then
 {{if .SecureClientQuarantineSH}}  defenseclaw_secure_client_quarantine claudecode "$PAYLOAD" && exit 0
 {{end}}  defenseclaw_handle_missing_token claudecode claude-code-hook "claude-code tool" "${HOOK_DIR}/{{.TokenFile}}" "" "$PAYLOAD"

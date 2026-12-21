@@ -1687,9 +1687,17 @@ func quarantineGatewayReply(sp spec, event string, body []byte) (usable, nativeB
 			}
 			return nativeBlock, nativeBlock
 		}
-		if sp.connector == "cursor" && event == "beforeSubmitPrompt" {
+		if sp.connector == "cursor" {
 			var native map[string]json.RawMessage
-			nativeBlock = json.Unmarshal([]byte(output), &native) == nil && bytes.Equal(native["continue"], []byte("false"))
+			if !agentquarantine.CanBlockHook(sp.connector, event) || json.Unmarshal([]byte(output), &native) != nil {
+				return false, false
+			}
+			if event == "beforeSubmitPrompt" {
+				nativeBlock = bytes.Equal(native["continue"], []byte("false"))
+			} else {
+				// A turn-stop signal alone cannot clear a local tool denial.
+				nativeBlock = rawStringOr(native, "permission", "") == "deny"
+			}
 			return nativeBlock, nativeBlock
 		}
 		if sp.connector == "codex" && event == "PreToolUse" {

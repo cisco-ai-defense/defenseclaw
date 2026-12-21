@@ -525,14 +525,11 @@ func renderNoAnswer(opts Options, sp spec, failMode string) watchdogAnswer {
 
 		opts.answerWatch = nil
 		opts.Stderr = io.Discard
-		// An explicit quarantine is a policy denial even for a connector
-		// whose ordinary transport failures fail open.
-		sp.failOpenOnly = false
 		return watchdogAnswer{
 			out: out.Bytes(), err: errb.Bytes(), code: code, mode: "closed", blocked: true,
 			reason: agentquarantine.Message, category: "policy",
 			logFailure: func() {
-				logHookFailure(opts, sp, agentquarantine.Message, "policy", "closed", true)
+				recordAgentQuarantineDecision(opts, sp)
 			},
 		}
 	}
