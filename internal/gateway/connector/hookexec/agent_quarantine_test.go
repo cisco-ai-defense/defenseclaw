@@ -4,6 +4,7 @@
 package hookexec
 
 import (
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -73,15 +74,35 @@ func TestAgentQuarantineUsesGatewayBeforeLocalFallback(t *testing.T) {
 						}
 						return
 					}
-					wantDecision := `"decision":"block"`
+					var denied struct {
+						Decision           string `json:"decision"`
+						Reason             string `json:"reason"`
+						HookSpecificOutput struct {
+							Event                    string `json:"hookEventName"`
+							PermissionDecision       string `json:"permissionDecision"`
+							PermissionDecisionReason string `json:"permissionDecisionReason"`
+							Decision                 struct {
+								Behavior string `json:"behavior"`
+								Message  string `json:"message"`
+							} `json:"decision"`
+						} `json:"hookSpecificOutput"`
+					}
+					if err := json.Unmarshal([]byte(result.stdout), &denied); err != nil {
+						t.Fatalf("decode native quarantine denial: %v, stdout %q", err, result.stdout)
+					}
+					native := denied.HookSpecificOutput
+					var validDeny bool
 					switch event {
 					case "PreToolUse":
-						wantDecision = `"permissionDecision":"deny"`
+						validDeny = native.Event == event && native.PermissionDecision == "deny" &&
+							native.PermissionDecisionReason == agentquarantine.Message
 					case "PermissionRequest":
-						wantDecision = `"behavior":"deny"`
+						validDeny = native.Event == event && native.Decision.Behavior == "deny" &&
+							native.Decision.Message == agentquarantine.Message
+					default:
+						validDeny = denied.Decision == "block" && denied.Reason == agentquarantine.Message
 					}
-					if rt.requests != 1 || result.code != 0 || !strings.Contains(result.stdout, wantDecision) ||
-						!strings.Contains(result.stdout, agentquarantine.Message) {
+					if rt.requests != 1 || result.code != 0 || !validDeny {
 						t.Fatalf("quarantined hook made %d gateway requests, exit %d, output %q", rt.requests, result.code, result.stdout)
 					}
 				})
