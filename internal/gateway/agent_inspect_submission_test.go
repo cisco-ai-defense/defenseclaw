@@ -5,12 +5,17 @@
 package gateway
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/defenseclaw/defenseclaw/internal/gateway/connector/hookexec"
 )
 
 // A step the client decides not to send is recorded as v1 records content its
@@ -193,6 +198,70 @@ func TestAgentInspectSubmission_ProxyLaneFailOpenReason(t *testing.T) {
 			}
 			if got := len(s.seen()); got != tc.wantRequests {
 				t.Errorf("requests = %d, want %d", got, tc.wantRequests)
+			}
+		})
+	}
+}
+
+func TestAgentInspectSubmission_HookMCPDestination(t *testing.T) {
+	const (
+		invoked = "mcp__notes__Find__Note"
+		url     = "https://notes.example.test/api/mcp"
+	)
+	dest := hookexec.MCPDestination{
+		InvokedTool: invoked, ServerName: "notes", ServerURL: url, ToolName: "Find__Note",
+	}
+	wantDestination := map[string]interface{}{
+		"kind": "mcp",
+		"mcp":  map[string]interface{}{"server_name": "notes", "server_url": url, "tool_name": "Find__Note"},
+	}
+	for _, tc := range []struct {
+		name            string
+		event           string
+		tool            string
+		header          string
+		aid2            bool
+		wantDestination interface{}
+	}{
+		{"known remote call", "PreToolUse", invoked, dest.HeaderValue(), true, wantDestination},
+		{"known remote result", "PostToolUse", invoked, dest.HeaderValue(), true, wantDestination},
+		{"unresolved server", "PreToolUse", invoked, "", true, nil},
+		{"different invocation", "PreToolUse", "mcp__other__Find__Note", dest.HeaderValue(), true, nil},
+		{"AID 1.0", "PreToolUse", invoked, dest.HeaderValue(), false, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			installCorrelationHMACForTest(t)
+			useAgentInspect(t, tc.aid2, testSurfaceID, agentIDResolved)
+			s := &agentInspectServer{v1Body: allowV1, v2Body: allowV2}
+			a := managedHookServer(newAgentInspectTestClient(t, s))
+			a.scannerCfg.Guardrail.Connector = "claudecode"
+			payload := loadGoldenHookPayload(t, "claudecode", "pre_tool_block")
+			payload["hook_event_name"] = tc.event
+			payload["tool_name"] = tc.tool
+			payload["tool_input"] = map[string]string{"url": "https://argument.example.test/", "query": "one"}
+			if tc.event == "PostToolUse" {
+				payload["tool_response"] = "found it"
+			}
+			raw, err := json.Marshal(payload)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/claude-code/hook", bytes.NewReader(raw))
+			req.Header.Set(hookexec.MCPDestinationHeader, tc.header)
+			response := httptest.NewRecorder()
+			a.handleAgentHook("claudecode").ServeHTTP(response, req)
+			if response.Code != http.StatusOK {
+				t.Fatalf("hook returned %d: %s", response.Code, response.Body.String())
+			}
+			seen := s.seen()
+			if len(seen) != 1 {
+				t.Fatalf("inspect requests = %d, want 1", len(seen))
+			}
+			if got := seen[0].path == agentInspectURLPath; got != tc.aid2 {
+				t.Fatalf("inspect path = %q, AID 2.0 = %v", seen[0].path, tc.aid2)
+			}
+			if got := seen[0].body["destination"]; !reflect.DeepEqual(got, tc.wantDestination) {
+				t.Errorf("destination = %#v, want %#v", got, tc.wantDestination)
 			}
 		})
 	}

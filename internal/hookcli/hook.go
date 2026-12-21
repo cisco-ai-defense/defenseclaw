@@ -149,6 +149,9 @@ func NewHookCmd() *cobra.Command {
 			opts.HookSurface = strings.TrimSpace(hookSurface)
 			// Only the standalone binary explains an unenrolled account.
 			opts.ExplainUnenrolledAccount = enterpriseManaged && implicitEnterpriseManagedHook()
+			if secureClient {
+				opts.MCPDestination = agentInspectMCPDestination
+			}
 			if enterpriseManaged {
 				opts.AssetFacts = hookAssetFacts
 			}
@@ -203,7 +206,7 @@ func NewHookCmd() *cobra.Command {
 	cmd.SetFlagErrorFunc(func(_ *cobra.Command, err error) error {
 		return hookFailure(HookFailureContext{Connector: connector}, err)
 	})
-	cmd.AddCommand(newHookSessionFactsCmd())
+	cmd.AddCommand(newHookSessionFactsCmd(), newHookMCPDestinationCmd())
 	cmd.AddCommand(&cobra.Command{
 		Use: "resolve-writes", Hidden: true, Args: cobra.NoArgs,
 		Annotations: map[string]string{SecureClientAbsentAnnotation: "true"},

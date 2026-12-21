@@ -83,6 +83,14 @@ It carries profile and rule metadata without inspected content. Older
 inspection responses and PDP-only denials still produce their usual verdict
 without the profile attribute.
 
+For AI Defense 2.0, Agent Inspect tool steps can include an MCP destination
+with the server URL and the MCP tool name. Claude Code and Codex hooks resolve
+the server from the calling agent's configuration. Cursor uses the URL from
+its MCP hook event when present. DefenseClaw omits the destination when the
+server cannot be resolved, uses stdio, or has a URL with user information,
+a query, or a fragment. The URL path identifies the configured MCP endpoint.
+MCP authentication headers are never included in the destination.
+
 Managed activity delivery requires a JSON reply with one `valid` count equal
 to the number of spans sent. An empty success response leaves delivery
 unconfirmed. An inspection control span shares the protected operation's trace

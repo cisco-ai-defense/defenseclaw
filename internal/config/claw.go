@@ -1859,11 +1859,16 @@ func readMCPServersCodexLayersWithPlugins(userPath, workspaceDir string, effecti
 // project file does not override the server of that name in the user config
 // (GAP-0686).
 func LookupEffectiveCodexMCPToolServer(workspaceDir, name string) (MCPServerEntry, bool) {
+	return LookupEffectiveCodexMCPToolServerAt(codexUserConfigPath(), workspaceDir, name)
+}
+
+// LookupEffectiveCodexMCPToolServerAt uses an explicit Codex user config path.
+func LookupEffectiveCodexMCPToolServerAt(userConfigPath, workspaceDir, name string) (MCPServerEntry, bool) {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return MCPServerEntry{}, false
 	}
-	entries, _ := readMCPServersCodexLayers(codexUserConfigPath(), workspaceDir, true)
+	entries, _ := readMCPServersCodexLayers(userConfigPath, workspaceDir, true)
 	return lookupMCPToolServer("codex", entries, name)
 }
 
