@@ -130,6 +130,20 @@ type ToolInspectRequest struct {
 	// hookEvent is the agent hook event that produced the request, set by a
 	// connector adapter for the AID wire log only.
 	hookEvent string
+	// toolResultOf is the call a tool result answers, described as the
+	// adapter describes that call's PreToolUse (Direction "tool_call"). Set
+	// only by a connector adapter on the result it inspects, never from the
+	// wire; aidToolResultCall decides whether AID gets the result as the tool
+	// message answering that call.
+	toolResultOf *ToolInspectRequest
+	// aidToolOutput is the text that tool message carries when it differs
+	// from Content: an object output once (aidToolOutputText), where Content
+	// also repeats its string leaves beside its JSON for the local detectors.
+	// Empty means Content.
+	aidToolOutput string
+	// toolResultSegment marks Content as one part of a tool result the
+	// adapter split by provenance, not the call's whole output.
+	toolResultSegment bool
 	// contentScope is set only after a connector adapter derives content
 	// provenance from its typed hook payload. It is deliberately not accepted
 	// from the public inspect wire, where a caller could otherwise promote its
@@ -365,6 +379,14 @@ type aidToolCall struct {
 	Name      string
 	ID        string
 	Args      json.RawMessage
+	// Result marks the content sent with the call as its output: it goes as
+	// the tool message answering the call, not as its text form.
+	Result bool
+	// Output is that tool message's text when it differs from the content
+	// (ToolInspectRequest.aidToolOutput); empty means the content.
+	Output string
+	// Segment marks the output as one part of a result split by provenance.
+	Segment bool
 }
 
 // inspectManagedAIDOnly is the managed_enterprise hook-lane inspection
@@ -378,7 +400,8 @@ func (a *APIServer) inspectManagedAIDOnly(ctx context.Context, toolName, content
 }
 
 // inspectManagedAIDOnlyCall is the shared fail-open path: call is nil for
-// content, set for a tool invocation.
+// content, set for a tool invocation or, with Result, for the tool result
+// content answers.
 func (a *APIServer) inspectManagedAIDOnlyCall(
 	ctx context.Context,
 	toolName, content string,
@@ -386,7 +409,7 @@ func (a *APIServer) inspectManagedAIDOnlyCall(
 ) *ToolInspectVerdict {
 	cfg := a.decisionConfig(ctx)
 	failOpenReason := aidFailOpenUnavailable
-	if call == nil && !managedAIDHookContentIsInspectable(toolName, content) {
+	if (call == nil || call.Result) && !managedAIDHookContentIsInspectable(toolName, content) {
 		failOpenReason = aidFailOpenNoContent
 	} else if call != nil && len(call.Args) == 0 {
 		failOpenReason = aidFailOpenNoContent
@@ -399,10 +422,13 @@ func (a *APIServer) inspectManagedAIDOnlyCall(
 	}
 	var aid *ScanVerdict
 	var submitted bool
-	if call != nil {
-		aid, submitted = a.hookAIDInspectToolCallWithSubmission(ctx, *call, content)
-	} else {
+	switch {
+	case call == nil:
 		aid, submitted = a.hookAIDInspectWithSubmission(ctx, toolName, content)
+	case call.Result:
+		aid, submitted = a.hookAIDInspectToolResultWithSubmission(ctx, *call, content)
+	default:
+		aid, submitted = a.hookAIDInspectToolCallWithSubmission(ctx, *call, content)
 	}
 	if aid == nil {
 		// Fail-open surface: managed_enterprise's local detectors are
@@ -605,6 +631,66 @@ func toolCallNotCarriedReason(req *ToolInspectRequest) string {
 	return ""
 }
 
+// aidToolOutputEvent reports a result event that carries one tool call's
+// output: the events secretFlowResultEvent reads output from, and a failed
+// call, whose output is its error. A denial, a batch of calls, a file edit and
+// a model or agent response carry no output of one call.
+func aidToolOutputEvent(event string) bool {
+	return secretFlowResultEvent(event) || canonicalEvent(event) == "posttoolusefailure"
+}
+
+// toolResultNotCarriedReason names why a tool result goes to AID as text
+// alone; "" when it can go as the tool message answering its call. Only an
+// event that carries a call's output is a tool output ("not_a_tool_output"
+// otherwise, which is not logged), and its call must be carryable exactly as
+// its PreToolUse would be (toolCallNotCarriedReason).
+func toolResultNotCarriedReason(req *ToolInspectRequest) string {
+	if req == nil || req.toolResultOf == nil || !aidToolOutputEvent(req.toolResultOf.hookEvent) {
+		return "not_a_tool_output"
+	}
+	return toolCallNotCarriedReason(req.toolResultOf)
+}
+
+// aidToolResultCall is the call a tool result goes to AID as the answer of,
+// or nil when content goes as text alone, as before; a text-only tool result
+// is logged with its reason. Nothing is logged when no AID call is made: the
+// AID lane is off, or content is blank.
+func (a *APIServer) aidToolResultCall(ctx context.Context, req *ToolInspectRequest, content string) *aidToolCall {
+	if req == nil || req.toolResultOf == nil ||
+		!managedAIDHookContentIsInspectable("message", content) || !a.aidHookSurfaceWired(ctx) {
+		return nil
+	}
+	call := req.toolResultOf
+	if reason := toolResultNotCarriedReason(req); reason != "" {
+		a.logAIDToolResultTextOnly(ctx, call.Connector, call.hookEvent, call.Tool, call.toolNameIsLabel, reason)
+		return nil
+	}
+	return &aidToolCall{
+		Connector: call.Connector,
+		Event:     call.hookEvent,
+		Name:      call.Tool,
+		ID:        call.toolUseID,
+		Args:      call.Args,
+		Result:    true,
+		Output:    req.aidToolOutput,
+		Segment:   req.toolResultSegment,
+	}
+}
+
+// hookAIDInspectMessageWithSubmission sends message content to AID: a tool
+// result as the tool message answering its call when aidToolResultCall allows,
+// anything else as the text alone.
+func (a *APIServer) hookAIDInspectMessageWithSubmission(
+	ctx context.Context,
+	req *ToolInspectRequest,
+	content string,
+) (*ScanVerdict, bool) {
+	if call := a.aidToolResultCall(ctx, req, content); call != nil {
+		return a.hookAIDInspectToolResultWithSubmission(ctx, *call, content)
+	}
+	return a.hookAIDInspectWithSubmission(ctx, "message", content)
+}
+
 // aidHookSurfaceWired reports whether a hook inspection reaches AID at all, so
 // the wire log below is written only for requests that are actually sent.
 func (a *APIServer) aidHookSurfaceWired(ctx context.Context) bool {
@@ -624,15 +710,40 @@ func (a *APIServer) logAIDToolCallTextOnly(
 	nameIsLabel bool,
 	reason string,
 ) {
-	if reason == "" || reason == "not_a_tool_call" || !a.aidHookSurfaceWired(ctx) {
+	if reason == "not_a_tool_call" {
+		return
+	}
+	a.logAIDTextOnly(ctx, "PreToolUse", connectorName, event, toolName, nameIsLabel, reason)
+}
+
+// logAIDToolResultTextOnly is logAIDToolCallTextOnly for a tool output.
+func (a *APIServer) logAIDToolResultTextOnly(
+	ctx context.Context,
+	connectorName, event, toolName string,
+	nameIsLabel bool,
+	reason string,
+) {
+	if reason == "not_a_tool_output" {
+		return
+	}
+	a.logAIDTextOnly(ctx, "Tool output", connectorName, event, toolName, nameIsLabel, reason)
+}
+
+func (a *APIServer) logAIDTextOnly(
+	ctx context.Context,
+	kind, connectorName, event, toolName string,
+	nameIsLabel bool,
+	reason string,
+) {
+	if reason == "" || !a.aidHookSurfaceWired(ctx) {
 		return
 	}
 	tool := aidLogQuoted(toolName)
 	if nameIsLabel || strings.TrimSpace(toolName) == "" {
 		tool = "<none>"
 	}
-	fmt.Fprintf(os.Stderr, "[aid] PreToolUse sent as text only: connector=%s event=%s tool=%s reason=%s\n",
-		connectorName, aidLogEvent(event), tool, reason)
+	fmt.Fprintf(os.Stderr, "[aid] %s sent as text only: connector=%s event=%s tool=%s reason=%s\n",
+		kind, connectorName, aidLogEvent(event), tool, reason)
 }
 
 func aidLogEvent(event string) string {
@@ -674,12 +785,39 @@ func aidLogQuoted(s string) string {
 // tool name, the id and whether the agent reported it, the argument keys and
 // the message order. Never argument values, which carry commands and content.
 func logAIDToolCallCarried(call aidToolCall, wireID string) {
-	idSource := "agent"
-	if call.ID == "" {
-		idSource = "derived"
+	// The name, id and argument keys come from the agent: aidLogQuoted quotes
+	// and bounds them.
+	fmt.Fprintf(os.Stderr, "[aid] PreToolUse sent as a tool call: connector=%s event=%s tool=%s id=%s (%s) arg_keys=%s wire=%s messages=[assistant:tool_calls, user:text]\n",
+		call.Connector, aidLogEvent(call.Event), aidLogQuoted(call.Name), aidLogQuoted(wireID), aidLogIDSource(call),
+		aidLogArgKeys(call.Args), connector.AIDWireVersionChatToolCalls)
+}
+
+// logAIDToolResultCarried records the shape of a tool output sent to AID as
+// the tool message answering its call: part says whether it is the whole
+// output or one part of a result split by provenance. Never the output or
+// argument values.
+func logAIDToolResultCarried(call aidToolCall, wireID string) {
+	part := "whole"
+	if call.Segment {
+		part = "segment"
 	}
+	fmt.Fprintf(os.Stderr, "[aid] Tool output sent as a tool message: connector=%s event=%s tool=%s id=%s (%s) arg_keys=%s part=%s wire=%s messages=[assistant:tool_calls, tool:text]\n",
+		call.Connector, aidLogEvent(call.Event), aidLogQuoted(call.Name), aidLogQuoted(wireID), aidLogIDSource(call),
+		aidLogArgKeys(call.Args), part, connector.AIDWireVersionChatToolCalls)
+}
+
+// aidLogIDSource says whether the wire id is the agent's or a derived "dc-" one.
+func aidLogIDSource(call aidToolCall) string {
+	if call.ID == "" {
+		return "derived"
+	}
+	return "agent"
+}
+
+// aidLogArgKeys is the bracketed, quoted and bounded list of the argument keys.
+func aidLogArgKeys(args json.RawMessage) string {
 	var object map[string]json.RawMessage
-	_ = json.Unmarshal(call.Args, &object)
+	_ = json.Unmarshal(args, &object)
 	keys := make([]string, 0, len(object))
 	for key := range object {
 		keys = append(keys, key)
@@ -693,11 +831,7 @@ func logAIDToolCallCarried(call aidToolCall, wireID string) {
 	for i := range keys {
 		keys[i] = aidLogQuoted(keys[i])
 	}
-	// The name, id and argument keys come from the agent: aidLogQuoted quotes
-	// and bounds them.
-	fmt.Fprintf(os.Stderr, "[aid] PreToolUse sent as a tool call: connector=%s event=%s tool=%s id=%s (%s) arg_keys=[%s]%s wire=%s messages=[assistant:tool_calls, user:text]\n",
-		call.Connector, aidLogEvent(call.Event), aidLogQuoted(call.Name), aidLogQuoted(wireID), idSource,
-		strings.Join(keys, " "), moreKeys, connector.AIDWireVersionChatToolCalls)
+	return "[" + strings.Join(keys, " ") + "]" + moreKeys
 }
 
 // hookAIDInspectTool sends the invocation as a tool call ahead of the text form,
@@ -741,7 +875,9 @@ func (a *APIServer) hookAIDInspectToolWithSubmission(
 // aidToolCallMaxBytes bounds the tool call added beside the text form. Both
 // carry the arguments, so a larger one is sent as text alone, as before:
 // doubling the arguments could push the request past AID's 10 MiB body limit,
-// which fails the inspection open.
+// which fails the inspection open. A tool output's call has the same bound, so
+// it is carried exactly when its PreToolUse call is; the tool message itself
+// has no bound beyond the text path's, since it replaces that text.
 const aidToolCallMaxBytes = 2 << 20
 
 // toolCallWireID is the tool call's id. The chat schema requires a non-empty
@@ -791,14 +927,7 @@ func (a *APIServer) hookAIDInspectToolCallWithSubmission(
 		return a.hookAIDInspectWithSubmission(ctx, call.Name, content)
 	}
 	wireID := toolCallWireID(call)
-	toolCalls, err := json.Marshal([]map[string]interface{}{{
-		"id":   wireID,
-		"type": "function",
-		"function": map[string]interface{}{
-			"name":      call.Name,
-			"arguments": string(call.Args),
-		},
-	}})
+	toolCalls, err := aidToolCallsJSON(call, wireID)
 	if err != nil {
 		return nil, false
 	}
@@ -811,6 +940,73 @@ func (a *APIServer) hookAIDInspectToolCallWithSubmission(
 	return inspector.Inspect(ctx, []ChatMessage{
 		{Role: "assistant", ToolCalls: toolCalls},
 		{Role: "user", Content: hookAIDToolText(call.Name, content)},
+	}), true
+}
+
+// aidToolCallsJSON is the assistant message's tool_calls array for one call,
+// with the arguments as a JSON string.
+func aidToolCallsJSON(call aidToolCall, wireID string) (json.RawMessage, error) {
+	return json.Marshal([]map[string]interface{}{{
+		"id":   wireID,
+		"type": "function",
+		"function": map[string]interface{}{
+			"name":      call.Name,
+			"arguments": string(call.Args),
+		},
+	}})
+}
+
+// hookAIDInspectToolResult sends a tool output as the tool message answering
+// its call: the assistant tool call as hookAIDInspectToolCall sends it, then
+// the tool message with the same id and the output, once. The tool message is
+// last, which keeps AID on the request path. No copy of the output goes as a
+// user message.
+func (a *APIServer) hookAIDInspectToolResult(
+	ctx context.Context,
+	call aidToolCall,
+	content string,
+) *ScanVerdict {
+	verdict, _ := a.hookAIDInspectToolResultWithSubmission(ctx, call, content)
+	return verdict
+}
+
+// hookAIDInspectToolResultWithSubmission reports whether the tool output
+// reached the configured AID client, including nil-verdict failures. content
+// is the text the output went as before; call.Output, when set, is the output
+// once, sent in its place.
+func (a *APIServer) hookAIDInspectToolResultWithSubmission(
+	ctx context.Context,
+	call aidToolCall,
+	content string,
+) (*ScanVerdict, bool) {
+	inspector := a.currentCiscoInspector()
+	if inspector == nil {
+		return nil, false
+	}
+	if cfg := a.decisionConfig(ctx); cfg == nil || !cfg.CiscoAIDefense.HookSurfaceEnabled() {
+		return nil, false
+	}
+	if !managedAIDHookContentIsInspectable("message", content) {
+		return nil, false
+	}
+	output := content
+	if managedAIDHookContentIsInspectable("message", call.Output) {
+		output = call.Output
+	}
+	wireID := toolCallWireID(call)
+	toolCalls, err := aidToolCallsJSON(call, wireID)
+	if err != nil {
+		return a.hookAIDInspectWithSubmission(ctx, "message", content)
+	}
+	if len(toolCalls) > aidToolCallMaxBytes {
+		a.logAIDToolResultTextOnly(ctx, call.Connector, call.Event, call.Name, false, "oversized_call")
+		return a.hookAIDInspectWithSubmission(ctx, "message", content)
+	}
+	logAIDToolResultCarried(call, wireID)
+	defer yieldHookRunSlot(ctx)()
+	return inspector.Inspect(ctx, []ChatMessage{
+		{Role: "assistant", ToolCalls: toolCalls},
+		{Role: "tool", ToolCallID: wireID, Content: output},
 	}), true
 }
 
@@ -2193,7 +2389,7 @@ func (a *APIServer) inspectMessageContent(ctx context.Context, req *ToolInspectR
 	// Skip the connector regex packs and the judge lane; AID inspects the
 	// message content directly and a nil AID verdict fails open.
 	if a.managedAIDOnly() {
-		verdict := a.inspectManagedAIDOnly(ctx, "message", content)
+		verdict := a.inspectManagedAIDOnlyCall(ctx, "message", content, a.aidToolResultCall(ctx, req, content))
 		if req.contentScope == ruleContentScopeSource {
 			clampSourceScopeVerdict(verdict)
 		}
@@ -2201,7 +2397,15 @@ func (a *APIServer) inspectMessageContent(ctx context.Context, req *ToolInspectR
 	}
 
 	if !req.blockMessageEchoNormalized && (req.Direction == "response" || req.Direction == "tool_result") {
-		content = withoutBlockMessageEcho(a.decisionConfig(ctx), req.Connector, content)
+		echoCfg := a.decisionConfig(ctx)
+		content = withoutBlockMessageEcho(echoCfg, req.Connector, content)
+		// AID's tool message carries aidToolOutput in place of content, so
+		// it drops the echoed block message too.
+		if req.aidToolOutput != "" {
+			view := *req
+			view.aidToolOutput = withoutBlockMessageEcho(echoCfg, req.Connector, req.aidToolOutput)
+			req = &view
+		}
 	}
 	if content == "" {
 		return &ToolInspectVerdict{Action: "allow", Severity: "NONE", Findings: []string{}}
@@ -2265,7 +2469,7 @@ func (a *APIServer) inspectMessageContent(ctx context.Context, req *ToolInspectR
 		// Regex found nothing locally. Give the AID lane a turn —
 		// custom AID policies (e.g. organisation-specific PII rules)
 		// may match where the bundled regex pack didn't.
-		if aid, submitted := a.hookAIDInspectWithSubmission(ctx, "message", content); submitted {
+		if aid, submitted := a.hookAIDInspectMessageWithSubmission(ctx, req, content); submitted {
 			verdict.aiDefenseSubmitted = true
 			if aid != nil && aid.RedactionEnabled != nil {
 				verdict.RedactionEnabled = aid.RedactionEnabled
@@ -2308,7 +2512,7 @@ func (a *APIServer) inspectMessageContent(ctx context.Context, req *ToolInspectR
 		// configured. mergeWithAIDVerdict escalates strictness — AID block
 		// trumps regex alert, AID HIGH trumps regex MEDIUM, etc. Lane is a
 		// no-op when no client is wired.
-		if aid, submitted := a.hookAIDInspectWithSubmission(ctx, "message", content); submitted {
+		if aid, submitted := a.hookAIDInspectMessageWithSubmission(ctx, req, content); submitted {
 			verdict.aiDefenseSubmitted = true
 			if aid != nil {
 				verdict = mergeWithAIDVerdict(verdict, aid)

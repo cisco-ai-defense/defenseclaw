@@ -98,6 +98,9 @@ type claudeCodeHookRequest struct {
 	// aidToolCallDeclared comes from the hook contract the dispatcher
 	// resolved for this request, never from the body.
 	aidToolCallDeclared bool
+	// aidToolResultDeclared likewise, for a tool result sent as the tool
+	// message answering its call (HookProfileCarriesAIDToolResult).
+	aidToolResultDeclared bool
 }
 
 type claudeCodeHookResponse struct {
@@ -1092,11 +1095,13 @@ func (a *APIServer) inspectClaudeCodeToolResult(
 	}
 	// The tool-result judges get the call this output answers (judge_packet.go).
 	ctx = withToolResultCall(ctx, req.ToolName, req.ToolInput)
+	call := a.claudeCodeAIDToolResultCall(ctx, req)
+	output := claudeCodeAIDToolOutput(req)
 	if sandboxToolResultUntrusted(ctx) || req.HookEventName != "PostToolUse" || req.ToolResponse == nil ||
 		req.ToolCalls != nil || strings.TrimSpace(req.Error) != "" ||
 		strings.TrimSpace(req.ErrorDetails) != "" || strings.TrimSpace(req.ToolName) == "" {
-		return a.inspectMessageContent(ctx, claudeCodeContentInspectRequestWithScope(
-			content, "tool_result", ruleContentScopeUntrusted,
+		return a.inspectMessageContent(ctx, claudeCodeToolResultInspectRequest(
+			content, ruleContentScopeUntrusted, call, output,
 		))
 	}
 
@@ -1111,59 +1116,90 @@ func (a *APIServer) inspectClaudeCodeToolResult(
 	}.withTrustedActiveHome(ctx)
 	strictScope := codexToolResultContentScope(provenanceReq)
 	if mode == "action" || strictScope == ruleContentScopeSource {
-		return a.inspectMessageContent(ctx, claudeCodeContentInspectRequestWithScope(
-			content, "tool_result", strictScope,
+		return a.inspectMessageContent(ctx, claudeCodeToolResultInspectRequest(
+			content, strictScope, call, output,
 		))
 	}
 
 	switch codexObserveWorkspaceSourceProofForRequest(provenanceReq) {
 	case codexObserveSourceComplete:
-		return a.inspectMessageContent(ctx, claudeCodeContentInspectRequestWithScope(
-			content, "tool_result", ruleContentScopeSource,
+		return a.inspectMessageContent(ctx, claudeCodeToolResultInspectRequest(
+			content, ruleContentScopeSource, call, output,
 		))
 	case codexObserveSourceMixedStatus:
 		source, untrusted, ok := codexSplitAttributedSourceResult(req.ToolResponse, req.CWD)
-		return a.inspectClaudeCodeSegmentedToolResult(ctx, content, source, untrusted, ok)
+		return a.inspectClaudeCodeSegmentedToolResult(ctx, content, output, source, untrusted, ok, call)
 	case codexObserveSourceVerifiedDiff:
 		pathspecs, ok := codexObserveGitDiffPathspecsForRequest(provenanceReq)
 		if !ok {
-			return a.inspectMessageContent(ctx, claudeCodeContentInspectRequestWithScope(
-				content, "tool_result", ruleContentScopeUntrusted,
+			return a.inspectMessageContent(ctx, claudeCodeToolResultInspectRequest(
+				content, ruleContentScopeUntrusted, call, output,
 			))
 		}
 		source, untrusted, ok := codexSplitVerifiedGitDiffResult(
 			req.ToolResponse, req.CWD, pathspecs,
 		)
-		return a.inspectClaudeCodeSegmentedToolResult(ctx, content, source, untrusted, ok)
+		return a.inspectClaudeCodeSegmentedToolResult(ctx, content, output, source, untrusted, ok, call)
 	default:
-		return a.inspectMessageContent(ctx, claudeCodeContentInspectRequestWithScope(
-			content, "tool_result", ruleContentScopeUntrusted,
+		return a.inspectMessageContent(ctx, claudeCodeToolResultInspectRequest(
+			content, ruleContentScopeUntrusted, call, output,
 		))
 	}
 }
 
 func (a *APIServer) inspectClaudeCodeSegmentedToolResult(
 	ctx context.Context,
-	fallback, source, untrusted string,
+	fallback, output, source, untrusted string,
 	ok bool,
+	call *ToolInspectRequest,
 ) *ToolInspectVerdict {
 	if !ok {
-		return a.inspectMessageContent(ctx, claudeCodeContentInspectRequestWithScope(
-			fallback, "tool_result", ruleContentScopeUntrusted,
+		return a.inspectMessageContent(ctx, claudeCodeToolResultInspectRequest(
+			fallback, ruleContentScopeUntrusted, call, output,
 		))
 	}
 	var sourceVerdict, untrustedVerdict *ToolInspectVerdict
 	if source != "" {
-		sourceVerdict = a.inspectMessageContent(ctx, claudeCodeContentInspectRequestWithScope(
-			source, "tool_result", ruleContentScopeSource,
-		))
+		sourceReq := claudeCodeToolResultInspectRequest(source, ruleContentScopeSource, call, "")
+		sourceReq.toolResultSegment = true
+		sourceVerdict = a.inspectMessageContent(ctx, sourceReq)
 	}
 	if untrusted != "" {
-		untrustedVerdict = a.inspectMessageContent(ctx, claudeCodeContentInspectRequestWithScope(
-			untrusted, "tool_result", ruleContentScopeUntrusted,
-		))
+		untrustedReq := claudeCodeToolResultInspectRequest(untrusted, ruleContentScopeUntrusted, call, "")
+		untrustedReq.toolResultSegment = true
+		untrustedVerdict = a.inspectMessageContent(ctx, untrustedReq)
 	}
 	return mergeCodexToolResultVerdicts(sourceVerdict, untrustedVerdict)
+}
+
+// claudeCodeToolResultInspectRequest is the tool-result request for content,
+// answering call (nil when AID is not sent tool results). output is the text
+// AID's tool message carries in place of content ("" for content itself).
+func claudeCodeToolResultInspectRequest(content string, scope ruleContentScope, call *ToolInspectRequest, output string) *ToolInspectRequest {
+	req := claudeCodeContentInspectRequestWithScope(content, "tool_result", scope)
+	req.toolResultOf = call
+	req.aidToolOutput = output
+	return req
+}
+
+// claudeCodeAIDToolResultCall is the call a tool-result event answers, as the
+// PreToolUse branch of evaluateClaudeCodeHook describes it to AID; nil when the
+// AID hook lane is off.
+func (a *APIServer) claudeCodeAIDToolResultCall(ctx context.Context, req claudeCodeHookRequest) *ToolInspectRequest {
+	if !a.aidHookSurfaceWired(ctx) {
+		return nil
+	}
+	return &ToolInspectRequest{
+		Tool:                claudeCodeToolName(req),
+		Args:                claudeCodeToolArgs(req),
+		Direction:           "tool_call",
+		Connector:           "claudecode",
+		toolUseID:           req.ToolUseID,
+		aidToolCallDeclared: req.aidToolResultDeclared,
+		toolNameIsLabel:     strings.TrimSpace(req.ToolName) == "",
+		toolArgsAbsent:      req.ToolInput == nil,
+		hookEvent:           req.HookEventName,
+	}
 }
 
 func claudeCodePromptContent(req claudeCodeHookRequest) string {
@@ -1173,6 +1209,14 @@ func claudeCodePromptContent(req claudeCodeHookRequest) string {
 
 func claudeCodeToolOutput(req claudeCodeHookRequest) string {
 	parts := []string{claudeCodeString(req.ToolResponse), claudeCodeString(req.ToolCalls), req.Error, req.ErrorDetails}
+	return strings.Join(nonEmptyStrings(parts...), "\n")
+}
+
+// claudeCodeAIDToolOutput is claudeCodeToolOutput with each object once
+// (aidToolOutputText): the text AID's tool message carries. A failed call's
+// output is its error, then its error details.
+func claudeCodeAIDToolOutput(req claudeCodeHookRequest) string {
+	parts := []string{aidToolOutputText(req.ToolResponse), aidToolOutputText(req.ToolCalls), req.Error, req.ErrorDetails}
 	return strings.Join(nonEmptyStrings(parts...), "\n")
 }
 

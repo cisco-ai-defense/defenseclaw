@@ -16,7 +16,10 @@ const (
 // the flattened text as a user message, the same one sent before tool calls
 // were carried, and for a tool invocation an assistant tool call whose
 // arguments are a JSON string, placed ahead of that text so the text stays the
-// last message. Changing the encoding takes a new version here, which the
+// last message. A tool output (PostToolUse and the other result events that
+// carry one) goes as that tool call followed by a tool message with the
+// call's id and the output, once: the tool message is the last message and no
+// text form is sent. Changing the encoding takes a new version here, which the
 // manifest parity test then requires.
 const AIDWireVersionChatToolCalls = "chat-tool-calls-v1"
 

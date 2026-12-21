@@ -606,6 +606,22 @@ func ciscoMessageToolCallHasTextForm(messages []ChatMessage) bool {
 		calls[0].Function.Arguments == messages[1].Content
 }
 
+// ciscoToolResultAnswersCall recognizes a tool output: the tool message answers
+// the one carried call, so on a validation error its text alone, as a user
+// message, is the request as it was sent before.
+func ciscoToolResultAnswersCall(messages []ChatMessage) bool {
+	if len(messages) != 2 || messages[1].Role != "tool" || len(messages[1].ToolCalls) != 0 ||
+		messages[1].ToolCallID == "" {
+		return false
+	}
+	var calls []struct {
+		ID   string `json:"id"`
+		Type string `json:"type"`
+	}
+	return json.Unmarshal(messages[0].ToolCalls, &calls) == nil && len(calls) == 1 &&
+		calls[0].Type == "function" && calls[0].ID == messages[1].ToolCallID
+}
+
 // Inspect sends messages to Cisco AI Defense and returns a normalized verdict.
 // The caller's context is mandatory for cancellation and W3C parentage. The
 // generated guardrail ai_defense CLIENT phase owns the span; this client only
@@ -626,15 +642,21 @@ func (c *CiscoInspectClient) Inspect(ctx context.Context, messages []ChatMessage
 		if len(m.ToolCalls) > 0 {
 			msg["tool_calls"] = m.ToolCalls
 		}
+		if m.ToolCallID != "" {
+			msg["tool_call_id"] = m.ToolCallID
+		}
 		chatMsgs[i] = msg
 	}
 	// PreToolUse supplies its complete text form after an empty assistant
-	// tool-call message. The message hook omits the usual tool label.
-	// Other message lists keep their original shape on a validation error.
+	// tool-call message. The message hook omits the usual tool label. A tool
+	// output follows that call as the tool message answering it, and its text
+	// is the user message sent before. Other message lists keep their
+	// original shape on a validation error.
 	canUseText := len(messages) == 2 &&
 		messages[0].Role == "assistant" && messages[0].Content == "" && len(messages[0].ToolCalls) > 0 &&
-		messages[1].Role == "user" && len(messages[1].ToolCalls) == 0 &&
-		(strings.HasPrefix(messages[1].Content, "Tool call: ") || ciscoMessageToolCallHasTextForm(messages))
+		len(messages[1].ToolCalls) == 0 &&
+		((messages[1].Role == "user" && (strings.HasPrefix(messages[1].Content, "Tool call: ") || ciscoMessageToolCallHasTextForm(messages))) ||
+			ciscoToolResultAnswersCall(messages))
 	var textMsgs []map[string]interface{}
 	if canUseText {
 		textMsgs = []map[string]interface{}{{"role": "user", "content": messages[1].Content}}
@@ -660,6 +682,10 @@ func (c *CiscoInspectClient) Inspect(ctx context.Context, messages []ChatMessage
 					"role":       messages[0].Role,
 					"content":    messages[0].Content,
 					"tool_calls": json.RawMessage(normalizedCalls),
+				}
+				if messages[1].Role == "tool" {
+					// The tool message repeats the call's id.
+					keyMessages[1] = map[string]interface{}{"role": messages[1].Role, "content": messages[1].Content}
 				}
 				keyPayload := make(map[string]interface{}, len(payload))
 				for name, value := range payload {
