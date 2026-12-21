@@ -1187,11 +1187,9 @@ func (a *APIServer) handleAgentHook(connectorName string) http.HandlerFunc {
 			resp, gated = a.refuseProfileHook(ctx, profile, connectorName, req, b, payload)
 		}
 		quarantineEligible := !gated && a.secureClientHookQuarantineEligible(ctx, req, rawBody, registeredEvent)
-		quarantineVerified := false
 		if quarantineEligible {
 			projection, verified := a.currentSecureClientQuarantineProjection()
-			quarantineVerified = verified && projection.VerifiedFor(connectorName)
-			if quarantineVerified {
+			if verified && projection.VerifiedFor(connectorName) {
 				w.Header().Set(agentquarantine.CheckedHeader, strconv.Itoa(projection.Version))
 				if projection.Blocks(connectorName, req.HookEventName) {
 					resp, gated = secureClientQuarantineHookResponse(profile, req), true
@@ -1248,7 +1246,7 @@ func (a *APIServer) handleAgentHook(connectorName string) http.HandlerFunc {
 		panicked := false
 		if !gated {
 			workCtx, finish := evaluationCtx, finishUntrackedQuarantineWork
-			if quarantineVerified {
+			if quarantineEligible {
 				workCtx, finish = a.secureClientQuarantineWork.begin(
 					evaluationCtx, connectorName, req.HookEventName,
 					a.currentSecureClientQuarantineProjection, quarantineWorkPollInterval,

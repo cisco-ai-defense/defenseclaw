@@ -41,9 +41,8 @@ type quarantineHookWork struct {
 
 func finishUntrackedQuarantineWork() bool { return false }
 
-// begin requires a verified baseline, including an explicit inactive
-// projection. An unavailable or untrusted projection grants no authority to
-// interrupt a request.
+// begin tracks work even if its initial projection is unavailable.
+// Only a verified projection that blocks the product and event can cancel it.
 func (c *hookWorkCancellation) begin(
 	ctx context.Context,
 	connectorName, event string,

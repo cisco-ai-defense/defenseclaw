@@ -10,31 +10,30 @@ import (
 	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/agentquarantine"
+	"github.com/defenseclaw/defenseclaw/internal/copilotargs"
 )
 
 const quarantineReplyCheckWait = 100 * time.Millisecond
 
-func readAgentQuarantine(opts Options, sp spec) (version int, blocked bool) {
-	if opts.AgentQuarantined == nil || !opts.ManagedEnterprise || opts.ManagedStandalone || opts.ExplainUnenrolledAccount {
-		return 0, false
-	}
-	if !agentquarantine.CanBlockHook(sp.connector, opts.Event) {
-		return 0, false
+func agentQuarantineEligible(opts Options, sp spec) bool {
+	if opts.AgentQuarantined == nil || !opts.ManagedEnterprise || opts.ManagedStandalone || opts.ExplainUnenrolledAccount ||
+		!agentquarantine.CanBlockHook(sp.connector, opts.Event) {
+		return false
 	}
 	switch sp.connector {
 	case "claudecode", "cursor":
-		if !opts.eventBound && quarantineEventFromPrefix(opts.failurePayload) != opts.Event {
-			return 0, false
-		}
+		return opts.eventBound || quarantineEventFromPrefix(opts.failurePayload) == opts.Event
 	case "codex":
-		if !opts.eventBound {
-			return 0, false
-		}
+		return opts.eventBound
 	case "copilot":
-		if !opts.eventBound || sp.dialect != "" || !validCopilotEventForOptions(opts) {
-			return 0, false
-		}
+		return opts.eventBound && sp.dialect == "" && validCopilotEventForOptions(opts)
 	default:
+		return false
+	}
+}
+
+func readAgentQuarantine(opts Options, sp spec) (version int, blocked bool) {
+	if !agentQuarantineEligible(opts, sp) {
 		return 0, false
 	}
 	version, blocked = opts.AgentQuarantined(sp.connector, opts.Event)
@@ -45,11 +44,11 @@ func readAgentQuarantine(opts Options, sp spec) (version int, blocked bool) {
 }
 
 func agentQuarantineEngagedBeforeReply(opts Options, sp spec) bool {
-	// A fresh, verified denial can supersede an allow. A stalled read
-	// leaves the authenticated gateway response in force.
+	// The caller verified the event is eligible. A fresh, verified denial
+	// can supersede an allow. A stalled read leaves the Gateway answer in force.
 	useGateway := heldWithin(func() bool {
-		_, blocked := readAgentQuarantine(opts, sp)
-		return !blocked
+		version, blocked := opts.AgentQuarantined(sp.connector, opts.Event)
+		return version <= 0 || !blocked
 	}, quarantineReplyCheckWait)
 	return !useGateway
 }
@@ -101,6 +100,15 @@ func denyQuarantinedOversizedAgent(opts Options, sp spec, prefix []byte) (int, b
 	case "claudecode", "cursor":
 		if !opts.eventBound {
 			opts.Event = quarantineEventFromPrefix(prefix)
+		}
+	case "copilot":
+		if sp.dialect == copilotVSCodeLocalSurface {
+			event := copilotargs.LocalBindingCLIEventPrefix(opts.Event, prefix)
+			if event == "" {
+				return 0, false
+			}
+			opts.Event, opts.HookSurface = event, ""
+			sp, _ = specFor("copilot")
 		}
 	}
 	if _, blocked := readAgentQuarantine(opts, sp); !blocked {

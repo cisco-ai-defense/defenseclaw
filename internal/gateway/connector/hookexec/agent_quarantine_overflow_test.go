@@ -4,6 +4,7 @@
 package hookexec
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -57,6 +58,49 @@ func TestAgentQuarantineBeforeOversizedFallback(t *testing.T) {
 				}
 			} else if !gotQuarantine || !strings.Contains(result.stdout, tc.want) {
 				t.Fatalf("expected native quarantine %q, got %q", tc.want, result.stdout)
+			}
+		})
+	}
+}
+
+func TestAgentQuarantineBeforeOversizedCopilotLocalFallback(t *testing.T) {
+	cli := copilotCLIPascalFixture(t, "1.0.18-PreToolUse.json")
+	local := copilotCLIPascalFixture(t, "1.0.21-PreToolUse.json")
+	large := strings.Repeat("x", 256)
+	oversizedCLI := strings.Replace(cli, "fx12ran", large, 1)
+	oversizedLocal := strings.Replace(local, "Writing run marker", large, 1)
+	for _, test := range []struct {
+		name, body     string
+		requests       int
+		wantQuarantine bool
+	}{
+		{"CLI below cap", cli, 1, true},
+		{"CLI above cap", oversizedCLI, 0, true},
+		{"CLI tool arguments first", `{"toolArgs":"` + large + `","sessionId":"s","timestamp":1,"cwd":"/work"}`, 0, true},
+		{"genuine Local above cap", oversizedLocal, 0, false},
+		{"Local key with truncated value", `{"sessionId":"s","tool_input":"` + large + `"}`, 0, false},
+		{"nested CLI fields are not evidence", `{"unknown":{"toolArgs":"` + large + `"}}`, 0, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			rt := &stubRT{err: errors.New("gateway unavailable")}
+			result := run(t, "copilot", rt, func(opts *Options) {
+				opts.Event, opts.HookSurface = "PreToolUse", copilotVSCodeLocalSurface
+				opts.ManagedEnterprise, opts.SecureClient = true, true
+				opts.MaxBody = int64(len(cli))
+				token := "authenticated-token"
+				opts.AuthenticatedManagedToken = &token
+				opts.Stdin = strings.NewReader(test.body)
+				opts.AgentQuarantined = func(connector, event string) (int, bool) {
+					if connector != "copilot" || event != "preToolUse" {
+						t.Fatalf("quarantine checked %s/%s, want copilot/preToolUse", connector, event)
+					}
+					return 2, true
+				}
+			})
+			if result.code != 0 || rt.requests != test.requests ||
+				copilotCLIDeny(result.stdout) != test.wantQuarantine ||
+				strings.Contains(result.stdout, agentquarantine.Message) != test.wantQuarantine {
+				t.Fatalf("exit=%d requests=%d stdout=%q stderr=%q", result.code, rt.requests, result.stdout, result.stderr)
 			}
 		})
 	}

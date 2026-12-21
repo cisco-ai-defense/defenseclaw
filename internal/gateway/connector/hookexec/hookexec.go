@@ -499,9 +499,6 @@ type Options struct {
 	// ManagedCursorBridge confirms that the current Windows account still has
 	// an authenticated Cursor hook for this Secure Client installation.
 	ManagedCursorBridge func() bool
-	// quarantineProjectionVersion is the initial verified version for this
-	// product, including a verified release.
-	quarantineProjectionVersion int
 	// A positive quarantineFallbackVersion identifies the trusted snapshot
 	// that blocks this call. The watchdog uses it without file I/O at its deadline.
 	quarantineFallbackVersion int
@@ -834,7 +831,6 @@ func runHook(ctx context.Context, opts Options) int {
 			return 0
 		}
 		version, blocked := readAgentQuarantine(opts, sp)
-		opts.quarantineProjectionVersion = version
 		if blocked {
 			opts.quarantineFallbackVersion = version
 		}
@@ -1562,7 +1558,7 @@ func doRequest(ctx context.Context, opts Options, sp spec, failMode string, payl
 		// (GAP-1007).
 		return failResponse(opts, sp, "closed", "a patch target changed after DefenseClaw reviewed it")
 	}
-	if delivery == nil && opts.AgentQuarantined != nil && (opts.quarantineProjectionVersion > 0 || checkedProjection != "") {
+	if delivery == nil && agentQuarantineEligible(opts, sp) {
 		usable, nativeBlock := quarantineGatewayReply(sp, opts.Event, body)
 		if opts.quarantineFallbackVersion > 0 && !usable {
 			// The marker alone cannot clear a known denial when the
