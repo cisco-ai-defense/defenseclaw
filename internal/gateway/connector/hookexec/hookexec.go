@@ -502,6 +502,9 @@ type Options struct {
 	// A positive quarantineFallbackVersion identifies the trusted snapshot
 	// that blocks this call. The watchdog uses it without file I/O at its deadline.
 	quarantineFallbackVersion int
+	// quarantineChecked marks a validated event whose projection can be
+	// rechecked when the gateway fails to supply a usable answer.
+	quarantineChecked bool
 	// AgentHost is the name of the process that started the agent; it is
 	// sent (AgentHostHeader) only with ManagedEnterprise.
 	AgentHost string
@@ -830,9 +833,11 @@ func runHook(ctx context.Context, opts Options) int {
 		if suppressCursorCompatibilityImport(opts, payload) {
 			return 0
 		}
-		version, blocked := readAgentQuarantine(opts, sp)
-		if blocked {
-			opts.quarantineFallbackVersion = version
+		if agentQuarantineEligible(opts, sp) {
+			opts.quarantineChecked = true
+			if version, blocked := opts.AgentQuarantined(sp.connector, opts.Event); version > 0 && blocked {
+				opts.quarantineFallbackVersion = version
+			}
 		}
 	}
 	deadline := answerDeadline(opts, startedAt)
@@ -1570,6 +1575,9 @@ func doRequest(ctx context.Context, opts Options, sp spec, failMode string, payl
 			// Gateway's reason and stop behavior when it already denied it.
 			return emitAgentQuarantine(opts, sp)
 		}
+		// The completed response path already checked the local projection
+		// when needed. The connector renderer need not repeat that read.
+		opts.quarantineChecked = false
 	}
 	code := sp.decide(opts, body)
 	if code == 0 && patchWatch != nil && gatewayAllowed(body) {
@@ -1678,6 +1686,17 @@ func quarantineGatewayReply(sp spec, event string, body []byte) (usable, nativeB
 			return false, false
 		}
 		output := compactField(fields, sp.outputField)
+		if event == "PermissionRequest" && (sp.connector == "claudecode" || sp.connector == "codex") {
+			// A generic block or turn-stop reply is not a native permission
+			// decision. An engaged projection must supply the nested denial.
+			var native, specific, decision map[string]json.RawMessage
+			nativeBlock = json.Unmarshal([]byte(output), &native) == nil &&
+				json.Unmarshal(native["hookSpecificOutput"], &specific) == nil &&
+				rawStringOr(specific, "hookEventName", "") == event &&
+				json.Unmarshal(specific["decision"], &decision) == nil &&
+				rawStringOr(decision, "behavior", "") == "deny"
+			return nativeBlock, nativeBlock
+		}
 		if output == "" {
 			// These hooks synthesize a native denial for a generic block.
 			// Copilot needs the Gateway to supply its native response.
@@ -2543,15 +2562,15 @@ func nonOutageFailMode(opts Options, failMode string) string {
 	return "closed"
 }
 
-// secureClientFailsOpen reports a Secure Client hook. A Secure Client hook
-// never fails closed: every failure it meets allows the call and records the
-// failure in the hook-failure log, whatever the administrator's config, the
-// runtime state or the environment say. That covers a gateway outage or an
+// secureClientFailsOpen reports a Secure Client hook. Ordinary delivery
+// failures allow the call and record the failure in the hook-failure log,
+// whatever the administrator's config, runtime state or environment say.
+// That covers a gateway outage or an
 // answer that came too late, an HTTP error or unusable answer, a missing or
 // unreadable token, an oversized payload, an invalid, drifted or unenrolled
 // runtime, a gateway peer it cannot verify, an install or upgrade window and
-// an unbound hook command. Only the gateway's verdict blocks a call. Every
-// other profile keeps its own fail modes.
+// an unbound hook command. A Gateway denial or a verified local quarantine
+// can still block a call. Every other profile keeps its own fail modes.
 func secureClientFailsOpen(opts Options) bool {
 	return quietManagedFailureStderr(opts)
 }
@@ -3166,7 +3185,7 @@ func perUserOutageMode(opts *Options, failMode string) string {
 }
 
 func failUnreachable(opts Options, sp spec, failMode, reason string) int {
-	if opts.quarantineFallbackVersion > 0 {
+	if quarantineOnGatewayFailure(opts, sp) {
 		return emitAgentQuarantine(opts, sp)
 	}
 	failMode = closeDuringInstall(&opts, failMode)
@@ -3818,9 +3837,16 @@ func rawString(fields map[string]json.RawMessage, key string) (string, bool) {
 	return strings.ToLower(strings.TrimSpace(value)), true
 }
 
+// Keep a known quarantine when the gateway cannot attest a release. A
+// validated event can also acquire a quarantine while its request is pending.
+func quarantineOnGatewayFailure(opts Options, sp spec) bool {
+	return opts.quarantineFallbackVersion > 0 ||
+		(opts.quarantineChecked && !opts.renderOnly && agentQuarantineEngagedBeforeReply(opts, sp))
+}
+
 // failResponse mirrors the response-layer failure path: honor FAIL_MODE.
 func failResponse(opts Options, sp spec, failMode, reason string) int {
-	if opts.quarantineFallbackVersion > 0 {
+	if quarantineOnGatewayFailure(opts, sp) {
 		return emitAgentQuarantine(opts, sp)
 	}
 	failMode = closeDuringInstall(&opts, failMode)
@@ -5022,10 +5048,7 @@ func emitCodexBlock(opts Options, reason string) int {
 	case "SessionStart", "PreCompact", "PostCompact":
 		fmt.Fprintf(opts.Stdout, "{\"continue\":false,\"stopReason\":%s}\n", encodedReason)
 	case "PermissionRequest":
-		fmt.Fprintf(opts.Stdout,
-			"{\"hookSpecificOutput\":{\"hookEventName\":\"PermissionRequest\",\"decision\":{\"behavior\":\"deny\",\"message\":%s}}}\n",
-			encodedReason,
-		)
+		return emitPermissionRequestBlock(opts, reason)
 	case "UserPromptSubmit", "PostToolUse", "SubagentStop", "Stop":
 		fmt.Fprintf(opts.Stdout, "{\"decision\":\"block\",\"reason\":%s}\n", encodedReason)
 	case "PreToolUse":
@@ -5038,6 +5061,15 @@ func emitCodexBlock(opts Options, reason string) int {
 		// the old non-zero failure signal so Codex reports the hook failure.
 		return blockExit
 	}
+	return 0
+}
+
+// Claude Code and Codex use the same native PermissionRequest decision.
+func emitPermissionRequestBlock(opts Options, reason string) int {
+	fmt.Fprintf(opts.Stdout,
+		"{\"hookSpecificOutput\":{\"hookEventName\":\"PermissionRequest\",\"decision\":{\"behavior\":\"deny\",\"message\":%s}}}\n",
+		mustJSONString(reason),
+	)
 	return 0
 }
 
