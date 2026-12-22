@@ -13,7 +13,8 @@
     "1.0.9",
     "1.0.10",
     "1.0.11",
-    "1.0.12"
+    "1.0.12",
+    "1.0.13"
   ],
   "introduced": {
     "acp.agents.<key>.enabled": "1.0.0",
@@ -120,8 +121,10 @@
     "ai_discovery.runtime.chain_window_min": "1.0.0",
     "ai_discovery.runtime.correlate": "1.0.0",
     "ai_discovery.runtime.dns_capture": "1.0.0",
+    "ai_discovery.runtime.enable_file_drop_detection": "1.0.13",
     "ai_discovery.runtime.enable_host_plane": "1.0.0",
     "ai_discovery.runtime.enabled": "1.0.0",
+    "ai_discovery.runtime.file_drop_roots": "1.0.13",
     "ai_discovery.runtime.min_risk_to_report": "1.0.0",
     "ai_discovery.runtime.planes": "1.0.0",
     "ai_discovery.runtime.poll_interval_s": "1.0.0",
@@ -485,6 +488,8 @@
     "enterprise.openshell.gateway_port": "1.0.1",
     "enterprise.openshell.install": "1.0.1",
     "enterprise.openshell.version": "1.0.1",
+    "enterprise.owner_selection.overlays": "1.0.13",
+    "enterprise.owner_selection.population": "1.0.13",
     "enterprise.profile": "1.0.0",
     "enterprise.sandbox.openshell.allow_downgrade": "1.0.12",
     "enterprise.sandbox.openshell.driver": "1.0.12",
@@ -619,6 +624,7 @@
     "guardrail.detection_strategy_completion": "1.0.0",
     "guardrail.detection_strategy_prompt": "1.0.0",
     "guardrail.detection_strategy_tool_call": "1.0.0",
+    "guardrail.detection_strategy_tool_result": "1.0.13",
     "guardrail.effects_rules_tier": "1.0.10",
     "guardrail.enabled": "1.0.0",
     "guardrail.hilt.enabled": "1.0.0",
@@ -727,6 +733,7 @@
     "guardrail.profile_assignments[].match.substrate.workloads": "1.0.10",
     "guardrail.profile_assignments[].match.users": "1.0.0",
     "guardrail.profile_assignments[].profile": "1.0.0",
+    "guardrail.profile_selection": "1.0.13",
     "guardrail.profiles.<key>.alert_at": "1.0.0",
     "guardrail.profiles.<key>.block_at": "1.0.0",
     "guardrail.profiles.<key>.block_message": "1.0.0",
@@ -781,7 +788,9 @@
     "guardrail.profiles.<key>.description": "1.0.0",
     "guardrail.profiles.<key>.hilt.enabled": "1.0.0",
     "guardrail.profiles.<key>.hilt.min_severity": "1.0.0",
+    "guardrail.profiles.<key>.machine_overlay": "1.0.13",
     "guardrail.profiles.<key>.mode": "1.0.0",
+    "guardrail.profiles.<key>.priority": "1.0.13",
     "guardrail.profiles.<key>.routing.allow_user_override": "1.0.10",
     "guardrail.profiles.<key>.routing.allowed_aliases": "1.0.10",
     "guardrail.profiles.<key>.routing.categories": "1.0.10",
@@ -876,6 +885,7 @@
     "guardrail.secret_flow.reencodings": "1.0.10",
     "guardrail.secret_flow.sink_action.default": "1.0.10",
     "guardrail.secret_flow.sink_action.strict": "1.0.10",
+    "guardrail.semantic_tool_result_threshold": "1.0.13",
     "guardrail.stream_buffer_bytes": "1.0.0",
     "inspect_llm.api_key": "1.0.0",
     "inspect_llm.api_key_env": "1.0.0",
@@ -2471,7 +2481,8 @@
     "ai_discovery.runtime.planes": [
       "\"a\"",
       "\"b\"",
-      "\"c\""
+      "\"c\"",
+      "\"d\""
     ],
     "application_protection.asset_policy.mode": [
       "\"\"",
@@ -2876,6 +2887,9 @@
       "\"prerequisite\"",
       "\"setup\""
     ],
+    "enterprise.owner_selection.population": [
+      "\"enrolled\""
+    ],
     "enterprise.profile": [
       "\"secure_client\"",
       "\"standalone\""
@@ -2996,6 +3010,11 @@
       "\"regex_judge\"",
       "\"regex_only\""
     ],
+    "guardrail.detection_strategy_tool_result": [
+      "\"\"",
+      "\"regex_and_semantic\"",
+      "\"semantic_only\""
+    ],
     "guardrail.effects_rules_tier": [
       "\"full\"",
       "\"restricted\""
@@ -3083,6 +3102,10 @@
     "guardrail.mode": [
       "\"action\"",
       "\"observe\""
+    ],
+    "guardrail.profile_selection": [
+      "\"priority\"",
+      "\"strictest\""
     ],
     "guardrail.profiles.<key>.cascade.lanes.effects": [
       "\"off\"",
@@ -4741,5 +4764,22 @@
       "\"slack\"",
       "\"webex\""
     ]
+  },
+  "enum_introduced": {
+    "ai_discovery.runtime.planes": {
+      "\"d\"": "1.0.13"
+    },
+    "enterprise.owner_selection.population": {
+      "\"enrolled\"": "1.0.13"
+    },
+    "guardrail.detection_strategy_tool_result": {
+      "\"\"": "1.0.13",
+      "\"regex_and_semantic\"": "1.0.13",
+      "\"semantic_only\"": "1.0.13"
+    },
+    "guardrail.profile_selection": {
+      "\"priority\"": "1.0.13",
+      "\"strictest\"": "1.0.13"
+    }
   }
 }
