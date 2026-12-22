@@ -36,8 +36,15 @@ import (
 )
 
 type CodeGuardScanner struct {
-	RulesDir    string
-	customRules []rule
+	RulesDir           string
+	customRules        []rule
+	customRuleProblems []error
+}
+
+// reportCustomRuleProblem records a custom rule that was skipped. Hook-time
+// scans keep going; `scan code` turns the same problems into an error.
+var reportCustomRuleProblem = func(problem error) {
+	fmt.Fprintf(os.Stderr, "[scan] codeguard: not loading a custom rule: %v\n", problem)
 }
 
 // CodeGuardContentScan is the fail-closed result of one in-memory CodeGuard
@@ -79,7 +86,7 @@ func NewCodeGuardScanner(rulesDir string) *CodeGuardScanner {
 		rulesDir = filepath.Join(home, ".defenseclaw", "codeguard-rules")
 	}
 	s := &CodeGuardScanner{RulesDir: rulesDir}
-	s.customRules = loadCustomRules(rulesDir)
+	s.customRules, s.customRuleProblems = loadCustomRules(rulesDir)
 	return s
 }
 
@@ -173,6 +180,12 @@ func (s *CodeGuardScanner) Scan(ctx context.Context, target string) (*ScanResult
 	}
 
 	strict := completeScanRequired(ctx)
+	if strict && len(s.customRuleProblems) > 0 {
+		// A rule the operator asked for was not applied. Reporting the other
+		// findings, or "clean", would hide that (the same rule as an unread
+		// file on `scan code`).
+		return nil, fmt.Errorf("scanner: codeguard: custom rules were not loaded: %w", errors.Join(s.customRuleProblems...))
+	}
 	var files []string
 	if info.IsDir() {
 		files, err = collectCodeFiles(target, strict)
@@ -529,8 +542,9 @@ type customRuleYAML struct {
 var customRulesCache sync.Map // dir -> customRulesEntry
 
 type customRulesEntry struct {
-	digest [sha256.Size]byte
-	rules  []rule
+	digest   [sha256.Size]byte
+	rules    []rule
+	problems []error
 }
 
 type customRuleFile struct {
@@ -538,13 +552,13 @@ type customRuleFile struct {
 	data []byte
 }
 
-func loadCustomRules(dir string) []rule {
+func loadCustomRules(dir string) ([]rule, []error) {
 	if dir == "" {
-		return nil
+		return nil, nil
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return nil
+		return nil, nil
 	}
 	sum := sha256.New()
 	var files []customRuleFile
@@ -563,25 +577,36 @@ func loadCustomRules(dir string) []rule {
 	var digest [sha256.Size]byte
 	copy(digest[:], sum.Sum(nil))
 	if cached, ok := customRulesCache.Load(dir); ok && cached.(customRulesEntry).digest == digest {
-		return cached.(customRulesEntry).rules
+		entry := cached.(customRulesEntry)
+		return entry.rules, entry.problems
 	}
-	rules := compileCustomRules(files)
-	customRulesCache.Store(dir, customRulesEntry{digest: digest, rules: rules})
-	return rules
+	rules, problems := compileCustomRules(files)
+	for _, problem := range problems {
+		reportCustomRuleProblem(problem)
+	}
+	customRulesCache.Store(dir, customRulesEntry{digest: digest, rules: rules, problems: problems})
+	return rules, problems
 }
 
 // compileCustomRules parses and compiles the custom rule files read from a
 // rules folder, in folder order.
-func compileCustomRules(files []customRuleFile) []rule {
+func compileCustomRules(files []customRuleFile) ([]rule, []error) {
 	var custom []rule
+	var problems []error
 	for _, file := range files {
 		var rf customRuleFileYAML
 		if err := yaml.Unmarshal(file.data, &rf); err != nil {
+			problems = append(problems, fmt.Errorf("%s: %w", file.name, err))
 			continue
 		}
 		for _, cr := range rf.Rules {
 			compiled, err := regexp.Compile(cr.Pattern)
 			if err != nil {
+				id := strings.TrimSpace(cr.ID)
+				if id == "" {
+					id = "(no id)"
+				}
+				problems = append(problems, fmt.Errorf("%s: rule %s: %w", file.name, id, err))
 				continue
 			}
 			sev := parseSeverity(cr.Severity)
@@ -595,7 +620,7 @@ func compileCustomRules(files []customRuleFile) []rule {
 			})
 		}
 	}
-	return custom
+	return custom, problems
 }
 
 func parseSeverity(s string) Severity {
