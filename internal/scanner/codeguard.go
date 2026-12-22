@@ -41,8 +41,10 @@ type CodeGuardScanner struct {
 	customRuleProblems []error
 }
 
-// reportCustomRuleProblem records a custom rule that was skipped. Hook-time
-// scans keep going; `scan code` turns the same problems into an error.
+// reportCustomRuleProblem records a custom rule that was skipped: its file or
+// the rules directory could not be read, the YAML did not parse, or a pattern
+// did not compile. Hook-time scans keep going; `scan code` turns the same
+// problems into an error. A missing rules directory is not a problem.
 var reportCustomRuleProblem = func(problem error) {
 	fmt.Fprintf(os.Stderr, "[scan] codeguard: not loading a custom rule: %v\n", problem)
 }
@@ -181,9 +183,10 @@ func (s *CodeGuardScanner) Scan(ctx context.Context, target string) (*ScanResult
 
 	strict := completeScanRequired(ctx)
 	if strict && len(s.customRuleProblems) > 0 {
-		// A rule the operator asked for was not applied. Reporting the other
-		// findings, or "clean", would hide that (the same rule as an unread
-		// file on `scan code`).
+		// A rule the operator asked for was not applied, or the rules
+		// directory could not be read. Reporting the other findings, or
+		// "clean", would hide that (the same rule as an unread file on
+		// `scan code`). A missing rules directory is not in this list.
 		return nil, fmt.Errorf("scanner: codeguard: custom rules were not loaded: %w", errors.Join(s.customRuleProblems...))
 	}
 	var files []string
@@ -538,7 +541,9 @@ type customRuleYAML struct {
 // compiled every custom rule file again (#1384); the files are still read on
 // every call (cheap), so an edited, replaced or relinked rule file is
 // compiled anew, and the rules a call is checked against are the same either
-// way.
+// way. An unreadable rule file is part of that content: the skip is reported
+// once, and a later successful read compiles the file. A missing directory is
+// not cached as a failure.
 var customRulesCache sync.Map // dir -> customRulesEntry
 
 type customRulesEntry struct {
@@ -558,16 +563,26 @@ func loadCustomRules(dir string) ([]rule, []error) {
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return nil, nil
+		// No folder yet is the default: there are no custom rules. Any other
+		// failure hides rules the operator asked for, same as a broken file.
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		return cacheCustomRules(dir, unreadableRulesDirectoryDigest(err), nil, []error{
+			fmt.Errorf("%s: %w", dir, err),
+		})
 	}
 	sum := sha256.New()
 	var files []customRuleFile
+	var unread []error
 	for _, e := range entries {
 		if e.IsDir() || !strings.HasSuffix(e.Name(), ".yaml") {
 			continue
 		}
 		data, err := os.ReadFile(filepath.Join(dir, e.Name()))
 		if err != nil {
+			unread = append(unread, fmt.Errorf("%s: %w", e.Name(), err))
+			fmt.Fprintf(sum, "unread:%d:%s:%s\n", len(e.Name()), e.Name(), err.Error())
 			continue
 		}
 		fmt.Fprintf(sum, "%d:%s:%d:", len(e.Name()), e.Name(), len(data))
@@ -581,11 +596,26 @@ func loadCustomRules(dir string) ([]rule, []error) {
 		return entry.rules, entry.problems
 	}
 	rules, problems := compileCustomRules(files)
+	return cacheCustomRules(dir, digest, rules, append(unread, problems...))
+}
+
+// cacheCustomRules reports each problem once, then returns that outcome for
+// every later scan of the same rules-directory content. Hook-time scans build
+// a scanner on every write; repeating the line would flood stderr.
+func cacheCustomRules(dir string, digest [sha256.Size]byte, rules []rule, problems []error) ([]rule, []error) {
+	if cached, ok := customRulesCache.Load(dir); ok && cached.(customRulesEntry).digest == digest {
+		entry := cached.(customRulesEntry)
+		return entry.rules, entry.problems
+	}
 	for _, problem := range problems {
 		reportCustomRuleProblem(problem)
 	}
 	customRulesCache.Store(dir, customRulesEntry{digest: digest, rules: rules, problems: problems})
 	return rules, problems
+}
+
+func unreadableRulesDirectoryDigest(err error) [sha256.Size]byte {
+	return sha256.Sum256([]byte("unreadable-rules-dir\n" + err.Error()))
 }
 
 // compileCustomRules parses and compiles the custom rule files read from a

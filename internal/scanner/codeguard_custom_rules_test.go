@@ -8,6 +8,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -124,4 +125,152 @@ func TestCodeGuardBestEffortKeepsValidCustomRulesWhenAnotherPatternIsInvalid(t *
 	if !strings.Contains(joined, "custom.yaml") || !strings.Contains(joined, "CG-BAD") {
 		t.Fatalf("skipped rule was not reported: %q", joined)
 	}
+}
+
+func skipWhenMode000DoesNotHideTheFile(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("mode 000 does not hide a file from root, or on Windows")
+	}
+}
+
+func hidePath(t *testing.T, path string) {
+	t.Helper()
+	if err := os.Chmod(path, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(path, 0o700) })
+}
+
+// A custom rule the operator asked for must not disappear when its file or
+// the rules directory cannot be read. A directory that is not there is still
+// no custom rules: that is the default before anyone adds one.
+func TestScanCodeDoesNotTreatAnUnreadableCustomRuleAsClean(t *testing.T) {
+	skipWhenMode000DoesNotHideTheFile(t)
+	target := writeMarkerSource(t, t.TempDir())
+
+	t.Run("unreadable file", func(t *testing.T) {
+		rules := t.TempDir()
+		writeCustomRuleFile(t, rules, "custom.yaml", validCustomRule)
+		hidePath(t, filepath.Join(rules, "custom.yaml"))
+		result, err := ScanCode(t.Context(), target, rules)
+		if err == nil || result != nil {
+			n := 0
+			if result != nil {
+				n = len(result.Findings)
+			}
+			t.Fatalf("unreadable FILE: clean result, findings=%d err=%v", n, err)
+		}
+		if !strings.Contains(err.Error(), "custom.yaml") {
+			t.Fatalf("error = %v; want custom.yaml", err)
+		}
+	})
+
+	t.Run("unreadable directory", func(t *testing.T) {
+		rules := t.TempDir()
+		writeCustomRuleFile(t, rules, "custom.yaml", validCustomRule)
+		hidePath(t, rules)
+		result, err := ScanCode(t.Context(), target, rules)
+		if err == nil || result != nil {
+			n := 0
+			if result != nil {
+				n = len(result.Findings)
+			}
+			t.Fatalf("unreadable DIR: clean result, findings=%d err=%v", n, err)
+		}
+		if !strings.Contains(err.Error(), rules) {
+			t.Fatalf("error = %v; want the rules directory", err)
+		}
+	})
+
+	t.Run("readable again", func(t *testing.T) {
+		rules := t.TempDir()
+		path := filepath.Join(rules, "custom.yaml")
+		writeCustomRuleFile(t, rules, "custom.yaml", validCustomRule)
+		hidePath(t, path)
+		if _, err := ScanCode(t.Context(), target, rules); err == nil {
+			t.Fatal("unreadable file was treated as a complete scan")
+		}
+		if err := os.Chmod(path, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		result, err := ScanCode(t.Context(), target, rules)
+		if err != nil {
+			t.Fatalf("ScanCode after the file could be read: %v", err)
+		}
+		var found bool
+		for _, f := range result.Findings {
+			if f.ID == "CG-OK" {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("findings = %+v; want CG-OK", result.Findings)
+		}
+	})
+}
+
+func TestScanCodeTreatsAMissingCustomRulesDirectoryAsNoCustomRules(t *testing.T) {
+	target := writeMarkerSource(t, t.TempDir())
+	rules := filepath.Join(t.TempDir(), "absent")
+	result, err := ScanCode(t.Context(), target, rules)
+	if err != nil {
+		t.Fatalf("missing rules directory = %+v, %v; want a normal scan", result, err)
+	}
+}
+
+// Hook-time scans stay best-effort and say so once. A later hook for the same
+// rules-directory content must not write the line again.
+func TestCodeGuardBestEffortWarnsOnceWhenACustomRuleCannotBeRead(t *testing.T) {
+	skipWhenMode000DoesNotHideTheFile(t)
+	target := writeMarkerSource(t, t.TempDir())
+
+	scanTwice := func(t *testing.T, rules string) (reported []string, sawOK bool) {
+		t.Helper()
+		prev := reportCustomRuleProblem
+		reportCustomRuleProblem = func(problem error) {
+			reported = append(reported, problem.Error())
+			prev(problem)
+		}
+		t.Cleanup(func() { reportCustomRuleProblem = prev })
+		for i := 0; i < 2; i++ {
+			result, err := NewCodeGuardScanner(rules).Scan(context.Background(), target)
+			if err != nil || result == nil {
+				t.Fatalf("best-effort scan: result=%+v err=%v", result, err)
+			}
+			for _, f := range result.Findings {
+				if f.ID == "CG-OK" {
+					sawOK = true
+				}
+			}
+		}
+		return reported, sawOK
+	}
+
+	t.Run("unreadable file", func(t *testing.T) {
+		rules := t.TempDir()
+		writeCustomRuleFile(t, rules, "ok.yaml", validCustomRule)
+		writeCustomRuleFile(t, rules, "custom.yaml", validCustomRule)
+		hidePath(t, filepath.Join(rules, "custom.yaml"))
+		reported, sawOK := scanTwice(t, rules)
+		if len(reported) != 1 || !strings.Contains(reported[0], "custom.yaml") {
+			t.Fatalf("warnings = %q; want one line naming custom.yaml", reported)
+		}
+		if !sawOK {
+			t.Fatal("best-effort scan dropped the readable custom rule")
+		}
+	})
+
+	t.Run("unreadable directory", func(t *testing.T) {
+		rules := t.TempDir()
+		writeCustomRuleFile(t, rules, "custom.yaml", validCustomRule)
+		hidePath(t, rules)
+		reported, sawOK := scanTwice(t, rules)
+		if len(reported) != 1 || !strings.Contains(reported[0], rules) {
+			t.Fatalf("warnings = %q; want one line naming the rules directory", reported)
+		}
+		if sawOK {
+			t.Fatal("an unreadable rules directory still applied a custom rule")
+		}
+	})
 }
