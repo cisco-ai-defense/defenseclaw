@@ -624,7 +624,7 @@ func cacheCustomRules(dir string, digest [sha256.Size]byte, rules []rule, proble
 		entry := cached.(customRulesEntry)
 		return entry.rules, entry.problems
 	}
-	if key := (customRulesReport{dir, digest}); !customRulesReported[key] {
+	if key := (customRulesReport{dir, digest}); len(problems) > 0 && !customRulesReported[key] {
 		customRulesReported[key] = true
 		for _, problem := range problems {
 			reportCustomRuleProblem(problem)

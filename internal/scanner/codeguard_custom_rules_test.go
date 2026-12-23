@@ -342,3 +342,14 @@ func TestCustomRuleWarningIsNotRepeatedForADelayedEarlierLoad(t *testing.T) {
 		t.Fatalf("warnings = %q; want %q", got, "x,y")
 	}
 }
+
+func TestCustomRuleContentsWithoutProblemsAreNotRecorded(t *testing.T) {
+	dir := t.TempDir()
+	cacheCustomRules(dir, [32]byte{1}, nil, nil)
+
+	customRulesReportMu.Lock()
+	defer customRulesReportMu.Unlock()
+	if customRulesReported[customRulesReport{dir, [32]byte{1}}] {
+		t.Fatal("contents with no problems were recorded as reported")
+	}
+}
