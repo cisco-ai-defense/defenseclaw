@@ -27,9 +27,11 @@ import (
 )
 
 const (
-	endpointConfigPath     = "/api/v2/defenseclaw/config"
-	endpointConfigTimeout  = 10 * time.Second
-	endpointConfigMaxBytes = 16 << 10
+	endpointConfigPath          = "/api/v2/defenseclaw/config"
+	endpointConfigTimeout       = 10 * time.Second
+	endpointConfigMaxBytes      = 16 << 10
+	maxKillSwitchDirectives     = 64
+	maxKillSwitchSurfaceIDBytes = 306
 )
 
 type aidEndpointConfig struct {
@@ -38,42 +40,78 @@ type aidEndpointConfig struct {
 	aoProxy    string
 }
 
-func fetchAIDEndpointConfig(ctx context.Context, client *http.Client, provider cloudreg.Provider, origin string) (aidEndpointConfig, error) {
+// aidEndpointConfigResponse keeps parsed directives separate from the
+// bootstrap snapshot accepted by ConfigManager. Only bootstrap config takes
+// part in reload and cache decisions.
+type aidEndpointConfigResponse struct {
+	bootstrap  aidEndpointConfig
+	killSwitch *aidEndpointKillSwitch
+}
+
+type aidEndpointKillSwitch struct {
+	Directives []aidEndpointKillSwitchDirective `json:"directives"`
+}
+
+type aidEndpointKillSwitchDirective struct {
+	SurfaceID string `json:"surface_id"`
+	Enabled   *bool  `json:"enabled"`
+	Revision  int64  `json:"revision"`
+}
+
+func parseAIDEndpointKillSwitch(raw json.RawMessage) *aidEndpointKillSwitch {
+	var fragment aidEndpointKillSwitch
+	if len(raw) == 0 || json.Unmarshal(raw, &fragment) != nil ||
+		fragment.Directives == nil || len(fragment.Directives) > maxKillSwitchDirectives {
+		return nil
+	}
+	for _, directive := range fragment.Directives {
+		if strings.TrimSpace(directive.SurfaceID) == "" ||
+			len(directive.SurfaceID) > maxKillSwitchSurfaceIDBytes ||
+			strings.ContainsRune(directive.SurfaceID, 0) ||
+			directive.Enabled == nil || directive.Revision <= 0 {
+			return nil
+		}
+	}
+	return &fragment
+}
+
+func fetchAIDEndpointConfig(ctx context.Context, client *http.Client, provider cloudreg.Provider, origin string) (aidEndpointConfigResponse, error) {
 	requestOrigin := config.CiscoAIDefenseEndpointOrigin(origin)
 	if err := config.ValidateAIDefenseEndpoint(requestOrigin); err != nil || strings.ContainsAny(requestOrigin, "?#%") {
-		return aidEndpointConfig{}, errors.New("invalid AI Defense config origin")
+		return aidEndpointConfigResponse{}, errors.New("invalid AI Defense config origin")
 	}
 	token, err := provider.Token(ctx)
 	if err != nil || strings.TrimSpace(token) == "" {
-		return aidEndpointConfig{}, errors.New("CMID token unavailable")
+		return aidEndpointConfigResponse{}, errors.New("CMID token unavailable")
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, requestOrigin+endpointConfigPath, nil)
 	if err != nil {
-		return aidEndpointConfig{}, errors.New("could not construct AI Defense config request")
+		return aidEndpointConfigResponse{}, errors.New("could not construct AI Defense config request")
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Accept", "application/json")
 	resp, err := client.Do(req)
 	if err != nil {
-		return aidEndpointConfig{}, errors.New("AI Defense config request failed")
+		return aidEndpointConfigResponse{}, errors.New("AI Defense config request failed")
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusUnauthorized {
 		provider.Invalidate()
 	}
 	if resp.StatusCode != http.StatusOK {
-		return aidEndpointConfig{}, fmt.Errorf("AI Defense config returned HTTP %d", resp.StatusCode)
+		return aidEndpointConfigResponse{}, fmt.Errorf("AI Defense config returned HTTP %d", resp.StatusCode)
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, endpointConfigMaxBytes+1))
 	if err != nil || len(data) > endpointConfigMaxBytes {
-		return aidEndpointConfig{}, errors.New("could not read bounded AI Defense config response")
+		return aidEndpointConfigResponse{}, errors.New("could not read bounded AI Defense config response")
 	}
 	var wire struct {
-		TenantType string `json:"tenant_type"`
-		AOProxy    string `json:"otlp_endpoint"`
+		TenantType string          `json:"tenant_type"`
+		AOProxy    string          `json:"otlp_endpoint"`
+		KillSwitch json.RawMessage `json:"kill_switch"`
 	}
 	if err := json.Unmarshal(data, &wire); err != nil {
-		return aidEndpointConfig{}, errors.New("invalid AI Defense config response")
+		return aidEndpointConfigResponse{}, errors.New("invalid AI Defense config response")
 	}
 	result := aidEndpointConfig{origin: origin}
 	switch wire.TenantType {
@@ -81,21 +119,25 @@ func fetchAIDEndpointConfig(ctx context.Context, client *http.Client, provider c
 	case "AID_2_0":
 		result.generation = config.AIDefenseGeneration2
 	default:
-		return aidEndpointConfig{}, errors.New("unrecognized AI Defense tenant type")
+		return aidEndpointConfigResponse{}, errors.New("unrecognized AI Defense tenant type")
 	}
 	if result.generation == config.AIDefenseGeneration2 && wire.AOProxy != "" {
 		proxy, err := url.Parse(wire.AOProxy)
 		if err != nil || !strings.HasSuffix(strings.ToLower(proxy.Hostname()), ".cisco.com") {
-			return aidEndpointConfig{}, errors.New("invalid AI Defense OTEL proxy origin")
+			return aidEndpointConfigResponse{}, errors.New("invalid AI Defense OTEL proxy origin")
 		}
 		var validated config.CiscoAIDefenseConfig
 		validated.SetAOProxyEndpoint(wire.AOProxy)
 		if validated.AOProxyEndpoint() == "" {
-			return aidEndpointConfig{}, errors.New("invalid AI Defense OTEL proxy origin")
+			return aidEndpointConfigResponse{}, errors.New("invalid AI Defense OTEL proxy origin")
 		}
 		result.aoProxy = validated.AOProxyEndpoint()
 	}
-	return result, nil
+	response := aidEndpointConfigResponse{bootstrap: result}
+	if result.generation == config.AIDefenseGeneration2 {
+		response.killSwitch = parseAIDEndpointKillSwitch(wire.KillSwitch)
+	}
+	return response, nil
 }
 
 func (m *ConfigManager) applyAIDEndpointConfig(next *config.Config, env config.EnvConfig) {
@@ -156,7 +198,7 @@ func (s *Sidecar) pollAIDEndpointConfig(ctx context.Context, client *http.Client
 		}
 		return
 	}
-	activated, err := m.acceptAIDEndpointConfig(ctx, result, epoch)
+	activated, err := m.acceptAIDEndpointConfig(ctx, result.bootstrap, epoch)
 	if err != nil {
 		return
 	}

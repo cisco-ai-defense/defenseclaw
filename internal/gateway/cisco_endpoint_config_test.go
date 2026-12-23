@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -33,13 +34,36 @@ func (endpointConfigTestProvider) Invalidate()                           {}
 
 func TestFetchAIDEndpointConfig(t *testing.T) {
 	const proxy = "https://otel.example.cisco.com"
+	engage, release := true, false
 	for _, tc := range []struct {
 		name, body, generation, aoProxy string
 		reject                          bool
+		killSwitch                      *aidEndpointKillSwitch
 	}{
 		{name: "AID 2.0", body: `{"tenant_type":"AID_2_0","otlp_endpoint":"https://otel.example.cisco.com"}`, generation: config.AIDefenseGeneration2, aoProxy: proxy},
 		{name: "AID 2.0 without AO", body: `{"tenant_type":"AID_2_0"}`, generation: config.AIDefenseGeneration2},
-		{name: "AID 1.0", body: `{"tenant_type":"AID_1_0"}`},
+		{
+			name:       "AID 2.0 parses engage and explicit release",
+			body:       `{"tenant_type":"AID_2_0","kill_switch":{"directives":[{"surface_id":"agent-1","enabled":true,"revision":3},{"surface_id":"agent-2","enabled":false,"revision":9007199254740993}]}}`,
+			generation: config.AIDefenseGeneration2,
+			killSwitch: &aidEndpointKillSwitch{Directives: []aidEndpointKillSwitchDirective{
+				{SurfaceID: "agent-1", Enabled: &engage, Revision: 3},
+				{SurfaceID: "agent-2", Enabled: &release, Revision: 9007199254740993},
+			}},
+		},
+		{
+			name: "AID 2.0 parses an empty list", body: `{"tenant_type":"AID_2_0","kill_switch":{"directives":[]}}`,
+			generation: config.AIDefenseGeneration2, killSwitch: &aidEndpointKillSwitch{Directives: []aidEndpointKillSwitchDirective{}},
+		},
+		{
+			name: "malformed fragment preserves bootstrap", body: `{"tenant_type":"AID_2_0","otlp_endpoint":"https://otel.example.cisco.com","kill_switch":false}`,
+			generation: config.AIDefenseGeneration2, aoProxy: proxy,
+		},
+		{
+			name: "missing enabled does not imply release", body: `{"tenant_type":"AID_2_0","kill_switch":{"directives":[{"surface_id":"agent-1","revision":3}]}}`,
+			generation: config.AIDefenseGeneration2,
+		},
+		{name: "AID 1.0", body: `{"tenant_type":"AID_1_0","kill_switch":{"directives":[{"surface_id":"agent-1","enabled":true,"revision":3}]}}`},
 		{name: "unknown type", body: `{"tenant_type":"2"}`, reject: true},
 		{name: "loopback proxy", body: `{"tenant_type":"AID_2_0","otlp_endpoint":"http://localhost:4318"}`, reject: true},
 		{name: "cleartext proxy", body: `{"tenant_type":"AID_2_0","otlp_endpoint":"http://otel.example.cisco.com"}`, reject: true},
@@ -56,10 +80,44 @@ func TestFetchAIDEndpointConfig(t *testing.T) {
 			if (err != nil) != tc.reject {
 				t.Fatalf("fetch error = %v, want rejection %v", err, tc.reject)
 			}
-			if got.generation != tc.generation || got.aoProxy != tc.aoProxy {
-				t.Fatalf("config = %+v", got)
+			if got.bootstrap.generation != tc.generation || got.bootstrap.aoProxy != tc.aoProxy {
+				t.Fatalf("bootstrap config = %+v", got.bootstrap)
+			}
+			if !reflect.DeepEqual(got.killSwitch, tc.killSwitch) {
+				t.Errorf("kill-switch config = %+v, want %+v", got.killSwitch, tc.killSwitch)
 			}
 		})
+	}
+}
+
+func TestAIDEndpointConfigKillSwitchDoesNotReload(t *testing.T) {
+	m, _, _ := newAIDEndpointConfigManager(t)
+	bootstrap := aidEndpointConfig{origin: m.Current().CiscoAIDefense.Endpoint, generation: config.AIDefenseGeneration2}
+	if _, err := m.acceptAIDEndpointConfig(t.Context(), bootstrap, 0); err != nil {
+		t.Fatal(err)
+	}
+	before := m.aidEndpointConfig.Load()
+	if before == nil {
+		t.Fatal("initial bootstrap config was not accepted")
+	}
+	m.applySnapshot = func(context.Context, *config.Config, *config.Config, ConfigDiff, configReloadSource) error {
+		t.Error("kill-switch fragment caused a runtime reload")
+		return nil
+	}
+
+	fetched := false
+	client := &http.Client{Transport: ciscoRoundTripFunc(func(*http.Request) (*http.Response, error) {
+		fetched = true
+		const body = `{"tenant_type":"AID_2_0","kill_switch":{"directives":[{"surface_id":"agent-1","enabled":true,"revision":3}]}}`
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})}
+	sidecar := &Sidecar{configMgr: m, cmidProviderInst: endpointConfigTestProvider{}}
+	sidecar.pollAIDEndpointConfig(t.Context(), client, bootstrap.origin)
+	if !fetched {
+		t.Fatal("config endpoint was not polled")
+	}
+	if m.aidEndpointConfig.Load() != before {
+		t.Fatal("kill-switch fragment changed the cached bootstrap config")
 	}
 }
 
