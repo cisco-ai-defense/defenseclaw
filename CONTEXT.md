@@ -8,7 +8,7 @@ The review fixes keep ownership and hard-link metadata failures retryable,
 capture an immutable profile context for asynchronous packaging, retry a
 discovered version after its missing manifest is restored, and shorten
 the operator documentation paragraphs. The config catalog is regenerated for
-the schema additions already in the port.
+the schema additions already in the port and main's 1.0.13 release history.
 
 Implementation and regression coverage are in `internal/inventory/`,
 `internal/gateway/managed_skill_scan_submission_test.go`, and
