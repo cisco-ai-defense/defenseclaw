@@ -2031,7 +2031,6 @@ def _restore_set_aside_keys(data_dir: str, config_path: str) -> None:
 
     from defenseclaw.config_writer import ACTOR_MIGRATION, Change, apply, plain_error
     from defenseclaw.upgrade_shim import (
-        ENDPOINT_CONFIG_POLL_INTERVAL_KEY,
         IN_PROCESS_CLASSIFIERS,
         RUNTIME_ENABLED_KEY,
         RUNTIME_PLANES_KEY,
@@ -2060,26 +2059,21 @@ def _restore_set_aside_keys(data_dir: str, config_path: str) -> None:
     from defenseclaw import sandbox_keys
     held_planes = keys.get(RUNTIME_PLANES_KEY)
     has_held_plane_d = isinstance(held_planes, list) and any(is_plane_d(plane) for plane in held_planes)
-    expected_digest: str | None = None
-    if has_held_plane_d or ENDPOINT_CONFIG_POLL_INTERVAL_KEY in keys:
-        try:
-            with open(config_path, "rb") as stream:
-                config_body = stream.read()
-        except OSError as exc:
-            ux.warn(f"Could not read {config_path} ({exc}); set-aside settings remain in {path}")
-            return
-        config_text = config_body.decode("utf-8-sig")
-        expected_digest = hashlib.sha256(config_body).hexdigest()
-    else:
-        config_text = _read_config_text(config_path) or ""
-    current = sandbox_keys.checked_safe_load(config_text) or {}
+    try:
+        with open(config_path, "rb") as stream:
+            config_body = stream.read()
+    except OSError as exc:
+        ux.warn(f"Could not read {config_path} ({exc}); set-aside settings remain in {path}")
+        return
+    current = sandbox_keys.checked_safe_load(config_body.decode("utf-8-sig")) or {}
+    expected_digest = hashlib.sha256(config_body).hexdigest()
 
     def apply_restore(changes: list[Change], reason: str) -> None:
         nonlocal expected_digest
         result = apply(changes, ACTOR_MIGRATION, reason, expect_sha256=expected_digest, path=config_path)
         # Keep guarding retries and later groups against any intervening edit.
-        if expected_digest is not None:
-            expected_digest = result.sha256
+        expected_digest = result.sha256
+
     put: dict[str, object] = {}
     moved: dict[str, object] = {}
     spelled: dict[str, str] = {}  # held name -> the name in this file

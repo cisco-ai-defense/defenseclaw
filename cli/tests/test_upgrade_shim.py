@@ -3845,3 +3845,37 @@ def test_poll_interval_downgrade_preserves_concurrent_config_edit(
 
     assert path.read_bytes() == latest.encode("utf-8")
     assert json.loads(held.read_text(encoding="utf-8")) == record
+
+
+
+def test_restore_routing_decision_preserves_concurrent_config_edit(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import yaml
+    from defenseclaw import config_writer, migrations
+
+    current = yaml.safe_load(_DECISION_AND_CLASSIFIER_CONFIG)
+    decision = current["routing"]["decisions"].pop(1)
+    path = home / "config.yaml"
+    path.write_bytes(yaml.safe_dump(current).encode("utf-8-sig"))
+    held = _set_aside(home)
+    record = {"version": 1, "for": "1.0.9", "keys": {}, "decisions": [{"index": 1, "value": decision}]}
+    held.write_text(json.dumps(record), encoding="utf-8")
+
+    current["routing"]["decisions"][0]["name"] = "edited"
+    latest = yaml.safe_dump(current).encode("utf-8-sig")
+    original_apply = config_writer.apply
+
+    def edit_before_apply(*args: object, **kwargs: object) -> config_writer.WriteResult:
+        path.write_bytes(latest)
+        return original_apply(*args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(config_writer, "apply", edit_before_apply)
+        migrations._restore_set_aside_keys(str(home), str(path))
+
+    assert path.read_bytes() == latest
+    assert json.loads(held.read_text(encoding="utf-8")) == record
+
+    migrations._restore_set_aside_keys(str(home), str(path))
+    restored = yaml.safe_load(path.read_text(encoding="utf-8-sig"))
+    assert [item["name"] for item in restored["routing"]["decisions"]] == ["edited", "codex-fast", "last"]
+    assert not held.exists()
