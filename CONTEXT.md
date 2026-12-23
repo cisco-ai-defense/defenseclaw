@@ -28,6 +28,12 @@ The downgrade-floor correction was reproduced in both implementations. The
 upgrade-shim suite passes 294 tests with 2 skips, including the Go/Python floor
 parity and downgrade/restore checks. Managed preflight regressions pass under
 `-race`; Ruff and Go vet pass for the affected code.
+The concurrent-refresh test fixture replaces cloned copies of its original
+home and owner lists, preserving per-user mode for subsequent linked-plugin
+discovery on Windows. A mode-invariance assertion reproduces the old fixture
+failure independently of the host OS.
+Packaging regressions pass five repetitions under `-race`; inventory vet and
+Windows cross-vet pass. Native Windows results are tracked in the PR checks.
 
 The additional CMID checkpoint concern is unverified: the credential provider
 exposes token acquisition and invalidation, without a stable enrollment-owner

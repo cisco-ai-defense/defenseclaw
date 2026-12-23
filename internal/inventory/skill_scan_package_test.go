@@ -200,7 +200,7 @@ func testBuildSkillScanPackageFollowsPluginVersion(t *testing.T, agent string, l
 	install("1.0.0", "Original reference\n", stamp)
 	first := discover()
 	assertReference(first, "Original reference\n")
-	testSkillScanPackageDuringProfileRefresh(t, svc, home, first.PathHash, first.Skill.ContentHash)
+	testSkillScanPackageDuringProfileRefresh(t, svc, first.PathHash, first.Skill.ContentHash)
 	if agent == "cursor" {
 		incomplete := filepath.Join(cache, "incomplete")
 		writeSkillFiles(t, incomplete, map[string]string{"skills/review/SKILL.md": "Downloading\n"})
@@ -328,14 +328,24 @@ func TestBuildSkillScanPackageConcurrentProfileRefresh(t *testing.T) {
 	if facts == nil || facts.ContentStatus != SkillContentOK {
 		t.Fatalf("could not discover fixture: %+v", facts)
 	}
-	testSkillScanPackageDuringProfileRefresh(t, svc, home, hashPath(root), facts.ContentHash)
+	testSkillScanPackageDuringProfileRefresh(t, svc, hashPath(root), facts.ContentHash)
+	if svc.profileOwnersScan() {
+		t.Fatal("profile refresh changed the per-user fixture into a profile-owner scan")
+	}
 }
 
 // Full discovery replaces the profile context under scanMu while the gateway
 // packages skills asynchronously. Exercise the actual packaging reads so -race
 // also covers trust lookups in plugin registration and cache checks.
-func testSkillScanPackageDuringProfileRefresh(t *testing.T, svc *ContinuousDiscoveryService, home, pathHash, contentHash string) {
+// Keep the original profile mode: adding synthetic owners to a per-user service
+// would make subsequent Windows discovery reject its supported linked paths.
+func testSkillScanPackageDuringProfileRefresh(t *testing.T, svc *ContinuousDiscoveryService, pathHash, contentHash string) {
 	t.Helper()
+	svc.scanMu.Lock()
+	home := svc.opts.HomeDir
+	homes := append([]string(nil), svc.opts.HomeDirs...)
+	owners := append([]discoveryHomeOwner(nil), svc.opts.homeOwners...)
+	svc.scanMu.Unlock()
 	started, stop, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(done)
@@ -347,7 +357,9 @@ func testSkillScanPackageDuringProfileRefresh(t *testing.T, svc *ContinuousDisco
 			default:
 			}
 			svc.scanMu.Lock()
-			svc.opts.applyPlatformHomeOwners([]discoveryHomeOwner{{Home: home}})
+			svc.opts.HomeDir = home
+			svc.opts.HomeDirs = append([]string(nil), homes...)
+			svc.opts.homeOwners = append([]discoveryHomeOwner(nil), owners...)
 			svc.scanMu.Unlock()
 			runtime.Gosched()
 		}
