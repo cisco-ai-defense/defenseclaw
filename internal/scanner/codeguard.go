@@ -451,12 +451,11 @@ func scanFileWithRules(path string, rules []rule) ([]Finding, error) {
 	// above any realistic source-line length. A line longer than that
 	// is skipped, not fatal, so the lines after it are still scanned.
 	sc.Buffer(make([]byte, 64*1024), maxScanLineBytes)
-	skipped := false
+	skipped := 0
 	sc.Split(skipOverLongLines(maxScanLineBytes, &skipped))
 	receivers := newJSRegExpReceivers(ext)
-	lineNum := 0
-	for sc.Scan() {
-		lineNum++
+	for scanned := 1; sc.Scan(); scanned++ {
+		lineNum := scanned + skipped
 		line := sc.Text()
 		receivers.observe(line)
 
@@ -485,7 +484,7 @@ func scanFileWithRules(path string, rules []rule) ([]Finding, error) {
 	}
 
 	err = sc.Err()
-	if err == nil && skipped {
+	if err == nil && skipped > 0 {
 		err = bufio.ErrTooLong
 	}
 	return receivers.drop(findings), err
@@ -495,21 +494,23 @@ const maxScanLineBytes = 8 * 1024 * 1024
 
 // skipOverLongLines is bufio.ScanLines for a Scanner whose buffer holds at
 // most limit bytes: instead of stopping with ErrTooLong on a longer line, it
-// discards that line and sets skipped. A discarded line that ends in a newline
-// is returned empty, so later line numbers do not move.
-func skipOverLongLines(limit int, skipped *bool) bufio.SplitFunc {
+// discards that line and adds one to skipped. A discarded line yields no token,
+// so it is not matched as a blank line; the caller adds skipped to its line
+// numbers.
+func skipOverLongLines(limit int, skipped *int) bufio.SplitFunc {
 	discarding := false
 	return func(data []byte, atEOF bool) (int, []byte, error) {
 		if discarding {
 			if i := bytes.IndexByte(data, '\n'); i >= 0 {
 				discarding = false
-				return i + 1, data[:0], nil
+				return i + 1, nil, nil
 			}
 			return len(data), nil, nil
 		}
 		advance, token, err := bufio.ScanLines(data, atEOF)
 		if advance == 0 && token == nil && len(data) >= limit {
-			discarding, *skipped = true, true
+			discarding = true
+			*skipped++
 			return len(data), nil, nil
 		}
 		return advance, token, err

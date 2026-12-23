@@ -52,3 +52,32 @@ func TestCodeGuardKeepsFindingsAroundAnOverLongLine(t *testing.T) {
 		t.Errorf("Warnings = %q, want one naming %s", result.Warnings, path)
 	}
 }
+
+// The skipped line is not matched as if it were blank, and still counts in the
+// line numbers.
+func TestCodeGuardDoesNotMatchASkippedLineAsBlank(t *testing.T) {
+	rulesDir := t.TempDir()
+	rules := "rules:\n  - id: BLANK\n    severity: low\n    title: blank line\n    pattern: '^$'\n"
+	if err := os.WriteFile(filepath.Join(rulesDir, "blank.yaml"), []byte(rules), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	long := strings.Repeat("A", 9<<20) + "\n"
+	path := filepath.Join(t.TempDir(), "app.py")
+	if err := os.WriteFile(path, []byte("x = 1\n"+long+long+"\nx = 2\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	result, err := NewCodeGuardScanner(rulesDir).Scan(context.Background(), path)
+	if err != nil {
+		t.Fatalf("Scan: %v", err)
+	}
+	var lines []int
+	for _, f := range result.Findings {
+		if f.RuleID == "BLANK" {
+			lines = append(lines, *f.LineNumber)
+		}
+	}
+	if !slices.Equal(lines, []int{4}) {
+		t.Errorf("BLANK lines = %v, want [4]", lines)
+	}
+}
