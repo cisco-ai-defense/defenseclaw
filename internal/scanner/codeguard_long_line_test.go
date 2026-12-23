@@ -17,12 +17,16 @@
 package scanner
 
 import (
+	"bufio"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/defenseclaw/defenseclaw/internal/lazyregexp"
 )
 
 // A line over the CodeGuard line limit is skipped; the rest of the file is
@@ -39,13 +43,7 @@ func TestCodeGuardKeepsFindingsAroundAnOverLongLine(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Scan: %v", err)
 	}
-	var lines []int
-	for _, f := range result.Findings {
-		if f.RuleID == "CG-EXEC-001" {
-			lines = append(lines, *f.LineNumber)
-		}
-	}
-	if !slices.Equal(lines, []int{1, 3}) {
+	if lines := execFindingLines(result); !slices.Equal(lines, []int{1, 3}) {
 		t.Errorf("CG-EXEC-001 lines = %v, want [1 3]", lines)
 	}
 	if len(result.Warnings) != 1 || !strings.Contains(result.Warnings[0], path) {
@@ -80,4 +78,71 @@ func TestCodeGuardDoesNotMatchASkippedLineAsBlank(t *testing.T) {
 	if !slices.Equal(lines, []int{4}) {
 		t.Errorf("BLANK lines = %v, want [4]", lines)
 	}
+}
+
+// The skipped line may be the one that gives exec another meaning, so a partly
+// scanned file proves no RegExp receiver and its exec finding is kept.
+func TestCodeGuardKeepsExecFindingWhenASkippedLineMayRebindIt(t *testing.T) {
+	rebind := `re.exec = require("child_process").exec; //` + strings.Repeat("A", 9<<20) + "\n"
+	path := filepath.Join(t.TempDir(), "app.js")
+	src := "const re = /x/;\n" + rebind + "re.exec(cmd);\n"
+	if err := os.WriteFile(path, []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	result, err := NewCodeGuardScanner(t.TempDir()).Scan(context.Background(), path)
+	if err != nil {
+		t.Fatalf("Scan: %v", err)
+	}
+	if lines := execFindingLines(result); !slices.Equal(lines, []int{3}) {
+		t.Errorf("CG-EXEC-001 lines = %v, want [3]", lines)
+	}
+}
+
+// The limit is on the content of a line: its line ending does not count. One
+// anchored rule keeps the scan of an 8 MiB line fast.
+func TestCodeGuardLineLimitExcludesTheLineEnding(t *testing.T) {
+	rules := []rule{{id: "START", pattern: lazyregexp.New(`^call`)}}
+	for _, tc := range []struct {
+		name    string
+		content int
+		ending  string
+		want    []int
+		err     error
+	}{
+		{"at the limit, LF", maxScanLineBytes, "\n", []int{1, 2}, nil},
+		{"at the limit, CRLF", maxScanLineBytes, "\r\n", []int{1, 2}, nil},
+		{"over the limit, LF", maxScanLineBytes + 1, "\n", []int{2}, bufio.ErrTooLong},
+		{"over the limit, CRLF", maxScanLineBytes + 1, "\r\n", []int{2}, bufio.ErrTooLong},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "app.py")
+			src := "call" + strings.Repeat("A", tc.content-len("call")) + tc.ending + "call" + tc.ending
+			if err := os.WriteFile(path, []byte(src), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			findings, err := scanFileWithRules(path, rules)
+			if !errors.Is(err, tc.err) {
+				t.Errorf("err = %v, want %v", err, tc.err)
+			}
+			var lines []int
+			for _, f := range findings {
+				lines = append(lines, *f.LineNumber)
+			}
+			if !slices.Equal(lines, tc.want) {
+				t.Errorf("lines = %v, want %v", lines, tc.want)
+			}
+		})
+	}
+}
+
+func execFindingLines(result *ScanResult) []int {
+	var lines []int
+	for _, f := range result.Findings {
+		if f.RuleID == "CG-EXEC-001" {
+			lines = append(lines, *f.LineNumber)
+		}
+	}
+	return lines
 }

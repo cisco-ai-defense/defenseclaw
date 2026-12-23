@@ -450,7 +450,8 @@ func scanFileWithRules(path string, rules []rule) ([]Finding, error) {
 	// scanner-invisible. Raise the buffer to 8 MiB which is well
 	// above any realistic source-line length. A line longer than that
 	// is skipped, not fatal, so the lines after it are still scanned.
-	sc.Buffer(make([]byte, 64*1024), maxScanLineBytes)
+	// The buffer also has to hold the line ending of a line at the limit.
+	sc.Buffer(make([]byte, 64*1024), maxScanLineBytes+len("\r\n"))
 	skipped := 0
 	sc.Split(skipOverLongLines(maxScanLineBytes, &skipped))
 	receivers := newJSRegExpReceivers(ext)
@@ -483,20 +484,26 @@ func scanFileWithRules(path string, rules []rule) ([]Finding, error) {
 		}
 	}
 
-	err = sc.Err()
-	if err == nil && skipped > 0 {
-		err = bufio.ErrTooLong
+	if err := sc.Err(); err != nil {
+		return receivers.drop(findings), err
 	}
-	return receivers.drop(findings), err
+	if skipped > 0 {
+		// A skipped line may change what exec means on a name, so a partly
+		// scanned file proves no RegExp receiver: keep every finding.
+		return findings, bufio.ErrTooLong
+	}
+	return receivers.drop(findings), nil
 }
 
+// maxScanLineBytes is the longest line CodeGuard matches, not counting its
+// line ending.
 const maxScanLineBytes = 8 * 1024 * 1024
 
-// skipOverLongLines is bufio.ScanLines for a Scanner whose buffer holds at
-// most limit bytes: instead of stopping with ErrTooLong on a longer line, it
-// discards that line and adds one to skipped. A discarded line yields no token,
-// so it is not matched as a blank line; the caller adds skipped to its line
-// numbers.
+// skipOverLongLines is bufio.ScanLines for a Scanner whose buffer holds limit
+// bytes and a line ending: instead of stopping with ErrTooLong on a line whose
+// content is over limit, it discards that line and adds one to skipped. A
+// discarded line yields no token, so it is not matched as a blank line; the
+// caller adds skipped to its line numbers.
 func skipOverLongLines(limit int, skipped *int) bufio.SplitFunc {
 	discarding := false
 	return func(data []byte, atEOF bool) (int, []byte, error) {
@@ -508,10 +515,14 @@ func skipOverLongLines(limit int, skipped *int) bufio.SplitFunc {
 			return len(data), nil, nil
 		}
 		advance, token, err := bufio.ScanLines(data, atEOF)
-		if advance == 0 && token == nil && len(data) >= limit {
+		if advance == 0 && token == nil && len(data) >= limit+len("\r\n") {
 			discarding = true
 			*skipped++
 			return len(data), nil, nil
+		}
+		if len(token) > limit {
+			*skipped++
+			return advance, nil, nil
 		}
 		return advance, token, err
 	}
