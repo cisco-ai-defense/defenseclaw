@@ -546,6 +546,9 @@ type customRuleYAML struct {
 // not cached as a failure.
 var customRulesCache sync.Map // dir -> customRulesEntry
 
+// customRulesReportMu makes the check, report and store in cacheCustomRules one step.
+var customRulesReportMu sync.Mutex
+
 type customRulesEntry struct {
 	digest   [sha256.Size]byte
 	rules    []rule
@@ -603,6 +606,9 @@ func loadCustomRules(dir string) ([]rule, []error) {
 // every later scan of the same rules-directory content. Hook-time scans build
 // a scanner on every write; repeating the line would flood stderr.
 func cacheCustomRules(dir string, digest [sha256.Size]byte, rules []rule, problems []error) ([]rule, []error) {
+	// Concurrent hook scans can miss the cache together; only one may report.
+	customRulesReportMu.Lock()
+	defer customRulesReportMu.Unlock()
 	if cached, ok := customRulesCache.Load(dir); ok && cached.(customRulesEntry).digest == digest {
 		entry := cached.(customRulesEntry)
 		return entry.rules, entry.problems
@@ -630,7 +636,12 @@ func compileCustomRules(files []customRuleFile) ([]rule, []error) {
 			continue
 		}
 		for _, cr := range rf.Rules {
+			// An empty pattern compiles and matches every line, which is what a
+			// rule with a missing or misspelled "pattern" key would get.
 			compiled, err := regexp.Compile(cr.Pattern)
+			if cr.Pattern == "" {
+				err = errors.New("empty pattern")
+			}
 			if err != nil {
 				id := strings.TrimSpace(cr.ID)
 				if id == "" {

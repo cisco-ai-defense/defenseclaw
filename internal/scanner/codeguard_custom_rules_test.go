@@ -10,7 +10,10 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func writeCustomRuleFile(t *testing.T, dir, name, body string) {
@@ -53,6 +56,20 @@ func TestScanCodeDoesNotTreatABrokenCustomRuleAsClean(t *testing.T) {
 		msg := err.Error()
 		if !strings.Contains(msg, "custom.yaml") || !strings.Contains(msg, "CG-BAD") {
 			t.Fatalf("error = %v; want the rule file and CG-BAD", err)
+		}
+	})
+
+	t.Run("empty pattern", func(t *testing.T) {
+		rules := t.TempDir()
+		writeCustomRuleFile(t, rules, "custom.yaml", validCustomRule+
+			"  - id: CG-EMPTY\n    severity: high\n    title: no pattern\n    extensions: [\".py\"]\n")
+		result, err := ScanCode(t.Context(), target, rules)
+		if err == nil || result != nil {
+			t.Fatalf("ScanCode = %+v, %v; want an error and no clean result", result, err)
+		}
+		msg := err.Error()
+		if !strings.Contains(msg, "custom.yaml") || !strings.Contains(msg, "CG-EMPTY") {
+			t.Fatalf("error = %v; want the rule file and CG-EMPTY", err)
 		}
 	})
 
@@ -273,4 +290,32 @@ func TestCodeGuardBestEffortWarnsOnceWhenACustomRuleCannotBeRead(t *testing.T) {
 			t.Fatal("an unreadable rules directory still applied a custom rule")
 		}
 	})
+}
+
+func TestCustomRuleWarningIsPrintedOnceForConcurrentLoads(t *testing.T) {
+	rules := t.TempDir()
+	writeCustomRuleFile(t, rules, "broken.yaml", "rules: [\n")
+
+	var reported atomic.Int32
+	prev := reportCustomRuleProblem
+	reportCustomRuleProblem = func(error) {
+		reported.Add(1)
+		// Hold the first report open so the other loads reach the cache check.
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Cleanup(func() { reportCustomRuleProblem = prev })
+
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			loadCustomRules(rules)
+		}()
+	}
+	wg.Wait()
+
+	if got := reported.Load(); got != 1 {
+		t.Fatalf("warnings = %d; want 1", got)
+	}
 }
