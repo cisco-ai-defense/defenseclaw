@@ -547,7 +547,18 @@ type customRuleYAML struct {
 var customRulesCache sync.Map // dir -> customRulesEntry
 
 // customRulesReportMu makes the check, report and store in cacheCustomRules one step.
+// It also guards customRulesReported.
 var customRulesReportMu sync.Mutex
+
+// customRulesReported records the rules-directory contents whose problems were
+// already printed. The cache keeps only the last one stored, and a load that
+// started before an edit can finish after a load of the edited files.
+var customRulesReported = map[customRulesReport]bool{}
+
+type customRulesReport struct {
+	dir    string
+	digest [sha256.Size]byte
+}
 
 type customRulesEntry struct {
 	digest   [sha256.Size]byte
@@ -613,8 +624,11 @@ func cacheCustomRules(dir string, digest [sha256.Size]byte, rules []rule, proble
 		entry := cached.(customRulesEntry)
 		return entry.rules, entry.problems
 	}
-	for _, problem := range problems {
-		reportCustomRuleProblem(problem)
+	if key := (customRulesReport{dir, digest}); !customRulesReported[key] {
+		customRulesReported[key] = true
+		for _, problem := range problems {
+			reportCustomRuleProblem(problem)
+		}
 	}
 	customRulesCache.Store(dir, customRulesEntry{digest: digest, rules: rules, problems: problems})
 	return rules, problems

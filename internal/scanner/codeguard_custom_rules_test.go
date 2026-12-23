@@ -6,6 +6,8 @@ package scanner
 
 import (
 	"context"
+	"crypto/sha256"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -317,5 +319,26 @@ func TestCustomRuleWarningIsPrintedOnceForConcurrentLoads(t *testing.T) {
 
 	if got := reported.Load(); got != 1 {
 		t.Fatalf("warnings = %d; want 1", got)
+	}
+}
+
+func TestCustomRuleWarningIsNotRepeatedForADelayedEarlierLoad(t *testing.T) {
+	var reported []string
+	prev := reportCustomRuleProblem
+	reportCustomRuleProblem = func(err error) { reported = append(reported, err.Error()) }
+	t.Cleanup(func() { reportCustomRuleProblem = prev })
+
+	dir := t.TempDir()
+	load := func(content string) {
+		cacheCustomRules(dir, sha256.Sum256([]byte(content)), nil, []error{errors.New(content)})
+	}
+	// A load of "x" that started before an edit can finish after the load of "y".
+	load("x")
+	load("y")
+	load("x")
+	load("y")
+
+	if got := strings.Join(reported, ","); got != "x,y" {
+		t.Fatalf("warnings = %q; want %q", got, "x,y")
 	}
 }
