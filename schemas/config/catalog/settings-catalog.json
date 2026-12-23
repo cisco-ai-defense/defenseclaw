@@ -3,7 +3,7 @@
     "generator": "cmd/generate-config-catalogs",
     "generator_version": 8,
     "product_version": "",
-    "baseline_release": "1.0.12",
+    "baseline_release": "1.0.13",
     "schema_path": "schemas/config/v8/defenseclaw-config.schema.json",
     "schema_id": "https://schemas.defenseclaw.dev/config/v9/defenseclaw-config.schema.json",
     "schema_sha256": "faaeb7bb43bfeb8b0c32689219bf4f614147065c9e0344a11685ea5dfe0beb0c",
@@ -28,7 +28,7 @@
         "unsupported_config_version": 101,
         "wrong_sandbox_scope": 19
       },
-      "unreleased": 16
+      "unreleased": 7
     }
   },
   "settings": [
@@ -3365,7 +3365,7 @@
       ],
       "locked_reason": null,
       "owner_overlay_allowed": true,
-      "min_product_version": null,
+      "min_product_version": "1.0.13",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -3444,7 +3444,7 @@
       ],
       "locked_reason": null,
       "owner_overlay_allowed": true,
-      "min_product_version": null,
+      "min_product_version": "1.0.13",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -3514,6 +3514,9 @@
       "locked_reason": null,
       "owner_overlay_allowed": true,
       "min_product_version": "1.0.0",
+      "enum_min_product_version": {
+        "d": "1.0.13"
+      },
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -13050,7 +13053,7 @@
       ],
       "locked_reason": null,
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.13",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -13073,7 +13076,10 @@
       ],
       "locked_reason": null,
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.13",
+      "enum_min_product_version": {
+        "enrolled": "1.0.13"
+      },
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -16599,7 +16605,12 @@
       ],
       "locked_reason": null,
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.13",
+      "enum_min_product_version": {
+        "": "1.0.13",
+        "regex_and_semantic": "1.0.13",
+        "semantic_only": "1.0.13"
+      },
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -19360,7 +19371,11 @@
       ],
       "locked_reason": null,
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.13",
+      "enum_min_product_version": {
+        "priority": "1.0.13",
+        "strictest": "1.0.13"
+      },
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -20796,7 +20811,7 @@
       ],
       "locked_reason": null,
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.13",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -20851,7 +20866,7 @@
       ],
       "locked_reason": null,
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.13",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -23599,7 +23614,7 @@
       ],
       "locked_reason": null,
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.13",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
