@@ -80,11 +80,14 @@ failed poll reload's rollback. Responses from requests that crossed an origin
 or polling-interval change are discarded, including a disable/re-enable cycle.
 
 Disabling polling removes the API-derived generation and AO proxy from the
-runtime and clears the cached response. Explicit AVC values remain in effect;
-re-enabling polling requires a fresh response before API-derived values apply.
+runtime and clears the cached response, even when AVC's file is missing or rejected.
+The last accepted explicit AVC values and endpoint remain in effect.
+Re-enabling polling requires a fresh response before API-derived values apply.
 
 The polling interval key first ships in 1.0.14. Downgrades to an older
 supported release set that key aside through the shared downgrade registry,
-so the older closed schema can load the remaining configuration. Managed
+so the older closed schema can load the remaining configuration. During
+set-aside and restoration, the config writer checks the snapshot under its lock
+and preserves a concurrent edit. Managed
 package downgrades instead refuse a configuration that sets the key before
 replacing files, using the mirrored managed version-floor registry.

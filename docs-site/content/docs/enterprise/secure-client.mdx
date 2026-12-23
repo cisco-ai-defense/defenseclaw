@@ -317,8 +317,9 @@ accepted API proxy for that origin.
 | `cisco_ai_defense.config_poll_interval_seconds` | `300` | Seconds between endpoint config requests. Set to `0` to stop polling. Hot reload. |
 
 Setting the interval to `0` also clears the cached API response and removes
-API-derived settings. If AVC omits the generation, the gateway returns to
-AI Defense 1.0; if AVC omits the proxy, managed AO export stops.
+API-derived settings, even if the AVC file is missing or invalid. The gateway
+keeps the last valid AVC settings. If those settings omit the generation, the
+gateway returns to AI Defense 1.0. If they omit the proxy, managed AO export stops.
 To retain AI Defense 2.0 and AO export without polling, supply
 `"ai_defense_generation": "2"` and `cisco_ai_defense_otel_proxy_endpoint`
 in AVC's `env_config.json` before disabling polling.

@@ -2031,6 +2031,7 @@ def _restore_set_aside_keys(data_dir: str, config_path: str) -> None:
 
     from defenseclaw.config_writer import ACTOR_MIGRATION, Change, apply, plain_error
     from defenseclaw.upgrade_shim import (
+        ENDPOINT_CONFIG_POLL_INTERVAL_KEY,
         IN_PROCESS_CLASSIFIERS,
         RUNTIME_ENABLED_KEY,
         RUNTIME_PLANES_KEY,
@@ -2057,17 +2058,28 @@ def _restore_set_aside_keys(data_dir: str, config_path: str) -> None:
     items = record.get("items")
     items = items if isinstance(items, dict) else {}
     from defenseclaw import sandbox_keys
-    config_body: bytes | None = None
     held_planes = keys.get(RUNTIME_PLANES_KEY)
-    if isinstance(held_planes, list) and any(is_plane_d(plane) for plane in held_planes):
+    has_held_plane_d = isinstance(held_planes, list) and any(is_plane_d(plane) for plane in held_planes)
+    expected_digest: str | None = None
+    if has_held_plane_d or ENDPOINT_CONFIG_POLL_INTERVAL_KEY in keys:
         try:
             with open(config_path, "rb") as stream:
                 config_body = stream.read()
-        except OSError:
-            pass
-    current = sandbox_keys.checked_safe_load(
-        config_body.decode("utf-8") if config_body is not None else _read_config_text(config_path) or ""
-    ) or {}
+        except OSError as exc:
+            ux.warn(f"Could not read {config_path} ({exc}); set-aside settings remain in {path}")
+            return
+        config_text = config_body.decode("utf-8-sig")
+        expected_digest = hashlib.sha256(config_body).hexdigest()
+    else:
+        config_text = _read_config_text(config_path) or ""
+    current = sandbox_keys.checked_safe_load(config_text) or {}
+
+    def apply_restore(changes: list[Change], reason: str) -> None:
+        nonlocal expected_digest
+        result = apply(changes, ACTOR_MIGRATION, reason, expect_sha256=expected_digest, path=config_path)
+        # Keep guarding retries and later groups against any intervening edit.
+        if expected_digest is not None:
+            expected_digest = result.sha256
     put: dict[str, object] = {}
     moved: dict[str, object] = {}
     spelled: dict[str, str] = {}  # held name -> the name in this file
@@ -2089,7 +2101,7 @@ def _restore_set_aside_keys(data_dir: str, config_path: str) -> None:
         put[key] = value
     runtime_keys: dict[str, object] = {}
     runtime_already_restored = False
-    if config_body is not None:
+    if has_held_plane_d:
         older_planes = planes_without_d(held_planes)
         current_planes = config_value(current, RUNTIME_PLANES_KEY)
         current_enabled = config_value(current, RUNTIME_ENABLED_KEY)
@@ -2178,15 +2190,7 @@ def _restore_set_aside_keys(data_dir: str, config_path: str) -> None:
 
         def put_back(group: dict[str, object]) -> Exception | None:
             try:
-                apply(
-                    [Change(key, value) for key, value in group.items()],
-                    ACTOR_MIGRATION,
-                    why,
-                    expect_sha256=(
-                        hashlib.sha256(config_body).hexdigest() if RUNTIME_PLANES_KEY in group else None
-                    ),
-                    path=config_path,
-                )
+                apply_restore([Change(key, value) for key, value in group.items()], why)
             except Exception as exc:  # noqa: BLE001 - a refused value is named, the upgrade goes on
                 return exc
             return None
@@ -2221,11 +2225,9 @@ def _restore_set_aside_keys(data_dir: str, config_path: str) -> None:
         # Apart from the keys: a decision the older release's edits no longer fit (a model or
         # signal it names is gone) is refused alone and kept, and never holds the rest back.
         try:
-            apply(
+            apply_restore(
                 [Change("routing.decisions", decisions)],
-                ACTOR_MIGRATION,
                 f"put back routing decisions after the downgrade to {record.get('for') or 'an older release'}",
-                path=config_path,
             )
             ux.ok(
                 f"Put back the routing decisions {', '.join(str(d['value'].get('name')) for d in returned)}",
@@ -2242,11 +2244,9 @@ def _restore_set_aside_keys(data_dir: str, config_path: str) -> None:
         # Apart from the rest, as the decisions: an assignment whose profile is gone is refused
         # alone and kept in the record with its value.
         try:
-            apply(
+            apply_restore(
                 [Change("guardrail.profile_assignments", assignments)],
-                ACTOR_MIGRATION,
                 f"put back Substrate profile assignments after the downgrade to {record.get('for') or 'an older release'}",
-                path=config_path,
             )
             ux.ok(
                 "Put back the Substrate profile assignments of "

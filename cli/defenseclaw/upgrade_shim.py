@@ -80,6 +80,7 @@ LOCAL_DIR_ENV = "DEFENSECLAW_UPGRADE_LOCAL_DIR"
 _VERSION = re.compile(r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$")
 # Plane D and file-drop configuration were absent through 1.0.11.
 RUNTIME_DISCOVERY_EXTENSIONS_SINCE = (1, 0, 13)
+ENDPOINT_CONFIG_POLL_INTERVAL_KEY = "cisco_ai_defense.config_poll_interval_seconds"
 # Configuration keys added after 1.0.2, with the first release that has each.
 # The installer of an older release refuses a config.yaml that sets one
 # ("unknown field", GAP-0137), so a downgrade sets them aside first.
@@ -95,7 +96,7 @@ RUNTIME_DISCOVERY_EXTENSIONS_SINCE = (1, 0, 13)
 # (routing.models[0].bedrock) and the name of the item it came from, so
 # migrate puts it back only on that item (rel-1-0-10:GAP-0644).
 NEWER_CONFIG_KEYS = (
-    ("cisco_ai_defense.config_poll_interval_seconds", (1, 0, 14)),
+    (ENDPOINT_CONFIG_POLL_INTERVAL_KEY, (1, 0, 14)),
     ("openshell.trusted_ca_bundle", (1, 0, 3)),
     # These image settings first ship in 1.0.12. Older releases cannot parse them.
     ("openshell.image.pull_policy", (1, 0, 12)),
@@ -1319,7 +1320,7 @@ def _set_aside_newer_keys(version: str) -> None:
             changes,
             ACTOR_MIGRATION,
             f"set aside for the downgrade to {version}",
-            expect_sha256=hashlib.sha256(config_body).hexdigest() if has_plane_d else None,
+            expect_sha256=hashlib.sha256(config_body).hexdigest(),
             path=config,
         )
     except Exception as exc:  # noqa: BLE001 - config.yaml is unchanged; so is the record

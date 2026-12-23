@@ -3811,3 +3811,37 @@ def test_downgrade_sets_aside_endpoint_config_poll_interval(target: tuple[int, i
     config = {"cisco_ai_defense": {"endpoint": "https://inspect.example.cisco.com", "config_poll_interval_seconds": interval}}
     assert upgrade_shim.newer_config_values(config, target) == {"cisco_ai_defense.config_poll_interval_seconds": interval}
     assert upgrade_shim.newer_config_values(config, (1, 0, 14)) == {}
+
+
+
+@pytest.mark.parametrize("operation", ["set-aside", "restore"])
+def test_poll_interval_downgrade_preserves_concurrent_config_edit(
+    home: Path, monkeypatch: pytest.MonkeyPatch, operation: str
+) -> None:
+    from defenseclaw import config_writer, migrations
+
+    path = home / "config.yaml"
+    bootstrap = "config_version: 9\ncisco_ai_defense:\n  endpoint: https://inspect.example.cisco.com\n"
+    initial = bootstrap + ("  config_poll_interval_seconds: 300\n" if operation == "set-aside" else "")
+    latest = bootstrap + "  config_poll_interval_seconds: 0\n"
+    path.write_bytes(initial.encode("utf-8"))
+    held = _set_aside(home)
+    record = {"version": 1, "for": "1.0.13", "keys": {upgrade_shim.ENDPOINT_CONFIG_POLL_INTERVAL_KEY: 300}}
+    held.write_text(json.dumps(record), encoding="utf-8")
+
+    original_apply = config_writer.apply
+
+    def edit_before_apply(*args: object, **kwargs: object) -> config_writer.WriteResult:
+        path.write_bytes(latest.encode("utf-8"))
+        return original_apply(*args, **kwargs)
+
+    monkeypatch.setattr(config_writer, "apply", edit_before_apply)
+
+    if operation == "set-aside":
+        with pytest.raises(upgrade_shim.ShimError, match="config.yaml changed since it was read"):
+            upgrade_shim._set_aside_newer_keys("1.0.13")
+    else:
+        migrations._restore_set_aside_keys(str(home), str(path))
+
+    assert path.read_bytes() == latest.encode("utf-8")
+    assert json.loads(held.read_text(encoding="utf-8")) == record

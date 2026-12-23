@@ -233,6 +233,8 @@ type ConfigManager struct {
 	aidEndpointConfigWake chan struct{}
 	// Guarded by mu; invalidates requests spanning an origin or interval change.
 	aidEndpointConfigEpoch uint64
+	// Guarded by mu; retains trusted AVC values before the API overlay.
+	lastAcceptedAIDEnvConfig config.EnvConfig
 	// emergencyStopDir and emergencyStopOnChange watch the Emergency Stop state
 	// directory on ConfigManager's existing fsnotify watcher (zero extra goroutines).
 	emergencyStopDir      string
@@ -1768,6 +1770,26 @@ func (m *ConfigManager) reloadLocked(ctx context.Context, reason string, assets 
 	}
 	if envOverlayErr == nil {
 		m.applyAIDEndpointConfig(next, aidEnv)
+		if next.SecureClientIntegration() && aidEnv.Endpoint != "" {
+			// An otherwise unchanged reload can still change provenance if
+			// AVC explicitly supplies an existing API-derived value.
+			defer func() {
+				if reloadErr == nil {
+					m.lastAcceptedAIDEnvConfig = aidEnv
+				}
+			}()
+		}
+	} else if next.SecureClientIntegration() && next.CiscoAIDefense.ConfigPollInterval() <= 0 {
+		if remote := m.aidEndpointConfig.Load(); remote != nil && remote.origin == next.CiscoAIDefense.Endpoint {
+			// Preserve the active endpoint after an AVC failure, but remove
+			// its API-derived bootstrap values now that polling is disabled.
+			lastAccepted := m.lastAcceptedAIDEnvConfig
+			if lastAccepted.Endpoint != remote.origin {
+				lastAccepted = config.EnvConfig{}
+			}
+			next.CiscoAIDefense.SetAIDefenseGeneration(lastAccepted.AIDefenseGeneration)
+			next.CiscoAIDefense.SetAOProxyEndpoint(lastAccepted.AOProxyEndpoint)
+		}
 	}
 	// managed_enterprise: carry boot-time-derived runtime Gateway
 	// fields forward onto the freshly-loaded snapshot BEFORE we diff.

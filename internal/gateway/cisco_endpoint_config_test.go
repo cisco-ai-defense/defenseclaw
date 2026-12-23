@@ -231,6 +231,71 @@ func newAIDEndpointConfigManager(t *testing.T) (*ConfigManager, string, []byte) 
 	return m, path, raw
 }
 
+func TestDisableAIDEndpointConfigWithUnavailableAVC(t *testing.T) {
+	const proxy = "https://otel.example.cisco.com"
+	for _, avcFailure := range []string{"missing", "malformed"} {
+		for _, tc := range []struct {
+			name      string
+			avcFields string
+			wantAID2  bool
+			wantProxy string
+		}{
+			{name: "API only"},
+			{name: "explicit generation", avcFields: `,"ai_defense_generation":"2"`, wantAID2: true},
+			{name: "explicit proxy", avcFields: `,"cisco_ai_defense_otel_proxy_endpoint":"` + proxy + `"`, wantProxy: proxy},
+		} {
+			t.Run(avcFailure+"/"+tc.name, func(t *testing.T) {
+				t.Setenv("DEFENSECLAW_ENV_CONFIG_SKIP_TRUST", "1")
+				m, path, raw := newAIDEndpointConfigManager(t)
+				origin := m.Current().CiscoAIDefense.Endpoint
+				envPath := filepath.Join(filepath.Dir(path), "env_config.json")
+				m.SetEnvConfigPath(envPath)
+				writeAVC := func(body string) {
+					t.Helper()
+					if err := os.WriteFile(envPath, []byte(body), 0o600); err != nil {
+						t.Fatal(err)
+					}
+					if err := m.Reload(t.Context(), "avc_test"); err != nil {
+						t.Fatal(err)
+					}
+				}
+				writeAVC(fmt.Sprintf(`{"cisco_ai_defense_endpoint":%q}`, origin))
+				bootstrap := aidEndpointConfig{origin: origin, generation: config.AIDefenseGeneration2, aoProxy: proxy}
+				if _, err := m.acceptAIDEndpointConfig(t.Context(), bootstrap, 0); err != nil {
+					t.Fatal(err)
+				}
+				// Valid AVC can take ownership of the same effective value without a runtime change.
+				writeAVC(fmt.Sprintf(`{"cisco_ai_defense_endpoint":%q%s}`, origin, tc.avcFields))
+				if avcFailure == "missing" {
+					if err := os.Remove(envPath); err != nil {
+						t.Fatal(err)
+					}
+				} else if err := os.WriteFile(envPath, []byte("{"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if err := m.Reload(t.Context(), "avc_unavailable"); err != nil {
+					t.Fatal(err)
+				}
+				if current := m.Current(); !current.AIDefense2() || current.CiscoAIDefense.AOProxyEndpoint() != proxy {
+					t.Fatal("unavailable AVC changed the active bootstrap while polling was enabled")
+				}
+				if err := os.WriteFile(path, append(raw, []byte("cisco_ai_defense:\n  config_poll_interval_seconds: 0\n")...), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if err := m.Reload(t.Context(), "disable_poll"); err != nil {
+					t.Fatal(err)
+				}
+				current := m.Current()
+				if current.CiscoAIDefense.Endpoint != origin || current.AIDefense2() != tc.wantAID2 ||
+					current.CiscoAIDefense.AOProxyEndpoint() != tc.wantProxy || m.aidEndpointConfig.Load() != nil {
+					t.Fatalf("disable left endpoint=%q, AID 2.0=%v, proxy=%q or cached API settings",
+						current.CiscoAIDefense.Endpoint, current.AIDefense2(), current.CiscoAIDefense.AOProxyEndpoint())
+				}
+			})
+		}
+	}
+}
+
 func TestAIDEndpointConfigDiscardsInFlightResponseAcrossReload(t *testing.T) {
 	for _, change := range []string{"disable", "disable and reenable", "origin"} {
 		t.Run(change, func(t *testing.T) {
