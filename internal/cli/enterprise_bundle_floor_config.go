@@ -133,7 +133,7 @@ var newerConfigKeys = []struct {
 	{"ai_discovery.include_skill_manifests", [3]int{1, 0, 11}},
 	{"ai_discovery.runtime.enable_file_drop_detection", [3]int{1, 0, 13}},
 	{"ai_discovery.runtime.file_drop_roots", [3]int{1, 0, 13}},
-	{"ai_discovery.skill_scan", [3]int{1, 0, 11}},
+	{"ai_discovery.skill_scan", [3]int{1, 0, 14}},
 	{"guardrail.include_hook_event_content", [3]int{1, 0, 11}},
 	{"guardrail.detection_strategy_tool_result", [3]int{1, 0, 13}},
 	{"guardrail.semantic_tool_result_threshold", [3]int{1, 0, 13}},

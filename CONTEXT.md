@@ -9,6 +9,9 @@ capture an immutable profile context for asynchronous packaging, retry a
 discovered version after its missing manifest is restored, and shorten
 the operator documentation paragraphs. The config catalog is regenerated for
 the schema additions already in the port and main's 1.0.13 release history.
+The Python rollback shim and Go managed downgrade preflight use 1.0.14 as
+the first standard release supporting the skill-scan block; older targets
+set it aside or refuse the downgrade, including for disabled scans.
 
 Implementation and regression coverage are in `internal/inventory/`,
 `internal/gateway/managed_skill_scan_submission_test.go`, and
@@ -21,6 +24,10 @@ their fixes. Focused inventory and gateway regressions pass under `-race`;
 the docs Python suite passes 49
 tests. Broader verification results are recorded in the PR. No numeric PRS was
 provided by this review.
+The downgrade-floor correction was reproduced in both implementations. The
+upgrade-shim suite passes 294 tests with 2 skips, including the Go/Python floor
+parity and downgrade/restore checks. Managed preflight regressions pass under
+`-race`; Ruff and Go vet pass for the affected code.
 
 The additional CMID checkpoint concern is unverified: the credential provider
 exposes token acquisition and invalidation, without a stable enrollment-owner

@@ -4,6 +4,13 @@ This contributor contract covers `internal/inventory/skill_scan_package.go`
 and the retry decisions in `internal/gateway/managed_skill_scan_submission.go`.
 Operator configuration belongs on the Secure Client documentation page.
 
+The standard-release compatibility floor for `ai_discovery.skill_scan` is
+1.0.14. Released schemas through 1.0.13 do not contain the block. The Python
+rollback shim sets the whole block aside for older targets and restores it on
+a supporting release. The Go managed preflight refuses those older targets
+while the block is present, including when scanning is disabled; it does not
+edit the administrator's config. Both compatibility lists use the same floor.
+
 - Packaging returns bytes only for the requested discovered content hash and
   a still-current plugin installation. Unsafe files remain excluded.
 - After a successful folder walk, compare the content hash before classifying
