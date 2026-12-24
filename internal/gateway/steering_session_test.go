@@ -304,9 +304,10 @@ func TestSessionNoteIsWholeWhateverTheRulesDo(t *testing.T) {
 	}
 }
 
-// The OpenClaw plugin gets each session's note from the gateway once, on a
-// route its own credential reaches; with steering off, or off for openclaw
-// alone, the answer is empty.
+// The OpenClaw plugin asks for each session's note on a route its own
+// credential reaches. Steering is not on for openclaw yet, so the answer is
+// empty; once it is added, each session gets the note once, and none with
+// steering off, or off for openclaw alone.
 func TestOpenClawSessionNoteRoute(t *testing.T) {
 	steeringTestHome(t)
 	on, off := true, false
@@ -333,6 +334,10 @@ func TestOpenClawSessionNoteRoute(t *testing.T) {
 		return steeringAPI(t, cfg, "openclaw")
 	}
 	api, ctx := openclaw(&on, nil)
+	if code, answer := ask(api, ctx, http.MethodPost, `{"session_id":"s1"}`); code != http.StatusOK || answer["note"] != "" {
+		t.Fatalf("openclaw is not steered yet: %d %v, want no note", code, answer)
+	}
+	steerConnector(t, "openclaw")
 	for _, step := range []struct{ name, session, want string }{
 		{"first ask", "s1", whole},
 		{"same session again", "s1", ""},

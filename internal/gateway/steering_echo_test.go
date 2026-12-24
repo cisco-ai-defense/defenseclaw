@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"errors"
 	"go/ast"
+	"maps"
 	"net/http/httptest"
 	"strings"
 	"sync"
@@ -46,12 +47,26 @@ func steeringEchoJudge() (*LLMJudge, *mockLLMProvider) {
 	return &LLMJudge{cfg: cfg, model: "test-model", provider: provider, rp: &guardrail.RulePack{}}, provider
 }
 
-// steeringProxyContext pins cfg's generation on a proxied request.
+// steerConnector turns steering on for connector until the test ends, as
+// adding it to steeredHookConnectors will.
+func steerConnector(t *testing.T, connector string) {
+	t.Helper()
+	prior := steeredHookConnectors
+	t.Cleanup(func() { steeredHookConnectors = prior })
+	steeredHookConnectors = maps.Clone(prior)
+	steeredHookConnectors[connector] = true
+}
+
+// steeringProxyConnector is the connector whose requests the proxy rows send.
+const steeringProxyConnector = "zeptoclaw"
+
+// steeringProxyContext pins cfg's generation on a request proxied for
+// steeringProxyConnector.
 func steeringProxyContext(t *testing.T, cfg *config.Config) context.Context {
 	t.Helper()
 	g := steeringGeneration(t, cfg, "")
 	g.Config = cfg
-	return withPinnedGeneration(t.Context(), g)
+	return withPinnedGeneration(context.WithValue(t.Context(), profileRouteConnectorKey{}, steeringProxyConnector), g)
 }
 
 // steeringEchoRouter is an OpenClaw event router deciding with cfg's
@@ -135,6 +150,20 @@ func (d *steeringAIDefense) read() string {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	return strings.Join(d.sent, "\n")
+}
+
+// steeringEchoConnector is the connector whose content the row of
+// steeringEchoReaders called name sends.
+func steeringEchoConnector(name string) string {
+	switch {
+	case strings.HasPrefix(name, "proxy "):
+		return steeringProxyConnector
+	case strings.HasPrefix(name, "OpenClaw "):
+		return "openclaw"
+	case strings.HasPrefix(name, "Claude Code "):
+		return "claudecode"
+	}
+	return "codex"
 }
 
 // steeringEchoReaders are the scan lanes whose reader is not checked against
@@ -250,16 +279,23 @@ var steeringEchoReaders = map[string]func(t *testing.T, cfg *config.Config, cont
 	},
 }
 
-// No judge or AI Defense reads steering text the agent repeats, on any lane
-// that reaches one; the agent's own words still reach it. The rules read
-// what was sent, as the load-time lint keeps steering text from tripping
-// them.
+// No judge or AI Defense reads steering text a steered connector's agent
+// repeats, on any lane that reaches one; the agent's own words still reach
+// it. The rules read what was sent, as the load-time lint keeps steering text
+// from tripping them. A connector steering is not on for yet, the proxy's and
+// OpenClaw's, sends its readers the text as it is until it is added.
 func TestSteeringEchoIsStrippedFromEveryJudgeAndAIDefenseRead(t *testing.T) {
 	steeringTestHome(t)
 	for name, read := range steeringEchoReaders {
 		t.Run(name, func(t *testing.T) {
 			if off := read(t, steeringEchoConfig(false), steeringEchoContent); !strings.Contains(off, steeringEchoInstead) {
 				t.Fatalf("control: with steering off the reader did not get the text, so the test proves nothing:\n%.600s", off)
+			}
+			if connector := steeringEchoConnector(name); !steeredHookConnectors[connector] {
+				if on := read(t, steeringEchoConfig(true), steeringEchoContent); !strings.Contains(on, steeringEchoInstead) {
+					t.Fatalf("steering_enabled changed what the reader of unsteered %s got:\n%.600s", connector, on)
+				}
+				steerConnector(t, connector)
 			}
 			on := read(t, steeringEchoConfig(true), steeringEchoContent)
 			if strings.Contains(on, steeringEchoInstead) {
@@ -357,6 +393,7 @@ func TestSteeringStripNeverChangesWhatACallRuns(t *testing.T) {
 		}
 	})
 	t.Run("OpenClaw judge", func(t *testing.T) {
+		steerConnector(t, "openclaw")
 		effects := map[bool]string{}
 		for _, enabled := range []bool{false, true} {
 			effects[enabled] = callEffectsOf(openClawToolCallJudgeRead(t, steeringTestConfig(&enabled), command))

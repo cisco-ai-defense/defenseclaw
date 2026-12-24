@@ -114,9 +114,9 @@ func (s steeringResult) Person() string {
 	return "Instead: " + s.instead
 }
 
-// steeredHookConnectors are the connectors whose hook answers carry
-// steering. Another connector's answers keep today's bytes until its render
-// is checked (workstreams A1 and A4).
+// steeredHookConnectors are the connectors steering is on for (steeringOn).
+// Another connector's answers, and what its rules and judge read, keep
+// today's bytes until its render is checked (workstreams A1 and A4).
 var steeredHookConnectors = map[string]bool{"codex": true, "claudecode": true}
 
 // steeredHookBlockEvents are the events whose blocks carry steering on a
@@ -128,10 +128,10 @@ var steeredHookBlockEvents = map[string]steeringOutcome{
 }
 
 // steersHookBlock reports an answer that carries a block's steering: a
-// block of a steered event on a steered connector.
-func steersHookBlock(connector, event, action, rawAction string) bool {
+// block of a steered event.
+func steersHookBlock(event, action, rawAction string) bool {
 	_, steered := steeredHookBlockEvents[event]
-	return steeredHookConnectors[connector] && steered && action == "block" && rawAction == "block"
+	return steered && action == "block" && rawAction == "block"
 }
 
 // hookBlockSteeringOutcome is the outcome of a block on event. A PreToolUse
@@ -205,9 +205,11 @@ func generationSteeringIndex(g *Generation, connector string) *guardrail.Steerin
 	return steeringIndexOf(rulePackOf(g, connector))
 }
 
-// steeringOn reports that connector's answers under cfg may carry steering.
+// steeringOn reports that steering is on for connector under cfg: the one
+// gate of everything steering adds to its answers or strips from what they
+// repeat.
 func steeringOn(cfg *config.Config, connector string) bool {
-	return steeringDeployment(cfg) && cfg.SteeringEnabledForConnector(connector)
+	return steeredHookConnectors[connector] && steeringDeployment(cfg) && cfg.SteeringEnabledForConnector(connector)
 }
 
 // steeringFor is the steering of an answer on connector's call: the source
@@ -249,7 +251,7 @@ func (a *APIServer) ruleSteeringFor(ctx context.Context, connector string, outco
 // steering as it was, and otherwise is worded from the rules it had and the
 // added rules that enforce.
 func (a *APIServer) foldedHookSteering(ctx context.Context, req agentHookRequest, had steeringResult, added []RuleFinding, next agentHookResponse) steeringResult {
-	if !steersHookBlock(req.ConnectorName, req.HookEventName, next.Action, next.RawAction) {
+	if !steersHookBlock(req.HookEventName, next.Action, next.RawAction) {
 		return steeringResult{}
 	}
 	if had.Sentence != "" && had.rules == nil {
@@ -280,9 +282,9 @@ func withHookSteering(profile gatewayconnector.HookProfile, req agentHookRequest
 func (a *APIServer) evaluatedHookSteering(ctx context.Context, connector, event, action, rawAction, ruleRawAction, ruleReason string, verdict *ToolInspectVerdict, policy redaction.SinkPolicy) steeringResult {
 	outcome := hookBlockSteeringOutcome(ctx, event)
 	switch {
-	case verdict.Reason != ruleReason && steersHookBlock(connector, event, action, rawAction):
+	case verdict.Reason != ruleReason && steersHookBlock(event, action, rawAction):
 		return a.sourceSteeringFor(ctx, connector, outcome, guardrail.SourceAssetPolicy, policy)
-	case verdict.Reason == ruleReason && steersHookBlock(connector, event, action, ruleRawAction):
+	case verdict.Reason == ruleReason && steersHookBlock(event, action, ruleRawAction):
 		return a.steeringFor(ctx, connector, outcome, verdict, policy)
 	}
 	return steeringResult{}
@@ -291,7 +293,7 @@ func (a *APIServer) evaluatedHookSteering(ctx context.Context, connector, event,
 // sourceHookSteering is the steering of resp, a producer's answer on
 // connector's call, when it is a block from source the agent is given.
 func (a *APIServer) sourceHookSteering(ctx context.Context, connector string, req agentHookRequest, resp agentHookResponse, source guardrail.SteeringSource) steeringResult {
-	if !steersHookBlock(connector, req.HookEventName, resp.Action, resp.RawAction) {
+	if !steersHookBlock(req.HookEventName, resp.Action, resp.RawAction) {
 		return steeringResult{}
 	}
 	return a.sourceSteeringFor(ctx, connector, hookBlockSteeringOutcome(ctx, req.HookEventName), source, sinkPolicyFor(ctx, resp.RedactionEnabled))
