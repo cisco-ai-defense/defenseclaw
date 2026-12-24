@@ -218,6 +218,10 @@ type ObservabilityV8EffectiveDestination struct {
 	// trace_policy.compatibility_aliases off. The switch is already part of
 	// the plan digest, so this needs no place in the reload identity.
 	managedAIDDeploymentAliasesOff bool
+	// managedAIDDiscoveryV2 comes from the Secure Client generation, not the
+	// source, so it is bound into the reload identity below: a 1.0 to 2.0 flip
+	// must rebuild the adapter even when config.yaml is unchanged.
+	managedAIDDiscoveryV2 bool
 	// localStack is set for the Splunk sink local Splunk setup recorded as
 	// its own (local_stack). Its exporter sends the HEC token only to a
 	// listener of this account (GAP-2115). Not part of any JSON or digest:
@@ -310,18 +314,20 @@ func newObservabilityV8Plan(effective ObservabilityV8EffectivePlan) (*Observabil
 	if err != nil {
 		return nil, err
 	}
-	reloadBindings := make([]struct {
+	type reloadBinding struct {
 		Name        string `json:"name"`
 		ContentHash string `json:"content_hash"`
-	}, 0, len(effective.Destinations))
+		DiscoveryV2 bool   `json:"discovery_v2,omitempty"`
+	}
+	reloadBindings := make([]reloadBinding, 0, len(effective.Destinations))
 	for _, destination := range effective.Destinations {
-		if destination.managedAIDSourceContentHash == "" {
+		if destination.managedAIDSourceContentHash == "" && !destination.managedAIDDiscoveryV2 {
 			continue
 		}
-		reloadBindings = append(reloadBindings, struct {
-			Name        string `json:"name"`
-			ContentHash string `json:"content_hash"`
-		}{Name: destination.Name, ContentHash: destination.managedAIDSourceContentHash})
+		reloadBindings = append(reloadBindings, reloadBinding{
+			Name: destination.Name, ContentHash: destination.managedAIDSourceContentHash,
+			DiscoveryV2: destination.managedAIDDiscoveryV2,
+		})
 	}
 	reloadBindingJSON, err := json.Marshal(reloadBindings)
 	if err != nil {
