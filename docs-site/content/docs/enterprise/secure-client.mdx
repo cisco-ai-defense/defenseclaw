@@ -645,7 +645,7 @@ Two conditions do not count against a device on their own:
   A pending account that is still signed in, such as a disconnected Windows session that can run
   agents, is a protection gap: it raises `HOOKS_PARTIAL` with error class `SESSION_DISCONNECTED`.
   When the session list cannot name every user, an unnamed pending account reads
-  `ACCOUNT_UNAVAILABLE` and the report adds `SUBSYSTEM_DEGRADED` for `session_users`.
+  `ACCOUNT_UNAVAILABLE` in the pending hook targets and does not change the device's status.
 - **A Cisco AI Defense token that is not ready while the machine starts.** Inspection reads `unknown`
   instead of unavailable until the first inspection or token failure records its real state. The
   report still probes the token provider on its own. It adds `CMID_UNAVAILABLE` only when that probe

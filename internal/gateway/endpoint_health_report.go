@@ -143,9 +143,6 @@ const (
 	// Source components: a source the collector could not read.
 	endpointHealthSourceGatewayHealth = "gateway_health"
 	endpointHealthSourceGuardianState = "guardian_state"
-	// endpointHealthSourceSessionUsers is the list of signed-in accounts
-	// read while a guardian target is pending.
-	endpointHealthSourceSessionUsers  = "session_users"
 	endpointHealthSourceCloudDelivery = "cloud_delivery"
 )
 
@@ -715,7 +712,7 @@ func applyEndpointHealthGuardian(
 				failing.ErrorClass = endpointHealthErrorClassSessionDisconnected
 			case target.Pending && guardian.SignedInIncomplete:
 				// The session read could not name every user; this
-				// account may be signed in (session_users is degraded).
+				// account may be signed in or not.
 				failing.ErrorClass = endpointHealthErrorClassAccountUnavailable
 			}
 			if !target.Pending {
@@ -1201,6 +1198,19 @@ func endpointHealthSignedInUsers(ctx context.Context, guardian endpointHealthGua
 	return out.users, out.err
 }
 
+// attachEndpointHealthSignedInUsers records on guardian who is signed in now.
+// A read that could not name every session's user marks the answer
+// incomplete: an unnamed pending account is then ACCOUNT_UNAVAILABLE, neither
+// signed out nor a gap. That uncertainty does not count against the device: a
+// pending account raises HOOKS_PARTIAL only when a session is known to be
+// its, and the read can fail on every machine (the gateway's service account
+// may not read other sessions' tokens).
+func attachEndpointHealthSignedInUsers(ctx context.Context, guardian *endpointHealthGuardianSource) {
+	var err error
+	guardian.SignedIn, err = endpointHealthSignedInUsers(ctx, *guardian)
+	guardian.SignedInIncomplete = err != nil
+}
+
 // endpointHealthCursor is the reporter's memory between two reports: the
 // running totals the "since last report" counts are taken from and when
 // pending guardian targets were first seen. The reporter owns one and
@@ -1292,12 +1302,7 @@ func (s *Sidecar) collectEndpointHealthSources(ctx context.Context, cursor *endp
 		if err != nil {
 			src.SourceErrors = append(src.SourceErrors, endpointHealthSourceGuardianState)
 		} else {
-			var sessionErr error
-			guardian.SignedIn, sessionErr = endpointHealthSignedInUsers(ctx, guardian)
-			if sessionErr != nil {
-				guardian.SignedInIncomplete = true
-				src.SourceErrors = append(src.SourceErrors, endpointHealthSourceSessionUsers)
-			}
+			attachEndpointHealthSignedInUsers(ctx, &guardian)
 			src.Guardian = guardian
 		}
 	} else {
