@@ -1160,6 +1160,20 @@ def _set_aside_newer_keys(version: str) -> None:
     with guidance for those settings and leaves config.yaml unchanged.
     """
 
+    from defenseclaw.file_lock import locked_file_update
+
+    # Order: recovery record, then config writer. Restoration uses the same
+    # sentinel and holds it through cleanup, including on a rejected write.
+    held = os.path.join(_data_home(), SET_ASIDE_FILE)
+    try:
+        with locked_file_update(held, timeout_seconds=30):
+            _set_aside_newer_keys_locked(version)
+    except (OSError, TimeoutError) as exc:
+        raise ShimError(f"Could not lock the downgrade recovery record {held}: {exc}") from None
+
+
+def _set_aside_newer_keys_locked(version: str) -> None:
+    """Set aside settings while the caller holds the recovery-record lock."""
     target = _key(version)
     config = _active_config_path()
     from defenseclaw.sandbox_keys import checked_safe_load

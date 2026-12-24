@@ -1,5 +1,22 @@
 # Running change summary
 
+## Secure Client endpoint config polling and recovery records
+
+PR #1580 fetches tenant generation and the optional AO proxy from the CMID
+config API, retaining explicit AVC precedence and serializing bootstrap cache
+acceptance with config reloads. The polling interval participates in downgrade
+set-aside and restoration, with snapshot digests preserving concurrent edits.
+The review fix serializes both operations through the recovery-record sentinel
+before acquiring the config writer lock. Record reads, writes, rollback and
+cleanup stay inside that transaction, preventing a failed command from deleting
+another command's recovery data. Existing digest checks remain in place.
+
+The concurrency regression fails on the previous implementation. Four cases
+cover competing downgrades and downgrade/restore overlap, with successful and
+rejected config writes. The upgrade, migration and config-writer suites pass 382 tests with two skips;
+Ruff, the skill freshness check and whitespace checks pass. The socket test
+requires execution outside the sandbox. This review supplied no numeric PRS.
+
 ## Secure Client skill scan forward-port and review fixes
 
 PR #1585 forward-ports `be141de` from the enterprise release branch to main.

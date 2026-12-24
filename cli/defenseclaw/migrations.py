@@ -2029,6 +2029,20 @@ def _restore_set_aside_keys(data_dir: str, config_path: str) -> None:
     named with the command that sets it, and the upgrade goes on.
     """
 
+    from defenseclaw.file_lock import locked_file_update
+    from defenseclaw.upgrade_shim import SET_ASIDE_FILE
+
+    path = os.path.join(data_dir, SET_ASIDE_FILE)
+    try:
+        # Match downgrade's lock order: recovery record, then config writer.
+        with locked_file_update(path, timeout_seconds=30):
+            _restore_set_aside_keys_locked(data_dir, config_path)
+    except (OSError, TimeoutError) as exc:
+        ux.warn(f"Could not lock {path} ({exc}); retry 'defenseclaw migrate' to restore set-aside settings")
+
+
+def _restore_set_aside_keys_locked(data_dir: str, config_path: str) -> None:
+    """Restore settings while the caller holds the recovery-record lock."""
     from defenseclaw.config_writer import ACTOR_MIGRATION, Change, apply, plain_error
     from defenseclaw.upgrade_shim import (
         IN_PROCESS_CLASSIFIERS,

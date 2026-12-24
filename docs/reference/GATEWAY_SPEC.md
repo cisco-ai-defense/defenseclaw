@@ -88,6 +88,9 @@ The polling interval key first ships in 1.0.14. Downgrades to an older
 supported release set that key aside through the shared downgrade registry,
 so the older closed schema can load the remaining configuration. During
 set-aside and restoration, the config writer checks the snapshot under its lock
-and preserves a concurrent edit. Managed
+and preserves a concurrent edit. A shared `config-set-aside.json.lock` covers
+the recovery-record read, write, config update, and rollback or cleanup in both
+downgrade and restoration. The record lock is acquired before the config writer
+lock, so one failed command cannot remove another command's recovery record. Managed
 package downgrades instead refuse a configuration that sets the key before
 replacing files, using the mirrored managed version-floor registry.

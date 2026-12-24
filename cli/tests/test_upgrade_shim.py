@@ -3913,3 +3913,76 @@ def test_restore_routing_decision_preserves_concurrent_config_edit(home: Path, m
     restored = yaml.safe_load(path.read_text(encoding="utf-8-sig"))
     assert [item["name"] for item in restored["routing"]["decisions"]] == ["edited", "codex-fast", "last"]
     assert not held.exists()
+
+
+@pytest.mark.parametrize("second_operation", ["set-aside", "restore"])
+@pytest.mark.parametrize("fail_first", [False, True])
+def test_set_aside_record_serializes_concurrent_transactions(
+    home: Path, monkeypatch: pytest.MonkeyPatch, second_operation: str, fail_first: bool
+) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+    from contextlib import contextmanager
+    from threading import Event, local
+
+    from defenseclaw import config_writer, file_lock, migrations
+
+    path = home / "config.yaml"
+    path.write_text(
+        "config_version: 9\ncisco_ai_defense:\n"
+        "  endpoint: https://inspect.example.cisco.com\n  config_poll_interval_seconds: 300\n",
+        encoding="utf-8",
+    )
+    held = _set_aside(home)
+    first_ready, second_attempted, second_acquired = Event(), Event(), Event()
+    worker = local()
+    original_lock, original_apply = file_lock.locked_file_update, config_writer.apply
+
+    @contextmanager
+    def observed_lock(target: str, **kwargs: object):
+        is_second = str(target) == str(held) and getattr(worker, "role", "") == "second"
+        if is_second:
+            second_attempted.set()
+        with original_lock(target, **kwargs):
+            if is_second:
+                second_acquired.set()
+            yield
+
+    def paused_apply(*args: object, **kwargs: object) -> config_writer.WriteResult:
+        if getattr(worker, "role", "") == "first":
+            first_ready.set()  # The recovery record has been written.
+            assert second_attempted.wait(5), "second transaction never attempted the record lock"
+            assert not second_acquired.wait(0.1), "second transaction entered before commit/rollback"
+            if fail_first:
+                raise RuntimeError("injected config rejection")
+        return original_apply(*args, **kwargs)
+
+    def run(role: str) -> None:
+        worker.role = role
+        if role == "second" and second_operation == "restore":
+            migrations._restore_set_aside_keys(str(home), str(path))
+        else:
+            upgrade_shim._set_aside_newer_keys("1.0.13")
+
+    monkeypatch.setattr(file_lock, "locked_file_update", observed_lock)
+    monkeypatch.setattr(config_writer, "apply", paused_apply)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(run, "first")
+        assert first_ready.wait(5)
+        second = pool.submit(run, "second")
+        if fail_first:
+            with pytest.raises(upgrade_shim.ShimError, match="injected config rejection"):
+                first.result(timeout=10)
+        else:
+            first.result(timeout=10)
+        second.result(timeout=10)
+
+    assert second_acquired.is_set()
+    current = yaml.safe_load(path.read_text(encoding="utf-8"))["cisco_ai_defense"]
+    if second_operation == "set-aside":
+        assert "config_poll_interval_seconds" not in current
+        assert json.loads(held.read_text(encoding="utf-8"))["keys"] == {
+            upgrade_shim.ENDPOINT_CONFIG_POLL_INTERVAL_KEY: 300
+        }
+    else:
+        assert current["config_poll_interval_seconds"] == 300
+        assert not held.exists()
