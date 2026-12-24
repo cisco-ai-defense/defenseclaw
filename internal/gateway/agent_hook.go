@@ -1291,6 +1291,7 @@ func (a *APIServer) handleAgentHook(connectorName string) http.HandlerFunc {
 				}
 				resp = oversizeUninspectedHookResponse(profile, req, mode, resp,
 					secureClient || sandboxHookForConnector(ctx, connectorName))
+				resp = withHookSteering(profile, req, resp, a.sourceHookSteering(ctx, connectorName, req, resp, guardrail.SourceOversize))
 			}
 		}
 		if payload["bounded_prefix_review"] == true && (resp.Action == "allow" || resp.Action == "alert") {

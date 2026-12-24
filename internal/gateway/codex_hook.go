@@ -476,14 +476,10 @@ func (a *APIServer) evaluateCodexHookForProfile(
 			evalCtx.RuleIDs, policy)
 	}
 	resp := codexResponseFor(req.HookEventName, action, rawAction, verdict.Severity, reason, verdict.Findings, mode, wouldBlock, policy)
-	// Steering explains the verdict's block; an asset decision that rewrote
-	// the reason made the block its own.
-	if steersHookBlock("codex", req.HookEventName, action, rawActionBeforeAssets) && verdict.Reason == ruleReason {
-		if steering := a.steeringFor(ctx, "codex", hookBlockSteeringOutcome(ctx), verdict, sinkPolicy); steering.Sentence != "" {
-			resp.Reason = applySteeringSentence(resp.Reason, steering)
-			resp.CodexOutput = codexOutput(req.HookEventName, resp.Action, resp.RawAction, resp.Reason, resp.AdditionalContext)
-			resp.steering = steering
-		}
+	if steering := a.evaluatedHookSteering(ctx, "codex", req.HookEventName, action, rawAction, rawActionBeforeAssets, ruleReason, verdict, sinkPolicy); steering.Sentence != "" {
+		resp.Reason = applySteeringSentence(resp.Reason, steering)
+		resp.CodexOutput = codexOutput(req.HookEventName, resp.Action, resp.RawAction, resp.Reason, resp.AdditionalContext)
+		resp.steering = steering
 	}
 	// A tool result cannot be unread; one that carries text aimed at the
 	// agent tells the agent not to follow it (GAP-0605), after the display

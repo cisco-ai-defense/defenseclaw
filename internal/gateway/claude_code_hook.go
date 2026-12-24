@@ -539,15 +539,13 @@ func (a *APIServer) evaluateClaudeCodeHook(ctx context.Context, req claudeCodeHo
 		action = decisionConfirmWithoutAsk(verdict, "block")
 	}
 	resp := claudeCodeResponseFor(req, action, rawAction, verdict.Severity, reason, verdict.Findings, mode, wouldBlock, policy)
-	// Steering explains the verdict's block; an asset decision that rewrote
-	// the reason made the block its own, and a confirmation the permission
-	// mode turned into a block keeps its next step.
-	if steersHookBlock("claudecode", req.HookEventName, action, rawActionBeforeAssets) && verdict.Reason == ruleReason {
-		if steering := a.steeringFor(ctx, "claudecode", hookBlockSteeringOutcome(ctx), verdict, sinkPolicyFor(ctx, verdict.RedactionEnabled)); steering.Sentence != "" {
-			resp.Reason = applySteeringSentence(resp.Reason, steering)
-			resp.ClaudeCodeOutput = claudeCodeOutput(req, resp.Action, resp.RawAction, resp.Reason, resp.AdditionalContext)
-			resp.steering = steering
-		}
+	// A confirmation the permission mode turned into a block keeps its next
+	// step: its raw action is not a block.
+	if steering := a.evaluatedHookSteering(ctx, "claudecode", req.HookEventName, action, rawAction, rawActionBeforeAssets, ruleReason,
+		verdict, sinkPolicyFor(ctx, verdict.RedactionEnabled)); steering.Sentence != "" {
+		resp.Reason = applySteeringSentence(resp.Reason, steering)
+		resp.ClaudeCodeOutput = claudeCodeOutput(req, resp.Action, resp.RawAction, resp.Reason, resp.AdditionalContext)
+		resp.steering = steering
 	}
 	// A tool result cannot be unread. When it carries text aimed at the
 	// agent, the answer (a PostToolUse block in strict, context otherwise)

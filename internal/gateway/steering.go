@@ -260,6 +260,31 @@ func withHookSteering(profile gatewayconnector.HookProfile, req agentHookRequest
 	return resp
 }
 
+// evaluatedHookSteering is the steering of an evaluator's answer on
+// connector's call: an asset decision that rewrote the verdict's reason
+// (ruleReason) made the block its own, which the asset policy steers; a
+// block the verdict made before the asset decisions (ruleRawAction) is
+// steered by what decided it.
+func (a *APIServer) evaluatedHookSteering(ctx context.Context, connector, event, action, rawAction, ruleRawAction, ruleReason string, verdict *ToolInspectVerdict, policy redaction.SinkPolicy) steeringResult {
+	outcome := hookBlockSteeringOutcome(ctx)
+	switch {
+	case verdict.Reason != ruleReason && steersHookBlock(connector, event, action, rawAction):
+		return a.sourceSteeringFor(ctx, connector, outcome, guardrail.SourceAssetPolicy, policy)
+	case verdict.Reason == ruleReason && steersHookBlock(connector, event, action, ruleRawAction):
+		return a.steeringFor(ctx, connector, outcome, verdict, policy)
+	}
+	return steeringResult{}
+}
+
+// sourceHookSteering is the steering of resp, a producer's answer on
+// connector's call, when it is a block from source the agent is given.
+func (a *APIServer) sourceHookSteering(ctx context.Context, connector string, req agentHookRequest, resp agentHookResponse, source guardrail.SteeringSource) steeringResult {
+	if !steersHookBlock(connector, req.HookEventName, resp.Action, resp.RawAction) {
+		return steeringResult{}
+	}
+	return a.sourceSteeringFor(ctx, connector, hookBlockSteeringOutcome(ctx), source, sinkPolicyFor(ctx, resp.RedactionEnabled))
+}
+
 // sourceSteeringFor is the steering of a block from source, for a producer
 // that knows where its block comes from.
 func (a *APIServer) sourceSteeringFor(ctx context.Context, connector string, outcome steeringOutcome, source guardrail.SteeringSource, policy redaction.SinkPolicy) steeringResult {

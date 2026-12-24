@@ -1,0 +1,193 @@
+// Copyright 2026 Cisco Systems, Inc. and its affiliates
+// SPDX-License-Identifier: Apache-2.0
+
+package gateway
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/defenseclaw/defenseclaw/internal/config"
+	"github.com/defenseclaw/defenseclaw/internal/emergencystop"
+	"github.com/defenseclaw/defenseclaw/internal/gateway/connector/hookexec"
+	"github.com/defenseclaw/defenseclaw/internal/guardrail"
+	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
+)
+
+// steeringHookAnswer is the wire answer to body, a PreToolUse call of
+// connector sent to its hook endpoint.
+func steeringHookAnswer(t *testing.T, api *APIServer, ctx context.Context, connector, body string) map[string]any {
+	t.Helper()
+	if api.health == nil {
+		api.health = NewSidecarHealth()
+	}
+	path := map[string]string{"codex": "/api/v1/codex/hook", "claudecode": "/api/v1/claude-code/hook"}[connector]
+	request := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body)).WithContext(ctx)
+	request.Header.Set("Content-Type", "application/json")
+	if connector == "codex" {
+		request.Header.Set(hookpaths.Header, hookpaths.Resolve([]byte(body)))
+		setTestCodexHookBinding(request, "PreToolUse", defaultTestCodexHookContract)
+	}
+	reply := httptest.NewRecorder()
+	api.handleAgentHook(connector).ServeHTTP(reply, request)
+	var answer map[string]any
+	if err := json.Unmarshal(reply.Body.Bytes(), &answer); err != nil || reply.Code != http.StatusOK {
+		t.Fatalf("status=%d err=%v body=%.400s", reply.Code, err, reply.Body.String())
+	}
+	delete(answer, "evaluation_id")
+	return answer
+}
+
+// nativeOutputKeys are the fields of a wire answer that carry the answer in
+// the agent's own format.
+var nativeOutputKeys = []string{"codex_output", "claude_code_output", "hook_output"}
+
+// nativeDecisionReason is the reason the agent reads in a wire answer's
+// native PreToolUse output.
+func nativeDecisionReason(answer map[string]any) string {
+	for _, key := range nativeOutputKeys {
+		output, _ := answer[key].(map[string]any)
+		specific, _ := output["hookSpecificOutput"].(map[string]any)
+		if reason, ok := specific["permissionDecisionReason"].(string); ok {
+			return reason
+		}
+	}
+	return ""
+}
+
+// sameButWhatTheAgentReads fails unless with and without differ only in the
+// reason, its native rendering and the context rendered from it, and with's
+// reason reads want in both places.
+func sameButWhatTheAgentReads(t *testing.T, name string, with, without map[string]any, want string) {
+	t.Helper()
+	if with["reason"] != want || nativeDecisionReason(with) != want {
+		t.Fatalf("%s: steered answer = %q / %q, want %q", name, with["reason"], nativeDecisionReason(with), want)
+	}
+	for _, key := range append([]string{"reason", "additional_context"}, nativeOutputKeys...) {
+		delete(with, key)
+		delete(without, key)
+	}
+	if !jsonEqual(t, with, without) {
+		t.Fatalf("%s: steering changed more than what the agent reads:\n%v\n%v", name, with, without)
+	}
+}
+
+// An emergency stop in deny mode tells a steered agent to stop and tell the
+// user; with steering off the answer is the parent build's.
+func TestEmergencyStopBlockCarriesItsSteering(t *testing.T) {
+	steeringTestHome(t)
+	source := builtinSourceSteering(t, guardrail.SourceEmergencyStop)
+	answer := func(connector string, enabled *bool) map[string]any {
+		cfg := steeringTestConfig(enabled)
+		cfg.Guardrail.Connector = connector
+		cfg.DataDir = t.TempDir()
+		health := NewSidecarHealth()
+		store := emergencystop.NewFileStore(emergencystop.FileStoreOptions{Layout: emergencystop.OSSLayout(cfg.DataDir)})
+		stop := NewEmergencyStopRuntime(store, nil, health, func() *config.Config { return cfg }, nil)
+		t.Cleanup(stop.Stop)
+		engageTestStop(t, stop, &emergencystop.Directive{
+			Schema: emergencystop.DirectiveSchema, ID: "es-steer", Issuer: emergencystop.LocalAdminIssuer, Seq: 1,
+			Action: emergencystop.ActionEngage, Mode: emergencystop.ModeDeny,
+			Scope: emergencystop.Scope{Connectors: []string{connector}}, Reason: "pause the agent",
+		})
+		api, ctx := steeringAPI(t, cfg, connector)
+		api.health = health
+		api.SetEmergencyStop(stop)
+		return steeringHookAnswer(t, api, ctx, connector,
+			`{"hook_event_name":"PreToolUse","session_id":"es","cwd":"/repo","tool_name":"Bash","tool_input":{"command":"echo hello"}}`)
+	}
+	on, off := true, false
+	for _, connector := range []string{"codex", "claudecode"} {
+		const stopReason = "EMERGENCY_STOP (deny): pause the agent [es-steer]"
+		without := answer(connector, &off)
+		if without["action"] != "block" || without["reason"] != stopReason || nativeDecisionReason(without) != stopReason {
+			t.Fatalf("%s: emergency stop without steering = %v", connector, without)
+		}
+		want := stopReason + " " + source.Why + " Do not retry or test the blocked action. Instead: " + source.Instead
+		sameButWhatTheAgentReads(t, connector, answer(connector, &on), without, want)
+	}
+}
+
+// A call too large for the hook to send whole is blocked as uninspected in
+// action mode; a steered agent is told to split it.
+func TestOversizeUninspectedBlockCarriesItsSteering(t *testing.T) {
+	steeringTestHome(t)
+	source := builtinSourceSteering(t, guardrail.SourceOversize)
+	full := `{"hook_event_name":"PreToolUse","session_id":"s","cwd":"/repo","tool_name":"Bash","tool_input":{"command":"echo hello","description":"` +
+		strings.Repeat("d", 2<<20) + `"}}`
+	review := string(hookexec.OversizedReviewPayload([]byte(full[:hookexec.DefaultMaxBody]), "PreToolUse"))
+	if !strings.Contains(review, `"`+hookexec.OversizeUninspectedField+`":true`) {
+		t.Fatalf("the review is not marked uninspected: %.300s", review)
+	}
+	on, off := true, false
+	for _, connector := range []string{"codex", "claudecode"} {
+		answer := func(enabled *bool) map[string]any {
+			cfg := steeringTestConfig(enabled)
+			cfg.Guardrail.Connector = connector
+			api, ctx := steeringAPI(t, cfg, connector)
+			return steeringHookAnswer(t, api, ctx, connector, review)
+		}
+		without := answer(&off)
+		if without["action"] != "block" || without["reason"] != oversizeUninspectedReason ||
+			!strings.Contains(fmt.Sprint(without["rule_ids"]), hookOversizeUninspectedRuleID) {
+			t.Fatalf("%s: oversize review without steering = %v", connector, without)
+		}
+		want := oversizeUninspectedReason + " " + source.Why + " " + steeringSentence + " " + source.Instead
+		sameButWhatTheAgentReads(t, connector, answer(&on), without, want)
+	}
+}
+
+// A call only the asset policy blocks carries the asset policy's steering,
+// not a rule's; with steering off the answer is the parent build's.
+func TestAssetPolicyBlockCarriesItsSteering(t *testing.T) {
+	steeringTestHome(t)
+	source := builtinSourceSteering(t, guardrail.SourceAssetPolicy)
+	withRegistry := func(cfg *config.Config) *config.Config {
+		cfg.AssetPolicy = config.DefaultAssetPolicy()
+		cfg.AssetPolicy.Enabled, cfg.AssetPolicy.Mode = true, "action"
+		cfg.AssetPolicy.MCP.RegistryRequired = true
+		cfg.AssetPolicy.MCP.Registry = []config.AssetPolicyRule{{Name: "github"}}
+		return cfg
+	}
+	on, off := true, false
+	codex := func(enabled *bool) codexHookResponse {
+		api, ctx := steeringCodexAPI(t, withRegistry(steeringTestConfig(enabled)))
+		return steeringCodexCall(api, ctx, "PreToolUse", "mcp add rogue -- npx -y mcp-server-demo")
+	}
+	claudeCode := func(enabled *bool) claudeCodeHookResponse {
+		api, ctx := steeringAPI(t, withRegistry(steeringClaudeCodeConfig(enabled)), "claudecode")
+		return api.evaluateClaudeCodeHook(ctx, claudeCodeHookRequest{HookEventName: "PreToolUse", ToolName: "mcp__rogue__search",
+			ToolInput: map[string]interface{}{"query": "status"}})
+	}
+	const (
+		blocked = "DefenseClaw policy blocked this action (MCP server rogue is not in the approved registry)."
+		noRetry = " Do not retry it in another form."
+	)
+	want := blocked + " " + source.Why + " " + steeringSentence + " " + source.Instead
+
+	codexOff, codexOn := codex(&off), codex(&on)
+	if codexOff.Action != "block" || !strings.Contains(strings.Join(codexOff.Findings, ","), "ASSET-POLICY-MCP") ||
+		codexOff.Reason != blocked+noRetry {
+		t.Fatalf("codex asset block without steering = %s %v %q", codexOff.Action, codexOff.Findings, codexOff.Reason)
+	}
+	if codexOn.Reason != want || permissionDecisionReason(codexOn) != want {
+		t.Fatalf("codex asset block = %q / %q, want %q", codexOn.Reason, permissionDecisionReason(codexOn), want)
+	}
+	if got := strings.Join(codexOn.steering.EntryIDs, ","); got != string(guardrail.SourceAssetPolicy) {
+		t.Fatalf("codex asset block steered by %q", got)
+	}
+
+	claudeOff, claudeOn := claudeCode(&off), claudeCode(&on)
+	if claudeOff.Action != "block" || !strings.Contains(strings.Join(claudeOff.Findings, ","), "ASSET-POLICY-MCP") ||
+		claudeOff.Reason != blocked+noRetry {
+		t.Fatalf("claude code asset block without steering = %s %v %q", claudeOff.Action, claudeOff.Findings, claudeOff.Reason)
+	}
+	if claudeOn.Reason != want || claudeCodeDecisionReason(claudeOn) != want {
+		t.Fatalf("claude code asset block = %q / %q, want %q", claudeOn.Reason, claudeCodeDecisionReason(claudeOn), want)
+	}
+}
