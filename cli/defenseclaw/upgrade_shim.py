@@ -1396,7 +1396,8 @@ def _warn_refused_rule_packs(target: str, restored: str = "") -> None:
     """Name each custom rule pack DefenseClaw *target* refuses, before moving to it.
 
     The packs are the guardrail.custom_packs entries and the folders a config_version 8
-    rule_pack_dir names in any guardrail scope (migrate_v9.go v9GuardrailScopes).
+    rule_pack_dir names in any guardrail scope (migrate_v9.go v9GuardrailScopes), except one
+    the same scope's rule_pack overrides, which migrateRulePacks drops unread.
     *restored* is the data a rollback moves back into the data folder (previous/data): its
     config.yaml selects the packs, and a pack inside the data folder is its copy there.
     Best effort: without the rest of the CLI or a readable config.yaml it says nothing.
@@ -1442,7 +1443,7 @@ def _warn_refused_rule_packs(target: str, restored: str = "") -> None:
     packs += [
         (f"Custom rule pack in {scope}.rule_pack_dir", block.get("rule_pack_dir"), "")
         for scope, block in scopes
-        if isinstance(block, dict)
+        if isinstance(block, dict) and not str(block.get("rule_pack") or "").strip()
     ]
     for label, where, fallback in packs:
         where = str(where or "").strip()

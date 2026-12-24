@@ -1174,12 +1174,14 @@ def test_downgrade_names_the_custom_packs_the_older_release_refuses(
 
 
 @pytest.mark.parametrize(
-    "scope",
+    ("scope", "rule_pack_at"),
     [
-        ("guardrail",),
-        ("guardrail", "connectors", "codex"),
-        ("guardrail", "profiles", "eng"),
-        ("guardrail", "profiles", "eng", "connectors", "codex"),
+        (("guardrail",), ()),
+        (("guardrail", "connectors", "codex"), ()),
+        (("guardrail", "profiles", "eng"), ()),
+        (("guardrail", "profiles", "eng", "connectors", "codex"), ()),
+        (("guardrail", "connectors", "codex"), ("guardrail", "connectors", "codex")),
+        (("guardrail", "connectors", "codex"), ("guardrail",)),
     ],
 )
 def test_downgrade_names_the_rule_pack_dir_packs_the_older_release_refuses(
@@ -1189,6 +1191,7 @@ def test_downgrade_names_the_rule_pack_dir_packs_the_older_release_refuses(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
     scope: tuple[str, ...],
+    rule_pack_at: tuple[str, ...],
 ) -> None:
     monkeypatch.setattr("defenseclaw.__version__", "1.0.15")
     pack = tmp_path / "packs" / "team"
@@ -1197,21 +1200,30 @@ def test_downgrade_names_the_rule_pack_dir_packs_the_older_release_refuses(
     clean = tmp_path / "packs" / "clean"
     clean.mkdir()
     document: dict = {"config_version": 8, "guardrail": {"connectors": {"claudecode": {"rule_pack_dir": str(clean)}}}}
-    node = document
-    for key in scope:
-        node = node.setdefault(key, {})
-    node["rule_pack_dir"] = str(pack)
+
+    def block(path: tuple[str, ...]) -> dict:
+        node = document
+        for key in path:
+            node = node.setdefault(key, {})
+        return node
+
+    block(scope)["rule_pack_dir"] = str(pack)
+    if rule_pack_at:
+        block(rule_pack_at)["rule_pack"] = "strict"
     (home / "config.yaml").write_text(yaml.safe_dump(document), encoding="utf-8")
     monkeypatch.setenv(upgrade_shim.LOCAL_DIR_ENV, str(_release_dir(tmp_path, "1.0.14")))
 
     assert upgrade_shim.run(["upgrade", "--version", "1.0.14", "--yes"]) == 0
 
-    out = capsys.readouterr().out
-    assert (
-        f"  ! Custom rule pack in {'.'.join(scope)}.rule_pack_dir: DefenseClaw 1.0.14 refuses a custom rule pack "
-        "holding steering.yaml and the config that selects it." in out
+    warnings = [line for line in capsys.readouterr().out.splitlines() if line.startswith("  ! Custom rule pack")]
+    assert warnings == (
+        []
+        if rule_pack_at == scope
+        else [
+            f"  ! Custom rule pack in {'.'.join(scope)}.rule_pack_dir: DefenseClaw 1.0.14 refuses a custom rule pack "
+            "holding steering.yaml and the config that selects it."
+        ]
     )
-    assert "claudecode" not in out
 
 
 def test_windows_rollback_to_the_setup_package_refuses_in_this_terminal(
