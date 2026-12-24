@@ -23,6 +23,7 @@ for current behavior.
 - **Secure Client inspection controls appear beside acknowledged operations in Splunk AO (`#1581`).** Control spans share the protected operation’s parent and use the policy event field names. DefenseClaw sends a minimal parent when the protected operation is unavailable.
 - **Secure Client hooks never fail closed and Windows CMID provider verification (`#1548`, `#1576`).** Forward-ported 26.11.4 fixes (`#1495`, `#1518`, `#1526`) so Secure Client hooks always fail open while recording degraded/boundary telemetry and alerts, and CMID verification checks Windows provider binaries only.
 - **Unicode fold hardening, bounded 1 MiB heredoc memory, and faster telemetry candidate renderer (`#1568`, `#1582`).** Hardened non-ASCII Kelvin sign / long-s folding on `authorized_keys` shell rules, bounded large heredoc memory allocations under coverage, and sped up telemetry candidate rendering 4.1×.
+- **CodeGuard keeps a file’s findings when one of its lines is over 8 MiB (`#1588`).** `scan code` reported such a file as clean, with exit 0 and nothing on stderr. The over-long line is now skipped, the lines before and after it are scanned, and `scan code` warns on stderr that the file was only partly scanned.
 - **Kernel controls digest:** `sha256:720bcdb296c7`, unchanged since `1.0.13`.
 
 ## [1.0.13] — 2026-12-12
