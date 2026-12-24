@@ -2259,6 +2259,7 @@ func (a *APIServer) dispatchFinalizedAgentHookNotification(
 		hookSourceReasonForSink(ctx, resp),
 		resp.WouldBlock,
 		hookEvaluationContext{EvaluationID: resp.EvaluationID, RuleIDs: resp.RuleIDs},
+		resp.steering,
 		hookReasonSinkPolicy(ctx, resp),
 	)
 }
@@ -5148,8 +5149,9 @@ func decodeAgentHookToolInput(raw json.RawMessage) map[string]interface{} {
 // does not land verbatim on the OS toast. Connector is taken from
 // req.ConnectorName so the subtitle reads e.g. "DefenseClaw hermes
 // PreToolUse" — operators paging through toasts can attribute each
-// one to a specific framework without opening the audit log.
-func (a *APIServer) dispatchAgentHookNotification(ctx context.Context, req agentHookRequest, action, rawAction, severity, reason string, wouldBlock bool, evalCtx hookEvaluationContext, policy ...redaction.SinkPolicy) {
+// one to a specific framework without opening the audit log. A block
+// that carries steering shows the person its approved path.
+func (a *APIServer) dispatchAgentHookNotification(ctx context.Context, req agentHookRequest, action, rawAction, severity, reason string, wouldBlock bool, evalCtx hookEvaluationContext, steering steeringResult, policy ...redaction.SinkPolicy) {
 	if action == "block" {
 		a.dispatchHookBlockWebhook(ctx, req.ConnectorName, req.ToolName, req.HookEventName, severity, reason, evalCtx.RuleIDs)
 	}
@@ -5174,6 +5176,7 @@ func (a *APIServer) dispatchAgentHookNotification(ctx context.Context, req agent
 		Event:        req.HookEventName,
 		EvaluationID: evalCtx.EvaluationID,
 		RuleIDs:      evalCtx.RuleIDs,
+		Instead:      steering.Person(),
 	}
 	switch {
 	case action == "block":

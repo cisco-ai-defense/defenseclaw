@@ -141,6 +141,9 @@ type BlockEvent struct {
 	// Reason. Empty when no rule-based detection produced this
 	// block (manual blocklist, schema-gate failure, etc.).
 	RuleIDs []string
+	// Instead is the approved way to finish the task ("Instead: ..."),
+	// shown after the reason. Empty unless the block carries steering.
+	Instead string
 }
 
 // ApprovalEvent describes a HITL/confirm prompt that is now waiting
@@ -592,8 +595,9 @@ func (d *Dispatcher) now() time.Time {
 }
 
 // blockNotification renders a block / would-block toast.
-// Body is truncated to keep the toast readable; the full reason is
-// always present in the audit log.
+// Body is the reason, then the Instead line, each truncated to keep
+// the toast readable; the full reason is always present in the audit
+// log.
 func blockNotification(ev BlockEvent, wouldBlock bool) notify.Notification {
 	target := strings.TrimSpace(ev.Target)
 	if target == "" {
@@ -617,7 +621,7 @@ func blockNotification(ev BlockEvent, wouldBlock bool) notify.Notification {
 	return notify.Notification{
 		Title:    title,
 		Subtitle: subtitle,
-		Body:     truncateReason(ev.Reason),
+		Body:     strings.TrimSpace(truncateReason(ev.Reason) + " " + truncateReason(ev.Instead)),
 	}
 }
 

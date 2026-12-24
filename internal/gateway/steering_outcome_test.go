@@ -18,6 +18,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector/hookexec"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail"
+	"github.com/defenseclaw/defenseclaw/internal/notify"
 	"github.com/defenseclaw/defenseclaw/internal/redaction"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxauth"
 	"github.com/defenseclaw/defenseclaw/internal/watcher"
@@ -325,6 +326,35 @@ func TestSteeringPersonFormIsTheFirstApprovedPath(t *testing.T) {
 	}
 	if got := (steeringResult{}).Person(); got != "" {
 		t.Fatalf("an answer without steering has a person form: %q", got)
+	}
+}
+
+// The OS notification of a steered block shows the person the approved path
+// after the reason, and nothing meant for the agent; with steering off it
+// keeps its bytes.
+func TestSteeredBlockNotificationShowsTheApprovedPath(t *testing.T) {
+	steeringTestHome(t)
+	entry := builtinSteeringEntry(t, "STEER-RECURSIVE-DELETE")
+	toast := func(enabled bool) notify.Notification {
+		t.Helper()
+		api, ctx := steeringCodexAPI(t, steeringTestConfig(&enabled))
+		dispatcher, sent := newWiringDispatcher()
+		api.SetNotifier(dispatcher)
+		resp := codexResponseToAgentHookResponse(steeringCodexCall(api, ctx, "PreToolUse", steeringDeleteCommand))
+		req := agentHookRequest{ConnectorName: "codex", HookEventName: "PreToolUse", ToolName: "Bash"}
+		api.dispatchFinalizedAgentHookNotification(ctx, req, resp,
+			hookFinalizationResult{AuditPersisted: true, Enforced: true, EnforcementPersisted: true})
+		return sent.WaitFor(t, 1)[0]
+	}
+	off, on := toast(false), toast(true)
+	if strings.Contains(off.Body, "Instead") {
+		t.Fatalf("control: the toast without steering names a path: %q", off.Body)
+	}
+	if want := off.Body + " Instead: " + entry.Instead; on.Body != want {
+		t.Fatalf("steered toast body\n got %q\nwant %q", on.Body, want)
+	}
+	if on.Title != off.Title || on.Subtitle != off.Subtitle || strings.Contains(on.Body, "retry") {
+		t.Fatalf("steered toast %+v, without steering %+v", on, off)
 	}
 }
 
