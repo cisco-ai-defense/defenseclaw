@@ -17,11 +17,16 @@
 package gateway
 
 import (
+	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
+	"github.com/defenseclaw/defenseclaw/internal/gateway/connector/hookexec"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail"
 )
 
@@ -69,5 +74,51 @@ func TestEchoedSteeringWidensNoSessionScope(t *testing.T) {
 				t.Errorf("the host the user typed: in scope %t, run from %t", inScope, runFrom)
 			}
 		})
+	}
+}
+
+// An oversized SessionStart is answered with the oversize notice instead of
+// the session note, in every mode, so it does not count as told: the
+// session's next start delivers the note.
+func TestOversizedStartLeavesTheSteeringNoteForTheNext(t *testing.T) {
+	steeringTestHome(t)
+	on := true
+	for _, connector := range []string{"codex", "claudecode"} {
+		for _, mode := range []string{"action", "observe"} {
+			for _, marker := range []string{hookexec.OversizeUninspectedField, "bounded_prefix_review"} {
+				t.Run(connector+"/"+mode+"/"+marker, func(t *testing.T) {
+					cfg := steeringTestConfig(&on)
+					if connector == "claudecode" {
+						cfg = steeringClaudeCodeConfig(&on)
+					}
+					cfg.Guardrail.Mode = mode
+					api, ctx := steeringAPI(t, cfg, connector)
+					api.health = NewSidecarHealth()
+					start := func(body string) (answer, note string) {
+						t.Helper()
+						request := httptest.NewRequest(http.MethodPost, "/hook", strings.NewReader(body)).WithContext(ctx)
+						if connector == "codex" {
+							setTestCodexHookBinding(request, "SessionStart", defaultTestCodexHookContract)
+						}
+						reply := httptest.NewRecorder()
+						api.handleAgentHook(connector).ServeHTTP(reply, request)
+						var wire map[string]any
+						if err := json.Unmarshal(reply.Body.Bytes(), &wire); err != nil {
+							t.Fatalf("decode %d %s: %v", reply.Code, reply.Body.String(), err)
+						}
+						out, _ := wire[map[string]string{"codex": "codex_output", "claudecode": "claude_code_output"}[connector]].(map[string]any)
+						return reply.Body.String(), modelContextOf(out)
+					}
+					const session = `{"session_id":"s1","hook_event_name":"SessionStart","cwd":"/repo","source":"startup"`
+					oversized, _ := start(session + `,"` + marker + `":true}`)
+					if !strings.Contains(oversized, hookOversizeUninspectedRuleID) || strings.Contains(oversized, guardrail.SessionNoteHeader) {
+						t.Fatalf("control: the oversize notice did not replace the answer: %s", oversized)
+					}
+					if answer, note := start(session + "}"); !strings.HasPrefix(note, guardrail.SessionNoteHeader) {
+						t.Fatalf("the start after an oversized one got no note: %s", answer)
+					}
+				})
+			}
+		}
 	}
 }
