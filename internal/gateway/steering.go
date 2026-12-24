@@ -119,20 +119,31 @@ func (s steeringResult) Person() string {
 // is checked (workstreams A1 and A4).
 var steeredHookConnectors = map[string]bool{"codex": true, "claudecode": true}
 
-// steersHookBlock reports an answer that carries a block's steering: a
-// PreToolUse block on a steered connector.
-func steersHookBlock(connector, event, action, rawAction string) bool {
-	return steeredHookConnectors[connector] && event == "PreToolUse" && action == "block" && rawAction == "block"
+// steeredHookBlockEvents are the events whose blocks carry steering on a
+// steered connector, and the outcome whose wording each block takes.
+var steeredHookBlockEvents = map[string]steeringOutcome{
+	"PreToolUse":       steerBlock,
+	"PostToolUse":      steerBlockAfterTool,
+	"UserPromptSubmit": steerPromptBlock,
 }
 
-// hookBlockSteeringOutcome is the outcome of a PreToolUse block: a sandbox
-// verdict inside a sandbox, whose render puts the steering after the
-// sentence its parsers read (sandboxVerdictWithReason).
-func hookBlockSteeringOutcome(ctx context.Context) steeringOutcome {
-	if isSandboxHookRequest(ctx) {
+// steersHookBlock reports an answer that carries a block's steering: a
+// block of a steered event on a steered connector.
+func steersHookBlock(connector, event, action, rawAction string) bool {
+	_, steered := steeredHookBlockEvents[event]
+	return steeredHookConnectors[connector] && steered && action == "block" && rawAction == "block"
+}
+
+// hookBlockSteeringOutcome is the outcome of a block on event. A PreToolUse
+// block inside a sandbox is a sandbox verdict, whose render puts the
+// steering after the sentence its parsers read (sandboxVerdictWithReason);
+// a sandbox's other blocks carry none (ruleSteeringFor).
+func hookBlockSteeringOutcome(ctx context.Context, event string) steeringOutcome {
+	outcome := steeredHookBlockEvents[event]
+	if outcome == steerBlock && isSandboxHookRequest(ctx) {
 		return steerSandboxBlock
 	}
-	return steerBlock
+	return outcome
 }
 
 // steeringSourceByFinding is the source of a block a finding marks: the
@@ -244,7 +255,7 @@ func (a *APIServer) foldedHookSteering(ctx context.Context, req agentHookRequest
 	if had.Sentence != "" && had.rules == nil {
 		return had
 	}
-	outcome := hookBlockSteeringOutcome(ctx)
+	outcome := hookBlockSteeringOutcome(ctx, req.HookEventName)
 	rules := slices.Concat(had.rules, steeringRuleIDs(&ToolInspectVerdict{DetailedFindings: added}, outcome))
 	return a.ruleSteeringFor(ctx, req.ConnectorName, outcome, rules, sinkPolicyFor(ctx, next.RedactionEnabled))
 }
@@ -267,7 +278,7 @@ func withHookSteering(profile gatewayconnector.HookProfile, req agentHookRequest
 // block the verdict made before the asset decisions (ruleRawAction) is
 // steered by what decided it.
 func (a *APIServer) evaluatedHookSteering(ctx context.Context, connector, event, action, rawAction, ruleRawAction, ruleReason string, verdict *ToolInspectVerdict, policy redaction.SinkPolicy) steeringResult {
-	outcome := hookBlockSteeringOutcome(ctx)
+	outcome := hookBlockSteeringOutcome(ctx, event)
 	switch {
 	case verdict.Reason != ruleReason && steersHookBlock(connector, event, action, rawAction):
 		return a.sourceSteeringFor(ctx, connector, outcome, guardrail.SourceAssetPolicy, policy)
@@ -283,7 +294,7 @@ func (a *APIServer) sourceHookSteering(ctx context.Context, connector string, re
 	if !steersHookBlock(connector, req.HookEventName, resp.Action, resp.RawAction) {
 		return steeringResult{}
 	}
-	return a.sourceSteeringFor(ctx, connector, hookBlockSteeringOutcome(ctx), source, sinkPolicyFor(ctx, resp.RedactionEnabled))
+	return a.sourceSteeringFor(ctx, connector, hookBlockSteeringOutcome(ctx, req.HookEventName), source, sinkPolicyFor(ctx, resp.RedactionEnabled))
 }
 
 // sourceSteeringFor is the steering of a block from source, for a producer

@@ -320,6 +320,79 @@ func TestConfiguredBlockMessageKeepsItsBytesBeforeSteering(t *testing.T) {
 	}
 }
 
+// A Codex or Claude Code block of the person's prompt, or of a call's result
+// after it ran, carries its rule's steering in that outcome's wording after
+// the answer it gives with steering off.
+func TestPromptAndAfterToolBlocksCarrySteering(t *testing.T) {
+	steeringTestHome(t)
+	const marker = "Archive handling demonstration text"
+	const instead = "Ask the records owner to identify the right document."
+	pinned := func(t *testing.T, connector string, enabled bool) (*APIServer, context.Context) {
+		t.Helper()
+		cfg := steeringTestConfig(&enabled)
+		if connector == "claudecode" {
+			cfg = steeringClaudeCodeConfig(&enabled)
+		}
+		cfg.Guardrail.BlockAt = "HIGH"
+		pack, err := guardrail.LoadRulePack("")
+		if err != nil {
+			t.Fatal(err)
+		}
+		pack.RuleFiles = append(pack.RuleFiles, &guardrail.RulesFileYAML{Version: 1, Category: "steering-outcomes", Rules: []guardrail.RuleDefYAML{{
+			ID: "ARCHIVE-DEMO", Pattern: marker, Title: "Archive demo rule", Severity: "CRITICAL", Confidence: 0.99,
+		}}})
+		pack, err = guardrail.Compose(pack, nil, guardrail.Customization{Steering: []guardrail.SteeringEntry{{
+			ID: "OPS-ARCHIVE-DEMO", FindingPattern: "ARCHIVE-DEMO", Instead: instead,
+		}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		snapshot, err := compileRulePackCategories(pack)
+		if err != nil {
+			t.Fatal(err)
+		}
+		g := &Generation{Config: cfg, RulePacks: map[string]*guardrail.RulePack{"global": pack}, activeRules: snapshot}
+		return &APIServer{scannerCfg: cfg}, withPinnedGeneration(t.Context(), g)
+	}
+	type answer struct {
+		action, reason, output string
+		ids                    []string
+	}
+	call := func(t *testing.T, connector, event string, enabled bool) answer {
+		t.Helper()
+		api, ctx := pinned(t, connector, enabled)
+		input := map[string]interface{}{"command": "echo OK"}
+		if connector == "codex" {
+			resp := api.evaluateCodexHook(ctx, codexHookRequest{HookEventName: event, SessionID: "notes", CWD: t.TempDir(),
+				ToolName: "Bash", ToolInput: input, ToolResponse: marker, Prompt: marker})
+			return answer{resp.Action, resp.Reason, fmt.Sprint(resp.CodexOutput), resp.steering.EntryIDs}
+		}
+		resp := api.evaluateClaudeCodeHook(ctx, claudeCodeHookRequest{HookEventName: event, SessionID: "notes", CWD: t.TempDir(),
+			ToolName: "Bash", ToolInput: input, ToolResponse: marker, Prompt: marker})
+		return answer{resp.Action, resp.Reason, fmt.Sprint(resp.ClaudeCodeOutput), resp.steering.EntryIDs}
+	}
+	leads := map[string]string{
+		"UserPromptSubmit": "You can still finish the task. Instead: " + instead,
+		"PostToolUse":      "Do not repeat the call. The task is still allowed. Instead: " + instead,
+	}
+	for _, connector := range []string{"codex", "claudecode"} {
+		for event, sentence := range leads {
+			t.Run(connector+"/"+event, func(t *testing.T) {
+				on, off := call(t, connector, event, true), call(t, connector, event, false)
+				if on.action != "block" || off.action != "block" {
+					t.Fatalf("actions on %q, off %q; want both to block", on.action, off.action)
+				}
+				if on.reason != off.reason+" "+sentence || !strings.Contains(on.output, sentence) {
+					t.Errorf("steering on answers %q\n(output %s)\nwant the steering-off reason %q, then %q", on.reason, on.output, off.reason, sentence)
+				}
+				if !slices.Equal(on.ids, []string{"OPS-ARCHIVE-DEMO"}) || off.ids != nil || strings.Contains(off.output, instead) {
+					t.Errorf("steering ids on %v, off %v; steering-off output %s", on.ids, off.ids, off.output)
+				}
+			})
+		}
+	}
+}
+
 // kiroACPReasonMaxBytes is the longest reason Kiro ACP shows the person.
 const kiroACPReasonMaxBytes = 512
 
