@@ -207,6 +207,7 @@ func codexResponseToAgentHookResponse(resp codexHookResponse) agentHookResponse 
 		SourceReason:           resp.SourceReason,
 		SuppressNotification:   resp.SuppressNotification,
 		steering:               resp.steering,
+		modelContext:           resp.modelContext,
 		aiDefenseEnforced:      resp.aiDefenseEnforced,
 		laneVerdict:            resp.laneVerdict,
 	}

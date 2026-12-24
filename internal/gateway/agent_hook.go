@@ -225,6 +225,9 @@ type agentHookResponse struct {
 	// steering is the steering the answer carried; the audit row names its
 	// entries (steering_ids). Never on the wire.
 	steering steeringResult
+	// modelContext is the HookOutput text only the model reads, passed to
+	// every render of the answer (connector.HookRespondInput.ModelContext).
+	modelContext string
 	// FailedOpen marks a failed check that Secure Client's fail-open contract
 	// answered with an allow: no policy verdict. Never on the wire.
 	FailedOpen bool `json:"-"`
@@ -1314,7 +1317,8 @@ func (a *APIServer) handleAgentHook(connectorName string) http.HandlerFunc {
 			if profile.Respond != nil {
 				resp.HookOutput = profile.Respond(connector.HookRespondInput{
 					Req: hookProfileRequestFromAgentHook(req), Action: resp.Action, RawAction: resp.RawAction,
-					Reason: resp.Reason, AdditionalContext: resp.AdditionalContext, Caps: profile.Capabilities,
+					Reason: resp.Reason, AdditionalContext: resp.AdditionalContext, ModelContext: resp.modelContext,
+					Caps: profile.Capabilities,
 				}).Output
 			} else {
 				resp.HookOutput = hookOutputFor(req, resp.Action, resp.RawAction, resp.Reason, resp.AdditionalContext, profile.Capabilities)
@@ -1336,7 +1340,8 @@ func (a *APIServer) handleAgentHook(connectorName string) http.HandlerFunc {
 			if profile.Respond != nil {
 				resp.HookOutput = profile.Respond(connector.HookRespondInput{
 					Req: hookProfileRequestFromAgentHook(req), Action: resp.Action, RawAction: resp.RawAction,
-					Reason: resp.Reason, AdditionalContext: resp.AdditionalContext, Caps: profile.Capabilities,
+					Reason: resp.Reason, AdditionalContext: resp.AdditionalContext, ModelContext: resp.modelContext,
+					Caps: profile.Capabilities,
 				}).Output
 			} else {
 				resp.HookOutput = hookOutputFor(req, resp.Action, resp.RawAction, resp.Reason, resp.AdditionalContext, profile.Capabilities)
@@ -5603,6 +5608,7 @@ func agentHookOutput(profile connector.HookProfile, req agentHookRequest, resp a
 		RawAction:         resp.RawAction,
 		Reason:            resp.Reason,
 		AdditionalContext: resp.AdditionalContext,
+		ModelContext:      resp.modelContext,
 		Caps:              caps,
 	}).Output
 }

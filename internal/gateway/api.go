@@ -77,6 +77,8 @@ type APIServer struct {
 	// requireSandboxAlerts keeps the first unavailable-alert notice and row
 	// for each caller, connector and session. It is empty while unused.
 	requireSandboxAlerts requireSandboxAlertSessions
+	// steeringSessions remembers the sessions told their session note.
+	steeringSessions steeringSessionTracker
 	// alignment is the per-session context of the alignment check
 	// (alignment.go); empty while the lane is off.
 	alignment alignmentStore

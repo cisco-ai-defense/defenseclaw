@@ -570,6 +570,18 @@ func (a *APIServer) evaluateClaudeCodeHook(ctx context.Context, req claudeCodeHo
 			resp.ClaudeCodeOutput = claudeCodeOutput(req, resp.Action, resp.RawAction, resp.Reason, resp.AdditionalContext)
 		}
 	}
+	// A SessionStart's additionalContext reaches the model only.
+	switch req.HookEventName {
+	case "SessionStart":
+		if resp.Action != "block" {
+			if note := a.steeringSessionNote(ctx, "claudecode", req.SessionID, mode == "action", true); note != "" {
+				resp.AdditionalContext = strings.TrimSpace(resp.AdditionalContext + "\n\n" + note)
+				resp.ClaudeCodeOutput = claudeCodeOutput(req, resp.Action, resp.RawAction, resp.Reason, resp.AdditionalContext)
+			}
+		}
+	case "SessionEnd":
+		a.steeringSessions.end("claudecode", req.SessionID)
+	}
 	resp.SourceReason = verdict.Reason
 	// Stamp the unified-pipeline correlation keys so the agent-hook
 	// dispatch wrapper (claudeCodeResponseToAgentHookResponse) and

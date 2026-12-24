@@ -19,6 +19,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/emergencystop"
@@ -258,13 +259,32 @@ func (a *APIServer) hookPayloadRefusal(ctx context.Context, connector, cause str
 	return body
 }
 
-// steeringSessionNote is the note a session of connector may get before any
-// block, every line in, empty when steering is off for it.
-func (a *APIServer) steeringSessionNote(ctx context.Context, connector string) string {
+// steeringSessionNote is the note a session of connector gets at its start,
+// once (steeringSessions): the lines of entries with a rule that blocks there
+// under its configuration, or asks approval where the agent asks, and the
+// advice lines; only those while enforced is false (observe mode). It is
+// empty when steering is off for connector or the session was told.
+func (a *APIServer) steeringSessionNote(ctx context.Context, connector, session string, enforced, asks bool) string {
 	if isSandboxHookRequest(ctx) {
 		return ""
 	}
-	return a.steeringIndexFor(ctx, connector, redaction.SinkPolicyDefault).SessionNote(func(string, string) bool { return true })
+	cfg := a.decisionConfig(ctx)
+	note := a.steeringIndexUnder(ctx, cfg, connector).SessionNote(func(ruleID, severity string) bool {
+		if !enforced {
+			return false
+		}
+		switch profileMeetActionForFindings(ctx, cfg, connector, []RuleFinding{{RuleID: ruleID, Severity: severity}}, true, false) {
+		case "block":
+			return true
+		case "confirm":
+			return asks
+		}
+		return false
+	})
+	if note == "" || !a.steeringSessions.first(connector, session, steerSessionNote, time.Now()) {
+		return ""
+	}
+	return note
 }
 
 func sourceSteering(index *guardrail.SteeringIndex, outcome steeringOutcome, source guardrail.SteeringSource) steeringResult {

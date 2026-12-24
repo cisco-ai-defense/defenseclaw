@@ -162,7 +162,10 @@ type codexHookResponse struct {
 	SourceReason         string `json:"-"`
 	SuppressNotification bool   `json:"-"`
 	// steering is the steering the reason carries. Never on the wire.
-	steering          steeringResult
+	steering steeringResult
+	// modelContext is the CodexOutput text only the model reads, kept so an
+	// answer rendered again keeps it (connector.HookRespondInput.ModelContext).
+	modelContext      string
 	aiDefenseEnforced bool
 	// laneVerdict carries ToolInspectVerdict.laneVerdict: a scan lane
 	// (Cisco AI Defense, LLM judge) took part in the verdict.
@@ -504,6 +507,20 @@ func (a *APIServer) evaluateCodexHookForProfile(
 		if !eligible || !a.codexAdditionalContextFirstInWindow(req, rawAction, verdict, time.Now()) {
 			clearCodexAdditionalContext(&resp, req.HookEventName)
 		}
+	}
+	// Codex shows a SessionStart systemMessage to the person only, so the
+	// session note goes where only the model reads it. Codex cannot ask, so
+	// a rule that only asks approval leaves its line out.
+	switch req.HookEventName {
+	case "SessionStart":
+		if resp.Action != "block" {
+			if note := a.steeringSessionNote(ctx, "codex", req.SessionID, mode == "action", false); note != "" {
+				resp.modelContext = note
+				resp.CodexOutput = connector.CodexWithModelContext(resp.CodexOutput, req.HookEventName, note)
+			}
+		}
+	case "SessionEnd":
+		a.steeringSessions.end("codex", req.SessionID)
 	}
 	resp.EvaluationID = evalCtx.EvaluationID
 	resp.RuleIDs = hookResponseRuleIDs(evalCtx.RuleIDs, rawActionBeforeAssets, assetDecisions)

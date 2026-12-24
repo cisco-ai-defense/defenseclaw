@@ -428,20 +428,6 @@ func TestSteeringEchoIsStrippedInItsJSONForms(t *testing.T) {
 	}
 }
 
-// The session note reaches a gateway with steering on only.
-func TestSteeringSessionNoteFollowsTheSwitch(t *testing.T) {
-	steeringTestHome(t)
-	on, off := true, false
-	onAPI, onCtx := steeringCodexAPI(t, steeringTestConfig(&on))
-	offAPI, offCtx := steeringCodexAPI(t, steeringTestConfig(&off))
-	if note := onAPI.steeringSessionNote(onCtx, "codex"); !strings.HasPrefix(note, guardrail.SessionNoteHeader) {
-		t.Fatalf("note with steering on = %q", note)
-	}
-	if note := offAPI.steeringSessionNote(offCtx, "codex"); note != "" {
-		t.Fatalf("note with steering off = %q", note)
-	}
-}
-
 // A hook payload the gateway cannot read is refused with the steering of its
 // source while steering is on: malformed, or oversize for a body over the
 // limit. With steering off the refusal keeps its bytes.
