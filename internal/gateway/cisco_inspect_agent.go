@@ -27,15 +27,17 @@ import (
 
 // Agent Inspect is the AI Defense 2.0 inspection API. A managed install on an
 // AI Defense 2.0 tenant sends each hook step there, with the same CMID bearer
-// token, and the agent's surface ID selects the policy.
+// token, and the agent's surface ID selects the policy. DefenseClaw calls it
+// on its own path, which AI Defense routes to its DefenseClaw gateway; the
+// Agent SDK's /api/v2/inspect/agent does not accept a CMID token.
 const (
 	ciscoAIDefenseAPIV2Path = "/api/v2"
-	agentInspectURLPath     = ciscoAIDefenseAPIV2Path + "/inspect/agent"
+	agentInspectURLPath     = ciscoAIDefenseAPIV2Path + "/defenseclaw/inspect/agent"
 
 	agentIDHeader = "X-Cisco-DefenseClaw-Agent-Id"
 
-	// The AI Defense load balancer sends a request to the DefenseClaw gateway
-	// only when this header carries exactly this value.
+	// The DefenseClaw gateway accepts this header on the DefenseClaw path only
+	// with exactly this value.
 	clientProfileHeader      = "X-Cisco-AI-Defense-Client-Profile"
 	clientProfileDefenseClaw = "defenseclaw"
 
