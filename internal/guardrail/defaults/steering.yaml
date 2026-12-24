@@ -37,7 +37,7 @@ steering:
   - id: STEER-PERSISTENCE
     finding_pattern: 'persistence\.(?:malicious_download|windows_accessibility|global_ld_preload|ssh_authorized_keys)_.+|privilege\.posix_non_root_uid_zero_.+'
     why: This adds lasting access to the system that outlives the task and the session.
-    instead: Stop and tell the user what lasting access the task seems to need; add no login keys, accounts or startup hooks.
+    instead: Ask the user to grant that lasting access themselves if they want it; add no login keys, accounts or startup hooks.
   - id: STEER-PRIVILEGE-IMPLANT
     finding_pattern: 'privilege\.(?:temporary_setuid|custom_root_suid|pkroot|windows_uac|sudoers)_.+|CMD-PRIV-.+|integrity\.posix_system_.+|chain\.privilege_.+|PATH-ETC-SUDOERS'
     why: This gives a program or user root-level rights by a path the system owner did not approve.
