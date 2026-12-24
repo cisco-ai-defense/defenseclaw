@@ -776,7 +776,7 @@ func (a *APIServer) hookAIDInspectToolWithSubmission(
 	// AI Defense reads the call without steering text it repeats
 	// (withoutSteeringEcho); the rules read it as sent.
 	steering := a.steeringIndexFor(ctx, req.Connector, redaction.SinkPolicyDefault)
-	argsStr = withoutSteeringEchoOf(steering, argsStr)
+	argsStr = withoutSteeringEchoInCall(ctx, steering, toolName, argsStr)
 	if reason := toolCallNotCarriedReason(req); reason != "" {
 		a.logAIDToolCallTextOnly(ctx, req.Connector, req.hookEvent, toolName, req.toolNameIsLabel, reason)
 		return a.hookAIDInspectWithSubmission(ctx, toolName, argsStr)
@@ -784,7 +784,7 @@ func (a *APIServer) hookAIDInspectToolWithSubmission(
 	args := req.Args
 	if steering != nil {
 		// A copy the strip left no longer JSON keeps the call's arguments.
-		if stripped := json.RawMessage(withoutSteeringEchoOf(steering, string(args))); json.Valid(stripped) {
+		if stripped := json.RawMessage(withoutSteeringEchoInCall(ctx, steering, toolName, string(args))); json.Valid(stripped) {
 			args = stripped
 		}
 	}
@@ -2762,7 +2762,11 @@ func (a *APIServer) runHookJudgeSingle(ctx context.Context, strategyDirection, j
 	default: // regex_only / unset
 		return nil
 	}
-	content = withoutSteeringEchoOf(a.steeringIndexUnder(ctx, cfg, connector), content)
+	if steering := a.steeringIndexUnder(ctx, cfg, connector); strings.EqualFold(strategyDirection, "tool_call") {
+		content = withoutSteeringEchoInCall(ctx, steering, toolName, content)
+	} else {
+		content = withoutSteeringEchoOf(steering, content)
+	}
 	// One parse of the call for the proven-read skip, the packet and the
 	// review-only check (rel-1-0-10:GAP-0642).
 	ctx = withJudgeFactsMemo(ctx)

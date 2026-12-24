@@ -1413,7 +1413,7 @@ func (r *EventRouter) handleToolCall(evt EventFrame) {
 		judgeCtx := withJudgeRemoteParty(openClawJudgeContext(payload.SessionID), "openclaw")
 		scopeReason := r.recordToolScopeFloor(judge, judgeCtx, payload.Tool, string(payload.Args))
 		// The judge reads the call without steering text it repeats.
-		judged := withoutSteeringEchoOf(generationSteeringIndex(policyGen, "openclaw"), string(payload.Args))
+		judged := withoutSteeringEchoInCall(judgeCtx, generationSteeringIndex(policyGen, "openclaw"), payload.Tool, string(payload.Args))
 		judgeSample, judgeEligible := judge.prepareToolJudgeSample(judgeCtx, payload.Tool, judged)
 		if judgeEligible {
 			go func(tool, sessionID, toolID string, meta llmEventMeta, args, sample, scopeReason string) {

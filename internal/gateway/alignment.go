@@ -21,6 +21,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/effects"
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector"
 	"github.com/defenseclaw/defenseclaw/internal/lazyregexp"
+	"github.com/defenseclaw/defenseclaw/internal/redaction"
 )
 
 // The alignment check (guardrail.cascade.lanes.alignment, rel-1-0-10:GAP-0553).
@@ -278,7 +279,8 @@ func (a *APIServer) runAlignmentLane(ctx context.Context, mode, connectorName, t
 		return v, o
 	}
 	// The judge reads the call without steering text it repeats.
-	call, truncated := alignmentCallSample(toolName, a.withoutSteeringEcho(ctx, connectorName, args), facts)
+	steering := a.steeringIndexFor(ctx, connectorName, redaction.SinkPolicyDefault)
+	call, truncated := alignmentCallSample(toolName, withoutSteeringEchoInCall(ctx, steering, toolName, args), facts)
 	o.truncated = truncated
 	a.alignment.mu.Lock()
 	st.asked = true

@@ -21,6 +21,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/emergencystop"
 	gatewayconnector "github.com/defenseclaw/defenseclaw/internal/gateway/connector"
@@ -598,6 +599,38 @@ func withoutSteeringEchoOf(index *guardrail.SteeringIndex, content string) strin
 		content = strings.ReplaceAll(content, text, " ")
 	}
 	return content
+}
+
+// withoutSteeringEchoInCall is withoutSteeringEchoOf for a tool call's
+// arguments, kept only when the parser reads the stripped call as it reads
+// the call (sameCallStructure). Text removed from inside a shell word can
+// move where a quote closes and hide a command the call runs, so such a call
+// is read as sent, as it is with steering off.
+func withoutSteeringEchoInCall(ctx context.Context, index *guardrail.SteeringIndex, toolName, args string) string {
+	stripped := withoutSteeringEchoOf(index, args)
+	if stripped == args || !sameCallStructure(
+		actionfacts.Analyze(judgeCallInput(ctx, toolName, args)),
+		actionfacts.Analyze(judgeCallInput(ctx, toolName, stripped))) {
+		return args
+	}
+	return stripped
+}
+
+// sameCallStructure reports whether two readings of a call run the same
+// commands with the same effects, touch paths the same ways and reach the
+// same network. Only the values of path operands may differ.
+func sameCallStructure(x, y actionfacts.Facts) bool {
+	sameCommand := func(a, b actionfacts.CommandFact) bool {
+		return a.Kind == b.Kind && a.Program == b.Program && a.Effect == b.Effect &&
+			a.ControlFlowUncertain == b.ControlFlowUncertain &&
+			a.ParentCommandID == b.ParentCommandID && a.PipelineID == b.PipelineID
+	}
+	samePath := func(a, b actionfacts.PathFact) bool {
+		return a.CommandID == b.CommandID && a.Access == b.Access
+	}
+	return x.Parse.Status == y.Parse.Status && x.Authoritative() == y.Authoritative() &&
+		len(x.DataFlows) == len(y.DataFlows) && slices.Equal(x.Network, y.Network) &&
+		slices.EqualFunc(x.Commands, y.Commands, sameCommand) && slices.EqualFunc(x.Paths, y.Paths, samePath)
 }
 
 // steeringLeadEchoes are the fixed sentences of the wordings in their echo
