@@ -97,6 +97,20 @@ type steeringResult struct {
 	// rules are the rule IDs whose entries the sentence was worded from, nil
 	// for a source's steering.
 	rules []string
+	// instead is the approved path of the first entry the sentence carries.
+	instead string
+}
+
+// Person is the steering a person reads beside the answer: in an OS
+// notification, a Kiro ACP refusal or a Copilot prompt block. It is one
+// approved path, which the lint bounds at guardrail.MaxSteeringTextBytes, so
+// it fits Kiro ACP's 512 bytes. It is empty when the answer carries no
+// steering.
+func (s steeringResult) Person() string {
+	if s.instead == "" {
+		return ""
+	}
+	return "Instead: " + s.instead
 }
 
 // steeredHookConnectors are the connectors whose hook answers carry
@@ -472,6 +486,7 @@ func steeringWordingFor(outcome steeringOutcome, entries []guardrail.SteeringEnt
 		return steeringResult{}
 	}
 	result.Sentence = strings.Join(slices.Concat(whys, []string{lead}, insteads), " ")
+	result.instead = insteads[0]
 	return result
 }
 

@@ -285,6 +285,49 @@ func TestSteeringWordingForEveryOutcome(t *testing.T) {
 	}
 }
 
+// kiroACPReasonMaxBytes is the longest reason Kiro ACP shows the person.
+const kiroACPReasonMaxBytes = 512
+
+// What a person reads beside an answer is the approved path of its first
+// entry alone, for every outcome and every built-in entry and source, and
+// fits Kiro ACP even at the longest instead the lint lets through.
+func TestSteeringPersonFormIsTheFirstApprovedPath(t *testing.T) {
+	steeringTestHome(t)
+	pack, err := guardrail.LoadRulePack("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries := slices.Clone(pack.Steering.Entries)
+	for _, source := range pack.Steering.Sources {
+		entries = append(entries, guardrail.SteeringEntry{ID: string(source.Source), Why: source.Why, Instead: source.Instead})
+	}
+	entries = append(entries, guardrail.SteeringEntry{ID: "OPS-LONGEST", Why: "Longest.",
+		Instead: strings.Repeat("a", guardrail.MaxSteeringTextBytes)})
+	second := builtinSteeringEntry(t, "STEER-SUDO")
+	worded := 0
+	for outcome := range steeringWordings {
+		for _, entry := range entries {
+			for _, continues := range []bool{true, false} {
+				steering := steeringWordingFor(outcome, []guardrail.SteeringEntry{entry, second}, continues)
+				want := ""
+				if steering.Sentence != "" {
+					want = "Instead: " + steeringClause(entry.Instead)
+					worded++
+				}
+				if got := steering.Person(); got != want || len(got) > kiroACPReasonMaxBytes {
+					t.Errorf("outcome %d, %s: person form %q (%d bytes), want %q", outcome, entry.ID, got, len(got), want)
+				}
+			}
+		}
+	}
+	if worded < len(entries)*len(steeringWordings) {
+		t.Fatalf("only %d of the wordings carried steering, so the test proves little", worded)
+	}
+	if got := (steeringResult{}).Person(); got != "" {
+		t.Fatalf("an answer without steering has a person form: %q", got)
+	}
+}
+
 // The judge never reads steering text the agent repeats, in a tool call or a
 // message; the rest of the content still reaches it.
 func TestSteeringEchoIsStrippedFromWhatTheJudgeReads(t *testing.T) {
