@@ -49,6 +49,8 @@ this against the scanner-flip — see session notes):
   Flipping this on is a one-line change if a 1:1 traffic match is later wanted.
 * ``suppressions.yaml`` / ``sensitive-tools.yaml`` / ``judge/*.yaml`` are
   traffic- and LLM-oriented and are not applied to static artifacts here.
+* ``steering.yaml`` is read into :attr:`RulePack.steering` as the gateway keeps
+  it; steering never changes a finding.
 * The data-loss/PII record rules (the ``enterprise-data`` category and the
   ``pii_data_regexes`` family) are skipped too: they find personal data in
   traffic, and on source code they match field names and example numbers in
@@ -67,6 +69,7 @@ import logging
 import os
 import re
 import time
+import unicodedata
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import timedelta
@@ -189,12 +192,46 @@ class _CompiledRule:
     path_write: bool = False
 
 
+@dataclass(frozen=True)
+class SteeringEntry:
+    """Mirrors ``guardrail.SteeringEntry``."""
+
+    id: str
+    instead: str
+    finding_pattern: str = ""
+    why: str = ""
+    note: str = ""
+    preventive: bool = False
+
+
+@dataclass(frozen=True)
+class SourceSteering:
+    """Mirrors ``guardrail.SourceSteering``."""
+
+    source: str
+    why: str
+    instead: str
+    task_continues: bool = True
+
+
+@dataclass
+class PackSteering:
+    """A pack's ``steering.yaml`` as the gateway keeps it. ``invalid`` lists
+    what it leaves out, worded as ``guardrail.SteeringIssue`` is."""
+
+    entries: list[SteeringEntry] = field(default_factory=list)
+    sources: list[SourceSteering] = field(default_factory=list)
+    invalid: list[str] = field(default_factory=list)
+
+
 @dataclass
 class RulePack:
     """A compiled rule pack ready to match against artifact text."""
 
     source_dir: str
     rules: list[_CompiledRule] = field(default_factory=list)
+    # None when the pack has no steering.yaml: the built-in text applies.
+    steering: PackSteering | None = None
 
     def is_empty(self) -> bool:
         return not self.rules
@@ -687,6 +724,7 @@ def load_rule_pack(dir_path: str, layers: Sequence[RulesLayer] = ()) -> RulePack
     pack = RulePack(source_dir=dir_path)
     if not dir_path or not os.path.isdir(dir_path):
         return pack
+    pack.steering = load_pack_steering(dir_path)
 
     rules_dir = os.path.join(dir_path, "rules")
     if not os.path.isdir(rules_dir):
@@ -718,6 +756,149 @@ def load_rule_pack(dir_path: str, layers: Sequence[RulesLayer] = ()) -> RulePack
             _compile_local_patterns(raw, pack)
 
     return pack
+
+
+# A custom pack's steering.yaml replaces the built-in steering text whole
+# (internal/guardrail/steering.go). Go/RE2 pattern validity and the lint of
+# the text against the rules stay with the Go validator
+# (rulepack_validation.py), so an entry only those refuse is kept here.
+STEERING_FILE = "steering.yaml"
+MIN_STEERING_TEXT_BYTES = 16
+MAX_STEERING_TEXT_BYTES = 200
+_STEERING_ID = re.compile(r"[A-Z0-9][A-Z0-9_.-]{0,63}")
+_STEERING_SOURCES = frozenset({
+    "block_list", "mcp_admission", "asset_policy", "emergency_stop", "oversize", "malformed",
+    "evaluation_fault", "judge_unavailable", "cascade_review", "proxy_uninspectable", "proxy_refused_history",
+})
+# The keys of an entry and the exact YAML type of each: the Go decoder
+# refuses a coerced scalar (yamlNodeMatchesType).
+_STEERING_ENTRY_TYPES = {"id": str, "finding_pattern": str, "instead": str, "why": str, "note": str, "preventive": bool}
+_SOURCE_STEERING_TYPES = {"source": str, "why": str, "instead": str, "task_continues": bool}
+# Go's strings.TrimSpace set (Unicode White_Space). str.strip() would also
+# take U+001C to U+001F, which Go keeps and then refuses.
+_GO_SPACE = (
+    "\t\n\v\f\r \x85\xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a"
+    "\u2028\u2029\u202f\u205f\u3000"
+)
+# Control, format, line separator (U+2028) and paragraph separator (U+2029)
+# characters, which JSON encoders escape.
+_STEERING_REFUSED_CATEGORIES = frozenset({"Cc", "Cf", "Zl", "Zp"})
+
+
+def load_pack_steering(dir_path: str) -> PackSteering | None:
+    """The steering of the pack in *dir_path*, or None when it has no
+    ``steering.yaml``. A file the gateway cannot use steers nothing and is
+    one issue (``decodeSteeringFile``)."""
+    full = os.path.join(dir_path, STEERING_FILE)
+    if not os.path.isfile(full):
+        return None
+    try:
+        with open(full, "rb") as fh:
+            documents = list(yaml.load_all(fh.read().decode("utf-8"), Loader=_YAML_LOADER))
+    except (OSError, UnicodeDecodeError, yaml.YAMLError):
+        documents = []
+    if len(documents) != 1 or not _steering_shape_ok(documents[0]):
+        return PackSteering(
+            invalid=[f"steering_invalid steering: the pack's {STEERING_FILE} does not match the steering schema"]
+        )
+    doc = documents[0]
+    if doc.get("version") != 1:
+        return PackSteering(invalid=[f"steering_invalid steering: the pack's {STEERING_FILE} must declare version: 1"])
+
+    steering = PackSteering()
+    ids: set[str] = set()
+    for position, raw in enumerate(doc.get("steering", [])):
+        entry = SteeringEntry(
+            id=raw.get("id", ""),
+            finding_pattern=raw.get("finding_pattern", ""),
+            instead=raw.get("instead", "").strip(_GO_SPACE),
+            why=raw.get("why", "").strip(_GO_SPACE),
+            note=raw.get("note", "").strip(_GO_SPACE),
+            preventive=raw.get("preventive", False),
+        )
+        reason = _steering_entry_issue(entry)
+        if not reason and entry.id in ids:
+            reason = "id repeats an earlier entry"
+        if reason:
+            subject = entry.id if _STEERING_ID.fullmatch(entry.id) else f"entry {position}"
+            steering.invalid.append(f"steering_invalid {subject}: {reason}")
+            continue
+        ids.add(entry.id)
+        steering.entries.append(entry)
+    sources: set[str] = set()
+    for position, raw in enumerate(doc.get("source_steering", [])):
+        source = SourceSteering(
+            source=raw.get("source", ""),
+            why=raw.get("why", "").strip(_GO_SPACE),
+            instead=raw.get("instead", "").strip(_GO_SPACE),
+            task_continues=raw.get("task_continues", True),
+        )
+        reason = _source_steering_issue(source)
+        if not reason and source.source in sources:
+            reason = "source repeats an earlier entry"
+        if reason:
+            subject = f"source {source.source}" if source.source in _STEERING_SOURCES else f"entry {position}"
+            steering.invalid.append(f"steering_invalid {subject}: {reason}")
+            continue
+        sources.add(source.source)
+        steering.sources.append(source)
+    return steering
+
+
+def _steering_shape_ok(doc: Any) -> bool:
+    """Whether *doc* has the keys and exact types of the steering schema (``decodeStrictYAML``)."""
+    if type(doc) is not dict or not set(doc) <= {"version", "steering", "source_steering"}:
+        return False
+    if "version" in doc and type(doc["version"]) is not int:
+        return False
+    for key, types in (("steering", _STEERING_ENTRY_TYPES), ("source_steering", _SOURCE_STEERING_TYPES)):
+        items = doc.get(key, [])
+        if type(items) is not list:
+            return False
+        for item in items:
+            if type(item) is not dict or any(
+                name not in types or type(value) is not types[name] for name, value in item.items()
+            ):
+                return False
+    return True
+
+
+def _steering_entry_issue(entry: SteeringEntry) -> str:
+    """``checkSteeringEntry`` without the checks the Go validator owns."""
+    if not _STEERING_ID.fullmatch(entry.id):
+        return "id must be 1 to 64 upper-case letters, digits, '_', '.' or '-', starting with a letter or digit"
+    if not entry.instead:
+        return "instead is required"
+    if not entry.finding_pattern and not entry.preventive:
+        return "finding_pattern is required unless the entry is preventive"
+    return _steering_text_issue(("instead", entry.instead), ("why", entry.why), ("note", entry.note))
+
+
+def _source_steering_issue(source: SourceSteering) -> str:
+    """``checkSourceSteering`` without the checks the Go validator owns."""
+    if source.source not in _STEERING_SOURCES:
+        return "source is not one DefenseClaw steers"
+    if not source.why or not source.instead:
+        return "why and instead are required"
+    return _steering_text_issue(("why", source.why), ("instead", source.instead))
+
+
+def _steering_text_issue(*fields: tuple[str, str]) -> str:
+    """Why the gateway refuses the first of *fields* it refuses, or "" (``checkSteeringText``)."""
+    for name, text in fields:
+        if not text:
+            continue
+        try:
+            size = len(text.encode("utf-8"))
+        except UnicodeEncodeError:
+            return f"{name} is not valid UTF-8"
+        if any(unicodedata.category(ch) in _STEERING_REFUSED_CATEGORIES for ch in text):
+            return f"{name} contains a control, format or line separator character"
+        if size < MIN_STEERING_TEXT_BYTES:
+            return f"{name} is shorter than {MIN_STEERING_TEXT_BYTES} bytes, too short to strip from scanned text"
+        if size > MAX_STEERING_TEXT_BYTES:
+            return f"{name} exceeds {MAX_STEERING_TEXT_BYTES} bytes"
+    return ""
 
 
 def _apply_rules_layer(files: list[tuple[str, dict]], layer: RulesLayer) -> list[tuple[str, dict]]:

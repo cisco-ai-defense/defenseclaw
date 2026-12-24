@@ -4,6 +4,8 @@
 package guardrail
 
 import (
+	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -137,4 +139,69 @@ func TestUnusableCustomPackSteeringFileSteersNothingAndKeepsThePack(t *testing.T
 			steersOnlyTheIssue(t, withRules)
 		})
 	}
+}
+
+// The gateway leaves out of a pack's steering.yaml what the table says, so
+// the Python overlay, which reads the same table, keeps the same steering.
+func TestSteeringParityTable(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("testdata", "steering_parity.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var table struct {
+		Texts []struct{ Text, Reason string }
+		Files []struct {
+			Name, File string
+			Invalid    []string
+		}
+	}
+	if err := json.Unmarshal(raw, &table); err != nil {
+		t.Fatal(err)
+	}
+	if len(table.Texts) == 0 || len(table.Files) == 0 {
+		t.Fatal("empty table")
+	}
+	invalid := func(t *testing.T, file string) []string {
+		t.Helper()
+		pack, err := LoadRulePack(customPackDir(t, file))
+		if err != nil {
+			t.Fatalf("the pack failed: %v", err)
+		}
+		var got []string
+		for _, issue := range pack.SteeringIndex().Invalid {
+			got = append(got, issue.String())
+		}
+		return got
+	}
+	for _, tc := range table.Texts {
+		var want []string
+		if tc.Reason != "" {
+			want = []string{"steering_invalid STEER-TEXT: " + tc.Reason}
+		}
+		file := "version: 1\nsteering:\n  - id: STEER-TEXT\n    preventive: true\n    instead: " + yamlEscapedScalar(tc.Text) + "\n"
+		if got := invalid(t, file); !slices.Equal(got, want) {
+			t.Errorf("instead %q: invalid = %q, want %q", tc.Text, got, want)
+		}
+	}
+	for _, tc := range table.Files {
+		if got := invalid(t, tc.File); !slices.Equal(got, tc.Invalid) {
+			t.Errorf("%s: invalid = %q, want %q", tc.Name, got, tc.Invalid)
+		}
+	}
+}
+
+// yamlEscapedScalar is text as a double-quoted YAML scalar with every rune
+// outside printable ASCII escaped, so no parser folds or refuses it.
+func yamlEscapedScalar(text string) string {
+	var b strings.Builder
+	b.WriteByte('"')
+	for _, r := range text {
+		if r >= 0x20 && r < 0x7f && r != '"' && r != '\\' {
+			b.WriteRune(r)
+		} else {
+			fmt.Fprintf(&b, `\U%08x`, r)
+		}
+	}
+	b.WriteByte('"')
+	return b.String()
 }
