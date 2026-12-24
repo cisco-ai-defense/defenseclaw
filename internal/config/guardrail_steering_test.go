@@ -13,6 +13,7 @@ package config
 import (
 	"encoding/json"
 	"errors"
+	"maps"
 	"strings"
 	"testing"
 )
@@ -131,5 +132,79 @@ func TestV8SchemaTakesSteeringAtEveryRulesScope(t *testing.T) {
 				t.Errorf("%s: %s accepted (%v)", name, bad, err)
 			}
 		}
+	}
+}
+
+// An explicit steering_enabled: false digests like the unset key while no
+// scope the digest covers sets it true: both leave steering off. A true, and
+// a false that turns a wider true off, change the digest.
+func TestSteeringOffDigestsLikeTheUnsetKey(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("DEFENSECLAW_HOME", t.TempDir())
+	digests := func(doc string) map[string]string {
+		t.Helper()
+		cfg, err := LoadRuntimeV8FromBytes("config.yaml", []byte("config_version: 9\n"+doc))
+		if err != nil {
+			t.Fatalf("%v\n%s", err, doc)
+		}
+		before, err := json.Marshal(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]string{}
+		if out["guardrail"], err = GuardrailPolicyDigest(cfg); err != nil {
+			t.Fatal(err)
+		}
+		profiles, err := cfg.DeriveGuardrailProfiles()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for name, profile := range profiles {
+			out[name] = profile.Digest
+		}
+		if after, _ := json.Marshal(cfg); string(after) != string(before) {
+			t.Fatalf("digesting changed the configuration\n%s", doc)
+		}
+		return out
+	}
+	for name, scope := range map[string]string{
+		"guardrail":                      "guardrail:\n  mode: action\n%s",
+		"connector":                      "guardrail:\n  connectors:\n    codex:\n      mode: action\n    %s",
+		"profile":                        "guardrail:\n  profiles:\n    p:\n      mode: action\n    %s",
+		"profile connector":              "guardrail:\n  profiles:\n    p:\n      connectors:\n        codex:\n          mode: action\n        %s",
+		"automatic protection":           "application_protection:\n  guardrail:\n    mode: action\n  %s",
+		"automatic protection connector": "application_protection:\n  connectors:\n    codex:\n      guardrail:\n        mode: action\n      %s",
+	} {
+		rules := func(value string) string {
+			if value != "" {
+				value = "  rules: " + value + "\n"
+			}
+			return strings.Replace(scope, "%s", value, 1)
+		}
+		unset := digests(rules(""))
+		if got := digests(rules("{steering_enabled: false}")); !maps.Equal(got, unset) {
+			t.Errorf("%s: false digests %v, unset %v", name, got, unset)
+		}
+		if got := digests(rules("{steering_enabled: true}")); maps.Equal(got, unset) {
+			t.Errorf("%s: true digests like unset", name)
+		}
+		if got, want := digests(rules("{disable: [CMD-SUDO], steering_enabled: false}")), digests(rules("{disable: [CMD-SUDO]}")); !maps.Equal(got, want) {
+			t.Errorf("%s: false beside another rule digests %v, unset %v", name, got, want)
+		}
+	}
+
+	const wider = "guardrail:\n  rules: {steering_enabled: true}\n"
+	const connector = "  connectors: {codex: {mode: action%s}}\n"
+	const profile = "  profiles: {p: {mode: action%s}, q: {rules: {steering_enabled: %s}}}\n"
+	const off = ", rules: {steering_enabled: false}"
+	if maps.Equal(digests(wider+strings.Replace(connector, "%s", off, 1)), digests(wider+strings.Replace(connector, "%s", "", 1))) {
+		t.Error("a connector false under a true digests like no false")
+	}
+	with := func(p, q string) string { return strings.Replace(strings.Replace(profile, "%s", p, 1), "%s", q, 1) }
+	if digests(wider + with(off, "true"))["p"] == digests(wider + with("", "true"))["p"] {
+		t.Error("a profile false under a true digests like no false")
+	}
+	if got, want := digests("guardrail:\n" + with(off, "true"))["p"], digests("guardrail:\n" + with("", "true"))["p"]; got != want {
+		t.Errorf("a true in another profile changed what a false digests as: %s, unset %s", got, want)
 	}
 }
