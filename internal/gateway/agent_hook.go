@@ -225,6 +225,9 @@ type agentHookResponse struct {
 	// steering is the steering the answer carried; the audit row names its
 	// entries (steering_ids). Never on the wire.
 	steering steeringResult
+	// blockMessage is the operator's configured block message the reason may
+	// carry; steering never rewrites it. Never on the wire.
+	blockMessage string
 	// modelContext is the HookOutput text only the model reads, passed to
 	// every render of the answer (connector.HookRespondInput.ModelContext).
 	modelContext string
@@ -4234,6 +4237,7 @@ func (a *APIServer) evaluateAgentHook(ctx context.Context, req agentHookRequest)
 		profile, req, action, rawAction, severity, responseReason, findings, mode, wouldBlock, caps, responsePolicy,
 	)
 	resp.HookOutput = copilotBlockedPromptOutput(req, effectiveMode, rawAction, findings, resp.HookOutput)
+	resp.blockMessage = a.blockMessageFor(ctx, req.ConnectorName)
 	// Secure Client keeps the block message as the reason of the hook
 	// records (issue #1092).
 	if !a.managedAIDOnly() {

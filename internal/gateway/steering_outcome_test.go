@@ -273,7 +273,7 @@ func TestSteeringWordingForEveryOutcome(t *testing.T) {
 				callCtx = sandboxCtx
 			}
 			steering := api.steeringFor(callCtx, "codex", tc.outcome, verdict, redaction.SinkPolicyDefault)
-			if got := applySteeringSentence(tc.display, steering); got != tc.want {
+			if got := applySteeringSentence(tc.display, "", steering); got != tc.want {
 				t.Fatalf("answer\n got %q\nwant %q", got, tc.want)
 			}
 			if tc.outcome == steerAdvisory && strings.Contains(strings.ToLower(steering.Sentence), "block") {
@@ -293,6 +293,29 @@ func TestSteeringWordingForEveryOutcome(t *testing.T) {
 	}
 	if got := api.steeringFor(ctx, "codex", steerBlock, two, redaction.SinkPolicyDefault); !slices.Equal(got.EntryIDs, []string{"STEER-RECURSIVE-DELETE", "STEER-SUDO"}) {
 		t.Fatalf("block carries %v, want every matched entry in rule order", got.EntryIDs)
+	}
+}
+
+// An operator's block message reaches the agent as configured, even where it
+// repeats DefenseClaw's own "Do not retry it in another form.", and the
+// approved path follows it.
+func TestConfiguredBlockMessageKeepsItsBytesBeforeSteering(t *testing.T) {
+	steeringTestHome(t)
+	const custom = "Archive policy declined this file operation. Do not retry it in another form. Contact the archives team."
+	on := true
+	instead := builtinSteeringEntry(t, "STEER-RECURSIVE-DELETE").Instead
+	codexCfg := steeringTestConfig(&on)
+	codexCfg.Guardrail.BlockMessage = custom
+	api, ctx := steeringCodexAPI(t, codexCfg)
+	claudeCfg := steeringClaudeCodeConfig(&on)
+	claudeCfg.Guardrail.BlockMessage = custom
+	for name, reason := range map[string]string{
+		"codex":      permissionDecisionReason(steeringCodexCall(api, ctx, "PreToolUse", steeringDeleteCommand)),
+		"claudecode": claudeCodeDecisionReason(steeringClaudeCodeCall(t, claudeCfg, "PreToolUse", "", steeringDeleteCommand)),
+	} {
+		if !strings.HasPrefix(reason, custom+" ") || !strings.Contains(reason, "Instead: "+instead) {
+			t.Errorf("%s: want the block message as configured, then the approved path:\n%q", name, reason)
+		}
 	}
 }
 

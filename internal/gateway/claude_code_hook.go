@@ -543,7 +543,7 @@ func (a *APIServer) evaluateClaudeCodeHook(ctx context.Context, req claudeCodeHo
 	// step: its raw action is not a block.
 	if steering := a.evaluatedHookSteering(ctx, "claudecode", req.HookEventName, action, rawAction, rawActionBeforeAssets, ruleReason,
 		verdict, sinkPolicyFor(ctx, verdict.RedactionEnabled)); steering.Sentence != "" {
-		resp.Reason = applySteeringSentence(resp.Reason, steering)
+		resp.Reason = applySteeringSentence(resp.Reason, a.blockMessageFor(ctx, "claudecode"), steering)
 		resp.ClaudeCodeOutput = claudeCodeOutput(req, resp.Action, resp.RawAction, resp.Reason, resp.AdditionalContext)
 		resp.steering = steering
 	}

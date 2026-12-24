@@ -3748,6 +3748,7 @@ func (a *APIServer) mergeAgentHookFindings(
 	next.agentInspectSSPResults = resp.agentInspectSSPResults
 	next.SuppressNotification = resp.SuppressNotification
 	next.aiDefenseEnforced = resp.aiDefenseEnforced && next.Action == "block"
+	next.blockMessage = resp.blockMessage
 	return withHookSteering(profile, req, next, a.foldedHookSteering(ctx, req, resp.steering, findings, next))
 }
 
@@ -3774,6 +3775,7 @@ func committedAgentHookChainBlock(
 	next.agentInspectSSPResults = resp.agentInspectSSPResults
 	next.SuppressNotification = resp.SuppressNotification
 	next.aiDefenseEnforced = resp.aiDefenseEnforced && next.Action == "block"
+	next.blockMessage = resp.blockMessage
 	return withHookSteering(profile, req, next, resp.steering)
 }
 

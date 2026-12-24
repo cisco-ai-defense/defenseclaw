@@ -255,7 +255,7 @@ func withHookSteering(profile gatewayconnector.HookProfile, req agentHookRequest
 	if steering.Sentence == "" {
 		return resp
 	}
-	resp.Reason = applySteeringSentence(resp.Reason, steering)
+	resp.Reason = applySteeringSentence(resp.Reason, resp.blockMessage, steering)
 	resp.steering = steering
 	resp.HookOutput = agentHookOutput(profile, req, resp, profile.Capabilities)
 	return resp
@@ -537,19 +537,34 @@ func steeringClause(text string) string {
 }
 
 // applySteeringSentence is where an answer takes its steering, after its
-// text is shaped for the reader: a block's sentence replaces
-// agentBlockNoRetry; otherwise it follows the text, so a configured block
-// message and a sandbox verdict's first sentence keep their bytes.
-func applySteeringSentence(display string, steering steeringResult) string {
+// text is shaped for the reader: a block's sentence replaces DefenseClaw's
+// agentBlockNoRetry; otherwise it follows the text. blockMessage is the
+// operator's configured block message ("" when none): it keeps its bytes
+// even where it repeats agentBlockNoRetry, so only DefenseClaw's text before
+// it takes the sentence in place.
+func applySteeringSentence(display, blockMessage string, steering steeringResult) string {
 	if steering.Sentence == "" {
 		return display
 	}
+	own := display
+	if blockMessage != "" {
+		own, _, _ = strings.Cut(display, blockMessage)
+	}
 	if steeringWordings[steering.outcome].replacesNoRetry {
-		if before, after, ok := strings.Cut(display, agentBlockNoRetry); ok {
-			return before + steering.Sentence + after
+		if before, after, ok := strings.Cut(own, agentBlockNoRetry); ok {
+			return before + steering.Sentence + after + display[len(own):]
 		}
 	}
 	return strings.TrimSpace(display + " " + steering.Sentence)
+}
+
+// blockMessageFor is connector's configured block message, "" when none.
+func (a *APIServer) blockMessageFor(ctx context.Context, connector string) string {
+	cfg := a.decisionConfig(ctx)
+	if cfg == nil {
+		return ""
+	}
+	return strings.TrimSpace(cfg.EffectiveBlockMessageForConnector(connector))
 }
 
 // withoutSteeringEcho drops steering text from content the agent hands
