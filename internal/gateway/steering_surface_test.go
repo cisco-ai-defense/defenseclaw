@@ -344,11 +344,21 @@ var steeringOutcomeReaders = map[string]map[string]steeringReaderCell{
 		"notification": {steeringExemption: steeringExemption{"phase 1", "notifies through dispatchAgentHookNotification with the answer's steering, as steerBlock; no test drives a sandbox call there"}},
 		"audit":        {steeringExemption: steeringExemption{"phase 1", "records the answer's steering as steerBlock does; no test drives a sandbox call there"}},
 	},
-	"steerBlockAfterTool": readersBy("A1", "no render carries it yet: post-tool blocks are the generic hook path's"),
-	"steerNoticeBlock":    readersBy("F", "no render carries it yet: the proxy's next-request notice"),
-	"steerPromptBlock":    readersBy("A1", "no render carries it yet: prompt blocks are the generic hook path's"),
-	"steerConfirm":        readersBy("A1", "no render carries it yet: approval prompts keep their text until a connector's render is checked"),
-	"steerAdvisory":       readersBy("A1", "no render carries it yet: alerts and observe answers keep their text until a connector's render is checked"),
+	"steerBlockAfterTool": {
+		"model":        {test: "TestPromptPermissionAndAfterToolBlocksCarrySteering"},
+		"person":       {test: "TestPromptPermissionAndAfterToolBlocksCarrySteering"},
+		"notification": {steeringExemption: steeringExemption{"phase 1", "notifies through dispatchAgentHookNotification with the answer's steering, as steerBlock; no test drives a tool result there"}},
+		"audit":        {steeringExemption: steeringExemption{"phase 1", "records the answer's steering as steerBlock does; no test drives a tool result there"}},
+	},
+	"steerNoticeBlock": readersBy("F", "no render carries it yet: the proxy's next-request notice"),
+	"steerPromptBlock": {
+		"model":        {steeringExemption: steeringExemption{"phase 1", "Codex and Claude Code show a blocked prompt's reason to the person only"}},
+		"person":       {test: "TestPromptPermissionAndAfterToolBlocksCarrySteering"},
+		"notification": {steeringExemption: steeringExemption{"phase 1", "notifies through dispatchAgentHookNotification with the answer's steering, as steerBlock; no test drives a prompt there"}},
+		"audit":        {steeringExemption: steeringExemption{"phase 1", "records the answer's steering as steerBlock does; no test drives a prompt there"}},
+	},
+	"steerConfirm":  readersBy("A1", "no render carries it yet: approval prompts keep their text until a connector's render is checked"),
+	"steerAdvisory": readersBy("A1", "no render carries it yet: alerts and observe answers keep their text until a connector's render is checked"),
 }
 
 // Every outcome × reader pair names the test that shows the reader its

@@ -410,6 +410,11 @@ func TestPromptPermissionAndAfterToolBlocksCarrySteering(t *testing.T) {
 				if on.reason != want || !strings.Contains(on.output, want) || strings.Contains(on.output, agentBlockNoRetry) {
 					t.Errorf("steering on answers %q\n(output %s)\nwant %q", on.reason, on.output, want)
 				}
+				// The model reads the reason of a tool result's block, and the
+				// person the notice beside it.
+				if event == "PostToolUse" && !strings.Contains(on.output, "DefenseClaw blocked this tool result: "+want) {
+					t.Errorf("the person's notice lacks the steering: %s", on.output)
+				}
 				if !slices.Equal(on.ids, []string{steered.id}) || off.ids != nil || strings.Contains(off.output, "Instead:") {
 					t.Errorf("steering ids on %v, off %v; steering-off output %s", on.ids, off.ids, off.output)
 				}

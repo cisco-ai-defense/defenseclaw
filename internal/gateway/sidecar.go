@@ -732,8 +732,8 @@ func (s *Sidecar) publishGeneration(g *Generation) {
 	if s == nil || g == nil {
 		return
 	}
-	// Each steering-on pack's index is built here, before the generation goes
-	// live, so no request pays for building it.
+	// /health names the steering entries g's packs leave out by the time g is
+	// live.
 	noteSteering(g)
 	publishGeneration(g)
 	s.generation.Store(g)

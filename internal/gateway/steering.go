@@ -408,7 +408,7 @@ func steeringDeployment(cfg *config.Config) bool {
 // (noteSteering).
 var steeringInvalidReport atomic.Pointer[map[string][]string]
 
-// noteSteering runs after a generation is published: the steering of each
+// noteSteering runs before a generation is published: the steering of each
 // pack whose scope has steering on is checked, and what it left out is
 // reported on stderr once and on /health, by pack key.
 func noteSteering(g *Generation) {
