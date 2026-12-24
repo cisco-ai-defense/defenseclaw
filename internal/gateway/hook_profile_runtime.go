@@ -182,6 +182,7 @@ func claudeCodeResponseToAgentHookResponse(resp claudeCodeHookResponse) agentHoo
 		InspectedContentPresent:   resp.InspectedContentPresent,
 		SourceReason:              resp.SourceReason,
 		SuppressNotification:      resp.SuppressNotification,
+		SteeringIDs:               resp.SteeringIDs,
 		aiDefenseEnforced:         resp.aiDefenseEnforced,
 		laneVerdict:               resp.laneVerdict,
 	}

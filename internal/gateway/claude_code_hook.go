@@ -143,7 +143,10 @@ type claudeCodeHookResponse struct {
 	InspectedContentPresent bool   `json:"-"`
 	SourceReason            string `json:"-"`
 	SuppressNotification    bool   `json:"-"`
-	aiDefenseEnforced       bool
+	// SteeringIDs are the steering entries the reason carries, for the audit
+	// row (steering_ids). Never on the wire.
+	SteeringIDs       []string `json:"-"`
+	aiDefenseEnforced bool
 	// laneVerdict carries ToolInspectVerdict.laneVerdict: a scan lane
 	// (Cisco AI Defense, LLM judge) took part in the verdict. The
 	// sandbox-unblock lift (liftUnblockedDestinations) refuses to lift
@@ -496,6 +499,7 @@ func (a *APIServer) evaluateClaudeCodeHook(ctx context.Context, req claudeCodeHo
 		action = "alert"
 	}
 	aiDefenseEnforced := verdict.aiDefenseBlock && action == "block"
+	ruleReason := verdict.Reason
 	for _, asset := range assetDecisions {
 		mergedAction, mergedRawAction, mergedSeverity, mergedReason, mergedFindings, assetWouldBlock := mergeAssetDecision(
 			asset.decision, true, asset.targetType, req.HookEventName, action, rawAction, verdict.Severity, verdict.Reason, verdict.Findings,
@@ -536,6 +540,16 @@ func (a *APIServer) evaluateClaudeCodeHook(ctx context.Context, req claudeCodeHo
 		action = decisionConfirmWithoutAsk(verdict, "block")
 	}
 	resp := claudeCodeResponseFor(req, action, rawAction, verdict.Severity, reason, verdict.Findings, mode, wouldBlock, policy)
+	// Steering explains the verdict's block; an asset decision that rewrote
+	// the reason made the block its own, and a confirmation the permission
+	// mode turned into a block keeps its next step.
+	if req.HookEventName == "PreToolUse" && action == "block" && rawActionBeforeAssets == "block" && verdict.Reason == ruleReason {
+		if steering := a.steeringFor(ctx, "claudecode", steerBlock, verdict, sinkPolicyFor(ctx, verdict.RedactionEnabled)); steering.Sentence != "" {
+			resp.Reason = applySteeringSentence(resp.Reason, steering)
+			resp.ClaudeCodeOutput = claudeCodeOutput(req, resp.Action, resp.RawAction, resp.Reason, resp.AdditionalContext)
+			resp.SteeringIDs = steering.EntryIDs
+		}
+	}
 	// A tool result cannot be unread. When it carries text aimed at the
 	// agent, the answer (a PostToolUse block in strict, context otherwise)
 	// tells the agent not to follow it (GAP-0605). It is added to the
