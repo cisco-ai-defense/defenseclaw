@@ -18,11 +18,13 @@ package scanner
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -645,9 +647,18 @@ func compileCustomRules(files []customRuleFile) ([]rule, []error) {
 	var problems []error
 	for _, file := range files {
 		var rf customRuleFileYAML
-		if err := yaml.Unmarshal(file.data, &rf); err != nil {
+		decoder := yaml.NewDecoder(bytes.NewReader(file.data))
+		// io.EOF here is a file with no YAML in it: no rules, not a broken file.
+		if err := decoder.Decode(&rf); err != nil && !errors.Is(err, io.EOF) {
 			problems = append(problems, fmt.Errorf("%s: %w", file.name, err))
 			continue
+		}
+		// Only the first document is loaded. Anything after it is reported, and
+		// the rules already read still apply to a best-effort scan.
+		if err := decoder.Decode(new(yaml.Node)); err == nil {
+			problems = append(problems, fmt.Errorf("%s: more than one YAML document", file.name))
+		} else if !errors.Is(err, io.EOF) {
+			problems = append(problems, fmt.Errorf("%s: %w", file.name, err))
 		}
 		for _, cr := range rf.Rules {
 			// An empty pattern compiles and matches every line, which is what a

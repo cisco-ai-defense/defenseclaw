@@ -87,6 +87,40 @@ func TestScanCodeDoesNotTreatABrokenCustomRuleAsClean(t *testing.T) {
 		}
 	})
 
+	for name, rest := range map[string]string{
+		"broken second document": "---\nrules: [\n",
+		"valid second document":  "---\n" + strings.ReplaceAll(validCustomRule, "CG-OK", "CG-SECOND"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			rules := t.TempDir()
+			writeCustomRuleFile(t, rules, "stream.yaml", validCustomRule+rest)
+			result, err := ScanCode(t.Context(), target, rules)
+			if err == nil || result != nil {
+				t.Fatalf("ScanCode = %+v, %v; want an error and no clean result", result, err)
+			}
+			if !strings.Contains(err.Error(), "stream.yaml") {
+				t.Fatalf("error = %v; want stream.yaml", err)
+			}
+			// A best-effort scan keeps the rules of the first document.
+			best, err := NewCodeGuardScanner(rules).Scan(t.Context(), target)
+			if err != nil {
+				t.Fatalf("best-effort scan: %v", err)
+			}
+			if len(best.Findings) != 1 || best.Findings[0].ID != "CG-OK" {
+				t.Fatalf("best-effort findings = %+v; want only CG-OK", best.Findings)
+			}
+		})
+	}
+
+	t.Run("file with no YAML in it", func(t *testing.T) {
+		rules := t.TempDir()
+		writeCustomRuleFile(t, rules, "empty.yaml", "")
+		writeCustomRuleFile(t, rules, "comments.yaml", "# no rules yet\n")
+		if _, err := ScanCode(t.Context(), target, rules); err != nil {
+			t.Fatalf("ScanCode = %v; want no custom rules and no error", err)
+		}
+	})
+
 	t.Run("fixed file is loaded", func(t *testing.T) {
 		rules := t.TempDir()
 		writeCustomRuleFile(t, rules, "custom.yaml", "rules: [\n")
