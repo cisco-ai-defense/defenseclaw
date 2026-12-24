@@ -3695,6 +3695,11 @@ def validate_pack_cmd(path: str, json_out: bool) -> None:
         click.echo(f"  files digest: {summary['files_digest']} (the guardrail.custom_packs pin)")
         for warning in result.warnings:
             click.echo("warning: " + warning, err=True)
+        from defenseclaw.upgrade_shim import rule_pack_refusal
+
+        refusal = rule_pack_refusal(os.path.expanduser(path), "the built-in pack of the same name, or default,")
+        if refusal:
+            click.echo(f"warning: {refusal}.", err=True)
     else:
         issue = result.error
         assert issue is not None
@@ -5068,6 +5073,12 @@ def use_pack_cmd(
         + (f" repin_shared={';'.join(shared)}" if shared else "")
         + (f" moved_off_deleted={';'.join(moved)}" if moved else ""),
     )
+    if kind != "preset":
+        from defenseclaw.upgrade_shim import rule_pack_refusal
+
+        refusal = rule_pack_refusal(path, f"the built-in '{policy_catalog.builtin_rule_pack_fallback(name)}' pack")
+        if refusal:
+            warning = f"{refusal}."
     _finish(
         ok=True,
         exit_code=0,

@@ -203,6 +203,23 @@ def test_registered_custom_pack_key_is_selected_by_name(env):
     assert unknown.exit_code == 1 and "guardrail.custom_packs name (team)" in unknown.output
 
 
+def test_use_pack_names_the_releases_that_refuse_a_custom_pack(env):
+    app, root, custom, _writes = env
+    (custom / "steering.yaml").write_text("version: 1\n", encoding="utf-8")
+    (root / "strict" / "steering.yaml").write_text("version: 1\n", encoding="utf-8")
+
+    result = _run(app, ["use-pack", str(custom)])
+    assert result.exit_code == 0, result.output
+    assert (
+        "DefenseClaw releases before 1.0.15 refuse a custom rule pack holding steering.yaml "
+        "and enforce the built-in 'default' pack in its place." in result.output
+    )
+
+    preset = _run(app, ["use-pack", "strict"])
+    assert preset.exit_code == 0, preset.output
+    assert "refuse" not in preset.output
+
+
 def test_directory_identity_cannot_bypass_any_registered_pin(env, monkeypatch):
     app, _root, custom, writes = env
     alias_path = str(custom.with_name("Team"))

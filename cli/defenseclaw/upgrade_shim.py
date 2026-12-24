@@ -569,6 +569,7 @@ def _upgrade(version: str | None, *, yes: bool) -> int:
         raise ShimError(f"DefenseClaw {installed} cannot install {version}; 1.x installs only 1.0.0 or later")
     if _key(version) < _key(installed):
         _refuse_unguarding_downgrade(version)
+        _warn_refused_rule_packs(version)
 
     print(f"  → Installing DefenseClaw {version} (installed: {installed})")
     workdir = tempfile.mkdtemp(prefix="defenseclaw-upgrade-")
@@ -1365,6 +1366,69 @@ def _set_aside_newer_keys(version: str) -> None:
     )
 
 
+def rule_pack_refusal(pack_dir: str, fallback: str, target: str = "") -> str:
+    """Why an older release refuses the custom pack in *pack_dir*, "" when none does.
+
+    DefenseClaw *target* refuses it, or without one every release before the
+    newest file it holds (NEWER_RULE_PACK_FILES), and enforces *fallback* in its place.
+    """
+    held = [
+        (name, since)
+        for name, since in NEWER_RULE_PACK_FILES
+        if os.path.isfile(os.path.join(pack_dir, name)) and (not target or _key(target) < since)
+    ]
+    if not held:
+        return ""
+    files = " and ".join(name for name, _ in held)
+    if target:
+        return f"DefenseClaw {target} refuses a custom rule pack holding {files} and enforces {fallback} in its place"
+    before = ".".join(str(part) for part in max(since for _, since in held))
+    return (
+        f"DefenseClaw releases before {before} refuse a custom rule pack holding {files}"
+        f" and enforce {fallback} in its place"
+    )
+
+
+def _warn_refused_rule_packs(target: str, restored: str = "") -> None:
+    """Name each guardrail.custom_packs pack DefenseClaw *target* refuses, before moving to it.
+
+    *restored* is the data a rollback moves back into the data folder (previous/data): its
+    config.yaml selects the packs, and a pack inside the data folder is its copy there.
+    Best effort: without the rest of the CLI or a readable config.yaml it says nothing.
+    """
+    if not _VERSION.fullmatch(target):
+        return
+    home = os.path.abspath(_data_home())
+    config = _active_config_path()
+    source = os.path.join(restored, "config.yaml") if restored else ""
+    if not os.path.isfile(source):
+        source = config
+    try:
+        import yaml
+
+        from defenseclaw.policy_catalog import builtin_rule_pack_fallback
+
+        with open(source, encoding="utf-8") as stream:
+            packs = sorted(yaml.safe_load(stream)["guardrail"]["custom_packs"].items())
+    except Exception:  # noqa: BLE001 - no config, or no custom packs
+        return
+    for name, entry in packs:
+        where = str(entry.get("path") or "").strip() if isinstance(entry, dict) else ""
+        if not where:
+            continue
+        # A relative path is against the config file's folder (policy_catalog.custom_pack_dir).
+        pack_dir = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(config)), where))
+        try:
+            inside = bool(restored) and os.path.commonpath([pack_dir, home]) == home
+        except ValueError:  # another drive
+            inside = False
+        if inside:
+            pack_dir = os.path.join(restored, os.path.relpath(pack_dir, home))
+        refusal = rule_pack_refusal(pack_dir, f"the built-in '{builtin_rule_pack_fallback(str(name))}' pack", target)
+        if refusal:
+            print(f"  ! Custom rule pack '{name}': {refusal}.")
+
+
 # Where a release wheel keeps the guardrail rule packs it ships.
 _WHEEL_RULE_PACKS = "defenseclaw/_data/policies/guardrail/"
 # A wheel is about 6 MB and its rule packs about 1 MB; these only stop a damaged archive.
@@ -1700,6 +1764,12 @@ def _rollback(*, yes: bool) -> int:
     except BaseException:
         shutil.rmtree(workdir, ignore_errors=True)
         raise
+    try:
+        with open(os.path.join(previous, "VERSION"), encoding="utf-8-sig") as handle:
+            restores = handle.read(64).strip()
+    except (OSError, UnicodeError):
+        restores = ""
+    _warn_refused_rule_packs(restores, os.path.join(previous, "data"))
     rerun = "defenseclaw rollback" + (" --yes" if yes else "")
     # The route-only agent settings go back in the saved installer's
     # prepare-rollback step, after its prompt and with the gateway stopped.

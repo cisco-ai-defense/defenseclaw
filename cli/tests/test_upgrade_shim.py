@@ -1093,6 +1093,86 @@ def test_rollback_uses_the_saved_installer(home: Path, execs: list[list[str]]) -
     assert execs[0][1] != str(saved)
 
 
+def test_rollback_names_the_custom_packs_the_restored_release_refuses(
+    home: Path,
+    execs: list[list[str]],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    saved = home / "installer" / "install.sh"
+    saved.parent.mkdir()
+    saved.write_text("#!/bin/bash\n", encoding="utf-8")
+    _record(home, saved)
+    outside = tmp_path / "packs" / "team"
+    outside.mkdir(parents=True)
+    (outside / "steering.yaml").write_text("version: 1\n", encoding="utf-8")
+    (outside / "tiers.yaml").write_text("version: 1\n", encoding="utf-8")
+    # A pack in the data folder is the copy the rollback moves back, which has no steering.yaml.
+    (home / "policies" / "guardrail" / "mine").mkdir(parents=True)
+    (home / "policies" / "guardrail" / "mine" / "steering.yaml").write_text("version: 1\n", encoding="utf-8")
+    restored = home / "previous" / "data"
+    (restored / "policies" / "guardrail" / "mine").mkdir(parents=True)
+    (home / "previous" / "VERSION").write_text("1.0.14\n", encoding="utf-8")
+    packs = {
+        "team": {"path": str(outside), "digest": "sha256:" + "a" * 64},
+        "mine": {"path": "policies/guardrail/mine", "digest": "sha256:" + "b" * 64},
+    }
+    (restored / "config.yaml").write_text(yaml.safe_dump({"guardrail": {"custom_packs": packs}}), encoding="utf-8")
+    monkeypatch.setattr(upgrade_shim.os, "execv", lambda path, argv: print("the installer runs"))
+
+    assert upgrade_shim.run(["rollback", "--yes"]) == 0
+
+    out = capsys.readouterr().out
+    warning = (
+        "  ! Custom rule pack 'team': DefenseClaw 1.0.14 refuses a custom rule pack holding steering.yaml "
+        "and enforces the built-in 'default' pack in its place."
+    )
+    assert warning in out
+    assert out.index(warning) < out.index("the installer runs")
+    assert "'mine'" not in out
+
+
+def test_rollback_runs_when_the_previous_version_is_unreadable(
+    home: Path, execs: list[list[str]], capsys: pytest.CaptureFixture[str]
+) -> None:
+    saved = home / "installer" / "install.sh"
+    saved.parent.mkdir()
+    saved.write_text("#!/bin/bash\n", encoding="utf-8")
+    _record(home, saved)
+    (home / "previous").mkdir()
+    (home / "previous" / "VERSION").write_bytes(b"\xff\xfe1.0.14\n")
+
+    assert upgrade_shim.run(["rollback", "--yes"]) == 0
+
+    assert len(execs) == 1
+    assert "Custom rule pack" not in capsys.readouterr().out
+
+
+def test_downgrade_names_the_custom_packs_the_older_release_refuses(
+    home: Path,
+    execs: list[list[str]],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr("defenseclaw.__version__", "1.0.15")
+    pack = tmp_path / "packs" / "team"
+    pack.mkdir(parents=True)
+    (pack / "steering.yaml").write_text("version: 1\n", encoding="utf-8")
+    (pack / "tiers.yaml").write_text("version: 1\n", encoding="utf-8")
+    packs = {"team": {"path": str(pack), "digest": "sha256:" + "a" * 64}}
+    (home / "config.yaml").write_text(yaml.safe_dump({"guardrail": {"custom_packs": packs}}), encoding="utf-8")
+    monkeypatch.setenv(upgrade_shim.LOCAL_DIR_ENV, str(_release_dir(tmp_path, "1.0.10")))
+
+    assert upgrade_shim.run(["upgrade", "--version", "1.0.10", "--yes"]) == 0
+
+    assert (
+        "  ! Custom rule pack 'team': DefenseClaw 1.0.10 refuses a custom rule pack holding tiers.yaml and "
+        "steering.yaml and enforces the built-in 'default' pack in its place." in capsys.readouterr().out
+    )
+
+
 def test_windows_rollback_to_the_setup_package_refuses_in_this_terminal(
     home: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
