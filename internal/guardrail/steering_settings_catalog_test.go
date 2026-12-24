@@ -29,10 +29,32 @@ func TestSettingsCatalogStatesTheGatewaySteeringBounds(t *testing.T) {
 	if err := json.Unmarshal(data, &catalog); err != nil {
 		t.Fatal(err)
 	}
-	_, idRule := checkSteeringEntry(SteeringEntry{ID: "-"}, nil)
+	accepts := func(id string) bool {
+		_, reason := checkSteeringEntry(SteeringEntry{ID: id, Instead: "Ask the user before running this step.", Preventive: true}, nil)
+		return reason == ""
+	}
+	idMin, idMax := 0, 0
+	for idMin < 4096 && !accepts(strings.Repeat("A", idMin)) {
+		idMin++
+	}
+	for idMax < 4096 && accepts(strings.Repeat("A", idMax+1)) {
+		idMax++
+	}
+	var first, rest []rune
+	for r := rune(' '); r <= '~'; r++ {
+		if accepts(string(r)) {
+			first = append(first, r)
+		}
+		if accepts("A" + string(r)) {
+			rest = append(rest, r)
+		}
+	}
+	if string(first) != "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ" || string(rest) != "-.0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_" {
+		t.Errorf("the gateway takes ids starting with %q and going on with %q, which the id bound below does not describe", string(first), string(rest))
+	}
 	text := fmt.Sprintf("%d to %d bytes once trimmed", MinSteeringTextBytes, MaxSteeringTextBytes)
 	want := map[string]string{
-		"id":              strings.TrimPrefix(idRule, "id must be "),
+		"id":              fmt.Sprintf("%d to %d upper-case letters, digits, '_', '.' or '-', starting with a letter or digit", idMin, idMax),
 		"finding_pattern": fmt.Sprintf("at most %d bytes", maxRegexBytes),
 		"instead":         text,
 		"why":             text,
