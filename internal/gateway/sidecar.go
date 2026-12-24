@@ -732,10 +732,12 @@ func (s *Sidecar) publishGeneration(g *Generation) {
 	if s == nil || g == nil {
 		return
 	}
+	// Each steering-on pack's index is built here, before the generation goes
+	// live, so no request pays for building it.
+	noteSteering(g)
 	publishGeneration(g)
 	s.generation.Store(g)
 	noteCascade(s.logger, g)
-	noteSteering(g)
 	// Sandbox and security-action records need the applied policy stamp even
 	// when the install watcher is disabled or has no directories to watch.
 	audit.SetPolicyStamp(livePolicyStampV8)
