@@ -165,6 +165,31 @@ func TestSteeringIndexDropsAndReportsInvalidSources(t *testing.T) {
 	}
 }
 
+// A pack without rule files (the embedded one, or a custom pack that leaves
+// a category out) still checks steering text against the default pack the
+// gateway compiles in.
+func TestSteeringTextIsCheckedAgainstTheCompiledDefaultRules(t *testing.T) {
+	pack, err := LoadRulePack("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pack.RuleFiles) != 0 {
+		t.Fatalf("the embedded pack has %d rule files, so the test proves nothing", len(pack.RuleFiles))
+	}
+	pack.steeringIndex = nil
+	pack.Steering = &SteeringConfig{Entries: []SteeringEntry{
+		{ID: "OPS-KEY", FindingPattern: "CMD-RM-RF", Instead: "Rotate the key AKIAEXAMPLEEXAMPLE00 and try a new path."},
+		{ID: "OPS-FINE", FindingPattern: "CMD-SUDO", Instead: "Ask the user to run the privileged step."},
+	}}
+	index := pack.SteeringIndex()
+	if len(index.Invalid) != 1 || index.Invalid[0].ID != "OPS-KEY" || index.Invalid[0].Reason != "instead matches rule SEC-AWS-KEY" {
+		t.Fatalf("invalid = %v, want OPS-KEY left out for SEC-AWS-KEY", index.Invalid)
+	}
+	if entries := index.Corrective([]string{"CMD-SUDO"}); len(entries) != 1 {
+		t.Fatalf("the valid entry was left out too: %v", entries)
+	}
+}
+
 // Config layers shape the session note as they shape corrective steering: a
 // replaced entry's line reads the layer's instead, an entry turned off has
 // no line, and an operator's standalone note is added.

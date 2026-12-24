@@ -19,6 +19,7 @@ package guardrail
 import (
 	"cmp"
 	"fmt"
+	"path"
 	"regexp"
 	"slices"
 	"strings"
@@ -26,7 +27,10 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/defenseclaw/defenseclaw/internal/lazyregexp"
+	policyassets "github.com/defenseclaw/defenseclaw/policies"
 )
 
 // Corrective steering is advice a block answer carries: why the agent was
@@ -130,15 +134,21 @@ type SteeringIssue struct {
 }
 
 func (i SteeringIssue) String() string {
-	name := i.ID
+	return SteeringInvalid + " " + i.Subject() + ": " + i.Reason
+}
+
+// Subject names what was left out: the entry's ID, else its source, else
+// its position.
+func (i SteeringIssue) Subject() string {
 	switch {
-	case name != "":
+	case i.ID != "":
+		return i.ID
 	case i.Source != "":
-		name = "source " + string(i.Source)
-	default:
-		name = fmt.Sprintf("entry %d", i.Index)
+		return "source " + string(i.Source)
+	case i.Index < 0:
+		return "steering"
 	}
-	return SteeringInvalid + " " + name + ": " + i.Reason
+	return fmt.Sprintf("entry %d", i.Index)
 }
 
 // SteeringIndex is a pack's steering entries, checked and compiled once.
@@ -259,7 +269,11 @@ func compileSteeringIndex(rp *RulePack) *SteeringIndex {
 	if rp.Steering == nil || (len(rp.Steering.Entries) == 0 && len(rp.Steering.Sources) == 0) {
 		return index
 	}
-	rules := rp.steeringLintRules()
+	rules, err := rp.steeringLintRules()
+	if err != nil {
+		index.Invalid = []SteeringIssue{{Index: -1, Reason: "the default rules to check steering text against cannot be read"}}
+		return index
+	}
 	seen := make(map[string]bool, len(rp.Steering.Entries))
 	var noteLines []string
 	for position, entry := range rp.Steering.Entries {
@@ -392,28 +406,63 @@ type steeringLintRule struct {
 	pattern *regexp.Regexp
 }
 
-// steeringLintRules are the pattern rules of the pack, enabled or not, so an
-// entry stays valid whichever scope enables a rule.
-func (rp *RulePack) steeringLintRules() []steeringLintRule {
+// steeringLintRules are the pattern rules of the pack and of the default
+// pack the gateway compiles in, enabled or not, so an entry stays valid
+// whichever pack and scope enable a rule.
+func (rp *RulePack) steeringLintRules() ([]steeringLintRule, error) {
+	compiled, err := defaultSteeringLintRules()
+	if err != nil {
+		return nil, err
+	}
 	var out []steeringLintRule
 	for _, file := range rp.RuleFiles {
-		if file == nil {
+		if file != nil {
+			out = appendSteeringLintRules(out, file.Rules, rp.ValidatedPattern)
+		}
+	}
+	return append(out, compiled...), nil
+}
+
+// defaultSteeringLintRules are the pattern rules of the embedded default
+// pack, the catalog the gateway compiles in.
+var defaultSteeringLintRules = sync.OnceValues(func() ([]steeringLintRule, error) {
+	files, err := policyassets.Files()
+	if err != nil {
+		return nil, err
+	}
+	var out []steeringLintRule
+	for _, file := range files {
+		if path.Dir(file.Path) != "guardrail/default/rules" || path.Ext(file.Path) != ".yaml" {
 			continue
 		}
-		for _, rule := range file.Rules {
-			if strings.TrimSpace(rule.Pattern) == "" {
+		var rules RulesFileYAML
+		if err := yaml.Unmarshal(file.Data, &rules); err != nil {
+			return nil, fmt.Errorf("default rule file %s: %w", file.Path, err)
+		}
+		out = appendSteeringLintRules(out, rules.Rules, nil)
+	}
+	return out, nil
+})
+
+// appendSteeringLintRules appends the rules that have a pattern, compiled by
+// validated when it has them.
+func appendSteeringLintRules(out []steeringLintRule, rules []RuleDefYAML, validated func(string) *regexp.Regexp) []steeringLintRule {
+	for _, rule := range rules {
+		if strings.TrimSpace(rule.Pattern) == "" {
+			continue
+		}
+		var pattern *regexp.Regexp
+		if validated != nil {
+			pattern = validated(rule.Pattern)
+		}
+		if pattern == nil {
+			compiled, err := regexp.Compile(rule.Pattern)
+			if err != nil {
 				continue
 			}
-			pattern := rp.ValidatedPattern(rule.Pattern)
-			if pattern == nil {
-				compiled, err := regexp.Compile(rule.Pattern)
-				if err != nil {
-					continue
-				}
-				pattern = compiled
-			}
-			out = append(out, steeringLintRule{id: rule.ID, pattern: pattern})
+			pattern = compiled
 		}
+		out = append(out, steeringLintRule{id: rule.ID, pattern: pattern})
 	}
 	return out
 }

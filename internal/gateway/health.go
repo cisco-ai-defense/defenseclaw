@@ -1861,7 +1861,7 @@ func (h *SidecarHealth) Snapshot() HealthSnapshot {
 		Watcher:               h.watcher,
 		Config:                h.config,
 		API:                   h.api,
-		Guardrail:             withJudgeHealth(h.guardrail),
+		Guardrail:             withSteeringHealth(withJudgeHealth(h.guardrail)),
 		Routing:               routingWithRouteOnly(h.routing, h.routeOnly),
 		Telemetry:             h.telemetry,
 		AIDiscovery:           h.aiDiscovery,

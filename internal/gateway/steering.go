@@ -13,9 +13,11 @@ package gateway
 import (
 	"context"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"strings"
+	"sync/atomic"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/emergencystop"
@@ -116,7 +118,7 @@ var steeringSourceByFinding = map[string]guardrail.SteeringSource{
 // answers may carry steering, else nil.
 func (a *APIServer) steeringIndexFor(ctx context.Context, connector string, policy redaction.SinkPolicy) *guardrail.SteeringIndex {
 	cfg := a.decisionConfig(ctx)
-	if !a.steeringDeployment(cfg) || policy != redaction.SinkPolicyDefault || !cfg.SteeringEnabledForConnector(connector) {
+	if !steeringDeployment(cfg) || policy != redaction.SinkPolicyDefault || !cfg.SteeringEnabledForConnector(connector) {
 		return nil
 	}
 	return steeringIndexOf(a.connectorRulePack(ctx, connector))
@@ -213,9 +215,72 @@ func mcpBlockSteeringSource(reason string) guardrail.SteeringSource {
 
 // steeringDeployment reports a deployment whose answers may carry steering:
 // a per-user one. The managed profiles keep their pinned wording.
-func (a *APIServer) steeringDeployment(cfg *config.Config) bool {
-	return cfg.PerUserDeployment() && !a.managedAIDOnly() &&
+func steeringDeployment(cfg *config.Config) bool {
+	return cfg != nil && cfg.PerUserDeployment() && !cfg.ManagedAIDOnly() &&
 		!managedEnterpriseActive.Load() && !standaloneEnterpriseActive.Load()
+}
+
+// steeringInvalidReport is the steering_invalid detail of /health
+// (noteSteering).
+var steeringInvalidReport atomic.Pointer[map[string][]string]
+
+// noteSteering runs after a generation is published: the steering of each
+// pack whose scope has steering on is checked, and what it left out is
+// reported on stderr once and on /health, by pack key.
+func noteSteering(g *Generation) {
+	var report map[string][]string
+	if g != nil && steeringDeployment(g.Config) {
+		for key, pack := range g.RulePacks {
+			cfg, connector, ok := steeringScopeOf(g, key)
+			if !ok || !cfg.SteeringEnabledForConnector(connector) {
+				continue
+			}
+			for _, issue := range steeringIndexOf(pack).Invalid {
+				if report == nil {
+					report = map[string][]string{}
+				}
+				report[key] = append(report[key], issue.Subject()+": "+issue.Reason)
+			}
+		}
+	}
+	steeringInvalidReport.Store(&report)
+}
+
+// steeringScopeOf is the configuration and connector of the generation's
+// pack key ("global", "conn:NAME", "prof:NAME", "prof:NAME/CONNECTOR").
+func steeringScopeOf(g *Generation, key string) (*config.Config, string, bool) {
+	if key == "global" {
+		return g.Config, "", true
+	}
+	if connector, ok := strings.CutPrefix(key, "conn:"); ok {
+		return g.Config, connector, true
+	}
+	profile, ok := strings.CutPrefix(key, "prof:")
+	if !ok || g.Profiles == nil {
+		return nil, "", false
+	}
+	name, connector, _ := strings.Cut(profile, "/")
+	derived, ok := g.Profiles.profiles[name]
+	if !ok || derived.Config == nil {
+		return nil, "", false
+	}
+	return derived.Config, connector, true
+}
+
+// withSteeringHealth returns h with the steering_invalid detail merged into
+// a copy of its details map when a pack left steering out.
+func withSteeringHealth(h SubsystemHealth) SubsystemHealth {
+	report := steeringInvalidReport.Load()
+	if report == nil || len(*report) == 0 {
+		return h
+	}
+	merged := maps.Clone(h.Details)
+	if merged == nil {
+		merged = map[string]interface{}{}
+	}
+	merged[guardrail.SteeringInvalid] = *report
+	h.Details = merged
+	return h
 }
 
 // steeringIndexOf is the steering index of pack, whose invalid entries are
