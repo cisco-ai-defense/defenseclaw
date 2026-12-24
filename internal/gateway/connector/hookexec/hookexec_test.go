@@ -36,6 +36,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/defenseclaw/defenseclaw/internal/agentquarantine"
 	"github.com/defenseclaw/defenseclaw/internal/managed/refusalpipe"
 	"github.com/defenseclaw/defenseclaw/internal/useridentity"
 )
@@ -748,6 +749,46 @@ func TestClaudeCodeSuppressesCursorCompatibilityImport(t *testing.T) {
 			}
 			if result.stdout != "" || result.stderr != "" {
 				t.Fatalf("unexpected hook output: stdout=%q stderr=%q", result.stdout, result.stderr)
+			}
+		})
+	}
+}
+
+func TestAgentQuarantineDoesNotBlockCursorThroughTheClaudeHook(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+		liveBridge bool
+		wantBlock  bool
+	}{
+		{"Claude action", `{"hook_event_name":"PreToolUse","tool_input":{"cursor_version":"anything"}}`, true, true},
+		{"Cursor uses an enrolled bridge", `{"hook_event_name":"PreToolUse","cursor_version":"3.10.17"}`, true, false},
+		{"Cursor marker without an enrolled bridge", `{"hook_event_name":"PreToolUse","cursor_version":"3.10.17"}`, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, oversized := range []bool{false, true} {
+				gateway := &stubRT{err: errors.New("gateway unreachable")}
+				result := run(t, "claudecode", gateway, func(opts *Options) {
+					payload := tc.body
+					if oversized {
+						opts.MaxBody = 128
+						payload = strings.TrimSuffix(payload, "}") + `,"input":"` + strings.Repeat("x", 256) + `"}`
+					}
+					opts.ManagedEnterprise, opts.SecureClient, opts.Event = true, true, "PreToolUse"
+					opts.Stdin = strings.NewReader(payload)
+					token := "authenticated-token"
+					opts.AuthenticatedManagedToken = &token
+					opts.AgentQuarantined = func(connector, event string) (int, bool) {
+						return 2, connector == "claudecode" && event == "PreToolUse"
+					}
+					opts.ManagedCursorBridge = func() bool { return tc.liveBridge }
+				})
+				wantRequests := 0
+				if !oversized && tc.wantBlock {
+					wantRequests = 1
+				}
+				if gateway.requests != wantRequests || result.code != 0 || strings.Contains(result.stdout, agentquarantine.Message) != tc.wantBlock {
+					t.Fatalf("oversized=%t, gateway requests = %d, exit = %d, output = %q", oversized, gateway.requests, result.code, result.stdout)
+				}
 			}
 		})
 	}

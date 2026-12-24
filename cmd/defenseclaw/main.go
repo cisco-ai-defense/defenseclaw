@@ -52,6 +52,9 @@ func main() {
 		os.Exit(secretclient.Run(os.Args[3:], os.Stdout, os.Stderr))
 	}
 	initgc.Restore()
+	if handled, code := runDarwinHookQuarantine(os.Args[1:]); handled {
+		os.Exit(code)
+	}
 	// An elevated per-user run creates its files as its user, as the CLI
 	// does (GAP-0063); before anything below writes or starts a process.
 	managed.UseCurrentUserAsWindowsDefaultOwner(os.Args[1:])

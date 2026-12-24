@@ -42,6 +42,7 @@ import (
 	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/acp"
+	"github.com/defenseclaw/defenseclaw/internal/agentquarantine"
 	"github.com/defenseclaw/defenseclaw/internal/assetfacts"
 	"github.com/defenseclaw/defenseclaw/internal/audit"
 	"github.com/defenseclaw/defenseclaw/internal/config"
@@ -113,6 +114,10 @@ type APIServer struct {
 	hookDeliveryProcessID string
 	// sandboxAuthority is owned by this server and initialized on first use.
 	sandboxAuthority sandboxAuthorityHolder
+	// secureClientQuarantineProjection can replace the installed projection
+	// reader before the server starts, for hook decision tests.
+	secureClientQuarantineProjection func() (agentquarantine.HookProjection, bool)
+	secureClientQuarantineWork       hookWorkCancellation
 	// emergencyStop holds the live lock-free Emergency Stop runtime shared
 	// across hooks, inspect, evaluate, ACP, and loopback admin routes.
 	emergencyStop *EmergencyStopRuntime

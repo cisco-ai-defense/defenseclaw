@@ -530,16 +530,19 @@ fail_response() {
 {{if not .SecureClient}}  copilot_prompt_closed "DefenseClaw blocked this prompt: its check could not complete (sandbox hooks fail closed)."
 {{end}}  exit 2
 }
-{{else}}if [ ! -f "${HOOK_DIR}/{{.TokenFile}}" ] && [ -z "${DEFENSECLAW_GATEWAY_TOKEN:-}" ]; then
+{{else}}{{.SecureClientQuarantineSH}}{{if not .SecureClientQuarantineSH}}if [ ! -f "${HOOK_DIR}/{{.TokenFile}}" ] && [ -z "${DEFENSECLAW_GATEWAY_TOKEN:-}" ]; then
   defenseclaw_log_hook_failure copilot copilot-hook "missing gateway token" transport "$FAIL_MODE" "$(defenseclaw_hook_delivery_outcome response "$FAIL_MODE")"
   echo "defenseclaw: missing gateway token{{if .SecureClient}}, allowing copilot tool{{end}}" >&2
   {{$failure}}
 fi
 
-{{if .SecureClient}}PAYLOAD="$(defenseclaw_read_stdin_capped "$(defenseclaw_hook_delivery_outcome response "$FAIL_MODE")")" || {
+{{end}}{{if .SecureClient}}PAYLOAD="$(defenseclaw_read_stdin_capped "$(defenseclaw_hook_delivery_outcome response "$FAIL_MODE")")" || {
 {{else}}defenseclaw_read_hook_stdin PAYLOAD response "$FAIL_MODE" || {
 {{end}}  _DC_STDIN_RC=$?
-{{if and (not .Managed) (not .Sandbox)}}  defenseclaw_close_during_install
+{{if .SecureClientQuarantineSH}}  if [ "$_DC_STDIN_RC" = 3 ]; then
+    defenseclaw_secure_client_quarantine --oversized "$PAYLOAD" copilot "$COPILOT_HOOK_EVENT" && exit 0
+  fi
+{{end}}{{if and (not .Managed) (not .Sandbox)}}  defenseclaw_close_during_install
   if defenseclaw_prepare_oversized_stdin "$_DC_STDIN_RC"; then
     : # the normal gateway path judges the bounded review payload
   else
@@ -549,7 +552,13 @@ fi
 {{if and (not .Managed) (not .Sandbox)}}  fi
 {{end}}
 }
-API_ADDR="{{.APIAddr}}"
+{{if .SecureClientQuarantineSH}}if [ ! -f "${HOOK_DIR}/{{.TokenFile}}" ] && [ -z "${DEFENSECLAW_GATEWAY_TOKEN:-}" ]; then
+  defenseclaw_secure_client_quarantine copilot "$PAYLOAD" "$COPILOT_HOOK_EVENT" && exit 0
+  defenseclaw_log_hook_failure copilot copilot-hook "missing gateway token" transport "$FAIL_MODE" "$(defenseclaw_hook_delivery_outcome response "$FAIL_MODE")"
+  echo "defenseclaw: missing gateway token, allowing copilot tool" >&2
+  {{$failure}}
+fi
+{{end}}API_ADDR="{{.APIAddr}}"
 if [ "{{if .ScopedToken}}1{{else}}0{{end}}" = "1" ]; then
   DEFENSECLAW_GATEWAY_TOKEN=
   if [ -f "${HOOK_DIR}/{{.TokenFile}}" ]; then
@@ -565,7 +574,8 @@ API_TOKEN="${DEFENSECLAW_GATEWAY_TOKEN:-}"
 unset DEFENSECLAW_GATEWAY_TOKEN
 
 fail_unreachable() {
-{{if and (not .Managed) (not .Sandbox)}}  copilot_per_user_install_block "$1" transport || true
+{{if .SecureClientQuarantineSH}}  defenseclaw_secure_client_quarantine copilot "${PAYLOAD:-}" "$COPILOT_HOOK_EVENT" && exit 0
+{{end}}{{if and (not .Managed) (not .Sandbox)}}  copilot_per_user_install_block "$1" transport || true
 {{end}}{{if and (not .Managed) (not .Sandbox)}}  defenseclaw_close_during_install
 {{end}}{{if .Managed}}  defenseclaw_log_hook_failure copilot copilot-hook "$1" transport "$FAIL_MODE" "$(defenseclaw_hook_delivery_outcome response "$FAIL_MODE")"
 {{else}}  defenseclaw_log_hook_delivery_failure copilot copilot-hook "$1" transport "$FAIL_MODE"
@@ -589,7 +599,8 @@ fail_unreachable() {
 {{end}}}
 
 fail_response() {
-{{if and (not .Managed) (not .Sandbox)}}  copilot_per_user_install_block "$1" response || true
+{{if .SecureClientQuarantineSH}}  defenseclaw_secure_client_quarantine copilot "${PAYLOAD:-}" "$COPILOT_HOOK_EVENT" && exit 0
+{{end}}{{if and (not .Managed) (not .Sandbox)}}  copilot_per_user_install_block "$1" response || true
 {{end}}{{if and (not .Managed) (not .Sandbox)}}  defenseclaw_close_during_install
 {{end}}  defenseclaw_log_hook_failure copilot copilot-hook "$1" response "$FAIL_MODE" "$(defenseclaw_hook_delivery_outcome response "$FAIL_MODE")"
   echo "defenseclaw: copilot hook error: $1" >&2
@@ -766,7 +777,8 @@ fi
 {{end}}if [ -n "$UNPARSED_WARNING" ]; then
   printf 'defenseclaw: %s\n' "$UNPARSED_WARNING" >&2
 fi
-if [ -n "$OUTPUT" ] && [ "$OUTPUT" != "null" ]; then
+{{if .SecureClientQuarantineSH}}defenseclaw_secure_client_quarantine --reply "$PAYLOAD" "$RESULT" copilot "$COPILOT_HOOK_EVENT" && exit 0
+{{end}}if [ -n "$OUTPUT" ] && [ "$OUTPUT" != "null" ]; then
   echo "$OUTPUT"
 fi
 exit 0
