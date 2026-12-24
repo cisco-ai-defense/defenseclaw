@@ -2330,6 +2330,7 @@ func (a *APIServer) inspectMessageContent(ctx context.Context, req *ToolInspectR
 	if !req.blockMessageEchoNormalized && (req.Direction == "response" || req.Direction == "tool_result") {
 		content = withoutBlockMessageEcho(a.decisionConfig(ctx), req.Connector, content)
 	}
+	content = a.withoutSteeringEcho(ctx, req.Connector, content)
 	if content == "" {
 		return &ToolInspectVerdict{Action: "allow", Severity: "NONE", Findings: []string{}}
 	}

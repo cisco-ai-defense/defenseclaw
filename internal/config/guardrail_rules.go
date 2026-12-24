@@ -533,6 +533,33 @@ func (c *Config) EffectiveRulesForConnector(connector string) []GuardrailRulesCo
 	return layers
 }
 
+// SteeringEnabledForConnector reports whether corrective steering is on for
+// the connector: the narrowest guardrail.rules layer that sets
+// steering_enabled decides, and steering is off when none does.
+func (c *Config) SteeringEnabledForConnector(connector string) bool {
+	enabled := false
+	for _, layer := range c.EffectiveRulesForConnector(connector) {
+		if layer.SteeringEnabled != nil {
+			enabled = *layer.SteeringEnabled
+		}
+	}
+	return enabled
+}
+
+// ScanRulesForConnector is EffectiveRulesForConnector without the steering
+// fields, which change what an agent is told and never what a scan finds:
+// the layers a scan outside the gateway's composed pack applies.
+func (c *Config) ScanRulesForConnector(connector string) []GuardrailRulesConfig {
+	var layers []GuardrailRulesConfig
+	for _, layer := range c.EffectiveRulesForConnector(connector) {
+		layer.SteeringEnabled, layer.Steering = nil, nil
+		if !layer.IsZero() {
+			layers = append(layers, layer)
+		}
+	}
+	return layers
+}
+
 // Cisco AI Defense trust levels (guardrail.cisco_trust_level).
 const (
 	CiscoTrustFull     = "full"

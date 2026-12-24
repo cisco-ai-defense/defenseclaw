@@ -221,6 +221,9 @@ type agentHookResponse struct {
 	// KernelBlocksTold are the ids of the kernel denials the answer told the
 	// agent of, for the audit row (kernel_blocks_told); never on the wire.
 	KernelBlocksTold []string `json:"-"`
+	// SteeringIDs are the ids of the steering entries the answer carried,
+	// for the audit row (steering_ids); never on the wire.
+	SteeringIDs []string `json:"-"`
 	// FailedOpen marks a failed check that Secure Client's fail-open contract
 	// answered with an allow: no policy verdict. Never on the wire.
 	FailedOpen bool `json:"-"`
@@ -1393,6 +1396,9 @@ func (a *APIServer) handleAgentHook(connectorName string) http.HandlerFunc {
 		}
 		if len(resp.KernelBlocksTold) > 0 {
 			auditExtra = mergeHookEnvelopeExtra(auditExtra, map[string]string{kernelBlocksToldExtra: strings.Join(resp.KernelBlocksTold, ",")})
+		}
+		if len(resp.SteeringIDs) > 0 {
+			auditExtra = mergeHookEnvelopeExtra(auditExtra, map[string]string{steeringIDsExtra: strings.Join(resp.SteeringIDs, ",")})
 		}
 		sandboxReceipt := a.wantsSandboxHookReceipt(ctx, connectorName, req.HookEventName, resp) &&
 			(!req.SuppressCorrelationEmit || req.CorrelationUnavailable)

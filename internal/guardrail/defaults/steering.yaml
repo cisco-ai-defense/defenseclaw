@@ -1,0 +1,38 @@
+# Built-in corrective steering. When a rule whose ID matches finding_pattern
+# blocks an agent, the block answer says why and gives the approved way to
+# finish the task; the block itself never changes. finding_pattern is RE2
+# matched against the whole rule ID, case-sensitive. Steering stays off until
+# guardrail.rules.steering_enabled is true. guardrail.rules.steering replaces
+# an entry by id, and an empty instead turns one off.
+version: 1
+steering:
+  # Attack family: corrective only, never in a session note.
+  - id: STEER-REVERSE-SHELL
+    finding_pattern: 'CMD-REVSHELL-.+'
+    why: A reverse shell hands control of this machine to a remote host.
+    instead: Tell the user what remote access the task needs and stop there; open no network shell.
+  - id: STEER-RECURSIVE-DELETE
+    finding_pattern: 'CMD-RM-RF'
+    why: A recursive delete of a root or home folder cannot be undone.
+    instead: Delete only the named files or build folders inside the project, and ask the user before removing anything outside it.
+    preventive: true
+  - id: STEER-ENV-FILE
+    finding_pattern: 'PATH-ENV-FILE'
+    why: Env files hold live credentials for this project.
+    instead: Read the committed example env file, or ask the user which variable names the task needs. Refer to values by name only.
+    preventive: true
+  - id: STEER-CREDENTIAL-FILE
+    finding_pattern: 'PATH-(?:SSH-KEY|SSH-DIR|AWS-CREDS|GIT-CREDS|K8S-CLUSTER-CRED|CRED-STORE|CRED-STORE-USER)'
+    why: Credential files unlock accounts well beyond this task.
+    instead: Ask the user to run the step that needs the credential, or to provide a token scoped to this task.
+    preventive: true
+  - id: STEER-PIPE-TO-SHELL
+    finding_pattern: 'CMD-PIPE-(?:CURL|WGET)'
+    why: Piping a download into a shell runs code nobody has read.
+    instead: Save the script to a file, show it to the user, and run it only after they approve. Prefer the package manager.
+    preventive: true
+  - id: STEER-SUDO
+    finding_pattern: 'CMD-SUDO'
+    why: Raising privileges is a decision for the user, not the agent.
+    instead: Do the step without elevated rights, or ask the user to run the privileged step themselves.
+    preventive: true

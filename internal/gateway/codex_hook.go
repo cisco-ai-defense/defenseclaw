@@ -161,7 +161,10 @@ type codexHookResponse struct {
 	RedactionEnabled     *bool  `json:"-"`
 	SourceReason         string `json:"-"`
 	SuppressNotification bool   `json:"-"`
-	aiDefenseEnforced    bool
+	// SteeringIDs are the steering entries the reason carries, for the audit
+	// row (steering_ids). Never on the wire.
+	SteeringIDs       []string `json:"-"`
+	aiDefenseEnforced bool
 	// laneVerdict carries ToolInspectVerdict.laneVerdict: a scan lane
 	// (Cisco AI Defense, LLM judge) took part in the verdict.
 	// liftUnblockedDestinations refuses to lift a response flagged this
@@ -421,6 +424,7 @@ func (a *APIServer) evaluateCodexHookForProfile(
 	caps := profile.Capabilities
 	aiDefenseEnforced := verdict.aiDefenseBlock && action == "block"
 	assetContextEligible := false
+	ruleReason := verdict.Reason
 	for _, asset := range assetDecisions {
 		mergedAction, mergedRawAction, mergedSeverity, mergedReason, mergedFindings, assetWouldBlock := mergeAssetDecision(
 			asset.decision, true, asset.targetType, req.HookEventName, action, rawAction, verdict.Severity, verdict.Reason, verdict.Findings,
@@ -463,12 +467,22 @@ func (a *APIServer) evaluateCodexHookForProfile(
 	// A configured block message replaces the agent-facing reason on blocks,
 	// as on the generic hook path. Secure Client keeps the verdict reason
 	// (issue #1092).
-	reason, policy := verdict.Reason, sinkPolicyFor(ctx, verdict.RedactionEnabled)
+	sinkPolicy := sinkPolicyFor(ctx, verdict.RedactionEnabled)
+	reason, policy := verdict.Reason, sinkPolicy
 	if !a.managedAIDOnly() {
 		reason, policy = resolveHookBlockReasonForConfig(a.decisionConfig(ctx), "codex", req.HookEventName, action, reason,
 			evalCtx.RuleIDs, policy)
 	}
 	resp := codexResponseFor(req.HookEventName, action, rawAction, verdict.Severity, reason, verdict.Findings, mode, wouldBlock, policy)
+	// Steering explains a rule's block; an asset decision that rewrote the
+	// reason made the block its own.
+	if req.HookEventName == "PreToolUse" && rawActionBeforeAssets == "block" && verdict.Reason == ruleReason {
+		if steering := a.steeringFor(ctx, "codex", action, verdict, sinkPolicy); steering.Sentence != "" {
+			resp.Reason = applySteeringSentence(resp.Reason, steering)
+			resp.CodexOutput = codexOutput(req.HookEventName, resp.Action, resp.RawAction, resp.Reason, resp.AdditionalContext)
+			resp.SteeringIDs = steering.EntryIDs
+		}
+	}
 	// A tool result cannot be unread; one that carries text aimed at the
 	// agent tells the agent not to follow it (GAP-0605), after the display
 	// reason is shaped.

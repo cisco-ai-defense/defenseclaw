@@ -74,6 +74,10 @@ type RulePack struct {
 	// defaults" — explicitly different from an empty struct, which
 	// would override every field to empty.
 	LocalPatterns *LocalPatterns
+	// Steering is the built-in defaults/steering.yaml with every
+	// guardrail.rules.steering layer laid over it. Summary leaves it out:
+	// steering changes what an agent is told, never a verdict.
+	Steering *SteeringConfig
 	// filesDigest is FilesDigest, set by LoadRulePack.
 	filesDigest string
 	// manifestDigest is the sha256 of the pack's defenseclaw-pack.json, ""
@@ -82,6 +86,7 @@ type RulePack struct {
 	manifestDigest  string
 	manifestPosture string
 	compilation     *rulePackCompilation
+	steeringIndex   *lazySteeringIndex
 }
 
 // rulePackCompilation is shared by a loaded pack and its in-memory variants.
@@ -621,9 +626,16 @@ func (rp *RulePack) Posture() string {
 
 func loadEmbeddedRulePack() (*RulePack, error) {
 	rp := &RulePack{
-		JudgeConfigs: make(map[string]*JudgeYAML, len(knownJudgeNames)),
-		compilation:  &rulePackCompilation{patterns: make(map[string]*regexp.Regexp)},
+		JudgeConfigs:  make(map[string]*JudgeYAML, len(knownJudgeNames)),
+		compilation:   &rulePackCompilation{patterns: make(map[string]*regexp.Regexp)},
+		steeringIndex: &lazySteeringIndex{},
 	}
+
+	steering, err := decodeEmbeddedYAML[SteeringConfig]("steering.yaml")
+	if err != nil {
+		return nil, err
+	}
+	rp.Steering = steering
 
 	suppressions, err := decodeEmbeddedYAML[SuppressionsConfig]("suppressions.yaml")
 	if err != nil {
