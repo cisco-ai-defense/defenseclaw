@@ -215,7 +215,7 @@ func TestSteeringExcludedDeploymentsKeepTheirAnswer(t *testing.T) {
 	steerable := &ToolInspectVerdict{Action: "block", Severity: "CRITICAL",
 		DetailedFindings: []RuleFinding{{RuleID: "CMD-RM-RF", Severity: "CRITICAL"}}}
 	api, ctx := steeringCodexAPI(t, steeringTestConfig(&on))
-	if got := api.steeringFor(ctx, "codex", "block", steerable, redaction.SinkPolicyDefault); len(got.EntryIDs) != 1 {
+	if got := api.steeringFor(ctx, "codex", steerBlock, steerable, redaction.SinkPolicyDefault); len(got.EntryIDs) != 1 {
 		t.Fatalf("per-user control: steering %+v", got)
 	}
 	type deployment struct {
@@ -262,7 +262,7 @@ func TestSteeringExcludedDeploymentsKeepTheirAnswer(t *testing.T) {
 				return api, ctx
 			}
 			onAPI, onCtx := build(&on)
-			if got := onAPI.steeringFor(onCtx, "codex", "block", steerable, d.sink); got.Sentence != "" || got.EntryIDs != nil {
+			if got := onAPI.steeringFor(onCtx, "codex", steerBlock, steerable, d.sink); got.Sentence != "" || got.EntryIDs != nil {
 				t.Fatalf("steeringFor = %+v, want nothing", got)
 			}
 			if d.sink != redaction.SinkPolicyDefault {

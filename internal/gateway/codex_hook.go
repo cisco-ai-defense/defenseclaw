@@ -474,10 +474,10 @@ func (a *APIServer) evaluateCodexHookForProfile(
 			evalCtx.RuleIDs, policy)
 	}
 	resp := codexResponseFor(req.HookEventName, action, rawAction, verdict.Severity, reason, verdict.Findings, mode, wouldBlock, policy)
-	// Steering explains a rule's block; an asset decision that rewrote the
-	// reason made the block its own.
-	if req.HookEventName == "PreToolUse" && rawActionBeforeAssets == "block" && verdict.Reason == ruleReason {
-		if steering := a.steeringFor(ctx, "codex", action, verdict, sinkPolicy); steering.Sentence != "" {
+	// Steering explains the verdict's block; an asset decision that rewrote
+	// the reason made the block its own.
+	if req.HookEventName == "PreToolUse" && action == "block" && rawActionBeforeAssets == "block" && verdict.Reason == ruleReason {
+		if steering := a.steeringFor(ctx, "codex", steerBlock, verdict, sinkPolicy); steering.Sentence != "" {
 			resp.Reason = applySteeringSentence(resp.Reason, steering)
 			resp.CodexOutput = codexOutput(req.HookEventName, resp.Action, resp.RawAction, resp.Reason, resp.AdditionalContext)
 			resp.SteeringIDs = steering.EntryIDs

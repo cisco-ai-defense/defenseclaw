@@ -18,58 +18,201 @@ import (
 	"strings"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
+	"github.com/defenseclaw/defenseclaw/internal/emergencystop"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail"
 	"github.com/defenseclaw/defenseclaw/internal/redaction"
 )
 
-// Corrective steering: a rule block tells the agent why it was stopped and
-// the approved way to finish its task (the pack's steering entries,
-// guardrail.SteeringIndex). The block itself never changes. It is off until
-// guardrail.rules.steering_enabled turns it on, and a managed deployment,
-// a sandbox and a non-default sink keep today's answers.
+// Corrective steering: an answer that stops or flags an action tells the
+// agent why and the approved way to finish its task (the pack's steering
+// entries, guardrail.SteeringIndex). The verdict itself never changes. It is
+// off until guardrail.rules.steering_enabled turns it on, and a managed
+// deployment and a non-default sink keep today's answers.
 
 // steeringNoRetry takes the place of agentBlockNoRetry in a block that
 // carries steering.
 const steeringNoRetry = "Do not retry or test the blocked action. The task is still allowed. Instead:"
 
-// maxSteeringSentenceBytes bounds the steering of one answer; an entry that
-// does not fit whole is left out.
-const maxSteeringSentenceBytes = 512
-
 // steeringIDsExtra is the audit extra key naming the steering entries an
 // answer carried. The entries' text stays in the pack.
 const steeringIDsExtra = "steering_ids"
 
-// steeringResult is the steering one block answer carries.
-type steeringResult struct {
-	Sentence string
-	EntryIDs []string
+// steeringOutcome is what the answer that carries steering did with the
+// action; it picks the wording.
+type steeringOutcome uint8
+
+const (
+	// steerBlock stops a call before it runs.
+	steerBlock steeringOutcome = iota
+	// steerBlockAfterTool flags a call that already ran.
+	steerBlockAfterTool
+	// steerNoticeBlock tells the agent in a notice that a request must not
+	// be carried out.
+	steerNoticeBlock
+	// steerSandboxBlock is a sandbox verdict, whose first sentence its
+	// parsers read.
+	steerSandboxBlock
+	// steerPromptBlock stops the person's own prompt; the person reads it.
+	steerPromptBlock
+	// steerConfirm asks the user to approve the call.
+	steerConfirm
+	// steerAdvisory is an alert or an observe-mode answer: the action ran.
+	steerAdvisory
+)
+
+// steeringWording is how one outcome words its steering: the reasons when
+// whys, then lead (stopLead when the block ends the task), then what to do
+// instead, within maxBytes. An entry that does not fit whole is left out.
+type steeringWording struct {
+	whys           bool
+	lead, stopLead string
+	// firstOnly keeps only the first entry.
+	firstOnly bool
+	// replacesNoRetry puts the sentence in the place of agentBlockNoRetry;
+	// otherwise it follows the answer's text.
+	replacesNoRetry bool
+	maxBytes        int
 }
 
-// steeringFor is the steering of a block of connector's call: none outside
-// a per-user deployment, with steering off, without a composed pack, or
-// when no rule decided the block.
-func (a *APIServer) steeringFor(ctx context.Context, connector, action string, verdict *ToolInspectVerdict, policy redaction.SinkPolicy) steeringResult {
+const steeringStop = "Do not retry or test the blocked action. Instead:"
+
+var steeringWordings = map[steeringOutcome]steeringWording{
+	steerBlock:          {whys: true, lead: steeringNoRetry, stopLead: steeringStop, replacesNoRetry: true, maxBytes: 512},
+	steerBlockAfterTool: {whys: true, lead: "Do not repeat the call. The task is still allowed. Instead:", stopLead: steeringStop, maxBytes: 512},
+	steerNoticeBlock:    {whys: true, lead: steeringNoRetry, stopLead: steeringStop, replacesNoRetry: true, maxBytes: 512},
+	steerSandboxBlock:   {whys: true, lead: steeringNoRetry, stopLead: steeringStop, maxBytes: 512},
+	steerPromptBlock:    {whys: true, lead: "You can still finish the task. Instead:", stopLead: "Instead:", maxBytes: 512},
+	steerConfirm:        {lead: "Approved alternative:", firstOnly: true, maxBytes: 256},
+	steerAdvisory:       {whys: true, lead: "The approved path:", maxBytes: 512},
+}
+
+// steeringResult is the steering one answer carries.
+type steeringResult struct {
+	Sentence string
+	// EntryIDs are the entry IDs, or the source, the sentence came from.
+	EntryIDs []string
+	outcome  steeringOutcome
+}
+
+// steeringSourceByFinding is the source of a block a finding marks: the
+// finding names what made the call a block, so its source steers the answer
+// even when rule findings ride along.
+var steeringSourceByFinding = map[string]guardrail.SteeringSource{
+	"STATIC-BLOCK":                   guardrail.SourceBlockList,
+	emergencystop.RuleID:             guardrail.SourceEmergencyStop,
+	hookOversizeUninspectedRuleID:    guardrail.SourceOversize,
+	hookPayloadTooLargeRuleID:        guardrail.SourceOversize,
+	"INSPECT-INTERNAL-ERROR":         guardrail.SourceEvaluationFault,
+	toolPolicyLookupErrorFinding:     guardrail.SourceEvaluationFault,
+	"TRIAGE-EVALUATION-FAULT":        guardrail.SourceEvaluationFault,
+	cascadePolicyErrorID:             guardrail.SourceEvaluationFault,
+	judgeUnavailableFinding:          guardrail.SourceJudgeUnavailable,
+	escalatedJudgeUnavailableFinding: guardrail.SourceJudgeUnavailable,
+	cascadeNoVerdictID:               guardrail.SourceCascadeReview,
+	cascadeUnknownFloorID:            guardrail.SourceCascadeReview,
+}
+
+// steeringIndexFor is the steering index of connector's pack when its
+// answers may carry steering, else nil.
+func (a *APIServer) steeringIndexFor(ctx context.Context, connector string, policy redaction.SinkPolicy) *guardrail.SteeringIndex {
 	cfg := a.decisionConfig(ctx)
-	if !a.steeringDeployment(cfg) || policy != redaction.SinkPolicyDefault || isSandboxHookRequest(ctx) {
+	if !a.steeringDeployment(cfg) || policy != redaction.SinkPolicyDefault || !cfg.SteeringEnabledForConnector(connector) {
+		return nil
+	}
+	return steeringIndexOf(a.connectorRulePack(ctx, connector))
+}
+
+// steeringFor is the steering of an answer on connector's call: the source
+// of a block a source decided, else the entries of the rules that decided
+// it. A source steers blocks only. A sandbox call carries steering only as a
+// sandbox verdict.
+func (a *APIServer) steeringFor(ctx context.Context, connector string, outcome steeringOutcome, verdict *ToolInspectVerdict, policy redaction.SinkPolicy) steeringResult {
+	if verdict == nil || isSandboxHookRequest(ctx) != (outcome == steerSandboxBlock) {
 		return steeringResult{}
 	}
-	if action != "block" || verdict == nil || !cfg.SteeringEnabledForConnector(connector) {
-		return steeringResult{}
-	}
-	index := steeringIndexOf(a.connectorRulePack(ctx, connector))
+	index := a.steeringIndexFor(ctx, connector, policy)
 	if index == nil {
 		return steeringResult{}
 	}
-	ruleIDs := steeringRuleIDs(verdict)
-	if len(ruleIDs) == 0 {
-		return steeringResult{}
+	if source, ok := steeringSourceOf(verdict); ok {
+		if outcome == steerConfirm || outcome == steerAdvisory {
+			return steeringResult{}
+		}
+		return sourceSteering(index, outcome, source)
 	}
-	return steeringWording(index.Corrective(ruleIDs))
+	return steeringWordingFor(outcome, index.Corrective(steeringRuleIDs(verdict, outcome)), true)
 }
 
-// steeringDeployment reports a deployment whose block answers may carry
-// steering: a per-user one. The managed profiles keep their pinned wording.
+// sourceSteeringFor is the steering of a block from source, for a producer
+// that knows where its block comes from.
+func (a *APIServer) sourceSteeringFor(ctx context.Context, connector string, outcome steeringOutcome, source guardrail.SteeringSource, policy redaction.SinkPolicy) steeringResult {
+	if isSandboxHookRequest(ctx) != (outcome == steerSandboxBlock) {
+		return steeringResult{}
+	}
+	index := a.steeringIndexFor(ctx, connector, policy)
+	if index == nil {
+		return steeringResult{}
+	}
+	return sourceSteering(index, outcome, source)
+}
+
+// steeringSessionNote is the note a session of connector may get before any
+// block, empty when steering is off for it.
+func (a *APIServer) steeringSessionNote(ctx context.Context, connector string) string {
+	if isSandboxHookRequest(ctx) {
+		return ""
+	}
+	return a.steeringIndexFor(ctx, connector, redaction.SinkPolicyDefault).SessionNote()
+}
+
+func sourceSteering(index *guardrail.SteeringIndex, outcome steeringOutcome, source guardrail.SteeringSource) steeringResult {
+	steering, ok := index.Source(source)
+	if !ok {
+		return steeringResult{}
+	}
+	entry := guardrail.SteeringEntry{ID: string(source), Why: steering.Why, Instead: steering.Instead}
+	return steeringWordingFor(outcome, []guardrail.SteeringEntry{entry}, steering.Continues())
+}
+
+// steeringSourceOf is the source that decided verdict, if one did. A source
+// whose answer already says what to do next is "".
+func steeringSourceOf(verdict *ToolInspectVerdict) (guardrail.SteeringSource, bool) {
+	if verdict.uninspectedRaised {
+		return guardrail.SourceOversize, true
+	}
+	if slices.Contains(verdict.Findings, "MCP-BLOCK") {
+		return mcpBlockSteeringSource(verdict.Reason), true
+	}
+	findings := slices.Clone(verdict.Findings)
+	for _, finding := range verdict.DetailedFindings {
+		findings = append(findings, finding.RuleID)
+	}
+	for _, finding := range findings {
+		if source, ok := steeringSourceByFinding[steeringRuleID(finding)]; ok {
+			return source, true
+		}
+	}
+	return "", false
+}
+
+// mcpBlockSteeringSource is the source of an MCP-BLOCK verdict, told apart
+// by its reason's fixed wording: a failed lookup, a server its install
+// admission rejected (a refused launcher's answer already says how to fix
+// it), or an operator's block.
+func mcpBlockSteeringSource(reason string) guardrail.SteeringSource {
+	switch {
+	case strings.Contains(reason, mcpBlockCheckFailed):
+		return guardrail.SourceEvaluationFault
+	case strings.Contains(agentMCPAdmissionSubject(reason), mcpLauncherRefusalCause):
+		return ""
+	case agentMCPAdmissionPattern.MatchString(reason):
+		return guardrail.SourceMCPAdmission
+	}
+	return guardrail.SourceBlockList
+}
+
+// steeringDeployment reports a deployment whose answers may carry steering:
+// a per-user one. The managed profiles keep their pinned wording.
 func (a *APIServer) steeringDeployment(cfg *config.Config) bool {
 	return cfg.PerUserDeployment() && !a.managedAIDOnly() &&
 		!managedEnterpriseActive.Load() && !standaloneEnterpriseActive.Load()
@@ -88,45 +231,60 @@ func steeringIndexOf(pack *guardrail.RulePack) *guardrail.SteeringIndex {
 	return index
 }
 
-// steeringRuleIDs are the rules whose findings decided a block, most severe
-// first. A block a scan lane (Cisco AI Defense, the LLM judge) or the
-// uninspected marker took part in has none: no rule's steering explains it.
-func steeringRuleIDs(verdict *ToolInspectVerdict) []string {
-	if verdict.laneVerdict || verdict.aiDefenseBlock || verdict.uninspectedRaised {
-		return nil
-	}
-	var enforcing []RuleFinding
+// steeringRuleIDs are the rules whose findings decided the verdict, most
+// severe first: those that may enforce, and on an alert or confirm also the
+// advisory ones. A scan lane's finding (the judge, judge triage, Cisco AI
+// Defense, the task-scope floor) names its rule before a ":".
+func steeringRuleIDs(verdict *ToolInspectVerdict, outcome steeringOutcome) []string {
+	advisory := outcome == steerAdvisory || outcome == steerConfirm
+	var deciding []RuleFinding
 	for _, finding := range verdict.DetailedFindings {
-		if finding.RuleID != "" && finding.contributesToEnforcement() {
-			enforcing = append(enforcing, finding)
+		if finding.RuleID != "" && (finding.contributesToEnforcement() || (advisory && finding.contributesToAlertOnly())) {
+			deciding = append(deciding, finding)
 		}
 	}
-	slices.SortStableFunc(enforcing, func(x, y RuleFinding) int {
+	slices.SortStableFunc(deciding, func(x, y RuleFinding) int {
 		return guardrailSeverityRank(y.Severity) - guardrailSeverityRank(x.Severity)
 	})
 	var ids []string
-	for _, finding := range enforcing {
-		if !slices.Contains(ids, finding.RuleID) {
-			ids = append(ids, finding.RuleID)
+	for _, finding := range deciding {
+		if id := steeringRuleID(finding.RuleID); !slices.Contains(ids, id) {
+			ids = append(ids, id)
 		}
 	}
 	return ids
 }
 
-// steeringWording is the steering sentence of entries: their reasons, then
-// steeringNoRetry, then what to do instead. Entries that would pass
-// maxSteeringSentenceBytes are left out whole.
-func steeringWording(entries []guardrail.SteeringEntry) steeringResult {
-	var result steeringResult
+// steeringRuleID is the rule ID of a finding, without the detail a scan lane
+// adds after ":".
+func steeringRuleID(finding string) string {
+	id, _, _ := strings.Cut(finding, ":")
+	return strings.TrimSpace(id)
+}
+
+// steeringWordingFor words entries for outcome.
+func steeringWordingFor(outcome steeringOutcome, entries []guardrail.SteeringEntry, taskContinues bool) steeringResult {
+	wording := steeringWordings[outcome]
+	lead := wording.lead
+	if !taskContinues {
+		lead = wording.stopLead
+	}
+	if lead == "" {
+		return steeringResult{}
+	}
+	result := steeringResult{outcome: outcome}
 	var whys, insteads []string
-	size := len(steeringNoRetry)
+	size := len(lead)
 	for _, entry := range entries {
 		why, instead := steeringClause(entry.Why), steeringClause(entry.Instead)
+		if !wording.whys {
+			why = ""
+		}
 		grow := len(instead) + 1
 		if why != "" {
 			grow += len(why) + 1
 		}
-		if instead == "" || size+grow > maxSteeringSentenceBytes {
+		if instead == "" || size+grow > wording.maxBytes {
 			continue
 		}
 		size += grow
@@ -135,11 +293,14 @@ func steeringWording(entries []guardrail.SteeringEntry) steeringResult {
 		}
 		insteads = append(insteads, instead)
 		result.EntryIDs = append(result.EntryIDs, entry.ID)
+		if wording.firstOnly {
+			break
+		}
 	}
 	if len(insteads) == 0 {
 		return steeringResult{}
 	}
-	result.Sentence = strings.Join(slices.Concat(whys, []string{steeringNoRetry}, insteads), " ")
+	result.Sentence = strings.Join(slices.Concat(whys, []string{lead}, insteads), " ")
 	return result
 }
 
@@ -152,35 +313,48 @@ func steeringClause(text string) string {
 	return text + "."
 }
 
-// applySteeringSentence is where a block answer takes its steering, after
-// the reason is shaped for the agent: the sentence replaces
-// agentBlockNoRetry, or follows a configured block message, which keeps its
-// text.
+// applySteeringSentence is where an answer takes its steering, after its
+// text is shaped for the reader: a block's sentence replaces
+// agentBlockNoRetry; otherwise it follows the text, so a configured block
+// message and a sandbox verdict's first sentence keep their bytes.
 func applySteeringSentence(display string, steering steeringResult) string {
 	if steering.Sentence == "" {
 		return display
 	}
-	if before, after, ok := strings.Cut(display, agentBlockNoRetry); ok {
-		return before + steering.Sentence + after
+	if steeringWordings[steering.outcome].replacesNoRetry {
+		if before, after, ok := strings.Cut(display, agentBlockNoRetry); ok {
+			return before + steering.Sentence + after
+		}
 	}
 	return strings.TrimSpace(display + " " + steering.Sentence)
 }
 
 // withoutSteeringEcho drops steering text from content the agent hands
-// back, as withoutBlockMessageEcho does the block message: a tool result or
-// reply that repeats a block answer must not raise a finding of its own.
-// Each exact text is replaced by a space; the rest is still scanned.
+// back, as withoutBlockMessageEcho does the block message: a tool call,
+// tool result or reply that repeats an answer or the session note must not
+// raise a finding of its own. Each exact text is replaced by a space; the
+// rest is still scanned.
 func (a *APIServer) withoutSteeringEcho(ctx context.Context, connector, content string) string {
-	cfg := a.decisionConfig(ctx)
-	if content == "" || !a.steeringDeployment(cfg) || !cfg.SteeringEnabledForConnector(connector) {
+	if content == "" {
 		return content
 	}
-	index := steeringIndexOf(a.connectorRulePack(ctx, connector))
+	index := a.steeringIndexFor(ctx, connector, redaction.SinkPolicyDefault)
 	if index == nil {
 		return content
 	}
-	for _, text := range append(index.Texts(), steeringNoRetry) {
+	for _, text := range append(index.Texts(), steeringLeads()...) {
 		content = strings.ReplaceAll(content, text, " ")
 	}
 	return content
+}
+
+// steeringLeads are the fixed sentences of the wordings, longest first.
+func steeringLeads() []string {
+	var out []string
+	for _, wording := range steeringWordings {
+		out = append(out, wording.lead, wording.stopLead)
+	}
+	out = slices.DeleteFunc(out, func(text string) bool { return len(text) < guardrail.MinSteeringTextBytes })
+	slices.SortFunc(out, func(a, b string) int { return len(b) - len(a) })
+	return slices.Compact(out)
 }
