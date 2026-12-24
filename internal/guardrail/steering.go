@@ -56,6 +56,9 @@ type SteeringEntry struct {
 	// Preventive marks an entry the session note carries. One without a
 	// finding_pattern is advice only: the note line is all it does.
 	Preventive bool `yaml:"preventive,omitempty" json:"preventive,omitempty"`
+	// turnsOffNothing marks an opt-out composeSteering kept because no entry
+	// has its ID, so that the index reports it.
+	turnsOffNothing bool
 }
 
 // SteeringSource is where a block that carries no rule ID comes from.
@@ -424,15 +427,22 @@ func sessionNoteLineOf(entry SteeringEntry) string {
 	return "- " + cmp.Or(strings.TrimSpace(entry.Note), strings.TrimSpace(entry.Instead))
 }
 
+// builtinSteeringEntries are the entries of defaults/steering.yaml.
+var builtinSteeringEntries = sync.OnceValue(func() []SteeringEntry {
+	cfg, err := decodeEmbeddedYAML[SteeringConfig](SteeringFile)
+	if err != nil {
+		return nil
+	}
+	return cfg.Entries
+})
+
 // builtinSessionNoteLines maps the ID of each built-in preventive entry to
 // its note line, the accident groups and general preferences every note keeps.
 var builtinSessionNoteLines = sync.OnceValue(func() map[string]string {
 	lines := map[string]string{}
-	if cfg, err := decodeEmbeddedYAML[SteeringConfig](SteeringFile); err == nil {
-		for _, entry := range cfg.Entries {
-			if entry.Preventive {
-				lines[entry.ID] = sessionNoteLineOf(entry)
-			}
+	for _, entry := range builtinSteeringEntries() {
+		if entry.Preventive {
+			lines[entry.ID] = sessionNoteLineOf(entry)
 		}
 	}
 	return lines
@@ -540,6 +550,9 @@ func checkSteeringTexts(rules []steeringLintRule, fields ...steeringField) strin
 func checkSteeringEntry(entry SteeringEntry, rules []steeringLintRule) (*regexp.Regexp, string) {
 	if !steeringIDPattern.MatchString(entry.ID) {
 		return nil, "id must be 1 to 64 upper-case letters, digits, '_', '.' or '-', starting with a letter or digit"
+	}
+	if entry.turnsOffNothing {
+		return nil, "it has no instead, and no entry has this id to turn off"
 	}
 	if entry.Instead == "" {
 		return nil, "instead is required"
@@ -656,8 +669,9 @@ func appendSteeringLintRules(out []steeringLintRule, rules []RuleDefYAML, valida
 // none, and its session-note line, now with the layer's instead), and one
 // with an empty instead turns that ID off, also when it is of the same layer.
 // A narrower layer turns the ID back on by giving it an instead.
-// One with a malformed ID stays, for the index to report. Source steering
-// comes from the pack only.
+// An opt-out stays, for the index to report, when its ID is malformed or
+// names neither an entry of the pack or a layer nor a built-in one, which a
+// custom pack may have replaced. Source steering comes from the pack only.
 func composeSteering(base *SteeringConfig, layers []Customization) *SteeringConfig {
 	out := &SteeringConfig{Version: 1}
 	if base != nil {
@@ -682,6 +696,10 @@ func composeSteering(base *SteeringConfig, layers []Customization) *SteeringConf
 			sameID := func(e SteeringEntry) bool { return e.ID == entry.ID }
 			if strings.TrimSpace(entry.Instead) == "" && steeringIDPattern.MatchString(entry.ID) {
 				front = slices.DeleteFunc(front, sameID)
+				if _, ok := known[entry.ID]; !ok && !slices.ContainsFunc(builtinSteeringEntries(), sameID) {
+					entry.turnsOffNothing = true
+					front = append(front, entry)
+				}
 				continue
 			}
 			entry.FindingPattern = cmp.Or(entry.FindingPattern, known[entry.ID].FindingPattern)

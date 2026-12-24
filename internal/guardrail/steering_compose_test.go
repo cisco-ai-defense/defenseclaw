@@ -84,3 +84,39 @@ func TestSteeringNarrowerScopeTurnsAnEntryBackOn(t *testing.T) {
 		t.Errorf("CMD-RM-RF steering = %+v, want OPS-DELETE with the narrowest scope's text", got)
 	}
 }
+
+// An opt-out that names no entry changes nothing, so it is reported. One
+// for an entry that is already off, that a custom pack replaced, or that its
+// own scope defined did what the operator asked, so it is not.
+func TestSteeringOptOutThatNamesNoEntryIsReported(t *testing.T) {
+	const instead = "Ask the user which files to delete first."
+	custom, err := LoadRulePack(customPackDir(t, customSteeringFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	builtin := loadBundledPack(t, "default")
+	added := []SteeringEntry{{ID: "OPS-DELETE", FindingPattern: "CMD-RM-RF", Instead: instead}}
+	unmatched := func(id string) string {
+		return "steering_invalid " + id + ": it has no instead, and no entry has this id to turn off"
+	}
+	for _, tc := range []struct {
+		name   string
+		base   *RulePack
+		layers [][]SteeringEntry
+		want   []string
+	}{
+		{"misspelled", builtin, [][]SteeringEntry{{{ID: "STEER-SUDDO"}}}, []string{unmatched("STEER-SUDDO")}},
+		{"misspelled in two scopes", builtin, [][]SteeringEntry{{{ID: "STEER-SUDDO"}}, {{ID: "STEER-SUDDO"}}}, []string{unmatched("STEER-SUDDO")}},
+		{"instead forgotten", builtin, [][]SteeringEntry{{{ID: "OPS-DELETE", FindingPattern: "CMD-RM-RF"}}}, []string{unmatched("OPS-DELETE")}},
+		{"built-in entry", builtin, [][]SteeringEntry{{{ID: "STEER-SUDO"}}}, nil},
+		{"already off", builtin, [][]SteeringEntry{{{ID: "STEER-SUDO"}}, {{ID: "STEER-SUDO"}}}, nil},
+		{"wider scope's entry, already off", builtin, [][]SteeringEntry{added, {{ID: "OPS-DELETE"}}, {{ID: "OPS-DELETE"}}}, nil},
+		{"off in the scope that adds it, then again", builtin, [][]SteeringEntry{append(slices.Clone(added), SteeringEntry{ID: "OPS-DELETE"}), {{ID: "OPS-DELETE"}}}, nil},
+		{"custom pack's entry", custom, [][]SteeringEntry{{{ID: "STEER-CUSTOM-DELETE"}}}, nil},
+		{"built-in entry a custom pack replaced", custom, [][]SteeringEntry{{{ID: "STEER-SUDO"}}}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			wantSteeringIssues(t, composedSteering(t, tc.base, tc.layers...), tc.want...)
+		})
+	}
+}
