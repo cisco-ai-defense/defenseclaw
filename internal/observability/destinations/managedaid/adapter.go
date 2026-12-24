@@ -16,6 +16,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -83,8 +84,11 @@ type Config struct {
 	// DeploymentAliases adds deployment.environment and deployment.mode to
 	// the resource (config.ObservabilityV8ManagedAIDDeploymentAliases).
 	DeploymentAliases bool
-	Network           push.NetworkOptions
-	Warnings          push.WarningObserver
+	// DiscoveryV2 sends ai.discovery batches to the AI Defense 2.0 discovery
+	// route (config.ObservabilityV8ManagedAIDDiscoveryV2).
+	DiscoveryV2 bool
+	Network     push.NetworkOptions
+	Warnings    push.WarningObserver
 }
 
 // Adapter is synchronous; the common generation dispatcher owns its bounded
@@ -98,13 +102,34 @@ type Adapter struct {
 	deviceID    string
 	hostname    string
 	contentHash string
+	// discoveryEndpoint is the v2 discovery route on the origin of endpoint,
+	// or empty when this generation sends every batch to endpoint.
+	discoveryEndpoint string
+	// discoveryFallback is set when the v2 route refused a batch (404 or
+	// 403 not_aid2). This adapter then sends ai.discovery to the v1 route
+	// until it is replaced by the next accepted config generation.
+	discoveryFallback atomic.Bool
 
 	cmidReminter
 	closed    atomic.Bool
 	available bool
 }
 
-var _ delivery.Adapter = (*Adapter)(nil)
+var (
+	_ delivery.Adapter    = (*Adapter)(nil)
+	_ delivery.BatchLaner = (*Adapter)(nil)
+)
+
+const (
+	discoveryBucket = "ai.discovery"
+	// discoveryRefusedMessage is the AFS apigateway message on a 403 from the
+	// v2 discovery route for a tenant that is not on AI Defense 2.0.
+	discoveryRefusedMessage = "not_aid2"
+)
+
+// current is the most recently prepared available adapter, which /health
+// reports. A replaced generation that is still draining is not reported.
+var current atomic.Pointer[Adapter]
 
 // New creates no worker, performs no request, and never resolves CMID. An
 // unavailable endpoint or provider is represented by a drop-only adapter so a
@@ -140,11 +165,80 @@ func New(ctx context.Context, source Config, resolver ProviderResolver) (*Adapte
 	} else {
 		endpointOK = false
 	}
-	return &Adapter{
+	discoveryEndpoint := ""
+	if source.DiscoveryV2 && endpointOK {
+		discoveryEndpoint, endpointOK = discoveryIngestEndpoint(endpoint)
+	}
+	adapter := &Adapter{
 		endpoint: endpoint, timeout: timeout, resolver: resolver, builder: builder,
 		client: client, available: endpointOK && resolver != nil && resourceOK && contentHashOK,
 		deviceID: deviceID, hostname: hostname, contentHash: source.ContentHash,
-	}, nil
+		discoveryEndpoint: discoveryEndpoint,
+	}
+	if adapter.available {
+		current.Store(adapter)
+	}
+	return adapter, nil
+}
+
+// discoveryIngestEndpoint replaces only the path of the validated v1 endpoint,
+// so the v2 route shares its origin, client, and network policy.
+func discoveryIngestEndpoint(endpoint string) (string, bool) {
+	parsed, err := url.Parse(endpoint)
+	if err != nil {
+		return "", false
+	}
+	parsed.Path = config.ObservabilityV8ManagedAIDDiscoveryIngestPath
+	parsed.RawPath = ""
+	return parsed.String(), true
+}
+
+// DiscoveryIngestRoute is the route the active managed adapter sends
+// ai.discovery batches to.
+type DiscoveryIngestRoute struct {
+	Path string
+	// Fallback reports that the v2 route refused a batch and this
+	// generation now sends ai.discovery to the v1 route.
+	Fallback bool
+}
+
+// CurrentDiscoveryIngestRoute reports the route of the active managed
+// adapter; ok is false while no managed adapter is available.
+func CurrentDiscoveryIngestRoute() (route DiscoveryIngestRoute, ok bool) {
+	adapter := current.Load()
+	if adapter == nil {
+		return DiscoveryIngestRoute{}, false
+	}
+	if adapter.discoveryEndpoint == "" {
+		return DiscoveryIngestRoute{Path: config.ObservabilityV8ManagedAIDIngestPath}, true
+	}
+	if adapter.discoveryFallback.Load() {
+		return DiscoveryIngestRoute{Path: config.ObservabilityV8ManagedAIDIngestPath, Fallback: true}, true
+	}
+	return DiscoveryIngestRoute{Path: config.ObservabilityV8ManagedAIDDiscoveryIngestPath}, true
+}
+
+// BatchLane keeps ai.discovery records in their own batches while this
+// generation has a v2 discovery route.
+func (adapter *Adapter) BatchLane(identity delivery.RoutingIdentity) string {
+	if adapter == nil || adapter.discoveryEndpoint == "" || identity.Bucket != discoveryBucket {
+		return ""
+	}
+	return discoveryBucket
+}
+
+// discoveryBatch reports whether batch goes to the v2 discovery route. A
+// batch with any other bucket stays on the v1 route.
+func (adapter *Adapter) discoveryBatch(items []delivery.BatchItem) bool {
+	if adapter.discoveryEndpoint == "" || adapter.discoveryFallback.Load() || len(items) == 0 {
+		return false
+	}
+	for index := range items {
+		if items[index].Identity().Bucket != discoveryBucket {
+			return false
+		}
+	}
+	return true
 }
 
 func prepareAuthenticatedTransport(
@@ -260,21 +354,67 @@ func (adapter *Adapter) Deliver(ctx context.Context, batch delivery.Batch) deliv
 	if !validToken(token) {
 		return delivery.DeliveryResult{Outcome: delivery.OutcomeAuthentication}
 	}
-	status, outcome := adapter.post(deadline, body, token)
+	endpoint := adapter.endpoint
+	discovery := adapter.discoveryBatch(items)
+	if discovery {
+		endpoint = adapter.discoveryEndpoint
+	}
+	status, response, token, outcome := adapter.send(deadline, provider, endpoint, body, token)
 	if outcome != "" {
 		return delivery.DeliveryResult{Outcome: outcome}
 	}
-	if status == http.StatusUnauthorized {
-		fresh, outcome := adapter.remint(deadline, provider, token)
-		if outcome != "" {
-			return delivery.DeliveryResult{Outcome: outcome}
-		}
-		status, outcome = adapter.post(deadline, body, fresh)
+	if discovery && discoveryRouteRefused(status, response) {
+		// TODO(#1580): an accepted endpoint config response that changes
+		// nothing returns without a reload, so this adapter keeps v1 until the
+		// next config change or restart. Clear discoveryFallback on every
+		// accepted response once the poller lands; rebase before merge.
+		adapter.discoveryFallback.Store(true)
+		fmt.Fprintf(os.Stderr, "[managedaid] AI DEFENSE discovery route refused status=%d; sending discovery to v1 until the next accepted config\n",
+			status)
+		status, _, _, outcome = adapter.send(deadline, provider, adapter.endpoint, body, token)
 		if outcome != "" {
 			return delivery.DeliveryResult{Outcome: outcome}
 		}
 	}
 	return delivery.DeliveryResult{Outcome: classifyStatus(status)}
+}
+
+// send posts body and, on 401, remints the CMID token once and posts again.
+// It returns the token of the last post.
+func (adapter *Adapter) send(
+	ctx context.Context,
+	provider cloudreg.Provider,
+	endpoint string,
+	body []byte,
+	token string,
+) (int, []byte, string, delivery.DeliveryOutcome) {
+	status, response, outcome := adapter.post(ctx, endpoint, body, token)
+	if outcome != "" || status != http.StatusUnauthorized {
+		return status, response, token, outcome
+	}
+	fresh, outcome := adapter.remint(ctx, provider, token)
+	if outcome != "" {
+		return 0, nil, token, outcome
+	}
+	status, response, outcome = adapter.post(ctx, endpoint, body, fresh)
+	return status, response, fresh, outcome
+}
+
+// discoveryRouteRefused reports a v2 discovery route that is not served (404)
+// or that refuses this tenant as not on AI Defense 2.0 (403 not_aid2). Any
+// other 403 is an authentication failure and keeps its classification.
+func discoveryRouteRefused(status int, response []byte) bool {
+	switch status {
+	case http.StatusNotFound:
+		return true
+	case http.StatusForbidden:
+		var refusal struct {
+			Message string `json:"message"`
+		}
+		return json.Unmarshal(response, &refusal) == nil && refusal.Message == discoveryRefusedMessage
+	default:
+		return false
+	}
 }
 
 func applyManagedCompatibilityRequest(
@@ -347,10 +487,10 @@ func validToken(token string) bool {
 		utf8.ValidString(token) && !strings.ContainsAny(token, "\x00\r\n")
 }
 
-func (adapter *Adapter) post(ctx context.Context, body []byte, token string) (int, delivery.DeliveryOutcome) {
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, adapter.endpoint, bytes.NewReader(body))
+func (adapter *Adapter) post(ctx context.Context, endpoint string, body []byte, token string) (int, []byte, delivery.DeliveryOutcome) {
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
-		return 0, delivery.OutcomePermanentPayload
+		return 0, nil, delivery.OutcomePermanentPayload
 	}
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Accept", "application/json")
@@ -387,12 +527,12 @@ func (adapter *Adapter) post(ctx context.Context, body []byte, token string) (in
 		// without exposing the URL.
 		fmt.Fprintf(os.Stderr, "[managedaid] POST AI DEFENSE bytes=%d elapsed=%s err=%v\n",
 			len(body), time.Since(postStart), sanitizeTransportError(err))
-		return 0, classifyTransportError(err, wrote.Load())
+		return 0, nil, classifyTransportError(err, wrote.Load())
 	}
 	if response == nil {
 		fmt.Fprintf(os.Stderr, "[managedaid] POST AI DEFENSE bytes=%d elapsed=%s status=nil\n",
 			len(body), time.Since(postStart))
-		return 0, delivery.OutcomeAmbiguous
+		return 0, nil, delivery.OutcomeAmbiguous
 	}
 	defer response.Body.Close()
 	responseBody, readErr := io.ReadAll(io.LimitReader(response.Body, maxResponseBytes+1))
@@ -403,7 +543,7 @@ func (adapter *Adapter) post(ctx context.Context, body []byte, token string) (in
 		// still carry the request URL when wrapped by net/http internals.
 		fmt.Fprintf(os.Stderr, "[managedaid] POST AI DEFENSE bytes=%d elapsed=%s status=%d body-read-err=%v\n",
 			len(body), time.Since(postStart), response.StatusCode, sanitizeTransportError(readErr))
-		return 0, delivery.OutcomeAmbiguous
+		return 0, nil, delivery.OutcomeAmbiguous
 	}
 	if len(responseBody) > maxResponseBytes {
 		// io.LimitReader was set to maxResponseBytes+1 exactly to detect
@@ -412,7 +552,7 @@ func (adapter *Adapter) post(ctx context.Context, body []byte, token string) (in
 		// payload" from "the connection was cut mid-body".
 		fmt.Fprintf(os.Stderr, "[managedaid] POST AI DEFENSE bytes=%d elapsed=%s status=%d body-too-large=%d\n",
 			len(body), time.Since(postStart), response.StatusCode, len(responseBody))
-		return 0, delivery.OutcomeAmbiguous
+		return 0, nil, delivery.OutcomeAmbiguous
 	}
 	// Success (or well-formed error response) info line — status + latency
 	// only. Full response body is deliberately NOT logged here; operators
@@ -420,7 +560,7 @@ func (adapter *Adapter) post(ctx context.Context, body []byte, token string) (in
 	// gateway.jsonl for per-event `inserted`/`rejectCode` details.
 	fmt.Fprintf(os.Stderr, "[managedaid] POST AI DEFENSE bytes=%d elapsed=%s status=%d resp_bytes=%d\n",
 		len(body), time.Since(postStart), response.StatusCode, len(responseBody))
-	return response.StatusCode, ""
+	return response.StatusCode, responseBody, ""
 }
 
 type cmidReminter struct {
@@ -589,6 +729,7 @@ func (adapter *Adapter) CloseIdleConnections() {
 	if adapter == nil || adapter.closed.Swap(true) {
 		return
 	}
+	current.CompareAndSwap(adapter, nil)
 	if adapter.client != nil {
 		adapter.client.CloseIdleConnections()
 	}

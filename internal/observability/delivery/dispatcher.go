@@ -789,6 +789,8 @@ func (dispatcher *Dispatcher) takeBatch() (
 	}
 	candidates := append([]Payload(nil), dispatcher.pending[:limit]...)
 	dispatcher.queueMu.Unlock()
+	candidates = dispatcher.sameLane(candidates)
+	limit = len(candidates)
 
 	sizes := make([]int, 0, limit)
 	selected := 0
@@ -1047,6 +1049,27 @@ func (dispatcher *Dispatcher) encodedSize(sizes []int) (size int, ok bool, panic
 	}()
 	size, ok = dispatcher.adapter.EncodedSize(sizes)
 	return size, ok, false
+}
+
+// sameLane keeps the leading candidates in the first candidate's lane. An
+// adapter whose lane function panics delivers one payload per batch.
+func (dispatcher *Dispatcher) sameLane(candidates []Payload) (lane []Payload) {
+	laner, ok := dispatcher.adapter.(BatchLaner)
+	if !ok || len(candidates) < 2 {
+		return candidates
+	}
+	defer func() {
+		if recover() != nil {
+			lane = candidates[:1]
+		}
+	}()
+	first := laner.BatchLane(candidates[0].Identity())
+	for index := 1; index < len(candidates); index++ {
+		if laner.BatchLane(candidates[index].Identity()) != first {
+			return candidates[:index]
+		}
+	}
+	return candidates
 }
 
 func (dispatcher *Dispatcher) callAdapter(ctx context.Context, batch Batch) (result DeliveryResult) {

@@ -2049,6 +2049,9 @@ func (a *APIServer) handleHealth(w http.ResponseWriter, r *http.Request) {
 	if ledger := agentIdentityLedgerHealth(); ledger != nil {
 		body["agent_identities"] = ledger
 	}
+	if routing := aiDefenseRoutingHealth(cfg); routing != nil {
+		body["ai_defense_routing"] = routing
+	}
 	// The profile warnings name configured groups and DOMAIN\user selectors,
 	// and /health needs no credential: only root on the hook socket (the
 	// Linux and macOS lifecycle) gets them here. Everyone else gets their

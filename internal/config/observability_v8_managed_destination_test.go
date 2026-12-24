@@ -180,6 +180,55 @@ func TestManagedAIDDestinationCarriesTheAliasSwitch(t *testing.T) {
 	}
 }
 
+// The v2 discovery route follows AIDefense2() of the config generation. A
+// 1.0 to 2.0 flip leaves config.yaml and the v1 endpoint unchanged, so it must
+// still change the reload identity or the adapter would never be rebuilt.
+func TestManagedAIDDestinationDiscoveryRouteFollowsAIDefense2(t *testing.T) {
+	base := mustCompileObservabilityV8(t, nil)
+	hash := ObservabilityV8SourceContentHash([]byte("config_version: 8\n"))
+	plan := func(previous *ObservabilityV8Plan, generation string) *ObservabilityV8Plan {
+		t.Helper()
+		cfg := &Config{DeploymentMode: "managed_enterprise"}
+		cfg.CiscoAIDefense.SetAIDefenseGeneration(generation)
+		result, err := WithObservabilityV8ManagedAIDDestination(previous, ObservabilityV8ManagedAIDOptions{
+			DeploymentMode: "managed_enterprise", Endpoint: "https://aid.example.test",
+			SourceContentHash: hash, AOConfig: cfg,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	destination := func(plan *ObservabilityV8Plan) ObservabilityV8EffectiveDestination {
+		t.Helper()
+		result, ok := plan.RuntimeDestination(ObservabilityV8ManagedAIDDestinationName)
+		if !ok {
+			t.Fatal("managed destination missing")
+		}
+		return result
+	}
+	v1, v2 := plan(base, ""), plan(base, AIDefenseGeneration2)
+	if ObservabilityV8ManagedAIDDiscoveryV2(destination(v1)) || !ObservabilityV8ManagedAIDDiscoveryV2(destination(v2)) {
+		t.Fatal("discovery route does not follow AIDefense2()")
+	}
+	if destination(v2).Transport.Endpoint != "https://aid.example.test"+ObservabilityV8ManagedAIDIngestPath {
+		t.Fatalf("2.0 endpoint = %q, want the v1 path", destination(v2).Transport.Endpoint)
+	}
+	if v1.Digest() != v2.Digest() || v1.ReloadEquivalent(v2) {
+		t.Fatal("generation flip must change only the runtime reload identity")
+	}
+	flipped := plan(v1, AIDefenseGeneration2)
+	if !ObservabilityV8ManagedAIDDiscoveryV2(destination(flipped)) || !flipped.ReloadEquivalent(v2) {
+		t.Fatal("generation flip on an existing managed destination was not applied")
+	}
+	if back := plan(flipped, ""); !back.ReloadEquivalent(v1) {
+		t.Fatal("2.0 to 1.0 flip did not restore the 1.0 reload identity")
+	}
+	if same := plan(v2, AIDefenseGeneration2); same != v2 {
+		t.Fatal("unchanged generation rebuilt the plan")
+	}
+}
+
 func TestManagedAIDDestinationPinsExactSourceHashWithoutPublishingIt(t *testing.T) {
 	base := mustCompileObservabilityV8(t, nil)
 	rawA := []byte("config_version: 8\nmode: one\n")
