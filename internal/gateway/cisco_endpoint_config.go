@@ -29,7 +29,7 @@ import (
 const (
 	endpointConfigPath          = "/api/v2/defenseclaw/config"
 	endpointConfigTimeout       = 10 * time.Second
-	endpointConfigMaxBytes      = 16 << 10
+	endpointConfigMaxBytes      = 32 << 10 // Space for 64 directives and bootstrap fields.
 	maxKillSwitchDirectives     = 64
 	maxKillSwitchSurfaceIDBytes = 306
 )

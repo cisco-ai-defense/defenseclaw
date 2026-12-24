@@ -12,6 +12,7 @@ package gateway
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -85,6 +86,64 @@ func TestFetchAIDEndpointConfig(t *testing.T) {
 			}
 			if !reflect.DeepEqual(got.killSwitch, tc.killSwitch) {
 				t.Errorf("kill-switch config = %+v, want %+v", got.killSwitch, tc.killSwitch)
+			}
+		})
+	}
+}
+
+func TestFetchAIDEndpointConfigResponseSize(t *testing.T) {
+	const proxy = "https://otel.example.cisco.com"
+	cmid := strings.Repeat("a", 128)
+	productSuffix := strings.Repeat("b", 118)
+	directives := make([]aidEndpointKillSwitchDirective, 64)
+	for i := range directives {
+		enabled := i%2 == 0
+		directives[i] = aidEndpointKillSwitchDirective{
+			SurfaceID: fmt.Sprintf("urn:cisco:defenseclaw:v1:cmid:%s:product:example.%s%02d", cmid, productSuffix, i),
+			Enabled:   &enabled,
+			Revision:  9007199254740993 + int64(i),
+		}
+	}
+	killSwitch := aidEndpointKillSwitch{Directives: directives}
+	payload, err := json.Marshal(map[string]any{
+		"tenant_type":   "AID_2_0",
+		"otlp_endpoint": proxy,
+		"kill_switch":   killSwitch,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(payload) <= 16<<10 {
+		t.Fatalf("response is %d bytes, want more than the former 16 KiB limit", len(payload))
+	}
+
+	const bootstrapOnly = `{"tenant_type":"AID_2_0"}`
+	for _, tc := range []struct {
+		name, body string
+		reject     bool
+	}{
+		{name: "64 long surface IDs", body: string(payload)},
+		{name: "over limit", body: bootstrapOnly + strings.Repeat(" ", endpointConfigMaxBytes+1-len(bootstrapOnly)), reject: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := &http.Client{Transport: ciscoRoundTripFunc(func(*http.Request) (*http.Response, error) {
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(tc.body))}, nil
+			})}
+			got, err := fetchAIDEndpointConfig(t.Context(), client, endpointConfigTestProvider{}, "https://inspect.example.cisco.com")
+			if tc.reject {
+				if err == nil {
+					t.Fatal("accepted a response larger than the configured size limit")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.bootstrap.generation != config.AIDefenseGeneration2 || got.bootstrap.aoProxy != proxy {
+				t.Fatalf("unexpected bootstrap config: %+v", got.bootstrap)
+			}
+			if !reflect.DeepEqual(got.killSwitch, &killSwitch) {
+				t.Fatal("kill-switch directives did not round-trip")
 			}
 		})
 	}
