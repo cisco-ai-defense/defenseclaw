@@ -149,7 +149,8 @@ func hookBlockSteeringOutcome(ctx context.Context, event string) steeringOutcome
 
 // steeringSourceByFinding is the source of a block a finding marks: the
 // finding names what made the call a block, so its source steers the answer
-// even when rule findings ride along.
+// even when rule findings ride along. One added to a block that already stood
+// steers nothing (ToolInspectVerdict.besideBlock).
 var steeringSourceByFinding = map[string]guardrail.SteeringSource{
 	"STATIC-BLOCK":                   guardrail.SourceBlockList,
 	emergencystop.RuleID:             guardrail.SourceEmergencyStop,
@@ -373,7 +374,7 @@ func steeringSourceOf(verdict *ToolInspectVerdict) (guardrail.SteeringSource, bo
 		findings = append(findings, finding.RuleID)
 	}
 	for _, finding := range findings {
-		if source, ok := steeringSourceByFinding[steeringRuleID(finding)]; ok {
+		if source, ok := steeringSourceByFinding[steeringRuleID(finding)]; ok && !slices.Contains(verdict.besideBlock, finding) {
 			return source, true
 		}
 	}

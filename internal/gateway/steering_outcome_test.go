@@ -166,7 +166,7 @@ func TestSteeringForBlocksWithoutARuleID(t *testing.T) {
 		{"mcp lookup failed", mcpBlock(`mcp server "srv"` + mcpBlockCheckFailed + "store locked"), guardrail.SourceEvaluationFault},
 		{"internal error", toolCheckFaultVerdict(), guardrail.SourceEvaluationFault},
 		{"policy lookup", toolPolicyLookupErrorVerdict("inspect", "block-list", "Bash", "codex", errors.New("store locked")), guardrail.SourceEvaluationFault},
-		{"triage fault", mergeWithJudgeVerdict(&ToolInspectVerdict{Action: "block", Severity: "HIGH"},
+		{"triage fault", mergeWithJudgeVerdict(&ToolInspectVerdict{Action: "alert", Severity: "HIGH"},
 			&ScanVerdict{Action: "block", Severity: "HIGH", Findings: []string{triageFaultFinding}}), guardrail.SourceEvaluationFault},
 		{"judge unavailable", &ToolInspectVerdict{Action: "block", Severity: "HIGH", Findings: []string{judgeUnavailableFinding}}, guardrail.SourceJudgeUnavailable},
 		{"cascade no verdict", &ToolInspectVerdict{Action: "block", Severity: "HIGH", Findings: []string{cascadeNoVerdictID}}, guardrail.SourceCascadeReview},

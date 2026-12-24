@@ -259,6 +259,11 @@ type ToolInspectVerdict struct {
 	// read proved: the cascade policy may lower it, but never below the
 	// unknown tier. A proven block on uninspected content stays a block.
 	uninspectedRaised bool
+	// besideBlock names the findings that did not decide the action: a scan
+	// lane's on a call that was a block already, and a cascade policy error
+	// that left the action standing. Their sources do not steer the answer
+	// (steeringSourceOf). Never serialized.
+	besideBlock []string
 }
 
 // applyMode stamps the active guardrail mode onto the verdict and,
@@ -956,6 +961,9 @@ func mergeWithLaneVerdict(local *ToolInspectVerdict, aid *ScanVerdict, findingTa
 	}
 	if rank(aid.Action) > 0 || sevRank(aid.Severity) > 0 || len(aid.Findings) > 0 {
 		local.laneVerdict = true
+	}
+	if rank(local.Action) == rank(guardrailActionBlock) {
+		local.besideBlock = append(local.besideBlock, aid.Findings...)
 	}
 	// AID-only escalation path: escalate the action when AID is
 	// stricter, escalate the severity when AID is stricter, append
