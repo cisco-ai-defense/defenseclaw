@@ -313,6 +313,12 @@ class ShimOutcomeUnknownError(ShimError):
     installer_ended = False
 
 
+class ShimConfigRecoveryError(ShimError):
+    """An unsuccessful config rollback left a recovery record on disk."""
+
+    changed_nothing = False
+
+
 class ShimUsageError(ShimError):
     """A bad option or argument: exit 2, like every other Click command."""
 
@@ -1339,7 +1345,9 @@ def _set_aside_newer_keys_locked(version: str) -> None:
             path=config,
         )
     except ConfigRollbackError as exc:
-        raise ShimError(f"{stop} (config recovery failed; settings remain saved in {held}: {exc})") from None
+        raise ShimConfigRecoveryError(
+            f"{stop} (config recovery failed; settings remain saved in {held}: {exc})"
+        ) from None
     except Exception as exc:  # noqa: BLE001 - keep the preceding record after a clean rollback
         try:
             if previous is None:

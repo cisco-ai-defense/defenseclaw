@@ -122,6 +122,84 @@ func TestAIDEndpointConfigGenerationPersistsAcrossFailedStartupPoll(t *testing.T
 	}
 }
 
+func TestAIDEndpointConfigRestoreKeepsConfiguredEndpointIdentity(t *testing.T) {
+	const endpoint = "https://inspect.example.cisco.com/api/v1"
+	configure := func(m *ConfigManager, path string, raw []byte) {
+		t.Helper()
+		raw = append(raw, []byte("\ncisco_ai_defense:\n  endpoint: "+endpoint+"\n")...)
+		if err := os.WriteFile(path, raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := m.Reload(t.Context(), "config_yaml"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m, path, raw := newAIDEndpointConfigManager(t)
+	configure(m, path, raw)
+	dataDir := t.TempDir()
+	m.restoreAIDEndpointGeneration(dataDir)
+	result := aidEndpointConfig{origin: endpoint, generation: config.AIDefenseGeneration2}
+	if _, err := m.acceptAIDEndpointConfig(t.Context(), result, m.aidEndpointConfigEpoch); err != nil {
+		t.Fatal(err)
+	}
+	restarted, path, raw := newAIDEndpointConfigManager(t)
+	restarted.restoreAIDEndpointGeneration(dataDir)
+	configure(restarted, path, raw)
+	if cfg := restarted.Current(); !cfg.AIDefense2() || cfg.CiscoAIDefense.Endpoint != endpoint {
+		t.Fatalf("startup cfg: aid2=%v endpoint=%q", cfg.AIDefense2(), cfg.CiscoAIDefense.Endpoint)
+	}
+}
+
+func TestAIDEndpointConfigDoesNotSaveWhenAcceptedAVCDisappears(t *testing.T) {
+	m, path, _ := newAIDEndpointConfigManager(t)
+	t.Setenv("DEFENSECLAW_ENV_CONFIG_SKIP_TRUST", "1")
+	envPath := filepath.Join(filepath.Dir(path), "env_config.json")
+	m.SetEnvConfigPath(envPath)
+	m.restoreAIDEndpointGeneration(t.TempDir())
+	origin := m.Current().CiscoAIDefense.Endpoint
+	const proxy = "https://otel.example.cisco.com"
+	writeAVC := func() {
+		t.Helper()
+		body := fmt.Sprintf(`{"cisco_ai_defense_endpoint":%q}`, origin)
+		if err := os.WriteFile(envPath, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := m.Reload(t.Context(), "valid_avc"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeAVC()
+	before := aidEndpointConfig{origin: origin, generation: config.AIDefenseGeneration2, aoProxy: proxy}
+	if _, err := m.acceptAIDEndpointConfig(t.Context(), before, m.aidEndpointConfigEpoch); err != nil {
+		t.Fatal(err)
+	}
+	savedBefore, err := os.ReadFile(m.aidEndpointGenerationPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(envPath); err != nil {
+		t.Fatal(err)
+	}
+	after := aidEndpointConfig{origin: origin}
+	if _, err := m.acceptAIDEndpointConfig(t.Context(), after, m.aidEndpointConfigEpoch); !errors.Is(err, config.ErrEnvConfigMissing) {
+		t.Fatalf("poll should fail while AVC is absent: %v", err)
+	}
+	savedAfter, err := os.ReadFile(m.aidEndpointGenerationPath)
+	if err != nil || string(savedAfter) != string(savedBefore) {
+		t.Fatalf("saved generation changed: %q, err=%v", savedAfter, err)
+	}
+	if remote := m.aidEndpointConfig.Load(); remote == nil || *remote != before {
+		t.Fatalf("cached response changed: %+v", remote)
+	}
+	if cfg := m.Current(); !cfg.AIDefense2() || cfg.CiscoAIDefense.AOProxyEndpoint() != proxy {
+		t.Fatal("runtime should retain the last accepted settings")
+	}
+	writeAVC()
+	if _, err := m.acceptAIDEndpointConfig(t.Context(), after, m.aidEndpointConfigEpoch); err != nil || m.Current().AIDefense2() {
+		t.Fatalf("poll should apply after AVC recovers: %v", err)
+	}
+}
+
 func TestAIDEndpointConfigInvalidatesSavedGeneration(t *testing.T) {
 	for _, change := range []struct {
 		name string

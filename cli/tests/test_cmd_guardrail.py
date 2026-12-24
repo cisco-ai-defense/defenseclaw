@@ -38,6 +38,20 @@ from defenseclaw.commands import cmd_guardrail
 from defenseclaw.context import AppContext
 
 
+def test_save_enabling_reports_failed_config_rollback(capsys, monkeypatch):
+    from defenseclaw.config_writer import ConfigRollbackError
+
+    app = make_ctx(enabled=False)
+    monkeypatch.setattr(app.cfg, "save", MagicMock(side_effect=ConfigRollbackError("rollback failed")))
+    with pytest.raises(SystemExit) as exc:
+        cmd_guardrail._save_enabling(app)
+    assert exc.value.code == 1
+    capture = capsys.readouterr()
+    message = capture.out + capture.err
+    assert "rollback failed" in message
+    assert "Nothing was changed" not in message
+
+
 def make_ctx(*, enabled: bool = True, connector: str = "openclaw",
              model: str = "openai/gpt-4o", llm_model: str = "",
              hook_fail_mode: str = "closed"):

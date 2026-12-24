@@ -4001,7 +4001,7 @@ def test_set_aside_round_trip_preserves_zero_poll_interval(home: Path) -> None:
 
 
 def test_set_aside_keeps_poll_interval_when_config_rollback_fails(
-    home: Path, monkeypatch: pytest.MonkeyPatch
+    home: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     from defenseclaw import config_writer
 
@@ -4020,8 +4020,15 @@ def test_set_aside_keeps_poll_interval_when_config_rollback_fails(
 
     monkeypatch.setattr(config_writer, "_write_durable", fail_restore)
     monkeypatch.setattr(config_writer, "record_generation", fail_generation)
-    with pytest.raises(upgrade_shim.ShimError, match="settings remain saved"):
-        upgrade_shim._set_aside_newer_keys("1.0.13")
+    def downgrade(version: str, *, yes: bool) -> int:
+        upgrade_shim._set_aside_newer_keys(version)
+        return 0
+
+    monkeypatch.setattr(upgrade_shim, "_upgrade", downgrade)
+    assert upgrade_shim.run(["upgrade", "--version", "1.0.13", "--yes"]) == 1
+    message = capsys.readouterr().err
+    assert "settings remain saved" in message
+    assert "Nothing was changed" not in message
     assert "config_poll_interval_seconds" not in path.read_text(encoding="utf-8")
     assert json.loads(_set_aside(home).read_text(encoding="utf-8"))["keys"][
         upgrade_shim.ENDPOINT_CONFIG_POLL_INTERVAL_KEY

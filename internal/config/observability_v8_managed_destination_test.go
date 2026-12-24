@@ -256,6 +256,7 @@ func TestManagedAIDDestinationRequiresHTTPSBareOrigin(t *testing.T) {
 		"https://aid.example.test#fragment",
 		"https://aid.example.test#",
 		"https://aid.example.test/operator-path",
+		"https://aid.example.test/operator-path/api/v1",
 		"https://aid.example.test//",
 		"https://aid.example.test/%2f",
 		"https://aid.example.test:70000",

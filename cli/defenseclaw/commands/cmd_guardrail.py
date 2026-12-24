@@ -398,6 +398,9 @@ def _save_enabling(app: AppContext) -> None:
 
     try:
         app.cfg.save(check_candidate=check_guardrail_connector_roster)
+    except config_writer.ConfigRollbackError as exc:
+        ux.err(f"Failed to save config: {exc}. Check config.yaml before retrying.", indent="  ")
+        raise SystemExit(1)
     except config_writer.ConfigWriteError as exc:
         ux.err(f"{exc} Nothing was changed.", indent="  ")
         raise SystemExit(1)

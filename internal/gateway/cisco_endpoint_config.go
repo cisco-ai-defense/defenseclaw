@@ -30,10 +30,11 @@ import (
 )
 
 const (
-	endpointConfigPath     = "/api/v2/defenseclaw/config"
-	endpointConfigTimeout  = 10 * time.Second
-	endpointConfigMaxBytes = 32 << 10 // Includes optional fields sent by the Config API.
-	endpointConfigRetry    = 15 * time.Second
+	endpointConfigReloadReason = "aid_endpoint_config"
+	endpointConfigPath         = "/api/v2/defenseclaw/config"
+	endpointConfigTimeout      = 10 * time.Second
+	endpointConfigMaxBytes     = 32 << 10 // Includes optional fields sent by the Config API.
+	endpointConfigRetry        = 15 * time.Second
 )
 
 type aidEndpointConfig struct {
@@ -71,7 +72,7 @@ func (m *ConfigManager) restoreAIDEndpointGeneration(dataDir string) {
 	raw, err := safefile.ReadRegularFileBounded(m.aidEndpointGenerationPath, 4096)
 	var state aidEndpointGenerationState
 	if err != nil || json.Unmarshal(raw, &state) != nil ||
-		config.ValidateAIDefenseEndpoint(state.Origin) != nil ||
+		!validAIDEndpointConfigOrigin(config.CiscoAIDefenseEndpointOrigin(state.Origin)) ||
 		(state.Generation != "" && state.Generation != config.AIDefenseGeneration2) {
 		fmt.Fprintln(os.Stderr, "[config] could not read saved AI Defense tenant generation")
 		return
@@ -117,9 +118,13 @@ func (m *ConfigManager) invalidateAIDEndpointGeneration(next *config.Config) {
 	m.aidEndpointGeneration = nil
 }
 
+func validAIDEndpointConfigOrigin(origin string) bool {
+	return config.ValidateAIDefenseEndpoint(origin) == nil && !strings.ContainsAny(origin, "?#%")
+}
+
 func fetchAIDEndpointConfig(ctx context.Context, client *http.Client, provider cloudreg.Provider, origin string) (aidEndpointConfig, error) {
 	requestOrigin := config.CiscoAIDefenseEndpointOrigin(origin)
-	if err := config.ValidateAIDefenseEndpoint(requestOrigin); err != nil || strings.ContainsAny(requestOrigin, "?#%") {
+	if !validAIDEndpointConfigOrigin(requestOrigin) {
 		return aidEndpointConfig{}, errors.New("invalid AI Defense config origin")
 	}
 	token, err := provider.Token(ctx)
@@ -195,8 +200,14 @@ func (m *ConfigManager) applyAIDEndpointConfig(next *config.Config, env config.E
 func (s *Sidecar) runAIDEndpointConfigPoller(ctx context.Context) {
 	m := s.configMgr
 	client := &http.Client{Timeout: endpointConfigTimeout, CheckRedirect: refuseInspectRedirect}
-	interval := m.Current().CiscoAIDefense.ConfigPollInterval()
-	if interval > 0 && m.Current().SecureClientIntegration() && !m.EnvConfigRejected() {
+	// Read the reconciled startup config after consuming any initial notification.
+	select {
+	case <-m.aidEndpointConfigWake:
+	default:
+	}
+	current := m.Current()
+	interval := current.CiscoAIDefense.ConfigPollInterval()
+	if interval > 0 && current.SecureClientIntegration() && !m.EnvConfigRejected() {
 		waitAIDEndpointPoll(ctx, m.aidEndpointConfigWake,
 			time.Nanosecond+time.Duration(rand.Int64N(int64(min(5*time.Second, interval/10))+1)))
 	}
@@ -298,7 +309,7 @@ func (m *ConfigManager) acceptAIDEndpointConfig(ctx context.Context, result aidE
 		return false, m.saveAIDEndpointGeneration(previous)
 	}
 	m.aidEndpointConfig.Store(&result)
-	if err := m.reloadLocked(ctx, "aid_endpoint_config", false, nil); err != nil {
+	if err := m.reloadLocked(ctx, endpointConfigReloadReason, false, nil); err != nil {
 		m.aidEndpointConfig.Store(previous)
 		return false, err
 	}

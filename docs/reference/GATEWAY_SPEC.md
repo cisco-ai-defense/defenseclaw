@@ -72,9 +72,12 @@ values take precedence.
 The gateway saves the accepted generation for the current origin to private
 state under the data directory. Only a changed generation or origin requires
 a write. Startup reconciliation can restore it before the first poll. The
-API proxy is kept in memory. Failed polls retry after a short exponential
-backoff capped at the configured interval. Polling has startup and interval
-jitter, and a recovered AVC file wakes the poller.
+API proxy is kept in memory. A legacy `/api/v1` suffix in the Secure Client
+endpoint is stripped for outbound routing and retained in the cache identity.
+Failed polls retry after a short exponential backoff capped at the configured
+interval. Polling has startup and interval jitter, and a recovered AVC file
+wakes the poller. If a previously accepted AVC file disappears or becomes unreadable, the
+gateway retains its active settings until the file is valid again.
 
 Endpoint configuration is fetched outside the configuration reload lock.
 Publishing the bootstrap snapshot, checking the current origin and polling

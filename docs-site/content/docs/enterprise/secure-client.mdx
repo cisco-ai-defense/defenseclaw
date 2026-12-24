@@ -312,6 +312,8 @@ Failed requests retry within the configured interval. The most recent accepted
 tenant generation for the current origin is available after a gateway restart.
 The API proxy stays in memory. An invalid proxy drops the API proxy for that
 origin while a valid tenant generation still takes effect.
+If a previously accepted AVC file disappears or becomes unreadable, the
+gateway retains its active settings until the file is valid again.
 If a successful response omits `otlp_endpoint`, the gateway keeps the previously
 accepted API proxy for that origin.
 
