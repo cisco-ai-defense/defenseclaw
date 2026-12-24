@@ -576,9 +576,9 @@ func testSteeringAuditRowNamesEntriesOnly(t *testing.T, connector string) {
 	}
 }
 
-// Recovery writes a journaled call's records with the steering of the answer
-// the call has: a block closed mode stands by keeps its entries, and the
-// unconfirmed decision of a call whose answer was never confirmed names none.
+// Recovery writes a journaled call's records with the steering of its
+// no-receipt decision, not of the answer it offered: a block closed mode
+// stands by and the unconfirmed decision of an allow both name none.
 func TestRecoveredHookRecordsNameTheSteeringOfTheDecision(t *testing.T) {
 	f := newManagedHookAuditFixture(t, nil)
 	steered := agentHookResponse{Action: "block", Mode: "action", Severity: "HIGH", Reason: "blocked",
@@ -593,8 +593,12 @@ func TestRecoveredHookRecordsNameTheSteeringOfTheDecision(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for session, want := range map[string][]any{"steered-block": {"STEER-RECURSIVE-DELETE"}, "steered-allow": nil} {
+	for session, action := range map[string]string{"steered-block": "block", "steered-allow": hookActionUnconfirmed} {
+		var want []any
 		row := f.connectorHookRow(t, session)
+		if got, _ := row.Structured["action"].(string); got != action {
+			t.Errorf("%s: recovered connector row action = %v, want %q", session, row.Structured["action"], action)
+		}
 		if got, _ := row.Structured["steering_ids"].([]any); !slices.Equal(got, want) {
 			t.Errorf("%s: recovered connector row steering_ids = %v, want %v", session, row.Structured["steering_ids"], want)
 		}
@@ -615,33 +619,52 @@ func TestRecoveredHookRecordsNameTheSteeringOfTheDecision(t *testing.T) {
 }
 
 // A delivered decision names the steering of the answer the agent got: the
-// offered answer's once the hook took it, or when closed mode stands by its
-// block, and none when a fallback took its place.
+// offered answer's once the hook took it, and none when a fallback may have
+// taken its place. Without a receipt the hook's watchdog won or the
+// connection was lost, and a hook client that left took its fail-closed
+// block: closed mode stands by the block but cannot show the agent got its
+// steering.
 func TestDeliveredHookDecisionNamesOnlyTheSteeringTheAgentGot(t *testing.T) {
-	api := &APIServer{scannerCfg: &config.Config{}}
+	cfg := &config.Config{}
+	cfg.Guardrail.HookFailMode = "closed"
+	api := &APIServer{scannerCfg: cfg}
 	offered := agentHookResponse{Action: "block", Mode: "action", Severity: "HIGH", Reason: "blocked",
 		steering: steeringResult{EntryIDs: []string{"STEER-RECURSIVE-DELETE"}}}
 	advisory := offered
 	advisory.Action = "allow"
+	clientLeft := func(resp agentHookResponse) agentHookResponse {
+		return api.clientLeftHookDecision(t.Context(), "codex", agentHookRequest{HookEventName: "PreToolUse"}, nil, resp)
+	}
 	for _, tc := range []struct {
 		name    string
 		offered agentHookResponse
-		receipt string
+		decide  func(agentHookResponse) agentHookResponse
 		keeps   bool
 	}{
-		{"acknowledged", offered, hookexec.HookDeliveryReceiptAck, true},
-		{"closed block without a receipt", offered, "", true},
-		{"refused by the hook", offered, hookexec.HookDeliveryReceiptBlock, false},
-		{"answered late", offered, hookexec.HookDeliveryReceiptLate, false},
-		{"failed open", offered, hookexec.HookDeliveryReceiptOpen, false},
-		{"unconfirmed", advisory, "", false},
+		{"acknowledged", offered, receiptDecision(api, hookexec.HookDeliveryReceiptAck), true},
+		{"closed block without a receipt", offered, receiptDecision(api, ""), false},
+		{"closed block the hook client left", offered, clientLeft, false},
+		{"refused by the hook", offered, receiptDecision(api, hookexec.HookDeliveryReceiptBlock), false},
+		{"answered late", offered, receiptDecision(api, hookexec.HookDeliveryReceiptLate), false},
+		{"failed open", offered, receiptDecision(api, hookexec.HookDeliveryReceiptOpen), false},
+		{"unconfirmed", advisory, receiptDecision(api, ""), false},
 	} {
 		var want []string
 		if tc.keeps {
 			want = tc.offered.steering.EntryIDs
 		}
-		if got := api.deliveredHookDecision("codex", tc.offered, tc.receipt); !slices.Equal(got.steering.EntryIDs, want) {
+		got := tc.decide(tc.offered)
+		if !slices.Equal(got.steering.EntryIDs, want) {
 			t.Errorf("%s: decision %q names steering %v, want %v", tc.name, got.Reason, got.steering.EntryIDs, want)
 		}
+		if strings.HasPrefix(tc.name, "closed block") && (got.Action != "block" || got.Reason != offered.Reason) {
+			t.Errorf("%s: decision = %s %q, want the offered block to stand", tc.name, got.Action, got.Reason)
+		}
+	}
+}
+
+func receiptDecision(api *APIServer, receipt string) func(agentHookResponse) agentHookResponse {
+	return func(resp agentHookResponse) agentHookResponse {
+		return api.deliveredHookDecision("codex", resp, receipt)
 	}
 }

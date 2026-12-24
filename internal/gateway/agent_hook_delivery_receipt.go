@@ -168,7 +168,9 @@ func (a *APIServer) deliveredHookDecision(connectorName string, resp agentHookRe
 		return unconfirmedHookDelivery(resp)
 	}
 	if resp.Action == "block" {
-		// The policy block and the closed fallback have the same result.
+		// The policy block and the closed fallback have the same result, but
+		// the agent may have got the fallback's words, not this steering.
+		resp.steering = steeringResult{}
 		return resp
 	}
 	return unconfirmedHookDelivery(resp)
@@ -258,6 +260,8 @@ func (a *APIServer) clientLeftHookDecision(ctx context.Context, connectorName st
 		return unconfirmedHookDelivery(resp)
 	}
 	if resp.Action == "block" {
+		// The hook's fail-closed block reached the agent, not this steering.
+		resp.steering = steeringResult{}
 		return resp
 	}
 	failed := a.hookFailedCheckResponse(ctx, connectorName, req, rawBody, req.Payload, hookCheckFailure{
