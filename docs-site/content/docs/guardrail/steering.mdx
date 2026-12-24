@@ -56,11 +56,15 @@ guardrail:
 | --- | --- |
 | `id` | Required. 1 to 64 upper-case letters, digits, `_`, `.` or `-`, starting with a letter or digit. An `id` the pack has replaces that entry and keeps its `finding_pattern` when you name none. |
 | `finding_pattern` | A Go regular expression matched against the whole rule ID, case-sensitive: a lower-case rule such as `exec.remote_ip_download_execute_same_artifact` needs a lower-case pattern or `(?i)`. At most 2048 bytes. Required unless the entry is `preventive`. |
-| `instead` | The approved way to finish the task. An entry without it turns off the entry with its `id`. |
+| `instead` | The approved way to finish the task. An entry without it turns off the entry with its `id`. A narrower scope that sets `instead` for the same `id` turns it back on. |
 | `why` | Optional. Why the rule stops the action; the block shows it first. |
-| `preventive` | `true` puts `instead` in the session note. An entry with no `finding_pattern` is advice in the note only. |
+| `preventive` | `true` puts `instead` in the session note. An entry with no `finding_pattern` is advice in the note only. `preventive: false` on a built-in entry you reword does not take its line out of the note. To remove the line, turn the entry off and add your own under a new `id`. |
 
 For each rule that decided a block, the first entry whose `finding_pattern` matches its ID steers it. A narrower scope's entries go ahead of a wider scope's.
+
+### Session note size
+
+The session note is at most 1600 bytes. Built-in lines you have not changed always stay. Your own and reworded lines go in, in order, while they fit. A line that does not fit is left out of the note and reported as `steering_invalid`; an entry with a `finding_pattern` still steers blocks.
 
 ### Entries the gateway leaves out
 
@@ -69,8 +73,9 @@ An entry that breaks one of these is left out; the rest of the pack's steering s
 - `instead` and `why` are 16 to 200 bytes, with no control, format or line separator character.
 - No text matches a pattern rule of the pack or of the default pack. Text that did would raise a finding wherever the agent repeats it.
 - Each `id` appears once in a scope.
+- An entry without `instead` has the `id` of an entry to turn off.
 
-The gateway names each left-out entry once on its standard error, for example `[guardrail] WARNING: steering_invalid OPS-BAD: finding_pattern is not a valid Go regular expression`, and in `/health` under `guardrail.details.steering_invalid`, by pack scope.
+The gateway names each left-out entry once on its standard error, for example `[guardrail] WARNING: steering_invalid OPS-BAD: finding_pattern is not a valid Go regular expression`, and in `/health` under `guardrail.details.steering_invalid`, by pack scope. `defenseclaw guardrail validate-pack` warns the same way about a custom pack's `steering.yaml`.
 
 ## Steering in a custom pack
 
