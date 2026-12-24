@@ -145,10 +145,10 @@ func TestUnusableCustomPackSteeringFileSteersNothingAndKeepsThePack(t *testing.T
 	}
 }
 
-// The gateway leaves out of a pack's steering.yaml what the table says, so
-// the Python overlay, which reads the same table, keeps the same steering.
-func TestSteeringParityTable(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join("testdata", "steering_parity.json"))
+// The gateway leaves out of a pack's steering.yaml what the table says and
+// keeps the rest.
+func TestSteeringFileTable(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("testdata", "steering_files.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -49,8 +49,8 @@ this against the scanner-flip — see session notes):
   Flipping this on is a one-line change if a 1:1 traffic match is later wanted.
 * ``suppressions.yaml`` / ``sensitive-tools.yaml`` / ``judge/*.yaml`` are
   traffic- and LLM-oriented and are not applied to static artifacts here.
-* ``steering.yaml`` is read into :attr:`RulePack.steering` as the gateway keeps
-  it; steering never changes a finding.
+* A custom pack's ``steering.yaml`` is left unread: it changes what the gateway
+  tells an agent and never a finding.
 * The data-loss/PII record rules (the ``enterprise-data`` category and the
   ``pii_data_regexes`` family) are skipped too: they find personal data in
   traffic, and on source code they match field names and example numbers in
@@ -66,11 +66,9 @@ from __future__ import annotations
 
 import bisect
 import logging
-import math
 import os
 import re
 import time
-import unicodedata
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import timedelta
@@ -193,50 +191,12 @@ class _CompiledRule:
     path_write: bool = False
 
 
-@dataclass(frozen=True)
-class SteeringEntry:
-    """Mirrors ``guardrail.SteeringEntry``."""
-
-    id: str
-    instead: str
-    finding_pattern: str = ""
-    why: str = ""
-    note: str = ""
-    preventive: bool = False
-
-
-@dataclass(frozen=True)
-class SourceSteering:
-    """Mirrors ``guardrail.SourceSteering``."""
-
-    source: str
-    why: str
-    instead: str
-    task_continues: bool = True
-
-
-@dataclass
-class PackSteering:
-    """A pack's ``steering.yaml`` as the gateway keeps it. ``invalid`` lists
-    what it leaves out, worded as ``guardrail.SteeringIssue`` is.
-    ``unchecked`` names the gateway's checks this reading did not make on
-    what it kept (STEERING_UNCHECKED), "" when it kept nothing: a display
-    states it rather than call the steering valid."""
-
-    entries: list[SteeringEntry] = field(default_factory=list)
-    sources: list[SourceSteering] = field(default_factory=list)
-    invalid: list[str] = field(default_factory=list)
-    unchecked: str = ""
-
-
 @dataclass
 class RulePack:
     """A compiled rule pack ready to match against artifact text."""
 
     source_dir: str
     rules: list[_CompiledRule] = field(default_factory=list)
-    # None when the pack has no steering.yaml: the built-in text applies.
-    steering: PackSteering | None = None
 
     def is_empty(self) -> bool:
         return not self.rules
@@ -729,7 +689,6 @@ def load_rule_pack(dir_path: str, layers: Sequence[RulesLayer] = ()) -> RulePack
     pack = RulePack(source_dir=dir_path)
     if not dir_path or not os.path.isdir(dir_path):
         return pack
-    pack.steering = load_pack_steering(dir_path)
 
     rules_dir = os.path.join(dir_path, "rules")
     if not os.path.isdir(rules_dir):
@@ -761,301 +720,6 @@ def load_rule_pack(dir_path: str, layers: Sequence[RulesLayer] = ()) -> RulePack
             _compile_local_patterns(raw, pack)
 
     return pack
-
-
-# A custom pack's steering.yaml replaces the built-in steering text whole
-# (internal/guardrail/steering.go). Go/RE2 pattern validity and the lint of
-# the text against the rules stay with the Go validator
-# (rulepack_validation.py), so an entry only those refuse is kept here and
-# PackSteering.unchecked says so.
-STEERING_FILE = "steering.yaml"
-STEERING_UNCHECKED = (
-    "steering_unchecked: not checked here: each finding_pattern as a Go regular expression, each text "
-    "against the pack's rules, and the session note's 1600-byte cap; the gateway checks these and leaves out "
-    "an entry that fails them, or its session note line, as steering_invalid"
-)
-MIN_STEERING_TEXT_BYTES = 16
-MAX_STEERING_TEXT_BYTES = 200
-_STEERING_ID = re.compile(r"[A-Z0-9][A-Z0-9_.-]{0,63}")
-_STEERING_SOURCES = frozenset({
-    "block_list", "mcp_admission", "asset_policy", "emergency_stop", "oversize", "malformed",
-    "evaluation_fault", "judge_unavailable", "cascade_review", "proxy_uninspectable", "proxy_refused_history",
-})
-# The keys of an entry and the exact YAML type of each: the Go decoder
-# refuses a coerced scalar (yamlNodeMatchesType).
-_STEERING_ENTRY_TYPES = {"id": str, "finding_pattern": str, "instead": str, "why": str, "note": str, "preventive": bool}
-_SOURCE_STEERING_TYPES = {"source": str, "why": str, "instead": str, "task_continues": bool}
-# Go's strings.TrimSpace set (Unicode White_Space). str.strip() would also
-# take U+001C to U+001F, which Go keeps and then refuses.
-_GO_SPACE = (
-    "\t\n\v\f\r \x85\xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a"
-    "\u2028\u2029\u202f\u205f\u3000"
-)
-# Control, format, line separator (U+2028) and paragraph separator (U+2029)
-# characters, which JSON encoders escape.
-_STEERING_REFUSED_CATEGORIES = frozenset({"Cc", "Cf", "Zl", "Zp"})
-
-
-def load_pack_steering(dir_path: str) -> PackSteering | None:
-    """The steering of the pack in *dir_path*, or None when it has no
-    ``steering.yaml``. A file the gateway cannot use steers nothing and is
-    one issue (``decodeSteeringFile``)."""
-    full = os.path.join(dir_path, STEERING_FILE)
-    if not os.path.isfile(full):
-        return None
-    try:
-        with open(full, "rb") as fh:
-            documents = list(yaml.compose_all(fh.read().decode("utf-8"), Loader=_SteeringYAMLLoader))
-        if len(documents) != 1:
-            raise _SteeringSchemaError
-        doc = _steering_value(documents[0], _STEERING_SCHEMA)
-    except (OSError, UnicodeDecodeError, yaml.YAMLError, _SteeringSchemaError):
-        return PackSteering(
-            invalid=[f"steering_invalid steering: the pack's {STEERING_FILE} does not match the steering schema"]
-        )
-    if doc.get("version") != 1:
-        return PackSteering(invalid=[f"steering_invalid steering: the pack's {STEERING_FILE} must declare version: 1"])
-
-    steering = PackSteering()
-    ids: set[str] = set()
-    for position, raw in enumerate(doc.get("steering", [])):
-        entry = SteeringEntry(
-            id=raw.get("id", ""),
-            finding_pattern=raw.get("finding_pattern", ""),
-            instead=raw.get("instead", "").strip(_GO_SPACE),
-            why=raw.get("why", "").strip(_GO_SPACE),
-            note=raw.get("note", "").strip(_GO_SPACE),
-            preventive=raw.get("preventive", False),
-        )
-        reason = _steering_entry_issue(entry)
-        if not reason and entry.id in ids:
-            reason = "id repeats an earlier entry"
-        if reason:
-            subject = entry.id if _STEERING_ID.fullmatch(entry.id) else f"entry {position}"
-            steering.invalid.append(f"steering_invalid {subject}: {reason}")
-            continue
-        ids.add(entry.id)
-        steering.entries.append(entry)
-    sources: set[str] = set()
-    for position, raw in enumerate(doc.get("source_steering", [])):
-        source = SourceSteering(
-            source=raw.get("source", ""),
-            why=raw.get("why", "").strip(_GO_SPACE),
-            instead=raw.get("instead", "").strip(_GO_SPACE),
-            task_continues=raw.get("task_continues", True),
-        )
-        reason = _source_steering_issue(source)
-        if not reason and source.source in sources:
-            reason = "source repeats an earlier entry"
-        if reason:
-            subject = f"source {source.source}" if source.source in _STEERING_SOURCES else f"entry {position}"
-            steering.invalid.append(f"steering_invalid {subject}: {reason}")
-            continue
-        sources.add(source.source)
-        steering.sources.append(source)
-    if steering.entries or steering.sources:
-        steering.unchecked = STEERING_UNCHECKED
-    return steering
-
-
-_STEERING_SCHEMA = {"version": int, "steering": [_STEERING_ENTRY_TYPES], "source_steering": [_SOURCE_STEERING_TYPES]}
-_YAML_TAG = "tag:yaml.org,2002:"
-
-
-class _SteeringSchemaError(Exception):
-    """steering.yaml holds what ``decodeStrictYAML`` refuses."""
-
-
-class _SteeringYAMLLoader(yaml.SafeLoader):
-    """Composes steering.yaml as yaml.v3 parses it: a plain scalar takes the
-    tag ``_go_scalar`` gives it, and an alias is refused
-    (``yamlNodeMatchesType``), so an anchor is only a name."""
-
-    def compose_node(self, parent, index):
-        if self.check_event(yaml.AliasEvent):
-            raise yaml.composer.ComposerError(None, None, "an alias", self.peek_event().start_mark)
-        self.anchors = {}
-        return super().compose_node(parent, index)
-
-    def resolve(self, kind, value, implicit):
-        if kind is yaml.ScalarNode and implicit[0]:
-            return _YAML_TAG + _go_scalar(value)[0]
-        return super().resolve(kind, value, implicit)
-
-
-def _steering_value(node: yaml.Node, expected: Any) -> Any:
-    """*node* as ``decodeStrictYAML`` decodes it into *expected*: a mapping of
-    field types, a one-item list of one, or str, bool or int. Raises
-    _SteeringSchemaError where it refuses: an unknown or repeated key, a key or
-    value of another YAML type, or an int outside Go's int."""
-    if isinstance(expected, dict):
-        if not isinstance(node, yaml.MappingNode):
-            raise _SteeringSchemaError
-        out = {}
-        for key, value in node.value:
-            if not isinstance(key, yaml.ScalarNode) or key.tag != _YAML_TAG + "str":
-                raise _SteeringSchemaError
-            if key.value not in expected or key.value in out:
-                raise _SteeringSchemaError
-            out[key.value] = _steering_value(value, expected[key.value])
-        return out
-    if isinstance(expected, list):
-        if not isinstance(node, yaml.SequenceNode):
-            raise _SteeringSchemaError
-        return [_steering_value(item, expected[0]) for item in node.value]
-    if not isinstance(node, yaml.ScalarNode):
-        raise _SteeringSchemaError
-    if node.tag == _YAML_TAG + "str":
-        if expected is not str:
-            raise _SteeringSchemaError
-        return node.value
-    tag, value = _go_scalar(node.value)
-    if node.tag != _YAML_TAG + tag or expected is not {"bool": bool, "int": int}.get(tag):
-        raise _SteeringSchemaError
-    if expected is int and not -(1 << 63) <= value < 1 << 63:
-        raise _SteeringSchemaError
-    return value
-
-
-# yaml.v3's resolve.go: the plain scalars with a fixed tag, the float form it
-# tries after an integer, and the ASCII digits of each base strconv reads.
-_GO_SCALARS: dict[str, tuple[str, Any]] = {
-    **dict.fromkeys(("true", "True", "TRUE"), ("bool", True)),
-    **dict.fromkeys(("false", "False", "FALSE"), ("bool", False)),
-    **dict.fromkeys(("", "~", "null", "Null", "NULL"), ("null", None)),
-    **dict.fromkeys(
-        (".nan", ".NaN", ".NAN", ".inf", ".Inf", ".INF", "+.inf", "+.Inf", "+.INF", "-.inf", "-.Inf", "-.INF"),
-        ("float", None),
-    ),
-    "<<": ("merge", None),
-}
-_GO_FLOAT = re.compile(r"[-+]?(?:\.[0-9]+|[0-9]+(?:\.[0-9]*)?)(?:[eE][-+]?[0-9]+)?")
-_GO_DOT_FLOAT = re.compile(r"\.[0-9]+(?:[eE][-+]?[0-9]+)?")
-_GO_DIGITS = {2: "01", 8: "01234567", 10: "0123456789", 16: "0123456789abcdefABCDEF"}
-# parseTimestamp's layouts: a date, then a T or t time with a zone, or a
-# space and a time without one.
-_GO_TIMESTAMP = re.compile(
-    r"([0-9]{4})-([0-9][0-9]?)-([0-9][0-9]?)"
-    r"(?:([Tt ])([0-9][0-9]?):([0-9][0-9]?):([0-9][0-9]?)(?:[.,][0-9]+)?(Z|[-+]([0-9]{2}):([0-9]{2}))?)?"
-)
-
-
-def _go_scalar(value: str) -> tuple[str, Any]:
-    """The tag (``str``, ``bool``, ``int``, ``float``, ``null``,
-    ``timestamp`` or ``merge``) and value yaml.v3 resolves plain *value* to.
-    Its YAML 1.2 core schema leaves ``yes``, ``on`` and ``no`` strings, reads
-    ``0o1`` and ``0_1`` as 1, and has no base-60 numbers."""
-    if value in _GO_SCALARS:
-        return _GO_SCALARS[value]
-    if value[0] == ".":
-        if _GO_DOT_FLOAT.fullmatch(value) and math.isfinite(float(value)):
-            return "float", float(value)
-        return "str", value
-    if value[0] not in "0123456789+-":
-        return "str", value
-    if _go_timestamp(value):
-        return "timestamp", value
-    plain = value.replace("_", "")
-    number = _go_parse_int(plain, 0)
-    if number is None:
-        number = _go_parse_uint(plain, 0)
-    if number is not None:
-        return "int", number
-    if _GO_FLOAT.fullmatch(plain) and math.isfinite(float(plain)):
-        return "float", float(plain)
-    for prefix, base in (("0b", 2), ("0o", 8)):
-        if plain.startswith(prefix):
-            number = _go_parse_int(plain[2:], base)
-            if number is None:
-                number = _go_parse_uint(plain[2:], base)
-        elif plain.startswith("-" + prefix):
-            number = _go_parse_int("-" + plain[3:], base)
-        if number is not None:
-            return "int", number
-    return "str", value
-
-
-def _go_parse_uint(text: str, base: int) -> int | None:
-    """``strconv.ParseUint(text, base, 64)``; base 0 reads a 0b, 0o, 0x or 0 prefix."""
-    if not text:
-        return None
-    if base == 0:
-        base = 10
-        if text[0] == "0":
-            prefix = text[1] if len(text) >= 3 and text[1] in "bBoOxX" else ""
-            base = {"": 8, "b": 2, "o": 8, "x": 16}[prefix.lower()]
-            text = text[1 + len(prefix) :]
-    if any(ch not in _GO_DIGITS[base] for ch in text):
-        return None
-    number = int(text, base) if text else 0
-    return number if number < 1 << 64 else None
-
-
-def _go_parse_int(text: str, base: int) -> int | None:
-    """``strconv.ParseInt(text, base, 64)``."""
-    negative = text[:1] == "-"
-    magnitude = _go_parse_uint(text[1:] if text[:1] in ("+", "-") else text, base)
-    if magnitude is None or magnitude > (1 << 63) - (not negative):
-        return None
-    return -magnitude if negative else magnitude
-
-
-def _go_timestamp(value: str) -> bool:
-    """Whether yaml.v3 reads *value* as a timestamp: one of parseTimestamp's
-    layouts, with the ranges ``time.Parse`` checks."""
-    match = _GO_TIMESTAMP.fullmatch(value)
-    if not match:
-        return False
-    year, month, day, separator, hour, minute, second, zone, zone_hour, zone_minute = match.groups()
-    if separator is not None and (zone is None) != (separator == " "):
-        return False
-    month_days = 29 if int(year) % 4 == 0 and (int(year) % 100 != 0 or int(year) % 400 == 0) else 28
-    month_days = {2: month_days, 4: 30, 6: 30, 9: 30, 11: 30}.get(int(month), 31)
-    if not 1 <= int(month) <= 12 or not 1 <= int(day) <= month_days:
-        return False
-    if separator is None:
-        return True
-    if zone_hour is not None and (int(zone_hour) > 24 or int(zone_minute) > 60):
-        return False
-    return int(hour) < 24 and int(minute) < 60 and int(second) < 60
-
-
-def _steering_entry_issue(entry: SteeringEntry) -> str:
-    """``checkSteeringEntry`` without the checks the Go validator owns."""
-    if not _STEERING_ID.fullmatch(entry.id):
-        return "id must be 1 to 64 upper-case letters, digits, '_', '.' or '-', starting with a letter or digit"
-    if not entry.instead:
-        return "instead is required"
-    if not entry.finding_pattern and not entry.preventive:
-        return "finding_pattern is required unless the entry is preventive"
-    return _steering_text_issue(("instead", entry.instead), ("why", entry.why), ("note", entry.note))
-
-
-def _source_steering_issue(source: SourceSteering) -> str:
-    """``checkSourceSteering`` without the checks the Go validator owns."""
-    if source.source not in _STEERING_SOURCES:
-        return "source is not one DefenseClaw steers"
-    if not source.why or not source.instead:
-        return "why and instead are required"
-    return _steering_text_issue(("why", source.why), ("instead", source.instead))
-
-
-def _steering_text_issue(*fields: tuple[str, str]) -> str:
-    """Why the gateway refuses the first of *fields* it refuses, or "" (``checkSteeringText``)."""
-    for name, text in fields:
-        if not text:
-            continue
-        try:
-            size = len(text.encode("utf-8"))
-        except UnicodeEncodeError:
-            return f"{name} is not valid UTF-8"
-        if any(unicodedata.category(ch) in _STEERING_REFUSED_CATEGORIES for ch in text):
-            return f"{name} contains a control, format or line separator character"
-        if size < MIN_STEERING_TEXT_BYTES:
-            return f"{name} is shorter than {MIN_STEERING_TEXT_BYTES} bytes, too short to strip from scanned text"
-        if size > MAX_STEERING_TEXT_BYTES:
-            return f"{name} exceeds {MAX_STEERING_TEXT_BYTES} bytes"
-    return ""
 
 
 def _apply_rules_layer(files: list[tuple[str, dict]], layer: RulesLayer) -> list[tuple[str, dict]]:
