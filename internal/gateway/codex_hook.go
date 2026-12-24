@@ -509,12 +509,11 @@ func (a *APIServer) evaluateCodexHookForProfile(
 		}
 	}
 	// Codex shows a SessionStart systemMessage to the person only, so the
-	// session note goes where only the model reads it. Codex cannot ask, so
-	// a rule that only asks approval leaves its line out.
+	// session note goes where only the model reads it.
 	switch req.HookEventName {
 	case "SessionStart":
 		if resp.Action != "block" {
-			if note := a.steeringSessionNote(ctx, "codex", req.SessionID, mode == "action", false); note != "" {
+			if note := a.steeringSessionNote(ctx, "codex", req.SessionID); note != "" {
 				resp.modelContext = note
 				resp.CodexOutput = connector.CodexWithModelContext(resp.CodexOutput, req.HookEventName, note)
 			}

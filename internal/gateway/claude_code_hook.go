@@ -570,14 +570,13 @@ func (a *APIServer) evaluateClaudeCodeHook(ctx context.Context, req claudeCodeHo
 			resp.ClaudeCodeOutput = claudeCodeOutput(req, resp.Action, resp.RawAction, resp.Reason, resp.AdditionalContext)
 		}
 	}
-	// A SessionStart's additionalContext reaches the model only.
+	// A SessionStart's additionalContext reaches the model only, and Claude
+	// Code cannot block one, so every session start goes on.
 	switch req.HookEventName {
 	case "SessionStart":
-		if resp.Action != "block" {
-			if note := a.steeringSessionNote(ctx, "claudecode", req.SessionID, mode == "action", true); note != "" {
-				resp.AdditionalContext = strings.TrimSpace(resp.AdditionalContext + "\n\n" + note)
-				resp.ClaudeCodeOutput = claudeCodeOutput(req, resp.Action, resp.RawAction, resp.Reason, resp.AdditionalContext)
-			}
+		if note := a.steeringSessionNote(ctx, "claudecode", req.SessionID); note != "" {
+			resp.AdditionalContext = strings.TrimSpace(resp.AdditionalContext + "\n\n" + note)
+			resp.ClaudeCodeOutput = claudeCodeOutput(req, resp.Action, resp.RawAction, resp.Reason, resp.AdditionalContext)
 		}
 	case "SessionEnd":
 		a.steeringSessions.end("claudecode", req.SessionID)

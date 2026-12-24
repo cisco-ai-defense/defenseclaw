@@ -60,7 +60,7 @@ func TestCustomPackSteeringFileReplacesTheBuiltinText(t *testing.T) {
 	if got := index.Corrective([]string{"CMD-REVSHELL-BASH"}); len(got) != 0 {
 		t.Fatalf("CMD-REVSHELL-BASH steering = %v, want none: the built-in entries are replaced", steeringIDs(got))
 	}
-	if note := index.SessionNote(everyRuleStops); !strings.Contains(note, "- Keep every change inside the project folder you were given.") || strings.Count(note, "\n- ") != 1 {
+	if note := index.SessionNote(); !strings.Contains(note, "- Keep every change inside the project folder you were given.") || strings.Count(note, "\n- ") != 1 {
 		t.Fatalf("session note = %q, want the pack's one line", note)
 	}
 	if source, ok := index.Source(SourceMalformed); !ok || source.Instead != "Send the tool call again as a well-formed request." {
@@ -119,7 +119,7 @@ func TestUnusableCustomPackSteeringFileSteersNothingAndKeepsThePack(t *testing.T
 				if got := index.Corrective([]string{"CMD-RM-RF", "CMD-REVSHELL-BASH", "STEER-X"}); len(got) != 0 {
 					t.Fatalf("steering = %v, want none", steeringIDs(got))
 				}
-				if _, ok := index.Source(SourceMalformed); ok || index.SessionNote(everyRuleStops) != "" {
+				if _, ok := index.Source(SourceMalformed); ok || index.SessionNote() != "" {
 					t.Fatal("source steering or a session note survived")
 				}
 			}

@@ -260,27 +260,13 @@ func (a *APIServer) hookPayloadRefusal(ctx context.Context, connector, cause str
 }
 
 // steeringSessionNote is the note a session of connector gets at its start,
-// once (steeringSessions): the lines of entries with a rule that blocks there
-// under its configuration, or asks approval where the agent asks, and the
-// advice lines; only those while enforced is false (observe mode). It is
-// empty when steering is off for connector or the session was told.
-func (a *APIServer) steeringSessionNote(ctx context.Context, connector, session string, enforced, asks bool) string {
+// once (steeringSessions). It is empty when steering is off for connector or
+// the session was told.
+func (a *APIServer) steeringSessionNote(ctx context.Context, connector, session string) string {
 	if isSandboxHookRequest(ctx) {
 		return ""
 	}
-	cfg := a.decisionConfig(ctx)
-	note := a.steeringIndexUnder(ctx, cfg, connector).SessionNote(func(ruleID, severity string) bool {
-		if !enforced {
-			return false
-		}
-		switch profileMeetActionForFindings(ctx, cfg, connector, []RuleFinding{{RuleID: ruleID, Severity: severity}}, true, false) {
-		case "block":
-			return true
-		case "confirm":
-			return asks
-		}
-		return false
-	})
+	note := a.steeringIndexFor(ctx, connector, redaction.SinkPolicyDefault).SessionNote()
 	if note == "" || !a.steeringSessions.first(connector, session, steerSessionNote, time.Now()) {
 		return ""
 	}

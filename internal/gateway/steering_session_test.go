@@ -18,19 +18,18 @@ package gateway
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail"
+	"github.com/defenseclaw/defenseclaw/internal/policy"
 )
 
 // A session is told once per connector and purpose, until it ends or stays
@@ -109,22 +108,6 @@ func modelContextOf(out map[string]interface{}) string {
 	return text
 }
 
-// steeringNoteLine is the session-note line of the built-in entry id.
-func steeringNoteLine(t *testing.T, id string) string {
-	t.Helper()
-	pack, err := guardrail.LoadRulePack("")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, entry := range pack.Steering.Entries {
-		if entry.ID == id {
-			return "- " + cmp.Or(entry.Note, entry.Instead)
-		}
-	}
-	t.Fatalf("no built-in entry %s", id)
-	return ""
-}
-
 // The session note reaches the model of a Codex or Claude Code session once:
 // on its first SessionStart, never in what the person sees, and again only
 // after the session ends. With steering off no session gets it.
@@ -170,30 +153,24 @@ func TestSessionNoteReachesTheModelOncePerSession(t *testing.T) {
 	}
 }
 
-// The note lists an entry only where one of its rules blocks on that
-// connector under its configuration, or asks approval on a connector that
-// can ask; advice lines always go in.
-func TestSessionNoteListsWhatStopsOnTheConnector(t *testing.T) {
+// Every session gets the whole note, whatever the rules do there: in observe
+// mode, with only CRITICAL blocking, and where a rule only asks approval.
+func TestSessionNoteIsWholeWhateverTheRulesDo(t *testing.T) {
 	steeringTestHome(t)
 	on := true
-	deleteLine := steeringNoteLine(t, "STEER-RECURSIVE-DELETE")     // a CRITICAL rule
-	permissionLine := steeringNoteLine(t, "STEER-WIDE-PERMISSIONS") // HIGH rules only
-	adviceLine := steeringNoteLine(t, "STEER-NAMED-SCOPE")
+	pack, err := guardrail.LoadRulePack("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	whole := pack.SteeringIndex().SessionNote()
 	cases := []struct {
 		name, connector string
 		configure       func(*config.Config)
-		want, dropped   []string
 	}{
-		{"default levels block CRITICAL only", "codex", func(*config.Config) {},
-			[]string{deleteLine, guardrail.SessionNoteFooter, adviceLine, guardrail.SessionNoteAdviceFooter}, []string{permissionLine}},
-		{"block_at HIGH", "codex", func(cfg *config.Config) { cfg.Guardrail.BlockAt = "HIGH" },
-			[]string{deleteLine, permissionLine}, nil},
-		{"Codex cannot ask", "codex", func(cfg *config.Config) { cfg.Guardrail.HILT = config.HILTConfig{Enabled: true, MinSeverity: "HIGH"} },
-			[]string{deleteLine}, []string{permissionLine}},
-		{"Claude Code asks", "claudecode", func(cfg *config.Config) { cfg.Guardrail.HILT = config.HILTConfig{Enabled: true, MinSeverity: "HIGH"} },
-			[]string{deleteLine, permissionLine}, nil},
-		{"observe mode", "codex", func(cfg *config.Config) { cfg.Guardrail.Mode = "observe" },
-			[]string{adviceLine, guardrail.SessionNoteAdviceFooter}, []string{deleteLine, guardrail.SessionNoteFooter}},
+		{"default levels", "codex", func(*config.Config) {}},
+		{"Codex approval", "codex", func(cfg *config.Config) { cfg.Guardrail.HILT = config.HILTConfig{Enabled: true, MinSeverity: "HIGH"} }},
+		{"Codex observe mode", "codex", func(cfg *config.Config) { cfg.Guardrail.Mode = "observe" }},
+		{"Claude Code observe mode", "claudecode", func(cfg *config.Config) { cfg.Guardrail.Mode = "observe" }},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -204,17 +181,58 @@ func TestSessionNoteListsWhatStopsOnTheConnector(t *testing.T) {
 			tc.configure(cfg)
 			api, ctx := steeringAPI(t, cfg, tc.connector)
 			api.health = NewSidecarHealth()
-			note := modelContextOf(steeringSessionHook(t, api, ctx, tc.connector, "SessionStart", "s1"))
-			lines := strings.Split(note, "\n")
-			for _, want := range tc.want {
-				if !slices.Contains(lines, want) {
-					t.Errorf("note lacks %q:\n%s", want, note)
-				}
+			if note := modelContextOf(steeringSessionHook(t, api, ctx, tc.connector, "SessionStart", "s1")); note != whole {
+				t.Errorf("note:\n%s\nwant the whole note:\n%s", note, whole)
 			}
-			for _, gone := range tc.dropped {
-				if slices.Contains(lines, gone) {
-					t.Errorf("note carries %q:\n%s", gone, note)
+		})
+	}
+}
+
+// A Codex SessionStart the gateway blocks gets no note and does not count as
+// told, so the session's next start that goes ahead gets it. Claude Code
+// cannot block a SessionStart, so a policy block there still lets the
+// session, and its note, go on.
+func TestSessionNoteSkipsABlockedSessionStart(t *testing.T) {
+	steeringTestHome(t)
+	on := true
+	const pause = `package defenseclaw.cascade
+import rego.v1
+
+decisions contains {"action": "block", "id": "sessions-paused", "reason": "New sessions are paused."} if {
+	input.event == "SessionStart"
+}
+`
+	cascade := cascadeModuleConfig(t, "default", pause, "").scannerCfg.Guardrail.Cascade
+	paused, err := policy.PrepareCascade(t.Context(), []byte(pause))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, connector := range []string{"codex", "claudecode"} {
+		t.Run(connector, func(t *testing.T) {
+			cfg := steeringTestConfig(&on)
+			if connector == "claudecode" {
+				cfg = steeringClaudeCodeConfig(&on)
+			}
+			cfg.Guardrail.Cascade = cascade
+			generation := steeringGeneration(t, cfg, connector)
+			generation.CascadePolicy = paused
+			api, ctx := &APIServer{scannerCfg: cfg, health: NewSidecarHealth()}, withPinnedGeneration(t.Context(), generation)
+			first := steeringSessionHook(t, api, ctx, connector, "SessionStart", "s1")
+			if connector == "claudecode" {
+				if note := modelContextOf(first); !strings.Contains(note, guardrail.SessionNoteHeader) {
+					t.Fatalf("the session went on without its note: %v", first)
 				}
+				return
+			}
+			if first["continue"] != false {
+				t.Fatalf("control: the policy did not block the SessionStart: %v", first)
+			}
+			if strings.Contains(fmt.Sprint(first), guardrail.SessionNoteHeader) {
+				t.Fatalf("the blocked SessionStart carried the note: %v", first)
+			}
+			generation.CascadePolicy = nil
+			if note := modelContextOf(steeringSessionHook(t, api, ctx, connector, "SessionStart", "s1")); !strings.HasPrefix(note, guardrail.SessionNoteHeader) {
+				t.Fatalf("the start after a blocked one got no note: %q", note)
 			}
 		})
 	}

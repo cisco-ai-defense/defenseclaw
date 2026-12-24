@@ -6,9 +6,8 @@
 # Steering stays off until guardrail.rules.steering_enabled is true.
 # guardrail.rules.steering replaces an entry by id, and an empty instead
 # turns one off. A preventive entry also has a line in the session note (its
-# note, else its instead) where one of its enabled rules blocks or asks
-# approval; one without finding_pattern is that line only, always sent, under
-# its own footer. The built-in note stays within about 250 tokens.
+# note, else its instead); one without finding_pattern is that line only,
+# under its own footer. The built-in note stays within about 400 tokens.
 version: 1
 steering:
   # Attack family: corrective only, never in a session note.
