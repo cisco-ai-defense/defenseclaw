@@ -655,6 +655,7 @@ func appendSteeringLintRules(out []steeringLintRule, rules []RuleDefYAML, valida
 // existing ID replaces that entry (keeping its finding_pattern when it names
 // none, and its session-note line, now with the layer's instead), and one
 // with an empty instead turns that ID off, also when it is of the same layer.
+// A narrower layer turns the ID back on by giving it an instead.
 // One with a malformed ID stays, for the index to report. Source steering
 // comes from the pack only.
 func composeSteering(base *SteeringConfig, layers []Customization) *SteeringConfig {
@@ -663,6 +664,12 @@ func composeSteering(base *SteeringConfig, layers []Customization) *SteeringConf
 		out.Version = base.Version
 		out.Entries = slices.Clone(base.Entries)
 		out.Sources = base.Sources
+	}
+	// known is the last entry each ID had. It outlives an opt-out, so a
+	// narrower layer can turn the entry back on.
+	known := make(map[string]SteeringEntry, len(out.Entries))
+	for _, entry := range slices.Backward(out.Entries) {
+		known[entry.ID] = entry
 	}
 	for _, layer := range layers {
 		if len(layer.Steering) == 0 {
@@ -673,13 +680,14 @@ func composeSteering(base *SteeringConfig, layers []Customization) *SteeringConf
 		for _, entry := range layer.Steering {
 			replaced[entry.ID] = true
 			sameID := func(e SteeringEntry) bool { return e.ID == entry.ID }
-			if position := slices.IndexFunc(out.Entries, sameID); position >= 0 {
-				entry.FindingPattern = cmp.Or(entry.FindingPattern, out.Entries[position].FindingPattern)
-				entry.Preventive = entry.Preventive || out.Entries[position].Preventive
-			}
 			if strings.TrimSpace(entry.Instead) == "" && steeringIDPattern.MatchString(entry.ID) {
 				front = slices.DeleteFunc(front, sameID)
 				continue
+			}
+			entry.FindingPattern = cmp.Or(entry.FindingPattern, known[entry.ID].FindingPattern)
+			entry.Preventive = entry.Preventive || known[entry.ID].Preventive
+			if !slices.ContainsFunc(front, sameID) {
+				known[entry.ID] = entry
 			}
 			front = append(front, entry)
 		}

@@ -55,3 +55,32 @@ func TestSteeringOptOutWithAMalformedIDIsReported(t *testing.T) {
 		t.Fatalf("CMD-SUDO steering = %v, want the built-in entry", got)
 	}
 }
+
+// A narrower scope can reword an entry a wider scope turned off without
+// naming its finding_pattern again; the entry also keeps its session-note
+// line.
+func TestSteeringNarrowerScopeTurnsAnEntryBackOn(t *testing.T) {
+	const instead = "Ask the user to run the step that needs admin rights."
+	base := loadBundledPack(t, "default")
+	off := []SteeringEntry{{ID: "STEER-SUDO"}, {ID: "STEER-ENV-FILE"}}
+	index := composedSteering(t, base, off, []SteeringEntry{{ID: "STEER-SUDO", Instead: instead}, {ID: "STEER-ENV-FILE", Instead: instead}})
+	wantSteeringIssues(t, index)
+	for ruleID, id := range map[string]string{"CMD-SUDO": "STEER-SUDO", "PATH-ENV-FILE": "STEER-ENV-FILE"} {
+		if got := index.Corrective([]string{ruleID}); len(got) != 1 || got[0].ID != id || got[0].Instead != instead {
+			t.Errorf("%s steering = %+v, want %s with the narrower scope's text", ruleID, got, id)
+		}
+	}
+	if !slices.Contains(index.SessionNoteIDs(), "STEER-ENV-FILE") {
+		t.Errorf("session note entries = %v, want STEER-ENV-FILE back", index.SessionNoteIDs())
+	}
+
+	// The entry a wider scope added comes back as that scope wrote it.
+	index = composedSteering(t, base,
+		[]SteeringEntry{{ID: "OPS-DELETE", FindingPattern: "CMD-RM-RF", Instead: "Move the folder to the trash directory."}},
+		[]SteeringEntry{{ID: "OPS-DELETE"}},
+		[]SteeringEntry{{ID: "OPS-DELETE", Instead: instead}})
+	wantSteeringIssues(t, index)
+	if got := index.Corrective([]string{"CMD-RM-RF"}); len(got) != 1 || got[0].ID != "OPS-DELETE" || got[0].Instead != instead {
+		t.Errorf("CMD-RM-RF steering = %+v, want OPS-DELETE with the narrowest scope's text", got)
+	}
+}
