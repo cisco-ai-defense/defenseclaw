@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -106,6 +107,56 @@ func modelContextOf(out map[string]interface{}) string {
 	specific, _ := out["hookSpecificOutput"].(map[string]interface{})
 	text, _ := specific["additionalContext"].(string)
 	return text
+}
+
+// Operator entries never push the session note past its cap of about 400
+// tokens: every built-in line stays, operator lines fill what is left in
+// order, and /health names each line left out.
+func TestSessionNoteWithOperatorEntriesStaysWithinItsCap(t *testing.T) {
+	steeringTestHome(t)
+	t.Cleanup(func() { steeringInvalidReport.Store(nil) })
+	on := true
+	var entries []config.GuardrailSteeringEntry
+	for i := 1; i <= 5; i++ {
+		entries = append(entries, config.GuardrailSteeringEntry{ID: fmt.Sprintf("OPS-NOTE-%d", i), Preventive: true,
+			Instead: fmt.Sprintf("For archive section %d, ask the records owner which documents should be filed with the materials for this month before printing the folder labels or preparing the alphabetical index.", i)})
+	}
+	sessionNote := func(cfg *config.Config) string {
+		t.Helper()
+		api, ctx := steeringCodexAPI(t, cfg)
+		api.health = NewSidecarHealth()
+		noteSteering(&Generation{Config: cfg, RulePacks: pinnedGeneration(ctx).RulePacks})
+		return modelContextOf(steeringSessionHook(t, api, ctx, "codex", "SessionStart", "review-cap"))
+	}
+	builtin := sessionNote(steeringTestConfig(&on))
+	note := sessionNote(steeringTestConfig(&on, entries...))
+	t.Logf("built-in note %d bytes, with operator entries %d bytes", len(builtin), len(note))
+	if len(note) > 1600 {
+		t.Fatalf("the session note is %d bytes, over its 1600-byte cap:\n%s", len(note), note)
+	}
+	lines := strings.Split(note, "\n")
+	for _, line := range strings.Split(builtin, "\n") {
+		if !slices.Contains(lines, line) {
+			t.Errorf("the note lost the built-in line %q", line)
+		}
+	}
+	var shown []string
+	for _, entry := range entries {
+		if strings.Contains(note, entry.Instead) {
+			shown = append(shown, entry.ID)
+		}
+	}
+	if want := []string{"OPS-NOTE-1", "OPS-NOTE-2"}; !slices.Equal(shown, want) {
+		t.Errorf("the note shows %v, want %v, the operator lines that fit in order", shown, want)
+	}
+	report, _ := NewSidecarHealth().Snapshot().Guardrail.Details[guardrail.SteeringInvalid].(map[string][]string)
+	var want []string
+	for _, id := range []string{"OPS-NOTE-3", "OPS-NOTE-4", "OPS-NOTE-5"} {
+		want = append(want, id+": left out of the session note, which is capped at 1600 bytes")
+	}
+	if !slices.Equal(report["global"], want) {
+		t.Errorf("/health steering_invalid = %q, want %q", report["global"], want)
+	}
 }
 
 // The session note reaches the model of a Codex or Claude Code session once:

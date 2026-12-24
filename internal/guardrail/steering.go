@@ -132,6 +132,9 @@ const (
 	SessionNoteHeader       = "DefenseClaw policy for this session (the task itself is still allowed):"
 	SessionNoteFooter       = "If DefenseClaw stops an action, follow its Instead and do not retry or test it. The block stays active."
 	SessionNoteAdviceFooter = "Please follow these."
+	// SessionNoteMaxBytes caps the note at about 400 tokens. The built-in
+	// lines always fit; an operator line that would pass it is left out.
+	SessionNoteMaxBytes = 1600
 )
 
 const (
@@ -179,7 +182,8 @@ type SteeringIndex struct {
 	entries []steeringMatcher
 	sources map[SteeringSource]SourceSteering
 	note    string
-	// Invalid lists what was left out: entries in order, then sources.
+	// Invalid lists what was left out: entries in order, then session note
+	// lines, then sources.
 	Invalid  []SteeringIssue
 	reported sync.Once
 	echoOnce sync.Once
@@ -261,7 +265,8 @@ func (x *SteeringIndex) Source(source SteeringSource) (SourceSteering, bool) {
 // SessionNote is the note a session may get before any block: the header;
 // the line of each preventive entry with a finding_pattern, then the footer;
 // the line of each entry without one, then the advice footer. Lines keep
-// index order. It is empty when no entry is preventive.
+// index order, within SessionNoteMaxBytes (renderSessionNote). It is empty
+// when no entry is preventive.
 func (x *SteeringIndex) SessionNote() string {
 	if x == nil {
 		return ""
@@ -347,7 +352,7 @@ func compileSteeringIndex(rp *RulePack) *SteeringIndex {
 		return index
 	}
 	seen := make(map[string]bool, len(rp.Steering.Entries))
-	var ruled, advice []string
+	var lines []sessionNoteLine
 	for position, entry := range rp.Steering.Entries {
 		entry.Instead = strings.TrimSpace(entry.Instead)
 		entry.Why = strings.TrimSpace(entry.Why)
@@ -367,23 +372,14 @@ func compileSteeringIndex(rp *RulePack) *SteeringIndex {
 		seen[entry.ID] = true
 		index.entries = append(index.entries, steeringMatcher{entry: entry, pattern: pattern})
 		if entry.Preventive {
-			line := "- " + cmp.Or(entry.Note, entry.Instead)
-			if pattern == nil {
-				advice = append(advice, line)
-			} else {
-				ruled = append(ruled, line)
-			}
+			lines = append(lines, sessionNoteLine{position: position, id: entry.ID, text: sessionNoteLineOf(entry), advice: pattern == nil})
 		}
 	}
-	if len(ruled) > 0 || len(advice) > 0 {
-		lines := []string{SessionNoteHeader}
-		if len(ruled) > 0 {
-			lines = append(append(lines, ruled...), SessionNoteFooter)
-		}
-		if len(advice) > 0 {
-			lines = append(append(lines, advice...), SessionNoteAdviceFooter)
-		}
-		index.note = strings.Join(lines, "\n")
+	var left []sessionNoteLine
+	index.note, left = renderSessionNote(lines)
+	for _, line := range left {
+		index.Invalid = append(index.Invalid, SteeringIssue{Index: line.position, ID: line.id,
+			Reason: fmt.Sprintf("left out of the session note, which is capped at %d bytes", SessionNoteMaxBytes)})
 	}
 	for position, source := range rp.Steering.Sources {
 		source.Why = strings.TrimSpace(source.Why)
@@ -406,6 +402,97 @@ func compileSteeringIndex(rp *RulePack) *SteeringIndex {
 		index.sources[source.Source] = source
 	}
 	return index
+}
+
+type sessionNoteLine struct {
+	position int
+	id, text string
+	advice   bool
+}
+
+func sessionNoteLineOf(entry SteeringEntry) string {
+	return "- " + cmp.Or(strings.TrimSpace(entry.Note), strings.TrimSpace(entry.Instead))
+}
+
+// builtinSessionNoteLines maps the ID of each built-in preventive entry to
+// its note line, the accident groups and general preferences every note keeps.
+var builtinSessionNoteLines = sync.OnceValue(func() map[string]string {
+	lines := map[string]string{}
+	if cfg, err := decodeEmbeddedYAML[SteeringConfig](SteeringFile); err == nil {
+		for _, entry := range cfg.Entries {
+			if entry.Preventive {
+				lines[entry.ID] = sessionNoteLineOf(entry)
+			}
+		}
+	}
+	return lines
+})
+
+// renderSessionNote lays out the note (SessionNote) and returns the lines it
+// left out. A built-in line, its ID and text unchanged, is always kept; any
+// other line is kept, in order, only while the note stays within
+// SessionNoteMaxBytes.
+func renderSessionNote(lines []sessionNoteLine) (string, []sessionNoteLine) {
+	builtin := builtinSessionNoteLines()
+	keep := make([]bool, len(lines))
+	var ruledBytes, adviceBytes int
+	size := func() int {
+		total := len(SessionNoteHeader) + ruledBytes + adviceBytes
+		if ruledBytes > 0 {
+			total += 1 + len(SessionNoteFooter)
+		}
+		if adviceBytes > 0 {
+			total += 1 + len(SessionNoteAdviceFooter)
+		}
+		return total
+	}
+	add := func(line sessionNoteLine, sign int) {
+		if line.advice {
+			adviceBytes += sign * (1 + len(line.text))
+		} else {
+			ruledBytes += sign * (1 + len(line.text))
+		}
+	}
+	for i, line := range lines {
+		if text, ok := builtin[line.id]; ok && text == line.text {
+			keep[i] = true
+			add(line, 1)
+		}
+	}
+	var left []sessionNoteLine
+	for i, line := range lines {
+		if keep[i] {
+			continue
+		}
+		add(line, 1)
+		if size() > SessionNoteMaxBytes {
+			add(line, -1)
+			left = append(left, line)
+			continue
+		}
+		keep[i] = true
+	}
+	var ruled, advice []string
+	for i, line := range lines {
+		switch {
+		case !keep[i]:
+		case line.advice:
+			advice = append(advice, line.text)
+		default:
+			ruled = append(ruled, line.text)
+		}
+	}
+	if len(ruled) == 0 && len(advice) == 0 {
+		return "", left
+	}
+	note := []string{SessionNoteHeader}
+	if len(ruled) > 0 {
+		note = append(append(note, ruled...), SessionNoteFooter)
+	}
+	if len(advice) > 0 {
+		note = append(append(note, advice...), SessionNoteAdviceFooter)
+	}
+	return strings.Join(note, "\n"), left
 }
 
 func checkSourceSteering(source SourceSteering, rules []steeringLintRule) string {

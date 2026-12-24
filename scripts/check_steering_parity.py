@@ -29,7 +29,7 @@ from defenseclaw.scanner import rulepack  # noqa: E402
 TABLE = ROOT / "internal" / "guardrail" / "testdata" / "steering_parity.json"
 GO_TEST = "TestSteeringParityTable"
 # A table cut below this checks less, and both sides still agree on what is left.
-MIN_CASES = 62
+MIN_CASES = 63
 TEXT_FILE = "version: 1\nsteering:\n  - id: STEER-TEXT\n    preventive: true\n    instead: {}\n"
 
 

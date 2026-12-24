@@ -770,8 +770,9 @@ def load_rule_pack(dir_path: str, layers: Sequence[RulesLayer] = ()) -> RulePack
 # PackSteering.unchecked says so.
 STEERING_FILE = "steering.yaml"
 STEERING_UNCHECKED = (
-    "steering_unchecked: not checked here: each finding_pattern as a Go regular expression and each text "
-    "against the pack's rules; the gateway checks both and leaves out an entry that fails them as steering_invalid"
+    "steering_unchecked: not checked here: each finding_pattern as a Go regular expression, each text "
+    "against the pack's rules, and the session note's 1600-byte cap; the gateway checks these and leaves out "
+    "an entry that fails them, or its session note line, as steering_invalid"
 )
 MIN_STEERING_TEXT_BYTES = 16
 MAX_STEERING_TEXT_BYTES = 200
