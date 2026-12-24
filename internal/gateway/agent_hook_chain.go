@@ -527,7 +527,7 @@ func (a *APIServer) applyAgentHookToolChains(
 			HighestSeverity(typedFindings),
 			true,
 		)
-		resp = mergeAgentHookFindings(profile, req, resp, typedFindings, intent)
+		resp = a.mergeAgentHookFindings(ctx, profile, req, resp, typedFindings, intent)
 		if !req.SuppressCorrelationEmit {
 			eval := a.emitHookRuleFindings(
 				ctx,
@@ -794,8 +794,8 @@ func (a *APIServer) applyAgentHookToolChains(
 			); len(credentialFindings) != 0 {
 				// The proof is high confidence but intentionally advisory: post-tool
 				// result hooks cannot prevent an operation that already completed.
-				resp = mergeAgentHookFindings(
-					profile, req, resp, credentialFindings, guardrailActionAllow,
+				resp = a.mergeAgentHookFindings(
+					ctx, profile, req, resp, credentialFindings, guardrailActionAllow,
 				)
 				eval := a.emitHookRuleFindings(
 					ctx,
@@ -921,7 +921,7 @@ func (a *APIServer) applyAgentHookToolChains(
 			denyEligible,
 			result,
 		), result)
-		resp = mergeAgentHookFindings(profile, req, resp, chainFindings, intent)
+		resp = a.mergeAgentHookFindings(ctx, profile, req, resp, chainFindings, intent)
 		eval := a.emitHookRuleFindings(
 			ctx,
 			req.ConnectorName,
@@ -962,7 +962,7 @@ func (a *APIServer) applyAgentHookToolChains(
 			denyEligible,
 			result,
 		), result)
-		resp = mergeAgentHookFindings(profile, req, resp, chainFindings, intent)
+		resp = a.mergeAgentHookFindings(ctx, profile, req, resp, chainFindings, intent)
 		resp.RuleIDs = mergeBoundedRuleIDs(
 			8,
 			result.DetectedChainIDs,
@@ -1111,7 +1111,7 @@ func (a *APIServer) substrateChainUnrecorded(ctx context.Context, profile connec
 		Title:    "DefenseClaw could not record this tool call in the actor's chain window, so a later upload can't be checked against it",
 		Evidence: why, Tags: []string{"substrate", "tool_call_chain"},
 	}}
-	resp = mergeAgentHookFindings(profile, req, resp, findings, intent)
+	resp = a.mergeAgentHookFindings(ctx, profile, req, resp, findings, intent)
 	if !req.SuppressCorrelationEmit {
 		eval := a.emitHookRuleFindings(ctx, req.ConnectorName, req.HookEventName, &ToolInspectVerdict{
 			Action: resp.Action, Severity: "HIGH", Findings: FindingStrings(findings), DetailedFindings: findings,
@@ -3686,7 +3686,8 @@ func toolChainRuleFindings(
 	return findings
 }
 
-func mergeAgentHookFindings(
+func (a *APIServer) mergeAgentHookFindings(
+	ctx context.Context,
 	profile connector.HookProfile,
 	req agentHookRequest,
 	resp agentHookResponse,
@@ -3747,7 +3748,7 @@ func mergeAgentHookFindings(
 	next.agentInspectSSPResults = resp.agentInspectSSPResults
 	next.SuppressNotification = resp.SuppressNotification
 	next.aiDefenseEnforced = resp.aiDefenseEnforced && next.Action == "block"
-	return next
+	return withHookSteering(profile, req, next, a.foldedHookSteering(ctx, req, resp.steering, findings, next))
 }
 
 func committedAgentHookChainBlock(
@@ -3773,7 +3774,7 @@ func committedAgentHookChainBlock(
 	next.agentInspectSSPResults = resp.agentInspectSSPResults
 	next.SuppressNotification = resp.SuppressNotification
 	next.aiDefenseEnforced = resp.aiDefenseEnforced && next.Action == "block"
-	return next
+	return withHookSteering(profile, req, next, resp.steering)
 }
 
 func committedAgentHookChainPanicBlock(

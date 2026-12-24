@@ -161,9 +161,8 @@ type codexHookResponse struct {
 	RedactionEnabled     *bool  `json:"-"`
 	SourceReason         string `json:"-"`
 	SuppressNotification bool   `json:"-"`
-	// SteeringIDs are the steering entries the reason carries, for the audit
-	// row (steering_ids). Never on the wire.
-	SteeringIDs       []string `json:"-"`
+	// steering is the steering the reason carries. Never on the wire.
+	steering          steeringResult
 	aiDefenseEnforced bool
 	// laneVerdict carries ToolInspectVerdict.laneVerdict: a scan lane
 	// (Cisco AI Defense, LLM judge) took part in the verdict.
@@ -476,11 +475,11 @@ func (a *APIServer) evaluateCodexHookForProfile(
 	resp := codexResponseFor(req.HookEventName, action, rawAction, verdict.Severity, reason, verdict.Findings, mode, wouldBlock, policy)
 	// Steering explains the verdict's block; an asset decision that rewrote
 	// the reason made the block its own.
-	if req.HookEventName == "PreToolUse" && action == "block" && rawActionBeforeAssets == "block" && verdict.Reason == ruleReason {
+	if steersHookBlock("codex", req.HookEventName, action, rawActionBeforeAssets) && verdict.Reason == ruleReason {
 		if steering := a.steeringFor(ctx, "codex", steerBlock, verdict, sinkPolicy); steering.Sentence != "" {
 			resp.Reason = applySteeringSentence(resp.Reason, steering)
 			resp.CodexOutput = codexOutput(req.HookEventName, resp.Action, resp.RawAction, resp.Reason, resp.AdditionalContext)
-			resp.SteeringIDs = steering.EntryIDs
+			resp.steering = steering
 		}
 	}
 	// A tool result cannot be unread; one that carries text aimed at the

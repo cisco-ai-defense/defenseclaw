@@ -184,7 +184,7 @@ func failedOpenHookDelivery(resp agentHookResponse, reason string) agentHookResp
 	resp.SourceReason = resp.Reason
 	resp.WouldBlock = false
 	resp.HookOutput = nil
-	resp.SteeringIDs = nil
+	resp.steering = steeringResult{}
 	return resp
 }
 
@@ -302,7 +302,7 @@ func failedClosedHookDelivery(resp agentHookResponse, reason string) agentHookRe
 	resp.SourceReason = resp.Reason
 	resp.WouldBlock = false
 	resp.HookOutput = nil
-	resp.SteeringIDs = nil
+	resp.steering = steeringResult{}
 	return resp
 }
 
@@ -315,6 +315,6 @@ func unconfirmedHookDelivery(resp agentHookResponse) agentHookResponse {
 	resp.SourceReason = resp.Reason
 	resp.WouldBlock = false
 	resp.HookOutput = nil
-	resp.SteeringIDs = nil
+	resp.steering = steeringResult{}
 	return resp
 }

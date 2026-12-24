@@ -109,7 +109,7 @@ func (a *APIServer) safeApplyExperimentalArtifactPromotion(
 	if len(decisive) > 0 {
 		intent = profileMeetActionForFindings(ctx, a.decisionConfig(ctx), req.ConnectorName, decisive, true, false)
 	}
-	resp = mergeAgentHookFindings(profile, req, resp, findings, intent)
+	resp = a.mergeAgentHookFindings(ctx, profile, req, resp, findings, intent)
 	if !req.SuppressCorrelationEmit {
 		eval := a.emitHookRuleFindings(
 			ctx,

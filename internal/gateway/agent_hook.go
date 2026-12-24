@@ -222,9 +222,9 @@ type agentHookResponse struct {
 	// KernelBlocksTold are the ids of the kernel denials the answer told the
 	// agent of, for the audit row (kernel_blocks_told); never on the wire.
 	KernelBlocksTold []string `json:"-"`
-	// SteeringIDs are the ids of the steering entries the answer carried,
-	// for the audit row (steering_ids); never on the wire.
-	SteeringIDs []string `json:"-"`
+	// steering is the steering the answer carried; the audit row names its
+	// entries (steering_ids). Never on the wire.
+	steering steeringResult
 	// FailedOpen marks a failed check that Secure Client's fail-open contract
 	// answered with an allow: no policy verdict. Never on the wire.
 	FailedOpen bool `json:"-"`
@@ -1855,7 +1855,7 @@ func (a *APIServer) finalizeAgentHookAnswer(
 		BodyBytes:    int64(len(rawBody)),
 		RawOrigin:    rawOriginIfHook(rawEventIDs),
 		RawEventIDs:  rawEventIDs,
-		SteeringIDs:  resp.SteeringIDs,
+		SteeringIDs:  resp.steering.EntryIDs,
 		EvaluationID: resp.EvaluationID,
 		RuleIDs:      resp.RuleIDs,
 		RuleNames:    resp.RuleNames,
@@ -5588,23 +5588,23 @@ func agentHookResponseForProfile(profile connector.HookProfile, req agentHookReq
 		AdditionalContext: additional,
 		SourceReason:      reason,
 	}
-	if profile.Respond != nil {
-		out := profile.Respond(connector.HookRespondInput{
-			Req:               hookProfileRequestFromAgentHook(req),
-			Action:            action,
-			RawAction:         rawAction,
-			Reason:            safeReason,
-			AdditionalContext: additional,
-			Caps:              caps,
-		})
-		if out.FieldName != "" && profile.ResponseFieldName == "" {
-			profile.ResponseFieldName = out.FieldName
-		}
-		resp.HookOutput = out.Output
-	} else {
-		resp.HookOutput = hookOutputFor(req, action, rawAction, safeReason, additional, caps)
-	}
+	resp.HookOutput = agentHookOutput(profile, req, resp, caps)
 	return resp
+}
+
+// agentHookOutput is the hook output of resp on profile's wire.
+func agentHookOutput(profile connector.HookProfile, req agentHookRequest, resp agentHookResponse, caps connector.HookCapability) map[string]interface{} {
+	if profile.Respond == nil {
+		return hookOutputFor(req, resp.Action, resp.RawAction, resp.Reason, resp.AdditionalContext, caps)
+	}
+	return profile.Respond(connector.HookRespondInput{
+		Req:               hookProfileRequestFromAgentHook(req),
+		Action:            resp.Action,
+		RawAction:         resp.RawAction,
+		Reason:            resp.Reason,
+		AdditionalContext: resp.AdditionalContext,
+		Caps:              caps,
+	}).Output
 }
 
 func hookProfileRequestFromAgentHook(req agentHookRequest) connector.HookProfileRequest {

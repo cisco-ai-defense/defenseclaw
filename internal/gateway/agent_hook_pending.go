@@ -179,7 +179,7 @@ func pendingResponse(resp agentHookResponse) pendingHookResponse {
 		ReasonRedactionEnabled: resp.ReasonRedactionEnabled,
 		ReasonRedactionPresent: resp.ReasonRedactionPresent,
 		Reason:                 resp.Reason, SourceReason: resp.SourceReason,
-		SteeringIDs: resp.SteeringIDs,
+		SteeringIDs: resp.steering.EntryIDs,
 	}
 }
 
@@ -190,7 +190,7 @@ func (p pendingHookResponse) response() agentHookResponse {
 		WouldBlock: p.WouldBlock, EvaluationID: p.EvaluationID,
 		RuleIDs: p.RuleIDs, RuleNames: p.RuleNames, RedactionEnabled: p.RedactionEnabled,
 		ReasonRedactionEnabled: p.ReasonRedactionEnabled, ReasonRedactionPresent: p.ReasonRedactionPresent,
-		SteeringIDs: p.SteeringIDs,
+		steering: steeringResult{EntryIDs: p.SteeringIDs},
 	}
 }
 

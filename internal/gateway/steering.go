@@ -21,6 +21,7 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/emergencystop"
+	gatewayconnector "github.com/defenseclaw/defenseclaw/internal/gateway/connector"
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector/hookexec"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail"
 	"github.com/defenseclaw/defenseclaw/internal/redaction"
@@ -91,6 +92,20 @@ type steeringResult struct {
 	// EntryIDs are the entry IDs, or the source, the sentence came from.
 	EntryIDs []string
 	outcome  steeringOutcome
+	// rules are the rule IDs whose entries the sentence was worded from, nil
+	// for a source's steering.
+	rules []string
+}
+
+// steeredHookConnectors are the connectors whose hook answers carry
+// steering. Another connector's answers keep today's bytes until its render
+// is checked (workstreams A1 and A4).
+var steeredHookConnectors = map[string]bool{"codex": true, "claudecode": true}
+
+// steersHookBlock reports an answer that carries a block's steering: a
+// PreToolUse block on a steered connector.
+func steersHookBlock(connector, event, action, rawAction string) bool {
+	return steeredHookConnectors[connector] && event == "PreToolUse" && action == "block" && rawAction == "block"
 }
 
 // steeringSourceByFinding is the source of a block a finding marks: the
@@ -126,20 +141,60 @@ func (a *APIServer) steeringIndexFor(ctx context.Context, connector string, poli
 // it. A source steers blocks only. A sandbox call carries steering only as a
 // sandbox verdict.
 func (a *APIServer) steeringFor(ctx context.Context, connector string, outcome steeringOutcome, verdict *ToolInspectVerdict, policy redaction.SinkPolicy) steeringResult {
-	if verdict == nil || isSandboxHookRequest(ctx) != (outcome == steerSandboxBlock) {
-		return steeringResult{}
-	}
-	index := a.steeringIndexFor(ctx, connector, policy)
-	if index == nil {
+	if verdict == nil {
 		return steeringResult{}
 	}
 	if source, ok := steeringSourceOf(verdict); ok {
 		if outcome == steerConfirm || outcome == steerAdvisory {
 			return steeringResult{}
 		}
-		return sourceSteering(index, outcome, source)
+		return a.sourceSteeringFor(ctx, connector, outcome, source, policy)
 	}
-	return steeringWordingFor(outcome, index.Corrective(steeringRuleIDs(verdict, outcome)), true)
+	return a.ruleSteeringFor(ctx, connector, outcome, steeringRuleIDs(verdict, outcome), policy)
+}
+
+// ruleSteeringFor is the steering of an answer that rules decided, most
+// severe first.
+func (a *APIServer) ruleSteeringFor(ctx context.Context, connector string, outcome steeringOutcome, rules []string, policy redaction.SinkPolicy) steeringResult {
+	if isSandboxHookRequest(ctx) != (outcome == steerSandboxBlock) {
+		return steeringResult{}
+	}
+	index := a.steeringIndexFor(ctx, connector, policy)
+	if index == nil {
+		return steeringResult{}
+	}
+	result := steeringWordingFor(outcome, index.Corrective(rules), true)
+	if result.Sentence != "" {
+		result.rules = rules
+	}
+	return result
+}
+
+// foldedHookSteering is the steering of next, an answer a fold rebuilt
+// from had's answer and the added findings: a block keeps a source's
+// steering as it was, and otherwise is worded from the rules it had and the
+// added rules that enforce.
+func (a *APIServer) foldedHookSteering(ctx context.Context, req agentHookRequest, had steeringResult, added []RuleFinding, next agentHookResponse) steeringResult {
+	if !steersHookBlock(req.ConnectorName, req.HookEventName, next.Action, next.RawAction) {
+		return steeringResult{}
+	}
+	if had.Sentence != "" && had.rules == nil {
+		return had
+	}
+	rules := slices.Concat(had.rules, steeringRuleIDs(&ToolInspectVerdict{DetailedFindings: added}, steerBlock))
+	return a.ruleSteeringFor(ctx, req.ConnectorName, steerBlock, rules, sinkPolicyFor(ctx, next.RedactionEnabled))
+}
+
+// withHookSteering is resp with steering in its reason and its hook output
+// rendered again for that reason.
+func withHookSteering(profile gatewayconnector.HookProfile, req agentHookRequest, resp agentHookResponse, steering steeringResult) agentHookResponse {
+	if steering.Sentence == "" {
+		return resp
+	}
+	resp.Reason = applySteeringSentence(resp.Reason, steering)
+	resp.steering = steering
+	resp.HookOutput = agentHookOutput(profile, req, resp, profile.Capabilities)
+	return resp
 }
 
 // sourceSteeringFor is the steering of a block from source, for a producer

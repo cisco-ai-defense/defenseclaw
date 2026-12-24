@@ -66,12 +66,18 @@ func steeringCodexAPI(t *testing.T, cfg *config.Config) (*APIServer, context.Con
 
 func steeringAPI(t *testing.T, cfg *config.Config, connector string) (*APIServer, context.Context) {
 	t.Helper()
+	return &APIServer{scannerCfg: cfg}, withPinnedGeneration(t.Context(), steeringGeneration(t, cfg, connector))
+}
+
+// steeringGeneration holds connector's scope pack for cfg, composed as the
+// gateway composes it.
+func steeringGeneration(t *testing.T, cfg *config.Config, connector string) *Generation {
+	t.Helper()
 	pack, err := loadScopedRulePack(guardrail.NewRulePackCache(), cfg, connectorRulePackScope(cfg, connector), connector)
 	if err != nil {
 		t.Fatal(err)
 	}
-	g := &Generation{RulePacks: map[string]*guardrail.RulePack{"global": pack}}
-	return &APIServer{scannerCfg: cfg}, withPinnedGeneration(t.Context(), g)
+	return &Generation{RulePacks: map[string]*guardrail.RulePack{"global": pack}}
 }
 
 // steeringClaudeCodeConfig is steeringTestConfig for Claude Code.
@@ -127,7 +133,7 @@ func codexAnswerBytes(t *testing.T, resp codexHookResponse) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return string(wire) + "\nsource=" + resp.SourceReason + "\nsteering=" + strings.Join(resp.SteeringIDs, ",")
+	return string(wire) + "\nsource=" + resp.SourceReason + "\nsteering=" + strings.Join(resp.steering.EntryIDs, ",")
 }
 
 func builtinSteeringEntry(t *testing.T, id string) guardrail.SteeringEntry {
@@ -202,8 +208,8 @@ func TestCodexPreToolUseBlockCarriesSteering(t *testing.T) {
 	if strings.Contains(with.Reason, "rm -rf") || strings.Contains(with.Reason, "~/") {
 		t.Fatalf("the steered block echoes the command: %q", with.Reason)
 	}
-	if !slices.Equal(with.SteeringIDs, []string{"STEER-RECURSIVE-DELETE"}) {
-		t.Fatalf("steering ids = %v", with.SteeringIDs)
+	if !slices.Equal(with.steering.EntryIDs, []string{"STEER-RECURSIVE-DELETE"}) {
+		t.Fatalf("steering ids = %v", with.steering.EntryIDs)
 	}
 	same := func(name string, got, want any) {
 		t.Helper()
@@ -433,8 +439,8 @@ func TestSteeringInvalidConfigEntryIsDroppedNotAPackError(t *testing.T) {
 		t.Fatalf("reported = %q", reported)
 	}
 	api, ctx := steeringCodexAPI(t, cfg)
-	if got := steeringCodexCall(api, ctx, "PreToolUse", steeringDeleteCommand); !slices.Equal(got.SteeringIDs, []string{"STEER-RECURSIVE-DELETE"}) {
-		t.Fatalf("steering ids = %v: %q", got.SteeringIDs, got.Reason)
+	if got := steeringCodexCall(api, ctx, "PreToolUse", steeringDeleteCommand); !slices.Equal(got.steering.EntryIDs, []string{"STEER-RECURSIVE-DELETE"}) {
+		t.Fatalf("steering ids = %v: %q", got.steering.EntryIDs, got.Reason)
 	}
 }
 
@@ -576,7 +582,7 @@ func testSteeringAuditRowNamesEntriesOnly(t *testing.T, connector string) {
 func TestRecoveredHookRecordsNameTheSteeringOfTheDecision(t *testing.T) {
 	f := newManagedHookAuditFixture(t, nil)
 	steered := agentHookResponse{Action: "block", Mode: "action", Severity: "HIGH", Reason: "blocked",
-		SteeringIDs: []string{"STEER-RECURSIVE-DELETE"}}
+		steering: steeringResult{EntryIDs: []string{"STEER-RECURSIVE-DELETE"}}}
 	advisory := steered
 	advisory.Action = "allow"
 	orphanPendingHook(t, f, "steered-block", steered)
@@ -614,7 +620,7 @@ func TestRecoveredHookRecordsNameTheSteeringOfTheDecision(t *testing.T) {
 func TestDeliveredHookDecisionNamesOnlyTheSteeringTheAgentGot(t *testing.T) {
 	api := &APIServer{scannerCfg: &config.Config{}}
 	offered := agentHookResponse{Action: "block", Mode: "action", Severity: "HIGH", Reason: "blocked",
-		SteeringIDs: []string{"STEER-RECURSIVE-DELETE"}}
+		steering: steeringResult{EntryIDs: []string{"STEER-RECURSIVE-DELETE"}}}
 	advisory := offered
 	advisory.Action = "allow"
 	for _, tc := range []struct {
@@ -632,10 +638,10 @@ func TestDeliveredHookDecisionNamesOnlyTheSteeringTheAgentGot(t *testing.T) {
 	} {
 		var want []string
 		if tc.keeps {
-			want = tc.offered.SteeringIDs
+			want = tc.offered.steering.EntryIDs
 		}
-		if got := api.deliveredHookDecision("codex", tc.offered, tc.receipt); !slices.Equal(got.SteeringIDs, want) {
-			t.Errorf("%s: decision %q names steering %v, want %v", tc.name, got.Reason, got.SteeringIDs, want)
+		if got := api.deliveredHookDecision("codex", tc.offered, tc.receipt); !slices.Equal(got.steering.EntryIDs, want) {
+			t.Errorf("%s: decision %q names steering %v, want %v", tc.name, got.Reason, got.steering.EntryIDs, want)
 		}
 	}
 }
