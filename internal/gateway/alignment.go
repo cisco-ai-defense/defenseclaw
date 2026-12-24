@@ -277,7 +277,8 @@ func (a *APIServer) runAlignmentLane(ctx context.Context, mode, connectorName, t
 		o.status, o.why = "not_asked", "window"
 		return v, o
 	}
-	call, truncated := alignmentCallSample(toolName, args, facts)
+	// The judge reads the call without steering text it repeats.
+	call, truncated := alignmentCallSample(toolName, a.withoutSteeringEcho(ctx, connectorName, args), facts)
 	o.truncated = truncated
 	a.alignment.mu.Lock()
 	st.asked = true

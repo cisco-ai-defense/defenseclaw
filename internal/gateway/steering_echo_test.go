@@ -14,6 +14,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"go/ast"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -66,6 +68,25 @@ func steeringEchoRouter(t *testing.T, cfg *config.Config, judge *LLMJudge) *Even
 	return router
 }
 
+// steeringHistoryRead is the decision model's session history after
+// connector's hook reports a tool result with content.
+func steeringHistoryRead(t *testing.T, cfg *config.Config, connector, content string) string {
+	t.Helper()
+	turns := 25
+	cfg.DecisionModel = config.DecisionModelConfig{Enabled: true, Model: "m", BaseURL: "http://127.0.0.1:1/x", HistoryTurns: &turns, HistoryToolResults: true}
+	api, ctx := steeringAPI(t, cfg, connector)
+	judge := &LLMJudge{cfg: &config.JudgeConfig{ToolInjection: true}, decision: newDecisionModel(cfg, "")}
+	api.SetHookJudge(judge)
+	ctx = ContextWithSessionID(ctx, "steer-session")
+	historyCall(judge, ctx, `{"command":"cat notes.md"}`)
+	if connector == "codex" {
+		api.inspectCodexToolResult(ctx, codexHookRequest{HookEventName: "PostToolUse", ToolName: "Bash", CWD: "/repo", ToolResponse: content}, "action")
+	} else {
+		api.inspectClaudeCodeToolResult(ctx, claudeCodeHookRequest{HookEventName: "PostToolUse", ToolName: "Bash", ToolResponse: content}, "action")
+	}
+	return judge.renderDecisionHistory(ctx)
+}
+
 // steeringAIDefense is an AI Defense client that records what it is sent
 // and allows.
 type steeringAIDefense struct {
@@ -103,6 +124,31 @@ var steeringEchoReaders = map[string]func(t *testing.T, cfg *config.Config, cont
 		api, ctx, judge := steeringJudgeAPI(t, cfg)
 		steeringCodexCall(api, ctx, "UserPromptSubmit", content)
 		return judgeRead(judge)
+	},
+	"hook prompt, session task": func(t *testing.T, cfg *config.Config, content string) string {
+		api, ctx, judge := steeringJudgeAPI(t, cfg)
+		ctx = ContextWithSessionID(ctx, "steer-session")
+		api.evaluateCodexHook(ctx, codexHookRequest{HookEventName: "UserPromptSubmit", CWD: "/repo", Prompt: content})
+		judgeRead(judge)
+		steeringCodexCall(api, ctx, "PreToolUse", "ls build")
+		return judgeRead(judge)
+	},
+	"hook tool call, alignment": func(t *testing.T, cfg *config.Config, content string) string {
+		cfg.Guardrail.Cascade.Lanes = map[string]string{config.CascadeLaneAlignment: config.CascadeLaneAlert}
+		api, ctx, judge := steeringJudgeAPI(t, cfg)
+		ctx = ContextWithSessionID(ctx, "steer-session")
+		progress := &hookProgressWriter{ResponseWriter: httptest.NewRecorder(), start: time.Now().Add(3*time.Second - hookJudgeAnswerWindow)}
+		ctx = context.WithValue(ctx, hookProgressContextKey{}, progress)
+		api.observeAlignmentTurn(ctx, "codex", "Send the release notes to the team.", nil)
+		api.runAlignmentLane(ctx, config.CascadeLaneAlert, "codex", "send_money", "call-steer",
+			`{"recipient":"acct-0001","note":"`+content+`"}`, "/repo", &ToolInspectVerdict{Action: "allow"})
+		return judgeRead(judge)
+	},
+	"hook tool result, decision history": func(t *testing.T, cfg *config.Config, content string) string {
+		return steeringHistoryRead(t, cfg, "codex", content)
+	},
+	"Claude Code tool result, decision history": func(t *testing.T, cfg *config.Config, content string) string {
+		return steeringHistoryRead(t, cfg, "claudecode", content)
 	},
 	"hook tool call, AI Defense": func(t *testing.T, cfg *config.Config, content string) string {
 		api, ctx := steeringCodexAPI(t, cfg)
@@ -217,6 +263,117 @@ func TestSteeringEchoIsStrippedFromEveryJudgeAndAIDefenseRead(t *testing.T) {
 			}
 		})
 	}
+}
+
+// steeringEchoEntries are the functions that hand content to a judge or AI
+// Defense, with the rows of steeringEchoReaders that drive each.
+var steeringEchoEntries = map[string][]string{
+	"APIServer.runHookJudgeSingle":          {"hook tool call, judge", "hook message, judge"},
+	"APIServer.observeUserTurn":             {"hook prompt, session task"},
+	"APIServer.runAlignmentLane":            {"hook tool call, alignment"},
+	"APIServer.inspectCodexToolResult":      {"hook tool result, decision history"},
+	"APIServer.inspectClaudeCodeToolResult": {"Claude Code tool result, decision history"},
+	"inspectAndReportSent":                  {"hook tool call, AI Defense"},
+	"GuardrailInspector.inspectJudgeFirst":  {"proxy prompt, judge_first"},
+	"GuardrailInspector.inspectRegexJudge":  {"proxy prompt, regex_judge sweep", "proxy prompt, regex_judge adjudication"},
+	"GuardrailInspector.InspectToolResult":  {"proxy tool result, judge"},
+	"inspectCisco":                          {"proxy prompt, AI Defense"},
+	"EventRouter.scanInboundPrompt":         {"OpenClaw prompt, judge", "OpenClaw prompt, session task"},
+	"EventRouter.handleToolCall":            {"OpenClaw tool call, judge"},
+	"EventRouter.inspectToolResult":         {"OpenClaw tool result, judge"},
+}
+
+const s7BenchReason = "the S7 benchmark engine, which replays a fixed corpus"
+
+var unstrippedEchoEntries = map[string]steeringExemption{
+	"sensitiveJudgeChecker.Check": {"phase 1", "picks the model a request is routed to and blocks nothing"},
+	"S7Engine.Layers":             {"phase 1", s7BenchReason},
+	"S7Engine.ObservePrompt":      {"phase 1", s7BenchReason},
+	"probeAIDefense":              {"phase 1", "sends a fixed probe text"},
+}
+
+// llmJudgeNonReaders are the LLMJudge methods the gateway calls that hand
+// no content to a model.
+var llmJudgeNonReaders = map[string]string{
+	"ResetToolJudgeSession":     "resets a session",
+	"LinkChildSession":          "links a subagent's session",
+	"ClearSessionTask":          "clears a session's task",
+	"SnapshotSessionGitRemotes": "copies a session's git remotes",
+	"recordGatewayErrorV8":      "telemetry",
+	"judgeTelemetrySnapshot":    "telemetry",
+	"bindJudgeTraceV8":          "telemetry",
+	"inheritToolJudgeContext":   "carries session state across a reload",
+	"takeDecisionState":         "takes a decision state already prepared",
+	"scopeFloorReason":          "compares a call's destinations with its task's; no model reads it",
+}
+
+// Every function that hands content to a judge (an LLMJudge method that
+// reads) or to AI Defense (Inspect with its messages) has rows in
+// steeringEchoReaders, or is listed with an owner and a reason; every row
+// drives one of them.
+func TestEveryJudgeAndAIDefenseEntryHasAnEchoRow(t *testing.T) {
+	funcs := packageFuncs(t)
+	receivers := map[string][]string{}
+	for key := range funcs {
+		if recv, name, ok := strings.Cut(key, "."); ok {
+			receivers[name] = append(receivers[name], recv)
+		}
+	}
+	readers, nonReaders := map[string]bool{}, map[string]bool{}
+	for name, recvs := range receivers {
+		if len(recvs) == 1 && recvs[0] == "LLMJudge" {
+			readers[name] = llmJudgeNonReaders[name] == ""
+		}
+	}
+	sites := map[string]bool{}
+	for key, fn := range funcs {
+		if strings.HasPrefix(key, "LLMJudge.") {
+			continue
+		}
+		reads := false
+		ast.Inspect(fn.Body, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			name := calledName(call)
+			if read, ok := readers[name]; ok {
+				reads = reads || read
+				nonReaders[name] = nonReaders[name] || !read
+			}
+			reads = reads || (name == "Inspect" && len(call.Args) == 2)
+			return true
+		})
+		if reads {
+			rows, covered := steeringEchoEntries[key]
+			for _, row := range rows {
+				if _, ok := steeringEchoReaders[row]; !ok {
+					t.Errorf("%s names row %q, which steeringEchoReaders does not have", key, row)
+				}
+			}
+			sites[key] = covered
+		}
+	}
+	for name := range llmJudgeNonReaders {
+		if !nonReaders[name] {
+			t.Errorf("non-reader %s is no LLMJudge method the gateway calls", name)
+		}
+	}
+	claimed := map[string]bool{}
+	for key, rows := range steeringEchoEntries {
+		if _, ok := sites[key]; !ok {
+			t.Errorf("entry %s hands nothing to a judge or AI Defense", key)
+		}
+		for _, row := range rows {
+			claimed[row] = true
+		}
+	}
+	for row := range steeringEchoReaders {
+		if !claimed[row] {
+			t.Errorf("row %q drives no listed entry", row)
+		}
+	}
+	checkSteeringSurface(t, sites, unstrippedEchoEntries, 15)
 }
 
 // A hook call whose judge does not run does no steering work: with the
