@@ -130,11 +130,47 @@ var steeringSourceByFinding = map[string]guardrail.SteeringSource{
 // steeringIndexFor is the steering index of connector's pack when its
 // answers may carry steering, else nil.
 func (a *APIServer) steeringIndexFor(ctx context.Context, connector string, policy redaction.SinkPolicy) *guardrail.SteeringIndex {
-	cfg := a.decisionConfig(ctx)
-	if !steeringDeployment(cfg) || policy != redaction.SinkPolicyDefault || !cfg.SteeringEnabledForConnector(connector) {
+	if policy != redaction.SinkPolicyDefault {
+		return nil
+	}
+	return a.steeringIndexUnder(ctx, a.decisionConfig(ctx), connector)
+}
+
+// steeringIndexUnder is steeringIndexFor under cfg, the configuration the
+// caller decides with.
+func (a *APIServer) steeringIndexUnder(ctx context.Context, cfg *config.Config, connector string) *guardrail.SteeringIndex {
+	if !steeringOn(cfg, connector) {
 		return nil
 	}
 	return steeringIndexOf(a.connectorRulePack(ctx, connector))
+}
+
+// proxySteeringIndex is steeringIndexFor for a proxied request: its decision
+// configuration, and the pack its profile or its generation gives the
+// connector it is scanned for.
+func proxySteeringIndex(ctx context.Context) *guardrail.SteeringIndex {
+	connector := profileRequestConnector(ctx)
+	if !steeringOn(proxyDecisionConfig(ctx), connector) {
+		return nil
+	}
+	if pack := proxyProfileFor(ctx).rulePack(connector); pack != nil {
+		return steeringIndexOf(pack)
+	}
+	return steeringIndexOf(rulePackOf(requestGeneration(ctx), connector))
+}
+
+// generationSteeringIndex is steeringIndexFor outside a request: the
+// steering of connector's pack in g.
+func generationSteeringIndex(g *Generation, connector string) *guardrail.SteeringIndex {
+	if g == nil || !steeringOn(g.Config, connector) {
+		return nil
+	}
+	return steeringIndexOf(rulePackOf(g, connector))
+}
+
+// steeringOn reports that connector's answers under cfg may carry steering.
+func steeringOn(cfg *config.Config, connector string) bool {
+	return steeringDeployment(cfg) && cfg.SteeringEnabledForConnector(connector)
 }
 
 // steeringFor is the steering of an answer on connector's call: the source
@@ -467,8 +503,35 @@ func (a *APIServer) withoutSteeringEcho(ctx context.Context, connector, content 
 	if content == "" {
 		return content
 	}
-	index := a.steeringIndexFor(ctx, connector, redaction.SinkPolicyDefault)
+	return withoutSteeringEchoOf(a.steeringIndexFor(ctx, connector, redaction.SinkPolicyDefault), content)
+}
+
+// withoutProxySteeringEcho is withoutSteeringEcho for a proxied request
+// (proxySteeringIndex).
+func withoutProxySteeringEcho(ctx context.Context, content string) string {
+	if content == "" {
+		return content
+	}
+	return withoutSteeringEchoOf(proxySteeringIndex(ctx), content)
+}
+
+// withoutSteeringEchoEvidence is signals with index's steering text left out
+// of each one's evidence; a nil index leaves them as they are.
+func withoutSteeringEchoEvidence(index *guardrail.SteeringIndex, signals []TriageSignal) []TriageSignal {
 	if index == nil {
+		return signals
+	}
+	out := slices.Clone(signals)
+	for i := range out {
+		out[i].Evidence = withoutSteeringEchoOf(index, out[i].Evidence)
+	}
+	return out
+}
+
+// withoutSteeringEchoOf is content without index's steering text
+// (withoutSteeringEcho); a nil index leaves it as it is.
+func withoutSteeringEchoOf(index *guardrail.SteeringIndex, content string) string {
+	if index == nil || content == "" {
 		return content
 	}
 	for _, text := range index.EchoTexts() {

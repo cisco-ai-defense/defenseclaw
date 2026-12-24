@@ -831,13 +831,17 @@ func (r *EventRouter) scanInboundPrompt(sessionKey, messageID, model, content st
 	start := time.Now()
 
 	verdict := sessionPromptLocalVerdict(content, ruleGenerationOf(g, ""), localPatternsOf(g))
+	judged := ""
 	if judge != nil {
+		// The judge reads the prompt without steering text it repeats; the
+		// rules read it as sent.
+		judged = withoutSteeringEchoOf(generationSteeringIndex(g, "openclaw"), content)
 		// A prompt the local scan blocks is not a task; an OpenClaw chat
 		// message is not known to be the owner's, so it names no scope target.
 		// verdict is the joined-parts verdict (content and, for a block array,
 		// its parts view), so a prompt whose joined parts the scan blocks is
 		// not recorded as a task either.
-		task := content
+		task := judged
 		if verdict != nil && normalizedGuardrailAction(verdict.Action) == guardrailActionBlock {
 			task = ""
 		}
@@ -852,7 +856,7 @@ func (r *EventRouter) scanInboundPrompt(sessionKey, messageID, model, content st
 				defer func() { <-r.judgeSem }()
 				jctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 				defer cancel()
-				if jv := judge.RunJudges(jctx, "prompt", content, ""); jv != nil {
+				if jv := judge.RunJudges(jctx, "prompt", judged, ""); jv != nil {
 					verdict = mergeWithJudge(verdict, jv)
 					if guardrailSeverityRank(jv.Severity) >= guardrailSeverityRank("HIGH") {
 						// The prompt judge rates it HIGH: it is not a task either.
@@ -1402,20 +1406,23 @@ func (r *EventRouter) handleToolCall(evt EventFrame) {
 	//
 	// managed_enterprise: the judge is a local decision-maker — disabled so
 	// AID stays authoritative.
-	if judge := judgeOf(r.policyGeneration(), r.judge); !ManagedEnterpriseActive() && judge != nil && len(payload.Args) > 0 {
+	policyGen := r.policyGeneration()
+	if judge := judgeOf(policyGen, r.judge); !ManagedEnterpriseActive() && judge != nil && len(payload.Args) > 0 {
 		// An OpenClaw chat message may be a remote party's: the task it
 		// recorded excuses no call (rel-1-0-10:GAP-0149).
 		judgeCtx := withJudgeRemoteParty(openClawJudgeContext(payload.SessionID), "openclaw")
 		scopeReason := r.recordToolScopeFloor(judge, judgeCtx, payload.Tool, string(payload.Args))
-		judgeSample, judgeEligible := judge.prepareToolJudgeSample(judgeCtx, payload.Tool, string(payload.Args))
+		// The judge reads the call without steering text it repeats.
+		judged := withoutSteeringEchoOf(generationSteeringIndex(policyGen, "openclaw"), string(payload.Args))
+		judgeSample, judgeEligible := judge.prepareToolJudgeSample(judgeCtx, payload.Tool, judged)
 		if judgeEligible {
-			go func(tool, sessionID, toolID string, meta llmEventMeta, args json.RawMessage, sample, scopeReason string) {
+			go func(tool, sessionID, toolID string, meta llmEventMeta, args, sample, scopeReason string) {
 				r.judgeSem <- struct{}{}
 				defer func() { <-r.judgeSem }()
 				judgeCtx := openClawJudgeContext(sessionID)
 				ctx, cancel := context.WithTimeout(judgeCtx, 60*time.Second)
 				defer cancel()
-				verdict := judge.runToolJudgeSample(ctx, tool, string(args), sample)
+				verdict := judge.runToolJudgeSample(ctx, tool, args, sample)
 				if r.toolScopeMode() == config.IntentScopeAlert {
 					verdict = applyIntentScopeFloor(verdict, scopeReason)
 				}
@@ -1433,7 +1440,7 @@ func (r *EventRouter) handleToolCall(evt EventFrame) {
 						severity: verdict.Severity, observedAt: time.Now().UTC(),
 					})
 				}
-			}(payload.Tool, payload.SessionID, payload.ID, toolObservation.meta, payload.Args, judgeSample, scopeReason)
+			}(payload.Tool, payload.SessionID, payload.ID, toolObservation.meta, judged, judgeSample, scopeReason)
 		}
 	}
 
@@ -1545,7 +1552,9 @@ func (r *EventRouter) inspectToolResult(payload ToolResultPayload) {
 					defer func() { <-r.judgeSem }()
 					ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 					defer cancel()
-					if jv := judge.RunJudges(ctx, "completion", payload.Output, payload.Tool); jv != nil {
+					// The judge reads the output without steering text it repeats.
+					output := withoutSteeringEchoOf(generationSteeringIndex(g, "openclaw"), payload.Output)
+					if jv := judge.RunJudges(ctx, "completion", output, payload.Tool); jv != nil {
 						verdict = mergeWithJudge(verdict, jv)
 					}
 				}()

@@ -502,14 +502,23 @@ func RulePackCheckOrder(dirs map[string]string) []string {
 // guardrail.connectors entry, then on a profile-derived configuration the
 // profile's rules and its connectors entry. Empty layers are left out.
 func (c *Config) EffectiveRulesForConnector(connector string) []GuardrailRulesConfig {
+	var layers []GuardrailRulesConfig
+	c.eachRulesLayer(connector, func(rules *GuardrailRulesConfig) {
+		layers = append(layers, *rules)
+	})
+	return layers
+}
+
+// eachRulesLayer calls visit with each layer EffectiveRulesForConnector
+// returns, in its order, without copying them.
+func (c *Config) eachRulesLayer(connector string, visit func(*GuardrailRulesConfig)) {
 	if c == nil {
-		return nil
+		return
 	}
 	g := &c.Guardrail
-	var layers []GuardrailRulesConfig
 	add := func(rules *GuardrailRulesConfig) {
 		if rules != nil && !rules.IsZero() {
-			layers = append(layers, *rules)
+			visit(rules)
 		}
 	}
 	add(&g.Rules)
@@ -530,7 +539,6 @@ func (c *Config) EffectiveRulesForConnector(connector string) []GuardrailRulesCo
 			add(pc.Rules)
 		}
 	}
-	return layers
 }
 
 // SteeringEnabledForConnector reports whether corrective steering is on for
@@ -538,11 +546,11 @@ func (c *Config) EffectiveRulesForConnector(connector string) []GuardrailRulesCo
 // steering_enabled decides, and steering is off when none does.
 func (c *Config) SteeringEnabledForConnector(connector string) bool {
 	enabled := false
-	for _, layer := range c.EffectiveRulesForConnector(connector) {
+	c.eachRulesLayer(connector, func(layer *GuardrailRulesConfig) {
 		if layer.SteeringEnabled != nil {
 			enabled = *layer.SteeringEnabled
 		}
-	}
+	})
 	return enabled
 }
 

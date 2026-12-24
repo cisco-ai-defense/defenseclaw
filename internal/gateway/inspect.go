@@ -773,16 +773,27 @@ func (a *APIServer) hookAIDInspectToolWithSubmission(
 	if req.skipAID || !a.aidHookSurfaceWired(ctx) {
 		return nil, false
 	}
+	// AI Defense reads the call without steering text it repeats
+	// (withoutSteeringEcho); the rules read it as sent.
+	steering := a.steeringIndexFor(ctx, req.Connector, redaction.SinkPolicyDefault)
+	argsStr = withoutSteeringEchoOf(steering, argsStr)
 	if reason := toolCallNotCarriedReason(req); reason != "" {
 		a.logAIDToolCallTextOnly(ctx, req.Connector, req.hookEvent, toolName, req.toolNameIsLabel, reason)
 		return a.hookAIDInspectWithSubmission(ctx, toolName, argsStr)
+	}
+	args := req.Args
+	if steering != nil {
+		// A copy the strip left no longer JSON keeps the call's arguments.
+		if stripped := json.RawMessage(withoutSteeringEchoOf(steering, string(args))); json.Valid(stripped) {
+			args = stripped
+		}
 	}
 	return a.hookAIDInspectToolCallWithSubmission(ctx, aidToolCall{
 		Connector: req.Connector,
 		Event:     req.hookEvent,
 		Name:      toolName,
 		ID:        req.toolUseID,
-		Args:      req.Args,
+		Args:      args,
 	}, argsStr)
 }
 
@@ -2586,11 +2597,16 @@ func (a *APIServer) connectorRulePack(ctx context.Context, connector string) *gu
 	if pack := resolvedGuardrailProfileFrom(ctx).rulePack(connector); pack != nil {
 		return pack
 	}
-	g := a.decisionGeneration(ctx)
+	return rulePackOf(a.decisionGeneration(ctx), connector)
+}
+
+// rulePackOf is the rule pack g gives connector: its connector scope's, else
+// the global one.
+func rulePackOf(g *Generation, connector string) *guardrail.RulePack {
 	if g == nil {
 		return nil
 	}
-	if pack := g.RulePacks["conn:"+connector]; pack != nil {
+	if pack := g.RulePacks["conn:"+canonicalConnectorRulePackKey(connector)]; pack != nil {
 		return pack
 	}
 	return g.RulePacks["global"]
@@ -2602,8 +2618,8 @@ func (a *APIServer) connectorRulePack(ctx context.Context, connector string) *gu
 // has BOTH listed the connector in guardrail.judge.hook_connectors AND
 // opted the surface's direction into a judge strategy via
 // EffectiveStrategy(strategyDirection). The shipped default (regex_only)
-// returns nil and no LLM round-trip happens. The judge never reads steering
-// text the agent repeats (withoutSteeringEcho).
+// returns nil and no LLM round-trip happens. A judge that runs never reads
+// steering text the agent repeats (withoutSteeringEcho).
 //
 //   - strategyDirection is the operator opt-in surface: "tool_call" for
 //     tool-call args, "completion" for tool output / completions,
@@ -2627,7 +2643,6 @@ func (a *APIServer) connectorRulePack(ctx context.Context, connector string) *gu
 // failure/timeout is logged LOUDLY to stderr; the lane never silently
 // substitutes a clean pass.
 func (a *APIServer) runHookJudge(ctx context.Context, strategyDirection, judgeDirection, connector, content, toolName string, current *ToolInspectVerdict) *ScanVerdict {
-	content = a.withoutSteeringEcho(ctx, connector, content)
 	if resolved := resolvedGuardrailProfileFrom(ctx); resolved != nil && resolved.set != nil {
 		if meet := resolved.evaluationMeet(); meet != nil {
 			// The hook client has one round-trip budget even when several
@@ -2747,6 +2762,7 @@ func (a *APIServer) runHookJudgeSingle(ctx context.Context, strategyDirection, j
 	default: // regex_only / unset
 		return nil
 	}
+	content = withoutSteeringEchoOf(a.steeringIndexUnder(ctx, cfg, connector), content)
 	// One parse of the call for the proven-read skip, the packet and the
 	// review-only check (rel-1-0-10:GAP-0642).
 	ctx = withJudgeFactsMemo(ctx)
