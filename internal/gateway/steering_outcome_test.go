@@ -330,12 +330,12 @@ func TestConfiguredBlockMessageKeepsItsBytesBeforeSteering(t *testing.T) {
 	}
 }
 
-// A Codex or Claude Code block of the person's prompt, or of a call's result
-// after it ran, carries its rule's steering in that outcome's wording: in the
-// place of the "Do not retry it in another form." it gives with steering off,
-// or after a reason without one. No text it answers with tells the reader
-// both.
-func TestPromptAndAfterToolBlocksCarrySteering(t *testing.T) {
+// A Codex or Claude Code block of the person's prompt or command, of a
+// permission request, or of a call's result after it ran carries its rule's
+// steering in that outcome's wording: in the place of the "Do not retry it in
+// another form." it gives with steering off, or after a reason without one.
+// No text it answers with tells the reader both.
+func TestPromptPermissionAndAfterToolBlocksCarrySteering(t *testing.T) {
 	steeringTestHome(t)
 	const marker = "Archive handling demonstration text"
 	const instead = "Ask the records owner to identify the right document."
@@ -374,6 +374,9 @@ func TestPromptAndAfterToolBlocksCarrySteering(t *testing.T) {
 		t.Helper()
 		api, ctx := pinned(t, connector, enabled)
 		input := map[string]interface{}{"command": "echo OK"}
+		if event == "PermissionRequest" {
+			input["command"] = steeringDeleteCommand
+		}
 		if connector == "codex" {
 			resp := api.evaluateCodexHook(ctx, codexHookRequest{HookEventName: event, SessionID: "notes", CWD: t.TempDir(),
 				ToolName: "Bash", ToolInput: input, ToolResponse: marker, Prompt: marker})
@@ -383,29 +386,65 @@ func TestPromptAndAfterToolBlocksCarrySteering(t *testing.T) {
 			ToolName: "Bash", ToolInput: input, ToolResponse: marker, Prompt: marker})
 		return answer{resp.Action, resp.Reason, fmt.Sprint(resp.ClaudeCodeOutput), resp.steering.EntryIDs}
 	}
-	leads := map[string]string{
-		"UserPromptSubmit": "You can still finish the task. Instead: " + instead,
-		"PostToolUse":      "Do not repeat the call. The task is still allowed. Instead: " + instead,
+	deletion := builtinSteeringEntry(t, "STEER-RECURSIVE-DELETE")
+	leads := map[string]struct{ sentence, id string }{
+		"UserPromptSubmit":    {"You can still finish the task. Instead: " + instead, "OPS-ARCHIVE-DEMO"},
+		"UserPromptExpansion": {"You can still finish the task. Instead: " + instead, "OPS-ARCHIVE-DEMO"},
+		"PermissionRequest":   {deletion.Why + " " + steeringNoRetry + " " + deletion.Instead, deletion.ID},
+		"PostToolUse":         {"Do not repeat the call. The task is still allowed. Instead: " + instead, "OPS-ARCHIVE-DEMO"},
 	}
 	for _, connector := range []string{"codex", "claudecode"} {
-		for event, sentence := range leads {
+		for event, steered := range leads {
+			if connector == "codex" && event == "UserPromptExpansion" {
+				continue // a Claude Code event
+			}
 			t.Run(connector+"/"+event, func(t *testing.T) {
 				on, off := call(t, connector, event, true), call(t, connector, event, false)
 				if on.action != "block" || off.action != "block" {
 					t.Fatalf("actions on %q, off %q; want both to block", on.action, off.action)
 				}
-				want := strings.Replace(off.reason, agentBlockNoRetry, sentence, 1)
+				want := strings.Replace(off.reason, agentBlockNoRetry, steered.sentence, 1)
 				if want == off.reason {
-					want += " " + sentence
+					want += " " + steered.sentence
 				}
 				if on.reason != want || !strings.Contains(on.output, want) || strings.Contains(on.output, agentBlockNoRetry) {
 					t.Errorf("steering on answers %q\n(output %s)\nwant %q", on.reason, on.output, want)
 				}
-				if !slices.Equal(on.ids, []string{"OPS-ARCHIVE-DEMO"}) || off.ids != nil || strings.Contains(off.output, instead) {
+				if !slices.Equal(on.ids, []string{steered.id}) || off.ids != nil || strings.Contains(off.output, "Instead:") {
 					t.Errorf("steering ids on %v, off %v; steering-off output %s", on.ids, off.ids, off.output)
 				}
 			})
 		}
+	}
+}
+
+// A sandbox's block of a permission request keeps the sentence its parsers
+// read, then says what a PreToolUse block does.
+func TestSandboxPermissionRequestBlockCarriesSteering(t *testing.T) {
+	steeringTestHome(t)
+	entry := builtinSteeringEntry(t, "STEER-RECURSIVE-DELETE")
+	message := func(enabled bool) string {
+		t.Helper()
+		var obs sandboxObserver
+		f := newSandboxIngressFixture(t, obs.observe)
+		f.api.scannerCfg.Guardrail.Rules.SteeringEnabled = &enabled
+		generation := steeringGeneration(t, f.api.scannerCfg, "claudecode")
+		f.api.SetGenerationSource(func() *Generation { return generation })
+		body, _ := json.Marshal(map[string]any{"hook_event_name": "PermissionRequest", "session_id": "sess-steer", "tool_name": "Bash",
+			"tool_input": map[string]any{"command": steeringDeleteCommand}, "cwd": "/work/app"})
+		rec := f.do(t, http.MethodPost, "/api/v1/claude-code/hook", f.claudeTok, string(body))
+		var resp claudeCodeHookResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil || resp.Action != "block" {
+			t.Fatalf("answer %d %s: %v", rec.Code, rec.Body.String(), err)
+		}
+		specific, _ := resp.ClaudeCodeOutput["hookSpecificOutput"].(map[string]interface{})
+		decision, _ := specific["decision"].(map[string]interface{})
+		text, _ := decision["message"].(string)
+		return text
+	}
+	off := message(false)
+	if want := off + " " + entry.Why + " " + steeringNoRetry + " " + entry.Instead; off == "" || message(true) != want {
+		t.Fatalf("steered sandbox permission request\n got %q\nwant %q", message(true), want)
 	}
 }
 

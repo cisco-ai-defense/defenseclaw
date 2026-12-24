@@ -120,9 +120,12 @@ var steeredHookConnectors = map[string]bool{"codex": true, "claudecode": true}
 // steeredHookBlockEvents are the events whose blocks carry steering on a
 // steered connector, and the outcome whose wording each block takes.
 var steeredHookBlockEvents = map[string]steeringOutcome{
-	"PreToolUse":       steerBlock,
-	"PostToolUse":      steerBlockAfterTool,
-	"UserPromptSubmit": steerPromptBlock,
+	"PreToolUse":        steerBlock,
+	"PermissionRequest": steerBlock,
+	"PostToolUse":       steerBlockAfterTool,
+	"UserPromptSubmit":  steerPromptBlock,
+	// Claude Code shows the person the reason of a blocked slash command.
+	"UserPromptExpansion": steerPromptBlock,
 }
 
 // steersHookBlock reports an answer that carries a block's steering: a
@@ -132,8 +135,8 @@ func steersHookBlock(event, action, rawAction string) bool {
 	return steered && action == "block" && rawAction == "block"
 }
 
-// hookBlockSteeringOutcome is the outcome of a block on event. A PreToolUse
-// block inside a sandbox is a sandbox verdict, whose render puts the
+// hookBlockSteeringOutcome is the outcome of a block on event. A block
+// before the tool inside a sandbox is a sandbox verdict, whose render puts the
 // steering after the sentence its parsers read (sandboxVerdictWithReason);
 // a sandbox's other blocks carry none (ruleSteeringFor).
 func hookBlockSteeringOutcome(ctx context.Context, event string) steeringOutcome {
