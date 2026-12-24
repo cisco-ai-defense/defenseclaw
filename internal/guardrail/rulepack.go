@@ -414,7 +414,10 @@ type rulePackInventory struct {
 // validated embedded defaults. A non-empty directory is an operator-supplied
 // overlay: omitted built-in components inherit the embedded version, while a
 // present unreadable, malformed, unsupported, or invalid component fails
-// closed. At least one recognized component must be present.
+// closed. At least one recognized component must be present. Only the content
+// of steering.yaml is exempt: one that was read and does not decode leaves the
+// pack without steering (decodeSteeringFile). One over a size limit or
+// unreadable fails the pack as any other component does.
 func LoadRulePack(dir string) (*RulePack, error) {
 	return loadRulePack(dir, true)
 }
