@@ -6,6 +6,7 @@ package guardrail
 import (
 	"path/filepath"
 	"sort"
+	"strings"
 	"testing"
 
 	"github.com/defenseclaw/defenseclaw/internal/rulepackcheck"
@@ -52,14 +53,49 @@ func TestRulePackCheckMatchesGuardrailValidatorOnPacks(t *testing.T) {
 	}
 	for _, dir := range dirs {
 		t.Run(dir, func(t *testing.T) {
-			gDigest, gPosture, gErr := validateCustomRulePack(dir)
-			lDigest, lPosture, lErr := rulepackcheck.ValidateCustomRulePack(dir)
-			if (gErr == nil) != (lErr == nil) {
-				t.Fatalf("err mismatch: guardrail=%v rulepackcheck=%v", gErr, lErr)
-			}
-			if gDigest != lDigest || gPosture != lPosture {
-				t.Fatalf("result mismatch: guardrail=(%q, %q) rulepackcheck=(%q, %q)", gDigest, gPosture, lDigest, lPosture)
+			assertValidatorsAgree(t, dir)
+		})
+	}
+}
+
+// Both validators accept a custom pack's steering.yaml, usable or not, and
+// pin it; one over the file size limit fails both.
+func TestRulePackCheckMatchesGuardrailValidatorOnSteeringFiles(t *testing.T) {
+	withoutFile, _, err := rulepackcheck.ValidateCustomRulePack(customPackDir(t, ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ name, file string }{
+		{"usable", customSteeringFile},
+		{"unknown field", "version: 1\nsteering:\n  - id: STEER-X\n    pattern: CMD-RM-RF\n"},
+		{"newer version", "version: 2\nsteering: []\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			digest := assertValidatorsAgree(t, customPackDir(t, tc.file))
+			if digest == "" || digest == withoutFile {
+				t.Fatalf("digest %q does not cover steering.yaml", digest)
 			}
 		})
 	}
+	t.Run("over the file size limit", func(t *testing.T) {
+		dir := customPackDir(t, "version: 1\n# "+strings.Repeat("x", maxRulePackFileBytes)+"\n")
+		if digest := assertValidatorsAgree(t, dir); digest != "" {
+			t.Fatalf("an oversize steering.yaml was accepted as %q", digest)
+		}
+	})
+}
+
+// assertValidatorsAgree returns the digest both validators give dir, "" when
+// both refuse it.
+func assertValidatorsAgree(t *testing.T, dir string) string {
+	t.Helper()
+	gDigest, gPosture, gErr := validateCustomRulePack(dir)
+	lDigest, lPosture, lErr := rulepackcheck.ValidateCustomRulePack(dir)
+	if (gErr == nil) != (lErr == nil) {
+		t.Fatalf("err mismatch: guardrail=%v rulepackcheck=%v", gErr, lErr)
+	}
+	if gDigest != lDigest || gPosture != lPosture {
+		t.Fatalf("result mismatch: guardrail=(%q, %q) rulepackcheck=(%q, %q)", gDigest, gPosture, lDigest, lPosture)
+	}
+	return gDigest
 }

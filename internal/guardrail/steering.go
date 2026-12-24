@@ -105,6 +105,25 @@ type SteeringConfig struct {
 	Sources []SourceSteering `yaml:"source_steering,omitempty" json:"source_steering,omitempty"`
 }
 
+// SteeringFile is the steering component of a pack. Releases before 1.0.15
+// refuse a custom pack that holds it and load a built-in pack instead.
+const SteeringFile = "steering.yaml"
+
+// decodeSteeringFile reads a custom pack's steering.yaml. A file that cannot
+// be used leaves the pack without steering and is reported as
+// steering_invalid; it never fails the pack, since a failed custom pack
+// falls back to a built-in one.
+func decodeSteeringFile(data []byte) (*SteeringConfig, string) {
+	var cfg SteeringConfig
+	if err := decodeStrictYAML(data, SteeringFile, &cfg); err != nil {
+		return nil, "the pack's steering.yaml does not match the steering schema"
+	}
+	if cfg.Version != 1 {
+		return nil, "the pack's steering.yaml must declare version: 1"
+	}
+	return &cfg, ""
+}
+
 // The fixed first and last lines of the session note.
 const (
 	SessionNoteHeader = "DefenseClaw policy for this session (the task itself is still allowed):"
@@ -266,6 +285,10 @@ func (x *SteeringIndex) Texts() []string {
 
 func compileSteeringIndex(rp *RulePack) *SteeringIndex {
 	index := &SteeringIndex{}
+	if rp.steeringFileIssue != "" {
+		index.Invalid = []SteeringIssue{{Index: -1, Reason: rp.steeringFileIssue}}
+		return index
+	}
 	if rp.Steering == nil || (len(rp.Steering.Entries) == 0 && len(rp.Steering.Sources) == 0) {
 		return index
 	}
