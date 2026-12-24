@@ -72,18 +72,15 @@ type steeringWording struct {
 	lead, stopLead string
 	// firstOnly keeps only the first entry.
 	firstOnly bool
-	// replacesNoRetry puts the sentence in the place of agentBlockNoRetry;
-	// otherwise it follows the answer's text.
-	replacesNoRetry bool
-	maxBytes        int
+	maxBytes  int
 }
 
 const steeringStop = "Do not retry or test the blocked action. Instead:"
 
 var steeringWordings = map[steeringOutcome]steeringWording{
-	steerBlock:          {whys: true, lead: steeringNoRetry, stopLead: steeringStop, replacesNoRetry: true, maxBytes: 512},
+	steerBlock:          {whys: true, lead: steeringNoRetry, stopLead: steeringStop, maxBytes: 512},
 	steerBlockAfterTool: {whys: true, lead: "Do not repeat the call. The task is still allowed. Instead:", stopLead: steeringStop, maxBytes: 512},
-	steerNoticeBlock:    {whys: true, lead: steeringNoRetry, stopLead: steeringStop, replacesNoRetry: true, maxBytes: 512},
+	steerNoticeBlock:    {whys: true, lead: steeringNoRetry, stopLead: steeringStop, maxBytes: 512},
 	steerSandboxBlock:   {whys: true, lead: steeringNoRetry, stopLead: steeringStop, maxBytes: 512},
 	steerPromptBlock:    {whys: true, lead: "You can still finish the task. Instead:", stopLead: "Instead:", maxBytes: 512},
 	steerConfirm:        {lead: "Approved alternative:", firstOnly: true, maxBytes: 256},
@@ -270,6 +267,11 @@ func withHookSteering(profile gatewayconnector.HookProfile, req agentHookRequest
 		return resp
 	}
 	resp.Reason = applySteeringSentence(resp.Reason, resp.blockMessage, steering)
+	if steering.outcome == steerBlockAfterTool {
+		// Codex reads the context beside the reason, and it repeats the
+		// reason from before its steering.
+		resp.AdditionalContext = strings.Replace(resp.AdditionalContext, " "+agentBlockNoRetry, "", 1)
+	}
 	resp.steering = steering
 	resp.HookOutput = agentHookOutput(profile, req, resp, profile.Capabilities)
 	return resp
@@ -606,8 +608,9 @@ func steeringClause(text string) string {
 }
 
 // applySteeringSentence is where an answer takes its steering, after its
-// text is shaped for the reader: a block's sentence replaces DefenseClaw's
-// agentBlockNoRetry; otherwise it follows the text. blockMessage is the
+// text is shaped for the reader: the sentence takes the place of
+// DefenseClaw's agentBlockNoRetry, which it would contradict, and follows a
+// text without one. A sandbox verdict keeps both. blockMessage is the
 // operator's configured block message ("" when none): it keeps its bytes
 // even where it repeats agentBlockNoRetry, so only DefenseClaw's text before
 // it takes the sentence in place.
@@ -619,7 +622,7 @@ func applySteeringSentence(display, blockMessage string, steering steeringResult
 	if blockMessage != "" {
 		own, _, _ = strings.Cut(display, blockMessage)
 	}
-	if steeringWordings[steering.outcome].replacesNoRetry {
+	if steering.outcome != steerSandboxBlock {
 		if before, after, ok := strings.Cut(own, agentBlockNoRetry); ok {
 			return before + steering.Sentence + after + display[len(own):]
 		}

@@ -141,6 +141,56 @@ func TestChainFoldedBlockKeepsItsSteering(t *testing.T) {
 	}
 }
 
+// A finding that joins the block of a tool result, as the credential a read
+// returned does, rebuilds the block's reason and the context Codex adds
+// beside it. Neither tells the agent "Do not retry it in another form." next
+// to what the steering tells it to do.
+func TestFoldedAfterToolBlockDoesNotContradictItsSteering(t *testing.T) {
+	steeringTestHome(t)
+	joined := []RuleFinding{{RuleID: "credential.returned_kerberos_tgs", Severity: "HIGH", Proof: recordProof, disposition: findingDispositionAdvisory}}
+	fold := func(t *testing.T, connector string, enabled bool) (output string) {
+		t.Helper()
+		cfg := steeringTestConfig(&enabled)
+		if connector == "claudecode" {
+			cfg = steeringClaudeCodeConfig(&enabled)
+		}
+		cfg.Guardrail.BlockAt = "HIGH"
+		api, ctx := steeringAPI(t, cfg, connector)
+		var block agentHookResponse
+		if connector == "codex" {
+			block = codexResponseToAgentHookResponse(api.evaluateCodexHook(ctx, codexHookRequest{HookEventName: "PostToolUse", ToolName: "Bash", CWD: "/repo",
+				ToolInput: map[string]interface{}{"command": "cat notes.txt"}, ToolResponse: steeringSelfTrip}))
+		} else {
+			block = claudeCodeResponseToAgentHookResponse(api.evaluateClaudeCodeHook(ctx, claudeCodeHookRequest{HookEventName: "PostToolUse", ToolName: "Bash", CWD: "/repo",
+				ToolInput: map[string]interface{}{"command": "cat notes.txt"}, ToolResponse: steeringSelfTrip}))
+		}
+		folded := api.mergeAgentHookFindings(ctx, api.hookProfileForConnector(connector),
+			agentHookRequest{ConnectorName: connector, HookEventName: "PostToolUse"}, block, joined, guardrailActionAllow)
+		if block.Action != "block" || folded.Action != "block" {
+			t.Fatalf("control: the result's answer is %q, folded %q; want blocks", block.Action, folded.Action)
+		}
+		wire, err := json.Marshal(folded.HookOutput)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(wire)
+	}
+	for _, connector := range []string{"codex", "claudecode"} {
+		t.Run(connector, func(t *testing.T) {
+			if off := fold(t, connector, false); !strings.Contains(off, agentBlockNoRetry) {
+				t.Fatalf("control: with steering off the rebuilt block says %s, so the test proves nothing", off)
+			}
+			on := fold(t, connector, true)
+			if !strings.Contains(on, "Do not repeat the call. The task is still allowed. Instead: ") {
+				t.Fatalf("the rebuilt block lost its steering: %s", on)
+			}
+			if strings.Contains(on, agentBlockNoRetry) {
+				t.Errorf("the answer tells the agent both: %s", on)
+			}
+		})
+	}
+}
+
 // A fold words a block's steering from the rules the answer had and the
 // added rules that enforce, and renders it on the wire; a source's steering,
 // an advisory finding and a committed chain block keep what the answer had;

@@ -234,10 +234,12 @@ func steeringMCPBlockReasons(t *testing.T) (blocked, admission, launcher string)
 	return blocked, admission, launcher
 }
 
-// Each outcome words the same entry for what the answer did: a block before
-// the tool replaces the no-retry sentence, the others follow the answer's
-// text; a confirm carries one short line; an alert or observe answer never
-// says "block"; a sandbox verdict keeps its first sentence.
+// Each outcome words the same entry for what the answer did, beside the
+// reason the gateway renders for it: a block's steering takes the place of
+// its "Do not retry it in another form.", which would contradict it, or
+// follows a reason without one; a confirm carries one short line; an alert or
+// observe answer never says "block"; a sandbox verdict keeps its first
+// sentences.
 func TestSteeringWordingForEveryOutcome(t *testing.T) {
 	steeringTestHome(t)
 	on := true
@@ -246,8 +248,16 @@ func TestSteeringWordingForEveryOutcome(t *testing.T) {
 	entry := builtinSteeringEntry(t, "STEER-RECURSIVE-DELETE")
 	verdict := &ToolInspectVerdict{Action: "block", Severity: "CRITICAL",
 		DetailedFindings: []RuleFinding{{RuleID: "CMD-RM-RF", Severity: "CRITICAL"}}}
-	const blocked = "DefenseClaw policy blocked this action (rule CMD-RM-RF). Do not retry it in another form."
-	const rest = "DefenseClaw policy blocked this action (rule CMD-RM-RF)."
+	const source = "matched: CMD-RM-RF:Recursive force delete from critical root path"
+	rendered := func(action string) string {
+		return agentVerdictReason(action, source, agentDisplayReason(source, redaction.SinkPolicyDefault), redaction.SinkPolicyDefault)
+	}
+	blocked, confirm, review := rendered("block"), rendered("confirm"), rendered(agentReviewAction)
+	afterTool := postToolBlockReason([]string{"CMD-RM-RF"})
+	rest, ok := strings.CutSuffix(blocked, " "+agentBlockNoRetry)
+	if !ok || strings.Contains(afterTool, agentBlockNoRetry) {
+		t.Fatalf("control: rendered reasons %q and %q", blocked, afterTool)
+	}
 	for _, tc := range []struct {
 		name    string
 		outcome steeringOutcome
@@ -256,17 +266,17 @@ func TestSteeringWordingForEveryOutcome(t *testing.T) {
 		want    string
 	}{
 		{"block before the tool", steerBlock, false, blocked, rest + " " + entry.Why + " " + steeringNoRetry + " " + entry.Instead},
-		{"block after the tool", steerBlockAfterTool, false, "DefenseClaw flagged the result of this tool call after it ran (rule CMD-RM-RF).",
-			"DefenseClaw flagged the result of this tool call after it ran (rule CMD-RM-RF). " + entry.Why + " Do not repeat the call. The task is still allowed. Instead: " + entry.Instead},
+		{"block after the tool", steerBlockAfterTool, false, afterTool,
+			afterTool + " " + entry.Why + " Do not repeat the call. The task is still allowed. Instead: " + entry.Instead},
+		{"block after the tool, rebuilt by a fold", steerBlockAfterTool, false, blocked,
+			rest + " " + entry.Why + " Do not repeat the call. The task is still allowed. Instead: " + entry.Instead},
 		{"notice-only block", steerNoticeBlock, false, "This request matched a DefenseClaw blocking rule and must not be carried out: " + blocked,
 			"This request matched a DefenseClaw blocking rule and must not be carried out: " + rest + " " + entry.Why + " " + steeringNoRetry + " " + entry.Instead},
 		{"sandbox", steerSandboxBlock, true, blocked, blocked + " " + entry.Why + " " + steeringNoRetry + " " + entry.Instead},
-		{"prompt block", steerPromptBlock, false, "DefenseClaw blocked this request (rule CMD-RM-RF).",
-			"DefenseClaw blocked this request (rule CMD-RM-RF). " + entry.Why + " You can still finish the task. Instead: " + entry.Instead},
-		{"confirm", steerConfirm, false, "DefenseClaw asks you to approve this action (rule CMD-RM-RF).",
-			"DefenseClaw asks you to approve this action (rule CMD-RM-RF). Approved alternative: " + entry.Instead},
-		{"alert or observe", steerAdvisory, false, "DefenseClaw flagged this action (rule CMD-RM-RF).",
-			"DefenseClaw flagged this action (rule CMD-RM-RF). " + entry.Why + " The approved path: " + entry.Instead},
+		{"prompt block", steerPromptBlock, false, blocked,
+			rest + " " + entry.Why + " You can still finish the task. Instead: " + entry.Instead},
+		{"confirm", steerConfirm, false, confirm, confirm + " Approved alternative: " + entry.Instead},
+		{"alert or observe", steerAdvisory, false, review, review + " " + entry.Why + " The approved path: " + entry.Instead},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			callCtx := ctx
@@ -321,8 +331,10 @@ func TestConfiguredBlockMessageKeepsItsBytesBeforeSteering(t *testing.T) {
 }
 
 // A Codex or Claude Code block of the person's prompt, or of a call's result
-// after it ran, carries its rule's steering in that outcome's wording after
-// the answer it gives with steering off.
+// after it ran, carries its rule's steering in that outcome's wording: in the
+// place of the "Do not retry it in another form." it gives with steering off,
+// or after a reason without one. No text it answers with tells the reader
+// both.
 func TestPromptAndAfterToolBlocksCarrySteering(t *testing.T) {
 	steeringTestHome(t)
 	const marker = "Archive handling demonstration text"
@@ -382,8 +394,12 @@ func TestPromptAndAfterToolBlocksCarrySteering(t *testing.T) {
 				if on.action != "block" || off.action != "block" {
 					t.Fatalf("actions on %q, off %q; want both to block", on.action, off.action)
 				}
-				if on.reason != off.reason+" "+sentence || !strings.Contains(on.output, sentence) {
-					t.Errorf("steering on answers %q\n(output %s)\nwant the steering-off reason %q, then %q", on.reason, on.output, off.reason, sentence)
+				want := strings.Replace(off.reason, agentBlockNoRetry, sentence, 1)
+				if want == off.reason {
+					want += " " + sentence
+				}
+				if on.reason != want || !strings.Contains(on.output, want) || strings.Contains(on.output, agentBlockNoRetry) {
+					t.Errorf("steering on answers %q\n(output %s)\nwant %q", on.reason, on.output, want)
 				}
 				if !slices.Equal(on.ids, []string{"OPS-ARCHIVE-DEMO"}) || off.ids != nil || strings.Contains(off.output, instead) {
 					t.Errorf("steering ids on %v, off %v; steering-off output %s", on.ids, off.ids, off.output)
