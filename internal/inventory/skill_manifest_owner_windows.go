@@ -19,6 +19,8 @@ package inventory
 import (
 	"io/fs"
 	"os"
+
+	"golang.org/x/sys/windows"
 )
 
 // skillManifestOwned keeps every SKILL.md on Windows: a hard link there
@@ -29,3 +31,27 @@ func skillManifestOwned(*os.File, fs.FileInfo) bool { return true }
 // skillHardLinked is false on Windows: a hard link there needs write access
 // to its target, so a user cannot link in a file they cannot reach.
 func skillHardLinked(*os.File) bool { return false }
+
+// skillArchiveFileOwned restricts package contents to single-link files
+// with the same owner as the opened skill folder.
+func skillArchiveFileOwned(file, root *os.File) bool {
+	var info windows.ByHandleFileInformation
+	if err := windows.GetFileInformationByHandle(windows.Handle(file.Fd()), &info); err != nil ||
+		info.NumberOfLinks != 1 {
+		return false
+	}
+	fileDescriptor, _, err := skillSecurity(file, "")
+	if err != nil {
+		return false
+	}
+	rootDescriptor, _, err := skillSecurity(root, "")
+	if err != nil {
+		return false
+	}
+	fileOwner, _, err := fileDescriptor.Owner()
+	if err != nil || fileOwner == nil {
+		return false
+	}
+	rootOwner, _, err := rootDescriptor.Owner()
+	return err == nil && rootOwner != nil && fileOwner.Equals(rootOwner)
+}

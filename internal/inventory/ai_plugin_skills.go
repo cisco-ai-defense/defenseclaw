@@ -28,6 +28,7 @@ import (
 // old versions left in a plugin cache are not reported.
 
 const maxPluginRegistryBytes = 4 << 20
+const cursorPluginCacheMarker = ".cache-complete"
 
 // AISkillPlugin is the plugin a skill came with.
 type AISkillPlugin struct {
@@ -40,6 +41,8 @@ type AISkillPlugin struct {
 
 type installedPlugin struct {
 	signature, id, dir, version string
+	agentDir                    string
+	cacheMarker                 string
 	enabled                     *bool
 }
 
@@ -65,6 +68,11 @@ func (s *ContinuousDiscoveryService) detectPluginSkills() []AISignal {
 			info := &AISkillPlugin{
 				ID: plugin.id, Version: pluginText(version, 64), Author: pluginText(author, maxSkillAuthorBytes), Enabled: plugin.enabled,
 			}
+			var scanPlugin *installedPlugin
+			if s.opts.TrackSkillScanSources {
+				source := plugin
+				scanPlugin = &source
+			}
 			seen := map[string]bool{}
 			for _, rel := range folders {
 				skills := filepath.Join(plugin.dir, rel)
@@ -73,7 +81,7 @@ func (s *ContinuousDiscoveryService) detectPluginSkills() []AISignal {
 				}
 				seen[rel] = true
 				identityPath := filepath.Join(home, plugin.signature, "plugins", plugin.id, rel)
-				signal := s.signalFromDirectoryChildrenIdentity(*sig, SignalSkill, "skill", skills, identityPath)
+				signal := s.signalFromDirectoryChildrenIdentity(*sig, SignalSkill, "skill", skills, identityPath, scanPlugin)
 				if s.profileLinkRefused(skills) {
 					continue // the folder became a link while it was read
 				}
@@ -118,13 +126,32 @@ func (s *ContinuousDiscoveryService) signatureByID(id string) *AISignature {
 	return nil
 }
 
+type claudePluginRegistry struct {
+	Plugins map[string]json.RawMessage `json:"plugins"`
+}
+
+type claudePluginInstall struct {
+	InstallPath string `json:"installPath"`
+	Version     string `json:"version"`
+}
+
+func claudePluginInstalls(raw json.RawMessage) []claudePluginInstall {
+	var records []claudePluginInstall
+	if json.Unmarshal(raw, &records) != nil {
+		var one claudePluginInstall // single-record form of older registries
+		if json.Unmarshal(raw, &one) != nil {
+			return nil
+		}
+		records = []claudePluginInstall{one}
+	}
+	return records
+}
+
 // claudePlugins reads plugins/installed_plugins.json and enabledPlugins in
 // the Claude Code folder dir.
 func claudePlugins(dir string) []installedPlugin {
 	root := filepath.Join(dir, "plugins")
-	var registry struct {
-		Plugins map[string]json.RawMessage `json:"plugins"`
-	}
+	var registry claudePluginRegistry
 	if !readPluginJSON(filepath.Join(root, "installed_plugins.json"), &registry) {
 		return nil
 	}
@@ -135,25 +162,13 @@ func claudePlugins(dir string) []installedPlugin {
 	var out []installedPlugin
 	seen := map[string]bool{}
 	for id, raw := range registry.Plugins {
-		type install struct {
-			InstallPath string `json:"installPath"`
-			Version     string `json:"version"`
-		}
-		var records []install
-		if json.Unmarshal(raw, &records) != nil {
-			var one install // the single-record form of older registries
-			if json.Unmarshal(raw, &one) != nil {
+		for _, record := range claudePluginInstalls(raw) {
+			install := filepath.Clean(record.InstallPath)
+			if !pathBelow(filepath.Join(root, "cache"), install) || seen[install] || !validPluginID(id) {
 				continue
 			}
-			records = []install{one}
-		}
-		for _, record := range records {
-			dir := filepath.Clean(record.InstallPath)
-			if !pathBelow(filepath.Join(root, "cache"), dir) || seen[dir] || !validPluginID(id) {
-				continue
-			}
-			seen[dir] = true
-			plugin := installedPlugin{signature: "claudecode", id: id, dir: dir, version: record.Version}
+			seen[install] = true
+			plugin := installedPlugin{signature: "claudecode", id: id, dir: install, version: record.Version, agentDir: dir}
 			if enabled, ok := settings.EnabledPlugins[id]; ok {
 				plugin.enabled = &enabled
 			}
@@ -163,15 +178,17 @@ func claudePlugins(dir string) []installedPlugin {
 	return out
 }
 
+type codexPluginConfig struct {
+	Plugins map[string]struct {
+		Enabled *bool `toml:"enabled"`
+	} `toml:"plugins"`
+}
+
 // codexPlugins reads [plugins."name@marketplace"] from config.toml; the
 // newest folder in plugins/cache/<marketplace>/<name> is the installed copy.
 func codexPlugins(codexHome string) []installedPlugin {
 	data, err := safefile.ReadRegularFileBounded(filepath.Join(codexHome, "config.toml"), maxPluginRegistryBytes)
-	var config struct {
-		Plugins map[string]struct {
-			Enabled *bool `toml:"enabled"`
-		} `toml:"plugins"`
-	}
+	var config codexPluginConfig
 	if err != nil || toml.Unmarshal(data, &config) != nil {
 		return nil
 	}
@@ -182,7 +199,7 @@ func codexPlugins(codexHome string) []installedPlugin {
 			continue
 		}
 		if dir := newestChildDir(filepath.Join(codexHome, "plugins", "cache", marketplace, name), ""); dir != "" {
-			out = append(out, installedPlugin{signature: "codex", id: id, dir: dir, version: filepath.Base(dir), enabled: entry.Enabled})
+			out = append(out, installedPlugin{signature: "codex", id: id, dir: dir, version: filepath.Base(dir), agentDir: codexHome, enabled: entry.Enabled})
 		}
 	}
 	return out
@@ -211,8 +228,8 @@ func cursorPlugins(home string) []installedPlugin {
 	for _, marketplace := range realChildDirs(filepath.Join(root, "cache")) {
 		for _, name := range realChildDirs(filepath.Join(root, "cache", marketplace)) {
 			id := name + "@" + marketplace
-			if dir := newestChildDir(filepath.Join(root, "cache", marketplace, name), ".cache-complete"); dir != "" && validPluginID(id) {
-				out = append(out, installedPlugin{signature: "cursor", id: id, dir: dir})
+			if dir := newestChildDir(filepath.Join(root, "cache", marketplace, name), cursorPluginCacheMarker); dir != "" && validPluginID(id) {
+				out = append(out, installedPlugin{signature: "cursor", id: id, dir: dir, cacheMarker: cursorPluginCacheMarker})
 			}
 		}
 	}

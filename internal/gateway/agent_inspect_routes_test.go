@@ -21,7 +21,7 @@ import (
 func onlyV2Request(t *testing.T, s *agentInspectServer) agentInspectRequestSeen {
 	t.Helper()
 	seen := s.seen()
-	if len(seen) != 1 || seen[0].path != agentInspectURLPath {
+	if len(seen) != 1 || seen[0].path != "/api/v2/defenseclaw/inspect/agent" {
 		t.Fatalf("requests = %+v, want one Agent Inspect request", seen)
 	}
 	if seen[0].agentID != testSurfaceID || seen[0].profile != clientProfileDefenseClaw {

@@ -6,29 +6,29 @@
     "baseline_release": "1.0.13",
     "schema_path": "schemas/config/v8/defenseclaw-config.schema.json",
     "schema_id": "https://schemas.defenseclaw.dev/config/v9/defenseclaw-config.schema.json",
-    "schema_sha256": "50ad4645ff970dc3769a178ffdbbfa7fc1ec6ad944bac7656c4acc6988146193",
+    "schema_sha256": "df5902374e0bc6f7cb2f42c1ff9a0306fbb3b0ca0419feed1b7c771d4b5cdd53",
     "config_version": 10,
     "managed_bundle_config_version": 9,
     "counts": {
-      "settings": 1924,
-      "leaves": 1867,
+      "settings": 1926,
+      "leaves": 1869,
       "object_lists": 57,
       "scope": {
         "both": 174,
-        "machine": 1628,
+        "machine": 1630,
         "profile": 122
       },
       "locked": {
         "device_identity": 13,
         "env_secret": 9,
         "inline_secret": 9,
-        "none": 1704,
+        "none": 1706,
         "pinned": 7,
         "removed_in_version": 62,
         "unsupported_config_version": 101,
         "wrong_sandbox_scope": 19
       },
-      "unreleased": 6
+      "unreleased": 8
     }
   },
   "settings": [
@@ -3697,6 +3697,56 @@
       "locked_reason": null,
       "owner_overlay_allowed": true,
       "min_product_version": "1.0.0",
+      "removed_in": null,
+      "secret_reference": false,
+      "deprecated": false
+    },
+    {
+      "path": "ai_discovery.skill_scan.enabled",
+      "kind": "boolean",
+      "type": "boolean",
+      "value_schema": {
+        "default": false,
+        "type": "boolean"
+      },
+      "default": false,
+      "scope": "machine",
+      "config_versions": [
+        8,
+        9,
+        10
+      ],
+      "locked_reason": null,
+      "owner_overlay_allowed": true,
+      "min_product_version": null,
+      "removed_in": null,
+      "secret_reference": false,
+      "deprecated": false
+    },
+    {
+      "path": "ai_discovery.skill_scan.upload_origin",
+      "kind": "string",
+      "type": "string",
+      "value_schema": {
+        "maxLength": 2048,
+        "minLength": 9,
+        "pattern": "^https://",
+        "type": "string"
+      },
+      "constraints": {
+        "maxLength": 2048,
+        "minLength": 9,
+        "pattern": "^https://"
+      },
+      "scope": "machine",
+      "config_versions": [
+        8,
+        9,
+        10
+      ],
+      "locked_reason": null,
+      "owner_overlay_allowed": true,
+      "min_product_version": null,
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -52604,6 +52654,38 @@
           "maxItems": 1024,
           "type": "array",
           "uniqueItems": true
+        },
+        "skill_scan": {
+          "additionalProperties": false,
+          "description": "Authorize Secure Client to submit new and changed discovered skills to AI Defense. Omit to disable.",
+          "if": {
+            "properties": {
+              "enabled": {
+                "const": true
+              }
+            }
+          },
+          "properties": {
+            "enabled": {
+              "default": false,
+              "type": "boolean"
+            },
+            "upload_origin": {
+              "maxLength": 2048,
+              "minLength": 9,
+              "pattern": "^https://",
+              "type": "string"
+            }
+          },
+          "required": [
+            "enabled"
+          ],
+          "then": {
+            "required": [
+              "upload_origin"
+            ]
+          },
+          "type": "object"
         },
         "store_raw_local_paths": {
           "type": "boolean"
