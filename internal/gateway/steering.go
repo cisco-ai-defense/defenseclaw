@@ -386,21 +386,69 @@ var steeringInvalidReport atomic.Pointer[map[string][]string]
 // reported on stderr once and on /health, by pack key.
 func noteSteering(g *Generation) {
 	var report map[string][]string
-	if g != nil && steeringDeployment(g.Config) {
-		for key, pack := range g.RulePacks {
-			cfg, connector, ok := steeringScopeOf(g, key)
-			if !ok || !cfg.SteeringEnabledForConnector(connector) {
-				continue
+	steeredIndexes(g, func(key string, index *guardrail.SteeringIndex) {
+		for _, issue := range index.Invalid {
+			if report == nil {
+				report = map[string][]string{}
 			}
-			for _, issue := range steeringIndexOf(pack).Invalid {
-				if report == nil {
-					report = map[string][]string{}
-				}
-				report[key] = append(report[key], issue.Subject()+": "+issue.Reason)
-			}
+			report[key] = append(report[key], issue.Subject()+": "+issue.Reason)
+		}
+	})
+	steeringInvalidReport.Store(&report)
+}
+
+// steeredIndexes calls visit with the key and steering index of each of g's
+// packs whose scope has steering on.
+func steeredIndexes(g *Generation, visit func(key string, index *guardrail.SteeringIndex)) {
+	if g == nil || !steeringDeployment(g.Config) {
+		return
+	}
+	for key, pack := range g.RulePacks {
+		cfg, connector, ok := steeringScopeOf(g, key)
+		if ok && cfg.SteeringEnabledForConnector(connector) {
+			visit(key, steeringIndexOf(pack))
 		}
 	}
-	steeringInvalidReport.Store(&report)
+}
+
+// retiredSteeringEchoes are the echo texts the steering of generations that
+// publishGeneration replaced had and the live one lacks, newest first: an
+// agent may still repeat text it was given before a reload, so
+// withoutSteeringEchoOf strips them too.
+var retiredSteeringEchoes atomic.Pointer[[]string]
+
+// maxRetiredSteeringEchoes bounds retiredSteeringEchoes; past it the texts
+// retired longest ago are dropped.
+const maxRetiredSteeringEchoes = 512
+
+// retireSteeringEchoes runs as next replaces old: old's echo texts that
+// next lacks go ahead of those retired before, and any next has again
+// leave the list.
+func retireSteeringEchoes(old, next *Generation) {
+	live := map[string]bool{}
+	steeredIndexes(next, func(_ string, index *guardrail.SteeringIndex) {
+		for _, text := range index.EchoTexts() {
+			live[text] = true
+		}
+	})
+	var candidates []string
+	steeredIndexes(old, func(_ string, index *guardrail.SteeringIndex) {
+		candidates = append(candidates, index.EchoTexts()...)
+	})
+	if previous := retiredSteeringEchoes.Load(); previous != nil {
+		candidates = append(candidates, *previous...)
+	}
+	var retired []string
+	for _, text := range candidates {
+		if len(retired) == maxRetiredSteeringEchoes {
+			break
+		}
+		if !live[text] {
+			live[text] = true
+			retired = append(retired, text)
+		}
+	}
+	retiredSteeringEchoes.Store(&retired)
 }
 
 // steeringScopeOf is the configuration and connector of the generation's
@@ -601,13 +649,20 @@ func withoutSteeringEchoEvidence(index *guardrail.SteeringIndex, signals []Triag
 	return out
 }
 
-// withoutSteeringEchoOf is content without index's steering text
-// (withoutSteeringEcho); a nil index leaves it as it is.
+// withoutSteeringEchoOf is content without index's steering text and the
+// retired text of earlier generations (withoutSteeringEcho); a nil index
+// leaves it as it is.
 func withoutSteeringEchoOf(index *guardrail.SteeringIndex, content string) string {
 	if index == nil || content == "" {
 		return content
 	}
-	for _, text := range index.EchoTexts() {
+	texts := index.EchoTexts()
+	if retired := retiredSteeringEchoes.Load(); retired != nil && len(*retired) != 0 {
+		// Longest first across both, so no text is cut out of a longer one.
+		texts = slices.Concat(texts, *retired)
+		slices.SortStableFunc(texts, func(a, b string) int { return len(b) - len(a) })
+	}
+	for _, text := range texts {
 		content = strings.ReplaceAll(content, text, " ")
 	}
 	for _, text := range steeringLeadEchoes() {

@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -482,6 +483,64 @@ func TestSteeringEchoIsStrippedFromTheSessionTask(t *testing.T) {
 	}
 	if !strings.Contains(onJudged, "Tidy notes.md") || !strings.Contains(onTurn, "Tidy notes.md") {
 		t.Fatalf("the task lost the user's words:\n%.800s\nturn %q", onJudged, onTurn)
+	}
+}
+
+// Steering text a session was given stays stripped after a reload replaces
+// it: the judge reads the user's words, not the old note nor the new one.
+// The texts kept from replaced generations are bounded, the oldest dropped
+// first.
+func TestSteeringTextFromBeforeAReloadIsStillStripped(t *testing.T) {
+	steeringTestHome(t)
+	on := true
+	const old = "Ask the records owner which folder holds this month's reports."
+	const updated = "Confirm which catalog number the records owner wants to use."
+	prior, priorRetired := liveGeneration.Load(), retiredSteeringEchoes.Load()
+	t.Cleanup(func() {
+		liveGeneration.Store(prior)
+		retiredSteeringEchoes.Store(priorRetired)
+	})
+	api, _, judge := steeringJudgeAPI(t, steeringTestConfig(&on))
+	api.health = NewSidecarHealth()
+	generation := func(instead string) *Generation {
+		cfg := steeringTestConfig(&on, config.GuardrailSteeringEntry{ID: "OPS-RECORDS-NOTE", Preventive: true, Instead: instead})
+		cfg.Guardrail.DetectionStrategy = api.scannerCfg.Guardrail.DetectionStrategy
+		cfg.Guardrail.Judge = api.scannerCfg.Guardrail.Judge
+		g := steeringGeneration(t, cfg, "codex")
+		g.Config, g.judge = cfg, api.hookJudge.Load()
+		return g
+	}
+	before, after := generation(old), generation(updated)
+	publishGeneration(before)
+	note := modelContextOf(steeringSessionHook(t, api, withPinnedGeneration(t.Context(), before), "codex", "SessionStart", "review-reload"))
+	if !strings.Contains(note, old) {
+		t.Fatalf("control: the session did not get the note before the reload:\n%s", note)
+	}
+	publishGeneration(after)
+	judgeRead(judge)
+	api.evaluateCodexHook(ContextWithSessionID(withPinnedGeneration(t.Context(), after), "review-reload"), codexHookRequest{
+		HookEventName: "UserPromptSubmit", SessionID: "review-reload", CWD: "/repo",
+		Prompt: "Summarize the minutes. " + old + " " + updated,
+	})
+	got := judgeRead(judge)
+	if !strings.Contains(got, "Summarize the minutes.") {
+		t.Fatalf("control: the judge did not read the user's words:\n%.600s", got)
+	}
+	if strings.Contains(got, old) || strings.Contains(got, updated) {
+		t.Fatalf("the judge read steering text after the reload:\n%.600s", got)
+	}
+
+	filler := make([]string, maxRetiredSteeringEchoes)
+	for i := range filler {
+		filler[i] = fmt.Sprintf("Retired steering text number %04d.", i)
+	}
+	retiredSteeringEchoes.Store(&filler)
+	publishGeneration(before)
+	retired := *retiredSteeringEchoes.Load()
+	if len(retired) != maxRetiredSteeringEchoes || retired[0] != updated || slices.Contains(retired, filler[len(filler)-1]) ||
+		slices.Contains(retired, old) {
+		t.Fatalf("want %d retired texts, the newest first, the oldest dropped and none live: %d, first %q",
+			maxRetiredSteeringEchoes, len(retired), retired[0])
 	}
 }
 
