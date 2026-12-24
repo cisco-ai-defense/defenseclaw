@@ -3079,6 +3079,25 @@ def test_downgrade_sets_aside_explicit_tool_result_settings(threshold: float | N
     assert upgrade_shim.newer_config_values(config, (1, 0, 13)) == {}
 
 
+def test_downgrade_below_1_0_15_sets_steering_aside_at_every_scope() -> None:
+    steering = [{"id": "STEER-X", "instead": "Ask the user which files to remove first."}]
+    config = {
+        "guardrail": {
+            "rules": {"steering_enabled": False, "disable": ["CMD-SUDO"]},
+            "connectors": {"codex": {"rules": {"steering": steering}}},
+            "profiles": {"eng": {"connectors": {"codex": {"rules": {"steering_enabled": True}}}}},
+        },
+        "application_protection": {"connectors": {"bedrock": {"guardrail": {"rules": {"steering_enabled": True}}}}},
+    }
+    assert upgrade_shim.newer_config_values(config, (1, 0, 14)) == {
+        "guardrail.rules.steering_enabled": False,
+        "guardrail.connectors.codex.rules.steering": steering,
+        "guardrail.profiles.eng.connectors.codex.rules.steering_enabled": True,
+        "application_protection.connectors.bedrock.guardrail.rules.steering_enabled": True,
+    }
+    assert upgrade_shim.newer_config_values(config, (1, 0, 15)) == {}
+
+
 def test_the_managed_floor_check_lists_the_keys_the_shim_guards() -> None:
     # GAP-2035: a managed package downgrade cannot set keys aside (the config
     # is the administrator's); floor-check refuses it before any file is

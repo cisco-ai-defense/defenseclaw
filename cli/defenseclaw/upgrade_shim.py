@@ -199,6 +199,18 @@ NEWER_CONFIG_KEYS = (
     ("guardrail.profiles.*.machine_overlay", (1, 0, 13)),
     ("enterprise.owner_selection", (1, 0, 13)),
     ("emergency_stop", (1, 0, 14)),
+    ("guardrail.rules.steering_enabled", (1, 0, 15)),
+    ("guardrail.rules.steering", (1, 0, 15)),
+    ("guardrail.connectors.*.rules.steering_enabled", (1, 0, 15)),
+    ("guardrail.connectors.*.rules.steering", (1, 0, 15)),
+    ("guardrail.profiles.*.rules.steering_enabled", (1, 0, 15)),
+    ("guardrail.profiles.*.rules.steering", (1, 0, 15)),
+    ("guardrail.profiles.*.connectors.*.rules.steering_enabled", (1, 0, 15)),
+    ("guardrail.profiles.*.connectors.*.rules.steering", (1, 0, 15)),
+    ("application_protection.guardrail.rules.steering_enabled", (1, 0, 15)),
+    ("application_protection.guardrail.rules.steering", (1, 0, 15)),
+    ("application_protection.connectors.*.guardrail.rules.steering_enabled", (1, 0, 15)),
+    ("application_protection.connectors.*.guardrail.rules.steering", (1, 0, 15)),
 )
 # More keys added after 1.0.9, in the same path language: a "*" segment is
 # one entry of a map of named entries (a connector, a profile). 1.0.9
@@ -224,6 +236,14 @@ NEWER_CONFIG_SUBTREES = (
     ("guardrail.profiles.*.sandbox.sandbox_class", (1, 0, 10)),
     ("guardrail.profiles.*.sandbox.unattended_asks", (1, 0, 10)),
     ("guardrail.profiles.*.sandbox.url_rules", (1, 0, 10)),
+)
+# Custom rule-pack files added after 1.0.9, with the first release that reads
+# each. An older release refuses a custom pack that holds one
+# (inventory_unexpected) and loads a built-in pack in its place, so rolling
+# back to it can loosen a stricter custom pack.
+NEWER_RULE_PACK_FILES = (
+    ("tiers.yaml", (1, 0, 11)),
+    ("steering.yaml", (1, 0, 15)),
 )
 # Values an older release refuses or cannot run, under keys it has
 # (rel-1-0-10:GAP-0767, GAP-0769), with the first release that has them:

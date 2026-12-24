@@ -120,6 +120,18 @@ var newerConfigKeys = []struct {
 	{"guardrail.profiles.*.machine_overlay", [3]int{1, 0, 13}},
 	{"enterprise.owner_selection", [3]int{1, 0, 13}},
 	{"emergency_stop", [3]int{1, 0, 14}},
+	{"guardrail.rules.steering_enabled", [3]int{1, 0, 15}},
+	{"guardrail.rules.steering", [3]int{1, 0, 15}},
+	{"guardrail.connectors.*.rules.steering_enabled", [3]int{1, 0, 15}},
+	{"guardrail.connectors.*.rules.steering", [3]int{1, 0, 15}},
+	{"guardrail.profiles.*.rules.steering_enabled", [3]int{1, 0, 15}},
+	{"guardrail.profiles.*.rules.steering", [3]int{1, 0, 15}},
+	{"guardrail.profiles.*.connectors.*.rules.steering_enabled", [3]int{1, 0, 15}},
+	{"guardrail.profiles.*.connectors.*.rules.steering", [3]int{1, 0, 15}},
+	{"application_protection.guardrail.rules.steering_enabled", [3]int{1, 0, 15}},
+	{"application_protection.guardrail.rules.steering", [3]int{1, 0, 15}},
+	{"application_protection.connectors.*.guardrail.rules.steering_enabled", [3]int{1, 0, 15}},
+	{"application_protection.connectors.*.guardrail.rules.steering", [3]int{1, 0, 15}},
 	{"enterprise.openshell.allow_downgrade", [3]int{1, 0, 11}},
 	// config_version 10 (1.0.12): the sandbox keys under sandbox: and
 	// enterprise.sandbox.openshell (openshell: and enterprise.openshell in 9).
