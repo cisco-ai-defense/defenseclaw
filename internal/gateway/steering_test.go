@@ -14,6 +14,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -461,6 +462,56 @@ func TestSteeringEntryThatTripsACompiledRuleIsLeftOutAndReported(t *testing.T) {
 	}
 	if _, report := health(false); report != nil {
 		t.Fatalf("/health reports steering with steering off: %#v", report)
+	}
+}
+
+// Publishing a generation reports what each pack's steering left out under
+// the pack's key, profile packs included. A profile name never holds "/", so
+// the first "/" of a profile pack key ends the name, as rulePackSourceDir
+// reads it, and a connector name may hold more.
+func TestPublishedGenerationReportsLeftOutSteeringByPackKey(t *testing.T) {
+	steeringTestHome(t)
+	previous := currentGeneration()
+	t.Cleanup(func() {
+		liveGeneration.Store(previous)
+		audit.SetPolicyStamp(nil)
+		steeringInvalidReport.Store(nil)
+	})
+	on := true
+	bad := config.GuardrailSteeringEntry{ID: "OPS-BAD-REGEX", FindingPattern: "CMD-(", Instead: "Ask the user to run the privileged step."}
+	cfg := steeringTestConfig(&on)
+	cfg.Guardrail.Profiles = map[string]config.GuardrailProfile{"team-a": {
+		Rules:      &config.GuardrailRulesConfig{Steering: []config.GuardrailSteeringEntry{bad}},
+		Connectors: map[string]config.PerConnectorGuardrailConfig{"codex": {}, "vendor/agent": {}},
+	}}
+	if err := cfg.ValidateGuardrailProfiles(); err != nil {
+		t.Fatal(err)
+	}
+	slashed := *cfg
+	slashed.Guardrail.Profiles = map[string]config.GuardrailProfile{"team/a": {}}
+	if err := slashed.ValidateGuardrailProfiles(); err == nil || !strings.Contains(err.Error(), "invalid profile name") {
+		t.Fatalf("a profile name with / was accepted: %v", err)
+	}
+
+	g, err := buildGeneration(t.Context(), generationInputs{cfg: cfg, profiles: newGuardrailProfileSetFor(t, cfg)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for key := range g.RulePacks {
+		if _, _, ok := steeringScopeOf(g, key); !ok {
+			t.Errorf("pack key %q has no steering scope", key)
+		}
+	}
+	(&Sidecar{}).publishGeneration(g)
+	report, _ := NewSidecarHealth().Snapshot().Guardrail.Details[guardrail.SteeringInvalid].(map[string][]string)
+	want := []string{"prof:team-a", "prof:team-a/codex", "prof:team-a/vendor/agent"}
+	if got := slices.Sorted(maps.Keys(report)); !slices.Equal(got, want) {
+		t.Fatalf("/health steering_invalid scopes = %v, want %v", got, want)
+	}
+	for key, issues := range report {
+		if len(issues) != 1 || !strings.HasPrefix(issues[0], "OPS-BAD-REGEX: finding_pattern") {
+			t.Errorf("%s reports %q", key, issues)
+		}
 	}
 }
 
