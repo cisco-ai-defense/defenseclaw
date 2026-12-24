@@ -13,7 +13,10 @@ package config
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
+	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -69,6 +72,46 @@ func CommandLineMCPServer(connector string, args []string, dir, workspaceDir, se
 	default:
 		return CommandLineMCP{}, false, nil
 	}
+}
+
+// ReadEffectiveHookMCPServers reads the MCP definitions visible to a Claude
+// Code or Codex hook. accountHome is the invoking account's home, which may
+// differ from the hook process's scratch HOME. launchDir resolves relative
+// Claude Code --mcp-config paths.
+func ReadEffectiveHookMCPServers(connector, accountHome, workspaceDir, launchDir string, args []string) ([]MCPServerEntry, error) {
+	if accountHome == "" {
+		accountHome, _ = os.UserHomeDir()
+	}
+	if !filepath.IsAbs(accountHome) {
+		return nil, nil
+	}
+	switch connector {
+	case "claudecode":
+		configs, exclusive := claudeMCPConfigArgs(args)
+		overrides, err := readClaudeMCPConfigArgs(configs, launchDir)
+		if err != nil || exclusive {
+			return overrides, err
+		}
+		claudeDir := connectorEnvHomeForAccount("CLAUDE_CONFIG_DIR", ".claude", accountHome)
+		statePath := filepath.Join(accountHome, ".claude.json")
+		if strings.TrimSpace(os.Getenv("CLAUDE_CONFIG_DIR")) != "" {
+			statePath = filepath.Join(claudeDir, ".claude.json")
+		}
+		entries := readMCPServersClaudeCodeAt(statePath, filepath.Join(claudeDir, "settings.json"), workspaceDir)
+		plugins, _ := ReadClaudePluginMCPServersUnder(claudeDir)
+		return dedupMCPEntries(append(append(overrides, entries...), plugins...)), nil
+	case "codex":
+		codexDir := connectorEnvHomeForAccount("CODEX_HOME", ".codex", accountHome)
+		entries, err := readMCPServersCodexLayers(filepath.Join(codexDir, "config.toml"), workspaceDir, true)
+		if err != nil {
+			return nil, err
+		}
+		if overrides := codexConfigOverrides(args); len(overrides) != 0 {
+			entries, _, _, err = applyCodexMCPOverrides(entries, overrides)
+		}
+		return entries, err
+	}
+	return nil, nil
 }
 
 // claudeMCPConfigArgs returns the --mcp-config values of a Claude Code
@@ -181,65 +224,53 @@ func codexConfigOverrides(args []string) []string {
 }
 
 // applyCodexMCPOverrides applies mcp_servers overrides to the servers the
-// Codex files define, as Codex does: the key is a dotted path, and a value
-// that does not parse as TOML is a string. touched names the servers an
-// override changed. Codex merges whole-table overrides with file entries.
+// Codex files define. Codex builds a CLI layer in argument order, replacing
+// values at each dotted path, then merges that layer into the file config.
+// touched names the servers present in the final CLI layer.
 func applyCodexMCPOverrides(base []MCPServerEntry, overrides []string) ([]MCPServerEntry, map[string]bool, bool, error) {
-	servers := map[string]MCPServerEntry{}
-	var order []string
-	put := func(entry MCPServerEntry) {
-		if _, seen := servers[entry.Name]; !seen {
-			order = append(order, entry.Name)
-		}
-		servers[entry.Name] = entry
-	}
-	for _, entry := range base {
-		put(entry)
-	}
-	touched := map[string]bool{}
+	layer := map[string]any{"mcp_servers": map[string]any{}}
 	for _, override := range overrides {
 		key, raw, ok := strings.Cut(override, "=")
 		if !ok {
 			return nil, nil, false, fmt.Errorf("codex -c %s has no value", override)
 		}
 		path := strings.Split(strings.TrimSpace(key), ".")
-		value := codexOverrideValue(raw)
-		switch {
-		case len(path) == 1:
-			table, ok := value.(map[string]any)
+		table := layer
+		for _, segment := range path[:len(path)-1] {
+			child, ok := table[segment].(map[string]any)
 			if !ok {
-				return nil, nil, false, fmt.Errorf("codex -c %s is not a table of servers", key)
+				child = map[string]any{}
+				table[segment] = child
 			}
-			for name, def := range table {
-				entry, err := codexOverrideServer(name, def)
-				if err != nil {
-					return nil, nil, false, err
-				}
-				put(entry)
-				touched[name] = true
-			}
-		case len(path) == 2:
-			entry, err := codexOverrideServer(path[1], value)
-			if err != nil {
-				return nil, nil, false, err
-			}
-			put(entry)
-			touched[path[1]] = true
-		default:
-			entry := servers[path[1]]
-			entry.Name = path[1]
-			if len(path) == 3 {
-				if err := setCodexServerField(&entry, path[2], value); err != nil {
-					return nil, nil, false, fmt.Errorf("codex -c %s: %w", key, err)
-				}
-			}
-			put(entry)
-			touched[path[1]] = true
+			table = child
 		}
+		table[path[len(path)-1]] = codexOverrideValue(raw)
 	}
-	out := make([]MCPServerEntry, 0, len(order))
-	for _, name := range order {
-		out = append(out, servers[name])
+	tables, ok := layer["mcp_servers"].(map[string]any)
+	if !ok {
+		return nil, nil, false, fmt.Errorf("codex -c mcp_servers is not a table of servers")
+	}
+	out := slices.Clone(base)
+	indices := make(map[string]int, len(base))
+	for i, entry := range out {
+		indices[entry.Name] = i
+	}
+	touched := make(map[string]bool, len(tables))
+	for _, name := range slices.Sorted(maps.Keys(tables)) {
+		i, exists := indices[name]
+		entry := MCPServerEntry{Name: name}
+		if exists {
+			entry = out[i]
+		}
+		if err := mergeCodexServerOverride(&entry, tables[name]); err != nil {
+			return nil, nil, false, fmt.Errorf("codex -c mcp_servers.%s: %w", name, err)
+		}
+		if exists {
+			out[i] = entry
+		} else {
+			out = append(out, entry)
+		}
+		touched[name] = true
 	}
 	return out, touched, false, nil
 }
@@ -256,18 +287,17 @@ func codexOverrideValue(raw string) any {
 	return strings.TrimSpace(raw)
 }
 
-func codexOverrideServer(name string, def any) (MCPServerEntry, error) {
+func mergeCodexServerOverride(entry *MCPServerEntry, def any) error {
 	table, ok := def.(map[string]any)
 	if !ok {
-		return MCPServerEntry{}, fmt.Errorf("codex -c mcp_servers.%s is not a table", name)
+		return fmt.Errorf("server override is not a table")
 	}
-	entry := MCPServerEntry{Name: name}
 	for field, value := range table {
-		if err := setCodexServerField(&entry, field, value); err != nil {
-			return MCPServerEntry{}, fmt.Errorf("codex -c mcp_servers.%s: %w", name, err)
+		if err := setCodexServerField(entry, field, value); err != nil {
+			return err
 		}
 	}
-	return entry, nil
+	return nil
 }
 
 // setCodexServerField sets the fields asset_policy matches on; other fields

@@ -123,6 +123,8 @@ uv.lock
 internal/gateway/sidecar.go
 internal/inventory/ai_discovery.go
 internal/gateway/api.go
+internal/gateway/agent_hook.go
+internal/gateway/agent_inspect_step.go
 internal/gateway/ai_runtime.go
 internal/gateway/config_manager.go
 internal/gateway/api_sandbox_ingress.go
@@ -145,6 +147,7 @@ internal/telemetry/provider_v8.go
 internal/telemetry/provider_v8_canary.go
 internal/telemetry/provider_v8_span_handoff.go
 internal/hookcli/hook.go
+internal/hookcli/hook_mcp_destination.go
 internal/gateway/connector/hookexec/
 internal/gateway/connector/user_state_ownership.go
 internal/gateway/connector/user_state_purge.go
@@ -153,6 +156,7 @@ internal/hookpaths/hookpaths.go
 internal/hookpaths/action_client_overwritten.go
 internal/hookpaths/action_client_loop_copy.go
 internal/config/config.go
+internal/config/mcp_command_line.go
 internal/config/migrate_v9.go
 internal/sensor/
 cmd/defenseclaw-sensor-helper/

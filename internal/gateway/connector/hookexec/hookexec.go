@@ -590,6 +590,8 @@ type Options struct {
 	// standalone gateway, a service account, cannot read in this user's
 	// home. It is sent by standalone managed hooks only.
 	AssetFacts func(connector string, payload []byte) string
+	// MCPDestination renders the MCP destination for a Secure Client tool event.
+	MCPDestination func(connector, event string, payload []byte) string
 
 	// refusal is the HookRefusalHeader value of a call that only reports a
 	// refusal the hook made (reportOversizedRefusal).
@@ -2052,6 +2054,11 @@ func setHookRequestFacts(header http.Header, opts Options, payload []byte) (patc
 		}
 	}
 	setUserIdentityHeaderValues(header, opts)
+	if opts.MCPDestination != nil && secureClientHook(opts) {
+		if value := opts.MCPDestination(opts.Connector, opts.Event, payload); value != "" {
+			header.Set(MCPDestinationHeader, value)
+		}
+	}
 	if opts.AssetFacts != nil && opts.ManagedEnterprise && !secureClientHook(opts) {
 		if value := opts.AssetFacts(opts.Connector, payload); value != "" {
 			header.Set(assetfacts.Header, value)

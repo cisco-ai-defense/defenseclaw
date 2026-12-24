@@ -149,6 +149,9 @@ func NewHookCmd() *cobra.Command {
 			opts.HookSurface = strings.TrimSpace(hookSurface)
 			// Only the standalone binary explains an unenrolled account.
 			opts.ExplainUnenrolledAccount = enterpriseManaged && implicitEnterpriseManagedHook()
+			if secureClient {
+				opts.MCPDestination = agentInspectMCPDestination
+			}
 			if enterpriseManaged {
 				opts.AssetFacts = hookAssetFacts
 			}
@@ -204,6 +207,11 @@ func NewHookCmd() *cobra.Command {
 		return hookFailure(HookFailureContext{Connector: connector}, err)
 	})
 	cmd.AddCommand(newHookSessionFactsCmd())
+	// Only the macOS Secure Client shell hooks invoke the resolver command.
+	// Native hooks resolve MCP destinations in-process.
+	if runtime.GOOS == "darwin" && SecureClientHost() {
+		cmd.AddCommand(newHookMCPDestinationCmd())
+	}
 	cmd.AddCommand(&cobra.Command{
 		Use: "resolve-writes", Hidden: true, Args: cobra.NoArgs,
 		Annotations: map[string]string{SecureClientAbsentAnnotation: "true"},
