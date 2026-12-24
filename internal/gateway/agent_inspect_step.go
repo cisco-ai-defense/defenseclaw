@@ -17,7 +17,7 @@ import (
 	"strings"
 )
 
-// Agent Inspect hook points and step types (POST /api/v2/inspect/agent).
+// Agent Inspect hook points and step types (POST /api/v2/defenseclaw/inspect/agent).
 const (
 	agentHookPreModel  = "pre_model"
 	agentHookPostModel = "post_model"
