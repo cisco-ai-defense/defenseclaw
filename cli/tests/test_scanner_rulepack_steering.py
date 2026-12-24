@@ -92,6 +92,7 @@ def test_a_pack_steering_file_is_read_whole_and_changes_no_rule(tmp_path):
                 task_continues=False,
             ),
         ],
+        unchecked=rulepack.STEERING_UNCHECKED,
     )
     assert [rule.rule_id for rule in pack.rules] == [rule.rule_id for rule in without.rules]
 
@@ -107,7 +108,11 @@ def test_steering_text_is_left_out_as_go_leaves_it_out(tmp_path, case):
 
 @pytest.mark.parametrize("case", PARITY["files"], ids=[case["name"] for case in PARITY["files"]])
 def test_steering_file_is_left_out_as_go_leaves_it_out(tmp_path, case):
-    assert _steering(tmp_path, case["file"]).invalid == case["invalid"]
+    steering = _steering(tmp_path, case["file"])
+    go_only = case.get("go_only", [])
+    assert steering.invalid == [line for line in case["invalid"] if line not in go_only]
+    if go_only:
+        assert steering.unchecked == rulepack.STEERING_UNCHECKED
 
 
 def test_an_unusable_steering_file_keeps_the_pack(tmp_path):

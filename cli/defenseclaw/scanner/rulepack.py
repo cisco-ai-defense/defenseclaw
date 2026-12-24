@@ -66,6 +66,7 @@ from __future__ import annotations
 
 import bisect
 import logging
+import math
 import os
 import re
 import time
@@ -217,11 +218,15 @@ class SourceSteering:
 @dataclass
 class PackSteering:
     """A pack's ``steering.yaml`` as the gateway keeps it. ``invalid`` lists
-    what it leaves out, worded as ``guardrail.SteeringIssue`` is."""
+    what it leaves out, worded as ``guardrail.SteeringIssue`` is.
+    ``unchecked`` names the gateway's checks this reading did not make on
+    what it kept (STEERING_UNCHECKED), "" when it kept nothing: a display
+    states it rather than call the steering valid."""
 
     entries: list[SteeringEntry] = field(default_factory=list)
     sources: list[SourceSteering] = field(default_factory=list)
     invalid: list[str] = field(default_factory=list)
+    unchecked: str = ""
 
 
 @dataclass
@@ -761,8 +766,13 @@ def load_rule_pack(dir_path: str, layers: Sequence[RulesLayer] = ()) -> RulePack
 # A custom pack's steering.yaml replaces the built-in steering text whole
 # (internal/guardrail/steering.go). Go/RE2 pattern validity and the lint of
 # the text against the rules stay with the Go validator
-# (rulepack_validation.py), so an entry only those refuse is kept here.
+# (rulepack_validation.py), so an entry only those refuse is kept here and
+# PackSteering.unchecked says so.
 STEERING_FILE = "steering.yaml"
+STEERING_UNCHECKED = (
+    "steering_unchecked: not checked here: each finding_pattern as a Go regular expression and each text "
+    "against the pack's rules; the gateway checks both and leaves out an entry that fails them as steering_invalid"
+)
 MIN_STEERING_TEXT_BYTES = 16
 MAX_STEERING_TEXT_BYTES = 200
 _STEERING_ID = re.compile(r"[A-Z0-9][A-Z0-9_.-]{0,63}")
@@ -794,14 +804,14 @@ def load_pack_steering(dir_path: str) -> PackSteering | None:
         return None
     try:
         with open(full, "rb") as fh:
-            documents = list(yaml.load_all(fh.read().decode("utf-8"), Loader=_YAML_LOADER))
-    except (OSError, UnicodeDecodeError, yaml.YAMLError):
-        documents = []
-    if len(documents) != 1 or not _steering_shape_ok(documents[0]):
+            documents = list(yaml.compose_all(fh.read().decode("utf-8"), Loader=_SteeringYAMLLoader))
+        if len(documents) != 1:
+            raise _SteeringSchemaError
+        doc = _steering_value(documents[0], _STEERING_SCHEMA)
+    except (OSError, UnicodeDecodeError, yaml.YAMLError, _SteeringSchemaError):
         return PackSteering(
             invalid=[f"steering_invalid steering: the pack's {STEERING_FILE} does not match the steering schema"]
         )
-    doc = documents[0]
     if doc.get("version") != 1:
         return PackSteering(invalid=[f"steering_invalid steering: the pack's {STEERING_FILE} must declare version: 1"])
 
@@ -842,25 +852,171 @@ def load_pack_steering(dir_path: str) -> PackSteering | None:
             continue
         sources.add(source.source)
         steering.sources.append(source)
+    if steering.entries or steering.sources:
+        steering.unchecked = STEERING_UNCHECKED
     return steering
 
 
-def _steering_shape_ok(doc: Any) -> bool:
-    """Whether *doc* has the keys and exact types of the steering schema (``decodeStrictYAML``)."""
-    if type(doc) is not dict or not set(doc) <= {"version", "steering", "source_steering"}:
+_STEERING_SCHEMA = {"version": int, "steering": [_STEERING_ENTRY_TYPES], "source_steering": [_SOURCE_STEERING_TYPES]}
+_YAML_TAG = "tag:yaml.org,2002:"
+
+
+class _SteeringSchemaError(Exception):
+    """steering.yaml holds what ``decodeStrictYAML`` refuses."""
+
+
+class _SteeringYAMLLoader(yaml.SafeLoader):
+    """Composes steering.yaml as yaml.v3 parses it: a plain scalar takes the
+    tag ``_go_scalar`` gives it, and an alias is refused
+    (``yamlNodeMatchesType``), so an anchor is only a name."""
+
+    def compose_node(self, parent, index):
+        if self.check_event(yaml.AliasEvent):
+            raise yaml.composer.ComposerError(None, None, "an alias", self.peek_event().start_mark)
+        self.anchors = {}
+        return super().compose_node(parent, index)
+
+    def resolve(self, kind, value, implicit):
+        if kind is yaml.ScalarNode and implicit[0]:
+            return _YAML_TAG + _go_scalar(value)[0]
+        return super().resolve(kind, value, implicit)
+
+
+def _steering_value(node: yaml.Node, expected: Any) -> Any:
+    """*node* as ``decodeStrictYAML`` decodes it into *expected*: a mapping of
+    field types, a one-item list of one, or str, bool or int. Raises
+    _SteeringSchemaError where it refuses: an unknown or repeated key, a key or
+    value of another YAML type, or an int outside Go's int."""
+    if isinstance(expected, dict):
+        if not isinstance(node, yaml.MappingNode):
+            raise _SteeringSchemaError
+        out = {}
+        for key, value in node.value:
+            if not isinstance(key, yaml.ScalarNode) or key.tag != _YAML_TAG + "str":
+                raise _SteeringSchemaError
+            if key.value not in expected or key.value in out:
+                raise _SteeringSchemaError
+            out[key.value] = _steering_value(value, expected[key.value])
+        return out
+    if isinstance(expected, list):
+        if not isinstance(node, yaml.SequenceNode):
+            raise _SteeringSchemaError
+        return [_steering_value(item, expected[0]) for item in node.value]
+    if not isinstance(node, yaml.ScalarNode):
+        raise _SteeringSchemaError
+    if node.tag == _YAML_TAG + "str":
+        if expected is not str:
+            raise _SteeringSchemaError
+        return node.value
+    tag, value = _go_scalar(node.value)
+    if node.tag != _YAML_TAG + tag or expected is not {"bool": bool, "int": int}.get(tag):
+        raise _SteeringSchemaError
+    if expected is int and not -(1 << 63) <= value < 1 << 63:
+        raise _SteeringSchemaError
+    return value
+
+
+# yaml.v3's resolve.go: the plain scalars with a fixed tag, the float form it
+# tries after an integer, and the ASCII digits of each base strconv reads.
+_GO_SCALARS: dict[str, tuple[str, Any]] = {
+    **dict.fromkeys(("true", "True", "TRUE"), ("bool", True)),
+    **dict.fromkeys(("false", "False", "FALSE"), ("bool", False)),
+    **dict.fromkeys(("", "~", "null", "Null", "NULL"), ("null", None)),
+    **dict.fromkeys(
+        (".nan", ".NaN", ".NAN", ".inf", ".Inf", ".INF", "+.inf", "+.Inf", "+.INF", "-.inf", "-.Inf", "-.INF"),
+        ("float", None),
+    ),
+    "<<": ("merge", None),
+}
+_GO_FLOAT = re.compile(r"[-+]?(?:\.[0-9]+|[0-9]+(?:\.[0-9]*)?)(?:[eE][-+]?[0-9]+)?")
+_GO_DOT_FLOAT = re.compile(r"\.[0-9]+(?:[eE][-+]?[0-9]+)?")
+_GO_DIGITS = {2: "01", 8: "01234567", 10: "0123456789", 16: "0123456789abcdefABCDEF"}
+# parseTimestamp's layouts: a date, then a T or t time with a zone, or a
+# space and a time without one.
+_GO_TIMESTAMP = re.compile(
+    r"([0-9]{4})-([0-9][0-9]?)-([0-9][0-9]?)"
+    r"(?:([Tt ])([0-9][0-9]?):([0-9][0-9]?):([0-9][0-9]?)(?:[.,][0-9]+)?(Z|[-+]([0-9]{2}):([0-9]{2}))?)?"
+)
+
+
+def _go_scalar(value: str) -> tuple[str, Any]:
+    """The tag (``str``, ``bool``, ``int``, ``float``, ``null``,
+    ``timestamp`` or ``merge``) and value yaml.v3 resolves plain *value* to.
+    Its YAML 1.2 core schema leaves ``yes``, ``on`` and ``no`` strings, reads
+    ``0o1`` and ``0_1`` as 1, and has no base-60 numbers."""
+    if value in _GO_SCALARS:
+        return _GO_SCALARS[value]
+    if value[0] == ".":
+        if _GO_DOT_FLOAT.fullmatch(value) and math.isfinite(float(value)):
+            return "float", float(value)
+        return "str", value
+    if value[0] not in "0123456789+-":
+        return "str", value
+    if _go_timestamp(value):
+        return "timestamp", value
+    plain = value.replace("_", "")
+    number = _go_parse_int(plain, 0)
+    if number is None:
+        number = _go_parse_uint(plain, 0)
+    if number is not None:
+        return "int", number
+    if _GO_FLOAT.fullmatch(plain) and math.isfinite(float(plain)):
+        return "float", float(plain)
+    for prefix, base in (("0b", 2), ("0o", 8)):
+        if plain.startswith(prefix):
+            number = _go_parse_int(plain[2:], base)
+            if number is None:
+                number = _go_parse_uint(plain[2:], base)
+        elif plain.startswith("-" + prefix):
+            number = _go_parse_int("-" + plain[3:], base)
+        if number is not None:
+            return "int", number
+    return "str", value
+
+
+def _go_parse_uint(text: str, base: int) -> int | None:
+    """``strconv.ParseUint(text, base, 64)``; base 0 reads a 0b, 0o, 0x or 0 prefix."""
+    if not text:
+        return None
+    if base == 0:
+        base = 10
+        if text[0] == "0":
+            prefix = text[1] if len(text) >= 3 and text[1] in "bBoOxX" else ""
+            base = {"": 8, "b": 2, "o": 8, "x": 16}[prefix.lower()]
+            text = text[1 + len(prefix) :]
+    if any(ch not in _GO_DIGITS[base] for ch in text):
+        return None
+    number = int(text, base) if text else 0
+    return number if number < 1 << 64 else None
+
+
+def _go_parse_int(text: str, base: int) -> int | None:
+    """``strconv.ParseInt(text, base, 64)``."""
+    negative = text[:1] == "-"
+    magnitude = _go_parse_uint(text[1:] if text[:1] in ("+", "-") else text, base)
+    if magnitude is None or magnitude > (1 << 63) - (not negative):
+        return None
+    return -magnitude if negative else magnitude
+
+
+def _go_timestamp(value: str) -> bool:
+    """Whether yaml.v3 reads *value* as a timestamp: one of parseTimestamp's
+    layouts, with the ranges ``time.Parse`` checks."""
+    match = _GO_TIMESTAMP.fullmatch(value)
+    if not match:
         return False
-    if "version" in doc and type(doc["version"]) is not int:
+    year, month, day, separator, hour, minute, second, zone, zone_hour, zone_minute = match.groups()
+    if separator is not None and (zone is None) != (separator == " "):
         return False
-    for key, types in (("steering", _STEERING_ENTRY_TYPES), ("source_steering", _SOURCE_STEERING_TYPES)):
-        items = doc.get(key, [])
-        if type(items) is not list:
-            return False
-        for item in items:
-            if type(item) is not dict or any(
-                name not in types or type(value) is not types[name] for name, value in item.items()
-            ):
-                return False
-    return True
+    month_days = 29 if int(year) % 4 == 0 and (int(year) % 100 != 0 or int(year) % 400 == 0) else 28
+    month_days = {2: month_days, 4: 30, 6: 30, 9: 30, 11: 30}.get(int(month), 31)
+    if not 1 <= int(month) <= 12 or not 1 <= int(day) <= month_days:
+        return False
+    if separator is None:
+        return True
+    if zone_hour is not None and (int(zone_hour) > 24 or int(zone_minute) > 60):
+        return False
+    return int(hour) < 24 and int(minute) < 60 and int(second) < 60
 
 
 def _steering_entry_issue(entry: SteeringEntry) -> str:
