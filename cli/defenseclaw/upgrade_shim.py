@@ -1437,13 +1437,13 @@ def _warn_refused_rule_packs(target: str, previous: str = "") -> None:
 
     source = (_saved_external_config(previous, config) if previous else "") or restored(config)
     try:
-        import yaml
-
+        from defenseclaw.config import parse_config_yaml, read_config_text
         from defenseclaw.policy_catalog import builtin_rule_pack_fallback
 
-        with open(source, encoding="utf-8") as stream:
-            guardrail = yaml.safe_load(stream)["guardrail"]
-        custom_packs = sorted((guardrail.get("custom_packs") or {}).items())
+        guardrail = parse_config_yaml(read_config_text(source))["guardrail"]
+        # PyYAML reads a pack named 7 as an int key, which does not sort with the others.
+        entries = (guardrail.get("custom_packs") or {}).items()
+        custom_packs = sorted({str(name): entry for name, entry in entries}.items())
     except Exception:  # noqa: BLE001 - no config, or no guardrail block
         return
 
@@ -1463,7 +1463,7 @@ def _warn_refused_rule_packs(target: str, previous: str = "") -> None:
         (
             f"Custom rule pack '{name}'",
             entry.get("path") if isinstance(entry, dict) else "",
-            f"the built-in '{builtin_rule_pack_fallback(str(name))}' pack",
+            f"the built-in '{builtin_rule_pack_fallback(name)}' pack",
         )
         for name, entry in custom_packs
     ]

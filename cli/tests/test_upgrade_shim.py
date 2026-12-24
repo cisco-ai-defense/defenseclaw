@@ -1234,6 +1234,48 @@ def test_downgrade_names_the_custom_packs_the_older_release_refuses(
     )
 
 
+def test_downgrade_names_custom_packs_as_the_gateway_reads_their_names(
+    home: Path,
+    execs: list[list[str]],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr("defenseclaw.__version__", "1.0.15")
+    pack = home / "team"
+    pack.mkdir()
+    (pack / "steering.yaml").write_text("version: 1\n", encoding="utf-8")
+    entry = "{path: team, digest: 'sha256:" + "a" * 64 + "'}"
+    (home / "config.yaml").write_text(
+        f"config_version: 9\nguardrail:\n  custom_packs:\n    team: {entry}\n    on: {entry}\n    7: {entry}\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv(upgrade_shim.LOCAL_DIR_ENV, str(_release_dir(tmp_path, "1.0.14")))
+
+    assert upgrade_shim.run(["upgrade", "--version", "1.0.14", "--yes"]) == 0
+
+    warned = [line.split("'")[1] for line in capsys.readouterr().out.splitlines() if "! Custom rule pack" in line]
+    assert warned == ["7", "on", "team"]
+
+
+@pytest.mark.parametrize("config", [b"guardrail: [\n", b"\xff\xfe\x00", b"", b"guardrail:\n  custom_packs: [team]\n"])
+def test_rollback_runs_when_the_config_it_puts_back_is_unreadable(
+    home: Path, execs: list[list[str]], capsys: pytest.CaptureFixture[str], config: bytes
+) -> None:
+    saved = home / "installer" / "install.sh"
+    saved.parent.mkdir()
+    saved.write_text("#!/bin/bash\n", encoding="utf-8")
+    _record(home, saved)
+    (home / "previous" / "data").mkdir(parents=True)
+    (home / "previous" / "VERSION").write_text("1.0.14\n", encoding="utf-8")
+    (home / "previous" / "data" / "config.yaml").write_bytes(config)
+
+    assert upgrade_shim.run(["rollback", "--yes"]) == 0
+
+    assert len(execs) == 1
+    assert "Custom rule pack" not in capsys.readouterr().out
+
+
 @pytest.mark.parametrize(
     ("scope", "rule_pack_at"),
     [
