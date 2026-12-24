@@ -643,11 +643,13 @@ func (a *APIServer) blockMessageFor(ctx context.Context, connector string) strin
 	return strings.TrimSpace(cfg.EffectiveBlockMessageForConnector(connector))
 }
 
-// withoutSteeringEcho drops steering text from content the agent hands
-// back, as withoutBlockMessageEcho does the block message: a tool call,
-// tool result or reply that repeats an answer or the session note must not
-// raise a finding of its own. Each text, as written or inside a JSON string
-// (guardrail.EchoForms), is replaced by a space; the rest is still scanned.
+// withoutSteeringEcho is content as the LLM judge, Cisco AI Defense and the
+// alignment lane read it: a prompt or tool result that repeats an answer or
+// the session note must not make them flag DefenseClaw's own text. Each text,
+// as written or inside a JSON string (guardrail.EchoForms), is replaced by a
+// space. The rules read content as sent: the load-time lint keeps steering
+// text from matching one, and text cut out beside an injection can hide it
+// from a rule that needs the punctuation before it.
 func (a *APIServer) withoutSteeringEcho(ctx context.Context, connector, content string) string {
 	if content == "" {
 		return content

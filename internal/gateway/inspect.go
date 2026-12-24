@@ -2349,7 +2349,6 @@ func (a *APIServer) inspectMessageContent(ctx context.Context, req *ToolInspectR
 	if !req.blockMessageEchoNormalized && (req.Direction == "response" || req.Direction == "tool_result") {
 		content = withoutBlockMessageEcho(a.decisionConfig(ctx), req.Connector, content)
 	}
-	content = a.withoutSteeringEcho(ctx, req.Connector, content)
 	if content == "" {
 		return &ToolInspectVerdict{Action: "allow", Severity: "NONE", Findings: []string{}}
 	}
@@ -2420,8 +2419,9 @@ func (a *APIServer) inspectMessageContent(ctx context.Context, req *ToolInspectR
 		verdict = &ToolInspectVerdict{Action: "allow", Severity: "NONE", Findings: []string{}}
 		// Regex found nothing locally. Give the AID lane a turn —
 		// custom AID policies (e.g. organisation-specific PII rules)
-		// may match where the bundled regex pack didn't.
-		if aid, submitted := a.hookAIDInspectWithSubmission(ctx, "message", content); submitted {
+		// may match where the bundled regex pack didn't. It reads the message
+		// without steering text; the rules read it as sent.
+		if aid, submitted := a.hookAIDInspectWithSubmission(ctx, "message", a.withoutSteeringEcho(ctx, req.Connector, content)); submitted {
 			verdict.aiDefenseSubmitted = true
 			if aid != nil {
 				verdict.agentInspectSSPResults = aid.agentInspectSSPResults
@@ -2473,7 +2473,7 @@ func (a *APIServer) inspectMessageContent(ctx context.Context, req *ToolInspectR
 		// configured. mergeWithAIDVerdict escalates strictness — AID block
 		// trumps regex alert, AID HIGH trumps regex MEDIUM, etc. Lane is a
 		// no-op when no client is wired.
-		if aid, submitted := a.hookAIDInspectWithSubmission(ctx, "message", content); submitted {
+		if aid, submitted := a.hookAIDInspectWithSubmission(ctx, "message", a.withoutSteeringEcho(ctx, req.Connector, content)); submitted {
 			verdict.aiDefenseSubmitted = true
 			if aid != nil {
 				verdict = mergeWithAIDVerdict(verdict, aid)
