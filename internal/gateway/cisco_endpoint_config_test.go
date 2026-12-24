@@ -152,6 +152,7 @@ func TestAIDEndpointConfigRestoreKeepsConfiguredEndpointIdentity(t *testing.T) {
 
 func TestAIDEndpointConfigDoesNotSaveWhenAcceptedAVCDisappears(t *testing.T) {
 	m, path, _ := newAIDEndpointConfigManager(t)
+	m.health = NewSidecarHealth()
 	t.Setenv("DEFENSECLAW_ENV_CONFIG_SKIP_TRUST", "1")
 	envPath := filepath.Join(filepath.Dir(path), "env_config.json")
 	m.SetEnvConfigPath(envPath)
@@ -184,6 +185,11 @@ func TestAIDEndpointConfigDoesNotSaveWhenAcceptedAVCDisappears(t *testing.T) {
 	if _, err := m.acceptAIDEndpointConfig(t.Context(), after, m.aidEndpointConfigEpoch); !errors.Is(err, config.ErrEnvConfigMissing) {
 		t.Fatalf("poll should fail while AVC is absent: %v", err)
 	}
+	health := m.health.Snapshot().Config
+	if health.State != StateError || !strings.Contains(health.LastError, "env_config overlay disappeared") ||
+		health.Details["reason"] != endpointConfigReloadReason {
+		t.Fatalf("rejected poll missing from config health: %+v", health)
+	}
 	savedAfter, err := os.ReadFile(m.aidEndpointGenerationPath)
 	if err != nil || string(savedAfter) != string(savedBefore) {
 		t.Fatalf("saved generation changed: %q, err=%v", savedAfter, err)
@@ -197,6 +203,9 @@ func TestAIDEndpointConfigDoesNotSaveWhenAcceptedAVCDisappears(t *testing.T) {
 	writeAVC()
 	if _, err := m.acceptAIDEndpointConfig(t.Context(), after, m.aidEndpointConfigEpoch); err != nil || m.Current().AIDefense2() {
 		t.Fatalf("poll should apply after AVC recovers: %v", err)
+	}
+	if health := m.health.Snapshot().Config; health.State != StateRunning || health.LastError != "" {
+		t.Fatalf("successful reload did not clear config health: %+v", health)
 	}
 }
 

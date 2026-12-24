@@ -173,6 +173,20 @@ def test_main_turns_a_refused_config_change_into_one_line_and_exit_1(capsys):
     assert err.startswith("Error: config.yaml was not changed: scanners.mcp_scanner.analyzers")
 
 
+def test_main_reports_failed_config_rollback(capsys):
+    from defenseclaw.config_writer import ConfigRollbackError
+
+    with (
+        patch.object(main_mod.ux, "configure_console_output"),
+        patch.object(main_mod, "_force_utf8_io"),
+        patch.object(main_mod, "_try_launch_tui", side_effect=ConfigRollbackError("rollback failed")),
+        pytest.raises(SystemExit) as exited,
+    ):
+        main_mod.main()
+    assert exited.value.code == 1
+    assert capsys.readouterr().err == "Error: rollback failed. Check config.yaml before retrying.\n"
+
+
 def test_main_turns_a_managed_config_refusal_into_one_line_and_exit_3(capsys):
     from defenseclaw.config_writer import MANAGED_REFUSAL, ManagedConfigWriteError
 

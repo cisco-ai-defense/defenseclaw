@@ -1774,6 +1774,11 @@ func (m *ConfigManager) reloadLocked(ctx context.Context, reason string, assets 
 	if envOverlayErr != nil && reason == endpointConfigReloadReason {
 		// The retained AVC snapshot cannot adopt this response. Reject the
 		// poll so its candidate is rolled back before it can be persisted.
+		m.setConfigHealth(StateError, envOverlayErr.Error(), map[string]interface{}{
+			"path":       m.path,
+			"generation": m.gen.Load(),
+			"reason":     reason,
+		})
 		return envOverlayErr
 	}
 	if envOverlayErr == nil {
