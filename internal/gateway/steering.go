@@ -35,10 +35,6 @@ import (
 // carries steering.
 const steeringNoRetry = "Do not retry or test the blocked action. The task is still allowed. Instead:"
 
-// steeringIDsExtra is the audit extra key naming the steering entries an
-// answer carried. The entries' text stays in the pack.
-const steeringIDsExtra = "steering_ids"
-
 // steeringOutcome is what the answer that carries steering did with the
 // action; it picks the wording.
 type steeringOutcome uint8

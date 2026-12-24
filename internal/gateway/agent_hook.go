@@ -1397,9 +1397,6 @@ func (a *APIServer) handleAgentHook(connectorName string) http.HandlerFunc {
 		if len(resp.KernelBlocksTold) > 0 {
 			auditExtra = mergeHookEnvelopeExtra(auditExtra, map[string]string{kernelBlocksToldExtra: strings.Join(resp.KernelBlocksTold, ",")})
 		}
-		if len(resp.SteeringIDs) > 0 {
-			auditExtra = mergeHookEnvelopeExtra(auditExtra, map[string]string{steeringIDsExtra: strings.Join(resp.SteeringIDs, ",")})
-		}
 		sandboxReceipt := a.wantsSandboxHookReceipt(ctx, connectorName, req.HookEventName, resp) &&
 			(!req.SuppressCorrelationEmit || req.CorrelationUnavailable)
 		if (delivery != nil || sandboxReceipt) && (!req.SuppressCorrelationEmit || req.CorrelationUnavailable) {
@@ -1857,6 +1854,7 @@ func (a *APIServer) finalizeAgentHookAnswer(
 		BodyBytes:    int64(len(rawBody)),
 		RawOrigin:    rawOriginIfHook(rawEventIDs),
 		RawEventIDs:  rawEventIDs,
+		SteeringIDs:  resp.SteeringIDs,
 		EvaluationID: resp.EvaluationID,
 		RuleIDs:      resp.RuleIDs,
 		RuleNames:    resp.RuleNames,

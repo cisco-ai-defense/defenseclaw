@@ -11,6 +11,7 @@
 package gateway
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -22,8 +23,10 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/audit"
 	"github.com/defenseclaw/defenseclaw/internal/config"
+	"github.com/defenseclaw/defenseclaw/internal/gateway/connector/hookexec"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail"
 	"github.com/defenseclaw/defenseclaw/internal/managed"
+	observabilityredaction "github.com/defenseclaw/defenseclaw/internal/observability/redaction"
 	"github.com/defenseclaw/defenseclaw/internal/redaction"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxauth"
 )
@@ -361,16 +364,23 @@ func TestSteeringEntryThatTripsACompiledRuleIsLeftOutAndReported(t *testing.T) {
 	}
 }
 
-// The hook decision row and its export name the steering entries by id and
-// never carry their text; its reason is steering off's.
+// The connector hook row and the hook_decision row name the steering entries
+// by id and never carry their text; their reason is steering off's.
 func TestCodexSteeringAuditRowNamesEntriesOnly(t *testing.T) {
 	steeringTestHome(t)
 	entry := builtinSteeringEntry(t, "STEER-RECURSIVE-DELETE")
-	row := func(enabled bool) (answer string, event audit.Event) {
+	row := func(enabled bool) (answer string, connectorRow, decisionRow audit.Event) {
 		t.Helper()
 		api, ctx := steeringCodexAPI(t, steeringTestConfig(&enabled))
-		store, logger := testStoreAndLogger(t)
+		fixture := newSidecarRuntimeFixture(t, true)
+		store, logger := fixture.store, audit.NewLogger(fixture.store)
+		fingerprints, err := observabilityredaction.NewEngine(bytes.Repeat([]byte{0x42}, 32))
+		if err != nil {
+			t.Fatal(err)
+		}
+		logger.SetRuntimeV8Emitter(&sidecarOwnedObservabilityV8Runtime{runtime: fixture.runtime, redactionEngine: fingerprints})
 		api.store, api.logger, api.health = store, logger, NewSidecarHealth()
+		bindHookLifecycleV8(t, api, fixture.runtime)
 		body := `{"hook_event_name":"PreToolUse","session_id":"steer-audit","cwd":"/repo","tool_name":"Bash","tool_input":{"command":"rm -rf ~/"}}`
 		request := httptest.NewRequest(http.MethodPost, "/api/v1/codex/hook", strings.NewReader(body)).WithContext(ctx)
 		request.Header.Set("Content-Type", "application/json")
@@ -381,13 +391,19 @@ func TestCodexSteeringAuditRowNamesEntriesOnly(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		found := 0
 		for _, e := range events {
-			if e.Action == string(audit.ActionConnectorHook) {
-				return reply.Body.String(), e
+			switch e.Action {
+			case string(audit.ActionConnectorHook):
+				connectorRow, found = e, found+1
+			case "hook_decision":
+				decisionRow, found = e, found+1
 			}
 		}
-		t.Fatalf("no connector hook row: %s", reply.Body.String())
-		return "", audit.Event{}
+		if found != 2 {
+			t.Fatalf("connector hook and hook_decision rows = %d, want one of each: %s", found, reply.Body.String())
+		}
+		return reply.Body.String(), connectorRow, decisionRow
 	}
 	envelope := func(event audit.Event) map[string]any {
 		t.Helper()
@@ -399,31 +415,112 @@ func TestCodexSteeringAuditRowNamesEntriesOnly(t *testing.T) {
 		}
 		return out
 	}
-	offAnswer, offRow := row(false)
-	onAnswer, onRow := row(true)
+	namesEntry := func(value any) bool {
+		ids, _ := value.([]any)
+		return slices.Equal(ids, []any{"STEER-RECURSIVE-DELETE"})
+	}
+	offAnswer, offRow, offDecision := row(false)
+	onAnswer, onRow, onDecision := row(true)
 	if !strings.Contains(onAnswer, entry.Instead) || strings.Contains(offAnswer, entry.Instead) {
 		t.Fatalf("answers: with steering %s\nwithout %s", onAnswer, offAnswer)
 	}
 	on, off := envelope(onRow), envelope(offRow)
-	extra, _ := on["extra"].(map[string]any)
-	if extra["steering_ids"] != "STEER-RECURSIVE-DELETE" || !strings.Contains(onRow.Details, "steering_ids=STEER-RECURSIVE-DELETE") {
-		t.Fatalf("row extra = %v; details %q", extra, onRow.Details)
+	if !namesEntry(on["steering_ids"]) || !strings.Contains(onRow.Details, "steering_ids=STEER-RECURSIVE-DELETE") {
+		t.Fatalf("row steering_ids = %v; details %q", on["steering_ids"], onRow.Details)
 	}
-	if offExtra, _ := off["extra"].(map[string]any); offExtra["steering_ids"] != nil {
-		t.Fatalf("a row without steering names entries: %v", offExtra)
+	if onRow.Structured != nil && !namesEntry(onRow.Structured["steering_ids"]) {
+		t.Fatalf("row export steering_ids = %v", onRow.Structured["steering_ids"])
+	}
+	if !namesEntry(onDecision.Structured["defenseclaw.hook.steering_ids"]) {
+		t.Fatalf("hook_decision = %v, want the steering entry named", onDecision.Structured)
+	}
+	if off["steering_ids"] != nil || offDecision.Structured["defenseclaw.hook.steering_ids"] != nil {
+		t.Fatalf("rows without steering name entries: %v; %v", off, offDecision.Structured)
 	}
 	if on["reason"] != off["reason"] || on["action"] != off["action"] {
 		t.Fatalf("row reason/action %v/%v, without steering %v/%v", on["reason"], on["action"], off["reason"], off["action"])
 	}
-	export, _ := json.Marshal(onRow.Structured)
-	for _, text := range []string{entry.Instead, entry.Why, steeringSentence} {
-		if strings.Contains(onRow.Details, text) || strings.Contains(string(export), text) {
-			t.Fatalf("the row carries steering text %q", text)
+	for _, key := range []string{"defenseclaw.guardrail.reason", "defenseclaw.guardrail.effective_action"} {
+		if onDecision.Structured[key] != offDecision.Structured[key] {
+			t.Fatalf("hook_decision %s = %v, without steering %v", key, onDecision.Structured[key], offDecision.Structured[key])
 		}
 	}
-	if onRow.Structured != nil {
-		if exported, _ := onRow.Structured["extra"].(map[string]any); exported["steering_ids"] != "STEER-RECURSIVE-DELETE" {
-			t.Fatalf("export extra = %v", onRow.Structured["extra"])
+	for _, event := range []audit.Event{onRow, onDecision} {
+		export, _ := json.Marshal(event.Structured)
+		for _, text := range []string{entry.Instead, entry.Why, steeringSentence} {
+			if strings.Contains(event.Details, text) || strings.Contains(string(export), text) {
+				t.Fatalf("the %s row carries steering text %q", event.Action, text)
+			}
+		}
+	}
+}
+
+// Recovery writes a journaled call's records with the steering of the answer
+// the call has: a block closed mode stands by keeps its entries, and the
+// unconfirmed decision of a call whose answer was never confirmed names none.
+func TestRecoveredHookRecordsNameTheSteeringOfTheDecision(t *testing.T) {
+	f := newManagedHookAuditFixture(t, nil)
+	steered := agentHookResponse{Action: "block", Mode: "action", Severity: "HIGH", Reason: "blocked",
+		SteeringIDs: []string{"STEER-RECURSIVE-DELETE"}}
+	advisory := steered
+	advisory.Action = "allow"
+	orphanPendingHook(t, f, "steered-block", steered)
+	orphanPendingHook(t, f, "steered-allow", advisory)
+	f.restartedAPI(t, true).recoverPendingHooks(t.Context())
+
+	events, err := f.store.ListEvents(1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for session, want := range map[string][]any{"steered-block": {"STEER-RECURSIVE-DELETE"}, "steered-allow": nil} {
+		row := f.connectorHookRow(t, session)
+		if got, _ := row.Structured["steering_ids"].([]any); !slices.Equal(got, want) {
+			t.Errorf("%s: recovered connector row steering_ids = %v, want %v", session, row.Structured["steering_ids"], want)
+		}
+		decisions := 0
+		for _, event := range events {
+			if event.Action != "hook_decision" || event.SessionID != session {
+				continue
+			}
+			decisions++
+			if got, _ := event.Structured["defenseclaw.hook.steering_ids"].([]any); !slices.Equal(got, want) {
+				t.Errorf("%s: recovered hook_decision steering_ids = %v, want %v", session, event.Structured["defenseclaw.hook.steering_ids"], want)
+			}
+		}
+		if decisions != 1 {
+			t.Errorf("%s: recovered hook_decision rows = %d, want 1", session, decisions)
+		}
+	}
+}
+
+// A delivered decision names the steering of the answer the agent got: the
+// offered answer's once the hook took it, or when closed mode stands by its
+// block, and none when a fallback took its place.
+func TestDeliveredHookDecisionNamesOnlyTheSteeringTheAgentGot(t *testing.T) {
+	api := &APIServer{scannerCfg: &config.Config{}}
+	offered := agentHookResponse{Action: "block", Mode: "action", Severity: "HIGH", Reason: "blocked",
+		SteeringIDs: []string{"STEER-RECURSIVE-DELETE"}}
+	advisory := offered
+	advisory.Action = "allow"
+	for _, tc := range []struct {
+		name    string
+		offered agentHookResponse
+		receipt string
+		keeps   bool
+	}{
+		{"acknowledged", offered, hookexec.HookDeliveryReceiptAck, true},
+		{"closed block without a receipt", offered, "", true},
+		{"refused by the hook", offered, hookexec.HookDeliveryReceiptBlock, false},
+		{"answered late", offered, hookexec.HookDeliveryReceiptLate, false},
+		{"failed open", offered, hookexec.HookDeliveryReceiptOpen, false},
+		{"unconfirmed", advisory, "", false},
+	} {
+		var want []string
+		if tc.keeps {
+			want = tc.offered.SteeringIDs
+		}
+		if got := api.deliveredHookDecision("codex", tc.offered, tc.receipt); !slices.Equal(got.SteeringIDs, want) {
+			t.Errorf("%s: decision %q names steering %v, want %v", tc.name, got.Reason, got.SteeringIDs, want)
 		}
 	}
 }
