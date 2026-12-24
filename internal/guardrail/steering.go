@@ -654,8 +654,9 @@ func appendSteeringLintRules(out []steeringLintRule, rules []RuleDefYAML, valida
 // first: a layer's entries go ahead of everything before them, one with an
 // existing ID replaces that entry (keeping its finding_pattern when it names
 // none, and its session-note line, now with the layer's instead), and one
-// with an empty instead turns that ID off. Source steering comes from the
-// pack only.
+// with an empty instead turns that ID off, also when it is of the same layer.
+// One with a malformed ID stays, for the index to report. Source steering
+// comes from the pack only.
 func composeSteering(base *SteeringConfig, layers []Customization) *SteeringConfig {
 	out := &SteeringConfig{Version: 1}
 	if base != nil {
@@ -671,13 +672,16 @@ func composeSteering(base *SteeringConfig, layers []Customization) *SteeringConf
 		replaced := make(map[string]bool, len(layer.Steering))
 		for _, entry := range layer.Steering {
 			replaced[entry.ID] = true
-			if position := slices.IndexFunc(out.Entries, func(e SteeringEntry) bool { return e.ID == entry.ID }); position >= 0 {
+			sameID := func(e SteeringEntry) bool { return e.ID == entry.ID }
+			if position := slices.IndexFunc(out.Entries, sameID); position >= 0 {
 				entry.FindingPattern = cmp.Or(entry.FindingPattern, out.Entries[position].FindingPattern)
 				entry.Preventive = entry.Preventive || out.Entries[position].Preventive
 			}
-			if strings.TrimSpace(entry.Instead) != "" {
-				front = append(front, entry)
+			if strings.TrimSpace(entry.Instead) == "" && steeringIDPattern.MatchString(entry.ID) {
+				front = slices.DeleteFunc(front, sameID)
+				continue
 			}
+			front = append(front, entry)
 		}
 		kept := slices.DeleteFunc(out.Entries, func(e SteeringEntry) bool { return replaced[e.ID] })
 		out.Entries = append(front, kept...)
