@@ -45,34 +45,43 @@ func steeringHookAnswer(t *testing.T, api *APIServer, ctx context.Context, conne
 	return answer
 }
 
-// nativeOutputKeys are the fields of a wire answer that carry the answer in
-// the agent's own format.
-var nativeOutputKeys = []string{"codex_output", "claude_code_output", "hook_output"}
+// nativeDecision is the PreToolUse decision in a wire answer's native output,
+// the answer in the agent's own format; nil without one.
+func nativeDecision(answer map[string]any) map[string]any {
+	for _, key := range []string{"codex_output", "claude_code_output", "hook_output"} {
+		output, _ := answer[key].(map[string]any)
+		specific, _ := output["hookSpecificOutput"].(map[string]any)
+		if _, ok := specific["permissionDecisionReason"].(string); ok {
+			return specific
+		}
+	}
+	return nil
+}
 
 // nativeDecisionReason is the reason the agent reads in a wire answer's
 // native PreToolUse output.
 func nativeDecisionReason(answer map[string]any) string {
-	for _, key := range nativeOutputKeys {
-		output, _ := answer[key].(map[string]any)
-		specific, _ := output["hookSpecificOutput"].(map[string]any)
-		if reason, ok := specific["permissionDecisionReason"].(string); ok {
-			return reason
-		}
-	}
-	return ""
+	reason, _ := nativeDecision(answer)["permissionDecisionReason"].(string)
+	return reason
 }
 
 // sameButWhatTheAgentReads fails unless with and without differ only in the
-// reason, its native rendering and the context rendered from it, and with's
-// reason reads want in both places.
+// text of the reason, its native rendering and the context rendered from it,
+// and with's reason reads want in both places. The native decision itself
+// (permissionDecision) must be the same.
 func sameButWhatTheAgentReads(t *testing.T, name string, with, without map[string]any, want string) {
 	t.Helper()
 	if with["reason"] != want || nativeDecisionReason(with) != want {
 		t.Fatalf("%s: steered answer = %q / %q, want %q", name, with["reason"], nativeDecisionReason(with), want)
 	}
-	for _, key := range append([]string{"reason", "additional_context"}, nativeOutputKeys...) {
-		delete(with, key)
-		delete(without, key)
+	for _, answer := range []map[string]any{with, without} {
+		answer["reason"] = ""
+		if decision := nativeDecision(answer); decision != nil {
+			decision["permissionDecisionReason"] = ""
+		}
+		if _, ok := answer["additional_context"]; ok {
+			answer["additional_context"] = ""
+		}
 	}
 	if !jsonEqual(t, with, without) {
 		t.Fatalf("%s: steering changed more than what the agent reads:\n%v\n%v", name, with, without)
