@@ -4,12 +4,17 @@
 package gateway
 
 import (
+	"encoding/json"
 	"errors"
+	"maps"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
+	"github.com/defenseclaw/defenseclaw/internal/gateway/connector/hookexec"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail"
 	"github.com/defenseclaw/defenseclaw/internal/redaction"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxauth"
@@ -330,5 +335,53 @@ func TestSteeringSessionNoteFollowsTheSwitch(t *testing.T) {
 	}
 	if note := offAPI.steeringSessionNote(offCtx, "codex"); note != "" {
 		t.Fatalf("note with steering off = %q", note)
+	}
+}
+
+// A hook payload the gateway cannot read is refused with the steering of its
+// source while steering is on: malformed, or oversize for a body over the
+// limit. With steering off the refusal keeps its bytes.
+func TestHookPayloadRefusalCarriesItsSourceSteering(t *testing.T) {
+	steeringTestHome(t)
+	refuse := func(enabled bool, body string) (int, string) {
+		t.Helper()
+		api, ctx := steeringCodexAPI(t, steeringTestConfig(&enabled))
+		request := httptest.NewRequest(http.MethodPost, "/api/v1/codex/hook", strings.NewReader(body)).WithContext(ctx)
+		request.Header.Set("Content-Type", "application/json")
+		setTestCodexHookBinding(request, "PreToolUse", defaultTestCodexHookContract)
+		reply := httptest.NewRecorder()
+		api.handleAgentHook("codex").ServeHTTP(reply, request)
+		return reply.Code, reply.Body.String()
+	}
+	for _, tc := range []struct {
+		name   string
+		body   string
+		status int
+		source guardrail.SteeringSource
+	}{
+		{"invalid JSON", `{"hook_event_name":`, http.StatusBadRequest, guardrail.SourceMalformed},
+		{"malformed event", `{"hook_event_name":"PreToolUse","tool_name":7}`, http.StatusBadRequest, guardrail.SourceMalformed},
+		{"over the limit", strings.Repeat(" ", int(apiRequestBodyMaxBytes)+1), http.StatusRequestEntityTooLarge, guardrail.SourceOversize},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			offStatus, offBody := refuse(false, tc.body)
+			onStatus, onBody := refuse(true, tc.body)
+			var off, on map[string]string
+			if err := json.Unmarshal([]byte(offBody), &off); err != nil || offStatus != tc.status || onStatus != tc.status {
+				t.Fatalf("status %d/%d, body %s: %v", offStatus, onStatus, offBody, err)
+			}
+			if err := json.Unmarshal([]byte(onBody), &on); err != nil {
+				t.Fatal(err)
+			}
+			source := builtinSourceSteering(t, tc.source)
+			steering := on[hookexec.RefusalSteeringField]
+			if _, present := off[hookexec.RefusalSteeringField]; present || !strings.Contains(steering, source.Instead) || !strings.Contains(steering, source.Why) {
+				t.Fatalf("refusal with steering %s\nwithout %s", onBody, offBody)
+			}
+			delete(on, hookexec.RefusalSteeringField)
+			if !maps.Equal(on, off) || off["reason"] != hookexec.MalformedHookPayloadReason {
+				t.Fatalf("refusal with steering %v, without %v", on, off)
+			}
+		})
 	}
 }

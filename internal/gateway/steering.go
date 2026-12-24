@@ -21,6 +21,7 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/emergencystop"
+	"github.com/defenseclaw/defenseclaw/internal/gateway/connector/hookexec"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail"
 	"github.com/defenseclaw/defenseclaw/internal/redaction"
 )
@@ -152,6 +153,17 @@ func (a *APIServer) sourceSteeringFor(ctx context.Context, connector string, out
 		return steeringResult{}
 	}
 	return sourceSteering(index, outcome, source)
+}
+
+// hookPayloadRefusal is the body of the refusal of a hook payload the
+// gateway cannot read (cause), with the steering of source while steering is
+// on; the hook shows it after the refusal's text.
+func (a *APIServer) hookPayloadRefusal(ctx context.Context, connector, cause string, source guardrail.SteeringSource) map[string]string {
+	body := map[string]string{"error": cause, "reason": hookexec.MalformedHookPayloadReason}
+	if steering := a.sourceSteeringFor(ctx, connector, steerBlock, source, sinkPolicyFor(ctx, nil)); steering.Sentence != "" {
+		body[hookexec.RefusalSteeringField] = steering.Sentence
+	}
+	return body
 }
 
 // steeringSessionNote is the note a session of connector may get before any

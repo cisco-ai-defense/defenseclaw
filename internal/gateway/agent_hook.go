@@ -45,6 +45,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector"
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector/hookexec"
 	"github.com/defenseclaw/defenseclaw/internal/gateway/notifier"
+	"github.com/defenseclaw/defenseclaw/internal/guardrail"
 	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
 	"github.com/defenseclaw/defenseclaw/internal/lazyregexp"
 	"github.com/defenseclaw/defenseclaw/internal/managed"
@@ -464,13 +465,13 @@ func (a *APIServer) handleAgentHook(connectorName string) http.HandlerFunc {
 					r.Context(), connectorName, "unknown", "body_too_large",
 					apiRequestBodyMaxBytes+1,
 				)
-				a.writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{
-					"error": "request body too large", "reason": hookexec.MalformedHookPayloadReason,
-				})
+				a.writeJSON(w, http.StatusRequestEntityTooLarge,
+					a.hookPayloadRefusal(r.Context(), connectorName, "request body too large", guardrail.SourceOversize))
 				return
 			}
 			a.recordConnectorHookRejection(r.Context(), connectorName, "unknown", "invalid_json", 0)
-			a.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON body", "reason": hookexec.MalformedHookPayloadReason})
+			a.writeJSON(w, http.StatusBadRequest,
+				a.hookPayloadRefusal(r.Context(), connectorName, "invalid JSON body", guardrail.SourceMalformed))
 			return
 		}
 		receiptID, receiptBody, receiptLike := classifySandboxHookReceiptBody(rawBody)
@@ -509,14 +510,14 @@ func (a *APIServer) handleAgentHook(connectorName string) http.HandlerFunc {
 		payload, b, err := rawPayloadFromJSONDecoder(json.NewDecoder(bytes.NewReader(rawBody)))
 		if err != nil {
 			a.recordConnectorHookRejection(r.Context(), connectorName, "unknown", "invalid_json", 0)
-			a.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON body", "reason": hookexec.MalformedHookPayloadReason})
+			a.writeJSON(w, http.StatusBadRequest,
+				a.hookPayloadRefusal(r.Context(), connectorName, "invalid JSON body", guardrail.SourceMalformed))
 			return
 		}
 		if _, reason := hookEventEnvelope(payload); reason != "" {
 			a.recordConnectorHookRejection(r.Context(), connectorName, "unknown", reason, int64(len(rawBody)))
-			a.writeJSON(w, http.StatusBadRequest, map[string]string{
-				"error": "malformed hook event: " + reason, "reason": hookexec.MalformedHookPayloadReason,
-			})
+			a.writeJSON(w, http.StatusBadRequest,
+				a.hookPayloadRefusal(r.Context(), connectorName, "malformed hook event: "+reason, guardrail.SourceMalformed))
 			return
 		}
 		registeredEvent := ""

@@ -1673,25 +1673,41 @@ func perUserRefusalText(opts Options, status int, body []byte) string {
 		return perUserAuditUnavailableText(opts, gatewayAuditDiskFull(body))
 	}
 	var refusal struct {
-		Error string `json:"error"`
+		Error    string `json:"error"`
+		Steering string `json:"steering"`
 	}
 	if json.Unmarshal(body, &refusal) != nil {
 		return ""
 	}
-	msg := strings.Join(strings.Fields(strings.Map(func(r rune) rune {
+	msg := refusalLine(refusal.Error, 200)
+	if msg == "" {
+		return ""
+	}
+	text := fmt.Sprintf("DefenseClaw blocked this %s: the DefenseClaw gateway refused it (HTTP %d: %s). "+
+		"Run `defenseclaw doctor` to see why and how to fix it.", hookEventSubject(opts.Event), status, msg)
+	if steering := refusalLine(refusal.Steering, refusalSteeringMaxBytes); steering != "" {
+		text += " " + steering
+	}
+	return text
+}
+
+// refusalSteeringMaxBytes bounds the steering a gateway refusal carries
+// (RefusalSteeringField), as the gateway bounds a block's.
+const refusalSteeringMaxBytes = 512
+
+// refusalLine is text from a gateway refusal as one line of at most max
+// bytes.
+func refusalLine(text string, max int) string {
+	line := strings.Join(strings.Fields(strings.Map(func(r rune) rune {
 		if r < 0x20 || r == 0x7f {
 			return ' '
 		}
 		return r
-	}, refusal.Error)), " ")
-	if msg == "" {
-		return ""
+	}, text)), " ")
+	if len(line) > max {
+		line = strings.ToValidUTF8(line[:max], "") + "…"
 	}
-	if len(msg) > 200 {
-		msg = strings.ToValidUTF8(msg[:200], "") + "…"
-	}
-	return fmt.Sprintf("DefenseClaw blocked this %s: the DefenseClaw gateway refused it (HTTP %d: %s). "+
-		"Run `defenseclaw doctor` to see why and how to fix it.", hookEventSubject(opts.Event), status, msg)
+	return line
 }
 
 // hookBusyRetries is how many times a hook sends its call again after the
