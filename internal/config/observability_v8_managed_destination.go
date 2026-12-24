@@ -135,7 +135,15 @@ func WithObservabilityV8ManagedAIDDestination(
 		// reload clears the endpoint can be emitted on this plan.
 		return withObservabilityV8ManagedEndpointHealthReserved(plan)
 	}
-	origin, ok := observabilityV8ManagedAIDOrigin(options.Endpoint)
+	endpointOrigin := options.Endpoint
+	if managed.IsSecureClientProfile(options.Profile) {
+		// Inspection also accepts this legacy API version suffix in config.yaml.
+		// Keep the strict origin validation and fixed ingest path below.
+		if origin, ok := strings.CutSuffix(strings.TrimSuffix(endpointOrigin, "/"), CiscoAIDefenseAPIV1Path); ok {
+			endpointOrigin = origin
+		}
+	}
+	origin, ok := observabilityV8ManagedAIDOrigin(endpointOrigin)
 	if !ok {
 		return nil, &observabilityV8ManagedAIDPlanError{}
 	}

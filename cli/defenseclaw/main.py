@@ -1203,7 +1203,7 @@ def _keep_prompts_visible_if_interactive() -> None:
 
 def _handle_cli_exception(exc: Exception) -> None:
     """Format known CLI runtime errors without importing their modules on the happy path."""
-    from defenseclaw.config_writer import ConfigWriteError, ManagedConfigWriteError, plain_error
+    from defenseclaw.config_writer import ConfigRollbackError, ConfigWriteError, ManagedConfigWriteError, plain_error
     from defenseclaw.logger import CanonicalObservabilityError, CanonicalObservabilityUnavailableError
     from defenseclaw.observability.v8_config import V8ConfigError
 
@@ -1227,6 +1227,9 @@ def _handle_cli_exception(exc: Exception) -> None:
         # exit 3, never a traceback.
         click.echo(f"error: {exc}", err=True)
         sys.exit(3)
+    if isinstance(exc, ConfigRollbackError):
+        click.echo(f"Error: {plain_error(exc)}. Check config.yaml before retrying.", err=True)
+        sys.exit(1)
     if isinstance(exc, (ConfigWriteError, V8ConfigError)):
         # A change the config writer refuses (a value the schema rejects, a
         # config.yaml that changed underneath) ends here as one plain line, never

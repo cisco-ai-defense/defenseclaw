@@ -80,6 +80,7 @@ LOCAL_DIR_ENV = "DEFENSECLAW_UPGRADE_LOCAL_DIR"
 _VERSION = re.compile(r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$")
 # Plane D and file-drop configuration were absent through 1.0.11.
 RUNTIME_DISCOVERY_EXTENSIONS_SINCE = (1, 0, 13)
+ENDPOINT_CONFIG_POLL_INTERVAL_KEY = "cisco_ai_defense.config_poll_interval_seconds"
 # Configuration keys added after 1.0.2, with the first release that has each.
 # The installer of an older release refuses a config.yaml that sets one
 # ("unknown field", GAP-0137), so a downgrade sets them aside first.
@@ -95,6 +96,7 @@ RUNTIME_DISCOVERY_EXTENSIONS_SINCE = (1, 0, 13)
 # (routing.models[0].bedrock) and the name of the item it came from, so
 # migrate puts it back only on that item (rel-1-0-10:GAP-0644).
 NEWER_CONFIG_KEYS = (
+    (ENDPOINT_CONFIG_POLL_INTERVAL_KEY, (1, 0, 14)),
     ("openshell.trusted_ca_bundle", (1, 0, 3)),
     # These image settings first ship in 1.0.12. Older releases cannot parse them.
     ("openshell.image.pull_policy", (1, 0, 12)),
@@ -309,6 +311,12 @@ class ShimOutcomeUnknownError(ShimError):
 
     changed_nothing = False
     installer_ended = False
+
+
+class ShimConfigRecoveryError(ShimError):
+    """An unsuccessful config rollback left a recovery record on disk."""
+
+    changed_nothing = False
 
 
 class ShimUsageError(ShimError):
@@ -1158,6 +1166,20 @@ def _set_aside_newer_keys(version: str) -> None:
     with guidance for those settings and leaves config.yaml unchanged.
     """
 
+    from defenseclaw.file_lock import locked_file_update
+
+    # Order: recovery record, then config writer. Restoration uses the same
+    # sentinel and holds it through cleanup, including on a rejected write.
+    held = os.path.join(_data_home(), SET_ASIDE_FILE)
+    try:
+        with locked_file_update(held, timeout_seconds=30):
+            _set_aside_newer_keys_locked(version)
+    except (OSError, TimeoutError) as exc:
+        raise ShimError(f"Could not lock the downgrade recovery record {held}: {exc}") from None
+
+
+def _set_aside_newer_keys_locked(version: str) -> None:
+    """Set aside settings while the caller holds the recovery-record lock."""
     target = _key(version)
     config = _active_config_path()
     from defenseclaw.sandbox_keys import checked_safe_load
@@ -1250,7 +1272,7 @@ def _set_aside_newer_keys(version: str) -> None:
     )
     held = os.path.join(_data_home(), SET_ASIDE_FILE)
     try:
-        from defenseclaw.config_writer import ACTOR_MIGRATION, Change, apply
+        from defenseclaw.config_writer import ACTOR_MIGRATION, Change, ConfigRollbackError, apply
     except Exception as exc:  # noqa: BLE001 - a broken install: say what to remove by hand
         raise ShimError(f"{stop} (the keys could not be set aside: {exc})") from None
     previous: bytes | None = None
@@ -1319,10 +1341,14 @@ def _set_aside_newer_keys(version: str) -> None:
             changes,
             ACTOR_MIGRATION,
             f"set aside for the downgrade to {version}",
-            expect_sha256=hashlib.sha256(config_body).hexdigest() if has_plane_d else None,
+            expect_sha256=hashlib.sha256(config_body).hexdigest(),
             path=config,
         )
-    except Exception as exc:  # noqa: BLE001 - config.yaml is unchanged; so is the record
+    except ConfigRollbackError as exc:
+        raise ShimConfigRecoveryError(
+            f"{stop} (config recovery failed; settings remain saved in {held}: {exc})"
+        ) from None
+    except Exception as exc:  # noqa: BLE001 - keep the preceding record after a clean rollback
         try:
             if previous is None:
                 os.remove(held)

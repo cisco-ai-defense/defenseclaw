@@ -57,3 +57,47 @@ not a claim that all behavior is contained in one file.
   behavior changes.
 - Run the relevant Go package tests plus the schema/telemetry parity gates
   described in [`../TESTING.md`](../TESTING.md).
+
+## Secure Client endpoint configuration reloads
+
+The config request is `GET /api/v2/defenseclaw/config` on the inspection
+origin, authenticated with the CMID bearer credential. The response contains
+`tenant_type` (`AID_1_0` or `AID_2_0`) and an optional `otlp_endpoint` origin.
+The gateway applies the two fields independently. A missing or unrecognized
+tenant type retains the previous generation. An omitted proxy retains the
+previously accepted API proxy for the same origin. An invalid proxy clears
+the API proxy and leaves the generation independently eligible. Explicit AVC
+values take precedence.
+
+The gateway saves the accepted generation for the current origin to private
+state under the data directory. Only a changed generation or origin requires
+a write. Startup reconciliation can restore it before the first poll. The
+API proxy is kept in memory. A legacy `/api/v1` suffix in the Secure Client
+endpoint is stripped for outbound routing and retained in the cache identity.
+Failed polls retry after a short exponential backoff capped at the configured
+interval. Polling has startup and interval jitter, and a recovered AVC file
+wakes the poller. If a previously accepted AVC file disappears or becomes unreadable, the
+gateway retains its active settings until the file is valid again.
+
+Endpoint configuration is fetched outside the configuration reload lock.
+Publishing the bootstrap snapshot, checking the current origin and polling
+switch, applying the reload, and restoring the previous snapshot on failure share one reload
+transaction. A watcher cannot commit the response between publication and a
+failed poll reload's rollback. Responses from requests that crossed an origin
+or polling-interval change are discarded, including a disable/re-enable cycle.
+
+Disabling polling removes the API-derived generation and AO proxy from the
+runtime and clears the cached response and saved generation, even when AVC's file is missing or rejected.
+The last accepted explicit AVC values and endpoint remain in effect.
+Re-enabling polling requires a fresh response before API-derived values apply.
+
+The polling interval key first ships in 1.0.14. Downgrades to an older
+supported release set that key aside through the shared downgrade registry,
+so the older closed schema can load the remaining configuration. During
+set-aside and restoration, the config writer checks the snapshot under its lock
+and preserves a concurrent edit. A shared `config-set-aside.json.lock` covers
+the recovery-record read, write, config update, and rollback or cleanup in both
+downgrade and restoration. The record lock is acquired before the config writer
+lock, so one failed command cannot remove another command's recovery record. Managed
+package downgrades instead refuse a configuration that sets the key before
+replacing files, using the mirrored managed version-floor registry.

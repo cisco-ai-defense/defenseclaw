@@ -40,6 +40,7 @@ var newerConfigKeys = []struct {
 	path  string
 	since [3]int
 }{
+	{"cisco_ai_defense.config_poll_interval_seconds", [3]int{1, 0, 14}},
 	{"openshell.trusted_ca_bundle", [3]int{1, 0, 3}},
 	{"openshell.image.pull_policy", [3]int{1, 0, 12}},
 	{"openshell.image.registry_prefix", [3]int{1, 0, 12}},

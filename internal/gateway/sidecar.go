@@ -1355,6 +1355,8 @@ func (s *Sidecar) Run(ctx context.Context) (runErr error) {
 			return fmt.Errorf("resolve managed env_config path: %w", err)
 		}
 		s.configMgr.SetEnvConfigPath(envConfigPath)
+		s.configMgr.restoreAIDEndpointGeneration(s.currentConfig().DataDir)
+		s.configMgr.aidEndpointConfigWake = make(chan struct{}, 1)
 	}
 	// Initialize and load Emergency Stop store BEFORE any API, hook, proxy, or
 	// ACP listener begins serving, and attach its state directory to
@@ -1411,6 +1413,13 @@ func (s *Sidecar) Run(ctx context.Context) (runErr error) {
 	// emergency-stop history entries written while the gateway was down.
 	if s.emergencyStop != nil {
 		s.emergencyStop.Reload(runCtx, "v8-ready")
+	}
+	if s.configMgr.aidEndpointConfigWake != nil {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			s.runAIDEndpointConfigPoller(runCtx)
+		}()
 	}
 	if routingHealthChecker != nil {
 		wg.Add(1)
