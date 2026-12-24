@@ -467,17 +467,17 @@ func (a *APIServer) handleAgentHook(connectorName string) http.HandlerFunc {
 			}
 			var maxBytesError *http.MaxBytesError
 			if errors.As(err, &maxBytesError) {
+				refusal, steeringIDs := a.hookPayloadRefusal(r, connectorName, "request body too large", guardrail.SourceOversize)
 				a.recordConnectorHookRejection(
 					r.Context(), connectorName, "unknown", "body_too_large",
-					apiRequestBodyMaxBytes+1,
+					apiRequestBodyMaxBytes+1, steeringIDs...,
 				)
-				a.writeJSON(w, http.StatusRequestEntityTooLarge,
-					a.hookPayloadRefusal(r.Context(), connectorName, "request body too large", guardrail.SourceOversize))
+				a.writeJSON(w, http.StatusRequestEntityTooLarge, refusal)
 				return
 			}
-			a.recordConnectorHookRejection(r.Context(), connectorName, "unknown", "invalid_json", 0)
-			a.writeJSON(w, http.StatusBadRequest,
-				a.hookPayloadRefusal(r.Context(), connectorName, "invalid JSON body", guardrail.SourceMalformed))
+			refusal, steeringIDs := a.hookPayloadRefusal(r, connectorName, "invalid JSON body", guardrail.SourceMalformed)
+			a.recordConnectorHookRejection(r.Context(), connectorName, "unknown", "invalid_json", 0, steeringIDs...)
+			a.writeJSON(w, http.StatusBadRequest, refusal)
 			return
 		}
 		receiptID, receiptBody, receiptLike := classifySandboxHookReceiptBody(rawBody)
@@ -515,15 +515,15 @@ func (a *APIServer) handleAgentHook(connectorName string) http.HandlerFunc {
 		}
 		payload, b, err := rawPayloadFromJSONDecoder(json.NewDecoder(bytes.NewReader(rawBody)))
 		if err != nil {
-			a.recordConnectorHookRejection(r.Context(), connectorName, "unknown", "invalid_json", 0)
-			a.writeJSON(w, http.StatusBadRequest,
-				a.hookPayloadRefusal(r.Context(), connectorName, "invalid JSON body", guardrail.SourceMalformed))
+			refusal, steeringIDs := a.hookPayloadRefusal(r, connectorName, "invalid JSON body", guardrail.SourceMalformed)
+			a.recordConnectorHookRejection(r.Context(), connectorName, "unknown", "invalid_json", 0, steeringIDs...)
+			a.writeJSON(w, http.StatusBadRequest, refusal)
 			return
 		}
 		if _, reason := hookEventEnvelope(payload); reason != "" {
-			a.recordConnectorHookRejection(r.Context(), connectorName, "unknown", reason, int64(len(rawBody)))
-			a.writeJSON(w, http.StatusBadRequest,
-				a.hookPayloadRefusal(r.Context(), connectorName, "malformed hook event: "+reason, guardrail.SourceMalformed))
+			refusal, steeringIDs := a.hookPayloadRefusal(r, connectorName, "malformed hook event: "+reason, guardrail.SourceMalformed)
+			a.recordConnectorHookRejection(r.Context(), connectorName, "unknown", reason, int64(len(rawBody)), steeringIDs...)
+			a.writeJSON(w, http.StatusBadRequest, refusal)
 			return
 		}
 		registeredEvent := ""

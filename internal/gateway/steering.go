@@ -14,6 +14,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"net/http"
 	"os"
 	"slices"
 	"strings"
@@ -314,13 +315,18 @@ func (a *APIServer) sourceSteeringFor(ctx context.Context, connector string, out
 
 // hookPayloadRefusal is the body of the refusal of a hook payload the
 // gateway cannot read (cause), with the steering of source while steering is
-// on; the hook shows it after the refusal's text.
-func (a *APIServer) hookPayloadRefusal(ctx context.Context, connector, cause string, source guardrail.SteeringSource) map[string]string {
+// on, and that steering's IDs for the rejection's row. The hook shows the
+// steering after the refusal's text. The payload names no event to word it
+// for, so the one Setup bound a Codex hook to does.
+func (a *APIServer) hookPayloadRefusal(r *http.Request, connector, cause string, source guardrail.SteeringSource) (map[string]string, []string) {
+	ctx := r.Context()
 	body := map[string]string{"error": cause, "reason": hookexec.MalformedHookPayloadReason}
-	if steering := a.sourceSteeringFor(ctx, connector, steerBlock, source, sinkPolicyFor(ctx, nil)); steering.Sentence != "" {
+	outcome := hookBlockSteeringOutcome(ctx, strings.TrimSpace(r.Header.Get("X-DefenseClaw-Hook-Event")))
+	steering := a.sourceSteeringFor(ctx, connector, outcome, source, sinkPolicyFor(ctx, nil))
+	if steering.Sentence != "" {
 		body[hookexec.RefusalSteeringField] = steering.Sentence
 	}
-	return body
+	return body, steering.EntryIDs
 }
 
 // steeringSessionNote is the note a session of connector gets at its start,

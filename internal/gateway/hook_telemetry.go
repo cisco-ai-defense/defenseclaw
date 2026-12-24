@@ -36,7 +36,9 @@ func normalizeHookTelemetryLabel(value, fallback string) string {
 	return value
 }
 
-func (a *APIServer) recordConnectorHookRejection(ctx context.Context, connectorName, eventType, reason string, bodyBytes int64) {
+// recordConnectorHookRejection records a hook payload the gateway refused.
+// steeringIDs name the steering the refusal carried, if any.
+func (a *APIServer) recordConnectorHookRejection(ctx context.Context, connectorName, eventType, reason string, bodyBytes int64, steeringIDs ...string) {
 	connectorName = normalizeHookTelemetryLabel(connectorName, "unknown")
 	eventType = normalizeHookTelemetryLabel(eventType, "unknown")
 	reason = normalizeHookTelemetryLabel(reason, "unknown")
@@ -47,11 +49,12 @@ func (a *APIServer) recordConnectorHookRejection(ctx context.Context, connectorN
 	a.recordHookRejectionMetricsV8(ctx, connectorName, eventType, reason)
 	if a.logger != nil {
 		a.logConnectorHookAuditEnvelope(ctx, HookAuditEnvelope{
-			Connector: connectorName,
-			Event:     eventType,
-			Result:    "rejected",
-			Reason:    reason,
-			BodyBytes: bodyBytes,
+			Connector:   connectorName,
+			Event:       eventType,
+			Result:      "rejected",
+			Reason:      reason,
+			BodyBytes:   bodyBytes,
+			SteeringIDs: steeringIDs,
 		})
 	}
 }

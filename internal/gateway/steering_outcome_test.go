@@ -668,47 +668,91 @@ func TestSteeringEchoIsStrippedInItsJSONForms(t *testing.T) {
 
 // A hook payload the gateway cannot read is refused with the steering of its
 // source while steering is on: malformed, or oversize for a body over the
-// limit. With steering off the refusal keeps its bytes.
+// limit. It is worded for the event Setup bound the hook to, for a sandbox
+// as its verdicts are, and the rejection's row names it. With steering off
+// the refusal keeps its bytes and the row names nothing.
 func TestHookPayloadRefusalCarriesItsSourceSteering(t *testing.T) {
 	steeringTestHome(t)
-	refuse := func(enabled bool, body string) (int, string) {
+	type refusal struct {
+		status int
+		body   map[string]string
+		// steeringIDs are the steering_ids of the rejection's row.
+		steeringIDs any
+	}
+	refuse := func(t *testing.T, enabled, sandbox bool, event, body string) refusal {
 		t.Helper()
 		api, ctx := steeringCodexAPI(t, steeringTestConfig(&enabled))
+		api.store, api.logger = testStoreAndV8Logger(t)
+		if sandbox {
+			ctx = sandboxauth.WithRequest(ctx, sandboxauth.Binding{ID: "steer-binding", Connector: "codex"}, nil)
+		}
 		request := httptest.NewRequest(http.MethodPost, "/api/v1/codex/hook", strings.NewReader(body)).WithContext(ctx)
 		request.Header.Set("Content-Type", "application/json")
-		setTestCodexHookBinding(request, "PreToolUse", defaultTestCodexHookContract)
+		setTestCodexHookBinding(request, event, defaultTestCodexHookContract)
 		reply := httptest.NewRecorder()
 		api.handleAgentHook("codex").ServeHTTP(reply, request)
-		return reply.Code, reply.Body.String()
+		got := refusal{status: reply.Code}
+		if err := json.Unmarshal(reply.Body.Bytes(), &got.body); err != nil {
+			t.Fatalf("decode %d %s: %v", reply.Code, reply.Body.String(), err)
+		}
+		events, err := api.store.ListEvents(10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rejected := 0
+		for _, row := range events {
+			if row.Structured["result"] == "rejected" {
+				rejected++
+				got.steeringIDs = row.Structured["steering_ids"]
+			}
+		}
+		if rejected != 1 {
+			t.Fatalf("%d rejection rows, want one: %+v", rejected, events)
+		}
+		return got
 	}
+	const beforeTool = "Do not retry or test the blocked action. The task is still allowed. Instead:"
+	const invalid = `{"hook_event_name":`
 	for _, tc := range []struct {
-		name   string
-		body   string
-		status int
-		source guardrail.SteeringSource
+		name    string
+		event   string
+		sandbox bool
+		body    string
+		status  int
+		source  guardrail.SteeringSource
+		// lead is "" when the refusal carries no steering.
+		lead string
 	}{
-		{"invalid JSON", `{"hook_event_name":`, http.StatusBadRequest, guardrail.SourceMalformed},
-		{"malformed event", `{"hook_event_name":"PreToolUse","tool_name":7}`, http.StatusBadRequest, guardrail.SourceMalformed},
-		{"over the limit", strings.Repeat(" ", int(apiRequestBodyMaxBytes)+1), http.StatusRequestEntityTooLarge, guardrail.SourceOversize},
+		{"invalid JSON", "PreToolUse", false, invalid, http.StatusBadRequest, guardrail.SourceMalformed, beforeTool},
+		{"malformed event", "PreToolUse", false, `{"hook_event_name":"PreToolUse","tool_name":7}`, http.StatusBadRequest, guardrail.SourceMalformed, beforeTool},
+		{"over the limit", "PreToolUse", false, strings.Repeat(" ", int(apiRequestBodyMaxBytes)+1), http.StatusRequestEntityTooLarge, guardrail.SourceOversize, beforeTool},
+		{"a tool result", "PostToolUse", false, invalid, http.StatusBadRequest, guardrail.SourceMalformed, "Do not repeat the call. The task is still allowed. Instead:"},
+		{"a prompt", "UserPromptSubmit", false, invalid, http.StatusBadRequest, guardrail.SourceMalformed, "You can still finish the task. Instead:"},
+		{"a sandbox call", "PreToolUse", true, invalid, http.StatusBadRequest, guardrail.SourceMalformed, beforeTool},
+		{"a sandbox prompt", "UserPromptSubmit", true, invalid, http.StatusBadRequest, guardrail.SourceMalformed, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			offStatus, offBody := refuse(false, tc.body)
-			onStatus, onBody := refuse(true, tc.body)
-			var off, on map[string]string
-			if err := json.Unmarshal([]byte(offBody), &off); err != nil || offStatus != tc.status || onStatus != tc.status {
-				t.Fatalf("status %d/%d, body %s: %v", offStatus, onStatus, offBody, err)
+			off, on := refuse(t, false, tc.sandbox, tc.event, tc.body), refuse(t, true, tc.sandbox, tc.event, tc.body)
+			if off.status != tc.status || on.status != tc.status || off.body["reason"] != hookexec.MalformedHookPayloadReason {
+				t.Fatalf("status %d with steering off, %d on; body %v", off.status, on.status, off.body)
 			}
-			if err := json.Unmarshal([]byte(onBody), &on); err != nil {
-				t.Fatal(err)
+			if _, present := off.body[hookexec.RefusalSteeringField]; present || off.steeringIDs != nil {
+				t.Fatalf("with steering off the refusal is %v and its row names %v", off.body, off.steeringIDs)
 			}
-			source := builtinSourceSteering(t, tc.source)
-			steering := on[hookexec.RefusalSteeringField]
-			if _, present := off[hookexec.RefusalSteeringField]; present || !strings.Contains(steering, source.Instead) || !strings.Contains(steering, source.Why) {
-				t.Fatalf("refusal with steering %s\nwithout %s", onBody, offBody)
+			want, wantIDs := "", any(nil)
+			if tc.lead != "" {
+				source := builtinSourceSteering(t, tc.source)
+				want, wantIDs = source.Why+" "+tc.lead+" "+source.Instead, []any{string(tc.source)}
 			}
-			delete(on, hookexec.RefusalSteeringField)
-			if !maps.Equal(on, off) || off["reason"] != hookexec.MalformedHookPayloadReason {
-				t.Fatalf("refusal with steering %v, without %v", on, off)
+			if got := on.body[hookexec.RefusalSteeringField]; got != want {
+				t.Errorf("refusal steering\n got %q\nwant %q", got, want)
+			}
+			if !jsonEqual(t, on.steeringIDs, wantIDs) {
+				t.Errorf("the rejection's row names %v, want %v", on.steeringIDs, wantIDs)
+			}
+			delete(on.body, hookexec.RefusalSteeringField)
+			if !maps.Equal(on.body, off.body) {
+				t.Errorf("steering changed the rest of the refusal: %v, without %v", on.body, off.body)
 			}
 		})
 	}
