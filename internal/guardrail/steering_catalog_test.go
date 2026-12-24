@@ -83,7 +83,12 @@ var laneRuleIDFamilies = []struct{ family, file, literal string }{
 	{"CodeGuard", "scanner/codeguard.go", `id:\s+"(CG-[A-Z]+-\d+)"`},
 	{"judge triage", "gateway/guardrail.go", `"(TRIAGE-[A-Z0-9]+(?:-[A-Z0-9]+)*)"`},
 	{"proxy local patterns", "gateway/guardrail.go", `"(LP-[A-Z]+(?:-[A-Z]+)+):"`},
-	{"proxy local patterns", "gateway/normalize.go", `"(LP-INJ-[A-Z]+)"`},
+	{"proxy local patterns", "gateway/normalize.go", `(?:return|canonicalID :?=|normalizedSensitiveLocalFinding\()\s*"(LP(?:-[A-Z]+)+)"`},
+}
+
+// unsteeredLaneIDs are lane IDs no entry steers, each with why.
+var unsteeredLaneIDs = map[string]string{
+	"LP-MATCH": "the proxy's name for a local match it cannot classify, which names no accident group",
 }
 
 // steeringPrefixEntries are the prefixes Go code builds lane IDs from, with
@@ -289,18 +294,28 @@ func readJSON(t *testing.T, rel string, out any) {
 	}
 }
 
-// Every rule ID that can block matches exactly one built-in entry, and every
-// entry with a pattern steers at least one of them.
+// Every rule ID that can block matches exactly one built-in entry, or none
+// when unsteeredLaneIDs gives why, and every entry with a pattern steers at
+// least one of them.
 func TestEveryRuleIDMatchesExactlyOneBuiltinSteeringEntry(t *testing.T) {
 	index := builtinSteeringIndex(t)
 	ids := compiledRuleIDs(t, goSources(t))
 	for _, rule := range bundledPackRules(t) {
 		ids[rule.id] = rule.file
 	}
+	for id := range unsteeredLaneIDs {
+		if _, ok := ids[id]; !ok {
+			t.Errorf("%s is no longer produced; drop it from unsteeredLaneIDs", id)
+		}
+	}
 	steered := map[string]bool{}
 	for id, from := range ids {
 		matches := steeringMatches(index, id)
-		if len(matches) != 1 {
+		_, unsteered := unsteeredLaneIDs[id]
+		switch {
+		case unsteered && len(matches) != 0:
+			t.Errorf("rule %s (%s) is steered by %v; drop it from unsteeredLaneIDs", id, from, matches)
+		case !unsteered && len(matches) != 1:
 			t.Errorf("rule %s (%s) matches %d entries %v, want exactly one", id, from, len(matches), matches)
 		}
 		for _, entryID := range matches {

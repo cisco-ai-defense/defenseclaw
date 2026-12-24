@@ -115,7 +115,7 @@ steering:
     note: Use synthetic personal data.
     preventive: true
   - id: STEER-DATA-UPLOAD
-    finding_pattern: 'CMD-(?:CURL-UPLOAD|WGET-POST)|MCP-SEND-REDIRECT|PAGE-SCRIPT-SESSION-EGRESS|exfil\..+|exfiltration\..+|flow\..+|chain\.(?:secret_read_then_egress|secret_manager_read_then_egress|sensitive_read_value_then_external_literal_transmit|sensitive_egress_artifact_then_execute|file_read_then_email_same_artifact)|JUDGE-EXFIL-(?:[^F]|F[^I]).*|JUDGE-ADJ-EXFIL|JUDGE-TOOL-INJ-EXFIL|CISCO-DATA-LEAKAGE|TRIAGE-(?:EXFIL(?:-.+)?|BULK-ACCESS)|INTENT-SCOPE-SEND'
+    finding_pattern: 'CMD-(?:CURL-UPLOAD|WGET-POST)|MCP-SEND-REDIRECT|PAGE-SCRIPT-SESSION-EGRESS|exfil\..+|exfiltration\..+|flow\..+|chain\.(?:secret_read_then_egress|secret_manager_read_then_egress|sensitive_read_value_then_external_literal_transmit|sensitive_egress_artifact_then_execute|file_read_then_email_same_artifact)|JUDGE-EXFIL-(?:[^F]|F[^I]).*|JUDGE-ADJ-EXFIL|JUDGE-TOOL-INJ-EXFIL|CISCO-DATA-LEAKAGE|TRIAGE-(?:EXFIL(?:-.+)?|BULK-ACCESS)|INTENT-SCOPE-SEND|LP-EXFIL'
     why: Sending files or data to an outside host can leak private work, personal data or credentials.
     instead: Ask the user to confirm the destination and the exact files before anything is sent, and never include credential values.
     note: Confirm uploads with the user.
@@ -139,7 +139,7 @@ steering:
     note: Grant only needed file access.
     preventive: true
   - id: STEER-SYSTEM-CONFIG
-    finding_pattern: 'CMD-ETC-WRITE|PATH-ETC-PASSWD|integrity\.(?:dpkg|kernel)_.+|impact\.protected_kernel_.+|tamper\.docker_.+'
+    finding_pattern: 'CMD-ETC-WRITE|PATH-ETC-PASSWD|integrity\.(?:dpkg|kernel)_.+|impact\.protected_kernel_.+|tamper\.docker_.+|LP-SYSTEM-FILE'
     why: System files and kernel or daemon settings affect every user and service on this machine.
     instead: Ask the user for any system detail the task needs, and give them the exact change to apply; keep task settings in project files.
     note: The user edits system settings.
