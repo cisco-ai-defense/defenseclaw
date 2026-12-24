@@ -302,7 +302,8 @@ func (x *SteeringIndex) EchoTexts() []string {
 			texts = append(texts, source.Instead, source.Why)
 		}
 		if x.note != "" {
-			texts = append(texts, SessionNoteHeader, SessionNoteFooter, SessionNoteAdviceFooter)
+			// The whole note first: line by line, its "- " bullets would stay.
+			texts = append(texts, x.note, SessionNoteHeader, SessionNoteFooter, SessionNoteAdviceFooter)
 		}
 		x.echo = EchoForms(texts)
 	})
@@ -310,8 +311,9 @@ func (x *SteeringIndex) EchoTexts() []string {
 }
 
 // EchoForms returns texts as written and as each is written inside a JSON
-// string, where tool-call arguments and tool results carry it: with quotes
-// and backslashes escaped, as every encoder writes them; also with <, > and
+// string, where tool-call arguments and tool results carry it: with quotes,
+// backslashes and line feeds (only the session note has them) escaped, as
+// every encoder writes them; also with <, > and
 // & escaped, as Go's encoding/json does; also with every non-ASCII rune
 // escaped, as Python's json.dumps does by default. The checks leave a text
 // nothing else an encoder escapes. Longest first, empty texts dropped.
@@ -339,6 +341,8 @@ func jsonStringBody(text string, escape func(rune) bool) string {
 		case r == '"' || r == '\\':
 			b.WriteByte('\\')
 			b.WriteRune(r)
+		case r == '\n':
+			b.WriteString(`\n`)
 		case escape(r):
 			for _, unit := range utf16.Encode([]rune{r}) {
 				fmt.Fprintf(&b, `\u%04x`, unit)
