@@ -27,29 +27,17 @@ func steeringIDs(entries []SteeringEntry) []string {
 	return ids
 }
 
-// Every built-in entry is valid in each bundled pack (its text trips none of
-// the pack's rules) and steers at least one rule the pack ships.
-func TestBuiltinSteeringEntriesAreValidAndSteerARuleOfEveryBundledPack(t *testing.T) {
+// Every built-in entry and source is valid in each bundled pack: its text
+// trips none of the pack's rules.
+func TestBuiltinSteeringIsValidInEveryBundledPack(t *testing.T) {
 	for _, name := range []string{"default", "strict", "permissive"} {
 		t.Run(name, func(t *testing.T) {
 			pack := loadBundledPack(t, name)
-			index := pack.SteeringIndex()
-			if len(index.Invalid) != 0 {
-				t.Fatalf("built-in steering left out: %v", index.Invalid)
+			if invalid := pack.SteeringIndex().Invalid; len(invalid) != 0 {
+				t.Fatalf("built-in steering left out: %v", invalid)
 			}
-			if pack.Steering == nil || len(pack.Steering.Entries) < 6 {
-				t.Fatalf("built-in steering = %+v, want the drafted families", pack.Steering)
-			}
-			for _, entry := range pack.Steering.Entries {
-				steered := false
-				for _, file := range pack.RuleFiles {
-					for _, rule := range file.Rules {
-						steered = steered || slices.Contains(steeringIDs(index.Corrective([]string{rule.ID})), entry.ID)
-					}
-				}
-				if !steered {
-					t.Errorf("%s steers no rule of the %s pack", entry.ID, name)
-				}
+			if pack.Steering == nil || len(pack.Steering.Sources) == 0 {
+				t.Fatalf("built-in steering = %+v, want entries and source steering", pack.Steering)
 			}
 		})
 	}
@@ -134,6 +122,85 @@ func TestSteeringIndexDropsAndReportsInvalidEntries(t *testing.T) {
 			t.Fatalf("invalid = %v, want the second STEER-X", invalid)
 		}
 	})
+}
+
+// A bad source entry is left out and reported under its source name; the
+// other sources keep steering.
+func TestSteeringIndexDropsAndReportsInvalidSources(t *testing.T) {
+	const why, instead = "The user's policy does not allow this here.", "Ask the user which tool the task needs."
+	for _, tc := range []struct {
+		name   string
+		source SourceSteering
+		want   SteeringSource
+		reason string
+	}{
+		{"unknown source", SourceSteering{Source: "gateway_unreachable", Why: why, Instead: instead}, "", "not one DefenseClaw steers"},
+		{"no instead", SourceSteering{Source: SourceBlockList, Why: why}, SourceBlockList, "required"},
+		{"trips a rule", SourceSteering{Source: SourceBlockList, Why: why, Instead: "Use key AKIAEXAMPLEEXAMPLE00 for it."}, SourceBlockList, "matches rule SEC-AWS-KEY"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pack := *loadBundledPack(t, "default")
+			pack.steeringIndex = nil
+			pack.Steering = &SteeringConfig{Sources: []SourceSteering{
+				tc.source,
+				{Source: SourceOversize, Why: why, Instead: instead},
+			}}
+			index := pack.SteeringIndex()
+			if len(index.Invalid) != 1 || index.Invalid[0].Source != tc.want || !strings.Contains(index.Invalid[0].Reason, tc.reason) {
+				t.Fatalf("invalid = %v, want source %q with %q", index.Invalid, tc.want, tc.reason)
+			}
+			if _, ok := index.Source(SourceOversize); !ok {
+				t.Fatal("a bad source dropped a good one")
+			}
+		})
+	}
+	pack := *loadBundledPack(t, "default")
+	pack.steeringIndex = nil
+	pack.Steering = &SteeringConfig{Sources: []SourceSteering{
+		{Source: SourceBlockList, Why: why, Instead: instead},
+		{Source: SourceBlockList, Why: why, Instead: instead},
+	}}
+	if invalid := pack.SteeringIndex().Invalid; len(invalid) != 1 || invalid[0].Index != 1 || !strings.Contains(invalid[0].String(), "source block_list") {
+		t.Fatalf("invalid = %v, want the second block_list", invalid)
+	}
+}
+
+// Config layers shape the session note as they shape corrective steering: a
+// replaced entry's line reads the layer's instead, an entry turned off has
+// no line, and an operator's standalone note is added.
+func TestSessionNoteFollowsConfigLayers(t *testing.T) {
+	base := loadBundledPack(t, "default")
+	const edited = "Read config/example.env for the variable names."
+	const standalone = "Do not read or edit config/prod.yaml in this repo."
+	pack, err := Compose(base, nil, Customization{Steering: []SteeringEntry{
+		{ID: "STEER-ENV-FILE", Instead: edited},
+		{ID: "STEER-NAMED-SCOPE"},
+		{ID: "OPS-PROD-CONFIG", Instead: standalone, Preventive: true},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	index := pack.SteeringIndex()
+	if len(index.Invalid) != 0 {
+		t.Fatalf("invalid = %v", index.Invalid)
+	}
+	note := index.SessionNote()
+	for _, want := range []string{"- " + edited, "- " + standalone} {
+		if !strings.Contains(note, want+"\n") {
+			t.Errorf("note lacks %q:\n%s", want, note)
+		}
+	}
+	for _, gone := range []string{"Use example env files", "Act only on hosts, accounts and data the user named."} {
+		if strings.Contains(note, gone) {
+			t.Errorf("note still carries %q:\n%s", gone, note)
+		}
+	}
+	if got := steeringIDs(index.Corrective([]string{"PATH-ENV-FILE"})); !slices.Equal(got, []string{"STEER-ENV-FILE"}) {
+		t.Fatalf("PATH-ENV-FILE steering = %v", got)
+	}
+	if !strings.Contains(base.SteeringIndex().SessionNote(), "Use example env files") {
+		t.Fatal("Compose changed the base pack's note")
+	}
 }
 
 // guardrail.rules.steering lays over the pack's entries narrowest first: an

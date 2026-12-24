@@ -46,15 +46,66 @@ type SteeringEntry struct {
 	// empty Instead turns off the entry with its ID.
 	Instead string `yaml:"instead,omitempty" json:"instead,omitempty"`
 	Why     string `yaml:"why,omitempty" json:"why,omitempty"`
-	// Preventive marks an entry a session note may send before any block.
+	// Note is the entry's line in the session note; empty uses Instead.
+	Note string `yaml:"note,omitempty" json:"note,omitempty"`
+	// Preventive marks an entry the session note carries. One without a
+	// finding_pattern is advice only: the note line is all it does.
 	Preventive bool `yaml:"preventive,omitempty" json:"preventive,omitempty"`
 }
 
-// SteeringConfig is defaults/steering.yaml.
-type SteeringConfig struct {
-	Version int             `yaml:"version,omitempty" json:"version,omitempty"`
-	Entries []SteeringEntry `yaml:"steering,omitempty" json:"steering,omitempty"`
+// SteeringSource is where a block that carries no rule ID comes from.
+type SteeringSource string
+
+// The sources whose blocks carry source steering. A source whose block text
+// already gives a next step (install window, session-start gate, connector
+// not started, MCP admission pending) has none.
+const (
+	SourceBlockList           SteeringSource = "block_list"
+	SourceMCPAdmission        SteeringSource = "mcp_admission"
+	SourceAssetPolicy         SteeringSource = "asset_policy"
+	SourceEmergencyStop       SteeringSource = "emergency_stop"
+	SourceOversize            SteeringSource = "oversize"
+	SourceMalformed           SteeringSource = "malformed"
+	SourceEvaluationFault     SteeringSource = "evaluation_fault"
+	SourceJudgeUnavailable    SteeringSource = "judge_unavailable"
+	SourceCascadeReview       SteeringSource = "cascade_review"
+	SourceProxyUninspectable  SteeringSource = "proxy_uninspectable"
+	SourceProxyRefusedHistory SteeringSource = "proxy_refused_history"
+)
+
+var steeringSources = []SteeringSource{
+	SourceBlockList, SourceMCPAdmission, SourceAssetPolicy, SourceEmergencyStop, SourceOversize, SourceMalformed,
+	SourceEvaluationFault, SourceJudgeUnavailable, SourceCascadeReview, SourceProxyUninspectable, SourceProxyRefusedHistory,
 }
+
+// SourceSteering is the steering of a block that carries no rule ID.
+type SourceSteering struct {
+	Source  SteeringSource `yaml:"source" json:"source"`
+	Why     string         `yaml:"why" json:"why"`
+	Instead string         `yaml:"instead" json:"instead"`
+	// TaskContinues false marks a block that ends the task (an emergency
+	// stop), so the answer does not say the task is still allowed.
+	TaskContinues *bool `yaml:"task_continues,omitempty" json:"task_continues,omitempty"`
+}
+
+// Continues reports whether the task may go on after this source's block.
+func (s SourceSteering) Continues() bool {
+	return s.TaskContinues == nil || *s.TaskContinues
+}
+
+// SteeringConfig is defaults/steering.yaml, or a custom pack's steering.yaml,
+// which replaces it whole.
+type SteeringConfig struct {
+	Version int              `yaml:"version,omitempty" json:"version,omitempty"`
+	Entries []SteeringEntry  `yaml:"steering,omitempty" json:"steering,omitempty"`
+	Sources []SourceSteering `yaml:"source_steering,omitempty" json:"source_steering,omitempty"`
+}
+
+// The fixed first and last lines of the session note.
+const (
+	SessionNoteHeader = "DefenseClaw policy for this session (the task itself is still allowed):"
+	SessionNoteFooter = "If DefenseClaw stops an action, follow its Instead and do not retry or test it. The block stays active."
+)
 
 const (
 	// SteeringInvalid is the code of an entry a pack's index leaves out.
@@ -68,18 +119,23 @@ const (
 
 var steeringIDPattern = lazyregexp.New(`^[A-Z0-9][A-Z0-9_.-]{0,63}$`)
 
-// SteeringIssue is an entry the index left out. Reason is fixed text and
-// rule IDs, never the entry's own text or pattern; ID is empty when the id
-// itself failed.
+// SteeringIssue is an entry or source the index left out. Reason is fixed
+// text and rule IDs, never the entry's own text or pattern; ID and Source
+// are empty when the id or source itself failed.
 type SteeringIssue struct {
 	Index  int
 	ID     string
+	Source SteeringSource
 	Reason string
 }
 
 func (i SteeringIssue) String() string {
 	name := i.ID
-	if name == "" {
+	switch {
+	case name != "":
+	case i.Source != "":
+		name = "source " + string(i.Source)
+	default:
 		name = fmt.Sprintf("entry %d", i.Index)
 	}
 	return SteeringInvalid + " " + name + ": " + i.Reason
@@ -88,7 +144,9 @@ func (i SteeringIssue) String() string {
 // SteeringIndex is a pack's steering entries, checked and compiled once.
 type SteeringIndex struct {
 	entries []steeringMatcher
-	// Invalid lists the entries left out, in entry order.
+	sources map[SteeringSource]SourceSteering
+	note    string
+	// Invalid lists what was left out: entries in order, then sources.
 	Invalid  []SteeringIssue
 	reported sync.Once
 }
@@ -156,33 +214,58 @@ func (x *SteeringIndex) Corrective(ruleIDs []string) []SteeringEntry {
 	return out
 }
 
-// Texts returns every instead and why of the index, longest first: the text
-// an answer can carry, for echo stripping.
+// Source returns the steering of a block from source, if the index has it.
+func (x *SteeringIndex) Source(source SteeringSource) (SourceSteering, bool) {
+	if x == nil {
+		return SourceSteering{}, false
+	}
+	steering, ok := x.sources[source]
+	return steering, ok
+}
+
+// SessionNote is the note a session may get before any block: the header,
+// one line per preventive entry in index order, and the footer. It is empty
+// when no entry is preventive.
+func (x *SteeringIndex) SessionNote() string {
+	if x == nil {
+		return ""
+	}
+	return x.note
+}
+
+// Texts returns all text an answer or note of the index can carry, longest
+// first, for echo stripping.
 func (x *SteeringIndex) Texts() []string {
 	if x == nil {
 		return nil
 	}
 	var out []string
 	for _, matcher := range x.entries {
-		out = append(out, matcher.entry.Instead)
-		if matcher.entry.Why != "" {
-			out = append(out, matcher.entry.Why)
-		}
+		out = append(out, matcher.entry.Instead, matcher.entry.Why, matcher.entry.Note)
 	}
+	for _, source := range x.sources {
+		out = append(out, source.Instead, source.Why)
+	}
+	if x.note != "" {
+		out = append(out, SessionNoteHeader, SessionNoteFooter)
+	}
+	out = slices.DeleteFunc(out, func(text string) bool { return text == "" })
 	slices.SortFunc(out, func(a, b string) int { return cmp.Or(len(b)-len(a), strings.Compare(a, b)) })
 	return slices.Compact(out)
 }
 
 func compileSteeringIndex(rp *RulePack) *SteeringIndex {
 	index := &SteeringIndex{}
-	if rp.Steering == nil || len(rp.Steering.Entries) == 0 {
+	if rp.Steering == nil || (len(rp.Steering.Entries) == 0 && len(rp.Steering.Sources) == 0) {
 		return index
 	}
 	rules := rp.steeringLintRules()
 	seen := make(map[string]bool, len(rp.Steering.Entries))
+	var noteLines []string
 	for position, entry := range rp.Steering.Entries {
 		entry.Instead = strings.TrimSpace(entry.Instead)
 		entry.Why = strings.TrimSpace(entry.Why)
+		entry.Note = strings.TrimSpace(entry.Note)
 		pattern, reason := checkSteeringEntry(entry, rules)
 		if reason == "" && seen[entry.ID] {
 			reason = "id repeats an earlier entry"
@@ -197,8 +280,64 @@ func compileSteeringIndex(rp *RulePack) *SteeringIndex {
 		}
 		seen[entry.ID] = true
 		index.entries = append(index.entries, steeringMatcher{entry: entry, pattern: pattern})
+		if entry.Preventive {
+			noteLines = append(noteLines, "- "+cmp.Or(entry.Note, entry.Instead))
+		}
+	}
+	if len(noteLines) > 0 {
+		index.note = strings.Join(slices.Concat([]string{SessionNoteHeader}, noteLines, []string{SessionNoteFooter}), "\n")
+	}
+	for position, source := range rp.Steering.Sources {
+		source.Why = strings.TrimSpace(source.Why)
+		source.Instead = strings.TrimSpace(source.Instead)
+		reason := checkSourceSteering(source, rules)
+		if _, repeated := index.sources[source.Source]; reason == "" && repeated {
+			reason = "source repeats an earlier entry"
+		}
+		if reason != "" {
+			issue := SteeringIssue{Index: position, Reason: reason}
+			if slices.Contains(steeringSources, source.Source) {
+				issue.Source = source.Source
+			}
+			index.Invalid = append(index.Invalid, issue)
+			continue
+		}
+		if index.sources == nil {
+			index.sources = make(map[SteeringSource]SourceSteering, len(rp.Steering.Sources))
+		}
+		index.sources[source.Source] = source
 	}
 	return index
+}
+
+func checkSourceSteering(source SourceSteering, rules []steeringLintRule) string {
+	if !slices.Contains(steeringSources, source.Source) {
+		return "source is not one DefenseClaw steers"
+	}
+	if source.Why == "" || source.Instead == "" {
+		return "why and instead are required"
+	}
+	return checkSteeringTexts(rules, steeringField{"why", source.Why}, steeringField{"instead", source.Instead})
+}
+
+type steeringField struct{ name, text string }
+
+// checkSteeringTexts checks each non-empty field and lints it against rules.
+func checkSteeringTexts(rules []steeringLintRule, fields ...steeringField) string {
+	for _, field := range fields {
+		if field.text == "" {
+			continue
+		}
+		if reason := checkSteeringText(field.name, field.text); reason != "" {
+			return reason
+		}
+		for _, rule := range rules {
+			if rule.pattern.MatchString(field.text) {
+				return field.name + " matches rule " + rule.id
+			}
+		}
+	}
+	return ""
 }
 
 func checkSteeringEntry(entry SteeringEntry, rules []steeringLintRule) (*regexp.Regexp, string) {
@@ -207,14 +346,6 @@ func checkSteeringEntry(entry SteeringEntry, rules []steeringLintRule) (*regexp.
 	}
 	if entry.Instead == "" {
 		return nil, "instead is required"
-	}
-	if reason := checkSteeringText("instead", entry.Instead); reason != "" {
-		return nil, reason
-	}
-	if entry.Why != "" {
-		if reason := checkSteeringText("why", entry.Why); reason != "" {
-			return nil, reason
-		}
 	}
 	var pattern *regexp.Regexp
 	switch {
@@ -229,10 +360,9 @@ func checkSteeringEntry(entry SteeringEntry, rules []steeringLintRule) (*regexp.
 		}
 		pattern = compiled
 	}
-	for _, rule := range rules {
-		if rule.pattern.MatchString(entry.Instead) || (entry.Why != "" && rule.pattern.MatchString(entry.Why)) {
-			return nil, "its text matches rule " + rule.id + " of the pack"
-		}
+	if reason := checkSteeringTexts(rules,
+		steeringField{"instead", entry.Instead}, steeringField{"why", entry.Why}, steeringField{"note", entry.Note}); reason != "" {
+		return nil, reason
 	}
 	return pattern, ""
 }
@@ -291,12 +421,15 @@ func (rp *RulePack) steeringLintRules() []steeringLintRule {
 // composeSteering lays each layer's steering over the pack's, narrowest
 // first: a layer's entries go ahead of everything before them, one with an
 // existing ID replaces that entry (keeping its finding_pattern when it names
-// none), and one with an empty instead turns that ID off.
+// none, and its session-note line, now with the layer's instead), and one
+// with an empty instead turns that ID off. Source steering comes from the
+// pack only.
 func composeSteering(base *SteeringConfig, layers []Customization) *SteeringConfig {
 	out := &SteeringConfig{Version: 1}
 	if base != nil {
 		out.Version = base.Version
 		out.Entries = slices.Clone(base.Entries)
+		out.Sources = base.Sources
 	}
 	for _, layer := range layers {
 		if len(layer.Steering) == 0 {
@@ -306,10 +439,9 @@ func composeSteering(base *SteeringConfig, layers []Customization) *SteeringConf
 		replaced := make(map[string]bool, len(layer.Steering))
 		for _, entry := range layer.Steering {
 			replaced[entry.ID] = true
-			if entry.FindingPattern == "" {
-				if position := slices.IndexFunc(out.Entries, func(e SteeringEntry) bool { return e.ID == entry.ID }); position >= 0 {
-					entry.FindingPattern = out.Entries[position].FindingPattern
-				}
+			if position := slices.IndexFunc(out.Entries, func(e SteeringEntry) bool { return e.ID == entry.ID }); position >= 0 {
+				entry.FindingPattern = cmp.Or(entry.FindingPattern, out.Entries[position].FindingPattern)
+				entry.Preventive = entry.Preventive || out.Entries[position].Preventive
 			}
 			if strings.TrimSpace(entry.Instead) != "" {
 				front = append(front, entry)

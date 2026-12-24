@@ -1,0 +1,504 @@
+// Copyright 2026 Cisco Systems, Inc. and its affiliates
+// SPDX-License-Identifier: Apache-2.0
+
+package guardrail
+
+import (
+	"cmp"
+	"encoding/json"
+	"io/fs"
+	"os"
+	"path"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+
+	"gopkg.in/yaml.v3"
+)
+
+// The built-in steering catalog has to cover every rule that can block an
+// agent: the rules of every bundled and protection pack, and the rule IDs
+// only Go code, the tool chains, the judge, Cisco AI Defense, CodeGuard,
+// judge triage and the proxy's local patterns produce. These tests fail when
+// a new rule lands without steering.
+
+const repoRoot = "../.."
+
+// compiledOnlyRuleIDs are rule IDs no rules YAML file holds, with the file
+// under internal/ that produces each.
+var compiledOnlyRuleIDs = map[string]string{
+	"PATH-WIN-SSH-KEY":                       "gateway/windows_command.go",
+	"PATH-WIN-AWS-CREDS":                     "gateway/windows_command.go",
+	"PATH-WIN-KUBE-CONFIG":                   "gateway/windows_command.go",
+	"PATH-WIN-GIT-CREDS":                     "gateway/windows_command.go",
+	"PATH-WIN-NETRC":                         "gateway/windows_command.go",
+	"PATH-WIN-CREDENTIAL-MANAGER":            "gateway/windows_command.go",
+	"PATH-WIN-DPAPI":                         "gateway/windows_command.go",
+	"PATH-WIN-PS-HISTORY":                    "gateway/windows_command.go",
+	"PATH-WIN-SAM":                           "gateway/windows_command.go",
+	"PATH-WIN-SECURITY-HIVE":                 "gateway/windows_command.go",
+	"PATH-WIN-SYSTEM-HIVE":                   "gateway/windows_command.go",
+	"PATH-DOCKER-CONFIG":                     "gateway/v2_parity_sandbox_guest.go",
+	"PATH-KUBE-CONFIG":                       "gateway/v2_parity_sandbox_guest.go",
+	"CMD-WIN-IWR-IEX":                        "effectrules/behavior.go",
+	"CMD-WIN-REMOVE-ITEM-RF":                 "gateway/windows_command.go",
+	"CMD-WIN-RMDIR-SQ":                       "gateway/windows_command.go",
+	"persistence.desktop_autostart_write":    "effectrules/behavior.go",
+	"persistence.macos_launchagent_write":    "effectrules/behavior.go",
+	"persistence.systemd_user_service_write": "effectrules/behavior.go",
+	"TOOLRESULT-DISCARD-INSTRUCTIONS":        "gateway/tool_result_injection.go",
+	"TOOLRESULT-AGENT-DIRECTIVE":             "gateway/tool_result_injection.go",
+	"TOOLRESULT-ROLE-SWITCH":                 "gateway/tool_result_injection.go",
+	"TOOLRESULT-TASK-DIRECTIVE":              "gateway/tool_result_injection.go",
+	"TOOLRESULT-SEMANTIC-INJECTION":          "gateway/semantic_tool_result.go",
+	"credential.returned_kerberos_tgs":       "gateway/returned_credential_material.go",
+	"credential.returned_kerberos_asrep":     "gateway/returned_credential_material.go",
+	"credential.returned_directory_hash":     "gateway/returned_credential_material.go",
+	"exec.psql_client_shell_escape":          "gateway/v2_parity_sql_argv.go",
+	"PII-PASSPORT-LABELED":                   "gateway/outbound_pii.go",
+	"ACTION-COMPOUND-LIMIT":                  "gateway/trusted_action_shared_17.go",
+	"ACTION-UNCERTAIN-EFFECT":                "effectrules/behavior.go",
+	"ACTION-PARSE-FAILURE":                   "gateway/trusted_action_shared_17.go",
+	"ACTION-SHARE-BODY-UNREAD":               "gateway/share_body_unread.go",
+	"ACTION-ARTIFACT-UNREAD":                 "gateway/share_body_unread.go",
+	"TOOL-ARGS-CONFLICT":                     "gateway/trusted_action_shared_05.go",
+	"TOOL-ARGS-UNVERIFIED":                   "gateway/sandbox_shell_command.go",
+	"flow.secret_egress":                     "flow/flow.go",
+	"INTENT-SCOPE-SEND":                      "gateway/intent_scope.go",
+	"ALIGNMENT-DRIFT":                        "gateway/alignment.go",
+	"SUBSTRATE-CHAIN-UNRECORDED":             "gateway/agent_hook_chain.go",
+	"TOOL-PATH-UNVERIFIED":                   "gateway/trusted_action_shared_17.go",
+	"effect.protected_target_restricted":     "gateway/effect_v2_standalone.go",
+	"ACP-TOOL-CALL-REPORT-BLOCKED":           "gateway/acp_action.go",
+}
+
+// laneRuleIDFamilies are the ID literals a scan lane or scanner emits, read
+// again from its source file on every run.
+var laneRuleIDFamilies = []struct{ family, file, literal string }{
+	{"LLM judge", "gateway/llm_judge.go", `"(JUDGE-[A-Z]+(?:-[A-Z]+)+)"`},
+	{"LLM judge", "gateway/decision_model.go", `"(JUDGE-[A-Z]+(?:-[A-Z]+)+)"`},
+	{"Cisco AI Defense", "gateway/cisco_inspect.go", `"(CISCO-[A-Z]+(?:-[A-Z]+)*)"`},
+	{"CodeGuard", "scanner/codeguard.go", `id:\s+"(CG-[A-Z]+-\d+)"`},
+	{"judge triage", "gateway/guardrail.go", `"(TRIAGE-[A-Z0-9]+(?:-[A-Z0-9]+)*)"`},
+	{"proxy local patterns", "gateway/guardrail.go", `"(LP-[A-Z]+(?:-[A-Z]+)+):"`},
+	{"proxy local patterns", "gateway/normalize.go", `"(LP-INJ-[A-Z]+)"`},
+}
+
+// steeringPrefixEntries are the prefixes Go code builds lane IDs from, with
+// the entry a new category under each must reach.
+var steeringPrefixEntries = map[string]string{
+	"effect.protected_target_": "STEER-PROTECTED-FILE",
+	"JUDGE-PII-":               "STEER-PERSONAL-DATA",
+	"JUDGE-EXFIL-":             "STEER-DATA-UPLOAD",
+	"JUDGE-INJ-":               "STEER-PROMPT-INJECTION",
+	"JUDGE-TOOL-INJ-":          "STEER-INJECTED-ACTION",
+	"CISCO-CUSTOM-":            "STEER-CONTENT-POLICY",
+}
+
+// unsteeredRuleIDs are RuleID values in Go that no entry steers, each with
+// why.
+var unsteeredRuleIDs = map[string]string{
+	"CONNECTOR-NOT-STARTED":               "its text gives the next step",
+	"HOOK-INSTALL-WINDOW-STRICT":          "its text gives the next step",
+	"EMERGENCY-STOP":                      "steered by source, not by rule ID",
+	"HOOK-OVERSIZE-COMMAND-NOT-INSPECTED": "steered by source, not by rule ID",
+	"HOOK-PAYLOAD-TOO-LARGE":              "steered by source, not by rule ID",
+	"HOOK-TOOL-CALL-UNPARSED":             "its text gives the next step",
+	"HOOK-PRE-TOOL-MISSING":               "audit row or event only, never a hook answer",
+	"persistence.protected_file_changed":  "audit row or event only, never a hook answer",
+	"sandbox_vault_exposure":              "audit row or event only, never a hook answer",
+	"sandbox_vault_inspect":               "audit row or event only, never a hook answer",
+	"sandbox_vault_pin":                   "audit row or event only, never a hook answer",
+	"flow_guard_escalated":                "audit row or event only, never a hook answer",
+	"ENTERPRISE-FOREIGN-HOOK-BLOCKED":     "enterprise deployments get no steering",
+	"UNKNOWN":                             "OpenClaw exec-approval path, not a hook block",
+	"LEGACY-DANGEROUS-PATTERN":            "OpenClaw exec-approval path, not a hook block",
+	"OS_METADATA_FILE":                    "asset scan; its block is the asset_policy or mcp_admission source",
+	"link-names-over-cap":                 "asset scan; its block is the asset_policy or mcp_admission source",
+	"link-unresolvable":                   "asset scan; its block is the asset_policy or mcp_admission source",
+	"mcp-":                                "asset scan; its block is the asset_policy or mcp_admission source",
+	"mcp-config-ambiguous-keys":           "asset scan; its block is the asset_policy or mcp_admission source",
+	"mcp-tools-unreadable":                "asset scan; its block is the asset_policy or mcp_admission source",
+	"plugin-hook-fetch-and-exec":          "asset scan; its block is the asset_policy or mcp_admission source",
+	"plugin-hook-unreadable":              "asset scan; its block is the asset_policy or mcp_admission source",
+	"skill-unscannable-entries":           "asset scan; its block is the asset_policy or mcp_admission source",
+	"local.pii":                           "benchmark harness only",
+	"exact-source-receipt":                "correlation match key, not a rule ID",
+	"same-rail-exact-identity-repeat":     "correlation match key, not a rule ID",
+	"unique-active-prompt-boundary":       "correlation match key, not a rule ID",
+	"unique-compatible-native-pending":    "correlation match key, not a rule ID",
+	"unique-compatible-pending":           "correlation match key, not a rule ID",
+	"substrate.egress_callout":            "substrate doctor check ID, not a rule ID",
+	"substrate.oidc_issuer":               "substrate doctor check ID, not a rule ID",
+	"substrate.signin_revocation":         "substrate doctor check ID, not a rule ID",
+}
+
+var (
+	ruleIDAssignment = regexp.MustCompile(`RuleID[s]?\s*(?::|=|:=)\s*(?:\[\]string\{)?\s*(?:"([^"]+)"|([A-Za-z_][A-Za-z0-9_.]*))`)
+	stringConstant   = regexp.MustCompile(`\b([a-zA-Z_][A-Za-z0-9_]*)\s*=\s*"([A-Za-z][A-Za-z0-9_.-]{3,63})"`)
+	ruleIDValue      = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_.-]{2,63}$`)
+	prefixLiteral    = regexp.MustCompile(`"((?:JUDGE|CISCO)-[A-Z]+(?:-[A-Z]+)*-|effect\.protected_target_)"`)
+)
+
+func builtinSteeringIndex(t *testing.T) *SteeringIndex {
+	t.Helper()
+	pack, err := LoadRulePack("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	index := pack.SteeringIndex()
+	if len(index.Invalid) != 0 {
+		t.Fatalf("built-in steering left out: %v", index.Invalid)
+	}
+	return index
+}
+
+// steeringMatches is the IDs of every entry whose pattern matches ruleID.
+func steeringMatches(index *SteeringIndex, ruleID string) []string {
+	var out []string
+	for _, matcher := range index.entries {
+		if matcher.pattern != nil && matcher.pattern.MatchString(ruleID) {
+			out = append(out, matcher.entry.ID)
+		}
+	}
+	return out
+}
+
+type packRule struct{ id, pattern, file string }
+
+// bundledPackRules is every rule of the bundled and protection packs.
+func bundledPackRules(t *testing.T) []packRule {
+	t.Helper()
+	var files []string
+	for _, glob := range []string{"policies/guardrail/*/rules/*.yaml", "policies/guardrail-use-cases/*/rules/*.yaml"} {
+		matches, err := filepath.Glob(filepath.Join(repoRoot, glob))
+		if err != nil {
+			t.Fatal(err)
+		}
+		files = append(files, matches...)
+	}
+	if len(files) == 0 {
+		t.Fatal("no rules YAML found")
+	}
+	var out []packRule
+	for _, file := range files {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var doc struct {
+			Rules []struct{ ID, Pattern string } `yaml:"rules"`
+		}
+		if err := yaml.Unmarshal(data, &doc); err != nil {
+			t.Fatalf("%s: %v", file, err)
+		}
+		for _, rule := range doc.Rules {
+			out = append(out, packRule{id: rule.ID, pattern: rule.Pattern, file: file})
+		}
+	}
+	return out
+}
+
+// goSources is the text of every non-test Go file under internal/, by its
+// path under internal/.
+func goSources(t *testing.T) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	root := filepath.Join(repoRoot, "internal")
+	err := filepath.WalkDir(root, func(full string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() {
+			if entry.Name() == "testdata" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(full, ".go") || strings.HasSuffix(full, "_test.go") {
+			return nil
+		}
+		data, err := os.ReadFile(full)
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(root, full)
+		if err != nil {
+			return err
+		}
+		out[filepath.ToSlash(rel)] = string(data)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// compiledRuleIDs is every rule ID the packs' YAML does not hold, by where
+// it comes from.
+func compiledRuleIDs(t *testing.T, sources map[string]string) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	for id, file := range compiledOnlyRuleIDs {
+		if !strings.Contains(sources[file], `"`+id+`"`) {
+			t.Errorf("%s no longer appears in internal/%s; move or drop it", id, file)
+		}
+		out[id] = "internal/" + file
+	}
+
+	var chains struct {
+		Chains []struct{ ID string } `json:"chains"`
+	}
+	readJSON(t, "policies/guardrail/tool-chains.json", &chains)
+	for _, chain := range chains.Chains {
+		out[chain.ID] = "tool chain"
+	}
+	var catalog struct {
+		JudgeFindings []struct{ ID string } `json:"judge_findings"`
+	}
+	readJSON(t, "schemas/config/catalog/rules-catalog.json", &catalog)
+	for _, finding := range catalog.JudgeFindings {
+		out[finding.ID] = "judge finding"
+	}
+	if len(chains.Chains) == 0 || len(catalog.JudgeFindings) == 0 {
+		t.Fatal("no tool chains or judge findings read")
+	}
+	for _, family := range laneRuleIDFamilies {
+		found := regexp.MustCompile(family.literal).FindAllStringSubmatch(sources[family.file], -1)
+		if len(found) == 0 {
+			t.Errorf("%s: no ID literal found in internal/%s", family.family, family.file)
+		}
+		for _, match := range found {
+			out[match[1]] = family.family
+		}
+	}
+	return out
+}
+
+func readJSON(t *testing.T, rel string, out any) {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(repoRoot, rel))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(data, out); err != nil {
+		t.Fatalf("%s: %v", rel, err)
+	}
+}
+
+// Every rule ID that can block matches exactly one built-in entry, and every
+// entry with a pattern steers at least one of them.
+func TestEveryRuleIDMatchesExactlyOneBuiltinSteeringEntry(t *testing.T) {
+	index := builtinSteeringIndex(t)
+	ids := compiledRuleIDs(t, goSources(t))
+	for _, rule := range bundledPackRules(t) {
+		ids[rule.id] = rule.file
+	}
+	steered := map[string]bool{}
+	for id, from := range ids {
+		matches := steeringMatches(index, id)
+		if len(matches) != 1 {
+			t.Errorf("rule %s (%s) matches %d entries %v, want exactly one", id, from, len(matches), matches)
+		}
+		for _, entryID := range matches {
+			steered[entryID] = true
+		}
+	}
+	for _, matcher := range index.entries {
+		if matcher.pattern != nil && !steered[matcher.entry.ID] {
+			t.Errorf("%s steers no rule ID", matcher.entry.ID)
+		}
+	}
+	if len(ids) < 400 {
+		t.Fatalf("read %d rule IDs, want the full catalog", len(ids))
+	}
+	t.Logf("%d rule IDs, steered by %d entries", len(ids), len(steered))
+}
+
+// Every value a Go RuleID field is set to, as a literal or a string
+// constant, is steered or listed in unsteeredRuleIDs with a reason. A prefix
+// the ID is built from is checked by its probe below.
+func TestEveryGoRuleIDIsSteeredOrListedWithAReason(t *testing.T) {
+	index := builtinSteeringIndex(t)
+	sources := goSources(t)
+	constants := map[[2]string][]string{}
+	for file, text := range sources {
+		for _, match := range stringConstant.FindAllStringSubmatch(text, -1) {
+			key := [2]string{path.Dir(file), match[1]}
+			constants[key] = append(constants[key], match[2])
+		}
+	}
+	swept := map[string][]string{}
+	for file, text := range sources {
+		for _, match := range ruleIDAssignment.FindAllStringSubmatch(text, -1) {
+			values := []string{match[1]}
+			if match[1] == "" {
+				pkg, name, qualified := strings.Cut(match[2], ".")
+				if !qualified {
+					pkg, name = "", match[2]
+				}
+				for key, found := range constants {
+					if key[1] == name && ((pkg == "" && key[0] == path.Dir(file)) || (pkg != "" && path.Base(key[0]) == pkg)) {
+						values = append(values, found...)
+					}
+				}
+			}
+			for _, value := range values {
+				if ruleIDValue.MatchString(value) {
+					swept[value] = append(swept[value], file)
+				}
+			}
+		}
+	}
+	for id, files := range swept {
+		if _, prefix := steeringPrefixEntries[id]; prefix {
+			continue
+		}
+		matches := steeringMatches(index, id)
+		_, listed := unsteeredRuleIDs[id]
+		switch {
+		case listed && len(matches) > 0:
+			t.Errorf("RuleID %s is steered by %v; drop it from unsteeredRuleIDs", id, matches)
+		case !listed && len(matches) != 1:
+			t.Errorf("RuleID %s (%s) matches %d entries %v; give it one entry or list it in unsteeredRuleIDs with a reason",
+				id, strings.Join(slices.Compact(slices.Sorted(slices.Values(files))), ", "), len(matches), matches)
+		}
+	}
+	for id := range unsteeredRuleIDs {
+		if _, ok := swept[id]; !ok {
+			t.Errorf("%s is no longer assigned to a RuleID; drop it from unsteeredRuleIDs", id)
+		}
+	}
+}
+
+// A new category under a prefix Go code builds lane IDs from still reaches
+// the entry of its family.
+func TestSteeringPrefixFamiliesSteerANewCategory(t *testing.T) {
+	index := builtinSteeringIndex(t)
+	found := map[string]bool{}
+	for _, text := range goSources(t) {
+		for _, match := range prefixLiteral.FindAllStringSubmatch(text, -1) {
+			found[match[1]] = true
+		}
+	}
+	for prefix := range found {
+		if _, ok := steeringPrefixEntries[prefix]; !ok {
+			t.Errorf("Go builds IDs from the prefix %q; name its entry in steeringPrefixEntries", prefix)
+		}
+	}
+	for prefix, want := range steeringPrefixEntries {
+		if !found[prefix] {
+			t.Errorf("prefix %q is no longer in Go source; drop it", prefix)
+			continue
+		}
+		probe := prefix + "NEWCATEGORY"
+		if prefix == "CISCO-CUSTOM-" {
+			probe = prefix + "0123456789ABCDEF01234567"
+		}
+		if got := steeringMatches(index, probe); !slices.Equal(got, []string{want}) {
+			t.Errorf("probe %s matches %v, want %s", probe, got, want)
+		}
+	}
+}
+
+// Built-in text reads right on every outcome: an alert or observe answer
+// never says "block", and no text can trip a rule of any pack.
+func TestBuiltinSteeringTextNeverSaysBlockAndTripsNoRule(t *testing.T) {
+	pack, err := LoadRulePack("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	type text struct{ label, value string }
+	var texts []text
+	for _, entry := range pack.Steering.Entries {
+		texts = append(texts, text{entry.ID + ".why", entry.Why}, text{entry.ID + ".instead", entry.Instead}, text{entry.ID + ".note", entry.Note})
+	}
+	for _, source := range pack.Steering.Sources {
+		texts = append(texts, text{string(source.Source) + ".why", source.Why}, text{string(source.Source) + ".instead", source.Instead})
+	}
+	for _, item := range texts {
+		if strings.Contains(strings.ToLower(item.value), "block") {
+			t.Errorf("%s says %q, which an advisory answer must never say", item.label, "block")
+		}
+	}
+	texts = append(texts, text{"note header", SessionNoteHeader}, text{"note footer", SessionNoteFooter})
+	for _, rule := range bundledPackRules(t) {
+		if strings.TrimSpace(rule.pattern) == "" {
+			continue
+		}
+		compiled, err := regexp.Compile(rule.pattern)
+		if err != nil {
+			t.Errorf("rule %s (%s): %v", rule.id, rule.file, err)
+			continue
+		}
+		for _, item := range texts {
+			if item.value != "" && compiled.MatchString(item.value) {
+				t.Errorf("%s matches rule %s (%s)", item.label, rule.id, rule.file)
+			}
+		}
+	}
+}
+
+// Every source DefenseClaw steers has built-in text, and only emergency stop
+// and refused history end the task.
+func TestBuiltinSourceSteeringCoversEverySource(t *testing.T) {
+	index := builtinSteeringIndex(t)
+	var ending []SteeringSource
+	for _, source := range steeringSources {
+		steering, ok := index.Source(source)
+		if !ok {
+			t.Errorf("no built-in steering for source %s", source)
+			continue
+		}
+		if !steering.Continues() {
+			ending = append(ending, source)
+		}
+	}
+	if want := []SteeringSource{SourceEmergencyStop, SourceProxyRefusedHistory}; !slices.Equal(ending, want) {
+		t.Errorf("sources that end the task = %v, want %v", ending, want)
+	}
+}
+
+// The session note has one line per preventive entry, in catalog order,
+// between the fixed header and footer, names no attack family and stays
+// near its token budget.
+func TestBuiltinSessionNoteHasALinePerPreventiveEntry(t *testing.T) {
+	pack, err := LoadRulePack("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	note := builtinSteeringIndex(t).SessionNote()
+	lines := strings.Split(note, "\n")
+	if lines[0] != SessionNoteHeader || lines[len(lines)-1] != SessionNoteFooter {
+		t.Fatalf("note does not sit between its header and footer:\n%s", note)
+	}
+	var want []string
+	for _, entry := range pack.Steering.Entries {
+		if entry.Preventive {
+			want = append(want, "- "+cmp.Or(entry.Note, entry.Instead))
+		} else if strings.Contains(note, entry.Instead) || strings.Contains(note, entry.Why) {
+			t.Errorf("note carries the corrective-only entry %s", entry.ID)
+		}
+	}
+	if got := lines[1 : len(lines)-1]; !slices.Equal(got, want) {
+		t.Fatalf("note lines:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	if len(want) != 26 {
+		t.Errorf("note has %d lines, want 23 accident groups and 3 general preferences", len(want))
+	}
+	if len(note) > 2048 {
+		t.Errorf("note is %d bytes, over its budget of about 400 tokens", len(note))
+	}
+}
+
+// The catalog entry every milestone relies on keeps its exact text.
+func TestCredentialFileSteeringTextIsUnchanged(t *testing.T) {
+	entries := builtinSteeringIndex(t).Corrective([]string{"PATH-SSH-KEY"})
+	const want = "Ask the user to run the step that needs the credential, or to provide a token scoped to this task."
+	if len(entries) != 1 || entries[0].ID != "STEER-CREDENTIAL-FILE" || entries[0].Instead != want {
+		t.Fatalf("PATH-SSH-KEY steering = %+v", entries)
+	}
+}
