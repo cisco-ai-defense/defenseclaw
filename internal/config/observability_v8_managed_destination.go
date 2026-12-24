@@ -31,6 +31,11 @@ const (
 	// Cisco AI Defense endpoint. It is deliberately not configurable under the
 	// observability destination schema.
 	ObservabilityV8ManagedAIDIngestPath = "/api/v1/defenseclaw/events/ingest"
+	// ObservabilityV8ManagedAIDDiscoveryIngestPath is the AI Defense 2.0 route
+	// for ai.discovery batches. The destination endpoint stays on the v1 path,
+	// which binds the inventory publish state; the adapter selects this path
+	// per batch on the same origin.
+	ObservabilityV8ManagedAIDDiscoveryIngestPath = "/api/v2/defenseclaw/discovery/ingest"
 
 	observabilityV8ManagedAIDRedactionProfile = "sensitive"
 	// ObservabilityV8ManagedAgentInventoryAction is the release-owned routing
@@ -144,6 +149,7 @@ func WithObservabilityV8ManagedAIDDestination(
 	}
 	effective := cloneObservabilityV8EffectivePlan(plan.effective)
 	endpoint := origin + ObservabilityV8ManagedAIDIngestPath
+	discoveryV2 := options.AOConfig.AIDefense2()
 	for index, destination := range effective.Destinations {
 		if destination.Name == ObservabilityV8ManagedAIDDestinationName {
 			// A generated destination is idempotent. Any other occurrence is a
@@ -151,11 +157,15 @@ func WithObservabilityV8ManagedAIDDestination(
 			if destination.Generated && validObservabilityV8ManagedAIDIdentity(destination) &&
 				destination.Transport.Endpoint == endpoint &&
 				observabilityV8ManagedAIDRequiredLogsCollected(effective) {
-				if options.SourceContentHash == "" ||
-					destination.managedAIDSourceContentHash == options.SourceContentHash {
+				if (options.SourceContentHash == "" ||
+					destination.managedAIDSourceContentHash == options.SourceContentHash) &&
+					destination.managedAIDDiscoveryV2 == discoveryV2 {
 					return plan, nil
 				}
-				effective.Destinations[index].managedAIDSourceContentHash = options.SourceContentHash
+				if options.SourceContentHash != "" {
+					effective.Destinations[index].managedAIDSourceContentHash = options.SourceContentHash
+				}
+				effective.Destinations[index].managedAIDDiscoveryV2 = discoveryV2
 				return newObservabilityV8Plan(effective)
 			}
 			return nil, &observabilityV8ManagedAIDPlanError{}
@@ -233,6 +243,7 @@ func WithObservabilityV8ManagedAIDDestination(
 			},
 		},
 		managedAIDSourceContentHash: options.SourceContentHash,
+		managedAIDDiscoveryV2:       discoveryV2,
 		managedAIDDeploymentAliasesOff: effective.TracePolicy.CompatibilityAliases != nil &&
 			!*effective.TracePolicy.CompatibilityAliases,
 	}
@@ -293,6 +304,13 @@ func ObservabilityV8ManagedAIDSourceContentHash(
 // still turn it off. defenseclaw.device.id does not depend on it.
 func ObservabilityV8ManagedAIDDeploymentAliases(destination ObservabilityV8EffectiveDestination) bool {
 	return !destination.managedAIDDeploymentAliasesOff
+}
+
+// ObservabilityV8ManagedAIDDiscoveryV2 reports whether the managed AI Defense
+// sink sends ai.discovery batches to the v2 discovery route. It follows
+// AIDefense2() of the config generation the plan was built from.
+func ObservabilityV8ManagedAIDDiscoveryV2(destination ObservabilityV8EffectiveDestination) bool {
+	return destination.managedAIDDiscoveryV2
 }
 
 // reserveObservabilityV8ManagedInventory prepends release-owned drop routes

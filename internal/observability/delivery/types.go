@@ -203,6 +203,13 @@ type Adapter interface {
 	Deliver(context.Context, Batch) DeliveryResult
 }
 
+// BatchLaner is an optional Adapter capability. A batch holds only payloads
+// in the lane of its first payload, so an adapter that sends lanes to
+// different remote routes never has to split, and partially retry, a batch.
+type BatchLaner interface {
+	BatchLane(RoutingIdentity) string
+}
+
 // DelimitedEncodedSize is a safe estimator for a prefix, suffix, and fixed
 // separator around exact projected bytes. It allocates no encoded request.
 func DelimitedEncodedSize(projectedSizes []int, prefix, separator, suffix int) (int, bool) {
