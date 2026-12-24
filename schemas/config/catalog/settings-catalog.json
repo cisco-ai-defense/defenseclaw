@@ -6,7 +6,7 @@
     "baseline_release": "1.0.13",
     "schema_path": "schemas/config/v8/defenseclaw-config.schema.json",
     "schema_id": "https://schemas.defenseclaw.dev/config/v9/defenseclaw-config.schema.json",
-    "schema_sha256": "7f2bf6d7a398b81836e4b0da4c4a6424df025dff6624c0634a4a6f6c98c2c718",
+    "schema_sha256": "5723b20cb678e15bddbcf28427bdaea5b6242f46e5d08d0c035580c3d4738b82",
     "config_version": 10,
     "managed_bundle_config_version": 9,
     "counts": {
@@ -4744,12 +4744,13 @@
       "kind": "string",
       "type": "string",
       "value_schema": {
-        "$ref": "#/$defs/boundedString"
+        "$ref": "#/$defs/boundedString",
+        "description": "A Go regular expression matched against the whole rule ID, at most 2048 bytes. The gateway leaves an entry with a longer or invalid pattern out."
       },
       "constraints": {
         "maxLength": 4096
       },
-      "description": "At most 4096 characters.",
+      "description": "A Go regular expression matched against the whole rule ID, at most 2048 bytes. The gateway leaves an entry with a longer or invalid pattern out.",
       "scope": "machine",
       "config_versions": [
         8,
@@ -4768,12 +4769,13 @@
       "kind": "string",
       "type": "string",
       "value_schema": {
-        "$ref": "#/$defs/boundedString"
+        "$ref": "#/$defs/boundedString",
+        "description": "1 to 64 upper-case letters, digits, '_', '.' or '-', starting with a letter or digit. The gateway leaves an entry with another id out."
       },
       "constraints": {
         "maxLength": 4096
       },
-      "description": "At most 4096 characters.",
+      "description": "1 to 64 upper-case letters, digits, '_', '.' or '-', starting with a letter or digit. The gateway leaves an entry with another id out.",
       "scope": "machine",
       "config_versions": [
         8,
@@ -4792,12 +4794,13 @@
       "kind": "string",
       "type": "string",
       "value_schema": {
-        "$ref": "#/$defs/boundedString"
+        "$ref": "#/$defs/boundedString",
+        "description": "16 to 200 bytes once trimmed, or empty to turn off the entry with this id. The gateway leaves an entry with other text out."
       },
       "constraints": {
         "maxLength": 4096
       },
-      "description": "At most 4096 characters.",
+      "description": "16 to 200 bytes once trimmed, or empty to turn off the entry with this id. The gateway leaves an entry with other text out.",
       "scope": "machine",
       "config_versions": [
         8,
@@ -4836,12 +4839,13 @@
       "kind": "string",
       "type": "string",
       "value_schema": {
-        "$ref": "#/$defs/boundedString"
+        "$ref": "#/$defs/boundedString",
+        "description": "Optional. 16 to 200 bytes once trimmed. The gateway leaves an entry with other text out."
       },
       "constraints": {
         "maxLength": 4096
       },
-      "description": "At most 4096 characters.",
+      "description": "Optional. 16 to 200 bytes once trimmed. The gateway leaves an entry with other text out.",
       "scope": "machine",
       "config_versions": [
         8,
@@ -5943,12 +5947,13 @@
       "kind": "string",
       "type": "string",
       "value_schema": {
-        "$ref": "#/$defs/boundedString"
+        "$ref": "#/$defs/boundedString",
+        "description": "A Go regular expression matched against the whole rule ID, at most 2048 bytes. The gateway leaves an entry with a longer or invalid pattern out."
       },
       "constraints": {
         "maxLength": 4096
       },
-      "description": "At most 4096 characters.",
+      "description": "A Go regular expression matched against the whole rule ID, at most 2048 bytes. The gateway leaves an entry with a longer or invalid pattern out.",
       "scope": "machine",
       "config_versions": [
         8,
@@ -5967,12 +5972,13 @@
       "kind": "string",
       "type": "string",
       "value_schema": {
-        "$ref": "#/$defs/boundedString"
+        "$ref": "#/$defs/boundedString",
+        "description": "1 to 64 upper-case letters, digits, '_', '.' or '-', starting with a letter or digit. The gateway leaves an entry with another id out."
       },
       "constraints": {
         "maxLength": 4096
       },
-      "description": "At most 4096 characters.",
+      "description": "1 to 64 upper-case letters, digits, '_', '.' or '-', starting with a letter or digit. The gateway leaves an entry with another id out.",
       "scope": "machine",
       "config_versions": [
         8,
@@ -5991,12 +5997,13 @@
       "kind": "string",
       "type": "string",
       "value_schema": {
-        "$ref": "#/$defs/boundedString"
+        "$ref": "#/$defs/boundedString",
+        "description": "16 to 200 bytes once trimmed, or empty to turn off the entry with this id. The gateway leaves an entry with other text out."
       },
       "constraints": {
         "maxLength": 4096
       },
-      "description": "At most 4096 characters.",
+      "description": "16 to 200 bytes once trimmed, or empty to turn off the entry with this id. The gateway leaves an entry with other text out.",
       "scope": "machine",
       "config_versions": [
         8,
@@ -6035,12 +6042,13 @@
       "kind": "string",
       "type": "string",
       "value_schema": {
-        "$ref": "#/$defs/boundedString"
+        "$ref": "#/$defs/boundedString",
+        "description": "Optional. 16 to 200 bytes once trimmed. The gateway leaves an entry with other text out."
       },
       "constraints": {
         "maxLength": 4096
       },
-      "description": "At most 4096 characters.",
+      "description": "Optional. 16 to 200 bytes once trimmed. The gateway leaves an entry with other text out.",
       "scope": "machine",
       "config_versions": [
         8,
@@ -16648,12 +16656,13 @@
       "kind": "string",
       "type": "string",
       "value_schema": {
-        "$ref": "#/$defs/boundedString"
+        "$ref": "#/$defs/boundedString",
+        "description": "A Go regular expression matched against the whole rule ID, at most 2048 bytes. The gateway leaves an entry with a longer or invalid pattern out."
       },
       "constraints": {
         "maxLength": 4096
       },
-      "description": "At most 4096 characters.",
+      "description": "A Go regular expression matched against the whole rule ID, at most 2048 bytes. The gateway leaves an entry with a longer or invalid pattern out.",
       "scope": "both",
       "profile_override": "replace",
       "profile_path": "guardrail.profiles.<key>.connectors.<key>.rules.steering[].finding_pattern",
@@ -16674,12 +16683,13 @@
       "kind": "string",
       "type": "string",
       "value_schema": {
-        "$ref": "#/$defs/boundedString"
+        "$ref": "#/$defs/boundedString",
+        "description": "1 to 64 upper-case letters, digits, '_', '.' or '-', starting with a letter or digit. The gateway leaves an entry with another id out."
       },
       "constraints": {
         "maxLength": 4096
       },
-      "description": "At most 4096 characters.",
+      "description": "1 to 64 upper-case letters, digits, '_', '.' or '-', starting with a letter or digit. The gateway leaves an entry with another id out.",
       "scope": "both",
       "profile_override": "replace",
       "profile_path": "guardrail.profiles.<key>.connectors.<key>.rules.steering[].id",
@@ -16700,12 +16710,13 @@
       "kind": "string",
       "type": "string",
       "value_schema": {
-        "$ref": "#/$defs/boundedString"
+        "$ref": "#/$defs/boundedString",
+        "description": "16 to 200 bytes once trimmed, or empty to turn off the entry with this id. The gateway leaves an entry with other text out."
       },
       "constraints": {
         "maxLength": 4096
       },
-      "description": "At most 4096 characters.",
+      "description": "16 to 200 bytes once trimmed, or empty to turn off the entry with this id. The gateway leaves an entry with other text out.",
       "scope": "both",
       "profile_override": "replace",
       "profile_path": "guardrail.profiles.<key>.connectors.<key>.rules.steering[].instead",
@@ -16748,12 +16759,13 @@
       "kind": "string",
       "type": "string",
       "value_schema": {
-        "$ref": "#/$defs/boundedString"
+        "$ref": "#/$defs/boundedString",
+        "description": "Optional. 16 to 200 bytes once trimmed. The gateway leaves an entry with other text out."
       },
       "constraints": {
         "maxLength": 4096
       },
-      "description": "At most 4096 characters.",
+      "description": "Optional. 16 to 200 bytes once trimmed. The gateway leaves an entry with other text out.",
       "scope": "both",
       "profile_override": "replace",
       "profile_path": "guardrail.profiles.<key>.connectors.<key>.rules.steering[].why",
@@ -21146,12 +21158,13 @@
       "kind": "string",
       "type": "string",
       "value_schema": {
-        "$ref": "#/$defs/boundedString"
+        "$ref": "#/$defs/boundedString",
+        "description": "A Go regular expression matched against the whole rule ID, at most 2048 bytes. The gateway leaves an entry with a longer or invalid pattern out."
       },
       "constraints": {
         "maxLength": 4096
       },
-      "description": "At most 4096 characters.",
+      "description": "A Go regular expression matched against the whole rule ID, at most 2048 bytes. The gateway leaves an entry with a longer or invalid pattern out.",
       "scope": "profile",
       "profile_override": "replace",
       "config_versions": [
@@ -21171,12 +21184,13 @@
       "kind": "string",
       "type": "string",
       "value_schema": {
-        "$ref": "#/$defs/boundedString"
+        "$ref": "#/$defs/boundedString",
+        "description": "1 to 64 upper-case letters, digits, '_', '.' or '-', starting with a letter or digit. The gateway leaves an entry with another id out."
       },
       "constraints": {
         "maxLength": 4096
       },
-      "description": "At most 4096 characters.",
+      "description": "1 to 64 upper-case letters, digits, '_', '.' or '-', starting with a letter or digit. The gateway leaves an entry with another id out.",
       "scope": "profile",
       "profile_override": "replace",
       "config_versions": [
@@ -21196,12 +21210,13 @@
       "kind": "string",
       "type": "string",
       "value_schema": {
-        "$ref": "#/$defs/boundedString"
+        "$ref": "#/$defs/boundedString",
+        "description": "16 to 200 bytes once trimmed, or empty to turn off the entry with this id. The gateway leaves an entry with other text out."
       },
       "constraints": {
         "maxLength": 4096
       },
-      "description": "At most 4096 characters.",
+      "description": "16 to 200 bytes once trimmed, or empty to turn off the entry with this id. The gateway leaves an entry with other text out.",
       "scope": "profile",
       "profile_override": "replace",
       "config_versions": [
@@ -21242,12 +21257,13 @@
       "kind": "string",
       "type": "string",
       "value_schema": {
-        "$ref": "#/$defs/boundedString"
+        "$ref": "#/$defs/boundedString",
+        "description": "Optional. 16 to 200 bytes once trimmed. The gateway leaves an entry with other text out."
       },
       "constraints": {
         "maxLength": 4096
       },
-      "description": "At most 4096 characters.",
+      "description": "Optional. 16 to 200 bytes once trimmed. The gateway leaves an entry with other text out.",
       "scope": "profile",
       "profile_override": "replace",
       "config_versions": [
@@ -22048,12 +22064,13 @@
       "kind": "string",
       "type": "string",
       "value_schema": {
-        "$ref": "#/$defs/boundedString"
+        "$ref": "#/$defs/boundedString",
+        "description": "A Go regular expression matched against the whole rule ID, at most 2048 bytes. The gateway leaves an entry with a longer or invalid pattern out."
       },
       "constraints": {
         "maxLength": 4096
       },
-      "description": "At most 4096 characters.",
+      "description": "A Go regular expression matched against the whole rule ID, at most 2048 bytes. The gateway leaves an entry with a longer or invalid pattern out.",
       "scope": "profile",
       "profile_override": "replace",
       "config_versions": [
@@ -22073,12 +22090,13 @@
       "kind": "string",
       "type": "string",
       "value_schema": {
-        "$ref": "#/$defs/boundedString"
+        "$ref": "#/$defs/boundedString",
+        "description": "1 to 64 upper-case letters, digits, '_', '.' or '-', starting with a letter or digit. The gateway leaves an entry with another id out."
       },
       "constraints": {
         "maxLength": 4096
       },
-      "description": "At most 4096 characters.",
+      "description": "1 to 64 upper-case letters, digits, '_', '.' or '-', starting with a letter or digit. The gateway leaves an entry with another id out.",
       "scope": "profile",
       "profile_override": "replace",
       "config_versions": [
@@ -22098,12 +22116,13 @@
       "kind": "string",
       "type": "string",
       "value_schema": {
-        "$ref": "#/$defs/boundedString"
+        "$ref": "#/$defs/boundedString",
+        "description": "16 to 200 bytes once trimmed, or empty to turn off the entry with this id. The gateway leaves an entry with other text out."
       },
       "constraints": {
         "maxLength": 4096
       },
-      "description": "At most 4096 characters.",
+      "description": "16 to 200 bytes once trimmed, or empty to turn off the entry with this id. The gateway leaves an entry with other text out.",
       "scope": "profile",
       "profile_override": "replace",
       "config_versions": [
@@ -22144,12 +22163,13 @@
       "kind": "string",
       "type": "string",
       "value_schema": {
-        "$ref": "#/$defs/boundedString"
+        "$ref": "#/$defs/boundedString",
+        "description": "Optional. 16 to 200 bytes once trimmed. The gateway leaves an entry with other text out."
       },
       "constraints": {
         "maxLength": 4096
       },
-      "description": "At most 4096 characters.",
+      "description": "Optional. 16 to 200 bytes once trimmed. The gateway leaves an entry with other text out.",
       "scope": "profile",
       "profile_override": "replace",
       "config_versions": [
@@ -24077,12 +24097,13 @@
       "kind": "string",
       "type": "string",
       "value_schema": {
-        "$ref": "#/$defs/boundedString"
+        "$ref": "#/$defs/boundedString",
+        "description": "A Go regular expression matched against the whole rule ID, at most 2048 bytes. The gateway leaves an entry with a longer or invalid pattern out."
       },
       "constraints": {
         "maxLength": 4096
       },
-      "description": "At most 4096 characters.",
+      "description": "A Go regular expression matched against the whole rule ID, at most 2048 bytes. The gateway leaves an entry with a longer or invalid pattern out.",
       "scope": "both",
       "profile_override": "replace",
       "profile_path": "guardrail.profiles.<key>.rules.steering[].finding_pattern",
@@ -24103,12 +24124,13 @@
       "kind": "string",
       "type": "string",
       "value_schema": {
-        "$ref": "#/$defs/boundedString"
+        "$ref": "#/$defs/boundedString",
+        "description": "1 to 64 upper-case letters, digits, '_', '.' or '-', starting with a letter or digit. The gateway leaves an entry with another id out."
       },
       "constraints": {
         "maxLength": 4096
       },
-      "description": "At most 4096 characters.",
+      "description": "1 to 64 upper-case letters, digits, '_', '.' or '-', starting with a letter or digit. The gateway leaves an entry with another id out.",
       "scope": "both",
       "profile_override": "replace",
       "profile_path": "guardrail.profiles.<key>.rules.steering[].id",
@@ -24129,12 +24151,13 @@
       "kind": "string",
       "type": "string",
       "value_schema": {
-        "$ref": "#/$defs/boundedString"
+        "$ref": "#/$defs/boundedString",
+        "description": "16 to 200 bytes once trimmed, or empty to turn off the entry with this id. The gateway leaves an entry with other text out."
       },
       "constraints": {
         "maxLength": 4096
       },
-      "description": "At most 4096 characters.",
+      "description": "16 to 200 bytes once trimmed, or empty to turn off the entry with this id. The gateway leaves an entry with other text out.",
       "scope": "both",
       "profile_override": "replace",
       "profile_path": "guardrail.profiles.<key>.rules.steering[].instead",
@@ -24177,12 +24200,13 @@
       "kind": "string",
       "type": "string",
       "value_schema": {
-        "$ref": "#/$defs/boundedString"
+        "$ref": "#/$defs/boundedString",
+        "description": "Optional. 16 to 200 bytes once trimmed. The gateway leaves an entry with other text out."
       },
       "constraints": {
         "maxLength": 4096
       },
-      "description": "At most 4096 characters.",
+      "description": "Optional. 16 to 200 bytes once trimmed. The gateway leaves an entry with other text out.",
       "scope": "both",
       "profile_override": "replace",
       "profile_path": "guardrail.profiles.<key>.rules.steering[].why",
@@ -56680,19 +56704,23 @@
       "description": "Corrective steering entry. The gateway checks id, finding_pattern and text when it builds the pack's steering and leaves a bad entry out as steering_invalid; an empty instead turns off the entry with that id.",
       "properties": {
         "finding_pattern": {
-          "$ref": "#/$defs/boundedString"
+          "$ref": "#/$defs/boundedString",
+          "description": "A Go regular expression matched against the whole rule ID, at most 2048 bytes. The gateway leaves an entry with a longer or invalid pattern out."
         },
         "id": {
-          "$ref": "#/$defs/boundedString"
+          "$ref": "#/$defs/boundedString",
+          "description": "1 to 64 upper-case letters, digits, '_', '.' or '-', starting with a letter or digit. The gateway leaves an entry with another id out."
         },
         "instead": {
-          "$ref": "#/$defs/boundedString"
+          "$ref": "#/$defs/boundedString",
+          "description": "16 to 200 bytes once trimmed, or empty to turn off the entry with this id. The gateway leaves an entry with other text out."
         },
         "preventive": {
           "type": "boolean"
         },
         "why": {
-          "$ref": "#/$defs/boundedString"
+          "$ref": "#/$defs/boundedString",
+          "description": "Optional. 16 to 200 bytes once trimmed. The gateway leaves an entry with other text out."
         }
       },
       "required": [

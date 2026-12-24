@@ -7621,16 +7621,20 @@
       ],
       "properties": {
         "id": {
-          "$ref": "#/$defs/boundedString"
+          "$ref": "#/$defs/boundedString",
+          "description": "1 to 64 upper-case letters, digits, '_', '.' or '-', starting with a letter or digit. The gateway leaves an entry with another id out."
         },
         "finding_pattern": {
-          "$ref": "#/$defs/boundedString"
+          "$ref": "#/$defs/boundedString",
+          "description": "A Go regular expression matched against the whole rule ID, at most 2048 bytes. The gateway leaves an entry with a longer or invalid pattern out."
         },
         "instead": {
-          "$ref": "#/$defs/boundedString"
+          "$ref": "#/$defs/boundedString",
+          "description": "16 to 200 bytes once trimmed, or empty to turn off the entry with this id. The gateway leaves an entry with other text out."
         },
         "why": {
-          "$ref": "#/$defs/boundedString"
+          "$ref": "#/$defs/boundedString",
+          "description": "Optional. 16 to 200 bytes once trimmed. The gateway leaves an entry with other text out."
         },
         "preventive": {
           "type": "boolean"
