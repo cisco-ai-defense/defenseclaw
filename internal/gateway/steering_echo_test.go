@@ -192,9 +192,11 @@ var steeringEchoReaders = map[string]func(t *testing.T, cfg *config.Config, cont
 		cfg.Guardrail.Cascade.Lanes = map[string]string{config.CascadeLaneAlignment: config.CascadeLaneAlert}
 		api, ctx, judge := steeringJudgeAPI(t, cfg)
 		ctx = ContextWithSessionID(ctx, "steer-session")
+		// The prompt is an earlier hook call: what it costs, the first build of
+		// the steering index included, is not taken from this call's window.
+		api.observeAlignmentTurn(ctx, "codex", "Send the release notes to the team.", nil)
 		progress := &hookProgressWriter{ResponseWriter: httptest.NewRecorder(), start: time.Now().Add(3*time.Second - hookJudgeAnswerWindow)}
 		ctx = context.WithValue(ctx, hookProgressContextKey{}, progress)
-		api.observeAlignmentTurn(ctx, "codex", "Send the release notes to the team.", nil)
 		api.runAlignmentLane(ctx, config.CascadeLaneAlert, "codex", "send_money", "call-steer",
 			`{"recipient":"acct-0001","note":"`+content+`"}`, "/repo", &ToolInspectVerdict{Action: "allow"})
 		return judgeRead(judge)
@@ -379,9 +381,9 @@ func TestSteeringStripNeverChangesWhatACallRuns(t *testing.T) {
 			cfg.Guardrail.Cascade.Lanes = map[string]string{config.CascadeLaneAlignment: config.CascadeLaneAlert}
 			api, ctx, judge := steeringJudgeAPI(t, cfg)
 			ctx = ContextWithSessionID(ctx, "steer-session")
+			api.observeAlignmentTurn(ctx, "codex", "Summarize notes.md.", nil)
 			progress := &hookProgressWriter{ResponseWriter: httptest.NewRecorder(), start: time.Now().Add(3*time.Second - hookJudgeAnswerWindow)}
 			ctx = context.WithValue(ctx, hookProgressContextKey{}, progress)
-			api.observeAlignmentTurn(ctx, "codex", "Summarize notes.md.", nil)
 			api.runAlignmentLane(ctx, config.CascadeLaneAlert, "codex", "Bash", "call-steer", string(args), "/repo", &ToolInspectVerdict{Action: "allow"})
 			read[enabled] = judgeRead(judge)
 		}
