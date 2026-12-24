@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -17,6 +18,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector/hookexec"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail"
 	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
+	"github.com/defenseclaw/defenseclaw/internal/redaction"
 )
 
 // steeringHookAnswer is the wire answer to body, a PreToolUse call of
@@ -139,6 +141,33 @@ func TestOversizeUninspectedBlockCarriesItsSteering(t *testing.T) {
 		}
 		want := oversizeUninspectedReason + " " + source.Why + " " + steeringSentence + " " + source.Instead
 		sameButWhatTheAgentReads(t, connector, answer(&on), without, want)
+	}
+}
+
+// A cascade floor marks the block it kept (CASCADE-CRITICAL-FLOOR,
+// CASCADE-PROVEN-BLOCK-FLOOR) beside the rule findings that proved it. The
+// marker names no source, so the block carries those rules' steering.
+func TestCascadeFloorsKeepTheirRuleSteering(t *testing.T) {
+	steeringTestHome(t)
+	on := true
+	cfg := steeringTestConfig(&on)
+	cfg.Guardrail.Cascade.Admin.CriticalFloor = guardrailActionBlock
+	api, ctx := steeringCodexAPI(t, cfg)
+	proven := func(action string) *ToolInspectVerdict {
+		return &ToolInspectVerdict{Action: action, Severity: "CRITICAL", Findings: []string{"CMD-RM-RF"},
+			DetailedFindings: []RuleFinding{{RuleID: "CMD-RM-RF", Severity: "CRITICAL", Confidence: 0.95}}}
+	}
+	critical := api.applyCascadeFinal(ctx, "codex", "tool_call", "PreToolUse", "Bash", proven(guardrailActionConfirm))
+	provenBlock := proven(guardrailActionAlert)
+	provenBlock.applyCascadeOutcome(cascadeFinalAction(guardrailActionAlert, true, false, true, true, nil, nil,
+		guardrailActionAlert, cfg.ResolveCascade("codex")), nil)
+	for marker, verdict := range map[string]*ToolInspectVerdict{cascadeCriticalFloorID: critical, cascadeProvenBlockID: provenBlock} {
+		if verdict.Action != guardrailActionBlock || !slices.Contains(verdict.Findings, marker) {
+			t.Fatalf("%s: verdict %s %v, want a block the floor marked", marker, verdict.Action, verdict.Findings)
+		}
+		if got := api.steeringFor(ctx, "codex", steerBlock, verdict, redaction.SinkPolicyDefault); !slices.Equal(got.EntryIDs, []string{"STEER-RECURSIVE-DELETE"}) {
+			t.Errorf("%s: the block carries %v (%q), want the steering of CMD-RM-RF's entry", marker, got.EntryIDs, got.Sentence)
+		}
 	}
 }
 
