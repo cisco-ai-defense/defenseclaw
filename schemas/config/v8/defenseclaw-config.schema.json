@@ -3832,6 +3832,18 @@
           "default": false,
           "description": "Opt in to attaching the end-user directory principal (UPN) and the session's Kerberos principal to every identity-carrying record: hook decisions, guardrail evaluations, tool activity, agent, model, tool and guardrail spans, and inventory records. Off by default: like the email address, the principal identifies a person across systems."
         },
+        "skill_scan": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["enabled"],
+          "description": "Authorize Secure Client to submit new and changed discovered skills to AI Defense. Omit to disable.",
+          "properties": {
+            "enabled": {"type": "boolean", "default": false},
+            "upload_origin": {"type": "string", "pattern": "^https://", "minLength": 9, "maxLength": 2048}
+          },
+          "if": {"properties": {"enabled": {"const": true}}},
+          "then": {"required": ["upload_origin"]}
+        },
         "include_skill_manifests": {
           "type": "boolean",
           "default": false,

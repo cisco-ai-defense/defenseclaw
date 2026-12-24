@@ -59,6 +59,28 @@ func TestGAP2035FloorCheckRefusesADowngradeOverNewerConfigKeys(t *testing.T) {
 	}
 }
 
+func TestFloorCheckSkillScanReleaseBoundary(t *testing.T) {
+	for _, version := range []string{"1.0.11", "1.0.12", "1.0.13", "1.0.14"} {
+		for _, enabled := range []string{"true", "false"} {
+			t.Run(version+"/enabled="+enabled, func(t *testing.T) {
+				d := newRouteFloorDevice(t)
+				writeFloorCheckConfig(t, "ai_discovery:\n  enabled: true\n  skill_scan:\n    enabled: "+enabled+"\n    upload_origin: https://uploads.example\n")
+				err := d.floorCheck(version)
+				if version == "1.0.14" {
+					if err != nil {
+						t.Fatalf("supporting release refused skill_scan: %v", err)
+					}
+					return
+				}
+				msg := refusedWithFloorExit(t, err, "config_newer_than_release")
+				if !strings.Contains(msg, "ai_discovery.skill_scan, which DefenseClaw "+version+" does not have") {
+					t.Fatalf("refusal does not name skill_scan and the target release: %q", msg)
+				}
+			})
+		}
+	}
+}
+
 // GAP-2069: the package scripts append " Nothing was changed." to the
 // refusal, which ran into the last sentence of the config and route refusals
 // ("... then install the older package again Nothing was changed."). Every

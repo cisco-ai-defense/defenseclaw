@@ -767,6 +767,25 @@ attention. The gateway sends nothing until the Cisco AI Defense endpoint is conf
 </Accordion>
 </Accordions>
 
+## Discovered skill scanning
+
+When an administrator enables `ai_discovery.skill_scan`, the gateway sends a
+ZIP of each eligible new or changed skill after full discovery. This includes
+eligible files alongside `SKILL.md`.
+
+Full discovery runs about every 30 minutes by default, with up to 3 minutes of
+jitter. The initial full discovery runs
+after the startup jitter. The existing managed Inventory connection authorizes
+the scan, and the ZIP goes to the separately configured HTTPS upload origin.
+
+The gateway remembers upload and scan IDs across service restarts. On a later
+full pass it can retry an unfinished start or check a running scan. A terminal
+result stops submissions for that version.
+
+Editing a skill changes its content hash and schedules the new version.
+Inventory links findings to the version the
+scanner received.
+
 ## Configuration keys
 
 <Accordions>
@@ -782,6 +801,7 @@ attention. The gateway sends nothing until the Cisco AI Defense endpoint is conf
 | `gateway.config_reload.mode` | `restart` in the sample config: after a config change the gateway checks the new file, then exits so its service manager starts it with the full config |
 | `guardrail.hook_fail_mode` | Always `open`; an explicit `closed` is not honored ([Hook fail mode](#what-differs-from-standalone)) |
 | `ai_discovery.include_skill_manifests` | `true` in the configs the installers render |
+| `ai_discovery.skill_scan` | Disabled by default. Set `enabled: true` and an approved HTTPS `upload_origin` to submit each new or changed discovered skill version to AI Defense. |
 
 </Accordion>
 <Accordion title="Keys and features the profile refuses">
