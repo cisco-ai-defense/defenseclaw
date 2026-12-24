@@ -5661,6 +5661,8 @@ class AIDiscoveryConfig:
     # Opt-in: sends each skill's SKILL.md text with the managed skill
     # inventory. Mirrors internal/config.AIDiscoveryConfig.IncludeSkillManifests.
     include_skill_manifests: bool = False
+    # Managed Secure Client policy for newly discovered or changed skills.
+    skill_scan: dict[str, str | bool] | None = None
     # Child domains of the joined AD realm whose SSSD accounts are verified;
     # empty trusts the joined domain only. Mirrors TrustedADChildDomains.
     trusted_ad_child_domains: list[str] = field(default_factory=list)
@@ -6955,6 +6957,8 @@ def _strip_ai_discovery_omitempty(ai_discovery: Any) -> None:
     for key in ("include_user_principal", "include_skill_manifests"):
         if not ai_discovery.get(key):
             ai_discovery.pop(key, None)
+    if ai_discovery.get("skill_scan") is None:
+        ai_discovery.pop("skill_scan", None)
     if not ai_discovery.get("trusted_ad_child_domains"):
         ai_discovery.pop("trusted_ad_child_domains", None)
     if ai_discovery.get("ide_inventory") in (None, "", "all"):
@@ -10499,6 +10503,7 @@ def _merge_ai_discovery(raw: dict[str, Any] | None) -> AIDiscoveryConfig:
         include_user_email=_coerce_bool(raw.get("include_user_email", False)),
         include_user_principal=_coerce_bool(raw.get("include_user_principal", False)),
         include_skill_manifests=_coerce_bool(raw.get("include_skill_manifests", False)),
+        skill_scan=dict(raw["skill_scan"]) if isinstance(raw.get("skill_scan"), dict) else None,
         trusted_ad_child_domains=[str(v) for v in (raw.get("trusted_ad_child_domains", []) or [])],
         ide_inventory=_normalize_ide_inventory(raw.get("ide_inventory")),
         lookup_model_provenance_online=_coerce_bool(raw.get("lookup_model_provenance_online", False)),
