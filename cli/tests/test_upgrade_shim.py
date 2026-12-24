@@ -2193,6 +2193,40 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 _CONFIG_KEYS_1_0_9 = Path(__file__).parent / "fixtures" / "config_keys" / "1.0.9.txt"
 
 
+@pytest.mark.parametrize("scan", [{"enabled": False}, {"enabled": True, "upload_origin": "https://uploads.example"}])
+def test_skill_scan_downgrade_release_boundary(scan: dict[str, object]) -> None:
+    config = {"ai_discovery": {"enabled": True, "skill_scan": scan}}
+    for target in ((1, 0, 11), (1, 0, 12), (1, 0, 13)):
+        assert upgrade_shim.newer_config_values(config, target) == {"ai_discovery.skill_scan": scan}
+    assert upgrade_shim.newer_config_values(config, (1, 0, 14)) == {}
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_skill_scan_is_set_aside_for_1_0_13_and_restored(
+    home: Path, execs: list[list[str]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, enabled: bool
+) -> None:
+    from defenseclaw import migrations
+
+    monkeypatch.setattr("defenseclaw.__version__", "1.0.14")
+    scan = {"enabled": enabled, "upload_origin": "https://uploads.example"}
+    current = {"config_version": 9, "ai_discovery": {"enabled": True, "skill_scan": scan}}
+    path = home / "config.yaml"
+    path.write_text(yaml.safe_dump(current), encoding="utf-8")
+    monkeypatch.setenv(upgrade_shim.LOCAL_DIR_ENV, str(_release_dir(tmp_path, "1.0.13")))
+
+    assert upgrade_shim.run(["upgrade", "--version", "1.0.13", "--yes"]) == 0
+    assert len(execs) == 1
+    assert yaml.safe_load(path.read_text(encoding="utf-8"))["ai_discovery"] == {"enabled": True}
+    assert json.loads(_set_aside(home).read_text(encoding="utf-8")) == {
+        "version": 1,
+        "for": "1.0.13",
+        "keys": {"ai_discovery.skill_scan": scan},
+    }
+    migrations._restore_set_aside_keys(str(home), str(path))
+    assert yaml.safe_load(path.read_text(encoding="utf-8")) == current
+    assert not _set_aside(home).exists()
+
+
 def _schema_key_paths(schema: dict) -> set[str]:
     """Every key the v8 config schema names (properties, through $ref and *Of), also inside list
     items (``routing.models[].bedrock``) and map values (``guardrail.profiles.*.routing``):
