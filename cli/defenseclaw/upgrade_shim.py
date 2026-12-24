@@ -1392,23 +1392,50 @@ def rule_pack_refusal(pack_dir: str, fallback: str, target: str = "") -> str:
     )
 
 
-def _warn_refused_rule_packs(target: str, restored: str = "") -> None:
+def _saved_external_config(previous: str, config: str) -> str:
+    """The copy of *config* saved in *previous* because it is outside the data folder, "" when none is.
+
+    install.sh (save_external_config) and install.ps1 (Save-ExternalConfig) keep it beside a file
+    that names where it goes back, each under its own names.
+    """
+    for marker, copy in (
+        ("EXTERNAL_CONFIG", "external-config.yaml"),
+        ("CONFIG_PATH", os.path.join("config", os.path.basename(config))),
+    ):
+        try:
+            with open(os.path.join(previous, marker), encoding="utf-8-sig") as stream:
+                goes_to = os.path.abspath(stream.read().strip())
+        except (OSError, UnicodeError):
+            continue
+        saved = os.path.join(previous, copy)
+        if os.path.normcase(goes_to) == os.path.normcase(config) and os.path.isfile(saved):
+            return saved
+    return ""
+
+
+def _warn_refused_rule_packs(target: str, previous: str = "") -> None:
     """Name each custom rule pack DefenseClaw *target* refuses, before moving to it.
 
     The packs are the guardrail.custom_packs entries and the folders a config_version 8
     rule_pack_dir names in any guardrail scope (migrate_v9.go v9GuardrailScopes), except one
     the same scope's rule_pack overrides, which migrateRulePacks drops unread.
-    *restored* is the data a rollback moves back into the data folder (previous/data): its
-    config.yaml selects the packs, and a pack inside the data folder is its copy there.
+    *previous* is the install a rollback puts back: its saved config selects the packs, and
+    a config or a pack inside the data folder is its copy in previous/data.
     Best effort: without the rest of the CLI or a readable config.yaml it says nothing.
     """
     if not _VERSION.fullmatch(target):
         return
     home = os.path.abspath(_data_home())
-    config = _active_config_path()
-    source = os.path.join(restored, "config.yaml") if restored else ""
-    if not os.path.isfile(source):
-        source = config
+    config = os.path.abspath(_active_config_path())
+
+    def restored(path: str) -> str:
+        try:
+            inside = bool(previous) and os.path.commonpath([path, home]) == home
+        except ValueError:  # another drive
+            inside = False
+        return os.path.join(previous, "data", os.path.relpath(path, home)) if inside else path
+
+    source = (_saved_external_config(previous, config) if previous else "") or restored(config)
     try:
         import yaml
 
@@ -1451,14 +1478,8 @@ def _warn_refused_rule_packs(target: str, restored: str = "") -> None:
             continue
         # A relative path is against the config file's folder and ~ is not expanded, as the gateway loads
         # a custom_packs path and the pin a rule_pack_dir migrates to (policy_catalog.custom_pack_dir).
-        pack_dir = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(config)), where))
-        try:
-            inside = bool(restored) and os.path.commonpath([pack_dir, home]) == home
-        except ValueError:  # another drive
-            inside = False
-        if inside:
-            pack_dir = os.path.join(restored, os.path.relpath(pack_dir, home))
-        refusal = rule_pack_refusal(pack_dir, fallback, target)
+        pack_dir = os.path.normpath(os.path.join(os.path.dirname(config), where))
+        refusal = rule_pack_refusal(restored(pack_dir), fallback, target)
         if refusal:
             print(f"  ! {label}: {refusal}.")
 
@@ -1803,7 +1824,7 @@ def _rollback(*, yes: bool) -> int:
             restores = handle.read(64).strip()
     except (OSError, UnicodeError):
         restores = ""
-    _warn_refused_rule_packs(restores, os.path.join(previous, "data"))
+    _warn_refused_rule_packs(restores, previous)
     rerun = "defenseclaw rollback" + (" --yes" if yes else "")
     # The route-only agent settings go back in the saved installer's
     # prepare-rollback step, after its prompt and with the gateway stopped.

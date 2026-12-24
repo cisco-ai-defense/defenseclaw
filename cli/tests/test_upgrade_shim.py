@@ -1133,6 +1133,67 @@ def test_rollback_names_the_custom_packs_the_restored_release_refuses(
     assert "'mine'" not in out
 
 
+@pytest.mark.parametrize(
+    ("config_at", "saved_at", "marker", "saved_packs", "live_packs", "warns"),
+    [
+        # install.sh and install.ps1 keep a config outside the data folder under different names.
+        ("work/dc.yaml", "external-config.yaml", "EXTERNAL_CONFIG", True, False, True),
+        ("work/dc.yaml", "config/dc.yaml", "CONFIG_PATH", True, False, True),
+        ("work/dc.yaml", "external-config.yaml", "EXTERNAL_CONFIG", False, True, False),
+        # None was saved, so the rollback leaves the live one in place.
+        ("work/dc.yaml", None, None, False, True, True),
+        ("home/.defenseclaw/conf/dc.yaml", "data/conf/dc.yaml", None, True, False, True),
+        ("home/.defenseclaw/conf/dc.yaml", "data/conf/dc.yaml", None, False, True, False),
+    ],
+)
+def test_rollback_reads_the_packs_of_the_config_it_puts_back(
+    home: Path,
+    execs: list[list[str]],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    config_at: str,
+    saved_at: str | None,
+    marker: str | None,
+    saved_packs: bool,
+    live_packs: bool,
+    warns: bool,
+) -> None:
+    saved = home / "installer" / "install.sh"
+    saved.parent.mkdir()
+    saved.write_text("#!/bin/bash\n", encoding="utf-8")
+    _record(home, saved)
+    previous = home / "previous"
+    (previous / "data").mkdir(parents=True)
+    (previous / "VERSION").write_text("1.0.14\n", encoding="utf-8")
+    config = tmp_path / config_at
+    inside = config.is_relative_to(home)
+    # A relative path is against the folder the config goes back to, not the one it is saved in.
+    pack = (previous / "data" / "conf" if inside else config.parent) / "team"
+    pack.mkdir(parents=True)
+    (pack / "steering.yaml").write_text("version: 1\n", encoding="utf-8")
+
+    def write(path: Path, packs: bool) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        entry = {"team": {"path": "team", "digest": "sha256:" + "a" * 64}} if packs else {}
+        path.write_text(yaml.safe_dump({"config_version": 9, "guardrail": {"custom_packs": entry}}), encoding="utf-8")
+
+    write(config, live_packs)
+    if saved_at:
+        write(previous / saved_at, saved_packs)
+    if marker:
+        (previous / marker).write_text(f"{config}\n", encoding="utf-8-sig" if marker == "CONFIG_PATH" else "utf-8")
+    # A config.yaml the restored install does not read selects nothing.
+    if config_at.startswith("work/"):
+        write(previous / "data" / "config.yaml", not warns)
+    monkeypatch.setenv("DEFENSECLAW_CONFIG", str(config))
+
+    assert upgrade_shim.run(["rollback", "--yes"]) == 0
+
+    assert len(execs) == 1
+    assert ("  ! Custom rule pack 'team': DefenseClaw 1.0.14 refuses" in capsys.readouterr().out) is warns
+
+
 def test_rollback_runs_when_the_previous_version_is_unreadable(
     home: Path, execs: list[list[str]], capsys: pytest.CaptureFixture[str]
 ) -> None:
