@@ -284,7 +284,7 @@ func (a *APIServer) evaluateCodexHookForProfile(
 			contentScope: ruleContentScopeUntrusted,
 		})
 		if intentEvent {
-			a.observeUserTurn(ctx, req.Prompt, req.Prompt, req.CWD, verdict)
+			a.observeUserTurn(ctx, "codex", req.Prompt, req.Prompt, req.CWD, verdict)
 			a.observeAlignmentTurn(ctx, "codex", req.Prompt, verdict)
 		}
 		if decision, matched := a.codexPromptSkillAssetDecision(ctx, req); matched {

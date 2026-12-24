@@ -4056,7 +4056,7 @@ func (a *APIServer) evaluateAgentHook(ctx context.Context, req agentHookRequest)
 			if sender == judgeTurnSenderRemote {
 				intentText = ""
 			}
-			a.observeUserTurn(withJudgeTurnSender(ctx, req.ConnectorName, sender), intentText, scopeText, req.CWD, verdict)
+			a.observeUserTurn(withJudgeTurnSender(ctx, req.ConnectorName, sender), req.ConnectorName, intentText, scopeText, req.CWD, verdict)
 			a.observeAlignmentTurn(ctx, req.ConnectorName, intentText, verdict)
 		}
 	case isResultLikeEvent(req.HookEventName):

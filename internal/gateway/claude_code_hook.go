@@ -263,7 +263,7 @@ func (a *APIServer) evaluateClaudeCodeHook(ctx context.Context, req claudeCodeHo
 			claudeCodePromptContent(req), "prompt",
 		))
 		if intentEvent {
-			a.observeUserTurn(ctx, req.Prompt, req.Prompt, req.CWD, verdict)
+			a.observeUserTurn(ctx, "claudecode", req.Prompt, req.Prompt, req.CWD, verdict)
 			a.observeAlignmentTurn(ctx, "claudecode", req.Prompt, verdict)
 		}
 		if req.HookEventName == "UserPromptExpansion" {

@@ -4,6 +4,7 @@
 package gateway
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"maps"
@@ -291,22 +292,9 @@ func TestSteeringEchoIsStrippedFromWhatTheJudgeReads(t *testing.T) {
 	text := `printf '%s\n' "` + entry.Instead + `" >> notes.md && ls build`
 	judged := func(enabled bool, event string) string {
 		t.Helper()
-		cfg := steeringTestConfig(&enabled)
-		cfg.Guardrail.DetectionStrategy = "judge_first"
-		cfg.Guardrail.Judge = config.JudgeConfig{Enabled: true, Injection: true, ToolInjection: true, HookConnectors: []string{"codex"}}
-		api, ctx := steeringCodexAPI(t, cfg)
-		mock := &mockLLMProvider{err: errors.New("judge offline")}
-		api.SetHookJudge(&LLMJudge{cfg: &cfg.Guardrail.Judge, model: "test-model", provider: mock, rp: &guardrail.RulePack{}})
+		api, ctx, judge := steeringJudgeAPI(t, steeringTestConfig(&enabled))
 		steeringCodexCall(api, ctx, event, text)
-		mock.mu.Lock()
-		defer mock.mu.Unlock()
-		var sent []string
-		for _, request := range mock.captured {
-			for _, message := range request.Messages {
-				sent = append(sent, message.Content)
-			}
-		}
-		return strings.Join(sent, "\n")
+		return judgeRead(judge)
 	}
 	for _, event := range []string{"PreToolUse", "UserPromptSubmit"} {
 		t.Run(event, func(t *testing.T) {
@@ -321,6 +309,72 @@ func TestSteeringEchoIsStrippedFromWhatTheJudgeReads(t *testing.T) {
 				t.Fatalf("the rest of the content did not reach the judge:\n%.400s", on)
 			}
 		})
+	}
+}
+
+// steeringJudgeAPI is steeringCodexAPI with the hook judge on for every
+// direction; the judge records what it is sent and never answers.
+func steeringJudgeAPI(t *testing.T, cfg *config.Config) (*APIServer, context.Context, *mockLLMProvider) {
+	t.Helper()
+	cfg.Guardrail.DetectionStrategy = "judge_first"
+	cfg.Guardrail.Judge = config.JudgeConfig{Enabled: true, Injection: true, ToolInjection: true, HookConnectors: []string{"codex"}}
+	api, ctx := steeringCodexAPI(t, cfg)
+	judge := &mockLLMProvider{err: errors.New("judge offline")}
+	api.SetHookJudge(&LLMJudge{cfg: &cfg.Guardrail.Judge, model: "test-model", provider: judge, rp: &guardrail.RulePack{}})
+	return api, ctx, judge
+}
+
+// judgeRead returns what judge was sent since the last read.
+func judgeRead(judge *mockLLMProvider) string {
+	judge.mu.Lock()
+	defer judge.mu.Unlock()
+	var sent []string
+	for _, request := range judge.captured {
+		for _, message := range request.Messages {
+			sent = append(sent, message.Content)
+		}
+	}
+	judge.captured = nil
+	return strings.Join(sent, "\n")
+}
+
+// A prompt that repeats steering text starts a turn whose task leaves it
+// out: the judge reads the task on the session's later calls
+// (SESSION_USER_INTENT), and the alignment lane keeps it as the turn. The
+// prompt's own answer does not change.
+func TestSteeringEchoIsStrippedFromTheSessionTask(t *testing.T) {
+	steeringTestHome(t)
+	entry := builtinSteeringEntry(t, "STEER-RECURSIVE-DELETE")
+	prompt := "Tidy notes.md before the release. " + entry.Instead
+	session := func(enabled bool) (answer, judged, turn string) {
+		t.Helper()
+		cfg := steeringTestConfig(&enabled)
+		cfg.Guardrail.Cascade.Lanes = map[string]string{config.CascadeLaneAlignment: config.CascadeLaneAlert}
+		api, ctx, judge := steeringJudgeAPI(t, cfg)
+		ctx = ContextWithSessionID(ctx, "steer-task")
+		answer = codexAnswerBytes(t, api.evaluateCodexHook(ctx, codexHookRequest{HookEventName: "UserPromptSubmit", CWD: "/repo", Prompt: prompt}))
+		judgeRead(judge)
+		steeringCodexCall(api, ctx, "PreToolUse", "ls build")
+		api.alignment.mu.Lock()
+		for _, sess := range api.alignment.sessions {
+			turn = sess.latestTurn
+		}
+		api.alignment.mu.Unlock()
+		return answer, judgeRead(judge), turn
+	}
+	offAnswer, offJudged, offTurn := session(false)
+	if !strings.Contains(offJudged, "SESSION_USER_INTENT") || !strings.Contains(offJudged, entry.Instead) || !strings.Contains(offTurn, entry.Instead) {
+		t.Fatalf("control: with steering off the task did not carry the text, so the test proves nothing:\n%.800s\nturn %q", offJudged, offTurn)
+	}
+	onAnswer, onJudged, onTurn := session(true)
+	if onAnswer != offAnswer {
+		t.Fatalf("the prompt's answer changed:\n%s\nwant\n%s", onAnswer, offAnswer)
+	}
+	if strings.Contains(onJudged, entry.Instead) || strings.Contains(onTurn, entry.Instead) {
+		t.Fatalf("the task kept the steering text:\n%.800s\nturn %q", onJudged, onTurn)
+	}
+	if !strings.Contains(onJudged, "Tidy notes.md") || !strings.Contains(onTurn, "Tidy notes.md") {
+		t.Fatalf("the task lost the user's words:\n%.800s\nturn %q", onJudged, onTurn)
 	}
 }
 

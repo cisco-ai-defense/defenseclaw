@@ -178,12 +178,13 @@ func (a *APIServer) alignmentLaneMode(ctx context.Context, connector string) str
 // the session is kept, the latest replaces the one before. verdict is the
 // guardrail's answer on the prompt (nil when it was not inspected): a blocked
 // prompt is no task, as for observeUserTurn, so the turns before it stand.
+// Steering text the prompt repeats is no part of the turn.
 func (a *APIServer) observeAlignmentTurn(ctx context.Context, connector, prompt string, verdict *ToolInspectVerdict) {
 	if promptVerdictBlocks(verdict) || a.alignmentLaneMode(ctx, connector) == config.CascadeLaneOff {
 		return
 	}
 	key := judgeSessionKey(ctx)
-	prompt = strings.TrimSpace(prompt)
+	prompt = strings.TrimSpace(a.withoutSteeringEcho(ctx, connector, prompt))
 	if key == "" || prompt == "" {
 		return
 	}
