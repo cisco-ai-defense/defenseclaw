@@ -259,12 +259,12 @@ func (a *APIServer) hookPayloadRefusal(ctx context.Context, connector, cause str
 }
 
 // steeringSessionNote is the note a session of connector may get before any
-// block, empty when steering is off for it.
+// block, every line in, empty when steering is off for it.
 func (a *APIServer) steeringSessionNote(ctx context.Context, connector string) string {
 	if isSandboxHookRequest(ctx) {
 		return ""
 	}
-	return a.steeringIndexFor(ctx, connector, redaction.SinkPolicyDefault).SessionNote()
+	return a.steeringIndexFor(ctx, connector, redaction.SinkPolicyDefault).SessionNote(func(string, string) bool { return true })
 }
 
 func sourceSteering(index *guardrail.SteeringIndex, outcome steeringOutcome, source guardrail.SteeringSource) steeringResult {

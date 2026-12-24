@@ -125,10 +125,13 @@ func decodeSteeringFile(data []byte) (*SteeringConfig, string) {
 	return &cfg, ""
 }
 
-// The fixed first and last lines of the session note.
+// The fixed lines of the session note: its header, the footer of the lines
+// whose rules stop an action, and the footer of advice lines, which no rule
+// backs, so "the block stays active" would be false under them.
 const (
-	SessionNoteHeader = "DefenseClaw policy for this session (the task itself is still allowed):"
-	SessionNoteFooter = "If DefenseClaw stops an action, follow its Instead and do not retry or test it. The block stays active."
+	SessionNoteHeader       = "DefenseClaw policy for this session (the task itself is still allowed):"
+	SessionNoteFooter       = "If DefenseClaw stops an action, follow its Instead and do not retry or test it. The block stays active."
+	SessionNoteAdviceFooter = "Please follow these."
 )
 
 const (
@@ -173,9 +176,9 @@ func (i SteeringIssue) Subject() string {
 
 // SteeringIndex is a pack's steering entries, checked and compiled once.
 type SteeringIndex struct {
-	entries []steeringMatcher
-	sources map[SteeringSource]SourceSteering
-	note    string
+	entries   []steeringMatcher
+	sources   map[SteeringSource]SourceSteering
+	noteLines []noteLine
 	// Invalid lists what was left out: entries in order, then sources.
 	Invalid  []SteeringIssue
 	reported sync.Once
@@ -201,6 +204,17 @@ type steeringMatcher struct {
 	// pattern is nil for a preventive entry without finding_pattern.
 	pattern *regexp.Regexp
 }
+
+// noteLine is a preventive entry's line in the session note, with the
+// enabled rules whose blocks the entry steers. An advice line, of an entry
+// without finding_pattern, has none.
+type noteLine struct {
+	text   string
+	advice bool
+	rules  []noteRule
+}
+
+type noteRule struct{ id, severity string }
 
 // lazySteeringIndex builds a pack's index on first use, so a gateway with
 // steering off never compiles one.
@@ -255,14 +269,34 @@ func (x *SteeringIndex) Source(source SteeringSource) (SourceSteering, bool) {
 	return steering, ok
 }
 
-// SessionNote is the note a session may get before any block: the header,
-// one line per preventive entry in index order, and the footer. It is empty
-// when no entry is preventive.
-func (x *SteeringIndex) SessionNote() string {
+// SessionNote is the note a session may get before any block: the header;
+// the line of each preventive entry with a rule stops reports, then the
+// footer; the line of each entry without finding_pattern, then the advice
+// footer. Lines keep index order. It is empty when no line goes in.
+func (x *SteeringIndex) SessionNote(stops func(ruleID, severity string) bool) string {
 	if x == nil {
 		return ""
 	}
-	return x.note
+	var ruled, advice []string
+	for _, line := range x.noteLines {
+		switch {
+		case line.advice:
+			advice = append(advice, line.text)
+		case slices.ContainsFunc(line.rules, func(rule noteRule) bool { return stops(rule.id, rule.severity) }):
+			ruled = append(ruled, line.text)
+		}
+	}
+	if len(ruled) == 0 && len(advice) == 0 {
+		return ""
+	}
+	lines := []string{SessionNoteHeader}
+	if len(ruled) > 0 {
+		lines = append(append(lines, ruled...), SessionNoteFooter)
+	}
+	if len(advice) > 0 {
+		lines = append(append(lines, advice...), SessionNoteAdviceFooter)
+	}
+	return strings.Join(lines, "\n")
 }
 
 // EchoTexts returns all text an answer or note of the index can carry, in
@@ -279,8 +313,8 @@ func (x *SteeringIndex) EchoTexts() []string {
 		for _, source := range x.sources {
 			texts = append(texts, source.Instead, source.Why)
 		}
-		if x.note != "" {
-			texts = append(texts, SessionNoteHeader, SessionNoteFooter)
+		if len(x.noteLines) > 0 {
+			texts = append(texts, SessionNoteHeader, SessionNoteFooter, SessionNoteAdviceFooter)
 		}
 		x.echo = EchoForms(texts)
 	})
@@ -343,7 +377,7 @@ func compileSteeringIndex(rp *RulePack) *SteeringIndex {
 		return index
 	}
 	seen := make(map[string]bool, len(rp.Steering.Entries))
-	var noteLines []string
+	lineOf := make(map[int]int)
 	for position, entry := range rp.Steering.Entries {
 		entry.Instead = strings.TrimSpace(entry.Instead)
 		entry.Why = strings.TrimSpace(entry.Why)
@@ -363,12 +397,11 @@ func compileSteeringIndex(rp *RulePack) *SteeringIndex {
 		seen[entry.ID] = true
 		index.entries = append(index.entries, steeringMatcher{entry: entry, pattern: pattern})
 		if entry.Preventive {
-			noteLines = append(noteLines, "- "+cmp.Or(entry.Note, entry.Instead))
+			lineOf[len(index.entries)-1] = len(index.noteLines)
+			index.noteLines = append(index.noteLines, noteLine{text: "- " + cmp.Or(entry.Note, entry.Instead), advice: pattern == nil})
 		}
 	}
-	if len(noteLines) > 0 {
-		index.note = strings.Join(slices.Concat([]string{SessionNoteHeader}, noteLines, []string{SessionNoteFooter}), "\n")
-	}
+	index.linkNoteRules(appliedRuleFiles(rp.RuleFiles), lineOf)
 	for position, source := range rp.Steering.Sources {
 		source.Why = strings.TrimSpace(source.Why)
 		source.Instead = strings.TrimSpace(source.Instead)
@@ -390,6 +423,31 @@ func compileSteeringIndex(rp *RulePack) *SteeringIndex {
 		index.sources[source.Source] = source
 	}
 	return index
+}
+
+// linkNoteRules gives each note line the enabled rules of files whose block
+// its entry steers: the first entry whose finding_pattern matches, as
+// Corrective picks it. lineOf maps an entry's position to its line.
+func (x *SteeringIndex) linkNoteRules(files []*RulesFileYAML, lineOf map[int]int) {
+	if len(lineOf) == 0 {
+		return
+	}
+	for _, file := range files {
+		for _, rule := range file.Rules {
+			if rule.Enabled != nil && !*rule.Enabled {
+				continue
+			}
+			for position, matcher := range x.entries {
+				if matcher.pattern == nil || !matcher.pattern.MatchString(rule.ID) {
+					continue
+				}
+				if line, ok := lineOf[position]; ok {
+					x.noteLines[line].rules = append(x.noteLines[line].rules, noteRule{id: rule.ID, severity: rule.Severity})
+				}
+				break
+			}
+		}
+	}
 }
 
 func checkSourceSteering(source SourceSteering, rules []steeringLintRule) string {
@@ -494,11 +552,25 @@ func (rp *RulePack) steeringLintRules() ([]steeringLintRule, error) {
 // defaultSteeringLintRules are the pattern rules of the embedded default
 // pack, the catalog the gateway compiles in.
 var defaultSteeringLintRules = sync.OnceValues(func() ([]steeringLintRule, error) {
-	files, err := policyassets.Files()
+	files, err := defaultRuleFiles()
 	if err != nil {
 		return nil, err
 	}
 	var out []steeringLintRule
+	for _, file := range files {
+		out = appendSteeringLintRules(out, file.Rules, nil)
+	}
+	return out, nil
+})
+
+// defaultRuleFiles are the rule files of the embedded default pack, the
+// catalog the gateway compiles in (rules_catalog_generated.go).
+var defaultRuleFiles = sync.OnceValues(func() ([]*RulesFileYAML, error) {
+	files, err := policyassets.Files()
+	if err != nil {
+		return nil, err
+	}
+	var out []*RulesFileYAML
 	for _, file := range files {
 		if path.Dir(file.Path) != "guardrail/default/rules" || path.Ext(file.Path) != ".yaml" {
 			continue
@@ -507,10 +579,31 @@ var defaultSteeringLintRules = sync.OnceValues(func() ([]steeringLintRule, error
 		if err := yaml.Unmarshal(file.Data, &rules); err != nil {
 			return nil, fmt.Errorf("default rule file %s: %w", file.Path, err)
 		}
-		out = appendSteeringLintRules(out, rules.Rules, nil)
+		out = append(out, &rules)
 	}
 	return out, nil
 })
+
+// appliedRuleFiles are the rule files whose rules a pack applies: its own,
+// and the compiled-in default pack's for each category it lacks, as the
+// gateway merges them (mergeRulePackCategories in internal/gateway/rules.go).
+func appliedRuleFiles(files []*RulesFileYAML) []*RulesFileYAML {
+	var out []*RulesFileYAML
+	own := make(map[string]bool, len(files))
+	for _, file := range files {
+		if file != nil && file.Category != "" {
+			out = append(out, file)
+			own[file.Category] = true
+		}
+	}
+	defaults, _ := defaultRuleFiles()
+	for _, file := range defaults {
+		if !own[file.Category] {
+			out = append(out, file)
+		}
+	}
+	return out
+}
 
 // appendSteeringLintRules appends the rules that have a pattern, compiled by
 // validated when it has them.

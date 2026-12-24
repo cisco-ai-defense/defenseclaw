@@ -211,13 +211,13 @@ func TestSessionNoteFollowsConfigLayers(t *testing.T) {
 	if len(index.Invalid) != 0 {
 		t.Fatalf("invalid = %v", index.Invalid)
 	}
-	note := index.SessionNote()
+	note := index.SessionNote(everyRuleStops)
 	for _, want := range []string{"- " + edited, "- " + standalone} {
 		if !strings.Contains(note, want+"\n") {
 			t.Errorf("note lacks %q:\n%s", want, note)
 		}
 	}
-	for _, gone := range []string{"Use example env files", "Act only on hosts, accounts and data the user named."} {
+	for _, gone := range []string{"Use example env files", "Act only on"} {
 		if strings.Contains(note, gone) {
 			t.Errorf("note still carries %q:\n%s", gone, note)
 		}
@@ -225,7 +225,7 @@ func TestSessionNoteFollowsConfigLayers(t *testing.T) {
 	if got := steeringIDs(index.Corrective([]string{"PATH-ENV-FILE"})); !slices.Equal(got, []string{"STEER-ENV-FILE"}) {
 		t.Fatalf("PATH-ENV-FILE steering = %v", got)
 	}
-	if !strings.Contains(base.SteeringIndex().SessionNote(), "Use example env files") {
+	if !strings.Contains(base.SteeringIndex().SessionNote(everyRuleStops), "Use example env files") {
 		t.Fatal("Compose changed the base pack's note")
 	}
 }

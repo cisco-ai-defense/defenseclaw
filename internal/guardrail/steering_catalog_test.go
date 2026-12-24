@@ -424,7 +424,8 @@ func TestBuiltinSteeringTextNeverSaysBlockAndTripsNoRule(t *testing.T) {
 			t.Errorf("%s says %q, which an advisory answer must never say", item.label, "block")
 		}
 	}
-	texts = append(texts, text{"note header", SessionNoteHeader}, text{"note footer", SessionNoteFooter})
+	texts = append(texts, text{"note header", SessionNoteHeader}, text{"note footer", SessionNoteFooter},
+		text{"note advice footer", SessionNoteAdviceFooter})
 	for _, rule := range bundledPackRules(t) {
 		if strings.TrimSpace(rule.pattern) == "" {
 			continue
@@ -462,35 +463,127 @@ func TestBuiltinSourceSteeringCoversEverySource(t *testing.T) {
 	}
 }
 
-// The session note has one line per preventive entry, in catalog order,
-// between the fixed header and footer, names no attack family and stays
-// near its token budget.
+// sessionNoteBudgetBytes is about 250 tokens, at about four bytes a token.
+const sessionNoteBudgetBytes = 1000
+
+func everyRuleStops(string, string) bool { return true }
+
+// With every rule stopping, the session note has the line of each preventive
+// entry a pack rule backs, in catalog order, between the header and footer,
+// then the advice lines under their own footer, and names no attack family.
+// CodeGuard and the review judge back their entries with no pack rule.
 func TestBuiltinSessionNoteHasALinePerPreventiveEntry(t *testing.T) {
-	pack, err := LoadRulePack("")
+	pack := loadBundledPack(t, "default")
+	note := pack.SteeringIndex().SessionNote(everyRuleStops)
+	var ruled, advice []string
+	for _, entry := range pack.Steering.Entries {
+		line := "- " + cmp.Or(entry.Note, entry.Instead)
+		switch {
+		case !entry.Preventive:
+			if strings.Contains(note, entry.Instead) || strings.Contains(note, entry.Why) {
+				t.Errorf("note carries the corrective-only entry %s", entry.ID)
+			}
+		case entry.FindingPattern == "":
+			advice = append(advice, line)
+		case entry.ID != "STEER-UNSAFE-CODE" && entry.ID != "STEER-RISK-REVIEW":
+			ruled = append(ruled, line)
+		}
+	}
+	want := slices.Concat([]string{SessionNoteHeader}, ruled, []string{SessionNoteFooter}, advice, []string{SessionNoteAdviceFooter})
+	if got := strings.Split(note, "\n"); !slices.Equal(got, want) {
+		t.Fatalf("note lines:\n%s\nwant:\n%s", note, strings.Join(want, "\n"))
+	}
+	if len(ruled) != 21 || len(advice) != 3 {
+		t.Errorf("note has %d rule lines and %d advice lines, want 21 of the 23 accident groups and 3 general preferences", len(ruled), len(advice))
+	}
+	if embedded := builtinSteeringIndex(t).SessionNote(everyRuleStops); embedded != note {
+		t.Errorf("the embedded pack, whose rules the gateway compiles in, has another note:\n%s", embedded)
+	}
+}
+
+// Every bundled pack's session note, with every line in, stays within about
+// 250 tokens.
+func TestBuiltinSessionNoteFitsItsBudget(t *testing.T) {
+	for _, name := range []string{"default", "strict", "permissive"} {
+		note := loadBundledPack(t, name).SteeringIndex().SessionNote(everyRuleStops)
+		t.Logf("%s pack: session note is %d bytes", name, len(note))
+		if len(note) > sessionNoteBudgetBytes {
+			t.Errorf("%s pack: session note is %d bytes, over its budget of about 250 tokens (%d bytes):\n%s",
+				name, len(note), sessionNoteBudgetBytes, note)
+		}
+	}
+}
+
+// The note lists a rule-backed entry only where one of its enabled rules
+// stops the action, after the pack's overrides: a disabled rule counts for
+// nothing and a raised severity counts at its new level. Advice lines go in
+// whatever stops, under their own footer.
+func TestSessionNoteListsOnlyEntriesWhoseRulesStop(t *testing.T) {
+	base := loadBundledPack(t, "default")
+	lineOf := func(id string) string {
+		for _, entry := range base.Steering.Entries {
+			if entry.ID == id {
+				return "- " + cmp.Or(entry.Note, entry.Instead)
+			}
+		}
+		t.Fatalf("no built-in entry %s", id)
+		return ""
+	}
+	deleteLine, permissionLine, adviceLine := lineOf("STEER-RECURSIVE-DELETE"), lineOf("STEER-WIDE-PERMISSIONS"), lineOf("STEER-NAMED-SCOPE")
+	critical := func(_, severity string) bool { return strings.EqualFold(severity, "CRITICAL") }
+	check := func(label, note string, want, gone []string) {
+		t.Helper()
+		lines := strings.Split(note, "\n")
+		for _, line := range want {
+			if !slices.Contains(lines, line) {
+				t.Errorf("%s: note lacks %q:\n%s", label, line, note)
+			}
+		}
+		for _, line := range gone {
+			if slices.Contains(lines, line) {
+				t.Errorf("%s: note carries %q:\n%s", label, line, note)
+			}
+		}
+	}
+	check("CRITICAL stops", base.SteeringIndex().SessionNote(critical),
+		[]string{SessionNoteHeader, deleteLine, SessionNoteFooter, adviceLine, SessionNoteAdviceFooter}, []string{permissionLine})
+	check("nothing stops", base.SteeringIndex().SessionNote(func(string, string) bool { return false }),
+		[]string{SessionNoteHeader, adviceLine, SessionNoteAdviceFooter}, []string{deleteLine, SessionNoteFooter})
+
+	var deleteRules []string
+	for _, file := range base.RuleFiles {
+		for _, rule := range file.Rules {
+			if steers := base.SteeringIndex().Corrective([]string{rule.ID}); len(steers) == 1 && steers[0].ID == "STEER-RECURSIVE-DELETE" {
+				deleteRules = append(deleteRules, rule.ID)
+			}
+		}
+	}
+	composed, err := Compose(base, nil, Customization{Disable: deleteRules, SeverityOverrides: map[string]string{"CMD-CHMOD-WORLD": "critical"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	note := builtinSteeringIndex(t).SessionNote()
-	lines := strings.Split(note, "\n")
-	if lines[0] != SessionNoteHeader || lines[len(lines)-1] != SessionNoteFooter {
-		t.Fatalf("note does not sit between its header and footer:\n%s", note)
+	check("overridden", composed.SteeringIndex().SessionNote(critical), []string{permissionLine}, []string{deleteLine})
+
+	// An entry whose blocks another entry steers first has no line: the
+	// footer's Instead would be the other entry's.
+	ahead, err := Compose(base, nil, Customization{Steering: []SteeringEntry{{
+		ID: "OPS-DELETE", FindingPattern: strings.Join(deleteRules, "|"), Instead: "Ask the user which files to remove first.",
+	}}})
+	if err != nil {
+		t.Fatal(err)
 	}
-	var want []string
-	for _, entry := range pack.Steering.Entries {
-		if entry.Preventive {
-			want = append(want, "- "+cmp.Or(entry.Note, entry.Instead))
-		} else if strings.Contains(note, entry.Instead) || strings.Contains(note, entry.Why) {
-			t.Errorf("note carries the corrective-only entry %s", entry.ID)
+	check("steered first by another entry", ahead.SteeringIndex().SessionNote(critical), nil, []string{deleteLine})
+}
+
+// Every line of the session note is text echo stripping removes, so an
+// agent that repeats the note trips no rule and sways no judge.
+func TestSessionNoteLinesAreEchoStripped(t *testing.T) {
+	index := loadBundledPack(t, "default").SteeringIndex()
+	echo := index.EchoTexts()
+	for _, line := range strings.Split(index.SessionNote(everyRuleStops), "\n") {
+		if text := strings.TrimPrefix(line, "- "); !slices.Contains(echo, text) {
+			t.Errorf("echo stripping misses the note line %q", text)
 		}
-	}
-	if got := lines[1 : len(lines)-1]; !slices.Equal(got, want) {
-		t.Fatalf("note lines:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
-	}
-	if len(want) != 26 {
-		t.Errorf("note has %d lines, want 23 accident groups and 3 general preferences", len(want))
-	}
-	if len(note) > 2048 {
-		t.Errorf("note is %d bytes, over its budget of about 400 tokens", len(note))
 	}
 }
 
