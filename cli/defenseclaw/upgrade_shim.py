@@ -1371,6 +1371,7 @@ def rule_pack_refusal(pack_dir: str, fallback: str, target: str = "") -> str:
 
     DefenseClaw *target* refuses it, or without one every release before the
     newest file it holds (NEWER_RULE_PACK_FILES), and enforces *fallback* in its place.
+    With no *fallback* (a v8 rule_pack_dir pack) *target* refuses the config that selects it.
     """
     held = [
         (name, since)
@@ -1380,6 +1381,8 @@ def rule_pack_refusal(pack_dir: str, fallback: str, target: str = "") -> str:
     if not held:
         return ""
     files = " and ".join(name for name, _ in held)
+    if target and not fallback:
+        return f"DefenseClaw {target} refuses a custom rule pack holding {files} and the config that selects it"
     if target:
         return f"DefenseClaw {target} refuses a custom rule pack holding {files} and enforces {fallback} in its place"
     before = ".".join(str(part) for part in max(since for _, since in held))
@@ -1390,8 +1393,10 @@ def rule_pack_refusal(pack_dir: str, fallback: str, target: str = "") -> str:
 
 
 def _warn_refused_rule_packs(target: str, restored: str = "") -> None:
-    """Name each guardrail.custom_packs pack DefenseClaw *target* refuses, before moving to it.
+    """Name each custom rule pack DefenseClaw *target* refuses, before moving to it.
 
+    The packs are the guardrail.custom_packs entries and the folders a config_version 8
+    rule_pack_dir names in any guardrail scope (migrate_v9.go v9GuardrailScopes).
     *restored* is the data a rollback moves back into the data folder (previous/data): its
     config.yaml selects the packs, and a pack inside the data folder is its copy there.
     Best effort: without the rest of the CLI or a readable config.yaml it says nothing.
@@ -1409,11 +1414,38 @@ def _warn_refused_rule_packs(target: str, restored: str = "") -> None:
         from defenseclaw.policy_catalog import builtin_rule_pack_fallback
 
         with open(source, encoding="utf-8") as stream:
-            packs = sorted(yaml.safe_load(stream)["guardrail"]["custom_packs"].items())
-    except Exception:  # noqa: BLE001 - no config, or no custom packs
+            guardrail = yaml.safe_load(stream)["guardrail"]
+        custom_packs = sorted((guardrail.get("custom_packs") or {}).items())
+    except Exception:  # noqa: BLE001 - no config, or no guardrail block
         return
-    for name, entry in packs:
-        where = str(entry.get("path") or "").strip() if isinstance(entry, dict) else ""
+
+    def children(block: object, key: str) -> list[tuple[object, object]]:
+        table = block.get(key) if isinstance(block, dict) else None
+        return list(table.items()) if isinstance(table, dict) else []
+
+    scopes = [("guardrail", guardrail)]
+    scopes += [(f"guardrail.connectors.{name}", body) for name, body in children(guardrail, "connectors")]
+    for name, profile in children(guardrail, "profiles"):
+        scopes.append((f"guardrail.profiles.{name}", profile))
+        scopes += [
+            (f"guardrail.profiles.{name}.connectors.{connector}", body)
+            for connector, body in children(profile, "connectors")
+        ]
+    packs = [
+        (
+            f"Custom rule pack '{name}'",
+            entry.get("path") if isinstance(entry, dict) else "",
+            f"the built-in '{builtin_rule_pack_fallback(str(name))}' pack",
+        )
+        for name, entry in custom_packs
+    ]
+    packs += [
+        (f"Custom rule pack in {scope}.rule_pack_dir", block.get("rule_pack_dir"), "")
+        for scope, block in scopes
+        if isinstance(block, dict)
+    ]
+    for label, where, fallback in packs:
+        where = str(where or "").strip()
         if not where:
             continue
         # A relative path is against the config file's folder (policy_catalog.custom_pack_dir).
@@ -1424,9 +1456,9 @@ def _warn_refused_rule_packs(target: str, restored: str = "") -> None:
             inside = False
         if inside:
             pack_dir = os.path.join(restored, os.path.relpath(pack_dir, home))
-        refusal = rule_pack_refusal(pack_dir, f"the built-in '{builtin_rule_pack_fallback(str(name))}' pack", target)
+        refusal = rule_pack_refusal(pack_dir, fallback, target)
         if refusal:
-            print(f"  ! Custom rule pack '{name}': {refusal}.")
+            print(f"  ! {label}: {refusal}.")
 
 
 # Where a release wheel keeps the guardrail rule packs it ships.

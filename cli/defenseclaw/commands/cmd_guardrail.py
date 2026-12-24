@@ -3695,11 +3695,6 @@ def validate_pack_cmd(path: str, json_out: bool) -> None:
         click.echo(f"  files digest: {summary['files_digest']} (the guardrail.custom_packs pin)")
         for warning in result.warnings:
             click.echo("warning: " + warning, err=True)
-        from defenseclaw.upgrade_shim import rule_pack_refusal
-
-        refusal = rule_pack_refusal(os.path.expanduser(path), "the built-in pack of the same name, or default,")
-        if refusal:
-            click.echo(f"warning: {refusal}.", err=True)
     else:
         issue = result.error
         assert issue is not None
@@ -3714,6 +3709,11 @@ def validate_pack_cmd(path: str, json_out: bool) -> None:
 
     if not result.valid:
         raise SystemExit(1)
+    from defenseclaw.upgrade_shim import rule_pack_refusal
+
+    refusal = rule_pack_refusal(os.path.expanduser(path), "the built-in pack of the same name, or default,")
+    if refusal:
+        click.echo(f"warning: {refusal}.", err=True)
 
 
 @guardrail.command("list-packs")
