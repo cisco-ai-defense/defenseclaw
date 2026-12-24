@@ -1449,7 +1449,8 @@ def _warn_refused_rule_packs(target: str, restored: str = "") -> None:
         where = str(where or "").strip()
         if not where:
             continue
-        # A relative path is against the config file's folder (policy_catalog.custom_pack_dir).
+        # A relative path is against the config file's folder and ~ is not expanded, as the gateway loads
+        # a custom_packs path and the pin a rule_pack_dir migrates to (policy_catalog.custom_pack_dir).
         pack_dir = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(config)), where))
         try:
             inside = bool(restored) and os.path.commonpath([pack_dir, home]) == home

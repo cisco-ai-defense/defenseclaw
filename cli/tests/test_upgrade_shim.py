@@ -1226,6 +1226,41 @@ def test_downgrade_names_the_rule_pack_dir_packs_the_older_release_refuses(
     )
 
 
+@pytest.mark.parametrize(
+    ("written", "in_user_home", "warns"),
+    [("packs/team", False, True), ("~/team", True, False), ("~/team", False, True)],
+)
+def test_downgrade_reads_a_rule_pack_dir_where_the_gateway_loads_it(
+    home: Path,
+    execs: list[list[str]],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    written: str,
+    in_user_home: bool,
+    warns: bool,
+) -> None:
+    # The migration pins the folder as written, and the gateway loads the pin against the
+    # config file's folder without expanding ~ (customPackPathIn).
+    monkeypatch.setattr("defenseclaw.__version__", "1.0.15")
+    user = tmp_path / "user"
+    monkeypatch.setenv("HOME", str(user))
+    pack = user / "team" if in_user_home else home / written
+    pack.mkdir(parents=True)
+    (pack / "steering.yaml").write_text("version: 1\n", encoding="utf-8")
+    document = {"config_version": 8, "guardrail": {"rule_pack_dir": written}}
+    (home / "config.yaml").write_text(yaml.safe_dump(document), encoding="utf-8")
+    monkeypatch.setenv(upgrade_shim.LOCAL_DIR_ENV, str(_release_dir(tmp_path, "1.0.14")))
+
+    assert upgrade_shim.run(["upgrade", "--version", "1.0.14", "--yes"]) == 0
+
+    warning = (
+        "  ! Custom rule pack in guardrail.rule_pack_dir: DefenseClaw 1.0.14 refuses a custom rule pack "
+        "holding steering.yaml and the config that selects it."
+    )
+    assert (warning in capsys.readouterr().out) is warns
+
+
 def test_windows_rollback_to_the_setup_package_refuses_in_this_terminal(
     home: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
