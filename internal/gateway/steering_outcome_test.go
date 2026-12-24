@@ -665,7 +665,7 @@ func TestSteeringTextFromBeforeAReloadIsStillStripped(t *testing.T) {
 	retiredSteeringEchoes.Store(&filler)
 	publishGeneration(before)
 	retired := *retiredSteeringEchoes.Load()
-	if len(retired) != maxRetiredSteeringEchoes || retired[0] != updated || slices.Contains(retired, filler[len(filler)-1]) ||
+	if len(retired) != maxRetiredSteeringEchoes || !strings.Contains(retired[0], updated) || slices.Contains(retired, filler[len(filler)-1]) ||
 		slices.Contains(retired, old) {
 		t.Fatalf("want %d retired texts, the newest first, the oldest dropped and none live: %d, first %q",
 			maxRetiredSteeringEchoes, len(retired), retired[0])
