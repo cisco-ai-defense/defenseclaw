@@ -18,6 +18,7 @@ package gateway
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -28,8 +29,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/defenseclaw/defenseclaw/internal/audit"
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail"
+	observabilityredaction "github.com/defenseclaw/defenseclaw/internal/observability/redaction"
 	"github.com/defenseclaw/defenseclaw/internal/policy"
 )
 
@@ -156,6 +159,68 @@ func TestSessionNoteWithOperatorEntriesStaysWithinItsCap(t *testing.T) {
 	}
 	if !slices.Equal(report["global"], want) {
 		t.Errorf("/health steering_invalid = %q, want %q", report["global"], want)
+	}
+}
+
+// A delivered session note names its entries on the hook_decision row
+// (steering_ids): the operator's first, up to the schema's eight IDs, each
+// one an entry whose line the note carries.
+func TestDeliveredSessionNoteNamesItsEntriesOnTheDecisionRow(t *testing.T) {
+	steeringTestHome(t)
+	on := true
+	const instead = "Ask the records owner which folder holds this month's reports."
+	entry := config.GuardrailSteeringEntry{ID: "OPS-RECORDS-NOTE", Preventive: true, Instead: instead}
+	for _, connector := range []string{"codex", "claudecode"} {
+		t.Run(connector, func(t *testing.T) {
+			cfg := steeringTestConfig(&on, entry)
+			if connector == "claudecode" {
+				cfg = steeringClaudeCodeConfig(&on)
+				cfg.Guardrail.Rules.Steering = []config.GuardrailSteeringEntry{entry}
+			}
+			api, ctx := steeringAPI(t, cfg, connector)
+			fixture := newSidecarRuntimeFixture(t, true)
+			logger := audit.NewLogger(fixture.store)
+			rs, err := observabilityredaction.NewEngine(slices.Repeat([]byte{0x42}, 32))
+			if err != nil {
+				t.Fatal(err)
+			}
+			logger.SetRuntimeV8Emitter(&sidecarOwnedObservabilityV8Runtime{runtime: fixture.runtime, redactionEngine: rs})
+			api.store, api.logger, api.health = fixture.store, logger, NewSidecarHealth()
+			bindHookLifecycleV8(t, api, fixture.runtime)
+			note := modelContextOf(steeringSessionHook(t, api, ctx, connector, "SessionStart", "review-note-audit"))
+			events, err := fixture.store.ListEvents(50)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var rows []audit.Event
+			for _, event := range events {
+				if event.Action == "hook_decision" && event.SessionID == "review-note-audit" {
+					rows = append(rows, event)
+				}
+			}
+			if !strings.Contains(note, instead) || len(rows) != 1 {
+				t.Fatalf("note delivered %t, %d hook_decision rows; want the note and one row", strings.Contains(note, instead), len(rows))
+			}
+			var ids []string
+			switch value := rows[0].Structured["defenseclaw.hook.steering_ids"].(type) {
+			case []string:
+				ids = value
+			case []any:
+				for _, id := range value {
+					text, _ := id.(string)
+					ids = append(ids, text)
+				}
+			}
+			if len(ids) != 8 || ids[0] != entry.ID {
+				t.Fatalf("steering_ids = %q, want %s and the next seven of the note's entries", ids, entry.ID)
+			}
+			for _, id := range ids[1:] {
+				builtin := builtinSteeringEntry(t, id)
+				if line := "- " + cmp.Or(builtin.Note, builtin.Instead); !strings.Contains(note, line) {
+					t.Errorf("steering_ids names %s, whose line %q the note does not carry", id, line)
+				}
+			}
+		})
 	}
 }
 

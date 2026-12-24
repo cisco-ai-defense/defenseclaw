@@ -509,9 +509,10 @@ func (a *APIServer) evaluateCodexHookForProfile(
 	switch req.HookEventName {
 	case "SessionStart":
 		if resp.Action != "block" {
-			if note := a.steeringSessionNote(ctx, "codex", req.SessionID); note != "" {
+			if note, ids := a.steeringSessionNote(ctx, "codex", req.SessionID); note != "" {
 				resp.modelContext = note
 				resp.CodexOutput = connector.CodexWithModelContext(resp.CodexOutput, req.HookEventName, note)
+				resp.steering.EntryIDs = append(resp.steering.EntryIDs, ids...)
 			}
 		}
 	case "SessionEnd":

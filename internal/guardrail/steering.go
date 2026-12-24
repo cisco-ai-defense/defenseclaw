@@ -182,6 +182,7 @@ type SteeringIndex struct {
 	entries []steeringMatcher
 	sources map[SteeringSource]SourceSteering
 	note    string
+	noteIDs []string
 	// Invalid lists what was left out: entries in order, then session note
 	// lines, then sources.
 	Invalid  []SteeringIssue
@@ -272,6 +273,15 @@ func (x *SteeringIndex) SessionNote() string {
 		return ""
 	}
 	return x.note
+}
+
+// SessionNoteIDs returns the IDs of the entries whose lines the session note
+// carries, in index order.
+func (x *SteeringIndex) SessionNoteIDs() []string {
+	if x == nil {
+		return nil
+	}
+	return slices.Clone(x.noteIDs)
 }
 
 // EchoTexts returns all text an answer or note of the index can carry, in
@@ -376,7 +386,7 @@ func compileSteeringIndex(rp *RulePack) *SteeringIndex {
 		}
 	}
 	var left []sessionNoteLine
-	index.note, left = renderSessionNote(lines)
+	index.note, index.noteIDs, left = renderSessionNote(lines)
 	for _, line := range left {
 		index.Invalid = append(index.Invalid, SteeringIssue{Index: line.position, ID: line.id,
 			Reason: fmt.Sprintf("left out of the session note, which is capped at %d bytes", SessionNoteMaxBytes)})
@@ -428,11 +438,11 @@ var builtinSessionNoteLines = sync.OnceValue(func() map[string]string {
 	return lines
 })
 
-// renderSessionNote lays out the note (SessionNote) and returns the lines it
-// left out. A built-in line, its ID and text unchanged, is always kept; any
-// other line is kept, in order, only while the note stays within
-// SessionNoteMaxBytes.
-func renderSessionNote(lines []sessionNoteLine) (string, []sessionNoteLine) {
+// renderSessionNote lays out the note (SessionNote) and returns the IDs of
+// the lines it kept, in index order, and the lines it left out. A built-in
+// line, its ID and text unchanged, is always kept; any other line is kept,
+// in order, only while the note stays within SessionNoteMaxBytes.
+func renderSessionNote(lines []sessionNoteLine) (string, []string, []sessionNoteLine) {
 	builtin := builtinSessionNoteLines()
 	keep := make([]bool, len(lines))
 	var ruledBytes, adviceBytes int
@@ -472,18 +482,20 @@ func renderSessionNote(lines []sessionNoteLine) (string, []sessionNoteLine) {
 		}
 		keep[i] = true
 	}
-	var ruled, advice []string
+	var ruled, advice, ids []string
 	for i, line := range lines {
-		switch {
-		case !keep[i]:
-		case line.advice:
+		if !keep[i] {
+			continue
+		}
+		ids = append(ids, line.id)
+		if line.advice {
 			advice = append(advice, line.text)
-		default:
+		} else {
 			ruled = append(ruled, line.text)
 		}
 	}
-	if len(ruled) == 0 && len(advice) == 0 {
-		return "", left
+	if len(ids) == 0 {
+		return "", nil, left
 	}
 	note := []string{SessionNoteHeader}
 	if len(ruled) > 0 {
@@ -492,7 +504,7 @@ func renderSessionNote(lines []sessionNoteLine) (string, []sessionNoteLine) {
 	if len(advice) > 0 {
 		note = append(append(note, advice...), SessionNoteAdviceFooter)
 	}
-	return strings.Join(note, "\n"), left
+	return strings.Join(note, "\n"), ids, left
 }
 
 func checkSourceSteering(source SourceSteering, rules []steeringLintRule) string {

@@ -146,7 +146,8 @@ func (a *APIServer) handleOpenClawSessionNote(w http.ResponseWriter, r *http.Req
 		return
 	}
 	r = a.pinRequestGeneration(r)
-	a.writeJSON(w, http.StatusOK, map[string]string{"note": a.steeringSessionNote(r.Context(), openClawPluginScope, body.SessionID)})
+	note, _ := a.steeringSessionNote(r.Context(), openClawPluginScope, body.SessionID)
+	a.writeJSON(w, http.StatusOK, map[string]string{"note": note})
 }
 
 // refuseOpenClawPluginPath answers 403 when the OpenClaw plugin credential
