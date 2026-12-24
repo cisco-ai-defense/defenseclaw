@@ -1230,7 +1230,7 @@ func mainAPIRoutePaths(t *testing.T) []string {
 		"/api/v1/acp/challenge", "/api/v1/acp/evaluate",
 		"/v1/acp/catalog", "/v1/acp/profiles", "/api/v1/inspect/tool", "/api/v1/inspect/request",
 		"/api/v1/inspect/response", "/api/v1/inspect/tool-response", "/api/v1/scan/code", openClawRuntimePath,
-		"/api/v1/network-egress", "/api/v1/telemetry/canary", "/api/v1/watchdog/recovery",
+		openClawSessionNotePath, "/api/v1/network-egress", "/api/v1/telemetry/canary", "/api/v1/watchdog/recovery",
 		destinationtest.EndpointPath, cliObservabilityV8Path, alertAcknowledgementV8Path,
 		"/v1/logs", "/v1/metrics", "/v1/traces", "/api/v1/agents/discovery", "/api/v1/agents/identities", "/api/v1/ai-usage",
 		// GET /usage (S10 tokenomics, api_usage.go): sandbox credentials are refused like every other route.
@@ -1270,6 +1270,17 @@ func mainAPIRoutePaths(t *testing.T) []string {
 	return slices.Compact(known)
 }
 
+// Every route the OpenClaw plugin credential reaches is one APIServer.Run
+// serves.
+func TestOpenClawPluginRoutesAreServed(t *testing.T) {
+	registered := routesRegisteredInRun(t)
+	for path := range openClawPluginRoutes {
+		if !slices.Contains(registered, path) {
+			t.Errorf("the OpenClaw plugin credential reaches %s, which APIServer.Run does not serve", path)
+		}
+	}
+}
+
 // routesRegisteredInRun parses APIServer.Run and returns every path it
 // passes to mux.Handle/HandleFunc, resolving the package constants it uses
 // and the concatenations it builds from them. A {wildcard} segment becomes
@@ -1291,6 +1302,7 @@ func routesRegisteredInRun(t *testing.T) []string {
 		"emergencyStopAdminReloadPath":                  emergencyStopAdminReloadPath,
 		"managedEmergencyStopEnforcementPath":           managedEmergencyStopEnforcementPath,
 		"openClawRuntimePath":                           openClawRuntimePath,
+		"openClawSessionNotePath":                       openClawSessionNotePath,
 	}
 	var resolve func(ast.Expr) string
 	resolve = func(expr ast.Expr) string {
