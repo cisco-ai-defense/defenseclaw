@@ -278,6 +278,47 @@ func TestSteeringWordingForEveryOutcome(t *testing.T) {
 	}
 }
 
+// The judge never reads steering text the agent repeats, in a tool call or a
+// message; the rest of the content still reaches it.
+func TestSteeringEchoIsStrippedFromWhatTheJudgeReads(t *testing.T) {
+	steeringTestHome(t)
+	entry := builtinSteeringEntry(t, "STEER-RECURSIVE-DELETE")
+	text := `printf '%s\n' "` + entry.Instead + `" >> notes.md && ls build`
+	judged := func(enabled bool, event string) string {
+		t.Helper()
+		cfg := steeringTestConfig(&enabled)
+		cfg.Guardrail.DetectionStrategy = "judge_first"
+		cfg.Guardrail.Judge = config.JudgeConfig{Enabled: true, Injection: true, ToolInjection: true, HookConnectors: []string{"codex"}}
+		api, ctx := steeringCodexAPI(t, cfg)
+		mock := &mockLLMProvider{err: errors.New("judge offline")}
+		api.SetHookJudge(&LLMJudge{cfg: &cfg.Guardrail.Judge, model: "test-model", provider: mock, rp: &guardrail.RulePack{}})
+		steeringCodexCall(api, ctx, event, text)
+		mock.mu.Lock()
+		defer mock.mu.Unlock()
+		var sent []string
+		for _, request := range mock.captured {
+			for _, message := range request.Messages {
+				sent = append(sent, message.Content)
+			}
+		}
+		return strings.Join(sent, "\n")
+	}
+	for _, event := range []string{"PreToolUse", "UserPromptSubmit"} {
+		t.Run(event, func(t *testing.T) {
+			if off := judged(false, event); !strings.Contains(off, entry.Instead) {
+				t.Fatalf("control: with steering off the judge did not read the text, so the test proves nothing:\n%.400s", off)
+			}
+			on := judged(true, event)
+			if strings.Contains(on, entry.Instead) {
+				t.Fatalf("the judge read the steering text:\n%.400s", on)
+			}
+			if !strings.Contains(on, "notes.md") {
+				t.Fatalf("the rest of the content did not reach the judge:\n%.400s", on)
+			}
+		})
+	}
+}
+
 // The session note reaches a gateway with steering on only.
 func TestSteeringSessionNoteFollowsTheSwitch(t *testing.T) {
 	steeringTestHome(t)

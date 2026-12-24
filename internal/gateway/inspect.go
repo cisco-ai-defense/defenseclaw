@@ -2602,7 +2602,8 @@ func (a *APIServer) connectorRulePack(ctx context.Context, connector string) *gu
 // has BOTH listed the connector in guardrail.judge.hook_connectors AND
 // opted the surface's direction into a judge strategy via
 // EffectiveStrategy(strategyDirection). The shipped default (regex_only)
-// returns nil and no LLM round-trip happens.
+// returns nil and no LLM round-trip happens. The judge never reads steering
+// text the agent repeats (withoutSteeringEcho).
 //
 //   - strategyDirection is the operator opt-in surface: "tool_call" for
 //     tool-call args, "completion" for tool output / completions,
@@ -2626,6 +2627,7 @@ func (a *APIServer) connectorRulePack(ctx context.Context, connector string) *gu
 // failure/timeout is logged LOUDLY to stderr; the lane never silently
 // substitutes a clean pass.
 func (a *APIServer) runHookJudge(ctx context.Context, strategyDirection, judgeDirection, connector, content, toolName string, current *ToolInspectVerdict) *ScanVerdict {
+	content = a.withoutSteeringEcho(ctx, connector, content)
 	if resolved := resolvedGuardrailProfileFrom(ctx); resolved != nil && resolved.set != nil {
 		if meet := resolved.evaluationMeet(); meet != nil {
 			// The hook client has one round-trip budget even when several
