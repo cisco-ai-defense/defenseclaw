@@ -77,6 +77,8 @@ func TestSteeringIndexDropsAndReportsInvalidEntries(t *testing.T) {
 		{"carriage return in instead", SteeringEntry{ID: "STEER-X", FindingPattern: "CMD-RM-RF", Instead: "Ask the user\rfirst please."}, "STEER-X", "control"},
 		{"line feed in why", SteeringEntry{ID: "STEER-X", FindingPattern: "CMD-RM-RF", Instead: instead, Why: "It cannot be\nundone at all."}, "STEER-X", "control"},
 		{"escape in instead", SteeringEntry{ID: "STEER-X", FindingPattern: "CMD-RM-RF", Instead: "Ask the user \x1b[31mfirst\x1b[0m please."}, "STEER-X", "control"},
+		{"line separator in instead", SteeringEntry{ID: "STEER-X", FindingPattern: "CMD-RM-RF", Instead: "Ask the user\u2028first please."}, "STEER-X", "line separator"},
+		{"paragraph separator in why", SteeringEntry{ID: "STEER-X", FindingPattern: "CMD-RM-RF", Instead: instead, Why: "It cannot be\u2029undone at all."}, "STEER-X", "line separator"},
 		{"oversize instead", SteeringEntry{ID: "STEER-X", FindingPattern: "CMD-RM-RF", Instead: long}, "STEER-X", "exceeds 200 bytes"},
 		{"oversize why", SteeringEntry{ID: "STEER-X", FindingPattern: "CMD-RM-RF", Instead: instead, Why: long}, "STEER-X", "exceeds 200 bytes"},
 		{"instead too short to strip", SteeringEntry{ID: "STEER-X", FindingPattern: "CMD-RM-RF", Instead: "Ask the user."}, "STEER-X", "shorter than 16 bytes"},

@@ -25,6 +25,7 @@ import (
 	"strings"
 	"sync"
 	"unicode"
+	"unicode/utf16"
 	"unicode/utf8"
 
 	"gopkg.in/yaml.v3"
@@ -178,6 +179,8 @@ type SteeringIndex struct {
 	// Invalid lists what was left out: entries in order, then sources.
 	Invalid  []SteeringIssue
 	reported sync.Once
+	echoOnce sync.Once
+	echo     []string
 }
 
 // ReportInvalid passes each Invalid entry to report, the first time it is
@@ -262,25 +265,67 @@ func (x *SteeringIndex) SessionNote() string {
 	return x.note
 }
 
-// Texts returns all text an answer or note of the index can carry, longest
-// first, for echo stripping.
-func (x *SteeringIndex) Texts() []string {
+// EchoTexts returns all text an answer or note of the index can carry, in
+// each of its EchoForms, longest first, for echo stripping. It is built once.
+func (x *SteeringIndex) EchoTexts() []string {
 	if x == nil {
 		return nil
 	}
+	x.echoOnce.Do(func() {
+		var texts []string
+		for _, matcher := range x.entries {
+			texts = append(texts, matcher.entry.Instead, matcher.entry.Why, matcher.entry.Note)
+		}
+		for _, source := range x.sources {
+			texts = append(texts, source.Instead, source.Why)
+		}
+		if x.note != "" {
+			texts = append(texts, SessionNoteHeader, SessionNoteFooter)
+		}
+		x.echo = EchoForms(texts)
+	})
+	return x.echo
+}
+
+// EchoForms returns texts as written and as each is written inside a JSON
+// string, where tool-call arguments and tool results carry it: with quotes
+// and backslashes escaped, as every encoder writes them; also with <, > and
+// & escaped, as Go's encoding/json does; also with every non-ASCII rune
+// escaped, as Python's json.dumps does by default. The checks leave a text
+// nothing else an encoder escapes. Longest first, empty texts dropped.
+func EchoForms(texts []string) []string {
 	var out []string
-	for _, matcher := range x.entries {
-		out = append(out, matcher.entry.Instead, matcher.entry.Why, matcher.entry.Note)
+	for _, text := range texts {
+		if text == "" {
+			continue
+		}
+		out = append(out, text,
+			jsonStringBody(text, func(rune) bool { return false }),
+			jsonStringBody(text, func(r rune) bool { return r == '<' || r == '>' || r == '&' }),
+			jsonStringBody(text, func(r rune) bool { return r > unicode.MaxASCII }))
 	}
-	for _, source := range x.sources {
-		out = append(out, source.Instead, source.Why)
-	}
-	if x.note != "" {
-		out = append(out, SessionNoteHeader, SessionNoteFooter)
-	}
-	out = slices.DeleteFunc(out, func(text string) bool { return text == "" })
 	slices.SortFunc(out, func(a, b string) int { return cmp.Or(len(b)-len(a), strings.Compare(a, b)) })
 	return slices.Compact(out)
+}
+
+// jsonStringBody is text inside a JSON string, quotes excluded, with the
+// runes escape selects written as \u escapes.
+func jsonStringBody(text string, escape func(rune) bool) string {
+	var b strings.Builder
+	for _, r := range text {
+		switch {
+		case r == '"' || r == '\\':
+			b.WriteByte('\\')
+			b.WriteRune(r)
+		case escape(r):
+			for _, unit := range utf16.Encode([]rune{r}) {
+				fmt.Fprintf(&b, `\u%04x`, unit)
+			}
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
 }
 
 func compileSteeringIndex(rp *RulePack) *SteeringIndex {
@@ -409,8 +454,8 @@ func checkSteeringText(field, text string) string {
 		return field + " is not valid UTF-8"
 	}
 	for _, r := range text {
-		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
-			return field + " contains a control or format character"
+		if unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp) {
+			return field + " contains a control, format or line separator character"
 		}
 	}
 	if len(text) < MinSteeringTextBytes {

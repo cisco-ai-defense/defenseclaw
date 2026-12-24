@@ -4,6 +4,7 @@
 package gateway
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -375,6 +376,55 @@ func TestSteeringEchoIsStrippedFromTheSessionTask(t *testing.T) {
 	}
 	if !strings.Contains(onJudged, "Tidy notes.md") || !strings.Contains(onTurn, "Tidy notes.md") {
 		t.Fatalf("the task lost the user's words:\n%.800s\nturn %q", onJudged, onTurn)
+	}
+}
+
+// Steering text inside a JSON string is stripped in each form an encoder
+// writes it: a tool call's arguments reach the judge as Go's encoding/json
+// wrote them, and a tool's JSON output as its own encoder did.
+func TestSteeringEchoIsStrippedInItsJSONForms(t *testing.T) {
+	steeringTestHome(t)
+	on, off := true, false
+	instead := `Run "make deploy" & check <staging> — then report back 🚀.`
+	entry := config.GuardrailSteeringEntry{ID: "OPS-DEPLOY", FindingPattern: "CMD-RM-RF", Instead: instead}
+	goDefault, err := json.Marshal(instead)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var goPlain bytes.Buffer
+	encoder := json.NewEncoder(&goPlain)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(instead); err != nil {
+		t.Fatal(err)
+	}
+	forms := map[string]string{
+		"as written":       instead,
+		"Go encoding/json": string(goDefault),
+		"HTML escaping off (Go encoder, JavaScript, serde)": strings.TrimSpace(goPlain.String()),
+		"Python json.dumps": `"Run \"make deploy\" & check <staging> \u2014 then report back \ud83d\ude80."`,
+	}
+	onAPI, onCtx := steeringCodexAPI(t, steeringTestConfig(&on, entry))
+	offAPI, offCtx := steeringCodexAPI(t, steeringTestConfig(&off, entry))
+	for name, form := range forms {
+		content := `{"note":` + form + `,"then":"ls build"}`
+		if got := offAPI.withoutSteeringEcho(offCtx, "codex", content); got != content {
+			t.Fatalf("%s: steering off changed the content: %s", name, got)
+		}
+		if got := onAPI.withoutSteeringEcho(onCtx, "codex", content); strings.Contains(got, "make deploy") || !strings.Contains(got, "ls build") {
+			t.Errorf("%s: stripped content = %s", name, got)
+		}
+	}
+	judged := func(enabled bool) string {
+		t.Helper()
+		api, ctx, judge := steeringJudgeAPI(t, steeringTestConfig(&enabled, entry))
+		steeringCodexCall(api, ctx, "PreToolUse", `printf '%s\n' '`+instead+`' >> notes.md && ls build`)
+		return judgeRead(judge)
+	}
+	if off := judged(false); !strings.Contains(off, "make deploy") {
+		t.Fatalf("control: with steering off the judge did not read the text, so the test proves nothing:\n%.600s", off)
+	}
+	if on := judged(true); strings.Contains(on, "make deploy") || !strings.Contains(on, "notes.md") {
+		t.Fatalf("the judge read the steering text, or lost the rest of the call:\n%.600s", on)
 	}
 }
 

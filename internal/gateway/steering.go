@@ -17,6 +17,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
@@ -460,8 +461,8 @@ func applySteeringSentence(display string, steering steeringResult) string {
 // withoutSteeringEcho drops steering text from content the agent hands
 // back, as withoutBlockMessageEcho does the block message: a tool call,
 // tool result or reply that repeats an answer or the session note must not
-// raise a finding of its own. Each exact text is replaced by a space; the
-// rest is still scanned.
+// raise a finding of its own. Each text, as written or inside a JSON string
+// (guardrail.EchoForms), is replaced by a space; the rest is still scanned.
 func (a *APIServer) withoutSteeringEcho(ctx context.Context, connector, content string) string {
 	if content == "" {
 		return content
@@ -470,19 +471,21 @@ func (a *APIServer) withoutSteeringEcho(ctx context.Context, connector, content 
 	if index == nil {
 		return content
 	}
-	for _, text := range append(index.Texts(), steeringLeads()...) {
+	for _, text := range index.EchoTexts() {
+		content = strings.ReplaceAll(content, text, " ")
+	}
+	for _, text := range steeringLeadEchoes() {
 		content = strings.ReplaceAll(content, text, " ")
 	}
 	return content
 }
 
-// steeringLeads are the fixed sentences of the wordings, longest first.
-func steeringLeads() []string {
-	var out []string
+// steeringLeadEchoes are the fixed sentences of the wordings in their echo
+// forms, longest first.
+var steeringLeadEchoes = sync.OnceValue(func() []string {
+	var leads []string
 	for _, wording := range steeringWordings {
-		out = append(out, wording.lead, wording.stopLead)
+		leads = append(leads, wording.lead, wording.stopLead)
 	}
-	out = slices.DeleteFunc(out, func(text string) bool { return len(text) < guardrail.MinSteeringTextBytes })
-	slices.SortFunc(out, func(a, b string) int { return len(b) - len(a) })
-	return slices.Compact(out)
-}
+	return guardrail.EchoForms(slices.DeleteFunc(leads, func(text string) bool { return len(text) < guardrail.MinSteeringTextBytes }))
+})
