@@ -28,7 +28,6 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/managed"
 	observabilityredaction "github.com/defenseclaw/defenseclaw/internal/observability/redaction"
 	"github.com/defenseclaw/defenseclaw/internal/redaction"
-	"github.com/defenseclaw/defenseclaw/internal/sandboxauth"
 )
 
 const (
@@ -316,9 +315,9 @@ func jsonEqual(t *testing.T, got, want any) bool {
 	return string(gotJSON) == string(wantJSON)
 }
 
-// A managed deployment, one whose mode does not resolve, a sandbox request
-// and a non-default sink keep their answer byte for byte, and steeringFor
-// computes nothing for them.
+// A managed deployment, one whose mode does not resolve and a non-default
+// sink keep their answer byte for byte, and steeringFor computes nothing for
+// them.
 func TestSteeringExcludedDeploymentsKeepTheirAnswer(t *testing.T) {
 	steeringTestHome(t)
 	on, off := true, false
@@ -331,7 +330,6 @@ func TestSteeringExcludedDeploymentsKeepTheirAnswer(t *testing.T) {
 	type deployment struct {
 		name string
 		cfg  func(*config.Config)
-		ctx  func(context.Context) context.Context
 		set  func(t *testing.T)
 		sink redaction.SinkPolicy
 	}
@@ -351,9 +349,6 @@ func TestSteeringExcludedDeploymentsKeepTheirAnswer(t *testing.T) {
 			SetManagedEnterpriseActive(true)
 			t.Cleanup(func() { SetManagedEnterpriseActive(false) })
 		}},
-		{name: "sandbox request", ctx: func(ctx context.Context) context.Context {
-			return sandboxauth.WithRequest(ctx, sandboxauth.Binding{ID: "steer-binding", Connector: "codex"}, nil)
-		}},
 		{name: "redacting sink", sink: redaction.SinkPolicyRedact},
 	} {
 		t.Run(d.name, func(t *testing.T) {
@@ -365,11 +360,7 @@ func TestSteeringExcludedDeploymentsKeepTheirAnswer(t *testing.T) {
 				if d.cfg != nil {
 					d.cfg(cfg)
 				}
-				api, ctx := steeringCodexAPI(t, cfg)
-				if d.ctx != nil {
-					ctx = d.ctx(ctx)
-				}
-				return api, ctx
+				return steeringCodexAPI(t, cfg)
 			}
 			onAPI, onCtx := build(&on)
 			if got := onAPI.steeringFor(onCtx, "codex", steerBlock, steerable, d.sink); got.Sentence != "" || got.EntryIDs != nil {

@@ -332,6 +332,9 @@ func (a *APIServer) sandboxVerdictWithReason(
 	payload map[string]interface{},
 	resp agentHookResponse,
 ) agentHookResponse {
+	// Only a block carries its steering.
+	steering := resp.steering
+	resp.steering = steeringResult{}
 	// A verdict of destination rules alone, for destinations the user
 	// unblocked for this sandbox, is an allow: the proxy lets the sandbox
 	// reach them (#954).
@@ -379,6 +382,8 @@ func (a *APIServer) sandboxVerdictWithReason(
 				plain += " " + message
 			}
 		}
+		plain = applySteeringSentence(plain, steering)
+		resp.steering = steering
 	}
 	return a.renderSandboxVerdict(ctx, profile, req, rawBody, payload, resp, plain)
 }
@@ -441,6 +446,7 @@ func (a *APIServer) failSandboxHookClosedFor(
 	resp.WouldBlock = true
 	resp.Mode = "action"
 	resp.Findings = nil
+	resp.steering = steeringResult{}
 	defer func() {
 		if r := recover(); r != nil {
 			// The callback-free render keeps the native denial: a bare

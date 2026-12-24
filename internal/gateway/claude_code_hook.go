@@ -543,7 +543,7 @@ func (a *APIServer) evaluateClaudeCodeHook(ctx context.Context, req claudeCodeHo
 	// the reason made the block its own, and a confirmation the permission
 	// mode turned into a block keeps its next step.
 	if steersHookBlock("claudecode", req.HookEventName, action, rawActionBeforeAssets) && verdict.Reason == ruleReason {
-		if steering := a.steeringFor(ctx, "claudecode", steerBlock, verdict, sinkPolicyFor(ctx, verdict.RedactionEnabled)); steering.Sentence != "" {
+		if steering := a.steeringFor(ctx, "claudecode", hookBlockSteeringOutcome(ctx), verdict, sinkPolicyFor(ctx, verdict.RedactionEnabled)); steering.Sentence != "" {
 			resp.Reason = applySteeringSentence(resp.Reason, steering)
 			resp.ClaudeCodeOutput = claudeCodeOutput(req, resp.Action, resp.RawAction, resp.Reason, resp.AdditionalContext)
 			resp.steering = steering

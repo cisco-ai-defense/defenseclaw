@@ -124,6 +124,16 @@ func steersHookBlock(connector, event, action, rawAction string) bool {
 	return steeredHookConnectors[connector] && event == "PreToolUse" && action == "block" && rawAction == "block"
 }
 
+// hookBlockSteeringOutcome is the outcome of a PreToolUse block: a sandbox
+// verdict inside a sandbox, whose render puts the steering after the
+// sentence its parsers read (sandboxVerdictWithReason).
+func hookBlockSteeringOutcome(ctx context.Context) steeringOutcome {
+	if isSandboxHookRequest(ctx) {
+		return steerSandboxBlock
+	}
+	return steerBlock
+}
+
 // steeringSourceByFinding is the source of a block a finding marks: the
 // finding names what made the call a block, so its source steers the answer
 // even when rule findings ride along.
@@ -233,8 +243,9 @@ func (a *APIServer) foldedHookSteering(ctx context.Context, req agentHookRequest
 	if had.Sentence != "" && had.rules == nil {
 		return had
 	}
-	rules := slices.Concat(had.rules, steeringRuleIDs(&ToolInspectVerdict{DetailedFindings: added}, steerBlock))
-	return a.ruleSteeringFor(ctx, req.ConnectorName, steerBlock, rules, sinkPolicyFor(ctx, next.RedactionEnabled))
+	outcome := hookBlockSteeringOutcome(ctx)
+	rules := slices.Concat(had.rules, steeringRuleIDs(&ToolInspectVerdict{DetailedFindings: added}, outcome))
+	return a.ruleSteeringFor(ctx, req.ConnectorName, outcome, rules, sinkPolicyFor(ctx, next.RedactionEnabled))
 }
 
 // withHookSteering is resp with steering in its reason and its hook output

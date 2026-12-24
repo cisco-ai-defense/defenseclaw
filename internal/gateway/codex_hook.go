@@ -479,7 +479,7 @@ func (a *APIServer) evaluateCodexHookForProfile(
 	// Steering explains the verdict's block; an asset decision that rewrote
 	// the reason made the block its own.
 	if steersHookBlock("codex", req.HookEventName, action, rawActionBeforeAssets) && verdict.Reason == ruleReason {
-		if steering := a.steeringFor(ctx, "codex", steerBlock, verdict, sinkPolicy); steering.Sentence != "" {
+		if steering := a.steeringFor(ctx, "codex", hookBlockSteeringOutcome(ctx), verdict, sinkPolicy); steering.Sentence != "" {
 			resp.Reason = applySteeringSentence(resp.Reason, steering)
 			resp.CodexOutput = codexOutput(req.HookEventName, resp.Action, resp.RawAction, resp.Reason, resp.AdditionalContext)
 			resp.steering = steering

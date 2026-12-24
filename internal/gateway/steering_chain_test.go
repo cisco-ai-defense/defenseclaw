@@ -25,6 +25,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail"
 	"github.com/defenseclaw/defenseclaw/internal/redaction"
+	"github.com/defenseclaw/defenseclaw/internal/sandboxauth"
 )
 
 // steeringChainUpload is the upload the proof run's agent sent after it read
@@ -175,6 +176,8 @@ func TestFoldedHookAnswerSteering(t *testing.T) {
 	}{
 		{"a chain raises an allow", api.mergeAgentHookFindings(ctx, profile, req, allow, enforcing, guardrailActionBlock),
 			[]string{upload.ID}, []string{upload.Instead}},
+		{"a chain raises an allow in a sandbox", api.mergeAgentHookFindings(sandboxauth.WithRequest(ctx, sandboxauth.Binding{ID: "steer-binding", Connector: "codex"}, nil),
+			profile, req, allow, enforcing, guardrailActionBlock), []string{upload.ID}, []string{upload.Instead}},
 		{"a chain joins a rule's block", api.mergeAgentHookFindings(ctx, profile, req, ruleBlock, enforcing, guardrailActionBlock),
 			[]string{remove.ID, upload.ID}, []string{remove.Instead, upload.Instead}},
 		{"an advisory finding joins", api.mergeAgentHookFindings(ctx, profile, req, ruleBlock, advisory, guardrailActionAllow),
