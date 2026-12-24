@@ -16,128 +16,166 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/managed/cloudreg"
+	"github.com/defenseclaw/defenseclaw/internal/safefile"
 )
 
 const (
-	endpointConfigPath          = "/api/v2/defenseclaw/config"
-	endpointConfigTimeout       = 10 * time.Second
-	endpointConfigMaxBytes      = 32 << 10 // Space for 64 directives and bootstrap fields.
-	maxKillSwitchDirectives     = 64
-	maxKillSwitchSurfaceIDBytes = 306
+	endpointConfigPath     = "/api/v2/defenseclaw/config"
+	endpointConfigTimeout  = 10 * time.Second
+	endpointConfigMaxBytes = 32 << 10 // Includes optional fields sent by the Config API.
+	endpointConfigRetry    = 15 * time.Second
 )
 
 type aidEndpointConfig struct {
-	origin     string
-	generation string
-	aoProxy    string
+	origin            string
+	generation        string
+	aoProxy           string
+	unknownGeneration bool
+	invalidAOProxy    bool
 }
 
-// aidEndpointConfigResponse keeps parsed directives separate from the
-// bootstrap snapshot accepted by ConfigManager. Only bootstrap config takes
-// part in reload and cache decisions.
-type aidEndpointConfigResponse struct {
-	bootstrap  aidEndpointConfig
-	killSwitch *aidEndpointKillSwitch
+type aidEndpointGenerationState struct {
+	Origin     string `json:"origin"`
+	Generation string `json:"generation"`
 }
 
-type aidEndpointKillSwitch struct {
-	Directives []aidEndpointKillSwitchDirective `json:"directives"`
-}
-
-type aidEndpointKillSwitchDirective struct {
-	SurfaceID string `json:"surface_id"`
-	Enabled   *bool  `json:"enabled"`
-	Revision  int64  `json:"revision"`
-}
-
-func parseAIDEndpointKillSwitch(raw json.RawMessage) *aidEndpointKillSwitch {
-	var fragment aidEndpointKillSwitch
-	if len(raw) == 0 || json.Unmarshal(raw, &fragment) != nil ||
-		fragment.Directives == nil || len(fragment.Directives) > maxKillSwitchDirectives {
-		return nil
+// restoreAIDEndpointGeneration runs before the startup reconciliation. The
+// AVC overlay and polling switch still decide whether the saved value applies.
+func (m *ConfigManager) restoreAIDEndpointGeneration(dataDir string) {
+	if strings.TrimSpace(dataDir) == "" {
+		return
 	}
-	for _, directive := range fragment.Directives {
-		if strings.TrimSpace(directive.SurfaceID) == "" ||
-			len(directive.SurfaceID) > maxKillSwitchSurfaceIDBytes ||
-			strings.ContainsRune(directive.SurfaceID, 0) ||
-			directive.Enabled == nil || directive.Revision <= 0 {
-			return nil
+	dir := filepath.Join(dataDir, "aid-endpoint-config")
+	m.aidEndpointGenerationPath = filepath.Join(dir, "tenant-generation.json")
+	for _, check := range []func() error{
+		func() error { return safefile.ValidatePrivateDirectory(dir) },
+		func() error { return safefile.ValidatePrivateFile(m.aidEndpointGenerationPath) },
+	} {
+		if err := check(); err != nil {
+			if !errors.Is(err, os.ErrNotExist) {
+				fmt.Fprintln(os.Stderr, "[config] could not validate saved AI Defense tenant generation")
+			}
+			return
 		}
 	}
-	return &fragment
+	raw, err := safefile.ReadRegularFileBounded(m.aidEndpointGenerationPath, 4096)
+	var state aidEndpointGenerationState
+	if err != nil || json.Unmarshal(raw, &state) != nil ||
+		config.ValidateAIDefenseEndpoint(state.Origin) != nil ||
+		(state.Generation != "" && state.Generation != config.AIDefenseGeneration2) {
+		fmt.Fprintln(os.Stderr, "[config] could not read saved AI Defense tenant generation")
+		return
+	}
+	m.aidEndpointGeneration = &state
+	m.aidEndpointConfig.Store(&aidEndpointConfig{origin: state.Origin, generation: state.Generation})
 }
 
-func fetchAIDEndpointConfig(ctx context.Context, client *http.Client, provider cloudreg.Provider, origin string) (aidEndpointConfigResponse, error) {
+// saveAIDEndpointGeneration is called with m.mu held after runtime acceptance.
+// A failed write can be retried by the next poll without reloading the runtime.
+func (m *ConfigManager) saveAIDEndpointGeneration(snapshot *aidEndpointConfig) error {
+	if m.aidEndpointGenerationPath == "" || snapshot == nil || snapshot.unknownGeneration {
+		return nil
+	}
+	state := aidEndpointGenerationState{Origin: snapshot.origin, Generation: snapshot.generation}
+	if m.aidEndpointGeneration != nil && *m.aidEndpointGeneration == state {
+		return nil
+	}
+	raw, err := json.Marshal(state)
+	if err != nil {
+		return err
+	}
+	if err := safefile.WritePrivate(m.aidEndpointGenerationPath, raw); err != nil {
+		return err
+	}
+	m.aidEndpointGeneration = &state
+	return nil
+}
+
+func (m *ConfigManager) invalidateAIDEndpointGeneration(next *config.Config) {
+	remote := m.aidEndpointConfig.Load()
+	if remote != nil && (remote.origin != next.CiscoAIDefense.Endpoint || next.CiscoAIDefense.ConfigPollInterval() <= 0) {
+		m.aidEndpointConfig.Store(nil)
+	}
+	state := m.aidEndpointGeneration
+	if state == nil || (state.Origin == next.CiscoAIDefense.Endpoint && next.CiscoAIDefense.ConfigPollInterval() > 0) {
+		return
+	}
+	if err := os.Remove(m.aidEndpointGenerationPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+		fmt.Fprintln(os.Stderr, "[config] could not clear saved AI Defense tenant generation")
+		return
+	}
+	m.aidEndpointGeneration = nil
+}
+
+func fetchAIDEndpointConfig(ctx context.Context, client *http.Client, provider cloudreg.Provider, origin string) (aidEndpointConfig, error) {
 	requestOrigin := config.CiscoAIDefenseEndpointOrigin(origin)
 	if err := config.ValidateAIDefenseEndpoint(requestOrigin); err != nil || strings.ContainsAny(requestOrigin, "?#%") {
-		return aidEndpointConfigResponse{}, errors.New("invalid AI Defense config origin")
+		return aidEndpointConfig{}, errors.New("invalid AI Defense config origin")
 	}
 	token, err := provider.Token(ctx)
 	if err != nil || strings.TrimSpace(token) == "" {
-		return aidEndpointConfigResponse{}, errors.New("CMID token unavailable")
+		return aidEndpointConfig{}, errors.New("CMID token unavailable")
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, requestOrigin+endpointConfigPath, nil)
 	if err != nil {
-		return aidEndpointConfigResponse{}, errors.New("could not construct AI Defense config request")
+		return aidEndpointConfig{}, errors.New("could not construct AI Defense config request")
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Accept", "application/json")
 	resp, err := client.Do(req)
 	if err != nil {
-		return aidEndpointConfigResponse{}, errors.New("AI Defense config request failed")
+		return aidEndpointConfig{}, errors.New("AI Defense config request failed")
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusUnauthorized {
 		provider.Invalidate()
 	}
 	if resp.StatusCode != http.StatusOK {
-		return aidEndpointConfigResponse{}, fmt.Errorf("AI Defense config returned HTTP %d", resp.StatusCode)
+		return aidEndpointConfig{}, fmt.Errorf("AI Defense config returned HTTP %d", resp.StatusCode)
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, endpointConfigMaxBytes+1))
 	if err != nil || len(data) > endpointConfigMaxBytes {
-		return aidEndpointConfigResponse{}, errors.New("could not read bounded AI Defense config response")
+		return aidEndpointConfig{}, errors.New("could not read bounded AI Defense config response")
 	}
-	var wire struct {
-		TenantType string          `json:"tenant_type"`
-		AOProxy    string          `json:"otlp_endpoint"`
-		KillSwitch json.RawMessage `json:"kill_switch"`
-	}
-	if err := json.Unmarshal(data, &wire); err != nil {
-		return aidEndpointConfigResponse{}, errors.New("invalid AI Defense config response")
+	var wire map[string]json.RawMessage
+	if err := json.Unmarshal(data, &wire); err != nil || wire == nil {
+		return aidEndpointConfig{}, errors.New("invalid AI Defense config response")
 	}
 	result := aidEndpointConfig{origin: origin}
-	switch wire.TenantType {
+	var tenant string
+	_ = json.Unmarshal(wire["tenant_type"], &tenant)
+	switch tenant {
 	case "AID_1_0":
 	case "AID_2_0":
 		result.generation = config.AIDefenseGeneration2
 	default:
-		return aidEndpointConfigResponse{}, errors.New("unrecognized AI Defense tenant type")
+		result.unknownGeneration = true
 	}
-	if result.generation == config.AIDefenseGeneration2 && wire.AOProxy != "" {
-		proxy, err := url.Parse(wire.AOProxy)
-		if err != nil || !strings.HasSuffix(strings.ToLower(proxy.Hostname()), ".cisco.com") {
-			return aidEndpointConfigResponse{}, errors.New("invalid AI Defense OTEL proxy origin")
+	if raw, supplied := wire["otlp_endpoint"]; supplied && tenant != "AID_1_0" {
+		var endpoint *string
+		if err := json.Unmarshal(raw, &endpoint); err != nil || endpoint == nil {
+			result.invalidAOProxy = true
+		} else if *endpoint != "" {
+			proxy, err := url.Parse(*endpoint)
+			var validated config.CiscoAIDefenseConfig
+			if err == nil && strings.HasSuffix(strings.ToLower(proxy.Hostname()), ".cisco.com") {
+				validated.SetAOProxyEndpoint(*endpoint)
+			}
+			result.aoProxy = validated.AOProxyEndpoint()
+			result.invalidAOProxy = result.aoProxy == ""
 		}
-		var validated config.CiscoAIDefenseConfig
-		validated.SetAOProxyEndpoint(wire.AOProxy)
-		if validated.AOProxyEndpoint() == "" {
-			return aidEndpointConfigResponse{}, errors.New("invalid AI Defense OTEL proxy origin")
-		}
-		result.aoProxy = validated.AOProxyEndpoint()
 	}
-	response := aidEndpointConfigResponse{bootstrap: result}
-	if result.generation == config.AIDefenseGeneration2 {
-		response.killSwitch = parseAIDEndpointKillSwitch(wire.KillSwitch)
-	}
-	return response, nil
+	return result, nil
 }
 
 func (m *ConfigManager) applyAIDEndpointConfig(next *config.Config, env config.EnvConfig) {
@@ -146,7 +184,7 @@ func (m *ConfigManager) applyAIDEndpointConfig(next *config.Config, env config.E
 		next.CiscoAIDefense.ConfigPollInterval() <= 0 || remote.origin != next.CiscoAIDefense.Endpoint {
 		return
 	}
-	if !env.AIDefenseGenerationSet {
+	if !env.AIDefenseGenerationSet && !remote.unknownGeneration {
 		next.CiscoAIDefense.SetAIDefenseGeneration(remote.generation)
 	}
 	if !env.AOProxyEndpointSet {
@@ -157,30 +195,49 @@ func (m *ConfigManager) applyAIDEndpointConfig(next *config.Config, env config.E
 func (s *Sidecar) runAIDEndpointConfigPoller(ctx context.Context) {
 	m := s.configMgr
 	client := &http.Client{Timeout: endpointConfigTimeout, CheckRedirect: refuseInspectRedirect}
+	interval := m.Current().CiscoAIDefense.ConfigPollInterval()
+	if interval > 0 && m.Current().SecureClientIntegration() && !m.EnvConfigRejected() {
+		waitAIDEndpointPoll(ctx, m.aidEndpointConfigWake,
+			time.Nanosecond+time.Duration(rand.Int64N(int64(min(5*time.Second, interval/10))+1)))
+	}
+	backoff := endpointConfigRetry
 	for ctx.Err() == nil {
 		current := m.Current()
-		interval := current.CiscoAIDefense.ConfigPollInterval()
+		interval = current.CiscoAIDefense.ConfigPollInterval()
+		delay := time.Duration(0)
 		if current.SecureClientIntegration() && interval > 0 && !m.EnvConfigRejected() {
-			s.pollAIDEndpointConfig(ctx, client, current.CiscoAIDefense.Endpoint)
-		}
-		if interval <= 0 {
-			select {
-			case <-ctx.Done():
-			case <-m.aidEndpointConfigWake:
+			delay = interval
+			if s.pollAIDEndpointConfig(ctx, client, current.CiscoAIDefense.Endpoint) {
+				backoff = endpointConfigRetry
+			} else {
+				delay = min(interval, backoff)
+				backoff = min(interval, 2*delay)
 			}
-			continue
+			delay -= time.Duration(rand.Int64N(int64(delay/10) + 1))
 		}
-		timer := time.NewTimer(interval)
-		select {
-		case <-ctx.Done():
-		case <-m.aidEndpointConfigWake:
-		case <-timer.C:
+		if waitAIDEndpointPoll(ctx, m.aidEndpointConfigWake, delay) {
+			backoff = endpointConfigRetry
 		}
-		timer.Stop()
 	}
 }
 
-func (s *Sidecar) pollAIDEndpointConfig(ctx context.Context, client *http.Client, origin string) {
+func waitAIDEndpointPoll(ctx context.Context, wake <-chan struct{}, delay time.Duration) bool {
+	var due <-chan time.Time
+	if delay > 0 {
+		timer := time.NewTimer(delay)
+		defer timer.Stop()
+		due = timer.C
+	}
+	select {
+	case <-ctx.Done():
+	case <-due:
+	case <-wake:
+		return true
+	}
+	return false
+}
+
+func (s *Sidecar) pollAIDEndpointConfig(ctx context.Context, client *http.Client, origin string) bool {
 	m := s.configMgr
 	m.mu.Lock()
 	epoch := m.aidEndpointConfigEpoch
@@ -189,24 +246,27 @@ func (s *Sidecar) pollAIDEndpointConfig(ctx context.Context, client *http.Client
 	defer cancel()
 	provider, err := s.ensureCMIDProvider(requestCtx)
 	if err != nil {
-		return
+		return false
 	}
 	result, err := fetchAIDEndpointConfig(requestCtx, client, provider, origin)
 	if err != nil {
 		if ctx.Err() == nil {
 			fmt.Fprintf(os.Stderr, "[config] AI Defense endpoint config poll failed: %v\n", err)
 		}
-		return
+		return false
 	}
-	activated, err := m.acceptAIDEndpointConfig(ctx, result.bootstrap, epoch)
-	if err != nil {
-		return
+	if result.invalidAOProxy {
+		fmt.Fprintln(os.Stderr, "[config] invalid otlp_endpoint in AI Defense endpoint config: API proxy discarded")
+	}
+	activated, err := m.acceptAIDEndpointConfig(ctx, result, epoch)
+	if err != nil && ctx.Err() == nil {
+		fmt.Fprintf(os.Stderr, "[config] could not apply AI Defense endpoint config: %v\n", err)
 	}
 	if activated {
 		// The provider observes device identity only after the 2.0 gate is active.
-		// The cached token can resolve inventory before the next poll or hook.
 		_, _ = provider.Token(requestCtx)
 	}
+	return err == nil
 }
 
 // acceptAIDEndpointConfig publishes and applies a response in one reload
@@ -222,19 +282,26 @@ func (m *ConfigManager) acceptAIDEndpointConfig(ctx context.Context, result aidE
 		return false, nil
 	}
 	previous := m.aidEndpointConfig.Load()
-	// An omitted OTLP endpoint means keep the current setting in the API
-	// contract. Retain only an accepted proxy from this same origin; AVC
-	// overrides still take precedence when the snapshot is applied.
-	if result.aoProxy == "" && previous != nil && previous.origin == result.origin {
-		result.aoProxy = previous.aoProxy
+	if previous != nil && previous.origin == result.origin {
+		if result.unknownGeneration {
+			result.generation = previous.generation
+			result.unknownGeneration = previous.unknownGeneration
+		}
+		// Absence keeps the last good proxy. An explicitly invalid proxy
+		// clears the API value without affecting the tenant generation.
+		if result.aoProxy == "" && !result.invalidAOProxy {
+			result.aoProxy = previous.aoProxy
+		}
 	}
+	result.invalidAOProxy = false
 	if previous != nil && *previous == result {
-		return false, nil
+		return false, m.saveAIDEndpointGeneration(previous)
 	}
 	m.aidEndpointConfig.Store(&result)
 	if err := m.reloadLocked(ctx, "aid_endpoint_config", false, nil); err != nil {
 		m.aidEndpointConfig.Store(previous)
 		return false, err
 	}
-	return !current.AIDefense2() && m.Current().AIDefense2(), nil
+	activated := !current.AIDefense2() && m.Current().AIDefense2()
+	return activated, m.saveAIDEndpointGeneration(m.aidEndpointConfig.Load())
 }

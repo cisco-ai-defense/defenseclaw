@@ -1266,7 +1266,7 @@ def _set_aside_newer_keys_locked(version: str) -> None:
     )
     held = os.path.join(_data_home(), SET_ASIDE_FILE)
     try:
-        from defenseclaw.config_writer import ACTOR_MIGRATION, Change, apply
+        from defenseclaw.config_writer import ACTOR_MIGRATION, Change, ConfigRollbackError, apply
     except Exception as exc:  # noqa: BLE001 - a broken install: say what to remove by hand
         raise ShimError(f"{stop} (the keys could not be set aside: {exc})") from None
     previous: bytes | None = None
@@ -1338,7 +1338,9 @@ def _set_aside_newer_keys_locked(version: str) -> None:
             expect_sha256=hashlib.sha256(config_body).hexdigest(),
             path=config,
         )
-    except Exception as exc:  # noqa: BLE001 - config.yaml is unchanged; so is the record
+    except ConfigRollbackError as exc:
+        raise ShimError(f"{stop} (config recovery failed; settings remain saved in {held}: {exc})") from None
+    except Exception as exc:  # noqa: BLE001 - keep the preceding record after a clean rollback
         try:
             if previous is None:
                 os.remove(held)

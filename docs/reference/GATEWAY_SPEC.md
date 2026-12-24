@@ -63,14 +63,18 @@ not a claim that all behavior is contained in one file.
 The config request is `GET /api/v2/defenseclaw/config` on the inspection
 origin, authenticated with the CMID bearer credential. The response contains
 `tenant_type` (`AID_1_0` or `AID_2_0`) and an optional `otlp_endpoint` origin.
-AI Defense 2.0 responses may also carry `kill_switch.directives` with
-`surface_id`, `enabled`, and `revision`. The decoder preserves explicit
-`enabled: false` and ignores a malformed optional fragment. Parsed directives
-are transient and stay outside the bootstrap cache, config reload, and
-Emergency Stop enforcement.
+The gateway applies the two fields independently. A missing or unrecognized
+tenant type retains the previous generation. An omitted proxy retains the
+previously accepted API proxy for the same origin. An invalid proxy clears
+the API proxy and leaves the generation independently eligible. Explicit AVC
+values take precedence.
 
-An omitted proxy retains the previously accepted API proxy for the same origin;
-it never carries a proxy across an origin change. AVC overrides still win.
+The gateway saves the accepted generation for the current origin to private
+state under the data directory. Only a changed generation or origin requires
+a write. Startup reconciliation can restore it before the first poll. The
+API proxy is kept in memory. Failed polls retry after a short exponential
+backoff capped at the configured interval. Polling has startup and interval
+jitter, and a recovered AVC file wakes the poller.
 
 Endpoint configuration is fetched outside the configuration reload lock.
 Publishing the bootstrap snapshot, checking the current origin and polling
@@ -80,7 +84,7 @@ failed poll reload's rollback. Responses from requests that crossed an origin
 or polling-interval change are discarded, including a disable/re-enable cycle.
 
 Disabling polling removes the API-derived generation and AO proxy from the
-runtime and clears the cached response, even when AVC's file is missing or rejected.
+runtime and clears the cached response and saved generation, even when AVC's file is missing or rejected.
 The last accepted explicit AVC values and endpoint remain in effect.
 Re-enabling polling requires a fresh response before API-derived values apply.
 

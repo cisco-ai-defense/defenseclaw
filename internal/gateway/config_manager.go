@@ -232,7 +232,9 @@ type ConfigManager struct {
 	aidEndpointConfig     atomic.Pointer[aidEndpointConfig]
 	aidEndpointConfigWake chan struct{}
 	// Guarded by mu; invalidates requests spanning an origin or interval change.
-	aidEndpointConfigEpoch uint64
+	aidEndpointConfigEpoch    uint64
+	aidEndpointGenerationPath string
+	aidEndpointGeneration     *aidEndpointGenerationState
 	// Guarded by mu; retains trusted AVC values before the API overlay.
 	lastAcceptedAIDEnvConfig config.EnvConfig
 	// emergencyStopDir and emergencyStopOnChange watch the Emergency Stop state
@@ -1562,6 +1564,7 @@ func (m *ConfigManager) reloadLocked(ctx context.Context, reason string, assets 
 		}
 	}
 
+	wasRejected := m.EnvConfigRejected()
 	oldCfg := m.Current()
 	next, source, err := m.loadStableCandidate(ctx)
 	// The candidate's inline scanner key applies only once it is accepted.
@@ -1791,6 +1794,24 @@ func (m *ConfigManager) reloadLocked(ctx context.Context, reason string, assets 
 			next.CiscoAIDefense.SetAOProxyEndpoint(lastAccepted.AOProxyEndpoint)
 		}
 	}
+	defer func() {
+		if !next.SecureClientIntegration() {
+			return
+		}
+		if reloadErr != nil {
+			if wasRejected {
+				m.envConfigRejected.Store(true)
+			}
+			return
+		}
+		m.invalidateAIDEndpointGeneration(next)
+		if wasRejected && !m.EnvConfigRejected() {
+			select {
+			case m.aidEndpointConfigWake <- struct{}{}:
+			default:
+			}
+		}
+	}()
 	// managed_enterprise: carry boot-time-derived runtime Gateway
 	// fields forward onto the freshly-loaded snapshot BEFORE we diff.
 	// Extracted into preserveManagedGatewayRuntimeFields so tests can
@@ -2089,10 +2110,6 @@ func (m *ConfigManager) reloadLocked(ctx context.Context, reason string, assets 
 	if oldCfg != nil && (oldCfg.CiscoAIDefense.Endpoint != next.CiscoAIDefense.Endpoint ||
 		oldCfg.CiscoAIDefense.ConfigPollInterval() != next.CiscoAIDefense.ConfigPollInterval()) {
 		m.aidEndpointConfigEpoch++
-		if remote := m.aidEndpointConfig.Load(); remote != nil &&
-			(remote.origin != next.CiscoAIDefense.Endpoint || next.CiscoAIDefense.ConfigPollInterval() <= 0) {
-			m.aidEndpointConfig.CompareAndSwap(remote, nil)
-		}
 		select {
 		case m.aidEndpointConfigWake <- struct{}{}:
 		default:

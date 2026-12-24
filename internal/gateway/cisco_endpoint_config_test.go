@@ -12,13 +12,13 @@ package gateway
 
 import (
 	"context"
-	"encoding/json"
+	"errors"
+
 	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -35,39 +35,18 @@ func (endpointConfigTestProvider) Invalidate()                           {}
 
 func TestFetchAIDEndpointConfig(t *testing.T) {
 	const proxy = "https://otel.example.cisco.com"
-	engage, release := true, false
 	for _, tc := range []struct {
 		name, body, generation, aoProxy string
-		reject                          bool
-		killSwitch                      *aidEndpointKillSwitch
+		unknownTenant, invalidProxy     bool
 	}{
 		{name: "AID 2.0", body: `{"tenant_type":"AID_2_0","otlp_endpoint":"https://otel.example.cisco.com"}`, generation: config.AIDefenseGeneration2, aoProxy: proxy},
-		{name: "AID 2.0 without AO", body: `{"tenant_type":"AID_2_0"}`, generation: config.AIDefenseGeneration2},
-		{
-			name:       "AID 2.0 parses engage and explicit release",
-			body:       `{"tenant_type":"AID_2_0","kill_switch":{"directives":[{"surface_id":"agent-1","enabled":true,"revision":3},{"surface_id":"agent-2","enabled":false,"revision":9007199254740993}]}}`,
-			generation: config.AIDefenseGeneration2,
-			killSwitch: &aidEndpointKillSwitch{Directives: []aidEndpointKillSwitchDirective{
-				{SurfaceID: "agent-1", Enabled: &engage, Revision: 3},
-				{SurfaceID: "agent-2", Enabled: &release, Revision: 9007199254740993},
-			}},
-		},
-		{
-			name: "AID 2.0 parses an empty list", body: `{"tenant_type":"AID_2_0","kill_switch":{"directives":[]}}`,
-			generation: config.AIDefenseGeneration2, killSwitch: &aidEndpointKillSwitch{Directives: []aidEndpointKillSwitchDirective{}},
-		},
-		{
-			name: "malformed fragment preserves bootstrap", body: `{"tenant_type":"AID_2_0","otlp_endpoint":"https://otel.example.cisco.com","kill_switch":false}`,
-			generation: config.AIDefenseGeneration2, aoProxy: proxy,
-		},
-		{
-			name: "missing enabled does not imply release", body: `{"tenant_type":"AID_2_0","kill_switch":{"directives":[{"surface_id":"agent-1","revision":3}]}}`,
-			generation: config.AIDefenseGeneration2,
-		},
-		{name: "AID 1.0", body: `{"tenant_type":"AID_1_0","kill_switch":{"directives":[{"surface_id":"agent-1","enabled":true,"revision":3}]}}`},
-		{name: "unknown type", body: `{"tenant_type":"2"}`, reject: true},
-		{name: "loopback proxy", body: `{"tenant_type":"AID_2_0","otlp_endpoint":"http://localhost:4318"}`, reject: true},
-		{name: "cleartext proxy", body: `{"tenant_type":"AID_2_0","otlp_endpoint":"http://otel.example.cisco.com"}`, reject: true},
+		{name: "AID 1.0", body: `{"tenant_type":"AID_1_0"}`},
+		{name: "unknown tenant", body: `{"tenant_type":"2"}`, unknownTenant: true},
+		{name: "missing tenant with valid proxy", body: `{"otlp_endpoint":"https://otel.example.cisco.com"}`, unknownTenant: true, aoProxy: proxy},
+		{name: "wrong tenant type with valid proxy", body: `{"tenant_type":2,"otlp_endpoint":"https://otel.example.cisco.com"}`, unknownTenant: true, aoProxy: proxy},
+		{name: "cleartext proxy", body: `{"tenant_type":"AID_2_0","otlp_endpoint":"http://evil.example"}`, generation: config.AIDefenseGeneration2, invalidProxy: true},
+		{name: "invalid proxy type", body: `{"tenant_type":"AID_2_0","otlp_endpoint":false}`, generation: config.AIDefenseGeneration2, invalidProxy: true},
+		{name: "extra fields are ignored", body: `{"tenant_type":"AID_2_0","kill_switch":{"directives":[]}}`, generation: config.AIDefenseGeneration2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			client := &http.Client{Transport: ciscoRoundTripFunc(func(r *http.Request) (*http.Response, error) {
@@ -77,106 +56,125 @@ func TestFetchAIDEndpointConfig(t *testing.T) {
 				}
 				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(tc.body))}, nil
 			})}
-			got, err := fetchAIDEndpointConfig(t.Context(), client, endpointConfigTestProvider{}, "https://inspect.example.cisco.com")
-			if (err != nil) != tc.reject {
-				t.Fatalf("fetch error = %v, want rejection %v", err, tc.reject)
+			const origin = "https://inspect.example.cisco.com"
+			got, err := fetchAIDEndpointConfig(t.Context(), client, endpointConfigTestProvider{}, origin)
+			want := aidEndpointConfig{
+				origin: origin, generation: tc.generation, aoProxy: tc.aoProxy,
+				unknownGeneration: tc.unknownTenant, invalidAOProxy: tc.invalidProxy,
 			}
-			if got.bootstrap.generation != tc.generation || got.bootstrap.aoProxy != tc.aoProxy {
-				t.Fatalf("bootstrap config = %+v", got.bootstrap)
-			}
-			if !reflect.DeepEqual(got.killSwitch, tc.killSwitch) {
-				t.Errorf("kill-switch config = %+v, want %+v", got.killSwitch, tc.killSwitch)
+			if err != nil || got != want {
+				t.Fatalf("config = %+v, err = %v, want %+v", got, err, want)
 			}
 		})
 	}
 }
 
 func TestFetchAIDEndpointConfigResponseSize(t *testing.T) {
-	const proxy = "https://otel.example.cisco.com"
-	cmid := strings.Repeat("a", 128)
-	productSuffix := strings.Repeat("b", 118)
-	directives := make([]aidEndpointKillSwitchDirective, 64)
-	for i := range directives {
-		enabled := i%2 == 0
-		directives[i] = aidEndpointKillSwitchDirective{
-			SurfaceID: fmt.Sprintf("urn:cisco:defenseclaw:v1:cmid:%s:product:example.%s%02d", cmid, productSuffix, i),
-			Enabled:   &enabled,
-			Revision:  9007199254740993 + int64(i),
+	const prefix = `{"tenant_type":"AID_2_0","extra":"`
+	const suffix = `"}`
+	for _, size := range []int{endpointConfigMaxBytes, endpointConfigMaxBytes + 1} {
+		body := prefix + strings.Repeat("x", size-len(prefix)-len(suffix)) + suffix
+		client := &http.Client{Transport: ciscoRoundTripFunc(func(*http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
+		})}
+		result, err := fetchAIDEndpointConfig(t.Context(), client, endpointConfigTestProvider{}, "https://inspect.example.cisco.com")
+		if size == endpointConfigMaxBytes+1 {
+			if err == nil {
+				t.Fatal("oversized config response accepted")
+			}
+		} else if err != nil || result.generation != config.AIDefenseGeneration2 {
+			t.Fatalf("config within size limit was not accepted: %+v %v", result, err)
 		}
 	}
-	killSwitch := aidEndpointKillSwitch{Directives: directives}
-	payload, err := json.Marshal(map[string]any{
-		"tenant_type":   "AID_2_0",
-		"otlp_endpoint": proxy,
-		"kill_switch":   killSwitch,
-	})
-	if err != nil {
+}
+
+func TestAIDEndpointConfigGenerationPersistsAcrossFailedStartupPoll(t *testing.T) {
+	m, _, _ := newAIDEndpointConfigManager(t)
+	dataDir := t.TempDir()
+	m.restoreAIDEndpointGeneration(dataDir)
+	origin := m.Current().CiscoAIDefense.Endpoint
+	initial := aidEndpointConfig{origin: origin, generation: config.AIDefenseGeneration2, aoProxy: "https://otel.example.cisco.com"}
+	if _, err := m.acceptAIDEndpointConfig(t.Context(), initial, 0); err != nil {
 		t.Fatal(err)
 	}
-	if len(payload) <= 16<<10 {
-		t.Fatalf("response is %d bytes, want more than the former 16 KiB limit", len(payload))
+	restarted, _, _ := newAIDEndpointConfigManager(t)
+	restarted.restoreAIDEndpointGeneration(dataDir)
+	if err := restarted.Reload(t.Context(), "startup"); err != nil {
+		t.Fatal(err)
 	}
+	client := &http.Client{Transport: ciscoRoundTripFunc(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusServiceUnavailable, Body: http.NoBody}, nil
+	})}
+	sidecar := &Sidecar{configMgr: restarted, cmidProviderInst: endpointConfigTestProvider{}}
+	if sidecar.pollAIDEndpointConfig(t.Context(), client, origin) {
+		t.Fatal("unavailable API reported success")
+	}
+	if current := restarted.Current(); !current.AIDefense2() || current.CiscoAIDefense.AOProxyEndpoint() != "" {
+		t.Fatalf("restart: aid2=%v proxy=%q", current.AIDefense2(), current.CiscoAIDefense.AOProxyEndpoint())
+	}
+	if _, err := restarted.acceptAIDEndpointConfig(t.Context(), aidEndpointConfig{origin: origin}, 0); err != nil {
+		t.Fatal(err)
+	}
+	restarted3, _, _ := newAIDEndpointConfigManager(t)
+	restarted3.restoreAIDEndpointGeneration(dataDir)
+	if got := restarted3.aidEndpointConfig.Load(); got == nil || got.generation != "" {
+		t.Fatalf("AID 1.0 response did not replace saved generation: %+v", got)
+	}
+}
 
-	const bootstrapOnly = `{"tenant_type":"AID_2_0"}`
-	for _, tc := range []struct {
-		name, body string
-		reject     bool
+func TestAIDEndpointConfigInvalidatesSavedGeneration(t *testing.T) {
+	for _, change := range []struct {
+		name string
+		yaml string
 	}{
-		{name: "64 long surface IDs", body: string(payload)},
-		{name: "over limit", body: bootstrapOnly + strings.Repeat(" ", endpointConfigMaxBytes+1-len(bootstrapOnly)), reject: true},
+		{"polling disabled", "cisco_ai_defense:\n  config_poll_interval_seconds: 0\n"},
+		{"origin changed", "cisco_ai_defense:\n  endpoint: https://other.example.cisco.com\n"},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			client := &http.Client{Transport: ciscoRoundTripFunc(func(*http.Request) (*http.Response, error) {
-				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(tc.body))}, nil
-			})}
-			got, err := fetchAIDEndpointConfig(t.Context(), client, endpointConfigTestProvider{}, "https://inspect.example.cisco.com")
-			if tc.reject {
-				if err == nil {
-					t.Fatal("accepted a response larger than the configured size limit")
-				}
-				return
-			}
-			if err != nil {
+		t.Run(change.name, func(t *testing.T) {
+			m, path, raw := newAIDEndpointConfigManager(t)
+			m.restoreAIDEndpointGeneration(t.TempDir())
+			result := aidEndpointConfig{origin: m.Current().CiscoAIDefense.Endpoint, generation: config.AIDefenseGeneration2}
+			if _, err := m.acceptAIDEndpointConfig(t.Context(), result, 0); err != nil {
 				t.Fatal(err)
 			}
-			if got.bootstrap.generation != config.AIDefenseGeneration2 || got.bootstrap.aoProxy != proxy {
-				t.Fatalf("unexpected bootstrap config: %+v", got.bootstrap)
+			if err := os.WriteFile(path, append(raw, []byte("\n"+change.yaml)...), 0o600); err != nil {
+				t.Fatal(err)
 			}
-			if !reflect.DeepEqual(got.killSwitch, &killSwitch) {
-				t.Fatal("kill-switch directives did not round-trip")
+			if err := m.Reload(t.Context(), change.name); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Stat(m.aidEndpointGenerationPath); !errors.Is(err, os.ErrNotExist) ||
+				m.aidEndpointConfig.Load() != nil || m.Current().AIDefense2() {
+				t.Fatalf("saved API generation survived invalidation: stat=%v aid2=%v", err, m.Current().AIDefense2())
 			}
 		})
 	}
 }
 
-func TestAIDEndpointConfigKillSwitchDoesNotReload(t *testing.T) {
-	m, _, _ := newAIDEndpointConfigManager(t)
-	bootstrap := aidEndpointConfig{origin: m.Current().CiscoAIDefense.Endpoint, generation: config.AIDefenseGeneration2}
-	if _, err := m.acceptAIDEndpointConfig(t.Context(), bootstrap, 0); err != nil {
+func TestAIDEndpointConfigRecoveryWakesPoller(t *testing.T) {
+	m, path, _ := newAIDEndpointConfigManager(t)
+	t.Setenv("DEFENSECLAW_ENV_CONFIG_SKIP_TRUST", "1")
+	envPath := filepath.Join(filepath.Dir(path), "env_config.json")
+	m.SetEnvConfigPath(envPath)
+	m.aidEndpointConfigWake = make(chan struct{}, 1)
+	if err := os.WriteFile(envPath, []byte("invalid"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	before := m.aidEndpointConfig.Load()
-	if before == nil {
-		t.Fatal("initial bootstrap config was not accepted")
+	_ = m.Reload(t.Context(), "invalid_avc")
+	if !m.EnvConfigRejected() {
+		t.Fatal("malformed AVC config was not rejected")
 	}
-	m.applySnapshot = func(context.Context, *config.Config, *config.Config, ConfigDiff, configReloadSource) error {
-		t.Error("kill-switch fragment caused a runtime reload")
-		return nil
+	body := fmt.Sprintf(`{"cisco_ai_defense_endpoint":%q}`, m.Current().CiscoAIDefense.Endpoint)
+	if err := os.WriteFile(envPath, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
 	}
-
-	fetched := false
-	client := &http.Client{Transport: ciscoRoundTripFunc(func(*http.Request) (*http.Response, error) {
-		fetched = true
-		const body = `{"tenant_type":"AID_2_0","kill_switch":{"directives":[{"surface_id":"agent-1","enabled":true,"revision":3}]}}`
-		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
-	})}
-	sidecar := &Sidecar{configMgr: m, cmidProviderInst: endpointConfigTestProvider{}}
-	sidecar.pollAIDEndpointConfig(t.Context(), client, bootstrap.origin)
-	if !fetched {
-		t.Fatal("config endpoint was not polled")
+	if err := m.Reload(t.Context(), "valid_avc_same_origin"); err != nil {
+		t.Fatal(err)
 	}
-	if m.aidEndpointConfig.Load() != before {
-		t.Fatal("kill-switch fragment changed the cached bootstrap config")
+	select {
+	case <-m.aidEndpointConfigWake:
+	default:
+		t.Fatal("recovery at the same origin did not wake the API poller")
 	}
 }
 
@@ -531,19 +529,22 @@ func TestAIDEndpointConfigOmittedProxyRetainsCurrent(t *testing.T) {
 	}
 	s := &Sidecar{configMgr: m, cmidProviderInst: endpointConfigTestProvider{}}
 	for _, response := range []struct {
-		body string
-		aid2 bool
+		body  string
+		aid2  bool
+		proxy string
 	}{
-		{`{"tenant_type":"AID_2_0","future_setting":true}`, true},
-		{`{"tenant_type":"AID_1_0"}`, false},
-		{`{"tenant_type":"AID_2_0"}`, true},
+		{`{"tenant_type":"AID_2_0","future_setting":true}`, true, proxy},
+		{`{"tenant_type":"AID_1_0"}`, false, proxy},
+		{`{"tenant_type":"AID_2_0"}`, true, proxy},
+		{`{"tenant_type":"AID_2_0","otlp_endpoint":"http://evil.example"}`, true, ""},
+		{`{"tenant_type":false}`, true, ""},
 	} {
 		client := &http.Client{Transport: ciscoRoundTripFunc(func(r *http.Request) (*http.Response, error) {
 			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(response.body))}, nil
 		})}
 		s.pollAIDEndpointConfig(t.Context(), client, origin)
 		cfg := m.Current()
-		if cfg.AIDefense2() != response.aid2 || cfg.CiscoAIDefense.AOProxyEndpoint() != proxy {
+		if cfg.AIDefense2() != response.aid2 || cfg.CiscoAIDefense.AOProxyEndpoint() != response.proxy {
 			t.Fatalf("response %s changed retained proxy or tenant generation: aid2=%v proxy=%q", response.body, cfg.AIDefense2(), cfg.CiscoAIDefense.AOProxyEndpoint())
 		}
 	}

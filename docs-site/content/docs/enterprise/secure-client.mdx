@@ -308,7 +308,10 @@ an optional HTTPS OTEL proxy origin in `otlp_endpoint`.
 
 When AVC provides `env_config.json`, its inspection origin and any
 tenant-generation or proxy settings it supplies take precedence.
-A failed poll preserves the last accepted API response for the current origin.
+Failed requests retry within the configured interval. The most recent accepted
+tenant generation for the current origin is available after a gateway restart.
+The API proxy stays in memory. An invalid proxy drops the API proxy for that
+origin while a valid tenant generation still takes effect.
 If a successful response omits `otlp_endpoint`, the gateway keeps the previously
 accepted API proxy for that origin.
 

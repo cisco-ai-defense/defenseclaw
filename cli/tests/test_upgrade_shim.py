@@ -3986,3 +3986,97 @@ def test_set_aside_record_serializes_concurrent_transactions(
     else:
         assert current["config_poll_interval_seconds"] == 300
         assert not held.exists()
+
+def test_set_aside_round_trip_preserves_zero_poll_interval(home: Path) -> None:
+    from defenseclaw import migrations
+
+    path = home / "config.yaml"
+    path.write_text("config_version: 9\ncisco_ai_defense:\n  config_poll_interval_seconds: 0\n", encoding="utf-8")
+    held = _set_aside(home)
+    upgrade_shim._set_aside_newer_keys("1.0.13")
+    assert json.loads(held.read_text(encoding="utf-8"))["keys"][upgrade_shim.ENDPOINT_CONFIG_POLL_INTERVAL_KEY] == 0
+    migrations._restore_set_aside_keys(str(home), str(path))
+    assert yaml.safe_load(path.read_text(encoding="utf-8"))["cisco_ai_defense"]["config_poll_interval_seconds"] == 0
+    assert not held.exists()
+
+
+def test_set_aside_keeps_poll_interval_when_config_rollback_fails(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from defenseclaw import config_writer
+
+    path = home / "config.yaml"
+    initial = b"config_version: 9\ncisco_ai_defense:\n  config_poll_interval_seconds: 0\n"
+    path.write_bytes(initial)
+    original_write = config_writer._write_durable
+
+    def fail_restore(target: str, data: bytes, mode: int) -> None:
+        if data == initial:
+            raise OSError("injected restore error")
+        original_write(target, data, mode)
+
+    def fail_generation(*args: object) -> None:
+        raise OSError("injected generation error")
+
+    monkeypatch.setattr(config_writer, "_write_durable", fail_restore)
+    monkeypatch.setattr(config_writer, "record_generation", fail_generation)
+    with pytest.raises(upgrade_shim.ShimError, match="settings remain saved"):
+        upgrade_shim._set_aside_newer_keys("1.0.13")
+    assert "config_poll_interval_seconds" not in path.read_text(encoding="utf-8")
+    assert json.loads(_set_aside(home).read_text(encoding="utf-8"))["keys"][
+        upgrade_shim.ENDPOINT_CONFIG_POLL_INTERVAL_KEY
+    ] == 0
+
+def test_restore_profile_assignment_preserves_concurrent_edit(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from defenseclaw import config_writer, migrations
+
+    path = home / "config.yaml"
+    path.write_text(_assignments_config([_ENG_GROUPS]), encoding="utf-8")
+    held = _set_aside(home)
+    record = {"version": 1, "for": "1.0.9", "keys": {}, "assignments": [
+        {"index": 0, "profile": "ci", "value": _CI_ONLY},
+    ]}
+    held.write_text(json.dumps(record), encoding="utf-8")
+    latest = _assignments_config([_ENG_USERS])
+    apply = config_writer.apply
+
+    def edit_before_apply(*args: object, **kwargs: object) -> config_writer.WriteResult:
+        path.write_text(latest, encoding="utf-8")
+        return apply(*args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(config_writer, "apply", edit_before_apply)
+        migrations._restore_set_aside_keys(str(home), str(path))
+
+    assert path.read_text(encoding="utf-8") == latest
+    assert json.loads(held.read_text(encoding="utf-8"))["assignments"] == record["assignments"]
+
+
+def test_restore_fallback_advances_config_digest_after_committing(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from defenseclaw import config_writer, migrations
+
+    path = home / "config.yaml"
+    path.write_text("config_version: 9\n", encoding="utf-8")
+    held = _set_aside(home)
+    keys = {upgrade_shim.ENDPOINT_CONFIG_POLL_INTERVAL_KEY: 0, "ai_discovery.skill_scan": {"enabled": False}}
+    held.write_text(json.dumps({"version": 1, "for": "1.0.9", "keys": keys}), encoding="utf-8")
+    apply = config_writer.apply
+    groups = []
+
+    def reject_combined(changes: list[config_writer.Change], *args: object, **kwargs: object) -> config_writer.WriteResult:
+        groups.append(len(changes))
+        if len(changes) > 1:
+            raise config_writer.ConfigWriteError("injected combined write rejection")
+        return apply(changes, *args, **kwargs)
+
+    monkeypatch.setattr(config_writer, "apply", reject_combined)
+    migrations._restore_set_aside_keys(str(home), str(path))
+    assert groups == [2, 1, 1]
+    restored = yaml.safe_load(path.read_text(encoding="utf-8"))
+    assert restored["cisco_ai_defense"]["config_poll_interval_seconds"] == 0
+    assert restored["ai_discovery"]["skill_scan"]["enabled"] is False
+    assert not held.exists()

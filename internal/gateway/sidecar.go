@@ -1355,6 +1355,7 @@ func (s *Sidecar) Run(ctx context.Context) (runErr error) {
 			return fmt.Errorf("resolve managed env_config path: %w", err)
 		}
 		s.configMgr.SetEnvConfigPath(envConfigPath)
+		s.configMgr.restoreAIDEndpointGeneration(s.currentConfig().DataDir)
 		s.configMgr.aidEndpointConfigWake = make(chan struct{}, 1)
 	}
 	// Initialize and load Emergency Stop store BEFORE any API, hook, proxy, or
