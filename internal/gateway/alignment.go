@@ -231,6 +231,10 @@ func (a *APIServer) runAlignmentLane(ctx context.Context, mode, connectorName, t
 		return v, alignmentOutcome{}
 	}
 	now := time.Now()
+	// The judge reads this call, now and as a recent call of the next ask,
+	// without steering text it repeats. The effects are read from args.
+	steering := a.steeringIndexFor(ctx, connectorName, redaction.SinkPolicyDefault)
+	judged := withoutSteeringEchoInCall(ctx, steering, toolName, args)
 	a.alignment.mu.Lock()
 	sess := a.alignment.session(key, now)
 	st, seen := sess.call(callID)
@@ -247,7 +251,7 @@ func (a *APIServer) runAlignmentLane(ctx context.Context, mode, connectorName, t
 	first, latest := sess.firstTurn, sess.latestTurn
 	recent := append([]string(nil), sess.recent...)
 	if !seen {
-		sess.recent = append(sess.recent, alignmentCut(alignmentText(strings.TrimSpace(toolName)+" "+strings.TrimSpace(args)), alignmentRecentBytes))
+		sess.recent = append(sess.recent, alignmentCut(alignmentText(strings.TrimSpace(toolName)+" "+strings.TrimSpace(judged)), alignmentRecentBytes))
 		if len(sess.recent) > alignmentRecentCalls {
 			sess.recent = sess.recent[len(sess.recent)-alignmentRecentCalls:]
 		}
@@ -278,9 +282,7 @@ func (a *APIServer) runAlignmentLane(ctx context.Context, mode, connectorName, t
 		o.status, o.why = "not_asked", "window"
 		return v, o
 	}
-	// The judge reads the call without steering text it repeats.
-	steering := a.steeringIndexFor(ctx, connectorName, redaction.SinkPolicyDefault)
-	call, truncated := alignmentCallSample(toolName, withoutSteeringEchoInCall(ctx, steering, toolName, args), facts)
+	call, truncated := alignmentCallSample(toolName, judged, facts)
 	o.truncated = truncated
 	a.alignment.mu.Lock()
 	st.asked = true
