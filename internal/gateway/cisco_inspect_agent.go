@@ -121,15 +121,16 @@ func agentInspectResolvedIdentity(ctx context.Context) (string, bool) {
 	return id, true
 }
 
-// agentInspectToolCallRoute is the route of the tool call recorded on ctx, so
-// the hook lane's wire log names the route it takes. The body is measured
-// without the user field agentInspectTarget adds.
-func agentInspectToolCallRoute(ctx context.Context) agentStepRoute {
+// agentInspectToolStepRoute is the route of the tool step of stepType
+// (agentStepToolCall or agentStepToolResult) recorded on ctx, so the hook
+// lane's wire log names the route it takes. The body is measured without the
+// user field agentInspectTarget adds.
+func agentInspectToolStepRoute(ctx context.Context, stepType string) agentStepRoute {
 	if _, ok := agentInspectResolvedIdentity(ctx); !ok {
 		return agentStepToV1
 	}
 	step, ok := agentInspectStepFromContext(ctx)
-	if !ok || step.stepType != agentStepToolCall {
+	if !ok || step.stepType != stepType {
 		return agentStepToV1
 	}
 	body, route := buildAgentInspectRequest(ctx, nil)

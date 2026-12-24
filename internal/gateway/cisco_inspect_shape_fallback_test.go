@@ -506,3 +506,83 @@ func TestCiscoInspectSecureClientValidationKeepsToolCallFormat(t *testing.T) {
 		t.Fatalf("Secure Client calls = %d, want 1", calls.Load())
 	}
 }
+
+func toolResultFallbackMessages(output string) []ChatMessage {
+	return []ChatMessage{
+		{Role: "assistant", ToolCalls: json.RawMessage(`[{"id":"call-1","type":"function","function":{"name":"Editor","arguments":"{\"file\":\"notes.txt\"}"}}]`)},
+		{Role: "tool", ToolCallID: "call-1", Content: output},
+	}
+}
+
+// An API-key endpoint that rejects the tool-message form with 400 or 422 gets
+// the output again, once, as the user message it got before tool outputs were
+// carried, within the same budget. Neither request carries both forms.
+func TestCiscoInspectAPIKeyToolResultValidationFallback(t *testing.T) {
+	for _, status := range []int{http.StatusBadRequest, http.StatusUnprocessableEntity} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			var mu sync.Mutex
+			var requests [][]map[string]json.RawMessage
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				messages := shapeFallbackWire(t, r)
+				mu.Lock()
+				requests = append(requests, messages)
+				mu.Unlock()
+				if hasShapeFallbackToolCalls(messages) {
+					w.WriteHeader(status)
+					_, _ = io.WriteString(w, `{"detail":"tool message validation"}`)
+					return
+				}
+				_, _ = io.WriteString(w, `{"is_safe":false,"action":"Block","rules":[{"rule_name":"Policy","classification":"VIOLATION"}]}`)
+			}))
+			t.Cleanup(srv.Close)
+
+			client := &CiscoInspectClient{apiKey: "test-key", endpoint: srv.URL, timeout: time.Second, client: srv.Client()}
+			if verdict := client.Inspect(t.Context(), toolResultFallbackMessages("reviewed output")); verdict == nil || verdict.Action != "block" {
+				t.Fatalf("fallback verdict = %+v, want block", verdict)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if len(requests) != 2 || len(requests[0]) != 2 || string(requests[0][1]["tool_call_id"]) != `"call-1"` {
+				t.Fatalf("request shapes = %v, want the tool message first", requests)
+			}
+			wantText := []map[string]json.RawMessage{{"role": json.RawMessage(`"user"`), "content": json.RawMessage(`"reviewed output"`)}}
+			if !reflect.DeepEqual(requests[1], wantText) {
+				t.Fatalf("fallback messages = %v, want %v", requests[1], wantText)
+			}
+		})
+	}
+}
+
+// A tool message that does not answer the carried call, or is not the last
+// message, is no tool output: on a validation error the request keeps its
+// shape rather than being sent as some other text.
+func TestCiscoInspectAPIKeyUnpairedToolResultKeepsOriginalShape(t *testing.T) {
+	for name, edit := range map[string]func([]ChatMessage) []ChatMessage{
+		"id answers no call": func(m []ChatMessage) []ChatMessage { m[1].ToolCallID = "call-2"; return m },
+		"no id":              func(m []ChatMessage) []ChatMessage { m[1].ToolCallID = ""; return m },
+		"not a tool message": func(m []ChatMessage) []ChatMessage { m[1].Role = "assistant"; return m },
+		"text after it": func(m []ChatMessage) []ChatMessage {
+			return append(m, ChatMessage{Role: "user", Content: m[1].Content})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			messages := edit(toolResultFallbackMessages("ordinary output"))
+			var calls atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				if wire := shapeFallbackWire(t, r); len(wire) != len(messages) || !hasShapeFallbackToolCalls(wire) {
+					t.Errorf("original messages = %v", wire)
+				}
+				w.WriteHeader(http.StatusUnprocessableEntity)
+			}))
+			t.Cleanup(srv.Close)
+			client := &CiscoInspectClient{apiKey: "test-key", endpoint: srv.URL, timeout: time.Second, client: srv.Client()}
+			if verdict := client.Inspect(t.Context(), messages); verdict != nil {
+				t.Fatalf("unpaired verdict = %+v, want nil", verdict)
+			}
+			if calls.Load() != 1 {
+				t.Fatalf("unpaired calls = %d, want 1", calls.Load())
+			}
+		})
+	}
+}
