@@ -19,6 +19,7 @@ for current behavior.
 - **Downgrading:** releases before 1.0.14 refuse `emergency_stop`. A bundle that sets it must be signed with `--min-product-version 1.0.14`; `defenseclaw rollback` sets it aside when downgrading to an earlier 1.0.x release.
 
 ### Fixed
+- **Downgrading with discovered skill scanning configured:** rollback sets aside `ai_discovery.skill_scan` for releases before 1.0.14 and restores it on a supporting release. Managed downgrade preflight refuses those older targets while the block is present, including when scanning is disabled.
 - **Secure Client inspection controls appear beside acknowledged operations in Splunk AO (`#1581`).** Control spans share the protected operation’s parent and use the policy event field names. DefenseClaw sends a minimal parent when the protected operation is unavailable.
 - **Secure Client hooks never fail closed and Windows CMID provider verification (`#1548`, `#1576`).** Forward-ported 26.11.4 fixes (`#1495`, `#1518`, `#1526`) so Secure Client hooks always fail open while recording degraded/boundary telemetry and alerts, and CMID verification checks Windows provider binaries only.
 - **Unicode fold hardening, bounded 1 MiB heredoc memory, and faster telemetry candidate renderer (`#1568`, `#1582`).** Hardened non-ASCII Kelvin sign / long-s folding on `authorized_keys` shell rules, bounded large heredoc memory allocations under coverage, and sped up telemetry candidate rendering 4.1×.
