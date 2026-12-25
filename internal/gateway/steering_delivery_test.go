@@ -201,6 +201,17 @@ func TestSessionNoteCountsAsToldOnlyOnceItsAnswerWentOut(t *testing.T) {
 		{name: "receipt missing", start: withReceipt(""), unnamed: true},
 		{name: "client left", start: clientLeft, unnamed: true},
 		{name: "client left a hook that fails closed", failMode: "closed", start: clientLeft, unnamed: true},
+		{name: "client left after the audit row", start: func(t *testing.T, s *sentStart) {
+			ctx, hangUp := context.WithCancel(s.request.Context())
+			s.request = s.request.WithContext(ctx)
+			previous := hookStagePanicHook
+			hookStagePanicHook = func(_ context.Context, stage string) {
+				if stage == "finalized" {
+					hangUp()
+				}
+			}
+			t.Cleanup(func() { hookStagePanicHook = previous })
+		}},
 		{name: "audit write failed", start: func(t *testing.T, s *sentStart) {
 			s.emitter.fail = true
 			s.undo = func() { s.emitter.fail = false }
