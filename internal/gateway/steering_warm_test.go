@@ -17,9 +17,10 @@ import (
 // /health reports what it left out; with steering off, the index is unused.
 func TestPublishedGenerationSteeringIsCheckedBeforeItGoesLive(t *testing.T) {
 	steeringTestHome(t)
-	previous := currentGeneration()
+	previous, retired := currentGeneration(), retiredSteeringEchoes.Load()
 	t.Cleanup(func() {
 		liveGeneration.Store(previous)
+		retiredSteeringEchoes.Store(retired)
 		audit.SetPolicyStamp(nil)
 		steeringInvalidReport.Store(nil)
 	})
