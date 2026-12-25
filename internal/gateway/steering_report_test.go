@@ -258,6 +258,8 @@ func TestSteeringReportShowsTheSessionNoteWhereASessionGetsIt(t *testing.T) {
 	if got := steeringReport(t, cfg, "", "").SessionNote; got != steeringNote {
 		t.Errorf("every connector: session note %q, want %q", got, steeringNote)
 	}
+	// One gateway answers for every connector, which cfg then names in turn.
+	api, _, _ := steeringAuditedAPI(t, cfg, "codex")
 	for connector := range steeredHookBlocks {
 		if connector == "openclaw" {
 			// Its plugin asks the inspect route, which has no session start.
@@ -267,7 +269,7 @@ func TestSteeringReportShowsTheSessionNoteWhereASessionGetsIt(t *testing.T) {
 			continue
 		}
 		cfg.Guardrail.Connector = connector
-		api, ctx, _ := steeringAuditedAPI(t, cfg, connector)
+		ctx := withPinnedGeneration(t.Context(), steeringGeneration(t, cfg, connector))
 		start := identityHook{payload: func(string) map[string]any {
 			return map[string]any{"session_id": "s1", "hook_event_name": "SessionStart", "cwd": "/repo", "source": "startup"}
 		}}

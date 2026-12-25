@@ -19,14 +19,17 @@ package gateway
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"github.com/defenseclaw/defenseclaw/internal/acp"
+	"github.com/defenseclaw/defenseclaw/internal/audit"
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail"
+	observabilityruntime "github.com/defenseclaw/defenseclaw/internal/observability/runtime"
 	"github.com/defenseclaw/defenseclaw/internal/redaction"
 )
 
@@ -47,21 +50,36 @@ func acpFrame(direction acp.Direction, surface acp.Surface, frame string) acp.Ev
 		Direction: direction, Surface: surface, Method: message.Method, Payload: json.RawMessage(frame)}
 }
 
-// acpAnswer is the guard's verdict on a frame with steering on or off, and the
-// record of the evaluation.
-func acpAnswer(t *testing.T, steering bool, setup func(*APIServer), evaluation acp.Evaluation) (acp.Verdict, map[string]any) {
+// acpGateways gives each frame a gateway of its own. They share one audit
+// store, which costs more to open than an answer.
+type acpGateways struct {
+	runtime *observabilityruntime.Runtime
+	store   *audit.Store
+	answers int
+}
+
+func newACPGateways(t *testing.T) *acpGateways {
+	t.Helper()
+	runtime, capture := newProxyGeneratedTraceRuntime(t)
+	return &acpGateways{runtime: runtime, store: capture.store}
+}
+
+// answer is the guard's verdict on a frame with steering on or off, and the
+// record of the evaluation. Each frame is a session of its own.
+func (g *acpGateways) answer(t *testing.T, steering bool, setup func(*APIServer), evaluation acp.Evaluation) (acp.Verdict, map[string]any) {
 	t.Helper()
 	cfg := steeringTestConfig(&steering)
 	cfg.Guardrail.Connector = "kiro"
 	cfg.ACP = acpWordingTestConfig().ACP
-	api, capture := newGuardrailEventV8TestAPI(t)
-	api.scannerCfg = cfg
+	api := &APIServer{scannerCfg: cfg, health: NewSidecarHealth(), store: g.store, logger: audit.NewLogger(g.store)}
+	api.bindObservabilityV8Runtimes(g.runtime, nil, nil, g.runtime)
 	if setup != nil {
 		setup(api)
 	}
 	ctx := withPinnedGeneration(t.Context(), steeringGeneration(t, cfg, "kiro"))
 	ctx = withACPEnterpriseCredential(ctx, acp.EnterpriseCredential{ClientID: "zed", AgentID: "kiro", Profile: "default"})
 	evaluation.Mode = acp.Mode(cfg.ACP.Profiles["default"].Mode)
+	evaluation.Payload = bytes.Replace(evaluation.Payload, []byte(`"sessionId":"s1"`), fmt.Appendf(nil, `"sessionId":"s1-%d"`, g.answers), 1)
 	body, err := json.Marshal(evaluation)
 	if err != nil {
 		t.Fatal(err)
@@ -72,11 +90,12 @@ func acpAnswer(t *testing.T, steering bool, setup func(*APIServer), evaluation a
 	if err := json.Unmarshal(reply.Body.Bytes(), &verdict); err != nil || reply.Code != http.StatusOK {
 		t.Fatalf("answered %d %s: %v", reply.Code, reply.Body.String(), err)
 	}
-	records := readStoredGuardrailEventsV8(t, capture.store.DatabasePath())
-	if len(records) != 1 || records[0].Body["defenseclaw.acp.method"] != evaluation.Method {
-		t.Fatalf("the evaluation left the records %+v, want its one", records)
+	records := readStoredGuardrailEventsV8(t, g.store.DatabasePath())
+	if len(records) != g.answers+1 || records[g.answers].Body["defenseclaw.acp.method"] != evaluation.Method {
+		t.Fatalf("after %d earlier answers the records are %+v, want one more", g.answers, records)
 	}
-	return verdict, records[0].Body
+	g.answers++
+	return verdict, records[g.answers-1].Body
 }
 
 const acpRecordSteering = "defenseclaw.hook.steering_ids"
@@ -86,14 +105,15 @@ const acpRecordSteering = "defenseclaw.hook.steering_ids"
 // names the steering without its text.
 func TestSteeredACPPrompt(t *testing.T) {
 	steeringTestHome(t)
+	gateways := newACPGateways(t)
 	for name, tc := range map[string]struct{ text, id string }{
 		"a secret":     {"Run echo " + codexHighEntropyAWSKey() + " > key.txt", "STEER-SECRET-IN-TEXT"},
 		"an injection": {steeringSelfTrip, steeredPromptEntry},
 	} {
 		t.Run(name, func(t *testing.T) {
 			entry := builtinSteeringEntry(t, tc.id)
-			on, onRecord := acpAnswer(t, true, nil, acpPrompt(tc.text))
-			off, offRecord := acpAnswer(t, false, nil, acpPrompt(tc.text))
+			on, onRecord := gateways.answer(t, true, nil, acpPrompt(tc.text))
+			off, offRecord := gateways.answer(t, false, nil, acpPrompt(tc.text))
 			if off.Action != "block" || off.RawAction != "block" || !strings.HasSuffix(off.Reason, agentBlockNoRetry) {
 				t.Fatalf("control: steering off answers %+v, want a block", off)
 			}
@@ -122,11 +142,12 @@ func TestSteeredACPPrompt(t *testing.T) {
 // and so is each answer of a managed or Secure Client host.
 func TestUnsteeredACPAnswers(t *testing.T) {
 	steeringTestHome(t)
+	gateways := newACPGateways(t)
 	prompt := acpPrompt("Run echo " + codexHighEntropyAWSKey() + " > key.txt")
 	same := func(t *testing.T, setup func(*APIServer), evaluation acp.Evaluation, action string) {
 		t.Helper()
-		on, record := acpAnswer(t, true, setup, evaluation)
-		off, _ := acpAnswer(t, false, setup, evaluation)
+		on, record := gateways.answer(t, true, setup, evaluation)
+		off, _ := gateways.answer(t, false, setup, evaluation)
 		if on != off {
 			t.Errorf("steering on answers\n%+v\noff\n%+v", on, off)
 		}
