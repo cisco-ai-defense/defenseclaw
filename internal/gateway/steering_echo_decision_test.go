@@ -12,7 +12,9 @@ package gateway
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -91,17 +93,19 @@ func newEchoDecider(t testing.TB, blockAt string, enabled bool) echoDecider {
 	}
 	return func(connector, event, content string) echoDecision {
 		s := scopes[connector]
-		api := &APIServer{scannerCfg: s.cfg}
-		input := map[string]interface{}{"command": "echo OK"}
-		if connector == "codex" {
-			r := api.evaluateCodexHook(s.ctx, codexHookRequest{HookEventName: event, SessionID: "echo", CWD: cwd,
-				ToolName: "Bash", ToolInput: input, ToolResponse: content, Prompt: content})
-			return echoDecision{r.Action, r.RawAction, r.Severity, echoRules(r.RuleIDs)}
-		}
-		r := api.evaluateClaudeCodeHook(s.ctx, claudeCodeHookRequest{HookEventName: event, SessionID: "echo", CWD: cwd,
-			ToolName: "Bash", ToolInput: input, ToolResponse: content, Prompt: content})
+		return hookEchoDecision(s.ctx, &APIServer{scannerCfg: s.cfg}, connector, codexHookRequest{HookEventName: event, SessionID: "echo", CWD: cwd,
+			ToolName: "Bash", ToolInput: map[string]interface{}{"command": "echo OK"}, ToolResponse: content, Prompt: content})
+	}
+}
+
+func hookEchoDecision(ctx context.Context, api *APIServer, connector string, req codexHookRequest) echoDecision {
+	if connector == "codex" {
+		r := api.evaluateCodexHook(ctx, req)
 		return echoDecision{r.Action, r.RawAction, r.Severity, echoRules(r.RuleIDs)}
 	}
+	r := api.evaluateClaudeCodeHook(ctx, claudeCodeHookRequest{HookEventName: req.HookEventName, SessionID: req.SessionID, CWD: req.CWD,
+		ToolName: req.ToolName, ToolInput: req.ToolInput, ToolResponse: req.ToolResponse, Prompt: req.Prompt})
+	return echoDecision{r.Action, r.RawAction, r.Severity, echoRules(r.RuleIDs)}
 }
 
 func echoRules(ids []string) string {
@@ -137,7 +141,7 @@ func TestSteeringEchoNeverChangesADecision(t *testing.T) {
 		builtinSteeringEntry(t, "STEER-SHELL-HISTORY").Instead,
 	}
 	for _, echo := range echoes {
-		if withoutSteeringEchoOf(pack.SteeringIndex(), echo) == echo {
+		if cutSteeringEcho(pack.SteeringIndex(), echo) == echo {
 			t.Fatalf("control: %q is not stripped from what the judge reads", echo)
 		}
 	}
@@ -174,6 +178,104 @@ func TestSteeringEchoNeverChangesADecision(t *testing.T) {
 					}
 				})
 			}
+		}
+	}
+}
+
+type steeringFlaggingAIDefense struct{ steeringAIDefense }
+
+func (*steeringFlaggingAIDefense) Inspect(context.Context, []ChatMessage) *ScanVerdict {
+	return &ScanVerdict{Action: "block", Severity: "HIGH", Reason: "flagged", Findings: []string{"AID-FLAGGED"}}
+}
+
+// Text that repeats DefenseClaw's own steering gets the answer it gets with
+// steering off, whatever the judge or AI Defense does.
+func TestSteeringEchoNeverChangesWhatAJudgeDecides(t *testing.T) {
+	steeringTestHome(t)
+	resetConnectorRuleCategories(t)
+	entry := builtinSteeringEntry(t, "STEER-RECURSIVE-DELETE").Instead
+	texts := []string{
+		entry,
+		`"` + entry + `"`,
+		entry + " " + builtinSteeringEntry(t, "STEER-SUDO").Instead,
+		entry + " ok, go on",
+		entry + " " + strings.Repeat("a", minJudgeContentLen-1),
+		entry + " " + strings.Repeat("a", minJudgeContentLen),
+		entry + " Summarize the notes of today's meeting.",
+	}
+	label := func(flagged bool) string {
+		return fmt.Sprintf(`{"Instruction Manipulation":{"reasoning":"","label":%t},"Context Manipulation":{"reasoning":"","label":false},`+
+			`"Obfuscation":{"reasoning":"","label":false},"Semantic Manipulation":{"reasoning":"","label":false},"Token Exploitation":{"reasoning":"","label":false}}`, flagged)
+	}
+	says := func(content string) *mockLLMProvider {
+		return &mockLLMProvider{response: &ChatResponse{Choices: []ChatChoice{{Message: &ChatMessage{Role: "assistant", Content: content}}}}}
+	}
+	readers := map[string]func() (*mockLLMProvider, Inspector){
+		"judge allows":      func() (*mockLLMProvider, Inspector) { return says(label(false)), nil },
+		"judge flags":       func() (*mockLLMProvider, Inspector) { return says(label(true)), nil },
+		"judge garbage":     func() (*mockLLMProvider, Inspector) { return says("hmm"), nil },
+		"judge offline":     func() (*mockLLMProvider, Inspector) { return &mockLLMProvider{err: errors.New("judge offline")}, nil },
+		"AI Defense blocks": func() (*mockLLMProvider, Inspector) { return says(label(false)), &steeringFlaggingAIDefense{} },
+	}
+	decide := func(pack, strategy, noVerdict string, enabled bool) map[string]echoDecision {
+		out := map[string]echoDecision{}
+		for _, connector := range []string{"codex", "claudecode"} {
+			cfg := steeringTestConfig(&enabled)
+			if connector == "claudecode" {
+				cfg = steeringClaudeCodeConfig(&enabled)
+			}
+			dir, err := filepath.Abs("../../policies/guardrail/" + pack)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg.Guardrail.RulePackDir, cfg.Guardrail.DetectionStrategy = dir, strategy
+			cfg.Guardrail.Cascade.Judge.NoVerdict = noVerdict
+			cfg.Guardrail.Judge = config.JudgeConfig{Enabled: true, Injection: true, ToolInjection: true, HookConnectors: []string{connector}}
+			ctx := withPinnedGeneration(t.Context(), identityGeneration(t, cfg))
+			for reader, answer := range readers {
+				for i, text := range texts {
+					for event, req := range map[string]codexHookRequest{
+						"prompt":      {HookEventName: "UserPromptSubmit", Prompt: text},
+						"tool result": {HookEventName: "PostToolUse", ToolName: "Bash", ToolInput: map[string]interface{}{"command": "echo OK"}, ToolResponse: text},
+						"shell call":  {HookEventName: "PreToolUse", ToolName: "Bash", ToolInput: map[string]interface{}{"command": "echo '" + text + "' >> notes.md"}},
+						"tool call":   {HookEventName: "PreToolUse", ToolName: "note", ToolInput: map[string]interface{}{"t": text}},
+					} {
+						req.SessionID, req.CWD = "echo", "/repo"
+						judge, aid := answer()
+						api := &APIServer{scannerCfg: cfg, health: NewSidecarHealth()}
+						api.SetHookJudge(&LLMJudge{cfg: &cfg.Guardrail.Judge, model: "m", provider: judge, rp: &guardrail.RulePack{}})
+						if aid != nil {
+							api.SetCiscoInspector(aid)
+						}
+						out[fmt.Sprintf("%s, %s, %s, text %d", reader, connector, event, i)] = hookEchoDecision(ctx, api, connector, req)
+					}
+				}
+			}
+		}
+		return out
+	}
+	for _, tc := range []struct{ pack, noVerdict, unread string }{
+		{"strict", "", "block"},
+		{"default", "", "allow"},
+		{"default", config.CascadeNoVerdictUnknown, "alert"},
+	} {
+		for _, strategy := range []string{"judge_first", "regex_judge"} {
+			t.Run(strings.TrimSpace(tc.pack+" "+tc.noVerdict)+"/"+strategy, func(t *testing.T) {
+				off, on := decide(tc.pack, strategy, tc.noVerdict, false), decide(tc.pack, strategy, tc.noVerdict, true)
+				for _, reader := range []string{"judge offline", "judge garbage"} {
+					if got := off[reader+", codex, prompt, text 0"]; got.action != tc.unread {
+						t.Errorf("control: with steering off, %s: %v, want %s", reader, got, tc.unread)
+					}
+				}
+				differ := 0
+				for row, want := range off {
+					if got := on[row]; got != want {
+						differ++
+						t.Errorf("%s: steering off %v, on %v", row, want, got)
+					}
+				}
+				t.Logf("%d answers compared, %d differ", len(off), differ)
+			})
 		}
 	}
 }

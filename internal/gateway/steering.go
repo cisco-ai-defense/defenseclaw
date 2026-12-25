@@ -451,7 +451,7 @@ func steeredIndexes(g *Generation, visit func(key string, index *guardrail.Steer
 // retiredSteeringEchoes are the echo texts the steering of generations that
 // publishGeneration replaced had and the live one lacks, newest first: an
 // agent may still repeat text it was given before a reload, so
-// withoutSteeringEchoOf strips them too.
+// cutSteeringEcho strips them too.
 var retiredSteeringEchoes atomic.Pointer[[]string]
 
 // maxRetiredSteeringEchoes bounds retiredSteeringEchoes; past it the texts
@@ -657,11 +657,10 @@ func (a *APIServer) withoutSteeringEcho(ctx context.Context, connector, content 
 	return withoutSteeringEchoOf(a.steeringIndexFor(ctx, connector, redaction.SinkPolicyDefault), content)
 }
 
-// taskWithoutSteeringEcho is prompt as a session's task: withoutSteeringEcho,
-// and "" when that leaves no letter or digit, only bullets or quotes around
-// the text it took out.
+// taskWithoutSteeringEcho is prompt without its steering text, however little
+// that leaves, and "" when only bullets or quotes around that text are left.
 func (a *APIServer) taskWithoutSteeringEcho(ctx context.Context, connector, prompt string) string {
-	task := a.withoutSteeringEcho(ctx, connector, prompt)
+	task := cutSteeringEcho(a.steeringIndexFor(ctx, connector, redaction.SinkPolicyDefault), prompt)
 	if task != prompt && !strings.ContainsFunc(task, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }) {
 		return ""
 	}
@@ -690,10 +689,19 @@ func withoutSteeringEchoEvidence(index *guardrail.SteeringIndex, signals []Triag
 	return out
 }
 
-// withoutSteeringEchoOf is content without index's steering text and the
-// retired text of earlier generations (withoutSteeringEcho); a nil index
-// leaves it as it is.
+// withoutSteeringEchoOf is content without index's steering text
+// (withoutSteeringEcho), or as sent when that leaves less than a judge reads:
+// a judge allows such text unread, but could block the text as sent.
 func withoutSteeringEchoOf(index *guardrail.SteeringIndex, content string) string {
+	if cut := cutSteeringEcho(index, content); len(strings.TrimSpace(cut)) >= minJudgeContentLen {
+		return cut
+	}
+	return content
+}
+
+// cutSteeringEcho is content without index's steering text and the retired
+// text of earlier generations.
+func cutSteeringEcho(index *guardrail.SteeringIndex, content string) string {
 	if index == nil || content == "" {
 		return content
 	}

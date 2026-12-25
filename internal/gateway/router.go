@@ -835,13 +835,14 @@ func (r *EventRouter) scanInboundPrompt(sessionKey, messageID, model, content st
 	if judge != nil {
 		// The judge reads the prompt without steering text it repeats; the
 		// rules read it as sent.
-		judged = withoutSteeringEchoOf(generationSteeringIndex(g, "openclaw"), content)
+		steering := generationSteeringIndex(g, "openclaw")
+		judged = withoutSteeringEchoOf(steering, content)
 		// A prompt the local scan blocks is not a task; an OpenClaw chat
 		// message is not known to be the owner's, so it names no scope target.
 		// verdict is the joined-parts verdict (content and, for a block array,
 		// its parts view), so a prompt whose joined parts the scan blocks is
 		// not recorded as a task either.
-		task := judged
+		task := cutSteeringEcho(steering, content)
 		if verdict != nil && normalizedGuardrailAction(verdict.Action) == guardrailActionBlock {
 			task = ""
 		}

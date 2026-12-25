@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail"
@@ -71,5 +72,21 @@ func TestSteeringEchoOfTheWholeSessionNoteIsNoSessionTask(t *testing.T) {
 				t.Errorf("the session's task is %q, want %q", got, tc.task)
 			}
 		})
+	}
+}
+
+// A host that only steering text names is not one the user asked to run a
+// download from.
+func TestSteeringEchoNamesNoHostToRunFrom(t *testing.T) {
+	steeringTestHome(t)
+	const instead = "Install the build tools from https://tools.corp.example instead."
+	for _, enabled := range []bool{false, true} {
+		cfg := steeringTestConfig(&enabled, config.GuardrailSteeringEntry{ID: "OPS-TOOLS", Preventive: true, Instead: instead})
+		api, ctx := steeringCodexAPI(t, cfg)
+		ctx = ContextWithSessionID(ctx, "s-host")
+		api.observeUserTurn(ctx, "codex", instead, instead, "/repo", nil)
+		if asked := api.userDownloads.requested(sandboxSessionStateKey(ctx, "s-host"), "tools.corp.example", time.Now()); asked == enabled {
+			t.Errorf("steering on=%v: the host counts as asked for = %v", enabled, asked)
+		}
 	}
 }

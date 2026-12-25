@@ -315,8 +315,8 @@ func TestSteeringWordingForEveryOutcome(t *testing.T) {
 }
 
 // DefenseClaw knows only the action it blocked, which can be the whole task,
-// so no answer and no session note says that the task may go on. An agent that
-// repeats one leaves nothing of it for a judge to read.
+// so no answer and no session note says that the task may go on. Every word of
+// one is steering text cutSteeringEcho takes out.
 func TestSteeringMakesNoPromiseAboutTheTask(t *testing.T) {
 	steeringTestHome(t)
 	pack, err := guardrail.LoadRulePack("")
@@ -334,8 +334,8 @@ func TestSteeringMakesNoPromiseAboutTheTask(t *testing.T) {
 		if text == "" || promise.MatchString(text) {
 			t.Errorf("DefenseClaw speaks for the task: %q", text)
 		}
-		if left := strings.TrimSpace(withoutSteeringEchoOf(index, text)); left != "" {
-			t.Errorf("a judge reads %q of the repeated %q", left, text)
+		if left := strings.TrimSpace(cutSteeringEcho(index, text)); left != "" {
+			t.Errorf("%q is left of the repeated %q", left, text)
 		}
 	}
 }

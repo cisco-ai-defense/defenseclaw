@@ -582,7 +582,7 @@ func (a *APIServer) observeUserTurn(ctx context.Context, connector, prompt, scop
 		prompt, scopeText = "", ""
 	} else {
 		prompt = a.taskWithoutSteeringEcho(ctx, connector, prompt)
-		scopeText = a.withoutSteeringEcho(ctx, connector, scopeText)
+		scopeText = a.taskWithoutSteeringEcho(ctx, connector, scopeText)
 		// Only text the owner typed names a run-from host, as for the scope.
 		a.observeUserDownloadRequest(ctx, scopeText)
 	}
