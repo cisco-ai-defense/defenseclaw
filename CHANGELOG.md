@@ -8,6 +8,11 @@ for released versions and assets, and the
 [documentation website](https://cisco-ai-defense.github.io/defenseclaw/docs/)
 for current behavior.
 
+## [Unreleased] — 1.0.15
+
+### Added
+- **Preview: Steering tells a blocked agent why and what to do instead (`guardrail.rules.steering_enabled`).** With it on, a blocked Codex or Claude Code tool call tells the agent why and, where there is one, gives an approved alternative. A blocked prompt tells you why. Steering is off by default and never changes what is blocked. You can add, change or turn off entries under `guardrail.rules.steering` in `config.yaml`, or ship your own in a custom pack's `steering.yaml`. A managed or standalone enterprise computer keeps its answers.
+
 ## [Unreleased] — 1.0.14
 
 ### Added
