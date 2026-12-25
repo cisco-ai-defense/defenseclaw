@@ -1,5 +1,5 @@
 {
-  "comment": "A custom pack's steering.yaml and what the gateway leaves out of it, read by TestSteeringFileTable. Each text is the instead of one preventive entry STEER-TEXT; reason is why it is left out, empty when it is kept. TestUnusableCustomPackSteeringFileSteersNothingAndKeepsThePack holds the files refused whole for their structure or version.",
+  "comment": "A custom pack's steering.yaml and what the gateway leaves out of it, read by TestSteeringFileTable. Each text is the instead of one preventive entry STEER-TEXT; reason is why it is left out, empty when it is kept. TestUnusableCustomPackSteeringFileKeepsThePackAndConfigEntries holds the files refused whole for their structure or version.",
   "texts": [
     {
       "text": "Keep every change inside the project folder you were given.",

@@ -12,7 +12,7 @@ keywords:
 
 **Preview.** Steering is off until you turn it on, and its wording may change.
 
-When DefenseClaw blocks an agent, steering tells the agent why and the approved way to finish its task. The block never changes: the same calls are blocked and recorded as before. Only the text the agent reads changes.
+When DefenseClaw blocks an agent, steering tells the agent why and gives an approved alternative. When it blocks your prompt, steering tells you why. The block never changes: the same calls and prompts are blocked and recorded as before. Only the text of the answer changes.
 
 ## Turn it on
 
@@ -24,15 +24,21 @@ guardrail:
 
 The gateway applies it on its next reload, with no restart. `steering_enabled` works at the same four scopes as the rest of `guardrail.rules` ([Scopes and layering](/docs/guardrail/rules#scopes-and-layering)). The narrowest scope that sets it wins, and steering is off when no scope does. To turn it on for Codex only, set it in `guardrail.connectors.codex.rules`.
 
-## What the agent reads
+## What steering adds
 
-| Where | What steering adds |
-| --- | --- |
-| A Codex or Claude Code tool call blocked before it runs (`PreToolUse`) | Why, then `Do not retry or test the blocked action. The task is still allowed. Instead:` and the approved path. It takes the place of `Do not retry it in another form.` |
-| The start of a Codex or Claude Code session | A session note with the approved paths of the `preventive` entries. Only the model reads it, once per session. |
-| The desktop notification of a block | `Instead:` and the approved path, after the reason |
+| Codex or Claude Code event | Who reads it | What steering adds |
+| --- | --- | --- |
+| A tool call blocked before it runs (`PreToolUse`) or at its permission request (`PermissionRequest`) | The agent | Why, then `Do not retry or test the blocked action. Only this action was blocked. Instead:` and the approved path |
+| A tool result blocked after the call ran (`PostToolUse`) | The agent, and you in a notice | Why, then `Do not repeat the call. Instead:` and the approved path |
+| A blocked prompt (`UserPromptSubmit`) or Claude Code slash command (`UserPromptExpansion`) | You | Why, then `You can change your message and send it again.` |
+| The start of a session (`SessionStart`) | The agent | A session note with the approved paths of the `preventive` entries, once per session |
+| The desktop notification of a blocked tool call or tool result | You | `The agent was told:` and the first approved path, after the reason |
 
-A block that no rule decided gets the text of its source, for example an [emergency stop](/docs/guardrail/emergency-stop), which tells the agent to stop work and tell the user. Other connectors, alerts, observe-mode answers and approval prompts keep their text. Steering applies to per-user installs; a managed or standalone enterprise computer keeps its answers.
+In a block, this text takes the place of `Do not retry it in another form.` Blocks of other events, such as a Claude Code task creation, carry no steering. In a sandbox, only a tool call blocked before it runs carries steering.
+
+A block that no rule decided gets the text of its source, for example an [emergency stop](/docs/guardrail/emergency-stop), which tells the agent to stop work and tell the user. When the hook itself refuses a call that is too large to send, for example while its [fail mode](/docs/reference/fail-modes) is `closed`, the answer gives that reason and no steering.
+
+Other connectors, alerts, observe-mode answers and approval prompts keep their text. Steering applies to per-user installs; a managed or standalone enterprise computer keeps its answers.
 
 ## Add or change entries
 
@@ -56,8 +62,8 @@ guardrail:
 | --- | --- |
 | `id` | Required. 1 to 64 upper-case letters, digits, `_`, `.` or `-`, starting with a letter or digit. An `id` the pack or a wider scope has replaces that entry and keeps its `finding_pattern` when you name none. |
 | `finding_pattern` | A Go regular expression matched against the whole rule ID, case-sensitive: a lower-case rule such as `exec.remote_ip_download_execute_same_artifact` needs a lower-case pattern or `(?i)`. At most 2048 bytes. Required unless the entry is `preventive`. |
-| `instead` | The approved way to finish the task. An entry without it turns off the entry with its `id`. A narrower scope that sets `instead` for the same `id` turns it back on. A built-in `id` that a custom pack does not have also needs its own `finding_pattern`. |
-| `why` | Optional. Why the rule stops the action; the block shows it first. |
+| `instead` | The approved way to finish the task, written for the agent. A blocked prompt leaves it out. An entry without it turns off the entry with its `id`. A narrower scope that sets `instead` for the same `id` turns it back on. A built-in `id` that a custom pack does not have also needs its own `finding_pattern`. |
+| `why` | Optional. Why the rule stops the action; the block shows it first. You read it on a blocked prompt and the agent on other blocks, so write it for both. |
 | `preventive` | `true` puts `instead` in the session note. An entry with no `finding_pattern` is advice in the note only. `preventive: false` on a built-in entry you reword does not take its line out of the note. To remove the line, turn the entry off and add your own under a new `id`. |
 
 For each rule that decided a block, the first entry whose `finding_pattern` matches its ID steers it. A narrower scope's entries go ahead of a wider scope's.
@@ -97,7 +103,7 @@ source_steering:
 
 - `version` is `1`. A file with another version, or one that does not match this shape, leaves the pack with no steering of its own and is reported as `steering_invalid`. The pack still loads, and your `guardrail.rules.steering` entries still apply.
 - `steering` entries take the keys above, plus `note`: the session-note line, in place of `instead`.
-- `source_steering` steers a block that no rule decided. Each entry needs `source`, `why` and `instead`; `task_continues: false` leaves out `The task is still allowed`. A source you leave out gets no steering.
+- `source_steering` steers a block that no rule decided. Each entry needs `source`, `why` and `instead`; `task_continues: false` leaves out `Only this action was blocked`, and on a blocked prompt the line about sending the message again. A source you leave out gets no steering.
 
 | `source` | The block |
 | --- | --- |

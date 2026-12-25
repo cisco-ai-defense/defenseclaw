@@ -85,7 +85,7 @@ func TestCustomPackSteeringFileReplacesTheBuiltinText(t *testing.T) {
 // fall back to a built-in pack: the pack keeps its rules, steers nothing
 // itself (not even the built-in text), and reports one steering_invalid
 // issue that repeats none of the file. A config layer's entries still steer.
-func TestUnusableCustomPackSteeringFileSteersNothingAndKeepsThePack(t *testing.T) {
+func TestUnusableCustomPackSteeringFileKeepsThePackAndConfigEntries(t *testing.T) {
 	withoutFile, err := LoadRulePack(customPackDir(t, ""))
 	if err != nil {
 		t.Fatal(err)

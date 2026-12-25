@@ -14,7 +14,7 @@ import (
 // The limits and the read check of a pack file hold for steering.yaml too:
 // one over the per-file limit or unreadable fails the pack, and the error
 // names the file. Only a file that was read can be reported as
-// steering_invalid (TestUnusableCustomPackSteeringFileSteersNothingAndKeepsThePack).
+// steering_invalid (TestUnusableCustomPackSteeringFileKeepsThePackAndConfigEntries).
 func TestRulePackRefusesASteeringFileItCannotRead(t *testing.T) {
 	refused := func(t *testing.T, dir, code string) {
 		t.Helper()

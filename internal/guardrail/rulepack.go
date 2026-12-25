@@ -80,7 +80,8 @@ type RulePack struct {
 	// verdict.
 	Steering *SteeringConfig
 	// steeringFileIssue is why the pack's steering.yaml cannot be used, ""
-	// when it can or the pack has none. Such a pack steers nothing.
+	// when it can or the pack has none. Such a pack has no steering of its
+	// own; the guardrail.rules.steering layers still steer.
 	steeringFileIssue string
 	// filesDigest is FilesDigest, set by LoadRulePack.
 	filesDigest string

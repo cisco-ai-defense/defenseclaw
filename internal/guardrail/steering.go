@@ -117,9 +117,9 @@ type SteeringConfig struct {
 const SteeringFile = "steering.yaml"
 
 // decodeSteeringFile reads a custom pack's steering.yaml. A file that cannot
-// be used leaves the pack without steering and is reported as
-// steering_invalid; it never fails the pack, since a failed custom pack
-// falls back to a built-in one.
+// be used leaves the pack without steering of its own, so only the config
+// layers steer, and is reported as steering_invalid; it never fails the
+// pack, since a failed custom pack falls back to a built-in one.
 func decodeSteeringFile(data []byte) (*SteeringConfig, string) {
 	var cfg SteeringConfig
 	if err := decodeStrictYAML(data, SteeringFile, &cfg); err != nil {
