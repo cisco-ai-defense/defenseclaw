@@ -228,7 +228,8 @@ func steeringOn(cfg *config.Config, connector string) bool {
 // it. A source steers blocks only. A sandbox call carries steering only as a
 // sandbox verdict.
 func (a *APIServer) steeringFor(ctx context.Context, connector string, outcome steeringOutcome, verdict *ToolInspectVerdict, policy redaction.SinkPolicy) steeringResult {
-	if verdict == nil {
+	index := a.steeringIndexFor(ctx, connector, policy)
+	if verdict == nil || index == nil {
 		return steeringResult{}
 	}
 	if source, ok := steeringSourceOf(verdict); ok {
@@ -237,17 +238,13 @@ func (a *APIServer) steeringFor(ctx context.Context, connector string, outcome s
 		}
 		return a.sourceSteeringFor(ctx, connector, outcome, source, policy)
 	}
-	return a.ruleSteeringFor(ctx, connector, outcome, steeringRuleIDs(verdict, outcome), policy)
+	return ruleSteeringFor(ctx, index, outcome, steeringRuleIDs(verdict, outcome))
 }
 
 // ruleSteeringFor is the steering of an answer that rules decided, most
 // severe first.
-func (a *APIServer) ruleSteeringFor(ctx context.Context, connector string, outcome steeringOutcome, rules []string, policy redaction.SinkPolicy) steeringResult {
+func ruleSteeringFor(ctx context.Context, index *guardrail.SteeringIndex, outcome steeringOutcome, rules []string) steeringResult {
 	if isSandboxHookRequest(ctx) != (outcome == steerSandboxBlock) {
-		return steeringResult{}
-	}
-	index := a.steeringIndexFor(ctx, connector, policy)
-	if index == nil {
 		return steeringResult{}
 	}
 	result := steeringWordingFor(outcome, index.Corrective(rules), true)
@@ -268,9 +265,13 @@ func (a *APIServer) foldedHookSteering(ctx context.Context, req agentHookRequest
 	if had.Sentence != "" && had.rules == nil {
 		return had
 	}
+	index := a.steeringIndexFor(ctx, req.ConnectorName, sinkPolicyFor(ctx, next.RedactionEnabled))
+	if index == nil {
+		return steeringResult{}
+	}
 	outcome := hookBlockSteeringOutcome(ctx, req.HookEventName)
 	rules := slices.Concat(had.rules, steeringRuleIDs(&ToolInspectVerdict{DetailedFindings: added}, outcome))
-	return a.ruleSteeringFor(ctx, req.ConnectorName, outcome, rules, sinkPolicyFor(ctx, next.RedactionEnabled))
+	return ruleSteeringFor(ctx, index, outcome, rules)
 }
 
 // withHookSteering is resp with steering in its reason and its hook output

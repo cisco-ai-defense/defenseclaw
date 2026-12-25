@@ -22,6 +22,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	gatewayconnector "github.com/defenseclaw/defenseclaw/internal/gateway/connector"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail"
+	"github.com/defenseclaw/defenseclaw/internal/redaction"
 )
 
 // hookReply is all connector's hook endpoint answers body with, and what the
@@ -111,6 +112,32 @@ func TestUnsteeredConnectorKeepsItsAnswersWithSteeringOn(t *testing.T) {
 		}
 		for name, body := range refusals {
 			t.Run(connector+"/"+name, func(t *testing.T) { same(t, connector, body) })
+		}
+	}
+}
+
+// A blocked call allocates nothing for steering while steering is off.
+func TestSteeringOffAddsNoWorkToABlock(t *testing.T) {
+	steeringTestHome(t)
+	findings := []RuleFinding{{RuleID: "CMD-RM-RF", Severity: "HIGH", Confidence: 0.9}, {RuleID: "PATH-ENV-FILE", Severity: "MEDIUM", Confidence: 0.9}}
+	verdict := &ToolInspectVerdict{Action: "block", Severity: "HIGH", Reason: "matched: CMD-RM-RF:x", Findings: []string{"CMD-RM-RF:Recursive delete"}, DetailedFindings: findings}
+	for _, enabled := range []bool{true, false} {
+		api, ctx := steeringCodexAPI(t, steeringTestConfig(&enabled))
+		for name, steer := range map[string]func() steeringResult{
+			"evaluator": func() steeringResult {
+				return api.evaluatedHookSteering(ctx, "codex", "PreToolUse", "block", "block", "block", verdict.Reason, verdict, redaction.SinkPolicyDefault)
+			},
+			"fold": func() steeringResult {
+				return api.foldedHookSteering(ctx, agentHookRequest{ConnectorName: "codex", HookEventName: "PreToolUse"}, steeringResult{}, findings,
+					agentHookResponse{Action: "block", RawAction: "block"})
+			},
+		} {
+			if steered := steer().Sentence != ""; steered != enabled {
+				t.Fatalf("%s, steering on=%v: steered = %v", name, enabled, steered)
+			}
+			if allocs := testing.AllocsPerRun(100, func() { steer() }); !enabled && allocs != 0 {
+				t.Errorf("%s: a block with steering off costs %v allocations", name, allocs)
+			}
 		}
 	}
 }
