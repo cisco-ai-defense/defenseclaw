@@ -227,6 +227,9 @@ func answerValues(t *testing.T, body string) map[string]string {
 		object, ok := value.(map[string]any)
 		if !ok {
 			values[path] = fmt.Sprint(value)
+			if _, isText := value.(string); !isText {
+				values[path] = fmt.Sprintf("%T %#v", value, value)
+			}
 			return
 		}
 		for key, value := range object {
