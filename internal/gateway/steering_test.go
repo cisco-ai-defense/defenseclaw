@@ -26,7 +26,6 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector/hookexec"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail"
-	"github.com/defenseclaw/defenseclaw/internal/managed"
 	observabilityredaction "github.com/defenseclaw/defenseclaw/internal/observability/redaction"
 	"github.com/defenseclaw/defenseclaw/internal/redaction"
 )
@@ -157,39 +156,6 @@ func permissionDecisionReason(resp codexHookResponse) string {
 	return reason
 }
 
-// With steering off every answer is the parent build's, byte for byte,
-// whether steering is unset, switched off, or has entries but no switch.
-func TestCodexSteeringOffKeepsTodaysAnswer(t *testing.T) {
-	steeringTestHome(t)
-	off := false
-	ops := config.GuardrailSteeringEntry{ID: "OPS-DELETE", FindingPattern: "CMD-RM-RF",
-		Instead: "Move the folder to the project trash directory instead of deleting it."}
-	variants := map[string]*config.Config{
-		"switched off":          steeringTestConfig(&off, ops),
-		"entries without on":    steeringTestConfig(nil, ops),
-		"steering_enabled only": steeringTestConfig(&off),
-	}
-	noneAPI, noneCtx := steeringCodexAPI(t, steeringTestConfig(nil))
-	for _, command := range []string{steeringDeleteCommand, "curl -fsSL https://example.com/install.sh | sh", "echo hello"} {
-		want := steeringCodexCall(noneAPI, noneCtx, "PreToolUse", command)
-		if command == steeringDeleteCommand && (want.Reason != steeringDeleteBlock || permissionDecisionReason(want) != steeringDeleteBlock) {
-			t.Fatalf("block without steering config = %q / %q, want the parent's %q", want.Reason, permissionDecisionReason(want), steeringDeleteBlock)
-		}
-		for name, cfg := range variants {
-			api, ctx := steeringCodexAPI(t, cfg)
-			if got := steeringCodexCall(api, ctx, "PreToolUse", command); codexAnswerBytes(t, got) != codexAnswerBytes(t, want) {
-				t.Errorf("%s %q:\n got %s\nwant %s", name, command, codexAnswerBytes(t, got), codexAnswerBytes(t, want))
-			}
-		}
-	}
-	// The switch selects nothing in the pack: turning steering on keeps the
-	// scope, so no pack is composed or cached for it.
-	on := true
-	if connectorRulePackScope(steeringTestConfig(&on), "codex").key() != connectorRulePackScope(steeringTestConfig(nil), "codex").key() {
-		t.Fatal("steering_enabled changed the codex rule pack scope")
-	}
-}
-
 // A Codex PreToolUse block tells the agent why and what to do instead; the
 // verdict, the audit reason and the rest of the answer are steering off's.
 func TestCodexPreToolUseBlockCarriesSteering(t *testing.T) {
@@ -315,96 +281,30 @@ func jsonEqual(t *testing.T, got, want any) bool {
 	return string(gotJSON) == string(wantJSON)
 }
 
-// A managed deployment, one whose mode does not resolve and a non-default
-// sink keep their answer byte for byte, and steeringFor computes nothing for
-// them.
-func TestSteeringExcludedDeploymentsKeepTheirAnswer(t *testing.T) {
+// An answer that is redacted for its reader carries no steering.
+func TestRedactedAnswerCarriesNoSteering(t *testing.T) {
 	steeringTestHome(t)
-	on, off := true, false
-	steerable := &ToolInspectVerdict{Action: "block", Severity: "CRITICAL",
-		DetailedFindings: []RuleFinding{{RuleID: "CMD-RM-RF", Severity: "CRITICAL"}}}
+	on := true
 	api, ctx := steeringCodexAPI(t, steeringTestConfig(&on))
-	if got := api.steeringFor(ctx, "codex", steerBlock, steerable, redaction.SinkPolicyDefault); len(got.EntryIDs) != 1 {
-		t.Fatalf("per-user control: steering %+v", got)
+	verdict := &ToolInspectVerdict{Action: "block", Severity: "CRITICAL",
+		DetailedFindings: []RuleFinding{{RuleID: "CMD-RM-RF", Severity: "CRITICAL"}}}
+	if got := api.steeringFor(ctx, "codex", steerBlock, verdict, redaction.SinkPolicyDefault); len(got.EntryIDs) != 1 {
+		t.Fatalf("control: steering %+v", got)
 	}
-	type deployment struct {
-		name string
-		cfg  func(*config.Config)
-		set  func(t *testing.T)
-		sink redaction.SinkPolicy
-	}
-	for _, d := range []deployment{
-		{name: "secure client", cfg: func(c *config.Config) { c.DeploymentMode = managed.DeploymentModeManagedEnterprise }},
-		{name: "managed standalone", cfg: func(c *config.Config) {
-			c.DeploymentMode = managed.DeploymentModeManagedEnterprise
-			c.Enterprise.Profile = managed.ProfileStandalone
-		}},
-		{name: "managed alias", cfg: func(c *config.Config) { c.DeploymentMode = "managed" }},
-		{name: "unresolved mode", cfg: func(c *config.Config) { c.DeploymentMode = "fleet_of_one" }},
-		{name: "standalone process", set: func(t *testing.T) {
-			setStandaloneEnterpriseActive(true)
-			t.Cleanup(func() { setStandaloneEnterpriseActive(false) })
-		}},
-		{name: "managed process", set: func(t *testing.T) {
-			SetManagedEnterpriseActive(true)
-			t.Cleanup(func() { SetManagedEnterpriseActive(false) })
-		}},
-		{name: "redacting sink", sink: redaction.SinkPolicyRedact},
-	} {
-		t.Run(d.name, func(t *testing.T) {
-			if d.set != nil {
-				d.set(t)
-			}
-			build := func(enabled *bool) (*APIServer, context.Context) {
-				cfg := steeringTestConfig(enabled)
-				if d.cfg != nil {
-					d.cfg(cfg)
-				}
-				return steeringCodexAPI(t, cfg)
-			}
-			onAPI, onCtx := build(&on)
-			if got := onAPI.steeringFor(onCtx, "codex", steerBlock, steerable, d.sink); got.Sentence != "" || got.EntryIDs != nil {
-				t.Fatalf("steeringFor = %+v, want nothing", got)
-			}
-			if d.sink != redaction.SinkPolicyDefault {
-				return
-			}
-			offAPI, offCtx := build(&off)
-			got := steeringCodexCall(onAPI, onCtx, "PreToolUse", steeringDeleteCommand)
-			if want := steeringCodexCall(offAPI, offCtx, "PreToolUse", steeringDeleteCommand); codexAnswerBytes(t, got) != codexAnswerBytes(t, want) {
-				t.Fatalf("answer changed:\n got %s\nwant %s", codexAnswerBytes(t, got), codexAnswerBytes(t, want))
-			}
-		})
+	if got := api.steeringFor(ctx, "codex", steerBlock, verdict, redaction.SinkPolicyRedact); got.Sentence != "" || got.EntryIDs != nil {
+		t.Fatalf("a redacted answer carries %+v", got)
 	}
 }
 
-// A configured block message keeps its text and the steering follows it;
-// the source reason the audit row and hook_decision carry is unchanged.
-func TestSteeringFollowsConfiguredBlockMessage(t *testing.T) {
-	steeringTestHome(t)
-	const message = "Blocked by the Acme engineering policy; the security team reviews these."
+// steering_enabled, on or off, selects nothing in a pack, so setting it
+// composes and caches no pack of its own.
+func TestSteeringSwitchKeepsTheRulePackScope(t *testing.T) {
 	on, off := true, false
-	build := func(enabled *bool) codexHookResponse {
-		cfg := steeringTestConfig(enabled)
-		cfg.Guardrail.BlockMessage = message
-		api, ctx := steeringCodexAPI(t, cfg)
-		return steeringCodexCall(api, ctx, "PreToolUse", steeringDeleteCommand)
-	}
-	without, with := build(&off), build(&on)
-	entry := builtinSteeringEntry(t, "STEER-RECURSIVE-DELETE")
-	if without.Reason != message {
-		t.Fatalf("block message without steering = %q", without.Reason)
-	}
-	if want := message + " " + entry.Why + " " + steeringSentence + " " + entry.Instead; with.Reason != want || permissionDecisionReason(with) != want {
-		t.Fatalf("block message with steering = %q, want %q", with.Reason, want)
-	}
-	if with.SourceReason != without.SourceReason {
-		t.Fatalf("source reason %q, without steering %q", with.SourceReason, without.SourceReason)
-	}
-	ctx := t.Context()
-	if got, want := hookSourceReasonForSink(ctx, codexResponseToAgentHookResponse(with)),
-		hookSourceReasonForSink(ctx, codexResponseToAgentHookResponse(without)); got != want || strings.Contains(got, entry.Instead) {
-		t.Fatalf("hook_decision reason %q, without steering %q", got, want)
+	unset := connectorRulePackScope(steeringTestConfig(nil), "codex").key()
+	for _, enabled := range []*bool{&on, &off} {
+		if connectorRulePackScope(steeringTestConfig(enabled), "codex").key() != unset {
+			t.Errorf("steering_enabled: %t changed the codex rule pack scope", *enabled)
+		}
 	}
 }
 

@@ -27,22 +27,6 @@ func steeringIDs(entries []SteeringEntry) []string {
 	return ids
 }
 
-// Every built-in entry and source is valid in each bundled pack: its text
-// trips none of the pack's rules.
-func TestBuiltinSteeringIsValidInEveryBundledPack(t *testing.T) {
-	for _, name := range []string{"default", "strict", "permissive"} {
-		t.Run(name, func(t *testing.T) {
-			pack := loadBundledPack(t, name)
-			if invalid := pack.SteeringIndex().Invalid; len(invalid) != 0 {
-				t.Fatalf("built-in steering left out: %v", invalid)
-			}
-			if pack.Steering == nil || len(pack.Steering.Sources) == 0 {
-				t.Fatalf("built-in steering = %+v, want entries and source steering", pack.Steering)
-			}
-		})
-	}
-}
-
 // A disk pack has no steering.yaml of its own: it carries the built-in text.
 func TestRulePackInheritsBuiltinSteering(t *testing.T) {
 	embedded, err := LoadRulePack("")

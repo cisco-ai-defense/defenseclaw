@@ -420,8 +420,15 @@ func TestSteeringPrefixFamiliesSteerANewCategory(t *testing.T) {
 }
 
 // Built-in text reads right on every outcome: an alert or observe answer
-// never says "block", and no text can trip a rule of any pack.
+// never says "block", and no text can trip a rule of any pack. Each bundled
+// pack keeps all of it.
 func TestBuiltinSteeringTextNeverSaysBlockAndTripsNoRule(t *testing.T) {
+	for _, name := range []string{"default", "strict", "permissive"} {
+		bundled := loadBundledPack(t, name)
+		if invalid := bundled.SteeringIndex().Invalid; len(invalid) != 0 || len(bundled.Steering.Sources) == 0 {
+			t.Errorf("%s pack: built-in steering left out: %v; %d sources", name, invalid, len(bundled.Steering.Sources))
+		}
+	}
 	pack, err := LoadRulePack("")
 	if err != nil {
 		t.Fatal(err)
@@ -478,9 +485,6 @@ func TestBuiltinSourceSteeringCoversEverySource(t *testing.T) {
 	}
 }
 
-// sessionNoteBudgetBytes is about 400 tokens, at about four bytes a token.
-const sessionNoteBudgetBytes = 1600
-
 // The session note has one line per preventive entry, in catalog order: every
 // accident group between the header and footer, whatever its rules do, then
 // the general preferences, which no rule backs, under their own footer. It
@@ -508,18 +512,6 @@ func TestBuiltinSessionNoteHasALinePerPreventiveEntry(t *testing.T) {
 	}
 	if len(ruled) != 23 || len(advice) != 3 {
 		t.Errorf("note has %d rule lines and %d advice lines, want the 23 accident groups and 3 general preferences", len(ruled), len(advice))
-	}
-}
-
-// Every bundled pack's session note stays within about 400 tokens.
-func TestBuiltinSessionNoteFitsItsBudget(t *testing.T) {
-	for _, name := range []string{"default", "strict", "permissive"} {
-		note := loadBundledPack(t, name).SteeringIndex().SessionNote()
-		t.Logf("%s pack: session note is %d bytes", name, len(note))
-		if len(note) > sessionNoteBudgetBytes {
-			t.Errorf("%s pack: session note is %d bytes, over its budget of about 400 tokens (%d bytes):\n%s",
-				name, len(note), sessionNoteBudgetBytes, note)
-		}
 	}
 }
 

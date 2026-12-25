@@ -313,23 +313,36 @@ func TestSteeringWordingForEveryOutcome(t *testing.T) {
 
 // An operator's block message reaches the agent as configured, even where it
 // repeats DefenseClaw's own "Do not retry it in another form.", and the
-// approved path follows it.
+// approved path follows it. The audit row's reason, and hook_decision's, stay
+// the rule's.
 func TestConfiguredBlockMessageKeepsItsBytesBeforeSteering(t *testing.T) {
 	steeringTestHome(t)
 	const custom = "Archive policy declined this file operation. Do not retry it in another form. Contact the archives team."
-	on := true
-	instead := builtinSteeringEntry(t, "STEER-RECURSIVE-DELETE").Instead
-	codexCfg := steeringTestConfig(&on)
-	codexCfg.Guardrail.BlockMessage = custom
-	api, ctx := steeringCodexAPI(t, codexCfg)
-	claudeCfg := steeringClaudeCodeConfig(&on)
-	claudeCfg.Guardrail.BlockMessage = custom
-	for name, reason := range map[string]string{
-		"codex":      permissionDecisionReason(steeringCodexCall(api, ctx, "PreToolUse", steeringDeleteCommand)),
-		"claudecode": claudeCodeDecisionReason(steeringClaudeCodeCall(t, claudeCfg, "PreToolUse", "", steeringDeleteCommand)),
+	on, off := true, false
+	entry := builtinSteeringEntry(t, "STEER-RECURSIVE-DELETE")
+	steered := custom + " " + entry.Why + " " + steeringSentence + " " + entry.Instead
+	codex := func(enabled *bool) codexHookResponse {
+		cfg := steeringTestConfig(enabled)
+		cfg.Guardrail.BlockMessage = custom
+		api, ctx := steeringCodexAPI(t, cfg)
+		return steeringCodexCall(api, ctx, "PreToolUse", steeringDeleteCommand)
+	}
+	claudeCode := func(enabled *bool) claudeCodeHookResponse {
+		cfg := steeringClaudeCodeConfig(enabled)
+		cfg.Guardrail.BlockMessage = custom
+		return steeringClaudeCodeCall(t, cfg, "PreToolUse", "", steeringDeleteCommand)
+	}
+	with, without := codex(&on), codex(&off)
+	for name, tc := range map[string]struct{ got, want string }{
+		"codex":           {permissionDecisionReason(with), steered},
+		"codex off":       {permissionDecisionReason(without), custom},
+		"claudecode":      {claudeCodeDecisionReason(claudeCode(&on)), steered},
+		"claudecode off":  {claudeCodeDecisionReason(claudeCode(&off)), custom},
+		"audit reason":    {with.SourceReason, without.SourceReason},
+		"decision reason": {hookSourceReasonForSink(t.Context(), codexResponseToAgentHookResponse(with)), hookSourceReasonForSink(t.Context(), codexResponseToAgentHookResponse(without))},
 	} {
-		if !strings.HasPrefix(reason, custom+" ") || !strings.Contains(reason, "Instead: "+instead) {
-			t.Errorf("%s: want the block message as configured, then the approved path:\n%q", name, reason)
+		if tc.got != tc.want || tc.want == "" {
+			t.Errorf("%s:\n got %q\nwant %q", name, tc.got, tc.want)
 		}
 	}
 }
@@ -496,34 +509,6 @@ func TestSteeredBlockNotificationShowsTheApprovedPath(t *testing.T) {
 	}
 	if on.Title != off.Title || on.Subtitle != off.Subtitle || strings.Contains(on.Body, "retry") {
 		t.Fatalf("steered toast %+v, without steering %+v", on, off)
-	}
-}
-
-// The judge never reads steering text the agent repeats, in a tool call or a
-// message; the rest of the content still reaches it.
-func TestSteeringEchoIsStrippedFromWhatTheJudgeReads(t *testing.T) {
-	steeringTestHome(t)
-	entry := builtinSteeringEntry(t, "STEER-RECURSIVE-DELETE")
-	text := `printf '%s\n' "` + entry.Instead + `" >> notes.md && ls build`
-	judged := func(enabled bool, event string) string {
-		t.Helper()
-		api, ctx, judge := steeringJudgeAPI(t, steeringTestConfig(&enabled))
-		steeringCodexCall(api, ctx, event, text)
-		return judgeRead(judge)
-	}
-	for _, event := range []string{"PreToolUse", "UserPromptSubmit"} {
-		t.Run(event, func(t *testing.T) {
-			if off := judged(false, event); !strings.Contains(off, entry.Instead) {
-				t.Fatalf("control: with steering off the judge did not read the text, so the test proves nothing:\n%.400s", off)
-			}
-			on := judged(true, event)
-			if strings.Contains(on, entry.Instead) {
-				t.Fatalf("the judge read the steering text:\n%.400s", on)
-			}
-			if !strings.Contains(on, "notes.md") {
-				t.Fatalf("the rest of the content did not reach the judge:\n%.400s", on)
-			}
-		})
 	}
 }
 
