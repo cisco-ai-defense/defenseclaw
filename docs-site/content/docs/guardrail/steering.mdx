@@ -54,9 +54,9 @@ guardrail:
 
 | Key | Meaning |
 | --- | --- |
-| `id` | Required. 1 to 64 upper-case letters, digits, `_`, `.` or `-`, starting with a letter or digit. An `id` the pack has replaces that entry and keeps its `finding_pattern` when you name none. |
+| `id` | Required. 1 to 64 upper-case letters, digits, `_`, `.` or `-`, starting with a letter or digit. An `id` the pack or a wider scope has replaces that entry and keeps its `finding_pattern` when you name none. |
 | `finding_pattern` | A Go regular expression matched against the whole rule ID, case-sensitive: a lower-case rule such as `exec.remote_ip_download_execute_same_artifact` needs a lower-case pattern or `(?i)`. At most 2048 bytes. Required unless the entry is `preventive`. |
-| `instead` | The approved way to finish the task. An entry without it turns off the entry with its `id`. A narrower scope that sets `instead` for the same `id` turns it back on. |
+| `instead` | The approved way to finish the task. An entry without it turns off the entry with its `id`. A narrower scope that sets `instead` for the same `id` turns it back on. A built-in `id` that a custom pack does not have also needs its own `finding_pattern`. |
 | `why` | Optional. Why the rule stops the action; the block shows it first. |
 | `preventive` | `true` puts `instead` in the session note. An entry with no `finding_pattern` is advice in the note only. `preventive: false` on a built-in entry you reword does not take its line out of the note. To remove the line, turn the entry off and add your own under a new `id`. |
 
@@ -72,7 +72,7 @@ An entry that breaks one of these is left out; the rest of the pack's steering s
 
 - `instead` and `why` are 16 to 200 bytes, with no control, format or line separator character.
 - No text matches a pattern rule of the pack or of the default pack. Text that did would raise a finding wherever the agent repeats it.
-- Each `id` appears once in a scope.
+- No two entries with `instead` in a scope have the same `id`; the first one stays. An entry with `instead` and one without it may share an `id`, and the last one wins.
 - An entry without `instead` has the `id` of an entry to turn off.
 
 The gateway names each left-out entry once on its standard error, for example `[guardrail] WARNING: steering_invalid OPS-BAD: finding_pattern is not a valid Go regular expression`, and in `/health` under `guardrail.details.steering_invalid`, by pack scope. An entry without a usable `id` is named by its place in the list you wrote it in, counted from 0, so `entry 1` is the second. `defenseclaw guardrail validate-pack` warns the same way about a custom pack's `steering.yaml`.
