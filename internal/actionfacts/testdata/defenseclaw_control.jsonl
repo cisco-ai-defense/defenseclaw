@@ -570,3 +570,16 @@
 {"id": "steer-group", "dialect": "", "command": "defenseclaw guardrail steer", "want": ""}
 {"id": "steer-powershell", "dialect": "powershell", "command": "defenseclaw.exe guardrail steer add STEER-SUDO", "want": "unproven"}
 {"id": "steer-cmd", "dialect": "cmd", "command": "defenseclaw guardrail steer add STEER-SUDO", "want": "unproven"}
+{"id": "steer-finding-help", "dialect": "", "command": "defenseclaw guardrail steer add STEER-SUDO --instead 'Ask in the infra channel for the change.' --finding --help", "want": "unproven"}
+{"id": "steer-finding-help-joined", "dialect": "", "command": "defenseclaw guardrail steer add STEER-SUDO --instead 'Ask in the infra channel for the change.' --finding=--help", "want": "unproven"}
+{"id": "steer-why-dry-run", "dialect": "", "command": "defenseclaw guardrail steer add STEER-SUDO --instead 'Ask in the infra channel for the change.' --why --dry-run --json", "want": "unproven"}
+{"id": "steer-instead-short-help", "dialect": "", "command": "defenseclaw guardrail steer add STEER-SUDO --instead -h", "want": "unproven"}
+{"id": "steer-connector-check", "dialect": "", "command": "defenseclaw guardrail steer remove STEER-SUDO --connector --check", "want": "unproven"}
+{"id": "steer-profile-version", "dialect": "", "command": "defenseclaw guardrail steer disable --profile --version", "want": "unproven"}
+{"id": "steer-value-first", "dialect": "", "command": "defenseclaw guardrail steer add --instead --finding --finding --help STEER-SUDO", "want": "unproven"}
+{"id": "steer-finding-disable", "dialect": "", "command": "defenseclaw guardrail steer add STEER-SUDO --instead 'Ask in the infra channel for the change.' --finding --disable", "want": "unproven"}
+{"id": "steer-add-then-help", "dialect": "", "command": "defenseclaw guardrail steer add STEER-SUDO --instead 'Ask in the infra channel for the change.' --finding CMD-SUDO --help", "want": ""}
+{"id": "steer-finding-help-help", "dialect": "", "command": "defenseclaw guardrail steer add STEER-SUDO --instead 'Ask in the infra channel for the change.' --finding --help --help", "want": ""}
+{"id": "steer-group-help", "dialect": "", "command": "defenseclaw guardrail steer --help", "want": ""}
+{"id": "steer-help-first", "dialect": "", "command": "defenseclaw guardrail --help steer add STEER-SUDO", "want": ""}
+{"id": "steer-list-connector-help", "dialect": "", "command": "defenseclaw guardrail steer list --connector --help", "want": ""}

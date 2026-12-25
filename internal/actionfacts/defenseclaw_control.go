@@ -1736,10 +1736,34 @@ func weakensMode(args []string) bool {
 	return false
 }
 
+// withoutSteerValues returns args without the values of the options of
+// `guardrail steer`. Each of them takes the next word as its value whatever it
+// looks like, so a "--help" there is text to save and not a request for help.
+func withoutSteerValues(args []string) []string {
+	var kept []string
+	before, steer := "", false
+	for index := 0; index < len(args); index++ {
+		arg := args[index]
+		kept = append(kept, arg)
+		if steer {
+			switch arg {
+			case "--instead", "--why", "--finding", "--connector", "--profile":
+				index++
+			}
+		} else if _, isOption := optionName(arg); !isOption {
+			word := strings.ToLower(arg)
+			steer = word == "steer" && defenseClawGuardGroups()[before]
+			before = word
+		}
+	}
+	return kept
+}
+
 // judgeDefenseClawCLI classifies one defenseclaw or defenseclaw-gateway
 // invocation. decided is false when the command is a changing verb the rules
 // cannot name, or has an operand the parse left open before any verb.
 func judgeDefenseClawCLI(args []string, program string, dynamic bool) (kind DefenseClawControlKind, decided bool) {
+	args = withoutSteerValues(args)
 	words, flags := splitOperands(args)
 	// A help, version, check or dry-run request runs nothing, whatever verb it
 	// names.
