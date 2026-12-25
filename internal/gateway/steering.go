@@ -451,9 +451,9 @@ func steeredIndexes(g *Generation, visit func(key string, index *guardrail.Steer
 	}
 }
 
-// retiredSteeringEchoes are the echo texts the steering of generations that
-// publishGeneration replaced had and the live one lacks, newest first: an
-// agent may still repeat text it was given before a reload, so
+// retiredSteeringEchoes are the echo texts of replaced generations that not
+// every steered scope of the live one has (all of them when none is steered),
+// newest first: an agent may still repeat text it was given before a reload, so
 // cutSteeringEcho strips them too.
 var retiredSteeringEchoes atomic.Pointer[[]string]
 
@@ -461,15 +461,15 @@ var retiredSteeringEchoes atomic.Pointer[[]string]
 // retired longest ago are dropped.
 const maxRetiredSteeringEchoes = 512
 
-// retireSteeringEchoes runs as next replaces old: old's echo texts that
-// next lacks go ahead of those retired before, and any next has again
-// leave the list.
+// retireSteeringEchoes updates retiredSteeringEchoes as next replaces old.
 func retireSteeringEchoes(old, next *Generation) {
-	live := map[string]bool{}
+	var live map[string]bool
 	steeredIndexes(next, func(_ string, index *guardrail.SteeringIndex) {
+		shared := map[string]bool{}
 		for _, text := range index.EchoTexts() {
-			live[text] = true
+			shared[text] = live == nil || live[text]
 		}
+		live = shared
 	})
 	var candidates []string
 	steeredIndexes(old, func(_ string, index *guardrail.SteeringIndex) {
@@ -483,8 +483,7 @@ func retireSteeringEchoes(old, next *Generation) {
 		if len(retired) == maxRetiredSteeringEchoes {
 			break
 		}
-		if !live[text] {
-			live[text] = true
+		if !live[text] && !slices.Contains(retired, text) {
 			retired = append(retired, text)
 		}
 	}

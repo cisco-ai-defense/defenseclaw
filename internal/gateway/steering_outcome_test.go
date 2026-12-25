@@ -714,17 +714,70 @@ func TestSteeringTextFromBeforeAReloadIsStillStripped(t *testing.T) {
 		t.Fatalf("the judge read steering text after the reload:\n%.600s", got)
 	}
 
-	filler := make([]string, maxRetiredSteeringEchoes)
-	for i := range filler {
-		filler[i] = fmt.Sprintf("Retired steering text number %04d.", i)
-	}
-	retiredSteeringEchoes.Store(&filler)
+	filler := fillRetiredSteeringEchoes()
 	publishGeneration(before)
 	retired := *retiredSteeringEchoes.Load()
 	if len(retired) != maxRetiredSteeringEchoes || !strings.Contains(retired[0], updated) || slices.Contains(retired, filler[len(filler)-1]) ||
 		slices.Contains(retired, old) {
 		t.Fatalf("want %d retired texts, the newest first, the oldest dropped and none live: %d, first %q",
 			maxRetiredSteeringEchoes, len(retired), retired[0])
+	}
+}
+
+// fillRetiredSteeringEchoes makes the retired list as long as it may get.
+func fillRetiredSteeringEchoes() []string {
+	filler := make([]string, maxRetiredSteeringEchoes)
+	for i := range filler {
+		filler[i] = fmt.Sprintf("Retired steering text number %04d.", i)
+	}
+	retiredSteeringEchoes.Store(&filler)
+	return filler
+}
+
+// A reload that rewords an entry for one connector leaves the old text in the
+// global pack and with the other connector: it is still stripped for both, and
+// the retired list keeps its bound.
+func TestSteeringTextRewordedForOneConnectorIsStillStripped(t *testing.T) {
+	steeringTestHome(t)
+	resetConnectorRuleCategories(t)
+	prior, priorRetired := liveGeneration.Load(), retiredSteeringEchoes.Load()
+	t.Cleanup(func() {
+		liveGeneration.Store(prior)
+		retiredSteeringEchoes.Store(priorRetired)
+	})
+	entry := builtinSteeringEntry(t, "STEER-RECURSIVE-DELETE")
+	const updated = "Move the folder to the project trash directory."
+	on := true
+	for _, reworded := range []string{"codex", "claudecode"} {
+		t.Run(reworded, func(t *testing.T) {
+			before, after := steeringTestConfig(&on), steeringTestConfig(&on)
+			for _, cfg := range []*config.Config{before, after} {
+				cfg.Guardrail.Enabled = true
+				cfg.Guardrail.Connectors = map[string]config.PerConnectorGuardrailConfig{"codex": {}, "claudecode": {}}
+			}
+			after.Guardrail.Connectors[reworded] = config.PerConnectorGuardrailConfig{Rules: &config.GuardrailRulesConfig{
+				Steering: []config.GuardrailSteeringEntry{{ID: entry.ID, Instead: updated}},
+			}}
+			publishGeneration(identityGeneration(t, before))
+			filler := fillRetiredSteeringEchoes()
+			live := identityGeneration(t, after)
+			publishGeneration(live)
+			api, ctx := &APIServer{scannerCfg: after}, withPinnedGeneration(t.Context(), live)
+			if texts := api.steeringIndexFor(ctx, reworded, redaction.SinkPolicyDefault).EchoTexts(); slices.Contains(texts, entry.Instead) || !slices.Contains(texts, updated) {
+				t.Fatalf("control: the reload did not reword the entry for %s", reworded)
+			}
+			if !slices.Contains(steeringIndexOf(live.RulePacks["global"]).EchoTexts(), entry.Instead) {
+				t.Fatal("control: the global pack lost the old text")
+			}
+			if retired := *retiredSteeringEchoes.Load(); len(retired) != maxRetiredSteeringEchoes || slices.Contains(retired, filler[len(filler)-1]) {
+				t.Errorf("want %d retired texts, the oldest dropped: %d", maxRetiredSteeringEchoes, len(retired))
+			}
+			for _, connector := range []string{"codex", "claudecode"} {
+				if got := api.withoutSteeringEcho(ctx, connector, "Summarize the minutes. "+entry.Instead); got != "Summarize the minutes.  " {
+					t.Errorf("a judge of %s reads %q", connector, got)
+				}
+			}
+		})
 	}
 }
 
