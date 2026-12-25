@@ -380,6 +380,9 @@ func (a *APIServer) acpPromptSteering(ctx context.Context, connector string, req
 		return steeringResult{}
 	}
 	steering := a.steeringFor(ctx, connector, steerPromptBlock, verdict, sinkPolicyFor(ctx, verdict.RedactionEnabled))
+	if steering.Sentence == "" {
+		return steeringResult{}
+	}
 	if len(applySteeringSentence(verdict.sanitizeForResponse(false).Reason, "", steering)) > acp.MaxBlockReasonBytes {
 		return steeringResult{}
 	}

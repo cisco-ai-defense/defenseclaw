@@ -180,6 +180,9 @@ func TestUnsteeredACPAnswers(t *testing.T) {
 			api.scannerCfg.ACP.Profiles["default"] = profile
 		}, prompt, "block")
 	})
+	t.Run("a harmless prompt, stopped", func(t *testing.T) {
+		same(t, stopAgent(t, "kiro"), acpPrompt("hello"), "block")
+	})
 	for _, deployment := range identityDeployments("kiro") {
 		if deployment.steers {
 			continue
