@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import ntpath
 import os
 import re
 import shutil
@@ -1133,17 +1134,31 @@ def test_rollback_names_the_custom_packs_the_restored_release_refuses(
     assert "'mine'" not in out
 
 
+INSIDE = "home/.defenseclaw/conf/dc.yaml"
+
+
 @pytest.mark.parametrize(
-    ("config_at", "saved_at", "marker", "saved_packs", "live_packs", "warns"),
+    ("config_at", "active_at", "saved_at", "marker", "saved_packs", "live_packs", "warns"),
     [
         # install.sh and install.ps1 keep a config outside the data folder under different names.
-        ("work/dc.yaml", "external-config.yaml", "EXTERNAL_CONFIG", True, False, True),
-        ("work/dc.yaml", "config/dc.yaml", "CONFIG_PATH", True, False, True),
-        ("work/dc.yaml", "external-config.yaml", "EXTERNAL_CONFIG", False, True, False),
+        ("work/dc.yaml", None, "external-config.yaml", "EXTERNAL_CONFIG", True, False, True),
+        ("work/dc.yaml", None, "config/dc.yaml", "CONFIG_PATH", True, False, True),
+        ("work/dc.yaml", None, "external-config.yaml", "EXTERNAL_CONFIG", False, True, False),
         # None was saved, so the rollback leaves the live one in place.
-        ("work/dc.yaml", None, None, False, True, True),
-        ("home/.defenseclaw/conf/dc.yaml", "data/conf/dc.yaml", None, True, False, True),
-        ("home/.defenseclaw/conf/dc.yaml", "data/conf/dc.yaml", None, False, True, False),
+        ("work/dc.yaml", None, None, None, False, True, True),
+        (INSIDE, None, "data/conf/dc.yaml", None, True, False, True),
+        (INSIDE, None, "data/conf/dc.yaml", None, False, True, False),
+        # DEFENSECLAW_CONFIG spells the config another way: through a linked folder, as a linked file,
+        # in another case on Windows, or in another case that this disk may tell apart.
+        (INSIDE, f"link/{INSIDE}", "data/conf/dc.yaml", None, True, False, True),
+        (INSIDE, "link.yaml", "data/conf/dc.yaml", None, True, False, True),
+        (INSIDE, "home/.DefenseClaw/conf/dc.yaml", "data/conf/dc.yaml", None, True, False, True),
+        (INSIDE, "home/.DEFENSECLAW/conf/dc.yaml", "data/conf/dc.yaml", None, True, False, None),
+        ("work/dc.yaml", "link.yaml", "config/dc.yaml", "CONFIG_PATH", True, False, True),
+        # The same with the live config gone.
+        ("work/dc.yaml", "link/work/dc.yaml", "external-config.yaml", "EXTERNAL_CONFIG", True, None, True),
+        # The saved config goes back to a file that is not the active one.
+        ("work/dc.yaml", "other/dc.yaml", "external-config.yaml", "EXTERNAL_CONFIG", True, False, False),
     ],
 )
 def test_rollback_reads_the_packs_of_the_config_it_puts_back(
@@ -1153,11 +1168,12 @@ def test_rollback_reads_the_packs_of_the_config_it_puts_back(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
     config_at: str,
+    active_at: str | None,
     saved_at: str | None,
     marker: str | None,
     saved_packs: bool,
-    live_packs: bool,
-    warns: bool,
+    live_packs: bool | None,
+    warns: bool | None,
 ) -> None:
     saved = home / "installer" / "install.sh"
     saved.parent.mkdir()
@@ -1167,9 +1183,21 @@ def test_rollback_reads_the_packs_of_the_config_it_puts_back(
     (previous / "data").mkdir(parents=True)
     (previous / "VERSION").write_text("1.0.14\n", encoding="utf-8")
     config = tmp_path / config_at
-    inside = config.is_relative_to(home)
+    active = tmp_path / (active_at or config_at)
+    if active_at == "link.yaml":
+        active.symlink_to(config)
+    elif active_at and active_at.startswith("link/"):
+        (tmp_path / "link").symlink_to(tmp_path, target_is_directory=True)
+    if warns is None:
+        warns = (tmp_path / "HOME").exists()
+    if active_at == "home/.DefenseClaw/conf/dc.yaml":
+        # Only the Windows path rules say the two are one folder, not this disk.
+        windows = types.SimpleNamespace(**vars(os.path))
+        windows.normcase, windows.samefile = ntpath.normcase, lambda one, other: one == other
+        monkeypatch.setattr(upgrade_shim.os, "path", windows)
+    inside = active.parent.name == "conf"
     # A relative path is against the folder the config goes back to, not the one it is saved in.
-    pack = (previous / "data" / "conf" if inside else config.parent) / "team"
+    pack = (previous / "data" / "conf" if inside else active.parent) / "team"
     pack.mkdir(parents=True)
     (pack / "steering.yaml").write_text("version: 1\n", encoding="utf-8")
 
@@ -1178,7 +1206,9 @@ def test_rollback_reads_the_packs_of_the_config_it_puts_back(
         entry = {"team": {"path": "team", "digest": "sha256:" + "a" * 64}} if packs else {}
         path.write_text(yaml.safe_dump({"config_version": 9, "guardrail": {"custom_packs": entry}}), encoding="utf-8")
 
-    write(config, live_packs)
+    config.parent.mkdir(parents=True, exist_ok=True)
+    if live_packs is not None:
+        write(active, live_packs)
     if saved_at:
         write(previous / saved_at, saved_packs)
     if marker:
@@ -1186,7 +1216,7 @@ def test_rollback_reads_the_packs_of_the_config_it_puts_back(
     # A config.yaml the restored install does not read selects nothing.
     if config_at.startswith("work/"):
         write(previous / "data" / "config.yaml", not warns)
-    monkeypatch.setenv("DEFENSECLAW_CONFIG", str(config))
+    monkeypatch.setenv("DEFENSECLAW_CONFIG", str(active))
 
     assert upgrade_shim.run(["rollback", "--yes"]) == 0
 
@@ -1258,7 +1288,16 @@ def test_downgrade_names_custom_packs_as_the_gateway_reads_their_names(
     assert warned == ["7", "on", "team"]
 
 
-@pytest.mark.parametrize("config", [b"guardrail: [\n", b"\xff\xfe\x00", b"", b"guardrail:\n  custom_packs: [team]\n"])
+@pytest.mark.parametrize(
+    "config",
+    [
+        b"guardrail: [\n",
+        b"\xff\xfe\x00",
+        b"",
+        b"guardrail:\n  custom_packs: [team]\n",
+        b'guardrail:\n  custom_packs: {team: {path: "/\\0"}}\n',
+    ],
+)
 def test_rollback_runs_when_the_config_it_puts_back_is_unreadable(
     home: Path, execs: list[list[str]], capsys: pytest.CaptureFixture[str], config: bytes
 ) -> None:
