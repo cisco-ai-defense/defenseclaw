@@ -9,6 +9,7 @@ import (
 	"go/token"
 	"maps"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -504,10 +505,15 @@ var pythonOverlaySkippedComponents = map[string]steeringExemption{
 	"sensitive-tools.yaml": {"phase 1", "traffic-oriented: the overlay scans static files (rulepack.py says so)"},
 	"judge/*.yaml":         {"phase 1", "LLM-oriented: the overlay scans static files (rulepack.py says so)"},
 	"tiers.yaml":           {"phase 1", "the tier table decides the gateway's answers; the overlay answers nothing"},
+	"steering.yaml":        {"phase 1", "what the gateway tells an agent; the overlay finds nothing by it (rulepack.py says so)"},
 }
 
+// pythonProse are the docstrings and comments of a Python file.
+var pythonProse = regexp.MustCompile(`(?ms)""".*?"""|^\s*#.*?$`)
+
 // Every component a pack may hold is one the gateway and rulepackcheck both
-// read, and one the Python overlay reads or is listed as skipping.
+// read, and one the Python overlay reads or is listed as skipping. The
+// overlay reads a component when its code opens the folder and names the file.
 func TestEveryPackComponentIsInGoAndPython(t *testing.T) {
 	gateway := packComponents(t, filepath.Join("..", "guardrail", "rulepack.go"))
 	check := packComponents(t, filepath.Join("..", "rulepackcheck", "rulepackcheck.go"))
@@ -521,18 +527,12 @@ func TestEveryPackComponentIsInGoAndPython(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	code := pythonProse.ReplaceAllString(string(overlay), "")
 	sites := map[string]bool{}
 	for _, component := range gateway {
-		name := strings.TrimSuffix(component, "*.yaml")
-		sites[component] = strings.Contains(string(overlay), name)
-	}
-	for component := range pythonOverlaySkippedComponents {
-		if read, ok := sites[component]; ok {
-			if read && !strings.Contains(string(overlay), "``"+component+"``") {
-				t.Errorf("the overlay names %s but does not say it skips it", component)
-			}
-			sites[component] = false
-		}
+		folder, file := path.Split(component)
+		reads := folder == "" || strings.Contains(code, `os.path.join(dir_path, "`+path.Clean(folder)+`")`)
+		sites[component] = reads && (file == "*.yaml" || strings.Contains(code, `"`+file+`"`))
 	}
 	checkSteeringSurface(t, sites, pythonOverlaySkippedComponents, 7)
 }
