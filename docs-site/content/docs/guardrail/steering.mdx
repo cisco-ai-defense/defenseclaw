@@ -75,7 +75,7 @@ An entry that breaks one of these is left out; the rest of the pack's steering s
 - Each `id` appears once in a scope.
 - An entry without `instead` has the `id` of an entry to turn off.
 
-The gateway names each left-out entry once on its standard error, for example `[guardrail] WARNING: steering_invalid OPS-BAD: finding_pattern is not a valid Go regular expression`, and in `/health` under `guardrail.details.steering_invalid`, by pack scope. `defenseclaw guardrail validate-pack` warns the same way about a custom pack's `steering.yaml`.
+The gateway names each left-out entry once on its standard error, for example `[guardrail] WARNING: steering_invalid OPS-BAD: finding_pattern is not a valid Go regular expression`, and in `/health` under `guardrail.details.steering_invalid`, by pack scope. An entry without a usable `id` is named by its place in the list you wrote it in, counted from 0, so `entry 1` is the second. `defenseclaw guardrail validate-pack` warns the same way about a custom pack's `steering.yaml`.
 
 ## Steering in a custom pack
 

@@ -4,6 +4,7 @@
 package guardrail
 
 import (
+	"fmt"
 	"slices"
 	"testing"
 )
@@ -69,10 +70,33 @@ func TestSteeringLaterOfAnEntryAndAnOptOutWins(t *testing.T) {
 // An opt-out whose ID can name no entry is reported, not dropped in silence.
 func TestSteeringOptOutWithAMalformedIDIsReported(t *testing.T) {
 	index := composedSteering(t, loadBundledPack(t, "default"), []SteeringEntry{{ID: "steer-sudo"}})
-	wantSteeringIssues(t, index, "steering_invalid entry 0: id must be 1 to 64 upper-case letters, digits, '_', '.' or '-', starting with a letter or digit")
+	wantSteeringIssues(t, index, malformedSteeringID(0))
 	if got := steeringIDs(index.Corrective([]string{"CMD-SUDO"})); !slices.Equal(got, []string{"STEER-SUDO"}) {
 		t.Fatalf("CMD-SUDO steering = %v, want the built-in entry", got)
 	}
+}
+
+func malformedSteeringID(position int) string {
+	return fmt.Sprintf("steering_invalid entry %d: id must be 1 to 64 upper-case letters, digits, '_', '.' or '-', starting with a letter or digit", position)
+}
+
+// An entry without a usable ID is reported by its place in the list it was
+// written in, whatever other scopes and earlier opt-outs add or take away.
+func TestSteeringMalformedIDIsReportedByItsPlaceInItsOwnList(t *testing.T) {
+	custom, err := LoadRulePack(customPackDir(t, `version: 1
+steering:
+  - id: STEER-CUSTOM-NOTE
+    preventive: true
+    instead: Keep every change inside the project folder you were given.
+  - id: steer-custom
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	index := composedSteering(t, custom,
+		[]SteeringEntry{{ID: "STEER-SUDO"}, {ID: "steer-wide"}},
+		[]SteeringEntry{{ID: "STEER-SUDO"}, {ID: "STEER-ENV-FILE"}, {ID: "steer-narrow"}})
+	wantSteeringIssues(t, index, malformedSteeringID(2), malformedSteeringID(1), malformedSteeringID(1))
 }
 
 // A narrower scope can reword an entry a wider scope turned off without

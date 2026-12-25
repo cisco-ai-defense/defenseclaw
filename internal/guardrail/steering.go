@@ -59,6 +59,9 @@ type SteeringEntry struct {
 	// turnsOffNothing marks an opt-out composeSteering kept because no entry
 	// has its ID, so that the index reports it.
 	turnsOffNothing bool
+	// position is the entry's place in the list it was written in, a pack
+	// file's or one layer's.
+	position int
 }
 
 // SteeringSource is where a block that carries no rule ID comes from.
@@ -125,6 +128,9 @@ func decodeSteeringFile(data []byte) (*SteeringConfig, string) {
 	if cfg.Version != 1 {
 		return nil, "the pack's steering.yaml must declare version: 1"
 	}
+	for i := range cfg.Entries {
+		cfg.Entries[i].position = i
+	}
 	return &cfg, ""
 }
 
@@ -154,7 +160,8 @@ var steeringIDPattern = lazyregexp.New(`^[A-Z0-9][A-Z0-9_.-]{0,63}$`)
 
 // SteeringIssue is an entry or source the index left out. Reason is fixed
 // text and rule IDs, never the entry's own text or pattern; ID and Source
-// are empty when the id or source itself failed.
+// are empty when the id or source itself failed. Index is the place, from 0,
+// in the list the entry or source was written in, -1 for the whole file.
 type SteeringIssue struct {
 	Index  int
 	ID     string
@@ -370,7 +377,7 @@ func compileSteeringIndex(rp *RulePack) *SteeringIndex {
 	}
 	seen := make(map[string]bool, len(rp.Steering.Entries))
 	var lines []sessionNoteLine
-	for position, entry := range rp.Steering.Entries {
+	for _, entry := range rp.Steering.Entries {
 		entry.Instead = strings.TrimSpace(entry.Instead)
 		entry.Why = strings.TrimSpace(entry.Why)
 		entry.Note = strings.TrimSpace(entry.Note)
@@ -379,7 +386,7 @@ func compileSteeringIndex(rp *RulePack) *SteeringIndex {
 			reason = "id repeats an earlier entry"
 		}
 		if reason != "" {
-			issue := SteeringIssue{Index: position, Reason: reason}
+			issue := SteeringIssue{Index: entry.position, Reason: reason}
 			if steeringIDPattern.MatchString(entry.ID) {
 				issue.ID = entry.ID
 			}
@@ -389,7 +396,7 @@ func compileSteeringIndex(rp *RulePack) *SteeringIndex {
 		seen[entry.ID] = true
 		index.entries = append(index.entries, steeringMatcher{entry: entry, pattern: pattern})
 		if entry.Preventive {
-			lines = append(lines, sessionNoteLine{position: position, id: entry.ID, text: sessionNoteLineOf(entry), advice: pattern == nil})
+			lines = append(lines, sessionNoteLine{position: entry.position, id: entry.ID, text: sessionNoteLineOf(entry), advice: pattern == nil})
 		}
 	}
 	var left []sessionNoteLine
@@ -696,7 +703,8 @@ func composeSteering(base *SteeringConfig, layers []Customization) *SteeringConf
 		}
 		front := make([]SteeringEntry, 0, len(layer.Steering))
 		replaced := make(map[string]bool, len(layer.Steering))
-		for _, entry := range layer.Steering {
+		for position, entry := range layer.Steering {
+			entry.position = position
 			replaced[entry.ID] = true
 			sameID := func(e SteeringEntry) bool { return e.ID == entry.ID }
 			if strings.TrimSpace(entry.Instead) == "" && steeringIDPattern.MatchString(entry.ID) {
