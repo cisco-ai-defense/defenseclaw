@@ -1,6 +1,6 @@
 ---
 title: Steering (Preview)
-description: Turn on steering so a blocked Codex or Claude Code agent is told why and the approved way to finish its task, and write your own entries.
+description: Turn on steering so a blocked Codex or Claude Code agent is told why and given an approved alternative, and write your own entries.
 keywords:
   - steering
   - guardrail.rules.steering_enabled
@@ -12,7 +12,7 @@ keywords:
 
 **Preview.** Steering is off until you turn it on, and its wording may change.
 
-When DefenseClaw blocks an agent, steering tells the agent why and gives an approved alternative. When it blocks your prompt, steering tells you why. The block never changes: the same calls and prompts are blocked and recorded as before. Only the text of the answer changes.
+When DefenseClaw blocks an agent, steering tells the agent why and gives an approved alternative. When it blocks your prompt, steering tells you why. The block never changes: the same calls and prompts are blocked and recorded as before. Steering changes the text of the answer, and adds a session note and a sentence in the desktop notification.
 
 ## Turn it on
 
@@ -34,7 +34,7 @@ The gateway applies it on its next reload, with no restart. `steering_enabled` w
 | The start of a session (`SessionStart`) | The agent | A session note with the approved paths of the `preventive` entries, once per session |
 | The desktop notification of a blocked tool call or tool result | You | `The agent was told:` and the first approved path, after the reason |
 
-In a block, this text takes the place of `Do not retry it in another form.` Blocks of other events, such as a Claude Code task creation, carry no steering. In a sandbox, only a tool call blocked before it runs carries steering.
+Outside a sandbox, this text takes the place of `Do not retry it in another form.` where a block has it. Blocks of other events, such as a Claude Code task creation, carry no steering. In a sandbox, only a tool call blocked before it runs carries steering.
 
 A block that no rule decided gets the text of its source, for example an [emergency stop](/docs/guardrail/emergency-stop), which tells the agent to stop work and tell the user. When the hook itself refuses a call that is too large to send, for example while its [fail mode](/docs/reference/fail-modes) is `closed`, the answer gives that reason and no steering.
 
@@ -62,8 +62,8 @@ guardrail:
 | --- | --- |
 | `id` | Required. 1 to 64 upper-case letters, digits, `_`, `.` or `-`, starting with a letter or digit. An `id` the pack or a wider scope has replaces that entry and keeps its `finding_pattern` when you name none. |
 | `finding_pattern` | A Go regular expression matched against the whole rule ID, case-sensitive: a lower-case rule such as `exec.remote_ip_download_execute_same_artifact` needs a lower-case pattern or `(?i)`. At most 2048 bytes. Required unless the entry is `preventive`. |
-| `instead` | The approved way to finish the task, written for the agent. A blocked prompt leaves it out. An entry without it turns off the entry with its `id`. A narrower scope that sets `instead` for the same `id` turns it back on. A built-in `id` that a custom pack does not have also needs its own `finding_pattern`. |
-| `why` | Optional. Why the rule stops the action; the block shows it first. You read it on a blocked prompt and the agent on other blocks, so write it for both. |
+| `instead` | An approved alternative, written for the agent. A blocked prompt leaves it out. An entry without it turns off the entry with its `id`. A narrower scope that sets `instead` for the same `id` turns it back on. A built-in `id` that a custom pack does not have also needs its own `finding_pattern`. |
+| `why` | Optional. Why the rule stops the action; the block shows it first. You read it on a blocked prompt and the agent on other blocks; a blocked tool result also shows it to you in a notice. Write it for both. |
 | `preventive` | `true` puts `instead` in the session note. An entry with no `finding_pattern` is advice in the note only. `preventive: false` on a built-in entry you reword does not take its line out of the note. To remove the line, turn the entry off and add your own under a new `id`. |
 
 For each rule that decided a block, the first entry whose `finding_pattern` matches its ID steers it. A narrower scope's entries go ahead of a wider scope's.
