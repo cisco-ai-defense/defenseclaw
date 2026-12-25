@@ -314,6 +314,8 @@ func TestMalformedHookEventRefusalCarriesItsSteering(t *testing.T) {
 		{"a compaction", "PreCompact", `{"hook_event_name":"PreCompact","cwd":"/repo","session_id":"a","session_id":"b"}`,
 			map[string]string{"codex": ambiguous, "claudecode": ambiguous}, nil},
 		{"a task creation", "TaskCreated", `{"hook_event_name":"TaskCreated","cwd":"/repo","session_id":"a","session_id":"b"}`,
+			map[string]string{"claudecode": ambiguous}, map[string]string{"claudecode": beforeTool}},
+		{"a task completion", "TaskCompleted", `{"hook_event_name":"TaskCompleted","cwd":"/repo","session_id":"a","session_id":"b"}`,
 			map[string]string{"claudecode": ambiguous}, nil},
 	} {
 		for connector, cause := range tc.cause {

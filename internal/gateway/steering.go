@@ -131,6 +131,8 @@ var steeredHookBlocks = map[string]map[string]steeringOutcome{
 		"userpromptsubmit":  steerPromptBlock,
 		// Claude Code shows the person the reason of a blocked slash command.
 		"userpromptexpansion": steerPromptBlock,
+		// Claude Code gives the model the reason a task was not created.
+		"taskcreated": steerBlock,
 	},
 	"cursor": {
 		"pretooluse":           steerBlock,
