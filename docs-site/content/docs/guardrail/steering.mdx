@@ -47,8 +47,8 @@ The gateway applies it on its next reload, with no restart. The narrowest [scope
 | Event | Who reads it | What steering adds |
 | --- | --- | --- |
 | A tool call blocked before it runs or at its permission request, or a blocked Claude Code task | The agent | Why, then `Do not retry or test the blocked action. Only this action was blocked. Instead:` and the approved path |
-| A Codex or Claude Code tool result blocked after the call ran | The agent, and you in a notice | Why, then `Do not repeat the call. Instead:` and the approved path |
-| A blocked prompt or Claude Code slash command | You | Why, then `You can change your message and send it again.` |
+| A Codex, Claude Code or Amp tool result blocked after the call ran | The agent. Codex and Claude Code also show you a notice. | Why, then `Do not repeat the call. Instead:` and the approved path |
+| A blocked prompt, also one that the [ACP guard](/docs/acp-guard) blocks, or Claude Code slash command | You | Why, then `You can change your message and send it again.` |
 | The start of a Codex or Claude Code session | The agent | A [session note](#session-note) with one line for each step to skip, once per session. |
 | The desktop notification of a block that the agent reads | You | `The agent was told:` and the first approved path, after the reason. Nothing when only the asset policy made the block: its notification gives the reason alone. |
 
@@ -66,19 +66,28 @@ These events carry steering. Blocks of an agent's other events keep their text.
 | Hermes | `pre_tool_call` | None |
 | Antigravity | `PreToolUse` | None |
 | Kiro IDE and Kiro CLI | `PreToolUse` | None |
+| Amp | `tool.call`, `tool.result` | None |
+| OpenCode | `execute.before` | None |
+| OpenClaw | `before_tool_call`, for tool and message calls | None |
+| [Agents behind the ACP guard](/docs/acp-guard#supported-agents) | None | `session/prompt` |
 
 - **Claude Code tasks.** Claude Code sends `TaskCreated` only with Claude models that have its task tool.
-- **Cursor.** Cursor also shows you the text of a blocked tool call. Cursor Agent CLI drops a blocked prompt [without showing why](/docs/connectors/cursor#troubleshooting).
+- **Blocked tool calls.** Cursor and OpenCode also show you the text. Amp does when you expand the call.
+- **Cursor prompts.** Cursor Agent CLI drops a blocked prompt [without showing why](/docs/connectors/cursor#troubleshooting).
 - **Copilot prompts.** Copilot CLI replaces a blocked prompt with DefenseClaw's notice, which carries no steering. The hooks that `defenseclaw setup copilot` installs do not use the [VS Code format](/docs/connectors/copilot#github-copilot-in-vs-code) for prompts.
-- **Kiro prompts.** A blocked prompt keeps its text, because the person reads it in Kiro IDE and the model reads it in `kiro-cli --v3`.
+- **Kiro prompts.** A prompt that Kiro's hook blocks keeps its text, because the person reads it in Kiro IDE and the model reads it in `kiro-cli --v3`.
+- **Amp results.** Amp withholds a result only when [`block_at`](/docs/guardrail/thresholds) is `HIGH` or lower.
+- **Amp audit records.** Amp reports a refused call back as the tool's output. DefenseClaw records that output like any other tool result, so the record holds the steering text.
+- **OpenClaw.** DefenseClaw's plugin gives OpenClaw the text as the reason for the block, and OpenClaw decides what the agent sees. Blocks by the [guardrail proxy](/docs/connectors/openclaw#hook-modes) or the prompt gate carry no steering.
+- **ACP prompts.** Your editor shows the text. The guard shows at most 512 bytes of a reason, so a prompt whose reason would be longer with steering keeps its text without it. So does a prompt that an emergency stop blocks. Other ACP blocks carry no steering.
 
-DefenseClaw doesn't steer other agents. It refuses to turn steering on for one of them alone, and `defenseclaw guardrail status` shows `off` for it in the **Steer** column.
+DefenseClaw doesn't steer other agents, such as ZeptoClaw. It refuses to turn steering on for one of them alone, and `defenseclaw guardrail status` shows `off` for it in the **Steer** column.
 
 Some built-in entries offer no alternative to the blocked step: those for credential files and stores, new login access, remote access, capture and tunnel services, security settings and DefenseClaw itself. Their text tells the agent to do the other steps, say what stays undone and why, and not pass the blocked step to a person. An agent may still not follow this text, but the block holds.
 
 A block that no rule decided gets the text of its source. For example, an [emergency stop](/docs/guardrail/emergency-stop) in `deny` mode tells the agent to stop work and tell the user. From `halt` on, a stop that ends the agent's turn gives its own reason and no steering. When the hook itself refuses a call that is too large to send, for example while its [fail mode](/docs/reference/fail-modes) is `closed`, the answer gives that reason and no steering.
 
-Alerts, observe-mode answers and approval prompts keep their text. So does a call that Copilot CLI refuses because it needs your approval. Steering applies to per-user installs; a managed or standalone enterprise computer keeps its answers.
+Alerts, observe-mode answers and approval prompts keep their text. So does a call that is refused only because it needs your approval. Steering applies to per-user installs; a managed or standalone enterprise computer keeps its answers.
 
 ## Add or change entries
 
@@ -262,7 +271,7 @@ source_steering:
 | `judge_unavailable` | A model review the policy requires that gave no answer |
 | `cascade_review` | An action the layered review could not confirm is safe |
 
-Every steered agent uses the native hook on Windows. On macOS and Linux, only Claude Code does, in a release install that keeps its data in `~/.defenseclaw`. The other macOS and Linux hooks are shell scripts. They refuse a malformed event without steering.
+On Windows, every steered agent uses the native hook except Amp, OpenCode and OpenClaw. On macOS and Linux, only Claude Code does, in a release install that keeps its data in `~/.defenseclaw`. The other macOS and Linux hooks are shell scripts. They refuse a malformed event without steering, and so do the Amp, OpenCode and OpenClaw plugins on every system.
 
 DefenseClaw also leaves the text out when it cannot read which event it got. A Copilot CLI or Antigravity payload does not name its event, so a malformed one never gets the text. A tool call whose input it cannot read before the call runs gets its own message, which says to update DefenseClaw and the agent.
 
