@@ -279,62 +279,6 @@ func TestSessionNoteIsWholeWhateverTheRulesDo(t *testing.T) {
 	}
 }
 
-// The OpenClaw plugin asks for each session's note on a route its own
-// credential reaches. Steering is not on for openclaw yet, so the answer is
-// empty; once it is added, each session gets the note once, and none with
-// steering off, or off for openclaw alone.
-func TestOpenClawSessionNoteRoute(t *testing.T) {
-	steeringTestHome(t)
-	on, off := true, false
-	ask := func(api *APIServer, ctx context.Context, method, body string) (int, map[string]string) {
-		t.Helper()
-		request := httptest.NewRequest(method, openClawSessionNotePath, strings.NewReader(body)).WithContext(ctx)
-		reply := httptest.NewRecorder()
-		api.handleOpenClawSessionNote(reply, request)
-		var answer map[string]string
-		_ = json.Unmarshal(reply.Body.Bytes(), &answer)
-		return reply.Code, answer
-	}
-	openclaw := func(enabled, connectorEnabled *bool) (*APIServer, context.Context) {
-		cfg := steeringTestConfig(enabled, steeringNoteEntries...)
-		cfg.Guardrail.Connector = "openclaw"
-		cfg.Guardrail.Connectors = map[string]config.PerConnectorGuardrailConfig{
-			"openclaw": {Rules: &config.GuardrailRulesConfig{SteeringEnabled: connectorEnabled}},
-		}
-		return steeringAPI(t, cfg, "openclaw")
-	}
-	api, ctx := openclaw(&on, nil)
-	if code, answer := ask(api, ctx, http.MethodPost, `{"session_id":"s1"}`); code != http.StatusOK || answer["note"] != "" {
-		t.Fatalf("openclaw is not steered yet: %d %v, want no note", code, answer)
-	}
-	steerConnector(t, "openclaw")
-	for _, step := range []struct{ name, session, want string }{
-		{"first ask", "s1", steeringNote},
-		{"same session again", "s1", ""},
-		{"another session", "s2", steeringNote},
-	} {
-		code, answer := ask(api, ctx, http.MethodPost, `{"session_id":"`+step.session+`"}`)
-		if note, ok := answer["note"]; code != http.StatusOK || !ok || note != step.want {
-			t.Fatalf("%s: %d %v, want the note %q", step.name, code, answer, step.want)
-		}
-	}
-	for name, enabled := range map[string][2]*bool{"steering off": {&off, nil}, "off for openclaw": {&on, &off}} {
-		offAPI, offCtx := openclaw(enabled[0], enabled[1])
-		if code, answer := ask(offAPI, offCtx, http.MethodPost, `{"session_id":"s1"}`); code != http.StatusOK || answer["note"] != "" {
-			t.Fatalf("%s: %d %v", name, code, answer)
-		}
-	}
-	if code, _ := ask(api, ctx, http.MethodGet, ""); code != http.StatusMethodNotAllowed {
-		t.Fatalf("GET answered %d", code)
-	}
-	if code, _ := ask(api, ctx, http.MethodPost, `{"session_id":`); code != http.StatusBadRequest {
-		t.Fatalf("a malformed body answered %d", code)
-	}
-	if !openClawPluginRoute(http.MethodPost, openClawSessionNotePath) {
-		t.Fatal("the plugin credential cannot reach the session note")
-	}
-}
-
 // A Codex SessionStart the gateway blocks gets no note and does not count as
 // told, so the session's next start that goes ahead gets it. Claude Code
 // cannot block a SessionStart, so a policy block there still lets the

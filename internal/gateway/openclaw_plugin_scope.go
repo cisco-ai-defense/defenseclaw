@@ -17,7 +17,6 @@
 package gateway
 
 import (
-	"encoding/json"
 	"errors"
 	"net/http"
 	"os"
@@ -51,27 +50,22 @@ const openClawPluginScope = "openclaw"
 // and ask for scans and policy decisions, but never block, allow, unblock
 // (those write config.yaml), switch connectors, change config or shut down.
 var openClawPluginRoutes = map[string]string{
-	"/status":               http.MethodGet,
-	"/enforce/blocked":      http.MethodGet,
-	"/enforce/allowed":      http.MethodGet,
-	"/audit/event":          http.MethodPost,
-	"/policy/evaluate":      http.MethodPost,
-	"/scan/result":          http.MethodPost,
-	"/v1/plugin/scan":       http.MethodPost,
-	"/v1/skill/scan":        http.MethodPost,
-	"/api/v1/scan/code":     http.MethodPost,
-	openClawRuntimePath:     http.MethodGet,
-	openClawSessionNotePath: http.MethodPost,
+	"/status":           http.MethodGet,
+	"/enforce/blocked":  http.MethodGet,
+	"/enforce/allowed":  http.MethodGet,
+	"/audit/event":      http.MethodPost,
+	"/policy/evaluate":  http.MethodPost,
+	"/scan/result":      http.MethodPost,
+	"/v1/plugin/scan":   http.MethodPost,
+	"/v1/skill/scan":    http.MethodPost,
+	"/api/v1/scan/code": http.MethodPost,
+	openClawRuntimePath: http.MethodGet,
 }
 
 // openClawRuntimePath answers the plugin the settings it used to read from
 // config.yaml, which the plugin account cannot read in the separate-user
 // layout.
 const openClawRuntimePath = "/api/v1/openclaw/runtime"
-
-// openClawSessionNotePath answers the plugin's before_prompt_build the
-// session note of the session it builds a prompt for.
-const openClawSessionNotePath = "/api/v1/openclaw/session-note"
 
 // openClawPluginRoute reports whether method and path are a route the
 // OpenClaw plugin credential may call.
@@ -127,30 +121,6 @@ func (a *APIServer) handleOpenClawRuntime(w http.ResponseWriter, r *http.Request
 		"inspect_timeout_ms": openClawInspectBudget(cfg, hilt, timeout).Milliseconds(),
 		"prompt_gate":        cfg.Connectors.OpenClaw.Hooks.PromptGate,
 	})
-}
-
-// handleOpenClawSessionNote answers {"note": ...}: the openclaw connector's
-// session note until session_id got it, and "" after that or while steering
-// is off for openclaw (steeringSessionNote). The plugin puts the
-// note in prependContext, which only the model reads.
-func (a *APIServer) handleOpenClawSessionNote(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	var body struct {
-		SessionID string `json:"session_id"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		a.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON body"})
-		return
-	}
-	r = a.pinRequestGeneration(r)
-	note, steering := a.steeringSessionNote(r.Context(), openClawPluginScope, body.SessionID)
-	w.Header().Set("Content-Type", "application/json")
-	if err := json.NewEncoder(w).Encode(map[string]string{"note": note}); err == nil && r.Context().Err() == nil {
-		a.steeringSessions.tell(steering.noteSession, time.Now())
-	}
 }
 
 // refuseOpenClawPluginPath answers 403 when the OpenClaw plugin credential

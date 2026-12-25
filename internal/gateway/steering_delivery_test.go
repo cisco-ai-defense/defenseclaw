@@ -358,38 +358,3 @@ func TestBlockThatCouldNotBeJournaledNamesNoSteering(t *testing.T) {
 		})
 	}
 }
-
-// The OpenClaw plugin asks again for a note whose answer it never got.
-func TestOpenClawSessionNoteCountsAsToldOnlyOnceItsAnswerWentOut(t *testing.T) {
-	steeringTestHome(t)
-	steerConnector(t, "openclaw")
-	on := true
-	cfg := steeringTestConfig(&on, steeringNoteEntries...)
-	cfg.Guardrail.Connector = "openclaw"
-	gone, hangUp := context.WithCancel(t.Context())
-	hangUp()
-	for name, lose := range map[string]func(http.ResponseWriter, *http.Request) (http.ResponseWriter, *http.Request){
-		"client left": func(w http.ResponseWriter, r *http.Request) (http.ResponseWriter, *http.Request) {
-			return w, r.WithContext(withPinnedGeneration(gone, pinnedGeneration(r.Context())))
-		},
-		"write failed": func(_ http.ResponseWriter, r *http.Request) (http.ResponseWriter, *http.Request) {
-			return lostAnswerWriter{httptest.NewRecorder()}, r
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			api, ctx := steeringAPI(t, cfg, "openclaw")
-			ask := func() (*httptest.ResponseRecorder, *http.Request) {
-				return httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, openClawSessionNotePath, strings.NewReader(`{"session_id":"s1"}`)).WithContext(ctx)
-			}
-			reply, request := ask()
-			api.handleOpenClawSessionNote(lose(reply, request))
-			for _, want := range []bool{true, false} {
-				reply, request := ask()
-				api.handleOpenClawSessionNote(reply, request)
-				if got := strings.Contains(reply.Body.String(), guardrail.SessionNoteHeader); got != want {
-					t.Fatalf("after a lost answer the note was given: %t, want %t: %s", got, want, reply.Body.String())
-				}
-			}
-		})
-	}
-}
