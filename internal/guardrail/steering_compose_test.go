@@ -34,16 +34,35 @@ func wantSteeringIssues(t *testing.T, index *SteeringIndex, want ...string) {
 	}
 }
 
-// An entry without instead turns its ID off even when the same scope
-// defined that ID before it.
-func TestSteeringOptOutTurnsOffAnEarlierEntryOfItsLayer(t *testing.T) {
-	index := composedSteering(t, loadBundledPack(t, "default"), []SteeringEntry{
-		{ID: "OPS-DUP", FindingPattern: "CMD-RM-RF", Instead: "Ask the user which files to delete first."},
-		{ID: "OPS-DUP"},
-	})
-	wantSteeringIssues(t, index)
-	if got := steeringIDs(index.Corrective([]string{"CMD-RM-RF"})); !slices.Equal(got, []string{"STEER-RECURSIVE-DELETE"}) {
-		t.Fatalf("CMD-RM-RF steering = %v, want the built-in entry: OPS-DUP is off", got)
+// Of an entry and an opt-out for one ID the later wins, within a scope and
+// from a wider scope to a narrower one, and neither is reported. An entry
+// that names no finding_pattern takes the one its ID last had.
+func TestSteeringLaterOfAnEntryAndAnOptOutWins(t *testing.T) {
+	base := loadBundledPack(t, "default")
+	entry := SteeringEntry{ID: "OPS-DUP", FindingPattern: "CMD-RM-RF", Instead: "Ask the user which files to delete first."}
+	reworded := SteeringEntry{ID: "OPS-DUP", Instead: "Move the files to the trash directory."}
+	off := SteeringEntry{ID: "OPS-DUP"}
+	builtin := base.SteeringIndex().Corrective([]string{"CMD-RM-RF"})[0]
+	for _, tc := range []struct {
+		name   string
+		layers [][]SteeringEntry
+		want   SteeringEntry
+	}{
+		{"entry, off", [][]SteeringEntry{{entry, off}}, builtin},
+		{"off, entry", [][]SteeringEntry{{off, entry}}, entry},
+		{"off, entry, off", [][]SteeringEntry{{off, entry, off}}, builtin},
+		{"off, entry; narrower reworded", [][]SteeringEntry{{off, entry}, {reworded}}, reworded},
+		{"off, entry; narrower off", [][]SteeringEntry{{off, entry}, {off}}, builtin},
+		{"off, entry; narrower off; narrowest reworded", [][]SteeringEntry{{off, entry}, {off}, {reworded}}, reworded},
+		{"off; narrower off, entry; narrowest reworded", [][]SteeringEntry{{off}, {off, entry}, {reworded}}, reworded},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			index := composedSteering(t, base, tc.layers...)
+			wantSteeringIssues(t, index)
+			if got := index.Corrective([]string{"CMD-RM-RF"}); len(got) != 1 || got[0].ID != tc.want.ID || got[0].Instead != tc.want.Instead {
+				t.Fatalf("CMD-RM-RF steering = %+v, want %s: %q", got, tc.want.ID, tc.want.Instead)
+			}
+		})
 	}
 }
 

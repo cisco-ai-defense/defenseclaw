@@ -672,7 +672,7 @@ func appendSteeringLintRules(out []steeringLintRule, rules []RuleDefYAML, valida
 // existing ID replaces that entry (keeping its finding_pattern when it names
 // none, and its session-note line, now with the layer's instead), and one
 // with an empty instead turns that ID off, also when it is of the same layer.
-// A narrower layer turns the ID back on by giving it an instead.
+// An entry after it, in that layer or a narrower one, turns the ID back on.
 // An opt-out stays, for the index to report, when its ID is malformed or
 // names neither an entry of the pack or a layer nor a built-in one, which a
 // custom pack may have replaced. Source steering comes from the pack only.
@@ -689,6 +689,7 @@ func composeSteering(base *SteeringConfig, layers []Customization) *SteeringConf
 	for _, entry := range slices.Backward(out.Entries) {
 		known[entry.ID] = entry
 	}
+	var optOuts []SteeringEntry
 	for _, layer := range layers {
 		if len(layer.Steering) == 0 {
 			continue
@@ -700,10 +701,7 @@ func composeSteering(base *SteeringConfig, layers []Customization) *SteeringConf
 			sameID := func(e SteeringEntry) bool { return e.ID == entry.ID }
 			if strings.TrimSpace(entry.Instead) == "" && steeringIDPattern.MatchString(entry.ID) {
 				front = slices.DeleteFunc(front, sameID)
-				if _, ok := known[entry.ID]; !ok && !slices.ContainsFunc(builtinSteeringEntries(), sameID) {
-					entry.turnsOffNothing = true
-					front = append(front, entry)
-				}
+				optOuts = append(optOuts, entry)
 				continue
 			}
 			entry.FindingPattern = cmp.Or(entry.FindingPattern, known[entry.ID].FindingPattern)
@@ -715,6 +713,16 @@ func composeSteering(base *SteeringConfig, layers []Customization) *SteeringConf
 		}
 		kept := slices.DeleteFunc(out.Entries, func(e SteeringEntry) bool { return replaced[e.ID] })
 		out.Entries = append(front, kept...)
+	}
+	for _, entry := range builtinSteeringEntries() {
+		known[entry.ID] = entry
+	}
+	for _, entry := range optOuts {
+		if _, ok := known[entry.ID]; !ok {
+			known[entry.ID] = entry
+			entry.turnsOffNothing = true
+			out.Entries = append(out.Entries, entry)
+		}
 	}
 	return out
 }
