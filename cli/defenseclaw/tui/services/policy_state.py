@@ -57,6 +57,7 @@ from defenseclaw.config_inspect import (
     SteeringReport,
     SteeringScope,
     decode_steering,
+    steering_change,
 )
 from defenseclaw.policy_catalog import ScopeLevels, level_value, policy_root, resolve_levels
 
@@ -782,14 +783,17 @@ class SteeringRow:
     notices: tuple[str, ...] = ()
 
 
-def steering_rows(report: SteeringReport) -> tuple[SteeringRow, ...]:
-    """The session note when there is one, the entries, then problems of IDs without an entry."""
+def steering_rows(report: SteeringReport, on: bool) -> tuple[SteeringRow, ...]:
+    """The session note when there is one, the entries, then problems of IDs without an entry.
+
+    An entry has its own state. The note is sent where steering is *on*.
+    """
     notices: dict[str, list[str]] = {}
     for notice in (*report.invalid, *report.warnings):
         notices.setdefault(notice.id, []).append(notice.reason)
     rows = []
     if report.session_note:
-        rows.append(SteeringRow("Session note", "Sent once, when a session starts", "● on"))
+        rows.append(SteeringRow("Session note", "Sent once, when a session starts", "● on" if on else "○ off"))
     for entry in report.entries:
         problems = tuple(notices.pop(entry.id, ()))
         state = ("● on" if entry.on else "○ off") + (" !" if problems else "")
@@ -1549,7 +1553,9 @@ class PoliciesPanelModel:
 
     def steering_table_rows(self) -> tuple[SteeringRow, ...]:
         report = self.steering_report()
-        return steering_rows(report) if report is not None and not self.unsteered_text() else ()
+        if report is None or self.unsteered_text():
+            return ()
+        return steering_rows(report, self.steering_is_on())
 
     def selected_steering(self) -> SteeringRow | None:
         rows = self.steering_table_rows()
@@ -1557,19 +1563,36 @@ class PoliciesPanelModel:
             return None
         return rows[min(self.cursors["steering"], len(rows) - 1)]
 
-    def steering_set_separately(self, connector: str, enable: bool) -> tuple[str, ...]:
-        """The narrower scopes that keep their own switch, set the other way."""
-        report = self.steering_report()
-        if report is None and not connector:  # Posture shows config.yaml, before anything asked the gateway
-            own = self.own_setting("steering")
-            return tuple(name for name in own if _attr(self.scope_row(name), "steering", False) is not enable)
-        return tuple(
-            " ".join(part for part in (row.connector, row.profile and f"profile {row.profile}") if part)
-            for row in (report.scopes if report is not None else ())
-            if (row.connector, row.profile) != (connector, "")
-            and connector in {"", row.connector}
-            and row.set is (not enable)
-        )
+    def steering_names(self, rows: Iterable[SteeringScope], connector: str | None = None) -> str:
+        """The narrower scopes *rows* of the scope's report, or of *connector*'s, as one phrase."""
+        report = self.steering_report() if connector is None else self.steering.get(connector)
+
+        def words(name: str, profile: str) -> str:
+            return " in ".join(part for part in (name, profile and f"profile {profile}") if part)
+
+        return ", ".join(report.names(rows, words)) if report is not None else ""
+
+    def steering_set_separately(self, connector: str, enable: bool, entry: str = "") -> str:
+        """The narrower scopes that turning steering, or one entry, on or off for *connector* leaves as they are."""
+        report = self.steering.get(connector)
+        if report is None:
+            return ""
+        view = next((view for view in report.entries if view.id == entry), None)
+        return self.steering_names(steering_change(view.apart if view else report.inside, enable)[1], connector)
+
+    def steering_apart(self) -> str:
+        """The narrower scopes where steering is on and the scope's is off, or the other way round."""
+        report, on, name = self.steering_report(), self.steering_is_on(), self.connector_of(self.selected_scope())
+        rows = report.inside if report is not None else ()
+        return self.steering_names(row for row in rows if row.on is not on and name in ("", row.connector))
+
+    def steering_state_line(self) -> str:
+        """Where steering is off in the scope, "" for nowhere."""
+        on, apart = self.steering_is_on(), self.steering_apart()
+        if on and not apart:
+            return ""
+        so = f"except where it is set separately: {apart}" if apart else "so no agent is told this yet"
+        return f"Steering is {'on' if on else 'off'} for this scope, {so}."
 
     def steering_source(self, entry: SteeringEntryView) -> str:
         """Who wrote an entry: ``built-in``, ``custom-pack``, ``global`` or the connector."""
@@ -1908,10 +1931,12 @@ class PoliciesPanelModel:
             return scope + "loading steering…"
         if self.unsteered_text():
             return scope + self.unsteered_text()
+        state, other = ("on", "off") if self.steering_is_on() else ("off", "on")
+        apart = f" ({other} for some)" if self.steering_apart() else ""
         on = sum(entry.on for entry in report.entries)
         problems = sum(bool(row.notices) for row in self.steering_table_rows())
         return (
-            f"{scope}steering {'on' if self.steering_is_on() else 'off'}  ·  {on} of {len(report.entries)} entries on"
+            f"{scope}steering {state}{apart}  ·  {on} of {len(report.entries)} entries on"
             + (f"  ·  {problems} to check" if problems else "")
         )
 
@@ -2362,17 +2387,14 @@ class PoliciesPanelModel:
         # The short pane shows four lines, and most texts need more.
         more = " · PgDn for more" if compact else ""
         if row.entry is None:
-            lines = list(row.notices) or [f"Every new {report.new_session} is told:", *report.session_note.splitlines()]
-            return row.title + more, tuple(lines)
+            note = (f"What a new {report.new_session} is told:", *report.session_note.splitlines())
+            return row.title + more, row.notices or tuple(line for line in (self.steering_state_line(), *note) if line)
         entry, connector = row.entry, self.steering_connector()
-        if not entry.on:
-            lines = ["Turned off: a blocked agent is told nothing by this entry."]
-        elif entry.block_text:
-            lines = [report.block_words(entry)]
-        else:
-            lines = [report.advice(entry)]
-        if not self.steering_is_on():
-            lines.append("Steering is off for this scope, so no agent is told this yet (t turns it on).")
+        lines = report.told(entry) if entry.on else ["Turned off: an agent is told nothing by this entry."]
+        if apart := self.steering_names(entry.apart):
+            lines.append(f"Set separately for: {apart}.")
+        if state := self.steering_state_line():
+            lines.append(state)
         lines.extend(f"Check: {notice}" for notice in row.notices)
         scope = f" --connector {connector}" if connector else ""
         lines.append(f"Reword it: defenseclaw guardrail steer add {entry.id} --instead TEXT{scope}")

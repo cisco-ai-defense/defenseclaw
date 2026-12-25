@@ -14,7 +14,6 @@ import copy
 import hashlib
 import json
 import subprocess
-from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
@@ -28,19 +27,27 @@ from defenseclaw.context import AppContext
 from defenseclaw.enforce import asset_lists
 
 from tests.environment import isolated_home_env
+from tests.steering_report import CLAUDE, CODEX, CODEX_THERE, EVERYWHERE, PROFILE, WIRE, apart, rows_for
 
-WIRE = json.loads((Path(__file__).parent / "testdata" / "steering_wire.json").read_text(encoding="utf-8"))
 GATEWAY = "/opt/bin/defenseclaw-gateway"
 SUDO_TEXT = "Ask in the #infra channel for the change."
 SUDO_WHY = "Raising privileges is a decision for a person, not the agent."
 OWN = {"id": "OPS-DELETE", "finding_pattern": "CMD-RM-RF", "instead": "Move the folder to the project trash directory."}
+CONTRACTORS = ("--profile", "contractors")
+STARTED = "A session that already started keeps the note it got."
 
 
 class _Gateway:
-    """Answers ``rulepack steering`` from ``wire``; ``proposed_changes`` lays over it for a proposed entry."""
+    """Answers ``rulepack steering`` from ``wire`` and the settings below.
+
+    ``switches`` has each scope's own steering switch, ``entries`` the same for an entry by its ID.
+    ``proposed_changes`` lays over the answer for a proposed entry.
+    """
 
     def __init__(self) -> None:
         self.wire = copy.deepcopy(WIRE)
+        self.switches: dict = {EVERYWHERE: True, CLAUDE: False}
+        self.entries: dict[str, dict] = {}
         self.proposed_changes: dict = {}
         self.calls: list[list[str]] = []
         self.failure: tuple[int, str] | None = None
@@ -51,7 +58,13 @@ class _Gateway:
             code, stderr = self.failure
             return subprocess.CompletedProcess(argv, code, stdout="", stderr=stderr)
         scope = {name: argv[argv.index(f"--{name}") + 1] if f"--{name}" in argv else "" for name in ("connector", "profile")}
+        asked = (scope["connector"], scope["profile"])
         answer = {**self.wire, "scope": scope}
+        if self.wire["scopes"]:
+            answer["scopes"] = rows_for(asked, self.switches if self.wire["steered_connectors"] else {})
+        for sid, own in self.entries.items():
+            on, rows = apart(asked, own)
+            self.entry(sid, on=on, apart=rows)
         if "--proposed" in argv:
             answer.update(self.proposed_changes)
         return subprocess.CompletedProcess(argv, 0, stdout=json.dumps(answer), stderr="")
@@ -62,7 +75,7 @@ class _Gateway:
         return json.loads(argv[argv.index("--proposed") + 1])
 
     def entry(self, sid: str, **fields) -> None:
-        blank = {"finding_pattern": "", "preventive": False, "why": "", "instead": "", "block_text": ""}
+        blank = {"finding_pattern": "", "preventive": False, "why": "", "instead": "", "block_text": "", "note_text": "", "apart": []}
         row = next((e for e in self.wire["entries"] if e["id"] == sid), None)
         if row is None:
             row = {"id": sid, "on": True, "from": "built-in", **blank}
@@ -132,14 +145,12 @@ def steer(tmp_path, monkeypatch):
 )
 def test_each_command_changes_its_scope(steer, scope, block) -> None:
     steer.write(profiles={"contractors": {"mode": "action"}})
-    for row in steer.gateway.wire["scopes"]:
-        row.update(set=None, on=False)
+    steer.gateway.switches = {}
     before = steer.guardrail()
 
     steer("enable", *scope)
     assert block(steer.guardrail())["rules"] == {"steering_enabled": True}
-    for row in steer.gateway.wire["scopes"]:
-        row.update(set=True, on=True)
+    steer.gateway.switches = {EVERYWHERE: True}
     steer("disable", *scope)
     assert block(steer.guardrail())["rules"] == {"steering_enabled": False}
 
@@ -225,6 +236,7 @@ def test_a_refused_entry_writes_nothing(steer, args, reason, shown) -> None:
 
 
 def test_soft_problems_are_saved_with_a_warning(steer) -> None:
+    steer.gateway.switches = {EVERYWHERE: True}
     steer.gateway.proposed_changes = {
         "invalid": WIRE["invalid"],
         "warnings": [{"id": "OPS-LONG", "reason": "finding_pattern matches no rule"}],
@@ -269,59 +281,52 @@ def test_a_wider_scope_that_turned_an_entry_off_is_named(steer) -> None:
     assert steer.path.read_bytes() == before
 
 
-def test_a_narrower_scope_with_its_own_setting_is_named(steer) -> None:
-    steer.write(connectors={"codex": {"rules": {"steering": [OWN]}}, "claudecode": {"rules": {"steering_enabled": False}}})
-    steer.gateway.wire["scopes"][0].update(set=None, on=False)
-    said = steer("enable")
-    assert (
-        "Steering is on for every steered agent, except where it is set separately: Claude Code. "
-        "Blocks stay the same. Saved"
-    ) in said
-    steer.gateway.entry("OPS-DELETE")
-    said = steer("disable", "OPS-DELETE")
-    assert "OPS-DELETE is off for every connector, except where it is set separately: Codex. Saved" in said
-    # A profile's setting wins over a connector's.
-    steer.write(connectors={"codex": {}, "claudecode": {}}, profiles={"contractors": {"rules": {"steering_enabled": True}}})
-    said = steer("disable", "--connector", "codex")
-    assert "Steering is off for Codex, except where it is set separately: Codex in profile contractors." in said
-
-
+@pytest.mark.parametrize("sid", ["", "STEER-ENV-FILE"])
 @pytest.mark.parametrize(
-    ("switched", "args", "shown"),
+    ("own", "args", "shown"),
     [
-        ({("codex", ""): True}, ("disable",), "off for every steered agent, except where it is set separately: Codex;"),
-        ({("codex", ""): False}, ("enable",), "on for every steered agent, except where it is set separately: Codex;"),
-        # Codex follows the profile there, so the profile alone is named.
-        ({("", "contractors"): True}, ("disable",),
-         "off for every steered agent, except where it is set separately: profile contractors;"),
-        ({("", "contractors"): False}, ("enable", "--connector", "codex"),
-         "on for Codex, except where it is set separately: Codex in profile contractors;"),
-        ({}, ("disable",), "off for every steered agent; nothing"),
+        # Codex's own setting applies in a profile that has none, so this change reaches it there.
+        ({EVERYWHERE: False, CODEX: True}, ("disable", *CONTRACTORS), "off for profile contractors."),
+        ({EVERYWHERE: False, PROFILE: False, CODEX_THERE: True}, ("disable", *CONTRACTORS),
+         "already off for profile contractors, except where it is set separately: Codex in profile contractors; nothing"),
+        ({EVERYWHERE: False, CODEX: True}, ("disable",), "already off for ALL, except where it is set separately: Codex; nothing"),
+        ({EVERYWHERE: True, CODEX: False}, ("enable",), "already on for ALL, except where it is set separately: Codex; nothing"),
+        ({EVERYWHERE: True, CODEX: True}, ("disable",), "off for ALL, except where it is set separately: Codex."),
+        ({EVERYWHERE: True, CODEX: False}, ("disable",), "off for ALL."),
+        # A profile's setting wins over a connector's.
+        ({EVERYWHERE: True, PROFILE: True}, ("disable", "--connector", "codex"),
+         "off for Codex, except where it is set separately: Codex in profile contractors."),
+        # Only part of the profile, or of the agent, differs.
+        ({EVERYWHERE: False, PROFILE: True, CODEX_THERE: False}, ("disable",),
+         "already off for ALL, except where it is set separately: profile contractors (not Codex); nothing"),
+        ({EVERYWHERE: False, CODEX: True, PROFILE: False}, ("disable",),
+         "already off for ALL, except where it is set separately: Codex (not in profile contractors); nothing"),
+        ({EVERYWHERE: False}, ("disable",), "already off for ALL; nothing"),
     ],
-)
-def test_an_unchanged_switch_names_the_scopes_set_the_other_way(steer, switched, args, shown) -> None:
+)  # fmt: skip
+def test_an_answer_names_exactly_the_scopes_it_is_not_true_for(steer, sid, own, args, shown) -> None:
+    steer.write(profiles={"contractors": {"mode": "action"}})
     before = steer.path.read_bytes()
-    for row in steer.gateway.wire["scopes"]:
-        own = switched.get((row["connector"], row["profile"]))
-        above = switched.get(("", row["profile"])) if row["profile"] else None
-        on = next((value for value in (own, above) if value is not None), args[0] == "enable")
-        row.update(set=own, on=on)
-    said = steer(*args)
-    assert f"Steering is already {shown}" in said and "nothing was changed." in said
-    assert steer.path.read_bytes() == before
+    if sid:
+        steer.gateway.entries = {sid: own}
+    else:
+        steer.gateway.switches = own
+    said = steer(args[0], *filter(None, [sid]), *args[1:])
+    assert f"{sid or 'Steering'} is {shown.replace('ALL', 'every connector' if sid else 'every steered agent')}" in said
+    assert (steer.path.read_bytes() == before) is shown.endswith("nothing") is ("nothing was changed" in said)
 
 
-def test_an_unchanged_entry_names_the_scopes_that_hold_it_the_other_way(steer) -> None:
-    own = {"id": "STEER-ENV-FILE", "instead": SUDO_TEXT}
-    steer.write(connectors={
-        "codex": {"rules": {"steering": [{"id": "STEER-SUDO"}, {"id": "STEER-ENV-FILE"}]}},
-        "claudecode": {"rules": {"steering": [{"id": "STEER-SUDO", "instead": SUDO_TEXT}, own]}},
-    })
-    before = steer.path.read_bytes()
-    apart = "for every connector, except where it is set separately:"
-    assert f"STEER-SUDO is already on {apart} Codex; nothing was changed." in steer("enable", "STEER-SUDO")
-    assert f"STEER-ENV-FILE is already off {apart} Claude Code; nothing was changed." in steer("disable", "STEER-ENV-FILE")
-    assert steer.path.read_bytes() == before
+def test_turning_on_reaches_a_connector_set_off_only_for_the_switch(steer) -> None:
+    steer.write(profiles={"contractors": {"mode": "action"}})
+    steer.gateway.switches = {EVERYWHERE: True, CODEX: False}
+    steer.gateway.entries = {"STEER-ENV-FILE": {CODEX: False}}
+    # Turning an entry on drops the profile's own opt-out, and it has none.
+    assert (
+        "STEER-ENV-FILE is already on for profile contractors, except where it is set separately: "
+        "Codex in profile contractors; nothing was changed."
+    ) in steer("enable", "STEER-ENV-FILE", *CONTRACTORS)
+    assert "Steering is on for profile contractors. Blocks stay the same." in steer("enable", *CONTRACTORS)
+    assert steer.guardrail()["profiles"]["contractors"]["rules"] == {"steering_enabled": True}
 
 
 def test_no_change_when_it_is_already_so(steer) -> None:
@@ -363,29 +368,48 @@ def test_a_connector_the_gateway_does_not_steer_is_refused(steer) -> None:
         assert "DefenseClaw doesn't steer OpenCode." in said and "Codex" not in said
     assert steer.path.read_bytes() == before
     # Turning it on everywhere works, and names the agent that stays without it.
-    steer.gateway.wire["scopes"][0].update(set=None, on=False)
+    steer.gateway.switches = {}
     assert "Steering is on for every steered agent. Blocks stay the same. DefenseClaw doesn't steer OpenCode." in steer("enable")
 
 
 def test_advice_for_an_agent_without_a_session_note_says_it_does_nothing(steer) -> None:
     steer.write(connectors={"codex": {}, "cursor": {}})
-    advice = ("OPS-ADVICE", "--instead", SUDO_TEXT, "--preventive")
+    advice = ("add", "OPS-ADVICE", "--instead", SUDO_TEXT, "--preventive")
     steer.gateway.wire["session_note"] = SUDO_TEXT
-    assert "It is advice for the note of a new Codex or Claude Code session only." in steer("add", *advice)
-    steer.gateway.entry("OPS-ADVICE", instead=SUDO_TEXT, preventive=True)
+    steer.gateway.entry("OPS-ADVICE", instead=SUDO_TEXT, preventive=True, note_text=SUDO_TEXT)
+    said = steer(*advice)
+    assert f"A new Codex or Claude Code session is told: {SUDO_TEXT} {STARTED}" in said and "A blocked agent" not in said
     assert f"A new session is told: {SUDO_TEXT}" in steer("list", "OPS-ADVICE", "--connector", "codex")
     # The gateway names no note for Cursor.
     steer.gateway.wire["session_note"] = ""
-    for args in (("add", *advice), ("list", "OPS-ADVICE")):
+    steer.gateway.entry("OPS-ADVICE", note_text="")
+    for args in (advice, ("list", "OPS-ADVICE")):
         assert "This agent's sessions get no note, so this entry does nothing." in steer(*args, "--connector", "cursor")
+
+
+def test_an_entry_with_a_line_in_the_session_note_says_what_happens_to_it(steer) -> None:
+    line, reworded = "Install a service only when the task asks for it.", "Name the service in your summary."
+    steer.gateway.wire["session_note"] = f"DefenseClaw policy for this session:\n- {line}"
+    steer.gateway.entry("STEER-PERSISTENCE", preventive=True, instead="Ask first.", block_text="Instead: Ask first.", note_text=line)
+    shown = steer("list", "STEER-PERSISTENCE")
+    assert f"A blocked agent is told: Instead: Ask first. A new Codex or Claude Code session is told: {line}" in shown
+    assert f"STEER-PERSISTENCE is off for every connector. Its line leaves the session note too. {STARTED}" in steer(
+        "disable", "STEER-PERSISTENCE"
+    )
+    assert "note" not in steer("disable", "STEER-SUDO")
+    # A reworded entry has no line of its own: the note gets its new text.
+    steer.gateway.entry("STEER-PERSISTENCE", block_text=f"Instead: {reworded}", note_text=reworded)
+    said = steer("add", "STEER-PERSISTENCE", "--instead", reworded)
+    assert f"told: Instead: {reworded} A new Codex or Claude Code session is told: {reworded} {STARTED}" in said
+    assert f"Steering is off for every steered agent. Blocks stay the same. {STARTED}" in steer("disable")
+    steer.gateway.switches = {}
+    assert "The session note starts with the next session." in steer("enable")
 
 
 def test_a_device_the_gateway_never_steers_is_refused(steer, monkeypatch) -> None:
     steer.write({"steering_enabled": False, "steering": [OWN]})
     before = steer.path.read_bytes()
     steer.gateway.wire["steered_connectors"] = []
-    for row in steer.gateway.wire["scopes"]:
-        row["on"] = False
 
     def no_lock(*_args, **_kwargs):
         raise AssertionError("only an administrator can take the lock on a managed device")
@@ -469,10 +493,9 @@ def test_list_shows_the_scope_its_entries_and_what_is_left_out(steer) -> None:
     steer.gateway.wire["invalid"] = [{"id": "", "reason": "entry 1: id must be upper-case", "note_only": False}]
     steer.gateway.wire["session_note"] = "DefenseClaw policy for this session:\n- Keep to the project folder."
     told = "is told: DefenseClaw policy for this session: - Keep to the project folder."
-    assert f"Every new Codex or Claude Code session {told}" in (shown := steer("list"))
-    assert f"Every new session {told}" in steer("list", "--connector", "codex")
+    assert f"What a new Codex or Claude Code session {told}" in (shown := steer("list"))
+    assert f"What a new session {told}" in steer("list", "--connector", "codex")
     assert "! entry 1: id must be upper-case" in shown.replace("⚠", "!")
-    assert "A session that already started keeps the note it got." in steer("disable")
 
 
 def test_list_of_one_entry_shows_the_exact_text(steer) -> None:
@@ -480,7 +503,7 @@ def test_list_of_one_entry_shows_the_exact_text(steer) -> None:
     assert "STEER-SUDO on · set for Codex · rules CMD-(?:SUDO|CHOWN-ROOT)" in shown
     assert f"A blocked agent is told: {WIRE['entries'][0]['block_text']}" in shown
     assert "STEER-ENV-FILE" not in shown and "OPS-" not in shown
-    assert json.loads(steer("list", "--json", "--connector", "codex")) == WIRE
+    assert json.loads(steer("list", "--json", "--connector", "codex"))["entries"] == WIRE["entries"]
     one = json.loads(steer("list", "STEER-SUDO", "--json"))
     assert [row["id"] for row in one["entries"]] == ["STEER-SUDO"] and one["invalid"] == []
 
@@ -505,11 +528,15 @@ def test_text_for_a_scope_with_steering_off_says_how_to_turn_it_on(steer) -> Non
     assert "Steering is off for Claude Code" in said
     assert "defenseclaw guardrail steer enable --connector claudecode" in said
     # A profile can still steer that agent.
-    steer.gateway.wire["scopes"].append({"connector": "claudecode", "profile": "contractors", "set": None, "on": True})
+    steer.gateway.switches[PROFILE] = True
     apart = "Steering is off for Claude Code, except where it is set separately: Claude Code in profile contractors. Turn it on"
     assert apart in steer("list", "STEER-SUDO", "--connector", "claudecode")
     said = steer("add", "STEER-SUDO", "--instead", SUDO_TEXT, "--connector", "claudecode")
     assert apart in said and "no agent is told" not in said
+    # On for the scope, and off in it.
+    steer.gateway.switches = {EVERYWHERE: True, CODEX: False}
+    apart = "Steering is on for every connector, except where it is set separately: Codex."
+    assert apart in steer("list", "STEER-SUDO") and apart in steer("add", "STEER-SUDO", "--instead", SUDO_TEXT)
 
 
 @pytest.mark.parametrize(

@@ -344,15 +344,23 @@ class PolicyPanelMixin:
         self.run_worker(self._load_steering(connector), exclusive=False, thread=False)  # type: ignore[attr-defined]
 
     async def _load_steering(self, connector: str) -> None:
-        from defenseclaw.tui import app as app_module
-
-        model = self.policy_model
-        args = ("guardrail", "steer", "list", "--json", *(("--connector", connector) if connector else ()))
         try:
             await asyncio.sleep(STEERING_SETTLE)
-            if connector != model.steering_to_read():
+            if connector != self.policy_model.steering_to_read():
                 return
-            changes = self._policy_steering_changes
+            await self._read_steering(connector)
+        finally:
+            self._policy_steering_running.discard(connector)
+        self._schedule_steering_load()
+        if getattr(self, "active_panel", "") == "policies" and not getattr(self, "help_open", False):
+            self._render_chrome()  # type: ignore[attr-defined]
+
+    async def _read_steering(self, connector: str) -> None:
+        from defenseclaw.tui import app as app_module
+
+        model, changes = self.policy_model, self._policy_steering_changes
+        args = ("guardrail", "steer", "list", "--json", *(("--connector", connector) if connector else ()))
+        try:
             returncode, stdout, stderr = await asyncio.wait_for(
                 app_module._communicate_captured("defenseclaw", args), STEERING_TIMEOUT
             )
@@ -363,16 +371,11 @@ class PolicyPanelMixin:
         except OSError as exc:
             model.set_steering_error(connector, f"Can't read the steering: {exc}")
         else:
-            # An answer from before a change is dropped and read again below.
+            # An answer from before a change is dropped; _schedule_steering_load reads again.
             if changes == self._policy_steering_changes:
                 model.apply_steering_output(
                     connector, returncode, stdout.decode(errors="replace"), stderr.decode(errors="replace")
                 )
-        finally:
-            self._policy_steering_running.discard(connector)
-        self._schedule_steering_load()
-        if getattr(self, "active_panel", "") == "policies" and not getattr(self, "help_open", False):
-            self._render_chrome()  # type: ignore[attr-defined]
 
     def _policy_publish_active(self) -> None:
         overview = getattr(self, "overview_model", None)
@@ -825,8 +828,17 @@ class PolicyPanelMixin:
         await self._run_policy_intent(protection_intent(name, enable=enable, connector=model.command_connector(row)))
 
     async def _steering_flow(self, connector: str, entry: str, enable: bool) -> None:
+        model = self.policy_model
+        if connector not in model.steering_current:
+            # Posture reads one scope for all its rows; the modal names what the change doesn't reach.
+            await self._read_steering(connector)
+            if model.steering_connector() != connector:
+                return
+            if connector not in model.steering_current or connector in model.steering_errors:
+                self._set_status("Can't read the steering; press r.")  # type: ignore[attr-defined]
+                return
         confirmed = await self.push_screen_wait(  # type: ignore[attr-defined]
-            PolicyConsequenceScreen(steering_change_modal(self.policy_model, connector, entry, enable))
+            PolicyConsequenceScreen(steering_change_modal(model, connector, entry, enable))
         )
         if confirmed is None:
             self._set_status("Steering unchanged.")  # type: ignore[attr-defined]
@@ -1308,24 +1320,27 @@ def steering_change_modal(
 ) -> ConsequenceModalModel:
     """Turning a scope's steering, or one entry of it, on or off. Never red: blocks stay the same."""
     where, state = connector or "every connector", "on" if enable else "off"
-    details = []
+    report, details = model.steering.get(connector), []
     if entry:
         details.append(
             "A blocked agent is told what this entry says again, in the words it had."
             if enable
             else "A blocked agent is no longer told what this entry says. Your own text is kept."
         )
-        if not model.steering_is_on():
-            details.append("Steering is off for this scope, so no agent is told anything until you turn it on (t).")
+        if not enable and report and any(view.id == entry and view.note_text for view in report.entries):
+            details[0] += " Its line leaves the session note too."
+        if line := model.steering_state_line():
+            details.append(line)
     else:
         details.append(
             "A blocked agent is also told why, and what to do instead."
             if enable
             else "A blocked agent is only told that the call was blocked. The entries are kept."
         )
-        separate = model.steering_set_separately(connector, enable)
-        if separate:
-            details.append(f"Not changed where it is set separately: {', '.join(separate)}.")
+        if report and report.session_note:
+            details[0] += f" A new {report.new_session} starts with{'' if enable else 'out'} the session note."
+    if separate := model.steering_set_separately(connector, enable, entry):
+        details.append(f"Not changed where it is set separately: {separate}.")
     if model.connector_of(model.selected_scope()) and not connector:
         details.append("This install has one connector, so this changes the global setting.")
     details.append("A running gateway applies it on its next reload.")

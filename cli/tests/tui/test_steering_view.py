@@ -41,8 +41,17 @@ from defenseclaw.tui.widgets.status_strip import (  # noqa: E402
 from fixtures import screen_text  # noqa: E402
 from test_policies_panel import policies_app, until  # noqa: E402
 from test_protection_center import protection_model  # noqa: E402
+from tests.steering_report import (  # noqa: E402
+    CLAUDE,
+    CODEX,
+    CODEX_THERE,
+    EVERYWHERE,
+    PROFILE,
+    WIRE,
+    apart,
+    rows_for,
+)
 
-WIRE = json.loads((Path(__file__).parents[1] / "testdata" / "steering_wire.json").read_text(encoding="utf-8"))
 OLD_GATEWAY = "Can't read the steering: this defenseclaw-gateway is too old to show it; run defenseclaw upgrade."
 
 
@@ -50,12 +59,20 @@ def wire(**changes) -> str:
     return json.dumps({**copy.deepcopy(WIRE), **changes})
 
 
+def wire_for(connector: str, switches: dict | None = None, **changes) -> str:
+    """The answer for a scope where the scopes of ``switches`` have their own steering switch."""
+    own = {EVERYWHERE: True, CLAUDE: False} if switches is None else switches
+    scope = {"connector": connector, "profile": ""}
+    return wire(**{"scope": scope, "scopes": rows_for((connector, ""), own), **changes})
+
+
 def steering_model(scope: str = "codex", text: str = "", *, multi: bool = True) -> PoliciesPanelModel:
     model = protection_model(multi=multi)
     model.select_view("steering")
     while model.scope_name() != scope:
         model.handle_key("s")
-    model.apply_steering_output(model.steering_connector(), 0, text or wire())
+    connector = model.steering_connector()
+    model.apply_steering_output(connector, 0, text or wire_for(connector))
     return model
 
 
@@ -85,12 +102,13 @@ def test_details_give_the_exact_text_and_the_command_to_reword_it() -> None:
 def test_the_session_note_has_a_row_only_when_there_is_one() -> None:
     assert all(row.title != "Session note" for row in steering_model().steering_table_rows())
     model = steering_model(text=wire(session_note="Work in the project folder.\nAsk before you publish."))
-    assert model.data_table_rows(72)[0][0] == "Session note"
+    assert model.data_table_rows(72)[0][0] == "Session note" and model.data_table_rows(72)[0][-1] == "● on"
+    assert steering_model(text=wire_for("codex", {}, session_note="Ask first.")).data_table_rows(72)[0][-1] == "○ off"
     told = ("Work in the project folder.", "Ask before you publish.")
-    assert model.aside()[1] == ("Every new session is told:", *told)
+    assert model.aside()[1] == ("What a new session is told:", *told)
     assert model.handle_key("space").kind == "hint"
-    everywhere = wire(session_note="\n".join(told), scope={"connector": "", "profile": ""})
-    assert steering_model("global", everywhere).aside()[1] == ("Every new Codex or Claude Code session is told:", *told)
+    everywhere = steering_model("global", wire_for("", {EVERYWHERE: True}, session_note="\n".join(told)))
+    assert everywhere.aside()[1] == ("What a new Codex or Claude Code session is told:", *told)
     # Without a note of the scope, advice for one reaches nobody.
     advice = {**WIRE["entries"][0], "finding_pattern": "", "preventive": True, "block_text": ""}
     unread = steering_model(text=wire(entries=[advice])).aside()[1]
@@ -194,12 +212,57 @@ def test_each_scope_is_read_once_and_a_failed_read_keeps_the_rows() -> None:
 def test_turning_steering_off_is_never_a_red_confirm() -> None:
     model = steering_model("global")
     for entry in ("", "STEER-SUDO"):
-        for enable in (True, False):
+        for enable, state in ((True, "on"), (False, "off")):
             modal = steering_change_modal(model, "", entry, enable)
+            assert modal.title == f"Turn {entry or 'steering'} {state} for every connector?"
             assert modal.actions[0].danger is False and not modal.consequence
     # Claude Code sets its own switch, so turning it on everywhere doesn't reach it.
     assert any("claudecode" in line for line in steering_change_modal(model, "", "", True).details)
     assert not any("claudecode" in line for line in steering_change_modal(model, "", "", False).details)
+
+
+@pytest.mark.parametrize(
+    ("scope", "switches", "state"),
+    [
+        ("codex", {CODEX: False, PROFILE: True}, "off for this scope, except where it is set separately: codex in profile contractors"),
+        ("codex", {EVERYWHERE: True, CODEX: False}, "off for this scope, so no agent is told this yet"),
+        ("codex", {EVERYWHERE: True, PROFILE: False}, "on for this scope, except where it is set separately: codex in profile contractors"),
+        ("codex", {EVERYWHERE: True, CLAUDE: False}, ""),
+        ("global", {PROFILE: True, CODEX_THERE: False}, "off for this scope, except where it is set separately: profile contractors (not codex)"),
+        ("global", {}, "off for this scope, so no agent is told this yet"),
+    ],
+)  # fmt: skip
+def test_the_details_and_the_modal_say_who_is_steered(scope, switches, state) -> None:
+    connector = "" if scope == "global" else scope
+    model = steering_model(scope, wire_for(connector, switches))
+    expected = [f"Steering is {state}."] if state else []
+    assert [line for line in model.aside()[1] if line.startswith("Steering is ")] == expected
+    assert (" for some)" in model.headline()) is ("except" in state)
+    details = steering_change_modal(model, connector, "STEER-SUDO", False).details
+    assert [line for line in details if line.startswith("Steering is ")] == expected
+
+
+def test_a_change_names_the_scopes_it_does_not_reach() -> None:
+    kept = "Not changed where it is set separately: codex in profile contractors."
+    model = steering_model(text=wire_for("codex", {EVERYWHERE: True, PROFILE: True}))
+    assert kept in steering_change_modal(model, "codex", "", False).details
+    assert kept not in steering_change_modal(model, "codex", "", True).details
+    # The same for one entry, with its own rows.
+    on, rows = apart(CODEX, {PROFILE: True})
+    model = steering_model(text=wire_for("codex", {EVERYWHERE: True}, entries=[{**WIRE["entries"][0], "on": on, "apart": rows}]))
+    assert kept in steering_change_modal(model, "codex", "STEER-SUDO", False).details
+    assert kept not in steering_change_modal(model, "codex", "", False).details
+    assert "Set separately for: codex in profile contractors." in model.aside()[1]
+
+
+def test_an_entry_with_a_line_in_the_session_note_says_so() -> None:
+    line = "Install a service only when the task asks for it."
+    entry = {**WIRE["entries"][0], "preventive": True, "note_text": line}
+    model = steering_model(text=wire_for("codex", entries=[entry], session_note=f"DefenseClaw policy:\n- {line}"))
+    model.handle_key("down")  # below the note itself
+    assert model.aside()[1][1] == f"A new session is told: {line}"
+    assert "leaves the session note" in steering_change_modal(model, "codex", "STEER-SUDO", False).details[0]
+    assert "starts without the session note" in steering_change_modal(model, "codex", "", False).details[0]
 
 
 def posture_model(*extra) -> PoliciesPanelModel:
@@ -259,7 +322,7 @@ def test_t_on_posture_switches_the_scope_and_names_who_keeps_their_own() -> None
     model = posture_model()
     assert model.steering_to_read() == "" and " t " not in model.keys_hint()
     assert model.handle_key("t").kind == "hint"  # only the gateway knows if there is steering to change
-    model.apply_steering_output("", 0, wire())
+    model.apply_steering_output("", 0, wire_for(""))
     assert model.steering_to_read() is None and " t steering " in model.keys_hint()
     off = model.handle_key("t")
     assert (off.kind, off.connector, off.enable) == ("toggle_steering", "", False)
@@ -278,7 +341,7 @@ def steering_app(tmp_path, monkeypatch, answer=None):
 
     async def fake_captured(_binary, args):
         asked.append(tuple(args))
-        return await answer() if answer else (0, wire().encode(), b"")
+        return await answer() if answer else (0, wire_for(args[-1] if "--connector" in args else "").encode(), b"")
 
     monkeypatch.setattr(app_module, "_communicate_captured", fake_captured)
     return app, asked, runs
@@ -335,7 +398,9 @@ async def test_posture_at_80x24_offers_t_only_where_the_gateway_steers(tmp_path,
         assert "DefenseClaw doesn't steer opencode." in screen_text(app)
         await app.workers.wait_for_complete()
     assert runs == [("defenseclaw", ("guardrail", "steer", "disable", "--connector", "codex"))]
-    assert asked == [("guardrail", "steer", "list", "--json")]  # one answer serves every row
+    # One answer serves every row. The modal needs the scope's own.
+    read = ("guardrail", "steer", "list", "--json")
+    assert asked == [read, (*read, "--connector", "codex")]
 
 
 async def test_passing_by_a_scope_or_the_view_reads_nothing(monkeypatch) -> None:
@@ -352,6 +417,22 @@ async def test_passing_by_a_scope_or_the_view_reads_nothing(monkeypatch) -> None
     panel.policy_model.select_view("chains")
     await panel._load_steering("")
     assert panel._policy_steering_running == set()
+
+
+async def test_t_on_posture_changes_nothing_when_the_scopes_answer_cannot_be_read(monkeypatch) -> None:
+    async def boom(*_args):
+        return 1, b"", b"boom"
+
+    monkeypatch.setattr(app_module, "_communicate_captured", boom)
+    panel, said = policy_panel.PolicyPanelMixin(), []
+    panel.policy_model = posture_model()
+    panel.policy_model.apply_steering_output("", 0, wire_for(""))
+    panel.policy_model.handle_key("down")  # codex
+    panel._policy_steering_changes = 0
+    panel._set_status = said.append
+    # With no push_screen_wait on this panel, opening the modal would fail the test.
+    await panel._steering_flow("codex", "", False)
+    assert said == ["Can't read the steering; press r."]
 
 
 async def test_a_gateway_that_does_not_answer_leaves_a_line_and_a_working_panel(tmp_path, monkeypatch) -> None:

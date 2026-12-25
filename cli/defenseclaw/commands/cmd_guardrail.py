@@ -5898,7 +5898,8 @@ def steer_group() -> None:
       remove   drop your own entry
 
     Steering changes the text of a block, never whether a call is blocked. It
-    is saved in guardrail.rules.steering_enabled and guardrail.rules.steering.
+    also starts a Codex or Claude Code session with a note of steps to skip.
+    It is saved in guardrail.rules.steering_enabled and guardrail.rules.steering.
     """
 
 
@@ -5910,7 +5911,7 @@ def steer_group() -> None:
 def steer_list_cmd(
     app: AppContext, entry_id: str | None, connector: str | None, profile: str | None, json_out: bool
 ) -> None:
-    """Show the steering entries of a scope, or the exact text of ENTRY_ID.
+    """Show the steering entries and session note of a scope, or the exact text of ENTRY_ID.
 
     Read-only. The text is the gateway's own, also while steering is off.
     """
@@ -5928,7 +5929,6 @@ def steer_list_cmd(
     entries = [entry for entry in report.entries if not sid or entry.id == sid]
     invalid = [notice for notice in report.invalid if not sid or notice.id == sid]
     warnings = [notice for notice in report.warnings if not sid or notice.id == sid]
-    scopes = _steering_scopes_within(report, connector_key, profile_name)
     where = _scope_words(connector_key, profile_name)
     flags = _scope_flags(connector_key, profile_name)
     if sid and not entries and not invalid:
@@ -5945,9 +5945,12 @@ def steer_list_cmd(
     if not sid:
         ux.section(f"Steering for {where}", indent="  ")
         active = app.cfg.active_connectors()
-        for row in scopes:
-            if row.connector and not row.profile and row.set is None and row.connector not in active:
-                continue  # an agent DefenseClaw steers that isn't set up here
+        profiles = {row.profile: row.on for row in report.inside if not row.connector}
+        for row in report.inside:
+            if row.connector and row.set is None and (
+                row.connector not in active or row.profile and profiles.get(row.profile) is row.on
+            ):
+                continue  # an agent that isn't set up here, or one that is as the profile's row says
             own = "" if row.set is None else " · set here"
             state = _style_on_off("on" if row.on else "off")
             ux.echo(f"  • {_scope_words(row.connector or None, row.profile or None)}: {state}{ux.dim(own)}")
@@ -5960,28 +5963,26 @@ def steer_list_cmd(
         if sid and entry.finding_pattern:
             origin += f" · rules {entry.finding_pattern}"
         ux.echo(f"  {ux.accent(entry.id)}  {_style_on_off('on' if entry.on else 'off')}{ux.dim(origin)}")
-        if not entry.on:
-            if sid:
-                ux.echo("    A blocked agent is told nothing by this entry.")
-        elif not sid:
+        if sid:
+            for line in report.told(entry) if entry.on else ["An agent is told nothing by this entry."]:
+                ux.echo(f"    {line}")
+            if apart := _named(report, entry.apart):
+                ux.echo(f"    Set separately for: {', '.join(apart)}.")
+        elif entry.on:
             ux.echo(f"    {entry.instead}")
-        elif entry.block_text:
-            ux.echo(f"    {report.block_words(entry)}")
-        else:
-            ux.echo(f"    {report.advice(entry)}")
     for notice in [*invalid, *warnings]:
         # Without an ID the reason names the place in the list.
         ux.warn(f"{notice.id}: {notice.reason}" if notice.id else notice.reason, indent="  ")
     if not sid:
         if report.session_note:
             click.echo()
-            ux.echo(f"  Every new {report.new_session} is told:")
+            ux.echo(f"  What a new {report.new_session} is told:")
             for line in report.session_note.splitlines():
                 ux.echo(f"    {line}")
         click.echo()
         ux.subhead(f"Exact text of one entry: defenseclaw guardrail steer list ID{flags}")
-    if off := _steering_off(report, (connector_key, profile_name)):
-        ux.subhead(off)
+    if (state := _steering_state(report)) and (sid or not report.inside[0].on):
+        ux.subhead(state)
     if not sid:
         click.echo()
 
@@ -6011,7 +6012,8 @@ def steer_disable_cmd(
 ) -> None:
     """Turn steering off for a scope, or turn only ENTRY_ID off there.
 
-    Blocks stay the same. Your own text is kept for a later enable.
+    Blocks stay the same. Your own text is kept for a later enable. An entry's
+    line in the session note goes too.
     """
     _change_steering(app, "disable", entry_id, connector, profile, json_out=json_out)
 
@@ -6024,7 +6026,9 @@ def steer_disable_cmd(
     "--finding", "finding_pattern", default=None,
     help="Rule IDs the entry applies to (regular expression). Omit to keep the entry's current rules.",
 )
-@click.option("--preventive", is_flag=True, help="Also tell every new Codex or Claude Code session, before any block.")
+@click.option(
+    "--preventive", is_flag=True, help="Also put the text in the note a new Codex or Claude Code session starts with."
+)
 @_with_scope_options
 @click.option("--json", "json_out", is_flag=True, help="Print the result as JSON.")
 @pass_ctx
@@ -6041,7 +6045,8 @@ def steer_add_cmd(
 ) -> None:
     """Add steering entry ENTRY_ID to a scope, or reword the one it has.
 
-    An entry the gateway would leave out is refused and nothing is saved.
+    An entry the gateway would leave out is refused and nothing is saved. An
+    entry with a line in the session note gets the new text there too.
     """
     given = {"finding_pattern": finding_pattern, "why": why, "instead": instead, "preventive": preventive or None}
     _change_steering(app, "add", entry_id, connector, profile, given=given, json_out=json_out)
@@ -6113,22 +6118,6 @@ def _steering_report(app: AppContext, connector_key: str | None, profile: str | 
         raise
 
 
-def _steering_scope_row(report, scope: _Scope):
-    """The gateway's row for *scope* itself."""
-    name = normalize_connector(scope[0]) if scope[0] else ""
-    return next((row for row in report.scopes if (row.connector, row.profile) == (name, scope[1] or "")), None)
-
-
-def _steering_scopes_within(report, connector_key: str | None, profile: str | None) -> list:
-    """The gateway's rows for a scope and the narrower ones in it."""
-    name = normalize_connector(connector_key) if connector_key else ""
-    return [
-        row
-        for row in report.scopes
-        if (not name or normalize_connector(row.connector) == name) and (not profile or row.profile == profile)
-    ]
-
-
 def _steering_entries_now(app: AppContext, connector_key: str | None, profile: str | None) -> list[dict]:
     """The steering entries config.yaml holds for a scope now, each as it is written there."""
     loaded = getattr(_scope_rules(app.cfg, connector_key, profile), "steering", None) or []
@@ -6166,29 +6155,13 @@ def _steering_text_and_state(listed: list[dict], sid: str) -> tuple[dict, bool |
     return text, on
 
 
-def _set_separately(app: AppContext, scope: _Scope, state_of, state: bool | None = None) -> list[str]:
-    """The scopes whose own setting wins over that of *scope*, so that a change for *scope* doesn't reach them.
-
-    ``state_of(rules)`` is that setting, None where there is none. With *state*, only the scopes set the other way.
-    """
-    states = {}
-    for connector, profile, _pack in _scope_pack_selections(app.cfg).values():
-        rules = _scope_rules(app.cfg, connector, profile)
-        if scope[0] and not scope[1] and profile and not connector:
-            # A profile's setting wins over a connector's; the profile's own for that connector, read next, over both.
-            connector = scope[0]
-        if scope in _wider_scopes(connector, profile) and rules is not None and (own := state_of(rules)) is not None:
-            states[_scope_words(connector, profile)] = own
-    return [words for words, own in states.items() if own is not state]
+def _named(report, rows) -> list[str]:
+    """The narrower scopes *rows* of *report* in the words of an answer."""
+    return report.names(rows, lambda connector, profile: _scope_words(connector or None, profile or None))
 
 
-def _entry_set_separately(app: AppContext, scope: _Scope, sid: str, state: bool | None = None) -> list[str]:
-    return _set_separately(
-        app, scope, lambda rules: _steering_text_and_state([vars(e) for e in rules.steering], sid)[1], state
-    )
-
-
-def _except(names: list[str]) -> str:
+def _except(report, rows) -> str:
+    names = _named(report, rows)
     return f", except where it is set separately: {', '.join(names)}" if names else ""
 
 
@@ -6208,17 +6181,23 @@ def _refuse_unsteered(connector_key: str | None, report, refuse) -> None:
         refuse(1, unsteered)
 
 
+_NOTE_KEPT = "A session that already started keeps the note it got."
+
+
 def _plan_steering_switch(app: AppContext, scope: _Scope, enable: bool, refuse) -> _SteeringPlan:
     """Turn a scope's steering on or off."""
+    from defenseclaw.config_inspect import steering_change
+
     report = _steering_report(app, *scope, refuse)
     _refuse_unsteered(scope[0] if enable else None, report, refuse)
+    changed, kept = steering_change(report.inside, enable)
     state, where = "on" if enable else "off", _scope_words(*scope) if any(scope) else "every steered agent"
-    row = _steering_scope_row(report, scope)
-    if row and (row.on if row.set is None else row.set) is enable:
-        others = _steered_otherwise(report, scope, row)
-        return _SteeringPlan(f"Steering is already {state} for {where}{_except(others)}; nothing was changed.")
-    separate = _except(_set_separately(app, scope, lambda rules: rules.steering_enabled, enable))
-    message = f"Steering is {state} for {where}{separate}. Blocks stay the same.{_note_kept(report)}"
+    where += _except(report, kept)
+    if not changed and report.inside[0].set is not (not enable):
+        return _SteeringPlan(f"Steering is already {state} for {where}; nothing was changed.")
+    message = f"Steering is {state} for {where}. Blocks stay the same."
+    if report.session_note:
+        message += " The session note starts with the next session." if enable else f" {_NOTE_KEPT}"
     if enable and not any(scope) and (unsteered := _unsteered(app.cfg.active_connectors(), report)):
         message += f" {unsteered}"
     return _SteeringPlan(
@@ -6227,56 +6206,34 @@ def _plan_steering_switch(app: AppContext, scope: _Scope, enable: bool, refuse) 
     )
 
 
-def _steered_otherwise(report, scope: _Scope, own) -> list[str]:
-    """The narrower scopes of *scope*, whose row is *own*, that the gateway steers the other way."""
-    rows = [
-        row
-        for row in _steering_scopes_within(report, *scope)
-        if row.on is not own.on and (not row.connector or row.connector in report.steered_connectors)
-    ]
-    named = {(row.connector, row.profile) for row in rows}
-    return [
-        _scope_words(row.connector or None, row.profile or None)
-        for row in rows
-        # A profile's connector that only follows its profile or connector is named with that.
-        if row.set is not None or not {(row.connector, ""), ("", row.profile)} & named - {(row.connector, row.profile)}
-    ]
-
-
-def _note_kept(report) -> str:
-    return " A session that already started keeps the note it got." if report.session_note else ""
-
-
 def _plan_entry_change(
-    app: AppContext, scope: _Scope, updated: list[dict], message: str, report=None, warnings=()
+    app: AppContext, scope: _Scope, updated: list[dict], message: str, warnings=()
 ) -> _SteeringPlan:
     """Save *updated* as the scope's entries."""
-    if report:
-        message += _note_kept(report)
     return _SteeringPlan(
         message, _list_change(app, f"{_scope_key(*scope)}.rules.steering", updated, *scope), tuple(warnings)
     )
 
 
-def _steering_off(report, scope: _Scope, so: str = "") -> str:
-    """That steering is off for *scope* and where it is still on, else *so*; "" while it is on for *scope*."""
-    own = _steering_scope_row(report, scope)
-    if own is None or own.on:
-        return ""
-    others = _steered_otherwise(report, scope, own)
-    return (
-        f"Steering is off for {_scope_words(*scope)}{_except(others) or so}. "
-        f"Turn it on with: defenseclaw guardrail steer enable{_scope_flags(*scope)}"
-    )
+def _steering_state(report, so: str = "") -> str:
+    """Where steering is off in the report's scope, "" for nowhere; *so* follows when it is on nowhere there."""
+    scope, on = (report.connector or None, report.profile or None), report.inside[0].on
+    apart = _except(report, [row for row in report.inside if row.on is not on])
+    if on:
+        return f"Steering is on for {_scope_words(*scope)}{apart}." if apart else ""
+    turn_on = f"Turn it on with: defenseclaw guardrail steer enable{_scope_flags(*scope)}"
+    return f"Steering is off for {_scope_words(*scope)}{apart or so}. {turn_on}"
 
 
-def _steering_off_warning(report, scope: _Scope) -> list[str]:
-    off = _steering_off(report, scope, ", so no agent is told this yet")
-    return [off] if off else []
+def _steering_state_warning(report) -> list[str]:
+    state = _steering_state(report, ", so no agent is told this yet")
+    return [state] if state else []
 
 
 def _plan_entry_switch(app: AppContext, scope: _Scope, sid: str, enable: bool, refuse) -> _SteeringPlan:
     """Turn one entry on or off; an entry that turns it off is added or dropped, and the text stays."""
+    from defenseclaw.config_inspect import steering_change
+
     report = _steering_report(app, *scope, refuse)
     _refuse_unsteered(scope[0], report, refuse)
     where, flags, state = _scope_words(*scope), _scope_flags(*scope), "on" if enable else "off"
@@ -6290,8 +6247,9 @@ def _plan_entry_switch(app: AppContext, scope: _Scope, sid: str, enable: bool, r
             if reason
             else _no_steering_entry(sid, where, flags),
         )
-    separate = _except(_entry_set_separately(app, scope, sid, enable))
-    if entry.on is enable:
+    changed, kept = steering_change(entry.apart, enable)
+    separate = _except(report, kept)
+    if entry.on is enable and not changed:
         return _SteeringPlan(f"{sid} is already {state} for {where}{separate}; nothing was changed.")
     listed = _steering_entries_now(app, *scope)
     text, _on = _steering_text_and_state(listed, sid)
@@ -6299,7 +6257,9 @@ def _plan_entry_switch(app: AppContext, scope: _Scope, sid: str, enable: bool, r
     message = f"{sid} is {state} for {where}{separate}."
     if not enable:
         updated.append({"id": sid})
-        return _plan_entry_change(app, scope, updated, message + (" Your text is kept." if text else ""), report)
+        message += " Your text is kept." if text else ""
+        message += f" Its line leaves the session note too. {_NOTE_KEPT}" if entry.note_text else ""
+        return _plan_entry_change(app, scope, updated, message)
     if not text:
         for wider in reversed(_wider_scopes(*scope)):
             wider_on = _steering_text_and_state(_steering_entries_now(app, *wider), sid)[1]
@@ -6313,13 +6273,11 @@ def _plan_entry_switch(app: AppContext, scope: _Scope, sid: str, enable: bool, r
                     f"with: defenseclaw guardrail steer add {sid} --instead TEXT{flags}.",
                 )
             break
-    return _plan_entry_change(app, scope, updated, message, report, _steering_off_warning(report, scope))
+    return _plan_entry_change(app, scope, updated, message, _steering_state_warning(report))
 
 
 def _plan_entry_add(app: AppContext, scope: _Scope, sid: str, given: dict, refuse) -> _SteeringPlan:
     """Add or reword one entry, once the gateway has accepted it."""
-    from defenseclaw.config_inspect import NO_SESSION_NOTE
-
     if not given["instead"].strip():
         refuse(
             1,
@@ -6357,15 +6315,11 @@ def _plan_entry_add(app: AppContext, scope: _Scope, sid: str, given: dict, refus
     position = next((i for i, e in enumerate(listed) if _has_steering_id(e, sid)), len(listed))
     updated = [e for e in listed if not _has_steering_id(e, sid)]
     updated.insert(position, {field: value for field, value in entry.items() if value})
-    separate = _except(_entry_set_separately(app, scope, sid))
+    separate = _except(report, [row for row in after.apart if not row.follows] if after else [])
     message = f"{sid} is {'changed' if before else 'added'} for {_scope_words(*scope)}{separate}."
-    if after and after.block_text:
-        message += f" {report.block_words(after)}"
-    elif report.session_note:
-        message += f" It is advice for the note of a new {report.new_session} only."
-    else:
-        message += f" {NO_SESSION_NOTE}"
-    return _plan_entry_change(app, scope, updated, message, report, warnings + _steering_off_warning(report, scope))
+    if after:
+        message = " ".join([message, *report.told(after), *([_NOTE_KEPT] if after.note_text else [])])
+    return _plan_entry_change(app, scope, updated, message, warnings + _steering_state_warning(report))
 
 
 def _steering_refusal(sid: str, entry: dict, reason: str) -> str:
@@ -6380,15 +6334,17 @@ def _steering_refusal(sid: str, entry: dict, reason: str) -> str:
     return f"The gateway would leave {sid} out: {reason}.{fix}"
 
 
-def _plan_entry_removal(app: AppContext, scope: _Scope, sid: str) -> _SteeringPlan:
-    """Drop the scope's own entry. The gateway isn't asked, so this also undoes what an older one can't read."""
+def _plan_entry_removal(app: AppContext, scope: _Scope, sid: str, report) -> _SteeringPlan:
+    """Drop the scope's own entry. *report* is None when the gateway can't answer, as an older one."""
     listed, where = _steering_entries_now(app, *scope), _scope_words(*scope)
     updated = [e for e in listed if not _has_steering_id(e, sid)]
     if len(updated) == len(listed):
         return _SteeringPlan(f"No steering entry {sid} of yours is set for {where}; nothing was changed.")
-    separate = _except(_entry_set_separately(app, scope, sid))
+    entry = next((e for e in report.entries if e.id == sid), None) if report else None
+    separate = _except(report, [row for row in entry.apart if not row.follows]) if entry else ""
     message = f"Your steering entry {sid} is removed for {where}{separate}."
     message += " The entry it replaced, if any, applies again."
+    message += f" {_NOTE_KEPT}" if entry and entry.note_text else ""
     return _plan_entry_change(app, scope, updated, message)
 
 
@@ -6437,15 +6393,17 @@ def _change_steering(
     scope = _resolve_scope(app, connector, profile, _fail)
     # Before the lock, which only an administrator can take on a managed device. A gateway that can't
     # answer refuses nothing here: each plan that needs its answer says so.
+    report = None
     with suppress(ConfigInspectError):
-        _refuse_unsteered(None, _steering_report(app, *scope, lambda *_failure: None), _refuse)
+        report = _steering_report(app, *scope, lambda *_failure: None)
+        _refuse_unsteered(None, report, _refuse)
     with _config_lock(app, _fail):
         if not sid:
             plan = _plan_steering_switch(app, scope, verb == "enable", _refuse)
         elif given is not None:
             plan = _plan_entry_add(app, scope, sid, given, _refuse)
         elif verb == "remove":
-            plan = _plan_entry_removal(app, scope, sid)
+            plan = _plan_entry_removal(app, scope, sid, report)
         else:
             plan = _plan_entry_switch(app, scope, sid, verb == "enable", _refuse)
         if plan.change is None:

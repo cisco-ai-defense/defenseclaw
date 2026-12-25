@@ -28,7 +28,7 @@ import json
 import os
 import re
 import subprocess
-from collections.abc import Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any, Final
 
@@ -330,17 +330,27 @@ STEERING_WIRE_VERSION: Final = 1
 
 @dataclass(frozen=True)
 class SteeringScope:
-    """One scope's steering switch: *set* is its own value (None inherits), *on* what applies."""
+    """What one scope gets: steering itself, or one entry of it.
+
+    *set* is the scope's own switch (None inherits), and *follows* is whether
+    a change of the report's scope reaches this one.
+    """
 
     connector: str
     profile: str
-    set: bool | None
     on: bool
+    follows: bool
+    set: bool | None = None
 
 
 @dataclass(frozen=True)
 class SteeringEntryView:
-    """One composed steering entry; *block_text* is what a block that carries it says."""
+    """One composed steering entry.
+
+    *block_text* is what a block that carries it says, *note_text* its line in
+    the session note. *apart* are the narrower scopes that differ, or that a
+    change of the report's scope doesn't reach.
+    """
 
     id: str
     on: bool
@@ -350,6 +360,8 @@ class SteeringEntryView:
     why: str
     instead: str
     block_text: str
+    note_text: str
+    apart: tuple[SteeringScope, ...]
 
 
 @dataclass(frozen=True)
@@ -361,13 +373,17 @@ class SteeringNotice:
     note_only: bool = False
 
 
-NO_SESSION_NOTE = "This agent's sessions get no note, so this entry does nothing."
+def steering_change(rows: Iterable[SteeringScope], on: bool) -> tuple[list[SteeringScope], list[SteeringScope]]:
+    """The scopes of *rows* that turning the report's scope *on*, or off, changes, and those it leaves the other way."""
+    other = [row for row in rows if row.on is not on]
+    return [row for row in other if row.follows], [row for row in other if not row.follows]
 
 
 @dataclass(frozen=True)
 class SteeringReport:
     steered_connectors: tuple[str, ...]
     connector: str
+    profile: str
     scopes: tuple[SteeringScope, ...]
     entries: tuple[SteeringEntryView, ...]
     session_note: str
@@ -385,14 +401,47 @@ class SteeringReport:
         """The sessions of the scope that start with the session note."""
         return "session" if self.connector else "Codex or Claude Code session"
 
-    def block_words(self, entry: SteeringEntryView) -> str:
-        """The *block_text* of an entry; one with a warning is in no block the gateway knows of."""
-        warned = any(notice.id == entry.id for notice in self.warnings)
-        return f"{'Its text' if warned else 'A blocked agent is told'}: {entry.block_text}"
+    @property
+    def inside(self) -> tuple[SteeringScope, ...]:
+        """The rows of the scope, first, and of the narrower ones in it."""
+        return tuple(
+            row
+            for row in self.scopes
+            if self.connector in ("", row.connector) and self.profile in ("", row.profile)
+        )
 
-    def advice(self, entry: SteeringEntryView) -> str:
-        """What an entry that is on and has no *block_text* does."""
-        return f"A new {self.new_session} is told: {entry.instead}" if self.session_note else NO_SESSION_NOTE
+    def names(self, rows: Iterable[SteeringScope], words: Callable[[str, str], str]) -> list[str]:
+        """Exactly the agents of *rows*, scopes in this one, in few names; ``words(connector, profile)`` is one name."""
+        steered = [(row.connector, row.profile) for row in self.inside if row.connector in self.steered_connectors]
+        picked = {(row.connector, row.profile) for row in rows}
+        named = []
+        for connector, profile in [(row.connector, row.profile) for row in self.inside]:
+            if (connector, profile) not in picked or connector and (connector, profile) not in steered:
+                continue
+            if connector and profile:
+                if not {(connector, ""), ("", profile)} & picked:
+                    named.append(words(connector, profile))
+                continue
+            # One agent, or one profile: whole, but for the scopes in it that *rows* leaves out.
+            whole = [(c, p) for c, p in steered if (c == connector if connector else p == profile)]
+            but = [words("", p) if connector else words(c, "") for c, p in whole if (c, p) not in picked]
+            if len(but) < len(whole):
+                left_out = f" (not {'in ' if connector else ''}{', '.join(but)})" if but else ""
+                named.append(words(connector, profile) + left_out)
+        return named
+
+    def told(self, entry: SteeringEntryView) -> list[str]:
+        """Who is told what by an entry that is on."""
+        said = []
+        if entry.block_text:
+            # One with a warning is in no block the gateway knows of.
+            warned = any(notice.id == entry.id for notice in self.warnings)
+            said.append(f"{'Its text' if warned else 'A blocked agent is told'}: {entry.block_text}")
+        if entry.note_text:
+            said.append(f"A new {self.new_session} is told: {entry.note_text}")
+        if not said and not self.session_note:
+            said.append("This agent's sessions get no note, so this entry does nothing.")
+        return said
 
 
 def steering_report(
@@ -453,18 +502,20 @@ def decode_steering(payload: Any) -> SteeringReport:
             raise ConfigInspectError("defenseclaw-gateway returned incompatible steering; run defenseclaw upgrade")
         return _CONTROL_CHARACTERS.sub("", found) if isinstance(found, str) else found
 
+    def scope(row: Any, own: bool | None = None) -> SteeringScope:
+        return SteeringScope(
+            connector=field(row, "connector", str),
+            profile=field(row, "profile", str),
+            on=field(row, "on", bool),
+            follows=field(row, "follows", bool),
+            set=own,
+        )
+
     return SteeringReport(
         steered_connectors=tuple(str(name) for name in field(payload, "steered_connectors", list)),
         connector=field(field(payload, "scope", dict), "connector", str),
-        scopes=tuple(
-            SteeringScope(
-                connector=field(row, "connector", str),
-                profile=field(row, "profile", str),
-                set=field(row, "set", bool, type(None)),
-                on=field(row, "on", bool),
-            )
-            for row in field(payload, "scopes", list)
-        ),
+        profile=field(field(payload, "scope", dict), "profile", str),
+        scopes=tuple(scope(row, field(row, "set", bool, type(None))) for row in field(payload, "scopes", list)),
         entries=tuple(
             SteeringEntryView(
                 id=field(row, "id", str),
@@ -475,6 +526,8 @@ def decode_steering(payload: Any) -> SteeringReport:
                 why=field(row, "why", str),
                 instead=field(row, "instead", str),
                 block_text=field(row, "block_text", str),
+                note_text=field(row, "note_text", str),
+                apart=tuple(scope(inner) for inner in field(row, "apart", list)),
             )
             for row in field(payload, "entries", list)
         ),
