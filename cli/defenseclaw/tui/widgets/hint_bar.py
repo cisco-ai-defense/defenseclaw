@@ -101,13 +101,9 @@ class HintEngine:
 
             return routing_keys_hint_for(state.panel_view or "routing")
         if panel == "policies":
-            from defenseclaw.platform_support import openshell_sandboxes_supported
             from defenseclaw.tui.services.policy_state import policies_keys_hint
 
-            return policies_keys_hint(
-                state.panel_view or "policies",
-                sandbox_supported=openshell_sandboxes_supported(),
-            )
+            return state.panel_keys or policies_keys_hint(state.panel_view or "policies")
         if panel == "setup":
             return self._setup_hint(state, status)
         if panel in {"first-run", "firstrun"}:

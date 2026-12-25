@@ -11142,7 +11142,7 @@ class DefenseClawTUI(SandboxPanelMixin, PolicyPanelMixin, RoutingPanelMixin, Vau
             logs_paused=bool(self.logs_model.paused),
             new_lines_since_pause=int(self.logs_model.new_lines_since_pause),
             panel_view=self._hint_panel_view(active_panel),
-            panel_keys=self._sandbox_keys_line() if active_panel == "sandboxes" else "",
+            panel_keys=self._hint_panel_keys(active_panel),
             panel_conditions=self._hint_panel_conditions(active_panel),
             panel_has_rows=bool(self._table_rows) if active_panel == "sandboxes" else True,
             not_configured=self.config is None,
@@ -11152,6 +11152,11 @@ class DefenseClawTUI(SandboxPanelMixin, PolicyPanelMixin, RoutingPanelMixin, Vau
         )
         hint.refresh_hint(hint_state, self._hint_status_model())
         self.hint_text = str(getattr(hint, "content", ""))
+
+    def _hint_panel_keys(self, active_panel: str) -> str:
+        if active_panel == "sandboxes":
+            return self._sandbox_keys_line()
+        return self.policy_model.keys_hint() if active_panel == "policies" else ""
 
     def _hint_panel_conditions(self, active_panel: str) -> tuple[str, ...]:
         if self.active_panel == "setup":

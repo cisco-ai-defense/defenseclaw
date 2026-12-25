@@ -20,19 +20,23 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from rich.text import Text
 
 sys.path.insert(0, str(Path(__file__).parent))
 
 import test_policies_panel  # noqa: E402
-from defenseclaw.enforce import asset_lists  # noqa: E402
 from defenseclaw.tui import app as app_module  # noqa: E402
 from defenseclaw.tui import policy_panel  # noqa: E402
 from defenseclaw.tui.policy_panel import steering_change_modal  # noqa: E402
 from defenseclaw.tui.services.policy_state import (  # noqa: E402
-    POLICY_VIEWS,
     PoliciesPanelModel,
     policy_keymap_rows,
     steering_intent,
+)
+from defenseclaw.tui.widgets.status_strip import (  # noqa: E402
+    ServiceStatus,
+    StatusModel,
+    render_status_with_hint,
 )
 from fixtures import screen_text  # noqa: E402
 from test_policies_panel import policies_app, until  # noqa: E402
@@ -109,11 +113,64 @@ def test_space_and_t_switch_the_highlighted_entry_and_the_scope() -> None:
     assert steering_intent(enable=True).args == ("guardrail", "steer", "enable")
 
 
-def test_a_connector_the_gateway_does_not_steer_has_no_entries_to_switch() -> None:
-    model = steering_model(text=wire(steered_connectors=["claudecode"]))
+def reordered(*ids: str) -> str:
+    entries = {entry["id"]: entry for entry in WIRE["entries"]}
+    return wire(entries=[{**WIRE["entries"][0], "id": name, **entries.get(name, {})} for name in ids])
+
+
+def test_the_highlight_stays_on_its_entry_when_a_refresh_reorders_the_list() -> None:
+    model = steering_model(text=reordered("STEER-A", "STEER-SUDO", "STEER-Z"))
+    model.handle_key("down")
+    assert model.handle_key("space").entry == "STEER-SUDO"
+    model.apply_steering_output("codex", 0, reordered("STEER-A", "STEER-Z", "STEER-SUDO"))
+    assert model.handle_key("space").entry == "STEER-SUDO"
+    # An entry that is gone leaves the highlight on the nearest row.
+    model.apply_steering_output("codex", 0, reordered("STEER-A", "STEER-Z").replace("OPS-", "STEER-OPS-"))
+    assert model.selected_steering().title == "STEER-OPS-LONG"
+
+
+@pytest.mark.parametrize(
+    ("scope", "steered", "why"),
+    [
+        ("codex", ["claudecode"], "DefenseClaw doesn't steer codex"),
+        ("codex", [], "not available on a managed device"),
+        ("global", [], "not available on a managed device"),
+    ],
+)
+def test_a_scope_the_gateway_does_not_steer_says_why_and_offers_no_change(scope, steered, why) -> None:
+    model = steering_model(scope, wire(steered_connectors=steered))
     assert model.data_table_rows(72) == ()
-    assert model.headline().endswith("DefenseClaw doesn't steer codex")
-    assert model.handle_key("t").hint == model.handle_key("space").hint == "DefenseClaw doesn't steer codex."
+    assert model.headline().endswith(why)
+    hint = f"{why[0].upper()}{why[1:]}."
+    for view in ("steering", "posture"):
+        model.select_view(view)
+        assert model.handle_key("t").hint == hint
+        assert " t " not in model.keys_hint() and "Space" not in model.keys_hint()
+    assert steering_line(model) == f"Steering: {why}"
+
+
+def test_every_refusal_fits_whole_beside_the_services_at_80_columns() -> None:
+    services = [ServiceStatus(name, "running") for name in ("Gateway", "Watchdog", "Guardrail")]
+    status = StatusModel(*services, applied_policy="gen 2 · 81c29ce2")
+    loading, failed = protection_model(), protection_model()
+    for model in (loading, failed):
+        model.select_view("steering")
+    failed.set_steering_error("", "boom")
+    off_in_global, unusable = steering_model(), steering_model()
+    off_in_global.cursors["steering"], unusable.cursors["steering"] = 1, 2
+    for model, part in (
+        (loading, "still loading"),
+        (failed, "press r"),
+        (off_in_global, "Off in global"),
+        (unusable, "steer add or steer remove"),
+        (steering_model(text=wire(session_note="Ask first.")), "Turn its entries"),
+        (steering_model(text=wire(entries=[], invalid=[], warnings=[])), "no steering entries"),
+        (steering_model("claudecode", wire(steered_connectors=["codex"])), "doesn't steer claudecode"),
+        (steering_model(text=wire(steered_connectors=[])), "managed device"),
+    ):
+        hint = model.handle_key("space").hint
+        assert part in hint
+        assert Text.from_markup(render_status_with_hint(status, hint, 78)).plain.startswith(hint), hint
 
 
 def test_each_scope_is_read_once_and_a_failed_read_keeps_the_rows() -> None:
@@ -159,12 +216,12 @@ def steering_line(model: PoliciesPanelModel) -> str:
 
 def test_posture_marks_a_connector_unknown_until_the_gateway_answers() -> None:
     model = posture_model()
-    # config.yaml turns codex on, and only the gateway knows if it steers codex.
-    assert [row[-1] for row in model.table(72)[1]] == ["●", "●?", "○"]
-    assert [row[-1] for row in model.table(120)[1]] == ["on", "on?", "off (own)"]
+    # config.yaml turns the scopes on, and only the gateway knows if it steers them.
+    assert [row[-1] for row in model.table(72)[1]] == ["●?", "●?", "○"]
+    assert [row[-1] for row in model.table(120)[1]] == ["on?", "on?", "off (own)"]
     assert any("●? set on" in what for _keys, what, views in policy_keymap_rows() if "posture" in views)
     model.handle_key("down")
-    assert steering_line(model).startswith("Steering: on? (global setting); open the Steering view")
+    assert steering_line(model).startswith("Steering: on? (global setting); the gateway hasn't said yet")
     model.apply_steering_output("", 1, "", "boom")  # a failed read is no answer
     assert model.table(72)[1][1][-1] == "●?"
     model.apply_steering_output("", 0, wire())
@@ -172,9 +229,6 @@ def test_posture_marks_a_connector_unknown_until_the_gateway_answers() -> None:
     assert steering_line(model).startswith("Steering: on (global setting)")
     model.apply_steering_output("", 0, wire(steered_connectors=["claudecode"]))
     assert [row[-1] for row in model.table(72)[1]] == ["●", "-", "○"]
-    assert model.handle_key("t").kind == "hint"
-    model.steering_supported = False
-    assert "St" not in model.table(72)[0] and model.handle_key("t").kind == "none"
 
 
 def test_posture_shows_what_the_gateway_applies_until_the_next_change() -> None:
@@ -203,6 +257,10 @@ def test_the_steering_mark_cuts_no_other_posture_value_at_80_columns() -> None:
 
 def test_t_on_posture_switches_the_scope_and_names_who_keeps_their_own() -> None:
     model = posture_model()
+    assert model.steering_to_read() == "" and " t " not in model.keys_hint()
+    assert model.handle_key("t").kind == "hint"  # only the gateway knows if there is steering to change
+    model.apply_steering_output("", 0, wire())
+    assert model.steering_to_read() is None and " t steering " in model.keys_hint()
     off = model.handle_key("t")
     assert (off.kind, off.connector, off.enable) == ("toggle_steering", "", False)
     assert not any("set separately" in line for line in steering_change_modal(model, "", "", False).details)
@@ -211,16 +269,6 @@ def test_t_on_posture_switches_the_scope_and_names_who_keeps_their_own() -> None
     model.handle_key("down")
     on = model.handle_key("t")
     assert (on.connector, on.enable) == ("claudecode", True)
-
-
-def test_a_managed_device_has_no_steering_view_and_no_help_for_it(monkeypatch) -> None:
-    model = protection_model()
-    assert policy_panel.read_policy_catalog(None).steering_supported is True
-    monkeypatch.setattr(asset_lists, "is_managed_standalone", lambda _cfg: True)
-    model.steering_supported = policy_panel.read_policy_catalog(None).steering_supported
-    assert model.views() == tuple(view for view in POLICY_VIEWS if view != "steering")
-    assert model.select_view("steering").kind == "hint"
-    assert not any("Steering" in what for _keys, what, _views in policy_keymap_rows(model.views()))
 
 
 def steering_app(tmp_path, monkeypatch, answer=None):
@@ -236,63 +284,58 @@ def steering_app(tmp_path, monkeypatch, answer=None):
     return app, asked, runs
 
 
-@pytest.mark.parametrize(
-    ("key", "command"),
-    [
-        ("space", ("guardrail", "steer", "disable", "STEER-SUDO", "--connector", "codex")),
-        ("t", ("guardrail", "steer", "disable", "--connector", "codex")),
-    ],
-)
-async def test_a_key_runs_the_exact_command_and_the_view_reads_again(tmp_path, monkeypatch, key, command) -> None:
-    app, asked, runs = steering_app(tmp_path, monkeypatch)
+async def test_the_keys_run_the_exact_commands_and_the_highlight_follows_its_entry(tmp_path, monkeypatch) -> None:
+    sudo, env_file = WIRE["entries"]
+
+    async def answer():
+        # A change of the scope moves its entry in the gateway's order.
+        moved = wire(entries=[env_file, {**sudo, "on": False}]) if len(runs) == 1 else wire()
+        return 0, moved.encode(), b""
+
+    app, asked, runs = steering_app(tmp_path, monkeypatch, answer)
     read = ("guardrail", "steer", "list", "--json", "--connector", "codex")
     async with app.run_test(size=(80, 24)) as pilot:
         await until(pilot, lambda: app.policy_model.loaded)
-        await pilot.press("P", "down", "right")  # the codex row, then Opt-in packs
-        assert asked == []  # no other view asks the gateway
-        await pilot.press("right")
-        await until(pilot, lambda: app.policy_model.row_count() > 0)
-        assert "Ask in the #infra channel" in screen_text(app)
-        await pilot.press(key, "enter")
-        await until(pilot, lambda: asked == [read, read])
-    assert runs == [("defenseclaw", command)]
+        await pilot.press("P", "down", "right", "right")  # the codex row, then Steering
+        for reads, key in enumerate(("space", "space", "t"), start=1):
+            await until(pilot, lambda reads=reads: asked.count(read) == reads and "codex" in app.policy_model.steering_current)
+            await pilot.pause()
+            assert "Ask in the #infra channel" in screen_text(app)
+            await pilot.press(key, "enter")
+        await until(pilot, lambda: asked.count(read) == 4)
+    switch = ("STEER-SUDO", "--connector", "codex")
+    assert runs == [
+        ("defenseclaw", ("guardrail", "steer", "disable", *switch)),
+        ("defenseclaw", ("guardrail", "steer", "enable", *switch)),
+        ("defenseclaw", ("guardrail", "steer", "disable", "--connector", "codex")),
+    ]
 
 
-async def test_t_on_posture_runs_the_command_and_asks_the_gateway_nothing(tmp_path, monkeypatch) -> None:
-    app, asked, runs = steering_app(tmp_path, monkeypatch)
-    async with app.run_test(size=(80, 24)) as pilot:
-        await until(pilot, lambda: app.policy_model.loaded)
-        await pilot.press("P", "down")
-        assert "t steering" in screen_text(app)
-        await pilot.press("t", "enter")
-        await until(pilot, lambda: runs)
-        await app.workers.wait_for_complete()
-    assert runs == [("defenseclaw", ("guardrail", "steer", "enable", "--connector", "codex"))]
-    assert asked == []
-
-
-async def test_posture_at_80x24_shows_the_mark_change_once_the_gateway_answered(tmp_path, monkeypatch) -> None:
+async def test_posture_at_80x24_offers_t_only_where_the_gateway_steers(tmp_path, monkeypatch) -> None:
     steered = [replace(row, steering=row.scope != "claudecode") for row in test_policies_panel.POSTURES]
     opencode = replace(steered[1], scope="opencode")
     monkeypatch.setattr(test_policies_panel, "POSTURES", [*steered, opencode])
-    app, asked, _runs = steering_app(tmp_path, monkeypatch)
+    app, asked, runs = steering_app(tmp_path, monkeypatch)
 
     def marks() -> dict[str, str]:
         rows = [line.strip("│┃ ").split() for line in screen_text(app).splitlines()]
-        return {row[0]: row[-1] for row in rows if row and row[0] in {"Scope", "global", "codex", "claudecode", "opencode"}}
+        return {row[0]: row[-1] for row in rows if row and row[0] in {"global", "codex", "claudecode", "opencode"}}
 
     async with app.run_test(size=(80, 24)) as pilot:
         await until(pilot, lambda: app.policy_model.loaded)
         await pilot.press("P")
-        await pilot.pause()
-        assert marks() == {"Scope": "St", "global": "●", "codex": "●?", "claudecode": "○", "opencode": "●?"}
-        assert asked == []
-        await pilot.press("right", "right")
-        await until(pilot, lambda: app.policy_model.row_count() > 0)
-        await pilot.press("left", "left")
-        await pilot.pause()
-        assert marks() == {"Scope": "St", "global": "●", "codex": "●", "claudecode": "○", "opencode": "-"}
-        assert len(asked) == 1
+        await until(pilot, lambda: marks() == {"global": "●", "codex": "●", "claudecode": "○", "opencode": "-"})
+        await pilot.press("down")
+        assert "t steering" in screen_text(app)
+        await pilot.press("t", "enter")
+        await until(pilot, lambda: runs)
+        await pilot.press("down", "down")  # opencode
+        assert "p pack" in screen_text(app) and "t steering" not in screen_text(app)
+        await pilot.press("t")
+        assert "DefenseClaw doesn't steer opencode." in screen_text(app)
+        await app.workers.wait_for_complete()
+    assert runs == [("defenseclaw", ("guardrail", "steer", "disable", "--connector", "codex"))]
+    assert asked == [("guardrail", "steer", "list", "--json")]  # one answer serves every row
 
 
 async def test_passing_by_a_scope_or_the_view_reads_nothing(monkeypatch) -> None:

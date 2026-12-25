@@ -948,7 +948,7 @@ POLICY_KEYMAP: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     (
         "t",
         "Posture: turn steering on or off for the scope. Column St: ● on, ○ off, - not steered, "
-        "●? set on, open Steering to see if the gateway steers it",
+        "●? set on, the gateway hasn't answered yet",
         ("posture",),
     ),
     ("Space / Enter", "Opt-in packs: turn the pack on or off for the scope", ("optin",)),
@@ -974,21 +974,25 @@ def policy_keymap_rows(views: tuple[str, ...] = POLICY_VIEWS) -> tuple[tuple[str
         for view in POLICY_VIEWS:
             if view not in views:
                 what = what.replace(f" · {VIEW_TITLES[view]}", "").replace(f", {VIEW_TITLES[view]}", "")
-        if keys == "t" and "steering" not in views:
-            continue
         if kept := tuple(view for view in key_views if view in views):
             rows.append((keys, what, kept))
     return tuple(rows)
 
 
-def policies_keys_hint(view: str, *, sandbox_supported: bool = True) -> str:
-    """The hint bar's keys for a Policies view (one line at 80 columns)."""
+def policies_keys_hint(view: str, *, steerable: bool = True) -> str:
+    """The hint bar's keys for a Policies view (one line at 80 columns).
+
+    Without ``steerable`` the keys that change the scope's steering are left out.
+    """
     views = "←/→ view"
     if view == "posture":
-        return f"KEYS  m mode | b block | a alert | h approval | p pack | t steering | {views}"
+        steering = " | t steering" if steerable else ""
+        return f"KEYS  m mode | b block | a alert | h approval | p pack{steering} | {views}"
     if view == "optin":
         return f"KEYS  Space turn on/off | s scope | i details | r refresh | {views}"
     if view == "steering":
+        if not steerable:
+            return f"KEYS  s scope | r refresh | {views}"
         return f"KEYS  Space entry on/off | t steering on/off | s scope | i details | {views}"
     if view == "chains":
         return f"KEYS  j/k move | i details | r refresh | {views} | read-only"
@@ -1006,7 +1010,7 @@ class PoliciesPanelModel:
 
     def __init__(self, *, sandbox_supported: bool = True) -> None:
         self.sandbox_supported = sandbox_supported
-        # A managed device never steers, so it has no Steering view.
+        # False for a reader without a Steering view (the macOS app).
         self.steering_supported = True
         self.view = "posture"
         self.cursors = {view: 0 for view in POLICY_VIEWS}
@@ -1148,9 +1152,14 @@ class PoliciesPanelModel:
         except (ValueError, ConfigInspectError) as exc:
             self.set_steering_error(connector, f"Can't read the steering: {exc}.")
             return
+        cursor = self.cursors["steering"]
+        highlighted = [row.title for row in self.steering_table_rows()][cursor : cursor + 1]
         self.steering[connector] = report
         self.steering_errors.pop(connector, None)
         self.steering_current.add(connector)
+        # A change moves its entry in the list: the highlight goes with it.
+        titles = [row.title for row in self.steering_table_rows()]
+        self.cursors["steering"] = next((titles.index(title) for title in highlighted if title in titles), cursor)
         self._clamp()
 
     def set_steering_error(self, connector: str, message: str) -> None:
@@ -1470,9 +1479,18 @@ class PoliciesPanelModel:
         """The ``--connector`` the scope's steering is read and changed with ("" = global)."""
         return self.command_connector(self.selected_scope())
 
-    def needs_steering(self) -> bool:
-        """The Steering view is open and its scope has not been read since the last change."""
-        return self.view == "steering" and self.steering_connector() not in self.steering_current
+    def steering_to_read(self) -> str | None:
+        """The ``--connector`` to read the steering of now ("" = global), None when the view needs no read.
+
+        The Steering view needs its scope's after every change. Posture needs one
+        answer of any scope, to know what the gateway steers.
+        """
+        if self.view == "steering":
+            connector = self.steering_connector()
+            return None if connector in self.steering_current else connector
+        if self.view == "posture" and not self.steering and "" not in self.steering_current:
+            return ""
+        return None
 
     def steering_report(self) -> SteeringReport | None:
         return self.steering.get(self.steering_connector())
@@ -1481,13 +1499,29 @@ class PoliciesPanelModel:
         return self.steering_errors.get(self.steering_connector(), "")
 
     def unsteered_text(self, row: object | None = None) -> str:
-        """Why the scope has no steering: the gateway does not steer its connector ("" when it does)."""
+        """Why the gateway does not steer the scope: a managed device or another connector ("" when it does)."""
         # Any scope's answer names the steered connectors.
         report = self.steering_report() or next(iter(self.steering.values()), None)
         connector = self.connector_of(row if row is not None else self.selected_scope())
-        if report is None or not connector or connector in report.steered_connectors:
+        if report is None:
+            return ""
+        if report.unsteered_device:
+            return "not available on a managed device"
+        if not connector or connector in report.steered_connectors:
             return ""
         return f"DefenseClaw doesn't steer {connector}"
+
+    def steering_refusal(self) -> str:
+        """Why the scope's steering can't be changed now ("" when it can).
+
+        One status line at 80 columns has room for 39 cells beside the services.
+        """
+        posture = self.view == "posture"
+        if not self.steering if posture else self.steering_report() is None:
+            failed = ("" if posture else self.steering_connector()) in self.steering_errors
+            return "Can't read the steering; press r." if failed else "Steering is still loading; try again."
+        text = self.unsteered_text()
+        return f"{text[0].upper()}{text[1:]}." if text else ""
 
     def steering_switch(self, connector: str | None = None) -> SteeringScope | None:
         """The scope's own steering switch, or the shown connector's."""
@@ -1501,7 +1535,7 @@ class PoliciesPanelModel:
         return switch is not None and switch.on
 
     def steering_state(self, row: object) -> str:
-        """``on``, ``off``, ``unsteered``, or ``unknown`` while only config.yaml says a connector's steering is on."""
+        """``on``, ``off``, ``unsteered``, or ``unknown`` while only config.yaml says the scope's steering is on."""
         if self.unsteered_text(row):
             return "unsteered"
         connector = self.connector_of(row)
@@ -1509,7 +1543,7 @@ class PoliciesPanelModel:
         scopes = current[0].scopes if current else ()
         # What applies, from the gateway; config.yaml while no answer is newer than the last change.
         on = next((s.on for s in scopes if (s.connector, s.profile) == (connector, "")), _attr(row, "steering", False))
-        if on and connector and not self.steering:
+        if on and not self.steering:
             return "unknown"
         return "on" if on else "off"
 
@@ -1635,7 +1669,7 @@ class PoliciesPanelModel:
             return PolicyPanelAction("load_sandbox_packs")
         if view == "chains" and not self.secret_flow_loaded:
             return PolicyPanelAction("load_secret_flow")
-        if self.needs_steering():
+        if self.steering_to_read() is not None:
             return PolicyPanelAction("load_steering")
         return PolicyPanelAction("render")
 
@@ -1714,7 +1748,7 @@ class PoliciesPanelModel:
     def _posture_key(self, key: str) -> PolicyPanelAction:
         if key == "enter":
             return self._toggle_detail()
-        if key not in {"m", "b", "a", "h", "p"} and not (key == "t" and self.steering_supported):
+        if key not in {"m", "b", "a", "h", "p", "t"}:
             return PolicyPanelAction("none")
         row = self.selected_scope()
         if row is None:
@@ -1727,8 +1761,8 @@ class PoliciesPanelModel:
         if key == "p":
             return PolicyPanelAction("pick_pack", connector=connector)
         if key == "t":
-            if self.unsteered_text():
-                return PolicyPanelAction("hint", hint=f"{self.unsteered_text()}.")
+            if refusal := self.steering_refusal():
+                return PolicyPanelAction("hint", hint=refusal)
             return PolicyPanelAction(
                 "toggle_steering", connector=self.command_connector(row), enable=not _attr(row, "steering", False)
             )
@@ -1752,36 +1786,24 @@ class PoliciesPanelModel:
             enable=name not in self.scope_protection(row),
         )
 
-    def _steering_refusal(self) -> PolicyPanelAction | None:
-        """The hint that answers a steering key while the scope's steering can't be changed."""
-        if self.steering_report() is None:
-            return PolicyPanelAction("hint", hint="The scope's steering is not loaded; press r to read it.")
-        if self.unsteered_text():
-            return PolicyPanelAction("hint", hint=f"{self.unsteered_text()}.")
-        return None
-
     def _toggle_steering(self) -> PolicyPanelAction:
-        if refusal := self._steering_refusal():
-            return refusal
+        if refusal := self.steering_refusal():
+            return PolicyPanelAction("hint", hint=refusal)
         connector = self.steering_connector()
         switch = self.steering_switch(connector)
-        # A set value decides, not what applies: a managed policy can hold steering off.
-        on = switch is not None and (switch.on if switch.set is None else switch.set)
-        return PolicyPanelAction("toggle_steering", connector=connector, enable=not on)
+        return PolicyPanelAction("toggle_steering", connector=connector, enable=switch is None or not switch.on)
 
     def _toggle_steering_entry(self) -> PolicyPanelAction:
-        if refusal := self._steering_refusal():
-            return refusal
+        if refusal := self.steering_refusal():
+            return PolicyPanelAction("hint", hint=refusal)
         row, connector = self.selected_steering(), self.steering_connector()
         if row is None:
             return PolicyPanelAction("hint", hint="The scope has no steering entries.")
         if row.entry is None:
-            what = "The session note follows its entries; turn those on or off."
-            if row.notices:
-                what = f"The gateway can't use {row.title}; change it with defenseclaw guardrail steer add or remove."
-            return PolicyPanelAction("hint", hint=what)
+            fix = "Fix it with steer add or steer remove." if row.notices else "Turn its entries on or off instead."
+            return PolicyPanelAction("hint", hint=fix)
         if connector and not row.entry.on and row.entry.source == "global":
-            return PolicyPanelAction("hint", hint=f"{row.title} is off for every connector; turn it on in global (s).")
+            return PolicyPanelAction("hint", hint="Off in global: turn it on there (s).")
         return PolicyPanelAction("toggle_steering", connector=connector, entry=row.title, enable=not row.entry.on)
 
     def _next_scope(self) -> PolicyPanelAction:
@@ -1790,7 +1812,7 @@ class PoliciesPanelModel:
         self.scope_index = (self.scope_index + 1) % len(self.postures)
         self.detail_open = False
         self._clamp()
-        return PolicyPanelAction("load_steering" if self.needs_steering() else "render")
+        return PolicyPanelAction("render" if self.steering_to_read() is None else "load_steering")
 
     def _toggle_detail(self) -> PolicyPanelAction:
         if not self.row_count():
@@ -1799,7 +1821,7 @@ class PoliciesPanelModel:
         return PolicyPanelAction("render")
 
     def keys_hint(self, view: str | None = None) -> str:
-        return policies_keys_hint(view or self.view, sandbox_supported=self.sandbox_supported)
+        return policies_keys_hint(view or self.view, steerable=not self.steering_refusal())
 
     # ---- rendering --------------------------------------------------------
 
@@ -2295,8 +2317,7 @@ class PoliciesPanelModel:
         source = "its own setting" if connector and _attr(row, "steering_source") == "override" else "global setting"
         state = self.steering_state(row)
         if state == "unknown":
-            # Only the gateway knows which connectors it steers, and this view asks it nothing.
-            return f"Steering: on? ({source}); open the Steering view to see if the gateway steers {connector}"
+            return f"Steering: on? ({source}); the gateway hasn't said yet if it steers this scope"
         return f"Steering: {state} ({source}); the Steering view shows the texts"
 
     def _pack_line(self, row: object) -> str:

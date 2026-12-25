@@ -15,8 +15,8 @@ panel's I/O: reading the policy catalog in-process through
 :mod:`defenseclaw.policy_catalog` on a thread (named policies, rule packs,
 scope postures, opt-in protection packs, rule families and tool chains),
 listing sandbox packs (``defenseclaw sandbox pack list -o json``), reading a
-scope's steering (``guardrail steer list --json [--connector C]``, only while
-its view is open), validating a rule pack (``guardrail validate-pack PATH
+scope's steering (``guardrail steer list --json [--connector C]``, while its view
+is open, and once for Posture), validating a rule pack (``guardrail validate-pack PATH
 --json``), and the change flows.
 Each flow shows a consequence modal (red, with a second press, when
 protection gets weaker) and then runs the command directly:
@@ -148,7 +148,6 @@ class PolicyCatalogRead:
     chains: list[Any] = field(default_factory=list)
     pack_bases: dict[str, str] = field(default_factory=dict)
     posture_error: str = ""
-    steering_supported: bool = True
 
 
 def _pack_rules(pack: Any) -> tuple[PackRule, ...]:
@@ -174,11 +173,8 @@ def _pack_rules(pack: Any) -> tuple[PackRule, ...]:
 def read_policy_catalog(config: object | None) -> PolicyCatalogRead:
     """Blocking read of everything the panel shows (run it in a thread)."""
     from defenseclaw import policy_catalog
-    from defenseclaw.enforce import asset_lists
 
-    # Managed devices keep their own block wording (steeringDeployment, internal/gateway/steering.go).
-    managed = asset_lists.is_secure_client(config) or asset_lists.is_managed_standalone(config)
-    read = PolicyCatalogRead(steering_supported=not managed)
+    read = PolicyCatalogRead()
     policy_dir = getattr(config, "policy_dir", None)
     try:
         read.policies = policy_catalog.list_named_policies(policy_dir, config)
@@ -281,7 +277,6 @@ class PolicyPanelMixin:
             self._policy_load_running = False
         model = self.policy_model
         model.loading = False
-        model.steering_supported = read.steering_supported
         model.set_config(getattr(self, "config", None))
         if read.error:
             model.set_error(read.error)
@@ -336,13 +331,12 @@ class PolicyPanelMixin:
         self._schedule_steering_load()
 
     def _schedule_steering_load(self) -> None:
-        """Read the shown scope's steering, when its view is open and the last read is outdated."""
-        model = self.policy_model
-        connector = model.steering_connector()
+        """Read the steering the open view needs (``steering_to_read``)."""
+        connector = self.policy_model.steering_to_read()
         if (
             getattr(self, "_app_shutting_down", False)
             or getattr(self, "active_panel", "") != "policies"
-            or not model.needs_steering()
+            or connector is None
             or connector in self._policy_steering_running
         ):
             return
@@ -356,7 +350,7 @@ class PolicyPanelMixin:
         args = ("guardrail", "steer", "list", "--json", *(("--connector", connector) if connector else ()))
         try:
             await asyncio.sleep(STEERING_SETTLE)
-            if not model.needs_steering() or connector != model.steering_connector():
+            if connector != model.steering_to_read():
                 return
             changes = self._policy_steering_changes
             returncode, stdout, stderr = await asyncio.wait_for(
@@ -542,7 +536,7 @@ class PolicyPanelMixin:
         selectable = pack is not None and getattr(pack, "status", "") != "staged"
         # b / a: a scope's block and alert levels on Posture, the highlighted policy's
         # LLM-traffic levels on Policies.
-        steering = view == "steering" and model.steering_report() is not None and not model.unsteered_text()
+        steerable = not model.steering_refusal()
         entry = getattr(model.selected_steering(), "entry", None)
         levels = (view == "posture" and scope is not None) or (
             view == "policies" and model.selected_policy() is not None
@@ -554,14 +548,8 @@ class PolicyPanelMixin:
             "policies-approval": view == "posture" and scope is not None,
             "policies-rule-pack": view == "posture" and scope is not None and model.global_pack is not None,
             "policies-toggle": (view == "optin" and selectable and scope is not None) or entry is not None,
-            "policies-steering": steering
-            or (
-                view == "posture"
-                and scope is not None
-                and self._policy_nav_shown()
-                and model.steering_supported
-                and not model.unsteered_text()
-            ),
+            "policies-steering": steerable
+            and (view == "steering" or (view == "posture" and scope is not None and self._policy_nav_shown())),
             "policies-scope": view in {"optin", "steering", "families"} and len(model.postures) > 1,
             "policies-activate": view == "policies" and model.selected_policy() is not None,
             "policies-change-pack": view == "packs" and model.global_pack is not None,
@@ -580,7 +568,7 @@ class PolicyPanelMixin:
         if entry is not None:
             self._set_button_label("#policies-toggle", "Turn off" if entry.on else "Turn on")
         if visible["policies-steering"]:
-            on = model.steering_is_on() if steering else getattr(scope, "steering", False)
+            on = model.steering_is_on() if view == "steering" else getattr(scope, "steering", False)
             self._set_button_label("#policies-steering", f"Steering {'off' if on else 'on'}")
 
     def _set_button_label(self, selector: str, label: str) -> None:
