@@ -8,10 +8,7 @@ adopt
 alert-at
 allow
 anchors
-apply
 apply-target
-approvals
-approve
 aside
 backends
 bind
@@ -22,8 +19,6 @@ body
 bucket
 budget-store
 budgets
-build
-bundle
 capabilities
 carry-state
 cascade
@@ -41,7 +36,6 @@ components
 confidence
 config
 config-v8
-connect
 connector
 cowork
 cowork-plugin
@@ -52,7 +46,6 @@ decommission-batch
 default
 defaults
 defenseclaw-gateway
-delete
 destination
 destinations
 destroy
@@ -93,11 +86,9 @@ health
 hilt
 hilt-preview
 history
-hook
 hook-data-dir
 hook-image
 hook-outage-mode
-hook-post
 hook-verify-connected
 hooks
 ide-plugins
@@ -143,7 +134,6 @@ native-otlp-check
 negated
 notifications
 notifications-set
-notify
 observability
 observability-v8
 openclaw
@@ -155,7 +145,6 @@ pack-digest
 permissions
 plan
 plugin
-policy
 preflight
 prepare-rollback
 prereq-check
@@ -168,7 +157,6 @@ provider
 prune
 prune-orphans
 ps
-pull
 push
 quarantine
 quickstart
@@ -182,15 +170,12 @@ refresh
 refresh-fail-modes
 register
 registry
-reject
 rejected
 remove
 rename
 replace
 require
 reselect
-reset
-resolve-writes
 rest
 restore
 resync
@@ -198,8 +183,6 @@ retire
 review
 revoke
 revoke-gone
-rm
-rollback
 rotate-credentials
 rotate-token
 route
@@ -209,7 +192,6 @@ routing-read
 rule
 rulepack
 rules
-run
 runtime
 sandbox
 sandbox-daemon
@@ -224,12 +206,8 @@ secret-flow
 selftest
 semantic
 send
-serve
-session-facts
-set
 set-default
 settings
-setup
 shipped-rule-packs
 sign
 signatures
@@ -239,6 +217,7 @@ slashes
 splunk
 stage
 stage-images
+steering
 stop-sandboxes
 suggest
 sync
@@ -246,16 +225,13 @@ sync-sandboxes
 target
 target-runtime
 teardown-managed-hooks
-tetragon
 text
 tokenomics
 tool
 unblock
-undo
 unset
 upgrade
 url
-usage
 validate-pack
 validate-service-config
 value

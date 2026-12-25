@@ -114,12 +114,19 @@ type rulePackWireDiagnostic struct {
 	Reason string `json:"reason"`
 }
 
+// rulePackWireSummary adds the steering entries the gateway keeps, which the
+// pack's own summary leaves out.
+type rulePackWireSummary struct {
+	guardrail.RulePackSummary
+	SteeringCount int `json:"steering_count"`
+}
+
 type rulePackWireResponse struct {
-	WireVersion int                        `json:"wire_version"`
-	Kind        string                     `json:"kind"`
-	Valid       bool                       `json:"valid"`
-	Summary     *guardrail.RulePackSummary `json:"summary,omitempty"`
-	Error       *rulePackWireDiagnostic    `json:"error,omitempty"`
+	WireVersion int                     `json:"wire_version"`
+	Kind        string                  `json:"kind"`
+	Valid       bool                    `json:"valid"`
+	Summary     *rulePackWireSummary    `json:"summary,omitempty"`
+	Error       *rulePackWireDiagnostic `json:"error,omitempty"`
 	// Warnings are the steering the gateway leaves out of the valid pack and
 	// its detection-only rules, as the text output prints them, so
 	// `defenseclaw guardrail validate-pack` shows them too.
@@ -255,7 +262,7 @@ func runRulePackValidate(cmd *cobra.Command, _ []string) error {
 		rp = composed
 	}
 
-	summary := rp.Summary()
+	summary := rulePackWireSummary{RulePackSummary: rp.Summary(), SteeringCount: rp.SteeringIndex().Len()}
 	detectionOnly, note := rulePackDetectionOnlyWarnings(rp)
 	warnings := append(rulePackSteeringWarnings(rp), detectionOnly...)
 	response := rulePackWireResponse{

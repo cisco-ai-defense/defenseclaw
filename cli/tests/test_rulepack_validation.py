@@ -27,6 +27,7 @@ def _summary(**overrides: int | str) -> dict[str, int | str]:
         "sensitive_tool_count": 5,
         "stale_rule_count": 0,
         "alert_only_rule_count": 0,
+        "steering_count": 7,
         "digest": "a" * 64,
         "files_digest": "b" * 64,
     }

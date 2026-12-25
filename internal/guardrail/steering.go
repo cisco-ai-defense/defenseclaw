@@ -62,6 +62,8 @@ type SteeringEntry struct {
 	// position is the entry's place in the list it was written in, a pack
 	// file's or one layer's.
 	position int
+	// customPack marks an entry of a custom pack's own steering.yaml.
+	customPack bool
 }
 
 // SteeringSource is where a block that carries no rule ID comes from.
@@ -130,6 +132,7 @@ func decodeSteeringFile(data []byte) (*SteeringConfig, string) {
 	}
 	for i := range cfg.Entries {
 		cfg.Entries[i].position = i
+		cfg.Entries[i].customPack = true
 	}
 	return &cfg, ""
 }
@@ -167,6 +170,9 @@ type SteeringIssue struct {
 	ID     string
 	Source SteeringSource
 	Reason string
+	// NoteOnly marks an entry the index keeps: only its session note line is
+	// left out.
+	NoteOnly bool
 }
 
 func (i SteeringIssue) String() string {
@@ -404,7 +410,7 @@ func compileSteeringIndex(rp *RulePack) *SteeringIndex {
 	var left []sessionNoteLine
 	index.note, index.noteIDs, left = renderSessionNote(lines)
 	for _, line := range left {
-		index.Invalid = append(index.Invalid, SteeringIssue{Index: line.position, ID: line.id,
+		index.Invalid = append(index.Invalid, SteeringIssue{Index: line.position, ID: line.id, NoteOnly: true,
 			Reason: fmt.Sprintf("left out of the session note, which is capped at %d bytes", SessionNoteMaxBytes)})
 	}
 	for position, source := range rp.Steering.Sources {
@@ -526,9 +532,18 @@ func checkSteeringTexts(rules []steeringLintRule, fields ...steeringField) strin
 	return ""
 }
 
+// CheckSteeringID is why the index leaves out an entry with id, "" when it does
+// not.
+func CheckSteeringID(id string) string {
+	if !steeringIDPattern.MatchString(id) {
+		return "id must be 1 to 64 upper-case letters, digits, '_', '.' or '-', starting with a letter or digit"
+	}
+	return ""
+}
+
 func checkSteeringEntry(entry SteeringEntry, rules []steeringLintRule) (*regexp.Regexp, string) {
-	if !steeringIDPattern.MatchString(entry.ID) {
-		return nil, "id must be 1 to 64 upper-case letters, digits, '_', '.' or '-', starting with a letter or digit"
+	if reason := CheckSteeringID(entry.ID); reason != "" {
+		return nil, reason
 	}
 	if entry.turnsOffNothing {
 		return nil, "it has no instead, and no entry has this id to turn off"

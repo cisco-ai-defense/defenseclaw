@@ -132,7 +132,7 @@ defenseclaw guardrail validate-pack PATH --json
 `--json` prints one line:
 
 ```json
-{"kind":"validation","summary":{"alert_only_rule_count":0,"digest":"b9a7bdeb…","enabled_rule_count":288,"files_digest":"3d00e050…","judge_category_count":23,"judge_count":4,"local_pattern_count":11,"rule_count":292,"rule_file_count":7,"sensitive_tool_count":6,"stale_rule_count":0,"suppression_count":9},"valid":true,"wire_version":1}
+{"kind":"validation","summary":{"alert_only_rule_count":0,"digest":"b9a7bdeb…","enabled_rule_count":288,"files_digest":"3d00e050…","judge_category_count":23,"judge_count":4,"local_pattern_count":11,"rule_count":292,"rule_file_count":7,"sensitive_tool_count":6,"stale_rule_count":0,"steering_count":39,"suppression_count":9},"valid":true,"wire_version":1}
 ```
 
 `defenseclaw doctor` validates the pack every connector uses. It shows `FAIL` for an invalid pack and `WARN` when the validator is missing:
