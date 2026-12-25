@@ -228,7 +228,7 @@ def _enabled_connectors_need_model(cfg, connector: str) -> bool:
 
 
 def _connector_label(name: str) -> str:
-    return _CONNECTOR_LABELS.get(name, name)
+    return _CONNECTOR_LABELS.get(normalize_connector(name), name)
 
 
 def _active_connector_set(cfg, fallback: str) -> list[str]:
@@ -4229,6 +4229,12 @@ def roster_entry_is_redundant(cfg, connector: str, listed: list) -> bool:
     return bool(single) and single == name and name != "openclaw"
 
 
+def _entry_key(connectors, connector: str) -> str:
+    """The key a ``connectors`` map holds *connector* under, an alias included, else its canonical name."""
+    name = normalize_connector(connector)
+    return next((key for key in connectors or {} if normalize_connector(key) == name), name)
+
+
 def _scope_block(cfg, connector_key: str | None, profile: str | None):
     """The config block of a scope (None when it isn't written yet)."""
     block = cfg.guardrail
@@ -4641,16 +4647,18 @@ def _resolve_scope(app: AppContext, connector: str | None, profile: str | None, 
     if not connector:
         return None, profile_name
     if profile_name:
-        return normalize_connector(connector), profile_name
+        return _entry_key(app.cfg.guardrail.profiles[profile_name].connectors, connector), profile_name
     connector_key, problem = _resolve_scope_connector(app, connector)
     if problem:
         fail(1, problem)
     return connector_key, None
 
 
-def _wider_scopes(connector_key: str | None, profile: str | None) -> list[_Scope]:
+def _wider_scopes(cfg, connector_key: str | None, profile: str | None) -> list[_Scope]:
     """The ``(connector, profile)`` scopes a scope inherits from, widest first."""
-    scopes = [(None, None), (connector_key, None), (None, profile)]
+    # A profile can hold the connector under another alias than guardrail.connectors does.
+    wider = _entry_key(cfg.guardrail.connectors, connector_key) if connector_key else None
+    scopes = [(None, None), (wider, None), (None, profile)]
     return [scope for scope in dict.fromkeys(scopes) if scope != (connector_key, profile)]
 
 
@@ -5413,7 +5421,7 @@ def _change_protection(
     with _config_lock(app, _fail):
         on_now = _listed_ids(_listed_now(app, path, _rule_ids(rules, "protections")))
         if not enable:
-            for wider in _wider_scopes(connector_key, profile_name):
+            for wider in _wider_scopes(app.cfg, connector_key, profile_name):
                 wider_rules = _scope_rules(app.cfg, *wider)
                 inherited = _listed_ids(
                     _listed_now(app, f"{_scope_key(*wider)}.rules.protections", _rule_ids(wider_rules, "protections"))
@@ -5486,12 +5494,15 @@ def _scope_blocks(cfg, connector_key: str | None, profile: str | None) -> list:
     """The config blocks that shape a scope, widest first: global, connector, profile, profile connector."""
     gc = cfg.guardrail
     profiles = getattr(gc, "profiles", None) or {}
-    blocks = [gc, (getattr(gc, "connectors", None) or {}).get(connector_key) if connector_key else None]
+
+    def entry(block):
+        connectors = getattr(block, "connectors", None) or {}
+        return connectors.get(_entry_key(connectors, connector_key)) if connector_key else None
+
+    blocks = [gc, entry(gc)]
     if profile:
         block = profiles.get(profile)
-        blocks.append(block)
-        if block is not None and connector_key:
-            blocks.append((getattr(block, "connectors", None) or {}).get(connector_key))
+        blocks += [block, entry(block)]
     return [b for b in blocks if b is not None]
 
 
@@ -6263,7 +6274,7 @@ def _plan_entry_switch(app: AppContext, scope: _Scope, sid: str, enable: bool, r
             message += f" Where it is off, its line is left out of the session note too. {_NOTE_KEPT}"
         return _plan_entry_change(app, scope, updated, message)
     if not text:
-        for wider in reversed(_wider_scopes(*scope)):
+        for wider in reversed(_wider_scopes(app.cfg, *scope)):
             wider_on = _steering_text_and_state(_steering_entries_now(app, *wider), sid)[1]
             if wider_on is None:
                 continue
@@ -6362,6 +6373,7 @@ def _change_steering(
 ) -> None:
     """Save one steering change of a scope: its switch without *entry_id*, else that one entry."""
     from defenseclaw.config_inspect import ConfigInspectError
+    from defenseclaw.enforce.asset_lists import is_secure_client
 
     sid = (entry_id or "").strip().upper()
 
@@ -6386,6 +6398,8 @@ def _change_steering(
 
     what = f"guardrail steer {verb} {sid}".strip()
     _refuse_if_managed_device(app, what, _fail)
+    if is_secure_client(app.cfg):
+        _refuse(1, _UNSTEERED_DEVICE)
     if entry_id is not None and not _STEERING_ID.fullmatch(sid):
         _refuse(
             1,

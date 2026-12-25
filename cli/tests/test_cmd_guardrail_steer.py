@@ -169,6 +169,26 @@ def test_each_command_changes_its_scope(steer, scope, block) -> None:
                          for a in (flag, scope[scope.index(flag) + 1])]
 
 
+def test_a_profile_keeps_the_name_it_has_for_a_connector(steer) -> None:
+    scope = (*CONTRACTORS, "--connector", "claudecode")
+    pack, off = "cloud-production-protection", {"id": "STEER-SUDO"}
+    steer.write(
+        connectors={"codex": {}, "claudecode": {"rules": {"steering": [off], "protections": [pack]}}},
+        profiles={"contractors": {"connectors": {"claude-code": {"mode": "action"}}}},
+    )
+    said = steer("add", "ops-delete", "--instead", OWN["instead"], "--finding", OWN["finding_pattern"], *scope)
+    assert "OPS-DELETE is added for Claude Code in profile contractors" in said
+    own = steer.guardrail()["profiles"]["contractors"]["connectors"]
+    assert own == {"claude-code": {"mode": "action", "rules": {"steering": [OWN]}}}
+
+    # What it inherits is under the other name.
+    steer.gateway.entry("STEER-SUDO", on=False)
+    assert "STEER-SUDO is turned off for Claude Code, and" in steer("enable", "STEER-SUDO", *scope, code=1)
+    assert "enabled at the Claude Code scope" in steer.command("protection", "disable", pack, *scope, code=1)
+    rows = {row["scope"]: row["enabled"] for row in json.loads(steer.command("protection", "list", "--json"))["scopes"]}
+    assert rows["profile:contractors/connector:claude-code"] == [pack]
+
+
 def test_disable_then_enable_keeps_the_persons_text(steer) -> None:
     other = {"id": "OPS-OTHER", "instead": "Keep every change inside the project folder.", "preventive": True}
     steer.write({"steering": [OWN, other]})
@@ -418,16 +438,23 @@ def test_a_device_the_gateway_never_steers_is_refused(steer, monkeypatch) -> Non
         raise AssertionError("only an administrator can take the lock on a managed device")
 
     monkeypatch.setattr(config_writer, "hold_lock", no_lock)
-    for args in (
+    changes = (
         ("enable",), ("disable",), ("enable", "--connector", "codex"), ("enable", "STEER-ENV-FILE"),
         ("disable", "STEER-SUDO"), ("add", "STEER-SUDO", "--instead", SUDO_TEXT), ("remove", "OPS-DELETE"),
-    ):
+    )
+    for args in changes:
         said = steer(*args, code=1)
         assert "This device is managed, so DefenseClaw doesn't steer its agents. Nothing was changed." in said
     for args in (("list",), ("list", "STEER-SUDO"), ("list", "--connector", "codex")):
         said = steer(*args, code=1)
         assert "This device is managed" in said and "Turn it on" not in said and "is told" not in said
     assert json.loads(steer("list", "--json"))["steered_connectors"] == []
+    # Secure Client is known without the gateway's answer.
+    steer.gateway.failure = (1, "boom")
+    monkeypatch.setattr("defenseclaw.commands.cmd_status._enterprise_profile", lambda _cfg: "secure_client")
+    for args in changes:
+        said = steer(*args, code=1)
+        assert "This device is managed, so DefenseClaw doesn't steer its agents. Nothing was changed." in said
     assert steer.path.read_bytes() == before
     steer.app.logger.log_config_change.assert_not_called()
 
@@ -459,7 +486,8 @@ def test_a_managed_account_without_a_config_records_the_refusal(monkeypatch) -> 
     monkeypatch.setattr(asset_lists, "audit_managed_refusal", lambda *args: rows.append(args[1]))
     root = cmd_guardrail.click.Group(commands={"guardrail": cmd_guardrail.guardrail})
     asset_lists.audit_first_run_refusal(root, ["guardrail", "steer", "add", "STEER-SUDO", "--instead", SUDO_TEXT])
-    asset_lists.audit_first_run_refusal(root, ["guardrail", "steer", "list"])
+    for args in (["steer", "list"], ["steer"], ["rule"], ["protection", "--help"], []):  # a bare group only shows its help
+        asset_lists.audit_first_run_refusal(root, ["guardrail", *args])
     assert rows == ["guardrail steer add"]
 
 
