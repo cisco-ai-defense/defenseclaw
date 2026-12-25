@@ -36,7 +36,7 @@ The gateway applies it on its next reload, with no restart. `steering_enabled` w
 
 Outside a sandbox, this text takes the place of `Do not retry it in another form.` where a block has it. Blocks of other events, such as a Claude Code task creation, carry no steering. In a sandbox, only a tool call blocked before it runs carries steering.
 
-A block that no rule decided gets the text of its source, for example an [emergency stop](/docs/guardrail/emergency-stop), which tells the agent to stop work and tell the user. When the hook itself refuses a call that is too large to send, for example while its [fail mode](/docs/reference/fail-modes) is `closed`, the answer gives that reason and no steering.
+A block that no rule decided gets the text of its source. For example, an [emergency stop](/docs/guardrail/emergency-stop) in `deny` mode tells the agent to stop work and tell the user. From `halt` on, a blocked tool call, permission request or prompt ends the agent's turn with the stop's own reason and no steering. When the hook itself refuses a call that is too large to send, for example while its [fail mode](/docs/reference/fail-modes) is `closed`, the answer gives that reason and no steering.
 
 Other connectors, alerts, observe-mode answers and approval prompts keep their text. Steering applies to per-user installs; a managed or standalone enterprise computer keeps its answers.
 
@@ -110,7 +110,7 @@ source_steering:
 | `block_list` | A tool or MCP server your policy does not allow for the agent |
 | `mcp_admission` | An MCP server whose security scan failed or found problems |
 | `asset_policy` | An MCP server, skill or plugin the asset policy has not approved |
-| `emergency_stop` | An [emergency stop](/docs/guardrail/emergency-stop) |
+| `emergency_stop` | An [emergency stop](/docs/guardrail/emergency-stop) in `deny` mode. From `halt` on, a stop that ends the agent's turn carries no steering. |
 | `oversize` | A call too large to inspect in full |
 | `malformed` | A call in a format DefenseClaw cannot read |
 | `evaluation_fault` | A check that failed with an internal error |
