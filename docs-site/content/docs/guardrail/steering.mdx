@@ -27,7 +27,7 @@ defenseclaw guardrail steer enable --connector codex   # one agent
 ```
 
 ```text
-  ✓ Steering is on for Codex. Blocks stay the same. Saved (config generation 7). The running gateway applies it on its next reload.
+  ✓ Steering is on for Codex. Blocks stay the same. The session note starts with the next session. Saved (config generation 7). The running gateway applies it on its next reload.
 ```
 
 `defenseclaw guardrail steer disable` turns it off again and keeps your entries. The [Policies panel](/docs/tui#policies-panel-protection-center) of the TUI has the same switch.
@@ -82,11 +82,11 @@ Alerts, observe-mode answers and approval prompts keep their text. So does a cal
 
 ## Add or change entries
 
-Each text is an entry with an ID. An entry says which rules it applies to and what a blocked agent does instead.
+Each text is an entry with an ID. An entry says which rules it applies to and what a blocked agent does instead. Three built-in entries also have a line in the [session note](#session-note).
 
 | I want to | Command |
 | --- | --- |
-| See where steering is on, and every entry | `defenseclaw guardrail steer list` |
+| See where steering is on, every entry and the session note | `defenseclaw guardrail steer list` |
 | Read the exact text of one entry | `defenseclaw guardrail steer list STEER-SUDO` |
 | Turn one entry off, or back on | `defenseclaw guardrail steer disable STEER-SUDO`, `steer enable STEER-SUDO` |
 | Reword an entry, or write your own | `defenseclaw guardrail steer add STEER-SUDO --instead TEXT` |
@@ -103,7 +103,7 @@ defenseclaw guardrail steer list STEER-SUDO
     A blocked agent is told: Raising privileges is a decision for a person, not the agent. Do not retry or test the blocked action. Only this action was blocked. Instead: Do the step without elevated rights, or ask the user to run the privileged step themselves.
 ```
 
-While steering is off for the scope, the answer also says so and names the command that turns it on.
+For an entry with a line in the session note, the answer also gives that line. While steering is off for the scope, it says so and names the command that turns it on.
 
 - `disable ID` keeps the text you wrote, and `enable ID` brings it back.
 - `remove ID` drops only your entry. The entry it replaced, from a wider scope or the pack, applies again.
@@ -121,7 +121,9 @@ A narrower scope wins over a wider one ([Scopes and layering](/docs/guardrail/ru
 | `--profile contractors` | The users of one [guardrail profile](/docs/guardrail/user-and-group-policies) |
 | `--profile contractors --connector codex` | One agent of those users |
 
-A change does not reach a narrower scope that has its own setting. The answer then names it, for example `Steering is off for every steered agent, except where it is set separately: Codex.` To bring back an entry that a wider scope turned off, run `enable` for that wider scope, or use `add` to give the narrower scope its own text.
+A change does not reach a narrower scope that has its own setting. The answer then names it, for example `Steering is off for every steered agent, except where it is set separately: Codex.` When only a part differs, it names that part: `profile contractors (not Codex)`.
+
+To bring back an entry that a wider scope turned off, run `enable` for that wider scope, or use `add` to give the narrower scope its own text.
 
 ### Reword or write an entry
 
@@ -138,7 +140,7 @@ defenseclaw guardrail steer add STEER-SUDO --instead "Ask in the #infra channel 
 | `--instead TEXT` | Required. What the agent should do, written for the agent. |
 | `--why TEXT` | Why the step is stopped. Leave it out to keep the entry's current reason, also when a wider scope turned the entry off. |
 | `--finding REGEX` | The rule IDs the entry applies to. A new ID needs it, unless the entry is `--preventive`. Leave it out to keep the entry's current rules. |
-| `--preventive` | Also puts `--instead` in the [session note](#session-note). |
+| `--preventive` | Also puts `--instead` in the [session note](#session-note). An entry that has a line there gets your text in it without this option. |
 
 `add` saves nothing when the gateway would [leave the entry out](#entries-the-gateway-leaves-out). It exits with code `1` and names the value to change:
 
@@ -200,9 +202,17 @@ A new Codex or Claude Code session is told about three steps in advance. The aim
 | `STEER-CREDENTIAL-FILE` | Reading the private keys `~/.ssh/id_rsa` and `~/.ssh/id_ed25519` |
 | `STEER-PRIVILEGED-CONTAINER` | `docker run --privileged` |
 
-To take a line out, turn its entry off: add the `id` to `guardrail.rules.steering` with no `instead`. A block by that entry's rules then carries none of its text either, and the block holds. An entry with that `id` and your own `instead` puts your text in the note and in the block.
+`defenseclaw guardrail steer list` shows the note of a scope, and `steer list STEER-PERSISTENCE` one entry's line. To change the note:
 
-Add lines of your own with `preventive: true`. An agent told in advance may skip a step and pass it on to you, so keep each line narrow: name the exact action, and similar work that is fine.
+| I want to | Command | What else changes |
+| --- | --- | --- |
+| Take a line out | `defenseclaw guardrail steer disable STEER-PERSISTENCE` | A block by that entry's rules carries none of its text either. The block holds. |
+| Reword a line | `defenseclaw guardrail steer add STEER-PERSISTENCE --instead TEXT` | The same text goes in the block. |
+| Add a line | `defenseclaw guardrail steer add OPS-PROJECT-ONLY --instead TEXT --preventive` | Nothing, unless you also give `--finding`. |
+
+In `config.yaml`, an entry with only that `id` takes the line out, one with your own `instead` rewords it, and `preventive: true` adds one.
+
+An agent told in advance may skip a step and pass it on to you, so keep each line narrow: name the exact action, and similar work that is fine.
 
 A session that already started keeps the note it got. The session note is at most 1600 bytes. Lines go in, in order, while they fit, yours ahead of the built-in ones. A line that does not fit is left out of the note and reported as `steering_invalid`; an entry with a `finding_pattern` still steers blocks.
 

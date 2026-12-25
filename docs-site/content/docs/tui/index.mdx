@@ -190,7 +190,7 @@ Press `P` (or `p` on Overview) for **Policies**. The header sums up your protect
 | --- | --- |
 | Posture | One row for the global setting and one per connector: mode, block and alert levels, human approval, rule pack, opt-in packs and steering. The detail pane shows the CRITICAL / HIGH / MEDIUM / LOW → action table |
 | Opt-in packs | The deterministic packs (privacy, cloud production, database destruction, infrastructure destruction, Kubernetes production, and the staged SSH authorized-keys contract, which cannot be turned on yet), and whether each is on for the scope |
-| Steering | The [steering](/docs/guardrail/steering) entries of the scope: what a blocked agent is told to do instead, and whether each is on. On a managed device it says that steering is not available |
+| Steering | The [steering](/docs/guardrail/steering) entries of the scope: what a blocked agent is told to do instead, and whether each is on. The first row is the [session note](/docs/guardrail/steering#session-note), where a new session gets one. On a managed device it says that steering is not available |
 | Chains | The 26 built-in tool-call chains (for example download → execute), grouped by area. `✓` can block, `◐` alerts only. Above them, a read-only **Secret flow tracking** block shows the [secret flow](/docs/guardrail/secret-flow-tracking) settings and, with a running gateway, tracked sessions and the latest redacted hits |
 | Rule families | The rule families in the scope's pack, with rule counts and what each catches |
 | Policies | Every named policy; `Enter` activates one |
@@ -217,13 +217,15 @@ The last column, `St`, marks the scope's steering:
 | `○` | Steering is off |
 | `-` | The gateway does not steer this scope |
 
+The mark is the scope's own state. The Steering view names a [guardrail profile](/docs/guardrail/user-and-group-policies) that differs.
+
 A very wide terminal shows `on`, `on?`, `off` or `-` under `Steering` instead, and adds `(own)` where the connector has its own setting.
 
 On **Opt-in packs**, `s` changes the scope and `Space` (or `Enter`) turns the pack on or off with `defenseclaw guardrail protection enable|disable NAME [--connector NAME]`. This adds the pack's name to the scope's `guardrail.rules.protections`; a global change applies to every connector.
 
-On **Steering**, `Space` (or `Enter`) turns the highlighted entry on or off with `defenseclaw guardrail steer enable|disable ID [--connector NAME]`. `t` switches steering for the whole scope, and `s` changes the scope. The details show the exact text a blocked agent gets and the command that rewords it. To edit a text or a profile's steering, use [`defenseclaw guardrail steer`](/docs/guardrail/steering#add-or-change-entries).
+On **Steering**, `Space` (or `Enter`) turns the highlighted entry on or off with `defenseclaw guardrail steer enable|disable ID [--connector NAME]`. `t` switches steering for the whole scope, and `s` changes the scope. The details show the exact text a blocked agent gets, the entry's line in the session note if it has one, and the command that rewords it. They also name the narrower scopes that differ. To edit a text or a profile's steering, use [`defenseclaw guardrail steer`](/docs/guardrail/steering#add-or-change-entries).
 
-![DefenseClaw TUI Policies panel on the Steering view: the scope line, the table of entries with what the agent is told to do instead and each state, and the details with the exact text of the highlighted entry](/images/tui/policies-steering.png)
+![DefenseClaw TUI Policies panel on the Steering view: the scope line, the session note and the table of entries with what the agent is told to do instead and each state, and the details with the exact text of the highlighted entry](/images/tui/policies-steering.png)
 
 In the **Policies** view, `b` and `a` change the highlighted policy's thresholds. For the active policy that is the live global level (`guardrail.block_at` / `alert_at`); for another policy it saves the preset until you activate it. `Enter` activates a policy, which copies its admission actions, levels and Cisco trust level into `config.yaml`.
 
