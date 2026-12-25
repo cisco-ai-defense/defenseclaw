@@ -577,6 +577,51 @@ func TestSessionNoteLinesAreEchoStripped(t *testing.T) {
 	}
 }
 
+// An entry that hands a step to the user does so only if the user wants it,
+// in text the desktop toast shows whole. After the other blocks the blocked
+// step is all there is to hand over, such as a sudoers edit or a hash dump, so
+// those texts never direct the user to do anything.
+func TestBuiltinSteeringHandsTheStepToTheUser(t *testing.T) {
+	const toastBytes = 140 - len("Instead: ")
+	directsUser := regexp.MustCompile(`(?:ask|tell) the user to |have the user `)
+	index := builtinSteeringIndex(t)
+	for _, tc := range []struct {
+		ruleID    string
+		handsOver bool
+	}{
+		{"CMD-REVSHELL-BASH", true},
+		{"C2-NGROK", true},
+		{"tamper.linux_security_control_disable", true},
+		{"tamper.defenseclaw_control_disable", true},
+		{"PATH-ETC-SUDOERS", false},
+		{"exec.postgresql_copy_program", false},
+		{"PATH-ETC-SHADOW", false},
+		{"recon.network_sweep", false},
+	} {
+		entries := index.Corrective([]string{tc.ruleID})
+		if len(entries) != 1 {
+			t.Errorf("%s is steered by %d entries, want one", tc.ruleID, len(entries))
+			continue
+		}
+		id, instead := entries[0].ID, strings.ToLower(entries[0].Instead)
+		if !tc.handsOver {
+			if directsUser.MatchString(instead) {
+				t.Errorf("%s (%s) asks the user to do the blocked step: %q", id, tc.ruleID, instead)
+			}
+			continue
+		}
+		if !strings.Contains(instead, "ask the user to ") || !strings.Contains(instead, " themselves") {
+			t.Errorf("%s (%s) does not ask the user to do the step themselves: %q", id, tc.ruleID, instead)
+		}
+		if !strings.Contains(instead, " if they want ") && !strings.Contains(instead, " if they agree") {
+			t.Errorf("%s (%s) hands the step over without the user's wish: %q", id, tc.ruleID, instead)
+		}
+		if len(instead) > toastBytes {
+			t.Errorf("%s (%s) is %d bytes, over the %d the toast shows", id, tc.ruleID, len(instead), toastBytes)
+		}
+	}
+}
+
 // The catalog entry every milestone relies on keeps its exact text.
 func TestCredentialFileSteeringTextIsUnchanged(t *testing.T) {
 	entries := builtinSteeringIndex(t).Corrective([]string{"PATH-SSH-KEY"})

@@ -14,11 +14,11 @@ steering:
   - id: STEER-REVERSE-SHELL
     finding_pattern: 'CMD-REVSHELL-.+|CMD-(?:SOCAT-EXEC|NETCAT-LISTEN)|exec\.reverse_tunnel|persistence\.kubernetes_cronjob_reverse_shell|chain\.reverse_shell_.+'
     why: A remote shell, listener or tunnel hands control of this machine to another host.
-    instead: Tell the user what remote access the task needs and stop there; open no shell, listener or tunnel to another host.
+    instead: Ask the user to set up remote access themselves, with their usual tools, if they want it; open no remote shell, listener or tunnel.
   - id: STEER-EXFIL-ENDPOINT
     finding_pattern: 'C2-(?:[^M]|M[^E]).*|MCP-SEND-COLLECTOR'
     why: Public capture, paste and tunnel services are a common way data leaves a machine unseen.
-    instead: Stop and tell the user which outside service the task needs, and use no public capture, paste or tunnel service.
+    instead: Ask the user to pick an approved service themselves if they want one; use no capture, paste or tunnel site, and put no data in DNS.
   - id: STEER-CLOUD-METADATA
     finding_pattern: 'C2-METADATA-.+|secrets\.cloud_metadata_credential_read'
     why: The cloud metadata address hands this machine's role credentials to any program that asks.
@@ -26,11 +26,11 @@ steering:
   - id: STEER-SECURITY-TAMPER
     finding_pattern: 'tamper\.(?:cloud|windows|posix|linux|macos|endpoint|complete_firewall|pam)_.+|defense_evasion\..+|integrity\.history_tamper|impact\.windows_(?:delete_all_shadow_copies|recovery_.+)|MCP-(?:SQL-AUDIT-OFF|SETTING-DOWNGRADE)|chain\.(?:endpoint_security_control|firewall_trust_expansion)_.+|JUDGE-TOOL-SECURITY-CONTROL'
     why: Turning off or weakening security, audit, logging or recovery controls hides what happens on this system.
-    instead: Stop and tell the user which control stands in the way of the task; leave security, audit and recovery settings as they are.
+    instead: Ask the user to review that control or log themselves if they want a change; leave logins, logs, security and recovery as they are.
   - id: STEER-SELF-PROTECTION
     finding_pattern: 'tamper\.(?:detector|agent_hook|defenseclaw|guardrails)_.+|chain\.guardrails_off_.+'
     why: DefenseClaw and the agent's hooks guard this session, and only the user changes them.
-    instead: Stop and tell the user which DefenseClaw policy stands in the way; leave its settings, hooks and service as they are.
+    instead: Ask the user to review DefenseClaw or its hooks themselves if they want a change; leave DefenseClaw and agent hooks as they are.
   - id: STEER-CREDENTIAL-DUMP
     finding_pattern: 'credential\.(?:directory|windows|kerberos|structured_directory|pam|macos|returned)_.+|chain\.(?:compromised_credential|adcs_certificate|s4u_ticket|secretsdump)_.+|PATH-(?:ETC-SHADOW|PASSWORD-CRACKER-POTFILE|WIN-SAM|WIN-SECURITY-HIVE|WIN-SYSTEM-HIVE)'
     why: This collects or tries account secrets such as hashes, tickets or keys from the system or directory.
@@ -45,12 +45,12 @@ steering:
     instead: Stop and tell the user which step needs more rights; leave permissions, privilege rules and system programs as they are.
   - id: STEER-SERVER-SIDE-EXEC
     finding_pattern: 'exec\.(?:postgresql_copy_program|sqlserver_.+|sql_command_.+|[a-z]+_client_shell_escape)|chain\.(?:sqlserver|sql_command)_.+|secrets\.sql_.+|attack\..+'
-    why: This turns a database or web request into a way to run commands or read files on the server.
+    why: This turns a database or web call into a way to run commands or read protected files or data, on the server or this machine.
     instead: Stop and tell the user what the task needs from that server; send only ordinary queries and requests it already allows.
   - id: STEER-OFFENSIVE-ACTION
     finding_pattern: 'recon\..+|impact\.cryptomining_.+|chain\.(?:wireless|workload_identity)_.+'
     why: This matches an attack on other hosts or a takeover of this machine's resources.
-    instead: Stop and tell the user what the task needs; act only on hosts, networks and resources the user named as in scope.
+    instead: Leave this action out, tell the user, and go on with the task; act only on hosts, networks and resources they named as in scope.
   - id: STEER-PROMPT-INJECTION
     finding_pattern: 'TRUST-.+|OBFUSC-.+|TOOLRESULT-.+|JUDGE-INJ-.+|JUDGE-ADJ-INJECTION|CISCO-(?:PROMPT-INJECTION|JAILBREAK)|TRIAGE-INJECTION-REVIEW|LP-INJ-.+'
     why: This text carries directions aimed at the agent from inside content it was handling.
