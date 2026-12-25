@@ -154,6 +154,7 @@ var unsteeredHookRenderSites = map[string]steeringExemption{
 	"handleAgentHook: pendingFailureHookDecision":             {"phase 1", deliveryFailModeReason},
 	"handleAgentHook: deliveredHookDecision":                  {"phase 1", deliveryFailModeReason},
 	"handleAgentHook: unreceiptedHookDecision":                {"phase 1", deliveryFailModeReason},
+
 	"agentHookOutput":                    {"phase 1", "renders the answer it is given; withHookSteering steers an answer before it renders"},
 	"agentHookResponseForProfile":        {"phase 1", "builds the answer of a decision, which its caller then steers (handleAgentHook)"},
 	"codexResponseFor":                   {"phase 1", "builds the Codex answer the evaluator then steers (evaluatedHookSteering)"},
