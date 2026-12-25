@@ -600,6 +600,7 @@ def test_valid_pack_warnings_are_decoded_and_printed() -> None:
         cli_result = CliRunner().invoke(cmd_guardrail.validate_pack_cmd, ["/tmp/pack"])
     assert cli_result.exit_code == 0
     assert "Rule pack valid" in cli_result.output
+    assert "sensitive_tools=5 steering=7" in cli_result.output
     assert "warning: " + warning in cli_result.output
 
 

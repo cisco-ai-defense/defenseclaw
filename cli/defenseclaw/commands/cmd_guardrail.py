@@ -3721,7 +3721,8 @@ def validate_pack_cmd(path: str, json_out: bool) -> None:
             f"judge_categories={summary['judge_category_count']} "
             f"local_patterns={summary['local_pattern_count']} "
             f"suppressions={summary['suppression_count']} "
-            f"sensitive_tools={summary['sensitive_tool_count']}"
+            f"sensitive_tools={summary['sensitive_tool_count']} "
+            f"steering={summary['steering_count']}"
         )
         click.echo(f"  digest: {summary['digest']}")
         click.echo(f"  files digest: {summary['files_digest']} (the guardrail.custom_packs pin)")
