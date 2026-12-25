@@ -10,7 +10,7 @@
 
 """Pure model for the Policies panel (key ``P``), the protection center.
 
-Seven views, in navigation order (keys ``1``-``7``):
+Eight views, in navigation order:
 
 1. **Posture**: one row per scope (global, then each active connector) with
    its guardrail mode, the levels its tool calls are blocked and alerted at,
@@ -2368,7 +2368,7 @@ class PoliciesPanelModel:
         if not entry.on:
             lines = ["Turned off: a blocked agent is told nothing by this entry."]
         elif entry.block_text:
-            lines = [f"A blocked agent is told: {entry.block_text}"]
+            lines = [report.block_words(entry)]
         else:
             lines = [report.advice(entry)]
         if not self.steering_is_on():

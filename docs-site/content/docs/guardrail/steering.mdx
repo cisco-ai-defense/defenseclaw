@@ -121,7 +121,7 @@ A narrower scope wins over a wider one ([Scopes and layering](/docs/guardrail/ru
 | `--profile contractors` | The users of one [guardrail profile](/docs/guardrail/user-and-group-policies) |
 | `--profile contractors --connector codex` | One agent of those users |
 
-A change does not reach a narrower scope that has its own setting. The answer then names it, for example `Not changed where it is set separately: Codex.` To bring back an entry that a wider scope turned off, run `enable` for that wider scope, or use `add` to give the narrower scope its own text.
+A change does not reach a narrower scope that has its own setting. The answer then names it, for example `Steering is off for every steered agent, except where it is set separately: Codex.` To bring back an entry that a wider scope turned off, run `enable` for that wider scope, or use `add` to give the narrower scope its own text.
 
 ### Reword or write an entry
 
@@ -152,11 +152,19 @@ defenseclaw guardrail steer add STEER-SUDO --instead "Ask in the #infra channel 
   ! OPS-TYPO: finding_pattern matches no rule (--finding 'CMD-NOPE'), so it changes no block. Check the rule IDs and add it again.
 ```
 
-There is no warning when a pattern could match a rule DefenseClaw cannot list, such as an LLM judge category.
+There is no such warning when a pattern could match a rule DefenseClaw cannot list, such as an LLM judge category.
+
+Only the first entry that matches a rule steers it. When earlier entries match every rule yours does, no blocked agent gets your text. `add` then saves the entry and warns:
+
+```text
+  ! OPS-SECOND: every known rule it matches is answered by an earlier entry: OPS-FIRST (--finding 'CMD-RM-RF'). Reword that one instead, or change --finding and add OPS-SECOND again.
+```
+
+`list` gives the same warning, also for a built-in entry.
 
 ### Entries in config.yaml
 
-The commands write `guardrail.rules.steering`, which you can also edit by hand. Your entries go ahead of the pack's entries:
+The commands write `guardrail.rules.steering`, which you can also edit by hand. A command that adds, rewords, turns off or removes an entry writes the list again, without the comments beside its entries. Your entries go ahead of the pack's entries:
 
 ```yaml title="~/.defenseclaw/config.yaml"
 guardrail:

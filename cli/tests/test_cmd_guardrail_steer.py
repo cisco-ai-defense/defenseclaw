@@ -229,12 +229,24 @@ def test_soft_problems_are_saved_with_a_warning(steer) -> None:
         "invalid": WIRE["invalid"],
         "warnings": [{"id": "OPS-LONG", "reason": "finding_pattern matches no rule"}],
     }
+    steer.gateway.entry("OPS-LONG", finding_pattern="CMD-TYPO", block_text=f"Instead: {SUDO_TEXT}")
     answer = json.loads(steer("add", "OPS-LONG", "--instead", SUDO_TEXT, "--finding", "CMD-TYPO", "--json"))
-    assert answer["ok"] is True
+    assert answer["ok"] is True and "is told" not in answer["message"]
     note, typo = answer["warnings"]
     assert "left out of the session note" in note
     assert "matches no rule" in typo and "'CMD-TYPO'" in typo
     assert steer.guardrail()["rules"]["steering"][0]["id"] == "OPS-LONG"
+
+
+def test_text_an_earlier_entry_stands_in_front_of_is_not_called_told(steer) -> None:
+    reason = "every known rule it matches is answered by an earlier entry: OPS-DELETE"
+    steer.write({"steering": [OWN]})
+    steer.gateway.entry("OPS-AGAIN", finding_pattern="CMD-RM-RF", block_text=f"Instead: {SUDO_TEXT}")
+    steer.gateway.wire["warnings"] = [{"id": "OPS-AGAIN", "reason": reason}]
+    said = steer("add", "OPS-AGAIN", "--instead", SUDO_TEXT, "--finding", "CMD-RM-RF")
+    assert f"OPS-AGAIN: {reason} (--finding 'CMD-RM-RF'). Reword that one instead" in said and "is told" not in said
+    shown = steer("list", "OPS-AGAIN")
+    assert f"Its text: Instead: {SUDO_TEXT}" in shown and f"OPS-AGAIN: {reason}" in shown and "is told" not in shown
 
 
 def test_add_after_a_wider_scope_turned_the_entry_off_keeps_the_reason(steer) -> None:
@@ -262,11 +274,54 @@ def test_a_narrower_scope_with_its_own_setting_is_named(steer) -> None:
     steer.gateway.wire["scopes"][0].update(set=None, on=False)
     said = steer("enable")
     assert (
-        "Steering is on for every steered agent. Blocks stay the same. "
-        "Not changed where it is set separately: Claude Code. Saved"
+        "Steering is on for every steered agent, except where it is set separately: Claude Code. "
+        "Blocks stay the same. Saved"
     ) in said
     steer.gateway.entry("OPS-DELETE")
-    assert "Not changed where it is set separately: Codex." in steer("disable", "OPS-DELETE")
+    said = steer("disable", "OPS-DELETE")
+    assert "OPS-DELETE is off for every connector, except where it is set separately: Codex. Saved" in said
+    # A profile's setting wins over a connector's.
+    steer.write(connectors={"codex": {}, "claudecode": {}}, profiles={"contractors": {"rules": {"steering_enabled": True}}})
+    said = steer("disable", "--connector", "codex")
+    assert "Steering is off for Codex, except where it is set separately: Codex in profile contractors." in said
+
+
+@pytest.mark.parametrize(
+    ("switched", "args", "shown"),
+    [
+        ({("codex", ""): True}, ("disable",), "off for every steered agent, except where it is set separately: Codex;"),
+        ({("codex", ""): False}, ("enable",), "on for every steered agent, except where it is set separately: Codex;"),
+        # Codex follows the profile there, so the profile alone is named.
+        ({("", "contractors"): True}, ("disable",),
+         "off for every steered agent, except where it is set separately: profile contractors;"),
+        ({("", "contractors"): False}, ("enable", "--connector", "codex"),
+         "on for Codex, except where it is set separately: Codex in profile contractors;"),
+        ({}, ("disable",), "off for every steered agent; nothing"),
+    ],
+)
+def test_an_unchanged_switch_names_the_scopes_set_the_other_way(steer, switched, args, shown) -> None:
+    before = steer.path.read_bytes()
+    for row in steer.gateway.wire["scopes"]:
+        own = switched.get((row["connector"], row["profile"]))
+        above = switched.get(("", row["profile"])) if row["profile"] else None
+        on = next((value for value in (own, above) if value is not None), args[0] == "enable")
+        row.update(set=own, on=on)
+    said = steer(*args)
+    assert f"Steering is already {shown}" in said and "nothing was changed." in said
+    assert steer.path.read_bytes() == before
+
+
+def test_an_unchanged_entry_names_the_scopes_that_hold_it_the_other_way(steer) -> None:
+    own = {"id": "STEER-ENV-FILE", "instead": SUDO_TEXT}
+    steer.write(connectors={
+        "codex": {"rules": {"steering": [{"id": "STEER-SUDO"}, {"id": "STEER-ENV-FILE"}]}},
+        "claudecode": {"rules": {"steering": [{"id": "STEER-SUDO", "instead": SUDO_TEXT}, own]}},
+    })
+    before = steer.path.read_bytes()
+    apart = "for every connector, except where it is set separately:"
+    assert f"STEER-SUDO is already on {apart} Codex; nothing was changed." in steer("enable", "STEER-SUDO")
+    assert f"STEER-ENV-FILE is already off {apart} Claude Code; nothing was changed." in steer("disable", "STEER-ENV-FILE")
+    assert steer.path.read_bytes() == before
 
 
 def test_no_change_when_it_is_already_so(steer) -> None:

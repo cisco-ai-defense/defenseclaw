@@ -340,7 +340,7 @@ class SteeringScope:
 
 @dataclass(frozen=True)
 class SteeringEntryView:
-    """One composed steering entry; *block_text* is what a blocked agent is told."""
+    """One composed steering entry; *block_text* is what a block that carries it says."""
 
     id: str
     on: bool
@@ -384,6 +384,11 @@ class SteeringReport:
     def new_session(self) -> str:
         """The sessions of the scope that start with the session note."""
         return "session" if self.connector else "Codex or Claude Code session"
+
+    def block_words(self, entry: SteeringEntryView) -> str:
+        """The *block_text* of an entry; one with a warning is in no block the gateway knows of."""
+        warned = any(notice.id == entry.id for notice in self.warnings)
+        return f"{'Its text' if warned else 'A blocked agent is told'}: {entry.block_text}"
 
     def advice(self, entry: SteeringEntryView) -> str:
         """What an entry that is on and has no *block_text* does."""
