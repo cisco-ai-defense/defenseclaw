@@ -21,6 +21,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
 
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
 	"github.com/defenseclaw/defenseclaw/internal/config"
@@ -662,6 +663,17 @@ func (a *APIServer) withoutSteeringEcho(ctx context.Context, connector, content 
 		return content
 	}
 	return withoutSteeringEchoOf(a.steeringIndexFor(ctx, connector, redaction.SinkPolicyDefault), content)
+}
+
+// taskWithoutSteeringEcho is prompt as a session's task: withoutSteeringEcho,
+// and "" when that leaves no letter or digit, only bullets or quotes around
+// the text it took out.
+func (a *APIServer) taskWithoutSteeringEcho(ctx context.Context, connector, prompt string) string {
+	task := a.withoutSteeringEcho(ctx, connector, prompt)
+	if task != prompt && !strings.ContainsFunc(task, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }) {
+		return ""
+	}
+	return task
 }
 
 // withoutProxySteeringEcho is withoutSteeringEcho for a proxied request

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
+	"github.com/defenseclaw/defenseclaw/internal/guardrail"
 )
 
 // A prompt that is only the session note, as delivered or inside a JSON
@@ -23,14 +24,18 @@ func TestSteeringEchoOfTheWholeSessionNoteIsNoSessionTask(t *testing.T) {
 		task string
 	}{
 		{"as delivered", func(note string) string { return note }, ""},
-		{"in a JSON string", func(note string) string {
+		{"as a JSON string", func(note string) string {
 			quoted, err := json.Marshal(note)
 			if err != nil {
 				t.Fatal(err)
 			}
-			return strings.Trim(string(quoted), `"`)
+			return string(quoted)
 		}, ""},
+		{"without its header", func(note string) string { return strings.TrimPrefix(note, guardrail.SessionNoteHeader+"\n") }, ""},
+		{"quoted", func(note string) string { return "> " + strings.ReplaceAll(note, "\n", "\n> ") }, ""},
+		{"with CRLF line ends", func(note string) string { return strings.ReplaceAll(note, "\n", "\r\n") }, ""},
 		{"before a task", func(note string) string { return note + "\nTidy notes.md." }, "Tidy notes.md."},
+		{"not repeated, by a user who only asks", func(string) string { return "?" }, "?"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := steeringTestConfig(&on)

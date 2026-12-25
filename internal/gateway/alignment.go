@@ -185,7 +185,7 @@ func (a *APIServer) observeAlignmentTurn(ctx context.Context, connector, prompt 
 		return
 	}
 	key := judgeSessionKey(ctx)
-	prompt = strings.TrimSpace(a.withoutSteeringEcho(ctx, connector, prompt))
+	prompt = strings.TrimSpace(a.taskWithoutSteeringEcho(ctx, connector, prompt))
 	if key == "" || prompt == "" {
 		return
 	}

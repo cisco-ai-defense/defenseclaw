@@ -581,7 +581,7 @@ func (a *APIServer) observeUserTurn(ctx context.Context, connector, prompt, scop
 	if promptVerdictBlocks(verdict) {
 		prompt, scopeText = "", ""
 	} else {
-		prompt = a.withoutSteeringEcho(ctx, connector, prompt)
+		prompt = a.taskWithoutSteeringEcho(ctx, connector, prompt)
 		scopeText = a.withoutSteeringEcho(ctx, connector, scopeText)
 		// Only text the owner typed names a run-from host, as for the scope.
 		a.observeUserDownloadRequest(ctx, scopeText)
