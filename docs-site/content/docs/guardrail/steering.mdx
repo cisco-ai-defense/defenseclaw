@@ -1,8 +1,9 @@
 ---
 title: Steering (Preview)
-description: Turn on steering so a blocked agent is told why and given an approved alternative, and write your own entries.
+description: Turn on steering so a blocked agent is told why and given an approved alternative, and read, reword or turn off each text.
 keywords:
   - steering
+  - defenseclaw guardrail steer
   - guardrail.rules.steering_enabled
   - guardrail.rules.steering
   - steering.yaml
@@ -14,7 +15,24 @@ keywords:
 
 When DefenseClaw blocks an agent, steering tells the agent why and gives an approved alternative. When it blocks your prompt, steering tells you why. The block never changes: the same calls and prompts are blocked and recorded as before. Steering changes the text of the answer, and adds a sentence in the desktop notification. It also gives each new Codex or Claude Code session a [note](#session-note) that names steps to skip.
 
+The built-in text is in English only. You can replace any of it with [your own](#add-or-change-entries).
+
 ## Turn it on
+
+Turn it on for every [agent that DefenseClaw steers](#what-steering-adds), or for one:
+
+```bash
+defenseclaw guardrail steer enable                     # every steered agent
+defenseclaw guardrail steer enable --connector codex   # one agent
+```
+
+```text
+  ✓ Steering is on for Codex. Blocks stay the same. Saved (config generation 7). The running gateway applies it on its next reload.
+```
+
+`defenseclaw guardrail steer disable` turns it off again and keeps your entries. The [Policies panel](/docs/tui#policies-panel-protection-center) of the TUI has the same switch.
+
+The command writes `steering_enabled`, which you can also set by hand:
 
 ```yaml title="~/.defenseclaw/config.yaml"
 guardrail:
@@ -22,7 +40,7 @@ guardrail:
     steering_enabled: true
 ```
 
-The gateway applies it on its next reload, with no restart. `steering_enabled` works at the same four scopes as the rest of `guardrail.rules` ([Scopes and layering](/docs/guardrail/rules#scopes-and-layering)). The narrowest scope that sets it wins, and steering is off when no scope does. To turn it on for Codex only, set it in `guardrail.connectors.codex.rules`.
+The gateway applies it on its next reload, with no restart. The narrowest [scope](#choose-a-scope) that sets it wins, and steering is off when no scope does.
 
 ## What steering adds
 
@@ -54,15 +72,88 @@ These events carry steering. Blocks of an agent's other events keep their text.
 - **Copilot prompts.** Copilot CLI replaces a blocked prompt with DefenseClaw's notice, which carries no steering. The hooks that `defenseclaw setup copilot` installs do not use the [VS Code format](/docs/connectors/copilot#github-copilot-in-vs-code) for prompts.
 - **Kiro prompts.** A blocked prompt keeps its text, because the person reads it in Kiro IDE and the model reads it in `kiro-cli --v3`.
 
+DefenseClaw doesn't steer other agents. It refuses to turn steering on for one of them alone, and `defenseclaw guardrail status` shows `off` for it in the **Steer** column.
+
 Some built-in entries offer no alternative to the blocked step: those for credential files and stores, new login access, remote access, capture and tunnel services, security settings and DefenseClaw itself. Their text tells the agent to do the other steps, say what stays undone and why, and not pass the blocked step to a person. An agent may still not follow this text, but the block holds.
 
 A block that no rule decided gets the text of its source. For example, an [emergency stop](/docs/guardrail/emergency-stop) in `deny` mode tells the agent to stop work and tell the user. From `halt` on, a stop that ends the agent's turn gives its own reason and no steering. When the hook itself refuses a call that is too large to send, for example while its [fail mode](/docs/reference/fail-modes) is `closed`, the answer gives that reason and no steering.
 
-Other connectors, alerts, observe-mode answers and approval prompts keep their text. So does a call that Copilot CLI refuses because it needs your approval. Steering applies to per-user installs; a managed or standalone enterprise computer keeps its answers.
+Alerts, observe-mode answers and approval prompts keep their text. So does a call that Copilot CLI refuses because it needs your approval. Steering applies to per-user installs; a managed or standalone enterprise computer keeps its answers.
 
 ## Add or change entries
 
-Entries in `guardrail.rules.steering` go ahead of the pack's entries:
+Each text is an entry with an ID. An entry says which rules it applies to and what a blocked agent does instead.
+
+| I want to | Command |
+| --- | --- |
+| See where steering is on, and every entry | `defenseclaw guardrail steer list` |
+| Read the exact text of one entry | `defenseclaw guardrail steer list STEER-SUDO` |
+| Turn one entry off, or back on | `defenseclaw guardrail steer disable STEER-SUDO`, `steer enable STEER-SUDO` |
+| Reword an entry, or write your own | `defenseclaw guardrail steer add STEER-SUDO --instead TEXT` |
+| Remove your own entry | `defenseclaw guardrail steer remove STEER-SUDO` |
+
+`list` changes nothing and also works while steering is off or the gateway is stopped. Its text is the text the gateway sends:
+
+```bash
+defenseclaw guardrail steer list STEER-SUDO
+```
+
+```text
+  STEER-SUDO  on · built in · rules CMD-(?:SUDO|CHOWN-ROOT)|persistence\.privileged_account_.+|account\..+
+    A blocked agent is told: Raising privileges is a decision for a person, not the agent. Do not retry or test the blocked action. Only this action was blocked. Instead: Do the step without elevated rights, or ask the user to run the privileged step themselves.
+```
+
+- `disable ID` keeps the text you wrote, and `enable ID` brings it back.
+- `remove ID` drops only your entry. The entry it replaced, from a wider scope or the pack, applies again.
+- Every command takes `--json`. The commands that change something exit with code `3` on a [managed device](/docs/reference/cli#managed-devices-and-exit-code-3).
+
+### Choose a scope
+
+A narrower scope wins over a wider one ([Scopes and layering](/docs/guardrail/rules#scopes-and-layering)).
+
+| Options | Applies to |
+| --- | --- |
+| none | Every steered agent |
+| `--connector codex` | One agent |
+| `--profile contractors` | The users of one [guardrail profile](/docs/guardrail/user-and-group-policies) |
+| `--profile contractors --connector codex` | One agent of those users |
+
+A change does not reach a narrower scope that has its own setting. The answer then names it, for example `Not changed where it is set separately: Codex.` To bring back an entry that a wider scope turned off, run `enable` for that wider scope, or use `add` to give the narrower scope its own text.
+
+### Reword or write an entry
+
+```bash
+defenseclaw guardrail steer add STEER-SUDO --instead "Ask in the #infra channel for the change." --connector codex
+```
+
+```text
+  ✓ STEER-SUDO is changed for Codex. A blocked agent is told: Raising privileges is a decision for a person, not the agent. Do not retry or test the blocked action. Only this action was blocked. Instead: Ask in the #infra channel for the change. Saved (config generation 9). The running gateway applies it on its next reload.
+```
+
+| Option | What it sets |
+| --- | --- |
+| `--instead TEXT` | Required. What the agent should do, written for the agent. |
+| `--why TEXT` | Why the step is stopped. Leave it out to keep the entry's current reason. |
+| `--finding REGEX` | The rule IDs the entry applies to. A new ID needs it, unless the entry is `--preventive`. Leave it out to keep the entry's current rules. |
+| `--preventive` | Also puts `--instead` in the [session note](#session-note). |
+
+`add` saves nothing when the gateway would [leave the entry out](#entries-the-gateway-leaves-out). It exits with code `1` and names the value to change:
+
+```text
+  ✗ The gateway would leave OPS-SHORT out: instead is shorter than 16 bytes, too short to strip from scanned text. The value is 'Too short'. Change --instead and run the command again. Nothing was changed.
+```
+
+`add` saves an entry whose `--finding` matches no rule, and warns that it does nothing. `list` repeats the warning until you fix or remove the entry:
+
+```text
+  ! OPS-TYPO: finding_pattern matches no rule (--finding 'CMD-NOPE'), so it changes no block. Check the rule IDs and add it again.
+```
+
+There is no warning when a pattern could match a rule DefenseClaw cannot list, such as an LLM judge category.
+
+### Entries in config.yaml
+
+The commands write `guardrail.rules.steering`, which you can also edit by hand. Your entries go ahead of the pack's entries:
 
 ```yaml title="~/.defenseclaw/config.yaml"
 guardrail:
@@ -102,7 +193,7 @@ To take a line out, turn its entry off: add the `id` to `guardrail.rules.steerin
 
 Add lines of your own with `preventive: true`. An agent told in advance may skip a step and pass it on to you, so keep each line narrow: name the exact action, and similar work that is fine.
 
-The session note is at most 1600 bytes. Lines go in, in order, while they fit, yours ahead of the built-in ones. A line that does not fit is left out of the note and reported as `steering_invalid`; an entry with a `finding_pattern` still steers blocks.
+A session that already started keeps the note it got. The session note is at most 1600 bytes. Lines go in, in order, while they fit, yours ahead of the built-in ones. A line that does not fit is left out of the note and reported as `steering_invalid`; an entry with a `finding_pattern` still steers blocks.
 
 ### Entries the gateway leaves out
 

@@ -182,14 +182,15 @@ A Cowork call counts as Claude Code traffic, so a Cowork-only user does not get 
 
 ## Policies panel (protection center)
 
-Press `P` (or `p` on Overview) for **Policies**. The header sums up your protection, for example `● default policy · default pack · 1 of 5 opt-in packs · 26 chains (4 can block)`. Pick a view on the left (or `←`/`→`, `[`/`]`); the pane on the right explains the highlighted row (`i` at 80×24).
+Press `P` (or `p` on Overview) for **Policies**. The header sums up your protection, for example `● default policy · default pack · 0 of 6 opt-in packs · 26 chains (5 can block)`. Pick a view on the left (or `←`/`→`, `[`/`]`); the pane on the right explains the highlighted row (`i` at 80×24).
 
-![DefenseClaw TUI Policies panel on the Posture view: the views list on the left, the posture table with the global scope and the claudecode and codex connectors, and the detail pane with the CRITICAL, HIGH, MEDIUM and LOW actions](/images/tui/policies-posture.png)
+![DefenseClaw TUI Policies panel on the Posture view: the views list on the left, the posture table with the global scope and the claudecode and codex connectors, with a steering mark for each, and the detail pane with the CRITICAL, HIGH, MEDIUM and LOW actions](/images/tui/policies-posture.png)
 
 | View | What it shows |
 | --- | --- |
-| Posture | One row for the global setting and one per connector: mode, block and alert levels, human approval, rule pack and opt-in packs. The detail pane shows the CRITICAL / HIGH / MEDIUM / LOW → action table |
+| Posture | One row for the global setting and one per connector: mode, block and alert levels, human approval, rule pack, opt-in packs and steering. The detail pane shows the CRITICAL / HIGH / MEDIUM / LOW → action table |
 | Opt-in packs | The deterministic packs (privacy, cloud production, database destruction, infrastructure destruction, Kubernetes production, and the staged SSH authorized-keys contract, which cannot be turned on yet), and whether each is on for the scope |
+| Steering | The [steering](/docs/guardrail/steering) entries of the scope: what a blocked agent is told to do instead, and whether each is on. A managed device has no such view |
 | Chains | The 26 built-in tool-call chains (for example download → execute), grouped by area. `✓` can block, `◐` alerts only. Above them, a read-only **Secret flow tracking** block shows the [secret flow](/docs/guardrail/secret-flow-tracking) settings and, with a running gateway, tracked sessions and the latest redacted hits |
 | Rule families | The rule families in the scope's pack, with rule counts and what each catches |
 | Policies | Every named policy; `Enter` activates one |
@@ -205,8 +206,24 @@ On **Posture**, change the highlighted scope with one key:
 | `a` | Alert at CRITICAL, HIGH+, MEDIUM+ or LOW+ (or the pack's level) | `defenseclaw guardrail alert-at LEVEL [--connector NAME]` |
 | `h` | Human approval off, or for CRITICAL, HIGH+, MEDIUM+ or LOW+ | `defenseclaw guardrail hilt on\|off …` |
 | `p` | Rule pack | `defenseclaw guardrail use-pack PACK [--connector NAME]` |
+| `t` | Steering on or off | `defenseclaw guardrail steer enable\|disable [--connector NAME]` |
+
+The last column, `St`, marks the scope's steering:
+
+| Mark | Meaning |
+| --- | --- |
+| `●` | Steering is on |
+| `●?` | The setting is on, but the gateway has not yet said whether it steers this connector. Open the Steering view to find out |
+| `○` | Steering is off |
+| `-` | The gateway does not steer this connector |
+
+A very wide terminal shows `on`, `on?`, `off` or `-` under `Steering` instead.
 
 On **Opt-in packs**, `s` changes the scope and `Space` (or `Enter`) turns the pack on or off with `defenseclaw guardrail protection enable|disable NAME [--connector NAME]`. This adds the pack's name to the scope's `guardrail.rules.protections`; a global change applies to every connector.
+
+On **Steering**, `Space` (or `Enter`) turns the highlighted entry on or off with `defenseclaw guardrail steer enable|disable ID [--connector NAME]`. `t` switches steering for the whole scope, and `s` changes the scope. The details show the exact text a blocked agent gets and the command that rewords it. To edit a text or a profile's steering, use [`defenseclaw guardrail steer`](/docs/guardrail/steering#add-or-change-entries).
+
+![DefenseClaw TUI Policies panel on the Steering view: the scope line, the table of entries with what the agent is told to do instead and each state, and the details with the exact text of the highlighted entry](/images/tui/policies-steering.png)
 
 In the **Policies** view, `b` and `a` change the highlighted policy's thresholds. For the active policy that is the live global level (`guardrail.block_at` / `alert_at`); for another policy it saves the preset until you activate it. `Enter` activates a policy, which copies its admission actions, levels and Cisco trust level into `config.yaml`.
 

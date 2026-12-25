@@ -74,7 +74,7 @@ defenseclaw guardrail validate-pack ~/.defenseclaw/policies/guardrail/acme-rules
 ```text
 Rule pack valid: "/home/alice/.defenseclaw/policies/guardrail/acme-rules"
   rules: 288/292 enabled across 7 files
-  components: judges=4 judge_categories=23 local_patterns=11 suppressions=9 sensitive_tools=6
+  components: judges=4 judge_categories=23 local_patterns=11 suppressions=9 sensitive_tools=6 steering=39
   digest: b9a7bdeb5037f734c46dfbd396dcacb8aa6bba031209f30c2e998b51a9cfe253
   files digest: 3d00e0500e51955d8058be820d0d82646ecd57cc8c8f0fdaf29b6ff882548c3c (the guardrail.custom_packs pin)
 ```
@@ -221,7 +221,7 @@ guardrail:
 | `severity_overrides` | Sets a rule's severity. | `guardrail rule severity ID high` (`default` removes it) |
 | `suppressions` | Drops LLM judge findings ([Suppressions](#suppressions)). | `guardrail suppress add` / `remove` |
 | `sensitive_tools` | Adds or changes a sensitive tool. With `result_inspection: true`, a result with at least `min_entities_for_alert` distinct sensitive values (default 1) raises a `tool-result-pii-alert`. `judge_result` also sends the result to the PII judge. | `config set` or `config.yaml` |
-| `steering_enabled`, `steering` | Tells a blocked agent why and gives an approved alternative ([Steering](/docs/guardrail/steering)). | `config.yaml` |
+| `steering_enabled`, `steering` | Tells a blocked agent why and gives an approved alternative ([Steering](/docs/guardrail/steering)). | `guardrail steer enable` / `disable`, `guardrail steer add` |
 
 Some self-protection rules, such as `tamper.detector_state_write`, cannot be turned off or lowered: `rule disable` and `rule severity` exit with code `1` and leave the configuration unchanged.
 
