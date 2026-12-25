@@ -514,17 +514,37 @@ func TestPublishedGenerationReportsLeftOutSteeringByPackKey(t *testing.T) {
 	}
 }
 
-// The connector hook row and the hook_decision row name the steering entries
-// by id and never carry their text; their reason is steering off's.
+// The connector hook row and the hook_decision row of a block name the
+// steering entries by id and never carry their text; their reason is steering
+// off's.
 func TestSteeringAuditRowNamesEntriesOnly(t *testing.T) {
-	for _, connector := range []string{"codex", "claudecode"} {
-		t.Run(connector, func(t *testing.T) { testSteeringAuditRowNamesEntriesOnly(t, connector) })
+	deletion := map[string]any{"tool_name": "Bash", "tool_input": map[string]any{"command": "rm -rf ~/"}}
+	injected := map[string]any{"prompt": steeringSelfTrip}
+	for _, tc := range []struct {
+		connector, event, entry string
+		fields                  map[string]any
+	}{
+		{"codex", "PreToolUse", "STEER-RECURSIVE-DELETE", deletion},
+		{"claudecode", "PreToolUse", "STEER-RECURSIVE-DELETE", deletion},
+		{"codex", "PermissionRequest", "STEER-RECURSIVE-DELETE", deletion},
+		{"codex", "UserPromptSubmit", "STEER-PROMPT-INJECTION", injected},
+		{"claudecode", "UserPromptSubmit", "STEER-PROMPT-INJECTION", injected},
+	} {
+		t.Run(tc.connector+"/"+tc.event, func(t *testing.T) {
+			testSteeringAuditRowNamesEntriesOnly(t, tc.connector, tc.event, tc.entry, tc.fields)
+		})
 	}
 }
 
-func testSteeringAuditRowNamesEntriesOnly(t *testing.T, connector string) {
+func testSteeringAuditRowNamesEntriesOnly(t *testing.T, connector, event, entryID string, fields map[string]any) {
 	steeringTestHome(t)
-	entry := builtinSteeringEntry(t, "STEER-RECURSIVE-DELETE")
+	entry := builtinSteeringEntry(t, entryID)
+	payload := map[string]any{"hook_event_name": event, "session_id": "steer-audit", "cwd": "/repo"}
+	maps.Copy(payload, fields)
+	body, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
 	row := func(enabled bool) (answer string, connectorRow, decisionRow audit.Event) {
 		t.Helper()
 		cfg, path := steeringTestConfig(&enabled), "/api/v1/codex/hook"
@@ -541,11 +561,10 @@ func testSteeringAuditRowNamesEntriesOnly(t *testing.T, connector string) {
 		logger.SetRuntimeV8Emitter(&sidecarOwnedObservabilityV8Runtime{runtime: fixture.runtime, redactionEngine: fingerprints})
 		api.store, api.logger, api.health = store, logger, NewSidecarHealth()
 		bindHookLifecycleV8(t, api, fixture.runtime)
-		body := `{"hook_event_name":"PreToolUse","session_id":"steer-audit","cwd":"/repo","tool_name":"Bash","tool_input":{"command":"rm -rf ~/"}}`
-		request := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body)).WithContext(ctx)
+		request := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(body)).WithContext(ctx)
 		request.Header.Set("Content-Type", "application/json")
 		if connector == "codex" {
-			setTestCodexHookBinding(request, "PreToolUse", defaultTestCodexHookContract)
+			setTestCodexHookBinding(request, event, defaultTestCodexHookContract)
 		}
 		reply := httptest.NewRecorder()
 		api.handleAgentHook(connector).ServeHTTP(reply, request)
@@ -579,7 +598,7 @@ func testSteeringAuditRowNamesEntriesOnly(t *testing.T, connector string) {
 	}
 	namesEntry := func(value any) bool {
 		ids, _ := value.([]any)
-		return slices.Equal(ids, []any{"STEER-RECURSIVE-DELETE"})
+		return slices.Equal(ids, []any{entryID})
 	}
 	offAnswer, offRow, offDecision := row(false)
 	onAnswer, onRow, onDecision := row(true)
@@ -587,10 +606,10 @@ func testSteeringAuditRowNamesEntriesOnly(t *testing.T, connector string) {
 		t.Fatalf("answers: with steering %s\nwithout %s", onAnswer, offAnswer)
 	}
 	on, off := envelope(onRow), envelope(offRow)
-	if !namesEntry(on["steering_ids"]) || !strings.Contains(onRow.Details, "steering_ids=STEER-RECURSIVE-DELETE") {
+	if !namesEntry(on["steering_ids"]) || !strings.Contains(onRow.Details, "steering_ids="+entryID) {
 		t.Fatalf("row steering_ids = %v; details %q", on["steering_ids"], onRow.Details)
 	}
-	if onRow.Structured != nil && !namesEntry(onRow.Structured["steering_ids"]) {
+	if !namesEntry(onRow.Structured["steering_ids"]) {
 		t.Fatalf("row export steering_ids = %v", onRow.Structured["steering_ids"])
 	}
 	if !namesEntry(onDecision.Structured["defenseclaw.hook.steering_ids"]) {

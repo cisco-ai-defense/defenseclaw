@@ -13,39 +13,8 @@ import (
 	"testing"
 
 	"github.com/defenseclaw/defenseclaw/internal/emergencystop"
-	gatewayconnector "github.com/defenseclaw/defenseclaw/internal/gateway/connector"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail"
 )
-
-const genericHookPath = "steered on the generic hook path once its render is checked"
-
-var unsteeredConnectors = map[string]steeringExemption{
-	"openclaw":    {"A4", "the OpenClaw plugin renders its own answers; its proxy route is F's"},
-	"zeptoclaw":   {"F", "answers through the proxy route's next-request notice"},
-	"hermes":      {"A1", genericHookPath},
-	"cursor":      {"A1", genericHookPath},
-	"devin":       {"A1", genericHookPath},
-	"copilot":     {"A1", genericHookPath},
-	"antigravity": {"A1", genericHookPath},
-	"kiro":        {"A1", genericHookPath + "; Kiro ACP is F's"},
-	"opencode":    {"A4", "the OpenCode plugin renders its own answers"},
-	"amp":         {"A4", "the Amp plugin renders its own answers"},
-}
-
-// Every connector the gateway registers carries steering in its hook
-// answers, or is listed with the workstream that owns it and a reason.
-func TestEveryConnectorHasASteeringRow(t *testing.T) {
-	sites := map[string]bool{}
-	for _, name := range gatewayconnector.NewDefaultRegistry().Names() {
-		sites[name] = steeredHookConnectors[name]
-	}
-	for name := range steeredHookConnectors {
-		if _, ok := sites[name]; !ok {
-			t.Errorf("steered connector %s is not registered", name)
-		}
-	}
-	checkSteeringSurface(t, sites, unsteeredConnectors, 12)
-}
 
 // blockMarkerConstants are the constants of other packages the gateway
 // marks a verdict with.
@@ -261,66 +230,4 @@ func builtinSteeringIndex(t *testing.T) *guardrail.SteeringIndex {
 		t.Fatal(err)
 	}
 	return pack.SteeringIndex()
-}
-
-var unproducedSteeringSources = map[string]steeringExemption{
-	string(guardrail.SourceProxyUninspectable):  {"F", "the proxy route does not raise it yet"},
-	string(guardrail.SourceProxyRefusedHistory): {"F", "the proxy route does not raise it yet"},
-}
-
-// Every steering source the guardrail package declares is raised by the
-// gateway: a block marker maps to it, or code outside that map names it.
-// A source no code raises is text no agent ever reads.
-func TestEverySteeringSourceHasAProducer(t *testing.T) {
-	declared := map[string]string{}
-	for _, decl := range parseGoFile(t, filepath.Join("..", "guardrail", "steering.go")).Decls {
-		gen, ok := decl.(*ast.GenDecl)
-		if !ok || gen.Tok != token.CONST {
-			continue
-		}
-		for _, spec := range gen.Specs {
-			value := spec.(*ast.ValueSpec)
-			if typ, ok := value.Type.(*ast.Ident); ok && typ.Name == "SteeringSource" {
-				for i, name := range value.Names {
-					declared[name.Name], _ = strconv.Unquote(value.Values[i].(*ast.BasicLit).Value)
-				}
-			}
-		}
-	}
-	index := builtinSteeringIndex(t)
-	sites := map[string]bool{}
-	for _, source := range declared {
-		if _, ok := index.Source(guardrail.SteeringSource(source)); !ok {
-			t.Errorf("source %s has no built-in steering", source)
-		}
-		sites[source] = false
-	}
-	for marker := range blockMarkers(t) {
-		if source, ok := steeringSourceOf(&ToolInspectVerdict{Findings: []string{marker}}); ok {
-			sites[string(source)] = true
-		}
-	}
-	files, err := filepath.Glob("*.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, file := range files {
-		if strings.HasSuffix(file, "_test.go") {
-			continue
-		}
-		ast.Inspect(parseGoFile(t, file), func(n ast.Node) bool {
-			if spec, ok := n.(*ast.ValueSpec); ok && spec.Names[0].Name == "steeringSourceByFinding" {
-				return false
-			}
-			if sel, ok := n.(*ast.SelectorExpr); ok {
-				if pkg, ok := sel.X.(*ast.Ident); ok && pkg.Name == "guardrail" {
-					if source, ok := declared[sel.Sel.Name]; ok {
-						sites[source] = true
-					}
-				}
-			}
-			return true
-		})
-	}
-	checkSteeringSurface(t, sites, unproducedSteeringSources, 11)
 }

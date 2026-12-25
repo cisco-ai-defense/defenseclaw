@@ -43,7 +43,7 @@ func hookReply(t *testing.T, cfg *config.Config, connector string, body []byte) 
 }
 
 // steering_enabled in the global rules layer covers every connector, but
-// only those in steeredHookConnectors are steered. Any other connector's
+// only Codex and Claude Code are steered. Any other registered connector's
 // answers and refusals are steering off's, byte for byte, and its rules and
 // judge read what the agent sent.
 func TestUnsteeredConnectorKeepsItsAnswersWithSteeringOn(t *testing.T) {
@@ -106,7 +106,7 @@ func TestUnsteeredConnectorKeepsItsAnswersWithSteeringOn(t *testing.T) {
 		t.Errorf("control: %d of the calls block and the judge read the steering text: %t; the cases prove too little", blocked, judgedEcho)
 	}
 	for _, connector := range gatewayconnector.NewDefaultRegistry().Names() {
-		if steeredHookConnectors[connector] {
+		if connector == "codex" || connector == "claudecode" {
 			continue
 		}
 		for name, body := range refusals {

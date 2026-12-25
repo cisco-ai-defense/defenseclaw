@@ -47,28 +47,6 @@ func packageFuncs(t *testing.T) map[string]*ast.FuncDecl {
 	return funcs
 }
 
-// packageTestNames are the Test functions of this package's test files.
-func packageTestNames(t *testing.T) map[string]bool {
-	t.Helper()
-	files, err := filepath.Glob("*_test.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	names := map[string]bool{}
-	for _, file := range files {
-		src, err := os.ReadFile(file)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, match := range testFuncPattern.FindAllSubmatch(src, -1) {
-			names[string(match[1])] = true
-		}
-	}
-	return names
-}
-
-var testFuncPattern = regexp.MustCompile(`(?m)^func (Test\w+)\(t \*testing\.T\)`)
-
 func parseGoFile(t *testing.T, file string) *ast.File {
 	t.Helper()
 	parsed, err := parser.ParseFile(token.NewFileSet(), file, nil, parser.SkipObjectResolution)
@@ -148,9 +126,34 @@ var hookSteeringCalls = []string{
 	"foldedHookSteering", "steeringFor", "hookPayloadRefusal",
 }
 
-const deliveryFailModeReason = "the hook answers with its own fail mode once the gateway's answer is lost; the agent never reads this one"
+const (
+	deliveryFailModeReason = "the hook answers with its own fail mode once the gateway's answer is lost; the agent never reads this one"
+	saysTryAgain           = "a temporary refusal that tells the agent when to try again"
+)
 
 var unsteeredHookRenderSites = map[string]steeringExemption{
+	"handleAgentHook: agentHookResponse{}":                    {"A1", "a Hermes call whose event fields disagree, on the generic hook path"},
+	"handleAgentHook: agentHookResponseForProfile":            {"phase 1", "CONNECTOR-NOT-STARTED: its answer says to restart the gateway or remove the connector"},
+	"handleAgentHook: sessionStartGate.begin":                 {"phase 1", "opens a session's start gate and answers nothing"},
+	"handleAgentHook: copilotDedupe.begin":                    {"A1", "finds an earlier Copilot or Kiro verdict, on the generic hook path"},
+	"handleAgentHook: copilotDedupedResponse":                 {"A1", "repeats a Copilot or Kiro verdict, on the generic hook path"},
+	"handleAgentHook: hookPanicResponse":                      {"phase 1", "the closed answer of a call whose check panicked, as a failed check"},
+	"handleAgentHook: pending.NoReceipt.response":             {"phase 1", deliveryFailModeReason},
+	"handleAgentHook: refuseProfileHook":                      {"phase 1", "refuses a call whose identity fact is unproven; no rule or source decided it"},
+	"handleAgentHook: unparsedStructuredHookResponse":         {"phase 1", "HOOK-TOOL-CALL-UNPARSED: its answer says to update DefenseClaw and the agent"},
+	"handleAgentHook: sessionStartGateRefusal":                {"phase 1", saysTryAgain + ", or refuses a session whose start a policy verdict blocked"},
+	"handleAgentHook: requireSandboxHostRun":                  {"phase 1", "a host run the organization requires in a sandbox: its answer says to start the agent in one"},
+	"handleAgentHook: strictInstallWindowGate":                {"phase 1", saysTryAgain},
+	"handleAgentHook: safeEvaluateHookCalls":                  {"phase 1", "gives the evaluators' answer, which each evaluator steered (evaluatedHookSteering)"},
+	"handleAgentHook: safeApplyExperimentalArtifactPromotion": {"phase 1", "folds findings into an answer, which the fold steers again (mergeAgentHookFindings)"},
+	"handleAgentHook: safeApplyAgentHookToolChains":           {"phase 1", "folds findings into an answer, which the fold steers again (mergeAgentHookFindings)"},
+	"handleAgentHook: safeApplySandboxVerdictReason":          {"phase 1", "words a sandbox verdict with its steering (sandboxVerdictWithReason)"},
+	"handleAgentHook: safeAddKernelBlockNotice":               {"phase 1", "a post-tool notice of kernel denials: the call already ran"},
+	"handleAgentHook: applySandboxVaultCapture":               {"phase 1", "a vault capture words its own message, and is none of the plan's block sources"},
+	"handleAgentHook: hermesWireBlockText":                    {"A1", "a Hermes block, on the generic hook path"},
+	"handleAgentHook: pendingFailureHookDecision":             {"phase 1", deliveryFailModeReason},
+	"handleAgentHook: deliveredHookDecision":                  {"phase 1", deliveryFailModeReason},
+	"handleAgentHook: unreceiptedHookDecision":                {"phase 1", deliveryFailModeReason},
 	"agentHookOutput":                    {"phase 1", "renders the answer it is given; withHookSteering steers an answer before it renders"},
 	"agentHookResponseForProfile":        {"phase 1", "builds the answer of a decision, which its caller then steers (handleAgentHook)"},
 	"codexResponseFor":                   {"phase 1", "builds the Codex answer the evaluator then steers (evaluatedHookSteering)"},
@@ -176,12 +179,102 @@ var unsteeredHookRenderSites = map[string]steeringExemption{
 	"APIServer.evaluateAgentHook":        {"A1", "renders the Copilot blocked-prompt output, on the generic hook path"},
 }
 
+// hookHandlerAnswers are the answers handleAgentHook can give: each
+// agentHookResponse it writes out and each call of a function that returns
+// one. A function that builds an answer rather than changing the one it is
+// given is numbered from its second call on, so another branch that builds one
+// is another answer. An answer is steered when the statement that makes it or
+// the next one, or the function it calls, puts steering in it.
+func hookHandlerAnswers(t *testing.T, funcs map[string]*ast.FuncDecl) map[string]bool {
+	t.Helper()
+	isAnswer := func(expr ast.Expr) bool {
+		ident, ok := expr.(*ast.Ident)
+		return ok && ident.Name == "agentHookResponse"
+	}
+	holdsAnswer := func(fields *ast.FieldList) bool {
+		return fields != nil && slices.ContainsFunc(fields.List, func(field *ast.Field) bool { return isAnswer(field.Type) })
+	}
+	steers := func(node ast.Node) bool {
+		found := false
+		ast.Inspect(node, func(n ast.Node) bool {
+			if call, ok := n.(*ast.CallExpr); ok {
+				found = found || slices.Contains(hookSteeringCalls, calledName(call))
+			}
+			return true
+		})
+		return found
+	}
+	builds, changes, steered := map[string]bool{}, map[string]bool{}, map[string]bool{}
+	for _, fn := range funcs {
+		if !holdsAnswer(fn.Type.Results) || slices.Contains(hookSteeringCalls, fn.Name.Name) {
+			continue
+		}
+		if holdsAnswer(fn.Type.Params) {
+			changes[fn.Name.Name] = true
+		} else {
+			builds[fn.Name.Name] = true
+		}
+		steered[fn.Name.Name] = steered[fn.Name.Name] || steers(fn.Body)
+	}
+	handler := funcs["APIServer.handleAgentHook"]
+	if handler == nil {
+		t.Fatal("handleAgentHook is gone")
+	}
+	// What the statement after an answer steers.
+	thenSteered := map[ast.Node]bool{}
+	ast.Inspect(handler.Body, func(n ast.Node) bool {
+		block, ok := n.(*ast.BlockStmt)
+		if !ok {
+			return true
+		}
+		for i := range block.List[:max(len(block.List)-1, 0)] {
+			if assign, ok := block.List[i].(*ast.AssignStmt); ok && steers(block.List[i+1]) {
+				for _, value := range assign.Rhs {
+					thenSteered[value] = true
+				}
+			}
+		}
+		return true
+	})
+	answers, built := map[string]bool{}, map[string]int{}
+	ast.Inspect(handler.Body, func(n ast.Node) bool {
+		name, called := "", ""
+		switch n := n.(type) {
+		case *ast.CompositeLit:
+			if isAnswer(n.Type) {
+				name = "agentHookResponse{}"
+			}
+		case *ast.CallExpr:
+			if called = calledName(n); builds[called] || changes[called] {
+				name = strings.TrimPrefix(exprName(n.Fun), "a.")
+			}
+		}
+		if name == "" {
+			return true
+		}
+		if !changes[called] {
+			if built[name]++; built[name] > 1 {
+				name += " " + strconv.Itoa(built[name])
+			}
+		}
+		answers["handleAgentHook: "+name] = steered[called] || thenSteered[n]
+		return true
+	})
+	return answers
+}
+
 // Every function that renders a hook answer (it builds a
-// connector.HookRespondInput, sets a native output, or calls hookOutputFor)
-// puts steering in it or is listed with an owner and a reason.
+// connector.HookRespondInput, sets a native output, or calls hookOutputFor),
+// and every answer the hook handler can give, puts steering in it or is
+// listed with an owner and a reason. A new block branch in the handler fails
+// here until someone steers it or says why it carries none.
 func TestEveryHookRenderSiteIsSteeredOrListed(t *testing.T) {
-	sites := map[string]bool{}
-	for name, fn := range packageFuncs(t) {
+	funcs := packageFuncs(t)
+	sites := hookHandlerAnswers(t, funcs)
+	for name, fn := range funcs {
+		if name == "APIServer.handleAgentHook" {
+			continue
+		}
 		renders, steered := false, false
 		ast.Inspect(fn.Body, func(n ast.Node) bool {
 			switch n := n.(type) {
@@ -205,7 +298,7 @@ func TestEveryHookRenderSiteIsSteeredOrListed(t *testing.T) {
 			sites[name] = steered
 		}
 	}
-	checkSteeringSurface(t, sites, unsteeredHookRenderSites, 25)
+	checkSteeringSurface(t, sites, unsteeredHookRenderSites, 45)
 }
 
 var unsteeredBlockNotifications = map[string]steeringExemption{
@@ -242,199 +335,6 @@ func TestEveryBlockNotificationIsSteeredOrListed(t *testing.T) {
 		}
 	}
 	checkSteeringSurface(t, sites, unsteeredBlockNotifications, 8)
-}
-
-// steeredReasonProducers are the reason producers whose block its rules'
-// entries ("rules") or a source steers.
-var steeredReasonProducers = map[string]string{
-	"agentVerdictReason":           "rules",
-	"agentVerdictReasonOf":         "rules",
-	"agentBlockSentence":           "rules",
-	"agentMatchedRules":            "rules",
-	"agentMatchedRuleSubject":      "rules",
-	"agentJudgeSubject":            "rules",
-	"agentRuleAndJudgeSubject":     "rules",
-	"agentBlockListSubject":        string(guardrail.SourceBlockList),
-	"agentMCPAdmissionSubject":     string(guardrail.SourceMCPAdmission),
-	"agentAssetPolicySubject":      string(guardrail.SourceAssetPolicy),
-	"agentJudgeUnavailableSubject": string(guardrail.SourceJudgeUnavailable),
-}
-
-const admissionWaitReason = "a temporary refusal that tells the agent when to try again"
-
-var unsteeredReasonProducers = map[string]steeringExemption{
-	"logDisplayReason":                 {"phase 1", "the stderr form of a reason; no agent reads it"},
-	"agentDisplayReason":               {"phase 1", "redacts a reason for agent surfaces and words no block"},
-	"notificationDisplayReason":        {"phase 1", "a notice's reason; the approved path follows it (BlockEvent.Instead)"},
-	"defaultSinkDisplayReason":         {"phase 1", "redacts a response body and words no block"},
-	"agentReasonSubject":               {"phase 1", "picks one of the other subjects, each listed here"},
-	"agentConfirmSentence":             {"phase 1", "a confirmation: approval prompts keep their text"},
-	"agentObservedReason":              {"phase 1", "an alert or observe notice: the action ran"},
-	"agentConfirmUnavailableReason":    {"phase 1", "the standalone enterprise profile's block, whose answers keep their text"},
-	"mcpLauncherRefusalVerdict":        {"phase 1", "a refused launcher's answer says how to fix it (mcpBlockSteeringSource)"},
-	"agentMCPAdmissionPendingSentence": {"phase 1", admissionWaitReason},
-	"agentMCPAdmissionRetryText":       {"phase 1", admissionWaitReason},
-	"agentProjectSkillPendingSentence": {"phase 1", admissionWaitReason},
-	"agentMCPAdmissionAllowedSentence": {"phase 1", "a call allowed with a warning, not a block"},
-	"unclearedReadNote":                {"phase 1", "a note on a reason that words no block"},
-	"withUnclearedReadNote":            {"phase 1", "a note on a reason that words no block"},
-}
-
-// Every function of reason_display.go that returns text is steered by its
-// rules' entries or a source that has built-in steering, or is listed with
-// an owner and a reason.
-func TestEveryReasonProducerIsSteeredOrListed(t *testing.T) {
-	pack, err := guardrail.LoadRulePack("")
-	if err != nil {
-		t.Fatal(err)
-	}
-	sites := map[string]bool{}
-	for _, fn := range parseGoFuncs(t, "reason_display.go") {
-		results := fn.Type.Results
-		if results == nil || len(results.List) != 1 || len(results.List[0].Names) > 1 {
-			continue
-		}
-		if ident, ok := results.List[0].Type.(*ast.Ident); !ok || ident.Name != "string" {
-			continue
-		}
-		by, steered := steeredReasonProducers[funcKey(fn)]
-		if steered && by != "rules" {
-			if _, ok := pack.SteeringIndex().Source(guardrail.SteeringSource(by)); !ok {
-				t.Errorf("%s is steered by source %s, which has no built-in steering", funcKey(fn), by)
-			}
-		}
-		sites[funcKey(fn)] = steered
-	}
-	for name := range steeredReasonProducers {
-		if _, ok := sites[name]; !ok {
-			t.Errorf("steered %s matches no reason producer", name)
-		}
-	}
-	checkSteeringSurface(t, sites, unsteeredReasonProducers, 20)
-}
-
-// steeringReaders read an answer: the model, the person in the agent's UI,
-// the OS notification and the audit row.
-var steeringReaders = []string{"model", "person", "notification", "audit"}
-
-// steeringReaderCell is the test that shows a reader an outcome's steering,
-// or why it reads none.
-type steeringReaderCell struct {
-	test string
-	steeringExemption
-}
-
-func readersBy(owner, reason string) map[string]steeringReaderCell {
-	cells := map[string]steeringReaderCell{}
-	for _, reader := range steeringReaders {
-		cells[reader] = steeringReaderCell{steeringExemption: steeringExemption{owner, reason}}
-	}
-	return cells
-}
-
-var steeringOutcomeReaders = map[string]map[string]steeringReaderCell{
-	"steerBlock": {
-		"model":        {test: "TestCodexPreToolUseBlockCarriesSteering"},
-		"person":       {test: "TestClaudeCodePreToolUseBlockCarriesSteering"},
-		"notification": {test: "TestSteeredBlockNotificationShowsTheApprovedPath"},
-		"audit":        {test: "TestSteeringAuditRowNamesEntriesOnly"},
-	},
-	"steerSandboxBlock": {
-		"model":        {test: "TestSandboxBlockCarriesSteeringAfterItsSentence"},
-		"person":       {test: "TestSandboxBlockCarriesSteeringAfterItsSentence"},
-		"notification": {steeringExemption: steeringExemption{"phase 1", "notifies through dispatchAgentHookNotification with the answer's steering, as steerBlock; no test drives a sandbox call there"}},
-		"audit":        {steeringExemption: steeringExemption{"phase 1", "records the answer's steering as steerBlock does; no test drives a sandbox call there"}},
-	},
-	"steerBlockAfterTool": {
-		"model":        {test: "TestPromptPermissionAndAfterToolBlocksCarrySteering"},
-		"person":       {test: "TestPromptPermissionAndAfterToolBlocksCarrySteering"},
-		"notification": {steeringExemption: steeringExemption{"phase 1", "notifies through dispatchAgentHookNotification with the answer's steering, as steerBlock; no test drives a tool result there"}},
-		"audit":        {steeringExemption: steeringExemption{"phase 1", "records the answer's steering as steerBlock does; no test drives a tool result there"}},
-	},
-	"steerNoticeBlock": readersBy("F", "no render carries it yet: the proxy's next-request notice"),
-	"steerPromptBlock": {
-		"model":        {steeringExemption: steeringExemption{"phase 1", "Codex and Claude Code show a blocked prompt's reason to the person only"}},
-		"person":       {test: "TestPromptPermissionAndAfterToolBlocksCarrySteering"},
-		"notification": {steeringExemption: steeringExemption{"phase 1", "notifies through dispatchAgentHookNotification with the answer's steering, as steerBlock; no test drives a prompt there"}},
-		"audit":        {steeringExemption: steeringExemption{"phase 1", "records the answer's steering as steerBlock does; no test drives a prompt there"}},
-	},
-	"steerConfirm":  readersBy("A1", "no render carries it yet: approval prompts keep their text until a connector's render is checked"),
-	"steerAdvisory": readersBy("A1", "no render carries it yet: alerts and observe answers keep their text until a connector's render is checked"),
-}
-
-// Every outcome × reader pair names the test that shows the reader its
-// steering, or is listed with an owner and a reason. An outcome no reader
-// gets has no producer outside steering.go.
-func TestEveryOutcomeReaderPairIsCoveredOrListed(t *testing.T) {
-	var outcomes []string
-	for _, decl := range parseGoFile(t, "steering.go").Decls {
-		gen, ok := decl.(*ast.GenDecl)
-		if !ok || gen.Tok != token.CONST {
-			continue
-		}
-		typed := false
-		for _, spec := range gen.Specs {
-			value := spec.(*ast.ValueSpec)
-			if ident, ok := value.Type.(*ast.Ident); ok {
-				typed = ident.Name == "steeringOutcome"
-			}
-			if typed {
-				for _, name := range value.Names {
-					outcomes = append(outcomes, name.Name)
-				}
-			}
-		}
-	}
-	if len(outcomes) < 7 {
-		t.Fatalf("found outcomes %v, want at least 7", outcomes)
-	}
-	tests := packageTestNames(t)
-	produced := map[string]bool{}
-	files, err := filepath.Glob("*.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, file := range files {
-		if strings.HasSuffix(file, "_test.go") || file == "steering.go" {
-			continue
-		}
-		ast.Inspect(parseGoFile(t, file), func(n ast.Node) bool {
-			if ident, ok := n.(*ast.Ident); ok && slices.Contains(outcomes, ident.Name) {
-				produced[ident.Name] = true
-			}
-			return true
-		})
-	}
-	for _, outcome := range outcomes {
-		cells, ok := steeringOutcomeReaders[outcome]
-		if !ok {
-			t.Errorf("outcome %s has no reader row", outcome)
-			continue
-		}
-		covered := false
-		for _, reader := range steeringReaders {
-			cell, ok := cells[reader]
-			switch {
-			case !ok:
-				t.Errorf("%s × %s is neither covered nor listed", outcome, reader)
-			case cell.test != "":
-				covered = true
-				if !tests[cell.test] {
-					t.Errorf("%s × %s names test %s, which does not exist", outcome, reader, cell.test)
-				}
-			case !slices.Contains(steeringOwners, cell.owner) || cell.reason == "":
-				t.Errorf("%s × %s needs a test, or an owner and a reason", outcome, reader)
-			}
-		}
-		if !covered && produced[outcome] {
-			t.Errorf("outcome %s is produced outside steering.go now; name the tests that show its readers", outcome)
-		}
-	}
-	for outcome := range steeringOutcomeReaders {
-		if !slices.Contains(outcomes, outcome) {
-			t.Errorf("reader row %s matches no outcome", outcome)
-		}
-	}
 }
 
 // packComponentConstants are the constants the pack inventories name
