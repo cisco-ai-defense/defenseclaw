@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -227,9 +228,6 @@ func answerValues(t *testing.T, body string) map[string]string {
 		object, ok := value.(map[string]any)
 		if !ok {
 			values[path] = fmt.Sprint(value)
-			if _, isText := value.(string); !isText {
-				values[path] = fmt.Sprintf("%T %#v", value, value)
-			}
 			return
 		}
 		for key, value := range object {
@@ -257,7 +255,10 @@ func checkSteeredBlock(t *testing.T, gateways agentGateways, want agentSteering,
 	if off["action"] != "block" || off["raw_action"] != "block" {
 		t.Fatalf("control: steering off answers %s, want a block", offBody)
 	}
-	rest := maps.Clone(on)
+	var rest, offAnswer map[string]any
+	if err := cmp.Or(json.Unmarshal([]byte(onBody), &rest), json.Unmarshal([]byte(offBody), &offAnswer)); err != nil {
+		t.Fatal(err)
+	}
 	paths := []string{"reason"}
 	for _, field := range fields {
 		paths = append(paths, "hook_output."+field)
@@ -274,9 +275,15 @@ func checkSteeredBlock(t *testing.T, gateways agentGateways, want agentSteering,
 		if off[path] == "" || on[path] != steered {
 			t.Errorf("%s reads\n%s\nwant\n%s", path, on[path], steered)
 		}
-		rest[path] = off[path]
+		object, keys := rest, strings.Split(path, ".")
+		for ; len(keys) > 1; keys = keys[1:] {
+			object, _ = object[keys[0]].(map[string]any)
+		}
+		if object != nil {
+			object[keys[0]] = off[path]
+		}
 	}
-	if !maps.Equal(rest, off) {
+	if !reflect.DeepEqual(rest, offAnswer) {
 		t.Errorf("steering changed more than %v:\n%s\noff\n%s", paths, onBody, offBody)
 	}
 	if on, off := rowSteering(onRows), rowSteering(offRows); on != [2]string{want.id, want.id} || off != [2]string{} {
