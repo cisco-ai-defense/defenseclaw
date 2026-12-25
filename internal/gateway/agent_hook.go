@@ -611,8 +611,9 @@ func (a *APIServer) handleAgentHook(connectorName string) http.HandlerFunc {
 				a.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "installer-bound Codex hook event is required", "reason": hookexec.MalformedHookPayloadReason})
 				return
 			case stdinEvent == "" || stdinEvent != boundEvent:
-				a.recordConnectorHookRejection(r.Context(), connectorName, boundEvent, "bound_event_mismatch", int64(len(b)))
-				a.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Codex stdin event does not match installer-bound event", "reason": hookexec.MalformedHookPayloadReason})
+				refusal, steeringIDs := a.hookPayloadRefusal(r, connectorName, "Codex stdin event does not match installer-bound event", guardrail.SourceMalformed)
+				a.recordConnectorHookRejection(r.Context(), connectorName, boundEvent, "bound_event_mismatch", int64(len(b)), steeringIDs...)
+				a.writeJSON(w, http.StatusBadRequest, refusal)
 				return
 			case boundContract == "":
 				a.recordConnectorHookRejection(r.Context(), connectorName, boundEvent, "missing_bound_contract", int64(len(b)))
@@ -655,8 +656,9 @@ func (a *APIServer) handleAgentHook(connectorName string) http.HandlerFunc {
 			return
 		}
 		if reason := malformedHookPayloadReason(connectorName, rawBody, payload, registeredEvent); reason != "" {
-			a.recordConnectorHookRejection(r.Context(), connectorName, "unknown", reason, int64(len(rawBody)))
-			a.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "malformed hook event: " + reason, "reason": hookexec.MalformedHookPayloadReason})
+			refusal, steeringIDs := a.hookPayloadRefusal(r, connectorName, "malformed hook event: "+reason, guardrail.SourceMalformed)
+			a.recordConnectorHookRejection(r.Context(), connectorName, "unknown", reason, int64(len(rawBody)), steeringIDs...)
+			a.writeJSON(w, http.StatusBadRequest, refusal)
 			return
 		}
 		if connectorName == "hermes" && registeredEvent == "" {

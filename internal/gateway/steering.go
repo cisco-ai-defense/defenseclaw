@@ -326,8 +326,8 @@ func (a *APIServer) sourceSteeringFor(ctx context.Context, connector string, out
 // hookPayloadRefusal is the body of the refusal of a hook payload the
 // gateway cannot read (cause), with the steering of source while steering is
 // on, and that steering's IDs for the rejection's row. The hook shows the
-// steering after the refusal's text. The payload names no event to word it
-// for, so the one Setup bound a Codex hook to does.
+// steering after the refusal's text. The payload cannot be trusted to name
+// the event to word it for, so the one Setup bound a Codex hook to does.
 func (a *APIServer) hookPayloadRefusal(r *http.Request, connector, cause string, source guardrail.SteeringSource) (map[string]string, []string) {
 	ctx := r.Context()
 	body := map[string]string{"error": cause, "reason": hookexec.MalformedHookPayloadReason}

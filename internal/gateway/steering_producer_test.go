@@ -13,11 +13,13 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/defenseclaw/defenseclaw/internal/audit"
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/emergencystop"
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector/hookexec"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail"
 	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
+	"github.com/defenseclaw/defenseclaw/internal/managed"
 	"github.com/defenseclaw/defenseclaw/internal/redaction"
 )
 
@@ -227,5 +229,93 @@ func TestAssetPolicyBlockCarriesItsSteering(t *testing.T) {
 	}
 	if claudeOn.Reason != want || claudeCodeDecisionReason(claudeOn) != want {
 		t.Fatalf("claude code asset block = %q / %q, want %q", claudeOn.Reason, claudeCodeDecisionReason(claudeOn), want)
+	}
+}
+
+// A hook event that is valid JSON but malformed is refused with the steering
+// of invalid JSON, and its rejection row names it. With steering off, on a
+// connector without steering and on a managed host the refusal is the plain
+// one.
+func TestMalformedHookEventRefusalCarriesItsSteering(t *testing.T) {
+	steeringTestHome(t)
+	// refuse sends body to connector's hook, which Setup bound to event if it
+	// is Codex's, and gives the refusal and the steering_ids of its row.
+	refuse := func(t *testing.T, connector, event, body string, enabled bool, configure func(*config.Config)) (string, any) {
+		t.Helper()
+		cfg := steeringTestConfig(&enabled)
+		cfg.Guardrail.Connector = connector
+		if configure != nil {
+			configure(cfg)
+		}
+		api, ctx := steeringAPI(t, cfg, connector)
+		api.store, api.logger = testStoreAndV8Logger(t)
+		request := httptest.NewRequest(http.MethodPost, "/hook", strings.NewReader(body)).WithContext(ctx)
+		if connector == "codex" {
+			setTestCodexHookBinding(request, event, defaultTestCodexHookContract)
+		}
+		reply := httptest.NewRecorder()
+		api.handleAgentHook(connector).ServeHTTP(reply, request)
+		if reply.Code != http.StatusBadRequest {
+			t.Fatalf("the event was answered %d: %s", reply.Code, reply.Body.String())
+		}
+		events, err := api.store.ListEvents(10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rejected := slices.DeleteFunc(events, func(e audit.Event) bool { return e.Structured["result"] != "rejected" })
+		if len(rejected) != 1 {
+			t.Fatalf("%d rejection rows, want one: %+v", len(rejected), rejected)
+		}
+		return reply.Body.String(), rejected[0].Structured["steering_ids"]
+	}
+	enterprise := func(profile string) func(*config.Config) {
+		return func(cfg *config.Config) {
+			cfg.DeploymentMode = managed.DeploymentModeManagedEnterprise
+			cfg.Enterprise.Profile = profile
+		}
+	}
+	const unbound = "Codex stdin event does not match installer-bound event"
+	for _, tc := range []struct {
+		name, event, body string
+		// cause is the error of the refusal, by connector.
+		cause map[string]string
+	}{
+		{"null tool name", "PreToolUse", `{"hook_event_name":"PreToolUse","cwd":"/repo","tool_name":null,"tool_input":{"command":"ls"}}`,
+			map[string]string{"codex": "malformed hook event: invalid_field_type", "claudecode": "malformed hook event: invalid_field_type"}},
+		{"repeated tool input", "PostToolUse", `{"hook_event_name":"PostToolUse","cwd":"/repo","tool_name":"Bash","tool_input":{"command":"ls"},"tool_input":{"command":"pwd"}}`,
+			map[string]string{"codex": "malformed hook event: ambiguous_json", "claudecode": "malformed hook event: ambiguous_json"}},
+		{"repeated prompt", "UserPromptSubmit", `{"hook_event_name":"UserPromptSubmit","cwd":"/repo","prompt":"list files","prompt":"show files"}`,
+			map[string]string{"codex": "malformed hook event: ambiguous_json", "claudecode": "malformed hook event: ambiguous_json"}},
+		{"no event name", "PreToolUse", `{"cwd":"/repo","tool_name":"Bash","tool_input":{"command":"ls"}}`,
+			map[string]string{"codex": unbound, "claudecode": "malformed hook event: missing_event", "cursor": "malformed hook event: missing_event"}},
+		{"another event than the bound one", "PreToolUse", `{"hook_event_name":"PostToolUse","cwd":"/repo","tool_name":"Bash","tool_input":{"command":"ls"}}`,
+			map[string]string{"codex": unbound}},
+	} {
+		for connector, cause := range tc.cause {
+			t.Run(tc.name+"/"+connector, func(t *testing.T) {
+				plain := fmt.Sprintf(`{"error":%q,"reason":%q}`+"\n", cause, hookexec.MalformedHookPayloadReason)
+				for name, unsteered := range map[string]struct {
+					enabled   bool
+					configure func(*config.Config)
+				}{
+					"steering off":          {},
+					"Secure Client":         {true, enterprise(managed.ProfileSecureClient)},
+					"standalone enterprise": {true, enterprise(managed.ProfileStandalone)},
+				} {
+					if got, ids := refuse(t, connector, tc.event, tc.body, unsteered.enabled, unsteered.configure); got != plain || ids != nil {
+						t.Errorf("%s: refusal %s whose row names %v, want %s", name, got, ids, plain)
+					}
+				}
+
+				invalid, wantIDs := refuse(t, connector, tc.event, `{"hook_event_name":`, true, nil)
+				if steered := strings.Contains(invalid, hookexec.RefusalSteeringField); steered != steeredHookConnectors[connector] || steered != (wantIDs != nil) {
+					t.Fatalf("control: invalid JSON got %s, and its row names %v", invalid, wantIDs)
+				}
+				want := strings.Replace(invalid, "invalid JSON body", cause, 1)
+				if got, ids := refuse(t, connector, tc.event, tc.body, true, nil); got != want || !jsonEqual(t, ids, wantIDs) {
+					t.Errorf("refusal %s whose row names %v, want %s and %v", got, ids, want, wantIDs)
+				}
+			})
+		}
 	}
 }
