@@ -18,12 +18,14 @@ Seven views, in navigation order (keys ``1``-``7``):
    change them.
 2. **Opt-in packs**: the deterministic protection packs for one scope (``s``
    cycles the scope); Space or Enter turns one on or off.
-3. **Chains**: the bounded tool-call chains, grouped by domain (read-only).
-4. **Rule families**: the rule files of the scope's effective pack.
-5. **Policies**: the named security policies (``policy activate``); ``b`` /
+3. **Steering**: what a blocked agent is told to do instead, for one scope;
+   Space or Enter turns an entry on or off, ``t`` the scope's steering.
+4. **Chains**: the bounded tool-call chains, grouped by domain (read-only).
+5. **Rule families**: the rule files of the scope's effective pack.
+6. **Policies**: the named security policies (``policy activate``); ``b`` /
    ``a`` change the highlighted policy's block and alert levels.
-6. **Rule packs**: the guardrail rule pack per scope (``guardrail use-pack``).
-7. **Sandbox packs**: the sandbox policy packs, read-only.
+7. **Rule packs**: the guardrail rule pack per scope (``guardrail use-pack``).
+8. **Sandbox packs**: the sandbox policy packs, read-only.
 
 A tool call's block and alert levels come from ``guardrail.block_at`` /
 ``alert_at`` (the connector's own value, else the global one), else from the
@@ -49,11 +51,19 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from defenseclaw.config_inspect import (
+    ConfigInspectError,
+    SteeringEntryView,
+    SteeringReport,
+    SteeringScope,
+    decode_steering,
+)
 from defenseclaw.policy_catalog import ScopeLevels, level_value, policy_root, resolve_levels
 
 POLICY_VIEWS: tuple[str, ...] = (
     "posture",
     "optin",
+    "steering",
     "chains",
     "families",
     "policies",
@@ -64,6 +74,7 @@ POLICY_VIEWS: tuple[str, ...] = (
 VIEW_TITLES = {
     "posture": "Posture",
     "optin": "Opt-in packs",
+    "steering": "Steering",
     "chains": "Chains",
     "families": "Rule families",
     "policies": "Policies",
@@ -74,13 +85,13 @@ VIEW_TITLES = {
 VIEW_SHORT_TITLES = {
     "posture": "Posture",
     "optin": "Opt-in",
+    "steering": "Steering",
     "chains": "Chains",
-    "families": "Families",
+    "families": "Rules",
     "policies": "Policies",
     "packs": "Packs",
     "sandbox_packs": "Sandbox",
 }
-VIEW_KEYS = {str(index): view for index, view in enumerate(POLICY_VIEWS, start=1)}
 
 # Sandbox packs: the gateway's packs.DefaultPack.
 DEFAULT_SANDBOX_PACK = "open"
@@ -462,6 +473,23 @@ def protection_intent(name: str, *, enable: bool, connector: str = "") -> Policy
     )
 
 
+def steering_intent(*, enable: bool, entry: str = "", connector: str = "") -> PolicyCommandIntent:
+    """``guardrail steer enable|disable [ID] [--connector C]``: a scope's steering, or one entry of it."""
+    verb = "enable" if enable else "disable"
+    # Literal argv per verb, so scripts/gap_audit.py sees both commands.
+    args: tuple[str, ...] = ("guardrail", "steer", "enable") if enable else ("guardrail", "steer", "disable")
+    if entry:
+        args = (*args, entry)
+    if connector:
+        args = (*args, "--connector", connector)
+    scope = f" for {connector}" if connector else ""
+    return PolicyCommandIntent(
+        label=" ".join(part for part in ("guardrail steer", verb, entry) if part) + scope,
+        args=args,
+        hint=f"Turn {entry or 'steering'} {'on' if enable else 'off'}{scope or ' for every connector'}.",
+    )
+
+
 # ---------------------------------------------------------------------------
 # Tool-call levels (guardrail.block_at / alert_at)
 # ---------------------------------------------------------------------------
@@ -736,6 +764,52 @@ def decode_sandbox_packs(text: str) -> list[SandboxPackRow]:
 
 
 # ---------------------------------------------------------------------------
+# Steering (``defenseclaw guardrail steer list --json``)
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class SteeringRow:
+    """One Steering row: an entry, the session note, or an ID the gateway only reports a problem with.
+
+    Only an ``entry`` can be turned on or off.
+    """
+
+    title: str
+    text: str
+    state: str
+    entry: SteeringEntryView | None = None
+    notices: tuple[str, ...] = ()
+
+
+def steering_rows(report: SteeringReport) -> tuple[SteeringRow, ...]:
+    """The session note when there is one, the entries, then problems of IDs without an entry."""
+    notices: dict[str, list[str]] = {}
+    for notice in (*report.invalid, *report.warnings):
+        notices.setdefault(notice.id, []).append(notice.reason)
+    rows = []
+    if report.session_note:
+        rows.append(SteeringRow("Session note", "Sent once, when a session starts", "● on"))
+    for entry in report.entries:
+        problems = tuple(notices.pop(entry.id, ()))
+        state = ("● on" if entry.on else "○ off") + (" !" if problems else "")
+        rows.append(SteeringRow(entry.id, entry.instead or "-", state, entry, problems))
+    # Without an ID the reason names the place in the list.
+    rows.extend(SteeringRow(sid or "(no ID)", why[0], "! check", None, tuple(why)) for sid, why in notices.items())
+    return tuple(rows)
+
+
+def _steering_error(stdout: str, stderr: str, returncode: int) -> str:
+    """The one line a failed ``steer list --json`` gives: its JSON message, else its last error line."""
+    try:
+        message = json.loads(stdout).get("message")
+    except (ValueError, AttributeError):
+        message = ""
+    lines = stderr.strip().splitlines()
+    return str(message or (lines[-1] if lines else f"Can't read the steering: exit {returncode}."))
+
+
+# ---------------------------------------------------------------------------
 # Protection center inputs
 # ---------------------------------------------------------------------------
 
@@ -839,8 +913,9 @@ class PolicyPanelAction:
     ``toggle_mode``, ``pick_block``, ``pick_alert`` (tool-call levels),
     ``pick_hilt`` (``connector`` = the scope), ``pick_policy_block`` /
     ``pick_policy_alert`` (``policy`` = the highlighted policy's LLM-traffic
-    level) or ``toggle_protection`` (``pack`` and ``enable``, ``connector`` =
-    the scope).
+    level), ``toggle_protection`` (``pack`` and ``enable``, ``connector`` =
+    the scope), ``load_steering`` (the shown scope's) or ``toggle_steering``
+    (``entry`` = one entry, "" = the scope's switch, ``enable``, ``connector``).
     """
 
     kind: str
@@ -850,6 +925,7 @@ class PolicyPanelAction:
     intent: PolicyCommandIntent | None = None
     pack: str = ""
     enable: bool = False
+    entry: str = ""
 
     @property
     def handled(self) -> bool:
@@ -860,7 +936,7 @@ class PolicyPanelAction:
 POLICY_KEYMAP: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     (
         "←/→ or [ ]",
-        "Previous / next view: Posture · Opt-in packs · Chains · Rule families · Policies · Rule packs · Sandbox packs",
+        "Previous / next view: Posture · Opt-in packs · Steering · Chains · Rule families · Policies · Rule packs · Sandbox packs",
         POLICY_VIEWS,
     ),
     ("j/k or Up/Down", "Move in the view", POLICY_VIEWS),
@@ -870,7 +946,13 @@ POLICY_KEYMAP: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ("h", "Posture: human approval for the highlighted scope", ("posture",)),
     ("p", "Posture: switch the highlighted scope's rule pack", ("posture",)),
     ("Space / Enter", "Opt-in packs: turn the pack on or off for the scope", ("optin",)),
-    ("s", "Opt-in packs, Rule families: next scope (global, then each connector)", ("optin", "families")),
+    ("Space / Enter", "Steering: turn the highlighted entry on or off for the scope", ("steering",)),
+    ("t", "Steering: turn steering on or off for the scope (blocks stay the same)", ("steering",)),
+    (
+        "s",
+        "Opt-in packs, Steering, Rule families: next scope (global, then each connector)",
+        ("optin", "steering", "families"),
+    ),
     ("Enter", "Policies: pick and activate a policy · Rule packs: switch a pack", ("policies", "packs")),
     ("i / Enter", "Details of the highlighted row (Enter on Posture, Chains, Families)", POLICY_VIEWS),
     ("PgUp/PgDn", "Scroll the details when they sit under the table", POLICY_VIEWS),
@@ -879,14 +961,15 @@ POLICY_KEYMAP: tuple[tuple[str, str, tuple[str, ...]], ...] = (
 )
 
 
-def policy_keymap_rows(sandbox_supported: bool = True) -> tuple[tuple[str, str, tuple[str, ...]], ...]:
-    """:data:`POLICY_KEYMAP` for this platform (no sandbox view where it is unsupported)."""
-    views = POLICY_VIEWS if sandbox_supported else POLICY_VIEWS[:-1]
+def policy_keymap_rows(views: tuple[str, ...] = POLICY_VIEWS) -> tuple[tuple[str, str, tuple[str, ...]], ...]:
+    """:data:`POLICY_KEYMAP` for the views this install has (:meth:`PoliciesPanelModel.views`)."""
     rows = []
     for keys, what, key_views in POLICY_KEYMAP:
-        if not sandbox_supported:
-            what = what.replace(" · Sandbox packs", "")
-        rows.append((keys, what, tuple(view for view in key_views if view in views)))
+        for view in POLICY_VIEWS:
+            if view not in views:
+                what = what.replace(f" · {VIEW_TITLES[view]}", "").replace(f", {VIEW_TITLES[view]}", "")
+        if kept := tuple(view for view in key_views if view in views):
+            rows.append((keys, what, kept))
     return tuple(rows)
 
 
@@ -897,6 +980,8 @@ def policies_keys_hint(view: str, *, sandbox_supported: bool = True) -> str:
         return f"KEYS  m mode | b block at | a alert at | h approval | p rule pack | {views}"
     if view == "optin":
         return f"KEYS  Space turn on/off | s scope | i details | r refresh | {views}"
+    if view == "steering":
+        return f"KEYS  Space entry on/off | t steering on/off | s scope | i details | {views}"
     if view == "chains":
         return f"KEYS  j/k move | i details | r refresh | {views} | read-only"
     if view == "families":
@@ -913,6 +998,8 @@ class PoliciesPanelModel:
 
     def __init__(self, *, sandbox_supported: bool = True) -> None:
         self.sandbox_supported = sandbox_supported
+        # A managed device never steers, so it has no Steering view.
+        self.steering_supported = True
         self.view = "posture"
         self.cursors = {view: 0 for view in POLICY_VIEWS}
         # The posture row and the opt-in/families scope chip are one choice.
@@ -930,6 +1017,11 @@ class PoliciesPanelModel:
         self.sandbox_error = ""
         self.sandbox_packs: tuple[SandboxPackRow, ...] = ()
         self.sandbox_active = DEFAULT_SANDBOX_PACK
+        # Steering, by the ``--connector`` it was read with ("" = global).
+        self.steering: dict[str, SteeringReport] = {}
+        self.steering_errors: dict[str, str] = {}
+        # Reads that no change has outdated; the others stay on screen until the next read.
+        self.steering_current: set[str] = set()
         # Protection center.
         self.postures: tuple[Any, ...] = ()
         self.posture_error = ""
@@ -1038,6 +1130,26 @@ class PoliciesPanelModel:
         except ValueError as exc:
             self.set_sandbox_error(str(exc))
 
+    def apply_steering_output(self, connector: str, returncode: int, stdout: str, stderr: str = "") -> None:
+        """What ``guardrail steer list --json [--connector C]`` answered."""
+        if returncode != 0:
+            self.set_steering_error(connector, _steering_error(stdout, stderr, returncode))
+            return
+        try:
+            report = decode_steering(json.loads(stdout))
+        except (ValueError, ConfigInspectError) as exc:
+            self.set_steering_error(connector, f"Can't read the steering: {exc}.")
+            return
+        self.steering[connector] = report
+        self.steering_errors.pop(connector, None)
+        self.steering_current.add(connector)
+        self._clamp()
+
+    def set_steering_error(self, connector: str, message: str) -> None:
+        """A failed read keeps the last good rows, and waits for a refresh."""
+        self.steering_errors[connector] = message
+        self.steering_current.add(connector)
+
     def apply_secret_flow(self, hits: Iterable[Mapping[str, Any]], tracked: int = 0) -> None:
         self.secret_flow_hits = tuple(dict(h) for h in hits)
         self.secret_flow_tracked = int(tracked)
@@ -1098,9 +1210,11 @@ class PoliciesPanelModel:
     # ---- queries ----------------------------------------------------------
 
     def views(self) -> tuple[str, ...]:
-        if self.sandbox_supported:
-            return POLICY_VIEWS
-        return tuple(view for view in POLICY_VIEWS if view != "sandbox_packs")
+        missing = {
+            *(() if self.sandbox_supported else ("sandbox_packs",)),
+            *(() if self.steering_supported else ("steering",)),
+        }
+        return tuple(view for view in POLICY_VIEWS if view not in missing)
 
     @property
     def cursor(self) -> int:
@@ -1342,6 +1456,65 @@ class PoliciesPanelModel:
             return None
         return self.protection[self.cursors["optin"]]
 
+    # Steering ---------------------------------------------------------------
+
+    def steering_connector(self) -> str:
+        """The ``--connector`` the scope's steering is read and changed with ("" = global)."""
+        return self.command_connector(self.selected_scope())
+
+    def needs_steering(self) -> bool:
+        """The Steering view is open and its scope has not been read since the last change."""
+        return self.view == "steering" and self.steering_connector() not in self.steering_current
+
+    def steering_report(self) -> SteeringReport | None:
+        return self.steering.get(self.steering_connector())
+
+    def steering_error(self) -> str:
+        return self.steering_errors.get(self.steering_connector(), "")
+
+    def unsteered_text(self) -> str:
+        """Why the scope has no steering: the gateway does not steer its connector ("" when it does)."""
+        report, connector = self.steering_report(), self.connector_of(self.selected_scope())
+        if report is None or not connector or connector in report.steered_connectors:
+            return ""
+        return f"DefenseClaw doesn't steer {connector}"
+
+    def steering_switch(self, connector: str | None = None) -> SteeringScope | None:
+        """The scope's own steering switch, or the shown connector's."""
+        report = self.steering_report()
+        name = self.connector_of(self.selected_scope()) if connector is None else connector
+        rows = report.scopes if report is not None else ()
+        return next((row for row in rows if (row.connector, row.profile) == (name, "")), None)
+
+    def steering_is_on(self) -> bool:
+        switch = self.steering_switch()
+        return switch is not None and switch.on
+
+    def steering_table_rows(self) -> tuple[SteeringRow, ...]:
+        report = self.steering_report()
+        return steering_rows(report) if report is not None and not self.unsteered_text() else ()
+
+    def selected_steering(self) -> SteeringRow | None:
+        rows = self.steering_table_rows()
+        if self.view != "steering" or not rows:
+            return None
+        return rows[min(self.cursors["steering"], len(rows) - 1)]
+
+    def steering_set_separately(self, connector: str, enable: bool) -> tuple[str, ...]:
+        """The narrower scopes that keep their own switch, set the other way."""
+        report = self.steering_report()
+        return tuple(
+            " ".join(part for part in (row.connector, row.profile and f"profile {row.profile}") if part)
+            for row in (report.scopes if report is not None else ())
+            if (row.connector, row.profile) != (connector, "")
+            and connector in {"", row.connector}
+            and row.set is (not enable)
+        )
+
+    def steering_source(self, entry: SteeringEntryView) -> str:
+        """Who wrote an entry: ``built-in``, ``custom-pack``, ``global`` or the connector."""
+        return self.steering_connector() if entry.source == "connector" else entry.source
+
     def scope_families(self, row: object | None = None) -> tuple[Any, ...]:
         row = row if row is not None else self.selected_scope()
         if row is None:
@@ -1383,6 +1556,8 @@ class PoliciesPanelModel:
             return len(self.postures)
         if view == "optin":
             return len(self.protection)
+        if view == "steering":
+            return len(self.steering_table_rows())
         if view == "chains":
             return len(self.chain_rows())
         if view == "families":
@@ -1427,12 +1602,15 @@ class PoliciesPanelModel:
     def select_view(self, view: str) -> PolicyPanelAction:
         """Open ``view`` (a nav click, or Left/Right)."""
         if view not in self.views():
-            return PolicyPanelAction("hint", hint="Sandbox packs are available on Linux and macOS only.")
+            why = "are available on Linux and macOS only" if view == "sandbox_packs" else "is not available here"
+            return PolicyPanelAction("hint", hint=f"{VIEW_TITLES[view]} {why}.")
         self.set_view(view)
         if view == "sandbox_packs" and not self.sandbox_loaded:
             return PolicyPanelAction("load_sandbox_packs")
         if view == "chains" and not self.secret_flow_loaded:
             return PolicyPanelAction("load_secret_flow")
+        if self.needs_steering():
+            return PolicyPanelAction("load_steering")
         return PolicyPanelAction("render")
 
     def handle_key(self, key: str) -> PolicyPanelAction:
@@ -1465,6 +1643,14 @@ class PoliciesPanelModel:
         if view == "optin":
             if key in {"space", "enter"}:
                 return self._toggle_protection()
+            if key == "s":
+                return self._next_scope()
+            return PolicyPanelAction("none")
+        if view == "steering":
+            if key in {"space", "enter"}:
+                return self._toggle_steering_entry()
+            if key == "t":
+                return self._toggle_steering()
             if key == "s":
                 return self._next_scope()
             return PolicyPanelAction("none")
@@ -1534,13 +1720,45 @@ class PoliciesPanelModel:
             enable=name not in self.scope_protection(row),
         )
 
+    def _steering_refusal(self) -> PolicyPanelAction | None:
+        """The hint that answers a steering key while the scope's steering can't be changed."""
+        if self.steering_report() is None:
+            return PolicyPanelAction("hint", hint="The scope's steering is not loaded; press r to read it.")
+        if self.unsteered_text():
+            return PolicyPanelAction("hint", hint=f"{self.unsteered_text()}.")
+        return None
+
+    def _toggle_steering(self) -> PolicyPanelAction:
+        if refusal := self._steering_refusal():
+            return refusal
+        connector = self.steering_connector()
+        switch = self.steering_switch(connector)
+        # A set value decides, not what applies: a managed policy can hold steering off.
+        on = switch is not None and (switch.on if switch.set is None else switch.set)
+        return PolicyPanelAction("toggle_steering", connector=connector, enable=not on)
+
+    def _toggle_steering_entry(self) -> PolicyPanelAction:
+        if refusal := self._steering_refusal():
+            return refusal
+        row, connector = self.selected_steering(), self.steering_connector()
+        if row is None:
+            return PolicyPanelAction("hint", hint="The scope has no steering entries.")
+        if row.entry is None:
+            what = "The session note follows its entries; turn those on or off."
+            if row.notices:
+                what = f"The gateway can't use {row.title}; change it with defenseclaw guardrail steer add or remove."
+            return PolicyPanelAction("hint", hint=what)
+        if connector and not row.entry.on and row.entry.source == "global":
+            return PolicyPanelAction("hint", hint=f"{row.title} is off for every connector; turn it on in global (s).")
+        return PolicyPanelAction("toggle_steering", connector=connector, entry=row.title, enable=not row.entry.on)
+
     def _next_scope(self) -> PolicyPanelAction:
         if len(self.postures) < 2:
             return PolicyPanelAction("hint", hint="There is only one scope.")
         self.scope_index = (self.scope_index + 1) % len(self.postures)
         self.detail_open = False
         self._clamp()
-        return PolicyPanelAction("render")
+        return PolicyPanelAction("load_steering" if self.needs_steering() else "render")
 
     def _toggle_detail(self) -> PolicyPanelAction:
         if not self.row_count():
@@ -1586,6 +1804,8 @@ class PoliciesPanelModel:
             if not self.sandbox_loaded:
                 return "Loading sandbox packs…"
             return f"New sandboxes use the {self.sandbox_active} pack (sandbox.pack); change it in Setup."
+        if view == "steering":
+            return self._steering_headline()
         if self.error:
             return f"Could not read policies: {self.error}"
         if view in {"posture", "optin", "families", "chains"} and self.posture_error:
@@ -1626,6 +1846,21 @@ class PoliciesPanelModel:
         own = f" · {overrides} connector{'s' if overrides != 1 else ''} with their own" if overrides else ""
         return f"{policy} · rule pack {pack}{own}"
 
+    def _steering_headline(self) -> str:
+        if self.steering_error():
+            return self.steering_error()
+        report, scope = self.steering_report(), f"Scope: {self.scope_name() or 'global'} ▾  ·  "
+        if report is None:
+            return scope + "loading steering…"
+        if self.unsteered_text():
+            return scope + self.unsteered_text()
+        on = sum(entry.on for entry in report.entries)
+        problems = sum(bool(row.notices) for row in self.steering_table_rows())
+        return (
+            f"{scope}steering {'on' if self.steering_is_on() else 'off'}  ·  {on} of {len(report.entries)} entries on"
+            + (f"  ·  {problems} to check" if problems else "")
+        )
+
     def empty_state(self) -> str:
         if self.row_count():
             return ""
@@ -1634,6 +1869,10 @@ class PoliciesPanelModel:
             return "" if self.pack_error else "No rule packs found."
         if view == "sandbox_packs":
             return "" if not self.sandbox_loaded or self.sandbox_error else "No sandbox packs found."
+        if view == "steering":
+            if self.steering_report() is None or self.steering_error() or self.unsteered_text():
+                return ""
+            return "No steering entries. Write one with: defenseclaw guardrail steer add"
         if self.loading or not self.loaded or self.error:
             return ""
         if view in {"posture", "optin", "families", "chains"} and self.posture_error:
@@ -1648,17 +1887,12 @@ class PoliciesPanelModel:
             return "The chain catalog was not found in this install."
         return "No named policies found. Create one with: defenseclaw policy create NAME"
 
-    def view_switcher(self) -> tuple[tuple[str, str, bool], ...]:
-        """``(key, short title, active)`` for the one-line switcher."""
-        return tuple(
-            (str(index), VIEW_SHORT_TITLES[view], view == self.view) for index, view in enumerate(self.views(), start=1)
-        )
-
     def nav_entries(self) -> tuple[tuple[str, str, str, bool], ...]:
         """``(view, title, badge, active)`` for the navigation list."""
         badges = {
             "posture": str(len(self.postures)) if self.postures else "",
             "optin": f"{len(self.protection_in_use())}/{self.protection_total()}" if self.protection_total() else "",
+            "steering": self._steering_badge(),
             "chains": str(len(self.chains)) if self.chains else "",
             "families": str(len(self.scope_families())) if self.scope_families() else "",
             "policies": str(len(self.policies)) if self.policies else "",
@@ -1666,6 +1900,12 @@ class PoliciesPanelModel:
             "sandbox_packs": str(len(self.sandbox_packs)) if self.sandbox_packs else "",
         }
         return tuple((view, VIEW_TITLES[view], badges[view], view == self.view) for view in self.views())
+
+    def _steering_badge(self) -> str:
+        report = self.steering_report()
+        if report is None or self.unsteered_text():
+            return ""
+        return f"{sum(entry.on for entry in report.entries)}/{len(report.entries)}"
 
     def data_table_columns(self, width: int = 0) -> tuple[str, ...]:
         """Column titles for a table ``width`` characters wide (0 = unknown, narrow)."""
@@ -1686,6 +1926,8 @@ class PoliciesPanelModel:
             return self._posture_table(width)
         if view == "optin":
             return self._protection_table(width)
+        if view == "steering":
+            return self._steering_table(width)
         if view == "chains":
             return self._chain_table(width)
         if view == "families":
@@ -1761,6 +2003,26 @@ class PoliciesPanelModel:
             columns = ("Pack", "Rules", "State")
         else:
             columns = ("Pack", "State")
+        return columns, tuple(rows)
+
+    def _steering_table(self, width: int) -> tuple[tuple[str, ...], tuple[tuple[str, ...], ...]]:
+        # The state is "● on" to "○ off !"; each column has two cells of padding.
+        rows = []
+        for row in self.steering_table_rows():
+            source = self.steering_source(row.entry) if row.entry is not None else ""
+            if width >= 90:
+                room = width - 26 - 11 - 7 - 8
+                rows.append((fit(row.title, 26), fit(row.text, room), fit(source, 11), row.state))
+            elif width >= 53:
+                rows.append((fit(row.title, 22), fit(row.text, width - 22 - 7 - 6), row.state))
+            else:
+                rows.append((fit(row.title, max(8, width - 7 - 4)), row.state))
+        if width >= 90:
+            columns: tuple[str, ...] = ("Entry", "What the agent is told to do instead", "From", "State")
+        elif width >= 53:
+            columns = ("Entry", "What the agent is told to do instead" if width >= 71 else "Told to do instead", "State")
+        else:
+            columns = ("Entry", "State")
         return columns, tuple(rows)
 
     def _chain_table(self, width: int) -> tuple[tuple[str, ...], tuple[tuple[str, ...], ...]]:
@@ -1902,6 +2164,8 @@ class PoliciesPanelModel:
             return self._posture_aside(compact=compact)
         if view == "optin":
             return self._protection_aside()
+        if view == "steering":
+            return self._steering_aside(compact=compact)
         if view == "chains":
             return self._chain_aside()
         if view == "families":
@@ -1997,6 +2261,33 @@ class PoliciesPanelModel:
                 "  " + " · ".join(part for part in (rule.id, rule.severity, rule.title) if part) for rule in rules
             )
         return title, tuple(lines)
+
+    def _steering_aside(self, *, compact: bool = False) -> tuple[str, tuple[str, ...]]:
+        """The exact text of the highlighted row, then how to reword it and where it comes from."""
+        row, report = self.selected_steering(), self.steering_report()
+        if row is None or report is None:
+            return "", ()
+        # The short pane shows four lines, and most texts need more.
+        more = " · PgDn for more" if compact else ""
+        if row.entry is None:
+            lines = list(row.notices) or [f"Every new {report.new_session} is told:", *report.session_note.splitlines()]
+            return row.title + more, tuple(lines)
+        entry, connector = row.entry, self.steering_connector()
+        if not entry.on:
+            lines = ["Turned off: a blocked agent is told nothing by this entry."]
+        elif entry.block_text:
+            lines = [f"A blocked agent is told: {entry.block_text}"]
+        else:
+            lines = [report.advice(entry)]
+        if not self.steering_is_on():
+            lines.append("Steering is off for this scope, so no agent is told this yet (t turns it on).")
+        lines.extend(f"Check: {notice}" for notice in row.notices)
+        scope = f" --connector {connector}" if connector else ""
+        lines.append(f"Reword it: defenseclaw guardrail steer add {entry.id} --instead TEXT{scope}")
+        lines.append(f"From: {self.steering_source(entry)}")
+        if entry.finding_pattern:
+            lines.append(f"Rules: {entry.finding_pattern}")
+        return f"{entry.id} · {'on' if entry.on else 'off'}{more}", tuple(lines)
 
     def _chain_aside(self) -> tuple[str, tuple[str, ...]]:
         chain = self.selected_chain()
@@ -2124,7 +2415,6 @@ __all__ = [
     "PROTECTED_CONTEXT",
     "TOOL_ALERT_LEVELS",
     "TOOL_BLOCK_LEVELS",
-    "VIEW_KEYS",
     "VIEW_SHORT_TITLES",
     "VIEW_TITLES",
     "LevelChange",
@@ -2135,6 +2425,7 @@ __all__ = [
     "PolicyCommandIntent",
     "PolicyPanelAction",
     "SandboxPackRow",
+    "SteeringRow",
     "activate_intent",
     "actions_weaken",
     "chain_display_rows",
@@ -2167,6 +2458,8 @@ __all__ = [
     "protection_claim",
     "protection_intent",
     "severity_actions",
+    "steering_intent",
+    "steering_rows",
     "threshold_intent",
     "threshold_rank",
     "threshold_weakens",

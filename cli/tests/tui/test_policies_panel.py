@@ -113,7 +113,7 @@ async def test_activate_strict_from_the_policies_view(tmp_path, monkeypatch) -> 
         assert app.overview_model.active_policy is DEFAULT
         await pilot.press("P")
         assert app.active_panel == "policies"
-        await pilot.press(*["right"] * 4, "down", "down", "enter")  # Policies view, strict → picker
+        await pilot.press(*["right"] * 5, "down", "down", "enter")  # Policies view, strict → picker
         await pilot.press("enter")  # choose strict
         await pilot.press("enter")  # consequence: activate
         await until(pilot, lambda: bool(runs))
@@ -126,13 +126,14 @@ async def test_switch_one_connectors_rule_pack_to_strict(tmp_path, monkeypatch) 
     app, _reads, captured, runs = policies_app(tmp_path, monkeypatch)
     async with app.run_test(size=(80, 24)) as pilot:
         await until(pilot, lambda: app.policy_model.loaded)
-        await pilot.press("P", *["right"] * 5, "down", "enter")  # Rule packs, the codex row → scope preselected
+        await pilot.press("P", *["right"] * 6, "down", "enter")  # Rule packs, the codex row → scope preselected
         await pilot.press("enter")  # keep codex
         await pilot.press("2", "enter")  # strict → validate
-        await until(pilot, lambda: bool(captured))
+        await until(pilot, lambda: any("validate-pack" in args for _binary, args in captured))
         await pilot.press("enter")  # consequence: use
         await until(pilot, lambda: bool(runs))
-    assert captured == [("defenseclaw", ("guardrail", "validate-pack", "/p/guardrail/strict", "--json"))]
+    validated = [call for call in captured if "steer" not in call[1]]  # the keys passed the Steering view
+    assert validated == [("defenseclaw", ("guardrail", "validate-pack", "/p/guardrail/strict", "--json"))]
     assert runs == [("defenseclaw", ("guardrail", "use-pack", "strict", "--connector", "codex"))]
 
 

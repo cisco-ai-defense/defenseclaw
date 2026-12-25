@@ -426,10 +426,11 @@ def steering_report(
         payload = json.loads(completed.stdout)
     except (TypeError, json.JSONDecodeError) as exc:
         raise ConfigInspectError(older) from exc
-    return _decode_steering(payload)
+    return decode_steering(payload)
 
 
-def _decode_steering(payload: Any) -> SteeringReport:
+def decode_steering(payload: Any) -> SteeringReport:
+    """The parsed answer of ``rulepack steering --json``, which ``guardrail steer list --json`` prints on."""
     if not isinstance(payload, dict) or payload.get("wire_version") != STEERING_WIRE_VERSION:
         raise ConfigInspectError("defenseclaw-gateway steering protocol is incompatible; run defenseclaw upgrade")
 
