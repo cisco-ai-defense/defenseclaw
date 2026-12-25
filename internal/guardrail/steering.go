@@ -398,7 +398,7 @@ func compileSteeringIndex(rp *RulePack) *SteeringIndex {
 		seen[entry.ID] = true
 		index.entries = append(index.entries, steeringMatcher{entry: entry, pattern: pattern})
 		if entry.Preventive {
-			lines = append(lines, sessionNoteLine{position: entry.position, id: entry.ID, text: sessionNoteLineOf(entry), advice: pattern == nil})
+			lines = append(lines, sessionNoteLine{position: entry.position, id: entry.ID, text: "- " + cmp.Or(entry.Note, entry.Instead), advice: pattern == nil})
 		}
 	}
 	var left []sessionNoteLine
@@ -436,10 +436,6 @@ type sessionNoteLine struct {
 	advice   bool
 }
 
-func sessionNoteLineOf(entry SteeringEntry) string {
-	return "- " + cmp.Or(strings.TrimSpace(entry.Note), strings.TrimSpace(entry.Instead))
-}
-
 // builtinSteeringEntries are the entries of defaults/steering.yaml.
 var builtinSteeringEntries = sync.OnceValue(func() []SteeringEntry {
 	cfg, err := decodeEmbeddedYAML[SteeringConfig](SteeringFile)
@@ -449,25 +445,10 @@ var builtinSteeringEntries = sync.OnceValue(func() []SteeringEntry {
 	return cfg.Entries
 })
 
-// builtinSessionNoteLines maps the ID of each built-in preventive entry to
-// its note line.
-var builtinSessionNoteLines = sync.OnceValue(func() map[string]string {
-	lines := map[string]string{}
-	for _, entry := range builtinSteeringEntries() {
-		if entry.Preventive {
-			lines[entry.ID] = sessionNoteLineOf(entry)
-		}
-	}
-	return lines
-})
-
 // renderSessionNote lays out the note (SessionNote) and returns the IDs of
-// the lines it kept, in index order, and the lines it left out. A built-in
-// line, its ID and text unchanged, is always kept; any other line is kept,
-// in order, only while the note stays within SessionNoteMaxBytes.
+// the lines it kept, in index order, and the lines it left out. A line is
+// kept, in order, only while the note stays within SessionNoteMaxBytes.
 func renderSessionNote(lines []sessionNoteLine) (string, []string, []sessionNoteLine) {
-	builtin := builtinSessionNoteLines()
-	keep := make([]bool, len(lines))
 	var ruledBytes, adviceBytes int
 	size := func() int {
 		total := len(SessionNoteHeader) + ruledBytes + adviceBytes
@@ -486,28 +467,13 @@ func renderSessionNote(lines []sessionNoteLine) (string, []string, []sessionNote
 			ruledBytes += sign * (1 + len(line.text))
 		}
 	}
-	for i, line := range lines {
-		if text, ok := builtin[line.id]; ok && text == line.text {
-			keep[i] = true
-			add(line, 1)
-		}
-	}
 	var left []sessionNoteLine
-	for i, line := range lines {
-		if keep[i] {
-			continue
-		}
+	var ruled, advice, ids []string
+	for _, line := range lines {
 		add(line, 1)
 		if size() > SessionNoteMaxBytes {
 			add(line, -1)
 			left = append(left, line)
-			continue
-		}
-		keep[i] = true
-	}
-	var ruled, advice, ids []string
-	for i, line := range lines {
-		if !keep[i] {
 			continue
 		}
 		ids = append(ids, line.id)
