@@ -172,10 +172,10 @@ def test_posture_is_the_default_view_and_rows_show_each_scopes_tool_call_levels(
     assert rows[0][2:5] == ("CRITICAL", "MEDIUM+", "off")
     # The header names the global scope's levels, which LLM traffic follows too.
     assert model.headline().startswith("Global: blocks CRITICAL, alerts MEDIUM+")
-    assert rows[1][6] == "1/5" and rows[0][6] == "0/5"
+    assert rows[1][6] == "1/5" and rows[0][6] == "0/5" and columns[6:] == ("Opt-in", "St")
     widest = [max(len(c), *(len(r[i]) for r in rows)) for i, c in enumerate(columns)]
     assert sum(widest) + 2 * len(widest) <= 74
-    assert len(model.data_table_rows(160)[0]) == len(model.data_table_columns(160)) == 7
+    assert len(model.data_table_rows(160)[0]) == len(model.data_table_columns(160)) == 8
 
 
 def test_pack_profile_mirrors_the_gateway_folder_name_rule() -> None:

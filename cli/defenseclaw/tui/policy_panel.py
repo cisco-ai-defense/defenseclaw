@@ -30,7 +30,7 @@ protection gets weaker) and then runs the command directly:
 - ``p`` / Enter on a rule pack: ``guardrail use-pack PACK [--connector C]``
 - Space on an opt-in pack: ``guardrail protection enable|disable NAME [--connector C]``
 - Space on a steering entry: ``guardrail steer enable|disable ID [--connector C]``
-- ``t`` on Steering: ``guardrail steer enable|disable [--connector C]``
+- ``t`` on Posture and Steering: ``guardrail steer enable|disable [--connector C]``
 - Enter on a policy: ``policy activate NAME``
 
 The pure state lives in :mod:`defenseclaw.tui.services.policy_state`.
@@ -554,12 +554,19 @@ class PolicyPanelMixin:
             "policies-approval": view == "posture" and scope is not None,
             "policies-rule-pack": view == "posture" and scope is not None and model.global_pack is not None,
             "policies-toggle": (view == "optin" and selectable and scope is not None) or entry is not None,
-            "policies-steering": steering,
+            "policies-steering": steering
+            or (
+                view == "posture"
+                and scope is not None
+                and self._policy_nav_shown()
+                and model.steering_supported
+                and not model.unsteered_text()
+            ),
             "policies-scope": view in {"optin", "steering", "families"} and len(model.postures) > 1,
             "policies-activate": view == "policies" and model.selected_policy() is not None,
             "policies-change-pack": view == "packs" and model.global_pack is not None,
-            # i and Enter open the details too; on a narrow Posture view the
-            # five change buttons need the room.
+            # i and Enter open the details too, and t switches steering; on a
+            # narrow Posture view the five change buttons need the room.
             "policies-details": not self._policy_detail_always()
             and model.row_count() > 0
             and not (view == "posture" and not self._policy_nav_shown()),
@@ -572,8 +579,9 @@ class PolicyPanelMixin:
             self._set_button_label("#policies-toggle", "Turn off" if on else "Turn on")
         if entry is not None:
             self._set_button_label("#policies-toggle", "Turn off" if entry.on else "Turn on")
-        if steering:
-            self._set_button_label("#policies-steering", f"Steering {'off' if model.steering_is_on() else 'on'}")
+        if visible["policies-steering"]:
+            on = model.steering_is_on() if steering else getattr(scope, "steering", False)
+            self._set_button_label("#policies-steering", f"Steering {'off' if on else 'on'}")
 
     def _set_button_label(self, selector: str, label: str) -> None:
         from textual.widgets import Button

@@ -945,6 +945,7 @@ POLICY_KEYMAP: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ("b / a", "Policies: the policy's block / alert level (the active one: every surface)", ("policies",)),
     ("h", "Posture: human approval for the highlighted scope", ("posture",)),
     ("p", "Posture: switch the highlighted scope's rule pack", ("posture",)),
+    ("t", "Posture: turn steering on or off for the scope. Column St: ● on, ○ off, - not steered", ("posture",)),
     ("Space / Enter", "Opt-in packs: turn the pack on or off for the scope", ("optin",)),
     ("Space / Enter", "Steering: turn the highlighted entry on or off for the scope", ("steering",)),
     ("t", "Steering: turn steering on or off for the scope (blocks stay the same)", ("steering",)),
@@ -968,6 +969,8 @@ def policy_keymap_rows(views: tuple[str, ...] = POLICY_VIEWS) -> tuple[tuple[str
         for view in POLICY_VIEWS:
             if view not in views:
                 what = what.replace(f" · {VIEW_TITLES[view]}", "").replace(f", {VIEW_TITLES[view]}", "")
+        if keys == "t" and "steering" not in views:
+            continue
         if kept := tuple(view for view in key_views if view in views):
             rows.append((keys, what, kept))
     return tuple(rows)
@@ -977,7 +980,7 @@ def policies_keys_hint(view: str, *, sandbox_supported: bool = True) -> str:
     """The hint bar's keys for a Policies view (one line at 80 columns)."""
     views = "←/→ view"
     if view == "posture":
-        return f"KEYS  m mode | b block at | a alert at | h approval | p rule pack | {views}"
+        return f"KEYS  m mode | b block | a alert | h approval | p pack | t steering | {views}"
     if view == "optin":
         return f"KEYS  Space turn on/off | s scope | i details | r refresh | {views}"
     if view == "steering":
@@ -1472,9 +1475,11 @@ class PoliciesPanelModel:
     def steering_error(self) -> str:
         return self.steering_errors.get(self.steering_connector(), "")
 
-    def unsteered_text(self) -> str:
+    def unsteered_text(self, row: object | None = None) -> str:
         """Why the scope has no steering: the gateway does not steer its connector ("" when it does)."""
-        report, connector = self.steering_report(), self.connector_of(self.selected_scope())
+        # Any scope's answer names the steered connectors.
+        report = self.steering_report() or next(iter(self.steering.values()), None)
+        connector = self.connector_of(row if row is not None else self.selected_scope())
         if report is None or not connector or connector in report.steered_connectors:
             return ""
         return f"DefenseClaw doesn't steer {connector}"
@@ -1503,6 +1508,9 @@ class PoliciesPanelModel:
     def steering_set_separately(self, connector: str, enable: bool) -> tuple[str, ...]:
         """The narrower scopes that keep their own switch, set the other way."""
         report = self.steering_report()
+        if report is None and not connector:  # Posture shows config.yaml, before anything asked the gateway
+            own = self.own_setting("steering")
+            return tuple(name for name in own if _attr(self.scope_row(name), "steering", False) is not enable)
         return tuple(
             " ".join(part for part in (row.connector, row.profile and f"profile {row.profile}") if part)
             for row in (report.scopes if report is not None else ())
@@ -1688,7 +1696,7 @@ class PoliciesPanelModel:
     def _posture_key(self, key: str) -> PolicyPanelAction:
         if key == "enter":
             return self._toggle_detail()
-        if key not in {"m", "b", "a", "h", "p"}:
+        if key not in {"m", "b", "a", "h", "p"} and not (key == "t" and self.steering_supported):
             return PolicyPanelAction("none")
         row = self.selected_scope()
         if row is None:
@@ -1700,6 +1708,12 @@ class PoliciesPanelModel:
             return PolicyPanelAction("pick_hilt", connector=connector)
         if key == "p":
             return PolicyPanelAction("pick_pack", connector=connector)
+        if key == "t":
+            if self.unsteered_text():
+                return PolicyPanelAction("hint", hint=f"{self.unsteered_text()}.")
+            return PolicyPanelAction(
+                "toggle_steering", connector=self.command_connector(row), enable=not _attr(row, "steering", False)
+            )
         return PolicyPanelAction("pick_block" if key == "b" else "pick_alert", connector=connector)
 
     def _toggle_protection(self) -> PolicyPanelAction:
@@ -1977,7 +1991,33 @@ class PoliciesPanelModel:
             columns = ("Scope", "Mode", "Blocks", "Approval", "Opt-in")
         else:
             columns = ("Scope", "Mode", "Blocks")
+        if self.steering_supported and width >= 55:
+            columns, rows = self._add_steering_column(columns, rows, width)
         return columns, tuple(rows)
+
+    def _add_steering_column(
+        self, columns: tuple[str, ...], rows: list[tuple[str, ...]], width: int
+    ) -> tuple[tuple[str, ...], list[tuple[str, ...]]]:
+        """Whether steering is turned on per scope: words in a wide table, else one mark in the last column."""
+        states = []
+        for row in self.postures:
+            on = _attr(row, "steering", False)
+            if width >= 90:
+                state = "-" if self.unsteered_text(row) else "on" if on else "off"
+                state += " (own)" if self.connector_of(row) and _attr(row, "steering_source") == "override" else ""
+            else:
+                state = "-" if self.unsteered_text(row) else "●" if on else "○"
+            states.append((state,))
+        if width >= 90:
+            columns = (*columns, "Steering")
+        else:
+            # Long scope and pack names fill all 74 columns: then the title of
+            # the opt-in counts gives up three, and no value is cut.
+            cells = [max(len(column), *(len(row[i]) for row in rows)) for i, column in enumerate(columns)] if rows else []
+            if sum(cells) + 2 * len(cells) + len(" St ") > width + 2:
+                columns = (*columns[:-1], "Opt")
+            columns = (*columns, "St")
+        return columns, [(*row, *state) for row, state in zip(rows, states)]
 
     def _protection_table(self, width: int) -> tuple[tuple[str, ...], tuple[tuple[str, ...], ...]]:
         rows = []
@@ -2222,11 +2262,23 @@ class PoliciesPanelModel:
 
         if note := inert_hilt_warning(hilt, block):
             lines.insert(len(lines) - 3 if compact else 1, "Warning: " + note)
+        if self.steering_supported:
+            lines.append(self._steering_line(row))
         protection = self.scope_protection(row)
         if protection:
             titles = [str(_attr(self.protection_pack(name), "title")) or name for name in protection]
             lines.append("Opt-in: " + ", ".join(titles))
         return f"Posture · {scope}", tuple(lines)
+
+    def _steering_line(self, row: object) -> str:
+        """Whether a blocked agent of the scope is told what to do instead."""
+        if self.unsteered_text(row):
+            return f"Steering: {self.unsteered_text(row)}"
+        connector = self.connector_of(row)
+        source = "its own setting" if connector and _attr(row, "steering_source") == "override" else "global setting"
+        # Only the gateway knows which connectors it steers, and this view asks it nothing.
+        shows = "the texts" if self.steering or not connector else f"the texts, and if {connector} is steered"
+        return f"Steering: {'on' if _attr(row, 'steering', False) else 'off'} ({source}); the Steering view shows {shows}"
 
     def _pack_line(self, row: object) -> str:
         pack = str(_attr(row, "pack")) or "-"

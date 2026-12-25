@@ -16,6 +16,7 @@ import asyncio
 import copy
 import json
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -143,6 +144,54 @@ def test_turning_steering_off_is_never_a_red_confirm() -> None:
     assert not any("claudecode" in line for line in steering_change_modal(model, "", "", False).details)
 
 
+def posture_model(*extra) -> PoliciesPanelModel:
+    model = protection_model()
+    on = [replace(row, steering=True) for row in model.postures]
+    on[2] = replace(on[2], steering=False, steering_source="override")
+    model.postures = (*on, *extra)
+    return model
+
+
+def test_posture_marks_the_scopes_with_steering_on() -> None:
+    model = posture_model()
+    assert [row[-1] for row in model.table(72)[1]] == ["●", "●", "○"]
+    assert [row[-1] for row in model.table(120)[1]] == ["on", "on", "off (own)"]
+    model.handle_key("down")
+    assert any(line.startswith("Steering: on (global setting)") for line in model.aside()[1])
+    # Once the gateway has named the connectors it steers, the others are marked.
+    model.apply_steering_output("", 0, wire(steered_connectors=["claudecode"]))
+    assert [row[-1] for row in model.table(72)[1]] == ["●", "-", "○"]
+    assert model.handle_key("t").kind == "hint"
+    model.steering_supported = False
+    assert "St" not in model.table(72)[0] and model.handle_key("t").kind == "none"
+
+
+def test_the_steering_mark_cuts_no_other_posture_value_at_80_columns() -> None:
+    longest = replace(
+        protection_model().postures[1],
+        scope="antigravity", hilt="CRITICAL", pack="acme-finance-pack", block_at="CRITICAL", alert_at="CRITICAL",
+    )  # fmt: skip
+    model = posture_model(longest)
+    columns, rows = model.table(72)
+    model.steering_supported = False
+    assert [row[:-1] for row in rows] == list(model.table(72)[1])
+    assert columns == ("Scope", "Mode", "Blocks", "Alerts", "Approval", "Pack", "Opt", "St")
+    widths = [max(len(column), *(len(row[i]) for row in rows)) + 2 for i, column in enumerate(columns)]
+    assert sum(widths) <= 74
+
+
+def test_t_on_posture_switches_the_scope_and_names_who_keeps_their_own() -> None:
+    model = posture_model()
+    off = model.handle_key("t")
+    assert (off.kind, off.connector, off.enable) == ("toggle_steering", "", False)
+    assert not any("set separately" in line for line in steering_change_modal(model, "", "", False).details)
+    assert any("set separately: claudecode" in line for line in steering_change_modal(model, "", "", True).details)
+    model.handle_key("down")
+    model.handle_key("down")
+    on = model.handle_key("t")
+    assert (on.connector, on.enable) == ("claudecode", True)
+
+
 def test_a_managed_device_has_no_steering_view_and_no_help_for_it(monkeypatch) -> None:
     model = protection_model()
     assert policy_panel.read_policy_catalog(None).steering_supported is True
@@ -188,6 +237,19 @@ async def test_a_key_runs_the_exact_command_and_the_view_reads_again(tmp_path, m
     assert runs == [("defenseclaw", command)]
 
 
+async def test_t_on_posture_runs_the_command_and_asks_the_gateway_nothing(tmp_path, monkeypatch) -> None:
+    app, asked, runs = steering_app(tmp_path, monkeypatch)
+    async with app.run_test(size=(80, 24)) as pilot:
+        await until(pilot, lambda: app.policy_model.loaded)
+        await pilot.press("P", "down")
+        assert "t steering" in screen_text(app)
+        await pilot.press("t", "enter")
+        await until(pilot, lambda: runs)
+        await app.workers.wait_for_complete()
+    assert runs == [("defenseclaw", ("guardrail", "steer", "enable", "--connector", "codex"))]
+    assert asked == []
+
+
 async def test_passing_by_a_scope_or_the_view_reads_nothing(monkeypatch) -> None:
     async def unexpected(*_args):
         raise AssertionError("no read was due")
@@ -213,7 +275,7 @@ async def test_a_gateway_that_does_not_answer_leaves_a_line_and_a_working_panel(
     async with app.run_test(size=(80, 24)) as pilot:
         await until(pilot, lambda: app.policy_model.loaded)
         await pilot.press("P", "right", "right")
-        await app.workers.wait_for_complete()
+        await asyncio.wait_for(app.workers.wait_for_complete(), 10)
         await until(pilot, lambda: "press r to try again" in " ".join(screen_text(app).split()))
         await pilot.press("space", "right")
         assert app.policy_model.view == "chains"
