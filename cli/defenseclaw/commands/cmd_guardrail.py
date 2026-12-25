@@ -5980,8 +5980,8 @@ def steer_list_cmd(
                 ux.echo(f"    {line}")
         click.echo()
         ux.subhead(f"Exact text of one entry: defenseclaw guardrail steer list ID{flags}")
-    if not any(row.on for row in scopes):
-        ux.subhead(f"Steering is off for {where}. Turn it on with: defenseclaw guardrail steer enable{flags}")
+    if off := _steering_off(report, (connector_key, profile_name)):
+        ux.subhead(off)
     if not sid:
         click.echo()
 
@@ -6113,6 +6113,12 @@ def _steering_report(app: AppContext, connector_key: str | None, profile: str | 
         raise
 
 
+def _steering_scope_row(report, scope: _Scope):
+    """The gateway's row for *scope* itself."""
+    name = normalize_connector(scope[0]) if scope[0] else ""
+    return next((row for row in report.scopes if (row.connector, row.profile) == (name, scope[1] or "")), None)
+
+
 def _steering_scopes_within(report, connector_key: str | None, profile: str | None) -> list:
     """The gateway's rows for a scope and the narrower ones in it."""
     name = normalize_connector(connector_key) if connector_key else ""
@@ -6207,8 +6213,7 @@ def _plan_steering_switch(app: AppContext, scope: _Scope, enable: bool, refuse) 
     report = _steering_report(app, *scope, refuse)
     _refuse_unsteered(scope[0] if enable else None, report, refuse)
     state, where = "on" if enable else "off", _scope_words(*scope) if any(scope) else "every steered agent"
-    name = normalize_connector(scope[0]) if scope[0] else ""
-    row = next((r for r in report.scopes if (r.connector, r.profile) == (name, scope[1] or "")), None)
+    row = _steering_scope_row(report, scope)
     if row and (row.on if row.set is None else row.set) is enable:
         others = _steered_otherwise(report, scope, row)
         return _SteeringPlan(f"Steering is already {state} for {where}{_except(others)}; nothing was changed.")
@@ -6253,13 +6258,21 @@ def _plan_entry_change(
     )
 
 
-def _steering_off_warning(report, scope: _Scope) -> list[str]:
-    if any(row.on for row in _steering_scopes_within(report, *scope)):
-        return []
-    return [
-        f"Steering is off for {_scope_words(*scope)}, so no agent is told this yet. "
+def _steering_off(report, scope: _Scope, so: str = "") -> str:
+    """That steering is off for *scope* and where it is still on, else *so*; "" while it is on for *scope*."""
+    own = _steering_scope_row(report, scope)
+    if own is None or own.on:
+        return ""
+    others = _steered_otherwise(report, scope, own)
+    return (
+        f"Steering is off for {_scope_words(*scope)}{_except(others) or so}. "
         f"Turn it on with: defenseclaw guardrail steer enable{_scope_flags(*scope)}"
-    ]
+    )
+
+
+def _steering_off_warning(report, scope: _Scope) -> list[str]:
+    off = _steering_off(report, scope, ", so no agent is told this yet")
+    return [off] if off else []
 
 
 def _plan_entry_switch(app: AppContext, scope: _Scope, sid: str, enable: bool, refuse) -> _SteeringPlan:

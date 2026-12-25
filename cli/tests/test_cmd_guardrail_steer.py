@@ -504,6 +504,12 @@ def test_text_for_a_scope_with_steering_off_says_how_to_turn_it_on(steer) -> Non
     said = steer("add", "STEER-SUDO", "--instead", SUDO_TEXT, "--connector", "claudecode")
     assert "Steering is off for Claude Code" in said
     assert "defenseclaw guardrail steer enable --connector claudecode" in said
+    # A profile can still steer that agent.
+    steer.gateway.wire["scopes"].append({"connector": "claudecode", "profile": "contractors", "set": None, "on": True})
+    apart = "Steering is off for Claude Code, except where it is set separately: Claude Code in profile contractors. Turn it on"
+    assert apart in steer("list", "STEER-SUDO", "--connector", "claudecode")
+    said = steer("add", "STEER-SUDO", "--instead", SUDO_TEXT, "--connector", "claudecode")
+    assert apart in said and "no agent is told" not in said
 
 
 @pytest.mark.parametrize(
