@@ -12,6 +12,7 @@ for current behavior.
 
 ### Added
 - **Preview: Steering tells a blocked agent why and what to do instead (`guardrail.rules.steering_enabled`).** With it on, a blocked Codex or Claude Code tool call tells the agent why and, where there is one, gives an approved alternative. A blocked prompt tells you why. Steering is off by default and never changes what is blocked. You can add, change or turn off entries under `guardrail.rules.steering` in `config.yaml`, or ship your own in a custom pack's `steering.yaml`. A managed or standalone enterprise computer keeps its answers.
+- **Preview: Steering for more agents.** With `guardrail.rules.steering_enabled` on, a blocked tool call now tells Cursor, GitHub Copilot, Devin, Hermes, Antigravity and Kiro why and what to do instead, as it does for Codex and Claude Code. A blocked Cursor or Devin prompt tells the person why, and a blocked Claude Code task (`TaskCreated`) tells the agent. Steering is off by default and never changes what is blocked.
 
 ## [Unreleased] — 1.0.14
 
