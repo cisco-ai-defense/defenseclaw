@@ -831,12 +831,8 @@ func (r *EventRouter) scanInboundPrompt(sessionKey, messageID, model, content st
 	start := time.Now()
 
 	verdict := sessionPromptLocalVerdict(content, ruleGenerationOf(g, ""), localPatternsOf(g))
-	judged := ""
+	steering := generationSteeringIndex(g, "openclaw")
 	if judge != nil {
-		// The judge reads the prompt without steering text it repeats; the
-		// rules read it as sent.
-		steering := generationSteeringIndex(g, "openclaw")
-		judged = withoutSteeringEchoOf(steering, content)
 		// A prompt the local scan blocks is not a task; an OpenClaw chat
 		// message is not known to be the owner's, so it names no scope target.
 		// verdict is the joined-parts verdict (content and, for a block array,
@@ -857,7 +853,7 @@ func (r *EventRouter) scanInboundPrompt(sessionKey, messageID, model, content st
 				defer func() { <-r.judgeSem }()
 				jctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 				defer cancel()
-				if jv := judge.RunJudges(jctx, "prompt", judged, ""); jv != nil {
+				if jv := judge.RunJudges(withJudgeSteering(jctx, steering), "prompt", content, ""); jv != nil {
 					verdict = mergeWithJudge(verdict, jv)
 					if guardrailSeverityRank(jv.Severity) >= guardrailSeverityRank("HIGH") {
 						// The prompt judge rates it HIGH: it is not a task either.
@@ -1553,9 +1549,7 @@ func (r *EventRouter) inspectToolResult(payload ToolResultPayload) {
 					defer func() { <-r.judgeSem }()
 					ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 					defer cancel()
-					// The judge reads the output without steering text it repeats.
-					output := withoutSteeringEchoOf(generationSteeringIndex(g, "openclaw"), payload.Output)
-					if jv := judge.RunJudges(ctx, "completion", output, payload.Tool); jv != nil {
+					if jv := judge.RunJudges(ctx, "completion", payload.Output, payload.Tool); jv != nil {
 						verdict = mergeWithJudge(verdict, jv)
 					}
 				}()

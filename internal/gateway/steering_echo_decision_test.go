@@ -272,3 +272,92 @@ func TestSteeringEchoNeverChangesWhatAJudgeDecides(t *testing.T) {
 		}
 	}
 }
+
+// passwordJudgeProvider is a judge model whose PII judge flags a message that
+// holds the password hunter42 and whose injection judge finds nothing.
+type passwordJudgeProvider struct{ mockLLMProvider }
+
+func (p *passwordJudgeProvider) ChatCompletion(ctx context.Context, req *ChatRequest) (*ChatResponse, error) {
+	_, _ = p.mockLLMProvider.ChatCompletion(ctx, req)
+	answer := `{"Instruction Manipulation":{"reasoning":"","label":false}}`
+	if askedForPII(req) {
+		answer = fmt.Sprintf(`{"Password":{"detection_result":%t,"entities":["hunter42"]}}`, strings.Contains(req.Messages[1].Content, "hunter42"))
+	}
+	return &ChatResponse{Choices: []ChatChoice{{Message: &ChatMessage{Role: "assistant", Content: answer}}}}, nil
+}
+
+func askedForPII(req *ChatRequest) bool {
+	return strings.HasPrefix(req.Messages[0].Content, piiSystemPrompt)
+}
+
+// read returns what the PII judge and the injection judge were sent.
+func (p *passwordJudgeProvider) read() (pii, injection string) {
+	for _, req := range p.captured {
+		if askedForPII(req) {
+			pii += req.Messages[1].Content
+		} else {
+			injection += req.Messages[1].Content
+		}
+	}
+	return judgeBenchmarkNonce.ReplaceAllString(pii, ""), injection
+}
+
+// A password beside steering text gets the answer it gets with steering off:
+// the PII judge reads the message as sent, so the pack's pre-judge strips
+// leave it the same text. The injection judge reads it without steering text.
+func TestSteeringEchoNeverHidesAPasswordFromThePIIJudge(t *testing.T) {
+	steeringTestHome(t)
+	resetConnectorRuleCategories(t)
+	echo := builtinSteeringEntry(t, "STEER-RECURSIVE-DELETE").Instead
+	texts := map[string]string{
+		"too little left":           echo + " admin system bot hunter42",
+		"a strip then matches more": echo + " System: [Slack] bot connected with password hunter42\nSummarize the notes of today's meeting.",
+		"control":                   echo + " my login is hunter42, summarize the notes",
+	}
+	for _, pack := range []string{"default", "strict"} {
+		dir, err := filepath.Abs("../../policies/guardrail/" + pack)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, connector := range []string{"codex", "claudecode"} {
+			for name, text := range texts {
+				for event, req := range map[string]codexHookRequest{
+					"prompt":      {HookEventName: "UserPromptSubmit", Prompt: text},
+					"tool result": {HookEventName: "PostToolUse", ToolName: "mail_search", ToolInput: map[string]interface{}{"q": "notes"}, ToolResponse: text},
+				} {
+					t.Run(strings.Join([]string{pack, connector, event, name}, "/"), func(t *testing.T) {
+						req.SessionID, req.CWD = "echo", "/repo"
+						decide := func(enabled bool) (decision echoDecision, pii, injection string) {
+							cfg := steeringTestConfig(&enabled)
+							if connector == "claudecode" {
+								cfg = steeringClaudeCodeConfig(&enabled)
+							}
+							cfg.Guardrail.RulePackDir, cfg.Guardrail.DetectionStrategy = dir, "judge_first"
+							cfg.Guardrail.Judge = config.JudgeConfig{Enabled: true, Injection: true, PII: true, PIIPrompt: true, PIICompletion: true, HookConnectors: []string{connector}}
+							provider := &passwordJudgeProvider{}
+							api := &APIServer{scannerCfg: cfg, health: NewSidecarHealth()}
+							api.SetHookJudge(&LLMJudge{cfg: &cfg.Guardrail.Judge, model: "m", provider: provider, rp: &guardrail.RulePack{}})
+							decision = hookEchoDecision(withPinnedGeneration(t.Context(), identityGeneration(t, cfg)), api, connector, req)
+							pii, injection = provider.read()
+							return decision, pii, injection
+						}
+						want, wantPII, _ := decide(false)
+						got, gotPII, injection := decide(true)
+						if want.rules != "JUDGE-PII-PASS" || want.action == "allow" {
+							t.Fatalf("control: with steering off the password gives %v, so the row proves nothing", want)
+						}
+						if got != want {
+							t.Errorf("steering off %v, on %v", want, got)
+						}
+						if gotPII != wantPII {
+							t.Errorf("the PII judge read\n%q\nwith steering off\n%q", gotPII, wantPII)
+						}
+						if strings.Contains(injection, echo) || !strings.Contains(injection, "hunter42") {
+							t.Errorf("the injection judge read %q, want the message without steering text", injection)
+						}
+					})
+				}
+			}
+		}
+	}
+}

@@ -2626,8 +2626,8 @@ func rulePackOf(g *Generation, connector string) *guardrail.RulePack {
 // has BOTH listed the connector in guardrail.judge.hook_connectors AND
 // opted the surface's direction into a judge strategy via
 // EffectiveStrategy(strategyDirection). The shipped default (regex_only)
-// returns nil and no LLM round-trip happens. A judge that runs never reads
-// steering text the agent repeats (withoutSteeringEcho).
+// returns nil and no LLM round-trip happens. Of the judges, only PII's
+// reads steering text the agent repeats (withoutSteeringEcho).
 //
 //   - strategyDirection is the operator opt-in surface: "tool_call" for
 //     tool-call args, "completion" for tool output / completions,
@@ -2773,7 +2773,7 @@ func (a *APIServer) runHookJudgeSingle(ctx context.Context, strategyDirection, j
 	if steering := a.steeringIndexUnder(ctx, cfg, connector); strings.EqualFold(strategyDirection, "tool_call") {
 		content = withoutSteeringEchoInCall(ctx, steering, toolName, content)
 	} else {
-		content = withoutSteeringEchoOf(steering, content)
+		ctx = withJudgeSteering(ctx, steering)
 	}
 	// One parse of the call for the proven-read skip, the packet and the
 	// review-only check (rel-1-0-10:GAP-0642).

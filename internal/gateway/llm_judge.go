@@ -452,6 +452,22 @@ func (j *LLMJudge) suppressionPack(ctx context.Context) *guardrail.RulePack {
 	return j.rp
 }
 
+type judgeSteeringKey struct{}
+
+// withJudgeSteering gives a judge run the steering index whose text every
+// judge but PII's reads the message without (withoutSteeringEcho).
+func withJudgeSteering(ctx context.Context, index *guardrail.SteeringIndex) context.Context {
+	if index == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, judgeSteeringKey{}, index)
+}
+
+func judgeSteering(ctx context.Context) *guardrail.SteeringIndex {
+	index, _ := ctx.Value(judgeSteeringKey{}).(*guardrail.SteeringIndex)
+	return index
+}
+
 // RunJudges runs injection and PII judges according to config.
 // Returns a merged verdict or an allow verdict on error/reentrancy.
 //
@@ -461,6 +477,9 @@ func (j *LLMJudge) suppressionPack(ctx context.Context) *guardrail.RulePack {
 // pack's tool_suppressions are applied to PII findings so an operator can
 // scope suppressions to specific tool names (e.g. suppress IP findings
 // only on graph_auth_status output).
+//
+// content is the message as sent. The PII judge reads it so, less the pack's
+// strips; the others read it without steering text (withJudgeSteering).
 func (j *LLMJudge) RunJudges(ctx context.Context, direction, content, toolName string) *ScanVerdict {
 	if j == nil {
 		return allowVerdict("llm-judge")
@@ -535,6 +554,7 @@ func (j *LLMJudge) RunJudges(ctx context.Context, direction, content, toolName s
 			strippedContent = guardrail.PreJudgeStripContent(content, rp.Suppressions.PreJudgeStrips, "pii")
 		}
 	}
+	content = withoutSteeringEchoOf(judgeSteering(ctx), content)
 
 	type judgeResult struct {
 		verdict *ScanVerdict
@@ -3093,7 +3113,8 @@ Respond ONLY with a JSON object:
 }`
 
 // AdjudicateFindings sends regex-detected signals to the LLM judge for
-// true/false positive adjudication. Used by the regex_judge strategy.
+// true/false positive adjudication. Used by the regex_judge strategy. content
+// and signals are as sent, as for RunJudges.
 func (j *LLMJudge) AdjudicateFindings(ctx context.Context, direction, content string, signals []TriageSignal) *ScanVerdict {
 	if j == nil || len(signals) == 0 {
 		return allowVerdict("llm-judge-adjudicate")
@@ -3189,8 +3210,6 @@ func (j *LLMJudge) AdjudicateFindings(ctx context.Context, direction, content st
 }
 
 func (j *LLMJudge) adjudicateCategory(ctx context.Context, direction, content string, signals []TriageSignal, category string) *ScanVerdict {
-	evidenceLines := formatSignalEvidence(signals)
-
 	var promptTemplate string
 	switch category {
 	case "injection":
@@ -3219,8 +3238,14 @@ func (j *LLMJudge) adjudicateCategory(ctx context.Context, direction, content st
 	if rp := j.suppressionPack(ctx); rp != nil && rp.Suppressions != nil {
 		strippedContent = guardrail.PreJudgeStripContent(content, rp.Suppressions.PreJudgeStrips, category)
 	}
+	// After the strips: a cut before them can move text to where one matches.
+	if category != "pii" {
+		steering := judgeSteering(ctx)
+		strippedContent = withoutSteeringEchoOf(steering, strippedContent)
+		signals = withoutSteeringEchoEvidence(steering, signals)
+	}
 
-	systemPrompt := fmt.Sprintf(promptTemplate, direction, evidenceLines)
+	systemPrompt := fmt.Sprintf(promptTemplate, direction, formatSignalEvidence(signals))
 	messages := []ChatMessage{
 		{Role: "system", Content: systemPrompt},
 		{Role: "user", Content: strippedContent},

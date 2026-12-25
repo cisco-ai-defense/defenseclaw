@@ -646,13 +646,15 @@ func (a *APIServer) blockMessageFor(ctx context.Context, connector string) strin
 	return strings.TrimSpace(cfg.EffectiveBlockMessageForConnector(connector))
 }
 
-// withoutSteeringEcho is content as the LLM judge, Cisco AI Defense and the
-// alignment lane read it: a prompt or tool result that repeats an answer or
-// the session note must not make them flag DefenseClaw's own text. Each text,
-// as written or inside a JSON string (guardrail.EchoForms), is replaced by a
-// space. The rules read content as sent: the load-time lint keeps steering
-// text from matching one, and text cut out beside an injection can hide it
-// from a rule that needs the punctuation before it.
+// withoutSteeringEcho is content as the LLM judges other than PII's, Cisco AI
+// Defense and the alignment lane read it: a prompt or tool result that repeats
+// an answer or the session note must not make them flag DefenseClaw's own
+// text. Each text, as written or inside a JSON string (guardrail.EchoForms),
+// is replaced by a space. The rules read content as sent: the load-time lint
+// keeps steering text from matching one, and text cut out beside an injection
+// can hide it from a rule that needs the punctuation before it. So does the
+// PII judge: with that text cut out first, a pack's pre-judge strip can take
+// a password beside it too.
 func (a *APIServer) withoutSteeringEcho(ctx context.Context, connector, content string) string {
 	if content == "" {
 		return content
@@ -668,15 +670,6 @@ func (a *APIServer) taskWithoutSteeringEcho(ctx context.Context, connector, prom
 		return ""
 	}
 	return task
-}
-
-// withoutProxySteeringEcho is withoutSteeringEcho for a proxied request
-// (proxySteeringIndex).
-func withoutProxySteeringEcho(ctx context.Context, content string) string {
-	if content == "" {
-		return content
-	}
-	return withoutSteeringEchoOf(proxySteeringIndex(ctx), content)
 }
 
 // withoutSteeringEchoEvidence is signals with index's steering text left out
