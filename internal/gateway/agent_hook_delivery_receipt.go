@@ -290,6 +290,8 @@ func pendingFailureHookDecision(resp agentHookResponse, secureClient bool) agent
 		return open
 	}
 	if resp.Action == "block" {
+		// The agent gets the 503, not this steering.
+		resp.steering = steeringResult{}
 		return resp
 	}
 	return failedClosedHookDelivery(resp, hookexec.ManagedGatewayNoAnswerReason)

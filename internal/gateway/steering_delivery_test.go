@@ -292,6 +292,71 @@ func TestSessionNoteCountsAsToldOnlyOnceItsAnswerWentOut(t *testing.T) {
 	}
 }
 
+// A block the gateway could not journal goes out as a 503 without its words,
+// so its rows record the block and its reason and name no steering.
+func TestBlockThatCouldNotBeJournaledNamesNoSteering(t *testing.T) {
+	steeringTestHome(t)
+	const body = `{"session_id":"s1","hook_event_name":"PreToolUse","cwd":"/repo","tool_name":"Bash","tool_use_id":"toolu_1","tool_input":{"command":"rm -rf ~/"}}`
+	entry := builtinSteeringEntry(t, "STEER-RECURSIVE-DELETE")
+	for _, connector := range []string{"codex", "claudecode"} {
+		t.Run(connector, func(t *testing.T) {
+			records := func(enabled, journaled bool) (status int, connectorRow, decisionRow audit.Event) {
+				t.Helper()
+				cfg := steeringTestConfig(&enabled)
+				if connector == "claudecode" {
+					cfg = steeringClaudeCodeConfig(&enabled)
+				}
+				api, ctx, _ := steeringAuditedAPI(t, cfg, connector)
+				store := api.store
+				if !journaled {
+					api.store = nil
+				}
+				request := httptest.NewRequest(http.MethodPost, "/hook", strings.NewReader(body+hookexec.HookDeliveryReceiptAck)).WithContext(ctx)
+				if connector == "codex" {
+					setTestCodexHookBinding(request, "PreToolUse", defaultTestCodexHookContract)
+				}
+				request = withHookDeliveryReceipt(request, &hookDeliveryReceipt{length: strconv.Itoa(len(body))})
+				reply := httptest.NewRecorder()
+				api.handleAgentHook(connector).ServeHTTP(receiptAnswerWriter{reply}, request)
+				events, err := store.ListEvents(50)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, event := range events {
+					switch event.Action {
+					case string(audit.ActionConnectorHook):
+						connectorRow = event
+					case "hook_decision":
+						decisionRow = event
+					}
+				}
+				return reply.Code, connectorRow, decisionRow
+			}
+			const ids, action, reason = "defenseclaw.hook.steering_ids", "defenseclaw.guardrail.effective_action", "defenseclaw.guardrail.reason"
+			if status, row, decision := records(true, true); status != http.StatusOK || decision.Structured[ids] == nil || !strings.Contains(row.Details, entry.ID) {
+				t.Fatalf("control: a journaled block was answered %d; rows %q, %v", status, row.Details, decision.Structured)
+			}
+			_, _, off := records(false, false)
+			status, row, decision := records(true, false)
+			if status != http.StatusServiceUnavailable {
+				t.Fatalf("control: answered %d, want 503", status)
+			}
+			if decision.Structured[ids] != nil || strings.Contains(row.Details, entry.ID) {
+				t.Errorf("the rows of an answer nobody received name steering: %q, %v", row.Details, decision.Structured[ids])
+			}
+			if decision.Structured[action] != "block" || decision.Structured[reason] == nil || decision.Structured[reason] != off.Structured[reason] {
+				t.Errorf("recorded %v %q, want the block with steering off's reason %q", decision.Structured[action], decision.Structured[reason], off.Structured[reason])
+			}
+			export, _ := json.Marshal(decision.Structured)
+			for _, text := range []string{entry.Why, entry.Instead} {
+				if strings.Contains(row.Details, text) || strings.Contains(string(export), text) {
+					t.Errorf("a row carries the steering text %q", text)
+				}
+			}
+		})
+	}
+}
+
 // The OpenClaw plugin asks again for a note whose answer it never got.
 func TestOpenClawSessionNoteCountsAsToldOnlyOnceItsAnswerWentOut(t *testing.T) {
 	steeringTestHome(t)
