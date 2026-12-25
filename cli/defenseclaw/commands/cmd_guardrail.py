@@ -809,7 +809,9 @@ def _render_connector_table(rows: list[dict[str, tuple[str, str]]]) -> None:
         ("hilt", "HILT"),
         ("scan", "Scan"),
         ("judge", "Judge"),
+        ("steering", "Steer"),
     ]
+    columns = [(key, header) for key, header in columns if key in rows[0]]
     widths = {
         key: max(len(header), *(len(row[key][0]) for row in rows))
         for key, header in columns
@@ -848,7 +850,9 @@ def _render_connector_blocks(rows: list[dict[str, tuple[str, str]]]) -> None:
         ("hilt", "hilt"),
         ("scan", "scan"),
         ("judge", "judge"),
+        ("steering", "steering"),
     ]
+    fields = [(key, label) for key, label in fields if key in rows[0]]
     label_width = max(len(label) for _, label in fields)
     for row in rows:
         click.echo(f"      - {row['label'][1]}")
@@ -861,6 +865,27 @@ def _render_connector_blocks(rows: list[dict[str, tuple[str, str]]]) -> None:
             )
 
 
+def _steering_states(app: AppContext, connectors: list[str]) -> dict[str, str]:
+    """``on`` or ``off`` per connector; ``unknown`` when the gateway can't say.
+
+    The gateway decides which connectors it steers. It is asked only when a
+    guardrail or automatic-protection block turns steering on.
+    """
+    from defenseclaw import config_inspect
+
+    ap = getattr(app.cfg, "application_protection", None)
+    blocks = [app.cfg.guardrail, *(getattr(app.cfg.guardrail, "connectors", None) or {}).values()]
+    blocks += [getattr(entry, "guardrail", None) for entry in (ap, *(getattr(ap, "connectors", None) or {}).values())]
+    if not any(getattr(getattr(block, "rules", None), "steering_enabled", None) is True for block in blocks):
+        return dict.fromkeys(connectors, "off")
+    try:
+        report = config_inspect.steering_report(config_path=str(config_path_for_data_dir(app.cfg.data_dir)))
+    except config_inspect.ConfigInspectError:
+        return dict.fromkeys(connectors, "unknown")
+    on = {row.connector for row in report.scopes if row.on and not row.profile} & set(report.steered_connectors)
+    return {name: "on" if normalize_connector(name) in on else "off" for name in connectors}
+
+
 def _echo_status_json(
     gc, rows: list[dict[str, tuple[str, str]]], warnings: list[str], profile: dict | None = None,
     *, secure_client: bool = False,
@@ -868,11 +893,11 @@ def _echo_status_json(
     """Machine-readable ``guardrail status``: the same fields as the table."""
     import json  # noqa: PLC0415
 
-    keys = ("state", "mode", "fail", "rule_pack", "levels", "hilt", "scan", "judge")
+    keys = ("state", "mode", "fail", "rule_pack", "levels", "hilt", "scan", "judge", "steering")
     connectors = []
     for row in rows:
         item = {"connector": row["key"][0], "label": row["label"][0]}
-        item.update({("fail_mode" if key == "fail" else key): row[key][0] for key in keys})
+        item.update({("fail_mode" if key == "fail" else key): row[key][0] for key in keys if key in row})
         if item["fail_mode"] == "-":
             item["fail_mode"] = None
         connectors.append(item)
@@ -954,7 +979,7 @@ def status_cmd(app: AppContext, connector_flag: str | None, as_json: bool = Fals
 
     One block per active connector: enabled state, mode (observe or action),
     fail mode, rule pack, block/alert levels, human approval (HILT), hook scan
-    strategy and judge. --connector NAME shows just that connector. With no
+    strategy, judge and steering. --connector NAME shows just that connector. With no
     connector set up, status says so and names the setup command.
     """
     from defenseclaw import policy_catalog
@@ -1052,6 +1077,7 @@ def status_cmd(app: AppContext, connector_flag: str | None, as_json: bool = Fals
 
     rows: list[dict[str, tuple[str, str]]] = []
     any_disabled = False
+    steering = {} if secure_client else _steering_states(app, actives)
     runtime_drift_rows: list[str] = []
     runtime_limit_rows: list[str] = []
     posture_rows: list[str] = []
@@ -1213,6 +1239,8 @@ def status_cmd(app: AppContext, connector_flag: str | None, as_json: bool = Fals
                 "hilt": (hilt_raw, hilt_str),
                 "scan": (scan_raw, _style_scan_value(scan_raw)),
                 "judge": (judge_raw, _style_on_off(judge_raw)),
+                # Secure Client keeps the table without this column.
+                **({"steering": (steering[name], _style_on_off(steering[name]))} if name in steering else {}),
             }
         )
     from defenseclaw.gateway import current_user_guardrail_profile, gateway_reload_notice

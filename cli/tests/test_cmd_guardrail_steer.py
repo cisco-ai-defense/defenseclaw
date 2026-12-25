@@ -98,15 +98,19 @@ def steer(tmp_path, monkeypatch):
 
     monkeypatch.setattr(config_writer, "apply", apply)
 
-    def run(*args, code=0):
+    def guardrail(*args, code=0) -> str:
         source = yaml.safe_load(path.read_text(encoding="utf-8"))
         app.cfg = default_config()
         app.cfg.data_dir = str(data_dir)
         app.cfg.guardrail = config_module._merge_guardrail(source["guardrail"], str(data_dir))
-        result = CliRunner().invoke(cmd_guardrail.guardrail, ["steer", *args], obj=app, catch_exceptions=False)
+        result = CliRunner().invoke(cmd_guardrail.guardrail, list(args), obj=app, catch_exceptions=False)
         assert result.exit_code == code, result.output
-        return " ".join(result.output.split())
+        return result.output
 
+    def run(*args, code=0) -> str:
+        return " ".join(guardrail("steer", *args, code=code).split())
+
+    run.command = guardrail
     run.app, run.gateway, run.path, run.write = app, gateway, path, write
     run.guardrail = lambda: yaml.safe_load(path.read_text(encoding="utf-8"))["guardrail"]
     run.reasons = []
@@ -402,3 +406,40 @@ def test_text_for_a_scope_with_steering_off_says_how_to_turn_it_on(steer) -> Non
 def test_an_answer_of_another_shape_is_refused(steer, change) -> None:
     steer.gateway.wire.update(change)
     assert "run defenseclaw upgrade" in steer("list", code=1)
+
+
+@pytest.fixture
+def status(steer, monkeypatch):
+    """``guardrail status`` on the config of ``steer``, with no gateway running."""
+    monkeypatch.setattr("defenseclaw.gateway.current_user_guardrail_profile", lambda _cfg: None)
+    monkeypatch.setattr("defenseclaw.gateway.gateway_reload_notice", lambda _cfg: "")
+
+    def run(*args) -> str:
+        return steer.command("status", *args)
+
+    run.steering = lambda: {row["connector"]: row["steering"] for row in json.loads(run("--json"))["connectors"]}
+    return run
+
+
+def test_status_shows_steering_per_connector(steer, status, monkeypatch) -> None:
+    steer.write({"steering_enabled": True}, connectors={"codex": {}, "claudecode": {}, "opencode": {}})
+    steer.gateway.wire["scopes"].append({"connector": "opencode", "profile": "", "set": None, "on": True})
+    assert status.steering() == {"codex": "on", "claudecode": "off", "opencode": "off"}
+    monkeypatch.setattr(cmd_guardrail, "_terminal_width", lambda: 120)
+    header, _rule, *rows = [line.split() for line in status().splitlines() if line.startswith("      ")]
+    assert header[-1] == "Steer" and [row[-1] for row in rows if row[0] == "Codex"] == ["on"]
+    monkeypatch.setattr(cmd_guardrail, "_terminal_width", lambda: 80)
+    assert status().count("steering:") == 3
+
+
+@pytest.mark.parametrize("rules", [None, {"steering_enabled": False, "steering": [OWN]}])
+def test_status_asks_no_gateway_while_nothing_is_steered(steer, status, rules) -> None:
+    steer.write(rules)
+    assert status.steering() == {"codex": "off", "claudecode": "off"}
+    assert not steer.gateway.calls
+
+
+def test_status_still_answers_when_the_gateway_cannot_say(steer, status) -> None:
+    steer.write(connectors={"codex": {"rules": {"steering_enabled": True}}, "claudecode": {}})
+    steer.gateway.failure = (1, "Error: unknown flag: --json")
+    assert status.steering() == {"codex": "unknown", "claudecode": "unknown"}
