@@ -325,6 +325,158 @@ def _decode_hilt_preview(payload: Any) -> ConnectorHILTPreview:
     )
 
 
+STEERING_WIRE_VERSION: Final = 1
+
+
+@dataclass(frozen=True)
+class SteeringScope:
+    """One scope's steering switch: *set* is its own value (None inherits), *on* what applies."""
+
+    connector: str
+    profile: str
+    set: bool | None
+    on: bool
+
+
+@dataclass(frozen=True)
+class SteeringEntryView:
+    """One composed steering entry; *block_text* is what a blocked agent is told."""
+
+    id: str
+    on: bool
+    source: str
+    finding_pattern: str
+    preventive: bool
+    why: str
+    instead: str
+    block_text: str
+
+
+@dataclass(frozen=True)
+class SteeringNotice:
+    """Why the gateway leaves an entry out, or a soft warning about it."""
+
+    id: str
+    reason: str
+    note_only: bool = False
+
+
+NO_SESSION_NOTE = "This agent's sessions get no note, so this entry does nothing."
+
+
+@dataclass(frozen=True)
+class SteeringReport:
+    steered_connectors: tuple[str, ...]
+    connector: str
+    scopes: tuple[SteeringScope, ...]
+    entries: tuple[SteeringEntryView, ...]
+    session_note: str
+    invalid: tuple[SteeringNotice, ...]
+    warnings: tuple[SteeringNotice, ...]
+    payload: dict[str, Any]
+
+    @property
+    def new_session(self) -> str:
+        """The sessions of the scope that start with the session note."""
+        return "session" if self.connector else "Codex or Claude Code session"
+
+    def advice(self, entry: SteeringEntryView) -> str:
+        """What an entry that is on and has no *block_text* does."""
+        return f"A new {self.new_session} is told: {entry.instead}" if self.session_note else NO_SESSION_NOTE
+
+
+def steering_report(
+    *,
+    config_path: str,
+    connector: str = "",
+    profile: str = "",
+    proposed: Mapping[str, Any] | None = None,
+    gateway_binary: str | None = None,
+) -> SteeringReport:
+    """The steering of one scope, as the gateway composes and words it.
+
+    Runs ``defenseclaw-gateway rulepack steering``, which reads config.yaml and
+    the rule packs and writes nothing; the gateway need not be running. With
+    *proposed*, the answer is the scope with that one entry added to it.
+    """
+
+    try:
+        binary = gateway_binary if gateway_binary is not None else resolve_trusted_gateway_binary()
+    except UnsafePathError as exc:
+        raise ConfigInspectError(unsafe_gateway_remedy(exc)) from exc
+    if not binary:
+        raise ConfigInspectError("defenseclaw-gateway is not installed; run defenseclaw upgrade")
+    argv = [binary, "rulepack", "steering", "--json", "--config", config_path]
+    if connector:
+        argv += ["--connector", connector]
+    if profile:
+        argv += ["--profile", profile]
+    if proposed is not None:
+        argv += ["--proposed", json.dumps(dict(proposed), separators=(",", ":"))]
+    completed = _run(argv)
+    older = "this defenseclaw-gateway is older than this defenseclaw and cannot show steering; run defenseclaw upgrade"
+    if completed.returncode != 0:
+        lines = _safe_detail(completed.stderr).splitlines()
+        reason = lines[0].removeprefix("Error: ").removeprefix("rulepack steering: ").strip() if lines else ""
+        # A gateway without the command stops at its first flag.
+        if reason.startswith(("unknown flag", "unknown command")):
+            raise ConfigInspectError(older)
+        raise ConfigInspectError(reason or "defenseclaw-gateway could not read the steering; run defenseclaw doctor")
+    try:
+        payload = json.loads(completed.stdout)
+    except (TypeError, json.JSONDecodeError) as exc:
+        raise ConfigInspectError(older) from exc
+    return _decode_steering(payload)
+
+
+def _decode_steering(payload: Any) -> SteeringReport:
+    if not isinstance(payload, dict) or payload.get("wire_version") != STEERING_WIRE_VERSION:
+        raise ConfigInspectError("defenseclaw-gateway steering protocol is incompatible; run defenseclaw upgrade")
+
+    def field(value: Any, name: str, *kinds: type) -> Any:
+        found = value.get(name) if isinstance(value, dict) else None
+        if type(found) not in kinds:
+            raise ConfigInspectError("defenseclaw-gateway returned incompatible steering; run defenseclaw upgrade")
+        return _CONTROL_CHARACTERS.sub("", found) if isinstance(found, str) else found
+
+    return SteeringReport(
+        steered_connectors=tuple(str(name) for name in field(payload, "steered_connectors", list)),
+        connector=field(field(payload, "scope", dict), "connector", str),
+        scopes=tuple(
+            SteeringScope(
+                connector=field(row, "connector", str),
+                profile=field(row, "profile", str),
+                set=field(row, "set", bool, type(None)),
+                on=field(row, "on", bool),
+            )
+            for row in field(payload, "scopes", list)
+        ),
+        entries=tuple(
+            SteeringEntryView(
+                id=field(row, "id", str),
+                on=field(row, "on", bool),
+                source=field(row, "from", str),
+                finding_pattern=field(row, "finding_pattern", str),
+                preventive=field(row, "preventive", bool),
+                why=field(row, "why", str),
+                instead=field(row, "instead", str),
+                block_text=field(row, "block_text", str),
+            )
+            for row in field(payload, "entries", list)
+        ),
+        session_note=field(payload, "session_note", str),
+        invalid=tuple(
+            SteeringNotice(field(row, "id", str), field(row, "reason", str), field(row, "note_only", bool))
+            for row in field(payload, "invalid", list)
+        ),
+        warnings=tuple(
+            SteeringNotice(field(row, "id", str), field(row, "reason", str))
+            for row in field(payload, "warnings", list)
+        ),
+        payload=payload,
+    )
+
+
 def config_v8_schema() -> str:
     """Return the exact embedded canonical JSON Schema from the Go binary."""
 

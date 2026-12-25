@@ -269,7 +269,7 @@ def audit_managed_refusal(action: str, target: str, details: str = "") -> None:
 #: ``guardrail`` verbs that write policy (the rest read: status, list-packs, validate-pack).
 _GUARDRAIL_WRITERS = frozenset({
     "alert-at", "allow-private-upstream", "block-at", "block-message", "disable", "enable", "fail-mode", "hilt",
-    "judge", "mode", "protection", "rule", "suppress", "use-pack",
+    "judge", "mode", "protection", "rule", "steer", "suppress", "use-pack",
 })
 _POLICY_WRITERS = frozenset({"activate", "create", "delete", "edit"})
 
