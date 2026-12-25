@@ -102,6 +102,7 @@ source_steering:
 ```
 
 - `version` is `1`. A file with another version, or one that does not match this shape, leaves the pack with no steering of its own and is reported as `steering_invalid`. The pack still loads, and your `guardrail.rules.steering` entries still apply.
+- A `steering.yaml` over 1 MiB, or one the gateway cannot open, fails the whole pack, as any other file of the pack does ([Add your own pack](/docs/guardrail/rules#add-your-own-pack)).
 - `steering` entries take the keys above, plus `note`: the session-note line, in place of `instead`.
 - `source_steering` steers a block that no rule decided. Each entry needs `source`, `why` and `instead`; `task_continues: false` leaves out `Only this action was blocked`, and on a blocked prompt the line about sending the message again. A source you leave out gets no steering.
 
@@ -112,10 +113,14 @@ source_steering:
 | `asset_policy` | An MCP server, skill or plugin the asset policy has not approved |
 | `emergency_stop` | An [emergency stop](/docs/guardrail/emergency-stop) in `deny` mode. From `halt` on, a stop that ends the agent's turn carries no steering. |
 | `oversize` | A call too large to inspect in full |
-| `malformed` | A call in a format DefenseClaw cannot read |
+| `malformed` | A prompt, call or tool result in a format DefenseClaw cannot read. Only the native hook shows this text (see below). |
 | `evaluation_fault` | A check that failed with an internal error |
 | `judge_unavailable` | A model review the policy requires that gave no answer |
 | `cascade_review` | An action the layered review could not confirm is safe |
+
+Both agents use the native hook on Windows. On macOS and Linux, only Claude Code does, in a release install that keeps its data in `~/.defenseclaw`. The other macOS and Linux hooks, including all of Codex's, are shell scripts. They refuse a malformed event without steering.
+
+DefenseClaw also leaves the text out when it cannot read which Claude Code event it got. A tool call whose input it cannot read before the call runs gets its own message, which says to update DefenseClaw and the agent.
 
 <Callout type="warn" title="Older releases refuse the pack">
 Releases before 1.0.15 refuse a custom pack that holds `steering.yaml` and enforce the built-in pack of the same name, or `default`, in its place. `validate-pack` and `use-pack` warn about it, and a downgrade or rollback names each such pack before the installer runs. To keep the pack, remove `steering.yaml` and re-pin it (`defenseclaw guardrail use-pack NAME --repin`) before you move. A downgrade sets the steering keys in `config.yaml` aside ([Upgrade](/docs/get-started/upgrade)).
