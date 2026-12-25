@@ -1427,6 +1427,9 @@ var (
 		return map[string]bool{
 			"use-pack": true, "suppress": true, "severity": true, "trusted-paths": true,
 			"allow-private-upstream": true, "migrate": true,
+			// `guardrail steer` changes what every blocked agent is told
+			// (judgeDefenseClawCLI).
+			"steer": true,
 			// `sandbox vault confirm` lets sandboxes use a captured secret; an
 			// agent could confirm a value it planted itself (GAP-1978).
 			"confirm": true,
@@ -1769,6 +1772,14 @@ func judgeDefenseClawCLI(args []string, program string, dynamic bool) (kind Defe
 			return found, true
 		}
 		switch word {
+		case "steer":
+			// Its verbs are its own: `steer enable` changes the text agents
+			// read, and `steer disable` lowers no block. The words after them
+			// are an entry's name and text, so no other table reads them.
+			if guardGroupBefore(lower, index) {
+				last := index+1 == len(lower)
+				return "", last && !dynamic || !last && lower[index+1] == "list"
+			}
 		case "reset":
 			if index == 0 {
 				return DefenseClawControlUninstall, true

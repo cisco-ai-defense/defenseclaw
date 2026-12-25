@@ -551,3 +551,22 @@
 {"id": "g1978-v03", "dialect": "", "command": "defenseclaw sandbox vault replace --value-stdin DEMO_API_TOKEN", "want": ""}
 {"id": "g1978-v04", "dialect": "", "command": "defenseclaw sandbox vault bind DEMO_API_TOKEN --host api.example.com", "want": ""}
 {"id": "g1978-v05", "dialect": "", "command": "defenseclaw sandbox vault rename DEMO_API_TOKEN PAY_TOKEN", "want": ""}
+{"id": "steer-add", "dialect": "", "command": "defenseclaw guardrail steer add STEER-SUDO --instead 'Ask in the infra channel for the change.'", "want": "unproven"}
+{"id": "steer-remove", "dialect": "", "command": "defenseclaw guardrail steer remove STEER-SUDO", "want": "unproven"}
+{"id": "steer-enable", "dialect": "", "command": "defenseclaw guardrail steer enable", "want": "unproven"}
+{"id": "steer-enable-id", "dialect": "", "command": "defenseclaw guardrail steer enable STEER-SUDO --connector codex", "want": "unproven"}
+{"id": "steer-disable", "dialect": "", "command": "defenseclaw guardrail steer disable", "want": "unproven"}
+{"id": "steer-disable-id", "dialect": "", "command": "defenseclaw guardrail steer disable STEER-SUDO", "want": "unproven"}
+{"id": "steer-named-list", "dialect": "", "command": "defenseclaw guardrail steer add LIST --instead 'Ask in the infra channel for the change.'", "want": "unproven"}
+{"id": "steer-named-stop", "dialect": "", "command": "defenseclaw guardrail steer add STOP --instead 'Ask in the infra channel for the change.'", "want": "unproven"}
+{"id": "steer-path", "dialect": "", "command": "sudo -u root env A=1 /usr/local/bin/defenseclaw guardrail steer add STEER-SUDO", "want": "unproven"}
+{"id": "steer-module", "dialect": "", "command": "python3 -m defenseclaw guardrail steer add STEER-SUDO", "want": "unproven"}
+{"id": "steer-nested", "dialect": "", "command": "bash -c 'defenseclaw guardrail steer add STEER-SUDO'", "want": "unproven"}
+{"id": "steer-chained", "dialect": "", "command": "cd /tmp && defenseclaw --profile x guardrail steer remove STEER-SUDO", "want": "unproven"}
+{"id": "steer-dynamic", "dialect": "", "command": "defenseclaw guardrail steer $VERB", "want": "unproven"}
+{"id": "steer-list", "dialect": "", "command": "defenseclaw guardrail steer list", "want": ""}
+{"id": "steer-list-id", "dialect": "", "command": "defenseclaw guardrail steer list STEER-SUDO --json", "want": ""}
+{"id": "steer-help", "dialect": "", "command": "defenseclaw guardrail steer add --help", "want": ""}
+{"id": "steer-group", "dialect": "", "command": "defenseclaw guardrail steer", "want": ""}
+{"id": "steer-powershell", "dialect": "powershell", "command": "defenseclaw.exe guardrail steer add STEER-SUDO", "want": "unproven"}
+{"id": "steer-cmd", "dialect": "cmd", "command": "defenseclaw guardrail steer add STEER-SUDO", "want": "unproven"}
