@@ -18,7 +18,6 @@ package gateway
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -70,6 +69,17 @@ func TestSteeringSessionTrackerStaysBounded(t *testing.T) {
 	}
 }
 
+// steeringNoteEntries are an operator's entries, one of a rule and one that is
+// advice only, that make steeringNote the session note.
+var (
+	steeringNoteEntries = []config.GuardrailSteeringEntry{
+		{ID: "OPS-DELETE", FindingPattern: "CMD-RM-RF", Preventive: true, Instead: "Move the folder to the project trash directory."},
+		{ID: "OPS-PROJECT-ONLY", Preventive: true, Instead: "Keep every change inside the project folder."},
+	}
+	steeringNote = strings.Join([]string{guardrail.SessionNoteHeader, "- Move the folder to the project trash directory.", guardrail.SessionNoteFooter,
+		"- Keep every change inside the project folder.", guardrail.SessionNoteAdviceFooter}, "\n")
+)
+
 // steeringSessionHook sends connector's lifecycle event for session through
 // the hook endpoint and returns the agent-facing answer.
 func steeringSessionHook(t *testing.T, api *APIServer, ctx context.Context, connector, event, session string) map[string]interface{} {
@@ -97,35 +107,23 @@ func modelContextOf(out map[string]interface{}) string {
 }
 
 // Operator entries never push the session note past its cap of about 400
-// tokens: every built-in line stays, operator lines fill what is left in
-// order, and /health names each line left out.
+// tokens: their lines fill it in order, and /health names each line left out.
 func TestSessionNoteWithOperatorEntriesStaysWithinItsCap(t *testing.T) {
 	steeringTestHome(t)
 	t.Cleanup(func() { steeringInvalidReport.Store(nil) })
 	on := true
 	var entries []config.GuardrailSteeringEntry
-	for i := 1; i <= 8; i++ {
+	for i := 1; i <= 10; i++ {
 		entries = append(entries, config.GuardrailSteeringEntry{ID: fmt.Sprintf("OPS-NOTE-%d", i), Preventive: true,
 			Instead: fmt.Sprintf("For archive section %d, ask the records owner which documents should be filed with the materials for this month before printing the folder labels or preparing the alphabetical index.", i)})
 	}
-	sessionNote := func(cfg *config.Config) string {
-		t.Helper()
-		api, ctx := steeringCodexAPI(t, cfg)
-		api.health = NewSidecarHealth()
-		noteSteering(&Generation{Config: cfg, RulePacks: pinnedGeneration(ctx).RulePacks})
-		return modelContextOf(steeringSessionHook(t, api, ctx, "codex", "SessionStart", "review-cap"))
-	}
-	builtin := sessionNote(steeringTestConfig(&on))
-	note := sessionNote(steeringTestConfig(&on, entries...))
-	t.Logf("built-in note %d bytes, with operator entries %d bytes", len(builtin), len(note))
+	cfg := steeringTestConfig(&on, entries...)
+	api, ctx := steeringCodexAPI(t, cfg)
+	api.health = NewSidecarHealth()
+	noteSteering(&Generation{Config: cfg, RulePacks: pinnedGeneration(ctx).RulePacks})
+	note := modelContextOf(steeringSessionHook(t, api, ctx, "codex", "SessionStart", "review-cap"))
 	if len(note) > 1600 {
 		t.Fatalf("the session note is %d bytes, over its 1600-byte cap:\n%s", len(note), note)
-	}
-	lines := strings.Split(note, "\n")
-	for _, line := range strings.Split(builtin, "\n") {
-		if !slices.Contains(lines, line) {
-			t.Errorf("the note lost the built-in line %q", line)
-		}
 	}
 	var shown []string
 	for _, entry := range entries {
@@ -133,12 +131,12 @@ func TestSessionNoteWithOperatorEntriesStaysWithinItsCap(t *testing.T) {
 			shown = append(shown, entry.ID)
 		}
 	}
-	if want := []string{"OPS-NOTE-1", "OPS-NOTE-2", "OPS-NOTE-3", "OPS-NOTE-4", "OPS-NOTE-5"}; !slices.Equal(shown, want) {
-		t.Errorf("the note shows %v, want %v, the operator lines that fit in order", shown, want)
+	if want := []string{"OPS-NOTE-1", "OPS-NOTE-2", "OPS-NOTE-3", "OPS-NOTE-4", "OPS-NOTE-5", "OPS-NOTE-6", "OPS-NOTE-7", "OPS-NOTE-8"}; !slices.Equal(shown, want) {
+		t.Errorf("the note shows %v, want %v, the lines that fit in order", shown, want)
 	}
 	report, _ := NewSidecarHealth().Snapshot().Guardrail.Details[guardrail.SteeringInvalid].(map[string][]string)
 	var want []string
-	for _, id := range []string{"OPS-NOTE-6", "OPS-NOTE-7", "OPS-NOTE-8"} {
+	for _, id := range []string{"OPS-NOTE-9", "OPS-NOTE-10"} {
 		want = append(want, id+": left out of the session note, which is capped at 1600 bytes")
 	}
 	if !slices.Equal(report["global"], want) {
@@ -147,16 +145,16 @@ func TestSessionNoteWithOperatorEntriesStaysWithinItsCap(t *testing.T) {
 }
 
 // A delivered session note names its entries on the hook_decision row
-// (steering_ids): the operator's first, up to the schema's eight IDs, each
-// one an entry whose line the note carries.
+// (steering_ids), up to the schema's eight IDs.
 func TestDeliveredSessionNoteNamesItsEntriesOnTheDecisionRow(t *testing.T) {
 	steeringTestHome(t)
 	on := true
 	const instead = "Ask the records owner which folder holds this month's reports."
-	operator := []string{"OPS-RECORDS-1", "OPS-RECORDS-2", "OPS-RECORDS-3", "OPS-RECORDS-4", "OPS-RECORDS-5"}
+	var operator []string
 	var entries []config.GuardrailSteeringEntry
-	for _, id := range operator {
-		entries = append(entries, config.GuardrailSteeringEntry{ID: id, Preventive: true, Instead: instead})
+	for i := range 9 {
+		operator = append(operator, fmt.Sprintf("OPS-RECORDS-%d", i))
+		entries = append(entries, config.GuardrailSteeringEntry{ID: operator[i], Preventive: true, Instead: instead})
 	}
 	for _, connector := range []string{"codex", "claudecode"} {
 		t.Run(connector, func(t *testing.T) {
@@ -190,14 +188,8 @@ func TestDeliveredSessionNoteNamesItsEntriesOnTheDecisionRow(t *testing.T) {
 					ids = append(ids, text)
 				}
 			}
-			if len(ids) != 8 || !slices.Equal(ids[:5], operator) {
-				t.Fatalf("steering_ids = %q, want %q and the next three of the note's entries", ids, operator)
-			}
-			for _, id := range ids[5:] {
-				builtin := builtinSteeringEntry(t, id)
-				if line := "- " + cmp.Or(builtin.Note, builtin.Instead); !strings.Contains(note, line) {
-					t.Errorf("steering_ids names %s, whose line %q the note does not carry", id, line)
-				}
+			if !slices.Equal(ids, operator[:8]) {
+				t.Fatalf("steering_ids = %q, want %q", ids, operator[:8])
 			}
 		})
 	}
@@ -216,6 +208,7 @@ func TestSessionNoteReachesTheModelOncePerSession(t *testing.T) {
 			if connector == "claudecode" {
 				cfg = steeringClaudeCodeConfig(&on)
 			}
+			cfg.Guardrail.Rules.Steering = steeringNoteEntries
 			api, ctx := steeringAPI(t, cfg, connector)
 			api.health = NewSidecarHealth()
 			start := func(session string) map[string]interface{} {
@@ -260,11 +253,6 @@ func TestSessionNoteReachesTheModelOncePerSession(t *testing.T) {
 func TestSessionNoteIsWholeWhateverTheRulesDo(t *testing.T) {
 	steeringTestHome(t)
 	on := true
-	pack, err := guardrail.LoadRulePack("")
-	if err != nil {
-		t.Fatal(err)
-	}
-	whole := pack.SteeringIndex().SessionNote()
 	cases := []struct {
 		name, connector string
 		configure       func(*config.Config)
@@ -280,11 +268,12 @@ func TestSessionNoteIsWholeWhateverTheRulesDo(t *testing.T) {
 			if tc.connector == "claudecode" {
 				cfg = steeringClaudeCodeConfig(&on)
 			}
+			cfg.Guardrail.Rules.Steering = steeringNoteEntries
 			tc.configure(cfg)
 			api, ctx := steeringAPI(t, cfg, tc.connector)
 			api.health = NewSidecarHealth()
-			if note := modelContextOf(steeringSessionHook(t, api, ctx, tc.connector, "SessionStart", "s1")); note != whole {
-				t.Errorf("note:\n%s\nwant the whole note:\n%s", note, whole)
+			if note := modelContextOf(steeringSessionHook(t, api, ctx, tc.connector, "SessionStart", "s1")); note != steeringNote {
+				t.Errorf("note:\n%s\nwant the whole note:\n%s", note, steeringNote)
 			}
 		})
 	}
@@ -297,11 +286,6 @@ func TestSessionNoteIsWholeWhateverTheRulesDo(t *testing.T) {
 func TestOpenClawSessionNoteRoute(t *testing.T) {
 	steeringTestHome(t)
 	on, off := true, false
-	pack, err := guardrail.LoadRulePack("")
-	if err != nil {
-		t.Fatal(err)
-	}
-	whole := pack.SteeringIndex().SessionNote()
 	ask := func(api *APIServer, ctx context.Context, method, body string) (int, map[string]string) {
 		t.Helper()
 		request := httptest.NewRequest(method, openClawSessionNotePath, strings.NewReader(body)).WithContext(ctx)
@@ -312,7 +296,7 @@ func TestOpenClawSessionNoteRoute(t *testing.T) {
 		return reply.Code, answer
 	}
 	openclaw := func(enabled, connectorEnabled *bool) (*APIServer, context.Context) {
-		cfg := steeringTestConfig(enabled)
+		cfg := steeringTestConfig(enabled, steeringNoteEntries...)
 		cfg.Guardrail.Connector = "openclaw"
 		cfg.Guardrail.Connectors = map[string]config.PerConnectorGuardrailConfig{
 			"openclaw": {Rules: &config.GuardrailRulesConfig{SteeringEnabled: connectorEnabled}},
@@ -325,9 +309,9 @@ func TestOpenClawSessionNoteRoute(t *testing.T) {
 	}
 	steerConnector(t, "openclaw")
 	for _, step := range []struct{ name, session, want string }{
-		{"first ask", "s1", whole},
+		{"first ask", "s1", steeringNote},
 		{"same session again", "s1", ""},
-		{"another session", "s2", whole},
+		{"another session", "s2", steeringNote},
 	} {
 		code, answer := ask(api, ctx, http.MethodPost, `{"session_id":"`+step.session+`"}`)
 		if note, ok := answer["note"]; code != http.StatusOK || !ok || note != step.want {
@@ -376,6 +360,7 @@ decisions contains {"action": "block", "id": "sessions-paused", "reason": "New s
 			if connector == "claudecode" {
 				cfg = steeringClaudeCodeConfig(&on)
 			}
+			cfg.Guardrail.Rules.Steering = steeringNoteEntries
 			cfg.Guardrail.Cascade = cascade
 			generation := steeringGeneration(t, cfg, connector)
 			generation.CascadePolicy = paused
@@ -406,7 +391,7 @@ decisions contains {"action": "block", "id": "sessions-paused", "reason": "New s
 func TestSessionNoteSurvivesTheSetupWarning(t *testing.T) {
 	steeringTestHome(t)
 	on := true
-	api, ctx := steeringCodexAPI(t, steeringTestConfig(&on))
+	api, ctx := steeringCodexAPI(t, steeringTestConfig(&on, steeringNoteEntries...))
 	api.health = NewSidecarHealth()
 	api.health.beginConnectorSetup([]string{"codex"})
 	out := steeringSessionHook(t, api, ctx, "codex", "SessionStart", "s1")

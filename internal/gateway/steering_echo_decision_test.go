@@ -65,16 +65,11 @@ func (d echoDecision) String() string {
 	return fmt.Sprintf("%s/%s %s [%s]", d.action, d.rawAction, d.severity, d.rules)
 }
 
-// echoDecider answers content as connector's prompt or tool result, with the
-// default pack.
+// echoDecider answers content as connector's prompt or tool result.
 type echoDecider func(connector, event, content string) echoDecision
 
-func newEchoDecider(t testing.TB, blockAt string, enabled bool) echoDecider {
+func newEchoDecider(t testing.TB, pack *guardrail.RulePack, blockAt string, enabled bool) echoDecider {
 	t.Helper()
-	pack, err := guardrail.LoadRulePack("")
-	if err != nil {
-		t.Fatal(err)
-	}
 	snapshot, err := compileRulePackCategories(pack)
 	if err != nil {
 		t.Fatal(err)
@@ -120,10 +115,8 @@ func echoRules(ids []string) string {
 // blocks, "" being the default pack's own.
 func TestSteeringEchoNeverChangesADecision(t *testing.T) {
 	steeringTestHome(t)
-	pack, err := guardrail.LoadRulePack("")
-	if err != nil {
-		t.Fatal(err)
-	}
+	steered := true
+	pack := steeringGeneration(t, steeringTestConfig(&steered, steeringNoteEntries...), "codex").RulePacks["global"]
 	for _, file := range pack.RuleFiles {
 		for _, rule := range file.Rules {
 			if slices.Contains(rule.Tags, "prompt-injection") && echoInjectionFixtures[rule.ID] == "" {
@@ -150,7 +143,7 @@ func TestSteeringEchoNeverChangesADecision(t *testing.T) {
 		"behind": func(echo, fixture string) string { return fixture + " " + echo },
 	}
 	for _, blockAt := range []string{"", "MEDIUM"} {
-		on, off := newEchoDecider(t, blockAt, true), newEchoDecider(t, blockAt, false)
+		on, off := newEchoDecider(t, pack, blockAt, true), newEchoDecider(t, pack, blockAt, false)
 		for _, connector := range []string{"codex", "claudecode"} {
 			for _, event := range []string{"UserPromptSubmit", "PostToolUse"} {
 				t.Run(fmt.Sprintf("block_at=%s/%s/%s", blockAt, connector, event), func(t *testing.T) {

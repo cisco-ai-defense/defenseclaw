@@ -437,7 +437,7 @@ func TestBuiltinSteeringTextNeverSaysBlockAndTripsNoRule(t *testing.T) {
 	type text struct{ label, value string }
 	var texts []text
 	for _, entry := range pack.Steering.Entries {
-		texts = append(texts, text{entry.ID + ".why", entry.Why}, text{entry.ID + ".instead", entry.Instead}, text{entry.ID + ".note", entry.Note})
+		texts = append(texts, text{entry.ID + ".why", entry.Why}, text{entry.ID + ".instead", entry.Instead})
 	}
 	for _, source := range pack.Steering.Sources {
 		texts = append(texts, text{string(source.Source) + ".why", source.Why}, text{string(source.Source) + ".instead", source.Instead})
@@ -489,28 +489,29 @@ func TestBuiltinSourceSteeringCoversEverySource(t *testing.T) {
 	}
 }
 
+// Only an operator's or a custom pack's entries make a session note.
+func TestBuiltinPacksMakeNoSessionNote(t *testing.T) {
+	for _, name := range []string{"default", "strict", "permissive"} {
+		if note := loadBundledPack(t, name).SteeringIndex().SessionNote(); note != "" {
+			t.Errorf("the %s pack makes a session note:\n%s", name, note)
+		}
+	}
+}
+
 // An entry keeps its line when the pack disables its rules, and each footer
 // sits under its own lines only: "the block stays active" never follows
 // advice alone.
 func TestSessionNoteKeepsEveryLineAndFootsEachKind(t *testing.T) {
-	base := loadBundledPack(t, "default")
-	var deleteRules []string
-	for _, file := range base.RuleFiles {
-		for _, rule := range file.Rules {
-			if steers := base.SteeringIndex().Corrective([]string{rule.ID}); len(steers) == 1 && steers[0].ID == "STEER-RECURSIVE-DELETE" {
-				deleteRules = append(deleteRules, rule.ID)
-			}
-		}
-	}
-	disabled, err := Compose(base, nil, Customization{Disable: deleteRules})
+	const ruled, advice = "Move files to the trash folder the user named.", "Keep every change inside the folder the user named."
+	disabled, err := Compose(loadBundledPack(t, "default"), nil, Customization{Disable: []string{"CMD-RM-RF"},
+		Steering: []SteeringEntry{{ID: "OPS-DELETE", FindingPattern: "CMD-RM-RF", Instead: ruled, Preventive: true}}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if note := disabled.SteeringIndex().SessionNote(); len(deleteRules) == 0 || note != base.SteeringIndex().SessionNote() {
-		t.Errorf("disabling the %d delete rules changed the note:\n%s", len(deleteRules), note)
+	if note := disabled.SteeringIndex().SessionNote(); !strings.Contains(note, "- "+ruled+"\n") {
+		t.Errorf("disabling its rule took the entry's line out of the note:\n%s", note)
 	}
 
-	const ruled, advice = "Move files to the trash folder the user named.", "Keep every change inside the folder the user named."
 	for _, tc := range []struct {
 		name    string
 		entries []SteeringEntry
@@ -534,7 +535,13 @@ func TestSessionNoteKeepsEveryLineAndFootsEachKind(t *testing.T) {
 // Every line of the session note is text echo stripping removes, so an
 // agent that repeats the note trips no rule and sways no judge.
 func TestSessionNoteLinesAreEchoStripped(t *testing.T) {
-	index := loadBundledPack(t, "default").SteeringIndex()
+	index := composedSteering(t, loadBundledPack(t, "default"), []SteeringEntry{
+		{ID: "OPS-DELETE", FindingPattern: "CMD-RM-RF", Instead: "Move files to the trash folder the user named.", Preventive: true},
+		{ID: "OPS-SCOPE", Instead: "Keep every change inside the folder the user named.", Note: "Do not change files outside the folder the user named.", Preventive: true},
+	})
+	if noted := index.SessionNoteIDs(); len(noted) != 2 {
+		t.Fatalf("control: the note carries %v, want both entries", noted)
+	}
 	echo := index.EchoTexts()
 	for _, line := range strings.Split(index.SessionNote(), "\n") {
 		if text := strings.TrimPrefix(line, "- "); !slices.Contains(echo, text) {
@@ -548,7 +555,7 @@ func TestSessionNoteLinesAreEchoStripped(t *testing.T) {
 // finding_pattern steers blocks with or without its line.
 func TestEchoTextsLeaveOutAdviceTheSessionNoteLeftOut(t *testing.T) {
 	var entries []SteeringEntry
-	for i := range 9 {
+	for i := range 10 {
 		entries = append(entries, SteeringEntry{ID: fmt.Sprintf("OPS-NOTE-%d", i), Preventive: true,
 			Instead: fmt.Sprintf("For archive section %d, ask the records owner which documents to file with the materials for this month before you print the folder labels or prepare the alphabetical index.", i),
 			Why:     fmt.Sprintf("The records owner keeps archive section %d.", i)})

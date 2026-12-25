@@ -99,6 +99,7 @@ func TestOversizedStartLeavesTheSteeringNoteForTheNext(t *testing.T) {
 					if connector == "claudecode" {
 						cfg = steeringClaudeCodeConfig(&on)
 					}
+					cfg.Guardrail.Rules.Steering = steeringNoteEntries
 					cfg.Guardrail.Mode = mode
 					api, ctx := steeringAPI(t, cfg, connector)
 					api.health = NewSidecarHealth()
@@ -244,6 +245,7 @@ func TestSessionNoteCountsAsToldOnlyOnceItsAnswerWentOut(t *testing.T) {
 				if connector == "claudecode" {
 					cfg = steeringClaudeCodeConfig(&on)
 				}
+				cfg.Guardrail.Rules.Steering = steeringNoteEntries
 				cfg.Guardrail.HookFailMode = tc.failMode
 				api, ctx, emitter := steeringAuditedAPI(t, cfg, connector)
 				reply := httptest.NewRecorder()
@@ -362,7 +364,7 @@ func TestOpenClawSessionNoteCountsAsToldOnlyOnceItsAnswerWentOut(t *testing.T) {
 	steeringTestHome(t)
 	steerConnector(t, "openclaw")
 	on := true
-	cfg := steeringTestConfig(&on)
+	cfg := steeringTestConfig(&on, steeringNoteEntries...)
 	cfg.Guardrail.Connector = "openclaw"
 	gone, hangUp := context.WithCancel(t.Context())
 	hangUp()

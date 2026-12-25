@@ -180,7 +180,13 @@ func TestSteeringTextIsCheckedAgainstTheCompiledDefaultRules(t *testing.T) {
 // replaced entry's line reads the layer's instead, an entry turned off has
 // no line, and an operator's standalone note is added.
 func TestSessionNoteFollowsConfigLayers(t *testing.T) {
-	base := loadBundledPack(t, "default")
+	base, err := Compose(loadBundledPack(t, "default"), nil, Customization{Steering: []SteeringEntry{
+		{ID: "STEER-CREDENTIAL-FILE", Instead: "Do not read the private keys ~/.ssh/id_rsa and ~/.ssh/id_ed25519.", Preventive: true},
+		{ID: "STEER-RECURSIVE-DELETE", Instead: "Do not force-delete the whole home folder, /etc or /usr.", Preventive: true},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
 	const edited = "Use the deploy key the user names, through ssh-agent."
 	const standalone = "Do not read or edit config/prod.yaml in this repo."
 	pack, err := Compose(base, nil, Customization{Steering: []SteeringEntry{

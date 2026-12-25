@@ -39,7 +39,7 @@ func TestSteeringEchoOfTheWholeSessionNoteIsNoSessionTask(t *testing.T) {
 		{"not repeated, by a user who only asks", func(string) string { return "?" }, "?"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg := steeringTestConfig(&on)
+			cfg := steeringTestConfig(&on, steeringNoteEntries...)
 			cfg.Guardrail.Cascade.Lanes = map[string]string{config.CascadeLaneAlignment: config.CascadeLaneAlert}
 			api, ctx, judge := steeringJudgeAPI(t, cfg)
 			ctx = ContextWithSessionID(ctx, "s-note")

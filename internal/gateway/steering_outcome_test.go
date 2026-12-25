@@ -319,11 +319,8 @@ func TestSteeringWordingForEveryOutcome(t *testing.T) {
 // one is steering text cutSteeringEcho takes out.
 func TestSteeringMakesNoPromiseAboutTheTask(t *testing.T) {
 	steeringTestHome(t)
-	pack, err := guardrail.LoadRulePack("")
-	if err != nil {
-		t.Fatal(err)
-	}
-	index := pack.SteeringIndex()
+	on := true
+	index := steeringGeneration(t, steeringTestConfig(&on, steeringNoteEntries...), "codex").RulePacks["global"].SteeringIndex()
 	entries := []guardrail.SteeringEntry{builtinSteeringEntry(t, "STEER-RECURSIVE-DELETE")}
 	texts := []string{index.SessionNote()}
 	for outcome := range steeringWordings {

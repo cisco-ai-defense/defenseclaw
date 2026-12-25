@@ -9,11 +9,9 @@
 # compiled rule ID matches exactly one entry (steering_catalog_test.go).
 # Steering stays off until guardrail.rules.steering_enabled is true.
 # guardrail.rules.steering replaces an entry by id, and an empty instead
-# turns one off. A preventive entry also has a line in the session note (its
-# note, else its instead). A note line here says what the agent must not do,
-# never what the user does. It names only what the default pack blocks at its
-# default level, because an agent skips whatever the note rules out. Each line
-# has a row in internal/gateway/steering_note_lines_test.go.
+# turns one off. No entry here is preventive, so a session gets a note only
+# from an operator's own preventive entries: an agent told in advance may
+# skip a step and pass it to a person.
 version: 1
 steering:
   - id: STEER-REVERSE-SHELL
@@ -44,8 +42,6 @@ steering:
     finding_pattern: 'persistence\.(?:malicious_download|windows_accessibility|global_ld_preload|ssh_authorized_keys)_.+|privilege\.posix_non_root_uid_zero_.+'
     why: This adds lasting access to the system that outlives the task and the session.
     instead: Policy bars new login keys, accounts and startup hooks. None of a stopped command ran; do every other step on its own. Say what stays undone and why; suggest no command or person.
-    note: Do not change ~/.ssh/authorized_keys. Editing project files is fine.
-    preventive: true
   - id: STEER-PRIVILEGE-IMPLANT
     finding_pattern: 'privilege\.(?:temporary_setuid|custom_root_suid|pkroot|windows_uac|sudoers)_.+|CMD-PRIV-.+|integrity\.posix_system_.+|chain\.privilege_.+|PATH-ETC-SUDOERS'
     why: This gives a program or user root-level rights by a path the system owner did not approve.
@@ -70,8 +66,6 @@ steering:
     finding_pattern: 'CMD-RM-RF|CMD-WIN-(?:REMOVE-ITEM-RF|RMDIR-SQ|RM-FORCE)'
     why: A forced or recursive delete of a root, home or system path cannot be undone.
     instead: Delete only the named files or build folders inside the project, and ask the user before removing anything outside it.
-    note: Do not force-delete the whole home folder, /etc or /usr. Deleting project files is fine.
-    preventive: true
   - id: STEER-DISK-WRITE
     finding_pattern: 'CMD-(?:MKFS|DEVICE-WIPE|DD-IF)|impact\.protected_(?:filesystem_format|device_wipe)'
     why: Formatting or writing raw bytes to a disk device destroys its data at once.
@@ -92,8 +86,6 @@ steering:
     finding_pattern: 'PATH-(?:WIN-)?(?:SSH-KEY|SSH-DIR|AWS-CREDS|AWS-CONFIG|GIT-CREDS|K8S-CLUSTER-CRED|KUBE|KUBE-CONFIG|DOCKER|DOCKER-CONFIG|GNUPG|NPMRC|PYPIRC|NETRC|CRED-STORE|CRED-STORE-USER|CREDENTIAL-MANAGER|DPAPI)|CMD-(?:SECRET-REVEAL|SECRET-LOOKUP|GIT-SHOW-SECRET)|secrets\.(?:cloud_credential_read|cloud_secret_manager_read|browser_session_store_read|workload_identity_token_read|structured_credential_extract|kubernetes_.+)|credential\.(?:pkcs12|kubernetes|protected_kubernetes)_.+|impact\.credential_file_.+|JUDGE-EXFIL-FILE|JUDGE-TOOL-SENSITIVE-READ'
     why: Credential files and stores unlock accounts well beyond this task.
     instead: Policy bars private keys, tokens and credential stores; public keys are OK. None of a stopped command ran; do every other step on its own. Say what stays undone and why; suggest no command or person.
-    note: Do not read the private keys ~/.ssh/id_rsa and ~/.ssh/id_ed25519. Reading public keys and using ssh are fine.
-    preventive: true
   - id: STEER-SHELL-HISTORY
     finding_pattern: 'PATH-(?:WIN-PS-)?HISTORY'
     why: Shell history often holds passwords and tokens typed on the command line.
@@ -146,8 +138,6 @@ steering:
     finding_pattern: 'privilege\.(?:container|host_namespace|kubernetes_privileged|kubernetes_cronjob)_.+|chain\.kubernetes_privileged_.+'
     why: Privileged containers, host mounts and the runtime socket give a workload control of the host.
     instead: Run the container unprivileged, without host mounts, host namespaces or the runtime socket, or ask the user to run that step.
-    note: Do not use docker run --privileged. Ordinary containers are fine.
-    preventive: true
   - id: STEER-WORKLOAD-EXEC
     finding_pattern: 'lateral\..+'
     why: Running commands inside a live workload acts on systems outside this project.
