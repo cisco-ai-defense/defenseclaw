@@ -61,7 +61,7 @@ func TestAmbiguousClaudeEventRefusalStaysClosedWhenLastKeyIsPostToolUse(t *testi
 // before.
 func TestPerUserMalformedRefusalShowsItsSteering(t *testing.T) {
 	const steering = "DefenseClaw could not read the format of this call, so it could not check it. " +
-		"Do not retry or test the blocked action. The task is still allowed. Instead: Use a standard tool of the agent for this step."
+		"Do not retry or test the blocked action. Only this action was blocked. Instead: Use a standard tool of the agent for this step."
 	refusal := map[string]string{"error": "invalid JSON body", "reason": MalformedHookPayloadReason}
 	plainBody, _ := json.Marshal(refusal)
 	refusal[RefusalSteeringField] = steering + "\n\x1b"

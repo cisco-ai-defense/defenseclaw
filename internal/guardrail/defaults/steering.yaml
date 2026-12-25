@@ -238,7 +238,7 @@ steering:
 # Steering for blocks that carry no rule ID, by where the block comes from.
 # A block whose own text already gives a next step (install window,
 # session-start gate, connector not started, MCP admission pending) has none.
-# task_continues: false renders without "The task is still allowed".
+# task_continues: false renders without "Only this action was blocked".
 source_steering:
   - source: block_list
     why: DefenseClaw policy does not allow this tool or MCP server for this agent.

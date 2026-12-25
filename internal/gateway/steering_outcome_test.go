@@ -12,6 +12,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -143,8 +144,8 @@ func TestProxyLocalPatternAndTriageFindingsReachTheirEntries(t *testing.T) {
 }
 
 // A block a source decided carries the source's steering, even when rule
-// findings ride along; a source that ends the task does not say the task is
-// still allowed.
+// findings ride along; a source that ends the task does not say that only
+// this action was blocked.
 func TestSteeringForBlocksWithoutARuleID(t *testing.T) {
 	steeringTestHome(t)
 	on := true
@@ -190,12 +191,9 @@ func TestSteeringForBlocksWithoutARuleID(t *testing.T) {
 			if !slices.Equal(got.EntryIDs, []string{string(tc.want)}) {
 				t.Fatalf("steering ids %v, want the source %s", got.EntryIDs, tc.want)
 			}
-			if tc.want == guardrail.SourceEmergencyStop && strings.Contains(got.Sentence, "still allowed") {
-				t.Fatalf("an emergency stop says the task is still allowed: %q", got.Sentence)
-			}
 		})
 	}
-	if got := api.sourceSteeringFor(ctx, "codex", steerBlock, guardrail.SourceProxyRefusedHistory, redaction.SinkPolicyDefault); strings.Contains(got.Sentence, "still allowed") || got.Sentence == "" {
+	if got := api.sourceSteeringFor(ctx, "codex", steerBlock, guardrail.SourceProxyRefusedHistory, redaction.SinkPolicyDefault); strings.Contains(got.Sentence, "Only this action") || got.Sentence == "" {
 		t.Fatalf("refused history steering = %q", got.Sentence)
 	}
 	if got, want := api.sourceSteeringFor(ctx, "codex", steerPromptBlock, guardrail.SourceEmergencyStop, redaction.SinkPolicyDefault).Sentence,
@@ -275,9 +273,9 @@ func TestSteeringWordingForEveryOutcome(t *testing.T) {
 	}{
 		{"block before the tool", steerBlock, false, blocked, rest + " " + entry.Why + " " + steeringNoRetry + " " + entry.Instead},
 		{"block after the tool", steerBlockAfterTool, false, afterTool,
-			afterTool + " " + entry.Why + " Do not repeat the call. The task is still allowed. Instead: " + entry.Instead},
+			afterTool + " " + entry.Why + " Do not repeat the call. Instead: " + entry.Instead},
 		{"block after the tool, rebuilt by a fold", steerBlockAfterTool, false, blocked,
-			rest + " " + entry.Why + " Do not repeat the call. The task is still allowed. Instead: " + entry.Instead},
+			rest + " " + entry.Why + " Do not repeat the call. Instead: " + entry.Instead},
 		{"notice-only block", steerNoticeBlock, false, "This request matched a DefenseClaw blocking rule and must not be carried out: " + blocked,
 			"This request matched a DefenseClaw blocking rule and must not be carried out: " + rest + " " + entry.Why + " " + steeringNoRetry + " " + entry.Instead},
 		{"sandbox", steerSandboxBlock, true, blocked, blocked + " " + entry.Why + " " + steeringNoRetry + " " + entry.Instead},
@@ -312,6 +310,32 @@ func TestSteeringWordingForEveryOutcome(t *testing.T) {
 	}
 	if got := api.steeringFor(ctx, "codex", steerBlock, two, redaction.SinkPolicyDefault); !slices.Equal(got.EntryIDs, []string{"STEER-RECURSIVE-DELETE", "STEER-SUDO"}) {
 		t.Fatalf("block carries %v, want every matched entry in rule order", got.EntryIDs)
+	}
+}
+
+// DefenseClaw knows only the action it blocked, which can be the whole task,
+// so no answer and no session note says that the task may go on. An agent that
+// repeats one leaves nothing of it for a judge to read.
+func TestSteeringMakesNoPromiseAboutTheTask(t *testing.T) {
+	steeringTestHome(t)
+	pack, err := guardrail.LoadRulePack("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	index := pack.SteeringIndex()
+	entries := []guardrail.SteeringEntry{builtinSteeringEntry(t, "STEER-RECURSIVE-DELETE")}
+	texts := []string{index.SessionNote()}
+	for outcome := range steeringWordings {
+		texts = append(texts, steeringWordingFor(outcome, entries, true).Sentence, steeringWordingFor(outcome, entries, false).Sentence)
+	}
+	promise := regexp.MustCompile(`(?i)\b(?:task|allowed)\b`)
+	for _, text := range texts {
+		if text == "" || promise.MatchString(text) {
+			t.Errorf("DefenseClaw speaks for the task: %q", text)
+		}
+		if left := strings.TrimSpace(withoutSteeringEchoOf(index, text)); left != "" {
+			t.Errorf("a judge reads %q of the repeated %q", left, text)
+		}
 	}
 }
 
@@ -412,7 +436,7 @@ func TestPromptPermissionAndAfterToolBlocksCarrySteering(t *testing.T) {
 		"UserPromptSubmit":    {"You can change your message and send it again.", "OPS-ARCHIVE-DEMO"},
 		"UserPromptExpansion": {"You can change your message and send it again.", "OPS-ARCHIVE-DEMO"},
 		"PermissionRequest":   {deletion.Why + " " + steeringNoRetry + " " + deletion.Instead, deletion.ID},
-		"PostToolUse":         {"Do not repeat the call. The task is still allowed. Instead: " + instead, "OPS-ARCHIVE-DEMO"},
+		"PostToolUse":         {"Do not repeat the call. Instead: " + instead, "OPS-ARCHIVE-DEMO"},
 	}
 	for _, connector := range []string{"codex", "claudecode"} {
 		for event, steered := range leads {
@@ -766,7 +790,7 @@ func TestHookPayloadRefusalCarriesItsSourceSteering(t *testing.T) {
 		}
 		return got
 	}
-	const beforeTool = "Do not retry or test the blocked action. The task is still allowed. Instead:"
+	const beforeTool = "Do not retry or test the blocked action. Only this action was blocked. Instead:"
 	const invalid = `{"hook_event_name":`
 	for _, tc := range []struct {
 		name    string
@@ -781,7 +805,7 @@ func TestHookPayloadRefusalCarriesItsSourceSteering(t *testing.T) {
 		{"invalid JSON", "PreToolUse", false, invalid, http.StatusBadRequest, guardrail.SourceMalformed, beforeTool},
 		{"malformed event", "PreToolUse", false, `{"hook_event_name":"PreToolUse","tool_name":7}`, http.StatusBadRequest, guardrail.SourceMalformed, beforeTool},
 		{"over the limit", "PreToolUse", false, strings.Repeat(" ", int(apiRequestBodyMaxBytes)+1), http.StatusRequestEntityTooLarge, guardrail.SourceOversize, beforeTool},
-		{"a tool result", "PostToolUse", false, invalid, http.StatusBadRequest, guardrail.SourceMalformed, "Do not repeat the call. The task is still allowed. Instead:"},
+		{"a tool result", "PostToolUse", false, invalid, http.StatusBadRequest, guardrail.SourceMalformed, "Do not repeat the call. Instead:"},
 		{"a prompt", "UserPromptSubmit", false, invalid, http.StatusBadRequest, guardrail.SourceMalformed, "You can change your message and send it again."},
 		{"a sandbox call", "PreToolUse", true, invalid, http.StatusBadRequest, guardrail.SourceMalformed, beforeTool},
 		{"a sandbox prompt", "UserPromptSubmit", true, invalid, http.StatusBadRequest, guardrail.SourceMalformed, ""},

@@ -181,7 +181,7 @@ func TestFoldedAfterToolBlockDoesNotContradictItsSteering(t *testing.T) {
 				t.Fatalf("control: with steering off the rebuilt block says %s, so the test proves nothing", off)
 			}
 			on := fold(t, connector, true)
-			if !strings.Contains(on, "Do not repeat the call. The task is still allowed. Instead: ") {
+			if !strings.Contains(on, "Do not repeat the call. Instead: ") {
 				t.Fatalf("the rebuilt block lost its steering: %s", on)
 			}
 			if strings.Contains(on, agentBlockNoRetry) {

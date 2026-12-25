@@ -95,7 +95,7 @@ type SourceSteering struct {
 	Why     string         `yaml:"why" json:"why"`
 	Instead string         `yaml:"instead" json:"instead"`
 	// TaskContinues false marks a block that ends the task (an emergency
-	// stop), so the answer does not say the task is still allowed.
+	// stop), so the answer does not say that only this action was blocked.
 	TaskContinues *bool `yaml:"task_continues,omitempty" json:"task_continues,omitempty"`
 }
 
@@ -138,7 +138,7 @@ func decodeSteeringFile(data []byte) (*SteeringConfig, string) {
 // of entries with a finding_pattern, and the footer of advice lines, which
 // no rule backs, so "the block stays active" would be false under them.
 const (
-	SessionNoteHeader       = "DefenseClaw policy for this session (the task itself is still allowed):"
+	SessionNoteHeader       = "DefenseClaw policy for this session:"
 	SessionNoteFooter       = "If DefenseClaw stops an action, follow its Instead and do not retry or test it. The block stays active."
 	SessionNoteAdviceFooter = "Please follow these."
 	// SessionNoteMaxBytes caps the note at about 400 tokens. The built-in

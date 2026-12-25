@@ -40,7 +40,7 @@ import (
 
 // steeringNoRetry takes the place of agentBlockNoRetry in a block that
 // carries steering.
-const steeringNoRetry = "Do not retry or test the blocked action. The task is still allowed. Instead:"
+const steeringNoRetry = "Do not retry or test the blocked action. Only this action was blocked. Instead:"
 
 // steeringOutcome is what the answer that carries steering did with the
 // action; it picks the wording.
@@ -82,7 +82,7 @@ const steeringStop = "Do not retry or test the blocked action. Instead:"
 
 var steeringWordings = map[steeringOutcome]steeringWording{
 	steerBlock:          {whys: true, lead: steeringNoRetry, stopLead: steeringStop, maxBytes: 512},
-	steerBlockAfterTool: {whys: true, lead: "Do not repeat the call. The task is still allowed. Instead:", stopLead: steeringStop, maxBytes: 512},
+	steerBlockAfterTool: {whys: true, lead: "Do not repeat the call. Instead:", stopLead: steeringStop, maxBytes: 512},
 	steerNoticeBlock:    {whys: true, lead: steeringNoRetry, stopLead: steeringStop, maxBytes: 512},
 	steerSandboxBlock:   {whys: true, lead: steeringNoRetry, stopLead: steeringStop, maxBytes: 512},
 	steerPromptBlock:    {whys: true, lead: "You can change your message and send it again.", toPerson: true, maxBytes: 512},

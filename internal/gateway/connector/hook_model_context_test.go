@@ -26,7 +26,7 @@ import (
 // reads, next to the systemMessage the person sees. Every other answer of
 // every built-in profile is the same with and without it.
 func TestHookRespondRendersModelContextOnlyOnCodexSessionStart(t *testing.T) {
-	const note = "DefenseClaw policy for this session (the task itself is still allowed):\n- Delete only named project files."
+	const note = "DefenseClaw policy for this session:\n- Delete only named project files."
 	profiles := 0
 	for _, conn := range newBuiltinConnectors() {
 		provider, ok := conn.(HookProfileProvider)
