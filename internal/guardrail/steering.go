@@ -193,8 +193,8 @@ type SteeringIndex struct {
 	sources map[SteeringSource]SourceSteering
 	note    string
 	noteIDs []string
-	// Invalid lists what was left out: entries in order, then session note
-	// lines, then sources.
+	// Invalid lists what was left out: a steering.yaml that cannot be used,
+	// then entries in order, then session note lines, then sources.
 	Invalid  []SteeringIssue
 	reported sync.Once
 	echoOnce sync.Once
@@ -364,15 +364,14 @@ func jsonStringBody(text string, escape func(rune) bool) string {
 func compileSteeringIndex(rp *RulePack) *SteeringIndex {
 	index := &SteeringIndex{}
 	if rp.steeringFileIssue != "" {
-		index.Invalid = []SteeringIssue{{Index: -1, Reason: rp.steeringFileIssue}}
-		return index
+		index.Invalid = append(index.Invalid, SteeringIssue{Index: -1, Reason: rp.steeringFileIssue})
 	}
 	if rp.Steering == nil || (len(rp.Steering.Entries) == 0 && len(rp.Steering.Sources) == 0) {
 		return index
 	}
 	rules, err := rp.steeringLintRules()
 	if err != nil {
-		index.Invalid = []SteeringIssue{{Index: -1, Reason: "the default rules to check steering text against cannot be read"}}
+		index.Invalid = append(index.Invalid, SteeringIssue{Index: -1, Reason: "the default rules to check steering text against cannot be read"})
 		return index
 	}
 	seen := make(map[string]bool, len(rp.Steering.Entries))
@@ -721,6 +720,11 @@ func composeSteering(base *SteeringConfig, layers []Customization) *SteeringConf
 		}
 		kept := slices.DeleteFunc(out.Entries, func(e SteeringEntry) bool { return replaced[e.ID] })
 		out.Entries = append(front, kept...)
+	}
+	if base == nil {
+		// An opt-out may name an entry of the pack's steering.yaml, which
+		// cannot be used.
+		return out
 	}
 	for _, entry := range builtinSteeringEntries() {
 		known[entry.ID] = entry

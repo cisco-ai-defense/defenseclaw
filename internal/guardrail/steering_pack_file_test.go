@@ -83,8 +83,8 @@ func TestCustomPackSteeringFileReplacesTheBuiltinText(t *testing.T) {
 
 // A steering.yaml the gateway cannot use never fails the pack, which would
 // fall back to a built-in pack: the pack keeps its rules, steers nothing
-// (not even the built-in text or a config layer's entries), and reports one
-// steering_invalid issue that repeats none of the file.
+// itself (not even the built-in text), and reports one steering_invalid
+// issue that repeats none of the file. A config layer's entries still steer.
 func TestUnusableCustomPackSteeringFileSteersNothingAndKeepsThePack(t *testing.T) {
 	withoutFile, err := LoadRulePack(customPackDir(t, ""))
 	if err != nil {
@@ -109,7 +109,7 @@ func TestUnusableCustomPackSteeringFileSteersNothingAndKeepsThePack(t *testing.T
 			if pack.Summary().Digest != withoutFile.Summary().Digest {
 				t.Fatal("the pack's policy changed")
 			}
-			steersOnlyTheIssue := func(t *testing.T, pack *RulePack) {
+			steers := func(t *testing.T, pack *RulePack, wantNote string, want ...string) {
 				t.Helper()
 				index := pack.SteeringIndex()
 				if len(index.Invalid) != 1 || index.Invalid[0].Index != -1 || index.Invalid[0].Reason != "the pack's "+SteeringFile+" "+tc.reason {
@@ -118,25 +118,29 @@ func TestUnusableCustomPackSteeringFileSteersNothingAndKeepsThePack(t *testing.T
 				if got := index.Invalid[0].String(); !strings.HasPrefix(got, SteeringInvalid+" steering: ") || strings.Contains(got, "STEER-X") || strings.Contains(got, "CMD-RM-RF") {
 					t.Fatalf("issue reads %q", got)
 				}
-				if got := index.Corrective([]string{"CMD-RM-RF", "CMD-REVSHELL-BASH", "STEER-X"}); len(got) != 0 {
-					t.Fatalf("steering = %v, want none", steeringIDs(got))
+				if got := index.Corrective([]string{"CMD-RM-RF", "CMD-REVSHELL-BASH", "STEER-X"}); !slices.Equal(steeringIDs(got), want) {
+					t.Fatalf("steering = %v, want %v", steeringIDs(got), want)
 				}
-				if _, ok := index.Source(SourceMalformed); ok || index.SessionNote() != "" {
-					t.Fatal("source steering or a session note survived")
+				if _, ok := index.Source(SourceMalformed); ok || index.SessionNote() != wantNote {
+					t.Fatalf("malformed source steering %v, session note %q, want none and %q", ok, index.SessionNote(), wantNote)
 				}
 			}
-			steersOnlyTheIssue(t, pack)
-			layer := []SteeringEntry{{ID: "STEER-LAYER", FindingPattern: "CMD-RM-RF", Instead: "Ask the user which files to remove first."}}
+			steers(t, pack, "")
+			layer := []SteeringEntry{
+				{ID: "STEER-LAYER", FindingPattern: "CMD-RM-RF", Instead: "Ask the user which files to remove first.", Preventive: true},
+				{ID: "STEER-X"}, // the file may have it, so it is not reported
+			}
+			note := SessionNoteHeader + "\n- Ask the user which files to remove first.\n" + SessionNoteFooter
 			steeringOnly, err := Compose(pack, nil, Customization{Steering: layer})
 			if err != nil {
 				t.Fatal(err)
 			}
-			steersOnlyTheIssue(t, steeringOnly)
+			steers(t, steeringOnly, note, "STEER-LAYER")
 			withRules, err := Compose(pack, nil, Customization{Disable: []string{"CMD-SUDO"}, Steering: layer})
 			if err != nil {
 				t.Fatal(err)
 			}
-			steersOnlyTheIssue(t, withRules)
+			steers(t, withRules, note, "STEER-LAYER")
 		})
 	}
 }

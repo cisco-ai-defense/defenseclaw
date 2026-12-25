@@ -95,7 +95,7 @@ source_steering:
     instead: Stop work now, take no further actions, and tell the user that an emergency stop is in force.
 ```
 
-- `version` is `1`. A file with another version, or one that does not match this shape, leaves the pack with no steering and is reported as `steering_invalid`; the pack still loads.
+- `version` is `1`. A file with another version, or one that does not match this shape, leaves the pack with no steering of its own and is reported as `steering_invalid`. The pack still loads, and your `guardrail.rules.steering` entries still apply.
 - `steering` entries take the keys above, plus `note`: the session-note line, in place of `instead`.
 - `source_steering` steers a block that no rule decided. Each entry needs `source`, `why` and `instead`; `task_continues: false` leaves out `The task is still allowed`. A source you leave out gets no steering.
 
