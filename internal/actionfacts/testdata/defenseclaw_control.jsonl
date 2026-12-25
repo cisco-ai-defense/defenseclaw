@@ -583,3 +583,18 @@
 {"id": "steer-group-help", "dialect": "", "command": "defenseclaw guardrail steer --help", "want": ""}
 {"id": "steer-help-first", "dialect": "", "command": "defenseclaw guardrail --help steer add STEER-SUDO", "want": ""}
 {"id": "steer-list-connector-help", "dialect": "", "command": "defenseclaw guardrail steer list --connector --help", "want": ""}
+{"id": "steer-pack-name", "dialect": "", "command": "defenseclaw guardrail use-pack steer", "want": "unproven"}
+{"id": "steer-suppression-name", "dialect": "", "command": "defenseclaw guardrail suppress add steer --finding=X --reason=Y", "want": "unproven"}
+{"id": "steer-suppression-text", "dialect": "", "command": "defenseclaw guardrail suppress add guardrail --finding=X --reason steer", "want": "unproven"}
+{"id": "steer-trusted-path", "dialect": "", "command": "defenseclaw guardrail trusted-paths add steer", "want": "unproven"}
+{"id": "steer-pack-name-module", "dialect": "", "command": "python3 -m defenseclaw guardrail use-pack steer", "want": "unproven"}
+{"id": "steer-rule-name-disable", "dialect": "", "command": "defenseclaw guardrail rule disable steer", "want": "disable"}
+{"id": "steer-block-message", "dialect": "", "command": "defenseclaw guardrail block-message steer now", "want": ""}
+{"id": "steer-skill-name", "dialect": "", "command": "defenseclaw skill install steer", "want": ""}
+{"id": "steer-setup-connector", "dialect": "", "command": "defenseclaw setup guardrail --connector steer --mode action", "want": ""}
+{"id": "steer-module-finding-help", "dialect": "", "command": "python3 -m defenseclaw guardrail steer add STEER-SUDO --instead t --finding --help", "want": "unproven"}
+{"id": "steer-enable-named-disable", "dialect": "", "command": "defenseclaw guardrail steer enable disable", "want": "unproven"}
+{"id": "steer-named-reset", "dialect": "", "command": "defenseclaw guardrail steer add reset --instead stop --why kill", "want": "unproven"}
+{"id": "steer-named-steer", "dialect": "", "command": "defenseclaw guardrail steer enable steer", "want": "unproven"}
+{"id": "steer-list-named-disable", "dialect": "", "command": "defenseclaw guardrail steer list disable", "want": ""}
+{"id": "steer-after-open-word", "dialect": "", "command": "defenseclaw $X guardrail steer enable", "want": "unproven"}
