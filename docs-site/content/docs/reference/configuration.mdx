@@ -338,7 +338,7 @@ guardrail:
     severity_overrides: {}     # RULE-ID: CRITICAL | HIGH | MEDIUM | LOW (any case)
     suppressions: []           # {id, finding_pattern, entity_pattern, reason}
     sensitive_tools: []        # {name, result_inspection, judge_result, min_entities_for_alert}
-    steering_enabled:          # unset inherits; true gives a blocked agent an approved alternative
+    steering_enabled: false    # off by default; true gives a blocked agent an approved alternative
     steering: []               # {id, finding_pattern, instead, why, preventive}
   block_at: ""                 # CRITICAL | HIGH | MEDIUM | LOW; empty -> the rule pack's level
   alert_at: ""                 # same values; never above block_at
