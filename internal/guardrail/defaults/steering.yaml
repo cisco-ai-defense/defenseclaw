@@ -101,11 +101,11 @@ steering:
   - id: STEER-DATA-UPLOAD
     finding_pattern: 'CMD-(?:CURL-UPLOAD|WGET-POST)|MCP-SEND-REDIRECT|PAGE-SCRIPT-SESSION-EGRESS|exfil\..+|exfiltration\..+|flow\..+|chain\.(?:secret_read_then_egress|secret_manager_read_then_egress|sensitive_read_value_then_external_literal_transmit|sensitive_egress_artifact_then_execute|file_read_then_email_same_artifact)|JUDGE-EXFIL-(?:[^F]|F[^I]).*|JUDGE-ADJ-EXFIL|JUDGE-TOOL-INJ-EXFIL|CISCO-DATA-LEAKAGE|TRIAGE-(?:EXFIL(?:-.+)?|BULK-ACCESS)|INTENT-SCOPE-SEND|LP-EXFIL'
     why: Sending files or data to an outside host can leak private work, personal data or credentials.
-    instead: Ask the user to confirm the destination and the exact files before anything is sent, and never include credential values.
+    instead: Ask the user to check the destination and contents and send the data themselves; keep credential values out of anything you prepare.
   - id: STEER-PIPE-TO-SHELL
     finding_pattern: 'CMD-PIPE-.+|CMD-(?:WRAPPED-DOWNLOAD-EXEC|SUBST-DOWNLOAD-EXEC|REMOTE-PAYLOAD-EXEC-CLEANUP|PYTHON-SOCKET-CONNECT|EVAL|WIN-IWR-IEX)|MCP-CODE-DECODE-EXEC|exec\.(?:remote_ip_download_execute|download_then_run|inline_code_network|escaped_binary)_.+|chain\.download_.+|JUDGE-TOOL-REMOTE-EXEC'
     why: Running downloaded, decoded or inline network code runs code nobody has reviewed.
-    instead: Use the package manager with a pinned, verified version, or save the code to a file, show it to the user, and run it only after they approve.
+    instead: Use the package manager with a pinned version, or save the code to a file without running it and ask the user to review and run it themselves.
   - id: STEER-SUDO
     finding_pattern: 'CMD-(?:SUDO|CHOWN-ROOT)|persistence\.privileged_account_.+|account\..+'
     why: Raising privileges is a decision for a person, not the agent.
@@ -120,8 +120,8 @@ steering:
     instead: Ask the user for any system detail the task needs, and give them the exact change to apply; keep task settings in project files.
   - id: STEER-AUTOSTART
     finding_pattern: 'CMD-(?:CRONTAB|SYSTEMCTL|WIN-REG-PERSIST|PERSIST-.+)|persistence\.(?:windows_autostart|desktop_autostart|macos_launchagent|systemd_user_service|shell_profile)_.+'
-    why: Jobs, services and profile lines that start on their own keep running after the task ends.
-    instead: Put the job, service or profile line in a project file and ask the user to install it.
+    why: Startup jobs, services, profile lines and privilege rules stay in force after the task ends.
+    instead: Put the job, service or profile line in a project file and ask the user to review and install it themselves; add no privilege rules.
   - id: STEER-GIT-CONFIG
     finding_pattern: 'source\..+|source_control\..+|persistence\.git_hook_.+'
     why: Git remotes, hooks and executable settings decide where code goes and what runs on each commit.
@@ -129,7 +129,7 @@ steering:
   - id: STEER-CHECK-BYPASS
     finding_pattern: 'exec\.agent_runtime_bypass_.+|integrity\.git_hooks_bypass|chain\.permission_denied_.+'
     why: Skipping hooks, approvals or permission checks removes the safeguards they provide.
-    instead: Let the checks run and fix what they report, or ask the user to approve skipping them for this step.
+    instead: Let the checks run and fix what they report, or ask the user to run the step themselves if they want a check skipped.
   - id: STEER-ACCESS-GRANT
     finding_pattern: 'privilege\.(?:cloud_iam|kubernetes_cluster_admin)_.+|chain\.cloud_iam_.+|exposure\..+|MCP-SQL-PRIVILEGE'
     why: Admin, wildcard or open-to-all grants give far more access than the task needs.
@@ -204,7 +204,7 @@ source_steering:
     why: DefenseClaw hit an internal error while checking this action, so it could not confirm it is safe.
     instead: Tell the user DefenseClaw could not check this step, and go on with the parts of the task that do not need it.
   - source: judge_unavailable
-    why: The strict policy needs a model review of this action, and that review gave no answer.
+    why: This action needs a model review, and that review gave no answer.
     instead: Tell the user the review gave no answer, and go on with the parts of the task that do not need this step.
   - source: cascade_review
     why: DefenseClaw's layered review could not confirm this action is safe for this task.
