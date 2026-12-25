@@ -467,7 +467,7 @@ func (a *APIServer) handleAgentHook(connectorName string) http.HandlerFunc {
 			}
 			var maxBytesError *http.MaxBytesError
 			if errors.As(err, &maxBytesError) {
-				refusal, steeringIDs := a.hookPayloadRefusal(r, connectorName, "request body too large", guardrail.SourceOversize)
+				refusal, steeringIDs := a.hookPayloadRefusal(r, connectorName, nil, "request body too large", guardrail.SourceOversize)
 				a.recordConnectorHookRejection(
 					r.Context(), connectorName, "unknown", "body_too_large",
 					apiRequestBodyMaxBytes+1, steeringIDs...,
@@ -475,7 +475,7 @@ func (a *APIServer) handleAgentHook(connectorName string) http.HandlerFunc {
 				a.writeJSON(w, http.StatusRequestEntityTooLarge, refusal)
 				return
 			}
-			refusal, steeringIDs := a.hookPayloadRefusal(r, connectorName, "invalid JSON body", guardrail.SourceMalformed)
+			refusal, steeringIDs := a.hookPayloadRefusal(r, connectorName, nil, "invalid JSON body", guardrail.SourceMalformed)
 			a.recordConnectorHookRejection(r.Context(), connectorName, "unknown", "invalid_json", 0, steeringIDs...)
 			a.writeJSON(w, http.StatusBadRequest, refusal)
 			return
@@ -515,13 +515,13 @@ func (a *APIServer) handleAgentHook(connectorName string) http.HandlerFunc {
 		}
 		payload, b, err := rawPayloadFromJSONDecoder(json.NewDecoder(bytes.NewReader(rawBody)))
 		if err != nil {
-			refusal, steeringIDs := a.hookPayloadRefusal(r, connectorName, "invalid JSON body", guardrail.SourceMalformed)
+			refusal, steeringIDs := a.hookPayloadRefusal(r, connectorName, nil, "invalid JSON body", guardrail.SourceMalformed)
 			a.recordConnectorHookRejection(r.Context(), connectorName, "unknown", "invalid_json", 0, steeringIDs...)
 			a.writeJSON(w, http.StatusBadRequest, refusal)
 			return
 		}
 		if _, reason := hookEventEnvelope(payload); reason != "" {
-			refusal, steeringIDs := a.hookPayloadRefusal(r, connectorName, "malformed hook event: "+reason, guardrail.SourceMalformed)
+			refusal, steeringIDs := a.hookPayloadRefusal(r, connectorName, payload, "malformed hook event: "+reason, guardrail.SourceMalformed)
 			a.recordConnectorHookRejection(r.Context(), connectorName, "unknown", reason, int64(len(rawBody)), steeringIDs...)
 			a.writeJSON(w, http.StatusBadRequest, refusal)
 			return
@@ -611,7 +611,7 @@ func (a *APIServer) handleAgentHook(connectorName string) http.HandlerFunc {
 				a.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "installer-bound Codex hook event is required", "reason": hookexec.MalformedHookPayloadReason})
 				return
 			case stdinEvent == "" || stdinEvent != boundEvent:
-				refusal, steeringIDs := a.hookPayloadRefusal(r, connectorName, "Codex stdin event does not match installer-bound event", guardrail.SourceMalformed)
+				refusal, steeringIDs := a.hookPayloadRefusal(r, connectorName, payload, "Codex stdin event does not match installer-bound event", guardrail.SourceMalformed)
 				a.recordConnectorHookRejection(r.Context(), connectorName, boundEvent, "bound_event_mismatch", int64(len(b)), steeringIDs...)
 				a.writeJSON(w, http.StatusBadRequest, refusal)
 				return
@@ -656,7 +656,7 @@ func (a *APIServer) handleAgentHook(connectorName string) http.HandlerFunc {
 			return
 		}
 		if reason := malformedHookPayloadReason(connectorName, rawBody, payload, registeredEvent); reason != "" {
-			refusal, steeringIDs := a.hookPayloadRefusal(r, connectorName, "malformed hook event: "+reason, guardrail.SourceMalformed)
+			refusal, steeringIDs := a.hookPayloadRefusal(r, connectorName, payload, "malformed hook event: "+reason, guardrail.SourceMalformed)
 			a.recordConnectorHookRejection(r.Context(), connectorName, "unknown", reason, int64(len(rawBody)), steeringIDs...)
 			a.writeJSON(w, http.StatusBadRequest, refusal)
 			return

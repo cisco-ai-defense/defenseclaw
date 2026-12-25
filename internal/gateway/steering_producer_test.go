@@ -232,10 +232,10 @@ func TestAssetPolicyBlockCarriesItsSteering(t *testing.T) {
 	}
 }
 
-// A hook event that is valid JSON but malformed is refused with the steering
-// of invalid JSON, and its rejection row names it. With steering off, on a
-// connector without steering and on a managed host the refusal is the plain
-// one.
+// A malformed hook event is refused with steering worded for the event the
+// hook is bound to, else the one the payload names, and its rejection row names
+// that steering. With neither, or where steering is off or does not apply, the
+// refusal is the plain one.
 func TestMalformedHookEventRefusalCarriesItsSteering(t *testing.T) {
 	steeringTestHome(t)
 	// refuse sends body to connector's hook, which Setup bound to event if it
@@ -274,22 +274,45 @@ func TestMalformedHookEventRefusalCarriesItsSteering(t *testing.T) {
 			cfg.Enterprise.Profile = profile
 		}
 	}
-	const unbound = "Codex stdin event does not match installer-bound event"
+	const (
+		unbound    = "Codex stdin event does not match installer-bound event"
+		ambiguous  = "malformed hook event: ambiguous_json"
+		beforeTool = "Do not retry or test the blocked action. Only this action was blocked. Instead:"
+	)
 	for _, tc := range []struct {
 		name, event, body string
 		// cause is the error of the refusal, by connector.
 		cause map[string]string
+		// lead is the fixed sentence of the steering, by connector; one
+		// without it gets the plain refusal.
+		lead map[string]string
 	}{
 		{"null tool name", "PreToolUse", `{"hook_event_name":"PreToolUse","cwd":"/repo","tool_name":null,"tool_input":{"command":"ls"}}`,
-			map[string]string{"codex": "malformed hook event: invalid_field_type", "claudecode": "malformed hook event: invalid_field_type"}},
+			map[string]string{"codex": "malformed hook event: invalid_field_type", "claudecode": "malformed hook event: invalid_field_type"},
+			map[string]string{"codex": beforeTool, "claudecode": beforeTool}},
 		{"repeated tool input", "PostToolUse", `{"hook_event_name":"PostToolUse","cwd":"/repo","tool_name":"Bash","tool_input":{"command":"ls"},"tool_input":{"command":"pwd"}}`,
-			map[string]string{"codex": "malformed hook event: ambiguous_json", "claudecode": "malformed hook event: ambiguous_json"}},
+			map[string]string{"codex": ambiguous, "claudecode": ambiguous},
+			map[string]string{"codex": "Do not repeat the call. Instead:", "claudecode": "Do not repeat the call. Instead:"}},
 		{"repeated prompt", "UserPromptSubmit", `{"hook_event_name":"UserPromptSubmit","cwd":"/repo","prompt":"list files","prompt":"show files"}`,
-			map[string]string{"codex": "malformed hook event: ambiguous_json", "claudecode": "malformed hook event: ambiguous_json"}},
+			map[string]string{"codex": ambiguous, "claudecode": ambiguous},
+			map[string]string{"codex": "You can change your message and send it again.", "claudecode": "You can change your message and send it again."}},
+		{"a prompt whose session is a number", "UserPromptSubmit", `{"hook_event_name":"UserPromptSubmit","cwd":"/repo","session_id":7,"prompt":"list files"}`,
+			map[string]string{"claudecode": "malformed hook event: invalid_field_type"},
+			map[string]string{"claudecode": "You can change your message and send it again."}},
 		{"no event name", "PreToolUse", `{"cwd":"/repo","tool_name":"Bash","tool_input":{"command":"ls"}}`,
-			map[string]string{"codex": unbound, "claudecode": "malformed hook event: missing_event", "cursor": "malformed hook event: missing_event"}},
+			map[string]string{"codex": unbound, "claudecode": "malformed hook event: missing_event", "cursor": "malformed hook event: missing_event"},
+			map[string]string{"codex": beforeTool}},
+		{"invalid JSON", "PreToolUse", `{"hook_event_name":"PreToolUse",`,
+			map[string]string{"codex": "invalid JSON body", "claudecode": "invalid JSON body"},
+			map[string]string{"codex": beforeTool}},
 		{"another event than the bound one", "PreToolUse", `{"hook_event_name":"PostToolUse","cwd":"/repo","tool_name":"Bash","tool_input":{"command":"ls"}}`,
-			map[string]string{"codex": unbound}},
+			map[string]string{"codex": unbound}, map[string]string{"codex": beforeTool}},
+		{"a session start", "SessionStart", `{"hook_event_name":"SessionStart","cwd":"/repo","session_id":"a","session_id":"b"}`,
+			map[string]string{"codex": ambiguous, "claudecode": ambiguous}, nil},
+		{"a compaction", "PreCompact", `{"hook_event_name":"PreCompact","cwd":"/repo","session_id":"a","session_id":"b"}`,
+			map[string]string{"codex": ambiguous, "claudecode": ambiguous}, nil},
+		{"a task creation", "TaskCreated", `{"hook_event_name":"TaskCreated","cwd":"/repo","session_id":"a","session_id":"b"}`,
+			map[string]string{"claudecode": ambiguous}, nil},
 	} {
 		for connector, cause := range tc.cause {
 			t.Run(tc.name+"/"+connector, func(t *testing.T) {
@@ -307,11 +330,16 @@ func TestMalformedHookEventRefusalCarriesItsSteering(t *testing.T) {
 					}
 				}
 
-				invalid, wantIDs := refuse(t, connector, tc.event, `{"hook_event_name":`, true, nil)
-				if steered := strings.Contains(invalid, hookexec.RefusalSteeringField); steered != steeredHookConnectors[connector] || steered != (wantIDs != nil) {
-					t.Fatalf("control: invalid JSON got %s, and its row names %v", invalid, wantIDs)
+				want, wantIDs := plain, any(nil)
+				if lead := tc.lead[connector]; lead != "" {
+					source := builtinSourceSteering(t, guardrail.SourceMalformed)
+					steering := source.Why + " " + lead
+					if tc.event != "UserPromptSubmit" {
+						steering += " " + source.Instead
+					}
+					want = strings.Replace(plain, "}", fmt.Sprintf(",%q:%q}", hookexec.RefusalSteeringField, steering), 1)
+					wantIDs = []any{string(guardrail.SourceMalformed)}
 				}
-				want := strings.Replace(invalid, "invalid JSON body", cause, 1)
 				if got, ids := refuse(t, connector, tc.event, tc.body, true, nil); got != want || !jsonEqual(t, ids, wantIDs) {
 					t.Errorf("refusal %s whose row names %v, want %s and %v", got, ids, want, wantIDs)
 				}

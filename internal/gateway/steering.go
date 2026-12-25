@@ -47,8 +47,11 @@ const steeringNoRetry = "Do not retry or test the blocked action. Only this acti
 type steeringOutcome uint8
 
 const (
+	// steerNone is the outcome of an event not in steeredHookBlockEvents; it
+	// has no wording, so its answers carry no steering.
+	steerNone steeringOutcome = iota
 	// steerBlock stops a call before it runs.
-	steerBlock steeringOutcome = iota
+	steerBlock
 	// steerBlockAfterTool flags a call that already ran.
 	steerBlockAfterTool
 	// steerNoticeBlock tells the agent in a notice that a request must not
@@ -328,13 +331,13 @@ func (a *APIServer) sourceSteeringFor(ctx context.Context, connector string, out
 // hookPayloadRefusal is the body of the refusal of a hook payload the
 // gateway cannot read (cause), with the steering of source while steering is
 // on, and that steering's IDs for the rejection's row. The hook shows the
-// steering after the refusal's text. The payload cannot be trusted to name
-// the event to word it for, so the one Setup bound a Codex hook to does.
-func (a *APIServer) hookPayloadRefusal(r *http.Request, connector, cause string, source guardrail.SteeringSource) (map[string]string, []string) {
+// steering after the refusal's text. It is worded for the event the hook is
+// bound to, else the one payload names; payload is nil when unreadable.
+func (a *APIServer) hookPayloadRefusal(r *http.Request, connector string, payload map[string]interface{}, cause string, source guardrail.SteeringSource) (map[string]string, []string) {
 	ctx := r.Context()
 	body := map[string]string{"error": cause, "reason": hookexec.MalformedHookPayloadReason}
-	outcome := hookBlockSteeringOutcome(ctx, strings.TrimSpace(r.Header.Get("X-DefenseClaw-Hook-Event")))
-	steering := a.sourceSteeringFor(ctx, connector, outcome, source, sinkPolicyFor(ctx, nil))
+	event := firstNonEmpty(r.Header.Get("X-DefenseClaw-Hook-Event"), payloadString(payload, "hook_event_name"))
+	steering := a.sourceSteeringFor(ctx, connector, hookBlockSteeringOutcome(ctx, event), source, sinkPolicyFor(ctx, nil))
 	if steering.Sentence != "" {
 		body[hookexec.RefusalSteeringField] = steering.Sentence
 	}
