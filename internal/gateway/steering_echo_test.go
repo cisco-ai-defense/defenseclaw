@@ -480,7 +480,7 @@ func TestSteeringStripNeverChangesWhatACallRuns(t *testing.T) {
 // steeringEchoEntries are the functions that hand content to a judge or AI
 // Defense, with the rows of steeringEchoReaders that drive each.
 var steeringEchoEntries = map[string][]string{
-	"APIServer.runHookJudgeSingle":          {"hook tool call, judge", "hook message, judge"},
+	"APIServer.runHookJudgeSingle":          {"hook tool call, judge", "hook message, judge", "Cursor prompt, judge"},
 	"APIServer.observeUserTurn":             {"hook prompt, session task"},
 	"APIServer.runAlignmentLane":            {"hook tool call, alignment"},
 	"APIServer.inspectCodexToolResult":      {"hook tool result, decision history"},

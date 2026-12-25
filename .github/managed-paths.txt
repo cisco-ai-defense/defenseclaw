@@ -178,6 +178,7 @@ cli/defenseclaw/commands/cmd_emergency_stop.py
 # recorded answers that hold managed hook answers to their wording.
 internal/gateway/steering.go
 internal/gateway/steering_deployment_test.go
+internal/gateway/steering_hook_agents_test.go
 internal/gateway/steering_identity*_test.go
 internal/gateway/steering_producer_test.go
 internal/gateway/testdata/steering_off_*_answers.jsonl
