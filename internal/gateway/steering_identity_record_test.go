@@ -231,6 +231,7 @@ func identityAnswers(t *testing.T, connector string, deployment identityDeployme
 		t.Fatal(err)
 	}
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home) // the home folder on Windows
 	t.Setenv("DEFENSECLAW_HOME", t.TempDir())
 	if deployment.global != nil {
 		t.Cleanup(deployment.global())
@@ -255,7 +256,9 @@ func identityAnswers(t *testing.T, connector string, deployment identityDeployme
 		}
 		reply := httptest.NewRecorder()
 		api.handleAgentHook(connector).ServeHTTP(reply, request)
-		body := strings.ReplaceAll(strings.TrimSpace(reply.Body.String()), home, "$HOME")
+		// JSON escapes the backslashes of a Windows path; the records have "/".
+		body := strings.ReplaceAll(strings.TrimSpace(reply.Body.String()), `\\`, "/")
+		body = strings.ReplaceAll(body, filepath.ToSlash(home), "$HOME")
 		answers = append(answers, identityAnswer{deployment.name, c.name, reply.Code, reply.Header().Get("Content-Type"),
 			hookAnswerAgentIdentity.ReplaceAllString(body, "")})
 	}
