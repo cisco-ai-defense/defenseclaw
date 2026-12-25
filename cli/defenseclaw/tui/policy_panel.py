@@ -360,22 +360,23 @@ class PolicyPanelMixin:
 
         model, changes = self.policy_model, self._policy_steering_changes
         args = ("guardrail", "steer", "list", "--json", *(("--connector", connector) if connector else ()))
+        failure, returncode, stdout, stderr = "", 0, b"", b""
         try:
             returncode, stdout, stderr = await asyncio.wait_for(
                 app_module._communicate_captured("defenseclaw", args), STEERING_TIMEOUT
             )
         except TimeoutError:
-            model.set_steering_error(
-                connector, f"The gateway did not answer within {STEERING_TIMEOUT:.0f} seconds; press r to try again."
-            )
+            failure = f"The gateway did not answer within {STEERING_TIMEOUT:.0f} seconds; press r to try again."
         except OSError as exc:
-            model.set_steering_error(connector, f"Can't read the steering: {exc}")
+            failure = f"Can't read the steering: {exc}"
+        if changes != self._policy_steering_changes:
+            return  # From before a change: _schedule_steering_load reads again.
+        if failure:
+            model.set_steering_error(connector, failure)
         else:
-            # An answer from before a change is dropped; _schedule_steering_load reads again.
-            if changes == self._policy_steering_changes:
-                model.apply_steering_output(
-                    connector, returncode, stdout.decode(errors="replace"), stderr.decode(errors="replace")
-                )
+            model.apply_steering_output(
+                connector, returncode, stdout.decode(errors="replace"), stderr.decode(errors="replace")
+            )
 
     def _policy_publish_active(self) -> None:
         overview = getattr(self, "overview_model", None)
@@ -829,7 +830,7 @@ class PolicyPanelMixin:
 
     async def _steering_flow(self, connector: str, entry: str, enable: bool) -> None:
         model = self.policy_model
-        if connector not in model.steering_current:
+        if connector not in model.steering_current or connector in model.steering_errors:
             # Posture reads one scope for all its rows; the modal names what the change doesn't reach.
             await self._read_steering(connector)
             if model.steering_connector() != connector:

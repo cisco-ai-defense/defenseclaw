@@ -120,6 +120,11 @@ struct CommandDefinition: Identifiable, Hashable, Sendable {
             || (arguments.first == "substrate" && arguments.count > 1 && ["login", "run", "connect", "pull"].contains(arguments[1]))
     }
 
+    /// A usage text on a command that also runs without input names optional arguments.
+    var acceptsArguments: Bool {
+        requiresInput || !usage.isEmpty
+    }
+
     var acceptsSecretInput: Bool {
         title == "keys set"
     }
@@ -406,9 +411,9 @@ enum CommandRegistry {
         CommandDefinition(id: 170, title: "guardrail protection list", binary: "defenseclaw", arguments: ["guardrail", "protection", "list"], summary: "List the opt-in protection packs and where each is on", category: "info", requiresInput: false, usage: ""),
         CommandDefinition(id: 171, title: "guardrail protection enable", binary: "defenseclaw", arguments: ["guardrail", "protection", "enable"], summary: "Turn an opt-in protection pack on (add --connector NAME for one connector)", category: "policy", requiresInput: true, usage: "<pack>"),
         CommandDefinition(id: 172, title: "guardrail protection disable", binary: "defenseclaw", arguments: ["guardrail", "protection", "disable"], summary: "Turn an opt-in protection pack off (add --connector NAME for one connector)", category: "policy", requiresInput: true, usage: "<pack>"),
-        CommandDefinition(id: 173, title: "guardrail steer list", binary: "defenseclaw", arguments: ["guardrail", "steer", "list"], summary: "Show what a blocked agent is told to do instead (add an entry ID for its exact text)", category: "info", requiresInput: false, usage: ""),
-        CommandDefinition(id: 174, title: "guardrail steer enable", binary: "defenseclaw", arguments: ["guardrail", "steer", "enable"], summary: "Turn steering on (add an entry ID for one entry, --connector NAME for one connector)", category: "policy", requiresInput: false, usage: ""),
-        CommandDefinition(id: 175, title: "guardrail steer disable", binary: "defenseclaw", arguments: ["guardrail", "steer", "disable"], summary: "Turn steering off; blocks stay the same (add an entry ID for one entry, --connector NAME for one connector)", category: "policy", requiresInput: false, usage: ""),
+        CommandDefinition(id: 173, title: "guardrail steer list", binary: "defenseclaw", arguments: ["guardrail", "steer", "list"], summary: "Show what a blocked agent is told to do instead (add an entry ID for its exact text)", category: "info", requiresInput: false, usage: "[ID] [--connector NAME]"),
+        CommandDefinition(id: 174, title: "guardrail steer enable", binary: "defenseclaw", arguments: ["guardrail", "steer", "enable"], summary: "Turn steering on (add an entry ID for one entry, --connector NAME for one connector)", category: "policy", requiresInput: false, usage: "[ID] [--connector NAME]"),
+        CommandDefinition(id: 175, title: "guardrail steer disable", binary: "defenseclaw", arguments: ["guardrail", "steer", "disable"], summary: "Turn steering off; blocks stay the same (add an entry ID for one entry, --connector NAME for one connector)", category: "policy", requiresInput: false, usage: "[ID] [--connector NAME]"),
         CommandDefinition(id: 176, title: "guardrail steer add", binary: "defenseclaw", arguments: ["guardrail", "steer", "add"], summary: "Write or reword a steering entry (add --connector NAME for one connector)", category: "policy", requiresInput: true, usage: "<ID> --instead <text>"),
         CommandDefinition(id: 177, title: "guardrail steer remove", binary: "defenseclaw", arguments: ["guardrail", "steer", "remove"], summary: "Drop your own steering entry (add --connector NAME for one connector)", category: "policy", requiresInput: true, usage: "<ID>"),
         CommandDefinition(id: 178, title: "version", binary: "defenseclaw", arguments: ["version"], summary: "Show DefenseClaw version information", category: "info", requiresInput: false, usage: ""),

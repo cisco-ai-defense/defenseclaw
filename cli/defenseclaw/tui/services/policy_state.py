@@ -1486,15 +1486,19 @@ class PoliciesPanelModel:
     def steering_to_read(self) -> str | None:
         """The ``--connector`` to read the steering of now ("" = global), None when the view needs no read.
 
-        The Steering view needs its scope's after every change. Posture needs one
+        After every change the Steering view needs its scope's, and Posture one
         answer of any scope, to know what the gateway steers.
         """
         if self.view == "steering":
             connector = self.steering_connector()
             return None if connector in self.steering_current else connector
-        if self.view == "posture" and not self.steering and "" not in self.steering_current:
+        if self.view == "posture" and "" not in self.steering_current and not self._current_steering():
             return ""
         return None
+
+    def _current_steering(self) -> list[SteeringReport]:
+        """The answers from after the last change, of any scope."""
+        return [self.steering[name] for name in self.steering_current - set(self.steering_errors)]
 
     def steering_report(self) -> SteeringReport | None:
         return self.steering.get(self.steering_connector())
@@ -1504,8 +1508,12 @@ class PoliciesPanelModel:
 
     def unsteered_text(self, row: object | None = None) -> str:
         """Why the gateway does not steer the scope: a managed device or another connector ("" when it does)."""
-        # Any scope's answer names the steered connectors.
-        report = self.steering_report() or next(iter(self.steering.values()), None)
+        # Any scope's answer names the steered connectors; one from before a change only until a newer one is there.
+        report = (
+            next(iter(self._current_steering()), None)
+            or self.steering_report()
+            or next(iter(self.steering.values()), None)
+        )
         connector = self.connector_of(row if row is not None else self.selected_scope())
         if report is None:
             return ""
@@ -1543,7 +1551,7 @@ class PoliciesPanelModel:
         if self.unsteered_text(row):
             return "unsteered"
         connector = self.connector_of(row)
-        current = [self.steering[name] for name in self.steering_current - set(self.steering_errors)]
+        current = self._current_steering()
         scopes = current[0].scopes if current else ()
         # What applies, from the gateway; config.yaml while no answer is newer than the last change.
         on = next((s.on for s in scopes if (s.connector, s.profile) == (connector, "")), _attr(row, "steering", False))

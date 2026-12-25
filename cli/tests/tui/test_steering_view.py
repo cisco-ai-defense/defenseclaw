@@ -400,9 +400,9 @@ async def test_posture_at_80x24_offers_t_only_where_the_gateway_steers(tmp_path,
         assert "DefenseClaw doesn't steer opencode." in screen_text(app)
         await app.workers.wait_for_complete()
     assert runs == [("defenseclaw", ("guardrail", "steer", "disable", "--connector", "codex"))]
-    # One answer serves every row. The modal needs the scope's own.
+    # One answer serves every row, until the change. The modal needs the scope's own.
     read = ("guardrail", "steer", "list", "--json")
-    assert asked == [read, (*read, "--connector", "codex")]
+    assert asked == [read, (*read, "--connector", "codex"), read]
 
 
 async def test_passing_by_a_scope_or_the_view_reads_nothing(monkeypatch) -> None:
@@ -421,6 +421,39 @@ async def test_passing_by_a_scope_or_the_view_reads_nothing(monkeypatch) -> None
     assert panel._policy_steering_running == set()
 
 
+def test_posture_reads_once_after_a_change_and_keeps_its_rows_meanwhile() -> None:
+    model = posture_model()
+    model.apply_steering_output("codex", 0, wire_for("codex", steered_connectors=[]))
+    model.handle_key("down")  # codex, whose own answer stays the old one
+    assert model.steering_to_read() is None  # a current answer of any scope will do
+    model.steering_current.clear()  # a change, or r
+    assert model.steering_to_read() == ""
+    assert model.steering_refusal() == "Not available on a managed device."
+    model.apply_steering_output("", 1, "", "boom")
+    assert model.steering_to_read() is None  # a failed read waits for r
+    model.steering_current.clear()
+    assert model.steering_to_read() == ""
+    model.apply_steering_output("", 0, wire())
+    assert model.steering_to_read() is None and model.steering_refusal() == ""
+
+
+@pytest.mark.parametrize("failure", [TimeoutError(), OSError("boom")])
+async def test_a_read_from_before_a_change_that_fails_is_dropped(monkeypatch, failure) -> None:
+    panel = policy_panel.PolicyPanelMixin()
+    panel.policy_model, panel._policy_steering_changes = steering_model(), 0
+
+    async def fail(*_args):
+        if changed:
+            panel._policy_steering_changed()  # r while the read runs
+        raise failure
+
+    monkeypatch.setattr(app_module, "_communicate_captured", fail)
+    for changed in (True, False):
+        await panel._read_steering("codex")
+        assert (panel.policy_model.steering_to_read() == "codex") is changed
+        assert bool(panel.policy_model.steering_error()) is not changed
+
+
 async def test_t_on_posture_changes_nothing_when_the_scopes_answer_cannot_be_read(monkeypatch) -> None:
     async def boom(*_args):
         return 1, b"", b"boom"
@@ -434,7 +467,11 @@ async def test_t_on_posture_changes_nothing_when_the_scopes_answer_cannot_be_rea
     panel._set_status = said.append
     # With no push_screen_wait on this panel, opening the modal would fail the test.
     await panel._steering_flow("codex", "", False)
-    assert said == ["Can't read the steering; press r."]
+    # The rows of an earlier answer don't stand in for it.
+    panel.policy_model.apply_steering_output("codex", 0, wire_for("codex"))
+    panel.policy_model.set_steering_error("codex", "boom")
+    await panel._steering_flow("codex", "", False)
+    assert said == ["Can't read the steering; press r."] * 2
 
 
 async def test_a_gateway_that_does_not_answer_leaves_a_line_and_a_working_panel(tmp_path, monkeypatch) -> None:
