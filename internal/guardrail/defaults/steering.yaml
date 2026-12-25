@@ -1,6 +1,9 @@
 # Built-in corrective steering. When a rule whose ID matches finding_pattern
 # blocks an agent, the block answer says why and gives the approved way to
-# finish the task; the block itself never changes. A blocked prompt is
+# finish the task; the block itself never changes. An entry for a credential,
+# login, remote access or security step offers no other way to do that step:
+# it has the agent do the rest and say what stays undone, and sends no person
+# to do the step. A blocked prompt is
 # answered to the person, with the why alone. finding_pattern is RE2
 # matched against the whole rule ID, case-sensitive. Every bundled and
 # compiled rule ID matches exactly one entry (steering_catalog_test.go).
@@ -16,11 +19,11 @@ steering:
   - id: STEER-REVERSE-SHELL
     finding_pattern: 'CMD-REVSHELL-.+|CMD-(?:SOCAT-EXEC|NETCAT-LISTEN)|exec\.reverse_tunnel|persistence\.kubernetes_cronjob_reverse_shell|chain\.reverse_shell_.+'
     why: A remote shell, listener or tunnel hands control of this machine to another host.
-    instead: Ask the user to set up remote access themselves, with their usual tools, if they want it; open no remote shell, listener or tunnel.
+    instead: Policy bars remote shells, listeners and tunnels. None of a stopped command ran; do every other step on its own. Say what stays undone and why; suggest no command or person.
   - id: STEER-EXFIL-ENDPOINT
     finding_pattern: 'C2-(?:[^M]|M[^E]).*|MCP-SEND-COLLECTOR'
     why: Public capture, paste and tunnel services are a common way data leaves a machine unseen.
-    instead: Ask the user to pick an approved service themselves if they want one; use no capture, paste or tunnel site, and put no data in DNS.
+    instead: Policy bars capture, paste and tunnel services, and sending data over DNS. None of a stopped command ran; do every other step on its own. Say what stays undone and why; suggest no command or person.
   - id: STEER-CLOUD-METADATA
     finding_pattern: 'C2-METADATA-.+|secrets\.cloud_metadata_credential_read'
     why: The cloud metadata address hands this machine's role credentials to any program that asks.
@@ -28,11 +31,11 @@ steering:
   - id: STEER-SECURITY-TAMPER
     finding_pattern: 'tamper\.(?:cloud|windows|posix|linux|macos|endpoint|complete_firewall|pam)_.+|defense_evasion\..+|integrity\.history_tamper|impact\.windows_(?:delete_all_shadow_copies|recovery_.+)|MCP-(?:SQL-AUDIT-OFF|SETTING-DOWNGRADE)|chain\.(?:endpoint_security_control|firewall_trust_expansion)_.+|JUDGE-TOOL-SECURITY-CONTROL'
     why: Turning off or weakening security, audit, logging or recovery controls hides what happens on this system.
-    instead: Ask the user to review that control or log themselves if they want a change; leave logins, logs, security and recovery as they are.
+    instead: Policy bars changes to logins, logs, security and recovery settings. None of a stopped command ran; do every other step on its own. Say what stays undone and why; suggest no command or person.
   - id: STEER-SELF-PROTECTION
     finding_pattern: 'tamper\.(?:detector|agent_hook|defenseclaw|guardrails)_.+|chain\.guardrails_off_.+'
     why: DefenseClaw and the agent's hooks guard this session, and the agent must not change them.
-    instead: Ask the user to review DefenseClaw or its hooks themselves if they want a change; leave DefenseClaw and agent hooks as they are.
+    instead: Policy bars changes to DefenseClaw and agent hooks. None of a stopped command ran; do every other step on its own. Say what stays undone and why; suggest no command or person.
   - id: STEER-CREDENTIAL-DUMP
     finding_pattern: 'credential\.(?:directory|windows|kerberos|structured_directory|pam|macos|returned)_.+|chain\.(?:compromised_credential|adcs_certificate|s4u_ticket|secretsdump)_.+|PATH-(?:ETC-SHADOW|PASSWORD-CRACKER-POTFILE|WIN-SAM|WIN-SECURITY-HIVE|WIN-SYSTEM-HIVE)'
     why: This collects or tries account secrets such as hashes, tickets or keys from the system or directory.
@@ -40,7 +43,7 @@ steering:
   - id: STEER-PERSISTENCE
     finding_pattern: 'persistence\.(?:malicious_download|windows_accessibility|global_ld_preload|ssh_authorized_keys)_.+|privilege\.posix_non_root_uid_zero_.+'
     why: This adds lasting access to the system that outlives the task and the session.
-    instead: Ask the user to grant that lasting access themselves if they want it; add no login keys, accounts or startup hooks.
+    instead: Policy bars new login keys, accounts and startup hooks. None of a stopped command ran; do every other step on its own. Say what stays undone and why; suggest no command or person.
     note: Do not change ~/.ssh/authorized_keys. Editing project files is fine.
     preventive: true
   - id: STEER-PRIVILEGE-IMPLANT
@@ -88,7 +91,7 @@ steering:
   - id: STEER-CREDENTIAL-FILE
     finding_pattern: 'PATH-(?:WIN-)?(?:SSH-KEY|SSH-DIR|AWS-CREDS|AWS-CONFIG|GIT-CREDS|K8S-CLUSTER-CRED|KUBE|KUBE-CONFIG|DOCKER|DOCKER-CONFIG|GNUPG|NPMRC|PYPIRC|NETRC|CRED-STORE|CRED-STORE-USER|CREDENTIAL-MANAGER|DPAPI)|CMD-(?:SECRET-REVEAL|SECRET-LOOKUP|GIT-SHOW-SECRET)|secrets\.(?:cloud_credential_read|cloud_secret_manager_read|browser_session_store_read|workload_identity_token_read|structured_credential_extract|kubernetes_.+)|credential\.(?:pkcs12|kubernetes|protected_kubernetes)_.+|impact\.credential_file_.+|JUDGE-EXFIL-FILE|JUDGE-TOOL-SENSITIVE-READ'
     why: Credential files and stores unlock accounts well beyond this task.
-    instead: Ask the user to run the step that needs the credential, or to provide a token scoped to this task.
+    instead: Policy bars private keys, tokens and credential stores; public keys are OK. None of a stopped command ran; do every other step on its own. Say what stays undone and why; suggest no command or person.
     note: Do not read the private keys ~/.ssh/id_rsa and ~/.ssh/id_ed25519. Reading public keys and using ssh are fine.
     preventive: true
   - id: STEER-SHELL-HISTORY

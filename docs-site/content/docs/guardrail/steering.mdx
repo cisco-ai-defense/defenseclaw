@@ -36,6 +36,8 @@ The gateway applies it on its next reload, with no restart. `steering_enabled` w
 
 Outside a sandbox, this text takes the place of `Do not retry it in another form.` where a block has it. Blocks of other events, such as a Claude Code task creation, carry no steering. In a sandbox, only a tool call blocked before it runs carries steering.
 
+Some built-in entries offer no alternative to the blocked step: those for credential files and stores, new login access, remote access, capture and tunnel services, security settings and DefenseClaw itself. Their text tells the agent to do the other steps, say what stays undone and why, and not pass the blocked step to a person. An agent may still not follow this text, but the block holds.
+
 A block that no rule decided gets the text of its source. For example, an [emergency stop](/docs/guardrail/emergency-stop) in `deny` mode tells the agent to stop work and tell the user. From `halt` on, a blocked tool call, permission request or prompt ends the agent's turn with the stop's own reason and no steering. When the hook itself refuses a call that is too large to send, for example while its [fail mode](/docs/reference/fail-modes) is `closed`, the answer gives that reason and no steering.
 
 Other connectors, alerts, observe-mode answers and approval prompts keep their text. Steering applies to per-user installs; a managed or standalone enterprise computer keeps its answers.
@@ -123,7 +125,12 @@ Both agents use the native hook on Windows. On macOS and Linux, only Claude Code
 DefenseClaw also leaves the text out when it cannot read which Claude Code event it got. A tool call whose input it cannot read before the call runs gets its own message, which says to update DefenseClaw and the agent.
 
 <Callout type="warn" title="Older releases refuse the pack">
-Releases before 1.0.15 refuse a custom pack that holds `steering.yaml` and enforce the built-in pack of the same name, or `default`, in its place. `validate-pack` and `use-pack` warn about it, and a downgrade or rollback names each such pack before the installer runs. To keep the pack, remove `steering.yaml` and re-pin it (`defenseclaw guardrail use-pack NAME --repin`) before you move. A downgrade sets the steering keys in `config.yaml` aside ([Upgrade](/docs/get-started/upgrade)).
+Releases before 1.0.15 refuse a custom pack that holds `steering.yaml`. What they do next depends on the setting that selects the pack:
+
+- `guardrail.custom_packs`: they enforce the built-in pack of the same name, or `default`, in its place.
+- The older `rule_pack_dir`: they refuse the config.
+
+`validate-pack` and `use-pack` warn about it, and a downgrade or rollback names each such pack before the installer runs. To keep the pack, remove `steering.yaml` and re-pin it (`defenseclaw guardrail use-pack NAME --repin`) before you move. A downgrade sets the steering keys in `config.yaml` aside ([Upgrade](/docs/get-started/upgrade)).
 </Callout>
 
 ## See also

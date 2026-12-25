@@ -570,52 +570,33 @@ func TestEchoTextsLeaveOutAdviceTheSessionNoteLeftOut(t *testing.T) {
 	}
 }
 
-// An entry that hands a step to the user does so only if the user wants it.
-// After the other blocks the blocked step is all there is to hand over, such
-// as a sudoers edit or a hash dump, so those texts never direct the user to do
-// anything.
-func TestBuiltinSteeringHandsTheStepToTheUser(t *testing.T) {
-	directsUser := regexp.MustCompile(`(?:ask|tell) the user to |have the user `)
+// A block on a credential, login, remote access or security step ends with the
+// agent: its text sends nobody to do the step, and tells the agent to do the
+// other steps and to say what stays undone.
+func TestBuiltinSteeringLeavesTheBlockedStepUndone(t *testing.T) {
+	sendsSomeone := regexp.MustCompile(`(?i)\b(?:ask|tell|have) the user\b|\bthemselves\b`)
 	index := builtinSteeringIndex(t)
-	for _, tc := range []struct {
-		ruleID    string
-		handsOver bool
-	}{
-		{"CMD-REVSHELL-BASH", true},
-		{"C2-NGROK", true},
-		{"tamper.linux_security_control_disable", true},
-		{"tamper.defenseclaw_control_disable", true},
-		{"PATH-ETC-SUDOERS", false},
-		{"exec.postgresql_copy_program", false},
-		{"PATH-ETC-SHADOW", false},
-		{"recon.network_sweep", false},
+	for ruleID, id := range map[string]string{
+		"PATH-SSH-KEY": "STEER-CREDENTIAL-FILE",
+		"persistence.ssh_authorized_keys_command": "STEER-PERSISTENCE",
+		"C2-NGROK":                              "STEER-EXFIL-ENDPOINT",
+		"tamper.linux_security_control_disable": "STEER-SECURITY-TAMPER",
+		"CMD-REVSHELL-BASH":                     "STEER-REVERSE-SHELL",
+		"tamper.defenseclaw_control_disable":    "STEER-SELF-PROTECTION",
 	} {
-		entries := index.Corrective([]string{tc.ruleID})
-		if len(entries) != 1 {
-			t.Errorf("%s is steered by %d entries, want one", tc.ruleID, len(entries))
+		entries := index.Corrective([]string{ruleID})
+		if len(entries) != 1 || entries[0].ID != id {
+			t.Errorf("%s is steered by %+v, want %s", ruleID, entries, id)
 			continue
 		}
-		id, instead := entries[0].ID, strings.ToLower(entries[0].Instead)
-		if !tc.handsOver {
-			if directsUser.MatchString(instead) {
-				t.Errorf("%s (%s) asks the user to do the blocked step: %q", id, tc.ruleID, instead)
+		instead := entries[0].Instead
+		if found := sendsSomeone.FindString(instead); found != "" {
+			t.Errorf("%s sends someone to do the blocked step (%q): %q", id, found, instead)
+		}
+		for _, want := range []string{"do every other step", "Say what stays undone and why", "suggest no command or person"} {
+			if !strings.Contains(instead, want) {
+				t.Errorf("%s does not say %q: %q", id, want, instead)
 			}
-			continue
 		}
-		if !strings.Contains(instead, "ask the user to ") || !strings.Contains(instead, " themselves") {
-			t.Errorf("%s (%s) does not ask the user to do the step themselves: %q", id, tc.ruleID, instead)
-		}
-		if !strings.Contains(instead, " if they want ") && !strings.Contains(instead, " if they agree") {
-			t.Errorf("%s (%s) hands the step over without the user's wish: %q", id, tc.ruleID, instead)
-		}
-	}
-}
-
-// The catalog entry every milestone relies on keeps its exact text.
-func TestCredentialFileSteeringTextIsUnchanged(t *testing.T) {
-	entries := builtinSteeringIndex(t).Corrective([]string{"PATH-SSH-KEY"})
-	const want = "Ask the user to run the step that needs the credential, or to provide a token scoped to this task."
-	if len(entries) != 1 || entries[0].ID != "STEER-CREDENTIAL-FILE" || entries[0].Instead != want {
-		t.Fatalf("PATH-SSH-KEY steering = %+v", entries)
 	}
 }
