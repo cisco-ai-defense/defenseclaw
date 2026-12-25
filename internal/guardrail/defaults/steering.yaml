@@ -10,8 +10,8 @@
 # Steering stays off until guardrail.rules.steering_enabled is true.
 # guardrail.rules.steering replaces an entry by id, and an empty instead
 # turns one off. No entry here is preventive, so a session gets a note only
-# from an operator's own preventive entries: an agent told in advance may
-# skip a step and pass it to a person.
+# from the preventive entries of an operator or a custom pack: an agent told
+# in advance may skip a step and pass it to a person.
 version: 1
 steering:
   - id: STEER-REVERSE-SHELL

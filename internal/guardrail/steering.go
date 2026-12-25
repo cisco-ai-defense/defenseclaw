@@ -141,8 +141,8 @@ const (
 	SessionNoteHeader       = "DefenseClaw policy for this session:"
 	SessionNoteFooter       = "If DefenseClaw stops an action, follow its Instead and do not retry or test it. The block stays active."
 	SessionNoteAdviceFooter = "Please follow these."
-	// SessionNoteMaxBytes caps the note at about 400 tokens. An operator line
-	// that would pass it is left out.
+	// SessionNoteMaxBytes caps the note at about 400 tokens. A line that would
+	// pass it is left out.
 	SessionNoteMaxBytes = 1600
 )
 
