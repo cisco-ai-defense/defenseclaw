@@ -1371,7 +1371,8 @@ def rule_pack_refusal(pack_dir: str, fallback: str, target: str = "") -> str:
 
     DefenseClaw *target* refuses it, or without one every release before the
     newest file it holds (NEWER_RULE_PACK_FILES), and enforces *fallback* in its place.
-    With no *fallback* (a v8 rule_pack_dir pack) *target* refuses the config that selects it.
+    With no *fallback* (a v8 rule_pack_dir pack) *target* refuses the config that selects it;
+    without both, only the refusal of the pack is named.
     """
     held = [
         (name, since)
@@ -1386,10 +1387,8 @@ def rule_pack_refusal(pack_dir: str, fallback: str, target: str = "") -> str:
     if target:
         return f"DefenseClaw {target} refuses a custom rule pack holding {files} and enforces {fallback} in its place"
     before = ".".join(str(part) for part in max(since for _, since in held))
-    return (
-        f"DefenseClaw releases before {before} refuse a custom rule pack holding {files}"
-        f" and enforce {fallback} in its place"
-    )
+    refusal = f"DefenseClaw releases before {before} refuse a custom rule pack holding {files}"
+    return f"{refusal} and enforce {fallback} in its place" if fallback else refusal
 
 
 def _same_path(one: str, other: str) -> bool:
