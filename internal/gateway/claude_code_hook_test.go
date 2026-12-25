@@ -140,6 +140,48 @@ func TestEvaluateClaudeCodeHook_StopFailureRetainsNormalizedSubmittedContent(t *
 	}
 }
 
+// The record of an event that repeats steering text holds what AI Defense was
+// sent: that text, and a failed turn's block message, are left out of both,
+// and with steering off the steering text stays in both.
+func TestEvaluateClaudeCodeHook_RetainsWhatWasSentWithoutSteering(t *testing.T) {
+	const ownWords = "The release build failed."
+	const blockMessage = "Blocked by the ACME security policy."
+	const text = ownWords + " " + steeringEchoInstead
+	steeringTestHome(t)
+	for name, test := range map[string]struct {
+		req          claudeCodeHookRequest
+		steeringOff  bool
+		blockMessage string
+		want         string
+	}{
+		"failed turn": {req: claudeCodeHookRequest{HookEventName: "StopFailure", Error: text}, want: ownWords + "  "},
+		"failed turn, block message set": {req: claudeCodeHookRequest{HookEventName: "StopFailure", Error: text + " " + blockMessage},
+			blockMessage: blockMessage, want: ownWords + "    "},
+		"failed turn, steering off": {req: claudeCodeHookRequest{HookEventName: "StopFailure", Error: text}, steeringOff: true, want: text},
+		"notification":              {req: claudeCodeHookRequest{HookEventName: "Notification", Message: text}, want: ownWords + "  "},
+		"subagent start with a task of its own": {req: claudeCodeHookRequest{HookEventName: "SubagentStart", Message: text,
+			Payload: map[string]interface{}{"task": "Summarize the build log."}}, want: ownWords + "  "},
+		"instructions loaded": {req: claudeCodeHookRequest{HookEventName: "InstructionsLoaded", Message: text}, want: ownWords + "  "},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg := steeringEchoConfig(!test.steeringOff)
+			cfg.Guardrail.Connector = "claudecode"
+			cfg.Guardrail.IncludeHookEventContent = true
+			cfg.Guardrail.BlockMessage = test.blockMessage
+			api, ctx := steeringAPI(t, cfg, "claudecode")
+			aid := &steeringAIDefense{}
+			api.SetCiscoInspector(aid)
+			resp := api.evaluateClaudeCodeHook(ctx, test.req)
+			if len(aid.sent) == 0 || aid.sent[0] != test.want {
+				t.Fatalf("AI Defense was sent %q, want %q first", aid.sent, test.want)
+			}
+			if !resp.InspectedContentPresent || resp.InspectedContent != aid.sent[0] {
+				t.Fatalf("retained (%q, %t), want (%q, true) as sent", resp.InspectedContent, resp.InspectedContentPresent, aid.sent[0])
+			}
+		})
+	}
+}
+
 func TestEvaluateClaudeCodeHook_SubmittedContentStaysRawUntilProjection(t *testing.T) {
 	const token = "abc123"
 	for _, test := range []struct {
