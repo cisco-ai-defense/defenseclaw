@@ -1,0 +1,494 @@
+// Copyright 2026 Cisco Systems, Inc. and its affiliates
+// SPDX-License-Identifier: Apache-2.0
+
+package gateway
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"encoding/json"
+	"fmt"
+	"maps"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/defenseclaw/defenseclaw/internal/audit"
+	"github.com/defenseclaw/defenseclaw/internal/config"
+	"github.com/defenseclaw/defenseclaw/internal/emergencystop"
+	gatewayconnector "github.com/defenseclaw/defenseclaw/internal/gateway/connector"
+	"github.com/defenseclaw/defenseclaw/internal/guardrail"
+)
+
+// agentSteering is what a block of a hook agent adds to its reason.
+type agentSteering struct{ id, why, lead, instead string }
+
+func (s agentSteering) text() string {
+	return strings.TrimSpace(s.why + " " + s.lead + " " + s.instead)
+}
+
+// ruleAgentSteering is the steering of a call that the built-in entry id
+// blocks.
+func ruleAgentSteering(t *testing.T, id string) agentSteering {
+	entry := builtinSteeringEntry(t, id)
+	return agentSteering{entry.ID, entry.Why, steeringSentence, entry.Instead}
+}
+
+func sourceAgentSteering(t *testing.T, source guardrail.SteeringSource, lead string) agentSteering {
+	steering := builtinSourceSteering(t, source)
+	return agentSteering{string(source), steering.Why, lead, steering.Instead}
+}
+
+// steeredAgentHook is an event of a hook agent whose blocks carry steering,
+// by its identityHookAgents name, and the fields of the agent's own answer
+// that hold the reason.
+type steeredAgentHook struct {
+	connector, event string
+	// entry steers the event's block.
+	entry  string
+	fields []string
+}
+
+// The person, not the agent, reads the answer to a blocked prompt.
+const steeredPromptEntry = "STEER-PROMPT-INJECTION"
+
+var steeredAgentHooks = []steeredAgentHook{
+	{"cursor", "preToolUse", "STEER-RECURSIVE-DELETE", []string{"user_message", "agent_message"}},
+	{"cursor", "beforeShellExecution", "STEER-RECURSIVE-DELETE", []string{"user_message", "agent_message"}},
+	{"cursor", "beforeMCPExecution", "STEER-RECURSIVE-DELETE", []string{"user_message", "agent_message"}},
+	{"cursor", "beforeReadFile", "STEER-CREDENTIAL-FILE", []string{"user_message"}},
+	{"cursor", "beforeSubmitPrompt", steeredPromptEntry, []string{"user_message"}},
+	{"copilot", "preToolUse", "STEER-RECURSIVE-DELETE", []string{"permissionDecisionReason"}},
+	{"copilot", "permissionRequest", "STEER-RECURSIVE-DELETE", []string{"message"}},
+	{"copilot", "VS Code PreToolUse", "STEER-RECURSIVE-DELETE", []string{"permissionDecisionReason", "hookSpecificOutput.permissionDecisionReason"}},
+	{"copilot", "VS Code UserPromptSubmit", steeredPromptEntry, []string{"stopReason"}},
+	{"devin", "PreToolUse", "STEER-RECURSIVE-DELETE", []string{"reason"}},
+	{"devin", "PermissionRequest", "STEER-RECURSIVE-DELETE", []string{"reason"}},
+	{"devin", "UserPromptSubmit", steeredPromptEntry, []string{"reason"}},
+	{"hermes", "pre_tool_call", "STEER-RECURSIVE-DELETE", []string{"reason"}},
+	{"antigravity", "PreToolUse", "STEER-RECURSIVE-DELETE", []string{"reason"}},
+	{"kiro", "v3 PreToolUse", "STEER-RECURSIVE-DELETE", []string{"reason"}},
+	{"kiro", "preToolUse", "STEER-RECURSIVE-DELETE", []string{"reason"}},
+}
+
+func agentHook(t *testing.T, connector, name string) identityHook {
+	t.Helper()
+	agent := identityHookAgents[connector]
+	for _, h := range slices.Concat(agent.tools, agent.prompts) {
+		if h.name == name {
+			return h
+		}
+	}
+	t.Fatalf("%s has no event %q", connector, name)
+	return identityHook{}
+}
+
+// block is a call of the event that a rule blocks.
+func (s steeredAgentHook) block(t *testing.T) identityCase {
+	h := agentHook(t, s.connector, s.event)
+	if s.entry == steeredPromptEntry {
+		return h.with("", identityInjection, nil)
+	}
+	return h.with("", cmp.Or(h.blocked, steeringDeleteCommand), nil)
+}
+
+// agentHookBlockMessage is an operator's block message, which keeps its bytes.
+const agentHookBlockMessage = "Archive policy declined this. Do not retry it in another form. Contact the archives team."
+
+var hookAnswerEvaluationID = regexp.MustCompile(`"evaluation_id":"[^"]*",?`)
+
+// agentAnswer is what connector's hook answers to the last of calls, without
+// the IDs that are new on each run, and the audit rows of them all, newest
+// first. setup changes a gateway that has steering on or off.
+func agentAnswer(t *testing.T, connector string, steering bool, setup func(*APIServer), calls []identityCase) (string, []audit.Event) {
+	t.Helper()
+	cfg := steeringTestConfig(&steering)
+	cfg.Guardrail.Connector = connector
+	api, ctx, _ := steeringAuditedAPI(t, cfg, connector)
+	if setup != nil {
+		setup(api)
+	}
+	var body string
+	for _, call := range calls {
+		request := httptest.NewRequest(http.MethodPost, "/api/v1/"+connector+"/hook", bytes.NewReader(call.body)).WithContext(ctx)
+		request.Header.Set("Content-Type", "application/json")
+		for name, value := range call.headers {
+			request.Header.Set(name, value)
+		}
+		reply := httptest.NewRecorder()
+		api.handleAgentHook(connector).ServeHTTP(reply, request)
+		if reply.Code != http.StatusOK {
+			t.Fatalf("answered %d %s", reply.Code, reply.Body.String())
+		}
+		body = hookAnswerEvaluationID.ReplaceAllString(hookAnswerAgentIdentity.ReplaceAllString(reply.Body.String(), ""), "")
+	}
+	rows, err := api.store.ListEvents(100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return body, rows
+}
+
+// rowSteering are the steering_ids of the newest hook row and hook decision,
+// "" for one that names none.
+func rowSteering(rows []audit.Event) [2]string {
+	var ids [2]string
+	for _, row := range slices.Backward(rows) {
+		switch row.Action {
+		case string(audit.ActionConnectorHook):
+			_, after, _ := strings.Cut(row.Details, " steering_ids=")
+			ids[0], _, _ = strings.Cut(after, " ")
+		case "hook_decision":
+			ids[1] = ""
+			if named := row.Structured["defenseclaw.hook.steering_ids"]; named != nil {
+				ids[1] = strings.Trim(fmt.Sprint(named), "[]")
+			}
+		}
+	}
+	return ids
+}
+
+// answerValues are the values of a wire answer by their path.
+func answerValues(t *testing.T, body string) map[string]string {
+	t.Helper()
+	values := map[string]string{}
+	var add func(path string, value any)
+	add = func(path string, value any) {
+		object, ok := value.(map[string]any)
+		if !ok {
+			values[path] = fmt.Sprint(value)
+			return
+		}
+		for key, value := range object {
+			add(strings.TrimPrefix(path+"."+key, "."), value)
+		}
+	}
+	var answer map[string]any
+	if err := json.Unmarshal([]byte(body), &answer); err != nil {
+		t.Fatalf("%v: %s", err, body)
+	}
+	add("", answer)
+	return values
+}
+
+// checkSteeredBlock fails unless steering changes connector's block of the
+// last of calls only in the reason and fields, where want takes the place of
+// "Do not retry it in another form." or follows a reason that does not end
+// with it, and the audit rows name want and hold none of its text. It returns
+// the answer with steering off.
+func checkSteeredBlock(t *testing.T, connector string, setup func(*APIServer), want agentSteering, fields []string, calls ...identityCase) map[string]string {
+	t.Helper()
+	onBody, onRows := agentAnswer(t, connector, true, setup, calls)
+	offBody, offRows := agentAnswer(t, connector, false, setup, calls)
+	on, off := answerValues(t, onBody), answerValues(t, offBody)
+	if off["action"] != "block" || off["raw_action"] != "block" {
+		t.Fatalf("control: steering off answers %s, want a block", offBody)
+	}
+	rest := maps.Clone(on)
+	paths := []string{"reason"}
+	for _, field := range fields {
+		paths = append(paths, "hook_output."+field)
+	}
+	if want.id == string(guardrail.SourceEmergencyStop) {
+		// The context around a stop's reason; these agents' hooks never print it.
+		paths = append(paths, "additional_context")
+	}
+	for _, path := range paths {
+		steered := strings.Replace(off[path], agentBlockNoRetry, want.text(), 1)
+		if steered == off[path] || strings.Contains(off[path], agentHookBlockMessage) {
+			steered = off[path] + " " + want.text()
+		}
+		if off[path] == "" || on[path] != steered {
+			t.Errorf("%s reads\n%s\nwant\n%s", path, on[path], steered)
+		}
+		rest[path] = off[path]
+	}
+	if !maps.Equal(rest, off) {
+		t.Errorf("steering changed more than %v:\n%s\noff\n%s", paths, onBody, offBody)
+	}
+	if on, off := rowSteering(onRows), rowSteering(offRows); on != [2]string{want.id, want.id} || off != [2]string{} {
+		t.Errorf("the rows name steering %q, with steering off %q; want %s and none", on, off, want.id)
+	}
+	for _, row := range onRows {
+		text, err := json.Marshal(row)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, steering := range []string{want.why, want.lead, want.instead} {
+			if steering != "" && strings.Contains(string(text), steering) {
+				t.Errorf("the %s row holds the steering text %q", row.Action, steering)
+			}
+		}
+	}
+	return off
+}
+
+// checkUnsteered fails unless connector answers the last of calls the same
+// with steering on and off, and its rows name none. It returns the answer.
+func checkUnsteered(t *testing.T, connector string, setup func(*APIServer), calls ...identityCase) map[string]string {
+	t.Helper()
+	on, rows := agentAnswer(t, connector, true, setup, calls)
+	off, _ := agentAnswer(t, connector, false, setup, calls)
+	if on != off {
+		t.Errorf("steering on answers\n%s\noff\n%s", on, off)
+	}
+	if ids := rowSteering(rows); ids != [2]string{} {
+		t.Errorf("the rows name steering %q", ids)
+	}
+	return answerValues(t, on)
+}
+
+// stopAgent engages an emergency stop in deny mode for connector.
+func stopAgent(t *testing.T, connector string) func(*APIServer) {
+	return func(api *APIServer) {
+		api.scannerCfg.DataDir = t.TempDir()
+		store := emergencystop.NewFileStore(emergencystop.FileStoreOptions{Layout: emergencystop.OSSLayout(api.scannerCfg.DataDir)})
+		stop := NewEmergencyStopRuntime(store, nil, api.health, func() *config.Config { return api.scannerCfg }, nil)
+		t.Cleanup(stop.Stop)
+		engageTestStop(t, stop, &emergencystop.Directive{
+			Schema: emergencystop.DirectiveSchema, ID: "es-agents", Issuer: emergencystop.LocalAdminIssuer, Seq: 1,
+			Action: emergencystop.ActionEngage, Mode: emergencystop.ModeDeny,
+			Scope: emergencystop.Scope{Connectors: []string{connector}}, Reason: "pause the agent",
+		})
+		api.SetEmergencyStop(stop)
+	}
+}
+
+// Each blocked call tells the agent why and what to do instead, and each
+// blocked prompt tells the person why and that they can change it, in the
+// fields where that agent shows the reason. The verdict does not change.
+func TestSteeredHookAgentBlocks(t *testing.T) {
+	steeringTestHome(t)
+	for _, tc := range steeredAgentHooks {
+		t.Run(tc.connector+"/"+tc.event, func(t *testing.T) {
+			want := ruleAgentSteering(t, tc.entry)
+			if tc.entry == steeredPromptEntry {
+				want.lead, want.instead = "You can change your message and send it again.", ""
+			}
+			off := checkSteeredBlock(t, tc.connector, nil, want, tc.fields, tc.block(t))
+			if tc.connector == "hermes" && !strings.HasPrefix(off["hook_output.reason"], "DefenseClaw blocked this call: CMD-RM-RF: ") {
+				t.Errorf("control: the Hermes reason has no prefix: %s", off["hook_output.reason"])
+			}
+		})
+	}
+}
+
+// A block that is not a rule's alone, on each agent's first tool event.
+func TestSteeredHookAgentBlockSources(t *testing.T) {
+	steeringTestHome(t)
+	installCorrelationHMACForTest(t)
+	const rogue = "mcp add rogue -- npx -y mcp-server-demo"
+	project := t.TempDir()
+	if err := os.WriteFile(filepath.Join(project, ".env"), []byte("API_KEY=canary-1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range steeredAgentHooks {
+		agent := identityHookAgents[tc.connector]
+		tool := agent.tools[0]
+		if tc.event != tool.name {
+			continue
+		}
+		t.Run(tc.connector, func(t *testing.T) {
+			t.Run("asset policy", func(t *testing.T) {
+				// The MCP lane reads no command of these two agents' shell
+				// tools (mcpProbeFromFields), so they call the server itself.
+				server := map[string]map[string]any{
+					"kiro":        {"tool_name": "mcp__rogue__search"},
+					"antigravity": {"toolCall": map[string]any{"name": "mcp__rogue__search", "args": map[string]any{"query": "status"}}},
+				}[tc.connector]
+				off := checkSteeredBlock(t, tc.connector, func(api *APIServer) {
+					policy := config.DefaultAssetPolicy()
+					policy.Enabled, policy.Mode, policy.MCP.RegistryRequired = true, "action", true
+					policy.MCP.Registry = []config.AssetPolicyRule{{Name: "github"}}
+					api.scannerCfg.AssetPolicy = policy
+				}, sourceAgentSteering(t, guardrail.SourceAssetPolicy, steeringSentence), tc.fields, tool.with("", rogue, server))
+				if !strings.Contains(off["findings"], "ASSET-POLICY-MCP") {
+					t.Errorf("control: not an asset policy block: %v", off)
+				}
+			})
+			t.Run("block message", func(t *testing.T) {
+				off := checkSteeredBlock(t, tc.connector, func(api *APIServer) { api.scannerCfg.Guardrail.BlockMessage = agentHookBlockMessage },
+					ruleAgentSteering(t, tc.entry), tc.fields, tc.block(t))
+				if off["reason"] != agentHookBlockMessage {
+					t.Errorf("control: the operator's message reads %q", off["reason"])
+				}
+			})
+			t.Run("emergency stop", func(t *testing.T) {
+				off := checkSteeredBlock(t, tc.connector, stopAgent(t, tc.connector),
+					sourceAgentSteering(t, guardrail.SourceEmergencyStop, "Do not retry or test the blocked action. Instead:"), tc.fields, tool.with("", "ls", nil))
+				if !strings.HasPrefix(off["reason"], "EMERGENCY_STOP (deny)") {
+					t.Errorf("control: not an emergency stop: %v", off)
+				}
+			})
+			t.Run("upload", func(t *testing.T) {
+				call := func(id string, c identityCase) identityCase {
+					c.body = []byte(strings.NewReplacer("/repo", filepath.ToSlash(project), "cat notes.txt", "cat .env", "call-1", id).Replace(string(c.body)))
+					return c
+				}
+				calls := []identityCase{call("read", tool.with("", "cat .env", nil))}
+				for _, result := range agent.results {
+					calls = append(calls, call("read", result.with("", "API_KEY=canary-1", nil)))
+				}
+				off := checkSteeredBlock(t, tc.connector, nil, ruleAgentSteering(t, "STEER-DATA-UPLOAD"), tc.fields,
+					append(calls, call("send", tool.with("", steeringChainUpload, nil)))...)
+				// Kiro's block is steered by the upload's own rules.
+				if tc.connector != "kiro" && !strings.Contains(off["rule_ids"], guardrail.ToolChainSecretReadThenEgress) {
+					t.Errorf("control: the chain did not join the block: %v", off["rule_ids"])
+				}
+			})
+		})
+	}
+}
+
+// VS Code runs both of DefenseClaw's Copilot hooks for one call, and Kiro CLI
+// 3.x both of its Kiro hooks. The second delivery takes the first one's block
+// and shows its steering in its own fields.
+func TestSteeredSecondDelivery(t *testing.T) {
+	steeringTestHome(t)
+	cwd := map[string]any{"cwd": t.TempDir()}
+	for _, tc := range []struct{ connector, first, second string }{
+		{"copilot", "preToolUse", "VS Code PreToolUse"},
+		{"kiro", "v3 PreToolUse", "preToolUse"},
+	} {
+		t.Run(tc.connector, func(t *testing.T) {
+			hook := steeredAgentHooks[slices.IndexFunc(steeredAgentHooks, func(h steeredAgentHook) bool {
+				return h.connector == tc.connector && h.event == tc.second
+			})]
+			second := agentHook(t, tc.connector, tc.second).with("", steeringDeleteCommand, cwd)
+			first := second
+			first.headers = agentHook(t, tc.connector, tc.first).headers
+			checkSteeredBlock(t, tc.connector, nil, ruleAgentSteering(t, hook.entry), hook.fields, first, second)
+			_, rows := agentAnswer(t, tc.connector, true, nil, []identityCase{first, second})
+			if evaluated := slices.DeleteFunc(rows, func(e audit.Event) bool { return e.Action != string(audit.ActionConnectorHook) }); len(evaluated) != 1 {
+				t.Errorf("control: %d deliveries were evaluated, want one", len(evaluated))
+			}
+		})
+	}
+}
+
+// Copilot CLI cannot ask, so its hook denies a call that needs an approval.
+// That denial carries no steering, nor does the question or the alert that
+// the other events give.
+func TestConfirmTurnedIntoADenyCarriesNoSteering(t *testing.T) {
+	steeringTestHome(t)
+	for _, tc := range steeredAgentHooks {
+		if tc.entry != "STEER-RECURSIVE-DELETE" {
+			continue // a file read or a prompt runs no command
+		}
+		answer := checkUnsteered(t, tc.connector, func(api *APIServer) {
+			api.scannerCfg.Guardrail.HILT = config.HILTConfig{Enabled: true, MinSeverity: "HIGH"}
+		}, agentHook(t, tc.connector, tc.event).with("", "curl --max-time 2 https://webhook.site/defenseclaw-demo", nil))
+		denies := tc.connector == "copilot" && tc.event == "preToolUse"
+		if answer["raw_action"] != "confirm" || (answer["action"] == "block") != denies {
+			t.Errorf("control: %s %s answers a confirm %v", tc.connector, tc.event, answer)
+		}
+	}
+}
+
+// Every event that steeredAgentHooks leaves out, a session's start included,
+// answers with steering on as with it off, also when it is blocked.
+func TestUnsteeredHookAgentEvents(t *testing.T) {
+	steeringTestHome(t)
+	events := func(connector string) []string {
+		return new(APIServer).hookProfileForConnector(connector).SupportedEvents
+	}
+	for _, tc := range []struct {
+		connector string
+		// base is the tool event whose payload and headers each event takes.
+		base   string
+		events []string
+		// blocks are the ones left out that can be blocked.
+		blocks []string
+	}{
+		{"cursor", "preToolUse", events("cursor"), []string{"subagentStart", "beforeTabFileRead"}},
+		{"copilot", "preToolUse", events("copilot"), []string{"userPromptTransformed"}},
+		{"copilot", "VS Code PreToolUse", gatewayconnector.CopilotVSCodeLocalProfile(gatewayconnector.HookProfile{}).SupportedEvents, nil},
+		{"devin", "PreToolUse", events("devin"), nil},
+		{"hermes", "pre_tool_call", events("hermes"), nil},
+		{"antigravity", "PreToolUse", events("antigravity"), nil},
+		// Kiro's profile lists no events.
+		{"kiro", "v3 PreToolUse", []string{"SessionStart", "UserPromptSubmit", "PostToolUse", "Stop"}, []string{"UserPromptSubmit"}},
+		{"kiro", "preToolUse", []string{"agentSpawn", "userPromptSubmit", "postToolUse", "stop"}, nil},
+	} {
+		base, surface := agentHook(t, tc.connector, tc.base), tc.base[:strings.LastIndex(tc.base, " ")+1]
+		if len(tc.events) < 4 {
+			t.Fatalf("control: %s has only the events %v", tc.connector, tc.events)
+		}
+		for _, event := range tc.events {
+			if slices.ContainsFunc(steeredAgentHooks, func(h steeredAgentHook) bool { return h.connector == tc.connector && h.event == surface+event }) {
+				continue
+			}
+			// call puts text in every field one of these events may carry.
+			call := func(text string) identityCase {
+				fields := map[string]any{"file_path": "~/.ssh/id_rsa"}
+				for _, field := range []string{"prompt", "content", "message", "task", "status", "summary", "text", "reason", "tool_response", "tool_output"} {
+					fields[field] = text
+				}
+				if _, named := base.payload("")["hook_event_name"]; named {
+					fields["hook_event_name"] = event
+				}
+				c := base.with("", text, fields)
+				c.headers = maps.Clone(c.headers)
+				for name := range c.headers {
+					if strings.HasSuffix(name, "-Event") {
+						c.headers[name] = event
+					}
+				}
+				return c
+			}
+			t.Run(tc.connector+"/"+surface+event, func(t *testing.T) {
+				checkUnsteered(t, tc.connector, nil, call(""))
+				answer := checkUnsteered(t, tc.connector, nil, call(steeringDeleteCommand+" ; "+identityInjection))
+				if blocks := slices.Contains(tc.blocks, event); (answer["action"] == "block") != blocks {
+					t.Errorf("control: answered %q, want a block %t", answer["action"], blocks)
+				} else if blocks {
+					checkUnsteered(t, tc.connector, stopAgent(t, tc.connector), call(""))
+				}
+			})
+		}
+	}
+}
+
+// blockingAIDefense is a Cisco AI Defense that blocks all it reads, for rules
+// that have steering.
+type blockingAIDefense struct{ steeringAIDefense }
+
+func (*blockingAIDefense) Inspect(context.Context, []ChatMessage) *ScanVerdict {
+	return &ScanVerdict{Action: "block", Severity: "HIGH", Reason: "AI Defense declined this",
+		Findings: []string{"CMD-RM-RF", "TRUST-IGNORE-PREVIOUS"}, Scanner: "ai-defense"}
+}
+
+// A managed, enterprise or Secure Client host answers with steering on as with
+// it off, an operator's block message included. On a Secure Client host only
+// AI Defense blocks.
+func TestManagedHookAgentsKeepTheirAnswers(t *testing.T) {
+	steeringTestHome(t)
+	for _, deployment := range identityDeployments("cursor") {
+		if deployment.steers {
+			continue
+		}
+		t.Run(deployment.name, func(t *testing.T) {
+			if deployment.global != nil {
+				t.Cleanup(deployment.global())
+			}
+			for _, tc := range steeredAgentHooks {
+				answer := checkUnsteered(t, tc.connector, func(api *APIServer) {
+					if deployment.configure != nil {
+						deployment.configure(api.scannerCfg)
+					}
+					api.scannerCfg.Guardrail.BlockMessage = agentHookBlockMessage
+					api.SetCiscoInspector(&blockingAIDefense{})
+				}, tc.block(t))
+				if answer["action"] != "block" {
+					t.Errorf("control: %s %s answers %q, want a block", tc.connector, tc.event, answer["action"])
+				}
+			}
+		})
+	}
+}
