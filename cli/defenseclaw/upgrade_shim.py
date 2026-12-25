@@ -1395,8 +1395,7 @@ def rule_pack_refusal(pack_dir: str, fallback: str, target: str = "") -> str:
 def _same_path(one: str, other: str) -> bool:
     """Whether both name one file or folder, through a link or in a case its file system ignores."""
     try:
-        real_one, real_other = os.path.realpath(one), os.path.realpath(other)
-        return os.path.normcase(real_one) == os.path.normcase(real_other) or os.path.samefile(one, other)
+        return os.path.normcase(one) == os.path.normcase(other) or os.path.samefile(one, other)
     except (OSError, ValueError):  # one is missing or cannot be a path
         return False
 
@@ -1411,11 +1410,11 @@ def _saved_external_config(previous: str, config: str) -> str:
         try:
             with open(os.path.join(previous, marker), encoding="utf-8-sig") as stream:
                 goes_to = os.path.abspath(stream.read().strip())
-        except (OSError, UnicodeError):
+            active = _same_path(os.path.realpath(goes_to), os.path.realpath(config))
+        except (OSError, ValueError):  # no marker, or it holds no path
             continue
-        in_config = os.path.join("config", os.path.basename(goes_to))
-        saved = os.path.join(previous, "external-config.yaml" if marker == "EXTERNAL_CONFIG" else in_config)
-        if _same_path(goes_to, config) and os.path.isfile(saved):
+        copy = "external-config.yaml" if marker == "EXTERNAL_CONFIG" else f"config/{os.path.basename(goes_to)}"
+        if active and os.path.isfile(saved := os.path.join(previous, copy)):
             return saved
     return ""
 
@@ -1450,6 +1449,7 @@ def _warn_refused_rule_packs(target: str, previous: str = "") -> None:
         return path
 
     source = (_saved_external_config(previous, config) if previous else "") or restored(config)
+    source = config if _recovery_path_has_dangling_link(source) else source  # a relative link broken by the copy
     try:
         from defenseclaw.config import parse_config_yaml, read_config_text
         from defenseclaw.policy_catalog import builtin_rule_pack_fallback

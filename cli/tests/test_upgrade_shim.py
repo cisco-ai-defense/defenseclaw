@@ -1159,6 +1159,12 @@ INSIDE = "home/.defenseclaw/conf/dc.yaml"
         ("work/dc.yaml", "link/work/dc.yaml", "external-config.yaml", "EXTERNAL_CONFIG", True, None, True),
         # The saved config goes back to a file that is not the active one.
         ("work/dc.yaml", "other/dc.yaml", "external-config.yaml", "EXTERNAL_CONFIG", True, False, False),
+        # The config's folder in the data folder is now a link leading out of it.
+        ("far/dc.yaml", INSIDE, "data/conf/dc.yaml", None, True, False, True),
+        # The saved config is a relative link out of the data folder, which leads nowhere from its copy.
+        ("far/dc.yaml", INSIDE, "data/conf/dc.yaml", None, None, True, True),
+        # The live config is newer than the saved data folder, so the rollback removes it.
+        (INSIDE, None, None, None, False, True, False),
     ],
 )
 def test_rollback_reads_the_packs_of_the_config_it_puts_back(
@@ -1171,7 +1177,7 @@ def test_rollback_reads_the_packs_of_the_config_it_puts_back(
     active_at: str | None,
     saved_at: str | None,
     marker: str | None,
-    saved_packs: bool,
+    saved_packs: bool | None,
     live_packs: bool | None,
     warns: bool | None,
 ) -> None:
@@ -1188,6 +1194,8 @@ def test_rollback_reads_the_packs_of_the_config_it_puts_back(
         active.symlink_to(config)
     elif active_at and active_at.startswith("link/"):
         (tmp_path / "link").symlink_to(tmp_path, target_is_directory=True)
+    elif config_at.startswith("far/"):
+        active.parent.symlink_to(config.parent, target_is_directory=True)
     if warns is None:
         warns = (tmp_path / "HOME").exists()
     if active_at == "home/.DefenseClaw/conf/dc.yaml":
@@ -1209,7 +1217,9 @@ def test_rollback_reads_the_packs_of_the_config_it_puts_back(
     config.parent.mkdir(parents=True, exist_ok=True)
     if live_packs is not None:
         write(active, live_packs)
-    if saved_at:
+    if saved_at and saved_packs is None:
+        (previous / saved_at).symlink_to(os.path.relpath(config, active.parent))
+    elif saved_at:
         write(previous / saved_at, saved_packs)
     if marker:
         (previous / marker).write_text(f"{config}\n", encoding="utf-8-sig" if marker == "CONFIG_PATH" else "utf-8")
