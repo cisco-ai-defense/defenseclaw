@@ -1395,7 +1395,7 @@ def test_downgrade_reads_a_rule_pack_dir_where_the_gateway_loads_it(
     # The migration pins the folder as written, and the gateway loads the pin against the
     # config file's folder without expanding ~ (customPackPathIn).
     monkeypatch.setattr("defenseclaw.__version__", "1.0.15")
-    user = tmp_path / "user"
+    user = home.parent
     monkeypatch.setenv("HOME", str(user))
     pack = user / "team" if in_user_home else home / written
     pack.mkdir(parents=True)
