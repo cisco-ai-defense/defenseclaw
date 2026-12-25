@@ -945,7 +945,12 @@ POLICY_KEYMAP: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ("b / a", "Policies: the policy's block / alert level (the active one: every surface)", ("policies",)),
     ("h", "Posture: human approval for the highlighted scope", ("posture",)),
     ("p", "Posture: switch the highlighted scope's rule pack", ("posture",)),
-    ("t", "Posture: turn steering on or off for the scope. Column St: ● on, ○ off, - not steered", ("posture",)),
+    (
+        "t",
+        "Posture: turn steering on or off for the scope. Column St: ● on, ○ off, - not steered, "
+        "●? set on, open Steering to see if the gateway steers it",
+        ("posture",),
+    ),
     ("Space / Enter", "Opt-in packs: turn the pack on or off for the scope", ("optin",)),
     ("Space / Enter", "Steering: turn the highlighted entry on or off for the scope", ("steering",)),
     ("t", "Steering: turn steering on or off for the scope (blocks stay the same)", ("steering",)),
@@ -1495,6 +1500,19 @@ class PoliciesPanelModel:
         switch = self.steering_switch()
         return switch is not None and switch.on
 
+    def steering_state(self, row: object) -> str:
+        """``on``, ``off``, ``unsteered``, or ``unknown`` while only config.yaml says a connector's steering is on."""
+        if self.unsteered_text(row):
+            return "unsteered"
+        connector = self.connector_of(row)
+        current = [self.steering[name] for name in self.steering_current - set(self.steering_errors)]
+        scopes = current[0].scopes if current else ()
+        # What applies, from the gateway; config.yaml while no answer is newer than the last change.
+        on = next((s.on for s in scopes if (s.connector, s.profile) == (connector, "")), _attr(row, "steering", False))
+        if on and connector and not self.steering:
+            return "unknown"
+        return "on" if on else "off"
+
     def steering_table_rows(self) -> tuple[SteeringRow, ...]:
         report = self.steering_report()
         return steering_rows(report) if report is not None and not self.unsteered_text() else ()
@@ -1999,14 +2017,13 @@ class PoliciesPanelModel:
         self, columns: tuple[str, ...], rows: list[tuple[str, ...]], width: int
     ) -> tuple[tuple[str, ...], list[tuple[str, ...]]]:
         """Whether steering is turned on per scope: words in a wide table, else one mark in the last column."""
+        words = {"on": "on", "unknown": "on?", "off": "off", "unsteered": "-"}
+        marks = {"on": "●", "unknown": "●?", "off": "○", "unsteered": "-"}
         states = []
         for row in self.postures:
-            on = _attr(row, "steering", False)
-            if width >= 90:
-                state = "-" if self.unsteered_text(row) else "on" if on else "off"
-                state += " (own)" if self.connector_of(row) and _attr(row, "steering_source") == "override" else ""
-            else:
-                state = "-" if self.unsteered_text(row) else "●" if on else "○"
+            state = (words if width >= 90 else marks)[self.steering_state(row)]
+            if width >= 90 and self.connector_of(row) and _attr(row, "steering_source") == "override":
+                state += " (own)"
             states.append((state,))
         if width >= 90:
             columns = (*columns, "Steering")
@@ -2276,9 +2293,11 @@ class PoliciesPanelModel:
             return f"Steering: {self.unsteered_text(row)}"
         connector = self.connector_of(row)
         source = "its own setting" if connector and _attr(row, "steering_source") == "override" else "global setting"
-        # Only the gateway knows which connectors it steers, and this view asks it nothing.
-        shows = "the texts" if self.steering or not connector else f"the texts, and if {connector} is steered"
-        return f"Steering: {'on' if _attr(row, 'steering', False) else 'off'} ({source}); the Steering view shows {shows}"
+        state = self.steering_state(row)
+        if state == "unknown":
+            # Only the gateway knows which connectors it steers, and this view asks it nothing.
+            return f"Steering: on? ({source}); open the Steering view to see if the gateway steers {connector}"
+        return f"Steering: {state} ({source}); the Steering view shows the texts"
 
     def _pack_line(self, row: object) -> str:
         pack = str(_attr(row, "pack")) or "-"

@@ -23,6 +23,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent))
 
+import test_policies_panel  # noqa: E402
 from defenseclaw.enforce import asset_lists  # noqa: E402
 from defenseclaw.tui import app as app_module  # noqa: E402
 from defenseclaw.tui import policy_panel  # noqa: E402
@@ -152,18 +153,38 @@ def posture_model(*extra) -> PoliciesPanelModel:
     return model
 
 
-def test_posture_marks_the_scopes_with_steering_on() -> None:
+def steering_line(model: PoliciesPanelModel) -> str:
+    return next(line for line in model.aside()[1] if line.startswith("Steering: "))
+
+
+def test_posture_marks_a_connector_unknown_until_the_gateway_answers() -> None:
     model = posture_model()
-    assert [row[-1] for row in model.table(72)[1]] == ["●", "●", "○"]
-    assert [row[-1] for row in model.table(120)[1]] == ["on", "on", "off (own)"]
+    # config.yaml turns codex on, and only the gateway knows if it steers codex.
+    assert [row[-1] for row in model.table(72)[1]] == ["●", "●?", "○"]
+    assert [row[-1] for row in model.table(120)[1]] == ["on", "on?", "off (own)"]
+    assert any("●? set on" in what for _keys, what, views in policy_keymap_rows() if "posture" in views)
     model.handle_key("down")
-    assert any(line.startswith("Steering: on (global setting)") for line in model.aside()[1])
-    # Once the gateway has named the connectors it steers, the others are marked.
+    assert steering_line(model).startswith("Steering: on? (global setting); open the Steering view")
+    model.apply_steering_output("", 1, "", "boom")  # a failed read is no answer
+    assert model.table(72)[1][1][-1] == "●?"
+    model.apply_steering_output("", 0, wire())
+    assert [row[-1] for row in model.table(72)[1]] == ["●", "●", "○"]
+    assert steering_line(model).startswith("Steering: on (global setting)")
     model.apply_steering_output("", 0, wire(steered_connectors=["claudecode"]))
     assert [row[-1] for row in model.table(72)[1]] == ["●", "-", "○"]
     assert model.handle_key("t").kind == "hint"
     model.steering_supported = False
     assert "St" not in model.table(72)[0] and model.handle_key("t").kind == "none"
+
+
+def test_posture_shows_what_the_gateway_applies_until_the_next_change() -> None:
+    model = posture_model()
+    off = [{**scope, "on": False} for scope in WIRE["scopes"]]
+    model.apply_steering_output("", 0, wire(scopes=off))
+    assert [row[-1] for row in model.table(72)[1]] == ["○", "○", "○"]
+    # After a change config.yaml is newer; which connectors are steered is still known.
+    model.steering_current.clear()
+    assert [row[-1] for row in model.table(72)[1]] == ["●", "●", "○"]
 
 
 def test_the_steering_mark_cuts_no_other_posture_value_at_80_columns() -> None:
@@ -248,6 +269,30 @@ async def test_t_on_posture_runs_the_command_and_asks_the_gateway_nothing(tmp_pa
         await app.workers.wait_for_complete()
     assert runs == [("defenseclaw", ("guardrail", "steer", "enable", "--connector", "codex"))]
     assert asked == []
+
+
+async def test_posture_at_80x24_shows_the_mark_change_once_the_gateway_answered(tmp_path, monkeypatch) -> None:
+    steered = [replace(row, steering=row.scope != "claudecode") for row in test_policies_panel.POSTURES]
+    opencode = replace(steered[1], scope="opencode")
+    monkeypatch.setattr(test_policies_panel, "POSTURES", [*steered, opencode])
+    app, asked, _runs = steering_app(tmp_path, monkeypatch)
+
+    def marks() -> dict[str, str]:
+        rows = [line.strip("│┃ ").split() for line in screen_text(app).splitlines()]
+        return {row[0]: row[-1] for row in rows if row and row[0] in {"Scope", "global", "codex", "claudecode", "opencode"}}
+
+    async with app.run_test(size=(80, 24)) as pilot:
+        await until(pilot, lambda: app.policy_model.loaded)
+        await pilot.press("P")
+        await pilot.pause()
+        assert marks() == {"Scope": "St", "global": "●", "codex": "●?", "claudecode": "○", "opencode": "●?"}
+        assert asked == []
+        await pilot.press("right", "right")
+        await until(pilot, lambda: app.policy_model.row_count() > 0)
+        await pilot.press("left", "left")
+        await pilot.pause()
+        assert marks() == {"Scope": "St", "global": "●", "codex": "●", "claudecode": "○", "opencode": "-"}
+        assert len(asked) == 1
 
 
 async def test_passing_by_a_scope_or_the_view_reads_nothing(monkeypatch) -> None:
