@@ -181,11 +181,11 @@ func TestSteeringTextIsCheckedAgainstTheCompiledDefaultRules(t *testing.T) {
 // no line, and an operator's standalone note is added.
 func TestSessionNoteFollowsConfigLayers(t *testing.T) {
 	base := loadBundledPack(t, "default")
-	const edited = "Read config/example.env for the variable names."
+	const edited = "Use the deploy key the user names, through ssh-agent."
 	const standalone = "Do not read or edit config/prod.yaml in this repo."
 	pack, err := Compose(base, nil, Customization{Steering: []SteeringEntry{
-		{ID: "STEER-ENV-FILE", Instead: edited},
-		{ID: "STEER-NAMED-SCOPE"},
+		{ID: "STEER-CREDENTIAL-FILE", Instead: edited},
+		{ID: "STEER-RECURSIVE-DELETE"},
 		{ID: "OPS-PROD-CONFIG", Instead: standalone, Preventive: true},
 	}})
 	if err != nil {
@@ -201,15 +201,15 @@ func TestSessionNoteFollowsConfigLayers(t *testing.T) {
 			t.Errorf("note lacks %q:\n%s", want, note)
 		}
 	}
-	for _, gone := range []string{"Use example env files", "Act only on"} {
+	for _, gone := range []string{"Do not read the private keys", "Do not force-delete"} {
 		if strings.Contains(note, gone) {
 			t.Errorf("note still carries %q:\n%s", gone, note)
 		}
 	}
-	if got := steeringIDs(index.Corrective([]string{"PATH-ENV-FILE"})); !slices.Equal(got, []string{"STEER-ENV-FILE"}) {
-		t.Fatalf("PATH-ENV-FILE steering = %v", got)
+	if got := steeringIDs(index.Corrective([]string{"PATH-SSH-KEY"})); !slices.Equal(got, []string{"STEER-CREDENTIAL-FILE"}) {
+		t.Fatalf("PATH-SSH-KEY steering = %v", got)
 	}
-	if !strings.Contains(base.SteeringIndex().SessionNote(), "Use example env files") {
+	if !strings.Contains(base.SteeringIndex().SessionNote(), "Do not read the private keys") {
 		t.Fatal("Compose changed the base pack's note")
 	}
 }

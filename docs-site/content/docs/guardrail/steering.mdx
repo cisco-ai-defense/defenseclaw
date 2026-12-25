@@ -31,7 +31,7 @@ The gateway applies it on its next reload, with no restart. `steering_enabled` w
 | A tool call blocked before it runs (`PreToolUse`) or at its permission request (`PermissionRequest`) | The agent | Why, then `Do not retry or test the blocked action. Only this action was blocked. Instead:` and the approved path |
 | A tool result blocked after the call ran (`PostToolUse`) | The agent, and you in a notice | Why, then `Do not repeat the call. Instead:` and the approved path |
 | A blocked prompt (`UserPromptSubmit`) or Claude Code slash command (`UserPromptExpansion`) | You | Why, then `You can change your message and send it again.` |
-| The start of a session (`SessionStart`) | The agent | A session note with the approved paths of the `preventive` entries, once per session |
+| The start of a session (`SessionStart`) | The agent | A session note with one line for each `preventive` entry, once per session. A built-in line names something the agent must not do and similar work that is fine. |
 | The desktop notification of a blocked tool call or tool result | You | `The agent was told:` and the first approved path, after the reason |
 
 Outside a sandbox, this text takes the place of `Do not retry it in another form.` where a block has it. Blocks of other events, such as a Claude Code task creation, carry no steering. In a sandbox, only a tool call blocked before it runs carries steering.

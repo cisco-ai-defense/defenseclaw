@@ -447,7 +447,7 @@ var builtinSteeringEntries = sync.OnceValue(func() []SteeringEntry {
 })
 
 // builtinSessionNoteLines maps the ID of each built-in preventive entry to
-// its note line, the accident groups and general preferences every note keeps.
+// its note line.
 var builtinSessionNoteLines = sync.OnceValue(func() map[string]string {
 	lines := map[string]string{}
 	for _, entry := range builtinSteeringEntries() {

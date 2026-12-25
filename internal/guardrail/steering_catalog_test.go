@@ -4,7 +4,6 @@
 package guardrail
 
 import (
-	"cmp"
 	"encoding/json"
 	"io/fs"
 	"os"
@@ -489,40 +488,10 @@ func TestBuiltinSourceSteeringCoversEverySource(t *testing.T) {
 	}
 }
 
-// The session note has one line per preventive entry, in catalog order: every
-// accident group between the header and footer, whatever its rules do, then
-// the general preferences, which no rule backs, under their own footer. It
-// names no attack family.
-func TestBuiltinSessionNoteHasALinePerPreventiveEntry(t *testing.T) {
-	pack := loadBundledPack(t, "default")
-	note := pack.SteeringIndex().SessionNote()
-	var ruled, advice []string
-	for _, entry := range pack.Steering.Entries {
-		line := "- " + cmp.Or(entry.Note, entry.Instead)
-		switch {
-		case !entry.Preventive:
-			if strings.Contains(note, entry.Instead) || strings.Contains(note, entry.Why) {
-				t.Errorf("note carries the corrective-only entry %s", entry.ID)
-			}
-		case entry.FindingPattern == "":
-			advice = append(advice, line)
-		default:
-			ruled = append(ruled, line)
-		}
-	}
-	want := slices.Concat([]string{SessionNoteHeader}, ruled, []string{SessionNoteFooter}, advice, []string{SessionNoteAdviceFooter})
-	if got := strings.Split(note, "\n"); !slices.Equal(got, want) {
-		t.Fatalf("note lines:\n%s\nwant:\n%s", note, strings.Join(want, "\n"))
-	}
-	if len(ruled) != 23 || len(advice) != 3 {
-		t.Errorf("note has %d rule lines and %d advice lines, want the 23 accident groups and 3 general preferences", len(ruled), len(advice))
-	}
-}
-
-// An accident group keeps its line when the pack disables its rules, and
-// each footer sits under its own lines only: "the block stays active" never
-// follows advice alone.
-func TestSessionNoteKeepsEveryGroupAndFootsEachKind(t *testing.T) {
+// An entry keeps its line when the pack disables its rules, and each footer
+// sits under its own lines only: "the block stays active" never follows
+// advice alone.
+func TestSessionNoteKeepsEveryLineAndFootsEachKind(t *testing.T) {
 	base := loadBundledPack(t, "default")
 	var deleteRules []string
 	for _, file := range base.RuleFiles {

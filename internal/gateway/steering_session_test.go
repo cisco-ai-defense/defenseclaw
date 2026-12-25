@@ -104,7 +104,7 @@ func TestSessionNoteWithOperatorEntriesStaysWithinItsCap(t *testing.T) {
 	t.Cleanup(func() { steeringInvalidReport.Store(nil) })
 	on := true
 	var entries []config.GuardrailSteeringEntry
-	for i := 1; i <= 5; i++ {
+	for i := 1; i <= 8; i++ {
 		entries = append(entries, config.GuardrailSteeringEntry{ID: fmt.Sprintf("OPS-NOTE-%d", i), Preventive: true,
 			Instead: fmt.Sprintf("For archive section %d, ask the records owner which documents should be filed with the materials for this month before printing the folder labels or preparing the alphabetical index.", i)})
 	}
@@ -133,12 +133,12 @@ func TestSessionNoteWithOperatorEntriesStaysWithinItsCap(t *testing.T) {
 			shown = append(shown, entry.ID)
 		}
 	}
-	if want := []string{"OPS-NOTE-1", "OPS-NOTE-2"}; !slices.Equal(shown, want) {
+	if want := []string{"OPS-NOTE-1", "OPS-NOTE-2", "OPS-NOTE-3", "OPS-NOTE-4", "OPS-NOTE-5"}; !slices.Equal(shown, want) {
 		t.Errorf("the note shows %v, want %v, the operator lines that fit in order", shown, want)
 	}
 	report, _ := NewSidecarHealth().Snapshot().Guardrail.Details[guardrail.SteeringInvalid].(map[string][]string)
 	var want []string
-	for _, id := range []string{"OPS-NOTE-3", "OPS-NOTE-4", "OPS-NOTE-5"} {
+	for _, id := range []string{"OPS-NOTE-6", "OPS-NOTE-7", "OPS-NOTE-8"} {
 		want = append(want, id+": left out of the session note, which is capped at 1600 bytes")
 	}
 	if !slices.Equal(report["global"], want) {
@@ -153,14 +153,18 @@ func TestDeliveredSessionNoteNamesItsEntriesOnTheDecisionRow(t *testing.T) {
 	steeringTestHome(t)
 	on := true
 	const instead = "Ask the records owner which folder holds this month's reports."
-	entry := config.GuardrailSteeringEntry{ID: "OPS-RECORDS-NOTE", Preventive: true, Instead: instead}
+	operator := []string{"OPS-RECORDS-1", "OPS-RECORDS-2", "OPS-RECORDS-3", "OPS-RECORDS-4", "OPS-RECORDS-5"}
+	var entries []config.GuardrailSteeringEntry
+	for _, id := range operator {
+		entries = append(entries, config.GuardrailSteeringEntry{ID: id, Preventive: true, Instead: instead})
+	}
 	for _, connector := range []string{"codex", "claudecode"} {
 		t.Run(connector, func(t *testing.T) {
-			cfg := steeringTestConfig(&on, entry)
+			cfg := steeringTestConfig(&on)
 			if connector == "claudecode" {
 				cfg = steeringClaudeCodeConfig(&on)
-				cfg.Guardrail.Rules.Steering = []config.GuardrailSteeringEntry{entry}
 			}
+			cfg.Guardrail.Rules.Steering = entries
 			api, ctx, _ := steeringAuditedAPI(t, cfg, connector)
 			note := modelContextOf(steeringSessionHook(t, api, ctx, connector, "SessionStart", "review-note-audit"))
 			events, err := api.store.ListEvents(50)
@@ -186,10 +190,10 @@ func TestDeliveredSessionNoteNamesItsEntriesOnTheDecisionRow(t *testing.T) {
 					ids = append(ids, text)
 				}
 			}
-			if len(ids) != 8 || ids[0] != entry.ID {
-				t.Fatalf("steering_ids = %q, want %s and the next seven of the note's entries", ids, entry.ID)
+			if len(ids) != 8 || !slices.Equal(ids[:5], operator) {
+				t.Fatalf("steering_ids = %q, want %q and the next three of the note's entries", ids, operator)
 			}
-			for _, id := range ids[1:] {
+			for _, id := range ids[5:] {
 				builtin := builtinSteeringEntry(t, id)
 				if line := "- " + cmp.Or(builtin.Note, builtin.Instead); !strings.Contains(note, line) {
 					t.Errorf("steering_ids names %s, whose line %q the note does not carry", id, line)

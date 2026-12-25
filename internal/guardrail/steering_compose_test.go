@@ -105,16 +105,16 @@ steering:
 func TestSteeringNarrowerScopeTurnsAnEntryBackOn(t *testing.T) {
 	const instead = "Ask the user to run the step that needs admin rights."
 	base := loadBundledPack(t, "default")
-	off := []SteeringEntry{{ID: "STEER-SUDO"}, {ID: "STEER-ENV-FILE"}}
-	index := composedSteering(t, base, off, []SteeringEntry{{ID: "STEER-SUDO", Instead: instead}, {ID: "STEER-ENV-FILE", Instead: instead}})
+	off := []SteeringEntry{{ID: "STEER-SUDO"}, {ID: "STEER-CREDENTIAL-FILE"}}
+	index := composedSteering(t, base, off, []SteeringEntry{{ID: "STEER-SUDO", Instead: instead}, {ID: "STEER-CREDENTIAL-FILE", Instead: instead}})
 	wantSteeringIssues(t, index)
-	for ruleID, id := range map[string]string{"CMD-SUDO": "STEER-SUDO", "PATH-ENV-FILE": "STEER-ENV-FILE"} {
+	for ruleID, id := range map[string]string{"CMD-SUDO": "STEER-SUDO", "PATH-SSH-KEY": "STEER-CREDENTIAL-FILE"} {
 		if got := index.Corrective([]string{ruleID}); len(got) != 1 || got[0].ID != id || got[0].Instead != instead {
 			t.Errorf("%s steering = %+v, want %s with the narrower scope's text", ruleID, got, id)
 		}
 	}
-	if !slices.Contains(index.SessionNoteIDs(), "STEER-ENV-FILE") {
-		t.Errorf("session note entries = %v, want STEER-ENV-FILE back", index.SessionNoteIDs())
+	if !slices.Contains(index.SessionNoteIDs(), "STEER-CREDENTIAL-FILE") {
+		t.Errorf("session note entries = %v, want STEER-CREDENTIAL-FILE back", index.SessionNoteIDs())
 	}
 
 	// The entry a wider scope added comes back as that scope wrote it.
