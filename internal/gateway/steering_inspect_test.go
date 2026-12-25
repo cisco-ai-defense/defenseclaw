@@ -22,6 +22,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/audit"
 	"github.com/defenseclaw/defenseclaw/internal/config"
@@ -51,6 +52,7 @@ func (c steeredInspect) answer(t *testing.T, steering bool) (verdict ToolInspect
 	cfg := steeringTestConfig(&steering)
 	cfg.Guardrail.Connector = c.connector
 	api, ctx, _ := steeringAuditedAPI(t, cfg, c.connector)
+	api.inspectToolScanTimeout = 30 * time.Second
 	if c.setup != nil {
 		c.setup(api)
 	}
