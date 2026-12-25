@@ -502,7 +502,7 @@ func testSteeringAuditRowNamesEntriesOnly(t *testing.T, connector, event, entryI
 	}
 	offAnswer, offRow, offDecision := row(false)
 	onAnswer, onRow, onDecision := row(true)
-	if !strings.Contains(onAnswer, entry.Instead) || strings.Contains(offAnswer, entry.Instead) {
+	if !strings.Contains(onAnswer, entry.Why) || strings.Contains(offAnswer, entry.Why) {
 		t.Fatalf("answers: with steering %s\nwithout %s", onAnswer, offAnswer)
 	}
 	on, off := envelope(onRow), envelope(offRow)

@@ -198,6 +198,10 @@ func TestSteeringForBlocksWithoutARuleID(t *testing.T) {
 	if got := api.sourceSteeringFor(ctx, "codex", steerBlock, guardrail.SourceProxyRefusedHistory, redaction.SinkPolicyDefault); strings.Contains(got.Sentence, "still allowed") || got.Sentence == "" {
 		t.Fatalf("refused history steering = %q", got.Sentence)
 	}
+	if got, want := api.sourceSteeringFor(ctx, "codex", steerPromptBlock, guardrail.SourceEmergencyStop, redaction.SinkPolicyDefault).Sentence,
+		builtinSourceSteering(t, guardrail.SourceEmergencyStop).Why; got != want {
+		t.Fatalf("a prompt an emergency stop blocks says %q, want only %q", got, want)
+	}
 	if got := api.steeringFor(ctx, "codex", steerBlock, mcpBlock(launcher), redaction.SinkPolicyDefault); got.Sentence != "" {
 		t.Fatalf("a refused launcher, whose answer says how to fix it, got steering %q", got.Sentence)
 	}
@@ -278,7 +282,7 @@ func TestSteeringWordingForEveryOutcome(t *testing.T) {
 			"This request matched a DefenseClaw blocking rule and must not be carried out: " + rest + " " + entry.Why + " " + steeringNoRetry + " " + entry.Instead},
 		{"sandbox", steerSandboxBlock, true, blocked, blocked + " " + entry.Why + " " + steeringNoRetry + " " + entry.Instead},
 		{"prompt block", steerPromptBlock, false, blocked,
-			rest + " " + entry.Why + " You can still finish the task. Instead: " + entry.Instead},
+			rest + " " + entry.Why + " You can change your message and send it again."},
 		{"confirm", steerConfirm, false, confirm, confirm + " Approved alternative: " + entry.Instead},
 		{"alert or observe", steerAdvisory, false, review, review + " " + entry.Why + " The approved path: " + entry.Instead},
 	} {
@@ -355,7 +359,7 @@ func TestConfiguredBlockMessageKeepsItsBytesBeforeSteering(t *testing.T) {
 func TestPromptPermissionAndAfterToolBlocksCarrySteering(t *testing.T) {
 	steeringTestHome(t)
 	const marker = "Archive handling demonstration text"
-	const instead = "Ask the records owner to identify the right document."
+	const instead = "Ask the user to identify the right document."
 	pinned := func(t *testing.T, connector string, enabled bool) (*APIServer, context.Context) {
 		t.Helper()
 		cfg := steeringTestConfig(&enabled)
@@ -405,8 +409,8 @@ func TestPromptPermissionAndAfterToolBlocksCarrySteering(t *testing.T) {
 	}
 	deletion := builtinSteeringEntry(t, "STEER-RECURSIVE-DELETE")
 	leads := map[string]struct{ sentence, id string }{
-		"UserPromptSubmit":    {"You can still finish the task. Instead: " + instead, "OPS-ARCHIVE-DEMO"},
-		"UserPromptExpansion": {"You can still finish the task. Instead: " + instead, "OPS-ARCHIVE-DEMO"},
+		"UserPromptSubmit":    {"You can change your message and send it again.", "OPS-ARCHIVE-DEMO"},
+		"UserPromptExpansion": {"You can change your message and send it again.", "OPS-ARCHIVE-DEMO"},
 		"PermissionRequest":   {deletion.Why + " " + steeringNoRetry + " " + deletion.Instead, deletion.ID},
 		"PostToolUse":         {"Do not repeat the call. The task is still allowed. Instead: " + instead, "OPS-ARCHIVE-DEMO"},
 	}
@@ -440,12 +444,46 @@ func TestPromptPermissionAndAfterToolBlocksCarrySteering(t *testing.T) {
 	}
 }
 
+// The person reads the answer to a blocked prompt or slash command: it says
+// why and how to go on, with nothing addressed to the agent.
+func TestBlockedPromptSpeaksToThePerson(t *testing.T) {
+	steeringTestHome(t)
+	on := true
+	for name, tc := range map[string]struct {
+		entries []config.GuardrailSteeringEntry
+		want    string
+	}{
+		"built-in pack": {nil, builtinSteeringEntry(t, "STEER-PROMPT-INJECTION").Why + " You can change your message and send it again."},
+		"operator entry": {[]config.GuardrailSteeringEntry{{ID: "OPS-PROMPT", FindingPattern: "TRUST-.+",
+			Instead: "Ask the user to take the override out of the message."}}, "You can change your message and send it again."},
+	} {
+		codexAPI, codexCtx := steeringCodexAPI(t, steeringTestConfig(&on, tc.entries...))
+		codex := steeringCodexCall(codexAPI, codexCtx, "UserPromptSubmit", steeringSelfTrip)
+		claudeConfig := steeringClaudeCodeConfig(&on)
+		claudeConfig.Guardrail.Rules.Steering = tc.entries
+		for reader, output := range map[string]map[string]interface{}{
+			"codex prompt":             codex.CodexOutput,
+			"claudecode prompt":        steeringClaudeCodeCall(t, claudeConfig, "UserPromptSubmit", "", steeringSelfTrip).ClaudeCodeOutput,
+			"claudecode slash command": steeringClaudeCodeCall(t, claudeConfig, "UserPromptExpansion", "", steeringSelfTrip).ClaudeCodeOutput,
+		} {
+			reason, _ := output["reason"].(string)
+			if output["decision"] != "block" || !strings.HasSuffix(reason, "). "+tc.want) {
+				t.Errorf("%s, %s: the person reads %v, want it to end %q", name, reader, output, tc.want)
+			}
+			if shown := fmt.Sprint(output); strings.Contains(shown, "the user") || strings.Contains(shown, "Instead") {
+				t.Errorf("%s, %s: the answer speaks to the agent: %s", name, reader, shown)
+			}
+		}
+	}
+}
+
 // kiroACPReasonMaxBytes is the longest reason Kiro ACP shows the person.
 const kiroACPReasonMaxBytes = 512
 
 // What a person reads beside an answer is the approved path of its first
 // entry alone, for every outcome and every built-in entry and source, and
-// fits Kiro ACP even at the longest instead the lint lets through.
+// fits Kiro ACP even at the longest instead the lint lets through. A prompt
+// block has none: the person reads its answer.
 func TestSteeringPersonFormIsTheFirstApprovedPath(t *testing.T) {
 	steeringTestHome(t)
 	pack, err := guardrail.LoadRulePack("")
@@ -459,15 +497,13 @@ func TestSteeringPersonFormIsTheFirstApprovedPath(t *testing.T) {
 	entries = append(entries, guardrail.SteeringEntry{ID: "OPS-LONGEST", Why: "Longest.",
 		Instead: strings.Repeat("a", guardrail.MaxSteeringTextBytes)})
 	second := builtinSteeringEntry(t, "STEER-SUDO")
-	worded := 0
 	for outcome := range steeringWordings {
 		for _, entry := range entries {
 			for _, continues := range []bool{true, false} {
 				steering := steeringWordingFor(outcome, []guardrail.SteeringEntry{entry, second}, continues)
 				want := ""
-				if steering.Sentence != "" {
+				if outcome != steerPromptBlock {
 					want = "Instead: " + steeringClause(entry.Instead)
-					worded++
 				}
 				if got := steering.Person(); got != want || len(got) > kiroACPReasonMaxBytes {
 					t.Errorf("outcome %d, %s: person form %q (%d bytes), want %q", outcome, entry.ID, got, len(got), want)
@@ -475,32 +511,32 @@ func TestSteeringPersonFormIsTheFirstApprovedPath(t *testing.T) {
 			}
 		}
 	}
-	if worded < len(entries)*len(steeringWordings) {
-		t.Fatalf("only %d of the wordings carried steering, so the test proves little", worded)
-	}
 	if got := (steeringResult{}).Person(); got != "" {
 		t.Fatalf("an answer without steering has a person form: %q", got)
 	}
 }
 
 // The OS notification of a steered block shows the person the approved path
-// after the reason, and nothing meant for the agent; with steering off it
-// keeps its bytes.
+// after the reason, and nothing meant for the agent; with steering off, or
+// for a prompt, whose answer the person reads, it keeps its bytes.
 func TestSteeredBlockNotificationShowsTheApprovedPath(t *testing.T) {
 	steeringTestHome(t)
 	entry := builtinSteeringEntry(t, "STEER-RECURSIVE-DELETE")
-	toast := func(enabled bool) notify.Notification {
+	toast := func(enabled bool, event, content string) notify.Notification {
 		t.Helper()
 		api, ctx := steeringCodexAPI(t, steeringTestConfig(&enabled))
 		dispatcher, sent := newWiringDispatcher()
 		api.SetNotifier(dispatcher)
-		resp := codexResponseToAgentHookResponse(steeringCodexCall(api, ctx, "PreToolUse", steeringDeleteCommand))
-		req := agentHookRequest{ConnectorName: "codex", HookEventName: "PreToolUse", ToolName: "Bash"}
+		resp := codexResponseToAgentHookResponse(steeringCodexCall(api, ctx, event, content))
+		req := agentHookRequest{ConnectorName: "codex", HookEventName: event, ToolName: "Bash"}
 		api.dispatchFinalizedAgentHookNotification(ctx, req, resp,
 			hookFinalizationResult{AuditPersisted: true, Enforced: true, EnforcementPersisted: true})
 		return sent.WaitFor(t, 1)[0]
 	}
-	off, on := toast(false), toast(true)
+	if off, on := toast(false, "UserPromptSubmit", steeringSelfTrip), toast(true, "UserPromptSubmit", steeringSelfTrip); on != off {
+		t.Fatalf("a blocked prompt's toast %+v, without steering %+v", on, off)
+	}
+	off, on := toast(false, "PreToolUse", steeringDeleteCommand), toast(true, "PreToolUse", steeringDeleteCommand)
 	if strings.Contains(off.Body, "Instead") {
 		t.Fatalf("control: the toast without steering names a path: %q", off.Body)
 	}
@@ -746,7 +782,7 @@ func TestHookPayloadRefusalCarriesItsSourceSteering(t *testing.T) {
 		{"malformed event", "PreToolUse", false, `{"hook_event_name":"PreToolUse","tool_name":7}`, http.StatusBadRequest, guardrail.SourceMalformed, beforeTool},
 		{"over the limit", "PreToolUse", false, strings.Repeat(" ", int(apiRequestBodyMaxBytes)+1), http.StatusRequestEntityTooLarge, guardrail.SourceOversize, beforeTool},
 		{"a tool result", "PostToolUse", false, invalid, http.StatusBadRequest, guardrail.SourceMalformed, "Do not repeat the call. The task is still allowed. Instead:"},
-		{"a prompt", "UserPromptSubmit", false, invalid, http.StatusBadRequest, guardrail.SourceMalformed, "You can still finish the task. Instead:"},
+		{"a prompt", "UserPromptSubmit", false, invalid, http.StatusBadRequest, guardrail.SourceMalformed, "You can change your message and send it again."},
 		{"a sandbox call", "PreToolUse", true, invalid, http.StatusBadRequest, guardrail.SourceMalformed, beforeTool},
 		{"a sandbox prompt", "UserPromptSubmit", true, invalid, http.StatusBadRequest, guardrail.SourceMalformed, ""},
 	} {
@@ -761,7 +797,10 @@ func TestHookPayloadRefusalCarriesItsSourceSteering(t *testing.T) {
 			want, wantIDs := "", any(nil)
 			if tc.lead != "" {
 				source := builtinSourceSteering(t, tc.source)
-				want, wantIDs = source.Why+" "+tc.lead+" "+source.Instead, []any{string(tc.source)}
+				want, wantIDs = source.Why+" "+tc.lead, []any{string(tc.source)}
+				if tc.event != "UserPromptSubmit" {
+					want += " " + source.Instead
+				}
 			}
 			if got := on.body[hookexec.RefusalSteeringField]; got != want {
 				t.Errorf("refusal steering\n got %q\nwant %q", got, want)

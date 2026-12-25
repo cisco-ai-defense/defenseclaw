@@ -71,6 +71,8 @@ const (
 type steeringWording struct {
 	whys           bool
 	lead, stopLead string
+	// toPerson ends at the lead: what to do instead speaks to the agent.
+	toPerson bool
 	// firstOnly keeps only the first entry.
 	firstOnly bool
 	maxBytes  int
@@ -83,7 +85,7 @@ var steeringWordings = map[steeringOutcome]steeringWording{
 	steerBlockAfterTool: {whys: true, lead: "Do not repeat the call. The task is still allowed. Instead:", stopLead: steeringStop, maxBytes: 512},
 	steerNoticeBlock:    {whys: true, lead: steeringNoRetry, stopLead: steeringStop, maxBytes: 512},
 	steerSandboxBlock:   {whys: true, lead: steeringNoRetry, stopLead: steeringStop, maxBytes: 512},
-	steerPromptBlock:    {whys: true, lead: "You can still finish the task. Instead:", stopLead: "Instead:", maxBytes: 512},
+	steerPromptBlock:    {whys: true, lead: "You can change your message and send it again.", toPerson: true, maxBytes: 512},
 	steerConfirm:        {lead: "Approved alternative:", firstOnly: true, maxBytes: 256},
 	steerAdvisory:       {whys: true, lead: "The approved path:", maxBytes: 512},
 }
@@ -108,7 +110,7 @@ type steeringResult struct {
 // notification, a Kiro ACP refusal or a Copilot prompt block. It is one
 // approved path, which the lint bounds at guardrail.MaxSteeringTextBytes, so
 // it fits Kiro ACP's 512 bytes. It is empty when the answer carries no
-// steering.
+// steering, or carries it to the person already (steerPromptBlock).
 func (s steeringResult) Person() string {
 	if s.instead == "" {
 		return ""
@@ -574,39 +576,29 @@ func steeringWordingFor(outcome steeringOutcome, entries []guardrail.SteeringEnt
 	if !taskContinues {
 		lead = wording.stopLead
 	}
-	if lead == "" {
-		return steeringResult{}
-	}
 	result := steeringResult{outcome: outcome}
 	var whys, insteads []string
-	size := len(lead)
 	for _, entry := range entries {
-		why, instead := steeringClause(entry.Why), steeringClause(entry.Instead)
-		if !wording.whys {
-			why = ""
+		nextWhys, nextInsteads := whys, insteads
+		if why := steeringClause(entry.Why); wording.whys && why != "" {
+			nextWhys = append(nextWhys, why)
 		}
-		grow := len(instead) + 1
-		if why != "" {
-			grow += len(why) + 1
+		if !wording.toPerson {
+			nextInsteads = append(nextInsteads, steeringClause(entry.Instead))
 		}
-		if instead == "" || size+grow > wording.maxBytes {
+		sentence := strings.TrimSpace(strings.Join(slices.Concat(nextWhys, []string{lead}, nextInsteads), " "))
+		if len(sentence) > wording.maxBytes {
 			continue
 		}
-		size += grow
-		if why != "" {
-			whys = append(whys, why)
-		}
-		insteads = append(insteads, instead)
+		whys, insteads, result.Sentence = nextWhys, nextInsteads, sentence
 		result.EntryIDs = append(result.EntryIDs, entry.ID)
 		if wording.firstOnly {
 			break
 		}
 	}
-	if len(insteads) == 0 {
-		return steeringResult{}
+	if len(insteads) > 0 {
+		result.instead = insteads[0]
 	}
-	result.Sentence = strings.Join(slices.Concat(whys, []string{lead}, insteads), " ")
-	result.instead = insteads[0]
 	return result
 }
 

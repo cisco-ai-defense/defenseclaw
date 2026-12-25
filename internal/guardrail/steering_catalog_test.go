@@ -420,7 +420,8 @@ func TestSteeringPrefixFamiliesSteerANewCategory(t *testing.T) {
 }
 
 // Built-in text reads right on every outcome: an alert or observe answer
-// never says "block", and no text can trip a rule of any pack. Each bundled
+// never says "block", the person whose prompt was blocked is not "the user"
+// in its reason, and no text can trip a rule of any pack. Each bundled
 // pack keeps all of it.
 func TestBuiltinSteeringTextNeverSaysBlockAndTripsNoRule(t *testing.T) {
 	for _, name := range []string{"default", "strict", "permissive"} {
@@ -444,6 +445,9 @@ func TestBuiltinSteeringTextNeverSaysBlockAndTripsNoRule(t *testing.T) {
 	for _, item := range texts {
 		if strings.Contains(strings.ToLower(item.value), "block") {
 			t.Errorf("%s says %q, which an advisory answer must never say", item.label, "block")
+		}
+		if strings.HasSuffix(item.label, ".why") && strings.Contains(strings.ToLower(item.value), "the user") {
+			t.Errorf("%s says %q to the person whose prompt was blocked", item.label, "the user")
 		}
 	}
 	texts = append(texts, text{"note header", SessionNoteHeader}, text{"note footer", SessionNoteFooter},
