@@ -389,13 +389,13 @@ func (a *APIServer) evaluateClaudeCodeHook(ctx context.Context, req claudeCodeHo
 		// Retain the normalized submitted error content on hook_decision even when a
 		// model-response companion has the same text. Destinations may collect
 		// guardrail.evaluation without model.io and still need the inspected evidence.
-		inspectedContent = claudeCodeToolOutput(req)
+		content := claudeCodeToolOutput(req)
+		inspectedContent = content
 		if !a.managedAIDOnly() {
-			inspectedContent = withoutBlockMessageEcho(cfg, "claudecode", inspectedContent)
+			inspectedContent = echoedBlockMessage(cfg, "claudecode", content).cutFrom(content)
 		}
 		verdict = a.inspectMessageContent(ctx, &ToolInspectRequest{
-			Tool: "message", Content: inspectedContent, Direction: "tool_result", Connector: "claudecode",
-			blockMessageEchoNormalized: !a.managedAIDOnly(),
+			Tool: "message", Content: content, Direction: "tool_result", Connector: "claudecode",
 		})
 	case "Stop", "SubagentStop", "SessionEnd":
 		if !req.StopHookActive && cfg != nil && cfg.ConnectorHookConfig("claudecode").ScanOnStop {

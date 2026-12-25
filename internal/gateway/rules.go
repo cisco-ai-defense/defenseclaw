@@ -1052,6 +1052,9 @@ type ruleScanOptions struct {
 	onlyRule     func(ruleID string) bool
 	contentScope ruleContentScope
 	onlyCategory string
+	// operatorText is the block message as the scanned text holds it. A match
+	// wholly inside a copy of it is passed over.
+	operatorText operatorText
 	// memo and memoRole: the scan is a mid-stream check of a stream, and
 	// the texts it reads keep their answers in memo under memoRole
 	// (midStreamScanState, GAP-0515). Nil: none.
@@ -1262,7 +1265,7 @@ func scanRuleCategoriesWithOptions(
 			if seen[rule.ID] {
 				continue
 			}
-			loc := rawMatches.match(rule, raw, rawScan)
+			loc := options.operatorText.ruleMatch(rule, rawScan, rawMatches.match(rule, raw, rawScan))
 			if loc == nil {
 				continue
 			}
@@ -1291,6 +1294,7 @@ func scanRuleCategoriesWithOptions(
 	if normalized != text {
 		normalizedText, normalizedScan := options.scanTexts(normalized, "/shell")
 		normalizedMatches := scanRuleMatchesInParallel(generation, options, seen, normalizedText, normalizedScan)
+		normalizedOperatorText := options.operatorText.as(normalizeShell)
 		for categoryIndex := range generation.categories {
 			cat := &generation.categories[categoryIndex]
 			for ruleIndex := range cat.Rules {
@@ -1304,7 +1308,7 @@ func scanRuleCategoriesWithOptions(
 				if assignmentRuleReadAsWritten(rule.ID) {
 					continue
 				}
-				loc := normalizedMatches.match(rule, normalizedText, normalizedScan)
+				loc := normalizedOperatorText.ruleMatch(rule, normalizedScan, normalizedMatches.match(rule, normalizedText, normalizedScan))
 				if loc == nil {
 					continue
 				}

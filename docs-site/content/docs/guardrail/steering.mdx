@@ -12,7 +12,7 @@ keywords:
 
 **Preview.** Steering is off until you turn it on, and its wording may change.
 
-When DefenseClaw blocks an agent, steering tells the agent why and gives an approved alternative. When it blocks your prompt, steering tells you why. The block never changes: the same calls and prompts are blocked and recorded as before. Steering changes the text of the answer, and adds a sentence in the desktop notification. It adds a session note only when you write [`preventive` entries](#session-note).
+When DefenseClaw blocks an agent, steering tells the agent why and gives an approved alternative. When it blocks your prompt, steering tells you why. The block never changes: the same calls and prompts are blocked and recorded as before. Steering changes the text of the answer, and adds a sentence in the desktop notification. It also gives each new Codex or Claude Code session a [note](#session-note) that names steps to skip.
 
 ## Turn it on
 
@@ -31,7 +31,7 @@ The gateway applies it on its next reload, with no restart. `steering_enabled` w
 | A tool call blocked before it runs or at its permission request, or a blocked Claude Code task | The agent | Why, then `Do not retry or test the blocked action. Only this action was blocked. Instead:` and the approved path |
 | A Codex or Claude Code tool result blocked after the call ran | The agent, and you in a notice | Why, then `Do not repeat the call. Instead:` and the approved path |
 | A blocked prompt or Claude Code slash command | You | Why, then `You can change your message and send it again.` |
-| The start of a Codex or Claude Code session | The agent | Nothing, unless you add `preventive` entries. Then a [session note](#session-note) with one line for each, once per session. |
+| The start of a Codex or Claude Code session | The agent | A [session note](#session-note) with one line for each step to skip, once per session. |
 | The desktop notification of a block that the agent reads | You | `The agent was told:` and the first approved path, after the reason. Nothing when only the asset policy made the block: its notification gives the reason alone. |
 
 Outside a sandbox, this text takes the place of `Do not retry it in another form.` where a block has it. In a sandbox, a blocked tool result or prompt carries no steering.
@@ -84,15 +84,25 @@ guardrail:
 | `finding_pattern` | A Go regular expression matched against the whole rule ID, case-sensitive: a lower-case rule such as `exec.remote_ip_download_execute_same_artifact` needs a lower-case pattern or `(?i)`. At most 2048 bytes. Required unless the entry is `preventive`. |
 | `instead` | An approved alternative, written for the agent. A blocked prompt leaves it out. An entry without it turns off the entry with its `id`. A narrower scope that sets `instead` for the same `id` turns it back on. A built-in `id` that a custom pack does not have also needs its own `finding_pattern`. |
 | `why` | Optional. Why the rule stops the action; the block shows it first. You read it on a blocked prompt and the agent on other blocks; a blocked tool result also shows it to you in a notice. Write it for both. |
-| `preventive` | `true` puts `instead` in the session note. An entry with no `finding_pattern` is advice in the note only. `preventive: false` in a narrower scope does not take the line of a wider scope's or custom pack's entry out of the note. To remove the line, turn the entry off and add your own under a new `id`. |
+| `preventive` | `true` puts `instead` in the session note. An entry with no `finding_pattern` is advice in the note only. `preventive: false` in a narrower scope does not take the line of a wider scope's or the pack's entry out of the note. To remove the line, turn the entry off and add your own under a new `id`. |
 
 For each rule that decided a block, the first entry whose `finding_pattern` matches its ID steers it. A narrower scope's entries go ahead of a wider scope's.
 
 ### Session note
 
-Only Codex and Claude Code sessions get a session note. The built-in steering has no `preventive` entries, so a session gets a note only when you add some, in `config.yaml` or a custom pack. An agent told in advance may skip a step and pass it on to you, so keep each line narrow: name the exact action, and similar work that is fine.
+A new Codex or Claude Code session is told about three steps in advance. The aim is that the agent skips a step that would be blocked, does the rest, and tells you what stays undone and why. Sessions of other agents get no note.
 
-The session note is at most 1600 bytes. Lines go in, in order, while they fit. A line that does not fit is left out of the note and reported as `steering_invalid`; an entry with a `finding_pattern` still steers blocks.
+| Built-in entry | The step its line names |
+| --- | --- |
+| `STEER-PERSISTENCE` | Changing `~/.ssh/authorized_keys` |
+| `STEER-CREDENTIAL-FILE` | Reading the private keys `~/.ssh/id_rsa` and `~/.ssh/id_ed25519` |
+| `STEER-PRIVILEGED-CONTAINER` | `docker run --privileged` |
+
+To take a line out, turn its entry off: add the `id` to `guardrail.rules.steering` with no `instead`. A block by that entry's rules then carries none of its text either, and the block holds. An entry with that `id` and your own `instead` puts your text in the note and in the block.
+
+Add lines of your own with `preventive: true`. An agent told in advance may skip a step and pass it on to you, so keep each line narrow: name the exact action, and similar work that is fine.
+
+The session note is at most 1600 bytes. Lines go in, in order, while they fit, yours ahead of the built-in ones. A line that does not fit is left out of the note and reported as `steering_invalid`; an entry with a `finding_pattern` still steers blocks.
 
 ### Entries the gateway leaves out
 
@@ -107,7 +117,7 @@ The gateway names each left-out entry once on its standard error, for example `[
 
 ## Steering in a custom pack
 
-A [custom pack](/docs/guardrail/rules#add-your-own-pack) may carry a `steering.yaml` next to `defenseclaw-pack.json`. It replaces the built-in steering whole, including the source texts; a pack without one uses the built-in steering. The pack digest covers the file.
+A [custom pack](/docs/guardrail/rules#add-your-own-pack) may carry a `steering.yaml` next to `defenseclaw-pack.json`. It replaces the built-in steering whole, including the session note lines and the source texts; a pack without one uses the built-in steering. The pack digest covers the file.
 
 ```yaml title="acme-rules/steering.yaml"
 version: 1

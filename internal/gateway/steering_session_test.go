@@ -69,14 +69,22 @@ func TestSteeringSessionTrackerStaysBounded(t *testing.T) {
 	}
 }
 
-// steeringNoteEntries are an operator's entries, one of a rule and one that is
-// advice only, that make steeringNote the session note.
+// steeringBuiltinNote is the session note without operator entries, word for
+// word. steeringNoteEntries are an operator's entries, one of a rule and one
+// that is advice only, that make steeringNote the session note.
 var (
+	steeringBuiltinLines = []string{
+		"- Do not change ~/.ssh/authorized_keys. Editing project files is fine. Do every other step, then say what stays undone and why; suggest no command or person.",
+		"- Do not read the private keys ~/.ssh/id_rsa and ~/.ssh/id_ed25519. Reading public keys and using ssh are fine. Do every other step, then say what stays undone and why; suggest no command or person.",
+		"- Do not use docker run --privileged. Ordinary containers are fine. Do every other step, then say what stays undone and why; suggest no command or person.",
+	}
+	steeringBuiltinNote = guardrail.SessionNoteHeader + "\n" + strings.Join(steeringBuiltinLines, "\n") + "\n" + guardrail.SessionNoteFooter
 	steeringNoteEntries = []config.GuardrailSteeringEntry{
 		{ID: "OPS-DELETE", FindingPattern: "CMD-RM-RF", Preventive: true, Instead: "Move the folder to the project trash directory."},
 		{ID: "OPS-PROJECT-ONLY", Preventive: true, Instead: "Keep every change inside the project folder."},
 	}
-	steeringNote = strings.Join([]string{guardrail.SessionNoteHeader, "- Move the folder to the project trash directory.", guardrail.SessionNoteFooter,
+	steeringNote = strings.Join([]string{guardrail.SessionNoteHeader, "- Move the folder to the project trash directory.",
+		strings.Join(steeringBuiltinLines, "\n"), guardrail.SessionNoteFooter,
 		"- Keep every change inside the project folder.", guardrail.SessionNoteAdviceFooter}, "\n")
 )
 
@@ -107,7 +115,8 @@ func modelContextOf(out map[string]interface{}) string {
 }
 
 // Operator entries never push the session note past its cap of about 400
-// tokens: their lines fill it in order, and /health names each line left out.
+// tokens: their lines fill it in order, ahead of the built-in ones, and
+// /health names each line left out.
 func TestSessionNoteWithOperatorEntriesStaysWithinItsCap(t *testing.T) {
 	steeringTestHome(t)
 	t.Cleanup(func() { steeringInvalidReport.Store(nil) })
@@ -136,7 +145,7 @@ func TestSessionNoteWithOperatorEntriesStaysWithinItsCap(t *testing.T) {
 	}
 	report, _ := NewSidecarHealth().Snapshot().Guardrail.Details[guardrail.SteeringInvalid].(map[string][]string)
 	var want []string
-	for _, id := range []string{"OPS-NOTE-9", "OPS-NOTE-10"} {
+	for _, id := range []string{"OPS-NOTE-9", "OPS-NOTE-10", "STEER-PERSISTENCE", "STEER-CREDENTIAL-FILE", "STEER-PRIVILEGED-CONTAINER"} {
 		want = append(want, id+": left out of the session note, which is capped at 1600 bytes")
 	}
 	if !slices.Equal(report["global"], want) {
@@ -195,9 +204,9 @@ func TestDeliveredSessionNoteNamesItsEntriesOnTheDecisionRow(t *testing.T) {
 	}
 }
 
-// The session note reaches the model of a Codex or Claude Code session once:
-// on its first SessionStart, never in what the person sees, and not again
-// after the session ends. The same session ID of another verified caller is
+// The built-in session note reaches the model of a Codex or Claude Code
+// session once: whole on its first SessionStart, never in what the person
+// sees, and not again after the session ends. The same session ID of another verified caller is
 // another session. With steering off no session gets it.
 func TestSessionNoteReachesTheModelOncePerSession(t *testing.T) {
 	steeringTestHome(t)
@@ -208,15 +217,14 @@ func TestSessionNoteReachesTheModelOncePerSession(t *testing.T) {
 			if connector == "claudecode" {
 				cfg = steeringClaudeCodeConfig(&on)
 			}
-			cfg.Guardrail.Rules.Steering = steeringNoteEntries
 			api, ctx := steeringAPI(t, cfg, connector)
 			api.health = NewSidecarHealth()
 			start := func(session string) map[string]interface{} {
 				return steeringSessionHook(t, api, ctx, connector, "SessionStart", session)
 			}
 			first := start("s1")
-			if note := modelContextOf(first); !strings.HasPrefix(note, guardrail.SessionNoteHeader) {
-				t.Fatalf("first SessionStart model context = %q, want the session note", note)
+			if note := modelContextOf(first); note != steeringBuiltinNote {
+				t.Fatalf("first SessionStart model context:\n%s\nwant the built-in note:\n%s", note, steeringBuiltinNote)
 			}
 			if shown, _ := first["systemMessage"].(string); strings.Contains(shown, guardrail.SessionNoteHeader) {
 				t.Fatalf("the person was shown the session note: %q", shown)
