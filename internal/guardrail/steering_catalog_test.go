@@ -437,7 +437,7 @@ func TestBuiltinSteeringTextNeverSaysBlockAndTripsNoRule(t *testing.T) {
 	type text struct{ label, value string }
 	var texts []text
 	for _, entry := range pack.Steering.Entries {
-		texts = append(texts, text{entry.ID + ".why", entry.Why}, text{entry.ID + ".instead", entry.Instead})
+		texts = append(texts, text{entry.ID + ".why", entry.Why}, text{entry.ID + ".instead", entry.Instead}, text{entry.ID + ".note", entry.Note})
 	}
 	for _, source := range pack.Steering.Sources {
 		texts = append(texts, text{string(source.Source) + ".why", source.Why}, text{string(source.Source) + ".instead", source.Instead})
@@ -489,11 +489,15 @@ func TestBuiltinSourceSteeringCoversEverySource(t *testing.T) {
 	}
 }
 
-// Only an operator's or a custom pack's entries make a session note.
-func TestBuiltinPacksMakeNoSessionNote(t *testing.T) {
+// Every built-in pack's session note names the same three steps; their words
+// are checked where a session gets them (steering_session_test.go).
+func TestBuiltinPacksNoteThreeSteps(t *testing.T) {
+	want := []string{"STEER-PERSISTENCE", "STEER-CREDENTIAL-FILE", "STEER-PRIVILEGED-CONTAINER"}
 	for _, name := range []string{"default", "strict", "permissive"} {
-		if note := loadBundledPack(t, name).SteeringIndex().SessionNote(); note != "" {
-			t.Errorf("the %s pack makes a session note:\n%s", name, note)
+		index := loadBundledPack(t, name).SteeringIndex()
+		wantSteeringIssues(t, index)
+		if got := index.SessionNoteIDs(); !slices.Equal(got, want) {
+			t.Errorf("the %s pack's session note carries %v, want %v", name, got, want)
 		}
 	}
 }
@@ -539,8 +543,8 @@ func TestSessionNoteLinesAreEchoStripped(t *testing.T) {
 		{ID: "OPS-DELETE", FindingPattern: "CMD-RM-RF", Instead: "Move files to the trash folder the user named.", Preventive: true},
 		{ID: "OPS-SCOPE", Instead: "Keep every change inside the folder the user named.", Note: "Do not change files outside the folder the user named.", Preventive: true},
 	})
-	if noted := index.SessionNoteIDs(); len(noted) != 2 {
-		t.Fatalf("control: the note carries %v, want both entries", noted)
+	if noted := index.SessionNoteIDs(); len(noted) != 5 {
+		t.Fatalf("control: the note carries %v, want both entries and the three built-in ones", noted)
 	}
 	echo := index.EchoTexts()
 	for _, line := range strings.Split(index.SessionNote(), "\n") {

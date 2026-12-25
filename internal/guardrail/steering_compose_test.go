@@ -123,7 +123,7 @@ func TestSteeringNarrowerScopeTurnsAnEntryBackOn(t *testing.T) {
 	if got := index.Corrective([]string{"CMD-RM-RF"}); len(got) != 1 || got[0].ID != "OPS-DELETE" || got[0].Instead != instead {
 		t.Errorf("CMD-RM-RF steering = %+v, want OPS-DELETE with the narrowest scope's text", got)
 	}
-	if !slices.Equal(index.SessionNoteIDs(), []string{"OPS-DELETE"}) {
+	if !slices.Contains(index.SessionNoteIDs(), "OPS-DELETE") {
 		t.Errorf("session note entries = %v, want OPS-DELETE back", index.SessionNoteIDs())
 	}
 }

@@ -180,18 +180,12 @@ func TestSteeringTextIsCheckedAgainstTheCompiledDefaultRules(t *testing.T) {
 // replaced entry's line reads the layer's instead, an entry turned off has
 // no line, and an operator's standalone note is added.
 func TestSessionNoteFollowsConfigLayers(t *testing.T) {
-	base, err := Compose(loadBundledPack(t, "default"), nil, Customization{Steering: []SteeringEntry{
-		{ID: "STEER-CREDENTIAL-FILE", Instead: "Do not read the private keys ~/.ssh/id_rsa and ~/.ssh/id_ed25519.", Preventive: true},
-		{ID: "STEER-RECURSIVE-DELETE", Instead: "Do not force-delete the whole home folder, /etc or /usr.", Preventive: true},
-	}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	base := loadBundledPack(t, "default")
 	const edited = "Use the deploy key the user names, through ssh-agent."
 	const standalone = "Do not read or edit config/prod.yaml in this repo."
 	pack, err := Compose(base, nil, Customization{Steering: []SteeringEntry{
 		{ID: "STEER-CREDENTIAL-FILE", Instead: edited},
-		{ID: "STEER-RECURSIVE-DELETE"},
+		{ID: "STEER-PRIVILEGED-CONTAINER"},
 		{ID: "OPS-PROD-CONFIG", Instead: standalone, Preventive: true},
 	}})
 	if err != nil {
@@ -202,12 +196,12 @@ func TestSessionNoteFollowsConfigLayers(t *testing.T) {
 		t.Fatalf("invalid = %v", index.Invalid)
 	}
 	note := index.SessionNote()
-	for _, want := range []string{"- " + edited, "- " + standalone} {
-		if !strings.Contains(note, want+"\n") {
+	for _, want := range []string{"- " + edited + "\n", "- " + standalone + "\n", "- Do not change ~/.ssh/authorized_keys. "} {
+		if !strings.Contains(note, want) {
 			t.Errorf("note lacks %q:\n%s", want, note)
 		}
 	}
-	for _, gone := range []string{"Do not read the private keys", "Do not force-delete"} {
+	for _, gone := range []string{"Do not read the private keys", "docker run --privileged"} {
 		if strings.Contains(note, gone) {
 			t.Errorf("note still carries %q:\n%s", gone, note)
 		}
