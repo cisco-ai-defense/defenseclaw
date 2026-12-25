@@ -273,8 +273,15 @@ var identityHookAgents = func() map[string]identityHookAgent {
 	none := func(string) fields { return nil }
 
 	cursor := fields{"conversation_id": "conv-1", "generation_id": "gen-1", "cwd": "/repo"}
-	readFile := on(cursor, "beforeReadFile", func(path string) fields { return fields{"file_path": path, "content": ""} })
-	readFile.blocked = "~/.ssh/id_rsa"
+	// Cursor names the file by its full path, which on Windows has a drive.
+	readFile := on(cursor, "beforeReadFile", func(inHome string) fields {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			panic(err)
+		}
+		return fields{"file_path": filepath.Join(home, inHome), "content": ""}
+	})
+	readFile.blocked = ".ssh/id_rsa"
 
 	const copilotEvent = "X-DefenseClaw-Copilot-Event"
 	copilot := fields{"sessionId": "session-1", "timestamp": 1790483549431, "cwd": "/repo"}
