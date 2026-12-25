@@ -49,13 +49,13 @@ func steeringEchoJudge() (*LLMJudge, *mockLLMProvider) {
 }
 
 // steerConnector turns steering on for connector until the test ends, as
-// adding it to steeredHookConnectors will.
+// adding it to steeredHookBlocks will.
 func steerConnector(t *testing.T, connector string) {
 	t.Helper()
-	prior := steeredHookConnectors
-	t.Cleanup(func() { steeredHookConnectors = prior })
-	steeredHookConnectors = maps.Clone(prior)
-	steeredHookConnectors[connector] = true
+	prior := steeredHookBlocks
+	t.Cleanup(func() { steeredHookBlocks = prior })
+	steeredHookBlocks = maps.Clone(prior)
+	steeredHookBlocks[connector] = map[string]steeringOutcome{}
 }
 
 // steeringProxyConnector is the connector whose requests the proxy rows send.
@@ -163,6 +163,8 @@ func steeringEchoConnector(name string) string {
 		return "openclaw"
 	case strings.HasPrefix(name, "Claude Code "):
 		return "claudecode"
+	case strings.HasPrefix(name, "Cursor "):
+		return "cursor"
 	}
 	return "codex"
 }
@@ -180,6 +182,14 @@ var steeringEchoReaders = map[string]func(t *testing.T, cfg *config.Config, cont
 		api, ctx, judge := steeringJudgeAPI(t, cfg)
 		steeringCodexCall(api, ctx, "UserPromptSubmit", content)
 		return judgeRead(judge)
+	},
+	"Cursor prompt, judge": func(t *testing.T, cfg *config.Config, content string) string {
+		body, err := json.Marshal(map[string]string{"hook_event_name": "beforeSubmitPrompt", "conversation_id": "c", "cwd": t.TempDir(), "prompt": content})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, judged := hookReply(t, cfg, "cursor", body)
+		return judged
 	},
 	"hook prompt, session task": func(t *testing.T, cfg *config.Config, content string) string {
 		api, ctx, judge := steeringJudgeAPI(t, cfg)
@@ -296,7 +306,7 @@ func TestSteeringEchoIsStrippedFromEveryJudgeAndAIDefenseRead(t *testing.T) {
 			if off := read(t, steeringEchoConfig(false), steeringEchoContent); !strings.Contains(off, steeringEchoInstead) {
 				t.Fatalf("control: with steering off the reader did not get the text, so the test proves nothing:\n%.600s", off)
 			}
-			if connector := steeringEchoConnector(name); !steeredHookConnectors[connector] {
+			if connector := steeringEchoConnector(name); steeredHookBlocks[connector] == nil {
 				if on := read(t, steeringEchoConfig(true), steeringEchoContent); !strings.Contains(on, steeringEchoInstead) {
 					t.Fatalf("steering_enabled changed what the reader of unsteered %s got:\n%.600s", connector, on)
 				}

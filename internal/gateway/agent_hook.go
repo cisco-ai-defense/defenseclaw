@@ -4235,9 +4235,9 @@ func (a *APIServer) evaluateAgentHook(ctx context.Context, req agentHookRequest)
 	// verdicts only. The audit row and post-finalization notification keep the
 	// original verdict reason, so telemetry retains the "why" while the agent
 	// shows the operator's message. Resolved per connector.
+	sinkPolicy := sinkPolicyFor(ctx, verdict.RedactionEnabled)
 	responseReason, responsePolicy := resolveHookBlockReasonForConfig(
-		a.decisionConfig(ctx), req.ConnectorName, req.HookEventName, action, reason, evalCtx.RuleIDs,
-		sinkPolicyFor(ctx, verdict.RedactionEnabled),
+		a.decisionConfig(ctx), req.ConnectorName, req.HookEventName, action, reason, evalCtx.RuleIDs, sinkPolicy,
 	)
 	if action == "alert" {
 		if cfg := a.decisionConfig(ctx); cfg == nil || !cfg.SecureClientIntegration() {
@@ -4255,6 +4255,8 @@ func (a *APIServer) evaluateAgentHook(ctx context.Context, req agentHookRequest)
 	if !a.managedAIDOnly() {
 		resp.SourceReason = reason
 	}
+	resp = withHookSteering(profile, req, resp, a.evaluatedHookSteering(ctx, req.ConnectorName, req.HookEventName, action, rawAction,
+		rawActionBeforeAssets, reason != verdict.Reason, verdict, sinkPolicy))
 	// Stamp the unified-pipeline correlation keys so the HTTP
 	// response, the audit envelope (HookAuditEnvelope.EvaluationID
 	// / RuleIDs), and the scan_finding events all join on the same

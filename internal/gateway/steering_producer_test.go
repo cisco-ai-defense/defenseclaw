@@ -299,6 +299,8 @@ func TestMalformedHookEventRefusalCarriesItsSteering(t *testing.T) {
 		{"a prompt whose session is a number", "UserPromptSubmit", `{"hook_event_name":"UserPromptSubmit","cwd":"/repo","session_id":7,"prompt":"list files"}`,
 			map[string]string{"claudecode": "malformed hook event: invalid_field_type"},
 			map[string]string{"claudecode": "You can change your message and send it again."}},
+		{"a shell call whose folder is a number", "beforeShellExecution", `{"hook_event_name":"beforeShellExecution","cwd":7,"command":"ls"}`,
+			map[string]string{"cursor": "malformed hook event: invalid_field_type"}, map[string]string{"cursor": beforeTool}},
 		{"no event name", "PreToolUse", `{"cwd":"/repo","tool_name":"Bash","tool_input":{"command":"ls"}}`,
 			map[string]string{"codex": unbound, "claudecode": "malformed hook event: missing_event", "cursor": "malformed hook event: missing_event"},
 			map[string]string{"codex": beforeTool}},
