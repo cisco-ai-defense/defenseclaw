@@ -106,16 +106,16 @@ type steeringResult struct {
 	noteSession string
 }
 
-// Person is the steering a person reads beside the answer: in an OS
-// notification, a Kiro ACP refusal or a Copilot prompt block. It is one
-// approved path, which the lint bounds at guardrail.MaxSteeringTextBytes, so
-// it fits Kiro ACP's 512 bytes. It is empty when the answer carries no
-// steering, or carries it to the person already (steerPromptBlock).
+// Person is the steering a person reads beside the answer, in the block's OS
+// notification: one approved path, which the lint bounds at
+// guardrail.MaxSteeringTextBytes, so it would fit Kiro ACP's 512 bytes too.
+// It is empty when the answer carries no steering, or carries it to the
+// person already (steerPromptBlock).
 func (s steeringResult) Person() string {
 	if s.instead == "" {
 		return ""
 	}
-	return "Instead: " + s.instead
+	return "The agent was told: " + s.instead
 }
 
 // steeredHookConnectors are the connectors steering is on for (steeringOn).

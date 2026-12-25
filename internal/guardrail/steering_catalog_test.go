@@ -573,12 +573,11 @@ func TestSessionNoteLinesAreEchoStripped(t *testing.T) {
 	}
 }
 
-// An entry that hands a step to the user does so only if the user wants it,
-// in text the desktop toast shows whole. After the other blocks the blocked
-// step is all there is to hand over, such as a sudoers edit or a hash dump, so
-// those texts never direct the user to do anything.
+// An entry that hands a step to the user does so only if the user wants it.
+// After the other blocks the blocked step is all there is to hand over, such
+// as a sudoers edit or a hash dump, so those texts never direct the user to do
+// anything.
 func TestBuiltinSteeringHandsTheStepToTheUser(t *testing.T) {
-	const toastBytes = 140 - len("Instead: ")
 	directsUser := regexp.MustCompile(`(?:ask|tell) the user to |have the user `)
 	index := builtinSteeringIndex(t)
 	for _, tc := range []struct {
@@ -611,9 +610,6 @@ func TestBuiltinSteeringHandsTheStepToTheUser(t *testing.T) {
 		}
 		if !strings.Contains(instead, " if they want ") && !strings.Contains(instead, " if they agree") {
 			t.Errorf("%s (%s) hands the step over without the user's wish: %q", id, tc.ruleID, instead)
-		}
-		if len(instead) > toastBytes {
-			t.Errorf("%s (%s) is %d bytes, over the %d the toast shows", id, tc.ruleID, len(instead), toastBytes)
 		}
 	}
 }

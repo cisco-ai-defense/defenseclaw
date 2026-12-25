@@ -505,12 +505,13 @@ func TestBlockNotification_WouldAskRewordsToast(t *testing.T) {
 	}
 }
 
-// A block that carries steering shows its Instead line after the
-// reason, each within its own cap; without one the body is the
-// reason alone.
+// A block that carries steering shows its Instead line whole after the
+// reason, which gives way to it within maxBodyBytes; without one the body
+// is the reason alone.
 func TestBlockNotification_InsteadFollowsTheReason(t *testing.T) {
-	const instead = "Instead: Move the folder to the project trash directory."
-	long := "Instead: " + strings.Repeat("a", 200)
+	const instead = "The agent was told: Move the folder to the project trash directory."
+	long := "The agent was told: " + strings.Repeat("a", 200) + "."
+	longReason := strings.Repeat("r", 200)
 	for _, tc := range []struct {
 		name            string
 		reason, instead string
@@ -519,7 +520,9 @@ func TestBlockNotification_InsteadFollowsTheReason(t *testing.T) {
 		{"reason and instead", "rule CMD-RM-RF", instead, "rule CMD-RM-RF " + instead},
 		{"no steering", "rule CMD-RM-RF", "", "rule CMD-RM-RF"},
 		{"no reason", "", instead, instead},
-		{"long instead", "rule CMD-RM-RF", long, "rule CMD-RM-RF " + truncateReason(long)},
+		{"long instead", "rule CMD-RM-RF", long, "rule CMD-RM-RF " + long},
+		{"long reason", longReason, instead, longReason[:137] + "... " + instead},
+		{"both long", longReason, long, longReason[:30] + "... " + long},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, wouldBlock := range []bool{false, true} {
@@ -529,9 +532,6 @@ func TestBlockNotification_InsteadFollowsTheReason(t *testing.T) {
 				}
 			}
 		})
-	}
-	if got := truncateReason(long); len(got) > 140 || !strings.HasPrefix(got, "Instead: ") {
-		t.Fatalf("long Instead line = %q", got)
 	}
 }
 

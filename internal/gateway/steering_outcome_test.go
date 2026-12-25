@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unicode/utf16"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector/hookexec"
@@ -527,7 +528,7 @@ func TestSteeringPersonFormIsTheFirstApprovedPath(t *testing.T) {
 				steering := steeringWordingFor(outcome, []guardrail.SteeringEntry{entry, second}, continues)
 				want := ""
 				if outcome != steerPromptBlock {
-					want = "Instead: " + steeringClause(entry.Instead)
+					want = "The agent was told: " + steeringClause(entry.Instead)
 				}
 				if got := steering.Person(); got != want || len(got) > kiroACPReasonMaxBytes {
 					t.Errorf("outcome %d, %s: person form %q (%d bytes), want %q", outcome, entry.ID, got, len(got), want)
@@ -561,14 +562,45 @@ func TestSteeredBlockNotificationShowsTheApprovedPath(t *testing.T) {
 		t.Fatalf("a blocked prompt's toast %+v, without steering %+v", on, off)
 	}
 	off, on := toast(false, "PreToolUse", steeringDeleteCommand), toast(true, "PreToolUse", steeringDeleteCommand)
-	if strings.Contains(off.Body, "Instead") {
+	if strings.Contains(off.Body, "The agent was told") {
 		t.Fatalf("control: the toast without steering names a path: %q", off.Body)
 	}
-	if want := off.Body + " Instead: " + entry.Instead; on.Body != want {
+	if want := off.Body + " The agent was told: " + entry.Instead; on.Body != want {
 		t.Fatalf("steered toast body\n got %q\nwant %q", on.Body, want)
 	}
 	if on.Title != off.Title || on.Subtitle != off.Subtitle || strings.Contains(on.Body, "retry") {
 		t.Fatalf("steered toast %+v, without steering %+v", on, off)
+	}
+}
+
+// The toast of a block several rules made shows the approved path of every
+// built-in entry and source whole, within the 255 UTF-16 units of a Windows
+// balloon: the second half of a path is often its limit.
+func TestEveryBuiltinToastShowsItsApprovedPathWhole(t *testing.T) {
+	steeringTestHome(t)
+	pack, err := guardrail.LoadRulePack("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries := slices.Clone(pack.Steering.Entries)
+	for _, source := range pack.Steering.Sources {
+		entries = append(entries, guardrail.SteeringEntry{ID: string(source.Source), Why: source.Why, Instead: source.Instead})
+	}
+	const reason = "matched: CMD-RM-RF:Recursive force delete from critical root path, CMD-SUDO:Privileged command, " +
+		"CMD-DD-IF:Raw disk write, CMD-CHMOD-WORLD:World-writable permissions"
+	for _, entry := range entries {
+		dispatcher, sent := newWiringDispatcher()
+		api := &APIServer{}
+		api.SetNotifier(dispatcher)
+		api.dispatchAgentHookNotification(t.Context(), agentHookRequest{ConnectorName: "codex", HookEventName: "PreToolUse", ToolName: "Bash"},
+			"block", "block", "CRITICAL", reason, false, hookEvaluationContext{}, steeringWordingFor(steerBlock, []guardrail.SteeringEntry{entry}, true))
+		body := sent.WaitFor(t, 1)[0].Body
+		if !strings.HasPrefix(body, "matched: CMD-RM-RF") || !strings.HasSuffix(body, "... The agent was told: "+entry.Instead) {
+			t.Errorf("%s: the toast reads %q", entry.ID, body)
+		}
+		if units := len(utf16.Encode([]rune(body))); units > 255 {
+			t.Errorf("%s: the toast is %d UTF-16 units, so Windows cuts %q", entry.ID, units, body)
+		}
 	}
 }
 

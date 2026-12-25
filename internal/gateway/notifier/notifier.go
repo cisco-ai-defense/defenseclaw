@@ -141,8 +141,9 @@ type BlockEvent struct {
 	// Reason. Empty when no rule-based detection produced this
 	// block (manual blocklist, schema-gate failure, etc.).
 	RuleIDs []string
-	// Instead is the approved way to finish the task ("Instead: ..."),
-	// shown after the reason. Empty unless the block carries steering.
+	// Instead is what the agent was told to do instead ("The agent was
+	// told: ..."), shown whole after the reason. Empty unless the block
+	// carries steering, which bounds it.
 	Instead string
 }
 
@@ -594,10 +595,14 @@ func (d *Dispatcher) now() time.Time {
 	return fn()
 }
 
+// maxBodyBytes keeps a body within the 255 UTF-16 units that a Windows
+// balloon shows (NOTIFYICONDATAW.szInfo).
+const maxBodyBytes = 255
+
 // blockNotification renders a block / would-block toast.
-// Body is the reason, then the Instead line, each truncated to keep
-// the toast readable; the full reason is always present in the audit
-// log.
+// Body is the reason, truncated to keep the toast readable, then the
+// Instead line, which is never cut: a long reason gives way to it. The
+// full reason is always present in the audit log.
 func blockNotification(ev BlockEvent, wouldBlock bool) notify.Notification {
 	target := strings.TrimSpace(ev.Target)
 	if target == "" {
@@ -618,10 +623,11 @@ func blockNotification(ev BlockEvent, wouldBlock bool) notify.Notification {
 	}
 	title := fmt.Sprintf("DefenseClaw %s %s", verb, target)
 	subtitle := buildSubtitle(string(ev.Source), ev.Severity, ev.Connector, ev.Event, wouldBlock || ev.WouldAsk)
+	reason := truncateText(ev.Reason, min(maxReasonBytes, max(0, maxBodyBytes-len(" ")-len(ev.Instead))))
 	return notify.Notification{
 		Title:    title,
 		Subtitle: subtitle,
-		Body:     strings.TrimSpace(truncateReason(ev.Reason) + " " + truncateReason(ev.Instead)),
+		Body:     strings.TrimSpace(reason + " " + ev.Instead),
 	}
 }
 
@@ -675,7 +681,11 @@ func buildSubtitle(source, severity, connector, event string, wouldBlock bool) s
 	return subtitle
 }
 
-func truncateReason(reason string) string {
+const maxReasonBytes = 140
+
+func truncateReason(reason string) string { return truncateText(reason, maxReasonBytes) }
+
+func truncateText(reason string, maxLen int) string {
 	// Collapse CR/LF/TAB into a single space before sizing. AppleScript
 	// (osascript on darwin) renders an embedded "\n" as the literal two
 	// characters because json.Marshal escapes the byte; libnotify on
@@ -687,7 +697,6 @@ func truncateReason(reason string) string {
 	if r == "" {
 		return ""
 	}
-	const maxLen = 140
 	if len(r) <= maxLen {
 		return r
 	}
