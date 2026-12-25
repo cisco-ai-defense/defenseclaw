@@ -4677,6 +4677,8 @@ def use_pack_cmd(
         warning: str = "",
     ) -> None:
         if json_out:
+            if warning:
+                click.echo(f"warning: {warning}", err=True)
             click.echo(
                 json.dumps(
                     {
