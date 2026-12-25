@@ -1392,23 +1392,30 @@ def rule_pack_refusal(pack_dir: str, fallback: str, target: str = "") -> str:
     )
 
 
+def _same_path(one: str, other: str) -> bool:
+    """Whether both name one file or folder, through a link or in a case its file system ignores."""
+    try:
+        real_one, real_other = os.path.realpath(one), os.path.realpath(other)
+        return os.path.normcase(real_one) == os.path.normcase(real_other) or os.path.samefile(one, other)
+    except (OSError, ValueError):  # one is missing or cannot be a path
+        return False
+
+
 def _saved_external_config(previous: str, config: str) -> str:
     """The copy of *config* saved in *previous* because it is outside the data folder, "" when none is.
 
     install.sh (save_external_config) and install.ps1 (Save-ExternalConfig) keep it beside a file
     that names where it goes back, each under its own names.
     """
-    for marker, copy in (
-        ("EXTERNAL_CONFIG", "external-config.yaml"),
-        ("CONFIG_PATH", os.path.join("config", os.path.basename(config))),
-    ):
+    for marker in ("EXTERNAL_CONFIG", "CONFIG_PATH"):
         try:
             with open(os.path.join(previous, marker), encoding="utf-8-sig") as stream:
                 goes_to = os.path.abspath(stream.read().strip())
         except (OSError, UnicodeError):
             continue
-        saved = os.path.join(previous, copy)
-        if os.path.normcase(goes_to) == os.path.normcase(config) and os.path.isfile(saved):
+        in_config = os.path.join("config", os.path.basename(goes_to))
+        saved = os.path.join(previous, "external-config.yaml" if marker == "EXTERNAL_CONFIG" else in_config)
+        if _same_path(goes_to, config) and os.path.isfile(saved):
             return saved
     return ""
 
@@ -1430,10 +1437,17 @@ def _warn_refused_rule_packs(target: str, previous: str = "") -> None:
 
     def restored(path: str) -> str:
         try:
-            inside = bool(previous) and os.path.commonpath([path, home]) == home
-        except ValueError:  # another drive
-            inside = False
-        return os.path.join(previous, "data", os.path.relpath(path, home)) if inside else path
+            spellings = (path, os.path.realpath(path)) if previous else ()
+        except (OSError, ValueError):  # it cannot be a path
+            return path
+        # As written first: a link in the data folder may lead out of it.
+        for spelled in spellings:
+            folder, below = spelled, ""
+            while folder != below:
+                if _same_path(folder, home):
+                    return os.path.join(previous, "data", os.path.relpath(spelled, folder))
+                folder, below = os.path.dirname(folder), folder
+        return path
 
     source = (_saved_external_config(previous, config) if previous else "") or restored(config)
     try:
