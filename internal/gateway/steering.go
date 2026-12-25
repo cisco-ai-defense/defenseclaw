@@ -98,6 +98,9 @@ type steeringResult struct {
 	rules []string
 	// instead is the approved path of the first entry the sentence carries.
 	instead string
+	// noteSession is the session (sessionStartGateKey) whose session note
+	// the answer carries.
+	noteSession string
 }
 
 // Person is the steering a person reads beside the answer: in an OS
@@ -336,19 +339,23 @@ func (a *APIServer) hookPayloadRefusal(r *http.Request, connector, cause string,
 }
 
 // steeringSessionNote is the note a session of connector gets at its start,
-// once (steeringSessions), and the IDs of the entries it carries, for the
-// audit row (steering_ids). It is empty when steering is off for connector
-// or the session was told.
-func (a *APIServer) steeringSessionNote(ctx context.Context, connector, session string) (string, []string) {
+// and the steering of the answer that carries it. It is empty when steering
+// is off for connector or the session was told. The caller marks the session
+// told (steeringSessions.tell) only once that answer went out.
+func (a *APIServer) steeringSessionNote(ctx context.Context, connector, session string) (string, steeringResult) {
 	if isSandboxHookRequest(ctx) {
-		return "", nil
+		return "", steeringResult{}
 	}
 	index := a.steeringIndexFor(ctx, connector, redaction.SinkPolicyDefault)
 	note := index.SessionNote()
-	if note == "" || !a.steeringSessions.first(connector, session, steerSessionNote, time.Now()) {
-		return "", nil
+	if note == "" {
+		return "", steeringResult{}
 	}
-	return note, index.SessionNoteIDs()
+	key := sessionStartGateKey(ctx, connector, session)
+	if a.steeringSessions.isTold(key, time.Now()) {
+		return "", steeringResult{}
+	}
+	return note, steeringResult{EntryIDs: index.SessionNoteIDs(), noteSession: key}
 }
 
 func sourceSteering(index *guardrail.SteeringIndex, outcome steeringOutcome, source guardrail.SteeringSource) steeringResult {

@@ -22,15 +22,6 @@ import (
 	"time"
 )
 
-// steeringPurpose is what steering tells a session once.
-type steeringPurpose string
-
-// steerSessionNote is the session note (guardrail.SteeringIndex.SessionNote).
-const steerSessionNote steeringPurpose = "session_note"
-
-// steeringPurposes lists every purpose, for forgetting a session that ends.
-var steeringPurposes = []steeringPurpose{steerSessionNote}
-
 const (
 	// steeringSessionIdle is how long a session stays told.
 	steeringSessionIdle = 24 * time.Hour
@@ -38,66 +29,49 @@ const (
 	steeringSessionMax = 4096
 )
 
-// steeringSessionTracker remembers which sessions steering told what, by
-// connector, session ID and purpose, until the session ends or
-// steeringSessionIdle passes. It shares nothing with the kernel block and
-// sandbox alert ledgers: the first forgets a denial after ten minutes, the
-// second folds sessionless requests into one per day, and a shared entry
-// would let one notice silence another. The zero value is ready to use.
+// steeringSessionTracker remembers which sessions got the session note
+// (guardrail.SteeringIndex.SessionNote), for steeringSessionIdle. It shares
+// nothing with the kernel block and sandbox alert ledgers: the first forgets
+// a denial after ten minutes, the second folds sessionless requests into one
+// per day, and a shared entry would let one notice silence another. The zero
+// value is ready to use.
 type steeringSessionTracker struct {
-	mu   sync.Mutex
-	told map[steeringSessionKey]time.Time
+	mu sync.Mutex
+	// told is keyed by the digest of a sessionStartGateKey, so a long
+	// session ID costs no more than a short one.
+	told map[[sha256.Size]byte]time.Time
 }
 
-// steeringSessionKey holds the session ID as a digest, so a long ID costs
-// no more than a short one.
-type steeringSessionKey struct {
-	connector string
-	purpose   steeringPurpose
-	session   [sha256.Size]byte
-}
-
-// first reports whether connector's session has not been told purpose, and
-// records that it now has. A request without a session ID is always told:
-// a repeat is better than silence. When the tracker is full it forgets the
-// sessions told longest ago, which are then told again.
-func (t *steeringSessionTracker) first(connector, session string, purpose steeringPurpose, now time.Time) bool {
-	if session == "" {
-		return true
-	}
-	key := steeringSessionKey{connector: connector, purpose: purpose, session: sha256.Sum256([]byte(session))}
+// isTold reports whether key's session got the note. A request without a
+// session ID (key "") never did: a repeat is better than silence.
+func (t *steeringSessionTracker) isTold(key string, now time.Time) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if at, told := t.told[key]; told && now.Sub(at) < steeringSessionIdle {
-		return false
+	at, told := t.told[sha256.Sum256([]byte(key))]
+	return told && now.Sub(at) < steeringSessionIdle
+}
+
+// tell records that key's session got the note. When the tracker is full it
+// forgets the sessions told longest ago, which are then told again.
+func (t *steeringSessionTracker) tell(key string, now time.Time) {
+	if key == "" {
+		return
 	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
 	if t.told == nil {
-		t.told = make(map[steeringSessionKey]time.Time)
+		t.told = make(map[[sha256.Size]byte]time.Time)
 	}
 	if len(t.told) >= steeringSessionMax {
 		t.forgetOldest(now)
 	}
-	t.told[key] = now
-	return true
-}
-
-// end forgets connector's session, which is told again if it starts again.
-func (t *steeringSessionTracker) end(connector, session string) {
-	if session == "" {
-		return
-	}
-	digest := sha256.Sum256([]byte(session))
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	for _, purpose := range steeringPurposes {
-		delete(t.told, steeringSessionKey{connector: connector, purpose: purpose, session: digest})
-	}
+	t.told[sha256.Sum256([]byte(key))] = now
 }
 
 // forgetOldest drops every entry idle past steeringSessionIdle, else the one
 // told longest ago.
 func (t *steeringSessionTracker) forgetOldest(now time.Time) {
-	var oldest steeringSessionKey
+	var oldest [sha256.Size]byte
 	var oldestAt time.Time
 	for key, at := range t.told {
 		if now.Sub(at) >= steeringSessionIdle {

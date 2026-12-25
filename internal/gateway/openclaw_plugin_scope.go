@@ -130,8 +130,8 @@ func (a *APIServer) handleOpenClawRuntime(w http.ResponseWriter, r *http.Request
 }
 
 // handleOpenClawSessionNote answers {"note": ...}: the openclaw connector's
-// session note the first time session_id asks, and "" after that or while
-// steering is off for openclaw (steeringSessionNote). The plugin puts the
+// session note until session_id got it, and "" after that or while steering
+// is off for openclaw (steeringSessionNote). The plugin puts the
 // note in prependContext, which only the model reads.
 func (a *APIServer) handleOpenClawSessionNote(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
@@ -146,8 +146,11 @@ func (a *APIServer) handleOpenClawSessionNote(w http.ResponseWriter, r *http.Req
 		return
 	}
 	r = a.pinRequestGeneration(r)
-	note, _ := a.steeringSessionNote(r.Context(), openClawPluginScope, body.SessionID)
-	a.writeJSON(w, http.StatusOK, map[string]string{"note": note})
+	note, steering := a.steeringSessionNote(r.Context(), openClawPluginScope, body.SessionID)
+	w.Header().Set("Content-Type", "application/json")
+	if err := json.NewEncoder(w).Encode(map[string]string{"note": note}); err == nil && r.Context().Err() == nil {
+		a.steeringSessions.tell(steering.noteSession, time.Now())
+	}
 }
 
 // refuseOpenClawPluginPath answers 403 when the OpenClaw plugin credential

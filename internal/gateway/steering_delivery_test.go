@@ -17,17 +17,25 @@
 package gateway
 
 import (
+	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/defenseclaw/defenseclaw/internal/audit"
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector/hookexec"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail"
+	observabilityredaction "github.com/defenseclaw/defenseclaw/internal/observability/redaction"
 )
 
 // A prompt that repeats steering text widens nothing: a host only the
@@ -120,5 +128,190 @@ func TestOversizedStartLeavesTheSteeringNoteForTheNext(t *testing.T) {
 				})
 			}
 		}
+	}
+}
+
+// steeringAuditedAPI is steeringAPI with an audit store, whose logger fails
+// while the returned emitter's fail is set.
+func steeringAuditedAPI(t *testing.T, cfg *config.Config, connector string) (*APIServer, context.Context, *failingAuditEmitter) {
+	t.Helper()
+	api, ctx := steeringAPI(t, cfg, connector)
+	fixture := newSidecarRuntimeFixture(t, true)
+	fingerprints, err := observabilityredaction.NewEngine(slices.Repeat([]byte{0x42}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	emitter := &failingAuditEmitter{RuntimeV8Emitter: &sidecarOwnedObservabilityV8Runtime{runtime: fixture.runtime, redactionEngine: fingerprints}}
+	logger := audit.NewLogger(fixture.store)
+	logger.SetRuntimeV8Emitter(emitter)
+	api.store, api.logger, api.health = fixture.store, logger, NewSidecarHealth()
+	bindHookLifecycleV8(t, api, fixture.runtime)
+	return api, ctx, emitter
+}
+
+// lostAnswerWriter fails every write, as a closed connection does.
+type lostAnswerWriter struct{ *httptest.ResponseRecorder }
+
+func (lostAnswerWriter) Write([]byte) (int, error) { return 0, errors.New("write: broken pipe") }
+
+// receiptAnswerWriter lets the handler read a delivery receipt.
+type receiptAnswerWriter struct{ *httptest.ResponseRecorder }
+
+func (receiptAnswerWriter) SetReadDeadline(time.Time) error { return nil }
+
+// A session counts as told only once an answer with the note went out: a
+// start whose answer was lost or replaced leaves the note for the session's
+// next start, and the start after that gets none. The audit rows of an answer
+// nobody received name no steering.
+func TestSessionNoteCountsAsToldOnlyOnceItsAnswerWentOut(t *testing.T) {
+	steeringTestHome(t)
+	on := true
+	// sentStart is the start under test: an ordinary one that a case breaks,
+	// and undo mends the gateway after it.
+	type sentStart struct {
+		api     *APIServer
+		emitter *failingAuditEmitter
+		request *http.Request
+		reply   *httptest.ResponseRecorder
+		writer  http.ResponseWriter
+		undo    func()
+	}
+	const body = `{"session_id":"s1","hook_event_name":"SessionStart","cwd":"/repo","source":"startup"}`
+	clientLeft := func(t *testing.T, s *sentStart) {
+		gone, hangUp := context.WithCancel(s.request.Context())
+		hangUp()
+		s.request = s.request.WithContext(gone)
+	}
+	withReceipt := func(receipt string) func(*testing.T, *sentStart) {
+		return func(t *testing.T, s *sentStart) {
+			sent := httptest.NewRequest(http.MethodPost, "/hook", strings.NewReader(body+receipt)).WithContext(s.request.Context())
+			sent.Header = s.request.Header
+			s.request = withHookDeliveryReceipt(sent, &hookDeliveryReceipt{length: strconv.Itoa(len(body))})
+			s.writer = receiptAnswerWriter{s.reply}
+		}
+	}
+	for _, tc := range []struct {
+		name, failMode string
+		start          func(*testing.T, *sentStart)
+		told, unnamed  bool
+		status         int
+	}{
+		{name: "delivered", start: func(*testing.T, *sentStart) {}, told: true},
+		{name: "acknowledged", start: withReceipt(hookexec.HookDeliveryReceiptAck), told: true},
+		{name: "receipt missing", start: withReceipt(""), unnamed: true},
+		{name: "client left", start: clientLeft, unnamed: true},
+		{name: "client left a hook that fails closed", failMode: "closed", start: clientLeft, unnamed: true},
+		{name: "audit write failed", start: func(t *testing.T, s *sentStart) {
+			s.emitter.fail = true
+			s.undo = func() { s.emitter.fail = false }
+		}, unnamed: true},
+		{name: "panic", start: func(t *testing.T, s *sentStart) {
+			stage := "chain"
+			injectStagePanic(t, func(string) string { return stage })
+			s.undo = func() { stage = "" }
+		}, unnamed: true},
+		{name: "journal record failed", start: func(t *testing.T, s *sentStart) {
+			withReceipt(hookexec.HookDeliveryReceiptAck)(t, s)
+			store := s.api.store
+			s.api.store = nil
+			s.undo = func() { s.api.store = store }
+		}, status: http.StatusServiceUnavailable},
+		{name: "first answer record failed", start: func(t *testing.T, s *sentStart) {
+			if runtime.GOOS != "linux" {
+				t.Skip("only a Linux gateway records its first answer")
+			}
+			s.api.scannerCfg.DataDir = filepath.Join(t.TempDir(), "missing")
+			s.undo = func() { s.api.scannerCfg.DataDir = "" }
+		}, status: http.StatusServiceUnavailable},
+		{name: "write failed", start: func(t *testing.T, s *sentStart) {
+			s.writer = lostAnswerWriter{s.reply}
+		}},
+	} {
+		for _, connector := range []string{"codex", "claudecode"} {
+			t.Run(tc.name+"/"+connector, func(t *testing.T) {
+				cfg := steeringTestConfig(&on)
+				if connector == "claudecode" {
+					cfg = steeringClaudeCodeConfig(&on)
+				}
+				cfg.Guardrail.HookFailMode = tc.failMode
+				api, ctx, emitter := steeringAuditedAPI(t, cfg, connector)
+				reply := httptest.NewRecorder()
+				sent := &sentStart{api: api, emitter: emitter, reply: reply, writer: reply, undo: func() {},
+					request: httptest.NewRequest(http.MethodPost, "/hook", strings.NewReader(body)).WithContext(ctx)}
+				if connector == "codex" {
+					setTestCodexHookBinding(sent.request, "SessionStart", defaultTestCodexHookContract)
+				}
+				tc.start(t, sent)
+				api.handleAgentHook(connector).ServeHTTP(sent.writer, sent.request)
+				sent.undo()
+				if want := cmp.Or(tc.status, http.StatusOK); reply.Code != want {
+					t.Fatalf("control: the start was answered %d, want %d", reply.Code, want)
+				}
+
+				events, err := api.store.ListEvents(50)
+				if err != nil {
+					t.Fatal(err)
+				}
+				rows := 0
+				for _, event := range events {
+					if event.Action != "hook_decision" || event.SessionID != "s1" {
+						continue
+					}
+					rows++
+					if ids := event.Structured["defenseclaw.hook.steering_ids"]; tc.unnamed && ids != nil {
+						t.Errorf("the row of an answer nobody received names steering %v", ids)
+					}
+				}
+				if tc.unnamed && rows != 1 {
+					t.Fatalf("%d hook_decision rows, want one", rows)
+				}
+
+				gets := func() bool {
+					note := modelContextOf(steeringSessionHook(t, api, ctx, connector, "SessionStart", "s1"))
+					return strings.Contains(note, guardrail.SessionNoteHeader)
+				}
+				if next := gets(); next == tc.told {
+					t.Fatalf("the next start got the note: %t, want %t", next, !tc.told)
+				}
+				if gets() {
+					t.Fatal("a start after the note was delivered got it again")
+				}
+			})
+		}
+	}
+}
+
+// The OpenClaw plugin asks again for a note whose answer it never got.
+func TestOpenClawSessionNoteCountsAsToldOnlyOnceItsAnswerWentOut(t *testing.T) {
+	steeringTestHome(t)
+	steerConnector(t, "openclaw")
+	on := true
+	cfg := steeringTestConfig(&on)
+	cfg.Guardrail.Connector = "openclaw"
+	gone, hangUp := context.WithCancel(t.Context())
+	hangUp()
+	for name, lose := range map[string]func(http.ResponseWriter, *http.Request) (http.ResponseWriter, *http.Request){
+		"client left": func(w http.ResponseWriter, r *http.Request) (http.ResponseWriter, *http.Request) {
+			return w, r.WithContext(withPinnedGeneration(gone, pinnedGeneration(r.Context())))
+		},
+		"write failed": func(_ http.ResponseWriter, r *http.Request) (http.ResponseWriter, *http.Request) {
+			return lostAnswerWriter{httptest.NewRecorder()}, r
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			api, ctx := steeringAPI(t, cfg, "openclaw")
+			ask := func() (*httptest.ResponseRecorder, *http.Request) {
+				return httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, openClawSessionNotePath, strings.NewReader(`{"session_id":"s1"}`)).WithContext(ctx)
+			}
+			reply, request := ask()
+			api.handleOpenClawSessionNote(lose(reply, request))
+			for _, want := range []bool{true, false} {
+				reply, request := ask()
+				api.handleOpenClawSessionNote(reply, request)
+				if got := strings.Contains(reply.Body.String(), guardrail.SessionNoteHeader); got != want {
+					t.Fatalf("after a lost answer the note was given: %t, want %t: %s", got, want, reply.Body.String())
+				}
+			}
+		})
 	}
 }

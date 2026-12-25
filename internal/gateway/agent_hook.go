@@ -1589,6 +1589,7 @@ func (a *APIServer) handleAgentHook(connectorName string) http.HandlerFunc {
 			accountingCtx, managedAIDFailOpenGate, resp.Action, panicked,
 		)
 
+		sent := capacityReceipt != nil && capacityReceipt.line == hookexec.HookDeliveryReceiptAck
 		// Render the wire response with the connector-specific
 		// top-level field name for the output map (e.g.
 		// "claude_code_output", "codex_output", "hook_output").
@@ -1606,7 +1607,12 @@ func (a *APIServer) handleAgentHook(connectorName string) http.HandlerFunc {
 			// response stream may already be partially written, and a
 			// second attempt against the same writer would just re-panic.
 			attemptedWrite = true
-			a.writeHookAnswer(w, body)
+			sent = a.writeHookAnswer(w, body) && r.Context().Err() == nil
+		}
+		// Last, so that a start whose answer is replaced or lost anywhere
+		// above gets its session note again.
+		if sent && resp.steering.noteSession != "" {
+			a.steeringSessions.tell(resp.steering.noteSession, time.Now())
 		}
 	}
 }
@@ -1708,8 +1714,9 @@ func encodeHookAnswer(profile connector.HookProfile, resp agentHookResponse, rec
 	return append(body, '\n'), nil
 }
 
-// writeHookAnswer writes an encoded hook answer.
-func (a *APIServer) writeHookAnswer(w http.ResponseWriter, body []byte) {
+// writeHookAnswer writes an encoded hook answer and reports whether the write
+// worked.
+func (a *APIServer) writeHookAnswer(w http.ResponseWriter, body []byte) bool {
 	if runtime.GOOS == "linux" && a.scannerCfg != nil && a.scannerCfg.DeploymentMode != "managed_enterprise" &&
 		!a.firstHookAnswerRecorded.Load() {
 		a.firstHookAnswerMu.Lock()
@@ -1719,7 +1726,7 @@ func (a *APIServer) writeHookAnswer(w http.ResponseWriter, body []byte) {
 				if err := hookexec.PerUserGatewayRecordLocalAnswer(dataDir); err != nil {
 					a.firstHookAnswerMu.Unlock()
 					http.Error(w, "gateway answer unavailable", http.StatusServiceUnavailable)
-					return
+					return false
 				}
 			}
 			a.firstHookAnswerRecorded.Store(true)
@@ -1728,7 +1735,8 @@ func (a *APIServer) writeHookAnswer(w http.ResponseWriter, body []byte) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(body)
+	_, err := w.Write(body)
+	return err == nil
 }
 
 func validAntigravityHookEvent(event string) bool {
@@ -2206,6 +2214,7 @@ func (a *APIServer) hookAuditFailureResponse(
 		resp.Severity = "WARN"
 		resp.WouldBlock = false
 		resp.SourceReason = "defenseclaw audit is degraded"
+		resp.steering = steeringResult{}
 		return a.renderSandboxVerdict(ctx, a.hookProfileForRequest(ctx, connectorName), req, rawBody, req.Payload, resp,
 			"DefenseClaw audit is degraded: this call was allowed, but its audit record could not be written. Check the DefenseClaw data directory and gateway log."), false
 	}
@@ -2773,6 +2782,7 @@ func (env *HookAuditEnvelope) adoptVerdict(resp agentHookResponse) {
 	env.Action, env.RawAction, env.Severity, env.Mode = resp.Action, resp.RawAction, resp.Severity, resp.Mode
 	env.Reason, env.WouldBlock = hookSourceReason(resp), resp.WouldBlock
 	env.Enforced = resp.Action == "block"
+	env.SteeringIDs = resp.steering.EntryIDs
 }
 
 func mergeHookEnvelopeExtra(base map[string]string, extra map[string]string) map[string]string {

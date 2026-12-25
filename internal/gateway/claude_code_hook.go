@@ -569,20 +569,13 @@ func (a *APIServer) evaluateClaudeCodeHook(ctx context.Context, req claudeCodeHo
 		}
 	}
 	// A SessionStart's additionalContext reaches the model only, and Claude
-	// Code cannot block one, so every session start goes on. handleAgentHook
-	// replaces the answer to an oversized start, so the note waits for the
-	// session's next one.
-	switch req.HookEventName {
-	case "SessionStart":
-		if !oversizeUninspectedPayload(req.Payload) {
-			if note, ids := a.steeringSessionNote(ctx, "claudecode", req.SessionID); note != "" {
-				resp.AdditionalContext = strings.TrimSpace(resp.AdditionalContext + "\n\n" + note)
-				resp.ClaudeCodeOutput = claudeCodeOutput(req, resp.Action, resp.RawAction, resp.Reason, resp.AdditionalContext)
-				resp.steering.EntryIDs = append(resp.steering.EntryIDs, ids...)
-			}
+	// Code cannot block one, so every session start goes on.
+	if req.HookEventName == "SessionStart" {
+		if note, steering := a.steeringSessionNote(ctx, "claudecode", req.SessionID); note != "" {
+			resp.AdditionalContext = strings.TrimSpace(resp.AdditionalContext + "\n\n" + note)
+			resp.ClaudeCodeOutput = claudeCodeOutput(req, resp.Action, resp.RawAction, resp.Reason, resp.AdditionalContext)
+			resp.steering = steering
 		}
-	case "SessionEnd":
-		a.steeringSessions.end("claudecode", req.SessionID)
 	}
 	resp.SourceReason = verdict.Reason
 	// Stamp the unified-pipeline correlation keys so the agent-hook

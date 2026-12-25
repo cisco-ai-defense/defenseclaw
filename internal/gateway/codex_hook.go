@@ -505,20 +505,13 @@ func (a *APIServer) evaluateCodexHookForProfile(
 		}
 	}
 	// Codex shows a SessionStart systemMessage to the person only, so the
-	// session note goes where only the model reads it. handleAgentHook
-	// replaces the answer to an oversized start, so the note waits for the
-	// session's next one.
-	switch req.HookEventName {
-	case "SessionStart":
-		if resp.Action != "block" && !oversizeUninspectedPayload(req.Payload) {
-			if note, ids := a.steeringSessionNote(ctx, "codex", req.SessionID); note != "" {
-				resp.modelContext = note
-				resp.CodexOutput = connector.CodexWithModelContext(resp.CodexOutput, req.HookEventName, note)
-				resp.steering.EntryIDs = append(resp.steering.EntryIDs, ids...)
-			}
+	// session note goes where only the model reads it.
+	if req.HookEventName == "SessionStart" && resp.Action != "block" {
+		if note, steering := a.steeringSessionNote(ctx, "codex", req.SessionID); note != "" {
+			resp.modelContext = note
+			resp.CodexOutput = connector.CodexWithModelContext(resp.CodexOutput, req.HookEventName, note)
+			resp.steering = steering
 		}
-	case "SessionEnd":
-		a.steeringSessions.end("codex", req.SessionID)
 	}
 	resp.EvaluationID = evalCtx.EvaluationID
 	resp.RuleIDs = hookResponseRuleIDs(evalCtx.RuleIDs, rawActionBeforeAssets, assetDecisions)

@@ -259,9 +259,9 @@ func (a *APIServer) clientLeftHookDecision(ctx context.Context, connectorName st
 		!hookexec.NeutralLifecycleEvent(connectorName, req.HookEventName) {
 		return unconfirmedHookDelivery(resp)
 	}
+	// The hook's own answer reached the agent, not this steering.
+	resp.steering = steeringResult{}
 	if resp.Action == "block" {
-		// The hook's fail-closed block reached the agent, not this steering.
-		resp.steering = steeringResult{}
 		return resp
 	}
 	failed := a.hookFailedCheckResponse(ctx, connectorName, req, rawBody, req.Payload, hookCheckFailure{

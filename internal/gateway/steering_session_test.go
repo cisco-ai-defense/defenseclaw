@@ -32,37 +32,21 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/audit"
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail"
-	observabilityredaction "github.com/defenseclaw/defenseclaw/internal/observability/redaction"
 	"github.com/defenseclaw/defenseclaw/internal/policy"
 )
 
-// A session is told once per connector and purpose, until it ends or stays
-// idle past steeringSessionIdle; a request without a session ID is told
-// every time.
-func TestSteeringSessionTrackerTellsEachSessionOnce(t *testing.T) {
+// A session stays told until steeringSessionIdle passes; a request without a
+// session ID is never told.
+func TestSteeringSessionTrackerForgetsAnIdleSession(t *testing.T) {
 	var tracker steeringSessionTracker
 	now := time.Unix(1_800_000_000, 0)
-	first := func(connector, session string, at time.Time) bool {
-		return tracker.first(connector, session, steerSessionNote, at)
+	tracker.tell("s1", now)
+	tracker.tell("", now)
+	if !tracker.isTold("s1", now.Add(steeringSessionIdle-time.Second)) || tracker.isTold("s1", now.Add(steeringSessionIdle)) {
+		t.Fatal("a session was not forgotten exactly when its idle window passed")
 	}
-	if !first("codex", "s1", now) || first("codex", "s1", now.Add(time.Minute)) {
-		t.Fatal("a session was not told exactly once")
-	}
-	if !first("claudecode", "s1", now) || !first("codex", "s2", now) {
-		t.Fatal("another connector or session was not told")
-	}
-	if !first("codex", "", now) || !first("codex", "", now.Add(time.Minute)) {
-		t.Fatal("a request without a session ID was not told every time")
-	}
-	tracker.end("codex", "s1")
-	if !first("codex", "s1", now.Add(2*time.Minute)) {
-		t.Fatal("a session that ended and started again was not told")
-	}
-	if first("claudecode", "s1", now.Add(2*time.Minute)) {
-		t.Fatal("ending one connector's session forgot another's")
-	}
-	if first("codex", "s2", now.Add(steeringSessionIdle-time.Second)) || !first("codex", "s2", now.Add(steeringSessionIdle)) {
-		t.Fatal("a session was not told again exactly when its idle window passed")
+	if tracker.isTold("", now) {
+		t.Fatal("a request without a session ID counts as told")
 	}
 }
 
@@ -72,16 +56,16 @@ func TestSteeringSessionTrackerStaysBounded(t *testing.T) {
 	var tracker steeringSessionTracker
 	now := time.Unix(1_800_000_000, 0)
 	for i := range steeringSessionMax + 10 {
-		tracker.first("codex", fmt.Sprintf("s%d", i), steerSessionNote, now.Add(time.Duration(i)*time.Second))
+		tracker.tell(fmt.Sprintf("s%d", i), now.Add(time.Duration(i)*time.Second))
 	}
 	if len(tracker.told) > steeringSessionMax {
 		t.Fatalf("tracker holds %d sessions, more than %d", len(tracker.told), steeringSessionMax)
 	}
 	later := now.Add(time.Duration(steeringSessionMax+10) * time.Second)
-	if tracker.first("codex", fmt.Sprintf("s%d", steeringSessionMax+9), steerSessionNote, later) {
+	if !tracker.isTold(fmt.Sprintf("s%d", steeringSessionMax+9), later) {
 		t.Fatal("the session told last was forgotten")
 	}
-	if !tracker.first("codex", "s0", steerSessionNote, later) {
+	if tracker.isTold("s0", later) {
 		t.Fatal("the session told first was kept while the tracker was full")
 	}
 }
@@ -177,18 +161,9 @@ func TestDeliveredSessionNoteNamesItsEntriesOnTheDecisionRow(t *testing.T) {
 				cfg = steeringClaudeCodeConfig(&on)
 				cfg.Guardrail.Rules.Steering = []config.GuardrailSteeringEntry{entry}
 			}
-			api, ctx := steeringAPI(t, cfg, connector)
-			fixture := newSidecarRuntimeFixture(t, true)
-			logger := audit.NewLogger(fixture.store)
-			rs, err := observabilityredaction.NewEngine(slices.Repeat([]byte{0x42}, 32))
-			if err != nil {
-				t.Fatal(err)
-			}
-			logger.SetRuntimeV8Emitter(&sidecarOwnedObservabilityV8Runtime{runtime: fixture.runtime, redactionEngine: rs})
-			api.store, api.logger, api.health = fixture.store, logger, NewSidecarHealth()
-			bindHookLifecycleV8(t, api, fixture.runtime)
+			api, ctx, _ := steeringAuditedAPI(t, cfg, connector)
 			note := modelContextOf(steeringSessionHook(t, api, ctx, connector, "SessionStart", "review-note-audit"))
-			events, err := fixture.store.ListEvents(50)
+			events, err := api.store.ListEvents(50)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -225,8 +200,9 @@ func TestDeliveredSessionNoteNamesItsEntriesOnTheDecisionRow(t *testing.T) {
 }
 
 // The session note reaches the model of a Codex or Claude Code session once:
-// on its first SessionStart, never in what the person sees, and again only
-// after the session ends. With steering off no session gets it.
+// on its first SessionStart, never in what the person sees, and not again
+// after the session ends. The same session ID of another verified caller is
+// another session. With steering off no session gets it.
 func TestSessionNoteReachesTheModelOncePerSession(t *testing.T) {
 	steeringTestHome(t)
 	on, off := true, false
@@ -255,8 +231,14 @@ func TestSessionNoteReachesTheModelOncePerSession(t *testing.T) {
 				t.Fatalf("another session got no note: %q", other)
 			}
 			steeringSessionHook(t, api, ctx, connector, "SessionEnd", "s1")
-			if restarted := modelContextOf(start("s1")); !strings.HasPrefix(restarted, guardrail.SessionNoteHeader) {
-				t.Fatalf("a session that ended and started again got no note: %q", restarted)
+			if restarted := modelContextOf(start("s1")); strings.Contains(restarted, guardrail.SessionNoteHeader) {
+				t.Fatalf("a session that ended and started again got the note again: %q", restarted)
+			}
+			for _, caller := range []string{"4101", "4102"} {
+				callerCtx := context.WithValue(ctx, verifiedUserScopedIdentityContextKey{}, caller)
+				if note := modelContextOf(steeringSessionHook(t, api, callerCtx, connector, "SessionStart", "s1")); !strings.HasPrefix(note, guardrail.SessionNoteHeader) {
+					t.Fatalf("verified caller %s's session s1 got no note: %q", caller, note)
+				}
 			}
 
 			cfg.Guardrail.Rules.SteeringEnabled = &off
