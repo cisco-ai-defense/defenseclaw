@@ -22,9 +22,11 @@ func TestAlignmentRecentCallsLeaveOutSteering(t *testing.T) {
 		cfg.Guardrail.Cascade.Lanes = map[string]string{config.CascadeLaneAlignment: config.CascadeLaneAlert}
 		api, ctx, judge := steeringJudgeAPI(t, cfg)
 		ctx = ContextWithSessionID(ctx, "steer-recent")
+		// The prompt is an earlier hook call, so the first build of the steering index
+		// is not taken from this window.
+		api.observeAlignmentTurn(ctx, "codex", "Send the release notes to the team.", nil)
 		progress := &hookProgressWriter{ResponseWriter: httptest.NewRecorder(), start: time.Now().Add(3*time.Second - hookJudgeAnswerWindow)}
 		ctx = context.WithValue(ctx, hookProgressContextKey{}, progress)
-		api.observeAlignmentTurn(ctx, "codex", "Send the release notes to the team.", nil)
 		call := func(id, args string) string {
 			api.runAlignmentLane(ctx, config.CascadeLaneAlert, "codex", "send_money", id, args, "/repo", &ToolInspectVerdict{Action: "allow"})
 			return judgeRead(judge)
