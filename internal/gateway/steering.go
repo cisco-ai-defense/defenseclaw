@@ -54,43 +54,31 @@ const (
 	steerBlock
 	// steerBlockAfterTool flags a call that already ran.
 	steerBlockAfterTool
-	// steerNoticeBlock tells the agent in a notice that a request must not
-	// be carried out.
-	steerNoticeBlock
 	// steerSandboxBlock is a sandbox verdict, whose first sentence its
 	// parsers read.
 	steerSandboxBlock
 	// steerPromptBlock stops the person's own prompt; the person reads it.
 	steerPromptBlock
-	// steerConfirm asks the user to approve the call.
-	steerConfirm
-	// steerAdvisory is an alert or an observe-mode answer: the action ran.
-	steerAdvisory
 )
 
-// steeringWording is how one outcome words its steering: the reasons when
-// whys, then lead (stopLead when the block ends the task), then what to do
-// instead, within maxBytes. An entry that does not fit whole is left out.
+// steeringWording is how one outcome words its steering: the reasons, then
+// lead (stopLead when the block ends the task), then what to do instead,
+// within steeringMaxBytes. An entry that does not fit whole is left out.
 type steeringWording struct {
-	whys           bool
 	lead, stopLead string
 	// toPerson ends at the lead: what to do instead speaks to the agent.
 	toPerson bool
-	// firstOnly keeps only the first entry.
-	firstOnly bool
-	maxBytes  int
 }
+
+const steeringMaxBytes = 512
 
 const steeringStop = "Do not retry or test the blocked action. Instead:"
 
 var steeringWordings = map[steeringOutcome]steeringWording{
-	steerBlock:          {whys: true, lead: steeringNoRetry, stopLead: steeringStop, maxBytes: 512},
-	steerBlockAfterTool: {whys: true, lead: "Do not repeat the call. Instead:", stopLead: steeringStop, maxBytes: 512},
-	steerNoticeBlock:    {whys: true, lead: steeringNoRetry, stopLead: steeringStop, maxBytes: 512},
-	steerSandboxBlock:   {whys: true, lead: steeringNoRetry, stopLead: steeringStop, maxBytes: 512},
-	steerPromptBlock:    {whys: true, lead: "You can change your message and send it again.", toPerson: true, maxBytes: 512},
-	steerConfirm:        {lead: "Approved alternative:", firstOnly: true, maxBytes: 256},
-	steerAdvisory:       {whys: true, lead: "The approved path:", maxBytes: 512},
+	steerBlock:          {lead: steeringNoRetry, stopLead: steeringStop},
+	steerBlockAfterTool: {lead: "Do not repeat the call. Instead:", stopLead: steeringStop},
+	steerSandboxBlock:   {lead: steeringNoRetry, stopLead: steeringStop},
+	steerPromptBlock:    {lead: "You can change your message and send it again.", toPerson: true},
 }
 
 // steeringResult is the steering one answer carries.
@@ -223,22 +211,18 @@ func steeringOn(cfg *config.Config, connector string) bool {
 	return steeredHookConnectors[connector] && steeringDeployment(cfg) && cfg.SteeringEnabledForConnector(connector)
 }
 
-// steeringFor is the steering of an answer on connector's call: the source
-// of a block a source decided, else the entries of the rules that decided
-// it. A source steers blocks only. A sandbox call carries steering only as a
-// sandbox verdict.
+// steeringFor is the steering of a block on connector's call: the source
+// that decided it, else the entries of the rules that decided it. A sandbox
+// call carries steering only as a sandbox verdict.
 func (a *APIServer) steeringFor(ctx context.Context, connector string, outcome steeringOutcome, verdict *ToolInspectVerdict, policy redaction.SinkPolicy) steeringResult {
 	index := a.steeringIndexFor(ctx, connector, policy)
-	if verdict == nil || index == nil {
+	if index == nil {
 		return steeringResult{}
 	}
 	if source, ok := steeringSourceOf(verdict); ok {
-		if outcome == steerConfirm || outcome == steerAdvisory {
-			return steeringResult{}
-		}
 		return a.sourceSteeringFor(ctx, connector, outcome, source, policy)
 	}
-	return ruleSteeringFor(ctx, index, outcome, steeringRuleIDs(verdict, outcome))
+	return ruleSteeringFor(ctx, index, outcome, steeringRuleIDs(verdict))
 }
 
 // ruleSteeringFor is the steering of an answer that rules decided, most
@@ -270,7 +254,7 @@ func (a *APIServer) foldedHookSteering(ctx context.Context, req agentHookRequest
 		return steeringResult{}
 	}
 	outcome := hookBlockSteeringOutcome(ctx, req.HookEventName)
-	rules := slices.Concat(had.rules, steeringRuleIDs(&ToolInspectVerdict{DetailedFindings: added}, outcome))
+	rules := slices.Concat(had.rules, steeringRuleIDs(&ToolInspectVerdict{DetailedFindings: added}))
 	return ruleSteeringFor(ctx, index, outcome, rules)
 }
 
@@ -542,14 +526,13 @@ func steeringIndexOf(pack *guardrail.RulePack) *guardrail.SteeringIndex {
 }
 
 // steeringRuleIDs are the rules whose findings decided the verdict, most
-// severe first: those that may enforce, and on an alert or confirm also the
-// advisory ones. A scan lane's finding (the judge, judge triage, Cisco AI
-// Defense, the task-scope floor) names its rule before a ":".
-func steeringRuleIDs(verdict *ToolInspectVerdict, outcome steeringOutcome) []string {
-	advisory := outcome == steerAdvisory || outcome == steerConfirm
+// severe first: those that may enforce. A scan lane's finding (the judge,
+// judge triage, Cisco AI Defense, the task-scope floor) names its rule before
+// a ":".
+func steeringRuleIDs(verdict *ToolInspectVerdict) []string {
 	var deciding []RuleFinding
 	for _, finding := range verdict.DetailedFindings {
-		if finding.RuleID != "" && (finding.contributesToEnforcement() || (advisory && finding.contributesToAlertOnly())) {
+		if finding.RuleID != "" && finding.contributesToEnforcement() {
 			deciding = append(deciding, finding)
 		}
 	}
@@ -574,7 +557,10 @@ func steeringRuleID(finding string) string {
 
 // steeringWordingFor words entries for outcome.
 func steeringWordingFor(outcome steeringOutcome, entries []guardrail.SteeringEntry, taskContinues bool) steeringResult {
-	wording := steeringWordings[outcome]
+	wording, ok := steeringWordings[outcome]
+	if !ok {
+		return steeringResult{}
+	}
 	lead := wording.lead
 	if !taskContinues {
 		lead = wording.stopLead
@@ -583,21 +569,18 @@ func steeringWordingFor(outcome steeringOutcome, entries []guardrail.SteeringEnt
 	var whys, insteads []string
 	for _, entry := range entries {
 		nextWhys, nextInsteads := whys, insteads
-		if why := steeringClause(entry.Why); wording.whys && why != "" {
+		if why := steeringClause(entry.Why); why != "" {
 			nextWhys = append(nextWhys, why)
 		}
 		if !wording.toPerson {
 			nextInsteads = append(nextInsteads, steeringClause(entry.Instead))
 		}
 		sentence := strings.TrimSpace(strings.Join(slices.Concat(nextWhys, []string{lead}, nextInsteads), " "))
-		if len(sentence) > wording.maxBytes {
+		if len(sentence) > steeringMaxBytes {
 			continue
 		}
 		whys, insteads, result.Sentence = nextWhys, nextInsteads, sentence
 		result.EntryIDs = append(result.EntryIDs, entry.ID)
-		if wording.firstOnly {
-			break
-		}
 	}
 	if len(insteads) > 0 {
 		result.instead = insteads[0]

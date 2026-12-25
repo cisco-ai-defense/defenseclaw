@@ -654,7 +654,6 @@ func appendSteeringLintRules(out []steeringLintRule, rules []RuleDefYAML, valida
 func composeSteering(base *SteeringConfig, layers []Customization) *SteeringConfig {
 	out := &SteeringConfig{Version: 1}
 	if base != nil {
-		out.Version = base.Version
 		out.Entries = slices.Clone(base.Entries)
 		out.Sources = base.Sources
 	}

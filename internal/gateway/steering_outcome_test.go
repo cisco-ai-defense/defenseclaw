@@ -204,11 +204,6 @@ func TestSteeringForBlocksWithoutARuleID(t *testing.T) {
 	if got := api.steeringFor(ctx, "codex", steerBlock, mcpBlock(launcher), redaction.SinkPolicyDefault); got.Sentence != "" {
 		t.Fatalf("a refused launcher, whose answer says how to fix it, got steering %q", got.Sentence)
 	}
-	for _, outcome := range []steeringOutcome{steerConfirm, steerAdvisory} {
-		if got := api.steeringFor(ctx, "codex", outcome, mcpBlock(blocked), redaction.SinkPolicyDefault); got.Sentence != "" {
-			t.Fatalf("outcome %d of a source got steering %q", outcome, got.Sentence)
-		}
-	}
 }
 
 // steeringMCPBlockReasons are the reasons mcpServerRuntimeBlock gives an
@@ -244,9 +239,7 @@ func steeringMCPBlockReasons(t *testing.T) (blocked, admission, launcher string)
 // Each outcome words the same entry for what the answer did, beside the
 // reason the gateway renders for it: a block's steering takes the place of
 // its "Do not retry it in another form.", which would contradict it, or
-// follows a reason without one; a confirm carries one short line; an alert or
-// observe answer never says "block"; a sandbox verdict keeps its first
-// sentences.
+// follows a reason without one; a sandbox verdict keeps its first sentences.
 func TestSteeringWordingForEveryOutcome(t *testing.T) {
 	steeringTestHome(t)
 	on := true
@@ -256,10 +249,7 @@ func TestSteeringWordingForEveryOutcome(t *testing.T) {
 	verdict := &ToolInspectVerdict{Action: "block", Severity: "CRITICAL",
 		DetailedFindings: []RuleFinding{{RuleID: "CMD-RM-RF", Severity: "CRITICAL"}}}
 	const source = "matched: CMD-RM-RF:Recursive force delete from critical root path"
-	rendered := func(action string) string {
-		return agentVerdictReason(action, source, agentDisplayReason(source, redaction.SinkPolicyDefault), redaction.SinkPolicyDefault)
-	}
-	blocked, confirm, review := rendered("block"), rendered("confirm"), rendered(agentReviewAction)
+	blocked := agentVerdictReason("block", source, agentDisplayReason(source, redaction.SinkPolicyDefault), redaction.SinkPolicyDefault)
 	afterTool := postToolBlockReason([]string{"CMD-RM-RF"})
 	rest, ok := strings.CutSuffix(blocked, " "+agentBlockNoRetry)
 	if !ok || strings.Contains(afterTool, agentBlockNoRetry) {
@@ -277,13 +267,9 @@ func TestSteeringWordingForEveryOutcome(t *testing.T) {
 			afterTool + " " + entry.Why + " Do not repeat the call. Instead: " + entry.Instead},
 		{"block after the tool, rebuilt by a fold", steerBlockAfterTool, false, blocked,
 			rest + " " + entry.Why + " Do not repeat the call. Instead: " + entry.Instead},
-		{"notice-only block", steerNoticeBlock, false, "This request matched a DefenseClaw blocking rule and must not be carried out: " + blocked,
-			"This request matched a DefenseClaw blocking rule and must not be carried out: " + rest + " " + entry.Why + " " + steeringNoRetry + " " + entry.Instead},
 		{"sandbox", steerSandboxBlock, true, blocked, blocked + " " + entry.Why + " " + steeringNoRetry + " " + entry.Instead},
 		{"prompt block", steerPromptBlock, false, blocked,
 			rest + " " + entry.Why + " You can change your message and send it again."},
-		{"confirm", steerConfirm, false, confirm, confirm + " Approved alternative: " + entry.Instead},
-		{"alert or observe", steerAdvisory, false, review, review + " " + entry.Why + " The approved path: " + entry.Instead},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			callCtx := ctx
@@ -294,9 +280,6 @@ func TestSteeringWordingForEveryOutcome(t *testing.T) {
 			if got := applySteeringSentence(tc.display, "", steering); got != tc.want {
 				t.Fatalf("answer\n got %q\nwant %q", got, tc.want)
 			}
-			if tc.outcome == steerAdvisory && strings.Contains(strings.ToLower(steering.Sentence), "block") {
-				t.Fatalf("advisory steering says block: %q", steering.Sentence)
-			}
 			if !tc.sandbox {
 				if got := api.steeringFor(sandboxCtx, "codex", tc.outcome, verdict, redaction.SinkPolicyDefault); got.Sentence != "" {
 					t.Fatalf("a sandbox call took the %s wording: %q", tc.name, got.Sentence)
@@ -304,11 +287,8 @@ func TestSteeringWordingForEveryOutcome(t *testing.T) {
 			}
 		})
 	}
-	two := &ToolInspectVerdict{Action: "confirm", Severity: "CRITICAL", DetailedFindings: []RuleFinding{
+	two := &ToolInspectVerdict{Action: "block", Severity: "CRITICAL", DetailedFindings: []RuleFinding{
 		{RuleID: "CMD-RM-RF", Severity: "CRITICAL"}, {RuleID: "CMD-SUDO", Severity: "HIGH"}}}
-	if got := api.steeringFor(ctx, "codex", steerConfirm, two, redaction.SinkPolicyDefault); !slices.Equal(got.EntryIDs, []string{"STEER-RECURSIVE-DELETE"}) {
-		t.Fatalf("confirm carries %v, want only the first entry", got.EntryIDs)
-	}
 	if got := api.steeringFor(ctx, "codex", steerBlock, two, redaction.SinkPolicyDefault); !slices.Equal(got.EntryIDs, []string{"STEER-RECURSIVE-DELETE", "STEER-SUDO"}) {
 		t.Fatalf("block carries %v, want every matched entry in rule order", got.EntryIDs)
 	}
