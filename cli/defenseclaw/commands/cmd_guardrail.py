@@ -6197,7 +6197,8 @@ def _plan_steering_switch(app: AppContext, scope: _Scope, enable: bool, refuse) 
         return _SteeringPlan(f"Steering is already {state} for {where}; nothing was changed.")
     message = f"Steering is {state} for {where}. Blocks stay the same."
     if report.session_note:
-        message += " The session note starts with the next session." if enable else f" {_NOTE_KEPT}"
+        starts = f"A new {report.new_session} gets the session note only where steering is on."
+        message += f" {starts if enable else _NOTE_KEPT}"
     if enable and not any(scope) and (unsteered := _unsteered(app.cfg.active_connectors(), report)):
         message += f" {unsteered}"
     return _SteeringPlan(
@@ -6258,7 +6259,8 @@ def _plan_entry_switch(app: AppContext, scope: _Scope, sid: str, enable: bool, r
     if not enable:
         updated.append({"id": sid})
         message += " Your text is kept." if text else ""
-        message += f" Its line leaves the session note too. {_NOTE_KEPT}" if entry.note_text else ""
+        if entry.note_text:
+            message += f" Where it is off, its line is left out of the session note too. {_NOTE_KEPT}"
         return _plan_entry_change(app, scope, updated, message)
     if not text:
         for wider in reversed(_wider_scopes(*scope)):

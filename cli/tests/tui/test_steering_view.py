@@ -261,8 +261,10 @@ def test_an_entry_with_a_line_in_the_session_note_says_so() -> None:
     model = steering_model(text=wire_for("codex", entries=[entry], session_note=f"DefenseClaw policy:\n- {line}"))
     model.handle_key("down")  # below the note itself
     assert model.aside()[1][1] == f"A new session is told: {line}"
-    assert "leaves the session note" in steering_change_modal(model, "codex", "STEER-SUDO", False).details[0]
-    assert "starts without the session note" in steering_change_modal(model, "codex", "", False).details[0]
+    assert "Where it is off, its line is left out of the session note too." in steering_change_modal(model, "codex", "STEER-SUDO", False).details[0]
+    for enable in (True, False):
+        details = steering_change_modal(model, "codex", "", enable).details
+        assert "A new session gets the session note only where steering is on." in details[0]
 
 
 def posture_model(*extra) -> PoliciesPanelModel:

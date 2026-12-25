@@ -391,9 +391,10 @@ def test_an_entry_with_a_line_in_the_session_note_says_what_happens_to_it(steer)
     line, reworded = "Install a service only when the task asks for it.", "Name the service in your summary."
     steer.gateway.wire["session_note"] = f"DefenseClaw policy for this session:\n- {line}"
     steer.gateway.entry("STEER-PERSISTENCE", preventive=True, instead="Ask first.", block_text="Instead: Ask first.", note_text=line)
+    left_out = "Where it is off, its line is left out of the session note too."
     shown = steer("list", "STEER-PERSISTENCE")
     assert f"A blocked agent is told: Instead: Ask first. A new Codex or Claude Code session is told: {line}" in shown
-    assert f"STEER-PERSISTENCE is off for every connector. Its line leaves the session note too. {STARTED}" in steer(
+    assert f"STEER-PERSISTENCE is off for every connector. {left_out} {STARTED}" in steer(
         "disable", "STEER-PERSISTENCE"
     )
     assert "note" not in steer("disable", "STEER-SUDO")
@@ -403,7 +404,9 @@ def test_an_entry_with_a_line_in_the_session_note_says_what_happens_to_it(steer)
     assert f"told: Instead: {reworded} A new Codex or Claude Code session is told: {reworded} {STARTED}" in said
     assert f"Steering is off for every steered agent. Blocks stay the same. {STARTED}" in steer("disable")
     steer.gateway.switches = {}
-    assert "The session note starts with the next session." in steer("enable")
+    only_where = "gets the session note only where steering is on."
+    assert f"A new Codex or Claude Code session {only_where}" in steer("enable")
+    assert f"A new session {only_where}" in steer("enable", "--connector", "codex")
 
 
 def test_a_device_the_gateway_never_steers_is_refused(steer, monkeypatch) -> None:

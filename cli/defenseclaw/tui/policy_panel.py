@@ -1328,7 +1328,7 @@ def steering_change_modal(
             else "A blocked agent is no longer told what this entry says. Your own text is kept."
         )
         if not enable and report and any(view.id == entry and view.note_text for view in report.entries):
-            details[0] += " Its line leaves the session note too."
+            details[0] += " Where it is off, its line is left out of the session note too."
         if line := model.steering_state_line():
             details.append(line)
     else:
@@ -1338,7 +1338,7 @@ def steering_change_modal(
             else "A blocked agent is only told that the call was blocked. The entries are kept."
         )
         if report and report.session_note:
-            details[0] += f" A new {report.new_session} starts with{'' if enable else 'out'} the session note."
+            details[0] += f" A new {report.new_session} gets the session note only where steering is on."
     if separate := model.steering_set_separately(connector, enable, entry):
         details.append(f"Not changed where it is set separately: {separate}.")
     if model.connector_of(model.selected_scope()) and not connector:
