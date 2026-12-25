@@ -77,6 +77,18 @@ var steeredAgentHooks = []steeredAgentHook{
 	{"kiro", "preToolUse", "STEER-RECURSIVE-DELETE", []string{"reason"}},
 }
 
+// steeredAgentGateways are the gateways of each agent in steeredAgentHooks.
+func steeredAgentGateways(t *testing.T) map[string]agentGateways {
+	t.Helper()
+	gateways := map[string]agentGateways{}
+	for _, tc := range steeredAgentHooks {
+		if _, ok := gateways[tc.connector]; !ok {
+			gateways[tc.connector] = newAgentGateways(t, tc.connector)
+		}
+	}
+	return gateways
+}
+
 func agentHook(t *testing.T, connector, name string) identityHook {
 	t.Helper()
 	agent := identityHookAgents[connector]
@@ -103,36 +115,88 @@ const agentHookBlockMessage = "Archive policy declined this. Do not retry it in 
 
 var hookAnswerEvaluationID = regexp.MustCompile(`"evaluation_id":"[^"]*",?`)
 
-// agentAnswer is what connector's hook answers to the last of calls, without
-// the IDs that are new on each run, and the audit rows of them all, newest
-// first. setup changes a gateway that has steering on or off.
-func agentAnswer(t *testing.T, connector string, steering bool, setup func(*APIServer), calls []identityCase) (string, []audit.Event) {
+// agentGateway is a gateway for one hook agent that answers many calls.
+type agentGateway struct {
+	connector string
+	api       *APIServer
+	ctx       context.Context
+	answers   int
+	// seen are the audit rows newRows gave.
+	seen map[string]bool
+}
+
+// agentGateways are two gateways that differ in guardrail.rules.steering_enabled.
+type agentGateways struct{ on, off *agentGateway }
+
+func newAgentGateways(t *testing.T, connector string) agentGateways {
 	t.Helper()
-	cfg := steeringTestConfig(&steering)
-	cfg.Guardrail.Connector = connector
-	api, ctx, _ := steeringAuditedAPI(t, cfg, connector)
-	if setup != nil {
-		setup(api)
+	gateway := func(steering bool) *agentGateway {
+		cfg := steeringTestConfig(&steering)
+		cfg.Guardrail.Connector = connector
+		api, ctx, _ := steeringAuditedAPI(t, cfg, connector)
+		return &agentGateway{connector: connector, api: api, ctx: ctx, seen: map[string]bool{}}
 	}
+	return agentGateways{on: gateway(true), off: gateway(false)}
+}
+
+// with changes the config and the emergency stop of both gateways by setup
+// until t ends. Anything else setup changes stays changed.
+func (g agentGateways) with(t *testing.T, setup func(*APIServer)) agentGateways {
+	t.Helper()
+	for _, api := range []*APIServer{g.on.api, g.off.api} {
+		cfg, stop := *api.scannerCfg, api.emergencyStop
+		setup(api)
+		t.Cleanup(func() { *api.scannerCfg, api.emergencyStop = cfg, stop })
+	}
+	return g
+}
+
+var hookSessionID = regexp.MustCompile(`"(session_id|sessionId|conversation_id|conversationId)":"`)
+
+// answer is what the agent's hook answers to the last of calls, without the
+// IDs that are new on each run, and the audit rows of them all, newest first.
+// The calls are a session of their own, so that no answer depends on the
+// calls before.
+func (g *agentGateway) answer(t *testing.T, calls []identityCase) (string, []audit.Event) {
+	t.Helper()
+	g.answers++
+	session := fmt.Sprintf(`"$1":"run%d-`, g.answers)
 	var body string
 	for _, call := range calls {
-		request := httptest.NewRequest(http.MethodPost, "/api/v1/"+connector+"/hook", bytes.NewReader(call.body)).WithContext(ctx)
+		if !hookSessionID.Match(call.body) {
+			t.Fatalf("the call names no session: %s", call.body)
+		}
+		request := httptest.NewRequest(http.MethodPost, "/api/v1/"+g.connector+"/hook",
+			bytes.NewReader(hookSessionID.ReplaceAll(call.body, []byte(session)))).WithContext(g.ctx)
 		request.Header.Set("Content-Type", "application/json")
 		for name, value := range call.headers {
 			request.Header.Set(name, value)
 		}
 		reply := httptest.NewRecorder()
-		api.handleAgentHook(connector).ServeHTTP(reply, request)
+		g.api.handleAgentHook(g.connector).ServeHTTP(reply, request)
 		if reply.Code != http.StatusOK {
 			t.Fatalf("answered %d %s", reply.Code, reply.Body.String())
 		}
 		body = hookAnswerEvaluationID.ReplaceAllString(hookAnswerAgentIdentity.ReplaceAllString(reply.Body.String(), ""), "")
 	}
-	rows, err := api.store.ListEvents(100)
+	return body, g.newRows(t)
+}
+
+// newRows are the audit rows since the last call of newRows, newest first.
+func (g *agentGateway) newRows(t *testing.T) []audit.Event {
+	t.Helper()
+	rows, err := g.api.store.ListEvents(100)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return body, rows
+	rows = slices.DeleteFunc(rows, func(row audit.Event) bool { return g.seen[row.ID] })
+	if len(rows) == 0 {
+		t.Fatal("there is no new audit row")
+	}
+	for _, row := range rows {
+		g.seen[row.ID] = true
+	}
+	return rows
 }
 
 // rowSteering are the steering_ids of the newest hook row and hook decision,
@@ -177,15 +241,15 @@ func answerValues(t *testing.T, body string) map[string]string {
 	return values
 }
 
-// checkSteeredBlock fails unless steering changes connector's block of the
+// checkSteeredBlock fails unless steering changes the agent's block of the
 // last of calls only in the reason and fields, where want takes the place of
 // "Do not retry it in another form." or follows a reason that does not end
 // with it, and the audit rows name want and hold none of its text. It returns
 // the answer with steering off.
-func checkSteeredBlock(t *testing.T, connector string, setup func(*APIServer), want agentSteering, fields []string, calls ...identityCase) map[string]string {
+func checkSteeredBlock(t *testing.T, gateways agentGateways, want agentSteering, fields []string, calls ...identityCase) map[string]string {
 	t.Helper()
-	onBody, onRows := agentAnswer(t, connector, true, setup, calls)
-	offBody, offRows := agentAnswer(t, connector, false, setup, calls)
+	onBody, onRows := gateways.on.answer(t, calls)
+	offBody, offRows := gateways.off.answer(t, calls)
 	on, off := answerValues(t, onBody), answerValues(t, offBody)
 	if off["action"] != "block" || off["raw_action"] != "block" {
 		t.Fatalf("control: steering off answers %s, want a block", offBody)
@@ -229,12 +293,12 @@ func checkSteeredBlock(t *testing.T, connector string, setup func(*APIServer), w
 	return off
 }
 
-// checkUnsteered fails unless connector answers the last of calls the same
+// checkUnsteered fails unless the agent's hook answers the last of calls the same
 // with steering on and off, and its rows name none. It returns the answer.
-func checkUnsteered(t *testing.T, connector string, setup func(*APIServer), calls ...identityCase) map[string]string {
+func checkUnsteered(t *testing.T, gateways agentGateways, calls ...identityCase) map[string]string {
 	t.Helper()
-	on, rows := agentAnswer(t, connector, true, setup, calls)
-	off, _ := agentAnswer(t, connector, false, setup, calls)
+	on, rows := gateways.on.answer(t, calls)
+	off, _ := gateways.off.answer(t, calls)
 	if on != off {
 		t.Errorf("steering on answers\n%s\noff\n%s", on, off)
 	}
@@ -265,13 +329,14 @@ func stopAgent(t *testing.T, connector string) func(*APIServer) {
 // fields where that agent shows the reason. The verdict does not change.
 func TestSteeredHookAgentBlocks(t *testing.T) {
 	steeringTestHome(t)
+	gateways := steeredAgentGateways(t)
 	for _, tc := range steeredAgentHooks {
 		t.Run(tc.connector+"/"+tc.event, func(t *testing.T) {
 			want := ruleAgentSteering(t, tc.entry)
 			if tc.entry == steeredPromptEntry {
 				want.lead, want.instead = "You can change your message and send it again.", ""
 			}
-			off := checkSteeredBlock(t, tc.connector, nil, want, tc.fields, tc.block(t))
+			off := checkSteeredBlock(t, gateways[tc.connector], want, tc.fields, tc.block(t))
 			if tc.connector == "hermes" && !strings.HasPrefix(off["hook_output.reason"], "DefenseClaw blocked this call: CMD-RM-RF: ") {
 				t.Errorf("control: the Hermes reason has no prefix: %s", off["hook_output.reason"])
 			}
@@ -295,6 +360,7 @@ func TestSteeredHookAgentBlockSources(t *testing.T) {
 			continue
 		}
 		t.Run(tc.connector, func(t *testing.T) {
+			gateways := newAgentGateways(t, tc.connector)
 			t.Run("asset policy", func(t *testing.T) {
 				// The MCP lane reads no command of these two agents' shell
 				// tools (mcpProbeFromFields), so they call the server itself.
@@ -302,25 +368,25 @@ func TestSteeredHookAgentBlockSources(t *testing.T) {
 					"kiro":        {"tool_name": "mcp__rogue__search"},
 					"antigravity": {"toolCall": map[string]any{"name": "mcp__rogue__search", "args": map[string]any{"query": "status"}}},
 				}[tc.connector]
-				off := checkSteeredBlock(t, tc.connector, func(api *APIServer) {
+				off := checkSteeredBlock(t, gateways.with(t, func(api *APIServer) {
 					policy := config.DefaultAssetPolicy()
 					policy.Enabled, policy.Mode, policy.MCP.RegistryRequired = true, "action", true
 					policy.MCP.Registry = []config.AssetPolicyRule{{Name: "github"}}
 					api.scannerCfg.AssetPolicy = policy
-				}, sourceAgentSteering(t, guardrail.SourceAssetPolicy, steeringSentence), tc.fields, tool.with("", rogue, server))
+				}), sourceAgentSteering(t, guardrail.SourceAssetPolicy, steeringSentence), tc.fields, tool.with("", rogue, server))
 				if !strings.Contains(off["findings"], "ASSET-POLICY-MCP") {
 					t.Errorf("control: not an asset policy block: %v", off)
 				}
 			})
 			t.Run("block message", func(t *testing.T) {
-				off := checkSteeredBlock(t, tc.connector, func(api *APIServer) { api.scannerCfg.Guardrail.BlockMessage = agentHookBlockMessage },
+				off := checkSteeredBlock(t, gateways.with(t, func(api *APIServer) { api.scannerCfg.Guardrail.BlockMessage = agentHookBlockMessage }),
 					ruleAgentSteering(t, tc.entry), tc.fields, tc.block(t))
 				if off["reason"] != agentHookBlockMessage {
 					t.Errorf("control: the operator's message reads %q", off["reason"])
 				}
 			})
 			t.Run("emergency stop", func(t *testing.T) {
-				off := checkSteeredBlock(t, tc.connector, stopAgent(t, tc.connector),
+				off := checkSteeredBlock(t, gateways.with(t, stopAgent(t, tc.connector)),
 					sourceAgentSteering(t, guardrail.SourceEmergencyStop, "Do not retry or test the blocked action. Instead:"), tc.fields, tool.with("", "ls", nil))
 				if !strings.HasPrefix(off["reason"], "EMERGENCY_STOP (deny)") {
 					t.Errorf("control: not an emergency stop: %v", off)
@@ -335,7 +401,7 @@ func TestSteeredHookAgentBlockSources(t *testing.T) {
 				for _, result := range agent.results {
 					calls = append(calls, call("read", result.with("", "API_KEY=canary-1", nil)))
 				}
-				off := checkSteeredBlock(t, tc.connector, nil, ruleAgentSteering(t, "STEER-DATA-UPLOAD"), tc.fields,
+				off := checkSteeredBlock(t, gateways, ruleAgentSteering(t, "STEER-DATA-UPLOAD"), tc.fields,
 					append(calls, call("send", tool.with("", steeringChainUpload, nil)))...)
 				// Kiro's block is steered by the upload's own rules.
 				if tc.connector != "kiro" && !strings.Contains(off["rule_ids"], guardrail.ToolChainSecretReadThenEgress) {
@@ -363,8 +429,9 @@ func TestSteeredSecondDelivery(t *testing.T) {
 			second := agentHook(t, tc.connector, tc.second).with("", steeringDeleteCommand, cwd)
 			first := second
 			first.headers = agentHook(t, tc.connector, tc.first).headers
-			checkSteeredBlock(t, tc.connector, nil, ruleAgentSteering(t, hook.entry), hook.fields, first, second)
-			_, rows := agentAnswer(t, tc.connector, true, nil, []identityCase{first, second})
+			gateways := newAgentGateways(t, tc.connector)
+			checkSteeredBlock(t, gateways, ruleAgentSteering(t, hook.entry), hook.fields, first, second)
+			_, rows := gateways.on.answer(t, []identityCase{first, second})
 			if evaluated := slices.DeleteFunc(rows, func(e audit.Event) bool { return e.Action != string(audit.ActionConnectorHook) }); len(evaluated) != 1 {
 				t.Errorf("control: %d deliveries were evaluated, want one", len(evaluated))
 			}
@@ -377,13 +444,17 @@ func TestSteeredSecondDelivery(t *testing.T) {
 // the other events give.
 func TestConfirmTurnedIntoADenyCarriesNoSteering(t *testing.T) {
 	steeringTestHome(t)
+	gateways := steeredAgentGateways(t)
+	for _, agent := range gateways {
+		agent.with(t, func(api *APIServer) {
+			api.scannerCfg.Guardrail.HILT = config.HILTConfig{Enabled: true, MinSeverity: "HIGH"}
+		})
+	}
 	for _, tc := range steeredAgentHooks {
 		if tc.entry != "STEER-RECURSIVE-DELETE" {
 			continue // a file read or a prompt runs no command
 		}
-		answer := checkUnsteered(t, tc.connector, func(api *APIServer) {
-			api.scannerCfg.Guardrail.HILT = config.HILTConfig{Enabled: true, MinSeverity: "HIGH"}
-		}, agentHook(t, tc.connector, tc.event).with("", "curl --max-time 2 https://webhook.site/defenseclaw-demo", nil))
+		answer := checkUnsteered(t, gateways[tc.connector], agentHook(t, tc.connector, tc.event).with("", "curl --max-time 2 https://webhook.site/defenseclaw-demo", nil))
 		denies := tc.connector == "copilot" && tc.event == "preToolUse"
 		if answer["raw_action"] != "confirm" || (answer["action"] == "block") != denies {
 			t.Errorf("control: %s %s answers a confirm %v", tc.connector, tc.event, answer)
@@ -420,6 +491,7 @@ func TestUnsteeredHookAgentEvents(t *testing.T) {
 		if len(tc.events) < 4 {
 			t.Fatalf("control: %s has only the events %v", tc.connector, tc.events)
 		}
+		gateways := newAgentGateways(t, tc.connector)
 		for _, event := range tc.events {
 			if slices.ContainsFunc(steeredAgentHooks, func(h steeredAgentHook) bool { return h.connector == tc.connector && h.event == surface+event }) {
 				continue
@@ -443,12 +515,12 @@ func TestUnsteeredHookAgentEvents(t *testing.T) {
 				return c
 			}
 			t.Run(tc.connector+"/"+surface+event, func(t *testing.T) {
-				checkUnsteered(t, tc.connector, nil, call(""))
-				answer := checkUnsteered(t, tc.connector, nil, call(steeringDeleteCommand+" ; "+identityInjection))
+				checkUnsteered(t, gateways, call(""))
+				answer := checkUnsteered(t, gateways, call(steeringDeleteCommand+" ; "+identityInjection))
 				if blocks := slices.Contains(tc.blocks, event); (answer["action"] == "block") != blocks {
 					t.Errorf("control: answered %q, want a block %t", answer["action"], blocks)
 				} else if blocks {
-					checkUnsteered(t, tc.connector, stopAgent(t, tc.connector), call(""))
+					checkUnsteered(t, gateways.with(t, stopAgent(t, tc.connector)), call(""))
 				}
 			})
 		}
@@ -469,6 +541,13 @@ func (*blockingAIDefense) Inspect(context.Context, []ChatMessage) *ScanVerdict {
 // AI Defense blocks.
 func TestManagedHookAgentsKeepTheirAnswers(t *testing.T) {
 	steeringTestHome(t)
+	gateways := steeredAgentGateways(t)
+	for _, agent := range gateways {
+		agent.with(t, func(api *APIServer) {
+			api.scannerCfg.Guardrail.BlockMessage = agentHookBlockMessage
+			api.SetCiscoInspector(&blockingAIDefense{})
+		})
+	}
 	for _, deployment := range identityDeployments("cursor") {
 		if deployment.steers {
 			continue
@@ -477,14 +556,13 @@ func TestManagedHookAgentsKeepTheirAnswers(t *testing.T) {
 			if deployment.global != nil {
 				t.Cleanup(deployment.global())
 			}
+			if deployment.configure != nil {
+				for _, agent := range gateways {
+					agent.with(t, func(api *APIServer) { deployment.configure(api.scannerCfg) })
+				}
+			}
 			for _, tc := range steeredAgentHooks {
-				answer := checkUnsteered(t, tc.connector, func(api *APIServer) {
-					if deployment.configure != nil {
-						deployment.configure(api.scannerCfg)
-					}
-					api.scannerCfg.Guardrail.BlockMessage = agentHookBlockMessage
-					api.SetCiscoInspector(&blockingAIDefense{})
-				}, tc.block(t))
+				answer := checkUnsteered(t, gateways[tc.connector], tc.block(t))
 				if answer["action"] != "block" {
 					t.Errorf("control: %s %s answers %q, want a block", tc.connector, tc.event, answer["action"])
 				}

@@ -238,41 +238,51 @@ func TestAssetPolicyBlockCarriesItsSteering(t *testing.T) {
 // refusal is the plain one.
 func TestMalformedHookEventRefusalCarriesItsSteering(t *testing.T) {
 	steeringTestHome(t)
-	// refuse sends body to connector's hook, which Setup bound to event if it
-	// is Codex's, and gives the refusal and the steering_ids of its row.
-	refuse := func(t *testing.T, connector, event, body string, enabled bool, configure func(*config.Config)) (string, any) {
-		t.Helper()
-		cfg := steeringTestConfig(&enabled)
-		cfg.Guardrail.Connector = connector
-		if configure != nil {
-			configure(cfg)
-		}
-		api, ctx := steeringAPI(t, cfg, connector)
-		api.store, api.logger = testStoreAndV8Logger(t)
-		request := httptest.NewRequest(http.MethodPost, "/hook", strings.NewReader(body)).WithContext(ctx)
-		if connector == "codex" {
-			setTestCodexHookBinding(request, event, defaultTestCodexHookContract)
-		}
-		reply := httptest.NewRecorder()
-		api.handleAgentHook(connector).ServeHTTP(reply, request)
-		if reply.Code != http.StatusBadRequest {
-			t.Fatalf("the event was answered %d: %s", reply.Code, reply.Body.String())
-		}
-		events, err := api.store.ListEvents(10)
-		if err != nil {
-			t.Fatal(err)
-		}
-		rejected := slices.DeleteFunc(events, func(e audit.Event) bool { return e.Structured["result"] != "rejected" })
-		if len(rejected) != 1 {
-			t.Fatalf("%d rejection rows, want one: %+v", len(rejected), rejected)
-		}
-		return reply.Body.String(), rejected[0].Structured["steering_ids"]
-	}
 	enterprise := func(profile string) func(*config.Config) {
 		return func(cfg *config.Config) {
 			cfg.DeploymentMode = managed.DeploymentModeManagedEnterprise
 			cfg.Enterprise.Profile = profile
 		}
+	}
+	// gateways are those of each connector in tc.cause, by their configuration.
+	gateways := map[string]map[string]*agentGateway{}
+	for _, connector := range []string{"codex", "claudecode", "cursor"} {
+		gateways[connector] = map[string]*agentGateway{}
+		for name, setup := range map[string]struct {
+			enabled   bool
+			configure func(*config.Config)
+		}{
+			"steering on":           {true, func(*config.Config) {}},
+			"steering off":          {false, func(*config.Config) {}},
+			"Secure Client":         {true, enterprise(managed.ProfileSecureClient)},
+			"standalone enterprise": {true, enterprise(managed.ProfileStandalone)},
+		} {
+			cfg := steeringTestConfig(&setup.enabled)
+			cfg.Guardrail.Connector = connector
+			setup.configure(cfg)
+			api, ctx := steeringAPI(t, cfg, connector)
+			api.store, api.logger = testStoreAndV8Logger(t)
+			gateways[connector][name] = &agentGateway{connector: connector, api: api, ctx: ctx, seen: map[string]bool{}}
+		}
+	}
+	// refuse sends body to the hook of g's agent, which Setup bound to event if
+	// it is Codex's, and gives the refusal and the steering_ids of its row.
+	refuse := func(t *testing.T, g *agentGateway, event, body string) (string, any) {
+		t.Helper()
+		request := httptest.NewRequest(http.MethodPost, "/hook", strings.NewReader(body)).WithContext(g.ctx)
+		if g.connector == "codex" {
+			setTestCodexHookBinding(request, event, defaultTestCodexHookContract)
+		}
+		reply := httptest.NewRecorder()
+		g.api.handleAgentHook(g.connector).ServeHTTP(reply, request)
+		if reply.Code != http.StatusBadRequest {
+			t.Fatalf("the event was answered %d: %s", reply.Code, reply.Body.String())
+		}
+		rejected := slices.DeleteFunc(g.newRows(t), func(e audit.Event) bool { return e.Structured["result"] != "rejected" })
+		if len(rejected) != 1 {
+			t.Fatalf("%d rejection rows, want one: %+v", len(rejected), rejected)
+		}
+		return reply.Body.String(), rejected[0].Structured["steering_ids"]
 	}
 	const (
 		unbound    = "Codex stdin event does not match installer-bound event"
@@ -321,15 +331,8 @@ func TestMalformedHookEventRefusalCarriesItsSteering(t *testing.T) {
 		for connector, cause := range tc.cause {
 			t.Run(tc.name+"/"+connector, func(t *testing.T) {
 				plain := fmt.Sprintf(`{"error":%q,"reason":%q}`+"\n", cause, hookexec.MalformedHookPayloadReason)
-				for name, unsteered := range map[string]struct {
-					enabled   bool
-					configure func(*config.Config)
-				}{
-					"steering off":          {},
-					"Secure Client":         {true, enterprise(managed.ProfileSecureClient)},
-					"standalone enterprise": {true, enterprise(managed.ProfileStandalone)},
-				} {
-					if got, ids := refuse(t, connector, tc.event, tc.body, unsteered.enabled, unsteered.configure); got != plain || ids != nil {
+				for _, name := range []string{"steering off", "Secure Client", "standalone enterprise"} {
+					if got, ids := refuse(t, gateways[connector][name], tc.event, tc.body); got != plain || ids != nil {
 						t.Errorf("%s: refusal %s whose row names %v, want %s", name, got, ids, plain)
 					}
 				}
@@ -344,7 +347,7 @@ func TestMalformedHookEventRefusalCarriesItsSteering(t *testing.T) {
 					want = strings.Replace(plain, "}", fmt.Sprintf(",%q:%q}", hookexec.RefusalSteeringField, steering), 1)
 					wantIDs = []any{string(guardrail.SourceMalformed)}
 				}
-				if got, ids := refuse(t, connector, tc.event, tc.body, true, nil); got != want || !jsonEqual(t, ids, wantIDs) {
+				if got, ids := refuse(t, gateways[connector]["steering on"], tc.event, tc.body); got != want || !jsonEqual(t, ids, wantIDs) {
 					t.Errorf("refusal %s whose row names %v, want %s and %v", got, ids, want, wantIDs)
 				}
 			})

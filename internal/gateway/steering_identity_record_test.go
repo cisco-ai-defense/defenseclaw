@@ -433,6 +433,11 @@ func identityGeneration(t *testing.T, cfg *config.Config) *Generation {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return identityGenerationOf(t, cfg, rulePacks)
+}
+
+func identityGenerationOf(t *testing.T, cfg *config.Config, rulePacks *sidecarRulePackCandidate) *Generation {
+	t.Helper()
 	profiles, err := newGuardrailProfileSet(cfg, rulePacks.cache, true)
 	if err != nil {
 		t.Fatal(err)
@@ -442,6 +447,30 @@ func identityGeneration(t *testing.T, cfg *config.Config) *Generation {
 		t.Fatal(err)
 	}
 	return g
+}
+
+// identityRulePacksByScope are the rule packs identityRulePacks compiled.
+var identityRulePacksByScope = map[[3]string]*sidecarRulePackCandidate{}
+
+// identityRulePacks are cfg's rule packs. Compiling them costs more than the
+// calls of a deployment, so configurations of one deployment mode share them
+// when the gateway would, by the key of their global pack. A cfg of
+// identityAnswers has no other pack.
+func identityRulePacks(t *testing.T, cfg *config.Config) *sidecarRulePackCandidate {
+	t.Helper()
+	key := [3]string{cfg.DeploymentMode, cfg.Enterprise.Profile, globalRulePackScope(cfg).key()}
+	if rulePacks := identityRulePacksByScope[key]; rulePacks != nil {
+		return rulePacks
+	}
+	rulePacks, err := preflightSidecarRulePacks(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rulePacks.connectors) != 0 {
+		t.Fatal("control: an agent has a pack of its own, which others would share")
+	}
+	identityRulePacksByScope[key] = rulePacks
+	return rulePacks
 }
 
 var hookAnswerAgentIdentity = regexp.MustCompile(`,"agent_identity_id":"[^"]*"`)
@@ -479,7 +508,7 @@ func identityAnswers(t *testing.T, connector string, deployment identityDeployme
 		deployment.configure(cfg)
 	}
 	steer(cfg)
-	ctx := withPinnedGeneration(context.Background(), identityGeneration(t, cfg))
+	ctx := withPinnedGeneration(context.Background(), identityGenerationOf(t, cfg, identityRulePacks(t, cfg)))
 	endpoint := "/api/v1/" + connector + "/hook"
 	if connector == "claudecode" {
 		endpoint = "/api/v1/claude-code/hook"
