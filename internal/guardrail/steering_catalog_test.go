@@ -5,6 +5,7 @@ package guardrail
 
 import (
 	"encoding/json"
+	"fmt"
 	"io/fs"
 	"os"
 	"path"
@@ -538,6 +539,33 @@ func TestSessionNoteLinesAreEchoStripped(t *testing.T) {
 	for _, line := range strings.Split(index.SessionNote(), "\n") {
 		if text := strings.TrimPrefix(line, "- "); !slices.Contains(echo, text) {
 			t.Errorf("echo stripping misses the note line %q", text)
+		}
+	}
+}
+
+// An advice entry whose line the note's cap leaves out reaches no agent, so
+// echo stripping leaves its text in what a judge reads. An entry with a
+// finding_pattern steers blocks with or without its line.
+func TestEchoTextsLeaveOutAdviceTheSessionNoteLeftOut(t *testing.T) {
+	var entries []SteeringEntry
+	for i := range 9 {
+		entries = append(entries, SteeringEntry{ID: fmt.Sprintf("OPS-NOTE-%d", i), Preventive: true,
+			Instead: fmt.Sprintf("For archive section %d, ask the records owner which documents to file with the materials for this month before you print the folder labels or prepare the alphabetical index.", i),
+			Why:     fmt.Sprintf("The records owner keeps archive section %d.", i)})
+	}
+	last := len(entries) - 1
+	entries[last].FindingPattern = "ARCHIVE-DEMO"
+	index := composedSteering(t, loadBundledPack(t, "default"), entries)
+	noted, echo := index.SessionNoteIDs(), index.EchoTexts()
+	if !slices.Contains(noted, entries[0].ID) || slices.Contains(noted, entries[last-1].ID) || slices.Contains(noted, entries[last].ID) {
+		t.Fatalf("control: the note carries %v, want the first entry and neither of the last two", noted)
+	}
+	for _, entry := range entries {
+		want := entry.FindingPattern != "" || slices.Contains(noted, entry.ID)
+		for _, text := range []string{entry.Instead, entry.Why} {
+			if got := slices.Contains(echo, text); got != want {
+				t.Errorf("%s: echo stripping removes %q: %t, want %t", entry.ID, text, got, want)
+			}
 		}
 	}
 }

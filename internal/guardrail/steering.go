@@ -303,6 +303,9 @@ func (x *SteeringIndex) EchoTexts() []string {
 	x.echoOnce.Do(func() {
 		var texts []string
 		for _, matcher := range x.entries {
+			if matcher.pattern == nil && !slices.Contains(x.noteIDs, matcher.entry.ID) {
+				continue // advice the note left out for size is sent to no agent
+			}
 			texts = append(texts, matcher.entry.Instead, matcher.entry.Why, matcher.entry.Note)
 		}
 		for _, source := range x.sources {
